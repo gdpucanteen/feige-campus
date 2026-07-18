@@ -5,7 +5,9 @@ COPY pom.xml .
 COPY feige-common/pom.xml feige-common/
 COPY feige-service/pom.xml feige-service/
 COPY feige-web/pom.xml feige-web/
-RUN mvn dependency:resolve -B
+# 修复: 用 install 替代 dependency:resolve，先安装内部模块 jar 到本地仓库
+# 这样 feige-service 可以解析对 feige-common 的依赖
+RUN mvn install -B -DskipTests --quiet
 COPY . .
 # 构建阶段运行单元测试（pom.xml默认排除需DB的集成测试），CI中用 -Pci 运行全部测试
 RUN mvn clean package -B
