@@ -1,0 +1,119 @@
+import type { ComponentConfig } from './types'
+import { commonAdvancedProps } from './common-props'
+
+export const businessComponents: ComponentConfig[] = [
+  {
+    type: 'notice', name: '公告栏', icon: 'Bell', category: 'business', description: '滚动公告 / 通知',
+    defaultProps: { text: '欢迎使用肥哥校园！', bgColor: '#fff7e6', textColor: '#fa8c16', icon: '📢', scrollable: true, speed: 60, marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0, paddingTop: 8, paddingBottom: 8, borderRadius: 0, borderColor: 'transparent', borderWidth: 0 },
+    propsConfig: [
+      { key: 'icon', label: '图标', type: 'icon-picker', default: '📢', group: '内容' },
+      { key: 'text', label: '公告内容', type: 'textarea', default: '公告内容', group: '内容' },
+      { key: 'scrollable', label: '滚动播放', type: 'switch', default: true, group: '样式' },
+      { key: 'speed', label: '滚动速度', type: 'slider', min: 20, max: 120, step: 5, default: 60, group: '样式', advanced: true },
+      { key: 'textColor', label: '文字色', type: 'color', default: '#fa8c16', group: '样式' },
+      ...commonAdvancedProps,
+    ],
+  },
+  {
+    type: 'search-bar', name: '搜索栏', icon: 'Search', category: 'business', description: '搜索入口',
+    defaultProps: { placeholder: '搜索帖子、商品...', bgColor: '#f5f5f5', textColor: '#999', shape: 'round', actionType: 'navigate', actionUrl: '/pages/search/index', marginTop: 0, marginBottom: 0, marginLeft: 12, marginRight: 12, paddingTop: 8, paddingBottom: 8, borderRadius: 0, borderColor: 'transparent', borderWidth: 0 },
+    propsConfig: [
+      { key: 'placeholder', label: '占位文字', type: 'text', default: '搜索...', group: '内容' },
+      { key: 'shape', label: '形状', type: 'select', options: [{ label: '圆角', value: 'round' }, { label: '方形', value: 'square' }], default: 'round', group: '样式' },
+      { key: 'actionType', label: '点击行为', type: 'select', options: [{ label: '跳转页面', value: 'navigate' }, { label: '无', value: 'none' }], default: 'navigate', group: '交互' },
+      { key: 'actionUrl', label: '跳转路径', type: 'link-picker', default: '/pages/search/index', group: '交互' },
+      { key: 'textColor', label: '文字色', type: 'color', default: '#999', group: '样式' },
+      ...commonAdvancedProps,
+    ],
+  },
+  {
+    type: 'post-list', name: '帖子列表', icon: 'Tickets', category: 'business', description: '实时帖子流',
+    defaultProps: { plateId: '', pageSize: 10, layout: 'list', showAuthor: true, showStats: true, showImage: true, sortType: 'latest', marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0, paddingTop: 8, paddingBottom: 8, borderRadius: 0, bgColor: '#f5f5f5', borderColor: 'transparent', borderWidth: 0 },
+    propsConfig: [
+      { key: 'plateId', label: '板块ID(空=全部)', type: 'text', default: '', group: '数据' },
+      { key: 'sortType', label: '排序', type: 'select', options: [{ label: '最新', value: 'latest' }, { label: '热门', value: 'hot' }], default: 'latest', group: '数据' },
+      { key: 'pageSize', label: '每页条数', type: 'slider', min: 5, max: 30, step: 1, default: 10, group: '数据' },
+      { key: 'layout', label: '布局', type: 'select', options: [{ label: '列表', value: 'list' }, { label: '卡片', value: 'card' }], default: 'list', group: '样式' },
+      { key: 'showAuthor', label: '显示作者', type: 'switch', default: true, group: '显示' },
+      { key: 'showStats', label: '显示统计', type: 'switch', default: true, group: '显示' },
+      { key: 'showImage', label: '显示图片', type: 'switch', default: true, group: '显示' },
+      ...commonAdvancedProps,
+    ],
+  },
+  {
+    type: 'product-card', name: '商品卡片', icon: 'ShoppingBag', category: 'business', description: '二手 / 商品展示卡片',
+    defaultProps: { products: [{ title: '商品名称', price: '99', image: '', tag: '二手', url: '' }], columns: 2, showPrice: true, showTag: true, marginTop: 8, marginBottom: 8, marginLeft: 12, marginRight: 12, paddingTop: 8, paddingBottom: 8, borderRadius: 12, bgColor: '#f5f5f5', borderColor: 'transparent', borderWidth: 0 },
+    propsConfig: [
+      { key: 'products', label: '商品列表', type: 'list', default: [], group: '内容', itemFields: [
+        { key: 'title', label: '标题', type: 'text' }, { key: 'price', label: '价格', type: 'text' }, { key: 'image', label: '图片', type: 'image' }, { key: 'tag', label: '标签', type: 'text' }, { key: 'url', label: '跳转链接', type: 'link-picker' },
+      ]},
+      { key: 'columns', label: '列数', type: 'slider', min: 1, max: 3, step: 1, default: 2, group: '样式' },
+      { key: 'showPrice', label: '显示价格', type: 'switch', default: true, group: '显示' },
+      { key: 'showTag', label: '显示标签', type: 'switch', default: true, group: '显示' },
+      ...commonAdvancedProps,
+    ],
+  },
+  {
+    type: 'user-card', name: '用户卡片', icon: 'User', category: 'business', description: '用户信息展示',
+    defaultProps: { showAvatar: true, showNickname: true, showScore: true, showLevel: false, avatarSize: 48, level: 1, actionType: 'navigate', actionUrl: '/pages/user/index', marginTop: 0, marginBottom: 0, marginLeft: 12, marginRight: 12, paddingTop: 16, paddingBottom: 16, borderRadius: 0, bgColor: '#fff', borderColor: 'transparent', borderWidth: 0 },
+    propsConfig: [
+      { key: 'showAvatar', label: '显示头像', type: 'switch', default: true, group: '显示' },
+      { key: 'showNickname', label: '显示昵称', type: 'switch', default: true, group: '显示' },
+      { key: 'showScore', label: '显示积分', type: 'switch', default: true, group: '显示' },
+      { key: 'showLevel', label: '显示等级', type: 'switch', default: false, group: '显示' },
+      { key: 'avatarSize', label: '头像大小', type: 'slider', min: 32, max: 96, step: 4, default: 48, group: '样式' },
+      { key: 'actionType', label: '点击行为', type: 'select', options: [{ label: '跳转页面', value: 'navigate' }, { label: '无', value: 'none' }], default: 'navigate', group: '交互' },
+      { key: 'actionUrl', label: '跳转路径', type: 'link-picker', default: '/pages/user/index', group: '交互' },
+      ...commonAdvancedProps,
+    ],
+  },
+  {
+    type: 'countdown', name: '倒计时', icon: 'Timer', category: 'business', description: '活动倒计时',
+    defaultProps: { endTime: '', label: '距活动结束', bgColor: '#4f46e5', textColor: '#fff', fontSize: 16, marginTop: 0, marginBottom: 0, marginLeft: 12, marginRight: 12, paddingTop: 12, paddingBottom: 12, borderRadius: 8, borderColor: 'transparent', borderWidth: 0 },
+    propsConfig: [
+      { key: 'label', label: '标签文字', type: 'text', default: '距活动结束', group: '内容' },
+      { key: 'endTime', label: '结束时间', type: 'text', default: '', group: '内容' },
+      { key: 'fontSize', label: '字号', type: 'slider', min: 10, max: 32, step: 1, default: 16, group: '样式' },
+      { key: 'textColor', label: '文字色', type: 'color', default: '#fff', group: '样式' },
+      ...commonAdvancedProps,
+    ],
+  },
+  {
+    type: 'coupon', name: '优惠券', icon: 'Ticket', category: 'business', description: '优惠券展示',
+    defaultProps: { title: '新人立减10元', amount: '10', unit: '元', desc: '满50可用', bgColor: '#ff4d4f', textColor: '#fff', expired: false, marginTop: 0, marginBottom: 0, marginLeft: 12, marginRight: 12, paddingTop: 16, paddingBottom: 16, borderRadius: 8, borderColor: 'transparent', borderWidth: 0 },
+    propsConfig: [
+      { key: 'title', label: '优惠券名称', type: 'text', default: '新人立减', group: '内容' },
+      { key: 'amount', label: '面额', type: 'text', default: '10', group: '内容' },
+      { key: 'unit', label: '单位', type: 'text', default: '元', group: '内容' },
+      { key: 'desc', label: '使用条件', type: 'text', default: '满50可用', group: '内容' },
+      { key: 'expired', label: '已过期', type: 'switch', default: false, group: '状态' },
+      { key: 'textColor', label: '文字色', type: 'color', default: '#fff', group: '样式' },
+      ...commonAdvancedProps,
+    ],
+  },
+  {
+    type: 'ranking', name: '排行榜', icon: 'TrendCharts', category: 'business', description: '用户/帖子排行',
+    defaultProps: { title: '热门排行', type: 'user', limit: 10, showAvatar: true, showScore: true, marginTop: 8, marginBottom: 8, marginLeft: 12, marginRight: 12, paddingTop: 12, paddingBottom: 12, borderRadius: 12, bgColor: '#fff', borderColor: 'transparent', borderWidth: 0 },
+    propsConfig: [
+      { key: 'title', label: '标题', type: 'text', default: '热门排行', group: '内容' },
+      { key: 'type', label: '排行类型', type: 'select', options: [{ label: '用户', value: 'user' }, { label: '帖子', value: 'post' }], default: 'user', group: '数据' },
+      { key: 'limit', label: '显示数量', type: 'slider', min: 3, max: 20, step: 1, default: 10, group: '数据' },
+      { key: 'showAvatar', label: '显示头像', type: 'switch', default: true, group: '显示' },
+      { key: 'showScore', label: '显示积分', type: 'switch', default: true, group: '显示' },
+      ...commonAdvancedProps,
+    ],
+  },
+  {
+    type: 'activity-card', name: '活动卡片', icon: 'Flag', category: 'business', description: '活动报名卡片',
+    defaultProps: { title: '校园活动', desc: '活动描述', image: '', startTime: '', location: '', joinCount: 0, marginTop: 8, marginBottom: 8, marginLeft: 12, marginRight: 12, paddingTop: 0, paddingBottom: 0, borderRadius: 12, bgColor: '#fff', borderColor: 'transparent', borderWidth: 0 },
+    propsConfig: [
+      { key: 'title', label: '活动标题', type: 'text', default: '校园活动', group: '内容' },
+      { key: 'desc', label: '活动描述', type: 'textarea', default: '活动描述', group: '内容' },
+      { key: 'image', label: '活动图片', type: 'image', default: '', group: '内容' },
+      { key: 'startTime', label: '开始时间', type: 'text', default: '', group: '内容' },
+      { key: 'location', label: '活动地点', type: 'text', default: '', group: '内容' },
+      { key: 'joinCount', label: '已报名人数', type: 'number', default: 0, group: '内容' },
+      ...commonAdvancedProps,
+    ],
+  },
+]

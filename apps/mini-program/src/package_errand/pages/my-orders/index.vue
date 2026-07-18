@@ -1,0 +1,521 @@
+<template>
+  <view class="my-orders-page">
+    <CustomNavBar title="我的订单" show-back />
+
+    <!-- Tab 切换 -->
+    <view class="orders-tabs">
+      <view
+        v-for="(tab, i) in tabs"
+        :key="i"
+        class="orders-tabs__item"
+        :class="{ 'orders-tabs__item--active': currentTab === i }"
+        @tap="switchTab(i)"
+      >
+        <text>{{ tab }}</text>
+      </view>
+    </view>
+
+    <!-- 订单列表 -->
+    <scroll-view scroll-y class="orders-scroll" @scrolltolower="loadMore">
+      <view
+        v-for="item in orders"
+        :key="item.orderId"
+        class="order-card"
+        @tap="goDetail(item.orderId)"
+      >
+        <view class="order-card__header">
+          <text class="order-card__title">{{ item.orderTitle }}</text>
+          <text class="order-card__state" :class="`order-card__state--${item.orderState}`">
+            {{ stateText(item.orderState) }}
+          </text>
+        </view>
+        <text class="order-card__content">{{ item.orderContent }}</text>
+        <view class="order-card__footer">
+          <view class="order-card__info">
+            <text class="order-card__price">¥{{ item.orderCost }}</text>
+            <text class="order-card__route">📍 {{ item.orderStartPlace }} → {{ item.orderEndPlace }}</text>
+          </view>
+          <text class="order-card__time">{{ formatTime(item.createTime) }}</text>
+        </view>
+
+        <!-- 操作按钮 -->
+        <view v-if="showActions(item)" class="order-card__actions">
+          <button
+            v-if="item.orderState === 0 && currentTab === 0"
+            class="order-card__btn order-card__btn--cancel"
+            @tap.stop="handleCancel(item.orderId)"
+          >取消订单</button>
+          <button
+            v-if="item.orderState === 1 && currentTab === 0"
+            class="order-card__btn order-card__btn--finish"
+            @tap.stop="handleFinish(item.orderId)"
+          >确认完成</button>
+          <button
+            v-if="item.orderState === 1 && currentTab === 1"
+            class="order-card__btn order-card__btn--finish"
+            @tap.stop="handleFinish(item.orderId)"
+          >完成配送</button>
+          <button
+            v-if="item.orderState === 3"
+            class="order-card__btn order-card__btn--appeal"
+            @tap.stop="handleAppeal(item.orderId)"
+          >申诉</button>
+          <button
+            v-if="item.orderState === 0 && currentTab === 0"
+            class="order-card__btn order-card__btn--chat"
+            @tap.stop="goChat(item)"
+          >联系接单人</button>
+        </view>
+      </view>
+
+      <!-- 空状态 -->
+      <view v-if="!loading && orders.length === 0" class="orders-empty">
+        <text style="font-size: 80rpx">📋</text>
+        <text class="orders-empty__text">暂无订单</text>
+      </view>
+
+      <!-- 加载状态 -->
+      <view v-if="loading" class="orders-loading">
+        <text>加载中...</text>
+      </view>
+      <view v-if="!hasMore && orders.length > 0" class="orders-nomore">
+        <text>— 没有更多了 —</text>
+      </view>
+    </scroll-view>
+
+    <!-- D15修复: 自定义申诉弹窗，替代 showModal editable（部分微信版本不兼容） -->
+    <view v-if="appealDialog.visible" class="appeal-dialog" @tap="closeAppealDialog">
+      <view class="appeal-dialog__content" @tap.stop>
+        <view class="appeal-dialog__title">申诉</view>
+        <textarea
+          class="appeal-dialog__textarea"
+          v-model="appealDialog.reason"
+          placeholder="请输入申诉原因"
+          maxlength="200"
+          :auto-height="true"
+        />
+        <view class="appeal-dialog__actions">
+          <button class="appeal-dialog__btn appeal-dialog__btn--cancel" @tap="closeAppealDialog">取消</button>
+          <button class="appeal-dialog__btn appeal-dialog__btn--confirm" @tap="submitAppeal">提交</button>
+        </view>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref, reactive } from 'vue'
+import Taro, { useLoad, usePullDownRefresh } from '@tarojs/taro'
+import CustomNavBar from '@/components/CustomNavBar.vue'
+import { errandApi } from '@/services/api'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
+
+const tabs = ['我的发布', '我的接取']
+const currentTab = ref(0)
+
+const orders = ref<any[]>([])
+const page = ref(1)
+const pageSize = 10
+const hasMore = ref(true)
+const loading = ref(false)
+
+// D15修复: 自定义申诉弹窗状态
+const appealDialog = reactive({
+  visible: false,
+  orderId: '',
+  reason: '',
+})
+
+useLoad((options) => {
+  if (options?.tab) {
+    currentTab.value = parseInt(options.tab) || 0
+  }
+  loadData(1)
+})
+
+usePullDownRefresh(() => {
+  loadData(1).finally(() => Taro.stopPullDownRefresh())
+})
+
+const loadData = async (p: number) => {
+  if (loading.value) return
+  loading.value = true
+  try {
+    const params: Record<string, unknown> = {
+      page: p,
+      pageSize,
+      role: currentTab.value === 0 ? 'publisher' : 'accepter',
+      schoolId: auth.schoolId,
+    }
+    const res: any = await errandApi.myOrders(params)
+    const records = res?.list || res?.records || []
+    if (p === 1) {
+      orders.value = records
+    } else {
+      orders.value = [...orders.value, ...records]
+    }
+    hasMore.value = records.length === pageSize
+    page.value = p
+  } catch {
+    if (p === 1) orders.value = []
+    Taro.showToast({ title: '加载失败', icon: 'none' })
+  } finally {
+    loading.value = false
+  }
+}
+
+const switchTab = (i: number) => {
+  if (currentTab.value === i) return
+  currentTab.value = i
+  hasMore.value = true
+  loadData(1)
+}
+
+const loadMore = () => {
+  if (hasMore.value && !loading.value) {
+    loadData(page.value + 1)
+  }
+}
+
+const stateText = (s: number): string => {
+  const map: Record<number, string> = {
+    0: '待接单',
+    1: '已接单',
+    2: '进行中',
+    3: '已完成',
+    4: '已取消',
+    5: '申诉中',
+  }
+  return map[s] || '未知'
+}
+
+const showActions = (item: any): boolean => {
+  if (currentTab.value === 0) {
+    return [0, 1, 3].includes(item.orderState)
+  }
+  return [1, 3].includes(item.orderState)
+}
+
+const handleCancel = (orderId: string) => {
+  Taro.showModal({
+    title: '提示',
+    content: '确定取消此订单吗？',
+    success: async (res) => {
+      if (res.confirm) {
+        try {
+          await errandApi.cancel(orderId)
+          Taro.showToast({ title: '已取消', icon: 'none', duration: 800 })
+          updateOrderState(orderId, 4)
+        } catch {
+          Taro.showToast({ title: '操作失败', icon: 'none' })
+        }
+      }
+    },
+  })
+}
+
+const handleFinish = (orderId: string) => {
+  Taro.showModal({
+    title: '提示',
+    content: '确认完成此订单吗？',
+    success: async (res) => {
+      if (res.confirm) {
+        try {
+          await errandApi.finish(orderId)
+          Taro.showToast({ title: '已完成', icon: 'success', duration: 800 })
+          updateOrderState(orderId, 3)
+        } catch {
+          Taro.showToast({ title: '操作失败', icon: 'none' })
+        }
+      }
+    },
+  })
+}
+
+// D15修复: 使用自定义弹窗替代 showModal editable
+const handleAppeal = (orderId: string) => {
+  appealDialog.orderId = orderId
+  appealDialog.reason = ''
+  appealDialog.visible = true
+}
+
+const closeAppealDialog = () => {
+  appealDialog.visible = false
+}
+
+const submitAppeal = async () => {
+  if (!appealDialog.reason.trim()) {
+    Taro.showToast({ title: '请输入申诉原因', icon: 'none' })
+    return
+  }
+  try {
+    await errandApi.appeal(appealDialog.orderId, appealDialog.reason.trim())
+    Taro.showToast({ title: '申诉已提交', icon: 'success', duration: 800 })
+    updateOrderState(appealDialog.orderId, 5)
+    appealDialog.visible = false
+  } catch {
+    Taro.showToast({ title: '操作失败', icon: 'none' })
+  }
+}
+
+const updateOrderState = (orderId: string, state: number) => {
+  const idx = orders.value.findIndex((o) => o.orderId === orderId)
+  if (idx >= 0) {
+    orders.value[idx].orderState = state
+  }
+}
+
+const goDetail = (id: string) => {
+  Taro.navigateTo({ url: `/package_errand/pages/errand-detail/index?id=${id}` })
+}
+
+const goChat = (item: any) => {
+  if (!item.accepterId && !item.riderId) {
+    Taro.showToast({ title: '暂无接单人', icon: 'none' })
+    return
+  }
+  const targetId = item.accepterId || item.riderId
+  const params = `userId=${targetId}&nickName=${encodeURIComponent(item.accepterName || '接单人')}&headimgUrl=&orderId=${item.orderId}`
+  Taro.navigateTo({ url: `/pages/chat/index?${params}` })
+}
+
+const formatTime = (timeStr: string): string => {
+  if (!timeStr) return ''
+  const d = new Date(timeStr)
+  if (isNaN(d.getTime())) return ''
+  const M = d.getMonth() + 1
+  const D = d.getDate()
+  const h = d.getHours()
+  const m = d.getMinutes()
+  const hh = h < 10 ? '0' + h : '' + h
+  const mm = m < 10 ? '0' + m : '' + m
+  return `${M}月${D}日 ${hh}:${mm}`
+}
+</script>
+
+<style lang="scss">
+.my-orders-page {
+  min-height: 100vh;
+  background: #f5f5f5;
+  display: flex;
+  flex-direction: column;
+}
+
+.orders-tabs {
+  display: flex;
+  background: #fff;
+  border-bottom: 1rpx solid #f0f0f0;
+
+  &__item {
+    flex: 1;
+    text-align: center;
+    padding: 24rpx 0;
+    font-size: 28rpx;
+    color: #999;
+    transition: all 0.2s;
+
+    &--active {
+      color: #4f46e5;
+      font-weight: 600;
+      border-bottom: 4rpx solid #4f46e5;
+    }
+  }
+}
+
+.orders-scroll {
+  flex: 1;
+  height: calc(100vh - 200rpx);
+}
+
+.order-card {
+  background: #fff;
+  border-radius: 16rpx;
+  padding: 24rpx;
+  margin: 16rpx;
+
+  &__header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  &__title {
+    font-size: 30rpx;
+    font-weight: 600;
+    color: #1a1a1a;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__state {
+    font-size: 24rpx;
+    padding: 4rpx 16rpx;
+    border-radius: 8rpx;
+    flex-shrink: 0;
+
+    &--0 { background: #fff7e6; color: #fa8c16; }
+    &--1 { background: #e6f7ff; color: #1890ff; }
+    &--2 { background: #f6ffed; color: #52c41a; }
+    &--3 { background: #f0f0f0; color: #999; }
+    &--4 { background: #fff1f0; color: #ff4d4f; }
+    &--5 { background: #fff0f6; color: #eb2f96; }
+  }
+
+  &__content {
+    display: block;
+    font-size: 26rpx;
+    color: #666;
+    margin: 12rpx 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+
+  &__footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+  }
+
+  &__info {
+    display: flex;
+    flex-direction: column;
+    gap: 4rpx;
+  }
+
+  &__price {
+    font-size: 36rpx;
+    color: #ff4d4f;
+    font-weight: 700;
+  }
+
+  &__route {
+    font-size: 22rpx;
+    color: #999;
+  }
+
+  &__time {
+    font-size: 22rpx;
+    color: #ccc;
+  }
+
+  &__actions {
+    display: flex;
+    gap: 16rpx;
+    margin-top: 16rpx;
+    padding-top: 16rpx;
+    border-top: 1rpx solid #f5f5f5;
+  }
+
+  &__btn {
+    flex: 1;
+    height: 64rpx;
+    line-height: 64rpx;
+    font-size: 24rpx;
+    border-radius: 32rpx;
+    border: none;
+    padding: 0;
+
+    &--cancel { background: #f5f5f5; color: #666; }
+    &--finish { background: #4f46e5; color: #fff; }
+    &--appeal { background: #fff0f0; color: #ff4d4f; }
+    &--chat { background: #e6f7ff; color: #1890ff; }
+  }
+}
+
+.orders-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 160rpx 0;
+
+  &__text {
+    font-size: 28rpx;
+    color: #999;
+    margin-top: 16rpx;
+  }
+}
+
+.orders-loading, .orders-nomore {
+  text-align: center;
+  padding: 24rpx;
+  font-size: 22rpx;
+  color: #ccc;
+}
+
+/* D15修复: 申诉弹窗样式 */
+.appeal-dialog {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.5);
+  z-index: 999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  &__content {
+    width: 80%;
+    background: #fff;
+    border-radius: 20rpx;
+    padding: 32rpx;
+  }
+
+  &__title {
+    font-size: 32rpx;
+    font-weight: 600;
+    text-align: center;
+    margin-bottom: 24rpx;
+    color: #333;
+  }
+
+  &__textarea {
+    width: 100%;
+    min-height: 160rpx;
+    background: #f5f5f5;
+    border-radius: 12rpx;
+    padding: 20rpx;
+    font-size: 28rpx;
+    box-sizing: border-box;
+  }
+
+  &__actions {
+    display: flex;
+    gap: 16rpx;
+    margin-top: 24rpx;
+  }
+
+  &__btn {
+    flex: 1;
+    height: 72rpx;
+    line-height: 72rpx;
+    border-radius: 36rpx;
+    font-size: 28rpx;
+    border: none;
+    padding: 0;
+
+    &--cancel { background: #f5f5f5; color: #666; }
+    &--confirm { background: #4f46e5; color: #fff; }
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .my-orders-page { background: #121212; }
+  .orders-tabs { background: #1e1e1e; border-bottom-color: #333; }
+  .orders-tabs__item { color: #666; }
+  .orders-tabs__item--active { color: #818cf8; border-bottom-color: #818cf8; }
+  .order-card { background: #1e1e1e; }
+  .order-card__title { color: #f5f5f5; }
+  .order-card__content { color: #aaa; }
+  .order-card__actions { border-top-color: #333; }
+  .order-card__btn--cancel { background: #2a2a2a; color: #aaa; }
+}
+</style>

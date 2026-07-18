@@ -1,0 +1,93 @@
+<template>
+  <view class="rating-object-page">
+    <CustomNavBar :title="title || '评分对象'" show-back />
+    <!-- 搜索 -->
+    <view class="rating-object-page__search">
+      <input class="rating-object-page__search-input" placeholder="搜索评分对象..." :value="keyword"
+        @input="(e: any) => keyword = e.detail.value" @confirm="search" />
+    </view>
+    <!-- 列表 -->
+    <scroll-view scroll-y class="rating-object-page__scroll" @scrolltolower="loadMore">
+      <view v-for="obj in list" :key="obj.objectId" class="rating-object-page__card"
+        @tap="goDetail(obj.objectId)">
+        <view class="rating-object-page__avatar">
+          <image v-if="obj.avatar" :src="obj.avatar" mode="aspectFill" class="rating-object-page__avatar-img" />
+          <text v-else style="font-size: 40rpx">{{ obj.objectName?.[0] || '?' }}</text>
+        </view>
+        <view class="rating-object-page__info">
+          <text class="rating-object-page__name">{{ obj.objectName }}</text>
+          <view class="rating-object-page__meta">
+            <text class="rating-object-page__score">⭐ {{ obj.avgScore?.toFixed(1) || '暂无' }}</text>
+            <text class="rating-object-page__count">{{ obj.scoreCount || 0 }} 人评分</text>
+          </view>
+        </view>
+        <text class="rating-object-page__arrow">›</text>
+      </view>
+      <view v-if="list.length === 0 && !loading" class="rating-object-page__empty">
+        <text style="font-size: 80rpx">🔍</text>
+        <text class="rating-object-page__empty-text">暂无评分对象</text>
+      </view>
+    </scroll-view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref } from 'vue'
+import Taro, { useLoad, useRouter } from '@tarojs/taro'
+import CustomNavBar from '@/components/CustomNavBar.vue'
+import { ratingApi } from '@/services/api'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
+const router = useRouter()
+const title = ref('')
+const categoryId = ref('')
+const keyword = ref('')
+const list = ref<any[]>([])
+const loading = ref(true)
+
+useLoad(() => {
+  title.value = router.params.title ? (() => { try { return decodeURIComponent(router.params.title) } catch { return router.params.title } })() : '评分对象'
+  categoryId.value = router.params.categoryId || ''
+  loadData()
+})
+
+const loadData = async () => {
+  loading.value = true
+  try {
+    const res = await ratingApi.objectList({
+      schoolId: auth.schoolId,
+      categoryId: Number(categoryId.value) || undefined,
+      keyword: keyword.value || undefined,
+    })
+    list.value = res || []
+  } catch { Taro.showToast({ title: '加载失败', icon: 'none' }) }
+  finally { loading.value = false }
+}
+
+const search = () => loadData()
+const loadMore = () => {}
+const goDetail = (objectId: number) => {
+  Taro.navigateTo({ url: `/package_rating/pages/object-detail/index?objectId=${objectId}` })
+}
+</script>
+
+<style lang="scss">
+.rating-object-page {
+  min-height: 100vh; background: #f5f5f5;
+  &__search { padding: 16rpx 24rpx; background: #fff; }
+  &__search-input { width: 100%; height: 64rpx; background: #f5f5f5; border-radius: 32rpx; padding: 0 24rpx; font-size: 26rpx; }
+  &__scroll { height: calc(100vh - 220rpx); }
+  &__card { display: flex; align-items: center; background: #fff; margin: 12rpx 16rpx; border-radius: 16rpx; padding: 24rpx; }
+  &__avatar { width: 80rpx; height: 80rpx; border-radius: 50%; background: #eef; display: flex; align-items: center; justify-content: center; flex-shrink: 0; overflow: hidden; }
+  &__avatar-img { width: 100%; height: 100%; }
+  &__info { flex: 1; margin-left: 20rpx; }
+  &__name { font-size: 30rpx; font-weight: 600; color: #333; }
+  &__meta { display: flex; gap: 16rpx; margin-top: 8rpx; }
+  &__score { font-size: 26rpx; color: #f59e0b; font-weight: 600; }
+  &__count { font-size: 22rpx; color: #999; }
+  &__arrow { font-size: 36rpx; color: #ccc; }
+  &__empty { display: flex; flex-direction: column; align-items: center; padding: 120rpx 0; }
+  &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
+}
+</style>

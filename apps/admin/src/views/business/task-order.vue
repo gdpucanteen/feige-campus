@@ -1,0 +1,157 @@
+<template>
+  <div>
+    <div class="page-header">
+      <h2>任务订单管理</h2>
+      <el-space>
+        <el-input
+          v-model="keyword"
+          clearable
+          placeholder="搜索关键词"
+          style="width: 200px"
+          @keyup.enter="loadData"
+          @clear="loadData"
+        />
+        <el-button
+          :icon="Refresh"
+          @click="loadData"
+        >
+          刷新
+        </el-button>
+      </el-space>
+    </div>
+    <el-table
+      v-loading="loading"
+      :data="tableData"
+      stripe
+      border
+    >
+      <el-table-column
+        prop="orderId"
+        label="订单ID"
+        width="120"
+        show-overflow-tooltip
+      />
+      <el-table-column
+        prop="title"
+        label="任务标题"
+        min-width="180"
+        show-overflow-tooltip
+      />
+      <el-table-column
+        prop="publisherName"
+        label="发布者"
+        width="120"
+      />
+      <el-table-column
+        prop="accepterName"
+        label="接单者"
+        width="120"
+      />
+      <el-table-column
+        prop="amount"
+        label="金额"
+        width="100"
+      >
+        <template #default="{ row }">
+          <span style="color:#ff4d4f">¥{{ row.amount || 0 }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column
+        prop="state"
+        label="状态"
+        width="100"
+      >
+        <template #default="{ row }">
+          <el-tag :type="stateTagType(row.state)">
+            {{ stateText(row.state) }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column
+        prop="createTime"
+        label="创建时间"
+        width="180"
+      />
+      <el-table-column
+        label="操作"
+        width="160"
+        fixed="right"
+      >
+        <template #default="{ row }">
+          <el-button
+            v-if="row.state === 1"
+            size="small"
+            type="success"
+            @click="handleFinish(row.orderId)"
+          >
+            完成
+          </el-button>
+          <el-button
+            v-if="row.state < 2"
+            size="small"
+            type="danger"
+            @click="handleCancel(row.orderId)"
+          >
+            取消
+          </el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+    <div style="margin-top: 16px; text-align: right">
+      <el-pagination
+        v-model:current-page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        layout="prev, pager, next"
+        @current-change="loadData"
+      />
+    </div>
+  </div>
+</template>
+<script setup lang="ts">
+import { ref, onMounted } from 'vue'
+import { Refresh } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { taskOrderApi } from '@/api'
+import type { TableRecord } from '@/api'
+
+const loading = ref(false)
+const tableData = ref<TableRecord[]>([])
+const page = ref(1)
+const pageSize = ref(20)
+const total = ref(0)
+const keyword = ref('')
+
+const stateText = (s: number) => ({ 0: '待接单', 1: '进行中', 2: '已完成', 3: '已取消' }[s] || '未知')
+const stateTagType = (s: number) => ({ 0: 'info', 1: 'success', 2: 'warning', 3: 'danger' } as const)[s] || 'info'
+
+const loadData = async () => {
+  loading.value = true
+  try {
+    const res: TableRecord = await taskOrderApi.list({ page: page.value, pageSize: pageSize.value, keyword: keyword.value || undefined })
+    tableData.value = res.list || []
+    total.value = res.total || 0
+  } catch { ElMessage.error('加载失败') } finally { loading.value = false }
+}
+
+const handleFinish = async (orderId: string) => {
+  await ElMessageBox.confirm('确定完成此订单吗？', '提示', { type: 'warning' })
+  try {
+    await taskOrderApi.finish(orderId)
+    ElMessage.success('已完成')
+    loadData()
+  } catch { ElMessage.error('操作失败') }
+}
+
+const handleCancel = async (orderId: string) => {
+  await ElMessageBox.confirm('确定取消此订单吗？', '提示', { type: 'warning' })
+  try {
+    await taskOrderApi.cancel(orderId)
+    ElMessage.success('已取消')
+    loadData()
+  } catch { ElMessage.error('操作失败') }
+}
+
+onMounted(loadData)
+</script>
+<style scoped>.page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; } .page-header h2 { font-size: 20px; font-weight: 600; }</style>

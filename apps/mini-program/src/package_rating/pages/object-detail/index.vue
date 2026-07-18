@@ -1,0 +1,144 @@
+<template>
+  <view class="rating-detail-page">
+    <CustomNavBar title="评分详情" show-back />
+    <!-- 对象信息 -->
+    <view class="rating-detail-page__header">
+      <view class="rating-detail-page__avatar">
+        <image v-if="obj.avatar" :src="obj.avatar" mode="aspectFill" class="rating-detail-page__avatar-img" />
+        <text v-else style="font-size: 48rpx">{{ obj.objectName?.[0] || '?' }}</text>
+      </view>
+      <view class="rating-detail-page__info">
+        <text class="rating-detail-page__name">{{ obj.objectName }}</text>
+        <view class="rating-detail-page__score-bar">
+          <text class="rating-detail-page__avg">⭐ {{ obj.avgScore?.toFixed(1) || '暂无' }}</text>
+          <text class="rating-detail-page__count">{{ obj.scoreCount || 0 }} 人评分</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- 评分操作 -->
+    <view class="rating-detail-page__rate-section">
+      <text class="rating-detail-page__rate-label">我来评分</text>
+      <view class="rating-detail-page__stars">
+        <text v-for="s in 5" :key="s" class="rating-detail-page__star"
+          :class="{ 'rating-detail-page__star--active': myScore >= s }"
+          @tap="setScore(s)">★</text>
+      </view>
+      <textarea class="rating-detail-page__textarea" placeholder="写下你的评价..." :value="myComment"
+        @input="(e: any) => myComment = e.detail.value" maxlength="200" />
+      <button class="rating-detail-page__submit-btn" @tap="submitScore" :disabled="submitting">
+        {{ submitting ? '提交中...' : '提交评分' }}
+      </button>
+    </view>
+
+    <!-- 评分列表 -->
+    <view class="rating-detail-page__list">
+      <text class="rating-detail-page__list-title">全部评价 ({{ scoreList.length }})</text>
+      <view v-for="item in scoreList" :key="item.ratingId" class="rating-detail-page__comment">
+        <view class="rating-detail-page__comment-header">
+          <text class="rating-detail-page__comment-user">{{ item.nickname || '匿名用户' }}</text>
+          <text class="rating-detail-page__comment-score">{{ '★'.repeat(item.score) }}</text>
+        </view>
+        <text class="rating-detail-page__comment-text">{{ item.comment || '该用户未填写评价' }}</text>
+        <view class="rating-detail-page__comment-footer">
+          <text class="rating-detail-page__comment-date">{{ item.createTime || '' }}</text>
+          <text class="rating-detail-page__comment-like" @tap="likeScore(item.ratingId)">
+            👍 {{ item.likeCount || 0 }}
+          </text>
+        </view>
+      </view>
+      <view v-if="scoreList.length === 0" class="rating-detail-page__empty">
+        <text>暂无评价，快来抢沙发！</text>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref } from 'vue'
+import Taro, { useLoad, useRouter } from '@tarojs/taro'
+import CustomNavBar from '@/components/CustomNavBar.vue'
+import { ratingApi } from '@/services/api'
+
+const router = useRouter()
+const obj = ref<any>({})
+const scoreList = ref<any[]>([])
+const myScore = ref(0)
+const myComment = ref('')
+const submitting = ref(false)
+
+useLoad(() => {
+  const id = Number(router.params.objectId)
+  if (id) loadDetail(id)
+})
+
+const loadDetail = async (objectId: number) => {
+  try {
+    const [detail, scores] = await Promise.all([
+      ratingApi.objectDetail(objectId),
+      ratingApi.scoreList(objectId),
+    ])
+    obj.value = detail || {}
+    scoreList.value = scores || []
+  } catch { Taro.showToast({ title: '加载失败', icon: 'none' }) }
+}
+
+const setScore = (s: number) => { myScore.value = s }
+
+const submitScore = async () => {
+  if (myScore.value === 0) { Taro.showToast({ title: '请先选择评分', icon: 'none' }); return }
+  submitting.value = true
+  try {
+    await ratingApi.score({
+      objectId: obj.value.objectId,
+      score: myScore.value,
+      comment: myComment.value,
+    })
+    Taro.showToast({ title: '评分成功', icon: 'success' })
+    myScore.value = 0
+    myComment.value = ''
+    loadDetail(obj.value.objectId)
+  } catch { Taro.showToast({ title: '评分失败', icon: 'none' }) }
+  finally { submitting.value = false }
+}
+
+const likeScore = async (ratingId: number) => {
+  try {
+    await ratingApi.scoreLike(ratingId)
+    Taro.showToast({ title: '已点赞', icon: 'success' })
+    loadDetail(obj.value.objectId)
+  } catch { Taro.showToast({ title: '操作失败', icon: 'none' }) }
+}
+</script>
+
+<style lang="scss">
+.rating-detail-page {
+  min-height: 100vh; background: #f5f5f5; padding-bottom: env(safe-area-inset-bottom);
+  &__header { display: flex; align-items: center; padding: 32rpx 24rpx; background: linear-gradient(135deg, #4f46e5, #7c3aed); }
+  &__avatar { width: 120rpx; height: 120rpx; border-radius: 50%; background: rgba(255,255,255,0.3); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+  &__avatar-img { width: 100%; height: 100%; }
+  &__info { margin-left: 24rpx; }
+  &__name { font-size: 36rpx; font-weight: 700; color: #fff; }
+  &__score-bar { display: flex; gap: 16rpx; margin-top: 8rpx; }
+  &__avg { font-size: 28rpx; color: #ffd700; font-weight: 600; }
+  &__count { font-size: 24rpx; color: rgba(255,255,255,0.8); }
+  &__rate-section { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
+  &__rate-label { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
+  &__stars { display: flex; gap: 16rpx; margin-bottom: 16rpx; }
+  &__star { font-size: 56rpx; color: #ddd; }
+  &__star--active { color: #f59e0b; }
+  &__textarea { width: 100%; height: 120rpx; background: #f9f9f9; border-radius: 12rpx; padding: 16rpx; font-size: 26rpx; box-sizing: border-box; }
+  &__submit-btn { width: 100%; height: 80rpx; background: #4f46e5; color: #fff; border-radius: 40rpx; font-size: 28rpx; border: none; margin-top: 16rpx; }
+  &__list { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
+  &__list-title { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
+  &__comment { padding: 16rpx 0; border-bottom: 1rpx solid #f5f5f5; }
+  &__comment-header { display: flex; justify-content: space-between; align-items: center; }
+  &__comment-user { font-size: 26rpx; font-weight: 600; color: #333; }
+  &__comment-score { font-size: 24rpx; color: #f59e0b; }
+  &__comment-text { display: block; font-size: 26rpx; color: #666; margin: 8rpx 0; }
+  &__comment-footer { display: flex; justify-content: space-between; }
+  &__comment-date { font-size: 22rpx; color: #ccc; }
+  &__comment-like { font-size: 22rpx; color: #4f46e5; }
+  &__empty { text-align: center; padding: 48rpx; font-size: 26rpx; color: #ccc; }
+}
+</style>

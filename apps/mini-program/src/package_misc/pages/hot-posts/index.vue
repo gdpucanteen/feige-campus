@@ -1,0 +1,174 @@
+<template>
+  <view class="hot-posts-page">
+    <CustomNavBar title="热榜" show-back />
+
+    <!-- Tab栏 -->
+    <view class="hot-posts-page__tabs">
+      <view
+        v-for="(tab, i) in tabs"
+        :key="i"
+        class="hot-posts-page__tab"
+        :class="{ active: currentTab === i }"
+        @tap="switchTab(i)"
+      >{{ tab.name }}</view>
+    </view>
+
+    <!-- 帖子列表 -->
+    <scroll-view scroll-y class="hot-posts-page__list" @scrolltolower="loadMore">
+      <view class="hot-posts-page__list-inner">
+        <view v-if="loading && list.length === 0" class="hot-posts-page__loading">加载中...</view>
+        <view v-if="!loading && list.length === 0" class="hot-posts-page__empty">暂无热帖</view>
+
+        <view
+          v-for="(item, index) in list"
+          :key="index"
+          class="hot-posts-page__item"
+          @tap="goDetail(item)"
+        >
+          <view class="hot-posts-page__rank" :class="{ top: index < 3 }">{{ index + 1 }}</view>
+          <view class="hot-posts-page__item-body">
+            <view class="hot-posts-page__item-header">
+              <view class="hot-posts-page__item-text">
+                <text v-if="item.title" class="hot-posts-page__item-title">{{ item.title }}</text>
+                <text class="hot-posts-page__item-content">{{ item.contentText }}</text>
+              </view>
+              <image
+                v-if="item.contentUrls && item.contentUrls.length > 0"
+                class="hot-posts-page__item-img"
+                :src="item.contentUrls[0]"
+                mode="aspectFill"
+              />
+            </view>
+            <view class="hot-posts-page__item-footer">
+              <view class="hot-posts-page__item-tag">#{{ item.contentTypeLabel || '帖子' }}</view>
+              <view class="hot-posts-page__item-stats">
+                <text class="hot-posts-page__item-hot">{{ computeHot(item) }}热度</text>
+                <text class="hot-posts-page__item-comment">{{ item.commentNum || 0 }} 评论</text>
+                <text class="hot-posts-page__item-like">{{ item.upNum || 0 }} 点赞</text>
+              </view>
+            </view>
+          </view>
+        </view>
+
+        <view v-if="loading && list.length > 0" class="hot-posts-page__more">加载更多...</view>
+        <view v-if="!loading && !hasMore && list.length > 0" class="hot-posts-page__end">没有更多了</view>
+      </view>
+    </scroll-view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref, reactive } from 'vue'
+import Taro, { useLoad } from '@tarojs/taro'
+import CustomNavBar from '@/components/CustomNavBar.vue'
+import { commonApi, contentApi } from '@/services/api'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
+const loading = ref(false)
+const hasMore = ref(true)
+const currentTab = ref(0)
+const page = ref(1)
+const list = ref<any[]>([])
+
+const tabs = [
+  { name: '本校热榜', type: 'school' },
+  { name: '全站热榜', type: 'global' },
+  { name: '今日榜', type: 'daily' },
+]
+
+const switchTab = (i: number) => {
+  if (currentTab.value === i) return
+  currentTab.value = i
+  page.value = 1
+  hasMore.value = true
+  list.value = []
+  loadData()
+}
+
+const loadData = async () => {
+  if (loading.value) return
+  loading.value = true
+  try {
+    const tab = tabs[currentTab.value]
+    if (tab.type === 'global' || tab.type === 'daily') {
+      // 全站/今日热榜使用 commonApi
+      const res: any = await commonApi.hotContents(auth.schoolId)
+      const items = Array.isArray(res) ? res : (res?.list || [])
+      if (page.value === 1) {
+        list.value = items
+      } else {
+        list.value.push(...items)
+      }
+      hasMore.value = false // commonApi 不分页
+    } else {
+      // 本校热榜使用 contentApi.getHome + hot 排序
+      const res: any = await contentApi.getHome({
+        schoolId: auth.schoolId,
+        page: page.value,
+        pageSize: 20,
+        sort: 'hot',
+      })
+      const items = res?.list || []
+      if (page.value === 1) {
+        list.value = items
+      } else {
+        list.value.push(...items)
+      }
+      hasMore.value = res?.hasMore || false
+    }
+  } catch (e: any) {
+    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } finally {
+    loading.value = false
+  }
+}
+
+const loadMore = () => {
+  if (!hasMore.value || loading.value) return
+  page.value++
+  loadData()
+}
+
+const computeHot = (item: any) => {
+  return (item.commentNum || 0) * 5 + (item.upNum || 0) * 5 + (item.realReadNum || 0) * 5
+}
+
+const goDetail = (item: any) => {
+  Taro.navigateTo({ url: `/pages/content-detail/index?id=${item.contentId || item.id}` })
+}
+
+// 初始加载
+useLoad(() => loadData())
+</script>
+
+<style lang="scss">
+.hot-posts-page {
+  min-height: 100vh; background: #f5f5f5; display: flex; flex-direction: column;
+
+  &__tabs { display: flex; background: #fff; padding: 0 16rpx; border-bottom: 1rpx solid #f0f0f0; }
+  &__tab { flex: 1; text-align: center; padding: 24rpx 0; font-size: 28rpx; color: #666; position: relative; }
+  &__tab.active { color: #4f46e5; font-weight: 600; }
+  &__tab.active::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 48rpx; height: 6rpx; background: #4f46e5; border-radius: 3rpx; }
+
+  &__list { flex: 1; }
+  &__list-inner { padding: 16rpx; }
+  &__loading, &__empty { text-align: center; padding: 80rpx; color: #999; font-size: 28rpx; }
+  &__more, &__end { text-align: center; padding: 24rpx; color: #ccc; font-size: 24rpx; }
+
+  &__item { display: flex; background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
+  &__rank { width: 60rpx; font-size: 36rpx; font-weight: 700; color: #999; flex-shrink: 0; }
+  &__rank.top { color: #ff4d4f; }
+  &__item-body { flex: 1; min-width: 0; }
+  &__item-header { display: flex; justify-content: space-between; }
+  &__item-text { flex: 1; min-width: 0; }
+  &__item-title { font-size: 30rpx; font-weight: 600; color: #333; display: block; margin-bottom: 8rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__item-content { font-size: 26rpx; color: #666; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  &__item-img { width: 180rpx; height: 120rpx; border-radius: 12rpx; margin-left: 16rpx; flex-shrink: 0; }
+  &__item-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 16rpx; }
+  &__item-tag { background: #f3fbf0; color: #68c778; font-size: 22rpx; padding: 6rpx 16rpx; border-radius: 6rpx; }
+  &__item-stats { display: flex; gap: 16rpx; }
+  &__item-hot { color: #ff9d93; font-weight: 600; font-size: 24rpx; }
+  &__item-comment, &__item-like { color: #bababa; font-size: 24rpx; }
+}
+</style>

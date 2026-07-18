@@ -1,0 +1,109 @@
+package com.feige.service.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.feige.common.exception.BusinessException;
+import com.feige.common.result.ErrorCode;
+import com.feige.common.utils.IdUtils;
+import com.feige.service.entity.Sign;
+import com.feige.service.mapper.SignMapper;
+import com.feige.service.service.ScoreRecordService;
+import com.feige.service.service.SignService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * 签到打卡服务实现
+ * 修复Bug#20: 业务逻辑从Controller提取至Service层
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class SignServiceImpl extends ServiceImpl<SignMapper, Sign> implements SignService {
+
+    private final ScoreRecordService scoreRecordService;
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> dailySign(String userId) {
+        // 检查今日是否已签到
+        Sign todaySign = getOne(new LambdaQueryWrapper<Sign>()
+                .eq(Sign::getUserId, userId)
+                .last("AND DATE(sign_time) = CURDATE()"));
+        if (todaySign != null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "今日已签到");
+        }
+
+        // 查询昨日签到记录，计算连续天数
+        Sign yesterdaySign = getOne(new LambdaQueryWrapper<Sign>()
+                .eq(Sign::getUserId, userId)
+                .last("AND DATE(sign_time) = DATE_SUB(CURDATE(), INTERVAL 1 DAY)"));
+        int consecutiveDays = yesterdaySign != null
+                ? (yesterdaySign.getConsecutiveDays() != null ? yesterdaySign.getConsecutiveDays() + 1 : 1)
+                : 1;
+
+        // 计算奖励积分: 基础1分 + 连续签到加成
+        int rewardScore = 1;
+        if (consecutiveDays >= 7) rewardScore = 3;
+        else if (consecutiveDays >= 3) rewardScore = 2;
+
+        // 写签到记录
+        // 修复Bug#10: 并发请求可能同时通过"今日已签到"检查，使用try-catch捕获唯一约束冲突
+        Sign sign = new Sign();
+        sign.setId(IdUtils.generateId());
+        sign.setUserId(userId);
+        sign.setSignTime(LocalDateTime.now());
+        sign.setConsecutiveDays(consecutiveDays);
+        sign.setRewardScore(rewardScore);
+        sign.setCreateTime(LocalDateTime.now());
+        try {
+            save(sign);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // 并发签到：唯一约束拦截，返回已签到
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "今日已签到");
+        }
+
+        // 发放积分 (actionType=6 表示签到)
+        scoreRecordService.addScore(userId, 6, null, rewardScore);
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("consecutiveDays", consecutiveDays);
+        result.put("rewardScore", rewardScore);
+        result.put("signTime", sign.getSignTime());
+
+        log.info("用户签到: userId={}, consecutiveDays={}, reward={}", userId, consecutiveDays, rewardScore);
+        return result;
+    }
+
+    @Override
+    public Map<String, Object> getSignStatus(String userId) {
+        Sign todaySign = getOne(new LambdaQueryWrapper<Sign>()
+                .eq(Sign::getUserId, userId)
+                .last("AND DATE(sign_time) = CURDATE()"));
+
+        Sign latestSign = getOne(new LambdaQueryWrapper<Sign>()
+                .eq(Sign::getUserId, userId)
+                .orderByDesc(Sign::getSignTime)
+                .last("LIMIT 1"));
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("signedToday", todaySign != null);
+        result.put("consecutiveDays", latestSign != null ? latestSign.getConsecutiveDays() : 0);
+        return result;
+    }
+
+    @Override
+    public Page<Sign> pageSignRecords(int page, int pageSize, String userId) {
+        var p = new Page<Sign>(page, pageSize);
+        return page(p, new LambdaQueryWrapper<Sign>()
+                .eq(Sign::getUserId, userId)
+                .orderByDesc(Sign::getSignTime));
+    }
+}

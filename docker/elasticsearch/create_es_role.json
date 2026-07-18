@@ -1,0 +1,12 @@
+-- M3修复: 创建ES应用角色（仅限读写索引，无集群管理权限）
+-- 执行: curl -u elastic:${ES_PASSWORD} -X PUT "localhost:9200/_security/role/feige_app_role" -H "Content-Type: application/json" -d @create_es_role.json
+
+{
+  "cluster": ["monitor_health"],
+  "indices": [
+    {
+      "names": ["feige_*"],
+      "privileges": ["read", "write", "create_index", "delete_index", "manage"]
+    }
+  ]
+}

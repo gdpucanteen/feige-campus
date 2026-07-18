@@ -1,0 +1,157 @@
+<template>
+  <view class="exchange-page">
+    <CustomNavBar title="积分兑换" show-back />
+
+    <!-- 积分显示 -->
+    <view class="exchange-page__score">
+      <view class="exchange-page__score-info">
+        <text class="exchange-page__score-label">当前积分</text>
+        <text class="exchange-page__score-value">{{ myScore }}</text>
+      </view>
+      <button class="exchange-page__records-btn" @tap="goRecords">兑换记录</button>
+    </view>
+
+    <!-- 商品列表 -->
+    <view v-if="loading && itemList.length === 0" class="exchange-page__loading">
+      <text>加载中...</text>
+    </view>
+
+    <view v-else-if="!loading && itemList.length === 0" class="exchange-page__empty">
+      <text style="font-size: 80rpx">🎁</text>
+      <text class="exchange-page__empty-text">暂无可兑换商品</text>
+    </view>
+
+    <scroll-view v-else scroll-y class="exchange-page__list" @scrolltolower="loadMore">
+      <view v-for="item in itemList" :key="item.id" class="exchange-page__card">
+        <image
+          class="exchange-page__card-img"
+          :src="item.imageUrl || defaultImg"
+          mode="aspectFill"
+        />
+        <view class="exchange-page__card-info">
+          <text class="exchange-page__card-name">{{ item.name }}</text>
+          <text v-if="item.description" class="exchange-page__card-desc">{{ item.description }}</text>
+          <view class="exchange-page__card-meta">
+            <text class="exchange-page__card-points">🏅 {{ item.pointsRequired }} 积分</text>
+            <text class="exchange-page__card-stock">库存: {{ item.stock }}</text>
+          </view>
+          <button
+            class="exchange-page__btn"
+            :class="{ 'exchange-page__btn--disabled': item.stock <= 0 || myScore < item.pointsRequired }"
+            :disabled="item.stock <= 0 || myScore < item.pointsRequired"
+            @tap="handleRedeem(item)"
+          >
+            {{ item.stock <= 0 ? '已兑完' : myScore < item.pointsRequired ? '积分不足' : '兑换' }}
+          </button>
+        </view>
+      </view>
+      <view v-if="!hasMore" class="exchange-page__end"><text>没有更多了~</text></view>
+    </scroll-view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref } from 'vue'
+import Taro, { useLoad } from '@tarojs/taro'
+import CustomNavBar from '@/components/CustomNavBar.vue'
+import { exchangeApi, scoreApi, type ExchangeItem } from '@/services/api'
+
+const loading = ref(true)
+const myScore = ref(0)
+const itemList = ref<ExchangeItem[]>([])
+const page = ref(1)
+const hasMore = ref(true)
+
+const defaultImg = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill="%23f0f0f0"/><text x="50" y="60" font-size="30" text-anchor="middle" fill="%23ccc">礼品</text></svg>'
+
+useLoad(async () => {
+  await loadData()
+})
+
+const loadData = async (isLoadMore = false) => {
+  if (!isLoadMore) {
+    page.value = 1
+    loading.value = true
+    hasMore.value = true
+  }
+  try {
+    // 并行加载积分和商品列表
+    const [scoreRes, itemsRes] = await Promise.all([
+      scoreApi.balance().catch(() => 0),
+      exchangeApi.items(page.value, 10),
+    ])
+    myScore.value = typeof scoreRes === 'number' ? scoreRes : 0
+    const list = itemsRes?.list || []
+    if (isLoadMore) {
+      itemList.value = [...itemList.value, ...list]
+    } else {
+      itemList.value = list
+    }
+    hasMore.value = list.length >= 10
+  } catch (e: any) {
+    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } finally {
+    loading.value = false
+  }
+}
+
+const handleRedeem = (item: ExchangeItem) => {
+  Taro.showModal({
+    title: '确认兑换',
+    content: `确认使用 ${item.pointsRequired} 积分兑换「${item.name}」？`,
+    confirmText: '确认兑换',
+    success: async (res) => {
+      if (res.confirm) {
+        Taro.showLoading({ title: '兑换中...' })
+        try {
+          await exchangeApi.redeem(item.id)
+          Taro.hideLoading()
+          Taro.showToast({ title: '兑换成功', icon: 'success' })
+          // 刷新积分和列表
+          myScore.value -= item.pointsRequired
+          item.stock -= 1
+        } catch (e: any) {
+          Taro.hideLoading()
+          Taro.showToast({ title: e?.message || '兑换失败', icon: 'none' })
+        }
+      }
+    },
+  })
+}
+
+const loadMore = () => {
+  if (hasMore.value && !loading.value) {
+    page.value++
+    loadData(true)
+  }
+}
+
+const goRecords = () => {
+  Taro.navigateTo({ url: '/package_misc/pages/exchange-records/index' })
+}
+</script>
+
+<style lang="scss">
+.exchange-page {
+  min-height: 100vh; background: #f5f5f5;
+  &__score { display: flex; align-items: center; justify-content: space-between; padding: 32rpx 24rpx; background: linear-gradient(135deg, #4f46e5, #7c3aed); }
+  &__score-info { display: flex; flex-direction: column; gap: 8rpx; }
+  &__score-label { font-size: 24rpx; color: rgba(255,255,255,0.8); }
+  &__score-value { font-size: 48rpx; font-weight: 700; color: #fff; }
+  &__records-btn { background: rgba(255,255,255,0.2); color: #fff; border: none; font-size: 24rpx; padding: 8rpx 24rpx; border-radius: 24rpx; }
+  &__list { height: calc(100vh - 200rpx); padding: 16rpx; }
+  &__card { display: flex; background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
+  &__card-img { width: 160rpx; height: 160rpx; border-radius: 12rpx; flex-shrink: 0; background: #f5f5f5; }
+  &__card-info { flex: 1; margin-left: 24rpx; display: flex; flex-direction: column; gap: 8rpx; }
+  &__card-name { font-size: 30rpx; font-weight: 600; color: #333; }
+  &__card-desc { font-size: 24rpx; color: #999; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  &__card-meta { display: flex; gap: 16rpx; align-items: center; }
+  &__card-points { font-size: 28rpx; color: #ff6b35; font-weight: 600; }
+  &__card-stock { font-size: 22rpx; color: #bbb; }
+  &__btn { align-self: flex-start; background: #4f46e5; color: #fff; border: none; font-size: 24rpx; padding: 0 24rpx; height: 56rpx; line-height: 56rpx; border-radius: 28rpx; }
+  &__btn--disabled { background: #ccc; color: #fff; }
+  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: #999; font-size: 28rpx; }
+  &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
+  &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: #ccc; }
+}
+</style>

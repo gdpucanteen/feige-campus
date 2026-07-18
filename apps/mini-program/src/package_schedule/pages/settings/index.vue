@@ -1,0 +1,246 @@
+<template>
+  <view class="settings-page">
+    <CustomNavBar title="时间表设置" show-back />
+
+    <!-- 时间表名称 -->
+    <view class="settings-page__section">
+      <text class="settings-page__label">时间表名称</text>
+      <input class="settings-page__input" v-model="form.name" placeholder="请输入名称" />
+    </view>
+
+    <!-- 快捷设置 -->
+    <view class="settings-page__section-title">快捷设置</view>
+    <view class="settings-page__section">
+      <view class="settings-page__item" @tap="setLessonDuration">
+        <text>每节课上课时长</text>
+        <view class="settings-page__right">
+          <text>{{ form.lessonDuration }}分钟</text>
+          <text class="settings-page__arrow">›</text>
+        </view>
+      </view>
+      <view class="settings-page__item" @tap="setBreakDuration">
+        <text>课间休息时长</text>
+        <view class="settings-page__right">
+          <text>{{ form.breakDuration }}分钟</text>
+          <text class="settings-page__arrow">›</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- 各时段课程 -->
+    <view v-for="slot in slots" :key="slot.key" class="settings-page__section">
+      <view class="settings-page__slot-header">
+        <text class="settings-page__slot-icon">{{ slot.icon }}</text>
+        <text class="settings-page__slot-label">{{ slot.label }}课程节数</text>
+        <view class="settings-page__counter">
+          <view class="settings-page__counter-btn" @tap="adjustCount(slot.key, -1)">－</view>
+          <text class="settings-page__counter-num">{{ getPeriods(slot.key).length }}</text>
+          <view class="settings-page__counter-btn" @tap="adjustCount(slot.key, 1)">＋</view>
+        </view>
+      </view>
+      <view class="settings-page__lesson" v-for="(lesson, idx) in getPeriods(slot.key)" :key="lesson.period" @tap="editLessonTime(slot.key, idx)">
+        <text>第{{ lesson.period }}节课</text>
+        <view class="settings-page__right">
+          <text>{{ lesson.startTime }}-{{ lesson.endTime }}</text>
+          <text class="settings-page__arrow">›</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- 底部按钮 -->
+    <view class="settings-page__bottom">
+      <button class="settings-page__save-btn" @tap="handleSave">保存并使用</button>
+    </view>
+
+    <!-- 时间选择弹窗 -->
+    <view v-if="timePickerVisible" class="settings-page__modal" @tap="timePickerVisible = false">
+      <view class="settings-page__modal-content" @tap.stop>
+        <view class="settings-page__modal-title">设置时间</view>
+        <view class="settings-page__modal-row">
+          <text>开始时间</text>
+          <picker mode="time" @change="(e: any) => editingLesson.startTime = e.detail.value" :value="editingLesson.startTime">
+            <view class="settings-page__time-picker">{{ editingLesson.startTime || '选择时间' }}</view>
+          </picker>
+        </view>
+        <view class="settings-page__modal-row">
+          <text>结束时间</text>
+          <picker mode="time" @change="(e: any) => editingLesson.endTime = e.detail.value" :value="editingLesson.endTime">
+            <view class="settings-page__time-picker">{{ editingLesson.endTime || '选择时间' }}</view>
+          </picker>
+        </view>
+        <view class="settings-page__modal-actions">
+          <button @tap="timePickerVisible = false">取消</button>
+          <button class="settings-page__modal-confirm" @tap="confirmTime">确认</button>
+        </view>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref, reactive } from 'vue'
+import Taro from '@tarojs/taro'
+import CustomNavBar from '@/components/CustomNavBar.vue'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
+
+const timePickerVisible = ref(false)
+const editingKey = ref('')
+const editingIndex = ref(-1)
+const editingLesson = reactive({ startTime: '', endTime: '' })
+
+const form = reactive({
+  name: '默认时间表',
+  lessonDuration: 45,
+  breakDuration: 10,
+})
+
+const slots = [
+  { key: 'morning', label: '上午', icon: '🌅' },
+  { key: 'afternoon', label: '下午', icon: '☀️' },
+  { key: 'evening', label: '晚上', icon: '🌙' },
+]
+
+const periodsMap = reactive<Record<string, Array<{ slot: string; period: number; startTime: string; endTime: string }>>>({
+  morning: [
+    { slot: 'morning', period: 1, startTime: '08:20', endTime: '09:05' },
+    { slot: 'morning', period: 2, startTime: '09:10', endTime: '09:55' },
+    { slot: 'morning', period: 3, startTime: '10:15', endTime: '11:00' },
+    { slot: 'morning', period: 4, startTime: '11:05', endTime: '11:50' },
+  ],
+  afternoon: [
+    { slot: 'afternoon', period: 5, startTime: '13:30', endTime: '14:15' },
+    { slot: 'afternoon', period: 6, startTime: '14:20', endTime: '15:05' },
+  ],
+  evening: [
+    { slot: 'evening', period: 7, startTime: '18:30', endTime: '19:15' },
+    { slot: 'evening', period: 8, startTime: '19:20', endTime: '20:05' },
+  ],
+})
+
+const getPeriods = (key: string) => periodsMap[key] || []
+
+const adjustCount = (key: string, delta: number) => {
+  const arr = periodsMap[key]
+  if (delta > 0) {
+    const last = arr[arr.length - 1]
+    const [sh, sm] = last.endTime.split(':').map(Number)
+    const startMin = sh * 60 + sm + form.breakDuration
+    const endMin = startMin + form.lessonDuration
+    // D31修复: 校验结束时间不超过24:00
+    if (endMin >= 24 * 60) {
+      Taro.showToast({ title: '已超出当天时间范围', icon: 'none' })
+      return
+    }
+    arr.push({
+      slot: key,
+      period: last.period + 1,
+      startTime: `${String(Math.floor(startMin / 60)).padStart(2, '0')}:${String(startMin % 60).padStart(2, '0')}`,
+      endTime: `${String(Math.floor(endMin / 60)).padStart(2, '0')}:${String(endMin % 60).padStart(2, '0')}`,
+    })
+  } else {
+    if (arr.length > 1) arr.pop()
+  }
+}
+
+const editLessonTime = (key: string, idx: number) => {
+  editingKey.value = key
+  editingIndex.value = idx
+  const lesson = periodsMap[key][idx]
+  editingLesson.startTime = lesson.startTime
+  editingLesson.endTime = lesson.endTime
+  timePickerVisible.value = true
+}
+
+// D31修复: 校验时间合法性
+const confirmTime = () => {
+  if (!editingLesson.startTime || !editingLesson.endTime) {
+    Taro.showToast({ title: '请选择起止时间', icon: 'none' })
+    return
+  }
+  // 校验结束时间 > 开始时间
+  const [sh, sm] = editingLesson.startTime.split(':').map(Number)
+  const [eh, em] = editingLesson.endTime.split(':').map(Number)
+  if (eh * 60 + em <= sh * 60 + sm) {
+    Taro.showToast({ title: '结束时间必须晚于开始时间', icon: 'none' })
+    return
+  }
+  if (editingKey.value && editingIndex.value >= 0) {
+    periodsMap[editingKey.value][editingIndex.value].startTime = editingLesson.startTime
+    periodsMap[editingKey.value][editingIndex.value].endTime = editingLesson.endTime
+  }
+  timePickerVisible.value = false
+}
+
+const setLessonDuration = () => {
+  Taro.showActionSheet({
+    itemList: ['40分钟', '45分钟', '50分钟', '60分钟'],
+    success: (res) => {
+      form.lessonDuration = [40, 45, 50, 60][res.tapIndex]
+    }
+  })
+}
+
+const setBreakDuration = () => {
+  Taro.showActionSheet({
+    itemList: ['5分钟', '10分钟', '15分钟', '20分钟'],
+    success: (res) => {
+      form.breakDuration = [5, 10, 15, 20][res.tapIndex]
+    }
+  })
+}
+
+const handleSave = async () => {
+  if (!form.name) { Taro.showToast({ title: '请输入名称', icon: 'none' }); return }
+  // 修复V8: 调用后端API保存时间表设置
+  try {
+    await Taro.request({
+      url: `${process.env.TARO_APP_API || ''}/v1/common/admin/config/time_schedule`,
+      method: 'PUT',
+      header: {
+        Authorization: `Bearer ${auth.accessToken || ''}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      data: {
+        configValue: JSON.stringify(form),
+        description: '时间表设置: ' + form.name,
+      },
+    })
+    Taro.showToast({ title: '保存成功', icon: 'success' })
+    setTimeout(() => Taro.navigateBack(), 1000)
+  } catch (e: any) {
+    Taro.showToast({ title: e?.message || '保存失败', icon: 'none' })
+  }
+}
+</script>
+
+<style lang="scss">
+.settings-page { min-height: 100vh; background: #f5f5f5; padding-bottom: 160rpx; }
+.settings-page__section { background: #fff; border-radius: 16rpx; padding: 0 24rpx; margin: 16rpx; }
+.settings-page__section-title { font-size: 28rpx; font-weight: 600; color: #666; padding: 16rpx 24rpx 0; }
+.settings-page__label { font-size: 28rpx; color: #333; display: block; padding: 24rpx 0 8rpx; }
+.settings-page__input { width: 100%; height: 72rpx; background: #f5f5f5; border-radius: 12rpx; padding: 0 24rpx; font-size: 28rpx; box-sizing: border-box; margin-bottom: 24rpx; }
+.settings-page__item { display: flex; justify-content: space-between; align-items: center; padding: 28rpx 0; border-bottom: 1rpx solid #f5f5f5; font-size: 28rpx; color: #333; }
+.settings-page__item:last-child { border: none; }
+.settings-page__right { display: flex; align-items: center; gap: 8rpx; color: #999; font-size: 26rpx; }
+.settings-page__arrow { font-size: 32rpx; }
+.settings-page__slot-header { display: flex; align-items: center; padding: 24rpx 0; }
+.settings-page__slot-icon { font-size: 36rpx; margin-right: 12rpx; }
+.settings-page__slot-label { flex: 1; font-size: 28rpx; font-weight: 600; color: #333; }
+.settings-page__counter { display: flex; align-items: center; gap: 16rpx; }
+.settings-page__counter-btn { width: 56rpx; height: 56rpx; border-radius: 50%; background: #f5f5f5; text-align: center; line-height: 56rpx; font-size: 32rpx; color: #4f46e5; }
+.settings-page__counter-num { font-size: 30rpx; font-weight: 600; min-width: 40rpx; text-align: center; }
+.settings-page__lesson { display: flex; justify-content: space-between; align-items: center; padding: 24rpx 0; border-bottom: 1rpx solid #f5f5f5; font-size: 26rpx; color: #666; }
+.settings-page__lesson:last-child { border: none; }
+.settings-page__bottom { position: fixed; bottom: 0; left: 0; right: 0; padding: 24rpx; background: #fff; box-shadow: 0 -4rpx 16rpx rgba(0,0,0,0.06); }
+.settings-page__save-btn { width: 100%; height: 88rpx; background: #4f46e5; color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; }
+.settings-page__modal { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 999; }
+.settings-page__modal-content { width: 80%; background: #fff; border-radius: 24rpx; padding: 32rpx; }
+.settings-page__modal-title { font-size: 32rpx; font-weight: 700; text-align: center; margin-bottom: 24rpx; }
+.settings-page__modal-row { display: flex; justify-content: space-between; align-items: center; padding: 20rpx 0; }
+.settings-page__time-picker { background: #f5f5f5; padding: 12rpx 24rpx; border-radius: 12rpx; font-size: 28rpx; }
+.settings-page__modal-actions { display: flex; gap: 16rpx; margin-top: 24rpx; }
+.settings-page__modal-actions button { flex: 1; height: 72rpx; border-radius: 36rpx; font-size: 28rpx; }
+.settings-page__modal-confirm { background: #4f46e5; color: #fff; }
+</style>

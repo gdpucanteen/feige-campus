@@ -1,0 +1,370 @@
+<template>
+  <view class="publish-party">
+    <CustomNavBar title="发布组局" show-back />
+    <scroll-view scroll-y class="form-scroll">
+      <!-- 组局分类 -->
+      <view class="card">
+        <view class="card__head">
+          <text class="card__title">选择主题</text>
+          <view class="card__count">
+            <text class="card__count-label">已攒</text>
+            <text class="card__count-num">{{ totalPeople }}</text>
+            <text class="card__count-label">人</text>
+          </view>
+        </view>
+        <view class="topic-list">
+          <view
+            v-for="item in kindList"
+            :key="item.kindId"
+            class="topic"
+            :class="{ 'topic--active': form.kindId === item.kindId }"
+            @tap="selectKind(item)"
+          >
+            <text>{{ item.kindName }}</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 活动详情 -->
+      <text class="section-title">活动详情</text>
+      <view class="card card--detail">
+        <textarea
+          class="textarea"
+          v-model="form.detail"
+          placeholder="请输入详情,如时间地点和内容"
+          placeholder-style="color:#AAAAAA"
+          :maxlength="2000"
+        />
+        <!-- 图片上传 -->
+        <view class="upload-area">
+          <view class="upload-item" v-for="(img, idx) in imageList" :key="idx">
+            <image :src="img" mode="aspectFill" class="upload-img" @tap="previewImage(idx)" />
+            <text class="upload-del" @tap="removeImage(idx)">✕</text>
+          </view>
+          <view v-if="imageList.length < 9" class="upload-add" @tap="chooseImage">
+            <text class="upload-add-icon">+</text>
+            <text class="upload-add-text">添加图片</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 活动地点 -->
+      <view class="form-row">
+        <text class="form-label">活动地点</text>
+        <input class="form-input" v-model="form.address" placeholder="请输入活动地点" />
+      </view>
+
+      <!-- 人数限制 -->
+      <view class="form-row">
+        <text class="form-label">活动人数</text>
+        <view class="num-control">
+          <text class="num-btn" @tap="changeNum(-1)">−</text>
+          <text class="num-val">{{ form.num }}</text>
+          <text class="num-btn" @tap="changeNum(1)">+</text>
+        </view>
+      </view>
+
+      <!-- 性别限制 -->
+      <view class="form-row" @tap="showSexPicker = true">
+        <text class="form-label">性别限制</text>
+        <view class="picker-value">
+          <text>{{ form.sexType || '不限性别' }}</text>
+          <text class="picker-arrow">›</text>
+        </view>
+      </view>
+
+      <!-- 活动时间 -->
+      <view class="form-row" @tap="showTimePicker = true">
+        <text class="form-label">活动时间</text>
+        <view class="picker-value">
+          <text>{{ form.time ? formatTime(form.time) : '请选择时间' }}</text>
+          <text class="picker-arrow">›</text>
+        </view>
+      </view>
+
+      <!-- 支付方式 -->
+      <view class="form-row" @tap="showPayPicker = true">
+        <text class="form-label">支付方式</text>
+        <view class="picker-value">
+          <text>{{ form.payType || '请选择方式' }}</text>
+          <text class="picker-arrow">›</text>
+        </view>
+      </view>
+    </scroll-view>
+
+    <!-- 底部提交 -->
+    <view class="footer">
+      <button class="submit-btn" :loading="submitting" @tap="handleSubmit">确定发布</button>
+    </view>
+
+    <!-- 性别选择 -->
+    <view v-if="showSexPicker" class="mask" @tap="showSexPicker = false">
+      <view class="sheet" @tap.stop>
+        <view class="sheet__title">选择性别限制</view>
+        <view class="sheet__item" @tap="pickSex(0, '不限性别')">不限性别</view>
+        <view class="sheet__item" @tap="pickSex(1, '限性别')">限性别</view>
+        <view class="sheet__cancel" @tap="showSexPicker = false">取消</view>
+      </view>
+    </view>
+
+    <!-- 支付方式选择 -->
+    <view v-if="showPayPicker" class="mask" @tap="showPayPicker = false">
+      <view class="sheet" @tap.stop>
+        <view class="sheet__title">选择支付方式</view>
+        <view class="sheet__item" @tap="pickPay('AA制')">AA制</view>
+        <view class="sheet__item" @tap="pickPay('发起人')">发起人</view>
+        <view class="sheet__item" @tap="pickPay('应邀人')">应邀人</view>
+        <view class="sheet__cancel" @tap="showPayPicker = false">取消</view>
+      </view>
+    </view>
+
+    <!-- 时间选择 -->
+    <view v-if="showTimePicker" class="mask" @tap="showTimePicker = false">
+      <view class="sheet" @tap.stop>
+        <view class="sheet__title">选择活动时间</view>
+        <picker mode="date" @change="onDateChange" class="full-picker">
+          <view class="picker-row">📅 日期: {{ tempDate || '请选择' }}</view>
+        </picker>
+        <picker mode="time" @change="onTimeChange" class="full-picker">
+          <view class="picker-row">🕐 时间: {{ tempTime || '请选择' }}</view>
+        </picker>
+        <view class="sheet__item sheet__item--confirm" @tap="confirmTime">确认</view>
+        <view class="sheet__cancel" @tap="showTimePicker = false">取消</view>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref, reactive } from 'vue'
+import Taro, { useLoad } from '@tarojs/taro'
+import CustomNavBar from '@/components/CustomNavBar.vue'
+import { partyApi, ossApi } from '@/services/api'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
+const submitting = ref(false)
+const totalPeople = ref(0)
+const kindList = ref<any[]>([])
+const imageList = ref<string[]>([])
+const showSexPicker = ref(false)
+const showPayPicker = ref(false)
+const showTimePicker = ref(false)
+const tempDate = ref('')
+const tempTime = ref('')
+
+const form = reactive({
+  title: '',
+  kindId: null as number | null,
+  detail: '',
+  time: '' as string,
+  address: '',
+  sexId: 0,
+  sexType: '',
+  payType: '',
+  num: 1,
+  manNum: 0,
+  womanNum: 0,
+  images: '',
+})
+
+useLoad(() => {
+  loadKindList()
+  loadTotalPeople()
+})
+
+const loadKindList = async () => {
+  try {
+    const res = await partyApi.kindList(auth.schoolId)
+    kindList.value = res as unknown[] || []
+  } catch { Taro.showToast({ title: '分类加载失败', icon: 'none' }) }
+}
+
+const loadTotalPeople = async () => {
+  try {
+    totalPeople.value = (await partyApi.totalPeople(auth.schoolId) as number) || 0
+  } catch (e) { console.warn('发布失败', e) }
+}
+
+const selectKind = (item: any) => {
+  form.kindId = item.kindId
+  form.title = item.kindName
+}
+
+const changeNum = (delta: number) => {
+  const val = form.num + delta
+  if (val < 1) { Taro.showToast({ title: '最少1人', icon: 'none' }); return }
+  form.num = val
+}
+
+const pickSex = (sexId: number, sexType: string) => {
+  form.sexId = sexId
+  form.sexType = sexType
+  showSexPicker.value = false
+}
+
+const pickPay = (payType: string) => {
+  form.payType = payType
+  showPayPicker.value = false
+}
+
+const onDateChange = (e: any) => { tempDate.value = e.detail.value }
+const onTimeChange = (e: any) => { tempTime.value = e.detail.value }
+const confirmTime = () => {
+  if (!tempDate.value || !tempTime.value) {
+    Taro.showToast({ title: '请选择日期和时间', icon: 'none' }); return
+  }
+  form.time = `${tempDate.value} ${tempTime.value}`
+  showTimePicker.value = false
+}
+
+const formatTime = (t: string) => t
+
+const chooseImage = () => {
+  Taro.chooseImage({
+    count: 9 - imageList.value.length,
+    sizeType: ['compressed'],
+    success: async (res) => {
+      for (const path of res.tempFilePaths) {
+        try {
+          Taro.showLoading({ title: '上传中...' })
+          const url = await ossApi.uploadImage(path, 'party')
+          imageList.value.push(url)
+        } catch { Taro.showToast({ title: '上传失败', icon: 'none' }) }
+        finally { Taro.hideLoading() }
+      }
+    }
+  })
+}
+
+const removeImage = (idx: number) => { imageList.value.splice(idx, 1) }
+
+const previewImage = (idx: number) => {
+  Taro.previewImage({ urls: imageList.value, current: imageList.value[idx] })
+}
+
+const handleSubmit = async () => {
+  if (!form.kindId) { Taro.showToast({ title: '请选择主题', icon: 'none' }); return }
+  if (!form.time) { Taro.showToast({ title: '请选择活动时间', icon: 'none' }); return }
+  if (!form.detail) { Taro.showToast({ title: '请输入活动详情', icon: 'none' }); return }
+  if (!form.payType) { Taro.showToast({ title: '请选择支付方式', icon: 'none' }); return }
+
+  submitting.value = true
+  try {
+    await partyApi.create({
+      title: form.title,
+      kindId: form.kindId,
+      detail: form.detail,
+      time: form.time,
+      address: form.address,
+      sexId: form.sexId,
+      sexType: form.sexType,
+      payType: form.payType,
+      num: form.num,
+      manNum: form.manNum,
+      womanNum: form.womanNum,
+      images: imageList.value.join(','),
+    })
+    Taro.showToast({ title: '发布成功', icon: 'success' })
+    setTimeout(() => Taro.navigateBack(), 1000)
+  } catch { Taro.showToast({ title: '发布失败', icon: 'none' }) }
+  finally { submitting.value = false }
+}
+</script>
+
+<style lang="scss">
+.publish-party { min-height: 100vh; background: #f6f8fb; }
+.form-scroll { height: calc(100vh - 200rpx); padding-bottom: 160rpx; }
+
+.card {
+  margin: 16rpx; padding: 28rpx; border-radius: 20rpx; background: #fff;
+  box-shadow: 0 4rpx 16rpx rgba(0,0,0,0.04);
+  &__head { display: flex; justify-content: space-between; align-items: center; }
+  &__title { font-size: 30rpx; font-weight: 700; color: #111827; }
+  &__count {
+    display: flex; align-items: baseline; padding: 6rpx 16rpx;
+    border-radius: 999rpx; background: #eef6ff;
+  }
+  &__count-label { font-size: 22rpx; color: #5f6b7a; }
+  &__count-num { margin: 0 4rpx; font-size: 30rpx; font-weight: 800; color: #4f46e5; }
+  &--detail { padding: 0; overflow: hidden; }
+}
+
+.section-title { display: block; margin: 24rpx 20rpx 14rpx; font-size: 30rpx; font-weight: 700; color: #111827; }
+
+.topic-list { display: flex; flex-wrap: wrap; gap: 14rpx; margin-top: 18rpx; }
+.topic {
+  height: 60rpx; padding: 0 18rpx; border-radius: 999rpx;
+  background: #f3f6fb; color: #5f6b7a;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 24rpx; font-weight: 600;
+}
+.topic--active { background: rgba(79,70,229,0.1); border-color: rgba(79,70,229,0.16); color: #4f46e5; }
+
+.textarea {
+  width: 100%; min-height: 190rpx; padding: 28rpx;
+  font-size: 28rpx; line-height: 42rpx; color: #111827; box-sizing: border-box;
+}
+
+.upload-area { display: flex; flex-wrap: wrap; gap: 12rpx; padding: 4rpx 28rpx 28rpx; }
+.upload-item { position: relative; width: 132rpx; height: 132rpx; }
+.upload-img { width: 100%; height: 100%; border-radius: 12rpx; }
+.upload-del {
+  position: absolute; top: -8rpx; right: -8rpx; width: 36rpx; height: 36rpx;
+  background: rgba(0,0,0,0.5); color: #fff; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; font-size: 20rpx;
+}
+.upload-add {
+  width: 132rpx; height: 132rpx; border: 2rpx dashed #4f46e5; border-radius: 12rpx;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: #f8fbff;
+}
+.upload-add-icon { font-size: 48rpx; color: #4f46e5; }
+.upload-add-text { font-size: 20rpx; color: #5f6b7a; margin-top: 4rpx; }
+
+.form-row {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: 0 16rpx 16rpx; padding: 24rpx 28rpx; border-radius: 20rpx;
+  background: #fff; box-shadow: 0 4rpx 16rpx rgba(0,0,0,0.04);
+}
+.form-label { font-size: 28rpx; font-weight: 700; color: #111827; }
+.form-input { flex: 1; text-align: right; font-size: 28rpx; color: #4b5563; }
+
+.picker-value { display: flex; align-items: center; gap: 8rpx; color: #4b5563; font-size: 28rpx; }
+.picker-arrow { font-size: 36rpx; color: #ccc; }
+
+.num-control { display: flex; align-items: center; gap: 24rpx; }
+.num-btn {
+  width: 56rpx; height: 56rpx; border-radius: 50%; background: #eef6ff;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 36rpx; color: #4f46e5; font-weight: 700;
+}
+.num-val { font-size: 32rpx; font-weight: 600; min-width: 40rpx; text-align: center; }
+
+.footer {
+  position: fixed; left: 0; right: 0; bottom: 0;
+  background: #fff; padding: 16rpx 28rpx calc(16rpx + env(safe-area-inset-bottom));
+  box-shadow: 0 -4rpx 18rpx rgba(0,0,0,0.05); z-index: 100;
+}
+.submit-btn {
+  width: 100%; height: 88rpx; background: #4f46e5; color: #fff;
+  border-radius: 44rpx; font-size: 32rpx; font-weight: 700; border: none;
+}
+
+.mask {
+  position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0,0,0,0.4); z-index: 2000;
+  display: flex; align-items: flex-end;
+}
+.sheet {
+  width: 100%; background: #fff; border-radius: 24rpx 24rpx 0 0;
+  padding: 16rpx 0 calc(16rpx + env(safe-area-inset-bottom));
+  &__title { text-align: center; font-size: 28rpx; color: #999; padding: 20rpx 0; }
+  &__item { text-align: center; font-size: 32rpx; color: #333; padding: 28rpx 0; border-top: 1rpx solid #f0f0f0;
+    &--confirm { color: #4f46e5; font-weight: 600; }
+  }
+  &__cancel { text-align: center; font-size: 32rpx; color: #999; padding: 28rpx 0; border-top: 1rpx solid #f0f0f0; }
+}
+.full-picker { width: 100%; }
+.picker-row { text-align: center; font-size: 30rpx; padding: 24rpx; border-top: 1rpx solid #f0f0f0; }
+</style>

@@ -1,0 +1,164 @@
+<template>
+  <div>
+    <div class="page-header">
+      <h2>操作日志</h2>
+      <el-button
+        :icon="Refresh"
+        @click="loadData"
+      >
+        刷新
+      </el-button>
+    </div>
+    <!-- A18修复: 添加搜索筛选 -->
+    <el-form
+      :inline="true"
+      style="margin-bottom: 12px"
+    >
+      <el-form-item label="操作人">
+        <el-input
+          v-model="filterUserId"
+          clearable
+          placeholder="用户ID"
+          style="width: 160px"
+          @clear="loadData"
+          @keyup.enter="loadData"
+        />
+      </el-form-item>
+      <el-form-item label="操作类型">
+        <el-select
+          v-model="filterAction"
+          clearable
+          placeholder="全部"
+          style="width: 140px"
+          @change="loadData"
+        >
+          <el-option
+            label="全部"
+            value=""
+          />
+          <el-option
+            label="创建"
+            value="create"
+          />
+          <el-option
+            label="更新"
+            value="update"
+          />
+          <el-option
+            label="删除"
+            value="delete"
+          />
+          <el-option
+            label="登录"
+            value="login"
+          />
+        </el-select>
+      </el-form-item>
+      <el-form-item>
+        <el-button
+          type="primary"
+          :icon="Search"
+          @click="loadData"
+        >
+          搜索
+        </el-button>
+      </el-form-item>
+    </el-form>
+    <el-table
+      v-loading="loading"
+      :data="filteredData"
+      stripe
+      border
+    >
+      <el-table-column
+        label="操作人"
+        width="120"
+        prop="userId"
+      />
+      <el-table-column
+        label="操作类型"
+        width="120"
+      >
+        <template #default="{ row }">
+          <el-tag>{{ row.action || row.operationType || '操作' }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column
+        label="操作对象"
+        min-width="200"
+        show-overflow-tooltip
+        prop="target"
+      />
+      <el-table-column
+        label="详情"
+        min-width="200"
+        show-overflow-tooltip
+        prop="detail"
+      />
+      <el-table-column
+        label="IP地址"
+        width="140"
+        prop="ip"
+      />
+      <el-table-column
+        label="时间"
+        width="180"
+        prop="createTime"
+      />
+    </el-table>
+    <el-empty
+      v-if="!loading && filteredData.length === 0"
+      description="暂无操作日志"
+    />
+    <div style="margin-top: 16px; text-align: right">
+      <el-pagination
+        v-model:current-page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        layout="total, prev, pager, next"
+        @current-change="loadData"
+      />
+    </div>
+  </div>
+</template>
+<script setup lang="ts">
+import { ref, computed, onMounted } from 'vue'
+import { Refresh, Search } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { logApi } from '@/api'
+import type { TableRecord } from '@/api'
+
+const loading = ref(false)
+const tableData = ref<TableRecord[]>([])
+const page = ref(1)
+const pageSize = ref(20)
+const total = ref(0)
+
+// A18修复: 搜索筛选参数
+const filterUserId = ref('')
+const filterAction = ref('')
+
+// A18修复: 客户端过滤（后端暂不支持服务端筛选）
+const filteredData = computed(() => {
+  return tableData.value.filter(item => {
+    if (filterUserId.value && item.userId && !String(item.userId).includes(filterUserId.value)) return false
+    if (filterAction.value) {
+      const action = String(item.action || item.operationType || '').toLowerCase()
+      if (!action.includes(filterAction.value.toLowerCase())) return false
+    }
+    return true
+  })
+})
+
+const loadData = async () => {
+  loading.value = true
+  try {
+    const res: TableRecord = await logApi.list({ page: page.value, pageSize: pageSize.value })
+    tableData.value = Array.isArray(res) ? res : (res.list || [])
+    total.value = Array.isArray(res) ? res.length : (res.total || 0)
+  } catch { ElMessage.error('加载失败') } finally { loading.value = false }
+}
+
+onMounted(loadData)
+</script>
+<style scoped>.page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; } .page-header h2 { font-size: 20px; font-weight: 600; }</style>

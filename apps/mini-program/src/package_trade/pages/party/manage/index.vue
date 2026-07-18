@@ -1,0 +1,171 @@
+<template>
+  <view class="manage-page">
+    <CustomNavBar title="组局管理" show-back />
+    <!-- 搜索框 -->
+    <view class="search-bar">
+      <input class="search-input" v-model="searchKey" placeholder="搜索昵称" @confirm="loadData" />
+      <text class="search-btn" @tap="loadData">搜索</text>
+    </view>
+
+    <!-- 操作按钮 -->
+    <view class="action-bar">
+      <text class="action-text">已报名 {{ appliedCount }} 人</text>
+      <text class="action-text">已确认 {{ confirmedCount }} 人</text>
+      <view class="delete-btn" @tap="handleDeleteParty">删除组局</view>
+    </view>
+
+    <!-- 参加人员列表 -->
+    <scroll-view scroll-y class="list-scroll" @scrolltolower="loadMore">
+      <view v-for="item in filteredList" :key="item.id" class="member-card">
+        <image :src="item.headimgUrl || defaultAvatar" class="member-avatar" mode="aspectFill" />
+        <view class="member-info">
+          <text class="member-name">{{ item.nickName || '用户' + item.userId }}</text>
+          <text class="member-time">报名时间 {{ formatTime(item.joinTime) }}</text>
+        </view>
+        <view class="member-actions">
+          <view v-if="item.state === 1" class="confirm-btn" @tap="handleApprove(item)">确认</view>
+          <text v-if="item.state === 2" class="confirmed-text">已确认</text>
+          <view class="kick-btn" @tap="handleReject(item)">踢出</view>
+        </view>
+      </view>
+      <view v-if="list.length === 0" class="empty"><text>暂无报名人员</text></view>
+      <view v-if="loading" class="loading-text"><text>加载中...</text></view>
+      <view v-else-if="!hasMore && list.length > 0" class="loading-text"><text>没有更多了</text></view>
+    </scroll-view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref, computed } from 'vue'
+import Taro, { useLoad, usePullDownRefresh } from '@tarojs/taro'
+import CustomNavBar from '@/components/CustomNavBar.vue'
+import { partyApi } from '@/services/api'
+
+const defaultAvatar = 'https://ui-avatars.com/api/?background=e0e0e0&color=999&name=U'
+const id = ref('')
+const searchKey = ref('')
+const list = ref<any[]>([])
+const loading = ref(false)
+const hasMore = ref(true)
+
+const filteredList = computed(() => {
+  if (!searchKey.value) return list.value
+  return list.value.filter(item =>
+    (item.nickName || '').includes(searchKey.value) || (item.userId || '').includes(searchKey.value)
+  )
+})
+
+const appliedCount = computed(() => list.value.length)
+const confirmedCount = computed(() => list.value.filter(i => i.state === 2).length)
+
+useLoad((options) => {
+  id.value = options?.id || ''
+  if (id.value) loadData()
+})
+
+usePullDownRefresh(() => { loadData() })
+
+const loadData = async () => {
+  if (!id.value) return
+  loading.value = true
+  try {
+    const res = await partyApi.applicants(id.value)
+    list.value = (res as unknown[]) || []
+    hasMore.value = false
+  } catch { Taro.showToast({ title: '加载失败', icon: 'none' }) }
+  finally { loading.value = false; Taro.stopPullDownRefresh() }
+}
+
+const loadMore = () => { /* applicants returns full list */ }
+
+const handleApprove = async (item: any) => {
+  try {
+    await partyApi.approve(id.value, item.userId)
+    Taro.showToast({ title: '已确认', icon: 'success' })
+    item.state = 2
+  } catch { Taro.showToast({ title: '操作失败', icon: 'none' }) }
+}
+
+const handleReject = async (item: any) => {
+  Taro.showModal({
+    title: '确认踢出?',
+    content: `确定要踢出 ${item.nickName || '该用户'} 吗?`,
+    success: async (res) => {
+      if (res.confirm) {
+        try {
+          await partyApi.reject(id.value, item.userId)
+          Taro.showToast({ title: '已踢出', icon: 'success' })
+          loadData()
+        } catch { Taro.showToast({ title: '操作失败', icon: 'none' }) }
+      }
+    }
+  })
+}
+
+const handleDeleteParty = () => {
+  Taro.showModal({
+    title: '删除组局?',
+    content: '删除后不可恢复，确定删除吗?',
+    success: async (res) => {
+      if (res.confirm) {
+        try {
+          await partyApi.updateStatus(id.value, 0)
+          Taro.showToast({ title: '删除成功', icon: 'success' })
+          setTimeout(() => Taro.navigateBack(), 1000)
+        } catch { Taro.showToast({ title: '操作失败', icon: 'none' }) }
+      }
+    }
+  })
+}
+
+const formatTime = (t: string) => {
+  if (!t) return ''
+  return t.replace('T', ' ').substring(0, 16)
+}
+</script>
+
+<style lang="scss">
+.manage-page { min-height: 100vh; background: #f5f5f5; }
+.search-bar {
+  display: flex; align-items: center; padding: 16rpx 24rpx; background: #fff;
+  border-bottom: 1rpx solid #f0f0f0;
+}
+.search-input {
+  flex: 1; height: 64rpx; background: #f5f5f5; border-radius: 32rpx;
+  padding: 0 24rpx; font-size: 28rpx;
+}
+.search-btn { margin-left: 16rpx; color: #4f46e5; font-size: 28rpx; padding: 8rpx 16rpx; }
+
+.action-bar {
+  display: flex; align-items: center; justify-content: flex-end; gap: 24rpx;
+  padding: 16rpx 24rpx;
+}
+.action-text { font-size: 24rpx; color: #666; }
+.delete-btn {
+  background: #fff3e0; color: #ff6b35; font-size: 24rpx;
+  padding: 8rpx 20rpx; border-radius: 8rpx;
+}
+
+.list-scroll { height: calc(100vh - 280rpx); }
+.member-card {
+  display: flex; align-items: center; background: #fff; border-radius: 16rpx;
+  padding: 24rpx; margin: 12rpx 16rpx;
+}
+.member-avatar { width: 100rpx; height: 100rpx; border-radius: 50%; background: #f0f0f0; }
+.member-info { flex: 1; margin-left: 20rpx; }
+.member-name { font-size: 28rpx; font-weight: 600; color: #333; display: block; }
+.member-time { font-size: 24rpx; color: #999; margin-top: 8rpx; display: block; }
+.member-actions { display: flex; align-items: center; gap: 12rpx; }
+.confirm-btn {
+  background: #4f46e5; color: #fff; font-size: 24rpx;
+  padding: 8rpx 20rpx; border-radius: 8rpx;
+}
+.confirmed-text { font-size: 24rpx; color: #4caf50; padding: 8rpx 20rpx; }
+.kick-btn {
+  background: #fff3e0; color: #ff6b35; font-size: 24rpx;
+  padding: 8rpx 20rpx; border-radius: 8rpx;
+}
+
+.empty { text-align: center; padding: 120rpx; color: #ccc; font-size: 28rpx; }
+.loading-text { text-align: center; padding: 32rpx; color: #ccc; font-size: 24rpx; }
+</style>

@@ -1,0 +1,102 @@
+package com.feige.service.entity;
+
+import com.baomidou.mybatisplus.annotation.*;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.feige.common.config.ImageUrlSerializer;
+import lombok.Data;
+import lombok.experimental.Accessors;
+import java.io.Serializable;
+import java.time.LocalDateTime;
+
+/**
+ * 用户实体 — 对齐原始 bbs_user 表全部字段
+ */
+@Data
+@Accessors(chain = true)
+@TableName("bbs_user")
+public class User implements Serializable {
+
+    @TableId(value = "userId", type = IdType.ASSIGN_UUID)
+    private String userId;
+
+    @TableField("phone")
+    private String phone;
+
+    /**
+     * 手机号HMAC哈希 — 用于等值查询（不存储明文手机号）
+     * 安全修复: RSA加密是非确定性的，无法用于等值查询
+     * 使用HMAC-SHA256生成确定性哈希，用于手机号登录查询
+     */
+    @TableField("phoneHash")
+    private String phoneHash;
+
+    @TableField("password")
+    @JsonIgnore  // 安全修复: 防止密码哈希在API响应中泄露
+    private String password;
+
+    @TableField("inviter")
+    private String inviter;
+
+    @TableField("stuNum")
+    private String stuNum;
+
+    @TableField("sex")
+    private int sex;
+
+    @TableField("city")
+    private String city;
+
+    @TableField("email")
+    private String email;
+
+    @TableField("idCardUrl")
+    @JsonIgnore  // 安全修复: 防止身份证信息在API响应中泄露
+    private String idCardUrl;
+
+    @TableField("nickName")
+    private String nickName;
+
+    @TableField("headimgUrl")
+    @JsonSerialize(using = ImageUrlSerializer.class)
+    private String headimgUrl;
+
+    @TableField("plateNum")
+    private int plateNum;
+
+    @TableField("scores")
+    private int scores;
+
+    @TableField("schoolId")
+    private Integer schoolId;
+
+    @TableField("openId")
+    private String openId;
+
+    @TableField("unionId")
+    private String unionId;
+
+    @TableField("userType")
+    private Integer userType;
+
+    @TableField("userState")
+    private Integer userState;
+
+    @TableField("lastIp")
+    private String lastIp;
+
+    @TableField("lastLoginTime")
+    private LocalDateTime lastLoginTime;
+
+    @TableField("introduction")
+    private String introduction;
+
+    @TableField("homepageView")
+    private Integer homepageView;
+
+    @TableField(value = "createTime", fill = FieldFill.INSERT)
+    private LocalDateTime createTime;
+
+    @TableField(value = "updateTime", fill = FieldFill.INSERT_UPDATE)
+    private LocalDateTime updateTime;
+}

@@ -1,0 +1,163 @@
+<template>
+  <view class="change-school-page">
+    <CustomNavBar title="选择学校" show-back />
+
+    <!-- 搜索栏 -->
+    <view class="change-school-page__search">
+      <input
+        class="change-school-page__search-input"
+        v-model="searchText"
+        placeholder="搜索我日常浏览的学校"
+        @confirm="handleSearch"
+      />
+      <view class="change-school-page__search-btn" @tap="handleSearch">搜索</view>
+    </view>
+
+    <!-- 搜索结果 -->
+    <view v-if="showSearchResult" class="change-school-page__section">
+      <view class="change-school-page__section-title">搜索结果</view>
+      <view v-if="searchResults.length === 0" class="change-school-page__empty">未找到相关学校</view>
+      <view
+        v-for="school in searchResults"
+        :key="school.schoolId"
+        class="change-school-page__school"
+        @tap="selectSchool(school)"
+      >
+        <image v-if="school.schoolAddress" class="change-school-page__school-avatar" :src="school.schoolAddress" mode="aspectFill" />
+        <view v-else class="change-school-page__school-avatar-placeholder">{{ school.schoolName?.[0] || '?' }}</view>
+        <text class="change-school-page__school-name">{{ school.schoolName }}</text>
+      </view>
+    </view>
+
+    <!-- 当前选择 -->
+    <view v-else>
+      <view v-if="currentSchool" class="change-school-page__section">
+        <view class="change-school-page__section-title">当前选择</view>
+        <view class="change-school-page__school" @tap="selectSchool(currentSchool)">
+          <image v-if="currentSchool.schoolAddress" class="change-school-page__school-avatar" :src="currentSchool.schoolAddress" mode="aspectFill" />
+          <view v-else class="change-school-page__school-avatar-placeholder">{{ currentSchool.schoolName?.[0] || '?' }}</view>
+          <view>
+            <text class="change-school-page__school-name">{{ currentSchool.schoolName }}</text>
+            <text class="change-school-page__school-tag">当前</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 已开通院校 -->
+      <view class="change-school-page__section">
+        <view class="change-school-page__section-title">已开通院校</view>
+        <view v-if="loading" class="change-school-page__loading">加载中...</view>
+        <template v-for="school in schoolList" :key="school.schoolId">
+          <view
+            v-if="!currentSchool || school.schoolId !== currentSchool.schoolId"
+            class="change-school-page__school"
+            @tap="selectSchool(school)"
+          >
+            <image v-if="school.schoolAddress" class="change-school-page__school-avatar" :src="school.schoolAddress" mode="aspectFill" />
+            <view v-else class="change-school-page__school-avatar-placeholder">{{ school.schoolName?.[0] || '?' }}</view>
+            <text class="change-school-page__school-name">{{ school.schoolName }}</text>
+          </view>
+        </template>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref, onMounted } from 'vue'
+import Taro from '@tarojs/taro'
+import CustomNavBar from '@/components/CustomNavBar.vue'
+import { contentApi } from '@/services/api'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
+const loading = ref(false)
+const searchText = ref('')
+const showSearchResult = ref(false)
+const schoolList = ref<any[]>([])
+const searchResults = ref<any[]>([])
+const currentSchool = ref<any>(null)
+
+onMounted(async () => {
+  await loadSchools()
+})
+
+const loadSchools = async () => {
+  loading.value = true
+  try {
+    const res: any = await contentApi.getSchools()
+    const list = Array.isArray(res) ? res : []
+    schoolList.value = list
+    // 找到当前学校
+    currentSchool.value = list.find((s: any) => s.schoolId === auth.schoolId) || null
+  } catch (e: any) {
+    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } finally {
+    loading.value = false
+  }
+}
+
+const handleSearch = async () => {
+  if (!searchText.value.trim()) {
+    showSearchResult.value = false
+    return
+  }
+
+  try {
+    const res: any = await contentApi.searchSchool('', searchText.value)
+    searchResults.value = Array.isArray(res) ? res : []
+    showSearchResult.value = true
+  } catch {
+    // 降级：本地搜索
+    searchResults.value = schoolList.value.filter(s =>
+      s.schoolName?.includes(searchText.value)
+    )
+    showSearchResult.value = true
+  }
+}
+
+const selectSchool = (school: any) => {
+  if (!school?.schoolId) return
+
+  Taro.showModal({
+    title: '切换学校',
+    content: `确定切换到「${school.schoolName}」吗？`,
+    success: (res) => {
+      if (res.confirm) {
+        auth.setSchoolId(school.schoolId)
+        currentSchool.value = school
+        Taro.showToast({ title: '切换成功', icon: 'success' })
+        setTimeout(() => {
+          Taro.reLaunch({ url: '/pages/index/index' })
+        }, 1000)
+      }
+    }
+  })
+}
+</script>
+
+<style lang="scss">
+.change-school-page {
+  min-height: 100vh; background: #f5f5f5;
+
+  &__search {
+    display: flex; align-items: center; padding: 16rpx 24rpx; background: #fff; gap: 16rpx;
+  }
+  &__search-input { flex: 1; height: 72rpx; background: #f5f5f5; border-radius: 36rpx; padding: 0 32rpx; font-size: 28rpx; }
+  &__search-btn { color: #4f46e5; font-size: 28rpx; font-weight: 600; }
+
+  &__section { background: #fff; margin-top: 16rpx; padding: 0 24rpx; }
+  &__section-title { font-size: 24rpx; color: gray; font-weight: 700; padding: 24rpx 0 12rpx; }
+  &__loading { text-align: center; padding: 60rpx; color: #999; font-size: 28rpx; }
+  &__empty { text-align: center; padding: 60rpx; color: #999; font-size: 28rpx; }
+
+  &__school {
+    display: flex; align-items: center; padding: 24rpx 0; border-bottom: 1rpx solid #f5f5f5;
+  }
+  &__school:last-child { border: none; }
+  &__school-avatar { width: 80rpx; height: 80rpx; border-radius: 50%; margin-right: 24rpx; background: #f0f0f0; }
+  &__school-avatar-placeholder { width: 80rpx; height: 80rpx; border-radius: 50%; margin-right: 24rpx; background: #8072f3; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 36rpx; font-weight: 700; }
+  &__school-name { font-size: 30rpx; font-weight: 700; color: #333; }
+  &__school-tag { font-size: 22rpx; color: #4f46e5; background: #f5f3ff; padding: 4rpx 12rpx; border-radius: 6rpx; margin-left: 12rpx; }
+}
+</style>

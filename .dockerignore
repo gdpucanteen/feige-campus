@@ -1,0 +1,49 @@
+# I10修复: 添加 .dockerignore 减少构建上下文体积
+# Git
+.git
+.gitignore
+
+# 文档
+*.md
+docs/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# 依赖
+node_modules/
+**/node_modules/
+
+# 构建产物
+dist/
+**/dist/
+build/
+target/
+**/target/
+
+# 环境变量（防止敏感信息进入镜像）
+.env
+.env.local
+.env.*.local
+
+# Docker
+docker-compose.yml
+Dockerfile
+**/Dockerfile
+
+# 测试
+**/test/
+**/__tests__/
+*.test.ts
+*.spec.ts
+
+# 日志
+*.log
+logs/
+
+# OS
+.DS_Store
+Thumbs.db

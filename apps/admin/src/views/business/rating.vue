@@ -1,0 +1,142 @@
+<template>
+  <div>
+    <div class="page-header">
+      <h2>评分管理</h2>
+      <el-button
+        :icon="Refresh"
+        @click="loadData"
+      >
+        刷新
+      </el-button>
+    </div>
+    <el-form
+      :inline="true"
+      style="margin-bottom: 12px"
+    >
+      <el-form-item label="学校">
+        <el-input-number
+          v-model="schoolId"
+          :min="1"
+          @change="loadData"
+        />
+      </el-form-item>
+      <el-form-item label="分类">
+        <el-select
+          v-model="categoryId"
+          clearable
+          placeholder="全部分类"
+          style="width: 160px"
+          @change="loadData"
+        >
+          <el-option
+            v-for="cat in categories"
+            :key="cat.id"
+            :label="cat.name"
+            :value="cat.id"
+          />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="关键词">
+        <el-input
+          v-model="keyword"
+          clearable
+          placeholder="搜索"
+          style="width: 160px"
+          @clear="loadData"
+          @keyup.enter="loadData"
+        />
+      </el-form-item>
+    </el-form>
+    <el-table
+      v-loading="loading"
+      :data="tableData"
+      stripe
+      border
+    >
+      <el-table-column
+        prop="name"
+        label="名称"
+        min-width="180"
+        show-overflow-tooltip
+      />
+      <el-table-column
+        prop="categoryName"
+        label="分类"
+        width="120"
+      />
+      <el-table-column
+        prop="avgScore"
+        label="平均分"
+        width="100"
+      >
+        <template #default="{ row }">
+          <el-tag type="warning">
+            {{ (row.avgScore || 0).toFixed(1) }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column
+        prop="scoreCount"
+        label="评分数"
+        width="100"
+      />
+      <el-table-column
+        prop="state"
+        label="状态"
+        width="80"
+      >
+        <template #default="{ row }">
+          <el-tag :type="row.state === 0 ? 'success' : 'danger'">
+            {{ row.state === 0 ? '正常' : '禁用' }}
+          </el-tag>
+        </template>
+      </el-table-column>
+    </el-table>
+    <el-empty
+      v-if="!loading && allData.length === 0"
+      description="暂无评分数据"
+    />
+    <!-- A15修复: 添加分页（客户端分页） -->
+    <el-pagination
+      v-model:current-page="page"
+      v-model:page-size="pageSize"
+      :total="allData.length"
+      :page-sizes="[10, 20, 50]"
+      layout="total, sizes, prev, pager, next"
+      style="margin-top: 16px; justify-content: flex-end"
+    />
+  </div>
+</template>
+<script setup lang="ts">
+import { ref, computed, onMounted } from 'vue'
+import { Refresh } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { ratingApi } from '@/api'
+import type { TableRecord } from '@/api'
+
+const loading = ref(false)
+const allData = ref<TableRecord[]>([])
+const tableData = computed(() => allData.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
+const page = ref(1)
+const pageSize = ref(20)
+const schoolId = ref(Number(localStorage.getItem('admin_school_id')) || 1)
+const categoryId = ref<number | undefined>(undefined)
+const keyword = ref('')
+const categories = ref<TableRecord[]>([])
+
+const loadData = async () => {
+  loading.value = true
+  try {
+    // 先加载分类
+    if (categories.value.length === 0) {
+      categories.value = (await ratingApi.categoryList(schoolId.value)) as TableRecord[] || []
+    }
+    const res = await ratingApi.objectList({ schoolId: schoolId.value, categoryId: categoryId.value, keyword: keyword.value || undefined })
+    allData.value = res as TableRecord[] || []
+    page.value = 1
+  } catch { ElMessage.error('加载失败') } finally { loading.value = false }
+}
+
+onMounted(loadData)
+</script>
+<style scoped>.page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; } .page-header h2 { font-size: 20px; font-weight: 600; }</style>

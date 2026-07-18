@@ -1,0 +1,93 @@
+<template>
+  <view class="clock-in-records-page">
+    <CustomNavBar title="打卡记录" show-back />
+
+    <view v-if="loading && records.length === 0" class="clock-in-records-page__loading">
+      <text>加载中...</text>
+    </view>
+
+    <view v-else-if="!loading && records.length === 0" class="clock-in-records-page__empty">
+      <text style="font-size: 80rpx">📅</text>
+      <text class="clock-in-records-page__empty-text">暂无打卡记录</text>
+    </view>
+
+    <scroll-view v-else scroll-y class="clock-in-records-page__list">
+      <view v-for="item in records" :key="item.id" class="clock-in-records-page__card">
+        <view class="clock-in-records-page__card-date">
+          <text class="clock-in-records-page__date-text">{{ formatDate(item.clockDate) }}</text>
+          <text class="clock-in-records-page__time-text">{{ formatTime(item.clockDate) }}</text>
+        </view>
+        <view class="clock-in-records-page__card-content">
+          <text class="clock-in-records-page__content-label">第 {{ item.dayIndex || 1 }} 天打卡</text>
+          <text class="clock-in-records-page__content-link" :class="`clock-in-records-page__state--${item.state}`">{{ stateMap[item.state] || '未知' }}</text>
+        </view>
+      </view>
+    </scroll-view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref } from 'vue'
+import Taro, { useLoad } from '@tarojs/taro'
+import CustomNavBar from '@/components/CustomNavBar.vue'
+import { clockInApi, type ClockInRecord } from '@/services/api'
+
+const loading = ref(true)
+const records = ref<ClockInRecord[]>([])
+const activityId = ref('')
+
+useLoad((options) => {
+  activityId.value = options?.activityId || ''
+  loadData()
+})
+
+const loadData = async () => {
+  if (!activityId.value) {
+    Taro.showToast({ title: '缺少活动ID', icon: 'none' })
+    loading.value = false
+    return
+  }
+  try {
+    const res = await clockInApi.myRecords(activityId.value)
+    records.value = res || []
+  } catch (e: any) {
+    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } finally {
+    loading.value = false
+  }
+}
+
+const stateMap: Record<number, string> = {
+  0: '待支付',
+  1: '已打卡',
+  2: '已完成全部',
+}
+
+const formatDate = (dateStr: string) => {
+  if (!dateStr) return ''
+  const d = new Date(dateStr)
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
+}
+
+const formatTime = (dateStr: string) => {
+  if (!dateStr) return ''
+  const d = new Date(dateStr)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+</script>
+
+<style lang="scss">
+.clock-in-records-page {
+  min-height: 100vh; background: #f5f5f5;
+  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: #999; font-size: 28rpx; }
+  &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
+  &__list { padding: 16rpx; }
+  &__card { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
+  &__card-date { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8rpx; }
+  &__date-text { font-size: 30rpx; font-weight: 600; color: #333; }
+  &__time-text { font-size: 24rpx; color: #999; }
+  &__card-content { display: flex; align-items: center; gap: 8rpx; }
+  &__content-label { font-size: 24rpx; color: #999; }
+  &__content-link { font-size: 24rpx; color: #4f46e5; }
+}
+</style>

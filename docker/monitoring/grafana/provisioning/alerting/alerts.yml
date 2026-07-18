@@ -1,0 +1,131 @@
+# Day14: Grafana 告警规则 (Unified Alerting Provisioning)
+# 启动 Grafana 时自动加载，无需手动在 UI 配置
+# 文档要求的三条告警规则：
+#   1. HTTP 5xx 错误率 > 5%  (持续 2min)
+#   2. HTTP P99 响应时间 > 2s (持续 5min)
+#   3. JVM 堆内存使用率 > 85% (持续 5min)
+
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: feige-campus-alerts
+    folder: 肥哥校园
+    interval: 30s
+    rules:
+      # ===== 告警 1: HTTP 5xx 错误率高 =====
+      - title: "HTTP 5xx 错误率高"
+        uid: alert-http-5xx
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'sum(rate(http_server_requests_seconds_count{status=~"5.."}[5m])) / clamp_min(sum(rate(http_server_requests_seconds_count[5m])), 1)'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0.05
+        noDataState: NoData
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "HTTP 5xx 错误率超过 5%"
+          description: "当前 5xx 错误率: {{ $values.A }}，阈值 5%。请立即检查后端服务状态。"
+        labels:
+          severity: critical
+          team: backend
+        isPaused: false
+
+      # ===== 告警 2: P99 响应时间高 =====
+      - title: "HTTP P99 响应时间高"
+        uid: alert-p99-latency
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'histogram_quantile(0.99, sum(rate(http_server_requests_seconds_bucket[5m])) by (le))'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 2
+        noDataState: NoData
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "HTTP P99 响应时间超过 2 秒"
+          description: "当前 P99 响应时间: {{ $values.A }}s，阈值 2s。可能存在慢查询或资源瓶颈。"
+        labels:
+          severity: warning
+          team: backend
+        isPaused: false
+
+      # ===== 告警 3: JVM 堆内存使用率高 =====
+      - title: "JVM 堆内存使用率高"
+        uid: alert-jvm-heap
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'sum(jvm_memory_used_bytes{area="heap"}) / sum(jvm_memory_max_bytes{area="heap"})'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0.85
+        noDataState: NoData
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "JVM 堆内存使用率超过 85%"
+          description: "当前堆内存使用率: {{ $values.A }}，阈值 85%。可能需要扩容或排查内存泄漏。"
+        labels:
+          severity: warning
+          team: backend
+        isPaused: false

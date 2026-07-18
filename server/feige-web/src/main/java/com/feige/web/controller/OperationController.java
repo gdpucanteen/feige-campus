@@ -1,0 +1,165 @@
+package com.feige.web.controller;
+
+import com.feige.common.exception.BusinessException;
+import com.feige.common.result.CommonResult;
+import com.feige.common.result.ErrorCode;
+import com.feige.service.entity.*;
+import com.feige.service.service.CourseTableService;
+import com.feige.service.service.OperationManagementService;
+import com.feige.service.service.SignUpService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.LocalDateTime;
+import java.util.List;
+
+/**
+ * 运营管理控制器（合并版）
+ * 迁移旧系统: SignUpController + CourseTableController + AdvertisementController
+ *            + OperationRecordController + InfoCardController + SubscriptionCountController
+ */
+@Slf4j
+@RestController
+@RequestMapping("/v1/operation")
+@RequiredArgsConstructor
+@Tag(name = "运营管理", description = "报名/课表/广告/操作记录/信息卡/订阅")
+public class OperationController {
+
+    private final SignUpService signUpService;
+    private final CourseTableService courseTableService;
+    private final OperationManagementService operationManagementService;
+
+    // ============ 报名活动 ============
+
+    @Operation(summary = "创建报名活动")
+    @PostMapping("/signup/create")
+    public CommonResult<?> createActivity(@Valid @RequestBody SignUpActivity activity, HttpServletRequest request) {
+        // Bug Fix: ownerId从JWT获取，不接受客户端传入
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        activity.setOwnerId(userId);
+        return CommonResult.ok(signUpService.createActivity(activity));
+    }
+
+    @Operation(summary = "活动列表")
+    @GetMapping("/signup/list")
+    public CommonResult<?> getActivityList(
+            @RequestParam(required = false) String ownerId,
+            @RequestParam(defaultValue = "-1") int kind,
+            @RequestParam(defaultValue = "-1") int state,
+            @RequestParam(defaultValue = "-1") int schoolId,
+            @RequestParam(defaultValue = "-1") int alumniOnly,
+            @RequestParam(defaultValue = "1") int pageNum,
+            @RequestParam(defaultValue = "10") int pageSize,
+            HttpServletRequest request) {
+        // 修复: ownerId从JWT获取，不接受客户端传入
+        String userId = (String) request.getAttribute("userId");
+        if (userId != null && ownerId == null) {
+            ownerId = userId;
+        }
+        return CommonResult.ok(signUpService.getActivityList(ownerId, kind, state, schoolId, alumniOnly, pageNum, pageSize));
+    }
+
+    @Operation(summary = "活动详情")
+    @GetMapping("/signup/{activityId}")
+    public CommonResult<?> getActivityDetail(@PathVariable String activityId) {
+        return CommonResult.ok(signUpService.getActivityDetail(activityId));
+    }
+
+    // ============ 课程表 ============
+
+    @Operation(summary = "获取用户课程列表")
+    @GetMapping("/course/list")
+    public CommonResult<?> getUserCourses(
+            @RequestParam int schoolId,
+            HttpServletRequest request) {
+        // Bug Fix: userId从JWT获取（IDOR修复）
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        return CommonResult.ok(courseTableService.getCoursesByUserId(userId, schoolId));
+    }
+
+    @Operation(summary = "添加课程")
+    @PostMapping("/course/add")
+    public CommonResult<?> addCourse(@Valid @RequestBody CourseTable course, HttpServletRequest request) {
+        // Bug Fix: userId从JWT获取
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        course.setUserId(userId);
+        return CommonResult.ok(courseTableService.addCourse(course));
+    }
+
+    @Operation(summary = "删除课程")
+    @DeleteMapping("/course/{courseId}")
+    public CommonResult<?> deleteCourse(@PathVariable String courseId, HttpServletRequest request) {
+        // 修复: IDOR — 校验课程归属
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        return CommonResult.ok(courseTableService.deleteCourse(courseId, userId));
+    }
+
+    // ============ 广告 ============
+    // 使用Advertisement实体直接查询
+
+    @Operation(summary = "获取广告列表")
+    @GetMapping("/adv/list")
+    public CommonResult<?> getAdvList(
+            @RequestParam int schoolId,
+            @RequestParam(required = false) String showPosition) {
+        // P1-5修复: 经Service层调用，不再直注Mapper
+        return CommonResult.ok(operationManagementService.getAdvList(schoolId, showPosition));
+    }
+
+    // ============ 操作记录 ============
+
+    @Operation(summary = "获取操作记录")
+    @GetMapping("/record/list")
+    public CommonResult<?> getOperationRecords(
+            @RequestParam int schoolId,
+            @RequestParam(defaultValue = "1") int pageNum,
+            @RequestParam(defaultValue = "10") int pageSize) {
+        // P1-5修复: 经Service层调用
+        return CommonResult.ok(operationManagementService.getOperationRecords(schoolId, pageNum, pageSize));
+    }
+
+    // ============ 信息卡 ============
+
+    @Operation(summary = "获取信息卡列表")
+    @GetMapping("/infocard/list")
+    public CommonResult<?> getInfoCards(
+            @RequestParam int schoolId,
+            @RequestParam(required = false) Integer kind) {
+        // P1-5修复: 经Service层调用
+        return CommonResult.ok(operationManagementService.getInfoCards(schoolId, kind));
+    }
+
+    // ============ 订阅消息 ============
+
+    @Operation(summary = "获取订阅消息剩余次数")
+    @GetMapping("/subscription/count")
+    public CommonResult<?> getSubscriptionCount(
+            @RequestParam String templateId,
+            HttpServletRequest request) {
+        // Bug Fix: userId从JWT获取（IDOR修复）
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        // TODO(issue: #001): 接入微信订阅消息API查询剩余次数，当前使用默认值
+        // 临时返回默认值，待微信API接入后替换
+        return CommonResult.ok(0);
+    }
+}

@@ -1,0 +1,20 @@
+.sh-detail-page { min-height: 100vh; background: #f5f5f5; display: flex; flex-direction: column;
+  .sh-scroll { flex: 1; padding: 16rpx; }
+  .sh-header { background: #fff; border-radius: 16rpx; padding: 24rpx; display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 16rpx;
+    .sh-title { font-size: 34rpx; font-weight: bold; color: #1a1a1a; flex: 1; }
+    .sh-state { font-size: 28rpx; font-weight: 600; }
+  }
+  .sh-section { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx;
+    .sh-section-title { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 12rpx; }
+    .sh-row { display: flex; justify-content: space-between; padding: 8rpx 0;
+      .sh-label { font-size: 28rpx; color: #999; }
+      .sh-value { font-size: 28rpx; color: #333; }
+      .sh-price { font-size: 36rpx; font-weight: bold; color: #ff4d4f; }
+    }
+    .sh-content { font-size: 28rpx; color: #666; line-height: 1.6; display: block; }
+    .sh-img { width: 100%; border-radius: 12rpx; margin-top: 12rpx; }
+  }
+  .sh-bottom { position: fixed; bottom: 0; left: 0; right: 0; padding: 16rpx 24rpx; padding-bottom: calc(16rpx + env(safe-area-inset-bottom)); background: #fff; box-shadow: 0 -2rpx 12rpx rgba(0,0,0,0.06);
+    .sh-accept-btn { width: 100%; height: 88rpx; background: #4F46E5; color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; }
+  }
+}

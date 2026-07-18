@@ -1,0 +1,185 @@
+<template>
+  <view class="clock-in-page">
+    <CustomNavBar title="打卡活动" show-back />
+
+    <!-- 活动列表 -->
+    <view v-if="loading && activityList.length === 0" class="clock-in-page__loading">
+      <text>加载中...</text>
+    </view>
+
+    <view v-else-if="!loading && activityList.length === 0" class="clock-in-page__empty">
+      <text style="font-size: 80rpx">📋</text>
+      <text class="clock-in-page__empty-text">暂无打卡活动</text>
+    </view>
+
+    <scroll-view v-else scroll-y class="clock-in-page__list">
+      <view
+        v-for="item in activityList"
+        :key="item.id"
+        class="clock-in-page__card"
+      >
+        <view class="clock-in-page__card-header">
+          <text class="clock-in-page__card-title">{{ item.activityName }}</text>
+          <text
+            v-if="item.state === 1"
+            class="clock-in-page__card-badge clock-in-page__card-badge--active"
+          >进行中</text>
+          <text v-else class="clock-in-page__card-badge">已结束</text>
+        </view>
+
+        <!-- Bug修复: 后端 ClockInActivity 无 description/rules 字段，显示 totalDays 和 rewardAmount -->
+        <view class="clock-in-page__card-desc">
+          <text>需打卡 {{ item.totalDays || 0 }} 天</text>
+          <text v-if="item.rewardAmount"> | 奖励: ¥{{ item.rewardAmount }}</text>
+        </view>
+
+        <view v-if="item.fee && item.fee > 0" class="clock-in-page__card-deposit">
+          <text>报名费: ¥{{ item.fee }}</text>
+        </view>
+
+        <view class="clock-in-page__card-actions">
+          <button
+            v-if="item.state === 1 && !clockedToday[item.id]"
+            class="clock-in-page__btn clock-in-page__btn--primary"
+            @tap="handleClockIn(item)"
+          >前往打卡</button>
+          <button
+            v-else-if="item.state === 1 && clockedToday[item.id]"
+            class="clock-in-page__btn clock-in-page__btn--done"
+            disabled
+          >今日已打卡</button>
+          <button
+            class="clock-in-page__btn clock-in-page__btn--secondary"
+            @tap="goRecords(item.id)"
+          >打卡记录</button>
+        </view>
+      </view>
+    </scroll-view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref, reactive } from 'vue'
+import Taro, { useLoad } from '@tarojs/taro'
+import CustomNavBar from '@/components/CustomNavBar.vue'
+import { clockInApi, type ClockInActivity } from '@/services/api'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
+const loading = ref(true)
+const activityList = ref<ClockInActivity[]>([])
+const clockedToday = reactive<Record<string, boolean>>({})
+
+useLoad(async () => {
+  await loadData()
+})
+
+const loadData = async () => {
+  loading.value = true
+  try {
+    const schoolId = auth.schoolId || 1
+    const res = await clockInApi.activityList(schoolId)
+    activityList.value = res || []
+    // 检查每个活动的今日打卡状态
+    for (const activity of activityList.value) {
+      if (activity.state === 1) {
+        try {
+          const checkRes = await clockInApi.checkToday(activity.id)
+          clockedToday[activity.id] = checkRes.hasClocked
+        } catch {
+          // 忽略单个活动检查失败
+        }
+      }
+    }
+  } catch (e: any) {
+    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } finally {
+    loading.value = false
+  }
+}
+
+const handleClockIn = (activity: ClockInActivity) => {
+  // Bug修复: 后端 fee 字段单位是元(BigDecimal)，不需要除以100
+  if (activity.fee && activity.fee > 0) {
+    // 需要支付报名费
+    Taro.showModal({
+      title: '打卡报名',
+      content: `该活动需支付 ¥${activity.fee} 报名费，是否继续？`,
+      success: async (res) => {
+        if (res.confirm) {
+          await payAndClockIn(activity)
+        }
+      },
+    })
+  } else {
+    // 免费打卡，直接跳转发帖页
+    goClockInPost(activity)
+  }
+}
+
+const payAndClockIn = async (activity: ClockInActivity) => {
+  try {
+    Taro.showLoading({ title: '创建订单...' })
+    const payRes: any = await clockInApi.pay(activity.id)
+    Taro.hideLoading()
+    // Bug修复: 支付参数字段名与已有支付页面保持一致，使用 paySign 而非 sign
+    if (payRes?.paySign) {
+      await Taro.requestPayment({
+        timeStamp: payRes.timeStamp,
+        nonceStr: payRes.nonceStr,
+        package: payRes['package'],
+        signType: payRes.signType || 'RSA',
+        paySign: payRes.paySign,
+      })
+      Taro.showToast({ title: '支付成功', icon: 'success' })
+      goClockInPost(activity)
+    } else {
+      Taro.showToast({ title: '支付参数异常', icon: 'none' })
+    }
+  } catch (e: any) {
+    Taro.hideLoading()
+    if (e?.errMsg?.includes('cancel')) {
+      Taro.showToast({ title: '已取消支付', icon: 'none' })
+    } else {
+      Taro.showToast({ title: e?.message || '支付失败', icon: 'none' })
+    }
+  }
+}
+
+const goClockInPost = (activity: ClockInActivity) => {
+  // Bug修复: 后端 ClockInActivity 无 plateId 字段，使用 id 作为 activityId
+  // 打卡跳转发帖页逻辑需后端配合，暂用 activity.id
+  Taro.navigateTo({
+    url: `/pages/publish/index?contentType=5&clockIn=2&activityId=${activity.id}`,
+  })
+}
+
+const goRecords = (activityId: string) => {
+  Taro.navigateTo({ url: `/package_misc/pages/clock-in-records/index?activityId=${activityId}` })
+}
+</script>
+
+<style lang="scss">
+.clock-in-page {
+  min-height: 100vh; background: #f5f5f5;
+  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: #999; font-size: 28rpx; }
+  &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
+  &__list { padding: 16rpx; }
+  &__card { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; }
+  &__card-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16rpx; }
+  &__card-title { font-size: 32rpx; font-weight: 700; color: #333; flex: 1; }
+  &__card-badge { font-size: 22rpx; padding: 4rpx 16rpx; border-radius: 20rpx; background: #f0f0f0; color: #999; }
+  &__card-badge--active { background: #e8f5e9; color: #2e7d32; }
+  &__card-desc { margin-bottom: 12rpx; }
+  &__card-desc text { font-size: 26rpx; color: #666; }
+  &__card-rules { margin-bottom: 12rpx; }
+  &__card-rule { display: block; font-size: 24rpx; color: #999; margin-bottom: 4rpx; }
+  &__card-deposit { margin-bottom: 16rpx; }
+  &__card-deposit text { font-size: 26rpx; color: #ff6b35; font-weight: 600; }
+  &__card-actions { display: flex; gap: 16rpx; }
+  &__btn { flex: 1; height: 72rpx; border-radius: 36rpx; font-size: 28rpx; border: none; display: flex; align-items: center; justify-content: center; }
+  &__btn--primary { background: #4f46e5; color: #fff; }
+  &__btn--secondary { background: #f0f0f0; color: #666; }
+  &__btn--done { background: #e8f5e9; color: #81c784; }
+}
+</style>

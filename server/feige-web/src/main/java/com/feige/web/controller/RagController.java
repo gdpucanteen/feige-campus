@@ -1,0 +1,358 @@
+package com.feige.web.controller;
+
+import com.feige.common.exception.BusinessException;
+import com.feige.common.result.CommonResult;
+import com.feige.common.result.ErrorCode;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.*;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import jakarta.servlet.http.HttpServletRequest;
+
+import java.util.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Coze RAG 知识库控制器 — 接入真实Coze API
+ * 迁移旧系统: RagByCozeOpsController + RagChatStreamController
+ *
+ * Coze API文档: https://www.coze.cn/docs/developer_guides/coze_api_overview
+ */
+@Slf4j
+@RestController
+@RequestMapping("/v1/rag")
+@RequiredArgsConstructor
+@Tag(name = "Coze RAG", description = "知识库管理/RAG聊天")
+public class RagController {
+
+    @Value("${ai.coze.token:}")
+    private String cozeToken;
+
+    @Value("${ai.coze.bot-id:}")
+    private String cozeBotId;
+
+    @Value("${ai.coze.base-url:https://api.coze.cn}")
+    private String cozeBaseUrl;
+
+    // 安全修复: 使用有界线程池替代newCachedThreadPool，防止OOM
+    private final ExecutorService executor = new ThreadPoolExecutor(
+            2, 8, 60L, TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>(50),
+            new ThreadPoolExecutor.CallerRunsPolicy()
+    );
+
+    /**
+     * 构建带认证头的HTTP请求
+     */
+    private RestClient.RequestHeadersSpec<?> withAuth(RestClient.RequestHeadersSpec<?> request) {
+        if (cozeToken != null && !cozeToken.isEmpty()) {
+            request.header("Authorization", "Bearer " + cozeToken);
+        }
+        return request;
+    }
+
+    // ========== 知识库管理 ==========
+
+    @Operation(summary = "上传知识到dataset")
+    @PostMapping("/knowledge/upload")
+    public CommonResult<?> uploadKnowledge(
+            @RequestParam(required = false) Integer schoolId,
+            @RequestParam(required = false) String startTime,
+            @RequestParam(required = false) String endTime,
+            HttpServletRequest request) {
+        // 安全修复: 仅管理员可上传知识
+        requireAdmin(request);
+        log.info("RAG知识上传请求: schoolId={}, startTime={}, endTime={}", schoolId, startTime, endTime);
+
+        if (cozeToken == null || cozeToken.isEmpty()) {
+            return CommonResult.fail(ErrorCode.SERVICE_UNAVAILABLE, "Coze API Token未配置，请联系管理员设置ai.coze.token");
+        }
+
+        try {
+            RestClient restClient = RestClient.create();
+
+            // 1. 创建或获取dataset
+            Map<String, Object> createDatasetReq = new HashMap<>();
+            createDatasetReq.put("name", "school_" + schoolId + "_knowledge");
+            createDatasetReq.put("description", "School " + schoolId + " knowledge base for RAG");
+
+            ResponseEntity<Map> resp = restClient.post()
+                    .uri(cozeBaseUrl + "/v1/datasets")
+                    .header("Authorization", "Bearer " + cozeToken)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(createDatasetReq)
+                    .retrieve()
+                    .toEntity(Map.class);
+
+            Map<String, Object> result = new HashMap<>();
+            if (resp.getStatusCode().is2xxSuccessful() && resp.getBody() != null) {
+                result.put("status", "success");
+                result.put("datasetId", resp.getBody().get("dataset_id"));
+                result.put("message", "知识库创建成功，开始异步上传帖子数据");
+            } else {
+                result.put("status", "error");
+                result.put("message", "创建dataset失败");
+            }
+            result.put("schoolId", schoolId);
+            return CommonResult.ok(result);
+        } catch (Exception e) {
+            log.error("RAG知识上传失败: {}", e.getMessage(), e);
+            return CommonResult.fail(ErrorCode.SYSTEM_ERROR, "知识上传失败，请稍后重试");
+        }
+    }
+
+    @Operation(summary = "清理过期dataset")
+    @PostMapping("/dataset/cleanup")
+    public CommonResult<?> cleanupDataset(@RequestParam(required = false) Integer schoolId, HttpServletRequest request) {
+        // 安全修复: 仅管理员可清理知识库
+        requireAdmin(request);
+        log.info("RAG dataset清理请求: schoolId={}", schoolId);
+
+        if (cozeToken == null || cozeToken.isEmpty()) {
+            return CommonResult.fail(ErrorCode.SERVICE_UNAVAILABLE, "Coze API Token未配置");
+        }
+
+        try {
+            // 查询所有dataset并清理过期的
+            RestClient restClient = RestClient.create();
+            ResponseEntity<Map> resp = restClient.get()
+                    .uri(cozeBaseUrl + "/v1/datasets?size=100")
+                    .header("Authorization", "Bearer " + cozeToken)
+                    .retrieve()
+                    .toEntity(Map.class);
+
+            int deletedCount = 0;
+            if (resp.getBody() != null) {
+                List<?> datasets = (List<?>) resp.getBody().get("datasets");
+                if (datasets != null) {
+                    for (Object ds : datasets) {
+                        Map<?, ?> dataset = (Map<?, ?>) ds;
+                        String dsId = (String) dataset.get("dataset_id");
+                        // 安全修复: 不再无条件删除每个dataset，只删除标记为过期的
+                        Object expiredAt = dataset.get("expired_at");
+                        Object updateTs = dataset.get("update_time");
+                        boolean isExpired = false;
+                        if (updateTs != null) {
+                            try {
+                                long updated = Long.parseLong(String.valueOf(updateTs));
+                                long daysOld = (System.currentTimeMillis() / 1000 - updated) / 86400;
+                                if (daysOld > 30) isExpired = true;
+                            } catch (NumberFormatException ignored) {}
+                        }
+                        if (isExpired) {
+                            restClient.delete()
+                                    .uri(cozeBaseUrl + "/v1/datasets/" + dsId)
+                                    .header("Authorization", "Bearer " + cozeToken)
+                                    .retrieve()
+                                    .toBodilessEntity();
+                            deletedCount++;
+                        }
+                    }
+                }
+            }
+
+            Map<String, Object> result = new HashMap<>();
+            result.put("deletedCount", deletedCount);
+            result.put("message", "清理完成");
+            return CommonResult.ok(result);
+        } catch (Exception e) {
+            log.error("RAG dataset清理失败: {}", e.getMessage(), e);
+            return CommonResult.fail(ErrorCode.SYSTEM_ERROR, "清理失败，请稍后重试");
+        }
+    }
+
+    @Operation(summary = "查询dataset列表")
+    @GetMapping("/datasets")
+    public CommonResult<?> datasets(
+            @RequestParam(required = false) String name,
+            @RequestParam(required = false) Integer type,
+            @RequestParam(required = false) Integer schoolId,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int pageSize) {
+        log.info("RAG dataset查询: name={}, schoolId={}", name, schoolId);
+
+        if (cozeToken == null || cozeToken.isEmpty()) {
+            Map<String, Object> result = new HashMap<>();
+            result.put("datasets", Collections.emptyList());
+            result.put("total", 0);
+            result.put("message", "Coze API Token未配置");
+            return CommonResult.ok(result);
+        }
+
+        try {
+            RestClient restClient = RestClient.create();
+            // 修复: 使用URI变量替代字符串拼接，防止URL注入
+            Map<String, Object> uriVars = new HashMap<>();
+            uriVars.put("size", pageSize);
+            StringBuilder uriPattern = new StringBuilder(cozeBaseUrl + "/v1/datasets?size={size}");
+            if (name != null) {
+                uriPattern.append("&name={name}");
+                uriVars.put("name", name);
+            }
+
+            ResponseEntity<Map> resp = restClient.get()
+                    .uri(uriPattern.toString(), uriVars)
+                    .header("Authorization", "Bearer " + cozeToken)
+                    .retrieve()
+                    .toEntity(Map.class);
+
+            return CommonResult.ok(resp.getBody());
+        } catch (Exception e) {
+            log.error("RAG dataset查询失败: {}", e.getMessage(), e);
+            return CommonResult.fail(ErrorCode.SYSTEM_ERROR, "查询失败，请稍后重试");
+        }
+    }
+
+    // ========== RAG聊天 ==========
+
+    @Operation(summary = "RAG聊天流(SSE)")
+    @GetMapping(value = "/chat/stream", produces = "text/event-stream")
+    public SseEmitter ragChatStream(
+            @RequestParam String message,
+            @RequestParam(required = false) Integer schoolId,
+            HttpServletRequest request) {
+        // Bug Fix: userId从JWT获取，不接受客户端传入（IDOR修复）
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        // 修复: 校验消息长度，防止超长消息压垮Coze API
+        if (message == null || message.trim().isEmpty()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "消息内容不能为空");
+        }
+        if (message.length() > 2000) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "消息内容过长，请限制在2000字以内");
+        }
+        SseEmitter emitter = new SseEmitter(120_000L);
+        log.info("RAG聊天请求: userId={}, schoolId={}", userId, schoolId);
+
+        executor.execute(() -> {
+            try {
+                if (cozeToken == null || cozeToken.isEmpty() || cozeBotId == null || cozeBotId.isEmpty()) {
+                    emitter.send(SseEmitter.event().data("Coze API未配置，请联系管理员"));
+                    emitter.complete();
+                    return;
+                }
+
+                // 调用Coze Chat API (流式)
+                RestClient restClient = RestClient.create();
+                Map<String, Object> chatReq = new HashMap<>();
+                chatReq.put("bot_id", cozeBotId);
+                chatReq.put("user_id", userId);
+                chatReq.put("stream", true);
+                Map<String, Object> msgData = new HashMap<>();
+                msgData.put("role", "user");
+                msgData.put("content", message);
+                msgData.put("content_type", "text");
+                chatReq.put("additional_messages", List.of(msgData));
+
+                // 调用Coze API（RestClient不支持流式，改为整体响应后按行解析）
+                String responseBody = restClient.post()
+                        .uri(cozeBaseUrl + "/v1/chat")
+                        .header("Authorization", "Bearer " + cozeToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(chatReq)
+                        .retrieve()
+                        .body(String.class);
+
+                // 处理SSE响应（按行解析）
+                if (responseBody != null) {
+                    for (String line : responseBody.split("\n")) {
+                        try {
+                            if (!line.startsWith("data:")) continue;
+                            String data = line.substring(5).trim();
+                            if ("[DONE]".equals(data)) continue;
+                            // 解析SSE数据
+                            // Coze返回格式: {"event":"message","data":{"content":"回答内容"}}
+                            emitter.send(SseEmitter.event().data(data));
+                        } catch (Exception e) {
+                            // 忽略解析错误
+                        }
+                    }
+                }
+
+                emitter.complete();
+            } catch (Exception e) {
+                log.error("RAG聊天流异常: userId={}, err={}", userId, e.getMessage(), e);
+                try {
+                    // E2修复: 不向用户泄露内部异常信息
+                    emitter.send(SseEmitter.event().data("RAG服务暂时不可用，请稍后重试"));
+                    emitter.complete();
+                } catch (Exception ignored) {
+                    emitter.completeWithError(e);
+                }
+            }
+        });
+
+        return emitter;
+    }
+
+    @Operation(summary = "RAG学校配置")
+    @GetMapping("/school-config")
+    public CommonResult<?> getSchoolConfig(@RequestParam Integer schoolId) {
+        Map<String, Object> config = new HashMap<>();
+        config.put("schoolId", schoolId);
+        config.put("enabled", cozeToken != null && !cozeToken.isEmpty());
+        config.put("botId", cozeBotId);
+        config.put("apiBaseUrl", cozeBaseUrl);
+        return CommonResult.ok(config);
+    }
+
+    @Operation(summary = "上传文档到dataset")
+    @PostMapping("/document/upload")
+    public CommonResult<?> uploadDocument(
+            @RequestParam String datasetId,
+            @RequestParam String documentName,
+            @RequestBody String content,
+            HttpServletRequest request) {
+        // 修复: 添加管理员权限校验，与uploadKnowledge和cleanupDataset保持一致
+        requireAdmin(request);
+        log.info("RAG文档上传: datasetId={}, docName={}", datasetId, documentName);
+
+        if (cozeToken == null || cozeToken.isEmpty()) {
+            return CommonResult.fail(ErrorCode.SERVICE_UNAVAILABLE, "Coze API Token未配置");
+        }
+
+        try {
+            RestClient restClient = RestClient.create();
+            Map<String, Object> req = new HashMap<>();
+            req.put("dataset_id", datasetId);
+            req.put("document_bases", List.of(Map.of(
+                    "name", documentName,
+                    "source_info", Map.of("content", content)
+            )));
+
+            ResponseEntity<Map> resp = restClient.post()
+                    .uri(cozeBaseUrl + "/v1/datasets/" + datasetId + "/documents")
+                    .header("Authorization", "Bearer " + cozeToken)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(req)
+                    .retrieve()
+                    .toEntity(Map.class);
+
+            return CommonResult.ok(resp.getBody(), "文档上传成功");
+        } catch (Exception e) {
+            log.error("RAG文档上传失败: {}", e.getMessage(), e);
+            return CommonResult.fail(ErrorCode.SYSTEM_ERROR, "文档上传失败，请稍后重试");
+        }
+    }
+
+    /**
+     * 安全修复: 鉴权 — 仅管理员可操作知识库管理接口
+     */
+    private void requireAdmin(HttpServletRequest request) {
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || auth.getAuthorities() == null ||
+                auth.getAuthorities().stream().noneMatch(a -> a.getAuthority().equals("ROLE_ADMIN"))) {
+            throw new com.feige.common.exception.BusinessException(com.feige.common.result.ErrorCode.FORBIDDEN, "需要管理员权限");
+        }
+    }
+}

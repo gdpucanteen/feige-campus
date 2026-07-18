@@ -1,0 +1,236 @@
+package com.feige.service;
+
+import com.feige.common.exception.BusinessException;
+import com.feige.service.entity.ExchangeItem;
+import com.feige.service.entity.ExchangeRecord;
+import com.feige.service.mapper.ExchangeItemMapper;
+import com.feige.service.mapper.ExchangeRecordMapper;
+import com.feige.service.service.ScoreRecordService;
+import com.feige.service.service.impl.ExchangeServiceImpl;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.TestInstance;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+/**
+ * 积分兑换服务单元测试 — 纯Mockito
+ *
+ * 覆盖核心业务逻辑:
+ *  - redeem: 正常兑换(CAS扣库存+扣积分+写记录)
+ *  - redeem: 商品不存在/已下架/库存不足/兑换上限/CAS并发失败/积分配置异常
+ *  - adminToggleItem: CAS原子切换上架/下架
+ */
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+@Tag("unit")
+class ExchangeServiceUnitTest extends MybatisPlusTestBase {
+
+    @Mock
+    private ExchangeItemMapper exchangeItemMapper;
+    @Mock
+    private ExchangeRecordMapper exchangeRecordMapper;
+    @Mock
+    private ScoreRecordService scoreRecordService;
+
+    @InjectMocks
+    private ExchangeServiceImpl exchangeService;
+
+    @BeforeEach
+    void setUp() {
+        ReflectionTestUtils.setField(exchangeService, "baseMapper", exchangeItemMapper);
+        ReflectionTestUtils.setField(exchangeService, "exchangeItemMapper", exchangeItemMapper);
+        ReflectionTestUtils.setField(exchangeService, "exchangeRecordMapper", exchangeRecordMapper);
+        ReflectionTestUtils.setField(exchangeService, "scoreRecordService", scoreRecordService);
+    }
+
+    // ==================== redeem ====================
+
+    @Test
+    @DisplayName("redeem-正常兑换: CAS扣库存+扣积分+写记录")
+    void redeem_normal_success() {
+        String userId = "user001";
+        Long itemId = 1L;
+        ExchangeItem item = new ExchangeItem();
+        item.setId(itemId);
+        item.setName("测试商品");
+        item.setIsActive(1);
+        item.setStock(10);
+        item.setPointsRequired(50);
+        item.setLimitPerUser(3);
+
+        when(exchangeItemMapper.selectById(itemId)).thenReturn(item);
+        when(exchangeRecordMapper.selectCount(any())).thenReturn(0L);
+        when(exchangeItemMapper.update(isNull(), any())).thenReturn(1);
+        when(exchangeRecordMapper.insert(any(ExchangeRecord.class))).thenReturn(1);
+
+        ExchangeRecord result = exchangeService.redeem(userId, itemId);
+
+        assertNotNull(result);
+        assertEquals(userId, result.getUserId());
+        assertEquals(itemId, result.getItemId());
+        assertEquals(50, result.getPointsSpent());
+        assertEquals("completed", result.getStatus());
+        verify(scoreRecordService).redeemScore(eq(userId), eq(50), contains("测试商品"));
+    }
+
+    @Test
+    @DisplayName("redeem-商品不存在时抛出NOT_FOUND")
+    void redeem_itemNotFound_throwsException() {
+        when(exchangeItemMapper.selectById(any())).thenReturn(null);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> exchangeService.redeem("user001", 999L));
+        assertTrue(ex.getMessage().contains("商品不存在"));
+        verify(scoreRecordService, never()).redeemScore(any(), anyInt(), any());
+    }
+
+    @Test
+    @DisplayName("redeem-商品已下架时抛出异常")
+    void redeem_itemInactive_throwsException() {
+        ExchangeItem item = new ExchangeItem();
+        item.setIsActive(0);
+        when(exchangeItemMapper.selectById(any())).thenReturn(item);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> exchangeService.redeem("user001", 1L));
+        assertTrue(ex.getMessage().contains("已下架"));
+    }
+
+    @Test
+    @DisplayName("redeem-库存为0时抛出异常")
+    void redeem_zeroStock_throwsException() {
+        ExchangeItem item = new ExchangeItem();
+        item.setIsActive(1);
+        item.setStock(0);
+        when(exchangeItemMapper.selectById(any())).thenReturn(item);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> exchangeService.redeem("user001", 1L));
+        assertTrue(ex.getMessage().contains("库存不足"));
+    }
+
+    @Test
+    @DisplayName("redeem-达到兑换上限时抛出异常")
+    void redeem_limitExceeded_throwsException() {
+        ExchangeItem item = new ExchangeItem();
+        item.setIsActive(1);
+        item.setStock(10);
+        item.setPointsRequired(50);
+        item.setLimitPerUser(1);
+
+        when(exchangeItemMapper.selectById(any())).thenReturn(item);
+        when(exchangeRecordMapper.selectCount(any())).thenReturn(1L);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> exchangeService.redeem("user001", 1L));
+        assertTrue(ex.getMessage().contains("兑换上限"));
+    }
+
+    @Test
+    @DisplayName("redeem-CAS并发失败时抛出异常(库存已被抢完)")
+    void redeem_casFailed_throwsException() {
+        ExchangeItem item = new ExchangeItem();
+        item.setIsActive(1);
+        item.setStock(1);
+        item.setPointsRequired(50);
+        item.setLimitPerUser(3);
+
+        when(exchangeItemMapper.selectById(any())).thenReturn(item);
+        when(exchangeRecordMapper.selectCount(any())).thenReturn(0L);
+        when(exchangeItemMapper.update(isNull(), any())).thenReturn(0);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> exchangeService.redeem("user001", 1L));
+        assertTrue(ex.getMessage().contains("并发兑换失败"));
+        verify(scoreRecordService, never()).redeemScore(any(), anyInt(), any());
+    }
+
+    @Test
+    @DisplayName("redeem-积分配置异常(pointsRequired=0)时抛出异常")
+    void redeem_invalidPointsConfig_throwsException() {
+        ExchangeItem item = new ExchangeItem();
+        item.setIsActive(1);
+        item.setStock(10);
+        item.setPointsRequired(0);
+        item.setLimitPerUser(3);
+
+        when(exchangeItemMapper.selectById(any())).thenReturn(item);
+        when(exchangeRecordMapper.selectCount(any())).thenReturn(0L);
+
+        assertThrows(BusinessException.class,
+                () -> exchangeService.redeem("user001", 1L));
+    }
+
+    @Test
+    @DisplayName("redeem-积分配置为null时抛出异常(NPE防护)")
+    void redeem_nullPointsConfig_throwsException() {
+        ExchangeItem item = new ExchangeItem();
+        item.setIsActive(1);
+        item.setStock(10);
+        item.setPointsRequired(null);
+        item.setLimitPerUser(3);
+
+        when(exchangeItemMapper.selectById(any())).thenReturn(item);
+        when(exchangeRecordMapper.selectCount(any())).thenReturn(0L);
+
+        assertThrows(BusinessException.class,
+                () -> exchangeService.redeem("user001", 1L));
+    }
+
+    // ==================== adminToggleItem ====================
+
+    @Test
+    @DisplayName("adminToggleItem-上架→下架: CAS成功返回'已下架'")
+    void adminToggleItem_activeToInactive_success() {
+        ExchangeItem item = new ExchangeItem();
+        item.setId(1L);
+        item.setIsActive(1);
+        when(exchangeItemMapper.selectById(1L)).thenReturn(item);
+        when(exchangeItemMapper.update(isNull(), any())).thenReturn(1);
+
+        String result = exchangeService.adminToggleItem(1L);
+        assertEquals("已下架", result);
+    }
+
+    @Test
+    @DisplayName("adminToggleItem-下架→上架: CAS成功返回'已上架'")
+    void adminToggleItem_inactiveToActive_success() {
+        ExchangeItem item = new ExchangeItem();
+        item.setId(1L);
+        item.setIsActive(0);
+        when(exchangeItemMapper.selectById(1L)).thenReturn(item);
+        when(exchangeItemMapper.update(isNull(), any())).thenReturn(1);
+
+        String result = exchangeService.adminToggleItem(1L);
+        assertEquals("已上架", result);
+    }
+
+    @Test
+    @DisplayName("adminToggleItem-商品不存在时抛出NOT_FOUND")
+    void adminToggleItem_notFound_throwsException() {
+        when(exchangeItemMapper.selectById(any())).thenReturn(null);
+        assertThrows(BusinessException.class,
+                () -> exchangeService.adminToggleItem(999L));
+    }
+
+    @Test
+    @DisplayName("adminToggleItem-CAS失败时抛出异常(并发竞态)")
+    void adminToggleItem_casFailed_throwsException() {
+        ExchangeItem item = new ExchangeItem();
+        item.setIsActive(1);
+        when(exchangeItemMapper.selectById(1L)).thenReturn(item);
+        when(exchangeItemMapper.update(isNull(), any())).thenReturn(0);
+
+        assertThrows(BusinessException.class,
+                () -> exchangeService.adminToggleItem(1L));
+    }
+}

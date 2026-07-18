@@ -1,0 +1,38 @@
+# Day14: Grafana 通知渠道 (Contact Points) provisioning
+#
+# 飞书 webhook 配置方式：
+#   1. 在飞书群中添加「自定义机器人」，获取 webhook URL
+#      格式：https://open.feishu.cn/open-apis/bot/v2/hook/xxxxxxxx
+#   2. 将 URL 填入下方 url 字段（或通过环境变量 FEISHU_WEBHOOK_URL 注入）
+#   3. 重启 Grafana 容器使配置生效
+#
+# Grafana 支持 $__env{VAR} 语法从环境变量读取值
+
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: 飞书告警通知
+    receivers:
+      - uid: feishu-webhook
+        type: webhook
+        settings:
+          # 方式一：直接填写 webhook URL
+          # url: https://open.feishu.cn/open-apis/bot/v2/hook/你的token
+          # 方式二：通过环境变量注入（推荐，避免密钥泄露到代码库）
+          url: $__env{FEISHU_WEBHOOK_URL}
+          httpMethod: POST
+          title: '{{ template "default.title" . }}'
+          message: '{{ template "default.message" . }}'
+        disableResolveMessage: false
+
+# ===== 钉钉通知渠道（可选） =====
+  - orgId: 1
+    name: 钉钉告警通知
+    receivers:
+      - uid: dingtalk-webhook
+        type: webhook
+        settings:
+          url: $__env{DINGTALK_WEBHOOK_URL}
+          httpMethod: POST
+        disableResolveMessage: false

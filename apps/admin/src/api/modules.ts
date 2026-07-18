@@ -1,0 +1,430 @@
+/**
+ * API 模块定义 — 各 Controller 对应的 API 封装
+ * 从原 api/index.ts 拆分
+ */
+import { request, type PageResult } from './core'
+import type { User, Content, ErrandOrder, PayRecord } from './types'
+
+// ============ Auth API ============
+export const authApi = {
+  getPublicKey: () => request<string>({ url: '/v1/auth/public-key' }),
+  wxLogin: (code: string, schoolAppId?: string) =>
+    request({ url: '/v1/auth/wx-login', method: 'POST', data: { code, schoolAppId } }),
+  sendSmsCode: (encryptedPhone: string) =>
+    request({ url: '/v1/auth/sms/send', method: 'POST', data: { encryptedPhone } }),
+  phoneLogin: (encryptedPhone: string, code: string) =>
+    request({ url: '/v1/auth/phone-login', method: 'POST', data: { encryptedPhone, code } }),
+  refresh: (refreshToken: string) =>
+    request<{ accessToken: string }>({ url: '/v1/auth/refresh', method: 'POST', data: { refreshToken } }),
+  adminLogin: (username: string, encryptedPassword: string) =>
+    request<{ accessToken: string; refreshToken: string; userId: string; nickname: string; avatarUrl: string; schoolId: number }>({
+      url: '/v1/auth/admin/login', method: 'POST', data: { username, encryptedPassword },
+    }),
+}
+
+// ============ Admin API ============
+export const adminApi = {
+  getDashboardStats: (params?: { startDate?: string; endDate?: string }) =>
+    request<Record<string, number>>({ url: '/v1/admin/dashboard/stats', params: params as Record<string, string | number | boolean | undefined> | undefined }),
+  getDashboardTrend: (days = 7) => request<{ dates: string[]; posts: number[]; comments: number[]; newUsers: number[] }>({
+    url: '/v1/admin/dashboard/trend', params: { days },
+  }),
+  getPlateDistribution: () => request<{ plateId: string; plateName: string; count: number }[]>({ url: '/v1/admin/dashboard/plate-distribution' }),
+  getUsers: (params: { page?: number; pageSize?: number; keyword?: string; state?: number }) =>
+    request<PageResult<User>>({ url: '/v1/admin/users', params: params as Record<string, string | number | boolean | undefined> }),
+  updateUserState: (userId: string, state: number) =>
+    request<void>({ url: `/v1/admin/users/${userId}/state`, method: 'PUT', params: { state } }),
+  getContents: (params: { page?: number; pageSize?: number; keyword?: string; state?: number }) =>
+    request<PageResult<Content>>({ url: '/v1/admin/contents', params: params as Record<string, string | number | boolean | undefined> }),
+  updateContentState: (contentId: string, state: number) =>
+    request<void>({ url: `/v1/admin/contents/${contentId}/state`, method: 'PUT', params: { state } }),
+  foldContent: (contentId: string, reason?: string) =>
+    request<void>({ url: `/v1/admin/contents/${contentId}/fold`, method: 'POST', params: { reason } }),
+  getErrands: (params: { page?: number; pageSize?: number; keyword?: string; state?: number }) =>
+    request<PageResult<ErrandOrder>>({ url: '/v1/admin/errands', params: params as Record<string, string | number | boolean | undefined> }),
+  getPayments: (params: { page?: number; pageSize?: number; keyword?: string; state?: number }) =>
+    request<PageResult<PayRecord>>({ url: '/v1/admin/payments', params: params as Record<string, string | number | boolean | undefined> }),
+  getPaymentStats: () => request<Record<string, number>>({ url: '/v1/admin/payments/stats' }),
+  getSystemMonitor: () => request<Record<string, number>>({ url: '/v1/admin/monitor' }),
+  getAITokenStats: () => request<Record<string, number>>({ url: '/v1/admin/ai-token/stats' }),
+  migratePasswords: () => request<Record<string, number>>({ url: '/v1/admin/migrate-passwords', method: 'POST' }),
+}
+
+// ============ Content API ============
+export const contentApi = {
+  publish: (data: Record<string, unknown>) => request({ url: '/v1/content/publish', method: 'POST', data }),
+  getHome: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/content/home', params: params as Record<string, string | number | boolean | undefined> }),
+  getDetail: (contentId: string) => request<unknown>({ url: `/v1/content/${contentId}` }),
+  getHistory: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/content/history', params: params as Record<string, string | number | boolean | undefined> }),
+  search: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/content/search', params: params as Record<string, string | number | boolean | undefined> }),
+  getUserContents: (targetUserId: string, params: Record<string, unknown>) =>
+    request<PageResult<unknown>>({ url: `/v1/content/user/${targetUserId}`, params: params as Record<string, string | number | boolean | undefined> }),
+  delete: (contentId: string) => request<void>({ url: `/v1/content/${contentId}`, method: 'DELETE' }),
+  updateState: (contentId: string, state: number) =>
+    request<void>({ url: `/v1/content/${contentId}/state`, method: 'PUT', params: { state } }),
+  like: (contentId: string) => request<void>({ url: `/v1/content/${contentId}/like`, method: 'POST' }),
+  getSchools: (appId?: string) => request<unknown[]>({ url: '/v1/content/schools', params: { appId } }),
+  searchSchool: (appId: string, keyword: string) =>
+    request<unknown[]>({ url: '/v1/content/schools/search', params: { appId, keyword } }),
+  getPlates: (schoolId: number, cateId = 0) => request<unknown[]>({ url: '/v1/content/plates', params: { schoolId, cateId } }),
+  getPlateInfo: (plateId: string, userId?: string) => request<unknown>({ url: `/v1/content/plates/${plateId}`, params: { userId } }),
+  toggleJoinPlate: (plateId: string) => request<boolean>({ url: `/v1/content/plates/${plateId}/join`, method: 'POST' }),
+}
+
+// ============ Comment API ============
+export const commentApi = {
+  publish: (data: Record<string, unknown>) => request({ url: '/v1/comment/publish', method: 'POST', data }),
+  getMain: (contentId: string, page = 1, pageSize = 10) =>
+    request<PageResult<unknown>>({ url: `/v1/comment/main/${contentId}`, params: { page, pageSize } }),
+  getChild: (commentId: string) => request<unknown[]>({ url: `/v1/comment/child/${commentId}` }),
+  like: (commentId: string, isLike = true) =>
+    request<void>({ url: `/v1/comment/${commentId}/like`, method: 'POST', params: { isLike } }),
+  delete: (commentId: string) => request<void>({ url: `/v1/comment/${commentId}`, method: 'DELETE' }),
+}
+
+// ============ Plate API ============
+export const plateApi = {
+  create: (data: Record<string, unknown>) => request({ url: '/v1/plate/create', method: 'POST', data }),
+  list: () => request<unknown[]>({ url: '/v1/plate/list' }),
+  detail: (plateId: string) => request<unknown>({ url: `/v1/plate/${plateId}` }),
+  join: (plateId: string) => request<void>({ url: `/v1/plate/${plateId}/join`, method: 'POST' }),
+  page: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/plate/page', params: params as Record<string, string | number | boolean | undefined> }),
+  // A19修复: 添加更新和删除方法
+  update: (plateId: string, data: Record<string, unknown>) => request({ url: `/v1/plate/${plateId}`, method: 'PUT', data }),
+  delete: (plateId: string) => request<void>({ url: `/v1/plate/${plateId}`, method: 'DELETE' }),
+}
+
+// ============ Errand API ============
+export const errandApi = {
+  publish: (data: Record<string, unknown>) => request({ url: '/v1/errand/publish', method: 'POST', data }),
+  list: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/errand/list', params: params as Record<string, string | number | boolean | undefined> }),
+  detail: (id: string) => request<unknown>({ url: `/v1/errand/${id}` }),
+  accept: (id: string) => request<void>({ url: `/v1/errand/${id}/accept`, method: 'POST' }),
+  finish: (id: string) => request<void>({ url: `/v1/errand/${id}/finish`, method: 'POST' }),
+  cancel: (id: string) => request<void>({ url: `/v1/errand/${id}/cancel`, method: 'POST' }),
+  myOrders: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/errand/my', params: params as Record<string, string | number | boolean | undefined> }),
+  appeal: (id: string, reason: string) =>
+    request<void>({ url: `/v1/errand/${id}/appeal`, method: 'POST', params: { reason } }),
+}
+
+// ============ Party API ============
+export const partyApi = {
+  create: (data: Record<string, unknown>) => request({ url: '/v1/party/create', method: 'POST', data }),
+  list: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/party/list', params: params as Record<string, string | number | boolean | undefined> }),
+  detail: (id: string | number) => request<unknown>({ url: `/v1/party/${id}` }),
+  join: (id: string) => request<void>({ url: `/v1/party/${id}/join`, method: 'POST' }),
+  leave: (id: string) => request<void>({ url: `/v1/party/${id}/leave`, method: 'POST' }),
+}
+
+// ============ Chat API ============
+export const chatApi = {
+  send: (data: Record<string, unknown>) => request({ url: '/v1/chat/send', method: 'POST', data }),
+  messages: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/chat/messages', params: params as Record<string, string | number | boolean | undefined> }),
+  markRead: (chaterId: string) => request<void>({ url: '/v1/chat/read', method: 'POST', params: { chaterId } }),
+  list: () => request<unknown[]>({ url: '/v1/chat/list' }),
+}
+
+// ============ Remind API ============
+export const remindApi = {
+  page: (page = 1, pageSize = 10) => request<PageResult<unknown>>({ url: '/v1/remind/page', params: { page, pageSize } }),
+  markRead: (id: string) => request<void>({ url: '/v1/remind/read', method: 'POST', params: { remindId: id } }),
+  unread: () => request<number>({ url: '/v1/remind/unread' }),
+}
+
+// ============ Secondhand API ============
+export const secondhandApi = {
+  list: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/secondhand', params: params as Record<string, string | number | boolean | undefined> }),
+  detail: (id: string) => request<unknown>({ url: `/v1/secondhand/${id}` }),
+  publish: (data: Record<string, unknown>) => request({ url: '/v1/secondhand', method: 'POST', data }),
+  updateStatus: (id: string, status: number) =>
+    request<void>({ url: `/v1/secondhand/${id}/status`, method: 'PUT', params: { status } }),
+  my: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/secondhand/my', params: params as Record<string, string | number | boolean | undefined> }),
+  categories: () => request<unknown[]>({ url: '/v1/secondhand/categories' }),
+}
+
+// ============ SecondHand Chat API ============
+export const secondhandChatApi = {
+  send: (data: Record<string, unknown>) => request({ url: '/v1/secondhand-chat/send', method: 'POST', data }),
+  list: (chaterId?: string) => request<unknown[]>({ url: '/v1/secondhand-chat/list', params: chaterId ? { chaterId } : undefined }),
+  markRead: (chatId: string) => request<void>({ url: `/v1/secondhand-chat/read/${chatId}`, method: 'PUT' }),
+  unread: () => request<number>({ url: '/v1/secondhand-chat/unread' }),
+}
+
+// ============ Search API ============
+export const searchApi = {
+  content: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/search/content', params: params as Record<string, string | number | boolean | undefined> }),
+  userContent: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/search/user-content', params: params as Record<string, string | number | boolean | undefined> }),
+  history: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/search/history', params: params as Record<string, string | number | boolean | undefined> }),
+  suggest: (keyword: string) => request<string[]>({ url: '/v1/search/suggest', params: { prefix: keyword } }),
+  hotKeywords: () => request<string[]>({ url: '/v1/search/hot-keywords' }),
+}
+
+// ============ Payment API ============
+export const paymentApi = {
+  paymentByMiniApp: (data: { appId: string; amount: number; orderNum: string; description?: string }) =>
+    request({ url: '/v1/payment/paymentByMiniApp', method: 'POST', data }),
+  paymentForSecondHand: (data: { appId: string; amount: number; orderNum: string; secondHandId?: string }) =>
+    request({ url: '/v1/payment/paymentForSecondHand', method: 'POST', data }),
+  refund: (data: { amount: number; orderNum: string }) =>
+    request<number>({ url: '/v1/payment/refund', method: 'POST', data }),
+  queryStatus: (orderNum: string) =>
+    request<unknown>({ url: '/v1/payment/paySearchStatus', params: { orderNum } }),
+  paySuccessNotify: (data: Record<string, unknown>) =>
+    request({ url: '/v1/payment/paySuccess', method: 'POST', data }),
+  refundSuccessNotify: (data: Record<string, unknown>) =>
+    request({ url: '/v1/payment/refundSuccess', method: 'POST', data }),
+  transferSuccessNotify: (data: Record<string, unknown>) =>
+    request({ url: '/v1/payment/transferSuccess', method: 'POST', data }),
+}
+
+// ============ OSS API ============
+export const ossApi = {
+  uploadImage: (file: File, folder?: string) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return request<string>({ url: '/v1/upload/image', method: 'POST', data: formData, params: folder ? { folder } : undefined })
+  },
+  uploadVideo: (file: File, folder?: string) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return request<string>({ url: '/v1/upload/video', method: 'POST', data: formData, params: folder ? { folder } : undefined })
+  },
+}
+
+// ============ AI API ============
+export const aiApi = {
+  getToken: () => request<unknown>({ url: '/v1/ai/token' }),
+  rechargeToken: (amount: number, orderNum: string) =>
+    request({ url: '/v1/ai/token/recharge', method: 'POST', params: { amount, orderNum } }),
+  search: (params: { text: string; schoolId: number; searchWay?: number }) =>
+    request({ url: '/v1/ai/search', params: params as Record<string, string | number | boolean | undefined> }),
+  agentInfo: () => request<unknown>({ url: '/v1/ai/agent/info' }),
+  chatStreamUrl: (message: string) => `${import.meta.env.VITE_API_BASE || ''}/v1/ai/chat/stream?message=${encodeURIComponent(message)}`,
+}
+
+// ============ RAG API ============
+export const ragApi = {
+  uploadKnowledge: (schoolId?: number, startTime?: string, endTime?: string) =>
+    request({ url: '/v1/rag/knowledge/upload', method: 'POST', params: { schoolId, startTime, endTime } }),
+  cleanupDataset: (schoolId?: number) =>
+    request({ url: '/v1/rag/dataset/cleanup', method: 'POST', params: { schoolId } }),
+  datasets: (params?: { name?: string; type?: number; schoolId?: number; page?: number; pageSize?: number }) =>
+    request<unknown[]>({ url: '/v1/rag/datasets', params: params as Record<string, string | number | boolean | undefined> }),
+  chatStreamUrl: (message: string, schoolId?: number) =>
+    `${import.meta.env.VITE_API_BASE || ''}/v1/rag/chat/stream?message=${encodeURIComponent(message)}${schoolId ? '&schoolId=' + schoolId : ''}`,
+  schoolConfig: (schoolId: number) => request<unknown>({ url: '/v1/rag/school-config', params: { schoolId } }),
+  uploadDocument: (datasetId: string, documentName: string, content: string) =>
+    request({ url: `/v1/rag/document/upload`, method: 'POST', params: { datasetId, documentName }, data: content }),
+}
+
+// ============ Score API ============
+export const scoreApi = {
+  records: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/score/records', params: params as Record<string, string | number | boolean | undefined> }),
+  balance: () => request<number>({ url: '/v1/score/balance' }),
+}
+
+// ============ Lottery API ============
+export const lotteryApi = {
+  create: (data: Record<string, unknown>) => request({ url: '/v1/lottery/create', method: 'POST', data }),
+  participate: (lotteryId: string) => request<void>({ url: '/v1/lottery/participate', method: 'POST', params: { lotteryId } }),
+  draw: (lotteryId: string) => request<Record<string, unknown>>({ url: '/v1/lottery/draw', method: 'POST', params: { lotteryId } }),
+  cancel: (lotteryId: string) => request<void>({ url: '/v1/lottery/cancel', method: 'POST', params: { lotteryId } }),
+  checkParticipated: (lotteryId: string) => request<{ participated: boolean }>({ url: '/v1/lottery/checkParticipated', params: { lotteryId } }),
+  prizes: (lotteryId: string) => request<unknown[]>({ url: '/v1/lottery/prizes', params: { lotteryId } }),
+  detailByContent: (contentId: string) => request<Record<string, unknown>>({ url: '/v1/lottery/detail/byContent', params: { contentId } }),
+}
+
+// ============ Rating API ============
+export const ratingApi = {
+  categoryList: (schoolId: number) => request<unknown[]>({ url: '/v1/rating/category/list', params: { schoolId } }),
+  categoryCreate: (data: Record<string, unknown>) => request({ url: '/v1/rating/category/create', method: 'POST', data }),
+  categoryDelete: (categoryId: string) => request<void>({ url: `/v1/rating/category/delete/${categoryId}`, method: 'DELETE' }),
+  objectList: (params: { schoolId: number; categoryId?: number; keyword?: string }) =>
+    request<unknown[]>({ url: '/v1/rating/object/list', params: params as Record<string, string | number | boolean | undefined> }),
+  objectDetail: (objectId: string) => request<unknown>({ url: `/v1/rating/object/${objectId}` }),
+  objectCreate: (data: Record<string, unknown>) => request({ url: '/v1/rating/object/create', method: 'POST', data }),
+  score: (data: Record<string, unknown>) => request({ url: '/v1/rating/score', method: 'POST', data }),
+  scoreList: (objectId: number) => request<unknown[]>({ url: '/v1/rating/score/list', params: { objectId } }),
+  scoreLike: (ratingId: string) => request<void>({ url: `/v1/rating/score/${ratingId}/like`, method: 'POST' }),
+}
+
+// ============ Reward API ============
+export const rewardApi = {
+  create: (data: Record<string, unknown>) => request({ url: '/v1/reward/create', method: 'POST', data }),
+  getByContent: (contentId: string) => request<unknown>({ url: `/v1/reward/content/${contentId}` }),
+  claim: (rewardId: string, answerId: string) =>
+    request<void>({ url: `/v1/reward/${rewardId}/claim`, method: 'POST', params: { answerId } }),
+  finish: (rewardId: string) => request<void>({ url: `/v1/reward/${rewardId}/finish`, method: 'POST' }),
+}
+
+// ============ TaskOrder API ============
+export const taskOrderApi = {
+  create: (data: Record<string, unknown>) => request({ url: '/v1/task-order/create', method: 'POST', data }),
+  list: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/task-order/list', params: params as Record<string, string | number | boolean | undefined> }),
+  detail: (orderId: string) => request<unknown>({ url: `/v1/task-order/${orderId}` }),
+  apply: (orderId: string) => request<void>({ url: `/v1/task-order/${orderId}/apply`, method: 'POST' }),
+  finish: (orderId: string) => request<void>({ url: `/v1/task-order/${orderId}/finish`, method: 'POST' }),
+  cancel: (orderId: string) => request<void>({ url: `/v1/task-order/${orderId}/cancel`, method: 'POST' }),
+}
+
+// ============ Admire API ============
+export const admireApi = {
+  like: (targetId: string, isContent = 1) =>
+    request<void>({ url: '/v1/admire/like', method: 'POST', params: { targetId, isContent } }),
+  dislike: (targetId: string, isContent = 1) =>
+    request<void>({ url: '/v1/admire/dislike', method: 'POST', params: { targetId, isContent } }),
+  check: (targetId: string, isContent = 1) =>
+    request<boolean>({ url: '/v1/admire/check', params: { targetId, isContent } }),
+}
+
+// ============ Inform API ============
+export const informApi = {
+  submit: (data: Record<string, unknown>) => request({ url: '/v1/inform/submit', method: 'POST', data }),
+  page: (params: { page?: number; pageSize?: number; schoolId?: number; state?: number }) =>
+    request<PageResult<unknown>>({ url: '/v1/inform/page', params: params as Record<string, string | number | boolean | undefined> }),
+  handle: (informId: string, state: number) =>
+    request<void>({ url: `/v1/inform/${informId}/handle`, method: 'POST', params: { state } }),
+}
+
+// ============ Auxiliary API ============
+export const auxiliaryApi = {
+  checkContent: (contentId: string, schoolId: number) =>
+    request({ url: '/v1/auxiliary/check', method: 'POST', params: { contentId, schoolId } }),
+  toggleBlock: (targetId: string) =>
+    request<boolean>({ url: '/v1/auxiliary/block/toggle', method: 'POST', params: { targetId } }),
+  isBlocked: (targetId: string) =>
+    request<boolean>({ url: '/v1/auxiliary/block/check', params: { targetId } }),
+  getVotes: (contentId: string) => request<unknown>({ url: `/v1/auxiliary/vote/${contentId}` }),
+  vote: (voteId: string) =>
+    request<void>({ url: `/v1/auxiliary/vote/${voteId}`, method: 'POST' }),
+  createVote: (contentId: string, isMultiple = 0, optionText: string, deadlineDays = 7) =>
+    request({ url: '/v1/auxiliary/vote/create', method: 'POST', params: { contentId, isMultiple, optionText, deadlineDays } }),
+}
+
+// ============ Operation API ============
+export const operationApi = {
+  signupCreate: (data: Record<string, unknown>) =>
+    request({ url: '/v1/operation/signup/create', method: 'POST', data }),
+  signupList: (params: { ownerId?: string; kind?: number; state?: number; schoolId?: number; alumniOnly?: number; pageNum?: number; pageSize?: number }) =>
+    request<unknown>({ url: '/v1/operation/signup/list', params: params as Record<string, string | number | boolean | undefined> }),
+  signupDetail: (activityId: string) =>
+    request<unknown>({ url: `/v1/operation/signup/${activityId}` }),
+  // A5修复: 新增 signupDelete 方法，删除报名活动时调用专用接口
+  signupDelete: (activityId: string) =>
+    request<void>({ url: `/v1/operation/signup/${activityId}`, method: 'DELETE' }),
+  courseList: (schoolId: number) =>
+    request<unknown[]>({ url: '/v1/operation/course/list', params: { schoolId } }),
+  courseAdd: (data: Record<string, unknown>) =>
+    request({ url: '/v1/operation/course/add', method: 'POST', data }),
+  courseDelete: (courseId: string) =>
+    request({ url: `/v1/operation/course/${courseId}`, method: 'DELETE' }),
+  advList: (schoolId: number, showPosition?: string) =>
+    request<unknown[]>({ url: '/v1/operation/adv/list', params: { schoolId, showPosition } }),
+  recordList: (schoolId: number, pageNum = 1, pageSize = 10) =>
+    request<unknown[]>({ url: '/v1/operation/record/list', params: { schoolId, pageNum, pageSize } }),
+  infocardList: (schoolId: number, kind?: number) =>
+    request<unknown[]>({ url: '/v1/operation/infocard/list', params: { schoolId, kind } }),
+  subscriptionCount: (templateId: string) =>
+    request<number>({ url: '/v1/operation/subscription/count', params: { templateId } }),
+}
+
+// ============ Common API ============
+export const commonApi = {
+  globalSearch: (keyword: string, schoolId?: number) =>
+    request<Record<string, unknown>>({ url: '/v1/common/search', params: { keyword, schoolId } }),
+  hotContents: (schoolId?: number) => request<unknown[]>({ url: '/v1/common/hot', params: schoolId ? { schoolId } : undefined }),
+  unreadStats: () => request<Record<string, number>>({ url: '/v1/common/unread-count' }),
+}
+
+// ============ Page Builder API ============
+export const pageBuilderApi = {
+  list: () => request<unknown[]>({ url: '/v1/page-builder/list' }),
+  detail: (id: string) => request<unknown>({ url: `/v1/page-builder/${id}` }),
+  save: (data: Record<string, unknown>) => request({ url: '/v1/page-builder/save', method: 'POST', data }),
+  delete: (id: string) => request<void>({ url: `/v1/page-builder/${id}`, method: 'DELETE' }),
+  publish: (id: string) => request<void>({ url: `/v1/page-builder/${id}/publish`, method: 'POST' }),
+  getPublished: (pageKey: string) => request<unknown>({ url: `/v1/page-builder/published/${pageKey}` }),
+}
+
+// ============ 公告管理 API ============
+export const announcementApi = {
+  list: (params?: { page?: number; pageSize?: number; type?: number; state?: number }) =>
+    request<PageResult<unknown>>({ url: '/v1/operation/signup/list', params: { kind: 99, ...params } as Record<string, string | number | boolean | undefined> }),
+  create: (data: Record<string, unknown>) =>
+    request({ url: '/v1/operation/signup/create', method: 'POST', data: { kind: 99, ...data } }),
+  // A4修复: 新增 update 方法，编辑公告时调用而非重复 create
+  update: (id: string, data: Record<string, unknown>) =>
+    request({ url: `/v1/operation/signup/${id}`, method: 'PUT', data: { kind: 99, ...data } }),
+  publish: (id: string) =>
+    request<void>({ url: `/v1/operation/signup/${id}`, method: 'PUT' }),
+  delete: (id: string) =>
+    request<void>({ url: `/v1/operation/signup/${id}`, method: 'DELETE' }),
+}
+
+// ============ 支付配置 API ============
+export const payConfigApi = {
+  getWechat: () => request<Record<string, unknown>>({ url: '/v1/admin/pay-config/wechat' }),
+  saveWechat: (data: Record<string, unknown>) =>
+    request<Record<string, unknown>>({ url: '/v1/admin/pay-config/wechat', method: 'POST', data }),
+  uploadPrivateKey: (file: File) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return request<Record<string, unknown>>({ url: '/v1/admin/pay-config/wechat/private-key', method: 'POST', data: formData })
+  },
+  getTianque: () => request<Record<string, unknown>>({ url: '/v1/admin/pay-config/tianque' }),
+  saveTianque: (data: Record<string, unknown>) =>
+    request<Record<string, unknown>>({ url: '/v1/admin/pay-config/tianque', method: 'POST', data }),
+  test: () => request<Record<string, unknown>>({ url: '/v1/admin/pay-config/test', method: 'POST' }),
+}
+
+// ============ 系统配置 API ============
+export const configApi = {
+  get: () => request<Record<string, unknown>>({ url: '/v1/page-builder/published/__system_config' }),
+  save: (data: Record<string, unknown>) =>
+    request({ url: '/v1/page-builder/save', method: 'POST', data: { pageKey: '__system_config', pageName: '系统配置', schema: JSON.stringify(data), pageType: 99 } }),
+}
+
+// ============ 跑腿骑手 API ============
+export const riderApi = {
+  apply: (data: Record<string, unknown>) => request({ url: '/v1/rider/apply', method: 'POST', data }),
+  info: () => request<unknown>({ url: '/v1/rider/info' }),
+  list: (params: { page?: number; pageSize?: number; schoolId?: number; auditState?: number; isBanned?: number }) =>
+    request<PageResult<unknown>>({ url: '/v1/rider/list', params: params as Record<string, string | number | boolean | undefined> }),
+  audit: (riderId: string, auditState: number, reason?: string) =>
+    request<void>({ url: `/v1/rider/${riderId}/audit`, method: 'PUT', params: { auditState, reason } }),
+  toggleBan: (riderId: string) => request<void>({ url: `/v1/rider/${riderId}/ban`, method: 'PUT' }),
+}
+
+// ============ 钱包 API ============
+export const walletApi = {
+  balance: () => request<number>({ url: '/v1/wallet/balance' }),
+  withdraw: (amount: number, description?: string) =>
+    request<unknown>({ url: '/v1/wallet/withdraw', method: 'POST', params: { amount, description } }),
+  // A6修复: records 支持 targetUserId 参数，查指定骑手流水而非当前管理员
+  records: (page = 1, pageSize = 10, targetUserId?: string) =>
+    request<PageResult<unknown>>({ url: '/v1/wallet/records', params: { page, pageSize, targetUserId } as Record<string, string | number | boolean | undefined> }),
+  adjust: (targetUserId: string, amount: number, description?: string) =>
+    request<void>({ url: '/v1/wallet/adjust', method: 'PUT', params: { targetUserId, amount, description } }),
+}
+
+// ============ 课表导入 API ============
+export const courseImportApi = {
+  importExcel: (file: File) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return request<unknown[]>({ url: '/v1/course/import/excel', method: 'POST', data: formData })
+  },
+  importJson: (json: string) =>
+    request<unknown[]>({ url: '/v1/course/import/json', method: 'POST', data: json }),
+  list: () => request<unknown[]>({ url: '/v1/course/import/list' }),
+}
+
+// ============ 操作日志 API ============
+function getCurrentSchoolId(): number {
+  return Number(localStorage.getItem('admin_school_id')) || 1
+}
+
+export const logApi = {
+  list: (params?: { page?: number; pageSize?: number; schoolId?: number }) =>
+    request<unknown[]>({ url: '/v1/operation/record/list', params: { pageNum: params?.page || 1, pageSize: params?.pageSize || 20, schoolId: params?.schoolId || getCurrentSchoolId() } }),
+}

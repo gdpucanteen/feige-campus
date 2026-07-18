@@ -1,0 +1,207 @@
+# ============================
+# 肥哥校园 — Docker Compose v2.0
+# 技术栈: MySQL 8.4 LTS + Redis 7.4 + ES 8.17 + Spring Boot 3.5 + Vue3
+# 一键启动: docker compose up -d
+# 安全修复: 所有密码/密钥强制使用.env文件配置，不再有默认值
+# ============================
+
+services:
+  # ===== MySQL 8.4 LTS =====
+  mysql:
+    image: mysql:8.4
+    container_name: feige-mysql
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?必须配置MYSQL_ROOT_PASSWORD环境变量}
+      MYSQL_DATABASE: bbs_feige
+      # I6修复: 健康检查用 MYSQL_PWD 环境变量，避免密码出现在进程列表
+      MYSQL_PWD: ${MYSQL_ROOT_PASSWORD}
+      # I2修复: 创建专用应用用户（仅限 bbs_feige 库权限）
+      FEIGE_APP_USER: feige_app
+      FEIGE_APP_PASSWORD: ${FEIGE_APP_PASSWORD:?必须配置FEIGE_APP_PASSWORD环境变量}
+    expose:
+      - "3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./docker/mysql/init:/docker-entrypoint-initdb.d
+    command: >
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_0900_ai_ci
+      --innodb-buffer-pool-size=512M
+      --innodb-log-file-size=128M
+      --max-connections=200
+      --innodb-flush-method=O_DIRECT
+      --performance-schema=ON
+      --slow-query-log=ON
+      --long-query-time=2
+    healthcheck:
+      # I6修复: 不在命令行中传递密码，使用 MYSQL_PWD 环境变量
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - feige-net
+
+  # ===== Redis 7.4 (安全修复: 强制密码，无默认值) =====
+  redis:
+    image: redis:7.4-alpine
+    container_name: feige-redis
+    restart: always
+    expose:
+      - "6379"
+    volumes:
+      - redis_data:/data
+    command: >
+      sh -c "redis-server
+      --appendonly yes
+      --requirepass ${REDIS_PASSWORD:?必须配置REDIS_PASSWORD环境变量}
+      --maxmemory 256mb
+      --maxmemory-policy volatile-lru
+      --save 60 1000
+      --rename-command FLUSHALL ''
+      --rename-command FLUSHDB ''
+      --rename-command DEBUG ''"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - feige-net
+
+  # ===== Elasticsearch 8.17 (安全修复: 启用X-Pack安全认证) =====
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
+    container_name: feige-es
+    restart: always
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=true
+      - ELASTIC_PASSWORD=${ES_PASSWORD:?必须配置ES_PASSWORD环境变量}
+      - ES_JAVA_OPTS=-Xms256m -Xmx256m
+      - xpack.security.transport.ssl.enabled=false
+    expose:
+      - "9200"
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -u elastic:${ES_PASSWORD} http://localhost:9200/_cluster/health | grep -v '\"status\":\"red\"'"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+    networks:
+      - feige-net
+
+  # ===== 后端 (Spring Boot 3.5 + Java 21) =====
+  backend:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: feige-backend
+    restart: always
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    # M2修复: 添加资源限制
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: '2'
+        reservations:
+          memory: 512M
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_NAME: bbs_feige
+      DB_USER: feige_app
+      DB_PASSWORD: ${FEIGE_APP_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      ES_HOST: elasticsearch
+      ES_PORT: 9200
+      ES_PASSWORD: ${ES_PASSWORD}
+      WECHAT_APP_ID: ${WECHAT_APP_ID:-}
+      WECHAT_APP_SECRET: ${WECHAT_APP_SECRET:-}
+      WECHAT_MCH_ID: ${WECHAT_MCH_ID:-}
+      WECHAT_API_V3_KEY: ${WECHAT_API_V3_KEY:-}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?必须配置JWT_ACCESS_SECRET环境变量}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?必须配置JWT_REFRESH_SECRET环境变量}
+      PHONE_HMAC_SECRET: ${PHONE_HMAC_SECRET:?必须配置PHONE_HMAC_SECRET环境变量}
+      SPRINGDOC_ENABLED: 'false'
+      JAVA_OPTS: "-Xms256m -Xmx512m -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
+    expose:
+      - "8082"
+    healthcheck:
+      # P0修复: 后端缺少healthcheck导致admin/nginx的service_healthy依赖永远超时
+      test: ["CMD-SHELL", "curl -sf http://localhost:8082/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+    networks:
+      - feige-net
+
+  # ===== 管理后台前端 (Vue3 + Element Plus) =====
+  admin:
+    build:
+      context: ./apps/admin
+      dockerfile: Dockerfile
+    container_name: feige-admin
+    restart: always
+    # M1修复: depends_on 添加健康检查条件
+    # D16修复: service_started → service_healthy（等后端健康检查通过后再启动）
+    depends_on:
+      backend:
+        condition: service_healthy
+    # M2修复: 添加资源限制
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: '0.5'
+    expose:
+      - "80"
+    networks:
+      - feige-net
+
+  # ===== Nginx 反向代理 =====
+  nginx:
+    image: nginx:1.28-alpine
+    container_name: feige-nginx
+    restart: always
+    depends_on:
+      backend:
+        condition: service_healthy
+      admin:
+        condition: service_started
+    # M2修复: 添加资源限制
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: '0.5'
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./docker/nginx/ssl:/etc/nginx/ssl:ro
+    networks:
+      - feige-net
+
+volumes:
+  mysql_data:
+  redis_data:
+  es_data:
+
+networks:
+  feige-net:
+    driver: bridge

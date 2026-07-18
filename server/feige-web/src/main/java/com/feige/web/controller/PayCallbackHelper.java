@@ -1,0 +1,135 @@
+package com.feige.web.controller;
+
+import com.feige.service.config.DynamicPayConfigManager;
+import com.wechat.pay.java.core.Config;
+import com.wechat.pay.java.core.notification.NotificationConfig;
+import com.wechat.pay.java.core.notification.NotificationParser;
+import com.wechat.pay.java.service.payments.model.Transaction;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+
+import java.io.BufferedReader;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * 微信支付回调验签 & 响应工具类
+ *
+ * 安全修复（基于改善报告 S1）:
+ * - 使用 wechatpay-java SDK 的 NotificationParser 做平台证书真实验签
+ * - 不再仅依赖 AES 解密作为"验签"
+ * - 验签失败一律 401 拒收
+ * - 回调明文禁止落日志
+ */
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class PayCallbackHelper {
+
+    private final DynamicPayConfigManager dynamicPayConfigManager;
+
+    /**
+     * S1修复: 使用 wechatpay-java SDK NotificationParser 做平台证书真实验签
+     * RSAAutoCertificateConfig 会自动下载/缓存微信平台证书，并用公钥验签
+     *
+     * @return 解析后的对象，验签失败返回 null
+     */
+    public <T> T verifyAndParseNotification(HttpServletRequest request, String body, Class<T> type) {
+        Config sdkConfig = dynamicPayConfigManager.getSdkConfig();
+        if (sdkConfig == null) {
+            log.error("微信支付SDK未初始化，无法验签。请在管理后台配置支付参数。");
+            return null;
+        }
+
+        try {
+            NotificationConfig notificationConfig = (NotificationConfig) sdkConfig;
+            NotificationParser parser = new NotificationParser(notificationConfig);
+
+            String serialNumber = request.getHeader("Wechatpay-Serial");
+            String nonce = request.getHeader("Wechatpay-Nonce");
+            String timestamp = request.getHeader("Wechatpay-Timestamp");
+            String signature = request.getHeader("Wechatpay-Signature");
+
+            // 解析+验签（SDK 内部完成非对称签名验证 + AES解密）
+            com.wechat.pay.java.core.notification.RequestParam requestParam =
+                    new com.wechat.pay.java.core.notification.RequestParam.Builder()
+                            .serialNumber(serialNumber)
+                            .nonce(nonce)
+                            .timestamp(timestamp)
+                            .signature(signature)
+                            .body(body)
+                            .build();
+            return parser.parse(requestParam, type);
+        } catch (Exception e) {
+            log.error("微信回调验签/解析失败: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 仅验签（不解析具体类型）
+     */
+    public boolean verifyNotification(HttpServletRequest request, String body) {
+        Config sdkConfig = dynamicPayConfigManager.getSdkConfig();
+        if (sdkConfig == null) {
+            log.error("微信支付SDK未初始化，无法验签");
+            return false;
+        }
+
+        try {
+            NotificationConfig notificationConfig = (NotificationConfig) sdkConfig;
+            NotificationParser parser = new NotificationParser(notificationConfig);
+
+            String serialNumber = request.getHeader("Wechatpay-Serial");
+            String nonce = request.getHeader("Wechatpay-Nonce");
+            String timestamp = request.getHeader("Wechatpay-Timestamp");
+            String signature = request.getHeader("Wechatpay-Signature");
+
+            // 验签: 尝试解析，解析成功即验签通过
+            com.wechat.pay.java.core.notification.RequestParam requestParam =
+                    new com.wechat.pay.java.core.notification.RequestParam.Builder()
+                            .serialNumber(serialNumber)
+                            .nonce(nonce)
+                            .timestamp(timestamp)
+                            .signature(signature)
+                            .body(body)
+                            .build();
+            parser.parse(requestParam, Transaction.class);
+            return true;
+        } catch (Exception e) {
+            log.error("微信回调验签失败: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 读取请求体
+     */
+    public String readBody(HttpServletRequest request) throws Exception {
+        BufferedReader reader = request.getReader();
+        StringBuilder sb = new StringBuilder();
+        String line;
+        while ((line = reader.readLine()) != null) {
+            if (sb.length() > 0) sb.append("\n");
+            sb.append(line);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 响应微信回调（固定 SUCCESS 格式）
+     */
+    public void responseToWeixin(HttpServletResponse response) throws Exception {
+        response.setStatus(200);
+        response.setHeader("Content-type", "application/json");
+        Map<String, String> map = new HashMap<>();
+        map.put("code", "SUCCESS");
+        map.put("message", "SUCCESS");
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        response.getOutputStream().write(mapper.writeValueAsBytes(map));
+        response.flushBuffer();
+    }
+}

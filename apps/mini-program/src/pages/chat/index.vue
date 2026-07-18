@@ -1,0 +1,533 @@
+<template>
+  <view class="chat-page">
+    <CustomNavBar :title="chaterInfo.nickName || '聊天'" show-back />
+
+    <!-- 订单跳转条（跑腿订单聊天） -->
+    <view v-if="orderId" class="chat-page__order-bar" @tap="goOrderDetail">
+      <text>📋 点击查看订单详情</text>
+      <text class="chat-page__order-arrow">›</text>
+    </view>
+
+    <!-- 消息列表 -->
+    <scroll-view
+      class="chat-page__messages"
+      scroll-y
+      :scroll-top="scrollTop"
+      :refresher-triggered="isRefreshing"
+      refresher-enabled
+      @refresherrefresh="loadMoreHistory"
+      :style="{ height: scrollHeight + 'px' }"
+    >
+      <!-- 全部历史消息提示 -->
+      <view v-if="noMoreHistory" class="chat-page__divider">
+        <text>— 全部历史消息已加载 —</text>
+      </view>
+
+      <!-- 消息气泡 -->
+      <view
+        v-for="(msg, index) in messageList"
+        :key="msg.id || index"
+        class="msg-row"
+      >
+        <!-- 时间分隔 -->
+        <view v-if="shouldShowTime(index)" class="msg-time">
+          {{ formatTime(msg.createTime) }}
+        </view>
+
+        <!-- 左边消息（对方） -->
+        <view v-if="msg.senderId !== currentUserId" class="msg-bubble msg-bubble--left">
+          <image
+            v-if="chaterInfo.headimgUrl"
+            class="msg-bubble__avatar"
+            :src="chaterInfo.headimgUrl"
+            mode="aspectFill"
+          />
+          <view v-else class="msg-bubble__avatar msg-bubble__avatar--placeholder">
+            <text>{{ (chaterInfo.nickName || 'U')[0] }}</text>
+          </view>
+          <view class="msg-bubble__content msg-bubble__content--left">
+            {{ msg.messageContent }}
+          </view>
+        </view>
+
+        <!-- 右边消息（自己） -->
+        <view v-else class="msg-bubble msg-bubble--right">
+          <view class="msg-bubble__content msg-bubble__content--right">
+            {{ msg.messageContent }}
+          </view>
+          <image
+            v-if="currentUserAvatar"
+            class="msg-bubble__avatar"
+            :src="currentUserAvatar"
+            mode="aspectFill"
+          />
+          <view v-else class="msg-bubble__avatar msg-bubble__avatar--placeholder msg-bubble__avatar--self">
+            <text>{{ (currentUserName || 'I')[0] }}</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 加载状态 -->
+      <view v-if="loadingHistory" class="chat-page__loading">
+        <text>加载中...</text>
+      </view>
+    </scroll-view>
+
+    <!-- 输入栏 -->
+    <view class="chat-page__input-bar">
+      <input
+        v-model="inputText"
+        class="chat-page__input"
+        placeholder="请输入消息"
+        confirm-type="send"
+        @confirm="sendMessage"
+        :adjust-position="true"
+      />
+      <button
+        class="chat-page__send-btn"
+        :disabled="!inputText.trim() || sending"
+        @tap="sendMessage"
+      >
+        发送
+      </button>
+    </view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref, computed, nextTick } from 'vue'
+import Taro, { useLoad, useDidShow, useDidHide } from '@tarojs/taro'
+import CustomNavBar from '@/components/CustomNavBar.vue'
+import { chatApi } from '@/services/api'
+import { useAuthStore } from '@/stores/auth'
+
+interface ChatMessage {
+  id?: string
+  senderId: string
+  messageContent: string
+  createTime: string
+}
+
+const auth = useAuthStore()
+
+// D27修复: 安全解码函数，防止畸形URL参数导致崩溃
+const safeDecode = (str: string): string => {
+  try { return decodeURIComponent(str) } catch { return str }
+}
+
+// 聊天对象信息
+const chaterInfo = ref({
+  userId: '',
+  nickName: '',
+  headimgUrl: '',
+})
+const orderId = ref('')
+
+// 消息列表
+const messageList = ref<ChatMessage[]>([])
+const inputText = ref('')
+const sending = ref(false)
+const loadingHistory = ref(false)
+
+// 分页
+const pageNum = ref(1)
+const pageSize = ref(20)
+const noMoreHistory = ref(false)
+const isRefreshing = ref(false)
+
+// 滚动控制
+const scrollTop = ref(0)
+const scrollHeight = ref(600)
+
+// 当前用户信息
+const currentUserId = computed(() => auth.user?.id || '')
+const currentUserAvatar = computed(() => auth.user?.avatarUrl || '')
+const currentUserName = computed(() => auth.user?.nickname || '')
+
+useLoad((options) => {
+  // 解析参数
+  chaterInfo.value.userId = options?.userId || ''
+    chaterInfo.value.nickName = options?.nickName ? safeDecode(options.nickName) : ''
+    chaterInfo.value.headimgUrl = options?.headimgUrl ? safeDecode(options.headimgUrl) : ''
+  orderId.value = options?.orderId || ''
+
+  if (!chaterInfo.value.userId) {
+    Taro.showToast({ title: '参数错误', icon: 'none' })
+    setTimeout(() => Taro.navigateBack(), 1000)
+    return
+  }
+
+  if (chaterInfo.value.userId === currentUserId.value) {
+    Taro.showToast({ title: '不能给自己发消息哦', icon: 'none' })
+    setTimeout(() => Taro.navigateBack(), 1500)
+    return
+  }
+
+  // 计算可用高度
+  const sysInfo = Taro.getSystemInfoSync()
+  // 减去 navbar(约88rpx+statusBar) 和 input bar(约130rpx)
+  const navbarHeight = (sysInfo.statusBarHeight || 44) + 44
+  const inputBarHeight = 65
+  scrollHeight.value = sysInfo.windowHeight - navbarHeight - inputBarHeight
+
+  loadMessages()
+})
+
+useDidShow(() => {
+  // 标记已读
+  if (chaterInfo.value.userId) {
+    chatApi.markRead(chaterInfo.value.userId).catch(() => {})
+  }
+})
+
+useDidHide(() => {
+  // 离开时标记已读
+  if (chaterInfo.value.userId) {
+    chatApi.markRead(chaterInfo.value.userId).catch(() => {})
+  }
+})
+
+/** 加载消息列表 */
+const loadMessages = async (isLoadMore = false) => {
+  if (isLoadMore) {
+    if (noMoreHistory.value || loadingHistory.value) return
+    pageNum.value++
+  } else {
+    pageNum.value = 1
+    noMoreHistory.value = false
+  }
+
+  loadingHistory.value = true
+  try {
+    const params: Record<string, unknown> = {
+      chaterId: chaterInfo.value.userId,
+      page: pageNum.value,
+      pageSize: pageSize.value,
+    }
+    if (orderId.value) params.orderId = orderId.value
+
+    const res = await chatApi.messages(params)
+    const records = ((res as { list?: ChatMessage[]; records?: ChatMessage[] })?.list || (res as { records?: ChatMessage[] })?.records || res || []) as ChatMessage[]
+
+    if (records.length < pageSize.value) {
+      noMoreHistory.value = true
+    }
+
+    if (isLoadMore) {
+      // 历史消息插到前面
+      messageList.value = [...records, ...messageList.value]
+    } else {
+      messageList.value = records
+      // 滚动到底部
+      await nextTick()
+      scrollToBottom()
+    }
+  } catch {
+    if (!isLoadMore) {
+      Taro.showToast({ title: '加载失败', icon: 'none' })
+    }
+  } finally {
+    loadingHistory.value = false
+    isRefreshing.value = false
+  }
+}
+
+/** 下拉加载更多历史消息 */
+const loadMoreHistory = () => {
+  if (isRefreshing.value) return
+  isRefreshing.value = true
+  loadMessages(true)
+}
+
+/** 发送消息 */
+const sendMessage = async () => {
+  const text = inputText.value.trim()
+  if (!text || sending.value) return
+
+  // 不能给自己发
+  if (chaterInfo.value.userId === currentUserId.value) {
+    Taro.showToast({ title: '不能给自己发消息', icon: 'none' })
+    return
+  }
+
+  sending.value = true
+
+  // 乐观更新：先在本地添加消息
+  // M5修复: 使用唯一tempId代替引用比较
+  const optimisticMsg: ChatMessage = {
+    id: `temp_${Date.now()}`,
+    senderId: currentUserId.value,
+    messageContent: text,
+    createTime: new Date().toISOString(),
+  }
+  messageList.value.push(optimisticMsg)
+  inputText.value = ''
+  await nextTick()
+  scrollToBottom()
+
+  try {
+    const data: Record<string, unknown> = {
+      receiverId: chaterInfo.value.userId,
+      messageContent: text,
+    }
+    if (orderId.value) data.orderId = orderId.value
+
+    await chatApi.send(data)
+    // 发送成功后不需要额外操作，乐观更新已经显示了
+  } catch {
+    // 发送失败，标记最后一条消息为失败
+    Taro.showToast({ title: '发送失败', icon: 'none' })
+    // 回退：移除乐观消息（M5修复: 用ID查找代替引用比较）
+    const idx = messageList.value.findIndex(m => m.id === optimisticMsg.id)
+    if (idx >= 0) {
+      messageList.value.splice(idx, 1)
+      // 恢复输入内容
+      inputText.value = text
+    }
+  } finally {
+    sending.value = false
+  }
+}
+
+/** 滚动到底部 */
+const scrollToBottom = () => {
+  setTimeout(() => {
+    // 使用随机数强制触发 scroll-view 更新
+    scrollTop.value = 99999 + Math.random() * 100
+  }, 50)
+}
+
+/** 判断是否显示时间分隔（5分钟间隔以上才显示） */
+const shouldShowTime = (index: number): boolean => {
+  if (index === 0) return true
+  const prev = messageList.value[index - 1]
+  const curr = messageList.value[index]
+  const prevTime = new Date(prev.createTime).getTime()
+  const currTime = new Date(curr.createTime).getTime()
+  return currTime - prevTime > 5 * 60 * 1000
+}
+
+/** 格式化时间显示 */
+const formatTime = (timeStr: string): string => {
+  if (!timeStr) return ''
+  const old = new Date(timeStr)
+  if (isNaN(old.getTime())) return ''
+  const now = new Date()
+  const h = old.getHours()
+  const m = old.getMinutes()
+  const hh = h < 10 ? '0' + h : '' + h
+  const mm = m < 10 ? '0' + m : '' + m
+  const Y = old.getFullYear()
+  const M = old.getMonth() + 1
+  const D = old.getDate()
+  const nY = now.getFullYear()
+  const nM = now.getMonth() + 1
+  const nD = now.getDate()
+
+  if (D === nD && M === nM && Y === nY) return `${hh}:${mm}`
+  // 昨天：通过日期对象比较，正确处理跨月
+  const yesterday = new Date(now)
+  yesterday.setDate(yesterday.getDate() - 1)
+  if (D === yesterday.getDate() && M === yesterday.getMonth() + 1 && Y === yesterday.getFullYear()) return `昨天 ${hh}:${mm}`
+  if (Y === nY) return `${M}月${D}日 ${hh}:${mm}`
+  return `${Y}年${M}月${D}日 ${hh}:${mm}`
+}
+
+/** 跳转订单详情 */
+const goOrderDetail = () => {
+  if (!orderId.value) return
+  Taro.navigateTo({
+    url: `/package_errand/pages/errand-detail/index?id=${orderId.value}`,
+  })
+}
+</script>
+
+<style lang="scss">
+.chat-page {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: #f5f5f5;
+
+  &__order-bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8rpx;
+    background: #fff;
+    padding: 16rpx 24rpx;
+    font-size: 26rpx;
+    color: #4f46e5;
+    border-bottom: 1rpx solid #f0f0f0;
+  }
+
+  &__order-arrow {
+    font-size: 32rpx;
+    color: #4f46e5;
+  }
+
+  &__messages {
+    flex: 1;
+    padding: 16rpx 0;
+  }
+
+  &__divider {
+    text-align: center;
+    padding: 20rpx 0;
+    font-size: 22rpx;
+    color: #ccc;
+  }
+
+  &__loading {
+    text-align: center;
+    padding: 16rpx;
+    font-size: 22rpx;
+    color: #ccc;
+  }
+
+  &__input-bar {
+    display: flex;
+    align-items: center;
+    background: #fff;
+    padding: 16rpx 20rpx;
+    gap: 16rpx;
+    box-shadow: 0 -2rpx 12rpx rgba(0, 0, 0, 0.06);
+    padding-bottom: calc(16rpx + env(safe-area-inset-bottom));
+  }
+
+  &__input {
+    flex: 1;
+    height: 72rpx;
+    background: #f5f5f5;
+    border-radius: 12rpx;
+    padding: 0 24rpx;
+    font-size: 28rpx;
+    color: #333;
+  }
+
+  &__send-btn {
+    flex-shrink: 0;
+    height: 72rpx;
+    line-height: 72rpx;
+    padding: 0 36rpx;
+    background: #4f46e5;
+    color: #fff;
+    font-size: 28rpx;
+    border-radius: 12rpx;
+    border: none;
+
+    &[disabled] {
+      background: #d0d0d0;
+      color: #fff;
+    }
+  }
+}
+
+/* 消息行 */
+.msg-row {
+  padding: 0 24rpx;
+}
+
+/* 时间分隔 */
+.msg-time {
+  text-align: center;
+  padding: 20rpx 0 12rpx;
+  font-size: 22rpx;
+  color: #aaa;
+}
+
+/* 消息气泡 */
+.msg-bubble {
+  display: flex;
+  align-items: flex-start;
+  margin-bottom: 24rpx;
+
+  &--left {
+    flex-direction: row;
+  }
+
+  &--right {
+    flex-direction: row-reverse;
+  }
+
+  &__avatar {
+    width: 72rpx;
+    height: 72rpx;
+    border-radius: 50%;
+    background: #f0f0f0;
+    flex-shrink: 0;
+
+    &--placeholder {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 28rpx;
+      font-weight: 600;
+      color: #fff;
+      background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    }
+
+    &--self {
+      background: linear-gradient(135deg, #06b6d4, #0891b2);
+    }
+  }
+
+  &__content {
+    max-width: 60%;
+    padding: 20rpx 28rpx;
+    font-size: 30rpx;
+    line-height: 1.5;
+    word-break: break-all;
+    position: relative;
+
+    &--left {
+      background: #fff;
+      color: #1a1a1a;
+      border-radius: 4rpx 24rpx 24rpx 24rpx;
+      margin-left: 16rpx;
+      box-shadow: 0 2rpx 8rpx rgba(0, 0, 0, 0.04);
+    }
+
+    &--right {
+      background: #95ec69;
+      color: #1a1a1a;
+      border-radius: 24rpx 4rpx 24rpx 24rpx;
+      margin-right: 16rpx;
+    }
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .chat-page {
+    background: #121212;
+
+    &__order-bar {
+      background: #1e1e1e;
+      border-bottom-color: #333;
+    }
+
+    &__input-bar {
+      background: #1e1e1e;
+    }
+
+    &__input {
+      background: #2a2a2a;
+      color: #f5f5f5;
+    }
+  }
+
+  .msg-bubble__content--left {
+    background: #2a2a2a;
+    color: #f5f5f5;
+  }
+
+  .msg-bubble__content--right {
+    background: #3d6b1f;
+    color: #f5f5f5;
+  }
+
+  .msg-time {
+    color: #555;
+  }
+}
+</style>

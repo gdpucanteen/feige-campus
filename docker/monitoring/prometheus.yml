@@ -1,0 +1,21 @@
+# Day13: Prometheus 采集配置
+# 抓取后端 Spring Boot Actuator 暴露的 /actuator/prometheus 端点
+global:
+  scrape_interval: 15s       # 默认采集间隔
+  evaluation_interval: 15s   # 告警规则评估间隔
+
+scrape_configs:
+  # 肥哥校园后端应用
+  - job_name: 'feige-campus'
+    metrics_path: '/actuator/prometheus'
+    static_configs:
+      # host.docker.internal 指向宿主机（即运行后端的机器）
+      # 8082 为后端服务端口（见 application.yml server.port）
+      - targets: ['host.docker.internal:8082']
+        labels:
+          application: 'feige-campus'
+
+  # Prometheus 自身指标
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']

@@ -1,0 +1,139 @@
+<template>
+  <div>
+    <div class="page-header">
+      <h2>二手交易</h2>
+      <el-input
+        v-model="keyword"
+        placeholder="搜索商品"
+        style="width: 240px"
+        clearable
+        @clear="loadData"
+        @keyup.enter="loadData"
+      >
+        <template #append>
+          <el-button
+            :icon="Search"
+            @click="loadData"
+          />
+        </template>
+      </el-input>
+    </div>
+    <el-table
+      v-loading="loading"
+      :data="tableData"
+      stripe
+      border
+    >
+      <el-table-column
+        prop="orderTitle"
+        label="标题"
+        min-width="180"
+        show-overflow-tooltip
+      />
+      <el-table-column
+        prop="orderKind"
+        label="类型"
+        width="100"
+      />
+      <el-table-column
+        prop="orderCost"
+        label="价格"
+        width="80"
+      >
+        <template #default="{ row }">
+          ¥{{ row.orderCost?.toFixed(2) }}
+        </template>
+      </el-table-column>
+      <el-table-column
+        prop="viewCount"
+        label="浏览"
+        width="80"
+        sortable
+      />
+      <el-table-column
+        prop="orderState"
+        label="状态"
+        width="100"
+      >
+        <template #default="{ row }">
+          <el-tag>{{ stateText(row.orderState) }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column
+        prop="createTime"
+        label="发布时间"
+        width="180"
+      />
+      <el-table-column
+        label="操作"
+        width="160"
+        fixed="right"
+      >
+        <template #default="{ row }">
+          <el-button
+            size="small"
+            type="warning"
+            @click="handleStatus(row, 3)"
+          >
+            下架
+          </el-button>
+          <el-button
+            size="small"
+            type="success"
+            @click="handleStatus(row, 0)"
+          >
+            上架
+          </el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+    <el-empty
+      v-if="!loading && tableData.length === 0"
+      description="暂无二手交易记录"
+    />
+    <el-pagination
+      v-model:current-page="page"
+      v-model:page-size="pageSize"
+      :total="total"
+      layout="total, prev, pager, next"
+      style="margin-top: 16px; justify-content: flex-end"
+      @current-change="loadData"
+    />
+  </div>
+</template>
+<script setup lang="ts">
+import { ref, onMounted } from 'vue'
+import { Search } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { secondhandApi } from '@/api'
+import type { TableRecord } from '@/api'
+const loading = ref(false)
+const tableData = ref<TableRecord[]>([])
+const keyword = ref('')
+const page = ref(1)
+const pageSize = ref(10)
+const total = ref(0)
+const stateText = (s: number) => ({ 0: '在售', 1: '已预订', 2: '已售出', 3: '已下架' }[s] || '未知')
+const loadData = async () => {
+  loading.value = true
+  try {
+    const res = await secondhandApi.list({ page: page.value, size: pageSize.value, keyword: keyword.value || undefined })
+    tableData.value = res.list as TableRecord[]
+    total.value = res.total
+  } catch { ElMessage.error('加载失败') } finally { loading.value = false }
+}
+// A14修复: 状态变更添加确认框，防止误操作
+const handleStatus = async (row: TableRecord, status: number) => {
+  const action = status === 3 ? '下架' : '上架'
+  try {
+    await ElMessageBox.confirm(`确定要${action}商品「${row.orderTitle}」吗？`, `${action}确认`, { type: 'warning' })
+    await secondhandApi.updateStatus(row.orderId || row.id, status)
+    ElMessage.success('操作成功')
+    loadData()
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error('操作失败')
+  }
+}
+onMounted(loadData)
+</script>
+<style scoped>.page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; } .page-header h2 { font-size: 20px; font-weight: 600; }</style>

@@ -1,0 +1,8 @@
+-- M3修复: 创建Elasticsearch专用应用用户（非elastic超级用户）
+-- 在ES启动后执行: curl -u elastic:${ES_PASSWORD} -X POST "localhost:9200/_security/user/feige_app" -H "Content-Type: application/json" -d @create_es_user.json
+
+{
+  "password": "${ES_APP_PASSWORD}",
+  "roles": ["feige_app_role"],
+  "full_name": "Feige Campus App User"
+}

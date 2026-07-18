@@ -1,0 +1,168 @@
+<template>
+  <view class="activity-list-page">
+    <CustomNavBar title="活动中心" show-back />
+
+    <!-- 筛选Tab -->
+    <view class="activity-list-page__tabs">
+      <text
+        v-for="tab in tabs"
+        :key="tab.value"
+        :class="['activity-list-page__tab', { 'activity-list-page__tab--active': currentTab === tab.value }]"
+        @tap="switchTab(tab.value)"
+      >{{ tab.label }}</text>
+    </view>
+
+    <!-- 活动列表 -->
+    <view v-if="loading && activityList.length === 0" class="activity-list-page__loading">
+      <text>加载中...</text>
+    </view>
+
+    <view v-else-if="!loading && activityList.length === 0" class="activity-list-page__empty">
+      <text style="font-size: 80rpx">🎉</text>
+      <text class="activity-list-page__empty-text">暂无活动</text>
+    </view>
+
+    <scroll-view v-else scroll-y class="activity-list-page__list" @scrolltolower="loadMore">
+      <view
+        v-for="item in activityList"
+        :key="item.id"
+        class="activity-list-page__card"
+        @tap="goDetail(item.id)"
+      >
+        <image
+          v-if="item.image"
+          class="activity-list-page__card-img"
+          :src="item.image"
+          mode="aspectFill"
+        />
+        <view class="activity-list-page__card-info">
+          <text class="activity-list-page__card-title">{{ item.content || item.title || '活动' }}</text>
+          <view class="activity-list-page__card-meta">
+            <text v-if="item.deposit" class="activity-list-page__card-deposit">¥{{ item.deposit }}</text>
+            <text class="activity-list-page__card-quota">{{ item.currentCount || 0 }}/{{ item.quota || 0 }}人</text>
+          </view>
+          <view class="activity-list-page__card-footer">
+            <text class="activity-list-page__card-deadline">截止: {{ formatDate(item.deadline) }}</text>
+            <text
+              class="activity-list-page__card-state"
+              :class="`activity-list-page__card-state--${item.state}`"
+            >{{ stateMap[item.state] || '未知' }}</text>
+          </view>
+        </view>
+      </view>
+      <view v-if="!hasMore" class="activity-list-page__end"><text>没有更多了~</text></view>
+    </scroll-view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref } from 'vue'
+import Taro, { useLoad } from '@tarojs/taro'
+import CustomNavBar from '@/components/CustomNavBar.vue'
+import { activityApi, type SignUpActivity } from '@/services/api'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
+const loading = ref(true)
+const activityList = ref<SignUpActivity[]>([])
+const currentTab = ref('all')
+const page = ref(1)
+const hasMore = ref(true)
+
+const tabs = [
+  { label: '全部', value: 'all' },
+  { label: '报名中', value: 'open' },
+  { label: '已结束', value: 'closed' },
+]
+
+const stateMap: Record<number, string> = {
+  0: '待开始',
+  1: '报名中',
+  2: '进行中',
+  3: '已结束',
+}
+
+useLoad(async () => {
+  await loadData()
+})
+
+const loadData = async (isLoadMore = false) => {
+  if (!isLoadMore) {
+    page.value = 1
+    loading.value = true
+    hasMore.value = true
+  }
+  try {
+    const params: Record<string, unknown> = {
+      page: page.value,
+      pageSize: 10,
+      schoolId: auth.schoolId || 0,
+    }
+    if (currentTab.value === 'open') {
+      params.state = 1
+    } else if (currentTab.value === 'closed') {
+      params.state = 3
+    }
+    const res = await activityApi.list(params)
+    const list = res?.list || []
+    if (isLoadMore) {
+      activityList.value = [...activityList.value, ...list]
+    } else {
+      activityList.value = list
+    }
+    hasMore.value = list.length >= 10
+  } catch (e: any) {
+    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } finally {
+    loading.value = false
+  }
+}
+
+const switchTab = (tab: string) => {
+  if (currentTab.value === tab) return
+  currentTab.value = tab
+  loadData()
+}
+
+const loadMore = () => {
+  if (hasMore.value && !loading.value) {
+    page.value++
+    loadData(true)
+  }
+}
+
+const formatDate = (dateStr: string) => {
+  if (!dateStr) return '无截止时间'
+  const d = new Date(dateStr)
+  return `${d.getMonth() + 1}月${d.getDate()}日`
+}
+
+const goDetail = (activityId: string) => {
+  Taro.navigateTo({ url: `/package_misc/pages/sign-up/index?activityId=${activityId}` })
+}
+</script>
+
+<style lang="scss">
+.activity-list-page {
+  min-height: 100vh; background: #f5f5f5;
+  &__tabs { display: flex; padding: 16rpx 24rpx; gap: 32rpx; background: #fff; }
+  &__tab { font-size: 28rpx; color: #999; padding: 8rpx 0; position: relative; }
+  &__tab--active { color: #4f46e5; font-weight: 600; &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 40rpx; height: 4rpx; background: #4f46e5; border-radius: 2rpx; } }
+  &__list { height: calc(100vh - 180rpx); padding: 16rpx; }
+  &__card { background: #fff; border-radius: 16rpx; overflow: hidden; margin-bottom: 16rpx; }
+  &__card-img { width: 100%; height: 240rpx; }
+  &__card-info { padding: 24rpx; }
+  &__card-title { font-size: 30rpx; font-weight: 600; color: #333; display: block; margin-bottom: 12rpx; }
+  &__card-meta { display: flex; gap: 24rpx; margin-bottom: 8rpx; }
+  &__card-deposit { font-size: 28rpx; color: #ff6b35; font-weight: 600; }
+  &__card-quota { font-size: 24rpx; color: #999; }
+  &__card-footer { display: flex; justify-content: space-between; align-items: center; }
+  &__card-deadline { font-size: 22rpx; color: #ccc; }
+  &__card-state { font-size: 22rpx; padding: 4rpx 16rpx; border-radius: 16rpx; background: #f0f0f0; color: #999; }
+  &__card-state--1 { background: #e8f5e9; color: #2e7d32; }
+  &__card-state--3 { background: #ffebee; color: #c62828; }
+  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: #999; font-size: 28rpx; }
+  &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
+  &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: #ccc; }
+}
+</style>

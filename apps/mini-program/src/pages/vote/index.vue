@@ -1,0 +1,158 @@
+<template>
+  <view class="vote-page">
+    <CustomNavBar title="发起投票" show-back />
+
+    <!-- 投票配置弹窗 -->
+    <view v-if="showConfig" class="vote-config">
+      <scroll-view scroll-y class="vote-config__scroll">
+        <view class="vote-config__section">
+          <input class="vote-config__title-input" v-model="title" placeholder="添加标题" />
+        </view>
+
+        <view class="vote-config__section">
+          <view v-for="(item, index) in voteOptions" :key="index" class="vote-config__option">
+            <input class="vote-config__option-input" v-model="item.value" :placeholder="'选项' + (index + 1)" />
+            <view v-if="voteOptions.length > 2" class="vote-config__option-del" @tap="removeOption(index)">✕</view>
+          </view>
+          <view class="vote-config__add" @tap="addOption">
+            <text class="vote-config__add-icon">+</text>
+            <text>添加选项</text>
+          </view>
+        </view>
+
+        <view class="vote-config__section">
+          <text class="vote-config__label">投票类型</text>
+          <view class="vote-config__choices">
+            <view class="vote-config__choice" :class="{ active: voteType === 1 }" @tap="voteType = 1">单选</view>
+            <view class="vote-config__choice" :class="{ active: voteType === 2 }" @tap="voteType = 2">多选</view>
+          </view>
+        </view>
+
+        <view class="vote-config__section">
+          <text class="vote-config__label">投票有效期</text>
+          <view class="vote-config__choices">
+            <view v-for="d in [1, 7, 30, 90]" :key="d" class="vote-config__choice" :class="{ active: expireDays === d }" @tap="expireDays = d">
+              {{ d === 1 ? '一天' : d + '天' }}
+            </view>
+          </view>
+        </view>
+
+        <button
+          class="vote-config__next"
+          :class="{ disabled: !canProceed }"
+          :disabled="!canProceed"
+          @tap="showConfig = false"
+        >下一步</button>
+      </scroll-view>
+    </view>
+
+    <!-- 投票内容编辑 -->
+    <view v-else class="vote-content">
+      <view class="vote-content__title">{{ title }}</view>
+      <textarea class="vote-content__text" v-model="contentText" placeholder="投票补充内容..." :auto-height="true" maxlength="-1" />
+      <view class="vote-content__preview" @tap="showConfig = true">
+        <view class="vote-content__preview-type">{{ voteType === 1 ? '单选' : '多选' }}</view>
+        <view v-for="(item, index) in voteOptions" :key="index" class="vote-content__preview-option">{{ item.value }}</view>
+      </view>
+      <button class="vote-content__submit" @tap="handleSubmit" :loading="submitting">发布</button>
+    </view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref, reactive, computed } from 'vue'
+import Taro, { useLoad } from '@tarojs/taro'
+import CustomNavBar from '@/components/CustomNavBar.vue'
+import { contentApi, auxiliaryApi } from '@/services/api'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
+const showConfig = ref(true)
+const submitting = ref(false)
+const title = ref('')
+const contentText = ref('')
+const voteType = ref(1)
+const expireDays = ref(1)
+const voteOptions = reactive<Array<{ value: string }>>([{ value: '' }, { value: '' }])
+let plateId = ''
+
+useLoad((options) => {
+  if (options?.plateId) plateId = options.plateId
+})
+
+const canProceed = computed(() => title.value && voteOptions[0]?.value && voteOptions[1]?.value)
+
+const addOption = () => voteOptions.push({ value: '' })
+const removeOption = (index: number) => voteOptions.splice(index, 1)
+
+const handleSubmit = async () => {
+  if (!auth.isAuthenticated) { Taro.showToast({ title: '请先登录', icon: 'none' }); return }
+  if (!canProceed.value) { Taro.showToast({ title: '请完善投票信息', icon: 'none' }); return }
+
+  submitting.value = true
+  try {
+    // 1. 发布帖子（contentType: 1 表示投票帖）
+    const publishData = {
+      title: title.value,
+      contentText: contentText.value,
+      contentType: 1,
+      plateId,
+      schoolId: auth.schoolId,
+    }
+    const result: any = await contentApi.publish(publishData)
+    const contentId = result?.contentId || result?.id || result
+
+    // 2. 为帖子创建投票选项
+    if (contentId) {
+      for (const opt of voteOptions) {
+        if (opt.value) {
+          await auxiliaryApi.createVote(
+            String(contentId),
+            voteType.value === 2 ? 1 : 0,
+            opt.value,
+            expireDays.value
+          )
+        }
+      }
+    }
+
+    Taro.showToast({ title: '发布成功', icon: 'success' })
+    setTimeout(() => Taro.reLaunch({ url: '/pages/index/index' }), 1000)
+  } catch (e: any) {
+    Taro.showToast({ title: e?.message || '发布失败', icon: 'none' })
+  } finally {
+    submitting.value = false
+  }
+}
+</script>
+
+<style lang="scss">
+.vote-page { min-height: 100vh; background: #f5f5f5; }
+
+.vote-config {
+  &__scroll { max-height: calc(100vh - 132rpx); }
+  &__section { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
+  &__title-input { width: 100%; height: 72rpx; font-size: 32rpx; font-weight: 600; }
+  &__option { display: flex; align-items: center; margin-bottom: 16rpx; }
+  &__option-input { flex: 1; height: 72rpx; background: #f5f5f5; border-radius: 12rpx; padding: 0 24rpx; font-size: 28rpx; }
+  &__option-del { margin-left: 16rpx; color: #ff4d4f; font-size: 32rpx; }
+  &__add { display: flex; align-items: center; justify-content: center; border: 2rpx dashed #d9d9d9; border-radius: 12rpx; padding: 20rpx; color: #4f46e5; }
+  &__add-icon { font-size: 36rpx; margin-right: 8rpx; }
+  &__label { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
+  &__choices { display: flex; flex-wrap: wrap; gap: 16rpx; }
+  &__choice { padding: 16rpx 32rpx; background: #f5f5f5; border-radius: 12rpx; font-size: 26rpx; color: #666; }
+  &__choice.active { background: #4f46e5; color: #fff; }
+  &__next { width: calc(100% - 32rpx); margin: 32rpx 16rpx; height: 88rpx; background: #4f46e5; color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; }
+  &__next.disabled { background: #ccc; }
+}
+
+.vote-content {
+  padding: 24rpx;
+  &__title { font-size: 36rpx; font-weight: 700; margin-bottom: 16rpx; }
+  &__text { width: 100%; min-height: 200rpx; background: #fff; border-radius: 16rpx; padding: 24rpx; font-size: 28rpx; margin-bottom: 16rpx; }
+  &__preview { background: #f5f5f5; border-radius: 16rpx; padding: 24rpx; margin-bottom: 32rpx; }
+  &__preview-type { font-size: 24rpx; color: #999; margin-bottom: 16rpx; }
+  &__preview-option { background: #fff; border: 2rpx solid #e0e0e0; border-radius: 12rpx; text-align: center; padding: 20rpx; margin-bottom: 16rpx; font-size: 28rpx; }
+  &__submit { width: 100%; height: 88rpx; background: #4f46e5; color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; }
+}
+</style>
