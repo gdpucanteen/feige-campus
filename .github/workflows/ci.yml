@@ -49,11 +49,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # 修复: 先安装 pnpm，再 setup-node（cache: pnpm 需要 pnpm 已存在）
+      # 修复: pnpm/action-setup 会自动读取 package.json 的 packageManager 字段
       - name: Install pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 10
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -74,11 +72,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # 修复: 先安装 pnpm，再 setup-node
+      # 修复: pnpm/action-setup 会自动读取 package.json 的 packageManager 字段
       - name: Install pnpm
         uses: pnpm/action-setup@v4
-        with:
-          version: 10
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -90,13 +86,13 @@ jobs:
         run: pnpm audit --prod --audit-level=high
 
   # ===== SonarQube 静态分析 =====
-  # 支持两种模式：
-  #   1. SonarCloud（默认）：只需配置 SONAR_TOKEN 和 SONAR_ORGANIZATION
-  #   2. 本地 SonarQube：额外配置 SONAR_HOST_URL（需公网可达）
-  # 未配置 SONAR_TOKEN 时跳过，不阻塞 CI
+  # 说明：本地 SonarQube 无法被 GitHub Actions runner 访问
+  # 如需启用：在 GitHub Variables 中配置 SONAR_HOST_URL（或使用 SonarCloud 配置 SONAR_ORGANIZATION）
+  # 当前设为 continue-on-error，失败不阻塞 CI
   sonarqube-scan:
     name: SonarQube Analysis
     runs-on: ubuntu-latest
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
         with:
@@ -145,4 +141,5 @@ jobs:
       - name: Build backend Docker image
         run: docker build -t feige-backend:ci ./server
       - name: Build admin Docker image
-        run: docker build -t feige-admin:ci ./apps/admin
+        # 修复: context 改为项目根目录（pnpm-lock.yaml 和 workspace 配置在根目录）
+        run: docker build -t feige-admin:ci -f apps/admin/Dockerfile .
