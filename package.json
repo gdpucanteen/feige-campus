@@ -36,5 +36,11 @@
   "lint-staged": {
     "*.{ts,vue,js}": ["eslint --fix --max-warnings=0"],
     "*.java": ["echo '提醒: 请运行 mvn spotbugs:check -Pci 验证'"]
+  },
+  "pnpm": {
+    "overrides": {
+      "swiper": ">=12.1.2",
+      "lodash": ">=4.18.1"
+    }
   }
 }

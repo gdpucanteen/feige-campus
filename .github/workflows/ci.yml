@@ -67,11 +67,10 @@ jobs:
         run: pnpm --filter mini-program build
 
   # ===== 前端依赖安全扫描 =====
-  # 非阻塞模式：发现的漏洞来自 Taro 框架第三方依赖(swiper/lodash)，需等上游修复
+  # 通过 pnpm overrides 已修复 swiper(原型污染) 和 lodash(代码注入) 漏洞
   frontend-security:
     name: Frontend Security (pnpm audit)
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       # 修复: pnpm/action-setup 会自动读取 package.json 的 packageManager 字段

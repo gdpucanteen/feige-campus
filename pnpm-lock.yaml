@@ -4,6 +4,10 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+overrides:
+  swiper: '>=12.1.2'
+  lodash: '>=4.18.1'
+
 importers:
 
   .:
@@ -4626,7 +4630,7 @@ packages:
     resolution: {integrity: sha512-WK9qSozxXOD7ZJQlpSqOT+om2ZfcT4yO+03FuzAHD0wF6S0l0090LRPDx3vhTTLZ8cFKpBn+IOcVXK6qOcIlfQ==}
     peerDependencies:
       '@types/lodash-es': '*'
-      lodash: '*'
+      lodash: '>=4.18.1'
       lodash-es: '*'
 
   lodash.clonedeep@4.5.0:
@@ -4643,9 +4647,6 @@ packages:
 
   lodash.uniq@4.5.0:
     resolution: {integrity: sha512-xfBaXQd9ryd9dlSDvnvI0lvxfLJlYAZzXomUYzLKtUeOQvOP5piqAWuGtrhWeqaXK9hhoM/iyJc5AV+XfsX3HQ==}
-
-  lodash@4.17.21:
-    resolution: {integrity: sha512-v2kDEe57lecTulaDIuNTPy3Ry4gLGJ6Z1O3vE1krgXZNrsQ+LFTGHVxVjcXPs17LhbZVGedAJv8XZ1tvj5FvSg==}
 
   lodash@4.18.1:
     resolution: {integrity: sha512-dMInicTPVE8d1e5otfwmmjlxkZoUpiVLwyeTdUsi/Caj/gfzzblBcCE5sRHV/AsjuCmxWrte2TNGSYuCeCq+0Q==}
@@ -6068,8 +6069,8 @@ packages:
     engines: {node: '>=14.0.0'}
     hasBin: true
 
-  swiper@11.1.15:
-    resolution: {integrity: sha512-IzWeU34WwC7gbhjKsjkImTuCRf+lRbO6cnxMGs88iVNKDwV+xQpBCJxZ4bNH6gSrIbbyVJ1kuGzo3JTtz//CBw==}
+  swiper@14.0.5:
+    resolution: {integrity: sha512-SMSKS0sj+lPIFzngfIKb5cyBtzmAuJw7rXgXdyYiDReb+pSpJXuNljHYgT4DXa5Stnl2Ew2/Lam5ipv4PIqZ7A==}
     engines: {node: '>= 4.7.0'}
 
   symbol-tree@3.2.4:
@@ -8312,7 +8313,7 @@ snapshots:
       identity-obj-proxy: 3.0.0
       react: 19.2.7
       solid-js: 1.9.14
-      swiper: 11.1.15
+      swiper: 14.0.5
       tslib: 2.8.1
     transitivePeerDependencies:
       - '@tarojs/helper'
@@ -8335,7 +8336,7 @@ snapshots:
       hammerjs: 2.0.8
       hls.js: 1.6.16
       resolve-pathname: 3.0.0
-      swiper: 11.1.15
+      swiper: 14.0.5
       tslib: 2.8.1
     optionalDependencies:
       vue: 3.5.39(typescript@5.8.2)
@@ -8358,7 +8359,7 @@ snapshots:
       hammerjs: 2.0.8
       hls.js: 1.6.16
       resolve-pathname: 3.0.0
-      swiper: 11.1.15
+      swiper: 14.0.5
       tslib: 2.8.1
     optionalDependencies:
       vue: 3.5.39(typescript@5.8.2)
@@ -8479,7 +8480,7 @@ snapshots:
       '@tarojs/runner-utils': 4.2.1
       '@tarojs/runtime': 4.2.0
       '@tarojs/shared': 4.2.0
-      lodash: 4.17.21
+      lodash: 4.18.1
       tslib: 2.6.2
       vue: 3.5.39(typescript@5.8.2)
       vue-loader: 17.4.2(vue@3.5.39(typescript@5.8.2))(webpack@5.91.0(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.19))
@@ -11722,8 +11723,6 @@ snapshots:
 
   lodash.uniq@4.5.0: {}
 
-  lodash@4.17.21: {}
-
   lodash@4.18.1: {}
 
   log-symbols@4.1.0:
@@ -13122,7 +13121,7 @@ snapshots:
       picocolors: 1.1.1
       sax: 1.6.0
 
-  swiper@11.1.15: {}
+  swiper@14.0.5: {}
 
   symbol-tree@3.2.4: {}
 
