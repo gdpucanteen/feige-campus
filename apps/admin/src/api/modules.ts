@@ -48,6 +48,16 @@ export const adminApi = {
   getSystemMonitor: () => request<Record<string, number>>({ url: '/v1/admin/monitor' }),
   getAITokenStats: () => request<Record<string, number>>({ url: '/v1/admin/ai-token/stats' }),
   migratePasswords: () => request<Record<string, number>>({ url: '/v1/admin/migrate-passwords', method: 'POST' }),
+  // 学校管理 CRUD — 对应后端 AdminSchoolController /v1/admin/schools
+  getSchools: (params?: { page?: number; pageSize?: number; keyword?: string }) =>
+    request<PageResult<Record<string, unknown>>>({ url: '/v1/admin/schools', params: params as Record<string, string | number | boolean | undefined> | undefined }),
+  getAllSchools: () => request<Record<string, unknown>[]>({ url: '/v1/admin/schools/all' }),
+  createSchool: (data: { schoolName: string; appId?: string; schoolState?: number }) =>
+    request<Record<string, unknown>>({ url: '/v1/admin/schools', method: 'POST', data }),
+  updateSchool: (schoolId: number, data: { schoolName?: string; appId?: string; schoolState?: number }) =>
+    request<void>({ url: `/v1/admin/schools/${schoolId}`, method: 'PUT', data }),
+  deleteSchool: (schoolId: number) =>
+    request<void>({ url: `/v1/admin/schools/${schoolId}`, method: 'DELETE' }),
 }
 
 // ============ Content API ============
@@ -114,6 +124,8 @@ export const partyApi = {
   detail: (id: string | number) => request<unknown>({ url: `/v1/party/${id}` }),
   join: (id: string) => request<void>({ url: `/v1/party/${id}/join`, method: 'POST' }),
   leave: (id: string) => request<void>({ url: `/v1/party/${id}/leave`, method: 'POST' }),
+  // 新增：更新组局状态（用于关闭/取消组局）
+  updateStatus: (id: string, status: number) => request<void>({ url: `/v1/party/${id}/status`, method: 'PUT', params: { status } }),
 }
 
 // ============ Chat API ============
@@ -232,6 +244,9 @@ export const lotteryApi = {
   checkParticipated: (lotteryId: string) => request<{ participated: boolean }>({ url: '/v1/lottery/checkParticipated', params: { lotteryId } }),
   prizes: (lotteryId: string) => request<unknown[]>({ url: '/v1/lottery/prizes', params: { lotteryId } }),
   detailByContent: (contentId: string) => request<Record<string, unknown>>({ url: '/v1/lottery/detail/byContent', params: { contentId } }),
+  // 新增：管理员获取抽奖列表
+  adminList: (params: { page?: number; pageSize?: number; schoolId?: number }) =>
+    request<PageResult<unknown>>({ url: '/v1/admin/lottery/list', params: params as Record<string, string | number | boolean | undefined> }),
 }
 
 // ============ Rating API ============
@@ -255,6 +270,9 @@ export const rewardApi = {
   claim: (rewardId: string, answerId: string) =>
     request<void>({ url: `/v1/reward/${rewardId}/claim`, method: 'POST', params: { answerId } }),
   finish: (rewardId: string) => request<void>({ url: `/v1/reward/${rewardId}/finish`, method: 'POST' }),
+  // 新增：管理员获取悬赏列表
+  adminList: (params: { page?: number; pageSize?: number; schoolId?: number }) =>
+    request<PageResult<unknown>>({ url: '/v1/admin/reward/list', params: params as Record<string, string | number | boolean | undefined> }),
 }
 
 // ============ TaskOrder API ============
@@ -346,6 +364,19 @@ export const pageBuilderApi = {
   getPublished: (pageKey: string) => request<unknown>({ url: `/v1/page-builder/published/${pageKey}` }),
 }
 
+// ============ BbsConfig Admin API ============
+export const bbsConfigApi = {
+  // 获取配置列表（带学校ID筛选）
+  list: (params?: { schoolId?: number }) =>
+    request<unknown[]>({ url: '/v1/common/admin/configs', params: params as Record<string, string | number | boolean | undefined> }),
+  // 保存或更新配置
+  save: (data: { configKey: string; configValue: string; schoolId?: number; description?: string }) =>
+    request<unknown>({ url: `/v1/common/admin/config/${data.configKey}`, method: 'PUT', params: data }),
+  // 删除配置
+  delete: (configKey: string, params?: { schoolId?: number }) =>
+    request<void>({ url: `/v1/common/admin/config/${configKey}`, method: 'DELETE', params }),
+}
+
 // ============ 公告管理 API ============
 export const announcementApi = {
   list: (params?: { page?: number; pageSize?: number; type?: number; state?: number }) =>
@@ -426,4 +457,41 @@ export const courseImportApi = {
 export const logApi = {
   list: (params?: { page?: number; pageSize?: number; schoolId?: number }) =>
     request<unknown[]>({ url: '/v1/operation/record/list', params: { pageNum: params?.page || 1, pageSize: params?.pageSize || 20, schoolId: params?.schoolId || getCurrentSchoolId() } }),
+}
+
+// ============ 小程序管理 API ============
+export const miniAppApi = {
+  /** 获取小程序配置信息 */
+  getConfig: () => request<Record<string, unknown>>({ url: '/v1/admin/mini-app/config' }),
+  /** 保存小程序配置 */
+  saveConfig: (data: Record<string, unknown>) =>
+    request({ url: '/v1/admin/mini-app/config', method: 'POST', data }),
+  /** 获取小程序基本信息（从微信公众平台同步） */
+  getAccountInfo: () => request<Record<string, unknown>>({ url: '/v1/admin/mini-app/account-info' }),
+  /** 获取小程序版本列表 */
+  getVersions: () => request<unknown[]>({ url: '/v1/admin/mini-app/versions' }),
+  /** 上传代码（生成体验版） */
+  uploadCode: (data: { version: string; description?: string }) =>
+    request({ url: '/v1/admin/mini-app/upload', method: 'POST', data }),
+  /** 提交审核 */
+  submitAudit: (data?: { item_list?: unknown[] }) =>
+    request({ url: '/v1/admin/mini-app/submit-audit', method: 'POST', data }),
+  /** 发布上线 */
+  release: () => request({ url: '/v1/admin/mini-app/release', method: 'POST' }),
+  /** 版本回退 */
+  revert: () => request({ url: '/v1/admin/mini-app/revert', method: 'POST' }),
+  /** 获取体验版二维码 */
+  getTrialQrcode: () => request<{ url: string }>({ url: '/v1/admin/mini-app/trial-qrcode' }),
+  /** 获取线上版二维码 */
+  getReleaseQrcode: () => request<{ url: string }>({ url: '/v1/admin/mini-app/release-qrcode' }),
+  /** 设置服务器域名 */
+  setDomain: (data: Record<string, unknown>) =>
+    request({ url: '/v1/admin/mini-app/domain', method: 'POST', data }),
+  /** 获取服务器域名配置 */
+  getDomain: () => request<Record<string, unknown>>({ url: '/v1/admin/mini-app/domain' }),
+  /** 发布页面装修到小程序 */
+  publishPage: (pageId: string) =>
+    request({ url: `/v1/admin/mini-app/publish-page/${pageId}`, method: 'POST' }),
+  /** 获取小程序页面列表（装修用） */
+  getPages: () => request<unknown[]>({ url: '/v1/page-builder/list', params: { pageType: 'mini' } }),
 }
