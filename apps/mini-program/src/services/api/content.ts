@@ -19,9 +19,9 @@ export const contentApi = {
   // 修复Bug#57: 添加点赞状态检查API
   checkLike: (contentId: string) =>
     request<boolean>({ url: '/v1/admire/check', params: { targetId: contentId, isContent: 1 } }),
-  // 修复Bug#57: 添加收藏状态检查API（复用admire check）
+  // B2修复: 收藏状态检查使用专用端点，与点赞状态完全分离
   checkCollect: (contentId: string) =>
-    request<boolean>({ url: '/v1/admire/check', params: { targetId: contentId, isContent: 1 } }),
+    request<boolean>({ url: `/v1/content/${contentId}/check-collect` }),
   search: (params: Record<string, string | number | boolean | undefined>) =>
     request<PageResult<unknown>>({ url: '/v1/content/search', params }),
   getUserContents: (userId: string, params: Record<string, string | number | boolean | undefined>) =>

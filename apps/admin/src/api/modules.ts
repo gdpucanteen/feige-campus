@@ -2,7 +2,7 @@
  * API 模块定义 — 各 Controller 对应的 API 封装
  * 从原 api/index.ts 拆分
  */
-import { request, type PageResult } from './core'
+import { request, getCurrentSchoolId, type PageResult } from './core'
 import type { User, Content, ErrandOrder, PayRecord } from './types'
 
 // ============ Auth API ============
@@ -355,8 +355,9 @@ export const announcementApi = {
   // A4修复: 新增 update 方法，编辑公告时调用而非重复 create
   update: (id: string, data: Record<string, unknown>) =>
     request({ url: `/v1/operation/signup/${id}`, method: 'PUT', data: { kind: 99, ...data } }),
+  // B7修复: publish 方法添加 state=1 参数，明确区分“更新”和“发布”操作
   publish: (id: string) =>
-    request<void>({ url: `/v1/operation/signup/${id}`, method: 'PUT' }),
+    request<void>({ url: `/v1/operation/signup/${id}`, method: 'PUT', data: { state: 1 } }),
   delete: (id: string) =>
     request<void>({ url: `/v1/operation/signup/${id}`, method: 'DELETE' }),
 }
@@ -420,9 +421,7 @@ export const courseImportApi = {
 }
 
 // ============ 操作日志 API ============
-function getCurrentSchoolId(): number {
-  return Number(localStorage.getItem('admin_school_id')) || 1
-}
+// B5修复: 删除重复的 getCurrentSchoolId 定义，已从 core.ts 导入
 
 export const logApi = {
   list: (params?: { page?: number; pageSize?: number; schoolId?: number }) =>

@@ -15,8 +15,9 @@ const requestCache = new Map<string, { data: unknown; timestamp: number }>()
 
 /**
  * 获取当前管理后台选中的 schoolId
+ * B5修复: 导出此函数，避免 modules.ts 中重复定义
  */
-function getCurrentSchoolId(): number {
+export function getCurrentSchoolId(): number {
   return Number(localStorage.getItem('admin_school_id')) || 1
 }
 

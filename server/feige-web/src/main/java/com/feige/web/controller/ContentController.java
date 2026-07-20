@@ -208,6 +208,14 @@ public class ContentController {
         return CommonResult.ok(collected);
     }
 
+    // B2修复: 添加收藏状态检查端点，与点赞状态检查分离
+    @Operation(summary = "检查是否已收藏帖子")
+    @GetMapping("/{contentId}/check-collect")
+    public CommonResult<Boolean> checkCollect(@PathVariable String contentId, HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        return CommonResult.ok(contentService.isCollected(contentId, userId));
+    }
+
     // ============ 热帖推荐 (审查#0-3) ============
 
     @Operation(summary = "获取热帖推荐(去重)")

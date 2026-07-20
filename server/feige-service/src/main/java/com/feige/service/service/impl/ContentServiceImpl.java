@@ -354,6 +354,13 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
     }
 
     @Override
+    public boolean isCollected(String contentId, String userId) {
+        // B2修复: 检查收藏状态，使用与 toggleCollect 相同的 Redis key
+        String collectKey = "feige:collect:content:" + contentId;
+        return Boolean.TRUE.equals(redisTemplate.opsForSet().isMember(collectKey, userId));
+    }
+
+    @Override
     @Transactional(rollbackFor = Exception.class)
     public void foldContent(String contentId, String operatorId, String reason) {
         Content content = getById(contentId);

@@ -1,6 +1,10 @@
 <template>
   <!-- PostCard组件 — 性能优化: 图片懒加载+触觉反馈+数字格式化 -->
-  <view class="post-card" @tap="handleTap" @longpress="handleLongPress">
+  <view
+    class="post-card"
+    @tap="handleTap"
+    @longpress="handleLongPress"
+  >
     <!-- 封面图 -->
     <image
       v-if="content.coverUrl"
@@ -12,11 +16,18 @@
     />
     <view class="post-card__body">
       <!-- 标题（最多2行） -->
-      <text class="post-card__title">{{ content.title }}</text>
+      <text class="post-card__title">
+        {{ content.title }}
+      </text>
       <!-- 正文摘要（最多2行） -->
-      <text class="post-card__content">{{ content.contentText }}</text>
+      <text class="post-card__content">
+        {{ content.contentText }}
+      </text>
       <!-- 图片组（最多3张） -->
-      <view v-if="imageList.length" class="post-card__images">
+      <view
+        v-if="imageList.length"
+        class="post-card__images"
+      >
         <image
           v-for="(img, i) in displayImages"
           :key="i"
@@ -26,13 +37,19 @@
           lazy-load
           @tap.stop="previewImage(i)"
         />
-        <view v-if="imageList.length > 3" class="post-card__img-more">
+        <view
+          v-if="imageList.length > 3"
+          class="post-card__img-more"
+        >
           +{{ imageList.length - 3 }}
         </view>
       </view>
       <!-- 底部 -->
       <view class="post-card__footer">
-        <view class="post-card__author" @tap.stop="goUserHome">
+        <view
+          class="post-card__author"
+          @tap.stop="goUserHome"
+        >
           <image
             v-if="content.headimgUrl"
             class="post-card__avatar"
@@ -40,18 +57,36 @@
             mode="aspectFill"
             lazy-load
           />
-          <view v-else class="post-card__avatar post-card__avatar--placeholder">
+          <view
+            v-else
+            class="post-card__avatar post-card__avatar--placeholder"
+          >
             <text>{{ (content.nickName || '匿名')[0] }}</text>
           </view>
-          <text class="post-card__name">{{ content.nickName || '匿名用户' }}</text>
-          <text v-if="content.plateName" class="post-card__plate">· {{ content.plateName }}</text>
+          <text class="post-card__name">
+            {{ content.nickName || '匿名用户' }}
+          </text>
+          <text
+            v-if="content.plateName"
+            class="post-card__plate"
+          >
+            · {{ content.plateName }}
+          </text>
         </view>
         <view class="post-card__stats">
-          <text class="post-card__stat" @tap.stop="handleLike" :class="{ 'post-card__stat--liked': isLiked }">
+          <text
+            class="post-card__stat"
+            :class="{ 'post-card__stat--liked': isLiked }"
+            @tap.stop="handleLike"
+          >
             {{ isLiked ? '❤️' : '🤍' }} {{ formatNum(upNum) }}
           </text>
-          <text class="post-card__stat">💬 {{ formatNum(content.commentNum) }}</text>
-          <text class="post-card__stat">🔖 {{ formatNum(content.forwardNum || 0) }}</text>
+          <text class="post-card__stat">
+            💬 {{ formatNum(content.commentNum) }}
+          </text>
+          <text class="post-card__stat">
+            🔖 {{ formatNum(content.forwardNum || 0) }}
+          </text>
         </view>
       </view>
     </view>
@@ -161,7 +196,8 @@ const handleLike = async () => {
     upNum.value = (upNum.value || 0) + (isLiked.value ? 1 : -1)
     if (upNum.value < 0) upNum.value = 0
     emit('like', props.content.contentId)
-    Taro.showToast({ title: props.content.isLiked ? '点赞成功' : '已取消', icon: 'none', duration: 800 })
+    // B3修复: 使用更新后的 isLiked.value 而非旧的 props.content.isLiked
+    Taro.showToast({ title: isLiked.value ? '点赞成功' : '已取消', icon: 'none', duration: 800 })
   } catch {
     Taro.showToast({ title: '操作失败', icon: 'none' })
   }

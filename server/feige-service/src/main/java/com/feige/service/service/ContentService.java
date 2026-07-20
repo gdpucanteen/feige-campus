@@ -81,6 +81,11 @@ public interface ContentService extends IService<Content> {
     boolean toggleCollect(String contentId, String userId);
 
     /**
+     * B2修复: 检查用户是否已收藏指定帖子
+     */
+    boolean isCollected(String contentId, String userId);
+
+    /**
      * 兼容旧接口：折叠帖子
      */
     void foldContent(String contentId, String operatorId, String reason);

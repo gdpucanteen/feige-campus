@@ -28,11 +28,24 @@ public class AdmireServiceImpl extends ServiceImpl<AdmireMapper, Admire> impleme
 
     private final StringRedisTemplate redisTemplate;
 
+    /**
+     * B2修复: 根据 isContent 值构建 Redis key 前缀
+     * isContent=1 → content(帖子点赞)
+     * isContent=2 → collect(帖子收藏)
+     * 其他 → comment(评论点赞)
+     */
+    private String getTypePrefix(int isContent) {
+        if (isContent == 1) return "content:";
+        if (isContent == 2) return "collect:";
+        return "comment:";
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void toggleLike(String targetId, String userId, int isContent) {
-        String likeKey = "feige:admire:like:" + (isContent == 1 ? "content:" : "comment:") + targetId;
-        String dislikeKey = "feige:admire:dislike:" + (isContent == 1 ? "content:" : "comment:") + targetId;
+        String typePrefix = getTypePrefix(isContent);
+        String likeKey = "feige:admire:like:" + typePrefix + targetId;
+        String dislikeKey = "feige:admire:dislike:" + typePrefix + targetId;
         Boolean isMember = redisTemplate.opsForSet().isMember(likeKey, userId);
 
         if (Boolean.TRUE.equals(isMember)) {
@@ -71,8 +84,9 @@ public class AdmireServiceImpl extends ServiceImpl<AdmireMapper, Admire> impleme
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void toggleDislike(String targetId, String userId, int isContent) {
-        String likeKey = "feige:admire:like:" + (isContent == 1 ? "content:" : "comment:") + targetId;
-        String dislikeKey = "feige:admire:dislike:" + (isContent == 1 ? "content:" : "comment:") + targetId;
+        String typePrefix = getTypePrefix(isContent);
+        String likeKey = "feige:admire:like:" + typePrefix + targetId;
+        String dislikeKey = "feige:admire:dislike:" + typePrefix + targetId;
         Boolean isMember = redisTemplate.opsForSet().isMember(dislikeKey, userId);
 
         if (Boolean.TRUE.equals(isMember)) {
@@ -110,7 +124,8 @@ public class AdmireServiceImpl extends ServiceImpl<AdmireMapper, Admire> impleme
 
     @Override
     public boolean isLiked(String targetId, String userId, int isContent) {
-        String likeKey = "feige:admire:like:" + (isContent == 1 ? "content:" : "comment:") + targetId;
+        String typePrefix = getTypePrefix(isContent);
+        String likeKey = "feige:admire:like:" + typePrefix + targetId;
         return Boolean.TRUE.equals(redisTemplate.opsForSet().isMember(likeKey, userId));
     }
 }
