@@ -84,8 +84,12 @@
           <text class="post-card__stat">
             💬 {{ formatNum(content.commentNum) }}
           </text>
-          <text class="post-card__stat">
-            🔖 {{ formatNum(content.forwardNum || 0) }}
+          <text
+            class="post-card__stat"
+            :class="{ 'post-card__stat--collected': isCollected }"
+            @tap.stop="handleCollect"
+          >
+            {{ isCollected ? '📌' : '🔖' }} {{ formatNum(collectNum) }}
           </text>
         </view>
       </view>
@@ -113,6 +117,7 @@ interface PostCardContent {
   commentNum: number
   forwardNum?: number
   isLiked: boolean
+  isCollected?: boolean
 }
 
 const props = defineProps<{ content: PostCardContent }>()
@@ -121,6 +126,9 @@ const emit = defineEmits(['like', 'collect'])
 // M2修复: 不直接修改props，使用本地响应式状态做乐观更新
 const isLiked = ref(props.content.isLiked)
 const upNum = ref(props.content.upNum || 0)
+// B6修复: 收藏状态本地管理
+const isCollected = ref(props.content.isCollected || false)
+const collectNum = ref(props.content.forwardNum || 0)
 
 // 图片URL格式化（OSS CDN优化）
 const formatImageUrl = (url: string): string => {
@@ -198,6 +206,21 @@ const handleLike = async () => {
     emit('like', props.content.contentId)
     // B3修复: 使用更新后的 isLiked.value 而非旧的 props.content.isLiked
     Taro.showToast({ title: isLiked.value ? '点赞成功' : '已取消', icon: 'none', duration: 800 })
+  } catch {
+    Taro.showToast({ title: '操作失败', icon: 'none' })
+  }
+}
+
+// B6修复: 收藏功能实现
+const handleCollect = async () => {
+  try {
+    Taro.vibrateShort({ type: 'light' })
+    await contentApi.collect(props.content.contentId)
+    isCollected.value = !isCollected.value
+    collectNum.value = (collectNum.value || 0) + (isCollected.value ? 1 : -1)
+    if (collectNum.value < 0) collectNum.value = 0
+    emit('collect', props.content.contentId)
+    Taro.showToast({ title: isCollected.value ? '收藏成功' : '已取消收藏', icon: 'none', duration: 800 })
   } catch {
     Taro.showToast({ title: '操作失败', icon: 'none' })
   }
@@ -281,6 +304,7 @@ const goUserHome = () => {
   &__stats { display: flex; gap: 20rpx; font-size: 24rpx; color: #999; }
   &__stat { transition: all 0.2s; }
   &__stat--liked { color: #ef4444; }
+  &__stat--collected { color: #f59e0b; }
 }
 
 @media (prefers-color-scheme: dark) {
