@@ -7,15 +7,15 @@
         <view class="add-course-page__section-title">课程信息</view>
         <view class="add-course-page__item">
           <text class="add-course-page__label">课程名称 <text class="add-course-page__req">*</text></text>
-          <input class="add-course-page__input" v-model="form.courseName" placeholder="请输入课程名称" maxlength="50" />
+          <input v-model="form.courseName" class="add-course-page__input" placeholder="请输入课程名称" maxlength="50" />
         </view>
         <view class="add-course-page__item">
           <text class="add-course-page__label">任课老师</text>
-          <input class="add-course-page__input" v-model="form.teacherName" placeholder="请输入任课老师" />
+          <input v-model="form.teacherName" class="add-course-page__input" placeholder="请输入任课老师" />
         </view>
         <view class="add-course-page__item">
           <text class="add-course-page__label">上课地点</text>
-          <input class="add-course-page__input" v-model="form.classroom" placeholder="请输入上课地点" />
+          <input v-model="form.classroom" class="add-course-page__input" placeholder="请输入上课地点" />
         </view>
         <view class="add-course-page__item">
           <text class="add-course-page__label">课程颜色</text>
@@ -40,18 +40,18 @@
           <view class="add-course-page__schedule-row">
             <view class="add-course-page__schedule-col">
               <text class="add-course-page__label">星期 <text class="add-course-page__req">*</text></text>
-              <picker @change="(e: any) => s.dayIndex = e.detail.value" :value="s.dayIndex" :range="weekDays">
+              <picker :value="s.dayIndex" :range="weekDays" @change="(e: PickerChangeDetail) => s.dayIndex = e.detail.value">
                 <view class="add-course-page__picker">{{ weekDays[s.dayIndex] || '请选择' }}</view>
               </picker>
             </view>
             <view class="add-course-page__schedule-col">
               <text class="add-course-page__label">节次</text>
               <view class="add-course-page__periods">
-                <picker @change="(e: any) => s.startPeriod = e.detail.value + 1" :value="(s.startPeriod || 1) - 1" :range="periodOptions">
+                <picker :value="(s.startPeriod || 1) - 1" :range="periodOptions" @change="(e: PickerChangeDetail) => s.startPeriod = e.detail.value + 1">
                   <view class="add-course-page__picker">第{{ s.startPeriod || 1 }}节</view>
                 </picker>
                 <text class="add-course-page__period-sep">~</text>
-                <picker @change="(e: any) => s.endPeriod = e.detail.value + 1" :value="(s.endPeriod || 1) - 1" :range="periodOptions">
+                <picker :value="(s.endPeriod || 1) - 1" :range="periodOptions" @change="(e: PickerChangeDetail) => s.endPeriod = e.detail.value + 1">
                   <view class="add-course-page__picker">第{{ s.endPeriod || 1 }}节</view>
                 </picker>
               </view>
@@ -61,16 +61,16 @@
             <view class="add-course-page__schedule-col">
               <text class="add-course-page__label">起止周</text>
               <view class="add-course-page__periods">
-                <input class="add-course-page__input-mini" type="number" v-model="s.startWeek" placeholder="起" />
+                <input v-model="s.startWeek" class="add-course-page__input-mini" type="number" placeholder="起" />
                 <text class="add-course-page__period-sep">~</text>
-                <input class="add-course-page__input-mini" type="number" v-model="s.endWeek" placeholder="止" />
+                <input v-model="s.endWeek" class="add-course-page__input-mini" type="number" placeholder="止" />
               </view>
             </view>
           </view>
         </view>
       </view>
 
-      <button class="add-course-page__submit" @tap="handleSubmit" :loading="submitting">{{ isEdit ? '保存' : '添加' }}</button>
+      <button class="add-course-page__submit" :loading="submitting" @tap="handleSubmit">{{ isEdit ? '保存' : '添加' }}</button>
     </view>
   </view>
 </template>
@@ -81,6 +81,23 @@ import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { operationApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+
+interface PickerChangeDetail {
+  detail: { value: number }
+}
+
+interface CourseRecord {
+  id?: string
+  courseName?: string
+  teacherName?: string
+  location?: string
+  courseColor?: string
+  weekDay?: number
+  sectionStart?: number
+  sectionEnd?: number
+  startWeek?: number
+  endWeek?: number
+}
 
 const auth = useAuthStore()
 const submitting = ref(false)
@@ -105,25 +122,23 @@ useLoad(async (options) => {
     isEdit.value = true
     // D10修复: 加载已有课程数据
     try {
-      const courses: any = await operationApi.courseList(auth.schoolId)
-      const list = Array.isArray(courses) ? courses : (courses?.list || [])
-      const found = list.find((c: any) => String(c.id || c.courseId) === String(options.id))
+      const courses = await operationApi.courseList(auth.schoolId) as CourseRecord[] | { list?: CourseRecord[] }
+      const list: CourseRecord[] = Array.isArray(courses) ? courses : (courses?.list || [])
+      const found = list.find((c) => String(c.id) === String(options.id))
       if (found) {
-        form.courseName = found.courseName || found.name || ''
-        form.teacherName = found.teacherName || found.teacher || ''
-        form.classroom = found.classroom || found.location || ''
+        form.courseName = found.courseName || ''
+        form.teacherName = found.teacherName || ''
+        form.classroom = found.location || ''
         form.courseColor = found.courseColor || courseColors[0]
         // 加载时间安排
-        if (found.schedules || found.scheduleList) {
-          const scheds = found.schedules || found.scheduleList || []
-          schedules.splice(0, schedules.length, ...scheds.map((s: any) => ({
-            dayIndex: (s.dayOfWeek || s.dayIndex || 1) - 1,
-            startPeriod: s.startPeriod || 1,
-            endPeriod: s.endPeriod || 2,
-            startWeek: String(s.startWeek || 1),
-            endWeek: String(s.endWeek || 16),
-          })))
-        }
+        const scheds: CourseRecord[] = [found]
+        schedules.splice(0, schedules.length, ...scheds.map((s) => ({
+          dayIndex: (s.weekDay || 1) - 1,
+          startPeriod: s.sectionStart || 1,
+          endPeriod: s.sectionEnd || 2,
+          startWeek: String(s.startWeek || 1),
+          endWeek: String(s.endWeek || 16),
+        })))
       }
     } catch (e) {
       console.warn('加载课程数据失败', e)
@@ -146,11 +161,11 @@ const handleSubmit = async () => {
       await operationApi.courseAdd({
         courseName: form.courseName,
         teacherName: form.teacherName,
-        classroom: form.classroom,
+        location: form.classroom,
         courseColor: form.courseColor,
-        dayOfWeek: dayMap[s.dayIndex],
-        startPeriod: s.startPeriod,
-        endPeriod: s.endPeriod,
+        weekDay: dayMap[s.dayIndex],
+        sectionStart: s.startPeriod,
+        sectionEnd: s.endPeriod,
         startWeek: parseInt(s.startWeek) || 1,
         endWeek: parseInt(s.endWeek) || 16,
         schoolId: auth.schoolId,
@@ -158,8 +173,8 @@ const handleSubmit = async () => {
     }
     Taro.showToast({ title: '添加成功', icon: 'success' })
     setTimeout(() => Taro.navigateBack(), 1000)
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '添加失败', icon: 'none' })
+  } catch (e: unknown) {
+    Taro.showToast({ title: (e as Error)?.message || '添加失败', icon: 'none' })
   } finally {
     submitting.value = false
   }
