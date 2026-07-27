@@ -1,30 +1,28 @@
 <template>
   <div>
     <div class="page-header">
-      <h2>评分管理</h2>
+      <h2>{{ t('评分管理') }}</h2>
       <el-button
         :icon="Refresh"
         @click="loadData"
-      >
-        刷新
-      </el-button>
+      >{{ t('刷新') }}</el-button>
     </div>
     <el-form
       :inline="true"
       style="margin-bottom: 12px"
     >
-      <el-form-item label="学校">
+      <el-form-item :label="t('学校')">
         <el-input-number
           v-model="schoolId"
           :min="1"
           @change="loadData"
         />
       </el-form-item>
-      <el-form-item label="分类">
+      <el-form-item :label="t('分类')">
         <el-select
           v-model="categoryId"
           clearable
-          placeholder="全部分类"
+          :placeholder="t('全部分类')"
           style="width: 160px"
           @change="loadData"
         >
@@ -36,11 +34,11 @@
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="关键词">
+      <el-form-item :label="t('关键词')">
         <el-input
           v-model="keyword"
           clearable
-          placeholder="搜索"
+          :placeholder="t('搜索')"
           style="width: 160px"
           @clear="loadData"
           @keyup.enter="loadData"
@@ -55,18 +53,18 @@
     >
       <el-table-column
         prop="name"
-        label="名称"
+        :label="t('名称')"
         min-width="180"
         show-overflow-tooltip
       />
       <el-table-column
         prop="categoryName"
-        label="分类"
+        :label="t('分类')"
         width="120"
       />
       <el-table-column
         prop="avgScore"
-        label="平均分"
+        :label="t('平均分')"
         width="100"
       >
         <template #default="{ row }">
@@ -77,24 +75,24 @@
       </el-table-column>
       <el-table-column
         prop="scoreCount"
-        label="评分数"
+        :label="t('评分数')"
         width="100"
       />
       <el-table-column
         prop="state"
-        label="状态"
+        :label="t('状态')"
         width="80"
       >
         <template #default="{ row }">
           <el-tag :type="row.state === 0 ? 'success' : 'danger'">
-            {{ row.state === 0 ? '正常' : '禁用' }}
+            {{ row.state === 0 ? t('正常') : t('禁用') }}
           </el-tag>
         </template>
       </el-table-column>
     </el-table>
     <el-empty
       v-if="!loading && allData.length === 0"
-      description="暂无评分数据"
+      :description="t('暂无评分数据')"
     />
     <!-- A15修复: 添加分页（客户端分页） -->
     <el-pagination
@@ -113,7 +111,9 @@ import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { ratingApi } from '@/api'
 import type { TableRecord } from '@/api'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const loading = ref(false)
 const allData = ref<TableRecord[]>([])
 const tableData = computed(() => allData.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
@@ -134,7 +134,7 @@ const loadData = async () => {
     const res = await ratingApi.objectList({ schoolId: schoolId.value, categoryId: categoryId.value, keyword: keyword.value || undefined })
     allData.value = res as TableRecord[] || []
     page.value = 1
-  } catch { ElMessage.error('加载失败') } finally { loading.value = false }
+  } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
 }
 
 onMounted(loadData)

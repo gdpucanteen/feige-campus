@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: feige-prod
+  labels:
+    app.kubernetes.io/part-of: feige-campus
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: feige-middleware
+  labels:
+    app.kubernetes.io/part-of: feige-campus
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    app.kubernetes.io/part-of: feige-campus

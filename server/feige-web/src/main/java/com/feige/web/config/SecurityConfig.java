@@ -140,6 +140,8 @@ public class SecurityConfig {
                 .requestMatchers("/v1/payment/paySuccess").permitAll()
                 .requestMatchers("/v1/payment/refundSuccess").permitAll()
                 .requestMatchers("/v1/payment/transferSuccess").permitAll()
+                // ============ 内部API (仅限集群内Feign调用，外部不可达) ============
+                .requestMatchers("/api/internal/**").denyAll()
                 // ============ 其他所有请求需要认证 ============
                 .anyRequest().authenticated()
             )

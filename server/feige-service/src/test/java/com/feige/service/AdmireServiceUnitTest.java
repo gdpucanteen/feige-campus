@@ -1,8 +1,8 @@
 package com.feige.service;
 
-import com.feige.service.entity.Admire;
-import com.feige.service.mapper.AdmireMapper;
-import com.feige.service.service.impl.AdmireServiceImpl;
+import com.feige.service.domain.content.entity.Admire;
+import com.feige.service.domain.content.mapper.AdmireMapper;
+import com.feige.service.domain.content.service.impl.AdmireServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;

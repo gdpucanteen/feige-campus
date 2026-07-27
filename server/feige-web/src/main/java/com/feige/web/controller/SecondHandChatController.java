@@ -1,8 +1,8 @@
 package com.feige.web.controller;
 
 import com.feige.common.result.CommonResult;
-import com.feige.service.entity.SecondHandChat;
-import com.feige.service.service.SecondHandChatService;
+import com.feige.service.domain.trade.entity.SecondHandChat;
+import com.feige.service.domain.trade.service.SecondHandChatService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;

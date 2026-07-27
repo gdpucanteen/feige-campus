@@ -4,7 +4,7 @@ import com.feige.common.exception.BusinessException;
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.ErrorCode;
 import com.feige.service.config.WeChatProperties;
-import com.feige.service.service.WeChatSubscribeService;
+import com.feige.service.domain.social.service.WeChatSubscribeService;
 import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;

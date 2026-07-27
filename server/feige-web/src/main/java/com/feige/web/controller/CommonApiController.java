@@ -2,14 +2,12 @@ package com.feige.web.controller;
 
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.ErrorCode;
-import com.feige.service.entity.BbsConfig;
-import com.feige.service.entity.Content;
-import com.feige.service.entity.PopupNoRemind;
-import com.feige.service.mapper.PopupNoRemindMapper;
-import com.feige.service.service.BbsConfigService;
-import com.feige.service.service.RemindService;
-import com.feige.service.service.SearchService;
-import com.feige.service.service.WeChatWorkService;
+import com.feige.service.domain.content.entity.BbsConfig;
+import com.feige.service.domain.content.entity.Content;
+import com.feige.service.domain.content.service.BbsConfigService;
+import com.feige.service.domain.operation.service.RemindService;
+import com.feige.service.domain.content.service.SearchService;
+import com.feige.service.domain.social.service.WeChatWorkService;
 import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -40,7 +38,6 @@ public class CommonApiController {
     private final RemindService remindService;
     private final BbsConfigService bbsConfigService;
     private final WeChatWorkService weChatWorkService;
-    private final PopupNoRemindMapper popupNoRemindMapper;
 
     @Operation(summary = "全局搜索(帖子+板块)")
     @GetMapping("/search")
@@ -167,33 +164,9 @@ public class CommonApiController {
         String userId = (String) request.getAttribute("userId");
         Object schoolIdObj = request.getAttribute("schoolId");
         Long schoolId = schoolIdObj != null ? ((Number) schoolIdObj).longValue() : 0L;
-
-        // Bug#84修复: popupType参数白名单校验，防止任意字符串注入
-        java.util.Set<String> allowedPopupTypes = java.util.Set.of("group_join", "activity_remind", "system_notice");
-        if (!allowedPopupTypes.contains(popupType)) {
-            return CommonResult.fail(ErrorCode.BAD_REQUEST, "无效的弹窗类型");
-        }
-
-        // 修复: 先查询是否已存在记录，避免重复插入
-        PopupNoRemind existing = popupNoRemindMapper.selectOne(
-                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<PopupNoRemind>()
-                        .eq(PopupNoRemind::getUserId, userId)
-                        .eq(PopupNoRemind::getPopupType, popupType)
-                        .eq(PopupNoRemind::getSchoolId, schoolId)
-                        .last("LIMIT 1"));
-        if (existing != null) {
-            // 已存在记录，直接返回成功（幂等操作）
-            return CommonResult.ok(null, "已设置不再提醒");
-        }
-
-        PopupNoRemind record = new PopupNoRemind()
-                .setUserId(userId)
-                .setPopupType(popupType)
-                .setSchoolId(schoolId)
-                .setCreateTime(java.time.LocalDateTime.now())
-                .setUpdateTime(java.time.LocalDateTime.now());
-        popupNoRemindMapper.insert(record);
-        return CommonResult.ok();
+        // 业务逻辑(白名单校验+幂等插入)下沉至 Service 层
+        weChatWorkService.setNoRemind(userId, popupType, schoolId);
+        return CommonResult.ok(null, "已设置不再提醒");
     }
 
     // ============ 任务#13: 楼栋列表(NJU专用) ============

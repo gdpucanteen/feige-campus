@@ -37,7 +37,7 @@ export interface ComponentConfig {
   type: string
   name: string
   icon: string
-  category: 'basic' | 'media' | 'layout' | 'business' | 'advanced'
+  category: 'basic' | 'media' | 'layout' | 'business' | 'advanced' | 'utility'
   description?: string
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   defaultProps: Record<string, any>

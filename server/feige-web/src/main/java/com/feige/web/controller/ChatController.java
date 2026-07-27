@@ -2,8 +2,8 @@ package com.feige.web.controller;
 
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.PageResult;
-import com.feige.service.entity.Chat;
-import com.feige.service.service.ChatService;
+import com.feige.service.domain.social.entity.Chat;
+import com.feige.service.domain.social.service.ChatService;
 import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;

@@ -1,9 +1,9 @@
 package com.feige.service;
 
 import com.feige.common.exception.BusinessException;
-import com.feige.service.entity.Chat;
-import com.feige.service.mapper.ChatMapper;
-import com.feige.service.service.impl.ChatServiceImpl;
+import com.feige.service.domain.social.entity.Chat;
+import com.feige.service.domain.social.mapper.ChatMapper;
+import com.feige.service.domain.social.service.impl.ChatServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;

@@ -6,6 +6,8 @@ WORKDIR /build
 COPY pnpm-lock.yaml package.json pnpm-workspace.yaml ./
 COPY apps/admin/package.json apps/admin/
 COPY packages/shared-types/package.json packages/shared-types/
+COPY packages/i18n/package.json packages/i18n/
+COPY packages/ui/package.json packages/ui/
 # 安装依赖（从根目录，pnpm workspace 模式）
 RUN pnpm install --frozen-lockfile --registry https://registry.npmmirror.com
 # 复制源代码

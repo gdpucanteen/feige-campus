@@ -59,9 +59,7 @@
       <div
         v-else
         :style="{ width: data.width, height: (data.height||120)+'px', borderRadius: (data.borderRadius||8)+'px', background: '#f5f5f5', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ccc', fontSize: '13px' }"
-      >
-        请上传图片
-      </div>
+      >{{ t('请上传图片') }}</div>
     </div>
 
     <!-- 轮播图 -->
@@ -86,9 +84,7 @@
       <div
         v-else
         style="display:flex;align-items:center;justify-content:center;height:100%;color:#ccc;font-size:13px"
-      >
-        请添加轮播图
-      </div>
+      >{{ t('请添加轮播图') }}</div>
     </div>
 
     <!-- 视频 -->
@@ -99,7 +95,7 @@
       <span
         v-if="!data.src"
         style="color:#666;font-size:13px"
-      >请输入视频地址</span>
+      >{{ t('请输入视频地址') }}</span>
       <video
         v-else
         :src="data.src"
@@ -231,10 +227,12 @@
     <!-- 公告栏 -->
     <div
       v-else-if="type === 'notice'"
-      :style="{ background: data.bgColor || '#fff7e6', padding: '8px 12px', display: 'flex', alignItems: 'center', gap: '8px' }"
+      :style="{ background: `linear-gradient(90deg, ${data.bgColor || '#fff7e6'}, ${data.bgColor || '#fff7e6'}dd)`, padding: '8px 12px', display: 'flex', alignItems: 'center', gap: '8px', borderRadius: (data.borderRadius||0)+'px' }"
     >
-      <span style="font-size:16px">{{ data.icon || '📢' }}</span>
-      <span :style="{ color: data.textColor || '#fa8c16', fontSize: '13px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }">{{ data.text }}</span>
+      <span style="font-size:16px;flex-shrink:0">{{ data.icon || '📢' }}</span>
+      <div style="flex:1;overflow:hidden">
+        <span :style="{ color: data.textColor || '#fa8c16', fontSize: '13px', display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }">{{ data.text }}</span>
+      </div>
     </div>
 
     <!-- 搜索栏 -->
@@ -348,9 +346,7 @@
         <div
           v-if="data.showNickname"
           style="font-size:16px;font-weight:600"
-        >
-          用户昵称
-        </div>
+        >{{ t('用户昵称') }}</div>
         <div style="display:flex;gap:8px;margin-top:2px">
           <span
             v-if="data.showScore"
@@ -367,10 +363,30 @@
     <!-- 倒计时 -->
     <div
       v-else-if="type === 'countdown'"
-      :style="{ background: data.bgColor || '#4f46e5', color: data.textColor || '#fff', textAlign: 'center', fontSize: (data.fontSize||16)+'px', fontWeight: '600' }"
+      :style="{ background: `linear-gradient(135deg, ${data.bgColor || '#4f46e5'}, ${data.bgColor || '#6366f1'})`, color: data.textColor || '#fff', textAlign: 'center', padding: (data.paddingTop||12)+'px 16px', borderRadius: (data.borderRadius||8)+'px' }"
     >
-      <span>{{ data.label }}</span>
-      <span style="margin-left:8px;font-size:1.2em">00:00:00</span>
+      <div style="font-size:(data.fontSize||16)+'px';font-weight:600;margin-bottom:8px;opacity:0.9">{{ data.label }}</div>
+      <div style="display:flex;align-items:center;justify-content:center;gap:6px">
+        <div style="display:flex;flex-direction:column;align-items:center">
+          <div style="background:rgba(255,255,255,0.2);border-radius:6px;padding:4px 10px;font-size:1.4em;font-weight:800;min-width:36px">00</div>
+          <span style="font-size:10px;opacity:0.7;margin-top:2px">天</span>
+        </div>
+        <span style="font-size:1.2em;opacity:0.5">:</span>
+        <div style="display:flex;flex-direction:column;align-items:center">
+          <div style="background:rgba(255,255,255,0.2);border-radius:6px;padding:4px 10px;font-size:1.4em;font-weight:800;min-width:36px">00</div>
+          <span style="font-size:10px;opacity:0.7;margin-top:2px">时</span>
+        </div>
+        <span style="font-size:1.2em;opacity:0.5">:</span>
+        <div style="display:flex;flex-direction:column;align-items:center">
+          <div style="background:rgba(255,255,255,0.2);border-radius:6px;padding:4px 10px;font-size:1.4em;font-weight:800;min-width:36px">00</div>
+          <span style="font-size:10px;opacity:0.7;margin-top:2px">分</span>
+        </div>
+        <span style="font-size:1.2em;opacity:0.5">:</span>
+        <div style="display:flex;flex-direction:column;align-items:center">
+          <div style="background:rgba(255,255,255,0.2);border-radius:6px;padding:4px 10px;font-size:1.4em;font-weight:800;min-width:36px">00</div>
+          <span style="font-size:10px;opacity:0.7;margin-top:2px">秒</span>
+        </div>
+      </div>
     </div>
 
     <!-- 优惠券 -->
@@ -485,9 +501,7 @@
       <div
         v-else
         :style="{ height: (data.height||80)+'px', borderRadius: (data.borderRadius||12)+'px', background: 'linear-gradient(135deg, #667eea, #764ba2)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: '14px' }"
-      >
-        广告位
-      </div>
+      >{{ t('广告位') }}</div>
     </div>
 
     <!-- 步骤指引 -->
@@ -544,6 +558,260 @@
       </div>
     </div>
 
+    <!-- 天气组件 -->
+    <div
+      v-else-if="type === 'weather'"
+      :style="weatherStyle"
+    >
+      <!-- 横条形 -->
+      <div v-if="data.variant === 'horizontal'" style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+        <div style="display:flex;align-items:center;gap:12px">
+          <span :style="{ fontSize: (data.iconSize||28)+'px' }">{{ data.weatherIcon || '☀️' }}</span>
+          <div>
+            <div :style="{ fontSize: (data.tempFontSize||32)+'px', fontWeight:'700', color: data.tempColor, lineHeight:1 }">{{ data.temp }}°</div>
+            <div style="font-size:13px;opacity:0.8;margin-top:2px">{{ data.city }} · {{ data.weatherDesc }}</div>
+          </div>
+        </div>
+        <div v-if="data.showHumidity || data.showWind" style="display:flex;gap:12px;font-size:12px;opacity:0.7">
+          <span v-if="data.showHumidity">💧 {{ data.humidity }}</span>
+          <span v-if="data.showWind">🌬️ {{ data.windSpeed }}</span>
+        </div>
+      </div>
+      <!-- 方形 -->
+      <div v-else-if="data.variant === 'square'" style="display:flex;flex-direction:column;align-items:center;text-align:center;padding:8px">
+        <span :style="{ fontSize: (data.iconSize||28)+'px' }">{{ data.weatherIcon || '☀️' }}</span>
+        <div :style="{ fontSize: (data.tempFontSize||32)+'px', fontWeight:'700', color: data.tempColor, lineHeight:1.2 }">{{ data.temp }}°</div>
+        <div style="font-size:13px;opacity:0.8;margin-top:4px">{{ data.city }}</div>
+        <div style="font-size:12px;opacity:0.6;margin-top:2px">{{ data.weatherDesc }}</div>
+        <div v-if="data.showHumidity || data.showWind" style="display:flex;gap:12px;font-size:11px;opacity:0.6;margin-top:6px">
+          <span v-if="data.showHumidity">💧 {{ data.humidity }}</span>
+          <span v-if="data.showWind">🌬️ {{ data.windSpeed }}</span>
+        </div>
+      </div>
+      <!-- 紧凑型 -->
+      <div v-else-if="data.variant === 'compact'" style="display:flex;align-items:center;gap:8px">
+        <span :style="{ fontSize: (data.iconSize||28)+'px' }">{{ data.weatherIcon || '☀️' }}</span>
+        <span :style="{ fontSize: (data.tempFontSize||32)+'px', fontWeight:'700', color: data.tempColor }">{{ data.temp }}°</span>
+        <span style="font-size:13px;opacity:0.7">{{ data.city }} {{ data.weatherDesc }}</span>
+      </div>
+      <!-- 玻璃拟态 -->
+      <div v-else-if="data.variant === 'glass'" style="position:relative;overflow:hidden;border-radius:12px;padding:20px">
+        <div :style="{ position:'absolute',inset:'0',background:`linear-gradient(135deg, ${data.gradientFrom||'#667eea'}, ${data.gradientTo||'#764ba2'})` }" />
+        <div style="position:relative;display:flex;align-items:center;justify-content:space-between;gap:12px">
+          <div style="display:flex;align-items:center;gap:12px">
+            <span :style="{ fontSize: (data.iconSize||28)+'px' }">{{ data.weatherIcon || '☀️' }}</span>
+            <div>
+              <div :style="{ fontSize: (data.tempFontSize||32)+'px', fontWeight:'700', color:'#fff', lineHeight:1 }">{{ data.temp }}°</div>
+              <div style="font-size:13px;color:rgba(255,255,255,0.9);margin-top:2px">{{ data.city }} · {{ data.weatherDesc }}</div>
+            </div>
+          </div>
+          <div v-if="data.showHumidity || data.showWind" style="display:flex;gap:12px;font-size:12px;color:rgba(255,255,255,0.8)">
+            <span v-if="data.showHumidity">💧 {{ data.humidity }}</span>
+            <span v-if="data.showWind">🌬️ {{ data.windSpeed }}</span>
+          </div>
+        </div>
+      </div>
+      <!-- 详细型 -->
+      <div v-else-if="data.variant === 'detailed'" style="position:relative;overflow:hidden;border-radius:12px;padding:20px">
+        <div :style="{ position:'absolute',inset:'0',background:`linear-gradient(135deg, ${data.gradientFrom||'#667eea'}, ${data.gradientTo||'#764ba2'})` }" />
+        <div style="position:relative">
+          <div style="display:flex;align-items:flex-start;justify-content:space-between">
+            <div>
+              <div style="font-size:14px;color:rgba(255,255,255,0.9)">{{ data.city }}</div>
+              <div :style="{ fontSize: (data.tempFontSize||32)+'px', fontWeight:'700', color:'#fff', lineHeight:1.2 }">{{ data.temp }}°</div>
+              <div style="font-size:13px;color:rgba(255,255,255,0.8)">{{ data.weatherDesc }}</div>
+            </div>
+            <span :style="{ fontSize: (data.iconSize||28)+'px' }">{{ data.weatherIcon || '☀️' }}</span>
+          </div>
+          <div style="display:flex;gap:16px;margin-top:16px;padding-top:12px;border-top:1px solid rgba(255,255,255,0.15)">
+            <div v-if="data.showHumidity" style="display:flex;flex-direction:column;align-items:center;flex:1">
+              <span style="font-size:20px">💧</span>
+              <span style="font-size:11px;color:rgba(255,255,255,0.7);margin-top:2px">湿度</span>
+              <span style="font-size:14px;color:#fff;font-weight:600">{{ data.humidity }}</span>
+            </div>
+            <div v-if="data.showWind" style="display:flex;flex-direction:column;align-items:center;flex:1">
+              <span style="font-size:20px">🌬️</span>
+              <span style="font-size:11px;color:rgba(255,255,255,0.7);margin-top:2px">风力</span>
+              <span style="font-size:14px;color:#fff;font-weight:600">{{ data.windSpeed }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 进度条 -->
+    <div v-else-if="type === 'progress-bar'">
+      <div v-if="data.labelPosition === 'top'" style="display:flex;justify-content:space-between;margin-bottom:6px">
+        <span style="font-size:13px;color:#666">{{ data.labelText || (data.value + '%') }}</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px">
+        <div :style="{ flex:1, height:(data.height||12)+'px', background:data.trackColor||'#e8e8e8', borderRadius:(data.borderRadius||6)+'px', overflow:'hidden', position:'relative' }">
+          <div :style="progressBarStyle" />
+        </div>
+        <span v-if="data.showLabel && data.labelPosition === 'right'" style="font-size:13px;color:#666;min-width:40px;text-align:right">{{ data.labelText || (data.value + '%') }}</span>
+      </div>
+      <div v-if="data.showLabel && data.labelPosition === 'inside'" style="position:relative">
+        <span style="position:absolute;right:8px;top:50%;transform:translateY(-50%);font-size:11px;color:#fff;font-weight:600">{{ data.labelText || (data.value + '%') }}</span>
+      </div>
+    </div>
+
+    <!-- 圆环进度 -->
+    <div
+      v-else-if="type === 'progress-ring'"
+      style="display:flex;flex-direction:column;align-items:center;justify-content:center"
+    >
+      <div :style="{ position:'relative', width:(data.size||120)+'px', height:(data.size||120)+'px' }">
+        <svg :width="data.size||120" :height="data.size||120" style="transform:rotate(-90deg)">
+          <defs>
+            <linearGradient :id="'ring-grad-' + (data.size||120)" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" :stop-color="data.ringColor||'#4f46e5'" />
+              <stop offset="100%" :stop-color="data.ringColorTo||'#6366f1'" />
+            </linearGradient>
+          </defs>
+          <circle
+            :cx="(data.size||120)/2"
+            :cy="(data.size||120)/2"
+            :r="((data.size||120) - (data.strokeWidth||8)) / 2"
+            :fill="'none'"
+            :stroke="data.trackColor||'#e8e8e8'"
+            :stroke-width="data.strokeWidth||8"
+          />
+          <circle
+            :cx="(data.size||120)/2"
+            :cy="(data.size||120)/2"
+            :r="((data.size||120) - (data.strokeWidth||8)) / 2"
+            :fill="'none'"
+            :stroke="'url(#ring-grad-' + (data.size||120) + ')'"
+            :stroke-width="data.strokeWidth||8"
+            :stroke-linecap="'round'"
+            :stroke-dasharray="progressRingCircumference"
+            :stroke-dashoffset="progressRingOffset"
+            style="transition:stroke-dashoffset 0.6s ease"
+          />
+        </svg>
+        <div v-if="data.showLabel" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);text-align:center">
+          <div :style="{ fontSize:(data.labelFontSize||20)+'px', fontWeight:'700', color:data.labelColor||'#333' }">{{ data.labelText || (data.value + '%') }}</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 统计卡片 -->
+    <div
+      v-else-if="type === 'stat-card'"
+      :style="statCardStyle"
+    >
+      <div :style="{ display:'flex', alignItems:'center', gap:'16px', flexDirection: data.layout === 'vertical' ? 'column' : 'row' }">
+        <div :style="{ width:'48px', height:'48px', borderRadius:'12px', background:data.iconBg||'rgba(255,255,255,0.2)', display:'flex', alignItems:'center', justifyContent:'center', fontSize:'24px', flexShrink:0 }">
+          {{ data.icon || '📊' }}
+        </div>
+        <div :style="{ flex:1, textAlign: data.layout === 'vertical' ? 'center' : 'left' }">
+          <div :style="{ fontSize:'12px', opacity:0.8, color:data.textColor||'#fff' }">{{ data.label }}</div>
+          <div style="display:flex;align-items:baseline;gap:4px;justify-content:flex-start">
+            <span :style="{ fontSize:'28px', fontWeight:'800', color:data.textColor||'#fff' }">{{ data.value }}</span>
+            <span :style="{ fontSize:'13px', opacity:0.7, color:data.textColor||'#fff' }">{{ data.unit }}</span>
+          </div>
+          <div v-if="data.trendType !== 'none' && data.trend" :style="{ fontSize:'12px', marginTop:'2px', color: data.trendType === 'up' ? '#4ade80' : '#f87171' }">
+            {{ data.trendType === 'up' ? '↑' : '↓' }} {{ data.trend }}%
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 图标列表 -->
+    <div v-else-if="type === 'icon-list'">
+      <div
+        v-for="(item, i) in parsedIconList"
+        :key="i"
+        :style="{ display:'flex', alignItems:'center', gap:'12px', padding:'12px 16px', cursor:'pointer', borderBottom: (data.showDivider && i < parsedIconList.length - 1) ? '1px solid #f5f5f5' : 'none' }"
+      >
+        <div :style="{ width:'36px', height:'36px', borderRadius:'8px', background:data.iconBg||'#f5f3ff', display:'flex', alignItems:'center', justifyContent:'center', fontSize:'18px', flexShrink:0 }">
+          {{ item.icon || '📋' }}
+        </div>
+        <div style="flex:1">
+          <div :style="{ fontSize:(data.textSize||14)+'px', fontWeight:'600', color:'#333' }">{{ item.text }}</div>
+          <div v-if="item.desc" :style="{ fontSize:(data.descSize||12)+'px', color:'#999', marginTop:'2px' }">{{ item.desc }}</div>
+        </div>
+        <span v-if="data.showArrow" style="color:#ccc;font-size:16px">›</span>
+      </div>
+    </div>
+
+    <!-- 联系人卡片 -->
+    <div
+      v-else-if="type === 'contact-card'"
+      :style="{ background:`linear-gradient(135deg, ${data.gradientFrom||'#667eea'}, ${data.gradientTo||'#764ba2'})`, borderRadius:(data.borderRadius||16)+'px', padding:(data.paddingTop||20)+'px '+(16)+'px', color:'#fff', overflow:'hidden' }"
+    >
+      <div style="display:flex;align-items:center;gap:16px">
+        <div v-if="data.avatar" style="width:56px;height:56px;border-radius:50%;overflow:hidden;flex-shrink:0;border:2px solid rgba(255,255,255,0.3)">
+          <img :src="data.avatar" style="width:100%;height:100%;object-fit:cover" loading="lazy">
+        </div>
+        <div v-else style="width:56px;height:56px;border-radius:50%;background:rgba(255,255,255,0.2);display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;flex-shrink:0">
+          {{ (data.name || 'U')[0] }}
+        </div>
+        <div>
+          <div style="font-size:18px;font-weight:700">{{ data.name }}</div>
+          <div style="font-size:13px;opacity:0.8;margin-top:2px">{{ data.position }}</div>
+        </div>
+      </div>
+      <div style="margin-top:16px;display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;align-items:center;gap:8px;font-size:13px;opacity:0.9">
+          <span>📞</span><span>{{ data.phone }}</span>
+        </div>
+        <div v-if="data.showEmail && data.email" style="display:flex;align-items:center;gap:8px;font-size:13px;opacity:0.9">
+          <span>✉️</span><span>{{ data.email }}</span>
+        </div>
+        <div v-if="data.showAddress && data.address" style="display:flex;align-items:flex-start;gap:8px;font-size:13px;opacity:0.9">
+          <span>📍</span><span>{{ data.address }}</span>
+        </div>
+      </div>
+      <div v-if="data.showCallButton" style="margin-top:16px">
+        <button style="width:100%;padding:10px;border:none;border-radius:8px;background:rgba(255,255,255,0.2);color:#fff;font-size:14px;font-weight:600;cursor:pointer;backdrop-filter:blur(4px)">
+          📞 拨打电话
+        </button>
+      </div>
+    </div>
+
+    <!-- 标签云 -->
+    <div v-else-if="type === 'tag-cloud'">
+      <div v-if="data.layout === 'scroll'" style="display:flex;gap:8px;overflow-x:auto;padding:4px 0">
+        <span
+          v-for="(tag, i) in parsedTags"
+          :key="i"
+          :style="tagStyle(tag)"
+        >{{ tag.text }}</span>
+      </div>
+      <div v-else style="display:flex;flex-wrap:wrap;gap:(data.gap||8)+'px';padding:4px 0">
+        <span
+          v-for="(tag, i) in parsedTags"
+          :key="i"
+          :style="tagStyle(tag)"
+        >{{ tag.text }}</span>
+      </div>
+    </div>
+
+    <!-- 渐变标题栏 -->
+    <div
+      v-else-if="type === 'gradient-header'"
+      :style="{ background:`linear-gradient(135deg, ${data.gradientFrom||'#667eea'}, ${data.gradientTo||'#764ba2'})`, height:(data.height||120)+'px', borderRadius:(data.borderRadius||0)+'px', display:'flex', alignItems:'center', padding:'0 20px', gap:'16px', overflow:'hidden' }"
+    >
+      <span v-if="data.showIcon" :style="{ fontSize:(data.iconSize||40)+'px' }">{{ data.icon || '🍲' }}</span>
+      <div :style="{ textAlign:data.textAlign||'left', flex:1 }">
+        <div :style="{ fontSize:(data.titleSize||24)+'px', fontWeight:'800', color:data.textColor||'#fff', lineHeight:1.3 }">{{ data.title }}</div>
+        <div v-if="data.subtitle" :style="{ fontSize:(data.subtitleSize||14)+'px', color:data.textColor||'#fff', opacity:0.8, marginTop:'4px' }">{{ data.subtitle }}</div>
+      </div>
+    </div>
+
+    <!-- 二维码展示 -->
+    <div
+      v-else-if="type === 'qrcode-display'"
+      :style="{ background:data.bgColor||'#fff', borderRadius:(data.borderRadius||16)+'px', padding:(data.paddingTop||24)+'px 20px', textAlign:'center' }"
+    >
+      <div v-if="data.showTitle" style="font-size:16px;font-weight:700;color:#333;margin-bottom:4px">{{ data.title }}</div>
+      <div v-if="data.showDesc" style="font-size:13px;color:#999;margin-bottom:16px">{{ data.desc }}</div>
+      <div :style="{ width:(data.qrSize||160)+'px', height:(data.qrSize||160)+'px', margin:'0 auto', background:'#f5f5f5', borderRadius:'12px', display:'flex', alignItems:'center', justifyContent:'center', border:'1px solid #e8e8e8' }">
+        <span style="font-size:48px;color:#999">📋</span>
+      </div>
+    </div>
+
     <!-- 默认 -->
     <div
       v-else
@@ -558,7 +826,9 @@
 import { computed, type CSSProperties } from 'vue'
 import type { TableRecord } from '@/api'
 import DOMPurify from 'dompurify'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const { type, data, preview: _preview } = defineProps<{
   type: string
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -596,8 +866,64 @@ const parsedChildren = computed(() => parseJson(data.children))
 const parsedProducts = computed(() => parseJson(data.products))
 const parsedSteps = computed(() => parseJson(data.steps))
 const parsedStats = computed(() => parseJson(data.stats))
+const parsedIconList = computed(() => parseJson(data.items))
+const parsedTags = computed(() => parseJson(data.tags))
 // 兼容别名: 防止遗漏的 parsedList(data.xxx) 调用报错（实际应使用上述 computed 版本）
 const parsedList = parseJson as (val: unknown) => TableRecord[]
+
+// ==================== 新组件计算属性 ====================
+
+const weatherStyle = computed(() => {
+  const isGradient = data.variant === 'glass' || data.variant === 'detailed'
+  return {
+    background: isGradient ? 'transparent' : (data.bgColor || '#fff'),
+    borderRadius: (data.borderRadius || 12) + 'px',
+    padding: (data.paddingTop || 16) + 'px ' + (16) + 'px',
+    boxShadow: data.variant === 'horizontal' ? '0 2px 12px rgba(0,0,0,0.06)' : 'none',
+  }
+})
+
+const progressBarStyle = computed(() => {
+  const percent = Math.min(100, Math.max(0, ((data.value || 0) / (data.max || 100)) * 100))
+  const base: Record<string, string | number> = {
+    width: percent + '%',
+    height: '100%',
+    borderRadius: (data.borderRadius || 6) + 'px',
+    background: `linear-gradient(90deg, ${data.barColor || '#4f46e5'}, ${data.barColorTo || '#6366f1'})`,
+    transition: 'width 0.6s ease',
+  }
+  if (data.striped) {
+    base.backgroundImage = `linear-gradient(90deg, ${data.barColor || '#4f46e5'}, ${data.barColorTo || '#6366f1'}), repeating-linear-gradient(45deg, rgba(255,255,255,0.15) 0, rgba(255,255,255,0.15) 10px, transparent 10px, transparent 20px)`
+  }
+  return base
+})
+
+const progressRingRadius = computed(() => ((data.size || 120) - (data.strokeWidth || 8)) / 2)
+const progressRingCircumference = computed(() => 2 * Math.PI * progressRingRadius.value)
+const progressRingOffset = computed(() => {
+  const percent = Math.min(100, Math.max(0, ((data.value || 0) / (data.max || 100)) * 100))
+  return progressRingCircumference.value * (1 - percent / 100)
+})
+
+const statCardStyle = computed(() => ({
+  background: `linear-gradient(135deg, ${data.gradientFrom || '#667eea'}, ${data.gradientTo || '#764ba2'})`,
+  borderRadius: (data.borderRadius || 16) + 'px',
+  padding: (data.paddingTop || 20) + 'px ' + (20) + 'px',
+  boxShadow: '0 4px 20px rgba(0,0,0,0.1)',
+}))
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const tagStyle = (tag: any) => ({
+  display: 'inline-block',
+  padding: '4px 12px',
+  fontSize: (data.textSize || 13) + 'px',
+  color: tag.color || '#4f46e5',
+  background: data.tagBg || (data.tagBorder ? 'transparent' : tag.color + '15'),
+  border: data.tagBorder ? `1px solid ${tag.color || '#4f46e5'}` : 'none',
+  borderRadius: (data.tagRadius || 20) + 'px',
+  cursor: 'pointer',
+  whiteSpace: 'nowrap',
+})
 
 const wrapperStyle = computed(() => ({
   marginTop: (data.marginTop || 0) + 'px',

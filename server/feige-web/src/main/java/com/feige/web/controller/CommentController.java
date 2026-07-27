@@ -2,8 +2,8 @@ package com.feige.web.controller;
 
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.PageResult;
-import com.feige.service.entity.Comment;
-import com.feige.service.service.CommentService;
+import com.feige.service.domain.content.entity.Comment;
+import com.feige.service.domain.content.service.CommentService;
 import com.feige.web.dto.CommentPublishDTO;
 import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;

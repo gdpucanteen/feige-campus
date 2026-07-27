@@ -15,7 +15,7 @@
         <span
           v-show="!isCollapse"
           class="logo-text"
-        >肥哥校园</span>
+        >{{ t('admin.appName') }}</span>
       </div>
       <el-scrollbar>
         <el-menu
@@ -37,7 +37,7 @@
               :index="(route.path === '/' ? '' : route.path) + '/' + route.children[0].path"
             >
               <el-icon><component :is="route.children[0].meta?.icon" /></el-icon>
-              <span>{{ route.children[0].meta?.title }}</span>
+              <span>{{ route.children[0].meta?.i18nKey ? t(route.children[0].meta.i18nKey) : route.children[0].meta?.title }}</span>
             </el-menu-item>
             <!-- 多层菜单 -->
             <el-sub-menu
@@ -46,7 +46,7 @@
             >
               <template #title>
                 <el-icon><component :is="route.meta?.icon" /></el-icon>
-                <span>{{ route.meta?.title }}</span>
+                <span>{{ route.meta?.i18nKey ? t(route.meta.i18nKey) : route.meta?.title }}</span>
               </template>
               <template
                 v-for="child in route.children"
@@ -57,7 +57,7 @@
                   :index="route.path + '/' + child.path"
                 >
                   <el-icon><component :is="child.meta?.icon" /></el-icon>
-                  <span>{{ child.meta?.title }}</span>
+                  <span>{{ child.meta?.i18nKey ? t(child.meta.i18nKey) : child.meta?.title }}</span>
                 </el-menu-item>
               </template>
             </el-sub-menu>
@@ -78,9 +78,10 @@
             <Fold v-if="!isCollapse" />
             <Expand v-else />
           </el-icon>
-          <span class="header-title">管理后台</span>
+          <span class="header-title">{{ t('admin.adminPanel') }}</span>
         </div>
         <div class="header-right">
+          <LanguageSwitcher variant="dropdown" />
           <el-badge
             :value="unreadCount || 0"
             :max="99"
@@ -108,14 +109,14 @@
                   command="profile"
                   :icon="User"
                 >
-                  个人中心
+                  {{ t('admin.profile') }}
                 </el-dropdown-item>
                 <el-dropdown-item
                   command="logout"
                   :icon="SwitchButton"
                   divided
                 >
-                  退出登录
+                  {{ t('admin.logout') }}
                 </el-dropdown-item>
               </el-dropdown-menu>
             </template>
@@ -140,11 +141,15 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { HomeFilled, Fold, Expand, Bell, ArrowDown, User, SwitchButton } from '@element-plus/icons-vue'
 import { routes } from '@/router'
 import { ElMessage } from 'element-plus'
 import { remindApi } from '@/api'
 import { useAuthStore, useAppStore } from '@/stores'
+import { LanguageSwitcher } from '@feige/ui'
+
+const { t } = useI18n()
 
 const route = useRoute()
 const router = useRouter()
@@ -178,13 +183,13 @@ const menuRoutes = computed(() => {
 
 const activeMenu = computed(() => route.path)
 
-const adminUser = computed(() => authStore.username || '管理员')
+const adminUser = computed(() => authStore.username || t('admin.administrator'))
 const adminInitial = computed(() => authStore.adminInitial)
 
 const handleCommand = (cmd: string) => {
   if (cmd === 'logout') {
     authStore.logout()
-    ElMessage.success('已退出登录')
+    ElMessage.success(t('admin.loggedOut'))
     router.push('/login')
   } else if (cmd === 'profile') {
     router.push('/settings/config')
@@ -209,7 +214,7 @@ onMounted(async () => {
     const detail = (event as CustomEvent).detail
     console.warn('认证失效:', detail?.reason)
     import('element-plus').then(({ ElMessage }) => {
-      ElMessage.warning('登录已过期，请重新登录')
+      ElMessage.warning(t('common.loginExpired'))
     })
     authStore.logout()
     router.push('/login')

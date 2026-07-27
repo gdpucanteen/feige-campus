@@ -60,7 +60,7 @@
             <el-input
               v-model="item[field.key]"
               size="small"
-              placeholder="图片URL"
+              :placeholder="t('图片URL')"
             />
             <el-upload
               :show-file-list="false"
@@ -70,9 +70,7 @@
               <el-button
                 size="small"
                 :icon="Upload"
-              >
-                上传
-              </el-button>
+              >{{ t('上传') }}</el-button>
             </el-upload>
             <el-image
               v-if="item[field.key]"
@@ -135,9 +133,7 @@
       :icon="Plus"
       style="width: 100%; margin-top: 8px"
       @click="add"
-    >
-      添加
-    </el-button>
+    >{{ t('添加') }}</el-button>
   </div>
 </template>
 
@@ -149,7 +145,9 @@ import LinkPicker from './link-picker.vue'
 import { ossApi } from '@/api'
 import type { TableRecord } from '@/api'
 import type { ListItemField } from './registry'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const { modelValue, fields, defaultItem } = defineProps<{
   modelValue: TableRecord[]
   fields: ListItemField[]
@@ -192,8 +190,8 @@ const handleUpload = async (options: { file: File }, item: TableRecord, key: str
   try {
     const url = await ossApi.uploadImage(options.file)
     item[key] = url
-    ElMessage.success('上传成功')
-  } catch { ElMessage.error('上传失败') }
+    ElMessage.success(t('上传成功'))
+  } catch { ElMessage.error(t('上传失败')) }
 }
 </script>
 

@@ -1,0 +1,125 @@
+package com.feige.service;
+
+import com.feige.service.ai.AIContentModerationService;
+import com.feige.service.ai.AIModerationClient;
+import com.feige.service.ai.ContentModerationTask;
+import com.feige.service.ai.ModerationResult;
+import com.feige.service.domain.content.service.ContentService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.ListOperations;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+/**
+ * AI 内容审核服务单元测试
+ *
+ * 覆盖:
+ *  - moderateContent: APPROVED → 更新帖子状态为正常
+ *  - moderateContent: NEED_REVIEW → 推入人工审核队列
+ *  - moderateContent: REJECTED → 下架帖子 + 通知用户
+ *  - moderateContent: 异常 → 降级通过
+ *  - moderateSync: 同步审核
+ */
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+@Tag("unit")
+class AIContentModerationServiceUnitTest {
+
+    @Mock
+    private AIModerationClient aiClient;
+
+    @Mock
+    private ContentService contentService;
+
+    @Mock
+    private RedisTemplate<String, Object> redisTemplate;
+
+    @Mock
+    private ListOperations<String, Object> listOperations;
+
+    @InjectMocks
+    private AIContentModerationService service;
+
+    @BeforeEach
+    void setUp() {
+        when(redisTemplate.opsForList()).thenReturn(listOperations);
+    }
+
+    @Test
+    @DisplayName("审核通过: 更新帖子状态为正常(state=0)")
+    void testModerateContent_approved() {
+        ContentModerationTask task = ContentModerationTask.builder()
+            .contentId(1001L).userId(2001L).content("正常内容").contentType("post").build();
+        when(aiClient.moderate("正常内容", "post"))
+            .thenReturn(ModerationResult.approved());
+
+        service.moderateContent(task);
+
+        verify(contentService).updateContentState("1001", 0);
+        verify(listOperations, never()).leftPush(anyString(), any());
+    }
+
+    @Test
+    @DisplayName("审核待人工: 推入人工审核队列")
+    void testModerateContent_needReview() {
+        ContentModerationTask task = ContentModerationTask.builder()
+            .contentId(1002L).userId(2002L).content("待审核内容").contentType("post").build();
+        when(aiClient.moderate("待审核内容", "post"))
+            .thenReturn(ModerationResult.needReview("疑似广告"));
+
+        service.moderateContent(task);
+
+        verify(contentService, never()).updateContentState(anyString(), anyInt());
+        verify(listOperations).leftPush("feige:review:manual:queue", 1002L);
+    }
+
+    @Test
+    @DisplayName("审核拒绝: 下架帖子(state=2) + 通知用户")
+    void testModerateContent_rejected() {
+        ContentModerationTask task = ContentModerationTask.builder()
+            .contentId(1003L).userId(2003L).content("违规内容").contentType("comment").build();
+        when(aiClient.moderate("违规内容", "comment"))
+            .thenReturn(ModerationResult.rejected("包含敏感词", "sensitive_word"));
+
+        service.moderateContent(task);
+
+        verify(contentService).updateContentState("1003", 2);
+    }
+
+    @Test
+    @DisplayName("审核异常: 降级通过(state=0)")
+    void testModerateContent_exception() {
+        ContentModerationTask task = ContentModerationTask.builder()
+            .contentId(1004L).userId(2004L).content("测试内容").contentType("post").build();
+        when(aiClient.moderate(anyString(), anyString()))
+            .thenThrow(new RuntimeException("AI API 连接超时"));
+
+        service.moderateContent(task);
+
+        verify(contentService).updateContentState("1004", 0);
+    }
+
+    @Test
+    @DisplayName("同步审核: 返回审核结果")
+    void testModerateSync() {
+        when(aiClient.moderate("测试", "post"))
+            .thenReturn(ModerationResult.approved());
+
+        ModerationResult result = service.moderateSync("测试", "post");
+
+        assertNotNull(result);
+        assertEquals(ModerationResult.Decision.APPROVED, result.getDecision());
+    }
+}

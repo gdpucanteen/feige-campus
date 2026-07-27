@@ -1,11 +1,11 @@
 <template>
   <div>
     <div class="page-header">
-      <h2>板块管理</h2>
+      <h2>{{ t('板块管理') }}</h2>
       <el-space>
         <el-select
           v-model="schoolId"
-          placeholder="选择学校"
+          :placeholder="t('选择学校')"
           style="width: 200px"
           @change="loadData"
         >
@@ -21,9 +21,7 @@
           :icon="Plus"
           :disabled="!schoolId"
           @click="openCreate"
-        >
-          新建板块
-        </el-button>
+        >{{ t('新建板块') }}</el-button>
       </el-space>
     </div>
     <el-table
@@ -34,33 +32,33 @@
     >
       <el-table-column
         prop="plateId"
-        label="板块ID"
+        :label="t('板块ID')"
         width="280"
         show-overflow-tooltip
       />
       <el-table-column
         prop="plateName"
-        label="板块名称"
+        :label="t('板块名称')"
         min-width="120"
       />
       <el-table-column
         prop="schoolId"
-        label="学校ID"
+        :label="t('学校ID')"
         width="80"
       />
       <el-table-column
         prop="cateId"
-        label="分类"
+        :label="t('分类')"
         width="80"
       />
       <el-table-column
         prop="createTime"
-        label="创建时间"
+        :label="t('创建时间')"
         width="180"
       />
       <!-- A19修复: 添加编辑/删除操作列 -->
       <el-table-column
-        label="操作"
+        :label="t('操作')"
         width="160"
         fixed="right"
       >
@@ -69,16 +67,12 @@
             size="small"
             type="primary"
             @click="handleEdit(row)"
-          >
-            编辑
-          </el-button>
+          >{{ t('编辑') }}</el-button>
           <el-button
             size="small"
             type="danger"
             @click="handleDelete(row)"
-          >
-            删除
-          </el-button>
+          >{{ t('删除') }}</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -92,23 +86,23 @@
     />
     <el-dialog
       v-model="showDialog"
-      :title="editingId ? '编辑板块' : '新建板块'"
+      :title="editingId ? t('编辑板块') : t('新建板块')"
       width="480px"
     >
       <el-form
         :model="form"
         label-width="80px"
       >
-        <el-form-item label="板块名称">
+        <el-form-item :label="t('板块名称')">
           <el-input v-model="form.plateName" />
         </el-form-item>
-        <el-form-item label="学校ID">
+        <el-form-item :label="t('学校ID')">
           <el-input-number
             v-model="form.schoolId"
             :min="1"
           />
         </el-form-item>
-        <el-form-item label="分类ID">
+        <el-form-item :label="t('分类ID')">
           <el-input-number
             v-model="form.cateId"
             :min="0"
@@ -116,16 +110,12 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="showDialog = false">
-          取消
-        </el-button>
+        <el-button @click="showDialog = false">{{ t('取消') }}</el-button>
         <el-button
           type="primary"
           :loading="saving"
           @click="handleSave"
-        >
-          保存
-        </el-button>
+        >{{ t('保存') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -136,7 +126,9 @@ import { Plus } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { plateApi, contentApi } from '@/api'
 import type { TableRecord } from '@/api'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const loading = ref(false)
 const tableData = ref<TableRecord[]>([])
 const showDialog = ref(false)
@@ -159,7 +151,7 @@ const loadSchools = async () => {
       schoolId.value = storedSchoolId !== null ? Number(storedSchoolId) : (schools.value[0].schoolId as number)
       loadData()
     }
-  } catch { ElMessage.error('加载学校列表失败') }
+  } catch { ElMessage.error(t('加载学校列表失败')) }
 }
 
 const loadData = async () => {
@@ -169,7 +161,7 @@ const loadData = async () => {
     const res = await plateApi.page({ schoolId: schoolId.value, page: page.value, pageSize: pageSize.value })
     tableData.value = res.list as TableRecord[]
     total.value = res.total
-  } catch { ElMessage.error('加载失败') } finally { loading.value = false }
+  } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
 }
 
 // A19修复: 新建时重置编辑状态
@@ -188,31 +180,31 @@ const handleEdit = (row: TableRecord) => {
 
 // A19修复: 统一保存（新建或编辑）
 const handleSave = async () => {
-  if (!form.plateName) { ElMessage.warning('请输入板块名称'); return }
+  if (!form.plateName) { ElMessage.warning(t('请输入板块名称')); return }
   saving.value = true
   try {
     if (editingId.value) {
       await plateApi.update(editingId.value, { ...form, schoolId: schoolId.value })
-      ElMessage.success('更新成功')
+      ElMessage.success(t('更新成功'))
     } else {
       await plateApi.create({ ...form, schoolId: schoolId.value })
-      ElMessage.success('创建成功')
+      ElMessage.success(t('创建成功'))
     }
     showDialog.value = false
     editingId.value = ''
     loadData()
-  } catch { ElMessage.error('操作失败') } finally { saving.value = false }
+  } catch { ElMessage.error(t('操作失败')) } finally { saving.value = false }
 }
 
 // A19修复: 添加删除功能
 const handleDelete = async (row: TableRecord) => {
   try {
-    await ElMessageBox.confirm(`确定要删除板块「${row.plateName}」吗？`, '删除确认', { type: 'warning' })
+    await ElMessageBox.confirm(`确定要删除板块「${row.plateName}」吗？`, t('删除确认'), { type: 'warning' })
     await plateApi.delete(row.plateId)
-    ElMessage.success('删除成功')
+    ElMessage.success(t('删除成功'))
     loadData()
   } catch (e) {
-    if (e !== 'cancel') ElMessage.error('删除失败')
+    if (e !== 'cancel') ElMessage.error(t('删除失败'))
   }
 }
 

@@ -1,16 +1,16 @@
 <template>
   <div class="mp-decoration">
     <div class="page-header">
-      <h2>前端装修</h2>
+      <h2>{{ t('前端装修') }}</h2>
       <div class="header-actions">
-        <el-button :icon="Refresh" @click="loadPages">刷新</el-button>
-        <el-button type="primary" :icon="Plus" @click="goEditor()">新建页面</el-button>
+        <el-button :icon="Refresh" @click="loadPages">{{ t('刷新') }}</el-button>
+        <el-button type="primary" :icon="Plus" @click="goEditor()">{{ t('新建页面') }}</el-button>
       </div>
     </div>
 
     <!-- 提示 -->
     <el-alert
-      title="装修说明"
+      :title="t('装修说明')"
       type="info"
       :closable="true"
       show-icon
@@ -24,7 +24,7 @@
 
     <!-- 页面列表 -->
     <el-table v-loading="loading" :data="pages" stripe border>
-      <el-table-column prop="pageName" label="页面名称" min-width="150">
+      <el-table-column prop="pageName" :label="t('页面名称')" min-width="150">
         <template #default="{ row }">
           <div class="page-name-cell">
             <el-icon :size="16" color="#409eff"><Document /></el-icon>
@@ -32,43 +32,39 @@
           </div>
         </template>
       </el-table-column>
-      <el-table-column prop="pageKey" label="页面标识" width="140">
+      <el-table-column prop="pageKey" :label="t('页面标识')" width="140">
         <template #default="{ row }">
           <el-tag size="small" type="info">{{ row.pageKey }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="预览" width="80" align="center">
+      <el-table-column :label="t('预览')" width="80" align="center">
         <template #default="{ row }">
-          <el-tooltip content="预览页面" placement="top">
+          <el-tooltip :content="t('预览页面')" placement="top">
             <el-button size="small" :icon="View" circle @click="handlePreview(row)" />
           </el-tooltip>
         </template>
       </el-table-column>
-      <el-table-column prop="status" label="状态" width="100" align="center">
+      <el-table-column prop="status" :label="t('状态')" width="100" align="center">
         <template #default="{ row }">
           <el-tag :type="row.status === 1 ? 'success' : 'info'" size="small">
-            {{ row.status === 1 ? '已发布' : '草稿' }}
+            {{ row.status === 1 ? t('已发布') : t('草稿') }}
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="updateTime" label="更新时间" width="170" />
-      <el-table-column label="操作" width="320" fixed="right">
+      <el-table-column prop="updateTime" :label="t('更新时间')" width="170" />
+      <el-table-column :label="t('操作')" width="320" fixed="right">
         <template #default="{ row }">
-          <el-button size="small" type="primary" :icon="Edit" @click="goEditor(row.id)">
-            编辑
-          </el-button>
+          <el-button size="small" type="primary" :icon="Edit" @click="goEditor(row.id)">{{ t('编辑') }}</el-button>
           <el-button
             size="small"
             type="success"
             :icon="Upload"
             :loading="publishingId === row.id"
             @click="handlePublish(row)"
-          >
-            发布到小程序
-          </el-button>
-          <el-popconfirm title="确认删除该页面？" @confirm="handleDelete(row)">
+          >{{ t('发布到小程序') }}</el-button>
+          <el-popconfirm :title="t('确认删除该页面？')" @confirm="handleDelete(row)">
             <template #reference>
-              <el-button size="small" type="danger" :icon="Delete">删除</el-button>
+              <el-button size="small" type="danger" :icon="Delete">{{ t('删除') }}</el-button>
             </template>
           </el-popconfirm>
         </template>
@@ -77,7 +73,7 @@
 
     <!-- 快捷入口: 系统预设页面 -->
     <el-card class="preset-card mt-20">
-      <template #header><span>系统预设页面</span></template>
+      <template #header><span>{{ t('系统预设页面') }}</span></template>
       <div class="preset-grid">
         <div
           v-for="preset in presetPages"
@@ -87,14 +83,14 @@
         >
           <div class="preset-icon">{{ preset.icon }}</div>
           <div class="preset-name">{{ preset.name }}</div>
-          <el-tag v-if="isPageExists(preset.key)" type="success" size="small">已创建</el-tag>
-          <el-tag v-else type="info" size="small">未创建</el-tag>
+          <el-tag v-if="isPageExists(preset.key)" type="success" size="small">{{ t('已创建') }}</el-tag>
+          <el-tag v-else type="info" size="small">{{ t('未创建') }}</el-tag>
         </div>
       </div>
     </el-card>
 
     <!-- 预览弹窗 -->
-    <el-dialog v-model="previewVisible" title="页面预览" width="420px" top="5vh">
+    <el-dialog v-model="previewVisible" :title="t('页面预览')" width="420px" top="5vh">
       <div class="preview-phone">
         <div class="preview-statusbar">
           <span>9:41</span>
@@ -108,7 +104,7 @@
             :data="block.props"
             :preview="true"
           />
-          <el-empty v-if="previewBlocks.length === 0" description="页面内容为空" :image-size="80" />
+          <el-empty v-if="previewBlocks.length === 0" :description="t('页面内容为空')" :image-size="80" />
         </div>
       </div>
     </el-dialog>
@@ -122,7 +118,9 @@ import { ElMessage } from 'element-plus'
 import { Plus, Refresh, Edit, Delete, Upload, View, Document } from '@element-plus/icons-vue'
 import { pageBuilderApi, miniAppApi } from '@/api'
 import BlockRenderers from '@/views/page-builder/block-renderers.vue'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const router = useRouter()
 const loading = ref(false)
 const pages = ref<any[]>([])
@@ -132,12 +130,12 @@ const previewBlocks = ref<any[]>([])
 
 // 系统预设页面
 const presetPages = [
-  { key: 'home', name: '首页', icon: '🏠' },
-  { key: 'discover', name: '发现页', icon: '🔍' },
-  { key: 'services', name: '服务中心', icon: '🛠️' },
-  { key: 'profile', name: '个人中心', icon: '👤' },
-  { key: 'activity', name: '活动页', icon: '🎉' },
-  { key: 'market', name: '二手市场', icon: '🛒' },
+  { key: 'home', name: t('首页'), icon: '🏠' },
+  { key: 'discover', name: t('发现页'), icon: '🔍' },
+  { key: 'services', name: t('服务中心'), icon: '🛠️' },
+  { key: 'profile', name: t('个人中心'), icon: '👤' },
+  { key: 'activity', name: t('活动页'), icon: '🎉' },
+  { key: 'market', name: t('二手市场'), icon: '🛒' },
 ]
 
 onMounted(() => loadPages())
@@ -180,7 +178,7 @@ const handlePreview = async (row: any) => {
     const res: any = await pageBuilderApi.detail(row.id)
     previewBlocks.value = res.schema ? JSON.parse(res.schema) : []
     previewVisible.value = true
-  } catch { ElMessage.error('加载预览失败') }
+  } catch { ElMessage.error(t('加载预览失败')) }
 }
 
 const handlePublish = async (row: any) => {
@@ -195,16 +193,16 @@ const handlePublish = async (row: any) => {
     ElMessage.success(`「${row.pageName}」已发布到小程序`)
     loadPages()
   } catch {
-    ElMessage.error('发布失败，请重试')
+    ElMessage.error(t('发布失败，请重试'))
   } finally { publishingId.value = '' }
 }
 
 const handleDelete = async (row: any) => {
   try {
     await pageBuilderApi.delete(row.id)
-    ElMessage.success('已删除')
+    ElMessage.success(t('已删除'))
     loadPages()
-  } catch { ElMessage.error('删除失败') }
+  } catch { ElMessage.error(t('删除失败')) }
 }
 </script>
 

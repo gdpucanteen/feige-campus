@@ -1,10 +1,8 @@
 <template>
   <div>
     <div class="page-header">
-      <h2>支付配置</h2>
-      <el-tag type="info">
-        配置保存后即时生效，无需重启服务
-      </el-tag>
+      <h2>{{ t('支付配置') }}</h2>
+      <el-tag type="info">{{ t('配置保存后即时生效，无需重启服务') }}</el-tag>
     </div>
 
     <el-tabs
@@ -13,7 +11,7 @@
     >
       <!-- 微信支付配置 -->
       <el-tab-pane
-        label="微信支付"
+        :label="t('微信支付')"
         name="wechat"
       >
         <el-form
@@ -22,65 +20,61 @@
           label-width="180px"
           style="max-width: 680px"
         >
-          <el-divider content-position="left">
-            基础配置
-          </el-divider>
+          <el-divider content-position="left">{{ t('基础配置') }}</el-divider>
 
           <el-form-item
-            label="小程序AppID"
+            :label="t('小程序AppID')"
             required
           >
             <el-input
               v-model="wechatConfig.appId"
-              placeholder="wx开头的AppID"
+              :placeholder="t('wx开头的AppID')"
             />
           </el-form-item>
           <el-form-item
-            label="小程序AppSecret"
+            :label="t('小程序AppSecret')"
             required
           >
             <el-input
               v-model="wechatConfig.appSecret"
               type="password"
               show-password
-              placeholder="已配置显示****，输入新值覆盖"
+              :placeholder="t('已配置显示****，输入新值覆盖')"
             />
           </el-form-item>
           <el-form-item
-            label="商户号(mchId)"
+            :label="t('商户号(mchId)')"
             required
           >
             <el-input
               v-model="wechatConfig.mchId"
-              placeholder="微信支付商户号"
+              :placeholder="t('微信支付商户号')"
             />
           </el-form-item>
           <el-form-item
-            label="APIv3密钥"
+            :label="t('APIv3密钥')"
             required
           >
             <el-input
               v-model="wechatConfig.apiV3Key"
               type="password"
               show-password
-              placeholder="已配置显示****，输入新值覆盖"
+              :placeholder="t('已配置显示****，输入新值覆盖')"
             />
           </el-form-item>
           <el-form-item
-            label="商户证书序列号"
+            :label="t('商户证书序列号')"
             required
           >
             <el-input
               v-model="wechatConfig.mchSerialNo"
-              placeholder="商户API证书序列号"
+              :placeholder="t('商户API证书序列号')"
             />
           </el-form-item>
 
-          <el-divider content-position="left">
-            商户私钥文件
-          </el-divider>
+          <el-divider content-position="left">{{ t('商户私钥文件') }}</el-divider>
 
-          <el-form-item label="商户私钥(apiclient_key.pem)">
+          <el-form-item :label="t('商户私钥(apiclient_key.pem)')">
             <div style="display:flex;align-items:center;gap:12px;width:100%">
               <el-upload
                 :show-file-list="false"
@@ -91,56 +85,46 @@
                   type="primary"
                   plain
                   :icon="Upload"
-                >
-                  上传私钥文件
-                </el-button>
+                >{{ t('上传私钥文件') }}</el-button>
               </el-upload>
               <el-tag
                 v-if="wechatConfig.privateKeyContent === '已上传'"
                 type="success"
-              >
-                已上传
-              </el-tag>
+              >{{ t('已上传') }}</el-tag>
               <el-tag
                 v-else
                 type="warning"
-              >
-                未上传
-              </el-tag>
+              >{{ t('未上传') }}</el-tag>
             </div>
             <div class="form-tip">
               请上传微信支付商户后台下载的 apiclient_key.pem 文件
             </div>
           </el-form-item>
 
-          <el-divider content-position="left">
-            回调地址配置
-          </el-divider>
+          <el-divider content-position="left">{{ t('回调地址配置') }}</el-divider>
 
-          <el-form-item label="支付回调URL">
+          <el-form-item :label="t('支付回调URL')">
             <el-input
               v-model="wechatConfig.notifyUrl"
               placeholder="https://your-domain.com/v1/payment/paySuccess"
             />
           </el-form-item>
-          <el-form-item label="退款回调URL">
+          <el-form-item :label="t('退款回调URL')">
             <el-input
               v-model="wechatConfig.refundNotifyUrl"
               placeholder="https://your-domain.com/v1/payment/refundSuccess"
             />
           </el-form-item>
-          <el-form-item label="提现回调URL">
+          <el-form-item :label="t('提现回调URL')">
             <el-input
               v-model="wechatConfig.transferNotifyUrl"
               placeholder="https://your-domain.com/v1/payment/transferSuccess"
             />
           </el-form-item>
 
-          <el-divider content-position="left">
-            状态控制
-          </el-divider>
+          <el-divider content-position="left">{{ t('状态控制') }}</el-divider>
 
-          <el-form-item label="启用微信支付">
+          <el-form-item :label="t('启用微信支付')">
             <el-switch
               v-model="wechatConfig.enabled"
               :active-value="1"
@@ -154,19 +138,15 @@
               :loading="saving"
               size="large"
               @click="saveWechatConfig"
-            >
-              保存配置
-            </el-button>
-            <el-button @click="loadWechatConfig">
-              重新加载
-            </el-button>
+            >{{ t('保存配置') }}</el-button>
+            <el-button @click="loadWechatConfig">{{ t('重新加载') }}</el-button>
           </el-form-item>
         </el-form>
       </el-tab-pane>
 
       <!-- 随行付配置 -->
       <el-tab-pane
-        label="随行付"
+        :label="t('随行付')"
         name="tianque"
       >
         <el-form
@@ -175,23 +155,21 @@
           label-width="180px"
           style="max-width: 680px"
         >
-          <el-divider content-position="left">
-            随行付配置
-          </el-divider>
+          <el-divider content-position="left">{{ t('随行付配置') }}</el-divider>
 
           <el-form-item
-            label="商户密钥(MerchantKey)"
+            :label="t('商户密钥(MerchantKey)')"
             required
           >
             <el-input
               v-model="tianqueConfig.merchantKey"
               type="password"
               show-password
-              placeholder="已配置显示****，输入新值覆盖"
+              :placeholder="t('已配置显示****，输入新值覆盖')"
             />
           </el-form-item>
 
-          <el-form-item label="启用随行付">
+          <el-form-item :label="t('启用随行付')">
             <el-switch
               v-model="tianqueConfig.enabled"
               :active-value="1"
@@ -205,49 +183,38 @@
               :loading="saving"
               size="large"
               @click="saveTianqueConfig"
-            >
-              保存配置
-            </el-button>
-            <el-button @click="loadTianqueConfig">
-              重新加载
-            </el-button>
+            >{{ t('保存配置') }}</el-button>
+            <el-button @click="loadTianqueConfig">{{ t('重新加载') }}</el-button>
           </el-form-item>
         </el-form>
 
         <el-alert
-          title="随行付说明"
+          :title="t('随行付说明')"
           type="info"
           :closable="false"
           style="max-width: 680px; margin-top: 16px"
-        >
-          随行付为备用支付渠道。启用后，二手交易支付将走随行付通道，其他支付仍走微信支付。
-          如需全部走随行付，请联系开发修改 payway 配置。
-        </el-alert>
+        >{{ t('随行付为备用支付渠道。启用后，二手交易支付将走随行付通道，其他支付仍走微信支付。如需全部走随行付，请联系开发修改 payway 配置。') }}</el-alert>
       </el-tab-pane>
 
       <!-- 配置测试 -->
       <el-tab-pane
-        label="配置测试"
+        :label="t('配置测试')"
         name="test"
       >
         <div style="max-width: 680px">
           <el-alert
-            title="配置验证"
+            :title="t('配置验证')"
             type="info"
             :closable="false"
             style="margin-bottom: 16px"
-          >
-            点击下方按钮测试当前支付配置是否生效。将验证SDK初始化状态、商户号、APIv3密钥等。
-          </el-alert>
+          >{{ t('点击下方按钮测试当前支付配置是否生效。将验证SDK初始化状态、商户号、APIv3密钥等。') }}</el-alert>
 
           <el-button
             type="primary"
             :loading="testing"
             size="large"
             @click="testConfig"
-          >
-            立即测试
-          </el-button>
+          >{{ t('立即测试') }}</el-button>
 
           <div
             v-if="testResult"
@@ -257,28 +224,28 @@
               :column="1"
               border
             >
-              <el-descriptions-item label="商户号">
+              <el-descriptions-item :label="t('商户号')">
                 {{ testResult.merchantId }}
               </el-descriptions-item>
-              <el-descriptions-item label="APIv3密钥已配置">
+              <el-descriptions-item :label="t('APIv3密钥已配置')">
                 <el-tag :type="testResult.apiV3KeyConfigured ? 'success' : 'danger'">
-                  {{ testResult.apiV3KeyConfigured ? '是' : '否' }}
+                  {{ testResult.apiV3KeyConfigured ? t('是') : t('否') }}
                 </el-tag>
               </el-descriptions-item>
-              <el-descriptions-item label="SDK就绪">
+              <el-descriptions-item :label="t('SDK就绪')">
                 <el-tag :type="testResult.sdkReady ? 'success' : 'danger'">
-                  {{ testResult.sdkReady ? '是' : '否' }}
+                  {{ testResult.sdkReady ? t('是') : t('否') }}
                 </el-tag>
               </el-descriptions-item>
-              <el-descriptions-item label="当前支付方式">
+              <el-descriptions-item :label="t('当前支付方式')">
                 <el-tag>{{ testResult.activePayway }}</el-tag>
               </el-descriptions-item>
-              <el-descriptions-item label="状态">
+              <el-descriptions-item :label="t('状态')">
                 <el-tag :type="testResult.status === 'SUCCESS' ? 'success' : 'warning'">
                   {{ testResult.status }}
                 </el-tag>
               </el-descriptions-item>
-              <el-descriptions-item label="消息">
+              <el-descriptions-item :label="t('消息')">
                 {{ testResult.message }}
               </el-descriptions-item>
             </el-descriptions>
@@ -290,7 +257,7 @@
     <!-- 保存验证结果对话框 -->
     <el-dialog
       v-model="verifyDialogVisible"
-      title="配置验证结果"
+      :title="t('配置验证结果')"
       width="500px"
     >
       <el-descriptions
@@ -298,24 +265,24 @@
         :column="1"
         border
       >
-        <el-descriptions-item label="数据库验证">
+        <el-descriptions-item :label="t('数据库验证')">
           <el-tag :type="verifyResult.dbVerified ? 'success' : 'danger'">
-            {{ verifyResult.dbVerified ? '通过' : '失败' }}
+            {{ verifyResult.dbVerified ? t('通过') : t('失败') }}
           </el-tag>
         </el-descriptions-item>
-        <el-descriptions-item label="SDK初始化">
+        <el-descriptions-item :label="t('SDK初始化')">
           <el-tag :type="verifyResult.sdkReady ? 'success' : 'danger'">
-            {{ verifyResult.sdkReady ? '通过' : '失败' }}
+            {{ verifyResult.sdkReady ? t('通过') : t('失败') }}
           </el-tag>
         </el-descriptions-item>
-        <el-descriptions-item label="字段完整性">
+        <el-descriptions-item :label="t('字段完整性')">
           <el-tag :type="verifyResult.fieldsComplete ? 'success' : 'danger'">
-            {{ verifyResult.fieldsComplete ? '通过' : '失败' }}
+            {{ verifyResult.fieldsComplete ? t('通过') : t('失败') }}
           </el-tag>
         </el-descriptions-item>
-        <el-descriptions-item label="总体结果">
+        <el-descriptions-item :label="t('总体结果')">
           <el-tag :type="verifyResult.allPassed ? 'success' : 'warning'">
-            {{ verifyResult.allPassed ? '全部通过' : '部分未通过' }}
+            {{ verifyResult.allPassed ? t('全部通过') : t('部分未通过') }}
           </el-tag>
         </el-descriptions-item>
       </el-descriptions>
@@ -330,9 +297,7 @@
         <el-button
           type="primary"
           @click="verifyDialogVisible = false"
-        >
-          确定
-        </el-button>
+        >{{ t('确定') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -344,7 +309,9 @@ import { Upload } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { payConfigApi } from '@/api'
 import type { TableRecord } from '@/api'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const activeTab = ref('wechat')
 const loading = ref(false)
 const saving = ref(false)
@@ -391,7 +358,7 @@ const loadWechatConfig = async () => {
       wechatConfig.enabled = data.enabled ?? wechatConfig.enabled
     }
   } catch {
-    ElMessage.error('加载微信支付配置失败')
+    ElMessage.error(t('加载微信支付配置失败'))
   } finally {
     loading.value = false
   }
@@ -407,7 +374,7 @@ const loadTianqueConfig = async () => {
       tianqueConfig.enabled = data.enabled ?? tianqueConfig.enabled
     }
   } catch {
-    ElMessage.error('加载随行付配置失败')
+    ElMessage.error(t('加载随行付配置失败'))
   } finally {
     loading.value = false
   }
@@ -415,7 +382,7 @@ const loadTianqueConfig = async () => {
 
 const saveWechatConfig = async () => {
   if (!wechatConfig.appId || !wechatConfig.mchId || !wechatConfig.mchSerialNo) {
-    ElMessage.warning('请填写必填项: AppID、商户号、证书序列号')
+    ElMessage.warning(t('请填写必填项: AppID、商户号、证书序列号'))
     return
   }
   saving.value = true
@@ -427,11 +394,11 @@ const saveWechatConfig = async () => {
     const result = await payConfigApi.saveWechat(submitData)
     verifyResult.value = result
     verifyDialogVisible.value = true
-    ElMessage.success('配置已保存')
+    ElMessage.success(t('配置已保存'))
     // 重新加载以同步状态
     await loadWechatConfig()
   } catch {
-    ElMessage.error('保存失败')
+    ElMessage.error(t('保存失败'))
   } finally {
     saving.value = false
   }
@@ -441,10 +408,10 @@ const saveTianqueConfig = async () => {
   saving.value = true
   try {
     await payConfigApi.saveTianque(tianqueConfig)
-    ElMessage.success('随行付配置已保存')
+    ElMessage.success(t('随行付配置已保存'))
     await loadTianqueConfig()
   } catch {
-    ElMessage.error('保存失败')
+    ElMessage.error(t('保存失败'))
   } finally {
     saving.value = false
   }
@@ -456,7 +423,7 @@ const handlePrivateKeyUpload = async (file: File) => {
     wechatConfig.privateKeyContent = '已上传'
     ElMessage.success(`私钥文件已上传: ${result.fileName}`)
   } catch {
-    ElMessage.error('私钥上传失败')
+    ElMessage.error(t('私钥上传失败'))
   }
   return false // 阻止默认上传行为
 }
@@ -466,7 +433,7 @@ const testConfig = async () => {
   try {
     testResult.value = await payConfigApi.test()
   } catch {
-    ElMessage.error('测试失败')
+    ElMessage.error(t('测试失败'))
   } finally {
     testing.value = false
   }

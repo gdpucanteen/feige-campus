@@ -1,7 +1,7 @@
 package com.feige.service.config;
 
-import com.feige.service.entity.PayConfig;
-import com.feige.service.service.PayConfigService;
+import com.feige.service.domain.payment.entity.PayConfig;
+import com.feige.service.domain.payment.service.PayConfigService;
 import com.wechat.pay.java.core.Config;
 import com.wechat.pay.java.core.RSAAutoCertificateConfig;
 import com.wechat.pay.java.service.payments.jsapi.JsapiService;

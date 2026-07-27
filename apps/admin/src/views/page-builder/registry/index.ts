@@ -5,6 +5,7 @@ import { mediaComponents } from './media-components'
 import { layoutComponents } from './layout-components'
 import { businessComponents } from './business-components'
 import { advancedComponents } from './advanced-components'
+import { utilityComponents } from './utility-components'
 
 // ============ 合并所有组件 ============
 
@@ -14,12 +15,13 @@ export const componentRegistry: ComponentConfig[] = [
   ...layoutComponents,
   ...businessComponents,
   ...advancedComponents,
+  ...utilityComponents,
 ]
 
 // ============ 工具函数 ============
 
 export const getCategoryName = (cat: string) =>
-  ({ basic: '基础组件', media: '媒体组件', layout: '布局组件', business: '业务组件', advanced: '高级组件' }[cat] || cat)
+  ({ basic: '基础组件', media: '媒体组件', layout: '布局组件', business: '业务组件', advanced: '高级组件', utility: '实用工具' }[cat] || cat)
 
 export const getComponentByType = (type: string) =>
   componentRegistry.find(c => c.type === type)
@@ -52,6 +54,10 @@ export const pageTemplates: { name: string; icon: string; blocks: () => (BlockDa
   {
     name: '商城模板', icon: 'ShoppingBag',
     blocks: () => [createDefaultBlock('search-bar'), createDefaultBlock('carousel'), createDefaultBlock('notice'), createDefaultBlock('product-card'), createDefaultBlock('product-card')].filter(Boolean),
+  },
+  {
+    name: '食堂模板', icon: 'Flag',
+    blocks: () => [createDefaultBlock('gradient-header'), createDefaultBlock('weather'), createDefaultBlock('notice'), createDefaultBlock('icon-list'), createDefaultBlock('stat-card'), createDefaultBlock('contact-card')].filter(Boolean),
   },
 ]
 

@@ -1,13 +1,13 @@
 package com.feige.service;
 
 import com.feige.common.exception.BusinessException;
-import com.feige.service.entity.ClockInActivity;
-import com.feige.service.entity.ClockInRecord;
-import com.feige.service.mapper.ClockInActivityMapper;
-import com.feige.service.mapper.ClockInRecordMapper;
-import com.feige.service.service.PaymentService;
-import com.feige.service.service.WalletService;
-import com.feige.service.service.impl.ClockInServiceImpl;
+import com.feige.service.domain.social.entity.ClockInActivity;
+import com.feige.service.domain.social.entity.ClockInRecord;
+import com.feige.service.domain.social.mapper.ClockInActivityMapper;
+import com.feige.service.domain.social.mapper.ClockInRecordMapper;
+import com.feige.service.domain.payment.service.PaymentService;
+import com.feige.service.domain.payment.service.WalletService;
+import com.feige.service.domain.social.service.impl.ClockInServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;

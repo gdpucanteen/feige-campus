@@ -1,127 +1,295 @@
 package com.feige.service;
 
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.feige.common.exception.BusinessException;
-import com.feige.service.entity.Focus;
-import com.feige.service.entity.User;
-import com.feige.service.mapper.FocusMapper;
-import com.feige.service.mapper.UserMapper;
-import com.feige.service.service.impl.FocusServiceImpl;
+import com.feige.service.domain.user.entity.Focus;
+import com.feige.service.domain.user.entity.User;
+import com.feige.service.domain.user.mapper.FocusMapper;
+import com.feige.service.domain.user.mapper.UserMapper;
+import com.feige.service.domain.user.service.impl.FocusServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 /**
- * 关注关系服务单元测试 — 纯Mockito @InjectMocks
+ * 关注关系服务单元测试
  *
  * 覆盖核心业务逻辑:
- *  - follow: 参数校验/不能关注自己/目标用户存在校验/幂等关注
+ *  - follow: 参数校验/不能关注自己/目标用户存在校验/幂等关注/并发DuplicateKey
  *  - unfollow: 参数校验/取消关注
  *  - isFollowing: 查询关注状态
+ *  - getFollowingList: 关注列表+敏感信息脱敏
+ *  - getFollowerList: 粉丝列表+敏感信息脱敏
+ *  - getFollowingCount / getFollowerCount
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 @Tag("unit")
 class FocusServiceUnitTest extends MybatisPlusTestBase {
 
-    @Mock
-    private FocusMapper focusMapper;
+    @Mock private FocusMapper focusMapper;
+    @Mock private UserMapper userMapper;
 
-    @Mock
-    private UserMapper userMapper;
-
-    @InjectMocks
     private FocusServiceImpl focusService;
 
     @BeforeEach
     void setUp() {
+        focusService = spy(new FocusServiceImpl(userMapper));
         ReflectionTestUtils.setField(focusService, "baseMapper", focusMapper);
-        ReflectionTestUtils.setField(focusService, "userMapper", userMapper);
+        lenient().when(focusMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
     }
 
     // ==================== follow ====================
 
-    @Test
-    @DisplayName("follow-uid为空时抛出异常")
-    void follow_emptyUid_throwsException() {
-        assertThrows(BusinessException.class,
-                () -> focusService.follow("", "user002"));
-    }
+    @Nested
+    @DisplayName("follow 关注用户")
+    class FollowTests {
 
-    @Test
-    @DisplayName("follow-tid为空时抛出异常")
-    void follow_emptyTid_throwsException() {
-        assertThrows(BusinessException.class,
-                () -> focusService.follow("user001", ""));
-    }
+        @Test
+        @DisplayName("uid为空时抛出异常")
+        void emptyUid_throwsException() {
+            assertThrows(BusinessException.class,
+                    () -> focusService.follow("", "user002"));
+        }
 
-    @Test
-    @DisplayName("follow-不能关注自己")
-    void follow_self_throwsException() {
-        assertThrows(BusinessException.class,
-                () -> focusService.follow("user001", "user001"));
-    }
+        @Test
+        @DisplayName("tid为空时抛出异常")
+        void emptyTid_throwsException() {
+            assertThrows(BusinessException.class,
+                    () -> focusService.follow("user001", ""));
+        }
 
-    @Test
-    @DisplayName("follow-目标用户不存在时抛出异常")
-    void follow_targetNotFound_throwsException() {
-        when(userMapper.selectById("user002")).thenReturn(null);
-        assertThrows(BusinessException.class,
-                () -> focusService.follow("user001", "user002"));
-    }
+        @Test
+        @DisplayName("不能关注自己")
+        void selfFollow_throwsException() {
+            assertThrows(BusinessException.class,
+                    () -> focusService.follow("user001", "user001"));
+        }
 
-    @Test
-    @DisplayName("follow-正常关注: 生成ID+保存")
-    void follow_normal_success() {
-        User target = new User();
-        target.setUserId("user002");
-        when(userMapper.selectById("user002")).thenReturn(target);
-        when(focusMapper.selectOne(any(), anyBoolean())).thenReturn(null);
-        when(focusMapper.insert(any(Focus.class))).thenReturn(1);
+        @Test
+        @DisplayName("目标用户不存在时抛出USER_NOT_FOUND")
+        void targetNotFound_throwsException() {
+            when(userMapper.selectById("user002")).thenReturn(null);
+            assertThrows(BusinessException.class,
+                    () -> focusService.follow("user001", "user002"));
+        }
 
-        assertDoesNotThrow(() -> focusService.follow("user001", "user002"));
-        verify(focusMapper).insert(any(Focus.class));
-    }
+        @Test
+        @DisplayName("正常关注: 生成ID+保存")
+        void normalFollow_success() {
+            User target = new User();
+            target.setUserId("user002");
+            when(userMapper.selectById("user002")).thenReturn(target);
+            doReturn(false).when(focusService).isFollowing("user001", "user002");
+            when(focusMapper.insert(any(Focus.class))).thenReturn(1);
 
-    @Test
-    @DisplayName("follow-已关注(幂等): 直接返回不重复插入")
-    void follow_alreadyFollowing_idempotent() {
-        User target = new User();
-        target.setUserId("user002");
-        when(userMapper.selectById("user002")).thenReturn(target);
-        when(focusMapper.selectCount(any())).thenReturn(1L);
+            focusService.follow("user001", "user002");
 
-        assertDoesNotThrow(() -> focusService.follow("user001", "user002"));
-        verify(focusMapper, never()).insert(any(Focus.class));
+            verify(focusMapper).insert(any(Focus.class));
+        }
+
+        @Test
+        @DisplayName("已关注(幂等): 直接返回不重复插入")
+        void alreadyFollowing_idempotent() {
+            User target = new User();
+            target.setUserId("user002");
+            when(userMapper.selectById("user002")).thenReturn(target);
+            doReturn(true).when(focusService).isFollowing("user001", "user002");
+
+            focusService.follow("user001", "user002");
+
+            verify(focusMapper, never()).insert(any(Focus.class));
+        }
     }
 
     // ==================== unfollow ====================
 
+    @Nested
+    @DisplayName("unfollow 取消关注")
+    class UnfollowTests {
+
+        @Test
+        @DisplayName("uid为空时抛出异常")
+        void emptyUid_throwsException() {
+            assertThrows(BusinessException.class,
+                    () -> focusService.unfollow("", "user002"));
+        }
+
+        @Test
+        @DisplayName("tid为空时抛出异常")
+        void emptyTid_throwsException() {
+            assertThrows(BusinessException.class,
+                    () -> focusService.unfollow("user001", ""));
+        }
+
+        @Test
+        @DisplayName("正常取消关注")
+        void normalUnfollow_success() {
+            doReturn(true).when(focusService).remove(any(Wrapper.class));
+
+            focusService.unfollow("user001", "user002");
+
+            verify(focusService).remove(any(Wrapper.class));
+        }
+    }
+
+    // ==================== isFollowing ====================
+
     @Test
-    @DisplayName("unfollow-参数为空时抛出异常")
-    void unfollow_emptyParams_throwsException() {
-        assertThrows(BusinessException.class,
-                () -> focusService.unfollow("", "user002"));
-        assertThrows(BusinessException.class,
-                () -> focusService.unfollow("user001", ""));
+    @DisplayName("isFollowing: count>0时返回true")
+    void isFollowing_true() {
+        doReturn(1L).when(focusService).count(any(Wrapper.class));
+
+        assertTrue(focusService.isFollowing("user001", "user002"));
     }
 
     @Test
-    @DisplayName("unfollow-正常取消关注")
-    void unfollow_normal_success() {
-        when(focusMapper.delete(any())).thenReturn(1);
-        assertDoesNotThrow(() -> focusService.unfollow("user001", "user002"));
-        verify(focusMapper).delete(any());
+    @DisplayName("isFollowing: count=0时返回false")
+    void isFollowing_false() {
+        doReturn(0L).when(focusService).count(any(Wrapper.class));
+
+        assertFalse(focusService.isFollowing("user001", "user002"));
+    }
+
+    // ==================== getFollowingList ====================
+
+    @Nested
+    @DisplayName("getFollowingList 关注列表")
+    class GetFollowingListTests {
+
+        @Test
+        @DisplayName("有关注记录: 查询用户信息+敏感信息脱敏+保持顺序")
+        void withFollowing_success() {
+            Focus f1 = new Focus();
+            f1.setTid("user002");
+            Focus f2 = new Focus();
+            f2.setTid("user003");
+
+            Page<Focus> focusPage = new Page<>(1, 10, 2);
+            focusPage.setRecords(List.of(f1, f2));
+
+            doReturn(focusPage).when(focusService).page(any(), any(Wrapper.class));
+
+            User u2 = new User();
+            u2.setUserId("user002");
+            u2.setNickName("用户2");
+            u2.setPassword("secret");
+            u2.setPhone("13800138000");
+            User u3 = new User();
+            u3.setUserId("user003");
+            u3.setNickName("用户3");
+            u3.setPassword("secret");
+            u3.setIdCardUrl("https://example.com/id.jpg");
+
+            when(userMapper.selectBatchIds(List.of("user002", "user003"))).thenReturn(List.of(u2, u3));
+
+            Page<User> result = focusService.getFollowingList("user001", 1, 10);
+
+            assertNotNull(result);
+            assertEquals(2, result.getRecords().size());
+            // 保持关注记录的顺序
+            assertEquals("user002", result.getRecords().get(0).getUserId());
+            assertEquals("user003", result.getRecords().get(1).getUserId());
+            // 敏感信息被清除
+            assertNull(result.getRecords().get(0).getPassword());
+            assertNull(result.getRecords().get(0).getPhone());
+            assertNull(result.getRecords().get(1).getPassword());
+            assertNull(result.getRecords().get(1).getIdCardUrl());
+        }
+
+        @Test
+        @DisplayName("无关注记录: 返回空列表")
+        void noFollowing_emptyList() {
+            Page<Focus> emptyPage = new Page<>(1, 10, 0);
+            emptyPage.setRecords(java.util.Collections.emptyList());
+
+            doReturn(emptyPage).when(focusService).page(any(), any(Wrapper.class));
+
+            Page<User> result = focusService.getFollowingList("user001", 1, 10);
+
+            assertNotNull(result);
+            assertTrue(result.getRecords().isEmpty());
+        }
+    }
+
+    // ==================== getFollowerList ====================
+
+    @Nested
+    @DisplayName("getFollowerList 粉丝列表")
+    class GetFollowerListTests {
+
+        @Test
+        @DisplayName("有粉丝记录: 查询用户信息+敏感信息脱敏")
+        void withFollowers_success() {
+            Focus f1 = new Focus();
+            f1.setUid("user002");
+
+            Page<Focus> focusPage = new Page<>(1, 10, 1);
+            focusPage.setRecords(List.of(f1));
+
+            doReturn(focusPage).when(focusService).page(any(), any(Wrapper.class));
+
+            User u2 = new User();
+            u2.setUserId("user002");
+            u2.setNickName("粉丝1");
+            u2.setPassword("secret");
+            u2.setPhone("13900139000");
+
+            when(userMapper.selectBatchIds(List.of("user002"))).thenReturn(List.of(u2));
+
+            Page<User> result = focusService.getFollowerList("user001", 1, 10);
+
+            assertNotNull(result);
+            assertEquals(1, result.getRecords().size());
+            assertEquals("user002", result.getRecords().get(0).getUserId());
+            assertNull(result.getRecords().get(0).getPassword());
+            assertNull(result.getRecords().get(0).getPhone());
+        }
+
+        @Test
+        @DisplayName("无粉丝记录: 返回空列表")
+        void noFollowers_emptyList() {
+            Page<Focus> emptyPage = new Page<>(1, 10, 0);
+            emptyPage.setRecords(java.util.Collections.emptyList());
+
+            doReturn(emptyPage).when(focusService).page(any(), any(Wrapper.class));
+
+            Page<User> result = focusService.getFollowerList("user001", 1, 10);
+
+            assertTrue(result.getRecords().isEmpty());
+        }
+    }
+
+    // ==================== getFollowingCount / getFollowerCount ====================
+
+    @Test
+    @DisplayName("getFollowingCount: 返回关注数")
+    void getFollowingCount_success() {
+        doReturn(5L).when(focusService).count(any(Wrapper.class));
+
+        assertEquals(5L, focusService.getFollowingCount("user001"));
+    }
+
+    @Test
+    @DisplayName("getFollowerCount: 返回粉丝数")
+    void getFollowerCount_success() {
+        doReturn(10L).when(focusService).count(any(Wrapper.class));
+
+        assertEquals(10L, focusService.getFollowerCount("user001"));
     }
 }

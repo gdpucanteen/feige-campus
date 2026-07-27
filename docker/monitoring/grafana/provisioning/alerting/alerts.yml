@@ -1,9 +1,6 @@
 # Day14: Grafana 告警规则 (Unified Alerting Provisioning)
-# 启动 Grafana 时自动加载，无需手动在 UI 配置
-# 文档要求的三条告警规则：
-#   1. HTTP 5xx 错误率 > 5%  (持续 2min)
-#   2. HTTP P99 响应时间 > 2s (持续 5min)
-#   3. JVM 堆内存使用率 > 85% (持续 5min)
+# P0增强: 从 3 条扩展到 10 条告警规则
+# 覆盖: HTTP错误率/延迟/JVM堆内存/容器重启/DB连接池/Redis/CPU/磁盘/支付失败率/限流
 
 apiVersion: 1
 
@@ -127,5 +124,278 @@ groups:
           description: "当前堆内存使用率: {{ $values.A }}，阈值 85%。可能需要扩容或排查内存泄漏。"
         labels:
           severity: warning
+          team: backend
+        isPaused: false
+
+      # ===== 告警 4: 容器频繁重启 (P0新增) =====
+      - title: "容器频繁重启"
+        uid: alert-container-restart
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'increase(container_restart_total{container_label_com_docker_compose_service=~"feige.*"}[10m])'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 3
+        noDataState: NoData
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: "容器在 10 分钟内重启超过 3 次"
+          description: "容器 {{ $labels.container_label_com_docker_compose_service }} 频繁重启，可能存在 OOM 或启动失败。"
+        labels:
+          severity: critical
+          team: ops
+        isPaused: false
+
+      # ===== 告警 5: 数据库连接池使用率高 (P0新增) =====
+      - title: "数据库连接池使用率高"
+        uid: alert-db-pool
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'hikaricp_connections_active / hikaricp_connections_max'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0.8
+        noDataState: NoData
+        execErrState: Error
+        for: 3m
+        annotations:
+          summary: "HikariCP 数据库连接池使用率超过 80%"
+          description: "当前连接池使用率: {{ $values.A }}，阈值 80%。可能存在慢查询或连接泄漏。"
+        labels:
+          severity: warning
+          team: backend
+        isPaused: false
+
+      # ===== 告警 6: 主机 CPU 使用率高 (P0新增) =====
+      - title: "主机 CPU 使用率高"
+        uid: alert-cpu-high
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 80
+        noDataState: NoData
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "主机 CPU 使用率超过 80%"
+          description: "当前 CPU 使用率: {{ $values.A }}%，阈值 80%。可能需要扩容或排查高 CPU 进程。"
+        labels:
+          severity: warning
+          team: ops
+        isPaused: false
+
+      # ===== 告警 7: 主机磁盘空间不足 (P0新增) =====
+      - title: "主机磁盘空间不足"
+        uid: alert-disk-space
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: '100 - (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} * 100)'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 85
+        noDataState: NoData
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "主机磁盘使用率超过 85%"
+          description: "当前磁盘使用率: {{ $values.A }}%，阈值 85%。请清理日志/临时文件或扩容。"
+        labels:
+          severity: warning
+          team: ops
+        isPaused: false
+
+      # ===== 告警 8: 服务不可用 (P0新增) =====
+      - title: "后端服务不可用"
+        uid: alert-service-down
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'up{job="feige-campus"}'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params:
+                      - 1
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 1m
+        annotations:
+          summary: "后端服务不可用"
+          description: "Prometheus 无法抓取后端指标，服务可能已宕机。请立即检查！"
+        labels:
+          severity: critical
+          team: ops
+        isPaused: false
+
+      # ===== 告警 9: JVM 线程数过高 (P0新增) =====
+      - title: "JVM 线程数过高"
+        uid: alert-jvm-threads
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'jvm_threads_states_threads{state="runnable"}'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 200
+        noDataState: NoData
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "JVM runnable 线程数超过 200"
+          description: "当前 runnable 线程数: {{ $values.A }}，阈值 200。可能存在线程泄漏或死锁。"
+        labels:
+          severity: warning
+          team: backend
+        isPaused: false
+
+      # ===== 告警 10: Redis 连接失败 (P0新增) =====
+      - title: "Redis 连接异常"
+        uid: alert-redis-down
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'redis_up'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params:
+                      - 1
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 1m
+        annotations:
+          summary: "Redis 连接异常"
+          description: "Redis 不可用，缓存和限流功能将受影响。请检查 Redis 容器状态。"
+        labels:
+          severity: critical
           team: backend
         isPaused: false

@@ -3,6 +3,8 @@ package com.feige;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.cloud.client.discovery.EnableDiscoveryClient;
+import org.springframework.cloud.openfeign.EnableFeignClients;
 import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.transaction.annotation.EnableTransactionManagement;
 
@@ -13,7 +15,9 @@ import org.springframework.transaction.annotation.EnableTransactionManagement;
 @SpringBootApplication
 @EnableAsync
 @EnableTransactionManagement
-@MapperScan("com.feige.service.mapper")
+@EnableDiscoveryClient
+@EnableFeignClients(basePackages = "com.feige.api.client")
+@MapperScan("com.feige.service.domain.*.mapper")
 public class FeigeApplication {
 
     public static void main(String[] args) {

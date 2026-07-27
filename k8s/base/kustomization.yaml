@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: feige-prod
+
+resources:
+  - namespace.yaml
+  - backend-configmap.yaml
+  - backend-secret.yaml
+  - backend-deployment.yaml
+  - backend-hpa.yaml
+  - admin-deployment.yaml
+  - ingress.yaml
+
+commonLabels:
+  app.kubernetes.io/part-of: feige-campus
+  app.kubernetes.io/managed-by: kustomize
+
+images:
+  - name: ghcr.io/owner/feige-backend
+    newTag: latest
+  - name: ghcr.io/owner/feige-admin
+    newTag: latest

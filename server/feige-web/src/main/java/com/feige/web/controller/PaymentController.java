@@ -4,7 +4,7 @@ import com.feige.common.exception.BusinessException;
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.ErrorCode;
 import com.feige.service.config.DynamicPayConfigManager;
-import com.feige.service.service.PaymentService;
+import com.feige.service.domain.payment.service.PaymentService;
 import com.wechat.pay.java.service.payments.model.Transaction;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;

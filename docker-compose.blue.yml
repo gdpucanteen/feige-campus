@@ -1,0 +1,27 @@
+# 蓝绿部署 — Blue 环境覆盖文件
+# 使用: docker compose -f docker-compose.yml -f docker-compose.blue.yml up -d
+# Blue 环境使用 8083 端口，避免与 Green 环境冲突
+
+services:
+  backend:
+    container_name: feige-backend-blue
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: 8083
+    ports:
+      - "8083:8083"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8083/actuator/health || exit 1"]
+    networks:
+      feige-net:
+        aliases:
+          - backend-blue
+
+  admin:
+    container_name: feige-admin-blue
+    ports:
+      - "8084:80"
+    networks:
+      feige-net:
+        aliases:
+          - admin-blue

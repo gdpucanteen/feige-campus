@@ -2,8 +2,8 @@ package com.feige.web.controller;
 
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.PageResult;
-import com.feige.service.entity.Remind;
-import com.feige.service.service.RemindService;
+import com.feige.service.domain.operation.entity.Remind;
+import com.feige.service.domain.operation.service.RemindService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;

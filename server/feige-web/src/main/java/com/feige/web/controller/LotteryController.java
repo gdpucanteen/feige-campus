@@ -1,7 +1,7 @@
 package com.feige.web.controller;
 
 import com.feige.common.result.CommonResult;
-import com.feige.service.service.LotteryService;
+import com.feige.service.domain.social.service.LotteryService;
 import com.feige.web.security.RateLimit;
 import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;

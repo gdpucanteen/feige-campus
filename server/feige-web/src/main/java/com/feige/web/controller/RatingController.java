@@ -1,10 +1,10 @@
 package com.feige.web.controller;
 
 import com.feige.common.result.CommonResult;
-import com.feige.service.entity.RatingCategory;
-import com.feige.service.entity.RatingObject;
-import com.feige.service.entity.UserRating;
-import com.feige.service.service.RatingService;
+import com.feige.service.domain.rating.entity.RatingCategory;
+import com.feige.service.domain.rating.entity.RatingObject;
+import com.feige.service.domain.social.entity.UserRating;
+import com.feige.service.domain.rating.service.RatingService;
 import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;

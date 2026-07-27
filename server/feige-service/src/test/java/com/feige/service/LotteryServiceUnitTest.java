@@ -1,13 +1,13 @@
 package com.feige.service;
 
 import com.feige.common.exception.BusinessException;
-import com.feige.service.entity.LotteryActivity;
-import com.feige.service.entity.LotteryParticipant;
-import com.feige.service.entity.LotteryPrize;
-import com.feige.service.mapper.LotteryActivityMapper;
-import com.feige.service.mapper.LotteryParticipantMapper;
-import com.feige.service.mapper.LotteryPrizeMapper;
-import com.feige.service.service.impl.LotteryServiceImpl;
+import com.feige.service.domain.social.entity.LotteryActivity;
+import com.feige.service.domain.social.entity.LotteryParticipant;
+import com.feige.service.domain.social.entity.LotteryPrize;
+import com.feige.service.domain.social.mapper.LotteryActivityMapper;
+import com.feige.service.domain.social.mapper.LotteryParticipantMapper;
+import com.feige.service.domain.social.mapper.LotteryPrizeMapper;
+import com.feige.service.domain.social.service.impl.LotteryServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;

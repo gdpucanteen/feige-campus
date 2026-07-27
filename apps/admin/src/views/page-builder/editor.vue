@@ -85,13 +85,13 @@
                   >
                     <span
                       class="block-handle"
-                      title="拖拽排序"
+                      :title="t('拖拽排序')"
                     >⠿</span>
                     <span class="block-type">{{ getCompName(element.type) }}</span>
                     <span class="block-actions">
                       <el-icon
                         class="block-action"
-                        :title="element.props._hidden ? '显示' : '隐藏'"
+                        :title="element.props._hidden ? t('显示') : t('隐藏')"
                         @click.stop="toggleBlockVisibility(element)"
                       >
                         <View v-if="element.props._hidden" />
@@ -99,22 +99,22 @@
                       </el-icon>
                       <el-icon
                         class="block-action"
-                        title="上移"
+                        :title="t('上移')"
                         @click.stop="moveUp(index)"
                       ><Top /></el-icon>
                       <el-icon
                         class="block-action"
-                        title="下移"
+                        :title="t('下移')"
                         @click.stop="moveDown(index)"
                       ><Bottom /></el-icon>
                       <el-icon
                         class="block-action"
-                        title="复制"
+                        :title="t('复制')"
                         @click.stop="duplicateBlock"
                       ><CopyDocument /></el-icon>
                       <el-icon
                         class="block-action block-delete"
-                        title="删除"
+                        :title="t('删除')"
                         @click.stop="deleteBlock(index)"
                       ><Close /></el-icon>
                     </span>
@@ -138,8 +138,7 @@
                     v-if="element.props._hidden"
                     class="block-hidden-badge"
                   >
-                    <el-icon><Hide /></el-icon> 已隐藏
-                  </div>
+                    <el-icon><Hide /></el-icon>{{ t('已隐藏') }}</div>
 
                   <component
                     :is="getBlockRenderer(element.type)"
@@ -160,12 +159,8 @@
                   <Plus />
                 </el-icon>
               </div>
-              <p class="canvas-empty-title">
-                从左侧拖拽组件到这里
-              </p>
-              <p class="canvas-empty-desc">
-                或点击组件快速添加
-              </p>
+              <p class="canvas-empty-title">{{ t('从左侧拖拽组件到这里') }}</p>
+              <p class="canvas-empty-desc">{{ t('或点击组件快速添加') }}</p>
               <el-button
                 type="primary"
                 text
@@ -191,7 +186,7 @@
     <!-- 预览弹窗 -->
     <el-dialog
       v-model="previewVisible"
-      title="页面预览"
+      :title="t('页面预览')"
       width="400px"
       class="preview-dialog"
       :close-on-click-modal="true"
@@ -213,7 +208,7 @@
     <!-- 模板选择弹窗 -->
     <el-dialog
       v-model="showTemplates"
-      title="选择模板"
+      :title="t('选择模板')"
       width="560px"
     >
       <div class="template-grid">
@@ -252,7 +247,9 @@ import EditorToolbar from './components/EditorToolbar.vue'
 import ComponentSidebar from './components/ComponentSidebar.vue'
 import PropsPanel from './components/PropsPanel.vue'
 import { useEditorHistory } from './composables/useEditorHistory'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
@@ -394,11 +391,11 @@ const applyTemplate = (tpl: { name: string; blocks: () => (BlockData | null)[] }
     selectedBlockId.value = null
     showTemplates.value = false
     pushHistory()
-    ElMessage.success('模板已应用')
+    ElMessage.success(t('模板已应用'))
   }
 
   if (blocks.value.length > 0) {
-    ElMessageBox.confirm('应用模板将清空当前内容，确定吗？', '提示', { type: 'warning' })
+    ElMessageBox.confirm(t('应用模板将清空当前内容，确定吗？'), t('提示'), { type: 'warning' })
       .then(doApply).catch(() => { /* user cancelled */ })
   } else {
     doApply()
@@ -419,12 +416,12 @@ const loadPage = async () => {
     loaded.forEach((b: BlockData) => { if (b.props && b.props._hidden === undefined) b.props._hidden = false })
     blocks.value = loaded
     initHistory(blocks.value)
-  } catch { ElMessage.error('加载页面失败') }
+  } catch { ElMessage.error(t('加载页面失败')) }
 }
 
 const handleSave = async (): Promise<boolean> => {
-  if (!pageInfo.pageName) { ElMessage.warning('请输入页面名称'); return false }
-  if (!pageInfo.pageKey) { ElMessage.warning('请输入页面标识'); return false }
+  if (!pageInfo.pageName) { ElMessage.warning(t('请输入页面名称')); return false }
+  if (!pageInfo.pageKey) { ElMessage.warning(t('请输入页面标识')); return false }
   saving.value = true
   try {
     const data = await pageBuilderApi.save({
@@ -435,21 +432,21 @@ const handleSave = async (): Promise<boolean> => {
       schema: JSON.stringify(blocks.value),
     })
     if (!pageInfo.id && (data as TableRecord)?.id) pageInfo.id = (data as TableRecord).id as string
-    ElMessage.success('保存成功')
+    ElMessage.success(t('保存成功'))
     autoSaved.value = true
     return true
-  } catch { ElMessage.error('保存失败'); return false } finally { saving.value = false }
+  } catch { ElMessage.error(t('保存失败')); return false } finally { saving.value = false }
 }
 
 const handlePublish = async () => {
   const saved = await handleSave()
   if (!saved || !pageInfo.id) return
-  await ElMessageBox.confirm('发布后小程序将立即生效，确定发布吗？', '发布确认', { type: 'warning' })
+  await ElMessageBox.confirm(t('发布后小程序将立即生效，确定发布吗？'), t('发布确认'), { type: 'warning' })
   publishing.value = true
   try {
     await pageBuilderApi.publish(pageInfo.id)
-    ElMessage.success('发布成功！小程序已立即生效')
-  } catch { ElMessage.error('发布失败') } finally { publishing.value = false }
+    ElMessage.success(t('发布成功！小程序已立即生效'))
+  } catch { ElMessage.error(t('发布失败')) } finally { publishing.value = false }
 }
 
 const handlePreview = () => { previewVisible.value = true }

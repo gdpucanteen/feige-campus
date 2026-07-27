@@ -32,6 +32,7 @@ export interface UserVO {
   isVip: boolean
   vipExpireAt: string | null
   createdAt: string
+  homepageView?: number
 }
 
 export enum UserState {

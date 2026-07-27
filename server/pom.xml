@@ -23,6 +23,7 @@
         <module>feige-api</module>
         <module>feige-service</module>
         <module>feige-web</module>
+        <module>feige-gateway</module>
     </modules>
 
     <properties>
@@ -67,6 +68,9 @@
         <sentry.version>7.8.0</sentry.version>
         <!-- P3: ShardingSphere 分库分表 -->
         <shardingsphere.version>5.5.0</shardingsphere.version>
+        <!-- P3: Spring Cloud 微服务 -->
+        <spring-cloud.version>2025.0.0</spring-cloud.version>
+        <spring-cloud-alibaba.version>2023.0.3.2</spring-cloud-alibaba.version>
         <!-- 依赖收敛修复: 统一传递依赖版本（guava/error_prone/commons-logging/commons-io） -->
         <guava.version>32.1.2-jre</guava.version>
         <errorprone.version>2.49.0</errorprone.version>
@@ -77,6 +81,23 @@
 
     <dependencyManagement>
         <dependencies>
+            <!-- P3: Spring Cloud BOM -->
+            <dependency>
+                <groupId>org.springframework.cloud</groupId>
+                <artifactId>spring-cloud-dependencies</artifactId>
+                <version>${spring-cloud.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <!-- P3: Spring Cloud Alibaba BOM -->
+            <dependency>
+                <groupId>com.alibaba.cloud</groupId>
+                <artifactId>spring-cloud-alibaba-dependencies</artifactId>
+                <version>${spring-cloud-alibaba.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+
             <!-- MyBatis-Plus -->
             <dependency>
                 <groupId>com.baomidou</groupId>

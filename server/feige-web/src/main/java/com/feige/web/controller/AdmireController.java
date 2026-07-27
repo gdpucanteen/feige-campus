@@ -1,7 +1,7 @@
 package com.feige.web.controller;
 
 import com.feige.common.result.CommonResult;
-import com.feige.service.service.AdmireService;
+import com.feige.service.domain.content.service.AdmireService;
 import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;

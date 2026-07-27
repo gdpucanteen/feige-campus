@@ -2,8 +2,8 @@ package com.feige.web.controller;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.feige.common.result.CommonResult;
-import com.feige.service.entity.Content;
-import com.feige.service.service.SearchService;
+import com.feige.service.domain.content.entity.Content;
+import com.feige.service.domain.content.service.SearchService;
 import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;

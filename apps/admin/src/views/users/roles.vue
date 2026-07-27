@@ -1,14 +1,12 @@
 <template>
   <div>
     <div class="page-header">
-      <h2>角色管理</h2>
+      <h2>{{ t('角色管理') }}</h2>
       <el-button
         type="primary"
         :icon="Plus"
         @click="openDialog()"
-      >
-        新增角色
-      </el-button>
+      >{{ t('新增角色') }}</el-button>
     </div>
 
     <!-- 角色统计卡片 -->
@@ -51,17 +49,17 @@
     >
       <el-table-column
         prop="name"
-        label="角色名称"
+        :label="t('角色名称')"
         width="150"
       />
       <el-table-column
         prop="desc"
-        label="描述"
+        :label="t('描述')"
         min-width="200"
       />
       <el-table-column
         prop="permissions"
-        label="权限"
+        :label="t('权限')"
         min-width="300"
       >
         <template #default="{ row }">
@@ -77,11 +75,11 @@
       </el-table-column>
       <el-table-column
         prop="userCount"
-        label="用户数"
+        :label="t('用户数')"
         width="100"
       />
       <el-table-column
-        label="操作"
+        :label="t('操作')"
         width="200"
         fixed="right"
       >
@@ -90,37 +88,33 @@
             size="small"
             type="primary"
             @click="openDialog(row)"
-          >
-            编辑
-          </el-button>
+          >{{ t('编辑') }}</el-button>
           <el-button
             size="small"
             type="danger"
             :disabled="row.isSystem"
             @click="handleDelete(row)"
-          >
-            删除
-          </el-button>
+          >{{ t('删除') }}</el-button>
         </template>
       </el-table-column>
     </el-table>
 
     <el-dialog
       v-model="showDialog"
-      :title="editingId ? '编辑角色' : '新增角色'"
+      :title="editingId ? t('编辑角色') : t('新增角色')"
       width="560px"
     >
       <el-form label-width="100px">
-        <el-form-item label="角色名称">
+        <el-form-item :label="t('角色名称')">
           <el-input v-model="form.name" />
         </el-form-item>
-        <el-form-item label="描述">
+        <el-form-item :label="t('描述')">
           <el-input
             v-model="form.desc"
             type="textarea"
           />
         </el-form-item>
-        <el-form-item label="权限配置">
+        <el-form-item :label="t('权限配置')">
           <el-checkbox-group v-model="form.permissions">
             <el-checkbox
               v-for="perm in allPermissions"
@@ -133,15 +127,11 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="showDialog = false">
-          取消
-        </el-button>
+        <el-button @click="showDialog = false">{{ t('取消') }}</el-button>
         <el-button
           type="primary"
           @click="handleSave"
-        >
-          保存
-        </el-button>
+        >{{ t('保存') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -152,24 +142,26 @@ import { Plus, User } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { adminApi } from '@/api'
 import type { TableRecord } from '@/api'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const allPermissions = [
-  { label: '查看数据看板', value: 'dashboard:view' },
-  { label: '内容管理', value: 'content:manage' },
-  { label: '内容审核', value: 'content:review' },
-  { label: '用户管理', value: 'user:manage' },
-  { label: '业务管理', value: 'business:manage' },
-  { label: '页面编辑', value: 'pagebuilder:manage' },
-  { label: '系统设置', value: 'settings:manage' },
-  { label: '数据分析', value: 'data:view' },
+  { label: t('查看数据看板'), value: 'dashboard:view' },
+  { label: t('内容管理'), value: 'content:manage' },
+  { label: t('内容审核'), value: 'content:review' },
+  { label: t('用户管理'), value: 'user:manage' },
+  { label: t('业务管理'), value: 'business:manage' },
+  { label: t('页面编辑'), value: 'pagebuilder:manage' },
+  { label: t('系统设置'), value: 'settings:manage' },
+  { label: t('数据分析'), value: 'data:view' },
 ]
 
 // 角色定义（基于userType映射）
 const roleDefinitions = [
-  { id: '1', name: '超级管理员', desc: '拥有全部权限', userType: 3, permissions: allPermissions.map(p => p.value), isSystem: true, color: '#f56c6c' },
-  { id: '2', name: '内容管理员', desc: '管理帖子、评论、板块', userType: 2, permissions: ['content:manage', 'content:review'], isSystem: false, color: '#e6a23c' },
-  { id: '3', name: '运营人员', desc: '管理活动、公告、广告', userType: 1, permissions: ['business:manage', 'pagebuilder:manage'], isSystem: false, color: '#67c23a' },
-  { id: '4', name: '普通用户', desc: '基础浏览权限', userType: 0, permissions: [], isSystem: true, color: '#909399' },
+  { id: '1', name: t('超级管理员'), desc: t('拥有全部权限'), userType: 3, permissions: allPermissions.map(p => p.value), isSystem: true, color: '#f56c6c' },
+  { id: '2', name: t('内容管理员'), desc: t('管理帖子、评论、板块'), userType: 2, permissions: ['content:manage', 'content:review'], isSystem: false, color: '#e6a23c' },
+  { id: '3', name: t('运营人员'), desc: t('管理活动、公告、广告'), userType: 1, permissions: ['business:manage', 'pagebuilder:manage'], isSystem: false, color: '#67c23a' },
+  { id: '4', name: t('普通用户'), desc: t('基础浏览权限'), userType: 0, permissions: [], isSystem: true, color: '#909399' },
 ]
 
 const roles = ref(roleDefinitions.map(r => ({ ...r, userCount: 0 })))
@@ -213,7 +205,7 @@ const loadRoleStats = async () => {
     }))
   } catch (e) {
     console.error('加载角色统计失败:', e)
-    ElMessage.error('加载角色统计失败')
+    ElMessage.error(t('加载角色统计失败'))
   } finally {
     loading.value = false
   }
@@ -231,13 +223,13 @@ const openDialog = (row?: TableRecord) => {
 }
 
 const handleSave = () => {
-  if (!form.name) { ElMessage.warning('请输入角色名称'); return }
+  if (!form.name) { ElMessage.warning(t('请输入角色名称')); return }
   // C17修复: 角色管理为只读视图（基于 JWT userType 映射），
   // 新增/编辑角色不会持久化到后端。显示明确提示而非假装成功。
   if (editingId.value) {
-    ElMessage.warning('角色权限为系统内置映射，暂不支持前端修改。如需调整角色权限，请联系后端管理员。')
+    ElMessage.warning(t('角色权限为系统内置映射，暂不支持前端修改。如需调整角色权限，请联系后端管理员。'))
   } else {
-    ElMessage.warning('当前系统角色基于 userType 字段映射，暂不支持自定义角色创建。')
+    ElMessage.warning(t('当前系统角色基于 userType 字段映射，暂不支持自定义角色创建。'))
   }
   showDialog.value = false
 }

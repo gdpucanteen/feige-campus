@@ -19,6 +19,7 @@ import 'vue-router'
 declare module 'vue-router' {
   interface RouteMeta {
     title?: string
+    i18nKey?: string
     icon?: string
     hidden?: boolean
     roles?: string[]

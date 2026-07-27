@@ -1,12 +1,12 @@
 package com.feige.service;
 
 import com.feige.common.exception.BusinessException;
-import com.feige.service.entity.ExchangeItem;
-import com.feige.service.entity.ExchangeRecord;
-import com.feige.service.mapper.ExchangeItemMapper;
-import com.feige.service.mapper.ExchangeRecordMapper;
-import com.feige.service.service.ScoreRecordService;
-import com.feige.service.service.impl.ExchangeServiceImpl;
+import com.feige.service.domain.trade.entity.ExchangeItem;
+import com.feige.service.domain.trade.entity.ExchangeRecord;
+import com.feige.service.domain.trade.mapper.ExchangeItemMapper;
+import com.feige.service.domain.trade.mapper.ExchangeRecordMapper;
+import com.feige.service.domain.social.service.ScoreRecordService;
+import com.feige.service.domain.trade.service.impl.ExchangeServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;

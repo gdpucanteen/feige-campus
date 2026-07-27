@@ -93,6 +93,28 @@ services:
     networks:
       - feige-net
 
+  # ===== RabbitMQ 消息队列 (P1新增) =====
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: feige-rabbitmq
+    restart: always
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-feige}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?必须配置RABBITMQ_PASSWORD环境变量}
+    expose:
+      - "5672"
+    ports:
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+    networks:
+      - feige-net
+
   # ===== 后端 (Spring Boot 3.5 + Java 21) =====
   backend:
     build:
@@ -125,9 +147,12 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD}
-      ES_HOST: elasticsearch
-      ES_PORT: 9200
+      ES_URIS: http://elasticsearch:9200
       ES_PASSWORD: ${ES_PASSWORD}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-feige}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
       WECHAT_APP_ID: ${WECHAT_APP_ID:-}
       WECHAT_APP_SECRET: ${WECHAT_APP_SECRET:-}
       WECHAT_MCH_ID: ${WECHAT_MCH_ID:-}
@@ -201,6 +226,7 @@ volumes:
   mysql_data:
   redis_data:
   es_data:
+  rabbitmq_data:
 
 networks:
   feige-net:

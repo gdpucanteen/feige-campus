@@ -1,16 +1,14 @@
 <template>
   <div class="builder-sidebar builder-sidebar--right">
     <div class="sidebar-title">
-      <span>属性配置</span>
+      <span>{{ t('属性配置') }}</span>
       <el-button
         v-if="selectedBlock"
         size="small"
         text
         type="danger"
         @click="$emit('close')"
-      >
-        关闭
-      </el-button>
+      >{{ t('关闭') }}</el-button>
     </div>
 
     <el-scrollbar
@@ -35,8 +33,8 @@
         <div class="props-visibility-row">
           <el-switch
             :model-value="!selectedBlock.props._hidden"
-            active-text="组件可见"
-            inactive-text="组件隐藏"
+            :active-text="t('组件可见')"
+            :inactive-text="t('组件隐藏')"
             size="small"
             @change="(val) => { updateProp('_hidden', !val); $emit('change') }"
           />
@@ -134,7 +132,7 @@
                   >
                     <el-input
                       :model-value="selectedBlock.props[prop.key]"
-                      placeholder="图片URL"
+                      :placeholder="t('图片URL')"
                       @update:model-value="(val) => updateProp(prop.key, val)"
                       @input="$emit('change')"
                     />
@@ -146,9 +144,7 @@
                       <el-button
                         size="small"
                         :icon="Upload"
-                      >
-                        上传图片
-                      </el-button>
+                      >{{ t('上传图片') }}</el-button>
                     </el-upload>
                     <el-image
                       v-if="selectedBlock.props[prop.key]"
@@ -191,10 +187,10 @@
 
         <el-collapse v-model="collapsedGroups">
           <el-collapse-item
-            name="页面设置"
-            title="页面设置"
+            :name="t('页面设置')"
+            :title="t('页面设置')"
           >
-            <el-form-item label="页面背景色">
+            <el-form-item :label="t('页面背景色')">
               <div class="color-row">
                 <el-color-picker v-model="pageBgColor" />
                 <el-input
@@ -221,15 +217,9 @@
           <Setting />
         </el-icon>
       </div>
-      <p class="props-empty-title">
-        选择组件以编辑
-      </p>
-      <p class="props-empty-desc">
-        从左侧组件库拖入或点击添加组件，
-      </p>
-      <p class="props-empty-desc">
-        然后在画布中选中即可编辑属性
-      </p>
+      <p class="props-empty-title">{{ t('选择组件以编辑') }}</p>
+      <p class="props-empty-desc">{{ t('从左侧组件库拖入或点击添加组件，') }}</p>
+      <p class="props-empty-desc">{{ t('然后在画布中选中即可编辑属性') }}</p>
       <div class="props-empty-tip">
         💡 提示：点击画布中的任意组件开始编辑
       </div>
@@ -249,7 +239,9 @@ import ListEditor from '../list-editor.vue'
 import IconPicker from '../icon-picker.vue'
 import LinkPicker from '../link-picker.vue'
 import RichTextEditor from '../rich-text-editor.vue'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const props = defineProps<{
   selectedBlock: BlockData | null
   pageBgColor: string
@@ -277,7 +269,7 @@ const groupedProps = computed(() => {
   const groups: { name: string; items: ComponentPropConfig[] }[] = []
   const groupMap: Record<string, ComponentPropConfig[]> = {}
   selectedBlockPropsConfig.value.forEach(prop => {
-    const g = prop.group || '基础'
+    const g = prop.group || t('基础')
     if (!groupMap[g]) groupMap[g] = []
     groupMap[g].push(prop)
   })
@@ -299,9 +291,9 @@ const handleImageUpload = async (options: { file: File }, propKey: string) => {
     if (props.selectedBlock) {
       props.selectedBlock.props[propKey] = url
     }
-    ElMessage.success('上传成功')
+    ElMessage.success(t('上传成功'))
   } catch {
-    ElMessage.error('上传失败')
+    ElMessage.error(t('上传失败'))
   }
 }
 

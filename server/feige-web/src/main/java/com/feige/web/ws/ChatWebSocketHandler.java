@@ -2,8 +2,8 @@ package com.feige.web.ws;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.feige.common.security.JwtUtils;
-import com.feige.service.entity.Chat;
-import com.feige.service.service.ChatService;
+import com.feige.service.domain.social.entity.Chat;
+import com.feige.service.domain.social.service.ChatService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jsoup.Jsoup;
@@ -13,8 +13,6 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
-
-import java.net.URI;
 
 import java.net.URI;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
@@ -61,7 +59,15 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             session.close(CloseStatus.NOT_ACCEPTABLE);
             return;
         }
-        // M6修复: 支持多设备连接 — 使用 sessionId 作为 key 的一部分
+        // M6修复: 关闭同一用户的旧连接, 避免孤儿Session内存泄漏
+        WebSocketSession existingSession = sessions.get(userId);
+        if (existingSession != null && existingSession.isOpen()) {
+            try {
+                existingSession.close(CloseStatus.NORMAL);
+            } catch (Exception e) {
+                log.warn("关闭旧WebSocket连接失败: userId={}, err={}", userId, e.getMessage());
+            }
+        }
         sessions.put(userId, session);
         lastActiveTime.put(userId, System.currentTimeMillis());
         log.info("WebSocket连接建立: userId={}, sessionId={}", userId, session.getId());

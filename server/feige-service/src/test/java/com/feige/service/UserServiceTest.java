@@ -1,8 +1,8 @@
 package com.feige.service;
 
 import com.feige.common.security.JwtUtils;
-import com.feige.service.entity.User;
-import com.feige.service.service.UserService;
+import com.feige.service.domain.user.entity.User;
+import com.feige.service.domain.user.service.UserService;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;

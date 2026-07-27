@@ -2,10 +2,10 @@ package com.feige.service;
 
 import com.feige.common.enums.ErrandOrderState;
 import com.feige.common.exception.BusinessException;
-import com.feige.service.entity.ErrandOrder;
-import com.feige.service.mapper.ErrandOrderMapper;
-import com.feige.service.service.WalletService;
-import com.feige.service.service.impl.ErrandOrderServiceImpl;
+import com.feige.service.domain.errand.entity.ErrandOrder;
+import com.feige.service.domain.errand.mapper.ErrandOrderMapper;
+import com.feige.service.domain.payment.service.WalletService;
+import com.feige.service.domain.errand.service.impl.ErrandOrderServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;

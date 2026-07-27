@@ -2,6 +2,7 @@ package com.feige.common.exception;
 
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.ErrorCode;
+import com.feige.common.utils.MessageUtils;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
@@ -26,6 +27,8 @@ import java.util.stream.Collectors;
 /**
  * 全局异常处理器
  * 统一异常处理，替代旧系统中Controller各自try-catch的混乱做法
+ * <p>
+ * i18n: 所有面向用户的消息均通过 MessageUtils 解析，根据 Accept-Language 头返回对应语言。
  */
 @Slf4j
 @RestControllerAdvice
@@ -39,7 +42,21 @@ public class GlobalExceptionHandler {
     public ResponseEntity<CommonResult<?>> handleBusinessException(BusinessException e, HttpServletRequest request) {
         HttpStatus httpStatus = resolveHttpStatus(e.getCode());
         log.warn("业务异常: {} | path={} | message={} | httpStatus={}", e.getCode(), request.getRequestURI(), e.getMessage(), httpStatus.value());
-        return ResponseEntity.status(httpStatus).body(CommonResult.fail(e.getCode(), e.getMessage()));
+        // i18n: 如果异常携带了 ErrorCode, 则用 messageKey 翻译; 否则用原始 message
+        String i18nMessage = resolveI18nMessage(e);
+        return ResponseEntity.status(httpStatus).body(CommonResult.fail(e.getCode(), i18nMessage));
+    }
+
+    /**
+     * i18n: 优先使用 ErrorCode.messageKey 翻译; 若 BusinessException 未携带 ErrorCode 则降级为原始 message
+     */
+    private String resolveI18nMessage(BusinessException e) {
+        ErrorCode errorCode = ErrorCode.fromCode(e.getCode());
+        if (errorCode != ErrorCode.SYSTEM_ERROR) {
+            return MessageUtils.get(errorCode.getMessageKey());
+        }
+        // 降级: 无法匹配 ErrorCode 的自定义 code，直接返回原始 message
+        return e.getMessage();
     }
 
     /**
@@ -101,7 +118,7 @@ public class GlobalExceptionHandler {
                 .map(f -> f.getField() + ": " + f.getDefaultMessage())
                 .collect(Collectors.joining("; "));
         log.warn("参数校验失败: {}", message);
-        return CommonResult.fail(ErrorCode.VALIDATION_ERROR, message);
+        return CommonResult.fail(ErrorCode.VALIDATION_ERROR.getCode(), MessageUtils.get(ErrorCode.VALIDATION_ERROR.getMessageKey()) + ": " + message);
     }
 
     /**
@@ -113,7 +130,7 @@ public class GlobalExceptionHandler {
         String message = e.getFieldErrors().stream()
                 .map(f -> f.getField() + ": " + f.getDefaultMessage())
                 .collect(Collectors.joining("; "));
-        return CommonResult.fail(ErrorCode.VALIDATION_ERROR, message);
+        return CommonResult.fail(ErrorCode.VALIDATION_ERROR.getCode(), MessageUtils.get(ErrorCode.VALIDATION_ERROR.getMessageKey()) + ": " + message);
     }
 
     /**
@@ -125,7 +142,7 @@ public class GlobalExceptionHandler {
         String message = e.getConstraintViolations().stream()
                 .map(ConstraintViolation::getMessage)
                 .collect(Collectors.joining("; "));
-        return CommonResult.fail(ErrorCode.VALIDATION_ERROR, message);
+        return CommonResult.fail(ErrorCode.VALIDATION_ERROR.getCode(), MessageUtils.get(ErrorCode.VALIDATION_ERROR.getMessageKey()) + ": " + message);
     }
 
     /**
@@ -134,7 +151,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MissingServletRequestParameterException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public CommonResult<?> handleMissingParam(MissingServletRequestParameterException e) {
-        return CommonResult.fail(ErrorCode.BAD_REQUEST, "缺少必要参数: " + e.getParameterName());
+        return CommonResult.fail(ErrorCode.BAD_REQUEST.getCode(), MessageUtils.get("common.missing_param", e.getParameterName()));
     }
 
     /**
@@ -143,7 +160,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     @ResponseStatus(HttpStatus.METHOD_NOT_ALLOWED)
     public CommonResult<?> handleMethodNotAllowed(HttpRequestMethodNotSupportedException e) {
-        return CommonResult.fail(ErrorCode.METHOD_NOT_ALLOWED, "请求方法不支持: " + e.getMethod());
+        return CommonResult.fail(ErrorCode.METHOD_NOT_ALLOWED.getCode(), MessageUtils.get("common.method_not_supported", e.getMethod()));
     }
 
     /**
@@ -152,7 +169,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(NoHandlerFoundException.class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
     public CommonResult<?> handleNotFound(NoHandlerFoundException e) {
-        return CommonResult.fail(ErrorCode.NOT_FOUND, "请求的资源不存在");
+        return CommonResult.fail(ErrorCode.NOT_FOUND.getCode(), MessageUtils.get("common.resource_not_found"));
     }
 
     /**
@@ -163,7 +180,7 @@ public class GlobalExceptionHandler {
     public CommonResult<?> handleAuthenticationException(AuthenticationException e) {
         // 安全修复: 不泄露具体认证异常信息
         log.warn("认证异常: {}", e.getMessage());
-        return CommonResult.fail(ErrorCode.UNAUTHORIZED, "认证失败，请重新登录");
+        return CommonResult.fail(ErrorCode.UNAUTHORIZED.getCode(), MessageUtils.get("common.auth_failed"));
     }
 
     /**
@@ -172,7 +189,7 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(AccessDeniedException.class)
     @ResponseStatus(HttpStatus.FORBIDDEN)
     public CommonResult<?> handleAccessDeniedException(AccessDeniedException e) {
-        return CommonResult.fail(ErrorCode.FORBIDDEN);
+        return CommonResult.fail(ErrorCode.FORBIDDEN.getCode(), MessageUtils.get(ErrorCode.FORBIDDEN.getMessageKey()));
     }
 
     /**
@@ -182,7 +199,7 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.CONFLICT)
     public CommonResult<?> handleDuplicateKeyException(DuplicateKeyException e) {
         log.warn("唯一约束冲突: {}", e.getMessage());
-        return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "操作冲突，请勿重复提交");
+        return CommonResult.fail(ErrorCode.VALIDATION_ERROR.getCode(), MessageUtils.get("common.duplicate_submit"));
     }
 
     /**
@@ -192,6 +209,6 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public CommonResult<?> handleException(Exception e, HttpServletRequest request) {
         log.error("系统异常: path={} | error={}", request.getRequestURI(), e.getMessage(), e);
-        return CommonResult.fail(ErrorCode.SYSTEM_ERROR, "系统内部错误，请稍后重试");
+        return CommonResult.fail(ErrorCode.SYSTEM_ERROR.getCode(), MessageUtils.get("common.system_error_retry"));
     }
 }

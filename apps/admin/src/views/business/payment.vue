@@ -1,7 +1,7 @@
 <template>
   <div>
     <div class="page-header">
-      <h2>支付/财务</h2>
+      <h2>{{ t('支付/财务') }}</h2>
     </div>
     <el-row
       :gutter="16"
@@ -10,7 +10,7 @@
       <el-col :span="6">
         <el-card shadow="hover">
           <el-statistic
-            title="今日收入"
+            :title="t('今日收入')"
             :value="stats.todayIncome || 0"
             prefix="¥"
             :precision="2"
@@ -20,7 +20,7 @@
       <el-col :span="6">
         <el-card shadow="hover">
           <el-statistic
-            title="今日支出"
+            :title="t('今日支出')"
             :value="stats.todayExpense || 0"
             prefix="¥"
             :precision="2"
@@ -30,7 +30,7 @@
       <el-col :span="6">
         <el-card shadow="hover">
           <el-statistic
-            title="待处理退款"
+            :title="t('待处理退款')"
             :value="stats.pendingRefunds || 0"
           />
         </el-card>
@@ -38,7 +38,7 @@
       <el-col :span="6">
         <el-card shadow="hover">
           <el-statistic
-            title="本月总额"
+            :title="t('本月总额')"
             :value="stats.monthTotal || 0"
             prefix="¥"
             :precision="2"
@@ -54,19 +54,19 @@
     >
       <el-table-column
         prop="orderNumber"
-        label="订单号"
+        :label="t('订单号')"
         width="200"
         show-overflow-tooltip
       />
       <el-table-column
         prop="title"
-        label="商品"
+        :label="t('商品')"
         min-width="150"
         show-overflow-tooltip
       />
       <el-table-column
         prop="amount"
-        label="金额"
+        :label="t('金额')"
         width="100"
       >
         <template #default="{ row }">
@@ -75,29 +75,29 @@
       </el-table-column>
       <el-table-column
         prop="payType"
-        label="支付方式"
+        :label="t('支付方式')"
         width="100"
       />
       <el-table-column
         prop="state"
-        label="状态"
+        :label="t('状态')"
         width="100"
       >
         <template #default="{ row }">
           <el-tag :type="row.state === 1 ? 'success' : 'warning'">
-            {{ row.state === 1 ? '已支付' : '待支付' }}
+            {{ row.state === 1 ? t('已支付') : t('待支付') }}
           </el-tag>
         </template>
       </el-table-column>
       <el-table-column
         prop="createTime"
-        label="时间"
+        :label="t('时间')"
         width="180"
       />
     </el-table>
     <el-empty
       v-if="!loading && tableData.length === 0"
-      description="暂无支付记录"
+      :description="t('暂无支付记录')"
     />
     <div style="display:flex;justify-content:flex-end;margin-top:16px">
       <el-pagination
@@ -117,6 +117,8 @@ import { ref, reactive, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { adminApi } from '@/api'
 import type { TableRecord } from '@/api'
+import { useI18n } from 'vue-i18n'
+const { t } = useI18n()
 const loading = ref(false)
 const tableData = ref<TableRecord[]>([])
 const stats = reactive<Record<string, number>>({})
@@ -128,7 +130,7 @@ const loadData = async () => {
   try {
     const [list, s] = await Promise.all([adminApi.getPayments({ page: page.value, pageSize: pageSize.value }), adminApi.getPaymentStats()])
     tableData.value = list.list; total.value = list.total || 0; Object.assign(stats, s)
-  } catch { ElMessage.error('加载失败') } finally { loading.value = false }
+  } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
 }
 onMounted(loadData)
 </script>

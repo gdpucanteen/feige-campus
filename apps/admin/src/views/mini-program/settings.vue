@@ -1,8 +1,8 @@
 <template>
   <div class="mp-settings">
     <div class="page-header">
-      <h2>小程序设置</h2>
-      <el-button type="primary" :loading="saving" @click="handleSave">保存配置</el-button>
+      <h2>{{ t('小程序设置') }}</h2>
+      <el-button type="primary" :loading="saving" @click="handleSave">{{ t('保存配置') }}</el-button>
     </div>
 
     <!-- 账户概览 -->
@@ -14,8 +14,8 @@
               <el-icon :size="28" color="#4caf50"><Connection /></el-icon>
             </div>
             <div class="stat-card__info">
-              <div class="stat-card__value">{{ accountInfo.nickname || '未连接' }}</div>
-              <div class="stat-card__label">小程序名称</div>
+              <div class="stat-card__value">{{ accountInfo.nickname || t('未连接') }}</div>
+              <div class="stat-card__label">{{ t('小程序名称') }}</div>
             </div>
           </div>
         </el-card>
@@ -28,7 +28,7 @@
             </div>
             <div class="stat-card__info">
               <div class="stat-card__value">{{ currentVersion || '—' }}</div>
-              <div class="stat-card__label">当前线上版本</div>
+              <div class="stat-card__label">{{ t('当前线上版本') }}</div>
             </div>
           </div>
         </el-card>
@@ -43,7 +43,7 @@
               <div class="stat-card__value">
                 <el-tag :type="statusType" size="small">{{ statusText }}</el-tag>
               </div>
-              <div class="stat-card__label">审核状态</div>
+              <div class="stat-card__label">{{ t('审核状态') }}</div>
             </div>
           </div>
         </el-card>
@@ -56,9 +56,9 @@
         <el-card>
           <template #header>
             <div class="card-header">
-              <span>基础配置</span>
-              <el-tag type="success" size="small" v-if="connected">已对接微信公众平台</el-tag>
-              <el-tag type="danger" size="small" v-else>未连接</el-tag>
+              <span>{{ t('基础配置') }}</span>
+              <el-tag type="success" size="small" v-if="connected">{{ t('已对接微信公众平台') }}</el-tag>
+              <el-tag type="danger" size="small" v-else>{{ t('未连接') }}</el-tag>
             </div>
           </template>
           <el-form :model="form" label-width="120px" label-position="right">
@@ -68,29 +68,29 @@
               </el-input>
             </el-form-item>
             <el-form-item label="AppSecret">
-              <el-input v-model="form.appSecret" type="password" show-password placeholder="请输入 AppSecret" clearable />
+              <el-input v-model="form.appSecret" type="password" show-password :placeholder="t('请输入 AppSecret')" clearable />
             </el-form-item>
-            <el-form-item label="小程序名称">
-              <el-input v-model="form.name" placeholder="肥哥校园" clearable />
+            <el-form-item :label="t('小程序名称')">
+              <el-input v-model="form.name" :placeholder="t('肥哥校园')" clearable />
             </el-form-item>
-            <el-form-item label="小程序简介">
-              <el-input v-model="form.description" type="textarea" :rows="3" placeholder="一句话描述你的小程序" />
+            <el-form-item :label="t('小程序简介')">
+              <el-input v-model="form.description" type="textarea" :rows="3" :placeholder="t('一句话描述你的小程序')" />
             </el-form-item>
-            <el-form-item label="原始ID">
+            <el-form-item :label="t('原始ID')">
               <el-input v-model="form.originalId" placeholder="gh_xxxx" clearable />
             </el-form-item>
-            <el-divider content-position="left">服务器域名</el-divider>
-            <el-form-item label="request 域名">
+            <el-divider content-position="left">{{ t('服务器域名') }}</el-divider>
+            <el-form-item :label="t('request 域名')">
               <el-input v-model="form.requestDomain" placeholder="https://api.feige.com" clearable />
             </el-form-item>
-            <el-form-item label="uploadFile 域名">
+            <el-form-item :label="t('uploadFile 域名')">
               <el-input v-model="form.uploadDomain" placeholder="https://upload.feige.com" clearable />
             </el-form-item>
-            <el-form-item label="downloadFile 域名">
+            <el-form-item :label="t('downloadFile 域名')">
               <el-input v-model="form.downloadDomain" placeholder="https://cdn.feige.com" clearable />
             </el-form-item>
-            <el-form-item label="WebSocket 域名">
-              <el-input v-model="form.wsDomain" placeholder="wss://ws.feige.com（选填）" clearable />
+            <el-form-item :label="t('WebSocket 域名')">
+              <el-input v-model="form.wsDomain" :placeholder="t('wss://ws.feige.com（选填）')" clearable />
             </el-form-item>
           </el-form>
         </el-card>
@@ -102,23 +102,19 @@
         <el-card class="mb-20">
           <template #header>
             <div class="card-header">
-              <span>版本管理</span>
+              <span>{{ t('版本管理') }}</span>
               <el-button size="small" :icon="Refresh" circle @click="loadVersions" />
             </div>
           </template>
           <div class="version-actions">
             <el-button type="primary" :loading="uploading" @click="showUploadDialog = true">
-              <el-icon><Upload /></el-icon> 上传代码
-            </el-button>
+              <el-icon><Upload /></el-icon>{{ t('上传代码') }}</el-button>
             <el-button type="warning" :loading="auditing" @click="handleSubmitAudit">
-              <el-icon><Stamp /></el-icon> 提交审核
-            </el-button>
+              <el-icon><Stamp /></el-icon>{{ t('提交审核') }}</el-button>
             <el-button type="success" :loading="releasing" @click="handleRelease">
-              <el-icon><Promotion /></el-icon> 发布上线
-            </el-button>
+              <el-icon><Promotion /></el-icon>{{ t('发布上线') }}</el-button>
             <el-button :loading="reverting" @click="handleRevert">
-              <el-icon><RefreshLeft /></el-icon> 版本回退
-            </el-button>
+              <el-icon><RefreshLeft /></el-icon>{{ t('版本回退') }}</el-button>
           </div>
 
           <el-timeline class="version-timeline">
@@ -136,32 +132,32 @@
               </div>
             </el-timeline-item>
           </el-timeline>
-          <el-empty v-if="versions.length === 0" description="暂无版本记录" :image-size="60" />
+          <el-empty v-if="versions.length === 0" :description="t('暂无版本记录')" :image-size="60" />
         </el-card>
 
         <!-- 二维码预览 -->
         <el-card>
-          <template #header><span>小程序码</span></template>
+          <template #header><span>{{ t('小程序码') }}</span></template>
           <div class="qrcode-section">
             <div class="qrcode-item">
               <div class="qrcode-box">
                 <el-image v-if="trialQrcode" :src="trialQrcode" fit="contain" style="width: 120px; height: 120px" />
                 <div v-else class="qrcode-placeholder" @click="loadTrialQrcode">
                   <el-icon :size="32"><Refresh /></el-icon>
-                  <span>点击加载</span>
+                  <span>{{ t('点击加载') }}</span>
                 </div>
               </div>
-              <span class="qrcode-label">体验版</span>
+              <span class="qrcode-label">{{ t('体验版') }}</span>
             </div>
             <div class="qrcode-item">
               <div class="qrcode-box">
                 <el-image v-if="releaseQrcode" :src="releaseQrcode" fit="contain" style="width: 120px; height: 120px" />
                 <div v-else class="qrcode-placeholder" @click="loadReleaseQrcode">
                   <el-icon :size="32"><Refresh /></el-icon>
-                  <span>点击加载</span>
+                  <span>{{ t('点击加载') }}</span>
                 </div>
               </div>
-              <span class="qrcode-label">线上版</span>
+              <span class="qrcode-label">{{ t('线上版') }}</span>
             </div>
           </div>
         </el-card>
@@ -169,18 +165,18 @@
     </el-row>
 
     <!-- 上传代码弹窗 -->
-    <el-dialog v-model="showUploadDialog" title="上传代码" width="420px">
+    <el-dialog v-model="showUploadDialog" :title="t('上传代码')" width="420px">
       <el-form label-width="80px">
-        <el-form-item label="版本号">
-          <el-input v-model="uploadForm.version" placeholder="如 1.2.0" />
+        <el-form-item :label="t('版本号')">
+          <el-input v-model="uploadForm.version" :placeholder="t('如 1.2.0')" />
         </el-form-item>
-        <el-form-item label="描述">
-          <el-input v-model="uploadForm.description" type="textarea" :rows="3" placeholder="本次更新内容" />
+        <el-form-item :label="t('描述')">
+          <el-input v-model="uploadForm.description" type="textarea" :rows="3" :placeholder="t('本次更新内容')" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="showUploadDialog = false">取消</el-button>
-        <el-button type="primary" :loading="uploading" @click="handleUpload">确认上传</el-button>
+        <el-button @click="showUploadDialog = false">{{ t('取消') }}</el-button>
+        <el-button type="primary" :loading="uploading" @click="handleUpload">{{ t('确认上传') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -191,7 +187,9 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh, Upload, Stamp, Promotion, RefreshLeft, Key, Connection, Monitor } from '@element-plus/icons-vue'
 import { miniAppApi } from '@/api'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 // 表单数据
 const form = reactive({
   appId: '',
@@ -216,8 +214,8 @@ const statusType = computed(() => {
   return (map[auditStatus.value] || 'info') as any
 })
 const statusText = computed(() => {
-  const map: Record<number, string> = { 0: '暂无提审', 1: '审核中', 2: '审核通过', 3: '审核驳回' }
-  return map[auditStatus.value] || '未知'
+  const map: Record<number, string> = { 0: t('暂无提审'), 1: t('审核中'), 2: t('审核通过'), 3: t('审核驳回') }
+  return map[auditStatus.value] || t('未知')
 })
 
 // 版本管理
@@ -263,7 +261,7 @@ const loadVersions = async () => {
     versions.value = (res || []).map((v: any) => ({
       ...v,
       statusType: v.status === 'release' ? 'success' : v.status === 'audit' ? 'warning' : 'info',
-      statusText: v.status === 'release' ? '已上线' : v.status === 'audit' ? '审核中' : v.status === 'trial' ? '体验版' : '开发版',
+      statusText: v.status === 'release' ? t('已上线') : v.status === 'audit' ? t('审核中') : v.status === 'trial' ? t('体验版') : t('开发版'),
     }))
   } catch { versions.value = [] }
 }
@@ -272,67 +270,67 @@ const handleSave = async () => {
   saving.value = true
   try {
     await miniAppApi.saveConfig({ ...form })
-    ElMessage.success('配置已保存')
+    ElMessage.success(t('配置已保存'))
     connected.value = !!(form.appId && form.appSecret)
-  } catch { ElMessage.error('保存失败') } finally { saving.value = false }
+  } catch { ElMessage.error(t('保存失败')) } finally { saving.value = false }
 }
 
 const handleUpload = async () => {
-  if (!uploadForm.version) { ElMessage.warning('请输入版本号'); return }
+  if (!uploadForm.version) { ElMessage.warning(t('请输入版本号')); return }
   uploading.value = true
   try {
     await miniAppApi.uploadCode({ ...uploadForm })
-    ElMessage.success('代码上传成功，已生成体验版')
+    ElMessage.success(t('代码上传成功，已生成体验版'))
     showUploadDialog.value = false
     loadVersions()
-  } catch { ElMessage.error('上传失败') } finally { uploading.value = false }
+  } catch { ElMessage.error(t('上传失败')) } finally { uploading.value = false }
 }
 
 const handleSubmitAudit = async () => {
-  await ElMessageBox.confirm('确认提交审核？提交后代码将由微信团队审核。', '提交审核', { type: 'info' })
+  await ElMessageBox.confirm(t('确认提交审核？提交后代码将由微信团队审核。'), t('提交审核'), { type: 'info' })
   auditing.value = true
   try {
     await miniAppApi.submitAudit()
-    ElMessage.success('已提交审核')
+    ElMessage.success(t('已提交审核'))
     auditStatus.value = 1
     loadVersions()
-  } catch { ElMessage.error('提交失败') } finally { auditing.value = false }
+  } catch { ElMessage.error(t('提交失败')) } finally { auditing.value = false }
 }
 
 const handleRelease = async () => {
-  await ElMessageBox.confirm('确认发布上线？发布后所有用户将使用新版本。', '发布上线', { type: 'warning' })
+  await ElMessageBox.confirm(t('确认发布上线？发布后所有用户将使用新版本。'), t('发布上线'), { type: 'warning' })
   releasing.value = true
   try {
     await miniAppApi.release()
-    ElMessage.success('发布成功！')
+    ElMessage.success(t('发布成功！'))
     loadAccountInfo()
     loadVersions()
-  } catch { ElMessage.error('发布失败') } finally { releasing.value = false }
+  } catch { ElMessage.error(t('发布失败')) } finally { releasing.value = false }
 }
 
 const handleRevert = async () => {
-  await ElMessageBox.confirm('确认回退到上一个线上版本？', '版本回退', { type: 'warning' })
+  await ElMessageBox.confirm(t('确认回退到上一个线上版本？'), t('版本回退'), { type: 'warning' })
   reverting.value = true
   try {
     await miniAppApi.revert()
-    ElMessage.success('已回退')
+    ElMessage.success(t('已回退'))
     loadAccountInfo()
     loadVersions()
-  } catch { ElMessage.error('回退失败') } finally { reverting.value = false }
+  } catch { ElMessage.error(t('回退失败')) } finally { reverting.value = false }
 }
 
 const loadTrialQrcode = async () => {
   try {
     const res = await miniAppApi.getTrialQrcode()
     trialQrcode.value = res.url
-  } catch { ElMessage.warning('暂无体验版') }
+  } catch { ElMessage.warning(t('暂无体验版')) }
 }
 
 const loadReleaseQrcode = async () => {
   try {
     const res = await miniAppApi.getReleaseQrcode()
     releaseQrcode.value = res.url
-  } catch { ElMessage.warning('暂无线上版') }
+  } catch { ElMessage.warning(t('暂无线上版')) }
 }
 </script>
 

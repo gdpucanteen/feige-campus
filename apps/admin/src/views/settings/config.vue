@@ -1,36 +1,36 @@
 <template>
   <div>
     <div class="page-header">
-      <h2>系统配置</h2>
+      <h2>{{ t('系统配置') }}</h2>
     </div>
     <el-tabs
       v-model="activeTab"
       tab-position="left"
     >
       <el-tab-pane
-        label="基本配置"
+        :label="t('基本配置')"
         name="basic"
       >
         <el-form
           label-width="160px"
           style="max-width: 600px"
         >
-          <el-form-item label="系统名称">
+          <el-form-item :label="t('系统名称')">
             <el-input v-model="config.systemName" />
           </el-form-item>
-          <el-form-item label="系统版本">
+          <el-form-item :label="t('系统版本')">
             <el-input v-model="config.version" />
           </el-form-item>
-          <el-form-item label="客服QQ">
+          <el-form-item :label="t('客服QQ')">
             <el-input v-model="config.qq" />
           </el-form-item>
-          <el-form-item label="客服微信">
+          <el-form-item :label="t('客服微信')">
             <el-input v-model="config.wechat" />
           </el-form-item>
-          <el-form-item label="联系电话">
+          <el-form-item :label="t('联系电话')">
             <el-input v-model="config.phone" />
           </el-form-item>
-          <el-form-item label="系统Logo">
+          <el-form-item :label="t('系统Logo')">
             <ImageUpload v-model="config.logo" />
           </el-form-item>
           <el-form-item>
@@ -38,42 +38,40 @@
               type="primary"
               :loading="saving"
               @click="handleSave"
-            >
-              保存配置
-            </el-button>
+            >{{ t('保存配置') }}</el-button>
           </el-form-item>
         </el-form>
       </el-tab-pane>
       <el-tab-pane
-        label="安全配置"
+        :label="t('安全配置')"
         name="security"
       >
         <el-form
           label-width="160px"
           style="max-width: 600px"
         >
-          <el-form-item label="登录失败锁定">
+          <el-form-item :label="t('登录失败锁定')">
             <el-switch v-model="config.loginLock" />
           </el-form-item>
-          <el-form-item label="最大失败次数">
+          <el-form-item :label="t('最大失败次数')">
             <el-input-number
               v-model="config.maxLoginFail"
               :min="3"
               :max="10"
             />
           </el-form-item>
-          <el-form-item label="Token有效期(分钟)">
+          <el-form-item :label="t('Token有效期(分钟)')">
             <el-input-number
               v-model="config.tokenExpire"
               :min="30"
             />
           </el-form-item>
-          <el-form-item label="IP白名单">
+          <el-form-item :label="t('IP白名单')">
             <el-input
               v-model="config.ipWhitelist"
               type="textarea"
               :rows="3"
-              placeholder="每行一个IP"
+              :placeholder="t('每行一个IP')"
             />
           </el-form-item>
           <el-form-item>
@@ -81,24 +79,22 @@
               type="primary"
               :loading="saving"
               @click="handleSave"
-            >
-              保存配置
-            </el-button>
+            >{{ t('保存配置') }}</el-button>
           </el-form-item>
         </el-form>
       </el-tab-pane>
       <el-tab-pane
-        label="AI配置"
+        :label="t('AI配置')"
         name="ai"
       >
         <el-form
           label-width="160px"
           style="max-width: 600px"
         >
-          <el-form-item label="AI开关">
+          <el-form-item :label="t('AI开关')">
             <el-switch v-model="config.aiEnabled" />
           </el-form-item>
-          <el-form-item label="模型">
+          <el-form-item :label="t('模型')">
             <el-input v-model="config.aiModel" />
           </el-form-item>
           <el-form-item label="API Key">
@@ -108,7 +104,7 @@
               show-password
             />
           </el-form-item>
-          <el-form-item label="每日Token限制">
+          <el-form-item :label="t('每日Token限制')">
             <el-input-number
               v-model="config.aiTokenLimit"
               :min="0"
@@ -119,14 +115,12 @@
               type="primary"
               :loading="saving"
               @click="handleSave"
-            >
-              保存配置
-            </el-button>
+            >{{ t('保存配置') }}</el-button>
           </el-form-item>
         </el-form>
       </el-tab-pane>
       <el-tab-pane
-        label="系统监控"
+        :label="t('系统监控')"
         name="monitor"
       >
         <el-row
@@ -136,7 +130,7 @@
           <el-col :span="6">
             <el-card shadow="hover">
               <el-statistic
-                title="CPU使用率"
+                :title="t('CPU使用率')"
                 :value="monitor.cpuUsage || 0"
                 suffix="%"
               />
@@ -145,7 +139,7 @@
           <el-col :span="6">
             <el-card shadow="hover">
               <el-statistic
-                title="内存使用率"
+                :title="t('内存使用率')"
                 :value="monitor.memoryUsage || 0"
                 suffix="%"
               />
@@ -154,7 +148,7 @@
           <el-col :span="6">
             <el-card shadow="hover">
               <el-statistic
-                title="磁盘使用率"
+                :title="t('磁盘使用率')"
                 :value="monitor.diskUsage || 0"
                 suffix="%"
               />
@@ -163,7 +157,7 @@
           <el-col :span="6">
             <el-card shadow="hover">
               <el-statistic
-                title="在线用户"
+                :title="t('在线用户')"
                 :value="monitor.onlineUsers || 0"
               />
             </el-card>
@@ -174,35 +168,29 @@
             :icon="Refresh"
             :loading="monitorLoading"
             @click="loadMonitor"
-          >
-            刷新
-          </el-button>
+          >{{ t('刷新') }}</el-button>
         </div>
       </el-tab-pane>
       <!-- 修复V5: BbsConfig 管理页面 -->
       <el-tab-pane
-        label="BBS配置"
+        :label="t('BBS配置')"
         name="bbsconfig"
       >
         <div style="margin-bottom: 16px">
           <el-input
             v-model="bbsConfigFilter.schoolId"
-            placeholder="学校ID (留空=全站默认)"
+            :placeholder="t('学校ID (留空=全站默认)')"
             style="width: 200px; margin-right: 8px"
             clearable
           />
           <el-button
             type="primary"
             @click="loadBbsConfigs"
-          >
-            查询配置
-          </el-button>
+          >{{ t('查询配置') }}</el-button>
           <el-button
             type="success"
             @click="showAddBbsConfig = true"
-          >
-            新增配置
-          </el-button>
+          >{{ t('新增配置') }}</el-button>
         </div>
         <el-table
           v-loading="bbsConfigLoading"
@@ -212,27 +200,27 @@
         >
           <el-table-column
             prop="configKey"
-            label="配置键"
+            :label="t('配置键')"
             width="200"
           />
           <el-table-column
             prop="configValue"
-            label="配置值"
+            :label="t('配置值')"
             show-overflow-tooltip
           />
           <el-table-column
             prop="schoolId"
-            label="学校ID"
+            :label="t('学校ID')"
             width="100"
           />
           <el-table-column
             prop="description"
-            label="描述"
+            :label="t('描述')"
             width="200"
             show-overflow-tooltip
           />
           <el-table-column
-            label="操作"
+            :label="t('操作')"
             width="150"
             fixed="right"
           >
@@ -240,16 +228,12 @@
               <el-button
                 size="small"
                 @click="editBbsConfig(row)"
-              >
-                编辑
-              </el-button>
+              >{{ t('编辑') }}</el-button>
               <el-button
                 size="small"
                 type="danger"
                 @click="deleteBbsConfig(row)"
-              >
-                删除
-              </el-button>
+              >{{ t('删除') }}</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -257,44 +241,40 @@
         <!-- 新增/编辑对话框 -->
         <el-dialog
           v-model="showAddBbsConfig"
-          :title="editingBbsConfig.id ? '编辑配置' : '新增配置'"
+          :title="editingBbsConfig.id ? t('编辑配置') : t('新增配置')"
           width="600px"
         >
           <el-form label-width="100px">
-            <el-form-item label="配置键">
+            <el-form-item :label="t('配置键')">
               <el-input
                 v-model="editingBbsConfig.configKey"
                 :disabled="!!editingBbsConfig.id"
               />
             </el-form-item>
-            <el-form-item label="配置值">
+            <el-form-item :label="t('配置值')">
               <el-input
                 v-model="editingBbsConfig.configValue"
                 type="textarea"
                 :rows="4"
               />
             </el-form-item>
-            <el-form-item label="学校ID">
+            <el-form-item :label="t('学校ID')">
               <el-input
                 v-model="editingBbsConfig.schoolId"
-                placeholder="0=全站默认"
+                :placeholder="t('0=全站默认')"
               />
             </el-form-item>
-            <el-form-item label="描述">
+            <el-form-item :label="t('描述')">
               <el-input v-model="editingBbsConfig.description" />
             </el-form-item>
           </el-form>
           <template #footer>
-            <el-button @click="showAddBbsConfig = false">
-              取消
-            </el-button>
+            <el-button @click="showAddBbsConfig = false">{{ t('取消') }}</el-button>
             <el-button
               type="primary"
               :loading="bbsConfigSaving"
               @click="saveBbsConfig"
-            >
-              保存
-            </el-button>
+            >{{ t('保存') }}</el-button>
           </template>
         </el-dialog>
       </el-tab-pane>
@@ -308,11 +288,13 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi, configApi } from '@/api'
 import type { TableRecord } from '@/api'
 import ImageUpload from '@/components/ImageUpload.vue'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const activeTab = ref('basic')
 const saving = ref(false)
 const config = reactive({
-  systemName: '肥哥校园', version: '2.0.0', qq: '', wechat: '', phone: '', logo: '',
+  systemName: t('肥哥校园'), version: '2.0.0', qq: '', wechat: '', phone: '', logo: '',
   loginLock: true, maxLoginFail: 5, tokenExpire: 120, ipWhitelist: '',
   aiEnabled: true, aiModel: 'gpt-4o', aiApiKey: '', aiTokenLimit: 100000,
 })
@@ -351,8 +333,8 @@ const handleSave = async () => {
     if (!submitData.aiApiKey) delete submitData.aiApiKey
     if (!submitData.ipWhitelist) delete submitData.ipWhitelist
     await configApi.save(submitData)
-    ElMessage.success('配置保存成功')
-  } catch { ElMessage.error('保存失败') } finally { saving.value = false }
+    ElMessage.success(t('配置保存成功'))
+  } catch { ElMessage.error(t('保存失败')) } finally { saving.value = false }
 }
 
 onMounted(() => { loadConfig(); loadMonitor() })
@@ -374,8 +356,8 @@ const loadBbsConfigs = async () => {
     })
     const data = await res.json()
     if (data.code === 200) bbsConfigList.value = data.data || []
-    else ElMessage.error(data.message || '加载失败')
-  } catch { ElMessage.error('加载配置失败') } finally { bbsConfigLoading.value = false }
+    else ElMessage.error(data.message || t('加载失败'))
+  } catch { ElMessage.error(t('加载配置失败')) } finally { bbsConfigLoading.value = false }
 }
 
 const editBbsConfig = (row: TableRecord) => {
@@ -384,7 +366,7 @@ const editBbsConfig = (row: TableRecord) => {
 }
 
 const saveBbsConfig = async () => {
-  if (!editingBbsConfig.configKey) { ElMessage.warning('请输入配置键'); return }
+  if (!editingBbsConfig.configKey) { ElMessage.warning(t('请输入配置键')); return }
   bbsConfigSaving.value = true
   try {
     const params = new URLSearchParams()
@@ -400,22 +382,22 @@ const saveBbsConfig = async () => {
       body: params.toString(),
     })
     const data = await res.json()
-    if (data.code === 200) { ElMessage.success('保存成功'); showAddBbsConfig.value = false; loadBbsConfigs() }
-    else ElMessage.error(data.message || '保存失败')
-  } catch { ElMessage.error('保存失败') } finally { bbsConfigSaving.value = false }
+    if (data.code === 200) { ElMessage.success(t('保存成功')); showAddBbsConfig.value = false; loadBbsConfigs() }
+    else ElMessage.error(data.message || t('保存失败'))
+  } catch { ElMessage.error(t('保存失败')) } finally { bbsConfigSaving.value = false }
 }
 
 const deleteBbsConfig = async (row: TableRecord) => {
   try {
-    await ElMessageBox.confirm(`确认删除配置 ${row.configKey}?`, '提示', { type: 'warning' })
+    await ElMessageBox.confirm(`确认删除配置 ${row.configKey}?`, t('提示'), { type: 'warning' })
     const params = row.schoolId ? `?schoolId=${row.schoolId}` : ''
     const res = await fetch(`${import.meta.env.VITE_API_BASE || ''}/v1/common/admin/config/${row.configKey}${params}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${localStorage.getItem('admin_token') || ''}` },
     })
     const data = await res.json()
-    if (data.code === 200) { ElMessage.success('删除成功'); loadBbsConfigs() }
-    else ElMessage.error(data.message || '删除失败')
+    if (data.code === 200) { ElMessage.success(t('删除成功')); loadBbsConfigs() }
+    else ElMessage.error(data.message || t('删除失败'))
   } catch { /* cancelled */ }
 }
 </script>

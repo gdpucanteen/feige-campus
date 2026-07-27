@@ -119,6 +119,7 @@ async function rawRequest<T>(url: string, method: string, data?: unknown): Promi
     header['Content-Type'] = 'application/json'
   }
   if (adminToken) header['Authorization'] = `Bearer ${adminToken}`
+  header['Accept-Language'] = localStorage.getItem('lang') || 'zh-CN'
 
   const controller = new AbortController()
   const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT)
@@ -174,6 +175,7 @@ export async function request<T = unknown>(config: {
     header['Content-Type'] = 'application/json'
   }
   if (adminToken) header['Authorization'] = `Bearer ${adminToken}`
+  header['Accept-Language'] = localStorage.getItem('lang') || 'zh-CN'
 
   const fetchWithTimeout = (): Promise<Response> => {
     const controller = new AbortController()

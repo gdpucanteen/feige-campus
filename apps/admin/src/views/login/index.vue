@@ -8,12 +8,8 @@
         >
           <HomeFilled />
         </el-icon>
-        <h1 class="login-title">
-          肥哥校园管理后台
-        </h1>
-        <p class="login-subtitle">
-          请输入管理员账号密码登录
-        </p>
+        <h1 class="login-title">{{ t('肥哥校园管理后台') }}</h1>
+        <p class="login-subtitle">{{ t('请输入管理员账号密码登录') }}</p>
       </div>
       <el-form
         ref="formRef"
@@ -24,7 +20,7 @@
         <el-form-item prop="username">
           <el-input
             v-model="form.username"
-            placeholder="用户名/手机号"
+            :placeholder="t('用户名/手机号')"
             size="large"
             :prefix-icon="User"
           />
@@ -33,7 +29,7 @@
           <el-input
             v-model="form.password"
             type="password"
-            placeholder="密码"
+            :placeholder="t('密码')"
             size="large"
             :prefix-icon="Lock"
             show-password
@@ -45,9 +41,7 @@
           class="login-btn"
           :loading="loading"
           @click="handleLogin"
-        >
-          登 录
-        </el-button>
+        >{{ t('登 录') }}</el-button>
       </el-form>
     </div>
   </div>
@@ -59,7 +53,9 @@ import { useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { HomeFilled, User, Lock } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const router = useRouter()
 const authStore = useAuthStore()
 const formRef = ref<FormInstance>()
@@ -71,14 +67,14 @@ const form = reactive({
 })
 
 const rules: FormRules = {
-  username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
-  password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
+  username: [{ required: true, message: t('请输入用户名'), trigger: 'blur' }],
+  password: [{ required: true, message: t('请输入密码'), trigger: 'blur' }],
 }
 
 onMounted(async () => {
   await authStore.loadPublicKey()
   if (!authStore.publicKey) {
-    ElMessage.warning('无法获取公钥，请检查后端服务')
+    ElMessage.warning(t('无法获取公钥，请检查后端服务'))
   }
 })
 
@@ -89,9 +85,9 @@ const handleLogin = async () => {
     loading.value = true
     try {
       await authStore.login(form.username, form.password)
-      ElMessage.success('登录成功')
+      ElMessage.success(t('登录成功'))
       router.push('/dashboard')
-    } catch (e) { ElMessage.error((e as Error).message || '登录失败')
+    } catch (e) { ElMessage.error((e as Error).message || t('登录失败'))
     } finally {
       loading.value = false
     }

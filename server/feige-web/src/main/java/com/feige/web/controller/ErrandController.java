@@ -2,8 +2,8 @@ package com.feige.web.controller;
 
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.PageResult;
-import com.feige.service.entity.ErrandOrder;
-import com.feige.service.service.ErrandOrderService;
+import com.feige.service.domain.errand.entity.ErrandOrder;
+import com.feige.service.domain.errand.service.ErrandOrderService;
 import com.feige.web.dto.ErrandPublishDTO;
 import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;

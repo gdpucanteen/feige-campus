@@ -1,9 +1,9 @@
 package com.feige.service;
 
 import com.feige.common.exception.BusinessException;
-import com.feige.service.entity.ScoreRecord;
-import com.feige.service.mapper.ScoreRecordMapper;
-import com.feige.service.service.impl.ScoreRecordServiceImpl;
+import com.feige.service.domain.social.entity.ScoreRecord;
+import com.feige.service.domain.social.mapper.ScoreRecordMapper;
+import com.feige.service.domain.social.service.impl.ScoreRecordServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;

@@ -1,37 +1,37 @@
 <template>
   <div>
     <div class="page-header">
-      <h2>报名活动管理</h2>
+      <h2>{{ t('报名活动管理') }}</h2>
       <el-space>
         <el-select
           v-model="filterKind"
-          placeholder="全部"
+          :placeholder="t('全部')"
           clearable
           style="width: 140px"
           @change="loadData"
         >
           <el-option
-            label="报名活动"
+            :label="t('报名活动')"
             :value="0"
           />
           <el-option
-            label="公告"
+            :label="t('公告')"
             :value="99"
           />
         </el-select>
         <el-select
           v-model="filterState"
-          placeholder="状态"
+          :placeholder="t('状态')"
           clearable
           style="width: 120px"
           @change="loadData"
         >
           <el-option
-            label="进行中"
+            :label="t('进行中')"
             :value="0"
           />
           <el-option
-            label="已结束"
+            :label="t('已结束')"
             :value="1"
           />
         </el-select>
@@ -39,9 +39,7 @@
           type="primary"
           :icon="Plus"
           @click="showDialog = true"
-        >
-          创建活动
-        </el-button>
+        >{{ t('创建活动') }}</el-button>
       </el-space>
     </div>
 
@@ -53,54 +51,54 @@
     >
       <el-table-column
         prop="title"
-        label="活动名称"
+        :label="t('活动名称')"
         min-width="180"
         show-overflow-tooltip
       />
       <el-table-column
         prop="kind"
-        label="类型"
+        :label="t('类型')"
         width="80"
       >
         <template #default="{ row }">
           <el-tag :type="row.kind === 99 ? 'info' : 'success'">
-            {{ row.kind === 99 ? '公告' : '报名' }}
+            {{ row.kind === 99 ? t('公告') : t('报名') }}
           </el-tag>
         </template>
       </el-table-column>
       <el-table-column
         prop="ownerName"
-        label="发起人"
+        :label="t('发起人')"
         width="100"
       />
       <el-table-column
         prop="signupCount"
-        label="报名人数"
+        :label="t('报名人数')"
         width="100"
       />
       <el-table-column
         prop="startTime"
-        label="开始时间"
+        :label="t('开始时间')"
         width="160"
       />
       <el-table-column
         prop="endTime"
-        label="结束时间"
+        :label="t('结束时间')"
         width="160"
       />
       <el-table-column
         prop="state"
-        label="状态"
+        :label="t('状态')"
         width="80"
       >
         <template #default="{ row }">
           <el-tag :type="row.state === 0 ? 'success' : 'info'">
-            {{ row.state === 0 ? '进行中' : '已结束' }}
+            {{ row.state === 0 ? t('进行中') : t('已结束') }}
           </el-tag>
         </template>
       </el-table-column>
       <el-table-column
-        label="操作"
+        :label="t('操作')"
         width="200"
         fixed="right"
       >
@@ -108,29 +106,23 @@
           <el-button
             size="small"
             @click="viewDetail(row)"
-          >
-            详情
-          </el-button>
+          >{{ t('详情') }}</el-button>
           <el-button
             size="small"
             type="warning"
             @click="viewSignups(row)"
-          >
-            报名名单
-          </el-button>
+          >{{ t('报名名单') }}</el-button>
           <el-button
             size="small"
             type="danger"
             @click="handleDelete(row)"
-          >
-            删除
-          </el-button>
+          >{{ t('删除') }}</el-button>
         </template>
       </el-table-column>
     </el-table>
     <el-empty
       v-if="!loading && tableData.length === 0"
-      description="暂无报名活动"
+      :description="t('暂无报名活动')"
     />
 
     <el-pagination
@@ -145,51 +137,51 @@
     <!-- 创建活动对话框 -->
     <el-dialog
       v-model="showDialog"
-      title="创建活动"
+      :title="t('创建活动')"
       width="600px"
     >
       <el-form
         :model="form"
         label-width="100px"
       >
-        <el-form-item label="活动名称">
+        <el-form-item :label="t('活动名称')">
           <el-input
             v-model="form.title"
-            placeholder="请输入活动名称"
+            :placeholder="t('请输入活动名称')"
           />
         </el-form-item>
-        <el-form-item label="活动类型">
+        <el-form-item :label="t('活动类型')">
           <el-select
             v-model="form.kind"
             style="width: 100%"
           >
             <el-option
-              label="报名活动"
+              :label="t('报名活动')"
               :value="0"
             />
             <el-option
-              label="公告"
+              :label="t('公告')"
               :value="99"
             />
           </el-select>
         </el-form-item>
-        <el-form-item label="活动时间">
+        <el-form-item :label="t('活动时间')">
           <el-date-picker
             v-model="form.dateRange"
             type="datetimerange"
-            range-separator="至"
-            start-placeholder="开始时间"
-            end-placeholder="结束时间"
+            :range-separator="t('至')"
+            :start-placeholder="t('开始时间')"
+            :end-placeholder="t('结束时间')"
             style="width: 100%"
           />
         </el-form-item>
-        <el-form-item label="地点">
+        <el-form-item :label="t('地点')">
           <el-input
             v-model="form.location"
-            placeholder="活动地点"
+            :placeholder="t('活动地点')"
           />
         </el-form-item>
-        <el-form-item label="人数上限">
+        <el-form-item :label="t('人数上限')">
           <el-input-number
             v-model="form.maxCount"
             :min="0"
@@ -197,36 +189,32 @@
           />
           <span style="margin-left: 8px; color: #999">0 = 不限</span>
         </el-form-item>
-        <el-form-item label="仅校友">
+        <el-form-item :label="t('仅校友')">
           <el-switch v-model="form.alumniOnly" />
         </el-form-item>
-        <el-form-item label="活动描述">
+        <el-form-item :label="t('活动描述')">
           <el-input
             v-model="form.content"
             type="textarea"
             :rows="4"
-            placeholder="活动描述"
+            :placeholder="t('活动描述')"
           />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="showDialog = false">
-          取消
-        </el-button>
+        <el-button @click="showDialog = false">{{ t('取消') }}</el-button>
         <el-button
           type="primary"
           :loading="creating"
           @click="handleCreate"
-        >
-          创建
-        </el-button>
+        >{{ t('创建') }}</el-button>
       </template>
     </el-dialog>
 
     <!-- 报名名单对话框 -->
     <el-dialog
       v-model="showSignups"
-      title="报名名单"
+      :title="t('报名名单')"
       width="600px"
     >
       <el-table
@@ -235,26 +223,26 @@
       >
         <el-table-column
           prop="nickName"
-          label="姓名"
+          :label="t('姓名')"
           width="120"
         />
         <el-table-column
           prop="phone"
-          label="手机号"
+          :label="t('手机号')"
           width="140"
         />
         <el-table-column
           prop="signupTime"
-          label="报名时间"
+          :label="t('报名时间')"
         />
         <el-table-column
           prop="state"
-          label="状态"
+          :label="t('状态')"
           width="80"
         >
           <template #default="{ row }">
             <el-tag :type="row.state === 1 ? 'success' : 'info'">
-              {{ row.state === 1 ? '已确认' : '待确认' }}
+              {{ row.state === 1 ? t('已确认') : t('待确认') }}
             </el-tag>
           </template>
         </el-table-column>
@@ -270,7 +258,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { operationApi } from '@/api'
 import type { TableRecord } from '@/api'
 import { useAuthStore } from '@/stores'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const authStore = useAuthStore()
 const loading = ref(false)
 const tableData = ref<TableRecord[]>([])
@@ -306,7 +296,7 @@ const loadData = async () => {
     }) as TableRecord
     tableData.value = res.list || res || []
     total.value = res.total || tableData.value.length
-  } catch (e) { ElMessage.error((e as Error)?.message || '加载失败')
+  } catch (e) { ElMessage.error((e as Error)?.message || t('加载失败'))
   } finally {
     loading.value = false
   }
@@ -314,7 +304,7 @@ const loadData = async () => {
 
 const handleCreate = async () => {
   if (!form.title) {
-    ElMessage.warning('请输入活动名称')
+    ElMessage.warning(t('请输入活动名称'))
     return
   }
   creating.value = true
@@ -330,15 +320,15 @@ const handleCreate = async () => {
       alumniOnly: form.alumniOnly ? 1 : 0,
       content: form.content,
     })
-    ElMessage.success('创建成功')
+    ElMessage.success(t('创建成功'))
     showDialog.value = false
     loadData()
-  } catch (e) { ElMessage.error((e as Error).message || '创建失败')
+  } catch (e) { ElMessage.error((e as Error).message || t('创建失败'))
   } finally { creating.value = false }
 }
 
 const viewDetail = (row: TableRecord) => {
-  ElMessageBox.alert(row.content || '无描述', row.title || '活动详情')
+  ElMessageBox.alert(row.content || t(t('无描述')), row.title || t('活动详情'))
 }
 
 const viewSignups = async (row: TableRecord) => {
@@ -348,16 +338,16 @@ const viewSignups = async (row: TableRecord) => {
     signupList.value = res.signups || res.signupList || []
     showSignups.value = true
   } catch {
-    ElMessage.info('暂无报名数据')
+    ElMessage.info(t('暂无报名数据'))
   }
 }
 
 const handleDelete = async (row: TableRecord) => {
   try {
-    await ElMessageBox.confirm('确定删除该活动？', '提示', { type: 'warning' })
+    await ElMessageBox.confirm(t('确定删除该活动？'), t('提示'), { type: 'warning' })
     // A5修复: 原代码误调 courseDelete（课程删除），改为 signupDelete（报名活动删除）
     await operationApi.signupDelete(row.id || row.activityId)
-    ElMessage.success('删除成功')
+    ElMessage.success(t('删除成功'))
     loadData()
   } catch { // 用户取消删除操作，静默处理
   }

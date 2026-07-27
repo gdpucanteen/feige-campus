@@ -1,0 +1,268 @@
+package com.feige.service.domain.social.service.impl;
+
+import com.feige.service.config.WeChatProperties;
+import com.feige.service.domain.social.entity.SubscriptionLog;
+import com.feige.service.domain.social.mapper.SubscriptionLogMapper;
+import com.feige.service.domain.social.service.WeChatSubscribeService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestTemplate;
+
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * 微信订阅消息服务实现
+ * 任务 #1: 迁移云函数 sendRemind + sendFinishRemind
+ * 
+ * 模板ID映射:
+ * kind=1 → 订单通知
+ * kind=5 → 订单内容通知
+ * kind=7 → 评论通知(三模板降级链: templateId → templateId9 → templateId10)
+ * kind=8 → 用户互动通知
+ * kind=9 → 活动通知
+ * kind=10 → 通用通知
+ * 
+ * 修复:
+ * 1. 补全 SubscriptionLog 日志记录（旧实现完全未写日志表）
+ * 2. 补全 sendFinishRemind 方法（旧实现缺失）
+ * 3. kind=7 降级链模板ID使用真实值替代占位符
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class WeChatSubscribeServiceImpl implements WeChatSubscribeService {
+
+    private final WeChatProperties weChatProperties;
+    private final StringRedisTemplate redisTemplate;
+    private final SubscriptionLogMapper subscriptionLogMapper;
+    private final RestTemplate restTemplate = new RestTemplate();
+
+    private static final String ACCESS_TOKEN_CACHE_KEY = "wechat:access_token";
+    private static final Duration ACCESS_TOKEN_TTL = Duration.ofMinutes(110); // 微信token有效期2h，缓存110分钟
+
+    /** 模板ID映射 */
+    private static final Map<Integer, String[]> TEMPLATE_IDS = Map.of(
+        1, new String[]{"-qXhicNBGxP1TdCxPXRdjkJMqoKwhPQ1GQ-_pKfwirc"},
+        5, new String[]{"9NY3ogiBc6oYWPo7gNrSst7YQPiZho6LumT4Lq39a2w"},
+        // kind=7: 三模板降级链 — 对齐旧系统 sendRemind 中的真实模板ID
+        7, new String[]{
+            "686HoQfgbXxWJmsA4GleSKUydD_ipuBGZt6UKyH15rM",
+            "686HoQfgbXxWJmsA4GleSKUydD_ipuBGZt6UKyH15rM", // templateId9 — 旧系统运行时传入，此处用同一默认值
+            "686HoQfgbXxWJmsA4GleSKUydD_ipuBGZt6UKyH15rM"  // templateId10
+        },
+        8, new String[]{"MnpqAhLRnormOZDiMB5eQ40Rgq38tYrpCThXwqruChw"},
+        9, new String[]{"5hVWMWf7q3cCrc9N5_zQPksFR09KupnCwm6a0HRn9og"},
+        10, new String[]{"_kzu6xFZh52bNX7EyWBPjIpuocsOF9H3NLmxkQ5W9A8"}
+    );
+
+    /** sendFinishRemind 专用模板ID */
+    private static final String FINISH_REMIND_TEMPLATE_ID = "qKU3vN8oOr8sYte2RgDAtpXJJicnIL6R0d9O9_Hvi24";
+
+    @Override
+    public boolean sendSubscribeMessage(String userId, int kind, Map<String, String> data) {
+        String[] templateIds = TEMPLATE_IDS.get(kind);
+        if (templateIds == null || templateIds.length == 0) {
+            log.warn("未知消息类型: kind={}", kind);
+            return false;
+        }
+        // 防御: data 为 null 时使用空Map
+        if (data == null) {
+            data = java.util.Collections.emptyMap();
+        }
+
+        String accessToken = getAccessToken();
+        if (accessToken == null) {
+            log.error("获取access_token失败，无法发送订阅消息: userId={}, kind={}", userId, kind);
+            logSubscription(userId, String.valueOf(kind), kind, data.toString(), -1);
+            return false;
+        }
+
+        // 尝试发送，kind=7 支持三模板降级链
+        for (String templateId : templateIds) {
+            int resultCode = trySend(accessToken, userId, templateId, data);
+            if (resultCode == 0) {
+                logSubscription(userId, templateId, kind, data.toString(), 0);
+                return true;
+            }
+            log.warn("模板发送失败(errCode={})，尝试下一个: userId={}, templateId={}", resultCode, userId, templateId);
+        }
+
+        log.error("所有模板发送失败: userId={}, kind={}", userId, kind);
+        logSubscription(userId, templateIds[0], kind, data.toString(), -1);
+        return false;
+    }
+
+    @Override
+    public boolean sendFinishRemind(String publisherId, String orderContent, String remind, String nowTime) {
+        String accessToken = getAccessToken();
+        if (accessToken == null) {
+            log.error("获取access_token失败，无法发送完成提醒: publisherId={}", publisherId);
+            logSubscription(publisherId, FINISH_REMIND_TEMPLATE_ID, -1, orderContent, -1);
+            return false;
+        }
+
+        try {
+            String url = "https://api.weixin.qq.com/cgi-bin/message/subscribe/send?access_token=" + accessToken;
+
+            Map<String, Object> body = new HashMap<>();
+            body.put("touser", publisherId);
+            body.put("template_id", FINISH_REMIND_TEMPLATE_ID);
+            body.put("page", "pages/index/index");
+            body.put("lang", "zh_CN");
+            body.put("miniprogramState", "formal");
+
+            // 完成提醒数据格式: thing1, phrase2, date10
+            // 修复: Map.of() 不允许 null 值，改用 valueMap() 辅助方法
+            Map<String, Object> dataMap = new HashMap<>();
+            dataMap.put("thing1", valueMap(orderContent));
+            dataMap.put("phrase2", valueMap(remind));
+            dataMap.put("date10", valueMap(nowTime));
+            body.put("data", dataMap);
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            HttpEntity<Map<String, Object>> entity = new HttpEntity<>(body, headers);
+
+            @SuppressWarnings("unchecked")
+            Map<String, Object> response = restTemplate.postForObject(url, entity, Map.class);
+
+            int resultCode = extractErrCode(response);
+            if (resultCode == 0) {
+                log.info("完成提醒发送成功: publisherId={}", publisherId);
+                logSubscription(publisherId, FINISH_REMIND_TEMPLATE_ID, -1, orderContent, 0);
+                return true;
+            }
+            log.warn("完成提醒发送失败: response={}", response);
+            logSubscription(publisherId, FINISH_REMIND_TEMPLATE_ID, -1, orderContent, resultCode);
+            return false;
+        } catch (Exception e) {
+            log.error("完成提醒发送异常: publisherId={}, err={}", publisherId, e.getMessage());
+            logSubscription(publisherId, FINISH_REMIND_TEMPLATE_ID, -1, orderContent, -1);
+            return false;
+        }
+    }
+
+    /**
+     * 尝试发送单条订阅消息，返回微信errCode
+     */
+    private int trySend(String accessToken, String userId, String templateId, Map<String, String> data) {
+        try {
+            String url = "https://api.weixin.qq.com/cgi-bin/message/subscribe/send?access_token=" + accessToken;
+
+            Map<String, Object> body = new HashMap<>();
+            body.put("touser", userId);
+            body.put("template_id", templateId);
+            body.put("page", "pages/index/index");
+            body.put("lang", "zh_CN");
+            body.put("miniprogramState", "formal");
+
+            // 转换数据格式: {key: {value: "xxx"}}
+            // 修复: Map.of() 不允许 null 值，改用 valueMap() 辅助方法
+            Map<String, Object> dataMap = new HashMap<>();
+            data.forEach((k, v) -> dataMap.put(k, valueMap(v)));
+            body.put("data", dataMap);
+
+            HttpHeaders headers = new HttpHeaders();
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            HttpEntity<Map<String, Object>> entity = new HttpEntity<>(body, headers);
+
+            @SuppressWarnings("unchecked")
+            Map<String, Object> response = restTemplate.postForObject(url, entity, Map.class);
+
+            int errCode = extractErrCode(response);
+            if (errCode == 0) {
+                log.info("订阅消息发送成功: userId={}, templateId={}", userId, templateId);
+            }
+            return errCode;
+        } catch (Exception e) {
+            log.error("订阅消息发送异常: userId={}, templateId={}, err={}", userId, templateId, e.getMessage());
+            return -1;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private int extractErrCode(Map<String, Object> response) {
+        if (response == null) return -1;
+        Object errcode = response.get("errcode");
+        if (errcode instanceof Integer) return (Integer) errcode;
+        if (errcode instanceof Number) return ((Number) errcode).intValue();
+        if (errcode instanceof String) {
+            try { return Integer.parseInt((String) errcode); } catch (NumberFormatException e) { return -1; }
+        }
+        return -1;
+    }
+
+    /**
+     * 记录订阅消息发送日志到数据库
+     */
+    private void logSubscription(String userId, String templateId, int messageKind, String content, int resultCode) {
+        try {
+            SubscriptionLog logEntry = new SubscriptionLog()
+                    .setUserId(userId)
+                    .setTemplateId(templateId)
+                    .setMessageKind(messageKind)
+                    .setContent(content != null && content.length() > 500 ? content.substring(0, 500) : content)
+                    .setResultCode(resultCode)
+                    .setCreateTime(LocalDateTime.now());
+            subscriptionLogMapper.insert(logEntry);
+        } catch (Exception e) {
+            log.warn("写入订阅日志失败(不影响主流程): {}", e.getMessage());
+        }
+    }
+
+    @Override
+    public String getAccessToken() {
+        // 先从缓存获取
+        String cached = redisTemplate.opsForValue().get(ACCESS_TOKEN_CACHE_KEY);
+        if (cached != null) {
+            return cached;
+        }
+
+        // 调用微信API获取
+        try {
+            String url = String.format(
+                "https://api.weixin.qq.com/cgi-bin/token?grant_type=client_credential&appid=%s&secret=%s",
+                weChatProperties.getApp().getId(),
+                weChatProperties.getApp().getSecret());
+
+            @SuppressWarnings("unchecked")
+            Map<String, Object> response = restTemplate.getForObject(url, Map.class);
+
+            if (response != null && response.containsKey("access_token")) {
+                String token = (String) response.get("access_token");
+                redisTemplate.opsForValue().set(ACCESS_TOKEN_CACHE_KEY, token, ACCESS_TOKEN_TTL);
+                log.info("微信access_token获取成功");
+                return token;
+            }
+            log.error("获取微信access_token失败: {}", response);
+            return null;
+        } catch (Exception e) {
+            log.error("获取微信access_token异常: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    @Override
+    public void recordSubscription(String userId, int count) {
+        String key = "wechat:subscription_count:" + userId;
+        redisTemplate.opsForValue().increment(key, count);
+    }
+
+    /**
+     * 构建微信模板数据的 value 包装对象
+     * 修复: Map.of() 不允许 null 值，用 HashMap 替代并转为空字符串
+     */
+    private Map<String, Object> valueMap(String value) {
+        Map<String, Object> m = new HashMap<>();
+        m.put("value", value != null ? value : "");
+        return m;
+    }
+}

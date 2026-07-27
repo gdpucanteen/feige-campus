@@ -5,7 +5,7 @@
         :icon="ArrowLeft"
         circle
         size="small"
-        title="返回列表"
+        :title="t('返回列表')"
         @click="$emit('back')"
       />
       <el-tag
@@ -13,18 +13,18 @@
         type="primary"
         effect="plain"
       >
-        {{ pageInfo.pageType === 0 ? '首页' : pageInfo.pageType === 1 ? '自定义页' : '活动页' }}
+        {{ pageInfo.pageType === 0 ? t('首页') : pageInfo.pageType === 1 ? t('自定义页') : t('活动页') }}
       </el-tag>
       <el-input
         :model-value="pageInfo.pageName"
-        placeholder="页面名称"
+        :placeholder="t('页面名称')"
         style="width: 160px"
         size="small"
         @update:model-value="(v: string) => $emit('update:pageInfo', { ...pageInfo, pageName: v })"
       />
       <el-input
         :model-value="pageInfo.pageKey"
-        placeholder="页面标识"
+        :placeholder="t('页面标识')"
         style="width: 130px"
         size="small"
         @update:model-value="(v: string) => $emit('update:pageInfo', { ...pageInfo, pageKey: v })"
@@ -33,19 +33,19 @@
         :model-value="pageInfo.pageType"
         style="width: 110px"
         size="small"
-        placeholder="类型"
+        :placeholder="t('类型')"
         @update:model-value="(v: number) => $emit('update:pageInfo', { ...pageInfo, pageType: v })"
       >
         <el-option
-          label="首页"
+          :label="t('首页')"
           :value="0"
         />
         <el-option
-          label="自定义页"
+          :label="t('自定义页')"
           :value="1"
         />
         <el-option
-          label="活动页"
+          :label="t('活动页')"
           :value="2"
         />
       </el-select>
@@ -57,20 +57,16 @@
           :icon="RefreshLeft"
           :disabled="historyIndex <= 0"
           size="small"
-          title="撤销 (Ctrl+Z)"
+          :title="t('撤销 (Ctrl+Z)')"
           @click="$emit('undo')"
-        >
-          撤销
-        </el-button>
+        >{{ t('撤销') }}</el-button>
         <el-button
           :icon="RefreshRight"
           :disabled="historyIndex >= historyLength - 1"
           size="small"
-          title="重做 (Ctrl+Y)"
+          :title="t('重做 (Ctrl+Y)')"
           @click="$emit('redo')"
-        >
-          重做
-        </el-button>
+        >{{ t('重做') }}</el-button>
       </el-button-group>
 
       <el-divider direction="vertical" />
@@ -87,7 +83,7 @@
           text
           size="small"
           :disabled="zoom <= 0.5"
-          title="缩小"
+          :title="t('缩小')"
           @click="$emit('zoomOut')"
         >
           <el-icon><ZoomOut /></el-icon>
@@ -97,7 +93,7 @@
           text
           size="small"
           :disabled="zoom >= 1.5"
-          title="放大"
+          :title="t('放大')"
           @click="$emit('zoomIn')"
         >
           <el-icon><ZoomIn /></el-icon>
@@ -105,7 +101,7 @@
         <el-button
           text
           size="small"
-          title="重置缩放"
+          :title="t('重置缩放')"
           @click="$emit('resetZoom')"
         >
           1:1
@@ -126,34 +122,26 @@
         :icon="Files"
         size="small"
         @click="$emit('showTemplates')"
-      >
-        模板
-      </el-button>
+      >{{ t('模板') }}</el-button>
       <el-button
         :icon="View"
         size="small"
         @click="$emit('preview')"
-      >
-        预览
-      </el-button>
+      >{{ t('预览') }}</el-button>
       <el-button
         type="success"
         :icon="Check"
         :loading="saving"
         size="small"
         @click="$emit('save')"
-      >
-        保存
-      </el-button>
+      >{{ t('保存') }}</el-button>
       <el-button
         type="primary"
         :icon="Promotion"
         :loading="publishing"
         size="small"
         @click="$emit('publish')"
-      >
-        发布
-      </el-button>
+      >{{ t('发布') }}</el-button>
     </div>
   </div>
 </template>
@@ -163,6 +151,8 @@ import {
   ArrowLeft, RefreshLeft, RefreshRight, Files, View, Check, Promotion,
   ZoomIn, ZoomOut,
 } from '@element-plus/icons-vue'
+import { useI18n } from 'vue-i18n'
+const { t } = useI18n()
 
 interface PageInfo {
   id: string
@@ -200,8 +190,8 @@ defineEmits<{
 }>()
 
 const deviceOptions = [
-  { label: '📱 手机', value: 'mobile' },
-  { label: '📋 平板', value: 'tablet' },
+  { label: t('📱 手机'), value: 'mobile' },
+  { label: t('📋 平板'), value: 'tablet' },
 ]
 </script>
 

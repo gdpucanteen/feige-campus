@@ -3,8 +3,8 @@ package com.feige.web.controller;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.PageResult;
-import com.feige.service.entity.RiderBalanceRecord;
-import com.feige.service.service.WalletService;
+import com.feige.service.domain.errand.entity.RiderBalanceRecord;
+import com.feige.service.domain.payment.service.WalletService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -82,7 +82,7 @@ public class WalletController {
 
     @Operation(summary = "骑手收益排行榜")
     @GetMapping("/profit-ranking")
-    public CommonResult<PageResult<com.feige.service.entity.ErrandRider>> profitRanking(
+    public CommonResult<PageResult<com.feige.service.domain.errand.entity.ErrandRider>> profitRanking(
             @RequestParam(required = false) Integer schoolId,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize,

@@ -5,9 +5,9 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
-import com.feige.service.entity.ScoreRecord;
-import com.feige.service.mapper.ScoreRecordMapper;
-import com.feige.service.service.ScoreRecordService;
+import com.feige.service.domain.social.entity.ScoreRecord;
+import com.feige.service.domain.social.mapper.ScoreRecordMapper;
+import com.feige.service.domain.social.service.ScoreRecordService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;

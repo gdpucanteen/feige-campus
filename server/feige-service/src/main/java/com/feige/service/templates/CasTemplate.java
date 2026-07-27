@@ -20,9 +20,9 @@ package com.feige.service.templates;
  *   <li>比分布式锁更轻量，数据库层面即可保证</li>
  * </ul>
  *
- * @see com.feige.service.service.impl.PaymentServiceImpl#handlePaySuccess  — 支付回调CAS防双履约
- * @see com.feige.service.service.impl.ExchangeServiceImpl#redeem           — 兑换CAS扣库存
- * @see com.feige.service.service.impl.ErrandOrderServiceImpl#acceptErrand  — 跑腿CAS防双接单
+ * @see com.feige.service.domain.payment.service.impl.PaymentServiceImpl#handlePaySuccess  — 支付回调CAS防双履约
+ * @see com.feige.service.domain.trade.service.impl.ExchangeServiceImpl#redeem           — 兑换CAS扣库存
+ * @see com.feige.service.domain.errand.service.impl.ErrandOrderServiceImpl#acceptErrand  — 跑腿CAS防双接单
  */
 public final class CasTemplate {
 

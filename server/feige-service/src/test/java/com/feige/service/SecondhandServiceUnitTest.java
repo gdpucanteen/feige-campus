@@ -1,10 +1,10 @@
 package com.feige.service;
 
 import com.feige.common.exception.BusinessException;
-import com.feige.service.entity.Secondhand;
-import com.feige.service.mapper.SecondhandMapper;
-import com.feige.service.service.SecondhandService.PublishCommand;
-import com.feige.service.service.impl.SecondhandServiceImpl;
+import com.feige.service.domain.trade.entity.Secondhand;
+import com.feige.service.domain.trade.mapper.SecondhandMapper;
+import com.feige.service.domain.trade.service.SecondhandService.PublishCommand;
+import com.feige.service.domain.trade.service.impl.SecondhandServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;

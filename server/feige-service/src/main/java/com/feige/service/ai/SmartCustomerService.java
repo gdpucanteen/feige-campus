@@ -85,13 +85,16 @@ public class SmartCustomerService {
     private Intent recognizeIntent(String message) {
         String lower = message.toLowerCase();
 
-        // 关键词匹配 (降级方案)
-        if (containsAny(lower, "订单", "查询", "状态", "进度")) return Intent.ORDER_QUERY;
+        // 关键词匹配 (降级方案) — 优先匹配强意图关键词，再匹配主题关键词，最后匹配通用关键词
+        // 1. 强意图: 投诉/转人工 (即使用户提到"骑手"等主题词，投诉意图优先)
         if (containsAny(lower, "投诉", "建议", "反馈", "举报")) return Intent.COMPLAINT;
+        if (containsAny(lower, "人工", "客服", "转人工", "真人")) return Intent.HUMAN_TRANSFER;
+        // 2. 主题意图: 跑腿/支付/账号 (比通用"订单"更具体)
         if (containsAny(lower, "跑腿", "骑手", "配送", "送达")) return Intent.ERRAND_TRACKING;
         if (containsAny(lower, "支付", "退款", "扣款", "余额")) return Intent.PAYMENT_ISSUE;
         if (containsAny(lower, "账号", "密码", "登录", "封禁", "解封")) return Intent.ACCOUNT_ISSUE;
-        if (containsAny(lower, "人工", "客服", "转人工", "真人")) return Intent.HUMAN_TRANSFER;
+        // 3. 通用意图: 订单查询
+        if (containsAny(lower, "订单", "查询", "状态", "进度")) return Intent.ORDER_QUERY;
 
         // 默认: 常见问题
         return Intent.FAQ;

@@ -1,5 +1,6 @@
 # ============================
 # Day13: 肥哥校园监控栈 (Prometheus + Grafana)
+# P0增强: 添加 cAdvisor(容器指标) + node-exporter(主机指标) + Redis exporter
 # 启动: docker compose up -d
 # 访问:
 #   Prometheus → http://localhost:9090
@@ -38,7 +39,6 @@ services:
       - GF_USERS_ALLOW_SIGN_UP=false
     volumes:
       - grafana-data:/var/lib/grafana
-      # Provisioning: 数据源和仪表盘自动加载，免去手动 UI 配置
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
@@ -46,9 +46,93 @@ services:
     networks:
       - monitor-net
 
+  # ===== cAdvisor: 容器指标采集 (P0新增) =====
+  # 采集容器 CPU/内存/网络/磁盘 IO 指标
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    container_name: feige-cadvisor
+    restart: always
+    ports:
+      - "8080:8080"
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    privileged: true
+    networks:
+      - monitor-net
+
+  # ===== Node Exporter: 主机指标采集 (P0新增) =====
+  # 采集主机 CPU/内存/磁盘/网络 指标
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    container_name: feige-node-exporter
+    restart: always
+    ports:
+      - "9100:9100"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    command:
+      - '--path.procfs=/host/proc'
+      - '--path.sysfs=/host/sys'
+      - '--path.rootfs=/rootfs'
+    networks:
+      - monitor-net
+
+  # ===== Redis Exporter: Redis 指标采集 (P0新增) =====
+  # 采集 Redis 内存/连接/命令统计 指标
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.67.0
+    container_name: feige-redis-exporter
+    restart: always
+    ports:
+      - "9121:9121"
+    environment:
+      - REDIS_ADDR=redis://host.docker.internal:6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - monitor-net
+
+  # ===== Loki 日志聚合 (P1新增) =====
+  loki:
+    image: grafana/loki:3.2.1
+    container_name: feige-loki
+    restart: always
+    ports:
+      - "3100:3100"
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - loki-data:/loki
+    networks:
+      - monitor-net
+
+  # ===== Promtail 日志采集 (P1新增) =====
+  promtail:
+    image: grafana/promtail:3.2.1
+    container_name: feige-promtail
+    restart: always
+    ports:
+      - "9080:9080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - ./promtail-config.yml:/etc/promtail/promtail-config.yml:ro
+    command: -config.file=/etc/promtail/promtail-config.yml
+    depends_on:
+      - loki
+    networks:
+      - monitor-net
+
 volumes:
   prometheus-data:
   grafana-data:
+  loki-data:
 
 networks:
   monitor-net:

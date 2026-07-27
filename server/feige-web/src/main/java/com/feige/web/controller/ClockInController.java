@@ -1,9 +1,9 @@
 package com.feige.web.controller;
 
 import com.feige.common.result.CommonResult;
-import com.feige.service.entity.ClockInActivity;
-import com.feige.service.entity.ClockInRecord;
-import com.feige.service.service.ClockInService;
+import com.feige.service.domain.social.entity.ClockInActivity;
+import com.feige.service.domain.social.entity.ClockInRecord;
+import com.feige.service.domain.social.service.ClockInService;
 import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;

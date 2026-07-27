@@ -1,9 +1,9 @@
 package com.feige.service;
 
 import com.feige.common.exception.BusinessException;
-import com.feige.service.entity.Inform;
-import com.feige.service.mapper.InformMapper;
-import com.feige.service.service.impl.InformServiceImpl;
+import com.feige.service.domain.content.entity.Inform;
+import com.feige.service.domain.content.mapper.InformMapper;
+import com.feige.service.domain.content.service.impl.InformServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;

@@ -1,0 +1,158 @@
+server:
+  port: 9000
+
+spring:
+  application:
+    name: feige-gateway
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+        namespace: ${NACOS_NAMESPACE:public}
+    gateway:
+      # ===== 路由规则 =====
+      routes:
+        # Auth 服务 (认证/用户)
+        - id: auth-service
+          uri: lb://feige-auth-service
+          predicates:
+            - Path=/api/v1/auth/**, /api/v1/user/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 20
+                redis-rate-limiter.burstCapacity: 40
+                key-resolver: "#{@ipKeyResolver}"
+
+        # Content 服务 (帖子/评论/板块)
+        - id: content-service
+          uri: lb://feige-content-service
+          predicates:
+            - Path=/api/v1/content/**, /api/v1/comment/**, /api/v1/plate/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 50
+                redis-rate-limiter.burstCapacity: 100
+                key-resolver: "#{@ipKeyResolver}"
+
+        # Social 服务 (社交/活动/打卡)
+        - id: social-service
+          uri: lb://feige-social-service
+          predicates:
+            - Path=/api/v1/social/**, /api/v1/party/**, /api/v1/clockin/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 30
+                redis-rate-limiter.burstCapacity: 60
+                key-resolver: "#{@ipKeyResolver}"
+
+        # Errand 服务 (跑腿)
+        - id: errand-service
+          uri: lb://feige-errand-service
+          predicates:
+            - Path=/api/v1/errand/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 30
+                redis-rate-limiter.burstCapacity: 60
+                key-resolver: "#{@ipKeyResolver}"
+
+        # Trade 服务 (二手交易)
+        - id: trade-service
+          uri: lb://feige-trade-service
+          predicates:
+            - Path=/api/v1/trade/**, /api/v1/secondhand/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 20
+                redis-rate-limiter.burstCapacity: 40
+                key-resolver: "#{@ipKeyResolver}"
+
+        # Payment 服务 (支付)
+        - id: payment-service
+          uri: lb://feige-payment-service
+          predicates:
+            - Path=/api/v1/pay/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                key-resolver: "#{@ipKeyResolver}"
+
+        # Course 服务 (课表)
+        - id: course-service
+          uri: lb://feige-course-service
+          predicates:
+            - Path=/api/v1/course/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 20
+                redis-rate-limiter.burstCapacity: 40
+                key-resolver: "#{@ipKeyResolver}"
+
+        # AI 服务
+        - id: ai-service
+          uri: lb://feige-ai-service
+          predicates:
+            - Path=/api/v1/ai/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 10
+                redis-rate-limiter.burstCapacity: 20
+                key-resolver: "#{@ipKeyResolver}"
+
+        # Operation 服务 (运营/广告)
+        - id: operation-service
+          uri: lb://feige-operation-service
+          predicates:
+            - Path=/api/v1/operation/**, /api/v1/ad/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 20
+                redis-rate-limiter.burstCapacity: 40
+                key-resolver: "#{@ipKeyResolver}"
+
+      # ===== 默认过滤器 =====
+      default-filters:
+        - AddResponseHeader=X-Response-From, feige-gateway
+        - AddRequestHeader=X-Gateway-Forward, true
+
+      # ===== 跨域配置 =====
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowed-origin-patterns: "*"
+            allowed-methods: "*"
+            allowed-headers: "*"
+            allow-credentials: true
+            max-age: 3600
+
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+
+# ===== 暴露 Actuator 端点 =====
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,gateway,metrics,prometheus
+  endpoint:
+    health:
+      show-details: when-authorized
+
+# ===== 日志 =====
+logging:
+  level:
+    org.springframework.cloud.gateway: INFO
+    com.feige.gateway: DEBUG

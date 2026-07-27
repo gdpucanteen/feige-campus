@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import * as Sentry from '@sentry/vue'
 import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
+import i18n from '@feige/i18n'
 import App from './App.vue'
 import router from './router'
 import './styles/index.css'
@@ -29,5 +30,6 @@ if (SENTRY_DSN) {
 
 app.use(createPinia())
 app.use(router)
+app.use(i18n)
 
 app.mount('#app')

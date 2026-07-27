@@ -2,14 +2,14 @@ package com.feige.service;
 
 import com.feige.common.exception.BusinessException;
 import com.feige.common.enums.PayState;
-import com.feige.service.entity.PayRecord;
-import com.feige.service.entity.User;
-import com.feige.service.mapper.PayRecordMapper;
-import com.feige.service.service.ErrandOrderService;
-import com.feige.service.service.PaymentService;
-import com.feige.service.service.UserService;
-import com.feige.service.service.WalletService;
-import com.feige.service.service.impl.PaymentServiceImpl;
+import com.feige.service.domain.payment.entity.PayRecord;
+import com.feige.service.domain.user.entity.User;
+import com.feige.service.domain.payment.mapper.PayRecordMapper;
+import com.feige.service.domain.errand.service.ErrandOrderService;
+import com.feige.service.domain.payment.service.PaymentService;
+import com.feige.service.domain.user.service.UserService;
+import com.feige.service.domain.payment.service.WalletService;
+import com.feige.service.domain.payment.service.impl.PaymentServiceImpl;
 import com.feige.service.config.WeChatPayConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -50,8 +50,7 @@ class PaymentServiceUnitTest extends MybatisPlusTestBase {
     @Mock private WeChatPayConfig weChatPayConfig;
     @Mock private ErrandOrderService errandOrderService;
     @Mock private WalletService walletService;
-    @Mock private com.feige.service.mapper.ClockInRecordMapper clockInRecordMapper;
-    @Mock private com.feige.service.service.ClockInService clockInService;
+    @Mock private com.feige.service.domain.social.service.ClockInService clockInService;
 
     @InjectMocks
     private PaymentServiceImpl paymentService;
@@ -63,7 +62,6 @@ class PaymentServiceUnitTest extends MybatisPlusTestBase {
         ReflectionTestUtils.setField(paymentService, "weChatPayConfig", weChatPayConfig);
         ReflectionTestUtils.setField(paymentService, "errandOrderService", errandOrderService);
         ReflectionTestUtils.setField(paymentService, "walletService", walletService);
-        ReflectionTestUtils.setField(paymentService, "clockInRecordMapper", clockInRecordMapper);
         ReflectionTestUtils.setField(paymentService, "clockInService", clockInService);
     }
 

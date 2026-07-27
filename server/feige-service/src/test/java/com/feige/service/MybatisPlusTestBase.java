@@ -31,26 +31,56 @@ public abstract class MybatisPlusTestBase {
             MapperBuilderAssistant assistant = new MapperBuilderAssistant(configuration, "");
 
             // 初始化所有需要的实体类
-            TableInfoHelper.initTableInfo(assistant, com.feige.service.entity.ErrandOrder.class);
-            TableInfoHelper.initTableInfo(assistant, com.feige.service.entity.PayRecord.class);
-            TableInfoHelper.initTableInfo(assistant, com.feige.service.entity.ExchangeItem.class);
-            TableInfoHelper.initTableInfo(assistant, com.feige.service.entity.ExchangeRecord.class);
-            TableInfoHelper.initTableInfo(assistant, com.feige.service.entity.Secondhand.class);
-            TableInfoHelper.initTableInfo(assistant, com.feige.service.entity.ScoreRecord.class);
-            TableInfoHelper.initTableInfo(assistant, com.feige.service.entity.Content.class);
-            TableInfoHelper.initTableInfo(assistant, com.feige.service.entity.ClockInActivity.class);
-            TableInfoHelper.initTableInfo(assistant, com.feige.service.entity.ClockInRecord.class);
-            TableInfoHelper.initTableInfo(assistant, com.feige.service.entity.Vote.class);
-            TableInfoHelper.initTableInfo(assistant, com.feige.service.entity.Admire.class);
-            TableInfoHelper.initTableInfo(assistant, com.feige.service.entity.LotteryActivity.class);
-            TableInfoHelper.initTableInfo(assistant, com.feige.service.entity.LotteryPrize.class);
-            TableInfoHelper.initTableInfo(assistant, com.feige.service.entity.LotteryParticipant.class);
-            TableInfoHelper.initTableInfo(assistant, com.feige.service.entity.User.class);
-            TableInfoHelper.initTableInfo(assistant, com.feige.service.entity.Comment.class);
-            TableInfoHelper.initTableInfo(assistant, com.feige.service.entity.Focus.class);
-            TableInfoHelper.initTableInfo(assistant, com.feige.service.entity.Inform.class);
-            TableInfoHelper.initTableInfo(assistant, com.feige.service.entity.BlockRecord.class);
-            TableInfoHelper.initTableInfo(assistant, com.feige.service.entity.Chat.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.errand.entity.ErrandOrder.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.payment.entity.PayRecord.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.trade.entity.ExchangeItem.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.trade.entity.ExchangeRecord.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.trade.entity.Secondhand.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.ScoreRecord.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.content.entity.Content.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.ClockInActivity.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.ClockInRecord.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.content.entity.Vote.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.content.entity.Admire.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.LotteryActivity.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.LotteryPrize.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.LotteryParticipant.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.user.entity.User.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.content.entity.Comment.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.user.entity.Focus.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.content.entity.Inform.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.content.entity.BlockRecord.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.Chat.class);
+            // 新增实体 — 为补充单元测试初始化TableInfo缓存
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.user.entity.Vip.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.errand.entity.ErrandRider.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.errand.entity.RiderBalanceRecord.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.content.entity.Plate.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.content.entity.BbsConfig.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.rating.entity.RatingCategory.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.rating.entity.RatingObject.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.UserRating.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.rating.entity.RatingLike.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.SignUpActivity.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.SignUpInfo.class);
+            // 补充实体 — 为覆盖率提升测试初始化TableInfo缓存
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.user.entity.School.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.user.entity.LoginRecord.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.operation.entity.Remind.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.CheckRecord.class);
+            // 补充实体 — 第二批覆盖率提升测试
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.user.entity.UserSchool.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.content.entity.HotPostLibrary.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.content.entity.HotPostUser.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.course.entity.CourseTable.class);
+            // 补充实体 — 第三批覆盖率提升测试(SocialFeature)
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.BlindBoxRecord.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.BlindBoxUnpackRecord.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.SevenDayPerson.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.SevenDayCouple.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.SevenDaySquare.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.InviteCodeLottery.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.InviteCodeParticipant.class);
 
             initialized = true;
         }

@@ -1,0 +1,219 @@
+# ============================================================
+# 肥哥校园 — ShardingSphere 分库分表配置
+# ============================================================
+# 启用方式: spring.profiles.active=prod,sharding
+# 本配置为分库分表的完整配置, 在双写迁移阶段使用
+# 迁移完成后此配置将成为生产默认配置
+# ============================================================
+
+spring:
+  shardingsphere:
+    # ===== 数据源配置: 按限界上下文分库 =====
+    datasource:
+      names: ds_user,ds_content,ds_social,ds_trade,ds_errand,ds_payment,ds_operation,ds_course
+      ds_user:
+        type: com.zaxxer.hikari.HikariDataSource
+        driver-class-name: com.mysql.cj.jdbc.Driver
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_user?useUnicode=true&characterEncoding=utf8mb4&useSSL=false&serverTimezone=Asia/Shanghai
+        username: ${DB_USER:feige_app}
+        password: ${DB_PASSWORD}
+        connection-timeout: 30000
+        idle-timeout: 600000
+        max-lifetime: 1800000
+        maximum-pool-size: 20
+      ds_content:
+        type: com.zaxxer.hikari.HikariDataSource
+        driver-class-name: com.mysql.cj.jdbc.Driver
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_content?useUnicode=true&characterEncoding=utf8mb4&useSSL=false&serverTimezone=Asia/Shanghai
+        username: ${DB_USER:feige_app}
+        password: ${DB_PASSWORD}
+        connection-timeout: 30000
+        idle-timeout: 600000
+        max-lifetime: 1800000
+        maximum-pool-size: 20
+      ds_social:
+        type: com.zaxxer.hikari.HikariDataSource
+        driver-class-name: com.mysql.cj.jdbc.Driver
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_social?useUnicode=true&characterEncoding=utf8mb4&useSSL=false&serverTimezone=Asia/Shanghai
+        username: ${DB_USER:feige_app}
+        password: ${DB_PASSWORD}
+        connection-timeout: 30000
+        idle-timeout: 600000
+        max-lifetime: 1800000
+        maximum-pool-size: 20
+      ds_trade:
+        type: com.zaxxer.hikari.HikariDataSource
+        driver-class-name: com.mysql.cj.jdbc.Driver
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_trade?useUnicode=true&characterEncoding=utf8mb4&useSSL=false&serverTimezone=Asia/Shanghai
+        username: ${DB_USER:feige_app}
+        password: ${DB_PASSWORD}
+        connection-timeout: 30000
+        idle-timeout: 600000
+        max-lifetime: 1800000
+        maximum-pool-size: 10
+      ds_errand:
+        type: com.zaxxer.hikari.HikariDataSource
+        driver-class-name: com.mysql.cj.jdbc.Driver
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_errand?useUnicode=true&characterEncoding=utf8mb4&useSSL=false&serverTimezone=Asia/Shanghai
+        username: ${DB_USER:feige_app}
+        password: ${DB_PASSWORD}
+        connection-timeout: 30000
+        idle-timeout: 600000
+        max-lifetime: 1800000
+        maximum-pool-size: 15
+      ds_payment:
+        type: com.zaxxer.hikari.HikariDataSource
+        driver-class-name: com.mysql.cj.jdbc.Driver
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_payment?useUnicode=true&characterEncoding=utf8mb4&useSSL=false&serverTimezone=Asia/Shanghai
+        username: ${DB_USER:feige_app}
+        password: ${DB_PASSWORD}
+        connection-timeout: 30000
+        idle-timeout: 600000
+        max-lifetime: 1800000
+        maximum-pool-size: 10
+      ds_operation:
+        type: com.zaxxer.hikari.HikariDataSource
+        driver-class-name: com.mysql.cj.jdbc.Driver
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_operation?useUnicode=true&characterEncoding=utf8mb4&useSSL=false&serverTimezone=Asia/Shanghai
+        username: ${DB_USER:feige_app}
+        password: ${DB_PASSWORD}
+        connection-timeout: 30000
+        idle-timeout: 600000
+        max-lifetime: 1800000
+        maximum-pool-size: 10
+      ds_course:
+        type: com.zaxxer.hikari.HikariDataSource
+        driver-class-name: com.mysql.cj.jdbc.Driver
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_course?useUnicode=true&characterEncoding=utf8mb4&useSSL=false&serverTimezone=Asia/Shanghai
+        username: ${DB_USER:feige_app}
+        password: ${DB_PASSWORD}
+        connection-timeout: 30000
+        idle-timeout: 600000
+        max-lifetime: 1800000
+        maximum-pool-size: 10
+
+    # ===== 分表规则 =====
+    rules:
+      sharding:
+        tables:
+          # content 表: 按 user_id 分 16 表, 存储在 ds_content
+          content:
+            actualDataNodes: ds_content.content_${0..15}
+            databaseStrategy:
+              none: {}
+            tableStrategy:
+              standard:
+                shardingColumn: user_id
+                shardingAlgorithm:
+                  name: content_table_inline
+            keyGenerateStrategy:
+              column: id
+              keyGeneratorName: snowflake
+
+          # comment 表: 按 content_id 分 32 表, 存储在 ds_content
+          comment:
+            actualDataNodes: ds_content.comment_${0..31}
+            databaseStrategy:
+              none: {}
+            tableStrategy:
+              standard:
+                shardingColumn: content_id
+                shardingAlgorithm:
+                  name: comment_table_inline
+            keyGenerateStrategy:
+              column: id
+              keyGeneratorName: snowflake
+
+          # chat 表: 按 from_uid 分 64 表, 存储在 ds_social
+          chat:
+            actualDataNodes: ds_social.chat_${0..63}
+            databaseStrategy:
+              none: {}
+            tableStrategy:
+              standard:
+                shardingColumn: from_uid
+                shardingAlgorithm:
+                  name: chat_table_inline
+            keyGenerateStrategy:
+              column: id
+              keyGeneratorName: snowflake
+
+          # login_record 表: 按 user_id 分 8 表, 存储在 ds_user
+          login_record:
+            actualDataNodes: ds_user.login_record_${0..7}
+            databaseStrategy:
+              none: {}
+            tableStrategy:
+              standard:
+                shardingColumn: user_id
+                shardingAlgorithm:
+                  name: login_record_table_inline
+            keyGenerateStrategy:
+              column: id
+              keyGeneratorName: snowflake
+
+          # errand_order 表: 按 school_id 分 8 表, 存储在 ds_errand
+          errand_order:
+            actualDataNodes: ds_errand.errand_order_${0..7}
+            databaseStrategy:
+              none: {}
+            tableStrategy:
+              standard:
+                shardingColumn: school_id
+                shardingAlgorithm:
+                  name: errand_order_table_inline
+            keyGenerateStrategy:
+              column: id
+              keyGeneratorName: snowflake
+
+          # pay_record 表: 按 user_id 分 8 表, 存储在 ds_payment
+          pay_record:
+            actualDataNodes: ds_payment.pay_record_${0..7}
+            databaseStrategy:
+              none: {}
+            tableStrategy:
+              standard:
+                shardingColumn: user_id
+                shardingAlgorithm:
+                  name: pay_record_table_inline
+            keyGenerateStrategy:
+              column: id
+              keyGeneratorName: snowflake
+
+        # ===== 分表算法 =====
+        shardingAlgorithms:
+          content_table_inline:
+            type: INLINE
+            props:
+              algorithm-expression: content_${user_id % 16}
+          comment_table_inline:
+            type: INLINE
+            props:
+              algorithm-expression: comment_${content_id % 32}
+          chat_table_inline:
+            type: INLINE
+            props:
+              algorithm-expression: chat_${from_uid % 64}
+          login_record_table_inline:
+            type: INLINE
+            props:
+              algorithm-expression: login_record_${user_id % 8}
+          errand_order_table_inline:
+            type: INLINE
+            props:
+              algorithm-expression: errand_order_${school_id % 8}
+          pay_record_table_inline:
+            type: INLINE
+            props:
+              algorithm-expression: pay_record_${user_id % 8}
+
+        # ===== 分布式 ID 生成器 (Snowflake) =====
+        keyGenerators:
+          snowflake:
+            type: SNOWFLAKE
+            props:
+              worker-id: ${WORKER_ID:1}
+
+    props:
+      sql-show: false
+      sql-simple: false

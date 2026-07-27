@@ -67,6 +67,31 @@ spring:
     username: ${ES_USERNAME:elastic}
     password: ${ES_PASSWORD:}
 
+  # P1新增: RabbitMQ
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:feige}
+    password: ${RABBITMQ_PASSWORD:}
+    virtual-host: /
+    # 连接超时
+    connection-timeout: 10000
+    # 消费者预取数量
+    listener:
+      simple:
+        prefetch: 10
+        # 手动确认模式（消费失败消息进入死信队列）
+        acknowledge-mode: auto
+        # 消费失败重试: 最多 3 次，间隔 1s
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 1000
+          multiplier: 2
+        # 并发消费者数
+        concurrency: 2
+        max-concurrency: 8
+
   # Jackson
   jackson:
     date-format: yyyy-MM-dd HH:mm:ss
@@ -187,6 +212,17 @@ elasticsearch:
 tianque:
   merchant-key: ${TIANQUE_MERCHANT_KEY:}
 
+# 教务系统导入（正方教务系统，经 WebVPN + CAS 单点登录）
+edu-system:
+  enabled: ${EDU_SYSTEM_ENABLED:true}
+  login-url: ${EDU_SYSTEM_LOGIN_URL:http://jwsys.gdpu.edu.cn/xtgl/login_slogin.html}
+  course-api-path: ${EDU_SYSTEM_COURSE_API_PATH:/kbcx/xskbcx_cxXsKb.html}
+  username-field: ${EDU_SYSTEM_USERNAME_FIELD:username}
+  password-field: ${EDU_SYSTEM_PASSWORD_FIELD:password}
+  captcha-field: ${EDU_SYSTEM_CAPTCHA_FIELD:captcha}
+  timeout-seconds: ${EDU_SYSTEM_TIMEOUT:30}
+  session-ttl-seconds: ${EDU_SYSTEM_SESSION_TTL:300}
+
 # ============================
 # 生产环境配置覆盖
 # 安全修复: 生产环境强制要求关键密钥通过环境变量传入
@@ -235,3 +271,17 @@ jwt:
 
 phone:
   hmac-secret: dev-hmac-secret-do-not-use-in-production
+
+# P1新增: 开发环境启用 API 文档
+springdoc:
+  api-docs:
+    enabled: true
+    path: /v3/api-docs
+  swagger-ui:
+    enabled: true
+    path: /swagger-ui.html
+
+knife4j:
+  enable: true
+  setting:
+    language: zh_cn

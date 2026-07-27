@@ -54,6 +54,15 @@ export default tseslint.config(
       'vue/no-unused-vars': 'warn',
       'vue/require-default-prop': 'off',
       'vue/attributes-order': 'warn',
+      // 格式类规则交给 Prettier 处理（避免 ESLint 与 Prettier 冲突，清除纯格式 warning）
+      'vue/singleline-html-element-content-newline': 'off',
+      'vue/multiline-html-element-content-newline': 'off',
+      'vue/max-attributes-per-line': 'off',
+      'vue/html-indent': 'off',
+      'vue/html-self-closing': 'off',
+      'vue/first-attribute-linebreak': 'off',
+      'vue/html-closing-bracket-newline': 'off',
+      'vue/html-closing-bracket-spacing': 'off',
       // v-html 已用 DOMPurify 净化，关闭 XSS 警告
       'vue/no-v-html': 'off',
       // 模板变量遮蔽不影响运行时
@@ -64,6 +73,31 @@ export default tseslint.config(
       'semi': ['warn', 'never'],
       // 缩进由 Prettier 管，ESlint 不重复
       'indent': 'off',
+    },
+  },
+
+  // 小程序环境: Taro 编译时通过 defineConstants 注入 process.env，需声明全局变量
+  {
+    files: ['apps/mini-program/**/*.ts', 'apps/mini-program/**/*.vue'],
+    languageOptions: {
+      globals: {
+        process: 'readonly',
+      },
+    },
+  },
+
+  // Node.js 配置文件: babel.config.js / vitest.config.ts 等需要 Node.js 全局变量
+  {
+    files: ['**/babel.config.js', '**/vitest.config.ts', '**/vitest.setup.ts'],
+    languageOptions: {
+      globals: {
+        module: 'readonly',
+        require: 'readonly',
+        process: 'readonly',
+        __dirname: 'readonly',
+        __filename: 'readonly',
+        exports: 'readonly',
+      },
     },
   },
 

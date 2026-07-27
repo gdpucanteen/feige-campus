@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-config
+  namespace: feige-prod
+  labels:
+    app: backend
+data:
+  SPRING_PROFILES_ACTIVE: "prod"
+  DB_HOST: "mysql.feige-middleware.svc.cluster.local"
+  DB_PORT: "3306"
+  DB_NAME: "bbs_feige"
+  DB_USER: "feige_app"
+  REDIS_HOST: "redis.feige-middleware.svc.cluster.local"
+  REDIS_PORT: "6379"
+  ES_URIS: "http://elasticsearch.feige-middleware.svc.cluster.local:9200"
+  RABBITMQ_HOST: "rabbitmq.feige-middleware.svc.cluster.local"
+  RABBITMQ_PORT: "5672"
+  RABBITMQ_USER: "feige"
+  JAVA_OPTS: "-Xms512m -Xmx768m -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
+  SPRINGDOC_ENABLED: "false"

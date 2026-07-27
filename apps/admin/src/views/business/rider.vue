@@ -1,54 +1,52 @@
 <template>
   <div>
     <div class="page-header">
-      <h2>骑手管理</h2>
+      <h2>{{ t('骑手管理') }}</h2>
       <el-button
         :icon="Refresh"
         @click="loadData"
-      >
-        刷新
-      </el-button>
+      >{{ t('刷新') }}</el-button>
     </div>
     <el-form
       :inline="true"
       style="margin-bottom: 12px"
     >
-      <el-form-item label="审核状态">
+      <el-form-item :label="t('审核状态')">
         <el-select
           v-model="filterAudit"
           clearable
-          placeholder="全部"
+          :placeholder="t('全部')"
           style="width: 120px"
           @change="loadData"
         >
           <el-option
-            label="待审核"
+            :label="t('待审核')"
             :value="0"
           />
           <el-option
-            label="已通过"
+            :label="t('已通过')"
             :value="1"
           />
           <el-option
-            label="已拒绝"
+            :label="t('已拒绝')"
             :value="2"
           />
         </el-select>
       </el-form-item>
-      <el-form-item label="封禁状态">
+      <el-form-item :label="t('封禁状态')">
         <el-select
           v-model="filterBanned"
           clearable
-          placeholder="全部"
+          :placeholder="t('全部')"
           style="width: 120px"
           @change="loadData"
         >
           <el-option
-            label="正常"
+            :label="t('正常')"
             :value="0"
           />
           <el-option
-            label="已封禁"
+            :label="t('已封禁')"
             :value="1"
           />
         </el-select>
@@ -63,22 +61,22 @@
     >
       <el-table-column
         prop="realName"
-        label="真实姓名"
+        :label="t('真实姓名')"
         width="100"
       />
       <el-table-column
         prop="studentId"
-        label="学号"
+        :label="t('学号')"
         width="120"
       />
       <el-table-column
         prop="schoolId"
-        label="学校"
+        :label="t('学校')"
         width="80"
       />
       <el-table-column
         prop="balance"
-        label="余额"
+        :label="t('余额')"
         width="100"
       >
         <template #default="{ row }">
@@ -87,7 +85,7 @@
       </el-table-column>
       <el-table-column
         prop="totalIncome"
-        label="累计收入"
+        :label="t('累计收入')"
         width="100"
       >
         <template #default="{ row }">
@@ -96,12 +94,12 @@
       </el-table-column>
       <el-table-column
         prop="totalOrders"
-        label="完成订单"
+        :label="t('完成订单')"
         width="80"
       />
       <el-table-column
         prop="rating"
-        label="评分"
+        :label="t('评分')"
         width="80"
       >
         <template #default="{ row }">
@@ -112,7 +110,7 @@
       </el-table-column>
       <el-table-column
         prop="auditState"
-        label="审核"
+        :label="t('审核')"
         width="80"
       >
         <template #default="{ row }">
@@ -123,17 +121,17 @@
       </el-table-column>
       <el-table-column
         prop="isBanned"
-        label="状态"
+        :label="t('状态')"
         width="80"
       >
         <template #default="{ row }">
           <el-tag :type="row.isBanned === 1 ? 'danger' : 'success'">
-            {{ row.isBanned === 1 ? '封禁' : '正常' }}
+            {{ row.isBanned === 1 ? t('封禁') : t('正常') }}
           </el-tag>
         </template>
       </el-table-column>
       <el-table-column
-        label="操作"
+        :label="t('操作')"
         width="240"
         fixed="right"
       >
@@ -143,36 +141,30 @@
             size="small"
             type="success"
             @click="handleAudit(row, 1)"
-          >
-            通过
-          </el-button>
+          >{{ t('通过') }}</el-button>
           <el-button
             v-if="row.auditState === 0"
             size="small"
             type="danger"
             @click="handleAudit(row, 2)"
-          >
-            拒绝
-          </el-button>
+          >{{ t('拒绝') }}</el-button>
           <el-button
             size="small"
             :type="row.isBanned === 1 ? 'success' : 'warning'"
             @click="handleBan(row)"
           >
-            {{ row.isBanned === 1 ? '解封' : '封禁' }}
+            {{ row.isBanned === 1 ? t('解封') : t('封禁') }}
           </el-button>
           <el-button
             size="small"
             @click="viewRecords(row)"
-          >
-            流水
-          </el-button>
+          >{{ t('流水') }}</el-button>
         </template>
       </el-table-column>
     </el-table>
     <el-empty
       v-if="!loading && tableData.length === 0"
-      description="暂无骑手数据"
+      :description="t('暂无骑手数据')"
     />
 
     <el-pagination
@@ -187,7 +179,7 @@
     <!-- 余额流水对话框 -->
     <el-dialog
       v-model="showRecords"
-      title="余额流水"
+      :title="t('余额流水')"
       width="700px"
     >
       <el-table
@@ -196,16 +188,16 @@
       >
         <el-table-column
           prop="changeType"
-          label="类型"
+          :label="t('类型')"
           width="100"
         >
           <template #default="{ row }">
-            {{ { 1: '接单收入', 2: '提现', 3: '退款扣除', 4: '管理员调整' }[row.changeType as number] || '未知' }}
+            {{ { 1: t('接单收入'), 2: t('提现'), 3: t('退款扣除'), 4: t('管理员调整') }[row.changeType as number] || t('未知') }}
           </template>
         </el-table-column>
         <el-table-column
           prop="amount"
-          label="金额"
+          :label="t('金额')"
           width="100"
         >
           <template #default="{ row }">
@@ -216,7 +208,7 @@
         </el-table-column>
         <el-table-column
           prop="balanceAfter"
-          label="变动后余额"
+          :label="t('变动后余额')"
           width="120"
         >
           <template #default="{ row }">
@@ -225,13 +217,13 @@
         </el-table-column>
         <el-table-column
           prop="description"
-          label="说明"
+          :label="t('说明')"
           min-width="200"
           show-overflow-tooltip
         />
         <el-table-column
           prop="createTime"
-          label="时间"
+          :label="t('时间')"
           width="160"
         />
       </el-table>
@@ -246,7 +238,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { riderApi, walletApi } from '@/api'
 import type { TableRecord } from '@/api'
 import { useAuthStore } from '@/stores'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const authStore = useAuthStore()
 const loading = ref(false)
 const tableData = ref<TableRecord[]>([])
@@ -259,7 +253,7 @@ const filterAudit = ref<number | undefined>(undefined)
 const filterBanned = ref<number | undefined>(undefined)
 
 const auditTagType = (s: number) => ({ 0: 'warning', 1: 'success', 2: 'danger' } as const)[s] || 'info'
-const auditText = (s: number) => ({ 0: '待审核', 1: '已通过', 2: '已拒绝' }[s] || '未知')
+const auditText = (s: number) => ({ 0: t('待审核'), 1: t('已通过'), 2: t('已拒绝') }[s] || t('未知'))
 
 const loadData = async () => {
   loading.value = true
@@ -273,7 +267,7 @@ const loadData = async () => {
     })
     tableData.value = res.list || []
     total.value = res.total || 0
-  } catch (e) { ElMessage.error((e as Error)?.message || '加载失败')
+  } catch (e) { ElMessage.error((e as Error)?.message || t('加载失败'))
   } finally {
     loading.value = false
   }
@@ -282,17 +276,17 @@ const loadData = async () => {
 const handleAudit = async (row: TableRecord, state: number) => {
   try {
     await riderApi.audit(row.id, state)
-    ElMessage.success(state === 1 ? '已通过' : '已拒绝')
+    ElMessage.success(state === 1 ? t('已通过') : t('已拒绝'))
     loadData()
-  } catch (e) { ElMessage.error((e as Error).message || '操作失败')
+  } catch (e) { ElMessage.error((e as Error).message || t('操作失败'))
   }
 }
 
 const handleBan = async (row: TableRecord) => {
   try {
-    await ElMessageBox.confirm(`确定${row.isBanned === 1 ? '解封' : '封禁'}该骑手？`, '提示', { type: 'warning' })
+    await ElMessageBox.confirm(`确定${row.isBanned === 1 ? t(t('解封')) : t('封禁')}该骑手？`, '提示', { type: 'warning' })
     await riderApi.toggleBan(row.id)
-    ElMessage.success('操作成功')
+    ElMessage.success(t('操作成功'))
     loadData()
   } catch { // 用户取消封禁/解封操作，静默处理
   }
@@ -305,7 +299,7 @@ const viewRecords = async (row: TableRecord) => {
     records.value = res.list || []
     showRecords.value = true
   } catch {
-    ElMessage.info('暂无流水数据')
+    ElMessage.info(t('暂无流水数据'))
   }
 }
 

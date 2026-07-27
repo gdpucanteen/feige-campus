@@ -1,0 +1,66 @@
+# ============================================================
+# feige-web — Nacos 服务发现配置
+# ============================================================
+# 在微服务模式下启用: SPRING_PROFILES_ACTIVE=dev,microservice
+# 单体模式下不需要此配置
+# ============================================================
+
+spring:
+  cloud:
+    nacos:
+      discovery:
+        server-addr: ${NACOS_ADDR:127.0.0.1:8848}
+        namespace: ${NACOS_NAMESPACE:public}
+        # 服务名 (注册到 Nacos 的名称)
+        service: feige-web-service
+        # 心跳间隔
+        heart-beat-interval: 5
+        # 心跳超时
+        heart-beat-timeout: 15
+        # 健康检查
+        healthy-check-interval: 10
+    
+    # Sentinel 限流 (可选)
+    sentinel:
+      transport:
+        dashboard: ${SENTINEL_DASHBOARD:127.0.0.1:8858}
+      eager: true
+  
+  # Feign 配置
+  cloud:
+    openfeign:
+      client:
+        config:
+          default:
+            connect-timeout: 5000
+            read-timeout: 10000
+            logger-level: BASIC
+      # 熔断降级
+      circuitbreaker:
+        enabled: true
+        group:
+          enabled: true
+  
+  # 负载均衡
+  cloud:
+    loadbalancer:
+      ribbon:
+        enabled: false
+      cache:
+        enabled: true
+        ttl: 30s
+
+# 暴露 Actuator 端点 (供健康检查和监控)
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus,feign
+  endpoint:
+    health:
+      show-details: always
+  health:
+    db:
+      enabled: true
+    redis:
+      enabled: true

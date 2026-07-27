@@ -1,8 +1,8 @@
 package com.feige.web.controller;
 
 import com.feige.common.result.CommonResult;
-import com.feige.service.entity.PageTemplate;
-import com.feige.service.service.PageTemplateService;
+import com.feige.service.domain.operation.entity.PageTemplate;
+import com.feige.service.domain.operation.service.PageTemplateService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;

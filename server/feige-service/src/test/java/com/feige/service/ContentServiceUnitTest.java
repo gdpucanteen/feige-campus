@@ -1,10 +1,10 @@
 package com.feige.service;
 
 import com.feige.common.exception.BusinessException;
-import com.feige.service.entity.Content;
-import com.feige.service.mapper.ContentMapper;
-import com.feige.service.service.BlockRecordService;
-import com.feige.service.service.impl.ContentServiceImpl;
+import com.feige.service.domain.content.entity.Content;
+import com.feige.service.domain.content.mapper.ContentMapper;
+import com.feige.service.domain.content.service.BlockRecordService;
+import com.feige.service.domain.content.service.impl.ContentServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;

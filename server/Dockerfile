@@ -3,6 +3,7 @@ FROM maven:3.9-eclipse-temurin-21 AS builder
 WORKDIR /build
 COPY pom.xml .
 COPY feige-common/pom.xml feige-common/
+COPY feige-api/pom.xml feige-api/
 COPY feige-service/pom.xml feige-service/
 COPY feige-web/pom.xml feige-web/
 # 修复: 用 install 替代 dependency:resolve，先安装内部模块 jar 到本地仓库
@@ -25,4 +26,5 @@ RUN apk add --no-cache curl
 HEALTHCHECK --interval=30s --timeout=10s --retries=3 --start-period=60s \
   CMD curl -f http://localhost:8082/actuator/health || exit 1
 # E15修复: 使用 exec 替换 sh -c，确保 PID1 为 Java 进程，正确转发 SIGTERM 信号
-ENTRYPOINT ["exec", "java", "$JAVA_OPTS", "-jar", "app.jar"]
+# Bug修复: exec form (JSON数组) 不会展开 $JAVA_OPTS 环境变量，改用 shell form
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar app.jar"]

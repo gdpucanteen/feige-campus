@@ -1,13 +1,11 @@
 <template>
   <div>
     <div class="page-header">
-      <h2>组局管理</h2>
+      <h2>{{ t('组局管理') }}</h2>
       <el-button
         :icon="Refresh"
         @click="loadData"
-      >
-        刷新
-      </el-button>
+      >{{ t('刷新') }}</el-button>
     </div>
     <el-table
       v-loading="loading"
@@ -17,39 +15,39 @@
     >
       <el-table-column
         prop="title"
-        label="活动标题"
+        :label="t('活动标题')"
         min-width="180"
         show-overflow-tooltip
       />
       <el-table-column
         prop="ownerName"
-        label="发起人"
+        :label="t('发起人')"
         width="120"
       />
       <el-table-column
         prop="joinCount"
-        label="参与人数"
+        :label="t('参与人数')"
         width="100"
       />
       <el-table-column
         prop="maxCount"
-        label="上限"
+        :label="t('上限')"
         width="80"
       />
       <el-table-column
         prop="startTime"
-        label="开始时间"
+        :label="t('开始时间')"
         width="180"
       />
       <el-table-column
         prop="location"
-        label="地点"
+        :label="t('地点')"
         min-width="120"
         show-overflow-tooltip
       />
       <el-table-column
         prop="state"
-        label="状态"
+        :label="t('状态')"
         width="100"
       >
         <template #default="{ row }">
@@ -59,7 +57,7 @@
         </template>
       </el-table-column>
       <el-table-column
-        label="操作"
+        :label="t('操作')"
         width="120"
         fixed="right"
       >
@@ -68,9 +66,7 @@
             size="small"
             type="danger"
             @click="handleCancel(row.id)"
-          >
-            关闭
-          </el-button>
+          >{{ t('关闭') }}</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -91,14 +87,16 @@ import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { partyApi } from '@/api'
 import type { TableRecord } from '@/api'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const loading = ref(false)
 const tableData = ref<TableRecord[]>([])
 const page = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
 
-const stateText = (s: number) => ({ 0: '进行中', 1: '已结束', 2: '已取消' }[s] || '未知')
+const stateText = (s: number) => ({ 0: t('进行中'), 1: t('已结束'), 2: t('已取消') }[s] || t('未知'))
 const stateTagType = (s: number) => ({ 0: 'success', 1: 'info', 2: 'danger' } as const)[s] || 'info'
 
 const loadData = async () => {
@@ -107,16 +105,16 @@ const loadData = async () => {
     const res: TableRecord = await partyApi.list({ page: page.value, pageSize: pageSize.value })
     tableData.value = res.list || []
     total.value = res.total || 0
-  } catch { ElMessage.error('加载失败') } finally { loading.value = false }
+  } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
 }
 
 const handleCancel = async (id: string) => {
-  await ElMessageBox.confirm('确定关闭此组局吗？', '提示', { type: 'warning' })
+  await ElMessageBox.confirm(t('确定关闭此组局吗？'), t('提示'), { type: 'warning' })
   try {
     await partyApi.leave(id)
-    ElMessage.success('已关闭')
+    ElMessage.success(t('已关闭'))
     loadData()
-  } catch { ElMessage.error('操作失败') }
+  } catch { ElMessage.error(t('操作失败')) }
 }
 
 onMounted(loadData)

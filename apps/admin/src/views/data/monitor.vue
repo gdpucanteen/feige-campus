@@ -1,13 +1,11 @@
 <template>
   <div>
     <div class="page-header">
-      <h2>系统监控</h2>
+      <h2>{{ t('系统监控') }}</h2>
       <el-button
         :icon="Refresh"
         @click="loadData"
-      >
-        刷新
-      </el-button>
+      >{{ t('刷新') }}</el-button>
     </div>
     <el-row
       v-loading="loading"
@@ -16,7 +14,7 @@
       <el-col :span="6">
         <el-card shadow="hover">
           <el-statistic
-            title="CPU使用率"
+            :title="t('CPU使用率')"
             :value="monitor.cpuUsage || 0"
             suffix="%"
             :value-style="{ color: (monitor.cpuUsage || 0) > 80 ? '#ef4444' : '#10b981' }"
@@ -26,7 +24,7 @@
       <el-col :span="6">
         <el-card shadow="hover">
           <el-statistic
-            title="内存使用率"
+            :title="t('内存使用率')"
             :value="monitor.memUsage || 0"
             suffix="%"
             :value-style="{ color: (monitor.memUsage || 0) > 80 ? '#ef4444' : '#10b981' }"
@@ -36,7 +34,7 @@
       <el-col :span="6">
         <el-card shadow="hover">
           <el-statistic
-            title="磁盘使用率"
+            :title="t('磁盘使用率')"
             :value="monitor.diskUsage || 0"
             suffix="%"
           />
@@ -45,9 +43,9 @@
       <el-col :span="6">
         <el-card shadow="hover">
           <el-statistic
-            title="在线用户"
+            :title="t('在线用户')"
             :value="monitor.onlineUsers || 0"
-            suffix="人"
+            :suffix="t('人')"
           />
         </el-card>
       </el-col>
@@ -66,16 +64,16 @@
             :column="1"
             border
           >
-            <el-descriptions-item label="JVM最大内存">
+            <el-descriptions-item :label="t('JVM最大内存')">
               {{ formatBytes(monitor.jvmMaxMemory) }}
             </el-descriptions-item>
-            <el-descriptions-item label="JVM已分配">
+            <el-descriptions-item :label="t('JVM已分配')">
               {{ formatBytes(monitor.jvmTotalMemory) }}
             </el-descriptions-item>
-            <el-descriptions-item label="JVM空闲">
+            <el-descriptions-item :label="t('JVM空闲')">
               {{ formatBytes(monitor.jvmFreeMemory) }}
             </el-descriptions-item>
-            <el-descriptions-item label="JVM已用">
+            <el-descriptions-item :label="t('JVM已用')">
               {{ formatBytes((monitor.jvmTotalMemory || 0) - (monitor.jvmFreeMemory || 0)) }}
             </el-descriptions-item>
           </el-descriptions>
@@ -90,16 +88,16 @@
             :column="1"
             border
           >
-            <el-descriptions-item label="总用户数">
+            <el-descriptions-item :label="t('总用户数')">
               {{ aiStats.totalUsers || 0 }}
             </el-descriptions-item>
-            <el-descriptions-item label="今日消耗">
+            <el-descriptions-item :label="t('今日消耗')">
               {{ aiStats.todayConsumed || 0 }}
             </el-descriptions-item>
-            <el-descriptions-item label="今日充值">
+            <el-descriptions-item :label="t('今日充值')">
               {{ aiStats.todayRecharged || 0 }}
             </el-descriptions-item>
-            <el-descriptions-item label="总Token数">
+            <el-descriptions-item :label="t('总Token数')">
               {{ aiStats.totalTokens || 0 }}
             </el-descriptions-item>
           </el-descriptions>
@@ -112,7 +110,9 @@
 import { ref, reactive, onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { adminApi } from '@/api'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const loading = ref(false)
 const monitor = reactive<Record<string, number>>({})
 const aiStats = reactive<Record<string, number>>({})

@@ -2,8 +2,8 @@ package com.feige.web.controller;
 
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.PageResult;
-import com.feige.service.entity.Secondhand;
-import com.feige.service.service.SecondhandService;
+import com.feige.service.domain.trade.entity.Secondhand;
+import com.feige.service.domain.trade.service.SecondhandService;
 import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;

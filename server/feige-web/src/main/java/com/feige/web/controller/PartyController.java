@@ -2,10 +2,10 @@ package com.feige.web.controller;
 
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.PageResult;
-import com.feige.service.entity.Party;
-import com.feige.service.entity.PartyJoin;
-import com.feige.service.entity.PartyKind;
-import com.feige.service.service.PartyService;
+import com.feige.service.domain.social.entity.Party;
+import com.feige.service.domain.social.entity.PartyJoin;
+import com.feige.service.domain.social.entity.PartyKind;
+import com.feige.service.domain.social.service.PartyService;
 import com.feige.web.dto.PartyCreateDTO;
 import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;

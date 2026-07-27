@@ -1,0 +1,28 @@
+# ============================================================
+# feige-web — ShardingSphere Profile 覆盖配置
+# ============================================================
+# 启用方式: SPRING_PROFILES_ACTIVE=dev,sharding
+# 此配置覆盖 feige-web 的默认 application.yml 中的 Flyway 和 DataSource 配置
+# ============================================================
+
+spring:
+  # 禁用默认 Flyway 自动配置（ShardingSphere 数据源不支持 Flyway DDL）
+  flyway:
+    enabled: false
+  
+  # 禁用默认 HikariCP 数据源（由 ShardingSphere 接管）
+  datasource:
+    autoconfigure:
+      exclude: org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+  
+  # ShardingSphere 配置从 feige-service 的 application-sharding.yml 导入
+  # 通过 spring.config.import 加载
+  config:
+    import:
+      - optional:classpath:application-sharding.yml
+
+# MyBatis-Plus 配置（ShardingSphere 环境下需要调整）
+mybatis-plus:
+  configuration:
+    # ShardingSphere 环境下关闭 SQL 日志（由 ShardingSphere 的 sql-show 控制）
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl

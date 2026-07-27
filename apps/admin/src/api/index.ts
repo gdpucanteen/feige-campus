@@ -47,6 +47,7 @@ export {
   announcementApi,
   payConfigApi,
   configApi,
+  bbsConfigApi,
   riderApi,
   walletApi,
   courseImportApi,
@@ -61,8 +62,8 @@ import {
   secondhandChatApi, searchApi, paymentApi, ossApi, aiApi,
   ragApi, scoreApi, lotteryApi, ratingApi, rewardApi,
   taskOrderApi, admireApi, informApi, auxiliaryApi, operationApi,
-  commonApi, pageBuilderApi, announcementApi, payConfigApi, configApi,
-  riderApi, walletApi, courseImportApi, logApi, miniAppApi,
+  commonApi, pageBuilderApi, announcementApi, payConfigApi,
+  configApi, bbsConfigApi, riderApi, walletApi, courseImportApi, logApi, miniAppApi,
 } from './modules'
 
 export const api = {
@@ -95,6 +96,7 @@ export const api = {
   pageBuilder: pageBuilderApi,
   announcement: announcementApi,
   config: configApi,
+  bbsConfig: bbsConfigApi,
   payConfig: payConfigApi,
   log: logApi,
   rider: riderApi,

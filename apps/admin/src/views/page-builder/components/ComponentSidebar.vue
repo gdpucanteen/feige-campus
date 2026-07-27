@@ -9,7 +9,7 @@
           >
             <GridIcon />
           </el-icon>
-          <span class="sidebar-title-text">组件库</span>
+          <span class="sidebar-title-text">{{ t('组件库') }}</span>
         </div>
         <el-tag
           size="small"
@@ -21,7 +21,7 @@
       </div>
       <el-input
         v-model="searchQuery"
-        placeholder="搜索组件..."
+        :placeholder="t('搜索组件...')"
         :prefix-icon="Search"
         clearable
         size="small"
@@ -40,8 +40,8 @@
         >
           <Search />
         </el-icon>
-        <p>未找到匹配的组件</p>
-        <span>尝试其他关键词</span>
+        <p>{{ t('未找到匹配的组件') }}</p>
+        <span>{{ t('尝试其他关键词') }}</span>
       </div>
 
       <div
@@ -86,20 +86,23 @@
 import { ref, computed } from 'vue'
 import { Search, Grid as GridIcon } from '@element-plus/icons-vue'
 import { componentRegistry, getCategoryName } from '../registry'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const searchQuery = ref('')
 
 const totalComponentCount = computed(() => componentRegistry.length)
 
 const filteredCategories = computed(() => {
   const q = searchQuery.value.trim().toLowerCase()
-  const cats = ['basic', 'media', 'layout', 'business', 'advanced']
+  const cats = ['basic', 'media', 'layout', 'business', 'advanced', 'utility']
   const categoryColors: Record<string, string> = {
     basic: '#4f46e5',
     media: '#0ea5e9',
     layout: '#10b981',
     business: '#f59e0b',
     advanced: '#ef4444',
+    utility: '#8b5cf6',
   }
   return cats.map(cat => ({
     name: cat,

@@ -1,9 +1,9 @@
 package com.feige.service;
 
 import com.feige.common.exception.BusinessException;
-import com.feige.service.entity.Vote;
-import com.feige.service.mapper.VoteMapper;
-import com.feige.service.service.impl.VoteServiceImpl;
+import com.feige.service.domain.content.entity.Vote;
+import com.feige.service.domain.content.mapper.VoteMapper;
+import com.feige.service.domain.content.service.impl.VoteServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
