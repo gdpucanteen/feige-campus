@@ -1,6 +1,6 @@
 <template>
   <view class="lottery-page">
-    <CustomNavBar title="幸运抽奖" show-back />
+    <CustomNavBar :title="t('幸运抽奖')" show-back />
     <!-- 奖品转盘 -->
     <view class="lottery-page__wheel-container">
       <view class="lottery-page__wheel" :style="{ transform: `rotate(${rotation}deg)`, transition: spinning ? 'transform 3s cubic-bezier(0.17, 0.67, 0.12, 0.99)' : 'none' }">
@@ -11,7 +11,7 @@
         </view>
       </view>
       <view class="lottery-page__pointer" @tap="draw">
-        <text class="lottery-page__pointer-text">{{ spinning ? '抽奖中' : '立即\n抽奖' }}</text>
+        <text class="lottery-page__pointer-text">{{ spinning ? t('抽奖中') : t('立即\n抽奖') }}</text>
       </view>
     </view>
     <!-- 剩余次数 -->
@@ -20,13 +20,13 @@
     </view>
     <!-- 中奖记录 -->
     <view class="lottery-page__records">
-      <text class="lottery-page__records-title">中奖记录</text>
+      <text class="lottery-page__records-title">{{ t('中奖记录') }}</text>
       <view v-for="record in records" :key="record.id" class="lottery-page__record">
         <text class="lottery-page__record-prize">{{ record.prizeName }}</text>
         <text class="lottery-page__record-time">{{ record.createTime }}</text>
       </view>
       <view v-if="records.length === 0" class="lottery-page__no-records">
-        <text>暂无中奖记录</text>
+        <text>{{ t('暂无中奖记录') }}</text>
       </view>
     </view>
   </view>
@@ -37,16 +37,18 @@ import { ref } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { lotteryApi } from '@/services/api'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 // 修复V7: useRouter() 在 Taro 中只在 useLoad 回调内可用，顶层调用可能取空值
 const lotteryId = ref('')
 const prizes = ref<any[]>([
-  { id: '1', name: '一等奖', icon: '🏆' },
-  { id: '2', name: '二等奖', icon: '🥈' },
-  { id: '3', name: '三等奖', icon: '🥉' },
-  { id: '4', name: '谢谢参与', icon: '😅' },
-  { id: '5', name: '幸运奖', icon: '🍀' },
-  { id: '6', name: '再来一次', icon: '🔄' },
+  { id: '1', name: t('一等奖'), icon: '🏆' },
+  { id: '2', name: t('二等奖'), icon: '🥈' },
+  { id: '3', name: t('三等奖'), icon: '🥉' },
+  { id: '4', name: t('谢谢参与'), icon: '😅' },
+  { id: '5', name: t('幸运奖'), icon: '🍀' },
+  { id: '6', name: t('再来一次'), icon: '🔄' },
 ])
 const chances = ref(3)
 const spinning = ref(false)
@@ -84,14 +86,14 @@ const draw = async () => {
       spinning.value = false
       if (res?.prizeName) {
         records.value.unshift({ id: Date.now(), prizeName: res.prizeName, createTime: new Date().toLocaleString() })
-        Taro.showModal({ title: '🎉 恭喜中奖', content: `你获得了「${res.prizeName}」`, showCancel: false })
+        Taro.showModal({ title: t('🎉 恭喜中奖'), content: `你获得了「${res.prizeName}」`, showCancel: false })
       } else {
-        Taro.showToast({ title: '谢谢参与', icon: 'none' })
+        Taro.showToast({ title: t('谢谢参与'), icon: 'none' })
       }
     }, 3100)
   } catch {
     spinning.value = false
-    Taro.showToast({ title: '抽奖失败', icon: 'none' })
+    Taro.showToast({ title: t('抽奖失败'), icon: 'none' })
   }
 }
 </script>

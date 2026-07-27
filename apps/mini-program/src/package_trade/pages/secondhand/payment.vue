@@ -1,29 +1,29 @@
 <template>
   <view class="sh-pay">
-    <CustomNavBar title="订单支付" show-back />
+    <CustomNavBar :title="t('订单支付')" show-back />
     <view v-if="orderInfo" class="sh-pay__container">
       <!-- 金额展示 -->
       <view class="sh-pay__amount-section">
-        <text class="sh-pay__amount-label">支付金额</text>
+        <text class="sh-pay__amount-label">{{ t('支付金额') }}</text>
         <text class="sh-pay__amount">¥{{ orderInfo.amount }}</text>
       </view>
       <!-- 商品信息 -->
       <view class="sh-pay__info-section">
         <view class="sh-pay__info-row">
-          <text class="sh-pay__info-label">商品名称</text>
-          <text class="sh-pay__info-value">{{ orderInfo.title || '二手商品' }}</text>
+          <text class="sh-pay__info-label">{{ t('商品名称') }}</text>
+          <text class="sh-pay__info-value">{{ orderInfo.title || t('二手商品') }}</text>
         </view>
         <view class="sh-pay__info-row">
-          <text class="sh-pay__info-label">订单编号</text>
+          <text class="sh-pay__info-label">{{ t('订单编号') }}</text>
           <text class="sh-pay__info-value">{{ orderInfo.orderNum }}</text>
         </view>
       </view>
       <!-- 支付方式 -->
       <view class="sh-pay__method-section">
-        <text class="sh-pay__section-title">支付方式</text>
+        <text class="sh-pay__section-title">{{ t('支付方式') }}</text>
         <view class="sh-pay__method" @tap="selectMethod('wechat')">
           <text style="font-size: 40rpx">💚</text>
-          <text class="sh-pay__method-name">微信支付</text>
+          <text class="sh-pay__method-name">{{ t('微信支付') }}</text>
           <text class="sh-pay__method-check" :class="{ 'sh-pay__method-check--active': payMethod === 'wechat' }">
             {{ payMethod === 'wechat' ? '✓' : '' }}
           </text>
@@ -31,8 +31,8 @@
       </view>
       <!-- 支付按钮 -->
       <view class="sh-pay__submit">
-        <button class="sh-pay__submit-btn" @tap="handlePay" :disabled="paying">
-          {{ paying ? '支付处理中...' : `确认支付 ¥${orderInfo.amount}` }}
+        <button class="sh-pay__submit-btn" :disabled="paying" @tap="handlePay">
+          {{ paying ? t('支付处理中...') : `确认支付 ¥${orderInfo.amount}` }}
         </button>
       </view>
       <!-- 安全提示 -->
@@ -51,8 +51,24 @@ import { ref } from 'vue'
 import Taro, { useLoad, useRouter } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { paymentApi } from '@/services/api'
+import { useI18n } from 'vue-i18n'
+const { t } = useI18n()
 const router = useRouter()
-const orderInfo = ref<any>(null)
+interface OrderInfo {
+  orderNum: string
+  amount: number
+  secondHandId: string
+  title: string
+}
+interface WxPayResult {
+  paySign?: string
+  timeStamp?: string
+  nonceStr?: string
+  package?: string
+  signType?: string
+}
+
+const orderInfo = ref<OrderInfo | null>(null)
 const payMethod = ref('wechat')
 const paying = ref(false)
 
@@ -66,7 +82,7 @@ useLoad(() => {
       title: title ? (() => { try { return decodeURIComponent(title) } catch { return title } })() : '',
     }
   } else {
-    Taro.showToast({ title: '参数错误', icon: 'none' })
+    Taro.showToast({ title: t('参数错误'), icon: 'none' })
     setTimeout(() => Taro.navigateBack(), 1500)
   }
 })
@@ -74,36 +90,37 @@ useLoad(() => {
 const selectMethod = (method: string) => { payMethod.value = method }
 
 const handlePay = async () => {
-  if (paying.value) return
+  if (paying.value || !orderInfo.value) return
   paying.value = true
   try {
-    const payRes: any = await paymentApi.paymentForSecondHand({
+    const payRes = await paymentApi.paymentForSecondHand({
       appId: '',
       amount: orderInfo.value.amount,
       orderNum: orderInfo.value.orderNum,
       secondHandId: orderInfo.value.secondHandId,
-    })
+    }) as WxPayResult
 
     if (payRes?.paySign) {
       await Taro.requestPayment({
-        timeStamp: payRes.timeStamp,
-        nonceStr: payRes.nonceStr,
-        package: payRes['package'],
-        signType: payRes.signType,
+        timeStamp: payRes.timeStamp || '',
+        nonceStr: payRes.nonceStr || '',
+        package: payRes['package'] || '',
+        signType: (payRes.signType || 'RSA') as 'RSA' | 'HMAC-SHA256' | 'MD5',
         paySign: payRes.paySign,
       })
-      Taro.showToast({ title: '支付成功', icon: 'success' })
+      Taro.showToast({ title: t('支付成功'), icon: 'success' })
       setTimeout(() => {
         Taro.redirectTo({ url: '/package_trade/pages/secondhand/my-orders' })
       }, 1500)
     } else {
-      Taro.showToast({ title: '支付接口异常', icon: 'none' })
+      Taro.showToast({ title: t('支付接口异常'), icon: 'none' })
     }
-  } catch (e: any) {
-    if (e?.errMsg?.includes('cancel')) {
-      Taro.showToast({ title: '已取消支付', icon: 'none' })
+  } catch (e: unknown) {
+    const err = e as { errMsg?: string }
+    if (err?.errMsg?.includes('cancel')) {
+      Taro.showToast({ title: t('已取消支付'), icon: 'none' })
     } else {
-      Taro.showToast({ title: '支付失败', icon: 'none' })
+      Taro.showToast({ title: t('支付失败'), icon: 'none' })
     }
   } finally {
     paying.value = false

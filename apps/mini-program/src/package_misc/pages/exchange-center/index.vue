@@ -1,14 +1,14 @@
 <template>
   <view class="exchange-page">
-    <CustomNavBar title="积分兑换" show-back />
+    <CustomNavBar :title="t('积分兑换')" show-back />
 
     <!-- 积分显示 -->
     <view class="exchange-page__score">
       <view class="exchange-page__score-info">
-        <text class="exchange-page__score-label">当前积分</text>
+        <text class="exchange-page__score-label">{{ t('当前积分') }}</text>
         <text class="exchange-page__score-value">{{ myScore }}</text>
       </view>
-      <button class="exchange-page__records-btn" @tap="goRecords">兑换记录</button>
+      <button class="exchange-page__records-btn" @tap="goRecords">{{ t('兑换记录') }}</button>
     </view>
 
     <!-- 商品列表 -->
@@ -18,7 +18,7 @@
 
     <view v-else-if="!loading && itemList.length === 0" class="exchange-page__empty">
       <text style="font-size: 80rpx">🎁</text>
-      <text class="exchange-page__empty-text">暂无可兑换商品</text>
+      <text class="exchange-page__empty-text">{{ t('暂无可兑换商品') }}</text>
     </view>
 
     <scroll-view v-else scroll-y class="exchange-page__list" @scrolltolower="loadMore">
@@ -41,7 +41,7 @@
             :disabled="item.stock <= 0 || myScore < item.pointsRequired"
             @tap="handleRedeem(item)"
           >
-            {{ item.stock <= 0 ? '已兑完' : myScore < item.pointsRequired ? '积分不足' : '兑换' }}
+            {{ item.stock <= 0 ? t('已兑完') : myScore < item.pointsRequired ? t('积分不足') : t('兑换') }}
           </button>
         </view>
       </view>
@@ -55,14 +55,16 @@ import { ref } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { exchangeApi, scoreApi, type ExchangeItem } from '@/services/api'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const loading = ref(true)
 const myScore = ref(0)
 const itemList = ref<ExchangeItem[]>([])
 const page = ref(1)
 const hasMore = ref(true)
 
-const defaultImg = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill="%23f0f0f0"/><text x="50" y="60" font-size="30" text-anchor="middle" fill="%23ccc">礼品</text></svg>'
+const defaultImg = `data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill="%23f0f0f0"/><text x="50" y="60" font-size="30" text-anchor="middle" fill="%23ccc">${t('礼品')}</text></svg>`
 
 useLoad(async () => {
   await loadData()
@@ -88,8 +90,8 @@ const loadData = async (isLoadMore = false) => {
       itemList.value = list
     }
     hasMore.value = list.length >= 10
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } catch (e: unknown) {
+    Taro.showToast({ title: (e as Error)?.message || t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
@@ -97,22 +99,22 @@ const loadData = async (isLoadMore = false) => {
 
 const handleRedeem = (item: ExchangeItem) => {
   Taro.showModal({
-    title: '确认兑换',
+    title: t('确认兑换'),
     content: `确认使用 ${item.pointsRequired} 积分兑换「${item.name}」？`,
-    confirmText: '确认兑换',
+    confirmText: t('确认兑换'),
     success: async (res) => {
       if (res.confirm) {
-        Taro.showLoading({ title: '兑换中...' })
+        Taro.showLoading({ title: t('兑换中...') })
         try {
           await exchangeApi.redeem(item.id)
           Taro.hideLoading()
-          Taro.showToast({ title: '兑换成功', icon: 'success' })
+          Taro.showToast({ title: t('兑换成功'), icon: 'success' })
           // 刷新积分和列表
           myScore.value -= item.pointsRequired
           item.stock -= 1
-        } catch (e: any) {
+        } catch (e: unknown) {
           Taro.hideLoading()
-          Taro.showToast({ title: e?.message || '兑换失败', icon: 'none' })
+          Taro.showToast({ title: (e as Error)?.message || t('兑换失败'), icon: 'none' })
         }
       }
     },

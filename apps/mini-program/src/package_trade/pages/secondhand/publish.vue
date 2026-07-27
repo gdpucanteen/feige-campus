@@ -1,13 +1,13 @@
 <template>
   <view class="publish-page">
-    <CustomNavBar title="发布二手" show-back />
+    <CustomNavBar :title="t('发布二手')" show-back />
     <view class="form">
-      <input class="form__input" v-model="form.orderTitle" placeholder="商品标题" />
-      <textarea class="form__textarea" v-model="form.orderContent" placeholder="商品描述" />
-      <input class="form__input" v-model="form.orderKind" placeholder="商品分类" />
-      <input class="form__input" v-model="form.orderContact" placeholder="联系方式" />
-      <view class="form__row"><text>价格</text><input class="form__price" type="digit" v-model="form.orderCost" placeholder="¥" /></view>
-      <button class="form__submit" @tap="handleSubmit" :loading="submitting">发布</button>
+      <input v-model="form.orderTitle" class="form__input" :placeholder="t('商品标题')" />
+      <textarea v-model="form.orderContent" class="form__textarea" :placeholder="t('商品描述')" />
+      <input v-model="form.orderKind" class="form__input" :placeholder="t('商品分类')" />
+      <input v-model="form.orderContact" class="form__input" :placeholder="t('联系方式')" />
+      <view class="form__row"><text>{{ t('价格') }}</text><input v-model="form.orderCost" class="form__price" type="digit" placeholder="¥" /></view>
+      <button class="form__submit" :loading="submitting" @tap="handleSubmit">{{ t('发布') }}</button>
     </view>
   </view>
 </template>
@@ -18,16 +18,18 @@ import Taro from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { secondhandApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const submitting = ref(false)
 const form = reactive({ orderTitle: '', orderContent: '', orderKind: '', orderContact: '', orderCost: '' as string | number, schoolId: auth.schoolId })
 
 const handleSubmit = async () => {
-  if (!form.orderTitle) { Taro.showToast({ title: '请输入标题', icon: 'none' }); return }
+  if (!form.orderTitle) { Taro.showToast({ title: t('请输入标题'), icon: 'none' }); return }
   submitting.value = true
-  try { await secondhandApi.publish(form); Taro.showToast({ title: '发布成功', icon: 'success' }); setTimeout(() => Taro.navigateBack(), 1000) }
-  catch { Taro.showToast({ title: '发布失败', icon: 'none' }) } finally { submitting.value = false }
+  try { await secondhandApi.publish(form); Taro.showToast({ title: t('发布成功'), icon: 'success' }); setTimeout(() => Taro.navigateBack(), 1000) }
+  catch { Taro.showToast({ title: t('发布失败'), icon: 'none' }) } finally { submitting.value = false }
 }
 </script>
 

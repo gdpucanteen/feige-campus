@@ -1,18 +1,18 @@
 <template>
   <view class="cross-publish-page">
-    <CustomNavBar title="跨校发帖" show-back />
+    <CustomNavBar :title="t('跨校发帖')" show-back />
 
     <view class="cross-publish-page__content">
       <!-- 板块标识 -->
       <view v-if="plateName" class="cross-publish-page__plate-tip">
-        <text>发布到</text>
+        <text>{{ t('发布到') }}</text>
         <text class="cross-publish-page__plate-name">#{{ plateName }}</text>
         <text class="cross-publish-page__plate-suffix">·跨校可见</text>
       </view>
 
       <!-- 内容编辑 -->
       <view class="cross-publish-page__editor-card">
-        <textarea class="cross-publish-page__textarea" placeholder="分享有趣的学习和生活日常" :auto-height="true" maxlength="1500" v-model="form.contentText" />
+        <textarea v-model="form.contentText" class="cross-publish-page__textarea" :placeholder="t('分享有趣的学习和生活日常')" :auto-height="true" maxlength="1500" />
         <view class="cross-publish-page__upload-area">
           <view v-for="(img, i) in imageList" :key="i" class="cross-publish-page__upload-item">
             <image :src="img" mode="aspectFill" class="cross-publish-page__upload-img" />
@@ -29,10 +29,10 @@
     <view class="cross-publish-page__bottom-bar">
       <view class="cross-publish-page__school-tag">
         <text>📍</text>
-        <text>{{ schoolName || '当前学校' }}</text>
+        <text>{{ schoolName || t('当前学校') }}</text>
       </view>
       <view class="cross-publish-page__publish-btn" :class="{ disabled: submitting }" @tap="onSubmit">
-        <text>{{ submitting ? '发布中...' : '发布' }}</text>
+        <text>{{ submitting ? t('发布中...') : t('发布') }}</text>
       </view>
     </view>
   </view>
@@ -44,7 +44,9 @@ import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { contentApi, ossApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const plateName = ref('')
 const schoolName = ref('')
@@ -73,9 +75,9 @@ const chooseImage = () => {
 }
 
 const onSubmit = async () => {
-  if (!form.contentText) { Taro.showToast({ title: '请输入内容', icon: 'none' }); return }
+  if (!form.contentText) { Taro.showToast({ title: t('请输入内容'), icon: 'none' }); return }
   submitting.value = true
-  Taro.showLoading({ title: '发布中...', mask: true })
+  Taro.showLoading({ title: t('发布中...'), mask: true })
   try {
     // 上传图片
     const imgUrls: string[] = []
@@ -90,12 +92,12 @@ const onSubmit = async () => {
       imageUrls: imgUrls,
       isCrossSchool: true,
       schoolId: auth.schoolId,
-    } as Record<string, string | number | boolean | undefined>)
+    })
 
-    Taro.showToast({ title: '发布成功', icon: 'success' })
+    Taro.showToast({ title: t('发布成功'), icon: 'success' })
     setTimeout(() => Taro.navigateBack(), 1500)
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '发布失败', icon: 'none' })
+  } catch (e: unknown) {
+    Taro.showToast({ title: (e as Error)?.message || t('发布失败'), icon: 'none' })
   } finally {
     submitting.value = false
     Taro.hideLoading()

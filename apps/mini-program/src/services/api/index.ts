@@ -13,6 +13,7 @@ export type { CommonResult, PageResult } from './core'
 // API 模块
 export { authApi } from './auth'
 export { contentApi } from './content'
+export type { ContentVO, CommentVO } from './content'
 export { commentApi } from './comment'
 export { errandApi } from './errand'
 export { partyApi } from './party'
@@ -37,8 +38,13 @@ export { pageBuilderApi } from './pageBuilder'
 export { walletApi } from './wallet'
 export { userApi } from './user'
 export { exchangeApi } from './exchange'
+export type { ExchangeItem, ExchangeRecord } from './exchange'
 export { clockInApi } from './clockIn'
+export type { ClockInActivity, ClockInRecord } from './clockIn'
 export { activityApi } from './activity'
+export type { SignUpActivity } from './activity'
+export { eduSystemApi } from './eduSystem'
+export type { CaptchaResult, EduLoginRequest } from './eduSystem'
 
 // 默认导出（向后兼容）
 import { authApi } from './auth'
@@ -69,6 +75,7 @@ import { userApi } from './user'
 import { exchangeApi } from './exchange'
 import { clockInApi } from './clockIn'
 import { activityApi } from './activity'
+import { eduSystemApi } from './eduSystem'
 
 export default {
   auth: authApi,
@@ -101,4 +108,5 @@ export default {
   exchange: exchangeApi,
   clockIn: clockInApi,
   activity: activityApi,
+  eduSystem: eduSystemApi,
 }

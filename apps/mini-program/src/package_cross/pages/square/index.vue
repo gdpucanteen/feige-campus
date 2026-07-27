@@ -1,6 +1,6 @@
 <template>
   <view class="cross-square-page">
-    <CustomNavBar title="跨校广场" show-back />
+    <CustomNavBar :title="t('跨校广场')" show-back />
     <!-- 学校切换 -->
     <view class="cross-square-page__school-bar" @tap="goSchoolList">
       <text class="cross-square-page__school-name">🏫 {{ currentSchoolName }}</text>
@@ -11,8 +11,8 @@
       <view v-for="item in contents" :key="item.contentId" class="cross-square-page__card"
         @tap="goDetail(item.contentId)">
         <view class="cross-square-page__card-header">
-          <text class="cross-square-page__card-user">{{ item.nickname || '匿名' }}</text>
-          <text class="cross-square-page__card-school">🏫 {{ item.schoolName || '未知学校' }}</text>
+          <text class="cross-square-page__card-user">{{ item.nickname || t('匿名') }}</text>
+          <text class="cross-square-page__card-school">🏫 {{ item.schoolName || t('未知学校') }}</text>
         </view>
         <text class="cross-square-page__card-title">{{ item.title }}</text>
         <text class="cross-square-page__card-content">{{ item.content ? item.content.substring(0, 80) + '...' : '' }}</text>
@@ -31,7 +31,7 @@
     </view>
     <view v-else class="cross-square-page__empty">
       <text style="font-size: 80rpx">🌐</text>
-      <text class="cross-square-page__empty-text">该学校暂无内容</text>
+      <text class="cross-square-page__empty-text">{{ t('该学校暂无内容') }}</text>
     </view>
   </view>
 </template>
@@ -42,7 +42,9 @@ import Taro, { useLoad, usePullDownRefresh } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const contents = ref<any[]>([])
 const loading = ref(true)
@@ -71,7 +73,7 @@ const loadData = async (pageNum = 1) => {
     contents.value = pageNum === 1 ? res.list : [...contents.value, ...res.list]
     hasMore.value = res.hasMore
     page.value = pageNum
-  } catch { Taro.showToast({ title: '加载失败', icon: 'none' }) }
+  } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }
   finally { loading.value = false; Taro.stopPullDownRefresh() }
 }
 
@@ -89,9 +91,9 @@ const goDetail = (contentId: string) => Taro.navigateTo({ url: `/package_cross/p
 const loadSchoolName = async () => {
   try {
     const res = await contentApi.getSchools()
-    const schools = (Array.isArray(res) ? res : []) as unknown[]
-    const found = schools.find((s: any) => s.schoolId === currentSchoolId.value)
-    if (found) currentSchoolName.value = found.schoolName || '我的学校'
+    const schools = (Array.isArray(res) ? res : []) as { schoolId?: number; schoolName?: string }[]
+    const found = schools.find((s) => s.schoolId === currentSchoolId.value)
+    if (found) currentSchoolName.value = found.schoolName || t('我的学校')
   } catch (e) { console.warn('加载跨校广场失败', e) }
 }
 const goSchoolList = () => Taro.navigateTo({ url: '/package_cross/pages/school-list/index' })

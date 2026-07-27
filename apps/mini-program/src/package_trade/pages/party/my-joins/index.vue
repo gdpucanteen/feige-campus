@@ -1,9 +1,9 @@
 <template>
   <view class="my-joins-page">
-    <CustomNavBar title="我加入的" show-back />
+    <CustomNavBar :title="t('我加入的')" show-back />
 
     <!-- 分类筛选 -->
-    <scroll-view scroll-x class="kind-bar" v-if="kindList.length > 0">
+    <scroll-view v-if="kindList.length > 0" scroll-x class="kind-bar">
       <view
         v-for="item in kindList"
         :key="item.kindId"
@@ -17,23 +17,23 @@
 
     <Skeleton v-if="loading && list.length === 0" />
     <view v-else-if="list.length === 0" class="empty">
-      <text>暂未加入任何组局</text>
+      <text>{{ t('暂未加入任何组局') }}</text>
     </view>
     <scroll-view v-else scroll-y class="list-scroll" @scrolltolower="loadMore">
       <view v-for="item in filteredList" :key="item.id" class="party-card" @tap="goDetail(item.id)">
         <view class="party-card__head">
-          <text class="party-card__kind">{{ findKindName(item.kindId) }}</text>
+          <text class="party-card__kind">{{ findKindName(item.kindId || 0) }}</text>
           <text class="party-card__count">{{ item.numJoin || 0 }}/{{ item.num || '∞' }}</text>
         </view>
         <text class="party-card__title">{{ item.title }}</text>
         <text class="party-card__detail">{{ item.detail }}</text>
         <view class="party-card__footer">
-          <text class="party-card__time">⏰ {{ formatTime(item.time) }}</text>
-          <text class="party-card__place">📍 {{ item.address || '未知' }}</text>
+          <text class="party-card__time">⏰ {{ formatTime(String(item.time || '')) }}</text>
+          <text class="party-card__place">📍 {{ item.address || t('未知') }}</text>
         </view>
       </view>
       <view v-if="loading" class="loading-text"><text>加载中...</text></view>
-      <view v-else-if="!hasMore" class="loading-text"><text>没有更多了</text></view>
+      <view v-else-if="!hasMore" class="loading-text"><text>{{ t('没有更多了') }}</text></view>
     </scroll-view>
   </view>
 </template>
@@ -44,9 +44,22 @@ import Taro, { useLoad, usePullDownRefresh } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import { partyApi } from '@/services/api'
+import { useI18n } from 'vue-i18n'
 
-const list = ref<any[]>([])
-const kindList = ref<any[]>([])
+const { t } = useI18n()
+interface PartyItem {
+  id: string
+  title?: string
+  kindId?: number
+  [key: string]: unknown
+}
+interface KindItem {
+  kindId: number
+  kindName: string
+}
+
+const list = ref<PartyItem[]>([])
+const kindList = ref<KindItem[]>([])
 const loading = ref(true)
 const page = ref(1)
 const hasMore = ref(true)
@@ -65,16 +78,16 @@ useLoad(() => {
 usePullDownRefresh(() => { page.value = 1; loadData() })
 
 const loadKindList = async () => {
-  try { kindList.value = (await partyApi.kindList()) as unknown[] || [] } catch (e) { console.warn('加载组局分类失败', e) }
+  try { kindList.value = (await partyApi.kindList()) as KindItem[] || [] } catch (e) { console.warn('加载组局分类失败', e) }
 }
 
 const loadData = async (isLoadMore = false) => {
   if (!isLoadMore) { page.value = 1; loading.value = true }
   try {
-    const res: any = await partyApi.myJoins({ page: page.value, pageSize: 10 })
+    const res = await partyApi.myJoins({ page: page.value, pageSize: 10 }) as { list?: PartyItem[] }
     if (isLoadMore) { list.value = [...list.value, ...(res.list || [])]; hasMore.value = (res.list || []).length === 10 }
     else { list.value = res.list || []; hasMore.value = (res.list || []).length === 10 }
-  } catch { Taro.showToast({ title: '加载失败', icon: 'none' }) }
+  } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }
   finally { loading.value = false; Taro.stopPullDownRefresh() }
 }
 
@@ -86,7 +99,7 @@ const selectKind = (kindId: number) => {
 
 const findKindName = (kindId: number) => {
   const kind = kindList.value.find(k => k.kindId === kindId)
-  return kind ? kind.kindName : '未知分类'
+  return kind ? kind.kindName : t('未知分类')
 }
 
 const goDetail = (id: string) => Taro.navigateTo({ url: `/package_trade/pages/party-detail/index?id=${id}` })

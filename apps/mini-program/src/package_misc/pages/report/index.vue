@@ -1,10 +1,10 @@
 <template>
   <view class="report-page">
-    <CustomNavBar title="举报" show-back />
+    <CustomNavBar :title="t('举报')" show-back />
     <view class="report-page__form">
       <!-- 举报类型 -->
       <view class="report-page__section">
-        <text class="report-page__label">举报类型</text>
+        <text class="report-page__label">{{ t('举报类型') }}</text>
         <view class="report-page__types">
           <view v-for="t in reportTypes" :key="t.value" class="report-page__type-item"
             :class="{ 'report-page__type-item--active': selectedType === t.value }"
@@ -15,14 +15,14 @@
       </view>
       <!-- 举报描述 -->
       <view class="report-page__section">
-        <text class="report-page__label">详细描述</text>
-        <textarea class="report-page__textarea" placeholder="请描述举报原因，提供必要细节..." :value="description"
-          @input="(e: any) => description = e.detail.value" maxlength="500" />
+        <text class="report-page__label">{{ t('详细描述') }}</text>
+        <textarea class="report-page__textarea" :placeholder="t('请描述举报原因，提供必要细节...')" :value="description"
+          maxlength="500" @input="(e: any) => description = e.detail.value" />
         <text class="report-page__count">{{ description.length }}/500</text>
       </view>
       <!-- 截图上传 -->
       <view class="report-page__section">
-        <text class="report-page__label">上传截图（可选）</text>
+        <text class="report-page__label">{{ t('上传截图（可选）') }}</text>
         <view class="report-page__images">
           <view v-for="(img, idx) in images" :key="idx" class="report-page__image-item">
             <image :src="img" mode="aspectFill" class="report-page__image-preview" />
@@ -35,8 +35,8 @@
       </view>
       <!-- 提交 -->
       <view class="report-page__submit">
-        <button class="report-page__submit-btn" @tap="handleSubmit" :disabled="submitting">
-          {{ submitting ? '提交中...' : '提交举报' }}
+        <button class="report-page__submit-btn" :disabled="submitting" @tap="handleSubmit">
+          {{ submitting ? t('提交中...') : t('提交举报') }}
         </button>
       </view>
       <view class="report-page__notice">
@@ -52,7 +52,9 @@ import Taro, { useLoad, useRouter } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { informApi, ossApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const router = useRouter()
 const auth = useAuthStore()
 const targetId = ref(router.params.targetId || router.params.contentId || '')
@@ -62,19 +64,19 @@ const images = ref<string[]>([])
 const submitting = ref(false)
 
 const reportTypes = [
-  { label: '垃圾广告', value: 1 },
-  { label: '违法违规', value: 2 },
-  { label: '色情低俗', value: 3 },
-  { label: '恶意刷屏', value: 4 },
-  { label: '人身攻击', value: 5 },
-  { label: '侵权抄袭', value: 6 },
-  { label: '其他', value: 99 },
+  { label: t('垃圾广告'), value: 1 },
+  { label: t('违法违规'), value: 2 },
+  { label: t('色情低俗'), value: 3 },
+  { label: t('恶意刷屏'), value: 4 },
+  { label: t('人身攻击'), value: 5 },
+  { label: t('侵权抄袭'), value: 6 },
+  { label: t('其他'), value: 99 },
 ]
 
 useLoad(() => {
   if (!auth.isAuthenticated) {
     Taro.showModal({
-      title: '提示', content: '请先登录后再举报',
+      title: t('提示'), content: t('请先登录后再举报'),
       showCancel: false,
       success: () => Taro.navigateBack()
     })
@@ -87,7 +89,7 @@ const chooseImage = () => {
       try {
         const url = await ossApi.uploadImage(path, 'report')
         images.value.push(url)
-      } catch { Taro.showToast({ title: '图片上传失败', icon: 'none' }) }
+      } catch { Taro.showToast({ title: t('图片上传失败'), icon: 'none' }) }
     }
   })
 }
@@ -95,7 +97,7 @@ const chooseImage = () => {
 const removeImage = (idx: number) => { images.value.splice(idx, 1) }
 
 const handleSubmit = async () => {
-  if (!description.value.trim()) { Taro.showToast({ title: '请填写举报描述', icon: 'none' }); return }
+  if (!description.value.trim()) { Taro.showToast({ title: t('请填写举报描述'), icon: 'none' }); return }
   submitting.value = true
   try {
     await informApi.submit({
@@ -106,11 +108,11 @@ const handleSubmit = async () => {
       schoolId: auth.schoolId,
     })
     Taro.showModal({
-      title: '举报成功', content: '我们将在24小时内处理你的举报，感谢你的贡献！',
+      title: t('举报成功'), content: t('我们将在24小时内处理你的举报，感谢你的贡献！'),
       showCancel: false,
       success: () => Taro.navigateBack()
     })
-  } catch { Taro.showToast({ title: '提交失败', icon: 'none' }) }
+  } catch { Taro.showToast({ title: t('提交失败'), icon: 'none' }) }
   finally { submitting.value = false }
 }
 </script>

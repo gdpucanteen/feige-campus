@@ -1,12 +1,12 @@
 <template>
   <view class="group-code-page">
-    <CustomNavBar title="社群二维码" show-back />
+    <CustomNavBar :title="t('社群二维码')" show-back />
 
     <view v-if="loading" class="group-code-page__loading">加载中...</view>
-    <view v-else-if="qrCodeList.length === 0" class="group-code-page__empty">暂无社群二维码</view>
+    <view v-else-if="qrCodeList.length === 0" class="group-code-page__empty">{{ t('暂无社群二维码') }}</view>
     <view v-else class="group-code-page__content">
       <view v-for="(item, i) in qrCodeList" :key="i" class="group-code-page__card">
-        <text class="group-code-page__title">{{ item.name || '社群二维码' }}</text>
+        <text class="group-code-page__title">{{ item.name || t('社群二维码') }}</text>
         <image
           class="group-code-page__img"
           :src="item.url"
@@ -14,7 +14,7 @@
           :show-menu-by-longpress="true"
           @tap="previewImage(item.url)"
         />
-        <text class="group-code-page__tip">长按图片可保存到相册</text>
+        <text class="group-code-page__tip">{{ t('长按图片可保存到相册') }}</text>
       </view>
     </view>
   </view>
@@ -26,10 +26,12 @@ import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { commonApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const loading = ref(true)
-const qrCodeList = ref<any[]>([])
+const qrCodeList = ref<Record<string, string>[]>([])
 
 useLoad(async () => {
   await loadQRCode()
@@ -38,13 +40,13 @@ useLoad(async () => {
 const loadQRCode = async () => {
   loading.value = true
   try {
-    const res: any = await commonApi.getConfig(auth.schoolId, 'QRCodeConfig')
+    const res = await commonApi.getConfig(auth.schoolId, 'QRCodeConfig') as { configJson?: string }
     if (res?.configJson) {
       const config = JSON.parse(res.configJson)
       qrCodeList.value = config.data || []
     }
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } catch (e: unknown) {
+    Taro.showToast({ title: (e as Error)?.message || t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }

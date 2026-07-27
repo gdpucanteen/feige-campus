@@ -1,18 +1,18 @@
 <template>
   <view class="recharge-page">
-    <CustomNavBar title="增值服务" show-back />
+    <CustomNavBar :title="t('增值服务')" show-back />
 
     <!-- 余额展示 -->
     <view class="recharge-page__balance">
       <view class="recharge-page__balance-info">
-        <text class="recharge-page__balance-label">现有资源点</text>
+        <text class="recharge-page__balance-label">{{ t('现有资源点') }}</text>
         <text class="recharge-page__balance-num">{{ tokenBalance }}</text>
       </view>
-      <view class="recharge-page__balance-btn" @tap="showRecords = true">充值明细</view>
+      <view class="recharge-page__balance-btn" @tap="showRecords = true">{{ t('充值明细') }}</view>
     </view>
 
     <!-- 套餐选择 -->
-    <view class="recharge-page__section-title">请选择增值服务类型</view>
+    <view class="recharge-page__section-title">{{ t('请选择增值服务类型') }}</view>
     <view class="recharge-page__list">
       <view
         v-for="(item, index) in rechargeList"
@@ -30,7 +30,7 @@
     <!-- 会员权益 -->
     <view class="recharge-page__benefits">
       <view class="recharge-page__benefits-header">
-        <text class="recharge-page__benefits-title">尊享会员权益</text>
+        <text class="recharge-page__benefits-title">{{ t('尊享会员权益') }}</text>
       </view>
       <view class="recharge-page__benefits-grid">
         <view v-for="(b, i) in benefits" :key="i" class="recharge-page__benefit">
@@ -46,12 +46,12 @@
     <!-- 购买按钮 -->
     <view class="recharge-page__submit-wrap">
       <text class="recharge-page__submit-tip">购买即同意《增值服务说明》，如有问题可联系小程序客服</text>
-      <button class="recharge-page__submit" @tap="handleRecharge" :loading="loading">立 即 购 买</button>
+      <button class="recharge-page__submit" :loading="loading" @tap="handleRecharge">{{ t('立 即 购 买') }}</button>
     </view>
 
     <!-- 增值服务说明 -->
     <view class="recharge-page__notice">
-      <view class="recharge-page__notice-title">增值服务说明：</view>
+      <view class="recharge-page__notice-title">{{ t('增值服务说明：') }}</view>
       <view class="recharge-page__notice-item">1. 资源点及会员用于论坛的AI搜索、悬赏等增值功能的使用，具体以服务界面为准;</view>
       <view class="recharge-page__notice-item">2. 虚拟数字产品购买成功后，不支持退款或提现，请您根据实际需求购买;</view>
       <view class="recharge-page__notice-item">3. 使用本购买服务前，您必须已年满18周岁，若您为未成年人请务必在监护人的许可下购买;</view>
@@ -62,14 +62,14 @@
     <view v-if="showRecords" class="recharge-modal" @tap="showRecords = false">
       <view class="recharge-modal__content" @tap.stop>
         <view class="recharge-modal__header">
-          <text class="recharge-modal__title">充值记录</text>
+          <text class="recharge-modal__title">{{ t('充值记录') }}</text>
           <text class="recharge-modal__close" @tap="showRecords = false">✕</text>
         </view>
         <scroll-view scroll-y class="recharge-modal__list">
-          <view v-if="records.length === 0" class="recharge-modal__empty">暂无充值记录</view>
+          <view v-if="records.length === 0" class="recharge-modal__empty">{{ t('暂无充值记录') }}</view>
           <view v-for="(r, i) in records" :key="i" class="recharge-modal__item">
             <view class="recharge-modal__item-info">
-              <text class="recharge-modal__item-amount">{{ r.description || '充值' }}</text>
+              <text class="recharge-modal__item-amount">{{ r.description || t('充值') }}</text>
               <text class="recharge-modal__item-time">{{ r.createTime }}</text>
             </view>
             <text class="recharge-modal__item-num" :class="{ plus: r.changeAmount > 0 }">
@@ -88,26 +88,43 @@ import Taro from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { scoreApi, paymentApi, aiApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+interface BalanceRecord {
+  description?: string
+  createTime?: string
+  changeAmount: number
+}
+
+interface WxPayParams {
+  timeStamp?: string
+  nonceStr?: string
+  paySign?: string
+  package?: string
+  prepayId?: string
+  signType?: string
+}
 
 const auth = useAuthStore()
 const loading = ref(false)
 const showRecords = ref(false)
 const tokenBalance = ref(0)
 const selectedIndex = ref(0)
-const records = ref<any[]>([])
+const records = ref<BalanceRecord[]>([])
 
 const rechargeList = reactive([
-  { coinNum: 100, payNum: 1, notes: '入门体验' },
-  { coinNum: 500, payNum: 5, notes: '日常使用' },
-  { coinNum: 1200, payNum: 10, notes: '超值优惠' },
-  { coinNum: 3000, payNum: 25, notes: '量大从优' },
+  { coinNum: 100, payNum: 1, notes: t('入门体验') },
+  { coinNum: 500, payNum: 5, notes: t('日常使用') },
+  { coinNum: 1200, payNum: 10, notes: t('超值优惠') },
+  { coinNum: 3000, payNum: 25, notes: t('量大从优') },
 ])
 
 const benefits = [
-  { icon: '🔍', title: 'AI搜索', desc: '海量知识智能检索' },
-  { icon: '🏆', title: '悬赏提问', desc: '快速获取优质解答' },
-  { icon: '📊', title: '智能分析', desc: '深度数据分析报告' },
-  { icon: '🚫', title: '屏蔽广告', desc: '清爽浏览体验' },
+  { icon: '🔍', title: t('AI搜索'), desc: t('海量知识智能检索') },
+  { icon: '🏆', title: t('悬赏提问'), desc: t('快速获取优质解答') },
+  { icon: '📊', title: t('智能分析'), desc: t('深度数据分析报告') },
+  { icon: '🚫', title: t('屏蔽广告'), desc: t('清爽浏览体验') },
 ]
 
 onMounted(async () => {
@@ -116,25 +133,25 @@ onMounted(async () => {
 
 const loadBalance = async () => {
   try {
-    const balance: any = await scoreApi.balance()
-    tokenBalance.value = typeof balance === 'number' ? balance : (balance?.balance || 0)
+    const balance = await scoreApi.balance()
+    tokenBalance.value = typeof balance === 'number' ? balance : 0
   } catch (e) { console.warn('加载余额失败', e) }
 }
 
 const selectItem = (index: number) => { selectedIndex.value = index }
 
 const handleRecharge = async () => {
-  if (!auth.isAuthenticated) { Taro.showToast({ title: '请先登录', icon: 'none' }); return }
+  if (!auth.isAuthenticated) { Taro.showToast({ title: t('请先登录'), icon: 'none' }); return }
   const item = rechargeList[selectedIndex.value]
   loading.value = true
   try {
     const orderNum = `RC${Date.now()}${Math.floor(Math.random() * 1000)}`
-    const payResult: any = await paymentApi.paymentByMiniApp({
+    const payResult = await paymentApi.paymentByMiniApp({
       appId: '',
       amount: item.payNum,
       orderNum,
       description: `充值${item.coinNum}资源点`,
-    })
+    }) as WxPayParams
 
     // 调用微信支付
     if (payResult?.timeStamp && payResult?.nonceStr && payResult?.paySign && (payResult['package'] || payResult?.prepayId)) {
@@ -142,21 +159,22 @@ const handleRecharge = async () => {
         timeStamp: payResult.timeStamp,
         nonceStr: payResult.nonceStr,
         package: payResult['package'] || `prepay_id=${payResult.prepayId}`,
-        signType: payResult.signType || 'RSA',
+        signType: (payResult.signType || 'RSA') as 'RSA' | 'HMAC-SHA256' | 'MD5',
         paySign: payResult.paySign,
       })
       // 充值token
       await aiApi.rechargeToken(item.coinNum, orderNum)
-      Taro.showToast({ title: '充值成功', icon: 'success' })
+      Taro.showToast({ title: t('充值成功'), icon: 'success' })
       await loadBalance()
     } else {
-      Taro.showToast({ title: '支付参数异常', icon: 'none' })
+      Taro.showToast({ title: t('支付参数异常'), icon: 'none' })
     }
-  } catch (e: any) {
-    if (e?.errMsg?.includes('cancel')) {
-      Taro.showToast({ title: '已取消支付', icon: 'none' })
+  } catch (e: unknown) {
+    const err = e as { errMsg?: string; message?: string }
+    if (err?.errMsg?.includes('cancel')) {
+      Taro.showToast({ title: t('已取消支付'), icon: 'none' })
     } else {
-      Taro.showToast({ title: e?.message || '充值失败', icon: 'none' })
+      Taro.showToast({ title: err?.message || t('充值失败'), icon: 'none' })
     }
   } finally {
     loading.value = false
@@ -165,8 +183,8 @@ const handleRecharge = async () => {
 
 const loadRecords = async () => {
   try {
-    const res: any = await scoreApi.records({ page: 1, pageSize: 50 })
-    records.value = res?.list || res || []
+    const res = await scoreApi.records({ page: 1, pageSize: 50 })
+    records.value = (res?.list || []) as BalanceRecord[]
   } catch (e) { console.warn('加载余额失败', e) }
 }
 

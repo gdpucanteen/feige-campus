@@ -24,8 +24,6 @@ vi.mock('@/services/api', () => ({
   },
 }))
 
-import PostCard from '@/components/PostCard.vue'
-
 describe('PostCard', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -80,7 +78,7 @@ describe('PostCard', () => {
       try {
         return typeof contentUrl === 'string'
           ? JSON.parse(contentUrl)
-          : contentUrl
+          : (contentUrl as string[])
       } catch {
         return []
       }

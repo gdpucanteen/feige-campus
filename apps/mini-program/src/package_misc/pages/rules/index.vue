@@ -13,7 +13,7 @@
     </view>
 
     <view v-else class="rules-page__content">
-      <text class="rules-page__default-text">暂无内容</text>
+      <text class="rules-page__default-text">{{ t('暂无内容') }}</text>
     </view>
   </view>
 </template>
@@ -24,7 +24,9 @@ import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { commonApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const loading = ref(true)
 const title = ref('规则说明')
@@ -41,20 +43,21 @@ useLoad(async (options) => {
 const loadTextPage = async (index?: string) => {
   loading.value = true
   try {
-    const res: any = await commonApi.getConfig(auth.schoolId, 'textPageList')
+    const res = await commonApi.getConfig(auth.schoolId, 'textPageList') as { configJson?: string } | null
     if (res?.configJson) {
       const config = JSON.parse(res.configJson)
-      const textPages = config.data || []
-      const page = index ? textPages.find((p: any) => p.index === Number(index)) : textPages[0]
+      type TextPage = { index?: number; content?: string; url?: string; type?: number; contentName?: string }
+      const textPages: TextPage[] = config.data || []
+      const page = index ? textPages.find((p) => p.index === Number(index)) : textPages[0]
       if (page) {
         content.value = page.content || ''
         url.value = page.url || ''
         type.value = page.type || 1
-        title.value = page.contentName || '规则说明'
+        title.value = page.contentName || t('规则说明')
       }
     }
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } catch (e) {
+    Taro.showToast({ title: e instanceof Error ? e.message : t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }

@@ -1,19 +1,19 @@
 <template>
   <view class="sh-center">
-    <CustomNavBar title="交易中心" show-back />
+    <CustomNavBar :title="t('交易中心')" show-back />
     <!-- 统计卡片 -->
     <view class="sh-center__stats">
       <view class="sh-center__stat-item">
         <text class="sh-center__stat-num">{{ stats.onSale }}</text>
-        <text class="sh-center__stat-label">在售中</text>
+        <text class="sh-center__stat-label">{{ t('在售中') }}</text>
       </view>
       <view class="sh-center__stat-item">
         <text class="sh-center__stat-num">{{ stats.sold }}</text>
-        <text class="sh-center__stat-label">已售出</text>
+        <text class="sh-center__stat-label">{{ t('已售出') }}</text>
       </view>
       <view class="sh-center__stat-item">
         <text class="sh-center__stat-num">{{ stats.bought }}</text>
-        <text class="sh-center__stat-label">已购买</text>
+        <text class="sh-center__stat-label">{{ t('已购买') }}</text>
       </view>
     </view>
     <!-- Tab 切换 -->
@@ -36,7 +36,7 @@
       </view>
       <view v-if="list.length === 0 && !loading" class="sh-center__empty">
         <text style="font-size: 80rpx">📦</text>
-        <text class="sh-center__empty-text">暂无数据</text>
+        <text class="sh-center__empty-text">{{ t('暂无数据') }}</text>
       </view>
     </scroll-view>
   </view>
@@ -48,7 +48,9 @@ import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { secondhandApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const activeTab = ref<'onsale' | 'sold' | 'bought'>('onsale')
 const list = ref<any[]>([])
@@ -58,9 +60,9 @@ const loading = ref(false)
 const stats = reactive({ onSale: 0, sold: 0, bought: 0 })
 
 const tabs = [
-  { label: '在售中', value: 'onsale' as const },
-  { label: '已售出', value: 'sold' as const },
-  { label: '已购买', value: 'bought' as const },
+  { label: t('在售中'), value: 'onsale' as const },
+  { label: t('已售出'), value: 'sold' as const },
+  { label: t('已购买'), value: 'bought' as const },
 ]
 
 useLoad(() => loadData(1))
@@ -75,22 +77,22 @@ const loadData = async (p: number) => {
   loading.value = true
   try {
     const stateMap = { onsale: 0, sold: 2, bought: 3 }
-    const res: any = await secondhandApi.my({ page: p, pageSize: 10, schoolId: auth.schoolId, state: stateMap[activeTab.value] })
+    const res = await secondhandApi.my({ page: p, pageSize: 10, schoolId: auth.schoolId, state: stateMap[activeTab.value] }) as { list: typeof list.value; hasMore: boolean; total?: number }
     list.value = p === 1 ? res.list : [...list.value, ...res.list]
     hasMore.value = res.hasMore
     page.value = p
     // 更新统计
     if (p === 1) {
-      if (activeTab.value === 'onsale') stats.onSale = res.total
-      if (activeTab.value === 'sold') stats.sold = res.total
-      if (activeTab.value === 'bought') stats.bought = res.total
+      if (activeTab.value === 'onsale') stats.onSale = res.total || 0
+      if (activeTab.value === 'sold') stats.sold = res.total || 0
+      if (activeTab.value === 'bought') stats.bought = res.total || 0
     }
-  } catch { Taro.showToast({ title: '加载失败', icon: 'none' }) }
+  } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }
   finally { loading.value = false }
 }
 
 const loadMore = () => { if (hasMore.value) loadData(page.value + 1) }
-const stateText = (s: number) => ({ 0: '在售', 1: '已预订', 2: '已售出', 3: '已下架' }[s] || '未知')
+const stateText = (s: number) => ({ 0: t('在售'), 1: t('已预订'), 2: t('已售出'), 3: t('已下架') }[s] || t('未知'))
 const goDetail = (id: string) => Taro.navigateTo({ url: `/package_trade/pages/secondhand/detail?id=${id}` })
 </script>
 

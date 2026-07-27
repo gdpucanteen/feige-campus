@@ -1,6 +1,6 @@
 <template>
   <view class="exchange-records-page">
-    <CustomNavBar title="兑换记录" show-back />
+    <CustomNavBar :title="t('兑换记录')" show-back />
 
     <view v-if="loading && records.length === 0" class="exchange-records-page__loading">
       <text>加载中...</text>
@@ -8,7 +8,7 @@
 
     <view v-else-if="!loading && records.length === 0" class="exchange-records-page__empty">
       <text style="font-size: 80rpx">📋</text>
-      <text class="exchange-records-page__empty-text">暂无兑换记录</text>
+      <text class="exchange-records-page__empty-text">{{ t('暂无兑换记录') }}</text>
     </view>
 
     <scroll-view v-else scroll-y class="exchange-records-page__list" @scrolltolower="loadMore">
@@ -34,16 +34,18 @@ import { ref } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { exchangeApi, type ExchangeRecord } from '@/services/api'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const loading = ref(true)
 const records = ref<ExchangeRecord[]>([])
 const page = ref(1)
 const hasMore = ref(true)
 
 const statusMap: Record<string, string> = {
-  completed: '已完成',
-  pending: '处理中',
-  failed: '失败',
+  completed: t('已完成'),
+  pending: t('处理中'),
+  failed: t('失败'),
 }
 
 useLoad(async () => {
@@ -65,8 +67,8 @@ const loadData = async (isLoadMore = false) => {
       records.value = list
     }
     hasMore.value = list.length >= 10
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } catch (e: unknown) {
+    Taro.showToast({ title: (e as Error)?.message || t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }

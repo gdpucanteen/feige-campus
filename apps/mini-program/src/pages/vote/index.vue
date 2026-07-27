@@ -1,38 +1,38 @@
 <template>
   <view class="vote-page">
-    <CustomNavBar title="发起投票" show-back />
+    <CustomNavBar :title="t('发起投票')" show-back />
 
     <!-- 投票配置弹窗 -->
     <view v-if="showConfig" class="vote-config">
       <scroll-view scroll-y class="vote-config__scroll">
         <view class="vote-config__section">
-          <input class="vote-config__title-input" v-model="title" placeholder="添加标题" />
+          <input v-model="title" class="vote-config__title-input" :placeholder="t('添加标题')" />
         </view>
 
         <view class="vote-config__section">
           <view v-for="(item, index) in voteOptions" :key="index" class="vote-config__option">
-            <input class="vote-config__option-input" v-model="item.value" :placeholder="'选项' + (index + 1)" />
+            <input v-model="item.value" class="vote-config__option-input" :placeholder="'选项' + (index + 1)" />
             <view v-if="voteOptions.length > 2" class="vote-config__option-del" @tap="removeOption(index)">✕</view>
           </view>
           <view class="vote-config__add" @tap="addOption">
             <text class="vote-config__add-icon">+</text>
-            <text>添加选项</text>
+            <text>{{ t('添加选项') }}</text>
           </view>
         </view>
 
         <view class="vote-config__section">
-          <text class="vote-config__label">投票类型</text>
+          <text class="vote-config__label">{{ t('投票类型') }}</text>
           <view class="vote-config__choices">
-            <view class="vote-config__choice" :class="{ active: voteType === 1 }" @tap="voteType = 1">单选</view>
-            <view class="vote-config__choice" :class="{ active: voteType === 2 }" @tap="voteType = 2">多选</view>
+            <view class="vote-config__choice" :class="{ active: voteType === 1 }" @tap="voteType = 1">{{ t('单选') }}</view>
+            <view class="vote-config__choice" :class="{ active: voteType === 2 }" @tap="voteType = 2">{{ t('多选') }}</view>
           </view>
         </view>
 
         <view class="vote-config__section">
-          <text class="vote-config__label">投票有效期</text>
+          <text class="vote-config__label">{{ t('投票有效期') }}</text>
           <view class="vote-config__choices">
             <view v-for="d in [1, 7, 30, 90]" :key="d" class="vote-config__choice" :class="{ active: expireDays === d }" @tap="expireDays = d">
-              {{ d === 1 ? '一天' : d + '天' }}
+              {{ d === 1 ? t('一天') : d + '天' }}
             </view>
           </view>
         </view>
@@ -42,19 +42,19 @@
           :class="{ disabled: !canProceed }"
           :disabled="!canProceed"
           @tap="showConfig = false"
-        >下一步</button>
+        >{{ t('下一步') }}</button>
       </scroll-view>
     </view>
 
     <!-- 投票内容编辑 -->
     <view v-else class="vote-content">
       <view class="vote-content__title">{{ title }}</view>
-      <textarea class="vote-content__text" v-model="contentText" placeholder="投票补充内容..." :auto-height="true" maxlength="-1" />
+      <textarea v-model="contentText" class="vote-content__text" :placeholder="t('投票补充内容...')" :auto-height="true" maxlength="-1" />
       <view class="vote-content__preview" @tap="showConfig = true">
-        <view class="vote-content__preview-type">{{ voteType === 1 ? '单选' : '多选' }}</view>
+        <view class="vote-content__preview-type">{{ voteType === 1 ? t('单选') : t('多选') }}</view>
         <view v-for="(item, index) in voteOptions" :key="index" class="vote-content__preview-option">{{ item.value }}</view>
       </view>
-      <button class="vote-content__submit" @tap="handleSubmit" :loading="submitting">发布</button>
+      <button class="vote-content__submit" :loading="submitting" @tap="handleSubmit">{{ t('发布') }}</button>
     </view>
   </view>
 </template>
@@ -65,7 +65,9 @@ import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { contentApi, auxiliaryApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const showConfig = ref(true)
 const submitting = ref(false)
@@ -86,8 +88,8 @@ const addOption = () => voteOptions.push({ value: '' })
 const removeOption = (index: number) => voteOptions.splice(index, 1)
 
 const handleSubmit = async () => {
-  if (!auth.isAuthenticated) { Taro.showToast({ title: '请先登录', icon: 'none' }); return }
-  if (!canProceed.value) { Taro.showToast({ title: '请完善投票信息', icon: 'none' }); return }
+  if (!auth.isAuthenticated) { Taro.showToast({ title: t('请先登录'), icon: 'none' }); return }
+  if (!canProceed.value) { Taro.showToast({ title: t('请完善投票信息'), icon: 'none' }); return }
 
   submitting.value = true
   try {
@@ -99,8 +101,8 @@ const handleSubmit = async () => {
       plateId,
       schoolId: auth.schoolId,
     }
-    const result: any = await contentApi.publish(publishData)
-    const contentId = result?.contentId || result?.id || result
+    const result = await contentApi.publish(publishData) as { contentId?: string; id?: string } | string
+    const contentId = typeof result === 'object' ? (result?.contentId || result?.id) : result
 
     // 2. 为帖子创建投票选项
     if (contentId) {
@@ -116,10 +118,10 @@ const handleSubmit = async () => {
       }
     }
 
-    Taro.showToast({ title: '发布成功', icon: 'success' })
+    Taro.showToast({ title: t('发布成功'), icon: 'success' })
     setTimeout(() => Taro.reLaunch({ url: '/pages/index/index' }), 1000)
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '发布失败', icon: 'none' })
+  } catch (e: unknown) {
+    Taro.showToast({ title: (e as Error)?.message || t('发布失败'), icon: 'none' })
   } finally {
     submitting.value = false
   }

@@ -1,9 +1,9 @@
 <template>
   <view class="rating-object-page">
-    <CustomNavBar :title="title || '评分对象'" show-back />
+    <CustomNavBar :title="title || t('评分对象')" show-back />
     <!-- 搜索 -->
     <view class="rating-object-page__search">
-      <input class="rating-object-page__search-input" placeholder="搜索评分对象..." :value="keyword"
+      <input class="rating-object-page__search-input" :placeholder="t('搜索评分对象...')" :value="keyword"
         @input="(e: any) => keyword = e.detail.value" @confirm="search" />
     </view>
     <!-- 列表 -->
@@ -17,7 +17,7 @@
         <view class="rating-object-page__info">
           <text class="rating-object-page__name">{{ obj.objectName }}</text>
           <view class="rating-object-page__meta">
-            <text class="rating-object-page__score">⭐ {{ obj.avgScore?.toFixed(1) || '暂无' }}</text>
+            <text class="rating-object-page__score">⭐ {{ obj.avgScore?.toFixed(1) || t('暂无') }}</text>
             <text class="rating-object-page__count">{{ obj.scoreCount || 0 }} 人评分</text>
           </view>
         </view>
@@ -25,7 +25,7 @@
       </view>
       <view v-if="list.length === 0 && !loading" class="rating-object-page__empty">
         <text style="font-size: 80rpx">🔍</text>
-        <text class="rating-object-page__empty-text">暂无评分对象</text>
+        <text class="rating-object-page__empty-text">{{ t('暂无评分对象') }}</text>
       </view>
     </scroll-view>
   </view>
@@ -37,7 +37,9 @@ import Taro, { useLoad, useRouter } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { ratingApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const router = useRouter()
 const title = ref('')
@@ -47,7 +49,7 @@ const list = ref<any[]>([])
 const loading = ref(true)
 
 useLoad(() => {
-  title.value = router.params.title ? (() => { try { return decodeURIComponent(router.params.title) } catch { return router.params.title } })() : '评分对象'
+  title.value = router.params.title ? (() => { try { return decodeURIComponent(router.params.title) } catch { return router.params.title } })() : t('评分对象')
   categoryId.value = router.params.categoryId || ''
   loadData()
 })
@@ -61,12 +63,12 @@ const loadData = async () => {
       keyword: keyword.value || undefined,
     })
     list.value = res || []
-  } catch { Taro.showToast({ title: '加载失败', icon: 'none' }) }
+  } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }
   finally { loading.value = false }
 }
 
 const search = () => loadData()
-const loadMore = () => {}
+const loadMore = () => { /* 数据一次性加载，无需分页 */ }
 const goDetail = (objectId: number) => {
   Taro.navigateTo({ url: `/package_rating/pages/object-detail/index?objectId=${objectId}` })
 }

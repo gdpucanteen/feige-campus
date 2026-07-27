@@ -6,7 +6,7 @@
 import { useLaunch } from '@tarojs/taro'
 
 useLaunch(() => {
-  console.log('肥哥校园小程序启动 (Vue3)')
+  // 小程序启动钩子
 })
 </script>
 

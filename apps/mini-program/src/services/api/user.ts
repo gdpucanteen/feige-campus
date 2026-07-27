@@ -26,7 +26,7 @@ export const userApi = {
   getFollowCount: (userId: string) =>
     request<{ followingCount: number; followerCount: number }>({ url: `/v1/user/follow-count/${userId}` }),
   // === 校友认证 ===
-  submitVerification: (data: { stuNum: string; realName: string; idCardUrl?: string }) =>
+  submitVerification: (data: { stuNum: string; realName: string; idCardUrl?: string; email?: string; sex?: number | string }) =>
     request({ url: '/v1/user/verification', method: 'POST', data }),
   getVerification: () =>
     request<unknown>({ url: '/v1/user/verification' }), // 认证状态结构复杂，待定义VerificationVO

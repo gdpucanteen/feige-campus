@@ -1,25 +1,25 @@
 <template>
   <view class="settings-page">
-    <CustomNavBar title="时间表设置" show-back />
+    <CustomNavBar :title="t('时间表设置')" show-back />
 
     <!-- 时间表名称 -->
     <view class="settings-page__section">
-      <text class="settings-page__label">时间表名称</text>
-      <input class="settings-page__input" v-model="form.name" placeholder="请输入名称" />
+      <text class="settings-page__label">{{ t('时间表名称') }}</text>
+      <input v-model="form.name" class="settings-page__input" :placeholder="t('请输入名称')" />
     </view>
 
     <!-- 快捷设置 -->
-    <view class="settings-page__section-title">快捷设置</view>
+    <view class="settings-page__section-title">{{ t('快捷设置') }}</view>
     <view class="settings-page__section">
       <view class="settings-page__item" @tap="setLessonDuration">
-        <text>每节课上课时长</text>
+        <text>{{ t('每节课上课时长') }}</text>
         <view class="settings-page__right">
           <text>{{ form.lessonDuration }}分钟</text>
           <text class="settings-page__arrow">›</text>
         </view>
       </view>
       <view class="settings-page__item" @tap="setBreakDuration">
-        <text>课间休息时长</text>
+        <text>{{ t('课间休息时长') }}</text>
         <view class="settings-page__right">
           <text>{{ form.breakDuration }}分钟</text>
           <text class="settings-page__arrow">›</text>
@@ -38,7 +38,7 @@
           <view class="settings-page__counter-btn" @tap="adjustCount(slot.key, 1)">＋</view>
         </view>
       </view>
-      <view class="settings-page__lesson" v-for="(lesson, idx) in getPeriods(slot.key)" :key="lesson.period" @tap="editLessonTime(slot.key, idx)">
+      <view v-for="(lesson, idx) in getPeriods(slot.key)" :key="lesson.period" class="settings-page__lesson" @tap="editLessonTime(slot.key, idx)">
         <text>第{{ lesson.period }}节课</text>
         <view class="settings-page__right">
           <text>{{ lesson.startTime }}-{{ lesson.endTime }}</text>
@@ -49,28 +49,28 @@
 
     <!-- 底部按钮 -->
     <view class="settings-page__bottom">
-      <button class="settings-page__save-btn" @tap="handleSave">保存并使用</button>
+      <button class="settings-page__save-btn" @tap="handleSave">{{ t('保存并使用') }}</button>
     </view>
 
     <!-- 时间选择弹窗 -->
     <view v-if="timePickerVisible" class="settings-page__modal" @tap="timePickerVisible = false">
       <view class="settings-page__modal-content" @tap.stop>
-        <view class="settings-page__modal-title">设置时间</view>
+        <view class="settings-page__modal-title">{{ t('设置时间') }}</view>
         <view class="settings-page__modal-row">
-          <text>开始时间</text>
-          <picker mode="time" @change="(e: any) => editingLesson.startTime = e.detail.value" :value="editingLesson.startTime">
-            <view class="settings-page__time-picker">{{ editingLesson.startTime || '选择时间' }}</view>
+          <text>{{ t('开始时间') }}</text>
+          <picker mode="time" :value="editingLesson.startTime" @change="(e: PickerEvent) => editingLesson.startTime = e.detail.value">
+            <view class="settings-page__time-picker">{{ editingLesson.startTime || t('选择时间') }}</view>
           </picker>
         </view>
         <view class="settings-page__modal-row">
-          <text>结束时间</text>
-          <picker mode="time" @change="(e: any) => editingLesson.endTime = e.detail.value" :value="editingLesson.endTime">
-            <view class="settings-page__time-picker">{{ editingLesson.endTime || '选择时间' }}</view>
+          <text>{{ t('结束时间') }}</text>
+          <picker mode="time" :value="editingLesson.endTime" @change="(e: PickerEvent) => editingLesson.endTime = e.detail.value">
+            <view class="settings-page__time-picker">{{ editingLesson.endTime || t('选择时间') }}</view>
           </picker>
         </view>
         <view class="settings-page__modal-actions">
-          <button @tap="timePickerVisible = false">取消</button>
-          <button class="settings-page__modal-confirm" @tap="confirmTime">确认</button>
+          <button @tap="timePickerVisible = false">{{ t('取消') }}</button>
+          <button class="settings-page__modal-confirm" @tap="confirmTime">{{ t('确认') }}</button>
         </view>
       </view>
     </view>
@@ -82,6 +82,12 @@ import { ref, reactive } from 'vue'
 import Taro from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+interface PickerEvent {
+  detail: { value: string }
+}
 
 const auth = useAuthStore()
 
@@ -91,15 +97,15 @@ const editingIndex = ref(-1)
 const editingLesson = reactive({ startTime: '', endTime: '' })
 
 const form = reactive({
-  name: '默认时间表',
+  name: t('默认时间表'),
   lessonDuration: 45,
   breakDuration: 10,
 })
 
 const slots = [
-  { key: 'morning', label: '上午', icon: '🌅' },
-  { key: 'afternoon', label: '下午', icon: '☀️' },
-  { key: 'evening', label: '晚上', icon: '🌙' },
+  { key: 'morning', label: t('上午'), icon: '🌅' },
+  { key: 'afternoon', label: t('下午'), icon: '☀️' },
+  { key: 'evening', label: t('晚上'), icon: '🌙' },
 ]
 
 const periodsMap = reactive<Record<string, Array<{ slot: string; period: number; startTime: string; endTime: string }>>>({
@@ -125,12 +131,12 @@ const adjustCount = (key: string, delta: number) => {
   const arr = periodsMap[key]
   if (delta > 0) {
     const last = arr[arr.length - 1]
-    const [sh, sm] = last.endTime.split(':').map(Number)
+    const [sh, sm] = last.endTime.split(': t(').map(Number)
     const startMin = sh * 60 + sm + form.breakDuration
     const endMin = startMin + form.lessonDuration
     // D31修复: 校验结束时间不超过24:00
     if (endMin >= 24 * 60) {
-      Taro.showToast({ title: '已超出当天时间范围', icon: 'none' })
+      Taro.showToast({ title:t(')已超出当天时间范围'), icon: 'none' })
       return
     }
     arr.push({
@@ -156,14 +162,14 @@ const editLessonTime = (key: string, idx: number) => {
 // D31修复: 校验时间合法性
 const confirmTime = () => {
   if (!editingLesson.startTime || !editingLesson.endTime) {
-    Taro.showToast({ title: '请选择起止时间', icon: 'none' })
+    Taro.showToast({ title: t('请选择起止时间'), icon: 'none' })
     return
   }
   // 校验结束时间 > 开始时间
   const [sh, sm] = editingLesson.startTime.split(':').map(Number)
   const [eh, em] = editingLesson.endTime.split(':').map(Number)
   if (eh * 60 + em <= sh * 60 + sm) {
-    Taro.showToast({ title: '结束时间必须晚于开始时间', icon: 'none' })
+    Taro.showToast({ title: t('结束时间必须晚于开始时间'), icon: 'none' })
     return
   }
   if (editingKey.value && editingIndex.value >= 0) {
@@ -192,7 +198,7 @@ const setBreakDuration = () => {
 }
 
 const handleSave = async () => {
-  if (!form.name) { Taro.showToast({ title: '请输入名称', icon: 'none' }); return }
+  if (!form.name) { Taro.showToast({ title: t('请输入名称'), icon: 'none' }); return }
   // 修复V8: 调用后端API保存时间表设置
   try {
     await Taro.request({
@@ -204,13 +210,13 @@ const handleSave = async () => {
       },
       data: {
         configValue: JSON.stringify(form),
-        description: '时间表设置: ' + form.name,
+        description: t('时间表设置:') + form.name,
       },
     })
-    Taro.showToast({ title: '保存成功', icon: 'success' })
+    Taro.showToast({ title: t('保存成功'), icon: 'success' })
     setTimeout(() => Taro.navigateBack(), 1000)
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '保存失败', icon: 'none' })
+  } catch (e: unknown) {
+    Taro.showToast({ title: (e as Error)?.message || t('保存失败'), icon: 'none' })
   }
 }
 </script>

@@ -1,17 +1,17 @@
 <template>
   <view class="manage-page">
-    <CustomNavBar title="组局管理" show-back />
+    <CustomNavBar :title="t('组局管理')" show-back />
     <!-- 搜索框 -->
     <view class="search-bar">
-      <input class="search-input" v-model="searchKey" placeholder="搜索昵称" @confirm="loadData" />
-      <text class="search-btn" @tap="loadData">搜索</text>
+      <input v-model="searchKey" class="search-input" :placeholder="t('搜索昵称')" @confirm="loadData" />
+      <text class="search-btn" @tap="loadData">{{ t('搜索') }}</text>
     </view>
 
     <!-- 操作按钮 -->
     <view class="action-bar">
       <text class="action-text">已报名 {{ appliedCount }} 人</text>
       <text class="action-text">已确认 {{ confirmedCount }} 人</text>
-      <view class="delete-btn" @tap="handleDeleteParty">删除组局</view>
+      <view class="delete-btn" @tap="handleDeleteParty">{{ t('删除组局') }}</view>
     </view>
 
     <!-- 参加人员列表 -->
@@ -19,18 +19,18 @@
       <view v-for="item in filteredList" :key="item.id" class="member-card">
         <image :src="item.headimgUrl || defaultAvatar" class="member-avatar" mode="aspectFill" />
         <view class="member-info">
-          <text class="member-name">{{ item.nickName || '用户' + item.userId }}</text>
+          <text class="member-name">{{ item.nickName || t('用户') + item.userId }}</text>
           <text class="member-time">报名时间 {{ formatTime(item.joinTime) }}</text>
         </view>
         <view class="member-actions">
-          <view v-if="item.state === 1" class="confirm-btn" @tap="handleApprove(item)">确认</view>
-          <text v-if="item.state === 2" class="confirmed-text">已确认</text>
-          <view class="kick-btn" @tap="handleReject(item)">踢出</view>
+          <view v-if="item.state === 1" class="confirm-btn" @tap="handleApprove(item)">{{ t('确认') }}</view>
+          <text v-if="item.state === 2" class="confirmed-text">{{ t('已确认') }}</text>
+          <view class="kick-btn" @tap="handleReject(item)">{{ t('踢出') }}</view>
         </view>
       </view>
-      <view v-if="list.length === 0" class="empty"><text>暂无报名人员</text></view>
+      <view v-if="list.length === 0" class="empty"><text>{{ t('暂无报名人员') }}</text></view>
       <view v-if="loading" class="loading-text"><text>加载中...</text></view>
-      <view v-else-if="!hasMore && list.length > 0" class="loading-text"><text>没有更多了</text></view>
+      <view v-else-if="!hasMore && list.length > 0" class="loading-text"><text>{{ t('没有更多了') }}</text></view>
     </scroll-view>
   </view>
 </template>
@@ -40,11 +40,23 @@ import { ref, computed } from 'vue'
 import Taro, { useLoad, usePullDownRefresh } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { partyApi } from '@/services/api'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+interface ApplicantItem {
+  id?: string | number
+  userId: string
+  nickName?: string
+  avatarUrl?: string
+  headimgUrl?: string
+  state?: number
+  joinTime: string
+}
 
 const defaultAvatar = 'https://ui-avatars.com/api/?background=e0e0e0&color=999&name=U'
 const id = ref('')
 const searchKey = ref('')
-const list = ref<any[]>([])
+const list = ref<ApplicantItem[]>([])
 const loading = ref(false)
 const hasMore = ref(true)
 
@@ -70,33 +82,33 @@ const loadData = async () => {
   loading.value = true
   try {
     const res = await partyApi.applicants(id.value)
-    list.value = (res as unknown[]) || []
+    list.value = (res as ApplicantItem[]) || []
     hasMore.value = false
-  } catch { Taro.showToast({ title: '加载失败', icon: 'none' }) }
+  } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }
   finally { loading.value = false; Taro.stopPullDownRefresh() }
 }
 
 const loadMore = () => { /* applicants returns full list */ }
 
-const handleApprove = async (item: any) => {
+const handleApprove = async (item: ApplicantItem) => {
   try {
     await partyApi.approve(id.value, item.userId)
-    Taro.showToast({ title: '已确认', icon: 'success' })
+    Taro.showToast({ title: t('已确认'), icon: 'success' })
     item.state = 2
-  } catch { Taro.showToast({ title: '操作失败', icon: 'none' }) }
+  } catch { Taro.showToast({ title: t('操作失败'), icon: 'none' }) }
 }
 
-const handleReject = async (item: any) => {
+const handleReject = async (item: ApplicantItem) => {
   Taro.showModal({
-    title: '确认踢出?',
-    content: `确定要踢出 ${item.nickName || '该用户'} 吗?`,
+    title: t('确认踢出? t('),
+    content: `确定要踢出 ${item.nickName || t(')该用户')} 吗?`,
     success: async (res) => {
       if (res.confirm) {
         try {
           await partyApi.reject(id.value, item.userId)
-          Taro.showToast({ title: '已踢出', icon: 'success' })
+          Taro.showToast({ title: t('已踢出'), icon: 'success' })
           loadData()
-        } catch { Taro.showToast({ title: '操作失败', icon: 'none' }) }
+        } catch { Taro.showToast({ title: t('操作失败'), icon: 'none' }) }
       }
     }
   })
@@ -104,15 +116,15 @@ const handleReject = async (item: any) => {
 
 const handleDeleteParty = () => {
   Taro.showModal({
-    title: '删除组局?',
-    content: '删除后不可恢复，确定删除吗?',
+    title: t('删除组局?'),
+    content: t('删除后不可恢复，确定删除吗?'),
     success: async (res) => {
       if (res.confirm) {
         try {
           await partyApi.updateStatus(id.value, 0)
-          Taro.showToast({ title: '删除成功', icon: 'success' })
+          Taro.showToast({ title: t('删除成功'), icon: 'success' })
           setTimeout(() => Taro.navigateBack(), 1000)
-        } catch { Taro.showToast({ title: '操作失败', icon: 'none' }) }
+        } catch { Taro.showToast({ title: t('操作失败'), icon: 'none' }) }
       }
     }
   })

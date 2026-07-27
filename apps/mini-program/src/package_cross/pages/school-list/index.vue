@@ -1,11 +1,11 @@
 <template>
   <view class="school-list-page">
-    <CustomNavBar title="选择学校" show-back />
+    <CustomNavBar :title="t('选择学校')" show-back />
     <!-- 搜索 -->
     <view class="school-list-page__search">
-      <input class="school-list-page__search-input" placeholder="搜索学校名称..." :value="keyword"
+      <input class="school-list-page__search-input" :placeholder="t('搜索学校名称...')" :value="keyword"
         @input="(e: any) => keyword = e.detail.value" @confirm="search" />
-      <button class="school-list-page__search-btn" @tap="search">搜索</button>
+      <button class="school-list-page__search-btn" @tap="search">{{ t('搜索') }}</button>
     </view>
     <!-- 学校列表 -->
     <scroll-view scroll-y class="school-list-page__scroll">
@@ -22,7 +22,7 @@
         <text v-if="selectedId === (school.schoolId || school.id)" class="school-list-page__check">✓</text>
       </view>
       <view v-if="list.length === 0 && !loading" class="school-list-page__empty">
-        <text>暂无学校数据</text>
+        <text>{{ t('暂无学校数据') }}</text>
       </view>
     </scroll-view>
   </view>
@@ -34,10 +34,12 @@ import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const keyword = ref('')
-const list = ref<any[]>([])
+const list = ref<Record<string, any>[]>([])
 const loading = ref(true)
 const selectedId = ref(auth.schoolId)
 
@@ -47,8 +49,8 @@ const loadSchools = async () => {
   loading.value = true
   try {
     const res = await contentApi.getSchools()
-    list.value = res || []
-  } catch { Taro.showToast({ title: '加载失败', icon: 'none' }) }
+    list.value = (res || []) as Record<string, any>[]
+  } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }
   finally { loading.value = false }
 }
 
@@ -56,15 +58,13 @@ const search = async () => {
   if (!keyword.value) { loadSchools(); return }
   try {
     const res = await contentApi.searchSchool(auth.schoolId.toString(), keyword.value)
-    list.value = res || []
-  } catch { Taro.showToast({ title: '搜索失败', icon: 'none' }) }
+    list.value = (res || []) as Record<string, any>[]
+  } catch { Taro.showToast({ title: t('搜索失败'), icon: 'none' }) }
 }
 
-const selectSchool = (school: any) => {
+const selectSchool = (school: Record<string, any>) => {
   const id = school.schoolId || school.id
   const name = school.schoolName || school.name
-  const pages = Taro.getCurrentPages()
-  const prevPage = pages[pages.length - 2]
   // 通过 eventCenter 通知广场页刷新
   Taro.eventCenter.trigger('cross:schoolChanged', { schoolId: id, schoolName: name })
   Taro.navigateBack()

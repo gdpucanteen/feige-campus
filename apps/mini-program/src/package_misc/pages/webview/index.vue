@@ -3,7 +3,7 @@
     <web-view v-if="url && isAllowed" :src="url" />
     <view v-else class="webview-page__error">
       <text style="font-size: 80rpx">⚠️</text>
-      <text class="webview-page__error-text">不安全的链接，无法打开</text>
+      <text class="webview-page__error-text">{{ t('不安全的链接，无法打开') }}</text>
     </view>
   </view>
 </template>
@@ -11,7 +11,9 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useLoad } from '@tarojs/taro'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const url = ref('')
 const isAllowed = ref(false)
 
@@ -45,12 +47,12 @@ useLoad((options) => {
       if (isAllowed.value) {
         url.value = decodedUrl
       } else {
-        console.warn('域名不在白名单中:', hostname)
+        console.warn('域名不在白名单中: t(', hostname)
       }
     } catch {
       // 非标准URL格式，可能是内部路径
       // 允许以 / 开头的内部路径
-      if (decodedUrl.startsWith('/')) {
+      if (decodedUrl.startsWith(')/')) {
         url.value = decodedUrl
         isAllowed.value = true
       } else {

@@ -1,29 +1,29 @@
 <template>
   <view class="settings">
-    <CustomNavBar title="设置" show-back />
+    <CustomNavBar :title="t('设置')" show-back />
 
     <!-- 账号与隐私 -->
     <view class="settings__section">
-      <text class="settings__section-title">账号与隐私</text>
+      <text class="settings__section-title">{{ t('账号与隐私') }}</text>
       <view class="settings__card">
         <view class="settings__item" @tap="goEditProfile">
           <text class="settings__item-icon">👤</text>
-          <text class="settings__item-text">编辑资料</text>
+          <text class="settings__item-text">{{ t('编辑资料') }}</text>
           <text class="settings__item-arrow">›</text>
         </view>
         <view class="settings__item" @tap="goMyPosts">
           <text class="settings__item-icon">📝</text>
-          <text class="settings__item-text">我的帖子</text>
+          <text class="settings__item-text">{{ t('我的帖子') }}</text>
           <text class="settings__item-arrow">›</text>
         </view>
         <view class="settings__item" @tap="goMyFollow">
           <text class="settings__item-icon">👥</text>
-          <text class="settings__item-text">我的关注</text>
+          <text class="settings__item-text">{{ t('我的关注') }}</text>
           <text class="settings__item-arrow">›</text>
         </view>
         <view class="settings__item" @tap="goMyFans">
           <text class="settings__item-icon">❤️</text>
-          <text class="settings__item-text">我的粉丝</text>
+          <text class="settings__item-text">{{ t('我的粉丝') }}</text>
           <text class="settings__item-arrow">›</text>
         </view>
       </view>
@@ -31,21 +31,21 @@
 
     <!-- 服务与帮助 -->
     <view class="settings__section">
-      <text class="settings__section-title">服务与帮助</text>
+      <text class="settings__section-title">{{ t('服务与帮助') }}</text>
       <view class="settings__card">
         <view class="settings__item" @tap="openCustomerService">
           <text class="settings__item-icon">🎧</text>
-          <text class="settings__item-text">联系客服</text>
+          <text class="settings__item-text">{{ t('联系客服') }}</text>
           <text class="settings__item-arrow">›</text>
         </view>
         <view class="settings__item" @tap="goRules">
           <text class="settings__item-icon">📋</text>
-          <text class="settings__item-text">社区规范</text>
+          <text class="settings__item-text">{{ t('社区规范') }}</text>
           <text class="settings__item-arrow">›</text>
         </view>
         <view class="settings__item" @tap="goAbout">
           <text class="settings__item-icon">ℹ️</text>
-          <text class="settings__item-text">关于我们</text>
+          <text class="settings__item-text">{{ t('关于我们') }}</text>
           <text class="settings__item-arrow">›</text>
         </view>
       </view>
@@ -53,11 +53,11 @@
 
     <!-- 通用 -->
     <view class="settings__section">
-      <text class="settings__section-title">通用</text>
+      <text class="settings__section-title">{{ t('通用') }}</text>
       <view class="settings__card">
         <view class="settings__item" @tap="clearCache">
           <text class="settings__item-icon">🗑️</text>
-          <text class="settings__item-text">清除缓存</text>
+          <text class="settings__item-text">{{ t('清除缓存') }}</text>
           <text class="settings__item-arrow">›</text>
         </view>
       </view>
@@ -67,7 +67,7 @@
     <view class="settings__section">
       <view class="settings__card">
         <view class="settings__item settings__item--logout" @tap="handleLogout">
-          <text class="settings__item-text">退出登录</text>
+          <text class="settings__item-text">{{ t('退出登录') }}</text>
         </view>
       </view>
     </view>
@@ -83,7 +83,9 @@
 import Taro from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 
 const goEditProfile = () => {
@@ -103,7 +105,7 @@ const goMyFans = () => {
 }
 
 const openCustomerService = () => {
-  Taro.showToast({ title: '客服功能开发中', icon: 'none' })
+  Taro.showToast({ title: t('客服功能开发中'), icon: 'none' })
 }
 
 const goRules = () => {
@@ -112,23 +114,23 @@ const goRules = () => {
 
 const goAbout = () => {
   Taro.showModal({
-    title: '关于我们',
-    content: '肥哥校园 — 专注校园生活服务\n\n如有问题请联系客服',
+    title: t('关于我们'),
+    content: t('肥哥校园 — 专注校园生活服务\n\n如有问题请联系客服'),
     showCancel: false,
-    confirmText: '知道了',
+    confirmText: t('知道了'),
   })
 }
 
 const clearCache = () => {
   Taro.showModal({
-    title: '提示', content: '确定清除缓存吗？',
+    title: t('提示'), content: t('确定清除缓存吗？'),
     success: (res) => {
       if (res.confirm) {
         // 保留登录信息，只清除其他缓存
         const authData = Taro.getStorageSync('feige-auth')
         Taro.clearStorageSync()
         if (authData) Taro.setStorageSync('feige-auth', authData)
-        Taro.showToast({ title: '缓存已清除', icon: 'success' })
+        Taro.showToast({ title: t('缓存已清除'), icon: 'success' })
       }
     }
   })
@@ -136,11 +138,11 @@ const clearCache = () => {
 
 const handleLogout = () => {
   Taro.showModal({
-    title: '提示', content: '确定退出登录吗？',
+    title: t('提示'), content: t('确定退出登录吗？'),
     success: (res) => {
       if (res.confirm) {
         auth.logout()
-        Taro.showToast({ title: '已退出', icon: 'success' })
+        Taro.showToast({ title: t('已退出'), icon: 'success' })
         setTimeout(() => Taro.reLaunch({ url: '/pages/login/index' }), 800)
       }
     }

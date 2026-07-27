@@ -1,6 +1,6 @@
 <template>
   <view class="sh-detail">
-    <CustomNavBar title="商品详情" show-back />
+    <CustomNavBar :title="t('商品详情')" show-back />
     <view v-if="loading" class="detail-loading"><text>加载中...</text></view>
     <view v-else-if="detail" class="detail">
       <image v-if="detail.orderImg" class="detail__img" :src="detail.orderImg" mode="aspectFill" />
@@ -9,7 +9,7 @@
         <text class="detail__title">{{ detail.orderTitle }}</text>
         <text class="detail__content">{{ detail.orderContent }}</text>
         <view class="detail__meta"><text>分类: {{ detail.orderKind }}</text><text>联系方式: {{ detail.orderContact }}</text></view>
-        <button class="detail__btn" @tap="handleBuy">联系卖家</button>
+        <button class="detail__btn" @tap="handleBuy">{{ t('联系卖家') }}</button>
       </view>
     </view>
   </view>
@@ -20,13 +20,15 @@ import { ref } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { secondhandApi } from '@/services/api'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const detail = ref<any>(null)
 const loading = ref(true)
 const id = ref('')
 useLoad((options) => { id.value = options?.id || ''; loadDetail() })
-const loadDetail = async () => { try { detail.value = await secondhandApi.detail(id.value) } catch { Taro.showToast({ title: '加载失败', icon: 'none' }) } finally { loading.value = false } }
-const handleBuy = () => Taro.showToast({ title: '聊天功能开发中', icon: 'none' })
+const loadDetail = async () => { try { detail.value = await secondhandApi.detail(id.value) } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) } finally { loading.value = false } }
+const handleBuy = () => Taro.showToast({ title: t('聊天功能开发中'), icon: 'none' })
 </script>
 
 <style lang="scss">

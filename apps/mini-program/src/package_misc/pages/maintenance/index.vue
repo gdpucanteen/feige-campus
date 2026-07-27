@@ -6,7 +6,7 @@
       <text v-if="maintenanceStart && maintenanceEnd" class="maintenance-page__time">
         维护时间：{{ maintenanceStart }} - {{ maintenanceEnd }}
       </text>
-      <text class="maintenance-page__sub-message">给您带来的不便敬请谅解</text>
+      <text class="maintenance-page__sub-message">{{ t('给您带来的不便敬请谅解') }}</text>
     </view>
   </view>
 </template>
@@ -14,7 +14,9 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useLoad } from '@tarojs/taro'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const message = ref('系统维护中，请稍后再试。')
 const maintenanceStart = ref('')
 const maintenanceEnd = ref('')

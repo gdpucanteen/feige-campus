@@ -1,6 +1,6 @@
 <template>
   <view class="time-schedule-page">
-    <CustomNavBar title="时间表管理" show-back />
+    <CustomNavBar :title="t('时间表管理')" show-back />
 
     <!-- 当前学期提示 -->
     <view class="time-schedule-page__term-pill">
@@ -18,19 +18,19 @@
         <view class="time-schedule-page__card-top">
           <view class="time-schedule-page__card-title">{{ item.name }}</view>
           <view v-if="item.id !== 'default'" class="time-schedule-page__card-action" @tap="onViewEdit(item)">
-            <text>查看/修改</text>
+            <text>{{ t('查看/修改') }}</text>
             <text class="time-schedule-page__arrow">›</text>
           </view>
         </view>
         <view class="time-schedule-page__divider" />
-        <view v-if="!item.active" class="time-schedule-page__use-btn" @tap="onUse(item)">使用</view>
-        <view v-else class="time-schedule-page__used-text">已使用</view>
+        <view v-if="!item.active" class="time-schedule-page__use-btn" @tap="onUse(item)">{{ t('使用') }}</view>
+        <view v-else class="time-schedule-page__used-text">{{ t('已使用') }}</view>
       </view>
     </view>
 
     <!-- 底部创建按钮 -->
     <view class="time-schedule-page__bottom">
-      <button class="time-schedule-page__create-btn" @tap="onCreate">创建时间表</button>
+      <button class="time-schedule-page__create-btn" @tap="onCreate">{{ t('创建时间表') }}</button>
     </view>
   </view>
 </template>
@@ -39,7 +39,9 @@
 import { ref } from 'vue'
 import Taro from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 // D34修复: 动态计算当前学期，不再硬编码
 const computeSemester = (): string => {
   const now = new Date()
@@ -58,17 +60,17 @@ const computeSemester = (): string => {
 const semester = ref(computeSemester())
 
 const timetables = ref([
-  { id: 'default', name: '默认时间表', active: true },
+  { id: 'default', name: t('默认时间表'), active: true },
 ])
 
-const onViewEdit = (item: any) => {
+const onViewEdit = (_item: unknown) => {
   Taro.navigateTo({ url: '/package_schedule/pages/settings/index' })
 }
 
-const onUse = (item: any) => {
+const onUse = (item: { active?: boolean }) => {
   timetables.value.forEach(t => { t.active = false })
   item.active = true
-  Taro.showToast({ title: '已切换', icon: 'success' })
+  Taro.showToast({ title: t('已切换'), icon: 'success' })
 }
 
 const onCreate = () => {

@@ -1,6 +1,6 @@
 <template>
   <view class="review-detail-page">
-    <CustomNavBar title="课程评价" show-back />
+    <CustomNavBar :title="t('课程评价')" show-back />
 
     <!-- 课程信息 -->
     <view class="review-detail-page__course-card">
@@ -9,13 +9,13 @@
     </view>
 
     <!-- 评价列表 -->
-    <view class="review-detail-page__section-title">课程评价</view>
-    <view v-if="commentList.length === 0" class="review-detail-page__empty">暂无课程评价</view>
+    <view class="review-detail-page__section-title">{{ t('课程评价') }}</view>
+    <view v-if="commentList.length === 0" class="review-detail-page__empty">{{ t('暂无课程评价') }}</view>
 
     <view class="review-detail-page__comment-list">
       <view v-for="(comment, i) in commentList" :key="i" class="review-detail-page__comment">
         <view class="review-detail-page__comment-header">
-          <text class="review-detail-page__comment-name">{{ comment.replaceName || comment.nickName || '匿名用户' }}</text>
+          <text class="review-detail-page__comment-name">{{ comment.replaceName || comment.nickName || t('匿名用户') }}</text>
           <text class="review-detail-page__comment-time">{{ comment.createTime }}</text>
         </view>
         <!-- 旧评论 -->
@@ -43,7 +43,7 @@
 
     <!-- 写评价按钮 -->
     <view class="review-detail-page__bottom">
-      <button class="review-detail-page__write-btn" @tap="goWrite">写评价</button>
+      <button class="review-detail-page__write-btn" @tap="goWrite">{{ t('写评价') }}</button>
     </view>
   </view>
 </template>
@@ -53,12 +53,33 @@ import { ref } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { ratingApi } from '@/services/api'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+interface CommentArrItem {
+  text?: string
+  name?: string
+}
+
+interface CommentItem {
+  id?: string | number
+  ratingId?: string | number
+  scoreId?: string | number
+  commentText?: string
+  commentArr?: CommentArrItem[] | null
+  isLike?: number
+  isUnlike?: number
+  upNum: number
+  downNum: number
+  replaceName?: string
+  nickName?: string
+  createTime?: string
+}
 
 const courseName = ref('')
 const teacher = ref('')
 const objectId = ref('')
-const commentList = ref<any[]>([])
-const ratingScoreIdMap = ref<Record<number, string>>({})
+const commentList = ref<CommentItem[]>([])
 
 useLoad(async (options) => {
 courseName.value = options?.name ? (() => { try { return decodeURIComponent(options.name) } catch { return options.name } })() : ''
@@ -70,16 +91,16 @@ teacher.value = options?.teacher ? (() => { try { return decodeURIComponent(opti
 const loadComments = async () => {
   if (!objectId.value) return
   try {
-    const res: any = await ratingApi.scoreList(parseInt(objectId.value))
-    const list = Array.isArray(res) ? res : (res?.list || [])
-    commentList.value = list.map((c: any) => ({
+    const res = await ratingApi.scoreList(parseInt(objectId.value)) as CommentItem[] | { list?: CommentItem[] }
+    const list: CommentItem[] = Array.isArray(res) ? res : (res?.list || [])
+    commentList.value = list.map((c) => ({
       ...c,
       commentArr: c.commentArr || (c.commentText ? null : []),
     }))
   } catch (e) { console.warn('加载评价详情失败', e) }
 }
 
-const toggleLike = async (comment: any, type: number) => {
+const toggleLike = async (comment: CommentItem, type: number) => {
   try {
     const scoreId = comment.ratingId || comment.id || comment.scoreId
     if (scoreId != null) {

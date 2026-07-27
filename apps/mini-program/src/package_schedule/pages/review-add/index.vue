@@ -1,33 +1,33 @@
 <template>
   <view class="review-add-page">
-    <CustomNavBar title="添加评价" show-back />
+    <CustomNavBar :title="t('添加评价')" show-back />
 
     <!-- 课程信息 -->
     <view class="review-add-page__section">
-      <view class="review-add-page__section-title">课程信息</view>
+      <view class="review-add-page__section-title">{{ t('课程信息') }}</view>
       <view class="review-add-page__form-item">
-        <text class="review-add-page__label"><text class="review-add-page__req">*</text>课程名称</text>
-        <input class="review-add-page__input" v-model="form.name" placeholder="请输入课程名称" />
+        <text class="review-add-page__label"><text class="review-add-page__req">*</text>{{ t('课程名称') }}</text>
+        <input v-model="form.name" class="review-add-page__input" :placeholder="t('请输入课程名称')" />
       </view>
       <view class="review-add-page__form-item">
-        <text class="review-add-page__label"><text class="review-add-page__req">*</text>老师</text>
-        <input class="review-add-page__input" v-model="form.teacher" placeholder="请输入老师名" />
+        <text class="review-add-page__label"><text class="review-add-page__req">*</text>{{ t('老师') }}</text>
+        <input v-model="form.teacher" class="review-add-page__input" :placeholder="t('请输入老师名')" />
       </view>
     </view>
 
     <!-- 评价 -->
     <view class="review-add-page__section">
-      <view class="review-add-page__section-title">评价</view>
+      <view class="review-add-page__section-title">{{ t('评价') }}</view>
       <view v-for="(item, index) in commentArr" :key="index" class="review-add-page__form-item">
         <text class="review-add-page__label">
           <text v-if="item.name === '综合评价'" class="review-add-page__req">*</text>
           {{ item.name }}
         </text>
-        <textarea class="review-add-page__textarea" placeholder="请输入评价..." maxlength="1500" v-model="item.text" :auto-height="true" />
+        <textarea v-model="item.text" class="review-add-page__textarea" :placeholder="t('请输入评价...')" maxlength="1500" :auto-height="true" />
       </view>
     </view>
 
-    <button class="review-add-page__submit" @tap="handleSubmit" :loading="submitting">提 交</button>
+    <button class="review-add-page__submit" :loading="submitting" @tap="handleSubmit">{{ t('提 交') }}</button>
   </view>
 </template>
 
@@ -37,7 +37,9 @@ import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { ratingApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const submitting = ref(false)
 const objectId = ref('')
@@ -45,11 +47,11 @@ const objectId = ref('')
 const form = reactive({ name: '', teacher: '' })
 
 const commentArr = reactive([
-  { key: 'overall', name: '综合评价', text: '' },
-  { key: 'difficulty', name: '课程难度', text: '' },
-  { key: 'grading', name: '考核方式', text: '' },
-  { key: 'homework', name: '作业量', text: '' },
-  { key: 'experience', name: '上课体验', text: '' },
+  { key: 'overall', name: t('综合评价'), text: '' },
+  { key: 'difficulty', name: t('课程难度'), text: '' },
+  { key: 'grading', name: t('考核方式'), text: '' },
+  { key: 'homework', name: t('作业量'), text: '' },
+  { key: 'experience', name: t('上课体验'), text: '' },
 ])
 
 useLoad((options) => {
@@ -59,10 +61,10 @@ if (options?.teacher) { try { form.teacher = decodeURIComponent(options.teacher)
 })
 
 const handleSubmit = async () => {
-  if (!form.name) { Taro.showToast({ title: '请输入课程名称', icon: 'none' }); return }
-  if (!form.teacher) { Taro.showToast({ title: '请输入老师名', icon: 'none' }); return }
+  if (!form.name) { Taro.showToast({ title: t('请输入课程名称'), icon: 'none' }); return }
+  if (!form.teacher) { Taro.showToast({ title: t('请输入老师名'), icon: 'none' }); return }
   const overall = commentArr.find(c => c.name === '综合评价')
-  if (!overall?.text) { Taro.showToast({ title: '请填写综合评价', icon: 'none' }); return }
+  if (!overall?.text) { Taro.showToast({ title: t('请填写综合评价'), icon: 'none' }); return }
 
   // D13修复: 构造完整的多维评价数据，不再丢弃其他维度
   const scores = commentArr
@@ -81,27 +83,27 @@ const handleSubmit = async () => {
         objectId: parseInt(objectId.value),
         scores,
         comment: combinedComment,
-      } as Record<string, string | number | boolean | undefined>)
+      })
     } else {
       // 新课程，先创建评分对象
-      const createRes: any = await ratingApi.objectCreate({
+      const createRes = await ratingApi.objectCreate({
         objectName: form.name,
         schoolId: auth.schoolId,
         teacher: form.teacher,
-      } as Record<string, string | number | boolean | undefined>)
+      } as Record<string, string | number | boolean | undefined>) as { objectId?: number; id?: number }
       const newId = createRes?.objectId || createRes?.id
       if (newId) {
         await ratingApi.score({
           objectId: newId,
           scores,
           comment: combinedComment,
-        } as Record<string, string | number | boolean | undefined>)
+        })
       }
     }
-    Taro.showToast({ title: '评价成功', icon: 'success' })
+    Taro.showToast({ title: t('评价成功'), icon: 'success' })
     setTimeout(() => Taro.navigateBack({ delta: 2 }), 1500)
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '提交失败', icon: 'none' })
+  } catch (e: unknown) {
+    Taro.showToast({ title: (e as Error)?.message || t('提交失败'), icon: 'none' })
   } finally {
     submitting.value = false
   }

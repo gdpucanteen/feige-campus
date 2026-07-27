@@ -1,6 +1,6 @@
 <template>
   <view class="activity-list-page">
-    <CustomNavBar title="活动中心" show-back />
+    <CustomNavBar :title="t('活动中心')" show-back />
 
     <!-- 筛选Tab -->
     <view class="activity-list-page__tabs">
@@ -19,7 +19,7 @@
 
     <view v-else-if="!loading && activityList.length === 0" class="activity-list-page__empty">
       <text style="font-size: 80rpx">🎉</text>
-      <text class="activity-list-page__empty-text">暂无活动</text>
+      <text class="activity-list-page__empty-text">{{ t('暂无活动') }}</text>
     </view>
 
     <scroll-view v-else scroll-y class="activity-list-page__list" @scrolltolower="loadMore">
@@ -36,7 +36,7 @@
           mode="aspectFill"
         />
         <view class="activity-list-page__card-info">
-          <text class="activity-list-page__card-title">{{ item.content || item.title || '活动' }}</text>
+          <text class="activity-list-page__card-title">{{ item.content || item.title || t('活动') }}</text>
           <view class="activity-list-page__card-meta">
             <text v-if="item.deposit" class="activity-list-page__card-deposit">¥{{ item.deposit }}</text>
             <text class="activity-list-page__card-quota">{{ item.currentCount || 0 }}/{{ item.quota || 0 }}人</text>
@@ -46,7 +46,7 @@
             <text
               class="activity-list-page__card-state"
               :class="`activity-list-page__card-state--${item.state}`"
-            >{{ stateMap[item.state] || '未知' }}</text>
+            >{{ stateMap[item.state] || t('未知') }}</text>
           </view>
         </view>
       </view>
@@ -61,7 +61,9 @@ import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { activityApi, type SignUpActivity } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const loading = ref(true)
 const activityList = ref<SignUpActivity[]>([])
@@ -70,16 +72,16 @@ const page = ref(1)
 const hasMore = ref(true)
 
 const tabs = [
-  { label: '全部', value: 'all' },
-  { label: '报名中', value: 'open' },
-  { label: '已结束', value: 'closed' },
+  { label: t('全部'), value: 'all' },
+  { label: t('报名中'), value: 'open' },
+  { label: t('已结束'), value: 'closed' },
 ]
 
 const stateMap: Record<number, string> = {
-  0: '待开始',
-  1: '报名中',
-  2: '进行中',
-  3: '已结束',
+  0: t('待开始'),
+  1: t('报名中'),
+  2: t('进行中'),
+  3: t('已结束'),
 }
 
 useLoad(async () => {
@@ -93,7 +95,7 @@ const loadData = async (isLoadMore = false) => {
     hasMore.value = true
   }
   try {
-    const params: Record<string, unknown> = {
+    const params: Record<string, string | number | boolean | undefined> = {
       page: page.value,
       pageSize: 10,
       schoolId: auth.schoolId || 0,
@@ -111,8 +113,8 @@ const loadData = async (isLoadMore = false) => {
       activityList.value = list
     }
     hasMore.value = list.length >= 10
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } catch (e: unknown) {
+    Taro.showToast({ title: (e as Error)?.message || t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }

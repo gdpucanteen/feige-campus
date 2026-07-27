@@ -1,6 +1,6 @@
 <template>
   <!-- 骨架屏组件 — 用于数据加载前的占位 -->
-  <view class="skeleton" v-if="loading">
+  <view v-if="loading" class="skeleton">
     <!-- 帖子列表骨架 -->
     <view v-if="type === 'post-list'" class="skeleton__list">
       <view v-for="i in count" :key="i" class="skeleton__post-card">

@@ -1,16 +1,16 @@
 <template>
   <view class="party-page">
-    <CustomNavBar title="组局" show-back />
+    <CustomNavBar :title="t('组局')" show-back />
     <scroll-view scroll-y class="party-scroll" @scrolltolower="loadMore">
       <view v-for="item in list" :key="item.id" class="party-card" @tap="goDetail(item.id)">
         <text class="party-card__title">{{ item.partyTitle || item.title }}</text>
         <text class="party-card__content">{{ item.partyContent || item.content }}</text>
         <view class="party-card__footer">
-          <text>📍 {{ item.partyPlace || item.place || '未知' }}</text>
+          <text>📍 {{ item.partyPlace || item.place || t('未知') }}</text>
           <text>👥 {{ item.joinNum || 0 }}/{{ item.maxNum || '∞' }}</text>
         </view>
       </view>
-      <view v-if="list.length === 0" class="party-empty"><text>暂无组局</text></view>
+      <view v-if="list.length === 0" class="party-empty"><text>{{ t('暂无组局') }}</text></view>
     </scroll-view>
   </view>
 </template>
@@ -21,7 +21,9 @@ import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { partyApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 
 const list = ref<any[]>([])
@@ -30,7 +32,7 @@ const hasMore = ref(true)
 const loading = ref(false)
 
 useLoad(() => loadData(1))
-const loadData = async (p: number) => { if (loading.value) return; loading.value = true; try { const res: any = await partyApi.list({ page: p, pageSize: 10, schoolId: auth.schoolId }); list.value = p === 1 ? res.list : [...list.value, ...res.list]; hasMore.value = res.hasMore; page.value = p } catch { Taro.showToast({ title: '加载失败', icon: 'none' }) } finally { loading.value = false } }
+const loadData = async (p: number) => { if (loading.value) return; loading.value = true; try { const res = await partyApi.list({ page: p, pageSize: 10, schoolId: auth.schoolId }) as { list: typeof list.value; hasMore: boolean }; list.value = p === 1 ? res.list : [...list.value, ...res.list]; hasMore.value = res.hasMore; page.value = p } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) } finally { loading.value = false } }
 const loadMore = () => { if (hasMore.value && !loading.value) loadData(page.value + 1) }
 const goDetail = (id: string) => Taro.navigateTo({ url: `/package_trade/pages/party-detail/index?id=${id}` })
 </script>

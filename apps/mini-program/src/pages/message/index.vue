@@ -1,6 +1,6 @@
 <template>
   <view class="message-page">
-    <CustomNavBar title="消息" transparent />
+    <CustomNavBar :title="t('消息')" transparent />
     <view class="msg-list">
       <view v-for="item in chatList" :key="item.chaterId" class="msg-item" @tap="goChat(item)">
         <image class="msg-item__avatar" :src="item.headimgUrl || ''" mode="aspectFill" />
@@ -15,7 +15,7 @@
       </view>
       <view v-if="chatList.length === 0" class="msg-empty">
         <text style="font-size: 80rpx">💬</text>
-        <text class="msg-empty__text">暂无消息</text>
+        <text class="msg-empty__text">{{ t('暂无消息') }}</text>
       </view>
     </view>
   </view>
@@ -26,18 +26,20 @@ import { ref } from 'vue'
 import Taro, { useDidShow } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { chatApi } from '@/services/api'
+import { useI18n } from 'vue-i18n'
 
-const chatList = ref<any[]>([])
+const { t } = useI18n()
+const chatList = ref<Record<string, any>[]>([])
 
 useDidShow(async () => {
-  try { chatList.value = await chatApi.list() } catch (e) { console.warn('加载聊天列表失败', e) }
+  try { chatList.value = (await chatApi.list()) as Record<string, any>[] } catch (e) { console.warn('加载聊天列表失败', e) }
 })
 
 const goChat = (item: any) => {
   const userId = item.userId || item.chaterId
   if (!userId) return
   if (item.isOpen === 0) {
-    Taro.showToast({ title: '该私信通道已关闭', icon: 'none' })
+    Taro.showToast({ title: t('该私信通道已关闭'), icon: 'none' })
     return
   }
   const params: string[] = [

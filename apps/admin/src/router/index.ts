@@ -172,9 +172,21 @@ export const routes: RouteRecordRaw[] = [
   {
     path: '/mini-program',
     component: Layout,
-    redirect: '/mini-program/pay-config',
+    redirect: '/mini-program/settings',
     meta: { title: '小程序管理', icon: 'Iphone' },
     children: [
+      {
+        path: 'settings',
+        name: 'MiniAppSettings',
+        component: () => import('@/views/mini-program/settings.vue'),
+        meta: { title: '小程序设置', icon: 'Setting' },
+      },
+      {
+        path: 'decoration',
+        name: 'MiniAppDecoration',
+        component: () => import('@/views/mini-program/decoration.vue'),
+        meta: { title: '前端装修', icon: 'Brush' },
+      },
       {
         path: 'pay-config',
         name: 'PayConfig',

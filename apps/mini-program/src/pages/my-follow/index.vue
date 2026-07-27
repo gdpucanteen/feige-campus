@@ -1,11 +1,11 @@
 <template>
   <view class="my-follow">
-    <CustomNavBar title="我的关注" show-back />
+    <CustomNavBar :title="t('我的关注')" show-back />
     <!-- 骨架屏 -->
     <Skeleton v-if="loading" type="default" :count="6" :loading="true" />
     <!-- 空状态 -->
     <view v-else-if="followList.length === 0" class="my-follow__empty">
-      <text>暂无关注</text>
+      <text>{{ t('暂无关注') }}</text>
     </view>
     <!-- 关注列表 -->
     <view v-else class="my-follow__list">
@@ -23,20 +23,20 @@
             lazy-load
           />
           <view v-else class="my-follow__avatar my-follow__avatar--placeholder">
-            <text>{{ (item.nickName || '肥')[0] }}</text>
+            <text>{{ (item.nickName || t('肥'))[0] }}</text>
           </view>
           <view class="my-follow__info">
-            <text class="my-follow__name">{{ item.nickName || '校园用户' }}</text>
-            <text class="my-follow__intro">{{ item.introduction || '暂无简介' }}</text>
+            <text class="my-follow__name">{{ item.nickName || t('校园用户') }}</text>
+            <text class="my-follow__intro">{{ item.introduction || t('暂无简介') }}</text>
           </view>
         </view>
         <button
           class="my-follow__btn"
           @tap="handleUnfollow(item)"
-        >取消关注</button>
+        >{{ t('取消关注') }}</button>
       </view>
       <view v-if="!hasMore && followList.length > 0" class="my-follow__nomore">
-        <text>没有更多了</text>
+        <text>{{ t('没有更多了') }}</text>
       </view>
     </view>
   </view>
@@ -49,9 +49,11 @@ import CustomNavBar from '@/components/CustomNavBar.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import { userApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
-const followList = ref<any[]>([])
+const followList = ref<Record<string, any>[]>([])
 const loading = ref(true)
 const page = ref(1)
 const hasMore = ref(true)
@@ -71,7 +73,7 @@ const loadData = async (isLoadMore = false) => {
   if (!isLoadMore) { page.value = 1; loading.value = true }
   try {
     const res = await userApi.getFollowing(auth.user?.id || '', page.value, 20)
-    const records = res?.list || []
+    const records = (res?.list || []) as Record<string, any>[]
     if (isLoadMore) {
       followList.value = [...followList.value, ...records]
     } else {
@@ -80,23 +82,23 @@ const loadData = async (isLoadMore = false) => {
     hasMore.value = records.length === 20
   } catch {
     if (!isLoadMore) followList.value = []
-    Taro.showToast({ title: '加载失败', icon: 'none' })
+    Taro.showToast({ title: t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
 }
 
-const handleUnfollow = (item: any) => {
+const handleUnfollow = (item: Record<string, any>) => {
   Taro.showModal({
-    title: '提示', content: `确定取消关注 ${item.nickName || '该用户'} 吗？`,
+    title: t('提示'), content: `确定取消关注 ${item.nickName || t('该用户')} 吗？`,
     success: async (res) => {
       if (res.confirm) {
         try {
           await userApi.unfollow(item.userId)
           followList.value = followList.value.filter(f => f.userId !== item.userId)
-          Taro.showToast({ title: '已取消关注', icon: 'none', duration: 800 })
+          Taro.showToast({ title: t('已取消关注'), icon: 'none', duration: 800 })
         } catch {
-          Taro.showToast({ title: '操作失败', icon: 'none' })
+          Taro.showToast({ title: t('操作失败'), icon: 'none' })
         }
       }
     }

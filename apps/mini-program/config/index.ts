@@ -31,7 +31,7 @@ export default defineConfig(async (merge) => {
       renderer: 'skyline',
       lazyCodeLoading: 'requiredComponents',
       // P2修复: 添加splitChunks优化，防止主包超过2MB限制
-      webpackChain(chain) {
+      webpackChain(chain: { merge: (config: Record<string, unknown>) => void }) {
         chain.merge({
           optimization: {
             splitChunks: {
@@ -52,7 +52,7 @@ export default defineConfig(async (merge) => {
               },
             },
           },
-        });
+        })
       },
       subPackages: [
         { root: 'package_errand', pages: ['pages/errand-list/index', 'pages/errand-detail/index', 'pages/errand-publish/index', 'pages/my-orders/index', 'pages/my-center/index'] },

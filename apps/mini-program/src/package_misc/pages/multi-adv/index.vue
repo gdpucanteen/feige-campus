@@ -1,6 +1,6 @@
 <template>
   <view class="multi-adv-page">
-    <CustomNavBar :title="advInfo.formJson?.bussinessText || '业务选择'" show-back />
+    <CustomNavBar :title="advInfo.formJson?.bussinessText || t('业务选择')" show-back />
 
     <view v-if="loading" class="multi-adv-page__loading">加载中...</view>
 
@@ -8,7 +8,7 @@
       <!-- 业务选择（可多选） -->
       <view v-if="businessList.length > 0" class="multi-adv-page__section">
         <view class="multi-adv-page__section-title">
-          {{ advInfo.formJson?.bussinessText || '请选择业务' }}
+          {{ advInfo.formJson?.bussinessText || t('请选择业务') }}
           <text style="color: red;">（可多选）</text>
         </view>
         <view class="multi-adv-page__business-list">
@@ -36,17 +36,15 @@
       <!-- 表单填写 -->
       <view v-if="formFields.length > 0" class="multi-adv-page__section">
         <view class="multi-adv-page__section-title">
-          {{ advInfo.formJson?.formText || '请填写信息' }}
+          {{ advInfo.formJson?.formText || t('请填写信息') }}
         </view>
-        <view class="multi-adv-page__form-warn">
-          你的信息会严格受法律保护，仅被勾选的业务负责人会知晓。请勿恶意填写他人信息或无效信息，违者帐号将被处以封禁。
-        </view>
+        <view class="multi-adv-page__form-warn">{{ t('你的信息会严格受法律保护，仅被勾选的业务负责人会知晓。请勿恶意填写他人信息或无效信息，违者帐号将被处以封禁。') }}</view>
         <view class="multi-adv-page__form">
           <view v-for="(field, i) in formFields" :key="i" class="multi-adv-page__form-item">
             <text v-if="field.kind === 3 || field.kind === 4" class="multi-adv-page__form-required">*</text>
             <text class="multi-adv-page__form-label">{{ field.title }}</text>
-            <input v-if="field.kind === 1 || field.kind === 3" class="multi-adv-page__form-input" v-model="field.value" :placeholder="field.placeholder" />
-            <picker v-else-if="field.kind === 2 || field.kind === 4" @change="(e: any) => onPickerChange(e, field)" :value="field.index || 0" :range="field.options">
+            <input v-if="field.kind === 1 || field.kind === 3" v-model="field.value" class="multi-adv-page__form-input" :placeholder="field.placeholder" />
+            <picker v-else-if="field.kind === 2 || field.kind === 4" :value="field.index || 0" :range="field.options" @change="(e: any) => onPickerChange(e, field)">
               <view class="multi-adv-page__form-picker">{{ field.value || field.placeholder }}</view>
             </picker>
           </view>
@@ -54,46 +52,55 @@
       </view>
 
       <!-- 提交按钮 -->
-      <button class="multi-adv-page__submit" @tap="handleSubmit" :loading="submitting">提交</button>
+      <button class="multi-adv-page__submit" :loading="submitting" @tap="handleSubmit">{{ t('提交') }}</button>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive } from 'vue'
+import { ref } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { operationApi, commonApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+// 类型定义（as-any 治理: 替代 any）
+type FormField = { title: string; kind?: number; value: string; index: number; options?: string[]; placeholder?: string; [k: string]: unknown }
+type BusinessItem = { business_name?: string; check: number; child_list?: BusinessItem[]; [k: string]: unknown }
+type FormJson = { businessList?: BusinessItem[]; signInfo?: FormField[]; bussinessText?: string; formText?: string }
+type AdvInfo = { advId?: string | number; id?: string | number; title?: string; formJson?: FormJson; [k: string]: unknown }
 
 const auth = useAuthStore()
 const loading = ref(true)
 const submitting = ref(false)
-const advInfo = ref<any>({})
-const businessList = ref<any[]>([])
-const formFields = ref<any[]>([])
+const advInfo = ref<AdvInfo>({})
+const businessList = ref<BusinessItem[]>([])
+const formFields = ref<FormField[]>([])
 
 useLoad(async (options) => {
   const advId = options?.id || ''
   if (!advId) { loading.value = false; return }
 
   try {
-    const list: any = await operationApi.advList(auth.schoolId)
-    const found = Array.isArray(list) ? list.find((a: any) => String(a.advId || a.id) === String(advId)) : null
+    const list = await operationApi.advList(auth.schoolId) as AdvInfo[]
+    const found = Array.isArray(list) ? list.find((a: AdvInfo) => String(a.advId || a.id) === String(advId)) : null
     if (found) {
       advInfo.value = found
-      // 解析 formJson
-      if (found.formJson) {
+      // 解析 formJson（API 可能返回 JSON 字符串或对象，用 unknown 中间量安全解析）
+      const rawFormJson: unknown = found.formJson
+      if (rawFormJson) {
         try {
-          const formJson = typeof found.formJson === 'string' ? JSON.parse(found.formJson) : found.formJson
+          const formJson = (typeof rawFormJson === 'string' ? JSON.parse(rawFormJson) : rawFormJson) as FormJson
           advInfo.value.formJson = formJson
           // 业务列表
           if (formJson.businessList) {
-            businessList.value = formJson.businessList.map((b: any) => ({ ...b, check: 0 }))
+            businessList.value = formJson.businessList.map((b: BusinessItem) => ({ ...b, check: 0 }))
           }
           // 表单字段
           if (formJson.signInfo) {
-            formFields.value = formJson.signInfo.map((f: any) => ({ ...f, value: '', index: -1 }))
+            formFields.value = formJson.signInfo.map((f: FormField) => ({ ...f, value: '', index: -1 }))
           }
         } catch (e) {
           console.warn('表单JSON解析失败', e)
@@ -103,27 +110,27 @@ useLoad(async (options) => {
         Taro.setNavigationBarTitle({ title: found.title })
       }
     }
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } catch (e) {
+    Taro.showToast({ title: e instanceof Error ? e.message : t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
 })
 
-const toggleBusiness = (item: any) => {
+const toggleBusiness = (item: BusinessItem) => {
   item.check = item.check === 1 ? 0 : 1
 }
 
-const onPickerChange = (e: any, field: any) => {
+const onPickerChange = (e: { detail: { value: number } }, field: FormField) => {
   field.index = e.detail.value
-  field.value = field.options[e.detail.value]
+  field.value = field.options?.[e.detail.value] ?? ''
 }
 
 const handleSubmit = async () => {
   // 验证必填
   const selected = businessList.value.filter(b => b.check === 1)
   if (businessList.value.length > 0 && selected.length === 0) {
-    Taro.showToast({ title: '请至少选择一个业务', icon: 'none' })
+    Taro.showToast({ title: t('请至少选择一个业务'), icon: 'none' })
     return
   }
   for (const f of formFields.value) {
@@ -139,15 +146,15 @@ const handleSubmit = async () => {
     const selectedBusinesses = businessList.value.filter(b => b.check === 1).map(b => b.business_name)
     const formData: Record<string, unknown> = {}
     formFields.value.forEach(f => { formData[f.title] = f.value })
-    await commonApi.comment(advInfo.value.advId || advInfo.value.id, {
+    await commonApi.comment(Number(advInfo.value.advId || advInfo.value.id), {
       content: JSON.stringify({ businesses: selectedBusinesses, formData }),
       type: 'multi_adv_form',
       advId: advInfo.value.advId || advInfo.value.id,
     } as Record<string, string | number | boolean | undefined>)
-    Taro.showToast({ title: '提交成功', icon: 'success' })
+    Taro.showToast({ title: t('提交成功'), icon: 'success' })
     setTimeout(() => Taro.navigateBack(), 1500)
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '提交失败', icon: 'none' })
+  } catch (e) {
+    Taro.showToast({ title: e instanceof Error ? e.message : t('提交失败'), icon: 'none' })
   } finally {
     submitting.value = false
   }

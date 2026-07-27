@@ -1,6 +1,6 @@
 <template>
   <view class="chat-page">
-    <CustomNavBar :title="chaterInfo.nickName || '聊天'" show-back />
+    <CustomNavBar :title="chaterInfo.nickName || t('聊天')" show-back />
 
     <!-- 订单跳转条（跑腿订单聊天） -->
     <view v-if="orderId" class="chat-page__order-bar" @tap="goOrderDetail">
@@ -15,8 +15,8 @@
       :scroll-top="scrollTop"
       :refresher-triggered="isRefreshing"
       refresher-enabled
-      @refresherrefresh="loadMoreHistory"
       :style="{ height: scrollHeight + 'px' }"
+      @refresherrefresh="loadMoreHistory"
     >
       <!-- 全部历史消息提示 -->
       <view v-if="noMoreHistory" class="chat-page__divider">
@@ -78,18 +78,16 @@
       <input
         v-model="inputText"
         class="chat-page__input"
-        placeholder="请输入消息"
+        :placeholder="t('请输入消息')"
         confirm-type="send"
-        @confirm="sendMessage"
         :adjust-position="true"
+        @confirm="sendMessage"
       />
       <button
         class="chat-page__send-btn"
         :disabled="!inputText.trim() || sending"
         @tap="sendMessage"
-      >
-        发送
-      </button>
+      >{{ t('发送') }}</button>
     </view>
   </view>
 </template>
@@ -100,7 +98,9 @@ import Taro, { useLoad, useDidShow, useDidHide } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { chatApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 interface ChatMessage {
   id?: string
   senderId: string
@@ -152,13 +152,13 @@ useLoad((options) => {
   orderId.value = options?.orderId || ''
 
   if (!chaterInfo.value.userId) {
-    Taro.showToast({ title: '参数错误', icon: 'none' })
+    Taro.showToast({ title: t('参数错误'), icon: 'none' })
     setTimeout(() => Taro.navigateBack(), 1000)
     return
   }
 
   if (chaterInfo.value.userId === currentUserId.value) {
-    Taro.showToast({ title: '不能给自己发消息哦', icon: 'none' })
+    Taro.showToast({ title: t('不能给自己发消息哦'), icon: 'none' })
     setTimeout(() => Taro.navigateBack(), 1500)
     return
   }
@@ -176,14 +176,14 @@ useLoad((options) => {
 useDidShow(() => {
   // 标记已读
   if (chaterInfo.value.userId) {
-    chatApi.markRead(chaterInfo.value.userId).catch(() => {})
+    chatApi.markRead(chaterInfo.value.userId).catch(() => { /* 标记已读失败不影响主流程 */ })
   }
 })
 
 useDidHide(() => {
   // 离开时标记已读
   if (chaterInfo.value.userId) {
-    chatApi.markRead(chaterInfo.value.userId).catch(() => {})
+    chatApi.markRead(chaterInfo.value.userId).catch(() => { /* 标记已读失败不影响主流程 */ })
   }
 })
 
@@ -199,7 +199,7 @@ const loadMessages = async (isLoadMore = false) => {
 
   loadingHistory.value = true
   try {
-    const params: Record<string, unknown> = {
+    const params: Record<string, string | number | boolean | undefined> = {
       chaterId: chaterInfo.value.userId,
       page: pageNum.value,
       pageSize: pageSize.value,
@@ -224,7 +224,7 @@ const loadMessages = async (isLoadMore = false) => {
     }
   } catch {
     if (!isLoadMore) {
-      Taro.showToast({ title: '加载失败', icon: 'none' })
+      Taro.showToast({ title: t('加载失败'), icon: 'none' })
     }
   } finally {
     loadingHistory.value = false
@@ -246,7 +246,7 @@ const sendMessage = async () => {
 
   // 不能给自己发
   if (chaterInfo.value.userId === currentUserId.value) {
-    Taro.showToast({ title: '不能给自己发消息', icon: 'none' })
+    Taro.showToast({ title: t('不能给自己发消息'), icon: 'none' })
     return
   }
 
@@ -276,7 +276,7 @@ const sendMessage = async () => {
     // 发送成功后不需要额外操作，乐观更新已经显示了
   } catch {
     // 发送失败，标记最后一条消息为失败
-    Taro.showToast({ title: '发送失败', icon: 'none' })
+    Taro.showToast({ title: t('发送失败'), icon: 'none' })
     // 回退：移除乐观消息（M5修复: 用ID查找代替引用比较）
     const idx = messageList.value.findIndex(m => m.id === optimisticMsg.id)
     if (idx >= 0) {

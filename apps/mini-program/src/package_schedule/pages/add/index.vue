@@ -1,24 +1,24 @@
 <template>
   <view class="add-course-page">
-    <CustomNavBar :title="isEdit ? '编辑课程' : '添加课程'" show-back />
+    <CustomNavBar :title="isEdit ? t('编辑课程') : t('添加课程')" show-back />
     <view class="add-course-page__form">
       <!-- 课程信息 -->
       <view class="add-course-page__section">
-        <view class="add-course-page__section-title">课程信息</view>
+        <view class="add-course-page__section-title">{{ t('课程信息') }}</view>
         <view class="add-course-page__item">
-          <text class="add-course-page__label">课程名称 <text class="add-course-page__req">*</text></text>
-          <input v-model="form.courseName" class="add-course-page__input" placeholder="请输入课程名称" maxlength="50" />
+          <text class="add-course-page__label">{{ t('课程名称') }}<text class="add-course-page__req">*</text></text>
+          <input v-model="form.courseName" class="add-course-page__input" :placeholder="t('请输入课程名称')" maxlength="50" />
         </view>
         <view class="add-course-page__item">
-          <text class="add-course-page__label">任课老师</text>
-          <input v-model="form.teacherName" class="add-course-page__input" placeholder="请输入任课老师" />
+          <text class="add-course-page__label">{{ t('任课老师') }}</text>
+          <input v-model="form.teacherName" class="add-course-page__input" :placeholder="t('请输入任课老师')" />
         </view>
         <view class="add-course-page__item">
-          <text class="add-course-page__label">上课地点</text>
-          <input v-model="form.classroom" class="add-course-page__input" placeholder="请输入上课地点" />
+          <text class="add-course-page__label">{{ t('上课地点') }}</text>
+          <input v-model="form.classroom" class="add-course-page__input" :placeholder="t('请输入上课地点')" />
         </view>
         <view class="add-course-page__item">
-          <text class="add-course-page__label">课程颜色</text>
+          <text class="add-course-page__label">{{ t('课程颜色') }}</text>
           <view class="add-course-page__colors">
             <view v-for="c in courseColors" :key="c" class="add-course-page__color" :class="{ selected: form.courseColor === c }" :style="{ background: c }" @tap="form.courseColor = c" />
           </view>
@@ -28,24 +28,24 @@
       <!-- 时间安排 -->
       <view class="add-course-page__section">
         <view class="add-course-page__section-title">
-          <text>时间安排</text>
+          <text>{{ t('时间安排') }}</text>
           <text class="add-course-page__add-btn" @tap="addSchedule">+ 添加时间段</text>
         </view>
-        <view v-if="schedules.length === 0" class="add-course-page__empty-schedule">暂无时间安排，请点击上方按钮添加</view>
+        <view v-if="schedules.length === 0" class="add-course-page__empty-schedule">{{ t('暂无时间安排，请点击上方按钮添加') }}</view>
         <view v-for="(s, i) in schedules" :key="i" class="add-course-page__schedule">
           <view class="add-course-page__schedule-header">
             <text class="add-course-page__schedule-title">时间段 {{ i + 1 }}</text>
-            <text class="add-course-page__schedule-del" @tap="schedules.splice(i, 1)">删除</text>
+            <text class="add-course-page__schedule-del" @tap="schedules.splice(i, 1)">{{ t('删除') }}</text>
           </view>
           <view class="add-course-page__schedule-row">
             <view class="add-course-page__schedule-col">
-              <text class="add-course-page__label">星期 <text class="add-course-page__req">*</text></text>
+              <text class="add-course-page__label">{{ t('星期') }}<text class="add-course-page__req">*</text></text>
               <picker :value="s.dayIndex" :range="weekDays" @change="(e: PickerChangeDetail) => s.dayIndex = e.detail.value">
-                <view class="add-course-page__picker">{{ weekDays[s.dayIndex] || '请选择' }}</view>
+                <view class="add-course-page__picker">{{ weekDays[s.dayIndex] || t('请选择') }}</view>
               </picker>
             </view>
             <view class="add-course-page__schedule-col">
-              <text class="add-course-page__label">节次</text>
+              <text class="add-course-page__label">{{ t('节次') }}</text>
               <view class="add-course-page__periods">
                 <picker :value="(s.startPeriod || 1) - 1" :range="periodOptions" @change="(e: PickerChangeDetail) => s.startPeriod = e.detail.value + 1">
                   <view class="add-course-page__picker">第{{ s.startPeriod || 1 }}节</view>
@@ -59,18 +59,18 @@
           </view>
           <view class="add-course-page__schedule-row">
             <view class="add-course-page__schedule-col">
-              <text class="add-course-page__label">起止周</text>
+              <text class="add-course-page__label">{{ t('起止周') }}</text>
               <view class="add-course-page__periods">
-                <input v-model="s.startWeek" class="add-course-page__input-mini" type="number" placeholder="起" />
+                <input v-model="s.startWeek" class="add-course-page__input-mini" type="number" :placeholder="t('起')" />
                 <text class="add-course-page__period-sep">~</text>
-                <input v-model="s.endWeek" class="add-course-page__input-mini" type="number" placeholder="止" />
+                <input v-model="s.endWeek" class="add-course-page__input-mini" type="number" :placeholder="t('止')" />
               </view>
             </view>
           </view>
         </view>
       </view>
 
-      <button class="add-course-page__submit" :loading="submitting" @tap="handleSubmit">{{ isEdit ? '保存' : '添加' }}</button>
+      <button class="add-course-page__submit" :loading="submitting" @tap="handleSubmit">{{ isEdit ? t('保存') : t('添加') }}</button>
     </view>
   </view>
 </template>
@@ -81,7 +81,9 @@ import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { operationApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 interface PickerChangeDetail {
   detail: { value: number }
 }
@@ -151,8 +153,8 @@ const addSchedule = () => {
 }
 
 const handleSubmit = async () => {
-  if (!form.courseName) { Taro.showToast({ title: '请输入课程名称', icon: 'none' }); return }
-  if (schedules.length === 0) { Taro.showToast({ title: '请添加至少一个时间段', icon: 'none' }); return }
+  if (!form.courseName) { Taro.showToast({ title: t('请输入课程名称'), icon: 'none' }); return }
+  if (schedules.length === 0) { Taro.showToast({ title: t('请添加至少一个时间段'), icon: 'none' }); return }
 
   submitting.value = true
   try {
@@ -171,10 +173,10 @@ const handleSubmit = async () => {
         schoolId: auth.schoolId,
       } as Record<string, string | number | boolean | undefined>)
     }
-    Taro.showToast({ title: '添加成功', icon: 'success' })
+    Taro.showToast({ title: t('添加成功'), icon: 'success' })
     setTimeout(() => Taro.navigateBack(), 1000)
   } catch (e: unknown) {
-    Taro.showToast({ title: (e as Error)?.message || '添加失败', icon: 'none' })
+    Taro.showToast({ title: (e as Error)?.message || t('添加失败'), icon: 'none' })
   } finally {
     submitting.value = false
   }

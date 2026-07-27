@@ -1,11 +1,11 @@
 <template>
   <view class="my-posts">
-    <CustomNavBar title="我的帖子" show-back />
+    <CustomNavBar :title="t('我的帖子')" show-back />
     <!-- 骨架屏 -->
     <Skeleton v-if="loading" type="post-list" :count="5" :loading="true" />
     <!-- 空状态 -->
     <view v-else-if="postList.length === 0" class="my-posts__empty">
-      <text>暂无帖子</text>
+      <text>{{ t('暂无帖子') }}</text>
     </view>
     <!-- 帖子列表 -->
     <view v-else class="my-posts__list">
@@ -15,7 +15,7 @@
         :content="item"
       />
       <view v-if="!hasMore" class="my-posts__nomore">
-        <text>没有更多了</text>
+        <text>{{ t('没有更多了') }}</text>
       </view>
     </view>
   </view>
@@ -26,10 +26,12 @@ import { ref } from 'vue'
 import Taro, { useLoad, useReachBottom } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import Skeleton from '@/components/Skeleton.vue'
-import PostCard from '@/components/PostCard.vue'
+import PostCard, { type PostCardContent } from '@/components/PostCard.vue'
 import { userApi } from '@/services/api'
+import { useI18n } from 'vue-i18n'
 
-const postList = ref<any[]>([])
+const { t } = useI18n()
+const postList = ref<PostCardContent[]>([])
 const loading = ref(true)
 const page = ref(1)
 const hasMore = ref(true)
@@ -49,7 +51,7 @@ const loadData = async (isLoadMore = false) => {
   if (!isLoadMore) { page.value = 1; loading.value = true }
   try {
     const res = await userApi.getMyPosts({ page: page.value, pageSize: 10 })
-    const records = res?.list || []
+    const records = (res?.list || []) as PostCardContent[]
     if (isLoadMore) {
       postList.value = [...postList.value, ...records]
     } else {
@@ -58,7 +60,7 @@ const loadData = async (isLoadMore = false) => {
     hasMore.value = records.length === 10
   } catch {
     if (!isLoadMore) postList.value = []
-    Taro.showToast({ title: '加载失败', icon: 'none' })
+    Taro.showToast({ title: t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }

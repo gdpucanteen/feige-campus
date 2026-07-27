@@ -1,6 +1,6 @@
 <template>
   <view class="comments-page">
-    <CustomNavBar title="评论" show-back />
+    <CustomNavBar :title="t('评论')" show-back />
 
     <scroll-view scroll-y class="comments-page__list" @scrolltolower="loadMore">
       <view v-if="loading && commentList.length === 0" class="comments-page__loading">加载中...</view>
@@ -10,7 +10,7 @@
         <image class="comments-page__avatar" :src="comment.headimgUrl || ''" mode="aspectFill" />
         <view class="comments-page__item-body">
           <view class="comments-page__item-header">
-            <text class="comments-page__item-name">{{ comment.nickName || '匿名' }}</text>
+            <text class="comments-page__item-name">{{ comment.nickName || t('匿名') }}</text>
             <text class="comments-page__item-school">{{ comment.schoolName }}</text>
           </view>
           <text class="comments-page__item-text">{{ comment.commentText }}</text>
@@ -18,14 +18,14 @@
             <text class="comments-page__item-time">{{ comment.createTime }}</text>
             <view class="comments-page__item-actions">
               <text @tap="toggleCommentLike(comment)">👍 {{ comment.likeNum || 0 }}</text>
-              <text @tap="reply(comment)">回复</text>
+              <text @tap="reply(comment)">{{ t('回复') }}</text>
             </view>
           </view>
           <!-- 子回复 -->
           <view v-if="comment.replies && comment.replies.length > 0" class="comments-page__replies">
             <view v-for="(reply, ri) in comment.replies" :key="ri" class="comments-page__reply">
               <text class="comments-page__reply-name">{{ reply.nickName }}</text>
-              <text v-if="reply.toNickName" class="comments-page__reply-to"> 回复 </text>
+              <text v-if="reply.toNickName" class="comments-page__reply-to">{{ t('回复') }}</text>
               <text v-if="reply.toNickName" class="comments-page__reply-name">{{ reply.toNickName }}</text>
               <text class="comments-page__reply-text">：{{ reply.commentText }}</text>
             </view>
@@ -34,13 +34,13 @@
       </view>
 
       <view v-if="loading && commentList.length > 0" class="comments-page__more">加载中...</view>
-      <view v-if="!loading && !hasMore && commentList.length > 0" class="comments-page__end">没有更多了</view>
+      <view v-if="!loading && !hasMore && commentList.length > 0" class="comments-page__end">{{ t('没有更多了') }}</view>
     </scroll-view>
 
     <!-- 底部输入 -->
     <view class="comments-page__input-bar">
-      <input class="comments-page__input" v-model="inputText" :placeholder="placeholder" confirm-type="send" @confirm="sendComment" />
-      <view class="comments-page__send-btn" @tap="sendComment">发送</view>
+      <input v-model="inputText" class="comments-page__input" :placeholder="placeholder" confirm-type="send" @confirm="sendComment" />
+      <view class="comments-page__send-btn" @tap="sendComment">{{ t('发送') }}</view>
     </view>
   </view>
 </template>
@@ -50,21 +50,35 @@ import { ref, computed } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { contentApi } from '@/services/api'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const contentId = ref('')
 const loading = ref(false)
 const hasMore = ref(true)
 const page = ref(1)
 const inputText = ref('')
-const replyTo = ref<any>(null)
-const commentList = ref<any[]>([])
+type Reply = { nickName?: string; toNickName?: string; commentText?: string }
+type Comment = {
+  commentId?: string | number
+  headimgUrl?: string
+  nickName?: string
+  schoolName?: string
+  commentText?: string
+  createTime?: string
+  likeNum?: number
+  isLike?: boolean
+  replies?: Reply[]
+}
+const replyTo = ref<Comment | null>(null)
+const commentList = ref<Comment[]>([])
 
-const placeholder = computed(() => replyTo.value ? `回复 ${replyTo.value.nickName}` : '写评论...')
+const placeholder = computed(() => replyTo.value ? `回复 ${replyTo.value.nickName}` : t('写评论...'))
 
 useLoad((options) => {
   contentId.value = options?.id || ''
   if (!contentId.value) {
-    Taro.showToast({ title: '参数错误', icon: 'none' })
+    Taro.showToast({ title: t('参数错误'), icon: 'none' })
     setTimeout(() => Taro.navigateBack(), 1000)
     return
   }
@@ -76,7 +90,7 @@ const loadComments = async (isLoadMore = false) => {
   if (!isLoadMore) { page.value = 1 }
   loading.value = true
   try {
-    const res = await contentApi.comments(Number(contentId.value), { page: page.value, pageSize: 20 } as Record<string, string | number | boolean | undefined>)
+    const res = await contentApi.comments(contentId.value, { page: page.value, pageSize: 20 } as Record<string, string | number | boolean | undefined>) as unknown as { list?: Comment[] } | Comment[]
     const items = Array.isArray(res) ? res : (res?.list || [])
     if (isLoadMore) {
       commentList.value = [...commentList.value, ...items]
@@ -84,8 +98,8 @@ const loadComments = async (isLoadMore = false) => {
       commentList.value = items
     }
     hasMore.value = items.length >= 20
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } catch (e) {
+    Taro.showToast({ title: e instanceof Error ? e.message : t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
@@ -98,29 +112,29 @@ const loadMore = () => {
   }
 }
 
-const reply = (comment: any) => {
+const reply = (comment: Comment) => {
   replyTo.value = comment
 }
 
 const sendComment = async () => {
-  if (!inputText.value) { Taro.showToast({ title: '请输入评论', icon: 'none' }); return }
+  if (!inputText.value) { Taro.showToast({ title: t('请输入评论'), icon: 'none' }); return }
   try {
-    await contentApi.comment(Number(contentId.value), {
+    await contentApi.comment(contentId.value, {
       commentText: inputText.value,
       parentId: replyTo.value?.commentId,
     } as Record<string, string | number | boolean | undefined>)
     inputText.value = ''
     replyTo.value = null
-    Taro.showToast({ title: '评论成功', icon: 'success' })
+    Taro.showToast({ title: t('评论成功'), icon: 'success' })
     loadComments()
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '评论失败', icon: 'none' })
+  } catch (e) {
+    Taro.showToast({ title: e instanceof Error ? e.message : t('评论失败'), icon: 'none' })
   }
 }
 
-const toggleCommentLike = async (comment: any) => {
+const toggleCommentLike = async (comment: Comment) => {
   try {
-    await contentApi.likeComment(comment.commentId)
+    await contentApi.likeComment(String(comment.commentId ?? ''))
     comment.isLike = !comment.isLike
     comment.likeNum = (comment.likeNum || 0) + (comment.isLike ? 1 : -1)
   } catch (e) { console.warn('加载评论失败', e) }

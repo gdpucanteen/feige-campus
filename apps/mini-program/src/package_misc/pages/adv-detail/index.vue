@@ -1,6 +1,6 @@
 <template>
   <view class="adv-detail-page">
-    <CustomNavBar :title="advInfo.title || '广告详情'" show-back />
+    <CustomNavBar :title="advInfo.title || t('广告详情')" show-back />
 
     <view v-if="loading" class="adv-detail-page__loading">加载中...</view>
 
@@ -22,45 +22,66 @@
       <!-- 表单 -->
       <view v-if="advInfo.formJson && advInfo.formJson.formText" class="adv-detail-page__form">
         <view class="adv-detail-page__form-title">{{ advInfo.formJson.formText }}</view>
-        <view class="adv-detail-page__form-warn">
-          你的信息会严格受法律保护，仅被广告方知晓。请勿恶意填写他人信息或无效信息，违者帐号将被处以封禁。
-        </view>
+        <view class="adv-detail-page__form-warn">{{ t('你的信息会严格受法律保护，仅被广告方知晓。请勿恶意填写他人信息或无效信息，违者帐号将被处以封禁。') }}</view>
 
         <view v-for="(field, i) in formFields" :key="i" class="adv-detail-page__form-item">
           <text v-if="field.kind === 3" class="adv-detail-page__form-required">*</text>
           <text class="adv-detail-page__form-label">{{ field.title }}</text>
-          <input v-if="field.kind === 1 || field.kind === 3" class="adv-detail-page__form-input" v-model="field.value" :placeholder="field.placeholder" />
-          <picker v-else-if="field.kind === 2 || field.kind === 4" @change="(e: any) => onPickerChange(e, field)" :value="field.index || 0" :range="field.options">
+          <input v-if="field.kind === 1 || field.kind === 3" v-model="field.value" class="adv-detail-page__form-input" :placeholder="field.placeholder" />
+          <picker v-else-if="field.kind === 2 || field.kind === 4" :value="field.index || 0" :range="field.options" @change="pickerHandler(field)">
             <view class="adv-detail-page__form-picker">{{ field.value || field.placeholder }}</view>
           </picker>
         </view>
 
-        <button class="adv-detail-page__form-submit" @tap="handleSubmit" :loading="submitting">提交</button>
+        <button class="adv-detail-page__form-submit" :loading="submitting" @tap="handleSubmit">{{ t('提交') }}</button>
       </view>
 
       <!-- 联系方式 -->
       <view v-if="advInfo.contactInfo" class="adv-detail-page__contact">
-        <text class="adv-detail-page__contact-label">联系方式：</text>
+        <text class="adv-detail-page__contact-label">{{ t('联系方式：') }}</text>
         <text class="adv-detail-page__contact-value">{{ advInfo.contactInfo }}</text>
       </view>
     </view>
 
-    <view v-else class="adv-detail-page__empty">广告内容不存在或已下架</view>
+    <view v-else class="adv-detail-page__empty">{{ t('广告内容不存在或已下架') }}</view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive } from 'vue'
+import { ref } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { operationApi, commonApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const loading = ref(true)
 const submitting = ref(false)
-const advInfo = ref<any>({})
-const formFields = ref<any[]>([])
+
+type FormField = {
+  kind?: number
+  title: string
+  value: string
+  placeholder?: string
+  index: number
+  options?: string[]
+}
+type AdvFormJson = { formText?: string; signInfo?: FormField[] }
+type AdvInfo = {
+  advId?: string | number
+  id?: string | number
+  title?: string
+  advImg?: string
+  advDesc?: string
+  advContent?: string
+  contactInfo?: string
+  formJson?: AdvFormJson
+}
+
+const advInfo = ref<AdvInfo>({})
+const formFields = ref<FormField[]>([])
 
 useLoad(async (options) => {
   const advId = options?.id || ''
@@ -68,17 +89,18 @@ useLoad(async (options) => {
 
   try {
     // 从广告列表中查找指定广告
-    const list: any = await operationApi.advList(auth.schoolId)
-    const found = Array.isArray(list) ? list.find((a: any) => String(a.advId || a.id) === String(advId)) : null
+    const list = await operationApi.advList(auth.schoolId) as AdvInfo[]
+    const found = Array.isArray(list) ? list.find((a) => String(a.advId || a.id) === String(advId)) : null
     if (found) {
       advInfo.value = found
       // 解析 formJson
       if (found.formJson) {
         try {
-          const formJson = typeof found.formJson === 'string' ? JSON.parse(found.formJson) : found.formJson
+          const raw = found.formJson as unknown
+          const formJson: AdvFormJson = typeof raw === 'string' ? JSON.parse(raw) : (raw as AdvFormJson)
           advInfo.value.formJson = formJson
           if (formJson.signInfo) {
-            formFields.value = formJson.signInfo.map((f: any) => ({ ...f, value: '', index: -1 }))
+            formFields.value = formJson.signInfo.map((f) => ({ ...f, value: '', index: -1 }))
           }
         } catch (e) {
           console.warn('表单JSON解析失败', e)
@@ -89,18 +111,20 @@ useLoad(async (options) => {
         Taro.setNavigationBarTitle({ title: found.title })
       }
     }
-  } catch (e: any) {
+  } catch (e) {
     console.warn('加载广告详情失败', e)
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+    Taro.showToast({ title: e instanceof Error ? e.message : t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
 })
 
-const onPickerChange = (e: any, field: any) => {
-  field.index = e.detail.value
-  field.value = field.options[e.detail.value]
+const onPickerChange = (e: { detail: { value: number | string | number[] } }, field: FormField) => {
+  const idx = Number(e.detail.value)
+  field.index = idx
+  field.value = field.options?.[idx] ?? ''
 }
+const pickerHandler = (field: FormField) => (e: { detail: { value: number | string | number[] } }) => onPickerChange(e, field)
 
 const handleSubmit = async () => {
   // 验证必填字段
@@ -116,15 +140,15 @@ const handleSubmit = async () => {
     // D10修复: 提交广告表单数据到后端
     const formData: Record<string, unknown> = {}
     formFields.value.forEach(f => { formData[f.title] = f.value })
-    await commonApi.comment(advInfo.value.advId || advInfo.value.id, {
+    await commonApi.comment(Number(advInfo.value.advId || advInfo.value.id), {
       content: JSON.stringify(formData),
       type: 'adv_form',
       advId: advInfo.value.advId || advInfo.value.id,
     } as Record<string, string | number | boolean | undefined>)
-    Taro.showToast({ title: '提交成功', icon: 'success' })
+    Taro.showToast({ title: t('提交成功'), icon: 'success' })
     setTimeout(() => Taro.navigateBack(), 1500)
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '提交失败', icon: 'none' })
+  } catch (e) {
+    Taro.showToast({ title: e instanceof Error ? e.message : t('提交失败'), icon: 'none' })
   } finally {
     submitting.value = false
   }

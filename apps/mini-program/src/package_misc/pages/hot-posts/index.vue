@@ -1,6 +1,6 @@
 <template>
   <view class="hot-posts-page">
-    <CustomNavBar title="热榜" show-back />
+    <CustomNavBar :title="t('热榜')" show-back />
 
     <!-- Tab栏 -->
     <view class="hot-posts-page__tabs">
@@ -17,7 +17,7 @@
     <scroll-view scroll-y class="hot-posts-page__list" @scrolltolower="loadMore">
       <view class="hot-posts-page__list-inner">
         <view v-if="loading && list.length === 0" class="hot-posts-page__loading">加载中...</view>
-        <view v-if="!loading && list.length === 0" class="hot-posts-page__empty">暂无热帖</view>
+        <view v-if="!loading && list.length === 0" class="hot-posts-page__empty">{{ t('暂无热帖') }}</view>
 
         <view
           v-for="(item, index) in list"
@@ -40,7 +40,7 @@
               />
             </view>
             <view class="hot-posts-page__item-footer">
-              <view class="hot-posts-page__item-tag">#{{ item.contentTypeLabel || '帖子' }}</view>
+              <view class="hot-posts-page__item-tag">#{{ item.contentTypeLabel || t('帖子') }}</view>
               <view class="hot-posts-page__item-stats">
                 <text class="hot-posts-page__item-hot">{{ computeHot(item) }}热度</text>
                 <text class="hot-posts-page__item-comment">{{ item.commentNum || 0 }} 评论</text>
@@ -51,30 +51,43 @@
         </view>
 
         <view v-if="loading && list.length > 0" class="hot-posts-page__more">加载更多...</view>
-        <view v-if="!loading && !hasMore && list.length > 0" class="hot-posts-page__end">没有更多了</view>
+        <view v-if="!loading && !hasMore && list.length > 0" class="hot-posts-page__end">{{ t('没有更多了') }}</view>
       </view>
     </scroll-view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive } from 'vue'
+import { ref } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { commonApi, contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const loading = ref(false)
 const hasMore = ref(true)
 const currentTab = ref(0)
 const page = ref(1)
-const list = ref<any[]>([])
+type PostItem = {
+  id?: string | number
+  contentId?: string | number
+  title?: string
+  contentText?: string
+  contentUrls?: string[]
+  contentTypeLabel?: string
+  commentNum?: number
+  upNum?: number
+  realReadNum?: number
+}
+const list = ref<PostItem[]>([])
 
 const tabs = [
-  { name: '本校热榜', type: 'school' },
-  { name: '全站热榜', type: 'global' },
-  { name: '今日榜', type: 'daily' },
+  { name: t('本校热榜'), type: 'school' },
+  { name: t('全站热榜'), type: 'global' },
+  { name: t('今日榜'), type: 'daily' },
 ]
 
 const switchTab = (i: number) => {
@@ -93,7 +106,7 @@ const loadData = async () => {
     const tab = tabs[currentTab.value]
     if (tab.type === 'global' || tab.type === 'daily') {
       // 全站/今日热榜使用 commonApi
-      const res: any = await commonApi.hotContents(auth.schoolId)
+      const res = await commonApi.hotContents(auth.schoolId) as PostItem[] | { list?: PostItem[] }
       const items = Array.isArray(res) ? res : (res?.list || [])
       if (page.value === 1) {
         list.value = items
@@ -103,12 +116,12 @@ const loadData = async () => {
       hasMore.value = false // commonApi 不分页
     } else {
       // 本校热榜使用 contentApi.getHome + hot 排序
-      const res: any = await contentApi.getHome({
+      const res = await contentApi.getHome({
         schoolId: auth.schoolId,
         page: page.value,
         pageSize: 20,
         sort: 'hot',
-      })
+      }) as { list?: PostItem[]; hasMore?: boolean }
       const items = res?.list || []
       if (page.value === 1) {
         list.value = items
@@ -117,8 +130,8 @@ const loadData = async () => {
       }
       hasMore.value = res?.hasMore || false
     }
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } catch (e) {
+    Taro.showToast({ title: e instanceof Error ? e.message : t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
@@ -130,11 +143,11 @@ const loadMore = () => {
   loadData()
 }
 
-const computeHot = (item: any) => {
+const computeHot = (item: PostItem) => {
   return (item.commentNum || 0) * 5 + (item.upNum || 0) * 5 + (item.realReadNum || 0) * 5
 }
 
-const goDetail = (item: any) => {
+const goDetail = (item: PostItem) => {
   Taro.navigateTo({ url: `/pages/content-detail/index?id=${item.contentId || item.id}` })
 }
 

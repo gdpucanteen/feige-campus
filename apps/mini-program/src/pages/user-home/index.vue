@@ -1,6 +1,6 @@
 <template>
   <view class="user-home">
-    <CustomNavBar title="个人主页" show-back />
+    <CustomNavBar :title="t('个人主页')" show-back />
     <!-- 骨架屏 -->
     <Skeleton v-if="loading" type="default" :count="6" />
     <template v-else-if="userInfo">
@@ -15,23 +15,23 @@
             @tap="previewAvatar"
           />
           <view v-else class="user-home__avatar user-home__avatar--placeholder">
-            <text>{{ (userInfo.nickName || '肥')[0] }}</text>
+            <text>{{ (userInfo.nickName || t('肥'))[0] }}</text>
           </view>
         </view>
         <view class="user-home__info-card">
           <view class="user-home__name-row">
-            <text class="user-home__name">{{ userInfo.nickName || '校园用户' }}</text>
-            <text v-if="userInfo.userState === 2" class="user-home__badge user-home__badge--verified">已认证</text>
-            <text v-else class="user-home__badge user-home__badge--unverified">未认证</text>
+            <text class="user-home__name">{{ userInfo.nickName || t('校园用户') }}</text>
+            <text v-if="userInfo.userState === 2" class="user-home__badge user-home__badge--verified">{{ t('已认证') }}</text>
+            <text v-else class="user-home__badge user-home__badge--unverified">{{ t('未认证') }}</text>
           </view>
           <view class="user-home__stats">
             <view class="user-home__stat" @tap="goFollow">
               <text class="user-home__stat-num">{{ userInfo.focusCount || 0 }}</text>
-              <text class="user-home__stat-label">关注</text>
+              <text class="user-home__stat-label">{{ t('关注') }}</text>
             </view>
             <view class="user-home__stat" @tap="goFans">
               <text class="user-home__stat-num">{{ userInfo.fansCount || 0 }}</text>
-              <text class="user-home__stat-label">粉丝</text>
+              <text class="user-home__stat-label">{{ t('粉丝') }}</text>
             </view>
           </view>
           <!-- 关注/拉黑按钮（非自己才显示） -->
@@ -45,21 +45,21 @@
               v-else
               class="user-home__btn user-home__btn--followed"
               @tap="handleUnfollow"
-            >已关注</button>
+            >{{ t('已关注') }}</button>
             <button
               v-if="!userInfo.isBlocked"
               class="user-home__btn user-home__btn--block"
               @tap="handleBlock"
-            >拉黑</button>
+            >{{ t('拉黑') }}</button>
             <button
               v-else
               class="user-home__btn user-home__btn--unblock"
               @tap="handleUnblock"
-            >取消拉黑</button>
+            >{{ t('取消拉黑') }}</button>
           </view>
           <!-- 隐私开关（自己才显示） -->
           <view v-if="isSelf" class="user-home__privacy">
-            <text class="user-home__privacy-label">不允许别人访问我的主页</text>
+            <text class="user-home__privacy-label">{{ t('不允许别人访问我的主页') }}</text>
             <switch
               :checked="noHomepageView"
               color="#4F46E5"
@@ -72,7 +72,7 @@
 
       <!-- 被拉黑提示 -->
       <view v-if="userInfo.isBlocked" class="user-home__blocked">
-        <text>已屏蔽该用户内容</text>
+        <text>{{ t('已屏蔽该用户内容') }}</text>
       </view>
 
       <!-- Tab 切换 -->
@@ -93,13 +93,13 @@
         <!-- 基本信息 -->
         <view v-show="currentTab === 0" class="user-home__basic">
           <view class="user-home__basic-card">
-            <text class="user-home__basic-title">基本信息</text>
+            <text class="user-home__basic-title">{{ t('基本信息') }}</text>
             <view class="user-home__basic-row">
-              <text class="user-home__basic-label">简介</text>
-              <text class="user-home__basic-value">{{ userInfo.introduction || '暂无简介' }}</text>
+              <text class="user-home__basic-label">{{ t('简介') }}</text>
+              <text class="user-home__basic-value">{{ userInfo.introduction || t('暂无简介') }}</text>
             </view>
             <view v-if="userInfo.city" class="user-home__basic-row">
-              <text class="user-home__basic-label">城市</text>
+              <text class="user-home__basic-label">{{ t('城市') }}</text>
               <text class="user-home__basic-value">{{ userInfo.city }}</text>
             </view>
           </view>
@@ -108,7 +108,7 @@
         <view v-show="currentTab === 1">
           <Skeleton v-if="postLoading" type="post-list" :count="3" :loading="true" />
           <view v-else-if="postList.length === 0" class="user-home__empty">
-            <text>暂无帖子</text>
+            <text>{{ t('暂无帖子') }}</text>
           </view>
           <view v-else>
             <PostCard
@@ -117,7 +117,7 @@
               :content="item"
             />
             <view v-if="!postHasMore && postList.length > 0" class="user-home__nomore">
-              <text>没有更多了</text>
+              <text>{{ t('没有更多了') }}</text>
             </view>
           </view>
         </view>
@@ -125,7 +125,7 @@
         <view v-show="currentTab === 2">
           <Skeleton v-if="postLoading" type="post-list" :count="3" :loading="true" />
           <view v-else-if="manageList.length === 0" class="user-home__empty">
-            <text>暂无帖子</text>
+            <text>{{ t('暂无帖子') }}</text>
           </view>
           <view v-else>
             <PostCard
@@ -138,7 +138,7 @@
         <!-- 加入的圈子 -->
         <view v-show="currentTab === 3">
           <view v-if="plateList.length === 0" class="user-home__empty">
-            <text>暂无圈子</text>
+            <text>{{ t('暂无圈子') }}</text>
           </view>
           <view v-else class="user-home__plates">
             <view
@@ -148,7 +148,7 @@
               @tap="goPlate(plate.plateId)"
             >
               <text class="user-home__plate-name">{{ plate.plateName }}</text>
-              <text class="user-home__plate-desc">{{ plate.introduction || '暂无描述' }}</text>
+              <text class="user-home__plate-desc">{{ plate.introduction || t('暂无描述') }}</text>
             </view>
           </view>
         </view>
@@ -156,7 +156,7 @@
     </template>
     <!-- 数据为空 -->
     <view v-else-if="!loading" class="user-home__empty">
-      <text>用户信息加载失败</text>
+      <text>{{ t('用户信息加载失败') }}</text>
     </view>
   </view>
 </template>
@@ -166,20 +166,35 @@ import { ref, computed } from 'vue'
 import Taro, { useLoad, useReachBottom, usePullDownRefresh } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import Skeleton from '@/components/Skeleton.vue'
-import PostCard from '@/components/PostCard.vue'
+import PostCard, { type PostCardContent } from '@/components/PostCard.vue'
 import { userApi, contentApi, auxiliaryApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const userId = ref('')
-const userInfo = ref<any>(null)
+type UserProfile = {
+  headimgUrl?: string
+  nickName?: string
+  userState?: number
+  focusCount?: number
+  fansCount?: number
+  isFollowed?: boolean
+  isBlocked?: boolean
+  introduction?: string
+  city?: string
+  homepageView?: number
+}
+type Plate = { plateId?: string | number; plateName?: string; introduction?: string }
+const userInfo = ref<UserProfile | null>(null)
 const loading = ref(true)
 const currentTab = ref(0)
 const tabs = ['主页', '帖子', '管理', '圈子']
 
 // 帖子列表
-const postList = ref<any[]>([])
-const manageList = ref<any[]>([])
+const postList = ref<PostCardContent[]>([])
+const manageList = ref<PostCardContent[]>([])
 const postLoading = ref(false)
 const postPage = ref(1)
 const postHasMore = ref(true)
@@ -187,7 +202,7 @@ const managePage = ref(1)
 const manageHasMore = ref(true)
 
 // 圈子
-const plateList = ref<any[]>([])
+const plateList = ref<Plate[]>([])
 
 // 隐私
 const noHomepageView = ref(false)
@@ -220,15 +235,15 @@ useReachBottom(() => {
 const loadUserInfo = async () => {
   loading.value = true
   try {
-    const res = await userApi.getProfile(userId.value)
-    userInfo.value = res as Record<string, unknown>
+    const res = await userApi.getProfile(userId.value) as unknown as UserProfile
+    userInfo.value = res
     noHomepageView.value = res.homepageView === 0
     // 并行加载帖子和圈子
     loadPosts()
     loadManagePosts()
     loadPlates()
   } catch {
-    Taro.showToast({ title: '加载失败', icon: 'none' })
+    Taro.showToast({ title: t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
@@ -238,7 +253,7 @@ const loadPosts = async (isLoadMore = false) => {
   if (!isLoadMore) { postPage.value = 1; postLoading.value = true }
   try {
     const res = await contentApi.getUserContents(userId.value, { page: postPage.value, pageSize: 10 })
-    const records = res?.list || []
+    const records = (res?.list || []) as PostCardContent[]
     if (isLoadMore) {
       postList.value = [...postList.value, ...records]
     } else {
@@ -257,7 +272,7 @@ const loadManagePosts = async (isLoadMore = false) => {
   if (!isLoadMore) { managePage.value = 1 }
   try {
     const res = await contentApi.getUserContents(userId.value, { page: managePage.value, pageSize: 10, type: 'manage' })
-    const records = res?.list || []
+    const records = (res?.list || []) as PostCardContent[]
     if (isLoadMore) {
       manageList.value = [...manageList.value, ...records]
     } else {
@@ -273,7 +288,7 @@ const loadManagePosts = async (isLoadMore = false) => {
 const loadPlates = async () => {
   try {
     const res = await userApi.getMyPlates()
-    plateList.value = Array.isArray(res) ? res : []
+    plateList.value = (Array.isArray(res) ? res : []) as Plate[]
   } catch (e) {
     console.warn('圈子列表加载失败', e)
     plateList.value = []
@@ -283,26 +298,30 @@ const loadPlates = async () => {
 const handleFollow = async () => {
   try {
     await userApi.follow(userId.value)
-    userInfo.value.isFollowed = true
-    userInfo.value.fansCount = (userInfo.value.fansCount || 0) + 1
-    Taro.showToast({ title: '关注成功', icon: 'success', duration: 800 })
+    if (userInfo.value) {
+      userInfo.value.isFollowed = true
+      userInfo.value.fansCount = (userInfo.value.fansCount || 0) + 1
+    }
+    Taro.showToast({ title: t('关注成功'), icon: 'success', duration: 800 })
   } catch {
-    Taro.showToast({ title: '操作失败', icon: 'none' })
+    Taro.showToast({ title: t('操作失败'), icon: 'none' })
   }
 }
 
 const handleUnfollow = async () => {
   Taro.showModal({
-    title: '提示', content: '确定取消关注吗？',
+    title: t('提示'), content: t('确定取消关注吗？'),
     success: async (res) => {
       if (res.confirm) {
         try {
           await userApi.unfollow(userId.value)
-          userInfo.value.isFollowed = false
-          userInfo.value.fansCount = Math.max(0, (userInfo.value.fansCount || 0) - 1)
-          Taro.showToast({ title: '已取消', icon: 'none', duration: 800 })
+          if (userInfo.value) {
+            userInfo.value.isFollowed = false
+            userInfo.value.fansCount = Math.max(0, (userInfo.value.fansCount || 0) - 1)
+          }
+          Taro.showToast({ title: t('已取消'), icon: 'none', duration: 800 })
         } catch {
-          Taro.showToast({ title: '操作失败', icon: 'none' })
+          Taro.showToast({ title: t('操作失败'), icon: 'none' })
         }
       }
     }
@@ -311,15 +330,15 @@ const handleUnfollow = async () => {
 
 const handleBlock = async () => {
   Taro.showModal({
-    title: '提示', content: '确定拉黑该用户吗？拉黑后将看不到对方内容。',
+    title: t('提示'), content: t('确定拉黑该用户吗？拉黑后将看不到对方内容。'),
     success: async (res) => {
       if (res.confirm) {
         try {
           await auxiliaryApi.toggleBlock(userId.value)
-          userInfo.value.isBlocked = true
-          Taro.showToast({ title: '已拉黑', icon: 'none' })
+          if (userInfo.value) userInfo.value.isBlocked = true
+          Taro.showToast({ title: t('已拉黑'), icon: 'none' })
         } catch {
-          Taro.showToast({ title: '操作失败', icon: 'none' })
+          Taro.showToast({ title: t('操作失败'), icon: 'none' })
         }
       }
     }
@@ -329,21 +348,22 @@ const handleBlock = async () => {
 const handleUnblock = async () => {
   try {
     await auxiliaryApi.toggleBlock(userId.value)
-    userInfo.value.isBlocked = false
-    Taro.showToast({ title: '已取消拉黑', icon: 'none' })
+    if (userInfo.value) userInfo.value.isBlocked = false
+    Taro.showToast({ title: t('已取消拉黑'), icon: 'none' })
   } catch {
-    Taro.showToast({ title: '操作失败', icon: 'none' })
+    Taro.showToast({ title: t('操作失败'), icon: 'none' })
   }
 }
 
-const handleHomepageViewChange = async (e: any) => {
-  const visible = e.detail.value ? 0 : 1
+const handleHomepageViewChange = async (e: unknown) => {
+  const val = (e as { detail?: { value?: boolean } }).detail?.value ?? false
+  const visible = val ? 0 : 1
   try {
     await userApi.setHomepageView(visible)
-    noHomepageView.value = e.detail.value
-    Taro.showToast({ title: '设置成功', icon: 'none', duration: 800 })
+    noHomepageView.value = val
+    Taro.showToast({ title: t('设置成功'), icon: 'none', duration: 800 })
   } catch {
-    Taro.showToast({ title: '设置失败', icon: 'none' })
+    Taro.showToast({ title: t('设置失败'), icon: 'none' })
   }
 }
 
@@ -365,7 +385,7 @@ const goFans = () => {
   }
 }
 
-const goPlate = (plateId: string) => {
+const goPlate = (plateId: string | number | undefined) => {
   Taro.navigateTo({ url: `/pages/choose-plate/index?plateId=${plateId}` })
 }
 </script>

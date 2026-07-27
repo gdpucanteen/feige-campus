@@ -1,9 +1,9 @@
 <template>
   <view class="cross-detail-page">
-    <CustomNavBar title="帖子详情" show-back />
+    <CustomNavBar :title="t('帖子详情')" show-back />
 
     <view v-if="loading" class="cross-detail-page__loading">加载中...</view>
-    <view v-else-if="!detail" class="cross-detail-page__empty">帖子不存在或已被删除</view>
+    <view v-else-if="!detail" class="cross-detail-page__empty">{{ t('帖子不存在或已被删除') }}</view>
     <view v-else class="cross-detail-page__body">
       <!-- 用户信息 -->
       <view class="cross-detail-page__user">
@@ -11,11 +11,11 @@
         <view class="cross-detail-page__user-info">
           <view class="cross-detail-page__user-name-row">
             <text class="cross-detail-page__user-name">{{ detail.nickName }}</text>
-            <text v-if="detail.userState === 2" class="cross-detail-page__verified-tag">已认证</text>
+            <text v-if="detail.userState === 2" class="cross-detail-page__verified-tag">{{ t('已认证') }}</text>
           </view>
           <text class="cross-detail-page__school-name">{{ detail.schoolName }}</text>
         </view>
-        <view class="cross-detail-page__follow-btn" v-if="!detail.isFollow" @tap="onFollow">关注</view>
+        <view v-if="!detail.isFollow" class="cross-detail-page__follow-btn" @tap="onFollow">{{ t('关注') }}</view>
       </view>
 
       <!-- 内容 -->
@@ -36,7 +36,7 @@
       <!-- 底部信息 -->
       <view class="cross-detail-page__meta">
         <text class="cross-detail-page__time">{{ detail.createTime }}</text>
-        <text class="cross-detail-page__plate">来自：{{ detail.plateName || '跨校广场' }}</text>
+        <text class="cross-detail-page__plate">来自：{{ detail.plateName || t('跨校广场') }}</text>
       </view>
 
       <view class="cross-detail-page__divider" />
@@ -59,7 +59,7 @@
         </view>
         <view class="cross-detail-page__action" @tap="onShare">
           <text>📤</text>
-          <text class="cross-detail-page__action-count">分享</text>
+          <text class="cross-detail-page__action-count">{{ t('分享') }}</text>
         </view>
       </view>
     </view>
@@ -71,9 +71,27 @@ import { ref } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { contentApi, userApi } from '@/services/api'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const loading = ref(true)
-const detail = ref<any>(null)
+interface ContentDetail {
+  headimgUrl?: string
+  nickName?: string
+  userState?: number
+  schoolName?: string
+  isFollow?: boolean
+  contentText?: string
+  imageUrls?: string[]
+  createTime?: string
+  plateName?: string
+  commentNum?: number
+  isLike?: boolean
+  likeNum?: number
+  userId?: string
+}
+
+const detail = ref<ContentDetail | null>(null)
 const contentId = ref('')
 
 useLoad(async (options) => {
@@ -85,16 +103,17 @@ const loadDetail = async () => {
   if (!contentId.value) return
   loading.value = true
   try {
-    const res: any = await contentApi.getDetail(contentId.value)
+    const res = await contentApi.getDetail(contentId.value) as unknown as ContentDetail
     detail.value = res
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } catch (e: unknown) {
+    Taro.showToast({ title: (e as Error)?.message || t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
 }
 
 const previewImage = (index: number) => {
+  if (!detail.value?.imageUrls) return
   Taro.previewImage({
     current: detail.value.imageUrls[index],
     urls: detail.value.imageUrls,
@@ -102,14 +121,16 @@ const previewImage = (index: number) => {
 }
 
 const onFollow = async () => {
+  if (!detail.value) return
   try {
-    await userApi.follow(detail.value.userId)
+    await userApi.follow(detail.value.userId || '')
     detail.value.isFollow = true
-    Taro.showToast({ title: '关注成功', icon: 'success' })
+    Taro.showToast({ title: t('关注成功'), icon: 'success' })
   } catch (e) { console.warn('加载跨校内容失败', e) }
 }
 
 const toggleLike = async () => {
+  if (!detail.value) return
   try {
     await contentApi.like(contentId.value)
     detail.value.isLike = !detail.value.isLike

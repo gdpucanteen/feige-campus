@@ -1,15 +1,13 @@
 <template>
   <view class="login-page">
-    <CustomNavBar title="登录" show-back />
+    <CustomNavBar :title="t('登录')" show-back />
     <view class="login-page__hero">
       <text style="font-size: 80rpx">🎓</text>
-      <text class="login-page__title">肥哥校园</text>
-      <text class="login-page__subtitle">让校园生活更精彩</text>
+      <text class="login-page__title">{{ t('肥哥校园') }}</text>
+      <text class="login-page__subtitle">{{ t('让校园生活更精彩') }}</text>
     </view>
     <view class="login-page__actions">
-      <button class="login-page__btn login-page__btn--primary" :loading="loading" @tap="handleWxLogin">
-        微信一键登录
-      </button>
+      <button class="login-page__btn login-page__btn--primary" :loading="loading" @tap="handleWxLogin">{{ t('微信一键登录') }}</button>
     </view>
     <view class="login-page__footer">
       <text class="login-page__agreement">登录即代表同意《用户协议》和《隐私政策》</text>
@@ -23,7 +21,9 @@ import Taro from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { authApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const loading = ref(false)
 const auth = useAuthStore()
 
@@ -43,15 +43,15 @@ const handleWxLogin = async () => {
     // 修复Bug#60: 移除 any 类型，使用明确的接口类型
     const result = await authApi.wxLogin(code) as WxLoginResult
     auth.login({
-      user: { id: result.userId, nickname: result.nickname || '校园用户', avatarUrl: result.avatarUrl, gender: 0, score: 0 },
+      user: { id: result.userId, nickname: result.nickname || t('校园用户'), avatarUrl: result.avatarUrl, gender: 0, score: 0 },
       accessToken: result.accessToken, refreshToken: result.refreshToken,
       schoolId: result.schoolId || 1,
     })
-    Taro.showToast({ title: '登录成功', icon: 'success' })
+    Taro.showToast({ title: t('登录成功'), icon: 'success' })
     setTimeout(() => Taro.navigateBack(), 1000)
   } catch (err) {
     // 修复Bug#60: 区分不同错误类型给出更友好的提示
-    const errorMsg = err instanceof Error ? err.message : '登录失败'
+    const errorMsg = err instanceof Error ? err.message : t('登录失败')
     Taro.showToast({ title: errorMsg, icon: 'none' })
   } finally {
     loading.value = false

@@ -61,10 +61,10 @@
             v-else
             class="post-card__avatar post-card__avatar--placeholder"
           >
-            <text>{{ (content.nickName || '匿名')[0] }}</text>
+            <text>{{ (content.nickName || t('匿名'))[0] }}</text>
           </view>
           <text class="post-card__name">
-            {{ content.nickName || '匿名用户' }}
+            {{ content.nickName || t('匿名用户') }}
           </text>
           <text
             v-if="content.plateName"
@@ -101,9 +101,11 @@
 import Taro from '@tarojs/taro'
 import { computed, ref } from 'vue'
 import { contentApi } from '@/services/api'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 // 类型定义: 帖子卡片数据结构
-interface PostCardContent {
+export interface PostCardContent {
   contentId: string
   userId?: string
   title: string
@@ -164,7 +166,7 @@ const formatNum = (num: number): string => {
 
 // 图片加载失败
 const onImageError = () => {
-  console.warn('图片加载失败:', props.content.contentId)
+  console.warn('图片加载失败: t(', props.content.contentId)
 }
 
 // 跳转帖子详情
@@ -175,18 +177,18 @@ const handleTap = () => {
 // 长按弹出操作菜单
 const handleLongPress = () => {
   Taro.showActionSheet({
-    itemList: ['举报', '复制链接', '不感兴趣'],
+    itemList: [')举报', '复制链接', '不感兴趣'],
     success: (res) => {
       switch (res.tapIndex) {
         case 0:
           Taro.navigateTo({ url: `/pages/content-detail/index?id=${props.content.contentId}&action=report` })
           break
         case 1:
-          Taro.setClipboardData({ data: `/pages/content-detail/index?id=${props.content.contentId}`, success: () => Taro.showToast({ title: '链接已复制', icon: 'none', duration: 800 }) })
+          Taro.setClipboardData({ data: `/pages/content-detail/index?id=${props.content.contentId}`, success: () => Taro.showToast({ title: t('链接已复制'), icon: 'none', duration: 800 }) })
           break
         case 2:
-          // 修复: "不感兴趣"不应触发collect事件，改为提示
-          Taro.showToast({ title: '已减少推荐', icon: 'none', duration: 800 })
+          // 修复: t('不感兴趣')不应触发collect事件，改为提示
+          Taro.showToast({ title: t('已减少推荐'), icon: 'none', duration: 800 })
           break
       }
     }
@@ -205,9 +207,9 @@ const handleLike = async () => {
     if (upNum.value < 0) upNum.value = 0
     emit('like', props.content.contentId)
     // B3修复: 使用更新后的 isLiked.value 而非旧的 props.content.isLiked
-    Taro.showToast({ title: isLiked.value ? '点赞成功' : '已取消', icon: 'none', duration: 800 })
+    Taro.showToast({ title: isLiked.value ? t('点赞成功') : t('已取消'), icon: 'none', duration: 800 })
   } catch {
-    Taro.showToast({ title: '操作失败', icon: 'none' })
+    Taro.showToast({ title: t('操作失败'), icon: 'none' })
   }
 }
 
@@ -220,9 +222,9 @@ const handleCollect = async () => {
     collectNum.value = (collectNum.value || 0) + (isCollected.value ? 1 : -1)
     if (collectNum.value < 0) collectNum.value = 0
     emit('collect', props.content.contentId)
-    Taro.showToast({ title: isCollected.value ? '收藏成功' : '已取消收藏', icon: 'none', duration: 800 })
+    Taro.showToast({ title: isCollected.value ? t('收藏成功') : t('已取消收藏'), icon: 'none', duration: 800 })
   } catch {
-    Taro.showToast({ title: '操作失败', icon: 'none' })
+    Taro.showToast({ title: t('操作失败'), icon: 'none' })
   }
 }
 

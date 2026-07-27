@@ -1,11 +1,11 @@
 <template>
   <view class="reviews-page">
-    <CustomNavBar title="课程评价" show-back />
+    <CustomNavBar :title="t('课程评价')" show-back />
 
     <!-- 搜索栏 -->
     <view class="reviews-page__search">
-      <input class="reviews-page__search-input" v-model="searchText" placeholder="搜索课程名称或老师名" @confirm="onSearch" />
-      <view class="reviews-page__search-btn" @tap="onSearch">搜索</view>
+      <input v-model="searchText" class="reviews-page__search-input" :placeholder="t('搜索课程名称或老师名')" @confirm="onSearch" />
+      <view class="reviews-page__search-btn" @tap="onSearch">{{ t('搜索') }}</view>
     </view>
 
     <!-- 搜索范围 -->
@@ -18,20 +18,20 @@
     <!-- 课程列表 -->
     <scroll-view scroll-y class="reviews-page__list" @scrolltolower="loadMore">
       <view v-if="loading && courseList.length === 0" class="reviews-page__loading">加载中...</view>
-      <view v-if="!loading && courseList.length === 0" class="reviews-page__empty">暂无课程数据</view>
+      <view v-if="!loading && courseList.length === 0" class="reviews-page__empty">{{ t('暂无课程数据') }}</view>
 
       <view v-for="course in courseList" :key="course.id" class="reviews-page__card" @tap="goDetail(course)">
         <view class="reviews-page__card-info">
           <text class="reviews-page__card-name">《{{ course.name }}》</text>
           <text class="reviews-page__card-teacher">任课老师：{{ course.teacher }}</text>
           <text v-if="course.commentNum > 0" class="reviews-page__card-count">{{ course.commentNum }}条评价</text>
-          <text v-else class="reviews-page__card-count-empty">暂无评价</text>
+          <text v-else class="reviews-page__card-count-empty">{{ t('暂无评价') }}</text>
         </view>
-        <view class="reviews-page__card-btn">查看/写评价</view>
+        <view class="reviews-page__card-btn">{{ t('查看/写评价') }}</view>
       </view>
 
       <view v-if="loading && courseList.length > 0" class="reviews-page__more">加载更多...</view>
-      <view v-if="!loading && !hasMore && courseList.length > 0" class="reviews-page__end">没有更多了</view>
+      <view v-if="!loading && !hasMore && courseList.length > 0" class="reviews-page__end">{{ t('没有更多了') }}</view>
     </scroll-view>
 
     <!-- 添加评价 FAB -->
@@ -47,18 +47,30 @@ import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { ratingApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const loading = ref(false)
 const hasMore = ref(true)
 const page = ref(1)
 const searchText = ref('')
 const currentSearchItem = ref(0)
-const courseList = ref<any[]>([])
+const courseList = ref<CourseRatingItem[]>([])
+
+interface CourseRatingItem {
+  id?: string | number
+  objectId?: string | number
+  name: string
+  teacher?: string
+  avgScore?: number
+  count?: number
+  commentNum: number
+}
 
 const searchItems = [
-  { name: '课程名称', value: 'course' },
-  { name: '老师名', value: 'teacher' },
+  { name: t('课程名称'), value: 'course' },
+  { name: t('老师名'), value: 'teacher' },
 ]
 
 useLoad(() => { loadData() })
@@ -67,20 +79,20 @@ const loadData = async (isLoadMore = false) => {
   if (loading.value) return
   if (!isLoadMore) { page.value = 1; loading.value = true }
   try {
-    const res: any = await ratingApi.objectList({
+    const res = await ratingApi.objectList({
       schoolId: auth.schoolId,
       keyword: searchText.value || undefined,
       searchType: searchItems[currentSearchItem.value]?.value,
-    } as Record<string, string | number | boolean | undefined>)
-    const items = Array.isArray(res) ? res : (res?.list || [])
+    }) as CourseRatingItem[] | { list?: CourseRatingItem[] }
+    const items: CourseRatingItem[] = Array.isArray(res) ? res : (res?.list || [])
     if (isLoadMore) {
       courseList.value = [...courseList.value, ...items]
     } else {
       courseList.value = items
     }
     hasMore.value = items.length >= 20
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } catch (e: unknown) {
+    Taro.showToast({ title: (e as Error)?.message || t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
@@ -90,7 +102,7 @@ const onSearch = () => { loadData() }
 const onSearchTypeChange = (i: number) => { currentSearchItem.value = i; loadData() }
 const loadMore = () => { if (hasMore.value && !loading.value) { page.value++; loadData(true) } }
 
-const goDetail = (course: any) => {
+const goDetail = (course: CourseRatingItem) => {
   Taro.navigateTo({ url: `/package_schedule/pages/review-detail/index?id=${course.objectId || course.id}&name=${encodeURIComponent(course.name)}&teacher=${encodeURIComponent(course.teacher || '')}` })
 }
 

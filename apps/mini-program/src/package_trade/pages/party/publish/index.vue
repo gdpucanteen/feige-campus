@@ -1,15 +1,15 @@
 <template>
   <view class="publish-party">
-    <CustomNavBar title="发布组局" show-back />
+    <CustomNavBar :title="t('发布组局')" show-back />
     <scroll-view scroll-y class="form-scroll">
       <!-- 组局分类 -->
       <view class="card">
         <view class="card__head">
-          <text class="card__title">选择主题</text>
+          <text class="card__title">{{ t('选择主题') }}</text>
           <view class="card__count">
-            <text class="card__count-label">已攒</text>
+            <text class="card__count-label">{{ t('已攒') }}</text>
             <text class="card__count-num">{{ totalPeople }}</text>
-            <text class="card__count-label">人</text>
+            <text class="card__count-label">{{ t('人') }}</text>
           </view>
         </view>
         <view class="topic-list">
@@ -26,37 +26,37 @@
       </view>
 
       <!-- 活动详情 -->
-      <text class="section-title">活动详情</text>
+      <text class="section-title">{{ t('活动详情') }}</text>
       <view class="card card--detail">
         <textarea
-          class="textarea"
           v-model="form.detail"
-          placeholder="请输入详情,如时间地点和内容"
+          class="textarea"
+          :placeholder="t('请输入详情,如时间地点和内容')"
           placeholder-style="color:#AAAAAA"
           :maxlength="2000"
         />
         <!-- 图片上传 -->
         <view class="upload-area">
-          <view class="upload-item" v-for="(img, idx) in imageList" :key="idx">
+          <view v-for="(img, idx) in imageList" :key="idx" class="upload-item">
             <image :src="img" mode="aspectFill" class="upload-img" @tap="previewImage(idx)" />
             <text class="upload-del" @tap="removeImage(idx)">✕</text>
           </view>
           <view v-if="imageList.length < 9" class="upload-add" @tap="chooseImage">
             <text class="upload-add-icon">+</text>
-            <text class="upload-add-text">添加图片</text>
+            <text class="upload-add-text">{{ t('添加图片') }}</text>
           </view>
         </view>
       </view>
 
       <!-- 活动地点 -->
       <view class="form-row">
-        <text class="form-label">活动地点</text>
-        <input class="form-input" v-model="form.address" placeholder="请输入活动地点" />
+        <text class="form-label">{{ t('活动地点') }}</text>
+        <input v-model="form.address" class="form-input" :placeholder="t('请输入活动地点')" />
       </view>
 
       <!-- 人数限制 -->
       <view class="form-row">
-        <text class="form-label">活动人数</text>
+        <text class="form-label">{{ t('活动人数') }}</text>
         <view class="num-control">
           <text class="num-btn" @tap="changeNum(-1)">−</text>
           <text class="num-val">{{ form.num }}</text>
@@ -66,27 +66,27 @@
 
       <!-- 性别限制 -->
       <view class="form-row" @tap="showSexPicker = true">
-        <text class="form-label">性别限制</text>
+        <text class="form-label">{{ t('性别限制') }}</text>
         <view class="picker-value">
-          <text>{{ form.sexType || '不限性别' }}</text>
+          <text>{{ form.sexType || t('不限性别') }}</text>
           <text class="picker-arrow">›</text>
         </view>
       </view>
 
       <!-- 活动时间 -->
       <view class="form-row" @tap="showTimePicker = true">
-        <text class="form-label">活动时间</text>
+        <text class="form-label">{{ t('活动时间') }}</text>
         <view class="picker-value">
-          <text>{{ form.time ? formatTime(form.time) : '请选择时间' }}</text>
+          <text>{{ form.time ? formatTime(form.time) : t('请选择时间') }}</text>
           <text class="picker-arrow">›</text>
         </view>
       </view>
 
       <!-- 支付方式 -->
       <view class="form-row" @tap="showPayPicker = true">
-        <text class="form-label">支付方式</text>
+        <text class="form-label">{{ t('支付方式') }}</text>
         <view class="picker-value">
-          <text>{{ form.payType || '请选择方式' }}</text>
+          <text>{{ form.payType || t('请选择方式') }}</text>
           <text class="picker-arrow">›</text>
         </view>
       </view>
@@ -94,42 +94,42 @@
 
     <!-- 底部提交 -->
     <view class="footer">
-      <button class="submit-btn" :loading="submitting" @tap="handleSubmit">确定发布</button>
+      <button class="submit-btn" :loading="submitting" @tap="handleSubmit">{{ t('确定发布') }}</button>
     </view>
 
     <!-- 性别选择 -->
     <view v-if="showSexPicker" class="mask" @tap="showSexPicker = false">
       <view class="sheet" @tap.stop>
-        <view class="sheet__title">选择性别限制</view>
-        <view class="sheet__item" @tap="pickSex(0, '不限性别')">不限性别</view>
-        <view class="sheet__item" @tap="pickSex(1, '限性别')">限性别</view>
-        <view class="sheet__cancel" @tap="showSexPicker = false">取消</view>
+        <view class="sheet__title">{{ t('选择性别限制') }}</view>
+        <view class="sheet__item" @tap="pickSex(0, '不限性别')">{{ t('不限性别') }}</view>
+        <view class="sheet__item" @tap="pickSex(1, '限性别')">{{ t('限性别') }}</view>
+        <view class="sheet__cancel" @tap="showSexPicker = false">{{ t('取消') }}</view>
       </view>
     </view>
 
     <!-- 支付方式选择 -->
     <view v-if="showPayPicker" class="mask" @tap="showPayPicker = false">
       <view class="sheet" @tap.stop>
-        <view class="sheet__title">选择支付方式</view>
+        <view class="sheet__title">{{ t('选择支付方式') }}</view>
         <view class="sheet__item" @tap="pickPay('AA制')">AA制</view>
-        <view class="sheet__item" @tap="pickPay('发起人')">发起人</view>
-        <view class="sheet__item" @tap="pickPay('应邀人')">应邀人</view>
-        <view class="sheet__cancel" @tap="showPayPicker = false">取消</view>
+        <view class="sheet__item" @tap="pickPay('发起人')">{{ t('发起人') }}</view>
+        <view class="sheet__item" @tap="pickPay('应邀人')">{{ t('应邀人') }}</view>
+        <view class="sheet__cancel" @tap="showPayPicker = false">{{ t('取消') }}</view>
       </view>
     </view>
 
     <!-- 时间选择 -->
     <view v-if="showTimePicker" class="mask" @tap="showTimePicker = false">
       <view class="sheet" @tap.stop>
-        <view class="sheet__title">选择活动时间</view>
-        <picker mode="date" @change="onDateChange" class="full-picker">
-          <view class="picker-row">📅 日期: {{ tempDate || '请选择' }}</view>
+        <view class="sheet__title">{{ t('选择活动时间') }}</view>
+        <picker mode="date" class="full-picker" @change="onDateChange">
+          <view class="picker-row">📅 日期: {{ tempDate || t('请选择') }}</view>
         </picker>
-        <picker mode="time" @change="onTimeChange" class="full-picker">
-          <view class="picker-row">🕐 时间: {{ tempTime || '请选择' }}</view>
+        <picker mode="time" class="full-picker" @change="onTimeChange">
+          <view class="picker-row">🕐 时间: {{ tempTime || t('请选择') }}</view>
         </picker>
-        <view class="sheet__item sheet__item--confirm" @tap="confirmTime">确认</view>
-        <view class="sheet__cancel" @tap="showTimePicker = false">取消</view>
+        <view class="sheet__item sheet__item--confirm" @tap="confirmTime">{{ t('确认') }}</view>
+        <view class="sheet__cancel" @tap="showTimePicker = false">{{ t('取消') }}</view>
       </view>
     </view>
   </view>
@@ -141,11 +141,22 @@ import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { partyApi, ossApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+interface KindItem {
+  kindId: number
+  kindName: string
+}
+
+interface PickerEvent {
+  detail: { value: string }
+}
 
 const auth = useAuthStore()
 const submitting = ref(false)
 const totalPeople = ref(0)
-const kindList = ref<any[]>([])
+const kindList = ref<KindItem[]>([])
 const imageList = ref<string[]>([])
 const showSexPicker = ref(false)
 const showPayPicker = ref(false)
@@ -176,8 +187,8 @@ useLoad(() => {
 const loadKindList = async () => {
   try {
     const res = await partyApi.kindList(auth.schoolId)
-    kindList.value = res as unknown[] || []
-  } catch { Taro.showToast({ title: '分类加载失败', icon: 'none' }) }
+    kindList.value = res as KindItem[] || []
+  } catch { Taro.showToast({ title: t('分类加载失败'), icon: 'none' }) }
 }
 
 const loadTotalPeople = async () => {
@@ -186,14 +197,14 @@ const loadTotalPeople = async () => {
   } catch (e) { console.warn('发布失败', e) }
 }
 
-const selectKind = (item: any) => {
+const selectKind = (item: KindItem) => {
   form.kindId = item.kindId
   form.title = item.kindName
 }
 
 const changeNum = (delta: number) => {
   const val = form.num + delta
-  if (val < 1) { Taro.showToast({ title: '最少1人', icon: 'none' }); return }
+  if (val < 1) { Taro.showToast({ title: t('最少1人'), icon: 'none' }); return }
   form.num = val
 }
 
@@ -208,11 +219,11 @@ const pickPay = (payType: string) => {
   showPayPicker.value = false
 }
 
-const onDateChange = (e: any) => { tempDate.value = e.detail.value }
-const onTimeChange = (e: any) => { tempTime.value = e.detail.value }
+const onDateChange = (e: PickerEvent) => { tempDate.value = e.detail.value }
+const onTimeChange = (e: PickerEvent) => { tempTime.value = e.detail.value }
 const confirmTime = () => {
   if (!tempDate.value || !tempTime.value) {
-    Taro.showToast({ title: '请选择日期和时间', icon: 'none' }); return
+    Taro.showToast({ title: t('请选择日期和时间'), icon: 'none' }); return
   }
   form.time = `${tempDate.value} ${tempTime.value}`
   showTimePicker.value = false
@@ -227,10 +238,10 @@ const chooseImage = () => {
     success: async (res) => {
       for (const path of res.tempFilePaths) {
         try {
-          Taro.showLoading({ title: '上传中...' })
+          Taro.showLoading({ title: t('上传中...') })
           const url = await ossApi.uploadImage(path, 'party')
           imageList.value.push(url)
-        } catch { Taro.showToast({ title: '上传失败', icon: 'none' }) }
+        } catch { Taro.showToast({ title: t('上传失败'), icon: 'none' }) }
         finally { Taro.hideLoading() }
       }
     }
@@ -244,10 +255,10 @@ const previewImage = (idx: number) => {
 }
 
 const handleSubmit = async () => {
-  if (!form.kindId) { Taro.showToast({ title: '请选择主题', icon: 'none' }); return }
-  if (!form.time) { Taro.showToast({ title: '请选择活动时间', icon: 'none' }); return }
-  if (!form.detail) { Taro.showToast({ title: '请输入活动详情', icon: 'none' }); return }
-  if (!form.payType) { Taro.showToast({ title: '请选择支付方式', icon: 'none' }); return }
+  if (!form.kindId) { Taro.showToast({ title: t('请选择主题'), icon: 'none' }); return }
+  if (!form.time) { Taro.showToast({ title: t('请选择活动时间'), icon: 'none' }); return }
+  if (!form.detail) { Taro.showToast({ title: t('请输入活动详情'), icon: 'none' }); return }
+  if (!form.payType) { Taro.showToast({ title: t('请选择支付方式'), icon: 'none' }); return }
 
   submitting.value = true
   try {
@@ -265,9 +276,9 @@ const handleSubmit = async () => {
       womanNum: form.womanNum,
       images: imageList.value.join(','),
     })
-    Taro.showToast({ title: '发布成功', icon: 'success' })
+    Taro.showToast({ title: t('发布成功'), icon: 'success' })
     setTimeout(() => Taro.navigateBack(), 1000)
-  } catch { Taro.showToast({ title: '发布失败', icon: 'none' }) }
+  } catch { Taro.showToast({ title: t('发布失败'), icon: 'none' }) }
   finally { submitting.value = false }
 }
 </script>

@@ -1,6 +1,6 @@
 <template>
   <view class="sign-up-page">
-    <CustomNavBar title="活动报名" show-back />
+    <CustomNavBar :title="t('活动报名')" show-back />
 
     <view v-if="loading" class="sign-up-page__loading">
       <text>加载中...</text>
@@ -8,7 +8,7 @@
 
     <view v-else-if="!activity" class="sign-up-page__empty">
       <text style="font-size: 80rpx">❓</text>
-      <text class="sign-up-page__empty-text">活动不存在或已结束</text>
+      <text class="sign-up-page__empty-text">{{ t('活动不存在或已结束') }}</text>
     </view>
 
     <view v-else class="sign-up-page__content">
@@ -20,18 +20,18 @@
           :src="activity.image"
           mode="aspectFill"
         />
-        <text class="sign-up-page__title">{{ activity.content || activity.title || '活动' }}</text>
+        <text class="sign-up-page__title">{{ activity.content || activity.title || t('活动') }}</text>
         <view class="sign-up-page__meta">
           <view v-if="activity.deposit" class="sign-up-page__meta-item">
-            <text class="sign-up-page__meta-label">报名费</text>
+            <text class="sign-up-page__meta-label">{{ t('报名费') }}</text>
             <text class="sign-up-page__meta-value">¥{{ activity.deposit }}</text>
           </view>
           <view class="sign-up-page__meta-item">
-            <text class="sign-up-page__meta-label">名额</text>
+            <text class="sign-up-page__meta-label">{{ t('名额') }}</text>
             <text class="sign-up-page__meta-value">{{ activity.currentCount || 0 }}/{{ activity.quota || 0 }}</text>
           </view>
           <view class="sign-up-page__meta-item">
-            <text class="sign-up-page__meta-label">截止时间</text>
+            <text class="sign-up-page__meta-label">{{ t('截止时间') }}</text>
             <text class="sign-up-page__meta-value">{{ formatDeadline(activity.deadline) }}</text>
           </view>
         </view>
@@ -39,32 +39,32 @@
 
       <!-- 报名表单 -->
       <view v-if="!hasSignedUp && activity.state === 1" class="sign-up-page__form">
-        <text class="sign-up-page__form-title">填写报名信息</text>
+        <text class="sign-up-page__form-title">{{ t('填写报名信息') }}</text>
         <view class="sign-up-page__form-item">
-          <text class="sign-up-page__form-label">姓名</text>
-          <input v-model="form.name" class="sign-up-page__form-input" placeholder="请输入姓名" />
+          <text class="sign-up-page__form-label">{{ t('姓名') }}</text>
+          <input v-model="form.name" class="sign-up-page__form-input" :placeholder="t('请输入姓名')" />
         </view>
         <view class="sign-up-page__form-item">
-          <text class="sign-up-page__form-label">手机号</text>
-          <input v-model="form.phone" class="sign-up-page__form-input" placeholder="请输入手机号" type="number" />
+          <text class="sign-up-page__form-label">{{ t('手机号') }}</text>
+          <input v-model="form.phone" class="sign-up-page__form-input" :placeholder="t('请输入手机号')" type="number" />
         </view>
         <view class="sign-up-page__form-item">
-          <text class="sign-up-page__form-label">备注</text>
-          <textarea v-model="form.remark" class="sign-up-page__form-textarea" placeholder="备注信息（选填）" />
+          <text class="sign-up-page__form-label">{{ t('备注') }}</text>
+          <textarea v-model="form.remark" class="sign-up-page__form-textarea" :placeholder="t('备注信息（选填）')" />
         </view>
       </view>
 
       <!-- 已报名状态 -->
       <view v-else-if="hasSignedUp" class="sign-up-page__signed">
         <text style="font-size: 80rpx">✅</text>
-        <text class="sign-up-page__signed-text">您已成功报名</text>
-        <button class="sign-up-page__checkin-btn" @tap="handleCheckIn">活动签到</button>
-        <button class="sign-up-page__cancel-btn" @tap="handleCancel">取消报名</button>
+        <text class="sign-up-page__signed-text">{{ t('您已成功报名') }}</text>
+        <button class="sign-up-page__checkin-btn" @tap="handleCheckIn">{{ t('活动签到') }}</button>
+        <button class="sign-up-page__cancel-btn" @tap="handleCancel">{{ t('取消报名') }}</button>
       </view>
 
       <view v-else class="sign-up-page__ended">
         <text style="font-size: 80rpx">🏁</text>
-        <text class="sign-up-page__ended-text">活动已结束报名</text>
+        <text class="sign-up-page__ended-text">{{ t('活动已结束报名') }}</text>
       </view>
 
       <!-- 报名按钮 -->
@@ -74,7 +74,7 @@
           :loading="submitting"
           :disabled="!form.name || !form.phone"
           @tap="handleSubmit"
-        >{{ activity.deposit ? '支付并报名' : '立即报名' }}</button>
+        >{{ activity.deposit ? t('支付并报名') : t('立即报名') }}</button>
       </view>
     </view>
   </view>
@@ -85,7 +85,9 @@ import { ref, reactive } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { activityApi, type SignUpActivity } from '@/services/api'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const loading = ref(true)
 const submitting = ref(false)
 const activity = ref<SignUpActivity | null>(null)
@@ -100,7 +102,7 @@ useLoad(async (options) => {
 
 const loadData = async () => {
   if (!activityId.value) {
-    Taro.showToast({ title: '缺少活动ID', icon: 'none' })
+    Taro.showToast({ title: t('缺少活动ID'), icon: 'none' })
     loading.value = false
     return
   }
@@ -111,8 +113,8 @@ const loadData = async () => {
     ])
     activity.value = detail
     hasSignedUp.value = signed
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } catch (e: unknown) {
+    Taro.showToast({ title: (e as Error)?.message || t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
@@ -120,11 +122,11 @@ const loadData = async () => {
 
 const handleSubmit = async () => {
   if (!form.name.trim()) {
-    Taro.showToast({ title: '请输入姓名', icon: 'none' })
+    Taro.showToast({ title: t('请输入姓名'), icon: 'none' })
     return
   }
   if (!/^1\d{10}$/.test(form.phone)) {
-    Taro.showToast({ title: '请输入正确手机号', icon: 'none' })
+    Taro.showToast({ title: t('请输入正确手机号'), icon: 'none' })
     return
   }
   submitting.value = true
@@ -135,9 +137,9 @@ const handleSubmit = async () => {
       remark: form.remark || undefined,
     })
     hasSignedUp.value = true
-    Taro.showToast({ title: '报名成功', icon: 'success' })
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '报名失败', icon: 'none' })
+    Taro.showToast({ title: t('报名成功'), icon: 'success' })
+  } catch (e: unknown) {
+    Taro.showToast({ title: (e as Error)?.message || t('报名失败'), icon: 'none' })
   } finally {
     submitting.value = false
   }
@@ -146,24 +148,24 @@ const handleSubmit = async () => {
 const handleCheckIn = async () => {
   try {
     await activityApi.checkIn(activityId.value)
-    Taro.showToast({ title: '签到成功', icon: 'success' })
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '签到失败', icon: 'none' })
+    Taro.showToast({ title: t('签到成功'), icon: 'success' })
+  } catch (e: unknown) {
+    Taro.showToast({ title: (e as Error)?.message || t('签到失败'), icon: 'none' })
   }
 }
 
 const handleCancel = () => {
   Taro.showModal({
-    title: '提示',
-    content: '确定取消报名吗？',
+    title: t('提示'),
+    content: t('确定取消报名吗？'),
     success: async (res) => {
       if (res.confirm) {
         try {
           await activityApi.cancelSignUp(activityId.value)
           hasSignedUp.value = false
-          Taro.showToast({ title: '已取消报名', icon: 'success' })
-        } catch (e: any) {
-          Taro.showToast({ title: e?.message || '取消失败', icon: 'none' })
+          Taro.showToast({ title: t('已取消报名'), icon: 'success' })
+        } catch (e: unknown) {
+          Taro.showToast({ title: (e as Error)?.message || t('取消失败'), icon: 'none' })
         }
       }
     },

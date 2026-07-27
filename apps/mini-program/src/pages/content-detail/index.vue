@@ -1,14 +1,14 @@
 <template>
   <view class="content-detail">
-    <CustomNavBar title="帖子详情" show-back transparent />
+    <CustomNavBar :title="t('帖子详情')" show-back transparent />
     <view v-if="loading" class="detail-loading"><text>加载中...</text></view>
-    <view v-else-if="!content" class="detail-empty"><text>帖子不存在或已被删除</text></view>
+    <view v-else-if="!content" class="detail-empty"><text>{{ t('帖子不存在或已被删除') }}</text></view>
     <scroll-view v-else scroll-y class="detail-scroll" @scrolltolower="loadMoreComments">
       <view class="author-bar">
         <image class="author-avatar" :src="content.headimgUrl || ''" mode="aspectFill" />
         <view class="author-info">
           <text class="author-name">{{ content.nickName }}</text>
-          <text class="author-meta">{{ content.plateName }} · {{ content.place || '未知' }}</text>
+          <text class="author-meta">{{ content.plateName }} · {{ content.place || t('未知') }}</text>
         </view>
         <text class="post-time">{{ content.createTime }}</text>
       </view>
@@ -53,10 +53,41 @@ import { ref, computed } from 'vue'
 import Taro, { useLoad, usePullDownRefresh } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { contentApi, commentApi } from '@/services/api'
+import type { PageResult } from '@/services/api/core'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+// 帖子详情数据结构（匹配后端实际返回字段）
+interface DetailContent {
+  contentId: string
+  title: string
+  contentText: string
+  contentUrl?: string
+  headimgUrl?: string
+  nickName?: string
+  plateName?: string
+  place?: string
+  createTime?: string
+  readNum?: number
+  upNum: number
+  commentNum: number
+  isLiked?: boolean
+  isCollected?: boolean
+}
+
+// 评论数据结构
+interface DetailComment {
+  commentId: string
+  headimgUrl?: string
+  nickName?: string
+  commentText: string
+  createTime?: string
+  upNum: number
+}
 
 const loading = ref(true)
-const content = ref<any>(null)
-const comments = ref<any[]>([])
+const content = ref<DetailContent | null>(null)
+const comments = ref<DetailComment[]>([])
 const commentPage = ref(1)
 const hasMoreComments = ref(true)
 const liked = ref(false)
@@ -93,19 +124,19 @@ const loadData = async () => {
   if (!contentId.value) return
   loading.value = true
   try {
-    content.value = await contentApi.getDetail(contentId.value)
+    content.value = await contentApi.getDetail(contentId.value) as unknown as DetailContent
     // 修复Bug#57: 页面加载时从服务端获取点赞/收藏状态
     try { liked.value = await contentApi.checkLike(contentId.value) } catch { liked.value = false }
     try { collected.value = await contentApi.checkCollect(contentId.value) } catch { collected.value = false }
     await loadComments()
-  } catch { Taro.showToast({ title: '加载失败', icon: 'none' }) } finally { loading.value = false }
+  } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) } finally { loading.value = false }
 }
 
 const loadComments = async () => {
   if (commentsLoading.value) return
   commentsLoading.value = true
   try {
-    const res: any = await commentApi.getMain(contentId.value, commentPage.value, 20)
+    const res = await commentApi.getMain(contentId.value, commentPage.value, 20) as unknown as PageResult<DetailComment>
     comments.value = commentPage.value === 1 ? res.list : [...comments.value, ...res.list]
     hasMoreComments.value = res.hasMore
   } catch (e) { console.warn('加载评论失败', e) } finally { commentsLoading.value = false }
@@ -115,12 +146,12 @@ const loadMoreComments = () => { if (hasMoreComments.value && !commentsLoading.v
 
 const handleLike = async () => {
   try { await contentApi.like(contentId.value); liked.value = !liked.value; likeDelta.value += liked.value ? 1 : -1; Taro.vibrateShort({ type: 'light' }) }
-  catch { Taro.showToast({ title: '请先登录', icon: 'none' }) }
+  catch { Taro.showToast({ title: t('请先登录'), icon: 'none' }) }
 }
 // 修复Bug#56: handleCollect应调用后端API持久化收藏状态，而非仅切换本地状态
 const handleCollect = async () => {
   try { await contentApi.collect(contentId.value); collected.value = !collected.value; Taro.vibrateShort({ type: 'medium' }) }
-  catch { Taro.showToast({ title: '操作失败', icon: 'none' }) }
+  catch { Taro.showToast({ title: t('操作失败'), icon: 'none' }) }
 }
 const previewImage = (urls: string[], current: string) => Taro.previewImage({ urls, current })
 </script>

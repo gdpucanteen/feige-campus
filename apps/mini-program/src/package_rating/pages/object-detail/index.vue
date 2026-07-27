@@ -1,6 +1,6 @@
 <template>
   <view class="rating-detail-page">
-    <CustomNavBar title="评分详情" show-back />
+    <CustomNavBar :title="t('评分详情')" show-back />
     <!-- 对象信息 -->
     <view class="rating-detail-page__header">
       <view class="rating-detail-page__avatar">
@@ -10,7 +10,7 @@
       <view class="rating-detail-page__info">
         <text class="rating-detail-page__name">{{ obj.objectName }}</text>
         <view class="rating-detail-page__score-bar">
-          <text class="rating-detail-page__avg">⭐ {{ obj.avgScore?.toFixed(1) || '暂无' }}</text>
+          <text class="rating-detail-page__avg">⭐ {{ obj.avgScore?.toFixed(1) || t('暂无') }}</text>
           <text class="rating-detail-page__count">{{ obj.scoreCount || 0 }} 人评分</text>
         </view>
       </view>
@@ -18,16 +18,16 @@
 
     <!-- 评分操作 -->
     <view class="rating-detail-page__rate-section">
-      <text class="rating-detail-page__rate-label">我来评分</text>
+      <text class="rating-detail-page__rate-label">{{ t('我来评分') }}</text>
       <view class="rating-detail-page__stars">
         <text v-for="s in 5" :key="s" class="rating-detail-page__star"
           :class="{ 'rating-detail-page__star--active': myScore >= s }"
           @tap="setScore(s)">★</text>
       </view>
-      <textarea class="rating-detail-page__textarea" placeholder="写下你的评价..." :value="myComment"
-        @input="(e: any) => myComment = e.detail.value" maxlength="200" />
-      <button class="rating-detail-page__submit-btn" @tap="submitScore" :disabled="submitting">
-        {{ submitting ? '提交中...' : '提交评分' }}
+      <textarea class="rating-detail-page__textarea" :placeholder="t('写下你的评价...')" :value="myComment"
+        maxlength="200" @input="(e: any) => myComment = e.detail.value" />
+      <button class="rating-detail-page__submit-btn" :disabled="submitting" @tap="submitScore">
+        {{ submitting ? t('提交中...') : t('提交评分') }}
       </button>
     </view>
 
@@ -36,10 +36,10 @@
       <text class="rating-detail-page__list-title">全部评价 ({{ scoreList.length }})</text>
       <view v-for="item in scoreList" :key="item.ratingId" class="rating-detail-page__comment">
         <view class="rating-detail-page__comment-header">
-          <text class="rating-detail-page__comment-user">{{ item.nickname || '匿名用户' }}</text>
+          <text class="rating-detail-page__comment-user">{{ item.nickname || t('匿名用户') }}</text>
           <text class="rating-detail-page__comment-score">{{ '★'.repeat(item.score) }}</text>
         </view>
-        <text class="rating-detail-page__comment-text">{{ item.comment || '该用户未填写评价' }}</text>
+        <text class="rating-detail-page__comment-text">{{ item.comment || t('该用户未填写评价') }}</text>
         <view class="rating-detail-page__comment-footer">
           <text class="rating-detail-page__comment-date">{{ item.createTime || '' }}</text>
           <text class="rating-detail-page__comment-like" @tap="likeScore(item.ratingId)">
@@ -48,7 +48,7 @@
         </view>
       </view>
       <view v-if="scoreList.length === 0" class="rating-detail-page__empty">
-        <text>暂无评价，快来抢沙发！</text>
+        <text>{{ t('暂无评价，快来抢沙发！') }}</text>
       </view>
     </view>
   </view>
@@ -59,7 +59,9 @@ import { ref } from 'vue'
 import Taro, { useLoad, useRouter } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { ratingApi } from '@/services/api'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const router = useRouter()
 const obj = ref<any>({})
 const scoreList = ref<any[]>([])
@@ -80,13 +82,13 @@ const loadDetail = async (objectId: number) => {
     ])
     obj.value = detail || {}
     scoreList.value = scores || []
-  } catch { Taro.showToast({ title: '加载失败', icon: 'none' }) }
+  } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }
 }
 
 const setScore = (s: number) => { myScore.value = s }
 
 const submitScore = async () => {
-  if (myScore.value === 0) { Taro.showToast({ title: '请先选择评分', icon: 'none' }); return }
+  if (myScore.value === 0) { Taro.showToast({ title: t('请先选择评分'), icon: 'none' }); return }
   submitting.value = true
   try {
     await ratingApi.score({
@@ -94,20 +96,20 @@ const submitScore = async () => {
       score: myScore.value,
       comment: myComment.value,
     })
-    Taro.showToast({ title: '评分成功', icon: 'success' })
+    Taro.showToast({ title: t('评分成功'), icon: 'success' })
     myScore.value = 0
     myComment.value = ''
     loadDetail(obj.value.objectId)
-  } catch { Taro.showToast({ title: '评分失败', icon: 'none' }) }
+  } catch { Taro.showToast({ title: t('评分失败'), icon: 'none' }) }
   finally { submitting.value = false }
 }
 
 const likeScore = async (ratingId: number) => {
   try {
     await ratingApi.scoreLike(ratingId)
-    Taro.showToast({ title: '已点赞', icon: 'success' })
+    Taro.showToast({ title: t('已点赞'), icon: 'success' })
     loadDetail(obj.value.objectId)
-  } catch { Taro.showToast({ title: '操作失败', icon: 'none' }) }
+  } catch { Taro.showToast({ title: t('操作失败'), icon: 'none' }) }
 }
 </script>
 

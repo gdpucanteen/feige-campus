@@ -1,6 +1,6 @@
 <template>
   <view class="clock-in-records-page">
-    <CustomNavBar title="打卡记录" show-back />
+    <CustomNavBar :title="t('打卡记录')" show-back />
 
     <view v-if="loading && records.length === 0" class="clock-in-records-page__loading">
       <text>加载中...</text>
@@ -8,7 +8,7 @@
 
     <view v-else-if="!loading && records.length === 0" class="clock-in-records-page__empty">
       <text style="font-size: 80rpx">📅</text>
-      <text class="clock-in-records-page__empty-text">暂无打卡记录</text>
+      <text class="clock-in-records-page__empty-text">{{ t('暂无打卡记录') }}</text>
     </view>
 
     <scroll-view v-else scroll-y class="clock-in-records-page__list">
@@ -19,7 +19,7 @@
         </view>
         <view class="clock-in-records-page__card-content">
           <text class="clock-in-records-page__content-label">第 {{ item.dayIndex || 1 }} 天打卡</text>
-          <text class="clock-in-records-page__content-link" :class="`clock-in-records-page__state--${item.state}`">{{ stateMap[item.state] || '未知' }}</text>
+          <text class="clock-in-records-page__content-link" :class="`clock-in-records-page__state--${item.state}`">{{ stateMap[item.state] || t('未知') }}</text>
         </view>
       </view>
     </scroll-view>
@@ -31,7 +31,9 @@ import { ref } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { clockInApi, type ClockInRecord } from '@/services/api'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const loading = ref(true)
 const records = ref<ClockInRecord[]>([])
 const activityId = ref('')
@@ -43,24 +45,24 @@ useLoad((options) => {
 
 const loadData = async () => {
   if (!activityId.value) {
-    Taro.showToast({ title: '缺少活动ID', icon: 'none' })
+    Taro.showToast({ title: t('缺少活动ID'), icon: 'none' })
     loading.value = false
     return
   }
   try {
     const res = await clockInApi.myRecords(activityId.value)
     records.value = res || []
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } catch (e: unknown) {
+    Taro.showToast({ title: (e as Error)?.message || t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
 }
 
 const stateMap: Record<number, string> = {
-  0: '待支付',
-  1: '已打卡',
-  2: '已完成全部',
+  0: t('待支付'),
+  1: t('已打卡'),
+  2: t('已完成全部'),
 }
 
 const formatDate = (dateStr: string) => {

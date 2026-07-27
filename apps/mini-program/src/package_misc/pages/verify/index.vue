@@ -1,43 +1,43 @@
 <template>
   <view class="verify-page">
-    <CustomNavBar title="校友认证" show-back />
+    <CustomNavBar :title="t('校友认证')" show-back />
 
     <view class="verify-page__form">
       <!-- 当前学校 -->
       <view class="verify-page__item">
-        <text class="verify-page__item-label">当前认证院校</text>
-        <text class="verify-page__item-value">{{ schoolName || '未选择学校' }}</text>
+        <text class="verify-page__item-label">{{ t('当前认证院校') }}</text>
+        <text class="verify-page__item-value">{{ schoolName || t('未选择学校') }}</text>
       </view>
 
       <!-- 姓名 -->
       <view class="verify-page__item">
-        <text class="verify-page__item-label">真实姓名</text>
-        <input class="verify-page__item-input" v-model="form.realName" placeholder="请输入真实姓名" />
+        <text class="verify-page__item-label">{{ t('真实姓名') }}</text>
+        <input v-model="form.realName" class="verify-page__item-input" :placeholder="t('请输入真实姓名')" />
       </view>
 
       <!-- 学号 -->
       <view class="verify-page__item">
-        <text class="verify-page__item-label">学号/工号</text>
-        <input class="verify-page__item-input" v-model="form.stuNum" placeholder="请输入学号或工号" />
+        <text class="verify-page__item-label">{{ t('学号/工号') }}</text>
+        <input v-model="form.stuNum" class="verify-page__item-input" :placeholder="t('请输入学号或工号')" />
       </view>
 
       <!-- 性别 -->
       <view class="verify-page__item">
-        <text class="verify-page__item-label">性别</text>
-        <picker @change="onSexChange" :value="sexIndex" :range="sexPicker">
+        <text class="verify-page__item-label">{{ t('性别') }}</text>
+        <picker :value="sexIndex" :range="sexPicker" @change="onSexChange">
           <view class="verify-page__item-picker">{{ sexPicker[sexIndex] }}</view>
         </picker>
       </view>
 
       <!-- 邮箱 -->
       <view class="verify-page__item">
-        <text class="verify-page__item-label">邮箱（选填）</text>
-        <input class="verify-page__item-input" v-model="form.email" placeholder="请输入邮箱" />
+        <text class="verify-page__item-label">{{ t('邮箱（选填）') }}</text>
+        <input v-model="form.email" class="verify-page__item-input" :placeholder="t('请输入邮箱')" />
       </view>
 
       <!-- 上传证件照 -->
       <view class="verify-page__upload-title">
-        <text>请上传校友身份证明（需要清晰露出姓名或学号）</text>
+        <text>{{ t('请上传校友身份证明（需要清晰露出姓名或学号）') }}</text>
         <text>{{ imgList.length }}/1</text>
       </view>
       <view class="verify-page__upload-area">
@@ -51,10 +51,10 @@
 
     <!-- 隐私说明 -->
     <view class="verify-page__privacy">
-      <text class="verify-page__privacy-title">隐私说明</text>
+      <text class="verify-page__privacy-title">{{ t('隐私说明') }}</text>
       <text class="verify-page__privacy-text">您好！作为一款针对中国高校用户的论坛社区类产品，根据2017年网信办《互联网论坛社区服务管理规定》的要求，我们必须要求所有用户后台实名，即授权我们获取用户手机号来保证用户提供真实身份信息。您的相关信息仅用于后台实名认证，并受到相关法律法规的保护。除法律法规的要求外，我们不会泄露给任何第三方、发布营销广告或有其他使用用途。</text>
-      <text class="verify-page__privacy-text">作为一款半私密性社区，所有用户需要统一的身份认同。所有用户使用本产品必须提交证明其校园学生/教职工等身份的证明。您的相关信息仅用作身份证明，并受到相关法律法规的保护。除法律法规的要求外，我们不会数字化采集其中任何敏感信息、泄露给任何第三方或有其他使用用途。</text>
-      <text class="verify-page__privacy-tip">点击提交，即表示您同意并接受上述隐私说明。</text>
+      <text class="verify-page__privacy-text">{{ t('作为一款半私密性社区，所有用户需要统一的身份认同。所有用户使用本产品必须提交证明其校园学生/教职工等身份的证明。您的相关信息仅用作身份证明，并受到相关法律法规的保护。除法律法规的要求外，我们不会数字化采集其中任何敏感信息、泄露给任何第三方或有其他使用用途。') }}</text>
+      <text class="verify-page__privacy-tip">{{ t('点击提交，即表示您同意并接受上述隐私说明。') }}</text>
     </view>
 
     <!-- 认证状态 -->
@@ -65,8 +65,8 @@
 
     <!-- 提交按钮 -->
     <view class="verify-page__submit-wrap">
-      <button class="verify-page__submit" @tap="handleSubmit" :loading="submitting" :disabled="!!verifyStatus">
-        {{ verifyStatus ? '已提交认证' : '提交认证' }}
+      <button class="verify-page__submit" :loading="submitting" :disabled="!!verifyStatus" @tap="handleSubmit">
+        {{ verifyStatus ? t('已提交认证') : t('提交认证') }}
       </button>
     </view>
   </view>
@@ -78,14 +78,18 @@ import Taro from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { userApi, ossApi, contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const submitting = ref(false)
 const sexIndex = ref(0)
 const sexPicker = ['请选择', '男', '女']
 const imgList = ref<string[]>([])
 const schoolName = ref('')
-const verifyStatus = ref<any>(null)
+type VerifyStatus = { state?: number; reason?: string }
+type School = { schoolId?: number; schoolName?: string }
+const verifyStatus = ref<VerifyStatus | null>(null)
 
 const form = reactive({
   realName: '',
@@ -101,7 +105,7 @@ onMounted(async () => {
 
 const checkVerifyStatus = async () => {
   try {
-    const res: any = await userApi.getProfile(auth.user?.id || '')
+    const res = await userApi.getProfile(auth.user?.id || '') as { userSchoolVO?: VerifyStatus; schoolName?: string } | null
     if (res?.userSchoolVO) {
       verifyStatus.value = res.userSchoolVO
     }
@@ -111,8 +115,8 @@ const checkVerifyStatus = async () => {
     } else {
       // 降级: 通过学校列表查找
       try {
-        const schools: any = await contentApi.getSchools()
-        const found = Array.isArray(schools) ? schools.find((s: any) => s.schoolId === auth.schoolId) : null
+        const schools = await contentApi.getSchools() as School[]
+        const found = Array.isArray(schools) ? schools.find((s) => s.schoolId === auth.schoolId) : null
         if (found) schoolName.value = found.schoolName || ''
       } catch (e) { console.warn('加载学校信息失败', e) }
     }
@@ -142,13 +146,14 @@ const verifyStatusDesc = computed(() => {
   const state = verifyStatus.value.state
   if (state === 0) return '您的认证申请正在审核中，请耐心等待'
   if (state === 1) return '恭喜！您已通过校友认证'
-  if (state === 2) return `认证未通过：${verifyStatus.value.reason || '请重新提交'}`
+  if (state === 2) return `认证未通过：${verifyStatus.value.reason || t('请重新提交')}`
   return ''
 })
 
-const onSexChange = (e: any) => {
-  sexIndex.value = e.detail.value
-  form.sex = e.detail.value
+const onSexChange = (e: { detail: { value: number | string | number[] } }) => {
+  const v = Number(e.detail.value)
+  sexIndex.value = v
+  form.sex = v
 }
 
 const chooseImg = () => {
@@ -158,12 +163,12 @@ const chooseImg = () => {
     success: async (res) => {
       const tempPath = res.tempFilePaths[0]
       try {
-        Taro.showLoading({ title: '上传中...' })
+        Taro.showLoading({ title: t('上传中...') })
         const url = await ossApi.uploadImage(tempPath, 'verify')
         imgList.value.push(url)
         form.idCardUrl = url
       } catch {
-        Taro.showToast({ title: '上传失败', icon: 'none' })
+        Taro.showToast({ title: t('上传失败'), icon: 'none' })
       } finally {
         Taro.hideLoading()
       }
@@ -181,21 +186,21 @@ const previewImg = (index: number) => {
 }
 
 const handleSubmit = async () => {
-  if (!form.realName) { Taro.showToast({ title: '请输入真实姓名', icon: 'none' }); return }
-  if (!form.stuNum) { Taro.showToast({ title: '请输入学号/工号', icon: 'none' }); return }
-  if (!form.idCardUrl) { Taro.showToast({ title: '请上传身份证明', icon: 'none' }); return }
+  if (!form.realName) { Taro.showToast({ title: t('请输入真实姓名'), icon: 'none' }); return }
+  if (!form.stuNum) { Taro.showToast({ title: t('请输入学号/工号'), icon: 'none' }); return }
+  if (!form.idCardUrl) { Taro.showToast({ title: t('请上传身份证明'), icon: 'none' }); return }
 
   submitting.value = true
   try {
     // D16修复: 先调用认证接口（主操作），成功后再更新资料（次要操作）
     // 避免认证失败但资料已修改的不一致状态
-    const res = await userApi.submitVerification({
+    await userApi.submitVerification({
       stuNum: form.stuNum,
       realName: form.realName,
       idCardUrl: form.idCardUrl,
       email: form.email,
       sex: form.sex,
-    } as Record<string, string | number | boolean | undefined>)
+    })
 
     // 认证提交成功后，更新用户资料（非关键操作，失败不影响认证流程）
     try {
@@ -207,11 +212,11 @@ const handleSubmit = async () => {
       console.warn('资料更新失败（不影响认证流程）', profileErr)
     }
 
-    Taro.showToast({ title: '认证申请已提交', icon: 'success' })
+    Taro.showToast({ title: t('认证申请已提交'), icon: 'success' })
     verifyStatus.value = { state: 0 }
     await checkVerifyStatus()
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '提交失败', icon: 'none' })
+  } catch (e) {
+    Taro.showToast({ title: e instanceof Error ? e.message : t('提交失败'), icon: 'none' })
   } finally {
     submitting.value = false
   }

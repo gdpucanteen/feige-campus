@@ -20,6 +20,7 @@
 
     <modules>
         <module>feige-common</module>
+        <module>feige-api</module>
         <module>feige-service</module>
         <module>feige-web</module>
     </modules>
@@ -64,6 +65,14 @@
         <h2.version>2.3.232</h2.version>
         <!-- Day11: Sentry 错误监控 -->
         <sentry.version>7.8.0</sentry.version>
+        <!-- P3: ShardingSphere 分库分表 -->
+        <shardingsphere.version>5.5.0</shardingsphere.version>
+        <!-- 依赖收敛修复: 统一传递依赖版本（guava/error_prone/commons-logging/commons-io） -->
+        <guava.version>32.1.2-jre</guava.version>
+        <errorprone.version>2.49.0</errorprone.version>
+        <commons-logging.version>1.2</commons-logging.version>
+        <commons-io.version>2.16.1</commons-io.version>
+        <checker-qual.version>3.33.0</checker-qual.version>
     </properties>
 
     <dependencyManagement>
@@ -177,6 +186,33 @@
                 <version>${httpcore.version}</version>
             </dependency>
 
+            <!-- 依赖收敛修复: guava / error_prone / commons-logging / commons-io 版本统一 -->
+            <dependency>
+                <groupId>com.google.guava</groupId>
+                <artifactId>guava</artifactId>
+                <version>${guava.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.google.errorprone</groupId>
+                <artifactId>error_prone_annotations</artifactId>
+                <version>${errorprone.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>commons-logging</groupId>
+                <artifactId>commons-logging</artifactId>
+                <version>${commons-logging.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>commons-io</groupId>
+                <artifactId>commons-io</artifactId>
+                <version>${commons-io.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.checkerframework</groupId>
+                <artifactId>checker-qual</artifactId>
+                <version>${checker-qual.version}</version>
+            </dependency>
+
             <!-- Wechat Pay -->
             <dependency>
                 <groupId>com.github.wechatpay-apiv3</groupId>
@@ -222,6 +258,13 @@
                 <groupId>io.sentry</groupId>
                 <artifactId>sentry-spring-boot-starter-jakarta</artifactId>
                 <version>${sentry.version}</version>
+            </dependency>
+
+            <!-- P3: ShardingSphere 分库分表 -->
+            <dependency>
+                <groupId>org.apache.shardingsphere</groupId>
+                <artifactId>shardingsphere-jdbc</artifactId>
+                <version>${shardingsphere.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
@@ -311,10 +354,6 @@
                 </executions>
             </plugin>
             <!-- SonarQube Scanner -->
-            <plugin>
-                <groupId>org.jacoco</groupId>
-                <artifactId>jacoco-maven-plugin</artifactId>
-            </plugin>
             <plugin>
                 <groupId>org.sonarsource.scanner.maven</groupId>
                 <artifactId>sonar-maven-plugin</artifactId>

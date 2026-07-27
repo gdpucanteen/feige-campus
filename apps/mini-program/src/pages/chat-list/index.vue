@@ -1,6 +1,6 @@
 <template>
   <view class="chat-list-page">
-    <CustomNavBar title="私信" show-back />
+    <CustomNavBar :title="t('私信')" show-back />
     <!-- 会话列表 -->
     <view class="chat-list">
       <view
@@ -27,20 +27,20 @@
         <view class="chat-item__body">
           <view class="chat-item__top">
             <view class="chat-item__name-row">
-              <text class="chat-item__name">{{ item.nickName || '校园用户' }}</text>
+              <text class="chat-item__name">{{ item.nickName || t('校园用户') }}</text>
               <text v-if="item.userState === 2" class="chat-item__verified">✓</text>
             </view>
             <text class="chat-item__time">{{ formatTime(item.createTime) }}</text>
           </view>
-          <text class="chat-item__last">{{ item.messageContent || '暂无消息' }}</text>
+          <text class="chat-item__last">{{ item.messageContent || t('暂无消息') }}</text>
         </view>
       </view>
 
       <!-- 空状态 -->
       <view v-if="!loading && chatList.length === 0" class="chat-empty">
         <text style="font-size: 80rpx">💬</text>
-        <text class="chat-empty__text">暂无私信</text>
-        <text class="chat-empty__hint">去帖子评论区找同学聊聊吧</text>
+        <text class="chat-empty__text">{{ t('暂无私信') }}</text>
+        <text class="chat-empty__hint">{{ t('去帖子评论区找同学聊聊吧') }}</text>
       </view>
 
       <!-- 加载骨架 -->
@@ -55,7 +55,9 @@ import Taro, { useDidShow } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import { chatApi } from '@/services/api'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 interface ChatListItem {
   userId: string
   chaterId?: string
@@ -82,7 +84,7 @@ const loadList = async () => {
     const res = await chatApi.list()
     chatList.value = Array.isArray(res) ? (res as ChatListItem[]) : ((res as { list?: ChatListItem[] })?.list || [])
   } catch {
-    Taro.showToast({ title: '加载失败', icon: 'none' })
+    Taro.showToast({ title: t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
@@ -90,7 +92,7 @@ const loadList = async () => {
 
 const goChat = (item: ChatListItem) => {
   if (item.isOpen === 0) {
-    Taro.showToast({ title: '该私信通道已关闭', icon: 'none' })
+    Taro.showToast({ title: t('该私信通道已关闭'), icon: 'none' })
     return
   }
   const params: Record<string, string> = {
@@ -109,7 +111,7 @@ const onLongPress = (item: ChatListItem) => {
     success: (res) => {
       if (res.tapIndex === 0) {
         Taro.showModal({
-          title: '提示',
+          title: t('提示'),
           content: `确定删除与「${item.nickName}」的会话吗？`,
           success: async (modalRes) => {
             if (modalRes.confirm) {
@@ -118,9 +120,9 @@ const onLongPress = (item: ChatListItem) => {
                 chatList.value = chatList.value.filter(
                   (c) => c.userId !== item.userId
                 )
-                Taro.showToast({ title: '已删除', icon: 'none', duration: 800 })
+                Taro.showToast({ title: t('已删除'), icon: 'none', duration: 800 })
               } catch {
-                Taro.showToast({ title: '删除失败', icon: 'none' })
+                Taro.showToast({ title: t('删除失败'), icon: 'none' })
               }
             }
           },

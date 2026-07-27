@@ -1,14 +1,14 @@
 <template>
   <view class="publish-page">
-    <CustomNavBar title="发帖" show-back />
+    <CustomNavBar :title="t('发帖')" show-back />
     <view class="form">
-      <input class="form__input" v-model="form.title" placeholder="请输入标题" />
-      <textarea class="form__textarea" v-model="form.contentText" placeholder="分享你的想法..." />
+      <input v-model="form.title" class="form__input" :placeholder="t('请输入标题')" />
+      <textarea v-model="form.contentText" class="form__textarea" :placeholder="t('分享你的想法...')" />
       <view class="form__plate" @tap="goChoosePlate">
-        <text>{{ selectedPlate ? selectedPlate.plateName : '选择板块' }}</text>
+        <text>{{ selectedPlate ? selectedPlate.plateName : t('选择板块') }}</text>
         <text>›</text>
       </view>
-      <button class="form__submit" @tap="handleSubmit" :loading="submitting">发布</button>
+      <button class="form__submit" :loading="submitting" @tap="handleSubmit">{{ t('发布') }}</button>
     </view>
   </view>
 </template>
@@ -19,14 +19,22 @@ import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const submitting = ref(false)
-const selectedPlate = ref<any>(null)
+interface PlateItem {
+  plateId: string
+  plateName?: string
+  [key: string]: unknown
+}
+
+const selectedPlate = ref<PlateItem | null>(null)
 const form = reactive({ title: '', contentText: '', plateId: '', schoolId: auth.schoolId, contentType: 0, visibleRange: 0 })
 
 // 修复: 使用具名回调以便卸载时清理
-const choosePlateCallback = (plate: any) => {
+const choosePlateCallback = (plate: PlateItem) => {
   selectedPlate.value = plate
   form.plateId = plate.plateId
 }
@@ -47,19 +55,19 @@ onUnmounted(() => {
 const goChoosePlate = () => Taro.navigateTo({ url: '/pages/choose-plate/index' })
 
 const handleSubmit = async () => {
-  if (!auth.isAuthenticated) { Taro.showToast({ title: '请先登录', icon: 'none' }); return }
-  if (!form.title) { Taro.showToast({ title: '请输入标题', icon: 'none' }); return }
+  if (!auth.isAuthenticated) { Taro.showToast({ title: t('请先登录'), icon: 'none' }); return }
+  if (!form.title) { Taro.showToast({ title: t('请输入标题'), icon: 'none' }); return }
   // 修复Bug#59: 校验内容不能为空，防止发布空内容帖子
-  if (!form.contentText || !form.contentText.trim()) { Taro.showToast({ title: '请输入内容', icon: 'none' }); return }
-  if (form.contentText.length > 5000) { Taro.showToast({ title: '内容不能超过5000字', icon: 'none' }); return }
-  if (!form.plateId) { Taro.showToast({ title: '请选择板块', icon: 'none' }); return }
+  if (!form.contentText || !form.contentText.trim()) { Taro.showToast({ title: t('请输入内容'), icon: 'none' }); return }
+  if (form.contentText.length > 5000) { Taro.showToast({ title: t('内容不能超过5000字'), icon: 'none' }); return }
+  if (!form.plateId) { Taro.showToast({ title: t('请选择板块'), icon: 'none' }); return }
   submitting.value = true
   try {
     await contentApi.publish(form)
-    Taro.showToast({ title: '发布成功', icon: 'success' })
+    Taro.showToast({ title: t('发布成功'), icon: 'success' })
     // M3修复: 存储timer ID以便卸载时清理
     navTimer = setTimeout(() => Taro.navigateBack(), 1000)
-  } catch { Taro.showToast({ title: '发布失败', icon: 'none' }) } finally { submitting.value = false }
+  } catch { Taro.showToast({ title: t('发布失败'), icon: 'none' }) } finally { submitting.value = false }
 }
 </script>
 

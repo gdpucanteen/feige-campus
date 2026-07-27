@@ -1,16 +1,16 @@
 <template>
   <view class="plate-list-page">
-    <CustomNavBar title="板块广场" show-back />
+    <CustomNavBar :title="t('板块广场')" show-back />
     <!-- 搜索框 -->
     <view class="plate-list-page__search">
       <input
         v-model="keyword"
         class="plate-list-page__search-input"
-        placeholder="搜索板块名称"
+        :placeholder="t('搜索板块名称')"
         confirm-type="search"
         @confirm="handleSearch"
       />
-      <text class="plate-list-page__search-btn" @tap="handleSearch">搜索</text>
+      <text class="plate-list-page__search-btn" @tap="handleSearch">{{ t('搜索') }}</text>
     </view>
 
     <!-- 分类切换 -->
@@ -32,7 +32,7 @@
 
     <view v-else-if="!loading && filteredPlateList.length === 0" class="plate-list-page__empty">
       <text style="font-size: 80rpx">📭</text>
-      <text class="plate-list-page__empty-text">暂无板块</text>
+      <text class="plate-list-page__empty-text">{{ t('暂无板块') }}</text>
     </view>
 
     <scroll-view v-else scroll-y class="plate-list-page__list" @scrolltolower="loadMore">
@@ -49,7 +49,7 @@
         />
         <view class="plate-list-page__card-info">
           <text class="plate-list-page__card-name">{{ item.name }}</text>
-          <text class="plate-list-page__card-desc">{{ item.introduction || '暂无介绍' }}</text>
+          <text class="plate-list-page__card-desc">{{ item.introduction || t('暂无介绍') }}</text>
           <view class="plate-list-page__card-meta">
             <text>{{ item.upNum || 0 }}人已加入</text>
             <text>{{ item.contentNum || 0 }}篇内容</text>
@@ -67,11 +67,21 @@ import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const loading = ref(true)
 const keyword = ref('')
-const plateList = ref<any[]>([])
+type Plate = {
+  plateId?: string | number
+  portraitUrl?: string
+  name?: string
+  introduction?: string
+  upNum?: number
+  contentNum?: number
+}
+const plateList = ref<Plate[]>([])
 const currentCate = ref(0)
 const page = ref(1)
 const hasMore = ref(true)
@@ -79,11 +89,11 @@ const hasMore = ref(true)
 const defaultIcon = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill="%234f46e5"/><text x="50" y="65" font-size="40" text-anchor="middle" fill="white">BBS</text></svg>'
 
 const categories = [
-  { cateId: 0, cateName: '全部' },
-  { cateId: 1, cateName: '推荐' },
-  { cateId: 2, cateName: '热门' },
-  { cateId: 3, cateName: '自建' },
-  { cateId: 4, cateName: '自由区' },
+  { cateId: 0, cateName: t('全部') },
+  { cateId: 1, cateName: t('推荐') },
+  { cateId: 2, cateName: t('热门') },
+  { cateId: 3, cateName: t('自建') },
+  { cateId: 4, cateName: t('自由区') },
 ]
 
 useLoad(() => {
@@ -98,7 +108,7 @@ const loadData = async (isLoadMore = false) => {
   }
   try {
     const schoolId = auth.schoolId || 1
-    const res: any = await contentApi.getPlates(schoolId, currentCate.value)
+    const res = await contentApi.getPlates(schoolId, currentCate.value) as Plate[]
     if (isLoadMore) {
       plateList.value = [...plateList.value, ...(res || [])]
     } else {
@@ -106,8 +116,8 @@ const loadData = async (isLoadMore = false) => {
     }
     // getPlates returns array, not paginated
     hasMore.value = Array.isArray(res) && res.length >= 10
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } catch (e) {
+    Taro.showToast({ title: e instanceof Error ? e.message : t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
@@ -124,7 +134,7 @@ const filteredPlateList = computed(() => {
   if (!keyword.value.trim()) return plateList.value
   const kw = keyword.value.trim().toLowerCase()
   return plateList.value.filter(
-    (item: any) =>
+    (item) =>
       (item.name && item.name.toLowerCase().includes(kw)) ||
       (item.introduction && item.introduction.toLowerCase().includes(kw))
   )
@@ -144,7 +154,7 @@ const loadMore = () => {
   }
 }
 
-const goPlateDetail = (plateId: string) => {
+const goPlateDetail = (plateId: string | number | undefined) => {
   Taro.navigateTo({ url: `/pages/content-detail/index?plateId=${plateId}` })
 }
 </script>

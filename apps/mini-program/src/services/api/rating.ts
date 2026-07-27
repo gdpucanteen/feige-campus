@@ -8,7 +8,7 @@ export const ratingApi = {
     request({ url: '/v1/rating/category/create', method: 'POST', data }),
   categoryDelete: (categoryId: string) =>
     request<void>({ url: `/v1/rating/category/delete/${categoryId}`, method: 'DELETE' }),
-  objectList: (params: { schoolId: number; categoryId?: number; keyword?: string }) =>
+  objectList: (params: { schoolId: number; categoryId?: number; keyword?: string; searchType?: string }) =>
     request<unknown[]>({ url: '/v1/rating/object/list', params: params as Record<string, string | number | boolean | undefined> }),
   objectDetail: (objectId: number) =>
     request<unknown>({ url: `/v1/rating/object/${objectId}` }),

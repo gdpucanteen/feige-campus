@@ -1,18 +1,18 @@
 <template>
   <view class="admire-page">
-    <CustomNavBar title="赞赏支持" show-back />
+    <CustomNavBar :title="t('赞赏支持')" show-back />
     <!-- 被赞赏者信息 -->
     <view class="admire-page__profile">
       <view class="admire-page__avatar">
         <image v-if="targetUser.avatarUrl" :src="targetUser.avatarUrl" mode="aspectFill" class="admire-page__avatar-img" />
         <text v-else style="font-size: 48rpx">{{ targetUser.nickname?.[0] || '?' }}</text>
       </view>
-      <text class="admire-page__name">{{ targetUser.nickname || '匿名用户' }}</text>
-      <text class="admire-page__hint">感谢创作者的优质内容，给他一个赞赏吧！</text>
+      <text class="admire-page__name">{{ targetUser.nickname || t('匿名用户') }}</text>
+      <text class="admire-page__hint">{{ t('感谢创作者的优质内容，给他一个赞赏吧！') }}</text>
     </view>
     <!-- 金额选择 -->
     <view class="admire-page__amount-section">
-      <text class="admire-page__section-title">选择金额</text>
+      <text class="admire-page__section-title">{{ t('选择金额') }}</text>
       <view class="admire-page__amount-grid">
         <view v-for="amt in presetAmounts" :key="amt" class="admire-page__amount-item"
           :class="{ 'admire-page__amount-item--active': amount === amt }"
@@ -22,22 +22,22 @@
       </view>
       <!-- 自定义金额 -->
       <view class="admire-page__custom">
-        <text class="admire-page__custom-label">自定义金额：</text>
-        <input class="admire-page__custom-input" type="digit" placeholder="输入金额" :value="customAmount"
-          @input="(e: any) => { customAmount = e.detail.value; amount = Number(e.detail.value) || 0 }" />
-        <text>元</text>
+        <text class="admire-page__custom-label">{{ t('自定义金额：') }}</text>
+        <input class="admire-page__custom-input" type="digit" :placeholder="t('输入金额')" :value="customAmount"
+          @input="(e) => { customAmount = (e as unknown as TaroInputEvent).detail.value; amount = Number((e as unknown as TaroInputEvent).detail.value) || 0 }" />
+        <text>{{ t('元') }}</text>
       </view>
     </view>
     <!-- 留言 -->
     <view class="admire-page__message-section">
-      <text class="admire-page__section-title">留言（可选）</text>
-      <textarea class="admire-page__textarea" placeholder="说点什么..." :value="message"
-        @input="(e: any) => message = e.detail.value" maxlength="100" />
+      <text class="admire-page__section-title">{{ t('留言（可选）') }}</text>
+      <textarea class="admire-page__textarea" :placeholder="t('说点什么...')" :value="message"
+        maxlength="100" @input="(e) => message = (e as unknown as TaroInputEvent).detail.value" />
     </view>
     <!-- 赞赏按钮 -->
     <view class="admire-page__submit">
-      <button class="admire-page__submit-btn" @tap="handleAdmire" :disabled="submitting || amount <= 0">
-        {{ submitting ? '处理中...' : `赞赏 ¥${amount || 0}` }}
+      <button class="admire-page__submit-btn" :disabled="submitting || amount <= 0" @tap="handleAdmire">
+        {{ submitting ? t('处理中...') : `赞赏 ¥${amount || 0}` }}
       </button>
     </view>
   </view>
@@ -49,11 +49,25 @@ import Taro, { useLoad, useRouter } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { admireApi, paymentApi, userApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+interface TaroInputEvent {
+  detail: { value: string }
+}
+interface WxPayResult {
+  paySign?: string
+  timeStamp?: string
+  nonceStr?: string
+  package?: string
+  prepayId?: string
+  signType?: string
+}
 
 const router = useRouter()
 const auth = useAuthStore()
 const targetId = ref(router.params.targetId || router.params.contentId || '')
-const targetUser = ref<any>({})
+const targetUser = ref<{ nickname?: string; avatarUrl?: string }>({})
 const presetAmounts = [1, 5, 10, 20, 50, 100]
 const amount = ref(5)
 const customAmount = ref('')
@@ -67,12 +81,12 @@ useLoad(() => {
 const loadUserInfo = async (userId: string) => {
   try {
     const res = await userApi.getProfile(userId)
-    targetUser.value = res || {}
+    targetUser.value = { nickname: res.nickname || '', avatarUrl: res.avatarUrl || '' }
   } catch (e) { console.warn('加载赞赏数据失败', e) }
 }
 
 const handleAdmire = async () => {
-  if (amount.value <= 0) { Taro.showToast({ title: '请输入有效金额', icon: 'none' }); return }
+  if (amount.value <= 0) { Taro.showToast({ title: t('请输入有效金额'), icon: 'none' }); return }
   if (!auth.isAuthenticated) { Taro.navigateTo({ url: '/pages/login/index' }); return }
   submitting.value = true
   try {
@@ -80,27 +94,28 @@ const handleAdmire = async () => {
     await admireApi.like(targetId.value, 1)
     // 发起支付
     const orderNum = `ADMIRE_${Date.now()}`
-    const payRes: any = await paymentApi.paymentByMiniApp({
+    const payRes = await paymentApi.paymentByMiniApp({
       appId: '',
       amount: amount.value,
       orderNum,
-      description: `赞赏-${targetUser.value.nickname || '创作者'}`,
-    })
+      description: `赞赏-${targetUser.value.nickname || t('创作者')}`,
+    }) as WxPayResult
     // 调用微信支付
     if (payRes?.paySign) {
       await Taro.requestPayment({
-        timeStamp: payRes.timeStamp,
-        nonceStr: payRes.nonceStr,
-        package: payRes.package,
-        signType: payRes.signType,
+        timeStamp: payRes.timeStamp || '',
+        nonceStr: payRes.nonceStr || '',
+        package: payRes.package || '',
+        signType: (payRes.signType || 'RSA') as 'RSA' | 'HMAC-SHA256' | 'MD5',
         paySign: payRes.paySign,
       })
     }
-    Taro.showToast({ title: '赞赏成功！', icon: 'success' })
+    Taro.showToast({ title: t('赞赏成功！'), icon: 'success' })
     setTimeout(() => Taro.navigateBack(), 1500)
-  } catch (e: any) {
-    if (e?.errMsg?.includes('cancel')) Taro.showToast({ title: '已取消支付', icon: 'none' })
-    else Taro.showToast({ title: '赞赏失败', icon: 'none' })
+  } catch (e: unknown) {
+    const err = e as { errMsg?: string }
+    if (err?.errMsg?.includes('cancel')) Taro.showToast({ title: t('已取消支付'), icon: 'none' })
+    else Taro.showToast({ title: t('赞赏失败'), icon: 'none' })
   } finally { submitting.value = false }
 }
 </script>

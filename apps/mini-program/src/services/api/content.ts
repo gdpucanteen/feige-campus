@@ -40,12 +40,12 @@ export const contentApi = {
     request<unknown>({ url: `/v1/content/plates/${plateId}`, params: userId ? { userId } : undefined }),
   toggleJoinPlate: (plateId: string) =>
     request<boolean>({ url: `/v1/content/plates/${plateId}/join`, method: 'POST' }),
-  // 兼性别名
-  detail: (contentId: number, userId?: string) =>
-    request<unknown>({ url: `/v1/content/${contentId}`, params: userId ? { userId } : undefined }),
-  comments: (contentId: number, params?: Record<string, string | number | boolean | undefined>) =>
-    request<PageResult<unknown>>({ url: `/v1/comment/main/${contentId}`, params }),
-  comment: (contentId: number, data: Record<string, unknown>) =>
+  // 兼容别名（T5修复: 统一参数类型为 string）
+  detail: (contentId: string, userId?: string) =>
+    request<ContentVO>({ url: `/v1/content/${contentId}`, params: userId ? { userId } : undefined }),
+  comments: (contentId: string, params?: Record<string, string | number | boolean | undefined>) =>
+    request<PageResult<CommentVO>>({ url: `/v1/comment/main/${contentId}`, params }),
+  comment: (contentId: string, data: Record<string, unknown>) =>
     request({ url: '/v1/comment/publish', method: 'POST', data: { ...data, contentId } }),
   likeComment: (commentId: string) =>
     request<void>({ url: `/v1/comment/${commentId}/like`, method: 'POST', params: { isLike: true } }),

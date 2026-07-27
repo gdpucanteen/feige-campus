@@ -1,11 +1,11 @@
 <template>
   <view class="welfare-page">
-    <CustomNavBar title="资料干货" show-back />
+    <CustomNavBar :title="t('资料干货')" show-back />
 
     <!-- 积分显示 -->
     <view class="welfare-page__score">
       <view class="welfare-page__score-num">
-        <text>现有</text>
+        <text>{{ t('现有') }}</text>
         <text class="welfare-page__score-icon">🏅</text>
         <text class="welfare-page__score-value">{{ myScore }}</text>
       </view>
@@ -14,7 +14,7 @@
     <!-- 福利列表 -->
     <view class="welfare-page__list">
       <view v-if="loading && welfareList.length === 0" class="welfare-page__loading">加载中...</view>
-      <view v-if="!loading && welfareList.length === 0" class="welfare-page__empty">暂无可领取物品</view>
+      <view v-if="!loading && welfareList.length === 0" class="welfare-page__empty">{{ t('暂无可领取物品') }}</view>
 
       <view v-for="item in welfareList" :key="item.id" class="welfare-page__card">
         <view class="welfare-page__card-info">
@@ -30,12 +30,12 @@
             v-if="item.welfareState === 1"
             class="welfare-page__claim-btn"
             @tap="showClaimModal(item)"
-          >领取</button>
+          >{{ t('领取') }}</button>
           <button
             v-else-if="item.welfareState === 2"
             class="welfare-page__coming-btn"
             disabled
-          >马上上线</button>
+          >{{ t('马上上线') }}</button>
         </view>
       </view>
     </view>
@@ -46,21 +46,21 @@
         <text class="welfare-page__modal-title">领取「{{ currentItem?.name }}」</text>
         <view class="welfare-page__modal-form">
           <view class="welfare-page__modal-item">
-            <text>收货人</text>
-            <input v-model="claimForm.name" placeholder="请输入收货人姓名" />
+            <text>{{ t('收货人') }}</text>
+            <input v-model="claimForm.name" :placeholder="t('请输入收货人姓名')" />
           </view>
           <view class="welfare-page__modal-item">
-            <text>手机号</text>
-            <input v-model="claimForm.phone" placeholder="请输入手机号" type="number" />
+            <text>{{ t('手机号') }}</text>
+            <input v-model="claimForm.phone" :placeholder="t('请输入手机号')" type="number" />
           </view>
           <view class="welfare-page__modal-item">
-            <text>地址</text>
-            <textarea v-model="claimForm.address" placeholder="请输入收货地址" />
+            <text>{{ t('地址') }}</text>
+            <textarea v-model="claimForm.address" :placeholder="t('请输入收货地址')" />
           </view>
         </view>
         <view class="welfare-page__modal-actions">
-          <button @tap="claimModalVisible = false">取消</button>
-          <button class="welfare-page__modal-confirm" @tap="submitClaim" :loading="claiming">确认领取</button>
+          <button @tap="claimModalVisible = false">{{ t('取消') }}</button>
+          <button class="welfare-page__modal-confirm" :loading="claiming" @tap="submitClaim">{{ t('确认领取') }}</button>
         </view>
       </view>
     </view>
@@ -73,14 +73,25 @@ import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { commonApi, scoreApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const loading = ref(true)
 const myScore = ref(0)
-const welfareList = ref<any[]>([])
+type WelfareItem = {
+  id?: string | number
+  name?: string
+  introduction?: string
+  totalNum?: number
+  exchangedNum?: number
+  deadline?: string
+  welfareState?: number
+}
+const welfareList = ref<WelfareItem[]>([])
 const claimModalVisible = ref(false)
 const claiming = ref(false)
-const currentItem = ref<any>(null)
+const currentItem = ref<WelfareItem | null>(null)
 const claimForm = reactive({ name: '', phone: '', address: '' })
 
 useLoad(async () => {
@@ -91,22 +102,22 @@ const loadData = async () => {
   loading.value = true
   try {
     // 加载积分
-    const scoreRes: any = await scoreApi.balance()
+    const scoreRes: unknown = await scoreApi.balance()
     if (typeof scoreRes === 'number') myScore.value = scoreRes
 
-    const res: any = await commonApi.getConfig(auth.schoolId, 'welfareList')
+    const res = await commonApi.getConfig(auth.schoolId, 'welfareList') as { configJson?: string } | null
     if (res?.configJson) {
       const config = JSON.parse(res.configJson)
       welfareList.value = config.data || []
     }
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } catch (e) {
+    Taro.showToast({ title: e instanceof Error ? e.message : t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
 }
 
-const showClaimModal = (item: any) => {
+const showClaimModal = (item: WelfareItem) => {
   currentItem.value = item
   claimForm.name = ''
   claimForm.phone = ''
@@ -116,23 +127,23 @@ const showClaimModal = (item: any) => {
 
 const submitClaim = async () => {
   if (!claimForm.name || !claimForm.phone) {
-    Taro.showToast({ title: '请填写收货信息', icon: 'none' })
+    Taro.showToast({ title: t('请填写收货信息'), icon: 'none' })
     return
   }
   claiming.value = true
   try {
     // D10修复: 提交福利领取请求到后端
-    await commonApi.comment(currentItem.value.id, {
+    await commonApi.comment(Number(currentItem.value?.id), {
       content: JSON.stringify(claimForm),
       type: 'welfare_claim',
-      itemId: currentItem.value.id,
-      itemName: currentItem.value.name,
+      itemId: currentItem.value?.id,
+      itemName: currentItem.value?.name,
     } as Record<string, string | number | boolean | undefined>)
-    Taro.showToast({ title: '领取成功', icon: 'success' })
+    Taro.showToast({ title: t('领取成功'), icon: 'success' })
     claimModalVisible.value = false
     loadData()
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '领取失败', icon: 'none' })
+  } catch (e) {
+    Taro.showToast({ title: e instanceof Error ? e.message : t('领取失败'), icon: 'none' })
   } finally {
     claiming.value = false
   }

@@ -1,6 +1,6 @@
 <template>
   <view class="clock-in-page">
-    <CustomNavBar title="打卡活动" show-back />
+    <CustomNavBar :title="t('打卡活动')" show-back />
 
     <!-- 活动列表 -->
     <view v-if="loading && activityList.length === 0" class="clock-in-page__loading">
@@ -9,7 +9,7 @@
 
     <view v-else-if="!loading && activityList.length === 0" class="clock-in-page__empty">
       <text style="font-size: 80rpx">📋</text>
-      <text class="clock-in-page__empty-text">暂无打卡活动</text>
+      <text class="clock-in-page__empty-text">{{ t('暂无打卡活动') }}</text>
     </view>
 
     <scroll-view v-else scroll-y class="clock-in-page__list">
@@ -23,8 +23,8 @@
           <text
             v-if="item.state === 1"
             class="clock-in-page__card-badge clock-in-page__card-badge--active"
-          >进行中</text>
-          <text v-else class="clock-in-page__card-badge">已结束</text>
+          >{{ t('进行中') }}</text>
+          <text v-else class="clock-in-page__card-badge">{{ t('已结束') }}</text>
         </view>
 
         <!-- Bug修复: 后端 ClockInActivity 无 description/rules 字段，显示 totalDays 和 rewardAmount -->
@@ -42,16 +42,16 @@
             v-if="item.state === 1 && !clockedToday[item.id]"
             class="clock-in-page__btn clock-in-page__btn--primary"
             @tap="handleClockIn(item)"
-          >前往打卡</button>
+          >{{ t('前往打卡') }}</button>
           <button
             v-else-if="item.state === 1 && clockedToday[item.id]"
             class="clock-in-page__btn clock-in-page__btn--done"
             disabled
-          >今日已打卡</button>
+          >{{ t('今日已打卡') }}</button>
           <button
             class="clock-in-page__btn clock-in-page__btn--secondary"
             @tap="goRecords(item.id)"
-          >打卡记录</button>
+          >{{ t('打卡记录') }}</button>
         </view>
       </view>
     </scroll-view>
@@ -64,7 +64,9 @@ import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { clockInApi, type ClockInActivity } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const loading = ref(true)
 const activityList = ref<ClockInActivity[]>([])
@@ -91,8 +93,8 @@ const loadData = async () => {
         }
       }
     }
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } catch (e) {
+    Taro.showToast({ title: e instanceof Error ? e.message : t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
@@ -103,7 +105,7 @@ const handleClockIn = (activity: ClockInActivity) => {
   if (activity.fee && activity.fee > 0) {
     // 需要支付报名费
     Taro.showModal({
-      title: '打卡报名',
+      title: t('打卡报名'),
       content: `该活动需支付 ¥${activity.fee} 报名费，是否继续？`,
       success: async (res) => {
         if (res.confirm) {
@@ -119,29 +121,30 @@ const handleClockIn = (activity: ClockInActivity) => {
 
 const payAndClockIn = async (activity: ClockInActivity) => {
   try {
-    Taro.showLoading({ title: '创建订单...' })
-    const payRes: any = await clockInApi.pay(activity.id)
+    Taro.showLoading({ title: t('创建订单...') })
+    type PayParams = { paySign?: string; timeStamp?: string; nonceStr?: string; package?: string; signType?: string }
+    const payRes = await clockInApi.pay(activity.id) as PayParams
     Taro.hideLoading()
     // Bug修复: 支付参数字段名与已有支付页面保持一致，使用 paySign 而非 sign
     if (payRes?.paySign) {
       await Taro.requestPayment({
-        timeStamp: payRes.timeStamp,
-        nonceStr: payRes.nonceStr,
-        package: payRes['package'],
-        signType: payRes.signType || 'RSA',
+        timeStamp: payRes.timeStamp || '',
+        nonceStr: payRes.nonceStr || '',
+        package: payRes['package'] || '',
+        signType: (payRes.signType || 'RSA') as 'RSA',
         paySign: payRes.paySign,
       })
-      Taro.showToast({ title: '支付成功', icon: 'success' })
+      Taro.showToast({ title: t('支付成功'), icon: 'success' })
       goClockInPost(activity)
     } else {
-      Taro.showToast({ title: '支付参数异常', icon: 'none' })
+      Taro.showToast({ title: t('支付参数异常'), icon: 'none' })
     }
-  } catch (e: any) {
+  } catch (e) {
     Taro.hideLoading()
-    if (e?.errMsg?.includes('cancel')) {
-      Taro.showToast({ title: '已取消支付', icon: 'none' })
+    if ((e as { errMsg?: string })?.errMsg?.includes('cancel')) {
+      Taro.showToast({ title: t('已取消支付'), icon: 'none' })
     } else {
-      Taro.showToast({ title: e?.message || '支付失败', icon: 'none' })
+      Taro.showToast({ title: e instanceof Error ? e.message : t('支付失败'), icon: 'none' })
     }
   }
 }

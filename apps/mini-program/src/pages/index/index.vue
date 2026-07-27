@@ -1,6 +1,6 @@
 <template>
   <view class="index-page">
-    <CustomNavBar title="肥哥校园" transparent />
+    <CustomNavBar :title="t('肥哥校园')" transparent />
 
     <!-- 排序选项 -->
     <view class="index-page__tabs">
@@ -32,7 +32,7 @@
     </view>
     <view v-else class="index-page__empty">
       <text style="font-size: 80rpx">📭</text>
-      <text class="index-page__empty-text">还没有帖子，快来发第一帖吧！</text>
+      <text class="index-page__empty-text">{{ t('还没有帖子，快来发第一帖吧！') }}</text>
     </view>
 
     <!-- 浮动发帖按钮 -->
@@ -50,18 +50,38 @@ import PostCard from '@/components/PostCard.vue'
 import { contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import './index.scss'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+// 首页帖子列表数据结构（匹配后端实际返回字段）
+interface HomeContentItem {
+  contentId: string
+  userId?: string
+  title: string
+  contentText: string
+  contentUrl?: string | string[]
+  coverUrl?: string
+  headimgUrl?: string
+  nickName?: string
+  plateName?: string
+  upNum: number
+  commentNum: number
+  forwardNum?: number
+  isLiked: boolean
+  isCollected?: boolean
+}
 
 const auth = useAuthStore()
 
-const contents = ref<any[]>([])
+const contents = ref<HomeContentItem[]>([])
 const loading = ref(true)
 const page = ref(1)
 const hasMore = ref(true)
 const sort = ref<'latest' | 'hottest'>('latest')
 
 const tabs = [
-  { label: '最新', value: 'latest' as const },
-  { label: '热门', value: 'hottest' as const },
+  { label: t('最新'), value: 'latest' as const },
+  { label: t('热门'), value: 'hottest' as const },
 ]
 
 const leftColumn = computed(() => contents.value.filter((_, i) => i % 2 === 0))
@@ -71,11 +91,12 @@ const loadData = async (pageNum = 1, sortType = sort.value) => {
   if (pageNum === 1) loading.value = true
   try {
     const res = await contentApi.getHome({ page: pageNum, pageSize: 10, schoolId: auth.schoolId, requestType: sortType === 'hottest' ? 'hot' : '' })
-    contents.value = pageNum === 1 ? res.list : [...contents.value, ...res.list]
+    const list = res.list as unknown as HomeContentItem[]
+    contents.value = pageNum === 1 ? list : [...contents.value, ...list]
     hasMore.value = res.hasMore
     page.value = pageNum
   } catch {
-    Taro.showToast({ title: '加载失败', icon: 'none' })
+    Taro.showToast({ title: t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
     Taro.stopPullDownRefresh()
@@ -104,7 +125,9 @@ const handleLike = (id: string) => {
     // 这里不需要额外操作，但保留回调以便未来扩展
   }
 }
-const handleCollect = (_id: string) => { Taro.showToast({ title: '收藏功能开发中', icon: 'none' }) }
+const handleCollect = (_id: string) => {
+  // B6修复: PostCard内部已调用API并更新了自身状态，这里保留回调以便未来扩展（如收藏列表同步）
+}
 const goPublish = () => Taro.navigateTo({ url: '/pages/publish/index' })
 </script>
 

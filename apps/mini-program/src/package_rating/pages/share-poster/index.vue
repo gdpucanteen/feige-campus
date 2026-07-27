@@ -1,6 +1,6 @@
 <template>
   <view class="poster-page">
-    <CustomNavBar title="分享海报" show-back />
+    <CustomNavBar :title="t('分享海报')" show-back />
 
     <!-- 海报区域 -->
     <view class="poster-page__poster">
@@ -38,7 +38,7 @@
 
         <!-- 热门评价 -->
         <view v-if="topComment" class="poster-page__comment-section">
-          <text class="poster-page__comment-label">热门评价</text>
+          <text class="poster-page__comment-label">{{ t('热门评价') }}</text>
           <text class="poster-page__comment-text">"{{ topComment }}"</text>
         </view>
       </view>
@@ -49,15 +49,15 @@
           <canvas canvas-id="qrcode" class="poster-page__qrcode-canvas" />
         </view>
         <view class="poster-page__footer-text">
-          <text class="poster-page__app-name">肥哥校园</text>
-          <text class="poster-page__slogan">扫码查看更多评价</text>
+          <text class="poster-page__app-name">{{ t('肥哥校园') }}</text>
+          <text class="poster-page__slogan">{{ t('扫码查看更多评价') }}</text>
         </view>
       </view>
     </view>
 
     <!-- 保存按钮 -->
     <view class="poster-page__actions">
-      <button class="poster-page__save-btn" @tap="savePoster" :loading="saving">保存海报</button>
+      <button class="poster-page__save-btn" :loading="saving" @tap="savePoster">{{ t('保存海报') }}</button>
     </view>
   </view>
 </template>
@@ -67,7 +67,9 @@ import { ref, reactive } from 'vue'
 import Taro, { useLoad, useReady } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { ratingApi } from '@/services/api'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const saving = ref(false)
 const categoryName = ref('课程评价')
 const schoolName = ref('肥哥校园')
@@ -105,7 +107,7 @@ useReady(() => {
 const loadDetail = async () => {
   if (!ratingObject.objectId) return
   try {
-    const res: any = await ratingApi.objectDetail(ratingObject.objectId)
+    const res = await ratingApi.objectDetail(ratingObject.objectId) as Record<string, any>
     if (res) {
       ratingObject.objectName = res.objectName || ''
       ratingObject.objectImage = res.objectImage || ''
@@ -163,10 +165,10 @@ const savePoster = () => {
       Taro.saveImageToPhotosAlbum({
         filePath: res.tempFilePath,
         success: () => {
-          Taro.showToast({ title: '保存成功', icon: 'success' })
+          Taro.showToast({ title: t('保存成功'), icon: 'success' })
         },
         fail: () => {
-          Taro.showToast({ title: '保存失败，请检查权限', icon: 'none' })
+          Taro.showToast({ title: t('保存失败，请检查权限'), icon: 'none' })
         },
         complete: () => {
           saving.value = false
@@ -174,7 +176,7 @@ const savePoster = () => {
       })
     },
     fail: () => {
-      Taro.showToast({ title: '生成海报失败', icon: 'none' })
+      Taro.showToast({ title: t('生成海报失败'), icon: 'none' })
       saving.value = false
     }
   })

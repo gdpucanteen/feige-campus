@@ -1,22 +1,22 @@
 <template>
   <view class="change-school-page">
-    <CustomNavBar title="选择学校" show-back />
+    <CustomNavBar :title="t('选择学校')" show-back />
 
     <!-- 搜索栏 -->
     <view class="change-school-page__search">
       <input
-        class="change-school-page__search-input"
         v-model="searchText"
-        placeholder="搜索我日常浏览的学校"
+        class="change-school-page__search-input"
+        :placeholder="t('搜索我日常浏览的学校')"
         @confirm="handleSearch"
       />
-      <view class="change-school-page__search-btn" @tap="handleSearch">搜索</view>
+      <view class="change-school-page__search-btn" @tap="handleSearch">{{ t('搜索') }}</view>
     </view>
 
     <!-- 搜索结果 -->
     <view v-if="showSearchResult" class="change-school-page__section">
-      <view class="change-school-page__section-title">搜索结果</view>
-      <view v-if="searchResults.length === 0" class="change-school-page__empty">未找到相关学校</view>
+      <view class="change-school-page__section-title">{{ t('搜索结果') }}</view>
+      <view v-if="searchResults.length === 0" class="change-school-page__empty">{{ t('未找到相关学校') }}</view>
       <view
         v-for="school in searchResults"
         :key="school.schoolId"
@@ -32,20 +32,20 @@
     <!-- 当前选择 -->
     <view v-else>
       <view v-if="currentSchool" class="change-school-page__section">
-        <view class="change-school-page__section-title">当前选择</view>
+        <view class="change-school-page__section-title">{{ t('当前选择') }}</view>
         <view class="change-school-page__school" @tap="selectSchool(currentSchool)">
           <image v-if="currentSchool.schoolAddress" class="change-school-page__school-avatar" :src="currentSchool.schoolAddress" mode="aspectFill" />
           <view v-else class="change-school-page__school-avatar-placeholder">{{ currentSchool.schoolName?.[0] || '?' }}</view>
           <view>
             <text class="change-school-page__school-name">{{ currentSchool.schoolName }}</text>
-            <text class="change-school-page__school-tag">当前</text>
+            <text class="change-school-page__school-tag">{{ t('当前') }}</text>
           </view>
         </view>
       </view>
 
       <!-- 已开通院校 -->
       <view class="change-school-page__section">
-        <view class="change-school-page__section-title">已开通院校</view>
+        <view class="change-school-page__section-title">{{ t('已开通院校') }}</view>
         <view v-if="loading" class="change-school-page__loading">加载中...</view>
         <template v-for="school in schoolList" :key="school.schoolId">
           <view
@@ -69,14 +69,17 @@ import Taro from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const loading = ref(false)
 const searchText = ref('')
 const showSearchResult = ref(false)
-const schoolList = ref<any[]>([])
-const searchResults = ref<any[]>([])
-const currentSchool = ref<any>(null)
+type School = { schoolId?: number; schoolName?: string; schoolAddress?: string }
+const schoolList = ref<School[]>([])
+const searchResults = ref<School[]>([])
+const currentSchool = ref<School | null>(null)
 
 onMounted(async () => {
   await loadSchools()
@@ -85,13 +88,13 @@ onMounted(async () => {
 const loadSchools = async () => {
   loading.value = true
   try {
-    const res: any = await contentApi.getSchools()
+    const res = await contentApi.getSchools() as School[]
     const list = Array.isArray(res) ? res : []
     schoolList.value = list
     // 找到当前学校
-    currentSchool.value = list.find((s: any) => s.schoolId === auth.schoolId) || null
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+    currentSchool.value = list.find((s) => s.schoolId === auth.schoolId) || null
+  } catch (e) {
+    Taro.showToast({ title: e instanceof Error ? e.message : t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
@@ -104,7 +107,7 @@ const handleSearch = async () => {
   }
 
   try {
-    const res: any = await contentApi.searchSchool('', searchText.value)
+    const res = await contentApi.searchSchool('', searchText.value) as School[]
     searchResults.value = Array.isArray(res) ? res : []
     showSearchResult.value = true
   } catch {
@@ -116,17 +119,17 @@ const handleSearch = async () => {
   }
 }
 
-const selectSchool = (school: any) => {
+const selectSchool = (school: School) => {
   if (!school?.schoolId) return
 
   Taro.showModal({
-    title: '切换学校',
+    title: t('切换学校'),
     content: `确定切换到「${school.schoolName}」吗？`,
     success: (res) => {
       if (res.confirm) {
-        auth.setSchoolId(school.schoolId)
+        auth.setSchoolId(Number(school.schoolId))
         currentSchool.value = school
-        Taro.showToast({ title: '切换成功', icon: 'success' })
+        Taro.showToast({ title: t('切换成功'), icon: 'success' })
         setTimeout(() => {
           Taro.reLaunch({ url: '/pages/index/index' })
         }, 1000)

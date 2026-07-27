@@ -114,6 +114,13 @@ export async function request<T = unknown>(config: {
     const auth = useAuthStore()
     const header: Record<string, string> = { 'Content-Type': 'application/json', ...config.header }
     if (auth.accessToken) header['Authorization'] = `Bearer ${auth.accessToken}`
+    // i18n: 发送用户语言偏好给后端
+    try {
+      const lang = Taro.getStorageSync('lang')
+      if (lang) header['Accept-Language'] = lang
+    } catch {
+      // 非 Taro 环境忽略
+    }
 
     const doRequest = async (): Promise<T> => {
       const res = await Taro.request({

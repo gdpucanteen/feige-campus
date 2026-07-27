@@ -1,6 +1,6 @@
 <template>
   <view class="ai-page">
-    <CustomNavBar title="AI助手" show-back />
+    <CustomNavBar :title="t('AI助手')" show-back />
     <scroll-view scroll-y class="ai-msgs" :scroll-top="scrollTop">
       <view v-for="(msg, i) in messages" :key="i" :class="['ai-msg', msg.role === 'user' ? 'ai-msg--user' : 'ai-msg--bot']">
         <text>{{ msg.content }}</text>
@@ -8,22 +8,23 @@
       <view v-if="thinking" class="ai-msg ai-msg--bot"><text>思考中...</text></view>
     </scroll-view>
     <view class="ai-input">
-      <input class="ai-input__field" v-model="input" placeholder="问点什么..." @confirm="send" />
-      <button class="ai-input__btn" @tap="send">发送</button>
+      <input v-model="input" class="ai-input__field" :placeholder="t('问点什么...')" @confirm="send" />
+      <button class="ai-input__btn" @tap="send">{{ t('发送') }}</button>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
 import { ref, nextTick } from 'vue'
-import Taro from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { aiApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 
-const messages = ref<{ role: string; content: string }[]>([{ role: 'bot', content: '你好！我是肥哥校园AI助手，有什么可以帮你的？' }])
+const messages = ref<{ role: string; content: string }[]>([{ role: 'bot', content: t('你好！我是肥哥校园AI助手，有什么可以帮你的？') }])
 const input = ref('')
 const thinking = ref(false)
 const scrollTop = ref(0)
@@ -39,12 +40,12 @@ const send = async () => {
 
   // M7修复: 调用真实 AI API 替代 setTimeout + 硬编码回复
   try {
-    const res: any = await aiApi.search({ text, schoolId: auth.schoolId })
-    const reply = typeof res === 'string' ? res : (res?.answer || res?.content || res?.message || '收到，请稍等...')
+    const res = await aiApi.search({ text, schoolId: auth.schoolId }) as string | { answer?: string; content?: string; message?: string }
+    const reply = typeof res === 'string' ? res : (res?.answer || res?.content || res?.message || t('收到，请稍等...'))
     messages.value.push({ role: 'bot', content: reply })
-  } catch (e: any) {
+  } catch (e: unknown) {
     // M7修复: 真实错误提示代替硬编码回复
-    messages.value.push({ role: 'bot', content: `抱歉，AI 服务暂时不可用: ${e?.message || '网络错误'}` })
+    messages.value.push({ role: 'bot', content: `抱歉，AI 服务暂时不可用: ${(e as Error)?.message || t('网络错误')}` })
   } finally {
     thinking.value = false
     nextTick(() => { scrollTop.value = 99999 })

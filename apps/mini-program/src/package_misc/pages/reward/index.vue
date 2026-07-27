@@ -1,6 +1,6 @@
 <template>
   <view class="reward-page">
-    <CustomNavBar title="悬赏大厅" show-back />
+    <CustomNavBar :title="t('悬赏大厅')" show-back />
     <scroll-view scroll-y class="reward-page__scroll" @scrolltolower="loadMore">
       <view v-for="item in list" :key="item.rewardId" class="reward-page__card" @tap="goDetail(item)">
         <view class="reward-page__card-header">
@@ -9,7 +9,7 @@
         </view>
         <text class="reward-page__card-desc">{{ item.description }}</text>
         <view class="reward-page__card-footer">
-          <text class="reward-page__card-user">发布者: {{ item.nickname || '匿名' }}</text>
+          <text class="reward-page__card-user">发布者: {{ item.nickname || t('匿名') }}</text>
           <text class="reward-page__card-state" :class="`reward-page__card-state--${item.state}`">
             {{ stateText(item.state) }}
           </text>
@@ -17,7 +17,7 @@
       </view>
       <view v-if="list.length === 0 && !loading" class="reward-page__empty">
         <text style="font-size: 80rpx">💰</text>
-        <text class="reward-page__empty-text">暂无悬赏任务</text>
+        <text class="reward-page__empty-text">{{ t('暂无悬赏任务') }}</text>
       </view>
       <view v-if="hasMore && list.length > 0" class="reward-page__more"><text>加载更多...</text></view>
     </scroll-view>
@@ -34,9 +34,20 @@ import Taro, { useLoad, usePullDownRefresh } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
-const list = ref<any[]>([])
+type RewardItem = {
+  rewardId?: string | number
+  contentId?: string | number
+  title?: string
+  bounty?: number | string
+  description?: string
+  nickname?: string
+  state?: number
+}
+const list = ref<RewardItem[]>([])
 const loading = ref(true)
 const page = ref(1)
 const hasMore = ref(true)
@@ -48,11 +59,11 @@ const loadData = async (p = 1) => {
     // 悬赏列表通过 contentApi 获取带悬赏标签的内容
     // 这里使用 rewardApi.getByContent 获取单个悬赏详情
     // 列表接口暂时通过通用接口获取
-    const res: any = await contentApi.getHome({ page: p, pageSize: 10, schoolId: auth.schoolId, requestType: 'reward' })
+    const res = await contentApi.getHome({ page: p, pageSize: 10, schoolId: auth.schoolId, requestType: 'reward' }) as { list: RewardItem[]; hasMore?: boolean }
     list.value = p === 1 ? res.list : [...list.value, ...res.list]
-    hasMore.value = res.hasMore
+    hasMore.value = res.hasMore ?? false
     page.value = p
-  } catch { Taro.showToast({ title: '加载失败', icon: 'none' }) }
+  } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }
   finally { loading.value = false; Taro.stopPullDownRefresh() }
 }
 
@@ -60,8 +71,8 @@ useLoad(() => loadData(1))
 usePullDownRefresh(() => loadData(1))
 
 const loadMore = () => { if (hasMore.value) loadData(page.value + 1) }
-const stateText = (s: number) => ({ 0: '进行中', 1: '已认领', 2: '已完成', 3: '已取消' }[s] || '未知')
-const goDetail = (item: any) => {
+const stateText = (s: number | undefined) => ({ 0: t('进行中'), 1: t('已认领'), 2: t('已完成'), 3: t('已取消') } as Record<number, string>)[s ?? -1] || t('未知')
+const goDetail = (item: RewardItem) => {
   if (item.contentId) Taro.navigateTo({ url: `/pages/content-detail/index?id=${item.contentId}` })
 }
 const goPublish = () => Taro.navigateTo({ url: '/pages/publish/index?type=reward' })

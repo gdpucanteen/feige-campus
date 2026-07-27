@@ -1,6 +1,6 @@
 <template>
   <view class="my-orders-page">
-    <CustomNavBar title="我的订单" show-back />
+    <CustomNavBar :title="t('我的订单')" show-back />
 
     <!-- Tab 切换 -->
     <view class="orders-tabs">
@@ -44,34 +44,34 @@
             v-if="item.orderState === 0 && currentTab === 0"
             class="order-card__btn order-card__btn--cancel"
             @tap.stop="handleCancel(item.orderId)"
-          >取消订单</button>
+          >{{ t('取消订单') }}</button>
           <button
             v-if="item.orderState === 1 && currentTab === 0"
             class="order-card__btn order-card__btn--finish"
             @tap.stop="handleFinish(item.orderId)"
-          >确认完成</button>
+          >{{ t('确认完成') }}</button>
           <button
             v-if="item.orderState === 1 && currentTab === 1"
             class="order-card__btn order-card__btn--finish"
             @tap.stop="handleFinish(item.orderId)"
-          >完成配送</button>
+          >{{ t('完成配送') }}</button>
           <button
             v-if="item.orderState === 3"
             class="order-card__btn order-card__btn--appeal"
             @tap.stop="handleAppeal(item.orderId)"
-          >申诉</button>
+          >{{ t('申诉') }}</button>
           <button
             v-if="item.orderState === 0 && currentTab === 0"
             class="order-card__btn order-card__btn--chat"
             @tap.stop="goChat(item)"
-          >联系接单人</button>
+          >{{ t('联系接单人') }}</button>
         </view>
       </view>
 
       <!-- 空状态 -->
       <view v-if="!loading && orders.length === 0" class="orders-empty">
         <text style="font-size: 80rpx">📋</text>
-        <text class="orders-empty__text">暂无订单</text>
+        <text class="orders-empty__text">{{ t('暂无订单') }}</text>
       </view>
 
       <!-- 加载状态 -->
@@ -86,17 +86,17 @@
     <!-- D15修复: 自定义申诉弹窗，替代 showModal editable（部分微信版本不兼容） -->
     <view v-if="appealDialog.visible" class="appeal-dialog" @tap="closeAppealDialog">
       <view class="appeal-dialog__content" @tap.stop>
-        <view class="appeal-dialog__title">申诉</view>
+        <view class="appeal-dialog__title">{{ t('申诉') }}</view>
         <textarea
-          class="appeal-dialog__textarea"
           v-model="appealDialog.reason"
-          placeholder="请输入申诉原因"
+          class="appeal-dialog__textarea"
+          :placeholder="t('请输入申诉原因')"
           maxlength="200"
           :auto-height="true"
         />
         <view class="appeal-dialog__actions">
-          <button class="appeal-dialog__btn appeal-dialog__btn--cancel" @tap="closeAppealDialog">取消</button>
-          <button class="appeal-dialog__btn appeal-dialog__btn--confirm" @tap="submitAppeal">提交</button>
+          <button class="appeal-dialog__btn appeal-dialog__btn--cancel" @tap="closeAppealDialog">{{ t('取消') }}</button>
+          <button class="appeal-dialog__btn appeal-dialog__btn--confirm" @tap="submitAppeal">{{ t('提交') }}</button>
         </view>
       </view>
     </view>
@@ -109,13 +109,29 @@ import Taro, { useLoad, usePullDownRefresh } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { errandApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 
 const tabs = ['我的发布', '我的接取']
 const currentTab = ref(0)
 
-const orders = ref<any[]>([])
+type Order = {
+  orderId: string
+  orderState: number
+  orderTitle?: string
+  orderContent?: string
+  orderCost?: number | string
+  orderStartPlace?: string
+  orderEndPlace?: string
+  createTime?: string
+  accepterId?: string
+  riderId?: string
+  accepterName?: string
+}
+
+const orders = ref<Order[]>([])
 const page = ref(1)
 const pageSize = 10
 const hasMore = ref(true)
@@ -143,13 +159,13 @@ const loadData = async (p: number) => {
   if (loading.value) return
   loading.value = true
   try {
-    const params: Record<string, unknown> = {
+    const params: Record<string, string | number | boolean | undefined> = {
       page: p,
       pageSize,
       role: currentTab.value === 0 ? 'publisher' : 'accepter',
       schoolId: auth.schoolId,
     }
-    const res: any = await errandApi.myOrders(params)
+    const res = await errandApi.myOrders(params) as { list?: Order[]; records?: Order[] }
     const records = res?.list || res?.records || []
     if (p === 1) {
       orders.value = records
@@ -160,7 +176,7 @@ const loadData = async (p: number) => {
     page.value = p
   } catch {
     if (p === 1) orders.value = []
-    Taro.showToast({ title: '加载失败', icon: 'none' })
+    Taro.showToast({ title: t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
@@ -181,17 +197,17 @@ const loadMore = () => {
 
 const stateText = (s: number): string => {
   const map: Record<number, string> = {
-    0: '待接单',
-    1: '已接单',
-    2: '进行中',
-    3: '已完成',
-    4: '已取消',
-    5: '申诉中',
+    0: t('待接单'),
+    1: t('已接单'),
+    2: t('进行中'),
+    3: t('已完成'),
+    4: t('已取消'),
+    5: t('申诉中'),
   }
-  return map[s] || '未知'
+  return map[s] || t('未知')
 }
 
-const showActions = (item: any): boolean => {
+const showActions = (item: Order): boolean => {
   if (currentTab.value === 0) {
     return [0, 1, 3].includes(item.orderState)
   }
@@ -200,16 +216,16 @@ const showActions = (item: any): boolean => {
 
 const handleCancel = (orderId: string) => {
   Taro.showModal({
-    title: '提示',
-    content: '确定取消此订单吗？',
+    title: t('提示'),
+    content: t('确定取消此订单吗？'),
     success: async (res) => {
       if (res.confirm) {
         try {
           await errandApi.cancel(orderId)
-          Taro.showToast({ title: '已取消', icon: 'none', duration: 800 })
+          Taro.showToast({ title: t('已取消'), icon: 'none', duration: 800 })
           updateOrderState(orderId, 4)
         } catch {
-          Taro.showToast({ title: '操作失败', icon: 'none' })
+          Taro.showToast({ title: t('操作失败'), icon: 'none' })
         }
       }
     },
@@ -218,16 +234,16 @@ const handleCancel = (orderId: string) => {
 
 const handleFinish = (orderId: string) => {
   Taro.showModal({
-    title: '提示',
-    content: '确认完成此订单吗？',
+    title: t('提示'),
+    content: t('确认完成此订单吗？'),
     success: async (res) => {
       if (res.confirm) {
         try {
           await errandApi.finish(orderId)
-          Taro.showToast({ title: '已完成', icon: 'success', duration: 800 })
+          Taro.showToast({ title: t('已完成'), icon: 'success', duration: 800 })
           updateOrderState(orderId, 3)
         } catch {
-          Taro.showToast({ title: '操作失败', icon: 'none' })
+          Taro.showToast({ title: t('操作失败'), icon: 'none' })
         }
       }
     },
@@ -247,16 +263,16 @@ const closeAppealDialog = () => {
 
 const submitAppeal = async () => {
   if (!appealDialog.reason.trim()) {
-    Taro.showToast({ title: '请输入申诉原因', icon: 'none' })
+    Taro.showToast({ title: t('请输入申诉原因'), icon: 'none' })
     return
   }
   try {
     await errandApi.appeal(appealDialog.orderId, appealDialog.reason.trim())
-    Taro.showToast({ title: '申诉已提交', icon: 'success', duration: 800 })
+    Taro.showToast({ title: t('申诉已提交'), icon: 'success', duration: 800 })
     updateOrderState(appealDialog.orderId, 5)
     appealDialog.visible = false
   } catch {
-    Taro.showToast({ title: '操作失败', icon: 'none' })
+    Taro.showToast({ title: t('操作失败'), icon: 'none' })
   }
 }
 
@@ -271,17 +287,17 @@ const goDetail = (id: string) => {
   Taro.navigateTo({ url: `/package_errand/pages/errand-detail/index?id=${id}` })
 }
 
-const goChat = (item: any) => {
+const goChat = (item: Order) => {
   if (!item.accepterId && !item.riderId) {
-    Taro.showToast({ title: '暂无接单人', icon: 'none' })
+    Taro.showToast({ title: t('暂无接单人'), icon: 'none' })
     return
   }
   const targetId = item.accepterId || item.riderId
-  const params = `userId=${targetId}&nickName=${encodeURIComponent(item.accepterName || '接单人')}&headimgUrl=&orderId=${item.orderId}`
+  const params = `userId=${targetId}&nickName=${encodeURIComponent(item.accepterName || t('接单人'))}&headimgUrl=&orderId=${item.orderId}`
   Taro.navigateTo({ url: `/pages/chat/index?${params}` })
 }
 
-const formatTime = (timeStr: string): string => {
+const formatTime = (timeStr?: string): string => {
   if (!timeStr) return ''
   const d = new Date(timeStr)
   if (isNaN(d.getTime())) return ''
