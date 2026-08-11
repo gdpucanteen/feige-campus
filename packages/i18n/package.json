@@ -9,7 +9,10 @@
   "scripts": {
     "lint": "eslint . --fix",
     "type-check": "vue-tsc --noEmit",
-    "check-missing": "node scripts/check-missing.mjs"
+    "check-missing": "node scripts/check-missing.mjs",
+    "check-modules": "node scripts/check-modules.mjs",
+    "aggregate": "node scripts/aggregate-locales.cjs",
+    "verify-all": "node scripts/aggregate-locales.cjs && node scripts/check-missing.mjs && node scripts/check-modules.mjs"
   },
   "dependencies": {
     "vue-i18n": "^11.4.8",

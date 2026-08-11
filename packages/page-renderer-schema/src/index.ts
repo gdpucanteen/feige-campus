@@ -47,6 +47,18 @@ export type {
   StepGuideBlockProps,
   StatItem,
   DataStatsBlockProps,
+  // Utility 组件
+  WeatherBlockProps,
+  ProgressBarBlockProps,
+  ProgressRingBlockProps,
+  StatCardBlockProps,
+  IconListItem,
+  IconListBlockProps,
+  ContactCardBlockProps,
+  TagItem,
+  TagCloudBlockProps,
+  GradientHeaderBlockProps,
+  QrcodeDisplayBlockProps,
 } from './types'
 
 // 默认值
@@ -79,5 +91,13 @@ export {
   computeSearchBarStyle,
   computeGridStyle,
   computeImageGroupGridStyle,
+  // Utility 组件样式
+  computeWeatherStyle,
+  computeProgressBarStyle,
+  computeProgressRingStyle,
+  computeProgressRingInnerStyle,
+  computeStatCardStyle,
+  computeTagStyle,
+  computeFloatButtonStyle,
 } from './styles'
 export type { StyleObject } from './styles'

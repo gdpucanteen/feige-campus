@@ -33,6 +33,16 @@ export type BlockType =
   | 'ad-banner'
   | 'step-guide'
   | 'data-stats'
+  // utility 组件
+  | 'weather'
+  | 'progress-bar'
+  | 'progress-ring'
+  | 'stat-card'
+  | 'icon-list'
+  | 'contact-card'
+  | 'tag-cloud'
+  | 'gradient-header'
+  | 'qrcode-display'
 
 /** 通用 Block 外层 wrapper props */
 export interface WrapperProps {
@@ -177,10 +187,12 @@ export interface SpacerBlockProps extends WrapperProps {
 
 /** 标签页组件 */
 export interface TabsBlockProps extends WrapperProps {
-  tabs?: string | Array<{ text: string }>
+  tabs?: string | Array<{ text: string; url?: string }>
   activeColor?: string
   inactiveColor?: string
   bgColor?: string
+  type?: 'line' | 'card' | 'pill'
+  fixed?: boolean
 }
 
 /** 卡片容器组件 */
@@ -208,6 +220,8 @@ export interface NoticeBlockProps extends WrapperProps {
   icon?: string
   bgColor?: string
   textColor?: string
+  scrollable?: boolean
+  speed?: number
 }
 
 /** 搜索栏组件 */
@@ -226,6 +240,8 @@ export interface PostListBlockProps extends WrapperProps {
   showImage?: boolean
   showStats?: boolean
   bgColor?: string
+  layout?: 'list' | 'card'
+  sortType?: 'latest' | 'hot'
 }
 
 /** 商品卡片组件 */
@@ -250,10 +266,12 @@ export interface UserCardBlockProps extends WrapperProps {
 /** 倒计时组件 */
 export interface CountdownBlockProps extends WrapperProps {
   label?: string
-  targetTime?: string
+  endTime?: string
   fontSize?: number
   bgColor?: string
   textColor?: string
+  borderRadius?: number
+  paddingTop?: number
 }
 
 /** 优惠券组件 */
@@ -276,6 +294,7 @@ export interface RankingBlockProps extends WrapperProps {
   showScore?: boolean
   bgColor?: string
   borderRadius?: number
+  type?: 'user' | 'post'
 }
 
 /** 活动卡片组件 */
@@ -297,7 +316,9 @@ export interface FloatButtonBlockProps extends WrapperProps, ActionProps {
   size?: number
   bgColor?: string
   textColor?: string
-  position?: string
+  position?: 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left'
+  offsetBottom?: number
+  offsetSide?: number
 }
 
 /** 自定义HTML组件 */
@@ -341,6 +362,154 @@ export interface DataStatsBlockProps extends WrapperProps {
   columns?: number
   bgColor?: string
   borderRadius?: number
+}
+
+// ==================== Utility 组件 ====================
+
+/** 天气组件 */
+export interface WeatherBlockProps extends WrapperProps {
+  city?: string
+  temp?: string
+  weatherIcon?: string
+  weatherDesc?: string
+  humidity?: string
+  windSpeed?: string
+  variant?: 'horizontal' | 'square' | 'compact' | 'glass' | 'detailed'
+  tempColor?: string
+  tempFontSize?: number
+  iconSize?: number
+  showHumidity?: boolean
+  showWind?: boolean
+  gradientFrom?: string
+  gradientTo?: string
+  glassEffect?: boolean
+}
+
+/** 进度条组件 */
+export interface ProgressBarBlockProps extends WrapperProps {
+  value?: number
+  max?: number
+  barColor?: string
+  barColorTo?: string
+  trackColor?: string
+  height?: number
+  striped?: boolean
+  animated?: boolean
+  showLabel?: boolean
+  labelText?: string
+  labelPosition?: 'right' | 'top' | 'inside'
+  borderRadius?: number
+}
+
+/** 圆环进度组件 */
+export interface ProgressRingBlockProps extends WrapperProps {
+  value?: number
+  max?: number
+  size?: number
+  strokeWidth?: number
+  ringColor?: string
+  ringColorTo?: string
+  trackColor?: string
+  showLabel?: boolean
+  labelText?: string
+  labelColor?: string
+  labelFontSize?: number
+}
+
+/** 统计卡片组件 */
+export interface StatCardBlockProps extends WrapperProps {
+  icon?: string
+  label?: string
+  value?: string | number
+  unit?: string
+  trend?: string
+  trendType?: 'up' | 'down' | 'none'
+  gradientFrom?: string
+  gradientTo?: string
+  textColor?: string
+  iconBg?: string
+  layout?: 'horizontal' | 'vertical'
+  paddingTop?: number
+}
+
+/** 图标列表项 */
+export interface IconListItem {
+  icon: string
+  text: string
+  desc?: string
+  url?: string
+}
+
+/** 图标列表组件 */
+export interface IconListBlockProps extends WrapperProps {
+  items?: string | IconListItem[]
+  showArrow?: boolean
+  showDivider?: boolean
+  iconBg?: string
+  iconColor?: string
+  textSize?: number
+  descSize?: number
+}
+
+/** 联系人卡片组件 */
+export interface ContactCardBlockProps extends WrapperProps {
+  name?: string
+  position?: string
+  phone?: string
+  email?: string
+  address?: string
+  avatar?: string
+  showCallButton?: boolean
+  showEmail?: boolean
+  showAddress?: boolean
+  gradientFrom?: string
+  gradientTo?: string
+}
+
+/** 标签云项 */
+export interface TagItem {
+  text: string
+  color?: string
+  url?: string
+}
+
+/** 标签云组件 */
+export interface TagCloudBlockProps extends WrapperProps {
+  tags?: string | TagItem[]
+  layout?: 'wrap' | 'scroll'
+  gap?: number
+  tagBg?: string
+  tagBorder?: boolean
+  tagRadius?: number
+  textSize?: number
+  paddingTop?: number
+}
+
+/** 渐变标题栏组件 */
+export interface GradientHeaderBlockProps extends WrapperProps {
+  title?: string
+  subtitle?: string
+  gradientFrom?: string
+  gradientTo?: string
+  textColor?: string
+  titleSize?: number
+  subtitleSize?: number
+  textAlign?: 'left' | 'center' | 'right'
+  height?: number
+  showIcon?: boolean
+  icon?: string
+  iconSize?: number
+}
+
+/** 二维码展示组件 */
+export interface QrcodeDisplayBlockProps extends WrapperProps {
+  title?: string
+  desc?: string
+  qrContent?: string
+  qrSize?: number
+  showTitle?: boolean
+  showDesc?: boolean
+  paddingTop?: number
 }
 
 /** 通用 Block 数据结构 */

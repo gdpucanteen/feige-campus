@@ -50,7 +50,8 @@
     "operationSuccess": "操作成功",
     "operationFailed": "操作失敗",
     "deleteConfirm": "削除しますか？",
-    "confirmTitle": "確認"
+    "confirmTitle": "確認",
+    "@review": "needs-native-review"
   },
   "content": {
     "publish": "投稿",
@@ -113,38 +114,8 @@
     "category": "カテゴリ",
     "editPlate": "掲示板を編集",
     "enterPlateName": "掲示板名を入力",
-    "deletePlateConfirm": "掲示板を削除"
-  },
-  "errand": {
-    "create": "お使い依頼を投稿",
-    "accept": "受注",
-    "complete": "完了",
-    "cancel": "キャンセル",
-    "title": "お使いタイトル",
-    "description": "説明",
-    "reward": "報酬",
-    "pickupLocation": "受取場所",
-    "deliveryLocation": "配達場所",
-    "status": {
-      "pending": "受注待ち",
-      "accepted": "受注済み",
-      "completed": "完了",
-      "cancelled": "キャンセル済み"
-    },
-    "noRider": "現在受け手がいません。しばらくお待ちください",
-    "dispatching": "受け手をマッチング中...",
-    "manage": "お使い管理",
-    "searchOrder": "注文を検索",
-    "cost": "費用",
-    "statePending": "受注待ち",
-    "stateAccepted": "受注済み",
-    "stateInProgress": "進行中",
-    "stateCompleted": "完了",
-    "stateCancelled": "キャンセル済み",
-    "stateAppealing": "申し立て中",
-    "noData": "お使い注文がありません",
-    "completeConfirm": "この注文を完了しますか？",
-    "cancelConfirm": "この注文をキャンセルしますか？"
+    "deletePlateConfirm": "掲示板を削除",
+    "@review": "needs-native-review"
   },
   "user": {
     "login": "ログイン",
@@ -198,7 +169,40 @@
     "allPermissions": "全権限",
     "managePosts": "投稿、コメント、掲示板を管理",
     "manageActivities": "活動、お知らせ、広告を管理",
-    "basicBrowse": "基本閲覧権限"
+    "basicBrowse": "基本閲覧権限",
+    "@review": "needs-native-review"
+  },
+  "errand": {
+    "create": "お使い依頼を投稿",
+    "accept": "受注",
+    "complete": "完了",
+    "cancel": "キャンセル",
+    "title": "お使いタイトル",
+    "description": "説明",
+    "reward": "報酬",
+    "pickupLocation": "受取場所",
+    "deliveryLocation": "配達場所",
+    "status": {
+      "pending": "受注待ち",
+      "accepted": "受注済み",
+      "completed": "完了",
+      "cancelled": "キャンセル済み"
+    },
+    "noRider": "現在受け手がいません。しばらくお待ちください",
+    "dispatching": "受け手をマッチング中...",
+    "manage": "お使い管理",
+    "searchOrder": "注文を検索",
+    "cost": "費用",
+    "statePending": "受注待ち",
+    "stateAccepted": "受注済み",
+    "stateInProgress": "進行中",
+    "stateCompleted": "完了",
+    "stateCancelled": "キャンセル済み",
+    "stateAppealing": "申し立て中",
+    "noData": "お使い注文がありません",
+    "completeConfirm": "この注文を完了しますか？",
+    "cancelConfirm": "この注文をキャンセルしますか？",
+    "@review": "needs-native-review"
   },
   "trade": {
     "publish": "商品を出品",
@@ -222,7 +226,8 @@
     "takeDown": "非表示",
     "putUp": "表示",
     "stateChangeConfirm": "商品を{action}しますか",
-    "actionConfirm": "確認"
+    "actionConfirm": "確認",
+    "@review": "needs-native-review"
   },
   "social": {
     "party": "飲み会",
@@ -335,7 +340,8 @@
     "accepter": "受注者",
     "complete": "完了",
     "cancelConfirm": "この注文をキャンセルしますか？",
-    "cancelSuccess": "キャンセル済み"
+    "cancelSuccess": "キャンセル済み",
+    "@review": "needs-native-review"
   },
   "payment": {
     "pay": "支払い",
@@ -422,7 +428,8 @@
     "balancePaySaveFailed": "残高決済設定の読み込みに失敗",
     "keyUploaded": "秘密鍵ファイルをアップロードしました",
     "keyUploadFailed": "秘密鍵のアップロードに失敗",
-    "testFailed": "テスト失敗"
+    "testFailed": "テスト失敗",
+    "@review": "needs-native-review"
   },
   "course": {
     "import": "時間割をインポート",
@@ -430,14 +437,16 @@
     "today": "今日",
     "week": "今週",
     "noCourse": "今日は授業がありません",
-    "nextCourse": "次の授業"
+    "nextCourse": "次の授業",
+    "@review": "needs-native-review"
   },
   "ai": {
     "chat": "AI チャット",
     "search": "AI 検索",
     "examine": "AI クイズ",
     "tokenInsufficient": "AI トークンが不足しています",
-    "serviceUnavailable": "AI サービスは一時利用できません"
+    "serviceUnavailable": "AI サービスは一時利用できません",
+    "@review": "needs-native-review"
   },
   "validation": {
     "required": "{field}は必須です",
@@ -445,7 +454,8 @@
     "tooShort": "{field}は{min}文字以上で入力してください",
     "invalid": "{field}の形式が正しくありません",
     "phoneInvalid": "電話番号の形式が正しくありません",
-    "emailInvalid": "メールアドレスの形式が正しくありません"
+    "emailInvalid": "メールアドレスの形式が正しくありません",
+    "@review": "needs-native-review"
   },
   "admin": {
     "appName": "肥哥キャンパス",
@@ -934,7 +944,8 @@
       "rollbackFailed": "ロールバック失敗",
       "noTrialVersion": "体験版がありません",
       "noOnlineVersion": "オンライン版がありません"
-    }
+    },
+    "@review": "needs-native-review"
   },
   "_flat": {}
 }

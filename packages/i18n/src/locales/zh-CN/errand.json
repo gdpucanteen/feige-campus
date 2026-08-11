@@ -1,0 +1,33 @@
+{
+  "errand": {
+    "create": "发布跑腿",
+    "accept": "接单",
+    "complete": "完成",
+    "cancel": "取消",
+    "title": "跑腿标题",
+    "description": "跑腿描述",
+    "reward": "跑腿费",
+    "pickupLocation": "取件地点",
+    "deliveryLocation": "送达地点",
+    "status": {
+      "pending": "待接单",
+      "accepted": "已接单",
+      "completed": "已完成",
+      "cancelled": "已取消"
+    },
+    "noRider": "暂无骑手接单，请稍后",
+    "dispatching": "正在为您匹配骑手...",
+    "manage": "跑腿管理",
+    "searchOrder": "搜索订单",
+    "cost": "费用",
+    "statePending": "待接单",
+    "stateAccepted": "已接单",
+    "stateInProgress": "进行中",
+    "stateCompleted": "已完成",
+    "stateCancelled": "已取消",
+    "stateAppealing": "申诉中",
+    "noData": "暂无跑腿订单",
+    "completeConfirm": "确定完成此订单吗？",
+    "cancelConfirm": "确定取消此订单吗？"
+  }
+}
