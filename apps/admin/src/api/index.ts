@@ -53,6 +53,7 @@ export {
   courseImportApi,
   logApi,
   miniAppApi,
+  socialFeatureApi,
 } from './modules'
 
 // 汇总导出（向后兼容 default import）
@@ -63,7 +64,9 @@ import {
   ragApi, scoreApi, lotteryApi, ratingApi, rewardApi,
   taskOrderApi, admireApi, informApi, auxiliaryApi, operationApi,
   commonApi, pageBuilderApi, announcementApi, payConfigApi,
-  configApi, bbsConfigApi, riderApi, walletApi, courseImportApi, logApi, miniAppApi,
+  configApi, bbsConfigApi,
+  riderApi, walletApi, courseImportApi, logApi, miniAppApi,
+  socialFeatureApi,
 } from './modules'
 
 export const api = {
@@ -103,6 +106,7 @@ export const api = {
   wallet: walletApi,
   courseImport: courseImportApi,
   miniApp: miniAppApi,
+  socialFeature: socialFeatureApi,
 }
 
 export default api

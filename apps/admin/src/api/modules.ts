@@ -378,19 +378,19 @@ export const bbsConfigApi = {
 }
 
 // ============ 公告管理 API ============
+// FE-004修复: 公告 API 不再复用 signup API (kind=99)，改为独立 /v1/announcement/* 端点
+// 后端 ARCH-008 完成独立 announcement 表后即可对接
 export const announcementApi = {
   list: (params?: { page?: number; pageSize?: number; type?: number; state?: number }) =>
-    request<PageResult<unknown>>({ url: '/v1/operation/signup/list', params: { kind: 99, ...params } as Record<string, string | number | boolean | undefined> }),
+    request<PageResult<unknown>>({ url: '/v1/announcement/list', params: params as Record<string, string | number | boolean | undefined> | undefined }),
   create: (data: Record<string, unknown>) =>
-    request({ url: '/v1/operation/signup/create', method: 'POST', data: { kind: 99, ...data } }),
-  // A4修复: 新增 update 方法，编辑公告时调用而非重复 create
+    request({ url: '/v1/announcement/create', method: 'POST', data }),
   update: (id: string, data: Record<string, unknown>) =>
-    request({ url: `/v1/operation/signup/${id}`, method: 'PUT', data: { kind: 99, ...data } }),
-  // B7修复: publish 方法添加 state=1 参数，明确区分“更新”和“发布”操作
+    request({ url: `/v1/announcement/${id}`, method: 'PUT', data }),
   publish: (id: string) =>
-    request<void>({ url: `/v1/operation/signup/${id}`, method: 'PUT', data: { state: 1 } }),
+    request<void>({ url: `/v1/announcement/${id}/publish`, method: 'POST' }),
   delete: (id: string) =>
-    request<void>({ url: `/v1/operation/signup/${id}`, method: 'DELETE' }),
+    request<void>({ url: `/v1/announcement/${id}`, method: 'DELETE' }),
 }
 
 // ============ 支付配置 API ============
@@ -430,8 +430,9 @@ export const riderApi = {
 // ============ 钱包 API ============
 export const walletApi = {
   balance: () => request<number>({ url: '/v1/wallet/balance' }),
+  // FE-003修复: 金额改为 POST body 传参，避免出现在 URL 日志中
   withdraw: (amount: number, description?: string) =>
-    request<unknown>({ url: '/v1/wallet/withdraw', method: 'POST', params: { amount, description } }),
+    request<unknown>({ url: '/v1/wallet/withdraw', method: 'POST', data: { amount, description } }),
   // A6修复: records 支持 targetUserId 参数，查指定骑手流水而非当前管理员
   records: (page = 1, pageSize = 10, targetUserId?: string) =>
     request<PageResult<unknown>>({ url: '/v1/wallet/records', params: { page, pageSize, targetUserId } as Record<string, string | number | boolean | undefined> }),
@@ -457,6 +458,14 @@ export const courseImportApi = {
 export const logApi = {
   list: (params?: { page?: number; pageSize?: number; schoolId?: number }) =>
     request<unknown[]>({ url: '/v1/operation/record/list', params: { pageNum: params?.page || 1, pageSize: params?.pageSize || 20, schoolId: params?.schoolId || getCurrentSchoolId() } }),
+}
+
+// ============ 社交功能 API ============
+// P3-01 断链修复: 后端 SocialFeatureController 仅有用户端接口，管理端列表接口待后续迭代补充。
+// 仅保留后端已实现的端点，移除不存在的管理端调用以避免断链。
+export const socialFeatureApi = {
+  // 获取七日情侣信息（后端已实现 GET /v1/social/seven-day/info）
+  sevenDayInfo: () => request<unknown>({ url: '/v1/social/seven-day/info' }),
 }
 
 // ============ 小程序管理 API ============
