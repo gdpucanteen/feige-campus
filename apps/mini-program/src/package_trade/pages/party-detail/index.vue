@@ -1,7 +1,7 @@
 <template>
   <view class="party-detail">
     <CustomNavBar :title="t('组局详情')" show-back />
-    <view v-if="loading" class="detail-loading"><text>加载中...</text></view>
+    <view v-if="loading" class="detail-loading"><text>{{ t('加载中...') }}</text></view>
     <view v-else-if="detail" class="detail">
       <text class="detail__title">{{ detail.partyTitle || detail.title }}</text>
       <text class="detail__content">{{ detail.partyContent || detail.content }}</text>
@@ -23,7 +23,7 @@ import { partyApi } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
-const detail = ref<any>(null)
+const detail = ref<Record<string, unknown> | null>(null)
 const loading = ref(true)
 const id = ref('')
 useLoad((options) => { id.value = options?.id || ''; loadDetail() })

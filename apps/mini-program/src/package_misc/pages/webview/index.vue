@@ -47,12 +47,12 @@ useLoad((options) => {
       if (isAllowed.value) {
         url.value = decodedUrl
       } else {
-        console.warn('域名不在白名单中: t(', hostname)
+        console.warn('域名不在白名单中:', hostname)
       }
     } catch {
       // 非标准URL格式，可能是内部路径
       // 允许以 / 开头的内部路径
-      if (decodedUrl.startsWith(')/')) {
+      if (decodedUrl.startsWith('/')) {
         url.value = decodedUrl
         isAllowed.value = true
       } else {

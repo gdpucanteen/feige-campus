@@ -45,7 +45,7 @@
 
     <!-- 购买按钮 -->
     <view class="recharge-page__submit-wrap">
-      <text class="recharge-page__submit-tip">购买即同意《增值服务说明》，如有问题可联系小程序客服</text>
+      <text class="recharge-page__submit-tip">{{ t('购买即同意《增值服务说明》，如有问题可联系小程序客服') }}</text>
       <button class="recharge-page__submit" :loading="loading" @tap="handleRecharge">{{ t('立 即 购 买') }}</button>
     </view>
 
@@ -101,8 +101,8 @@ interface WxPayParams {
   timeStamp?: string
   nonceStr?: string
   paySign?: string
-  package?: string
-  prepayId?: string
+  pkg?: string
+  payNumber?: string
   signType?: string
 }
 
@@ -145,25 +145,24 @@ const handleRecharge = async () => {
   const item = rechargeList[selectedIndex.value]
   loading.value = true
   try {
-    const orderNum = `RC${Date.now()}${Math.floor(Math.random() * 1000)}`
-    const payResult = await paymentApi.paymentByMiniApp({
+    const payResult = await paymentApi.create({
       appId: '',
+      bizType: 'RECHARGE',
       amount: item.payNum,
-      orderNum,
-      description: `充值${item.coinNum}资源点`,
+      description: t('充值') + item.coinNum + t('资源点'),
     }) as WxPayParams
 
     // 调用微信支付
-    if (payResult?.timeStamp && payResult?.nonceStr && payResult?.paySign && (payResult['package'] || payResult?.prepayId)) {
+    if (payResult?.timeStamp && payResult?.nonceStr && payResult?.paySign && payResult?.pkg) {
       await Taro.requestPayment({
         timeStamp: payResult.timeStamp,
         nonceStr: payResult.nonceStr,
-        package: payResult['package'] || `prepay_id=${payResult.prepayId}`,
+        package: payResult.pkg,
         signType: (payResult.signType || 'RSA') as 'RSA' | 'HMAC-SHA256' | 'MD5',
         paySign: payResult.paySign,
       })
-      // 充值token
-      await aiApi.rechargeToken(item.coinNum, orderNum)
+      // 充值token — 使用后端生成的订单号
+      await aiApi.rechargeToken(item.coinNum, payResult.payNumber)
       Taro.showToast({ title: t('充值成功'), icon: 'success' })
       await loadBalance()
     } else {

@@ -1,8 +1,21 @@
-/** Secondhand API (SecondhandController - 6端点) + SecondHand Chat API (SecondHandChatController - 4端点) */
+/**
+ * Secondhand API (SecondhandController - 7端点) + SecondHand Chat API (SecondHandChatController - 4端点)
+ *
+ * T5.1/T5.2 修复: 新增 createOrder 接口，金额/orderNum 全部由服务端产出，客户端仅传 itemId
+ * 契约: POST /v1/secondhand/order { itemId } → { orderNum, amount, title, itemId }
+ */
 import { request, type PageResult } from './core'
 import type { SecondhandVO } from '@feige/shared-types'
 
 export type { SecondhandVO }
+
+/** 二手下单响应 — 金额/订单号均由服务端产出 */
+export interface SecondhandOrderResult {
+  orderNum: string
+  amount: number
+  title: string
+  itemId: string
+}
 
 export const secondhandApi = {
   list: (params: Record<string, string | number | boolean | undefined>) =>
@@ -17,6 +30,9 @@ export const secondhandApi = {
     request<PageResult<unknown>>({ url: '/v1/secondhand/my', params }),
   categories: () =>
     request<unknown[]>({ url: '/v1/secondhand/categories' }),
+  /** T5.1: 创建二手订单 — 仅传 itemId，金额/订单号由服务端产出 */
+  createOrder: (itemId: string) =>
+    request<SecondhandOrderResult>({ url: '/v1/secondhand/order', method: 'POST', data: { itemId } }),
 }
 
 export const secondhandChatApi = {

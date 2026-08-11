@@ -51,7 +51,7 @@
           <text class="party-card__place">📍 {{ item.address || t('未知') }}</text>
         </view>
       </view>
-      <view v-if="loading" class="loading-text"><text>加载中...</text></view>
+      <view v-if="loading" class="loading-text"><text>{{ t('加载中...') }}</text></view>
       <view v-else-if="!hasMore && list.length > 0" class="loading-text"><text>{{ t('没有更多了') }}</text></view>
     </scroll-view>
   </view>

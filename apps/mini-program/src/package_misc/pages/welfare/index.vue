@@ -13,16 +13,16 @@
 
     <!-- 福利列表 -->
     <view class="welfare-page__list">
-      <view v-if="loading && welfareList.length === 0" class="welfare-page__loading">加载中...</view>
+      <view v-if="loading && welfareList.length === 0" class="welfare-page__loading">{{ t('加载中...') }}</view>
       <view v-if="!loading && welfareList.length === 0" class="welfare-page__empty">{{ t('暂无可领取物品') }}</view>
 
       <view v-for="item in welfareList" :key="item.id" class="welfare-page__card">
         <view class="welfare-page__card-info">
           <text class="welfare-page__card-name">{{ item.name }}</text>
-          <text class="welfare-page__card-desc">介绍：{{ item.introduction }}</text>
+          <text class="welfare-page__card-desc">{{ t('介绍') }}：{{ item.introduction }}</text>
           <view class="welfare-page__card-meta">
-            <text>库存：{{ (item.totalNum || 0) - (item.exchangedNum || 0) }}/{{ item.totalNum || 0 }}</text>
-            <text v-if="item.deadline">截止：{{ item.deadline }}</text>
+            <text>{{ t('库存') }}：{{ (item.totalNum || 0) - (item.exchangedNum || 0) }}/{{ item.totalNum || 0 }}</text>
+            <text v-if="item.deadline">{{ t('截止') }}：{{ item.deadline }}</text>
           </view>
         </view>
         <view class="welfare-page__card-action">
@@ -43,7 +43,7 @@
     <!-- 领取弹窗 -->
     <view v-if="claimModalVisible" class="welfare-page__modal" @tap="claimModalVisible = false">
       <view class="welfare-page__modal-content" @tap.stop>
-        <text class="welfare-page__modal-title">领取「{{ currentItem?.name }}」</text>
+        <text class="welfare-page__modal-title">{{ t('领取') }}「{{ currentItem?.name }}」</text>
         <view class="welfare-page__modal-form">
           <view class="welfare-page__modal-item">
             <text>{{ t('收货人') }}</text>

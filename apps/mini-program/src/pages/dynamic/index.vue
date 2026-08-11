@@ -138,8 +138,8 @@
             </view>
             <view style="display: flex; gap: 16rpx">
               <view style="flex: 1">
-                <text style="font-size: 30rpx; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">{{ item.title }}</text>
-                <text v-if="item.summary" style="font-size: 24rpx; color: #999; margin-top: 8rpx; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">{{ item.summary }}</text>
+                <text style="font-size: 30rpx; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">{{ item.title }}</text>
+                <text v-if="item.summary" style="font-size: 24rpx; color: #999; margin-top: 8rpx; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">{{ item.summary }}</text>
               </view>
               <image v-if="block.props.showImage && item.coverImage" :src="item.coverImage" mode="aspectFill" style="width: 120rpx; height: 120rpx; border-radius: 12rpx; flex-shrink: 0" />
             </view>
@@ -166,7 +166,7 @@
                   <text v-else style="font-size: 48rpx">📦</text>
                 </view>
                 <view style="padding: 16rpx">
-                  <text style="font-size: 26rpx; font-weight: 600; display: block; overflow: hidden; textOverflow: ellipsis; whiteSpace: nowrap">{{ item.title }}</text>
+                  <text style="font-size: 26rpx; font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ item.title }}</text>
                   <view style="display: flex; align-items: center; justify-content: space-between; margin-top: 8rpx">
                     <text v-if="block.props.showPrice" style="font-size: 30rpx; color: #ff4d4f; font-weight: bold">¥{{ item.price }}</text>
                     <text v-if="block.props.showTag && item.tag" style="font-size: 20rpx; color: #ff4d4f; border: 1rpx solid #ff4d4f; padding: 2rpx 8rpx; border-radius: 4rpx">{{ item.tag }}</text>
@@ -193,7 +193,7 @@
 
         <!-- 倒计时 -->
         <view v-else-if="block.type === 'countdown'" :style="{ background: 'linear-gradient(135deg, ' + (block.props.bgColor || '#4f46e5') + ', ' + (block.props.bgColor || '#6366f1') + ')', color: block.props.textColor || '#fff', textAlign: 'center', padding: (block.props.paddingTop || 12) * 2 + 'rpx 32rpx', borderRadius: (block.props.borderRadius || 8) * 2 + 'rpx' }">
-          <text style="font-size: (block.props.fontSize || 16) * 2 + 'rpx'; font-weight: 600; opacity: 0.9; display: block; margin-bottom: 16rpx">{{ block.props.label }}</text>
+          <text :style="{ fontSize: (block.props.fontSize || 16) * 2 + 'rpx', fontWeight: 600, opacity: 0.9, display: 'block', marginBottom: '16rpx' }">{{ block.props.label }}</text>
           <view style="display: flex; align-items: center; justify-content: center">
             <view style="display: flex; flex-direction: column; align-items: center">
               <view style="background: rgba(255,255,255,0.2); border-radius: 12rpx; padding: 8rpx 20rpx; min-width: 72rpx">
@@ -847,7 +847,7 @@ const startCountdown = (block: BlockData) => {
       hours: String(h).padStart(2, '0'),
       minutes: String(m).padStart(2, '0'),
       seconds: String(s).padStart(2, '0'),
-      text: (d > 0 ? d + '天 ' : '') + String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0'),
+      text: (d > 0 ? d + t('天') + ' ' : '') + String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0'),
     }
   }
   update()

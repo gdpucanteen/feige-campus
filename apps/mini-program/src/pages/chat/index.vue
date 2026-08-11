@@ -2,9 +2,14 @@
   <view class="chat-page">
     <CustomNavBar :title="chaterInfo.nickName || t('聊天')" show-back />
 
+    <!-- T5.6: 实时连接状态提示 -->
+    <view v-if="wsState !== 'connected'" class="chat-page__ws-status">
+      <text>{{ wsState === 'connecting' ? t('连接中...') : t('正在重连...') }}</text>
+    </view>
+
     <!-- 订单跳转条（跑腿订单聊天） -->
     <view v-if="orderId" class="chat-page__order-bar" @tap="goOrderDetail">
-      <text>📋 点击查看订单详情</text>
+      <text>📋 {{ t('点击查看订单详情') }}</text>
       <text class="chat-page__order-arrow">›</text>
     </view>
 
@@ -20,7 +25,7 @@
     >
       <!-- 全部历史消息提示 -->
       <view v-if="noMoreHistory" class="chat-page__divider">
-        <text>— 全部历史消息已加载 —</text>
+        <text>— {{ t('全部历史消息已加载') }} —</text>
       </view>
 
       <!-- 消息气泡 -->
@@ -69,7 +74,7 @@
 
       <!-- 加载状态 -->
       <view v-if="loadingHistory" class="chat-page__loading">
-        <text>加载中...</text>
+        <text>{{ t('加载中...') }}</text>
       </view>
     </scroll-view>
 
@@ -98,6 +103,7 @@ import Taro, { useLoad, useDidShow, useDidHide } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { chatApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useChatWebSocket, type WsMessage } from '@/composables/useChatWebSocket'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -109,6 +115,25 @@ interface ChatMessage {
 }
 
 const auth = useAuthStore()
+
+// T5.6: IM 实时通道 — WebSocket 接收新消息
+const onWsMessage = (msg: WsMessage) => {
+  if (msg.type === 'chat_message') {
+    const newMsg = msg.data as unknown as ChatMessage
+    // 仅接收当前聊天对象的消息
+    if (newMsg.senderId === chaterInfo.value.userId || newMsg.senderId === currentUserId.value) {
+      messageList.value.push(newMsg)
+      nextTick(() => scrollToBottom())
+    }
+  }
+}
+
+// T5.6: 重连后拉取离线消息
+const onWsReconnect = () => {
+  loadMessages()
+}
+
+const { connectionState: wsState, connect: wsConnect, disconnect: wsDisconnect } = useChatWebSocket(onWsMessage, onWsReconnect)
 
 // D27修复: 安全解码函数，防止畸形URL参数导致崩溃
 const safeDecode = (str: string): string => {
@@ -147,8 +172,8 @@ const currentUserName = computed(() => auth.user?.nickname || '')
 useLoad((options) => {
   // 解析参数
   chaterInfo.value.userId = options?.userId || ''
-    chaterInfo.value.nickName = options?.nickName ? safeDecode(options.nickName) : ''
-    chaterInfo.value.headimgUrl = options?.headimgUrl ? safeDecode(options.headimgUrl) : ''
+  chaterInfo.value.nickName = options?.nickName ? safeDecode(options.nickName) : ''
+  chaterInfo.value.headimgUrl = options?.headimgUrl ? safeDecode(options.headimgUrl) : ''
   orderId.value = options?.orderId || ''
 
   if (!chaterInfo.value.userId) {
@@ -178,6 +203,8 @@ useDidShow(() => {
   if (chaterInfo.value.userId) {
     chatApi.markRead(chaterInfo.value.userId).catch(() => { /* 标记已读失败不影响主流程 */ })
   }
+  // T5.6: 页面显示时连接 WebSocket
+  wsConnect()
 })
 
 useDidHide(() => {
@@ -185,6 +212,8 @@ useDidHide(() => {
   if (chaterInfo.value.userId) {
     chatApi.markRead(chaterInfo.value.userId).catch(() => { /* 标记已读失败不影响主流程 */ })
   }
+  // T5.6: 页面隐藏时断开 WebSocket
+  wsDisconnect()
 })
 
 /** 加载消息列表 */
@@ -328,9 +357,9 @@ const formatTime = (timeStr: string): string => {
   // 昨天：通过日期对象比较，正确处理跨月
   const yesterday = new Date(now)
   yesterday.setDate(yesterday.getDate() - 1)
-  if (D === yesterday.getDate() && M === yesterday.getMonth() + 1 && Y === yesterday.getFullYear()) return `昨天 ${hh}:${mm}`
-  if (Y === nY) return `${M}月${D}日 ${hh}:${mm}`
-  return `${Y}年${M}月${D}日 ${hh}:${mm}`
+  if (D === yesterday.getDate() && M === yesterday.getMonth() + 1 && Y === yesterday.getFullYear()) return `${t('昨天')} ${hh}:${mm}`
+  if (Y === nY) return `${M}${t('月')}${D}${t('日')} ${hh}:${mm}`
+  return `${Y}${t('年')}${M}${t('月')}${D}${t('日')} ${hh}:${mm}`
 }
 
 /** 跳转订单详情 */
@@ -364,6 +393,15 @@ const goOrderDetail = () => {
   &__order-arrow {
     font-size: 32rpx;
     color: #4f46e5;
+  }
+
+  &__ws-status {
+    text-align: center;
+    padding: 8rpx 24rpx;
+    font-size: 22rpx;
+    color: #999;
+    background: #fffbe6;
+    border-bottom: 1rpx solid #fff1cc;
   }
 
   &__messages {

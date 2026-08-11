@@ -9,8 +9,8 @@
 
     <!-- 操作按钮 -->
     <view class="action-bar">
-      <text class="action-text">已报名 {{ appliedCount }} 人</text>
-      <text class="action-text">已确认 {{ confirmedCount }} 人</text>
+      <text class="action-text">{{ t('已报名') }} {{ appliedCount }} {{ t('人') }}</text>
+      <text class="action-text">{{ t('已确认') }} {{ confirmedCount }} {{ t('人') }}</text>
       <view class="delete-btn" @tap="handleDeleteParty">{{ t('删除组局') }}</view>
     </view>
 
@@ -20,7 +20,7 @@
         <image :src="item.headimgUrl || defaultAvatar" class="member-avatar" mode="aspectFill" />
         <view class="member-info">
           <text class="member-name">{{ item.nickName || t('用户') + item.userId }}</text>
-          <text class="member-time">报名时间 {{ formatTime(item.joinTime) }}</text>
+          <text class="member-time">{{ t('报名时间') }} {{ formatTime(item.joinTime) }}</text>
         </view>
         <view class="member-actions">
           <view v-if="item.state === 1" class="confirm-btn" @tap="handleApprove(item)">{{ t('确认') }}</view>
@@ -29,7 +29,7 @@
         </view>
       </view>
       <view v-if="list.length === 0" class="empty"><text>{{ t('暂无报名人员') }}</text></view>
-      <view v-if="loading" class="loading-text"><text>加载中...</text></view>
+      <view v-if="loading" class="loading-text"><text>{{ t('加载中...') }}</text></view>
       <view v-else-if="!hasMore && list.length > 0" class="loading-text"><text>{{ t('没有更多了') }}</text></view>
     </scroll-view>
   </view>
@@ -100,8 +100,8 @@ const handleApprove = async (item: ApplicantItem) => {
 
 const handleReject = async (item: ApplicantItem) => {
   Taro.showModal({
-    title: t('确认踢出? t('),
-    content: `确定要踢出 ${item.nickName || t(')该用户')} 吗?`,
+    title: t('确认踢出?'),
+    content: `确定要踢出 ${item.nickName || t('该用户')} 吗?`,
     success: async (res) => {
       if (res.confirm) {
         try {

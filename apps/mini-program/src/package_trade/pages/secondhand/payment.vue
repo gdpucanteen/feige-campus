@@ -2,7 +2,7 @@
   <view class="sh-pay">
     <CustomNavBar :title="t('订单支付')" show-back />
     <view v-if="orderInfo" class="sh-pay__container">
-      <!-- 金额展示 -->
+      <!-- 金额展示 — 来自服务端，非 URL 参数 -->
       <view class="sh-pay__amount-section">
         <text class="sh-pay__amount-label">{{ t('支付金额') }}</text>
         <text class="sh-pay__amount">¥{{ orderInfo.amount }}</text>
@@ -32,79 +32,92 @@
       <!-- 支付按钮 -->
       <view class="sh-pay__submit">
         <button class="sh-pay__submit-btn" :disabled="paying" @tap="handlePay">
-          {{ paying ? t('支付处理中...') : `确认支付 ¥${orderInfo.amount}` }}
+          {{ paying ? t('支付处理中...') : `${t('确认支付')} ¥${orderInfo.amount}` }}
         </button>
       </view>
       <!-- 安全提示 -->
       <view class="sh-pay__notice">
-        <text>🔒 支付过程受到加密保护，请放心支付</text>
+        <text>🔒 {{ t('支付过程受到加密保护，请放心支付') }}</text>
       </view>
     </view>
+    <view v-else-if="loadingOrder" class="sh-pay__loading">
+      <text>{{ t('加载中...') }}</text>
+    </view>
     <view v-else class="sh-pay__loading">
-      <text>加载中...</text>
+      <text>{{ t('订单创建失败') }}</text>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
+/**
+ * T5.1/T5.2 重写: 支付页仅从 URL 读取 itemId，
+ * 金额/订单号全部由服务端 createOrder 接口产出，
+ * 支付也仅传 secondHandId，杜绝客户端篡改金额。
+ */
 import { ref } from 'vue'
 import Taro, { useLoad, useRouter } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { paymentApi } from '@/services/api'
+import { secondhandApi, paymentApi } from '@/services/api'
+import type { SecondhandOrderResult, WxPayParams } from '@/services/api'
 import { useI18n } from 'vue-i18n'
+
 const { t } = useI18n()
 const router = useRouter()
-interface OrderInfo {
-  orderNum: string
-  amount: number
-  secondHandId: string
-  title: string
-}
-interface WxPayResult {
-  paySign?: string
-  timeStamp?: string
-  nonceStr?: string
-  package?: string
-  signType?: string
-}
 
-const orderInfo = ref<OrderInfo | null>(null)
+/** 服务端返回的订单信息 — 金额/订单号均由服务端产出 */
+const orderInfo = ref<SecondhandOrderResult | null>(null)
+const loadingOrder = ref(true)
 const payMethod = ref('wechat')
 const paying = ref(false)
+const itemId = ref('')
 
 useLoad(() => {
-  const { orderNum, amount, secondHandId, title } = router.params
-  if (orderNum && amount) {
-    orderInfo.value = {
-      orderNum,
-      amount: Number(amount),
-      secondHandId: secondHandId || '',
-      title: title ? (() => { try { return decodeURIComponent(title) } catch { return title } })() : '',
-    }
-  } else {
+  // T5.2: URL 只允许携带 itemId，不再接收 amount/orderNum/title
+  const { itemId: urlItemId } = router.params
+  if (!urlItemId) {
     Taro.showToast({ title: t('参数错误'), icon: 'none' })
     setTimeout(() => Taro.navigateBack(), 1500)
+    return
   }
+  itemId.value = urlItemId
+  createOrder()
 })
+
+/** T5.1: 调用服务端创建订单，获取金额/订单号 */
+const createOrder = async () => {
+  loadingOrder.value = true
+  try {
+    orderInfo.value = await secondhandApi.createOrder(itemId.value)
+  } catch {
+    Taro.showToast({ title: t('订单创建失败'), icon: 'none' })
+  } finally {
+    loadingOrder.value = false
+  }
+}
 
 const selectMethod = (method: string) => { payMethod.value = method }
 
+/** T5.2: 支付 — 仅传 secondHandId，金额由服务端按商品价收取 */
 const handlePay = async () => {
   if (paying.value || !orderInfo.value) return
   paying.value = true
   try {
-    const payRes = await paymentApi.paymentForSecondHand({
-      appId: '',
-      amount: orderInfo.value.amount,
-      orderNum: orderInfo.value.orderNum,
-      secondHandId: orderInfo.value.secondHandId,
-    }) as WxPayResult
+    // 获取小程序 appId（H5 环境为空字符串，后端会降级处理）
+    let appId = ''
+    try {
+      const accountInfo = Taro.getAccountInfoSync()
+      appId = accountInfo.miniProgram.appId
+    } catch {
+      // H5 环境无 getAccountInfoSync，appId 留空
+    }
+    const payRes = await paymentApi.paymentForSecondHand(itemId.value, appId) as WxPayParams
 
     if (payRes?.paySign) {
       await Taro.requestPayment({
         timeStamp: payRes.timeStamp || '',
         nonceStr: payRes.nonceStr || '',
-        package: payRes['package'] || '',
+        package: payRes.pkg || '',
         signType: (payRes.signType || 'RSA') as 'RSA' | 'HMAC-SHA256' | 'MD5',
         paySign: payRes.paySign,
       })

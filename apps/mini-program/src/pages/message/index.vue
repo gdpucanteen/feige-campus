@@ -29,13 +29,30 @@ import { chatApi } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
-const chatList = ref<Record<string, any>[]>([])
+interface ChatListItem {
+  chaterId: string
+  userId?: string
+  nickName?: string
+  headimgUrl?: string
+  lastMessage?: string
+  lastTime?: string
+  unread?: number
+  orderId?: string
+  isOpen?: number
+}
+
+const chatList = ref<ChatListItem[]>([])
 
 useDidShow(async () => {
-  try { chatList.value = (await chatApi.list()) as Record<string, any>[] } catch (e) { console.warn('加载聊天列表失败', e) }
+  try {
+    const res = await chatApi.list()
+    chatList.value = Array.isArray(res) ? (res as ChatListItem[]) : ((res as { list?: ChatListItem[] })?.list || [])
+  } catch {
+    Taro.showToast({ title: t('加载失败'), icon: 'none' })
+  }
 })
 
-const goChat = (item: any) => {
+const goChat = (item: ChatListItem) => {
   const userId = item.userId || item.chaterId
   if (!userId) return
   if (item.isOpen === 0) {

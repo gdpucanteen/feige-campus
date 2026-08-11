@@ -53,7 +53,7 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 const auth = useAuthStore()
 const activeTab = ref<'onsale' | 'sold' | 'bought'>('onsale')
-const list = ref<any[]>([])
+const list = ref<Record<string, unknown>[]>([])
 const page = ref(1)
 const hasMore = ref(true)
 const loading = ref(false)
@@ -75,17 +75,21 @@ const switchTab = (tab: 'onsale' | 'sold' | 'bought') => {
 const loadData = async (p: number) => {
   if (loading.value) return
   loading.value = true
+  // 竞态防护: 记录本次请求的 tab，完成后校验是否仍为当前 tab
+  const requestTab = activeTab.value
   try {
     const stateMap = { onsale: 0, sold: 2, bought: 3 }
-    const res = await secondhandApi.my({ page: p, pageSize: 10, schoolId: auth.schoolId, state: stateMap[activeTab.value] }) as { list: typeof list.value; hasMore: boolean; total?: number }
+    const res = await secondhandApi.my({ page: p, pageSize: 10, schoolId: auth.schoolId, state: stateMap[requestTab] }) as { list: typeof list.value; hasMore: boolean; total?: number }
+    // 若用户已切换到其他 tab，丢弃本次结果
+    if (requestTab !== activeTab.value) return
     list.value = p === 1 ? res.list : [...list.value, ...res.list]
     hasMore.value = res.hasMore
     page.value = p
     // 更新统计
     if (p === 1) {
-      if (activeTab.value === 'onsale') stats.onSale = res.total || 0
-      if (activeTab.value === 'sold') stats.sold = res.total || 0
-      if (activeTab.value === 'bought') stats.bought = res.total || 0
+      if (requestTab === 'onsale') stats.onSale = res.total || 0
+      if (requestTab === 'sold') stats.sold = res.total || 0
+      if (requestTab === 'bought') stats.bought = res.total || 0
     }
   } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }
   finally { loading.value = false }

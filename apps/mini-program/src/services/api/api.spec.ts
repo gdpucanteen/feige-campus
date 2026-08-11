@@ -266,23 +266,22 @@ describe('API 服务层', () => {
 
   // ============ Payment API ============
   describe('paymentApi', () => {
-    it('paymentByMiniApp 应发起 POST 并携带 appId/amount/orderNum', async () => {
-      const data = { appId: 'wx-app', amount: 9.9, orderNum: 'ORD001', description: '测试' }
-      await paymentApi.paymentByMiniApp(data)
+    it('create 应发起 POST 统一支付请求', async () => {
+      const data = { appId: 'wx-app', bizType: 'RECHARGE', amount: 9.9, description: '测试' }
+      await paymentApi.create(data)
       expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/payment/paymentByMiniApp',
+        url: '/v1/payment/create',
         method: 'POST',
         data,
       })
     })
 
-    it('paymentForSecondHand 应携带 secondHandId', async () => {
-      const data = { appId: 'wx-app', amount: 50, orderNum: 'ORD002', secondHandId: 'sh001' }
-      await paymentApi.paymentForSecondHand(data)
+    it('paymentForSecondHand 应调用统一入口并携带 bizType=SECONDHAND', async () => {
+      await paymentApi.paymentForSecondHand('sh001', 'wx-app')
       expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/payment/paymentForSecondHand',
+        url: '/v1/payment/create',
         method: 'POST',
-        data,
+        data: { appId: 'wx-app', bizType: 'SECONDHAND', bizId: 'sh001' },
       })
     })
 

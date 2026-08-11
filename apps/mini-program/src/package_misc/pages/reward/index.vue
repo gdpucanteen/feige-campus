@@ -9,7 +9,7 @@
         </view>
         <text class="reward-page__card-desc">{{ item.description }}</text>
         <view class="reward-page__card-footer">
-          <text class="reward-page__card-user">发布者: {{ item.nickname || t('匿名') }}</text>
+          <text class="reward-page__card-user">{{ t('发布者') }}: {{ item.nickname || t('匿名') }}</text>
           <text class="reward-page__card-state" :class="`reward-page__card-state--${item.state}`">
             {{ stateText(item.state) }}
           </text>
@@ -19,7 +19,7 @@
         <text style="font-size: 80rpx">💰</text>
         <text class="reward-page__empty-text">{{ t('暂无悬赏任务') }}</text>
       </view>
-      <view v-if="hasMore && list.length > 0" class="reward-page__more"><text>加载更多...</text></view>
+      <view v-if="hasMore && list.length > 0" class="reward-page__more"><text>{{ t('加载更多...') }}</text></view>
     </scroll-view>
     <!-- 发布悬赏 FAB -->
     <view class="reward-page__fab" @tap="goPublish">

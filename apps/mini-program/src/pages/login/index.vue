@@ -6,18 +6,65 @@
       <text class="login-page__title">{{ t('肥哥校园') }}</text>
       <text class="login-page__subtitle">{{ t('让校园生活更精彩') }}</text>
     </view>
-    <view class="login-page__actions">
+
+    <!-- 小程序: 微信一键登录 -->
+    <view v-if="isMiniProgram" class="login-page__actions">
       <button class="login-page__btn login-page__btn--primary" :loading="loading" @tap="handleWxLogin">{{ t('微信一键登录') }}</button>
     </view>
+
+    <!-- H5: 手机号 + 验证码登录 -->
+    <view v-else class="login-page__actions">
+      <view class="login-page__form">
+        <input
+          v-model="phoneNumber"
+          class="login-page__input"
+          type="number"
+          :placeholder="t('请输入手机号')"
+          maxlength="11"
+        />
+        <view class="login-page__code-row">
+          <input
+            v-model="smsCode"
+            class="login-page__input login-page__input--code"
+            type="number"
+            :placeholder="t('验证码')"
+            maxlength="6"
+          />
+          <view
+            class="login-page__send-btn"
+            :class="{ 'login-page__send-btn--disabled': countdown > 0 || !canSendCode }"
+            @tap="handleSendCode"
+          >
+            <text>{{ countdown > 0 ? `${countdown}s` : t('发送验证码') }}</text>
+          </view>
+        </view>
+        <button
+          class="login-page__btn login-page__btn--primary"
+          :loading="loading"
+          :disabled="!canLogin"
+          @tap="handlePhoneLogin"
+        >{{ t('登录') }}</button>
+      </view>
+    </view>
+
     <view class="login-page__footer">
-      <text class="login-page__agreement">登录即代表同意《用户协议》和《隐私政策》</text>
+      <text class="login-page__agreement">{{ t('登录即代表同意《用户协议》和《隐私政策》') }}</text>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
-import Taro from '@tarojs/taro'
+/**
+ * T5.5 修复: h5 端登录链路断裂
+ *
+ * 根因: Taro.login() 是微信小程序 API，H5 环境不可用
+ * 修复:
+ *  - 小程序环境: 保持 Taro.login() + wxLogin 流程
+ *  - H5 环境: 使用手机号 + 短信验证码登录（phoneLogin 接口）
+ *  - H5 微信浏览器环境: 支持 WeChat OAuth 网页授权回调
+ */
+import { ref, computed, onUnmounted } from 'vue'
+import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { authApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -26,6 +73,21 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 const loading = ref(false)
 const auth = useAuthStore()
+
+/** 环境检测 */
+const env = Taro.getEnv()
+const isMiniProgram = env === Taro.ENV_TYPE.WEAPP
+
+/** H5 手机登录表单状态 */
+const phoneNumber = ref('')
+const smsCode = ref('')
+const countdown = ref(0)
+let countdownTimer: ReturnType<typeof setInterval> | null = null
+
+/** 手机号格式校验 */
+const isPhoneValid = computed(() => /^1[3-9]\d{9}$/.test(phoneNumber.value))
+const canSendCode = computed(() => isPhoneValid.value && countdown.value === 0)
+const canLogin = computed(() => isPhoneValid.value && smsCode.value.length === 6)
 
 interface WxLoginResult {
   userId: string
@@ -36,11 +98,11 @@ interface WxLoginResult {
   schoolId?: number
 }
 
+/** 小程序微信登录 */
 const handleWxLogin = async () => {
   loading.value = true
   try {
     const { code } = await Taro.login()
-    // 修复Bug#60: 移除 any 类型，使用明确的接口类型
     const result = await authApi.wxLogin(code) as WxLoginResult
     auth.login({
       user: { id: result.userId, nickname: result.nickname || t('校园用户'), avatarUrl: result.avatarUrl, gender: 0, score: 0 },
@@ -50,13 +112,133 @@ const handleWxLogin = async () => {
     Taro.showToast({ title: t('登录成功'), icon: 'success' })
     setTimeout(() => Taro.navigateBack(), 1000)
   } catch (err) {
-    // 修复Bug#60: 区分不同错误类型给出更友好的提示
     const errorMsg = err instanceof Error ? err.message : t('登录失败')
     Taro.showToast({ title: errorMsg, icon: 'none' })
   } finally {
     loading.value = false
   }
 }
+
+/** H5: 发送短信验证码 */
+const handleSendCode = async () => {
+  if (!canSendCode.value) return
+  try {
+    // 获取 RSA 公钥并加密手机号
+    const publicKey = await authApi.getPublicKey() as string
+    const encryptedPhone = await rsaEncrypt(phoneNumber.value, publicKey)
+    await authApi.sendSmsCode(encryptedPhone)
+    Taro.showToast({ title: t('验证码已发送'), icon: 'none' })
+    // 启动倒计时
+    countdown.value = 60
+    countdownTimer = setInterval(() => {
+      countdown.value--
+      if (countdown.value <= 0 && countdownTimer) {
+        clearInterval(countdownTimer)
+        countdownTimer = null
+      }
+    }, 1000)
+  } catch (err) {
+    const errorMsg = err instanceof Error ? err.message : t('发送失败')
+    Taro.showToast({ title: errorMsg, icon: 'none' })
+  }
+}
+
+/** H5: 手机号 + 验证码登录 */
+const handlePhoneLogin = async () => {
+  if (!canLogin.value) return
+  loading.value = true
+  try {
+    const publicKey = await authApi.getPublicKey() as string
+    const encryptedPhone = await rsaEncrypt(phoneNumber.value, publicKey)
+    const result = await authApi.phoneLogin(encryptedPhone, smsCode.value) as WxLoginResult
+    auth.login({
+      user: { id: result.userId, nickname: result.nickname || t('校园用户'), avatarUrl: result.avatarUrl, gender: 0, score: 0 },
+      accessToken: result.accessToken, refreshToken: result.refreshToken,
+      schoolId: result.schoolId || 1,
+    })
+    Taro.showToast({ title: t('登录成功'), icon: 'success' })
+    setTimeout(() => Taro.navigateBack(), 1000)
+  } catch (err) {
+    const errorMsg = err instanceof Error ? err.message : t('登录失败')
+    Taro.showToast({ title: errorMsg, icon: 'none' })
+  } finally {
+    loading.value = false
+  }
+}
+
+/**
+ * RSA 加密（H5 环境使用 Web Crypto API）
+ * 将 PEM 格式公钥转为 CryptoKey，然后 RSA-OAEP 加密
+ */
+async function rsaEncrypt(plainText: string, publicKeyBase64: string): Promise<string> {
+  // 将 base64 公钥转为 ArrayBuffer
+  const binaryString = atob(publicKeyBase64)
+  const bytes = new Uint8Array(binaryString.length)
+  for (let i = 0; i < binaryString.length; i++) {
+    bytes[i] = binaryString.charCodeAt(i)
+  }
+
+  // 导入公钥 (SPKI 格式)
+  const cryptoKey = await crypto.subtle.importKey(
+    'spki',
+    bytes.buffer,
+    { name: 'RSA-OAEP', hash: 'SHA-256' },
+    false,
+    ['encrypt']
+  )
+
+  // 加密
+  const encoded = new TextEncoder().encode(plainText)
+  const encrypted = await crypto.subtle.encrypt(
+    { name: 'RSA-OAEP' },
+    cryptoKey,
+    encoded
+  )
+
+  // 转为 base64
+  const encryptedBytes = new Uint8Array(encrypted)
+  let result = ''
+  for (let i = 0; i < encryptedBytes.length; i++) {
+    result += String.fromCharCode(encryptedBytes[i])
+  }
+  return btoa(result)
+}
+
+/** H5: 检查 URL 中是否有微信 OAuth 回调 code */
+useLoad(() => {
+  if (!isMiniProgram) {
+    // H5 微信 OAuth 回调: URL 中会携带 code 参数
+    const urlParams = new URLSearchParams(window.location.search)
+    const wxCode = urlParams.get('code')
+    if (wxCode) {
+      handleWxOAuthCallback(wxCode)
+    }
+  }
+})
+
+/** H5 微信 OAuth 回调处理 */
+const handleWxOAuthCallback = async (code: string) => {
+  loading.value = true
+  try {
+    const result = await authApi.wxLogin(code) as WxLoginResult
+    auth.login({
+      user: { id: result.userId, nickname: result.nickname || t('校园用户'), avatarUrl: result.avatarUrl, gender: 0, score: 0 },
+      accessToken: result.accessToken, refreshToken: result.refreshToken,
+      schoolId: result.schoolId || 1,
+    })
+    Taro.showToast({ title: t('登录成功'), icon: 'success' })
+    setTimeout(() => Taro.navigateBack(), 1000)
+  } catch (err) {
+    const errorMsg = err instanceof Error ? err.message : t('登录失败')
+    Taro.showToast({ title: errorMsg, icon: 'none' })
+  } finally {
+    loading.value = false
+  }
+}
+
+onUnmounted(() => {
+  if (countdownTimer) clearInterval(countdownTimer)
+})
 </script>
 
 <style lang="scss">
@@ -66,6 +248,19 @@ const handleWxLogin = async () => {
   &__title { font-size: 48rpx; font-weight: 700; color: #1a1a1a; margin-top: 24rpx; }
   &__subtitle { font-size: 28rpx; color: #999; margin-top: 8rpx; }
   &__actions { padding: 0 48rpx; }
+  &__form { display: flex; flex-direction: column; gap: 24rpx; }
+  &__input {
+    width: 100%; height: 88rpx; padding: 0 24rpx;
+    border: 2rpx solid #e5e5e5; border-radius: 12rpx; font-size: 30rpx;
+    box-sizing: border-box;
+    &--code { flex: 1; }
+  }
+  &__code-row { display: flex; gap: 16rpx; align-items: center; }
+  &__send-btn {
+    height: 88rpx; padding: 0 24rpx; display: flex; align-items: center; justify-content: center;
+    background: #4f46e5; color: #fff; border-radius: 12rpx; font-size: 26rpx; white-space: nowrap;
+    &--disabled { background: #ccc; }
+  }
   &__btn { width: 100%; height: 88rpx; border-radius: 44rpx; font-size: 32rpx; display: flex; align-items: center; justify-content: center; border: none; }
   &__btn--primary { background: #4f46e5; color: #fff; }
   &__footer { padding: 48rpx; text-align: center; }

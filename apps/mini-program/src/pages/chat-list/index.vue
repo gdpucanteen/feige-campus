@@ -107,12 +107,12 @@ const goChat = (item: ChatListItem) => {
 
 const onLongPress = (item: ChatListItem) => {
   Taro.showActionSheet({
-    itemList: ['删除会话'],
+    itemList: [t('删除会话')],
     success: (res) => {
       if (res.tapIndex === 0) {
         Taro.showModal({
           title: t('提示'),
-          content: `确定删除与「${item.nickName}」的会话吗？`,
+          content: t('确定删除与该用户的会话吗？'),
           success: async (modalRes) => {
             if (modalRes.confirm) {
               try {
@@ -153,9 +153,9 @@ const formatTime = (timeStr: string): string => {
   // 昨天：通过日期对象比较，正确处理跨月
   const yesterday = new Date(now)
   yesterday.setDate(yesterday.getDate() - 1)
-  if (D === yesterday.getDate() && M === yesterday.getMonth() + 1 && Y === yesterday.getFullYear()) return `昨天 ${hh}:${mm}`
-  if (Y === nY) return `${M}月${D}日`
-  return `${Y}年${M}月${D}日`
+  if (D === yesterday.getDate() && M === yesterday.getMonth() + 1 && Y === yesterday.getFullYear()) return `${t('昨天')} ${hh}:${mm}`
+  if (Y === nY) return `${M}${t('月')}${D}${t('日')}`
+  return `${Y}${t('年')}${M}${t('月')}${D}${t('日')}`
 }
 </script>
 

@@ -1,4 +1,4 @@
-/** User API (用户体系 - 9端点) */
+/** User API (用户体系 - 8端点) */
 import { request, type PageResult } from './core'
 import type { UserVO, AuthResult } from '@feige/shared-types'
 
@@ -46,8 +46,6 @@ export const userApi = {
     request<void>({ url: '/v1/user/ban-follow', method: 'PUT', data: { state } }),
   logout: () =>
     request<void>({ url: '/v1/user/logout', method: 'POST' }),
-  getMyPosts: (params: Record<string, string | number | boolean | undefined>) =>
-    request<PageResult<unknown>>({ url: '/v1/content/my-posts', params }),
   getMyPlates: () =>
     request<unknown[]>({ url: '/v1/plate/my-plates' }), // Plate结构待定义PlateVO
 }

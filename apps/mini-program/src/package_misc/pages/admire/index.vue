@@ -59,8 +59,8 @@ interface WxPayResult {
   paySign?: string
   timeStamp?: string
   nonceStr?: string
-  package?: string
-  prepayId?: string
+  pkg?: string
+  payNumber?: string
   signType?: string
 }
 
@@ -92,20 +92,20 @@ const handleAdmire = async () => {
   try {
     // 先点赞/赞赏
     await admireApi.like(targetId.value, 1)
-    // 发起支付
-    const orderNum = `ADMIRE_${Date.now()}`
-    const payRes = await paymentApi.paymentByMiniApp({
+    // 发起支付 — 对齐后端统一支付入口
+    const payRes = await paymentApi.create({
       appId: '',
+      bizType: 'ADMIRE',
+      bizId: targetId.value,
       amount: amount.value,
-      orderNum,
-      description: `赞赏-${targetUser.value.nickname || t('创作者')}`,
+      description: `${t('赞赏')}-${targetUser.value.nickname || t('创作者')}`,
     }) as WxPayResult
     // 调用微信支付
     if (payRes?.paySign) {
       await Taro.requestPayment({
         timeStamp: payRes.timeStamp || '',
         nonceStr: payRes.nonceStr || '',
-        package: payRes.package || '',
+        package: payRes.pkg || '',
         signType: (payRes.signType || 'RSA') as 'RSA' | 'HMAC-SHA256' | 'MD5',
         paySign: payRes.paySign,
       })

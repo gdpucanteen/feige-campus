@@ -27,7 +27,7 @@
 
     <!-- 板块列表 -->
     <view v-if="loading && plateList.length === 0" class="plate-list-page__loading">
-      <text>加载中...</text>
+      <text>{{ t('加载中...') }}</text>
     </view>
 
     <view v-else-if="!loading && filteredPlateList.length === 0" class="plate-list-page__empty">
@@ -56,7 +56,7 @@
           </view>
         </view>
       </view>
-      <view v-if="!hasMore" class="plate-list-page__end"><text>没有更多了~</text></view>
+      <view v-if="!hasMore" class="plate-list-page__end"><text>{{ t('没有更多了') }}</text></view>
     </scroll-view>
   </view>
 </template>

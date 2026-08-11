@@ -11,7 +11,7 @@
     <scroll-view scroll-y class="sh-orders__scroll" @scrolltolower="loadMore">
       <view v-for="order in list" :key="order.orderId || order.id" class="sh-orders__card">
         <view class="sh-orders__card-header">
-          <text class="sh-orders__order-num">订单号: {{ order.orderNum || order.id }}</text>
+          <text class="sh-orders__order-num">{{ t('订单号') }}: {{ order.orderNum || order.id }}</text>
           <text class="sh-orders__order-state" :class="`sh-orders__order-state--${order.state}`">
             {{ stateText(order.state) }}
           </text>
@@ -97,9 +97,13 @@ const switchTab = (tab: 'all' | 'unpaid' | 'done') => {
 const loadData = async (p: number) => {
   if (loading.value) return
   loading.value = true
+  // 竞态防护: 记录本次请求的 tab，完成后校验是否仍为当前 tab
+  const requestTab = activeTab.value
   try {
     const stateMap = { all: undefined, unpaid: 0, done: 2 }
-    const res = await secondhandApi.my({ page: p, pageSize: 10, schoolId: auth.schoolId, state: stateMap[activeTab.value] }) as { list: Order[]; hasMore: boolean }
+    const res = await secondhandApi.my({ page: p, pageSize: 10, schoolId: auth.schoolId, state: stateMap[requestTab] }) as { list: Order[]; hasMore: boolean }
+    // 若用户已切换到其他 tab，丢弃本次结果
+    if (requestTab !== activeTab.value) return
     list.value = p === 1 ? res.list : [...list.value, ...res.list]
     hasMore.value = res.hasMore
     page.value = p
@@ -111,9 +115,13 @@ const loadMore = () => { if (hasMore.value) loadData(page.value + 1) }
 const stateText = (s: number | undefined) => ({ 0: t('待付款'), 1: t('待收货'), 2: t('已完成'), 3: t('已取消') } as Record<number, string>)[s ?? -1] || t('未知')
 
 const handlePay = (order: Order) => {
-  // 修复: 补全title参数，否则支付页商品名称为空
-  const title = encodeURIComponent(order.orderTitle || t('二手商品'))
-  Taro.navigateTo({ url: `/package_trade/pages/secondhand/payment?orderNum=${order.orderNum}&amount=${order.orderCost}&secondHandId=${order.id}&title=${title}` })
+  // T5.1/T5.2 修复: 仅传 itemId，金额/订单号由服务端产出，杜绝篡改
+  const itemId = order.id || order.orderId
+  if (!itemId) {
+    Taro.showToast({ title: t('订单信息错误'), icon: 'none' })
+    return
+  }
+  Taro.navigateTo({ url: `/package_trade/pages/secondhand/payment?itemId=${itemId}` })
 }
 const handleConfirm = (order: Order) => {
   Taro.showModal({
