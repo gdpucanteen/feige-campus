@@ -89,3 +89,42 @@ body {
 .feige-card:hover {
   box-shadow: var(--feige-shadow-hover);
 }
+
+/* ============ PM-UX: 暗色主题变量 ============ */
+html.dark {
+  /* 品牌色保持不变 */
+
+  /* 布局 — 暗色背景 */
+  --feige-sidebar-bg: #1a1a2e;
+  --feige-header-bg: #1e1e2d;
+  --feige-main-bg: #14141e;
+
+  /* 文字 — 暗色背景下的浅色文字 */
+  --feige-text-primary: #e5e7eb;
+  --feige-text-regular: #d1d5db;
+  --feige-text-secondary: #9ca3af;
+  --feige-text-placeholder: #6b7280;
+  --feige-text-inverse: #1f2937;
+
+  /* 边框/分割线 — 暗色 */
+  --feige-border-color: #374151;
+  --feige-divider-color: #1f2937;
+
+  /* 阴影 — 暗色更柔和 */
+  --feige-shadow-light: 0 1px 4px rgba(0, 0, 0, 0.3);
+  --feige-shadow-medium: 0 2px 12px rgba(0, 0, 0, 0.3);
+  --feige-shadow-hover: 0 4px 20px rgba(0, 0, 0, 0.4);
+}
+
+/* 暗色模式滚动条 */
+html.dark ::-webkit-scrollbar-thumb {
+  background: #4b5563;
+}
+html.dark ::-webkit-scrollbar-track {
+  background: #1f2937;
+}
+
+/* 暗色模式全局背景 */
+html.dark body {
+  background-color: var(--feige-main-bg);
+}

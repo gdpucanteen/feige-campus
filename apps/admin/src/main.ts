@@ -3,7 +3,7 @@ import { createPinia } from 'pinia'
 import * as Sentry from '@sentry/vue'
 import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
-import i18n from '@feige/i18n'
+import i18n, { initLocaleModules, syncLocaleToBackend } from '@feige/i18n'
 import App from './App.vue'
 import router from './router'
 import './styles/index.css'
@@ -33,3 +33,13 @@ app.use(router)
 app.use(i18n)
 
 app.mount('#app')
+
+// I18N-002: 应用启动后按需加载当前 locale 的全部模块
+initLocaleModules().catch((err) => {
+  console.warn('[i18n] 初始模块加载失败:', err)
+})
+
+// I18N-003: 启动时同步当前语言偏好到后端
+// vue-i18n 9.x Composer API (legacy:false) 下 locale 是 WritableComputedRef<string>
+// 但 I18n 基础类型将其标为联合类型，需安全收窄后取 .value
+syncLocaleToBackend((i18n.global.locale as unknown as { value: string }).value)

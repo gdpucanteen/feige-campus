@@ -1,0 +1,96 @@
+<template>
+  <div>
+    <div class="page-header">
+      <h2>{{ t('课程管理') }}</h2>
+      <div>
+        <el-upload :show-file-list="false" :before-upload="handleBeforeUpload" accept=".xlsx,.xls">
+          <el-button type="primary" :icon="Upload">{{ t('导入Excel') }}</el-button>
+        </el-upload>
+      </div>
+    </div>
+    <el-table v-loading="loading" :data="tableData" stripe border>
+      <el-table-column prop="courseId" :label="t('课程ID')" width="140" show-overflow-tooltip />
+      <el-table-column prop="courseName" :label="t('课程名称')" min-width="180" show-overflow-tooltip />
+      <el-table-column prop="teacher" :label="t('教师')" width="120" show-overflow-tooltip />
+      <el-table-column prop="location" :label="t('地点')" width="140" show-overflow-tooltip />
+      <el-table-column prop="weekDay" :label="t('星期')" width="80" />
+      <el-table-column prop="section" :label="t('节次')" width="80" />
+      <el-table-column prop="schoolId" :label="t('学校')" width="80" />
+      <el-table-column :label="t('操作')" width="100" fixed="right">
+        <template #default="{ row }">
+          <el-button size="small" type="danger" @click="handleDelete(row.courseId)">{{ t('删除') }}</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+    <el-pagination
+      v-model:current-page="page"
+      v-model:page-size="pageSize"
+      :total="total"
+      :page-sizes="[10, 20, 50]"
+      layout="total, sizes, prev, pager, next"
+      style="margin-top: 16px; justify-content: flex-end"
+      @size-change="loadData"
+      @current-change="loadData"
+    />
+    <el-empty v-if="!loading && tableData.length === 0" :description="t('暂无课程数据')" />
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, onMounted } from 'vue'
+import { Upload } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { courseImportApi, operationApi } from '@/api'
+import type { TableRecord } from '@/api'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+const loading = ref(false)
+const tableData = ref<TableRecord[]>([])
+const page = ref(1)
+const pageSize = ref(20)
+const total = ref(0)
+
+const loadData = async () => {
+  loading.value = true
+  try {
+    const res = await operationApi.courseList(0) as unknown as TableRecord[]
+    tableData.value = Array.isArray(res) ? res : ((res as TableRecord)?.list || [])
+    total.value = tableData.value.length
+  } catch {
+    ElMessage.error(t('加载失败'))
+    tableData.value = []
+  } finally {
+    loading.value = false
+  }
+}
+
+const handleBeforeUpload = async (file: File) => {
+  try {
+    await courseImportApi.importExcel(file)
+    ElMessage.success(t('导入成功'))
+    loadData()
+  } catch {
+    ElMessage.error(t('导入失败'))
+  }
+  return false // 阻止默认上传行为
+}
+
+const handleDelete = async (courseId: string) => {
+  try {
+    await ElMessageBox.confirm(t('确定删除此课程吗？'), t('提示'), { type: 'warning' })
+    await operationApi.courseDelete(courseId)
+    ElMessage.success(t('删除成功'))
+    loadData()
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error(t('删除失败'))
+  }
+}
+
+onMounted(loadData)
+</script>
+
+<style scoped>
+.page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+.page-header h2 { font-size: 20px; font-weight: 600; }
+</style>

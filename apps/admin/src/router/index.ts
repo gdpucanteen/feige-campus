@@ -141,6 +141,49 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/views/business/rider.vue'),
         meta: { title: '骑手管理', i18nKey: 'admin.menu.rider', icon: 'Van' },
       },
+      // FE-005/Admin路由: 补建缺失的管理页面路由
+      {
+        path: 'clock-in',
+        name: 'ClockInManage',
+        component: () => import('@/views/business/clock-in.vue'),
+        meta: { title: '打卡管理', i18nKey: 'admin.menu.clockIn', icon: 'Calendar' },
+      },
+      {
+        path: 'blind-box',
+        name: 'BlindBoxManage',
+        component: () => import('@/views/business/blind-box.vue'),
+        meta: { title: '盲盒管理', i18nKey: 'admin.menu.blindBox', icon: 'Box' },
+      },
+      {
+        path: 'seven-day',
+        name: 'SevenDayManage',
+        component: () => import('@/views/business/seven-day.vue'),
+        meta: { title: '七日情侣', i18nKey: 'admin.menu.sevenDay', icon: 'MagicStick' },
+      },
+      {
+        path: 'ai',
+        name: 'AIManage',
+        component: () => import('@/views/business/ai.vue'),
+        meta: { title: 'AI管理', i18nKey: 'admin.menu.aiManage', icon: 'Cpu' },
+      },
+      {
+        path: 'course',
+        name: 'CourseManage',
+        component: () => import('@/views/business/course.vue'),
+        meta: { title: '课程管理', i18nKey: 'admin.menu.course', icon: 'Reading' },
+      },
+      {
+        path: 'score',
+        name: 'ScoreManage',
+        component: () => import('@/views/business/score.vue'),
+        meta: { title: '积分管理', i18nKey: 'admin.menu.score', icon: 'Coin' },
+      },
+      {
+        path: 'wallet',
+        name: 'WalletManage',
+        component: () => import('@/views/business/wallet.vue'),
+        meta: { title: '钱包管理', i18nKey: 'admin.menu.wallet', icon: 'Wallet', roles: ['admin'] },
+      },
     ],
   },
   {
@@ -191,7 +234,7 @@ export const routes: RouteRecordRaw[] = [
         path: 'pay-config',
         name: 'PayConfig',
         component: () => import('@/views/mini-program/pay-config.vue'),
-        meta: { title: '支付配置', i18nKey: 'admin.menu.payConfig', icon: 'Wallet', roles: ['admin', 'super_admin'] },
+        meta: { title: '支付配置', i18nKey: 'admin.menu.payConfig', icon: 'Wallet', roles: ['admin'] },
       },
     ],
   },
@@ -205,13 +248,13 @@ export const routes: RouteRecordRaw[] = [
         path: 'config',
         name: 'SystemConfig',
         component: () => import('@/views/settings/config.vue'),
-        meta: { title: '系统配置', i18nKey: 'admin.menu.systemConfig', icon: 'Tools', roles: ['admin', 'super_admin'] },
+        meta: { title: '系统配置', i18nKey: 'admin.menu.systemConfig', icon: 'Tools', roles: ['admin'] },
       },
       {
         path: 'schools',
         name: 'SchoolManage',
         component: () => import('@/views/settings/schools.vue'),
-        meta: { title: '学校管理', i18nKey: 'admin.menu.schools', icon: 'School', roles: ['admin', 'super_admin'] },
+        meta: { title: '学校管理', i18nKey: 'admin.menu.schools', icon: 'School', roles: ['admin'] },
       },
       {
         path: 'announcements',
@@ -247,6 +290,13 @@ export const routes: RouteRecordRaw[] = [
       },
     ],
   },
+  // FE-001修复: 404 兜底路由 — 访问不存在的路径时显示 404 页面而非空白
+  {
+    path: '/:pathMatch(.*)*',
+    name: 'NotFound',
+    component: () => import('@/views/error/404.vue'),
+    meta: { title: '页面不存在', hidden: true },
+  },
 ]
 
 const router = createRouter({
@@ -278,6 +328,16 @@ router.beforeEach((to, _from, next) => {
       next('/dashboard')
       return
     }
+  }
+
+  // FE-002修复: schoolId 校验 — 防止跨校越权访问
+  // 从路由 meta 或 query 中读取期望的 schoolId，与当前管理员 schoolId 比对
+  const routeSchoolId = to.meta?.schoolId as number | undefined
+  if (routeSchoolId !== undefined && routeSchoolId > 0 && routeSchoolId !== authStore.schoolId) {
+    // schoolId 不匹配，拒绝跨校访问
+    console.warn(`[Router] schoolId 不匹配: 路由要求 ${routeSchoolId}, 当前 ${authStore.schoolId}`)
+    next('/dashboard')
+    return
   }
 
   next()

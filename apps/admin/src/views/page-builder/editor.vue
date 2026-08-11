@@ -199,7 +199,7 @@
             :key="block.id"
             :type="block.type"
             :data="block.props"
-            :preview="true"
+            :preview="false"
           />
         </div>
       </div>

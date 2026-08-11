@@ -371,14 +371,14 @@ describe('Admin API 模块', () => {
       expect(requestMock).toHaveBeenCalledWith({ url: '/v1/wallet/balance' })
     })
 
-    it('withdraw 应携带 amount 作为 params', async () => {
-      await walletApi.withdraw(100, '提现')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/wallet/withdraw',
-        method: 'POST',
-        params: { amount: 100, description: '提现' },
-      })
-    })
+it('withdraw 应携带 amount 作为 POST body (FE-003修复)', async () => {
+await walletApi.withdraw(100, '提现')
+expect(requestMock).toHaveBeenCalledWith({
+url: '/v1/wallet/withdraw',
+method: 'POST',
+data: { amount: 100, description: '提现' },
+})
+})
 
     it('records 应支持 targetUserId 参数', async () => {
       await walletApi.records(1, 20, 'u001')

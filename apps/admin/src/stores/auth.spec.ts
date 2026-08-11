@@ -6,12 +6,15 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 
 // Mock api 模块
-const authApiMock = {
-  getPublicKey: vi.fn().mockResolvedValue('mock-public-key'),
-  adminLogin: vi.fn(),
-  refresh: vi.fn(),
-}
-const setTokenMock = vi.fn()
+// 修复: 使用 vi.hoisted 解决 vi.mock 工厂函数变量提升问题
+const { authApiMock, setTokenMock } = vi.hoisted(() => ({
+  authApiMock: {
+    getPublicKey: vi.fn().mockResolvedValue('mock-public-key'),
+    adminLogin: vi.fn(),
+    refresh: vi.fn(),
+  },
+  setTokenMock: vi.fn(),
+}))
 
 vi.mock('@/api', () => ({
   authApi: authApiMock,
@@ -21,7 +24,7 @@ vi.mock('@/api', () => ({
 // Mock jsencrypt
 vi.mock('jsencrypt', () => ({
   default: class MockJSEncrypt {
-    setPublicKey() {}
+    setPublicKey() { /* mock */ }
     encrypt() { return 'encrypted-password' }
   },
 }))

@@ -62,22 +62,23 @@
       >{{ t('请上传图片') }}</div>
     </div>
 
-    <!-- 轮播图 -->
+    <!-- 轮播图 P2-29: 自动轮播 + 手动切换 -->
     <div
       v-else-if="type === 'carousel'"
       :style="{ height: (data.height||160)+'px', borderRadius: (data.borderRadius||12)+'px', overflow: 'hidden', background: '#f5f5f5', position: 'relative' }"
     >
       <template v-if="parsedImages.length">
         <img
-          :src="parsedImages[0].src"
-          style="width:100%;height:100%;object-fit:cover"
+          :src="parsedImages[carouselIndex]?.src || parsedImages[0]?.src"
+          style="width:100%;height:100%;object-fit:cover;transition:opacity 0.5s"
           loading="lazy"
         >
         <div style="position:absolute;bottom:8px;left:50%;transform:translateX(-50%);display:flex;gap:4px">
           <span
             v-for="(_, i) in parsedImages"
             :key="i"
-            :style="{ width:'6px', height:'6px', borderRadius:'50%', background: i===0 ? '#4f46e5' : 'rgba(255,255,255,0.6)' }"
+            :style="{ width:'6px', height:'6px', borderRadius:'50%', background: i===carouselIndex ? '#4f46e5' : 'rgba(255,255,255,0.6)', cursor: isInteractive ? 'pointer' : 'default' }"
+            @click="handleCarouselIndicator(i)"
           />
         </div>
       </template>
@@ -134,7 +135,7 @@
       </div>
       <div
         v-else
-        style="display:flex;gap:(data.gap||8)+'px';overflow-x:auto"
+        :style="{ display: 'flex', gap: (data.gap||8)+'px', overflowX: 'auto' }"
       >
         <div
           v-for="(item, i) in parsedImages"
@@ -180,7 +181,7 @@
       :style="{ height: (data.height||16)+'px', background: data.bgColor || '#f5f5f5' }"
     />
 
-    <!-- 标签页 -->
+    <!-- 标签页 P2-28: 点击切换激活项 -->
     <div
       v-else-if="type === 'tabs'"
       :style="{ display: 'flex', borderBottom: '1px solid #f0f0f0', background: data.bgColor || '#fff' }"
@@ -188,7 +189,8 @@
       <div
         v-for="(tab, i) in parsedList(data.tabs)"
         :key="i"
-        :style="tabStyle(data, i, 0)"
+        :style="tabStyle(data, i)"
+        @click="handleTabClick(i)"
       >
         {{ tab.text }}
       </div>
@@ -224,23 +226,34 @@
       </div>
     </div>
 
-    <!-- 公告栏 -->
+    <!-- 公告栏 P2-27: 滚动动画 -->
     <div
       v-else-if="type === 'notice'"
       :style="{ background: `linear-gradient(90deg, ${data.bgColor || '#fff7e6'}, ${data.bgColor || '#fff7e6'}dd)`, padding: '8px 12px', display: 'flex', alignItems: 'center', gap: '8px', borderRadius: (data.borderRadius||0)+'px' }"
     >
       <span style="font-size:16px;flex-shrink:0">{{ data.icon || '📢' }}</span>
       <div style="flex:1;overflow:hidden">
-        <span :style="{ color: data.textColor || '#fa8c16', fontSize: '13px', display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }">{{ data.text }}</span>
+        <span
+          v-if="data.scrollable"
+          class="notice-scroll-text"
+          :style="{ color: data.textColor || '#fa8c16', fontSize: '13px', display: 'inline-block', whiteSpace: 'nowrap', animation: `notice-scroll ${data.speed || 60}s linear infinite` }"
+        >{{ data.text }}</span>
+        <span
+          v-else
+          :style="{ color: data.textColor || '#fa8c16', fontSize: '13px', display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }"
+        >{{ data.text }}</span>
       </div>
     </div>
 
-    <!-- 搜索栏 -->
+    <!-- 搜索栏 P2-32: 点击交互 -->
     <div
       v-else-if="type === 'search-bar'"
       style="padding:0"
     >
-      <div :style="{ background: data.bgColor || '#f5f5f5', borderRadius: data.shape === 'round' ? '20px' : '4px', padding: '8px 16px', display: 'flex', alignItems: 'center', gap: '8px' }">
+      <div
+        :style="{ background: data.bgColor || '#f5f5f5', borderRadius: data.shape === 'round' ? '20px' : '4px', padding: '8px 16px', display: 'flex', alignItems: 'center', gap: '8px', cursor: isInteractive && data.actionType === 'navigate' ? 'pointer' : 'default' }"
+        @click="handleSearchClick"
+      >
         <span style="font-size:14px">🔍</span>
         <span :style="{ color: data.textColor || '#999', fontSize: '13px' }">{{ data.placeholder }}</span>
       </div>
@@ -360,30 +373,30 @@
       </div>
     </div>
 
-    <!-- 倒计时 -->
+    <!-- 倒计时 P2-26: 实时倒计时 -->
     <div
       v-else-if="type === 'countdown'"
       :style="{ background: `linear-gradient(135deg, ${data.bgColor || '#4f46e5'}, ${data.bgColor || '#6366f1'})`, color: data.textColor || '#fff', textAlign: 'center', padding: (data.paddingTop||12)+'px 16px', borderRadius: (data.borderRadius||8)+'px' }"
     >
-      <div style="font-size:(data.fontSize||16)+'px';font-weight:600;margin-bottom:8px;opacity:0.9">{{ data.label }}</div>
+      <div :style="{ fontSize: (data.fontSize||16)+'px', fontWeight: 600, marginBottom: '8px', opacity: 0.9 }">{{ data.label }}</div>
       <div style="display:flex;align-items:center;justify-content:center;gap:6px">
         <div style="display:flex;flex-direction:column;align-items:center">
-          <div style="background:rgba(255,255,255,0.2);border-radius:6px;padding:4px 10px;font-size:1.4em;font-weight:800;min-width:36px">00</div>
+          <div style="background:rgba(255,255,255,0.2);border-radius:6px;padding:4px 10px;font-size:1.4em;font-weight:800;min-width:36px">{{ String(countdownTime.days).padStart(2, '0') }}</div>
           <span style="font-size:10px;opacity:0.7;margin-top:2px">天</span>
         </div>
         <span style="font-size:1.2em;opacity:0.5">:</span>
         <div style="display:flex;flex-direction:column;align-items:center">
-          <div style="background:rgba(255,255,255,0.2);border-radius:6px;padding:4px 10px;font-size:1.4em;font-weight:800;min-width:36px">00</div>
+          <div style="background:rgba(255,255,255,0.2);border-radius:6px;padding:4px 10px;font-size:1.4em;font-weight:800;min-width:36px">{{ String(countdownTime.hours).padStart(2, '0') }}</div>
           <span style="font-size:10px;opacity:0.7;margin-top:2px">时</span>
         </div>
         <span style="font-size:1.2em;opacity:0.5">:</span>
         <div style="display:flex;flex-direction:column;align-items:center">
-          <div style="background:rgba(255,255,255,0.2);border-radius:6px;padding:4px 10px;font-size:1.4em;font-weight:800;min-width:36px">00</div>
+          <div style="background:rgba(255,255,255,0.2);border-radius:6px;padding:4px 10px;font-size:1.4em;font-weight:800;min-width:36px">{{ String(countdownTime.minutes).padStart(2, '0') }}</div>
           <span style="font-size:10px;opacity:0.7;margin-top:2px">分</span>
         </div>
         <span style="font-size:1.2em;opacity:0.5">:</span>
         <div style="display:flex;flex-direction:column;align-items:center">
-          <div style="background:rgba(255,255,255,0.2);border-radius:6px;padding:4px 10px;font-size:1.4em;font-weight:800;min-width:36px">00</div>
+          <div style="background:rgba(255,255,255,0.2);border-radius:6px;padding:4px 10px;font-size:1.4em;font-weight:800;min-width:36px">{{ String(countdownTime.seconds).padStart(2, '0') }}</div>
           <span style="font-size:10px;opacity:0.7;margin-top:2px">秒</span>
         </div>
       </div>
@@ -471,9 +484,9 @@
       </div>
     </div>
 
-    <!-- 悬浮按钮 -->
+    <!-- 悬浮按钮 P2-33: position 空值保护 -->
     <div v-else-if="type === 'float-button'">
-      <div :style="{ position: 'relative', display: 'flex', justifyContent: data.position.includes('right') ? 'flex-end' : 'flex-start' }">
+      <div :style="{ position: 'relative', display: 'flex', justifyContent: (data.position || '').includes('right') ? 'flex-end' : 'flex-start' }">
         <div :style="{ width: (data.size||48)+'px', height: (data.size||48)+'px', borderRadius: '50%', background: data.bgColor, color: data.textColor, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: (data.size||48)*0.5+'px', boxShadow: '0 4px 12px rgba(0,0,0,0.2)' }">
           {{ data.icon || '➕' }}
         </div>
@@ -504,13 +517,13 @@
       >{{ t('广告位') }}</div>
     </div>
 
-    <!-- 步骤指引 -->
+    <!-- 步骤指引 P2-34: 统一使用 parsedSteps -->
     <div
       v-else-if="type === 'step-guide'"
       :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px' }"
     >
       <div
-        v-for="(step, i) in parsedList(data.steps)"
+        v-for="(step, i) in parsedSteps"
         :key="i"
         :style="{ display: 'flex', gap: '12px', padding: '12px 16px', position: 'relative' }"
       >
@@ -812,6 +825,393 @@
       </div>
     </div>
 
+    <!-- ============ P2-31: 20个业务组件渲染分支 ============ -->
+
+    <!-- 跑腿订单列表 -->
+    <div
+      v-else-if="type === 'errand-list'"
+      style="padding:8px"
+    >
+      <div style="display:flex;gap:8px;flex-direction:column">
+        <div
+          v-for="i in 3"
+          :key="i"
+          style="background:#fff;border-radius:8px;padding:12px;box-shadow:0 1px 4px rgba(0,0,0,0.04)"
+        >
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <span style="font-size:13px;color:#666">📦 跑腿订单 #{{ 1000 + i }}</span>
+            <el-tag size="small" type="warning">待接单</el-tag>
+          </div>
+          <div style="font-size:14px;margin-top:6px">代取快递 / 代买奶茶</div>
+          <div style="display:flex;justify-content:space-between;margin-top:8px">
+            <span style="font-size:12px;color:#999">👤 用户{{ i }}</span>
+            <span style="font-size:15px;color:#ff4d4f;font-weight:bold">¥{{ i * 5 + 3 }}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 抽奖转盘 -->
+    <div
+      v-else-if="type === 'lottery-wheel'"
+      :style="{ background: data.bgColor || '#fff7e6', borderRadius: (data.borderRadius||12)+'px', padding: '16px', textAlign: 'center' }"
+    >
+      <div style="font-size:18px;font-weight:700;margin-bottom:12px">{{ data.title || '幸运抽奖' }}</div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;max-width:200px;margin:0 auto">
+        <div
+          v-for="i in 9"
+          :key="i"
+          :style="{ padding:'12px 4px', borderRadius:'8px', background: i===5 ? '#ff4d4f' : '#fff', color: i===5 ? '#fff' : '#666', fontSize:'12px', fontWeight: i===5 ? '700' : '400', border:'1px solid #ffe0b2' }"
+        >{{ i === 5 ? '🎉' : `奖品${i}` }}</div>
+      </div>
+      <div style="margin-top:12px;font-size:12px;color:#999">已有 {{ data.participantCount || 0 }} 人参与</div>
+    </div>
+
+    <!-- 打卡日历 -->
+    <div
+      v-else-if="type === 'clock-in-calendar'"
+      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px', padding: '16px' }"
+    >
+      <div style="font-size:16px;font-weight:600;margin-bottom:12px">📅 打卡日历</div>
+      <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center">
+        <div
+          v-for="d in 28"
+          :key="d"
+          :style="{ padding:'6px 0', borderRadius:'4px', fontSize:'12px', background: d % 3 === 0 ? (data.accentColor || '#4f46e5') : '#f5f5f5', color: d % 3 === 0 ? '#fff' : '#666', fontWeight: d % 3 === 0 ? 'bold' : 'normal' }"
+        >{{ d }}</div>
+      </div>
+      <div style="margin-top:12px;text-align:center;font-size:13px;color:#666">
+        🔥 连续打卡 {{ data.continuousDays || 0 }} 天
+      </div>
+    </div>
+
+    <!-- 评分卡片 -->
+    <div
+      v-else-if="type === 'rating-card'"
+      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px', padding: '8px' }"
+    >
+      <div
+        v-for="i in 3"
+        :key="i"
+        style="display:flex;align-items:center;gap:12px;padding:10px;border-bottom:1px solid #f5f5f5"
+      >
+        <div style="width:40px;height:40px;border-radius:8px;background:#f0f0f0;display:flex;align-items:center;justify-content:center;font-size:18px">📚</div>
+        <div style="flex:1">
+          <div style="font-size:14px;font-weight:600">课程/教师 {{ i }}</div>
+          <div style="font-size:12px;color:#999;margin-top:2px">
+            <span style="color:#faad14">★★★★★</span> {{ (4.5 + i * 0.1).toFixed(1) }}分 · {{ i * 28 }}条评价
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 悬赏任务列表 -->
+    <div
+      v-else-if="type === 'reward-list'"
+      style="padding:8px"
+    >
+      <div
+        v-for="i in 3"
+        :key="i"
+        style="background:#fff;border-radius:8px;padding:12px;margin-bottom:8px;box-shadow:0 1px 4px rgba(0,0,0,0.04)"
+      >
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <span style="font-size:14px;font-weight:600">🎯 悬赏任务 {{ i }}</span>
+          <el-tag size="small" type="success">进行中</el-tag>
+        </div>
+        <div style="font-size:12px;color:#999;margin-top:4px">帮助解答编程问题，提供详细思路</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
+          <span style="font-size:12px;color:#999">👤 发布者{{ i }}</span>
+          <span style="font-size:16px;color:#ff4d4f;font-weight:bold">{{ i * 50 }} 积分</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 积分兑换商品 -->
+    <div
+      v-else-if="type === 'exchange-grid'"
+      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px', padding: '8px' }"
+    >
+      <div :style="{ display: 'grid', gridTemplateColumns: `repeat(${data.columns||2}, 1fr)`, gap: '8px' }">
+        <div
+          v-for="i in 4"
+          :key="i"
+          style="background:#f9f9f9;border-radius:8px;overflow:hidden"
+        >
+          <div style="height:80px;background:#f0f0f0;display:flex;align-items:center;justify-content:center;font-size:28px">🎁</div>
+          <div style="padding:8px">
+            <div style="font-size:13px;font-weight:600">兑换商品 {{ i }}</div>
+            <div style="display:flex;justify-content:space-between;margin-top:4px">
+              <span style="font-size:14px;color:#4f46e5;font-weight:bold">{{ i * 500 }} 积分</span>
+              <span style="font-size:11px;color:#999">库存 {{ 20 - i * 3 }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 钱包余额卡片 -->
+    <div
+      v-else-if="type === 'wallet-card'"
+      :style="{ background: `linear-gradient(135deg, ${data.accentColor || '#4f46e5'}, ${data.accentColor || '#6366f1'}99)`, borderRadius: (data.borderRadius||12)+'px', padding: '20px', color: '#fff' }"
+    >
+      <div style="font-size:13px;opacity:0.8">钱包余额</div>
+      <div style="font-size:32px;font-weight:800;margin-top:4px">¥ 128.50</div>
+      <div style="display:flex;gap:16px;margin-top:16px">
+        <div>
+          <div style="font-size:11px;opacity:0.7">本月收益</div>
+          <div style="font-size:16px;font-weight:600">+¥45.20</div>
+        </div>
+        <div>
+          <div style="font-size:11px;opacity:0.7">已提现</div>
+          <div style="font-size:16px;font-weight:600">¥200.00</div>
+        </div>
+        <div style="margin-left:auto">
+          <div style="background:rgba(255,255,255,0.2);border-radius:20px;padding:6px 16px;font-size:13px;font-weight:600;cursor:pointer">提现 →</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 签到日历 -->
+    <div
+      v-else-if="type === 'sign-calendar'"
+      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px', padding: '16px' }"
+    >
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+        <span style="font-size:16px;font-weight:600">✅ 每日签到</span>
+        <span style="font-size:13px;color:#999">连续 {{ data.continuousDays || 0 }} 天</span>
+      </div>
+      <div style="display:flex;gap:6px;justify-content:center">
+        <div
+          v-for="i in (data.totalDays || 7)"
+          :key="i"
+          :style="{ width:'36px',height:'36px',borderRadius:'50%',display:'flex',alignItems:'center',justifyContent:'center',fontSize:'12px',fontWeight:'600', background: i <= 3 ? (data.accentColor || '#10b981') : '#f0f0f0', color: i <= 3 ? '#fff' : '#999' }"
+        >{{ i <= 3 ? '✓' : i }}</div>
+      </div>
+      <div style="text-align:center;margin-top:12px;font-size:12px;color:#999">签到 7 天可获得额外奖励</div>
+    </div>
+
+    <!-- 盲盒入口卡片 -->
+    <div
+      v-else-if="type === 'blind-box-entry'"
+      :style="{ background: data.bgColor || '#f3f0ff', borderRadius: (data.borderRadius||12)+'px', padding: '20px', textAlign:'center' }"
+    >
+      <div style="font-size:48px;margin-bottom:8px">🎁</div>
+      <div style="font-size:18px;font-weight:700;color:#333">{{ data.title || '神秘盲盒' }}</div>
+      <div style="font-size:13px;color:#999;margin-top:4px">{{ data.desc || '开启一段缘分' }}</div>
+      <div :style="{ background: data.accentColor || '#8b5cf6', color: '#fff', borderRadius: '20px', padding: '8px 24px', fontSize: '14px', fontWeight: '600', display: 'inline-block', marginTop: '12px' }">
+        剩余 {{ data.remainingCount || 3 }} 次 →
+      </div>
+    </div>
+
+    <!-- 七日情侣入口 -->
+    <div
+      v-else-if="type === 'seven-day-entry'"
+      :style="{ background: data.bgColor || '#fdf2f8', borderRadius: (data.borderRadius||12)+'px', padding: '20px', textAlign:'center' }"
+    >
+      <div style="font-size:48px;margin-bottom:8px">💕</div>
+      <div style="font-size:18px;font-weight:700;color:#333">{{ data.title || '七日情侣' }}</div>
+      <div style="font-size:13px;color:#999;margin-top:4px">{{ data.desc || '匹配你的专属缘分' }}</div>
+      <div :style="{ background: data.accentColor || '#ec4899', color: '#fff', borderRadius: '20px', padding: '8px 24px', fontSize: '14px', fontWeight: '600', display: 'inline-block', marginTop: '12px' }">
+        立即匹配 →
+      </div>
+    </div>
+
+    <!-- 会员卡片 -->
+    <div
+      v-else-if="type === 'vip-card'"
+      :style="{ background: `linear-gradient(135deg, ${data.bgColor || '#1a1a2e'}, #16213e)`, borderRadius: (data.borderRadius||12)+'px', padding: '20px', color: '#fff' }"
+    >
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div>
+          <div :style="{ fontSize:'14px', color: data.accentColor || '#f59e0b', fontWeight:'600' }">👑 VIP {{ data.level || 1 }}</div>
+          <div style="font-size:20px;font-weight:700;margin-top:4px">尊享会员</div>
+        </div>
+        <div :style="{ fontSize: '36px', color: data.accentColor || '#f59e0b' }">👑</div>
+      </div>
+      <div v-if="data.showBenefits" style="display:flex;gap:12px;margin-top:16px;font-size:12px;opacity:0.8">
+        <span>✓ 无限AI问答</span>
+        <span>✓ 专属标识</span>
+        <span>✓ 优先客服</span>
+      </div>
+      <div v-if="data.expireTime" style="font-size:11px;opacity:0.6;margin-top:12px">到期时间: {{ data.expireTime }}</div>
+    </div>
+
+    <!-- 邀请海报 -->
+    <div
+      v-else-if="type === 'invite-poster'"
+      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px', padding: '20px', textAlign: 'center' }"
+    >
+      <div style="font-size:18px;font-weight:700;margin-bottom:8px">邀好友 赚积分</div>
+      <div style="font-size:13px;color:#999;margin-bottom:16px">每邀请一位好友注册，双方各得 500 积分</div>
+      <div v-if="data.showQrcode" style="width:120px;height:120px;margin:0 auto;background:#f5f5f5;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:36px;color:#999;border:1px solid #e8e8e8">
+        📱
+      </div>
+      <div :style="{ background: data.accentColor || '#4f46e5', color: '#fff', borderRadius: '8px', padding: '10px 20px', fontSize: '14px', fontWeight: '600', marginTop: '16px', display: 'inline-block' }">
+        邀请码: {{ data.inviteCode || 'XXXXXX' }}
+      </div>
+    </div>
+
+    <!-- 课程表展示 -->
+    <div
+      v-else-if="type === 'schedule-table'"
+      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||0)+'px', padding: '8px' }"
+    >
+      <div style="display:grid;grid-template-columns:40px repeat(5,1fr);gap:2px;font-size:11px">
+        <div style="background:#f5f5f5;padding:6px 0;text-align:center;font-weight:600">节次</div>
+        <div
+          v-for="day in ['一','二','三','四','五']"
+          :key="day"
+          :style="{ background: data.accentColor || '#4f46e5', color:'#fff', padding:'6px 0', textAlign:'center', fontWeight:'600' }"
+        >周{{ day }}</div>
+        <div
+          v-for="n in 15"
+          :key="n"
+          :style="{ background: n === 1 ? '#e0e7ff' : '#f9f9f9', padding:'8px 0', textAlign:'center', color: n === 1 ? (data.accentColor || '#4f46e5') : '#999' }"
+        >{{ n % 3 === 0 ? '📚' : n }}</div>
+      </div>
+    </div>
+
+    <!-- 板块列表 -->
+    <div
+      v-else-if="type === 'plate-grid'"
+      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px', padding: '12px' }"
+    >
+      <div :style="{ display: 'grid', gridTemplateColumns: `repeat(${data.columns||3}, 1fr)`, gap: '12px' }">
+        <div
+          v-for="i in 6"
+          :key="i"
+          style="text-align:center"
+        >
+          <div style="width:48px;height:48px;border-radius:12px;background:linear-gradient(135deg,#667eea,#764ba2);margin:0 auto;display:flex;align-items:center;justify-content:center;font-size:24px">
+            {{ ['🏫','📚','🎮','🍕','🏃','🎵'][i-1] }}
+          </div>
+          <div style="font-size:12px;margin-top:4px;font-weight:600">板块{{ i }}</div>
+          <div v-if="data.showPostNum" style="font-size:10px;color:#999">{{ i * 123 }}帖</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 私信入口 -->
+    <div
+      v-else-if="type === 'chat-entry'"
+      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px', padding: '12px', display:'flex',alignItems:'center',gap:'12px' }"
+    >
+      <div style="width:44px;height:44px;border-radius:50%;background:linear-gradient(135deg,#4f46e5,#6366f1);display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;flex-shrink:0">
+        💬
+      </div>
+      <div style="flex:1">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <span style="font-size:14px;font-weight:600">私信</span>
+          <el-badge v-if="data.unreadCount" :value="data.unreadCount" type="danger" />
+        </div>
+        <div style="font-size:12px;color:#999;margin-top:2px">{{ data.previewText || '暂无新消息' }}</div>
+      </div>
+    </div>
+
+    <!-- AI聊天入口 -->
+    <div
+      v-else-if="type === 'ai-chat-entry'"
+      :style="{ background: data.bgColor || '#eef2ff', borderRadius: (data.borderRadius||12)+'px', padding: '20px', display:'flex',alignItems:'center',gap:'16px' }"
+    >
+      <div :style="{ width:'56px',height:'56px',borderRadius:'16px',background:data.accentColor || '#6366f1',display:'flex',alignItems:'center',justifyContent:'center',fontSize:'28px',flexShrink:0 }">🤖</div>
+      <div style="flex:1">
+        <div style="font-size:16px;font-weight:700;color:#333">{{ data.title || 'AI助手' }}</div>
+        <div style="font-size:13px;color:#999;margin-top:2px">{{ data.desc || '智能问答，随时为你服务' }}</div>
+      </div>
+      <div :style="{ background: data.accentColor || '#6366f1', color: '#fff', borderRadius: '20px', padding: '8px 20px', fontSize: '13px', fontWeight: '600', flexShrink: 0 }">
+        开始对话 →
+      </div>
+    </div>
+
+    <!-- 骑手收益排行 -->
+    <div
+      v-else-if="type === 'rider-ranking'"
+      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px' }"
+    >
+      <div style="padding:12px 16px;font-size:16px;font-weight:600;border-bottom:1px solid #f5f5f5">
+        🏆 {{ data.title || '骑手排行榜' }}
+      </div>
+      <div
+        v-for="i in 5"
+        :key="i"
+        style="display:flex;align-items:center;gap:12px;padding:10px 16px"
+      >
+        <span :style="{ width:'24px',textAlign:'center',fontSize:'16px',fontWeight:'bold',color: i<=3 ? ['#ff4d4f','#fa8c16','#faad14'][i-1] : '#ccc' }">{{ i }}</span>
+        <div style="width:32px;height:32px;border-radius:50%;background:#4f46e5;display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px">R{{ i }}</div>
+        <span style="flex:1;font-size:14px">骑手{{ i }}</span>
+        <span style="font-size:13px;color:#ff4d4f;font-weight:600">¥{{ 1000 - i * 80 }}</span>
+      </div>
+    </div>
+
+    <!-- 二手动态列表 -->
+    <div
+      v-else-if="type === 'secondhand-list'"
+      style="padding:8px"
+    >
+      <div :style="{ display: 'grid', gridTemplateColumns: `repeat(${data.columns||2}, 1fr)`, gap: '8px' }">
+        <div
+          v-for="i in 4"
+          :key="i"
+          style="background:#fff;border-radius:8px;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,0.06)"
+        >
+          <div style="height:90px;background:#f5f5f5;display:flex;align-items:center;justify-content:center;font-size:24px">📦</div>
+          <div style="padding:8px">
+            <div style="font-size:13px;font-weight:600">二手商品 {{ i }}</div>
+            <div style="display:flex;justify-content:space-between;margin-top:4px">
+              <span style="font-size:14px;color:#ff4d4f;font-weight:bold">¥{{ i * 29 }}</span>
+              <span style="font-size:11px;color:#999">卖家{{ i }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 组局列表 -->
+    <div
+      v-else-if="type === 'party-list'"
+      style="padding:8px"
+    >
+      <div
+        v-for="i in 3"
+        :key="i"
+        style="background:#fff;border-radius:8px;padding:12px;margin-bottom:8px;box-shadow:0 1px 4px rgba(0,0,0,0.04)"
+      >
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <span style="font-size:14px;font-weight:600">🎉 组局活动 {{ i }}</span>
+          <el-tag size="small" type="success">报名中</el-tag>
+        </div>
+        <div style="font-size:12px;color:#999;margin-top:4px">周末篮球赛 / 密室逃脱 / 桌游聚会</div>
+        <div style="display:flex;gap:12px;margin-top:8px;font-size:12px;color:#999">
+          <span>🕐 本周末</span>
+          <span>📍 体育馆</span>
+          <span>👥 {{ i * 3 }}/{{ i * 5 }}人</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 活动报名列表 -->
+    <div
+      v-else-if="type === 'activity-signup-list'"
+      style="padding:8px"
+    >
+      <div
+        v-for="i in 3"
+        :key="i"
+        style="background:#fff;border-radius:12px;overflow:hidden;margin-bottom:8px;box-shadow:0 1px 4px rgba(0,0,0,0.06)"
+      >
+        <div style="height:80px;background:linear-gradient(135deg,#667eea,#764ba2);display:flex;align-items:center;justify-content:center;font-size:28px;color:#fff">🎯</div>
+        <div style="padding:12px">
+          <div style="font-size:14px;font-weight:600">活动报名 {{ i }}</div>
+          <div style="font-size:12px;color:#999;margin-top:2px">校园歌手大赛 / 社团招新 / 志愿活动</div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
+            <span style="font-size:12px;color:#4f46e5">已报名 {{ i * 15 }} 人</span>
+            <div style="background:#4f46e5;color:#fff;border-radius:16px;padding:4px 16px;font-size:12px;font-weight:600">立即报名</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- 默认 -->
     <div
       v-else
@@ -823,13 +1223,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, type CSSProperties } from 'vue'
+import { computed, ref, onUnmounted, watch, type CSSProperties } from 'vue'
 import type { TableRecord } from '@/api'
 import DOMPurify from 'dompurify'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
-const { type, data, preview: _preview } = defineProps<{
+const { type, data, preview = false } = defineProps<{
   type: string
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   data: Record<string, any>
@@ -837,6 +1237,75 @@ const { type, data, preview: _preview } = defineProps<{
 }>()
 
 const noop = () => { /* noop */ }
+
+// P2-30: 预览模式下禁用所有交互（仅展示效果，不响应点击）
+const isInteractive = computed(() => !preview)
+
+// ==================== P2-26: 倒计时实时更新 ====================
+const countdownTime = ref({ days: 0, hours: 0, minutes: 0, seconds: 0 })
+let countdownTimer: ReturnType<typeof setInterval> | null = null
+
+const updateCountdown = () => {
+  const endTime = data.endTime
+  if (!endTime) {
+    countdownTime.value = { days: 0, hours: 0, minutes: 0, seconds: 0 }
+    return
+  }
+  const end = new Date(endTime).getTime()
+  if (isNaN(end)) {
+    countdownTime.value = { days: 0, hours: 0, minutes: 0, seconds: 0 }
+    return
+  }
+  const diff = end - Date.now()
+  if (diff <= 0) {
+    countdownTime.value = { days: 0, hours: 0, minutes: 0, seconds: 0 }
+    return
+  }
+  countdownTime.value = {
+    days: Math.floor(diff / (1000 * 60 * 60 * 24)),
+    hours: Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60)),
+    minutes: Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60)),
+    seconds: Math.floor((diff % (1000 * 60)) / 1000),
+  }
+}
+
+// ==================== P2-29: 轮播图自动播放 ====================
+const carouselIndex = ref(0)
+let carouselTimer: ReturnType<typeof setInterval> | null = null
+
+const startCarousel = () => {
+  if (carouselTimer) { clearInterval(carouselTimer); carouselTimer = null }
+  if (parsedImages.value.length <= 1) return
+  carouselTimer = setInterval(() => {
+    if (parsedImages.value.length > 0) {
+      carouselIndex.value = (carouselIndex.value + 1) % parsedImages.value.length
+    }
+  }, 3000)
+}
+
+// ==================== P2-28: 标签页交互 ====================
+const activeTab = ref(0)
+const handleTabClick = (i: number) => {
+  if (!isInteractive.value) return
+  activeTab.value = i
+}
+
+// ==================== P2-32: 搜索栏交互 ====================
+const handleSearchClick = () => {
+  if (!isInteractive.value) return
+  if (data.actionType === 'navigate' && data.actionUrl) {
+    // Admin 预览环境仅打印日志，小程序端会执行真实路由跳转
+    console.warn('[search-bar] navigate to:', data.actionUrl)
+  }
+}
+
+// ==================== 轮播图指示器点击 ====================
+const handleCarouselIndicator = (i: number) => {
+  if (!isInteractive.value) return
+  carouselIndex.value = i
+  // 手动切换后重启定时器
+  startCarousel()
+}
 
 // XSS防护: 对所有 v-html 内容进行 DOMPurify 净化
 const sanitizedHtml = computed(() => {
@@ -861,6 +1330,35 @@ const parseJson = (val: unknown): TableRecord[] => {
 }
 
 const parsedImages = computed(() => parseJson(data.images))
+
+// 监听组件类型变化，启动/停止对应的定时器（在 parsedImages 定义后注册，避免 TDZ）
+watch(() => type, (newType) => {
+  if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null }
+  if (carouselTimer) { clearInterval(carouselTimer); carouselTimer = null }
+  if (newType === 'countdown') {
+    updateCountdown()
+    countdownTimer = setInterval(updateCountdown, 1000)
+  } else if (newType === 'carousel') {
+    carouselIndex.value = 0
+    startCarousel()
+  } else if (newType === 'tabs') {
+    activeTab.value = 0
+  }
+}, { immediate: true })
+
+// 轮播图图片变化时重置索引并重启
+watch(parsedImages, () => {
+  if (carouselIndex.value >= parsedImages.value.length) {
+    carouselIndex.value = 0
+  }
+  if (type === 'carousel') startCarousel()
+})
+
+// 组件卸载时清理所有定时器
+onUnmounted(() => {
+  if (countdownTimer) clearInterval(countdownTimer)
+  if (carouselTimer) clearInterval(carouselTimer)
+})
 const parsedItems = computed(() => parseJson(data.items))
 const parsedChildren = computed(() => parseJson(data.children))
 const parsedProducts = computed(() => parseJson(data.products))
@@ -975,13 +1473,21 @@ const postCardStyle = (d: TableRecord) => ({
   boxShadow: '0 1px 4px rgba(0,0,0,0.04)',
 })
 
-const tabStyle = (d: TableRecord, _i: number, active: number) => ({
+const tabStyle = (d: TableRecord, i: number) => ({
   padding: '12px 16px',
   fontSize: '14px',
-  fontWeight: active === 0 ? 'bold' : 'normal',
-  color: active === 0 ? d.activeColor : d.inactiveColor,
-  borderBottom: active === 0 ? `2px solid ${d.activeColor}` : '2px solid transparent',
+  fontWeight: activeTab.value === i ? 'bold' : 'normal',
+  color: activeTab.value === i ? d.activeColor : d.inactiveColor,
+  borderBottom: activeTab.value === i ? `2px solid ${d.activeColor}` : '2px solid transparent',
   cursor: 'pointer',
   whiteSpace: 'nowrap',
 })
 </script>
+
+<style>
+/* P2-27: 公告栏滚动动画 — 从右侧滑入，向左侧滑出 */
+@keyframes notice-scroll {
+  0% { transform: translateX(100%); }
+  100% { transform: translateX(-100%); }
+}
+</style>
