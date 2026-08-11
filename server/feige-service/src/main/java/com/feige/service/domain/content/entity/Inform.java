@@ -7,7 +7,7 @@ import java.io.Serializable;
 import java.time.LocalDateTime;
 
 /**
- * 举报记录实体 ??对齐原始 bbs_inform 表结??
+ * 举报记录实体 — 对齐原始 bbs_inform 表结构
  */
 @Data
 @Accessors(chain = true)

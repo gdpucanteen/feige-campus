@@ -1,7 +1,6 @@
 package com.feige.web.ws;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.feige.common.security.JwtUtils;
 import com.feige.service.domain.content.service.BlockRecordService;
 import com.feige.service.domain.social.entity.Chat;
 import com.feige.service.domain.social.service.ChatService;
@@ -15,7 +14,6 @@ import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 
-import java.net.URI;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 
 import java.time.LocalDateTime;
@@ -25,24 +23,29 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 聊天WebSocket Handler
  *
- * 协议:
- * 1. 连接: ws://host/ws/chat?token=xxx
+ * T4.3 协议规格（写入 api-contracts.md）:
+ * 1. 连接: ws://host/ws/chat （鉴权: Authorization头 Bearer token 或 Sec-WebSocket-Protocol 子协议头）
+ *    握手阶段由 JwtHandshakeInterceptor 校验 JWT 并注入 userId 到 session attributes
+ *    未鉴权连接在握手阶段被拒绝（HTTP 401）
  * 2. 发送消息: {"type":"send","receiverId":"xxx","content":"xxx"}
- * 3. 接收消息: {"type":"message","senderId":"xxx","content":"xxx","timestamp":"xxx"}
+ * 3. 接收消息: {"type":"message","messageId":"xxx","senderId":"xxx","content":"xxx","timestamp":"xxx"}
  * 4. 已读: {"type":"read","chaterId":"xxx"}
- * 5. 心跳: {"type":"ping"} → {"type":"pong"}
+ * 5. 心跳: {"type":"ping"} → {"type":"pong"} （客户端发起）
+ *    T4.3新增: 服务端每30s主动发 {"type":"heartbeat"} 保活，客户端收到后可不做响应
+ * 6. 断线重连: 客户端指数退避重连，重连后服务端自动投递离线消息（Redis缓冲）
  *
  * 安全修复:
  * - M3: WebSocket消息内容XSS消毒（Jsoup.clean）
  * - M4: Session Map定期清理过期连接（防内存泄漏）
- * - M6: JWT Token从握手属性获取，不在日志中记录URL
+ * - M6/INFRA-006: JWT Token仅从握手属性获取，不在URL中传递
+ * - T4.1: 自发自收在握手层和消息层双重拦截
+ * - T4.3: 连接数上限保护
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class ChatWebSocketHandler extends TextWebSocketHandler {
 
-    private final JwtUtils jwtUtils;
     private final ChatService chatService;
     private final BlockRecordService blockRecordService;
     // INFRA-021修复: 注入Spring管理的ObjectMapper Bean(含JavaTimeModule), 不再new ObjectMapper()
@@ -65,6 +68,11 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
 
     private static final long SESSION_TIMEOUT_MS = 5 * 60 * 1000; // 5分钟无活动自动断开
 
+    /** T4.3: 最大并发连接数 */
+    private static final int MAX_CONNECTIONS = 10000;
+
+    private static final String HEARTBEAT_MSG = "{\"type\":\"heartbeat\"}";
+
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
         String userId = extractUserId(session);
@@ -73,7 +81,8 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             return;
         }
         // M6修复: 关闭同一用户的旧连接, 避免孤儿Session内存泄漏
-        SessionEntry existingEntry = sessionMap.get(userId);
+        // 先从map移除旧条目再检查连接上限，防止重连用户被误拒
+        SessionEntry existingEntry = sessionMap.remove(userId);
         if (existingEntry != null && existingEntry.session.isOpen()) {
             try {
                 existingEntry.session.close(CloseStatus.NORMAL);
@@ -81,8 +90,14 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                 log.warn("关闭旧WebSocket连接失败: userId={}, err={}", userId, e.getMessage());
             }
         }
+        // T4.3: 连接数上限保护
+        if (sessionMap.size() >= MAX_CONNECTIONS) {
+            log.warn("WebSocket连接数已达上限{}，拒绝新连接: userId={}", MAX_CONNECTIONS, userId);
+            session.close(CloseStatus.POLICY_VIOLATION);
+            return;
+        }
         sessionMap.put(userId, new SessionEntry(session, System.currentTimeMillis()));
-        log.info("WebSocket连接建立: userId={}, sessionId={}", userId, session.getId());
+        log.info("WebSocket连接建立: userId={}, sessionId={}, online={}", userId, session.getId(), sessionMap.size());
 
         // BUG-P2-11: 用户重连时投递离线消息补偿
         // 使用Handler自己的session投递，避免registry中找不到session导致死循环
@@ -114,6 +129,17 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             case "send" -> {
                 String receiverId = (String) payload.get("receiverId");
                 String content = (String) payload.get("content");
+
+                // T4.1修复: 仅当 senderId == receiverId 时拒绝自发自收
+                if (userId.equals(receiverId)) {
+                    log.warn("WebSocket自发自收被拦截: userId={}", userId);
+                    Map<String, Object> errorMsg = Map.of(
+                            "type", "error",
+                            "message", "不能给自己发消息"
+                    );
+                    session.sendMessage(new TextMessage(objectMapper.writeValueAsString(errorMsg)));
+                    return;
+                }
 
                 // 历史问题修复: receiverId 为 null 时拒绝发送，避免数据库写入异常和离线缓冲 key 异常
                 if (receiverId == null || receiverId.isBlank()) {
@@ -194,6 +220,29 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     }
 
     /**
+     * T4.3: 服务端30s心跳 — 主动向所有在线连接发送heartbeat保活。
+     * 客户端收到后无需响应（但可以回ping）；若连接已断开则从sessionMap移除。
+     */
+    @Scheduled(fixedRate = 30000)
+    public void sendHeartbeat() {
+        if (sessionMap.isEmpty()) return;
+        TextMessage heartbeat = new TextMessage(HEARTBEAT_MSG);
+        for (Map.Entry<String, SessionEntry> entry : sessionMap.entrySet()) {
+            SessionEntry se = entry.getValue();
+            if (se.session.isOpen()) {
+                try {
+                    se.session.sendMessage(heartbeat);
+                } catch (Exception e) {
+                    log.debug("心跳发送失败，移除连接: userId={}, err={}", entry.getKey(), e.getMessage());
+                    sessionMap.remove(entry.getKey());
+                }
+            } else {
+                sessionMap.remove(entry.getKey());
+            }
+        }
+    }
+
+    /**
      * M4修复: 定时清理过期WebSocket连接，防止内存泄漏
      * 每60秒执行一次，清理超过5分钟无活动的连接
      */
@@ -218,26 +267,16 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     }
 
     /**
-     * M6修复: 从握手属性或URL query中提取userId，不在日志中记录完整URL
+     * T4.1修复/M6修复/INFRA-006修复: 仅从握手属性提取userId。
+     * JwtHandshakeInterceptor 在握手阶段已完成 JWT 验证并注入 userId 到 session attributes，
+     * 不再从 URL query 参数解析 token（防止 token 通过 URL/日志/Referer/浏览器历史泄露）。
+     * 未鉴权连接在握手阶段已被 JwtHandshakeInterceptor 拒绝，不会进入此方法。
      */
     private String extractUserId(WebSocketSession session) {
-        // 优先从握手属性获取（WebSocketInterceptor可能已设置）
         Map<String, Object> attrs = session.getAttributes();
         Object userIdAttr = attrs.get("userId");
         if (userIdAttr instanceof String s && !s.isBlank()) {
             return s;
-        }
-
-        // 降级: 从URL query参数解析token（不在日志中记录URL本身）
-        URI uri = session.getUri();
-        if (uri == null) return null;
-        String query = uri.getQuery();
-        if (query == null) return null;
-        for (String param : query.split("&")) {
-            String[] kv = param.split("=", 2);
-            if ("token".equals(kv[0]) && kv.length == 2) {
-                return jwtUtils.getUserId(kv[1]);
-            }
         }
         return null;
     }

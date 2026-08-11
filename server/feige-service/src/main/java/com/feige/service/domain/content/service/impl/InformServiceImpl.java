@@ -51,23 +51,27 @@ public class InformServiceImpl extends ServiceImpl<InformMapper, Inform> impleme
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void handleInform(String informId, int state, String handlerId) {
-        // 修复: 验证state在合法范围内 (0=待处理, 1=已处理, 2=已驳回)
-        if (state < 0 || state > 2) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "无效的处理状态");
+        // 修复: 验证state在合法范围内 (1=已处理/成立, 2=已驳回)
+        if (state != 1 && state != 2) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "无效的处理状态，仅支持1(成立)或2(驳回)");
         }
         Inform inform = getById(informId);
         if (inform == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "举报记录不存在");
         }
+        // 修复: 仅允许从待处理(0)转换到已处理(1)或已驳回(2)，不允许逆向或跳跃
+        if (inform.getState() != 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "举报记录已处理，不可重复操作");
+        }
         // 修复: 使用CAS原子UPDATE防止并发重复处理
-        // Bug#92修复: IService.update(Wrapper)返回boolean而非int，改用baseMapper.update获取影响行数
+        // CAS条件: state必须仍为0(待处理)才允许更新，防止两个管理员同时操作导致状态覆盖
         int affected = baseMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Inform>()
                 .eq(Inform::getInformId, informId)
-                .ne(Inform::getState, state)
+                .eq(Inform::getState, 0)
                 .set(Inform::getState, state)
                 .set(Inform::getUpdateTime, LocalDateTime.now()));
         if (affected == 0) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "举报记录状态未变更或已处理");
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "举报记录状态已变更(并发竞争)，请刷新后重试");
         }
         log.info("举报处理完成: informId={}, state={}, handler={}", informId, state, handlerId);
     }

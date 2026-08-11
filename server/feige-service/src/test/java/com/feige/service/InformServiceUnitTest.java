@@ -9,7 +9,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -35,11 +34,12 @@ class InformServiceUnitTest extends MybatisPlusTestBase {
     @Mock
     private InformMapper informMapper;
 
-    @InjectMocks
     private InformServiceImpl informService;
 
     @BeforeEach
     void setUp() {
+        org.mockito.Mockito.reset(informMapper);
+        informService = new InformServiceImpl();
         ReflectionTestUtils.setField(informService, "baseMapper", informMapper);
     }
 
@@ -64,12 +64,14 @@ class InformServiceUnitTest extends MybatisPlusTestBase {
     // ==================== handleInform ====================
 
     @Test
-    @DisplayName("handleInform-无效状态(超出0-2范围)时抛出异常")
+    @DisplayName("handleInform-无效状态(0/3/-1)时抛出异常")
     void handleInform_invalidState_throwsException() {
         assertThrows(BusinessException.class,
                 () -> informService.handleInform("inform001", 3, "admin001"));
         assertThrows(BusinessException.class,
                 () -> informService.handleInform("inform001", -1, "admin001"));
+        assertThrows(BusinessException.class,
+                () -> informService.handleInform("inform001", 0, "admin001")); // 0=待处理不是有效目标状态
     }
 
     @Test
@@ -95,11 +97,24 @@ class InformServiceUnitTest extends MybatisPlusTestBase {
     }
 
     @Test
-    @DisplayName("handleInform-CAS并发失败(已被处理)时抛出异常")
+    @DisplayName("handleInform-已处理记录不可重复操作")
+    void handleInform_alreadyProcessed_throwsException() {
+        Inform inform = new Inform();
+        inform.setInformId("inform001");
+        inform.setState(1); // 已处理
+
+        when(informMapper.selectById("inform001")).thenReturn(inform);
+
+        assertThrows(BusinessException.class,
+                () -> informService.handleInform("inform001", 2, "admin001"));
+    }
+
+    @Test
+    @DisplayName("handleInform-CAS并发竞争失败时抛出异常")
     void handleInform_casFailed_throwsException() {
         Inform inform = new Inform();
         inform.setInformId("inform001");
-        inform.setState(1);
+        inform.setState(0); // 待处理，但CAS竞争失败
 
         when(informMapper.selectById("inform001")).thenReturn(inform);
         when(informMapper.update(isNull(), any())).thenReturn(0);

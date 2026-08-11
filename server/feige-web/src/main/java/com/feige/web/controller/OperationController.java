@@ -3,6 +3,8 @@ package com.feige.web.controller;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.ErrorCode;
+import com.feige.service.domain.content.entity.BbsConfig;
+import com.feige.service.domain.content.service.BbsConfigService;
 import com.feige.service.domain.course.entity.CourseTable;
 import com.feige.service.domain.social.entity.SignUpActivity;
 import com.feige.service.domain.course.service.CourseTableService;
@@ -31,13 +33,14 @@ import java.util.List;
 @RestController
 @RequestMapping("/v1/operation")
 @RequiredArgsConstructor
-@Tag(name = "运营管理", description = "报名/课表/广告/操作记录/信息卡/订阅")
+@Tag(name = "运营管理", description = "报名/课表/广告/操作记录/信息卡/订阅/配置管理")
 public class OperationController {
 
     private final SignUpService signUpService;
     private final CourseTableService courseTableService;
     private final OperationManagementService operationManagementService;
     private final WeChatSubscribeService weChatSubscribeService;
+    private final BbsConfigService bbsConfigService;
 
     // ============ 报名活动 ============
 
@@ -87,6 +90,28 @@ public class OperationController {
     @GetMapping("/signup/{activityId}")
     public CommonResult<?> getActivityDetail(@PathVariable String activityId) {
         return CommonResult.ok(signUpService.getActivityDetail(activityId));
+    }
+
+    @Operation(summary = "删除报名活动")
+    @DeleteMapping("/signup/{activityId}")
+    public CommonResult<?> deleteActivity(@PathVariable String activityId, HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        SignUpActivity activity = signUpService.getById(activityId);
+        if (activity == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "活动不存在");
+        }
+        // 校验归属: 活动创建者或管理员可删除
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        boolean isAdmin = auth != null && auth.getAuthorities() != null &&
+                auth.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"));
+        if (!isAdmin && !userId.equals(activity.getOwnerId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无权删除此活动");
+        }
+        signUpService.removeById(activityId);
+        return CommonResult.ok(null, "删除成功");
     }
 
     // ============ 课程表 ============
@@ -192,5 +217,68 @@ public class OperationController {
         // INFRA-060/TODO-001修复: 接入微信订阅消息API查询剩余次数
         int quota = weChatSubscribeService.getSubscriptionQuota(userId, templateId);
         return CommonResult.ok(quota);
+    }
+
+    // ============ T4.7: 运营配置 CRUD（admin 鉴权） ============
+
+    @Operation(summary = "[Admin] 配置列表")
+    @GetMapping("/config/list")
+    public CommonResult<List<BbsConfig>> configList(
+            @RequestParam(required = false) Long schoolId) {
+        requireAdmin();
+        return CommonResult.ok(bbsConfigService.getConfigsBySchool(schoolId));
+    }
+
+    @Operation(summary = "[Admin] 配置详情")
+    @GetMapping("/config/{configKey}")
+    public CommonResult<BbsConfig> configDetail(
+            @PathVariable String configKey,
+            @RequestParam(required = false) Long schoolId) {
+        requireAdmin();
+        BbsConfig config = bbsConfigService.getConfig(configKey, schoolId);
+        if (config == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "配置项不存在");
+        }
+        return CommonResult.ok(config);
+    }
+
+    @Operation(summary = "[Admin] 保存/更新配置")
+    @PostMapping("/config/save")
+    public CommonResult<BbsConfig> configSave(
+            @RequestParam String configKey,
+            @RequestParam String configValue,
+            @RequestParam(required = false) Long schoolId,
+            @RequestParam(required = false) String description) {
+        requireAdmin();
+        BbsConfig result = bbsConfigService.saveOrUpdateConfig(configKey, configValue, schoolId, description);
+        log.info("运营配置保存: configKey={}, schoolId={}, operator={}",
+                configKey, schoolId, org.springframework.security.core.context.SecurityContextHolder
+                        .getContext().getAuthentication());
+        return CommonResult.ok(result, "配置保存成功");
+    }
+
+    @Operation(summary = "[Admin] 删除配置")
+    @DeleteMapping("/config/{configKey}")
+    public CommonResult<Void> configDelete(
+            @PathVariable String configKey,
+            @RequestParam(required = false) Long schoolId) {
+        requireAdmin();
+        BbsConfig config = bbsConfigService.getConfig(configKey, schoolId);
+        if (config != null) {
+            bbsConfigService.removeById(config.getId());
+            log.info("运营配置删除: configKey={}, schoolId={}", configKey, schoolId);
+        }
+        return CommonResult.ok(null, "配置已删除");
+    }
+
+    /**
+     * T4.7: 管理员权限校验
+     */
+    private void requireAdmin() {
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || auth.getAuthorities() == null ||
+                auth.getAuthorities().stream().noneMatch(a -> a.getAuthority().equals("ROLE_ADMIN"))) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "需要管理员权限");
+        }
     }
 }

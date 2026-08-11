@@ -9,7 +9,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -34,11 +33,12 @@ class ChatServiceUnitTest extends MybatisPlusTestBase {
     @Mock
     private ChatMapper chatMapper;
 
-    @InjectMocks
     private ChatServiceImpl chatService;
 
     @BeforeEach
     void setUp() {
+        org.mockito.Mockito.reset(chatMapper);
+        chatService = new ChatServiceImpl();
         ReflectionTestUtils.setField(chatService, "baseMapper", chatMapper);
     }
 
@@ -79,5 +79,42 @@ class ChatServiceUnitTest extends MybatisPlusTestBase {
         assertDoesNotThrow(() -> chatService.sendMessage(chat));
         assertFalse(chat.getMessageContent().contains("<script>"));
         verify(chatMapper, times(2)).insert(any(Chat.class));
+    }
+
+    // ==================== T4.1: 会话列表不可用修复验证 ====================
+
+    @Test
+    @DisplayName("T4.1-sendMessage-A→B会话双方各保存一份(userId/chatterId正确)")
+    void sendMessage_ab_conversation_bothCopiesSaved() {
+        Chat chat = new Chat();
+        chat.setSenderId("userA");
+        chat.setReceiverId("userB");
+        chat.setMessageContent("hello");
+
+        when(chatMapper.insert(any(Chat.class))).thenReturn(1).thenReturn(1);
+
+        Chat result = chatService.sendMessage(chat);
+
+        // 验证保存了两条消息（发送者副本 + 接收者副本）
+        verify(chatMapper, times(2)).insert(any(Chat.class));
+        // 返回发送者副本: userId=sender, chatterId=receiver
+        assertNotNull(result);
+        assertEquals("userA", result.getUserId());
+        assertEquals("userB", result.getChatterId());
+        // 接收者副本: userId=receiver, chatterId=sender
+        assertEquals("userB", chat.getUserId());
+        assertEquals("userA", chat.getChatterId());
+    }
+
+    @Test
+    @DisplayName("T4.1-getChatList-按userId查询会话列表(不误判自发自收)")
+    void getChatList_queriesByUserId_noSelfSendMisjudgment() {
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<Chat> mockPage =
+                new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>();
+        mockPage.setRecords(java.util.List.of());
+        when(chatMapper.selectChatListPage(any(), eq("userA"), any())).thenReturn(mockPage);
+
+        assertDoesNotThrow(() -> chatService.getChatList("userA", 1, 20));
+        verify(chatMapper).selectChatListPage(any(), eq("userA"), any());
     }
 }
