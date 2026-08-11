@@ -1,0 +1,131 @@
+# DEPLOY-005修复: NetworkPolicy 限制 Pod 间通信
+# 仅允许 backend 访问中间件（MySQL/Redis/ES/RabbitMQ），拒绝其他 Pod 访问
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backend-network-policy
+  namespace: feige-prod
+  labels:
+    app: backend
+spec:
+  podSelector:
+    matchLabels:
+      app: backend
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # 允许来自 admin 和 nginx 的流量
+    - from:
+        - podSelector:
+            matchLabels:
+              app: admin
+        - podSelector:
+            matchLabels:
+              app: nginx
+      ports:
+        - protocol: TCP
+          port: 8082
+  egress:
+    # 允许 DNS
+    - to: []
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # 允许访问中间件命名空间
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              name: feige-middleware
+      ports:
+        - protocol: TCP
+          port: 3306  # MySQL
+        - protocol: TCP
+          port: 6379  # Redis
+        - protocol: TCP
+          port: 9200  # Elasticsearch
+        - protocol: TCP
+          port: 5672  # RabbitMQ
+    # 允许访问外部 HTTPS（微信API、阿里云SMS等）
+    - to: []
+      ports:
+        - protocol: TCP
+          port: 443
+---
+# DEPLOY-005修复: 允许 admin 和 nginx Pod 的出站流量到 backend
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: admin-egress-policy
+  namespace: feige-prod
+spec:
+  podSelector:
+    matchLabels:
+      app: admin
+  policyTypes:
+    - Egress
+  egress:
+    # 允许 admin 访问 backend
+    - to:
+        - podSelector:
+            matchLabels:
+              app: backend
+      ports:
+        - protocol: TCP
+          port: 8082
+    # 允许 DNS
+    - to: []
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nginx-egress-policy
+  namespace: feige-prod
+spec:
+  podSelector:
+    matchLabels:
+      app: nginx
+  policyTypes:
+    - Egress
+  egress:
+    # 允许 nginx 访问 backend
+    - to:
+        - podSelector:
+            matchLabels:
+              app: backend
+      ports:
+        - protocol: TCP
+          port: 8082
+    # 允许 nginx 访问 admin
+    - to:
+        - podSelector:
+            matchLabels:
+              app: admin
+      ports:
+        - protocol: TCP
+          port: 80
+    # 允许 DNS
+    - to: []
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: feige-prod
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress

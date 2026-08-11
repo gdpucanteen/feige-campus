@@ -22,7 +22,7 @@ spec:
     spec:
       containers:
         - name: admin
-          image: ghcr.io/owner/feige-admin:latest
+          image: ghcr.io/owner/feige-admin:${IMAGE_TAG:latest}
           ports:
             - containerPort: 80
               name: http

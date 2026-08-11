@@ -20,6 +20,7 @@ dist/
 # === IDE ===
 .idea/
 .vscode/
+.qoder/
 *.iml
 *.ipr
 *.iws
@@ -67,3 +68,8 @@ tmp/
 coverage/
 **/coverage/
 .nyc_output
+
+# === MIG-003: 旧系统归档 ===
+# bbs-all-master 为旧系统目录，已归档移除，禁止重新引入
+bbs-all-master/
+bbs_all_master/

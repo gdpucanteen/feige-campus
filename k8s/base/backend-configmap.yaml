@@ -13,9 +13,15 @@ data:
   DB_USER: "feige_app"
   REDIS_HOST: "redis.feige-middleware.svc.cluster.local"
   REDIS_PORT: "6379"
-  ES_URIS: "http://elasticsearch.feige-middleware.svc.cluster.local:9200"
+  ES_URIS: "https://elasticsearch.feige-middleware.svc.cluster.local:9200"
+  ES_SCHEME: "https"
   RABBITMQ_HOST: "rabbitmq.feige-middleware.svc.cluster.local"
   RABBITMQ_PORT: "5672"
-  RABBITMQ_USER: "feige"
+  # DEPLOY-002修复: RABBITMQ_USER 移入 backend-secret.yaml，不在 ConfigMap 中硬编码
   JAVA_OPTS: "-Xms512m -Xmx768m -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
   SPRINGDOC_ENABLED: "false"
+  # INFRA-051: 阿里云短信服务配置
+  SMS_ALIYUN_SIGN_NAME: "肥哥校园"
+  SMS_ALIYUN_ENDPOINT: "dysmsapi.aliyuncs.com"
+  # INFRA-062: 分片一致性校验开关
+  SHARDING_CONSISTENCY_CHECK_ENABLED: "false"

@@ -5,6 +5,7 @@ namespace: feige-prod
 
 resources:
   - ../../base
+  - canary-deployment.yaml
 
 patches:
   - replica-patch.yaml

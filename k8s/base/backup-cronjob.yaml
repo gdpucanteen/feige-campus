@@ -1,0 +1,84 @@
+# DEPLOY-004修复: 数据库定时备份 CronJob
+# 每天凌晨 2:00 执行 MySQL 全量备份
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mysql-backup
+  namespace: feige-prod
+  labels:
+    app: mysql-backup
+spec:
+  schedule: "0 2 * * *"  # 每天凌晨 2:00
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: mysql-backup
+              image: mysql:8.4
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -euo pipefail
+                  DATE=$(date +%Y%m%d_%H%M%S)
+                  BACKUP_DIR=/data/backups
+                  mkdir -p "$BACKUP_DIR"
+                  echo "[1/2] MySQL 全量备份中..."
+                  mysqldump --single-transaction --routines --triggers --quick \
+                    -h "${DB_HOST}" -u "${DB_USER}" -p"${DB_PASSWORD}" "${DB_NAME}" \
+                    | gzip > "$BACKUP_DIR/mysql_${DATE}.sql.gz"
+                  echo "  MySQL备份完成: mysql_${DATE}.sql.gz"
+                  echo "[2/2] 清理 7 天前的旧备份..."
+                  find "$BACKUP_DIR" -name "*.sql.gz" -mtime +7 -delete
+                  echo "备份完成!"
+              env:
+                - name: DB_HOST
+                  valueFrom:
+                    configMapKeyRef:
+                      name: backend-config
+                      key: DB_HOST
+                - name: DB_NAME
+                  valueFrom:
+                    configMapKeyRef:
+                      name: backend-config
+                      key: DB_NAME
+                - name: DB_USER
+                  valueFrom:
+                    configMapKeyRef:
+                      name: backend-config
+                      key: DB_USER
+                - name: DB_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: backend-secret
+                      key: DB_PASSWORD
+              volumeMounts:
+                - name: backup-data
+                  mountPath: /data/backups
+              resources:
+                requests:
+                  memory: 256Mi
+                  cpu: 200m
+                limits:
+                  memory: 512Mi
+                  cpu: "1"
+          volumes:
+            - name: backup-data
+              persistentVolumeClaim:
+                claimName: backup-pvc
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backup-pvc
+  namespace: feige-prod
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi

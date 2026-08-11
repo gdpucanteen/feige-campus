@@ -80,13 +80,15 @@ services:
       - xpack.security.enabled=true
       - ELASTIC_PASSWORD=${ES_PASSWORD:?必须配置ES_PASSWORD环境变量}
       - ES_JAVA_OPTS=-Xms256m -Xmx256m
-      - xpack.security.transport.ssl.enabled=false
+      - xpack.security.transport.ssl.enabled=true
+      # DEPLOY-007修复: 启用 ES 传输层 + HTTP 层 SSL 加密
+      - xpack.security.http.ssl.enabled=true
     expose:
       - "9200"
     volumes:
       - es_data:/usr/share/elasticsearch/data
     healthcheck:
-      test: ["CMD-SHELL", "curl -s -u elastic:${ES_PASSWORD} http://localhost:9200/_cluster/health | grep -v '\"status\":\"red\"'"]
+      test: ["CMD-SHELL", "curl -sk -u elastic:${ES_PASSWORD} https://localhost:9200/_cluster/health | grep -v '\"status\":\"red\"'"]
       interval: 15s
       timeout: 10s
       retries: 5
@@ -103,8 +105,9 @@ services:
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?必须配置RABBITMQ_PASSWORD环境变量}
     expose:
       - "5672"
-    ports:
-      - "15672:15672"
+    # DEPLOY-001修复: 生产环境移除 RabbitMQ 管理界面端口映射，仅内部访问
+    # ports:
+    #   - "15672:15672"
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
@@ -147,7 +150,7 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD}
-      ES_URIS: http://elasticsearch:9200
+      ES_URIS: https://elasticsearch:9200
       ES_PASSWORD: ${ES_PASSWORD}
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_PORT: 5672
@@ -161,6 +164,15 @@ services:
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?必须配置JWT_REFRESH_SECRET环境变量}
       PHONE_HMAC_SECRET: ${PHONE_HMAC_SECRET:?必须配置PHONE_HMAC_SECRET环境变量}
       SPRINGDOC_ENABLED: 'false'
+      # INFRA-051: 阿里云短信服务环境变量
+      SMS_ALIYUN_ACCESS_KEY_ID: ${SMS_ALIYUN_ACCESS_KEY_ID:-}
+      SMS_ALIYUN_ACCESS_KEY_SECRET: ${SMS_ALIYUN_ACCESS_KEY_SECRET:-}
+      SMS_ALIYUN_SIGN_NAME: ${SMS_ALIYUN_SIGN_NAME:-肥哥校园}
+      SMS_ALIYUN_TEMPLATE_CODE: ${SMS_ALIYUN_TEMPLATE_CODE:-}
+      # INFRA-062: 分片一致性校验开关
+      SHARDING_CONSISTENCY_CHECK_ENABLED: ${SHARDING_CONSISTENCY_CHECK_ENABLED:-false}
+      # SHARD-002: Snowflake worker-id（K8s 部署时从 Pod 序号注入）
+      WORKER_ID: ${WORKER_ID:-1}
       JAVA_OPTS: "-Xms256m -Xmx512m -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
     expose:
       - "8082"
