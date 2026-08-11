@@ -2,21 +2,104 @@
  * API 请求核心模块 — Vue3 版本
  * 使用 Taro.request，支持双Token刷新
  * 性能优化: GET请求缓存 + 请求超时优化 + 请求去重
+ *
+ * MP-001~006 修复:
+ *  - MP-001: 构建时强制校验 TARO_APP_API 环境变量
+ *  - MP-002: 缓存动态 import 结果到模块级变量
+ *  - MP-003: 按接口类型设置不同缓存 TTL
+ *  - MP-004: 文件上传请求单独设置 timeout: 60000
+ *  - MP-005: 缓存改为 LRU 淘汰策略
+ *  - MP-006: 网络错误自动重试 2 次 + 指数退避
  */
 import Taro from '@tarojs/taro'
 
+// ============ MP-001: 构建时强制校验 TARO_APP_API ============
 // 生产环境必须通过 config/prod.ts defineConstants 注入 TARO_APP_API
 // 开发环境通过 config/dev.ts 注入
-// M13修复: 添加明确默认值和警告
 // 修复Bug#58: 默认端口从8080改为8082，与后端server.port配置一致
-export const BASE_URL = process.env.TARO_APP_API || 'http://localhost:8082'
-if (!process.env.TARO_APP_API && process.env.NODE_ENV === 'production') {
-  console.error('[API] 警告: TARO_APP_API 环境变量未设置，正在使用默认值。请在 config/prod.ts 中配置。')
+const _rawBaseUrl = process.env.TARO_APP_API
+if (!_rawBaseUrl) {
+  // MP-001: 环境变量未设置时，开发环境使用本地回退，生产环境直接报错
+  if (process.env.NODE_ENV === 'production') {
+    // 生产环境不允许降级 — 直接抛出以阻止构建部署
+    throw new Error(
+      '[API] MP-001: TARO_APP_API 环境变量未设置，生产环境拒绝降级为 localhost。' +
+      '请在 config/prod.ts 的 defineConstants 中配置 process.env.TARO_APP_API。'
+    )
+  }
+  console.warn('[API] MP-001: TARO_APP_API 未设置，开发环境降级为 http://localhost:8082')
+}
+export const BASE_URL = _rawBaseUrl || 'http://localhost:8082'
+
+// ============ MP-003: 按接口类型设置不同缓存 TTL ============
+// 不同接口的缓存过期时间（毫秒），-1 表示不缓存
+const DEFAULT_CACHE_TTL = 10000 // 默认 10 秒
+const PLATE_CACHE_TTL = 300_000  // 板块列表: 5 分钟（低频变更）
+const COMMENT_CACHE_TTL = 0     // 评论列表: 不缓存（实时性要求高）
+const USER_CACHE_TTL = 30_000   // 用户信息: 30 秒
+const CONFIG_CACHE_TTL = 60_000 // 配置类: 60 秒
+
+/** 根据请求 URL 推断缓存 TTL */
+function getCacheTtl(url: string): number {
+  if (url.includes('/plate') || url.includes('/plates')) return PLATE_CACHE_TTL
+  if (url.includes('/comment')) return COMMENT_CACHE_TTL
+  if (url.includes('/user') && !url.includes('/users')) return USER_CACHE_TTL
+  if (url.includes('/config') || url.includes('/bbs-config')) return CONFIG_CACHE_TTL
+  return DEFAULT_CACHE_TTL
 }
 
-// 性能优化: GET请求缓存（10秒内相同请求返回缓存）
-const CACHE_TTL = 10000
-const requestCache = new Map<string, { data: unknown; timestamp: number }>()
+// ============ MP-005: 缓存改为 LRU 淘汰策略 ============
+const MAX_CACHE_SIZE = 50
+
+class LruCache<K, V> {
+  private map = new Map<K, V>()
+
+  get(key: K): V | undefined {
+    const val = this.map.get(key)
+    if (val !== undefined) {
+      // LRU: 命中后移到末尾（最新使用）
+      this.map.delete(key)
+      this.map.set(key, val)
+    }
+    return val
+  }
+
+  set(key: K, val: V): void {
+    // 如果已存在先删除再插入，保证 LRU 顺序
+    if (this.map.has(key)) this.map.delete(key)
+    this.map.set(key, val)
+    // 超出容量时淘汰最久未使用（Map 迭代顺序为插入顺序）
+    while (this.map.size > MAX_CACHE_SIZE) {
+      const firstKey = this.map.keys().next().value
+      if (firstKey !== undefined) this.map.delete(firstKey)
+      else break
+    }
+  }
+
+  delete(key: K): boolean {
+    return this.map.delete(key)
+  }
+
+  clear(): void {
+    this.map.clear()
+  }
+
+  get size(): number {
+    return this.map.size
+  }
+
+  entries(): IterableIterator<[K, V]> {
+    return this.map.entries()
+  }
+}
+
+interface CacheEntry {
+  data: unknown
+  timestamp: number
+  ttl: number
+}
+
+const requestCache = new LruCache<string, CacheEntry>()
 
 // 性能优化: 请求去重（同时多个相同请求合并为一个）
 const pendingRequests = new Map<string, Promise<unknown>>()
@@ -63,10 +146,23 @@ function enqueue(): Promise<void> {
 }
 function dequeue() { activeCount--; const next = requestQueue.shift(); if (next) next() }
 
+// ============ MP-002: 缓存动态 import 结果到模块级变量 ============
+let _authStoreModule: typeof import('@/stores/auth') | null = null
+async function getAuthStore() {
+  if (!_authStoreModule) {
+    _authStoreModule = await import('@/stores/auth')
+  }
+  return _authStoreModule.useAuthStore()
+}
+
 // Token 管理（延迟导入 store 避免循环依赖）
 let isRefreshing = false
 // 修复: 并发 401 请求队列，等 refresh 完成后统一重试
 const refreshWaitQueue: Array<(token: string | null) => void> = []
+
+// ============ MP-004: 上传请求单独设置超时 ============
+const DEFAULT_TIMEOUT = 10000
+const UPLOAD_TIMEOUT = 60000
 
 /** 构建query string */
 function buildParams(params?: Record<string, string | number | boolean | undefined>): string {
@@ -78,6 +174,19 @@ function buildParams(params?: Record<string, string | number | boolean | undefin
   return pairs.length ? `?${pairs.join('&')}` : ''
 }
 
+// ============ MP-006: 网络错误自动重试 ============
+const MAX_RETRY = 2
+const BASE_BACKOFF_MS = 500
+
+function isRetryableError(statusCode: number): boolean {
+  // 5xx 服务端错误和超时(0)可重试，4xx 客户端错误不重试
+  return statusCode === 0 || (statusCode >= 500 && statusCode < 600)
+}
+
+async function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
 export async function request<T = unknown>(config: {
   url: string
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
@@ -85,33 +194,42 @@ export async function request<T = unknown>(config: {
   params?: Record<string, string | number | boolean | undefined>
   header?: Record<string, string>
   skipCache?: boolean  // 性能优化: 跳过缓存
+  skipRetry?: boolean  // MP-006: 跳过自动重试
+  timeout?: number     // MP-004: 自定义超时
 }): Promise<T> {
   const method = config.method || 'GET'
   const qs = buildParams(config.params)
   const fullUrl = `${BASE_URL}${config.url}${qs}`
 
+  // MP-004: 判断是否为上传请求（FormData 或 /upload 路径）
+  const isUpload = config.data instanceof FormData || config.url.includes('/upload')
+  const timeout = config.timeout ?? (isUpload ? UPLOAD_TIMEOUT : DEFAULT_TIMEOUT)
+
   // 性能优化: GET请求缓存检查
   // 修复: 缓存 key 纳入 schoolId，防止跨校数据串读
-  const { useAuthStore: _authStore } = await import('@/stores/auth')
-  const _auth = _authStore()
+  // MP-002: 使用缓存的 auth store 获取 schoolId
+  const _auth = await getAuthStore()
   const schoolIdKey = _auth.schoolId || 0
   if (method === 'GET' && !config.skipCache) {
-    const cacheKey = `${fullUrl}:s${schoolIdKey}`
-    const cached = requestCache.get(cacheKey)
-    if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
-      return cached.data as T
-    }
-    // 请求去重
-    const pending = pendingRequests.get(cacheKey)
-    if (pending) {
-      return pending as Promise<T>
+    const cacheTtl = getCacheTtl(config.url)
+    // MP-003: TTL 为 0 的接口不缓存
+    if (cacheTtl > 0) {
+      const cacheKey = `${fullUrl}:s${schoolIdKey}`
+      const cached = requestCache.get(cacheKey)
+      if (cached && Date.now() - cached.timestamp < cached.ttl) {
+        return cached.data as T
+      }
+      // 请求去重
+      const pending = pendingRequests.get(cacheKey)
+      if (pending) {
+        return pending as Promise<T>
+      }
     }
   }
 
   await enqueue()
   try {
-    const { useAuthStore } = await import('@/stores/auth')
-    const auth = useAuthStore()
+    const auth = await getAuthStore()
     const header: Record<string, string> = { 'Content-Type': 'application/json', ...config.header }
     if (auth.accessToken) header['Authorization'] = `Bearer ${auth.accessToken}`
     // i18n: 发送用户语言偏好给后端
@@ -122,104 +240,125 @@ export async function request<T = unknown>(config: {
       // 非 Taro 环境忽略
     }
 
-    const doRequest = async (): Promise<T> => {
-      const res = await Taro.request({
-        url: fullUrl,
-        method,
-        data: config.data,
-        header,
-        timeout: 10000,
-      })
+    // MP-006: 带重试的请求执行函数
+    const doRequestWithRetry = async (): Promise<T> => {
+      let lastError: Error | null = null
+      const maxAttempts = config.skipRetry ? 1 : MAX_RETRY + 1
 
-      if (res.statusCode === 401 && auth.refreshToken) {
-        // 修复: 并发 401 请求通过队列等待刷新完成
-        if (isRefreshing) {
-          // 已有刷新在进行，加入队列等待
-          const newToken = await new Promise<string | null>((resolve) => {
-            refreshWaitQueue.push(resolve)
-          })
-          if (newToken) {
-            header['Authorization'] = `Bearer ${newToken}`
-            const retryRes = await Taro.request({
-              url: fullUrl, method,
-              data: config.data, header, timeout: 10000,
-            })
-            if (retryRes.statusCode >= 400) throw new ApiError(retryRes.statusCode, `网络错误: ${retryRes.statusCode}`)
-            const result = retryRes.data as CommonResult<T>
-            if (result.code !== 200) throw new ApiError(result.code, result.message)
-            return result.data
-          }
-          throw new ApiError(401, '登录已过期，请重新登录')
-        }
-
-        // 发起刷新
-        isRefreshing = true
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
         try {
-          const refreshRes = await Taro.request<{ data: { accessToken: string } }>({
-            url: `${BASE_URL}/v1/auth/refresh`, method: 'POST',
-            data: { refreshToken: auth.refreshToken }, header: { 'Content-Type': 'application/json' },
+          const res = await Taro.request({
+            url: fullUrl,
+            method,
+            data: config.data,
+            header,
+            timeout,
           })
-          if (refreshRes.statusCode === 200 && refreshRes.data?.data?.accessToken) {
-            const newToken = refreshRes.data.data.accessToken
-            auth.setAccessToken(newToken)
-            header['Authorization'] = `Bearer ${newToken}`
 
-            // 通知所有排队请求
-            while (refreshWaitQueue.length > 0) {
-              const resolve = refreshWaitQueue.shift()!
-              resolve(newToken)
+          if (res.statusCode === 401 && auth.refreshToken) {
+            // 修复: 并发 401 请求通过队列等待刷新完成
+            if (isRefreshing) {
+              // 已有刷新在进行，加入队列等待
+              const newToken = await new Promise<string | null>((resolve) => {
+                refreshWaitQueue.push(resolve)
+              })
+              if (newToken) {
+                header['Authorization'] = `Bearer ${newToken}`
+                const retryRes = await Taro.request({
+                  url: fullUrl, method,
+                  data: config.data, header, timeout,
+                })
+                if (retryRes.statusCode >= 400) throw new ApiError(retryRes.statusCode, `网络错误: ${retryRes.statusCode}`)
+                const result = retryRes.data as CommonResult<T>
+                if (result.code !== 200) throw new ApiError(result.code, result.message)
+                return result.data
+              }
+              throw new ApiError(401, '登录已过期，请重新登录')
             }
 
-            const retryRes = await Taro.request({
-              url: fullUrl, method,
-              data: config.data, header, timeout: 10000,
-            })
-            const result = retryRes.data as CommonResult<T>
-            if (result.code !== 200) throw new ApiError(result.code, result.message)
-            return result.data
+            // 发起刷新
+            isRefreshing = true
+            try {
+              const refreshRes = await Taro.request<{ data: { accessToken: string } }>({
+                url: `${BASE_URL}/v1/auth/refresh`, method: 'POST',
+                data: { refreshToken: auth.refreshToken }, header: { 'Content-Type': 'application/json' },
+              })
+              if (refreshRes.statusCode === 200 && refreshRes.data?.data?.accessToken) {
+                const newToken = refreshRes.data.data.accessToken
+                auth.setAccessToken(newToken)
+                header['Authorization'] = `Bearer ${newToken}`
+
+                // 通知所有排队请求
+                while (refreshWaitQueue.length > 0) {
+                  const resolve = refreshWaitQueue.shift()!
+                  resolve(newToken)
+                }
+
+                const retryRes = await Taro.request({
+                  url: fullUrl, method,
+                  data: config.data, header, timeout,
+                })
+                const result = retryRes.data as CommonResult<T>
+                if (result.code !== 200) throw new ApiError(result.code, result.message)
+                return result.data
+              }
+            } finally {
+              isRefreshing = false
+            }
+            // 刷新失败，通知所有排队请求
+            while (refreshWaitQueue.length > 0) {
+              const resolve = refreshWaitQueue.shift()!
+              resolve(null)
+            }
+            auth.logout()
+            Taro.reLaunch({ url: '/pages/login/index' })
+            throw new ApiError(401, '登录已过期，请重新登录')
           }
-        } finally {
-          isRefreshing = false
-        }
-        // 刷新失败，通知所有排队请求
-        while (refreshWaitQueue.length > 0) {
-          const resolve = refreshWaitQueue.shift()!
-          resolve(null)
-        }
-        auth.logout()
-        Taro.reLaunch({ url: '/pages/login/index' })
-        throw new ApiError(401, '登录已过期，请重新登录')
-      }
 
-      if (res.statusCode >= 400) throw new ApiError(res.statusCode, `网络错误: ${res.statusCode}`)
-      const result = res.data as CommonResult<T>
-      if (result.code !== 200) throw new ApiError(result.code, result.message)
+          if (res.statusCode >= 400) throw new ApiError(res.statusCode, `网络错误: ${res.statusCode}`)
+          const result = res.data as CommonResult<T>
+          if (result.code !== 200) throw new ApiError(result.code, result.message)
 
-      // 性能优化: 缓存GET请求结果
-      // 修复: 缓存 key 纳入 schoolId
-      if (method === 'GET' && !config.skipCache) {
-        const cacheKey = `${fullUrl}:s${schoolIdKey}`
-        requestCache.set(cacheKey, { data: result.data, timestamp: Date.now() })
-        // 清理过期缓存
-        if (requestCache.size > 30) {
-          const now = Date.now()
-          for (const [key, val] of requestCache.entries()) {
-            if (now - val.timestamp > CACHE_TTL * 3) requestCache.delete(key)
+          // 性能优化: 缓存GET请求结果
+          // 修复: 缓存 key 纳入 schoolId
+          // MP-003: 按接口类型设置不同 TTL
+          if (method === 'GET' && !config.skipCache) {
+            const cacheTtl = getCacheTtl(config.url)
+            if (cacheTtl > 0) {
+              const cacheKey = `${fullUrl}:s${schoolIdKey}`
+              requestCache.set(cacheKey, { data: result.data, timestamp: Date.now(), ttl: cacheTtl })
+            }
+          }
+
+          return result.data
+        } catch (err) {
+          // MP-006: 仅对可重试错误进行重试（5xx / 超时），4xx 不重试
+          const errCode = err instanceof ApiError ? err.code : 0
+          if (!isRetryableError(errCode) || config.skipRetry) {
+            throw err
+          }
+          lastError = err as Error
+          if (attempt < maxAttempts - 1) {
+            // MP-006: 指数退避: 500ms, 1000ms, ...
+            await sleep(BASE_BACKOFF_MS * Math.pow(2, attempt))
+            continue
           }
         }
       }
-
-      return result.data
+      throw lastError || new ApiError(500, '网络请求失败')
     }
 
     // 请求去重：同时发起的相同GET请求合并
     if (method === 'GET' && !config.skipCache) {
-      const cacheKey = `${fullUrl}:s${schoolIdKey}`
-      const promise = doRequest().finally(() => pendingRequests.delete(cacheKey))
-      pendingRequests.set(cacheKey, promise)
-      return promise as Promise<T>
+      const cacheTtl = getCacheTtl(config.url)
+      if (cacheTtl > 0) {
+        const cacheKey = `${fullUrl}:s${schoolIdKey}`
+        const promise = doRequestWithRetry().finally(() => pendingRequests.delete(cacheKey))
+        pendingRequests.set(cacheKey, promise)
+        return promise as Promise<T>
+      }
     }
 
-    return doRequest()
+    return doRequestWithRetry()
   } finally { dequeue() }
 }

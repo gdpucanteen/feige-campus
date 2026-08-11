@@ -30,7 +30,12 @@ export default defineConfig(async (merge) => {
       },
       renderer: 'skyline',
       lazyCodeLoading: 'requiredComponents',
+      // P0-3修复: 确保workspace包（如@feige/i18n）被babel正确转译，避免 import type 语法导致构建失败
+      compile: {
+        exclude: [],
+      },
       // P2修复: 添加splitChunks优化，防止主包超过2MB限制
+      // P0-3修复: compile.exclude=[] 确保workspace包不被排除出编译
       webpackChain(chain: { merge: (config: Record<string, unknown>) => void }) {
         chain.merge({
           optimization: {

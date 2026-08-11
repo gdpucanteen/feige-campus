@@ -89,9 +89,9 @@
         <view v-else-if="block.type === 'spacer'" :style="{ height: (block.props.height || 16) * 2 + 'rpx', background: block.props.bgColor || '#f5f5f5' }" />
 
         <!-- 标签页 -->
-        <view v-else-if="block.type === 'tabs'" :style="{ display: 'flex', borderBottom: '1rpx solid #f0f0f0', background: block.props.bgColor || '#fff', position: block.props.fixed ? 'sticky' : 'relative', top: block.props.fixed ? '0' : 'auto', zIndex: 10 }">
+        <view v-else-if="block.type === 'tabs'" :style="getTabsContainerStyle(block.props)">
           <view v-for="(tab, i) in parseList(block.props.tabs)" :key="i"
-            :style="{ padding: '20rpx 32rpx', fontSize: '28rpx', fontWeight: activeTabs[block.id] === i ? 'bold' : 'normal', color: activeTabs[block.id] === i ? block.props.activeColor : block.props.inactiveColor, borderBottom: activeTabs[block.id] === i ? '4rpx solid ' + block.props.activeColor : '4rpx solid transparent', whiteSpace: 'nowrap' }"
+            :style="getTabItemStyle(block.props, block.id, i)"
             @tap="activeTabs[block.id] = i; navigateTo(tab.url)">{{ tab.text }}</view>
         </view>
 
@@ -128,7 +128,7 @@
         <!-- 帖子列表 — 真实数据 -->
         <view v-else-if="block.type === 'post-list'" :style="{ background: block.props.bgColor && block.props.bgColor !== 'transparent' ? block.props.bgColor : '#f5f5f5' }">
           <view v-for="item in getPostList(block.id)" :key="item.contentId"
-            :style="{ background: '#fff', borderRadius: '16rpx', padding: '24rpx', margin: '16rpx', boxShadow: '0 2rpx 8rpx rgba(0,0,0,0.04)' }"
+            :style="getPostItemStyle(block.props)"
             @tap="goContentDetail(item.contentId)">
             <view v-if="block.props.showAuthor" style="display: flex; align-items: center; margin-bottom: 16rpx">
               <view style="width: 48rpx; height: 48rpx; border-radius: 50%; background: linear-gradient(135deg, #667eea, #764ba2); display: flex; align-items: center; justify-content: center; color: #fff; font-size: 22rpx">
@@ -581,6 +581,7 @@ loading.value = true
 }
 
 // P3性能优化: parseList 添加记忆化缓存，避免模板中重复调用时每次重新 JSON.parse
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const parseCache = new Map<string, any[]>()
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const parseList = (val: any): any[] => {
@@ -664,6 +665,82 @@ const getFloatStyle = (props: Record<string, any>) => {
   return pos
 }
 
+// ==================== 新增辅助函数 ====================
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const getTabsContainerStyle = (props: Record<string, any>) => {
+  const type = props.type || 'line'
+  const base: Record<string, string | number> = {
+    display: 'flex',
+    background: props.bgColor || '#fff',
+    position: props.fixed ? 'sticky' : 'relative',
+    top: props.fixed ? '0' : 'auto',
+    zIndex: 10,
+  }
+  if (type === 'line') {
+    base.borderBottom = '1rpx solid #f0f0f0'
+  } else if (type === 'card') {
+    base.padding = '16rpx 24rpx'
+    base.gap = '8rpx'
+  } else if (type === 'pill') {
+    base.padding = '20rpx 24rpx'
+    base.gap = '12rpx'
+    base.justifyContent = 'center'
+  }
+  return base
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const getTabItemStyle = (props: Record<string, any>, blockId: string, index: number) => {
+  const type = props.type || 'line'
+  const isActive = activeTabs[blockId] === index
+  const activeColor = props.activeColor || '#4f46e5'
+  const inactiveColor = props.inactiveColor || '#999'
+  const base: Record<string, string | number> = {
+    fontSize: '28rpx',
+    whiteSpace: 'nowrap',
+  }
+  if (type === 'line') {
+    base.padding = '20rpx 32rpx'
+    base.fontWeight = isActive ? 'bold' : 'normal'
+    base.color = isActive ? activeColor : inactiveColor
+    base.borderBottom = isActive ? '4rpx solid ' + activeColor : '4rpx solid transparent'
+  } else if (type === 'card') {
+    base.padding = '16rpx 32rpx'
+    base.fontWeight = isActive ? 'bold' : 'normal'
+    base.color = isActive ? '#fff' : inactiveColor
+    base.background = isActive ? activeColor : 'transparent'
+    base.borderRadius = '8rpx'
+  } else if (type === 'pill') {
+    base.padding = '16rpx 40rpx'
+    base.fontWeight = isActive ? 'bold' : 'normal'
+    base.color = isActive ? '#fff' : inactiveColor
+    base.background = isActive ? activeColor : '#f0f0f0'
+    base.borderRadius = '40rpx'
+  }
+  return base
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const getPostItemStyle = (props: Record<string, any>) => {
+  const layout = props.layout || 'list'
+  if (layout === 'card') {
+    return {
+      background: '#fff',
+      borderRadius: '16rpx',
+      padding: '24rpx',
+      margin: '16rpx',
+      boxShadow: '0 2rpx 8rpx rgba(0,0,0,0.04)',
+    }
+  }
+  // list 布局：更紧凑，无阴影
+  return {
+    background: '#fff',
+    padding: '24rpx',
+    borderBottom: '1rpx solid #f5f5f5',
+  }
+}
+
 // ==================== 新组件辅助函数 ====================
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -680,12 +757,18 @@ const getWeatherStyle = (props: Record<string, any>) => {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const getProgressBarStyle = (props: Record<string, any>) => {
   const percent = Math.min(100, Math.max(0, ((props.value || 0) / (props.max || 100)) * 100))
+  const barColor = props.barColor || '#4f46e5'
+  const barColorTo = props.barColorTo || '#6366f1'
+  let background = `linear-gradient(90deg, ${barColor}, ${barColorTo})`
+  if (props.striped) {
+    background = `repeating-linear-gradient(45deg, ${barColor}cc, ${barColor}cc 8rpx, ${barColor}99 8rpx, ${barColor}99 16rpx)`
+  }
   const style: Record<string, string | number> = {
     width: percent + '%',
     height: '100%',
     borderRadius: (props.borderRadius || 6) * 2 + 'rpx',
-    background: `linear-gradient(90deg, ${props.barColor || '#4f46e5'}, ${props.barColorTo || '#6366f1'})`,
-    transition: 'width 0.6s ease',
+    background,
+    transition: props.animated ? 'width 0.8s ease' : 'width 0.6s ease',
   }
   return style
 }
@@ -773,7 +856,7 @@ const startCountdown = (block: BlockData) => {
 }
 
 const _getCountdown = (block: BlockData) => countdownMap[block.id]?.text || '00:00:00'
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+ 
 const getCountdownParts = (block: BlockData) => countdownMap[block.id] || { days: '00', hours: '00', minutes: '00', seconds: '00' }
 
 // S2/S5修复: URL 白名单校验，禁止跳转到未授权外部域名

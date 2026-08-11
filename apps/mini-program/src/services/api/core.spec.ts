@@ -124,8 +124,9 @@ describe('API 核心模块 core.ts', () => {
   // 注意: 使用 skipCache:true 避免命中前面成功测试的 GET 缓存
   describe('错误路径', () => {
     it('HTTP 状态码 >= 400 应抛出 ApiError', async () => {
+      // MP-006: 5xx 错误会触发重试，使用 skipRetry 避免测试延迟
       taroRequestMock.mockResolvedValueOnce(mockResponse(500, {}))
-      await expect(request({ url: '/v1/error-500', skipCache: true })).rejects.toThrow()
+      await expect(request({ url: '/v1/error-500', skipCache: true, skipRetry: true })).rejects.toThrow()
     })
 
     it('HTTP 404 应抛出携带 404 code 的 ApiError', async () => {
