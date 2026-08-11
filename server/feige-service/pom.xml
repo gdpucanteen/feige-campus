@@ -99,6 +99,12 @@
             <artifactId>jackson-databind</artifactId>
         </dependency>
 
+        <!-- INFRA-051: 阿里云短信 SDK -->
+        <dependency>
+            <groupId>com.aliyun</groupId>
+            <artifactId>dysmsapi20170525</artifactId>
+        </dependency>
+
         <!-- Test -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

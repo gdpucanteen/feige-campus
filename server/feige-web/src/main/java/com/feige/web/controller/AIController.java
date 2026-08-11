@@ -4,8 +4,10 @@ import com.feige.common.exception.BusinessException;
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.ErrorCode;
 import com.feige.service.domain.ai.service.AITokenService;
-import com.feige.service.domain.content.service.ContentService;
 import com.feige.service.domain.ai.service.CozeService;
+import com.feige.service.domain.ai.service.EsSearchService;
+import com.feige.service.domain.content.entity.Content;
+import com.feige.service.domain.content.service.ContentService;
 import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -16,8 +18,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-import java.util.HashMap;
-import java.util.Map;
+import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -42,11 +43,14 @@ public class AIController {
     private final AITokenService aiTokenService;
     private final ContentService contentService;
     private final CozeService cozeService;
+    // BUG-P1-5: 注入EsSearchService用于ES语义搜索
+    private final EsSearchService esSearchService;
 
     // 安全修复: 使用有界线程池替代newCachedThreadPool，防止OOM
+    // PERF-002修复: 队列容量从100增至500, 避免高并发时SSE请求被拒绝
     private final ExecutorService executor = new ThreadPoolExecutor(
             4, 16, 60L, TimeUnit.SECONDS,
-            new LinkedBlockingQueue<>(100),
+            new LinkedBlockingQueue<>(500),
             new ThreadPoolExecutor.CallerRunsPolicy()
     );
 
@@ -99,6 +103,7 @@ public class AIController {
 
     @Operation(summary = "AI搜索帖子")
     @GetMapping("/search")
+    @RateLimit(key = "user", limit = 10, window = 60, name = "ai-search")
     public CommonResult<?> aiSearch(
             @RequestParam String text,
             @RequestParam int schoolId,
@@ -113,14 +118,51 @@ public class AIController {
         // 消耗1积分
         aiTokenService.consumeToken(userId, 1);
 
-        // 基于关键词搜索帖子 (迁移旧系统 FuzzySearchService 的核心逻辑)
+        // BUG-P1-5修复: AI搜索真正接入语义搜索
         // searchWay: 0=模糊搜索, 1=精确搜索, 2=AI语义搜索
-        var result = contentService.searchContents(1, 20, schoolId, text, -1, userId);
+        // 实现策略:
+        //   1. searchWay=2 (AI语义搜索): 调用Coze API扩展关键词 → ES搜索
+        //   2. searchWay=0/1: 直接ES搜索（降级为MySQL LIKE）
+        //   3. ES不可用时: 降级为MySQL LIKE搜索
+        List<Content> searchResults;
+        String searchMode;
+
+        if (searchWay == 2) {
+            // AI语义搜索模式: Coze关键词扩展 + ES搜索
+            List<String> expandedKeywords = cozeService.expandSearchKeywords(text);
+            log.info("AI搜索: userId={}, original={}, expanded={}, searchWay={}", userId, text, expandedKeywords, searchWay);
+
+            if (esSearchService.isAvailable()) {
+                // ES可用: 用扩展后的关键词在ES中搜索
+                // 将多个关键词拼接为空格分隔的搜索串，ES multi_match会自动分词匹配
+                String esQuery = String.join(" ", expandedKeywords);
+                searchResults = esSearchService.search(esQuery, schoolId, 0, 20, -1);
+                searchMode = "AI语义搜索(Coze+ES)";
+            } else {
+                // ES不可用: 降级为MySQL LIKE搜索（用原始关键词）
+                var result = contentService.searchContents(1, 20, schoolId, text, -1, userId);
+                searchResults = result.getRecords();
+                searchMode = "AI语义搜索降级(MySQL LIKE, ES不可用)";
+            }
+        } else {
+            // 普通搜索模式: ES优先，降级MySQL LIKE
+            if (esSearchService.isAvailable()) {
+                searchResults = esSearchService.search(text, schoolId, 0, 20, -1);
+                searchMode = "ES搜索";
+            } else {
+                var result = contentService.searchContents(1, 20, schoolId, text, -1, userId);
+                searchResults = result.getRecords();
+                searchMode = "MySQL LIKE搜索(ES不可用)";
+            }
+        }
+
+        log.info("AI搜索完成: userId={}, mode={}, resultCount={}", userId, searchMode, searchResults.size());
 
         Map<String, Object> response = new HashMap<>();
-        response.put("contents", result.getRecords());
-        response.put("total", result.getTotal());
+        response.put("contents", searchResults);
+        response.put("total", searchResults.size());
         response.put("searchWay", searchWay);
+        response.put("searchMode", searchMode);
         return CommonResult.ok(response);
     }
 
@@ -158,11 +200,19 @@ public class AIController {
     @Operation(summary = "AI Agent (WebSocket端点说明)")
     @GetMapping("/agent/info")
     public CommonResult<?> aiAgentInfo() {
+        // TODO-002修复: 返回实际的 Agent WebSocket 端点配置
         Map<String, Object> info = new HashMap<>();
         info.put("endpoint", "/ws/ai-agent");
         info.put("protocol", "STOMP");
         info.put("description", "AI Agent WebSocket端点，用于实时AI对话");
-        info.put("status", "已接入Coze API");
+        info.put("status", cozeService != null ? "已接入Coze API" : "未配置");
+        info.put("config", Map.of(
+                "chatEndpoint", "/v1/ai/chat/stream",
+                "searchEndpoint", "/v1/ai/search",
+                "tokenEndpoint", "/v1/ai/token",
+                "maxMessageLength", 2000,
+                "timeout", "60s"
+        ));
         return CommonResult.ok(info);
     }
 }

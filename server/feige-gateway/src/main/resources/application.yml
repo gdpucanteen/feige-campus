@@ -11,12 +11,15 @@ spring:
         namespace: ${NACOS_NAMESPACE:public}
     gateway:
       # ===== 路由规则 =====
+      # BUG-P1-9修复: 所有路由目标统一改为 lb://feige-campus（实际注册的微服务名），
+      # 移除不存在的 feige-auth-service / feige-content-service / feige-social-service 等路由。
+      # BUG-P1-8修复: 路径前缀从 /api/v1/ 改为 /v1/（对齐实际 Controller 路径）。
       routes:
-        # Auth 服务 (认证/用户)
-        - id: auth-service
-          uri: lb://feige-auth-service
+        # 认证相关接口（公开 + 需认证混合，网关仅做路由转发，鉴权由 AuthGlobalFilter 处理）
+        - id: auth-route
+          uri: lb://feige-campus
           predicates:
-            - Path=/api/v1/auth/**, /api/v1/user/**
+            - Path=/v1/auth/**
           filters:
             - name: RequestRateLimiter
               args:
@@ -24,11 +27,11 @@ spring:
                 redis-rate-limiter.burstCapacity: 40
                 key-resolver: "#{@ipKeyResolver}"
 
-        # Content 服务 (帖子/评论/板块)
-        - id: content-service
-          uri: lb://feige-content-service
+        # 内容相关接口（帖子/评论/板块/搜索）
+        - id: content-route
+          uri: lb://feige-campus
           predicates:
-            - Path=/api/v1/content/**, /api/v1/comment/**, /api/v1/plate/**
+            - Path=/v1/content/**, /v1/comment/**, /v1/plate/**, /v1/search/**
           filters:
             - name: RequestRateLimiter
               args:
@@ -36,11 +39,11 @@ spring:
                 redis-rate-limiter.burstCapacity: 100
                 key-resolver: "#{@ipKeyResolver}"
 
-        # Social 服务 (社交/活动/打卡)
-        - id: social-service
-          uri: lb://feige-social-service
+        # 社交相关接口（私信/活动/打卡/签到/组局/抽奖）
+        - id: social-route
+          uri: lb://feige-campus
           predicates:
-            - Path=/api/v1/social/**, /api/v1/party/**, /api/v1/clockin/**
+            - Path=/v1/chat/**, /v1/party/**, /v1/clockin/**, /v1/sign/**, /v1/lottery/**, /v1/social/**
           filters:
             - name: RequestRateLimiter
               args:
@@ -48,11 +51,11 @@ spring:
                 redis-rate-limiter.burstCapacity: 60
                 key-resolver: "#{@ipKeyResolver}"
 
-        # Errand 服务 (跑腿)
-        - id: errand-service
-          uri: lb://feige-errand-service
+        # 跑腿相关接口
+        - id: errand-route
+          uri: lb://feige-campus
           predicates:
-            - Path=/api/v1/errand/**
+            - Path=/v1/errand/**
           filters:
             - name: RequestRateLimiter
               args:
@@ -60,11 +63,11 @@ spring:
                 redis-rate-limiter.burstCapacity: 60
                 key-resolver: "#{@ipKeyResolver}"
 
-        # Trade 服务 (二手交易)
-        - id: trade-service
-          uri: lb://feige-trade-service
+        # 二手交易相关接口
+        - id: trade-route
+          uri: lb://feige-campus
           predicates:
-            - Path=/api/v1/trade/**, /api/v1/secondhand/**
+            - Path=/v1/secondhand/**, /v1/exchange/**
           filters:
             - name: RequestRateLimiter
               args:
@@ -72,11 +75,11 @@ spring:
                 redis-rate-limiter.burstCapacity: 40
                 key-resolver: "#{@ipKeyResolver}"
 
-        # Payment 服务 (支付)
-        - id: payment-service
-          uri: lb://feige-payment-service
+        # 支付相关接口
+        - id: payment-route
+          uri: lb://feige-campus
           predicates:
-            - Path=/api/v1/pay/**
+            - Path=/v1/payment/**, /v1/wallet/**, /v1/pay/**
           filters:
             - name: RequestRateLimiter
               args:
@@ -84,11 +87,11 @@ spring:
                 redis-rate-limiter.burstCapacity: 20
                 key-resolver: "#{@ipKeyResolver}"
 
-        # Course 服务 (课表)
-        - id: course-service
-          uri: lb://feige-course-service
+        # 课表/教务相关接口
+        - id: course-route
+          uri: lb://feige-campus
           predicates:
-            - Path=/api/v1/course/**
+            - Path=/v1/course/**, /v1/edu/**
           filters:
             - name: RequestRateLimiter
               args:
@@ -96,11 +99,11 @@ spring:
                 redis-rate-limiter.burstCapacity: 40
                 key-resolver: "#{@ipKeyResolver}"
 
-        # AI 服务
-        - id: ai-service
-          uri: lb://feige-ai-service
+        # AI 相关接口
+        - id: ai-route
+          uri: lb://feige-campus
           predicates:
-            - Path=/api/v1/ai/**
+            - Path=/v1/ai/**, /v1/rag/**
           filters:
             - name: RequestRateLimiter
               args:
@@ -108,17 +111,65 @@ spring:
                 redis-rate-limiter.burstCapacity: 20
                 key-resolver: "#{@ipKeyResolver}"
 
-        # Operation 服务 (运营/广告)
-        - id: operation-service
-          uri: lb://feige-operation-service
+        # 运营/广告/公告相关接口
+        - id: operation-route
+          uri: lb://feige-campus
           predicates:
-            - Path=/api/v1/operation/**, /api/v1/ad/**
+            - Path=/v1/operation/**, /v1/ad/**, /v1/announcement/**, /v1/remind/**
           filters:
             - name: RequestRateLimiter
               args:
                 redis-rate-limiter.replenishRate: 20
                 redis-rate-limiter.burstCapacity: 40
                 key-resolver: "#{@ipKeyResolver}"
+
+        # 用户相关接口
+        - id: user-route
+          uri: lb://feige-campus
+          predicates:
+            - Path=/v1/user/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 20
+                redis-rate-limiter.burstCapacity: 40
+                key-resolver: "#{@ipKeyResolver}"
+
+        # 管理后台接口
+        - id: admin-route
+          uri: lb://feige-campus
+          predicates:
+            - Path=/v1/admin/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 20
+                redis-rate-limiter.burstCapacity: 40
+                key-resolver: "#{@ipKeyResolver}"
+
+        # 评分/奖励/积分相关接口
+        - id: misc-route
+          uri: lb://feige-campus
+          predicates:
+            - Path=/v1/rating/**, /v1/reward/**, /v1/score/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 20
+                redis-rate-limiter.burstCapacity: 40
+                key-resolver: "#{@ipKeyResolver}"
+
+        # WebSocket 路由
+        - id: websocket-route
+          uri: lb://feige-campus
+          predicates:
+            - Path=/ws/**
+
+        # 兜底路由: 其余 /v1/ 请求统一转发
+        - id: default-route
+          uri: lb://feige-campus
+          predicates:
+            - Path=/v1/**
 
       # ===== 默认过滤器 =====
       default-filters:
@@ -126,11 +177,17 @@ spring:
         - AddRequestHeader=X-Gateway-Forward, true
 
       # ===== 跨域配置 =====
+      # INFRA-005修复: 禁止使用通配符"*"配合allow-credentials:true
+      # 明确列出允许的域名，防止CORS绕过攻击
       globalcors:
         cors-configurations:
           '[/**]':
-            allowed-origin-patterns: "*"
-            allowed-methods: "*"
+            allowed-origin-patterns:
+              - "https://*.feige-campus.com"
+              - "https://feige-campus.com"
+              - "${CORS_DEV_ORIGIN:http://localhost:*}"
+              - "${CORS_DEV_ORIGIN:http://127.0.0.1:*}"
+            allowed-methods: "GET,POST,PUT,DELETE,OPTIONS,PATCH"
             allowed-headers: "*"
             allow-credentials: true
             max-age: 3600
@@ -146,7 +203,8 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,gateway,metrics,prometheus
+        # INFRA-039修复: 移除gateway端点暴露，防止路由信息泄露
+        include: health,info,metrics,prometheus
   endpoint:
     health:
       show-details: when-authorized

@@ -50,4 +50,8 @@ public class Chat implements Serializable {
 
     @TableField(value = "updateTime", fill = FieldFill.INSERT_UPDATE)
     private LocalDateTime updateTime;
+
+    // SVC-029修复: 新增schoolId字段用于学校隔离
+    @TableField("schoolId")
+    private Integer schoolId;
 }

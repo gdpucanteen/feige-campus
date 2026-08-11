@@ -10,23 +10,29 @@ import com.feige.common.security.JwtUtils;
 import com.feige.common.security.RsaUtils;
 import com.feige.common.security.SecurityUtils;
 import com.feige.common.utils.IdUtils;
+import com.feige.service.domain.user.entity.School;
 import com.feige.service.domain.user.entity.User;
+import com.feige.service.domain.user.mapper.SchoolMapper;
 import com.feige.service.domain.user.mapper.UserMapper;
+import com.feige.service.domain.user.service.SmsService;
 import com.feige.service.domain.user.service.UserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Map;
-
-import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * 用户服务实现
@@ -41,6 +47,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     private final JwtUtils jwtUtils;
     private final RsaUtils rsaUtils;
     private final StringRedisTemplate redisTemplate;
+    private final SchoolMapper schoolMapper;
+    private final SmsService smsService;
 
     @Value("${phone.hmac-secret}")
     private String phoneHmacSecret;
@@ -51,9 +59,14 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         SecurityUtils.validateSecret(phoneHmacSecret, "phone.hmac-secret");
     }
     
-    // 复用 RestClient 实例（修复: 原 wxCode2Session 每次调用 RestClient.create()）
+    // P3-9修复: 复用 RestClient 实例并配置连接超时(5s)和读取超时(10s)
+    // 原先 RestClient.builder().build() 无超时，可能导致线程长时间阻塞
     private final RestClient sharedRestClient = RestClient.builder()
+            .requestFactory(buildRequestFactoryWithTimeouts())
             .build();
+
+    // SVC-035: SecureRandom 改为 static final，避免每次调用都创建新实例（性能优化）
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     @Value("${spring.profiles.active:dev}")
     private String activeProfile;
@@ -80,8 +93,17 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
             user.setHomepageView(0);
             user.setCreateTime(LocalDateTime.now());
             user.setUpdateTime(LocalDateTime.now());
-            save(user);
-            log.info("新用户注册: userId={}, openId={}", user.getUserId(), maskOpenId(openId));
+            // SVC-012: openId 唯一约束可能导致并发注册冲突，捕获 DuplicateKeyException 后重试查询
+            try {
+                save(user);
+                log.info("新用户注册: userId={}, openId={}", user.getUserId(), maskOpenId(openId));
+            } catch (DuplicateKeyException e) {
+                log.warn("openId 并发注册冲突，重试查询: openId={}", maskOpenId(openId));
+                user = getOne(new LambdaQueryWrapper<User>().eq(User::getOpenId, openId));
+                if (user == null) {
+                    throw new BusinessException(ErrorCode.OPENID_DUPLICATE, "注册冲突，请重试");
+                }
+            }
         }
 
         // 4. 检查用户状态 (0正常, 1禁言, 2封禁)
@@ -107,7 +129,10 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
                 Duration.ofSeconds(CommonConstants.REFRESH_TOKEN_EXPIRE)
         );
 
-        return new LoginResult(accessToken, refreshToken, user);
+        // PM-001: 新用户 schoolId=0 时返回特殊状态，前端引导选学校
+        boolean needSelectSchool = userSchoolId == 0;
+
+        return new LoginResult(accessToken, refreshToken, user, needSelectSchool);
     }
 
     @Override
@@ -142,28 +167,30 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
             throw new BusinessException(ErrorCode.CODE_SEND_TOO_FREQUENTLY, "请求过于频繁，请稍后再试");
         }
 
-        // 3. 生成6位验证码 — 使用SecureRandom保证安全随机性 (SonarQube S2245)
-        java.security.SecureRandom secureRandom = new java.security.SecureRandom();
-        String code = String.format("%06d", secureRandom.nextInt(1_000_000));
+        // 3. 生成6位验证码 — SVC-035: 使用 static final SecureRandom 保证安全随机性且避免重复创建
+        String code = String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
 
         // 4. 存入Redis，5分钟过期
         redisTemplate.opsForValue().set(codeKey, code, Duration.ofMinutes(5));
 
         // 5. IP限频计数+1，1小时过期
+        // SVC-013: increment 后始终设置 expire（不检查 ipCount == 0），防止永不过期
         redisTemplate.opsForValue().increment(ipKey);
-        if (ipCount == 0) {
-            redisTemplate.expire(ipKey, Duration.ofHours(1));
-        }
+        redisTemplate.expire(ipKey, Duration.ofHours(1));
 
-        // 6. 发送验证码（生产环境接短信服务商，开发环境仅日志）
-        // 修复 L2: 验证码和手机号日志脱敏，防止敏感信息泄露
+        // 6. 发送验证码
+        // INFRA-051: 接入阿里云 SMS 服务，不再仅日志输出
         String maskedPhone = phone.length() >= 11
                 ? phone.substring(0, 3) + "****" + phone.substring(7)
                 : "***";
         if ("prod".equals(activeProfile)) {
-            // TODO(issue: #003): 接入真实短信服务商（阿里云/腾讯云SMS），当前仅生成验证码存入Redis
-            // smsService.send(phone, code);
-            log.warn("生产环境短信服务未接入，验证码已生成: phone={}", maskedPhone);
+            boolean sent = smsService.sendVerifyCode(phone, code);
+            if (sent) {
+                log.info("生产环境短信验证码已发送: phone={}", maskedPhone);
+            } else {
+                log.error("生产环境短信发送失败: phone={}", maskedPhone);
+                throw new BusinessException(ErrorCode.SYSTEM_ERROR, "短信发送失败，请稍后重试");
+            }
         } else {
             log.info("【开发环境】短信验证码已生成: phone={}", maskedPhone);
         }
@@ -199,12 +226,14 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
             throw new BusinessException(ErrorCode.CODE_INVALID, "验证码错误次数过多，请重新获取");
         }
 
-        if (!storedCode.equals(code)) {
+        // SVC-036: 使用 MessageDigest.isEqual 常量时间比较，防止时序攻击
+        if (!MessageDigest.isEqual(
+                storedCode.getBytes(StandardCharsets.UTF_8),
+                code.getBytes(StandardCharsets.UTF_8))) {
             // 错误次数+1
             redisTemplate.opsForValue().increment(attemptKey);
-            if (attempts == 0) {
-                redisTemplate.expire(attemptKey, Duration.ofMinutes(5));
-            }
+            // SVC-013: 始终设置 expire（不检查 attempts == 0），防止永不过期
+            redisTemplate.expire(attemptKey, Duration.ofMinutes(5));
             throw new BusinessException(ErrorCode.CODE_INVALID, "验证码错误");
         }
 
@@ -242,7 +271,10 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
                 Duration.ofSeconds(CommonConstants.REFRESH_TOKEN_EXPIRE)
         );
 
-        return new LoginResult(accessToken, refreshToken, user);
+        // PM-001: 新用户 schoolId=0 时返回特殊状态，前端引导选学校
+        boolean needSelectSchool = userSchoolId == 0;
+
+        return new LoginResult(accessToken, refreshToken, user, needSelectSchool);
     }
 
     @Override
@@ -275,11 +307,25 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         if (user == null) {
             throw new BusinessException(ErrorCode.USER_NOT_FOUND);
         }
-        // 清除敏感信息
-        user.setPassword(null);
-        user.setPhone(null);
-        user.setIdCardUrl(null);
-        return user;
+        // P3-13修复: 不修改 MyBatis 缓存中的原始实体，新建独立对象仅复制非敏感字段
+        // 避免 user.setPassword(null) 污染 MyBatis 一级缓存中的实体
+        User publicUser = new User();
+        publicUser.setUserId(user.getUserId());
+        publicUser.setNickName(user.getNickName());
+        publicUser.setHeadimgUrl(user.getHeadimgUrl());
+        publicUser.setSex(user.getSex());
+        publicUser.setCity(user.getCity());
+        publicUser.setIntroduction(user.getIntroduction());
+        publicUser.setSchoolId(user.getSchoolId());
+        publicUser.setScores(user.getScores());
+        publicUser.setPlateNum(user.getPlateNum());
+        publicUser.setHomepageView(user.getHomepageView());
+        publicUser.setUserType(user.getUserType());
+        publicUser.setUserState(user.getUserState());
+        publicUser.setLastLoginTime(user.getLastLoginTime());
+        publicUser.setCreateTime(user.getCreateTime());
+        // 敏感字段（password/phone/phoneHash/idCardUrl/openId/unionId/lastIp/email/stuNum/inviter）不复制
+        return publicUser;
     }
 
     @Override
@@ -325,10 +371,14 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         }
 
         try {
+            // P3-10修复: 对 code 进行 URL 编码，防止特殊字符导致 URL 拼接异常
+            String encodedCode = URLEncoder.encode(code, StandardCharsets.UTF_8);
+            String encodedAppId = URLEncoder.encode(appId, StandardCharsets.UTF_8);
+            String encodedAppSecret = URLEncoder.encode(appSecret, StandardCharsets.UTF_8);
             // 调用微信 code2Session API
             String url = String.format(
                     "https://api.weixin.qq.com/sns/jscode2session?appid=%s&secret=%s&js_code=%s&grant_type=authorization_code",
-                    appId, appSecret, code);
+                    encodedAppId, encodedAppSecret, encodedCode);
 
             ResponseEntity<Map> resp = sharedRestClient.get()
                     .uri(url)
@@ -389,16 +439,32 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
 
     /**
      * 获取微信AppSecret
-     * 优先使用学校对应的AppSecret，降级使用全局配置
+     * SVC-037: 优先从 School 表查询 appId 对应的 appSecret，降级使用全局配置
      */
     private String getWeChatAppSecret(String appId) {
         if (appId != null && !appId.isEmpty()) {
-            // 优先从学校配置中获取AppSecret
-            // TODO(issue: #004): 从School表查询 appId 对应的 appSecret，当前使用配置文件
-            // School school = schoolService.getByAppId(appId);
-            // if (school != null) return school.getAppSecret();
+            // SVC-037: 从 School 表查询 appId 对应的 appSecret
+            School school = schoolMapper.selectOne(
+                    new LambdaQueryWrapper<School>().eq(School::getAppId, appId));
+            if (school != null && school.getAppSecret() != null && !school.getAppSecret().isEmpty()) {
+                return school.getAppSecret();
+            }
+            log.warn("School 表中未找到 appId={} 对应的 appSecret，降级使用全局配置", appId);
         }
         return defaultAppSecret;
+    }
+
+    /**
+     * P3-9修复: 构建带超时配置的 ClientHttpRequestFactory
+     * 连接超时5秒，读取超时10秒
+     * 使用 Duration 参数避免 Spring Framework 6.1+ 弃用警告
+     */
+    private static org.springframework.http.client.ClientHttpRequestFactory buildRequestFactoryWithTimeouts() {
+        org.springframework.http.client.SimpleClientHttpRequestFactory factory =
+                new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(Duration.ofSeconds(5));
+        factory.setReadTimeout(Duration.ofSeconds(10));
+        return factory;
     }
 
     /** 安全解析整数，防止Redis数据损坏导致NumberFormatException (Bug#88) */

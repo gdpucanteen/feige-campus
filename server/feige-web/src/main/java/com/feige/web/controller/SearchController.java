@@ -38,18 +38,15 @@ public class SearchController {
     @RateLimit(key = "ip", limit = 30, window = 60, name = "search-content")
     public CommonResult<?> searchContent(
             @RequestParam String keyword,
-            @RequestParam int schoolId,
             @RequestParam(defaultValue = "1") int pageNum,
             @RequestParam(defaultValue = "10") int pageSize,
             @RequestParam(required = false) Integer searchDuration,
             @RequestParam(required = false) String userId,
             jakarta.servlet.http.HttpServletRequest request) {
 
-        // Bug修复: schoolId从JWT校验，防止跨校数据访问
+        // SEC-RISK-005: schoolId 从 JWT 获取，移除客户端参数
         Object jwtSchoolId = request.getAttribute("schoolId");
-        if (jwtSchoolId != null && schoolId != ((Number) jwtSchoolId).intValue()) {
-            return CommonResult.fail(com.feige.common.result.ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
-        }
+        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
 
         Map<String, Object> result = searchService.searchContent(keyword, schoolId, pageNum, pageSize,
                 searchDuration, userId);
@@ -60,15 +57,12 @@ public class SearchController {
     @GetMapping("/user-content")
     public CommonResult<?> searchUserContent(
             @RequestParam String searchUserId,
-            @RequestParam int schoolId,
             @RequestParam(defaultValue = "1") int pageNum,
             @RequestParam(defaultValue = "10") int pageSize,
             jakarta.servlet.http.HttpServletRequest request) {
-        // Bug修复: schoolId从JWT校验，防止跨校数据访问
+        // SEC-RISK-005: schoolId 从 JWT 获取
         Object jwtSchoolId = request.getAttribute("schoolId");
-        if (jwtSchoolId != null && schoolId != ((Number) jwtSchoolId).intValue()) {
-            return CommonResult.fail(com.feige.common.result.ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
-        }
+        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
 
         Page<Content> result = searchService.searchUserContent(searchUserId, schoolId, pageNum, pageSize);
         return CommonResult.ok(result);
@@ -77,17 +71,14 @@ public class SearchController {
     @Operation(summary = "时光机搜索")
     @GetMapping("/history")
     public CommonResult<?> searchHistory(
-            @RequestParam int schoolId,
             @RequestParam(defaultValue = "1") int pageNum,
             @RequestParam(defaultValue = "10") int pageSize,
             @RequestParam(defaultValue = "0") int duration,
             @RequestParam(required = false) String userId,
             jakarta.servlet.http.HttpServletRequest request) {
-        // Bug修复: schoolId从JWT校验，防止跨校数据访问
+        // SEC-RISK-005: schoolId 从 JWT 获取
         Object jwtSchoolId = request.getAttribute("schoolId");
-        if (jwtSchoolId != null && schoolId != ((Number) jwtSchoolId).intValue()) {
-            return CommonResult.fail(com.feige.common.result.ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
-        }
+        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
 
         Page<Content> result = searchService.searchHistory(schoolId, pageNum, pageSize, duration, userId);
         return CommonResult.ok(result);
@@ -96,13 +87,19 @@ public class SearchController {
     @Operation(summary = "搜索建议(自动补全)")
     @GetMapping("/suggest")
     public CommonResult<List<String>> suggest(@RequestParam String prefix,
-                                                @RequestParam(required = false) Integer schoolId) {
+                                                jakarta.servlet.http.HttpServletRequest request) {
+        // SEC-RISK-005: schoolId 从 JWT 获取
+        Object jwtSchoolId = request.getAttribute("schoolId");
+        Integer schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : null;
         return CommonResult.ok(searchService.suggest(prefix, schoolId));
     }
 
     @Operation(summary = "热门搜索词")
     @GetMapping("/hot-keywords")
-    public CommonResult<List<String>> hotKeywords(@RequestParam(required = false) Integer schoolId) {
+    public CommonResult<List<String>> hotKeywords(jakarta.servlet.http.HttpServletRequest request) {
+        // SEC-RISK-005: schoolId 从 JWT 获取
+        Object jwtSchoolId = request.getAttribute("schoolId");
+        Integer schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : null;
         return CommonResult.ok(searchService.hotKeywords(schoolId));
     }
 }

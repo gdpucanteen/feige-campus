@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
+import com.feige.common.security.SecurityUtils;
 import com.feige.common.utils.IdUtils;
 import com.feige.service.domain.user.entity.Focus;
 import com.feige.service.domain.user.entity.User;
@@ -73,6 +74,11 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
     public void unfollow(String uid, String tid) {
         if (!StringUtils.hasText(uid) || !StringUtils.hasText(tid)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "用户ID不能为空");
+        }
+        // INFRA-007修复: 校验uid为当前登录用户，防止越权取关
+        String currentUserId = SecurityUtils.getCurrentUserId();
+        if (currentUserId != null && !currentUserId.equals(uid)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无权代替其他用户取消关注");
         }
 
         boolean removed = remove(new LambdaQueryWrapper<Focus>()

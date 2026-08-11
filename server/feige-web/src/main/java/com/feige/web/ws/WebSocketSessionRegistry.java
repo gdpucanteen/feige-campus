@@ -3,9 +3,13 @@ package com.feige.web.ws;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.WebSocketSession;
 
+import java.net.InetAddress;
+import java.net.UnknownHostException;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.Map;
 import java.time.Duration;
@@ -47,6 +51,37 @@ public class WebSocketSessionRegistry {
 
     /** 离线消息过期时间 */
     private static final Duration OFFLINE_MESSAGE_TTL = Duration.ofDays(7);
+
+    /** INFRA-022修复: 实例ID缓存 (IP + PID, 避免多实例碰撞) */
+    private static final String INSTANCE_ID = initInstanceId();
+
+    /**
+     * INFRA-022修复: 使用 InetAddress.getLocalHost().getHostAddress() + PID 生成实例ID
+     * 避免不同机器上 JVM 进程名碰撞 (如 "1@localhost" 在不同机器上会重复)
+     */
+    private static String initInstanceId() {
+        String ip;
+        try {
+            ip = InetAddress.getLocalHost().getHostAddress();
+        } catch (UnknownHostException e) {
+            ip = "unknown";
+        }
+        String pid = java.lang.management.ManagementFactory.getRuntimeMXBean().getName().split("@")[0];
+        return ip + ":" + pid;
+    }
+
+    /** INFRA-048修复: Lua脚本 — LPUSH + LTRIM 原子操作, 避免离线消息丢失 */
+    private static final String BUFFER_OFFLINE_LUA =
+            "redis.call('LPUSH', KEYS[1], ARGV[1]) " +
+            "local len = redis.call('LLEN', KEYS[1]) " +
+            "if len > tonumber(ARGV[2]) then " +
+            "  redis.call('LTRIM', KEYS[1], 0, tonumber(ARGV[2]) - 1) " +
+            "end " +
+            "redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3])) " +
+            "redis.call('INCR', KEYS[2]) " +
+            "return len";
+
+    private final DefaultRedisScript<Long> bufferOfflineScript = new DefaultRedisScript<>(BUFFER_OFFLINE_LUA, Long.class);
 
     /**
      * 注册用户连接
@@ -98,23 +133,31 @@ public class WebSocketSessionRegistry {
     }
 
     /**
-     * 缓冲离线消息到 Redis List
+     * INFRA-048修复: 缓冲离线消息到 Redis List — 使用Lua脚本原子操作
+     * LPUSH + LTRIM + EXPIRE + INCR 原子执行, 避免非原子操作导致消息丢失
      */
     public void bufferOfflineMessage(String userId, String messageJson) {
         String key = OFFLINE_MESSAGE_QUEUE + userId;
-        redisTemplate.opsForList().rightPush(key, messageJson);
-
-        // 限制缓冲数量，防止无限增长
-        Long size = redisTemplate.opsForList().size(key);
-        if (size != null && size > MAX_OFFLINE_MESSAGES) {
-            redisTemplate.opsForList().trim(key, size - MAX_OFFLINE_MESSAGES, -1);
+        String unreadKey = UNREAD_COUNT_KEY + userId;
+        try {
+            redisTemplate.execute(
+                    bufferOfflineScript,
+                    List.of(key, unreadKey),
+                    messageJson,
+                    String.valueOf(MAX_OFFLINE_MESSAGES),
+                    String.valueOf(OFFLINE_MESSAGE_TTL.getSeconds())
+            );
+        } catch (Exception e) {
+            // 降级: Lua脚本失败时回退到分步操作
+            log.warn("Lua脚本执行失败, 降级为分步操作: userId={}, err={}", userId, e.getMessage());
+            redisTemplate.opsForList().leftPush(key, messageJson);
+            Long size = redisTemplate.opsForList().size(key);
+            if (size != null && size > MAX_OFFLINE_MESSAGES) {
+                redisTemplate.opsForList().trim(key, 0, MAX_OFFLINE_MESSAGES - 1);
+            }
+            redisTemplate.expire(key, OFFLINE_MESSAGE_TTL);
+            redisTemplate.opsForValue().increment(unreadKey);
         }
-
-        // 设置过期时间
-        redisTemplate.expire(key, OFFLINE_MESSAGE_TTL);
-
-        // 递增未读计数
-        redisTemplate.opsForValue().increment(UNREAD_COUNT_KEY + userId);
     }
 
     /**
@@ -139,9 +182,9 @@ public class WebSocketSessionRegistry {
     }
 
     /**
-     * 获取当前实例 ID（使用 JVM 进程名）
+     * 获取当前实例 ID — INFRA-022修复: 使用 IP + PID, 避免实例碰撞
      */
     private String getInstanceId() {
-        return java.lang.management.ManagementFactory.getRuntimeMXBean().getName();
+        return INSTANCE_ID;
     }
 }

@@ -14,7 +14,7 @@ spring:
       ds_user:
         type: com.zaxxer.hikari.HikariDataSource
         driver-class-name: com.mysql.cj.jdbc.Driver
-        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_user?useUnicode=true&characterEncoding=utf8mb4&useSSL=false&serverTimezone=Asia/Shanghai
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_user?useUnicode=true&characterEncoding=utf8mb4&useSSL=${DB_USE_SSL:true}&requireSSL=true&serverTimezone=Asia/Shanghai
         username: ${DB_USER:feige_app}
         password: ${DB_PASSWORD}
         connection-timeout: 30000
@@ -24,7 +24,7 @@ spring:
       ds_content:
         type: com.zaxxer.hikari.HikariDataSource
         driver-class-name: com.mysql.cj.jdbc.Driver
-        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_content?useUnicode=true&characterEncoding=utf8mb4&useSSL=false&serverTimezone=Asia/Shanghai
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_content?useUnicode=true&characterEncoding=utf8mb4&useSSL=${DB_USE_SSL:true}&requireSSL=true&serverTimezone=Asia/Shanghai
         username: ${DB_USER:feige_app}
         password: ${DB_PASSWORD}
         connection-timeout: 30000
@@ -34,7 +34,7 @@ spring:
       ds_social:
         type: com.zaxxer.hikari.HikariDataSource
         driver-class-name: com.mysql.cj.jdbc.Driver
-        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_social?useUnicode=true&characterEncoding=utf8mb4&useSSL=false&serverTimezone=Asia/Shanghai
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_social?useUnicode=true&characterEncoding=utf8mb4&useSSL=${DB_USE_SSL:true}&requireSSL=true&serverTimezone=Asia/Shanghai
         username: ${DB_USER:feige_app}
         password: ${DB_PASSWORD}
         connection-timeout: 30000
@@ -44,7 +44,7 @@ spring:
       ds_trade:
         type: com.zaxxer.hikari.HikariDataSource
         driver-class-name: com.mysql.cj.jdbc.Driver
-        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_trade?useUnicode=true&characterEncoding=utf8mb4&useSSL=false&serverTimezone=Asia/Shanghai
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_trade?useUnicode=true&characterEncoding=utf8mb4&useSSL=${DB_USE_SSL:true}&requireSSL=true&serverTimezone=Asia/Shanghai
         username: ${DB_USER:feige_app}
         password: ${DB_PASSWORD}
         connection-timeout: 30000
@@ -54,7 +54,7 @@ spring:
       ds_errand:
         type: com.zaxxer.hikari.HikariDataSource
         driver-class-name: com.mysql.cj.jdbc.Driver
-        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_errand?useUnicode=true&characterEncoding=utf8mb4&useSSL=false&serverTimezone=Asia/Shanghai
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_errand?useUnicode=true&characterEncoding=utf8mb4&useSSL=${DB_USE_SSL:true}&requireSSL=true&serverTimezone=Asia/Shanghai
         username: ${DB_USER:feige_app}
         password: ${DB_PASSWORD}
         connection-timeout: 30000
@@ -64,7 +64,7 @@ spring:
       ds_payment:
         type: com.zaxxer.hikari.HikariDataSource
         driver-class-name: com.mysql.cj.jdbc.Driver
-        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_payment?useUnicode=true&characterEncoding=utf8mb4&useSSL=false&serverTimezone=Asia/Shanghai
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_payment?useUnicode=true&characterEncoding=utf8mb4&useSSL=${DB_USE_SSL:true}&requireSSL=true&serverTimezone=Asia/Shanghai
         username: ${DB_USER:feige_app}
         password: ${DB_PASSWORD}
         connection-timeout: 30000
@@ -74,7 +74,7 @@ spring:
       ds_operation:
         type: com.zaxxer.hikari.HikariDataSource
         driver-class-name: com.mysql.cj.jdbc.Driver
-        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_operation?useUnicode=true&characterEncoding=utf8mb4&useSSL=false&serverTimezone=Asia/Shanghai
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_operation?useUnicode=true&characterEncoding=utf8mb4&useSSL=${DB_USE_SSL:true}&requireSSL=true&serverTimezone=Asia/Shanghai
         username: ${DB_USER:feige_app}
         password: ${DB_PASSWORD}
         connection-timeout: 30000
@@ -84,7 +84,7 @@ spring:
       ds_course:
         type: com.zaxxer.hikari.HikariDataSource
         driver-class-name: com.mysql.cj.jdbc.Driver
-        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_course?useUnicode=true&characterEncoding=utf8mb4&useSSL=false&serverTimezone=Asia/Shanghai
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_course?useUnicode=true&characterEncoding=utf8mb4&useSSL=${DB_USE_SSL:true}&requireSSL=true&serverTimezone=Asia/Shanghai
         username: ${DB_USER:feige_app}
         password: ${DB_PASSWORD}
         connection-timeout: 30000
@@ -124,14 +124,15 @@ spring:
               column: id
               keyGeneratorName: snowflake
 
-          # chat 表: 按 from_uid 分 64 表, 存储在 ds_social
+          # chat 表: 按 senderId 分 64 表, 存储在 ds_social
+          # SHARD-004修复: 分片列从 from_uid 改为 senderId（与 Java 实体 @TableField 对齐）
           chat:
             actualDataNodes: ds_social.chat_${0..63}
             databaseStrategy:
               none: {}
             tableStrategy:
               standard:
-                shardingColumn: from_uid
+                shardingColumn: senderId
                 shardingAlgorithm:
                   name: chat_table_inline
             keyGenerateStrategy:
@@ -193,7 +194,8 @@ spring:
           chat_table_inline:
             type: INLINE
             props:
-              algorithm-expression: chat_${from_uid % 64}
+              # SHARD-004修复: 分片算法表达式从 from_uid 改为 senderId
+              algorithm-expression: chat_${senderId % 64}
           login_record_table_inline:
             type: INLINE
             props:

@@ -13,20 +13,16 @@ public class RateLimiterConfig {
 
     /**
      * 按客户端 IP 限流
+     * INFRA-019修复: 不再信任 X-Forwarded-For 头，直接从 remoteAddress 获取真实 IP
+     * 防止攻击者伪造 X-Forwarded-For 头绕过限流
+     * 网关层已有Nginx代理设置真实客户端IP，此处直接使用TCP连接的远端地址
      */
     @Bean
     public KeyResolver ipKeyResolver() {
         return exchange -> {
-            String ip = exchange.getRequest().getHeaders().getFirst("X-Forwarded-For");
-            if (ip != null && !ip.isEmpty()) {
-                // X-Forwarded-For 可能包含多个 IP (逗号分隔), 取第一个 (最原始的客户端 IP)
-                ip = ip.split(",")[0].trim();
-            }
-            if (ip == null || ip.isEmpty()) {
-                ip = exchange.getRequest().getRemoteAddress() != null
-                    ? exchange.getRequest().getRemoteAddress().getAddress().getHostAddress()
-                    : "unknown";
-            }
+            String ip = exchange.getRequest().getRemoteAddress() != null
+                ? exchange.getRequest().getRemoteAddress().getAddress().getHostAddress()
+                : "unknown";
             return Mono.just(ip);
         };
     }

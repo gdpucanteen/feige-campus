@@ -92,11 +92,14 @@ public class RatingServiceImpl extends ServiceImpl<RatingCategoryMapper, RatingC
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    // BUG-P2-18修复: 移除 @Transactional，浏览量自增改为独立SQL，避免长事务
     public RatingObject getObjectDetail(Long objectId) {
         RatingObject obj = ratingObjectMapper.selectById(objectId);
         if (obj == null) throw new BusinessException(ErrorCode.NOT_FOUND, "对象不存在");
         // 修复Bug#47: 使用原子SQL更新浏览量，防止并发Lost Update
+        // BUG-P2-18修复: 浏览量自增直接执行SQL（auto-commit），不开启事务避免长事务
+        // 原实现 getObjectDetail 带 @Transactional 导致 SELECT+UPDATE 在同一事务中，延长事务时间
+        // 现改为: SELECT 不在事务中，UPDATE 单条SQL auto-commit
         ratingObjectMapper.update(null,
                 new LambdaUpdateWrapper<RatingObject>()
                         .eq(RatingObject::getId, objectId)

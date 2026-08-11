@@ -38,4 +38,17 @@ public interface ErrandOrderService extends IService<ErrandOrder> {
 
     /** 内部API: 分配骑手 (供 Feign 调用) */
     boolean assignRider(String orderId, String riderId);
+
+    // ===== BUG-P2-7: 跑腿订单超时自动取消 =====
+
+    /** 定时取消超时未接单的订单 */
+    int cancelExpiredOrders();
+
+    // ===== BUG-P2-24: 跑腿订单评价系统 =====
+
+    /** 订单评价（1-5星 + 评价标签 + 评价内容） */
+    com.feige.service.domain.errand.entity.ErrandRating rateErrand(String orderId, String raterId, int score, String tags, String content);
+
+    /** 获取订单评价列表 */
+    java.util.List<com.feige.service.domain.errand.entity.ErrandRating> getRatingsByOrderId(String orderId);
 }

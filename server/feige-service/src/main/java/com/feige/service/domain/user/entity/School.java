@@ -23,6 +23,10 @@ public class School implements Serializable {
     @TableField("appId")
     private String appId;
 
+    /** SVC-037: 微信小程序 appSecret，从 School 表查询而非全局配置 */
+    @TableField("appSecret")
+    private String appSecret;
+
     @TableField("schoolLogo")
     private String schoolLogo;
 

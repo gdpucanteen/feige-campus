@@ -91,6 +91,13 @@ public interface PaymentService extends IService<PayRecord> {
     void handleTransferSuccess(String outBatchNo, String outDetailNo, boolean success);
 
     /**
+     * SVC-005修复: 重试业务履约 — 供MQ消费者调用
+     * 支付成功后履约失败时，通过MQ重试
+     * @param orderNum 商户订单号
+     */
+    void retryFulfillOrder(String orderNum);
+
+    /**
      * 支付结果DTO
      */
     record PaymentResult(String nonceStr, String paySign, String timeStamp,

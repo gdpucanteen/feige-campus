@@ -25,7 +25,8 @@ public class OssConfig {
     // P1修复: 字段名从 baseUrl 改为 cdnDomain，与 application.yml 中 aliyun.oss.cdn-domain 正确映射
     private String cdnDomain;
     private int maxImageSize = 20;   // MB
-    private int maxVideoSize = 500;  // MB
+    // SEC-RISK-004: 文件上传限制从 500MB 降为 50MB
+    private int maxVideoSize = 50;   // MB
 
     private OSS ossClient;
 

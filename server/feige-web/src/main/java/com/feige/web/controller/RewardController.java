@@ -3,6 +3,7 @@ package com.feige.web.controller;
 import com.feige.common.result.CommonResult;
 import com.feige.service.domain.social.entity.Reward;
 import com.feige.service.domain.social.service.RewardService;
+import com.feige.web.dto.RewardCreateDTO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -28,8 +29,15 @@ public class RewardController {
 
     @Operation(summary = "创建悬赏")
     @PostMapping("/create")
-    public CommonResult<Reward> createReward(@Valid @RequestBody Reward reward, HttpServletRequest request) {
+    public CommonResult<Reward> createReward(@Valid @RequestBody RewardCreateDTO dto, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
+        // BUG-P1-15修复: 从 DTO 构造 Reward 实体，userId / rewardState 由服务端设置
+        Reward reward = new Reward();
+        reward.setContentId(dto.getContentId());
+        reward.setRewardKind(dto.getRewardKind());
+        reward.setRewardAllocation(dto.getRewardAllocation());
+        reward.setRewardNumber(dto.getRewardNumber());
+        reward.setEndTime(dto.getEndTime());
         Reward created = rewardService.createReward(reward, userId);
         return CommonResult.ok(created, "创建成功");
     }

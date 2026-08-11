@@ -18,6 +18,8 @@ public class PartyKind implements Serializable {
     private String kindName;
     @TableField("kind_icon")
     private String kindIcon;
+    @TableField("school_id")
+    private Integer schoolId;
     @TableField("sort_order")
     private Integer sortOrder;
 }

@@ -13,6 +13,7 @@ import com.feige.service.domain.content.service.HotPostService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -41,6 +42,7 @@ public class HotPostServiceImpl implements HotPostService {
     private final ContentService contentService;
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public Content getHotPost(int schoolId, String userId) {
         if (userId == null) {
             return null;

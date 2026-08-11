@@ -34,17 +34,28 @@ public class SignServiceImpl extends ServiceImpl<SignMapper, Sign> implements Si
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> dailySign(String userId) {
         // 检查今日是否已签到
+        // BUG-P2-16修复: 使用Asia/Shanghai时区，确保签到天数边界一致
+        // INFRA-023修复: 使用范围查询替代DATE()函数，使索引生效
+        java.time.ZoneId shanghaiZone = java.time.ZoneId.of("Asia/Shanghai");
+        java.time.LocalDateTime startOfDay = java.time.LocalDate.now(shanghaiZone).atStartOfDay();
+        java.time.LocalDateTime endOfDay = startOfDay.plusDays(1);
         Sign todaySign = getOne(new LambdaQueryWrapper<Sign>()
                 .eq(Sign::getUserId, userId)
-                .last("AND DATE(sign_time) = CURDATE()"));
+                .ge(Sign::getSignTime, startOfDay)
+                .lt(Sign::getSignTime, endOfDay));
         if (todaySign != null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "今日已签到");
         }
 
         // 查询昨日签到记录，计算连续天数
+        // BUG-P2-16修复: 使用Asia/Shanghai时区，确保签到天数边界一致
+        // INFRA-023修复: 使用范围查询替代DATE()函数
+        java.time.LocalDateTime startOfYesterday = java.time.LocalDate.now(shanghaiZone).minusDays(1).atStartOfDay();
+        java.time.LocalDateTime endOfYesterday = startOfYesterday.plusDays(1);
         Sign yesterdaySign = getOne(new LambdaQueryWrapper<Sign>()
                 .eq(Sign::getUserId, userId)
-                .last("AND DATE(sign_time) = DATE_SUB(CURDATE(), INTERVAL 1 DAY)"));
+                .ge(Sign::getSignTime, startOfYesterday)
+                .lt(Sign::getSignTime, endOfYesterday));
         int consecutiveDays = yesterdaySign != null
                 ? (yesterdaySign.getConsecutiveDays() != null ? yesterdaySign.getConsecutiveDays() + 1 : 1)
                 : 1;
@@ -84,9 +95,15 @@ public class SignServiceImpl extends ServiceImpl<SignMapper, Sign> implements Si
 
     @Override
     public Map<String, Object> getSignStatus(String userId) {
+        // BUG-P2-16修复: 使用Asia/Shanghai时区，确保签到天数边界一致
+        // INFRA-023修复: 使用范围查询替代DATE()函数
+        java.time.ZoneId shanghaiZone = java.time.ZoneId.of("Asia/Shanghai");
+        java.time.LocalDateTime startOfDay = java.time.LocalDate.now(shanghaiZone).atStartOfDay();
+        java.time.LocalDateTime endOfDay = startOfDay.plusDays(1);
         Sign todaySign = getOne(new LambdaQueryWrapper<Sign>()
                 .eq(Sign::getUserId, userId)
-                .last("AND DATE(sign_time) = CURDATE()"));
+                .ge(Sign::getSignTime, startOfDay)
+                .lt(Sign::getSignTime, endOfDay));
 
         Sign latestSign = getOne(new LambdaQueryWrapper<Sign>()
                 .eq(Sign::getUserId, userId)

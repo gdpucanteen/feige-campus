@@ -61,22 +61,47 @@ public class SagaOrchestrator {
 
     /**
      * 执行补偿事务 (逆序执行已完成步骤的补偿操作)
+     * BUG-P2-40修复: 补偿失败引入指数退避重试（1s/2s/4s/8s/16s），最多 5 次
      */
     private void compensate(String sagaId, List<SagaStep> completedSteps) {
         log.warn("Saga 开始补偿: sagaId={} | compensateSteps={}", sagaId, completedSteps.size());
         for (int i = completedSteps.size() - 1; i >= 0; i--) {
             SagaStep step = completedSteps.get(i);
             if (step.getCompensation() != null) {
-                try {
-                    log.info("Saga 补偿执行: {} | sagaId={}", step.getName(), sagaId);
-                    step.getCompensation().run();
-                    log.info("Saga 补偿成功: {} | sagaId={}", step.getName(), sagaId);
-                } catch (Exception e) {
-                    log.error("Saga 补偿失败: {} | sagaId={} | error={}", step.getName(), sagaId, e.getMessage(), e);
-                    // 补偿失败记录告警, 需人工介入
-                    // 发送到死信队列
-                    rabbitTemplate.convertAndSend("feige.dlx.exchange", "#",
-                        "Saga 补偿失败: sagaId=" + sagaId + " step=" + step.getName() + " error=" + e.getMessage());
+                boolean compensated = false;
+                // BUG-P2-40修复: 指数退避重试
+                long[] backoffMillis = {1000, 2000, 4000, 8000, 16000};
+                for (int attempt = 0; attempt < backoffMillis.length; attempt++) {
+                    try {
+                        log.info("Saga 补偿执行 [attempt {}/{}]: {} | sagaId={}", attempt + 1, backoffMillis.length, step.getName(), sagaId);
+                        step.getCompensation().run();
+                        log.info("Saga 补偿成功: {} | sagaId={} | attempt={}", step.getName(), sagaId, attempt + 1);
+                        compensated = true;
+                        break;
+                    } catch (Exception e) {
+                        log.error("Saga 补偿失败 [attempt {}/{}]: {} | sagaId={} | error={}",
+                                attempt + 1, backoffMillis.length, step.getName(), sagaId, e.getMessage(), e);
+                        if (attempt < backoffMillis.length - 1) {
+                            try {
+                                Thread.sleep(backoffMillis[attempt]);
+                            } catch (InterruptedException ie) {
+                                Thread.currentThread().interrupt();
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (!compensated) {
+                    // 所有重试均失败，发送到死信队列并记录 ERROR 告警
+                    log.error("Saga 补偿全部重试失败，需人工介入: sagaId={} step={}", sagaId, step.getName());
+                    try {
+                        rabbitTemplate.convertAndSend("feige.dlx.exchange", "#",
+                            "Saga 补偿失败(全部重试): sagaId=" + sagaId + " step=" + step.getName() +
+                            " completedSteps=" + completedSteps.size() + " timestamp=" + System.currentTimeMillis());
+                    } catch (Exception dlqEx) {
+                        log.error("Saga 补偿失败消息发送DLQ也失败: sagaId={} step={} error={}",
+                                sagaId, step.getName(), dlqEx.getMessage());
+                    }
                 }
             }
         }

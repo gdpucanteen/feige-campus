@@ -133,29 +133,21 @@ public class PaymentController {
     public void refundSuccessNotify(HttpServletRequest request, HttpServletResponse response) throws Exception {
         String body = payCallbackHelper.readBody(request);
 
-        // S1修复: 真实验签
-        if (!payCallbackHelper.verifyNotification(request, body)) {
+        // BUG-P3-11修复: 使用 SDK NotificationParser 解析退款回调，替代 ObjectMapper 手动解析
+        RefundNotification refundNotification = payCallbackHelper.verifyAndParseNotification(request, body, RefundNotification.class);
+        if (refundNotification == null) {
             log.warn("退款回调验签失败: 拒收");
             response.setStatus(401);
             return;
         }
 
-        // 修复V9: 解析退款回调体，更新支付记录状态
-        try {
-            com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-            com.fasterxml.jackson.databind.JsonNode node = mapper.readTree(body);
-            // 微信退款回调: 解析 out_refund_no 和 refund_status
-            String outRefundNo = node.path("out_refund_no").asText("");
-            String refundStatus = node.path("refund_status").asText("");
-            boolean success = "SUCCESS".equals(refundStatus);
-            if (!outRefundNo.isEmpty()) {
-                paymentService.handleRefundSuccess(outRefundNo, success);
-            } else {
-                // Bug修复: 不记录完整回调体，防止敏感支付信息泄露
-                log.warn("退款回调: 未找到 out_refund_no");
-            }
-        } catch (Exception e) {
-            log.error("退款回调解析失败: {}", e.getMessage(), e);
+        // 从 SDK 解析结果中提取退款信息
+        String outRefundNo = refundNotification.getOutRefundNo();
+        boolean success = "SUCCESS".equals(refundNotification.getRefundStatus());
+        if (outRefundNo != null && !outRefundNo.isEmpty()) {
+            paymentService.handleRefundSuccess(outRefundNo, success);
+        } else {
+            log.warn("退款回调: 未找到 out_refund_no");
         }
 
         log.info("退款回调验签通过");
@@ -167,29 +159,22 @@ public class PaymentController {
     public void transferSuccessNotify(HttpServletRequest request, HttpServletResponse response) throws Exception {
         String body = payCallbackHelper.readBody(request);
 
-        if (!payCallbackHelper.verifyNotification(request, body)) {
+        // BUG-P3-12修复: 使用 SDK NotificationParser 解析提现回调，替代 ObjectMapper 手动解析
+        TransferNotification transferNotification = payCallbackHelper.verifyAndParseNotification(request, body, TransferNotification.class);
+        if (transferNotification == null) {
             log.warn("提现回调验签失败: 拒收");
             response.setStatus(401);
             return;
         }
 
-        // 修复V9: 解析提现回调体，更新状态
-        try {
-            com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-            com.fasterxml.jackson.databind.JsonNode node = mapper.readTree(body);
-            // 微信商家转账回调: 解析 out_batch_no 和 out_detail_no
-            String outBatchNo = node.path("out_batch_no").asText("");
-            String outDetailNo = node.path("out_detail_no").asText("");
-            String transferState = node.path("transfer_status").asText("");
-            boolean success = "SUCCESS".equals(transferState);
-            if (!outDetailNo.isEmpty()) {
-                paymentService.handleTransferSuccess(outBatchNo, outDetailNo, success);
-            } else {
-                // Bug修复: 不记录完整回调体，防止敏感支付信息泄露
-                log.warn("提现回调: 未找到 out_detail_no");
-            }
-        } catch (Exception e) {
-            log.error("提现回调解析失败: {}", e.getMessage(), e);
+        // 从 SDK 解析结果中提取提现信息
+        String outBatchNo = transferNotification.getOutBatchNo();
+        String outDetailNo = transferNotification.getOutDetailNo();
+        boolean success = "SUCCESS".equals(transferNotification.getTransferStatus());
+        if (outDetailNo != null && !outDetailNo.isEmpty()) {
+            paymentService.handleTransferSuccess(outBatchNo, outDetailNo, success);
+        } else {
+            log.warn("提现回调: 未找到 out_detail_no");
         }
 
         log.info("提现回调验签通过");
@@ -231,5 +216,33 @@ public class PaymentController {
         private BigDecimal amount;
         @jakarta.validation.constraints.NotBlank(message = "订单号不能为空")
         private String orderNum;
+    }
+
+    // ===== BUG-P3-11: 退款回调通知DTO（使用微信SDK NotificationParser解析） =====
+
+    /**
+     * 退款回调通知DTO
+     * BUG-P3-11: 使用微信SDK NotificationParser解析，替代ObjectMapper手动解析
+     */
+    @Data
+    @com.fasterxml.jackson.databind.annotation.JsonNaming(com.fasterxml.jackson.databind.PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public static class RefundNotification {
+        private String outRefundNo;
+        private String refundId;
+        private String refundStatus;
+    }
+
+    // ===== BUG-P3-12: 提现回调通知DTO（使用微信SDK NotificationParser解析） =====
+
+    /**
+     * 提现回调通知DTO
+     * BUG-P3-12: 使用微信SDK NotificationParser解析，替代ObjectMapper手动解析
+     */
+    @Data
+    @com.fasterxml.jackson.databind.annotation.JsonNaming(com.fasterxml.jackson.databind.PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public static class TransferNotification {
+        private String outBatchNo;
+        private String outDetailNo;
+        private String transferStatus;
     }
 }

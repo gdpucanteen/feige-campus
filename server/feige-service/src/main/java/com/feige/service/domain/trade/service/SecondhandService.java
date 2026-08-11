@@ -41,6 +41,16 @@ public interface SecondhandService extends IService<Secondhand> {
      */
     Page<Secondhand> pageUserSecondhand(int page, int size, String userId, int status);
 
+    /**
+     * BUG-P1-13: 买家确认收货，触发担保交易打款给卖家
+     */
+    void confirmReceipt(String id, String userId);
+
+    /**
+     * BUG-P1-13: 超时自动确认收货（7天未确认自动确认）
+     */
+    int autoConfirmEscrow();
+
     record PublishCommand(
             String publisherId, Integer schoolId, String orderTitle, String orderContent,
             String orderStartPlace, String orderEndPlace, String orderCode,

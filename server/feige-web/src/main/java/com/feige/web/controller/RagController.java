@@ -13,12 +13,20 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.annotation.PreDestroy;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.net.URI;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
  * Coze RAG 知识库控制器 — 接入真实Coze API
@@ -42,12 +50,40 @@ public class RagController {
     @Value("${ai.coze.base-url:https://api.coze.cn}")
     private String cozeBaseUrl;
 
+    // PERF-001/BUG-008修复: 注入共享 RestClient Bean, 不再每次 RestClient.create()
+    private final RestClient sharedRestClient;
+    // INFRA-021修复: 注入Spring管理的ObjectMapper Bean, 不再new ObjectMapper()
+    private final ObjectMapper objectMapper;
+
     // 安全修复: 使用有界线程池替代newCachedThreadPool，防止OOM
     private final ExecutorService executor = new ThreadPoolExecutor(
             2, 8, 60L, TimeUnit.SECONDS,
             new LinkedBlockingQueue<>(50),
             new ThreadPoolExecutor.CallerRunsPolicy()
     );
+
+    // PERF-004修复: 使用 Java HttpClient 实现真流式读取
+    private final HttpClient streamingClient = HttpClient.newBuilder()
+            .connectTimeout(java.time.Duration.ofSeconds(10))
+            .build();
+
+    /**
+     * Bug修复: 应用关闭时优雅释放线程池和HttpClient资源
+     */
+    @PreDestroy
+    public void shutdown() {
+        log.info("RagController线程池正在关闭...");
+        executor.shutdown();
+        try {
+            if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
+                executor.shutdownNow();
+            }
+        } catch (InterruptedException e) {
+            executor.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
+        log.info("RagController线程池已关闭");
+    }
 
     /**
      * 构建带认证头的HTTP请求
@@ -77,14 +113,14 @@ public class RagController {
         }
 
         try {
-            RestClient restClient = RestClient.create();
+            // PERF-001修复: 使用注入的共享 RestClient, 不再 RestClient.create()
 
             // 1. 创建或获取dataset
             Map<String, Object> createDatasetReq = new HashMap<>();
             createDatasetReq.put("name", "school_" + schoolId + "_knowledge");
             createDatasetReq.put("description", "School " + schoolId + " knowledge base for RAG");
 
-            ResponseEntity<Map> resp = restClient.post()
+            ResponseEntity<Map> resp = sharedRestClient.post()
                     .uri(cozeBaseUrl + "/v1/datasets")
                     .header("Authorization", "Bearer " + cozeToken)
                     .contentType(MediaType.APPLICATION_JSON)
@@ -122,8 +158,8 @@ public class RagController {
 
         try {
             // 查询所有dataset并清理过期的
-            RestClient restClient = RestClient.create();
-            ResponseEntity<Map> resp = restClient.get()
+            // PERF-001修复: 使用注入的共享 RestClient
+            ResponseEntity<Map> resp = sharedRestClient.get()
                     .uri(cozeBaseUrl + "/v1/datasets?size=100")
                     .header("Authorization", "Bearer " + cozeToken)
                     .retrieve()
@@ -148,7 +184,7 @@ public class RagController {
                             } catch (NumberFormatException ignored) {}
                         }
                         if (isExpired) {
-                            restClient.delete()
+                            sharedRestClient.delete()
                                     .uri(cozeBaseUrl + "/v1/datasets/" + dsId)
                                     .header("Authorization", "Bearer " + cozeToken)
                                     .retrieve()
@@ -188,7 +224,7 @@ public class RagController {
         }
 
         try {
-            RestClient restClient = RestClient.create();
+            // PERF-001修复: 使用注入的共享 RestClient
             // 修复: 使用URI变量替代字符串拼接，防止URL注入
             Map<String, Object> uriVars = new HashMap<>();
             uriVars.put("size", pageSize);
@@ -198,7 +234,7 @@ public class RagController {
                 uriVars.put("name", name);
             }
 
-            ResponseEntity<Map> resp = restClient.get()
+            ResponseEntity<Map> resp = sharedRestClient.get()
                     .uri(uriPattern.toString(), uriVars)
                     .header("Authorization", "Bearer " + cozeToken)
                     .retrieve()
@@ -242,8 +278,7 @@ public class RagController {
                     return;
                 }
 
-                // 调用Coze Chat API (流式)
-                RestClient restClient = RestClient.create();
+                // PERF-004修复: 使用 Java HttpClient 实现真流式 SSE 转发
                 Map<String, Object> chatReq = new HashMap<>();
                 chatReq.put("bot_id", cozeBotId);
                 chatReq.put("user_id", userId);
@@ -254,27 +289,38 @@ public class RagController {
                 msgData.put("content_type", "text");
                 chatReq.put("additional_messages", List.of(msgData));
 
-                // 调用Coze API（RestClient不支持流式，改为整体响应后按行解析）
-                String responseBody = restClient.post()
-                        .uri(cozeBaseUrl + "/v1/chat")
-                        .header("Authorization", "Bearer " + cozeToken)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .body(chatReq)
-                        .retrieve()
-                        .body(String.class);
+                String requestBodyJson = objectMapper.writeValueAsString(chatReq);
 
-                // 处理SSE响应（按行解析）
-                if (responseBody != null) {
-                    for (String line : responseBody.split("\n")) {
+                HttpRequest httpRequest = HttpRequest.newBuilder()
+                        .uri(URI.create(cozeBaseUrl + "/v1/chat"))
+                        .header("Authorization", "Bearer " + cozeToken)
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(requestBodyJson))
+                        .timeout(java.time.Duration.ofSeconds(60))
+                        .build();
+
+                HttpResponse<java.util.stream.Stream<String>> response = streamingClient.send(
+                        httpRequest,
+                        HttpResponse.BodyHandlers.ofLines()
+                );
+
+                // 逐行读取 SSE 响应并转发给客户端
+                // 历史问题修复: 使用 Iterator 替代 forEach，send 失败时立即中断循环，避免大量无效日志
+                try (var lines = response.body()) {
+                    var iterator = lines.iterator();
+                    while (iterator.hasNext()) {
+                        String line = iterator.next();
                         try {
                             if (!line.startsWith("data:")) continue;
                             String data = line.substring(5).trim();
-                            if ("[DONE]".equals(data)) continue;
-                            // 解析SSE数据
-                            // Coze返回格式: {"event":"message","data":{"content":"回答内容"}}
+                            if ("[DONE]".equals(data)) break;
                             emitter.send(SseEmitter.event().data(data));
+                        } catch (java.io.IOException sendEx) {
+                            // 客户端断开连接，停止转发
+                            log.debug("RAG SSE客户端断开: userId={}", userId);
+                            break;
                         } catch (Exception e) {
-                            // 忽略解析错误
+                            // 忽略解析错误，继续处理下一行
                         }
                     }
                 }
@@ -287,7 +333,8 @@ public class RagController {
                     emitter.send(SseEmitter.event().data("RAG服务暂时不可用，请稍后重试"));
                     emitter.complete();
                 } catch (Exception ignored) {
-                    emitter.completeWithError(e);
+                    // 历史问题修复: 用 complete() 代替 completeWithError(e)，不向客户端泄露堆栈
+                    emitter.complete();
                 }
             }
         });
@@ -322,7 +369,7 @@ public class RagController {
         }
 
         try {
-            RestClient restClient = RestClient.create();
+            // PERF-001修复: 使用注入的共享 RestClient
             Map<String, Object> req = new HashMap<>();
             req.put("dataset_id", datasetId);
             req.put("document_bases", List.of(Map.of(
@@ -330,7 +377,7 @@ public class RagController {
                     "source_info", Map.of("content", content)
             )));
 
-            ResponseEntity<Map> resp = restClient.post()
+            ResponseEntity<Map> resp = sharedRestClient.post()
                     .uri(cozeBaseUrl + "/v1/datasets/" + datasetId + "/documents")
                     .header("Authorization", "Bearer " + cozeToken)
                     .contentType(MediaType.APPLICATION_JSON)

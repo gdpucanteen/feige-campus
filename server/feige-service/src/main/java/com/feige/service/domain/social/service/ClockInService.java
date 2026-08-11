@@ -51,4 +51,10 @@ public interface ClockInService {
 
     /** 按支付订单号查询打卡记录（供 payment 上下文回调履约时使用，避免跨上下文访问 Mapper） */
     ClockInRecord getRecordByPayOrderNum(String payOrderNum);
+
+    /** SVC-020: 清理超过30分钟未支付的打卡记录 */
+    int cancelExpiredPendingRecords();
+
+    /** BUG-P2-37: 定时重试打卡奖励发放失败的记录 */
+    void retryFailedRewardRecords();
 }

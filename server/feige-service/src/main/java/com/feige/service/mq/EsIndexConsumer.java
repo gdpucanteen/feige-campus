@@ -6,8 +6,11 @@ import com.feige.service.domain.content.entity.Content;
 import com.feige.service.domain.content.service.ContentService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
+import org.springframework.amqp.support.AmqpHeaders;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.stereotype.Component;
+import com.rabbitmq.client.Channel;
 
 /**
  * P1新增: ES 索引消费者 — 异步同步帖子到 Elasticsearch
@@ -25,9 +28,22 @@ public class EsIndexConsumer {
     @Autowired(required = false)
     private EsSearchService esSearchService;
 
+    // MQ-2修复: 注入消息幂等性服务
+    @Autowired
+    private MqIdempotentService idempotentService;
+
     @RabbitListener(queues = "feige.es.index.queue")
-    public void handleEsIndexMessage(EsIndexMessage message) {
+    public void handleEsIndexMessage(EsIndexMessage message, Channel channel, @Header(AmqpHeaders.DELIVERY_TAG) long tag) {
+        // MQ-2修复: 消息幂等性检查 — 防止重复索引
+        // 历史问题修复: messageId 提到 try 块外面，以便 catch 中清除幂等标记允许重试
+        String messageId = "es-index-" + message.contentId() + "-" + message.action();
         try {
+            if (!idempotentService.checkAndMark(messageId)) {
+                log.info("重复ES索引消息已跳过(幂等保护): contentId={}, action={}, messageId={}", message.contentId(), message.action(), messageId);
+                channel.basicAck(tag, false);
+                return;
+            }
+
             log.info("收到ES索引消息: contentId={}, action={}", message.contentId(), message.action());
 
             switch (message.action().toUpperCase()) {
@@ -35,10 +51,19 @@ public class EsIndexConsumer {
                 case "DELETE" -> doDelete(message.contentId());
                 default -> log.warn("未知的ES索引操作: {}", message.action());
             }
+            // INFRA-046修复: 消费成功后手动ACK
+            channel.basicAck(tag, false);
         } catch (Exception e) {
             log.error("ES索引处理失败: contentId={}, action={}, error={}",
                     message.contentId(), message.action(), e.getMessage(), e);
-            throw new RuntimeException("ES索引处理失败", e);
+            // 历史问题修复: 清除幂等标记，允许消息重试
+            idempotentService.clearMark(messageId);
+            try {
+                // 消费失败: nack并requeue=false, 消息进入死信队列
+                channel.basicNack(tag, false, false);
+            } catch (Exception nackEx) {
+                log.error("NACK失败: {}", nackEx.getMessage());
+            }
         }
     }
 
@@ -63,8 +88,8 @@ public class EsIndexConsumer {
             log.info("ES索引成功: contentId={}", contentId);
         } catch (Exception e) {
             log.error("ES索引失败: contentId={} | error={}", contentId, e.getMessage());
-            // 不抛出异常, 避免消息反复重试进入死信队列
-            // ES 索引失败不影响主流程, 后续可通过定时任务补偿
+            // INFRA-041修复: rethrow异常, 统一由外层handleEsIndexMessage处理(进入死信队列)
+            throw new RuntimeException("ES索引失败: " + contentId, e);
         }
     }
 

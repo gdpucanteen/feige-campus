@@ -72,8 +72,14 @@ public class PartyController {
     public CommonResult<PageResult<Party>> list(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
-            @RequestParam(required = false) Integer schoolId
+            @RequestParam(required = false) Integer schoolId,
+            HttpServletRequest request
     ) {
+        // BUG-005: schoolId 从 JWT 获取，防止跨校访问
+        Object schoolIdObj = request.getAttribute("schoolId");
+        if (schoolIdObj != null) {
+            schoolId = ((Number) schoolIdObj).intValue();
+        }
         var p = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Party>(page, pageSize);
         partyService.pageParties(p, schoolId);
         return CommonResult.ok(PageResult.from(p));

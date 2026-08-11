@@ -2,6 +2,7 @@ package com.feige.web.ws;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.feige.common.security.JwtUtils;
+import com.feige.service.domain.content.service.BlockRecordService;
 import com.feige.service.domain.social.entity.Chat;
 import com.feige.service.domain.social.service.ChatService;
 import lombok.RequiredArgsConstructor;
@@ -43,12 +44,24 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
 
     private final JwtUtils jwtUtils;
     private final ChatService chatService;
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final BlockRecordService blockRecordService;
+    // INFRA-021修复: 注入Spring管理的ObjectMapper Bean(含JavaTimeModule), 不再new ObjectMapper()
+    private final ObjectMapper objectMapper;
+    // BUG-P2-11: 注入WebSocketPushService用于离线消息补偿
+    private final WebSocketPushService webSocketPushService;
 
-    // userId → WebSocketSession
-    private final Map<String, WebSocketSession> sessions = new ConcurrentHashMap<>();
-    // userId → 最后活跃时间（用于清理过期连接）
-    private final Map<String, Long> lastActiveTime = new ConcurrentHashMap<>();
+    // INFRA-034修复: 使用单一ConcurrentHashMap, 合并sessions和lastActiveTime, 避免Map不一致
+    private static final class SessionEntry {
+        final WebSocketSession session;
+        volatile long lastActiveTime;
+
+        SessionEntry(WebSocketSession session, long lastActiveTime) {
+            this.session = session;
+            this.lastActiveTime = lastActiveTime;
+        }
+    }
+    // userId → SessionEntry (session + lastActiveTime)
+    private final Map<String, SessionEntry> sessionMap = new ConcurrentHashMap<>();
 
     private static final long SESSION_TIMEOUT_MS = 5 * 60 * 1000; // 5分钟无活动自动断开
 
@@ -60,17 +73,27 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             return;
         }
         // M6修复: 关闭同一用户的旧连接, 避免孤儿Session内存泄漏
-        WebSocketSession existingSession = sessions.get(userId);
-        if (existingSession != null && existingSession.isOpen()) {
+        SessionEntry existingEntry = sessionMap.get(userId);
+        if (existingEntry != null && existingEntry.session.isOpen()) {
             try {
-                existingSession.close(CloseStatus.NORMAL);
+                existingEntry.session.close(CloseStatus.NORMAL);
             } catch (Exception e) {
                 log.warn("关闭旧WebSocket连接失败: userId={}, err={}", userId, e.getMessage());
             }
         }
-        sessions.put(userId, session);
-        lastActiveTime.put(userId, System.currentTimeMillis());
+        sessionMap.put(userId, new SessionEntry(session, System.currentTimeMillis()));
         log.info("WebSocket连接建立: userId={}, sessionId={}", userId, session.getId());
+
+        // BUG-P2-11: 用户重连时投递离线消息补偿
+        // 使用Handler自己的session投递，避免registry中找不到session导致死循环
+        try {
+            int delivered = webSocketPushService.deliverOfflineMessages(userId, session);
+            if (delivered > 0) {
+                log.info("离线消息补偿投递: userId={}, count={}", userId, delivered);
+            }
+        } catch (Exception e) {
+            log.warn("离线消息补偿投递失败: userId={}, err={}", userId, e.getMessage());
+        }
     }
 
     @Override
@@ -79,7 +102,10 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
         if (userId == null) return;
 
         // 更新最后活跃时间
-        lastActiveTime.put(userId, System.currentTimeMillis());
+        SessionEntry entry = sessionMap.get(userId);
+        if (entry != null) {
+            entry.lastActiveTime = System.currentTimeMillis();
+        }
 
         Map<String, Object> payload = objectMapper.readValue(message.getPayload(), Map.class);
         String type = (String) payload.get("type");
@@ -88,6 +114,28 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             case "send" -> {
                 String receiverId = (String) payload.get("receiverId");
                 String content = (String) payload.get("content");
+
+                // 历史问题修复: receiverId 为 null 时拒绝发送，避免数据库写入异常和离线缓冲 key 异常
+                if (receiverId == null || receiverId.isBlank()) {
+                    log.warn("WebSocket消息接收者为空: userId={}", userId);
+                    Map<String, Object> errorMsg = Map.of(
+                            "type", "error",
+                            "message", "消息接收者不能为空"
+                    );
+                    session.sendMessage(new TextMessage(objectMapper.writeValueAsString(errorMsg)));
+                    return;
+                }
+
+                // INFRA-047修复: 校验发送者是否被接收者拉黑
+                if (blockRecordService.isBlocked(receiverId, userId)) {
+                    log.warn("消息发送被拦截: sender={} 被 receiver={} 拉黑", userId, receiverId);
+                    Map<String, Object> blockMsg = Map.of(
+                            "type", "blocked",
+                            "message", "对方已将你拉黑，消息无法发送"
+                    );
+                    session.sendMessage(new TextMessage(objectMapper.writeValueAsString(blockMsg)));
+                    return;
+                }
 
                 // M3修复: XSS消毒 — 清理WebSocket消息中的恶意HTML/JS
                 String sanitizedContent = Jsoup.clean(content != null ? content : "", Safelist.none());
@@ -106,16 +154,23 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                 chat = chatService.sendMessage(chat);
 
                 // 推送给接收者（如果在线）
-                WebSocketSession receiverSession = sessions.get(receiverId);
-                if (receiverSession != null && receiverSession.isOpen()) {
-                    Map<String, Object> msg = Map.of(
-                            "type", "message",
-                            "messageId", chat.getId(),
-                            "senderId", userId,
-                            "content", sanitizedContent,
-                            "timestamp", LocalDateTime.now().toString()
-                    );
-                    receiverSession.sendMessage(new TextMessage(objectMapper.writeValueAsString(msg)));
+                SessionEntry receiverEntry = sessionMap.get(receiverId);
+                Map<String, Object> msg = Map.of(
+                        "type", "message",
+                        "messageId", chat.getId(),
+                        "senderId", userId,
+                        "content", sanitizedContent,
+                        "timestamp", LocalDateTime.now().toString()
+                );
+                String msgJson = objectMapper.writeValueAsString(msg);
+
+                if (receiverEntry != null && receiverEntry.session.isOpen()) {
+                    receiverEntry.session.sendMessage(new TextMessage(msgJson));
+                } else {
+                    // BUG-P2-11: 接收者离线时，消息缓冲到Redis队列，重连后自动投递
+                    // 使用bufferOffline而非pushRawToUser，避免registry中找到其他类型session导致跨端串投
+                    webSocketPushService.bufferOffline(receiverId, msgJson);
+                    log.debug("接收者离线，消息已缓冲: receiverId={}, messageId={}", receiverId, chat.getId());
                 }
             }
             case "read" -> {
@@ -133,8 +188,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws Exception {
         String userId = extractUserId(session);
         if (userId != null) {
-            sessions.remove(userId);
-            lastActiveTime.remove(userId);
+            sessionMap.remove(userId);
             log.info("WebSocket连接关闭: userId={}, status={}", userId, status);
         }
     }
@@ -146,20 +200,18 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     @Scheduled(fixedRate = 60000)
     public void cleanupExpiredSessions() {
         long now = System.currentTimeMillis();
-        for (Map.Entry<String, Long> entry : lastActiveTime.entrySet()) {
+        for (Map.Entry<String, SessionEntry> entry : sessionMap.entrySet()) {
             String userId = entry.getKey();
-            long lastActive = entry.getValue();
-            if (now - lastActive > SESSION_TIMEOUT_MS) {
-                WebSocketSession session = sessions.get(userId);
-                if (session != null && session.isOpen()) {
+            SessionEntry sessionEntry = entry.getValue();
+            if (now - sessionEntry.lastActiveTime > SESSION_TIMEOUT_MS) {
+                if (sessionEntry.session.isOpen()) {
                     try {
-                        session.close(CloseStatus.NORMAL);
+                        sessionEntry.session.close(CloseStatus.NORMAL);
                     } catch (Exception e) {
                         log.warn("清理过期WebSocket连接失败: userId={}, err={}", userId, e.getMessage());
                     }
                 }
-                sessions.remove(userId);
-                lastActiveTime.remove(userId);
+                sessionMap.remove(userId);
                 log.info("清理过期WebSocket连接: userId={}", userId);
             }
         }

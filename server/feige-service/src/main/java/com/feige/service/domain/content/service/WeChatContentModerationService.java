@@ -4,16 +4,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.feige.service.config.WeChatProperties;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-
-import java.io.IOException;
-import java.util.concurrent.TimeUnit;
 
 /**
  * 微信内容安全审核服务
@@ -26,25 +23,31 @@ import java.util.concurrent.TimeUnit;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class WeChatContentModerationService {
 
     private final WeChatProperties weChatProperties;
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    // INFRA-057修复: 注入Spring管理的ObjectMapper Bean, 不再new ObjectMapper()
+    private final ObjectMapper objectMapper;
+    // INFRA-057修复: 注入共享OkHttpClient Bean, 不再每次new OkHttpClient.Builder()
+    private final OkHttpClient httpClient;
 
-    private final OkHttpClient httpClient = new OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .build();
+    @Autowired
+    public WeChatContentModerationService(WeChatProperties weChatProperties,
+                                           ObjectMapper objectMapper,
+                                           OkHttpClient okHttpClient) {
+        this.weChatProperties = weChatProperties;
+        this.objectMapper = objectMapper;
+        this.httpClient = okHttpClient;
+    }
 
     // 微信API端点
     private static final String MSG_SEC_CHECK_URL = "https://api.weixin.qq.com/wxa/msg_sec_check";
     private static final String IMG_SEC_CHECK_URL = "https://api.weixin.qq.com/wxa/img_sec_check";
     private static final String ACCESS_TOKEN_URL = "https://api.weixin.qq.com/cgi-bin/token";
 
-    // 缓存的access_token
-    private String cachedAccessToken;
-    private long tokenExpireTime = 0;
+    // INFRA-053修复: cachedAccessToken 加 volatile, 保证多线程可见性
+    private volatile String cachedAccessToken;
+    private volatile long tokenExpireTime = 0;
 
     /**
      * 获取微信access_token

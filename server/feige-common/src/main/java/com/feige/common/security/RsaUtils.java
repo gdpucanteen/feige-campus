@@ -30,24 +30,44 @@ public class RsaUtils {
     private final String publicKeyBase64;
 
     public RsaUtils(
-            @Value("${rsa.private-key-base64:}") String privateKeyBase64
+            @Value("${rsa.private-key-base64:}") String privateKeyBase64,
+            @Value("${rsa.dev-key-file:}") String devKeyFile
     ) throws Exception {
         KeyFactory kf = KeyFactory.getInstance("RSA");
+
+        // BUG-P0-1 修复: 使用局部变量避免 final 字段在 try/catch 中重复赋值
+        // Java 编译器不允许 final 字段在 try 块和 catch 块中都被赋值，
+        // 因为无法静态确定 try 块中的异常发生在赋值之前还是之后。
+        // 解决方案: 先用局部变量持有结果，在构造函数末尾一次性赋值给 final 字段。
+        PrivateKey loadedKey;
 
         if (privateKeyBase64 != null && !privateKeyBase64.isEmpty()) {
             // 从配置的PKCS8私钥恢复
             byte[] keyBytes = Base64.getDecoder().decode(privateKeyBase64);
             PKCS8EncodedKeySpec spec = new PKCS8EncodedKeySpec(keyBytes);
-            this.privateKey = kf.generatePrivate(spec);
+            loadedKey = kf.generatePrivate(spec);
             log.info("RSA私钥已从配置加载");
+        } else if (devKeyFile != null && !devKeyFile.isEmpty()) {
+            // INFRA-026修复: 开发环境从文件加载固定密钥对，避免每次启动生成新密钥
+            // 文件格式: Base64编码的PKCS8私钥
+            try {
+                String fileContent = java.nio.file.Files.readString(java.nio.file.Paths.get(devKeyFile)).trim();
+                byte[] keyBytes = Base64.getDecoder().decode(fileContent);
+                PKCS8EncodedKeySpec spec = new PKCS8EncodedKeySpec(keyBytes);
+                loadedKey = kf.generatePrivate(spec);
+                log.info("RSA私钥已从开发环境密钥文件加载: {}", devKeyFile);
+            } catch (Exception e) {
+                log.warn("从文件加载RSA密钥失败，回退到生成临时密钥: file={}, error={}", devKeyFile, e.getMessage());
+                loadedKey = generateTemporaryKeyPair();
+            }
         } else {
             // 开发环境: 自动生成RSA密钥对
-            KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
-            kpg.initialize(2048);
-            KeyPair kp = kpg.generateKeyPair();
-            this.privateKey = kp.getPrivate();
-            log.warn("RSA私钥未配置，使用临时密钥对（仅限开发环境，生产环境请配置rsa.private-key-base64）");
+            loadedKey = generateTemporaryKeyPair();
+            log.warn("RSA私钥未配置，使用临时密钥对（仅限开发环境，生产环境请配置rsa.private-key-base64或rsa.dev-key-file）");
         }
+
+        // 一次性赋值给 final 字段
+        this.privateKey = loadedKey;
 
         // Bug Fix #11: 正确从私钥提取公钥
         // 1. 使用 RSAPrivateKeySpec 获取 modulus
@@ -63,6 +83,16 @@ public class RsaUtils {
         this.publicKeyBase64 = Base64.getEncoder().encodeToString(
             publicKey.getEncoded()  // X.509 SubjectPublicKeyInfo 格式
         );
+    }
+
+    /**
+     * INFRA-026修复: 生成临时RSA密钥对（仅开发环境）
+     */
+    private PrivateKey generateTemporaryKeyPair() throws Exception {
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+        kpg.initialize(2048);
+        KeyPair kp = kpg.generateKeyPair();
+        return kp.getPrivate();
     }
 
     /**

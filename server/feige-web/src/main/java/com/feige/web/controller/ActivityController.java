@@ -9,6 +9,7 @@ import com.feige.service.domain.social.entity.SignUpActivity;
 import com.feige.service.domain.social.entity.SignUpInfo;
 import com.feige.service.domain.social.service.ActivityOwnerService;
 import com.feige.service.domain.social.service.SignUpService;
+import com.feige.web.dto.ActivityCreateDTO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -76,7 +77,7 @@ public class ActivityController {
 
     @Operation(summary = "创建活动(主办方)")
     @PostMapping
-    public CommonResult<SignUpActivity> createActivity(@Valid @RequestBody SignUpActivity activity) {
+    public CommonResult<SignUpActivity> createActivity(@Valid @RequestBody ActivityCreateDTO dto) {
         String userId = SecurityUtils.getCurrentUserId();
         Long schoolId = SecurityUtils.getCurrentSchoolId();
 
@@ -86,6 +87,17 @@ public class ActivityController {
             return CommonResult.fail(ErrorCode.FORBIDDEN, "未认证主办方，无法创建活动");
         }
 
+        // BUG-P1-15修复: 从 DTO 构造 SignUpActivity 实体，ownerId / schoolId / state 由服务端设置
+        SignUpActivity activity = new SignUpActivity();
+        activity.setTitle(dto.getTitle());
+        activity.setContent(dto.getContent());
+        activity.setImage(dto.getImage());
+        activity.setKind(dto.getKind());
+        activity.setAlumniOnly(dto.getAlumniOnly());
+        activity.setLink(dto.getLink());
+        activity.setDeposit(dto.getDeposit());
+        activity.setQuota(dto.getQuota());
+        activity.setDeadline(dto.getDeadline());
         activity.setOwnerId(userId);
         if (schoolId != null) {
             activity.setSchoolId(schoolId.intValue());
@@ -99,7 +111,7 @@ public class ActivityController {
             @RequestParam(required = false) String ownerId,
             @RequestParam(defaultValue = "-1") int kind,
             @RequestParam(defaultValue = "-1") int state,
-            @RequestParam(defaultValue = "0") int schoolId,
+            @RequestParam(defaultValue = "-1") int schoolId,
             @RequestParam(defaultValue = "-1") int alumniOnly,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize) {

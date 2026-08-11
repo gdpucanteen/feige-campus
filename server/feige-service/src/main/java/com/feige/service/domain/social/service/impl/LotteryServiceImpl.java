@@ -172,9 +172,22 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
                         .eq(LotteryPrize::getLotteryId, lotteryId)
                         .orderByAsc(LotteryPrize::getPrizeLevel));
 
+        // SVC-017修复: 校验最低参与人数
         List<LotteryParticipant> participants = lotteryParticipantMapper.selectList(
                 new LambdaQueryWrapper<LotteryParticipant>()
                         .eq(LotteryParticipant::getLotteryId, lotteryId));
+        int minParticipants = activity.getMinParticipants() != null ? activity.getMinParticipants() : 1;
+        if (participants.size() < minParticipants) {
+            // 参与人数不足，回退抽奖状态
+            baseMapper.update(null,
+                    new LambdaUpdateWrapper<LotteryActivity>()
+                            .eq(LotteryActivity::getLotteryId, lotteryId)
+                            .eq(LotteryActivity::getState, 1)
+                            .set(LotteryActivity::getState, 0)
+                            .set(LotteryActivity::getUpdateTime, LocalDateTime.now()));
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "参与人数不足，至少需要" + minParticipants + "人参与才能开奖");
+        }
         Collections.shuffle(participants, java.util.concurrent.ThreadLocalRandom.current());
 
         int idx = 0;

@@ -8,16 +8,27 @@ import com.feige.service.domain.content.entity.BlockRecord;
 import com.feige.service.domain.content.mapper.BlockRecordMapper;
 import com.feige.service.domain.content.service.BlockRecordService;
 import com.feige.common.utils.IdUtils;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 
+/**
+ * 拉黑记录服务实现
+ *
+ * BUG-P2-4 补充: 拉黑/取消拉黑时主动失效 Redis 缓存 (feige:block:list:{userId})
+ * 防止首页查询使用过期的拉黑列表，导致已拉黑用户的帖子仍然出现在首页
+ */
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class BlockRecordServiceImpl extends ServiceImpl<BlockRecordMapper, BlockRecord> implements BlockRecordService {
+
+    private final StringRedisTemplate redisTemplate;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -34,6 +45,8 @@ public class BlockRecordServiceImpl extends ServiceImpl<BlockRecordMapper, Block
         if (existing != null) {
             // 已拉黑，取消拉黑 — 使用removeById确保只删一条
             removeById(existing.getId());
+            // BUG-P2-4: 主动失效拉黑列表缓存
+            invalidateBlockCache(userId);
             log.info("取消拉黑: userId={}, targetId={}", userId, targetId);
             return false;
         } else {
@@ -47,6 +60,8 @@ public class BlockRecordServiceImpl extends ServiceImpl<BlockRecordMapper, Block
             record.setUpdateTime(LocalDateTime.now());
             try {
                 save(record);
+                // BUG-P2-4: 主动失效拉黑列表缓存
+                invalidateBlockCache(userId);
                 log.info("拉黑用户: userId={}, targetId={}", userId, targetId);
                 return true;
             } catch (DuplicateKeyException e) {
@@ -62,5 +77,18 @@ public class BlockRecordServiceImpl extends ServiceImpl<BlockRecordMapper, Block
         return count(new LambdaQueryWrapper<BlockRecord>()
                 .eq(BlockRecord::getUserId, userId)
                 .eq(BlockRecord::getTargetId, targetId)) > 0;
+    }
+
+    /**
+     * BUG-P2-4: 失效指定用户的拉黑列表 Redis 缓存
+     * 在拉黑/取消拉黑操作后调用，确保首页查询获取最新的拉黑列表
+     */
+    private void invalidateBlockCache(String userId) {
+        try {
+            String blockCacheKey = "feige:block:list:" + userId;
+            redisTemplate.delete(blockCacheKey);
+        } catch (Exception e) {
+            log.warn("失效拉黑列表缓存失败(不影响主流程): userId={}, error={}", userId, e.getMessage());
+        }
     }
 }

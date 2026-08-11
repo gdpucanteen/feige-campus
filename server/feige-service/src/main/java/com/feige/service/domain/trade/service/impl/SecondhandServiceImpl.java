@@ -8,6 +8,7 @@ import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import com.feige.common.utils.IdUtils;
 import com.feige.service.domain.trade.entity.Secondhand;
+import com.feige.service.domain.payment.service.WalletService;
 import org.springframework.transaction.annotation.Transactional;
 import com.feige.service.domain.trade.mapper.SecondhandMapper;
 import com.feige.service.domain.trade.service.SecondhandService;
@@ -20,6 +21,7 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 二手交易订单服务实现
@@ -34,6 +36,8 @@ import java.time.LocalDateTime;
 public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondhand> implements SecondhandService {
 
     private final StringRedisTemplate redisTemplate;
+    // BUG-P1-13: 引入WalletService用于担保交易打款
+    private final WalletService walletService;
 
     @Override
     public Page<Secondhand> pageSecondhand(int page, int size, Integer schoolId,
@@ -42,7 +46,8 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         wrapper.eq(Secondhand::getOrderState, 0); // 待接单
         // Bug修复: 移除无意义的readNum查询条件（旧系统没有is_public字段，orderState=0即可筛选）
 
-        if (schoolId != null) {
+        // SVC-022/SEC-014修复: schoolId>0时才过滤，schoolId=0不过滤避免跨校泄露
+        if (schoolId != null && schoolId > 0) {
             wrapper.eq(Secondhand::getSchoolId, schoolId);
         }
         if (StringUtils.hasText(keyword)) {
@@ -133,6 +138,15 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         if (affected == 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "订单状态已变更，请刷新后重试");
         }
+        // BUG-P1-13: 当状态变更为已售(2)时，初始化担保交易状态为待确认(0)
+        if (status == 2) {
+            update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Secondhand>()
+                    .eq(Secondhand::getId, id)
+                    .eq(Secondhand::getOrderState, 2)
+                    .set(Secondhand::getEscrowState, 0)
+                    .set(Secondhand::getFinishTime, LocalDateTime.now()));
+            log.info("二手交易担保交易初始化: id={}, sellerId={}", id, item.getPublisherId());
+        }
         log.info("二手订单状态更新: id={}, {}->{}, userId={}", id, currentState, status, userId);
     }
 
@@ -170,9 +184,18 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
 
     @Override
     public void incrementViewCount(String id) {
-        String viewKey = "feige:secondhand:views:" + id;
+        // BUG-P2-17修复: Redis key 追加 schoolId，防止不同学校间浏览量混在一起
+        Secondhand item = getById(id);
+        if (item == null) {
+            return;
+        }
+        Integer schoolId = item.getSchoolId() != null ? item.getSchoolId() : 0;
+        String viewKey = "feige:secondhand:views:" + schoolId + ":" + id;
         Long count = redisTemplate.opsForValue().increment(viewKey);
-        redisTemplate.expire(viewKey, Duration.ofDays(7));
+        // SVC-042修复: 仅在首次创建key时设置TTL，不每次重置
+        if (count != null && count == 1) {
+            redisTemplate.expire(viewKey, Duration.ofDays(7));
+        }
         // 修复Bug#41: 每10次浏览同步到DB，避免阅读量仅存Redis丢失
         // Bug修复: 使用COALESCE防止NULL+10=NULL（旧记录read_num可能为NULL）
         if (count != null && count % 10 == 0) {
@@ -191,5 +214,98 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         }
         wrapper.orderByDesc(Secondhand::getCreateTime);
         return page(new Page<>(page, size), wrapper);
+    }
+
+    /**
+     * BUG-P1-13: 买家确认收货，触发担保交易打款给卖家
+     * escrowState: 0=待确认 → 1=已确认(打款卖家) / 2=已退款
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void confirmReceipt(String id, String userId) {
+        Secondhand item = getById(id);
+        if (item == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "二手订单不存在");
+        }
+        // 仅买家(applicantId)可确认收货
+        if (!java.util.Objects.equals(item.getApplicantId(), userId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "仅买家可确认收货");
+        }
+        // 必须处于待确认状态
+        if (item.getEscrowState() == null || item.getEscrowState() != 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "当前担保交易状态不允许确认收货");
+        }
+        // CAS原子更新: escrowState 0→1
+        int affected = baseMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Secondhand>()
+                        .eq(Secondhand::getId, id)
+                        .eq(Secondhand::getEscrowState, 0)
+                        .set(Secondhand::getEscrowState, 1)
+                        .set(Secondhand::getUpdateTime, LocalDateTime.now()));
+        if (affected == 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "确认收货失败，请刷新后重试");
+        }
+        // 触发打款给卖家
+        if (item.getPublisherId() != null && item.getOrderCost() != null) {
+            try {
+                walletService.addBalanceInternal(item.getPublisherId(), item.getOrderCost(),
+                        "二手交易担保打款(订单: " + id + ")", "SECONDHAND_ESCROW");
+                log.info("二手交易担保打款成功: id={}, sellerId={}, amount={}", id, item.getPublisherId(), item.getOrderCost());
+            } catch (Exception e) {
+                log.error("二手交易担保打款失败(需人工补发): id={}, sellerId={}, amount={}, err={}",
+                        id, item.getPublisherId(), item.getOrderCost(), e.getMessage(), e);
+            }
+        }
+        log.info("买家确认收货: id={}, buyerId={}", id, userId);
+    }
+
+    /**
+     * BUG-P1-13: 超时自动确认收货
+     * 定时任务每30分钟执行，将7天前已售但未确认收货的订单自动确认
+     */
+    @Override
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 1800000) // 30分钟
+    @Transactional(rollbackFor = Exception.class)
+    public int autoConfirmEscrow() {
+        LocalDateTime expireTime = LocalDateTime.now().minusDays(7);
+        // 查询超时未确认的担保交易
+        List<Secondhand> expiredItems = list(
+                new LambdaQueryWrapper<Secondhand>()
+                        .eq(Secondhand::getEscrowState, 0)
+                        .eq(Secondhand::getOrderState, 2) // 已售
+                        .lt(Secondhand::getFinishTime, expireTime));
+        if (expiredItems.isEmpty()) {
+            return 0;
+        }
+        int confirmedCount = 0;
+        for (Secondhand item : expiredItems) {
+            // CAS原子更新: escrowState 0→1
+            int affected = baseMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Secondhand>()
+                            .eq(Secondhand::getId, item.getId())
+                            .eq(Secondhand::getEscrowState, 0)
+                            .set(Secondhand::getEscrowState, 1)
+                            .set(Secondhand::getUpdateTime, LocalDateTime.now()));
+            if (affected > 0) {
+                confirmedCount++;
+                // 触发打款给卖家
+                if (item.getPublisherId() != null && item.getOrderCost() != null) {
+                    try {
+                        walletService.addBalanceInternal(item.getPublisherId(), item.getOrderCost(),
+                                "二手交易担保自动打款(订单: " + item.getId() + ")", "SECONDHAND_ESCROW_AUTO");
+                        log.info("二手交易担保自动打款成功: id={}, sellerId={}, amount={}",
+                                item.getId(), item.getPublisherId(), item.getOrderCost());
+                    } catch (Exception e) {
+                        log.error("二手交易担保自动打款失败(需人工补发): id={}, sellerId={}, err={}",
+                                item.getId(), item.getPublisherId(), e.getMessage(), e);
+                    }
+                }
+                log.info("二手交易超时自动确认: id={}, finishTime={}", item.getId(), item.getFinishTime());
+            }
+        }
+        if (confirmedCount > 0) {
+            log.info("二手交易超时自动确认任务完成: 确认 {} 笔交易", confirmedCount);
+        }
+        return confirmedCount;
     }
 }

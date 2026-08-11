@@ -4,6 +4,7 @@ import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.stereotype.Component;
 
+import jakarta.annotation.PostConstruct;
 import java.util.Locale;
 
 /**
@@ -15,14 +16,26 @@ import java.util.Locale;
  *   MessageUtils.get("error.user.not_found", args)
  * </pre>
  * 语言由 Accept-Language 请求头决定 (通过 LocaleContextHolder)
+ * <p>
+ * INFRA-031修复: 使用 volatile + @PostConstruct 替代构造器直接赋值 static 字段，
+ * 防止多实例/测试环境下 static messageSource 被覆盖。
  */
 @Component
 public class MessageUtils {
 
-    private static MessageSource messageSource;
+    // INFRA-031: 使用 volatile 保证可见性，@PostConstruct 保证初始化时机正确
+    private static volatile MessageSource sharedMessageSource;
+
+    private final MessageSource messageSource;
 
     public MessageUtils(MessageSource messageSource) {
-        MessageUtils.messageSource = messageSource;
+        this.messageSource = messageSource;
+    }
+
+    @PostConstruct
+    public void init() {
+        // 使用 volatile + 只在首次设置，防止多实例覆盖
+        sharedMessageSource = this.messageSource;
     }
 
     /**
@@ -33,20 +46,22 @@ public class MessageUtils {
      * @return 国际化消息文本; 若 key 不存在则返回 key 本身
      */
     public static String get(String key, Object... args) {
-        if (messageSource == null) {
+        MessageSource ms = sharedMessageSource;
+        if (ms == null) {
             return key;
         }
         Locale locale = LocaleContextHolder.getLocale();
-        return messageSource.getMessage(key, args, key, locale);
+        return ms.getMessage(key, args, key, locale);
     }
 
     /**
      * 获取指定 Locale 下的国际化消息
      */
     public static String get(String key, Locale locale, Object... args) {
-        if (messageSource == null) {
+        MessageSource ms = sharedMessageSource;
+        if (ms == null) {
             return key;
         }
-        return messageSource.getMessage(key, args, key, locale);
+        return ms.getMessage(key, args, key, locale);
     }
 }

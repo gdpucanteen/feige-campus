@@ -1,5 +1,6 @@
 package com.feige.web.config;
 
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.elasticsearch.client.ClientConfiguration;
@@ -10,10 +11,15 @@ import java.net.URI;
 
 /**
  * Elasticsearch配置
- * 支持HTTPS + 用户名密码认证
+ * 支持HTTP/HTTPS + 用户名密码认证
+ * DEPLOY-007: 启用 HTTPS SSL 加密连接
  */
+@Slf4j
 @Configuration
 public class ElasticsearchConfig extends ElasticsearchConfiguration {
+
+    @Value("${elasticsearch.scheme:https}")
+    private String scheme;
 
     @Value("${elasticsearch.host:localhost}")
     private String host;
@@ -29,12 +35,18 @@ public class ElasticsearchConfig extends ElasticsearchConfiguration {
 
     @Override
     public ClientConfiguration clientConfiguration() {
-        String scheme = "http";
         String hostAndPort = host + ":" + port;
+        boolean useSsl = "https".equalsIgnoreCase(scheme);
 
         ClientConfiguration.MaybeSecureClientConfigurationBuilder builder =
                 ClientConfiguration.builder()
                         .connectedTo(hostAndPort);
+
+        // DEPLOY-007: 当 scheme=https 时启用 SSL
+        if (useSsl) {
+            builder.usingSsl();
+            log.info("Elasticsearch SSL 已启用: {}://{}", scheme, hostAndPort);
+        }
 
         if (username != null && !username.isEmpty() && password != null && !password.isEmpty()) {
             builder.withBasicAuth(username, password);

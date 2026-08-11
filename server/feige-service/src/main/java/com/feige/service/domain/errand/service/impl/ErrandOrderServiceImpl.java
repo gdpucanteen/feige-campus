@@ -9,9 +9,12 @@ import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import com.feige.common.utils.IdUtils;
 import com.feige.service.domain.errand.entity.ErrandOrder;
+import com.feige.service.domain.errand.entity.ErrandRating;
 import com.feige.service.domain.errand.mapper.ErrandOrderMapper;
+import com.feige.service.domain.errand.mapper.ErrandRatingMapper;
 import com.feige.service.domain.errand.service.ErrandOrderService;
 import com.feige.service.domain.payment.service.WalletService;
+import com.feige.service.mq.MessageProducer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -19,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 跑腿订单服务实现
@@ -29,6 +33,21 @@ import java.time.LocalDateTime;
 public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, ErrandOrder> implements ErrandOrderService {
 
     private final WalletService walletService;
+    private final MessageProducer messageProducer;
+    // BUG-P2-24: 注入ErrandRatingMapper支持评价系统
+    private final ErrandRatingMapper errandRatingMapper;
+
+    /**
+     * SVC-019修复: 跑腿订单状态机合法转换白名单
+     * key=当前状态, value=允许转到的目标状态集合
+     */
+    private static final java.util.Map<Integer, java.util.Set<Integer>> VALID_TRANSITIONS = java.util.Map.of(
+        ErrandOrderState.PENDING.getCode(),    java.util.Set.of(ErrandOrderState.PAID.getCode(), ErrandOrderState.CANCELLED.getCode()),
+        ErrandOrderState.PAID.getCode(),      java.util.Set.of(ErrandOrderState.ACCEPTED.getCode(), ErrandOrderState.CANCELLED.getCode()),
+        ErrandOrderState.ACCEPTED.getCode(),  java.util.Set.of(ErrandOrderState.FINISHED.getCode(), ErrandOrderState.APPEALING.getCode(), ErrandOrderState.CANCELLED.getCode()),
+        ErrandOrderState.FINISHED.getCode(),  java.util.Set.of(ErrandOrderState.APPEALING.getCode()),
+        ErrandOrderState.APPEALING.getCode(), java.util.Set.of(ErrandOrderState.CANCELLED.getCode(), ErrandOrderState.FINISHED.getCode(), ErrandOrderState.ACCEPTED.getCode())
+    );
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -142,10 +161,14 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
                         order.getOrderCost(), "跑腿订单收入: " + order.getOrderTitle());
                 log.info("跑腿订单收入已入账: riderId={}, amount={}", order.getApplicantId(), order.getOrderCost());
             } catch (Exception e) {
-                // 修复Bug#11: 打款失败时记录ERROR级别日志+订单ID，便于运维通过日志排查并手动补发
-                // 不回滚事务(订单状态已CAS更新)，避免微信回调重复触发
-                log.error("跑腿订单收入入账失败(需人工补发): orderId={}, riderId={}, amount={}, err={}", 
+                // SVC-006修复: 打款失败时入 MQ 补偿队列，不静默吞掉
+                log.error("跑腿订单收入入账失败(已入MQ补偿队列): orderId={}, riderId={}, amount={}, err={}", 
                         order.getId(), order.getApplicantId(), order.getOrderCost(), e.getMessage(), e);
+                try {
+                    messageProducer.sendPaymentCallbackMessage(order.getId(), "RIDER_INCOME_COMPENSATE");
+                } catch (Exception mqEx) {
+                    log.error("MQ补偿消息发送也失败(需人工补发): orderId={}, err={}", order.getId(), mqEx.getMessage(), mqEx);
+                }
             }
         }
         log.info("跑腿订单完成: id={}, userId={}", id, userId);
@@ -226,14 +249,23 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
             log.warn("内部API: 订单不存在 orderId={}", orderId);
             return false;
         }
+        // SVC-019修复: 状态机校验 — 只允许合法的状态转换
+        Integer currentStatus = order.getOrderState();
+        java.util.Set<Integer> allowedTargets = VALID_TRANSITIONS.get(currentStatus);
+        if (allowedTargets == null || !allowedTargets.contains(status)) {
+            log.warn("内部API: 非法状态转换 orderId={}, currentStatus={}, targetStatus={}",
+                    orderId, currentStatus, status);
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "非法状态转换: " + currentStatus + " -> " + status);
+        }
         int affected = baseMapper.update(null, new LambdaUpdateWrapper<ErrandOrder>()
                 .eq(ErrandOrder::getId, orderId)
-                .eq(ErrandOrder::getOrderState, order.getOrderState())
+                .eq(ErrandOrder::getOrderState, currentStatus)
                 .set(ErrandOrder::getOrderState, status)
                 .set(ErrandOrder::getUpdateTime, LocalDateTime.now()));
         if (affected == 0) {
             log.warn("内部API: 订单状态更新失败(并发冲突) orderId={}, currentStatus={}, targetStatus={}",
-                    orderId, order.getOrderState(), status);
+                    orderId, currentStatus, status);
             return false;
         }
         log.info("内部API: 订单状态更新成功 orderId={}, status={}", orderId, status);
@@ -261,5 +293,102 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
         }
         log.info("内部API: 骑手分配成功 orderId={}, riderId={}", orderId, riderId);
         return true;
+    }
+
+    /**
+     * BUG-P2-7修复: 跑腿订单超时自动取消
+     * 定时任务每5分钟执行，将30分钟未接单的待接单订单自动取消
+     * CAS: eq(orderState, PENDING) → orderState = CANCELLED
+     */
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 300000) // 5分钟
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int cancelExpiredOrders() {
+        LocalDateTime expireTime = LocalDateTime.now().minusMinutes(30);
+        // 查询超时的待接单订单
+        List<ErrandOrder> expiredOrders = list(
+                new LambdaQueryWrapper<ErrandOrder>()
+                        .eq(ErrandOrder::getOrderState, ErrandOrderState.PENDING.getCode())
+                        .lt(ErrandOrder::getCreateTime, expireTime));
+        if (expiredOrders.isEmpty()) {
+            return 0;
+        }
+        int cancelledCount = 0;
+        for (ErrandOrder order : expiredOrders) {
+            // CAS原子更新: orderState PENDING → CANCELLED
+            int affected = baseMapper.update(null,
+                    new LambdaUpdateWrapper<ErrandOrder>()
+                            .eq(ErrandOrder::getId, order.getId())
+                            .eq(ErrandOrder::getOrderState, ErrandOrderState.PENDING.getCode())
+                            .set(ErrandOrder::getOrderState, ErrandOrderState.CANCELLED.getCode())
+                            .set(ErrandOrder::getUpdateTime, LocalDateTime.now()));
+            if (affected > 0) {
+                cancelledCount++;
+                log.info("跑腿订单超时自动取消: orderId={}, createTime={}", order.getId(), order.getCreateTime());
+            }
+        }
+        if (cancelledCount > 0) {
+            log.info("跑腿订单超时取消任务完成: 取消 {} 笔订单", cancelledCount);
+        }
+        return cancelledCount;
+    }
+
+    /**
+     * BUG-P2-24: 跑腿订单评价
+     * 订单完成后，发布者可对骑手进行评价（1-5星 + 评价标签 + 评价内容）
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ErrandRating rateErrand(String orderId, String raterId, int score, String tags, String content) {
+        ErrandOrder order = getById(orderId);
+        if (order == null) {
+            throw new BusinessException(ErrorCode.ERRAND_NOT_FOUND);
+        }
+        // 仅发布者可评价
+        if (!java.util.Objects.equals(order.getPublisherId(), raterId)) {
+            throw new BusinessException(ErrorCode.ERRAND_NO_PERMISSION, "仅发布者可评价骑手");
+        }
+        // 订单必须已完成
+        if (order.getOrderState() == null || order.getOrderState() != ErrandOrderState.FINISHED.getCode()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "订单未完成，无法评价");
+        }
+        // 校验评分范围
+        if (score < 1 || score > 5) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "评分范围1-5星");
+        }
+        // 幂等: 检查是否已评价
+        ErrandRating existing = errandRatingMapper.selectOne(
+                new LambdaQueryWrapper<ErrandRating>()
+                        .eq(ErrandRating::getOrderId, orderId)
+                        .eq(ErrandRating::getRaterId, raterId));
+        if (existing != null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已评价过此订单");
+        }
+
+        ErrandRating rating = new ErrandRating();
+        rating.setId(IdUtils.generateId());
+        rating.setOrderId(orderId);
+        rating.setRaterId(raterId);
+        rating.setRateeId(order.getApplicantId());
+        rating.setSchoolId(order.getSchoolId());
+        rating.setScore(score);
+        rating.setTags(tags);
+        rating.setContent(content);
+        rating.setCreateTime(LocalDateTime.now());
+        rating.setUpdateTime(LocalDateTime.now());
+        errandRatingMapper.insert(rating);
+        log.info("跑腿订单评价: orderId={}, raterId={}, rateeId={}, score={}", orderId, raterId, order.getApplicantId(), score);
+        return rating;
+    }
+
+    /**
+     * BUG-P2-24: 获取订单评价列表
+     */
+    @Override
+    public List<ErrandRating> getRatingsByOrderId(String orderId) {
+        return errandRatingMapper.selectList(
+                new LambdaQueryWrapper<ErrandRating>()
+                        .eq(ErrandRating::getOrderId, orderId)
+                        .orderByDesc(ErrandRating::getCreateTime));
     }
 }

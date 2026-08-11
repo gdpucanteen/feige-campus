@@ -66,22 +66,17 @@ public class ErrandOrderSaga {
                 "CREATE_ERRAND_ORDER",
                 () -> {
                     log.info("Saga: 创建跑腿订单 userId={} schoolId={} reward={}", userId, schoolId, reward);
+                    // BUG-P2-46修复: 调用 errandOrderService.publishErrand() 复用业务校验逻辑
+                    // 原实现直接 new ErrandOrder() + save()，绕过了 reward 金额校验、用户发单限制、schoolId 校验等
                     ErrandOrder order = new ErrandOrder();
-                    order.setId(IdUtils.generateId());
                     order.setPublisherId(userId);
                     order.setSchoolId(schoolId);
                     order.setOrderTitle(description.length() > 100 ? description.substring(0, 100) : description);
                     order.setOrderContent(description);
                     order.setOrderCost(reward);
-                    order.setOrderState(ErrandOrderState.PENDING.getCode());
                     order.setIsPublic(1);
-                    order.setReadNum(0);
-                    order.setRealReadNum(0);
-                    order.setImpression(0);
-                    order.setCreateTime(LocalDateTime.now());
-                    order.setUpdateTime(LocalDateTime.now());
-                    errandOrderService.save(order);
-                    orderIdHolder[0] = order.getId();
+                    ErrandOrder created = errandOrderService.publishErrand(order);
+                    orderIdHolder[0] = created.getId();
                     log.info("Saga: 跑腿订单已创建 orderId={}", orderIdHolder[0]);
                 },
                 () -> {

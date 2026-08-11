@@ -39,7 +39,7 @@ public class SocialFeatureController {
             @RequestParam(required = false) String nickName,
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        Integer schoolId = (Integer) request.getAttribute("schoolId");
+        Integer schoolId = request.getAttribute("schoolId") != null ? ((Number) request.getAttribute("schoolId")).intValue() : null;
         return CommonResult.ok(socialFeatureService.blindBoxJoin(userId, schoolId, sex, batchNumber, nickName));
     }
 
@@ -49,7 +49,7 @@ public class SocialFeatureController {
             @RequestParam String batchNumber,
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        Integer schoolId = (Integer) request.getAttribute("schoolId");
+        Integer schoolId = request.getAttribute("schoolId") != null ? ((Number) request.getAttribute("schoolId")).intValue() : null;
         return CommonResult.ok(socialFeatureService.blindBoxGetRecord(userId, schoolId, batchNumber));
     }
 
@@ -65,7 +65,7 @@ public class SocialFeatureController {
         if (selectLimit < 1) selectLimit = 3;
         if (selectLimit > 20) selectLimit = 20;
         String userId = (String) request.getAttribute("userId");
-        Integer schoolId = (Integer) request.getAttribute("schoolId");
+        Integer schoolId = request.getAttribute("schoolId") != null ? ((Number) request.getAttribute("schoolId")).intValue() : null;
         return CommonResult.ok(socialFeatureService.blindBoxUnpack(userId, schoolId, sex, batchNumber, selectLimit));
     }
 
@@ -76,7 +76,7 @@ public class SocialFeatureController {
             @RequestParam String batchNumber,
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        Integer schoolId = (Integer) request.getAttribute("schoolId");
+        Integer schoolId = request.getAttribute("schoolId") != null ? ((Number) request.getAttribute("schoolId")).intValue() : null;
         socialFeatureService.blindBoxConfirmUnpack(userId, schoolId, batchNumber, selectUserInfo);
         return CommonResult.ok(null, "拆盒记录已保存");
     }
@@ -88,7 +88,7 @@ public class SocialFeatureController {
             @RequestParam String batchNumber,
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        Integer schoolId = (Integer) request.getAttribute("schoolId");
+        Integer schoolId = request.getAttribute("schoolId") != null ? ((Number) request.getAttribute("schoolId")).intValue() : null;
         return CommonResult.ok(socialFeatureService.blindBoxForward(userId, schoolId, batchNumber));
     }
 
@@ -99,7 +99,7 @@ public class SocialFeatureController {
             @RequestParam String batchNumber,
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        Integer schoolId = (Integer) request.getAttribute("schoolId");
+        Integer schoolId = request.getAttribute("schoolId") != null ? ((Number) request.getAttribute("schoolId")).intValue() : null;
         return CommonResult.ok(socialFeatureService.blindBoxShare(userId, schoolId, batchNumber));
     }
 
@@ -121,7 +121,7 @@ public class SocialFeatureController {
             @RequestParam String education,
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        Integer schoolId = (Integer) request.getAttribute("schoolId");
+        Integer schoolId = request.getAttribute("schoolId") != null ? ((Number) request.getAttribute("schoolId")).intValue() : null;
         return CommonResult.ok(socialFeatureService.sevenDaySignup(userId, schoolId, batchNum, sex, education));
     }
 
@@ -131,7 +131,7 @@ public class SocialFeatureController {
             @RequestParam String batchNum,
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        Integer schoolId = (Integer) request.getAttribute("schoolId");
+        Integer schoolId = request.getAttribute("schoolId") != null ? ((Number) request.getAttribute("schoolId")).intValue() : null;
         return CommonResult.ok(socialFeatureService.sevenDayGetUserInfo(userId, schoolId, batchNum));
     }
 
@@ -144,7 +144,7 @@ public class SocialFeatureController {
             @RequestParam int likeState,
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        Integer schoolId = (Integer) request.getAttribute("schoolId");
+        Integer schoolId = request.getAttribute("schoolId") != null ? ((Number) request.getAttribute("schoolId")).intValue() : null;
         return CommonResult.ok(socialFeatureService.sevenDayLikePerson(userId, schoolId, batchNum, targetUserId, likeState));
     }
 
@@ -155,7 +155,7 @@ public class SocialFeatureController {
             @RequestParam String targetUserId,
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        Integer schoolId = (Integer) request.getAttribute("schoolId");
+        Integer schoolId = request.getAttribute("schoolId") != null ? ((Number) request.getAttribute("schoolId")).intValue() : null;
         return CommonResult.ok(socialFeatureService.sevenDayJudgeLikeState(userId, schoolId, batchNum, targetUserId));
     }
 
@@ -165,7 +165,7 @@ public class SocialFeatureController {
             @RequestParam String batchNum,
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        Integer schoolId = (Integer) request.getAttribute("schoolId");
+        Integer schoolId = request.getAttribute("schoolId") != null ? ((Number) request.getAttribute("schoolId")).intValue() : null;
         socialFeatureService.sevenDayQuitSquare(userId, schoolId, batchNum);
         return CommonResult.ok(null, "已退出心动广场");
     }
@@ -176,7 +176,7 @@ public class SocialFeatureController {
             @RequestParam String batchNum,
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        Integer schoolId = (Integer) request.getAttribute("schoolId");
+        Integer schoolId = request.getAttribute("schoolId") != null ? ((Number) request.getAttribute("schoolId")).intValue() : null;
         return CommonResult.ok(socialFeatureService.sevenDayGetMyLikes(userId, schoolId, batchNum));
     }
 
@@ -186,7 +186,7 @@ public class SocialFeatureController {
             @RequestParam String batchNum,
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        Integer schoolId = (Integer) request.getAttribute("schoolId");
+        Integer schoolId = request.getAttribute("schoolId") != null ? ((Number) request.getAttribute("schoolId")).intValue() : null;
         return CommonResult.ok(socialFeatureService.sevenDayGetWhoLikesMe(userId, schoolId, batchNum));
     }
 
@@ -196,7 +196,7 @@ public class SocialFeatureController {
     @GetMapping("/invite-code/info")
     public CommonResult<Map<String, Object>> inviteLotteryGetInfo(HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        Integer schoolId = (Integer) request.getAttribute("schoolId");
+        Integer schoolId = request.getAttribute("schoolId") != null ? ((Number) request.getAttribute("schoolId")).intValue() : null;
         return CommonResult.ok(socialFeatureService.inviteLotteryGetInfo(userId, schoolId));
     }
 
@@ -207,7 +207,7 @@ public class SocialFeatureController {
             @RequestParam @NotBlank String code,
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        Integer schoolId = (Integer) request.getAttribute("schoolId");
+        Integer schoolId = request.getAttribute("schoolId") != null ? ((Number) request.getAttribute("schoolId")).intValue() : null;
         return CommonResult.ok(socialFeatureService.inviteLotteryEnterCode(userId, schoolId, code));
     }
 
@@ -215,7 +215,7 @@ public class SocialFeatureController {
     @PostMapping("/invite-code/draw")
     public CommonResult<Map<String, Object>> inviteCodeDraw(HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        Integer schoolId = (Integer) request.getAttribute("schoolId");
+        Integer schoolId = request.getAttribute("schoolId") != null ? ((Number) request.getAttribute("schoolId")).intValue() : null;
         return CommonResult.ok(socialFeatureService.inviteLotteryDraw(userId, schoolId));
     }
 }

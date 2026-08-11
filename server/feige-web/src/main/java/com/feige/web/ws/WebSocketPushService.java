@@ -69,6 +69,25 @@ public class WebSocketPushService {
     }
 
     /**
+     * BUG-P2-11修复: 仅缓冲离线消息到Redis，不检查registry中的session
+     * <p>
+     * 用于Handler已有独立sessionMap的场景（如ChatWebSocketHandler/RemindWebSocketHandler），
+     * 避免Handler自己的sessionMap判断离线后，pushRawToUser又在registry中找到其他类型
+     * 的session（如提醒session收到聊天消息）导致跨端串投。
+     *
+     * @param userId 目标用户ID
+     * @param json   原始JSON消息
+     */
+    public void bufferOffline(String userId, String json) {
+        try {
+            sessionRegistry.bufferOfflineMessage(userId, json);
+            log.debug("WebSocket离线缓冲(直接): userId={}", userId);
+        } catch (Exception e) {
+            log.error("WebSocket离线缓冲失败: userId={}, err={}", userId, e.getMessage());
+        }
+    }
+
+    /**
      * 检查用户是否在线
      */
     public boolean isUserOnline(String userId) {
@@ -108,6 +127,38 @@ public class WebSocketPushService {
             return 0;
         }
 
+        int delivered = deliverMessages(userId, messages, session);
+        log.info("离线消息投递完成(registry): userId={}, count={}", userId, delivered);
+        return delivered;
+    }
+
+    /**
+     * BUG-P2-11修复: 使用指定session投递离线消息
+     * <p>
+     * 用于Handler已有独立sessionMap的场景（如ChatWebSocketHandler/RemindWebSocketHandler），
+     * 直接传入Handler自己的session进行投递，避免registry中找不到session导致死循环。
+     *
+     * @param userId  用户ID
+     * @param session Handler自己的WebSocketSession
+     * @return 成功投递的消息数
+     */
+    public int deliverOfflineMessages(String userId, WebSocketSession session) {
+        if (session == null || !session.isOpen()) {
+            return 0;
+        }
+        List<String> messages = sessionRegistry.drainOfflineMessages(userId);
+        if (messages.isEmpty()) {
+            return 0;
+        }
+        int delivered = deliverMessages(userId, messages, session);
+        log.info("离线消息投递完成(handler-session): userId={}, count={}", userId, delivered);
+        return delivered;
+    }
+
+    /**
+     * 内部方法: 通过指定session投递消息列表
+     */
+    private int deliverMessages(String userId, List<String> messages, WebSocketSession session) {
         int delivered = 0;
         for (String msg : messages) {
             try {
@@ -128,8 +179,6 @@ public class WebSocketPushService {
             } catch (Exception ignored) {
             }
         }
-
-        log.info("离线消息投递完成: userId={}, count={}", userId, delivered);
         return delivered;
     }
 }

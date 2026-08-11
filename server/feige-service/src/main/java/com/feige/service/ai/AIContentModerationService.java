@@ -1,6 +1,8 @@
 package com.feige.service.ai;
 
 import com.feige.service.domain.content.service.ContentService;
+import com.feige.service.mq.MessageProducer;
+import com.feige.service.mq.NotificationMessage;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,6 +34,9 @@ public class AIContentModerationService {
     @Autowired
     private RedisTemplate<String, Object> redisTemplate;
 
+    @Autowired
+    private MessageProducer messageProducer;
+
     private static final String MANUAL_REVIEW_QUEUE_KEY = "feige:review:manual:queue";
 
     /**
@@ -62,6 +67,8 @@ public class AIContentModerationService {
                     } catch (Exception e) {
                         log.error("加入人工审核队列失败: contentId={}", task.getContentId(), e);
                     }
+                    // MQ-3修复: 待人工审核时也通知用户
+                    notifyUser(task.getUserId(), "您的内容正在人工审核中，请耐心等待审核结果");
                 }
                 case REJECTED -> {
                     log.warn("AI 审核拒绝: contentId={} | reason={}", task.getContentId(), result.getReason());
@@ -77,12 +84,20 @@ public class AIContentModerationService {
             }
         } catch (Exception e) {
             log.error("AI 内容审核异常: contentId={} | error={}", task.getContentId(), e.getMessage(), e);
-            // 审核异常时, 默认通过, 人工后续排查
+            // INFRA-001修复: 审核异常时改为待人工审核(state=2), 不默认通过
             try {
-                contentService.updateContentState(String.valueOf(task.getContentId()), 0);
+                contentService.updateContentState(String.valueOf(task.getContentId()), 2);
             } catch (Exception ex) {
                 log.error("异常降级后更新帖子状态失败: contentId={}", task.getContentId(), ex);
             }
+            // 加入人工审核队列
+            try {
+                redisTemplate.opsForList().leftPush(MANUAL_REVIEW_QUEUE_KEY, task.getContentId());
+            } catch (Exception ex) {
+                log.error("异常降级后加入人工审核队列失败: contentId={}", task.getContentId(), ex);
+            }
+            // MQ-3修复: 审核异常(state=2)时通过通知队列告知用户，避免用户不知情
+            notifyUser(task.getUserId(), "您的内容正在人工审核中，请耐心等待审核结果");
         }
     }
 
@@ -94,11 +109,17 @@ public class AIContentModerationService {
     }
 
     /**
-     * 通知用户 (简单实现: 写入 Redis 通知队列, 由 NotificationConsumer 消费)
+     * 通知用户 — INFRA-002修复: 通过 RabbitMQ notification.queue 发送, 由 NotificationConsumer 消费
      */
     private void notifyUser(Long userId, String message) {
         try {
-            redisTemplate.convertAndSend("feige:notification:user:" + userId, message);
+            NotificationMessage notification = NotificationMessage.builder()
+                    .type(NotificationMessage.NotificationType.SYSTEM)
+                    .toUserId(String.valueOf(userId))
+                    .title("内容审核通知")
+                    .content(message)
+                    .build();
+            messageProducer.sendNotification(notification);
         } catch (Exception e) {
             log.warn("发送用户通知失败: userId={} | error={}", userId, e.getMessage());
         }

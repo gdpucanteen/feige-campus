@@ -3,13 +3,16 @@ package com.feige.web.controller;
 import com.feige.common.result.CommonResult;
 import com.feige.service.domain.social.service.LotteryService;
 import com.feige.web.security.RateLimit;
-import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
+
+import jakarta.validation.constraints.NotBlank;
+import lombok.Data;
 
 import java.util.*;
 
@@ -31,23 +34,31 @@ public class LotteryController {
     @Operation(summary = "创建抽奖活动")
     @PostMapping("/create")
     @RateLimit(key = "user", limit = 3, window = 60, name = "lottery-create")
-    public CommonResult<String> createLottery(@RequestBody Map<String, Object> requestData,
+    public CommonResult<String> createLottery(@Valid @RequestBody LotteryCreateRequest req,
                                                HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        String contentId = (String) requestData.get("contentId");
-        Integer schoolId = (Integer) requestData.get("schoolId");
-        String title = (String) requestData.get("title");
-        String description = (String) requestData.get("description");
-        String joinCondition = (String) requestData.get("joinCondition");
-        Integer minParticipants = (Integer) requestData.get("minParticipants");
-        String deadlineStr = (String) requestData.get("deadline");
+        // BUG-011: 使用 DTO + @Valid 替代 Map<String, Object>，自动校验入参
+        // schoolId 从 JWT 获取，防止跨校创建
+        Object schoolIdObj = request.getAttribute("schoolId");
+        Integer schoolId = schoolIdObj != null ? ((Number) schoolIdObj).intValue() : req.getSchoolId();
 
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> prizesData = (List<Map<String, Object>>) requestData.get("prizes");
-
-        String lotteryId = lotteryService.createLottery(userId, contentId, schoolId,
-                title, description, joinCondition, minParticipants, deadlineStr, prizesData);
+        String lotteryId = lotteryService.createLottery(userId, req.getContentId(), schoolId,
+                req.getTitle(), req.getDescription(), req.getJoinCondition(),
+                req.getMinParticipants(), req.getDeadline(), req.getPrizes());
         return CommonResult.ok(lotteryId, "创建抽奖活动成功");
+    }
+
+    @Data
+    public static class LotteryCreateRequest {
+        private String contentId;
+        private Integer schoolId;
+        @NotBlank(message = "标题不能为空")
+        private String title;
+        private String description;
+        private String joinCondition;
+        private Integer minParticipants;
+        private String deadline;
+        private List<Map<String, Object>> prizes;
     }
 
     @Operation(summary = "用户参与抽奖")

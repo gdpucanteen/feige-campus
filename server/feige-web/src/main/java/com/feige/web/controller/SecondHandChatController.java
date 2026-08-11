@@ -3,6 +3,7 @@ package com.feige.web.controller;
 import com.feige.common.result.CommonResult;
 import com.feige.service.domain.trade.entity.SecondHandChat;
 import com.feige.service.domain.trade.service.SecondHandChatService;
+import com.feige.web.dto.SecondHandChatSendDTO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -30,8 +31,12 @@ public class SecondHandChatController {
 
     @Operation(summary = "发送消息")
     @PostMapping("/send")
-    public CommonResult<SecondHandChat> sendMessage(@Valid @RequestBody SecondHandChat chat, HttpServletRequest request) {
+    public CommonResult<SecondHandChat> sendMessage(@Valid @RequestBody SecondHandChatSendDTO dto, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
+        // BUG-P1-14修复: 从 DTO 构造 SecondHandChat 实体，senderId 由服务端设置，客户端无法伪造
+        SecondHandChat chat = new SecondHandChat();
+        chat.setReceiverId(dto.getReceiverId());
+        chat.setMessageContent(dto.getMessageContent());
         SecondHandChat sent = secondHandChatService.sendMessage(chat, userId);
         return CommonResult.ok(sent, "发送成功");
     }

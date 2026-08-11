@@ -41,8 +41,14 @@ public class SecondhandController {
             @RequestParam(required = false) Integer schoolId,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String orderKind,
-            @RequestParam(defaultValue = "latest") String sort
+            @RequestParam(defaultValue = "latest") String sort,
+            HttpServletRequest request
     ) {
+        // BUG-006/DATA-001: schoolId 从 JWT 获取，防止 NPE 和跨校访问
+        Object schoolIdObj = request.getAttribute("schoolId");
+        if (schoolIdObj != null) {
+            schoolId = ((Number) schoolIdObj).intValue();
+        }
         var p = secondhandService.pageSecondhand(page, size, schoolId, keyword, orderKind, sort);
         return CommonResult.ok(PageResult.from(p));
     }

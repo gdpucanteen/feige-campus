@@ -14,11 +14,15 @@ import com.feige.service.domain.social.mapper.PartyJoinMapper;
 import com.feige.service.domain.social.mapper.PartyKindMapper;
 import com.feige.service.domain.social.mapper.PartyMapper;
 import com.feige.service.domain.social.service.PartyService;
+import com.feige.service.domain.user.entity.User;
+import com.feige.service.domain.user.service.UserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
@@ -38,6 +42,8 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
     private final StringRedisTemplate redisTemplate;
     private final PartyKindMapper partyKindMapper;
     private final PartyJoinMapper partyJoinMapper;
+    // BUG-P2-25: 注入UserService用于校验用户性别
+    private final UserService userService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -66,8 +72,13 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
     }
 
     @Override
-    public void getPartyDetail(String id) {
-        // Implemented by getById in controller directly
+    public Party getPartyDetail(String id) {
+        // SVC-023修复: 实现getPartyDetail方法，不再为空
+        Party party = this.getById(id);
+        if (party == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "组局不存在");
+        }
+        return party;
     }
 
     @Override
@@ -87,6 +98,21 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该组局人数已满");
         }
 
+        // BUG-P2-25修复: 校验性别限制 — party.sexId: 0=不限, 1=仅限男, 2=仅限女
+        if (party.getSexId() != null && party.getSexId() != 0) {
+            User joinUser = userService.getPublicUserInfo(userId);
+            if (joinUser != null) {
+                int userSex = joinUser.getSex();
+                // sexId=1(仅限男)时userSex必须为1(男), sexId=2(仅限女)时userSex必须为2(女)
+                if (party.getSexId() == 1 && userSex != 1) {
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该活动仅限男生参加");
+                }
+                if (party.getSexId() == 2 && userSex != 2) {
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该活动仅限女生参加");
+                }
+            }
+        }
+
         // 写入DB参与记录 — DB唯一约束(party_id, user_id)防止并发重复加入
         LambdaQueryWrapper<PartyJoin> checkWrapper = new LambdaQueryWrapper<>();
         checkWrapper.eq(PartyJoin::getPartyId, partyId)
@@ -94,10 +120,16 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
         PartyJoin existing = partyJoinMapper.selectOne(checkWrapper);
         if (existing != null) {
             if (existing.getState() != null && existing.getState() == 0) {
-                // 之前被踢出，重新加入
-                existing.setState(1);
-                existing.setJoinTime(LocalDateTime.now());
-                partyJoinMapper.updateById(existing);
+                // 之前被踢出，重新加入 — CAS更新防止并发状态覆盖
+                int affected = partyJoinMapper.update(null,
+                        new LambdaUpdateWrapper<PartyJoin>()
+                                .eq(PartyJoin::getId, existing.getId())
+                                .eq(PartyJoin::getState, 0)
+                                .set(PartyJoin::getState, 1)
+                                .set(PartyJoin::getJoinTime, LocalDateTime.now()));
+                if (affected == 0) {
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR, "加入失败，请刷新后重试");
+                }
             } else {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已加入该活动");
             }
@@ -136,9 +168,14 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
                             .set(Party::getUpdateTime, LocalDateTime.now()));
         }
 
-        // Bug#96修复: Redis操作移至DB操作之后，确保DB成功后再写Redis（事务提交后Redis才生效）
+        // ARCH-007修复: Redis操作移到事务提交后执行，避免事务回滚后Redis不一致
         String joinKey = "feige:party:join:" + partyId;
-        redisTemplate.opsForSet().add(joinKey, userId);
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                redisTemplate.opsForSet().add(joinKey, userId);
+            }
+        });
     }
 
     @Override
@@ -160,15 +197,24 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
                                 .setSql("num_join = GREATEST(0, num_join - 1)")
                                 .set(Party::getUpdateTime, LocalDateTime.now()));
             }
-            // Bug#96修复: Redis操作移至DB之后
+            // ARCH-007修复: Redis操作移到事务提交后执行
             String joinKey = "feige:party:join:" + partyId;
-            redisTemplate.opsForSet().remove(joinKey, userId);
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    redisTemplate.opsForSet().remove(joinKey, userId);
+                }
+            });
         }
     }
 
     @Override
     public List<PartyKind> getKindList(Integer schoolId) {
         LambdaQueryWrapper<PartyKind> wrapper = new LambdaQueryWrapper<>();
+        // SVC-040修复: 使用schoolId过滤分类列表
+        if (schoolId != null && schoolId > 0) {
+            wrapper.eq(PartyKind::getSchoolId, schoolId).or().isNull(PartyKind::getSchoolId);
+        }
         wrapper.orderByAsc(PartyKind::getSortOrder);
         return partyKindMapper.selectList(wrapper);
     }
@@ -204,8 +250,14 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
 
         // 如果是踢出(state=0)，同时从Redis移除
         if (state == 0) {
+            // ARCH-007修复: Redis操作移到事务提交后执行
             String joinKey = "feige:party:join:" + partyId;
-            redisTemplate.opsForSet().remove(joinKey, userId);
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    redisTemplate.opsForSet().remove(joinKey, userId);
+                }
+            });
 
             // 修复Bug#53: 使用原子CAS更新numJoin，防止并发覆盖
             baseMapper.update(null,
@@ -228,7 +280,8 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权修改此组局状态");
         }
         // 验证状态合法性
-        if (status != 0 && status != 1) {
+        // 历史问题修复: 支持 status=2(已结束)，与 autoEndExpiredParties 一致
+        if (status != 0 && status != 1 && status != 2) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "无效的组局状态");
         }
         // 修复Bug#54: 使用CAS原子UPDATE防止并发状态覆盖
@@ -245,24 +298,35 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
 
     @Override
     public Page<Party> myJoins(String userId, int page, int pageSize) {
-        // 先查PartyJoin表找到用户加入的partyId列表
+        // SVC-024修复: 先分页查PartyJoin再批量查Party，避免N+1查询
+        Page<PartyJoin> joinPage = new Page<>(page, pageSize);
         LambdaQueryWrapper<PartyJoin> joinWrapper = new LambdaQueryWrapper<>();
         joinWrapper.eq(PartyJoin::getUserId, userId)
-                   .ne(PartyJoin::getState, 0) // 排除被踢出的
+                   .ne(PartyJoin::getState, 0)
                    .orderByDesc(PartyJoin::getJoinTime);
-        List<PartyJoin> joins = partyJoinMapper.selectList(joinWrapper);
-        if (joins.isEmpty()) {
+        partyJoinMapper.selectPage(joinPage, joinWrapper);
+        
+        if (joinPage.getRecords().isEmpty()) {
             return new Page<>(page, pageSize, 0);
         }
-        List<String> partyIds = joins.stream()
+        List<String> partyIds = joinPage.getRecords().stream()
                 .map(PartyJoin::getPartyId)
                 .collect(Collectors.toList());
-
-        Page<Party> result = new Page<>(page, pageSize);
-        LambdaQueryWrapper<Party> wrapper = new LambdaQueryWrapper<>();
-        wrapper.in(Party::getId, partyIds)
-               .orderByDesc(Party::getCreateTime);
-        return this.page(result, wrapper);
+        
+        // 批量查询Party信息
+        List<Party> parties = baseMapper.selectBatchIds(partyIds);
+        java.util.Map<String, Party> partyMap = parties.stream()
+                .collect(Collectors.toMap(p -> String.valueOf(p.getId()), p -> p, (a, b) -> a));
+        
+        // 保持与PartyJoin相同的顺序
+        List<Party> orderedParties = joinPage.getRecords().stream()
+                .map(j -> partyMap.get(j.getPartyId()))
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toList());
+        
+        Page<Party> result = new Page<>(page, pageSize, joinPage.getTotal());
+        result.setRecords(orderedParties);
+        return result;
     }
 
     @Override
@@ -310,11 +374,40 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
         return 0;
     }
 
-    /** 统计活跃参与人数 (state != 0) */
-    private long countActiveJoins(String partyId) {
-        LambdaQueryWrapper<PartyJoin> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(PartyJoin::getPartyId, partyId)
-               .ne(PartyJoin::getState, 0);
-        return partyJoinMapper.selectCount(wrapper);
+    /**
+     * BUG-P2-8修复: 组局自动结束
+     * 定时任务每10分钟执行，将已到期活动状态从1(进行中)改为2(已结束)
+     * 判断依据: Party.time < 当前时间 且 status=1
+     */
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 600000) // 10分钟
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void autoEndExpiredParties() {
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        // 查询已到期但状态仍为1(进行中)的组局
+        List<Party> expiredParties = list(new LambdaQueryWrapper<Party>()
+                .eq(Party::getStatus, 1)
+                .lt(Party::getTime, now)
+                .isNotNull(Party::getTime));
+        if (expiredParties.isEmpty()) {
+            return;
+        }
+        int endedCount = 0;
+        for (Party party : expiredParties) {
+            // CAS原子更新: status 1→2
+            int affected = baseMapper.update(null,
+                    new LambdaUpdateWrapper<Party>()
+                            .eq(Party::getId, party.getId())
+                            .eq(Party::getStatus, 1)
+                            .set(Party::getStatus, 2)
+                            .set(Party::getUpdateTime, LocalDateTime.now()));
+            if (affected > 0) {
+                endedCount++;
+                log.info("组局自动结束: partyId={}, title={}, time={}", party.getId(), party.getTitle(), party.getTime());
+            }
+        }
+        if (endedCount > 0) {
+            log.info("组局自动结束任务完成: 结束 {} 个活动", endedCount);
+        }
     }
 }

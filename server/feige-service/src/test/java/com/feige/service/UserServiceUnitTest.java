@@ -7,7 +7,9 @@ import com.feige.common.result.ErrorCode;
 import com.feige.common.security.JwtUtils;
 import com.feige.common.security.RsaUtils;
 import com.feige.service.domain.user.entity.User;
+import com.feige.service.domain.user.mapper.SchoolMapper;
 import com.feige.service.domain.user.mapper.UserMapper;
+import com.feige.service.domain.user.service.SmsService;
 import com.feige.service.domain.user.service.UserService;
 import com.feige.service.domain.user.service.impl.UserServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,13 +55,15 @@ class UserServiceUnitTest extends MybatisPlusTestBase {
     @Mock private RsaUtils rsaUtils;
     @Mock private StringRedisTemplate redisTemplate;
     @Mock private ValueOperations<String, String> valueOperations;
+    @Mock private SchoolMapper schoolMapper; // 构造器新增依赖
+    @Mock private SmsService smsService;     // 构造器新增依赖
 
     private UserServiceImpl userService;
 
     @BeforeEach
     void setUp() {
         // 手动创建实例确保依赖正确注入
-        userService = spy(new UserServiceImpl(jwtUtils, rsaUtils, redisTemplate));
+        userService = spy(new UserServiceImpl(jwtUtils, rsaUtils, redisTemplate, schoolMapper, smsService));
         ReflectionTestUtils.setField(userService, "baseMapper", userMapper);
         ReflectionTestUtils.setField(userService, "phoneHmacSecret", "test-hmac-secret-key-32chars!!!");
         ReflectionTestUtils.setField(userService, "activeProfile", "dev");

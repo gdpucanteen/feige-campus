@@ -38,4 +38,12 @@ public interface WeChatSubscribeService {
      * 记录用户订阅授权次数
      */
     void recordSubscription(String userId, int count);
+
+    /**
+     * INFRA-060/TODO-001修复: 查询用户订阅消息剩余次数
+     * @param userId 用户ID
+     * @param templateId 模板ID
+     * @return 剩余次数
+     */
+    int getSubscriptionQuota(String userId, String templateId);
 }

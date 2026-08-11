@@ -22,6 +22,7 @@ import com.feige.service.domain.social.mapper.SevenDaySquareMapper;
 import com.feige.service.domain.social.service.SocialFeatureService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -149,8 +150,18 @@ public Map<String, Object> blindBoxUnpack(String userId, Integer schoolId, Strin
             unpackedUserIds.add(r.getSelectUserId());
         }
 
-        // 获取符合条件的盲盒池(异性, 同批次, 同校, 被选次数未超限, 状态=1)
-        String targetSex = "男".equals(sex) ? "女" : "男";
+        // SVC-026修复: 性别匹配异常 — null/非二元性别时返回"无匹配"而非默认"男"
+        String targetSex;
+        if ("男".equals(sex)) {
+            targetSex = "女";
+        } else if ("女".equals(sex)) {
+            targetSex = "男";
+        } else {
+            // 非法或非二元性别，无匹配
+            result.put("code", 20);
+            result.put("message", "性别参数无效，暂无可拆的盲盒");
+            return result;
+        }
         List<BlindBoxRecord> pool = blindBoxRecordMapper.selectList(
                 new LambdaQueryWrapper<BlindBoxRecord>()
                         .eq(BlindBoxRecord::getSex, targetSex)
@@ -174,9 +185,43 @@ public Map<String, Object> blindBoxUnpack(String userId, Integer schoolId, Strin
             return result;
         }
 
-        // 随机选一个 — ThreadLocalRandom用于非安全敏感场景(盲盒游戏)，非密码学用途
-        BlindBoxRecord selected = candidates.get(
-                java.util.concurrent.ThreadLocalRandom.current().nextInt(candidates.size()));
+        // BUG-P2-10修复: 盲盒匹配增加活跃度加权 — updateTime越近权重越高
+        // 性别偏好过滤、同校优先已在上方查询条件中实现
+        // 使用加权随机算法: 基于updateTime计算权重，越活跃的用户被选中概率越高
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        int totalBoxWeight = 0;
+        List<Integer> weights = new ArrayList<>();
+        for (BlindBoxRecord r : candidates) {
+            // 权重 = max(1, 30 - 距今天数) — 30天内活跃的记录权重递减，最低为1
+            int daysSinceUpdate = 30;
+            if (r.getUpdateTime() != null) {
+                daysSinceUpdate = (int) java.time.Duration.between(r.getUpdateTime(), now).toDays();
+                if (daysSinceUpdate < 0) daysSinceUpdate = 0;
+            }
+            int weight = Math.max(1, 30 - daysSinceUpdate);
+            weights.add(weight);
+            totalBoxWeight += weight;
+        }
+
+        // 加权随机选择
+        BlindBoxRecord selected;
+        if (totalBoxWeight > 0) {
+            int randomBoxWeight = java.util.concurrent.ThreadLocalRandom.current().nextInt(totalBoxWeight);
+            int accumulatedBoxWeight = 0;
+            int selectedIndex = 0;
+            for (int i = 0; i < candidates.size(); i++) {
+                accumulatedBoxWeight += weights.get(i);
+                if (randomBoxWeight < accumulatedBoxWeight) {
+                    selectedIndex = i;
+                    break;
+                }
+            }
+            selected = candidates.get(selectedIndex);
+        } else {
+            // 降级: 纯随机
+            selected = candidates.get(
+                    java.util.concurrent.ThreadLocalRandom.current().nextInt(candidates.size()));
+        }
 
         // 修复Bug#7: 扣减拆盒次数(原子操作) — 加GREATEST防负数 + CAS条件
         int affected = blindBoxRecordMapper.update(null,
@@ -215,14 +260,16 @@ public Map<String, Object> blindBoxUnpack(String userId, Integer schoolId, Strin
         if (selectUserId == null || selectUserId.trim().isEmpty()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "被选用户ID不能为空");
         }
-        // XSS过滤: 对字符串字段做基本清洗
-        java.util.function.Function<String, String> sanitize = s -> s == null ? null : s.replaceAll("<[^>]*>", "").trim();
+        // SVC-027修复: 改用Jsoup统一XSS过滤，与其他Service一致
+        java.util.function.Function<String, String> sanitize = s ->
+                (s == null) ? null : org.jsoup.Jsoup.clean(s, org.jsoup.safety.Safelist.relaxed());
         BlindBoxUnpackRecord record = new BlindBoxUnpackRecord();
         record.setId(IdUtils.generateId());
         record.setUserId(userId);
         record.setSelectUserId(selectUserId);
         record.setSelectUserNickName(sanitize.apply((String) selectUserInfo.get("selectUserNickName")));
-        record.setSelectUserHeadImg((String) selectUserInfo.get("selectUserHeadImg"));
+        // SVC-028修复: 头图也需XSS清洗，防止恶意图片URL中嵌入脚本
+        record.setSelectUserHeadImg(sanitize.apply((String) selectUserInfo.get("selectUserHeadImg")));
         record.setSelectUserGrade(sanitize.apply((String) selectUserInfo.get("selectUserGrade")));
         record.setSelectUserDegree(sanitize.apply((String) selectUserInfo.get("selectUserDegree")));
         record.setSelectUserInstitute(sanitize.apply((String) selectUserInfo.get("selectUserInstitute")));
@@ -544,7 +591,7 @@ public Map<String, Object> blindBoxUnpack(String userId, Integer schoolId, Strin
                 boyUserId = targetUserId;
             }
 
-            // 检查是否已配对(幂等)
+            // INFRA-008修复: 七日情侣配对无CAS — 使用try-catch DuplicateKeyException防止并发重复配对
             SevenDayCouple existingCouple = sevenDayCoupleMapper.selectOne(
                     new LambdaQueryWrapper<SevenDayCouple>()
                             .eq(SevenDayCouple::getBoyUserId, boyUserId)
@@ -561,7 +608,15 @@ public Map<String, Object> blindBoxUnpack(String userId, Integer schoolId, Strin
                 couple.setSquarePair(1);
                 couple.setCreateTime(LocalDateTime.now());
                 couple.setUpdateTime(LocalDateTime.now());
-                sevenDayCoupleMapper.insert(couple);
+                try {
+                    sevenDayCoupleMapper.insert(couple);
+                } catch (DuplicateKeyException e) {
+                    // 并发配对，唯一约束兜底 — 已被其他请求配对，视为幂等成功
+                    log.info("七日情侣并发配对去重: boy={}, girl={}", boyUserId, girlUserId);
+                    pairState = 1;
+                    result.put("pairState", pairState);
+                    return result;
+                }
 
                 // 取消双方其他心动记录
                 sevenDaySquareMapper.update(null,
@@ -817,20 +872,31 @@ public Map<String, Object> blindBoxUnpack(String userId, Integer schoolId, Strin
                 new LambdaQueryWrapper<InviteCodeParticipant>()
                         .eq(InviteCodeParticipant::getLotteryId, lottery.getId()));
 
-        // 按token_count加权随机
-        List<String> weightedPool = new ArrayList<>();
+        // BUG-P2-9修复: 改用加权随机算法，O(n)时间O(1)空间，避免token_count展开到内存List导致OOM
+        // 原实现将每个参与者的userId按token_count展开到weightedPool List，10000人参与时内存膨胀
+        int totalWeight = 0;
         for (InviteCodeParticipant p : participants) {
             int tokens = p.getTokenCount() != null ? p.getTokenCount() : 1;
-            for (int i = 0; i < tokens; i++) {
-                weightedPool.add(p.getUserId());
-            }
+            totalWeight += tokens;
         }
 
         // 随机选1个中奖者(可根据需要扩展为多名)
         Map<String, Object> result = new HashMap<>();
-        if (!weightedPool.isEmpty()) {
-            Collections.shuffle(weightedPool, java.util.concurrent.ThreadLocalRandom.current());
-            String winnerId = weightedPool.get(0);
+        if (totalWeight > 0) {
+            // 加权随机: 生成[0, totalWeight)的随机数，遍历累加权重定位中签者
+            // BUG-P2-48修复: 改用 SecureRandom 替代 ThreadLocalRandom，防止抽奖随机数被预测
+            // 抽奖涉及真实奖品（积分/实物），ThreadLocalRandom 可被攻击者通过预测随机数提高中奖概率
+            int randomWeight = new java.security.SecureRandom().nextInt(totalWeight);
+            String winnerId = null;
+            int accumulatedWeight = 0;
+            for (InviteCodeParticipant p : participants) {
+                int tokens = p.getTokenCount() != null ? p.getTokenCount() : 1;
+                accumulatedWeight += tokens;
+                if (randomWeight < accumulatedWeight) {
+                    winnerId = p.getUserId();
+                    break;
+                }
+            }
 
             // 标记中奖者
             inviteCodeParticipantMapper.update(null,
@@ -841,7 +907,7 @@ public Map<String, Object> blindBoxUnpack(String userId, Integer schoolId, Strin
 
             result.put("winnerId", winnerId);
             result.put("totalParticipants", participants.size());
-            result.put("totalTokens", weightedPool.size());
+            result.put("totalTokens", totalWeight);
             log.info("邀请码抽奖开奖: lotteryId={}, winner={}", lottery.getId(), winnerId);
         } else {
             result.put("winnerId", null);

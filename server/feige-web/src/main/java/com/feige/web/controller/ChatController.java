@@ -1,9 +1,12 @@
 package com.feige.web.controller;
 
+import com.feige.common.exception.BusinessException;
 import com.feige.common.result.CommonResult;
+import com.feige.common.result.ErrorCode;
 import com.feige.common.result.PageResult;
 import com.feige.service.domain.social.entity.Chat;
 import com.feige.service.domain.social.service.ChatService;
+import com.feige.web.dto.ChatSendDTO;
 import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -16,6 +19,10 @@ import org.springframework.web.bind.annotation.*;
 /**
  * 私信控制器 — 迁移自原始 ChatController
  * 原始路径: /chat/* → 新路径: /v1/chat/*
+ *
+ * BUG-P1-12修复: 发送消息接口不再直接接收 Chat 实体，改为接收 ChatSendDTO（白名单字段），
+ * 防止客户端通过 Mass Assignment 伪造 senderId / state / messageType 等字段。
+ * BUG-P2-20修复: 同上，私信发送统一使用 DTO。
  */
 @Slf4j
 @RestController
@@ -28,22 +35,27 @@ public class ChatController {
 
     @Operation(summary = "发送消息")
     @PostMapping("/send")
-    @RateLimit(key = "user", limit = 30, window = 60, name = "chat-send")
-    public CommonResult<Chat> send(@Valid @RequestBody Chat chat, HttpServletRequest request) {
+    @RateLimit(key = "user", limit = RateLimit.MODERATE_LIMIT, window = RateLimit.MODERATE_WINDOW, name = "chat-send")
+    public CommonResult<Chat> send(@Valid @RequestBody ChatSendDTO dto, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        // 修复: 校验receiverId不为空且不能给自己发消息
-        if (chat.getReceiverId() == null || chat.getReceiverId().isEmpty()) {
-            throw new com.feige.common.exception.BusinessException(com.feige.common.result.ErrorCode.VALIDATION_ERROR, "接收者不能为空");
+
+        // 校验: 不能给自己发消息
+        if (userId.equals(dto.getReceiverId())) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "不能给自己发消息");
         }
-        if (userId.equals(chat.getReceiverId())) {
-            throw new com.feige.common.exception.BusinessException(com.feige.common.result.ErrorCode.VALIDATION_ERROR, "不能给自己发消息");
-        }
+
+        // 从 DTO 构造 Chat 实体，senderId 由服务端设置，客户端无法伪造
+        Chat chat = new Chat();
         chat.setSenderId(userId);
+        chat.setReceiverId(dto.getReceiverId());
+        chat.setMessageContent(dto.getMessageContent());
+
         return CommonResult.ok(chatService.sendMessage(chat));
     }
 
     @Operation(summary = "消息列表")
     @GetMapping("/messages")
+    @RateLimit(key = "user", limit = RateLimit.RELAXED_LIMIT, window = RateLimit.RELAXED_WINDOW, name = "chat-messages")
     public CommonResult<PageResult<Chat>> messages(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
@@ -57,6 +69,7 @@ public class ChatController {
 
     @Operation(summary = "标记已读")
     @PostMapping("/read")
+    @RateLimit(key = "user", limit = RateLimit.MODERATE_LIMIT, window = RateLimit.MODERATE_WINDOW, name = "chat-read")
     public CommonResult<Void> markAsRead(@RequestParam String chatterId, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         chatService.markAsRead(userId, chatterId);
@@ -65,6 +78,7 @@ public class ChatController {
 
     @Operation(summary = "会话列表")
     @GetMapping("/list")
+    @RateLimit(key = "user", limit = RateLimit.RELAXED_LIMIT, window = RateLimit.RELAXED_WINDOW, name = "chat-list")
     public CommonResult<PageResult<Chat>> chatList(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize,

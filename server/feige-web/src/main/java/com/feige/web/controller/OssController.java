@@ -59,6 +59,12 @@ public class OssController {
     private static final byte[] WEBP_MAGIC = {0x52, 0x49, 0x46, 0x46}; // RIFF (WebP容器)
     private static final byte[] MP4_MAGIC_1 = {0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70}; // ftyp
     private static final byte[] MP4_MAGIC_2 = {0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70}; // ftyp
+    // BUG-P2-50修复: 补充视频格式 Magic Number 校验
+    private static final byte[] AVI_MAGIC = {0x52, 0x49, 0x46, 0x46}; // RIFF
+    private static final byte[] FLV_MAGIC = {0x46, 0x4C, 0x56}; // FLV
+    private static final byte[] MKV_MAGIC = {0x1A, 0x45, 0xDF, (byte)0xA3}; // EBML
+    private static final byte[] WMV_MAGIC = {0x30, 0x26, (byte)0xB2, 0x75}; // ASF GUID
+    private static final byte[] MOV_FTYP = {0x66, 0x74, 0x79, 0x70}; // ftyp (bytes 4-7)
 
     /**
      * 安全修复: 通过Magic Number验证文件真实类型
@@ -82,9 +88,24 @@ public class OssController {
                 return startsWith(fileHeader, WEBP_MAGIC);
             case ".mp4":
                 return startsWith(fileHeader, MP4_MAGIC_1) || startsWith(fileHeader, MP4_MAGIC_2);
+            case ".avi":
+                // BUG-P2-50修复: AVI 文件以 RIFF 开头
+                return startsWith(fileHeader, AVI_MAGIC);
+            case ".mov":
+                // BUG-P2-50修复: MOV 文件以 ftyp 开头（偏移4处）
+                return fileHeader.length >= 8 && startsAt(fileHeader, MOV_FTYP, 4);
+            case ".wmv":
+                // BUG-P2-50修复: WMV/ASF 文件以 ASF GUID 开头
+                return startsWith(fileHeader, WMV_MAGIC);
+            case ".flv":
+                // BUG-P2-50修复: FLV 文件以 FLV 开头
+                return startsWith(fileHeader, FLV_MAGIC);
+            case ".mkv":
+                // BUG-P2-50修复: MKV/WebM 文件以 EBML 开头
+                return startsWith(fileHeader, MKV_MAGIC);
             default:
-                // 视频格式avi/mov/wmv/flv/mkv 使用宽松校验（格式复杂）
-                return ALLOWED_VIDEO_EXTENSIONS.contains(ext);
+                // 未知格式拒绝上传
+                return false;
         }
     }
 
@@ -92,6 +113,17 @@ public class OssController {
         if (data.length < magic.length) return false;
         for (int i = 0; i < magic.length; i++) {
             if (data[i] != magic[i]) return false;
+        }
+        return true;
+    }
+
+    /**
+     * BUG-P2-50修复: 检查 data 在指定 offset 处是否以 magic 开头
+     */
+    private boolean startsAt(byte[] data, byte[] magic, int offset) {
+        if (data.length < offset + magic.length) return false;
+        for (int i = 0; i < magic.length; i++) {
+            if (data[offset + i] != magic[i]) return false;
         }
         return true;
     }

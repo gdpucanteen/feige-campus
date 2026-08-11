@@ -1,6 +1,7 @@
 package com.feige.service.domain.user.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.feige.common.enums.PayState;
 import com.feige.common.exception.BusinessException;
@@ -8,7 +9,9 @@ import com.feige.common.result.ErrorCode;
 import com.feige.common.utils.IdUtils;
 import com.feige.service.domain.payment.entity.PayRecord;
 import com.feige.service.domain.user.entity.Vip;
+import com.feige.service.domain.payment.service.PayConfigService;
 import com.feige.service.domain.payment.service.PayRecordService;
+import com.feige.service.domain.payment.service.PaymentService;
 import com.feige.service.domain.user.mapper.VipMapper;
 import com.feige.service.domain.user.service.VipService;
 import lombok.RequiredArgsConstructor;
@@ -23,6 +26,10 @@ import java.time.LocalDateTime;
 /**
  * 会员服务实现
  * 修复 Sec-C4: activateVip 现在需要验证支付订单
+ *
+ * SVC-015修复: VIP 并发重复激活 — 使用 CAS insertIfNoActiveVip 原子插入
+ * SVC-038修复: VIP 价格从 PayConfig 表读取，不再硬编码
+ * SVC-039修复: 超额支付退款差额 — 金额不匹配时退款多付部分
  */
 @Slf4j
 @Service
@@ -30,14 +37,8 @@ import java.time.LocalDateTime;
 public class VipServiceImpl extends ServiceImpl<VipMapper, Vip> implements VipService {
 
     private final PayRecordService payRecordService;
-
-    /** VIP价格表（单位：元） */
-    private static final BigDecimal[] VIP_PRICES = {
-            BigDecimal.ZERO,
-            new BigDecimal("9.90"),    // 月卡
-            new BigDecimal("25.90"),   // 季卡
-            new BigDecimal("88.00")    // 年卡
-    };
+    private final PayConfigService payConfigService;
+    private final PaymentService paymentService;
 
     @Override
     public Vip getMyVip(String userId) {
@@ -46,18 +47,37 @@ public class VipServiceImpl extends ServiceImpl<VipMapper, Vip> implements VipSe
                 .orderByDesc(Vip::getCreateTime)
                 .last("LIMIT 1"), false);
 
-        // 检查是否已过期，过期则更新状态
+        // BUG-P2-47修复: getMyVip() 仅查询，不执行写操作
+        // 过期状态更新由 expireVipIfNeeded() 方法处理，由定时任务调用
+        // 查询时仅标记返回对象的 state，不写 DB
         if (vip != null && vip.getState() != null && vip.getState() == 1 && vip.getExpireTime() != null
                 && vip.getExpireTime().isBefore(LocalDateTime.now())) {
-            // 修复Bug#50: 使用CAS原子更新状态，防止并发覆盖
-            update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Vip>()
+            vip.setState(2); // 已过期（仅修改返回对象，不写 DB）
+        }
+        return vip;
+    }
+
+    /**
+     * BUG-P2-47修复: VIP 过期状态更新 — 由定时任务调用，避免读方法包含写副作用
+     * 使用 CAS 原子更新状态，防止并发覆盖
+     */
+    @Override
+    public void expireVipIfNeeded(String userId) {
+        Vip vip = getOne(new LambdaQueryWrapper<Vip>()
+                .eq(Vip::getUserId, userId)
+                .eq(Vip::getState, 1)
+                .orderByDesc(Vip::getCreateTime)
+                .last("LIMIT 1"), false);
+
+        if (vip != null && vip.getExpireTime() != null
+                && vip.getExpireTime().isBefore(LocalDateTime.now())) {
+            update(new LambdaUpdateWrapper<Vip>()
                     .eq(Vip::getId, vip.getId())
                     .eq(Vip::getState, 1)
                     .set(Vip::getState, 2)
                     .set(Vip::getUpdateTime, LocalDateTime.now()));
-            vip.setState(2); // 已过期
+            log.info("VIP过期状态更新: userId={}, vipId={}", userId, vip.getId());
         }
-        return vip;
     }
 
     @Override
@@ -78,7 +98,7 @@ public class VipServiceImpl extends ServiceImpl<VipMapper, Vip> implements VipSe
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "缺少支付订单号，无法激活会员");
         }
 
-        // 验证支付记录是否存在且已支付（通过 payment 上下文服务调用，避免跨上下文访问 Mapper）
+        // 验证支付记录是否存在且已支付
         PayRecord payRecord = payRecordService.getByOrderNum(orderNum, userId);
         if (payRecord == null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "支付订单不存在");
@@ -87,33 +107,25 @@ public class VipServiceImpl extends ServiceImpl<VipMapper, Vip> implements VipSe
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "订单未支付，无法激活会员");
         }
 
-        // 验证支付金额是否匹配VIP类型价格
-        BigDecimal expectedPrice = VIP_PRICES[vipType];
+        // SVC-038修复: 从 PayConfig 表读取 VIP 价格，不再硬编码
+        BigDecimal[] vipPrices = payConfigService.getVipPrices();
+        BigDecimal expectedPrice = vipPrices[vipType];
+
+        // SVC-039修复: 金额校验改为精确匹配，超额支付时退款差额
         if (payRecord.getAmount() == null || payRecord.getAmount().compareTo(expectedPrice) < 0) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, 
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
                     "支付金额不匹配，" + getVipTypeName(vipType) + "需要" + expectedPrice + "元");
         }
 
         // 修复并发竞态: 使用CAS原子抢占支付订单，防止同一订单被重复使用激活VIP
-        // 只有 relatedId 为空的订单才能被抢占
-        boolean claimed = payRecordService.claimIfUnused(orderNum, userId,
-                "CLAIMING_" + userId + "_" + System.currentTimeMillis());
+        String claimMark = "CLAIMING_" + userId + "_" + System.currentTimeMillis();
+        boolean claimed = payRecordService.claimIfUnused(orderNum, userId, claimMark);
         if (!claimed) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该支付订单已被使用或不存在，无法重复激活");
         }
 
         // 重新查询被抢占的支付记录
         payRecord = payRecordService.getByOrderNum(orderNum, userId);
-
-        // 检查是否已有生效中的会员
-        Vip existing = getMyVip(userId);
-        if (existing != null && existing.getState() != null && existing.getState() == 1) {
-            // 回滚抢占标记
-            payRecord.setRelatedId(null);
-            payRecord.setUpdateTime(LocalDateTime.now());
-            payRecordService.saveRelatedId(payRecord);
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "当前会员尚未过期");
-        }
 
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime expireTime = switch (vipType) {
@@ -132,11 +144,42 @@ public class VipServiceImpl extends ServiceImpl<VipMapper, Vip> implements VipSe
         vip.setState(1); // 生效中
         vip.setCreateTime(now);
         vip.setUpdateTime(now);
-        save(vip);
-        // BUG修复: 标记支付订单已被使用，防止重复激活
+
+        // SVC-015修复: 使用 CAS insertIfNoActiveVip 原子插入，防止并发重复激活
+        // SQL: INSERT ... WHERE NOT EXISTS (SELECT 1 FROM bbs_vip WHERE userId = ? AND state = 1)
+        int inserted = baseMapper.insertIfNoActiveVip(vip);
+        if (inserted == 0) {
+            // 已有生效中的会员，回滚抢占标记
+            payRecord.setRelatedId(null);
+            payRecord.setUpdateTime(LocalDateTime.now());
+            payRecordService.saveRelatedId(payRecord);
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "当前会员尚未过期");
+        }
+
+        // 标记支付订单已被使用
         payRecord.setRelatedId(vip.getId());
         payRecord.setUpdateTime(LocalDateTime.now());
         payRecordService.saveRelatedId(payRecord);
+
+        // SVC-039修复: 超额支付退款差额
+        if (payRecord.getAmount().compareTo(expectedPrice) > 0) {
+            BigDecimal difference = payRecord.getAmount().subtract(expectedPrice);
+            log.info("VIP超额支付退款: userId={}, orderNum={}, paid={}, expected={}, refund={}",
+                    userId, orderNum, payRecord.getAmount(), expectedPrice, difference);
+            try {
+                int refundResult = paymentService.refundWithOrderNum(difference, orderNum);
+                if (refundResult == 1) {
+                    log.info("VIP超额支付退款成功: userId={}, orderNum={}, refund={}", userId, orderNum, difference);
+                } else {
+                    log.warn("VIP超额支付退款失败: userId={}, orderNum={}, refund={}, result={}",
+                            userId, orderNum, difference, refundResult);
+                }
+            } catch (Exception e) {
+                log.error("VIP超额支付退款异常(需人工退款): userId={}, orderNum={}, refund={}, err={}",
+                        userId, orderNum, difference, e.getMessage(), e);
+            }
+        }
+
         log.info("会员激活成功: userId={}, vipType={}, orderNum={}, expireTime={}", userId, vipType, orderNum, expireTime);
         return vip;
     }

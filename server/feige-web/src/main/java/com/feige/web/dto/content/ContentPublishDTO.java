@@ -1,4 +1,4 @@
-package com.feige.web.dto;
+package com.feige.web.dto.content;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -6,6 +6,8 @@ import lombok.Data;
 
 /**
  * 帖子发布DTO
+ * BUG-P3-2: 从 feige-web/dto/ 提取到 feige-web/dto/content/ 子目录
+ * S5修复: 防止Mass Assignment，敏感字段(userId/contentId/upNum等)由服务端赋值
  */
 @Data
 public class ContentPublishDTO {
@@ -26,4 +28,15 @@ public class ContentPublishDTO {
     private Integer alumniOnly;
     private Integer haveReward;
     private String voteId;
+
+    /**
+     * BUG-P2-21: 结构化媒体URLs — JSON数组字符串
+     * 格式: ["url1","url2","url3"]
+     */
+    private String mediaUrls;
+
+    /**
+     * BUG-P2-21: 媒体类型 (0=无/1=图片/2=视频)
+     */
+    private Integer mediaType;
 }

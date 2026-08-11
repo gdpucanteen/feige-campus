@@ -61,6 +61,8 @@ public class RateLimitAspect {
     /**
      * Lua 脚本: 原子 INCR + EXPIRE 限流
      * 返回 1 = 放行, 0 = 拒绝
+     * SVC-013修复: 始终设置 EXPIRE（不检查 current == 1），
+     * 防止因外部操作或 Redis 异常导致 key 无 TTL 而永不过期
      */
     private static final DefaultRedisScript<Long> RATE_LIMIT_SCRIPT;
 
@@ -71,9 +73,7 @@ public class RateLimitAspect {
             "local limit = tonumber(ARGV[1]) " +
             "local window = tonumber(ARGV[2]) " +
             "local current = redis.call('INCR', key) " +
-            "if current == 1 then " +
-            "  redis.call('EXPIRE', key, window) " +
-            "end " +
+            "redis.call('EXPIRE', key, window) " +
             "if current > limit then " +
             "  return 0 " +
             "else " +
@@ -95,7 +95,8 @@ public class RateLimitAspect {
         String redisKey = CommonConstants.RATE_LIMIT_KEY + limiterName + ":" + keyType + ":" + identity;
 
         // 执行 Lua 脚本原子限流
-        // R1修复: Redis宕机时降级放行，避免所有受保护端点全部500
+        // INFRA-013修复: Redis宕机时采用fail-close策略，拒绝请求而非放行
+        // 安全原则: 限流服务不可用时，受保护端点应拒绝访问，防止被攻击者利用Redis故障绕过限流
         Long allowed;
         try {
             allowed = redisTemplate.execute(
@@ -105,9 +106,10 @@ public class RateLimitAspect {
                 String.valueOf(window)
             );
         } catch (Exception e) {
-            log.error("Redis限流服务异常，降级放行: name={}, method={}, err={}",
+            log.error("Redis限流服务异常，fail-close拒绝请求: name={}, method={}, err={}",
                     limiterName, joinPoint.getSignature().toShortString(), e.getMessage(), e);
-            return joinPoint.proceed();
+            throw new BusinessException(ErrorCode.SYSTEM_ERROR,
+                    "服务暂时不可用，请稍后再试");
         }
 
         if (allowed == null || allowed == 0) {

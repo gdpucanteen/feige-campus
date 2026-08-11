@@ -21,6 +21,10 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.beans.TypeMismatchException;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 
 import java.util.stream.Collectors;
 
@@ -49,14 +53,19 @@ public class GlobalExceptionHandler {
 
     /**
      * i18n: 优先使用 ErrorCode.messageKey 翻译; 若 BusinessException 未携带 ErrorCode 则降级为原始 message
+     * INFRA-028修复: 未知code保留原始message，仅补充messageKey
      */
     private String resolveI18nMessage(BusinessException e) {
         ErrorCode errorCode = ErrorCode.fromCode(e.getCode());
+        // INFRA-028修复: 未知code（fromCode回退到SYSTEM_ERROR但实际code不是500）保留原始message
+        if (errorCode == ErrorCode.SYSTEM_ERROR && e.getCode() != ErrorCode.SYSTEM_ERROR.getCode()) {
+            return e.getMessage() != null ? e.getMessage() : MessageUtils.get(errorCode.getMessageKey());
+        }
         if (errorCode != ErrorCode.SYSTEM_ERROR) {
             return MessageUtils.get(errorCode.getMessageKey());
         }
         // 降级: 无法匹配 ErrorCode 的自定义 code，直接返回原始 message
-        return e.getMessage();
+        return e.getMessage() != null ? e.getMessage() : MessageUtils.get("common.system_error_retry");
     }
 
     /**
@@ -203,12 +212,106 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * BUG-P3-22修复: 参数非法异常 — IllegalArgumentException
+     * 通常由业务代码中 Preconditions.checkArgument / Objects.requireNonNull 等抛出
+     */
+    @ExceptionHandler(IllegalArgumentException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public CommonResult<?> handleIllegalArgumentException(IllegalArgumentException e) {
+        log.warn("参数非法: {}", e.getMessage());
+        return CommonResult.fail(ErrorCode.BAD_REQUEST.getCode(),
+                MessageUtils.get("common.illegal_argument"));
+    }
+
+    /**
+     * BUG-P3-22修复: 请求体不可读异常 — HttpMessageNotReadableException
+     * 通常由 JSON 格式错误、字段类型不匹配等引起
+     */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public CommonResult<?> handleHttpMessageNotReadableException(HttpMessageNotReadableException e) {
+        log.warn("请求体解析失败: {}", e.getMessage());
+        return CommonResult.fail(ErrorCode.BAD_REQUEST.getCode(),
+                MessageUtils.get("common.malformed_request"));
+    }
+
+    /**
+     * BUG-P3-22修复: 方法参数类型不匹配 — MethodArgumentTypeMismatchException
+     * 通常由 @RequestParam / @PathVariable 类型转换失败引起（如 String 转 Long 失败）
+     */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public CommonResult<?> handleMethodArgumentTypeMismatch(MethodArgumentTypeMismatchException e) {
+        log.warn("参数类型不匹配: name={}, value={}, requiredType={}",
+                e.getName(), e.getValue(),
+                e.getRequiredType() != null ? e.getRequiredType().getSimpleName() : "unknown");
+        return CommonResult.fail(ErrorCode.BAD_REQUEST.getCode(),
+                MessageUtils.get("common.type_mismatch"));
+    }
+
+    /**
+     * BUG-P3-22修复: 通用类型不匹配 — TypeMismatchException
+     */
+    @ExceptionHandler(TypeMismatchException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public CommonResult<?> handleTypeMismatchException(TypeMismatchException e) {
+        log.warn("类型不匹配: propertyName={}, value={}, requiredType={}",
+                e.getPropertyName(), e.getValue(),
+                e.getRequiredType() != null ? e.getRequiredType().getSimpleName() : "unknown");
+        return CommonResult.fail(ErrorCode.BAD_REQUEST.getCode(),
+                MessageUtils.get("common.type_mismatch"));
+    }
+
+    /**
+     * BUG-P3-22修复: 不支持的媒体类型 — HttpMediaTypeNotSupportedException
+     * 通常由 Content-Type 不正确引起（如服务端期望 application/json 但收到 text/plain）
+     */
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    @ResponseStatus(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
+    public CommonResult<?> handleHttpMediaTypeNotSupportedException(HttpMediaTypeNotSupportedException e) {
+        log.warn("不支持的媒体类型: {}", e.getMessage());
+        return CommonResult.fail(ErrorCode.BAD_REQUEST.getCode(),
+                MessageUtils.get("common.unsupported_media_type"));
+    }
+
+    /**
+     * BUG-P3-22修复: 空指针异常 — 返回系统错误而非暴露堆栈
+     */
+    @ExceptionHandler(NullPointerException.class)
+    @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+    public CommonResult<?> handleNullPointerException(NullPointerException e, HttpServletRequest request) {
+        log.error("空指针异常: path={} | error={}", request.getRequestURI(), e.getMessage(), e);
+        return CommonResult.fail(ErrorCode.SYSTEM_ERROR.getCode(),
+                MessageUtils.get("common.system_error_retry"));
+    }
+
+    /**
      * 未知异常兜底
+     * INFRA-050修复: 网络超时等可预期异常降级为WARN，减少日志噪音
      */
     @ExceptionHandler(Exception.class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public CommonResult<?> handleException(Exception e, HttpServletRequest request) {
-        log.error("系统异常: path={} | error={}", request.getRequestURI(), e.getMessage(), e);
+        // INFRA-050修复: 可预期异常（网络超时、连接中断等）降级为WARN
+        if (isExpectedException(e)) {
+            log.warn("可预期异常: path={} | error={}", request.getRequestURI(), e.getMessage());
+        } else {
+            log.error("系统异常: path={} | error={}", request.getRequestURI(), e.getMessage(), e);
+        }
         return CommonResult.fail(ErrorCode.SYSTEM_ERROR.getCode(), MessageUtils.get("common.system_error_retry"));
+    }
+
+    /**
+     * INFRA-050修复: 判断是否为可预期异常（网络超时、连接中断等），避免大量ERROR日志噪音
+     */
+    private boolean isExpectedException(Exception e) {
+        return e instanceof java.net.SocketTimeoutException
+                || e instanceof java.net.ConnectException
+                || e instanceof java.io.IOException && e.getMessage() != null && (
+                    e.getMessage().contains("Broken pipe")
+                    || e.getMessage().contains("Connection reset")
+                    || e.getMessage().contains("closed"))
+                || e instanceof org.springframework.web.client.ResourceAccessException
+                || e instanceof java.util.concurrent.TimeoutException;
     }
 }

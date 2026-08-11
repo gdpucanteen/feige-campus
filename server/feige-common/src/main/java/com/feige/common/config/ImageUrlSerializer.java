@@ -32,18 +32,16 @@ public class ImageUrlSerializer extends JsonSerializer<String> {
     @Value("${oss.cdn-domain:}")
     private String ossCdnDomain;
 
-    private static String staticOssEndpoint;
-    private static String staticOssCdnDomain;
-    private static Map<String, String> CDN_MAPPING = new HashMap<>();
+    // INFRA-030: 使用 volatile static 字段，因为 Jackson 通过 @JsonSerialize(using=...) 创建的实例
+    // 不经过 Spring DI，无法注入 @Value。Spring 管理的 @Component Bean 通过 @PostConstruct
+    // 初始化 static 字段，Jackson 创建的实例通过 static 方法访问。
+    private static volatile Map<String, String> sharedCdnMapping = new HashMap<>();
 
     @PostConstruct
     public void init() {
-        staticOssEndpoint = ossEndpoint;
-        staticOssCdnDomain = ossCdnDomain;
-
         if (ossEndpoint != null && !ossEndpoint.isEmpty()
                 && ossCdnDomain != null && !ossCdnDomain.isEmpty()) {
-            CDN_MAPPING.put(ossEndpoint, ossCdnDomain);
+            sharedCdnMapping.put(ossEndpoint, ossCdnDomain);
         }
 
         log.info("ImageUrlSerializer initialized, ossEndpoint={}, cdnDomain={}",
@@ -86,7 +84,7 @@ public class ImageUrlSerializer extends JsonSerializer<String> {
         if (url == null || url.isEmpty()) return url;
 
         // 如果已经是完整URL（以http开头且不是OSS源站），直接返回
-        for (Map.Entry<String, String> entry : CDN_MAPPING.entrySet()) {
+        for (Map.Entry<String, String> entry : sharedCdnMapping.entrySet()) {
             if (url.contains(entry.getKey())) {
                 return url.replace(entry.getKey(), entry.getValue());
             }

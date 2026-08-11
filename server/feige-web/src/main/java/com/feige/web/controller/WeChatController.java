@@ -38,7 +38,8 @@ public class WeChatController {
     private final WeChatProperties weChatProperties;
     private final WeChatSubscribeService weChatSubscribeService;
     private final StringRedisTemplate redisTemplate;
-    private final RestTemplate restTemplate = new RestTemplate();
+    // INFRA-056修复: 注入共享 RestTemplate Bean, 不再 new RestTemplate()
+    private final RestTemplate restTemplate;
 
     @Operation(summary = "生成小程序码")
     @GetMapping("/wxacode")

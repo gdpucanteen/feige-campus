@@ -1,10 +1,13 @@
 package com.feige.service;
 
 import com.feige.common.exception.BusinessException;
+import com.feige.service.domain.ai.service.EsSearchService;
 import com.feige.service.domain.content.entity.Content;
 import com.feige.service.domain.content.mapper.ContentMapper;
+import com.feige.service.domain.content.mapper.LikeRecordMapper;
 import com.feige.service.domain.content.service.BlockRecordService;
 import com.feige.service.domain.content.service.impl.ContentServiceImpl;
+import com.feige.common.event.DomainEventPublisher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -46,6 +49,12 @@ class ContentServiceUnitTest extends MybatisPlusTestBase {
     private ValueOperations<String, String> valueOperations;
     @Mock
     private BlockRecordService blockRecordService;
+    @Mock
+    private DomainEventPublisher eventPublisher;
+    @Mock
+    private EsSearchService esSearchService;
+    @Mock
+    private LikeRecordMapper likeRecordMapper;
 
     @InjectMocks
     private ContentServiceImpl contentService;
@@ -55,6 +64,9 @@ class ContentServiceUnitTest extends MybatisPlusTestBase {
         ReflectionTestUtils.setField(contentService, "baseMapper", contentMapper);
         ReflectionTestUtils.setField(contentService, "redisTemplate", redisTemplate);
         ReflectionTestUtils.setField(contentService, "blockRecordService", blockRecordService);
+        ReflectionTestUtils.setField(contentService, "eventPublisher", eventPublisher);
+        ReflectionTestUtils.setField(contentService, "esSearchService", esSearchService);
+        ReflectionTestUtils.setField(contentService, "likeRecordMapper", likeRecordMapper);
         lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
     }
 

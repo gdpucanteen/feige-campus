@@ -41,6 +41,10 @@ public enum ErrorCode {
     CODE_INVALID(10012, "验证码无效或已过期", "user.code_invalid"),
     CODE_SEND_TOO_FREQUENTLY(10013, "验证码发送过于频繁", "user.code_send_too_frequently"),
     WECHAT_API_ERROR(10014, "微信API调用失败", "user.wechat_api_error"),
+    /** PM-001: 新用户未选择学校，前端引导选学校 */
+    SCHOOL_NOT_SELECTED(10015, "请先选择学校", "user.school_not_selected"),
+    /** SVC-012: openId 重复冲突 */
+    OPENID_DUPLICATE(10016, "登录冲突，请重试", "user.openid_duplicate"),
 
     // 帖子相关 2xxxx
     CONTENT_NOT_FOUND(20001, "帖子不存在", "content.not_found"),

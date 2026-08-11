@@ -20,7 +20,7 @@ void createParty(Party party);
 void pageParties(Page<Party> page, Integer schoolId);
 
 /** 获取活动详情 */
-void getPartyDetail(String id);
+Party getPartyDetail(String id);
 
 /** 加入活动 */
 void joinParty(String partyId, String userId);
@@ -51,4 +51,7 @@ Page<Party> search(String keyword, Integer kindId, Integer schoolId, int page, i
 
 /** 总参与人数 */
 int totalPeople(Integer schoolId);
+
+/** BUG-P2-8: 定时自动结束到期组局 */
+void autoEndExpiredParties();
 }

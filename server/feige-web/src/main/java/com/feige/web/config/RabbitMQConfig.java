@@ -1,13 +1,20 @@
 package com.feige.web.config;
 
 import lombok.extern.slf4j.Slf4j;
+import okhttp3.OkHttpClient;
 import org.springframework.amqp.core.*;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
+import org.springframework.amqp.core.AcknowledgeMode;
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
 import org.springframework.amqp.support.converter.MessageConverter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestTemplate;
+
+import java.util.concurrent.TimeUnit;
 
 /**
  * P1新增: RabbitMQ 配置 — 异步消息队列
@@ -127,5 +134,72 @@ public class RabbitMQConfig {
     @Bean
     public Binding paymentCallbackBinding() {
         return BindingBuilder.bind(paymentCallbackQueue()).to(topicExchange()).with(PAYMENT_CALLBACK_ROUTING_KEY);
+    }
+
+    // ===== INFRA-046修复: 手动ACK模式配置 =====
+    // 消费成功后由消费者显式调用 channel.basicAck;
+    // 消费失败时消息进入死信队列, 避免自动ack导致消息丢失
+    @Bean
+    public SimpleRabbitListenerContainerFactory rabbitListenerContainerFactory(
+            ConnectionFactory connectionFactory,
+            MessageConverter messageConverter) {
+        SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();
+        factory.setConnectionFactory(connectionFactory);
+        factory.setMessageConverter(messageConverter);
+        factory.setAcknowledgeMode(AcknowledgeMode.MANUAL);
+        factory.setPrefetchCount(10);
+        factory.setConcurrentConsumers(2);
+        factory.setMaxConcurrentConsumers(8);
+        // 消费失败重试: 最多3次, 间隔1s
+        factory.setDefaultRequeueRejected(false);
+        return factory;
+    }
+
+    // ===== 共享 HTTP 客户端 Bean (INFRA-055/056/057/058, PERF-001/BUG-008) =====
+    // 注: 理想情况下应由 F 的 HttpClientConfig 提供, 此处临时定义以保证代码可运行
+
+    /** 共享 OkHttpClient — 供 CozeServiceImpl/WeChatContentModerationService/EsSearchServiceImpl 注入使用
+     *  DEPLOY-007: 支持 HTTPS 自签名证书（Docker/K8s 内部 ES 通信使用自签名证书） */
+    @Bean
+    public OkHttpClient sharedOkHttpClient() {
+        OkHttpClient.Builder builder = new OkHttpClient.Builder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .writeTimeout(10, TimeUnit.SECONDS);
+
+        // DEPLOY-007: 配置 SSL 信任所有证书（仅用于内部 Docker/K8s 网络的 ES 自签名证书）
+        try {
+            javax.net.ssl.TrustManager[] trustAllCerts = new javax.net.ssl.TrustManager[]{
+                new javax.net.ssl.X509TrustManager() {
+                    @Override
+                    public void checkClientTrusted(java.security.cert.X509Certificate[] chain, String authType) {}
+                    @Override
+                    public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String authType) {}
+                    @Override
+                    public java.security.cert.X509Certificate[] getAcceptedIssuers() { return new java.security.cert.X509Certificate[0]; }
+                }
+            };
+            javax.net.ssl.SSLContext sslContext = javax.net.ssl.SSLContext.getInstance("TLS");
+            sslContext.init(null, trustAllCerts, new java.security.SecureRandom());
+            builder.sslSocketFactory(sslContext.getSocketFactory(), (javax.net.ssl.X509TrustManager) trustAllCerts[0]);
+            builder.hostnameVerifier((hostname, session) -> true);
+        } catch (Exception e) {
+            log.warn("OkHttpClient SSL 信任配置失败，将使用默认 SSL 配置: {}", e.getMessage());
+        }
+
+        return builder.build();
+    }
+
+    /** 共享 RestClient — 供 RagController 注入使用 (PERF-001/BUG-008) */
+    @Bean
+    public RestClient sharedRestClient() {
+        return RestClient.builder()
+                .build();
+    }
+
+    /** 共享 RestTemplate — 供 WeChatSubscribeServiceImpl/WeChatController 注入使用 (INFRA-055/056) */
+    @Bean
+    public RestTemplate sharedRestTemplate() {
+        return new RestTemplate();
     }
 }

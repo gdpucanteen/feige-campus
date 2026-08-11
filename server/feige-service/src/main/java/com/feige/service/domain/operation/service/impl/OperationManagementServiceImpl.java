@@ -52,7 +52,10 @@ public class OperationManagementServiceImpl implements OperationManagementServic
 
     @Override
     public List<InfoCard> getInfoCards(Integer schoolId, Integer kind) {
-        // 通过 user 上下文服务调用，避免跨上下文访问 InfoCardMapper
+        // BUG-P3-19: 跨上下文调用说明 — 此处通过 InfoCardService 接口调用 user 上下文，
+        // 而非直接注入 InfoCardMapper，遵循了限界上下文边界原则。
+        // 跨上下文依赖: operation → user(InfoCardService)
+        // 如需解耦，可通过事件总线或 RPC 接口替代直接 Service 调用。
         return infoCardService.listBySchool(schoolId, kind);
     }
 }

@@ -73,7 +73,7 @@ public class PageBuilderController {
     public CommonResult<PageTemplate> getPublished(@PathVariable String pageKey) {
         PageTemplate page = pageTemplateService.getPublishedByKey(pageKey);
         if (page == null) {
-            return CommonResult.fail(404, "页面未发布或不存在");
+            throw new com.feige.common.exception.BusinessException(com.feige.common.result.ErrorCode.NOT_FOUND, "页面未发布或不存在");
         }
         return CommonResult.ok(page);
     }

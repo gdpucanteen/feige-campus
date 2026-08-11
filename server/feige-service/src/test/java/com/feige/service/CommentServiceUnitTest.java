@@ -4,7 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.feige.common.exception.BusinessException;
 import com.feige.service.domain.content.entity.Comment;
+import com.feige.service.domain.content.entity.Content;
 import com.feige.service.domain.content.mapper.CommentMapper;
+import com.feige.service.domain.content.service.ContentService;
 import com.feige.service.domain.content.service.impl.CommentServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -16,8 +18,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
-import org.springframework.data.redis.core.SetOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
@@ -30,12 +32,14 @@ import static org.mockito.Mockito.*;
  * 评论服务单元测试
  *
  * 覆盖核心业务逻辑:
- *  - publishComment: 参数校验/XSS过滤/字段初始化
+ *  - publishComment: 参数校验/XSS过滤/字段初始化/评论数同步
  *  - pageMainComments: 分页查询主评论
  *  - getChildComments: 查询子评论
- *  - likeComment: 不存在校验/Redis防重复/点赞数原子更新/取消点赞
- *  - deleteComment: 不存在/权限校验/软删除
+ *  - likeComment: 不存在校验/Lua原子脚本/点赞数原子更新/取消点赞
+ *  - deleteComment: 不存在/权限校验/软删除/评论数递减
  *  - updateChildrenNum: 正数delta/负数delta
+ *
+ * 更新: 适配 BUG-P1-1~3 (评论数同步) + BUG-P2-2 (Lua原子脚本) + BUG-P2-12 (移除内部限流)
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -44,15 +48,17 @@ class CommentServiceUnitTest extends MybatisPlusTestBase {
 
     @Mock private CommentMapper commentMapper;
     @Mock private StringRedisTemplate redisTemplate;
-    @Mock private SetOperations<String, String> setOperations;
+    @Mock private ContentService contentService;
 
     private CommentServiceImpl commentService;
 
     @BeforeEach
     void setUp() {
-        commentService = spy(new CommentServiceImpl(redisTemplate));
+        // BUG-P1-1: CommentServiceImpl 新增 ContentService 依赖
+        commentService = spy(new CommentServiceImpl(redisTemplate, contentService));
         ReflectionTestUtils.setField(commentService, "baseMapper", commentMapper);
-        lenient().when(redisTemplate.opsForSet()).thenReturn(setOperations);
+        // Mock contentService.update 返回 true（评论数同步操作）
+        lenient().when(contentService.update(any(Wrapper.class))).thenReturn(true);
         lenient().when(commentMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
     }
 
@@ -81,7 +87,7 @@ class CommentServiceUnitTest extends MybatisPlusTestBase {
         }
 
         @Test
-        @DisplayName("正常发布: 生成ID+设置默认值+保存")
+        @DisplayName("正常发布: 生成ID+设置默认值+保存+评论数同步")
         void normalPublish_success() {
             Comment comment = new Comment();
             comment.setContentId("content001");
@@ -101,6 +107,8 @@ class CommentServiceUnitTest extends MybatisPlusTestBase {
             assertEquals(0, result.getChildrenNum());
             assertNotNull(result.getCreateTime());
             verify(commentMapper).insert(any(Comment.class));
+            // BUG-P1-1: 验证评论数同步 — contentService.update 被调用
+            verify(contentService).update(any(Wrapper.class));
         }
 
         @Test
@@ -132,6 +140,26 @@ class CommentServiceUnitTest extends MybatisPlusTestBase {
 
             Comment result = commentService.publishComment(comment);
             assertNotNull(result.getCommentId());
+        }
+
+        @Test
+        @DisplayName("BUG-P1-2: 子评论发布时同步更新主评论childrenNum")
+        void subComment_updatesChildrenNum() {
+            Comment comment = new Comment();
+            comment.setContentId("content001");
+            comment.setUserId("user001");
+            comment.setCommentText("子评论");
+            comment.setIsMain(0);
+            comment.setReplyCommentId("parent_comment_001");
+
+            when(commentMapper.insert(any(Comment.class))).thenReturn(1);
+
+            commentService.publishComment(comment);
+
+            // 验证 contentService.update 被调用（评论数+1）
+            verify(contentService).update(any(Wrapper.class));
+            // 验证 commentService.update 被调用（childrenNum+1）
+            verify(commentService).update(any(Wrapper.class));
         }
     }
 
@@ -177,7 +205,7 @@ class CommentServiceUnitTest extends MybatisPlusTestBase {
         assertTrue(result.isEmpty());
     }
 
-    // ==================== likeComment ====================
+    // ==================== likeComment (BUG-P2-2: Lua原子脚本) ====================
 
     @Nested
     @DisplayName("likeComment 点赞/取消点赞")
@@ -192,31 +220,34 @@ class CommentServiceUnitTest extends MybatisPlusTestBase {
         }
 
         @Test
-        @DisplayName("首次点赞: Redis新增+设置TTL+DB原子更新")
+        @DisplayName("BUG-P2-2: 首次点赞 — Lua脚本返回1, Redis新增+设置TTL+DB原子更新")
         void firstLike_success() {
             Comment comment = new Comment();
             comment.setCommentId("comment001");
             comment.setUpNum(0);
 
             when(commentMapper.selectById("comment001")).thenReturn(comment);
-            when(setOperations.add("feige:comment:like:comment001", "user001")).thenReturn(1L);
+            // BUG-P2-2: Mock Lua脚本返回 1 (新增点赞)
+            when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(1L);
             doReturn(true).when(commentService).update(any(Wrapper.class));
 
             assertDoesNotThrow(() -> commentService.likeComment("comment001", "user001", true));
 
-            verify(setOperations).add("feige:comment:like:comment001", "user001");
+            verify(redisTemplate).execute(any(RedisScript.class), anyList(), any());
             verify(redisTemplate).expire(eq("feige:comment:like:comment001"), any());
+            verify(commentService).update(any(Wrapper.class));
         }
 
         @Test
-        @DisplayName("重复点赞: Redis返回0不更新DB")
+        @DisplayName("BUG-P2-2: 重复点赞 — Lua脚本返回2(无变化), 不更新DB")
         void duplicateLike_noDbUpdate() {
             Comment comment = new Comment();
             comment.setCommentId("comment001");
             comment.setUpNum(1);
 
             when(commentMapper.selectById("comment001")).thenReturn(comment);
-            when(setOperations.add("feige:comment:like:comment001", "user001")).thenReturn(0L);
+            // Lua脚本返回 2 (已在目标状态, 无变化)
+            when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(2L);
 
             commentService.likeComment("comment001", "user001", true);
 
@@ -224,31 +255,31 @@ class CommentServiceUnitTest extends MybatisPlusTestBase {
         }
 
         @Test
-        @DisplayName("取消点赞: Redis移除+DB原子减1(GREATEST防负数)")
+        @DisplayName("BUG-P2-2: 取消点赞 — Lua脚本返回0, DB原子减1(GREATEST防负数)")
         void unlike_success() {
             Comment comment = new Comment();
             comment.setCommentId("comment001");
             comment.setUpNum(2);
 
             when(commentMapper.selectById("comment001")).thenReturn(comment);
-            when(setOperations.remove("feige:comment:like:comment001", "user001")).thenReturn(1L);
+            // Lua脚本返回 0 (取消点赞)
+            when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(0L);
             doReturn(true).when(commentService).update(any(Wrapper.class));
 
             commentService.likeComment("comment001", "user001", false);
 
-            verify(setOperations).remove("feige:comment:like:comment001", "user001");
             verify(commentService).update(any(Wrapper.class));
         }
 
         @Test
-        @DisplayName("取消点赞但未点过赞: Redis返回0不更新DB")
+        @DisplayName("BUG-P2-2: 取消点赞但未点过赞 — Lua脚本返回2(无变化), 不更新DB")
         void unlikeNotLiked_noDbUpdate() {
             Comment comment = new Comment();
             comment.setCommentId("comment001");
             comment.setUpNum(0);
 
             when(commentMapper.selectById("comment001")).thenReturn(comment);
-            when(setOperations.remove("feige:comment:like:comment001", "user001")).thenReturn(0L);
+            when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(2L);
 
             commentService.likeComment("comment001", "user001", false);
 
@@ -256,14 +287,14 @@ class CommentServiceUnitTest extends MybatisPlusTestBase {
         }
 
         @Test
-        @DisplayName("Redis add返回null时不更新DB(防NPE)")
-        void redisAddNull_noDbUpdate() {
+        @DisplayName("BUG-P2-2: Lua脚本返回null时不更新DB(防NPE)")
+        void luaNullResult_noDbUpdate() {
             Comment comment = new Comment();
             comment.setCommentId("comment001");
             comment.setUpNum(0);
 
             when(commentMapper.selectById("comment001")).thenReturn(comment);
-            when(setOperations.add("feige:comment:like:comment001", "user001")).thenReturn(null);
+            when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(null);
 
             commentService.likeComment("comment001", "user001", true);
 
@@ -300,20 +331,44 @@ class CommentServiceUnitTest extends MybatisPlusTestBase {
         }
 
         @Test
-        @DisplayName("本人删除: 状态改为3(已删除)+更新时间")
+        @DisplayName("本人删除: 状态改为3(已删除) + BUG-P1-3 评论数递减")
         void ownerDelete_success() {
             Comment comment = new Comment();
             comment.setCommentId("comment001");
             comment.setUserId("user001");
+            comment.setContentId("content001");
+            comment.setIsMain(1);
 
             when(commentMapper.selectById("comment001")).thenReturn(comment);
-            when(commentMapper.updateById(any(Comment.class))).thenReturn(1);
+            doReturn(true).when(commentService).update(any(Wrapper.class));
 
             commentService.deleteComment("comment001", "user001");
 
-            assertEquals(3, comment.getCommentState());
-            assertNotNull(comment.getUpdateTime());
-            verify(commentMapper).updateById(any(Comment.class));
+            // 验证评论状态更新
+            verify(commentService).update(any(Wrapper.class));
+            // BUG-P1-3: 验证评论数递减 — contentService.update 被调用
+            verify(contentService).update(any(Wrapper.class));
+        }
+
+        @Test
+        @DisplayName("BUG-P1-2: 删除子评论时递减主评论childrenNum")
+        void deleteSubComment_decrementsChildrenNum() {
+            Comment comment = new Comment();
+            comment.setCommentId("comment001");
+            comment.setUserId("user001");
+            comment.setContentId("content001");
+            comment.setIsMain(0);
+            comment.setReplyCommentId("parent_comment_001");
+
+            when(commentMapper.selectById("comment001")).thenReturn(comment);
+            doReturn(true).when(commentService).update(any(Wrapper.class));
+
+            commentService.deleteComment("comment001", "user001");
+
+            // 验证 contentService.update 被调用（评论数-1）
+            verify(contentService).update(any(Wrapper.class));
+            // 验证 commentService.update 被调用至少2次（状态更新 + childrenNum递减）
+            verify(commentService, atLeast(2)).update(any(Wrapper.class));
         }
     }
 

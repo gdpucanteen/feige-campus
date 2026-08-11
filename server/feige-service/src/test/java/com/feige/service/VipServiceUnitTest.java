@@ -6,7 +6,9 @@ import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import com.feige.service.domain.payment.entity.PayRecord;
 import com.feige.service.domain.user.entity.Vip;
+import com.feige.service.domain.payment.service.PayConfigService;
 import com.feige.service.domain.payment.service.PayRecordService;
+import com.feige.service.domain.payment.service.PaymentService;
 import com.feige.service.domain.user.mapper.VipMapper;
 import com.feige.service.domain.user.service.impl.VipServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
@@ -45,13 +47,15 @@ class VipServiceUnitTest extends MybatisPlusTestBase {
 
     @Mock private VipMapper vipMapper;
     @Mock private PayRecordService payRecordService;
+    @Mock private PayConfigService payConfigService; // 构造器新增依赖
+    @Mock private PaymentService paymentService;     // 构造器新增依赖
 
     private VipServiceImpl vipService;
 
     @BeforeEach
     void setUp() {
         // 手动创建实例确保依赖正确注入
-        vipService = spy(new VipServiceImpl(payRecordService));
+        vipService = spy(new VipServiceImpl(payRecordService, payConfigService, paymentService));
         ReflectionTestUtils.setField(vipService, "baseMapper", vipMapper);
         // selectOne 是 default 方法，Mockito 不执行 default 方法体
         // 使用 spy 直接 stub getOne 绕过 default 方法问题

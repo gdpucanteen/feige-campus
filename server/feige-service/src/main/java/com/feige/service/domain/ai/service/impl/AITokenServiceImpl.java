@@ -1,6 +1,7 @@
 package com.feige.service.domain.ai.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.feige.common.exception.BusinessException;
@@ -14,6 +15,8 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.HashMap;
+import java.util.Map;
 
 @Slf4j
 @Service
@@ -81,5 +84,52 @@ public class AITokenServiceImpl extends ServiceImpl<AITokenMapper, AIToken> impl
         log.info("AI积分充值: userId={}, amount={}", userId, amount);
         // 返回最新状态
         return getAITokenByUserId(userId);
+    }
+
+    /**
+     * BUG-002/协调点4: 获取AI Token统计数据
+     * 返回真实的统计数据, 替代 AdminMonitorController 中的硬编码 0
+     */
+    @Override
+    public Map<String, Object> getStats() {
+        Map<String, Object> stats = new HashMap<>();
+        try {
+            // 总用户数
+            long totalUsers = count();
+            stats.put("totalUsers", totalUsers);
+
+            // 总充值金额
+            Map<String, Object> queryMap = getMap(new QueryWrapper<AIToken>()
+                    .select("IFNULL(SUM(total_recharge),0) as total_recharge"));
+            BigDecimal totalRecharge = queryMap != null && queryMap.get("total_recharge") != null
+                    ? new BigDecimal(queryMap.get("total_recharge").toString()) : BigDecimal.ZERO;
+            stats.put("totalRecharge", totalRecharge);
+
+            // 总消耗金额
+            Map<String, Object> consumeMap = getMap(new QueryWrapper<AIToken>()
+                    .select("IFNULL(SUM(total_consume),0) as total_consume"));
+            BigDecimal totalConsume = consumeMap != null && consumeMap.get("total_consume") != null
+                    ? new BigDecimal(consumeMap.get("total_consume").toString()) : BigDecimal.ZERO;
+            stats.put("totalConsume", totalConsume);
+
+            // 活跃用户数 (有消耗记录的用户)
+            long activeUsers = count(new LambdaQueryWrapper<AIToken>()
+                    .gt(AIToken::getTotalConsume, BigDecimal.ZERO));
+            stats.put("activeUsers", activeUsers);
+
+            // 总剩余积分
+            Map<String, Object> tokenMap = getMap(new QueryWrapper<AIToken>()
+                    .select("IFNULL(SUM(token_num),0) as token_num"));
+            long totalTokens = tokenMap != null && tokenMap.get("token_num") != null
+                    ? Long.parseLong(tokenMap.get("token_num").toString()) : 0;
+            stats.put("totalTokens", totalTokens);
+
+            log.info("AI Token统计: totalUsers={}, totalRecharge={}, totalConsume={}, activeUsers={}",
+                    totalUsers, totalRecharge, totalConsume, activeUsers);
+        } catch (Exception e) {
+            log.error("获取AI Token统计数据失败: {}", e.getMessage(), e);
+            stats.put("error", e.getMessage());
+        }
+        return stats;
     }
 }

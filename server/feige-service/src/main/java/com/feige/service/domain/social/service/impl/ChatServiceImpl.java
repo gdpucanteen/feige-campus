@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
+import com.feige.common.security.SecurityUtils;
 import com.feige.common.utils.IdUtils;
 import com.feige.service.domain.social.entity.Chat;
 import com.feige.service.domain.social.mapper.ChatMapper;
@@ -48,6 +49,7 @@ public class ChatServiceImpl extends ServiceImpl<ChatMapper, Chat> implements Ch
         chat.setUpdateTime(LocalDateTime.now());
 
         // 双方各保存一份
+        // SVC-029修复: 传播schoolId到双方消息副本
         Chat senderCopy = new Chat();
         senderCopy.setId(IdUtils.generateId());
         senderCopy.setSenderId(chat.getSenderId());
@@ -57,6 +59,7 @@ public class ChatServiceImpl extends ServiceImpl<ChatMapper, Chat> implements Ch
         senderCopy.setMessageType(1);
         senderCopy.setMessageContent(chat.getMessageContent());
         senderCopy.setState(2); // 发送者已读
+        senderCopy.setSchoolId(chat.getSchoolId()); // SVC-029: 传播schoolId
         senderCopy.setCreateTime(LocalDateTime.now());
         senderCopy.setUpdateTime(LocalDateTime.now());
         save(senderCopy);
@@ -75,8 +78,13 @@ public class ChatServiceImpl extends ServiceImpl<ChatMapper, Chat> implements Ch
     public Page<Chat> pageMessages(int page, int pageSize, String userId, String chatterId) {
         LambdaQueryWrapper<Chat> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(Chat::getUserId, userId)
-               .eq(Chat::getChatterId, chatterId)
-               .orderByAsc(Chat::getCreateTime);
+               .eq(Chat::getChatterId, chatterId);
+        // SVC-029: 私信学校隔离 — schoolId>0 时过滤
+        Long schoolId = SecurityUtils.getCurrentSchoolId();
+        if (schoolId != null && schoolId > 0) {
+            wrapper.eq(Chat::getSchoolId, schoolId.intValue());
+        }
+        wrapper.orderByAsc(Chat::getCreateTime);
         return page(new Page<>(page, pageSize), wrapper);
     }
 
@@ -84,19 +92,27 @@ public class ChatServiceImpl extends ServiceImpl<ChatMapper, Chat> implements Ch
     @Transactional(rollbackFor = Exception.class)
     public void markAsRead(String userId, String chatterId) {
         // 修复Bug#6: 改为单条UPDATE SQL，避免逐条更新效率低
-        update(new LambdaUpdateWrapper<Chat>()
+        LambdaUpdateWrapper<Chat> wrapper = new LambdaUpdateWrapper<Chat>()
                 .eq(Chat::getUserId, userId)
                 .eq(Chat::getChatterId, chatterId)
-                .eq(Chat::getState, 1)
-                .set(Chat::getState, 2)
-                .set(Chat::getUpdateTime, LocalDateTime.now()));
+                .eq(Chat::getState, 1);
+        // SVC-029: 私信学校隔离 — schoolId>0 时过滤
+        Long schoolId = SecurityUtils.getCurrentSchoolId();
+        if (schoolId != null && schoolId > 0) {
+            wrapper.eq(Chat::getSchoolId, schoolId.intValue());
+        }
+        wrapper.set(Chat::getState, 2)
+               .set(Chat::getUpdateTime, LocalDateTime.now());
+        update(wrapper);
     }
 
     @Override
     public Page<Chat> getChatList(String userId, int page, int pageSize) {
         // P11修复: 使用子查询获取每个会话的最新消息，避免加载全量消息到内存
+        // SVC-029: 传入 schoolId 进行学校隔离过滤
         Page<Chat> p = new Page<>(page, pageSize);
-        baseMapper.selectChatListPage(p, userId);
+        Long schoolId = SecurityUtils.getCurrentSchoolId();
+        baseMapper.selectChatListPage(p, userId, schoolId);
         return p;
     }
 }

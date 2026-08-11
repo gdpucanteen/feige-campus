@@ -12,7 +12,7 @@ import com.feige.service.domain.content.service.ContentService;
 import com.feige.service.domain.content.service.HotPostService;
 import com.feige.service.domain.content.service.PlateService;
 import com.feige.service.domain.user.service.SchoolService;
-import com.feige.web.dto.ContentPublishDTO;
+import com.feige.web.dto.content.ContentPublishDTO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -61,6 +61,9 @@ public class ContentController {
         content.setAlumniOnly(dto.getAlumniOnly() != null ? dto.getAlumniOnly() : 0);
         content.setHaveReward(dto.getHaveReward() != null ? dto.getHaveReward() : 0);
         content.setVoteId(dto.getVoteId());
+        // BUG-P2-21: 结构化媒体字段
+        content.setMediaUrls(dto.getMediaUrls());
+        content.setMediaType(dto.getMediaType() != null ? dto.getMediaType() : 0);
         // 服务端强制赋值，客户端不可控
         content.setUserId(userId);
         content.setContentState(0); // 正常状态
@@ -78,18 +81,15 @@ public class ContentController {
     public CommonResult<PageResult<Content>> getHomeContents(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
-            @RequestParam int schoolId,
             @RequestParam(defaultValue = "") String plateId,
             @RequestParam(defaultValue = "") String requestType,
             @RequestParam(defaultValue = "-1") int contentType,
             @RequestParam(required = false) String userId,
             HttpServletRequest request
     ) {
-        // 修复Bug#33: schoolId从JWT获取并校验，防止跨校数据访问
+        // DATA-002/PERF-005: schoolId 从 JWT 获取，移除客户端参数
         Object jwtSchoolId = request.getAttribute("schoolId");
-        if (jwtSchoolId != null && schoolId != ((Number) jwtSchoolId).intValue()) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
-        }
+        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
         var p = contentService.getHomeContents(page, pageSize, schoolId, plateId, requestType, contentType, userId);
         return CommonResult.ok(PageResult.from(p));
     }
@@ -97,9 +97,11 @@ public class ContentController {
     @Operation(summary = "获取帖子详情")
     @GetMapping("/{contentId}")
     public CommonResult<Content> getContentById(@PathVariable String contentId,
-                                                 @RequestParam(required = false) String userId) {
+                                                 HttpServletRequest request) {
+        // BUG-P2-13: 从JWT获取userId，用于查询当前用户的点赞/收藏状态
+        String userId = (String) request.getAttribute("userId");
         // 修复Bug#31: 返回null时前端无法区分"不存在"和"正常null"，应抛404
-        Content content = contentService.getContentById(contentId);
+        Content content = contentService.getContentById(contentId, userId);
         if (content == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "帖子不存在或已被删除");
         }
@@ -111,18 +113,15 @@ public class ContentController {
     public CommonResult<PageResult<Content>> getHistoryContents(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
-            @RequestParam int schoolId,
             @RequestParam(defaultValue = "") String requestType,
             @RequestParam(defaultValue = "-1") int contentType,
             @RequestParam(defaultValue = "0") int duration,
             @RequestParam(required = false) String userId,
             HttpServletRequest request
     ) {
-        // Bug修复: schoolId从JWT校验，防止跨校数据访问
+        // DATA-002/PERF-005: schoolId 从 JWT 获取，移除客户端参数
         Object jwtSchoolId = request.getAttribute("schoolId");
-        if (jwtSchoolId != null && schoolId != ((Number) jwtSchoolId).intValue()) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
-        }
+        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
         var p = contentService.getHistoryContents(page, pageSize, schoolId, requestType, contentType, duration, userId);
         return CommonResult.ok(PageResult.from(p));
     }
@@ -132,17 +131,14 @@ public class ContentController {
     public CommonResult<PageResult<Content>> searchContents(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
-            @RequestParam int schoolId,
             @RequestParam String keyword,
             @RequestParam(defaultValue = "-1") int contentType,
             @RequestParam(required = false) String userId,
             HttpServletRequest request
     ) {
-        // Bug修复: schoolId从JWT校验，防止跨校数据访问
+        // DATA-002/PERF-005: schoolId 从 JWT 获取，移除客户端参数
         Object jwtSchoolId = request.getAttribute("schoolId");
-        if (jwtSchoolId != null && schoolId != ((Number) jwtSchoolId).intValue()) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
-        }
+        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
         var p = contentService.searchContents(page, pageSize, schoolId, keyword, contentType, userId);
         return CommonResult.ok(PageResult.from(p));
     }
@@ -220,19 +216,15 @@ public class ContentController {
 
     @Operation(summary = "获取热帖推荐(去重)")
     @GetMapping("/hot-post")
-    public CommonResult<Content> getHotPost(
-            @RequestParam int schoolId,
-            HttpServletRequest request) {
+    public CommonResult<Content> getHotPost(HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         // 修复: 公开接口userId可能为null，避免null传入查询条件
         if (userId == null) {
             return CommonResult.ok(null);
         }
-        // Bug修复: schoolId从JWT校验，防止跨校数据访问
+        // DATA-002/PERF-005: schoolId 从 JWT 获取，移除客户端参数
         Object jwtSchoolId = request.getAttribute("schoolId");
-        if (jwtSchoolId != null && schoolId != ((Number) jwtSchoolId).intValue()) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
-        }
+        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
 
         // P0修复: 热帖逻辑下沉到HotPostService
         Content content = hotPostService.getHotPost(schoolId, userId);

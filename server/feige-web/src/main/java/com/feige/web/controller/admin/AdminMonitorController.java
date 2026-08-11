@@ -10,16 +10,22 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
  * 管理后台 - 系统监控 & AI Token & 工具
  * 路径: /v1/admin/monitor/**, /v1/admin/ai-token/**
+ *
+ * BUG-002修复: AI Token统计接入AITokenService，替代硬编码0
+ * BUG-003修复: migratePasswords添加@PreAuthorize注解
+ * COMPAT-003修复: 移除MD5密码迁移工具接口（迁移截止期已过）
  */
 @Slf4j
 @RestController
@@ -35,6 +41,7 @@ public class AdminMonitorController {
 
     @Operation(summary = "系统监控数据")
     @GetMapping("/v1/admin/monitor")
+    @PreAuthorize("hasRole('ADMIN')")
     public CommonResult<Map<String, Object>> getSystemMonitor() {
         Map<String, Object> monitor = new HashMap<>();
         Runtime runtime = Runtime.getRuntime();
@@ -55,16 +62,16 @@ public class AdminMonitorController {
 
     // ============ AI Token管理 ============
 
+    /**
+     * AI Token统计
+     * BUG-002修复: 接入AITokenService查询真实统计数据，替代硬编码0
+     */
     @Operation(summary = "AI Token统计")
     @GetMapping("/v1/admin/ai-token/stats")
+    @PreAuthorize("hasRole('ADMIN')")
     public CommonResult<Map<String, Object>> getAITokenStats() {
-        Map<String, Object> stats = new HashMap<>();
-        stats.put("totalUsers", userService.count());
-        stats.put("totalTokens", 0);
-        stats.put("todayConsumed", 0);
-        stats.put("todayRecharged", 0);
-        // TODO(issue: #002): 接入AITokenService统计，当前返回默认值
-        return CommonResult.ok(stats);
+        // BUG-P2-43修复: Controller 不再直接操作 Mapper，统计逻辑下沉到 Service 层
+        return CommonResult.ok(aiTokenService.getStats());
     }
 
     // ============ 密码迁移 ============
@@ -75,27 +82,26 @@ public class AdminMonitorController {
      * 判断逻辑: BCrypt哈希以 $2a$/$2b$/$2y$ 开头，长度60字符
      * 非此格式的密码视为旧格式，使用BCrypt重新加密
      *
-     * Bug Fix: 仅迁移明文密码，MD5格式的密码需在登录时渐进式迁移
-     * — 对MD5密码直接BCrypt编码会导致用户无法登录（因为BCrypt(md5hash) != bcrypt(plaintext)）
-     * — MD5密码应在AuthController登录流程中检测并渐进式迁移
+     * COMPAT-003修复: MD5迁移截止期已过，移除MD5检测和跳过逻辑。
+     * 如仍有MD5格式密码残留，需通过数据库脚本或要求用户重置密码处理。
      *
-     * 注意: 此接口仅限管理员调用，且应在系统上线前执行一次
+     * BUG-003修复: 添加@PreAuthorize("hasRole('ADMIN')")注解，确保仅管理员可调用
      */
     @Operation(summary = "迁移管理员密码为BCrypt格式")
     @PostMapping("/v1/admin/migrate-passwords")
+    @PreAuthorize("hasRole('ADMIN')")
     public CommonResult<Map<String, Object>> migratePasswords() {
         log.info("开始执行密码BCrypt迁移...");
 
-        // 查询所有有密码的用户（userType >= 3 为管理员）
-        var usersWithPassword = userService.list(
-                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<User>()
+        // 查询所有有密码的用户
+        List<User> usersWithPassword = userService.list(
+                new LambdaQueryWrapper<User>()
                         .isNotNull(User::getPassword)
                         .ne(User::getPassword, "")
         );
 
         int migrated = 0;
         int skipped = 0;
-        int md5Skipped = 0;
         int failed = 0;
 
         for (User user : usersWithPassword) {
@@ -107,18 +113,12 @@ public class AdminMonitorController {
                 continue;
             }
 
-            // Bug Fix: 检测MD5格式并跳过 — MD5密码不能直接BCrypt编码
-            if (PasswordUtils.isMd5Hash(currentPassword)) {
-                md5Skipped++;
-                log.warn("密码为MD5格式，跳过迁移（需登录时渐进式迁移）: userId={}", user.getUserId());
-                continue;
-            }
-
+            // COMPAT-003修复: 不再检测MD5格式，直接将明文密码迁移为BCrypt
+            // 如果密码不是BCrypt格式，视为明文密码进行迁移
             try {
-                // 将旧明文密码用BCrypt重新加密
                 String bcryptHash = passwordEncoder.encode(currentPassword);
                 user.setPassword(bcryptHash);
-                user.setUpdateTime(java.time.LocalDateTime.now());
+                user.setUpdateTime(LocalDateTime.now());
                 userService.updateById(user);
                 migrated++;
                 log.info("密码迁移成功: userId={}", user.getUserId());
@@ -132,11 +132,10 @@ public class AdminMonitorController {
         result.put("total", usersWithPassword.size());
         result.put("migrated", migrated);
         result.put("skipped (already BCrypt)", skipped);
-        result.put("md5Skipped (needs login-time migration)", md5Skipped);
         result.put("failed", failed);
 
-        log.info("密码BCrypt迁移完成: total={}, migrated={}, skipped={}, md5Skipped={}, failed={}",
-                usersWithPassword.size(), migrated, skipped, md5Skipped, failed);
+        log.info("密码BCrypt迁移完成: total={}, migrated={}, skipped={}, failed={}",
+                usersWithPassword.size(), migrated, skipped, failed);
         return CommonResult.ok(result);
     }
 

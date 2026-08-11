@@ -103,6 +103,13 @@ public class Secondhand implements Serializable {
     @TableField("finish_time")
     private LocalDateTime finishTime;
 
+    /**
+     * BUG-P1-13: 担保交易状态
+     * 0=待确认(买家未确认收货), 1=已确认(已打款卖家), 2=已退款
+     */
+    @TableField("escrow_state")
+    private Integer escrowState;
+
     @TableField(value = "create_time", fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 

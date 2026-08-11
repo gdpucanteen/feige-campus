@@ -23,4 +23,10 @@ public interface AITokenService extends IService<AIToken> {
      * 充值AI积分
      */
     AIToken rechargeToken(String userId, int amount, String orderNum);
+
+    /**
+     * BUG-002/协调点4: 获取AI Token统计数据
+     * @return 包含总用户数、总充值、总消耗、活跃用户数等统计信息
+     */
+    java.util.Map<String, Object> getStats();
 }

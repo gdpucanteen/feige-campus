@@ -9,26 +9,39 @@ import com.feige.service.domain.course.service.CourseImportService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.apache.poi.ss.usermodel.*;
-import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.apache.poi.openxml4j.opc.OPCPackage;
+import org.apache.poi.ss.util.CellReference;
+import org.apache.poi.xssf.eventusermodel.ReadOnlySharedStringsTable;
+import org.apache.poi.xssf.eventusermodel.XSSFReader;
+import org.apache.poi.xssf.eventusermodel.XSSFSheetXMLHandler;
+import org.apache.poi.xssf.model.StylesTable;
+import org.apache.poi.xssf.usermodel.XSSFComment;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
+import org.xml.sax.ContentHandler;
+import org.xml.sax.InputSource;
+import org.xml.sax.XMLReader;
 
-import java.io.ByteArrayInputStream;
+import javax.xml.parsers.SAXParserFactory;
+import java.io.File;
+import java.io.InputStream;
 import java.time.LocalDateTime;
 import java.util.*;
 import com.feige.common.utils.IdUtils;
 
 /**
  * 课表导入Service实现
- * 
+ *
  * 支持两种导入方式:
  * 1. Excel (.xlsx) — 标准教务系统导出格式
  * 2. JSON — 自定义格式
- * 
+ *
  * Excel格式要求:
  * 列: 课程名称 | 课程代码 | 教师姓名 | 学分 | 课程类型 | 周次 | 星期 | 节次 | 地点
+ *
+ * INFRA-035: Excel 解析改用 XSSFReader + SAX 流式解析，避免 XSSFWorkbook 加载整个文件到内存导致 OOM。
+ * INFRA-036: 去重校验改为批量预加载已有课程到内存 Set，避免逐行 SELECT 查重。
  */
 @Slf4j
 @Service
@@ -38,83 +51,228 @@ public class CourseImportServiceImpl implements CourseImportService {
     private final CourseTableMapper courseTableMapper;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
+    // ==================== INFRA-035: SAX 流式 Excel 解析 ====================
+
+    /**
+     * SAX SheetContentsHandler — 逐行处理 Excel 数据，构建 CourseTable 对象。
+     */
+    private class CourseSheetHandler implements XSSFSheetXMLHandler.SheetContentsHandler {
+        private final Set<String> existingKeys;
+        private final String userId;
+        private final Integer schoolId;
+        private final List<Map<String, Object>> results = new ArrayList<>();
+        private final List<CourseTable> coursesToInsert = new ArrayList<>();
+
+        private List<String> currentRow = new ArrayList<>();
+        private int currentRowNum = -1;
+
+        CourseSheetHandler(Set<String> existingKeys, String userId, Integer schoolId) {
+            this.existingKeys = existingKeys;
+            this.userId = userId;
+            this.schoolId = schoolId;
+        }
+
+        @Override
+        public void startRow(int rowNum) {
+            currentRowNum = rowNum;
+            currentRow = new ArrayList<>();
+        }
+
+        @Override
+        public void endRow(int rowNum) {
+            if (currentRowNum == 0) return; // 跳过表头
+
+            try {
+                CourseTable course = parseExcelRow(currentRow, userId, schoolId);
+                if (course != null && course.getCourseName() != null && !course.getCourseName().isEmpty()) {
+                    String key = buildDuplicateKey(course);
+                    if (existingKeys.contains(key)) {
+                        Map<String, Object> r = new LinkedHashMap<>();
+                        r.put("courseName", course.getCourseName());
+                        r.put("status", "duplicate");
+                        results.add(r);
+                    } else {
+                        coursesToInsert.add(course);
+                        existingKeys.add(key); // 防止同批次内重复
+                        Map<String, Object> r = new LinkedHashMap<>();
+                        r.put("courseName", course.getCourseName());
+                        r.put("status", "success");
+                        results.add(r);
+                    }
+                }
+            } catch (NumberFormatException e) {
+                log.warn("课表导入第{}行格式错误，跳过: {}", currentRowNum + 1, e.getMessage());
+                Map<String, Object> r = new LinkedHashMap<>();
+                r.put("row", currentRowNum + 1);
+                r.put("status", "skipped");
+                r.put("reason", "数据格式错误: " + e.getMessage());
+                results.add(r);
+            } catch (Exception e) {
+                log.warn("课表导入第{}行处理异常，跳过: {}", currentRowNum + 1, e.getMessage());
+                Map<String, Object> r = new LinkedHashMap<>();
+                r.put("row", currentRowNum + 1);
+                r.put("status", "skipped");
+                r.put("reason", e.getMessage());
+                results.add(r);
+            }
+        }
+
+        @Override
+        public void cell(String cellReference, String formattedValue, XSSFComment comment) {
+            int col = new CellReference(cellReference).getCol();
+            while (currentRow.size() <= col) {
+                currentRow.add(null);
+            }
+            currentRow.set(col, formattedValue);
+        }
+
+        @Override
+        public void headerFooter(String text, boolean isHeader, String tagName) {
+            // 不处理页眉页脚
+        }
+
+        List<CourseTable> getCoursesToInsert() { return coursesToInsert; }
+        List<Map<String, Object>> getResults() { return results; }
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public List<Map<String, Object>> importFromExcel(MultipartFile file, String userId, Integer schoolId) {
-        // Bug#79修复: 校验文件大小，防止大文件OOM
-        if (file.getSize() > 10 * 1024 * 1024) { // 10MB限制
+        if (file.getSize() > 10 * 1024 * 1024) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "文件大小不能超过10MB");
         }
-        List<Map<String, Object>> results = new ArrayList<>();
-        try (Workbook workbook = new XSSFWorkbook(new ByteArrayInputStream(file.getBytes()))) {
-            Sheet sheet = workbook.getSheetAt(0);
-            // 跳过表头行
-            // S4修复: 每行独立try-catch，单行解析失败只跳过该行，不影响整批导入
-            for (int i = 1; i <= sheet.getLastRowNum(); i++) {
-                Row row = sheet.getRow(i);
-                if (row == null) continue;
 
-                try {
-                    CourseTable course = new CourseTable();
-                    course.setId(IdUtils.generateId());
-                    course.setUserId(userId);
-                    course.setSchoolId(schoolId);
-                    course.setCourseName(getCellString(row.getCell(0)));
-                    course.setCourseCode(getCellString(row.getCell(1)));
-                    course.setTeacherName(getCellString(row.getCell(2)));
-                    course.setCredits(getCellDouble(row.getCell(3)));
-                    course.setCourseType(getCellString(row.getCell(4)));
-                    course.setCourseColor(generateColor(course.getCourseName()));
+        // INFRA-036: 批量预加载已有课程，避免逐行查重
+        Set<String> existingKeys = loadExistingCourseKeys(userId, schoolId);
 
-                    // 解析周次: "1-16" → startWeek=1, endWeek=16
-                    String weekStr = getCellString(row.getCell(5));
-                    parseWeekRange(weekStr, course);
+        File tempFile = null;
+        try {
+            // INFRA-035: 使用 SAX 流式解析，避免 XSSFWorkbook 加载整个文件到内存
+            tempFile = File.createTempFile("course_import_", ".xlsx");
+            file.transferTo(tempFile.toPath());
 
-                    course.setWeekDay(getCellInt(row.getCell(6)));
-                    String sectionStr = getCellString(row.getCell(7));
-                    parseSectionRange(sectionStr, course);
-                    course.setLocation(getCellString(row.getCell(8)));
-                    course.setCreateTime(LocalDateTime.now());
-                    course.setUpdateTime(LocalDateTime.now());
+            try (OPCPackage pkg = OPCPackage.open(tempFile)) {
+                ReadOnlySharedStringsTable stringsTable = new ReadOnlySharedStringsTable(pkg);
+                XSSFReader reader = new XSSFReader(pkg);
+                StylesTable stylesTable = reader.getStylesTable();
 
-                    if (course.getCourseName() != null && !course.getCourseName().isEmpty()) {
-                        if (isDuplicate(course)) {
-                            Map<String, Object> r = new LinkedHashMap<>();
-                            r.put("courseName", course.getCourseName());
-                            r.put("status", "duplicate");
-                            results.add(r);
-                        } else {
-                            courseTableMapper.insert(course);
-                            Map<String, Object> r = new LinkedHashMap<>();
-                            r.put("courseName", course.getCourseName());
-                            r.put("status", "success");
-                            results.add(r);
-                        }
-                    }
-                } catch (NumberFormatException e) {
-                    log.warn("课表导入第{}行格式错误，跳过: {}", i + 1, e.getMessage());
-                    Map<String, Object> r = new LinkedHashMap<>();
-                    r.put("row", i + 1);
-                    r.put("status", "skipped");
-                    r.put("reason", "数据格式错误: " + e.getMessage());
-                    results.add(r);
-                } catch (Exception e) {
-                    log.warn("课表导入第{}行处理异常，跳过: {}", i + 1, e.getMessage());
-                    Map<String, Object> r = new LinkedHashMap<>();
-                    r.put("row", i + 1);
-                    r.put("status", "skipped");
-                    r.put("reason", e.getMessage());
-                    results.add(r);
+                XSSFReader.SheetIterator sheets = (XSSFReader.SheetIterator) reader.getSheetsData();
+                if (!sheets.hasNext()) {
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Excel文件中没有工作表");
                 }
+
+                CourseSheetHandler sheetHandler = new CourseSheetHandler(existingKeys, userId, schoolId);
+                ContentHandler handler = new XSSFSheetXMLHandler(stylesTable, stringsTable, sheetHandler, false);
+
+                try (InputStream sheetStream = sheets.next()) {
+                    XMLReader xmlReader = SAXParserFactory.newInstance().newSAXParser().getXMLReader();
+                    xmlReader.setContentHandler(handler);
+                    xmlReader.parse(new InputSource(sheetStream));
+                }
+
+                // 批量插入非重复课程
+                for (CourseTable course : sheetHandler.getCoursesToInsert()) {
+                    courseTableMapper.insert(course);
+                }
+
+                log.info("课表导入完成: userId={}, count={}", userId, sheetHandler.getResults().size());
+                return sheetHandler.getResults();
             }
-            log.info("课表导入完成: userId={}, count={}", userId, results.size());
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
             log.error("课表导入失败: userId={}", userId, e);
-            // E2修复: 不向用户泄露内部异常信息
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "课表导入失败，请检查文件格式是否正确");
+        } finally {
+            if (tempFile != null && tempFile.exists()) {
+                tempFile.delete();
+            }
         }
-        return results;
     }
+
+    /** 从 SAX 行数据构建 CourseTable 对象 */
+    private CourseTable parseExcelRow(List<String> row, String userId, Integer schoolId) {
+        CourseTable course = new CourseTable();
+        course.setId(IdUtils.generateId());
+        course.setUserId(userId);
+        course.setSchoolId(schoolId);
+        course.setCourseName(getColString(row, 0));
+        course.setCourseCode(getColString(row, 1));
+        course.setTeacherName(getColString(row, 2));
+        course.setCredits(getColDouble(row, 3));
+        course.setCourseType(getColString(row, 4));
+        course.setCourseColor(generateColor(course.getCourseName()));
+
+        String weekStr = getColString(row, 5);
+        parseWeekRange(weekStr, course);
+
+        course.setWeekDay(getColInt(row, 6));
+        String sectionStr = getColString(row, 7);
+        parseSectionRange(sectionStr, course);
+        course.setLocation(getColString(row, 8));
+        course.setCreateTime(LocalDateTime.now());
+        course.setUpdateTime(LocalDateTime.now());
+        return course;
+    }
+
+    private String getColString(List<String> row, int col) {
+        if (col >= row.size() || row.get(col) == null) return null;
+        return row.get(col).trim();
+    }
+
+    private Double getColDouble(List<String> row, int col) {
+        String val = getColString(row, col);
+        if (val == null || val.isEmpty()) return null;
+        try {
+            return Double.parseDouble(val);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private Integer getColInt(List<String> row, int col) {
+        String val = getColString(row, col);
+        if (val == null || val.isEmpty()) return null;
+        try {
+            return Integer.parseInt(val.replaceAll("[^0-9]", ""));
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    // ==================== INFRA-036: 批量查重 ====================
+
+    /**
+     * INFRA-036: 批量预加载用户已有课程的去重 Key 集合，避免逐行 SELECT 查重。
+     * 去重键: courseName|weekDay|sectionStart|sectionEnd|startWeek|endWeek
+     */
+    private Set<String> loadExistingCourseKeys(String userId, Integer schoolId) {
+        List<CourseTable> existing = courseTableMapper.selectList(
+                new LambdaQueryWrapper<CourseTable>()
+                        .eq(CourseTable::getUserId, userId)
+                        .eq(schoolId != null, CourseTable::getSchoolId, schoolId));
+        Set<String> keys = new HashSet<>();
+        for (CourseTable c : existing) {
+            keys.add(buildDuplicateKey(c));
+        }
+        return keys;
+    }
+
+    private String buildDuplicateKey(CourseTable course) {
+        return String.join("|",
+                nullToEmpty(course.getCourseName()),
+                nullToEmpty(course.getWeekDay()),
+                nullToEmpty(course.getSectionStart()),
+                nullToEmpty(course.getSectionEnd()),
+                nullToEmpty(course.getStartWeek()),
+                nullToEmpty(course.getEndWeek()));
+    }
+
+    private String nullToEmpty(Object o) {
+        return o == null ? "" : o.toString();
+    }
+
+    // ==================== JSON 导入 ====================
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -123,6 +281,9 @@ public class CourseImportServiceImpl implements CourseImportService {
         List<Map<String, Object>> results = new ArrayList<>();
         try {
             List<Map<String, Object>> courses = objectMapper.readValue(json, List.class);
+            // INFRA-036: 批量预加载已有课程，避免逐行查重
+            Set<String> existingKeys = loadExistingCourseKeys(userId, schoolId);
+
             for (Map<String, Object> item : courses) {
                 CourseTable course = new CourseTable();
                 course.setId(IdUtils.generateId());
@@ -145,13 +306,15 @@ public class CourseImportServiceImpl implements CourseImportService {
                 course.setUpdateTime(LocalDateTime.now());
 
                 if (course.getCourseName() != null) {
-                    if (isDuplicate(course)) {
+                    String key = buildDuplicateKey(course);
+                    if (existingKeys.contains(key)) {
                         Map<String, Object> r = new LinkedHashMap<>();
                         r.put("courseName", course.getCourseName());
                         r.put("status", "duplicate");
                         results.add(r);
                     } else {
                         courseTableMapper.insert(course);
+                        existingKeys.add(key); // 防止同批次内重复
                         Map<String, Object> r = new LinkedHashMap<>();
                         r.put("courseName", course.getCourseName());
                         r.put("status", "success");
@@ -162,7 +325,6 @@ public class CourseImportServiceImpl implements CourseImportService {
             log.info("JSON课表导入完成: userId={}, count={}", userId, results.size());
         } catch (Exception e) {
             log.error("JSON课表导入失败: userId={}", userId, e);
-            // E2修复: 不向用户泄露内部异常信息
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "JSON解析失败，请检查数据格式");
         }
         return results;
@@ -197,53 +359,10 @@ public class CourseImportServiceImpl implements CourseImportService {
         return result;
     }
 
-    // ===== 辅助方法 =====
-
-    /**
-     * 去重校验：按 用户+学校+课程名+星期+节次+周次 唯一键判断是否已存在，
-     * 避免重复导入同一学期课程产生重复记录（空值字段不参与精确匹配）。
-     */
-    private boolean isDuplicate(CourseTable course) {
-        LambdaQueryWrapper<CourseTable> wrapper = new LambdaQueryWrapper<CourseTable>()
-                .eq(CourseTable::getUserId, course.getUserId())
-                .eq(course.getSchoolId() != null, CourseTable::getSchoolId, course.getSchoolId())
-                .eq(CourseTable::getCourseName, course.getCourseName())
-                .eq(course.getWeekDay() != null, CourseTable::getWeekDay, course.getWeekDay())
-                .eq(course.getSectionStart() != null, CourseTable::getSectionStart, course.getSectionStart())
-                .eq(course.getSectionEnd() != null, CourseTable::getSectionEnd, course.getSectionEnd())
-                .eq(course.getStartWeek() != null, CourseTable::getStartWeek, course.getStartWeek())
-                .eq(course.getEndWeek() != null, CourseTable::getEndWeek, course.getEndWeek());
-        return courseTableMapper.selectCount(wrapper) > 0;
-    }
-
-    private String getCellString(Cell cell) {
-        if (cell == null) return null;
-        cell.setCellType(CellType.STRING);
-        return cell.getStringCellValue().trim();
-    }
-
-    private Double getCellDouble(Cell cell) {
-        if (cell == null) return null;
-        try {
-            return cell.getNumericCellValue();
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    private Integer getCellInt(Cell cell) {
-        if (cell == null) return null;
-        try {
-            return (int) cell.getNumericCellValue();
-        } catch (Exception e) {
-            return null;
-        }
-    }
+    // ==================== 辅助方法 ====================
 
     private void parseWeekRange(String weekStr, CourseTable course) {
         if (weekStr == null || weekStr.isEmpty()) return;
-        // Bug#78修复: 支持"1,3,5,7"逗号分隔格式 — 原regex会删除逗号导致"1357"
-        // 取第一个数字作为startWeek，最后一个数字作为endWeek
         weekStr = weekStr.replaceAll("[^0-9,]", "");
         if (weekStr.contains(",")) {
             String[] parts = weekStr.split(",");
@@ -265,7 +384,6 @@ public class CourseImportServiceImpl implements CourseImportService {
 
     private void parseSectionRange(String sectionStr, CourseTable course) {
         if (sectionStr == null || sectionStr.isEmpty()) return;
-        // 格式: "1-2" 或 "第1-2节"
         sectionStr = sectionStr.replaceAll("[^0-9\\-]", "");
         if (sectionStr.contains("-")) {
             String[] parts = sectionStr.split("-");

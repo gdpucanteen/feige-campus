@@ -12,16 +12,40 @@ import java.lang.annotation.Target;
  *   按 IP 限流: @RateLimit(key = "ip", limit = 10, window = 60)  — 每60秒每IP最多10次
  *   全局限流:   @RateLimit(key = "global", limit = 100, window = 1) — 每秒全局100次
  *
+ * BUG-P2-23修复: 新增预设级别常量，统一限流策略分级:
+ *   - 核心写入接口（发帖/评论/支付）: 严格限流，防止滥用
+ *   - 查询接口: 适当放宽，保障用户体验
+ *   - 公开接口（登录/注册）: 按 IP 限流，防止暴力攻击
+ *
  * 常用配置:
  *   - auth 登录:  @RateLimit(key = "ip", limit = 10, window = 60)
  *   - refresh:    @RateLimit(key = "ip", limit = 5, window = 60)
- *   - 发帖:       @RateLimit(key = "user", limit = 3, window = 300)
- *   - 评论:       @RateLimit(key = "user", limit = 5, window = 60)
- *   - 点赞:       @RateLimit(key = "user", limit = 30, window = 60)
+ *   - 发帖:       @RateLimit(key = "user", limit = 3, window = 300)   [STRICT]
+ *   - 评论:       @RateLimit(key = "user", limit = 10, window = 60)   [MODERATE]
+ *   - 点赞:       @RateLimit(key = "user", limit = 30, window = 60)   [RELAXED]
+ *   - 查询:       @RateLimit(key = "user", limit = 30, window = 60)   [RELAXED]
+ *   - 支付:       @RateLimit(key = "user", limit = 3, window = 300)   [STRICT]
  */
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
 public @interface RateLimit {
+
+    // ============ BUG-P2-23: 限流级别预设常量 ============
+    // 核心写入接口: 发帖/评论/支付/转账 — 3次/5分钟，防止滥用
+    int STRICT_LIMIT = 3;
+    int STRICT_WINDOW = 300;
+
+    // 中等写入接口: 点赞/收藏/私信发送 — 10次/60秒
+    int MODERATE_LIMIT = 10;
+    int MODERATE_WINDOW = 60;
+
+    // 查询接口: 列表/详情/搜索 — 30次/60秒，保障用户体验
+    int RELAXED_LIMIT = 30;
+    int RELAXED_WINDOW = 60;
+
+    // 公开接口: 登录/注册/验证码 — 按 IP 限流
+    int PUBLIC_LIMIT = 10;
+    int PUBLIC_WINDOW = 60;
 
     /**
      * 限流维度:
@@ -33,8 +57,9 @@ public @interface RateLimit {
 
     /**
      * 时间窗口内允许的最大请求数
+     * BUG-P2-23修复: 默认值从 100 调整为 30（RELAXED 级别），更保守的默认限流
      */
-    int limit() default 100;
+    int limit() default 30;
 
     /**
      * 时间窗口大小（秒）

@@ -18,6 +18,8 @@ public class ExchangeItem implements Serializable {
     private Integer limitPerUser;
     private String itemType;
     private Integer isActive;
+    // SVC-030修复: 新增schoolId字段用于学校隔离
+    private Integer schoolId;
     @TableField(value = "create_time", fill = FieldFill.INSERT)
     private LocalDateTime createTime;
     @TableField(value = "update_time", fill = FieldFill.INSERT_UPDATE)

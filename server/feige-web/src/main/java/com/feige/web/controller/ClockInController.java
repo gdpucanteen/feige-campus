@@ -65,9 +65,7 @@ public class ClockInController {
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         String appId = (String) request.getAttribute("appId");
-        if (appId == null) {
-            appId = ""; // PaymentService会使用默认appId
-        }
+        // BUG-010: appId 为 null 时直接传给 PaymentService，由服务端处理默认值
         return CommonResult.ok(clockInService.payClockIn(userId, activityId, appId));
     }
 

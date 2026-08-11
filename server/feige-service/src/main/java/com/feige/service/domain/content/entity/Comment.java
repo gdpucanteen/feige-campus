@@ -11,7 +11,11 @@ import java.io.Serializable;
 import java.time.LocalDateTime;
 
 /**
- * 评论实体 ??对齐原始 bbs_comment 表结??
+ * 评论实体 — 对齐原始 bbs_comment 表结构
+ *
+ * BUG-P2-6: 多级评论支持 — 实体已有 replyCommentId 字段，可支持多级嵌套回复。
+ * 当前前端仅展示两级（主评论 + 子评论），后续迭代可适配楼中楼展示。
+ * 数据层无需改动，仅需前端适配多级 replyCommentId 递归渲染。
  */
 @Data
 @Accessors(chain = true)

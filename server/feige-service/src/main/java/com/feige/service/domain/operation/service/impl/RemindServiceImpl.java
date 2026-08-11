@@ -1,6 +1,7 @@
 package com.feige.service.domain.operation.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.feige.service.domain.operation.entity.Remind;
@@ -44,23 +45,19 @@ public class RemindServiceImpl extends ServiceImpl<RemindMapper, Remind> impleme
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void markAsRead(String remindId, String userId) {
-        Remind remind = getById(remindId);
-        if (remind == null) {
-            throw new com.feige.common.exception.BusinessException(com.feige.common.result.ErrorCode.NOT_FOUND, "通知不存在");
-        }
-        if (!java.util.Objects.equals(remind.getUserId(), userId)) {
-            throw new com.feige.common.exception.BusinessException(com.feige.common.result.ErrorCode.FORBIDDEN, "无权操作此通知");
-        }
-        remind.setState(1); // 已读
-        remind.setReadTime(LocalDateTime.now());
-        remind.setUpdateTime(LocalDateTime.now());
-        // 修复Bug#51: 使用CAS原子UPDATE防止并发重复标记已读
-        update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Remind>()
+        // INFRA-042: 移除冗余 getById 查询，CAS 更新条件中直接校验 userId
+        // CAS 条件: id + userId + state=0 → 原子更新，同时完成权限校验和幂等处理
+        boolean updated = update(new LambdaUpdateWrapper<Remind>()
                 .eq(Remind::getId, remindId)
+                .eq(Remind::getUserId, userId)
                 .eq(Remind::getState, 0)
                 .set(Remind::getState, 1)
                 .set(Remind::getReadTime, LocalDateTime.now())
                 .set(Remind::getUpdateTime, LocalDateTime.now()));
+        if (!updated) {
+            // CAS 更新0行: 通知不存在、无权操作、或已是已读状态 — 幂等处理，静默返回
+            log.debug("标记已读CAS未命中，可能已读或不存在: remindId={}, userId={}", remindId, userId);
+        }
     }
 
     @Override
@@ -68,6 +65,9 @@ public class RemindServiceImpl extends ServiceImpl<RemindMapper, Remind> impleme
         LambdaQueryWrapper<Remind> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(Remind::getUserId, userId)
                .eq(Remind::getState, 0);
-        return Math.toIntExact(count(wrapper));
+        // BUG-P2-38修复: count()返回long，直接toIntExact在超大数量时溢出
+        // 改用Math.min限制上限，防止ArithmeticException
+        long unreadCount = count(wrapper);
+        return (int) Math.min(unreadCount, Integer.MAX_VALUE);
     }
 }

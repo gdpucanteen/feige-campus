@@ -8,6 +8,10 @@ import com.feige.service.domain.payment.service.WalletService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.NotNull;
+import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -39,10 +43,10 @@ public class WalletController {
     @PostMapping("/withdraw")
     @com.feige.web.security.RateLimit(key = "user", limit = 3, window = 3600, name = "wallet-withdraw")
     public CommonResult<RiderBalanceRecord> withdraw(
-            @RequestParam BigDecimal amount,
-            @RequestParam(required = false) String description,
+            @Valid @RequestBody WithdrawRequest req,
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
+        BigDecimal amount = req.getAmount();
         // 修复Bug#34: 控制器层增加金额校验（防御深度）
         if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
             throw new com.feige.common.exception.BusinessException(com.feige.common.result.ErrorCode.VALIDATION_ERROR, "提现金额必须大于0");
@@ -51,7 +55,8 @@ public class WalletController {
         if (amount.compareTo(new BigDecimal("10000")) > 0) {
             throw new com.feige.common.exception.BusinessException(com.feige.common.result.ErrorCode.VALIDATION_ERROR, "单次提现金额不能超过10000元");
         }
-        return CommonResult.ok(walletService.withdraw(userId, amount, description), "提现申请成功");
+        // FE-003修复: 金额通过 POST body 传递，不再暴露在 URL 中
+        return CommonResult.ok(walletService.withdraw(userId, amount, req.getDescription()), "提现申请成功");
     }
 
     @Operation(summary = "余额流水")
@@ -94,5 +99,18 @@ public class WalletController {
         }
         var result = walletService.getProfitRanking(schoolId, page, pageSize);
         return CommonResult.ok(PageResult.from(result));
+    }
+
+    // ============ 请求DTO ============
+
+    /**
+     * FE-003修复: 提现请求 DTO — 金额通过 POST body 传递，不暴露在 URL 中
+     */
+    @Data
+    public static class WithdrawRequest {
+        @NotNull(message = "提现金额不能为空")
+        @DecimalMin(value = "0.01", message = "提现金额必须大于0")
+        private BigDecimal amount;
+        private String description;
     }
 }

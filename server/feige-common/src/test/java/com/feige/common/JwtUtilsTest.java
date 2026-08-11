@@ -30,7 +30,9 @@ class JwtUtilsTest {
                 "test-access-secret-key-1234567890",
                 "test-refresh-secret-key-different-0987654321",
                 1800,   // 30分钟
-                604800  // 7天
+                604800, // 7天
+                "feige-campus",  // issuer
+                "feige-api"      // audience
         );
     }
 
@@ -113,7 +115,7 @@ class JwtUtilsTest {
     @DisplayName("getUserId-过期Token返回null")
     void getUserId_expiredToken_returnsNull() {
         // 创建一个立即过期的Token
-        JwtUtils expiredJwt = new JwtUtils("secret", "refresh-secret", 0, 0);
+        JwtUtils expiredJwt = new JwtUtils("secret", "refresh-secret", 0, 0, "feige-campus", "feige-api");
         String token = expiredJwt.generateAccessToken("user001", "user", 1L);
 
         assertNull(jwtUtils.getUserId(token));

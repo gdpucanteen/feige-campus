@@ -8,20 +8,31 @@ import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import com.feige.common.utils.IdUtils;
 import com.feige.service.domain.content.entity.Comment;
+import com.feige.service.domain.content.entity.Content;
 import com.feige.service.domain.content.mapper.CommentMapper;
 import com.feige.service.domain.content.service.CommentService;
+import com.feige.service.domain.content.service.ContentService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 
 /**
  * 评论服务实现
+ *
+ * 工程师A 修复:
+ * - BUG-P1-1: 发布评论后同步更新帖子 commentNum
+ * - BUG-P1-2: 发布子评论后同步更新主评论 childrenNum
+ * - BUG-P1-3: 删除评论后递减帖子 commentNum
+ * - BUG-P2-2: 评论点赞改用 Lua 脚本保证原子性
+ * - BUG-P2-12: 移除 Service 内部频率限制，统一由 Controller @RateLimit 处理
  */
 @Slf4j
 @Service
@@ -29,6 +40,35 @@ import java.util.List;
 public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> implements CommentService {
 
     private final StringRedisTemplate redisTemplate;
+    private final ContentService contentService; // BUG-P1-1: 评论数同步需要操作 Content
+
+    /**
+     * BUG-P2-2: 评论点赞 Lua 脚本 — 原子性 check + add/remove
+     * ARGV[1] = userId, ARGV[2] = "1" 表示想点赞, "0" 表示想取消点赞
+     * 返回值: 1=新增点赞, 0=取消点赞, 2=无变化(已在目标状态)
+     */
+    private static final DefaultRedisScript<Long> COMMENT_TOGGLE_LIKE_SCRIPT;
+    static {
+        COMMENT_TOGGLE_LIKE_SCRIPT = new DefaultRedisScript<>();
+        COMMENT_TOGGLE_LIKE_SCRIPT.setScriptText(
+            "if ARGV[2] == '1' then " +
+            "  if redis.call('SISMEMBER', KEYS[1], ARGV[1]) == 1 then " +
+            "    return 2 " +
+            "  else " +
+            "    redis.call('SADD', KEYS[1], ARGV[1]) " +
+            "    return 1 " +
+            "  end " +
+            "else " +
+            "  if redis.call('SISMEMBER', KEYS[1], ARGV[1]) == 1 then " +
+            "    redis.call('SREM', KEYS[1], ARGV[1]) " +
+            "    return 0 " +
+            "  else " +
+            "    return 2 " +
+            "  end " +
+            "end"
+        );
+        COMMENT_TOGGLE_LIKE_SCRIPT.setResultType(Long.class);
+    }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -39,6 +79,10 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
         if (!StringUtils.hasText(comment.getUserId())) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "用户ID不能为空");
         }
+
+        // BUG-P2-12: 移除 Service 内部频率限制
+        // 频率限制统一由 CommentController @RateLimit(key="user", limit=10, window=60) 处理
+        // 避免 Controller 和 Service 双重限流导致用户体验不一致
 
         // XSS过滤
         if (StringUtils.hasText(comment.getCommentText())) {
@@ -59,6 +103,17 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
         save(comment);
         log.info("评论发布成功: commentId={}, contentId={}, userId={}",
                 comment.getCommentId(), comment.getContentId(), comment.getUserId());
+
+        // BUG-P1-1: 发布评论后同步更新帖子 commentNum +1
+        contentService.update(new LambdaUpdateWrapper<Content>()
+                .eq(Content::getContentId, comment.getContentId())
+                .setSql("comment_num = comment_num + 1"));
+
+        // BUG-P1-2: 发布子评论时同步更新主评论 childrenNum +1
+        if (comment.getIsMain() == 0 && StringUtils.hasText(comment.getReplyCommentId())) {
+            updateChildrenNum(comment.getReplyCommentId(), 1);
+        }
+
         return comment;
     }
 
@@ -81,36 +136,44 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
         return list(wrapper);
     }
 
+    /**
+     * BUG-P2-2: 评论点赞 — 使用 Lua 脚本保证 SISMEMBER + SADD/SREM 原子性
+     * 消除旧实现中 SADD+SREM 分离导致的竞态条件
+     */
     @Override
-    @Transactional(rollbackFor = Exception.class) // 修复Bug#44: Redis+DB操作需要事务保证原子性
     public void likeComment(String commentId, String userId, boolean isLike) {
         Comment comment = getById(commentId);
         if (comment == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "评论不存在");
         }
 
-        // 使用Redis Set防重复点赞
+        // BUG-P2-2: 使用 Lua 脚本原子性地检查+添加/移除点赞
         String likeKey = "feige:comment:like:" + commentId;
-        if (isLike) {
-            // Bug#25修复: opsForSet().add()返回Long而非Boolean，需正确处理null情况
-            Long added = redisTemplate.opsForSet().add(likeKey, userId);
-            if (added != null && added > 0) {
-                // 修复Bug#46: Redis Set设置TTL防止内存泄漏
-                redisTemplate.expire(likeKey, java.time.Duration.ofDays(30));
-                // 修复 S10: 使用原子SQL更新点赞数，防止并发Lost Update
-                update(new LambdaUpdateWrapper<Comment>()
-                        .eq(Comment::getCommentId, commentId)
-                        .setSql("up_num = up_num + 1"));
-            }
-        } else {
-            Long removed = redisTemplate.opsForSet().remove(likeKey, userId);
-            if (removed != null && removed > 0) {
-                // 修复 S10: 使用原子SQL，配合GREATEST防负数
-                update(new LambdaUpdateWrapper<Comment>()
-                        .eq(Comment::getCommentId, commentId)
-                        .setSql("up_num = GREATEST(0, up_num - 1)"));
-            }
+        Long result = redisTemplate.execute(
+                COMMENT_TOGGLE_LIKE_SCRIPT,
+                List.of(likeKey),
+                userId,
+                isLike ? "1" : "0"
+        );
+
+        if (result == null) {
+            log.warn("评论点赞 Lua 脚本执行失败: commentId={}, userId={}", commentId, userId);
+            return;
         }
+
+        if (result == 1) {
+            // 新增点赞
+            redisTemplate.expire(likeKey, Duration.ofDays(30));
+            update(new LambdaUpdateWrapper<Comment>()
+                    .eq(Comment::getCommentId, commentId)
+                    .setSql("up_num = up_num + 1"));
+        } else if (result == 0) {
+            // 取消点赞 — 使用 GREATEST 防止负数
+            update(new LambdaUpdateWrapper<Comment>()
+                    .eq(Comment::getCommentId, commentId)
+                    .setSql("up_num = GREATEST(0, up_num - 1)"));
+        }
+        // result == 2: 无变化，不更新
     }
 
     @Override
@@ -123,10 +186,23 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
         if (!java.util.Objects.equals(comment.getUserId(), userId)) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权删除他人评论");
         }
-        comment.setCommentState(3); // 3=已删除
-        comment.setUpdateTime(LocalDateTime.now());
-        updateById(comment);
+        // SVC-033修复: 使用LambdaUpdateWrapper只更新目标字段，避免updateById覆盖其他字段
+        update(new LambdaUpdateWrapper<Comment>()
+                .eq(Comment::getCommentId, commentId)
+                .set(Comment::getCommentState, 3)
+                .set(Comment::getUpdateTime, LocalDateTime.now()));
         log.info("评论删除成功: commentId={}, userId={}", commentId, userId);
+
+        // BUG-P1-3: 删除评论后递减帖子 commentNum
+        // 使用 GREATEST(0, ...) 防止评论数为负数
+        contentService.update(new LambdaUpdateWrapper<Content>()
+                .eq(Content::getContentId, comment.getContentId())
+                .setSql("comment_num = GREATEST(0, comment_num - 1)"));
+
+        // BUG-P1-2 补充: 删除子评论时递减主评论 childrenNum
+        if (comment.getIsMain() == 0 && StringUtils.hasText(comment.getReplyCommentId())) {
+            updateChildrenNum(comment.getReplyCommentId(), -1);
+        }
     }
 
     @Override

@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.feige.common.event.DomainEventPublisher;
+import com.feige.common.event.ScoreRedeemEvent;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import com.feige.service.domain.trade.entity.ExchangeItem;
@@ -11,7 +13,6 @@ import com.feige.service.domain.trade.entity.ExchangeRecord;
 import com.feige.service.domain.trade.mapper.ExchangeItemMapper;
 import com.feige.service.domain.trade.mapper.ExchangeRecordMapper;
 import com.feige.service.domain.trade.service.ExchangeService;
-import com.feige.service.domain.social.service.ScoreRecordService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -28,7 +29,7 @@ import java.time.LocalDateTime;
  * 2. 校验库存 > 0
  * 3. 校验用户兑换次数 < limitPerUser
  * 4. CAS原子扣减库存 (WHERE stock > 0)
- * 5. 扣减积分 (ScoreRecordService.redeemScore)
+ * 5. 发布积分兑换事件 (ScoreRedeemEvent) — ARCH-006: 解耦 ScoreRecordService
  * 6. 写兑换记录
  */
 @Slf4j
@@ -38,15 +39,21 @@ public class ExchangeServiceImpl extends ServiceImpl<ExchangeItemMapper, Exchang
 
     private final ExchangeItemMapper exchangeItemMapper;
     private final ExchangeRecordMapper exchangeRecordMapper;
-    private final ScoreRecordService scoreRecordService;
+    // ARCH-006: 移除 ScoreRecordService 直接依赖，改用领域事件解耦
+    private final DomainEventPublisher eventPublisher;
+    // BUG-P2-19修复: 引入ScoreRecordService用于兑换前校验积分余额
+    private final com.feige.service.domain.social.service.ScoreRecordService scoreRecordService;
 
     @Override
-    public Page<ExchangeItem> pageActiveItems(int page, int pageSize) {
-        return exchangeItemMapper.selectPage(
-                new Page<>(page, pageSize),
-                new LambdaQueryWrapper<ExchangeItem>()
-                        .eq(ExchangeItem::getIsActive, 1)
-                        .orderByDesc(ExchangeItem::getCreateTime));
+    public Page<ExchangeItem> pageActiveItems(int page, int pageSize, Integer schoolId) {
+        // SVC-030修复: 添加schoolId过滤，防止跨校数据泄露
+        LambdaQueryWrapper<ExchangeItem> wrapper = new LambdaQueryWrapper<ExchangeItem>()
+                .eq(ExchangeItem::getIsActive, 1);
+        if (schoolId != null && schoolId > 0) {
+            wrapper.eq(ExchangeItem::getSchoolId, schoolId);
+        }
+        wrapper.orderByDesc(ExchangeItem::getCreateTime);
+        return exchangeItemMapper.selectPage(new Page<>(page, pageSize), wrapper);
     }
 
     @Override
@@ -76,6 +83,12 @@ public class ExchangeServiceImpl extends ServiceImpl<ExchangeItemMapper, Exchang
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "商品积分配置异常");
         }
 
+        // BUG-P2-19修复: CAS扣减库存前先校验用户积分余额，积分不足直接拒绝
+        int userScore = scoreRecordService.getUserScore(userId);
+        if (userScore < item.getPointsRequired()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "积分不足，当前积分: " + userScore + "，需要: " + item.getPointsRequired());
+        }
+
         // 4. CAS原子扣减库存
         int affected = exchangeItemMapper.update(null,
                 new LambdaUpdateWrapper<ExchangeItem>()
@@ -86,9 +99,9 @@ public class ExchangeServiceImpl extends ServiceImpl<ExchangeItemMapper, Exchang
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "库存不足（并发兑换失败）");
         }
 
-        // 5. 扣减积分
-        scoreRecordService.redeemScore(userId, item.getPointsRequired(),
-                "兑换商品: " + item.getName());
+        // 5. ARCH-006: 发布积分兑换事件，由 ScoreRecordService 监听执行扣减
+        eventPublisher.publish(new ScoreRedeemEvent(userId, item.getPointsRequired(),
+                "兑换商品: " + item.getName(), String.valueOf(itemId), "EXCHANGE"));
 
         // 6. 写兑换记录
         ExchangeRecord record = new ExchangeRecord();
@@ -163,7 +176,21 @@ public class ExchangeServiceImpl extends ServiceImpl<ExchangeItemMapper, Exchang
 
     @Override
     public void adminDeleteItem(Long id) {
-        exchangeItemMapper.deleteById(id);
+        // SVC-031修复: 改为逻辑删除，避免物理删除导致兑换记录悬空引用
+        ExchangeItem item = exchangeItemMapper.selectById(id);
+        if (item == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "商品不存在");
+        }
+        int affected = exchangeItemMapper.update(null,
+                new LambdaUpdateWrapper<ExchangeItem>()
+                        .eq(ExchangeItem::getId, id)
+                        .eq(ExchangeItem::getIsActive, item.getIsActive())
+                        .set(ExchangeItem::getIsActive, 0)
+                        .set(ExchangeItem::getUpdateTime, LocalDateTime.now()));
+        if (affected == 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "操作失败，请刷新后重试");
+        }
+        log.info("兑换商品逻辑删除(下架): id={}, name={}", id, item.getName());
     }
 
     @Override

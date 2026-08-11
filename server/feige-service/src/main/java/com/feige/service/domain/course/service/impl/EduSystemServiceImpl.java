@@ -3,10 +3,10 @@ package com.feige.service.domain.course.service.impl;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import com.feige.service.config.EduSystemProperties;
-import com.feige.service.config.MemoryCookieJar;
 import com.feige.service.domain.course.service.CourseImportService;
 import com.feige.service.domain.course.service.EduSystemService;
 import com.feige.service.domain.course.util.ZhengfangRsaEncryptor;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
@@ -15,13 +15,16 @@ import okhttp3.*;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * 教务系统导入服务实现
@@ -30,22 +33,25 @@ import java.util.concurrent.ConcurrentHashMap;
  * 1. getCaptcha(): 访问登录入口 → 跟随 CAS/WebVPN 重定向到登录页 → 解析表单(execution/验证码) → 缓存会话Cookie
  * 2. loginAndImport(): 复用会话Cookie提交登录 → 跟随重定向完成认证 → 抓取课表API → 解析 → 复用 CourseImportService 入库
  *
- * 安全说明: 用户密码仅用于本次登录转发，不落库、不打日志。
+ * 安全说明: 用户密码仅用于本次登录转发，不落库、不打日志。用户名(学号)在日志中脱敏处理。
  *
  * 注意: 各校 CAS/WebVPN 表单字段与验证码机制存在差异，本实现基于通用 CAS 流程，
  *       关键字段已通过 EduSystemProperties 配置化，并附带详细日志便于按真实环境微调。
  */
 @Slf4j
 @Service
+@EnableScheduling
 @RequiredArgsConstructor
 public class EduSystemServiceImpl implements EduSystemService {
 
+    /** Redis 会话存储 Key 前缀 (INFRA-010: 会话迁移至 Redis) */
+    private static final String SESSION_KEY_PREFIX = "edu:session:";
+
     private final EduSystemProperties props;
     private final CourseImportService courseImportService;
-    private final ObjectMapper objectMapper = new ObjectMapper();
-
-    /** 会话上下文缓存: sessionId → 登录上下文（含CookieJar） */
-    private final Map<String, LoginContext> sessionStore = new ConcurrentHashMap<>();
+    private final StringRedisTemplate redisTemplate;
+    // INFRA-021修复: 注入Spring管理的ObjectMapper Bean(含JavaTimeModule等自定义配置), 不再new ObjectMapper()
+    private final ObjectMapper objectMapper;
 
     private OkHttpClient baseClient;
 
@@ -61,9 +67,89 @@ public class EduSystemServiceImpl implements EduSystemService {
         return baseClient;
     }
 
-    /** 登录上下文 — 缓存验证码阶段的Cookie与表单信息 */
+    // ==================== INFRA-010: 可序列化的 CookieJar ====================
+
+    /**
+     * 可序列化的 CookieJar 实现 — 替代 MemoryCookieJar，支持 Redis 序列化/反序列化。
+     * 每个教务系统登录会话独立维护 Cookie，在「获取验证码」与「提交登录」之间保持会话。
+     */
+    private static class SessionCookieJar implements CookieJar {
+        private final List<Cookie> cookies = new CopyOnWriteArrayList<>();
+
+        @Override
+        public void saveFromResponse(HttpUrl url, List<Cookie> newCookies) {
+            for (Cookie nc : newCookies) {
+                cookies.removeIf(c -> c.name().equals(nc.name())
+                        && c.domain().equals(nc.domain())
+                        && c.path().equals(nc.path()));
+                cookies.add(nc);
+            }
+        }
+
+        @Override
+        public List<Cookie> loadForRequest(HttpUrl url) {
+            List<Cookie> matched = new ArrayList<>();
+            for (Cookie c : cookies) {
+                if (c.matches(url)) {
+                    matched.add(c);
+                }
+            }
+            return matched;
+        }
+
+        /** 序列化为可 JSON 存储的 List<Map> */
+        List<Map<String, Object>> toSerializable() {
+            List<Map<String, Object>> result = new ArrayList<>();
+            for (Cookie c : cookies) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("name", c.name());
+                m.put("value", c.value());
+                m.put("expiresAt", c.expiresAt());
+                m.put("domain", c.domain());
+                m.put("path", c.path());
+                m.put("secure", c.secure());
+                m.put("httpOnly", c.httpOnly());
+                m.put("hostOnly", c.hostOnly());
+                result.add(m);
+            }
+            return result;
+        }
+
+        /** 从 List<Map> 反序列化并重建 CookieJar */
+        @SuppressWarnings("unchecked")
+        static SessionCookieJar fromSerializable(List<Map<String, Object>> data) {
+            SessionCookieJar jar = new SessionCookieJar();
+            if (data != null) {
+                for (Map<String, Object> m : data) {
+                    try {
+                        Cookie.Builder builder = new Cookie.Builder()
+                                .name((String) m.get("name"))
+                                .value((String) m.get("value"))
+                                .expiresAt(((Number) m.get("expiresAt")).longValue())
+                                .path((String) m.get("path"));
+                        boolean hostOnly = Boolean.TRUE.equals(m.get("hostOnly"));
+                        if (hostOnly) {
+                            builder.hostOnlyDomain((String) m.get("domain"));
+                        } else {
+                            builder.domain((String) m.get("domain"));
+                        }
+                        if (Boolean.TRUE.equals(m.get("secure"))) builder.secure();
+                        if (Boolean.TRUE.equals(m.get("httpOnly"))) builder.httpOnly();
+                        jar.cookies.add(builder.build());
+                    } catch (Exception e) {
+                        log.warn("教务系统 Cookie 反序列化失败，跳过: {}", e.getMessage());
+                    }
+                }
+            }
+            return jar;
+        }
+    }
+
+    // ==================== 登录上下文 ====================
+
+    /** 登录上下文 — 缓存验证码阶段的Cookie与表单信息（支持 Redis 序列化） */
     private static class LoginContext {
-        MemoryCookieJar cookieJar;
+        SessionCookieJar cookieJar;
         String formAction;     // 登录表单提交地址(绝对URL)
         String execution;      // CAS execution token（可能为null）
         String csrftoken;      // 正方原生登录 csrftoken（可能为null）
@@ -73,17 +159,96 @@ public class EduSystemServiceImpl implements EduSystemService {
         boolean rsaHint;       // 登录页是否出现 RSA 公钥线索（诊断用）
         boolean hasCaptcha;
         long createTime;
+
+        /** 序列化为 Map 用于 Redis JSON 存储 */
+        Map<String, Object> toMap() {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("formAction", formAction);
+            m.put("execution", execution);
+            m.put("csrftoken", csrftoken);
+            m.put("finalLoginUrl", finalLoginUrl);
+            m.put("serviceBase", serviceBase);
+            m.put("inputFields", inputFields);
+            m.put("rsaHint", rsaHint);
+            m.put("hasCaptcha", hasCaptcha);
+            m.put("createTime", createTime);
+            m.put("cookies", cookieJar != null ? cookieJar.toSerializable() : null);
+            return m;
+        }
+
+        /** 从 Map 反序列化 */
+        @SuppressWarnings("unchecked")
+        static LoginContext fromMap(Map<String, Object> m) {
+            LoginContext ctx = new LoginContext();
+            ctx.formAction = (String) m.get("formAction");
+            ctx.execution = (String) m.get("execution");
+            ctx.csrftoken = (String) m.get("csrftoken");
+            ctx.finalLoginUrl = (String) m.get("finalLoginUrl");
+            ctx.serviceBase = (String) m.get("serviceBase");
+            Object fields = m.get("inputFields");
+            if (fields instanceof List) {
+                ctx.inputFields = new ArrayList<>();
+                for (Object o : (List<?>) fields) {
+                    ctx.inputFields.add(String.valueOf(o));
+                }
+            }
+            ctx.rsaHint = Boolean.TRUE.equals(m.get("rsaHint"));
+            ctx.hasCaptcha = Boolean.TRUE.equals(m.get("hasCaptcha"));
+            Object ct = m.get("createTime");
+            if (ct instanceof Number) {
+                ctx.createTime = ((Number) ct).longValue();
+            }
+            Object cookies = m.get("cookies");
+            if (cookies instanceof List) {
+                ctx.cookieJar = SessionCookieJar.fromSerializable((List<Map<String, Object>>) cookies);
+            }
+            return ctx;
+        }
     }
+
+    // ==================== Redis 会话存储 (INFRA-010) ====================
+
+    /** 保存会话上下文到 Redis */
+    private void saveSession(String sessionId, LoginContext ctx) {
+        try {
+            String key = SESSION_KEY_PREFIX + sessionId;
+            String json = objectMapper.writeValueAsString(ctx.toMap());
+            redisTemplate.opsForValue().set(key, json, Duration.ofSeconds(props.getSessionTtlSeconds()));
+        } catch (Exception e) {
+            log.warn("教务系统会话保存到Redis失败: {}", e.getMessage());
+        }
+    }
+
+    /** 从 Redis 获取并删除会话上下文 */
+    private LoginContext getAndRemoveSession(String sessionId) {
+        if (!StringUtils.hasText(sessionId)) {
+            return null;
+        }
+        String key = SESSION_KEY_PREFIX + sessionId;
+        try {
+            String json = redisTemplate.opsForValue().get(key);
+            if (json == null) {
+                return null;
+            }
+            redisTemplate.delete(key);
+            Map<String, Object> map = objectMapper.readValue(json, new TypeReference<Map<String, Object>>() {});
+            return LoginContext.fromMap(map);
+        } catch (Exception e) {
+            log.warn("教务系统会话从Redis读取失败: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    // ==================== 核心业务方法 ====================
 
     @Override
     public CaptchaResult getCaptcha() {
         if (!props.isEnabled()) {
             throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "教务系统导入功能未启用");
         }
-        cleanExpiredSessions();
         String sessionId = UUID.randomUUID().toString().replace("-", "");
         LoginContext ctx = new LoginContext();
-        ctx.cookieJar = new MemoryCookieJar();
+        ctx.cookieJar = new SessionCookieJar();
         ctx.createTime = System.currentTimeMillis();
 
         OkHttpClient client = client().newBuilder().cookieJar(ctx.cookieJar).build();
@@ -113,12 +278,13 @@ public class EduSystemServiceImpl implements EduSystemService {
                 if (captchaImg != null && captchaImg.hasAttr("src")) {
                     ctx.hasCaptcha = true;
                     String captchaBase64 = fetchCaptchaBase64(client, captchaImg.absUrl("src"));
-                    sessionStore.put(sessionId, ctx);
+                    // INFRA-010: 会话存储到 Redis（跨实例共享）
+                    saveSession(sessionId, ctx);
                     return buildCaptchaResult(ctx, sessionId, true, captchaBase64);
                 }
             }
             // 无验证码
-            sessionStore.put(sessionId, ctx);
+            saveSession(sessionId, ctx);
             return buildCaptchaResult(ctx, sessionId, false, null);
         } catch (BusinessException e) {
             throw e;
@@ -200,6 +366,16 @@ public class EduSystemServiceImpl implements EduSystemService {
      *   <li>none（CAS）：username/password + _eventId + execution + captcha</li>
      *   <li>rsa-zhengfang：取公钥 RSA 加密密码 → yhm + mm + csrftoken (+ captcha)</li>
      * </ul>
+     *
+     * BUG-P2-35安全说明:
+     * - CAS明文模式（none）下，用户密码以明文形式通过HTTP表单提交。
+     *   此模式**必须依赖HTTPS传输层加密**来保护密码安全。
+     *   若教务系统登录URL不是HTTPS（如 http://jwsys.xxx.edu.cn），密码将在网络中明文传输，
+     *   存在中间人攻击风险。
+     * - 推荐优先使用 rsa-zhengfang 模式，该模式下密码在客户端即被RSA公钥加密，
+     *   即使HTTP传输被截获，攻击者也无法还原明文密码。
+     * - 若教务系统支持RSA公钥接口（登录页包含 getPublicKey/modulus/RSA 线索），
+     *   应在配置中将 passwordEncryptMode 设置为 rsa-zhengfang。
      */
     private FormBody buildLoginForm(LoginRequest req, LoginContext ctx, OkHttpClient client) throws Exception {
         FormBody.Builder form = new FormBody.Builder();
@@ -214,6 +390,16 @@ public class EduSystemServiceImpl implements EduSystemService {
             }
         } else {
             // CAS 明文模式
+            // BUG-P2-35: 安全检查 — 明文模式下必须依赖HTTPS，若登录URL非HTTPS则记录安全警告
+            String loginUrl = ctx.formAction != null ? ctx.formAction : props.getLoginUrl();
+            if (!loginUrl.toLowerCase().startsWith("https://")) {
+                log.warn("安全警告: 教务系统使用CAS明文密码模式但登录URL非HTTPS ({}), " +
+                        "密码将在网络中明文传输！建议: 1. 将教务系统配置为HTTPS; 2. 或切换到rsa-zhengfang加密模式", loginUrl);
+            }
+            // BUG-P2-35: 若登录页探测到RSA线索，推荐管理员切换到RSA模式
+            if (ctx.rsaHint) {
+                log.info("教务系统登录页检测到RSA公钥线索，建议在配置中将passwordEncryptMode设置为rsa-zhengfang以提高安全性");
+            }
             form.add(props.getUsernameField(), req.getUsername());
             form.add(props.getPasswordField(), req.getPassword());
             form.add("_eventId", "submit");
@@ -256,23 +442,22 @@ public class EduSystemServiceImpl implements EduSystemService {
         if (!StringUtils.hasText(req.getUsername()) || !StringUtils.hasText(req.getPassword())) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请输入教务系统账号和密码");
         }
-        LoginContext ctx = StringUtils.hasText(req.getSessionId())
-                ? sessionStore.remove(req.getSessionId()) : null;
+        // INFRA-010: 从 Redis 获取会话上下文
+        LoginContext ctx = getAndRemoveSession(req.getSessionId());
         if (ctx == null) {
-            // 会话过期时重建一个（无验证码场景可直接登录）
-            ctx = new LoginContext();
-            ctx.cookieJar = new MemoryCookieJar();
-            ctx.formAction = props.getLoginUrl();
-            // 修复: 重建会话时同步推导服务基地址，避免 RSA 模式下公钥接口 URL 拼接为 null
-            ctx.serviceBase = deriveServiceBase(props.getLoginUrl());
+            // BUG-P2-36修复: 会话过期后不再重建无验证码上下文，直接抛出异常
+            // 旧代码会创建一个空的LoginContext并尝试登录，这绕过了验证码验证，存在安全风险
+            log.warn("教务系统会话已过期: sessionId={}", req.getSessionId());
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "会话已过期，请重新获取验证码");
         }
 
         OkHttpClient client = client().newBuilder().cookieJar(ctx.cookieJar).build();
         try {
             // 1. 构建登录表单（按加密模式分支：CAS 明文 / 正方 RSA）
             FormBody form = buildLoginForm(req, ctx, client);
+            // INFRA-044: PII 日志脱敏 — 用户名(学号)不打明文日志
             log.info("教务系统登录提交: mode={}, formAction={}, username={}",
-                    props.getPasswordEncryptMode(), ctx.formAction, req.getUsername());
+                    props.getPasswordEncryptMode(), ctx.formAction, maskPii(req.getUsername()));
 
             Request post = new Request.Builder()
                     .url(ctx.formAction)
@@ -316,6 +501,45 @@ public class EduSystemServiceImpl implements EduSystemService {
             throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "教务系统导入失败，请稍后重试");
         }
     }
+
+    // ==================== INFRA-044: PII 脱敏 ====================
+
+    /**
+     * PII 脱敏：保留前2位，其余用 * 替代。
+     * 例: "2024001" → "20*****"
+     */
+    private String maskPii(String value) {
+        if (!StringUtils.hasText(value) || value.length() <= 2) {
+            return "***";
+        }
+        StringBuilder sb = new StringBuilder(value.substring(0, 2));
+        for (int i = 2; i < value.length(); i++) {
+            sb.append('*');
+        }
+        return sb.toString();
+    }
+
+    // ==================== INFRA-037: 定时清理过期会话 ====================
+
+    /**
+     * BUG-P3-14修复: 方法重命名 — 原 cleanExpiredSessions 名称具有误导性。
+     * 实际上会话已迁移至 Redis（INFRA-010），Redis TTL 自动管理过期，
+     * 此方法仅作为监控用途，记录当前活跃会话数量，不做真正的清理操作。
+     */
+    @Scheduled(fixedRate = 300_000) // 每5分钟执行一次
+    public void logActiveSessionCount() {
+        try {
+            Set<String> keys = redisTemplate.keys(SESSION_KEY_PREFIX + "*");
+            int count = keys != null ? keys.size() : 0;
+            if (count > 0) {
+                log.debug("教务系统活跃会话数: {}（Redis TTL 自动过期）", count);
+            }
+        } catch (Exception e) {
+            log.debug("教务系统会话清理任务执行异常: {}", e.getMessage());
+        }
+    }
+
+    // ==================== 辅助方法 ====================
 
     /** 校验登录是否成功（CAS 成功后会重定向离开登录页） */
     private void checkLoginResult(String finalUrl, String body, boolean hasCaptcha) {
@@ -469,11 +693,5 @@ public class EduSystemServiceImpl implements EduSystemService {
     private String defaultXqm() {
         int month = LocalDate.now().getMonthValue();
         return (month >= 2 && month <= 7) ? "2" : "1";
-    }
-
-    private void cleanExpiredSessions() {
-        long ttl = props.getSessionTtlSeconds() * 1000L;
-        long now = System.currentTimeMillis();
-        sessionStore.entrySet().removeIf(e -> now - e.getValue().createTime > ttl);
     }
 }

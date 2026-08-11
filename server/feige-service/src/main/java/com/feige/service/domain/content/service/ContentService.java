@@ -27,6 +27,13 @@ public interface ContentService extends IService<Content> {
     Content getContentById(String contentId);
 
     /**
+     * BUG-P2-13: 获取帖子详情（含当前用户的点赞/收藏状态）
+     * @param contentId 帖子ID
+     * @param userId 当前用户ID（可为null，匿名用户不返回状态）
+     */
+    Content getContentById(String contentId, String userId);
+
+    /**
      * 时光机/精选热帖
      */
     Page<Content> getHistoryContents(int page, int pageSize, int schoolId,

@@ -84,25 +84,22 @@ public class SignUpServiceImpl extends ServiceImpl<SignUpActivityMapper, SignUpA
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "名额已满");
         }
 
-        try {
-            SignUpInfo info = new SignUpInfo();
-            info.setId(IdUtils.generateId());
-            info.setActivityId(activityId);
-            info.setUserId(userId);
-            info.setName(name);
-            info.setPhone(phone);
-            info.setRemark(remark);
-            info.setState(0); // 已报名
-            info.setCreateTime(LocalDateTime.now());
-            info.setUpdateTime(LocalDateTime.now());
-            signUpInfoMapper.insert(info);
-            log.info("用户报名成功: activityId={}, userId={}", activityId, userId);
-            return info;
-        } catch (Exception e) {
-            // 插入失败时回退计数
-            signUpInfoMapper.atomicDecrementCount(activityId);
-            throw e;
-        }
+        // SVC-009修复: 移除 catch 块中的手动 atomicDecrementCount
+        // 整个方法有 @Transactional，insert 失败时事务会自动回滚 atomicIncrementCount
+        // 手动 decrement 会导致双重回退（手动 + 事务），使报名计数被多减
+        SignUpInfo info = new SignUpInfo();
+        info.setId(IdUtils.generateId());
+        info.setActivityId(activityId);
+        info.setUserId(userId);
+        info.setName(name);
+        info.setPhone(phone);
+        info.setRemark(remark);
+        info.setState(0); // 已报名
+        info.setCreateTime(LocalDateTime.now());
+        info.setUpdateTime(LocalDateTime.now());
+        signUpInfoMapper.insert(info);
+        log.info("用户报名成功: activityId={}, userId={}", activityId, userId);
+        return info;
     }
 
     @Override

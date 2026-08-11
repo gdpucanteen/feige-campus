@@ -8,6 +8,9 @@ import com.feige.service.domain.social.entity.SignUpActivity;
 import com.feige.service.domain.course.service.CourseTableService;
 import com.feige.service.domain.operation.service.OperationManagementService;
 import com.feige.service.domain.social.service.SignUpService;
+import com.feige.service.domain.social.service.WeChatSubscribeService;
+import com.feige.web.dto.ActivityCreateDTO;
+import com.feige.web.dto.CourseTableCreateDTO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -34,17 +37,29 @@ public class OperationController {
     private final SignUpService signUpService;
     private final CourseTableService courseTableService;
     private final OperationManagementService operationManagementService;
+    private final WeChatSubscribeService weChatSubscribeService;
 
     // ============ 报名活动 ============
 
     @Operation(summary = "创建报名活动")
     @PostMapping("/signup/create")
-    public CommonResult<?> createActivity(@Valid @RequestBody SignUpActivity activity, HttpServletRequest request) {
+    public CommonResult<?> createActivity(@Valid @RequestBody ActivityCreateDTO dto, HttpServletRequest request) {
         // Bug Fix: ownerId从JWT获取，不接受客户端传入
         String userId = (String) request.getAttribute("userId");
         if (userId == null) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED);
         }
+        // BUG-P1-15修复: 从 DTO 构造 SignUpActivity 实体，state / currentCount 由服务端设置
+        SignUpActivity activity = new SignUpActivity();
+        activity.setTitle(dto.getTitle());
+        activity.setContent(dto.getContent());
+        activity.setImage(dto.getImage());
+        activity.setKind(dto.getKind());
+        activity.setAlumniOnly(dto.getAlumniOnly());
+        activity.setLink(dto.getLink());
+        activity.setDeposit(dto.getDeposit());
+        activity.setQuota(dto.getQuota());
+        activity.setDeadline(dto.getDeadline());
         activity.setOwnerId(userId);
         return CommonResult.ok(signUpService.createActivity(activity));
     }
@@ -91,12 +106,27 @@ public class OperationController {
 
     @Operation(summary = "添加课程")
     @PostMapping("/course/add")
-    public CommonResult<?> addCourse(@Valid @RequestBody CourseTable course, HttpServletRequest request) {
+    public CommonResult<?> addCourse(@Valid @RequestBody CourseTableCreateDTO dto, HttpServletRequest request) {
         // Bug Fix: userId从JWT获取
         String userId = (String) request.getAttribute("userId");
         if (userId == null) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED);
         }
+        // BUG-P1-15修复: 从 DTO 构造 CourseTable 实体，userId 由服务端设置
+        CourseTable course = new CourseTable();
+        course.setCourseName(dto.getCourseName());
+        course.setCourseCode(dto.getCourseCode());
+        course.setTeacherName(dto.getTeacherName());
+        course.setCredits(dto.getCredits());
+        course.setCourseType(dto.getCourseType());
+        course.setCourseColor(dto.getCourseColor());
+        course.setRemark(dto.getRemark());
+        course.setWeekDay(dto.getWeekDay());
+        course.setSectionStart(dto.getSectionStart());
+        course.setSectionEnd(dto.getSectionEnd());
+        course.setStartWeek(dto.getStartWeek());
+        course.setEndWeek(dto.getEndWeek());
+        course.setLocation(dto.getLocation());
         course.setUserId(userId);
         return CommonResult.ok(courseTableService.addCourse(course));
     }
@@ -159,8 +189,8 @@ public class OperationController {
         if (userId == null) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED);
         }
-        // TODO(issue: #001): 接入微信订阅消息API查询剩余次数，当前使用默认值
-        // 临时返回默认值，待微信API接入后替换
-        return CommonResult.ok(0);
+        // INFRA-060/TODO-001修复: 接入微信订阅消息API查询剩余次数
+        int quota = weChatSubscribeService.getSubscriptionQuota(userId, templateId);
+        return CommonResult.ok(quota);
     }
 }

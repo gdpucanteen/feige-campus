@@ -4,7 +4,7 @@ import com.feige.common.result.CommonResult;
 import com.feige.common.result.PageResult;
 import com.feige.service.domain.content.entity.Comment;
 import com.feige.service.domain.content.service.CommentService;
-import com.feige.web.dto.CommentPublishDTO;
+import com.feige.web.dto.content.CommentPublishDTO;
 import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -31,7 +31,7 @@ public class CommentController {
 
     @Operation(summary = "发布评论")
     @PostMapping("/publish")
-    @RateLimit(key = "user", limit = 20, window = 60, name = "comment-publish")
+    @RateLimit(key = "user", limit = 10, window = 60, name = "comment-publish")
     public CommonResult<Comment> publishComment(@Valid @RequestBody CommentPublishDTO dto, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         // S5修复: 使用DTO防止Mass Assignment，敏感字段服务端赋值

@@ -5,13 +5,17 @@ import com.feige.service.domain.operation.service.RemindService;
 import com.feige.service.domain.social.service.WeChatSubscribeService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
+import org.springframework.amqp.support.AmqpHeaders;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.stereotype.Component;
+import com.rabbitmq.client.Channel;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * P1新增: 通知消息消费者 — 异步处理通知推送
@@ -35,11 +39,26 @@ public class NotificationConsumer {
     @Autowired(required = false)
     private WeChatSubscribeService weChatSubscribeService;
 
+    // MQ-2修复: 注入消息幂等性服务
+    @Autowired
+    private MqIdempotentService idempotentService;
+
     private static final String WS_PUSH_CHANNEL = "feige:ws:push:";
 
     @RabbitListener(queues = "feige.notification.queue")
-    public void handleNotification(NotificationMessage message) {
+    public void handleNotification(NotificationMessage message, Channel channel, @Header(AmqpHeaders.DELIVERY_TAG) long tag) {
+        // MQ-2修复: 消息幂等性检查 — 防止重复消费
+        // 历史问题修复: messageId 提到 try 块外面，以便 catch 中清除幂等标记允许重试
+        String messageId = message.getBizId() != null
+                ? "notification-" + message.getType() + "-" + message.getBizId() + "-" + message.getToUserId()
+                : MqIdempotentService.generateMessageId(message.toString());
         try {
+            if (!idempotentService.checkAndMark(messageId)) {
+                log.info("重复消息已跳过(幂等保护): type={}, toUserId={}, messageId={}", message.getType(), message.getToUserId(), messageId);
+                channel.basicAck(tag, false);
+                return;
+            }
+
             log.info("收到通知消息: type={}, toUserId={}", message.getType(), message.getToUserId());
 
             switch (message.getType()) {
@@ -52,10 +71,19 @@ public class NotificationConsumer {
                 case SYSTEM -> handleSystemNotification(message);
                 case ERRAND -> handleErrandNotification(message);
             }
+            // INFRA-046修复: 消费成功后手动ACK
+            channel.basicAck(tag, false);
         } catch (Exception e) {
             log.error("处理通知消息失败: type={}, toUserId={}, error={}",
                     message.getType(), message.getToUserId(), e.getMessage(), e);
-            throw new RuntimeException("通知处理失败", e);
+            // 历史问题修复: 清除幂等标记，允许消息重试（否则消息进入死信队列后永远不会被重新处理）
+            idempotentService.clearMark(messageId);
+            try {
+                // 消费失败: nack并requeue=false, 消息进入死信队列
+                channel.basicNack(tag, false, false);
+            } catch (Exception nackEx) {
+                log.error("NACK失败: {}", nackEx.getMessage());
+            }
         }
     }
 
@@ -100,7 +128,9 @@ public class NotificationConsumer {
         try {
             Map<String, String> data = new HashMap<>();
             data.put("thing1", msg.getTitle() != null ? msg.getTitle() : "新消息");
-            data.put("thing2", msg.getContent() != null ? msg.getContent().substring(0, Math.min(msg.getContent().length(), 20)) : "");
+            // INFRA-040修复: substring前加Objects.requireNonNull防止NPE
+            String content = Objects.requireNonNull(msg.getContent(), "消息内容不能为null");
+            data.put("thing2", content.substring(0, Math.min(content.length(), 20)));
             data.put("date3", LocalDateTime.now().toString());
             weChatSubscribeService.sendSubscribeMessage(String.valueOf(msg.getToUserId()), kind, data);
         } catch (Exception e) {

@@ -1,0 +1,138 @@
+package com.feige.service.mq;
+
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Service;
+
+import java.time.Duration;
+import java.util.UUID;
+
+/**
+ * MQ-2修复: 消息幂等性服务
+ * <p>
+ * 基于 Redis SETNX 实现消息幂等检查，防止消息重复消费。
+ * <p>
+ * 设计:
+ * - 每条消息在消费前调用 {@link #checkAndMark(String)} 检查是否已处理
+ * - 使用 Redis SETNX + TTL 实现原子性检查与标记
+ * - TTL 默认 24 小时，超过后自动清理（避免无限占用 Redis 内存）
+ * - 若消息没有 messageId，自动生成一个（基于消息体哈希）
+ * <p>
+ * 优势（相比DB表方案）:
+ * - 性能更高: Redis SETNX O(1) vs DB INSERT + 唯一约束
+ * - 无需额外建表和Mapper扫描配置
+ * - TTL自动过期，无需手动清理
+ * - 原子性保证: SETNX是原子操作，不会出现并发问题
+ * <p>
+ * 注意: 此实现等价于计划中的 mq_message_log 表（messageId唯一约束），
+ * 但使用Redis替代DB以获得更好的性能和更简单的实现。
+ */
+@Slf4j
+@Service
+public class MqIdempotentService {
+
+    private final StringRedisTemplate redisTemplate;
+
+    /** Redis Key 前缀: 消息幂等标记 */
+    private static final String IDEMPOTENT_KEY_PREFIX = "feige:mq:idempotent:";
+
+    /** 幂等标记TTL: 24小时 */
+    private static final Duration IDEMPOTENT_TTL = Duration.ofHours(24);
+
+    public MqIdempotentService(StringRedisTemplate redisTemplate) {
+        this.redisTemplate = redisTemplate;
+    }
+
+    /**
+     * 检查消息是否已处理，若未处理则标记为已处理。
+     * <p>
+     * 使用 Redis SETNX 原子操作: 只有当key不存在时才设置成功。
+     * - 返回 true: 消息未处理过，可以继续消费
+     * - 返回 false: 消息已处理过，应跳过（幂等保护）
+     *
+     * @param messageId 消息唯一ID（若为null则使用消息体哈希生成）
+     * @return true=首次处理（允许消费）, false=已处理过（应跳过）
+     */
+    public boolean checkAndMark(String messageId) {
+        return checkAndMark(messageId, false);
+    }
+
+    /**
+     * BUG-P2-42修复: 检查消息是否已处理，支持关键消息 fail-close 模式
+     * <p>
+     * @param messageId 消息唯一ID
+     * @param critical 是否为关键消息（支付/积分/退款等）
+     *                 true: Redis故障时拒绝消费（fail-close），防止重复履约
+     *                 false: Redis故障时允许消费（fail-open），仅用于通知/推送等非关键消息
+     */
+    public boolean checkAndMark(String messageId, boolean critical) {
+        if (messageId == null || messageId.isEmpty()) {
+            // 没有messageId的消息不做幂等检查（兼容旧消息格式）
+            return true;
+        }
+        String key = IDEMPOTENT_KEY_PREFIX + messageId;
+        try {
+            // SETNX: key不存在时设置成功返回true，已存在返回false
+            Boolean result = redisTemplate.opsForValue().setIfAbsent(key, "1", IDEMPOTENT_TTL);
+            if (Boolean.TRUE.equals(result)) {
+                log.debug("消息幂等检查通过（首次处理）: messageId={}", messageId);
+                return true;
+            } else {
+                log.info("消息幂等检查拦截（重复消费）: messageId={}", messageId);
+                return false;
+            }
+        } catch (Exception e) {
+            // BUG-P2-42修复: 区分关键消息和非关键消息的降级策略
+            if (critical) {
+                // 关键消息（支付/积分/退款）: fail-close，拒绝消费防止重复履约
+                log.error("消息幂等检查异常，关键消息拒绝消费(fail-close): messageId={}, err={}", messageId, e.getMessage());
+                return false;
+            } else {
+                // 非关键消息（通知/推送）: fail-open，允许消费
+                log.warn("消息幂等检查异常，非关键消息降级为允许消费(fail-open): messageId={}, err={}", messageId, e.getMessage());
+                return true;
+            }
+        }
+    }
+
+    /**
+     * 生成消息ID（用于没有messageId的消息）
+     * 基于消息体内容的SHA-256哈希，确保相同内容的消息生成相同的ID，实现真正的幂等保护。
+     *
+     * @param messageBody 消息体
+     * @return 消息ID（确定性：相同内容 → 相同ID）
+     */
+    public static String generateMessageId(String messageBody) {
+        if (messageBody == null || messageBody.isEmpty()) {
+            return UUID.randomUUID().toString();
+        }
+        try {
+            java.security.MessageDigest digest = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(messageBody.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            // 将字节数组转为十六进制字符串
+            StringBuilder hexString = new StringBuilder();
+            for (byte b : hash) {
+                hexString.append(String.format("%02x", b));
+            }
+            return "msg-" + hexString.substring(0, 32); // 取前128bit作为ID
+        } catch (Exception e) {
+            // 降级: 使用hashCode（虽然可能碰撞，但总比随机UUID好）
+            return "msg-" + Integer.toHexString(messageBody.hashCode());
+        }
+    }
+
+    /**
+     * 清除消息的幂等标记（用于消息需要重新消费的场景，如手动重试）
+     *
+     * @param messageId 消息ID
+     */
+    public void clearMark(String messageId) {
+        if (messageId == null || messageId.isEmpty()) return;
+        try {
+            redisTemplate.delete(IDEMPOTENT_KEY_PREFIX + messageId);
+            log.info("消息幂等标记已清除: messageId={}", messageId);
+        } catch (Exception e) {
+            log.warn("清除消息幂等标记失败: messageId={}, err={}", messageId, e.getMessage());
+        }
+    }
+}

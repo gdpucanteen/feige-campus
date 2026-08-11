@@ -1,6 +1,7 @@
 package com.feige.service.ai;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.stereotype.Component;
@@ -30,7 +31,20 @@ public class AIModerationClient {
     @Value("${ai.moderation.enabled:false}")
     private boolean enabled;
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    // INFRA修复: 注入共享RestTemplate Bean, 不再new RestTemplate()
+    @Autowired(required = false)
+    private RestTemplate restTemplate;
+
+    /**
+     * 获取RestTemplate实例 — 优先使用共享Bean, 降级为新建实例
+     */
+    private RestTemplate getRestTemplate() {
+        if (restTemplate != null) {
+            return restTemplate;
+        }
+        // 降级: 共享Bean未注入时创建临时实例（测试环境等场景）
+        return new RestTemplate();
+    }
 
     // 敏感词列表 (降级方案: AI 不可用时使用)
     private static final Set<String> SENSITIVE_WORDS = Set.of(
@@ -57,7 +71,7 @@ public class AIModerationClient {
             body.put("type", contentType);
 
             HttpEntity<Map<String, Object>> request = new HttpEntity<>(body, headers);
-            ResponseEntity<Map> response = restTemplate.postForEntity(apiUrl, request, Map.class);
+            ResponseEntity<Map> response = getRestTemplate().postForEntity(apiUrl, request, Map.class);
 
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
                 Map body2 = response.getBody();
@@ -99,6 +113,10 @@ public class AIModerationClient {
      * 降级方案: 基于敏感词列表的简单匹配
      */
     private ModerationResult fallbackModeration(String content) {
+        // 历史问题修复: content 为 null 时直接返回通过，避免 NPE
+        if (content == null || content.isEmpty()) {
+            return ModerationResult.approved();
+        }
         String lowerContent = content.toLowerCase();
         for (String word : SENSITIVE_WORDS) {
             if (lowerContent.contains(word)) {

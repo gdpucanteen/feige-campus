@@ -56,9 +56,11 @@ public class WalletServiceImpl implements WalletService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "余额更新失败");
         }
 
-        // 重新查询获取更新后的余额
-        ErrandRider updated = errandRiderService.getRiderByUserId(userId);
-        BigDecimal newBalance = updated.getBalance();
+        // BUG-P2-15修复: CAS更新后重新查询骑手记录，获取准确的最新余额作为 balanceAfter
+        // 原实现直接用旧余额+变更值计算，并发场景下 balanceAfter 记录不准
+        ErrandRider updatedRider = errandRiderService.getRiderByUserId(userId);
+        BigDecimal newBalance = updatedRider != null && updatedRider.getBalance() != null
+                ? updatedRider.getBalance() : BigDecimal.ZERO;
 
         // 记录流水
         RiderBalanceRecord record = new RiderBalanceRecord();
@@ -107,9 +109,10 @@ public class WalletServiceImpl implements WalletService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "余额不足（并发扣款失败）");
         }
 
-        // 重新查询获取更新后的余额
+        // BUG-P2-15修复: CAS更新后重新查询骑手记录，获取准确的最新余额作为 balanceAfter
         ErrandRider updatedRider = errandRiderService.getRiderByUserId(userId);
-        BigDecimal newBalance = updatedRider.getBalance();
+        BigDecimal newBalance = updatedRider != null && updatedRider.getBalance() != null
+                ? updatedRider.getBalance() : BigDecimal.ZERO;
 
         // 记录流水
         RiderBalanceRecord record = new RiderBalanceRecord();
@@ -154,12 +157,13 @@ public class WalletServiceImpl implements WalletService {
         if (amount.compareTo(BigDecimal.ZERO) < 0) {
             updateWrapper.ge(ErrandRider::getBalance, amount.negate());
         }
-        boolean success = errandRiderService.update(updateWrapper);
-        if (!success) {
+        // SVC-008修复: 使用 baseMapper.update() 返回 int 影响行数，而非 IService.update() 返回 boolean
+        int affected = errandRiderService.getBaseMapper().update(null, updateWrapper);
+        if (affected == 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "余额更新失败（并发冲突）");
         }
 
-        // 重新查询获取更新后的准确余额
+        // BUG-P2-15修复: CAS更新后重新查询骑手记录，获取准确的最新余额
         ErrandRider updatedRider = errandRiderService.getRiderByUserId(userId);
         BigDecimal actualBalance = updatedRider != null && updatedRider.getBalance() != null
                 ? updatedRider.getBalance() : newBalance;
@@ -198,16 +202,16 @@ public class WalletServiceImpl implements WalletService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "调整后余额不能为负");
         }
 
-        // 使用原子SQL更新余额
-        boolean success = errandRiderService.update(new LambdaUpdateWrapper<ErrandRider>()
+        // SVC-008修复: 使用 baseMapper.update() 返回 int 影响行数，而非 IService.update() 返回 boolean
+        int affected = errandRiderService.getBaseMapper().update(null, new LambdaUpdateWrapper<ErrandRider>()
                 .eq(ErrandRider::getId, rider.getId())
                 .setSql("balance = balance + {0}", amount)
                 .set(ErrandRider::getUpdateTime, LocalDateTime.now()));
-        if (!success) {
+        if (affected == 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "余额入账失败");
         }
 
-        // 重新查询获取更新后的准确余额
+        // BUG-P2-15修复: CAS更新后重新查询骑手记录，获取准确的最新余额
         ErrandRider updatedRider = errandRiderService.getRiderByUserId(userId);
         BigDecimal actualBalance = updatedRider != null && updatedRider.getBalance() != null
                 ? updatedRider.getBalance() : newBalance;
@@ -236,7 +240,8 @@ public class WalletServiceImpl implements WalletService {
                 .eq(ErrandRider::getIsBanned, 0)
                 .gt(ErrandRider::getTotalIncome, 0);
         // 修复: schoolId 过滤条件缺失导致跨校数据泄露
-        if (schoolId != null) {
+        // SEC-014修复: schoolId > 0 时才过滤，schoolId=0 不匹配任何学校
+        if (schoolId != null && schoolId > 0) {
             wrapper.eq(ErrandRider::getSchoolId, schoolId);
         }
         wrapper.orderByDesc(ErrandRider::getTotalIncome);

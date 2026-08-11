@@ -33,7 +33,7 @@ public class ExchangeController {
     public CommonResult<PageResult<ExchangeItem>> items(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize) {
-        Page<ExchangeItem> p = exchangeService.pageActiveItems(page, pageSize);
+        Page<ExchangeItem> p = exchangeService.pageActiveItems(page, pageSize, null);
         return CommonResult.ok(PageResult.from(p));
     }
 

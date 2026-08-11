@@ -13,6 +13,9 @@ public interface VipService extends IService<Vip> {
     /** 获取用户当前会员信息 */
     Vip getMyVip(String userId);
 
+    /** BUG-P2-47修复: VIP 过期状态更新 — 由定时任务调用 */
+    void expireVipIfNeeded(String userId);
+
     /** 检查用户是否为会员 */
     boolean isVip(String userId);
 

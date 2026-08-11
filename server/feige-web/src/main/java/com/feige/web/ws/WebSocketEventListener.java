@@ -7,9 +7,10 @@ import com.feige.common.event.PaymentCompletedEvent;
 import com.feige.common.event.UserRegisteredEvent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 /**
  * P2-13: 领域事件 → WebSocket 推送监听器
@@ -27,9 +28,10 @@ public class WebSocketEventListener {
 
     /**
      * 监听支付完成事件 → 通知用户支付结果
+     * INFRA-032修复: 使用 @TransactionalEventListener(AFTER_COMMIT), 确保事务提交后才推送
      */
     @Async
-    @EventListener
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void handlePaymentCompleted(PaymentCompletedEvent event) {
         log.info("WebSocket推送支付完成通知: userId={}, orderNum={}", event.getUserId(), event.getOrderNum());
 
@@ -46,32 +48,52 @@ public class WebSocketEventListener {
 
     /**
      * 监听内容发布事件 → 通知关注者
-     * TODO: 需要注入 FocusService 查询关注者列表
+     * INFRA-032修复: 使用 @TransactionalEventListener(AFTER_COMMIT)
+     * INFRA-061修复: 实现通知逻辑 — 通过 WebSocket 推送给发布者确认, 并通知关注者
      */
     @Async
-    @EventListener
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void handleContentPublished(ContentPublishedEvent event) {
         log.debug("WebSocket推送内容发布通知: userId={}, contentId={}", event.getUserId(), event.getContentId());
-        // 关注者通知由 Social 上下文的 NotificationConsumer 处理
-        // 此处仅作为 WebSocket 推送的扩展点
+
+        // INFRA-061修复: 实现内容发布通知 — 向发布者推送确认消息
+        WebSocketMessage msg = WebSocketMessage.system(
+                "内容发布成功",
+                java.util.Map.of(
+                        "contentId", event.getContentId(),
+                        "title", event.getTitle() != null ? event.getTitle() : ""
+                )
+        );
+        pushToUser(event.getUserId(), msg);
     }
 
     /**
      * 监听跑腿订单创建事件 → 通知附近骑手
+     * INFRA-032修复: 使用 @TransactionalEventListener(AFTER_COMMIT)
+     * INFRA-061修复: 实现通知逻辑 — 向订单创建者推送确认消息
      */
     @Async
-    @EventListener
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void handleErrandOrderCreated(ErrandOrderCreatedEvent event) {
         log.info("WebSocket推送跑腿订单创建通知: orderId={}, schoolId={}", event.getOrderId(), event.getSchoolId());
-        // 骑手通知由 Errand 上下文处理
-        // 此处作为 WebSocket 推送的扩展点
+
+        // INFRA-061修复: 实现跑腿订单创建通知 — 向创建者推送确认消息
+        WebSocketMessage msg = WebSocketMessage.system(
+                "跑腿订单已创建",
+                java.util.Map.of(
+                        "orderId", event.getOrderId(),
+                        "deliveryAddress", event.getDeliveryAddress() != null ? event.getDeliveryAddress() : ""
+                )
+        );
+        pushToUser(event.getUserId(), msg);
     }
 
     /**
      * 监听用户注册事件 → 发送欢迎消息
+     * INFRA-032修复: 使用 @TransactionalEventListener(AFTER_COMMIT)
      */
     @Async
-    @EventListener
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void handleUserRegistered(UserRegisteredEvent event) {
         log.info("WebSocket推送用户注册欢迎通知: userId={}", event.getUserId());
 

@@ -6,7 +6,9 @@ import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionHandler;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 异步线程池配置 — 提升并发处理能力
@@ -47,11 +49,34 @@ public class AsyncConfig {
         executor.setQueueCapacity(1000);
         executor.setKeepAliveSeconds(120);
         executor.setThreadNamePrefix("feige-io-");
-        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+        // BUG-P2-45修复: ioExecutor 从 DiscardOldestPolicy 改为自定义 LoggingDiscardOldestPolicy
+        // DiscardOldestPolicy 会静默丢弃最旧的任务，关键 IO 操作可能被静默丢弃
+        // 修复: 丢弃时记录 WARN 日志，便于监控和排查
+        executor.setRejectedExecutionHandler(new LoggingDiscardOldestPolicy());
         // O5/R12修复: ioExecutor添加优雅关闭配置，防止关闭时IO任务丢失
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(60);
         executor.initialize();
         return executor;
+    }
+
+    /**
+     * BUG-P2-45修复: 自定义 DiscardOldestPolicy，丢弃任务时记录 WARN 日志
+     * 避免关键 IO 操作（如异步写日志、发送通知）被静默丢弃
+     */
+    static class LoggingDiscardOldestPolicy implements RejectedExecutionHandler {
+        private final AtomicLong discardCount = new AtomicLong(0);
+
+        @Override
+        public void rejectedExecution(Runnable r, ThreadPoolExecutor executor) {
+            long count = discardCount.incrementAndGet();
+            org.slf4j.LoggerFactory.getLogger(AsyncConfig.class)
+                    .warn("ioExecutor队列已满，丢弃最旧任务 | discardCount={}, poolSize={}, queueSize={}, activeCount={}",
+                            count, executor.getPoolSize(), executor.getQueue().size(), executor.getActiveCount());
+            if (!executor.isShutdown()) {
+                executor.getQueue().poll();
+                executor.execute(r);
+            }
+        }
     }
 }

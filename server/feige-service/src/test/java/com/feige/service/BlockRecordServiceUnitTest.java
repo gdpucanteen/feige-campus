@@ -14,6 +14,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -34,6 +35,9 @@ class BlockRecordServiceUnitTest extends MybatisPlusTestBase {
 
     @Mock
     private BlockRecordMapper blockRecordMapper;
+
+    @Mock
+    private StringRedisTemplate redisTemplate; // BUG-P2-4: 新增 Redis 依赖
 
     @InjectMocks
     private BlockRecordServiceImpl blockRecordService;

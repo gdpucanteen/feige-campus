@@ -6,6 +6,7 @@ import com.feige.service.domain.social.mapper.SubscriptionLogMapper;
 import com.feige.service.domain.social.service.WeChatSubscribeService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -43,32 +44,32 @@ public class WeChatSubscribeServiceImpl implements WeChatSubscribeService {
     private final WeChatProperties weChatProperties;
     private final StringRedisTemplate redisTemplate;
     private final SubscriptionLogMapper subscriptionLogMapper;
-    private final RestTemplate restTemplate = new RestTemplate();
+    // INFRA-055修复: 注入共享 RestTemplate Bean, 不再 new RestTemplate()
+    private final RestTemplate restTemplate;
 
     private static final String ACCESS_TOKEN_CACHE_KEY = "wechat:access_token";
     private static final Duration ACCESS_TOKEN_TTL = Duration.ofMinutes(110); // 微信token有效期2h，缓存110分钟
 
-    /** 模板ID映射 */
-    private static final Map<Integer, String[]> TEMPLATE_IDS = Map.of(
-        1, new String[]{"-qXhicNBGxP1TdCxPXRdjkJMqoKwhPQ1GQ-_pKfwirc"},
-        5, new String[]{"9NY3ogiBc6oYWPo7gNrSst7YQPiZho6LumT4Lq39a2w"},
-        // kind=7: 三模板降级链 — 对齐旧系统 sendRemind 中的真实模板ID
-        7, new String[]{
-            "686HoQfgbXxWJmsA4GleSKUydD_ipuBGZt6UKyH15rM",
-            "686HoQfgbXxWJmsA4GleSKUydD_ipuBGZt6UKyH15rM", // templateId9 — 旧系统运行时传入，此处用同一默认值
-            "686HoQfgbXxWJmsA4GleSKUydD_ipuBGZt6UKyH15rM"  // templateId10
-        },
-        8, new String[]{"MnpqAhLRnormOZDiMB5eQ40Rgq38tYrpCThXwqruChw"},
-        9, new String[]{"5hVWMWf7q3cCrc9N5_zQPksFR09KupnCwm6a0HRn9og"},
-        10, new String[]{"_kzu6xFZh52bNX7EyWBPjIpuocsOF9H3NLmxkQ5W9A8"}
-    );
-
-    /** sendFinishRemind 专用模板ID */
-    private static final String FINISH_REMIND_TEMPLATE_ID = "qKU3vN8oOr8sYte2RgDAtpXJJicnIL6R0d9O9_Hvi24";
+    /** INFRA-059修复: 模板ID从配置读取, 不再硬编码 */
+    @Value("${wechat.subscribe.template.order:-qXhicNBGxP1TdCxPXRdjkJMqoKwhPQ1GQ-_pKfwirc}")
+    private String templateIdOrder;
+    @Value("${wechat.subscribe.template.order-content:9NY3ogiBc6oYWPo7gNrSst7YQPiZho6LumT4Lq39a2w}")
+    private String templateIdOrderContent;
+    @Value("${wechat.subscribe.template.comment:686HoQfgbXxWJmsA4GleSKUydD_ipuBGZt6UKyH15rM}")
+    private String templateIdComment;
+    @Value("${wechat.subscribe.template.interaction:MnpqAhLRnormOZDiMB5eQ40Rgq38tYrpCThXwqruChw}")
+    private String templateIdInteraction;
+    @Value("${wechat.subscribe.template.activity:5hVWMWf7q3cCrc9N5_zQPksFR09KupnCwm6a0HRn9og}")
+    private String templateIdActivity;
+    @Value("${wechat.subscribe.template.common:_kzu6xFZh52bNX7EyWBPjIpuocsOF9H3NLmxkQ5W9A8}")
+    private String templateIdCommon;
+    @Value("${wechat.subscribe.template.finish-remind:qKU3vN8oOr8sYte2RgDAtpXJJicnIL6R0d9O9_Hvi24}")
+    private String templateIdFinishRemind;
 
     @Override
     public boolean sendSubscribeMessage(String userId, int kind, Map<String, String> data) {
-        String[] templateIds = TEMPLATE_IDS.get(kind);
+        // INFRA-059修复: 从配置读取模板ID
+        String[] templateIds = getTemplateIds(kind);
         if (templateIds == null || templateIds.length == 0) {
             log.warn("未知消息类型: kind={}", kind);
             return false;
@@ -100,12 +101,27 @@ public class WeChatSubscribeServiceImpl implements WeChatSubscribeService {
         return false;
     }
 
+    /**
+     * INFRA-059修复: 根据kind从配置字段获取模板ID数组
+     */
+    private String[] getTemplateIds(int kind) {
+        return switch (kind) {
+            case 1 -> new String[]{templateIdOrder};
+            case 5 -> new String[]{templateIdOrderContent};
+            case 7 -> new String[]{templateIdComment, templateIdComment, templateIdComment}; // 三模板降级链
+            case 8 -> new String[]{templateIdInteraction};
+            case 9 -> new String[]{templateIdActivity};
+            case 10 -> new String[]{templateIdCommon};
+            default -> null;
+        };
+    }
+
     @Override
     public boolean sendFinishRemind(String publisherId, String orderContent, String remind, String nowTime) {
         String accessToken = getAccessToken();
         if (accessToken == null) {
             log.error("获取access_token失败，无法发送完成提醒: publisherId={}", publisherId);
-            logSubscription(publisherId, FINISH_REMIND_TEMPLATE_ID, -1, orderContent, -1);
+            logSubscription(publisherId, templateIdFinishRemind, -1, orderContent, -1);
             return false;
         }
 
@@ -114,7 +130,7 @@ public class WeChatSubscribeServiceImpl implements WeChatSubscribeService {
 
             Map<String, Object> body = new HashMap<>();
             body.put("touser", publisherId);
-            body.put("template_id", FINISH_REMIND_TEMPLATE_ID);
+            body.put("template_id", templateIdFinishRemind);
             body.put("page", "pages/index/index");
             body.put("lang", "zh_CN");
             body.put("miniprogramState", "formal");
@@ -137,15 +153,15 @@ public class WeChatSubscribeServiceImpl implements WeChatSubscribeService {
             int resultCode = extractErrCode(response);
             if (resultCode == 0) {
                 log.info("完成提醒发送成功: publisherId={}", publisherId);
-                logSubscription(publisherId, FINISH_REMIND_TEMPLATE_ID, -1, orderContent, 0);
+                logSubscription(publisherId, templateIdFinishRemind, -1, orderContent, 0);
                 return true;
             }
             log.warn("完成提醒发送失败: response={}", response);
-            logSubscription(publisherId, FINISH_REMIND_TEMPLATE_ID, -1, orderContent, resultCode);
+            logSubscription(publisherId, templateIdFinishRemind, -1, orderContent, resultCode);
             return false;
         } catch (Exception e) {
             log.error("完成提醒发送异常: publisherId={}, err={}", publisherId, e.getMessage());
-            logSubscription(publisherId, FINISH_REMIND_TEMPLATE_ID, -1, orderContent, -1);
+            logSubscription(publisherId, templateIdFinishRemind, -1, orderContent, -1);
             return false;
         }
     }
@@ -254,6 +270,45 @@ public class WeChatSubscribeServiceImpl implements WeChatSubscribeService {
     public void recordSubscription(String userId, int count) {
         String key = "wechat:subscription_count:" + userId;
         redisTemplate.opsForValue().increment(key, count);
+    }
+
+    /**
+     * INFRA-060/TODO-001修复: 查询用户订阅消息剩余次数
+     * 从 Redis 缓存中读取用户剩余订阅次数, 并尝试通过微信API获取配额
+     */
+    @Override
+    public int getSubscriptionQuota(String userId, String templateId) {
+        // 从 Redis 获取用户记录的订阅次数
+        String key = "wechat:subscription_count:" + userId;
+        String countStr = redisTemplate.opsForValue().get(key);
+        int remaining = countStr != null ? Integer.parseInt(countStr) : 0;
+
+        // 尝试通过微信API获取模板配额
+        try {
+            String accessToken = getAccessToken();
+            if (accessToken != null) {
+                String url = "https://api.weixin.qq.com/cgi-bin/message/subscribe/get_category?access_token=" + accessToken;
+                @SuppressWarnings("unchecked")
+                Map<String, Object> response = restTemplate.getForObject(url, Map.class);
+                if (response != null && Integer.valueOf(0).equals(response.get("errcode"))) {
+                    @SuppressWarnings("unchecked")
+                    java.util.List<Map<String, Object>> categoryList = (java.util.List<Map<String, Object>>) response.get("category_list");
+                    if (categoryList != null) {
+                        for (Map<String, Object> category : categoryList) {
+                            Object quotaObj = category.get("quota");
+                            if (quotaObj instanceof Number) {
+                                int quota = ((Number) quotaObj).intValue();
+                                log.debug("微信订阅模板配额: userId={}, quota={}", userId, quota);
+                                return Math.max(remaining, quota);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("查询微信订阅配额失败, 降级返回本地计数: userId={}, err={}", userId, e.getMessage());
+        }
+        return remaining;
     }
 
     /**

@@ -46,5 +46,18 @@ public interface UserService extends IService<User> {
      */
     Page<User> pageUsers(int page, int size, String keyword, Integer state);
 
-    record LoginResult(String accessToken, String refreshToken, User user) {}
+    /**
+     * 登录结果
+     * @param accessToken 访问令牌
+     * @param refreshToken 刷新令牌
+     * @param user 用户信息
+     * @param needSelectSchool PM-001: 是否需要选择学校（schoolId=0 时为 true，前端引导选学校）
+     */
+    record LoginResult(String accessToken, String refreshToken, User user, boolean needSelectSchool) {
+
+        /** 向后兼容: 默认 needSelectSchool=false */
+        public LoginResult(String accessToken, String refreshToken, User user) {
+            this(accessToken, refreshToken, user, false);
+        }
+    }
 }

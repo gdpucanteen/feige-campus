@@ -3,6 +3,7 @@ package com.feige.service.sharding;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -17,12 +18,21 @@ import java.util.Map;
  * 在双写迁移阶段，定时对比旧表和新分表的数据量，确保数据一致。
  * 迁移完成后可关闭此任务。
  * </p>
+ * INFRA-062: 添加 @ConditionalOnProperty 开关，迁移完成后可通过配置关闭
  */
 @Slf4j
 @Service
+@ConditionalOnProperty(name = "sharding.consistency-check.enabled", havingValue = "true", matchIfMissing = false)
 public class ShardingDataConsistencyChecker {
 
     private final JdbcTemplate jdbcTemplate;
+
+    /**
+     * BUG-P3-24修复: 表名白名单，防止 SQL 注入
+     */
+    private static final java.util.Set<String> VALID_TABLE_NAMES = java.util.Set.of(
+        "content", "comment", "chat", "login_record", "errand_order", "pay_record"
+    );
 
     @Autowired
     public ShardingDataConsistencyChecker(@Qualifier("dataSource") DataSource dataSource) {
@@ -39,7 +49,7 @@ public class ShardingDataConsistencyChecker {
 
         checkTableConsistency("content", "feige_content", "content_%", "user_id");
         checkTableConsistency("comment", "feige_content", "comment_%", "content_id");
-        checkTableConsistency("chat", "feige_social", "chat_%", "from_uid");
+        checkTableConsistency("chat", "feige_social", "chat_%", "senderId");
         checkTableConsistency("login_record", "feige_user", "login_record_%", "user_id");
         checkTableConsistency("errand_order", "feige_errand", "errand_order_%", "school_id");
         checkTableConsistency("pay_record", "feige_payment", "pay_record_%", "user_id");
@@ -53,18 +63,36 @@ public class ShardingDataConsistencyChecker {
     private void checkTableConsistency(String tableName, String newDbName,
                                        String shardPattern, String shardKey) {
         try {
-            // 旧表数据量 (bbs_feige 库)
+            // BUG-P3-24修复: 使用白名单校验 tableName，防止 SQL 注入
+            if (!VALID_TABLE_NAMES.contains(tableName)) {
+                log.error("无效的表名，跳过校验: {}", tableName);
+                return;
+            }
+
+            // 旧表数据量 (bbs_feige 库) — 精确 COUNT(*)
             Long oldCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM " + tableName, Long.class);
 
-            // 新分表数据量 (通过 information_schema 汇总)
-            Long newCount = jdbcTemplate.queryForObject(
-                "SELECT SUM(table_rows) FROM information_schema.tables " +
+            // BUG-P2-41修复: 不再使用 information_schema.tables.table_rows（InnoDB 估算值误差 10-50%）
+            // 改为精确查询每个分表的 COUNT(*) 并汇总
+            // 查询所有分表名
+            java.util.List<String> shardTables = jdbcTemplate.queryForList(
+                "SELECT table_name FROM information_schema.tables " +
                 "WHERE table_schema = ? AND table_name LIKE ?",
-                Long.class, newDbName, shardPattern);
+                String.class, newDbName, shardPattern);
+
+            long newCount = 0;
+            for (String shardTable : shardTables) {
+                // BUG-P3-24修复: 分表名来自 information_schema 查询结果，且已在白名单校验范围内
+                Long shardCount = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM " + newDbName + "." + shardTable, Long.class);
+                if (shardCount != null) {
+                    newCount += shardCount;
+                }
+            }
 
             if (oldCount == null) oldCount = 0L;
-            if (newCount == null) newCount = 0L;
+            // newCount is primitive long, no null check needed
 
             long diff = Math.abs(oldCount - newCount);
             double diffRate = oldCount > 0 ? (double) diff / oldCount * 100 : 0;

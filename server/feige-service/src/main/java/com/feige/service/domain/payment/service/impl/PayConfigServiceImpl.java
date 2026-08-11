@@ -8,6 +8,8 @@ import com.feige.service.domain.payment.service.PayConfigService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
+
 @Slf4j
 @Service
 public class PayConfigServiceImpl extends ServiceImpl<PayConfigMapper, PayConfig>
@@ -45,5 +47,38 @@ public class PayConfigServiceImpl extends ServiceImpl<PayConfigMapper, PayConfig
             return "tianque";
         }
         return "wechat"; // 默认
+    }
+
+    /**
+     * SVC-038修复: 从 PayConfig 表读取 VIP 价格
+     * 配置类型 "vip"，JSON 存储在 private_key_content 字段
+     * 格式: {"1":9.90, "2":25.90, "3":88.00}
+     * 无配置时回退到默认价格
+     */
+    @Override
+    public BigDecimal[] getVipPrices() {
+        // 默认价格
+        BigDecimal[] prices = {
+            BigDecimal.ZERO,
+            new BigDecimal("9.90"),    // 月卡
+            new BigDecimal("25.90"),   // 季卡
+            new BigDecimal("88.00")    // 年卡
+        };
+        try {
+            PayConfig config = getConfig("vip");
+            if (config != null && config.getPrivateKeyContent() != null && !config.getPrivateKeyContent().isEmpty()) {
+                com.fasterxml.jackson.databind.JsonNode node =
+                        new com.fasterxml.jackson.databind.ObjectMapper().readTree(config.getPrivateKeyContent());
+                for (int i = 1; i <= 3; i++) {
+                    if (node.has(String.valueOf(i))) {
+                        prices[i] = node.get(String.valueOf(i)).decimalValue();
+                    }
+                }
+                log.debug("从PayConfig表读取VIP价格: {}", config.getPrivateKeyContent());
+            }
+        } catch (Exception e) {
+            log.warn("读取VIP价格配置失败, 使用默认值: {}", e.getMessage());
+        }
+        return prices;
     }
 }

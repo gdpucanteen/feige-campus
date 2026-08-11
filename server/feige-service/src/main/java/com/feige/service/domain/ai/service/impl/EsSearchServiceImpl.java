@@ -9,12 +9,9 @@ import okhttp3.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
-import okhttp3.ConnectionPool;
-
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Elasticsearch搜索Service实现
@@ -27,7 +24,7 @@ import java.util.concurrent.TimeUnit;
 @RequiredArgsConstructor
 public class EsSearchServiceImpl implements EsSearchService {
 
-    @Value("${elasticsearch.scheme:http}")
+    @Value("${elasticsearch.scheme:https}")
     private String scheme;
 
     @Value("${elasticsearch.host:localhost}")
@@ -48,15 +45,10 @@ public class EsSearchServiceImpl implements EsSearchService {
     private static final String INDEX_NAME = "feige_content";
     // ES搜索结果最大条数上限，防止恶意请求压垮ES
     private static final int MAX_SEARCH_SIZE = 100;
-    private final ObjectMapper objectMapper = new ObjectMapper();
-
-    // E1/P13修复: OkHttpClient添加超时配置+连接池，防止ES不可达时请求无限挂起
-    private final OkHttpClient httpClient = new OkHttpClient.Builder()
-            .connectTimeout(3, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
-            .writeTimeout(5, TimeUnit.SECONDS)
-            .connectionPool(new ConnectionPool(5, 5, TimeUnit.MINUTES))
-            .build();
+    // INFRA-057修复: 注入Spring管理的ObjectMapper Bean, 不再new ObjectMapper()
+    private final ObjectMapper objectMapper;
+    // INFRA-057修复: 注入共享OkHttpClient Bean, 不再new OkHttpClient.Builder()
+    private final OkHttpClient httpClient;
 
     private String esUrl() {
         // T6修复: 从配置读取scheme，不再硬编码http://

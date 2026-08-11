@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.feige.service.domain.ai.service.CozeService;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.*;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -14,7 +15,6 @@ import java.io.InputStreamReader;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Coze API集成实现
@@ -37,13 +37,16 @@ public class CozeServiceImpl implements CozeService {
     @Value("${ai.coze.api-url:https://api.coze.cn/v3/chat}")
     private String apiUrl;
 
-    private final OkHttpClient httpClient = new OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
-            .build();
+    // INFRA-058修复: 注入共享 OkHttpClient Bean, 不再new OkHttpClient.Builder()
+    private final OkHttpClient httpClient;
+    // INFRA-058修复: 注入Spring管理的 ObjectMapper Bean, 不再new ObjectMapper()
+    private final ObjectMapper objectMapper;
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    @Autowired
+    public CozeServiceImpl(OkHttpClient httpClient, ObjectMapper objectMapper) {
+        this.httpClient = httpClient;
+        this.objectMapper = objectMapper;
+    }
 
     @Override
     public void chatStream(String message, String userId, SseEmitter emitter) {
@@ -125,6 +128,128 @@ public class CozeServiceImpl implements CozeService {
             // S5修复: 不向客户端泄露堆栈，用 complete() 代替 completeWithError(e)
             emitter.complete();
         }
+    }
+
+    /**
+     * BUG-P1-5: 语义搜索关键词扩展
+     * <p>
+     * 将用户关键词作为prompt发送给Coze API，获取语义相关的扩展关键词。
+     * 使用非流式API调用，获取完整响应后解析关键词列表。
+     * <p>
+     * 降级策略:
+     * 1. Coze未配置 → 返回原始关键词
+     * 2. Coze API调用失败 → 返回原始关键词
+     * 3. 响应解析失败 → 返回原始关键词
+     *
+     * @param keyword 用户输入的搜索关键词
+     * @return 语义扩展后的关键词列表（至少包含原始关键词）
+     */
+    @Override
+    public List<String> expandSearchKeywords(String keyword) {
+        if (keyword == null || keyword.trim().isEmpty()) {
+            return List.of();
+        }
+        String trimmedKeyword = keyword.trim();
+
+        // 降级检查: Coze未配置
+        if (cozeToken == null || cozeToken.isEmpty() || botId == null || botId.isEmpty()) {
+            log.debug("Coze未配置，语义搜索降级为原始关键词: {}", trimmedKeyword);
+            return List.of(trimmedKeyword);
+        }
+
+        try {
+            // 构建Coze非流式对话请求 — 让AI扩展搜索关键词
+            Map<String, Object> messageObj = new LinkedHashMap<>();
+            messageObj.put("role", "user");
+            // 精心设计的prompt: 要求AI返回JSON格式的关键词列表
+            messageObj.put("content", "你是一个校园论坛搜索助手。用户想搜索以下内容: \"" + trimmedKeyword +
+                    "\"。请基于校园场景，给出5-10个语义相关的搜索关键词（包括原始词），用逗号分隔，不要有其他内容。例如: 考研 → 考研,研究生,复习,备考,初试,复试");
+            messageObj.put("content_type", "text");
+
+            Map<String, Object> requestBody = new LinkedHashMap<>();
+            requestBody.put("bot_id", botId);
+            requestBody.put("user_id", "search_system");
+            requestBody.put("stream", false);
+            requestBody.put("auto_save_history", false);
+            requestBody.put("additional_messages", List.of(messageObj));
+
+            String json = objectMapper.writeValueAsString(requestBody);
+
+            Request request = new Request.Builder()
+                    .url(apiUrl)
+                    .header("Authorization", "Bearer " + cozeToken)
+                    .header("Content-Type", "application/json")
+                    .post(RequestBody.create(json, MediaType.parse("application/json")))
+                    .build();
+
+            try (Response response = httpClient.newCall(request).execute()) {
+                if (!response.isSuccessful() || response.body() == null) {
+                    log.warn("Coze语义搜索API错误: code={}", response.code());
+                    return List.of(trimmedKeyword);
+                }
+
+                String responseBody = response.body().string();
+                JsonNode root = objectMapper.readTree(responseBody);
+
+                // Coze v3 API响应格式: data.content 包含AI回复内容
+                // 兼容多种响应格式
+                String content = extractCozeResponseContent(root);
+                if (content == null || content.isEmpty()) {
+                    log.warn("Coze语义搜索响应内容为空");
+                    return List.of(trimmedKeyword);
+                }
+
+                // 解析逗号分隔的关键词列表
+                List<String> keywords = new java.util.ArrayList<>();
+                keywords.add(trimmedKeyword); // 始终包含原始关键词
+                for (String part : content.split("[,，\\n]")) {
+                    String k = part.trim();
+                    // 过滤空串、过长关键词（防注入）、重复关键词
+                    if (!k.isEmpty() && k.length() <= 50 && !keywords.contains(k)) {
+                        keywords.add(k);
+                    }
+                }
+
+                // 限制最多10个关键词
+                if (keywords.size() > 10) {
+                    keywords = keywords.subList(0, 10);
+                }
+
+                log.info("Coze语义搜索关键词扩展: original={}, expanded={}", trimmedKeyword, keywords);
+                return keywords;
+            }
+        } catch (Exception e) {
+            log.warn("Coze语义搜索异常，降级为原始关键词: keyword={}, err={}", trimmedKeyword, e.getMessage());
+            return List.of(trimmedKeyword);
+        }
+    }
+
+    /**
+     * 从Coze API响应中提取AI回复内容（兼容多种响应格式）
+     */
+    private String extractCozeResponseContent(JsonNode root) {
+        // 格式1: Coze v3 API — data.content
+        JsonNode dataNode = root.path("data");
+        if (!dataNode.isMissingNode()) {
+            String content = dataNode.path("content").asText(null);
+            if (content != null && !content.isEmpty()) {
+                return content;
+            }
+            // 格式2: data.messages[0].content
+            JsonNode messages = dataNode.path("messages");
+            if (messages.isArray() && messages.size() > 0) {
+                content = messages.get(0).path("content").asText(null);
+                if (content != null && !content.isEmpty()) {
+                    return content;
+                }
+            }
+        }
+        // 格式3: 直接 content 字段
+        String content = root.path("content").asText(null);
+        if (content != null && !content.isEmpty()) {
+            return content;
+        }
+        return null;
     }
 
     /**

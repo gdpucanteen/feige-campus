@@ -13,8 +13,9 @@ public interface ExchangeService extends IService<ExchangeItem> {
 
     /**
      * 分页查询上架商品
+     * @param schoolId 学校ID（SVC-030: 用于学校隔离，null或<=0不过滤）
      */
-    Page<ExchangeItem> pageActiveItems(int page, int pageSize);
+    Page<ExchangeItem> pageActiveItems(int page, int pageSize, Integer schoolId);
 
     /**
      * 兑换商品 (CAS扣库存 + 扣积分 + 写记录)
