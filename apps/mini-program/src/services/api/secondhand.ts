@@ -9,12 +9,18 @@ import type { SecondhandVO } from '@feige/shared-types'
 
 export type { SecondhandVO }
 
-/** 二手下单响应 — 金额/订单号均由服务端产出 */
+/** 二手下单响应 — 对齐后端 Secondhand 实体字段 */
 export interface SecondhandOrderResult {
-  orderNum: string
-  amount: number
-  title: string
-  itemId: string
+  id: string
+  /** 支付订单号（下单后才有值） */
+  orderPayNumber?: string
+  orderCost: number
+  orderTitle: string
+  orderState: number
+  orderImg?: string
+  orderKind?: string
+  orderContent?: string
+  orderContact?: string
 }
 
 export const secondhandApi = {

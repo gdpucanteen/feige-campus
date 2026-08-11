@@ -33,11 +33,11 @@ import { ref, computed } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { secondhandApi } from '@/services/api'
-import type { SecondhandVO } from '@/services/api'
+import type { SecondhandOrderResult } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
-const detail = ref<SecondhandVO | null>(null)
+const detail = ref<SecondhandOrderResult | null>(null)
 const loading = ref(true)
 const buying = ref(false)
 const id = ref('')

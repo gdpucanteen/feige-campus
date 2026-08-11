@@ -5,17 +5,17 @@
       <!-- 金额展示 — 来自服务端，非 URL 参数 -->
       <view class="sh-pay__amount-section">
         <text class="sh-pay__amount-label">{{ t('支付金额') }}</text>
-        <text class="sh-pay__amount">¥{{ orderInfo.amount }}</text>
+        <text class="sh-pay__amount">¥{{ orderInfo.orderCost }}</text>
       </view>
       <!-- 商品信息 -->
       <view class="sh-pay__info-section">
         <view class="sh-pay__info-row">
           <text class="sh-pay__info-label">{{ t('商品名称') }}</text>
-          <text class="sh-pay__info-value">{{ orderInfo.title || t('二手商品') }}</text>
+          <text class="sh-pay__info-value">{{ orderInfo.orderTitle || t('二手商品') }}</text>
         </view>
         <view class="sh-pay__info-row">
           <text class="sh-pay__info-label">{{ t('订单编号') }}</text>
-          <text class="sh-pay__info-value">{{ orderInfo.orderNum }}</text>
+          <text class="sh-pay__info-value">{{ orderInfo.orderPayNumber }}</text>
         </view>
       </view>
       <!-- 支付方式 -->
@@ -32,7 +32,7 @@
       <!-- 支付按钮 -->
       <view class="sh-pay__submit">
         <button class="sh-pay__submit-btn" :disabled="paying" @tap="handlePay">
-          {{ paying ? t('支付处理中...') : `${t('确认支付')} ¥${orderInfo.amount}` }}
+          {{ paying ? t('支付处理中...') : `${t('确认支付')} ¥${orderInfo.orderCost}` }}
         </button>
       </view>
       <!-- 安全提示 -->
