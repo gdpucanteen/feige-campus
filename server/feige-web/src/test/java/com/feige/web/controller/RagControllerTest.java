@@ -40,6 +40,7 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 @DisplayName("Coze RAG知识库控制器测试")
+@SuppressWarnings("unchecked")
 class RagControllerTest {
 
     @InjectMocks

@@ -112,6 +112,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     }
 
     @Override
+    @SuppressWarnings("unchecked")
     protected void handleTextMessage(WebSocketSession session, TextMessage message) throws Exception {
         String userId = extractUserId(session);
         if (userId == null) return;

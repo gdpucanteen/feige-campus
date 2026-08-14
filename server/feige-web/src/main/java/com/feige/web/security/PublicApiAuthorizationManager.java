@@ -35,6 +35,7 @@ import java.util.function.Supplier;
  */
 @Slf4j
 @Component
+@SuppressWarnings("deprecation") // Spring 6.x: AuthorizationManager.check 暂无替代API
 public class PublicApiAuthorizationManager implements AuthorizationManager<RequestAuthorizationContext> {
 
     private final RequestMappingHandlerMapping handlerMapping;
@@ -63,6 +64,7 @@ public class PublicApiAuthorizationManager implements AuthorizationManager<Reque
     /**
      * 判断请求是否匹配@PublicApi标记的Controller方法
      */
+    @SuppressWarnings("deprecation") // Spring 6.x: getHandler(HttpServletRequest) 暂无替代API
     private boolean isPublicApi(HttpServletRequest request) {
         try {
             HandlerExecutionChain chain = handlerMapping.getHandler(request);

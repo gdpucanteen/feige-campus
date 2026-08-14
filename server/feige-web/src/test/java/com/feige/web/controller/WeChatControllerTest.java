@@ -26,6 +26,7 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 @DisplayName("微信功能控制器测试")
+@SuppressWarnings("unchecked")
 class WeChatControllerTest {
 
     @InjectMocks

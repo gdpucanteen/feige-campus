@@ -44,6 +44,7 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 @Tag("unit")
+@SuppressWarnings("unchecked")
 class CommentServiceUnitTest extends MybatisPlusTestBase {
 
     @Mock private CommentMapper commentMapper;

@@ -27,6 +27,7 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 @DisplayName("管理后台-拉黑管理控制器测试")
+@SuppressWarnings("unchecked")
 class AdminBlockControllerTest extends AdminTestBase {
 
     @Mock

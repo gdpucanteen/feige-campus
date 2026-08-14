@@ -490,4 +490,339 @@ class OssControllerTest {
 
         assertEquals(200, result.getCode());
     }
+
+    // ==================== 补充边界覆盖 ====================
+
+    @Test
+    @DisplayName("边界条件 - 图片Content-Type为null")
+    void testUploadImage_nullContentType() {
+        when(ossConfig.getMaxImageSize()).thenReturn(5);
+        MockMultipartFile file = mock(MockMultipartFile.class);
+        when(file.getSize()).thenReturn(100L);
+        when(file.getContentType()).thenReturn(null);
+        when(file.getOriginalFilename()).thenReturn("test.jpg");
+
+        CommonResult<String> result = ossController.uploadImage(file, null, request);
+
+        assertEquals(60002, result.getCode());
+    }
+
+    @Test
+    @DisplayName("边界条件 - 图片originalFilename为null")
+    void testUploadImage_nullFilename() throws IOException {
+        when(ossConfig.getMaxImageSize()).thenReturn(5);
+        byte[] jpgBytes = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00};
+        MockMultipartFile file = new MockMultipartFile("file", null, "image/jpeg", jpgBytes);
+        when(ossConfig.getOssClient()).thenReturn(ossClient);
+        when(ossConfig.getBucketName()).thenReturn("test-bucket");
+        when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/image.jpg");
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+
+        CommonResult<String> result = ossController.uploadImage(file, null, request);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("边界条件 - 视频Content-Type为null")
+    void testUploadVideo_nullContentType() {
+        when(ossConfig.getMaxVideoSize()).thenReturn(100);
+        MockMultipartFile file = mock(MockMultipartFile.class);
+        when(file.getSize()).thenReturn(100L);
+        when(file.getContentType()).thenReturn(null);
+        when(file.getOriginalFilename()).thenReturn("test.mp4");
+
+        CommonResult<String> result = ossController.uploadVideo(file, null, request);
+
+        assertEquals(60002, result.getCode());
+    }
+
+    @Test
+    @DisplayName("边界条件 - 视频originalFilename为null")
+    void testUploadVideo_nullFilename() throws IOException {
+        when(ossConfig.getMaxVideoSize()).thenReturn(100);
+        byte[] mp4Bytes = new byte[]{0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70};
+        MockMultipartFile file = new MockMultipartFile("file", null, "video/mp4", mp4Bytes);
+        when(ossConfig.getOssClient()).thenReturn(ossClient);
+        when(ossConfig.getBucketName()).thenReturn("test-bucket");
+        when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/video.mp4");
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+
+        CommonResult<String> result = ossController.uploadVideo(file, null, request);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("边界条件 - 图片文件头不足8字节(read < 8)")
+    void testUploadImage_shortHeader() throws IOException {
+        when(ossConfig.getMaxImageSize()).thenReturn(5);
+        byte[] shortBytes = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF};
+        MockMultipartFile file = new MockMultipartFile("file", "test.jpg", "image/jpeg", shortBytes);
+
+        CommonResult<String> result = ossController.uploadImage(file, null, request);
+
+        assertEquals(60002, result.getCode());
+    }
+
+    @Test
+    @DisplayName("边界条件 - 视频文件头不足8字节(read < 8)")
+    void testUploadVideo_shortHeader() {
+        when(ossConfig.getMaxVideoSize()).thenReturn(100);
+        byte[] shortBytes = new byte[]{0x00, 0x00, 0x00};
+        MockMultipartFile file = new MockMultipartFile("file", "test.mp4", "video/mp4", shortBytes);
+
+        CommonResult<String> result = ossController.uploadVideo(file, null, request);
+
+        assertEquals(60002, result.getCode());
+    }
+
+    @Test
+    @DisplayName("异常场景 - 视频文件读取失败(IOException)")
+    void testUploadVideo_readFailure() {
+        when(ossConfig.getMaxVideoSize()).thenReturn(100);
+        MockMultipartFile file = mock(MockMultipartFile.class);
+        when(file.getSize()).thenReturn(100L);
+        when(file.getContentType()).thenReturn("video/mp4");
+        when(file.getOriginalFilename()).thenReturn("test.mp4");
+        try {
+            when(file.getInputStream()).thenThrow(new IOException("读取失败"));
+        } catch (IOException e) {
+            fail(e);
+        }
+
+        CommonResult<String> result = ossController.uploadVideo(file, null, request);
+
+        assertEquals(60003, result.getCode());
+    }
+
+    @Test
+    @DisplayName("安全校验 - 视频folder包含斜杠被拒绝")
+    void testUploadVideo_folderWithSlash() {
+        when(ossConfig.getMaxVideoSize()).thenReturn(100);
+        byte[] mp4Bytes = new byte[]{0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70};
+        MockMultipartFile file = new MockMultipartFile("file", "test.mp4", "video/mp4", mp4Bytes);
+
+        CommonResult<String> result = ossController.uploadVideo(file, "a/b", request);
+
+        assertEquals(400, result.getCode());
+    }
+
+    @Test
+    @DisplayName("安全校验 - 视频folder包含反斜杠被拒绝")
+    void testUploadVideo_folderWithBackSlash() {
+        when(ossConfig.getMaxVideoSize()).thenReturn(100);
+        byte[] mp4Bytes = new byte[]{0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70};
+        MockMultipartFile file = new MockMultipartFile("file", "test.mp4", "video/mp4", mp4Bytes);
+
+        CommonResult<String> result = ossController.uploadVideo(file, "a\\b", request);
+
+        assertEquals(400, result.getCode());
+    }
+
+    @Test
+    @DisplayName("正常场景 - 视频上传带folder成功")
+    void testUploadVideo_withFolder_success() throws IOException {
+        when(ossConfig.getMaxVideoSize()).thenReturn(100);
+        byte[] mp4Bytes = new byte[]{0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70};
+        MockMultipartFile file = new MockMultipartFile("file", "test.mp4", "video/mp4", mp4Bytes);
+        when(ossConfig.getOssClient()).thenReturn(ossClient);
+        when(ossConfig.getBucketName()).thenReturn("test-bucket");
+        when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/video.mp4");
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+
+        CommonResult<String> result = ossController.uploadVideo(file, "videos", request);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("边界条件 - JPEG扩展名(.jpeg)上传成功")
+    void testUploadImage_jpegExtension_success() throws IOException {
+        when(ossConfig.getMaxImageSize()).thenReturn(5);
+        byte[] jpgBytes = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00};
+        MockMultipartFile file = new MockMultipartFile("file", "test.jpeg", "image/jpeg", jpgBytes);
+        when(ossConfig.getOssClient()).thenReturn(ossClient);
+        when(ossConfig.getBucketName()).thenReturn("test-bucket");
+        when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/image.jpeg");
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+
+        CommonResult<String> result = ossController.uploadImage(file, null, request);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("边界条件 - MP4第二种Magic Number(0x20)上传成功")
+    void testUploadVideo_mp4_magic2_success() throws IOException {
+        when(ossConfig.getMaxVideoSize()).thenReturn(100);
+        byte[] mp4Bytes = new byte[]{0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70};
+        MockMultipartFile file = new MockMultipartFile("file", "test.mp4", "video/mp4", mp4Bytes);
+        when(ossConfig.getOssClient()).thenReturn(ossClient);
+        when(ossConfig.getBucketName()).thenReturn("test-bucket");
+        when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/video.mp4");
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+
+        CommonResult<String> result = ossController.uploadVideo(file, null, request);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("边界条件 - 视频文件名过长")
+    void testUploadVideo_fileNameTooLong2() {
+        when(ossConfig.getMaxVideoSize()).thenReturn(100);
+        String longName = "a".repeat(256) + ".mp4";
+        MockMultipartFile file = new MockMultipartFile("file", longName, "video/mp4", new byte[]{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00});
+
+        CommonResult<String> result = ossController.uploadVideo(file, null, request);
+
+        assertEquals(400, result.getCode());
+    }
+
+    // ==================== 私有方法反射测试 ====================
+
+    private Object invokePrivate(String methodName, Class<?>[] paramTypes, Object[] args) throws Exception {
+        java.lang.reflect.Method method = OssController.class.getDeclaredMethod(methodName, paramTypes);
+        method.setAccessible(true);
+        return method.invoke(ossController, args);
+    }
+
+    @Test
+    @DisplayName("私有方法 - validateMagicNumber null header返回false")
+    void testValidateMagicNumber_nullHeader() throws Exception {
+        Boolean result = (Boolean) invokePrivate("validateMagicNumber",
+                new Class[]{byte[].class, String.class},
+                new Object[]{null, ".jpg"});
+        assertFalse(result);
+    }
+
+    @Test
+    @DisplayName("私有方法 - validateMagicNumber header不足8字节返回false")
+    void testValidateMagicNumber_shortHeader() throws Exception {
+        Boolean result = (Boolean) invokePrivate("validateMagicNumber",
+                new Class[]{byte[].class, String.class},
+                new Object[]{new byte[]{0x00, 0x00}, ".jpg"});
+        assertFalse(result);
+    }
+
+    @Test
+    @DisplayName("私有方法 - validateMagicNumber 未知扩展名返回false")
+    void testValidateMagicNumber_unknownExtension() throws Exception {
+        byte[] header = new byte[]{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+        Boolean result = (Boolean) invokePrivate("validateMagicNumber",
+                new Class[]{byte[].class, String.class},
+                new Object[]{header, ".unknown"});
+        assertFalse(result);
+    }
+
+    @Test
+    @DisplayName("私有方法 - startsWith data短于magic返回false")
+    void testStartsWith_dataShorterThanMagic() throws Exception {
+        Boolean result = (Boolean) invokePrivate("startsWith",
+                new Class[]{byte[].class, byte[].class},
+                new Object[]{new byte[]{0x00, 0x00}, new byte[]{0x00, 0x00, 0x00, 0x00}});
+        assertFalse(result);
+    }
+
+    @Test
+    @DisplayName("私有方法 - startsWith data匹配magic返回true")
+    void testStartsWith_match() throws Exception {
+        Boolean result = (Boolean) invokePrivate("startsWith",
+                new Class[]{byte[].class, byte[].class},
+                new Object[]{new byte[]{0x42, 0x4D, 0x00, 0x00}, new byte[]{0x42, 0x4D}});
+        assertTrue(result);
+    }
+
+    @Test
+    @DisplayName("私有方法 - startsWith data不匹配magic返回false")
+    void testStartsWith_noMatch() throws Exception {
+        Boolean result = (Boolean) invokePrivate("startsWith",
+                new Class[]{byte[].class, byte[].class},
+                new Object[]{new byte[]{0x42, 0x4D, 0x00, 0x00}, new byte[]{(byte)0x89, 0x50}});
+        assertFalse(result);
+    }
+
+    @Test
+    @DisplayName("私有方法 - startsAt data长度不足返回false")
+    void testStartAt_dataTooShort() throws Exception {
+        Boolean result = (Boolean) invokePrivate("startsAt",
+                new Class[]{byte[].class, byte[].class, int.class},
+                new Object[]{new byte[]{0x00, 0x00, 0x00, 0x00}, new byte[]{0x66, 0x74, 0x79, 0x70}, 4});
+        assertFalse(result);
+    }
+
+    @Test
+    @DisplayName("私有方法 - startsAt 匹配返回true")
+    void testStartAt_match() throws Exception {
+        byte[] data = new byte[]{0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70};
+        byte[] magic = new byte[]{0x66, 0x74, 0x79, 0x70};
+        Boolean result = (Boolean) invokePrivate("startsAt",
+                new Class[]{byte[].class, byte[].class, int.class},
+                new Object[]{data, magic, 4});
+        assertTrue(result);
+    }
+
+    @Test
+    @DisplayName("私有方法 - startsAt 不匹配返回false")
+    void testStartAt_noMatch() throws Exception {
+        byte[] data = new byte[]{0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70};
+        byte[] magic = new byte[]{(byte)0x89, 0x50, 0x4E, 0x47};
+        Boolean result = (Boolean) invokePrivate("startsAt",
+                new Class[]{byte[].class, byte[].class, int.class},
+                new Object[]{data, magic, 4});
+        assertFalse(result);
+    }
+
+    @Test
+    @DisplayName("私有方法 - validateMagicNumber MOV不匹配(magic不匹配但长度足够)")
+    void testValidateMagicNumber_movNoMatch() throws Exception {
+        byte[] header = new byte[]{0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x00};
+        Boolean result = (Boolean) invokePrivate("validateMagicNumber",
+                new Class[]{byte[].class, String.class},
+                new Object[]{header, ".mov"});
+        assertFalse(result);
+    }
+
+    @Test
+    @DisplayName("私有方法 - validateMagicNumber MOV匹配成功")
+    void testValidateMagicNumber_movMatch() throws Exception {
+        byte[] header = new byte[]{0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70};
+        Boolean result = (Boolean) invokePrivate("validateMagicNumber",
+                new Class[]{byte[].class, String.class},
+                new Object[]{header, ".mov"});
+        assertTrue(result);
+    }
+
+    @Test
+    @DisplayName("私有方法 - validateMagicNumber GIF不匹配")
+    void testValidateMagicNumber_gifNoMatch() throws Exception {
+        byte[] header = new byte[]{0x47, 0x49, 0x46, 0x38, 0x00, 0x00, 0x00, 0x00};
+        Boolean result = (Boolean) invokePrivate("validateMagicNumber",
+                new Class[]{byte[].class, String.class},
+                new Object[]{header, ".gif"});
+        assertFalse(result);
+    }
+
+    @Test
+    @DisplayName("私有方法 - validateMagicNumber MP4不匹配")
+    void testValidateMagicNumber_mp4NoMatch() throws Exception {
+        byte[] header = new byte[]{0x00, 0x00, 0x00, 0x00, 0x66, 0x74, 0x79, 0x70};
+        Boolean result = (Boolean) invokePrivate("validateMagicNumber",
+                new Class[]{byte[].class, String.class},
+                new Object[]{header, ".mp4"});
+        assertFalse(result);
+    }
+
+    @Test
+    @DisplayName("私有方法 - readFileHeader 正常8字节")
+    void testReadFileHeader_normal() throws Exception {
+        byte[] data = new byte[]{0x42, 0x4D, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+        MockMultipartFile file = new MockMultipartFile("file", "test.bmp", "image/bmp", data);
+        byte[] result = (byte[]) invokePrivate("readFileHeader",
+                new Class[]{org.springframework.web.multipart.MultipartFile.class},
+                new Object[]{file});
+        assertNotNull(result);
+        assertEquals(8, result.length);
+    }
 }

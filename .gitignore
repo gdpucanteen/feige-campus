@@ -44,6 +44,11 @@ Desktop.ini
 .env.*.local
 application-local.yml
 application-prod.yml
+# G-3修复: 排除 SSL 证书文件（自签名和 Let's Encrypt 证书均不应提交到 Git）
+*.pem
+*.key
+*.crt
+*.csr
 
 # === Logs ===
 logs/

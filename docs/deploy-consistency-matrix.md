@@ -129,3 +129,7 @@
 | 13 | `docker/backup.sh` ES 备份使用 `http://localhost:9200` | ES 已启用 HTTPS (`xpack.security.http.ssl.enabled=true`)，改为 `https://localhost:9200` + `-k` 跳过自签证书 | `docker/backup.sh` |
 | 14 | `docker/nginx/nginx.conf` admin 限流注释 `突发20` 与实际 `burst=50` 不一致 | 修正注释为 `突发50`，与代码和蓝绿配置一致 | `docker/nginx/nginx.conf` |
 | 15 | `server/Dockerfile` JAVA_OPTS 默认值 `-Xms256m -Xmx512m` 与 docker-compose.yml `-Xms512m -Xmx1g` 不一致 | 统一为 `-Xms512m -Xmx1g`，与 Docker Compose 和 K8s ConfigMap 一致 | `server/Dockerfile` |
+| 16 | `.github/workflows/cd-k8s.yml` 逐个列出 manifest 文件，遗漏 `network-policy.yaml` 和 `backup-cronjob.yaml` | 改为使用 Kustomize overlay 路径，确保所有 base 资源一致部署 | `.github/workflows/cd-k8s.yml` |
+| 17 | `.env.example` 缺少 `WORKER_ID`/`SMS_ALIYUN_*`/`GRAFANA_ADMIN_PASSWORD` 等环境变量 | 补全所有 docker-compose.yml 和监控中引用的环境变量 | `.env.example` |
+| 18 | `.gitignore` 未排除 `.pem`/`.key`/`.crt` SSL 证书文件 | 添加排除规则，防止 SSL 证书泄露到 Git 仓库 | `.gitignore` |
+| 19 | K8s `backend-secret.yaml` 缺少 `ES_USERNAME` 环境变量 | 显式添加 `ES_USERNAME: "elastic"`，与 `application.yml` 默认值一致 | `k8s/base/backend-secret.yaml` |

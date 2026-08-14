@@ -40,6 +40,7 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 @Tag("unit")
+@SuppressWarnings("unchecked")
 class ContentServiceUnitTest extends MybatisPlusTestBase {
 
     @Mock

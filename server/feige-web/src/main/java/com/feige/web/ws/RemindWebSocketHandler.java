@@ -62,6 +62,7 @@ public class RemindWebSocketHandler extends TextWebSocketHandler {
     }
 
     @Override
+    @SuppressWarnings("unchecked")
     protected void handleTextMessage(WebSocketSession session, TextMessage message) {
         String userId = (String) session.getAttributes().get("userId");
         if (userId == null) return;

@@ -35,6 +35,7 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 @Tag("unit")
+@SuppressWarnings("unchecked")
 class CourseTableServiceUnitTest extends MybatisPlusTestBase {
 
     @Mock private CourseTableMapper courseTableMapper;

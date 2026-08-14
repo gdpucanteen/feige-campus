@@ -26,6 +26,7 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("组局控制器测试")
+@SuppressWarnings("unchecked")
 class PartyControllerTest {
 
     @Mock private PartyService partyService;
