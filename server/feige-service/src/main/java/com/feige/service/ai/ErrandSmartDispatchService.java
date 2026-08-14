@@ -135,7 +135,7 @@ public class ErrandSmartDispatchService {
     private Double getRiderRating(String riderId) {
         try {
             Object score = redisTemplate.opsForHash().get(RIDER_SCORE_KEY + riderId, "rating");
-            return score != null ? Double.valueOf(score.toString()) : 5.0;
+            return score != null ? Double.parseDouble(score.toString()) : 5.0;
         } catch (Exception e) {
             log.warn("获取骑手评分失败: riderId={}", riderId);
             return 5.0;
@@ -148,7 +148,7 @@ public class ErrandSmartDispatchService {
     private Integer getRiderActiveOrders(Integer schoolId, String riderId) {
         try {
             Object count = redisTemplate.opsForHash().get(RIDER_ORDER_COUNT_KEY + schoolId, riderId);
-            return count != null ? Integer.valueOf(count.toString()) : 0;
+            return count != null ? Integer.parseInt(count.toString()) : 0;
         } catch (Exception e) {
             log.warn("获取骑手订单数失败: riderId={}", riderId);
             return 0;

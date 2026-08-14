@@ -1,7 +1,7 @@
 package com.feige.web.controller.internal;
 
-import com.feige.api.client.ContentInternalClient;
-import com.feige.api.dto.ContentDTO;
+import com.feige.common.api.client.ContentInternalClient;
+import com.feige.common.api.dto.ContentDTO;
 import com.feige.service.domain.content.entity.Content;
 import com.feige.service.domain.content.service.ContentService;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -10,7 +10,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
 /**
- * Content 服务内部 API — 供其他微服务通过 Feign 调用
+ * Content 服务内部 API — 供同应用内其他模块调用
  */
 @Slf4j
 @RestController

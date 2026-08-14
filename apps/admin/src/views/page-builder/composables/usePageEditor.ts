@@ -8,12 +8,14 @@ import { pageBuilderApi, miniAppApi } from '@/api'
 import type { BlockData, TableRecord } from '@/api'
 import BlockRenderers from '../block-renderers.vue'
 import { useEditorHistory } from './useEditorHistory'
+import { useI18n } from 'vue-i18n'
 
 /**
  * 页面搭建编辑器核心 composable
  * 从 editor.vue 提取，集中管理编辑器状态、区块操作、持久化与发布逻辑。
  */
 export function usePageEditor() {
+  const { t } = useI18n()
   const route = useRoute()
   const router = useRouter()
 
@@ -164,11 +166,11 @@ export function usePageEditor() {
       selectedBlockId.value = null
       showTemplates.value = false
       pushHistory()
-      ElMessage.success('模板已应用')
+      ElMessage.success(t('模板已应用'))
     }
 
     if (blocks.value.length > 0) {
-      ElMessageBox.confirm('应用模板将清空当前内容，确定吗？', '提示', { type: 'warning' })
+      ElMessageBox.confirm(t('应用模板将清空当前内容，确定吗？'), t('提示'), { type: 'warning' })
         .then(doApply).catch(() => { /* user cancelled */ })
     } else {
       doApply()
@@ -196,12 +198,12 @@ export function usePageEditor() {
         hasUnsavedChanges.value = false
         autoSaved.value = false
       })
-    } catch { ElMessage.error('加载页面失败') }
+    } catch { ElMessage.error(t('加载页面失败')) }
   }
 
   const handleSave = async (): Promise<boolean> => {
-    if (!pageInfo.pageName) { ElMessage.warning('请输入页面名称'); return false }
-    if (!pageInfo.pageKey) { ElMessage.warning('请输入页面标识'); return false }
+if (!pageInfo.pageName) { ElMessage.warning(t('请输入页面名称')); return false }
+if (!pageInfo.pageKey) { ElMessage.warning(t('请输入页面标识')); return false }
     saving.value = true
     try {
       const data = await pageBuilderApi.save({
@@ -212,18 +214,18 @@ export function usePageEditor() {
         schema: JSON.stringify(blocks.value),
       })
       if (!pageInfo.id && (data as TableRecord)?.id) pageInfo.id = (data as TableRecord).id as string
-      ElMessage.success('保存成功')
+      ElMessage.success(t('保存成功'))
       autoSaved.value = true
       hasUnsavedChanges.value = false
       return true
-    } catch { ElMessage.error('保存失败'); return false } finally { saving.value = false }
+    } catch { ElMessage.error(t('保存失败')); return false } finally { saving.value = false }
   }
 
   /** 确保页面已保存（存在未保存更改时先静默自动保存） */
   const ensureSaved = async (): Promise<boolean> => {
     if (!hasUnsavedChanges.value && pageInfo.id) return true
     if (!pageInfo.pageName || !pageInfo.pageKey) {
-      ElMessage.warning('请先填写页面名称和页面标识')
+      ElMessage.warning(t('请先填写页面名称和页面标识'))
       return false
     }
     try {
@@ -239,7 +241,7 @@ export function usePageEditor() {
       hasUnsavedChanges.value = false
       return true
     } catch {
-      ElMessage.error('保存失败，请重试')
+      ElMessage.error(t('保存失败，请重试'))
       return false
     }
   }
@@ -249,9 +251,9 @@ export function usePageEditor() {
     if (hasUnsavedChanges.value) {
       try {
         await ElMessageBox.confirm(
-          '检测到未保存的更改，将自动保存后应用到小程序。是否继续？',
-          '应用到小程序',
-          { type: 'warning', confirmButtonText: '继续', cancelButtonText: '取消' },
+      t('检测到未保存的更改，将自动保存后应用到小程序。是否继续？'),
+      t('应用到小程序'),
+      { type: 'warning', confirmButtonText: t('继续'), cancelButtonText: t('取消') },
         )
       } catch { return }
     }
@@ -261,8 +263,8 @@ export function usePageEditor() {
     try {
       await pageBuilderApi.publish(pageInfo.id)
       await miniAppApi.publishPage(pageInfo.id)
-      ElMessage.success('已成功应用到小程序！')
-    } catch { ElMessage.error('应用到小程序失败') } finally { applyingMini.value = false }
+      ElMessage.success(t('已成功应用到小程序！'))
+    } catch { ElMessage.error(t('应用到小程序失败')) } finally { applyingMini.value = false }
   }
 
   /** 应用到 H5 — 自动保存后发布 */
@@ -270,9 +272,9 @@ export function usePageEditor() {
     if (hasUnsavedChanges.value) {
       try {
         await ElMessageBox.confirm(
-          '检测到未保存的更改，将自动保存后应用到 H5。是否继续？',
-          '应用到 H5',
-          { type: 'warning', confirmButtonText: '继续', cancelButtonText: '取消' },
+      t('检测到未保存的更改，将自动保存后应用到 H5。是否继续？'),
+      t('应用到 H5'),
+      { type: 'warning', confirmButtonText: t('继续'), cancelButtonText: t('取消') },
         )
       } catch { return }
     }
@@ -281,8 +283,8 @@ export function usePageEditor() {
     applyingH5.value = true
     try {
       await pageBuilderApi.publish(pageInfo.id)
-      ElMessage.success('已成功应用到 H5！')
-    } catch { ElMessage.error('应用到 H5 失败') } finally { applyingH5.value = false }
+      ElMessage.success(t('已成功应用到 H5！'))
+    } catch { ElMessage.error(t('应用到 H5 失败')) } finally { applyingH5.value = false }
   }
 
   const handlePreview = () => { previewVisible.value = true }

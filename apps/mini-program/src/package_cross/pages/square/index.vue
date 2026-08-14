@@ -44,9 +44,20 @@ import { contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
+interface SquareContent {
+  contentId: string
+  nickname?: string
+  schoolName?: string
+  title: string
+  content?: string
+  likeCount?: number
+  commentCount?: number
+  createTime?: string
+}
+
 const { t } = useI18n()
 const auth = useAuthStore()
-const contents = ref<any[]>([])
+const contents = ref<SquareContent[]>([])
 const loading = ref(true)
 const page = ref(1)
 const hasMore = ref(true)
@@ -70,7 +81,7 @@ const loadData = async (pageNum = 1) => {
   if (pageNum === 1) loading.value = true
   try {
     const res = await contentApi.getHome({ page: pageNum, pageSize: 10, schoolId: currentSchoolId.value, requestType: 'cross' })
-    contents.value = pageNum === 1 ? res.list : [...contents.value, ...res.list]
+    contents.value = pageNum === 1 ? res.list as unknown as SquareContent[] : [...contents.value, ...(res.list as unknown as SquareContent[])]
     hasMore.value = res.hasMore
     page.value = pageNum
   } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }

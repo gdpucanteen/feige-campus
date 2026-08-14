@@ -28,6 +28,7 @@ public class CourseImportController {
 
     @Operation(summary = "Excel导入课表")
     @PostMapping("/excel")
+    @com.feige.web.security.RateLimit(key = "user", limit = 3, window = 300, name = "course-import-excel")
     public CommonResult<List<Map<String, Object>>> importExcel(
             @RequestParam("file") MultipartFile file,
             HttpServletRequest request) {
@@ -48,6 +49,7 @@ public class CourseImportController {
 
     @Operation(summary = "JSON导入课表")
     @PostMapping("/json")
+    @com.feige.web.security.RateLimit(key = "user", limit = 3, window = 300, name = "course-import-json")
     public CommonResult<List<Map<String, Object>>> importJson(
             @RequestBody String json,
             HttpServletRequest request) {

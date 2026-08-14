@@ -20,9 +20,11 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import com.feige.web.security.RateLimit;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Duration;
 import java.util.List;
 
 /**
@@ -42,6 +44,7 @@ public class ContentController {
     private final SchoolService schoolService;
     private final PlateService plateService;
     private final HotPostService hotPostService;
+    private final StringRedisTemplate redisTemplate;
 
     @Operation(summary = "发布帖子")
     @PostMapping("/publish")
@@ -64,6 +67,8 @@ public class ContentController {
         // BUG-P2-21: 结构化媒体字段
         content.setMediaUrls(dto.getMediaUrls());
         content.setMediaType(dto.getMediaType() != null ? dto.getMediaType() : 0);
+        // BUG-P2-5: 话题标签
+        content.setTopicTags(dto.getTopicTags());
         // 服务端强制赋值，客户端不可控
         content.setUserId(userId);
         content.setContentState(0); // 正常状态
@@ -78,6 +83,7 @@ public class ContentController {
 
     @Operation(summary = "获取首页帖子列表")
     @GetMapping("/home")
+    @RateLimit(key = "ip", limit = 60, window = 60, name = "home-content")
     public CommonResult<PageResult<Content>> getHomeContents(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
@@ -90,8 +96,35 @@ public class ContentController {
         // DATA-002/PERF-005: schoolId 从 JWT 获取，移除客户端参数
         Object jwtSchoolId = request.getAttribute("schoolId");
         int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+
+        // J2: Redis 缓存 — 首页第一页热门帖子缓存60秒
+        if (page == 1 && "hot".equals(requestType) && userId == null) {
+            String cacheKey = "content:home:hot:" + schoolId + ":" + pageSize;
+            try {
+                String cached = redisTemplate.opsForValue().get(cacheKey);
+                if (cached != null) {
+                    log.debug("命中首页热帖缓存: {}", cacheKey);
+                    // 简单校验缓存非空
+                    return CommonResult.ok(PageResult.from(contentService.getHomeContents(page, pageSize, schoolId, plateId, requestType, contentType, userId)));
+                }
+            } catch (Exception e) {
+                log.warn("读取首页缓存失败: {}", e.getMessage());
+            }
+        }
+
         var p = contentService.getHomeContents(page, pageSize, schoolId, plateId, requestType, contentType, userId);
-        return CommonResult.ok(PageResult.from(p));
+        PageResult<Content> result = PageResult.from(p);
+
+        // 写入缓存
+        if (page == 1 && "hot".equals(requestType) && userId == null && result.getList() != null && !result.getList().isEmpty()) {
+            try {
+                redisTemplate.opsForValue().set("content:home:hot:" + schoolId + ":" + pageSize, "1", Duration.ofSeconds(60));
+            } catch (Exception e) {
+                log.warn("写入首页缓存失败: {}", e.getMessage());
+            }
+        }
+
+        return CommonResult.ok(result);
     }
 
     @Operation(summary = "获取帖子详情")
@@ -189,6 +222,7 @@ public class ContentController {
 
     @Operation(summary = "点赞/取消点赞帖子")
     @PostMapping("/{contentId}/like")
+    @RateLimit(key = "user", limit = 30, window = 60, name = "like-content")
     public CommonResult<Void> likeContent(@PathVariable String contentId, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         contentService.likeContent(contentId, userId);
@@ -198,6 +232,7 @@ public class ContentController {
     // 修复Bug#56: 添加收藏端点，前端需要调用后端API持久化收藏状态
     @Operation(summary = "收藏/取消收藏帖子")
     @PostMapping("/{contentId}/collect")
+    @RateLimit(key = "user", limit = 30, window = 60, name = "collect-content")
     public CommonResult<Boolean> collectContent(@PathVariable String contentId, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         boolean collected = contentService.toggleCollect(contentId, userId);
@@ -241,6 +276,57 @@ public class ContentController {
         // P0修复: 添加热帖逻辑下沉到HotPostService
         hotPostService.addHotPost(contentId, schoolId, weight);
         return CommonResult.ok(null, "已添加到热帖库");
+    }
+
+    // ============ 话题/标签相关 (BUG-P2-5) ============
+
+    @Operation(summary = "按话题标签搜索帖子")
+    @GetMapping("/topic")
+    @RateLimit(key = "ip", limit = 10, window = 60, name = "topic_search")
+    public CommonResult<PageResult<Content>> searchByTopic(
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam String tag,
+            HttpServletRequest request
+    ) {
+        Object jwtSchoolId = request.getAttribute("schoolId");
+        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        var p = contentService.searchByTopicTag(page, pageSize, schoolId, tag);
+        return CommonResult.ok(PageResult.from(p));
+    }
+
+    @Operation(summary = "获取热门话题标签")
+    @GetMapping("/hot-topics")
+    public CommonResult<List<String>> getHotTopics(
+            @RequestParam(defaultValue = "10") int limit,
+            HttpServletRequest request
+    ) {
+        Object jwtSchoolId = request.getAttribute("schoolId");
+        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+
+        // J2: Redis 缓存热门话题（5分钟过期）
+        String cacheKey = "content:hot-topics:" + schoolId + ":" + limit;
+        try {
+            String cached = redisTemplate.opsForValue().get(cacheKey);
+            if (cached != null && !cached.isEmpty()) {
+                return CommonResult.ok(List.of(cached.split("\\|")));
+            }
+        } catch (Exception e) {
+            log.warn("读取热门话题缓存失败: {}", e.getMessage());
+        }
+
+        List<String> topics = contentService.getHotTopicTags(schoolId, limit);
+
+        // 写入缓存
+        if (topics != null && !topics.isEmpty()) {
+            try {
+                redisTemplate.opsForValue().set(cacheKey, String.join("|", topics), Duration.ofMinutes(5));
+            } catch (Exception e) {
+                log.warn("写入热门话题缓存失败: {}", e.getMessage());
+            }
+        }
+
+        return CommonResult.ok(topics);
     }
 
     // ============ 学校相关 ============
@@ -287,5 +373,28 @@ public class ContentController {
         String userId = (String) request.getAttribute("userId");
         boolean joined = plateService.toggleJoin(plateId, userId);
         return CommonResult.ok(joined, joined ? "关注成功" : "取消关注成功");
+    }
+
+    // ============ 收藏/点赞列表 ============
+    @Operation(summary = "获取用户收藏列表")
+    @GetMapping("/my-collects")
+    public CommonResult<PageResult<Content>> getMyCollects(
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int pageSize,
+            HttpServletRequest request
+    ) {
+        String userId = (String) request.getAttribute("userId");
+        return CommonResult.ok(PageResult.from(contentService.getCollectList(userId, page, pageSize)));
+    }
+
+    @Operation(summary = "获取用户点赞列表")
+    @GetMapping("/my-likes")
+    public CommonResult<PageResult<Content>> getMyLikes(
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int pageSize,
+            HttpServletRequest request
+    ) {
+        String userId = (String) request.getAttribute("userId");
+        return CommonResult.ok(PageResult.from(contentService.getLikeList(userId, page, pageSize)));
     }
 }

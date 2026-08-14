@@ -96,7 +96,20 @@
       "todayActive": "本日アクティブ",
       "todayRecharge": "本日チャージ",
       "totalTokens": "総トークン数",
-      "loadFailed": "監視データの読み込みに失敗"
+      "loadFailed": "監視データの読み込みに失敗",
+      "alertThreshold": "アラート閾値",
+      "thresholdConfig": "アラート閾値設定",
+      "thresholdDesc": "システムリソースの警告および重大閾値を設定します。閾値を超えると監視ページにアラートが表示されます。",
+      "warnThreshold": "警告閾値 (%)",
+      "criticalThreshold": "重大閾値 (%)",
+      "criticalAlert": "重大アラート：システムリソース使用率が重大閾値を超えました。至急対応してください！",
+      "warningAlert": "警告：一部のシステムリソースが警告閾値を超えています。",
+      "critical": "重大",
+      "warning": "警告",
+      "cpuWarnError": "CPU警告閾値は重大閾値より小さくする必要があります",
+      "memWarnError": "メモリ警告閾値は重大閾値より小さくする必要があります",
+      "diskWarnError": "ディスク警告閾値は重大閾値より小さくする必要があります",
+      "thresholdSaveSuccess": "アラート閾値の保存に成功しました"
     },
     "announcement": {
       "manage": "お知らせ管理",

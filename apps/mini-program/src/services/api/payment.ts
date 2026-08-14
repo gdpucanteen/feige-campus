@@ -42,7 +42,7 @@ export const paymentApi = {
    * 金额服务端为准: SECONDHAND 从商品表查询，RECHARGE/ADMIRE 用户指定(服务端校验)
    */
   create: (params: CreatePaymentParams) =>
-    request<WxPayParams>({ url: '/v1/payment/create', method: 'POST', data: params }),
+    request<WxPayParams>({ url: '/v1/payment/create', method: 'POST', data: { ...params } }),
 
   /**
    * T5.2: 二手支付快捷方法 — bizType=SECONDHAND，仅传 bizId(=secondHandId)

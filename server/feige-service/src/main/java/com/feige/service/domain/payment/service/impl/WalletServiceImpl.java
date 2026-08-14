@@ -9,18 +9,29 @@ import com.feige.service.domain.errand.entity.ErrandRider;
 import com.feige.service.domain.errand.entity.RiderBalanceRecord;
 import com.feige.service.domain.errand.service.RiderBalanceRecordService;
 import com.feige.service.domain.errand.service.ErrandRiderService;
+import com.feige.service.domain.payment.entity.PayRecord;
+import com.feige.service.domain.payment.mapper.PayRecordMapper;
+import com.feige.service.domain.payment.service.UserWalletService;
 import com.feige.service.domain.payment.service.WalletService;
+import com.feige.service.domain.user.service.UserService;
+import com.feige.service.config.WeChatPayConfig;
+import com.feige.common.utils.IdUtils;
+import com.feige.common.enums.PayState;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
-import com.feige.common.utils.IdUtils;
 
 /**
  * 钱包Service实现 — 骑手余额/提现管理
+ *
+ * P1-T1.4: 提现改为两阶段（冻结→微信转账→确认/解冻），调用微信商家转账APIBPI
+ * P1-T1.5: addBalanceInternal 改为写入用户通用钱包，不再寄生骑手表
  */
 @Slf4j
 @Service
@@ -29,6 +40,12 @@ public class WalletServiceImpl implements WalletService {
 
     private final ErrandRiderService errandRiderService;
     private final RiderBalanceRecordService riderBalanceRecordService;
+    private final UserWalletService userWalletService;
+    private final WeChatPayConfig weChatPayConfig;
+    private final PayRecordMapper payRecordMapper;
+    private final UserService userService;
+
+    // ==================== 骑手余额（骑手接单收入专用） ====================
 
     @Override
     public BigDecimal getBalance(String userId) {
@@ -43,8 +60,6 @@ public class WalletServiceImpl implements WalletService {
         ErrandRider rider = errandRiderService.getRiderByUserId(userId);
         if (rider == null) throw new BusinessException(ErrorCode.NOT_FOUND, "骑手信息不存在");
 
-        // 修复 H2/S8: 使用原子SQL更新余额，防止并发Lost Update
-        // Bug#93修复: IService.update(Wrapper)返回boolean而非int，改用baseMapper.update获取影响行数
         int affected = errandRiderService.getBaseMapper().update(null, new LambdaUpdateWrapper<ErrandRider>()
                 .eq(ErrandRider::getId, rider.getId())
                 .setSql("balance = balance + {0}", amount)
@@ -56,13 +71,10 @@ public class WalletServiceImpl implements WalletService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "余额更新失败");
         }
 
-        // BUG-P2-15修复: CAS更新后重新查询骑手记录，获取准确的最新余额作为 balanceAfter
-        // 原实现直接用旧余额+变更值计算，并发场景下 balanceAfter 记录不准
         ErrandRider updatedRider = errandRiderService.getRiderByUserId(userId);
         BigDecimal newBalance = updatedRider != null && updatedRider.getBalance() != null
                 ? updatedRider.getBalance() : BigDecimal.ZERO;
 
-        // 记录流水
         RiderBalanceRecord record = new RiderBalanceRecord();
         record.setId(IdUtils.generateId());
         record.setRiderId(rider.getId());
@@ -79,13 +91,20 @@ public class WalletServiceImpl implements WalletService {
         log.info("骑手收入: userId={}, amount={}, balance={}", userId, amount, newBalance);
     }
 
+    // ==================== 提现（P1-T1.4: 两阶段+微信转账API） ====================
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public RiderBalanceRecord withdraw(String userId, BigDecimal amount, String description) {
-        // BUG修复: 校验提现金额必须大于0，防止负数提现(负数会绕过余额检查并增加余额)
+        // 金额校验
         if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "提现金额必须大于0");
         }
+        // 单笔限额
+        if (amount.compareTo(new BigDecimal("10000")) > 0) {
+            throw new BusinessException(ErrorCode.WITHDRAW_LIMIT, "单次提现金额不能超过10000元");
+        }
+
         ErrandRider rider = errandRiderService.getRiderByUserId(userId);
         if (rider == null) throw new BusinessException(ErrorCode.NOT_FOUND, "骑手信息不存在");
         if (rider.getAuditState() == null || rider.getAuditState() != 1) {
@@ -95,47 +114,150 @@ public class WalletServiceImpl implements WalletService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "骑手已被封禁");
         }
         if (rider.getBalance() == null || rider.getBalance().compareTo(amount) < 0) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "余额不足");
+            throw new BusinessException(ErrorCode.INSUFFICIENT_BALANCE, "余额不足");
         }
-        // 原子扣减余额 (修复: 使用 setSql 原子操作，配合 ge 条件防透支)
-        // Bug#93修复: IService.update(Wrapper)返回boolean而非int，改用baseMapper.update获取影响行数
+
+        // === 阶段1: 冻结余额（CAS原子扣减 + 记录提现单） ===
+        String outDetailNo = "WD_" + IdUtils.generateId();
         int updated = errandRiderService.getBaseMapper().update(null, new LambdaUpdateWrapper<ErrandRider>()
                 .eq(ErrandRider::getId, rider.getId())
                 .ge(ErrandRider::getBalance, amount)
                 .setSql("balance = balance - {0}", amount)
                 .set(ErrandRider::getUpdateTime, LocalDateTime.now()));
-
         if (updated == 0) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "余额不足（并发扣款失败）");
+            throw new BusinessException(ErrorCode.INSUFFICIENT_BALANCE, "余额不足（并发扣款失败）");
         }
 
-        // BUG-P2-15修复: CAS更新后重新查询骑手记录，获取准确的最新余额作为 balanceAfter
+        // 创建提现记录（PayRecord，状态=退款中/提现中）
+        PayRecord transferRecord = new PayRecord()
+                .setUserId(userId)
+                .setOrderNum(outDetailNo)
+                .setAmount(amount)
+                .setPayType("WECHAT_TRANSFER")
+                .setPayState(PayState.REFUNDING.getCode()) // 退款中=提现处理中
+                .setOrderType("WITHDRAW")
+                .setRefundNum(outDetailNo)
+                .setCreateTime(LocalDateTime.now())
+                .setUpdateTime(LocalDateTime.now());
+        payRecordMapper.insert(transferRecord);
+
+        // 记录骑手流水
         ErrandRider updatedRider = errandRiderService.getRiderByUserId(userId);
         BigDecimal newBalance = updatedRider != null && updatedRider.getBalance() != null
                 ? updatedRider.getBalance() : BigDecimal.ZERO;
 
-        // 记录流水
         RiderBalanceRecord record = new RiderBalanceRecord();
         record.setId(IdUtils.generateId());
         record.setRiderId(rider.getId());
         record.setUserId(userId);
         record.setChangeType(2); // 提现
-        record.setAmount(amount.negate()); // 提现为负
+        record.setAmount(amount.negate());
         record.setBalanceAfter(newBalance);
-        record.setDescription(description != null ? description : "骑手提现");
+        record.setDescription(description != null ? description : "骑手提现(处理中)");
         record.setCreateTime(LocalDateTime.now());
         record.setUpdateTime(LocalDateTime.now());
         riderBalanceRecordService.save(record);
 
-        log.info("骑手提现: userId={}, amount={}, balance={}", userId, amount, newBalance);
+        log.info("骑手提现阶段1(冻结)完成: userId={}, amount={}, outDetailNo={}", userId, amount, outDetailNo);
+
+        // === 阶段2: 调用微信商家转账API ===
+        try {
+            callWeChatTransfer(userId, outDetailNo, amount, rider);
+            // 转账成功: 确认冻结出账
+            int confirmAffected = payRecordMapper.update(null,
+                    new LambdaUpdateWrapper<PayRecord>()
+                            .eq(PayRecord::getOrderNum, outDetailNo)
+                            .eq(PayRecord::getPayState, PayState.REFUNDING.getCode())
+                            .set(PayRecord::getPayState, PayState.TRANSFERRED.getCode())
+                            .set(PayRecord::getUpdateTime, LocalDateTime.now()));
+            if (confirmAffected > 0) {
+                log.info("骑手提现成功(转账完成): userId={}, amount={}, outDetailNo={}", userId, amount, outDetailNo);
+            }
+        } catch (Exception e) {
+            log.error("微信转账失败，解冻余额: userId={}, amount={}, outDetailNo={}, err={}",
+                    userId, amount, outDetailNo, e.getMessage(), e);
+            // 转账失败: 回滚解冻
+            errandRiderService.getBaseMapper().update(null, new LambdaUpdateWrapper<ErrandRider>()
+                    .eq(ErrandRider::getId, rider.getId())
+                    .setSql("balance = balance + {0}", amount)
+                    .set(ErrandRider::getUpdateTime, LocalDateTime.now()));
+
+            payRecordMapper.update(null,
+                    new LambdaUpdateWrapper<PayRecord>()
+                            .eq(PayRecord::getOrderNum, outDetailNo)
+                            .eq(PayRecord::getPayState, PayState.REFUNDING.getCode())
+                            .set(PayRecord::getPayState, PayState.PAID.getCode())
+                            .set(PayRecord::getUpdateTime, LocalDateTime.now()));
+
+            throw new BusinessException(ErrorCode.PAYMENT_FAILED, "提现失败: " + e.getMessage());
+        }
+
         return record;
     }
 
+    /**
+     * P1-T1.4: 调用微信商家转账API
+     * 使用 wechatpay-java SDK 的 TransferBatchService 发起转账到零钱
+     */
+    private void callWeChatTransfer(String userId, String outDetailNo, BigDecimal amount, ErrandRider rider) throws Exception {
+        com.wechat.pay.java.core.Config config = weChatPayConfig.getSdkConfig();
+        if (config == null) {
+            throw new BusinessException(ErrorCode.PAYMENT_FAILED, "微信支付未配置，无法发起转账");
+        }
+
+        // 金额转分
+        long totalFen = amount.multiply(new BigDecimal("100")).setScale(0, RoundingMode.HALF_UP).longValueExact();
+        if (totalFen <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "转账金额必须大于0");
+        }
+
+        String outBatchNo = "BATCH_" + outDetailNo;
+
+        try {
+            // 使用 SDK 的 TransferBatchService 发起商家转账
+            com.wechat.pay.java.service.transferbatch.TransferBatchService transferService =
+                    new com.wechat.pay.java.service.transferbatch.TransferBatchService.Builder().config(config).build();
+
+            com.wechat.pay.java.service.transferbatch.model.InitiateBatchTransferRequest batchRequest =
+                    new com.wechat.pay.java.service.transferbatch.model.InitiateBatchTransferRequest();
+            batchRequest.setAppid(System.getProperty("wechat.miniapp.appid", ""));
+            batchRequest.setOutBatchNo(outBatchNo);
+            batchRequest.setBatchName("骑手提现");
+            batchRequest.setBatchRemark("用户提现 " + amount + " 元");
+            batchRequest.setTotalAmount(totalFen);
+            batchRequest.setTotalNum(1);
+
+            com.wechat.pay.java.service.transferbatch.model.TransferDetailInput detail =
+                    new com.wechat.pay.java.service.transferbatch.model.TransferDetailInput();
+            detail.setOutDetailNo(outDetailNo);
+            detail.setTransferAmount(totalFen);
+            detail.setTransferRemark("骑手提现");
+            // P1-T1.4修复: 使用用户openId而非userId发起转账
+            com.feige.service.domain.user.entity.User user = userService.getPublicUserInfo(userId);
+            if (user == null || !StringUtils.hasText(user.getOpenId())) {
+                throw new BusinessException(ErrorCode.USER_NOT_FOUND, "用户不存在或未绑定微信");
+            }
+            detail.setOpenid(user.getOpenId());
+            batchRequest.setTransferDetailList(java.util.Collections.singletonList(detail));
+
+            transferService.initiateBatchTransfer(batchRequest);
+            log.info("微信转账API调用成功: outBatchNo={}, outDetailNo={}, amount={}", outBatchNo, outDetailNo, amount);
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("微信转账API调用失败: outDetailNo={}, err={}", outDetailNo, e.getMessage(), e);
+            throw new Exception("微信转账失败: " + e.getMessage(), e);
+        }
+    }
+
+    // ==================== 余额流水 ====================
+
     @Override
     public Page<RiderBalanceRecord> pageRecords(int page, int pageSize, String userId) {
-        // 通过 errand 上下文服务调用，避免跨上下文访问 RiderBalanceRecordMapper
         return riderBalanceRecordService.pageByUser(page, pageSize, userId);
     }
+
+    // ==================== 管理员调整余额 ====================
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -149,7 +271,6 @@ public class WalletServiceImpl implements WalletService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "调整后余额不能为负");
         }
 
-        // 修复: 并发防透支 — 如果是扣减(amount<0)，SQL层面添加 balance >= |amount| 条件
         LambdaUpdateWrapper<ErrandRider> updateWrapper = new LambdaUpdateWrapper<ErrandRider>()
                 .eq(ErrandRider::getId, rider.getId())
                 .setSql("balance = balance + {0}", amount)
@@ -157,13 +278,11 @@ public class WalletServiceImpl implements WalletService {
         if (amount.compareTo(BigDecimal.ZERO) < 0) {
             updateWrapper.ge(ErrandRider::getBalance, amount.negate());
         }
-        // SVC-008修复: 使用 baseMapper.update() 返回 int 影响行数，而非 IService.update() 返回 boolean
         int affected = errandRiderService.getBaseMapper().update(null, updateWrapper);
         if (affected == 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "余额更新失败（并发冲突）");
         }
 
-        // BUG-P2-15修复: CAS更新后重新查询骑手记录，获取准确的最新余额
         ErrandRider updatedRider = errandRiderService.getRiderByUserId(userId);
         BigDecimal actualBalance = updatedRider != null && updatedRider.getBalance() != null
                 ? updatedRider.getBalance() : newBalance;
@@ -183,64 +302,101 @@ public class WalletServiceImpl implements WalletService {
         log.info("管理员调整余额: userId={}, amount={}, balance={}, operator={}", userId, amount, actualBalance, operatorId);
     }
 
+    // ==================== P1-T1.5: 内部余额入账（写入用户通用钱包，不再寄生骑手表） ====================
+
     /**
-     * 2.2修复: 内部余额入账 — 供支付回调等系统内部调用
-     * 不需要ADMIN权限，changeType=5(充值入账)
+     * P1-T1.5 重写: 内部余额入账改为写入用户通用钱包(UserWallet)
+     * 替代旧的骑手钱包寄生写法(changeType=5)，非骑手用户也能入账
+     *
+     * @param source 来源标记，用于决定 changeType:
+     *               SYSTEM_PAY_CALLBACK → 充值入账(changeType=1)
+     *               SECONDHAND_ESCROW / SECONDHAND_ESCROW_AUTO → 二手放款(changeType=2)
+     *               ADMIRE_SETTLE → 赞赏结算(changeType=3)
+     *               其他 → 充值入账(changeType=1)
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void addBalanceInternal(String userId, BigDecimal amount, String description, String source) {
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "入账金额必须大于0");
+        }
+
+        int changeType = determineChangeType(source);
+        String fullDescription = buildDescription(description, source);
+
+        userWalletService.addBalance(userId, amount, changeType, null, fullDescription);
+        log.info("用户钱包入账(P1-T1.5): userId={}, amount={}, source={}, changeType={}", userId, amount, source, changeType);
+    }
+
+    private int determineChangeType(String source) {
+        if (source == null) return 1; // 默认充值
+        return switch (source) {
+            case "SECONDHAND_ESCROW", "SECONDHAND_ESCROW_AUTO" -> 2; // 二手放款
+            case "ADMIRE_SETTLE" -> 3; // 赞赏结算
+            default -> 1; // 充值入账
+        };
+    }
+
+    private String buildDescription(String description, String source) {
+        String desc = description != null ? description : "";
+        String src = StringUtils.hasText(source) ? source : "UNKNOWN";
+        return desc + " (来源: " + src + ")";
+    }
+
+    // ==================== P1-T1.4: 骑手余额退回（提现失败专用） ====================
+
+    /**
+     * P1-T1.4: 骑手余额退回 — 写入 ErrandRider.balance
+     * 专门用于提现回调失败时退回骑手余额（不写 UserWallet）
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void restoreRiderBalance(String userId, BigDecimal amount, String description) {
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "退回金额必须大于0");
+        }
         ErrandRider rider = errandRiderService.getRiderByUserId(userId);
         if (rider == null) {
-            log.warn("内部余额入账失败(用户未注册骑手): userId={}, amount={}, source={}", userId, amount, source);
+            log.warn("骑手余额退回失败(用户未注册骑手): userId={}, amount={}", userId, amount);
             throw new BusinessException(ErrorCode.NOT_FOUND, "骑手信息不存在");
         }
 
-        BigDecimal currentBalance = rider.getBalance() != null ? rider.getBalance() : BigDecimal.ZERO;
-        BigDecimal newBalance = currentBalance.add(amount);
-        if (newBalance.compareTo(BigDecimal.ZERO) < 0) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "调整后余额不能为负");
-        }
-
-        // SVC-008修复: 使用 baseMapper.update() 返回 int 影响行数，而非 IService.update() 返回 boolean
         int affected = errandRiderService.getBaseMapper().update(null, new LambdaUpdateWrapper<ErrandRider>()
                 .eq(ErrandRider::getId, rider.getId())
                 .setSql("balance = balance + {0}", amount)
                 .set(ErrandRider::getUpdateTime, LocalDateTime.now()));
         if (affected == 0) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "余额入账失败");
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "骑手余额退回失败");
         }
 
-        // BUG-P2-15修复: CAS更新后重新查询骑手记录，获取准确的最新余额
         ErrandRider updatedRider = errandRiderService.getRiderByUserId(userId);
-        BigDecimal actualBalance = updatedRider != null && updatedRider.getBalance() != null
-                ? updatedRider.getBalance() : newBalance;
+        BigDecimal newBalance = updatedRider != null && updatedRider.getBalance() != null
+                ? updatedRider.getBalance() : BigDecimal.ZERO;
 
         RiderBalanceRecord record = new RiderBalanceRecord();
         record.setId(IdUtils.generateId());
         record.setRiderId(rider.getId());
         record.setUserId(userId);
-        record.setChangeType(5); // 充值入账
+        record.setChangeType(6); // 提现失败退回
         record.setAmount(amount);
-        record.setBalanceAfter(actualBalance);
-        record.setDescription("充值入账: " + (description != null ? description : "") + " (来源: " + source + ")");
+        record.setBalanceAfter(newBalance);
+        record.setDescription(description != null ? description : "提现失败退回余额");
         record.setCreateTime(LocalDateTime.now());
         record.setUpdateTime(LocalDateTime.now());
         riderBalanceRecordService.save(record);
 
-        log.info("内部余额入账: userId={}, amount={}, balance={}, source={}", userId, amount, actualBalance, source);
+        log.info("骑手余额退回: userId={}, amount={}, balance={}", userId, amount, newBalance);
     }
 
+    // ==================== 收益排行 ====================
+
     @Override
-    public Page<ErrandRider> getProfitRanking(
-            Integer schoolId, int page, int pageSize) {
+    public Page<ErrandRider> getProfitRanking(Integer schoolId, int page, int pageSize) {
         Page<ErrandRider> p = new Page<>(page, pageSize);
         LambdaQueryWrapper<ErrandRider> wrapper = new LambdaQueryWrapper<ErrandRider>()
                 .eq(ErrandRider::getAuditState, 1)
                 .eq(ErrandRider::getIsBanned, 0)
                 .gt(ErrandRider::getTotalIncome, 0);
-        // 修复: schoolId 过滤条件缺失导致跨校数据泄露
-        // SEC-014修复: schoolId > 0 时才过滤，schoolId=0 不匹配任何学校
         if (schoolId != null && schoolId > 0) {
             wrapper.eq(ErrandRider::getSchoolId, schoolId);
         }

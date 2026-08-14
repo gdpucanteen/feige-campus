@@ -182,4 +182,86 @@ class PersonalizedRecommendationServiceUnitTest {
         assertNotNull(result);
         assertTrue(result.isEmpty());
     }
+
+    @Test
+    @DisplayName("内容相似召回: 用户有历史 → 板块匹配返回内容")
+    void testContentSimilarity_withHistory() {
+        // 用户有浏览历史
+        when(setOperations.members("feige:user:history:3333"))
+            .thenReturn(new HashSet<>(Set.of("801")));
+        // 801对应的板块ID
+        when(valueOperations.get("feige:content:plate:801")).thenReturn("plate_1");
+        // 板块下的内容
+        when(listOperations.range("feige:plate:content:plate_1", 0, 99))
+            .thenReturn(List.of("802", "803"));
+        // 协同过滤无数据
+        when(listOperations.range("feige:cf:recommend:3333", 0, 99)).thenReturn(Collections.emptyList());
+        // 热帖无数据
+        when(zSetOperations.reverseRange("feige:hot:content", 0, 49)).thenReturn(Collections.emptySet());
+        // 关注流无数据
+        when(setOperations.members("feige:follow:3333")).thenReturn(Collections.emptySet());
+
+        List<Long> result = service.recommend(3333L, 0, 10);
+
+        assertNotNull(result);
+        // 801在历史中被过滤, 802和803应该出现在结果中
+        assertTrue(result.contains(802L) || result.contains(803L));
+    }
+
+    @Test
+    @DisplayName("分页: 第二页返回不同结果")
+    void testPagination_secondPage() {
+        when(setOperations.members("feige:user:history:4444")).thenReturn(Collections.emptySet());
+        when(listOperations.range("feige:cf:recommend:4444", 0, 99)).thenReturn(Collections.emptyList());
+        // 热帖返回3条
+        Set<Object> hotItems = new LinkedHashSet<>(List.of("901", "902", "903"));
+        when(zSetOperations.reverseRange("feige:hot:content", 0, 49)).thenReturn(hotItems);
+        when(setOperations.members("feige:follow:4444")).thenReturn(Collections.emptySet());
+        // 设置确定性的热度分，避免 Math.random 导致排序不稳定
+        when(valueOperations.get("feige:content:hotscore:901")).thenReturn(3.0);
+        when(valueOperations.get("feige:content:hotscore:902")).thenReturn(2.0);
+        when(valueOperations.get("feige:content:hotscore:903")).thenReturn(1.0);
+
+        // 第一页取1条
+        List<Long> page1 = service.recommend(4444L, 0, 1);
+        // 第二页取1条
+        List<Long> page2 = service.recommend(4444L, 1, 1);
+
+        assertNotNull(page1);
+        assertNotNull(page2);
+        assertEquals(1, page1.size());
+        // 第二页应该有结果且与第一页不同
+        if (!page2.isEmpty()) {
+            assertNotEquals(page1.get(0), page2.get(0));
+        }
+    }
+
+    @Test
+    @DisplayName("Redis异常: 协同过滤召回失败不抛出异常")
+    void testRedisException_noThrow() {
+        when(setOperations.members("feige:user:history:2222"))
+            .thenThrow(new RuntimeException("Redis连接失败"));
+        when(listOperations.range("feige:cf:recommend:2222", 0, 99))
+            .thenThrow(new RuntimeException("Redis连接失败"));
+        when(zSetOperations.reverseRange("feige:hot:content", 0, 49))
+            .thenThrow(new RuntimeException("Redis连接失败"));
+        when(setOperations.members("feige:follow:2222"))
+            .thenThrow(new RuntimeException("Redis连接失败"));
+
+        assertDoesNotThrow(() -> service.recommend(2222L, 0, 10));
+    }
+
+    @Test
+    @DisplayName("recordUserView: 正常记录用户浏览")
+    void testRecordUserView_normal() {
+        when(redisTemplate.opsForSet()).thenReturn(setOperations);
+        assertDoesNotThrow(() -> service.recordUserView(8888L, 1001L));
+    }
+
+    @Test
+    @DisplayName("recordUserView: Redis异常不抛出")
+    void testRecordUserView_redisException_noThrow() {
+        when(redisTemplate.opsForSet()).thenThrow(new RuntimeException("Redis连接失败"));
+        assertDoesNotThrow(() -> service.recordUserView(9999L, 2002L));
+    }
 }

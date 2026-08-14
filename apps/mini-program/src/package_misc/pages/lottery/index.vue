@@ -39,10 +39,22 @@ import CustomNavBar from '@/components/CustomNavBar.vue'
 import { lotteryApi } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
+interface PrizeItem {
+  id: string
+  name: string
+  icon?: string
+}
+
+interface LotteryRecord {
+  id: number
+  prizeName: string
+  createTime: string
+}
+
 const { t } = useI18n()
 // 修复V7: useRouter() 在 Taro 中只在 useLoad 回调内可用，顶层调用可能取空值
 const lotteryId = ref('')
-const prizes = ref<any[]>([
+const prizes = ref<PrizeItem[]>([
   { id: '1', name: t('一等奖'), icon: '🏆' },
   { id: '2', name: t('二等奖'), icon: '🥈' },
   { id: '3', name: t('三等奖'), icon: '🥉' },
@@ -53,7 +65,7 @@ const prizes = ref<any[]>([
 const chances = ref(3)
 const spinning = ref(false)
 const rotation = ref(0)
-const records = ref<any[]>([])
+const records = ref<LotteryRecord[]>([])
 
 useLoad((options) => {
   // 修复V7: 从 useLoad 回调的 options 中获取路由参数
@@ -67,7 +79,7 @@ const loadLottery = async () => {
       lotteryApi.prizes(lotteryId.value),
       lotteryApi.checkParticipated(lotteryId.value).catch(() => ({ participated: false })),
     ])
-    if (prizeList && prizeList.length > 0) prizes.value = prizeList
+    if (prizeList && prizeList.length > 0) prizes.value = prizeList as unknown as PrizeItem[]
     if (participated.participated) chances.value = 0
   } catch (e) { console.warn('加载抽奖详情失败', e) }
 }
@@ -77,7 +89,7 @@ const draw = async () => {
   spinning.value = true
   try {
     const res = await lotteryApi.draw(lotteryId.value)
-    const winIdx = prizes.value.findIndex(p => p.id === res?.prizeId)
+    const winIdx = prizes.value.findIndex(p => p.id === (res?.prizeId as string))
     const targetAngle = winIdx >= 0 ? (360 / prizes.value.length) * winIdx : 0
     rotation.value += 360 * 5 + (360 - targetAngle)
     chances.value--
@@ -85,8 +97,8 @@ const draw = async () => {
     setTimeout(() => {
       spinning.value = false
       if (res?.prizeName) {
-        records.value.unshift({ id: Date.now(), prizeName: res.prizeName, createTime: new Date().toLocaleString() })
-        Taro.showModal({ title: t('🎉 恭喜中奖'), content: `你获得了「${res.prizeName}」`, showCancel: false })
+        records.value.unshift({ id: Date.now(), prizeName: res.prizeName as string, createTime: new Date().toLocaleString() })
+        Taro.showModal({ title: t('🎉 恭喜中奖'), content: `你获得了「${res.prizeName as string}」`, showCancel: false })
       } else {
         Taro.showToast({ title: t('谢谢参与'), icon: 'none' })
       }

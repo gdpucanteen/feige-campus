@@ -7,7 +7,7 @@ export const partyApi = {
   list: (params: Record<string, string | number | boolean | undefined>) =>
     request<PageResult<unknown>>({ url: '/v1/party/list', params }),
   detail: (id: string | number) =>
-    request<unknown>({ url: `/v1/party/${id}` }),
+    request<Record<string, unknown>>({ url: `/v1/party/${id}` }),
   join: (id: string) =>
     request<void>({ url: `/v1/party/${id}/join`, method: 'POST' }),
   leave: (id: string) =>

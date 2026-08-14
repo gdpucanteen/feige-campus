@@ -73,6 +73,12 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/views/users/roles.vue'),
         meta: { title: '角色管理', i18nKey: 'admin.menu.roles', icon: 'UserFilled' },
       },
+      {
+        path: 'verification-review',
+        name: 'VerificationReview',
+        component: () => import('@/views/users/verification-review.vue'),
+        meta: { title: '认证审核', i18nKey: 'admin.menu.verificationReview', icon: 'CircleCheck', roles: ['admin'] },
+      },
     ],
   },
   {
@@ -149,12 +155,6 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '打卡管理', i18nKey: 'admin.menu.clockIn', icon: 'Calendar' },
       },
       {
-        path: 'blind-box',
-        name: 'BlindBoxManage',
-        component: () => import('@/views/business/blind-box.vue'),
-        meta: { title: '盲盒管理', i18nKey: 'admin.menu.blindBox', icon: 'Box' },
-      },
-      {
         path: 'seven-day',
         name: 'SevenDayManage',
         component: () => import('@/views/business/seven-day.vue'),
@@ -183,6 +183,49 @@ export const routes: RouteRecordRaw[] = [
         name: 'WalletManage',
         component: () => import('@/views/business/wallet.vue'),
         meta: { title: '钱包管理', i18nKey: 'admin.menu.wallet', icon: 'Wallet', roles: ['admin'] },
+      },
+      // E-1~E-7: 新增7个管理页面
+      {
+        path: 'activity',
+        name: 'ActivityManage',
+        component: () => import('@/views/business/activity.vue'),
+        meta: { title: '活动管理', i18nKey: 'admin.menu.activity', icon: 'Calendar' },
+      },
+      {
+        path: 'invite-lottery',
+        name: 'InviteLotteryManage',
+        component: () => import('@/views/business/invite-lottery.vue'),
+        meta: { title: '邀请码抽奖', i18nKey: 'admin.menu.inviteLottery', icon: 'Trophy' },
+      },
+      {
+        path: 'ad-manage',
+        name: 'AdManage',
+        component: () => import('@/views/business/ad-manage.vue'),
+        meta: { title: '广告管理', i18nKey: 'admin.menu.adManage', icon: 'Advertisement' },
+      },
+      {
+        path: 'exam',
+        name: 'ExamManage',
+        component: () => import('@/views/business/exam.vue'),
+        meta: { title: '题库管理', i18nKey: 'admin.menu.exam', icon: 'Reading' },
+      },
+      {
+        path: 'block',
+        name: 'BlockManage',
+        component: () => import('@/views/business/block.vue'),
+        meta: { title: '拉黑管理', i18nKey: 'admin.menu.block', icon: 'CircleClose' },
+      },
+      {
+        path: 'vip',
+        name: 'VipManage',
+        component: () => import('@/views/business/vip.vue'),
+        meta: { title: 'VIP管理', i18nKey: 'admin.menu.vip', icon: 'Medal' },
+      },
+      {
+        path: 'infocard',
+        name: 'InfoCardManage',
+        component: () => import('@/views/business/infocard.vue'),
+        meta: { title: '信息卡片', i18nKey: 'admin.menu.infocard', icon: 'Postcard' },
       },
     ],
   },
@@ -251,6 +294,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '系统配置', i18nKey: 'admin.menu.systemConfig', icon: 'Tools', roles: ['admin'] },
       },
       {
+        path: 'operation-config',
+        name: 'OperationConfig',
+        component: () => import('@/views/settings/operation-config.vue'),
+        meta: { title: '运营配置', i18nKey: 'admin.menu.operationConfig', icon: 'Operation', roles: ['admin'] },
+      },
+      {
         path: 'schools',
         name: 'SchoolManage',
         component: () => import('@/views/settings/schools.vue'),
@@ -290,6 +339,21 @@ export const routes: RouteRecordRaw[] = [
       },
     ],
   },
+  // T7.5: 分享配置中心 — P7 白名单新目录
+  {
+    path: '/share-config',
+    component: Layout,
+    redirect: '/share-config/index',
+    meta: { title: '分享配置', i18nKey: 'admin.menu.shareConfig', icon: 'Share' },
+    children: [
+      {
+        path: 'index',
+        name: 'ShareConfig',
+        component: () => import('@/views/share-config/index.vue'),
+        meta: { title: '分享配置中心', i18nKey: 'admin.menu.shareConfigCenter', icon: 'Share' },
+      },
+    ],
+  },
   // FE-001修复: 404 兜底路由 — 访问不存在的路径时显示 404 页面而非空白
   {
     path: '/:pathMatch(.*)*',
@@ -321,10 +385,13 @@ router.beforeEach((to, _from, next) => {
   }
 
   // RBAC: 检查路由所需角色
+  // A6修复: 处理 authStore.role 为 undefined/null 的情况，避免因角色未加载而误判
   const requiredRoles = to.meta?.roles as string[] | undefined
   if (requiredRoles && requiredRoles.length > 0) {
-    if (!requiredRoles.includes(authStore.role)) {
-      // 权限不足，跳转到仪表盘
+    const currentRole = authStore.role
+    if (!currentRole || !requiredRoles.includes(currentRole)) {
+      // 权限不足或角色未定义，跳转到仪表盘
+      console.warn(`[Router] 权限不足: 路由要求 ${requiredRoles.join(',')}, 当前角色 ${currentRole ?? 'undefined'}`)
       next('/dashboard')
       return
     }

@@ -9,6 +9,7 @@ import com.feige.common.result.ErrorCode;
 import com.feige.common.utils.IdUtils;
 import com.feige.service.domain.trade.entity.Secondhand;
 import com.feige.service.domain.payment.service.WalletService;
+import com.feige.service.domain.payment.service.PaymentCompensationService;
 import org.springframework.transaction.annotation.Transactional;
 import com.feige.service.domain.trade.mapper.SecondhandMapper;
 import com.feige.service.domain.trade.service.SecondhandService;
@@ -36,8 +37,9 @@ import java.util.List;
 public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondhand> implements SecondhandService {
 
     private final StringRedisTemplate redisTemplate;
-    // BUG-P1-13: 引入WalletService用于担保交易打款
     private final WalletService walletService;
+    // P1-T1.6: 放款失败落补偿表
+    private final PaymentCompensationService paymentCompensationService;
 
     @Override
     public Page<Secondhand> pageSecondhand(int page, int size, Integer schoolId,
@@ -217,6 +219,50 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
     }
 
     /**
+     * T3.6: 买家创建二手订单（下单）
+     * 金额服务端取 Secondhand.orderCost，客户端不可控。
+     * 幂等: 同一商品同一买家已有待支付订单时直接返回已有订单。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Secondhand createOrder(String itemId, String buyerId) {
+        Secondhand item = getById(itemId);
+        if (item == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "二手商品不存在");
+        }
+        // 不能购买自己的商品
+        if (java.util.Objects.equals(item.getPublisherId(), buyerId)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "不能购买自己的商品");
+        }
+        // 幂等: 同一买家已有待支付订单(orderState=1)时直接返回
+        if (item.getOrderState() == 1 && java.util.Objects.equals(item.getApplicantId(), buyerId)) {
+            log.info("二手下单幂等返回: itemId={}, buyerId={}", itemId, buyerId);
+            return item;
+        }
+        // 商品必须在售(orderState=0)才可下单
+        if (item.getOrderState() != 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该商品已被预订或已售出");
+        }
+        // CAS 原子更新: orderState 0→1，设置买家与开始时间
+        int affected = baseMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Secondhand>()
+                        .eq(Secondhand::getId, itemId)
+                        .eq(Secondhand::getOrderState, 0)
+                        .set(Secondhand::getOrderState, 1)
+                        .set(Secondhand::getApplicantId, buyerId)
+                        .set(Secondhand::getStartTime, LocalDateTime.now())
+                        .set(Secondhand::getUpdateTime, LocalDateTime.now()));
+        if (affected == 0) {
+            // 并发下单失败
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "商品已被其他用户抢购，请刷新后重试");
+        }
+        // 重新查询返回最新状态（含服务端金额）
+        Secondhand updated = getById(itemId);
+        log.info("二手下单成功: itemId={}, buyerId={}, amount={}", itemId, buyerId, updated.getOrderCost());
+        return updated;
+    }
+
+    /**
      * BUG-P1-13: 买家确认收货，触发担保交易打款给卖家
      * escrowState: 0=待确认 → 1=已确认(打款卖家) / 2=已退款
      */
@@ -245,15 +291,18 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         if (affected == 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "确认收货失败，请刷新后重试");
         }
-        // 触发打款给卖家
+        // P1-T1.6: 触发打款给卖家，失败落补偿表（不吞异常）
         if (item.getPublisherId() != null && item.getOrderCost() != null) {
             try {
                 walletService.addBalanceInternal(item.getPublisherId(), item.getOrderCost(),
                         "二手交易担保打款(订单: " + id + ")", "SECONDHAND_ESCROW");
                 log.info("二手交易担保打款成功: id={}, sellerId={}, amount={}", id, item.getPublisherId(), item.getOrderCost());
             } catch (Exception e) {
-                log.error("二手交易担保打款失败(需人工补发): id={}, sellerId={}, amount={}, err={}",
+                log.error("二手交易担保打款失败，已落补偿表: id={}, sellerId={}, amount={}, err={}",
                         id, item.getPublisherId(), item.getOrderCost(), e.getMessage(), e);
+                paymentCompensationService.recordCompensation(
+                        id, item.getPublisherId(), item.getOrderCost(),
+                        "ESCROW_RELEASE", id, e.getMessage());
             }
         }
         log.info("买家确认收货: id={}, buyerId={}", id, userId);
@@ -288,7 +337,7 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
                             .set(Secondhand::getUpdateTime, LocalDateTime.now()));
             if (affected > 0) {
                 confirmedCount++;
-                // 触发打款给卖家
+                // P1-T1.6: 触发打款给卖家，失败落补偿表（不吞异常）
                 if (item.getPublisherId() != null && item.getOrderCost() != null) {
                     try {
                         walletService.addBalanceInternal(item.getPublisherId(), item.getOrderCost(),
@@ -296,8 +345,11 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
                         log.info("二手交易担保自动打款成功: id={}, sellerId={}, amount={}",
                                 item.getId(), item.getPublisherId(), item.getOrderCost());
                     } catch (Exception e) {
-                        log.error("二手交易担保自动打款失败(需人工补发): id={}, sellerId={}, err={}",
+                        log.error("二手交易担保自动打款失败，已落补偿表: id={}, sellerId={}, err={}",
                                 item.getId(), item.getPublisherId(), e.getMessage(), e);
+                        paymentCompensationService.recordCompensation(
+                                item.getId(), item.getPublisherId(), item.getOrderCost(),
+                                "ESCROW_RELEASE", item.getId(), e.getMessage());
                     }
                 }
                 log.info("二手交易超时自动确认: id={}, finishTime={}", item.getId(), item.getFinishTime());

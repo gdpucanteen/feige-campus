@@ -82,7 +82,7 @@ const loadCaptcha = async () => {
     captcha.hasCaptcha = res.hasCaptcha
     captcha.captchaBase64 = res.captchaBase64
     // 联调诊断：输出真实登录页结构，便于确认字段/加密模式是否正确
-    console.info('[edu-system] 登录页诊断', {
+    console.warn('[edu-system] 登录页诊断', {
       finalLoginUrl: res.finalLoginUrl,
       formAction: res.formAction,
       inputFields: res.inputFields,

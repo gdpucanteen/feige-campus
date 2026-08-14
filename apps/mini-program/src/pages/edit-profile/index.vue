@@ -18,15 +18,20 @@
           <text class="edit-profile__arrow">›</text>
         </view>
       </view>
-      <!-- 昵称 -->
+      <!-- AI1: 昵称字数提示 -->
       <view class="edit-profile__item">
         <text class="edit-profile__label">{{ t('昵称') }}</text>
-        <input
-          v-model="form.nickName"
-          class="edit-profile__input"
-          :placeholder="t('请输入昵称')"
-          :maxlength="20"
-        />
+        <view class="edit-profile__input-wrap">
+          <input
+            v-model="form.nickName"
+            class="edit-profile__input"
+            :placeholder="t('请输入昵称')"
+            :maxlength="20"
+            @blur="validateNickName"
+          />
+          <text class="edit-profile__count">{{ form.nickName.length }}/20</text>
+        </view>
+        <text v-if="nickNameError" class="edit-profile__error">{{ nickNameError }}</text>
       </view>
       <!-- 简介 -->
       <view class="edit-profile__item">
@@ -65,6 +70,18 @@
           :placeholder="t('学号（选填）')"
           :maxlength="20"
         />
+      </view>
+      <!-- AI1: 兴趣标签 -->
+      <view class="edit-profile__item edit-profile__item--tags">
+        <text class="edit-profile__label">{{ t('兴趣标签') }}</text>
+        <view class="edit-profile__tags">
+          <view
+            v-for="tag in availableTags"
+            :key="tag"
+            :class="['edit-profile__tag', { 'edit-profile__tag--active': selectedTags.includes(tag) }]"
+            @tap="toggleTag(tag)"
+          >{{ tag }}</view>
+        </view>
       </view>
       <!-- 隐私开关 -->
       <view class="edit-profile__item edit-profile__item--switch">
@@ -193,6 +210,44 @@ const chooseAvatar = () => {
   })
 }
 
+// AI1: 昵称校验
+const nickNameError = ref('')
+const validateNickName = (): string => {
+  const name = form.nickName.trim()
+  if (!name) {
+    nickNameError.value = t('请输入昵称')
+    return nickNameError.value
+  }
+  if (name.length < 2) {
+    nickNameError.value = t('昵称至少2个字符')
+    return nickNameError.value
+  }
+  // 检查特殊字符
+  if (/[<>{}\\|`~]/.test(name)) {
+    nickNameError.value = t('昵称不能包含特殊字符')
+    return nickNameError.value
+  }
+  nickNameError.value = ''
+  return ''
+}
+
+// AI1: 兴趣标签
+const availableTags = [
+  t('学习'), t('运动'), t('音乐'), t('游戏'), t('美食'),
+  t('旅行'), t('摄影'), t('动漫'), t('电影'), t('读书'),
+]
+const selectedTags = ref<string[]>([])
+const toggleTag = (tag: string) => {
+  const idx = selectedTags.value.indexOf(tag)
+  if (idx >= 0) {
+    selectedTags.value.splice(idx, 1)
+  } else if (selectedTags.value.length < 5) {
+    selectedTags.value.push(tag)
+  } else {
+    Taro.showToast({ title: t('最多选择5个标签'), icon: 'none' })
+  }
+}
+
 const selectGender = (value: number) => {
   form.sex = value
   showGenderPicker.value = false
@@ -211,6 +266,12 @@ const handleHomepageViewChange = async (e: Event) => {
 }
 
 const handleSave = async () => {
+  // AI1: 昵称校验
+  const nickError = validateNickName()
+  if (nickError) {
+    Taro.showToast({ title: nickError, icon: 'none' })
+    return
+  }
   if (!form.nickName.trim()) {
     Taro.showToast({ title: t('请输入昵称'), icon: 'none' })
     return

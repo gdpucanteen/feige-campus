@@ -208,17 +208,6 @@ export const businessComponents: ComponentConfig[] = [
 
   // 第二批（中优先级 — 增强用户体验）
   {
-    type: 'blind-box-entry', name: '盲盒入口卡片', icon: 'Box', category: 'business', description: '盲盒社交入口',
-    defaultProps: { title: '神秘盲盒', desc: '开启一段缘分', remainingCount: 3, matchState: 0, accentColor: '#8b5cf6', marginTop: 8, marginBottom: 8, marginLeft: 12, marginRight: 12, paddingTop: 20, paddingBottom: 20, borderRadius: 12, bgColor: '#f3f0ff', borderColor: 'transparent', borderWidth: 0 },
-    propsConfig: [
-      { key: 'title', label: '标题', type: 'text', default: '神秘盲盒', group: '内容' },
-      { key: 'desc', label: '描述', type: 'textarea', default: '开启一段缘分', group: '内容' },
-      { key: 'remainingCount', label: '剩余次数', type: 'number', default: 3, group: '内容' },
-      { key: 'accentColor', label: '主色调', type: 'color', default: '#8b5cf6', group: '样式' },
-      ...commonAdvancedProps,
-    ],
-  },
-  {
     type: 'seven-day-entry', name: '七日情侣入口', icon: 'MagicStick', category: 'business', description: '配对状态展示+心动广场入口',
     defaultProps: { title: '七日情侣', desc: '匹配你的专属缘分', matchState: 0, accentColor: '#ec4899', marginTop: 8, marginBottom: 8, marginLeft: 12, marginRight: 12, paddingTop: 20, paddingBottom: 20, borderRadius: 12, bgColor: '#fdf2f8', borderColor: 'transparent', borderWidth: 0 },
     propsConfig: [

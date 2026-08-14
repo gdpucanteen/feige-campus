@@ -42,6 +42,7 @@ import { authApi } from './auth'
 import { contentApi } from './content'
 import { errandApi } from './errand'
 import { paymentApi } from './payment'
+import type { CreatePaymentParams } from './payment'
 import { walletApi } from './wallet'
 import { userApi } from './user'
 import { lotteryApi } from './lottery'
@@ -267,7 +268,7 @@ describe('API 服务层', () => {
   // ============ Payment API ============
   describe('paymentApi', () => {
     it('create 应发起 POST 统一支付请求', async () => {
-      const data = { appId: 'wx-app', bizType: 'RECHARGE', amount: 9.9, description: '测试' }
+      const data: CreatePaymentParams = { appId: 'wx-app', bizType: 'RECHARGE', amount: 9.9, description: '测试' }
       await paymentApi.create(data)
       expect(requestMock).toHaveBeenCalledWith({
         url: '/v1/payment/create',
@@ -312,12 +313,12 @@ describe('API 服务层', () => {
       })
     })
 
-    it('withdraw 应携带 amount 与 description 作为 params', async () => {
+    it('withdraw 应携带 amount 与 description 作为 POST body', async () => {
       await walletApi.withdraw(100, '提现到微信')
       expect(requestMock).toHaveBeenCalledWith({
         url: '/v1/wallet/withdraw',
         method: 'POST',
-        params: { amount: 100, description: '提现到微信' },
+        data: { amount: 100, description: '提现到微信' },
       })
     })
 
@@ -326,7 +327,7 @@ describe('API 服务层', () => {
       expect(requestMock).toHaveBeenCalledWith({
         url: '/v1/wallet/withdraw',
         method: 'POST',
-        params: { amount: 50, description: undefined },
+        data: { amount: 50, description: undefined },
       })
     })
 

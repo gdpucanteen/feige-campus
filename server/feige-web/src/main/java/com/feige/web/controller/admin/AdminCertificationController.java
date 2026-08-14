@@ -10,6 +10,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 /**
@@ -30,6 +31,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/v1/admin/certification")
 @RequiredArgsConstructor
+@PreAuthorize("hasRole('ADMIN')")
 @Tag(name = "管理后台-认证审核", description = "学生/校友认证审核接口")
 public class AdminCertificationController {
 
@@ -42,7 +44,6 @@ public class AdminCertificationController {
             @RequestParam(defaultValue = "10") int pageSize,
             @RequestParam(required = false) Integer schoolId,
             @RequestParam(required = false) Integer state) {
-        requireAdmin();
         var p = userSchoolService.pageVerifications(page, pageSize, schoolId, state);
         return CommonResult.ok(PageResult.from(p));
     }
@@ -50,7 +51,6 @@ public class AdminCertificationController {
     @Operation(summary = "认证申请详情")
     @GetMapping("/{id}")
     public CommonResult<UserSchool> detail(@PathVariable String id) {
-        requireAdmin();
         UserSchool record = userSchoolService.getById(id);
         if (record == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "认证记录不存在");
@@ -60,8 +60,8 @@ public class AdminCertificationController {
 
     @Operation(summary = "审核通过")
     @PostMapping("/{id}/approve")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-cert-approve")
     public CommonResult<Void> approve(@PathVariable String id) {
-        requireAdmin();
         userSchoolService.reviewVerification(id, true, null);
         log.info("认证审核通过: id={}", id);
         return CommonResult.ok(null, "审核已通过");
@@ -69,24 +69,14 @@ public class AdminCertificationController {
 
     @Operation(summary = "审核驳回")
     @PostMapping("/{id}/reject")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-cert-reject")
     public CommonResult<Void> reject(
             @PathVariable String id,
             @RequestParam(required = false) String reason) {
-        requireAdmin();
         String rejectReason = reason != null && !reason.isBlank() ? reason : "不符合认证条件";
         userSchoolService.reviewVerification(id, false, rejectReason);
         log.info("认证审核驳回: id={}, reason={}", id, rejectReason);
         return CommonResult.ok(null, "审核已驳回");
     }
 
-    /**
-     * 管理员权限校验
-     */
-    private void requireAdmin() {
-        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
-        if (auth == null || auth.getAuthorities() == null ||
-                auth.getAuthorities().stream().noneMatch(a -> a.getAuthority().equals("ROLE_ADMIN"))) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "需要管理员权限");
-        }
-    }
 }

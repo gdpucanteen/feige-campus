@@ -21,6 +21,7 @@ public class User implements Serializable {
     private String userId;
 
     @TableField("phone")
+    @JsonIgnore  // T2.5: 防止加密手机号在API响应中泄露
     private String phone;
 
     /**
@@ -29,6 +30,7 @@ public class User implements Serializable {
      * 使用HMAC-SHA256生成确定性哈希，用于手机号登录查询
      */
     @TableField("phoneHash")
+    @JsonIgnore  // T2.5: 防止手机号哈希在API响应中泄露
     private String phoneHash;
 
     @TableField("password")
@@ -36,9 +38,11 @@ public class User implements Serializable {
     private String password;
 
     @TableField("inviter")
+    @JsonIgnore  // T2.5: 防止邀请人信息在API响应中泄露
     private String inviter;
 
     @TableField("stuNum")
+    @JsonIgnore  // T2.5: 防止学号在API响应中泄露
     private String stuNum;
 
     @TableField("sex")
@@ -48,6 +52,7 @@ public class User implements Serializable {
     private String city;
 
     @TableField("email")
+    @JsonIgnore  // T2.5: 防止邮箱在API响应中泄露
     private String email;
 
     @TableField("idCardUrl")
@@ -71,9 +76,11 @@ public class User implements Serializable {
     private Integer schoolId;
 
     @TableField("openId")
+    @JsonIgnore  // T2.5: 防止微信openId在API响应中泄露
     private String openId;
 
     @TableField("unionId")
+    @JsonIgnore  // T2.5: 防止微信unionId在API响应中泄露
     private String unionId;
 
     @TableField("userType")
@@ -83,6 +90,7 @@ public class User implements Serializable {
     private Integer userState;
 
     @TableField("lastIp")
+    @JsonIgnore  // T2.5: 防止IP地址在API响应中泄露
     private String lastIp;
 
     @TableField("lastLoginTime")

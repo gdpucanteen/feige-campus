@@ -30,4 +30,7 @@ public interface FocusService extends IService<Focus> {
 
     /** 获取粉丝数 */
     long getFollowerCount(String tid);
+
+    /** AL2: 批量查询互关状态 — 返回与当前用户互相关注的userId集合 */
+    java.util.Set<String> getMutualFollowIds(String uid);
 }

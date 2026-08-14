@@ -70,4 +70,43 @@ public class RemindServiceImpl extends ServiceImpl<RemindMapper, Remind> impleme
         long unreadCount = count(wrapper);
         return (int) Math.min(unreadCount, Integer.MAX_VALUE);
     }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void markAllAsRead(String userId) {
+        update(new LambdaUpdateWrapper<Remind>()
+                .eq(Remind::getUserId, userId)
+                .eq(Remind::getState, 0)
+                .set(Remind::getState, 1)
+                .set(Remind::getReadTime, LocalDateTime.now())
+                .set(Remind::getUpdateTime, LocalDateTime.now()));
+    }
+
+    @Override
+    public Page<Remind> pageRemindsByType(int type, int page, int pageSize, String userId) {
+        LambdaQueryWrapper<Remind> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(Remind::getUserId, userId)
+               .eq(Remind::getType, type)
+               .orderByDesc(Remind::getCreateTime);
+        return page(new Page<>(page, pageSize), wrapper);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteRemind(String remindId, String userId) {
+        // AA2: 删除通知（校验归属权）
+        remove(new LambdaQueryWrapper<Remind>()
+                .eq(Remind::getId, remindId)
+                .eq(Remind::getUserId, userId));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void batchDeleteReminds(java.util.List<String> remindIds, String userId) {
+        // AA2: 批量删除通知
+        if (remindIds == null || remindIds.isEmpty()) return;
+        remove(new LambdaQueryWrapper<Remind>()
+                .in(Remind::getId, remindIds)
+                .eq(Remind::getUserId, userId));
+    }
 }

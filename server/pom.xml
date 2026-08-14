@@ -20,10 +20,9 @@
 
     <modules>
         <module>feige-common</module>
-        <module>feige-api</module>
+        <!-- feige-api 模块已删除（C-3: 兼容性代码清理与架构瘦身），pom.xml 同步移除引用 -->
         <module>feige-service</module>
         <module>feige-web</module>
-        <module>feige-gateway</module>
     </modules>
 
     <properties>
@@ -70,9 +69,6 @@
         <shardingsphere.version>5.5.0</shardingsphere.version>
         <!-- INFRA-051: 阿里云短信 SDK -->
         <aliyun-dysmsapi.version>4.6.0</aliyun-dysmsapi.version>
-        <!-- P3: Spring Cloud 微服务 -->
-        <spring-cloud.version>2025.0.0</spring-cloud.version>
-        <spring-cloud-alibaba.version>2023.0.3.2</spring-cloud-alibaba.version>
         <!-- 依赖收敛修复: 统一传递依赖版本（guava/error_prone/commons-logging/commons-io） -->
         <guava.version>33.5.0-jre</guava.version>
         <errorprone.version>2.49.0</errorprone.version>
@@ -96,23 +92,6 @@
 
     <dependencyManagement>
         <dependencies>
-            <!-- P3: Spring Cloud BOM -->
-            <dependency>
-                <groupId>org.springframework.cloud</groupId>
-                <artifactId>spring-cloud-dependencies</artifactId>
-                <version>${spring-cloud.version}</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-            <!-- P3: Spring Cloud Alibaba BOM -->
-            <dependency>
-                <groupId>com.alibaba.cloud</groupId>
-                <artifactId>spring-cloud-alibaba-dependencies</artifactId>
-                <version>${spring-cloud-alibaba.version}</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-
             <!-- MyBatis-Plus -->
             <dependency>
                 <groupId>com.baomidou</groupId>
@@ -399,7 +378,7 @@
                             <goal>report</goal>
                         </goals>
                     </execution>
-                    <!-- 覆盖率门禁: 行覆盖率 ≥50%, 分支覆盖率 ≥40% -->
+                    <!-- 覆盖率门禁: 架构不足6修复: JaCoCo棘轮线调至100% (INSTRUCTION + BRANCH) -->
                     <execution>
                         <id>check</id>
                         <goals>
@@ -411,9 +390,14 @@
                                     <element>BUNDLE</element>
                                     <limits>
                                         <limit>
-                                            <counter>LINE</counter>
+                                            <counter>INSTRUCTION</counter>
                                             <value>COVEREDRATIO</value>
-                                            <minimum>0.50</minimum>
+                                            <minimum>1.00</minimum>
+                                        </limit>
+                                        <limit>
+                                            <counter>BRANCH</counter>
+                                            <value>COVEREDRATIO</value>
+                                            <minimum>1.00</minimum>
                                         </limit>
                                     </limits>
                                 </rule>

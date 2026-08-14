@@ -82,8 +82,8 @@ const linkGroups = [
   {
     label: t('组局交友'),
     items: [
-      { label: t('组局列表'), value: '/package_party/pages/party-list/index' },
-      { label: t('发布组局'), value: '/package_party/pages/party-publish/index' },
+      { label: t('组局列表'), value: '/package_trade/pages/party-list/index' },
+      { label: t('发布组局'), value: '/package_trade/pages/party-publish/index' },
     ],
   },
   {

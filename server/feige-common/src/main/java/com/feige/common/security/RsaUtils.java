@@ -8,6 +8,7 @@ import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import javax.crypto.Cipher;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.RSAPrivateKeySpec;
@@ -110,7 +111,7 @@ public class RsaUtils {
             Cipher cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
             cipher.init(Cipher.DECRYPT_MODE, privateKey);
             byte[] decrypted = cipher.doFinal(Base64.getDecoder().decode(encryptedBase64));
-            return new String(decrypted);
+            return new String(decrypted, StandardCharsets.UTF_8);
         } catch (Exception e) {
             log.error("RSA解密失败: {}", e.getMessage());
             throw new BusinessException(ErrorCode.SYSTEM_ERROR, "解密失败");
@@ -124,8 +125,8 @@ public class RsaUtils {
     public static String hmacSha256(String data, String secret) {
         try {
             javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
-            mac.init(new javax.crypto.spec.SecretKeySpec(secret.getBytes(), "HmacSHA256"));
-            byte[] hash = mac.doFinal(data.getBytes());
+            mac.init(new javax.crypto.spec.SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            byte[] hash = mac.doFinal(data.getBytes(StandardCharsets.UTF_8));
             return Base64.getEncoder().encodeToString(hash);
         } catch (Exception e) {
             throw new BusinessException(ErrorCode.SYSTEM_ERROR, "HMAC计算失败");

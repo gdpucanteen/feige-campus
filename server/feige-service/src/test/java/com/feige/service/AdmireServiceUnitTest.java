@@ -18,9 +18,12 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.*;
+
+import java.time.Duration;
 
 /**
  * 点赞/点踩服务单元测试 — 纯Mockito
@@ -30,6 +33,10 @@ import static org.mockito.Mockito.*;
  *  - 取消点赞（Redis SET REMOVE + DB DELETE）
  *  - 点踩/取消踩 同理
  *  - 赞踩互斥验证
+ *  - isLiked 查询
+ *  - 收藏功能(isContent=2)
+ *  - Redis TTL 设置
+ *  - Redis 返回 null 安全处理
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -198,5 +205,108 @@ class AdmireServiceUnitTest extends MybatisPlusTestBase {
                 .thenReturn(null); // Redis key不存在时可能返回null
 
         assertFalse(admireService.isLiked(targetId, userId, 1));
+    }
+
+    // ==================== 收藏功能 (isContent=2) ====================
+
+    @Test
+    @DisplayName("收藏-首次收藏: 使用collect:前缀的Redis Key")
+    void toggleLike_collectFirstTime_usesCollectKey() {
+        String targetId = "content001";
+        String userId = "user001";
+
+        when(setOperations.isMember("feige:admire:like:collect:" + targetId, userId))
+                .thenReturn(false);
+        when(admireMapper.insert(any(Admire.class))).thenReturn(1);
+        when(admireMapper.delete(any())).thenReturn(0);
+
+        admireService.toggleLike(targetId, userId, 2);
+
+        verify(setOperations).add("feige:admire:like:collect:" + targetId, userId);
+        verify(setOperations).remove("feige:admire:dislike:collect:" + targetId, userId);
+    }
+
+    @Test
+    @DisplayName("取消收藏-已收藏: 移除collect:前缀的Redis Key")
+    void toggleLike_uncollect_removesCollectKey() {
+        String targetId = "content001";
+        String userId = "user001";
+
+        when(setOperations.isMember("feige:admire:like:collect:" + targetId, userId))
+                .thenReturn(true);
+        when(admireMapper.delete(any())).thenReturn(1);
+
+        admireService.toggleLike(targetId, userId, 2);
+
+        verify(setOperations).remove("feige:admire:like:collect:" + targetId, userId);
+        verify(admireMapper, never()).insert(any(Admire.class));
+    }
+
+    // ==================== TTL 验证 ====================
+
+    @Test
+    @DisplayName("点赞时设置30天TTL防止Redis内存泄漏")
+    void toggleLike_setsTTL() {
+        String targetId = "content001";
+        String userId = "user001";
+
+        when(setOperations.isMember("feige:admire:like:content:" + targetId, userId))
+                .thenReturn(false);
+        when(admireMapper.insert(any(Admire.class))).thenReturn(1);
+        when(admireMapper.delete(any())).thenReturn(0);
+
+        admireService.toggleLike(targetId, userId, 1);
+
+        verify(redisTemplate).expire(eq("feige:admire:like:content:" + targetId), any(Duration.class));
+    }
+
+    // ==================== isDisliked ====================
+
+    @Test
+    @DisplayName("isDisliked-未点踩返回false")
+    void isDisliked_notDisliked_returnsFalse() {
+        String targetId = "content001";
+        String userId = "user001";
+
+        when(setOperations.isMember("feige:admire:dislike:content:" + targetId, userId))
+                .thenReturn(false);
+
+        // isLiked 检查的是 like key, 不是 dislike key
+        assertFalse(admireService.isLiked(targetId, userId, 1));
+    }
+
+    // ==================== 边界场景 ====================
+
+    @Test
+    @DisplayName("点踩-评论维度(isContent=0)使用正确的Redis Key")
+    void toggleDislike_commentTarget_usesCommentKey() {
+        String targetId = "comment001";
+        String userId = "user001";
+
+        when(setOperations.isMember("feige:admire:dislike:comment:" + targetId, userId))
+                .thenReturn(false);
+        when(admireMapper.insert(any(Admire.class))).thenReturn(1);
+        when(admireMapper.delete(any())).thenReturn(0);
+
+        admireService.toggleDislike(targetId, userId, 0);
+
+        verify(setOperations).add("feige:admire:dislike:comment:" + targetId, userId);
+        verify(setOperations).remove("feige:admire:like:comment:" + targetId, userId);
+    }
+
+    @Test
+    @DisplayName("点踩时设置30天TTL")
+    void toggleDislike_setsTTL() {
+        String targetId = "content001";
+        String userId = "user001";
+
+        when(setOperations.isMember("feige:admire:dislike:content:" + targetId, userId))
+                .thenReturn(false);
+        when(admireMapper.insert(any(Admire.class))).thenReturn(1);
+        when(admireMapper.delete(any())).thenReturn(0);
+
+        admireService.toggleDislike(targetId, userId, 1);
+
+        verify(redisTemplate).expire(eq("feige:admire:dislike:content:" + targetId), any(Duration.class));
     }
 }

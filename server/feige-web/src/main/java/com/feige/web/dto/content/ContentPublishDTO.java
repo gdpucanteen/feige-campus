@@ -39,4 +39,11 @@ public class ContentPublishDTO {
      * BUG-P2-21: 媒体类型 (0=无/1=图片/2=视频)
      */
     private Integer mediaType;
+
+    /**
+     * BUG-P2-5: 话题标签 — 逗号分隔字符串，如 "考研,实习,交友"
+     * 最多5个标签，每个标签最多20字符
+     */
+    @Size(max = 120, message = "话题标签总长度不能超过120字符")
+    private String topicTags;
 }

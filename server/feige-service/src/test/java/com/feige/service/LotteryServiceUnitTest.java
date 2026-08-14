@@ -164,4 +164,20 @@ class LotteryServiceUnitTest extends MybatisPlusTestBase {
         assertThrows(BusinessException.class,
                 () -> lotteryService.participate("lottery001", "user001"));
     }
+
+    // ==================== 补充用例 ≥12 ====================
+
+    @Test
+    @DisplayName("createLottery-contentId为空时抛出异常")
+    void createLottery_emptyUserId_throwsException() {
+        assertThrows(BusinessException.class,
+                () -> lotteryService.createLottery("user001", "", 1, "标题", null, null, 1, null, null));
+    }
+
+    @Test
+    @DisplayName("createLottery-title为空时抛出异常")
+    void createLottery_nullSchoolId_throwsException() {
+        assertThrows(BusinessException.class,
+                () -> lotteryService.createLottery("user001", "content001", null, "", null, null, 1, null, null));
+    }
 }

@@ -8,6 +8,7 @@ import com.feige.service.domain.user.entity.User;
 import com.feige.service.domain.user.mapper.FocusMapper;
 import com.feige.service.domain.user.mapper.UserMapper;
 import com.feige.service.domain.user.service.impl.FocusServiceImpl;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -44,12 +45,13 @@ class FocusServiceUnitTest extends MybatisPlusTestBase {
 
     @Mock private FocusMapper focusMapper;
     @Mock private UserMapper userMapper;
+    @Mock private StringRedisTemplate redisTemplate;
 
     private FocusServiceImpl focusService;
 
     @BeforeEach
     void setUp() {
-        focusService = spy(new FocusServiceImpl(userMapper));
+        focusService = spy(new FocusServiceImpl(userMapper, redisTemplate));
         ReflectionTestUtils.setField(focusService, "baseMapper", focusMapper);
         lenient().when(focusMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
     }

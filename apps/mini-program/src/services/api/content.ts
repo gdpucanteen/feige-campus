@@ -40,13 +40,21 @@ export const contentApi = {
     request<unknown>({ url: `/v1/content/plates/${plateId}`, params: userId ? { userId } : undefined }),
   toggleJoinPlate: (plateId: string) =>
     request<boolean>({ url: `/v1/content/plates/${plateId}/join`, method: 'POST' }),
-  // 兼容别名（T5修复: 统一参数类型为 string）
-  detail: (contentId: string, userId?: string) =>
-    request<ContentVO>({ url: `/v1/content/${contentId}`, params: userId ? { userId } : undefined }),
+  // 兼容别名已移除(F1优化): detail → 请使用 getDetail
+  // comments/comment/likeComment 保留，因为部分页面直接通过 contentApi 调用评论功能
   comments: (contentId: string, params?: Record<string, string | number | boolean | undefined>) =>
     request<PageResult<CommentVO>>({ url: `/v1/comment/main/${contentId}`, params }),
   comment: (contentId: string, data: Record<string, unknown>) =>
     request({ url: '/v1/comment/publish', method: 'POST', data: { ...data, contentId } }),
   likeComment: (commentId: string) =>
     request<void>({ url: `/v1/comment/${commentId}/like`, method: 'POST', params: { isLike: true } }),
+  // BUG-P2-5: 话题/标签系统
+  searchByTopic: (tag: string, page = 1, pageSize = 10) =>
+    request<PageResult<unknown>>({ url: '/v1/content/topic', params: { tag, page, pageSize } }),
+  getHotTopics: (limit = 10) =>
+    request<string[]>({ url: '/v1/content/hot-topics', params: { limit } }),
+  getMyCollects: (page = 1, pageSize = 10) =>
+    request<PageResult<unknown>>({ url: '/v1/content/my-collects', params: { page, pageSize } }),
+  getMyLikes: (page = 1, pageSize = 10) =>
+    request<PageResult<unknown>>({ url: '/v1/content/my-likes', params: { page, pageSize } }),
 }

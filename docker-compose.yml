@@ -71,6 +71,7 @@ services:
       - feige-net
 
   # ===== Elasticsearch 8.17 (安全修复: 启用X-Pack安全认证) =====
+  # G-6确认: ES 内存配置 — JVM -Xms512m -Xmx1g ≥ 512m ✅, 容器 limit 2G ✅
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
     container_name: feige-es
@@ -79,7 +80,7 @@ services:
       - discovery.type=single-node
       - xpack.security.enabled=true
       - ELASTIC_PASSWORD=${ES_PASSWORD:?必须配置ES_PASSWORD环境变量}
-      - ES_JAVA_OPTS=-Xms256m -Xmx256m
+      - ES_JAVA_OPTS=-Xms512m -Xmx1g
       - xpack.security.transport.ssl.enabled=true
       # DEPLOY-007修复: 启用 ES 传输层 + HTTP 层 SSL 加密
       - xpack.security.http.ssl.enabled=true
@@ -92,6 +93,14 @@ services:
       interval: 15s
       timeout: 10s
       retries: 5
+    # G-6修复: 添加 ES 资源限制，确保 JVM 1g + 堆外内存不会被 OOM Kill
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: '2'
+        reservations:
+          memory: 1G
     networks:
       - feige-net
 
@@ -103,11 +112,15 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-feige}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?必须配置RABBITMQ_PASSWORD环境变量}
+    # G-4确认: RabbitMQ 管理界面端口策略
+    # - 生产环境 (本文件): 15672 端口不映射到宿主机，仅内部网络访问（安全）
+    # - 开发环境 (docker-compose.dev.yml): 15672 端口映射到宿主机，供本地调试
+    # 如需生产环境通过 SSH 隧道访问管理界面:
+    #   ssh -L 15672:localhost:15672 user@server (推荐)
+    # 或临时启用: docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d rabbitmq
     expose:
       - "5672"
-    # DEPLOY-001修复: 生产环境移除 RabbitMQ 管理界面端口映射，仅内部访问
-    # ports:
-    #   - "15672:15672"
+      - "15672"
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
@@ -119,6 +132,7 @@ services:
       - feige-net
 
   # ===== 后端 (Spring Boot 3.5 + Java 21) =====
+  # G-6确认: 后端内存配置 — 容器 limit 2G ✅, JVM -Xms512m -Xmx1g ✅ (≥2G 容器, ≥1g JVM)
   backend:
     build:
       context: ./server
@@ -132,14 +146,16 @@ services:
         condition: service_healthy
       elasticsearch:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     # M2修复: 添加资源限制
     deploy:
       resources:
         limits:
-          memory: 1G
+          memory: 2G
           cpus: '2'
         reservations:
-          memory: 512M
+          memory: 1G
     environment:
       SPRING_PROFILES_ACTIVE: prod
       DB_HOST: mysql
@@ -152,6 +168,8 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD}
       ES_URIS: https://elasticsearch:9200
       ES_PASSWORD: ${ES_PASSWORD}
+      # 架构不足8修复: 显式禁用ES，与K8s configmap对齐
+      ES_ENABLED: 'false'
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_PORT: 5672
       RABBITMQ_USER: ${RABBITMQ_USER:-feige}
@@ -173,7 +191,7 @@ services:
       SHARDING_CONSISTENCY_CHECK_ENABLED: ${SHARDING_CONSISTENCY_CHECK_ENABLED:-false}
       # SHARD-002: Snowflake worker-id（K8s 部署时从 Pod 序号注入）
       WORKER_ID: ${WORKER_ID:-1}
-      JAVA_OPTS: "-Xms256m -Xmx512m -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
+      JAVA_OPTS: "-Xms512m -Xmx1g -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
     expose:
       - "8082"
     healthcheck:

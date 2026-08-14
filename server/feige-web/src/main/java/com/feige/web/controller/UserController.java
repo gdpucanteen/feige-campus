@@ -8,13 +8,16 @@ import com.feige.service.domain.user.entity.User;
 import com.feige.service.domain.user.entity.UserSchool;
 import com.feige.service.domain.user.entity.Vip;
 import com.feige.service.domain.content.service.BbsConfigService;
+import com.feige.service.domain.content.service.ContentService;
 import com.feige.service.domain.user.service.FocusService;
 import com.feige.service.domain.user.service.LoginRecordService;
 import com.feige.service.domain.user.service.UserSchoolService;
 import com.feige.service.domain.user.service.UserService;
+import com.feige.service.domain.user.util.UserLevelUtil;
 import com.feige.service.domain.user.service.VipService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
@@ -49,6 +52,8 @@ public class UserController {
     private final VipService vipService;
     private final LoginRecordService loginRecordService;
     private final BbsConfigService bbsConfigService;
+    private final ContentService contentService;
+    private final com.feige.service.domain.user.service.MinorProtectionService minorProtectionService;
 
     // ==================== 用户资料 ====================
 
@@ -58,6 +63,15 @@ public class UserController {
         String userId = SecurityUtils.getCurrentUserId();
         User user = userService.getPublicUserInfo(userId);
         return CommonResult.ok(user);
+    }
+
+    @Operation(summary = "获取用户等级/成长信息")
+    @GetMapping("/level")
+    public CommonResult<UserLevelUtil.LevelInfo> getMyLevel() {
+        String userId = SecurityUtils.getCurrentUserId();
+        User user = userService.getPublicUserInfo(userId);
+        int scores = user != null ? user.getScores() : 0;
+        return CommonResult.ok(UserLevelUtil.getLevelInfo(scores));
     }
 
     @Operation(summary = "获取用户公开主页")
@@ -95,10 +109,16 @@ public class UserController {
         user.setUpdateTime(LocalDateTime.now());
         userService.updateById(user);
 
-        // 清除敏感字段后返回
+        // 清除敏感字段后返回（T2.5: 补全所有敏感字段，而非仅 password/phone/idCardUrl）
         user.setPassword(null);
         user.setPhone(null);
+        user.setPhoneHash(null);
         user.setIdCardUrl(null);
+        user.setOpenId(null);
+        user.setUnionId(null);
+        user.setLastIp(null);
+        user.setStuNum(null);
+        user.setInviter(null);
         return CommonResult.ok(user);
     }
 
@@ -265,6 +285,44 @@ public class UserController {
         return CommonResult.ok(vipService.isVip(userId));
     }
 
+    // ==================== T2.4: 账号注销 ====================
+
+    @Operation(summary = "注销账号(真实清理+冷静期)")
+    @DeleteMapping("/account")
+    public CommonResult<Void> deleteAccount() {
+        String userId = SecurityUtils.getCurrentUserId();
+        userService.deleteAccount(userId);
+        return CommonResult.ok(null, "注销申请已提交，进入15天冷静期");
+    }
+
+    // ==================== T2.7: 青少年模式 ====================
+
+    @Operation(summary = "获取青少年模式配置")
+    @GetMapping("/minor-mode/config")
+    public CommonResult<java.util.Map<String, Object>> getMinorModeConfig() {
+        return CommonResult.ok(minorProtectionService.getMinorModeConfig());
+    }
+
+    @Operation(summary = "检查当前用户是否为未成年")
+    @GetMapping("/minor-mode/status")
+    public CommonResult<java.util.Map<String, Object>> getMinorStatus() {
+        String userId = SecurityUtils.getCurrentUserId();
+        return CommonResult.ok(java.util.Map.of(
+                "isMinor", minorProtectionService.isMinor(userId),
+                "contentFilterLevel", minorProtectionService.getContentFilterLevel(userId)
+        ));
+    }
+
+    @Operation(summary = "[Admin] 设置用户未成年标记")
+    @PutMapping("/minor-mode/mark/{targetUserId}")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
+    public CommonResult<Void> setMinorMark(
+            @PathVariable String targetUserId,
+            @RequestParam boolean isMinor) {
+        minorProtectionService.setMinorMark(targetUserId, isMinor);
+        return CommonResult.ok(null, "标记已设置");
+    }
+
     // ==================== DTO ====================
 
     @Data
@@ -305,4 +363,135 @@ public class UserController {
     }
 
     public record FollowCountResponse(long followingCount, long followerCount) {}
+
+    // ==================== K1: 成就徽章 & 数据统计 ====================
+
+    @Operation(summary = "获取用户成就徽章")
+    @GetMapping("/achievements")
+    public CommonResult<List<AchievementBadge>> getAchievements(jakarta.servlet.http.HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) userId = SecurityUtils.getCurrentUserId();
+        User user = userService.getPublicUserInfo(userId);
+        int scores = user != null ? user.getScores() : 0;
+        var levelInfo = UserLevelUtil.getLevelInfo(scores);
+
+        List<AchievementBadge> badges = new java.util.ArrayList<>();
+
+        // 等级徽章
+        badges.add(new AchievementBadge("level", "等级徽章",
+                levelInfo.getIcon(), "达到 Lv." + levelInfo.getLevel(), true, "level"));
+
+        // 发帖达人（发帖数 >= 10）
+        long postCount = 0;
+        try {
+            var posts = contentService.getUserContents(1, 1, userId, 0);
+            postCount = posts.getTotal();
+        } catch (Exception ignored) { }
+        badges.add(new AchievementBadge("poster", "发帖达人",
+                "📝", "发布 " + Math.max(postCount, 0) + " 篇帖子", postCount >= 10, "post_count"));
+
+        // 社交达人（粉丝 >= 50）
+        long fansCount = focusService.getFollowerCount(userId);
+        badges.add(new AchievementBadge("social", "社交达人",
+                "👥", "拥有 " + fansCount + " 个粉丝", fansCount >= 50, "fans_count"));
+
+        // 点赞收割机（总获赞 >= 100）
+        badges.add(new AchievementBadge("popular", "点赞收割机",
+                "❤️", "收获大量点赞", scores >= 500, "total_likes"));
+
+        // 活跃用户（积分 >= 1000）
+        badges.add(new AchievementBadge("active", "活跃用户",
+                "🔥", "积分达到 " + scores, scores >= 1000, "total_scores"));
+
+        // 认证用户
+        if (user != null && user.getUserState() != null && user.getUserState() == 2) {
+            badges.add(new AchievementBadge("verified", "已认证",
+                    "✅", "完成校友认证", true, "verified"));
+        }
+
+        return CommonResult.ok(badges);
+    }
+
+    @Operation(summary = "获取用户数据统计")
+    @GetMapping("/stats")
+    public CommonResult<UserStats> getUserStats(jakarta.servlet.http.HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) userId = SecurityUtils.getCurrentUserId();
+        User user = userService.getPublicUserInfo(userId);
+
+        UserStats stats = new UserStats();
+        if (user != null) {
+            stats.scores = user.getScores();
+            stats.homepageView = user.getHomepageView() != null ? user.getHomepageView() : 0;
+        }
+        stats.followingCount = focusService.getFollowingCount(userId);
+        stats.fansCount = focusService.getFollowerCount(userId);
+
+        try {
+            var posts = contentService.getUserContents(1, 1, userId, 0);
+            stats.postCount = posts.getTotal();
+        } catch (Exception ignored) { }
+
+        var levelInfo = UserLevelUtil.getLevelInfo(stats.scores);
+        stats.level = levelInfo.getLevel();
+        stats.levelTitle = levelInfo.getTitle();
+        stats.levelIcon = levelInfo.getIcon();
+        stats.progressPercent = levelInfo.getProgressPercent();
+        stats.nextLevelNeeded = levelInfo.getNextLevelNeeded();
+
+        return CommonResult.ok(stats);
+    }
+
+    // Z1/Z2: 签到功能
+    private final com.feige.service.domain.user.service.impl.CheckInService checkInService;
+
+    @Operation(summary = "Z2: 用户签到")
+    @PostMapping("/checkin")
+    public CommonResult<java.util.Map<String, Object>> checkIn(HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        int points = checkInService.checkIn(userId);
+        int streak = checkInService.getCheckInStreak(userId);
+        java.util.Map<String, Object> result = new java.util.HashMap<>();
+        result.put("points", points);
+        result.put("streak", streak);
+        return CommonResult.ok(result);
+    }
+
+    @Operation(summary = "Z2: 签到状态")
+    @GetMapping("/checkin/status")
+    public CommonResult<java.util.Map<String, Object>> checkinStatus(HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        boolean checkedToday = checkInService.hasCheckedInToday(userId);
+        int streak = checkInService.getCheckInStreak(userId);
+        int monthCount = checkInService.getMonthCheckInCount(userId);
+        java.util.Map<String, Object> result = new java.util.HashMap<>();
+        result.put("checkedToday", checkedToday);
+        result.put("streak", streak);
+        result.put("monthCount", monthCount);
+        return CommonResult.ok(result);
+    }
+
+    @Data
+    public static class AchievementBadge {
+        private final String id;
+        private final String name;
+        private final String icon;
+        private final String desc;
+        private final boolean unlocked;
+        private final String category;
+    }
+
+    @Data
+    public static class UserStats {
+        private int scores;
+        private int level;
+        private String levelTitle;
+        private String levelIcon;
+        private int progressPercent;
+        private int nextLevelNeeded;
+        private long postCount;
+        private long followingCount;
+        private long fansCount;
+        private int homepageView;
+    }
 }

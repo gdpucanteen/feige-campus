@@ -9,8 +9,24 @@
           <text v-else class="mine-page__avatar-default">{{ auth.user?.nickname?.[0] || t('肥') }}</text>
         </view>
         <view class="mine-page__info">
-          <text class="mine-page__nickname">{{ auth.user?.nickname || t('校园用户') }}</text>
+          <view class="mine-page__name-row">
+            <text class="mine-page__nickname">{{ auth.user?.nickname || t('校园用户') }}</text>
+            <view v-if="levelInfo" class="mine-page__badge">
+              <text class="mine-page__badge-icon">{{ levelInfo.icon }}</text>
+              <text class="mine-page__badge-text">Lv.{{ levelInfo.level }} {{ levelInfo.title }}</text>
+            </view>
+          </view>
           <text class="mine-page__score">积分: {{ auth.user?.score || 0 }}</text>
+          <!-- 等级进度条 -->
+          <view v-if="levelInfo && !levelInfo.maxLevel" class="mine-page__progress">
+            <view class="mine-page__progress-bar">
+              <view class="mine-page__progress-fill" :style="{ width: levelInfo.progressPercent + '%' }" />
+            </view>
+            <text class="mine-page__progress-text">还差 {{ levelInfo.nextLevelNeeded }} 积分升级</text>
+          </view>
+          <view v-else-if="levelInfo && levelInfo.maxLevel" class="mine-page__max-level">
+            <text>🏆 {{ t('已达到最高等级') }}</text>
+          </view>
         </view>
       </template>
       <template v-else>
@@ -20,12 +36,86 @@
         </view>
       </template>
     </view>
+    <!-- K1: 成就徽章 -->
+    <view v-if="auth.isAuthenticated && achievements.length > 0" class="mine-page__achievements">
+      <text class="mine-page__achievements-title">🏆 {{ t('成就徽章') }}</text>
+      <scroll-view scroll-x class="mine-page__achievements-scroll">
+        <view
+          v-for="badge in achievements"
+          :key="badge.id"
+          :class="['mine-page__badge', { 'mine-page__badge--locked': !badge.unlocked }]"
+        >
+          <text class="mine-page__badge-icon">{{ badge.icon }}</text>
+          <text class="mine-page__badge-name">{{ badge.name }}</text>
+          <text class="mine-page__badge-desc">{{ badge.desc }}</text>
+        </view>
+      </scroll-view>
+    </view>
+    <!-- Z1: 签到卡片 -->
+    <view v-if="auth.isAuthenticated" class="mine-page__checkin">
+      <view class="mine-page__checkin-info">
+        <view class="mine-page__checkin-streak">
+          <text class="mine-page__checkin-streak-num">{{ checkinStreak }}</text>
+          <text class="mine-page__checkin-streak-label">{{ t('连续签到') }}</text>
+        </view>
+        <view class="mine-page__checkin-days">
+          <view
+            v-for="(day, i) in checkinWeek"
+            :key="i"
+            :class="['mine-page__checkin-day', { 'mine-page__checkin-day--done': day.checked, 'mine-page__checkin-day--today': day.isToday }]"
+          >
+            <text class="mine-page__checkin-day-label">{{ day.label }}</text>
+            <text class="mine-page__checkin-day-icon">{{ day.checked ? '✓' : '·' }}</text>
+          </view>
+        </view>
+      </view>
+      <button
+        :class="['mine-page__checkin-btn', { 'mine-page__checkin-btn--done': checkinDone }]"
+        :disabled="checkinDone"
+        @tap="handleCheckin"
+      >{{ checkinDone ? t('已签到') : t('签到') }}</button>
+    </view>
+
     <!-- 功能列表 -->
     <view class="mine-page__menu">
       <view v-for="item in menuItems" :key="item.text" class="mine-page__menu-item" @tap="() => item.url && Taro.navigateTo({ url: item.url })">
         <text style="font-size: 40rpx">{{ item.icon }}</text>
         <text class="mine-page__menu-text">{{ item.text }}</text>
         <text class="mine-page__menu-arrow">›</text>
+      </view>
+    </view>
+
+    <!-- 内容 Tab: 我的发布 / 收藏 / 点赞 -->
+    <view v-if="auth.isAuthenticated" class="mine-page__content">
+      <view class="mine-page__content-tabs">
+        <text
+          v-for="tab in contentTabs"
+          :key="tab.value"
+          :class="['mine-page__content-tab', { 'mine-page__content-tab--active': activeTab === tab.value }]"
+          @tap="switchTab(tab.value)"
+        >{{ tab.label }}</text>
+      </view>
+      <view v-if="tabLoading" class="mine-page__tab-loading">
+        <Skeleton :loading="true" type="post-list" :count="3" />
+      </view>
+      <view v-else-if="tabContents.length > 0" class="mine-page__tab-list">
+        <view
+          v-for="item in tabContents"
+          :key="item.contentId"
+          class="mine-page__tab-item"
+          @tap="goDetail(item.contentId)"
+        >
+          <text class="mine-page__tab-item-title">{{ item.title }}</text>
+          <view class="mine-page__tab-item-meta">
+            <text>❤ {{ item.upNum || 0 }}</text>
+            <text>💬 {{ item.commentNum || 0 }}</text>
+            <text v-if="item.plateName" class="mine-page__tab-item-plate">{{ item.plateName }}</text>
+          </view>
+        </view>
+      </view>
+      <view v-else class="mine-page__tab-empty">
+        <text style="font-size: 60rpx">{{ activeTab === 'posts' ? '📝' : activeTab === 'collects' ? '🔖' : '❤️' }}</text>
+        <text class="mine-page__tab-empty-text">{{ activeTab === 'posts' ? t('还没有发布过帖子') : activeTab === 'collects' ? t('还没有收藏过帖子') : t('还没有点赞过帖子') }}</text>
       </view>
     </view>
     <view v-if="auth.isAuthenticated" class="mine-page__logout">
@@ -35,13 +125,133 @@
 </template>
 
 <script setup lang="ts">
-import Taro from '@tarojs/taro'
+import Taro, { useDidShow } from '@tarojs/taro'
+import { ref } from 'vue'
 import CustomNavBar from '@/components/CustomNavBar.vue'
+import Skeleton from '@/components/Skeleton.vue'
 import { useAuthStore } from '@/stores/auth'
+import { userApi, contentApi } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const auth = useAuthStore()
+
+// 内容 Tab
+interface TabContent {
+  contentId: string
+  title: string
+  upNum?: number
+  commentNum?: number
+  plateName?: string
+}
+const contentTabs = [
+  { label: t('我的发布'), value: 'posts' as const },
+  { label: t('我的收藏'), value: 'collects' as const },
+  { label: t('我的点赞'), value: 'likes' as const },
+]
+const activeTab = ref<'posts' | 'collects' | 'likes'>('posts')
+const tabContents = ref<TabContent[]>([])
+const tabLoading = ref(false)
+
+const loadTabContents = async () => {
+  if (!auth.user?.userId) return
+  tabLoading.value = true
+  try {
+    if (activeTab.value === 'posts') {
+      const res = await contentApi.getUserContents(auth.user.userId, { page: 1, pageSize: 10 })
+      tabContents.value = (res.list || []) as unknown as TabContent[]
+    } else if (activeTab.value === 'collects') {
+      const res = await contentApi.getMyCollects(1, 10)
+      tabContents.value = (res.list || []) as unknown as TabContent[]
+    } else {
+      const res = await contentApi.getMyLikes(1, 10)
+      tabContents.value = (res.list || []) as unknown as TabContent[]
+    }
+  } catch { tabContents.value = [] } finally { tabLoading.value = false }
+}
+
+const switchTab = (tab: 'posts' | 'collects' | 'likes') => {
+  activeTab.value = tab
+  loadTabContents()
+}
+
+const goDetail = (id: string) => Taro.navigateTo({ url: `/pages/content-detail/index?id=${id}` })
+
+// 用户等级信息
+interface LevelInfo {
+  level: number
+  title: string
+  icon: string
+  currentScore: number
+  progressPercent: number
+  nextLevelNeeded: number
+  maxLevel: boolean
+}
+const levelInfo = ref<LevelInfo | null>(null)
+
+const loadLevelInfo = async () => {
+  if (!auth.isAuthenticated) return
+  try { levelInfo.value = await userApi.getMyLevel() as unknown as LevelInfo } catch { /* ignore */ }
+}
+
+// K1: 成就徽章
+interface Achievement {
+  id: string
+  name: string
+  icon: string
+  desc: string
+  unlocked: boolean
+  category: string
+}
+const achievements = ref<Achievement[]>([])
+
+// Z1: 签到功能
+const checkinStreak = ref(0)
+const checkinDone = ref(false)
+const checkinWeek = ref<{ label: string; checked: boolean; isToday: boolean }[]>([])
+const weekdayLabels = ['一', '二', '三', '四', '五', '六', '日']
+const initCheckinWeek = () => {
+  const today = new Date().getDay()
+  const todayIdx = today === 0 ? 6 : today - 1
+  checkinWeek.value = weekdayLabels.map((label, i) => ({
+    label,
+    checked: false,
+    isToday: i === todayIdx,
+  }))
+}
+const handleCheckin = async () => {
+  try {
+    const res = await userApi.checkIn() as unknown as { points?: number }
+    checkinDone.value = true
+    checkinStreak.value++
+    // 更新本周签到状态
+    const today = new Date().getDay()
+    const todayIdx = today === 0 ? 6 : today - 1
+    if (checkinWeek.value[todayIdx]) checkinWeek.value[todayIdx].checked = true
+    Taro.showToast({ title: t('签到成功') + ` +${res?.points || 1}`, icon: 'success' })
+  } catch {
+    Taro.showToast({ title: t('签到失败'), icon: 'none' })
+  }
+}
+const loadCheckinStatus = async () => {
+  try {
+    const res = await userApi.getCheckinStatus() as unknown as { streak: number; checkedToday: boolean; weekChecked: boolean[] }
+    checkinStreak.value = res.streak || 0
+    checkinDone.value = res.checkedToday || false
+    if (res.weekChecked) {
+      res.weekChecked.forEach((checked, i) => {
+        if (checkinWeek.value[i]) checkinWeek.value[i].checked = checked
+      })
+    }
+  } catch { /* ignore */ }
+}
+
+const loadAchievements = async () => {
+  if (!auth.isAuthenticated) return
+  try { achievements.value = await userApi.getAchievements() as unknown as Achievement[] } catch { /* ignore */ }
+}
+
+useDidShow(() => { loadLevelInfo(); loadTabContents(); loadAchievements(); initCheckinWeek(); loadCheckinStatus() })
 
 const menuItems = [
   { icon: '🛵', text: t('跑腿大厅'), url: '/package_errand/pages/errand-list/index' },
@@ -84,15 +294,91 @@ const handleLogout = () => {
   &__avatar { width: 100rpx; height: 100rpx; border-radius: 50%; background: rgba(255,255,255,0.3); display: flex; align-items: center; justify-content: center; overflow: hidden; }
   &__avatar-img { width: 100%; height: 100%; }
   &__avatar-default { font-size: 40rpx; color: #fff; font-weight: 600; }
-  &__info { margin-left: 24rpx; display: flex; flex-direction: column; gap: 8rpx; }
+  &__info { margin-left: 24rpx; display: flex; flex-direction: column; gap: 8rpx; flex: 1; }
+  &__name-row { display: flex; align-items: center; gap: 12rpx; flex-wrap: wrap; }
   &__nickname { font-size: 34rpx; font-weight: 600; color: #fff; }
+  &__badge { display: inline-flex; align-items: center; gap: 4rpx; background: rgba(255,255,255,0.25); border-radius: 20rpx; padding: 4rpx 16rpx; }
+  &__badge-icon { font-size: 24rpx; }
+  &__badge-text { font-size: 22rpx; color: #fff; font-weight: 600; }
   &__score { font-size: 24rpx; color: rgba(255,255,255,0.8); }
+  &__progress { margin-top: 8rpx; }
+  &__progress-bar { height: 12rpx; background: rgba(255,255,255,0.2); border-radius: 6rpx; overflow: hidden; }
+  &__progress-fill { height: 100%; background: linear-gradient(90deg, #fbbf24, #f59e0b); border-radius: 6rpx; transition: width 0.6s ease; }
+  &__progress-text { font-size: 20rpx; color: rgba(255,255,255,0.7); margin-top: 4rpx; display: block; }
+  &__max-level { margin-top: 8rpx; font-size: 22rpx; color: #fbbf24; }
   &__login-btn { font-size: 28rpx; color: #fff; background: transparent; border: 1px solid rgba(255,255,255,0.5); border-radius: 30rpx; padding: 8rpx 32rpx; }
+  &__checkin {
+    margin: 24rpx; background: linear-gradient(135deg, #667eea, #764ba2);
+    border-radius: 16rpx; padding: 24rpx; display: flex; align-items: center; justify-content: space-between;
+  }
+  &__checkin-info { display: flex; align-items: center; gap: 32rpx; }
+  &__checkin-streak { display: flex; flex-direction: column; align-items: center; }
+  &__checkin-streak-num { font-size: 48rpx; font-weight: 700; color: #fff; }
+  &__checkin-streak-label { font-size: 20rpx; color: rgba(255,255,255,0.8); }
+  &__checkin-days { display: flex; gap: 8rpx; }
+  &__checkin-day {
+    width: 56rpx; height: 56rpx; border-radius: 50%; background: rgba(255,255,255,0.2);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    &--done { background: rgba(255,255,255,0.5); }
+    &--today { border: 2rpx solid #fff; }
+  }
+  &__checkin-day-label { font-size: 18rpx; color: rgba(255,255,255,0.8); }
+  &__checkin-day-icon { font-size: 22rpx; color: #fff; font-weight: 600; }
+  &__checkin-btn {
+    font-size: 26rpx; padding: 16rpx 40rpx; border-radius: 32rpx; border: none;
+    background: #fff; color: #764ba2; font-weight: 600; line-height: 1.5;
+    &--done { background: rgba(255,255,255,0.3); color: rgba(255,255,255,0.6); }
+  }
+
   &__menu { margin: 24rpx; background: #fff; border-radius: 16rpx; overflow: hidden; }
   &__menu-item { display: flex; align-items: center; padding: 24rpx; border-bottom: 1rpx solid #f5f5f5; }
   &__menu-text { flex: 1; margin-left: 16rpx; font-size: 28rpx; color: #333; }
   &__menu-arrow { font-size: 32rpx; color: #ccc; }
   &__logout { margin: 32rpx 24rpx; }
   &__logout-btn { width: 100%; height: 88rpx; border-radius: 44rpx; background: #fff; color: #ff4d4f; font-size: 30rpx; border: none; }
+  &__content { margin: 24rpx; background: #fff; border-radius: 16rpx; overflow: hidden; }
+  &__content-tabs { display: flex; border-bottom: 1rpx solid #f0f0f0; }
+  &__content-tab { flex: 1; text-align: center; padding: 24rpx 0; font-size: 28rpx; color: #999; position: relative; }
+  &__content-tab--active { color: #4f46e5; font-weight: 600; &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 48rpx; height: 4rpx; background: #4f46e5; border-radius: 2rpx; } }
+  &__tab-loading { padding: 16rpx; }
+  &__tab-list { padding: 0 24rpx; }
+  &__tab-item { padding: 24rpx 0; border-bottom: 1rpx solid #f5f5f5; }
+  &__tab-item-title { font-size: 28rpx; color: #333; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__tab-item-meta { display: flex; gap: 24rpx; margin-top: 8rpx; font-size: 22rpx; color: #999; }
+  &__tab-item-plate { color: #4f46e5; }
+  &__tab-empty { display: flex; flex-direction: column; align-items: center; padding: 80rpx 0; }
+  &__tab-empty-text { font-size: 26rpx; color: #999; margin-top: 16rpx; }
+  &__achievements { margin: 24rpx; background: #fff; border-radius: 16rpx; padding: 24rpx; }
+  &__achievements-title { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
+  &__achievements-scroll { white-space: nowrap; }
+  &__badge { display: inline-flex; flex-direction: column; align-items: center; width: 160rpx; margin-right: 16rpx; padding: 20rpx 8rpx; background: #f9f9ff; border-radius: 12rpx; vertical-align: top; }
+  &__badge--locked { opacity: 0.4; filter: grayscale(1); }
+  &__badge-icon { font-size: 48rpx; }
+  &__badge-name { font-size: 22rpx; font-weight: 600; color: #333; margin-top: 8rpx; text-align: center; }
+  &__badge-desc { font-size: 18rpx; color: #999; margin-top: 4rpx; text-align: center; white-space: normal; }
+}
+
+@media (prefers-color-scheme: dark) {
+  .mine-page {
+    background: #121212;
+    &__menu { background: #1e1e1e; }
+    &__menu-item { border-bottom-color: #333; }
+    &__menu-text { color: #ccc; }
+    &__logout-btn { background: #1e1e1e; }
+    &__content { background: #1e1e1e; }
+    &__content-tabs { border-bottom-color: #333; }
+    &__content-tab { color: #666; }
+    &__content-tab--active { color: #818cf8; &::after { background: #818cf8; } }
+    &__tab-item { border-bottom-color: #333; }
+    &__tab-item-title { color: #ccc; }
+    &__tab-item-meta { color: #888; }
+    &__tab-item-plate { color: #818cf8; }
+    &__tab-empty-text { color: #888; }
+    &__achievements { background: #1e1e1e; }
+    &__achievements-title { color: #f5f5f5; }
+    &__badge { background: #2a2a2a; }
+    &__badge-name { color: #ccc; }
+    &__badge-desc { color: #666; }
+  }
 }
 </style>

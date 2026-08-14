@@ -10,6 +10,7 @@ import com.feige.service.domain.content.service.PlateService;
 import com.feige.service.domain.content.service.SearchService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -28,6 +29,7 @@ public class SearchServiceImpl implements SearchService {
 
     private final ContentService contentService;
     private final EsSearchService esSearchService;
+    private final StringRedisTemplate redisTemplate;
     private final PlateService plateService;
 
     @Override
@@ -89,10 +91,27 @@ public class SearchServiceImpl implements SearchService {
 
     @Override
     public List<String> suggest(String prefix, Integer schoolId) {
+        // Redis 缓存检查
+        String cacheKey = "search:suggest:" + (schoolId != null ? schoolId : 0) + ":" + prefix;
+        try {
+            String cached = redisTemplate.opsForValue().get(cacheKey);
+            if (cached != null) {
+                return Arrays.asList(cached.split("\\|"));
+            }
+        } catch (Exception e) {
+            log.warn("读取搜索建议缓存失败: {}", e.getMessage());
+        }
+
         // 先尝试ES
         if (esSearchService.isAvailable()) {
             List<String> esSuggestions = esSearchService.suggest(prefix, schoolId);
             if (!esSuggestions.isEmpty()) {
+                // 写入缓存（30秒过期）
+                try {
+                    redisTemplate.opsForValue().set(cacheKey, String.join("|", esSuggestions), java.time.Duration.ofSeconds(30));
+                } catch (Exception e) {
+                    log.warn("写入搜索建议缓存失败: {}", e.getMessage());
+                }
                 return esSuggestions;
             }
         }
@@ -106,14 +125,36 @@ public class SearchServiceImpl implements SearchService {
         Page<Content> suggestPage = contentService.page(new Page<>(1, 10), wrapper);
         List<Content> contents = suggestPage.getRecords();
 
-        return contents.stream()
+        List<String> result = contents.stream()
                 .map(Content::getTitle)
                 .filter(Objects::nonNull)
                 .toList();
+
+        // 写入缓存
+        if (!result.isEmpty()) {
+            try {
+                redisTemplate.opsForValue().set(cacheKey, String.join("|", result), java.time.Duration.ofSeconds(30));
+            } catch (Exception e) {
+                log.warn("写入搜索建议缓存失败: {}", e.getMessage());
+            }
+        }
+
+        return result;
     }
 
     @Override
     public List<String> hotKeywords(Integer schoolId) {
+        // Redis 缓存检查（5分钟过期）
+        String cacheKey = "search:hot:" + (schoolId != null ? schoolId : 0);
+        try {
+            String cached = redisTemplate.opsForValue().get(cacheKey);
+            if (cached != null && !cached.isEmpty()) {
+                return Arrays.asList(cached.split("\\|"));
+            }
+        } catch (Exception e) {
+            log.warn("读取热门搜索缓存失败: {}", e.getMessage());
+        }
+
         LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<>();
         if (schoolId != null && schoolId > 0) wrapper.eq(Content::getSchoolId, schoolId);
         wrapper.eq(Content::getContentState, 0);
@@ -122,10 +163,21 @@ public class SearchServiceImpl implements SearchService {
         Page<Content> hotPage = contentService.page(new Page<>(1, 20), wrapper);
         List<Content> contents = hotPage.getRecords();
 
-        return contents.stream()
+        List<String> result = contents.stream()
                 .map(Content::getTitle)
                 .filter(Objects::nonNull)
                 .toList();
+
+        // 写入缓存（5分钟过期）
+        if (!result.isEmpty()) {
+            try {
+                redisTemplate.opsForValue().set(cacheKey, String.join("|", result), java.time.Duration.ofMinutes(5));
+            } catch (Exception e) {
+                log.warn("写入热门搜索缓存失败: {}", e.getMessage());
+            }
+        }
+
+        return result;
     }
 
     @Override

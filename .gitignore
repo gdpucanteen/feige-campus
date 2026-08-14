@@ -70,6 +70,9 @@ tmp/
 coverage/
 **/coverage/
 .nyc_output
+.turbo/
+*.txt.bak
+admin-test-results.txt
 
 # === MIG-003: 旧系统归档 ===
 # bbs-all-master 为旧系统目录，已归档移除，禁止重新引入

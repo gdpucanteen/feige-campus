@@ -7,7 +7,7 @@ export const layoutComponents: ComponentConfig[] = [
     defaultProps: {
       columns: 4, items: [
         { icon: '🎒', text: '跑腿', url: '/package_errand/pages/errand-list/index' },
-        { icon: '🎉', text: '组局', url: '/package_party/pages/party-list/index' },
+        { icon: '🎉', text: '组局', url: '/package_trade/pages/party-list/index' },
         { icon: '🛍️', text: '二手', url: '/package_trade/pages/secondhand/index' },
         { icon: '📝', text: '发帖', url: '/pages/publish/index' },
         { icon: '🏆', text: '评分', url: '/package_rating/pages/rating-list/index' },

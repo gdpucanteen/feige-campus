@@ -408,7 +408,9 @@ public class ClockInServiceImpl implements ClockInService {
                 // 重试仍失败，重新推入队列（限制重试次数可后续优化）
                 try {
                     redisTemplate.opsForList().leftPush("clock_in_reward_fail", failRecord);
-                } catch (Exception ignored) {}
+                } catch (Exception redisEx) {
+                    log.error("打卡奖励重试记录推回Redis失败，数据可能丢失: record={}, err={}", failRecord, redisEx.getMessage());
+                }
                 // 避免无限循环
                 if (retryCount > 50) break;
             }

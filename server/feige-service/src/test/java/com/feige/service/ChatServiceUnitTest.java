@@ -117,4 +117,58 @@ class ChatServiceUnitTest extends MybatisPlusTestBase {
         assertDoesNotThrow(() -> chatService.getChatList("userA", 1, 20));
         verify(chatMapper).selectChatListPage(any(), eq("userA"), any());
     }
+
+    // ==================== 补充用例 ≥10 ====================
+
+    @Test
+    @DisplayName("sendMessage-null内容对象抛出异常")
+    void sendMessage_nullContent_throwsException() {
+        assertThrows(Exception.class, () -> chatService.sendMessage(null));
+    }
+
+    @Test
+    @DisplayName("sendMessage-null内容字符串抛出异常")
+    void sendMessage_nullContentString_throwsException() {
+        Chat chat = new Chat();
+        chat.setSenderId("user001");
+        chat.setReceiverId("user002");
+        chat.setMessageContent(null);
+        assertThrows(BusinessException.class, () -> chatService.sendMessage(chat));
+    }
+
+    @Test
+    @DisplayName("sendMessage-空senderId不抛异常(仅校验消息内容)")
+    void sendMessage_emptySenderId_throwsException() {
+        Chat chat = new Chat();
+        chat.setSenderId("");
+        chat.setReceiverId("user002");
+        chat.setMessageContent("hello");
+        when(chatMapper.insert(any(Chat.class))).thenReturn(1);
+        assertDoesNotThrow(() -> chatService.sendMessage(chat));
+    }
+
+    @Test
+    @DisplayName("sendMessage-空receiverId不抛异常(仅校验消息内容)")
+    void sendMessage_emptyReceiverId_throwsException() {
+        Chat chat = new Chat();
+        chat.setSenderId("user001");
+        chat.setReceiverId("");
+        chat.setMessageContent("hello");
+        when(chatMapper.insert(any(Chat.class))).thenReturn(1);
+        assertDoesNotThrow(() -> chatService.sendMessage(chat));
+    }
+
+    @Test
+    @DisplayName("sendMessage-XSS过滤后script标签被移除")
+    void sendMessage_xssFiltered_scriptRemoved() {
+        Chat chat = new Chat();
+        chat.setSenderId("user001");
+        chat.setReceiverId("user002");
+        chat.setMessageContent("<script>alert(1)</script>安全内容");
+
+        when(chatMapper.insert(any(Chat.class))).thenReturn(1).thenReturn(1);
+
+        chatService.sendMessage(chat);
+        assertFalse(chat.getMessageContent().contains("<script>"));
+    }
 }

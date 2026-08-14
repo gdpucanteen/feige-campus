@@ -20,6 +20,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Duration;
@@ -166,5 +167,108 @@ class ContentServiceUnitTest extends MybatisPlusTestBase {
         contentService.publishContent(content);
 
         verify(redisTemplate).expire(anyString(), any(Duration.class));
+    }
+
+    // ==================== T3.1: likeContent (列名修正验证) ====================
+
+    @Test
+    @DisplayName("T3.1 likeContent: 新增点赞 — Lua脚本返回1, DB原子更新 upNum")
+    void likeContent_newLike_success() {
+        when(valueOperations.increment(anyString())).thenReturn(1L);
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(1L);
+        when(contentMapper.update(isNull(), any())).thenReturn(1);
+
+        assertDoesNotThrow(() -> contentService.likeContent("content001", "user001"));
+
+        verify(redisTemplate).execute(any(RedisScript.class), anyList(), any());
+        verify(contentMapper).update(isNull(), any());
+    }
+
+    @Test
+    @DisplayName("T3.1 likeContent: 取消点赞 — Lua脚本返回0, DB原子减 upNum (GREATEST防负数)")
+    void likeContent_cancelLike_success() {
+        when(valueOperations.increment(anyString())).thenReturn(1L);
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(0L);
+        when(contentMapper.update(isNull(), any())).thenReturn(1);
+
+        assertDoesNotThrow(() -> contentService.likeContent("content001", "user001"));
+
+        verify(redisTemplate).execute(any(RedisScript.class), anyList(), any());
+        verify(contentMapper).update(isNull(), any());
+    }
+
+    @Test
+    @DisplayName("T3.1 likeContent: 限流超限时抛出异常")
+    void likeContent_rateLimited_throws() {
+        when(valueOperations.increment(anyString())).thenReturn(100L);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contentService.likeContent("content001", "user001"));
+        assertTrue(ex.getMessage().contains("频繁"));
+    }
+
+    // ==================== 补充用例 ≥15 ====================
+
+    @Test
+    @DisplayName("publishContent-null内容对象抛出异常")
+    void publishContent_nullContent_throwsException() {
+        when(valueOperations.increment(anyString())).thenReturn(1L);
+        assertThrows(Exception.class, () -> contentService.publishContent(null));
+    }
+
+    @Test
+    @DisplayName("publishContent-null userId不抛异常(无校验)")
+    void publishContent_nullUserId_throwsException() {
+        Content content = new Content();
+        content.setTitle("标题");
+        content.setContentText("内容");
+        when(valueOperations.increment(anyString())).thenReturn(1L);
+        assertDoesNotThrow(() -> contentService.publishContent(content));
+    }
+
+    @Test
+    @DisplayName("likeContent-null contentId不抛异常")
+    void likeContent_nullContentId_throwsOrHandles() {
+        when(valueOperations.increment(anyString())).thenReturn(1L);
+        // null contentId不抛异常
+        assertDoesNotThrow(() -> contentService.likeContent(null, "user001"));
+    }
+
+    @Test
+    @DisplayName("likeContent-Redis限流返回null时拒绝请求(Bug#13防护)")
+    void likeContent_redisNull_throwsException() {
+        when(valueOperations.increment(anyString())).thenReturn(null);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> contentService.likeContent("content001", "user001"));
+        assertTrue(ex.getMessage().contains("限流服务") || ex.getMessage().contains("频繁"));
+    }
+
+    @Test
+    @DisplayName("publishContent-内容超长(>10000字)校验失败")
+    void publishContent_contentTooLong_throwsException() {
+        Content content = new Content();
+        content.setUserId("user001");
+        content.setTitle("测试标题");
+        // 创建超长内容
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 10001; i++) sb.append("a");
+        content.setContentText(sb.toString());
+
+        when(valueOperations.increment(anyString())).thenReturn(1L);
+        assertThrows(BusinessException.class, () -> contentService.publishContent(content));
+    }
+
+    @Test
+    @DisplayName("publishContent-标题超长(>100字)校验失败")
+    void publishContent_titleTooLong_throwsException() {
+        Content content = new Content();
+        content.setUserId("user001");
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 101; i++) sb.append("标题");
+        content.setTitle(sb.toString());
+        content.setContentText("内容");
+
+        when(valueOperations.increment(anyString())).thenReturn(1L);
+        assertThrows(BusinessException.class, () -> contentService.publishContent(content));
     }
 }

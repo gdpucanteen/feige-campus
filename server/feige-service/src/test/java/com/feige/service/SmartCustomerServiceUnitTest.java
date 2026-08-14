@@ -139,4 +139,27 @@ class SmartCustomerServiceUnitTest {
         // "反馈" 触发 COMPLAINT, 无负面关键词 → priority=3
         assertEquals(3, resp.getPriority());
     }
+
+    @Test
+    @DisplayName("FAQ: 积分关键词匹配知识库")
+    void testFaq_passwordKeyword() {
+        org.springframework.data.redis.core.HashOperations<String, Object, Object> hashOps =
+            mock(org.springframework.data.redis.core.HashOperations.class);
+        when(redisTemplate.opsForHash()).thenReturn(hashOps);
+        when(hashOps.get("feige:ai:faq:", "积分")).thenReturn("积分可用于兑换商品");
+
+        CustomerServiceResponse resp = service.handleMessage(1010L, "怎么获取积分");
+        assertEquals(Intent.FAQ, resp.getIntent());
+        assertNotNull(resp.getReply());
+    }
+
+    @Test
+    @DisplayName("投诉建议: 负面情感 → 高优先级工单")
+    void testComplaint_negativeSentiment_highPriority() {
+        when(redisTemplate.opsForList()).thenReturn(listOperations);
+        CustomerServiceResponse resp = service.handleMessage(1011L, "我要投诉骑手态度差，太离谱了");
+        assertEquals(Intent.COMPLAINT, resp.getIntent());
+        assertEquals(1, resp.getPriority());
+        assertTrue(resp.isNeedHuman());
+    }
 }

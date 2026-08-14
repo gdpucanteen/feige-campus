@@ -9,6 +9,7 @@ import com.feige.service.domain.social.entity.SignUpActivity;
 import com.feige.service.domain.social.entity.SignUpInfo;
 import com.feige.service.domain.social.service.ActivityOwnerService;
 import com.feige.service.domain.social.service.SignUpService;
+import com.feige.service.domain.user.service.PiiEncryptionService;
 import com.feige.web.dto.ActivityCreateDTO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -20,6 +21,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * 活动控制器 — 补齐第9章缺失核心功能
@@ -38,11 +41,13 @@ public class ActivityController {
 
     private final SignUpService signUpService;
     private final ActivityOwnerService activityOwnerService;
+    private final PiiEncryptionService piiEncryptionService;
 
     // ==================== 主办方管理 ====================
 
     @Operation(summary = "申请成为主办方")
     @PostMapping("/owner/apply")
+    @com.feige.web.security.RateLimit(key = "user", limit = 3, window = 300, name = "activity-owner-apply")
     public CommonResult<ActivityOwner> applyOwner(@Valid @RequestBody OwnerApplyRequest req) {
         String userId = SecurityUtils.getCurrentUserId();
         Long schoolId = SecurityUtils.getCurrentSchoolId();
@@ -77,6 +82,7 @@ public class ActivityController {
 
     @Operation(summary = "创建活动(主办方)")
     @PostMapping
+    @com.feige.web.security.RateLimit(key = "user", limit = 5, window = 300, name = "activity-create")
     public CommonResult<SignUpActivity> createActivity(@Valid @RequestBody ActivityCreateDTO dto) {
         String userId = SecurityUtils.getCurrentUserId();
         Long schoolId = SecurityUtils.getCurrentSchoolId();
@@ -87,6 +93,17 @@ public class ActivityController {
             return CommonResult.fail(ErrorCode.FORBIDDEN, "未认证主办方，无法创建活动");
         }
 
+        // B11修复: 校验活动时间合法性
+        if (dto.getDeadline() == null) {
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "活动截止时间不能为空");
+        }
+        if (dto.getDeadline().isBefore(LocalDateTime.now())) {
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "活动截止时间不能早于当前时间");
+        }
+        // 校验截止时间不能设置过远（最多180天后），防止异常数据
+        if (dto.getDeadline().isAfter(LocalDateTime.now().plusDays(180))) {
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "活动截止时间不能超过180天");
+        }
         // BUG-P1-15修复: 从 DTO 构造 SignUpActivity 实体，ownerId / schoolId / state 由服务端设置
         SignUpActivity activity = new SignUpActivity();
         activity.setTitle(dto.getTitle());
@@ -128,6 +145,7 @@ public class ActivityController {
 
     @Operation(summary = "报名活动")
     @PostMapping("/{activityId}/sign-up")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "activity-signup")
     public CommonResult<SignUpInfo> signUp(
             @PathVariable String activityId,
             @Valid @RequestBody SignUpRequest req) {
@@ -138,6 +156,7 @@ public class ActivityController {
 
     @Operation(summary = "取消报名")
     @DeleteMapping("/{activityId}/sign-up")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "activity-cancel-signup")
     public CommonResult<Void> cancelSignUp(@PathVariable String activityId) {
         String userId = SecurityUtils.getCurrentUserId();
         signUpService.cancelSignUp(activityId, userId);
@@ -146,8 +165,12 @@ public class ActivityController {
 
     @Operation(summary = "活动签到")
     @PostMapping("/{activityId}/check-in")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "activity-checkin")
     public CommonResult<Void> checkIn(@PathVariable String activityId) {
         String userId = SecurityUtils.getCurrentUserId();
+        // A-4/B12修复: 服务层 atomicCheckIn 使用 CAS 原子条件 UPDATE 防止重复签到
+        // SQL: UPDATE bbs_signupinfo SET state=1 WHERE activityId=? AND userId=? AND state=0
+        // 若已签到(state=1)或已取消(state=2)或记录不存在，affected=0，抛出 BusinessException
         signUpService.checkIn(activityId, userId);
         return CommonResult.ok(null, "签到成功");
     }
@@ -161,17 +184,38 @@ public class ActivityController {
 
     @Operation(summary = "获取活动报名列表(主办方)")
     @GetMapping("/{activityId}/participants")
-    public CommonResult<Page<SignUpInfo>> getParticipants(
+    public CommonResult<Page<SignUpInfoVO>> getParticipants(
             @PathVariable String activityId,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize) {
         String userId = SecurityUtils.getCurrentUserId();
-        // 修复: 验证当前用户是该活动的主办方，防止泄露报名者手机号等敏感信息
+        // S8修复: 验证当前用户是该活动的主办方或管理员，防止泄露报名者手机号等敏感信息
         SignUpActivity activity = signUpService.getActivityDetail(activityId);
         if (!userId.equals(activity.getOwnerId()) && !SecurityUtils.isAdmin()) {
             return CommonResult.fail(ErrorCode.FORBIDDEN, "仅主办方可查看报名列表");
         }
-        return CommonResult.ok(signUpService.getSignUpList(activityId, page, pageSize));
+        // A-5/S8修复: 手机号脱敏 — 主办方可查看脱敏后的手机号(如 138****8000)用于联系报名者
+        // SignUpInfo.phone 字段有 @JsonIgnore，不会直接序列化到 JSON
+        // 这里通过 VO 返回脱敏后的 maskedPhone 字段
+        Page<SignUpInfo> infoPage = signUpService.getSignUpList(activityId, page, pageSize);
+        List<SignUpInfoVO> voList = infoPage.getRecords().stream()
+                .map(info -> {
+                    SignUpInfoVO vo = new SignUpInfoVO();
+                    vo.setId(info.getId());
+                    vo.setActivityId(info.getActivityId());
+                    vo.setUserId(info.getUserId());
+                    vo.setName(info.getName());
+                    vo.setMaskedPhone(piiEncryptionService.maskPhone(info.getPhone()));
+                    vo.setRemark(info.getRemark());
+                    vo.setState(info.getState());
+                    vo.setCreateTime(info.getCreateTime());
+                    vo.setUpdateTime(info.getUpdateTime());
+                    return vo;
+                })
+                .collect(Collectors.toList());
+        Page<SignUpInfoVO> voPage = new Page<>(infoPage.getCurrent(), infoPage.getSize(), infoPage.getTotal());
+        voPage.setRecords(voList);
+        return CommonResult.ok(voPage);
     }
 
     @Operation(summary = "获取我报名的活动")
@@ -197,5 +241,24 @@ public class ActivityController {
         @NotBlank private String name;
         private String phone;
         private String remark;
+    }
+
+    /**
+     * 报名信息VO — A-5/S8修复: 手机号脱敏
+     * 主办方/管理员查看报名列表时，返回脱敏后的手机号(如 138****8000)
+     * 原始手机号不暴露在 API 响应中
+     */
+    @Data
+    public static class SignUpInfoVO {
+        private String id;
+        private String activityId;
+        private String userId;
+        private String name;
+        /** 脱敏后的手机号，如 138****8000 */
+        private String maskedPhone;
+        private String remark;
+        private Integer state;
+        private LocalDateTime createTime;
+        private LocalDateTime updateTime;
     }
 }

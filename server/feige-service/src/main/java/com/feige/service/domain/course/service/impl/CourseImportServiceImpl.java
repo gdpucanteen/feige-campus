@@ -398,6 +398,8 @@ public class CourseImportServiceImpl implements CourseImportService {
     private String generateColor(String name) {
         if (name == null) return "#4f46e5";
         String[] colors = {"#4f46e5", "#06b6d4", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6"};
-        return colors[Math.abs(name.hashCode()) % colors.length];
+        // RV_ABSOLUTE_VALUE_OF_HASHCODE 修复: hashCode() 为 Integer.MIN_VALUE 时 Math.abs 仍为负，
+        // 改用位运算屏蔽符号位保证非负索引
+        return colors[(name.hashCode() & 0x7fffffff) % colors.length];
     }
 }

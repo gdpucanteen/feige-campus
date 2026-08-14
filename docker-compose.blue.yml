@@ -10,8 +10,13 @@ services:
       SERVER_PORT: 8083
     ports:
       - "8083:8083"
+    # G-2修复: 补全 healthcheck 参数，与主 docker-compose.yml 一致
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:8083/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
     networks:
       feige-net:
         aliases:

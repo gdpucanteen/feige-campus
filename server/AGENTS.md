@@ -4,14 +4,12 @@
 
 ```
 server/
-├── feige-common/    ← 通用基础 (安全/异常/工具/事件/配置)
-├── feige-api/       ← API 接口定义 (跨模块共享的接口)
+├── feige-common/    ← 通用基础 (安全/异常/工具/事件/配置/内部API共享DTO)
 ├── feige-service/   ← 核心业务逻辑 (领域驱动)
-├── feige-web/       ← Web 层 (Controller/安全过滤/WebSocket)
-└── feige-gateway/   ← 网关 (路由/鉴权/限流)
+└── feige-web/       ← Web 层 (Controller/安全过滤/WebSocket)
 ```
 
-**依赖关系：** feige-web → feige-service → feige-common; feige-api 被 web 和 service 共享; feige-gateway 独立运行。
+**依赖关系：** feige-web → feige-service → feige-common; 内部 API 共享 DTO 和接口定义在 feige-common.api 包中。
 
 ## 构建命令
 
@@ -36,7 +34,7 @@ feige-service 采用领域驱动设计，每个领域包含完整的分层：
 | `content/` | 内容发布、评论、点赞、收藏、热帖 |
 | `user/` | 用户注册/登录、VIP、签到、关注、短信 |
 | `payment/` | 支付、钱包、退款、提现 |
-| `social/` | 聊天、派对、打卡、抽奖、盲盒、七日情侣 |
+| `social/` | 聊天、派对、打卡、抽奖、七日情侣 |
 | `errand/` | 跑腿订单、骑手管理 |
 | `course/` | 课程表、教务系统导入 |
 | `operation/` | 运营：公告、页面模板、提醒 |

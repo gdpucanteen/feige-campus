@@ -43,18 +43,6 @@ if ($dangling) {
 $over = $allRefs.Keys | Where-Object { $_ -gt 170 } | Sort-Object
 if ($over) { Write-Host ('refs > D170: ' + (($over | ForEach-Object { 'D' + $_ }) -join ',')) }
 
-Write-Host ''
-Write-Host '===== [4] blindbox mentions ====='
-foreach ($f in @($f1, $f2)) {
-    Write-Host ('--- ' + (Split-Path $f -Leaf))
-    $ls = Get-Content $f -Encoding UTF8
-    for ($i = 0; $i -lt $ls.Count; $i++) {
-        if ($ls[$i] -match 'blind[-_]?box' -or $ls[$i] -match '\u76f2\u76d2') {
-            $t = $ls[$i].Trim()
-            Write-Host ('  L' + ($i + 1) + ': ' + $t.Substring(0, [Math]::Min(110, $t.Length)))
-        }
-    }
-}
 
 Write-Host ''
 Write-Host '===== [5] mvn commands ====='

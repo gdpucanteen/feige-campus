@@ -122,4 +122,101 @@ class InformServiceUnitTest extends MybatisPlusTestBase {
         assertThrows(BusinessException.class,
                 () -> informService.handleInform("inform001", 1, "admin001"));
     }
+
+    // ==================== submitInform 边界场景 ====================
+
+    @Test
+    @DisplayName("submitInform-null targetId时仍可提交(无校验)")
+    void submitInform_nullTargetId_success() {
+        Inform inform = new Inform();
+        inform.setTargetId(null);
+        inform.setUserId("user001");
+
+        when(informMapper.insert(any(Inform.class))).thenReturn(1);
+
+        assertDoesNotThrow(() -> informService.submitInform(inform));
+        assertNotNull(inform.getInformId());
+        assertEquals(0, inform.getState());
+    }
+
+    @Test
+    @DisplayName("submitInform-设置updateTime")
+    void submitInform_setsUpdateTime() {
+        Inform inform = new Inform();
+        inform.setTargetId("content001");
+        inform.setUserId("user001");
+
+        when(informMapper.insert(any(Inform.class))).thenReturn(1);
+
+        informService.submitInform(inform);
+        assertNotNull(inform.getUpdateTime());
+    }
+
+    // ==================== handleInform 边界场景 ====================
+
+    @Test
+    @DisplayName("handleInform-state=2(驳回)正常处理")
+    void handleInform_rejectState_success() {
+        Inform inform = new Inform();
+        inform.setInformId("inform001");
+        inform.setState(0);
+
+        when(informMapper.selectById("inform001")).thenReturn(inform);
+        when(informMapper.update(isNull(), any())).thenReturn(1);
+
+        assertDoesNotThrow(() -> informService.handleInform("inform001", 2, "admin001"));
+        verify(informMapper).update(isNull(), any());
+    }
+
+    @Test
+    @DisplayName("handleInform-state=2且已处理时抛出异常")
+    void handleInform_rejectAlreadyProcessed_throwsException() {
+        Inform inform = new Inform();
+        inform.setInformId("inform001");
+        inform.setState(2); // 已驳回
+
+        when(informMapper.selectById("inform001")).thenReturn(inform);
+
+        assertThrows(BusinessException.class,
+                () -> informService.handleInform("inform001", 1, "admin001"));
+    }
+
+    @Test
+    @DisplayName("handleInform-null handlerId时不抛出异常(handlerId未校验)")
+    void handleInform_nullHandlerId_success() {
+        Inform inform = new Inform();
+        inform.setInformId("inform001");
+        inform.setState(0);
+
+        when(informMapper.selectById("inform001")).thenReturn(inform);
+        when(informMapper.update(isNull(), any())).thenReturn(1);
+
+        assertDoesNotThrow(() -> informService.handleInform("inform001", 1, null));
+    }
+
+    // ==================== pageInforms ====================
+
+    @Test
+    @DisplayName("pageInforms-正常分页查询")
+    void pageInforms_success() {
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<Inform> mockPage = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 10);
+        mockPage.setRecords(java.util.Collections.emptyList());
+        when(informMapper.selectPage(any(), any())).thenReturn(mockPage);
+
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<Inform> result = informService.pageInforms(1, 10, 1, 0);
+        assertNotNull(result);
+        verify(informMapper).selectPage(any(), any());
+    }
+
+    @Test
+    @DisplayName("pageInforms-null schoolId和state时查全部")
+    void pageInforms_nullParams_success() {
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<Inform> mockPage = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 10);
+        mockPage.setRecords(java.util.Collections.emptyList());
+        when(informMapper.selectPage(any(), any())).thenReturn(mockPage);
+
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<Inform> result = informService.pageInforms(1, 10, null, null);
+        assertNotNull(result);
+        verify(informMapper).selectPage(any(), any());
+    }
 }

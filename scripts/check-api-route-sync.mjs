@@ -15,8 +15,8 @@
  *   - 增加字面量多重集校验
  */
 
-import { readFileSync, readdirSync, statSync, existsSync } from 'fs'
-import { join, relative } from 'path'
+import { readFileSync, readdirSync, existsSync } from 'fs'
+import { join } from 'path'
 import { fileURLToPath } from 'url'
 import { dirname } from 'path'
 
@@ -25,7 +25,6 @@ const __dirname = dirname(__filename)
 const projectRoot = join(__dirname, '..')
 
 const isStrict = process.argv.includes('--strict')
-const isReport = process.argv.includes('--report')
 
 // ==================== 前端 API 端点提取 ====================
 
@@ -35,10 +34,6 @@ function extractFrontendEndpoints() {
 
   const content = readFileSync(modulesPath, 'utf-8')
   const endpoints = []
-
-  // 匹配 url: '/v1/...' 或 url: `/v1/...${...}`
-  const urlRegex = /url:\s*['"`](\/v1\/[^'"`]+)['"`]/g
-  const methodRegex = /method:\s*['"`](GET|POST|PUT|DELETE|PATCH)['"`]/g
 
   // 按行扫描，提取 URL 和最近的 method
   const lines = content.split('\n')

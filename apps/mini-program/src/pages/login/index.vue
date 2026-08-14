@@ -47,6 +47,17 @@
       </view>
     </view>
 
+    <!-- P1: 协议勾选 -->
+    <view class="login-page__agreement-row">
+      <view class="login-page__checkbox" :class="{ 'login-page__checkbox--checked': agreed }" @tap="agreed = !agreed">
+        <text v-if="agreed">✓</text>
+      </view>
+      <text class="login-page__agreement-text" @tap="agreed = !agreed">{{ t('我已阅读并同意') }}</text>
+      <text class="login-page__agreement-link" @tap.stop="showAgreement">{{ t('《用户协议》') }}</text>
+      <text class="login-page__agreement-text">{{ t('和') }}</text>
+      <text class="login-page__agreement-link" @tap.stop="showPrivacy">{{ t('《隐私政策》') }}</text>
+    </view>
+
     <view class="login-page__footer">
       <text class="login-page__agreement">{{ t('登录即代表同意《用户协议》和《隐私政策》') }}</text>
     </view>
@@ -74,6 +85,20 @@ const { t } = useI18n()
 const loading = ref(false)
 const auth = useAuthStore()
 
+// P1: 协议勾选
+const agreed = ref(false)
+const showAgreement = () => Taro.showModal({ title: t('用户协议'), content: t('肥哥校园用户协议\n\n1. 用户应遵守相关法律法规\n2. 禁止发布违规内容\n3. 平台有权管理用户内容'), showCancel: false })
+const showPrivacy = () => Taro.showModal({ title: t('隐私政策'), content: t('肥哥校园隐私政策\n\n1. 我们重视您的隐私\n2. 仅收集必要信息\n3. 不会向第三方分享'), showCancel: false })
+
+// P1: 登录前校验协议
+const checkAgreement = (): boolean => {
+  if (!agreed.value) {
+    Taro.showToast({ title: t('请先同意用户协议和隐私政策'), icon: 'none' })
+    return false
+  }
+  return true
+}
+
 /** 环境检测 */
 const env = Taro.getEnv()
 const isMiniProgram = env === Taro.ENV_TYPE.WEAPP
@@ -100,6 +125,7 @@ interface WxLoginResult {
 
 /** 小程序微信登录 */
 const handleWxLogin = async () => {
+  if (!checkAgreement()) return
   loading.value = true
   try {
     const { code } = await Taro.login()
@@ -121,6 +147,7 @@ const handleWxLogin = async () => {
 
 /** H5: 发送短信验证码 */
 const handleSendCode = async () => {
+  if (!checkAgreement()) return
   if (!canSendCode.value) return
   try {
     // 获取 RSA 公钥并加密手机号
@@ -145,6 +172,7 @@ const handleSendCode = async () => {
 
 /** H5: 手机号 + 验证码登录 */
 const handlePhoneLogin = async () => {
+  if (!checkAgreement()) return
   if (!canLogin.value) return
   loading.value = true
   try {
@@ -265,5 +293,24 @@ onUnmounted(() => {
   &__btn--primary { background: #4f46e5; color: #fff; }
   &__footer { padding: 48rpx; text-align: center; }
   &__agreement { font-size: 24rpx; color: #ccc; }
+  &__agreement-row { display: flex; align-items: center; padding: 0 48rpx 24rpx; flex-wrap: wrap; gap: 4rpx; }
+  &__checkbox { width: 32rpx; height: 32rpx; border: 2rpx solid #ccc; border-radius: 6rpx; display: flex; align-items: center; justify-content: center; font-size: 24rpx; color: #fff; margin-right: 8rpx; flex-shrink: 0; }
+  &__checkbox--checked { background: #4f46e5; border-color: #4f46e5; }
+  &__agreement-text { font-size: 24rpx; color: #999; }
+  &__agreement-link { font-size: 24rpx; color: #4f46e5; }
+}
+
+@media (prefers-color-scheme: dark) {
+  .login-page {
+    background: #121212;
+    &__title { color: #f5f5f5; }
+    &__subtitle { color: #888; }
+    &__input { background: #1e1e1e; border-color: #333; color: #ccc; }
+    &__send-btn { background: #4f46e5; }
+    &__send-btn--disabled { background: #333; }
+    &__agreement { color: #555; }
+    &__agreement-text { color: #888; }
+    &__checkbox { border-color: #555; }
+  }
 }
 </style>

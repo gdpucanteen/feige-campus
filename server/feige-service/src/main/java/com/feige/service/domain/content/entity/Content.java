@@ -15,11 +15,10 @@ import java.util.List;
  * 帖子实体 — 完全对齐原始 bbs-back-master 的 bbs_content 表结构
  * 迁移变更：Date → LocalDateTime, @ApiModel移除, Jackson注解保留
  *
- * BUG-P2-5: 话题/标签系统 — 后续迭代计划:
- *   1. 新增 Topic 实体 + bbs_topic 表
- *   2. Content 新增 topicIds 字段 (JSON数组字符串, 如 "[\"topic1\",\"topic2\"]")
- *   3. 新增话题聚合页 API (/v1/content/topic/{topicId})
- *   当前版本不实现，标记为后续迭代。
+ * BUG-P2-5: 话题/标签系统 — 已实现:
+ *   1. Content 新增 topicTags 字段 (逗号分隔字符串, 如 "考研,实习,交友")
+ *   2. 新增话题搜索 API (/v1/content/topic?tag=xxx)
+ *   3. 新增热门话题 API (/v1/content/hot-topics)
  *
  * BUG-P2-21: 已新增 mediaUrls (JSON数组) + mediaType (0=无/1=图片/2=视频) 结构化媒体字段
  * BUG-P2-13: 已新增 liked/collected 瞬态字段，由 Service 层从 Redis 查询后填充
@@ -67,6 +66,14 @@ public class Content implements Serializable {
      */
     @TableField("mediaType")
     private Integer mediaType;
+
+    /**
+     * BUG-P2-5: 话题标签 — 逗号分隔字符串，如 "考研,实习,交友"
+     * 最多5个标签，每个标签最多20字符
+     */
+    @TableField("topicTags")
+    @Size(max = 120, message = "话题标签总长度不能超过120字符")
+    private String topicTags;
 
     @TableField("place")
     private String place;

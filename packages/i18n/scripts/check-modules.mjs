@@ -2,7 +2,7 @@
  * 检查各语言模块文件的 key 一致性
  * 用法: node scripts/check-modules.mjs
  */
-import { readFileSync, readdirSync, existsSync } from 'fs'
+import { readFileSync, existsSync } from 'fs'
 import { join, dirname } from 'path'
 import { fileURLToPath } from 'url'
 

@@ -29,9 +29,17 @@ import { ratingApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
+interface RatingCategory {
+  categoryId: string
+  categoryName: string
+  color?: string
+  emoji?: string
+  description?: string
+}
+
 const { t } = useI18n()
 const auth = useAuthStore()
-const list = ref<any[]>([])
+const list = ref<RatingCategory[]>([])
 const loading = ref(true)
 
 useLoad(() => loadData())
@@ -39,7 +47,7 @@ const loadData = async () => {
   loading.value = true
   try {
     const res = await ratingApi.categoryList(auth.schoolId)
-    list.value = res || []
+    list.value = (res || []) as RatingCategory[]
   } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }
   finally { loading.value = false }
 }

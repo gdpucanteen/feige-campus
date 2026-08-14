@@ -99,6 +99,41 @@ class CourseTableServiceUnitTest extends MybatisPlusTestBase {
         verify(courseTableMapper).insert(any(CourseTable.class));
     }
 
+    @Test
+    @DisplayName("T3.2 addCourse: schoolId 为 null 时补默认值（无请求上下文时设为0）")
+    void addCourse_nullSchoolId_setsDefault() {
+        CourseTable course = new CourseTable();
+        course.setUserId("user001");
+        course.setCourseName("线性代数");
+        // schoolId 不设置（null）
+
+        when(courseTableMapper.insert(any(CourseTable.class))).thenReturn(1);
+
+        CourseTable result = courseTableService.addCourse(course);
+
+        assertNotNull(result.getId());
+        // 无 HTTP 请求上下文时 SecurityUtils.getCurrentSchoolId() 返回 null，应设为 0
+        assertNotNull(result.getSchoolId());
+        assertEquals(0, result.getSchoolId());
+        verify(courseTableMapper).insert(any(CourseTable.class));
+    }
+
+    @Test
+    @DisplayName("T3.2 addCourse: schoolId 已设置时保留不覆盖")
+    void addCourse_schoolIdPreserved() {
+        CourseTable course = new CourseTable();
+        course.setUserId("user001");
+        course.setSchoolId(3); // 已设置
+        course.setCourseName("离散数学");
+
+        when(courseTableMapper.insert(any(CourseTable.class))).thenReturn(1);
+
+        CourseTable result = courseTableService.addCourse(course);
+
+        assertEquals(3, result.getSchoolId()); // 保留原值
+        verify(courseTableMapper).insert(any(CourseTable.class));
+    }
+
     // ==================== deleteCourse ====================
 
     @Nested
@@ -145,5 +180,63 @@ class CourseTableServiceUnitTest extends MybatisPlusTestBase {
             assertTrue(result);
             verify(courseTableService).removeById("c1");
         }
+    }
+
+    // ==================== getCoursesByUserId 边界场景 ====================
+
+    @Test
+    @DisplayName("getCoursesByUserId: null userId 返回空列表")
+    void getCoursesByUserId_nullUserId_returnsEmpty() {
+        when(courseTableMapper.selectList(any(Wrapper.class))).thenReturn(java.util.Collections.emptyList());
+        List<CourseTable> result = courseTableService.getCoursesByUserId(null, 1);
+        assertNotNull(result);
+        assertTrue(result.isEmpty());
+    }
+
+    @Test
+    @DisplayName("getCoursesByUserId: 多课程返回完整列表")
+    void getCoursesByUserId_multipleCourses() {
+        CourseTable c1 = new CourseTable();
+        c1.setId("c1");
+        c1.setCourseName("高等数学");
+        CourseTable c2 = new CourseTable();
+        c2.setId("c2");
+        c2.setCourseName("线性代数");
+        when(courseTableMapper.selectList(any(Wrapper.class))).thenReturn(List.of(c1, c2));
+
+        List<CourseTable> result = courseTableService.getCoursesByUserId("user001", 1);
+        assertEquals(2, result.size());
+    }
+
+    // ==================== addCourse 边界场景 ====================
+
+    @Test
+    @DisplayName("addCourse: null userId 时仍可添加")
+    void addCourse_nullUserId_success() {
+        CourseTable course = new CourseTable();
+        course.setSchoolId(1);
+        course.setWeekDay(1);
+        course.setSectionStart(1);
+        course.setCourseName("物理");
+
+        when(courseTableMapper.insert(any(CourseTable.class))).thenReturn(1);
+
+        CourseTable result = courseTableService.addCourse(course);
+        assertNotNull(result.getId());
+        verify(courseTableMapper).insert(any(CourseTable.class));
+    }
+
+    @Test
+    @DisplayName("addCourse: 课程名为空时仍可添加(无校验)")
+    void addCourse_emptyName_success() {
+        CourseTable course = new CourseTable();
+        course.setUserId("user001");
+        course.setSchoolId(1);
+
+        when(courseTableMapper.insert(any(CourseTable.class))).thenReturn(1);
+
+        CourseTable result = courseTableService.addCourse(course);
+        assertNotNull(result.getId());
+        assertNotNull(result.getCreateTime());
     }
 }

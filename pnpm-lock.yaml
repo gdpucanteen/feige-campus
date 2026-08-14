@@ -243,6 +243,9 @@ importers:
         specifier: ^11.4.8
         version: 11.4.8(vue@3.5.40(typescript@5.8.2))
     devDependencies:
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.1
       typescript:
         specifier: ^5.8.2
         version: 5.8.2
@@ -271,6 +274,9 @@ importers:
         specifier: ^3.5.40
         version: 3.5.40(typescript@5.8.2)
     devDependencies:
+      '@types/node':
+        specifier: ^22.0.0
+        version: 22.20.1
       '@vue/test-utils':
         specifier: ^2.4.6
         version: 2.4.11(@vue/compiler-dom@3.5.40)(@vue/server-renderer@3.5.40)(vue@3.5.40(typescript@5.8.2))

@@ -1,5 +1,7 @@
 package com.feige.service;
 
+import com.feige.common.event.DomainEventPublisher;
+import com.feige.common.event.ScoreRedeemEvent;
 import com.feige.common.exception.BusinessException;
 import com.feige.service.domain.trade.entity.ExchangeItem;
 import com.feige.service.domain.trade.entity.ExchangeRecord;
@@ -43,6 +45,8 @@ class ExchangeServiceUnitTest extends MybatisPlusTestBase {
     private ExchangeRecordMapper exchangeRecordMapper;
     @Mock
     private ScoreRecordService scoreRecordService;
+    @Mock
+    private DomainEventPublisher eventPublisher;
 
     @InjectMocks
     private ExchangeServiceImpl exchangeService;
@@ -53,12 +57,15 @@ class ExchangeServiceUnitTest extends MybatisPlusTestBase {
         ReflectionTestUtils.setField(exchangeService, "exchangeItemMapper", exchangeItemMapper);
         ReflectionTestUtils.setField(exchangeService, "exchangeRecordMapper", exchangeRecordMapper);
         ReflectionTestUtils.setField(exchangeService, "scoreRecordService", scoreRecordService);
+        ReflectionTestUtils.setField(exchangeService, "eventPublisher", eventPublisher);
+        // BUG-P2-19修复: redeem 内部调用 getUserScore 校验积分余额
+        lenient().when(scoreRecordService.getUserScore(any())).thenReturn(100);
     }
 
     // ==================== redeem ====================
 
     @Test
-    @DisplayName("redeem-正常兑换: CAS扣库存+扣积分+写记录")
+    @DisplayName("redeem-正常兑换: CAS扣库存+发布事件+写记录")
     void redeem_normal_success() {
         String userId = "user001";
         Long itemId = 1L;
@@ -82,7 +89,8 @@ class ExchangeServiceUnitTest extends MybatisPlusTestBase {
         assertEquals(itemId, result.getItemId());
         assertEquals(50, result.getPointsSpent());
         assertEquals("completed", result.getStatus());
-        verify(scoreRecordService).redeemScore(eq(userId), eq(50), contains("测试商品"));
+        // ARCH-006: 通过领域事件解耦，不再直接调用 scoreRecordService.redeemScore
+        verify(eventPublisher).publish(any(ScoreRedeemEvent.class));
     }
 
     @Test
@@ -92,7 +100,7 @@ class ExchangeServiceUnitTest extends MybatisPlusTestBase {
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> exchangeService.redeem("user001", 999L));
         assertTrue(ex.getMessage().contains("商品不存在"));
-        verify(scoreRecordService, never()).redeemScore(any(), anyInt(), any());
+        verify(eventPublisher, never()).publish(any());
     }
 
     @Test
@@ -151,7 +159,7 @@ class ExchangeServiceUnitTest extends MybatisPlusTestBase {
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> exchangeService.redeem("user001", 1L));
         assertTrue(ex.getMessage().contains("并发兑换失败"));
-        verify(scoreRecordService, never()).redeemScore(any(), anyInt(), any());
+        verify(eventPublisher, never()).publish(any());
     }
 
     @Test

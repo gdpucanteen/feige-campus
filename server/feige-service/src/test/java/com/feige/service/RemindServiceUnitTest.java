@@ -92,44 +92,30 @@ class RemindServiceUnitTest extends MybatisPlusTestBase {
     class MarkAsReadTests {
 
         @Test
-        @DisplayName("通知不存在时抛出NOT_FOUND")
-        void notFound_throwsException() {
-            when(remindMapper.selectById("remind001")).thenReturn(null);
-
-            BusinessException ex = assertThrows(BusinessException.class,
-                    () -> remindService.markAsRead("remind001", "user001"));
-            assertEquals(ErrorCode.NOT_FOUND.getCode(), ex.getCode());
+        @DisplayName("通知不存在时幂等返回(不抛异常, INFRA-042 CAS设计)")
+        void notFound_idempotentNoException() {
+            // INFRA-042: markAsRead 使用 CAS 更新，不存在时 update 返回 false，幂等返回
+            doReturn(false).when(remindService).update(any(Wrapper.class));
+            assertDoesNotThrow(() -> remindService.markAsRead("remind001", "user001"));
         }
 
         @Test
-        @DisplayName("非本人通知时抛出FORBIDDEN")
-        void notOwner_throwsException() {
-            Remind remind = new Remind();
-            remind.setId("remind001");
-            remind.setUserId("user002"); // 他人通知
-
-            when(remindMapper.selectById("remind001")).thenReturn(remind);
-
-            BusinessException ex = assertThrows(BusinessException.class,
-                    () -> remindService.markAsRead("remind001", "user001"));
-            assertEquals(ErrorCode.FORBIDDEN.getCode(), ex.getCode());
+        @DisplayName("非本人通知时幂等返回(不抛异常, INFRA-042 CAS设计)")
+        void notOwner_idempotentNoException() {
+            // INFRA-042: CAS 条件中包含 userId 校验，无权操作时 update 返回 false
+            doReturn(false).when(remindService).update(any(Wrapper.class));
+            assertDoesNotThrow(() -> remindService.markAsRead("remind001", "user001"));
         }
 
         @Test
         @DisplayName("正常标记已读: CAS更新state=1+设置readTime")
         void normalMarkAsRead_success() {
-            Remind remind = new Remind();
-            remind.setId("remind001");
-            remind.setUserId("user001");
-            remind.setState(0); // 未读
-
-            when(remindMapper.selectById("remind001")).thenReturn(remind);
+            // INFRA-042: markAsRead 使用 CAS 更新，不先 getById 再修改对象
             doReturn(true).when(remindService).update(any(Wrapper.class));
 
             remindService.markAsRead("remind001", "user001");
 
-            assertEquals(1, remind.getState()); // 已读
-            assertNotNull(remind.getReadTime());
+            // 验证 CAS update 被调用
             verify(remindService).update(any(Wrapper.class));
         }
     }
@@ -151,6 +137,67 @@ class RemindServiceUnitTest extends MybatisPlusTestBase {
         doReturn(0L).when(remindService).count(any(Wrapper.class));
 
         int count = remindService.getUnreadCount("user001");
+        assertEquals(0, count);
+    }
+
+    // ==================== markAllAsRead ====================
+
+    @Test
+    @DisplayName("markAllAsRead: 批量标记已读")
+    void markAllAsRead_success() {
+        doReturn(true).when(remindService).update(any(Wrapper.class));
+        assertDoesNotThrow(() -> remindService.markAllAsRead("user001"));
+        verify(remindService).update(any(Wrapper.class));
+    }
+
+    // ==================== pageRemindsByType ====================
+
+    @Test
+    @DisplayName("pageRemindsByType: 按类型分页查询")
+    void pageRemindsByType_success() {
+        Page<Remind> mockPage = new Page<>(1, 10);
+        mockPage.setRecords(Collections.emptyList());
+        when(remindMapper.selectPage(any(), any(Wrapper.class))).thenReturn(mockPage);
+
+        Page<Remind> result = remindService.pageRemindsByType(1, 1, 10, "user001");
+        assertNotNull(result);
+        verify(remindMapper).selectPage(any(), any(Wrapper.class));
+    }
+
+    // ==================== deleteRemind ====================
+
+    @Test
+    @DisplayName("deleteRemind: 正常删除通知")
+    void deleteRemind_success() {
+        doReturn(true).when(remindService).remove(any(Wrapper.class));
+        assertDoesNotThrow(() -> remindService.deleteRemind("remind001", "user001"));
+        verify(remindService).remove(any(Wrapper.class));
+    }
+
+    // ==================== batchDeleteReminds ====================
+
+    @Test
+    @DisplayName("batchDeleteReminds: 批量删除通知")
+    void batchDeleteReminds_success() {
+        doReturn(true).when(remindService).remove(any(Wrapper.class));
+        assertDoesNotThrow(() -> remindService.batchDeleteReminds(java.util.List.of("r1", "r2"), "user001"));
+        verify(remindService).remove(any(Wrapper.class));
+    }
+
+    @Test
+    @DisplayName("batchDeleteReminds: 空列表时直接返回")
+    void batchDeleteReminds_emptyList_noAction() {
+        assertDoesNotThrow(() -> remindService.batchDeleteReminds(Collections.emptyList(), "user001"));
+        verify(remindService, never()).remove(any(Wrapper.class));
+    }
+
+    // ==================== 边界场景 ====================
+
+    @Test
+    @DisplayName("getUnreadCount: null userId 安全处理")
+    void getUnreadCount_nullUserId_safeHandling() {
+        doReturn(0L).when(remindService).count(any(Wrapper.class));
+        int count = remindService.getUnreadCount(null);
         assertEquals(0, count);
     }
 }

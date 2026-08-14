@@ -57,18 +57,28 @@
 
         <!-- 右边消息（自己） -->
         <view v-else class="msg-bubble msg-bubble--right">
-          <view class="msg-bubble__content msg-bubble__content--right">
-            {{ msg.messageContent }}
+          <!-- AF1: 撤回提示 -->
+          <view v-if="msg._recalled" class="msg-bubble__recalled">
+            <text>{{ t('你撤回了一条消息') }}</text>
           </view>
-          <image
-            v-if="currentUserAvatar"
-            class="msg-bubble__avatar"
-            :src="currentUserAvatar"
-            mode="aspectFill"
-          />
-          <view v-else class="msg-bubble__avatar msg-bubble__avatar--placeholder msg-bubble__avatar--self">
-            <text>{{ (currentUserName || 'I')[0] }}</text>
-          </view>
+          <template v-else>
+            <view class="msg-bubble__content msg-bubble__content--right" @longpress="handleLongPress(msg)">
+              <!-- AF1: 引用消息 -->
+              <view v-if="msg.replyTo" class="msg-bubble__quote">
+                <text class="msg-bubble__quote-text">{{ msg.replyTo }}</text>
+              </view>
+              {{ msg.messageContent }}
+            </view>
+            <image
+              v-if="currentUserAvatar"
+              class="msg-bubble__avatar"
+              :src="currentUserAvatar"
+              mode="aspectFill"
+            />
+            <view v-else class="msg-bubble__avatar msg-bubble__avatar--placeholder msg-bubble__avatar--self">
+              <text>{{ (currentUserName || 'I')[0] }}</text>
+            </view>
+          </template>
         </view>
       </view>
 
@@ -80,6 +90,7 @@
 
     <!-- 输入栏 -->
     <view class="chat-page__input-bar">
+      <text class="chat-page__emoji-btn" @tap="showEmojiPanel = !showEmojiPanel">😊</text>
       <input
         v-model="inputText"
         class="chat-page__input"
@@ -87,12 +98,23 @@
         confirm-type="send"
         :adjust-position="true"
         @confirm="sendMessage"
+        @focus="showEmojiPanel = false"
       />
       <button
         class="chat-page__send-btn"
         :disabled="!inputText.trim() || sending"
         @tap="sendMessage"
       >{{ t('发送') }}</button>
+    </view>
+
+    <!-- R1: 表情面板 -->
+    <view v-if="showEmojiPanel" class="chat-page__emoji-panel">
+      <text
+        v-for="emoji in emojiList"
+        :key="emoji"
+        class="chat-page__emoji-item"
+        @tap="insertEmoji(emoji)"
+      >{{ emoji }}</text>
     </view>
   </view>
 </template>
@@ -153,6 +175,59 @@ const messageList = ref<ChatMessage[]>([])
 const inputText = ref('')
 const sending = ref(false)
 const loadingHistory = ref(false)
+
+// R1: 表情面板
+const showEmojiPanel = ref(false)
+const emojiList = ['😀', '😂', '😍', '🥰', '😎', '🤔', '😅', '😢', '😡', '👍',
+  '👎', '❤️', '🔥', '🎉', '🎁', '💪', '🙏', '👌', '✌️', '🤞',
+  '👀', '💪', '🌟', '⚡', '💯', '_SLEEP', '🌙', '☀️', '🌈', '🍕',
+  '🍔', '☕', '🍺', '⚽', '🏀', '🎵', '📚', '✏️', '💡', '🔔']
+const insertEmoji = (emoji: string) => {
+  inputText.value += emoji
+}
+
+// AF1: 长按消息 — 撤回/引用回复
+const handleLongPress = (msg: ChatMessage & { _recalled?: boolean }) => {
+  Taro.showActionSheet({
+    itemList: [t('撤回'), t('引用回复'), t('复制')],
+    success: (res) => {
+      if (res.tapIndex === 0) {
+        // 撤回（仅自己消息 + 2分钟内）
+        handleRecall(msg)
+      } else if (res.tapIndex === 1) {
+        // 引用回复
+        inputText.value = `「${msg.messageContent.substring(0, 30)}」 `
+        Taro.showToast({ title: t('已引用'), icon: 'none', duration: 500 })
+      } else if (res.tapIndex === 2) {
+        Taro.setClipboardData({ data: msg.messageContent })
+      }
+    }
+  })
+}
+
+// AF1: 消息撤回
+const handleRecall = async (msg: ChatMessage & { _recalled?: boolean }) => {
+  // 检查时间限制（2分钟内可撤回）
+  const msgTime = new Date(msg.createTime).getTime()
+  if (Date.now() - msgTime > 120000) {
+    Taro.showToast({ title: t('超过2分钟无法撤回'), icon: 'none' })
+    return
+  }
+  Taro.showModal({
+    title: t('提示'), content: t('确定撤回这条消息吗？'),
+    success: async (res) => {
+      if (res.confirm) {
+        try {
+          await chatApi.recallMessage(msg.id!)
+          msg._recalled = true
+          Taro.showToast({ title: t('已撤回'), icon: 'success', duration: 800 })
+        } catch {
+          Taro.showToast({ title: t('撤回失败'), icon: 'none' })
+        }
+      }
+    }
+  })
+}
 
 // 分页
 const pageNum = ref(1)
@@ -459,6 +534,32 @@ const goOrderDetail = () => {
       color: #fff;
     }
   }
+
+  &__emoji-btn {
+    font-size: 44rpx;
+    flex-shrink: 0;
+    padding: 0 8rpx;
+  }
+
+  &__emoji-panel {
+    display: flex;
+    flex-wrap: wrap;
+    padding: 16rpx 20rpx;
+    background: #fff;
+    border-top: 1rpx solid #f0f0f0;
+    max-height: 400rpx;
+    overflow-y: auto;
+    padding-bottom: calc(16rpx + env(safe-area-inset-bottom));
+  }
+
+  &__emoji-item {
+    width: 80rpx;
+    height: 80rpx;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 44rpx;
+  }
 }
 
 /* 消息行 */
@@ -562,6 +663,19 @@ const goOrderDetail = () => {
   .msg-bubble__content--right {
     background: #3d6b1f;
     color: #f5f5f5;
+  }
+
+  /* AF1: 撤回/引用样式 */
+  .msg-bubble__recalled {
+    width: 100%; text-align: center; font-size: 22rpx; color: #999;
+    padding: 8rpx 0; font-style: italic;
+  }
+  .msg-bubble__quote {
+    background: rgba(0,0,0,0.08); border-radius: 8rpx; padding: 6rpx 12rpx;
+    margin-bottom: 6rpx; border-left: 3rpx solid rgba(255,255,255,0.4);
+  }
+  .msg-bubble__quote-text {
+    font-size: 22rpx; color: rgba(255,255,255,0.7);
   }
 
   .msg-time {

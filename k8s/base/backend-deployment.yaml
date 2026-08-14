@@ -42,7 +42,7 @@ spec:
               mountPath: /worker-id
       containers:
         - name: backend
-          image: ghcr.io/owner/feige-backend:${IMAGE_TAG:latest}
+          image: ghcr.io/owner/feige-backend:${IMAGE_TAG:-latest}
           ports:
             - containerPort: 8082
               name: http
@@ -77,10 +77,12 @@ spec:
             failureThreshold: 30
           resources:
             requests:
-              memory: 512Mi
+              # G-1修复: 与 docker-compose.yml 一致，reservation 1G
+              memory: 1Gi
               cpu: 500m
             limits:
-              memory: 1Gi
+              # G-1修复: 与 docker-compose.yml 一致，limit 2G
+              memory: 2Gi
               cpu: "2"
           volumeMounts:
             - name: tmp

@@ -12,4 +12,7 @@ export const chatApi = {
     request<unknown[]>({ url: '/v1/chat/list' }),
   delete: (chaterId: string, chatType?: string, orderId?: string) =>
     request<void>({ url: '/v1/chat/delete', method: 'DELETE', params: { chaterId, chatType, orderId } }),
+  // AF1: 消息撤回
+  recallMessage: (messageId: string) =>
+    request<void>({ url: '/v1/chat/recall', method: 'POST', params: { messageId } }),
 }

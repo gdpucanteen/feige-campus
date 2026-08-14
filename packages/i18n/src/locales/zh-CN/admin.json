@@ -96,7 +96,20 @@
       "todayActive": "今日活跃",
       "todayRecharge": "今日充值",
       "totalTokens": "总Token数",
-      "loadFailed": "监控数据加载失败"
+      "loadFailed": "监控数据加载失败",
+      "alertThreshold": "告警阈值",
+      "thresholdConfig": "告警阈值配置",
+      "thresholdDesc": "设置系统资源的告警和严重阈值，超过阈值时监控页面将显示告警标识。",
+      "warnThreshold": "告警阈值 (%)",
+      "criticalThreshold": "严重阈值 (%)",
+      "criticalAlert": "严重告警：系统资源使用率已超过临界阈值，请立即处理！",
+      "warningAlert": "警告：部分系统资源使用率已超过告警阈值，请关注。",
+      "critical": "严重",
+      "warning": "告警",
+      "cpuWarnError": "CPU告警阈值必须小于严重阈值",
+      "memWarnError": "内存告警阈值必须小于严重阈值",
+      "diskWarnError": "磁盘告警阈值必须小于严重阈值",
+      "thresholdSaveSuccess": "告警阈值保存成功"
     },
     "announcement": {
       "manage": "公告管理",

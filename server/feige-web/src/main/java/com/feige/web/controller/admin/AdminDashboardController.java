@@ -25,6 +25,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/v1/admin/dashboard")
 @RequiredArgsConstructor
+@PreAuthorize("hasRole('ADMIN')")
 @Tag(name = "管理后台-Dashboard", description = "Dashboard统计接口")
 public class AdminDashboardController {
 

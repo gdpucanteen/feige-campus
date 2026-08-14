@@ -18,6 +18,9 @@ public interface CommentService extends IService<Comment> {
      */
     Page<Comment> pageMainComments(int pageNum, int pageSize, String contentId);
 
+    /** AE2: 分页查询主评论 — 支持排序方式 (new/hot) */
+    Page<Comment> pageMainComments(int pageNum, int pageSize, String contentId, String sort);
+
     /**
      * 获取子评论列表
      */

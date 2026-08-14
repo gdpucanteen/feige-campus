@@ -33,13 +33,25 @@ import CustomNavBar from '@/components/CustomNavBar.vue'
 import { errandApi } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
+interface ErrandDetail {
+  orderId: string
+  orderTitle: string
+  orderCost: number
+  orderState: number
+  orderContent: string
+  orderStartPlace: string
+  orderEndPlace: string
+  orderContact: string
+  orderDeadline: string
+}
+
 const { t } = useI18n()
-const detail = ref<any>(null)
+const detail = ref<ErrandDetail | null>(null)
 const loading = ref(true)
 const orderId = ref('')
 
 useLoad((options) => { orderId.value = options?.id || ''; if (orderId.value) loadDetail(); else { Taro.showToast({ title: t('参数错误'), icon: 'none' }); loading.value = false } })
-const loadDetail = async () => { if (!orderId.value) return; try { detail.value = await errandApi.detail(orderId.value) } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) } finally { loading.value = false } }
+const loadDetail = async () => { if (!orderId.value) return; try { detail.value = await errandApi.detail(orderId.value) as unknown as ErrandDetail } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) } finally { loading.value = false } }
 const stateText = (s: number) => ({ 0: t('待接单'), 1: t('已接单'), 2: t('进行中'), 3: t('已完成'), 4: t('已取消') }[s] || t('未知'))
 const handleAccept = async () => { try { await errandApi.accept(orderId.value); Taro.showToast({ title: t('接单成功'), icon: 'success' }); loadDetail() } catch { Taro.showToast({ title: t('操作失败'), icon: 'none' }) } }
 const handleFinish = async () => { try { await errandApi.finish(orderId.value); Taro.showToast({ title: t('已完成'), icon: 'success' }); loadDetail() } catch { Taro.showToast({ title: t('操作失败'), icon: 'none' }) } }

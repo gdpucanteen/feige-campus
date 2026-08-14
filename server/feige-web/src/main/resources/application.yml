@@ -248,6 +248,13 @@ sharding:
   consistency-check:
     enabled: ${SHARDING_CONSISTENCY_CHECK_ENABLED:false}
 
+# B-7: 钉钉告警配置 — 放在主配置区，所有profile均可用
+alert:
+  dingtalk:
+    enabled: ${ALERT_DINGTALK_ENABLED:false}
+    webhook-url: ${ALERT_DINGTALK_WEBHOOK_URL:}
+    secret: ${ALERT_DINGTALK_SECRET:}
+
 # 天阙支付
 tianque:
   merchant-key: ${TIANQUE_MERCHANT_KEY:}
@@ -325,3 +332,5 @@ knife4j:
   enable: true
   setting:
     language: zh_cn
+
+

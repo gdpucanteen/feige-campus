@@ -176,7 +176,8 @@ public class WebSocketPushService {
             try {
                 WebSocketMessage countMsg = WebSocketMessage.unreadCount(0);
                 session.sendMessage(new TextMessage(objectMapper.writeValueAsString(countMsg)));
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                log.debug("推送未读计数清零通知失败: {}", e.getMessage());
             }
         }
         return delivered;

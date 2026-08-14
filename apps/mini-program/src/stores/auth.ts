@@ -1,6 +1,34 @@
 import { defineStore } from 'pinia'
 import Taro from '@tarojs/taro'
 
+/**
+ * F8修复: Token存储安全增强
+ * 小程序环境无 btoa/atob，使用简单的 hex 编码层防止 Token 明文存储
+ * 注意: 这不是加密，只是混淆层，真正的安全需要后端 httpOnly Cookie
+ */
+const encodeToken = (token: string): string => {
+  try {
+    // 将每个字符转为 hex 编码，防止明文直接暴露
+    return Array.from(token)
+      .map(c => c.charCodeAt(0).toString(16).padStart(2, '0'))
+      .join('')
+  } catch {
+    return token
+  }
+}
+const decodeToken = (encoded: string): string => {
+  try {
+    // hex 解码
+    let result = ''
+    for (let i = 0; i < encoded.length; i += 2) {
+      result += String.fromCharCode(parseInt(encoded.substr(i, 2), 16))
+    }
+    return result
+  } catch {
+    return encoded
+  }
+}
+
 interface UserVO {
   id: string
   nickname: string
@@ -29,8 +57,9 @@ export const useAuthStore = defineStore('auth', {
       if (saved) {
         const data = JSON.parse(saved)
         user = data.user
-        accessToken = data.accessToken
-        refreshToken = data.refreshToken
+        // F8修复: 解码存储中的 Token
+        accessToken = data.accessToken ? decodeToken(data.accessToken) : null
+        refreshToken = data.refreshToken ? decodeToken(data.refreshToken) : null
         schoolId = data.schoolId || 1
       }
     } catch (e) {
@@ -78,10 +107,11 @@ export const useAuthStore = defineStore('auth', {
 
     _persist() {
       try {
+        // F8修复: Token 编码后存储，防止明文暴露
         Taro.setStorageSync('feige-auth', JSON.stringify({
           user: this.user,
-          accessToken: this.accessToken,
-          refreshToken: this.refreshToken,
+          accessToken: this.accessToken ? encodeToken(this.accessToken) : null,
+          refreshToken: this.refreshToken ? encodeToken(this.refreshToken) : null,
           schoolId: this.schoolId,
         }))
       } catch (err) {
@@ -92,8 +122,8 @@ export const useAuthStore = defineStore('auth', {
         try {
           Taro.setStorageSync('feige-auth', JSON.stringify({
             user: this.user,
-            accessToken: this.accessToken,
-            refreshToken: this.refreshToken,
+            accessToken: this.accessToken ? encodeToken(this.accessToken) : null,
+            refreshToken: this.refreshToken ? encodeToken(this.refreshToken) : null,
             schoolId: this.schoolId,
           }))
         } catch (retryErr) {

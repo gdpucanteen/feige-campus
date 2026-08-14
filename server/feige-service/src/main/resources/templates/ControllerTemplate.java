@@ -22,7 +22,7 @@ public class ControllerTemplate {
     // private final ExampleService exampleService;  // ✅ 只注入 Service
 
     // ❌ 错误: private final ExampleMapper exampleMapper;
-    // ❌ 错误: private final OtherService otherService;  // 跨域调用应通过 Feign
+    // ❌ 错误: private final OtherService otherService;  // 单体架构直接注入
 
     /**
      * 创建资源 — POST
@@ -32,7 +32,7 @@ public class ControllerTemplate {
     @PostMapping
     public CommonResult<ExampleVO> create(@Valid @RequestBody ExampleCreateDTO dto) {
         ExampleVO result = exampleService.create(dto);
-        return CommonResult.success(result);
+        return CommonResult.ok(result);
     }
     */
 
@@ -44,7 +44,7 @@ public class ControllerTemplate {
     @GetMapping("/{id}")
     public CommonResult<ExampleVO> getById(@PathVariable String id) {
         ExampleVO result = exampleService.getById(id);
-        return CommonResult.success(result);
+        return CommonResult.ok(result);
     }
     */
 
@@ -58,7 +58,7 @@ public class ControllerTemplate {
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int size) {
         PageResult<ExampleVO> result = exampleService.page(page, size);
-        return CommonResult.success(result);
+        return CommonResult.ok(result);
     }
     */
 
@@ -84,7 +84,7 @@ public class ControllerTemplate {
     @DeleteMapping("/{id}")
     public CommonResult<Void> delete(@PathVariable String id) {
         exampleService.delete(id);
-        return CommonResult.success();
+        return CommonResult.ok();
     }
     */
 }

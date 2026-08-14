@@ -44,10 +44,47 @@ public class RemindController {
         return CommonResult.ok();
     }
 
+    @Operation(summary = "全部标记已读")
+    @PostMapping("/read-all")
+    public CommonResult<Void> markAllAsRead(HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        remindService.markAllAsRead(userId);
+        return CommonResult.ok();
+    }
+
+    @Operation(summary = "按类型查询通知")
+    @GetMapping("/type")
+    public CommonResult<PageResult<Remind>> pageByType(
+            @RequestParam int type,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int pageSize,
+            HttpServletRequest request
+    ) {
+        String userId = (String) request.getAttribute("userId");
+        var p = remindService.pageRemindsByType(type, page, pageSize, userId);
+        return CommonResult.ok(PageResult.from(p));
+    }
+
     @Operation(summary = "未读数量")
     @GetMapping("/unread")
     public CommonResult<Integer> unreadCount(HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         return CommonResult.ok(remindService.getUnreadCount(userId));
+    }
+
+    @Operation(summary = "AA2: 删除通知")
+    @DeleteMapping("/{remindId}")
+    public CommonResult<Void> deleteRemind(@PathVariable String remindId, HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        remindService.deleteRemind(remindId, userId);
+        return CommonResult.ok();
+    }
+
+    @Operation(summary = "AA2: 批量删除通知")
+    @DeleteMapping("/batch")
+    public CommonResult<Void> batchDeleteReminds(@RequestBody java.util.List<String> remindIds, HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        remindService.batchDeleteReminds(remindIds, userId);
+        return CommonResult.ok();
     }
 }

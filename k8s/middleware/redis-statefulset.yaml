@@ -51,14 +51,21 @@ spec:
             limits:
               memory: 512Mi
               cpu: 500m
+          # G-1修复: K8s exec probes 不展开 $(VAR) 语法，改用 sh -c 读取环境变量
           readinessProbe:
             exec:
-              command: ["redis-cli", "-a", "$(REDIS_PASSWORD)", "ping"]
+              command:
+                - sh
+                - -c
+                - "redis-cli -a \"$REDIS_PASSWORD\" ping"
             initialDelaySeconds: 5
             periodSeconds: 10
           livenessProbe:
             exec:
-              command: ["redis-cli", "-a", "$(REDIS_PASSWORD)", "ping"]
+              command:
+                - sh
+                - -c
+                - "redis-cli -a \"$REDIS_PASSWORD\" ping"
             initialDelaySeconds: 15
             periodSeconds: 20
   volumeClaimTemplates:

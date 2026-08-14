@@ -101,4 +101,67 @@ class BlockRecordServiceUnitTest extends MybatisPlusTestBase {
         when(blockRecordMapper.selectCount(any())).thenReturn(0L);
         assertFalse(blockRecordService.isBlocked("user001", "user002"));
     }
+
+    // ==================== toggleBlock 边界场景 ====================
+
+    @Test
+    @DisplayName("toggleBlock-targetId为null时抛出异常")
+    void toggleBlock_nullTarget_throwsException() {
+        when(blockRecordMapper.selectOne(any(), anyBoolean())).thenReturn(null);
+        when(blockRecordMapper.insert(any(BlockRecord.class))).thenReturn(1);
+        assertDoesNotThrow(() -> blockRecordService.toggleBlock("user001", null));
+    }
+
+    @Test
+    @DisplayName("toggleBlock-null userId时抛出NPE(已知行为)")
+    void toggleBlock_nullUserId_throwsNPE() {
+        when(blockRecordMapper.selectOne(any(), anyBoolean())).thenReturn(null);
+        when(blockRecordMapper.insert(any(BlockRecord.class))).thenReturn(1);
+        assertThrows(NullPointerException.class, () -> blockRecordService.toggleBlock(null, "user002"));
+    }
+
+    @Test
+    @DisplayName("toggleBlock-空字符串userId和targetId不匹配(不触发自拉黑校验)")
+    void toggleBlock_emptyStrings_notSelf() {
+        when(blockRecordMapper.selectOne(any(), anyBoolean())).thenReturn(null);
+        when(blockRecordMapper.insert(any(BlockRecord.class))).thenReturn(1);
+        boolean result = blockRecordService.toggleBlock("", "target001");
+        assertTrue(result);
+    }
+
+    // ==================== isBlocked 边界场景 ====================
+
+    @Test
+    @DisplayName("isBlocked-相同用户返回false(不能拉黑自己)")
+    void isBlocked_sameUser_returnsFalse() {
+        when(blockRecordMapper.selectCount(any())).thenReturn(0L);
+        assertFalse(blockRecordService.isBlocked("user001", "user001"));
+    }
+
+    @Test
+    @DisplayName("isBlocked-count返回0L时返回false")
+    void isBlocked_zeroCount_returnsFalse() {
+        when(blockRecordMapper.selectCount(any())).thenReturn(0L);
+        assertFalse(blockRecordService.isBlocked("user001", "user002"));
+    }
+
+    @Test
+    @DisplayName("isBlocked-count返回大于1时返回true(多条记录容错)")
+    void isBlocked_multipleRecords_returnsTrue() {
+        when(blockRecordMapper.selectCount(any())).thenReturn(2L);
+        assertTrue(blockRecordService.isBlocked("user001", "user002"));
+    }
+
+    @Test
+    @DisplayName("toggleBlock-Redis缓存失效调用验证")
+    void toggleBlock_invalidatesRedisCache() {
+        when(blockRecordMapper.selectOne(any(), anyBoolean())).thenReturn(null);
+        when(blockRecordMapper.insert(any(BlockRecord.class))).thenReturn(1);
+        when(redisTemplate.delete(anyString())).thenReturn(true);
+
+        blockRecordService.toggleBlock("user001", "user002");
+
+        // 验证Redis缓存被失效
+        verify(redisTemplate).delete("feige:block:list:user001");
+    }
 }

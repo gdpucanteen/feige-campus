@@ -118,4 +118,81 @@ class SecondHandChatServiceUnitTest extends MybatisPlusTestBase {
         assertEquals("userA", list.get(0).getUserId());
         assertEquals("userB", list.get(0).getChatterId());
     }
+
+    // ==================== sendMessage 边界场景 ====================
+
+    @Test
+    @DisplayName("T4.2-sendMessage-null内容被拒绝")
+    void sendMessage_nullContent_rejected() {
+        SecondHandChat chat = new SecondHandChat();
+        chat.setReceiverId("userB");
+        chat.setMessageContent(null);
+
+        assertThrows(BusinessException.class,
+                () -> secondHandChatService.sendMessage(chat, "userA"));
+    }
+
+    @Test
+    @DisplayName("T4.2-sendMessage-空格内容被拒绝")
+    void sendMessage_blankContent_rejected() {
+        SecondHandChat chat = new SecondHandChat();
+        chat.setReceiverId("userB");
+        chat.setMessageContent("   ");
+
+        assertThrows(BusinessException.class,
+                () -> secondHandChatService.sendMessage(chat, "userA"));
+    }
+
+    @Test
+    @DisplayName("T4.2-sendMessage-超长内容被拒绝(>2000)")
+    void sendMessage_tooLongContent_rejected() {
+        SecondHandChat chat = new SecondHandChat();
+        chat.setReceiverId("userB");
+        chat.setMessageContent("a".repeat(2001));
+
+        assertThrows(BusinessException.class,
+                () -> secondHandChatService.sendMessage(chat, "userA"));
+    }
+
+    // ==================== getChatList 边界场景 ====================
+
+    @Test
+    @DisplayName("T4.2-getChatList-无消息返回空列表")
+    void getChatList_empty() {
+        when(secondHandChatMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
+        List<SecondHandChat> list = secondHandChatService.getChatList("userA", "userB");
+        assertNotNull(list);
+        assertTrue(list.isEmpty());
+    }
+
+    @Test
+    @DisplayName("T4.2-getChatList-多条消息返回完整列表")
+    void getChatList_multipleMessages() {
+        SecondHandChat msg1 = new SecondHandChat();
+        msg1.setUserId("userA");
+        msg1.setChatterId("userB");
+        msg1.setMessageContent("msg1");
+        SecondHandChat msg2 = new SecondHandChat();
+        msg2.setUserId("userA");
+        msg2.setChatterId("userB");
+        msg2.setMessageContent("msg2");
+
+        when(secondHandChatMapper.selectList(any())).thenReturn(java.util.List.of(msg1, msg2));
+        List<SecondHandChat> list = secondHandChatService.getChatList("userA", "userB");
+        assertEquals(2, list.size());
+    }
+
+    @Test
+    @DisplayName("T4.2-sendMessage-HTML标签被清除")
+    void sendMessage_htmlTagsFiltered() {
+        SecondHandChat chat = new SecondHandChat();
+        chat.setReceiverId("userB");
+        chat.setMessageContent("<b>bold</b>text");
+
+        when(secondHandChatMapper.insert(any(SecondHandChat.class))).thenReturn(1).thenReturn(1);
+
+        SecondHandChat result = secondHandChatService.sendMessage(chat, "userA");
+        assertFalse(result.getMessageContent().contains("<b>"));
+        assertFalse(result.getMessageContent().contains("</b>"));
+    }
 }

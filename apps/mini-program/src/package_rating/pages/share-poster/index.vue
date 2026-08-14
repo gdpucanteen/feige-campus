@@ -2,11 +2,11 @@
   <view class="poster-page">
     <CustomNavBar :title="t('分享海报')" show-back />
 
-    <!-- 海报区域 -->
+    <!-- 海报预览（WXML 渲染） -->
     <view class="poster-page__poster">
       <!-- 顶部背景 -->
       <view class="poster-page__header">
-        <text class="poster-page__source-label">来自{{ categoryName }}</text>
+        <text class="poster-page__source-label">{{ t('来自') }}{{ categoryName }}</text>
 
         <view class="poster-page__object-box">
           <image class="poster-page__object-img" :src="ratingObject.objectImage || ''" mode="aspectFill" />
@@ -24,7 +24,7 @@
         <view class="poster-page__score-area">
           <view class="poster-page__score-left">
             <text class="poster-page__score-number">{{ ratingObject.averageScore || '0.0' }}</text>
-            <text class="poster-page__score-label">{{ ratingObject.ratingCount || 0 }}人评分</text>
+            <text class="poster-page__score-label">{{ ratingObject.ratingCount || 0 }}{{ t('人评分') }}</text>
           </view>
           <view class="poster-page__score-right">
             <view v-for="(row, i) in scoreDistribution" :key="i" class="poster-page__dist-row">
@@ -46,7 +46,10 @@
       <!-- 底部二维码 -->
       <view class="poster-page__footer">
         <view class="poster-page__qrcode-box">
-          <canvas canvas-id="qrcode" class="poster-page__qrcode-canvas" />
+          <image v-if="qrCodePath" class="poster-page__qrcode-img" :src="qrCodePath" mode="aspectFit" />
+          <view v-else class="poster-page__qrcode-placeholder">
+            <text class="poster-page__qrcode-loading">{{ loadingQr ? t('加载中...') : t('二维码') }}</text>
+          </view>
         </view>
         <view class="poster-page__footer-text">
           <text class="poster-page__app-name">{{ t('肥哥校园') }}</text>
@@ -54,6 +57,14 @@
         </view>
       </view>
     </view>
+
+    <!-- T7.3修复: 隐藏的全量海报画布（Canvas 2D API）用于保存导出 -->
+    <canvas
+      id="posterCanvas"
+      type="2d"
+      class="poster-page__export-canvas"
+      :style="{ width: POSTER_W + 'px', height: POSTER_H + 'px' }"
+    />
 
     <!-- 保存按钮 -->
     <view class="poster-page__actions">
@@ -68,9 +79,12 @@ import Taro, { useLoad, useReady } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { ratingApi } from '@/services/api'
 import { useI18n } from 'vue-i18n'
+import { BASE_URL } from '@/services/api/core'
 
 const { t } = useI18n()
 const saving = ref(false)
+const loadingQr = ref(false)
+const qrCodePath = ref('')
 const categoryName = ref('课程评价')
 const schoolName = ref('肥哥校园')
 const topComment = ref('')
@@ -91,128 +105,548 @@ const scoreDistribution = ref([
   { stars: '★', percentage: 5 },
 ])
 
+// T7.3修复: 海报画布尺寸（750x1200，接近 5:8 竖版海报）
+const POSTER_W = 750
+const POSTER_H = 1200
+
+/** Taro 小程序 Canvas 2D 节点类型（环境无 DOM Canvas，需自定义） */
+interface TaroCanvasNode {
+  width: number
+  height: number
+  getContext(ctxType: '2d'): CanvasRenderingContext2D
+  createImage(): HTMLImageElement
+}
+
+// Canvas 2D 节点引用
+let canvasNode: TaroCanvasNode | null = null
+let canvasCtx: CanvasRenderingContext2D | null = null
+
 useLoad(async (options) => {
   if (options?.objectId) {
     ratingObject.objectId = parseInt(options.objectId)
-    if (options?.categoryName) { try { categoryName.value = decodeURIComponent(options.categoryName) } catch { categoryName.value = options.categoryName } }
+    if (options?.categoryName) {
+      try { categoryName.value = decodeURIComponent(options.categoryName) } catch { categoryName.value = options.categoryName }
+    }
     await loadDetail()
   }
 })
 
 useReady(() => {
-  // 绘制二维码
-  drawQrCode()
+  initCanvas()
 })
+
+// T7.3修复: 初始化 Canvas 2D
+const initCanvas = () => {
+  const query = Taro.createSelectorQuery()
+  query.select('#posterCanvas').fields({ node: true, size: true }).exec((res) => {
+    if (res && res[0] && res[0].node) {
+      canvasNode = res[0].node as TaroCanvasNode
+      const ctx = canvasNode.getContext('2d')
+      if (!ctx) return
+      canvasCtx = ctx
+      // 设置 canvas 实际像素尺寸（考虑 dpr）
+      const dpr = Taro.getSystemInfoSync().pixelRatio || 2
+      canvasNode.width = POSTER_W * dpr
+      canvasNode.height = POSTER_H * dpr
+      ctx.scale(dpr, dpr)
+    }
+  })
+}
 
 const loadDetail = async () => {
   if (!ratingObject.objectId) return
   try {
-    const res = await ratingApi.objectDetail(ratingObject.objectId) as Record<string, any>
+    const res = await ratingApi.objectDetail(ratingObject.objectId) as Record<string, unknown>
     if (res) {
-      ratingObject.objectName = res.objectName || ''
-      ratingObject.objectImage = res.objectImage || ''
-      ratingObject.averageScore = res.averageScore || 0
-      ratingObject.ratingCount = res.ratingCount || 0
+      ratingObject.objectName = (res.objectName as string) || ''
+      ratingObject.objectImage = (res.objectImage as string) || ''
+      ratingObject.averageScore = (res.averageScore as number) || 0
+      ratingObject.ratingCount = (res.ratingCount as number) || 0
       if (res.scoreDistribution) {
-        scoreDistribution.value = res.scoreDistribution
+        scoreDistribution.value = res.scoreDistribution as typeof scoreDistribution.value
       }
       if (res.topComment) {
-        topComment.value = res.topComment
+        topComment.value = res.topComment as string
       }
     }
+    // 加载详情后下载小程序码
+    await downloadWxacode()
   } catch (e) {
     console.warn('加载评分详情失败', e)
   }
 }
 
-const drawQrCode = async () => {
-  // D14修复: 使用真实二维码生成服务下载二维码图片并绘制到 canvas
-  const shareUrl = `https://feige-campus.com/rating/${ratingObject.objectId}`
-  const qrApiUrl = `https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${encodeURIComponent(shareUrl)}`
-  const ctx = Taro.createCanvasContext('qrcode')
+// T7.3修复: 使用 wxacode API 替代境外第三方二维码服务
+const downloadWxacode = async () => {
+  if (!ratingObject.objectId) return
+  loadingQr.value = true
   try {
-    // 下载二维码图片
-    const downloadRes = await Taro.downloadFile({ url: qrApiUrl })
+    // 构造 wxacode 请求 URL
+    const scene = `oid=${ratingObject.objectId}`
+    const page = 'package_rating/pages/object-detail/index'
+    const url = `${BASE_URL}/v1/wx/wxacode?scene=${encodeURIComponent(scene)}&page=${encodeURIComponent(page)}&width=280`
+
+    // 从 auth storage 获取 token（存储在 feige-auth JSON 中）
+    let token = ''
+    try {
+      const authData = Taro.getStorageSync('feige-auth')
+      if (authData) {
+        const parsed = JSON.parse(authData)
+        token = parsed.accessToken || ''
+      }
+    } catch {
+      // storage 读取失败
+    }
+    const downloadRes = await Taro.downloadFile({
+      url,
+      header: token ? { Authorization: `Bearer ${token}` } : {},
+    })
+
     if (downloadRes.statusCode === 200) {
-      // 先绘制白色背景
-      ctx.setFillStyle('#fff')
-      ctx.fillRect(0, 0, 120, 120)
-      // 绘制二维码图片
-      ctx.drawImage(downloadRes.tempFilePath, 0, 0, 120, 120)
-      ctx.draw()
+      qrCodePath.value = downloadRes.tempFilePath
     } else {
-      throw new Error('下载二维码失败')
+      console.warn('wxacode 下载失败，状态码:', downloadRes.statusCode)
     }
   } catch (e) {
-    console.warn('二维码下载失败，使用降级方案', e)
-    // 降级方案：绘制带提示的占位图
-    ctx.setFillStyle('#f5f5f5')
-    ctx.fillRect(0, 0, 120, 120)
-    ctx.setFillStyle('#999')
-    ctx.setFontSize(12)
-    ctx.setTextAlign('center')
-    ctx.fillText('扫码查看', 60, 60)
-    ctx.draw()
+    console.warn('小程序码下载失败', e)
+  } finally {
+    loadingQr.value = false
   }
 }
 
-const savePoster = () => {
+// T7.3修复: Canvas 2D 全量海报合成
+const composePoster = async (): Promise<string | null> => {
+  if (!canvasNode || !canvasCtx) return null
+
+  const node = canvasNode
+  const ctx = canvasCtx
+  const W = POSTER_W
+  const H = POSTER_H
+
+  // 1. 绘制背景
+  ctx.fillStyle = '#f5f5f5'
+  ctx.fillRect(0, 0, W, H)
+
+  // 2. 绘制顶部渐变背景
+  const gradient = ctx.createLinearGradient(0, 0, W, 300)
+  gradient.addColorStop(0, '#4f46e5')
+  gradient.addColorStop(1, '#7c3aed')
+  ctx.fillStyle = gradient
+  ctx.fillRect(0, 0, W, 300)
+
+  // 3. 来源标签
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.7)'
+  ctx.font = '24px sans-serif'
+  ctx.fillText(`${t('来自')}${categoryName.value}`, 32, 50)
+
+  // 4. 对象图片
+  if (ratingObject.objectImage) {
+    try {
+      const img = node.createImage()
+      img.src = ratingObject.objectImage
+      await new Promise((resolve, reject) => {
+        img.onload = resolve
+        img.onerror = reject
+        setTimeout(reject, 5000) // 5s 超时
+      })
+      // 圆角图片
+      ctx.save()
+      ctx.beginPath()
+      ctx.arc(80, 130, 60, 0, 2 * Math.PI)
+      ctx.clip()
+      ctx.drawImage(img, 20, 70, 120, 120)
+      ctx.restore()
+    } catch {
+      // 图片加载失败，画占位圆
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.2)'
+      ctx.beginPath()
+      ctx.arc(80, 130, 60, 0, 2 * Math.PI)
+      ctx.fill()
+    }
+  }
+
+  // 5. 对象名称
+  ctx.fillStyle = '#ffffff'
+  ctx.font = 'bold 36px sans-serif'
+  ctx.fillText(ratingObject.objectName || '', 160, 120)
+
+  // 6. 学校标签
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.2)'
+  ctx.fillRect(160, 140, ctx.measureText(schoolName.value).width + 32, 32)
+  ctx.fillStyle = '#ffffff'
+  ctx.font = '22px sans-serif'
+  ctx.fillText(schoolName.value, 176, 162)
+
+  // 7. 白色评分卡片背景
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 300, W, 500)
+
+  // 8. 评分数字
+  ctx.fillStyle = '#FF9500'
+  ctx.font = 'bold 72px sans-serif'
+  ctx.fillText(String(ratingObject.averageScore || '0.0'), 32, 400)
+  ctx.fillStyle = '#999999'
+  ctx.font = '24px sans-serif'
+  ctx.fillText(`${ratingObject.ratingCount || 0}${t('人评分')}`, 32, 430)
+
+  // 9. 评分分布条
+  const barStartY = 360
+  const barStartX = 280
+  scoreDistribution.value.forEach((row, i) => {
+    const y = barStartY + i * 36
+    ctx.fillStyle = '#FF9500'
+    ctx.font = '20px sans-serif'
+    ctx.fillText(row.stars, barStartX, y)
+    // 背景
+    ctx.fillStyle = '#f0f0f0'
+    ctx.fillRect(barStartX + 130, y - 16, W - barStartX - 162, 12)
+    // 活跃
+    ctx.fillStyle = '#FF9500'
+    ctx.fillRect(barStartX + 130, y - 16, (W - barStartX - 162) * (row.percentage / 100), 12)
+  })
+
+  // 10. 热门评价
+  if (topComment.value) {
+    ctx.fillStyle = '#333333'
+    ctx.font = 'bold 26px sans-serif'
+    ctx.fillText(t('热门评价'), 32, 580)
+    ctx.fillStyle = '#666666'
+    ctx.font = '28px sans-serif'
+    // 截断长文本
+    const comment = topComment.value.length > 40
+      ? topComment.value.substring(0, 40) + '...'
+      : topComment.value
+    ctx.fillText(`"${comment}"`, 32, 620)
+  }
+
+  // 11. 底部区域
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 800, W, 200)
+
+  // 分割线
+  ctx.fillStyle = '#f0f0f0'
+  ctx.fillRect(0, 800, W, 1)
+
+  // 12. 二维码
+  if (qrCodePath.value) {
+    try {
+      const qrImg = node.createImage()
+      qrImg.src = qrCodePath.value
+      await new Promise((resolve, reject) => {
+        qrImg.onload = resolve
+        qrImg.onerror = reject
+        setTimeout(reject, 5000)
+      })
+      ctx.drawImage(qrImg, 32, 830, 140, 140)
+    } catch {
+      drawQrPlaceholder(ctx, 32, 830, 140)
+    }
+  } else {
+    drawQrPlaceholder(ctx, 32, 830, 140)
+  }
+
+  // 13. 底部文字
+  ctx.fillStyle = '#333333'
+  ctx.font = 'bold 32px sans-serif'
+  ctx.fillText(t('肥哥校园'), 200, 880)
+  ctx.fillStyle = '#999999'
+  ctx.font = '24px sans-serif'
+  ctx.fillText(t('扫码查看更多评价'), 200, 920)
+
+  // 14. 底部品牌色条
+  ctx.fillStyle = '#4f46e5'
+  ctx.fillRect(0, H - 8, W, 8)
+
+  // 导出为临时文件
+  return new Promise((resolve, reject) => {
+    Taro.canvasToTempFilePath({
+      canvas: node as unknown as Parameters<typeof Taro.canvasToTempFilePath>[0]['canvas'],
+      width: POSTER_W,
+      height: POSTER_H,
+      destWidth: POSTER_W * 2,
+      destHeight: POSTER_H * 2,
+      fileType: 'png',
+      quality: 1,
+      success: (res: { tempFilePath: string }) => resolve(res.tempFilePath),
+      fail: reject,
+    })
+  })
+}
+
+const drawQrPlaceholder = (ctx: CanvasRenderingContext2D, x: number, y: number, size: number) => {
+  ctx.fillStyle = '#f5f5f5'
+  ctx.fillRect(x, y, size, size)
+  ctx.fillStyle = '#999999'
+  ctx.font = '14px sans-serif'
+  ctx.fillText(t('扫码查看'), x + size / 2 - 28, y + size / 2)
+}
+
+// T7.3修复: 保存全量海报（非仅二维码）
+const savePoster = async () => {
   if (saving.value) return
   saving.value = true
-  Taro.canvasToTempFilePath({
-    canvasId: 'qrcode',
-    success: (res) => {
-      Taro.saveImageToPhotosAlbum({
-        filePath: res.tempFilePath,
-        success: () => {
-          Taro.showToast({ title: t('保存成功'), icon: 'success' })
-        },
-        fail: () => {
-          Taro.showToast({ title: t('保存失败，请检查权限'), icon: 'none' })
-        },
-        complete: () => {
-          saving.value = false
-        }
-      })
-    },
-    fail: () => {
-      Taro.showToast({ title: t('生成海报失败'), icon: 'none' })
-      saving.value = false
+
+  try {
+    // 确保画布已初始化
+    if (!canvasNode) {
+      initCanvas()
+      await new Promise(resolve => setTimeout(resolve, 500))
     }
-  })
+
+    const tempFilePath = await composePoster()
+    if (!tempFilePath) {
+      throw new Error('海报合成失败')
+    }
+
+    // 保存到相册
+    await new Promise<void>((resolve, reject) => {
+      Taro.saveImageToPhotosAlbum({
+        filePath: tempFilePath,
+        success: () => resolve(),
+        fail: (err) => {
+          // 权限被拒
+          if (err.errMsg?.includes('auth deny')) {
+            Taro.showModal({
+              title: t('提示'),
+              content: t('需要相册权限才能保存海报，请在设置中开启'),
+              confirmText: t('去设置'),
+              success: (res) => {
+                if (res.confirm) {
+                  Taro.openSetting()
+                }
+              },
+            })
+          }
+          reject(err)
+        },
+      })
+    })
+
+    Taro.showToast({ title: t('保存成功'), icon: 'success' })
+  } catch (e) {
+    console.warn('保存海报失败', e)
+    Taro.showToast({ title: t('保存失败'), icon: 'none' })
+  } finally {
+    saving.value = false
+  }
 }
 </script>
 
 <style lang="scss">
-.poster-page { min-height: 100vh; background: #f5f5f5; padding-bottom: 140rpx; }
-.poster-page__poster { margin: 24rpx; border-radius: 24rpx; overflow: hidden; box-shadow: 0 8rpx 32rpx rgba(0,0,0,0.1); }
-.poster-page__header { background: linear-gradient(135deg, #4f46e5, #7c3aed); padding: 40rpx 32rpx; }
-.poster-page__source-label { font-size: 24rpx; color: rgba(255,255,255,0.7); display: block; margin-bottom: 20rpx; }
-.poster-page__object-box { display: flex; align-items: center; gap: 20rpx; }
-.poster-page__object-img { width: 120rpx; height: 120rpx; border-radius: 16rpx; background: rgba(255,255,255,0.2); }
-.poster-page__object-detail { flex: 1; }
-.poster-page__object-title { font-size: 36rpx; font-weight: 700; color: #fff; display: block; }
-.poster-page__school-badge { display: inline-block; background: rgba(255,255,255,0.2); border-radius: 8rpx; padding: 4rpx 16rpx; margin-top: 8rpx; }
-.poster-page__school-text { font-size: 22rpx; color: #fff; }
-.poster-page__score-card { background: #fff; padding: 32rpx; }
-.poster-page__score-area { display: flex; gap: 32rpx; }
-.poster-page__score-left { text-align: center; }
-.poster-page__score-number { font-size: 72rpx; font-weight: 700; color: #FF9500; display: block; }
-.poster-page__score-label { font-size: 24rpx; color: #999; }
-.poster-page__score-right { flex: 1; }
-.poster-page__dist-row { display: flex; align-items: center; gap: 8rpx; margin-bottom: 6rpx; }
-.poster-page__star-icon { font-size: 20rpx; color: #FF9500; width: 120rpx; }
-.poster-page__bar-bg { flex: 1; height: 12rpx; background: #f0f0f0; border-radius: 6rpx; }
-.poster-page__bar-active { height: 100%; background: #FF9500; border-radius: 6rpx; }
-.poster-page__comment-section { margin-top: 32rpx; padding-top: 24rpx; border-top: 1rpx solid #f0f0f0; }
-.poster-page__comment-label { font-size: 26rpx; font-weight: 600; color: #333; display: block; margin-bottom: 12rpx; }
-.poster-page__comment-text { font-size: 28rpx; color: #666; line-height: 1.6; font-style: italic; }
-.poster-page__footer { background: #fff; padding: 32rpx; display: flex; align-items: center; gap: 20rpx; border-top: 1rpx solid #f0f0f0; }
-.poster-page__qrcode-box { width: 120rpx; height: 120rpx; }
-.poster-page__qrcode-canvas { width: 120rpx; height: 120rpx; }
-.poster-page__footer-text { }
-.poster-page__app-name { font-size: 32rpx; font-weight: 700; color: #333; display: block; }
-.poster-page__slogan { font-size: 24rpx; color: #999; }
-.poster-page__actions { position: fixed; bottom: 0; left: 0; right: 0; padding: 24rpx; background: #fff; box-shadow: 0 -4rpx 16rpx rgba(0,0,0,0.06); }
-.poster-page__save-btn { width: 100%; height: 88rpx; background: #4f46e5; color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; }
+.poster-page {
+  min-height: 100vh;
+  background: var(--bg-primary, #f5f5f5);
+  padding-bottom: 140rpx;
+}
+
+.poster-page__poster {
+  margin: 24rpx;
+  border-radius: var(--radius-lg, 16rpx);
+  overflow: hidden;
+  box-shadow: 0 8rpx 32rpx rgba(0, 0, 0, 0.1);
+}
+
+.poster-page__header {
+  background: linear-gradient(135deg, var(--accent, #4f46e5), #7c3aed);
+  padding: 40rpx 32rpx;
+}
+
+.poster-page__source-label {
+  font-size: 24rpx;
+  color: rgba(255, 255, 255, 0.7);
+  display: block;
+  margin-bottom: 20rpx;
+}
+
+.poster-page__object-box {
+  display: flex;
+  align-items: center;
+  gap: 20rpx;
+}
+
+.poster-page__object-img {
+  width: 120rpx;
+  height: 120rpx;
+  border-radius: var(--radius-md, 12rpx);
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.poster-page__object-detail {
+  flex: 1;
+}
+
+.poster-page__object-title {
+  font-size: 36rpx;
+  font-weight: 700;
+  color: #fff;
+  display: block;
+}
+
+.poster-page__school-badge {
+  display: inline-block;
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: var(--radius-sm, 8rpx);
+  padding: 4rpx 16rpx;
+  margin-top: 8rpx;
+}
+
+.poster-page__school-text {
+  font-size: 22rpx;
+  color: #fff;
+}
+
+.poster-page__score-card {
+  background: var(--bg-card, #fff);
+  padding: 32rpx;
+}
+
+.poster-page__score-area {
+  display: flex;
+  gap: 32rpx;
+}
+
+.poster-page__score-left {
+  text-align: center;
+}
+
+.poster-page__score-number {
+  font-size: 72rpx;
+  font-weight: 700;
+  color: #FF9500;
+  display: block;
+}
+
+.poster-page__score-label {
+  font-size: 24rpx;
+  color: var(--text-tertiary, #999);
+}
+
+.poster-page__score-right {
+  flex: 1;
+}
+
+.poster-page__dist-row {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  margin-bottom: 6rpx;
+}
+
+.poster-page__star-icon {
+  font-size: 20rpx;
+  color: #FF9500;
+  width: 120rpx;
+}
+
+.poster-page__bar-bg {
+  flex: 1;
+  height: 12rpx;
+  background: #f0f0f0;
+  border-radius: 6rpx;
+}
+
+.poster-page__bar-active {
+  height: 100%;
+  background: #FF9500;
+  border-radius: 6rpx;
+}
+
+.poster-page__comment-section {
+  margin-top: 32rpx;
+  padding-top: 24rpx;
+  border-top: 1rpx solid #f0f0f0;
+}
+
+.poster-page__comment-label {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: var(--text-primary, #333);
+  display: block;
+  margin-bottom: 12rpx;
+}
+
+.poster-page__comment-text {
+  font-size: 28rpx;
+  color: var(--text-secondary, #666);
+  line-height: 1.6;
+  font-style: italic;
+}
+
+.poster-page__footer {
+  background: var(--bg-card, #fff);
+  padding: 32rpx;
+  display: flex;
+  align-items: center;
+  gap: 20rpx;
+  border-top: 1rpx solid #f0f0f0;
+}
+
+.poster-page__qrcode-box {
+  width: 140rpx;
+  height: 140rpx;
+}
+
+.poster-page__qrcode-img {
+  width: 140rpx;
+  height: 140rpx;
+}
+
+.poster-page__qrcode-placeholder {
+  width: 140rpx;
+  height: 140rpx;
+  background: #f5f5f5;
+  border-radius: var(--radius-sm, 8rpx);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.poster-page__qrcode-loading {
+  font-size: 20rpx;
+  color: var(--text-tertiary, #999);
+}
+
+.poster-page__footer-text {
+  flex: 1;
+}
+
+.poster-page__app-name {
+  font-size: 32rpx;
+  font-weight: 700;
+  color: var(--text-primary, #333);
+  display: block;
+}
+
+.poster-page__slogan {
+  font-size: 24rpx;
+  color: var(--text-tertiary, #999);
+}
+
+/* T7.3: 隐藏的导出画布 */
+.poster-page__export-canvas {
+  position: fixed;
+  left: -9999px;
+  top: 0;
+  pointer-events: none;
+}
+
+.poster-page__actions {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  padding: 24rpx;
+  background: var(--bg-card, #fff);
+  box-shadow: 0 -4rpx 16rpx rgba(0, 0, 0, 0.06);
+}
+
+.poster-page__save-btn {
+  width: 100%;
+  height: 88rpx;
+  background: var(--accent, #4f46e5);
+  color: #fff;
+  border-radius: 44rpx;
+  font-size: 32rpx;
+  border: none;
+}
 </style>

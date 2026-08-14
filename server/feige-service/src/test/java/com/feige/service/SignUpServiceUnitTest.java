@@ -217,7 +217,7 @@ class SignUpServiceUnitTest extends MybatisPlusTestBase {
         }
 
         @Test
-        @DisplayName("插入报名记录失败时回退计数(数据一致性)")
+        @DisplayName("插入报名记录失败时抛出异常(事务自动回滚计数)")
         void insertFails_rollsBackCount() {
             SignUpActivity activity = new SignUpActivity();
             activity.setId("act001");
@@ -230,11 +230,13 @@ class SignUpServiceUnitTest extends MybatisPlusTestBase {
             when(signUpInfoMapper.insert(any(SignUpInfo.class)))
                     .thenThrow(new RuntimeException("DB error")); // 插入失败
 
+            // SVC-009修复: 整个方法有 @Transactional，insert 失败时事务会自动回滚 atomicIncrementCount
+            // 不再手动调用 atomicDecrementCount，避免双重回退
             assertThrows(RuntimeException.class,
                     () -> signUpService.signUp("act001", "user001", "张三", "13800138000", "备注"));
 
-            // 验证计数被回退
-            verify(signUpInfoMapper).atomicDecrementCount("act001");
+            // 验证不手动调用 atomicDecrementCount（由事务回滚保证）
+            verify(signUpInfoMapper, never()).atomicDecrementCount(anyString());
         }
 
         @Test

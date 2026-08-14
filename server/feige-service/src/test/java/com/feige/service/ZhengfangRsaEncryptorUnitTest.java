@@ -81,6 +81,70 @@ class ZhengfangRsaEncryptorUnitTest {
                 () -> ZhengfangRsaEncryptor.encrypt(null, "modulus", null));
     }
 
+    @Test
+    @DisplayName("空字符串密码加密后可正确还原")
+    void encrypt_emptyPassword_roundTrip() throws Exception {
+        KeyPair keyPair = generateKeyPair();
+        RSAPublicKey publicKey = (RSAPublicKey) keyPair.getPublic();
+        String modulusB64 = Base64.getEncoder().encodeToString(publicKey.getModulus().toByteArray());
+        String exponentB64 = Base64.getEncoder().encodeToString(publicKey.getPublicExponent().toByteArray());
+        String cipherB64 = ZhengfangRsaEncryptor.encrypt("", modulusB64, exponentB64);
+        assertEquals("", decrypt(cipherB64, keyPair));
+    }
+
+    @Test
+    @DisplayName("超长密码加密后可正确还原")
+    void encrypt_longPassword_roundTrip() throws Exception {
+        KeyPair keyPair = generateKeyPair();
+        RSAPublicKey publicKey = (RSAPublicKey) keyPair.getPublic();
+        String modulusB64 = Base64.getEncoder().encodeToString(publicKey.getModulus().toByteArray());
+        String exponentB64 = Base64.getEncoder().encodeToString(publicKey.getPublicExponent().toByteArray());
+        String password = "a".repeat(100);
+        String cipherB64 = ZhengfangRsaEncryptor.encrypt(password, modulusB64, exponentB64);
+        assertEquals(password, decrypt(cipherB64, keyPair));
+    }
+
+    @Test
+    @DisplayName("特殊字符密码加密后可正确还原")
+    void encrypt_specialCharsPassword_roundTrip() throws Exception {
+        KeyPair keyPair = generateKeyPair();
+        RSAPublicKey publicKey = (RSAPublicKey) keyPair.getPublic();
+        String modulusB64 = Base64.getEncoder().encodeToString(publicKey.getModulus().toByteArray());
+        String exponentB64 = Base64.getEncoder().encodeToString(publicKey.getPublicExponent().toByteArray());
+        String password = "P@ssw0rd!#$%^&*()";
+        String cipherB64 = ZhengfangRsaEncryptor.encrypt(password, modulusB64, exponentB64);
+        assertEquals(password, decrypt(cipherB64, keyPair));
+    }
+
+    @Test
+    @DisplayName("modulus为空白时抛出IllegalArgumentException")
+    void encrypt_whitespaceModulus_throws() {
+        assertThrows(IllegalArgumentException.class,
+                () -> ZhengfangRsaEncryptor.encrypt("pwd", "  ", null));
+    }
+
+    @Test
+    @DisplayName("exponent解析失败时使用默认65537")
+    void encrypt_invalidExponent_usesDefault() throws Exception {
+        KeyPair keyPair = generateKeyPair();
+        RSAPublicKey publicKey = (RSAPublicKey) keyPair.getPublic();
+        String modulusB64 = Base64.getEncoder().encodeToString(publicKey.getModulus().toByteArray());
+        String cipherB64 = ZhengfangRsaEncryptor.encrypt("test123", modulusB64, "!!!invalid!!!");
+        assertEquals("test123", decrypt(cipherB64, keyPair));
+    }
+
+    @Test
+    @DisplayName("加密结果为合法Base64格式")
+    void encrypt_resultIsBase64() throws Exception {
+        KeyPair keyPair = generateKeyPair();
+        RSAPublicKey publicKey = (RSAPublicKey) keyPair.getPublic();
+        String modulusB64 = Base64.getEncoder().encodeToString(publicKey.getModulus().toByteArray());
+        String exponentB64 = Base64.getEncoder().encodeToString(publicKey.getPublicExponent().toByteArray());
+        String cipherB64 = ZhengfangRsaEncryptor.encrypt("test", modulusB64, exponentB64);
+        assertNotNull(cipherB64);
+        assertDoesNotThrow(() -> Base64.getDecoder().decode(cipherB64));
+    }
+
     private String decrypt(String cipherB64, KeyPair keyPair) throws Exception {
         Cipher cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding");
         cipher.init(Cipher.DECRYPT_MODE, keyPair.getPrivate());

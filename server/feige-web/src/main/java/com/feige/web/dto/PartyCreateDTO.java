@@ -2,7 +2,6 @@ package com.feige.web.dto;
 
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -28,7 +27,6 @@ public class PartyCreateDTO {
     private String lng;
     private Integer sexId;
     private String sexType;
-    @NotNull(message = "价格不能为空")
     @DecimalMin(value = "0.0", message = "价格不能为负")
     private BigDecimal price;
     private String payType;

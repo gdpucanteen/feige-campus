@@ -9,6 +9,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 /**
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/v1/admin/contents")
 @RequiredArgsConstructor
+@PreAuthorize("hasRole('ADMIN')")
 @Tag(name = "管理后台-内容管理", description = "帖子管理接口")
 public class AdminContentController {
 
@@ -37,6 +39,7 @@ public class AdminContentController {
 
     @Operation(summary = "更新帖子状态")
     @PutMapping("/{contentId}/state")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-update-content-state")
     public CommonResult<Void> updateContentState(
             @PathVariable String contentId,
             @RequestParam int state) {
@@ -51,6 +54,7 @@ public class AdminContentController {
 
     @Operation(summary = "折叠帖子")
     @PostMapping("/{contentId}/fold")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-fold-content")
     public CommonResult<Void> foldContent(
             @PathVariable String contentId,
             @RequestParam(required = false) String reason,

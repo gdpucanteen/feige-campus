@@ -1,5 +1,6 @@
 package com.feige.web.controller;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.feige.service.config.DynamicPayConfigManager;
 import com.wechat.pay.java.core.Config;
 import com.wechat.pay.java.core.notification.NotificationConfig;
@@ -30,6 +31,7 @@ import java.util.Map;
 public class PayCallbackHelper {
 
     private final DynamicPayConfigManager dynamicPayConfigManager;
+    private final ObjectMapper objectMapper;
 
     /**
      * S1修复: 使用 wechatpay-java SDK NotificationParser 做平台证书真实验签
@@ -128,7 +130,7 @@ public class PayCallbackHelper {
         Map<String, String> map = new HashMap<>();
         map.put("code", "SUCCESS");
         map.put("message", "SUCCESS");
-        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        com.fasterxml.jackson.databind.ObjectMapper mapper = objectMapper;
         response.getOutputStream().write(mapper.writeValueAsBytes(map));
         response.flushBuffer();
     }

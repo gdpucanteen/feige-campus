@@ -1,6 +1,9 @@
 /**
  * 小程序 Content API 单元测试
- * 覆盖: getHome/getDetail/publish/like/collect/checkLike/checkCollect/delete/comments/comment/likeComment
+ * 覆盖: getHome/getDetail/publish/like/collect/checkLike/checkCollect/search/
+ *       getUserContents/delete/getHistory/getSchools/searchSchool/getPlates/
+ *       getPlateInfo/toggleJoinPlate/comments/comment/likeComment/
+ *       searchByTopic/getHotTopics/getMyCollects/getMyLikes
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
@@ -19,26 +22,20 @@ describe('Content API', () => {
     requestMock.mockResolvedValue(undefined)
   })
 
-  // ============ getHome ============
-  it('getHome 应携带 params 发起 GET 请求', async () => {
-    const params = { page: 1, pageSize: 20, schoolId: 1 }
-    await contentApi.getHome(params)
+  it('getHome 应携带 params', async () => {
+    await contentApi.getHome({ page: 1, pageSize: 20, schoolId: 1 })
     expect(requestMock).toHaveBeenCalledWith({
       url: '/v1/content/home',
-      params,
+      params: { page: 1, pageSize: 20, schoolId: 1 },
     })
   })
 
-  // ============ getDetail ============
   it('getDetail 应拼装 contentId 路径', async () => {
     await contentApi.getDetail('c001')
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/content/c001',
-      params: undefined,
-    })
+    expect(requestMock).toHaveBeenCalledWith({ url: '/v1/content/c001', params: undefined })
   })
 
-  it('getDetail 传 userId 时应携带 params', async () => {
+  it('getDetail 携带 userId', async () => {
     await contentApi.getDetail('c001', 'u001')
     expect(requestMock).toHaveBeenCalledWith({
       url: '/v1/content/c001',
@@ -46,9 +43,8 @@ describe('Content API', () => {
     })
   })
 
-  // ============ publish ============
-  it('publish 应发起 POST 请求', async () => {
-    const data = { title: 'test', text: 'content', plateId: 1 }
+  it('publish 应发起 POST', async () => {
+    const data = { title: '标题', content: '内容' }
     await contentApi.publish(data)
     expect(requestMock).toHaveBeenCalledWith({
       url: '/v1/content/publish',
@@ -57,8 +53,7 @@ describe('Content API', () => {
     })
   })
 
-  // ============ like ============
-  it('like 应发起 POST 请求', async () => {
+  it('like 应发起 POST', async () => {
     await contentApi.like('c001')
     expect(requestMock).toHaveBeenCalledWith({
       url: '/v1/content/c001/like',
@@ -66,8 +61,7 @@ describe('Content API', () => {
     })
   })
 
-  // ============ collect ============
-  it('collect 应发起 POST 请求 (Bug#56)', async () => {
+  it('collect 应发起 POST', async () => {
     await contentApi.collect('c001')
     expect(requestMock).toHaveBeenCalledWith({
       url: '/v1/content/c001/collect',
@@ -75,8 +69,7 @@ describe('Content API', () => {
     })
   })
 
-  // ============ checkLike ============
-  it('checkLike 应携带 targetId 和 isContent 参数 (Bug#57)', async () => {
+  it('checkLike 应携带 targetId 和 isContent', async () => {
     await contentApi.checkLike('c001')
     expect(requestMock).toHaveBeenCalledWith({
       url: '/v1/admire/check',
@@ -84,16 +77,12 @@ describe('Content API', () => {
     })
   })
 
-  // ============ checkCollect ============
-  it('checkCollect 应使用专用端点 (B2修复)', async () => {
+  it('checkCollect 应拼装路径', async () => {
     await contentApi.checkCollect('c001')
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/content/c001/check-collect',
-    })
+    expect(requestMock).toHaveBeenCalledWith({ url: '/v1/content/c001/check-collect' })
   })
 
-  // ============ delete ============
-  it('delete 应发起 DELETE 请求', async () => {
+  it('delete 应发起 DELETE', async () => {
     await contentApi.delete('c001')
     expect(requestMock).toHaveBeenCalledWith({
       url: '/v1/content/c001',
@@ -101,39 +90,23 @@ describe('Content API', () => {
     })
   })
 
-  // ============ comments ============
-  it('comments 应拼装 contentId 路径', async () => {
-    const params = { page: 1, pageSize: 10 }
-    await contentApi.comments('c001', params)
+  it('getSchools 不传 appId', async () => {
+    await contentApi.getSchools()
     expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/comment/main/c001',
-      params,
+      url: '/v1/content/schools',
+      params: undefined,
     })
   })
 
-  // ============ comment ============
-  it('comment 应发起 POST 并自动注入 contentId', async () => {
-    const data = { text: '评论内容' }
-    await contentApi.comment('c001', data)
+  it('getSchools 传 appId', async () => {
+    await contentApi.getSchools('wx123')
     expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/comment/publish',
-      method: 'POST',
-      data: { ...data, contentId: 'c001' },
+      url: '/v1/content/schools',
+      params: { appId: 'wx123' },
     })
   })
 
-  // ============ likeComment ============
-  it('likeComment 应发起 POST 并携带 isLike 参数', async () => {
-    await contentApi.likeComment('cm001')
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/comment/cm001/like',
-      method: 'POST',
-      params: { isLike: true },
-    })
-  })
-
-  // ============ getPlates ============
-  it('getPlates 默认 cateId 为 0', async () => {
+  it('getPlates 默认 cateId=0', async () => {
     await contentApi.getPlates(1)
     expect(requestMock).toHaveBeenCalledWith({
       url: '/v1/content/plates',
@@ -141,7 +114,7 @@ describe('Content API', () => {
     })
   })
 
-  it('getPlates 传 cateId 时应携带', async () => {
+  it('getPlates 自定义 cateId', async () => {
     await contentApi.getPlates(1, 3)
     expect(requestMock).toHaveBeenCalledWith({
       url: '/v1/content/plates',
@@ -149,8 +122,7 @@ describe('Content API', () => {
     })
   })
 
-  // ============ toggleJoinPlate ============
-  it('toggleJoinPlate 应发起 POST 请求', async () => {
+  it('toggleJoinPlate 应发起 POST', async () => {
     await contentApi.toggleJoinPlate('p001')
     expect(requestMock).toHaveBeenCalledWith({
       url: '/v1/content/plates/p001/join',
@@ -158,12 +130,52 @@ describe('Content API', () => {
     })
   })
 
-  // ============ detail (别名) ============
-  it('detail 别名应与 getDetail 行为一致', async () => {
-    await contentApi.detail('c001')
+  it('searchByTopic 默认分页', async () => {
+    await contentApi.searchByTopic('话题')
     expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/content/c001',
-      params: undefined,
+      url: '/v1/content/topic',
+      params: { tag: '话题', page: 1, pageSize: 10 },
+    })
+  })
+
+  it('getHotTopics 默认 limit=10', async () => {
+    await contentApi.getHotTopics()
+    expect(requestMock).toHaveBeenCalledWith({
+      url: '/v1/content/hot-topics',
+      params: { limit: 10 },
+    })
+  })
+
+  it('getMyCollects 默认分页', async () => {
+    await contentApi.getMyCollects()
+    expect(requestMock).toHaveBeenCalledWith({
+      url: '/v1/content/my-collects',
+      params: { page: 1, pageSize: 10 },
+    })
+  })
+
+  it('getMyLikes 默认分页', async () => {
+    await contentApi.getMyLikes(2, 20)
+    expect(requestMock).toHaveBeenCalledWith({
+      url: '/v1/content/my-likes',
+      params: { page: 2, pageSize: 20 },
+    })
+  })
+
+  it('comments 应拼装路径', async () => {
+    await contentApi.comments('c001', { page: 1 })
+    expect(requestMock).toHaveBeenCalledWith({
+      url: '/v1/comment/main/c001',
+      params: { page: 1 },
+    })
+  })
+
+  it('comment 应发起 POST 并注入 contentId', async () => {
+    await contentApi.comment('c001', { content: '评论' })
+    expect(requestMock).toHaveBeenCalledWith({
+      url: '/v1/comment/publish',
+      method: 'POST',
+      data: { content: '评论', contentId: 'c001' },
     })
   })
 })

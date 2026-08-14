@@ -50,6 +50,7 @@ spec:
               mountPath: /worker-id
       containers:
         - name: backend
+          # G-1修复: 使用 ${CANARY_IMAGE_TAG:-latest} 语法 (CI/CD envsubst 替换)
           image: ghcr.io/owner/feige-backend:${CANARY_IMAGE_TAG:-latest}
           ports:
             - containerPort: 8082
@@ -75,12 +76,13 @@ spec:
             initialDelaySeconds: 60
             periodSeconds: 20
             failureThreshold: 3
+          # G-1修复: 与主 backend-deployment.yaml 资源限制一致
           resources:
             requests:
-              memory: 512Mi
+              memory: 1Gi
               cpu: 500m
             limits:
-              memory: 1Gi
+              memory: 2Gi
               cpu: "2"
           volumeMounts:
             - name: tmp
@@ -126,7 +128,8 @@ metadata:
   annotations:
     # 灰度权重: 10% 流量到灰度版本（可调: 10/25/50/100）
     nginx.ingress.kubernetes.io/canary: "true"
-    nginx.ingress.kubernetes.io/canary-weight: "${CANARY_WEIGHT:-10}"
+    # G-1修复: canary-weight 使用 CI/CD envsubst 替换的整数值
+    nginx.ingress.kubernetes.io/canary-weight: "10"  # 默认 10%, CI/CD 可通过 sed 覆盖
     # 灰度版本请求头注入（便于日志追踪）
     nginx.ingress.kubernetes.io/canary-by-header: "X-Canary"
     nginx.ingress.kubernetes.io/canary-by-header-value: "true"

@@ -64,8 +64,20 @@ public class WalletController {
     public CommonResult<PageResult<RiderBalanceRecord>> getRecords(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam(required = false) String targetUserId,
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
+        // B3修复: 管理员可通过targetUserId查看指定骑手流水
+        if (targetUserId != null && !targetUserId.isEmpty()) {
+            // 安全校验: 仅管理员可查看他人流水
+            var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+            boolean isAdmin = auth != null && auth.getAuthorities() != null &&
+                    auth.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"));
+            if (!isAdmin && !targetUserId.equals(userId)) {
+                return CommonResult.fail(com.feige.common.result.ErrorCode.FORBIDDEN, "无权查看他人流水");
+            }
+            userId = targetUserId;
+        }
         Page<RiderBalanceRecord> p = walletService.pageRecords(page, pageSize, userId);
         return CommonResult.ok(PageResult.from(p));
     }
@@ -73,6 +85,7 @@ public class WalletController {
     @Operation(summary = "管理员调整余额")
     @PutMapping("/adjust")
     @PreAuthorize("hasRole('ADMIN')")
+    @com.feige.web.security.RateLimit(key = "user", limit = 5, window = 300, name = "wallet-adjust")
     public CommonResult<Void> adjustBalance(
             @RequestParam String targetUserId,
             @RequestParam BigDecimal amount,

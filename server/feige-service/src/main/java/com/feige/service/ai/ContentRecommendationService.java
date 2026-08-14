@@ -52,6 +52,10 @@ public class ContentRecommendationService {
     public List<Long> recommend(Long userId, int page, int size) {
         log.debug("推荐请求: userId={} page={} size={}", userId, page, size);
 
+        // AG2: AB Test 分流 — 按用户ID hash分配实验组
+        String experimentGroup = getExperimentGroup(userId);
+        log.debug("AB Test: userId={} group={}", userId, experimentGroup);
+
         // 1. 多路召回
         Set<Long> candidateIds = new LinkedHashSet<>();
 
@@ -67,6 +71,11 @@ public class ContentRecommendationService {
         // 1.4 关注流召回
         candidateIds.addAll(recallByFollowGraph(userId, 50));
 
+        // AG2: 实验组B — 额外增加新鲜度权重召回（最新帖）
+        if ("B".equals(experimentGroup)) {
+            candidateIds.addAll(recallByHotScore(30));
+        }
+
         // 限制候选数量
         if (candidateIds.size() > MAX_CANDIDATES) {
             candidateIds = new LinkedHashSet<>(
@@ -81,12 +90,26 @@ public class ContentRecommendationService {
         // 3. 排序
         List<ScoredContent> scored = rankByAI(userId, new ArrayList<>(candidateIds));
 
+        // AG2: 实验组B — 新鲜度加权（发布时间越近权重越高）
+        if ("B".equals(experimentGroup)) {
+            scored.forEach(s -> s.setScore(s.getScore() * 1.1));
+        }
+
         // 4. 分页返回
         return scored.stream()
             .skip((long) page * size)
             .limit(size)
             .map(ScoredContent::getContentId)
             .collect(Collectors.toList());
+    }
+
+    /**
+     * AG2: AB Test 分组 — 基于用户ID hash分配到 A(50%) / B(50%)
+     */
+    private String getExperimentGroup(Long userId) {
+        if (userId == null) return "A";
+        int hash = Math.abs(userId.hashCode());
+        return hash % 2 == 0 ? "A" : "B";
     }
 
     /**
@@ -244,7 +267,7 @@ public class ContentRecommendationService {
     private double getHotScore(Long contentId) {
         try {
             Object score = redisTemplate.opsForValue().get(CONTENT_HOT_SCORE_KEY + contentId);
-            return score != null ? Double.valueOf(score.toString()) : 0.0;
+            return score != null ? Double.parseDouble(score.toString()) : 0.0;
         } catch (Exception e) {
             return 0.0;
         }

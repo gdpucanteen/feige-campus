@@ -107,7 +107,7 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
         // BUG-P1-1: 发布评论后同步更新帖子 commentNum +1
         contentService.update(new LambdaUpdateWrapper<Content>()
                 .eq(Content::getContentId, comment.getContentId())
-                .setSql("comment_num = comment_num + 1"));
+                .setSql("commentNum = commentNum + 1"));
 
         // BUG-P1-2: 发布子评论时同步更新主评论 childrenNum +1
         if (comment.getIsMain() == 0 && StringUtils.hasText(comment.getReplyCommentId())) {
@@ -119,12 +119,40 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
 
     @Override
     public Page<Comment> pageMainComments(int pageNum, int pageSize, String contentId) {
+        return pageMainComments(pageNum, pageSize, contentId, "new");
+    }
+
+    /**
+     * AE2: 分页查询主评论 — 支持排序方式
+     * @param sort "new"=按时间降序, "hot"=按点赞数降序+时间次序
+     */
+    @Override
+    public Page<Comment> pageMainComments(int pageNum, int pageSize, String contentId, String sort) {
         LambdaQueryWrapper<Comment> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(Comment::getContentId, contentId)
                .eq(Comment::getIsMain, 1)
-               .eq(Comment::getCommentState, 0)
-               .orderByDesc(Comment::getCreateTime);
-        return page(new Page<>(pageNum, pageSize), wrapper);
+               .eq(Comment::getCommentState, 0);
+        // AE2: 热评排序 — 点赞数降序 + 时间降序
+        if ("hot".equals(sort)) {
+            wrapper.orderByDesc(Comment::getUpNum)
+                   .orderByDesc(Comment::getCreateTime);
+        } else {
+            wrapper.orderByDesc(Comment::getCreateTime);
+        }
+        Page<Comment> result = page(new Page<>(pageNum, pageSize), wrapper);
+
+        // O2: 缓存评论总数（60秒过期，减少频繁 count 查询）
+        try {
+            String countKey = "comment:count:" + contentId;
+            if (pageNum == 1) {
+                redisTemplate.opsForValue().set(countKey, String.valueOf(result.getTotal()),
+                    java.time.Duration.ofSeconds(60));
+            }
+        } catch (Exception e) {
+            log.warn("缓存评论总数失败: {}", e.getMessage());
+        }
+
+        return result;
     }
 
     @Override
@@ -166,12 +194,12 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
             redisTemplate.expire(likeKey, Duration.ofDays(30));
             update(new LambdaUpdateWrapper<Comment>()
                     .eq(Comment::getCommentId, commentId)
-                    .setSql("up_num = up_num + 1"));
+                    .setSql("upNum = upNum + 1"));
         } else if (result == 0) {
             // 取消点赞 — 使用 GREATEST 防止负数
             update(new LambdaUpdateWrapper<Comment>()
                     .eq(Comment::getCommentId, commentId)
-                    .setSql("up_num = GREATEST(0, up_num - 1)"));
+                    .setSql("upNum = GREATEST(0, upNum - 1)"));
         }
         // result == 2: 无变化，不更新
     }
@@ -197,7 +225,7 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
         // 使用 GREATEST(0, ...) 防止评论数为负数
         contentService.update(new LambdaUpdateWrapper<Content>()
                 .eq(Content::getContentId, comment.getContentId())
-                .setSql("comment_num = GREATEST(0, comment_num - 1)"));
+                .setSql("commentNum = GREATEST(0, commentNum - 1)"));
 
         // BUG-P1-2 补充: 删除子评论时递减主评论 childrenNum
         if (comment.getIsMain() == 0 && StringUtils.hasText(comment.getReplyCommentId())) {
@@ -211,11 +239,11 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
         if (delta >= 0) {
             update(new LambdaUpdateWrapper<Comment>()
                     .eq(Comment::getCommentId, commentId)
-                    .setSql("children_num = children_num + {0}", delta));
+                    .setSql("childrenNum = childrenNum + {0}", delta));
         } else {
             update(new LambdaUpdateWrapper<Comment>()
                     .eq(Comment::getCommentId, commentId)
-                    .setSql("children_num = GREATEST(0, children_num + {0})", delta));
+                    .setSql("childrenNum = GREATEST(0, childrenNum + {0})", delta));
         }
     }
 }

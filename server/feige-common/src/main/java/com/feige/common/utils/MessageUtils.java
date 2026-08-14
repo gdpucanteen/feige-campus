@@ -34,8 +34,13 @@ public class MessageUtils {
 
     @PostConstruct
     public void init() {
-        // 使用 volatile + 只在首次设置，防止多实例覆盖
-        sharedMessageSource = this.messageSource;
+        // 实例回调仅桥接，静态字段写入收敛在静态 setter 中
+        // (SpotBugs ST_WRITE_TO_STATIC_FROM_INSTANCE_METHOD 修复，行为不变)
+        setMessageSource(this.messageSource);
+    }
+
+    private static void setMessageSource(MessageSource source) {
+        sharedMessageSource = source;
     }
 
     /**

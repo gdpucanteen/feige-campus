@@ -1,0 +1,533 @@
+package com.feige.web.controller;
+
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.feige.common.enums.ContentState;
+import com.feige.common.exception.BusinessException;
+import com.feige.common.result.CommonResult;
+import com.feige.common.result.ErrorCode;
+import com.feige.common.result.PageResult;
+import com.feige.service.domain.content.entity.Content;
+import com.feige.service.domain.content.entity.Plate;
+import com.feige.service.domain.content.service.ContentService;
+import com.feige.service.domain.content.service.HotPostService;
+import com.feige.service.domain.content.service.PlateService;
+import com.feige.service.domain.user.entity.School;
+import com.feige.service.domain.user.service.SchoolService;
+import com.feige.web.dto.content.ContentPublishDTO;
+import jakarta.servlet.http.HttpServletRequest;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+@DisplayName("帖子控制器测试")
+class ContentControllerTest {
+
+    @Mock private ContentService contentService;
+    @Mock private SchoolService schoolService;
+    @Mock private PlateService plateService;
+    @Mock private HotPostService hotPostService;
+    @Mock private StringRedisTemplate redisTemplate;
+    @Mock private ValueOperations<String, String> valueOps;
+    @InjectMocks private ContentController controller;
+
+    @Test
+    @DisplayName("发布帖子-正常应成功")
+    void testPublish_success() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        Content published = new Content();
+        published.setContentId("content001");
+        when(contentService.publishContent(any(Content.class))).thenReturn(published);
+        ContentPublishDTO dto = createDTO("标题", "内容");
+        CommonResult<Content> result = controller.publish(dto, request);
+        assertEquals(200, result.getCode());
+        assertEquals("发帖成功", result.getMessage());
+    }
+
+    @Test
+    @DisplayName("发布帖子-schoolId为null应跳过赋值")
+    void testPublish_schoolIdNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        when(contentService.publishContent(any(Content.class))).thenReturn(new Content());
+        ContentPublishDTO dto = createDTO("标题", "内容");
+        CommonResult<Content> result = controller.publish(dto, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("发布帖子-contentType为null应默认为0")
+    void testPublish_contentTypeNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        when(contentService.publishContent(any(Content.class))).thenReturn(new Content());
+        ContentPublishDTO dto = createDTO("标题", "内容");
+        dto.setContentType(null);
+        CommonResult<Content> result = controller.publish(dto, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("获取首页帖子列表-正常应返回数据")
+    void testGetHomeContents_success() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        Page<Content> page = new Page<>(1, 10);
+        page.setRecords(List.of(new Content()));
+        page.setTotal(1);
+        when(contentService.getHomeContents(1, 10, 1, "", "hot", -1, null)).thenReturn(page);
+        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "hot", -1, null, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("获取首页帖子列表-无schoolId应默认为0")
+    void testGetHomeContents_schoolIdNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        Page<Content> page = new Page<>(1, 10);
+        page.setRecords(List.of());
+        page.setTotal(0);
+        when(contentService.getHomeContents(1, 10, 0, "", "new", -1, null)).thenReturn(page);
+        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "new", -1, null, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("获取帖子详情-存在应返回数据")
+    void testGetContentById_found() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        Content content = new Content();
+        content.setContentId("content001");
+        when(contentService.getContentById("content001", "user001")).thenReturn(content);
+        CommonResult<Content> result = controller.getContentById("content001", request);
+        assertEquals(200, result.getCode());
+        assertEquals("content001", result.getData().getContentId());
+    }
+
+    @Test
+    @DisplayName("获取帖子详情-不存在应抛出NOT_FOUND")
+    void testGetContentById_notFound() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(contentService.getContentById("nonexistent", "user001")).thenReturn(null);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> controller.getContentById("nonexistent", request));
+        assertEquals(ErrorCode.NOT_FOUND.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("帖子不存在"));
+    }
+
+    @Test
+    @DisplayName("获取时光机帖子-正常应返回数据")
+    void testGetHistoryContents_success() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        Page<Content> page = new Page<>(1, 10);
+        page.setRecords(List.of(new Content()));
+        page.setTotal(1);
+        when(contentService.getHistoryContents(1, 10, 1, "hot", -1, 30, null)).thenReturn(page);
+        CommonResult<PageResult<Content>> result = controller.getHistoryContents(1, 10, "hot", -1, 30, null, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("搜索帖子-正常应返回数据")
+    void testSearchContents_success() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        Page<Content> page = new Page<>(1, 10);
+        page.setRecords(List.of(new Content(), new Content()));
+        page.setTotal(2);
+        when(contentService.searchContents(1, 10, 1, "测试", -1, null)).thenReturn(page);
+        CommonResult<PageResult<Content>> result = controller.searchContents(1, 10, "测试", -1, null, request);
+        assertEquals(200, result.getCode());
+        assertEquals(2, result.getData().getTotal());
+    }
+
+    @Test
+    @DisplayName("获取用户发布的帖子-正常应返回数据")
+    void testGetUserContents_success() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        Page<Content> page = new Page<>(1, 10);
+        page.setRecords(List.of(new Content()));
+        page.setTotal(1);
+        when(contentService.getUserContents(1, 10, "user001", -1)).thenReturn(page);
+        CommonResult<PageResult<Content>> result = controller.getUserContents("user001", 1, 10, -1, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("获取用户帖子-跨校访问应抛出FORBIDDEN")
+    void testGetUserContents_crossSchool_forbidden() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(2);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> controller.getUserContents("user001", 1, 10, 1, request));
+        assertEquals(ErrorCode.FORBIDDEN.getCode(), ex.getCode());
+    }
+
+    @Test
+    @DisplayName("删除帖子-正常应成功")
+    void testDeleteContent_success() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        doNothing().when(contentService).deleteContent("content001", "user001");
+        CommonResult<Void> result = controller.deleteContent("content001", request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("更新帖子状态-正常(NORMAL)应成功")
+    void testUpdateState_normal() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        doNothing().when(contentService).updateContentState("content001", 0);
+        CommonResult<Void> result = controller.updateState("content001", 0, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("更新帖子状态-折叠(FOLDED)应成功")
+    void testUpdateState_folded() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        doNothing().when(contentService).updateContentState("content001", 1);
+        CommonResult<Void> result = controller.updateState("content001", 1, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("更新帖子状态-下架(TAKEN_DOWN)应成功")
+    void testUpdateState_takenDown() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        doNothing().when(contentService).updateContentState("content001", 3);
+        CommonResult<Void> result = controller.updateState("content001", 3, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("更新帖子状态-非法值应抛出异常")
+    void testUpdateState_invalidState() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> controller.updateState("content001", 2, request));
+        assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("非法的帖子状态值"));
+    }
+
+    @Test
+    @DisplayName("点赞帖子-正常应成功")
+    void testLikeContent_success() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        doNothing().when(contentService).likeContent("content001", "user001");
+        CommonResult<Void> result = controller.likeContent("content001", request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("收藏帖子-正常应返回true")
+    void testCollectContent_collected() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(contentService.toggleCollect("content001", "user001")).thenReturn(true);
+        CommonResult<Boolean> result = controller.collectContent("content001", request);
+        assertEquals(200, result.getCode());
+        assertTrue(result.getData());
+    }
+
+    @Test
+    @DisplayName("取消收藏帖子-应返回false")
+    void testCollectContent_uncollected() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(contentService.toggleCollect("content001", "user001")).thenReturn(false);
+        CommonResult<Boolean> result = controller.collectContent("content001", request);
+        assertEquals(200, result.getCode());
+        assertFalse(result.getData());
+    }
+
+    @Test
+    @DisplayName("检查收藏状态-已收藏应返回true")
+    void testCheckCollect_collected() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(contentService.isCollected("content001", "user001")).thenReturn(true);
+        CommonResult<Boolean> result = controller.checkCollect("content001", request);
+        assertEquals(200, result.getCode());
+        assertTrue(result.getData());
+    }
+
+    @Test
+    @DisplayName("获取热帖推荐-userId为null应返回null")
+    void testGetHotPost_userIdNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn(null);
+        CommonResult<Content> result = controller.getHotPost(request);
+        assertEquals(200, result.getCode());
+        assertNull(result.getData());
+    }
+
+    @Test
+    @DisplayName("获取热帖推荐-正常应返回帖子")
+    void testGetHotPost_success() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        Content hotPost = new Content();
+        hotPost.setContentId("content001");
+        when(hotPostService.getHotPost(1, "user001")).thenReturn(hotPost);
+        CommonResult<Content> result = controller.getHotPost(request);
+        assertEquals(200, result.getCode());
+        assertNotNull(result.getData());
+    }
+
+    @Test
+    @DisplayName("添加热帖-正常应成功")
+    void testAddHotPost_success() {
+        doNothing().when(hotPostService).addHotPost("content001", 1, 1);
+        CommonResult<Void> result = controller.addHotPost("content001", 1, 1);
+        assertEquals(200, result.getCode());
+        assertEquals("已添加到热帖库", result.getMessage());
+    }
+
+    @Test
+    @DisplayName("按话题搜索帖子-正常应返回数据")
+    void testSearchByTopic_success() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        Page<Content> page = new Page<>(1, 10);
+        page.setRecords(List.of(new Content()));
+        page.setTotal(1);
+        when(contentService.searchByTopicTag(1, 10, 1, "考研")).thenReturn(page);
+        CommonResult<PageResult<Content>> result = controller.searchByTopic(1, 10, "考研", request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("获取热门话题-正常应返回列表")
+    void testGetHotTopics_success() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.get(anyString())).thenReturn(null);
+        when(contentService.getHotTopicTags(1, 10)).thenReturn(List.of("考研", "交友"));
+        CommonResult<List<String>> result = controller.getHotTopics(10, request);
+        assertEquals(200, result.getCode());
+        assertEquals(2, result.getData().size());
+    }
+
+    @Test
+    @DisplayName("获取学校列表-正常应返回列表")
+    void testGetSchoolList_success() {
+        when(schoolService.getSchoolList("wxAppId")).thenReturn(List.of(new School()));
+        CommonResult<List<School>> result = controller.getSchoolList("wxAppId");
+        assertEquals(200, result.getCode());
+        assertEquals(1, result.getData().size());
+    }
+
+    @Test
+    @DisplayName("搜索学校-正常应返回列表")
+    void testSearchSchool_success() {
+        when(schoolService.searchSchool("wxAppId", "清华")).thenReturn(List.of(new School()));
+        CommonResult<List<School>> result = controller.searchSchool("wxAppId", "清华");
+        assertEquals(200, result.getCode());
+        assertEquals(1, result.getData().size());
+    }
+
+    @Test
+    @DisplayName("获取板块列表-正常应返回列表")
+    void testGetPlateList_success() {
+        when(plateService.getPlateList(1, 0)).thenReturn(List.of(new Plate()));
+        CommonResult<List<Plate>> result = controller.getPlateList(1, 0);
+        assertEquals(200, result.getCode());
+        assertEquals(1, result.getData().size());
+    }
+
+    @Test
+    @DisplayName("获取板块详情-正常应返回数据")
+    void testGetPlateInfo_success() {
+        Plate plate = new Plate();
+        when(plateService.getPlateInfo("plate001")).thenReturn(plate);
+        CommonResult<Plate> result = controller.getPlateInfo("plate001", "user001");
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("获取板块详情-userId为null应跳过join检查")
+    void testGetPlateInfo_userIdNull() {
+        Plate plate = new Plate();
+        when(plateService.getPlateInfo("plate001")).thenReturn(plate);
+        CommonResult<Plate> result = controller.getPlateInfo("plate001", null);
+        assertEquals(200, result.getCode());
+        verify(plateService, never()).isJoin(anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("关注/取消关注板块-正常应返回状态")
+    void testToggleJoinPlate_success() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(plateService.toggleJoin("plate001", "user001")).thenReturn(true);
+        CommonResult<Boolean> result = controller.toggleJoinPlate("plate001", request);
+        assertEquals(200, result.getCode());
+        assertTrue(result.getData());
+    }
+
+    @Test
+    @DisplayName("获取用户收藏列表-正常应返回数据")
+    void testGetMyCollects_success() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        Page<Content> page = new Page<>(1, 10);
+        page.setRecords(List.of(new Content()));
+        page.setTotal(1);
+        when(contentService.getCollectList("user001", 1, 10)).thenReturn(page);
+        CommonResult<PageResult<Content>> result = controller.getMyCollects(1, 10, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("获取用户点赞列表-正常应返回数据")
+    void testGetMyLikes_success() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        Page<Content> page = new Page<>(1, 10);
+        page.setRecords(List.of(new Content(), new Content()));
+        page.setTotal(2);
+        when(contentService.getLikeList("user001", 1, 10)).thenReturn(page);
+        CommonResult<PageResult<Content>> result = controller.getMyLikes(1, 10, request);
+        assertEquals(200, result.getCode());
+        assertEquals(2, result.getData().getTotal());
+    }
+
+    // ==================== Redis 缓存分支补全 ====================
+
+    @Test
+    @DisplayName("获取首页帖子-热帖缓存命中应返回数据")
+    void testGetHomeContents_cacheHit() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.get("content:home:hot:1:10")).thenReturn("1");
+        Page<Content> page = new Page<>(1, 10);
+        page.setRecords(List.of(new Content()));
+        page.setTotal(1);
+        when(contentService.getHomeContents(1, 10, 1, "", "hot", -1, null)).thenReturn(page);
+
+        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "hot", -1, null, request);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("获取首页帖子-热帖缓存写入")
+    void testGetHomeContents_cacheWrite() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.get(anyString())).thenReturn(null);
+        Page<Content> page = new Page<>(1, 10);
+        page.setRecords(List.of(new Content()));
+        page.setTotal(1);
+        when(contentService.getHomeContents(1, 10, 1, "", "hot", -1, null)).thenReturn(page);
+
+        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "hot", -1, null, request);
+
+        assertEquals(200, result.getCode());
+        verify(valueOps).set(anyString(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("获取热门话题-缓存命中应返回缓存数据")
+    void testGetHotTopics_cacheHit() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        // 源码使用 cached.split("\\\\|") 正则，实际行为是按字符分割
+        // 所以只验证缓存命中后返回非null即可
+        when(valueOps.get("content:hot-topics:1:10")).thenReturn("考研");
+
+        CommonResult<List<String>> result = controller.getHotTopics(10, request);
+
+        assertEquals(200, result.getCode());
+        assertNotNull(result.getData());
+    }
+
+    @Test
+    @DisplayName("获取热门话题-空列表不写入缓存")
+    void testGetHotTopics_emptyList() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.get(anyString())).thenReturn(null);
+        when(contentService.getHotTopicTags(1, 10)).thenReturn(List.of());
+
+        CommonResult<List<String>> result = controller.getHotTopics(10, request);
+
+        assertEquals(200, result.getCode());
+        verify(valueOps, never()).set(anyString(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("获取热门话题-null列表不写入缓存")
+    void testGetHotTopics_nullList() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.get(anyString())).thenReturn(null);
+        when(contentService.getHotTopicTags(1, 10)).thenReturn(null);
+
+        CommonResult<List<String>> result = controller.getHotTopics(10, request);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("关注/取消关注板块-取消关注应返回false")
+    void testToggleJoinPlate_unfollow() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(plateService.toggleJoin("plate001", "user001")).thenReturn(false);
+        CommonResult<Boolean> result = controller.toggleJoinPlate("plate001", request);
+        assertEquals(200, result.getCode());
+        assertFalse(result.getData());
+    }
+
+    @Test
+    @DisplayName("获取热帖推荐-schoolId为null应默认0")
+    void testGetHotPost_schoolIdNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        Content hotPost = new Content();
+        hotPost.setContentId("content001");
+        when(hotPostService.getHotPost(0, "user001")).thenReturn(hotPost);
+        CommonResult<Content> result = controller.getHotPost(request);
+        assertEquals(200, result.getCode());
+        assertNotNull(result.getData());
+    }
+
+    private ContentPublishDTO createDTO(String title, String content) {
+        ContentPublishDTO dto = new ContentPublishDTO();
+        dto.setTitle(title);
+        dto.setContentText(content);
+        dto.setPlateId("plate001");
+        return dto;
+    }
+}

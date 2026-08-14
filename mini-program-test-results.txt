@@ -1,0 +1,755 @@
+﻿
+[1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mC:/Users/Admin/Desktop/feige-campus/apps/mini-program[39m
+
+ [32m✓[39m src/composables/useImagePreload.spec.ts[2m > [22museImagePreload[2m > [22m初始状态：progress 全为 0，isPreloading 为 false[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useImagePreload.spec.ts[2m > [22museImagePreload[2m > [22mpreloadImages 空数组时应直接返回[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useImagePreload.spec.ts[2m > [22museImagePreload[2m > [22mgetCachedUrl 对 OSS URL 应添加处理参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useImagePreload.spec.ts[2m > [22museImagePreload[2m > [22mgetCachedUrl 对非 OSS URL 应原样返回[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useImagePreload.spec.ts[2m > [22museImagePreload[2m > [22mgetCachedUrl 对含 oss 的 URL 也应添加处理参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useImagePreload.spec.ts[2m > [22museImagePreload[2m > [22mpreloadImage 应返回 Promise<boolean>[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useChatWebSocket.spec.ts[2m > [22museChatWebSocket[2m > [22m初始 connectionState 应为 disconnected[32m 3[2mms[22m[39m
+ [32m✓[39m src/composables/useChatWebSocket.spec.ts[2m > [22museChatWebSocket[2m > [22mconnect 后应设置 connecting 状态[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useChatWebSocket.spec.ts[2m > [22museChatWebSocket[2m > [22m连接成功后应设置 connected 状态[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useChatWebSocket.spec.ts[2m > [22museChatWebSocket[2m > [22m连接成功后应启动心跳[32m 2[2mms[22m[39m
+ [32m✓[39m src/composables/useChatWebSocket.spec.ts[2m > [22museChatWebSocket[2m > [22m收到消息应调用 onMessage 回调[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useChatWebSocket.spec.ts[2m > [22museChatWebSocket[2m > [22m收到 pong 消息不应调用 onMessage[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useChatWebSocket.spec.ts[2m > [22museChatWebSocket[2m > [22m断线后应自动重连[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useChatWebSocket.spec.ts[2m > [22museChatWebSocket[2m > [22mdisconnect 后不应自动重连[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useChatWebSocket.spec.ts[2m > [22museChatWebSocket[2m > [22msend 在已连接时应返回 true[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useChatWebSocket.spec.ts[2m > [22museChatWebSocket[2m > [22msend 在未连接时应返回 false[32m 0[2mms[22m[39m
+ [31m×[39m src/composables/useChatWebSocket.spec.ts[2m > [22museChatWebSocket[2m > [22m无 token 时不应连接[32m 4[2mms[22m[39m
+[31m   → expected 'connecting' to be 'disconnected' // Object.is equality[39m
+ [32m✓[39m src/composables/useChatWebSocket.spec.ts[2m > [22museChatWebSocket[2m > [22m重连成功后应调用 onReconnect 回调[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useShareCenter.spec.ts[2m > [22museShareCenter[2m > [22m默认配置兜底[2m > [22mBbsConfig 拉取失败时使用默认配置[32m 107[2mms[22m[39m
+ [32m✓[39m src/services/api/content.spec.ts[2m > [22mContent API[2m > [22mgetHome 应携带 params[32m 2[2mms[22m[39m
+ [32m✓[39m src/services/api/content.spec.ts[2m > [22mContent API[2m > [22mgetDetail 应拼装 contentId 路径[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/content.spec.ts[2m > [22mContent API[2m > [22mgetDetail 携带 userId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/content.spec.ts[2m > [22mContent API[2m > [22mpublish 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/content.spec.ts[2m > [22mContent API[2m > [22mlike 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/content.spec.ts[2m > [22mContent API[2m > [22mcollect 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/content.spec.ts[2m > [22mContent API[2m > [22mcheckLike 应携带 targetId 和 isContent[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/content.spec.ts[2m > [22mContent API[2m > [22mcheckCollect 应拼装路径[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/content.spec.ts[2m > [22mContent API[2m > [22mdelete 应发起 DELETE[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/content.spec.ts[2m > [22mContent API[2m > [22mgetSchools 不传 appId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/content.spec.ts[2m > [22mContent API[2m > [22mgetSchools 传 appId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/content.spec.ts[2m > [22mContent API[2m > [22mgetPlates 默认 cateId=0[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/content.spec.ts[2m > [22mContent API[2m > [22mgetPlates 自定义 cateId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/content.spec.ts[2m > [22mContent API[2m > [22mtoggleJoinPlate 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/content.spec.ts[2m > [22mContent API[2m > [22msearchByTopic 默认分页[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/content.spec.ts[2m > [22mContent API[2m > [22mgetHotTopics 默认 limit=10[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/content.spec.ts[2m > [22mContent API[2m > [22mgetMyCollects 默认分页[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/content.spec.ts[2m > [22mContent API[2m > [22mgetMyLikes 默认分页[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/content.spec.ts[2m > [22mContent API[2m > [22mcomments 应拼装路径[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/content.spec.ts[2m > [22mContent API[2m > [22mcomment 应发起 POST 并注入 contentId[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useShareCard.spec.ts[2m > [22museShareCard[2m > [22mcanvasId 应为 shareCard[32m 2[2mms[22m[39m
+ [32m✓[39m src/composables/useShareCard.spec.ts[2m > [22museShareCard[2m > [22mcanvasWidth 应为 600[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useShareCard.spec.ts[2m > [22museShareCard[2m > [22mcanvasHeight 应为 900[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useShareCard.spec.ts[2m > [22museShareCard[2m > [22mgenerateShareCard 应绘制背景和品牌[32m 2[2mms[22m[39m
+ [32m✓[39m src/composables/useShareCard.spec.ts[2m > [22museShareCard[2m > [22mgenerateShareCard 有封面图时应绘制[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useShareCard.spec.ts[2m > [22museShareCard[2m > [22mgenerateShareCard 有头像时应绘制[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useShareCard.spec.ts[2m > [22museShareCard[2m > [22mgenerateShareCard canvasToTempFilePath 失败时应 reject[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useDebounce.spec.ts[2m > [22museDebounce[2m > [22m应在延迟后执行函数[32m 2[2mms[22m[39m
+ [32m✓[39m src/composables/useDebounce.spec.ts[2m > [22museDebounce[2m > [22m应只执行最后一次调用[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useDebounce.spec.ts[2m > [22museDebounce[2m > [22mcancel 应取消待执行的函数[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useDebounce.spec.ts[2m > [22museDebounce[2m > [22m应传递参数给被防抖函数[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useDebounce.spec.ts[2m > [22museThrottle[2m > [22m应立即执行第一次调用[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useDebounce.spec.ts[2m > [22museThrottle[2m > [22m在间隔内不应重复执行[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useDebounce.spec.ts[2m > [22museThrottle[2m > [22m间隔后应可再次执行[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useDebounce.spec.ts[2m > [22museThrottle[2m > [22mcancel 应清除定时器[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useDebounce.spec.ts[2m > [22museDebouncedRef[2m > [22m应在延迟后更新值[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useDebounce.spec.ts[2m > [22museDebouncedRef[2m > [22m应只保留最后一次值[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useCache.spec.ts[2m > [22museCache[2m > [22mget 不存在的 key 应返回 null[32m 2[2mms[22m[39m
+ [32m✓[39m src/composables/useCache.spec.ts[2m > [22museCache[2m > [22mset + get 应正确存取[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useCache.spec.ts[2m > [22museCache[2m > [22mTTL 过期后 get 应返回 null[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useCache.spec.ts[2m > [22museCache[2m > [22m自定义 TTL 应覆盖默认 TTL[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useCache.spec.ts[2m > [22museCache[2m > [22mLRU 淘汰：超过 maxSize 时应淘汰最久未使用的[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useCache.spec.ts[2m > [22museCache[2m > [22mLRU 更新：get 后再 set 不应淘汰刚访问的[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useCache.spec.ts[2m > [22museCache[2m > [22mgetOrSet 缓存未命中时应执行 fn 并缓存[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useCache.spec.ts[2m > [22museCache[2m > [22mgetOrSet 缓存命中时不应执行 fn[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useCache.spec.ts[2m > [22museCache[2m > [22mremove 应删除指定缓存[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useCache.spec.ts[2m > [22museCache[2m > [22mclear 应清空所有缓存[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useCache.spec.ts[2m > [22museCache[2m > [22mcleanup 应清理过期缓存[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useCache.spec.ts[2m > [22museCache[2m > [22mprefix 应用于缓存 key[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useLoading.spec.ts[2m > [22museLoading[2m > [22m初始状态 isLoading 应为 false[32m 2[2mms[22m[39m
+ [32m✓[39m src/composables/useLoading.spec.ts[2m > [22museLoading[2m > [22mstart 应在延迟后设置 isLoading 为 true[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useLoading.spec.ts[2m > [22museLoading[2m > [22mstop 应设置 isLoading 为 false[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useLoading.spec.ts[2m > [22museLoading[2m > [22m快速完成时不应显示 loading（防闪烁）[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useLoading.spec.ts[2m > [22museLoading[2m > [22mrun 应执行异步函数并返回结果[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useLoading.spec.ts[2m > [22museLoading[2m > [22mrun 中 fn 抛出错误时应传播异常[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useLoading.spec.ts[2m > [22museGlobalLoading[2m > [22m多个 start 后 globalLoading 应为 true[32m 0[2mms[22m[39m
+ [31m×[39m src/composables/useLoading.spec.ts[2m > [22museGlobalLoading[2m > [22m所有请求结束后 globalLoading 应为 false[32m 3[2mms[22m[39m
+[31m   → start is not defined[39m
+ [31m×[39m src/composables/useLoading.spec.ts[2m > [22museGlobalLoading[2m > [22mstop 不应使计数器变为负数[32m 0[2mms[22m[39m
+[31m   → start is not defined[39m
+node.exe : [90mstderr[2m | src/services/api/core.spec.ts
+所在位置 行:1 字符: 1
++ & "C:\Program Files\nodejs/node.exe" "C:\Program Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([90mstderr[2m...pi/core.spec.ts:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[22m[39m[API] MP-001: TARO_APP_API 未设置，开发环境降级为 http://localhost:8082
+
+ [32m✓[39m src/composables/usePrivacy.spec.ts[2m > [22musePrivacy[2m > [22minitPrivacy 未同意时应显示弹层[32m 68[2mms[22m[39m
+ [32m✓[39m src/composables/usePrivacy.spec.ts[2m > [22musePrivacy[2m > [22minitPrivacy 已同意且版本匹配时不应显示弹层[32m 19[2mms[22m[39m
+ [32m✓[39m src/composables/usePrivacy.spec.ts[2m > [22musePrivacy[2m > [22minitPrivacy 已同意但版本不匹配时应显示弹层[32m 7[2mms[22m[39m
+ [32m✓[39m src/composables/usePrivacy.spec.ts[2m > [22musePrivacy[2m > [22magreePrivacy 应设置同意状态并关闭弹层[32m 3[2mms[22m[39m
+ [32m✓[39m src/services/api/operation.spec.ts[2m > [22mOperation API[2m > [22msignupCreate 应发起 POST[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/operation.spec.ts[2m > [22mOperation API[2m > [22msignupList 应携带 params[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/operation.spec.ts[2m > [22mOperation API[2m > [22msignupDetail 应拼装路径[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/operation.spec.ts[2m > [22mOperation API[2m > [22mcourseList 应携带 schoolId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/operation.spec.ts[2m > [22mOperation API[2m > [22mcourseAdd 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/operation.spec.ts[2m > [22mOperation API[2m > [22mcourseDelete 应发起 DELETE[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/operation.spec.ts[2m > [22mOperation API[2m > [22madvList 默认不传 showPosition[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/operation.spec.ts[2m > [22mOperation API[2m > [22madvList 传 showPosition[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/operation.spec.ts[2m > [22mOperation API[2m > [22mrecordList 默认分页[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/operation.spec.ts[2m > [22mOperation API[2m > [22minfocardList 默认不传 kind[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/operation.spec.ts[2m > [22mOperation API[2m > [22msubscriptionCount 应携带 templateId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22mgetMyProfile 应发起 GET /v1/user/me[32m 2[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22mgetProfile 应拼装 userId 路径[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22mupdateProfile 应发起 PUT 请求并携带 data[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22mfollow 应发起 POST 关注请求[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22munfollow 应发起 DELETE 取消关注请求[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22mcheckFollow 应发起 GET 检查关注状态[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22mgetFollowing 应携带默认分页参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22mgetFollowing 应支持自定义分页[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22mgetFollowers 应携带默认分页参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22mgetFollowCount 应查询关注/粉丝计数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22msubmitVerification 应发起 POST 并携带认证数据[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22mgetVerification 应发起 GET 查询认证状态[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22mcheckVerified 应发起 GET 检查是否已认证[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22mgetMyVip 应发起 GET 查询会员信息[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22mactivateVip 应发起 POST 携带 vipType 和 orderNum[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22mcheckVip 应发起 GET 检查会员状态[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22msetHomepageView 应发起 PUT 携带 visible[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22msetBanFollow 应发起 PUT 携带 state[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22mlogout 应发起 POST 登出请求[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22mgetMyPlates 应发起 GET 查询我的板块[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22mgetMyLevel 应发起 GET 查询等级信息[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22mgetAchievements 应发起 GET 查询成就列表[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22mgetStats 应发起 GET 查询统计数据[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22mcheckIn 应发起 POST 签到[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/user.spec.ts[2m > [22mUser API[2m > [22mgetCheckinStatus 应发起 GET 查询签到状态[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/core.spec.ts[2m > [22mAPI 核心模块 core.ts[2m > [22m基础导出[2m > [22mBASE_URL 应有默认值[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/core.spec.ts[2m > [22mAPI 核心模块 core.ts[2m > [22m基础导出[2m > [22mApiError 应携带 code 与 message[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/core.spec.ts[2m > [22mAPI 核心模块 core.ts[2m > [22m请求成功路径[2m > [22mGET 请求应返回 CommonResult.data[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/core.spec.ts[2m > [22mAPI 核心模块 core.ts[2m > [22m请求成功路径[2m > [22mPOST 请求应携带 data 并设置 method[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/core.spec.ts[2m > [22mAPI 核心模块 core.ts[2m > [22m请求成功路径[2m > [22mparams 应拼装到 URL query string[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/core.spec.ts[2m > [22mAPI 核心模块 core.ts[2m > [22m错误路径[2m > [22mHTTP 状态码 >= 400 应抛出 ApiError[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/core.spec.ts[2m > [22mAPI 核心模块 core.ts[2m > [22m错误路径[2m > [22mHTTP 404 应抛出携带 404 code 的 ApiError[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/core.spec.ts[2m > [22mAPI 核心模块 core.ts[2m > [22m错误路径[2m > [22m业务 code 非 200 应抛出 ApiError 并携带业务 code[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/core.spec.ts[2m > [22mAPI 核心模块 core.ts[2m > [22mGET 请求缓存[2m > [22m相同 GET 请求在 TTL 内应命中缓存（只发一次网络请求）[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/core.spec.ts[2m > [22mAPI 核心模块 core.ts[2m > [22mGET 请求缓存[2m > [22mskipCache=true 应跳过缓存[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/core.spec.ts[2m > [22mAPI 核心模块 core.ts[2m > [22m401 Token 刷新流程[2m > [22m401 且刷新成功应重试原请求[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/core.spec.ts[2m > [22mAPI 核心模块 core.ts[2m > [22m401 Token 刷新流程[2m > [22m401 刷新失败应触发 logout 与 reLaunch[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useRequestCancel.spec.ts[2m > [22museRequestCancel[2m > [22m初始 version 应为 0[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useRequestCancel.spec.ts[2m > [22museRequestCancel[2m > [22mrun 应执行函数并返回结果[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useNetworkStatus.spec.ts[2m > [22museNetworkStatus[2m > [22m初始化后 isOnline 应为 true（wifi 网络）[32m 2[2mms[22m[39m
+ [32m✓[39m src/composables/useNetworkStatus.spec.ts[2m > [22museNetworkStatus[2m > [22mnetworkType 应反映当前网络类型[32m 64[2mms[22m[39m
+ [32m✓[39m src/composables/useNetworkStatus.spec.ts[2m > [22museNetworkStatus[2m > [22m网络变为 none 时 isOnline 应为 false[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useNetworkStatus.spec.ts[2m > [22museNetworkStatus[2m > [22menqueueOffline 应将请求加入队列[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useNetworkStatus.spec.ts[2m > [22museNetworkStatus[2m > [22menqueueOffline 超过 MAX_QUEUE_SIZE 时应淘汰最旧的[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useNetworkStatus.spec.ts[2m > [22museNetworkStatus[2m > [22m从离线恢复到在线时应触发 flushOfflineQueue[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/usePrivacy.spec.ts[2m > [22musePrivacy[2m > [22mrefusePrivacy 应设置不同意状态并关闭弹层[32m 7[2mms[22m[39m
+ [32m✓[39m src/composables/usePrivacy.spec.ts[2m > [22musePrivacy[2m > [22misFeatureAvailable 非敏感功能应始终可用[32m 12[2mms[22m[39m
+ [32m✓[39m src/composables/usePrivacy.spec.ts[2m > [22musePrivacy[2m > [22misFeatureAvailable 敏感功能在未同意时应不可用[32m 15[2mms[22m[39m
+ [32m✓[39m src/composables/useShareCenter.spec.ts[2m > [22museShareCenter[2m > [22m默认配置兜底[2m > [22msecondhand 场景使用二手默认路径[32m 32[2mms[22m[39m
+ [32m✓[39m src/composables/useShareCenter.spec.ts[2m > [22museShareCenter[2m > [22mBbsConfig 配置消费[2m > [22m从 BbsConfig JSON 字符串解析配置[32m 7[2mms[22m[39m
+ [32m✓[39m src/composables/useShareCenter.spec.ts[2m > [22museShareCenter[2m > [22mBbsConfig 配置消费[2m > [22menabled=false 时返回最小信息[32m 8[2mms[22m[39m
+ [32m✓[39m src/composables/useShareCenter.spec.ts[2m > [22museShareCenter[2m > [22m插值更新[2m > [22mupdateInterpolations 更新插值数据后重新生成 shareInfo[32m 15[2mms[22m[39m
+ [32m✓[39m src/composables/useShareCenter.spec.ts[2m > [22museShareCenter[2m > [22m模板插值[2m > [22m未知占位符替换为空字符串[32m 11[2mms[22m[39m
+ [32m✓[39m src/composables/useRequestCancel.spec.ts[2m > [22museRequestCancel[2m > [22mcancel 后正在进行的请求应返回 null[32m 108[2mms[22m[39m
+ [32m✓[39m src/composables/useRequestCancel.spec.ts[2m > [22museRequestCancel[2m > [22mcancel 不应影响后续新请求[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useRequestCancel.spec.ts[2m > [22museRequestCancel[2m > [22m多次 run + cancel 应正确处理版本号[32m 62[2mms[22m[39m
+ [32m✓[39m src/composables/useConfirm.spec.ts[2m > [22museConfirm[2m > [22mconfirm 应返回 Promise<boolean>[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useConfirm.spec.ts[2m > [22museConfirm[2m > [22mconfirm 用户点取消时应返回 false[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useConfirm.spec.ts[2m > [22museConfirm[2m > [22mconfirm 应调用 Taro.showModal 并传递参数[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useConfirm.spec.ts[2m > [22museConfirm[2m > [22mconfirm 应使用默认标题和按钮文字[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useConfirm.spec.ts[2m > [22museConfirm[2m > [22mconfirm showCancel 默认为 true[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useConfirm.spec.ts[2m > [22museConfirm[2m > [22mconfirm showCancel=false 时应隐藏取消按钮[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useConfirm.spec.ts[2m > [22museConfirm[2m > [22mconfirm fail 时应返回 false[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useConfirm.spec.ts[2m > [22museConfirm[2m > [22mconfirmAndRun[2m > [22m确认后应执行 onConfirm 并返回 true[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useConfirm.spec.ts[2m > [22museConfirm[2m > [22mconfirmAndRun[2m > [22m取消时不应执行 onConfirm 且返回 false[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useConfirm.spec.ts[2m > [22museConfirm[2m > [22mconfirmAndRun[2m > [22mconfirming 在执行期间应为 true[32m 61[2mms[22m[39m
+ [32m✓[39m src/composables/useConfirm.spec.ts[2m > [22museConfirm[2m > [22mconfirmAndRun[2m > [22monConfirm 抛出错误时应返回 false[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useConfirm.spec.ts[2m > [22museConfirm[2m > [22m初始 confirming 应为 false[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useNetworkStatus.spec.ts[2m > [22museNetworkStatus[2m > [22mshowOfflineToast 在离线时应显示提示[32m 61[2mms[22m[39m
+ [32m✓[39m src/composables/useRequestCancel.spec.ts[2m > [22museRequestCancel[2m > [22mrun 中函数抛出错误且版本不匹配时应返回 null[32m 56[2mms[22m[39m
+ [32m✓[39m src/composables/useRequestCancel.spec.ts[2m > [22museRequestCancel[2m > [22mrun 中函数抛出错误且版本匹配时应抛出错误[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useShareCenter.spec.ts[2m > [22mcropShareImage5x4[2m > [22m空 URL 返回空字符串[32m 122[2mms[22m[39m
+ [32m✓[39m src/composables/useShareCenter.spec.ts[2m > [22mcropShareImage5x4[2m > [22m比例接近 5:4 时直接返回原图[32m 5[2mms[22m[39m
+ [32m✓[39m src/composables/useShareCenter.spec.ts[2m > [22mcropShareImage5x4[2m > [22m获取图片信息失败时返回原图[32m 3[2mms[22m[39m
+ [32m✓[39m src/composables/useErrorHandler.spec.ts[2m > [22museErrorHandler[2m > [22mcaptureError 应记录错误到队列[32m 2[2mms[22m[39m
+ [32m✓[39m src/composables/useErrorHandler.spec.ts[2m > [22museErrorHandler[2m > [22mcaptureError 应支持自定义消息[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useErrorHandler.spec.ts[2m > [22museErrorHandler[2m > [22mcaptureError 应提取 error code[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useErrorHandler.spec.ts[2m > [22museErrorHandler[2m > [22mcaptureError 应触发 analytics 上报[32m 2[2mms[22m[39m
+ [32m✓[39m src/composables/useErrorHandler.spec.ts[2m > [22museErrorHandler[2m > [22mshowError 应显示 Toast[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useErrorHandler.spec.ts[2m > [22museErrorHandler[2m > [22mshowError 应使用友好消息映射[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useErrorHandler.spec.ts[2m > [22museErrorHandler[2m > [22mshowErrorWithRetry 应显示重试弹窗[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useErrorHandler.spec.ts[2m > [22museErrorHandler[2m > [22mshowErrorWithRetry 确认后应调用 retryFn[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useErrorHandler.spec.ts[2m > [22museErrorHandler[2m > [22msafeRun 成功时应返回结果[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useErrorHandler.spec.ts[2m > [22museErrorHandler[2m > [22msafeRun 失败时应返回 null 并显示错误[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useErrorHandler.spec.ts[2m > [22museErrorHandler[2m > [22mclearErrors 应清空错误队列[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useErrorHandler.spec.ts[2m > [22museErrorHandler[2m > [22mgetFriendlyMessage 应返回已知 code 的友好消息[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useErrorHandler.spec.ts[2m > [22museErrorHandler[2m > [22mgetFriendlyMessage 未知 code 应使用 fallback[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useErrorHandler.spec.ts[2m > [22museErrorHandler[2m > [22mgetFriendlyMessage 未知 code 无 fallback 应返回默认[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useAnimation.spec.ts[2m > [22museAnimation[2m > [22m初始状态应为 idle 且不可见[32m 2[2mms[22m[39m
+ [32m✓[39m src/composables/useAnimation.spec.ts[2m > [22museAnimation[2m > [22menter 应设置 state 为 enter 且可见[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useAnimation.spec.ts[2m > [22museAnimation[2m > [22menter 应设置 currentType[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useAnimation.spec.ts[2m > [22museAnimation[2m > [22menter 应在 duration 后调用 onComplete[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useAnimation.spec.ts[2m > [22museAnimation[2m > [22menter 应支持 delay[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useAnimation.spec.ts[2m > [22museAnimation[2m > [22mleave 应设置 state 为 leave[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useAnimation.spec.ts[2m > [22museAnimation[2m > [22mleave 应在 duration 后设置不可见和 idle[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useAnimation.spec.ts[2m > [22museAnimation[2m > [22mleave 应调用 onComplete[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useAnimation.spec.ts[2m > [22museAnimation[2m > [22mtoggle 在不可见时应 enter[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useAnimation.spec.ts[2m > [22museAnimation[2m > [22mtoggle 在可见时应 leave[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useAnimation.spec.ts[2m > [22museStaggeredEnter[2m > [22mstart 后 visibleCount 应逐步增加[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useAnimation.spec.ts[2m > [22museStaggeredEnter[2m > [22m达到 itemCount 后应停止递增[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useAnimation.spec.ts[2m > [22museStaggeredEnter[2m > [22mstop 应立即显示所有元素[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/usePrivacy.spec.ts[2m > [22musePrivacy[2m > [22misFeatureAvailable 敏感功能在同意后应可用[32m 122[2mms[22m[39m
+ [32m✓[39m src/composables/usePrivacy.spec.ts[2m > [22musePrivacy[2m > [22mrequestScope 未同意隐私政策时应显示弹层并返回 false[32m 6[2mms[22m[39m
+ [32m✓[39m src/composables/usePrivacy.spec.ts[2m > [22musePrivacy[2m > [22mrequestScope 已同意且已有权限时应返回 true[32m 3[2mms[22m[39m
+ [32m✓[39m src/composables/usePrivacy.spec.ts[2m > [22musePrivacy[2m > [22mrequestScope 已同意但无权限时应请求授权[32m 4[2mms[22m[39m
+ [32m✓[39m src/composables/usePrivacy.spec.ts[2m > [22musePrivacy[2m > [22mrequestScope 授权失败时应返回 false[32m 3[2mms[22m[39m
+[90mstderr[2m | src/components/PostCard.render.spec.ts[2m > [22m[2mPostCard 组件渲染[2m > [22m[2m点击点赞应触发like事件
+[22m[39m[intlify] Not found '点赞成功' key in 'zh' locale messages.
+
+ [32m✓[39m src/components/PostCard.render.spec.ts[2m > [22mPostCard 组件渲染[2m > [22m应正确渲染标题[32m 11[2mms[22m[39m
+ [32m✓[39m src/components/PostCard.render.spec.ts[2m > [22mPostCard 组件渲染[2m > [22m应正确渲染正文内容[32m 2[2mms[22m[39m
+ [32m✓[39m src/components/PostCard.render.spec.ts[2m > [22mPostCard 组件渲染[2m > [22m应正确渲染作者名称[32m 2[2mms[22m[39m
+ [32m✓[39m src/components/PostCard.render.spec.ts[2m > [22mPostCard 组件渲染[2m > [22m应正确渲染板块名称[32m 1[2mms[22m[39m
+ [32m✓[39m src/components/PostCard.render.spec.ts[2m > [22mPostCard 组件渲染[2m > [22m未点赞时应显示空心emoji[32m 1[2mms[22m[39m
+ [32m✓[39m src/components/PostCard.render.spec.ts[2m > [22mPostCard 组件渲染[2m > [22m已点赞时应显示实心emoji[32m 1[2mms[22m[39m
+ [32m✓[39m src/components/PostCard.render.spec.ts[2m > [22mPostCard 组件渲染[2m > [22m卡片根元素应正确渲染并携带 contentId[32m 7[2mms[22m[39m
+ [32m✓[39m src/components/PostCard.render.spec.ts[2m > [22mPostCard 组件渲染[2m > [22m点击点赞应触发like事件[32m 6[2mms[22m[39m
+ [32m✓[39m src/components/PostCard.render.spec.ts[2m > [22mPostCard 组件渲染[2m > [22m无封面图时不应渲染封面image元素[32m 2[2mms[22m[39m
+ [32m✓[39m src/components/PostCard.render.spec.ts[2m > [22mPostCard 组件渲染[2m > [22m有封面图时应渲染封面image元素[32m 2[2mms[22m[39m
+ [32m✓[39m src/components/PostCard.render.spec.ts[2m > [22mPostCard 组件渲染[2m > [22m评论数应正确显示[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mauthApi[2m > [22mgetPublicKey 应发起 GET /v1/auth/public-key[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mauthApi[2m > [22mwxLogin 应发起 POST 请求并携带 code 与 schoolAppId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mauthApi[2m > [22msendSmsCode 应携带加密手机号[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mauthApi[2m > [22mphoneLogin 应携带加密手机号与验证码[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mauthApi[2m > [22mrefresh 应携带 refreshToken[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mcontentApi[2m > [22mgetHome 应以 params 形式发起 GET 请求[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mcontentApi[2m > [22mgetDetail 应拼装 contentId 路径参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mcontentApi[2m > [22mgetDetail 无 userId 时不传 params[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mcontentApi[2m > [22mpublish 应发起 POST 请求并携带 data[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mcontentApi[2m > [22mlike 应对指定 contentId 发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mcontentApi[2m > [22mcollect 应发起 POST 收藏请求[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mcontentApi[2m > [22mdelete 应发起 DELETE 请求[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mcontentApi[2m > [22mgetPlates 应携带 schoolId 与 cateId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mcontentApi[2m > [22mgetPlates 默认 cateId 应为 0[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mcontentApi[2m > [22mtoggleJoinPlate 应发起 POST 加入板块请求[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mcontentApi[2m > [22mcomment 应在 data 中合并 contentId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mcontentApi[2m > [22mlikeComment 应对指定 commentId 发起 POST 并带 isLike=true[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22merrandApi[2m > [22mpublish 应发起 POST 请求[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22merrandApi[2m > [22mlist 应携带分页参数发起 GET[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22merrandApi[2m > [22mdetail 应拼装 id 路径[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22merrandApi[2m > [22maccept 应发起 POST 接单请求[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22merrandApi[2m > [22mfinish 应发起 POST 完成请求[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22merrandApi[2m > [22mcancel 应发起 POST 取消请求[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22merrandApi[2m > [22mappeal 应携带 reason 参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mpaymentApi[2m > [22mcreate 应发起 POST 统一支付请求[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mpaymentApi[2m > [22mpaymentForSecondHand 应调用统一入口并携带 bizType=SECONDHAND[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mpaymentApi[2m > [22mrefund 应发起 POST 退款请求[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mpaymentApi[2m > [22mqueryStatus 应以 orderNum 作为查询参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mwalletApi[2m > [22mbalance 应发起 GET 余额查询[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mwalletApi[2m > [22mwithdraw 应携带 amount 与 description 作为 POST body[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mwalletApi[2m > [22mwithdraw 不传 description 时应为 undefined[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mwalletApi[2m > [22mrecords 应携带默认分页参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mwalletApi[2m > [22mrecords 应支持自定义分页[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22muserApi[2m > [22mgetMyProfile 应发起 GET /v1/user/me[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22muserApi[2m > [22mgetProfile 应拼装 userId 路径[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22muserApi[2m > [22mupdateProfile 应发起 PUT 请求[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22muserApi[2m > [22mfollow 应发起 POST 关注请求[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22muserApi[2m > [22munfollow 应发起 DELETE 取消关注请求[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22muserApi[2m > [22mcheckFollow 应发起 GET 检查关注状态[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22muserApi[2m > [22mgetFollowing 应携带分页参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22muserApi[2m > [22msubmitVerification 应发起 POST 并携带认证数据[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22muserApi[2m > [22mlogout 应发起 POST 登出请求[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mlotteryApi[2m > [22mcreate 应发起 POST 创建抽奖[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mlotteryApi[2m > [22mparticipate 应以 lotteryId 作为 params[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mlotteryApi[2m > [22mdraw 应发起 POST 开奖请求[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mlotteryApi[2m > [22mcancel 应发起 POST 取消抽奖[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mlotteryApi[2m > [22mcheckParticipated 应以 lotteryId 查询参与状态[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mlotteryApi[2m > [22mprizes 应查询指定抽奖的奖品列表[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mlotteryApi[2m > [22mdetailByContent 应通过 contentId 查询抽奖详情[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mscoreApi[2m > [22mrecords 应以 params 发起 GET 请求[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mscoreApi[2m > [22mbalance 应发起 GET 余额查询[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mcommonApi[2m > [22mglobalSearch 应携带 keyword 与 schoolId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mcommonApi[2m > [22mhotContents 应携带 schoolId 与 limit[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mcommonApi[2m > [22munreadStats 应发起 GET 未读统计请求[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/api.spec.ts[2m > [22mAPI 服务层[2m > [22mcommonApi[2m > [22mgetConfig 应携带 schoolId 与 configType[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/secondhand.spec.ts[2m > [22mSecondhand API[2m > [22msecondhandApi[2m > [22mlist 应携带分页参数[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/secondhand.spec.ts[2m > [22mSecondhand API[2m > [22msecondhandApi[2m > [22mdetail 应拼装 id 路径参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/secondhand.spec.ts[2m > [22mSecondhand API[2m > [22msecondhandApi[2m > [22mpublish 应发起 POST 请求并携带 data[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/secondhand.spec.ts[2m > [22mSecondhand API[2m > [22msecondhandApi[2m > [22mupdateStatus 应发起 PUT 并以 status 为 params[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/secondhand.spec.ts[2m > [22mSecondhand API[2m > [22msecondhandApi[2m > [22mmy 应发起 GET 查询我的二手商品[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/secondhand.spec.ts[2m > [22mSecondhand API[2m > [22msecondhandApi[2m > [22mcategories 应发起 GET 查询分类列表[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/secondhand.spec.ts[2m > [22mSecondhand API[2m > [22msecondhandApi[2m > [22mcreateOrder (T5.1) 应仅传 itemId，不含金额[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/secondhand.spec.ts[2m > [22mSecondhand API[2m > [22msecondhandChatApi[2m > [22msend 应发起 POST 发送聊天消息[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/secondhand.spec.ts[2m > [22mSecondhand API[2m > [22msecondhandChatApi[2m > [22mlist 无 chaterId 时 params 应为 undefined[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/secondhand.spec.ts[2m > [22mSecondhand API[2m > [22msecondhandChatApi[2m > [22mlist 有 chaterId 时应携带参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/secondhand.spec.ts[2m > [22mSecondhand API[2m > [22msecondhandChatApi[2m > [22mmarkRead 应发起 PUT 标记已读[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/secondhand.spec.ts[2m > [22mSecondhand API[2m > [22msecondhandChatApi[2m > [22munread 应发起 GET 查询未读数[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useFormValidation.spec.ts[2m > [22museFormValidation[2m > [22mrequired 规则：空值应返回错误[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useFormValidation.spec.ts[2m > [22museFormValidation[2m > [22mrequired 规则：自定义错误消息[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useFormValidation.spec.ts[2m > [22museFormValidation[2m > [22mrequired 规则：有值应通过[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useFormValidation.spec.ts[2m > [22museFormValidation[2m > [22mmin 规则：长度不足应报错[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useFormValidation.spec.ts[2m > [22museFormValidation[2m > [22mmax 规则：超长应报错[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useFormValidation.spec.ts[2m > [22museFormValidation[2m > [22mpattern 规则：不匹配应报错[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useFormValidation.spec.ts[2m > [22museFormValidation[2m > [22memail 规则：非法邮箱应报错[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useFormValidation.spec.ts[2m > [22museFormValidation[2m > [22memail 规则：合法邮箱应通过[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useFormValidation.spec.ts[2m > [22museFormValidation[2m > [22mphone 规则：非法手机号应报错[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useFormValidation.spec.ts[2m > [22museFormValidation[2m > [22mphone 规则：合法手机号应通过[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useFormValidation.spec.ts[2m > [22museFormValidation[2m > [22murl 规则：非法 URL 应报错[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useFormValidation.spec.ts[2m > [22museFormValidation[2m > [22mnumber 规则：非数字应报错[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useFormValidation.spec.ts[2m > [22museFormValidation[2m > [22m自定义 validator：返回错误消息[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useFormValidation.spec.ts[2m > [22museFormValidation[2m > [22m多规则链式校验：第一个失败就返回[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useFormValidation.spec.ts[2m > [22museFormValidation[2m > [22mvalidate 指定字段应只校验指定字段[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useFormValidation.spec.ts[2m > [22museFormValidation[2m > [22mclearErrors 应清除所有错误[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useFormValidation.spec.ts[2m > [22museFormValidation[2m > [22mclearField 应清除指定字段错误[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22m空字符串返回空字符串[32m 1[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22mnull/undefined 返回空字符串[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22m纯文本通过不变[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22m安全 HTML 标签保留[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22m安全属性保留[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22m<script> 标签被替换为 span[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22m<iframe> 标签被替换为 span[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22m<object> 标签被替换为 span[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22m<embed> 标签被替换[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22m<form> 标签被替换[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22m<link> 标签被替换[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22m<meta> 标签被替换[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22m<base> 标签被替换[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22monclick 属性被移除[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22monerror 属性被移除[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22monload 属性被移除[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22monmouseover 属性被移除[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22m多个事件属性同时被移除[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22mhref="javascript:" 被中和[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22msrc="javascript:" 被中和[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22mhref="vbscript:" 被中和[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22msrc="data:" 被中和[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22m单引号 javascript: 协议被中和[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22mstyle 中的 expression() 被移除[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22mstyle 中的 javascript: 被移除[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22mstyle 中的 behavior 被移除[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22mstyle 中的 @import 被移除[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22m嵌套攻击: script + onclick + javascript:[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22mimg onerror 经典 XSS 被防御[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22mSVG onload XSS 被防御[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22m安全链接保留[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22m安全图片保留[32m 0[2mms[22m[39m
+ [32m✓[39m src/utils/sanitize.spec.ts[2m > [22msanitizeHtml[2m > [22m安全样式保留[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useContentModeration.spec.ts[2m > [22museContentModeration[2m > [22m空文本应通过[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useContentModeration.spec.ts[2m > [22museContentModeration[2m > [22m纯空格文本应通过[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useContentModeration.spec.ts[2m > [22museContentModeration[2m > [22m正常文本应通过[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useContentModeration.spec.ts[2m > [22museContentModeration[2m > [22m检测到色情敏感词应不通过[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useContentModeration.spec.ts[2m > [22museContentModeration[2m > [22m检测到政治敏感词应不通过[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useContentModeration.spec.ts[2m > [22museContentModeration[2m > [22m检测到暴力敏感词应不通过[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useContentModeration.spec.ts[2m > [22museContentModeration[2m > [22m检测到广告敏感词应不通过[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useContentModeration.spec.ts[2m > [22museContentModeration[2m > [22m检测到隐私敏感词应不通过[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useContentModeration.spec.ts[2m > [22museContentModeration[2m > [22m多个敏感词应全部检测到[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useContentModeration.spec.ts[2m > [22museContentModeration[2m > [22mwarning 应包含违规类型标签[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useContentModeration.spec.ts[2m > [22museContentModeration[2m > [22mwarning 应包含匹配到的敏感词[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useContentModeration.spec.ts[2m > [22museContentModeration[2m > [22mmoderatePost 应合并标题、内容、标签[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useContentModeration.spec.ts[2m > [22museContentModeration[2m > [22mmoderatePost 无标签时也应正常工作[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useContentModeration.spec.ts[2m > [22museContentModeration[2m > [22mmoderatePost 全空时应通过[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/errand.spec.ts[2m > [22mErrand API[2m > [22mpublish 应发起 POST[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/errand.spec.ts[2m > [22mErrand API[2m > [22mlist 应携带 params[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/errand.spec.ts[2m > [22mErrand API[2m > [22mdetail 应拼装 id 路径[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/errand.spec.ts[2m > [22mErrand API[2m > [22maccept 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/errand.spec.ts[2m > [22mErrand API[2m > [22mfinish 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/errand.spec.ts[2m > [22mErrand API[2m > [22mcancel 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/errand.spec.ts[2m > [22mErrand API[2m > [22mmyOrders 应携带 params[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/errand.spec.ts[2m > [22mErrand API[2m > [22mappeal 应发起 POST 并携带 reason[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/chat.spec.ts[2m > [22mChat API[2m > [22msend 应发起 POST 并携带 data[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/chat.spec.ts[2m > [22mChat API[2m > [22mmessages 应携带 params[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/chat.spec.ts[2m > [22mChat API[2m > [22mmarkRead 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/chat.spec.ts[2m > [22mChat API[2m > [22mlist 应发起 GET[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/chat.spec.ts[2m > [22mChat API[2m > [22mdelete 应发起 DELETE[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/chat.spec.ts[2m > [22mChat API[2m > [22mdelete 携带可选参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/chat.spec.ts[2m > [22mChat API[2m > [22mrecallMessage 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/usePagination.spec.ts[2m > [22musePagination[2m > [22mloadFirst 应重置到第一页并加载数据[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/usePagination.spec.ts[2m > [22musePagination[2m > [22mloadMore 应加载下一页并追加到列表[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/usePagination.spec.ts[2m > [22musePagination[2m > [22mhasMore 为 false 时 loadMore 不应执行[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/usePagination.spec.ts[2m > [22musePagination[2m > [22mloading 中 loadMore 不应重复执行[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/usePagination.spec.ts[2m > [22musePagination[2m > [22mloadFirst 出错时应设置 error 并清空列表[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/usePagination.spec.ts[2m > [22musePagination[2m > [22mloadMore 出错时应设置 error[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/usePagination.spec.ts[2m > [22musePagination[2m > [22mreset 应恢复到初始状态[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/usePagination.spec.ts[2m > [22musePagination[2m > [22m应使用默认 pageSize 10[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/usePagination.spec.ts[2m > [22musePagination[2m > [22m应支持自定义 pageSize 和 initialPage[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/usePagination.spec.ts[2m > [22musePagination[2m > [22mrefresh 应等同于 loadFirst[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useImageLazy.spec.ts[2m > [22museImageLazy[2m > [22m无 placeholder 时 onMounted 应直接设置 realSrc[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useImageLazy.spec.ts[2m > [22museImageLazy[2m > [22m有 placeholder 时 onMounted 应保持 placeholder[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useImageLazy.spec.ts[2m > [22museImageLazy[2m > [22m初始 loaded 和 error 应为 false[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useImageLazy.spec.ts[2m > [22museImageLazy[2m > [22monImageLoad 应设置 loaded 为 true[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useImageLazy.spec.ts[2m > [22museImageLazy[2m > [22monImageError 应设置 error 和 loaded 为 true[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useImageLazy.spec.ts[2m > [22museImageLazy[2m > [22msetupObserver 应创建 IntersectionObserver[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useImageLazy.spec.ts[2m > [22museImageLazy[2m > [22msetupObserver 应在可见时更新 currentSrc[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/ai.spec.ts[2m > [22mAI API[2m > [22mgetToken 应发起 GET[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/ai.spec.ts[2m > [22mAI API[2m > [22mrechargeToken 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/ai.spec.ts[2m > [22mAI API[2m > [22msearch 应携带参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/ai.spec.ts[2m > [22mAI API[2m > [22magentInfo 应发起 GET[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/ai.spec.ts[2m > [22mAI API[2m > [22mchatStreamUrl 应返回完整 URL[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/ai.spec.ts[2m > [22mRAG API[2m > [22muploadKnowledge 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/ai.spec.ts[2m > [22mRAG API[2m > [22mcleanupDataset 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/ai.spec.ts[2m > [22mRAG API[2m > [22mdatasets 应发起 GET[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/ai.spec.ts[2m > [22mRAG API[2m > [22mchatStreamUrl 应返回完整 URL（无 schoolId）[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/ai.spec.ts[2m > [22mRAG API[2m > [22mchatStreamUrl 应返回完整 URL（有 schoolId）[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/ai.spec.ts[2m > [22mRAG API[2m > [22mschoolConfig 应携带 schoolId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/ai.spec.ts[2m > [22mRAG API[2m > [22muploadDocument 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useThemeTokens.spec.ts[2m > [22museThemeTokens[2m > [22mgetCachedThemeTokens[2m > [22m无缓存时返回 null[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useThemeTokens.spec.ts[2m > [22museThemeTokens[2m > [22mgetCachedThemeTokens[2m > [22m缓存过期时返回 null[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useThemeTokens.spec.ts[2m > [22museThemeTokens[2m > [22mgetCachedThemeTokens[2m > [22m缓存有效时返回 tokens[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useThemeTokens.spec.ts[2m > [22museThemeTokens[2m > [22mapplyThemeTokens[2m > [22m有缓存时直接应用缓存[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useThemeTokens.spec.ts[2m > [22museThemeTokens[2m > [22mapplyThemeTokens[2m > [22m无缓存时从 BbsConfig 拉取[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useThemeTokens.spec.ts[2m > [22museThemeTokens[2m > [22mapplyThemeTokens[2m > [22mBbsConfig 拉取失败时静默处理[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useThemeTokens.spec.ts[2m > [22museThemeTokens[2m > [22mapplyThemeTokens[2m > [22mBbsConfig 返回空配置时不应用[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useThemeTokens.spec.ts[2m > [22museThemeTokens[2m > [22mrefreshThemeTokens[2m > [22m清除缓存后重新拉取[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useRequest.spec.ts[2m > [22museRequest[2m > [22m初始状态：data 为 null，loading 为 false，error 为 null[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useRequest.spec.ts[2m > [22museRequest[2m > [22mexecute 应执行函数并设置 data[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useRequest.spec.ts[2m > [22museRequest[2m > [22mexecute 出错时应设置 error[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useRequest.spec.ts[2m > [22museRequest[2m > [22mautoErrorToast=true 时应弹出错误提示[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useRequest.spec.ts[2m > [22museRequest[2m > [22mautoErrorToast=false 时不应弹出错误提示[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useRequest.spec.ts[2m > [22museRequest[2m > [22monSuccess 回调应在成功时调用[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useRequest.spec.ts[2m > [22museRequest[2m > [22monError 回调应在失败时调用[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useRequest.spec.ts[2m > [22museRequest[2m > [22mimmediate=true 时应自动执行[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useRequest.spec.ts[2m > [22museRequest[2m > [22mimmediate=false 时不应自动执行[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useRequest.spec.ts[2m > [22museRequest[2m > [22minitialData 应作为 data 的初始值[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useRequest.spec.ts[2m > [22museRequest[2m > [22mreset 应恢复到初始状态[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/exchange.spec.ts[2m > [22mExchange API[2m > [22mitems 默认分页[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/exchange.spec.ts[2m > [22mExchange API[2m > [22mitems 自定义分页[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/exchange.spec.ts[2m > [22mExchange API[2m > [22mredeem 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/exchange.spec.ts[2m > [22mExchange API[2m > [22mrecords 默认分页[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/exchange.spec.ts[2m > [22mExchange API[2m > [22mrecords 自定义分页[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/wallet.spec.ts[2m > [22mWallet API[2m > [22mbalance 应发起 GET 余额查询[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/wallet.spec.ts[2m > [22mWallet API[2m > [22mwithdraw 应携带 amount 与 description 作为 POST body[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/wallet.spec.ts[2m > [22mWallet API[2m > [22mwithdraw 不传 description 时应为 undefined[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/wallet.spec.ts[2m > [22mWallet API[2m > [22mrecords 应携带默认分页参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/wallet.spec.ts[2m > [22mWallet API[2m > [22mrecords 应支持自定义分页[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/wallet.spec.ts[2m > [22mWallet API[2m > [22mprofitRanking 无参数时 params 应为 undefined[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/wallet.spec.ts[2m > [22mWallet API[2m > [22mprofitRanking 应支持 schoolId 参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/wallet.spec.ts[2m > [22mWallet API[2m > [22mprofitRanking 应支持完整参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/remind.spec.ts[2m > [22mRemind API[2m > [22mpage 默认分页[32m 2[2mms[22m[39m
+ [32m✓[39m src/services/api/remind.spec.ts[2m > [22mRemind API[2m > [22mpage 自定义分页[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/remind.spec.ts[2m > [22mRemind API[2m > [22mpageByType 应携带 type[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/remind.spec.ts[2m > [22mRemind API[2m > [22mmarkRead 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/remind.spec.ts[2m > [22mRemind API[2m > [22mmarkAllRead 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/remind.spec.ts[2m > [22mRemind API[2m > [22munread 应发起 GET[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/remind.spec.ts[2m > [22mRemind API[2m > [22mdelete 应发起 DELETE[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/rating.spec.ts[2m > [22mRating API[2m > [22mcategoryList 应携带 schoolId[32m 2[2mms[22m[39m
+ [32m✓[39m src/services/api/rating.spec.ts[2m > [22mRating API[2m > [22mcategoryCreate 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/rating.spec.ts[2m > [22mRating API[2m > [22mcategoryDelete 应发起 DELETE[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/rating.spec.ts[2m > [22mRating API[2m > [22mobjectList 应携带参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/rating.spec.ts[2m > [22mRating API[2m > [22mobjectDetail 应拼装路径[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/rating.spec.ts[2m > [22mRating API[2m > [22mobjectCreate 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/rating.spec.ts[2m > [22mRating API[2m > [22mscore 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/rating.spec.ts[2m > [22mRating API[2m > [22mscoreList 应携带 objectId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/rating.spec.ts[2m > [22mRating API[2m > [22mscoreLike 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/common.spec.ts[2m > [22mCommon API[2m > [22mglobalSearch 应携带 keyword 和 schoolId[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/common.spec.ts[2m > [22mCommon API[2m > [22mglobalSearch 不传 schoolId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/common.spec.ts[2m > [22mCommon API[2m > [22mhotContents 应携带 schoolId 和 limit[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/common.spec.ts[2m > [22mCommon API[2m > [22munreadStats 应发起 GET[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/common.spec.ts[2m > [22mCommon API[2m > [22mgetConfig 应携带 schoolId 和 configType[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/common.spec.ts[2m > [22mCommon API[2m > [22mdetail 应拼装 contentId 路径[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/common.spec.ts[2m > [22mCommon API[2m > [22mdetail 携带 userId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/reward.spec.ts[2m > [22mReward API[2m > [22mcreate 应发起 POST[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/reward.spec.ts[2m > [22mReward API[2m > [22mgetByContent 应拼装路径[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/reward.spec.ts[2m > [22mReward API[2m > [22mclaim 应发起 POST 并携带 answerId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/reward.spec.ts[2m > [22mReward API[2m > [22mfinish 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/comment.spec.ts[2m > [22mComment API[2m > [22mpublish 应发起 POST[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/comment.spec.ts[2m > [22mComment API[2m > [22mgetMain 默认分页[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/comment.spec.ts[2m > [22mComment API[2m > [22mgetMain 自定义分页[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/comment.spec.ts[2m > [22mComment API[2m > [22mgetChild 应拼装路径[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/comment.spec.ts[2m > [22mComment API[2m > [22mlike 默认 isLike=true[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/comment.spec.ts[2m > [22mComment API[2m > [22mlike isLike=false[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/comment.spec.ts[2m > [22mComment API[2m > [22mdelete 应发起 DELETE[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/search.spec.ts[2m > [22mSearch API[2m > [22mcontent 应携带搜索参数[32m 2[2mms[22m[39m
+ [32m✓[39m src/services/api/search.spec.ts[2m > [22mSearch API[2m > [22muserContent 应携带用户内容搜索参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/search.spec.ts[2m > [22mSearch API[2m > [22mhistory 应发起搜索历史查询[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/search.spec.ts[2m > [22mSearch API[2m > [22msuggest 应将 keyword 映射为 prefix 参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/search.spec.ts[2m > [22mSearch API[2m > [22msuggest 空字符串也应传递 prefix[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/search.spec.ts[2m > [22mSearch API[2m > [22mhotKeywords 应在无 schoolId 时 params 为 undefined[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/search.spec.ts[2m > [22mSearch API[2m > [22mhotKeywords 应在传 schoolId 时携带参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/party.spec.ts[2m > [22mParty API[2m > [22mcreate 应发起 POST[32m 2[2mms[22m[39m
+ [32m✓[39m src/services/api/party.spec.ts[2m > [22mParty API[2m > [22mlist 应携带 params[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/party.spec.ts[2m > [22mParty API[2m > [22mdetail 应拼装 id 路径 (string)[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/party.spec.ts[2m > [22mParty API[2m > [22mdetail 应拼装 id 路径 (number)[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/party.spec.ts[2m > [22mParty API[2m > [22mjoin 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/party.spec.ts[2m > [22mParty API[2m > [22mleave 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/party.spec.ts[2m > [22mParty API[2m > [22mkindList 默认不传 schoolId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/party.spec.ts[2m > [22mParty API[2m > [22mkindList 传 schoolId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/party.spec.ts[2m > [22mParty API[2m > [22mapplicants 应拼装路径[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/party.spec.ts[2m > [22mParty API[2m > [22mapprove 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/party.spec.ts[2m > [22mParty API[2m > [22mreject 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/party.spec.ts[2m > [22mParty API[2m > [22mupdateStatus 应发起 PUT[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/party.spec.ts[2m > [22mParty API[2m > [22mtotalPeople 默认不传 schoolId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/activity.spec.ts[2m > [22mActivity API[2m > [22mlist 应携带 params[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/activity.spec.ts[2m > [22mActivity API[2m > [22mdetail 应拼装 activityId 路径[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/activity.spec.ts[2m > [22mActivity API[2m > [22msignUp 应发起 POST 并携带 data[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/activity.spec.ts[2m > [22mActivity API[2m > [22mcancelSignUp 应发起 DELETE[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/activity.spec.ts[2m > [22mActivity API[2m > [22mcheckIn 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/activity.spec.ts[2m > [22mActivity API[2m > [22mhasSignedUp 应发起 GET[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/activity.spec.ts[2m > [22mActivity API[2m > [22mmyActivities 默认分页参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/activity.spec.ts[2m > [22mActivity API[2m > [22mmyActivities 自定义分页参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/lottery.spec.ts[2m > [22mLottery API[2m > [22mcreate 应发起 POST[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/lottery.spec.ts[2m > [22mLottery API[2m > [22mparticipate 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/lottery.spec.ts[2m > [22mLottery API[2m > [22mdraw 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/lottery.spec.ts[2m > [22mLottery API[2m > [22mcancel 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/lottery.spec.ts[2m > [22mLottery API[2m > [22mcheckParticipated 应携带 lotteryId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/lottery.spec.ts[2m > [22mLottery API[2m > [22mprizes 应携带 lotteryId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/lottery.spec.ts[2m > [22mLottery API[2m > [22mdetailByContent 应携带 contentId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/auxiliary.spec.ts[2m > [22mAuxiliary API[2m > [22mcheckContent 应发起 POST[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/auxiliary.spec.ts[2m > [22mAuxiliary API[2m > [22mtoggleBlock 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/auxiliary.spec.ts[2m > [22mAuxiliary API[2m > [22misBlocked 应发起 GET[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/auxiliary.spec.ts[2m > [22mAuxiliary API[2m > [22mgetVotes 应拼装 contentId 路径[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/auxiliary.spec.ts[2m > [22mAuxiliary API[2m > [22mvote 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/auxiliary.spec.ts[2m > [22mAuxiliary API[2m > [22mcreateVote 默认参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/auxiliary.spec.ts[2m > [22mAuxiliary API[2m > [22mcreateVote 自定义参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/admire.spec.ts[2m > [22mAdmire API[2m > [22mlike 默认 isContent=1[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/admire.spec.ts[2m > [22mAdmire API[2m > [22mlike 自定义 isContent=0[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/admire.spec.ts[2m > [22mAdmire API[2m > [22mdislike 默认 isContent=1[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/admire.spec.ts[2m > [22mAdmire API[2m > [22mcheck 应发起 GET[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/admire.spec.ts[2m > [22mAdmire API[2m > [22mcheck 自定义 isContent[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/payment.spec.ts[2m > [22mPayment API[2m > [22mcreate 应发起 POST[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/payment.spec.ts[2m > [22mPayment API[2m > [22mpaymentForSecondHand 应发起 POST 且 bizType=SECONDHAND[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/payment.spec.ts[2m > [22mPayment API[2m > [22mpaymentForSecondHand 默认 appId 为空[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/payment.spec.ts[2m > [22mPayment API[2m > [22mrefund 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/payment.spec.ts[2m > [22mPayment API[2m > [22mqueryStatus 应携带 orderNum[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/auth.spec.ts[2m > [22mAuth API[2m > [22mgetPublicKey 应发起 GET 请求[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/auth.spec.ts[2m > [22mAuth API[2m > [22mwxLogin 应发起 POST 并携带 code 和 schoolAppId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/auth.spec.ts[2m > [22mAuth API[2m > [22mwxLogin 不传 schoolAppId 时 data 中应为 undefined[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/auth.spec.ts[2m > [22mAuth API[2m > [22msendSmsCode 应发起 POST 并携带加密手机号[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/auth.spec.ts[2m > [22mAuth API[2m > [22mphoneLogin 应发起 POST 并携带加密手机号和验证码[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/auth.spec.ts[2m > [22mAuth API[2m > [22mrefresh 应发起 POST 并携带 refreshToken[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/taskOrder.spec.ts[2m > [22mTaskOrder API[2m > [22mcreate 应发起 POST 请求并携带 data[32m 2[2mms[22m[39m
+ [32m✓[39m src/services/api/taskOrder.spec.ts[2m > [22mTaskOrder API[2m > [22mlist 应携带分页参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/taskOrder.spec.ts[2m > [22mTaskOrder API[2m > [22mdetail 应拼装 orderId 路径参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/taskOrder.spec.ts[2m > [22mTaskOrder API[2m > [22mapply 应发起 POST 申请接单[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/taskOrder.spec.ts[2m > [22mTaskOrder API[2m > [22mfinish 应发起 POST 完成任务[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/taskOrder.spec.ts[2m > [22mTaskOrder API[2m > [22mcancel 应发起 POST 取消任务[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useVirtualList.spec.ts[2m > [22museVirtualList[2m > [22mtotalHeight 应等于列表长度 * itemHeight[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/useVirtualList.spec.ts[2m > [22museVirtualList[2m > [22m初始 startIndex 应为 0（含 overscan 但不小于 0）[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useVirtualList.spec.ts[2m > [22museVirtualList[2m > [22monScroll 应更新 scrollTop 并重算 startIndex[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useVirtualList.spec.ts[2m > [22museVirtualList[2m > [22mstartIndex 不应为负数[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useVirtualList.spec.ts[2m > [22museVirtualList[2m > [22mendIndex 不应超过列表长度[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useVirtualList.spec.ts[2m > [22museVirtualList[2m > [22mvisibleItems 应包含 index 和 offsetTop[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useVirtualList.spec.ts[2m > [22museVirtualList[2m > [22mvisibleData 应包含原始数据[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useVirtualList.spec.ts[2m > [22museVirtualList[2m > [22moffsetY 应等于 startIndex * itemHeight[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useVirtualList.spec.ts[2m > [22museVirtualList[2m > [22moverscan 应增加渲染的项数[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/inform.spec.ts[2m > [22mInform API[2m > [22msubmit 应发起 POST[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/inform.spec.ts[2m > [22mInform API[2m > [22mpage 应携带 params[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/inform.spec.ts[2m > [22mInform API[2m > [22mhandle 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/clockIn.spec.ts[2m > [22mClockIn API[2m > [22mactivityList 应携带 schoolId[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/clockIn.spec.ts[2m > [22mClockIn API[2m > [22mactivityDetail 应拼装路径[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/clockIn.spec.ts[2m > [22mClockIn API[2m > [22mpay 应发起 POST[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/clockIn.spec.ts[2m > [22mClockIn API[2m > [22mcheckToday 应携带 activityId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/clockIn.spec.ts[2m > [22mClockIn API[2m > [22mmyRecords 应携带 activityId[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/score.spec.ts[2m > [22mScore API[2m > [22mrecords 应携带 params[32m 2[2mms[22m[39m
+ [32m✓[39m src/services/api/score.spec.ts[2m > [22mScore API[2m > [22mbalance 应发起 GET[32m 0[2mms[22m[39m
+ [32m✓[39m src/services/api/pageBuilder.spec.ts[2m > [22mPageBuilder API[2m > [22mgetPublished 应拼装 pageKey 路径[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/eduSystem.spec.ts[2m > [22mEduSystem API[2m > [22mgetCaptcha 应发起 GET[32m 1[2mms[22m[39m
+ [32m✓[39m src/services/api/eduSystem.spec.ts[2m > [22mEduSystem API[2m > [22mloginImport 应发起 POST 并携带 data[32m 0[2mms[22m[39m
+ [32m✓[39m src/components/PostCard.spec.ts[2m > [22mPostCard[2m > [22m应该正确渲染帖子标题和内容[32m 1[2mms[22m[39m
+ [32m✓[39m src/components/PostCard.spec.ts[2m > [22mPostCard[2m > [22m数字格式化: 1000应显示为1.0k[32m 0[2mms[22m[39m
+ [32m✓[39m src/components/PostCard.spec.ts[2m > [22mPostCard[2m > [22m图片URL格式化: OSS图片应添加缩略图参数[32m 0[2mms[22m[39m
+ [32m✓[39m src/components/PostCard.spec.ts[2m > [22mPostCard[2m > [22m解析图片列表: contentUrl为JSON字符串时应正确解析[32m 0[2mms[22m[39m
+ [32m✓[39m src/stores/auth.spec.ts[2m > [22mAuth Store[2m > [22mlogin方法应正确设置用户状态[32m 1[2mms[22m[39m
+ [32m✓[39m src/stores/auth.spec.ts[2m > [22mAuth Store[2m > [22mlogout方法应清除存储[32m 0[2mms[22m[39m
+ [32m✓[39m src/stores/auth.spec.ts[2m > [22mAuth Store[2m > [22m从损坏的Storage恢复时应清除损坏数据[32m 0[2mms[22m[39m
+ [32m✓[39m src/stores/auth.spec.ts[2m > [22mAuth Store[2m > [22msetSchoolId应更新并持久化schoolId[32m 0[2mms[22m[39m
+ [32m✓[39m src/stores/auth.spec.ts[2m > [22mAuth Store[2m > [22m持久化重试块应包含user字段(Bug#28防护)[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/token-map.spec.ts[2m > [22mtoken-map[2m > [22mACCENT_COLOR_TOKEN_MAP[2m > [22m主色 #4f46e5 应映射为 var(--accent)[32m 1[2mms[22m[39m
+ [32m✓[39m src/composables/token-map.spec.ts[2m > [22mtoken-map[2m > [22mACCENT_COLOR_TOKEN_MAP[2m > [22m大写 #4F46E5 也应映射[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/token-map.spec.ts[2m > [22mtoken-map[2m > [22mACCENT_COLOR_TOKEN_MAP[2m > [22m辅助色 #7c3aed 应映射为 var(--secondary)[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/token-map.spec.ts[2m > [22mtoken-map[2m > [22mACCENT_COLOR_TOKEN_MAP[2m > [22m成功色 #10b981 应映射为 var(--success)[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/token-map.spec.ts[2m > [22mtoken-map[2m > [22mACCENT_COLOR_TOKEN_MAP[2m > [22m危险色 #ef4444 应映射为 var(--danger)[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/token-map.spec.ts[2m > [22mtoken-map[2m > [22mBG_COLOR_TOKEN_MAP[2m > [22m#ffffff 应映射为 var(--bg-card)[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/token-map.spec.ts[2m > [22mtoken-map[2m > [22mBG_COLOR_TOKEN_MAP[2m > [22m#fff 应映射为 var(--bg-card)[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/token-map.spec.ts[2m > [22mtoken-map[2m > [22mBG_COLOR_TOKEN_MAP[2m > [22m#f5f5f5 应映射为 var(--bg-primary)[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/token-map.spec.ts[2m > [22mtoken-map[2m > [22mTEXT_COLOR_TOKEN_MAP[2m > [22m#fff 应映射为 var(--text-inverse)[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/token-map.spec.ts[2m > [22mtoken-map[2m > [22mTEXT_COLOR_TOKEN_MAP[2m > [22m#333 应映射为 var(--text-primary)[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/token-map.spec.ts[2m > [22mtoken-map[2m > [22mTEXT_COLOR_TOKEN_MAP[2m > [22m#999 应映射为 var(--text-tertiary)[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/token-map.spec.ts[2m > [22mtoken-map[2m > [22mBORDER_COLOR_TOKEN_MAP[2m > [22m#e5e5e5 应映射为 var(--border-color)[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/token-map.spec.ts[2m > [22mtoken-map[2m > [22mRADIUS_TOKEN_MAP[2m > [22m16rpx 应映射为 var(--radius-lg)[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/token-map.spec.ts[2m > [22mtoken-map[2m > [22mRADIUS_TOKEN_MAP[2m > [22m50% 应映射为 var(--radius-full)[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/token-map.spec.ts[2m > [22mtoken-map[2m > [22mFONT_SIZE_TOKEN_MAP[2m > [22m24rpx 应映射为 var(--font-sm)[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/token-map.spec.ts[2m > [22mtoken-map[2m > [22mFONT_SIZE_TOKEN_MAP[2m > [22m32rpx 应映射为 var(--font-lg)[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/token-map.spec.ts[2m > [22mtoken-map[2m > [22mSPACE_TOKEN_MAP[2m > [22m16rpx 应映射为 var(--space-sm)[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/token-map.spec.ts[2m > [22mtoken-map[2m > [22mSPACE_TOKEN_MAP[2m > [22m32rpx 应映射为 var(--space-lg)[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/token-map.spec.ts[2m > [22mtoken-map[2m > [22mGRADIENT_TOKEN_MAP[2m > [22m主渐变应映射为 token 版本[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/token-map.spec.ts[2m > [22mtoken-map[2m > [22mFULL_TOKEN_MAP[2m > [22m应包含颜色、圆角、字号、间距映射[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/token-map.spec.ts[2m > [22mtoken-map[2m > [22mCOLOR_TOKEN_MAP (向后兼容)[2m > [22m应包含 ACCENT_COLOR_TOKEN_MAP 的映射[32m 0[2mms[22m[39m
+ [32m✓[39m src/composables/useToast.spec.ts[2m > [22museToast[2m > [22m初始状态 toasts 应为空[32m 2[2mms[22m[39m
+ [32m✓[39m src/composables/useToast.spec.ts[2m > [22museToast[2m > [22msuccess 应添加一条 success 类型 toast[32m 1[2mms[22m[39m
+ [31m×[39m src/composables/useToast.spec.ts[2m > [22museToast[2m > [22merror 应添加一条 error 类型 toast[33m 23881[2mms[22m[39m
+[31m   → Too many properties to enumerate[39m
+ [31m×[39m src/composables/useToast.spec.ts[2m > [22museToast[2m > [22mwarning 应添加一条 warning 类型 toast[33m 22374[2mms[22m[39m
+[31m   → Too many properties to enumerate[39m
+ [31m×[39m src/composables/useToast.spec.ts[2m > [22museToast[2m > [22minfo 应添加一条 info 类型 toast[33m 23909[2mms[22m[39m
+[31m   → Too many properties to enumerate[39m
+ [31m×[39m src/composables/useToast.spec.ts[2m > [22museToast[2m > [22mtoast 应在 duration 后自动移除[33m 22780[2mms[22m[39m
+[31m   → Too many properties to enumerate[39m
+ [31m×[39m src/composables/useToast.spec.ts[2m > [22museToast[2m > [22mduration 为 0 时不应自动消失[33m 22625[2mms[22m[39m
+[31m   → Too many properties to enumerate[39m
+ [31m×[39m src/composables/useToast.spec.ts[2m > [22museToast[2m > [22m超过最大显示数时移除最旧的[33m 22003[2mms[22m[39m
+[31m   → Too many properties to enumerate[39m
+ [31m×[39m src/composables/useToast.spec.ts[2m > [22museToast[2m > [22mremove 应手动移除指定 toast[33m 24334[2mms[22m[39m
+[31m   → Too many properties to enumerate[39m
+ [31m×[39m src/composables/useToast.spec.ts[2m > [22museToast[2m > [22mtypeIcons 应包含四种类型的图标[33m 24428[2mms[22m[39m
+[31m   → Too many properties to enumerate[39m
+ [31m×[39m src/composables/useToast.spec.ts[2m > [22museToast[2m > [22mtypeColors 应包含四种类型的颜色[33m 24933[2mms[22m[39m
+[31m   → Too many properties to enumerate[39m
+
+[31m⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Suites 3 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/composables/useAnalytics.spec.ts[2m [ src/composables/useAnalytics.spec.ts ][22m
+[31m[1mError[22m: [vitest] There was an error when mocking a module. If you are using "vi.mock" factory, make sure t
+here are no top level variables inside, since this call is hoisted to top of the file. Read more: https://vitest.dev/ap
+i/vi.html#vi-mock[39m
+[36m [2m❯[22m src/composables/useAnalytics.ts:[2m5:1[22m[39m
+    [90m  3| [39m * 轻量收集，批量上报，支持离线缓存
+    [90m  4| [39m */[39m
+    [90m  5| [39m[35mimport[39m [33mTaro[39m [35mfrom[39m [32m'@tarojs/taro'[39m
+    [90m   | [39m[31m^[39m
+    [90m  6| [39m
+    [90m  7| [39m[35minterface[39m [33mTrackEvent[39m {
+
+[31m[1mCaused by: ReferenceError[22m: Cannot access 'mockGetStorageSync' before initialization[39m
+[36m [2m❯[22m src/composables/useAnalytics.spec.ts:[2m13:21[22m[39m
+[90m [2m❯[22m src/composables/useAnalytics.ts:[2m5:1[22m[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/15]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/composables/useRecommend.spec.ts[2m [ src/composables/useRecommend.spec.ts ][22m
+[31m[1mError[22m: [vitest] There was an error when mocking a module. If you are using "vi.mock" factory, make sure t
+here are no top level variables inside, since this call is hoisted to top of the file. Read more: https://vitest.dev/ap
+i/vi.html#vi-mock[39m
+[36m [2m❯[22m src/composables/useRecommend.ts:[2m12:1[22m[39m
+    [90m 10| [39m */[39m
+    [90m 11| [39m
+    [90m 12| [39m[35mimport[39m [33mTaro[39m [35mfrom[39m [32m'@tarojs/taro'[39m
+    [90m   | [39m[31m^[39m
+    [90m 13| [39m
+    [90m 14| [39m[35mconst[39m [33mINTEREST_KEY[39m [33m=[39m [32m'feige_user_interest'[39m
+
+[31m[1mCaused by: ReferenceError[22m: Cannot access 'mockGetStorageSync' before initialization[39m
+[36m [2m❯[22m src/composables/useRecommend.spec.ts:[2m14:21[22m[39m
+[90m [2m❯[22m src/composables/useRecommend.ts:[2m12:1[22m[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/15]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/services/api/oss.spec.ts[2m [ src/services/api/oss.spec.ts ][22m
+[31m[1mError[22m: [vitest] There was an error when mocking a module. If you are using "vi.mock" factory, make sure t
+here are no top level variables inside, since this call is hoisted to top of the file. Read more: https://vitest.dev/ap
+i/vi.html#vi-mock[39m
+[36m [2m❯[22m src/services/api/oss.ts:[2m2:1[22m[39m
+    [90m  1| [39m[90m/** OSS API (OssController - 2端点) */[39m
+    [90m  2| [39m[35mimport[39m [33mTaro[39m [35mfrom[39m [32m'@tarojs/taro'[39m
+    [90m   | [39m[31m^[39m
+    [90m  3| [39m[35mimport[39m { [33mBASE_URL[39m[33m,[39m type [33mCommonResult[39m[33m,[39m [33mApiErro
+r[39m } [35mfrom[39m [32m'./core'[39m
+    [90m  4| [39m
+
+[31m[1mCaused by: ReferenceError[22m: Cannot access 'uploadFileMock' before initialization[39m
+[36m [2m❯[22m src/services/api/oss.spec.ts:[2m12:17[22m[39m
+[90m [2m❯[22m src/services/api/oss.ts:[2m2:1[22m[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/15]⎯[22m[39m
+
+
+[31m⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 12 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/composables/useChatWebSocket.spec.ts[2m > [22museChatWebSocket[2m > [22m无 token 时不应连接
+[31m[1mAssertionError[22m: expected 'connecting' to be 'disconnected' // Object.is equality[39m
+
+Expected: [32m"[7mdis[27mconnect[7med[27m"[39m
+Received: [31m"connect[7ming[27m"[39m
+
+[36m [2m❯[22m src/composables/useChatWebSocket.spec.ts:[2m184:35[22m[39m
+    [90m182| [39m    [35mconst[39m { connect[33m,[39m connectionState } [33m=[39m [34museChatWebSocket[39m(vi
+[33m.[39m[34mfn[39m())
+    [90m183| [39m    [35mawait[39m [34mconnect[39m()
+    [90m184| [39m    [34mexpect[39m(connectionState[33m.[39mvalue)[33m.[39m[34mtoBe[39m([32m'disconnected'[
+39m)
+    [90m   | [39m                                  [31m^[39m
+    [90m185| [39m  })
+    [90m186| [39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/15]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/composables/useLoading.spec.ts[2m > [22museGlobalLoading[2m > [22m所有请求结束后 globalLoadi
+ng 应为 false
+[31m[1mReferenceError[22m: start is not defined[39m
+[36m [2m❯[22m src/composables/useLoading.spec.ts:[2m80:5[22m[39m
+    [90m 78| [39m  [34mit[39m([32m'所有请求结束后 globalLoading 应为 false'[39m[33m,[39m () [33m=>[39m {
+    [90m 79| [39m    [35mconst[39m { start[33m:[39m _start[33m,[39m stop } [33m=[39m [34museGlobalLoading[3
+9m()
+    [90m 80| [39m    [34mstart[39m()
+    [90m   | [39m    [31m^[39m
+    [90m 81| [39m    [34mstart[39m()
+    [90m 82| [39m    [34mstop[39m()
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/15]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/composables/useLoading.spec.ts[2m > [22museGlobalLoading[2m > [22mstop 不应使计数器变为负数
+[31m[1mReferenceError[22m: start is not defined[39m
+[36m [2m❯[22m src/composables/useLoading.spec.ts:[2m92:5[22m[39m
+    [90m 90| [39m    [34mstop[39m()
+    [90m 91| [39m    [34mstop[39m()
+    [90m 92| [39m    [34mstart[39m()
+    [90m   | [39m    [31m^[39m
+    [90m 93| [39m    [34mexpect[39m(globalLoading[33m.[39mvalue)[33m.[39m[34mtoBe[39m([35mtrue[39m)
+    [90m 94| [39m    [34mstop[39m()
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/15]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m src/composables/useToast.spec.ts[2m > [22museToast[2m > [22merror 应添加一条 error 类型 toast
+[41m[1m FAIL [22m[49m src/composables/useToast.spec.ts[2m > [22museToast[2m > [22mwarning 应添加一条 warning 类型 toas
+t
+[41m[1m FAIL [22m[49m src/composables/useToast.spec.ts[2m > [22museToast[2m > [22minfo 应添加一条 info 类型 toast
+[41m[1m FAIL [22m[49m src/composables/useToast.spec.ts[2m > [22museToast[2m > [22mtoast 应在 duration 后自动移除
+[41m[1m FAIL [22m[49m src/composables/useToast.spec.ts[2m > [22museToast[2m > [22mduration 为 0 时不应自动消失
+[41m[1m FAIL [22m[49m src/composables/useToast.spec.ts[2m > [22museToast[2m > [22m超过最大显示数时移除最旧的
+[41m[1m FAIL [22m[49m src/composables/useToast.spec.ts[2m > [22museToast[2m > [22mremove 应手动移除指定 toast
+[41m[1m FAIL [22m[49m src/composables/useToast.spec.ts[2m > [22museToast[2m > [22mtypeIcons 应包含四种类型的图标
+[41m[1m FAIL [22m[49m src/composables/useToast.spec.ts[2m > [22museToast[2m > [22mtypeColors 应包含四种类型的颜色
+[31m[1mRangeError[22m: Too many properties to enumerate[39m
+[36m [2m❯[22m removeToast src/composables/useToast.ts:[2m40:5[22m[39m
+    [90m 38| [39m  [35mif[39m (index [33m>=[39m [34m0[39m) {
+    [90m 39| [39m    toasts[index][33m.[39mvisible [33m=[39m [35mfalse[39m
+    [90m 40| [39m    [34msetTimeout[39m(() [33m=>[39m {
+    [90m   | [39m    [31m^[39m
+    [90m 41| [39m      [35mconst[39m i [33m=[39m toasts[33m.[39m[34mfindIndex[39m(t [33m=>[39m t[33m.[39m
+id [33m===[39m id)
+    [90m 42| [39m      [35mif[39m (i [33m>=[39m [34m0[39m) toasts[33m.[39m[34msplice[39m(i[33m,[39m [34m
+1[39m)
+[90m [2m❯[22m src/composables/useToast.spec.ts:[2m15:7[22m[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/15]⎯[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯[39m[1m[41m Unhandled Errors [49m[22m[31m⎯⎯⎯⎯⎯⎯[39m
+[31m[1m
+Vitest caught 1 unhandled error during the test run.
+This might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯[39m[1m[41m Unhandled Error [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+[31m[1mError[22m: [vitest-worker]: Timeout calling "onTaskUpdate"[39m
+[90m [2m❯[22m Object.onTimeoutError ../../node_modules/.pnpm/vitest@3.2.7_@types+debug@4_c288d14095fb7be9f8eed4498fd
+14c77/node_modules/vitest/dist/chunks/rpc.-pEldfrD.js:[2m53:10[22m[39m
+[90m [2m❯[22m Timeout._onTimeout ../../node_modules/.pnpm/vitest@3.2.7_@types+debug@4_c288d14095fb7be9f8eed4498fd14c
+77/node_modules/vitest/dist/chunks/index.B521nVV-.js:[2m59:62[22m[39m
+[90m [2m❯[22m listOnTimeout node:internal/timers:[2m605:17[22m[39m
+[90m [2m❯[22m processTimers node:internal/timers:[2m541:7[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[39m
+
+
+[2m Test Files [22m [1m[31m6 failed[39m[22m[2m | [22m[1m[32m53 passed[39m[22m[90m (59)[39m
+[2m      Tests [22m [1m[31m12 failed[39m[22m[2m | [22m[1m[32m565 passed[39m[22m[90m (577)[39m
+[2m     Errors [22m [1m[31m1 error[39m[22m
+[2m   Start at [22m 20:49:30
+[2m   Duration [22m 212.38s[2m (transform 2.31s, setup 0ms, collect 4.87s, tests 212.51s, environment 30.32s, prepare 5.70s)[22m
+

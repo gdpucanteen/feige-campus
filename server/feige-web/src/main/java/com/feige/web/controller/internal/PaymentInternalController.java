@@ -1,7 +1,7 @@
 package com.feige.web.controller.internal;
 
-import com.feige.api.client.PaymentInternalClient;
-import com.feige.api.dto.PaymentRecordDTO;
+import com.feige.common.api.client.PaymentInternalClient;
+import com.feige.common.api.dto.PaymentRecordDTO;
 import com.feige.service.domain.payment.entity.PayRecord;
 import com.feige.service.domain.payment.service.PaymentService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -14,7 +14,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /**
- * Payment 服务内部 API — 供其他微服务通过 Feign 调用
+ * Payment 服务内部 API — 供同应用内其他模块调用
  */
 @Slf4j
 @RestController

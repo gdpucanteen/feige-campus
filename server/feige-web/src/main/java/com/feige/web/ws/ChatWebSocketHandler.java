@@ -203,9 +203,47 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                 // S3修复: Java变量名改为chatterId，但JSON key保持chaterId(协议兼容)
                 String chatterId = (String) payload.get("chaterId");
                 chatService.markAsRead(userId, chatterId);
+
+                // R2: 向发送方推送已读回执
+                SessionEntry senderEntry = sessionMap.get(chatterId);
+                if (senderEntry != null && senderEntry.session.isOpen()) {
+                    try {
+                        Map<String, Object> readReceipt = Map.of(
+                                "type", "read_receipt",
+                                "readerId", userId,
+                                "timestamp", LocalDateTime.now().toString()
+                        );
+                        senderEntry.session.sendMessage(new TextMessage(objectMapper.writeValueAsString(readReceipt)));
+                    } catch (Exception e) {
+                        log.debug("已读回执推送失败: reader={}, sender={}, err={}", userId, chatterId, e.getMessage());
+                    }
+                }
             }
             case "ping" -> {
                 session.sendMessage(new TextMessage("{\"type\":\"pong\"}"));
+            }
+            // AF2: 消息撤回协议
+            case "recall" -> {
+                String messageId = (String) payload.get("messageId");
+                String receiverId = (String) payload.get("receiverId");
+                if (messageId != null && receiverId != null) {
+                    // 向接收方推送撤回通知
+                    SessionEntry receiverEntry = sessionMap.get(receiverId);
+                    if (receiverEntry != null && receiverEntry.session.isOpen()) {
+                        try {
+                            Map<String, Object> recallMsg = Map.of(
+                                    "type", "recall",
+                                    "messageId", messageId,
+                                    "recallerId", userId,
+                                    "timestamp", LocalDateTime.now().toString()
+                            );
+                            receiverEntry.session.sendMessage(new TextMessage(objectMapper.writeValueAsString(recallMsg)));
+                        } catch (Exception e) {
+                            log.debug("撤回通知推送失败: sender={}, receiver={}, err={}", userId, receiverId, e.getMessage());
+                        }
+                    }
+                    log.info("消息撤回: sender={}, receiver={}, messageId={}", userId, receiverId, messageId);
+                }
             }
         }
     }

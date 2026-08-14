@@ -96,7 +96,20 @@
       "todayActive": "今日活躍",
       "todayRecharge": "今日充值",
       "totalTokens": "總Token數",
-      "loadFailed": "監控資料載入失敗"
+      "loadFailed": "監控資料載入失敗",
+      "alertThreshold": "告警閾值",
+      "thresholdConfig": "告警閾值配置",
+      "thresholdDesc": "設定系統資源的告警和嚴重閾值，超過閾值時監控頁面將顯示告警標識。",
+      "warnThreshold": "告警閾值 (%)",
+      "criticalThreshold": "嚴重閾值 (%)",
+      "criticalAlert": "嚴重告警：系統資源使用率已超過臨界閾值，請立即處理！",
+      "warningAlert": "警告：部分系統資源已超過告警閾值，請關注。",
+      "critical": "嚴重",
+      "warning": "告警",
+      "cpuWarnError": "CPU告警閾值必須小於嚴重閾值",
+      "memWarnError": "記憶體告警閾值必須小於嚴重閾值",
+      "diskWarnError": "磁碟告警閾值必須小於嚴重閾值",
+      "thresholdSaveSuccess": "告警閾值儲存成功"
     },
     "announcement": {
       "manage": "公告管理",

@@ -37,7 +37,10 @@ public class ExamineQuestionController {
     public CommonResult<List<ExamineQuestion>> getQuestions(
             @RequestParam(required = false) Long schoolId,
             @RequestParam(defaultValue = "5") int count) {
-        return CommonResult.ok(examineQuestionService.getQuestions(schoolId, count));
+        // B14/S2修复: 返回题目时清除correctAnswer字段，防止客户端提取正确答案
+        List<ExamineQuestion> questions = examineQuestionService.getQuestions(schoolId, count);
+        questions.forEach(q -> q.setCorrectAnswer(null));
+        return CommonResult.ok(questions);
     }
 
     @Operation(summary = "提交答题认证")

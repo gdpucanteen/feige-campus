@@ -284,7 +284,7 @@ const handleAudit = async (row: TableRecord, state: number) => {
 
 const handleBan = async (row: TableRecord) => {
   try {
-    await ElMessageBox.confirm(`确定${row.isBanned === 1 ? t(t('解封')) : t('封禁')}该骑手？`, '提示', { type: 'warning' })
+    await ElMessageBox.confirm(`确定${row.isBanned === 1 ? t('解封') : t('封禁')}该骑手？`, t('提示'), { type: 'warning' })
     await riderApi.toggleBan(row.id)
     ElMessage.success(t('操作成功'))
     loadData()

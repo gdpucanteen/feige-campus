@@ -1,0 +1,42 @@
+﻿[INFO] Scanning for projects...
+[INFO] 
+[INFO] ----------------------< com.feige:feige-service >-----------------------
+[INFO] Building feige-service 1.0.0
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- enforcer:3.4.1:enforce (enforce) @ feige-service ---
+[INFO] Rule 0: org.apache.maven.enforcer.rules.dependency.DependencyConvergence passed
+[INFO] Rule 1: org.apache.maven.enforcer.rules.version.RequireJavaVersion passed
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (prepare-agent) @ feige-service ---
+[INFO] argLine set to -javaagent:C:\\Users\\Admin\\.m2\\repository\\org\\jacoco\\org.jacoco.agent\\0.8.12\\org.jacoco.agent-0.8.12-runtime.jar=destfile=C:\\Users\\Admin\\Desktop\\feige-campus\\server\\feige-service\\target\\jacoco.exec
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-service ---
+[INFO] Copying 1 resource from src\main\resources to target\classes
+[INFO] Copying 3 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-service ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 349 source files with javac [debug parameters release 21] to target\classes
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server/feige-service/src/main/java/com/feige/service/domain/ai/service/impl/ExamineQuestionServiceImpl.java: ĳЩ�����ļ�ʹ�û򸲸����ѹ�ʱ�� API��
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server/feige-service/src/main/java/com/feige/service/domain/ai/service/impl/ExamineQuestionServiceImpl.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server/feige-service/src/main/java/com/feige/service/ai/AIModerationClient.java: ĳЩ�����ļ�ʹ����δ�����򲻰�ȫ�Ĳ�����
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server/feige-service/src/main/java/com/feige/service/ai/AIModerationClient.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:unchecked ���±��롣
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-service ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server\feige-service\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-service ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 50 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server/feige-service/src/test/java/com/feige/service/FocusServiceUnitTest.java: C:\Users\Admin\Desktop\feige-campus\server\feige-service\src\test\java\com\feige\service\FocusServiceUnitTest.javaʹ�û򸲸����ѹ�ʱ�� API��
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server/feige-service/src/test/java/com/feige/service/FocusServiceUnitTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server/feige-service/src/test/java/com/feige/service/BbsConfigServiceUnitTest.java: ĳЩ�����ļ�ʹ����δ�����򲻰�ȫ�Ĳ�����
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server/feige-service/src/test/java/com/feige/service/BbsConfigServiceUnitTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:unchecked ���±��롣
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  11.117 s
+[INFO] Finished at: 2026-08-14T21:12:20+08:00
+[INFO] ------------------------------------------------------------------------

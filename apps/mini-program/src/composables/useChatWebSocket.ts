@@ -105,21 +105,23 @@ export function useChatWebSocket(
 
     if (manualClose) return
 
-    // 指数退避重连
-    const delay = Math.min(
+    // F9修复: 指数退避 + 随机抖动，防止大规模断线时雪崩重连
+    const baseDelay = Math.min(
       INITIAL_RECONNECT_DELAY * Math.pow(2, reconnectAttempts),
       MAX_RECONNECT_DELAY,
     )
+    // 添加 ±30% 随机抖动，打散同步重连
+    const jitter = baseDelay * (0.7 + Math.random() * 0.6)
     reconnectAttempts++
 
     if (reconnectTimer) clearTimeout(reconnectTimer)
     reconnectTimer = setTimeout(() => {
       connect()
-    }, delay)
+    }, jitter)
   }
 
   /** 连接 WebSocket */
-  const connect = () => {
+  const connect = async () => {
     if (connectionState.value === 'connected' || connectionState.value === 'connecting') {
       return
     }
@@ -134,7 +136,7 @@ export function useChatWebSocket(
     connectionState.value = 'connecting'
 
     try {
-      socketTask = Taro.connectSocket({
+      socketTask = await Taro.connectSocket({
         url: wsUrl,
         header: {
           Authorization: `Bearer ${token}`,

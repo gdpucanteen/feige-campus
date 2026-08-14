@@ -1,0 +1,1523 @@
+﻿[INFO] Scanning for projects...
+[INFO] 
+[INFO] ----------------------< com.feige:feige-service >-----------------------
+[INFO] Building feige-service 1.0.0
+[INFO]   from pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- enforcer:3.4.1:enforce (enforce) @ feige-service ---
+[INFO] Rule 0: org.apache.maven.enforcer.rules.dependency.DependencyConvergence passed
+[INFO] Rule 1: org.apache.maven.enforcer.rules.version.RequireJavaVersion passed
+[INFO] 
+[INFO] --- jacoco:0.8.12:prepare-agent (prepare-agent) @ feige-service ---
+[INFO] Skipping JaCoCo execution because property jacoco.skip is set.
+[INFO] argLine set to empty
+[INFO] 
+[INFO] --- resources:3.3.1:resources (default-resources) @ feige-service ---
+[INFO] Copying 1 resource from src\main\resources to target\classes
+[INFO] Copying 3 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.14.1:compile (default-compile) @ feige-service ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 349 source files with javac [debug parameters release 21] to target\classes
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server/feige-service/src/main/java/com/feige/service/domain/ai/service/impl/ExamineQuestionServiceImpl.java: ĳЩ�����ļ�ʹ�û򸲸����ѹ�ʱ�� API��
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server/feige-service/src/main/java/com/feige/service/domain/ai/service/impl/ExamineQuestionServiceImpl.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server/feige-service/src/main/java/com/feige/service/ai/AIModerationClient.java: ĳЩ�����ļ�ʹ����δ�����򲻰�ȫ�Ĳ�����
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server/feige-service/src/main/java/com/feige/service/ai/AIModerationClient.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:unchecked ���±��롣
+[INFO] 
+[INFO] --- resources:3.3.1:testResources (default-testResources) @ feige-service ---
+[INFO] skip non existing resourceDirectory C:\Users\Admin\Desktop\feige-campus\server\feige-service\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.14.1:testCompile (default-testCompile) @ feige-service ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 50 source files with javac [debug parameters release 21] to target\test-classes
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server/feige-service/src/test/java/com/feige/service/FocusServiceUnitTest.java: C:\Users\Admin\Desktop\feige-campus\server\feige-service\src\test\java\com\feige\service\FocusServiceUnitTest.javaʹ�û򸲸����ѹ�ʱ�� API��
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server/feige-service/src/test/java/com/feige/service/FocusServiceUnitTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server/feige-service/src/test/java/com/feige/service/BbsConfigServiceUnitTest.java: ĳЩ�����ļ�ʹ����δ�����򲻰�ȫ�Ĳ�����
+[INFO] /C:/Users/Admin/Desktop/feige-campus/server/feige-service/src/test/java/com/feige/service/BbsConfigServiceUnitTest.java: �й���ϸ��Ϣ, ��ʹ�� -Xlint:unchecked ���±��롣
+[INFO] 
+[INFO] --- surefire:3.5.6:test (default-test) @ feige-service ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.feige.service.AdmireServiceUnitTest
+mvn : Mockito is currently self-attaching to enable the inline-mock-maker. This will no longer work in future releases 
+of the JDK. Please add Mockito as an agent to your build as described in Mockito's documentation: https://javadoc.io/do
+c/org.mockito/mockito-core/latest/org.mockito/org/mockito/Mockito.html#0.3
+所在位置 行:1 字符: 159
++ ... pus\server; mvn test -pl feige-service "-Djacoco.skip=true" 2>&1 | Ou ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Mockito is curr...ockito.html#0.3:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+WARNING: A Java agent has been loaded dynamically (C:\Users\Admin\.m2\repository\net\bytebuddy\byte-buddy-agent\1.17.8\
+byte-buddy-agent-1.17.8.jar)
+WARNING: If a serviceability tool is in use, please run with -XX:+EnableDynamicAgentLoading to hide this warning
+WARNING: If a serviceability tool is not in use, please run with -Djdk.instrument.traceUsage for more information
+WARNING: Dynamic loading of agents will be disallowed by default in a future release
+OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has bee
+n appended
+[INFO] Tests run: 8, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 1.299 s -- in com.feige.service.AdmireServiceUnitTest
+[INFO] Running com.feige.service.AIContentModerationServiceUnitTest
+22:28:21.785 [main] INFO com.feige.service.ai.AIContentModerationService -- AI ������˿�ʼ: contentId=1003 | userId=2003
+22:28:21.792 [main] WARN com.feige.service.ai.AIContentModerationService -- AI ��˾ܾ�: contentId=1003 | reason=������д�
+22:28:21.792 [main] WARN com.feige.service.ai.AIContentModerationService -- �����û�֪ͨʧ��: userId=2003 | error=Cannot invoke "com.feige.service.mq.MessageProducer.sendNotification(com.feige.service.mq.NotificationMessage)" because "this.messageProducer" is null
+22:28:21.792 [main] INFO com.feige.service.ai.AIContentModerationService -- AI ������˿�ʼ: contentId=2004 | userId=3004
+22:28:21.792 [main] ERROR com.feige.service.ai.AIContentModerationService -- AI ��������쳣: contentId=2004 | error=AI API ��ʱ
+java.lang.RuntimeException: AI API ��ʱ
+	at com.feige.service.ai.AIModerationClient.moderate(AIModerationClient.java:58)
+	at com.feige.service.ai.AIContentModerationService.moderateContent(AIContentModerationService.java:50)
+	at com.feige.service.AIContentModerationServiceUnitTest.testModerateContent_exception_degradesToManual(AIContentModerationServiceUnitTest.java:167)
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:103)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at org.junit.platform.commons.util.ReflectionUtils.invokeMethod(ReflectionUtils.java:775)
+	at org.junit.platform.commons.support.ReflectionSupport.invokeMethod(ReflectionSupport.java:479)
+	at org.junit.jupiter.engine.execution.MethodInvocation.proceed(MethodInvocation.java:60)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain$ValidatingInvocation.proceed(InvocationInterceptorChain.java:131)
+	at org.junit.jupiter.engine.extension.TimeoutExtension.intercept(TimeoutExtension.java:161)
+	at org.junit.jupiter.engine.extension.TimeoutExtension.interceptTestableMethod(TimeoutExtension.java:152)
+	at org.junit.jupiter.engine.extension.TimeoutExtension.interceptTestMethod(TimeoutExtension.java:91)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker$ReflectiveInterceptorCall.lambda$ofVoidMethod$0(InterceptingExecutableInvoker.java:112)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.lambda$invoke$0(InterceptingExecutableInvoker.java:94)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain$InterceptedInvocation.proceed(InvocationInterceptorChain.java:106)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.proceed(InvocationInterceptorChain.java:64)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.chainAndInvoke(InvocationInterceptorChain.java:45)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.invoke(InvocationInterceptorChain.java:37)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.invoke(InterceptingExecutableInvoker.java:93)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.invoke(InterceptingExecutableInvoker.java:87)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.lambda$invokeTestMethod$7(TestMethodTestDescriptor.java:216)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.invokeTestMethod(TestMethodTestDescriptor.java:212)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.execute(TestMethodTestDescriptor.java:137)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.execute(TestMethodTestDescriptor.java:69)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$6(NodeTestTask.java:156)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$8(NodeTestTask.java:146)
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:137)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$9(NodeTestTask.java:144)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:143)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:100)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.invokeAll(SameThreadHierarchicalTestExecutorService.java:41)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$6(NodeTestTask.java:160)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$8(NodeTestTask.java:146)
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:137)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$9(NodeTestTask.java:144)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:143)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:100)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.invokeAll(SameThreadHierarchicalTestExecutorService.java:41)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$6(NodeTestTask.java:160)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$8(NodeTestTask.java:146)
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:137)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$9(NodeTestTask.java:144)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:143)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:100)
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.submit(SameThreadHierarchicalTestExecutorService.java:35)
+	at org.junit.platform.engine.support.hierarchical.HierarchicalTestExecutor.execute(HierarchicalTestExecutor.java:57)
+	at org.junit.platform.engine.support.hierarchical.HierarchicalTestEngine.execute(HierarchicalTestEngine.java:54)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:201)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:170)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:94)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.lambda$execute$0(EngineExecutionOrchestrator.java:59)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.withInterceptedStreams(EngineExecutionOrchestrator.java:142)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:58)
+	at org.junit.platform.launcher.core.DefaultLauncher.execute(DefaultLauncher.java:103)
+	at org.junit.platform.launcher.core.DefaultLauncher.execute(DefaultLauncher.java:85)
+	at org.junit.platform.launcher.core.DelegatingLauncher.execute(DelegatingLauncher.java:47)
+	at org.junit.platform.launcher.core.InterceptingLauncher.lambda$execute$1(InterceptingLauncher.java:39)
+	at org.junit.platform.launcher.core.ClasspathAlignmentCheckingLauncherInterceptor.intercept(ClasspathAlignmentCheckingLauncherInterceptor.java:25)
+	at org.junit.platform.launcher.core.InterceptingLauncher.execute(InterceptingLauncher.java:38)
+	at org.junit.platform.launcher.core.DelegatingLauncher.execute(DelegatingLauncher.java:47)
+	at org.apache.maven.surefire.junitplatform.LauncherAdapter.executeWithoutCancellationToken(LauncherAdapter.java:60)
+	at org.apache.maven.surefire.junitplatform.LauncherAdapter.execute(LauncherAdapter.java:52)
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.execute(JUnitPlatformProvider.java:203)
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.invokeAllTests(JUnitPlatformProvider.java:168)
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.invoke(JUnitPlatformProvider.java:136)
+	at org.apache.maven.surefire.booter.ForkedBooter.runSuitesInProcess(ForkedBooter.java:385)
+	at org.apache.maven.surefire.booter.ForkedBooter.execute(ForkedBooter.java:162)
+	at org.apache.maven.surefire.booter.ForkedBooter.run(ForkedBooter.java:507)
+	at org.apache.maven.surefire.booter.ForkedBooter.main(ForkedBooter.java:495)
+22:28:21.808 [main] WARN com.feige.service.ai.AIContentModerationService -- �����û�֪ͨʧ��: userId=3004 | error=Cannot invoke "com.feige.service.mq.MessageProducer.sendNotification(com.feige.service.mq.NotificationMessage)" because "this.messageProducer" is null
+22:28:21.808 [main] INFO com.feige.service.ai.AIContentModerationService -- AI ������˿�ʼ: contentId=1001 | userId=2001
+22:28:21.808 [main] INFO com.feige.service.ai.AIContentModerationService -- AI ���ͨ��: contentId=1001
+22:28:21.823 [main] INFO com.feige.service.ai.AIContentModerationService -- AI ������˿�ʼ: contentId=2005 | userId=3005
+22:28:21.823 [main] ERROR com.feige.service.ai.AIContentModerationService -- AI ��������쳣: contentId=2005 | error=���ӳ�ʱ
+java.lang.RuntimeException: ���ӳ�ʱ
+	at com.feige.service.ai.AIModerationClient.moderate(AIModerationClient.java:58)
+	at com.feige.service.ai.AIContentModerationService.moderateContent(AIContentModerationService.java:50)
+	at com.feige.service.AIContentModerationServiceUnitTest.testModerateContent_exception_addsToManualQueue(AIContentModerationServiceUnitTest.java:179)
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:103)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at org.junit.platform.commons.util.ReflectionUtils.invokeMethod(ReflectionUtils.java:775)
+	at org.junit.platform.commons.support.ReflectionSupport.invokeMethod(ReflectionSupport.java:479)
+	at org.junit.jupiter.engine.execution.MethodInvocation.proceed(MethodInvocation.java:60)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain$ValidatingInvocation.proceed(InvocationInterceptorChain.java:131)
+	at org.junit.jupiter.engine.extension.TimeoutExtension.intercept(TimeoutExtension.java:161)
+	at org.junit.jupiter.engine.extension.TimeoutExtension.interceptTestableMethod(TimeoutExtension.java:152)
+	at org.junit.jupiter.engine.extension.TimeoutExtension.interceptTestMethod(TimeoutExtension.java:91)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker$ReflectiveInterceptorCall.lambda$ofVoidMethod$0(InterceptingExecutableInvoker.java:112)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.lambda$invoke$0(InterceptingExecutableInvoker.java:94)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain$InterceptedInvocation.proceed(InvocationInterceptorChain.java:106)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.proceed(InvocationInterceptorChain.java:64)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.chainAndInvoke(InvocationInterceptorChain.java:45)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.invoke(InvocationInterceptorChain.java:37)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.invoke(InterceptingExecutableInvoker.java:93)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.invoke(InterceptingExecutableInvoker.java:87)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.lambda$invokeTestMethod$7(TestMethodTestDescriptor.java:216)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.invokeTestMethod(TestMethodTestDescriptor.java:212)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.execute(TestMethodTestDescriptor.java:137)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.execute(TestMethodTestDescriptor.java:69)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$6(NodeTestTask.java:156)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$8(NodeTestTask.java:146)
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:137)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$9(NodeTestTask.java:144)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:143)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:100)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.invokeAll(SameThreadHierarchicalTestExecutorService.java:41)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$6(NodeTestTask.java:160)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$8(NodeTestTask.java:146)
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:137)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$9(NodeTestTask.java:144)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:143)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:100)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.invokeAll(SameThreadHierarchicalTestExecutorService.java:41)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$6(NodeTestTask.java:160)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$8(NodeTestTask.java:146)
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:137)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$9(NodeTestTask.java:144)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:143)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:100)
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.submit(SameThreadHierarchicalTestExecutorService.java:35)
+	at org.junit.platform.engine.support.hierarchical.HierarchicalTestExecutor.execute(HierarchicalTestExecutor.java:57)
+	at org.junit.platform.engine.support.hierarchical.HierarchicalTestEngine.execute(HierarchicalTestEngine.java:54)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:201)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:170)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:94)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.lambda$execute$0(EngineExecutionOrchestrator.java:59)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.withInterceptedStreams(EngineExecutionOrchestrator.java:142)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:58)
+	at org.junit.platform.launcher.core.DefaultLauncher.execute(DefaultLauncher.java:103)
+	at org.junit.platform.launcher.core.DefaultLauncher.execute(DefaultLauncher.java:85)
+	at org.junit.platform.launcher.core.DelegatingLauncher.execute(DelegatingLauncher.java:47)
+	at org.junit.platform.launcher.core.InterceptingLauncher.lambda$execute$1(InterceptingLauncher.java:39)
+	at org.junit.platform.launcher.core.ClasspathAlignmentCheckingLauncherInterceptor.intercept(ClasspathAlignmentCheckingLauncherInterceptor.java:25)
+	at org.junit.platform.launcher.core.InterceptingLauncher.execute(InterceptingLauncher.java:38)
+	at org.junit.platform.launcher.core.DelegatingLauncher.execute(DelegatingLauncher.java:47)
+	at org.apache.maven.surefire.junitplatform.LauncherAdapter.executeWithoutCancellationToken(LauncherAdapter.java:60)
+	at org.apache.maven.surefire.junitplatform.LauncherAdapter.execute(LauncherAdapter.java:52)
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.execute(JUnitPlatformProvider.java:203)
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.invokeAllTests(JUnitPlatformProvider.java:168)
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.invoke(JUnitPlatformProvider.java:136)
+	at org.apache.maven.surefire.booter.ForkedBooter.runSuitesInProcess(ForkedBooter.java:385)
+	at org.apache.maven.surefire.booter.ForkedBooter.execute(ForkedBooter.java:162)
+	at org.apache.maven.surefire.booter.ForkedBooter.run(ForkedBooter.java:507)
+	at org.apache.maven.surefire.booter.ForkedBooter.main(ForkedBooter.java:495)
+22:28:21.825 [main] WARN com.feige.service.ai.AIContentModerationService -- �����û�֪ͨʧ��: userId=3005 | error=Cannot invoke "com.feige.service.mq.MessageProducer.sendNotification(com.feige.service.mq.NotificationMessage)" because "this.messageProducer" is null
+22:28:21.828 [main] INFO com.feige.service.ai.AIContentModerationService -- AI ������˿�ʼ: contentId=1002 | userId=2002
+22:28:21.828 [main] INFO com.feige.service.ai.AIContentModerationService -- AI ��˴��˹�: contentId=1002 | reason=���ƹ��
+22:28:21.828 [main] WARN com.feige.service.ai.AIContentModerationService -- �����û�֪ͨʧ��: userId=2002 | error=Cannot invoke "com.feige.service.mq.MessageProducer.sendNotification(com.feige.service.mq.NotificationMessage)" because "this.messageProducer" is null
+22:28:21.830 [main] INFO com.feige.service.ai.AIContentModerationService -- AI ������˿�ʼ: contentId=1004 | userId=2004
+22:28:21.831 [main] ERROR com.feige.service.ai.AIContentModerationService -- AI ��������쳣: contentId=1004 | error=AI API ���ӳ�ʱ
+java.lang.RuntimeException: AI API ���ӳ�ʱ
+	at com.feige.service.ai.AIModerationClient.moderate(AIModerationClient.java:58)
+	at com.feige.service.ai.AIContentModerationService.moderateContent(AIContentModerationService.java:50)
+	at com.feige.service.AIContentModerationServiceUnitTest.testModerateContent_exception(AIContentModerationServiceUnitTest.java:109)
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:103)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at org.junit.platform.commons.util.ReflectionUtils.invokeMethod(ReflectionUtils.java:775)
+	at org.junit.platform.commons.support.ReflectionSupport.invokeMethod(ReflectionSupport.java:479)
+	at org.junit.jupiter.engine.execution.MethodInvocation.proceed(MethodInvocation.java:60)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain$ValidatingInvocation.proceed(InvocationInterceptorChain.java:131)
+	at org.junit.jupiter.engine.extension.TimeoutExtension.intercept(TimeoutExtension.java:161)
+	at org.junit.jupiter.engine.extension.TimeoutExtension.interceptTestableMethod(TimeoutExtension.java:152)
+	at org.junit.jupiter.engine.extension.TimeoutExtension.interceptTestMethod(TimeoutExtension.java:91)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker$ReflectiveInterceptorCall.lambda$ofVoidMethod$0(InterceptingExecutableInvoker.java:112)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.lambda$invoke$0(InterceptingExecutableInvoker.java:94)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain$InterceptedInvocation.proceed(InvocationInterceptorChain.java:106)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.proceed(InvocationInterceptorChain.java:64)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.chainAndInvoke(InvocationInterceptorChain.java:45)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.invoke(InvocationInterceptorChain.java:37)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.invoke(InterceptingExecutableInvoker.java:93)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.invoke(InterceptingExecutableInvoker.java:87)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.lambda$invokeTestMethod$7(TestMethodTestDescriptor.java:216)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.invokeTestMethod(TestMethodTestDescriptor.java:212)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.execute(TestMethodTestDescriptor.java:137)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.execute(TestMethodTestDescriptor.java:69)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$6(NodeTestTask.java:156)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$8(NodeTestTask.java:146)
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:137)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$9(NodeTestTask.java:144)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:143)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:100)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.invokeAll(SameThreadHierarchicalTestExecutorService.java:41)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$6(NodeTestTask.java:160)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$8(NodeTestTask.java:146)
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:137)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$9(NodeTestTask.java:144)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:143)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:100)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.invokeAll(SameThreadHierarchicalTestExecutorService.java:41)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$6(NodeTestTask.java:160)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$8(NodeTestTask.java:146)
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:137)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$9(NodeTestTask.java:144)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:73)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:143)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:100)
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.submit(SameThreadHierarchicalTestExecutorService.java:35)
+	at org.junit.platform.engine.support.hierarchical.HierarchicalTestExecutor.execute(HierarchicalTestExecutor.java:57)
+	at org.junit.platform.engine.support.hierarchical.HierarchicalTestEngine.execute(HierarchicalTestEngine.java:54)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:201)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:170)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:94)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.lambda$execute$0(EngineExecutionOrchestrator.java:59)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.withInterceptedStreams(EngineExecutionOrchestrator.java:142)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:58)
+	at org.junit.platform.launcher.core.DefaultLauncher.execute(DefaultLauncher.java:103)
+	at org.junit.platform.launcher.core.DefaultLauncher.execute(DefaultLauncher.java:85)
+	at org.junit.platform.launcher.core.DelegatingLauncher.execute(DelegatingLauncher.java:47)
+	at org.junit.platform.launcher.core.InterceptingLauncher.lambda$execute$1(InterceptingLauncher.java:39)
+	at org.junit.platform.launcher.core.ClasspathAlignmentCheckingLauncherInterceptor.intercept(ClasspathAlignmentCheckingLauncherInterceptor.java:25)
+	at org.junit.platform.launcher.core.InterceptingLauncher.execute(InterceptingLauncher.java:38)
+	at org.junit.platform.launcher.core.DelegatingLauncher.execute(DelegatingLauncher.java:47)
+	at org.apache.maven.surefire.junitplatform.LauncherAdapter.executeWithoutCancellationToken(LauncherAdapter.java:60)
+	at org.apache.maven.surefire.junitplatform.LauncherAdapter.execute(LauncherAdapter.java:52)
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.execute(JUnitPlatformProvider.java:203)
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.invokeAllTests(JUnitPlatformProvider.java:168)
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.invoke(JUnitPlatformProvider.java:136)
+	at org.apache.maven.surefire.booter.ForkedBooter.runSuitesInProcess(ForkedBooter.java:385)
+	at org.apache.maven.surefire.booter.ForkedBooter.execute(ForkedBooter.java:162)
+	at org.apache.maven.surefire.booter.ForkedBooter.run(ForkedBooter.java:507)
+	at org.apache.maven.surefire.booter.ForkedBooter.main(ForkedBooter.java:495)
+22:28:21.832 [main] WARN com.feige.service.ai.AIContentModerationService -- �����û�֪ͨʧ��: userId=2004 | error=Cannot invoke "com.feige.service.mq.MessageProducer.sendNotification(com.feige.service.mq.NotificationMessage)" because "this.messageProducer" is null
+22:28:21.834 [main] INFO com.feige.service.ai.AIContentModerationService -- AI ������˿�ʼ: contentId=2001 | userId=3001
+22:28:21.834 [main] INFO com.feige.service.ai.AIContentModerationService -- AI ���ͨ��: contentId=2001
+22:28:21.837 [main] INFO com.feige.service.ai.AIContentModerationService -- AI ������˿�ʼ: contentId=2003 | userId=3003
+22:28:21.837 [main] WARN com.feige.service.ai.AIContentModerationService -- AI ��˾ܾ�: contentId=2003 | reason=������д�
+22:28:21.837 [main] WARN com.feige.service.ai.AIContentModerationService -- �����û�֪ͨʧ��: userId=3003 | error=Cannot invoke "com.feige.service.mq.MessageProducer.sendNotification(com.feige.service.mq.NotificationMessage)" because "this.messageProducer" is null
+22:28:21.839 [main] INFO com.feige.service.ai.AIContentModerationService -- AI ������˿�ʼ: contentId=2002 | userId=3002
+22:28:21.839 [main] INFO com.feige.service.ai.AIContentModerationService -- AI ��˴��˹�: contentId=2002 | reason=���ƹ��
+22:28:21.839 [main] WARN com.feige.service.ai.AIContentModerationService -- �����û�֪ͨʧ��: userId=3002 | error=Cannot invoke "com.feige.service.mq.MessageProducer.sendNotification(com.feige.service.mq.NotificationMessage)" because "this.messageProducer" is null
+[INFO] Tests run: 10, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.199 s -- in com.feige.service.AIContentModerationServiceUnitTest
+[INFO] Running com.feige.service.BbsConfigServiceUnitTest
+[INFO] Running getAllConfigsForClient �ͻ������úϲ�
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.096 s -- in getAllConfigsForClient �ͻ������úϲ�
+[INFO] Running saveOrUpdateConfig ������������
+22:28:22.292 [main] INFO com.feige.service.domain.content.service.impl.BbsConfigServiceImpl -- �����Ѹ���: key=firstPage, schoolId=5
+22:28:22.292 [main] INFO com.feige.service.domain.content.service.impl.BbsConfigServiceImpl -- �����Ѹ���: key=firstPage, schoolId=5
+22:28:22.307 [main] INFO com.feige.service.domain.content.service.impl.BbsConfigServiceImpl -- �����Ѹ���: key=firstPage, schoolId=5
+22:28:22.309 [main] INFO com.feige.service.domain.content.service.impl.BbsConfigServiceImpl -- �����Ѹ���: key=firstPage, schoolId=5
+22:28:22.311 [main] INFO com.feige.service.domain.content.service.impl.BbsConfigServiceImpl -- �����Ѹ���: key=firstPage, schoolId=0
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.019 s -- in saveOrUpdateConfig ������������
+[INFO] Running getConfigAsMap JSON���ý���
+22:28:22.315 [main] WARN com.feige.service.domain.content.service.impl.BbsConfigServiceImpl -- ���ý���ʧ��: key=firstPage, value=not-a-json-string, err=Unrecognized token 'not': was expecting (JSON String, Number, Array, Object or token 'null', 'true' or 'false')
+ at [Source: REDACTED (`StreamReadFeature.INCLUDE_SOURCE_IN_LOCATION` disabled); line: 1, column: 1]
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.010 s -- in getConfigAsMap JSON���ý���
+[INFO] Running getConfigValue ����������ò�ѯ
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.006 s -- in getConfigValue ����������ò�ѯ
+[INFO] Running getConfig ��ѯ����
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0 s -- in getConfig ��ѯ����
+[INFO] Tests run: 0, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.467 s -- in com.feige.service.BbsConfigServiceUnitTest
+[INFO] Running com.feige.service.BlockRecordServiceUnitTest
+22:28:22.375 [main] INFO com.feige.service.domain.content.service.impl.BlockRecordServiceImpl -- �����û�: userId=user001, targetId=user002
+22:28:22.375 [main] INFO com.feige.service.domain.content.service.impl.BlockRecordServiceImpl -- ȡ������: userId=user001, targetId=user002
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.034 s -- in com.feige.service.BlockRecordServiceUnitTest
+[INFO] Running com.feige.service.ChatServiceUnitTest
+22:28:22.509 [main] INFO com.feige.service.domain.social.service.impl.ChatServiceImpl -- ˽�ŷ��ͳɹ�: sender=user001, receiver=user002
+22:28:22.511 [main] INFO com.feige.service.domain.social.service.impl.ChatServiceImpl -- ˽�ŷ��ͳɹ�: sender=user001, receiver=user002
+22:28:22.514 [main] INFO com.feige.service.domain.social.service.impl.ChatServiceImpl -- ˽�ŷ��ͳɹ�: sender=, receiver=user002
+22:28:22.515 [main] INFO com.feige.service.domain.social.service.impl.ChatServiceImpl -- ˽�ŷ��ͳɹ�: sender=user001, receiver=
+22:28:22.517 [main] INFO com.feige.service.domain.social.service.impl.ChatServiceImpl -- ˽�ŷ��ͳɹ�: sender=userA, receiver=userB
+[INFO] Tests run: 10, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.150 s -- in com.feige.service.ChatServiceUnitTest
+[INFO] Running com.feige.service.ClockInServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.ClockInServiceUnitTest
+[ERROR] com.feige.service.ClockInServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/social/mapper/ClockInActivityMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.social.mapper.ClockInActivityMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.CommentServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.CommentServiceUnitTest
+[ERROR] com.feige.service.CommentServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/content/mapper/CommentMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.content.mapper.CommentMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running T2.1: ContentSecurityService UGC���ݰ�ȫ
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in T2.1: ContentSecurityService UGC���ݰ�ȫ
+[ERROR] com.feige.service.ContentSecurityServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/content/service/WeChatContentModerationService
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.content.service.WeChatContentModerationService
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.ContentServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.ContentServiceUnitTest
+[ERROR] com.feige.service.ContentServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/content/mapper/ContentMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.content.mapper.ContentMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.CourseImportServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.CourseImportServiceUnitTest
+[ERROR] com.feige.service.CourseImportServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/course/mapper/CourseTableMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.course.mapper.CourseTableMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.CourseTableServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.CourseTableServiceUnitTest
+[ERROR] com.feige.service.CourseTableServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/course/mapper/CourseTableMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.course.mapper.CourseTableMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.ErrandOrderServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0.001 s <<< FAILURE! -- in com.feige.service.ErrandOrderServiceUnitTest
+[ERROR] com.feige.service.ErrandOrderServiceUnitTest -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/errand/mapper/ErrandOrderMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.errand.mapper.ErrandOrderMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.ErrandRiderServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0.001 s <<< FAILURE! -- in com.feige.service.ErrandRiderServiceUnitTest
+[ERROR] com.feige.service.ErrandRiderServiceUnitTest -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/errand/mapper/ErrandRiderMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.errand.mapper.ErrandRiderMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.ErrandSmartDispatchServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0.001 s <<< FAILURE! -- in com.feige.service.ErrandSmartDispatchServiceUnitTest
+[ERROR] com.feige.service.ErrandSmartDispatchServiceUnitTest -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/ai/ErrandSmartDispatchService
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.ai.ErrandSmartDispatchService
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.ExchangeServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.ExchangeServiceUnitTest
+[ERROR] com.feige.service.ExchangeServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/trade/mapper/ExchangeItemMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.trade.mapper.ExchangeItemMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.FocusServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0.001 s <<< FAILURE! -- in com.feige.service.FocusServiceUnitTest
+[ERROR] com.feige.service.FocusServiceUnitTest -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/user/mapper/FocusMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.user.mapper.FocusMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.HotPostServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.HotPostServiceUnitTest
+[ERROR] com.feige.service.HotPostServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/content/mapper/HotPostLibraryMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.content.mapper.HotPostLibraryMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.InformServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0.001 s <<< FAILURE! -- in com.feige.service.InformServiceUnitTest
+[ERROR] com.feige.service.InformServiceUnitTest -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/content/mapper/InformMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.content.mapper.InformMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.LoginRecordServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0.001 s <<< FAILURE! -- in com.feige.service.LoginRecordServiceUnitTest
+[ERROR] com.feige.service.LoginRecordServiceUnitTest -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/user/mapper/LoginRecordMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.user.mapper.LoginRecordMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.LotteryServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.LotteryServiceUnitTest
+[ERROR] com.feige.service.LotteryServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/social/mapper/LotteryActivityMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.social.mapper.LotteryActivityMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.mq.MqTest
+[INFO] Running PaymentCallbackConsumer ֧���ص�������
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0.001 s <<< FAILURE! -- in PaymentCallbackConsumer ֧���ص�������
+[ERROR] com.feige.service.mq.MqTest -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/payment/service/PaymentService
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.payment.service.PaymentService
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 5 more
+
+[INFO] Running NotificationConsumer ֪ͨ������
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in NotificationConsumer ֪ͨ������
+[ERROR] com.feige.service.mq.MqTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/operation/service/RemindService
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.operation.service.RemindService
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 5 more
+
+[INFO] Running EsIndexConsumer ES����������
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0.001 s <<< FAILURE! -- in EsIndexConsumer ES����������
+[ERROR] com.feige.service.mq.MqTest -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/ai/service/EsSearchService
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.ai.service.EsSearchService
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 5 more
+
+[INFO] Running DeadLetterConsumer ����������
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in DeadLetterConsumer ����������
+[ERROR] com.feige.service.mq.MqTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/mq/DeadLetterConsumer
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.mq.DeadLetterConsumer
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 5 more
+
+[INFO] Running NotificationMessage ֪ͨ��Ϣģ��
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.003 s -- in NotificationMessage ֪ͨ��Ϣģ��
+[INFO] Running MqIdempotentService ��Ϣ�ݵ��Է���
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0.001 s <<< FAILURE! -- in MqIdempotentService ��Ϣ�ݵ��Է���
+[ERROR] com.feige.service.mq.MqTest -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/mq/MqIdempotentService
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.mq.MqIdempotentService
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 5 more
+
+[INFO] Running MessageProducer ��Ϣ������
+22:28:22.675 [main] INFO com.feige.service.mq.MessageProducer -- ����֪ͨ��Ϣ: type=LIKE, toUserId=user001, routingKey=feige.notification.like
+[ERROR] Tests run: 5, Failures: 0, Errors: 4, Skipped: 0, Time elapsed: 0.105 s <<< FAILURE! -- in MessageProducer ��Ϣ������
+[ERROR] com.feige.service.mq.MqTest.sendPaymentCallbackMessage_paySuccess_callsRabbitTemplate -- Time elapsed: 0.087 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/mq/MessageProducer$PaymentCallbackMessage
+	at com.feige.service.mq.MessageProducer.sendPaymentCallbackMessage(MessageProducer.java:67)
+	at com.feige.service.mq.MqTest$MessageProducerTest.sendPaymentCallbackMessage_paySuccess_callsRabbitTemplate(MqTest.java:91)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.mq.MessageProducer$PaymentCallbackMessage
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 6 more
+
+[ERROR] com.feige.service.mq.MqTest.sendEsIndexMessage_index_callsRabbitTemplate -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/mq/MessageProducer$EsIndexMessage
+	at com.feige.service.mq.MessageProducer.sendEsIndexMessage(MessageProducer.java:50)
+	at com.feige.service.mq.MqTest$MessageProducerTest.sendEsIndexMessage_index_callsRabbitTemplate(MqTest.java:75)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.mq.MessageProducer$EsIndexMessage
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 6 more
+
+[ERROR] com.feige.service.mq.MqTest.sendPaymentCallbackMessage_refundSuccess_callsRabbitTemplate -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/mq/MessageProducer$PaymentCallbackMessage
+	at com.feige.service.mq.MessageProducer.sendPaymentCallbackMessage(MessageProducer.java:67)
+	at com.feige.service.mq.MqTest$MessageProducerTest.sendPaymentCallbackMessage_refundSuccess_callsRabbitTemplate(MqTest.java:99)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.mq.MessageProducer$PaymentCallbackMessage
+	... 6 more
+
+[ERROR] com.feige.service.mq.MqTest.sendEsIndexMessage_delete_callsRabbitTemplate -- Time elapsed: 0.002 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/mq/MessageProducer$EsIndexMessage
+	at com.feige.service.mq.MessageProducer.sendEsIndexMessage(MessageProducer.java:50)
+	at com.feige.service.mq.MqTest$MessageProducerTest.sendEsIndexMessage_delete_callsRabbitTemplate(MqTest.java:83)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.mq.MessageProducer$EsIndexMessage
+	... 6 more
+
+[INFO] Tests run: 0, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.124 s -- in com.feige.service.mq.MqTest
+[INFO] Running com.feige.service.OperationManagementServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.OperationManagementServiceUnitTest
+[ERROR] com.feige.service.OperationManagementServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/operation/mapper/AdvertisementMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.operation.mapper.AdvertisementMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.PaymentServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.PaymentServiceUnitTest
+[ERROR] com.feige.service.PaymentServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/payment/mapper/PayRecordMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.payment.mapper.PayRecordMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.PersonalizedRecommendationServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0.001 s <<< FAILURE! -- in com.feige.service.PersonalizedRecommendationServiceUnitTest
+[ERROR] com.feige.service.PersonalizedRecommendationServiceUnitTest -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/ai/ContentRecommendationService
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.ai.ContentRecommendationService
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running T2.5: PiiEncryptionService ����/����
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in T2.5: PiiEncryptionService ����/����
+[ERROR] com.feige.service.PiiEncryptionServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/user/service/PiiEncryptionService
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.user.service.PiiEncryptionService
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.PlateServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.PlateServiceUnitTest
+[ERROR] com.feige.service.PlateServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/content/mapper/PlateMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.content.mapper.PlateMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.RatingServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.RatingServiceUnitTest
+[ERROR] com.feige.service.RatingServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/rating/mapper/RatingCategoryMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.rating.mapper.RatingCategoryMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.RemindServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.RemindServiceUnitTest
+[ERROR] com.feige.service.RemindServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/operation/mapper/RemindMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.operation.mapper.RemindMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.saga.SagaTest
+[INFO] Running ErrandOrderSaga ���ȶ���Saga
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0.001 s <<< FAILURE! -- in ErrandOrderSaga ���ȶ���Saga
+[ERROR] com.feige.service.saga.SagaTest -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/saga/SagaOrchestrator
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.saga.SagaOrchestrator
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 5 more
+
+[INFO] Running SagaOrchestrator ���������
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0.001 s <<< FAILURE! -- in SagaOrchestrator ���������
+[ERROR] com.feige.service.saga.SagaTest -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/saga/SagaOrchestrator
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.saga.SagaOrchestrator
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 5 more
+
+[INFO] Running SagaStep ���趨��
+[ERROR] Tests run: 4, Failures: 0, Errors: 4, Skipped: 0, Time elapsed: 0.005 s <<< FAILURE! -- in SagaStep ���趨��
+[ERROR] com.feige.service.saga.SagaTest.builder_correctBuild -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/saga/SagaStep
+	at com.feige.service.saga.SagaTest$SagaStepTest.builder_correctBuild(SagaTest.java:122)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.saga.SagaStep
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 5 more
+
+[ERROR] com.feige.service.saga.SagaTest.of_nameActionCompensation_correctFields -- Time elapsed: 0.002 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/saga/SagaStep
+	at com.feige.service.saga.SagaTest$SagaStepTest.of_nameActionCompensation_correctFields(SagaTest.java:112)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.saga.SagaStep
+	... 5 more
+
+[ERROR] com.feige.service.saga.SagaTest.of_nameAndAction_correctFields -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/saga/SagaStep
+	at com.feige.service.saga.SagaTest$SagaStepTest.of_nameAndAction_correctFields(SagaTest.java:101)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.saga.SagaStep
+	... 5 more
+
+[ERROR] com.feige.service.saga.SagaTest.noArgsConstructor_defaultValues -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/saga/SagaStep
+	at com.feige.service.saga.SagaTest$SagaStepTest.noArgsConstructor_defaultValues(SagaTest.java:130)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.saga.SagaStep
+	... 5 more
+
+[INFO] Running SagaResult ִ�н��
+[ERROR] Tests run: 5, Failures: 0, Errors: 5, Skipped: 0, Time elapsed: 0.005 s <<< FAILURE! -- in SagaResult ִ�н��
+[ERROR] com.feige.service.saga.SagaTest.builder_correctBuild -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/saga/SagaResult
+	at com.feige.service.saga.SagaTest$SagaResultTest.builder_correctBuild(SagaTest.java:67)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.saga.SagaResult
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 5 more
+
+[ERROR] com.feige.service.saga.SagaTest.failed_correctFields -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/saga/SagaResult
+	at com.feige.service.saga.SagaTest$SagaResultTest.failed_correctFields(SagaTest.java:56)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.saga.SagaResult
+	... 5 more
+
+[ERROR] com.feige.service.saga.SagaTest.success_correctFields -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/saga/SagaResult
+	at com.feige.service.saga.SagaTest$SagaResultTest.success_correctFields(SagaTest.java:45)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.saga.SagaResult
+	... 5 more
+
+[ERROR] com.feige.service.saga.SagaTest.noArgsConstructor_defaultValues -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/saga/SagaResult
+	at com.feige.service.saga.SagaTest$SagaResultTest.noArgsConstructor_defaultValues(SagaTest.java:79)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.saga.SagaResult
+	... 5 more
+
+[ERROR] com.feige.service.saga.SagaTest.allArgsConstructor_correctValues -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/saga/SagaResult
+	at com.feige.service.saga.SagaTest$SagaResultTest.allArgsConstructor_correctValues(SagaTest.java:87)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.saga.SagaResult
+	... 5 more
+
+[INFO] Tests run: 0, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.014 s -- in com.feige.service.saga.SagaTest
+[INFO] Running com.feige.service.SchoolServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.SchoolServiceUnitTest
+[ERROR] com.feige.service.SchoolServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/user/mapper/SchoolMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.user.mapper.SchoolMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.ScoreRecordServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.ScoreRecordServiceUnitTest
+[ERROR] com.feige.service.ScoreRecordServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/social/mapper/ScoreRecordMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.social.mapper.ScoreRecordMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.SecondHandChatServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.SecondHandChatServiceUnitTest
+[ERROR] com.feige.service.SecondHandChatServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/trade/mapper/SecondHandChatMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.trade.mapper.SecondHandChatMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.SecondhandServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.SecondhandServiceUnitTest
+[ERROR] com.feige.service.SecondhandServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/trade/mapper/SecondhandMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.trade.mapper.SecondhandMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.ServiceSupplementTest
+[INFO] Running ClockInService �򿨲���
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in ClockInService �򿨲���
+[ERROR] com.feige.service.ServiceSupplementTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/social/mapper/ClockInActivityMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.social.mapper.ClockInActivityMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 5 more
+
+[INFO] Running HotPostService ��������
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in HotPostService ��������
+[ERROR] com.feige.service.ServiceSupplementTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/content/mapper/HotPostLibraryMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.content.mapper.HotPostLibraryMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 5 more
+
+[INFO] Running SecondHandChatService �������첹��
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in SecondHandChatService �������첹��
+[ERROR] com.feige.service.ServiceSupplementTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/trade/mapper/SecondHandChatMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.trade.mapper.SecondHandChatMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 5 more
+
+[INFO] Running CourseTableService �α����
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in CourseTableService �α����
+[ERROR] com.feige.service.ServiceSupplementTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/course/mapper/CourseTableMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.course.mapper.CourseTableMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 5 more
+
+[INFO] Running InformService �ٱ�����
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in InformService �ٱ�����
+[ERROR] com.feige.service.ServiceSupplementTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/content/mapper/InformMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.content.mapper.InformMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 5 more
+
+[INFO] Running RemindService ��Ϣ���Ѳ���
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in RemindService ��Ϣ���Ѳ���
+[ERROR] com.feige.service.ServiceSupplementTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/operation/mapper/RemindMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.operation.mapper.RemindMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 5 more
+
+[INFO] Running SchoolService ѧУ����
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in SchoolService ѧУ����
+[ERROR] com.feige.service.ServiceSupplementTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/user/mapper/SchoolMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.user.mapper.SchoolMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 5 more
+
+[INFO] Running VoteService ͶƱ����
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in VoteService ͶƱ����
+[ERROR] com.feige.service.ServiceSupplementTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/content/mapper/VoteMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.content.mapper.VoteMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 5 more
+
+[INFO] Running BlockRecordService ���ڼ�¼����
+[INFO] Tests run: 8, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.024 s -- in BlockRecordService ���ڼ�¼����
+[INFO] Running AdmireService ���ǽ����
+[INFO] Tests run: 7, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.006 s -- in AdmireService ���ǽ����
+[INFO] Tests run: 0, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.032 s -- in com.feige.service.ServiceSupplementTest
+[INFO] Running com.feige.service.sharding.ShardingDataConsistencyCheckerTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.sharding.ShardingDataConsistencyCheckerTest
+[ERROR] com.feige.service.sharding.ShardingDataConsistencyCheckerTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/sharding/ShardingDataConsistencyChecker
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.sharding.ShardingDataConsistencyChecker
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.SignUpServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.SignUpServiceUnitTest
+[ERROR] com.feige.service.SignUpServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/social/mapper/SignUpActivityMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.social.mapper.SignUpActivityMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.SmartCustomerServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.SmartCustomerServiceUnitTest
+[ERROR] com.feige.service.SmartCustomerServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/errand/service/ErrandOrderService
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.errand.service.ErrandOrderService
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.SocialFeatureServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.SocialFeatureServiceUnitTest
+[ERROR] com.feige.service.SocialFeatureServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/social/mapper/SevenDayPersonMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.social.mapper.SevenDayPersonMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.templates.TemplatesTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.templates.TemplatesTest
+[ERROR] com.feige.service.templates.TemplatesTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/templates/TemplateMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.templates.TemplateMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.UserSchoolServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.UserSchoolServiceUnitTest
+[ERROR] com.feige.service.UserSchoolServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/user/mapper/UserSchoolMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.user.mapper.UserSchoolMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.UserServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0 s <<< FAILURE! -- in com.feige.service.UserServiceUnitTest
+[ERROR] com.feige.service.UserServiceUnitTest -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/user/mapper/UserMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.user.mapper.UserMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.VipServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0.001 s <<< FAILURE! -- in com.feige.service.VipServiceUnitTest
+[ERROR] com.feige.service.VipServiceUnitTest -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/user/mapper/VipMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.user.mapper.VipMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running T2.2: VirtualPaymentComplianceService ����֧���Ϲ�
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0.001 s <<< FAILURE! -- in T2.2: VirtualPaymentComplianceService ����֧���Ϲ�
+[ERROR] com.feige.service.VirtualPaymentComplianceServiceUnitTest -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/user/service/VirtualPaymentComplianceService
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.user.service.VirtualPaymentComplianceService
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.VoteServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0.001 s <<< FAILURE! -- in com.feige.service.VoteServiceUnitTest
+[ERROR] com.feige.service.VoteServiceUnitTest -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/content/mapper/VoteMapper
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.content.mapper.VoteMapper
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.WalletServiceUnitTest
+[ERROR] Tests run: 1, Failures: 0, Errors: 1, Skipped: 0, Time elapsed: 0.001 s <<< FAILURE! -- in com.feige.service.WalletServiceUnitTest
+[ERROR] com.feige.service.WalletServiceUnitTest -- Time elapsed: 0.001 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/errand/service/ErrandRiderService
+	at java.base/java.lang.Class.getDeclaredFields0(Native Method)
+	at java.base/java.lang.Class.privateGetDeclaredFields(Class.java:3475)
+	at java.base/java.lang.Class.getDeclaredFields(Class.java:2544)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.errand.service.ErrandRiderService
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[INFO] Running com.feige.service.ZhengfangRsaEncryptorUnitTest
+[ERROR] Tests run: 11, Failures: 3, Errors: 8, Skipped: 0, Time elapsed: 0.205 s <<< FAILURE! -- in com.feige.service.ZhengfangRsaEncryptorUnitTest
+[ERROR] com.feige.service.ZhengfangRsaEncryptorUnitTest.encrypt_emptyPassword_roundTrip -- Time elapsed: 0.078 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/course/util/ZhengfangRsaEncryptor
+	at com.feige.service.ZhengfangRsaEncryptorUnitTest.encrypt_emptyPassword_roundTrip(ZhengfangRsaEncryptorUnitTest.java:91)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.course.util.ZhengfangRsaEncryptor
+	at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(BuiltinClassLoader.java:641)
+	at java.base/jdk.internal.loader.ClassLoaders$AppClassLoader.loadClass(ClassLoaders.java:188)
+	at java.base/java.lang.ClassLoader.loadClass(ClassLoader.java:526)
+	... 4 more
+
+[ERROR] com.feige.service.ZhengfangRsaEncryptorUnitTest.encrypt_whitespaceModulus_throws -- Time elapsed: 0.005 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: Unexpected exception type thrown, expected: <java.lang.IllegalArgumentException> but was: <java.lang.NoClassDefFoundError>
+	at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+	at org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:67)
+	at org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:35)
+	at org.junit.jupiter.api.Assertions.assertThrows(Assertions.java:3128)
+	at com.feige.service.ZhengfangRsaEncryptorUnitTest.encrypt_whitespaceModulus_throws(ZhengfangRsaEncryptorUnitTest.java:122)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.NoClassDefFoundError: com/feige/service/domain/course/util/ZhengfangRsaEncryptor
+	at com.feige.service.ZhengfangRsaEncryptorUnitTest.lambda$encrypt_whitespaceModulus_throws$2(ZhengfangRsaEncryptorUnitTest.java:123)
+	at org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:53)
+	... 6 more
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.course.util.ZhengfangRsaEncryptor
+	... 8 more
+
+[ERROR] com.feige.service.ZhengfangRsaEncryptorUnitTest.encrypt_resultIsBase64 -- Time elapsed: 0.034 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/course/util/ZhengfangRsaEncryptor
+	at com.feige.service.ZhengfangRsaEncryptorUnitTest.encrypt_resultIsBase64(ZhengfangRsaEncryptorUnitTest.java:143)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.course.util.ZhengfangRsaEncryptor
+	... 4 more
+
+[ERROR] com.feige.service.ZhengfangRsaEncryptorUnitTest.encrypt_thenDecrypt_returnsOriginal -- Time elapsed: 0.033 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/course/util/ZhengfangRsaEncryptor
+	at com.feige.service.ZhengfangRsaEncryptorUnitTest.encrypt_thenDecrypt_returnsOriginal(ZhengfangRsaEncryptorUnitTest.java:35)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.course.util.ZhengfangRsaEncryptor
+	... 4 more
+
+[ERROR] com.feige.service.ZhengfangRsaEncryptorUnitTest.encrypt_longPassword_roundTrip -- Time elapsed: 0.010 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/course/util/ZhengfangRsaEncryptor
+	at com.feige.service.ZhengfangRsaEncryptorUnitTest.encrypt_longPassword_roundTrip(ZhengfangRsaEncryptorUnitTest.java:103)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.course.util.ZhengfangRsaEncryptor
+	... 4 more
+
+[ERROR] com.feige.service.ZhengfangRsaEncryptorUnitTest.encrypt_blankExponent_usesDefault -- Time elapsed: 0.009 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/course/util/ZhengfangRsaEncryptor
+	at com.feige.service.ZhengfangRsaEncryptorUnitTest.encrypt_blankExponent_usesDefault(ZhengfangRsaEncryptorUnitTest.java:51)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.course.util.ZhengfangRsaEncryptor
+	... 4 more
+
+[ERROR] com.feige.service.ZhengfangRsaEncryptorUnitTest.encrypt_nullPassword_throws -- Time elapsed: 0 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: Unexpected exception type thrown, expected: <java.lang.IllegalArgumentException> but was: <java.lang.NoClassDefFoundError>
+	at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+	at org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:67)
+	at org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:35)
+	at org.junit.jupiter.api.Assertions.assertThrows(Assertions.java:3128)
+	at com.feige.service.ZhengfangRsaEncryptorUnitTest.encrypt_nullPassword_throws(ZhengfangRsaEncryptorUnitTest.java:80)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.NoClassDefFoundError: com/feige/service/domain/course/util/ZhengfangRsaEncryptor
+	at com.feige.service.ZhengfangRsaEncryptorUnitTest.lambda$encrypt_nullPassword_throws$1(ZhengfangRsaEncryptorUnitTest.java:81)
+	at org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:53)
+	... 6 more
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.course.util.ZhengfangRsaEncryptor
+	... 8 more
+
+[ERROR] com.feige.service.ZhengfangRsaEncryptorUnitTest.encrypt_chinesePassword_roundTrip -- Time elapsed: 0 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/course/util/ZhengfangRsaEncryptor
+	at com.feige.service.ZhengfangRsaEncryptorUnitTest.encrypt_chinesePassword_roundTrip(ZhengfangRsaEncryptorUnitTest.java:65)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.course.util.ZhengfangRsaEncryptor
+	... 4 more
+
+[ERROR] com.feige.service.ZhengfangRsaEncryptorUnitTest.encrypt_blankModulus_throws -- Time elapsed: 0 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: Unexpected exception type thrown, expected: <java.lang.IllegalArgumentException> but was: <java.lang.NoClassDefFoundError>
+	at org.junit.jupiter.api.AssertionFailureBuilder.build(AssertionFailureBuilder.java:151)
+	at org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:67)
+	at org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:35)
+	at org.junit.jupiter.api.Assertions.assertThrows(Assertions.java:3128)
+	at com.feige.service.ZhengfangRsaEncryptorUnitTest.encrypt_blankModulus_throws(ZhengfangRsaEncryptorUnitTest.java:73)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.NoClassDefFoundError: com/feige/service/domain/course/util/ZhengfangRsaEncryptor
+	at com.feige.service.ZhengfangRsaEncryptorUnitTest.lambda$encrypt_blankModulus_throws$0(ZhengfangRsaEncryptorUnitTest.java:74)
+	at org.junit.jupiter.api.AssertThrows.assertThrows(AssertThrows.java:53)
+	... 6 more
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.course.util.ZhengfangRsaEncryptor
+	... 8 more
+
+[ERROR] com.feige.service.ZhengfangRsaEncryptorUnitTest.encrypt_invalidExponent_usesDefault -- Time elapsed: 0.029 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/course/util/ZhengfangRsaEncryptor
+	at com.feige.service.ZhengfangRsaEncryptorUnitTest.encrypt_invalidExponent_usesDefault(ZhengfangRsaEncryptorUnitTest.java:132)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.course.util.ZhengfangRsaEncryptor
+	... 4 more
+
+[ERROR] com.feige.service.ZhengfangRsaEncryptorUnitTest.encrypt_specialCharsPassword_roundTrip -- Time elapsed: 0.006 s <<< ERROR!
+java.lang.NoClassDefFoundError: com/feige/service/domain/course/util/ZhengfangRsaEncryptor
+	at com.feige.service.ZhengfangRsaEncryptorUnitTest.encrypt_specialCharsPassword_roundTrip(ZhengfangRsaEncryptorUnitTest.java:115)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+Caused by: java.lang.ClassNotFoundException: com.feige.service.domain.course.util.ZhengfangRsaEncryptor
+	... 4 more
+
+[INFO] 
+[INFO] Results:
+[INFO] 
+[ERROR] Failures: 
+[ERROR]   ZhengfangRsaEncryptorUnitTest.encrypt_blankModulus_throws:73 Unexpected exception type thrown, expected: <java.lang.IllegalArgumentException> but was: <java.lang.NoClassDefFoundError>
+[ERROR]   ZhengfangRsaEncryptorUnitTest.encrypt_nullPassword_throws:80 Unexpected exception type thrown, expected: <java.lang.IllegalArgumentException> but was: <java.lang.NoClassDefFoundError>
+[ERROR]   ZhengfangRsaEncryptorUnitTest.encrypt_whitespaceModulus_throws:122 Unexpected exception type thrown, expected: <java.lang.IllegalArgumentException> but was: <java.lang.NoClassDefFoundError>
+[ERROR] Errors: 
+[ERROR]   ClockInServiceUnitTest ? NoClassDefFound com/feige/service/domain/social/mapper/ClockInActivityMapper
+[ERROR]   CommentServiceUnitTest ? NoClassDefFound com/feige/service/domain/content/mapper/CommentMapper
+[ERROR]   ContentSecurityServiceUnitTest ? NoClassDefFound com/feige/service/domain/content/service/WeChatContentModerationService
+[ERROR]   ContentServiceUnitTest ? NoClassDefFound com/feige/service/domain/content/mapper/ContentMapper
+[ERROR]   CourseImportServiceUnitTest ? NoClassDefFound com/feige/service/domain/course/mapper/CourseTableMapper
+[ERROR]   CourseTableServiceUnitTest ? NoClassDefFound com/feige/service/domain/course/mapper/CourseTableMapper
+[ERROR]   ErrandOrderServiceUnitTest ? NoClassDefFound com/feige/service/domain/errand/mapper/ErrandOrderMapper
+[ERROR]   ErrandRiderServiceUnitTest ? NoClassDefFound com/feige/service/domain/errand/mapper/ErrandRiderMapper
+[ERROR]   ErrandSmartDispatchServiceUnitTest ? NoClassDefFound com/feige/service/ai/ErrandSmartDispatchService
+[ERROR]   ExchangeServiceUnitTest ? NoClassDefFound com/feige/service/domain/trade/mapper/ExchangeItemMapper
+[ERROR]   FocusServiceUnitTest ? NoClassDefFound com/feige/service/domain/user/mapper/FocusMapper
+[ERROR]   HotPostServiceUnitTest ? NoClassDefFound com/feige/service/domain/content/mapper/HotPostLibraryMapper
+[ERROR]   InformServiceUnitTest ? NoClassDefFound com/feige/service/domain/content/mapper/InformMapper
+[ERROR]   LoginRecordServiceUnitTest ? NoClassDefFound com/feige/service/domain/user/mapper/LoginRecordMapper
+[ERROR]   LotteryServiceUnitTest ? NoClassDefFound com/feige/service/domain/social/mapper/LotteryActivityMapper
+[ERROR]   OperationManagementServiceUnitTest ? NoClassDefFound com/feige/service/domain/operation/mapper/AdvertisementMapper
+[ERROR]   PaymentServiceUnitTest ? NoClassDefFound com/feige/service/domain/payment/mapper/PayRecordMapper
+[ERROR]   PersonalizedRecommendationServiceUnitTest ? NoClassDefFound com/feige/service/ai/ContentRecommendationService
+[ERROR]   PiiEncryptionServiceUnitTest ? NoClassDefFound com/feige/service/domain/user/service/PiiEncryptionService
+[ERROR]   PlateServiceUnitTest ? NoClassDefFound com/feige/service/domain/content/mapper/PlateMapper
+[ERROR]   RatingServiceUnitTest ? NoClassDefFound com/feige/service/domain/rating/mapper/RatingCategoryMapper
+[ERROR]   RemindServiceUnitTest ? NoClassDefFound com/feige/service/domain/operation/mapper/RemindMapper
+[ERROR]   SchoolServiceUnitTest ? NoClassDefFound com/feige/service/domain/user/mapper/SchoolMapper
+[ERROR]   ScoreRecordServiceUnitTest ? NoClassDefFound com/feige/service/domain/social/mapper/ScoreRecordMapper
+[ERROR]   SecondHandChatServiceUnitTest ? NoClassDefFound com/feige/service/domain/trade/mapper/SecondHandChatMapper
+[ERROR]   SecondhandServiceUnitTest ? NoClassDefFound com/feige/service/domain/trade/mapper/SecondhandMapper
+[ERROR] com.feige.service.ServiceSupplementTest.<beforeAll>
+[ERROR]   Run 1: ServiceSupplementTest ? NoClassDefFound com/feige/service/domain/social/mapper/ClockInActivityMapper
+[ERROR]   Run 2: ServiceSupplementTest ? NoClassDefFound com/feige/service/domain/content/mapper/HotPostLibraryMapper
+[ERROR]   Run 3: ServiceSupplementTest ? NoClassDefFound com/feige/service/domain/trade/mapper/SecondHandChatMapper
+[ERROR]   Run 4: ServiceSupplementTest ? NoClassDefFound com/feige/service/domain/course/mapper/CourseTableMapper
+[ERROR]   Run 5: ServiceSupplementTest ? NoClassDefFound com/feige/service/domain/content/mapper/InformMapper
+[ERROR]   Run 6: ServiceSupplementTest ? NoClassDefFound com/feige/service/domain/operation/mapper/RemindMapper
+[ERROR]   Run 7: ServiceSupplementTest ? NoClassDefFound com/feige/service/domain/user/mapper/SchoolMapper
+[ERROR]   Run 8: ServiceSupplementTest ? NoClassDefFound com/feige/service/domain/content/mapper/VoteMapper
+[INFO]   Run 9: PASS
+[INFO]   Run 10: PASS
+[INFO]   Run 11: PASS
+[INFO]   Run 12: PASS
+[INFO]   Run 13: PASS
+[INFO]   Run 14: PASS
+[INFO]   Run 15: PASS
+[INFO]   Run 16: PASS
+[INFO]   Run 17: PASS
+[INFO]   Run 18: PASS
+[INFO]   Run 19: PASS
+[INFO]   Run 20: PASS
+[INFO]   Run 21: PASS
+[INFO]   Run 22: PASS
+[INFO]   Run 23: PASS
+[INFO] 
+[ERROR]   SignUpServiceUnitTest ? NoClassDefFound com/feige/service/domain/social/mapper/SignUpActivityMapper
+[ERROR]   SmartCustomerServiceUnitTest ? NoClassDefFound com/feige/service/domain/errand/service/ErrandOrderService
+[ERROR]   SocialFeatureServiceUnitTest ? NoClassDefFound com/feige/service/domain/social/mapper/SevenDayPersonMapper
+[ERROR]   UserSchoolServiceUnitTest ? NoClassDefFound com/feige/service/domain/user/mapper/UserSchoolMapper
+[ERROR]   UserServiceUnitTest ? NoClassDefFound com/feige/service/domain/user/mapper/UserMapper
+[ERROR]   VipServiceUnitTest ? NoClassDefFound com/feige/service/domain/user/mapper/VipMapper
+[ERROR]   VirtualPaymentComplianceServiceUnitTest ? NoClassDefFound com/feige/service/domain/user/service/VirtualPaymentComplianceService
+[ERROR]   VoteServiceUnitTest ? NoClassDefFound com/feige/service/domain/content/mapper/VoteMapper
+[ERROR]   WalletServiceUnitTest ? NoClassDefFound com/feige/service/domain/errand/service/ErrandRiderService
+[ERROR]   ZhengfangRsaEncryptorUnitTest.encrypt_blankExponent_usesDefault:51 NoClassDefFound com/feige/service/domain/course/util/ZhengfangRsaEncryptor
+[ERROR]   ZhengfangRsaEncryptorUnitTest.encrypt_chinesePassword_roundTrip:65 NoClassDefFound com/feige/service/domain/course/util/ZhengfangRsaEncryptor
+[ERROR]   ZhengfangRsaEncryptorUnitTest.encrypt_emptyPassword_roundTrip:91 NoClassDefFound com/feige/service/domain/course/util/ZhengfangRsaEncryptor
+[ERROR]   ZhengfangRsaEncryptorUnitTest.encrypt_invalidExponent_usesDefault:132 NoClassDefFound com/feige/service/domain/course/util/ZhengfangRsaEncryptor
+[ERROR]   ZhengfangRsaEncryptorUnitTest.encrypt_longPassword_roundTrip:103 NoClassDefFound com/feige/service/domain/course/util/ZhengfangRsaEncryptor
+[ERROR]   ZhengfangRsaEncryptorUnitTest.encrypt_resultIsBase64:143 NoClassDefFound com/feige/service/domain/course/util/ZhengfangRsaEncryptor
+[ERROR]   ZhengfangRsaEncryptorUnitTest.encrypt_specialCharsPassword_roundTrip:115 NoClassDefFound com/feige/service/domain/course/util/ZhengfangRsaEncryptor
+[ERROR]   ZhengfangRsaEncryptorUnitTest.encrypt_thenDecrypt_returnsOriginal:35 NoClassDefFound com/feige/service/domain/course/util/ZhengfangRsaEncryptor
+[ERROR] com.feige.service.mq.MqTest.<beforeAll>
+[ERROR]   Run 1: MqTest ? NoClassDefFound com/feige/service/domain/payment/service/PaymentService
+[ERROR]   Run 2: MqTest ? NoClassDefFound com/feige/service/domain/operation/service/RemindService
+[ERROR]   Run 3: MqTest ? NoClassDefFound com/feige/service/domain/ai/service/EsSearchService
+[ERROR]   Run 4: MqTest ? NoClassDefFound com/feige/service/mq/DeadLetterConsumer
+[ERROR]   Run 5: MqTest ? NoClassDefFound com/feige/service/mq/MqIdempotentService
+[INFO]   Run 6: PASS
+[INFO]   Run 7: PASS
+[INFO]   Run 8: PASS
+[INFO]   Run 9: PASS
+[INFO]   Run 10: PASS
+[INFO] 
+[ERROR]   MqTest.sendEsIndexMessage_delete_callsRabbitTemplate ? NoClassDefFound com/feige/service/mq/MessageProducer$EsIndexMessage
+[ERROR]   MqTest.sendEsIndexMessage_index_callsRabbitTemplate ? NoClassDefFound com/feige/service/mq/MessageProducer$EsIndexMessage
+[ERROR]   MqTest.sendPaymentCallbackMessage_paySuccess_callsRabbitTemplate ? NoClassDefFound com/feige/service/mq/MessageProducer$PaymentCallbackMessage
+[ERROR]   MqTest.sendPaymentCallbackMessage_refundSuccess_callsRabbitTemplate ? NoClassDefFound com/feige/service/mq/MessageProducer$PaymentCallbackMessage
+[ERROR] com.feige.service.saga.SagaTest.<beforeAll>
+[ERROR]   Run 1: SagaTest ? NoClassDefFound com/feige/service/saga/SagaOrchestrator
+[ERROR]   Run 2: SagaTest ? NoClassDefFound com/feige/service/saga/SagaOrchestrator
+[INFO] 
+[ERROR]   SagaTest.allArgsConstructor_correctValues ? NoClassDefFound com/feige/service/saga/SagaResult
+[ERROR] com.feige.service.saga.SagaTest.builder_correctBuild
+[ERROR]   Run 1: SagaTest.builder_correctBuild ? NoClassDefFound com/feige/service/saga/SagaStep
+[ERROR]   Run 2: SagaTest.builder_correctBuild ? NoClassDefFound com/feige/service/saga/SagaResult
+[INFO] 
+[ERROR]   SagaTest.failed_correctFields ? NoClassDefFound com/feige/service/saga/SagaResult
+[ERROR] com.feige.service.saga.SagaTest.noArgsConstructor_defaultValues
+[ERROR]   Run 1: SagaTest.noArgsConstructor_defaultValues ? NoClassDefFound com/feige/service/saga/SagaStep
+[ERROR]   Run 2: SagaTest.noArgsConstructor_defaultValues ? NoClassDefFound com/feige/service/saga/SagaResult
+[INFO] 
+[ERROR]   SagaTest.of_nameActionCompensation_correctFields ? NoClassDefFound com/feige/service/saga/SagaStep
+[ERROR]   SagaTest.of_nameAndAction_correctFields ? NoClassDefFound com/feige/service/saga/SagaStep
+[ERROR]   SagaTest.success_correctFields ? NoClassDefFound com/feige/service/saga/SagaResult
+[ERROR]   ShardingDataConsistencyCheckerTest ? NoClassDefFound com/feige/service/sharding/ShardingDataConsistencyChecker
+[ERROR]   TemplatesTest ? NoClassDefFound com/feige/service/templates/TemplateMapper
+[INFO] 
+[ERROR] Tests run: 139, Failures: 3, Errors: 59, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  16.013 s
+[INFO] Finished at: 2026-08-14T22:28:23+08:00
+[INFO] ------------------------------------------------------------------------
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.5.6:test (default-test) on project feige-service: There are test failures.
+[ERROR] 
+[ERROR] See C:\Users\Admin\Desktop\feige-campus\server\feige-service\target\surefire-reports for the individual test results.
+[ERROR] See dump files (if any exist) [date].dump, [date]-jvmRun[N].dump and [date].dumpstream.
+[ERROR] -> [Help 1]
+[ERROR] 
+[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[ERROR] Re-run Maven using the -X switch to enable full debug logging.
+[ERROR] 
+[ERROR] For more information about the errors and possible solutions, please read the following articles:
+[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException

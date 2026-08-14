@@ -6,6 +6,7 @@ import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import com.feige.service.domain.user.entity.UserSchool;
 import com.feige.service.domain.user.mapper.UserSchoolMapper;
+import com.feige.service.domain.user.service.PiiEncryptionService;
 import com.feige.service.domain.user.service.impl.UserSchoolServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -41,15 +42,20 @@ import static org.mockito.Mockito.*;
 class UserSchoolServiceUnitTest extends MybatisPlusTestBase {
 
     @Mock private UserSchoolMapper userSchoolMapper;
+    @Mock private PiiEncryptionService piiEncryptionService;
 
     private UserSchoolServiceImpl userSchoolService;
 
     @BeforeEach
     void setUp() {
-        userSchoolService = spy(new UserSchoolServiceImpl());
+        userSchoolService = spy(new UserSchoolServiceImpl(piiEncryptionService));
         ReflectionTestUtils.setField(userSchoolService, "baseMapper", userSchoolMapper);
         lenient().doReturn(null).when(userSchoolService).getOne(any(Wrapper.class), anyBoolean());
         lenient().when(userSchoolMapper.selectList(any())).thenReturn(Collections.emptyList());
+        // T2.5: mock PiiEncryptionService — 直通模式（不加密），测试加密逻辑在独立测试类中
+        lenient().when(piiEncryptionService.encrypt(anyString())).thenAnswer(inv -> inv.getArgument(0));
+        lenient().when(piiEncryptionService.decrypt(anyString())).thenAnswer(inv -> inv.getArgument(0));
+        lenient().when(piiEncryptionService.maskName(anyString())).thenReturn("张*");
     }
 
     // ==================== submitVerification ====================

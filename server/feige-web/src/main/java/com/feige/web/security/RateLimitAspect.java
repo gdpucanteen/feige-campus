@@ -3,6 +3,7 @@ package com.feige.web.security;
 import com.feige.common.constant.CommonConstants;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
+import com.feige.common.utils.ClientIpUtils;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -18,13 +19,6 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.Collections;
 import java.util.List;
-import java.util.Set;
-
-/**
- * H6修复: 可信代理IP白名单
- * 仅当请求直接来自已知Nginx代理时，才信任 X-Forwarded-For 头
- * 防止攻击者伪造 X-Forwarded-For 绕过限流
- */
 
 /**
  * 分布式限流AOP切面 — 基于 Redis + Lua 脚本实现原子滑动窗口限流
@@ -39,24 +33,6 @@ import java.util.Set;
 public class RateLimitAspect {
 
     private final StringRedisTemplate redisTemplate;
-
-    /**
-     * H6修复: 可信代理IP集合
-     * 只信任来自这些IP的 X-Forwarded-For / X-Real-IP 头
-     * Docker网络中 Nginx 容器 IP 通常在 172.x.x.x 范围
-     */
-    private static final Set<String> TRUSTED_PROXY_PREFIXES = Set.of(
-            "172.16.", "172.17.", "172.18.", "172.19.", "172.20.", "172.21.", "172.22.", "172.23.", "172.24.", "172.25.", "172.26.", "172.27.", "172.28.", "172.29.", "172.30.", "172.31.",
-            "10.", "192.168.", "127."
-    );
-
-    /**
-     * 判断 remoteAddr 是否来自可信代理
-     */
-    private boolean isTrustedProxy(String remoteAddr) {
-        if (remoteAddr == null) return false;
-        return TRUSTED_PROXY_PREFIXES.stream().anyMatch(remoteAddr::startsWith);
-    }
 
     /**
      * Lua 脚本: 原子 INCR + EXPIRE 限流
@@ -141,35 +117,13 @@ public class RateLimitAspect {
     }
 
     /**
-     * 获取客户端真实IP（支持代理转发）
+     * 获取客户端真实IP — 委托 ClientIpUtils 统一处理可信代理判断
      */
     private String getClientIp() {
         try {
             ServletRequestAttributes attrs = (ServletRequestAttributes) RequestContextHolder.getRequestAttributes();
             if (attrs == null) return "unknown";
-
-            HttpServletRequest request = attrs.getRequest();
-            String remoteAddr = request.getRemoteAddr();
-
-            // H6修复: 仅当请求来自可信代理时才信任 X-Forwarded-For
-            // 防止外部攻击者伪造 X-Forwarded-For 绕过限流
-            if (isTrustedProxy(remoteAddr)) {
-                String ip = request.getHeader("X-Forwarded-For");
-                if (ip != null && !ip.isEmpty() && !"unknown".equalsIgnoreCase(ip)) {
-                    // X-Forwarded-For 可能包含多个IP，取第一个（即客户端真实IP）
-                    if (ip.contains(",")) {
-                        ip = ip.split(",")[0].trim();
-                    }
-                    return ip;
-                }
-                ip = request.getHeader("X-Real-IP");
-                if (ip != null && !ip.isEmpty() && !"unknown".equalsIgnoreCase(ip)) {
-                    return ip.trim();
-                }
-            }
-
-            // 非可信代理请求，直接使用 TCP 连接 IP
-            return remoteAddr != null ? remoteAddr : "unknown";
+            return ClientIpUtils.getClientIp(attrs.getRequest());
         } catch (Exception e) {
             log.warn("获取客户端IP失败: {}", e.getMessage());
             return "unknown";

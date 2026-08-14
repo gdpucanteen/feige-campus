@@ -12,6 +12,7 @@ import com.feige.service.domain.user.mapper.UserMapper;
 import com.feige.service.domain.user.service.SmsService;
 import com.feige.service.domain.user.service.UserService;
 import com.feige.service.domain.user.service.impl.UserServiceImpl;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -57,13 +58,14 @@ class UserServiceUnitTest extends MybatisPlusTestBase {
     @Mock private ValueOperations<String, String> valueOperations;
     @Mock private SchoolMapper schoolMapper; // 构造器新增依赖
     @Mock private SmsService smsService;     // 构造器新增依赖
+    @Mock private ObjectMapper objectMapper; // 构造器新增依赖
 
     private UserServiceImpl userService;
 
     @BeforeEach
     void setUp() {
         // 手动创建实例确保依赖正确注入
-        userService = spy(new UserServiceImpl(jwtUtils, rsaUtils, redisTemplate, schoolMapper, smsService));
+        userService = spy(new UserServiceImpl(jwtUtils, rsaUtils, redisTemplate, objectMapper, schoolMapper, smsService));
         ReflectionTestUtils.setField(userService, "baseMapper", userMapper);
         ReflectionTestUtils.setField(userService, "phoneHmacSecret", "test-hmac-secret-key-32chars!!!");
         ReflectionTestUtils.setField(userService, "activeProfile", "dev");
@@ -149,6 +151,38 @@ class UserServiceUnitTest extends MybatisPlusTestBase {
         }
 
         @Test
+        @DisplayName("T2.4: 注销冷静期用户(user<State=3)登录时抛出异常")
+        void deletingUser_throwsException() {
+            User deletingUser = new User();
+            deletingUser.setUserId("user_del");
+            deletingUser.setOpenId("mock_open_id_test_code_del");
+            deletingUser.setUserState(3); // 注销冷静期
+
+            doReturn(deletingUser).when(userService).getOne(any(Wrapper.class));
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> userService.loginByWechat("test_code_del", "test_app_id"));
+            assertEquals(ErrorCode.USER_BANNED.getCode(), ex.getCode());
+            assertTrue(ex.getMessage().contains("已注销"));
+        }
+
+        @Test
+        @DisplayName("T2.4: 已注销用户(userState=4)登录时抛出异常")
+        void deletedUser_throwsException() {
+            User deletedUser = new User();
+            deletedUser.setUserId("user_gone");
+            deletedUser.setOpenId("mock_open_id_test_code_gone");
+            deletedUser.setUserState(4); // 已注销
+
+            doReturn(deletedUser).when(userService).getOne(any(Wrapper.class));
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> userService.loginByWechat("test_code_gone", "test_app_id"));
+            assertEquals(ErrorCode.USER_BANNED.getCode(), ex.getCode());
+            assertTrue(ex.getMessage().contains("已注销"));
+        }
+
+        @Test
         @DisplayName("禁言用户(userState=1)允许登录")
         void mutedUser_canLogin() {
             User mutedUser = new User();
@@ -164,6 +198,30 @@ class UserServiceUnitTest extends MybatisPlusTestBase {
             UserService.LoginResult result = userService.loginByWechat("test_code_004", "test_app_id");
             assertNotNull(result);
             assertEquals("user003", result.user().getUserId());
+        }
+
+        @Test
+        @DisplayName("T2.9: 管理员用户(userType=9)登录时JWT角色为admin")
+        void adminUser_loginWithAdminRole() {
+            User adminUser = new User();
+            adminUser.setUserId("admin001");
+            adminUser.setOpenId("mock_open_id_test_code_admin");
+            adminUser.setUserState(0);
+            adminUser.setUserType(9); // 管理员
+            adminUser.setSchoolId(1);
+
+            doReturn(adminUser).when(userService).getOne(any(Wrapper.class));
+            when(userMapper.updateById(any(User.class))).thenReturn(1);
+            when(jwtUtils.generateAccessToken("admin001", "admin", 1L)).thenReturn("admin-access-token");
+            when(jwtUtils.generateRefreshToken("admin001")).thenReturn("admin-refresh-token");
+
+            UserService.LoginResult result = userService.loginByWechat("test_code_admin", "test_app_id");
+
+            assertNotNull(result);
+            assertEquals("admin-access-token", result.accessToken());
+            // 验证JWT使用admin角色而非硬编码的user
+            verify(jwtUtils).generateAccessToken("admin001", "admin", 1L);
+            verify(jwtUtils, never()).generateAccessToken("admin001", "user", 1L);
         }
 
         @Test
@@ -558,5 +616,101 @@ class UserServiceUnitTest extends MybatisPlusTestBase {
         assertDoesNotThrow(() -> userService.incrementHomepageView("user001"));
 
         verify(userMapper).update(isNull(), any());
+    }
+
+    // ==================== T2.4: deleteAccount ====================
+
+    @Nested
+    @DisplayName("T2.4: deleteAccount 账号注销")
+    class DeleteAccountTests {
+
+        @Test
+        @DisplayName("注销成功: PII字段全部匿名化，状态置为3(冷静期)")
+        void deleteAccount_success_piiAnonymized() {
+            User user = new User();
+            user.setUserId("user001");
+            user.setNickName("张三");
+            user.setPhone("13800138000");
+            user.setPhoneHash("hash123");
+            user.setPassword("bcrypt_hash");
+            user.setEmail("zhangsan@test.com");
+            user.setIdCardUrl("https://oss.com/idcard.jpg");
+            user.setStuNum("2024001");
+            user.setOpenId("wx_open_id_123");
+            user.setUnionId("wx_union_id_456");
+            user.setCity("南京");
+            user.setIntroduction("我是张三");
+            user.setLastIp("192.168.1.1");
+            user.setInviter("inviter001");
+            user.setUserState(0);
+
+            when(userMapper.selectById("user001")).thenReturn(user);
+            when(userMapper.updateById(any(User.class))).thenReturn(1);
+
+            userService.deleteAccount("user001");
+
+            // 验证PII字段已匿名化
+            assertEquals("已注销用户", user.getNickName());
+            assertNull(user.getPhone());
+            assertNull(user.getPhoneHash());
+            assertNull(user.getPassword());
+            assertNull(user.getEmail());
+            assertNull(user.getIdCardUrl());
+            assertNull(user.getStuNum());
+            assertNull(user.getOpenId());
+            assertNull(user.getUnionId());
+            assertNull(user.getCity());
+            assertNull(user.getIntroduction());
+            assertNull(user.getLastIp());
+            assertNull(user.getInviter());
+            // 状态置为3 = 注销冷静期
+            assertEquals(3, user.getUserState());
+        }
+
+        @Test
+        @DisplayName("用户不存在时抛出USER_NOT_FOUND")
+        void deleteAccount_userNotFound_throwsException() {
+            when(userMapper.selectById("unknown")).thenReturn(null);
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> userService.deleteAccount("unknown"));
+            assertEquals(ErrorCode.USER_NOT_FOUND.getCode(), ex.getCode());
+        }
+
+        @Test
+        @DisplayName("已注销用户(userState=3)再次注销时抛出异常")
+        void deleteAccount_alreadyPending_throwsException() {
+            User user = new User();
+            user.setUserId("user001");
+            user.setUserState(3); // 已在冷静期
+
+            when(userMapper.selectById("user001")).thenReturn(user);
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> userService.deleteAccount("user001"));
+            assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+        }
+
+        @Test
+        @DisplayName("已注销完成用户(userState=4)再次注销时抛出异常")
+        void deleteAccount_alreadyDeleted_throwsException() {
+            User user = new User();
+            user.setUserId("user001");
+            user.setUserState(4); // 已注销
+
+            when(userMapper.selectById("user001")).thenReturn(user);
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> userService.deleteAccount("user001"));
+            assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+        }
+
+        @Test
+        @DisplayName("空userId时抛出VALIDATION_ERROR")
+        void deleteAccount_emptyUserId_throwsException() {
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> userService.deleteAccount(""));
+            assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+        }
     }
 }

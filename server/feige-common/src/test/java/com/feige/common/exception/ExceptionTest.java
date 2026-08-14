@@ -1,0 +1,265 @@
+package com.feige.common.exception;
+
+import com.feige.common.result.ErrorCode;
+import jakarta.servlet.http.HttpServletRequest;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.validation.BindException;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+
+import com.feige.common.result.CommonResult;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+/**
+ * 异常处理综合单元测试
+ * 覆盖: BusinessException + GlobalExceptionHandler
+ */
+@Tag("unit")
+class ExceptionTest {
+
+    @Nested
+    @DisplayName("BusinessException 业务异常")
+    class BusinessExceptionTest {
+
+        @Test
+        @DisplayName("构造-ErrorCode参数正确设置code和errorCode")
+        void constructor_errorCode_correctFields() {
+            BusinessException ex = new BusinessException(ErrorCode.NOT_FOUND);
+            assertEquals(ErrorCode.NOT_FOUND.getCode(), ex.getCode());
+            assertEquals(ErrorCode.NOT_FOUND, ex.getErrorCode());
+            assertEquals(ErrorCode.NOT_FOUND.getMessage(), ex.getMessage());
+        }
+
+        @Test
+        @DisplayName("构造-ErrorCode+自定义message")
+        void constructor_errorCodeAndMessage_correctFields() {
+            BusinessException ex = new BusinessException(ErrorCode.VALIDATION_ERROR, "参数name不能为空");
+            assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+            assertEquals("参数name不能为空", ex.getMessage());
+        }
+
+        @Test
+        @DisplayName("构造-int code + message")
+        void constructor_intCodeAndMessage_correctFields() {
+            BusinessException ex = new BusinessException(404, "资源不存在");
+            assertEquals(404, ex.getCode());
+            assertEquals("资源不存在", ex.getMessage());
+        }
+
+        @Test
+        @DisplayName("构造-ErrorCode+message+cause保留原始异常")
+        void constructor_withCause_preservesCause() {
+            Throwable cause = new RuntimeException("DB连接失败");
+            BusinessException ex = new BusinessException(ErrorCode.SYSTEM_ERROR, "系统异常", cause);
+            assertEquals(ErrorCode.SYSTEM_ERROR.getCode(), ex.getCode());
+            assertSame(cause, ex.getCause());
+        }
+
+        @Test
+        @DisplayName("构造-int code+message+cause")
+        void constructor_intCodeWithCause_preservesCause() {
+            Throwable cause = new RuntimeException("Redis故障");
+            BusinessException ex = new BusinessException(500, "系统异常", cause);
+            assertEquals(500, ex.getCode());
+            assertSame(cause, ex.getCause());
+        }
+
+        @Test
+        @DisplayName("getCode-返回正确的错误码")
+        void getCode_returnsCorrectCode() {
+            BusinessException ex = new BusinessException(ErrorCode.USER_BANNED);
+            assertEquals(ErrorCode.USER_BANNED.getCode(), ex.getCode());
+        }
+
+        @Test
+        @DisplayName("getErrorCode-返回正确的ErrorCode枚举")
+        void getErrorCode_returnsCorrectEnum() {
+            BusinessException ex = new BusinessException(ErrorCode.FORBIDDEN);
+            assertEquals(ErrorCode.FORBIDDEN, ex.getErrorCode());
+        }
+    }
+
+    @Nested
+    @DisplayName("GlobalExceptionHandler 全局异常处理器")
+    class GlobalExceptionHandlerTest {
+
+        private GlobalExceptionHandler handler;
+
+        @BeforeEach
+        void setUp() {
+            handler = new GlobalExceptionHandler();
+        }
+
+        @Test
+        @DisplayName("handleBusinessException-返回正确HTTP状态码和traceId")
+        void handleBusinessException_correctHttpStatusAndTraceId() {
+            HttpServletRequest mockRequest = mock(HttpServletRequest.class);
+            when(mockRequest.getRequestURI()).thenReturn("/api/test");
+
+            BusinessException ex = new BusinessException(ErrorCode.NOT_FOUND);
+            ResponseEntity<CommonResult<?>> response = handler.handleBusinessException(ex, mockRequest);
+
+            assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+            assertNotNull(response.getHeaders().get("X-Trace-Id"));
+            assertEquals(ErrorCode.NOT_FOUND.getCode(), response.getBody().getCode());
+        }
+
+        @Test
+        @DisplayName("handleBusinessException-USER_BANNED返回403")
+        void handleBusinessException_userBanned_returns403() {
+            HttpServletRequest mockRequest = mock(HttpServletRequest.class);
+            when(mockRequest.getRequestURI()).thenReturn("/api/test");
+
+            BusinessException ex = new BusinessException(ErrorCode.USER_BANNED);
+            ResponseEntity<CommonResult<?>> response = handler.handleBusinessException(ex, mockRequest);
+
+            assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode());
+        }
+
+        @Test
+        @DisplayName("handleBusinessException-TOKEN_INVALID返回401")
+        void handleBusinessException_tokenInvalid_returns401() {
+            HttpServletRequest mockRequest = mock(HttpServletRequest.class);
+            when(mockRequest.getRequestURI()).thenReturn("/api/test");
+
+            BusinessException ex = new BusinessException(ErrorCode.TOKEN_INVALID);
+            ResponseEntity<CommonResult<?>> response = handler.handleBusinessException(ex, mockRequest);
+
+            assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
+        }
+
+        @Test
+        @DisplayName("handleBusinessException-SYSTEM_ERROR返回500")
+        void handleBusinessException_systemError_returns500() {
+            HttpServletRequest mockRequest = mock(HttpServletRequest.class);
+            when(mockRequest.getRequestURI()).thenReturn("/api/test");
+
+            BusinessException ex = new BusinessException(ErrorCode.SYSTEM_ERROR);
+            ResponseEntity<CommonResult<?>> response = handler.handleBusinessException(ex, mockRequest);
+
+            assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
+        }
+
+        @Test
+        @DisplayName("handleBusinessException-未知code返回500")
+        void handleBusinessException_unknownCode_returns500() {
+            HttpServletRequest mockRequest = mock(HttpServletRequest.class);
+            when(mockRequest.getRequestURI()).thenReturn("/api/test");
+
+            BusinessException ex = new BusinessException(99999, "未知错误");
+            ResponseEntity<CommonResult<?>> response = handler.handleBusinessException(ex, mockRequest);
+
+            assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
+        }
+
+        @Test
+        @DisplayName("handleBusinessException-HTTP标准码直接映射")
+        void handleBusinessException_httpStandardCode_mapped() {
+            HttpServletRequest mockRequest = mock(HttpServletRequest.class);
+            when(mockRequest.getRequestURI()).thenReturn("/api/test");
+
+            BusinessException ex = new BusinessException(404, "Not Found");
+            ResponseEntity<CommonResult<?>> response = handler.handleBusinessException(ex, mockRequest);
+
+            assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+        }
+
+        @Test
+        @DisplayName("handleNullPointerException-返回500和系统错误消息")
+        void handleNullPointerException_returns500() {
+            HttpServletRequest mockRequest = mock(HttpServletRequest.class);
+            when(mockRequest.getRequestURI()).thenReturn("/api/test");
+
+            NullPointerException ex = new NullPointerException("null ref");
+            CommonResult<?> result = handler.handleNullPointerException(ex, mockRequest);
+
+            assertEquals(ErrorCode.SYSTEM_ERROR.getCode(), result.getCode());
+        }
+
+        @Test
+        @DisplayName("handleException-未知异常返回500")
+        void handleException_unknownException_returns500() {
+            HttpServletRequest mockRequest = mock(HttpServletRequest.class);
+            when(mockRequest.getRequestURI()).thenReturn("/api/test");
+
+            Exception ex = new RuntimeException("未知异常");
+            CommonResult<?> result = handler.handleException(ex, mockRequest);
+
+            assertEquals(ErrorCode.SYSTEM_ERROR.getCode(), result.getCode());
+        }
+
+        @Test
+        @DisplayName("handleException-SocketTimeoutException降级处理")
+        void handleException_socketTimeout_handledGracefully() {
+            HttpServletRequest mockRequest = mock(HttpServletRequest.class);
+            when(mockRequest.getRequestURI()).thenReturn("/api/test");
+
+            Exception ex = new java.net.SocketTimeoutException("超时");
+            CommonResult<?> result = handler.handleException(ex, mockRequest);
+
+            assertEquals(ErrorCode.SYSTEM_ERROR.getCode(), result.getCode());
+        }
+
+        @Test
+        @DisplayName("handleIllegalArgumentException-返回400")
+        void handleIllegalArgumentException_returns400() {
+            IllegalArgumentException ex = new IllegalArgumentException("参数非法");
+            CommonResult<?> result = handler.handleIllegalArgumentException(ex);
+            assertEquals(ErrorCode.BAD_REQUEST.getCode(), result.getCode());
+        }
+
+        @Test
+        @DisplayName("handleDuplicateKeyException-返回409")
+        void handleDuplicateKeyException_returns409() {
+            org.springframework.dao.DuplicateKeyException ex =
+                    new org.springframework.dao.DuplicateKeyException("Duplicate key");
+            CommonResult<?> result = handler.handleDuplicateKeyException(ex);
+            assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), result.getCode());
+        }
+
+        @Test
+        @DisplayName("handleAuthenticationException-返回401")
+        void handleAuthenticationException_returns401() {
+            org.springframework.security.core.AuthenticationException ex =
+                    new org.springframework.security.core.AuthenticationException("认证失败") {};
+            CommonResult<?> result = handler.handleAuthenticationException(ex);
+            assertEquals(ErrorCode.UNAUTHORIZED.getCode(), result.getCode());
+        }
+
+        @Test
+        @DisplayName("handleAccessDeniedException-返回403")
+        void handleAccessDeniedException_returns403() {
+            org.springframework.security.access.AccessDeniedException ex =
+                    new org.springframework.security.access.AccessDeniedException("无权限");
+            CommonResult<?> result = handler.handleAccessDeniedException(ex);
+            assertEquals(ErrorCode.FORBIDDEN.getCode(), result.getCode());
+        }
+
+        @Test
+        @DisplayName("handleMissingParam-返回400")
+        void handleMissingParam_returns400() {
+            org.springframework.web.bind.MissingServletRequestParameterException ex =
+                    new org.springframework.web.bind.MissingServletRequestParameterException("page", "int");
+            CommonResult<?> result = handler.handleMissingParam(ex);
+            assertEquals(ErrorCode.BAD_REQUEST.getCode(), result.getCode());
+        }
+
+        @Test
+        @DisplayName("handleMethodNotAllowed-返回405")
+        void handleMethodNotAllowed_returns405() {
+            org.springframework.web.HttpRequestMethodNotSupportedException ex =
+                    new org.springframework.web.HttpRequestMethodNotSupportedException("DELETE");
+            CommonResult<?> result = handler.handleMethodNotAllowed(ex);
+            assertEquals(ErrorCode.METHOD_NOT_ALLOWED.getCode(), result.getCode());
+        }
+    }
+}

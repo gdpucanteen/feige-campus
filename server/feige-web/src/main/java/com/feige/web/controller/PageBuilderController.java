@@ -40,8 +40,13 @@ public class PageBuilderController {
 
     @PostMapping("/save")
     @Operation(summary = "保存页面")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "page-builder-save")
     public CommonResult<PageTemplate> save(@Valid @RequestBody SavePageRequest request, HttpServletRequest httpRequest) {
         requireAdmin(httpRequest);
+        // B18修复: 限制页面配置JSON大小，防止超大JSON导致数据库膨胀
+        if (request.getSchema() != null && request.getSchema().length() > 500_000) {
+            throw new com.feige.common.exception.BusinessException(com.feige.common.result.ErrorCode.VALIDATION_ERROR, "页面配置过大，请限制在500KB以内");
+        }
         PageTemplate pageTemplate = new PageTemplate()
                 .setId(request.getId())
                 .setPageName(request.getPageName())
@@ -54,6 +59,7 @@ public class PageBuilderController {
 
     @DeleteMapping("/{id}")
     @Operation(summary = "删除页面")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "page-builder-delete")
     public CommonResult<Void> delete(@PathVariable Long id, HttpServletRequest httpRequest) {
         requireAdmin(httpRequest);
         pageTemplateService.deleteById(id);
@@ -62,6 +68,7 @@ public class PageBuilderController {
 
     @PostMapping("/{id}/publish")
     @Operation(summary = "发布页面 — 发布后小程序即时生效")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "page-builder-publish")
     public CommonResult<Void> publish(@PathVariable Long id, HttpServletRequest httpRequest) {
         requireAdmin(httpRequest);
         pageTemplateService.publish(id);
@@ -82,7 +89,9 @@ public class PageBuilderController {
     @Accessors(chain = true)
     public static class SavePageRequest {
         private Long id;
+        @jakarta.validation.constraints.Size(max = 100, message = "页面名称不能超过100字")
         private String pageName;
+        @jakarta.validation.constraints.Size(max = 100, message = "页面key不能超过100字")
         private String pageKey;
         private Integer pageType;
         private String schema;

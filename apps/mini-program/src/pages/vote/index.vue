@@ -35,6 +35,8 @@
               {{ d === 1 ? t('一天') : d + '天' }}
             </view>
           </view>
+          <!-- AJ1: 倍计时显示 -->
+          <text class="vote-config__expire-hint">⏱ {{ t('截止时间') }}: {{ getExpireDate() }}</text>
         </view>
 
         <button
@@ -83,6 +85,13 @@ useLoad((options) => {
 })
 
 const canProceed = computed(() => title.value && voteOptions[0]?.value && voteOptions[1]?.value)
+
+// AJ1: 计算截止日期
+const getExpireDate = () => {
+  const d = new Date()
+  d.setDate(d.getDate() + expireDays.value)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
 
 const addOption = () => voteOptions.push({ value: '' })
 const removeOption = (index: number) => voteOptions.splice(index, 1)
@@ -141,6 +150,7 @@ const handleSubmit = async () => {
   &__add { display: flex; align-items: center; justify-content: center; border: 2rpx dashed #d9d9d9; border-radius: 12rpx; padding: 20rpx; color: #4f46e5; }
   &__add-icon { font-size: 36rpx; margin-right: 8rpx; }
   &__label { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
+  &__expire-hint { font-size: 24rpx; color: #999; margin-top: 12rpx; display: block; }
   &__choices { display: flex; flex-wrap: wrap; gap: 16rpx; }
   &__choice { padding: 16rpx 32rpx; background: #f5f5f5; border-radius: 12rpx; font-size: 26rpx; color: #666; }
   &__choice.active { background: #4f46e5; color: #fff; }

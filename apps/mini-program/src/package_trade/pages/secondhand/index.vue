@@ -27,7 +27,15 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 const auth = useAuthStore()
 
-const list = ref<any[]>([])
+interface SecondhandItem {
+  id: string
+  orderImg?: string
+  orderTitle?: string
+  orderCost?: number | string
+  orderKind?: string
+}
+
+const list = ref<SecondhandItem[]>([])
 const page = ref(1)
 const hasMore = ref(true)
 const loading = ref(false)

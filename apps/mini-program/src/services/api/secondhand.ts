@@ -27,7 +27,7 @@ export const secondhandApi = {
   list: (params: Record<string, string | number | boolean | undefined>) =>
     request<PageResult<unknown>>({ url: '/v1/secondhand', params }),
   detail: (id: string) =>
-    request<SecondhandVO>({ url: `/v1/secondhand/${id}` }),
+    request<SecondhandOrderResult>({ url: `/v1/secondhand/${id}` }),
   publish: (data: Record<string, unknown>) =>
     request({ url: '/v1/secondhand', method: 'POST', data }),
   updateStatus: (id: string, status: number) =>

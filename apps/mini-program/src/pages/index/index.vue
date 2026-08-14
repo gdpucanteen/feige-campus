@@ -1,6 +1,31 @@
 <template>
   <view class="index-page">
     <CustomNavBar :title="t('肥哥校园')" transparent />
+    <!-- 搜索入口 -->
+    <view class="index-page__search" @tap="goSearch">
+      <text class="index-page__search-icon">🔍</text>
+      <text class="index-page__search-placeholder">{{ t('搜索帖子、话题...') }}</text>
+    </view>
+
+    <!-- AG1: 快捷入口 -->
+    <view class="index-page__quick-entry">
+      <view class="index-page__quick-item" @tap="goQuickEntry('publish')">
+        <text class="index-page__quick-icon">📝</text>
+        <text class="index-page__quick-label">{{ t('发帖') }}</text>
+      </view>
+      <view class="index-page__quick-item" @tap="goQuickEntry('vote')">
+        <text class="index-page__quick-icon">📊</text>
+        <text class="index-page__quick-label">{{ t('投票') }}</text>
+      </view>
+      <view class="index-page__quick-item" @tap="goQuickEntry('errand')">
+        <text class="index-page__quick-icon">🏃</text>
+        <text class="index-page__quick-label">{{ t('跑腿') }}</text>
+      </view>
+      <view class="index-page__quick-item" @tap="goQuickEntry('checkin')">
+        <text class="index-page__quick-icon">📅</text>
+        <text class="index-page__quick-label">{{ t('签到') }}</text>
+      </view>
+    </view>
 
     <!-- 排序选项 -->
     <view class="index-page__tabs">
@@ -9,50 +34,85 @@
         @tap="handleSort(tab.value)">{{ tab.label }}</text>
     </view>
 
-    <!-- 帖子瀑布流 -->
-    <scroll-view v-if="contents.length > 0" scroll-y class="index-page__scroll" @scrolltolower="handleLoadMore">
+    <!-- 热门话题横栏 -->
+    <scroll-view v-if="hotTopics.length > 0" scroll-x class="index-page__topics" show-scrollbar="false">
+      <view class="index-page__topics-inner">
+        <text
+          :class="['index-page__topic-chip', { 'index-page__topic-chip--active': selectedTopic === '' }]"
+          @tap="handleSelectTopic('')"
+        >{{ t('全部') }}</text>
+        <text
+          v-for="topic in hotTopics"
+          :key="topic"
+          :class="['index-page__topic-chip', { 'index-page__topic-chip--active': selectedTopic === topic }]"
+          @tap="handleSelectTopic(topic)"
+        >#{{ topic }}</text>
+      </view>
+    </scroll-view>
+
+    <!-- AB1: 话题广场入口 -->
+    <view v-if="hotTopics.length > 0" class="index-page__topic-square" @tap="goTopicSquare">
+      <text class="index-page__topic-square-icon">🏷️</text>
+      <text class="index-page__topic-square-text">{{ t('话题广场') }}</text>
+      <text class="index-page__topic-square-arrow">›</text>
+    </view>
+
+    <!-- 自定义下拉刷新动画 -->
+    <view v-if="refreshing" class="index-page__refreshing">
+      <view class="index-page__refreshing-icon">⟳</view>
+      <text class="index-page__refreshing-text">{{ t('正在刷新...') }}</text>
+    </view>
+
+    <!-- 骨架屏 -->
+    <view v-if="loading" class="index-page__skeleton">
+      <Skeleton :loading="true" type="post-list" :count="4" />
+    </view>
+
+    <!-- 帖子瀑布流（CSS columns 自动分栏，避免 JS 分栏高度不均衡） -->
+    <scroll-view v-else-if="contents.length > 0" scroll-y class="index-page__scroll" :lower-threshold="300" @scrolltolower="handleLoadMore">
       <view class="index-page__waterfall">
-        <view class="index-page__column">
-          <PostCard v-for="item in leftColumn" :key="item.contentId" :content="item"
-            @like="(id: string) => handleLike(id)" @collect="(id: string) => handleCollect(id)" />
-        </view>
-        <view class="index-page__column">
-          <PostCard v-for="item in rightColumn" :key="item.contentId" :content="item"
-            @like="(id: string) => handleLike(id)" @collect="(id: string) => handleCollect(id)" />
-        </view>
+        <PostCard v-for="item in contents" :key="item.contentId" :content="item"
+          @like="(id: string) => handleLike(id)" @collect="(id: string) => handleCollect(id)" />
       </view>
       <view v-if="hasMore" class="index-page__loading"><text>加载中...</text></view>
       <view v-else class="index-page__end"><text>没有更多了~</text></view>
+      <!-- IntersectionObserver 哨兵元素 -->
+      <view id="load-more-sentinel" class="index-page__sentinel" />
     </scroll-view>
 
-    <!-- 空状态 / 加载中 -->
-    <view v-else-if="loading" class="index-page__empty">
-      <text style="font-size: 80rpx">⏳</text>
-      <text class="index-page__empty-text">加载中...</text>
-    </view>
-    <view v-else class="index-page__empty">
-      <text style="font-size: 80rpx">📭</text>
-      <text class="index-page__empty-text">{{ t('还没有帖子，快来发第一帖吧！') }}</text>
-    </view>
+    <!-- 空状态 -->
+    <EmptyState v-else type="post" :text="t('还没有帖子，快来发第一帖吧！')" :action-text="t('去发帖')" @action="goPublish" />
 
     <!-- 浮动发帖按钮 -->
     <view class="index-page__fab" @tap="goPublish">
       <text style="font-size: 48rpx">✏️</text>
     </view>
+
+    <!-- 首次使用引导 -->
+    <OnboardingOverlay @finish="onOnboardingFinish" />
   </view>
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, onUnmounted } from 'vue'
 import Taro, { usePullDownRefresh, useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import PostCard from '@/components/PostCard.vue'
+import Skeleton from '@/components/Skeleton.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import OnboardingOverlay from '@/components/OnboardingOverlay.vue'
 import { contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useRecommend } from '@/composables/useRecommend'
+import { useAnalytics } from '@/composables/useAnalytics'
+import { useNetworkStatus } from '@/composables/useNetworkStatus'
 import './index.scss'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
+const { trackInterest, recommendSort } = useRecommend()
+const { trackPageView, trackInteraction, startPageTimer, endPageTimer } = useAnalytics()
+const { isOnline, showOfflineToast } = useNetworkStatus()
 // 首页帖子列表数据结构（匹配后端实际返回字段）
 interface HomeContentItem {
   contentId: string
@@ -75,25 +135,36 @@ const auth = useAuthStore()
 
 const contents = ref<HomeContentItem[]>([])
 const loading = ref(true)
+const refreshing = ref(false)
 const page = ref(1)
 const hasMore = ref(true)
 const sort = ref<'latest' | 'hottest'>('latest')
+const hotTopics = ref<string[]>([])
+const selectedTopic = ref('')
 
 const tabs = [
   { label: t('最新'), value: 'latest' as const },
   { label: t('热门'), value: 'hottest' as const },
 ]
 
-const leftColumn = computed(() => contents.value.filter((_, i) => i % 2 === 0))
-const rightColumn = computed(() => contents.value.filter((_, i) => i % 2 === 1))
-
 const loadData = async (pageNum = 1, sortType = sort.value) => {
   if (pageNum === 1) loading.value = true
   try {
-    const res = await contentApi.getHome({ page: pageNum, pageSize: 10, schoolId: auth.schoolId, requestType: sortType === 'hottest' ? 'hot' : '' })
-    const list = res.list as unknown as HomeContentItem[]
-    contents.value = pageNum === 1 ? list : [...contents.value, ...list]
-    hasMore.value = res.hasMore
+    // 话题筛选优先
+    if (selectedTopic.value) {
+      const res = await contentApi.searchByTopic(selectedTopic.value, pageNum, 10)
+      const list = res.list as unknown as HomeContentItem[]
+      // 推荐排序: 「最新」模式下使用推荐算法排序
+      const sorted = sortType === 'latest' ? recommendSort(list) : list
+      contents.value = pageNum === 1 ? sorted : [...contents.value, ...sorted]
+      hasMore.value = res.hasMore
+    } else {
+      const res = await contentApi.getHome({ page: pageNum, pageSize: 10, schoolId: auth.schoolId, requestType: sortType === 'hottest' ? 'hot' : '' })
+      const list = res.list as unknown as HomeContentItem[]
+      const sorted = sortType === 'latest' ? recommendSort(list) : list
+      contents.value = pageNum === 1 ? sorted : [...contents.value, ...sorted]
+      hasMore.value = res.hasMore
+    }
     page.value = pageNum
   } catch {
     Taro.showToast({ title: t('加载失败'), icon: 'none' })
@@ -103,8 +174,40 @@ const loadData = async (pageNum = 1, sortType = sort.value) => {
   }
 }
 
-usePullDownRefresh(() => { Taro.vibrateShort({ type: 'light' }); loadData(1, sort.value) })
-useLoad(() => loadData(1, 'latest'))
+usePullDownRefresh(() => {
+  Taro.vibrateShort({ type: 'light' })
+  refreshing.value = true
+  loadData(1, sort.value).finally(() => { refreshing.value = false })
+})
+
+// IntersectionObserver 无限滚动优化
+let scrollObserver: Taro.IntersectionObserver | null = null
+const setupObserver = () => {
+  if (scrollObserver) scrollObserver.disconnect()
+  scrollObserver = Taro.createIntersectionObserver({ thresholds: [0], observeAll: false })
+  scrollObserver.relativeToViewport({ bottom: 300 }).observe('#load-more-sentinel', (res) => {
+    if ((res.intersectionRatio ?? 0) > 0 && !loading.value && hasMore.value) {
+      handleLoadMore()
+    }
+  })
+}
+
+useLoad(async () => {
+  startPageTimer('index')
+  trackPageView('index')
+  // 加载热门话题
+  try { hotTopics.value = await contentApi.getHotTopics(10) } catch { /* ignore */ }
+  await loadData(1, 'latest')
+  // 延迟设置观察者，确保 DOM 已渲染
+  setTimeout(setupObserver, 500)
+  endPageTimer('index')
+  // 网络状态检查
+  if (!isOnline.value) showOfflineToast()
+})
+
+onUnmounted(() => {
+  if (scrollObserver) { scrollObserver.disconnect(); scrollObserver = null }
+})
 
 // M16修复: 添加防抖锁，防止快速多次触发 loadMore
 let loadMoreLock = false
@@ -116,33 +219,101 @@ const handleLoadMore = () => {
     setTimeout(() => { loadMoreLock = false }, 300)
   })
 }
-const handleSort = (s: 'latest' | 'hottest') => { sort.value = s; loadData(1, s) }
+const handleSort = (s: 'latest' | 'hottest') => { sort.value = s; trackInteraction('sort_change', { sort: s }); loadData(1, s) }
+const handleSelectTopic = (topic: string) => {
+  selectedTopic.value = topic
+  loadData(1)
+}
 const handleLike = (id: string) => {
-  // PostCard内部已调用API并更新了自身props，这里同步更新列表数据
   const item = contents.value.find(c => c.contentId === id)
   if (item) {
-    // PostCard已直接修改了item的isLiked和upNum，Vue3响应式会自动触发更新
-    // 这里不需要额外操作，但保留回调以便未来扩展
+    trackInterest('like', { plateName: item.plateName, nickName: item.nickName })
   }
 }
-const handleCollect = (_id: string) => {
-  // B6修复: PostCard内部已调用API并更新了自身状态，这里保留回调以便未来扩展（如收藏列表同步）
+const handleCollect = (id: string) => {
+  const item = contents.value.find(c => c.contentId === id)
+  if (item) {
+    trackInterest('collect', { plateName: item.plateName, nickName: item.nickName })
+  }
 }
 const goPublish = () => Taro.navigateTo({ url: '/pages/publish/index' })
+const goSearch = () => Taro.navigateTo({ url: '/pages/search/index' })
+
+// AG1: 快捷入口
+const goQuickEntry = (type: string) => {
+  const routes: Record<string, string> = {
+    publish: '/pages/publish/index',
+    vote: '/pages/vote/index',
+    errand: '/pages/errand/index',
+    checkin: '/pages/check-in/index',
+  }
+  const route = routes[type]
+  if (route) {
+    Taro.navigateTo({ url: route })
+  }
+}
+
+// AB1: 话题广场
+const goTopicSquare = () => {
+  Taro.navigateTo({ url: '/pages/search/index?tab=topic' })
+}
+const onOnboardingFinish = () => { Taro.showToast({ title: t('欢迎来到肥哥校园！'), icon: 'none', duration: 1500 }) }
 </script>
 
 <style lang="scss">
 .index-page {
   min-height: 100vh; background: #f5f5f5;
   &__tabs { display: flex; padding: 16rpx 24rpx; gap: 32rpx; background: #fff; }
+  &__search { display: flex; align-items: center; gap: 8rpx; margin: 16rpx 24rpx 0; height: 64rpx; background: #fff; border-radius: 32rpx; padding: 0 24rpx; }
+  &__search-icon { font-size: 28rpx; }
+  &__search-placeholder { font-size: 26rpx; color: #ccc; }
+  /* AG1: 快捷入口 */
+  &__quick-entry { display: flex; justify-content: space-around; padding: 20rpx 24rpx; background: #fff; margin-top: 12rpx; }
+  &__quick-item { display: flex; flex-direction: column; align-items: center; gap: 8rpx; }
+  &__quick-icon { font-size: 44rpx; }
+  &__quick-label { font-size: 22rpx; color: #666; }
   &__tab { font-size: 28rpx; color: #999; padding: 8rpx 0; position: relative; }
   &__tab--active { color: #4f46e5; font-weight: 600; &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 40rpx; height: 4rpx; background: #4f46e5; border-radius: 2rpx; } }
+  &__topics { white-space: nowrap; background: #fff; padding: 12rpx 0; border-bottom: 1rpx solid #f0f0f0; }
+  &__topics-inner { display: inline-flex; gap: 12rpx; padding: 0 24rpx; }
+  &__topic-square { display: flex; align-items: center; padding: 16rpx 24rpx; background: #fff; border-bottom: 1rpx solid #f0f0f0; }
+  &__topic-square-icon { font-size: 32rpx; margin-right: 12rpx; }
+  &__topic-square-text { flex: 1; font-size: 26rpx; color: #4f46e5; font-weight: 500; }
+  &__topic-square-arrow { font-size: 32rpx; color: #ccc; }
+  &__topic-chip { display: inline-block; padding: 8rpx 24rpx; font-size: 24rpx; color: #666; background: #f5f5f5; border-radius: 20rpx; white-space: nowrap; }
+  &__topic-chip--active { color: #fff; background: #4f46e5; font-weight: 600; }
   &__scroll { height: calc(100vh - 180rpx); }
-  &__waterfall { display: flex; gap: 16rpx; padding: 16rpx; }
-  &__column { flex: 1; display: flex; flex-direction: column; gap: 16rpx; }
+  &__skeleton { padding: 16rpx; }
+  &__waterfall { column-count: 2; column-gap: 16rpx; padding: 16rpx; }
+  /* PostCard 在瀑布流中避免被分栏截断 */
+  &__waterfall > :deep(.post-card) { break-inside: avoid; margin-bottom: 16rpx; display: inline-block; width: 100%; }
   &__loading, &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: #ccc; }
+  &__sentinel { height: 1rpx; }
+  &__refreshing { display: flex; align-items: center; justify-content: center; gap: 12rpx; padding: 16rpx; background: #fff; }
+  &__refreshing-icon { font-size: 32rpx; color: #4f46e5; animation: index-refresh-spin 0.6s linear infinite; display: inline-block; }
+  &__refreshing-text { font-size: 24rpx; color: #999; }
   &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; }
   &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
   &__fab { position: fixed; right: 32rpx; bottom: 120rpx; width: 100rpx; height: 100rpx; background: #4f46e5; border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 8rpx 24rpx rgba(79,70,229,0.4); z-index: 100; }
+}
+
+@keyframes index-refresh-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-color-scheme: dark) {
+  .index-page {
+    background: #121212;
+    &__tabs { background: #1e1e1e; }
+    &__search { background: #1e1e1e; }
+    &__search-placeholder { color: #555; }
+    &__tab { color: #666; }
+    &__topics { background: #1e1e1e; border-bottom-color: #333; }
+    &__topic-chip { color: #aaa; background: #2a2a2a; }
+    &__refreshing { background: #1e1e1e; }
+    &__refreshing-icon { color: #818cf8; }
+    &__refreshing-text { color: #888; }
+  }
 }
 </style>

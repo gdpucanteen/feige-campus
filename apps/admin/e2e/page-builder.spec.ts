@@ -17,112 +17,67 @@ import { test, expect, type Page } from '@playwright/test'
 
 async function mockLogin(page: Page) {
   await page.addInitScript(() => {
-    localStorage.setItem('token', 'mock-admin-token')
-    localStorage.setItem('role', 'admin')
-    localStorage.setItem('userId', 'mock-admin-id')
+    sessionStorage.setItem('admin_token', 'mock-admin-token')
+    localStorage.setItem('admin_role', 'admin')
+    localStorage.setItem('admin_user_id', 'mock-admin-id')
+    localStorage.setItem('admin_user', 'admin')
+    localStorage.setItem('admin_school_id', '1')
   })
 }
 
 async function mockPageBuilderApi(page: Page) {
-  // 拦截页面列表 API — 实际路径 /v1/page-builder/list
-  await page.route('**/v1/page-builder/list**', (route) => {
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        code: 200,
-        message: 'success',
-        data: [
-          { id: 'page-1', pageName: '首页装修', pageKey: 'home', pageType: 0, status: 1, updateTime: '2024-07-20 10:00:00' },
-          { id: 'page-2', pageName: '活动页', pageKey: 'activity', pageType: 2, status: 0, updateTime: '2024-07-20 11:00:00' },
-        ],
-      }),
-    })
-  })
-
-  // 拦截保存 API — 实际路径 /v1/page-builder/save
-  await page.route('**/v1/page-builder/save**', (route) => {
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        code: 200,
-        message: 'success',
-        data: { id: 'new-page-id' },
-      }),
-    })
-  })
-
-  // 拦截发布 API — 实际路径 /v1/page-builder/{id}/publish
-  await page.route('**/v1/page-builder/*/publish**', (route) => {
-    route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({ code: 200, message: 'success', data: true }),
-    })
-  })
-
-  // 拦截页面详情 API — 实际路径 /v1/page-builder/{id} (GET)
-  // 拦截删除 API — 实际路径 /v1/page-builder/{id} (DELETE)
-  await page.route('**/v1/page-builder/*', (route) => {
+  // 单一通配 route，按 URL 返回不同数据（避免多 route 注册顺序问题）
+  await page.route(/\/v1\//, (route) => {
+    const url = route.request().url()
     const method = route.request().method()
-    if (method === 'DELETE') {
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ code: 200, message: 'success', data: true }),
-      })
-    } else if (method === 'GET') {
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          code: 200,
-          message: 'success',
-          data: {
-            id: 'page-1',
-            pageName: '测试页面',
-            pageKey: 'test',
-            pageType: 0,
-            status: 0,
-            schema: JSON.stringify([
-              { id: 'block_1', type: 'title', props: { content: '测试标题', fontSize: 20, color: '#333' } },
-              { id: 'block_2', type: 'text', props: { content: '这是一段测试文本', fontSize: 14, color: '#666' } },
-            ]),
-          },
-        }),
-      })
-    } else {
-      route.continue()
-    }
-  })
+    let data: unknown = { list: [], total: 0 }
 
-  // 拦截其他 API — 返回空数据避免网络错误
-  await page.route('**/api/**', (route) => {
-    const url = route.request().url()
-    if (!url.includes('page-builder')) {
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ code: 200, message: 'success', data: {} }),
-      })
-    } else {
-      route.continue()
+    if (url.includes('/page-builder/list')) {
+      // 页面列表 API
+      data = [
+        { id: 'page-1', pageName: '首页装修', pageKey: 'home', pageType: 0, status: 1, updateTime: '2024-07-20 10:00:00' },
+        { id: 'page-2', pageName: '活动页', pageKey: 'activity', pageType: 2, status: 0, updateTime: '2024-07-20 11:00:00' },
+      ]
+    } else if (url.includes('/page-builder/save')) {
+      // 保存 API
+      data = { id: 'new-page-id' }
+    } else if (url.includes('/publish')) {
+      // 发布 API
+      data = true
+    } else if (url.match(/\/page-builder\/[^/]+$/)) {
+      // 页面详情或删除 API — /v1/page-builder/{id}
+      if (method === 'DELETE') {
+        data = true
+      } else if (method === 'GET') {
+        data = {
+          id: 'page-1',
+          pageName: '测试页面',
+          pageKey: 'test',
+          pageType: 0,
+          status: 0,
+          schema: JSON.stringify([
+            { id: 'block_1', type: 'title', props: { content: '测试标题', fontSize: 20, color: '#333' } },
+            { id: 'block_2', type: 'text', props: { content: '这是一段测试文本', fontSize: 14, color: '#666' } },
+          ]),
+        }
+      } else {
+        data = true
+      }
+    } else if (url.includes('/dashboard/stats')) {
+      data = { dau: 0, todayPosts: 0, todayComments: 0, todayRevenue: 0, totalUsers: 0, totalPosts: 0 }
+    } else if (url.includes('/dashboard/trend')) {
+      data = { dates: [], posts: [], comments: [], newUsers: [] }
+    } else if (url.includes('/dashboard/plate-distribution')) {
+      data = []
+    } else if (url.includes('/remind/unread')) {
+      data = 0
     }
-  })
 
-  // 兜底: 拦截非 /api 前缀的请求
-  await page.route('**/v1/**', (route) => {
-    const url = route.request().url()
-    if (!url.includes('page-builder')) {
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ code: 200, message: 'success', data: {} }),
-      })
-    } else {
-      route.continue()
-    }
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ code: 200, message: 'success', data }),
+    })
   })
 }
 
@@ -298,8 +253,8 @@ test.describe('编辑器画布', () => {
 
     const initialCount = await page.locator('.canvas-block').count()
 
-    // 点击复制按钮
-    await block.locator('.block-action:has(.el-icon)').nth(3).click()
+    // 点击复制按钮（通过 title 属性定位）
+    await block.locator('.block-action[title="复制"]').click()
     await page.waitForTimeout(300)
 
     const finalCount = await page.locator('.canvas-block').count()

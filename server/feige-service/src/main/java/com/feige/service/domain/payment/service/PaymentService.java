@@ -7,25 +7,51 @@ import java.math.BigDecimal;
 
 /**
  * 支付服务接口
- * 对齐旧系统 PaymentService 核心功能
+ *
+ * P1-T1.1: createPayment 替代 paymentByMiniApp，金额服务端为准
+ * P1-T1.2: 退款增加业务状态校验
+ * P1-T1.3: 充值入账失败落补偿表
+ * P1-T1.7: 赞赏结算到作者钱包
  */
 public interface PaymentService extends IService<PayRecord> {
 
     /**
-     * 小程序支付（跑腿/二手等通用支付）
+     * P1-T1.1: 创建支付（金额服务端为准）
+     * 对于有商品价格的业务（SECONDHAND），金额从服务端查询，忽略clientAmount
+     * 对于用户指定金额的业务（RECHARGE/ADMIRE），使用clientAmount并校验
+     *
      * @param appId 微信小程序appId
      * @param userId 用户ID
-     * @param amount 支付金额（元）
-     * @param orderNum 商户订单号
+     * @param bizType 业务类型: SECONDHAND/RECHARGE/ADMIRE/ORDER/SIGNUP/VIP/SEVEN_DAY/CLOCK_IN
+     * @param bizId 业务ID（二手商品ID等，可null）
+     * @param clientAmount 客户端金额（仅RECHARGE/ADMIRE/ORDER等用户指定金额时使用，其他类型忽略）
      * @param description 商品描述
-     * @param orderType 订单类型: ORDER/SIGNUP/SEVEN_DAY/VIP/RECHARGE
-     * @return 支付参数（nonceStr/paySign/timeStamp/signType/package/payNumber）
+     * @return 支付参数
+     */
+    PaymentResult createPayment(String appId, String userId, String bizType, String bizId,
+                                BigDecimal clientAmount, String description);
+
+    /**
+     * 内部服务方法 — 供其他 Service 直接调用（如 ClockInServiceImpl）
+     * 金额和订单号由调用方（服务端）提供，不走 HTTP 端点
      */
     PaymentResult paymentByMiniApp(String appId, String userId, BigDecimal amount,
                                     String orderNum, String description, String orderType);
 
     /**
-     * 退款
+     * 内部服务方法 — 天阙渠道（供 Fallback）
+     */
+    PaymentResult paymentByTianQue(String appId, String userId, BigDecimal amount,
+                                    String orderNum, String description, String orderType);
+
+    /**
+     * P1-T1.1: 天阙渠道创建支付（备用渠道）
+     */
+    PaymentResult createPaymentByTianQue(String appId, String userId, String bizType, String bizId,
+                                         BigDecimal clientAmount, String description);
+
+    /**
+     * 退款 — P1-T1.; 2: 增加业务状态校验+事务联动
      * @param amount 退款金额
      * @param orderNum 原商户订单号
      * @return 0=失败 1=成功 2=已全额退款
@@ -34,31 +60,18 @@ public interface PaymentService extends IService<PayRecord> {
 
     /**
      * 查询订单支付状态
-     * @param orderNum 商户订单号
      */
     PayRecord paySearchStatus(String orderNum);
 
     /**
      * 支付成功回调处理
-     * @param outTradeNo 商户订单号
-     * @param transactionId 微信支付交易号
      */
     void handlePaySuccess(String outTradeNo, String transactionId);
 
     /**
      * 支付成功回调处理 — 带订单类型路由
-     * 修复审查 #0-1: 根据 orderType 路由到不同业务处理
-     * @param outTradeNo 商户订单号
-     * @param transactionId 微信支付交易号
-     * @param orderType 订单类型: ORDER/SIGNUP/SEVEN_DAY/VIP/RECHARGE
      */
     void handlePaySuccess(String outTradeNo, String transactionId, String orderType);
-
-    /**
-     * 天阙支付（备用渠道）
-     */
-    PaymentResult paymentByTianQue(String appId, String userId, BigDecimal amount,
-                                    String orderNum, String description, String orderType);
 
     /**
      * 天阙退款
@@ -67,35 +80,36 @@ public interface PaymentService extends IService<PayRecord> {
 
     /**
      * 验证订单归属权（安全修复：防止越权退款/查询）
-     * @param orderNum 商户订单号
-     * @param userId 当前登录用户ID
-     * @throws BusinessException 如果订单不属于该用户
      */
     void validateOrderOwnership(String orderNum, String userId);
 
     /**
      * 退款回调处理 — 更新支付记录状态
-     * 修复V9: 旧实现只验签不处理业务
-     * @param refundNum 退款单号
-     * @param success 退款是否成功
      */
     void handleRefundSuccess(String refundNum, boolean success);
 
     /**
      * 提现回调处理 — 更新提现状态
-     * 修复V9: 旧实现只验签不处理业务
-     * @param outBatchNo 商户批次单号
-     * @param outDetailNo 商户明细单号
-     * @param success 提现是否成功
      */
     void handleTransferSuccess(String outBatchNo, String outDetailNo, boolean success);
 
     /**
-     * SVC-005修复: 重试业务履约 — 供MQ消费者调用
-     * 支付成功后履约失败时，通过MQ重试
-     * @param orderNum 商户订单号
+     * 重试业务履约 — 供MQ消费者调用
      */
     void retryFulfillOrder(String orderNum);
+
+    /**
+     * P1-T1.3/T1.6: 重试补偿（定时任务调用）
+     * 重试充值入账/二手放款/赞赏结算失败的补偿记录
+     */
+    void retryCompensations();
+
+    /**
+     * 支付统计 — 供 Admin 管理后台调用
+     * 返回今日收入、今日退款、待处理退款数、本月总收入
+     * @return 统计结果Map
+     */
+    java.util.Map<String, Object> getPaymentStats();
 
     /**
      * 支付结果DTO

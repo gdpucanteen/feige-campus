@@ -2,6 +2,7 @@
   "name": "@feige/mini-program",
   "version": "2.0.0",
   "private": true,
+  "type": "commonjs",
   "scripts": {
     "dev": "taro build --type weapp --watch",
     "dev:weapp": "taro build --type weapp --watch",

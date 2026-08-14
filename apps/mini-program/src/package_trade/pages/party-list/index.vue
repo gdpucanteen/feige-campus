@@ -26,7 +26,19 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 const auth = useAuthStore()
 
-const list = ref<any[]>([])
+interface PartyItem {
+  id: string
+  partyTitle?: string
+  title?: string
+  partyContent?: string
+  content?: string
+  partyPlace?: string
+  place?: string
+  joinNum?: number
+  maxNum?: number | string
+}
+
+const list = ref<PartyItem[]>([])
 const page = ref(1)
 const hasMore = ref(true)
 const loading = ref(false)

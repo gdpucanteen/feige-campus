@@ -127,4 +127,60 @@ class SchoolServiceUnitTest extends MybatisPlusTestBase {
             assertNotNull(result);
         }
     }
+
+    // ==================== getSchoolList 边界场景 ====================
+
+    @Test
+    @DisplayName("getSchoolList: 返回多个学校时列表完整")
+    void getSchoolList_multipleSchools() {
+        School s1 = new School();
+        s1.setSchoolName("学校A");
+        School s2 = new School();
+        s2.setSchoolName("学校B");
+        School s3 = new School();
+        s3.setSchoolName("学校C");
+        when(schoolMapper.selectList(any(Wrapper.class))).thenReturn(List.of(s1, s2, s3));
+
+        List<School> result = schoolService.getSchoolList("wx_app_001");
+        assertEquals(3, result.size());
+    }
+
+    @Test
+    @DisplayName("getSchoolList: null appId时返回全部(不按appId过滤)")
+    void getSchoolList_nullAppId() {
+        when(schoolMapper.selectList(any(Wrapper.class))).thenReturn(java.util.Collections.emptyList());
+        List<School> result = schoolService.getSchoolList(null);
+        assertNotNull(result);
+    }
+
+    // ==================== searchSchool 边界场景 ====================
+
+    @Test
+    @DisplayName("searchSchool: 空关键词时等同于null")
+    void searchSchool_emptyKeyword() {
+        when(schoolMapper.selectList(any(Wrapper.class))).thenReturn(java.util.Collections.emptyList());
+        List<School> result = schoolService.searchSchool(null, "");
+        assertNotNull(result);
+    }
+
+    @Test
+    @DisplayName("searchSchool: 特殊字符关键词安全查询")
+    void searchSchool_specialChars() {
+        when(schoolMapper.selectList(any(Wrapper.class))).thenReturn(java.util.Collections.emptyList());
+        List<School> result = schoolService.searchSchool(null, "%;--DROP");
+        assertNotNull(result);
+    }
+
+    @Test
+    @DisplayName("searchSchool: 返回多个匹配结果")
+    void searchSchool_multipleMatches() {
+        School s1 = new School();
+        s1.setSchoolName("北京大学");
+        School s2 = new School();
+        s2.setSchoolName("北京航空航天大学");
+        when(schoolMapper.selectList(any(Wrapper.class))).thenReturn(List.of(s1, s2));
+
+        List<School> result = schoolService.searchSchool(null, "北京");
+        assertEquals(2, result.size());
+    }
 }

@@ -1,0 +1,422 @@
+﻿
+> feige-campus@1.0.0 build C:\Users\Admin\Desktop\feige-campus
+> turbo build
+
+node.exe : • turbo 2.10.7
+所在位置 C:\Users\Admin\AppData\Roaming\npm\pnpm.ps1:24 字符: 5
++     & "node$exe"  "$basedir/node_modules/pnpm/bin/pnpm.cjs" $args
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (• turbo 2.10.7:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+   • Packages in scope: @feige/admin, @feige/i18n, @feige/mini-program, @feige/page-renderer-schema, @feige/shared-types, @feige/ui
+   • Running build in 6 packages
+   • Remote caching disabled
+
+@feige/i18n:build: cache hit, replaying logs a64b33e64ab1e4be
+@feige/i18n:build: 
+@feige/i18n:build: > @feige/i18n@1.0.0 build C:\Users\Admin\Desktop\feige-campus\packages\i18n
+@feige/i18n:build: > tsc --project tsconfig.json
+@feige/i18n:build: 
+@feige/mini-program:build: cache miss, executing b9b7dfb03bef8442
+@feige/admin:build: cache miss, executing 1ba63390f6a6c693
+@feige/mini-program:build: 
+@feige/mini-program:build: > @feige/mini-program@2.0.0 build C:\Users\Admin\Desktop\feige-campus\apps\mini-program
+@feige/mini-program:build: > taro build --type weapp
+@feige/mini-program:build: 
+@feige/admin:build: 
+@feige/admin:build: > @feige/admin@2.0.0 build C:\Users\Admin\Desktop\feige-campus\apps\admin
+@feige/admin:build: > vue-tsc -b && vite build
+@feige/admin:build: 
+@feige/mini-program:build: 👽 Taro v4.2.1
+@feige/mini-program:build: 
+@feige/mini-program:build: Tips:
+@feige/mini-program:build: 1. 建议开启持久化缓存功能，能有效提升二次编译速度，详情请参考: https://docs.taro.zone/docs/config-detail#cache。
+@feige/mini-program:build: 
+@feige/mini-program:build: 
+@feige/mini-program:build: 
+@feige/mini-program:build: ● Webpack █████████████████████████  (0%)  
+@feige/mini-program:build:  
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ setup (2%)  
+@feige/mini-program:build:  run
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (10%) 0/155 entries 100/155 depen
+@feige/mini-program:build: dencies 0/100 modules 1 active 
+@feige/mini-program:build:  babel-loader › src\app.ts
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (10%) 0/155 entries 155/189 depen
+@feige/mini-program:build: dencies 1/155 modules 99 active 
+@feige/mini-program:build:  vue-loader › src\package_errand\pages\my-center\index.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (35%) 73/155 entries 220/296 depe
+@feige/mini-program:build: ndencies 73/220 modules 70 active 
+@feige/mini-program:build:  vue-loader › src\package_misc\pages\rules\index.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (35%) 73/155 entries 430/519 depe
+@feige/mini-program:build: ndencies 73/356 modules 213 active 
+@feige/mini-program:build:  ...oader › babel-loader › vue-loader › src\package_misc\pages\group-code\inde
+@feige/mini-program:build: x.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (35%) 73/155 entries 573/658 depe
+@feige/mini-program:build: ndencies 73/455 modules 227 active 
+@feige/mini-program:build:  babel-loader › vue-loader › src\pages\my-posts\index.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (35%) 73/155 entries 714/797 depe
+@feige/mini-program:build: ndencies 73/472 modules 242 active 
+@feige/mini-program:build:  babel-loader › vue-loader › src\package_trade\pages\secondhand\index.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (35%) 73/155 entries 844/932 depe
+@feige/mini-program:build: ndencies 73/503 modules 259 active 
+@feige/mini-program:build:  babel-loader › vue-loader › src\package_cross\pages\square\index.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (35%) 73/155 entries 953/1034 dep
+@feige/mini-program:build: endencies 73/505 modules 271 active 
+@feige/mini-program:build:  babel-loader › vue-loader › src\package_misc\pages\recharge\index.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (35%) 73/155 entries 1056/1122 de
+@feige/mini-program:build: pendencies 73/527 modules 290 active 
+@feige/mini-program:build:  taro-loader › taro-loader › src\package_trade\pages\party\search\index.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (35%) 73/155 entries 1056/1122 de
+@feige/mini-program:build: pendencies 73/527 modules 297 active 
+@feige/mini-program:build:  ...esolve-url-loader › sass-loader › vue-loader › src\pages\choose-plate\inde
+@feige/mini-program:build: x.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (35%) 73/155 entries 1199/1229 de
+@feige/mini-program:build: pendencies 73/602 modules 393 active 
+@feige/mini-program:build:  ...abel+runtime@7.29.7\node_modules\@babel\runtime\helpers\esm\asyncToGenerat
+@feige/mini-program:build: or.js
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (35%) 73/155 entries 1229/1255 de
+@feige/mini-program:build: pendencies 73/602 modules 458 active 
+@feige/mini-program:build:  ...er › babel-loader › vue-loader › src\package_trade\pages\party\search\inde
+@feige/mini-program:build: x.vue
+@feige/mini-program:build: 
+@feige/admin:build: [36mvite v6.4.3 [32mbuilding for production...[36m[39m
+@feige/admin:build: transforming...
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (35%) 73/155 entries 1451/1518 de
+@feige/mini-program:build: pendencies 81/742 modules 522 active 
+@feige/mini-program:build:  babel-loader › vue-loader › src\package_misc\pages\rules\index.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (35%) 73/155 entries 1662/1705 de
+@feige/mini-program:build: pendencies 84/771 modules 530 active 
+@feige/mini-program:build:  ...loader › sass-loader › vue-loader › src\package_misc\pages\plate-list\inde
+@feige/mini-program:build: x.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (35%) 73/155 entries 1714/1762 de
+@feige/mini-program:build: pendencies 92/784 modules 583 active 
+@feige/mini-program:build:  ...oader › sass-loader › vue-loader › src\package_schedule\pages\reviews\inde
+@feige/mini-program:build: x.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (35%) 73/155 entries 1745/1778 de
+@feige/mini-program:build: pendencies 95/787 modules 599 active 
+@feige/mini-program:build:  ...ader › sass-loader › vue-loader › src\package_schedule\pages\schedule\inde
+@feige/mini-program:build: x.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (35%) 73/155 entries 1788/1804 de
+@feige/mini-program:build: pendencies 101/815 modules 626 active 
+@feige/mini-program:build:  babel-loader › src\services\api\score.ts
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (35%) 73/155 entries 1820/1832 de
+@feige/mini-program:build: pendencies 118/816 modules 628 active 
+@feige/mini-program:build:  ...bel+runtime@7.29.7\node_modules\@babel\runtime\helpers\esm\nonIterableSpre
+@feige/mini-program:build: ad.js
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (35%) 73/155 entries 1870/1879 de
+@feige/mini-program:build: pendencies 146/826 modules 629 active 
+@feige/mini-program:build:  ....pnpm\@tarojs+runtime@4.2.1\node_modules\@tarojs\runtime\dist\polyfill\arr
+@feige/mini-program:build: ay.js
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (35%) 73/155 entries 1904/1914 de
+@feige/mini-program:build: pendencies 153/840 modules 650 active 
+@feige/mini-program:build:  ...resolve-url-loader › sass-loader › vue-loader › src\components\CustomNavBa
+@feige/mini-program:build: r.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (35%) 73/155 entries 1917/1921 de
+@feige/mini-program:build: pendencies 165/842 modules 642 active 
+@feige/mini-program:build:  ...r › resolve-url-loader › sass-loader › vue-loader › src\components\Skeleto
+@feige/mini-program:build: n.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (35%) 73/155 entries 1951/1960 de
+@feige/mini-program:build: pendencies 179/851 modules 646 active 
+@feige/mini-program:build:  ...@babel+runtime@7.29.7\node_modules\@babel\runtime\helpers\esm\getPrototype
+@feige/mini-program:build: Of.js
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (35%) 73/155 entries 1985/1997 de
+@feige/mini-program:build: pendencies 204/855 modules 638 active 
+@feige/mini-program:build:  ...r › resolve-url-loader › sass-loader › vue-loader › src\components\Skeleto
+@feige/mini-program:build: n.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (35%) 73/155 entries 2004/2013 de
+@feige/mini-program:build: pendencies 207/861 modules 643 active 
+@feige/mini-program:build:  ...er › sass-loader › vue-loader › src\package_errand\components\ProfitRankin
+@feige/mini-program:build: g.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (36%) 75/155 entries 2059/2059 de
+@feige/mini-program:build: pendencies 254/907 modules 612 active 
+@feige/mini-program:build:  vue-loader › src\pages\dynamic\renderers\TextBlock.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (36%) 75/155 entries 2089/2096 de
+@feige/mini-program:build: pendencies 261/931 modules 632 active 
+@feige/mini-program:build:  vue-loader › src\pages\dynamic\renderers\StepGuideBlock.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (36%) 75/155 entries 2109/2111 de
+@feige/mini-program:build: pendencies 261/951 modules 652 active 
+@feige/mini-program:build:  ...pnpm\@vue+devtools-api@6.6.4\node_modules\@vue\devtools-api\lib\esm\api\ut
+@feige/mini-program:build: il.js
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (36%) 75/155 entries 2169/2176 de
+@feige/mini-program:build: pendencies 309/990 modules 650 active 
+@feige/mini-program:build:  babel-loader › vue-loader › src\pages\dynamic\renderers\RichTextBlock.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (36%) 75/155 entries 2190/2197 de
+@feige/mini-program:build: pendencies 343/991 modules 628 active 
+@feige/mini-program:build:  babel-loader › vue-loader › src\pages\dynamic\renderers\PostListBlock.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (36%) 75/155 entries 2214/2220 de
+@feige/mini-program:build: pendencies 371/994 modules 611 active 
+@feige/mini-program:build:  ...vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (36%) 75/155 entries 2240/2240 de
+@feige/mini-program:build: pendencies 424/996 modules 572 active 
+@feige/mini-program:build:  ...ime-core@3.5.40\node_modules\@vue\runtime-core\dist\runtime-core.esm-bundl
+@feige/mini-program:build: er.js
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (36%) 75/155 entries 2248/2248 de
+@feige/mini-program:build: pendencies 435/1000 modules 564 active 
+@feige/mini-program:build:  css-loader › vue-loader › postcss-loader › vue-loader › src\app.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (36%) 75/155 entries 2305/2305 de
+@feige/mini-program:build: pendencies 459/1019 modules 542 active 
+@feige/mini-program:build:  ...esolve-url-loader › sass-loader › vue-loader › src\pages\choose-plate\inde
+@feige/mini-program:build: x.vue
+@feige/mini-program:build: 
+@feige/admin:build: [33m../../node_modules/.pnpm/@vueuse+core@14.3.0_vue@3.5.40_typescript@5.8.2_/node_modules/@vueuse/core/dist/index.js (3362:0): A comment
+@feige/admin:build: 
+@feige/admin:build: "/* #__PURE__ */"
+@feige/admin:build: 
+@feige/admin:build: in "../../node_modules/.pnpm/@vueuse+core@14.3.0_vue@3.5.40_typescript@5.8.2_/node_modules/@vueuse/core/dist/index.js" contains an annotation that Rollup cannot interpret due to the position of the comment. The comment will be removed to avoid issues.[39m
+@feige/admin:build: [33m../../node_modules/.pnpm/@vueuse+core@14.3.0_vue@3.5.40_typescript@5.8.2_/node_modules/@vueuse/core/dist/index.js (5780:22): A comment
+@feige/admin:build: 
+@feige/admin:build: "/* #__PURE__ */"
+@feige/admin:build: 
+@feige/admin:build: in "../../node_modules/.pnpm/@vueuse+core@14.3.0_vue@3.5.40_typescript@5.8.2_/node_modules/@vueuse/core/dist/index.js" contains an annotation that Rollup cannot interpret due to the position of the comment. The comment will be removed to avoid issues.[39m
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (36%) 75/155 entries 2311/2361 de
+@feige/mini-program:build: pendencies 518/1021 modules 502 active 
+@feige/mini-program:build:  ...› resolve-url-loader › sass-loader › vue-loader › src\components\EmptyStat
+@feige/mini-program:build: e.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (49%) 110/155 entries 2422/2444 d
+@feige/mini-program:build: ependencies 819/1058 modules 231 active 
+@feige/mini-program:build:  ...r › resolve-url-loader › sass-loader › vue-loader › src\components\Skeleto
+@feige/mini-program:build: n.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ building (63%) 150/155 entries 2503/2503 d
+@feige/mini-program:build: ependencies 1065/1085 modules 20 active 
+@feige/mini-program:build:  ...der › sass-loader › vue-loader › src\package_trade\pages\party\manage\inde
+@feige/mini-program:build: x.vue
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ sealing (71%)  
+@feige/mini-program:build:  dependencies optimization
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ sealing (75%) chunk optimization 
+@feige/mini-program:build:  SplitChunksPlugin
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ sealing (87%)  
+@feige/mini-program:build:  module hashing
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ sealing (88%)  
+@feige/mini-program:build:  runtime requirements
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ sealing (92%) asset processing 
+@feige/mini-program:build:  TaroMiniPlugin
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ sealing (92%) asset processing 
+@feige/mini-program:build:  CssMinimizerPlugin
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ sealing (92%) asset processing 
+@feige/mini-program:build:  RealContentHashPlugin
+@feige/mini-program:build: 
+@feige/admin:build: [33msrc/layout/index.vue?vue&type=script&setup=true&lang.ts (33:9): Error when using sourcemap for reporting an error: Can't resolve original location of error.[39m
+@feige/admin:build: [33msrc/layout/index.vue?vue&type=script&setup=true&lang.ts (33:9): "ElMessage2" is not exported by "../../node_modules/.pnpm/element-plus@2.14.3_vue@3.5.40_typescript@5.8.2_/node_modules/element-plus/es/index.mjs", imported by "src/layout/index.vue?vue&type=script&setup=true&lang.ts".[39m
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: ● Webpack █████████████████████████ emitting (98%)  
+@feige/mini-program:build:  after emit
+@feige/mini-program:build: 
+@feige/mini-program:build: [2K[1A[2K[1A[2K[1A[2K[1A[2K[G
+@feige/mini-program:build: √ Webpack
+@feige/mini-program:build:   Compiled successfully in 7.89s
+@feige/mini-program:build: 
+@feige/admin:build: [32m✓[39m 2787 modules transformed.
+@feige/admin:build: rendering chunks...
+@feige/admin:build: [33m[plugin vite:reporter] 
+@feige/admin:build: (!) C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/locales/zh-CN/common.json is dynamically imported by C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/index.js but also statically imported by C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/index.js, dynamic import will not move module into another chunk.
+@feige/admin:build: [39m
+@feige/admin:build: [33m[plugin vite:reporter] 
+@feige/admin:build: (!) C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/locales/en-US/common.json is dynamically imported by C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/index.js but also statically imported by C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/index.js, dynamic import will not move module into another chunk.
+@feige/admin:build: [39m
+@feige/admin:build: [33m[plugin vite:reporter] 
+@feige/admin:build: (!) C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/locales/zh-TW/common.json is dynamically imported by C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/index.js but also statically imported by C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/index.js, dynamic import will not move module into another chunk.
+@feige/admin:build: [39m
+@feige/admin:build: [33m[plugin vite:reporter] 
+@feige/admin:build: (!) C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/locales/ja-JP/common.json is dynamically imported by C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/index.js but also statically imported by C:/Users/Admin/Desktop/feige-campus/packages/i18n/dist/index.js, dynamic import will not move module into another chunk.
+@feige/admin:build: [39m
+@feige/admin:build: computing gzip size...
+@feige/admin:build: [2mdist/[22m[32mindex.html                                                          [39m[1m[2m  0.72 kB[22m[1m[22m[2m │ gzip:   0.39 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/ImageUpload-UJ1nLOXO.css                                     [39m[1m[2m  0.07 kB[22m[1m[22m[2m │ gzip:   0.09 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/block-renderers-C17AUgKl.css                                 [39m[1m[2m  0.09 kB[22m[1m[22m[2m │ gzip:   0.08 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/404-B7NsIVB5.css                                             [39m[1m[2m  0.10 kB[22m[1m[22m[2m │ gzip:   0.11 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/review-Cgk0qkHW.css                                          [39m[1m[2m  0.11 kB[22m[1m[22m[2m │ gzip:   0.11 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/payment-RGCPmuHu.css                                         [39m[1m[2m  0.11 kB[22m[1m[22m[2m │ gzip:   0.11 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/config-CZS1wjdN.css                                          [39m[1m[2m  0.11 kB[22m[1m[22m[2m │ gzip:   0.11 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/plates-D4b7D3CY.css                                          [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/reports-Dg-ZFUzO.css                                         [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/roles-BlWtef4S.css                                           [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/errand-CEZ9Nt4g.css                                          [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/secondhand-DIq5HRnw.css                                      [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/party-BniXzRl6.css                                           [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/lottery-Ba8fhkrW.css                                         [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/rating-CZkbPoSF.css                                          [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/reward-C2CCvUEu.css                                          [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/task-order-MbWP6HJH.css                                      [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/signup-CxKvAogY.css                                          [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/rider-CPRaKisH.css                                           [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/clock-in-Z9PCpS7d.css                                        [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/seven-day-Cr_VX9Uw.css                                       [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/score-B7swQ2vO.css                                           [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/wallet-CrDMPLLM.css                                          [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/activity-qY7tnGiv.css                                        [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/invite-lottery-C4q09ryc.css                                  [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/ad-manage-Bf7XO6AO.css                                       [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/exam-CY6sMZ5k.css                                            [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/block-BTnE13UB.css                                           [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/vip-DZZTYv2F.css                                             [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/infocard-D_OgwNHb.css                                        [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/list-BEH-yekP.css                                            [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/schools-BeXM_3Cu.css                                         [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/announcements-z4RKuVXI.css                                   [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/logs-DYRxRbjT.css                                            [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/analysis-BuAsDhmQ.css                                        [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/monitor-uk-2dyz4.css                                         [39m[1m[2m  0.18 kB[22m[1m[22m[2m │ gzip:   0.15 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/course-DrNl7xvA.css                                          [39m[1m[2m  0.24 kB[22m[1m[22m[2m │ gzip:   0.17 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/pay-config-rgFF7q1z.css                                      [39m[1m[2m  0.25 kB[22m[1m[22m[2m │ gzip:   0.18 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/ai-upBVEbsZ.css                                              [39m[1m[2m  0.25 kB[22m[1m[22m[2m │ gzip:   0.18 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/CrudTable-BdJNdYEE.css                                       [39m[1m[2m  0.29 kB[22m[1m[22m[2m │ gzip:   0.18 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/verification-review-Cki1YD6F.css                             [39m[1m[2m  0.33 kB[22m[1m[22m[2m │ gzip:   0.21 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/operation-config-C38FULds.css                                [39m[1m[2m  0.53 kB[22m[1m[22m[2m │ gzip:   0.28 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-zknRYHgE.css                                           [39m[1m[2m  0.55 kB[22m[1m[22m[2m │ gzip:   0.31 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-BuwL6ebg.css                                           [39m[1m[2m  0.59 kB[22m[1m[22m[2m │ gzip:   0.27 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-DGxRSQr_.css                                           [39m[1m[2m  1.08 kB[22m[1m[22m[2m │ gzip:   0.41 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-CWmqvcyN.css                                           [39m[1m[2m  1.39 kB[22m[1m[22m[2m │ gzip:   0.56 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/decoration-DEZzYMdZ.css                                      [39m[1m[2m  1.44 kB[22m[1m[22m[2m │ gzip:   0.54 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/settings-Cm3hyERC.css                                        [39m[1m[2m  1.84 kB[22m[1m[22m[2m │ gzip:   0.52 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/index-DsEudHVK.css                                           [39m[1m[2m  4.62 kB[22m[1m[22m[2m │ gzip:   1.48 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/editor-Do1X27KG.css                                          [39m[1m[2m 11.91 kB[22m[1m[22m[2m │ gzip:   2.76 kB[22m
+@feige/admin:build: [2mdist/[22m[35massets/element-plus-0s7RQ3JG.css                                    [39m[1m[2m363.33 kB[22m[1m[22m[2m │ gzip:  49.18 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/404-CSACBqYp.js                                              [39m[1m[2m  0.65 kB[22m[1m[22m[2m │ gzip:   0.50 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/ImageUpload-mTjVPvK9.js                                      [39m[1m[2m  1.26 kB[22m[1m[22m[2m │ gzip:   0.79 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/CrudTable-D7kc99x6.js                                        [39m[1m[2m  2.14 kB[22m[1m[22m[2m │ gzip:   1.16 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-B2e8XhTk.js                                            [39m[1m[2m  2.16 kB[22m[1m[22m[2m │ gzip:   1.18 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-DT6OP7RX.js                                            [39m[1m[2m  2.28 kB[22m[1m[22m[2m │ gzip:   1.07 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/wallet-BtTUk_9h.js                                           [39m[1m[2m  2.35 kB[22m[1m[22m[2m │ gzip:   1.23 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/score-DjTpB8Pi.js                                            [39m[1m[2m  2.35 kB[22m[1m[22m[2m │ gzip:   1.22 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/errand-OaqvVjnA.js                                           [39m[1m[2m  2.50 kB[22m[1m[22m[2m │ gzip:   1.39 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/party-2uW3T1Mi.js                                            [39m[1m[2m  2.51 kB[22m[1m[22m[2m │ gzip:   1.34 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-CsMnV2ED.js                                            [39m[1m[2m  2.67 kB[22m[1m[22m[2m │ gzip:   1.19 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/list-D1LBraRb.js                                             [39m[1m[2m  2.72 kB[22m[1m[22m[2m │ gzip:   1.34 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/review-Dq_6f_YC.js                                           [39m[1m[2m  2.80 kB[22m[1m[22m[2m │ gzip:   1.40 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/block-CkEMM9VH.js                                            [39m[1m[2m  2.92 kB[22m[1m[22m[2m │ gzip:   1.45 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/clock-in-Dph1RjVy.js                                         [39m[1m[2m  2.93 kB[22m[1m[22m[2m │ gzip:   1.49 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/invite-lottery-DwpJd1vo.js                                   [39m[1m[2m  2.97 kB[22m[1m[22m[2m │ gzip:   1.44 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/secondhand-DV3hKLLj.js                                       [39m[1m[2m  3.05 kB[22m[1m[22m[2m │ gzip:   1.63 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/payment-CtjFlJcx.js                                          [39m[1m[2m  3.09 kB[22m[1m[22m[2m │ gzip:   1.48 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/seven-day-Ds_ZbRxT.js                                        [39m[1m[2m  3.09 kB[22m[1m[22m[2m │ gzip:   1.45 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/ai-Cf79Ol61.js                                               [39m[1m[2m  3.12 kB[22m[1m[22m[2m │ gzip:   1.37 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/reward-o3hzK-Nj.js                                           [39m[1m[2m  3.24 kB[22m[1m[22m[2m │ gzip:   1.67 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/task-order-DFLzcBjn.js                                       [39m[1m[2m  3.34 kB[22m[1m[22m[2m │ gzip:   1.62 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/rating-BmXe-gxi.js                                           [39m[1m[2m  3.36 kB[22m[1m[22m[2m │ gzip:   1.62 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/logs-BpWa1Mgv.js                                             [39m[1m[2m  3.42 kB[22m[1m[22m[2m │ gzip:   1.56 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/reports-DWC68ib2.js                                          [39m[1m[2m  3.57 kB[22m[1m[22m[2m │ gzip:   1.68 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/schools-BhuvwU__.js                                          [39m[1m[2m  3.73 kB[22m[1m[22m[2m │ gzip:   1.64 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/course-CfdvomwR.js                                           [39m[1m[2m  3.84 kB[22m[1m[22m[2m │ gzip:   1.80 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/vip-DGRSrtY4.js                                              [39m[1m[2m  4.16 kB[22m[1m[22m[2m │ gzip:   1.77 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/analysis-6LFYJuBe.js                                         [39m[1m[2m  4.18 kB[22m[1m[22m[2m │ gzip:   1.42 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/lottery-BtqLgf19.js                                          [39m[1m[2m  4.20 kB[22m[1m[22m[2m │ gzip:   1.88 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/plates-D8t3ow_H.js                                           [39m[1m[2m  4.65 kB[22m[1m[22m[2m │ gzip:   1.98 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/announcements-iZjV-8Xa.js                                    [39m[1m[2m  4.74 kB[22m[1m[22m[2m │ gzip:   1.97 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/exam-hKuZu9sm.js                                             [39m[1m[2m  5.46 kB[22m[1m[22m[2m │ gzip:   2.20 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/roles-DmgWKEio.js                                            [39m[1m[2m  5.61 kB[22m[1m[22m[2m │ gzip:   2.48 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/decoration-C53qFYKQ.js                                       [39m[1m[2m  5.73 kB[22m[1m[22m[2m │ gzip:   2.58 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/verification-review-BuBzai7W.js                              [39m[1m[2m  5.93 kB[22m[1m[22m[2m │ gzip:   2.41 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/rider-BqLycXtM.js                                            [39m[1m[2m  6.10 kB[22m[1m[22m[2m │ gzip:   2.36 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/operation-config-BN6LEjp4.js                                 [39m[1m[2m  6.41 kB[22m[1m[22m[2m │ gzip:   2.52 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-CeBRzzDw.js                                            [39m[1m[2m  6.56 kB[22m[1m[22m[2m │ gzip:   2.95 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/activity-BIFdX1Mn.js                                         [39m[1m[2m  6.68 kB[22m[1m[22m[2m │ gzip:   2.37 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/infocard-COURn8QO.js                                         [39m[1m[2m  6.68 kB[22m[1m[22m[2m │ gzip:   2.52 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/ad-manage-CbWzieUH.js                                        [39m[1m[2m  7.12 kB[22m[1m[22m[2m │ gzip:   2.64 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-DsYYGDmX.js                                            [39m[1m[2m  7.70 kB[22m[1m[22m[2m │ gzip:   2.94 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/signup-Bg9OIcL6.js                                           [39m[1m[2m  7.75 kB[22m[1m[22m[2m │ gzip:   2.69 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/monitor-d5AaXAa0.js                                          [39m[1m[2m  7.77 kB[22m[1m[22m[2m │ gzip:   2.51 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-ROMUklNz.js                                            [39m[1m[2m  8.11 kB[22m[1m[22m[2m │ gzip:   3.28 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/config-BtXMVH9Q.js                                           [39m[1m[2m 10.47 kB[22m[1m[22m[2m │ gzip:   3.29 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/pay-config-CAsdRJKs.js                                       [39m[1m[2m 11.06 kB[22m[1m[22m[2m │ gzip:   3.27 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/settings-CrJmZNdR.js                                         [39m[1m[2m 11.47 kB[22m[1m[22m[2m │ gzip:   3.60 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/element-icons-6ClUzj09.js                                    [39m[1m[2m 34.32 kB[22m[1m[22m[2m │ gzip:   8.59 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/index-D7bkVZsr.js                                            [39m[1m[2m 47.05 kB[22m[1m[22m[2m │ gzip:  14.60 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/block-renderers.vue_vue_type_style_index_0_lang-Bdfm6T9B.js  [39m[1m[2m 56.94 kB[22m[1m[22m[2m │ gzip:  12.54 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/editor-DryfVM75.js                                           [39m[1m[2m 92.08 kB[22m[1m[22m[2m │ gzip:  21.86 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/echarts-DL0x3Nov.js                                          [39m[1m[2m523.15 kB[22m[1m[22m[2m │ gzip: 176.49 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/vendor-CvoSyy7x.js                                           [39m[1m[2m605.84 kB[22m[1m[22m[2m │ gzip: 216.71 kB[22m
+@feige/admin:build: [2mdist/[22m[36massets/element-plus-wYqSvs1Y.js                                     [39m[1m[2m795.62 kB[22m[1m[22m[2m │ gzip: 252.79 kB[22m
+@feige/admin:build: [32m✓ built in 9.16s[39m
+
+ Tasks:    3 successful, 3 total
+Cached:    1 cached, 3 total
+  Time:    14.693s 
+

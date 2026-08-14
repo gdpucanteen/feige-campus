@@ -48,4 +48,17 @@ export const userApi = {
     request<void>({ url: '/v1/user/logout', method: 'POST' }),
   getMyPlates: () =>
     request<unknown[]>({ url: '/v1/plate/my-plates' }), // Plate结构待定义PlateVO
+  // === 等级/成长体系 ===
+  getMyLevel: () =>
+    request<{ level: number; title: string; icon: string; currentScore: number; levelMinScore: number; nextLevelScore: number; progressPercent: number; nextLevelNeeded: number; maxLevel: boolean }>({ url: '/v1/user/level' }),
+  // === K1: 成就徽章 & 数据统计 ===
+  getAchievements: () =>
+    request<Array<{ id: string; name: string; icon: string; desc: string; unlocked: boolean; category: string }>>({ url: '/v1/user/achievements' }),
+  getStats: () =>
+    request<{ scores: number; level: number; levelTitle: string; levelIcon: string; progressPercent: number; nextLevelNeeded: number; postCount: number; followingCount: number; fansCount: number; homepageView: number }>({ url: '/v1/user/stats' }),
+  // Z1: 签到
+  checkIn: () =>
+    request<{ points: number; streak: number }>({ url: '/v1/user/checkin', method: 'POST' }),
+  getCheckinStatus: () =>
+    request<{ streak: number; checkedToday: boolean; weekChecked: boolean[]; monthCount: number }>({ url: '/v1/user/checkin/status' }),
 }

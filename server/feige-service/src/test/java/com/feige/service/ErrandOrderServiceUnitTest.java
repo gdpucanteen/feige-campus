@@ -205,4 +205,40 @@ class ErrandOrderServiceUnitTest extends MybatisPlusTestBase {
         assertThrows(BusinessException.class,
                 () -> errandOrderService.cancelErrand("order001", "user002"));
     }
+
+    // ==================== 补充用例 ≥15 ====================
+
+    @Test
+    @DisplayName("publishErrand-费用为负数时抛出异常")
+    void publishErrand_negativeCost_throwsException() {
+        ErrandOrder order = new ErrandOrder();
+        order.setOrderTitle("测试订单");
+        order.setOrderCost(new BigDecimal("-5.00"));
+        assertThrows(BusinessException.class, () -> errandOrderService.publishErrand(order));
+    }
+
+    @Test
+    @DisplayName("publishErrand-null标题抛出异常")
+    void publishErrand_nullTitle_throwsException() {
+        ErrandOrder order = new ErrandOrder();
+        order.setOrderTitle(null);
+        order.setOrderCost(new BigDecimal("10.00"));
+        assertThrows(BusinessException.class, () -> errandOrderService.publishErrand(order));
+    }
+
+    @Test
+    @DisplayName("confirmFinish-订单不存在抛出NOT_FOUND")
+    void confirmFinish_notFound_throwsException() {
+        when(errandOrderMapper.selectById("nonexistent")).thenReturn(null);
+        assertThrows(BusinessException.class,
+                () -> errandOrderService.confirmFinish("nonexistent", "user001"));
+    }
+
+    @Test
+    @DisplayName("cancelErrand-订单不存在抛出异常")
+    void cancelErrand_notFound_throwsException() {
+        when(errandOrderMapper.selectById("nonexistent")).thenReturn(null);
+        assertThrows(BusinessException.class,
+                () -> errandOrderService.cancelErrand("nonexistent", "user001"));
+    }
 }
