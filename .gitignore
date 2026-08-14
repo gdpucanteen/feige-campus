@@ -73,6 +73,17 @@ coverage/
 .turbo/
 *.txt.bak
 admin-test-results.txt
+build-results.txt
+compile-error*.txt
+server-test-results*.txt
+server-test-final.txt
+mini-program-test-results*.txt
+server/final-verify.txt
+server/full-test-output.txt
+server/install-output.txt
+server/lottery-test.txt
+server/service-test*.txt
+server/test-output*.txt
 
 # === MIG-003: 旧系统归档 ===
 # bbs-all-master 为旧系统目录，已归档移除，禁止重新引入
