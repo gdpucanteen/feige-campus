@@ -91,6 +91,16 @@ public abstract class MybatisPlusTestBase {
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.operation.entity.PopupNoRemind.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.Reward.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.ActivityOwner.class);
+            // 补充实体 — 第四批覆盖率提升测试(Party/Reward/TaskOrder/UserWallet/Sign/InfoCard/PayConfig/PayRecord等)
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.Party.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.PartyJoin.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.PartyKind.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.errand.entity.TaskOrder.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.errand.entity.TaskOrderApplicant.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.user.entity.Sign.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.user.entity.InfoCard.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.payment.entity.PayConfig.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.payment.entity.PayRecord.class);
 
             initialized = true;
         }

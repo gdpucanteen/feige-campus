@@ -43,7 +43,8 @@ fi
 # ===== ES 快照 (可选) =====
 echo "[3/3] Elasticsearch 备份中..."
 # ES快照需要预先注册repository，此处仅做索引列表导出
-curl -s -u elastic:"$ES_PASSWORD" "http://localhost:9200/_cat/indices?v" > "$BACKUP_DIR/es_indices_${DATE}.txt" 2>/dev/null || echo "  ES备份跳过(不可用)"
+# G-1修复: ES 已启用 HTTPS (xpack.security.http.ssl.enabled=true)，必须使用 https + -k 跳过自签证书
+curl -sk -u elastic:"$ES_PASSWORD" "https://localhost:9200/_cat/indices?v" > "$BACKUP_DIR/es_indices_${DATE}.txt" 2>/dev/null || echo "  ES备份跳过(不可用)"
 echo "  ES索引列表已导出"
 
 # ===== 清理旧备份 =====

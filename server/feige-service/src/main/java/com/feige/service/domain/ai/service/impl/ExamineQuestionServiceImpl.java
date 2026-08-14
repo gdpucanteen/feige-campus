@@ -62,7 +62,7 @@ public class ExamineQuestionServiceImpl implements ExamineQuestionService {
                 .toList();
         Map<Long, ExamineQuestion> questionMap = new HashMap<>();
         if (!questionIds.isEmpty()) {
-            List<ExamineQuestion> questions = examineQuestionMapper.selectBatchIds(questionIds);
+            List<ExamineQuestion> questions = examineQuestionMapper.selectByIds(questionIds);
             for (ExamineQuestion q : questions) {
                 questionMap.put(q.getId(), q);
             }

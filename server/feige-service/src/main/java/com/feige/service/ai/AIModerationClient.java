@@ -54,6 +54,7 @@ public class AIModerationClient {
     /**
      * 审核内容
      */
+    @SuppressWarnings("unchecked")
     public ModerationResult moderate(String content, String contentType) {
         if (!enabled) {
             // AI 审核未启用, 直接通过

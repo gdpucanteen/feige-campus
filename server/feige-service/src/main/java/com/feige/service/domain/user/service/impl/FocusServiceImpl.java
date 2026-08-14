@@ -154,7 +154,7 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
                 .collect(Collectors.toList());
 
         if (!targetIds.isEmpty()) {
-            List<User> users = userMapper.selectBatchIds(targetIds);
+            List<User> users = userMapper.selectByIds(targetIds);
             // 修复Bug#63: 保持与关注记录相同的顺序，selectBatchIds不保证顺序
             java.util.Map<String, User> userMap = users.stream()
                     .collect(java.util.stream.Collectors.toMap(User::getUserId, u -> u, (a, b) -> a));
@@ -186,7 +186,7 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
                 .collect(Collectors.toList());
 
         if (!followerIds.isEmpty()) {
-            List<User> users = userMapper.selectBatchIds(followerIds);
+            List<User> users = userMapper.selectByIds(followerIds);
             // 修复Bug#64: 保持与关注记录相同的顺序
             java.util.Map<String, User> userMap = users.stream()
                     .collect(java.util.stream.Collectors.toMap(User::getUserId, u -> u, (a, b) -> a));

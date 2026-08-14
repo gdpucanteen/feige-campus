@@ -126,3 +126,6 @@
 | 10 | K8s `admin-deployment.yaml` 使用 `${IMAGE_TAG:latest}` (冒号语法) | 统一为 `${IMAGE_TAG:-latest}` (POSIX 语法) | `k8s/base/admin-deployment.yaml` |
 | 11 | K8s Canary Deployment 资源限制 1Gi 与主 Deployment 2Gi 不一致 | 统一为 requests 1Gi / limits 2Gi，与主 Deployment 一致 | `k8s/overlays/production/canary-deployment.yaml` |
 | 12 | K8s Canary Ingress `canary-weight` 使用 `${CANARY_WEIGHT:-10}` 不生效 | Ingress annotation 不支持 shell 变量替换，改为默认值 `10` + CI/CD `sed` 覆盖 | `k8s/overlays/production/canary-deployment.yaml` |
+| 13 | `docker/backup.sh` ES 备份使用 `http://localhost:9200` | ES 已启用 HTTPS (`xpack.security.http.ssl.enabled=true`)，改为 `https://localhost:9200` + `-k` 跳过自签证书 | `docker/backup.sh` |
+| 14 | `docker/nginx/nginx.conf` admin 限流注释 `突发20` 与实际 `burst=50` 不一致 | 修正注释为 `突发50`，与代码和蓝绿配置一致 | `docker/nginx/nginx.conf` |
+| 15 | `server/Dockerfile` JAVA_OPTS 默认值 `-Xms256m -Xmx512m` 与 docker-compose.yml `-Xms512m -Xmx1g` 不一致 | 统一为 `-Xms512m -Xmx1g`，与 Docker Compose 和 K8s ConfigMap 一致 | `server/Dockerfile` |

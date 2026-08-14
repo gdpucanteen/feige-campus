@@ -18,7 +18,8 @@ WORKDIR /app
 COPY --from=builder /build/feige-web/target/feige-web-*.jar app.jar
 EXPOSE 8082
 # AC1: JVM调优 — 更精细的内存和GC参数
-ENV JAVA_OPTS="-Xms256m -Xmx512m -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/app/heapdump.hprof -XX:MaxMetaspaceSize=256m"
+# G-1修复: 与 docker-compose.yml 和 K8s backend-configmap.yaml 一致，统一 -Xms512m -Xmx1g
+ENV JAVA_OPTS="-Xms512m -Xmx1g -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/app/heapdump.hprof -XX:MaxMetaspaceSize=256m"
 ENV TZ=Asia/Shanghai
 # E16修复: 添加健康检查
 RUN apk add --no-cache curl tzdata
