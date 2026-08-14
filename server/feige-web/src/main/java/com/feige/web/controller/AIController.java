@@ -214,7 +214,7 @@ public class AIController {
     @Operation(summary = "AI Agent (WebSocket端点说明)")
     @GetMapping("/agent/info")
     public CommonResult<?> aiAgentInfo() {
-        // TODO-002修复: 返回实际的 Agent WebSocket 端点配置
+        // 返回 Agent WebSocket 端点配置 (BUG-002 已修复)
         Map<String, Object> info = new HashMap<>();
         info.put("endpoint", "/ws/ai-agent");
         info.put("protocol", "STOMP");

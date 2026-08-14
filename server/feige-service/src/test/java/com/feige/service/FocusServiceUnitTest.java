@@ -198,7 +198,7 @@ class FocusServiceUnitTest extends MybatisPlusTestBase {
             u3.setPassword("secret");
             u3.setIdCardUrl("https://example.com/id.jpg");
 
-            when(userMapper.selectBatchIds(List.of("user002", "user003"))).thenReturn(List.of(u2, u3));
+            when(userMapper.selectByIds(List.of("user002", "user003"))).thenReturn(List.of(u2, u3));
 
             Page<User> result = focusService.getFollowingList("user001", 1, 10);
 
@@ -252,7 +252,7 @@ class FocusServiceUnitTest extends MybatisPlusTestBase {
             u2.setPassword("secret");
             u2.setPhone("13900139000");
 
-            when(userMapper.selectBatchIds(List.of("user002"))).thenReturn(List.of(u2));
+            when(userMapper.selectByIds(List.of("user002"))).thenReturn(List.of(u2));
 
             Page<User> result = focusService.getFollowerList("user001", 1, 10);
 

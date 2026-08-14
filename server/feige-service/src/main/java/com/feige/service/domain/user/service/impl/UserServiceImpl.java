@@ -386,6 +386,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
      * 调用微信 code2Session
      * 接入真实微信API: https://api.weixin.qq.com/sns/jscode2session
      */
+    @SuppressWarnings("unchecked")
     private String wxCode2Session(String code, String schoolAppId) {
         log.info("wxCode2Session: code={}, appId={}", code, schoolAppId);
 

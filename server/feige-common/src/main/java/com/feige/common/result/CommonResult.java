@@ -54,32 +54,6 @@ public class CommonResult<T> implements Serializable {
         return fail(errorCode.getCode(), message);
     }
 
-    // === 兼容方法 — 旧代码可能使用 success/error 方法名 ===
-
-    /**
-     * @deprecated 请使用 ok() 替代
-     */
-    @Deprecated
-    public static <T> CommonResult<T> success() {
-        return ok();
-    }
-
-    /**
-     * @deprecated 请使用 ok(T data) 替代
-     */
-    @Deprecated
-    public static <T> CommonResult<T> success(T data) {
-        return ok(data);
-    }
-
-    /**
-     * @deprecated 请使用 fail(int code, String message) 替代
-     */
-    @Deprecated
-    public static <T> CommonResult<T> error(int code, String message) {
-        return fail(code, message);
-    }
-
     public boolean isSuccess() {
         return this.code == 200;
     }

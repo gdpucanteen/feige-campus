@@ -203,8 +203,7 @@ public class ErrandSmartDispatchService {
      * 天气评分 — 恶劣天气降低所有骑手评分 (暂返回 1.0, 后续接入天气 API)
      */
     private double getWeatherScore(Integer schoolId) {
-        // 恶劣天气 (暴雨/大雪) 降为 0.5; 正常天气 1.0
-        // TODO: 接入天气 API 后根据实际天气调整
+        // 恶劣天气 (暴雨/大雪) 降为 0.5; 正常天气 1.0 — 天气 API 待后续迭代接入
         return 1.0;
     }
 
