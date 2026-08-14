@@ -127,7 +127,7 @@ const loadData = async (isLoadMore = false) => {
       schoolId: auth.schoolId,
     }
     if (selectedKindId.value) params.kindId = selectedKindId.value
-    const res = await partyApi.search(params) as PageRes
+    const res = await partyApi.search(params) as unknown as PageRes
     if (isLoadMore) { list.value = [...list.value, ...(res.list || [])]; hasMore.value = (res.list || []).length === 10 }
     else { list.value = res.list || []; hasMore.value = (res.list || []).length === 10 }
   } catch { Taro.showToast({ title: t('搜索失败'), icon: 'none' }) }

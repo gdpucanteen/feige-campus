@@ -84,7 +84,7 @@ const loadKindList = async () => {
 const loadData = async (isLoadMore = false) => {
   if (!isLoadMore) { page.value = 1; loading.value = true }
   try {
-    const res = await partyApi.myJoins({ page: page.value, pageSize: 10 }) as { list?: PartyItem[] }
+    const res = await partyApi.myJoins({ page: page.value, pageSize: 10 }) as unknown as { list?: PartyItem[] }
     if (isLoadMore) { list.value = [...list.value, ...(res.list || [])]; hasMore.value = (res.list || []).length === 10 }
     else { list.value = res.list || []; hasMore.value = (res.list || []).length === 10 }
   } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }
