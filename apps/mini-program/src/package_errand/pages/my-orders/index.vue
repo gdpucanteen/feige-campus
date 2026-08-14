@@ -76,10 +76,10 @@
 
       <!-- 加载状态 -->
       <view v-if="loading" class="orders-loading">
-        <text>加载中...</text>
+        <text>{{ t('加载中...') }}</text>
       </view>
       <view v-if="!hasMore && orders.length > 0" class="orders-nomore">
-        <text>— 没有更多了 —</text>
+        <text>— {{ t('没有更多了') }} —</text>
       </view>
     </scroll-view>
 

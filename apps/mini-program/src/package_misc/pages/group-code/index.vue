@@ -1,8 +1,8 @@
-<template>
+﻿<template>
   <view class="group-code-page">
     <CustomNavBar :title="t('社群二维码')" show-back />
 
-    <view v-if="loading" class="group-code-page__loading">加载中...</view>
+    <view v-if="loading" class="group-code-page__loading">{{ t('加载中...') }}</view>
     <view v-else-if="qrCodeList.length === 0" class="group-code-page__empty">{{ t('暂无社群二维码') }}</view>
     <view v-else class="group-code-page__content">
       <view v-for="(item, i) in qrCodeList" :key="i" class="group-code-page__card">

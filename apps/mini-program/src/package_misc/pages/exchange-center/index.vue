@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <view class="exchange-page">
     <CustomNavBar :title="t('积分兑换')" show-back />
 
@@ -13,7 +13,7 @@
 
     <!-- 商品列表 -->
     <view v-if="loading && itemList.length === 0" class="exchange-page__loading">
-      <text>加载中...</text>
+      <text>{{ t('加载中...') }}</text>
     </view>
 
     <view v-else-if="!loading && itemList.length === 0" class="exchange-page__empty">
@@ -45,7 +45,7 @@
           </button>
         </view>
       </view>
-      <view v-if="!hasMore" class="exchange-page__end"><text>没有更多了~</text></view>
+      <view v-if="!hasMore" class="exchange-page__end"><text>{{ t('没有更多了~') }}</text></view>
     </scroll-view>
   </view>
 </template>

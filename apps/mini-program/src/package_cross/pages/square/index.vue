@@ -4,7 +4,7 @@
     <!-- 学校切换 -->
     <view class="cross-square-page__school-bar" @tap="goSchoolList">
       <text class="cross-square-page__school-name">🏫 {{ currentSchoolName }}</text>
-      <text class="cross-square-page__switch">切换学校 ›</text>
+      <text class="cross-square-page__switch">{{ t('切换学校') }} ›</text>
     </view>
     <!-- 帖子列表 -->
     <scroll-view v-if="contents.length > 0" scroll-y class="cross-square-page__scroll" @scrolltolower="loadMore">
@@ -22,12 +22,12 @@
           <text class="cross-square-page__card-time">{{ item.createTime }}</text>
         </view>
       </view>
-      <view v-if="hasMore" class="cross-square-page__loading"><text>加载中...</text></view>
-      <view v-else class="cross-square-page__end"><text>没有更多了~</text></view>
+      <view v-if="hasMore" class="cross-square-page__loading"><text>{{ t('加载中...') }}</text></view>
+      <view v-else class="cross-square-page__end"><text>{{ t('没有更多了~') }}</text></view>
     </scroll-view>
     <view v-else-if="loading" class="cross-square-page__empty">
       <text style="font-size: 80rpx">⏳</text>
-      <text class="cross-square-page__empty-text">加载中...</text>
+      <text class="cross-square-page__empty-text">{{ t('加载中...') }}</text>
     </view>
     <view v-else class="cross-square-page__empty">
       <text style="font-size: 80rpx">🌐</text>

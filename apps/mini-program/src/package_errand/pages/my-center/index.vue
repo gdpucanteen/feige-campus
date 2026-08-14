@@ -21,8 +21,8 @@
           >{{ t('提现') }}</button>
         </view>
         <view class="profit-card__sub-row">
-          <text class="profit-card__sub">提现中：{{ profitData.inCashOut }} 元</text>
-          <text class="profit-card__sub">已累计提现：{{ profitData.alreadyCashOut }} 元</text>
+          <text class="profit-card__sub">{{ t('提现中') }}：{{ profitData.inCashOut }} {{ t('元') }}</text>
+          <text class="profit-card__sub">{{ t('已累计提现') }}：{{ profitData.alreadyCashOut }} {{ t('元') }}</text>
         </view>
       </view>
     </view>

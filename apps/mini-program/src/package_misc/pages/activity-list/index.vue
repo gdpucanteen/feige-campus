@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <view class="activity-list-page">
     <CustomNavBar :title="t('活动中心')" show-back />
 
@@ -14,7 +14,7 @@
 
     <!-- 活动列表 -->
     <view v-if="loading && activityList.length === 0" class="activity-list-page__loading">
-      <text>加载中...</text>
+      <text>{{ t('加载中...') }}</text>
     </view>
 
     <view v-else-if="!loading && activityList.length === 0" class="activity-list-page__empty">
@@ -50,7 +50,7 @@
           </view>
         </view>
       </view>
-      <view v-if="!hasMore" class="activity-list-page__end"><text>没有更多了~</text></view>
+      <view v-if="!hasMore" class="activity-list-page__end"><text>{{ t('没有更多了~') }}</text></view>
     </scroll-view>
   </view>
 </template>

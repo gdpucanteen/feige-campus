@@ -1,7 +1,7 @@
 <template>
   <view class="errand-detail-page">
     <CustomNavBar :title="t('跑腿详情')" show-back />
-    <view v-if="loading" class="detail-loading"><text>加载中...</text></view>
+    <view v-if="loading" class="detail-loading"><text>{{ t('加载中...') }}</text></view>
     <view v-else-if="detail" class="detail">
       <text class="detail__title">{{ detail.orderTitle }}</text>
       <view class="detail__info">
@@ -12,7 +12,7 @@
       <view class="detail__meta">
         <text>📍 {{ detail.orderStartPlace }} → {{ detail.orderEndPlace }}</text>
         <text>👤 {{ detail.orderContact }}</text>
-        <text>⏰ 截止: {{ detail.orderDeadline }}</text>
+        <text>⏰ {{ t('截止') }}: {{ detail.orderDeadline }}</text>
       </view>
       <button v-if="detail.orderState === 0" class="detail__btn" @tap="handleAccept">{{ t('接单') }}</button>
       <button v-if="detail.orderState === 1" class="detail__btn" @tap="handleFinish">{{ t('完成') }}</button>

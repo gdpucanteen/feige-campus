@@ -5,7 +5,7 @@
     <view class="schedule-page__header">
       <view class="schedule-page__week-switch">
         <text class="schedule-page__week-btn" @tap="changeWeek(-1)">‹</text>
-        <text class="schedule-page__week-label">第 {{ currentWeek }} 周</text>
+        <text class="schedule-page__week-label">{{ t('第') }} {{ currentWeek }} {{ t('周') }}</text>
         <text class="schedule-page__week-btn" @tap="changeWeek(1)">›</text>
       </view>
       <text class="schedule-page__today" @tap="goToday">{{ t('回到本周') }}</text>

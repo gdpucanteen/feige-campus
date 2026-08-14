@@ -1,8 +1,8 @@
-<template>
+﻿<template>
   <view class="rules-page">
     <CustomNavBar :title="title" show-back />
 
-    <view v-if="loading" class="rules-page__loading">加载中...</view>
+    <view v-if="loading" class="rules-page__loading">{{ t('加载中...') }}</view>
 
     <view v-else-if="type === 1" class="rules-page__content">
       <rich-text class="rules-page__rich-text" :nodes="content" />

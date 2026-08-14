@@ -33,7 +33,7 @@
 
     <!-- 评分列表 -->
     <view class="rating-detail-page__list">
-      <text class="rating-detail-page__list-title">全部评价 ({{ scoreList.length }})</text>
+      <text class="rating-detail-page__list-title">{{ t('全部评价') }} ({{ scoreList.length }})</text>
       <view v-for="item in scoreList" :key="item.id" class="rating-detail-page__comment">
         <view class="rating-detail-page__comment-header">
           <text class="rating-detail-page__comment-user">{{ item.nickname || t('匿名用户') }}</text>

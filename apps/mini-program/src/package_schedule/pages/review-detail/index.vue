@@ -5,7 +5,7 @@
     <!-- 课程信息 -->
     <view class="review-detail-page__course-card">
       <text class="review-detail-page__course-name">《{{ courseName }}》</text>
-      <text class="review-detail-page__course-teacher">任课老师：{{ teacher }}</text>
+      <text class="review-detail-page__course-teacher">{{ t('任课老师') }}：{{ teacher }}</text>
     </view>
 
     <!-- 评价列表 -->

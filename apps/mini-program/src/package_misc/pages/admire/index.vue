@@ -44,7 +44,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onUnmounted } from 'vue'
 import Taro, { useLoad, useRouter } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { admireApi, paymentApi, userApi } from '@/services/api'
@@ -135,7 +135,8 @@ const handleAdmire = async () => {
       })
     }
     Taro.showToast({ title: t('赞赏成功！'), icon: 'success' })
-    setTimeout(() => Taro.navigateBack(), 1500)
+    const backTimer = setTimeout(() => Taro.navigateBack(), 1500)
+    onUnmounted(() => clearTimeout(backTimer))
   } catch (e: unknown) {
     const err = e as { errMsg?: string }
     if (err?.errMsg?.includes('cancel')) Taro.showToast({ title: t('已取消支付'), icon: 'none' })

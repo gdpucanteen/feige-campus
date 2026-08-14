@@ -16,7 +16,7 @@
     </view>
     <!-- 剩余次数 -->
     <view class="lottery-page__info">
-      <text class="lottery-page__chances">剩余抽奖次数: {{ chances }}</text>
+      <text class="lottery-page__chances">{{ t('剩余抽奖次数') }}: {{ chances }}</text>
     </view>
     <!-- 中奖记录 -->
     <view class="lottery-page__records">
@@ -33,7 +33,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onUnmounted } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { lotteryApi } from '@/services/api'
@@ -94,15 +94,18 @@ const draw = async () => {
     rotation.value += 360 * 5 + (360 - targetAngle)
     chances.value--
 
-    setTimeout(() => {
+    // 修复: timer 引用，用于组件卸载时清理
+    const drawTimer = setTimeout(() => {
       spinning.value = false
       if (res?.prizeName) {
         records.value.unshift({ id: Date.now(), prizeName: res.prizeName as string, createTime: new Date().toLocaleString() })
-        Taro.showModal({ title: t('🎉 恭喜中奖'), content: `你获得了「${res.prizeName as string}」`, showCancel: false })
+        Taro.showModal({ title: t('🎉 恭喜中奖'), content: `${t('你获得了')}「${res.prizeName as string}」`, showCancel: false })
       } else {
         Taro.showToast({ title: t('谢谢参与'), icon: 'none' })
       }
     }, 3100)
+    // 修复: 组件卸载时清理 timer
+    onUnmounted(() => clearTimeout(drawTimer))
   } catch {
     spinning.value = false
     Taro.showToast({ title: t('抽奖失败'), icon: 'none' })

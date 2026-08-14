@@ -1,9 +1,9 @@
-<template>
+﻿<template>
   <view class="sign-up-page">
     <CustomNavBar :title="t('活动报名')" show-back />
 
     <view v-if="loading" class="sign-up-page__loading">
-      <text>加载中...</text>
+      <text>{{ t('加载中...') }}</text>
     </view>
 
     <view v-else-if="!activity" class="sign-up-page__empty">

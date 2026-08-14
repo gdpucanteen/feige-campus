@@ -1,9 +1,9 @@
-<template>
+﻿<template>
   <view class="exchange-records-page">
     <CustomNavBar :title="t('兑换记录')" show-back />
 
     <view v-if="loading && records.length === 0" class="exchange-records-page__loading">
-      <text>加载中...</text>
+      <text>{{ t('加载中...') }}</text>
     </view>
 
     <view v-else-if="!loading && records.length === 0" class="exchange-records-page__empty">
@@ -24,7 +24,7 @@
           <text class="exchange-records-page__card-time">{{ formatTime(item.createTime) }}</text>
         </view>
       </view>
-      <view v-if="!hasMore" class="exchange-records-page__end"><text>没有更多了~</text></view>
+      <view v-if="!hasMore" class="exchange-records-page__end"><text>{{ t('没有更多了~') }}</text></view>
     </scroll-view>
   </view>
 </template>

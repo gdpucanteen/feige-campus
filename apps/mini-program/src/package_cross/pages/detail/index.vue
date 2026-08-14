@@ -2,7 +2,7 @@
   <view class="cross-detail-page">
     <CustomNavBar :title="t('帖子详情')" show-back />
 
-    <view v-if="loading" class="cross-detail-page__loading">加载中...</view>
+    <view v-if="loading" class="cross-detail-page__loading">{{ t('加载中...') }}</view>
     <view v-else-if="!detail" class="cross-detail-page__empty">{{ t('帖子不存在或已被删除') }}</view>
     <view v-else class="cross-detail-page__body">
       <!-- 用户信息 -->
@@ -36,14 +36,14 @@
       <!-- 底部信息 -->
       <view class="cross-detail-page__meta">
         <text class="cross-detail-page__time">{{ detail.createTime }}</text>
-        <text class="cross-detail-page__plate">来自：{{ detail.plateName || t('跨校广场') }}</text>
+        <text class="cross-detail-page__plate">{{ t('来自') }}：{{ detail.plateName || t('跨校广场') }}</text>
       </view>
 
       <view class="cross-detail-page__divider" />
 
       <!-- 评论区入口 -->
       <view class="cross-detail-page__comment-section" @tap="goComments">
-        <text class="cross-detail-page__comment-title">评论 {{ detail.commentNum || 0 }}</text>
+        <text class="cross-detail-page__comment-title">{{ t('评论') }} {{ detail.commentNum || 0 }}</text>
         <text class="cross-detail-page__comment-arrow">›</text>
       </view>
 

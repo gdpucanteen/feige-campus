@@ -2,14 +2,14 @@
   <view class="multi-adv-page">
     <CustomNavBar :title="advInfo.formJson?.bussinessText || t('业务选择')" show-back />
 
-    <view v-if="loading" class="multi-adv-page__loading">加载中...</view>
+    <view v-if="loading" class="multi-adv-page__loading">{{ t('加载中...') }}</view>
 
     <view v-else class="multi-adv-page__content">
       <!-- 业务选择（可多选） -->
       <view v-if="businessList.length > 0" class="multi-adv-page__section">
         <view class="multi-adv-page__section-title">
           {{ advInfo.formJson?.bussinessText || t('请选择业务') }}
-          <text style="color: red;">（可多选）</text>
+          <text style="color: red;">{{ t('（可多选）') }}</text>
         </view>
         <view class="multi-adv-page__business-list">
           <template v-for="(item, i) in businessList" :key="i">
@@ -58,7 +58,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onUnmounted } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { operationApi, commonApi } from '@/services/api'
@@ -152,7 +152,8 @@ const handleSubmit = async () => {
       advId: advInfo.value.advId || advInfo.value.id,
     } as Record<string, string | number | boolean | undefined>)
     Taro.showToast({ title: t('提交成功'), icon: 'success' })
-    setTimeout(() => Taro.navigateBack(), 1500)
+    const backTimer = setTimeout(() => Taro.navigateBack(), 1500)
+    onUnmounted(() => clearTimeout(backTimer))
   } catch (e) {
     Taro.showToast({ title: e instanceof Error ? e.message : t('提交失败'), icon: 'none' })
   } finally {

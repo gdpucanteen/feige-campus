@@ -3,8 +3,8 @@
     <CustomNavBar :title="t('评论')" show-back />
 
     <scroll-view scroll-y class="comments-page__list" @scrolltolower="loadMore">
-      <view v-if="loading && commentList.length === 0" class="comments-page__loading">加载中...</view>
-      <view v-if="!loading && commentList.length === 0" class="comments-page__empty">暂无评论，快来抢沙发~</view>
+<view v-if="loading && commentList.length === 0" class="comments-page__loading">{{ t('加载中...') }}</view>
+<view v-if="!loading && commentList.length === 0" class="comments-page__empty">{{ t('暂无评论，快来抢沙发~') }}</view>
 
       <view v-for="(comment, i) in commentList" :key="i" class="comments-page__item">
         <image class="comments-page__avatar" :src="comment.headimgUrl || ''" mode="aspectFill" />
@@ -33,7 +33,7 @@
         </view>
       </view>
 
-      <view v-if="loading && commentList.length > 0" class="comments-page__more">加载中...</view>
+      <view v-if="loading && commentList.length > 0" class="comments-page__more">{{ t('加载中...') }}</view>
       <view v-if="!loading && !hasMore && commentList.length > 0" class="comments-page__end">{{ t('没有更多了') }}</view>
     </scroll-view>
 

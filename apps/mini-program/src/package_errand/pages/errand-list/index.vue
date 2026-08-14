@@ -14,7 +14,7 @@
         </view>
       </view>
       <view v-if="list.length === 0" class="errand-empty"><text>{{ t('暂无跑腿订单') }}</text></view>
-      <view v-if="hasMore && list.length > 0" class="errand-more"><text>加载更多...</text></view>
+      <view v-if="hasMore && list.length > 0" class="errand-more"><text>{{ t('加载更多...') }}</text></view>
     </scroll-view>
     <view class="errand-fab" @tap="goPublish"><text style="font-size:48rpx">➕</text></view>
   </view>

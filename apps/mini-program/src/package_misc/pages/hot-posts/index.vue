@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <view class="hot-posts-page">
     <CustomNavBar :title="t('热榜')" show-back />
 
@@ -16,7 +16,7 @@
     <!-- 帖子列表 -->
     <scroll-view scroll-y class="hot-posts-page__list" @scrolltolower="loadMore">
       <view class="hot-posts-page__list-inner">
-        <view v-if="loading && list.length === 0" class="hot-posts-page__loading">加载中...</view>
+        <view v-if="loading && list.length === 0" class="hot-posts-page__loading">{{ t('加载中...') }}</view>
         <view v-if="!loading && list.length === 0" class="hot-posts-page__empty">{{ t('暂无热帖') }}</view>
 
         <view

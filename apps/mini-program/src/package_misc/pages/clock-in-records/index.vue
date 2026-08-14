@@ -1,9 +1,9 @@
-<template>
+﻿<template>
   <view class="clock-in-records-page">
     <CustomNavBar :title="t('打卡记录')" show-back />
 
     <view v-if="loading && records.length === 0" class="clock-in-records-page__loading">
-      <text>加载中...</text>
+      <text>{{ t('加载中...') }}</text>
     </view>
 
     <view v-else-if="!loading && records.length === 0" class="clock-in-records-page__empty">

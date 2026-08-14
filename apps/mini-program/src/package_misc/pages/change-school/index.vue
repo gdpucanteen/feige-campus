@@ -46,7 +46,7 @@
       <!-- 已开通院校 -->
       <view class="change-school-page__section">
         <view class="change-school-page__section-title">{{ t('已开通院校') }}</view>
-        <view v-if="loading" class="change-school-page__loading">加载中...</view>
+        <view v-if="loading" class="change-school-page__loading">{{ t('加载中...') }}</view>
         <template v-for="school in schoolList" :key="school.schoolId">
           <view
             v-if="!currentSchool || school.schoolId !== currentSchool.schoolId"
@@ -64,7 +64,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import Taro from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { contentApi } from '@/services/api'
@@ -124,15 +124,16 @@ const selectSchool = (school: School) => {
 
   Taro.showModal({
     title: t('切换学校'),
-    content: `确定切换到「${school.schoolName}」吗？`,
+    content: `${t('确定切换到')}「${school.schoolName}」${t('吗？')}`,
     success: (res) => {
       if (res.confirm) {
         auth.setSchoolId(Number(school.schoolId))
         currentSchool.value = school
         Taro.showToast({ title: t('切换成功'), icon: 'success' })
-        setTimeout(() => {
+        const navTimer = setTimeout(() => {
           Taro.reLaunch({ url: '/pages/index/index' })
         }, 1000)
+        onUnmounted(() => clearTimeout(navTimer))
       }
     }
   })

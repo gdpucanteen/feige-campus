@@ -7,7 +7,7 @@
       <view v-if="plateName" class="cross-publish-page__plate-tip">
         <text>{{ t('发布到') }}</text>
         <text class="cross-publish-page__plate-name">#{{ plateName }}</text>
-        <text class="cross-publish-page__plate-suffix">·跨校可见</text>
+        <text class="cross-publish-page__plate-suffix">{{ t('·跨校可见') }}</text>
       </view>
 
       <!-- 内容编辑 -->

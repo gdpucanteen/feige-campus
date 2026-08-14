@@ -17,20 +17,20 @@
 
     <!-- 课程列表 -->
     <scroll-view scroll-y class="reviews-page__list" @scrolltolower="loadMore">
-      <view v-if="loading && courseList.length === 0" class="reviews-page__loading">加载中...</view>
+      <view v-if="loading && courseList.length === 0" class="reviews-page__loading">{{ t('加载中...') }}</view>
       <view v-if="!loading && courseList.length === 0" class="reviews-page__empty">{{ t('暂无课程数据') }}</view>
 
       <view v-for="course in courseList" :key="course.id" class="reviews-page__card" @tap="goDetail(course)">
         <view class="reviews-page__card-info">
           <text class="reviews-page__card-name">《{{ course.name }}》</text>
-          <text class="reviews-page__card-teacher">任课老师：{{ course.teacher }}</text>
-          <text v-if="course.commentNum > 0" class="reviews-page__card-count">{{ course.commentNum }}条评价</text>
+          <text class="reviews-page__card-teacher">{{ t('任课老师') }}：{{ course.teacher }}</text>
+          <text v-if="course.commentNum > 0" class="reviews-page__card-count">{{ course.commentNum }}{{ t('条评价') }}</text>
           <text v-else class="reviews-page__card-count-empty">{{ t('暂无评价') }}</text>
         </view>
         <view class="reviews-page__card-btn">{{ t('查看/写评价') }}</view>
       </view>
 
-      <view v-if="loading && courseList.length > 0" class="reviews-page__more">加载更多...</view>
+      <view v-if="loading && courseList.length > 0" class="reviews-page__more">{{ t('加载更多...') }}</view>
       <view v-if="!loading && !hasMore && courseList.length > 0" class="reviews-page__end">{{ t('没有更多了') }}</view>
     </scroll-view>
 

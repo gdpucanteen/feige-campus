@@ -2,7 +2,7 @@
   <view class="adv-detail-page">
     <CustomNavBar :title="advInfo.title || t('广告详情')" show-back />
 
-    <view v-if="loading" class="adv-detail-page__loading">加载中...</view>
+    <view v-if="loading" class="adv-detail-page__loading">{{ t('加载中...') }}</view>
 
     <view v-else-if="advInfo.advId" class="adv-detail-page__content">
       <!-- 广告图片 -->
@@ -48,7 +48,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onUnmounted } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { operationApi, commonApi } from '@/services/api'
@@ -146,7 +146,8 @@ const handleSubmit = async () => {
       advId: advInfo.value.advId || advInfo.value.id,
     } as Record<string, string | number | boolean | undefined>)
     Taro.showToast({ title: t('提交成功'), icon: 'success' })
-    setTimeout(() => Taro.navigateBack(), 1500)
+    const backTimer = setTimeout(() => Taro.navigateBack(), 1500)
+    onUnmounted(() => clearTimeout(backTimer))
   } catch (e) {
     Taro.showToast({ title: e instanceof Error ? e.message : t('提交失败'), icon: 'none' })
   } finally {

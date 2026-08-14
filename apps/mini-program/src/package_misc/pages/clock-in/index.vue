@@ -1,10 +1,10 @@
-<template>
+﻿<template>
   <view class="clock-in-page">
     <CustomNavBar :title="t('打卡活动')" show-back />
 
     <!-- 活动列表 -->
     <view v-if="loading && activityList.length === 0" class="clock-in-page__loading">
-      <text>加载中...</text>
+      <text>{{ t('加载中...') }}</text>
     </view>
 
     <view v-else-if="!loading && activityList.length === 0" class="clock-in-page__empty">
