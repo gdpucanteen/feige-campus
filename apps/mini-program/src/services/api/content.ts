@@ -6,7 +6,7 @@ export type { ContentVO, CommentVO }
 
 /** 内容发布参数 — 兼容多种调用场景，字段名与后端 ContentController 契约对齐 */
 export interface ContentPublishParams {
-  title: string
+  title?: string
   contentText?: string
   content?: string
   contentUrl?: string

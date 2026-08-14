@@ -38,7 +38,7 @@ export const ratingApi = {
   objectDetail: (objectId: number) =>
     request<unknown>({ url: `/v1/rating/object/${objectId}` }),
   objectCreate: (data: RatingObjectCreateParams) =>
-    request<void>({ url: '/v1/rating/object/create', method: 'POST', data }),
+    request<{ objectId?: number; id?: number }>({ url: '/v1/rating/object/create', method: 'POST', data }),
   score: (data: RatingScoreParams) =>
     request<void>({ url: '/v1/rating/score', method: 'POST', data }),
   scoreList: (objectId: number) =>
