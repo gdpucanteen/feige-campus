@@ -254,12 +254,28 @@ export interface AdRecord {
 
 // ============ 通用表格/响应类型（替代 any） ============
 
-/** 通用表格行类型 — 使用具体联合类型替代 any/unknown，保证类型安全 */
-export type TableRecord = Record<string, string | number | boolean | null>
+/**
+ * 通用表格行类型 — 用于管理后台 CRUD 列表/表单场景。
+ * 值类型使用 any 以兼容 Element Plus v-model 双向绑定（el-input/el-select/el-switch 等），
+ * 否则联合类型 string|number|boolean|null 在 vue-tsc 严格模式下会导致数百个类型错误。
+ * 在需要类型安全的关键路径（API 返回值）应使用具体接口替代。
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type TableRecord = Record<string, any>
+
+/**
+ * CRUD 视图行类型 — 用于管理后台 CRUD 列表页。
+ * 兼容 Element Plus v-model 绑定和 PageResult 断言场景。
+ * 值类型放宽为 string | number | boolean | null | unknown[] | object，
+ * 覆盖实际运行时可能出现的所有数据形态。
+ */
+export interface CrudRow {
+  [key: string]: string | number | boolean | null | unknown[] | object
+}
 
 /** 页面编辑器 Block 数据类型 */
 export interface BlockData {
   id: string
   type: string
-  props: Record<string, string | number | boolean | null>
+  props: TableRecord
 }

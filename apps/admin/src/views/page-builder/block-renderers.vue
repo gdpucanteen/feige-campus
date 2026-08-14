@@ -1218,7 +1218,7 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 const { type, data, preview = false } = defineProps<{
   type: string
-  data: Record<string, unknown>
+  data: TableRecord
   preview?: boolean
 }>()
 

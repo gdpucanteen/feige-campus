@@ -199,11 +199,12 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { Refresh, Setting } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { adminApi } from '@/api'
+import type { TableRecord } from '@/api'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const loading = ref(false)
-const monitor = reactive<Record<string, unknown>>({})
+const monitor = reactive<TableRecord>({})
 const aiStats = reactive<Record<string, number>>({})
 
 // B10修复: 告警阈值和告警状态

@@ -408,11 +408,11 @@ const loadPage = async () => {
   if (!pageInfo.id) return
   try {
     const data = await pageBuilderApi.detail(pageInfo.id) as TableRecord
-    pageInfo.pageName = data.pageName
-    pageInfo.pageKey = data.pageKey
-    pageInfo.pageType = data.pageType
-    pageInfo.status = data.status
-    const loaded = data.schema ? JSON.parse(data.schema) : []
+    pageInfo.pageName = data.pageName as string || ''
+    pageInfo.pageKey = data.pageKey as string || ''
+    pageInfo.pageType = Number(data.pageType) || 0
+    pageInfo.status = Number(data.status) || 0
+    const loaded = data.schema ? JSON.parse(data.schema as string) : []
     loaded.forEach((b: BlockData) => { if (b.props && b.props._hidden === undefined) b.props._hidden = false })
     blocks.value = loaded
     initHistory(blocks.value)

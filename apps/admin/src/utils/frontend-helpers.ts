@@ -26,7 +26,7 @@ export async function safeCall<T>(
       import('element-plus').then(({ ElMessage }) => {
         const msg = err instanceof Error ? err.message : (options.errorMsg || '操作失败')
         ElMessage.error(msg)
-      })
+      }).catch(() => { /* element-plus 加载失败，忽略 */ })
     }
     return options.fallback
   }
@@ -161,12 +161,12 @@ export function setupNetworkMonitor() {
   window.addEventListener('offline', () => {
     import('element-plus').then(({ ElMessage }) => {
       ElMessage.warning('网络已断开，请检查网络连接')
-    })
+    }).catch(() => { /* element-plus 加载失败，忽略 */ })
   })
   window.addEventListener('online', () => {
     import('element-plus').then(({ ElMessage }) => {
       ElMessage.success('网络已恢复')
-    })
+    }).catch(() => { /* element-plus 加载失败，忽略 */ })
   })
 }
 

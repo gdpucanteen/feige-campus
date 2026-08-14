@@ -91,7 +91,7 @@ const chooseImage = () => {
         images.value.push(url)
       } catch { Taro.showToast({ title: t('图片上传失败'), icon: 'none' }) }
     }
-  })
+  }).catch(() => { /* 用户取消选图，忽略 */ })
 }
 
 const removeImage = (idx: number) => { images.value.splice(idx, 1) }

@@ -215,7 +215,7 @@ onMounted(async () => {
     console.warn('认证失效:', detail?.reason)
     import('element-plus').then(({ ElMessage }) => {
       ElMessage.warning(t('common.loginExpired'))
-    })
+    }).catch(() => { /* element-plus 加载失败，忽略 */ })
     authStore.logout()
     router.push('/login')
   }))

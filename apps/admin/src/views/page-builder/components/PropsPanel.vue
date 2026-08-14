@@ -56,13 +56,13 @@
                 <el-form-item :label="prop.label">
                   <el-input
                     v-if="prop.type === 'text'"
-                    :model-value="selectedBlock.props[prop.key]"
+                    :model-value="selectedBlock.props[prop.key] as string"
                     @update:model-value="(val) => updateProp(prop.key, val)"
                     @input="$emit('change')"
                   />
                   <el-input
                     v-else-if="prop.type === 'textarea'"
-                    :model-value="selectedBlock.props[prop.key]"
+                    :model-value="selectedBlock.props[prop.key] as string"
                     type="textarea"
                     :rows="3"
                     @update:model-value="(val) => updateProp(prop.key, val)"
@@ -70,7 +70,7 @@
                   />
                   <el-input-number
                     v-else-if="prop.type === 'number'"
-                    :model-value="selectedBlock.props[prop.key]"
+                    :model-value="selectedBlock.props[prop.key] as number"
                     :min="prop.min"
                     :max="prop.max"
                     :step="prop.step || 1"
@@ -80,7 +80,7 @@
                   />
                   <el-slider
                     v-else-if="prop.type === 'slider'"
-                    :model-value="selectedBlock.props[prop.key]"
+                    :model-value="selectedBlock.props[prop.key] as number"
                     :min="prop.min"
                     :max="prop.max"
                     :step="prop.step || 1"
@@ -94,12 +94,12 @@
                     class="color-row"
                   >
                     <el-color-picker
-                      :model-value="selectedBlock.props[prop.key]"
+                      :model-value="selectedBlock.props[prop.key] as string"
                       @update:model-value="(val) => updateProp(prop.key, val)"
                       @change="$emit('change')"
                     />
                     <el-input
-                      :model-value="selectedBlock.props[prop.key]"
+                      :model-value="selectedBlock.props[prop.key] as string"
                       size="small"
                       style="width: 100px"
                       @update:model-value="(val) => updateProp(prop.key, val)"
@@ -115,14 +115,14 @@
                   >
                     <el-option
                       v-for="opt in prop.options"
-                      :key="opt.value"
+                      :key="String(opt.value)"
                       :label="opt.label"
                       :value="opt.value"
                     />
                   </el-select>
                   <el-switch
                     v-else-if="prop.type === 'switch'"
-                    :model-value="selectedBlock.props[prop.key]"
+                    :model-value="selectedBlock.props[prop.key] as boolean"
                     @update:model-value="(val) => updateProp(prop.key, val)"
                     @change="$emit('change')"
                   />
@@ -131,7 +131,7 @@
                     class="image-upload"
                   >
                     <el-input
-                      :model-value="selectedBlock.props[prop.key]"
+                      :model-value="selectedBlock.props[prop.key] as string"
                       :placeholder="t('图片URL')"
                       @update:model-value="(val) => updateProp(prop.key, val)"
                       @input="$emit('change')"
@@ -148,14 +148,14 @@
                     </el-upload>
                     <el-image
                       v-if="selectedBlock.props[prop.key]"
-                      :src="selectedBlock.props[prop.key]"
+                      :src="selectedBlock.props[prop.key] as string"
                       fit="cover"
                       style="width: 100%; height: 80px; margin-top: 8px; border-radius: 4px"
                     />
                   </div>
                   <ListEditor
                     v-else-if="prop.type === 'list'"
-                    :model-value="selectedBlock.props[prop.key]"
+                    :model-value="selectedBlock.props[prop.key] as unknown as TableRecord[]"
                     :fields="prop.itemFields || []"
                     :default-item="getDefaultListItem(prop.itemFields)"
                     @update:model-value="(val) => updateProp(prop.key, val)"
@@ -163,19 +163,19 @@
                   />
                   <IconPicker
                     v-else-if="prop.type === 'icon-picker'"
-                    :model-value="selectedBlock.props[prop.key]"
+                    :model-value="selectedBlock.props[prop.key] as string"
                     @update:model-value="(val) => updateProp(prop.key, val)"
                     @change="$emit('change')"
                   />
                   <LinkPicker
                     v-else-if="prop.type === 'link-picker'"
-                    :model-value="selectedBlock.props[prop.key]"
+                    :model-value="selectedBlock.props[prop.key] as string"
                     @update:model-value="(val) => updateProp(prop.key, val)"
                     @change="$emit('change')"
                   />
                   <RichTextEditor
                     v-else-if="prop.type === 'rich-text'"
-                    :model-value="selectedBlock.props[prop.key]"
+                    :model-value="selectedBlock.props[prop.key] as string"
                     @update:model-value="(val) => updateProp(prop.key, val)"
                     @change="$emit('change')"
                   />
@@ -234,7 +234,7 @@ import { Upload, Setting } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { getComponentByType, type ComponentPropConfig, type ListItemField } from '../registry'
 import { ossApi } from '@/api'
-import type { BlockData } from '@/api'
+import type { BlockData, TableRecord } from '@/api'
 import ListEditor from '../list-editor.vue'
 import IconPicker from '../icon-picker.vue'
 import LinkPicker from '../link-picker.vue'
@@ -281,7 +281,7 @@ const groupedProps = computed(() => {
 
 const updateProp = (key: string, value: unknown) => {
   if (props.selectedBlock) {
-    props.selectedBlock.props[key] = value
+    props.selectedBlock.props[key] = value as string | number | boolean | null
   }
 }
 

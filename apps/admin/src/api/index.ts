@@ -13,7 +13,7 @@ export { request, setToken, getToken, ApiError } from './core'
 export type { CommonResult, PageResult } from './core'
 
 // 通用类型（替代 any）
-export type { TableRecord, BlockData, ExamineQuestion, BlockRecord, InfoCard, VipRecord, Activity, AdRecord } from './types'
+export type { TableRecord, CrudRow, BlockData, ExamineQuestion, BlockRecord, InfoCard, VipRecord, Activity, AdRecord } from './types'
 
 // 全部 API 模块
 export {
