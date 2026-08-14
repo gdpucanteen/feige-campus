@@ -9,10 +9,11 @@
     </view>
     <view v-else-if="!content" class="detail-empty"><text>{{ t('帖子不存在或已被删除') }}</text></view>
     <!-- K2: 阅读进度条 -->
-    <view v-if="content" class="reading-progress">
+    <template v-if="content">
+    <view class="reading-progress">
       <view class="reading-progress__bar" :style="{ width: readingProgress + '%' }" />
     </view>
-    <scroll-view v-else scroll-y class="detail-scroll" @scrolltolower="loadMoreComments" @scroll="handleScroll">
+    <scroll-view scroll-y class="detail-scroll" @scrolltolower="loadMoreComments" @scroll="handleScroll">
       <view class="author-bar">
         <image class="author-avatar" :src="content.headimgUrl || ''" mode="aspectFill" />
         <view class="author-info">
@@ -47,7 +48,7 @@
       </view>
       <view class="comment-section">
         <view class="comment-section__header">
-          <text class="section-title">评论 ({{ content.commentNum }})</text>
+          <text class="section-title">评论 ({{ content?.commentNum ?? 0 }})</text>
           <!-- AE1: 评论排序切换 -->
           <view class="comment-sort">
             <text
@@ -89,7 +90,7 @@
               <text v-if="comment.children.length > 2" class="comment-more-children" @tap.stop="toggleCommentExpand(comment)">
                 {{ comment._expanded ? t('收起') : t('展开') }} ({{ comment.children.length }})
               </text>
-              <text v-else-if="comment.childCount > 3 && (!comment.children || comment.children.length < comment.childCount)" class="comment-more-children" @tap.stop="loadChildComments(comment)">{{ t('查看全部回复') }} ({{ comment.childCount }})</text>
+              <text v-else-if="(comment.childCount ?? 0) > 3 && (!comment.children || comment.children.length < (comment.childCount ?? 0))" class="comment-more-children" @tap.stop="loadChildComments(comment)">{{ t('查看全部回复') }} ({{ comment.childCount ?? 0 }})</text>
             </view>
           </view>
         </view>
@@ -111,6 +112,7 @@
         </view>
       </view>
     </scroll-view>
+    </template>
     <view v-if="content" class="bottom-bar">
       <view v-if="replyTo" class="bottom-bar__reply-hint">
         <text>{{ t('回复') }} {{ replyTo.nickName }}</text>
@@ -197,6 +199,7 @@ interface DetailComment {
   childCount?: number
   children?: DetailComment[]
   replyToName?: string
+  _expanded?: boolean
 }
 
 const loading = ref(true)

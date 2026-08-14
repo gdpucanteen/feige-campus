@@ -1,9 +1,25 @@
 <template>
-  <view :style="getTextStyle(props)">{{ props.content }}</view>
+  <view :style="getTextStyle(p)">{{ p.content }}</view>
 </template>
 
 <script setup lang="ts">
 import { getTextStyle } from './composables'
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const props = defineProps<{ block: any; props: Record<string, any> }>()
+import { computed } from 'vue'
+
+interface TextBlockData {
+  content?: string
+  fontSize?: number
+  color?: string
+  fontWeight?: string
+  textAlign?: string
+  lineHeight?: number
+}
+
+interface BlockData {
+  type?: string
+  props?: TextBlockData
+}
+
+const props = defineProps<{ block: BlockData; props: TextBlockData }>()
+const p = computed(() => props.props || props.block?.props || {})
 </script>

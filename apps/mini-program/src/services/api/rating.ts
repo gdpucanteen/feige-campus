@@ -22,7 +22,7 @@ export interface RatingObjectCreateParams {
 export interface RatingScoreParams {
   objectId: number
   score?: number
-  scores?: number | number[]
+  scores?: number | number[] | Array<{ dimension: string; score: number; comment: string }>
   comment?: string
 }
 

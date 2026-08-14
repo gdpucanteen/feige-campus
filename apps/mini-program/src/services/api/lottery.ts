@@ -11,6 +11,7 @@ export interface LotteryCreateParams {
 export interface LotteryDrawResult {
   lotteryId: string
   prizeName?: string
+  prizeId?: string
   prizeIndex?: number
   won: boolean
 }

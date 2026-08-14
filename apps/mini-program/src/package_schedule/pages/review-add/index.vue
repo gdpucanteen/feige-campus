@@ -90,7 +90,7 @@ const handleSubmit = async () => {
         objectName: form.name,
         schoolId: auth.schoolId,
         teacher: form.teacher,
-      } as Record<string, string | number | boolean | undefined>) as { objectId?: number; id?: number }
+      }) as { objectId?: number; id?: number }
       const newId = createRes?.objectId || createRes?.id
       if (newId) {
         await ratingApi.score({

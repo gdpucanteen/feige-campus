@@ -115,8 +115,9 @@ const auth = useAuthStore()
 
 // Q1: 暗色模式
 const darkMode = ref(Taro.getStorageSync('setting_darkMode') || false)
-const toggleDarkMode = (e: { detail: { value: boolean } }) => {
-  darkMode.value = e.detail.value
+const toggleDarkMode = (e: Event) => {
+  const detail = (e as unknown as Taro.MpEvent).detail as { value: boolean }
+  darkMode.value = detail.value
   Taro.setStorageSync('setting_darkMode', darkMode.value)
   Taro.showToast({ title: darkMode.value ? t('已切换暗色模式') : t('已切换亮色模式'), icon: 'none' })
 }
@@ -141,8 +142,8 @@ const showFontSizePicker = () => {
 
 // Q1: 通知开关
 const notificationEnabled = ref(Taro.getStorageSync('setting_notification') !== false)
-const toggleNotification = (e: Taro.MpEvent) => {
-  const detail = e.detail as { value: boolean }
+const toggleNotification = (e: Event) => {
+  const detail = (e as unknown as Taro.MpEvent).detail as { value: boolean }
   notificationEnabled.value = detail.value
   Taro.setStorageSync('setting_notification', notificationEnabled.value)
 }

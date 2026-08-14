@@ -134,6 +134,8 @@ interface ChatMessage {
   senderId: string
   messageContent: string
   createTime: string
+  _recalled?: boolean
+  replyTo?: string
 }
 
 const auth = useAuthStore()

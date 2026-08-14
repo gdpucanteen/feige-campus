@@ -87,7 +87,7 @@ const onSubmit = async () => {
     }
 
     await contentApi.publish({
-      plateId: form.plateId,
+      plateId: String(form.plateId),
       contentText: form.contentText,
       imageUrls: imgUrls,
       isCrossSchool: true,

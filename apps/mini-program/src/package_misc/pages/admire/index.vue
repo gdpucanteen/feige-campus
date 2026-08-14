@@ -108,20 +108,22 @@ const handleAdmire = async () => {
     }) as WxPayResult
     // T2.2: 虚拟商品走 wx.requestVirtualPayment，非 wx.requestPayment
     if (isVirtualPayResult(payRes)) {
-      // 虚拟支付合规通道
+      // 虚拟支付合规通道 — Taro 未封装 requestVirtualPayment，通过 wx 原生 API 调用
       const virtualRes = payRes as VirtualPayParams
-      await Taro.requestVirtualPayment({
-        timeStamp: virtualRes.timeStamp,
-        nonceStr: virtualRes.nonceStr,
-        package: virtualRes.pkg,
-        signType: (virtualRes.signType || 'RSA') as 'RSA' | 'HMAC-SHA256' | 'MD5',
-        paySign: virtualRes.paySign,
-        // 虚拟支付额外参数
-        ...({
+      await new Promise<void>((resolve, reject) => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (Taro as any).requestVirtualPayment({
+          timeStamp: virtualRes.timeStamp,
+          nonceStr: virtualRes.nonceStr,
+          package: virtualRes.pkg,
+          signType: (virtualRes.signType || 'RSA') as 'RSA' | 'HMAC-SHA256' | 'MD5',
+          paySign: virtualRes.paySign,
           mode: 'short_series',
           currency: 'CNY',
-        } as Record<string, unknown>),
-      } as Parameters<typeof Taro.requestVirtualPayment>[0])
+          success: () => resolve(),
+          fail: (err: unknown) => reject(err),
+        })
+      })
     } else if (payRes?.paySign) {
       // 普通微信支付（非虚拟商品场景）
       await Taro.requestPayment({

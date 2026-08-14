@@ -162,7 +162,7 @@ const handleSubmit = async () => {
     for (const s of schedules) {
       await operationApi.courseAdd({
         courseName: form.courseName,
-        teacherName: form.teacherName,
+        teacher: form.teacherName,
         location: form.classroom,
         courseColor: form.courseColor,
         weekDay: dayMap[s.dayIndex],
@@ -171,7 +171,7 @@ const handleSubmit = async () => {
         startWeek: parseInt(s.startWeek) || 1,
         endWeek: parseInt(s.endWeek) || 16,
         schoolId: auth.schoolId,
-      } as Record<string, string | number | boolean | undefined>)
+      })
     }
     Taro.showToast({ title: t('添加成功'), icon: 'success' })
     setTimeout(() => Taro.navigateBack(), 1000)
