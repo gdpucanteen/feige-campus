@@ -4,7 +4,7 @@ import { request } from './core'
 
 export const auxiliaryApi = {
   checkContent: (contentId: string, schoolId: number) =>
-    request({ url: '/v1/auxiliary/check', method: 'POST', params: { contentId, schoolId } }),
+    request<boolean>({ url: '/v1/auxiliary/check', method: 'POST', params: { contentId, schoolId } }),
   toggleBlock: (targetId: string) =>
     request<boolean>({ url: '/v1/auxiliary/block/toggle', method: 'POST', params: { targetId } }),
   isBlocked: (targetId: string) =>
@@ -14,5 +14,5 @@ export const auxiliaryApi = {
   vote: (voteId: string) =>
     request<void>({ url: `/v1/auxiliary/vote/${voteId}`, method: 'POST' }),
   createVote: (contentId: string, isMultiple = 0, optionText: string, deadlineDays = 7) =>
-    request({ url: '/v1/auxiliary/vote/create', method: 'POST', params: { contentId, isMultiple, optionText, deadlineDays } }),
+    request<void>({ url: '/v1/auxiliary/vote/create', method: 'POST', params: { contentId, isMultiple, optionText, deadlineDays } }),
 }

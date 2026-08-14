@@ -19,7 +19,7 @@ describe('Reward API', () => {
   })
 
   it('create 应发起 POST', async () => {
-    const data = { contentId: 'c001', amount: 10 }
+    const data = { contentId: 'c001', rewardTitle: '悬赏', rewardContent: '描述', rewardScore: 10 }
     await rewardApi.create(data)
     expect(requestMock).toHaveBeenCalledWith({
       url: '/v1/reward/create',

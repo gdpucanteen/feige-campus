@@ -5,9 +5,20 @@ import {
   getComponentByType, createDefaultBlock,
 } from '../registry'
 import { pageBuilderApi, miniAppApi } from '@/api'
-import type { BlockData, TableRecord } from '@/api'
+import type { BlockData } from '@/api'
 import BlockRenderers from '../block-renderers.vue'
 import { useEditorHistory } from './useEditorHistory'
+
+/** 页面装修详情数据 — 对齐后端 PageTemplate 实体 */
+interface PageBuilderDetail {
+  id?: string
+  pageName: string
+  pageKey: string
+  pageType: number
+  status: number
+  schema?: string
+  schoolId?: number
+}
 import { useI18n } from 'vue-i18n'
 
 /**
@@ -183,7 +194,7 @@ export function usePageEditor() {
   const loadPage = async () => {
     if (!pageInfo.id) return
     try {
-      const data = await pageBuilderApi.detail(pageInfo.id) as TableRecord
+      const data = await pageBuilderApi.detail(pageInfo.id) as PageBuilderDetail
       isRestoring.value = true
       pageInfo.pageName = data.pageName
       pageInfo.pageKey = data.pageKey
@@ -213,7 +224,7 @@ if (!pageInfo.pageKey) { ElMessage.warning(t('请输入页面标识')); return f
         pageType: pageInfo.pageType,
         schema: JSON.stringify(blocks.value),
       })
-      if (!pageInfo.id && (data as TableRecord)?.id) pageInfo.id = (data as TableRecord).id as string
+      if (!pageInfo.id && (data as { id?: string })?.id) pageInfo.id = (data as { id?: string }).id as string
       ElMessage.success(t('保存成功'))
       autoSaved.value = true
       hasUnsavedChanges.value = false
@@ -236,7 +247,7 @@ if (!pageInfo.pageKey) { ElMessage.warning(t('请输入页面标识')); return f
         pageType: pageInfo.pageType,
         schema: JSON.stringify(blocks.value),
       })
-      if (!pageInfo.id && (data as TableRecord)?.id) pageInfo.id = (data as TableRecord).id as string
+      if (!pageInfo.id && (data as { id?: string })?.id) pageInfo.id = (data as { id?: string }).id as string
       autoSaved.value = true
       hasUnsavedChanges.value = false
       return true

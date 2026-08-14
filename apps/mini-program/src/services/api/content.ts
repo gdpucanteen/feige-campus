@@ -4,13 +4,30 @@ import type { ContentVO, CommentVO } from '@feige/shared-types'
 
 export type { ContentVO, CommentVO }
 
+/** 内容发布参数 — 兼容多种调用场景，字段名与后端 ContentController 契约对齐 */
+export interface ContentPublishParams {
+  title: string
+  contentText?: string
+  content?: string
+  contentUrl?: string
+  imageUrls?: string[]
+  plateId?: string
+  schoolId?: number
+  contentType?: number
+  visibleRange?: number
+  topicTags?: string
+  isCrossSchool?: boolean
+  imgs?: string
+  video?: string
+}
+
 export const contentApi = {
   getHome: (params: Record<string, string | number | boolean | undefined>) =>
     request<PageResult<ContentVO>>({ url: '/v1/content/home', params }),
   getDetail: (contentId: string, userId?: string) =>
     request<ContentVO>({ url: `/v1/content/${contentId}`, params: userId ? { userId } : undefined }),
-  publish: (data: Record<string, unknown>) =>
-    request({ url: '/v1/content/publish', method: 'POST', data }),
+  publish: (data: ContentPublishParams) =>
+    request<{ contentId?: string; id?: string }>({ url: '/v1/content/publish', method: 'POST', data }),
   like: (contentId: string) =>
     request<void>({ url: `/v1/content/${contentId}/like`, method: 'POST' }),
   // 修复Bug#56: 添加收藏API
@@ -44,8 +61,8 @@ export const contentApi = {
   // comments/comment/likeComment 保留，因为部分页面直接通过 contentApi 调用评论功能
   comments: (contentId: string, params?: Record<string, string | number | boolean | undefined>) =>
     request<PageResult<CommentVO>>({ url: `/v1/comment/main/${contentId}`, params }),
-  comment: (contentId: string, data: Record<string, unknown>) =>
-    request({ url: '/v1/comment/publish', method: 'POST', data: { ...data, contentId } }),
+  comment: (contentId: string, data: { text?: string; content?: string; parentId?: string; images?: string[] }) =>
+    request<void>({ url: '/v1/comment/publish', method: 'POST', data: { ...data, contentId } }),
   likeComment: (commentId: string) =>
     request<void>({ url: `/v1/comment/${commentId}/like`, method: 'POST', params: { isLike: true } }),
   // BUG-P2-5: 话题/标签系统

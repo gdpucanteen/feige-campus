@@ -154,11 +154,11 @@ const tabContents = ref<TabContent[]>([])
 const tabLoading = ref(false)
 
 const loadTabContents = async () => {
-  if (!auth.user?.userId) return
+  if (!auth.user?.id) return
   tabLoading.value = true
   try {
     if (activeTab.value === 'posts') {
-      const res = await contentApi.getUserContents(auth.user.userId, { page: 1, pageSize: 10 })
+      const res = await contentApi.getUserContents(auth.user.id, { page: 1, pageSize: 10 })
       tabContents.value = (res.list || []) as unknown as TabContent[]
     } else if (activeTab.value === 'collects') {
       const res = await contentApi.getMyCollects(1, 10)

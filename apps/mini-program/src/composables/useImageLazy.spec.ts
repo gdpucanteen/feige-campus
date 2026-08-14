@@ -83,7 +83,7 @@ describe('useImageLazy', () => {
     mockCreateIntersectionObserver.mockReturnValue({
       relativeToViewport: vi.fn().mockReturnThis(),
       observe: vi.fn((selector: string, cb: (res: { intersectionRatio?: number }) => void) => {
-        observeCallback = cb
+        observeCallback = cb as ((res: { intersectionRatio?: number }) => void) | null
       }),
       disconnect: vi.fn(),
     })
@@ -96,7 +96,7 @@ describe('useImageLazy', () => {
 
     // 模拟元素进入可视区域
     if (observeCallback) {
-      observeCallback({ intersectionRatio: 0.5 })
+      ;(observeCallback as (res: { intersectionRatio?: number }) => void)({ intersectionRatio: 0.5 })
     }
     expect(currentSrc.value).toBe('https://example.com/real.png')
   })

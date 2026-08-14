@@ -1,10 +1,12 @@
 /**
- * Payment API (PaymentController - 6端点)
+ * Payment API (PaymentController)
  *
  * T5.2 修复: 对齐后端统一支付入口 POST /v1/payment/create
- * 后端契约: { appId, bizType, bizId, amount?, description? } → PaymentResult
+ * T2.2: 虚拟商品（vip/ai_token/admire）自动路由到虚拟支付合规通道
+ * 后端契约: { appId, bizType, bizId, amount?, description? } → PaymentResult | VirtualPaymentResult
  *  - SECONDHAND 类型: amount 由服务端从商品表查询，客户端不传
  *  - RECHARGE/ADMIRE 类型: 客户端传 amount，服务端校验
+ *  - ADMIRE/VIP/AI_TOKEN 类型: 服务端自动路由到虚拟支付合规通道
  */
 import { request } from './core'
 import type { PaymentOrderVO } from '@feige/shared-types'
@@ -23,8 +25,27 @@ export interface WxPayParams {
   payNumber: string
 }
 
+/** T2.2: 虚拟支付参数 — 对齐后端 VirtualPaymentResult record */
+export interface VirtualPayParams {
+  timeStamp: string
+  nonceStr: string
+  pkg: string
+  signType: string
+  paySign: string
+  payNumber: string
+  /** 支付通道标识: "virtual" */
+  channel: string
+  /** 虚拟支付金额（1元=10分） */
+  virtualAmount: number
+  /** 业务类型 */
+  bizType: string
+}
+
+/** 统一支付返回类型（可能是普通支付或虚拟支付） */
+export type UnifiedPayResult = WxPayParams | VirtualPayParams
+
 /** 支付业务类型 */
-export type PaymentBizType = 'SECONDHAND' | 'RECHARGE' | 'ADMIRE' | 'TASK_ORDER'
+export type PaymentBizType = 'SECONDHAND' | 'RECHARGE' | 'ADMIRE' | 'TASK_ORDER' | 'VIP' | 'AI_TOKEN'
 
 /** 统一创建支付请求 */
 export interface CreatePaymentParams {
@@ -36,13 +57,24 @@ export interface CreatePaymentParams {
   description?: string
 }
 
+/** T2.2: 判断返回结果是否为虚拟支付结果 */
+export function isVirtualPayResult(result: unknown): result is VirtualPayParams {
+  return (
+    typeof result === 'object' &&
+    result !== null &&
+    'channel' in result &&
+    (result as VirtualPayParams).channel === 'virtual'
+  )
+}
+
 export const paymentApi = {
   /**
    * 统一创建支付入口 — 对齐后端 POST /v1/payment/create
    * 金额服务端为准: SECONDHAND 从商品表查询，RECHARGE/ADMIRE 用户指定(服务端校验)
+   * T2.2: 虚拟商品(vip/ai_token/admire)自动路由到虚拟支付合规通道
    */
   create: (params: CreatePaymentParams) =>
-    request<WxPayParams>({ url: '/v1/payment/create', method: 'POST', data: { ...params } }),
+    request<UnifiedPayResult>({ url: '/v1/payment/create', method: 'POST', data: { ...params } }),
 
   /**
    * T5.2: 二手支付快捷方法 — bizType=SECONDHAND，仅传 bizId(=secondHandId)

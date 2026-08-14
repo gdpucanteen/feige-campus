@@ -10,8 +10,8 @@ export const userApi = {
     request<UserVO>({ url: '/v1/user/me' }),
   getProfile: (userId: string) =>
     request<UserVO>({ url: `/v1/user/profile/${userId}` }),
-  updateProfile: (data: Record<string, unknown>) =>
-    request({ url: '/v1/user/profile', method: 'PUT', data }),
+  updateProfile: (data: Partial<UserVO>) =>
+    request<void>({ url: '/v1/user/profile', method: 'PUT', data }),
   // === 关注/粉丝 ===
   follow: (userId: string) =>
     request<void>({ url: `/v1/user/follow/${userId}`, method: 'POST' }),
@@ -27,7 +27,7 @@ export const userApi = {
     request<{ followingCount: number; followerCount: number }>({ url: `/v1/user/follow-count/${userId}` }),
   // === 校友认证 ===
   submitVerification: (data: { stuNum: string; realName: string; idCardUrl?: string; email?: string; sex?: number | string }) =>
-    request({ url: '/v1/user/verification', method: 'POST', data }),
+    request<void>({ url: '/v1/user/verification', method: 'POST', data }),
   getVerification: () =>
     request<unknown>({ url: '/v1/user/verification' }), // 认证状态结构复杂，待定义VerificationVO
   checkVerified: () =>
@@ -36,7 +36,7 @@ export const userApi = {
   getMyVip: () =>
     request<unknown>({ url: '/v1/user/vip' }), // Vip结构待定义VipVO
   activateVip: (vipType: number, orderNum: string) =>
-    request({ url: '/v1/user/vip/activate', method: 'POST', data: { vipType, orderNum } }),
+    request<void>({ url: '/v1/user/vip/activate', method: 'POST', data: { vipType, orderNum } }),
   checkVip: () =>
     request<boolean>({ url: '/v1/user/vip/check' }),
   // === 其他 ===

@@ -4,9 +4,9 @@ import { request, BASE_URL } from './core'
 export const aiApi = {
   getToken: () => request<unknown>({ url: '/v1/ai/token' }),
   rechargeToken: (amount: number, orderNum: string) =>
-    request({ url: '/v1/ai/token/recharge', method: 'POST', params: { amount, orderNum } }),
+    request<void>({ url: '/v1/ai/token/recharge', method: 'POST', params: { amount, orderNum } }),
   search: (params: { text: string; schoolId: number; searchWay?: number }) =>
-    request({ url: '/v1/ai/search', params: params as Record<string, string | number | boolean | undefined> }),
+    request<unknown>({ url: '/v1/ai/search', params: params as Record<string, string | number | boolean | undefined> }),
   agentInfo: () => request<unknown>({ url: '/v1/ai/agent/info' }),
   chatStreamUrl: (message: string) =>
     `${BASE_URL}/v1/ai/chat/stream?message=${encodeURIComponent(message)}`,
@@ -14,9 +14,9 @@ export const aiApi = {
 
 export const ragApi = {
   uploadKnowledge: (schoolId?: number, startTime?: string, endTime?: string) =>
-    request({ url: '/v1/rag/knowledge/upload', method: 'POST', params: { schoolId, startTime, endTime } }),
+    request<void>({ url: '/v1/rag/knowledge/upload', method: 'POST', params: { schoolId, startTime, endTime } }),
   cleanupDataset: (schoolId?: number) =>
-    request({ url: '/v1/rag/dataset/cleanup', method: 'POST', params: { schoolId } }),
+    request<void>({ url: '/v1/rag/dataset/cleanup', method: 'POST', params: { schoolId } }),
   datasets: (params?: { name?: string; type?: number; schoolId?: number; page?: number; pageSize?: number }) =>
     request<unknown[]>({ url: '/v1/rag/datasets', params: params as Record<string, string | number | boolean | undefined> | undefined }),
   chatStreamUrl: (message: string, schoolId?: number) =>
@@ -24,5 +24,5 @@ export const ragApi = {
   schoolConfig: (schoolId: number) =>
     request<unknown>({ url: '/v1/rag/school-config', params: { schoolId } }),
   uploadDocument: (datasetId: string, documentName: string, content: string) =>
-    request({ url: '/v1/rag/document/upload', method: 'POST', params: { datasetId, documentName }, data: content }),
+    request<void>({ url: '/v1/rag/document/upload', method: 'POST', params: { datasetId, documentName }, data: content }),
 }

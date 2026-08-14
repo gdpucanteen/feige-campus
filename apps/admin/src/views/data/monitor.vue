@@ -203,8 +203,7 @@ import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const loading = ref(false)
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const monitor = reactive<Record<string, any>>({})
+const monitor = reactive<Record<string, unknown>>({})
 const aiStats = reactive<Record<string, number>>({})
 
 // B10修复: 告警阈值和告警状态

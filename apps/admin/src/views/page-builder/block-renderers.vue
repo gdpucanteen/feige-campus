@@ -1218,8 +1218,7 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 const { type, data, preview = false } = defineProps<{
   type: string
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  data: Record<string, any>
+  data: Record<string, unknown>
   preview?: boolean
 }>()
 
@@ -1397,8 +1396,7 @@ const statCardStyle = computed(() => ({
   boxShadow: '0 4px 20px rgba(0,0,0,0.1)',
 }))
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const tagStyle = (tag: any) => ({
+const tagStyle = (tag: { color?: string; text?: string }) => ({
   display: 'inline-block',
   padding: '4px 12px',
   fontSize: (data.textSize || 13) + 'px',

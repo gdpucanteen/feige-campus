@@ -2,8 +2,7 @@ import DOMPurify from 'dompurify'
 import type { TableRecord } from '@/api'
 
 /** 区块属性（页面搭建器动态 schema，字段随区块类型变化） */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type BlockProps = Record<string, any>
+export type BlockProps = Record<string, unknown>
 
 /** 安全解析 JSON 字符串/数组为记录列表 */
 export const parseJson = (val: unknown): TableRecord[] => {

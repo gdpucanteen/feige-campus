@@ -51,6 +51,10 @@ describe('useChatWebSocket', () => {
     onError: (cb: () => void) => void
     send: (opts: { data: string }) => void
     close: (opts: Record<string, unknown>) => void
+    _onOpen?: () => void
+    _onMessage?: (res: { data: string }) => void
+    _onClose?: () => void
+    _onError?: () => void
   }
 
   beforeEach(() => {
@@ -64,11 +68,6 @@ describe('useChatWebSocket', () => {
       onError: vi.fn((cb: () => void) => { socketTask._onError = cb }),
       send: vi.fn(),
       close: vi.fn(),
-    } as unknown as typeof socketTask & {
-      _onOpen?: () => void
-      _onMessage?: (res: { data: string }) => void
-      _onClose?: () => void
-      _onError?: () => void
     }
 
     mockConnectSocket.mockImplementation((opts: { success: () => void }) => {

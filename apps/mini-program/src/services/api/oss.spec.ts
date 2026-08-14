@@ -50,7 +50,7 @@ describe('OSS API', () => {
       expect(callArgs.url).toBe(`${BASE_URL}/v1/upload/image`)
       expect(callArgs.filePath).toBe('/path/to/image.png')
       expect(callArgs.name).toBe('file')
-      expect(callArgs.header.Authorization).toBe('Bearer test-token')
+      expect((callArgs.header as Record<string, string>).Authorization).toBe('Bearer test-token')
       expect(result).toBe('https://oss.example.com/image.png')
     })
 

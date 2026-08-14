@@ -110,8 +110,8 @@ const handleSubmit = async () => {
       plateId,
       schoolId: auth.schoolId,
     }
-    const result = await contentApi.publish(publishData) as { contentId?: string; id?: string } | string
-    const contentId = typeof result === 'object' ? (result?.contentId || result?.id) : result
+    const result = await contentApi.publish(publishData)
+    const contentId = result?.contentId || result?.id || ''
 
     // 2. 为帖子创建投票选项
     if (contentId) {

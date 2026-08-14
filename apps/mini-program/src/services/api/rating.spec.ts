@@ -27,7 +27,7 @@ describe('Rating API', () => {
   })
 
   it('categoryCreate 应发起 POST', async () => {
-    const data = { name: '分类' }
+    const data = { categoryName: '分类', schoolId: 1 }
     await ratingApi.categoryCreate(data)
     expect(requestMock).toHaveBeenCalledWith({
       url: '/v1/rating/category/create',
@@ -55,7 +55,7 @@ describe('Rating API', () => {
   })
 
   it('objectCreate 应发起 POST', async () => {
-    const data = { name: '对象' }
+    const data = { objectName: '对象', schoolId: 1 }
     await ratingApi.objectCreate(data)
     expect(requestMock).toHaveBeenCalledWith({
       url: '/v1/rating/object/create',

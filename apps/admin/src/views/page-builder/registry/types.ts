@@ -10,21 +10,18 @@ export interface ListItemField {
   key: string
   label: string
   type: 'text' | 'image' | 'link-picker' | 'icon-picker' | 'color' | 'switch' | 'number' | 'select'
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  options?: { label: string; value: any }[]
+  options?: { label: string; value: string | number | boolean }[]
 }
 
 export interface ComponentPropConfig {
   key: string
   label: string
   type: PropType
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  options?: { label: string; value: any }[]
+  options?: { label: string; value: string | number | boolean }[]
   min?: number
   max?: number
   step?: number
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  default: any
+  default: string | number | boolean | unknown
   /** list 类型的子字段定义 */
   itemFields?: ListItemField[]
   /** 分组标签，用于属性面板折叠 */
@@ -39,7 +36,6 @@ export interface ComponentConfig {
   icon: string
   category: 'basic' | 'media' | 'layout' | 'business' | 'advanced' | 'utility'
   description?: string
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  defaultProps: Record<string, any>
+  defaultProps: Record<string, unknown>
   propsConfig: ComponentPropConfig[]
 }

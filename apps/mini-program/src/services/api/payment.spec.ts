@@ -19,7 +19,7 @@ describe('Payment API', () => {
   })
 
   it('create 应发起 POST', async () => {
-    const params = { appId: 'wx123', bizType: 'RECHARGE', amount: 100 }
+    const params = { appId: 'wx123', bizType: 'RECHARGE' as const, amount: 100 }
     await paymentApi.create(params)
     expect(requestMock).toHaveBeenCalledWith({
       url: '/v1/payment/create',
@@ -39,7 +39,7 @@ describe('Payment API', () => {
 
   it('paymentForSecondHand 默认 appId 为空', async () => {
     await paymentApi.paymentForSecondHand('sh001')
-    expect(requestMock.mock.calls[0][0].data.appId).toBe('')
+    expect((requestMock.mock.calls[0][0] as { data: { appId: string } }).data.appId).toBe('')
   })
 
   it('refund 应发起 POST', async () => {

@@ -19,7 +19,7 @@ describe('Operation API', () => {
   })
 
   it('signupCreate 应发起 POST', async () => {
-    const data = { title: '活动' }
+    const data = { activityName: '活动' }
     await operationApi.signupCreate(data)
     expect(requestMock).toHaveBeenCalledWith({
       url: '/v1/operation/signup/create',
@@ -47,7 +47,7 @@ describe('Operation API', () => {
   })
 
   it('courseAdd 应发起 POST', async () => {
-    const data = { name: '课程' }
+    const data = { courseName: '课程', schoolId: 1 }
     await operationApi.courseAdd(data)
     expect(requestMock).toHaveBeenCalledWith({
       url: '/v1/operation/course/add',

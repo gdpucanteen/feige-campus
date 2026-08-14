@@ -19,11 +19,11 @@
 import { ref } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { partyApi } from '@/services/api'
+import { partyApi, type PartyVO } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
-const detail = ref<Record<string, unknown> | null>(null)
+const detail = ref<PartyVO | null>(null)
 const loading = ref(true)
 const id = ref('')
 useLoad((options) => { id.value = options?.id || ''; loadDetail() })

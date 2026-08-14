@@ -141,8 +141,9 @@ const showFontSizePicker = () => {
 
 // Q1: 通知开关
 const notificationEnabled = ref(Taro.getStorageSync('setting_notification') !== false)
-const toggleNotification = (e: { detail: { value: boolean } }) => {
-  notificationEnabled.value = e.detail.value
+const toggleNotification = (e: Taro.MpEvent) => {
+  const detail = e.detail as { value: boolean }
+  notificationEnabled.value = detail.value
   Taro.setStorageSync('setting_notification', notificationEnabled.value)
 }
 

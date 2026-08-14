@@ -2,11 +2,11 @@
  * 请求取消 composable — 防止快速切换时旧请求覆盖新数据
  * 使用版本号机制：每次请求递增版本号，响应到达时检查版本是否匹配
  */
-import { ref } from 'vue'
+import { ref, type Ref } from 'vue'
 
 export interface CancelableRequest {
   /** 当前活跃版本号 */
-  version: number
+  version: Ref<number>
   /** 执行可取消的请求 */
   run: <T>(fn: () => Promise<T>) => Promise<T | null>
   /** 取消当前请求 */

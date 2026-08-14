@@ -5,8 +5,8 @@ import type { ErrandVO } from '@feige/shared-types'
 export type { ErrandVO }
 
 export const errandApi = {
-  publish: (data: Record<string, unknown>) =>
-    request({ url: '/v1/errand/publish', method: 'POST', data }),
+  publish: (data: Record<string, string | number | boolean | null>) =>
+    request<void>({ url: '/v1/errand/publish', method: 'POST', data }),
   list: (params: Record<string, string | number | boolean | undefined>) =>
     request<PageResult<ErrandVO>>({ url: '/v1/errand/list', params }),
   detail: (id: string) =>

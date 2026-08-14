@@ -13,10 +13,8 @@ describe('sanitizeHtml', () => {
   })
 
   it('null/undefined 返回空字符串', () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    expect(sanitizeHtml(null as any)).toBe('')
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    expect(sanitizeHtml(undefined as any)).toBe('')
+    expect(sanitizeHtml(null as unknown as string)).toBe('')
+    expect(sanitizeHtml(undefined as unknown as string)).toBe('')
   })
 
   it('纯文本通过不变', () => {

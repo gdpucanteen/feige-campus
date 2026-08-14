@@ -32,9 +32,15 @@ const decodeToken = (encoded: string): string => {
 interface UserVO {
   id: string
   nickname: string
+  nickName?: string
   avatarUrl: string | null
+  headimgUrl?: string
   gender: number
+  sex?: number
   score: number
+  introduction?: string
+  city?: string
+  stuNum?: string
 }
 
 interface AuthState {

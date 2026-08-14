@@ -3,7 +3,7 @@ import { request, type PageResult } from './core'
 
 export const chatApi = {
   send: (data: Record<string, unknown>) =>
-    request({ url: '/v1/chat/send', method: 'POST', data }),
+    request<void>({ url: '/v1/chat/send', method: 'POST', data }),
   messages: (params: Record<string, string | number | boolean | undefined>) =>
     request<PageResult<unknown>>({ url: '/v1/chat/messages', params }),
   markRead: (chaterId: string) =>

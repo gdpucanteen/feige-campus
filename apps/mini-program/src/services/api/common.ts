@@ -15,7 +15,7 @@ export const commonApi = {
   comments: (contentId: number, params?: Record<string, string | number | boolean | undefined>) =>
     request<PageResult<unknown>>({ url: `/v1/comment/main/${contentId}`, params }),
   comment: (contentId: number, data: Record<string, unknown>) =>
-    request({ url: '/v1/comment/publish', method: 'POST', data: { ...data, contentId } }),
+    request<void>({ url: '/v1/comment/publish', method: 'POST', data: { ...data, contentId } }),
   likeComment: (commentId: string) =>
     request<void>({ url: `/v1/comment/${commentId}/like`, method: 'POST', params: { isLike: true } }),
 }

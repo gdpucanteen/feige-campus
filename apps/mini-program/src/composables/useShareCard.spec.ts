@@ -2,7 +2,7 @@
  * useShareCard composable 单元测试
  * 覆盖 Canvas 绘制、文本截断、canvasToTempFilePath
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const mockCreateCanvasContext = vi.fn()
 const mockCanvasToTempFilePath = vi.fn()

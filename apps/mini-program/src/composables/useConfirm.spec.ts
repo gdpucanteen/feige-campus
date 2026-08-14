@@ -123,7 +123,7 @@ describe('useConfirm', () => {
 
     it('confirming 在执行期间应为 true', async () => {
       let resolveFn: (() => void) | null = null
-      const onConfirm = vi.fn().mockImplementation(() => new Promise<void>(resolve => { resolveFn = resolve }))
+      const onConfirm = vi.fn().mockImplementation(() => new Promise<void>((resolve: () => void) => { resolveFn = resolve }))
       const { confirmAndRun, confirming } = useConfirm()
 
       const promise = confirmAndRun({ content: '确认？' }, onConfirm)
@@ -132,7 +132,7 @@ describe('useConfirm', () => {
         expect(confirming.value).toBe(true)
       })
 
-      resolveFn?.()
+      ;(resolveFn as (() => void) | null)?.()
       await promise
       expect(confirming.value).toBe(false)
     })

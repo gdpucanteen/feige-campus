@@ -48,6 +48,8 @@ import { ref } from 'vue'
 import Taro, { useLoad, useRouter } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { admireApi, paymentApi, userApi } from '@/services/api'
+import { isVirtualPayResult } from '@/services/api'
+import type { VirtualPayParams } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
@@ -62,6 +64,9 @@ interface WxPayResult {
   pkg?: string
   payNumber?: string
   signType?: string
+  channel?: string
+  virtualAmount?: number
+  bizType?: string
 }
 
 const router = useRouter()
@@ -93,6 +98,7 @@ const handleAdmire = async () => {
     // 先点赞/赞赏
     await admireApi.like(targetId.value, 1)
     // 发起支付 — 对齐后端统一支付入口
+    // T2.2: 赞赏是虚拟商品，后端自动路由到虚拟支付合规通道
     const payRes = await paymentApi.create({
       appId: '',
       bizType: 'ADMIRE',
@@ -100,8 +106,24 @@ const handleAdmire = async () => {
       amount: amount.value,
       description: `${t('赞赏')}-${targetUser.value.nickname || t('创作者')}`,
     }) as WxPayResult
-    // 调用微信支付
-    if (payRes?.paySign) {
+    // T2.2: 虚拟商品走 wx.requestVirtualPayment，非 wx.requestPayment
+    if (isVirtualPayResult(payRes)) {
+      // 虚拟支付合规通道
+      const virtualRes = payRes as VirtualPayParams
+      await Taro.requestVirtualPayment({
+        timeStamp: virtualRes.timeStamp,
+        nonceStr: virtualRes.nonceStr,
+        package: virtualRes.pkg,
+        signType: (virtualRes.signType || 'RSA') as 'RSA' | 'HMAC-SHA256' | 'MD5',
+        paySign: virtualRes.paySign,
+        // 虚拟支付额外参数
+        ...({
+          mode: 'short_series',
+          currency: 'CNY',
+        } as Record<string, unknown>),
+      } as Parameters<typeof Taro.requestVirtualPayment>[0])
+    } else if (payRes?.paySign) {
+      // 普通微信支付（非虚拟商品场景）
       await Taro.requestPayment({
         timeStamp: payRes.timeStamp || '',
         nonceStr: payRes.nonceStr || '',

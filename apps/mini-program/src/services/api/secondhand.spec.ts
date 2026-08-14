@@ -37,7 +37,7 @@ describe('Secondhand API', () => {
     })
 
     it('publish 应发起 POST 请求并携带 data', async () => {
-      const data = { title: '二手书', price: 15 }
+      const data = { orderTitle: '二手书', orderContent: '描述', orderCost: 15 }
       await secondhandApi.publish(data)
       expect(requestMock).toHaveBeenCalledWith({
         url: '/v1/secondhand',
@@ -82,7 +82,7 @@ describe('Secondhand API', () => {
 
   describe('secondhandChatApi', () => {
     it('send 应发起 POST 发送聊天消息', async () => {
-      const data = { chaterId: 'u002', content: '你好' }
+      const data = { chaterId: 'u002', messageContent: '你好' }
       await secondhandChatApi.send(data)
       expect(requestMock).toHaveBeenCalledWith({
         url: '/v1/secondhand-chat/send',

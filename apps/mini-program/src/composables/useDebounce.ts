@@ -57,7 +57,7 @@ export function useThrottle<T extends (...args: never[]) => unknown>(
 }
 
 /** 防抖 ref 值 — 值变化后延迟更新 */
-export function useDebouncedRef<T>(initial: T, delay = 300): Ref<T> {
+export function useDebouncedRef<T>(initial: T, delay = 300): Ref<T> & { watch: (val: T) => void } {
   const debouncedValue = ref(initial) as Ref<T>
   let timer: ReturnType<typeof setTimeout> | null = null
 
@@ -72,8 +72,7 @@ export function useDebouncedRef<T>(initial: T, delay = 300): Ref<T> {
   return new Proxy(debouncedValue, {
     get(target, prop) {
       if (prop === 'watch') return watcher
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      return (target as any)[prop]
+      return Reflect.get(target, prop)
     },
-  }) as Ref<T>
+  }) as Ref<T> & { watch: (val: T) => void }
 }

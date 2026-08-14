@@ -192,7 +192,7 @@ async function sleep(ms: number): Promise<void> {
 export async function request<T = unknown>(config: {
   url: string
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
-  data?: Record<string, unknown> | string
+  data?: object | string
   params?: Record<string, string | number | boolean | undefined>
   header?: Record<string, string>
   skipCache?: boolean  // 性能优化: 跳过缓存

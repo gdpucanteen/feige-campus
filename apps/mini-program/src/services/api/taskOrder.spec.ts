@@ -20,7 +20,7 @@ describe('TaskOrder API', () => {
   })
 
   it('create 应发起 POST 请求并携带 data', async () => {
-    const data = { title: '帮我取快递', reward: 5, description: '描述' }
+    const data = { orderTitle: '帮我取快递', orderContent: '描述', orderCost: 5 }
     await taskOrderApi.create(data)
     expect(requestMock).toHaveBeenCalledWith({
       url: '/v1/task-order/create',

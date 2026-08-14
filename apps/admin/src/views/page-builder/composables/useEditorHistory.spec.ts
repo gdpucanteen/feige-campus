@@ -12,6 +12,8 @@ import type { BlockData } from '@/api'
 const sessionStorageMock = (() => {
   let store: Record<string, string> = {}
   return {
+    length: 0,
+    key: vi.fn((index: number) => Object.keys(store)[index] || null),
     getItem: vi.fn((key: string) => store[key] || null),
     setItem: vi.fn((key: string, value: string) => { store[key] = value }),
     removeItem: vi.fn((key: string) => { delete store[key] }),
@@ -19,8 +21,7 @@ const sessionStorageMock = (() => {
   }
 })()
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-;(globalThis as any).sessionStorage = sessionStorageMock
+;(globalThis as unknown as { sessionStorage: Partial<Storage> }).sessionStorage = sessionStorageMock
 
 // Mock BlockData
 const createBlock = (id: string, content: string): BlockData => ({

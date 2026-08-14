@@ -36,7 +36,7 @@ export default defineConfig(async (merge) => {
       },
       // P2修复: 添加splitChunks优化，防止主包超过2MB限制
       // P0-3修复: compile.exclude=[] 确保workspace包不被排除出编译
-      webpackChain(chain: { merge: (config: Record<string, unknown>) => void }) {
+      webpackChain(chain: { merge: (config: Record<string, unknown>) => void; plugins: { get: (name: string) => { tap: (fn: (args: Record<string, unknown>[]) => Record<string, unknown>[]) => void } | undefined } }) {
         chain.merge({
           optimization: {
             splitChunks: {

@@ -29,7 +29,7 @@ export function useFormValidation<T extends Record<string, unknown>>(
   formData: T,
   config: Record<keyof T, FieldConfig>,
 ) {
-  const errors = reactive<Record<keyof T, ValidationResult>>({} as Record<keyof T, ValidationResult>)
+  const errors = reactive<Record<string, ValidationResult>>({} as Record<string, ValidationResult>)
   const validating = ref(false)
 
   // 内置校验器
@@ -44,7 +44,7 @@ export function useFormValidation<T extends Record<string, unknown>>(
     for (const rule of fieldConfig.rules) {
       // required
       if (rule.required) {
-        const msg = typeof rule.required === 'string' ? rule.required : `${fieldConfig.label || field}不能为空`
+        const msg = typeof rule.required === 'string' ? rule.required : `${fieldConfig.label || String(field)}不能为空`
         if (value === null || value === undefined || value === '') return msg
       }
 
@@ -112,7 +112,7 @@ export function useFormValidation<T extends Record<string, unknown>>(
     await Promise.all(
       fieldsToValidate.map(async (field) => {
         const error = await validateField(field, formData[field])
-        errors[field] = error
+        ;(errors as Record<string, ValidationResult>)[field as string] = error
         if (error) valid = false
       }),
     )
@@ -123,12 +123,12 @@ export function useFormValidation<T extends Record<string, unknown>>(
 
   const clearErrors = () => {
     Object.keys(errors).forEach(key => {
-      errors[key as keyof T] = null
+      (errors as Record<string, ValidationResult>)[key] = null
     })
   }
 
   const clearField = (field: keyof T) => {
-    errors[field] = null
+    (errors as Record<string, ValidationResult>)[field as string] = null
   }
 
   return {

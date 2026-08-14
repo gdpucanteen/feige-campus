@@ -171,7 +171,7 @@ export const useRecommend = () => {
     // S2: 多样性保证 — 同一作者最多连续出现2条
     const result: T[] = []
     const authorStreak: Record<string, number> = {}
-    const deferred: typeof scored[] = []
+    const deferred: Array<{ item: T; score: number }> = []
 
     for (const entry of scored) {
       const author = entry.item.nickName || ''

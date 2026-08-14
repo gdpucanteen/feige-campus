@@ -299,8 +299,7 @@ const handleImageUpload = async (options: { file: File }, propKey: string) => {
 
 const getDefaultListItem = (fields?: ListItemField[]) => {
   if (!fields) return {}
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const obj: Record<string, any> = {}
+  const obj: Record<string, string | number | boolean> = {}
   fields.forEach(f => {
     if (f.type === 'switch') obj[f.key] = false
     else if (f.type === 'number') obj[f.key] = 0

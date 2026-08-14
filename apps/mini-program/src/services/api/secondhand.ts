@@ -23,13 +23,30 @@ export interface SecondhandOrderResult {
   orderContact?: string
 }
 
+/** 二手商品发布参数 */
+export interface SecondhandPublishParams {
+  orderTitle: string
+  orderContent: string
+  orderCost: number | string
+  orderKind?: string
+  orderContact?: string
+  orderImg?: string
+  schoolId?: number
+}
+
+/** 二手聊天发送参数 */
+export interface SecondhandChatSendParams {
+  chaterId: string
+  messageContent: string
+}
+
 export const secondhandApi = {
   list: (params: Record<string, string | number | boolean | undefined>) =>
-    request<PageResult<unknown>>({ url: '/v1/secondhand', params }),
+    request<PageResult<SecondhandOrderResult>>({ url: '/v1/secondhand', params }),
   detail: (id: string) =>
     request<SecondhandOrderResult>({ url: `/v1/secondhand/${id}` }),
-  publish: (data: Record<string, unknown>) =>
-    request({ url: '/v1/secondhand', method: 'POST', data }),
+  publish: (data: SecondhandPublishParams) =>
+    request<void>({ url: '/v1/secondhand', method: 'POST', data }),
   updateStatus: (id: string, status: number) =>
     request<void>({ url: `/v1/secondhand/${id}/status`, method: 'PUT', params: { status } }),
   my: (params: Record<string, string | number | boolean | undefined>) =>
@@ -42,8 +59,8 @@ export const secondhandApi = {
 }
 
 export const secondhandChatApi = {
-  send: (data: Record<string, unknown>) =>
-    request({ url: '/v1/secondhand-chat/send', method: 'POST', data }),
+  send: (data: SecondhandChatSendParams) =>
+    request<void>({ url: '/v1/secondhand-chat/send', method: 'POST', data }),
   list: (chaterId?: string) =>
     request<unknown[]>({ url: '/v1/secondhand-chat/list', params: chaterId ? { chaterId } : undefined }),
   markRead: (chatId: string) =>

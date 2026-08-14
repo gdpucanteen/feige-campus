@@ -253,14 +253,12 @@ export interface AdRecord {
 
 // ============ 通用表格/响应类型（替代 any） ============
 
-/** 通用表格行类型 — 支持任意属性访问，消除 no-explicit-any */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type TableRecord = Record<string, any>
+/** 通用表格行类型 — 使用具体联合类型替代 any/unknown，保证类型安全 */
+export type TableRecord = Record<string, string | number | boolean | null>
 
 /** 页面编辑器 Block 数据类型 */
 export interface BlockData {
   id: string
   type: string
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  props: Record<string, any>
+  props: Record<string, string | number | boolean | null>
 }

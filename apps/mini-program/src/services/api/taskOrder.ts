@@ -1,9 +1,21 @@
 /** TaskOrder API (TaskOrderController - 6端点) */
 import { request, type PageResult } from './core'
 
+/** 任务订单创建参数 */
+export interface TaskOrderCreateParams {
+  orderTitle: string
+  orderContent: string
+  orderCost?: number
+  orderKind?: string
+  orderStartPlace?: string
+  orderEndPlace?: string
+  orderImg?: string
+  schoolId?: number
+}
+
 export const taskOrderApi = {
-  create: (data: Record<string, unknown>) =>
-    request({ url: '/v1/task-order/create', method: 'POST', data }),
+  create: (data: TaskOrderCreateParams) =>
+    request<void>({ url: '/v1/task-order/create', method: 'POST', data }),
   list: (params: Record<string, string | number | boolean | undefined>) =>
     request<PageResult<unknown>>({ url: '/v1/task-order/list', params }),
   detail: (orderId: string) =>

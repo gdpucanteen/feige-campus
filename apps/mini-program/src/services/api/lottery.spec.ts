@@ -19,7 +19,7 @@ describe('Lottery API', () => {
   })
 
   it('create 应发起 POST', async () => {
-    const data = { title: '抽奖' }
+    const data = { contentId: 'c001', prizes: [{ prizeName: '一等奖', prizeCount: 1 }] }
     await lotteryApi.create(data)
     expect(requestMock).toHaveBeenCalledWith({
       url: '/v1/lottery/create',
