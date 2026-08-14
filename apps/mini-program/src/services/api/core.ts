@@ -55,13 +55,15 @@ class LruCache<K, V> {
   private map = new Map<K, V>()
 
   get(key: K): V | undefined {
-    const val = this.map.get(key)
-    if (val !== undefined) {
+    // F2修复: 使用 has() 检查键是否存在，避免 falsy 值（0/""/false）被误判为未命中
+    if (this.map.has(key)) {
+      const val = this.map.get(key)!
       // LRU: 命中后移到末尾（最新使用）
       this.map.delete(key)
       this.map.set(key, val)
+      return val
     }
-    return val
+    return undefined
   }
 
   set(key: K, val: V): void {
@@ -332,12 +334,14 @@ export async function request<T = unknown>(config: {
 
           return result.data
         } catch (err) {
+          // F3修复: 类型安全地处理 catch 中的 unknown 错误
           // MP-006: 仅对可重试错误进行重试（5xx / 超时），4xx 不重试
           const errCode = err instanceof ApiError ? err.code : 0
           if (!isRetryableError(errCode) || config.skipRetry) {
             throw err
           }
-          lastError = err as Error
+          // F3修复: 安全地将 unknown 转为 Error，避免类型断言不安全
+          lastError = err instanceof Error ? err : new Error(String(err))
           if (attempt < maxAttempts - 1) {
             // MP-006: 指数退避: 500ms, 1000ms, ...
             await sleep(BASE_BACKOFF_MS * Math.pow(2, attempt))

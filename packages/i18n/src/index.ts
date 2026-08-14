@@ -172,6 +172,13 @@ function localeRef(): { value: string } {
 /**
  * 获取当前语言标签
  */
+export function getCurrentLocale(): string {
+  return localeRef().value
+}
+
+/**
+ * 获取当前语言显示名
+ */
 export function getCurrentLocaleLabel(): string {
   const locale = localeRef().value
   const labels: Record<string, string> = {

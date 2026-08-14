@@ -1,0 +1,26 @@
+{
+    "trade": {
+        "publish": "Post Item",
+        "buy": "Buy",
+        "sold": "Sold",
+        "price": "Price",
+        "condition": "Condition",
+        "description": "Description",
+        "contactSeller": "Contact Seller",
+        "new": "Brand New",
+        "likeNew": "Like New",
+        "used": "Used",
+        "manage": "Secondhand Trade",
+        "searchProduct": "Search products",
+        "browse": "Views",
+        "stateOnSale": "On Sale",
+        "stateReserved": "Reserved",
+        "stateSold": "Sold",
+        "stateOffline": "Offline",
+        "noData": "No secondhand records",
+        "takeDown": "Take Down",
+        "putUp": "Put Up",
+        "stateChangeConfirm": "Are you sure to {action} product",
+        "actionConfirm": "Confirm"
+    }
+}

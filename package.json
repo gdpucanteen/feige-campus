@@ -2,6 +2,7 @@
   "name": "feige-campus",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "packageManager": "pnpm@10.0.0",
   "engines": {
     "node": ">=22.0.0",
@@ -34,7 +35,7 @@
     "lint-staged": "^17.2.0"
   },
   "lint-staged": {
-    "*.{ts,vue,js}": ["eslint --fix --max-warnings=0"],
+    "*.{ts,vue,js}": ["eslint --fix --max-warnings=0 --no-warn-ignored"],
     "*.java": ["echo '提醒: 请运行 mvn spotbugs:check -Pci 验证'"]
   },
   "pnpm": {

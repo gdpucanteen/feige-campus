@@ -14,6 +14,8 @@ node_modules/
 .pnpm-store/
 dist/
 **/dist/
+# 例外: workspace packages 的预编译产物需要提交
+!packages/*/dist/
 .npm
 .pnp.*
 

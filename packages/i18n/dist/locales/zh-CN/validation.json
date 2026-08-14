@@ -1,0 +1,10 @@
+{
+    "validation": {
+        "required": "{field}不能为空",
+        "tooLong": "{field}长度不能超过{max}个字符",
+        "tooShort": "{field}长度不能少于{min}个字符",
+        "invalid": "{field}格式不正确",
+        "phoneInvalid": "手机号格式不正确",
+        "emailInvalid": "邮箱格式不正确"
+    }
+}
