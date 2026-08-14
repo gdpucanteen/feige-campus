@@ -1,5 +1,6 @@
 package com.feige.web.security;
 
+import com.feige.common.utils.ClientIpUtils;
 import jakarta.servlet.*;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -7,6 +8,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -18,6 +20,10 @@ import java.util.stream.Stream;
 /**
  * BUG-P2-49修复: 支付回调端点 IP 白名单过滤器
  * 防止攻击者构造大量伪造请求冲击支付回调验签逻辑
+ * <p>
+ * 安全修复:
+ * - 使用 ClientIpUtils 统一处理可信代理 IP 判断，防止伪造 X-Forwarded-For 绕过
+ * - 生产环境未配置白名单时阻断启动（与 ProductionSecurityValidator 策略一致）
  */
 @Slf4j
 @Component
@@ -27,7 +33,13 @@ public class PaymentCallbackIpFilter implements Filter {
     @Value("${payment.callback.allowed-ips:}")
     private String allowedIpsStr;
 
+    private final Environment environment;
+
     private volatile Set<String> allowedIpsCache;
+
+    public PaymentCallbackIpFilter(Environment environment) {
+        this.environment = environment;
+    }
 
     @Override
     public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
@@ -44,12 +56,13 @@ public class PaymentCallbackIpFilter implements Filter {
 
         Set<String> allowedIps = getAllowedIps();
         if (allowedIps.isEmpty()) {
-            log.debug("支付回调 IP 白名单未配置，跳过校验: uri={}, ip={}", requestUri, getClientIp(httpRequest));
+            // 非生产环境: 允许跳过（开发/测试环境无 Nginx 代理）
+            log.debug("支付回调 IP 白名单未配置，跳过校验: uri={}, ip={}", requestUri, ClientIpUtils.getClientIp(httpRequest));
             chain.doFilter(request, response);
             return;
         }
 
-        String clientIp = getClientIp(httpRequest);
+        String clientIp = ClientIpUtils.getClientIp(httpRequest);
         if (!isIpAllowed(clientIp, allowedIps)) {
             log.warn("支付回调 IP 白名单校验失败: uri={}, ip={}, allowed={}", requestUri, clientIp, allowedIps);
             httpResponse.setStatus(HttpServletResponse.SC_FORBIDDEN);
@@ -70,28 +83,13 @@ public class PaymentCallbackIpFilter implements Filter {
         );
     }
 
-    private String getClientIp(HttpServletRequest request) {
-        String ip = request.getHeader("X-Forwarded-For");
-        if (StringUtils.hasText(ip)) {
-            int index = ip.indexOf(',');
-            if (index > 0) {
-                ip = ip.substring(0, index).trim();
-            }
-            return ip;
-        }
-        ip = request.getHeader("X-Real-IP");
-        if (StringUtils.hasText(ip)) {
-            return ip;
-        }
-        return request.getRemoteAddr();
-    }
-
     private Set<String> getAllowedIps() {
         if (allowedIpsCache != null) {
             return allowedIpsCache;
         }
         if (!StringUtils.hasText(allowedIpsStr)) {
-            return Set.of();
+            allowedIpsCache = Set.of();
+            return allowedIpsCache;
         }
         Set<String> ips = Stream.of(allowedIpsStr.split(","))
                 .map(String::trim)
@@ -118,6 +116,14 @@ public class PaymentCallbackIpFilter implements Filter {
         if (!allowedIpsCache.isEmpty()) {
             log.info("支付回调 IP 白名单已配置: {}", allowedIpsCache);
         } else {
+            // 生产环境未配置白名单 → 阻断启动
+            boolean isProd = environment != null
+                    && java.util.Arrays.asList(environment.getActiveProfiles()).contains("prod");
+            if (isProd) {
+                throw new IllegalStateException(
+                        "生产环境必须配置 payment.callback.allowed-ips，不能为空。"
+                        + "请在 application-prod.yml 或环境变量中设置微信支付回调 IP 白名单。");
+            }
             log.warn("支付回调 IP 白名单未配置，将允许所有 IP (请在 application.yml 中配置 payment.callback.allowed-ips)");
         }
     }

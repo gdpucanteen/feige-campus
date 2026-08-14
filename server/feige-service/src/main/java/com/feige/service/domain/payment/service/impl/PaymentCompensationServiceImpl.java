@@ -1,0 +1,72 @@
+package com.feige.service.domain.payment.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.feige.service.domain.payment.entity.PaymentCompensation;
+import com.feige.service.domain.payment.mapper.PaymentCompensationMapper;
+import com.feige.service.domain.payment.service.PaymentCompensationService;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+
+/**
+ * 资金补偿服务实现 — P1-T1.3/T1.6/T1.7
+ */
+@Slf4j
+@Service
+public class PaymentCompensationServiceImpl extends ServiceImpl<PaymentCompensationMapper, PaymentCompensation>
+        implements PaymentCompensationService {
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void recordCompensation(String orderNum, String userId, BigDecimal amount,
+                                   String compType, String relatedId, String failReason) {
+        PaymentCompensation comp = new PaymentCompensation()
+                .setOrderNum(orderNum)
+                .setUserId(userId)
+                .setAmount(amount)
+                .setCompType(compType)
+                .setRelatedId(relatedId)
+                .setStatus(0) // 待补偿
+                .setFailReason(failReason)
+                .setRetryCount(0)
+                .setCreateTime(LocalDateTime.now())
+                .setUpdateTime(LocalDateTime.now());
+        save(comp);
+        log.warn("资金补偿记录: orderNum={}, userId={}, amount={}, compType={}, reason={}",
+                orderNum, userId, amount, compType, failReason);
+    }
+
+    @Override
+    public List<PaymentCompensation> findPending(int limit) {
+        // S15修复: 用 Page 对象替代 .last("LIMIT " + limit) 防止SQL拼接风险
+        Page<PaymentCompensation> page = new Page<>(1, limit);
+        return page(page, new LambdaQueryWrapper<PaymentCompensation>()
+                .eq(PaymentCompensation::getStatus, 0)
+                .orderByAsc(PaymentCompensation::getCreateTime)).getRecords();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void markCompensated(Long id) {
+        update(new LambdaUpdateWrapper<PaymentCompensation>()
+                .eq(PaymentCompensation::getId, id)
+                .set(PaymentCompensation::getStatus, 1)
+                .set(PaymentCompensation::getUpdateTime, LocalDateTime.now()));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void incrementRetryCount(Long id) {
+        update(new LambdaUpdateWrapper<PaymentCompensation>()
+                .eq(PaymentCompensation::getId, id)
+                .setSql("retry_count = retry_count + 1")
+                .set(PaymentCompensation::getUpdateTime, LocalDateTime.now()));
+    }
+}

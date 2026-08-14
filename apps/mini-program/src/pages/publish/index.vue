@@ -2,28 +2,156 @@
   <view class="publish-page">
     <CustomNavBar :title="t('发帖')" show-back />
     <view class="form">
-      <input v-model="form.title" class="form__input" :placeholder="t('请输入标题')" />
-      <textarea v-model="form.contentText" class="form__textarea" :placeholder="t('分享你的想法...')" />
+      <input v-model="form.title" class="form__input" :placeholder="t('请输入标题')" @input="saveDraft" />
+      <textarea v-model="form.contentText" class="form__textarea" :placeholder="t('分享你的想法...')" @input="saveDraft" />
       <view class="form__plate" @tap="goChoosePlate">
         <text>{{ selectedPlate ? selectedPlate.plateName : t('选择板块') }}</text>
         <text>›</text>
       </view>
-      <button class="form__submit" :loading="submitting" @tap="handleSubmit">{{ t('发布') }}</button>
+      <!-- 话题标签输入 -->
+      <view class="form__topics">
+        <text class="form__topics-label">{{ t('话题') }}</text>
+        <view class="form__tags">
+          <view v-for="(tag, i) in topicTags" :key="i" class="form__tag">
+            <text>#{{ tag }}</text>
+            <text class="form__tag-remove" @tap="removeTag(i)">×</text>
+          </view>
+          <input
+            v-if="topicTags.length < 5"
+            v-model="tagInput"
+            class="form__tag-input"
+            :placeholder="topicTags.length === 0 ? t('添加话题标签') : t('继续添加')"
+            :maxlength="20"
+            confirm-type="done"
+            @confirm="addTag"
+            @blur="addTag"
+          />
+        </view>
+      </view>
+      <!-- 图片上传 -->
+      <view class="form__images">
+        <view class="form__images-grid">
+          <view v-for="(img, i) in images" :key="i" class="form__image-item">
+            <image class="form__image-preview" :src="img" mode="aspectFill" @tap="previewImage(i)" />
+            <text class="form__image-remove" @tap.stop="removeImage(i)">×</text>
+            <!-- Y1: 图片排序按钮 -->
+            <view v-if="i > 0" class="form__image-move form__image-move--left" @tap.stop="moveImage(i, -1)"><text>‹</text></view>
+            <view v-if="i < images.length - 1" class="form__image-move form__image-move--right" @tap.stop="moveImage(i, 1)"><text>›</text></view>
+            <view class="form__image-index"><text>{{ i + 1 }}</text></view>
+          </view>
+          <view v-if="images.length < 9" class="form__image-add" @tap="chooseImages">
+            <text class="form__image-add-icon">+</text>
+            <text class="form__image-add-text">{{ t('添加图片') }}</text>
+          </view>
+        </view>
+        <text class="form__images-count">{{ images.length }}/9</text>
+      </view>
+      <!-- 草稿提示 -->
+      <view v-if="hasDraft && !form.title && !form.contentText" class="form__draft-hint" @tap="restoreDraft">
+        <text>📝 {{ t('恢复草稿') }}</text>
+        <text class="form__draft-clear" @tap.stop="clearDraft">{{ t('清除') }}</text>
+      </view>
+      <view v-if="draftSaved" class="form__draft-status"><text>✓ {{ t('草稿已自动保存') }}</text></view>
+      <!-- 内容审核提示 -->
+      <view v-if="moderationWarning" class="form__moderation-warning">
+        <text class="form__moderation-icon">⚠️</text>
+        <text class="form__moderation-text">{{ moderationWarning }}</text>
+      </view>
+      <!-- L1: 字数统计 -->
+      <view class="form__word-count">
+        <text :class="['form__word-count-text', { 'form__word-count-text--over': form.contentText.length > 5000 }]">{{ form.contentText.length }} / 5000</text>
+        <text v-if="readTimeEst > 0" class="form__word-count-read">⏱ ~{{ readTimeEst }}min</text>
+      </view>
+      <button class="form__submit" :loading="submitting" :disabled="!!moderationWarning" @tap="handleSubmit">{{ t('发布') }}</button>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onUnmounted } from 'vue'
+import { ref, reactive, onUnmounted, watch, computed } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useContentModeration } from '@/composables/useContentModeration'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
+const { moderatePost } = useContentModeration()
 const auth = useAuthStore()
 const submitting = ref(false)
+const draftSaved = ref(false)
+const hasDraft = ref(false)
+const moderationWarning = ref('')
+
+// 实时内容审核
+let moderationTimer: ReturnType<typeof setTimeout> | null = null
+watch([() => form.title, () => form.contentText, () => form.topicTags], () => {
+  if (moderationTimer) clearTimeout(moderationTimer)
+  moderationTimer = setTimeout(() => {
+    const result = moderatePost(form.title, form.contentText, form.topicTags)
+    moderationWarning.value = result.passed ? '' : result.warning
+  }, 500)
+}, { immediate: false })
+
+// 草稿箱 — localStorage 自动保存/恢复
+const DRAFT_KEY = 'feige_publish_draft'
+
+interface DraftData {
+  title: string
+  contentText: string
+  plateId: string
+  plateName?: string
+  savedAt: number
+}
+
+const checkDraft = () => {
+  try {
+    const raw = Taro.getStorageSync(DRAFT_KEY)
+    if (raw) { hasDraft.value = true }
+  } catch { /* ignore */ }
+}
+
+const saveDraft = () => {
+  if (!form.title && !form.contentText) return
+  try {
+    const draft: DraftData = {
+      title: form.title,
+      contentText: form.contentText,
+      plateId: form.plateId,
+      plateName: selectedPlate.value?.plateName,
+      savedAt: Date.now(),
+    }
+    Taro.setStorageSync(DRAFT_KEY, draft)
+    draftSaved.value = true
+    setTimeout(() => { draftSaved.value = false }, 2000)
+  } catch { /* ignore */ }
+}
+
+const restoreDraft = () => {
+  try {
+    const draft = Taro.getStorageSync(DRAFT_KEY) as DraftData
+    if (draft) {
+      form.title = draft.title || ''
+      form.contentText = draft.contentText || ''
+      form.plateId = draft.plateId || ''
+      if (draft.plateName) {
+        selectedPlate.value = { plateId: draft.plateId, plateName: draft.plateName }
+      }
+      hasDraft.value = false
+      Taro.showToast({ title: t('草稿已恢复'), icon: 'none', duration: 800 })
+    }
+  } catch { /* ignore */ }
+}
+
+const clearDraft = () => {
+  try { Taro.removeStorageSync(DRAFT_KEY) } catch { /* ignore */ }
+  hasDraft.value = false
+  Taro.showToast({ title: t('草稿已清除'), icon: 'none', duration: 800 })
+}
+
+// 自动保存定时器
+let draftTimer: ReturnType<typeof setInterval> | null = null
 interface PlateItem {
   plateId: string
   plateName?: string
@@ -31,7 +159,29 @@ interface PlateItem {
 }
 
 const selectedPlate = ref<PlateItem | null>(null)
-const form = reactive({ title: '', contentText: '', plateId: '', schoolId: auth.schoolId, contentType: 0, visibleRange: 0 })
+const form = reactive({ title: '', contentText: '', plateId: '', schoolId: auth.schoolId, contentType: 0, visibleRange: 0, topicTags: '' })
+
+// 话题标签
+const topicTags = ref<string[]>([])
+const tagInput = ref('')
+
+const addTag = () => {
+  const tag = tagInput.value.trim()
+  if (!tag) return
+  if (tag.length > 20) { Taro.showToast({ title: t('标签不能超过20字'), icon: 'none' }); return }
+  if (topicTags.value.includes(tag)) { Taro.showToast({ title: t('标签已存在'), icon: 'none' }); return }
+  if (topicTags.value.length >= 5) { Taro.showToast({ title: t('最多5个标签'), icon: 'none' }); return }
+  topicTags.value.push(tag)
+  tagInput.value = ''
+  form.topicTags = topicTags.value.join(',')
+  saveDraft()
+}
+
+const removeTag = (index: number) => {
+  topicTags.value.splice(index, 1)
+  form.topicTags = topicTags.value.join(',')
+  saveDraft()
+}
 
 // 修复: 使用具名回调以便卸载时清理
 const choosePlateCallback = (plate: PlateItem) => {
@@ -42,6 +192,10 @@ const choosePlateCallback = (plate: PlateItem) => {
 useLoad(() => {
   // 接收选板块回调
   Taro.eventCenter.once('choosePlate', choosePlateCallback)
+  // 检查是否有草稿
+  checkDraft()
+  // 启动自动保存定时器（每30秒）
+  draftTimer = setInterval(saveDraft, 30000)
 })
 
 // 修复: 页面卸载时移除事件监听，防止内存泄漏
@@ -50,9 +204,66 @@ let navTimer: ReturnType<typeof setTimeout> | null = null
 onUnmounted(() => {
   Taro.eventCenter.off('choosePlate', choosePlateCallback)
   if (navTimer) clearTimeout(navTimer)
+  // 保存草稿并清理定时器
+  saveDraft()
+  if (draftTimer) clearInterval(draftTimer)
+})
+
+// L1: 字数统计 & 阅读时间估算
+const readTimeEst = computed(() => {
+  const len = form.contentText.length
+  return len > 0 ? Math.max(1, Math.ceil(len / 400)) : 0
 })
 
 const goChoosePlate = () => Taro.navigateTo({ url: '/pages/choose-plate/index' })
+
+// 图片上传
+const images = ref<string[]>([])
+
+const chooseImages = async () => {
+  try {
+    const res = await Taro.chooseImage({
+      count: 9 - images.value.length,
+      sizeType: ['compressed'],
+      sourceType: ['album', 'camera'],
+    })
+    // 压缩图片
+    const compressed: string[] = []
+    for (const path of res.tempFilePaths) {
+      try {
+        const compressRes = await Taro.compressImage({
+          src: path,
+          quality: 80,
+          compressedWidth: 1080,
+        })
+        compressed.push(compressRes.tempFilePath)
+      } catch {
+        compressed.push(path) // 压缩失败使用原图
+      }
+    }
+    images.value = [...images.value, ...compressed]
+  } catch { /* 用户取消 */ }
+}
+
+const removeImage = (index: number) => {
+  images.value.splice(index, 1)
+}
+
+// Y1: 图片排序
+const moveImage = (index: number, direction: -1 | 1) => {
+  const newIndex = index + direction
+  if (newIndex < 0 || newIndex >= images.value.length) return
+  const temp = images.value[index]
+  images.value[index] = images.value[newIndex]
+  images.value[newIndex] = temp
+}
+
+const previewImage = (index: number) => {
+  Taro.previewImage({
+    urls: images.value,
+    current: images.value[index],
+  })
+}
 
 const handleSubmit = async () => {
   if (!auth.isAuthenticated) { Taro.showToast({ title: t('请先登录'), icon: 'none' }); return }
@@ -61,9 +272,27 @@ const handleSubmit = async () => {
   if (!form.contentText || !form.contentText.trim()) { Taro.showToast({ title: t('请输入内容'), icon: 'none' }); return }
   if (form.contentText.length > 5000) { Taro.showToast({ title: t('内容不能超过5000字'), icon: 'none' }); return }
   if (!form.plateId) { Taro.showToast({ title: t('请选择板块'), icon: 'none' }); return }
+  // 内容审核检查
+  const modResult = moderatePost(form.title, form.contentText, form.topicTags)
+  if (!modResult.passed) { Taro.showToast({ title: modResult.warning, icon: 'none', duration: 3000 }); return }
   submitting.value = true
   try {
-    await contentApi.publish(form)
+    // 上传图片（如有）
+    const imageUrls: string[] = []
+    for (const img of images.value) {
+      try {
+        const uploadRes = await Taro.uploadFile({
+          url: `${process.env.TARO_APP_API || ''}/v1/content/upload`,
+          filePath: img,
+          name: 'file',
+        })
+        const resData = JSON.parse(uploadRes.data)
+        if (resData.code === 200 && resData.data) imageUrls.push(resData.data)
+      } catch { /* 上传失败跳过 */ }
+    }
+    await contentApi.publish({ ...form, contentUrl: imageUrls.length > 0 ? JSON.stringify(imageUrls) : '' })
+    // 发布成功后清除草稿
+    try { Taro.removeStorageSync(DRAFT_KEY) } catch { /* ignore */ }
     Taro.showToast({ title: t('发布成功'), icon: 'success' })
     // M3修复: 存储timer ID以便卸载时清理
     navTimer = setTimeout(() => Taro.navigateBack(), 1000)
@@ -76,6 +305,52 @@ const handleSubmit = async () => {
 .form { padding: 24rpx; }
 .form__input { width: 100%; height: 80rpx; background: #fff; border-radius: 12rpx; padding: 0 24rpx; font-size: 30rpx; margin-bottom: 16rpx; }
 .form__textarea { width: 100%; height: 300rpx; background: #fff; border-radius: 12rpx; padding: 24rpx; font-size: 28rpx; margin-bottom: 16rpx; }
-.form__plate { display: flex; justify-content: space-between; align-items: center; background: #fff; border-radius: 12rpx; padding: 24rpx; font-size: 28rpx; color: #666; margin-bottom: 32rpx; }
+.form__plate { display: flex; justify-content: space-between; align-items: center; background: #fff; border-radius: 12rpx; padding: 24rpx; font-size: 28rpx; color: #666; margin-bottom: 16rpx; }
+.form__images { margin-bottom: 16rpx; }
+.form__images-grid { display: flex; flex-wrap: wrap; gap: 16rpx; }
+.form__image-item { position: relative; width: 200rpx; height: 200rpx; }
+.form__image-preview { width: 100%; height: 100%; border-radius: 12rpx; }
+.form__image-remove { position: absolute; top: -8rpx; right: -8rpx; width: 40rpx; height: 40rpx; background: rgba(0,0,0,0.6); color: #fff; border-radius: 50%; font-size: 28rpx; display: flex; align-items: center; justify-content: center; }
+.form__image-move { position: absolute; top: 50%; transform: translateY(-50%); width: 36rpx; height: 36rpx; background: rgba(0,0,0,0.5); color: #fff; border-radius: 50%; font-size: 24rpx; display: flex; align-items: center; justify-content: center; }
+.form__image-move--left { left: 4rpx; }
+.form__image-move--right { right: 4rpx; }
+.form__image-index { position: absolute; bottom: 4rpx; left: 4rpx; background: rgba(0,0,0,0.5); color: #fff; font-size: 18rpx; padding: 2rpx 8rpx; border-radius: 4rpx; }
+.form__image-add { width: 200rpx; height: 200rpx; background: #fff; border-radius: 12rpx; border: 2rpx dashed #ddd; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8rpx; }
+.form__image-add-icon { font-size: 48rpx; color: #ccc; }
+.form__image-add-text { font-size: 22rpx; color: #999; }
+.form__images-count { font-size: 22rpx; color: #999; margin-top: 8rpx; display: block; }
+.form__topics { background: #fff; border-radius: 12rpx; padding: 20rpx 24rpx; margin-bottom: 16rpx; }
+.form__topics-label { font-size: 26rpx; color: #999; display: block; margin-bottom: 12rpx; }
+.form__tags { display: flex; flex-wrap: wrap; gap: 12rpx; align-items: center; }
+.form__tag { display: flex; align-items: center; gap: 4rpx; background: #f3f4ff; border-radius: 20rpx; padding: 8rpx 20rpx; font-size: 24rpx; color: #4f46e5; }
+.form__tag-remove { font-size: 28rpx; color: #ccc; margin-left: 4rpx; }
+.form__tag-input { flex: 1; min-width: 200rpx; height: 56rpx; font-size: 24rpx; color: #333; background: #f9f9f9; border-radius: 12rpx; padding: 0 16rpx; }
+.form__draft-hint { display: flex; align-items: center; justify-content: space-between; background: #fffbe6; border-radius: 12rpx; padding: 16rpx 24rpx; font-size: 26rpx; color: #fa8c16; margin-bottom: 16rpx; }
+.form__draft-clear { color: #999; font-size: 24rpx; padding: 4rpx 16rpx; }
+.form__draft-status { text-align: right; font-size: 22rpx; color: #52c41a; margin-bottom: 12rpx; }
 .form__submit { width: 100%; height: 88rpx; background: #4f46e5; color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; }
+.form__submit[disabled] { background: #ccc; }
+.form__word-count { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16rpx; }
+.form__word-count-text { font-size: 22rpx; color: #999; }
+.form__word-count-text--over { color: #ff4d4f; font-weight: 600; }
+.form__word-count-read { font-size: 22rpx; color: #4f46e5; }
+.form__moderation-warning { display: flex; align-items: flex-start; gap: 8rpx; background: #fff3e0; border: 1rpx solid #ffcc80; border-radius: 12rpx; padding: 16rpx 24rpx; margin-bottom: 16rpx; }
+.form__moderation-icon { font-size: 28rpx; flex-shrink: 0; }
+.form__moderation-text { font-size: 24rpx; color: #e65100; flex: 1; line-height: 1.5; }
+
+@media (prefers-color-scheme: dark) {
+  .publish-page { background: #121212; }
+  .form__input { background: #1e1e1e; color: #ccc; }
+  .form__textarea { background: #1e1e1e; color: #ccc; }
+  .form__plate { background: #1e1e1e; color: #aaa; }
+  .form__image-add { background: #1e1e1e; border-color: #444; }
+  .form__image-add-icon { color: #666; }
+  .form__image-add-text { color: #666; }
+  .form__images-count { color: #666; }
+  .form__topics { background: #1e1e1e; }
+  .form__topics-label { color: #666; }
+  .form__tag { background: #312e81; color: #818cf8; }
+  .form__tag-input { background: #2a2a2a; color: #ccc; }
+  .form__draft-hint { background: #2a2a1a; color: #faad14; }
+}
 </style>

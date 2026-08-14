@@ -155,4 +155,36 @@ class VoteServiceUnitTest extends MybatisPlusTestBase {
         assertNotNull(result.getDeadline());
         assertTrue(result.getDeadline().isAfter(LocalDateTime.now().plusDays(6)));
     }
+
+    // ==================== getVotesByContentId ====================
+
+    @Test
+    @DisplayName("getVotesByContentId-正常返回投票列表")
+    void getVotesByContentId_success() {
+        Vote v1 = new Vote();
+        v1.setVoteId("v1");
+        v1.setContentId("content001");
+        when(voteMapper.selectList(any())).thenReturn(java.util.List.of(v1));
+
+        java.util.List<Vote> result = voteService.getVotesByContentId("content001");
+        assertNotNull(result);
+        assertEquals(1, result.size());
+        assertEquals("v1", result.get(0).getVoteId());
+    }
+
+    @Test
+    @DisplayName("getVotesByContentId-无投票返回空列表")
+    void getVotesByContentId_empty() {
+        when(voteMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
+        java.util.List<Vote> result = voteService.getVotesByContentId("content001");
+        assertTrue(result.isEmpty());
+    }
+
+    @Test
+    @DisplayName("createVote-null contentId时仍可创建(无校验)")
+    void createVote_nullContentId_success() {
+        when(voteMapper.insert(any(Vote.class))).thenReturn(1);
+        Vote result = voteService.createVote(null, 0, "[\"A\",\"B\"]", 7);
+        assertNotNull(result.getVoteId());
+    }
 }

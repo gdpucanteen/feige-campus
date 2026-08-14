@@ -62,6 +62,15 @@ class VipServiceUnitTest extends MybatisPlusTestBase {
         lenient().doReturn(null).when(vipService).getOne(any(Wrapper.class), anyBoolean());
         lenient().when(vipMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
         lenient().when(payRecordService.getByOrderNum(any(), any())).thenReturn(null);
+        // SVC-038修复: activateVip 从 PayConfig 表读取 VIP 价格，必须 mock
+        lenient().when(payConfigService.getVipPrices()).thenReturn(new BigDecimal[]{
+                BigDecimal.ZERO,      // index 0 unused
+                new BigDecimal("9.90"),  // 月卡
+                new BigDecimal("25.90"), // 季卡
+                new BigDecimal("88.00")  // 年卡
+        });
+        // SVC-015修复: activateVip 使用 CAS insertIfNoActiveVip 原子插入
+        lenient().when(vipMapper.insertIfNoActiveVip(any(Vip.class))).thenReturn(1);
     }
 
     // ==================== getMyVip ====================
@@ -99,7 +108,7 @@ class VipServiceUnitTest extends MybatisPlusTestBase {
         }
 
         @Test
-        @DisplayName("会员已过期(state=1但expireTime<now): CAS更新为state=2")
+        @DisplayName("会员已过期(state=1但expireTime<now): 内存标记为state=2，不写DB(BUG-P2-47修复)")
         void expiredVip_casUpdateToExpired() {
             Vip vip = new Vip();
             vip.setId("vip001");
@@ -108,14 +117,13 @@ class VipServiceUnitTest extends MybatisPlusTestBase {
             vip.setExpireTime(LocalDateTime.now().minusDays(1)); // 已过期
 
             doReturn(vip).when(vipService).getOne(any(Wrapper.class), anyBoolean());;
-            when(vipMapper.update(any(), any(Wrapper.class))).thenReturn(1); // CAS成功
 
             Vip result = vipService.getMyVip("user001");
 
             assertNotNull(result);
-            assertEquals(2, result.getState()); // 内存中已更新为过期
-            // 验证CAS更新被调用
-            verify(vipMapper).update(isNull(), any(Wrapper.class));
+            assertEquals(2, result.getState()); // 内存中已标记为过期
+            // BUG-P2-47修复: getMyVip 仅查询不写 DB，不调用 vipMapper.update
+            verify(vipMapper, never()).update(any(), any());
         }
 
         @Test
@@ -310,6 +318,8 @@ class VipServiceUnitTest extends MybatisPlusTestBase {
             // getMyVip内部调用getOne(wrapper, false)，需在spy上stub而非vipMapper.selectOne
             doReturn(existingVip).when(vipService).getOne(any(Wrapper.class), anyBoolean());
             doNothing().when(payRecordService).saveRelatedId(any());
+            // 覆盖 @BeforeEach 中的默认 mock: 已有生效中会员时 insertIfNoActiveVip 返回 0
+            when(vipMapper.insertIfNoActiveVip(any(Vip.class))).thenReturn(0);
 
             BusinessException ex = assertThrows(BusinessException.class,
                     () -> vipService.activateVip("user001", 1, "order001"));

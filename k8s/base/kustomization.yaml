@@ -20,9 +20,11 @@ commonLabels:
   app.kubernetes.io/part-of: feige-campus
   app.kubernetes.io/managed-by: kustomize
 
+# DEPLOY-003修复: 镜像版本通过 CI/CD 的 kustomize edit set image 命令设置
+# 示例: kustomize edit set image ghcr.io/owner/feige-backend=ghcr.io/owner/feige-backend:v1.2.3
+# 或在 CI 中使用 sed/envsubst 替换 IMAGE_TAG 占位符
 images:
-  # DEPLOY-003修复: 使用 ${IMAGE_TAG} 确定版本号，不使用 latest
   - name: ghcr.io/owner/feige-backend
-    newTag: ${IMAGE_TAG:latest}
+    newTag: latest
   - name: ghcr.io/owner/feige-admin
-    newTag: ${IMAGE_TAG:latest}
+    newTag: latest

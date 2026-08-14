@@ -2,23 +2,47 @@
   <div>
     <div class="page-header">
       <h2>{{ t('课程管理') }}</h2>
-      <div>
+      <div class="header-actions">
+        <el-select
+          v-model="selectedSchoolId"
+          :placeholder="t('选择校区')"
+          style="width: 180px; margin-right: 12px"
+          @change="loadData"
+        >
+          <el-option
+            v-for="school in schools"
+            :key="school.id"
+            :label="school.schoolName || school.name || String(school.id)"
+            :value="Number(school.id)"
+          />
+        </el-select>
         <el-upload :show-file-list="false" :before-upload="handleBeforeUpload" accept=".xlsx,.xls">
           <el-button type="primary" :icon="Upload">{{ t('导入Excel') }}</el-button>
         </el-upload>
       </div>
     </div>
-    <el-table v-loading="loading" :data="tableData" stripe border>
-      <el-table-column prop="courseId" :label="t('课程ID')" width="140" show-overflow-tooltip />
+    <el-table v-loading="loading" :data="pagedData" stripe border>
+      <el-table-column prop="id" :label="t('课程ID')" width="140" show-overflow-tooltip />
       <el-table-column prop="courseName" :label="t('课程名称')" min-width="180" show-overflow-tooltip />
-      <el-table-column prop="teacher" :label="t('教师')" width="120" show-overflow-tooltip />
+      <el-table-column prop="courseCode" :label="t('课程代码')" width="120" show-overflow-tooltip />
+      <el-table-column prop="teacherName" :label="t('教师')" width="120" show-overflow-tooltip />
       <el-table-column prop="location" :label="t('地点')" width="140" show-overflow-tooltip />
       <el-table-column prop="weekDay" :label="t('星期')" width="80" />
-      <el-table-column prop="section" :label="t('节次')" width="80" />
-      <el-table-column prop="schoolId" :label="t('学校')" width="80" />
+      <el-table-column :label="t('节次')" width="100">
+        <template #default="{ row }">
+          {{ row.sectionStart }}-{{ row.sectionEnd }}
+        </template>
+      </el-table-column>
+      <el-table-column :label="t('周次')" width="100">
+        <template #default="{ row }">
+          {{ row.startWeek }}-{{ row.endWeek }}
+        </template>
+      </el-table-column>
+      <el-table-column prop="credits" :label="t('学分')" width="80" />
+      <el-table-column prop="courseType" :label="t('类型')" width="80" />
       <el-table-column :label="t('操作')" width="100" fixed="right">
         <template #default="{ row }">
-          <el-button size="small" type="danger" @click="handleDelete(row.courseId)">{{ t('删除') }}</el-button>
+          <el-button size="small" type="danger" @click="handleDelete(row.id)">{{ t('删除') }}</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -29,40 +53,68 @@
       :page-sizes="[10, 20, 50]"
       layout="total, sizes, prev, pager, next"
       style="margin-top: 16px; justify-content: flex-end"
-      @size-change="loadData"
-      @current-change="loadData"
+      @size-change="onPageChange"
+      @current-change="onPageChange"
     />
-    <el-empty v-if="!loading && tableData.length === 0" :description="t('暂无课程数据')" />
+    <el-empty v-if="!loading && pagedData.length === 0" :description="t('暂无课程数据')" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { Upload } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { courseImportApi, operationApi } from '@/api'
+import { courseImportApi, operationApi, adminApi } from '@/api'
 import type { TableRecord } from '@/api'
+import { useAuthStore } from '@/stores'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
+const authStore = useAuthStore()
 const loading = ref(false)
 const tableData = ref<TableRecord[]>([])
 const page = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
 
+// 校区筛选器
+const schools = ref<TableRecord[]>([])
+const selectedSchoolId = ref<number>(authStore.schoolId || 1)
+
+// 客户端分页（后端 course/list 不支持分页参数）
+const pagedData = computed(() => {
+  const start = (page.value - 1) * pageSize.value
+  return tableData.value.slice(start, start + pageSize.value)
+})
+
+const loadSchools = async () => {
+  try {
+    const res = await adminApi.getAllSchools()
+    schools.value = res as TableRecord[]
+  } catch {
+    schools.value = []
+  }
+}
+
 const loadData = async () => {
   loading.value = true
   try {
-    const res = await operationApi.courseList(0) as unknown as TableRecord[]
+    // 使用选中的校区 ID，不再硬编码 0
+    const res = await operationApi.courseList(selectedSchoolId.value) as unknown as TableRecord[]
     tableData.value = Array.isArray(res) ? res : ((res as TableRecord)?.list || [])
     total.value = tableData.value.length
+    page.value = 1
   } catch {
     ElMessage.error(t('加载失败'))
     tableData.value = []
+    total.value = 0
   } finally {
     loading.value = false
   }
+}
+
+const onPageChange = () => {
+  // 客户端分页，无需重新请求
 }
 
 const handleBeforeUpload = async (file: File) => {
@@ -87,10 +139,14 @@ const handleDelete = async (courseId: string) => {
   }
 }
 
-onMounted(loadData)
+onMounted(() => {
+  loadSchools()
+  loadData()
+})
 </script>
 
 <style scoped>
 .page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
 .page-header h2 { font-size: 20px; font-weight: 600; }
+.header-actions { display: flex; align-items: center; }
 </style>

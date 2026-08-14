@@ -37,6 +37,7 @@ public class TaskOrderController {
 
     @Operation(summary = "创建任务订单")
     @PostMapping("/create")
+    @com.feige.web.security.RateLimit(key = "user", limit = 5, window = 300, name = "task-create")
     public CommonResult<TaskOrder> createOrder(@Valid @RequestBody TaskOrderCreateDTO dto, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         Long schoolId = (Long) request.getAttribute("schoolId");
@@ -72,6 +73,10 @@ public class TaskOrderController {
     @Operation(summary = "获取任务订单详情")
     @GetMapping("/{orderId}")
     public CommonResult<TaskOrder> getOrderDetail(@PathVariable String orderId) {
+        // B4修复: 校验orderId格式，防止注入异常
+        if (orderId == null || orderId.trim().isEmpty() || orderId.length() > 64) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "订单ID格式不合法");
+        }
         TaskOrder order = taskOrderService.getById(orderId);
         if (order == null) throw new BusinessException(ErrorCode.NOT_FOUND, "订单不存在");
         return CommonResult.ok(order);
@@ -79,6 +84,7 @@ public class TaskOrderController {
 
     @Operation(summary = "接取任务")
     @PostMapping("/{orderId}/apply")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "task-apply")
     public CommonResult<Void> applyOrder(@PathVariable String orderId, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         taskOrderService.applyOrder(orderId, userId);
@@ -87,6 +93,7 @@ public class TaskOrderController {
 
     @Operation(summary = "完成任务")
     @PostMapping("/{orderId}/finish")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "task-finish")
     public CommonResult<Void> finishOrder(@PathVariable String orderId, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         taskOrderService.finishOrder(orderId, userId);
@@ -95,6 +102,7 @@ public class TaskOrderController {
 
     @Operation(summary = "取消任务")
     @PostMapping("/{orderId}/cancel")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "task-cancel")
     public CommonResult<Void> cancelOrder(@PathVariable String orderId, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         taskOrderService.cancelOrder(orderId, userId);

@@ -13,75 +13,47 @@ import { test, expect, type Page } from '@playwright/test'
 
 async function mockLogin(page: Page) {
   await page.addInitScript(() => {
-    localStorage.setItem('token', 'mock-admin-token')
-    localStorage.setItem('role', 'admin')
-    localStorage.setItem('userId', 'mock-admin-id')
+    sessionStorage.setItem('admin_token', 'mock-admin-token')
+    localStorage.setItem('admin_role', 'admin')
+    localStorage.setItem('admin_user_id', 'mock-admin-id')
+    localStorage.setItem('admin_user', 'admin')
+    localStorage.setItem('admin_school_id', '1')
   })
 }
 
 async function mockContentReviewApi(page: Page, records: unknown[] = []) {
-  // 拦截内容审核列表 API — 实际路径 /v1/admin/contents
-  await page.route('**/v1/admin/contents**', (route) => {
+  // 单一通配 route，按 URL 返回不同数据（避免多 route 注册顺序问题）
+  await page.route(/\/v1\//, (route) => {
     const url = route.request().url()
-    if (url.includes('state=3') || url.includes('state')) {
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          code: 200,
-          message: 'success',
-          data: {
-            list: records,
-            total: records.length,
-            current: 1,
-            size: 20,
-          },
-        }),
-      })
-    } else {
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ code: 200, message: 'success', data: { list: [], total: 0 } }),
-      })
-    }
-  })
+    let data: unknown = { list: [], total: 0, page: 1, pageSize: 10, hasMore: false }
 
-  // 拦截内容状态更新 API — 实际路径 /v1/admin/contents/{id}/state
-  await page.route('**/v1/admin/contents/*/state**', (route) => {
+    if (url.includes('/contents/') && url.includes('/state')) {
+      // 内容状态更新 API — /v1/admin/contents/{id}/state
+      data = true
+    } else if (url.includes('/contents')) {
+      // 内容列表 API — /v1/admin/contents?page=1&pageSize=20&state=3
+      data = {
+        list: records,
+        total: records.length,
+        page: 1,
+        pageSize: 20,
+        hasMore: false,
+      }
+    } else if (url.includes('/dashboard/stats')) {
+      data = { dau: 0, todayPosts: 0, todayComments: 0, todayRevenue: 0, totalUsers: 0, totalPosts: 0 }
+    } else if (url.includes('/dashboard/trend')) {
+      data = { dates: [], posts: [], comments: [], newUsers: [] }
+    } else if (url.includes('/dashboard/plate-distribution')) {
+      data = []
+    } else if (url.includes('/remind/unread')) {
+      data = 0
+    }
+
     route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ code: 200, message: 'success', data: true }),
+      body: JSON.stringify({ code: 200, message: 'success', data }),
     })
-  })
-
-  // 拦截其他 API — 返回空数据避免网络错误
-  await page.route('**/api/**', (route) => {
-    const url = route.request().url()
-    if (!url.includes('contents')) {
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ code: 200, message: 'success', data: {} }),
-      })
-    } else {
-      route.continue()
-    }
-  })
-
-  // 兜底: 拦截非 /api 前缀的请求
-  await page.route('**/v1/**', (route) => {
-    const url = route.request().url()
-    if (!url.includes('contents') && !url.includes('page-builder')) {
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ code: 200, message: 'success', data: {} }),
-      })
-    } else {
-      route.continue()
-    }
   })
 }
 

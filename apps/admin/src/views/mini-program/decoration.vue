@@ -117,16 +117,17 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Plus, Refresh, Edit, Delete, Upload, View, Document } from '@element-plus/icons-vue'
 import { pageBuilderApi, miniAppApi } from '@/api'
+import type { TableRecord } from '@/api'
 import BlockRenderers from '@/views/page-builder/block-renderers.vue'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const router = useRouter()
 const loading = ref(false)
-const pages = ref<any[]>([])
+const pages = ref<TableRecord[]>([])
 const publishingId = ref('')
 const previewVisible = ref(false)
-const previewBlocks = ref<any[]>([])
+const previewBlocks = ref<TableRecord[]>([])
 
 // 系统预设页面
 const presetPages = [
@@ -144,12 +145,13 @@ const loadPages = async () => {
   loading.value = true
   try {
     const res = await miniAppApi.getPages()
-    pages.value = (res || []) as any[]
+    // 后端 /v1/page-builder/list 不支持 pageType 参数过滤，前端过滤小程序页面
+    pages.value = ((res || []) as TableRecord[]).filter((p: TableRecord) => p.pageType === 'mini' || p.pageType === 2)
   } catch {
     // 降级: 使用通用 pageBuilder list
     try {
       const res = await pageBuilderApi.list()
-      pages.value = (res || []).filter((p: any) => p.pageType === 'mini' || p.pageType === 2) as any[]
+      pages.value = ((res || []) as TableRecord[]).filter((p: TableRecord) => p.pageType === 'mini' || p.pageType === 2)
     } catch { pages.value = [] }
   } finally { loading.value = false }
 }
@@ -163,7 +165,7 @@ const goEditor = (id?: string) => {
 }
 
 const goPresetEditor = (key: string) => {
-  const existing = pages.value.find((p: any) => p.pageKey === key)
+  const existing = pages.value.find((p: TableRecord) => p.pageKey === key)
   if (existing) {
     goEditor(existing.id)
   } else {
@@ -171,17 +173,17 @@ const goPresetEditor = (key: string) => {
   }
 }
 
-const isPageExists = (key: string) => pages.value.some((p: any) => p.pageKey === key)
+const isPageExists = (key: string) => pages.value.some((p: TableRecord) => p.pageKey === key)
 
-const handlePreview = async (row: any) => {
+const handlePreview = async (row: TableRecord) => {
   try {
-    const res: any = await pageBuilderApi.detail(row.id)
+    const res = await pageBuilderApi.detail(row.id) as TableRecord
     previewBlocks.value = res.schema ? JSON.parse(res.schema) : []
     previewVisible.value = true
   } catch { ElMessage.error(t('加载预览失败')) }
 }
 
-const handlePublish = async (row: any) => {
+const handlePublish = async (row: TableRecord) => {
   publishingId.value = row.id
   try {
     // 先发布页面（使其 status=1）
@@ -197,7 +199,7 @@ const handlePublish = async (row: any) => {
   } finally { publishingId.value = '' }
 }
 
-const handleDelete = async (row: any) => {
+const handleDelete = async (row: TableRecord) => {
   try {
     await pageBuilderApi.delete(row.id)
     ElMessage.success(t('已删除'))

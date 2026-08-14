@@ -1,6 +1,7 @@
 package com.feige.web.controller;
 
 import com.feige.common.result.CommonResult;
+import com.feige.common.result.ErrorCode;
 import com.feige.common.result.PageResult;
 import com.feige.service.domain.trade.entity.Secondhand;
 import com.feige.service.domain.trade.service.SecondhandService;
@@ -89,6 +90,23 @@ public class SecondhandController {
         return CommonResult.ok();
     }
 
+    /**
+     * T3.6: 二手商品下单（创建订单）
+     * 入参仅 itemId，金额服务端取 Secondhand.orderCost，与 P1-T1.1 支付契约一致。
+     * 下单后 orderState=1(待支付)，支付成功后由支付回调置 escrowState=0。
+     */
+    @Operation(summary = "二手商品下单")
+    @PostMapping("/order")
+    @RateLimit(key = "user", limit = 5, window = 60, name = "secondhand-order")
+    public CommonResult<Secondhand> createOrder(@Valid @RequestBody CreateOrderRequest req, HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) {
+            throw new com.feige.common.exception.BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        Secondhand order = secondhandService.createOrder(req.getItemId(), userId);
+        return CommonResult.ok(order, "下单成功");
+    }
+
     @Operation(summary = "我的二手订单")
     @GetMapping("/my")
     public CommonResult<PageResult<Secondhand>> mySecondhand(
@@ -133,4 +151,13 @@ public class SecondhandController {
     }
 
     public record CategoryVO(String name, String icon) {}
+
+    /**
+     * T3.6: 下单请求 DTO — 仅接受 itemId，金额由服务端控制
+     */
+    @Data
+    public static class CreateOrderRequest {
+        @NotBlank(message = "商品ID不能为空")
+        private String itemId;
+    }
 }

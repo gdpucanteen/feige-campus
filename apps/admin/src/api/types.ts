@@ -166,6 +166,91 @@ export interface SignUpActivity extends BaseEntity {
   location?: string
 }
 
+// ============ 题库管理 ============
+
+export interface ExamineQuestion {
+  id?: string | number
+  schoolId?: number
+  question: string
+  options: string
+  correctAnswer?: string
+  isActive?: number
+  createTime?: string
+}
+
+// ============ 拉黑记录 ============
+
+export interface BlockRecord {
+  id: string
+  userId: string
+  targetId: string
+  targetState: number
+  createTime?: string
+  updateTime?: string
+}
+
+// ============ 信息卡片 ============
+
+export interface InfoCard {
+  id?: string | number
+  schoolId?: number
+  title: string
+  content?: string
+  kind?: number
+  imageUrl?: string
+  linkUrl?: string
+  sort?: number
+  state?: number
+  createTime?: string
+}
+
+// ============ VIP 会员 ============
+
+export interface VipRecord {
+  id: string
+  userId: string
+  vipType?: number
+  startTime?: string
+  expireTime?: string
+  state?: number
+  createTime?: string
+  updateTime?: string
+}
+
+// ============ 活动管理 ============
+
+export interface Activity {
+  activityId?: string
+  activityName?: string
+  activityDesc?: string
+  ownerId?: string
+  ownerName?: string
+  kind?: number
+  state?: number
+  schoolId?: number
+  alumniOnly?: number
+  maxNum?: number
+  joinNum?: number
+  startTime?: string
+  endTime?: string
+  location?: string
+}
+
+// ============ 广告管理 ============
+
+export interface AdRecord {
+  id?: string | number
+  schoolId?: number
+  title: string
+  imageUrl?: string
+  linkUrl?: string
+  showPosition?: string
+  sort?: number
+  state?: number
+  startTime?: string
+  endTime?: string
+}
+
 // ============ 通用表格/响应类型（替代 any） ============
 
 /** 通用表格行类型 — 支持任意属性访问，消除 no-explicit-any */

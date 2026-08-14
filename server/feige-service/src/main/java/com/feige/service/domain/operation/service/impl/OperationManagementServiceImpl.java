@@ -42,6 +42,11 @@ public class OperationManagementServiceImpl implements OperationManagementServic
     }
 
     @Override
+    public Advertisement getAdvById(String advId) {
+        return advertisementMapper.selectById(advId);
+    }
+
+    @Override
     public Page<OperationRecord> getOperationRecords(Integer schoolId, int pageNum, int pageSize) {
         Page<OperationRecord> page = new Page<>(pageNum, pageSize);
         LambdaQueryWrapper<OperationRecord> wrapper = new LambdaQueryWrapper<OperationRecord>()
@@ -57,5 +62,46 @@ public class OperationManagementServiceImpl implements OperationManagementServic
         // 跨上下文依赖: operation → user(InfoCardService)
         // 如需解耦，可通过事件总线或 RPC 接口替代直接 Service 调用。
         return infoCardService.listBySchool(schoolId, kind);
+    }
+
+    @Override
+    public Page<Advertisement> adminPageAdv(int page, int pageSize, Integer schoolId, Integer state) {
+        Page<Advertisement> p = new Page<>(page, pageSize);
+        LambdaQueryWrapper<Advertisement> wrapper = new LambdaQueryWrapper<>();
+        if (schoolId != null) {
+            wrapper.eq(Advertisement::getSchoolId, schoolId);
+        }
+        if (state != null) {
+            wrapper.eq(Advertisement::getAdvState, state);
+        }
+        wrapper.orderByDesc(Advertisement::getCreateTime);
+        return advertisementMapper.selectPage(p, wrapper);
+    }
+
+    @Override
+    public Advertisement adminCreateAdv(Advertisement adv) {
+        if (adv.getAdvState() == 0) {
+            adv.setAdvState(1); // 默认上线
+        }
+        if (adv.getIsShow() == 0) {
+            adv.setIsShow(1); // 默认显示
+        }
+        advertisementMapper.insert(adv);
+        log.info("广告创建: id={}, title={}", adv.getId(), adv.getTitle());
+        return adv;
+    }
+
+    @Override
+    public void adminUpdateAdv(String advId, Advertisement adv) {
+        // CAS风格: 只更新目标字段，不覆盖服务端字段
+        adv.setId(advId);
+        advertisementMapper.updateById(adv);
+        log.info("广告更新: id={}", advId);
+    }
+
+    @Override
+    public void adminDeleteAdv(String advId) {
+        advertisementMapper.deleteById(advId);
+        log.info("广告删除: id={}", advId);
     }
 }

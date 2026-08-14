@@ -161,4 +161,65 @@ class ClockInServiceUnitTest extends MybatisPlusTestBase {
         // 验证clockInRecordMapper.selectCount被调用（dayIndex计算逻辑被触发）
         verify(clockInRecordMapper, atLeastOnce()).selectCount(any());
     }
+
+    // ==================== getActivityList ====================
+
+    @Test
+    @DisplayName("getActivityList-按学校查询活动列表")
+    void getActivityList_success() {
+        ClockInActivity act = new ClockInActivity();
+        act.setId("act001");
+        act.setActivityName("21天打卡");
+        act.setSchoolId(1);
+        when(clockInActivityMapper.selectList(any())).thenReturn(java.util.List.of(act));
+
+        java.util.List<ClockInActivity> result = clockInService.getActivityList(1);
+        assertNotNull(result);
+        assertEquals(1, result.size());
+        assertEquals("act001", result.get(0).getId());
+    }
+
+    // ==================== confirmClockIn ====================
+
+    @Test
+    @DisplayName("confirmClockIn-记录不存在时安全返回(不抛异常)")
+    void confirmClockIn_recordNotFound_safeReturn() {
+        when(clockInRecordMapper.selectOne(any())).thenReturn(null);
+        assertDoesNotThrow(() -> clockInService.confirmClockIn("user001", "act001", "order001"));
+    }
+
+    @Test
+    @DisplayName("confirmClockIn-已确认记录幂等跳过")
+    void confirmClockIn_alreadyConfirmed_idempotent() {
+        ClockInRecord record = new ClockInRecord();
+        record.setId("record001");
+        record.setState(1); // 已确认
+        when(clockInRecordMapper.selectOne(any())).thenReturn(record);
+
+        assertDoesNotThrow(() -> clockInService.confirmClockIn("user001", "act001", "order001"));
+        // 不应执行CAS更新
+        verify(clockInRecordMapper, never()).update(any(), any());
+    }
+
+    // ==================== createActivity 边界场景 ====================
+
+    @Test
+    @DisplayName("createActivity-null名称时抛出异常")
+    void createActivity_nullName_throwsException() {
+        ClockInActivity activity = new ClockInActivity();
+        activity.setActivityName(null);
+        activity.setFee(BigDecimal.ZERO);
+        assertThrows(BusinessException.class,
+                () -> clockInService.createActivity(activity, "user001"));
+    }
+
+    @Test
+    @DisplayName("createActivity-null费用时抛出异常")
+    void createActivity_nullFee_throwsException() {
+        ClockInActivity activity = new ClockInActivity();
+        activity.setActivityName("21天打卡");
+        activity.setFee(null);
+        assertThrows(BusinessException.class,
+                () -> clockInService.createActivity(activity, "user001"));
+    }
 }

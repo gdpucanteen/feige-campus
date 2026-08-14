@@ -15,7 +15,7 @@ import java.util.Map;
 
 /**
  * 社交功能控制器
- * 迁移自旧系统云函数: blindBoxSQL + sevenDayCoupleSQL + luckDrawSQL
+ * 迁移自旧系统云函数: sevenDayCoupleSQL + luckDrawSQL
  *
  * 已从桩接口升级为完整业务实现
  */
@@ -23,92 +23,10 @@ import java.util.Map;
 @RestController
 @RequestMapping("/v1/social")
 @RequiredArgsConstructor
-@Tag(name = "社交功能", description = "盲盒社交/七日情侣/邀请码抽奖")
+@Tag(name = "社交功能", description = "七日情侣/邀请码抽奖")
 public class SocialFeatureController {
 
     private final SocialFeatureService socialFeatureService;
-
-    // ============ 盲盒社交 ============
-
-    @Operation(summary = "盲盒社交 - 加入匹配池")
-    @PostMapping("/blind-box/join")
-    @RateLimit(key = "user", limit = 3, window = 60, name = "blind-box-join")
-    public CommonResult<Map<String, Object>> blindBoxJoin(
-            @RequestParam String sex,
-            @RequestParam String batchNumber,
-            @RequestParam(required = false) String nickName,
-            HttpServletRequest request) {
-        String userId = (String) request.getAttribute("userId");
-        Integer schoolId = request.getAttribute("schoolId") != null ? ((Number) request.getAttribute("schoolId")).intValue() : null;
-        return CommonResult.ok(socialFeatureService.blindBoxJoin(userId, schoolId, sex, batchNumber, nickName));
-    }
-
-    @Operation(summary = "盲盒社交 - 获取我的盲盒记录")
-    @GetMapping("/blind-box/record")
-    public CommonResult<Map<String, Object>> blindBoxGetRecord(
-            @RequestParam String batchNumber,
-            HttpServletRequest request) {
-        String userId = (String) request.getAttribute("userId");
-        Integer schoolId = request.getAttribute("schoolId") != null ? ((Number) request.getAttribute("schoolId")).intValue() : null;
-        return CommonResult.ok(socialFeatureService.blindBoxGetRecord(userId, schoolId, batchNumber));
-    }
-
-    @Operation(summary = "盲盒社交 - 拆盲盒(随机匹配)")
-    @PostMapping("/blind-box/unpack")
-    @RateLimit(key = "user", limit = 10, window = 60, name = "blind-box-unpack")
-    public CommonResult<Map<String, Object>> blindBoxUnpack(
-            @RequestParam String sex,
-            @RequestParam String batchNumber,
-            @RequestParam(defaultValue = "3") int selectLimit,
-            HttpServletRequest request) {
-        // Bug#23修复: 限制selectLimit上限，防止恶意请求加载海量数据
-        if (selectLimit < 1) selectLimit = 3;
-        if (selectLimit > 20) selectLimit = 20;
-        String userId = (String) request.getAttribute("userId");
-        Integer schoolId = request.getAttribute("schoolId") != null ? ((Number) request.getAttribute("schoolId")).intValue() : null;
-        return CommonResult.ok(socialFeatureService.blindBoxUnpack(userId, schoolId, sex, batchNumber, selectLimit));
-    }
-
-    @Operation(summary = "盲盒社交 - 确认拆盒(保存记录)")
-    @PostMapping("/blind-box/confirm")
-    public CommonResult<Void> blindBoxConfirmUnpack(
-            @RequestBody Map<String, Object> selectUserInfo,
-            @RequestParam String batchNumber,
-            HttpServletRequest request) {
-        String userId = (String) request.getAttribute("userId");
-        Integer schoolId = request.getAttribute("schoolId") != null ? ((Number) request.getAttribute("schoolId")).intValue() : null;
-        socialFeatureService.blindBoxConfirmUnpack(userId, schoolId, batchNumber, selectUserInfo);
-        return CommonResult.ok(null, "拆盒记录已保存");
-    }
-
-    @Operation(summary = "盲盒社交 - 转发增加拆盒次数")
-    @PostMapping("/blind-box/forward")
-    @RateLimit(key = "user", limit = 1, window = 60, name = "blind-box-forward")
-    public CommonResult<Map<String, Object>> blindBoxForward(
-            @RequestParam String batchNumber,
-            HttpServletRequest request) {
-        String userId = (String) request.getAttribute("userId");
-        Integer schoolId = request.getAttribute("schoolId") != null ? ((Number) request.getAttribute("schoolId")).intValue() : null;
-        return CommonResult.ok(socialFeatureService.blindBoxForward(userId, schoolId, batchNumber));
-    }
-
-    @Operation(summary = "盲盒社交 - 分享增加拆盒次数")
-    @PostMapping("/blind-box/share")
-    @RateLimit(key = "user", limit = 1, window = 60, name = "blind-box-share")
-    public CommonResult<Map<String, Object>> blindBoxShare(
-            @RequestParam String batchNumber,
-            HttpServletRequest request) {
-        String userId = (String) request.getAttribute("userId");
-        Integer schoolId = request.getAttribute("schoolId") != null ? ((Number) request.getAttribute("schoolId")).intValue() : null;
-        return CommonResult.ok(socialFeatureService.blindBoxShare(userId, schoolId, batchNumber));
-    }
-
-    @Operation(summary = "盲盒社交 - 获取拆盒记录")
-    @GetMapping("/blind-box/unpack-records")
-    public CommonResult<?> blindBoxGetUnpackRecords(HttpServletRequest request) {
-        String userId = (String) request.getAttribute("userId");
-        return CommonResult.ok(socialFeatureService.blindBoxGetUnpackRecords(userId));
-    }
 
     // ============ 七日情侣 ============
 

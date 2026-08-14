@@ -8,7 +8,9 @@ import com.feige.common.result.ErrorCode;
 import com.feige.common.utils.IdUtils;
 import com.feige.service.domain.user.entity.UserSchool;
 import com.feige.service.domain.user.mapper.UserSchoolMapper;
+import com.feige.service.domain.user.service.PiiEncryptionService;
 import com.feige.service.domain.user.service.UserSchoolService;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,7 +23,10 @@ import java.time.LocalDateTime;
  */
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class UserSchoolServiceImpl extends ServiceImpl<UserSchoolMapper, UserSchool> implements UserSchoolService {
+
+    private final PiiEncryptionService piiEncryptionService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -50,8 +55,9 @@ public class UserSchoolServiceImpl extends ServiceImpl<UserSchoolMapper, UserSch
         record.setUserId(userId);
         record.setSchoolId(schoolId);
         record.setStuNum(stuNum);
-        record.setRealName(realName);
-        record.setIdCardUrl(idCardUrl);
+        // T2.5: realName 和 idCardUrl 加密后存储，不落明文
+        record.setRealName(piiEncryptionService.encrypt(realName));
+        record.setIdCardUrl(piiEncryptionService.encrypt(idCardUrl));
         record.setState(0); // 待审核
         record.setCreateTime(LocalDateTime.now());
         record.setUpdateTime(LocalDateTime.now());
@@ -62,10 +68,15 @@ public class UserSchoolServiceImpl extends ServiceImpl<UserSchoolMapper, UserSch
 
     @Override
     public UserSchool getMyVerification(String userId) {
-        return getOne(new LambdaQueryWrapper<UserSchool>()
+        UserSchool record = getOne(new LambdaQueryWrapper<UserSchool>()
                 .eq(UserSchool::getUserId, userId)
                 .orderByDesc(UserSchool::getCreateTime)
                 .last("LIMIT 1"), false);
+        // T2.5: 解密 realName 供用户本人查看
+        if (record != null && record.getRealName() != null) {
+            record.setRealName(piiEncryptionService.decrypt(record.getRealName()));
+        }
+        return record;
     }
 
     @Override
@@ -107,7 +118,16 @@ public class UserSchoolServiceImpl extends ServiceImpl<UserSchoolMapper, UserSch
             wrapper.eq(UserSchool::getState, state);
         }
         wrapper.orderByDesc(UserSchool::getCreateTime);
-        return page(new Page<>(page, pageSize), wrapper);
+        Page<UserSchool> result = page(new Page<>(page, pageSize), wrapper);
+        // T2.5: 管理列表脱敏 — realName 解密后脱敏，idCardUrl 隐藏
+        for (UserSchool record : result.getRecords()) {
+            if (record.getRealName() != null) {
+                String decrypted = piiEncryptionService.decrypt(record.getRealName());
+                record.setRealName(piiEncryptionService.maskName(decrypted));
+            }
+            record.setIdCardUrl(null);
+        }
+        return result;
     }
 
     @Override

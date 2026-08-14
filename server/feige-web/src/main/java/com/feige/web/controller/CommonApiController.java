@@ -47,6 +47,17 @@ public class CommonApiController {
             @RequestParam(required = false) Integer schoolId,
             @RequestParam(defaultValue = "10") int limit,
             HttpServletRequest request) {
+        // B19修复: 校验keyword长度，防止超长关键词导致ES OOM
+        if (keyword == null || keyword.trim().isEmpty()) {
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "搜索关键词不能为空");
+        }
+        if (keyword.length() > 100) {
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "搜索关键词过长，请限制在100字以内");
+        }
+        // 限制limit参数范围，防止超大limit导致查询OOM
+        if (limit < 1 || limit > 50) {
+            limit = 10;
+        }
         // Bug修复: schoolId从JWT校验，防止跨校数据访问
         Object jwtSchoolId = request.getAttribute("schoolId");
         if (jwtSchoolId != null && schoolId != null && schoolId != ((Number) jwtSchoolId).intValue()) {
@@ -62,6 +73,10 @@ public class CommonApiController {
             @RequestParam(required = false) Integer schoolId,
             @RequestParam(defaultValue = "10") int limit,
             HttpServletRequest request) {
+        // 限制limit参数范围
+        if (limit < 1 || limit > 50) {
+            limit = 10;
+        }
         // Bug修复: schoolId从JWT校验，防止跨校数据访问
         Object jwtSchoolId = request.getAttribute("schoolId");
         if (jwtSchoolId != null && schoolId != null && schoolId != ((Number) jwtSchoolId).intValue()) {
@@ -110,6 +125,54 @@ public class CommonApiController {
         return CommonResult.ok(result);
     }
 
+    // ============ T2.6: 隐私政策 ============
+
+    @Operation(summary = "获取隐私政策(版本+文案)")
+    @GetMapping("/privacy-policy")
+    @RateLimit(key = "ip", limit = 30, window = 60, name = "privacy-policy")
+    public CommonResult<Map<String, Object>> getPrivacyPolicy(
+            @RequestParam(required = false) Long schoolId) {
+        // T2.6: 隐私政策通过 BbsConfig 管理，configKey: privacy_policy_version / privacy_policy_text
+        String version = bbsConfigService.getConfigValue("privacy_policy_version", schoolId);
+        String policyText = bbsConfigService.getConfigValue("privacy_policy_text", schoolId);
+        String requireConsent = bbsConfigService.getConfigValue("privacy_require_consent", schoolId);
+
+        Map<String, Object> result = new java.util.HashMap<>();
+        result.put("version", version != null ? version : "1.0");
+        result.put("policyText", policyText != null ? policyText : "");
+        result.put("requireConsent", !"false".equals(requireConsent)); // 默认需要同意
+        result.put("consentScenes", java.util.Map.of(
+                "userInfo", "获取用户信息（昵称、头像）",
+                "phone", "获取手机号（登录用）",
+                "location", "获取地理位置（附近功能）",
+                "album", "访问相册（上传图片）"
+        ));
+        return CommonResult.ok(result);
+    }
+
+    @Operation(summary = "记录用户隐私协议同意")
+    @PostMapping("/privacy-policy/consent")
+    @RateLimit(key = "user", limit = 5, window = 300, name = "privacy-consent")
+    public CommonResult<Void> recordConsent(
+            @RequestParam String version,
+            @RequestParam(defaultValue = "all") String scopes,
+            HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) {
+            return CommonResult.fail(ErrorCode.UNAUTHORIZED, "请先登录");
+        }
+        // T2.6: 记录用户同意的隐私政策版本与授权范围
+        // 通过 BbsConfig 不可行（那是系统配置），这里使用 remind 表或新建 consent 记录
+        // 简化实现：通过 BbsConfig 存储用户同意记录（configKey: privacy_consent:{userId}）
+        bbsConfigService.saveOrUpdateConfig(
+                "privacy_consent:" + userId,
+                version + "|" + scopes + "|" + System.currentTimeMillis(),
+                null,
+                "用户隐私政策同意记录"
+        );
+        return CommonResult.ok(null, "已记录同意");
+    }
+
     // ============ BbsConfig Admin 管理 ============
 
     @Operation(summary = "[Admin] 配置列表")
@@ -123,6 +186,7 @@ public class CommonApiController {
     @Operation(summary = "[Admin] 创建/更新配置")
     @PutMapping("/admin/config/{configKey}")
     @PreAuthorize("hasRole('ADMIN')")
+    @RateLimit(key = "user", limit = 10, window = 60, name = "admin-save-config")
     public CommonResult<BbsConfig> adminSaveConfig(
             @PathVariable String configKey,
             @RequestParam String configValue,
@@ -135,6 +199,7 @@ public class CommonApiController {
     @Operation(summary = "[Admin] 删除配置")
     @DeleteMapping("/admin/config/{configKey}")
     @PreAuthorize("hasRole('ADMIN')")
+    @RateLimit(key = "user", limit = 10, window = 60, name = "admin-delete-config")
     public CommonResult<Void> adminDeleteConfig(
             @PathVariable String configKey,
             @RequestParam(required = false) Long schoolId) {
@@ -158,6 +223,7 @@ public class CommonApiController {
 
     @Operation(summary = "记录弹窗不再提醒")
     @PostMapping("/popup/no-remind")
+    @RateLimit(key = "user", limit = 5, window = 300, name = "popup-no-remind")
     public CommonResult<Void> setNoRemind(
             @RequestParam(defaultValue = "group_join") String popupType,
             HttpServletRequest request) {
@@ -192,6 +258,7 @@ public class CommonApiController {
 
     @Operation(summary = "获取多业务广告配置")
     @GetMapping("/multi-adv")
+    @RateLimit(key = "ip", limit = 30, window = 60, name = "multi-adv")
     public CommonResult<Object> getMultiAdvConfig(
             @RequestParam(required = false) Long schoolId) {
         // 多业务广告通过 BbsConfig 管理，配置键: multi_adv_config

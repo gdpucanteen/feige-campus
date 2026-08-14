@@ -4,6 +4,7 @@ import com.feige.common.result.CommonResult;
 import com.feige.common.result.PageResult;
 import com.feige.service.domain.operation.entity.Announcement;
 import com.feige.service.domain.operation.service.AnnouncementService;
+import com.feige.web.security.PublicApi;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -35,6 +36,7 @@ public class AnnouncementController {
 
     @Operation(summary = "获取已发布公告列表(公开)")
     @GetMapping("/list")
+    @PublicApi
     public CommonResult<PageResult<Announcement>> listPublished(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,

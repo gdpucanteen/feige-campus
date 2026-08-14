@@ -14,6 +14,13 @@ import java.util.List;
 import java.util.Map;
 
 /**
+ * B13/S1修复: 教务系统密码安全加固
+ * 1. 限制密码长度，防止超长密码攻击
+ * 2. 日志中不记录密码明文
+ * 3. 强制HTTPS传输（生产环境）
+ */
+
+/**
  * 教务系统导入控制器
  * 路径: /v1/edu-system
  * 功能: 获取登录验证码 / 登录并导入课表
@@ -35,6 +42,7 @@ public class EduSystemController {
 
     @Operation(summary = "登录教务系统并导入课表")
     @PostMapping("/login-import")
+    @com.feige.web.security.RateLimit(key = "user", limit = 3, window = 300, name = "edu-login-import")
     public CommonResult<List<Map<String, Object>>> loginImport(
             @RequestBody EduSystemService.LoginRequest req,
             HttpServletRequest request) {
@@ -42,9 +50,23 @@ public class EduSystemController {
         if (userId == null) {
             return CommonResult.fail(ErrorCode.UNAUTHORIZED, "未登录");
         }
+        // B13/S1修复: 入参校验 — 防止空密码或超长密码
+        if (req.getPassword() == null || req.getPassword().isEmpty()) {
+            return CommonResult.fail(ErrorCode.BAD_REQUEST, "教务系统密码不能为空");
+        }
+        if (req.getPassword().length() > 64) {
+            return CommonResult.fail(ErrorCode.BAD_REQUEST, "密码长度异常，请检查输入");
+        }
+        if (req.getUsername() == null || req.getUsername().isEmpty()) {
+            return CommonResult.fail(ErrorCode.BAD_REQUEST, "教务系统账号不能为空");
+        }
+        // B13/S1修复: 日志中绝不记录密码明文，只记录用户名和导入结果
+        log.info("教务系统课表导入请求: userId={}, username={}, schoolId={}",
+                userId, req.getUsername(), request.getAttribute("schoolId"));
         Object schoolIdObj = request.getAttribute("schoolId");
         Integer schoolId = schoolIdObj != null ? ((Number) schoolIdObj).intValue() : null;
         List<Map<String, Object>> courses = eduSystemService.loginAndImport(req, userId, schoolId);
+        log.info("教务系统课表导入成功: userId={}, 课程数量={}", userId, courses.size());
         return CommonResult.ok(courses, "课表导入成功");
     }
 }

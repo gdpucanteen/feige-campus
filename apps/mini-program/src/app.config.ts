@@ -19,6 +19,9 @@ export default defineAppConfig({
     // ↓ P0-2: 私信聊天 ↓
     'pages/chat/index',
     'pages/chat-list/index',
+    // ↓ P1: 搜索与通知 ↓
+    'pages/search/index',
+    'pages/notification/index',
   ],
   subPackages: [
     {
@@ -145,19 +148,24 @@ export default defineAppConfig({
   renderer: 'skyline',
   componentFramework: 'glass-easel',
   lazyCodeLoading: 'requiredComponents',
-  // 性能优化: 分包预加载策略
+  // F6优化: 分包预加载策略优化
+  // 原则: 首页只预加载最核心的分包(all网络)，其他页面按需预加载(wifi)
+  // 避免一次性预加载过多分包导致流量浪费和启动卡顿
   preloadRule: {
+    // 首页: 核心功能跑腿+交易分包用 all 网络预加载
     'pages/index/index': {
       network: 'all',
       packages: ['package_errand', 'package_trade'],
     },
+    // 消息页: AI 聊天分包按 wifi 预加载
     'pages/message/index': {
       network: 'wifi',
       packages: ['package_ai'],
     },
+    // 我的页: 只预加载常用杂项+课表分包，避免一次性下载4个分包导致卡顿
     'pages/mine/index': {
       network: 'wifi',
-      packages: ['package_schedule', 'package_rating', 'package_cross', 'package_misc'],
+      packages: ['package_misc', 'package_schedule'],
     },
   },
   permission: {

@@ -93,7 +93,35 @@ public interface ContentService extends IService<Content> {
     boolean isCollected(String contentId, String userId);
 
     /**
+     * BUG-P2-5: 按话题标签搜索帖子
+     * @param page 页码
+     * @param pageSize 每页条数
+     * @param schoolId 学校ID
+     * @param tag 话题标签
+     * @return 帖子分页
+     */
+    Page<Content> searchByTopicTag(int page, int pageSize, int schoolId, String tag);
+
+    /**
+     * BUG-P2-5: 获取热门话题标签（基于帖子数量统计）
+     * @param schoolId 学校ID
+     * @param limit 返回条数
+     * @return 热门话题标签列表
+     */
+    java.util.List<String> getHotTopicTags(int schoolId, int limit);
+
+    /**
      * 兼容旧接口：折叠帖子
      */
     void foldContent(String contentId, String operatorId, String reason);
+
+    /**
+     * 获取用户收藏的帖子列表
+     */
+    Page<Content> getCollectList(String userId, int page, int pageSize);
+
+    /**
+     * 获取用户点赞的帖子列表
+     */
+    Page<Content> getLikeList(String userId, int page, int pageSize);
 }

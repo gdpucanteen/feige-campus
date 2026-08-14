@@ -1,5 +1,6 @@
 package com.feige.web.security;
 
+import com.feige.common.utils.ClientIpUtils;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -103,20 +104,9 @@ public class RequestLoggingFilter extends OncePerRequestFilter {
     }
 
     /**
-     * 获取客户端IP
+     * 获取客户端IP — 委托 ClientIpUtils 统一处理可信代理判断
      */
     private String getClientIp(HttpServletRequest request) {
-        String ip = request.getHeader("X-Forwarded-For");
-        if (ip != null && !ip.isEmpty() && !"unknown".equalsIgnoreCase(ip)) {
-            if (ip.contains(",")) {
-                ip = ip.split(",")[0].trim();
-            }
-            return ip;
-        }
-        ip = request.getHeader("X-Real-IP");
-        if (ip != null && !ip.isEmpty() && !"unknown".equalsIgnoreCase(ip)) {
-            return ip.trim();
-        }
-        return request.getRemoteAddr() != null ? request.getRemoteAddr() : "unknown";
+        return ClientIpUtils.getClientIp(request);
     }
 }

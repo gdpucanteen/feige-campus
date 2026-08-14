@@ -5,15 +5,11 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import com.feige.common.utils.IdUtils;
-import com.feige.service.domain.social.entity.BlindBoxRecord;
-import com.feige.service.domain.social.entity.BlindBoxUnpackRecord;
 import com.feige.service.domain.social.entity.InviteCodeLottery;
 import com.feige.service.domain.social.entity.InviteCodeParticipant;
-import com.feige.service.domain.social.entity.SevenDayCouple;
 import com.feige.service.domain.social.entity.SevenDayPerson;
+import com.feige.service.domain.social.entity.SevenDayCouple;
 import com.feige.service.domain.social.entity.SevenDaySquare;
-import com.feige.service.domain.social.mapper.BlindBoxRecordMapper;
-import com.feige.service.domain.social.mapper.BlindBoxUnpackRecordMapper;
 import com.feige.service.domain.social.mapper.InviteCodeLotteryMapper;
 import com.feige.service.domain.social.mapper.InviteCodeParticipantMapper;
 import com.feige.service.domain.social.mapper.SevenDayCoupleMapper;
@@ -32,7 +28,7 @@ import java.util.*;
 
 /**
  * 社交功能服务实现
- * 迁移自旧系统云函数: blindBoxSQL + sevenDayCoupleSQL + luckDrawSQL
+ * 迁移自旧系统云函数: sevenDayCoupleSQL + luckDrawSQL
  *
  * 核心改造:
  * 1. 云数据库 → MySQL (MyBatis-Plus)
@@ -44,333 +40,17 @@ import java.util.*;
 @RequiredArgsConstructor
 public class SocialFeatureServiceImpl implements SocialFeatureService {
 
-    private final BlindBoxRecordMapper blindBoxRecordMapper;
-    private final BlindBoxUnpackRecordMapper blindBoxUnpackRecordMapper;
+    /**
+     * DMI_RANDOM_USED_ONLY_ONCE 修复: SecureRandom 实例复用，避免每次抽奖新建实例
+     * (新实例可能使用相近种子且构造开销大); SecureRandom 线程安全
+     */
+    private static final java.security.SecureRandom SECURE_RANDOM = new java.security.SecureRandom();
+
     private final SevenDayPersonMapper sevenDayPersonMapper;
     private final SevenDayCoupleMapper sevenDayCoupleMapper;
     private final SevenDaySquareMapper sevenDaySquareMapper;
     private final InviteCodeLotteryMapper inviteCodeLotteryMapper;
     private final InviteCodeParticipantMapper inviteCodeParticipantMapper;
-
-    // ====================== 盲盒社交 ======================
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public Map<String, Object> blindBoxJoin(String userId, Integer schoolId, String sex,
-                                             String batchNumber, String nickName) {
-        if (!StringUtils.hasText(sex) || !StringUtils.hasText(batchNumber)) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "性别和批次号不能为空");
-        }
-
-        // 查找当前批次的记录
-        BlindBoxRecord existing = blindBoxRecordMapper.selectOne(
-                new LambdaQueryWrapper<BlindBoxRecord>()
-                        .eq(BlindBoxRecord::getUserId, userId)
-                        .eq(BlindBoxRecord::getSchoolId, schoolId)
-                        .eq(BlindBoxRecord::getBatchNumber, batchNumber));
-
-        if (existing != null) {
-            // 已有记录，更新性别
-            existing.setSex(sex);
-            existing.setUpdateTime(LocalDateTime.now());
-            blindBoxRecordMapper.updateById(existing);
-            log.info("盲盒记录更新: userId={}, sex={}", userId, sex);
-        } else {
-            // 新增记录
-            BlindBoxRecord record = new BlindBoxRecord();
-            record.setId(IdUtils.generateId());
-            record.setUserId(userId);
-            record.setSchoolId(schoolId);
-            record.setBatchNumber(batchNumber);
-            record.setSex(sex);
-            record.setOpenCount(1);
-            record.setSelectedCount(0);
-            record.setForwardCount(0);
-            record.setShareCount(0);
-            record.setState(1);
-            record.setNickName(nickName);
-            record.setCreateTime(LocalDateTime.now());
-            record.setUpdateTime(LocalDateTime.now());
-            blindBoxRecordMapper.insert(record);
-            log.info("盲盒记录创建: userId={}, schoolId={}, batch={}", userId, schoolId, batchNumber);
-        }
-
-        return blindBoxGetRecord(userId, schoolId, batchNumber);
-    }
-
-    @Override
-    public Map<String, Object> blindBoxGetRecord(String userId, Integer schoolId, String batchNumber) {
-        BlindBoxRecord record = blindBoxRecordMapper.selectOne(
-                new LambdaQueryWrapper<BlindBoxRecord>()
-                        .eq(BlindBoxRecord::getUserId, userId)
-                        .eq(BlindBoxRecord::getSchoolId, schoolId)
-                        .eq(BlindBoxRecord::getBatchNumber, batchNumber));
-
-        Map<String, Object> result = new HashMap<>();
-        result.put("record", record);
-        result.put("hasRecord", record != null);
-        return result;
-    }
-
-@Override
-@Transactional(rollbackFor = Exception.class)
-@SuppressWarnings("java:S2245") // 盲盒游戏随机不涉及安全令牌
-public Map<String, Object> blindBoxUnpack(String userId, Integer schoolId, String sex,
-                                               String batchNumber, int selectLimit) {
-        // 获取用户记录
-        BlindBoxRecord userRecord = blindBoxRecordMapper.selectOne(
-                new LambdaQueryWrapper<BlindBoxRecord>()
-                        .eq(BlindBoxRecord::getUserId, userId)
-                        .eq(BlindBoxRecord::getSchoolId, schoolId)
-                        .eq(BlindBoxRecord::getBatchNumber, batchNumber));
-
-        Map<String, Object> result = new HashMap<>();
-
-        if (userRecord == null) {
-            result.put("code", 0);
-            result.put("message", "请先加入盲盒");
-            return result;
-        }
-
-        // 检查拆盒次数
-        if (userRecord.getOpenCount() == null || userRecord.getOpenCount() <= 0) {
-            result.put("code", 10);
-            result.put("message", "没有拆盒机会了");
-            return result;
-        }
-
-        // Bug#79修复: unpackRecords查询应限定schoolId，避免跨校数据加载
-        List<BlindBoxUnpackRecord> unpackRecords = blindBoxUnpackRecordMapper.selectList(
-                new LambdaQueryWrapper<BlindBoxUnpackRecord>()
-                        .eq(BlindBoxUnpackRecord::getUserId, userId)
-                        .eq(BlindBoxUnpackRecord::getSchoolId, schoolId));
-
-        Set<String> unpackedUserIds = new HashSet<>();
-        for (BlindBoxUnpackRecord r : unpackRecords) {
-            unpackedUserIds.add(r.getSelectUserId());
-        }
-
-        // SVC-026修复: 性别匹配异常 — null/非二元性别时返回"无匹配"而非默认"男"
-        String targetSex;
-        if ("男".equals(sex)) {
-            targetSex = "女";
-        } else if ("女".equals(sex)) {
-            targetSex = "男";
-        } else {
-            // 非法或非二元性别，无匹配
-            result.put("code", 20);
-            result.put("message", "性别参数无效，暂无可拆的盲盒");
-            return result;
-        }
-        List<BlindBoxRecord> pool = blindBoxRecordMapper.selectList(
-                new LambdaQueryWrapper<BlindBoxRecord>()
-                        .eq(BlindBoxRecord::getSex, targetSex)
-                        .eq(BlindBoxRecord::getSchoolId, schoolId)
-                        .eq(BlindBoxRecord::getBatchNumber, batchNumber)
-                        .eq(BlindBoxRecord::getState, 1)
-                        .lt(BlindBoxRecord::getSelectedCount, selectLimit));
-
-        // 过滤掉自己 + 已拆过的
-        List<BlindBoxRecord> candidates = new ArrayList<>();
-        for (BlindBoxRecord r : pool) {
-            if (!java.util.Objects.equals(r.getUserId(), userId) && !unpackedUserIds.contains(r.getUserId())) {
-                candidates.add(r);
-            }
-        }
-
-        if (candidates.isEmpty()) {
-            // 没有符合条件的盲盒
-            result.put("code", 20);
-            result.put("message", "暂无可拆的盲盒");
-            return result;
-        }
-
-        // BUG-P2-10修复: 盲盒匹配增加活跃度加权 — updateTime越近权重越高
-        // 性别偏好过滤、同校优先已在上方查询条件中实现
-        // 使用加权随机算法: 基于updateTime计算权重，越活跃的用户被选中概率越高
-        java.time.LocalDateTime now = java.time.LocalDateTime.now();
-        int totalBoxWeight = 0;
-        List<Integer> weights = new ArrayList<>();
-        for (BlindBoxRecord r : candidates) {
-            // 权重 = max(1, 30 - 距今天数) — 30天内活跃的记录权重递减，最低为1
-            int daysSinceUpdate = 30;
-            if (r.getUpdateTime() != null) {
-                daysSinceUpdate = (int) java.time.Duration.between(r.getUpdateTime(), now).toDays();
-                if (daysSinceUpdate < 0) daysSinceUpdate = 0;
-            }
-            int weight = Math.max(1, 30 - daysSinceUpdate);
-            weights.add(weight);
-            totalBoxWeight += weight;
-        }
-
-        // 加权随机选择
-        BlindBoxRecord selected;
-        if (totalBoxWeight > 0) {
-            int randomBoxWeight = java.util.concurrent.ThreadLocalRandom.current().nextInt(totalBoxWeight);
-            int accumulatedBoxWeight = 0;
-            int selectedIndex = 0;
-            for (int i = 0; i < candidates.size(); i++) {
-                accumulatedBoxWeight += weights.get(i);
-                if (randomBoxWeight < accumulatedBoxWeight) {
-                    selectedIndex = i;
-                    break;
-                }
-            }
-            selected = candidates.get(selectedIndex);
-        } else {
-            // 降级: 纯随机
-            selected = candidates.get(
-                    java.util.concurrent.ThreadLocalRandom.current().nextInt(candidates.size()));
-        }
-
-        // 修复Bug#7: 扣减拆盒次数(原子操作) — 加GREATEST防负数 + CAS条件
-        int affected = blindBoxRecordMapper.update(null,
-                new LambdaUpdateWrapper<BlindBoxRecord>()
-                        .eq(BlindBoxRecord::getId, userRecord.getId())
-                        .gt(BlindBoxRecord::getOpenCount, 0)
-                        .setSql("open_count = GREATEST(0, open_count - 1)"));
-        if (affected == 0) {
-            result.put("code", 10);
-            result.put("message", "拆盒机会已用完");
-            return result;
-        }
-
-        // 被选次数+1(原子操作)
-        blindBoxRecordMapper.update(null,
-                new LambdaUpdateWrapper<BlindBoxRecord>()
-                        .eq(BlindBoxRecord::getId, selected.getId())
-                        .setSql("selected_count = selected_count + 1"));
-
-        result.put("code", 0);
-        result.put("selectedUserId", selected.getUserId());
-        result.put("selectedNickName", selected.getNickName());
-        log.info("盲盒拆盒成功: userId={}, selectedUserId={}", userId, selected.getUserId());
-        return result;
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void blindBoxConfirmUnpack(String userId, Integer schoolId, String batchNumber,
-                                       Map<String, Object> selectUserInfo) {
-        // Bug#80修复: 对selectUserInfo做基本验证，防止XSS/注入
-        if (selectUserInfo == null) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "拆盒信息不能为空");
-        }
-        String selectUserId = (String) selectUserInfo.get("selectUserId");
-        if (selectUserId == null || selectUserId.trim().isEmpty()) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "被选用户ID不能为空");
-        }
-        // SVC-027修复: 改用Jsoup统一XSS过滤，与其他Service一致
-        java.util.function.Function<String, String> sanitize = s ->
-                (s == null) ? null : org.jsoup.Jsoup.clean(s, org.jsoup.safety.Safelist.relaxed());
-        BlindBoxUnpackRecord record = new BlindBoxUnpackRecord();
-        record.setId(IdUtils.generateId());
-        record.setUserId(userId);
-        record.setSelectUserId(selectUserId);
-        record.setSelectUserNickName(sanitize.apply((String) selectUserInfo.get("selectUserNickName")));
-        // SVC-028修复: 头图也需XSS清洗，防止恶意图片URL中嵌入脚本
-        record.setSelectUserHeadImg(sanitize.apply((String) selectUserInfo.get("selectUserHeadImg")));
-        record.setSelectUserGrade(sanitize.apply((String) selectUserInfo.get("selectUserGrade")));
-        record.setSelectUserDegree(sanitize.apply((String) selectUserInfo.get("selectUserDegree")));
-        record.setSelectUserInstitute(sanitize.apply((String) selectUserInfo.get("selectUserInstitute")));
-        record.setSelectUserDeclaration(sanitize.apply((String) selectUserInfo.get("selectUserDeclaration")));
-        record.setCreateTime(LocalDateTime.now());
-        record.setUpdateTime(LocalDateTime.now());
-        blindBoxUnpackRecordMapper.insert(record);
-        log.info("盲盒拆盒记录保存: userId={}, selectUserId={}", userId, record.getSelectUserId());
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public Map<String, Object> blindBoxForward(String userId, Integer schoolId, String batchNumber) {
-        BlindBoxRecord record = getBlindBoxRecord(userId, schoolId, batchNumber);
-        Map<String, Object> result = new HashMap<>();
-        int code = 0;
-
-        if (record.getForwardCount() != null && record.getForwardCount() > 0) {
-            code = 30; // 已转发过
-            blindBoxRecordMapper.update(null,
-                    new LambdaUpdateWrapper<BlindBoxRecord>()
-                            .eq(BlindBoxRecord::getId, record.getId())
-                            .setSql("forward_count = forward_count + 1"));
-        } else {
-            // Bug#75修复: 首次转发使用CAS(forward_count=0条件)防止并发双倍奖励open_count
-            int affected = blindBoxRecordMapper.update(null,
-                    new LambdaUpdateWrapper<BlindBoxRecord>()
-                            .eq(BlindBoxRecord::getId, record.getId())
-                            .eq(BlindBoxRecord::getForwardCount, 0)
-                            .setSql("forward_count = forward_count + 1")
-                            .setSql("open_count = open_count + 1"));
-            if (affected == 0) {
-                // CAS失败说明已被并发处理为已转发
-                code = 30;
-                blindBoxRecordMapper.update(null,
-                        new LambdaUpdateWrapper<BlindBoxRecord>()
-                                .eq(BlindBoxRecord::getId, record.getId())
-                                .setSql("forward_count = forward_count + 1"));
-            }
-        }
-
-        result.put("code", code);
-        result.put("record", getBlindBoxRecord(userId, schoolId, batchNumber));
-        return result;
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public Map<String, Object> blindBoxShare(String userId, Integer schoolId, String batchNumber) {
-        BlindBoxRecord record = getBlindBoxRecord(userId, schoolId, batchNumber);
-        Map<String, Object> result = new HashMap<>();
-        int code = 0;
-
-        if (record.getShareCount() != null && record.getShareCount() > 0) {
-            code = 40; // 已分享过
-            blindBoxRecordMapper.update(null,
-                    new LambdaUpdateWrapper<BlindBoxRecord>()
-                            .eq(BlindBoxRecord::getId, record.getId())
-                            .setSql("share_count = share_count + 1"));
-        } else {
-            // Bug#76修复: 首次分享使用CAS(share_count=0条件)防止并发双倍奖励open_count
-            int affected = blindBoxRecordMapper.update(null,
-                    new LambdaUpdateWrapper<BlindBoxRecord>()
-                            .eq(BlindBoxRecord::getId, record.getId())
-                            .eq(BlindBoxRecord::getShareCount, 0)
-                            .setSql("share_count = share_count + 1")
-                            .setSql("open_count = open_count + 1"));
-            if (affected == 0) {
-                // CAS失败说明已被并发处理为已分享
-                code = 40;
-                blindBoxRecordMapper.update(null,
-                        new LambdaUpdateWrapper<BlindBoxRecord>()
-                                .eq(BlindBoxRecord::getId, record.getId())
-                                .setSql("share_count = share_count + 1"));
-            }
-        }
-
-        result.put("code", code);
-        result.put("record", getBlindBoxRecord(userId, schoolId, batchNumber));
-        return result;
-    }
-
-    @Override
-    public Object blindBoxGetUnpackRecords(String userId) {
-        return blindBoxUnpackRecordMapper.selectList(
-                new LambdaQueryWrapper<BlindBoxUnpackRecord>()
-                        .eq(BlindBoxUnpackRecord::getUserId, userId)
-                        .orderByDesc(BlindBoxUnpackRecord::getCreateTime));
-    }
-
-    private BlindBoxRecord getBlindBoxRecord(String userId, Integer schoolId, String batchNumber) {
-        BlindBoxRecord record = blindBoxRecordMapper.selectOne(
-                new LambdaQueryWrapper<BlindBoxRecord>()
-                        .eq(BlindBoxRecord::getUserId, userId)
-                        .eq(BlindBoxRecord::getSchoolId, schoolId)
-                        .eq(BlindBoxRecord::getBatchNumber, batchNumber));
-        if (record == null) {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "盲盒记录不存在");
-        }
-        return record;
-    }
 
     // ====================== 七日情侣 ======================
 
@@ -886,7 +566,7 @@ public Map<String, Object> blindBoxUnpack(String userId, Integer schoolId, Strin
             // 加权随机: 生成[0, totalWeight)的随机数，遍历累加权重定位中签者
             // BUG-P2-48修复: 改用 SecureRandom 替代 ThreadLocalRandom，防止抽奖随机数被预测
             // 抽奖涉及真实奖品（积分/实物），ThreadLocalRandom 可被攻击者通过预测随机数提高中奖概率
-            int randomWeight = new java.security.SecureRandom().nextInt(totalWeight);
+            int randomWeight = SECURE_RANDOM.nextInt(totalWeight);
             String winnerId = null;
             int accumulatedWeight = 0;
             for (InviteCodeParticipant p : participants) {

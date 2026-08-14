@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.feige.service.domain.content.entity.BbsConfig;
 import com.feige.service.domain.content.mapper.BbsConfigMapper;
 import com.feige.service.domain.content.service.impl.BbsConfigServiceImpl;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -17,7 +18,6 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -43,6 +43,9 @@ class BbsConfigServiceUnitTest extends MybatisPlusTestBase {
 
     @Mock private BbsConfigMapper bbsConfigMapper;
 
+    /** 真实的 ObjectMapper（非 Mock），用于 JSON 解析测试 */
+    @org.mockito.Spy private ObjectMapper objectMapper = new ObjectMapper();
+
     @InjectMocks
     private BbsConfigServiceImpl bbsConfigService;
 
@@ -51,11 +54,9 @@ class BbsConfigServiceUnitTest extends MybatisPlusTestBase {
         ReflectionTestUtils.setField(bbsConfigService, "baseMapper", bbsConfigMapper);
         // selectOne 是 default 方法，内部调用 selectList
         lenient().when(bbsConfigMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
-        // 清理缓存
-        Map<String, String> cache = new ConcurrentHashMap<>();
-        Map<String, Long> timestamps = new ConcurrentHashMap<>();
+        // 清理缓存（重构后为单一 Map<String, CacheEntry>，不再有独立的 cacheTimestamps）
+        Map<String, Object> cache = new ConcurrentHashMap<>();
         ReflectionTestUtils.setField(bbsConfigService, "cache", cache);
-        ReflectionTestUtils.setField(bbsConfigService, "cacheTimestamps", timestamps);
         ReflectionTestUtils.setField(bbsConfigService, "lastCleanupTime", 0L);
     }
 

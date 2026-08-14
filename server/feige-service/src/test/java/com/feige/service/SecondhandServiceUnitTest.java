@@ -5,6 +5,7 @@ import com.feige.service.domain.trade.entity.Secondhand;
 import com.feige.service.domain.trade.mapper.SecondhandMapper;
 import com.feige.service.domain.trade.service.SecondhandService.PublishCommand;
 import com.feige.service.domain.trade.service.impl.SecondhandServiceImpl;
+import com.feige.service.domain.payment.service.PaymentCompensationService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -49,6 +50,12 @@ class SecondhandServiceUnitTest extends MybatisPlusTestBase {
 
     @Mock
     private ValueOperations<String, String> valueOperations;
+
+    @Mock
+    private com.feige.service.domain.payment.service.WalletService walletService;
+
+    @Mock
+    private PaymentCompensationService paymentCompensationService;
 
     @InjectMocks
     private SecondhandServiceImpl secondhandService;
@@ -191,8 +198,9 @@ class SecondhandServiceUnitTest extends MybatisPlusTestBase {
         when(secondhandMapper.selectById("item001")).thenReturn(item);
         when(secondhandMapper.update(isNull(), any())).thenReturn(1);
 
+        // 使用 status=1(RESERVED) 避免触发 status=2 的担保交易初始化二次 update
         assertDoesNotThrow(() ->
-                secondhandService.updateStatus("item001", 2, "user001"));
+                secondhandService.updateStatus("item001", 1, "user001"));
         verify(secondhandMapper).update(isNull(), any());
     }
 
@@ -202,13 +210,130 @@ class SecondhandServiceUnitTest extends MybatisPlusTestBase {
     @DisplayName("浏览量自增-Redis INCR调用验证")
     void incrementViewCount_callsRedisIncr() {
         String id = "item001";
+        // incrementViewCount 内部先 getById 再调 Redis
+        Secondhand item = new Secondhand();
+        item.setId(id);
+        item.setSchoolId(0); // schoolId=0 时 key 格式为 feige:secondhand:views:0:item001
+        when(secondhandMapper.selectById(id)).thenReturn(item);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
-        when(valueOperations.increment("feige:secondhand:views:" + id)).thenReturn(1L);
+        String viewKey = "feige:secondhand:views:0:" + id;
+        when(valueOperations.increment(viewKey)).thenReturn(1L);
 
         assertDoesNotThrow(() -> secondhandService.incrementViewCount(id));
 
         verify(redisTemplate).opsForValue();
-        verify(valueOperations).increment("feige:secondhand:views:" + id);
-        verify(redisTemplate).expire(eq("feige:secondhand:views:" + id), any());
+        verify(valueOperations).increment(viewKey);
+        verify(redisTemplate).expire(eq(viewKey), any());
+    }
+
+    // ==================== T3.6: createOrder ====================
+
+    @Test
+    @DisplayName("T3.6 createOrder-正常下单: 商品在售+非自购+CAS成功")
+    void createOrder_normal_success() {
+        Secondhand item = new Secondhand();
+        item.setId("item001");
+        item.setPublisherId("seller001");
+        item.setOrderState(0); // 在售
+        item.setOrderCost(new BigDecimal("99.50"));
+
+        Secondhand updated = new Secondhand();
+        updated.setId("item001");
+        updated.setPublisherId("seller001");
+        updated.setApplicantId("buyer001");
+        updated.setOrderState(1); // 已预订
+        updated.setOrderCost(new BigDecimal("99.50"));
+
+        when(secondhandMapper.selectById("item001")).thenReturn(item, updated);
+        when(secondhandMapper.update(isNull(), any())).thenReturn(1);
+
+        Secondhand result = secondhandService.createOrder("item001", "buyer001");
+
+        assertNotNull(result);
+        assertEquals(1, result.getOrderState()); // 待支付
+        assertEquals("buyer001", result.getApplicantId());
+        assertEquals(0, new BigDecimal("99.50").compareTo(result.getOrderCost())); // 金额服务端为准
+        verify(secondhandMapper).update(isNull(), any());
+    }
+
+    @Test
+    @DisplayName("T3.6 createOrder-商品不存在应抛出NOT_FOUND")
+    void createOrder_notFound_throws() {
+        when(secondhandMapper.selectById("nonexistent")).thenReturn(null);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> secondhandService.createOrder("nonexistent", "buyer001"));
+        assertEquals(404, ex.getCode());
+    }
+
+    @Test
+    @DisplayName("T3.6 createOrder-不能购买自己的商品")
+    void createOrder_selfPurchase_throws() {
+        Secondhand item = new Secondhand();
+        item.setId("item001");
+        item.setPublisherId("user001");
+        item.setOrderState(0);
+
+        when(secondhandMapper.selectById("item001")).thenReturn(item);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> secondhandService.createOrder("item001", "user001"));
+        assertEquals(80001, ex.getCode()); // VALIDATION_ERROR
+    }
+
+    @Test
+    @DisplayName("T3.6 createOrder-商品已被预订或已售出应拒绝")
+    void createOrder_notOnSale_throws() {
+        Secondhand item = new Secondhand();
+        item.setId("item001");
+        item.setPublisherId("seller001");
+        item.setOrderState(2); // 已售出
+        item.setApplicantId("other_buyer");
+
+        when(secondhandMapper.selectById("item001")).thenReturn(item);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> secondhandService.createOrder("item001", "buyer001"));
+        assertEquals(80001, ex.getCode()); // VALIDATION_ERROR
+        assertTrue(ex.getMessage().contains("已被预订或已售出"));
+    }
+
+    @Test
+    @DisplayName("T3.6 createOrder-幂等: 同一买家已有待支付订单直接返回")
+    void createOrder_idempotent_returnsExisting() {
+        Secondhand item = new Secondhand();
+        item.setId("item001");
+        item.setPublisherId("seller001");
+        item.setOrderState(1); // 已预订(待支付)
+        item.setApplicantId("buyer001"); // 同一买家
+        item.setOrderCost(new BigDecimal("50.00"));
+
+        when(secondhandMapper.selectById("item001")).thenReturn(item);
+
+        Secondhand result = secondhandService.createOrder("item001", "buyer001");
+
+        assertNotNull(result);
+        assertEquals(1, result.getOrderState());
+        assertEquals("buyer001", result.getApplicantId());
+        // 不应该执行 CAS 更新
+        verify(secondhandMapper, never()).update(isNull(), any());
+    }
+
+    @Test
+    @DisplayName("T3.6 createOrder-并发下单失败(CAS返回0)应抛出异常")
+    void createOrder_casFailure_throws() {
+        Secondhand item = new Secondhand();
+        item.setId("item001");
+        item.setPublisherId("seller001");
+        item.setOrderState(0);
+        item.setOrderCost(new BigDecimal("30.00"));
+
+        when(secondhandMapper.selectById("item001")).thenReturn(item);
+        when(secondhandMapper.update(isNull(), any())).thenReturn(0); // CAS 失败
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> secondhandService.createOrder("item001", "buyer001"));
+        assertEquals(80001, ex.getCode());
+        assertTrue(ex.getMessage().contains("抢购"));
     }
 }

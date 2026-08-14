@@ -1,6 +1,11 @@
 <template>
   <view class="my-follow">
     <CustomNavBar :title="t('我的关注')" show-back />
+    <!-- AL1: 搜索栏 -->
+    <view class="my-follow__search">
+      <text class="my-follow__search-icon">🔍</text>
+      <input v-model="searchKey" class="my-follow__search-input" :placeholder="t('搜索关注的人...')" />
+    </view>
     <!-- 骨架屏 -->
     <Skeleton v-if="loading" type="default" :count="6" :loading="true" />
     <!-- 空状态 -->
@@ -10,7 +15,7 @@
     <!-- 关注列表 -->
     <view v-else class="my-follow__list">
       <view
-        v-for="item in followList"
+        v-for="item in filteredList"
         :key="item.userId"
         class="my-follow__item"
       >
@@ -26,7 +31,11 @@
             <text>{{ (item.nickName || t('肥'))[0] }}</text>
           </view>
           <view class="my-follow__info">
-            <text class="my-follow__name">{{ item.nickName || t('校园用户') }}</text>
+            <view class="my-follow__name-row">
+              <text class="my-follow__name">{{ item.nickName || t('校园用户') }}</text>
+              <!-- AL1: 互关标记 -->
+              <text v-if="item.mutualFollow" class="my-follow__mutual">{{ t('互关') }}</text>
+            </view>
             <text class="my-follow__intro">{{ item.introduction || t('暂无简介') }}</text>
           </view>
         </view>
@@ -43,7 +52,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import Taro, { useLoad, useReachBottom } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import Skeleton from '@/components/Skeleton.vue'
@@ -53,10 +62,29 @@ import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const auth = useAuthStore()
-const followList = ref<Record<string, any>[]>([])
+interface FollowItem {
+  userId: string
+  nickName?: string
+  headimgUrl?: string
+  introduction?: string
+  mutualFollow?: boolean
+}
+
+const followList = ref<FollowItem[]>([])
 const loading = ref(true)
 const page = ref(1)
 const hasMore = ref(true)
+const searchKey = ref('')
+
+// AL1: 搜索过滤
+const filteredList = computed(() => {
+  if (!searchKey.value.trim()) return followList.value
+  const key = searchKey.value.toLowerCase()
+  return followList.value.filter(item =>
+    (item.nickName || '').toLowerCase().includes(key) ||
+    (item.introduction || '').toLowerCase().includes(key)
+  )
+})
 
 useLoad(() => {
   loadData()
@@ -73,7 +101,7 @@ const loadData = async (isLoadMore = false) => {
   if (!isLoadMore) { page.value = 1; loading.value = true }
   try {
     const res = await userApi.getFollowing(auth.user?.id || '', page.value, 20)
-    const records = (res?.list || []) as Record<string, any>[]
+    const records = (res?.list || []) as FollowItem[]
     if (isLoadMore) {
       followList.value = [...followList.value, ...records]
     } else {
@@ -88,7 +116,7 @@ const loadData = async (isLoadMore = false) => {
   }
 }
 
-const handleUnfollow = (item: Record<string, any>) => {
+const handleUnfollow = (item: FollowItem) => {
   Taro.showModal({
     title: t('提示'), content: `确定取消关注 ${item.nickName || t('该用户')} 吗？`,
     success: async (res) => {
@@ -115,6 +143,15 @@ const goUserHome = (userId: string) => {
   min-height: 100vh; background: #f5f5f5;
 
   &__list { padding: 16rpx 24rpx; }
+
+  /* AL1: 搜索栏 */
+  &__search { display: flex; align-items: center; gap: 8rpx; margin: 16rpx 24rpx; height: 64rpx; background: #fff; border-radius: 32rpx; padding: 0 24rpx; }
+  &__search-icon { font-size: 28rpx; }
+  &__search-input { flex: 1; font-size: 26rpx; }
+
+  /* AL1: 互关标记 */
+  &__name-row { display: flex; align-items: center; gap: 8rpx; }
+  &__mutual { font-size: 18rpx; color: #4f46e5; background: #eef2ff; padding: 2rpx 8rpx; border-radius: 4rpx; }
 
   &__item {
     display: flex; align-items: center; justify-content: space-between;

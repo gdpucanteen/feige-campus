@@ -1,10 +1,9 @@
 package com.feige.web.controller.internal;
 
-import com.feige.api.client.AuthInternalClient;
-import com.feige.api.dto.UserDTO;
+import com.feige.common.api.client.AuthInternalClient;
+import com.feige.common.api.dto.UserDTO;
 import com.feige.service.domain.user.entity.User;
 import com.feige.service.domain.user.service.UserService;
-import com.feige.service.domain.user.service.VipService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
@@ -13,7 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Auth 服务内部 API — 供其他微服务通过 Feign 调用
+ * Auth 服务内部 API — 供同应用内其他模块调用
  * 路径前缀: /api/internal
  */
 @Slf4j
@@ -47,7 +46,7 @@ public class AuthInternalController implements AuthInternalClient {
     @GetMapping("/auth/verify")
     public Boolean verifyToken(@RequestParam("token") String token) {
         // 委托给 AuthService 验证
-        // 在单体模式下直接返回 true（Gateway 已验证）
+        // 在单体模式下直接返回 true（JWT 过滤器已验证）
         return token != null && !token.isEmpty();
     }
 

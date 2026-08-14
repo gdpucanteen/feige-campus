@@ -4,14 +4,14 @@
     <!-- 对象信息 -->
     <view class="rating-detail-page__header">
       <view class="rating-detail-page__avatar">
-        <image v-if="obj.avatar" :src="obj.avatar" mode="aspectFill" class="rating-detail-page__avatar-img" />
+        <image v-if="obj.objectImage" :src="obj.objectImage" mode="aspectFill" class="rating-detail-page__avatar-img" />
         <text v-else style="font-size: 48rpx">{{ obj.objectName?.[0] || '?' }}</text>
       </view>
       <view class="rating-detail-page__info">
         <text class="rating-detail-page__name">{{ obj.objectName }}</text>
         <view class="rating-detail-page__score-bar">
-          <text class="rating-detail-page__avg">⭐ {{ obj.avgScore?.toFixed(1) || t('暂无') }}</text>
-          <text class="rating-detail-page__count">{{ obj.scoreCount || 0 }} 人评分</text>
+          <text class="rating-detail-page__avg">⭐ {{ obj.averageScore?.toFixed(1) || t('暂无') }}</text>
+          <text class="rating-detail-page__count">{{ obj.ratingCount || 0 }} 人评分</text>
         </view>
       </view>
     </view>
@@ -34,7 +34,7 @@
     <!-- 评分列表 -->
     <view class="rating-detail-page__list">
       <text class="rating-detail-page__list-title">全部评价 ({{ scoreList.length }})</text>
-      <view v-for="item in scoreList" :key="item.ratingId" class="rating-detail-page__comment">
+      <view v-for="item in scoreList" :key="item.id" class="rating-detail-page__comment">
         <view class="rating-detail-page__comment-header">
           <text class="rating-detail-page__comment-user">{{ item.nickname || t('匿名用户') }}</text>
           <text class="rating-detail-page__comment-score">{{ '★'.repeat(item.score) }}</text>
@@ -42,7 +42,7 @@
         <text class="rating-detail-page__comment-text">{{ item.comment || t('该用户未填写评价') }}</text>
         <view class="rating-detail-page__comment-footer">
           <text class="rating-detail-page__comment-date">{{ item.createTime || '' }}</text>
-          <text class="rating-detail-page__comment-like" @tap="likeScore(item.ratingId)">
+          <text class="rating-detail-page__comment-like" @tap="likeScore(item.id)">
             👍 {{ item.likeCount || 0 }}
           </text>
         </view>
@@ -50,6 +50,12 @@
       <view v-if="scoreList.length === 0" class="rating-detail-page__empty">
         <text>{{ t('暂无评价，快来抢沙发！') }}</text>
       </view>
+    </view>
+
+    <!-- T7.3: 分享海报入口 -->
+    <view class="rating-detail-page__share-poster" @tap="goSharePoster">
+      <text class="rating-detail-page__share-poster-text">{{ t('生成分享海报') }}</text>
+      <text class="rating-detail-page__share-poster-arrow">›</text>
     </view>
   </view>
 </template>
@@ -61,10 +67,27 @@ import CustomNavBar from '@/components/CustomNavBar.vue'
 import { ratingApi } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
+interface RatingObjectDetail {
+  id: number
+  objectName: string
+  objectImage?: string
+  averageScore?: number
+  ratingCount?: number
+}
+
+interface ScoreItem {
+  id: number
+  nickname?: string
+  score: number
+  comment?: string
+  createTime?: string
+  likeCount?: number
+}
+
 const { t } = useI18n()
 const router = useRouter()
-const obj = ref<any>({})
-const scoreList = ref<any[]>([])
+const obj = ref<RatingObjectDetail>({} as RatingObjectDetail)
+const scoreList = ref<ScoreItem[]>([])
 const myScore = ref(0)
 const myComment = ref('')
 const submitting = ref(false)
@@ -80,8 +103,8 @@ const loadDetail = async (objectId: number) => {
       ratingApi.objectDetail(objectId),
       ratingApi.scoreList(objectId),
     ])
-    obj.value = detail || {}
-    scoreList.value = scores || []
+    obj.value = (detail || {}) as RatingObjectDetail
+    scoreList.value = (scores || []) as ScoreItem[]
   } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }
 }
 
@@ -92,14 +115,14 @@ const submitScore = async () => {
   submitting.value = true
   try {
     await ratingApi.score({
-      objectId: obj.value.objectId,
+      objectId: obj.value.id,
       score: myScore.value,
       comment: myComment.value,
     })
     Taro.showToast({ title: t('评分成功'), icon: 'success' })
     myScore.value = 0
     myComment.value = ''
-    loadDetail(obj.value.objectId)
+    loadDetail(obj.value.id)
   } catch { Taro.showToast({ title: t('评分失败'), icon: 'none' }) }
   finally { submitting.value = false }
 }
@@ -108,8 +131,18 @@ const likeScore = async (ratingId: number) => {
   try {
     await ratingApi.scoreLike(ratingId)
     Taro.showToast({ title: t('已点赞'), icon: 'success' })
-    loadDetail(obj.value.objectId)
+    loadDetail(obj.value.id)
   } catch { Taro.showToast({ title: t('操作失败'), icon: 'none' }) }
+}
+
+// T7.3: 跳转分享海报页
+// 修复: 后端 RatingObject 实体字段为 id 而非 objectId
+const goSharePoster = () => {
+  if (!obj.value.id) return
+  const params = `objectId=${obj.value.id}`
+  Taro.navigateTo({
+    url: `/package_rating/pages/share-poster/index?${params}`,
+  })
 }
 </script>
 
@@ -142,5 +175,12 @@ const likeScore = async (ratingId: number) => {
   &__comment-date { font-size: 22rpx; color: #ccc; }
   &__comment-like { font-size: 22rpx; color: #4f46e5; }
   &__empty { text-align: center; padding: 48rpx; font-size: 26rpx; color: #ccc; }
+  &__share-poster {
+    display: flex; align-items: center; justify-content: space-between;
+    background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 24rpx;
+    border: 1rpx solid #f0f0f0;
+  }
+  &__share-poster-text { font-size: 28rpx; color: var(--accent, #4f46e5); font-weight: 600; }
+  &__share-poster-arrow { font-size: 32rpx; color: #ccc; }
 }
 </style>

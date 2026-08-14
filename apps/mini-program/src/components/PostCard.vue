@@ -5,15 +5,24 @@
     @tap="handleTap"
     @longpress="handleLongPress"
   >
-    <!-- 封面图 -->
-    <image
-      v-if="content.coverUrl"
-      class="post-card__cover"
-      :src="formatImageUrl(content.coverUrl)"
-      mode="aspectFill"
-      lazy-load
-      @error="onImageError"
-    />
+    <!-- 封面图（懒加载+渐显+错误回退） -->
+    <view v-if="content.coverUrl" class="post-card__cover-wrap">
+      <image
+        v-if="!coverError"
+        class="post-card__cover"
+        :class="{ 'post-card__cover--loaded': coverLoaded }"
+        :src="formatImageUrl(content.coverUrl)"
+        mode="aspectFill"
+        lazy-load
+        @load="coverLoaded = true"
+        @error="handleCoverError"
+      />
+      <view v-else class="post-card__cover-fallback">
+        <text style="font-size: 48rpx">🖼️</text>
+      </view>
+      <!-- 骨架占位 -->
+      <view v-if="!coverLoaded && !coverError" class="post-card__cover-placeholder" />
+    </view>
     <view class="post-card__body">
       <!-- 标题（最多2行） -->
       <text class="post-card__title">
@@ -23,26 +32,37 @@
       <text class="post-card__content">
         {{ content.contentText }}
       </text>
-      <!-- 图片组（最多3张） -->
+      <!-- 图片组（最多3张，懒加载+渐显） -->
       <view
         v-if="imageList.length"
         class="post-card__images"
       >
-        <image
+        <view
           v-for="(img, i) in displayImages"
           :key="i"
-          class="post-card__img"
-          :src="formatImageUrl(img)"
-          mode="aspectFill"
-          lazy-load
+          class="post-card__img-wrap"
           @tap.stop="previewImage(i)"
-        />
+        >
+          <image
+            class="post-card__img"
+            :class="{ 'post-card__img--loaded': loadedImages[i] }"
+            :src="formatImageUrl(img)"
+            mode="aspectFill"
+            lazy-load
+            @load="loadedImages[i] = true"
+          />
+          <view v-if="!loadedImages[i]" class="post-card__img-placeholder" />
+        </view>
         <view
           v-if="imageList.length > 3"
           class="post-card__img-more"
         >
           +{{ imageList.length - 3 }}
         </view>
+      </view>
+      <!-- 话题标签展示 -->
+      <view v-if="topicTags.length > 0" class="post-card__topics">
+        <text v-for="tag in topicTags" :key="tag" class="post-card__topic">#{{ tag }}</text>
       </view>
       <!-- 底部 -->
       <view class="post-card__footer">
@@ -67,6 +87,10 @@
             {{ content.nickName || t('匿名用户') }}
           </text>
           <text
+            v-if="userLevelBadge"
+            class="post-card__level"
+          >{{ userLevelBadge }}</text>
+          <text
             v-if="content.plateName"
             class="post-card__plate"
           >
@@ -74,6 +98,8 @@
           </text>
         </view>
         <view class="post-card__stats">
+          <text v-if="relativeTime" class="post-card__stat post-card__stat--time">{{ relativeTime }}</text>
+          <text v-if="viewNum > 0" class="post-card__stat post-card__stat--time">👁 {{ formatNum(viewNum) }}</text>
           <text
             class="post-card__stat"
             :class="{ 'post-card__stat--liked': isLiked }"
@@ -99,7 +125,7 @@
 
 <script setup lang="ts">
 import Taro from '@tarojs/taro'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { contentApi } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
@@ -131,6 +157,76 @@ const upNum = ref(props.content.upNum || 0)
 // B6修复: 收藏状态本地管理
 const isCollected = ref(props.content.isCollected || false)
 const collectNum = ref(props.content.forwardNum || 0)
+
+// O1: props 变化时同步本地状态（列表刷新场景）
+watch(() => props.content.isLiked, (v) => { isLiked.value = v })
+watch(() => props.content.upNum, (v) => { upNum.value = v || 0 })
+watch(() => props.content.isCollected, (v) => { isCollected.value = v || false })
+watch(() => props.content.forwardNum, (v) => { collectNum.value = v || 0 })
+
+// O1: 相对时间显示
+const relativeTime = computed(() => {
+  const time = (props.content as PostCardContent & { createTime?: string }).createTime
+  if (!time) return ''
+  try {
+    const date = new Date(time)
+    const diff = Date.now() - date.getTime()
+    if (diff < 60000) return '刚刚'
+    if (diff < 3600000) return `${Math.floor(diff / 60000)}分钟前`
+    if (diff < 86400000) return `${Math.floor(diff / 3600000)}小时前`
+    if (diff < 604800000) return `${Math.floor(diff / 86400000)}天前`
+    return time.substring(0, 10)
+  } catch { return '' }
+})
+
+// O1: 浏览量显示
+const viewNum = computed(() => {
+  const v = (props.content as PostCardContent & { readNum?: number }).readNum
+  return v || 0
+})
+
+// 图片加载状态
+const coverLoaded = ref(false)
+const coverError = ref(false)
+const coverRetryCount = ref(0)
+const loadedImages = ref<Record<number, boolean>>({})
+
+// 封面图错误重试（最多重试2次）
+const handleCoverError = () => {
+  if (coverRetryCount.value < 2) {
+    coverRetryCount.value++
+    coverError.value = false
+    // 强制重新加载
+    Taro.nextTick(() => { coverLoaded.value = false })
+  } else {
+    coverError.value = true
+  }
+}
+
+// 阅读时间估算
+const _readTime = computed(() => {
+  const len = (props.content.contentText || '').length
+  return Math.max(1, Math.ceil(len / 300))
+})
+
+// 话题标签解析
+const topicTags = computed<string[]>(() => {
+  const tags = (props.content as PostCardContent & { topicTags?: string }).topicTags
+  if (!tags) return []
+  return tags.split(',').map(t => t.trim()).filter(Boolean).slice(0, 3)
+})
+
+// 前端轻量等级计算（与后端 UserLevelUtil 对齐）
+const userLevelBadge = computed(() => {
+  const score = (props.content as PostCardContent & { scores?: number }).scores ?? 0
+  if (score >= 6000) return '🦅'
+  if (score >= 3000) return '💎'
+  if (score >= 1500) return '👑'
+  if (score >= 700) return '🏅'
+  if (score >= 300) return '🌟'
+  if (score >= 100) return '⭐'
+  return ''
+})
 
 // 图片URL格式化（OSS CDN优化）
 const formatImageUrl = (url: string): string => {
@@ -164,10 +260,6 @@ const formatNum = (num: number): string => {
   return String(num || 0)
 }
 
-// 图片加载失败
-const onImageError = () => {
-  console.warn('图片加载失败: t(', props.content.contentId)
-}
 
 // 跳转帖子详情
 const handleTap = () => {
@@ -177,7 +269,7 @@ const handleTap = () => {
 // 长按弹出操作菜单
 const handleLongPress = () => {
   Taro.showActionSheet({
-    itemList: [')举报', '复制链接', '不感兴趣'],
+    itemList: [t('举报'), t('复制链接'), t('不感兴趣')],
     success: (res) => {
       switch (res.tapIndex) {
         case 0:
@@ -251,7 +343,11 @@ const goUserHome = () => {
   box-shadow: 0 2rpx 12rpx rgba(0,0,0,0.06);
   margin-bottom: 12rpx;
 
-  &__cover { width: 100%; height: 280rpx; }
+  &__cover-wrap { width: 100%; height: 280rpx; position: relative; overflow: hidden; }
+  &__cover { width: 100%; height: 280rpx; opacity: 0; transition: opacity 0.4s ease; }
+  &__cover--loaded { opacity: 1; }
+  &__cover-placeholder { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: linear-gradient(135deg, #f0f0f0, #e8e8e8); animation: shimmer 1.5s infinite; }
+  &__cover-fallback { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: #f5f5f5; }
 
   &__body { padding: 20rpx; }
 
@@ -273,9 +369,12 @@ const goUserHome = () => {
     display: flex; gap: 8rpx; margin-top: 12rpx;
   }
 
+  &__img-wrap { width: 200rpx; height: 200rpx; border-radius: 12rpx; position: relative; overflow: hidden; }
   &__img {
-    width: 200rpx; height: 200rpx; border-radius: 12rpx;
+    width: 200rpx; height: 200rpx; border-radius: 12rpx; opacity: 0; transition: opacity 0.3s ease;
   }
+  &__img--loaded { opacity: 1; }
+  &__img-placeholder { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #f0f0f0; border-radius: 12rpx; animation: shimmer 1.5s infinite; }
 
   &__img-more {
     width: 200rpx; height: 200rpx; border-radius: 12rpx;
@@ -301,12 +400,22 @@ const goUserHome = () => {
   }
 
   &__name { font-size: 24rpx; color: #666; }
+  &__level { font-size: 20rpx; margin-left: 2rpx; }
   &__plate { font-size: 22rpx; color: #999; }
 
   &__stats { display: flex; gap: 20rpx; font-size: 24rpx; color: #999; }
   &__stat { transition: all 0.2s; }
+  &__stat--time { font-size: 22rpx; color: #ccc; }
   &__stat--liked { color: #ef4444; }
   &__stat--collected { color: #f59e0b; }
+
+  &__topics { display: flex; flex-wrap: wrap; gap: 8rpx; margin-top: 8rpx; }
+  &__topic { font-size: 22rpx; color: #4f46e5; background: #f3f4ff; border-radius: 8rpx; padding: 2rpx 12rpx; }
+}
+
+@keyframes shimmer {
+  0% { background-position: -200rpx 0; }
+  100% { background-position: 200rpx 0; }
 }
 
 @media (prefers-color-scheme: dark) {
@@ -315,6 +424,15 @@ const goUserHome = () => {
     &__title { color: #f5f5f5; }
     &__content { color: #999; }
     &__name { color: #999; }
+    &__cover-placeholder { background: linear-gradient(135deg, #2a2a2a, #222); }
+    &__cover-fallback { background: #2a2a2a; }
+    &__img-placeholder { background: #2a2a2a; }
+    &__plate { color: #666; }
+    &__stat { color: #888; }
+    &__stat--time { color: #555; }
+    &__stat--liked { color: #ef4444; }
+    &__stat--collected { color: #f59e0b; }
+    &__topic { color: #818cf8; background: #312e81; }
   }
 }
 </style>

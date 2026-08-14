@@ -67,6 +67,7 @@ public class PayConfigController {
     @Operation(summary = "保存微信支付配置")
     @PostMapping("/wechat")
     @CacheEvict(value = "pay_config", key = "'wechat'")
+    @com.feige.web.security.RateLimit(key = "user", limit = 5, window = 300, name = "pay-config-save-wechat")
     public CommonResult<Map<String, Object>> saveWechatConfig(@Valid @RequestBody WechatConfigRequest req) {
         PayConfig config = payConfigService.getConfig("wechat");
         if (config == null) {
@@ -83,10 +84,12 @@ public class PayConfigController {
         config.setEnabled(req.getEnabled() != null ? req.getEnabled() : 1);
 
         // 仅当传入新值时更新密钥（避免覆盖已有值）
-        if (req.getAppSecret() != null && !req.getAppSecret().isEmpty() && !req.getAppSecret().startsWith("****")) {
+        // 安全修复: 使用 contains("****") 替代 startsWith("****")，
+        // 因为 maskSecret 返回格式为 "wx12****cdef"，不以 **** 开头
+        if (req.getAppSecret() != null && !req.getAppSecret().isEmpty() && !req.getAppSecret().contains("****")) {
             config.setAppSecret(req.getAppSecret());
         }
-        if (req.getApiV3Key() != null && !req.getApiV3Key().isEmpty() && !req.getApiV3Key().startsWith("****")) {
+        if (req.getApiV3Key() != null && !req.getApiV3Key().isEmpty() && !req.getApiV3Key().contains("****")) {
             config.setApiV3Key(req.getApiV3Key());
         }
 
@@ -105,6 +108,7 @@ public class PayConfigController {
 
     @Operation(summary = "上传微信支付商户私钥文件")
     @PostMapping("/wechat/private-key")
+    @com.feige.web.security.RateLimit(key = "user", limit = 3, window = 300, name = "pay-config-upload-key")
     public CommonResult<Map<String, Object>> uploadPrivateKey(@RequestParam("file") MultipartFile file) {
         if (file.isEmpty()) {
             return CommonResult.fail(ErrorCode.BAD_REQUEST, "文件不能为空");
@@ -117,7 +121,7 @@ public class PayConfigController {
         try {
             byte[] keyBytes = file.getBytes();
             // 验证是否为PEM格式
-            String content = new String(keyBytes);
+            String content = new String(keyBytes, java.nio.charset.StandardCharsets.UTF_8);
             if (!content.contains("PRIVATE KEY")) {
                 return CommonResult.fail(ErrorCode.BAD_REQUEST, "文件格式错误：请上传PEM格式的商户私钥文件");
             }
@@ -169,6 +173,7 @@ public class PayConfigController {
     @Operation(summary = "保存随行付配置")
     @PostMapping("/tianque")
     @CacheEvict(value = "pay_config", key = "'tianque'")
+    @com.feige.web.security.RateLimit(key = "user", limit = 5, window = 300, name = "pay-config-save-tianque")
     public CommonResult<Map<String, Object>> saveTianqueConfig(@Valid @RequestBody TianqueConfigRequest req) {
         PayConfig config = payConfigService.getConfig("tianque");
         if (config == null) {
@@ -176,7 +181,7 @@ public class PayConfigController {
             config.setConfigType("tianque");
         }
 
-        if (req.getMerchantKey() != null && !req.getMerchantKey().isEmpty() && !req.getMerchantKey().startsWith("****")) {
+        if (req.getMerchantKey() != null && !req.getMerchantKey().isEmpty() && !req.getMerchantKey().contains("****")) {
             config.setTianqueMerchantKey(req.getMerchantKey());
         }
         config.setEnabled(req.getEnabled() != null ? req.getEnabled() : 1);
@@ -196,6 +201,7 @@ public class PayConfigController {
 
     @Operation(summary = "测试支付配置是否生效")
     @PostMapping("/test")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "pay-config-test")
     public CommonResult<Map<String, Object>> testConfig() {
         Map<String, Object> result = new HashMap<>();
 

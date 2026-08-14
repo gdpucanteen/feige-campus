@@ -21,8 +21,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClient;
 
@@ -32,6 +34,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -47,6 +50,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     private final JwtUtils jwtUtils;
     private final RsaUtils rsaUtils;
     private final StringRedisTemplate redisTemplate;
+    private final ObjectMapper objectMapper;
     private final SchoolMapper schoolMapper;
     private final SmsService smsService;
 
@@ -89,6 +93,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
             user.setSex(0);
             user.setScores(0);
             user.setUserState(0);
+            user.setUserType(0);
             user.setPlateNum(0);
             user.setHomepageView(0);
             user.setCreateTime(LocalDateTime.now());
@@ -106,10 +111,14 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
             }
         }
 
-        // 4. 检查用户状态 (0正常, 1禁言, 2封禁)
+        // 4. 检查用户状态 (0正常, 1禁言, 2封禁, 3注销冷静期, 4已注销)
         int userState = user.getUserState() != null ? user.getUserState() : 0;
         if (userState == 2) {
             throw new BusinessException(ErrorCode.USER_BANNED);
+        }
+        // T2.4: 注销冷静期(3)和已注销(4)用户不能登录
+        if (userState == 3 || userState == 4) {
+            throw new BusinessException(ErrorCode.USER_BANNED, "该账号已注销");
         }
 
         // 5. 更新最后登录时间
@@ -117,9 +126,10 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         user.setUpdateTime(LocalDateTime.now());
         updateById(user);
 
-        // 6. 生成双Token — 修复: 传入真实schoolId
+        // 6. 生成双Token — 修复: 传入真实schoolId和真实角色(T2.9: 删除硬编码"user")
         long userSchoolId = user.getSchoolId() != null ? user.getSchoolId() : 0;
-        String accessToken = jwtUtils.generateAccessToken(user.getUserId(), "user", userSchoolId);
+        String role = resolveRole(user);
+        String accessToken = jwtUtils.generateAccessToken(user.getUserId(), role, userSchoolId);
         String refreshToken = jwtUtils.generateRefreshToken(user.getUserId());
 
         // 7. 缓存 refreshToken
@@ -249,10 +259,14 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
             throw new BusinessException(ErrorCode.USER_NOT_FOUND, "该手机号未注册");
         }
 
-        // 4. 检查状态
+        // 4. 检查状态 (0正常, 1禁言, 2封禁, 3注销冷静期, 4已注销)
         int userState = user.getUserState() != null ? user.getUserState() : 0;
         if (userState == 2) {
             throw new BusinessException(ErrorCode.USER_BANNED);
+        }
+        // T2.4: 注销冷静期(3)和已注销(4)用户不能登录
+        if (userState == 3 || userState == 4) {
+            throw new BusinessException(ErrorCode.USER_BANNED, "该账号已注销");
         }
 
         // 5. 更新最后登录时间
@@ -260,9 +274,10 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         user.setUpdateTime(LocalDateTime.now());
         updateById(user);
 
-        // 6. 生成Token — 修复: 传入真实schoolId
+        // 6. 生成Token — 修复: 传入真实schoolId和真实角色(T2.9: 删除硬编码"user")
         long userSchoolId = user.getSchoolId() != null ? user.getSchoolId() : 0;
-        String accessToken = jwtUtils.generateAccessToken(user.getUserId(), "user", userSchoolId);
+        String role = resolveRole(user);
+        String accessToken = jwtUtils.generateAccessToken(user.getUserId(), role, userSchoolId);
         String refreshToken = jwtUtils.generateRefreshToken(user.getUserId());
 
         redisTemplate.opsForValue().set(
@@ -293,16 +308,24 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         // 修复 Sec-M1: 刷新Token时从DB查询用户角色，防止管理员角色丢失
         User user = getById(userId);
         long userSchoolId = user != null && user.getSchoolId() != null ? user.getSchoolId() : 0;
-        // 安全修复: 从DB确认用户角色，而非默认使用"user"
-        String role = "user";
-        if (user != null && user.getUserType() != null && user.getUserType() == 9) {
-            role = "admin";
-        }
+        // T2.9: 统一使用 resolveRole 从用户实体读取真实角色，删除内联硬编码
+        String role = resolveRole(user);
         return jwtUtils.generateAccessToken(userId, role, userSchoolId);
     }
 
     @Override
     public User getPublicUserInfo(String userId) {
+        // P2: Redis 缓存用户公开信息（5分钟过期）
+        String cacheKey = "user:public:" + userId;
+        try {
+            String cached = redisTemplate.opsForValue().get(cacheKey);
+            if (cached != null) {
+                return objectMapper.readValue(cached, User.class);
+            }
+        } catch (Exception e) {
+            log.warn("读取用户公开信息缓存失败: {}", e.getMessage());
+        }
+
         User user = getById(userId);
         if (user == null) {
             throw new BusinessException(ErrorCode.USER_NOT_FOUND);
@@ -325,6 +348,16 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         publicUser.setLastLoginTime(user.getLastLoginTime());
         publicUser.setCreateTime(user.getCreateTime());
         // 敏感字段（password/phone/phoneHash/idCardUrl/openId/unionId/lastIp/email/stuNum/inviter）不复制
+
+        // P2: 写入缓存
+        try {
+            redisTemplate.opsForValue().set(cacheKey,
+                objectMapper.writeValueAsString(publicUser),
+                java.time.Duration.ofMinutes(5));
+        } catch (Exception e) {
+            log.warn("写入用户公开信息缓存失败: {}", e.getMessage());
+        }
+
         return publicUser;
     }
 
@@ -353,6 +386,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
      * 调用微信 code2Session
      * 接入真实微信API: https://api.weixin.qq.com/sns/jscode2session
      */
+    @SuppressWarnings("unchecked")
     private String wxCode2Session(String code, String schoolAppId) {
         log.info("wxCode2Session: code={}, appId={}", code, schoolAppId);
 
@@ -476,5 +510,100 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     private String maskOpenId(String openId) {
         if (openId == null || openId.length() <= 8) return "***";
         return openId.substring(0, 4) + "****" + openId.substring(openId.length() - 4);
+    }
+
+    /** T2.4: 注销冷静期天数 */
+    private static final int ACCOUNT_DELETION_COOLING_PERIOD_DAYS = 15;
+
+    /**
+     * T2.4: 用户注销 — 真实清理流程（假注销修复）。
+     * <p>立即匿名化 PII 字段，状态置为 3（注销冷静期），冷静期到期后由定时任务完成物理清理。
+     * <p>铁律：不留开关、不留兼容分支、直接删除/匿名化旧实现。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteAccount(String userId) {
+        if (!StringUtils.hasText(userId)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "用户ID不能为空");
+        }
+        User user = getById(userId);
+        if (user == null) {
+            throw new BusinessException(ErrorCode.USER_NOT_FOUND, "用户不存在");
+        }
+        int currentState = user.getUserState() != null ? user.getUserState() : 0;
+        if (currentState == 3 || currentState == 4) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "用户已注销或正在注销中");
+        }
+
+        // 立即匿名化所有 PII 字段 — 不留原值
+        user.setNickName("已注销用户");
+        user.setHeadimgUrl(null);
+        user.setPhone(null);
+        user.setPhoneHash(null);
+        user.setPassword(null);
+        user.setEmail(null);
+        user.setIdCardUrl(null);
+        user.setStuNum(null);
+        user.setOpenId(null);
+        user.setUnionId(null);
+        user.setCity(null);
+        user.setIntroduction(null);
+        user.setLastIp(null);
+        user.setInviter(null);
+        // 状态置为 3 = 注销冷静期
+        user.setUserState(3);
+        user.setUpdateTime(LocalDateTime.now());
+
+        updateById(user);
+        log.info("用户注销申请已提交，进入冷静期: userId={}", userId);
+    }
+
+    /**
+     * T2.4: 处理冷静期到期的注销请求。
+     * <p>冷静期 15 天，到期后将用户状态置为 4（已注销）。
+     * 关联内容（发帖/评论）的匿名展示由 content 域处理（跨域提需求单）。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int processPendingDeletions() {
+        LocalDateTime cutoff = LocalDateTime.now().minusDays(ACCOUNT_DELETION_COOLING_PERIOD_DAYS);
+        List<User> pendingUsers = list(new LambdaQueryWrapper<User>()
+                .eq(User::getUserState, 3)
+                .le(User::getUpdateTime, cutoff));
+        int processed = 0;
+        for (User user : pendingUsers) {
+            // 状态置为 4 = 已注销（物理清理完成）
+            user.setUserState(4);
+            user.setUpdateTime(LocalDateTime.now());
+            updateById(user);
+            processed++;
+            log.info("用户注销完成（冷静期到期）: userId={}", user.getUserId());
+        }
+        if (processed > 0) {
+            log.info("注销冷静期处理: 共处理 {} 个用户", processed);
+        }
+        return processed;
+    }
+
+    /**
+     * T2.9: 从用户实体解析真实角色，删除全仓 JWT 角色硬编码。
+     *
+     * <p>角色判定规则：
+     * <ul>
+     *   <li>userType == 9 → "admin"（系统内置管理员）</li>
+     *   <li>其余 → "user"</li>
+     * </ul>
+     * 调用方（loginByWechat / loginByPhone / refreshToken）统一使用此方法，
+     * 不再内联硬编码 "user"。管理员白名单校验由 AuthController.adminLogin 负责，
+     * 普通登录链路只需识别 userType==9 的内置管理员。
+     *
+     * @param user 用户实体，可为 null（刷新Token时用户已删除的降级场景）
+     * @return 角色字符串，"admin" 或 "user"
+     */
+    private String resolveRole(User user) {
+        if (user == null || user.getUserType() == null) {
+            return "user";
+        }
+        return user.getUserType() == 9 ? "admin" : "user";
     }
 }

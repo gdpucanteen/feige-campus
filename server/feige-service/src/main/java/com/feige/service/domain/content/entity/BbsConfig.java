@@ -9,7 +9,7 @@ import java.time.LocalDateTime;
 /**
  * 系统配置中心实体
  * 修复审查 #0-2: 从空壳补全为完整的配置管理系统
- * 管理18种配置: firstPage/addTopic/alumniOnly/chatGPT/Adv/QRCode/blindBox/clockIn/
+ * 管理18种配置: firstPage/addTopic/alumniOnly/chatGPT/Adv/QRCode/clockIn/
  * courseSelection/sevenDayCouple/groupShopping/joinGroupChat/annualSummary/
  * urlLink/AppOnLaunch/pageMask 等
  */

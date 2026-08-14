@@ -96,7 +96,20 @@
       "todayActive": "Today's Active",
       "todayRecharge": "Today's Recharge",
       "totalTokens": "Total Tokens",
-      "loadFailed": "Monitor data load failed"
+      "loadFailed": "Monitor data load failed",
+      "alertThreshold": "Alert Thresholds",
+      "thresholdConfig": "Alert Threshold Configuration",
+      "thresholdDesc": "Set warning and critical thresholds for system resources. Alerts will be shown when thresholds are exceeded.",
+      "warnThreshold": "Warning Threshold (%)",
+      "criticalThreshold": "Critical Threshold (%)",
+      "criticalAlert": "Critical alert: System resource usage has exceeded the critical threshold. Immediate action required!",
+      "warningAlert": "Warning: Some system resources have exceeded the warning threshold.",
+      "critical": "Critical",
+      "warning": "Warning",
+      "cpuWarnError": "CPU warning threshold must be less than critical threshold",
+      "memWarnError": "Memory warning threshold must be less than critical threshold",
+      "diskWarnError": "Disk warning threshold must be less than critical threshold",
+      "thresholdSaveSuccess": "Alert thresholds saved successfully"
     },
     "announcement": {
       "manage": "Announcement Management",

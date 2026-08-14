@@ -57,8 +57,8 @@
           <template #header>
             <div class="card-header">
               <span>{{ t('基础配置') }}</span>
-              <el-tag type="success" size="small" v-if="connected">{{ t('已对接微信公众平台') }}</el-tag>
-              <el-tag type="danger" size="small" v-else>{{ t('未连接') }}</el-tag>
+              <el-tag v-if="connected" type="success" size="small">{{ t('已对接微信公众平台') }}</el-tag>
+              <el-tag v-else type="danger" size="small">{{ t('未连接') }}</el-tag>
             </div>
           </template>
           <el-form :model="form" label-width="120px" label-position="right">
@@ -190,6 +190,16 @@ import { miniAppApi } from '@/api'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
+
+interface VersionItem {
+  createTime?: string
+  version?: string
+  status?: string
+  description?: string
+  statusType?: 'primary' | 'success' | 'warning' | 'info' | 'danger'
+  statusText?: string
+}
+
 // 表单数据
 const form = reactive({
   appId: '',
@@ -205,13 +215,13 @@ const form = reactive({
 
 const saving = ref(false)
 const connected = ref(false)
-const accountInfo = ref<Record<string, any>>({})
+const accountInfo = ref<Record<string, unknown>>({})
 const currentVersion = ref('')
 const auditStatus = ref(0) // 0=无 1=审核中 2=审核通过 3=审核驳回
 
-const statusType = computed(() => {
-  const map: Record<number, string> = { 0: 'info', 1: 'warning', 2: 'success', 3: 'danger' }
-  return (map[auditStatus.value] || 'info') as any
+const statusType = computed<'primary' | 'success' | 'warning' | 'danger' | 'info'>(() => {
+  const map: Record<number, 'primary' | 'success' | 'warning' | 'danger' | 'info'> = { 0: 'info', 1: 'warning', 2: 'success', 3: 'danger' }
+  return map[auditStatus.value] || 'info'
 })
 const statusText = computed(() => {
   const map: Record<number, string> = { 0: t('暂无提审'), 1: t('审核中'), 2: t('审核通过'), 3: t('审核驳回') }
@@ -219,7 +229,7 @@ const statusText = computed(() => {
 })
 
 // 版本管理
-const versions = ref<any[]>([])
+const versions = ref<VersionItem[]>([])
 const uploading = ref(false)
 const auditing = ref(false)
 const releasing = ref(false)
@@ -243,6 +253,14 @@ const loadConfig = async () => {
     Object.assign(form, res)
     connected.value = !!(res.appId && res.appSecret)
   } catch { /* 首次无配置 */ }
+  // 域名配置独立加载（后端分开存储）
+  try {
+    const domain = await miniAppApi.getDomain()
+    if (domain.requestDomain) form.requestDomain = domain.requestDomain as string
+    if (domain.uploadDomain) form.uploadDomain = domain.uploadDomain as string
+    if (domain.downloadDomain) form.downloadDomain = domain.downloadDomain as string
+    if (domain.wsDomain) form.wsDomain = domain.wsDomain as string
+  } catch { /* 域名配置可能未设置 */ }
 }
 
 const loadAccountInfo = async () => {
@@ -258,18 +276,34 @@ const loadAccountInfo = async () => {
 const loadVersions = async () => {
   try {
     const res = await miniAppApi.getVersions()
-    versions.value = (res || []).map((v: any) => ({
-      ...v,
-      statusType: v.status === 'release' ? 'success' : v.status === 'audit' ? 'warning' : 'info',
-      statusText: v.status === 'release' ? t('已上线') : v.status === 'audit' ? t('审核中') : v.status === 'trial' ? t('体验版') : t('开发版'),
-    }))
+    versions.value = (res || []).map((v: unknown) => {
+      const item = v as Record<string, unknown>
+      return {
+        ...item,
+        statusType: item.status === 'release' ? 'success' : item.status === 'audit' ? 'warning' : 'info',
+        statusText: item.status === 'release' ? t('已上线') : item.status === 'audit' ? t('审核中') : item.status === 'trial' ? t('体验版') : t('开发版'),
+      } as VersionItem
+    })
   } catch { versions.value = [] }
 }
 
 const handleSave = async () => {
   saving.value = true
   try {
-    await miniAppApi.saveConfig({ ...form })
+    // 基础配置与域名配置分开保存（后端分两个接口）
+    await miniAppApi.saveConfig({
+      appId: form.appId,
+      appSecret: form.appSecret,
+      name: form.name,
+      description: form.description,
+      originalId: form.originalId,
+    })
+    await miniAppApi.setDomain({
+      requestDomain: form.requestDomain,
+      uploadDomain: form.uploadDomain,
+      downloadDomain: form.downloadDomain,
+      wsDomain: form.wsDomain,
+    })
     ElMessage.success(t('配置已保存'))
     connected.value = !!(form.appId && form.appSecret)
   } catch { ElMessage.error(t('保存失败')) } finally { saving.value = false }

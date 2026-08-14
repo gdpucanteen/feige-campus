@@ -28,10 +28,20 @@ import { errandApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
+interface ErrandListItem {
+  orderId: string
+  orderTitle: string
+  orderCost: number
+  orderContent: string
+  orderStartPlace: string
+  orderEndPlace: string
+  orderState: number
+}
+
 const { t } = useI18n()
 const auth = useAuthStore()
 
-const list = ref<any[]>([])
+const list = ref<ErrandListItem[]>([])
 const page = ref(1)
 const hasMore = ref(true)
 const loading = ref(false)
@@ -41,7 +51,7 @@ const loadData = async (p: number) => {
   if (loading.value) return
   loading.value = true
   try {
-    const res = await errandApi.list({ page: p, pageSize: 10, schoolId: auth.schoolId }) as { list: typeof list.value; hasMore: boolean }
+    const res = await errandApi.list({ page: p, pageSize: 10, schoolId: auth.schoolId }) as unknown as { list: ErrandListItem[]; hasMore: boolean }
     list.value = p === 1 ? res.list : [...list.value, ...res.list]
     hasMore.value = res.hasMore; page.value = p
   } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) } finally { loading.value = false }

@@ -98,14 +98,10 @@ jobs:
         uses: azure/k8s-deploy@v5
         with:
           namespace: feige-prod
+          # G-1修复: 使用 Kustomize 而非逐个列出 manifest，
+          # 确保所有 base 资源（含 network-policy/backup-cronjob）一致部署
           manifests: |
-            k8s/base/namespace.yaml
-            k8s/base/backend-configmap.yaml
-            k8s/base/backend-secret.yaml
-            k8s/base/backend-deployment.yaml
-            k8s/base/backend-hpa.yaml
-            k8s/base/admin-deployment.yaml
-            k8s/base/ingress.yaml
+            k8s/overlays/staging
           images: |
             ghcr.io/owner/feige-backend:${{ needs.build-and-push.outputs.image-tag }}
             ghcr.io/owner/feige-admin:latest
@@ -140,14 +136,10 @@ jobs:
         uses: azure/k8s-deploy@v5
         with:
           namespace: feige-prod
+          # G-1修复: 使用 Kustomize 而非逐个列出 manifest，
+          # 确保所有 base 资源（含 network-policy/backup-cronjob/canary）一致部署
           manifests: |
-            k8s/base/namespace.yaml
-            k8s/base/backend-configmap.yaml
-            k8s/base/backend-secret.yaml
-            k8s/base/backend-deployment.yaml
-            k8s/base/backend-hpa.yaml
-            k8s/base/admin-deployment.yaml
-            k8s/base/ingress.yaml
+            k8s/overlays/production
           images: |
             ghcr.io/owner/feige-backend:${{ needs.build-and-push.outputs.image-tag }}
             ghcr.io/owner/feige-admin:latest

@@ -135,7 +135,9 @@ public class DynamicPayConfigManager {
 
                 // 修复: 清理所有临时文件（包括classpath来源的），防止临时文件泄漏
                 if (isTempFile) {
-                    try { Files.deleteIfExists(Path.of(privateKeyPath)); } catch (Exception ignored) {}
+                    try { Files.deleteIfExists(Path.of(privateKeyPath)); } catch (Exception delEx) {
+                        log.warn("清理临时私钥文件失败: path={}, err={}", privateKeyPath, delEx.getMessage());
+                    }
                 }
             } catch (Exception e) {
                 log.error("微信支付SDK初始化失败: {}", e.getMessage(), e);

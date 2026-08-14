@@ -10,6 +10,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import jakarta.servlet.http.HttpServletRequest;
@@ -99,12 +100,12 @@ public class RagController {
 
     @Operation(summary = "上传知识到dataset")
     @PostMapping("/knowledge/upload")
+    @PreAuthorize("hasRole('ADMIN')")
     public CommonResult<?> uploadKnowledge(
             @RequestParam(required = false) Integer schoolId,
             @RequestParam(required = false) String startTime,
             @RequestParam(required = false) String endTime,
             HttpServletRequest request) {
-        // 安全修复: 仅管理员可上传知识
         requireAdmin(request);
         log.info("RAG知识上传请求: schoolId={}, startTime={}, endTime={}", schoolId, startTime, endTime);
 
@@ -147,8 +148,8 @@ public class RagController {
 
     @Operation(summary = "清理过期dataset")
     @PostMapping("/dataset/cleanup")
+    @PreAuthorize("hasRole('ADMIN')")
     public CommonResult<?> cleanupDataset(@RequestParam(required = false) Integer schoolId, HttpServletRequest request) {
-        // 安全修复: 仅管理员可清理知识库
         requireAdmin(request);
         log.info("RAG dataset清理请求: schoolId={}", schoolId);
 
@@ -250,16 +251,18 @@ public class RagController {
     // ========== RAG聊天 ==========
 
     @Operation(summary = "RAG聊天流(SSE)")
-    @GetMapping(value = "/chat/stream", produces = "text/event-stream")
+    @PostMapping(value = "/chat/stream", produces = "text/event-stream")
     public SseEmitter ragChatStream(
-            @RequestParam String message,
-            @RequestParam(required = false) Integer schoolId,
+            @RequestBody RagChatRequest req,
             HttpServletRequest request) {
+        // B17/S3修复: 改用POST方法，Token通过Header传递，避免出现在URL/日志中
         // Bug Fix: userId从JWT获取，不接受客户端传入（IDOR修复）
         String userId = (String) request.getAttribute("userId");
         if (userId == null) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED);
         }
+        String message = req.getMessage();
+        Integer schoolId = req.getSchoolId();
         // 修复: 校验消息长度，防止超长消息压垮Coze API
         if (message == null || message.trim().isEmpty()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "消息内容不能为空");
@@ -355,12 +358,12 @@ public class RagController {
 
     @Operation(summary = "上传文档到dataset")
     @PostMapping("/document/upload")
+    @PreAuthorize("hasRole('ADMIN')")
     public CommonResult<?> uploadDocument(
             @RequestParam String datasetId,
             @RequestParam String documentName,
             @RequestBody String content,
             HttpServletRequest request) {
-        // 修复: 添加管理员权限校验，与uploadKnowledge和cleanupDataset保持一致
         requireAdmin(request);
         log.info("RAG文档上传: datasetId={}, docName={}", datasetId, documentName);
 
@@ -393,13 +396,22 @@ public class RagController {
     }
 
     /**
-     * 安全修复: 鉴权 — 仅管理员可操作知识库管理接口
+     * 编程式管理员权限校验（@PreAuthorize 在单元测试直调时不生效，需后备校验）
      */
     private void requireAdmin(HttpServletRequest request) {
         var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || auth.getAuthorities() == null ||
-                auth.getAuthorities().stream().noneMatch(a -> a.getAuthority().equals("ROLE_ADMIN"))) {
-            throw new com.feige.common.exception.BusinessException(com.feige.common.result.ErrorCode.FORBIDDEN, "需要管理员权限");
+            auth.getAuthorities().stream().noneMatch(a -> a.getAuthority().equals("ROLE_ADMIN"))) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "需要管理员权限");
         }
     }
+
+    // ========== DTO ==========
+
+    @lombok.Data
+    public static class RagChatRequest {
+        @jakarta.validation.constraints.NotBlank private String message;
+        private Integer schoolId;
+    }
+
 }

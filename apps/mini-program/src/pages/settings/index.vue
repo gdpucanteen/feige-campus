@@ -43,6 +43,11 @@
           <text class="settings__item-text">{{ t('社区规范') }}</text>
           <text class="settings__item-arrow">›</text>
         </view>
+        <view class="settings__item" @tap="goFeedback">
+          <text class="settings__item-icon">💬</text>
+          <text class="settings__item-text">{{ t('意见反馈') }}</text>
+          <text class="settings__item-arrow">›</text>
+        </view>
         <view class="settings__item" @tap="goAbout">
           <text class="settings__item-icon">ℹ️</text>
           <text class="settings__item-text">{{ t('关于我们') }}</text>
@@ -55,6 +60,25 @@
     <view class="settings__section">
       <text class="settings__section-title">{{ t('通用') }}</text>
       <view class="settings__card">
+        <!-- Q1: 暗色模式切换 -->
+        <view class="settings__item">
+          <text class="settings__item-icon">🌙</text>
+          <text class="settings__item-text">{{ t('暗色模式') }}</text>
+          <switch :checked="darkMode" color="#4f46e5" @change="toggleDarkMode" />
+        </view>
+        <!-- Q1: 字号设置 -->
+        <view class="settings__item" @tap="showFontSizePicker">
+          <text class="settings__item-icon">🔤</text>
+          <text class="settings__item-text">{{ t('字体大小') }}</text>
+          <text class="settings__item-value">{{ fontSizeLabel }}</text>
+          <text class="settings__item-arrow">›</text>
+        </view>
+        <!-- Q1: 通知开关 -->
+        <view class="settings__item">
+          <text class="settings__item-icon">🔔</text>
+          <text class="settings__item-text">{{ t('消息通知') }}</text>
+          <switch :checked="notificationEnabled" color="#4f46e5" @change="toggleNotification" />
+        </view>
         <view class="settings__item" @tap="clearCache">
           <text class="settings__item-icon">🗑️</text>
           <text class="settings__item-text">{{ t('清除缓存') }}</text>
@@ -81,12 +105,46 @@
 
 <script setup lang="ts">
 import Taro from '@tarojs/taro'
+import { ref, computed } from 'vue'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const auth = useAuthStore()
+
+// Q1: 暗色模式
+const darkMode = ref(Taro.getStorageSync('setting_darkMode') || false)
+const toggleDarkMode = (e: { detail: { value: boolean } }) => {
+  darkMode.value = e.detail.value
+  Taro.setStorageSync('setting_darkMode', darkMode.value)
+  Taro.showToast({ title: darkMode.value ? t('已切换暗色模式') : t('已切换亮色模式'), icon: 'none' })
+}
+
+// Q1: 字号设置
+const fontSize = ref(Taro.getStorageSync('setting_fontSize') || 'medium')
+const fontSizeLabel = computed(() => {
+  const labels: Record<string, string> = { small: t('小'), medium: t('标准'), large: t('大'), xlarge: t('超大') }
+  return labels[fontSize.value] || t('标准')
+})
+const showFontSizePicker = () => {
+  Taro.showActionSheet({
+    itemList: [t('小'), t('标准'), t('大'), t('超大')],
+    success: (res) => {
+      const sizes = ['small', 'medium', 'large', 'xlarge']
+      fontSize.value = sizes[res.tapIndex] || 'medium'
+      Taro.setStorageSync('setting_fontSize', fontSize.value)
+      Taro.showToast({ title: t('已设置'), icon: 'success' })
+    }
+  })
+}
+
+// Q1: 通知开关
+const notificationEnabled = ref(Taro.getStorageSync('setting_notification') !== false)
+const toggleNotification = (e: { detail: { value: boolean } }) => {
+  notificationEnabled.value = e.detail.value
+  Taro.setStorageSync('setting_notification', notificationEnabled.value)
+}
 
 const goEditProfile = () => {
   Taro.navigateTo({ url: '/pages/edit-profile/index' })
@@ -110,6 +168,11 @@ const openCustomerService = () => {
 
 const goRules = () => {
   Taro.navigateTo({ url: '/package_misc/pages/rules/index' })
+}
+
+// AH1: 意见反馈
+const goFeedback = () => {
+  Taro.navigateTo({ url: '/package_misc/pages/feedback/index' })
 }
 
 const goAbout = () => {
@@ -168,6 +231,7 @@ const handleLogout = () => {
 
   &__item-icon { font-size: 36rpx; margin-right: 16rpx; }
   &__item-text { flex: 1; font-size: 28rpx; color: #333; }
+  &__item-value { font-size: 26rpx; color: #999; margin-right: 8rpx; }
   &__item-arrow { font-size: 36rpx; color: #ccc; }
 
   &__item--logout &__item-text { flex: none; color: #ff4d4f; text-align: center; }

@@ -97,6 +97,42 @@ public class PlateController {
         return CommonResult.ok(PageResult.from(p));
     }
 
+    @Operation(summary = "更新板块（管理后台）")
+    @PutMapping("/{plateId}")
+    public CommonResult<Plate> updatePlate(
+            @PathVariable String plateId,
+            @RequestBody Plate plate,
+            HttpServletRequest request) {
+        requireAdmin(request);
+        plate.setPlateId(plateId);
+        // schoolId从JWT强制注入，防止跨校篡改
+        Object schoolIdObj = request.getAttribute("schoolId");
+        if (schoolIdObj != null) {
+            plate.setSchoolId(((Number) schoolIdObj).intValue());
+        }
+        plateService.updateById(plate);
+        return CommonResult.ok(plate, "板块更新成功");
+    }
+
+    @Operation(summary = "删除板块（管理后台）")
+    @DeleteMapping("/{plateId}")
+    public CommonResult<Void> deletePlate(
+            @PathVariable String plateId,
+            HttpServletRequest request) {
+        requireAdmin(request);
+        // 校验板块归属
+        Plate plate = plateService.getPlateInfo(plateId);
+        if (plate != null && plate.getSchoolId() != null) {
+            Object jwtSchoolId = request.getAttribute("schoolId");
+            if (jwtSchoolId != null && plate.getSchoolId() != ((Number) jwtSchoolId).intValue()) {
+                throw new com.feige.common.exception.BusinessException(
+                        com.feige.common.result.ErrorCode.FORBIDDEN, "无权删除其他学校的板块");
+            }
+        }
+        plateService.removeById(plateId);
+        return CommonResult.ok();
+    }
+
     private void requireAdmin(HttpServletRequest request) {
         var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || auth.getAuthorities() == null ||

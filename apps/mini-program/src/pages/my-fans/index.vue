@@ -58,7 +58,14 @@ import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const auth = useAuthStore()
-const fansList = ref<Record<string, any>[]>([])
+interface FanItem {
+  userId: string
+  nickName?: string
+  headimgUrl?: string
+  introduction?: string
+}
+
+const fansList = ref<FanItem[]>([])
 const loading = ref(true)
 const page = ref(1)
 const hasMore = ref(true)
@@ -79,7 +86,7 @@ const loadData = async (isLoadMore = false) => {
   if (!isLoadMore) { page.value = 1; loading.value = true }
   try {
     const res = await userApi.getFollowers(auth.user?.id || '', page.value, 20)
-    const records = (res?.list || []) as Record<string, any>[]
+    const records = (res?.list || []) as FanItem[]
     if (isLoadMore) {
       fansList.value = [...fansList.value, ...records]
     } else {
@@ -94,12 +101,13 @@ const loadData = async (isLoadMore = false) => {
   }
 }
 
-const handleBanFollowChange = async (e: any) => {
+const handleBanFollowChange = async (e: Event) => {
+  const detail = (e as unknown as { detail: { value: boolean } }).detail
   try {
-    await userApi.setBanFollow(e.detail.value ? 1 : 0)
-    banFollow.value = e.detail.value
+    await userApi.setBanFollow(detail.value ? 1 : 0)
+    banFollow.value = detail.value
     Taro.showToast({
-      title: e.detail.value ? t('已禁止其他用户关注你') : t('现在其他用户可以关注你了'),
+      title: detail.value ? t('已禁止其他用户关注你') : t('现在其他用户可以关注你了'),
       icon: 'none',
     })
   } catch {

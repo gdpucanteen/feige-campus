@@ -44,7 +44,7 @@
 2. **S5443** - `DynamicPayConfigManager.java` 公开可写临时文件目录 (×2)
 3. **S4502** - `SecurityConfig.java` 禁用 CSRF 保护
 4. **S2245** - `UserServiceImpl.java` 验证码使用伪随机数 (ThreadLocalRandom)
-5. **S2245** - `SocialFeatureServiceImpl.java` 盲盒随机使用伪随机数
+5. **S2245** - `SocialFeatureServiceImpl.java` 盲盒随机使用伪随机数（盲盒功能已整体下线，代码已删除）
 6. **S2245** - `ExamineQuestionController.java` 题目随机使用伪随机数
 
 **BLOCKER 问题**：
@@ -91,7 +91,7 @@
 4. **UserServiceImpl.java** (S2245 - 验证码随机数)
    - `ThreadLocalRandom` 改为 `SecureRandom` 生成验证码
 
-5. **SocialFeatureServiceImpl.java** (S2245 - 盲盒/抽奖随机)
+5. **SocialFeatureServiceImpl.java** (S2245 - 抽奖随机，盲盒已下线)
    - 添加 `@SuppressWarnings("java:S2245")` 注解（非安全敏感场景）
 
 6. **ExamineQuestionController.java** (S2245 - 题目随机)

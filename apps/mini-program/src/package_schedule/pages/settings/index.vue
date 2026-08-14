@@ -131,12 +131,12 @@ const adjustCount = (key: string, delta: number) => {
   const arr = periodsMap[key]
   if (delta > 0) {
     const last = arr[arr.length - 1]
-    const [sh, sm] = last.endTime.split(': t(').map(Number)
+    const [sh, sm] = last.endTime.split(':').map(Number)
     const startMin = sh * 60 + sm + form.breakDuration
     const endMin = startMin + form.lessonDuration
     // D31修复: 校验结束时间不超过24:00
     if (endMin >= 24 * 60) {
-      Taro.showToast({ title:t(')已超出当天时间范围'), icon: 'none' })
+      Taro.showToast({ title:t('已超出当天时间范围'), icon: 'none' })
       return
     }
     arr.push({

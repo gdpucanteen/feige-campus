@@ -139,4 +139,28 @@ class ErrandOrderServiceIntegrationTest {
         assertThrows(BusinessException.class,
                 () -> errandOrderService.acceptErrand(order.getId(), "rider-008"));
     }
+
+    @Test
+    @DisplayName("集成测试: 已接单状态下不能再次接单")
+    @Transactional
+    void acceptErrand_alreadyAccepted_throwsException() {
+        ErrandOrder order = errandOrderService.publishErrand(buildOrder("publisher-009"));
+        errandOrderService.acceptErrand(order.getId(), "rider-009");
+
+        // 已接单状态下再次接单应抛异常
+        assertThrows(BusinessException.class,
+                () -> errandOrderService.acceptErrand(order.getId(), "rider-009b"));
+    }
+
+    @Test
+    @DisplayName("集成测试: 骑手不能取消他人订单")
+    @Transactional
+    void cancelErrand_byRider_throwsException() {
+        ErrandOrder order = errandOrderService.publishErrand(buildOrder("publisher-010"));
+        errandOrderService.acceptErrand(order.getId(), "rider-010");
+
+        // 骑手不能取消订单
+        assertThrows(BusinessException.class,
+                () -> errandOrderService.cancelErrand(order.getId(), "rider-010"));
+    }
 }

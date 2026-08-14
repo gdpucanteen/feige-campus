@@ -1,7 +1,7 @@
 package com.feige.web.controller.internal;
 
-import com.feige.api.client.ErrandInternalClient;
-import com.feige.api.dto.ErrandOrderDTO;
+import com.feige.common.api.client.ErrandInternalClient;
+import com.feige.common.api.dto.ErrandOrderDTO;
 import com.feige.service.domain.errand.entity.ErrandOrder;
 import com.feige.service.domain.errand.service.ErrandOrderService;
 import lombok.RequiredArgsConstructor;
@@ -9,7 +9,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
 /**
- * Errand 服务内部 API — 供其他微服务通过 Feign 调用
+ * Errand 服务内部 API — 供同应用内其他模块调用
  */
 @Slf4j
 @RestController

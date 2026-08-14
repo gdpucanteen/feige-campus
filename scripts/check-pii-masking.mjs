@@ -81,7 +81,6 @@ function scanJavaFile(filePath, results) {
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
-    const lowerLine = line.toLowerCase()
 
     // P3-05 修复: 跳过导入操作（不是导出，不应报 PII 泄露）
     if (IMPORT_INDICATORS.test(line)) continue

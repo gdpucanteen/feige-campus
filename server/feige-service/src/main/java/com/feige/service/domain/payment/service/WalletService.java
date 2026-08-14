@@ -36,10 +36,17 @@ public interface WalletService {
     void adjustBalance(String userId, BigDecimal amount, String description, String operatorId);
 
     /**
-     * 2.2修复: 内部余额入账（无ADMIN权限要求，供支付回调等系统内部调用使用）
-     * 与adjustBalance的区别: changeType=5(充值入账)而非4(管理员调整)，日志标记为系统操作
+     * P1-T1.5: 内部余额入账（写入用户通用钱包，不再寄生骑手表）
+     * 供支付回调/二手放款/赞赏结算等系统内部调用使用
+     * @param source 来源标记: SYSTEM_PAY_CALLBACK/SECONDHAND_ESCROW/ADMIRE_SETTLE
      */
     void addBalanceInternal(String userId, BigDecimal amount, String description, String source);
+
+    /**
+     * P1-T1.4: 骑手余额退回（写入骑手余额表，用于提现失败回滚）
+     * 与 addBalanceInternal 的区别: 此方法写入 ErrandRider.balance，专门用于骑手提现失败退回
+     */
+    void restoreRiderBalance(String userId, BigDecimal amount, String description);
 
     /**
      * 任务#19: 骑手收益排行榜

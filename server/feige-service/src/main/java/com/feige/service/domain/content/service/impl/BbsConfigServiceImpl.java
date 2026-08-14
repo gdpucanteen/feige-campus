@@ -7,6 +7,7 @@ import com.feige.service.domain.content.mapper.BbsConfigMapper;
 import com.feige.service.domain.content.service.BbsConfigService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -22,16 +23,33 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class BbsConfigServiceImpl extends ServiceImpl<BbsConfigMapper, BbsConfig> implements BbsConfigService {
 
-    private final ObjectMapper objectMapper = new ObjectMapper();
-    
-    /** 内存缓存: key = schoolId:configKey → configValue */
-    private final Map<String, String> cache = new ConcurrentHashMap<>();
+    private final ObjectMapper objectMapper;
+
+    /** null 值的哨兵占位（ConcurrentHashMap 不允许 null value） */
+    private static final String NULL_SENTINEL = "__NULL__";
+
+    /**
+     * 合并缓存条目 — 将 value 和 timestamp 封装在单一对象中，
+     * 避免双 Map 读写时的原子性问题。
+     */
+    private static final class CacheEntry {
+        final String value;
+        final long timestamp;
+
+        CacheEntry(String value, long timestamp) {
+            this.value = value;
+            this.timestamp = timestamp;
+        }
+    }
+
+    /** 内存缓存: key = schoolId:configKey → CacheEntry (value + timestamp) */
+    private final Map<String, CacheEntry> cache = new ConcurrentHashMap<>();
 
     /** 缓存过期时间(毫秒) */
     private static final long CACHE_TTL = 5 * 60 * 1000; // 5分钟
-    private final Map<String, Long> cacheTimestamps = new ConcurrentHashMap<>();
 
     /** 上次清理时间 */
     private volatile long lastCleanupTime = 0;
@@ -54,9 +72,6 @@ public class BbsConfigServiceImpl extends ServiceImpl<BbsConfigMapper, BbsConfig
         return config;
     }
 
-    /** null 值的哨兵占位（ConcurrentHashMap 不允许 null value） */
-    private static final String NULL_SENTINEL = "__NULL__";
-
     @Override
     public String getConfigValue(String configKey, Long schoolId) {
         // 定期清理过期缓存条目，防止内存泄漏
@@ -68,20 +83,18 @@ public class BbsConfigServiceImpl extends ServiceImpl<BbsConfigMapper, BbsConfig
 
         String cacheKey = (schoolId != null ? schoolId : 0) + ":" + configKey;
         
-        // 检查缓存
-        Long cachedAt = cacheTimestamps.get(cacheKey);
-        if (cachedAt != null && now - cachedAt < CACHE_TTL) {
-            String cachedValue = cache.get(cacheKey);
+        // 检查缓存 — 单次原子读取，避免双 Map 不一致
+        CacheEntry entry = cache.get(cacheKey);
+        if (entry != null && now - entry.timestamp < CACHE_TTL) {
             // 哨兵值转回 null
-            return NULL_SENTINEL.equals(cachedValue) ? null : cachedValue;
+            return NULL_SENTINEL.equals(entry.value) ? null : entry.value;
         }
         
         BbsConfig config = getConfig(configKey, schoolId);
         String value = config != null ? config.getConfigValue() : null;
         
-        // 更新缓存 (修复: ConcurrentHashMap 不允许 null value，用哨兵占位)
-        cache.put(cacheKey, value != null ? value : NULL_SENTINEL);
-        cacheTimestamps.put(cacheKey, now);
+        // 更新缓存 — 原子写入 value + timestamp
+        cache.put(cacheKey, new CacheEntry(value != null ? value : NULL_SENTINEL, now));
         
         return value;
     }
@@ -131,10 +144,9 @@ public class BbsConfigServiceImpl extends ServiceImpl<BbsConfigMapper, BbsConfig
             save(existing);
         }
         
-        // 清除缓存
+        // 清除缓存 — 单次 remove 即可（不再需要双 Map 清理）
         String cacheKey = actualSchoolId + ":" + configKey;
         cache.remove(cacheKey);
-        cacheTimestamps.remove(cacheKey);
         
         log.info("配置已更新: key={}, schoolId={}", configKey, actualSchoolId);
         return existing;
@@ -178,14 +190,9 @@ public class BbsConfigServiceImpl extends ServiceImpl<BbsConfigMapper, BbsConfig
      */
     private void cleanupExpiredCacheEntries(long now) {
         try {
-            // 遍历时间戳Map，移除过期条目
-            cacheTimestamps.entrySet().removeIf(entry -> {
-                if (now - entry.getValue() > CACHE_TTL) {
-                    cache.remove(entry.getKey());
-                    return true;
-                }
-                return false;
-            });
+            cache.entrySet().removeIf(entry ->
+                now - entry.getValue().timestamp > CACHE_TTL
+            );
         } catch (Exception e) {
             log.warn("缓存清理异常: {}", e.getMessage());
         }

@@ -37,13 +37,13 @@ public class AdminSchoolController {
     ) {
         Page<School> p = new Page<>(page, pageSize);
         if (keyword != null && !keyword.isBlank()) {
-            schoolService.lambdaQuery()
+            p = schoolService.lambdaQuery()
                     .like(School::getSchoolName, keyword)
                     .or()
                     .like(School::getAppId, keyword)
                     .page(p);
         } else {
-            schoolService.page(p);
+            p = schoolService.page(p);
         }
         return CommonResult.ok(PageResult.from(p));
     }
@@ -56,6 +56,7 @@ public class AdminSchoolController {
 
     @Operation(summary = "创建学校")
     @PostMapping
+    @com.feige.web.security.RateLimit(key = "user", limit = 5, window = 300, name = "admin-school-create")
     public CommonResult<School> create(@RequestBody School school) {
         if (school.getSchoolName() == null || school.getSchoolName().isBlank()) {
             return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "学校名称不能为空");
@@ -67,6 +68,7 @@ public class AdminSchoolController {
 
     @Operation(summary = "更新学校信息")
     @PutMapping("/{schoolId}")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-school-update")
     public CommonResult<Void> update(@PathVariable Integer schoolId, @RequestBody School school) {
         School existing = schoolService.getById(schoolId);
         if (existing == null) {
@@ -80,6 +82,7 @@ public class AdminSchoolController {
 
     @Operation(summary = "删除学校")
     @DeleteMapping("/{schoolId}")
+    @com.feige.web.security.RateLimit(key = "user", limit = 5, window = 300, name = "admin-school-delete")
     public CommonResult<Void> delete(@PathVariable Integer schoolId) {
         School existing = schoolService.getById(schoolId);
         if (existing == null) {

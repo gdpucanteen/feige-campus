@@ -1,0 +1,27 @@
+{
+    "trade": {
+        "publish": "商品を出品",
+        "buy": "購入",
+        "sold": "売り切れ",
+        "price": "価格",
+        "condition": "状態",
+        "description": "商品説明",
+        "contactSeller": "出品者に連絡",
+        "new": "新品",
+        "likeNew": "ほぼ新品",
+        "used": "使用感あり",
+        "manage": "中古取引",
+        "searchProduct": "商品を検索",
+        "browse": "閲覧",
+        "stateOnSale": "販売中",
+        "stateReserved": "予約済み",
+        "stateSold": "売り切れ",
+        "stateOffline": "非表示",
+        "noData": "中古取引記録がありません",
+        "takeDown": "非表示",
+        "putUp": "表示",
+        "stateChangeConfirm": "商品を{action}しますか",
+        "actionConfirm": "確認",
+        "@review": "needs-native-review"
+    }
+}

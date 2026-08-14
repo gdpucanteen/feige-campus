@@ -24,6 +24,13 @@ export default tseslint.config(
       '**/.turbo/**',
       '**/coverage/**',
       '**/*.d.ts',
+      // 后端 Java 工程由独立门禁（Maven/SpotBugs）管控，前端 ESLint 不扫描
+      'server/**',
+      '**/target/**',
+      // IDE/工具生成物与根目录临时调试文件
+      '.qoder/**',
+      'test-hook.ts',
+      'test-import.ts',
       'apps/admin/dist/**',
       'apps/mini-program/dist/**',
     ],
@@ -98,6 +105,43 @@ export default tseslint.config(
         __filename: 'readonly',
         exports: 'readonly',
       },
+    },
+  },
+
+  // Node.js 脚本目录: 根 scripts/、各 package 与 app 的 scripts/ 及根配置文件
+  {
+    files: [
+      'scripts/**/*.mjs',
+      'scripts/**/*.cjs',
+      'packages/*/scripts/**',
+      'apps/*/scripts/**',
+      'eslint.config.js',
+      '**/vite.config.js',
+      '**/playwright.config.ts',
+    ],
+    languageOptions: {
+      globals: {
+        process: 'readonly',
+        require: 'readonly',
+        module: 'readonly',
+        exports: 'readonly',
+        __dirname: 'readonly',
+        __filename: 'readonly',
+        Buffer: 'readonly',
+        URL: 'readonly',
+      },
+    },
+    rules: {
+      // 脚本文件使用 console 输出进度/日志是正常的
+      'no-console': 'off',
+    },
+  },
+
+  // CommonJS 脚本（.cjs）天然使用 require，豁免 no-require-imports（文件级 override）
+  {
+    files: ['**/*.cjs'],
+    rules: {
+      '@typescript-eslint/no-require-imports': 'off',
     },
   },
 

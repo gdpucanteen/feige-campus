@@ -228,12 +228,12 @@ class CommentServiceUnitTest extends MybatisPlusTestBase {
 
             when(commentMapper.selectById("comment001")).thenReturn(comment);
             // BUG-P2-2: Mock Lua脚本返回 1 (新增点赞)
-            when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(1L);
+            when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any())).thenReturn(1L);
             doReturn(true).when(commentService).update(any(Wrapper.class));
 
             assertDoesNotThrow(() -> commentService.likeComment("comment001", "user001", true));
 
-            verify(redisTemplate).execute(any(RedisScript.class), anyList(), any());
+            verify(redisTemplate).execute(any(RedisScript.class), anyList(), any(), any());
             verify(redisTemplate).expire(eq("feige:comment:like:comment001"), any());
             verify(commentService).update(any(Wrapper.class));
         }
@@ -247,7 +247,7 @@ class CommentServiceUnitTest extends MybatisPlusTestBase {
 
             when(commentMapper.selectById("comment001")).thenReturn(comment);
             // Lua脚本返回 2 (已在目标状态, 无变化)
-            when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(2L);
+            when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any())).thenReturn(2L);
 
             commentService.likeComment("comment001", "user001", true);
 
@@ -263,7 +263,7 @@ class CommentServiceUnitTest extends MybatisPlusTestBase {
 
             when(commentMapper.selectById("comment001")).thenReturn(comment);
             // Lua脚本返回 0 (取消点赞)
-            when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(0L);
+            when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any())).thenReturn(0L);
             doReturn(true).when(commentService).update(any(Wrapper.class));
 
             commentService.likeComment("comment001", "user001", false);
@@ -279,7 +279,7 @@ class CommentServiceUnitTest extends MybatisPlusTestBase {
             comment.setUpNum(0);
 
             when(commentMapper.selectById("comment001")).thenReturn(comment);
-            when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(2L);
+            when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any())).thenReturn(2L);
 
             commentService.likeComment("comment001", "user001", false);
 
@@ -294,7 +294,7 @@ class CommentServiceUnitTest extends MybatisPlusTestBase {
             comment.setUpNum(0);
 
             when(commentMapper.selectById("comment001")).thenReturn(comment);
-            when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(null);
+            when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any())).thenReturn(null);
 
             commentService.likeComment("comment001", "user001", true);
 

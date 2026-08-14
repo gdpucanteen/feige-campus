@@ -1,0 +1,34 @@
+{
+    "errand": {
+        "create": "お使い依頼を投稿",
+        "accept": "受注",
+        "complete": "完了",
+        "cancel": "キャンセル",
+        "title": "お使いタイトル",
+        "description": "説明",
+        "reward": "報酬",
+        "pickupLocation": "受取場所",
+        "deliveryLocation": "配達場所",
+        "status": {
+            "pending": "受注待ち",
+            "accepted": "受注済み",
+            "completed": "完了",
+            "cancelled": "キャンセル済み"
+        },
+        "noRider": "現在受け手がいません。しばらくお待ちください",
+        "dispatching": "受け手をマッチング中...",
+        "manage": "お使い管理",
+        "searchOrder": "注文を検索",
+        "cost": "費用",
+        "statePending": "受注待ち",
+        "stateAccepted": "受注済み",
+        "stateInProgress": "進行中",
+        "stateCompleted": "完了",
+        "stateCancelled": "キャンセル済み",
+        "stateAppealing": "申し立て中",
+        "noData": "お使い注文がありません",
+        "completeConfirm": "この注文を完了しますか？",
+        "cancelConfirm": "この注文をキャンセルしますか？",
+        "@review": "needs-native-review"
+    }
+}

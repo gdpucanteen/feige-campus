@@ -36,10 +36,20 @@ import { contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
+interface SchoolItem {
+  schoolId?: number
+  id?: number
+  schoolName?: string
+  name?: string
+  logo?: string
+  province?: string
+  city?: string
+}
+
 const { t } = useI18n()
 const auth = useAuthStore()
 const keyword = ref('')
-const list = ref<Record<string, any>[]>([])
+const list = ref<SchoolItem[]>([])
 const loading = ref(true)
 const selectedId = ref(auth.schoolId)
 
@@ -49,7 +59,7 @@ const loadSchools = async () => {
   loading.value = true
   try {
     const res = await contentApi.getSchools()
-    list.value = (res || []) as Record<string, any>[]
+    list.value = (res || []) as SchoolItem[]
   } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }
   finally { loading.value = false }
 }
@@ -58,11 +68,11 @@ const search = async () => {
   if (!keyword.value) { loadSchools(); return }
   try {
     const res = await contentApi.searchSchool(auth.schoolId.toString(), keyword.value)
-    list.value = (res || []) as Record<string, any>[]
+    list.value = (res || []) as SchoolItem[]
   } catch { Taro.showToast({ title: t('搜索失败'), icon: 'none' }) }
 }
 
-const selectSchool = (school: Record<string, any>) => {
+const selectSchool = (school: SchoolItem) => {
   const id = school.schoolId || school.id
   const name = school.schoolName || school.name
   // 通过 eventCenter 通知广场页刷新

@@ -120,7 +120,7 @@ const fetchUsers = async (params: { page: number; pageSize: number; keyword?: st
 
 const handleStateChange = async (row: TableRecord) => {
   const newState = row.userState === 2 ? 0 : 2
-  await ElMessageBox.confirm(`确定要${newState === 2 ? t(t('封禁')) : t('解封')}用户 "${row.nickName}" 吗？`, '提示', { type: 'warning' })
+  await ElMessageBox.confirm(`确定要${newState === 2 ? t('封禁') : t('解封')}用户 "${row.nickName}" 吗？`, t('提示'), { type: 'warning' })
   await adminApi.updateUserState(row.userId, newState)
   ElMessage.success(t('操作成功'))
   crudRef.value?.refresh()

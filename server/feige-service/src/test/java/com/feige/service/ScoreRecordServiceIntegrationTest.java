@@ -91,4 +91,74 @@ class ScoreRecordServiceIntegrationTest {
         int score = scoreRecordService.getUserScore(userId);
         assertEquals(10, score); // 只计一次
     }
+
+    @Test
+    @DisplayName("集成测试: 不同目标的积分可叠加")
+    @Transactional
+    void addScore_differentTargets_accumulates() {
+        String userId = "integration-test-user-accum";
+        scoreRecordService.addScore(userId, 1, "target-A", 50);
+        scoreRecordService.addScore(userId, 1, "target-B", 50);
+        scoreRecordService.addScore(userId, 2, "target-C", 30);
+
+        int score = scoreRecordService.getUserScore(userId);
+        assertEquals(25, score); // 10 + 10 + 5
+    }
+
+    @Test
+    @DisplayName("集成测试: 积分为0时兑换报异常")
+    @Transactional
+    void redeemScore_zeroBalance_throwsException() {
+        String userId = "integration-test-user-zero";
+        assertThrows(com.feige.common.exception.BusinessException.class,
+                () -> scoreRecordService.redeemScore(userId, 1, "兑换测试"));
+    }
+
+    @Test
+    @DisplayName("集成测试: 兑换后剩余积分正确")
+    @Transactional
+    void redeemScore_partialRedeem_correctRemaining() {
+        String userId = "integration-test-user-partial";
+        scoreRecordService.addScore(userId, 1, "target-p1", 100);
+        scoreRecordService.addScore(userId, 1, "target-p2", 100);
+        // 总计 20 分
+        scoreRecordService.redeemScore(userId, 8, "部分兑换");
+        int remaining = scoreRecordService.getUserScore(userId);
+        assertEquals(12, remaining);
+    }
+
+    @Test
+    @DisplayName("集成测试: actionType=2(评论)积分正确")
+    @Transactional
+    void addScore_commentType_correctScore() {
+        String userId = "integration-test-user-comment";
+        scoreRecordService.addScore(userId, 2, "comment-target-001", 999);
+        int score = scoreRecordService.getUserScore(userId);
+        assertEquals(5, score);
+    }
+
+    @Test
+    @DisplayName("集成测试: 重复兑换不重复扣减(幂等)")
+    @Transactional
+    void redeemScore_idempotent() {
+        String userId = "integration-test-user-redeem-idem";
+        scoreRecordService.addScore(userId, 1, "target-idem", 100);
+        // 总计 10 分
+        scoreRecordService.redeemScore(userId, 3, "兑换1");
+        int remaining1 = scoreRecordService.getUserScore(userId);
+        assertEquals(7, remaining1);
+        // 再次兑换 3 分
+        scoreRecordService.redeemScore(userId, 3, "兑换2");
+        int remaining2 = scoreRecordService.getUserScore(userId);
+        assertEquals(4, remaining2);
+    }
+
+    @Test
+    @DisplayName("集成测试: 新用户积分为0")
+    @Transactional
+    void getUserScore_newUser_zero() {
+        String userId = "brand-new-user-no-score";
+        int score = scoreRecordService.getUserScore(userId);
+        assertEquals(0, score);
+    }
 }

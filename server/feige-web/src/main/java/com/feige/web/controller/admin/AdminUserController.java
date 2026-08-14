@@ -11,6 +11,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
@@ -22,6 +23,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/v1/admin/users")
 @RequiredArgsConstructor
+@PreAuthorize("hasRole('ADMIN')")
 @Tag(name = "管理后台-用户管理", description = "用户管理接口")
 public class AdminUserController {
 
@@ -42,6 +44,7 @@ public class AdminUserController {
     @Operation(summary = "封禁/解封用户")
     @PutMapping("/{userId}/state")
     @Transactional(rollbackFor = Exception.class)
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-update-user-state")
     public CommonResult<Void> updateUserState(
             @PathVariable String userId,
             @RequestParam int state) {

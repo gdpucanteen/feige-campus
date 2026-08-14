@@ -1,6 +1,7 @@
 package com.feige.service.domain.social.entity;
 
 import com.baomidou.mybatisplus.annotation.*;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 import lombok.experimental.Accessors;
 import java.io.Serializable;
@@ -28,6 +29,7 @@ public class SignUpInfo implements Serializable {
     private String name;
 
     @TableField("phone")
+    @JsonIgnore  // T2.8: 报名手机号脱敏 — 防止 PII 在 API 响应中泄露
     private String phone;
 
     @TableField("remark")

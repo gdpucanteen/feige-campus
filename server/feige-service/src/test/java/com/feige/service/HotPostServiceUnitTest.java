@@ -170,4 +170,79 @@ class HotPostServiceUnitTest extends MybatisPlusTestBase {
         List<HotPostLibrary> result = hotPostService.getHotPostLibrary(1);
         assertTrue(result.isEmpty());
     }
+
+    // ==================== getHotPost 边界场景 ====================
+
+    @Test
+    @DisplayName("getHotPost-用户已推送部分热帖: 返回未推送的")
+    void getHotPost_partialPushed_returnsUnpushed() {
+        HotPostLibrary lib1 = new HotPostLibrary();
+        lib1.setContentId("content001");
+        HotPostLibrary lib2 = new HotPostLibrary();
+        lib2.setContentId("content002");
+
+        HotPostUser pushed = new HotPostUser();
+        pushed.setContentId("content001"); // 已推送过content001
+
+        when(hotPostLibraryMapper.selectList(any())).thenReturn(List.of(lib1, lib2));
+        when(hotPostUserMapper.selectList(any())).thenReturn(List.of(pushed)); // 只推送过1个
+        Content content = new Content();
+        content.setContentId("content002");
+        when(contentService.getContentById("content002")).thenReturn(content);
+
+        Content result = hotPostService.getHotPost(1, "user001");
+        assertNotNull(result);
+        assertEquals("content002", result.getContentId());
+        verify(hotPostUserMapper).insert(any(HotPostUser.class));
+    }
+
+    @Test
+    @DisplayName("getHotPost-schoolId为0时正常查询")
+    void getHotPost_schoolIdZero_success() {
+        when(hotPostLibraryMapper.selectList(any())).thenReturn(Collections.emptyList());
+
+        Content result = hotPostService.getHotPost(0, "user001");
+        assertNull(result);
+    }
+
+    // ==================== addHotPost 边界场景 ====================
+
+    @Test
+    @DisplayName("addHotPost-权重为0时正常添加")
+    void addHotPost_zeroWeight_success() {
+        when(hotPostLibraryMapper.selectCount(any())).thenReturn(0L);
+        when(hotPostLibraryMapper.insert(any(HotPostLibrary.class))).thenReturn(1);
+
+        assertDoesNotThrow(() -> hotPostService.addHotPost("content001", 1, 0));
+        verify(hotPostLibraryMapper).insert(any(HotPostLibrary.class));
+    }
+
+    @Test
+    @DisplayName("addHotPost-负权重时仍可添加(无校验)")
+    void addHotPost_negativeWeight_success() {
+        when(hotPostLibraryMapper.selectCount(any())).thenReturn(0L);
+        when(hotPostLibraryMapper.insert(any(HotPostLibrary.class))).thenReturn(1);
+
+        assertDoesNotThrow(() -> hotPostService.addHotPost("content001", 1, -5));
+        verify(hotPostLibraryMapper).insert(any(HotPostLibrary.class));
+    }
+
+    // ==================== getHotPostLibrary 边界场景 ====================
+
+    @Test
+    @DisplayName("getHotPostLibrary-多所学校的热帖库(查指定学校)")
+    void getHotPostLibrary_specificSchool() {
+        HotPostLibrary lib1 = new HotPostLibrary();
+        lib1.setContentId("c1");
+        lib1.setSchoolId(1);
+        HotPostLibrary lib2 = new HotPostLibrary();
+        lib2.setContentId("c2");
+        lib2.setSchoolId(2);
+
+        when(hotPostLibraryMapper.selectList(any())).thenReturn(List.of(lib1)); // 只返回学校1的
+
+        List<HotPostLibrary> result = hotPostService.getHotPostLibrary(1);
+        assertEquals(1, result.size());
+        assertEquals("c1", result.get(0).getContentId());
+    }
 }

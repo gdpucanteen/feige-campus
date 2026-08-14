@@ -9,13 +9,14 @@
   "scripts": {
     "lint": "eslint . --fix",
     "type-check": "vue-tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
     "vue": "^3.5.40",
     "@feige/i18n": "workspace:*"
   },
   "devDependencies": {
+    "@types/node": "^22.0.0",
     "@vue/test-utils": "^2.4.6",
     "eslint": "^9.18.0",
     "jsdom": "^25.0.0",

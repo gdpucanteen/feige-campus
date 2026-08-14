@@ -38,7 +38,7 @@
         <el-button
           type="primary"
           :icon="Plus"
-          @click="showDialog = true"
+          @click="openCreateDialog"
         >{{ t('创建活动') }}</el-button>
       </el-space>
     </div>
@@ -302,6 +302,17 @@ const loadData = async () => {
   }
 }
 
+const openCreateDialog = () => {
+  form.title = ''
+  form.kind = 0
+  form.dateRange = []
+  form.location = ''
+  form.maxCount = 0
+  form.alumniOnly = false
+  form.content = ''
+  showDialog.value = true
+}
+
 const handleCreate = async () => {
   if (!form.title) {
     ElMessage.warning(t('请输入活动名称'))
@@ -328,7 +339,7 @@ const handleCreate = async () => {
 }
 
 const viewDetail = (row: TableRecord) => {
-  ElMessageBox.alert(row.content || t(t('无描述')), row.title || t('活动详情'))
+  ElMessageBox.alert(row.content || t('无描述'), row.title || t('活动详情'))
 }
 
 const viewSignups = async (row: TableRecord) => {

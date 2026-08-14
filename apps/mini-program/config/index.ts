@@ -58,6 +58,15 @@ export default defineConfig(async (merge) => {
             },
           },
         })
+        // 修复: CSS 顺序冲突视为 warning 而非 error，避免构建失败
+        // 多页面共用组件的 CSS 加载顺序不一致是正常现象
+        const miniCssExtractPlugin = chain.plugins.get('miniCssExtractPlugin') || chain.plugins.get('miniCssExtract')
+        if (miniCssExtractPlugin) {
+          miniCssExtractPlugin.tap((args: Record<string, unknown>[]) => {
+            if (args[0]) (args[0] as Record<string, unknown>).ignoreOrder = true
+            return args
+          })
+        }
       },
       subPackages: [
         { root: 'package_errand', pages: ['pages/errand-list/index', 'pages/errand-detail/index', 'pages/errand-publish/index', 'pages/my-orders/index', 'pages/my-center/index'] },
@@ -69,9 +78,13 @@ export default defineConfig(async (merge) => {
         { root: 'package_misc', pages: ['pages/lottery/index', 'pages/reward/index', 'pages/admire/index', 'pages/report/index', 'pages/about/index', 'pages/recharge/index', 'pages/verify/index', 'pages/answer-verify/index', 'pages/hot-posts/index', 'pages/adv-detail/index', 'pages/multi-adv/index', 'pages/webview/index', 'pages/change-school/index', 'pages/group-code/index', 'pages/welfare/index', 'pages/rules/index', 'pages/maintenance/index'] },
       ],
       preloadRule: {
+        // F6优化: 分包预加载策略优化
+        // 原则: 首页只预加载最核心的分包(all网络)，其他页面按需预加载(wifi)
+        // 避免一次性预加载过多分包导致流量浪费和启动卡顿
         'pages/index/index': { network: 'all', packages: ['package_errand', 'package_trade'] },
         'pages/message/index': { network: 'wifi', packages: ['package_ai'] },
-        'pages/mine/index': { network: 'wifi', packages: ['package_schedule', 'package_rating', 'package_cross', 'package_misc'] }
+        // 我的页: 只预加载常用杂项分包，避免一次性下载4个分包导致卡顿
+        'pages/mine/index': { network: 'wifi', packages: ['package_misc', 'package_schedule'] }
       }
     },
     h5: {

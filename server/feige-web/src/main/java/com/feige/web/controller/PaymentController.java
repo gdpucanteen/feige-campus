@@ -11,6 +11,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -21,10 +22,8 @@ import java.math.BigDecimal;
 /**
  * 支付控制器
  *
- * 安全修复（基于改善报告 S1）:
- * - 使用 wechatpay-java SDK 的 NotificationParser 做平台证书真实验签（委托 PayCallbackHandler）
- * - 验签失败一律 401 拒收
- * - payway 大小写统一
+ * P1-T1.1: 创建支付只收 bizType+bizId，金额服务端为准，订单号服务端生成
+ * 安全修复: 使用 wechatpay-java SDK 的 NotificationParser 做平台证书真实验签
  */
 @Slf4j
 @RestController
@@ -37,36 +36,30 @@ public class PaymentController {
     private final DynamicPayConfigManager dynamicPayConfigManager;
     private final PayCallbackHelper payCallbackHelper;
 
-    @Operation(summary = "小程序支付(跑腿/通用)")
-    @PostMapping("/paymentByMiniApp")
-    public CommonResult<PaymentService.PaymentResult> paymentByMiniApp(
-            @Valid @RequestBody PaymentRequest req,
+    /**
+     * P1-T1.1: 统一创建支付入口
+     * 金额服务端为准: SECONDHAND 类型从商品表查询金额，RECHARGE/ADMIRE 类型用户指定金额(服务端校验)
+     * 订单号服务端生成，客户端不可指定
+     */
+    @Operation(summary = "创建支付(统一入口)")
+    @PostMapping("/create")
+    public CommonResult<PaymentService.PaymentResult> createPayment(
+            @Valid @RequestBody CreatePaymentRequest req,
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         if (userId == null) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED);
         }
-        PaymentService.PaymentResult result = paymentService.paymentByMiniApp(
-                req.getAppId(), userId, req.getAmount(), req.getOrderNum(), req.getDescription(),
-                req.getOrderType() != null ? req.getOrderType() : "ORDER");
-        return CommonResult.ok(result);
-    }
 
-    @Operation(summary = "二手交易支付")
-    @PostMapping("/paymentForSecondHand")
-    public CommonResult<PaymentService.PaymentResult> paymentForSecondHand(
-            @Valid @RequestBody SecondHandPaymentRequest req,
-            HttpServletRequest request) {
-        String userId = (String) request.getAttribute("userId");
-        if (userId == null) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
-        }
         PaymentService.PaymentResult result;
-        // 修复: payway 大小写统一比较
         if ("tianque".equalsIgnoreCase(dynamicPayConfigManager.getActivePayway())) {
-            result = paymentService.paymentByTianQue(req.getAppId(), userId, req.getAmount(), req.getOrderNum(), "闲置购买订单", "SECONDHAND");
+            result = paymentService.createPaymentByTianQue(
+                    req.getAppId(), userId, req.getBizType(), req.getBizId(),
+                    req.getAmount(), req.getDescription());
         } else {
-            result = paymentService.paymentByMiniApp(req.getAppId(), userId, req.getAmount(), req.getOrderNum(), "闲置购买订单", "SECONDHAND");
+            result = paymentService.createPayment(
+                    req.getAppId(), userId, req.getBizType(), req.getBizId(),
+                    req.getAmount(), req.getDescription());
         }
         return CommonResult.ok(result);
     }
@@ -80,6 +73,7 @@ public class PaymentController {
         if (userId == null) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED);
         }
+        // P1-T1.2: 退款三重校验 ① 调用人 == 订单 payerId
         paymentService.validateOrderOwnership(req.getOrderNum(), userId);
 
         int result;
@@ -102,14 +96,13 @@ public class PaymentController {
         return CommonResult.ok(paymentService.paySearchStatus(orderNum));
     }
 
-    // ============ 微信支付回调（委托给 PayCallbackHelper 处理验签） ============
+    // ============ 微信支付回调 ============
 
     @Operation(summary = "支付成功回调(微信调用)")
     @PostMapping("/paySuccess")
     public void paySuccessNotify(HttpServletRequest request, HttpServletResponse response) throws Exception {
         String body = payCallbackHelper.readBody(request);
 
-        // S1修复: 使用 SDK NotificationParser 真实验签
         Transaction transaction = payCallbackHelper.verifyAndParseNotification(request, body, Transaction.class);
         if (transaction == null) {
             log.warn("支付回调验签失败: 拒收");
@@ -122,7 +115,6 @@ public class PaymentController {
 
         log.info("支付回调验签通过: outTradeNo={}", outTradeNo);
 
-        // 处理支付成功
         paymentService.handlePaySuccess(outTradeNo, transactionId);
 
         payCallbackHelper.responseToWeixin(response);
@@ -133,7 +125,6 @@ public class PaymentController {
     public void refundSuccessNotify(HttpServletRequest request, HttpServletResponse response) throws Exception {
         String body = payCallbackHelper.readBody(request);
 
-        // BUG-P3-11修复: 使用 SDK NotificationParser 解析退款回调，替代 ObjectMapper 手动解析
         RefundNotification refundNotification = payCallbackHelper.verifyAndParseNotification(request, body, RefundNotification.class);
         if (refundNotification == null) {
             log.warn("退款回调验签失败: 拒收");
@@ -141,7 +132,6 @@ public class PaymentController {
             return;
         }
 
-        // 从 SDK 解析结果中提取退款信息
         String outRefundNo = refundNotification.getOutRefundNo();
         boolean success = "SUCCESS".equals(refundNotification.getRefundStatus());
         if (outRefundNo != null && !outRefundNo.isEmpty()) {
@@ -159,7 +149,6 @@ public class PaymentController {
     public void transferSuccessNotify(HttpServletRequest request, HttpServletResponse response) throws Exception {
         String body = payCallbackHelper.readBody(request);
 
-        // BUG-P3-12修复: 使用 SDK NotificationParser 解析提现回调，替代 ObjectMapper 手动解析
         TransferNotification transferNotification = payCallbackHelper.verifyAndParseNotification(request, body, TransferNotification.class);
         if (transferNotification == null) {
             log.warn("提现回调验签失败: 拒收");
@@ -167,7 +156,6 @@ public class PaymentController {
             return;
         }
 
-        // 从 SDK 解析结果中提取提现信息
         String outBatchNo = transferNotification.getOutBatchNo();
         String outDetailNo = transferNotification.getOutDetailNo();
         boolean success = "SUCCESS".equals(transferNotification.getTransferStatus());
@@ -183,30 +171,22 @@ public class PaymentController {
 
     // ========== 请求DTO ==========
 
+    /**
+     * P1-T1.1: 统一创建支付请求
+     * bizType + bizId 唯一标识业务，金额服务端为准
+     * amount 仅 RECHARGE/ADMIRE 等用户指定金额类型使用
+     */
     @Data
-    public static class PaymentRequest {
-        @jakarta.validation.constraints.NotBlank(message = "appId不能为空")
+    public static class CreatePaymentRequest {
+        @NotBlank(message = "appId不能为空")
         private String appId;
-        @jakarta.validation.constraints.NotNull(message = "金额不能为空")
-        @jakarta.validation.constraints.DecimalMin(value = "0.01", message = "金额必须大于0")
+        @NotBlank(message = "业务类型不能为空")
+        private String bizType;
+        /** 业务ID: 二手商品ID/赞赏目标ID等 */
+        private String bizId;
+        /** 金额: 仅RECHARGE/ADMIRE等用户指定金额类型使用，SECONDHAND等类型忽略此值 */
         private BigDecimal amount;
-        @jakarta.validation.constraints.NotBlank(message = "订单号不能为空")
-        private String orderNum;
         private String description;
-        /** 订单类型: ORDER(跑腿) / SIGNUP(报名) / SEVEN_DAY(七日情侣) / VIP(会员) / RECHARGE(充值) */
-        private String orderType;
-    }
-
-    @Data
-    public static class SecondHandPaymentRequest {
-        @jakarta.validation.constraints.NotBlank(message = "appId不能为空")
-        private String appId;
-        @jakarta.validation.constraints.NotNull(message = "金额不能为空")
-        @jakarta.validation.constraints.DecimalMin(value = "0.01", message = "金额必须大于0")
-        private BigDecimal amount;
-        @jakarta.validation.constraints.NotBlank(message = "订单号不能为空")
-        private String orderNum;
-        private String secondHandId;
     }
 
     @Data
@@ -214,16 +194,10 @@ public class PaymentController {
         @jakarta.validation.constraints.NotNull(message = "退款金额不能为空")
         @jakarta.validation.constraints.DecimalMin(value = "0.01", message = "退款金额必须大于0")
         private BigDecimal amount;
-        @jakarta.validation.constraints.NotBlank(message = "订单号不能为空")
+        @NotBlank(message = "订单号不能为空")
         private String orderNum;
     }
 
-    // ===== BUG-P3-11: 退款回调通知DTO（使用微信SDK NotificationParser解析） =====
-
-    /**
-     * 退款回调通知DTO
-     * BUG-P3-11: 使用微信SDK NotificationParser解析，替代ObjectMapper手动解析
-     */
     @Data
     @com.fasterxml.jackson.databind.annotation.JsonNaming(com.fasterxml.jackson.databind.PropertyNamingStrategies.SnakeCaseStrategy.class)
     public static class RefundNotification {
@@ -232,12 +206,6 @@ public class PaymentController {
         private String refundStatus;
     }
 
-    // ===== BUG-P3-12: 提现回调通知DTO（使用微信SDK NotificationParser解析） =====
-
-    /**
-     * 提现回调通知DTO
-     * BUG-P3-12: 使用微信SDK NotificationParser解析，替代ObjectMapper手动解析
-     */
     @Data
     @com.fasterxml.jackson.databind.annotation.JsonNaming(com.fasterxml.jackson.databind.PropertyNamingStrategies.SnakeCaseStrategy.class)
     public static class TransferNotification {

@@ -51,7 +51,8 @@ public class DeadLetterConsumer {
             @Header(AmqpHeaders.DELIVERY_TAG) long tag) {
         try {
             // 提取死信消息的元信息
-            // BUG-P3-23修复: 使用 StandardCharsets.UTF_8 替代默认字符集，确保跨服务器一致性\n            String messageBody = new String(message.getBody(), java.nio.charset.StandardCharsets.UTF_8);
+            // BUG-P3-23修复: 使用 StandardCharsets.UTF_8 替代默认字符集，确保跨服务器一致性
+            String messageBody = new String(message.getBody(), java.nio.charset.StandardCharsets.UTF_8);
             String routingKey = message.getMessageProperties().getReceivedRoutingKey();
             String consumerQueue = message.getMessageProperties().getConsumerQueue();
             String correlationId = message.getMessageProperties().getCorrelationId();

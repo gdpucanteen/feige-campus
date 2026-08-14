@@ -42,6 +42,18 @@ public interface SecondhandService extends IService<Secondhand> {
     Page<Secondhand> pageUserSecondhand(int page, int size, String userId, int status);
 
     /**
+     * T3.6: 买家创建二手订单（下单）
+     * 金额服务端取 Secondhand.orderCost，与 P1-T1.1 支付契约一致。
+     * 订单状态机: 待支付(orderState=1) → 已支付/担保(escrowState=0) → 已放款/已退款
+     * 幂等: 同一商品同一买家未支付订单不可重复下单。
+     *
+     * @param itemId  商品ID
+     * @param buyerId 买家ID（从JWT获取）
+     * @return 创建后的二手商品订单（含服务端金额）
+     */
+    Secondhand createOrder(String itemId, String buyerId);
+
+    /**
      * BUG-P1-13: 买家确认收货，触发担保交易打款给卖家
      */
     void confirmReceipt(String id, String userId);

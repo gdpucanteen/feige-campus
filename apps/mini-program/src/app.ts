@@ -1,6 +1,6 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import i18n, { initLocaleModules, syncLocaleToBackend } from '@feige/i18n'
+import i18n, { initLocaleModules, syncLocaleToBackend, getCurrentLocale } from '@feige/i18n'
 import App from './app.vue'
 
 const app = createApp(App)
@@ -15,4 +15,4 @@ initLocaleModules().catch((err) => {
 })
 
 // I18N-003: 启动时同步当前语言偏好到后端
-syncLocaleToBackend(i18n.global.locale.value)
+syncLocaleToBackend(getCurrentLocale())

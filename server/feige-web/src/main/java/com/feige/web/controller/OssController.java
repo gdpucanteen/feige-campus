@@ -62,7 +62,7 @@ public class OssController {
     // BUG-P2-50修复: 补充视频格式 Magic Number 校验
     private static final byte[] AVI_MAGIC = {0x52, 0x49, 0x46, 0x46}; // RIFF
     private static final byte[] FLV_MAGIC = {0x46, 0x4C, 0x56}; // FLV
-    private static final byte[] MKV_MAGIC = {0x1A, 0x45, 0xDF, (byte)0xA3}; // EBML
+    private static final byte[] MKV_MAGIC = {0x1A, 0x45, (byte)0xDF, (byte)0xA3}; // EBML
     private static final byte[] WMV_MAGIC = {0x30, 0x26, (byte)0xB2, 0x75}; // ASF GUID
     private static final byte[] MOV_FTYP = {0x66, 0x74, 0x79, 0x70}; // ftyp (bytes 4-7)
 
@@ -163,6 +163,10 @@ public class OssController {
 
         // 安全修复: 校验文件扩展名（防止伪造Content-Type上传恶意文件）
         String originalName = file.getOriginalFilename();
+        // B15修复: 校验文件名长度，防止超长文件名导致OS异常
+        if (originalName != null && originalName.length() > 255) {
+            return CommonResult.fail(ErrorCode.BAD_REQUEST, "文件名过长，请限制在255字符以内");
+        }
         String ext = originalName != null && originalName.contains(".")
                 ? originalName.substring(originalName.lastIndexOf(".")).toLowerCase()
                 : ".jpg";
@@ -223,6 +227,10 @@ public class OssController {
 
         // 安全修复: 校验文件扩展名
         String originalName = file.getOriginalFilename();
+        // B15修复: 校验文件名长度，防止超长文件名导致OS异常（视频上传）
+        if (originalName != null && originalName.length() > 255) {
+            return CommonResult.fail(ErrorCode.BAD_REQUEST, "文件名过长，请限制在255字符以内");
+        }
         String ext = originalName != null && originalName.contains(".")
                 ? originalName.substring(originalName.lastIndexOf(".")).toLowerCase()
                 : ".mp4";

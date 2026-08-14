@@ -16,11 +16,9 @@
 ```
 feige-campus/
 ├── server/              ← 后端 (Maven 多模块)
-│   ├── feige-common/    ← 通用模块 (安全/异常/工具/配置)
-│   ├── feige-api/       ← API 接口定义
+│   ├── feige-common/    ← 通用模块 (安全/异常/工具/配置/内部API共享DTO)
 │   ├── feige-service/   ← 业务逻辑 (Entity/Mapper/Service)
-│   ├── feige-web/       ← Web 层 (Controller/Security/Config)
-│   └── feige-gateway/   ← 网关模块
+│   └── feige-web/       ← Web 层 (Controller/Security/Config)
 ├── apps/
 │   ├── mini-program/    ← 小程序 (@feige/mini-program)
 │   └── admin/           ← 管理后台 (@feige/admin)

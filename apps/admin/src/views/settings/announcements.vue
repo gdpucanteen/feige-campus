@@ -199,7 +199,7 @@ const handleSubmit = async () => {
 
 const handleDelete = async (row: TableRecord) => {
   try {
-    await ElMessageBox.confirm(`确定删除公告"${row.title}t('吗？`,')删除确认', { type: 'warning' })
+    await ElMessageBox.confirm(`确定删除公告"${row.title}"吗？`, t('删除确认'), { type: 'warning' })
     await announcementApi.delete(row.id)
     ElMessage.success(t('删除成功'))
     loadData()

@@ -28,7 +28,6 @@ $EntityDomain = @{
     'GroupMember' = 'social'; 'SevenDayCouple' = 'social'; 'SevenDayPerson' = 'social'
     'SevenDaySquare' = 'social'; 'SignUpActivity' = 'social'; 'SignUpInfo' = 'social'
     'AdvSignUp' = 'social'; 'ActivityOwner' = 'social'; 'Chat' = 'social'
-    'BlindBoxRecord' = 'social'; 'BlindBoxUnpackRecord' = 'social'
     'LotteryActivity' = 'social'; 'LotteryParticipant' = 'social'; 'LotteryPrize' = 'social'
     'InviteCodeLottery' = 'social'; 'InviteCodeParticipant' = 'social'
     'ClockInActivity' = 'social'; 'ClockInRecord' = 'social'; 'CheckRecord' = 'social'

@@ -1,21 +1,41 @@
 <template>
   <view class="plate-page">
     <CustomNavBar :title="t('选择板块')" show-back />
+    <!-- AK1: 搜索栏 -->
+    <view class="plate-page__search">
+      <text class="plate-page__search-icon">🔍</text>
+      <input
+        v-model="searchKey"
+        class="plate-page__search-input"
+        :placeholder="t('搜索板块...')"
+      />
+    </view>
     <view class="plate-list">
-      <view v-for="plate in plates" :key="plate.plateId" class="plate-item" @tap="handleSelect(plate)">
+      <view
+        v-for="plate in filteredPlates"
+        :key="plate.plateId"
+        class="plate-item"
+        @tap="handleSelect(plate)"
+      >
         <text class="plate-item__icon">{{ plate.icon || '📋' }}</text>
         <view class="plate-item__info">
           <text class="plate-item__name">{{ plate.plateName }}</text>
           <text class="plate-item__desc">{{ plate.plateDesc || t('暂无描述') }}</text>
+          <!-- AK1: 帖子数 -->
+          <text v-if="plate.postCount !== undefined" class="plate-item__count">📝 {{ plate.postCount }}{{ t('帖子') }}</text>
         </view>
         <text class="plate-item__arrow">›</text>
+      </view>
+      <!-- AK1: 空状态 -->
+      <view v-if="filteredPlates.length === 0" class="plate-page__empty">
+        <text>{{ t('未找到相关板块') }}</text>
       </view>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { contentApi } from '@/services/api'
@@ -24,10 +44,29 @@ import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const auth = useAuthStore()
-const plates = ref<any[]>([])
+interface PlateItem {
+  plateId: string
+  plateName?: string
+  plateDesc?: string
+  icon?: string
+  postCount?: number
+}
+
+const plates = ref<PlateItem[]>([])
+const searchKey = ref('')
+
+// AK1: 搜索过滤
+const filteredPlates = computed(() => {
+  if (!searchKey.value.trim()) return plates.value
+  const key = searchKey.value.toLowerCase()
+  return plates.value.filter(p =>
+    (p.plateName || '').toLowerCase().includes(key) ||
+    (p.plateDesc || '').toLowerCase().includes(key)
+  )
+})
 
 useLoad(async () => {
-  try { plates.value = await contentApi.getPlates(auth.schoolId) } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }
+  try { plates.value = (await contentApi.getPlates(auth.schoolId)) as PlateItem[] } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }
 })
 
 const handleSelect = (plate: { plateId: string; plateName?: string }) => {
@@ -38,11 +77,16 @@ const handleSelect = (plate: { plateId: string; plateName?: string }) => {
 
 <style lang="scss">
 .plate-page { min-height: 100vh; background: #f5f5f5; }
+.plate-page__search { display: flex; align-items: center; gap: 8rpx; margin: 16rpx 24rpx; height: 64rpx; background: #fff; border-radius: 32rpx; padding: 0 24rpx; }
+.plate-page__search-icon { font-size: 28rpx; }
+.plate-page__search-input { flex: 1; font-size: 26rpx; }
+.plate-page__empty { text-align: center; padding: 80rpx 0; color: #ccc; font-size: 26rpx; }
 .plate-list { padding: 24rpx; }
 .plate-item { display: flex; align-items: center; background: #fff; border-radius: 12rpx; padding: 24rpx; margin-bottom: 16rpx; }
 .plate-item__icon { font-size: 48rpx; }
 .plate-item__info { flex: 1; margin-left: 16rpx; }
 .plate-item__name { font-size: 30rpx; font-weight: 600; }
 .plate-item__desc { display: block; font-size: 24rpx; color: #999; margin-top: 4rpx; }
+.plate-item__count { display: block; font-size: 22rpx; color: #bbb; margin-top: 4rpx; }
 .plate-item__arrow { font-size: 32rpx; color: #ccc; }
 </style>

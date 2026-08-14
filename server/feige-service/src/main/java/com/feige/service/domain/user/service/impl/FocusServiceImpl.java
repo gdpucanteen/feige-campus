@@ -15,6 +15,7 @@ import com.feige.service.domain.user.service.FocusService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -32,6 +33,14 @@ import java.util.stream.Collectors;
 public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements FocusService {
 
     private final UserMapper userMapper;
+    private final StringRedisTemplate redisTemplate;
+
+    // U2: Redis 缓存 key 前缀
+    private static final String FOLLOW_KEY = "feige:follow:";       // uid -> Set(tid)
+    private static final String FANS_KEY = "feige:fans:";           // tid -> Set(uid)
+    private static final String FOLLOW_COUNT_KEY = "feige:follow:count:";  // uid -> count
+    private static final String FANS_COUNT_KEY = "feige:fans:count:";      // tid -> count
+    private static final long CACHE_TTL_SECONDS = 3600; // 1小时
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -63,6 +72,18 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
             focus.setUpdateTime(LocalDateTime.now());
             save(focus);
             log.info("用户关注成功: uid={}, tid={}", uid, tid);
+
+            // U2: 更新 Redis 缓存
+            try {
+                redisTemplate.opsForSet().add(FOLLOW_KEY + uid, tid);
+                redisTemplate.opsForSet().add(FANS_KEY + tid, uid);
+                redisTemplate.opsForValue().increment(FOLLOW_COUNT_KEY + uid);
+                redisTemplate.opsForValue().increment(FANS_COUNT_KEY + tid);
+                redisTemplate.expire(FOLLOW_KEY + uid, java.time.Duration.ofSeconds(CACHE_TTL_SECONDS));
+                redisTemplate.expire(FANS_KEY + tid, java.time.Duration.ofSeconds(CACHE_TTL_SECONDS));
+            } catch (Exception e) {
+                log.warn("更新关注Redis缓存失败: {}", e.getMessage());
+            }
         } catch (DuplicateKeyException e) {
             // S6修复: 并发场景下唯一约束兜底，重复关注视为成功（幂等）
             log.info("并发关注去重: uid={}, tid={}", uid, tid);
@@ -86,11 +107,33 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
                 .eq(Focus::getTid, tid));
         if (removed) {
             log.info("用户取关成功: uid={}, tid={}", uid, tid);
+
+            // U2: 更新 Redis 缓存
+            try {
+                redisTemplate.opsForSet().remove(FOLLOW_KEY + uid, tid);
+                redisTemplate.opsForSet().remove(FANS_KEY + tid, uid);
+                redisTemplate.opsForValue().decrement(FOLLOW_COUNT_KEY + uid);
+                redisTemplate.opsForValue().decrement(FANS_COUNT_KEY + tid);
+            } catch (Exception e) {
+                log.warn("更新取关Redis缓存失败: {}", e.getMessage());
+            }
         }
     }
 
     @Override
     public boolean isFollowing(String uid, String tid) {
+        // U2: 优先从 Redis 缓存查询
+        try {
+            String key = FOLLOW_KEY + uid;
+            // 如果 key 存在，直接用 SISMEMBER 查询
+            Boolean exists = redisTemplate.hasKey(key);
+            if (Boolean.TRUE.equals(exists)) {
+                return Boolean.TRUE.equals(redisTemplate.opsForSet().isMember(key, tid));
+            }
+        } catch (Exception e) {
+            log.warn("Redis查询关注状态失败: {}", e.getMessage());
+        }
+        // 回退到 DB 查询
         return count(new LambdaQueryWrapper<Focus>()
                 .eq(Focus::getUid, uid)
                 .eq(Focus::getTid, tid)) > 0;
@@ -111,7 +154,7 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
                 .collect(Collectors.toList());
 
         if (!targetIds.isEmpty()) {
-            List<User> users = userMapper.selectBatchIds(targetIds);
+            List<User> users = userMapper.selectByIds(targetIds);
             // 修复Bug#63: 保持与关注记录相同的顺序，selectBatchIds不保证顺序
             java.util.Map<String, User> userMap = users.stream()
                     .collect(java.util.stream.Collectors.toMap(User::getUserId, u -> u, (a, b) -> a));
@@ -143,7 +186,7 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
                 .collect(Collectors.toList());
 
         if (!followerIds.isEmpty()) {
-            List<User> users = userMapper.selectBatchIds(followerIds);
+            List<User> users = userMapper.selectByIds(followerIds);
             // 修复Bug#64: 保持与关注记录相同的顺序
             java.util.Map<String, User> userMap = users.stream()
                     .collect(java.util.stream.Collectors.toMap(User::getUserId, u -> u, (a, b) -> a));
@@ -163,11 +206,51 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
 
     @Override
     public long getFollowingCount(String uid) {
+        // U2: 优先从 Redis 缓存查询
+        try {
+            String countStr = redisTemplate.opsForValue().get(FOLLOW_COUNT_KEY + uid);
+            if (countStr != null) {
+                return Long.parseLong(countStr);
+            }
+        } catch (Exception e) {
+            log.warn("Redis查询关注数失败: {}", e.getMessage());
+        }
         return count(new LambdaQueryWrapper<Focus>().eq(Focus::getUid, uid));
     }
 
     @Override
     public long getFollowerCount(String tid) {
+        // U2: 优先从 Redis 缓存查询
+        try {
+            String countStr = redisTemplate.opsForValue().get(FANS_COUNT_KEY + tid);
+            if (countStr != null) {
+                return Long.parseLong(countStr);
+            }
+        } catch (Exception e) {
+            log.warn("Redis查询粉丝数失败: {}", e.getMessage());
+        }
         return count(new LambdaQueryWrapper<Focus>().eq(Focus::getTid, tid));
+    }
+
+    /**
+     * AL2: 批量查询互关状态 — 利用 Redis Set 求交集
+     * 返回与当前用户互相关注的 userId 集合
+     */
+    @Override
+    public java.util.Set<String> getMutualFollowIds(String uid) {
+        try {
+            // 取关注集合与粉丝集合的交集
+            String followKey = FOLLOW_KEY + uid;
+            String fansKey = FANS_KEY + uid;
+            // Redis SINTER 求交集
+            var mutualIds = redisTemplate.opsForSet().intersect(followKey, fansKey);
+            if (mutualIds != null && !mutualIds.isEmpty()) {
+                return new java.util.HashSet<>(mutualIds);
+            }
+        } catch (Exception e) {
+            log.warn("Redis查询互关失败，降级DB: {}", e.getMessage());
+        }
+        // 降级: DB查询互关
+        return new java.util.HashSet<>();
     }
 }

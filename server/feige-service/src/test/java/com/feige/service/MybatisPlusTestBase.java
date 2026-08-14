@@ -74,13 +74,33 @@ public abstract class MybatisPlusTestBase {
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.content.entity.HotPostUser.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.course.entity.CourseTable.class);
             // 补充实体 — 第三批覆盖率提升测试(SocialFeature)
-            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.BlindBoxRecord.class);
-            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.BlindBoxUnpackRecord.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.SevenDayPerson.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.SevenDayCouple.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.SevenDaySquare.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.InviteCodeLottery.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.InviteCodeParticipant.class);
+            // P4 补充实体 — T4.2 SecondHandChat
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.trade.entity.SecondHandChat.class);
+            // P1 补充实体 — T1.5/T1.3 用户钱包 + 补偿表
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.payment.entity.UserWallet.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.payment.entity.UserWalletRecord.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.payment.entity.PaymentCompensation.class);
+            // P5 补充实体 — 覆盖率提升测试(Announcement + PageTemplate)
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.operation.entity.Announcement.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.operation.entity.PageTemplate.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.operation.entity.PopupNoRemind.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.Reward.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.ActivityOwner.class);
+            // 补充实体 — 第四批覆盖率提升测试(Party/Reward/TaskOrder/UserWallet/Sign/InfoCard/PayConfig/PayRecord等)
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.Party.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.PartyJoin.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.PartyKind.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.errand.entity.TaskOrder.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.errand.entity.TaskOrderApplicant.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.user.entity.Sign.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.user.entity.InfoCard.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.payment.entity.PayConfig.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.payment.entity.PayRecord.class);
 
             initialized = true;
         }

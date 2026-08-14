@@ -87,6 +87,7 @@ import { ref, reactive, onMounted, watch } from 'vue'
 import Taro from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { scoreApi, paymentApi, aiApi } from '@/services/api'
+import type { WxPayParams } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
@@ -95,15 +96,6 @@ interface BalanceRecord {
   description?: string
   createTime?: string
   changeAmount: number
-}
-
-interface WxPayParams {
-  timeStamp?: string
-  nonceStr?: string
-  paySign?: string
-  pkg?: string
-  payNumber?: string
-  signType?: string
 }
 
 const auth = useAuthStore()

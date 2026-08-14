@@ -38,7 +38,7 @@ public class SearchController {
     @RateLimit(key = "ip", limit = 30, window = 60, name = "search-content")
     public CommonResult<?> searchContent(
             @RequestParam String keyword,
-            @RequestParam(defaultValue = "1") int pageNum,
+            @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
             @RequestParam(required = false) Integer searchDuration,
             @RequestParam(required = false) String userId,
@@ -48,30 +48,32 @@ public class SearchController {
         Object jwtSchoolId = request.getAttribute("schoolId");
         int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
 
-        Map<String, Object> result = searchService.searchContent(keyword, schoolId, pageNum, pageSize,
+        Map<String, Object> result = searchService.searchContent(keyword, schoolId, page, Math.min(pageSize, 50),
                 searchDuration, userId);
         return CommonResult.ok(result);
     }
 
     @Operation(summary = "用户发帖搜索")
     @GetMapping("/user-content")
+    @RateLimit(key = "ip", limit = 30, window = 60, name = "search-user-content")
     public CommonResult<?> searchUserContent(
             @RequestParam String searchUserId,
-            @RequestParam(defaultValue = "1") int pageNum,
+            @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
             jakarta.servlet.http.HttpServletRequest request) {
         // SEC-RISK-005: schoolId 从 JWT 获取
         Object jwtSchoolId = request.getAttribute("schoolId");
         int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
 
-        Page<Content> result = searchService.searchUserContent(searchUserId, schoolId, pageNum, pageSize);
+        Page<Content> result = searchService.searchUserContent(searchUserId, schoolId, page, Math.min(pageSize, 50));
         return CommonResult.ok(result);
     }
 
     @Operation(summary = "时光机搜索")
     @GetMapping("/history")
+    @RateLimit(key = "ip", limit = 30, window = 60, name = "search-history")
     public CommonResult<?> searchHistory(
-            @RequestParam(defaultValue = "1") int pageNum,
+            @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
             @RequestParam(defaultValue = "0") int duration,
             @RequestParam(required = false) String userId,
@@ -80,12 +82,13 @@ public class SearchController {
         Object jwtSchoolId = request.getAttribute("schoolId");
         int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
 
-        Page<Content> result = searchService.searchHistory(schoolId, pageNum, pageSize, duration, userId);
+        Page<Content> result = searchService.searchHistory(schoolId, page, Math.min(pageSize, 50), duration, userId);
         return CommonResult.ok(result);
     }
 
     @Operation(summary = "搜索建议(自动补全)")
     @GetMapping("/suggest")
+    @RateLimit(key = "ip", limit = 30, window = 60, name = "search-suggest")
     public CommonResult<List<String>> suggest(@RequestParam String prefix,
                                                 jakarta.servlet.http.HttpServletRequest request) {
         // SEC-RISK-005: schoolId 从 JWT 获取

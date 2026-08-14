@@ -25,8 +25,12 @@ spec:
             - containerPort: 15672
               name: management
           env:
+            # G-1修复: RabbitMQ 用户名从硬编码改为 Secret 引用，与 docker-compose.yml 一致
             - name: RABBITMQ_DEFAULT_USER
-              value: "feige"
+              valueFrom:
+                secretKeyRef:
+                  name: rabbitmq-secret
+                  key: username
             - name: RABBITMQ_DEFAULT_PASS
               valueFrom:
                 secretKeyRef:
@@ -100,4 +104,6 @@ metadata:
   namespace: feige-middleware
 type: Opaque
 stringData:
+  # G-1修复: 用户名从硬编码改为 Secret 管理
+  username: "feige"
   password: "CHANGE_ME_IN_PRODUCTION"

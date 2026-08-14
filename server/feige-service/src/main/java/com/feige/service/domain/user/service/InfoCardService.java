@@ -18,4 +18,19 @@ public interface InfoCardService {
      * @param kind     卡片类型，为 null 时不过滤
      */
     List<InfoCard> listBySchool(Integer schoolId, Integer kind);
+
+    /**
+     * B-8: 新增信息卡片
+     */
+    InfoCard create(InfoCard infoCard);
+
+    /**
+     * B-8: 更新信息卡片
+     */
+    void update(Integer id, InfoCard infoCard);
+
+    /**
+     * B-8: 删除信息卡片
+     */
+    void delete(Integer id);
 }

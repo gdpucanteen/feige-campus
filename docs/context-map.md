@@ -44,9 +44,9 @@
 
 ### 2.5 Social (社交上下文)
 - **包路径**: `com.feige.service.domain.social`
-- **核心实体**: Party, PartyJoin, SevenDayCouple, SignUpActivity, BlindBoxRecord, LotteryActivity, ClockInActivity, Chat, ScoreRecord, Reward
+- **核心实体**: Party, PartyJoin, SevenDayCouple, SignUpActivity, LotteryActivity, ClockInActivity, Chat, ScoreRecord, Reward
 - **核心服务**: PartyService, SignUpService, SocialFeatureService, LotteryService, ClockInService, ChatService, ScoreRecordService, RewardService
-- **职责**: 局部社交活动、七日情侣、盲盒、抽奖、打卡、聊天、积分、奖励
+- **职责**: 局部社交活动、七日情侣、抽奖、打卡、聊天、积分、奖励
 
 ### 2.6 Payment (支付上下文)
 - **包路径**: `com.feige.service.domain.payment`

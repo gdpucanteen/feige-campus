@@ -15,10 +15,13 @@ data:
   REDIS_PORT: "6379"
   ES_URIS: "https://elasticsearch.feige-middleware.svc.cluster.local:9200"
   ES_SCHEME: "https"
+  # 架构不足8修复: 显式禁用ES，与application.yml默认值对齐
+  ES_ENABLED: "false"
   RABBITMQ_HOST: "rabbitmq.feige-middleware.svc.cluster.local"
   RABBITMQ_PORT: "5672"
   # DEPLOY-002修复: RABBITMQ_USER 移入 backend-secret.yaml，不在 ConfigMap 中硬编码
-  JAVA_OPTS: "-Xms512m -Xmx768m -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
+  # G-1修复: 与 docker-compose.yml 一致，-Xmx1g
+  JAVA_OPTS: "-Xms512m -Xmx1g -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
   SPRINGDOC_ENABLED: "false"
   # INFRA-051: 阿里云短信服务配置
   SMS_ALIYUN_SIGN_NAME: "肥哥校园"

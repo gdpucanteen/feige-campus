@@ -11,7 +11,43 @@ const REQUEST_TIMEOUT = 15000
 const MAX_RETRY = 2
 // 性能优化: GET请求缓存（5秒内相同请求直接返回缓存结果）
 const CACHE_TTL = 5000
-const requestCache = new Map<string, { data: unknown; timestamp: number }>()
+const MAX_CACHE_SIZE = 50
+
+/** LRU 缓存 — 与小程序端 core.ts 保持一致 */
+class LruCache<K, V> {
+  private map = new Map<K, V>()
+
+  get(key: K): V | undefined {
+    // 使用 has() 检查键是否存在，避免 falsy 值被误判为未命中（与小程序端 core.ts 一致）
+    if (this.map.has(key)) {
+      const val = this.map.get(key)!
+      this.map.delete(key)
+      this.map.set(key, val)
+      return val
+    }
+    return undefined
+  }
+
+  set(key: K, val: V): void {
+    if (this.map.has(key)) this.map.delete(key)
+    this.map.set(key, val)
+    while (this.map.size > MAX_CACHE_SIZE) {
+      const firstKey = this.map.keys().next().value
+      if (firstKey !== undefined) this.map.delete(firstKey)
+      else break
+    }
+  }
+
+  delete(key: K): boolean {
+    return this.map.delete(key)
+  }
+
+  get size(): number {
+    return this.map.size
+  }
+}
+
+const requestCache = new LruCache<string, { data: unknown; timestamp: number }>()
 
 /**
  * 获取当前管理后台选中的 schoolId
@@ -206,10 +242,9 @@ export async function request<T = unknown>(config: {
               body: config.data ? (isFormData ? config.data as BodyInit : JSON.stringify(config.data)) : undefined,
             })
             if (retryRes.status === 401) {
-          setToken(null)
-          // 修复 H2: 使用事件通知代替 window.location.href 全页刷新
-          window.dispatchEvent(new CustomEvent('auth:logout', { detail: { reason: 'unauthorized' } }))
-          throw new ApiError(401, '登录已过期')
+              setToken(null)
+              window.dispatchEvent(new CustomEvent('auth:logout', { detail: { reason: 'unauthorized' } }))
+              throw new ApiError(401, '登录已过期')
             }
             const retryResult = (await retryRes.json()) as CommonResult<T>
             if (retryResult.code !== 200) {
@@ -218,10 +253,9 @@ export async function request<T = unknown>(config: {
             return retryResult.data
           }
         }
-          setToken(null)
-          // 修复 H2: 使用事件通知代替 window.location.href 全页刷新
-          window.dispatchEvent(new CustomEvent('auth:logout', { detail: { reason: 'unauthorized' } }))
-          throw new ApiError(401, '登录已过期')
+        setToken(null)
+        window.dispatchEvent(new CustomEvent('auth:logout', { detail: { reason: 'unauthorized' } }))
+        throw new ApiError(401, '登录已过期')
       }
       if (res.status >= 400) {
         throw new ApiError(res.status, `网络错误: ${res.status}`)
@@ -238,12 +272,6 @@ export async function request<T = unknown>(config: {
 
       if (method === 'GET' && !config.skipCache) {
         requestCache.set(cacheKey, { data: result.data, timestamp: Date.now() })
-        if (requestCache.size > 50) {
-          const now = Date.now()
-          for (const [key, val] of requestCache.entries()) {
-            if (now - val.timestamp > CACHE_TTL * 3) requestCache.delete(key)
-          }
-        }
       }
 
       return result.data

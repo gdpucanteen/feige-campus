@@ -13,7 +13,7 @@ export { request, setToken, getToken, ApiError } from './core'
 export type { CommonResult, PageResult } from './core'
 
 // 通用类型（替代 any）
-export type { TableRecord, BlockData } from './types'
+export type { TableRecord, BlockData, ExamineQuestion, BlockRecord, InfoCard, VipRecord, Activity, AdRecord } from './types'
 
 // 全部 API 模块
 export {
@@ -54,6 +54,14 @@ export {
   logApi,
   miniAppApi,
   socialFeatureApi,
+  activityApi,
+  exchangeApi,
+  clockInApi,
+  examineApi,
+  blockApi,
+  infocardApi,
+  advertisementApi,
+  vipApi,
 } from './modules'
 
 // 汇总导出（向后兼容 default import）
@@ -66,7 +74,8 @@ import {
   commonApi, pageBuilderApi, announcementApi, payConfigApi,
   configApi, bbsConfigApi,
   riderApi, walletApi, courseImportApi, logApi, miniAppApi,
-  socialFeatureApi,
+  socialFeatureApi, activityApi, exchangeApi, clockInApi,
+  examineApi, blockApi, infocardApi, advertisementApi, vipApi,
 } from './modules'
 
 export const api = {
@@ -107,6 +116,14 @@ export const api = {
   courseImport: courseImportApi,
   miniApp: miniAppApi,
   socialFeature: socialFeatureApi,
+  activity: activityApi,
+  exchange: exchangeApi,
+  clockIn: clockInApi,
+  examine: examineApi,
+  block: blockApi,
+  infocard: infocardApi,
+  advertisement: advertisementApi,
+  vip: vipApi,
 }
 
 export default api

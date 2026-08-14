@@ -47,7 +47,8 @@ public class PartyController {
         party.setLng(dto.getLng());
         party.setSexId(dto.getSexId());
         party.setSexType(dto.getSexType());
-        party.setPrice(dto.getPrice());
+        // T3.4修复: price 改为可空，默认 0（免费组局为主）
+        party.setPrice(dto.getPrice() != null ? dto.getPrice() : java.math.BigDecimal.ZERO);
         party.setPayType(dto.getPayType());
         party.setImages(dto.getImages());
         party.setManNum(dto.getManNum() != null ? dto.getManNum() : 0);
@@ -99,6 +100,7 @@ public class PartyController {
 
     @Operation(summary = "加入活动")
     @PostMapping("/{id}/join")
+    @RateLimit(key = "user", limit = 10, window = 60, name = "party-join")
     public CommonResult<Void> join(@PathVariable String id, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         partyService.joinParty(id, userId);
@@ -107,6 +109,7 @@ public class PartyController {
 
     @Operation(summary = "退出活动")
     @PostMapping("/{id}/leave")
+    @RateLimit(key = "user", limit = 10, window = 60, name = "party-leave")
     public CommonResult<Void> leave(@PathVariable String id, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         partyService.leaveParty(id, userId);
@@ -129,6 +132,7 @@ public class PartyController {
 
     @Operation(summary = "确认参加人员")
     @PostMapping("/{id}/approve/{userId}")
+    @RateLimit(key = "user", limit = 10, window = 60, name = "party-approve")
     public CommonResult<Void> approve(@PathVariable String id, @PathVariable String userId,
                                       HttpServletRequest request) {
         String currentUserId = (String) request.getAttribute("userId");
@@ -138,6 +142,7 @@ public class PartyController {
 
     @Operation(summary = "拒绝/踢出参加人员")
     @PostMapping("/{id}/reject/{userId}")
+    @RateLimit(key = "user", limit = 10, window = 60, name = "party-reject")
     public CommonResult<Void> reject(@PathVariable String id, @PathVariable String userId,
                                      HttpServletRequest request) {
         String currentUserId = (String) request.getAttribute("userId");

@@ -127,6 +127,20 @@ public class WebSocketMessage implements Serializable {
         return new WebSocketMessage(TYPE_UNREAD_COUNT, java.util.Map.of("count", count));
     }
 
+    /**
+     * 通用工厂方法 — 构造自定义类型消息
+     */
+    public static WebSocketMessage of(String type, Object data) {
+        return new WebSocketMessage(type, data);
+    }
+
+    /**
+     * 通用工厂方法 — 构造自定义类型消息（含标题）
+     */
+    public static WebSocketMessage of(String type, String title, Object data) {
+        return new WebSocketMessage(type, title, data);
+    }
+
     // === Getters ===
 
     public String getType() { return type; }

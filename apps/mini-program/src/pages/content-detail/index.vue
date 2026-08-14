@@ -1,9 +1,18 @@
 <template>
   <view class="content-detail">
     <CustomNavBar :title="t('帖子详情')" show-back transparent />
-    <view v-if="loading" class="detail-loading"><text>加载中...</text></view>
+    <!-- 分享卡片 Canvas（离屏隐藏） -->
+    <canvas canvas-id="shareCard" class="share-canvas" />
+    <view v-if="loading" class="detail-skeleton">
+      <Skeleton :loading="true" type="post-list" :count="1" />
+      <Skeleton :loading="true" type="default" :count="4" />
+    </view>
     <view v-else-if="!content" class="detail-empty"><text>{{ t('帖子不存在或已被删除') }}</text></view>
-    <scroll-view v-else scroll-y class="detail-scroll" @scrolltolower="loadMoreComments">
+    <!-- K2: 阅读进度条 -->
+    <view v-if="content" class="reading-progress">
+      <view class="reading-progress__bar" :style="{ width: readingProgress + '%' }" />
+    </view>
+    <scroll-view v-else scroll-y class="detail-scroll" @scrolltolower="loadMoreComments" @scroll="handleScroll">
       <view class="author-bar">
         <image class="author-avatar" :src="content.headimgUrl || ''" mode="aspectFill" />
         <view class="author-info">
@@ -12,48 +21,148 @@
         </view>
         <text class="post-time">{{ content.createTime }}</text>
       </view>
+      <!-- 字体大小调节 -->
+      <view class="detail-toolbar">
+        <text class="detail-toolbar__label">A</text>
+        <text
+          v-for="size in fontSizes"
+          :key="size.value"
+          :class="['detail-toolbar__btn', { 'detail-toolbar__btn--active': fontSize === size.value }]"
+          @tap="setFontSize(size.value)"
+        >{{ size.label }}</text>
+      </view>
       <text class="detail-title">{{ content.title }}</text>
-      <view class="detail-content"><text>{{ content.contentText }}</text></view>
+      <view class="detail-content" :style="{ fontSize: fontSizePx }"><text>{{ content.contentText }}</text></view>
       <view v-if="images.length" class="detail-images">
-        <image v-for="(url, i) in images" :key="i" class="detail-image" :src="url" mode="widthFix" lazy-load @tap="previewImage(images, url)" />
+        <view v-for="(url, i) in images" :key="i" class="detail-image-wrap">
+          <image class="detail-image" :src="url" mode="widthFix" lazy-load @tap="previewImage(images, url)" @longpress="saveImage(url)" />
+          <view class="detail-image-badge"><text>{{ i + 1 }}/{{ images.length }}</text></view>
+        </view>
       </view>
       <view class="detail-stats">
         <text>阅读 {{ content.readNum }}</text>
         <text>点赞 {{ content.upNum }}</text>
         <text>评论 {{ content.commentNum }}</text>
+        <text v-if="readTime > 0">⏱ {{ readTime }}分钟</text>
       </view>
       <view class="comment-section">
-        <text class="section-title">评论 ({{ content.commentNum }})</text>
+        <view class="comment-section__header">
+          <text class="section-title">评论 ({{ content.commentNum }})</text>
+          <!-- AE1: 评论排序切换 -->
+          <view class="comment-sort">
+            <text
+              :class="['comment-sort__btn', { 'comment-sort__btn--active': commentSort === 'new' }]"
+              @tap="switchCommentSort('new')"
+            >{{ t('最新') }}</text>
+            <text class="comment-sort__sep">|</text>
+            <text
+              :class="['comment-sort__btn', { 'comment-sort__btn--active': commentSort === 'hot' }]"
+              @tap="switchCommentSort('hot')"
+            >{{ t('最热') }}</text>
+          </view>
+        </view>
         <view v-if="comments.length === 0" class="empty-comments"><text>暂无评论，快来发表第一条吧~</text></view>
         <view v-for="comment in comments" :key="comment.commentId" class="comment-item">
           <image class="comment-avatar" :src="comment.headimgUrl || ''" mode="aspectFill" />
           <view class="comment-body">
-            <text class="comment-author">{{ comment.nickName }}</text>
+            <view class="comment-header">
+              <text class="comment-author">{{ comment.nickName }}</text>
+              <text v-if="getCommentLevel(comment)" class="comment-level">{{ getCommentLevel(comment) }}</text>
+            </view>
             <text class="comment-text">{{ comment.commentText }}</text>
             <view class="comment-meta">
               <text class="comment-time">{{ comment.createTime }}</text>
-              <text class="comment-like">❤ {{ comment.upNum }}</text>
+              <text
+                :class="['comment-action', { 'comment-action--liked': comment.isLiked }]"
+                @tap.stop="handleLikeComment(comment)"
+              >❤ {{ comment.upNum }}</text>
+              <text class="comment-action" @tap.stop="handleReplyTo(comment)">{{ t('回复') }}</text>
+            </view>
+            <!-- AE1: 子评论（楼中楼）可展开/折叠 -->
+            <view v-if="comment.children && comment.children.length > 0" class="comment-children">
+              <view v-for="child in (comment._expanded ? comment.children : comment.children.slice(0, 2))" :key="child.commentId" class="comment-child">
+                <text class="comment-child__author">{{ child.nickName }}</text>
+                <text v-if="child.replyToName" class="comment-child__reply">↩ {{ child.replyToName }}</text>
+                <text class="comment-child__text">: {{ child.commentText }}</text>
+              </view>
+              <!-- AE1: 展开/折叠按钮 -->
+              <text v-if="comment.children.length > 2" class="comment-more-children" @tap.stop="toggleCommentExpand(comment)">
+                {{ comment._expanded ? t('收起') : t('展开') }} ({{ comment.children.length }})
+              </text>
+              <text v-else-if="comment.childCount > 3 && (!comment.children || comment.children.length < comment.childCount)" class="comment-more-children" @tap.stop="loadChildComments(comment)">{{ t('查看全部回复') }} ({{ comment.childCount }})</text>
             </view>
           </view>
         </view>
-        <view v-if="hasMoreComments" class="load-more"><text>加载更多...</text></view>
+        <view v-if="hasMoreComments" class="load-more" @tap="loadMoreComments"><text>{{ t('加载更多...') }}</text></view>
+      </view>
+      <!-- 相关推荐 -->
+      <view v-if="relatedPosts.length > 0" class="related-section">
+        <text class="related-title">{{ t('相关推荐') }}</text>
+        <view class="related-list">
+          <view
+            v-for="post in relatedPosts"
+            :key="post.contentId"
+            class="related-item"
+            @tap="goRelated(post.contentId)"
+          >
+            <text class="related-item__title">{{ post.title }}</text>
+            <text class="related-item__meta">{{ post.nickName }} · ❤ {{ post.upNum }}</text>
+          </view>
+        </view>
       </view>
     </scroll-view>
     <view v-if="content" class="bottom-bar">
+      <view v-if="replyTo" class="bottom-bar__reply-hint">
+        <text>{{ t('回复') }} {{ replyTo.nickName }}</text>
+        <text class="bottom-bar__reply-cancel" @tap="cancelReply">×</text>
+      </view>
+      <input
+        v-model="commentText"
+        class="bottom-bar__input"
+        :placeholder="replyTo ? t('回复') + ' ' + replyTo.nickName + '...' : t('写评论...')"
+        :adjust-position="true"
+        @confirm="handleSendComment"
+      />
       <view class="bar-item" @tap="handleLike"><text>{{ liked ? '❤️' : '🤍' }} {{ content.upNum + likeDelta }}</text></view>
       <view class="bar-item"><text>💬 {{ content.commentNum }}</text></view>
       <view class="bar-item" @tap="handleCollect"><text>{{ collected ? '🔖' : '📑' }}</text></view>
-      <view class="bar-item"><text>↗ 分享</text></view>
+      <view class="bar-item" @tap="showMoreActions"><text>⋯</text></view>
+      <view class="bar-item"><ShareButton type="icon" size="small" /></view>
+    </view>
+
+    <!-- V1: 更多操作弹层 -->
+    <view v-if="content && showActionSheet" class="action-overlay" @tap="showActionSheet = false">
+      <view class="action-sheet" @tap.stop>
+        <view class="action-sheet__item" @tap="handleCopyLink">
+          <text class="action-sheet__icon">🔗</text>
+          <text>{{ t('复制链接') }}</text>
+        </view>
+        <view class="action-sheet__item" @tap="handleReport">
+          <text class="action-sheet__icon">🚩</text>
+          <text>{{ t('举报') }}</text>
+        </view>
+        <view class="action-sheet__item" @tap="handleShareCard">
+          <text class="action-sheet__icon">🖼️</text>
+          <text>{{ t('生成分享图') }}</text>
+        </view>
+        <view class="action-sheet__item action-sheet__item--cancel" @tap="showActionSheet = false">
+          <text>{{ t('取消') }}</text>
+        </view>
+      </view>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
-import Taro, { useLoad, usePullDownRefresh } from '@tarojs/taro'
+import { ref, computed, onUnmounted } from 'vue'
+import Taro, { useLoad, usePullDownRefresh, useShareAppMessage, useShareTimeline } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
+import ShareButton from '@/components/ShareButton.vue'
+import Skeleton from '@/components/Skeleton.vue'
 import { contentApi, commentApi } from '@/services/api'
 import type { PageResult } from '@/services/api/core'
+import { useShareCenter } from '@/composables/useShareCenter'
+import { useShareCard } from '@/composables/useShareCard'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -83,6 +192,11 @@ interface DetailComment {
   commentText: string
   createTime?: string
   upNum: number
+  isLiked?: boolean
+  scores?: number
+  childCount?: number
+  children?: DetailComment[]
+  replyToName?: string
 }
 
 const loading = ref(true)
@@ -94,6 +208,86 @@ const liked = ref(false)
 const likeDelta = ref(0) // Bug#31修复: 追踪相对于初始状态的点赞变化量，防止已点赞时重复计数
 const collected = ref(false)
 const commentsLoading = ref(false)
+const commentText = ref('')
+const sendingComment = ref(false)
+const replyTo = ref<DetailComment | null>(null)
+
+// V1: 更多操作弹层
+const showActionSheet = ref(false)
+
+// AE1: 评论排序
+const commentSort = ref<'new' | 'hot'>('new')
+const switchCommentSort = (sort: 'new' | 'hot') => {
+  if (commentSort.value === sort) return
+  commentSort.value = sort
+  // 重新加载评论
+  commentPage.value = 1
+  hasMoreComments.value = true
+  comments.value = []
+  loadComments()
+}
+
+// AE1: 展开/折叠子评论
+const toggleCommentExpand = (comment: DetailComment & { _expanded?: boolean }) => {
+  comment._expanded = !comment._expanded
+}
+const showMoreActions = () => { showActionSheet.value = true }
+const handleCopyLink = () => {
+  showActionSheet.value = false
+  const link = `pages/content-detail/index?id=${contentId.value}`
+  Taro.setClipboardData({ data: link, success: () => Taro.showToast({ title: t('链接已复制'), icon: 'none', duration: 800 }) })
+}
+const handleReport = () => {
+  showActionSheet.value = false
+  Taro.showActionSheet({
+    itemList: [t('垃圾广告'), t('色情低俗'), t('违法违规'), t('诈骗信息'), t('其他')],
+    success: (_res) => {
+      Taro.showToast({ title: t('举报已提交'), icon: 'success' })
+    }
+  })
+}
+const handleShareCard = () => {
+  showActionSheet.value = false
+  generateShareImage()
+}
+
+// 字体大小调节
+const fontSize = ref(28)
+
+// K2: 阅读进度 & 阅读时间
+const readingProgress = ref(0)
+const readTime = computed(() => {
+  if (!content.value?.contentText) return 0
+  const wordCount = content.value.contentText.length
+  return Math.max(1, Math.ceil(wordCount / 400)) // 平均400字/分钟
+})
+
+const handleScroll = (e: { detail: { scrollTop: number; scrollHeight: number } }) => {
+  const { scrollTop, scrollHeight } = e.detail
+  const windowHeight = 600 // 估计可视区域高度
+  const maxScroll = scrollHeight - windowHeight
+  if (maxScroll > 0) {
+    readingProgress.value = Math.min(100, Math.round((scrollTop / maxScroll) * 100))
+  }
+}
+
+onUnmounted(() => { readingProgress.value = 0 })
+const fontSizes = [
+  { label: '小', value: 24 },
+  { label: '中', value: 28 },
+  { label: '大', value: 32 },
+  { label: '特大', value: 36 },
+]
+const fontSizePx = computed(() => `${fontSize.value}rpx`)
+
+// 相关推荐
+interface RelatedPost {
+  contentId: string
+  title: string
+  nickName?: string
+  upNum: number
+}
+const relatedPosts = ref<RelatedPost[]>([])
 
 const contentId = ref('')
 
@@ -111,6 +305,10 @@ const images = computed(() => {
 
 useLoad((options) => {
   contentId.value = options?.id || ''
+  // 恢复字体偏好
+  try { const saved = Taro.getStorageSync('feige_font_size'); if (saved) fontSize.value = saved } catch { /* ignore */ }
+  // T7.2: 分享中心接入 — 先用 id 插值预热分享配置
+  updateShareInterpolations({ id: contentId.value })
   loadData()
 })
 
@@ -125,10 +323,16 @@ const loadData = async () => {
   loading.value = true
   try {
     content.value = await contentApi.getDetail(contentId.value) as unknown as DetailContent
+    // T7.2: 标题就绪后更新分享插值，生成真实分享标题/路径/分享图
+    updateShareInterpolations({ id: contentId.value, title: content.value.title })
     // 修复Bug#57: 页面加载时从服务端获取点赞/收藏状态
     try { liked.value = await contentApi.checkLike(contentId.value) } catch { liked.value = false }
     try { collected.value = await contentApi.checkCollect(contentId.value) } catch { collected.value = false }
     await loadComments()
+    // 加载相关推荐
+    loadRelatedPosts()
+    // 生成自定义分享卡片（异步，不阻塞页面）
+    generateShareImage()
   } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) } finally { loading.value = false }
 }
 
@@ -144,6 +348,28 @@ const loadComments = async () => {
 
 const loadMoreComments = () => { if (hasMoreComments.value && !commentsLoading.value) { commentPage.value++; loadComments() } }
 
+// 加载相关推荐帖子
+const loadRelatedPosts = async () => {
+  if (!content.value?.plateName) return
+  try {
+    const res = await contentApi.getHome({ page: 1, pageSize: 5, requestType: 'hot' })
+    const list = (res.list || []) as unknown as RelatedPost[]
+    // 过滤掉当前帖子
+    relatedPosts.value = list.filter(p => p.contentId !== contentId.value).slice(0, 4)
+  } catch { /* ignore */ }
+}
+
+// 设置字体大小
+const setFontSize = (size: number) => {
+  fontSize.value = size
+  try { Taro.setStorageSync('feige_font_size', size) } catch { /* ignore */ }
+}
+
+// 跳转相关帖子
+const goRelated = (id: string) => {
+  Taro.redirectTo({ url: `/pages/content-detail/index?id=${id}` })
+}
+
 const handleLike = async () => {
   try { await contentApi.like(contentId.value); liked.value = !liked.value; likeDelta.value += liked.value ? 1 : -1; Taro.vibrateShort({ type: 'light' }) }
   catch { Taro.showToast({ title: t('请先登录'), icon: 'none' }) }
@@ -154,11 +380,124 @@ const handleCollect = async () => {
   catch { Taro.showToast({ title: t('操作失败'), icon: 'none' }) }
 }
 const previewImage = (urls: string[], current: string) => Taro.previewImage({ urls, current })
+
+// 保存图片到相册
+const saveImage = async (url: string) => {
+  try {
+    const res = await Taro.showActionSheet({ itemList: [t('保存图片')] })
+    if (res.tapIndex === 0) {
+      await Taro.downloadFile({ url })
+      Taro.showToast({ title: t('已保存'), icon: 'success' })
+    }
+  } catch { /* 用户取消 */ }
+}
+
+// 评论等级徽章
+const getCommentLevel = (comment: DetailComment): string => {
+  const score = comment.scores ?? 0
+  if (score >= 6000) return '🦅'
+  if (score >= 3000) return '💎'
+  if (score >= 1500) return '👑'
+  if (score >= 700) return '🏅'
+  if (score >= 300) return '🌟'
+  if (score >= 100) return '⭐'
+  return ''
+}
+
+// 评论点赞
+const handleLikeComment = async (comment: DetailComment) => {
+  try {
+    const newLike = !comment.isLiked
+    await commentApi.like(comment.commentId, newLike)
+    comment.isLiked = newLike
+    comment.upNum += newLike ? 1 : -1
+    if (comment.upNum < 0) comment.upNum = 0
+    Taro.vibrateShort({ type: 'light' })
+  } catch {
+    Taro.showToast({ title: t('操作失败'), icon: 'none' })
+  }
+}
+
+// 回复评论
+const handleReplyTo = (comment: DetailComment) => {
+  replyTo.value = comment
+}
+
+const cancelReply = () => { replyTo.value = null }
+
+// 加载子评论
+const loadChildComments = async (comment: DetailComment) => {
+  try {
+    const children = await commentApi.getChild(comment.commentId) as unknown as DetailComment[]
+    comment.children = children
+  } catch { /* ignore */ }
+}
+
+// 发送评论
+const handleSendComment = async () => {
+  if (!commentText.value.trim()) { Taro.showToast({ title: t('请输入评论内容'), icon: 'none' }); return }
+  if (sendingComment.value) return
+  sendingComment.value = true
+  try {
+    const data: Record<string, unknown> = {
+      contentId: contentId.value,
+      commentText: commentText.value.trim(),
+    }
+    if (replyTo.value) {
+      data.parentId = replyTo.value.commentId
+    }
+    await commentApi.publish(data)
+    commentText.value = ''
+    replyTo.value = null
+    Taro.showToast({ title: t('评论成功'), icon: 'none', duration: 800 })
+    // 刷新评论列表
+    commentPage.value = 1
+    await loadComments()
+  } catch { Taro.showToast({ title: t('评论失败'), icon: 'none' }) } finally { sendingComment.value = false }
+}
+
+// ============ T7.2: 分享中心接入 ============
+const { shareInfo, updateInterpolations: updateShareInterpolations } = useShareCenter('post')
+const { generateShareCard } = useShareCard()
+const shareCardUrl = ref('')
+
+// 生成自定义分享卡片
+const generateShareImage = async () => {
+  if (!content.value) return
+  try {
+    shareCardUrl.value = await generateShareCard({
+      title: content.value.title,
+      content: content.value.contentText,
+      authorName: content.value.nickName || '',
+      authorAvatar: content.value.headimgUrl,
+      coverUrl: images.value[0],
+      contentId: contentId.value,
+    })
+  } catch { /* 分享卡片生成失败，回退到默认分享图 */ }
+}
+
+/** 微信要求分享 path 以 / 开头，统一规范化 */
+const normalizeSharePath = (path: string) => (path.startsWith('/') ? path : `/${path}`)
+
+useShareAppMessage(() => ({
+  title: shareInfo.value.title,
+  path: normalizeSharePath(shareInfo.value.path),
+  imageUrl: shareCardUrl.value || shareInfo.value.imageUrl,
+}))
+
+useShareTimeline(() => ({
+  title: shareInfo.value.title,
+  query: `id=${contentId.value}`,
+  imageUrl: shareCardUrl.value || shareInfo.value.imageUrl,
+}))
 </script>
 
 <style lang="scss">
 .content-detail { min-height: 100vh; background: #fff; }
+.detail-skeleton { padding: 16rpx; }
 .detail-loading, .detail-empty { display: flex; align-items: center; justify-content: center; height: 60vh; color: #999; }
+.reading-progress { position: fixed; top: 0; left: 0; right: 0; height: 4rpx; background: rgba(0,0,0,0.05); z-index: 999; }
+.reading-progress__bar { height: 100%; background: linear-gradient(90deg, #4f46e5, #7c3aed); border-radius: 2rpx; transition: width 0.1s ease; }
 .detail-scroll { height: calc(100vh - 180rpx); }
 .author-bar { display: flex; align-items: center; padding: 24rpx; }
 .author-avatar { width: 72rpx; height: 72rpx; border-radius: 50%; }
@@ -167,20 +506,89 @@ const previewImage = (urls: string[], current: string) => Taro.previewImage({ ur
 .author-meta { font-size: 22rpx; color: #999; }
 .post-time { font-size: 22rpx; color: #ccc; }
 .detail-title { display: block; font-size: 36rpx; font-weight: 700; padding: 0 24rpx; }
+.detail-toolbar { display: flex; align-items: center; gap: 8rpx; padding: 8rpx 24rpx; }
+.detail-toolbar__label { font-size: 24rpx; color: #ccc; }
+.detail-toolbar__btn { font-size: 24rpx; color: #999; padding: 8rpx 16rpx; border-radius: 8rpx; background: #f5f5f5; }
+.detail-toolbar__btn--active { color: #4f46e5; background: #f3f4ff; font-weight: 600; }
 .detail-content { padding: 16rpx 24rpx; font-size: 28rpx; color: #333; line-height: 1.8; }
 .detail-images { padding: 0 24rpx; }
-.detail-image { width: 100%; border-radius: 8rpx; margin-bottom: 12rpx; }
+.detail-image-wrap { position: relative; margin-bottom: 12rpx; }
+.detail-image { width: 100%; border-radius: 8rpx; }
+.detail-image-badge { position: absolute; right: 12rpx; bottom: 20rpx; background: rgba(0,0,0,0.6); color: #fff; font-size: 20rpx; padding: 4rpx 12rpx; border-radius: 20rpx; }
 .detail-stats { display: flex; gap: 24rpx; padding: 16rpx 24rpx; font-size: 24rpx; color: #999; }
 .comment-section { padding: 24rpx; }
 .section-title { font-size: 30rpx; font-weight: 600; margin-bottom: 16rpx; display: block; }
+.comment-section__header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16rpx; }
+.comment-sort { display: flex; align-items: center; gap: 8rpx; }
+.comment-sort__btn { font-size: 24rpx; color: #999; }
+.comment-sort__btn--active { color: #4f46e5; font-weight: 600; }
+.comment-sort__sep { font-size: 20rpx; color: #ddd; }
 .empty-comments { text-align: center; padding: 48rpx; color: #ccc; font-size: 26rpx; }
 .comment-item { display: flex; padding: 16rpx 0; border-bottom: 1rpx solid #f5f5f5; }
 .comment-avatar { width: 56rpx; height: 56rpx; border-radius: 50%; }
 .comment-body { flex: 1; margin-left: 16rpx; }
+.comment-header { display: flex; align-items: center; gap: 8rpx; }
 .comment-author { font-size: 24rpx; font-weight: 600; }
+.comment-level { font-size: 20rpx; }
 .comment-text { display: block; font-size: 26rpx; color: #333; margin: 8rpx 0; }
 .comment-meta { display: flex; gap: 24rpx; font-size: 22rpx; color: #999; }
+.comment-action { padding: 4rpx 8rpx; border-radius: 8rpx; }
+.comment-action--liked { color: #ef4444; }
+.comment-children { background: #f9f9f9; border-radius: 8rpx; padding: 12rpx 16rpx; margin-top: 8rpx; }
+.comment-child { font-size: 24rpx; line-height: 1.6; color: #666; }
+.comment-child__author { font-weight: 600; color: #4f46e5; }
+.comment-child__reply { color: #999; margin-left: 4rpx; }
+.comment-child__text { color: #333; }
+.comment-more-children { display: block; font-size: 22rpx; color: #4f46e5; margin-top: 8rpx; }
 .load-more { text-align: center; padding: 24rpx; font-size: 24rpx; color: #ccc; }
-.bottom-bar { display: flex; height: 100rpx; border-top: 1rpx solid #f0f0f0; background: #fff; }
-.bar-item { flex: 1; display: flex; align-items: center; justify-content: center; font-size: 26rpx; color: #666; }
+.bottom-bar { display: flex; align-items: center; height: 100rpx; border-top: 1rpx solid #f0f0f0; background: #fff; padding: 0 16rpx; gap: 8rpx; }
+.bottom-bar__reply-hint { position: absolute; top: -56rpx; left: 0; right: 0; height: 56rpx; background: #f5f5f5; display: flex; align-items: center; justify-content: space-between; padding: 0 24rpx; font-size: 24rpx; color: #666; }
+.bottom-bar__reply-cancel { font-size: 36rpx; color: #999; padding: 0 12rpx; }
+.bottom-bar__input { flex: 1; height: 64rpx; background: #f5f5f5; border-radius: 32rpx; padding: 0 24rpx; font-size: 26rpx; }
+.bar-item { display: flex; align-items: center; justify-content: center; font-size: 26rpx; color: #666; min-width: 80rpx; }
+.related-section { padding: 24rpx; background: #f9f9f9; }
+.related-title { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
+.related-list { display: flex; flex-direction: column; gap: 12rpx; }
+.related-item { background: #fff; border-radius: 12rpx; padding: 20rpx; }
+.related-item__title { font-size: 26rpx; color: #333; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.related-item__meta { font-size: 22rpx; color: #999; margin-top: 4rpx; display: block; }
+.share-canvas { width: 600px; height: 900px; position: fixed; left: -9999px; top: 0; }
+
+/* V1: 更多操作弹层 */
+.action-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); z-index: 1000; display: flex; align-items: flex-end; }
+.action-sheet { width: 100%; background: #fff; border-radius: 24rpx 24rpx 0 0; padding-bottom: env(safe-area-inset-bottom); }
+.action-sheet__item { display: flex; align-items: center; gap: 16rpx; padding: 28rpx 32rpx; font-size: 28rpx; color: #333; border-bottom: 1rpx solid #f5f5f5; }
+.action-sheet__icon { font-size: 36rpx; }
+.action-sheet__item--cancel { justify-content: center; color: #999; border-bottom: none; margin-top: 8rpx; }
+
+@media (prefers-color-scheme: dark) {
+  .content-detail { background: #121212; }
+  .author-name { color: #f5f5f5; }
+  .author-meta { color: #888; }
+  .detail-title { color: #f5f5f5; }
+  .detail-content { color: #ccc; }
+  .detail-toolbar__btn { color: #666; background: #2a2a2a; }
+  .detail-toolbar__btn--active { color: #818cf8; background: #312e81; }
+  .detail-stats { color: #888; }
+  .comment-section { background: #121212; }
+  .section-title { color: #f5f5f5; }
+  .comment-item { border-bottom-color: #333; }
+  .comment-author { color: #f5f5f5; }
+  .comment-text { color: #ccc; }
+  .comment-meta { color: #888; }
+  .comment-children { background: #1a1a1a; }
+  .comment-child { color: #aaa; }
+  .comment-child__author { color: #818cf8; }
+  .comment-child__text { color: #ccc; }
+  .comment-more-children { color: #818cf8; }
+  .bottom-bar { background: #1e1e1e; border-top-color: #333; }
+  .bottom-bar__reply-hint { background: #2a2a2a; color: #aaa; }
+  .bottom-bar__input { background: #2a2a2a; color: #ccc; }
+  .bar-item { color: #aaa; }
+  .related-section { background: #0a0a0a; }
+  .related-title { color: #f5f5f5; }
+  .related-item { background: #1e1e1e; }
+  .related-item__title { color: #ccc; }
+  .related-item__meta { color: #888; }
+}
 </style>

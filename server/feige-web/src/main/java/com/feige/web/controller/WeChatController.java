@@ -35,6 +35,20 @@ import java.util.Map;
 @Tag(name = "微信功能", description = "小程序码/订阅消息")
 public class WeChatController {
 
+    /**
+     * T7.1: 小程序码落地页白名单 — 路径与 app.config.ts 注册逐一核对
+     * 修复前: pages/content/detail 等三条路径全部不匹配真实页面，导致扫码静默降级到首页
+     * T7.3修复: 新增 package_rating/pages/object-detail/index（评分对象详情页），
+     *           share-poster 海报页的 wxacode 需指向此页
+     */
+    static final java.util.Set<String> ALLOWED_WXACODE_PAGES = java.util.Set.of(
+            "pages/index/index",
+            "pages/content-detail/index",
+            "package_trade/pages/secondhand/detail",
+            "package_errand/pages/errand-detail/index",
+            "package_rating/pages/object-detail/index"
+    );
+
     private final WeChatProperties weChatProperties;
     private final WeChatSubscribeService weChatSubscribeService;
     private final StringRedisTemplate redisTemplate;
@@ -57,14 +71,9 @@ public class WeChatController {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "scene参数长度不能超过32字符");
         }
         
-        // Bug修复: page参数白名单校验，防止任意页面跳转
-        java.util.Set<String> allowedPages = java.util.Set.of(
-                "pages/index/index",
-                "pages/content/detail",
-                "pages/secondhand/detail",
-                "pages/errand/detail"
-        );
-        if (!allowedPages.contains(page)) {
+        // T7.1修复: page参数白名单校验，防止任意页面跳转
+        // 白名单路径与 app.config.ts 注册路径逐一核对，确保扫码直达对应落地页
+        if (!ALLOWED_WXACODE_PAGES.contains(page)) {
             page = "pages/index/index"; // 默认首页
         }
 
@@ -87,7 +96,8 @@ public class WeChatController {
 
         String accessToken = weChatSubscribeService.getAccessToken();
         if (accessToken == null) {
-            throw new BusinessException(ErrorCode.PAYMENT_FAILED, "获取微信access_token失败");
+            // B1修复: 使用语义正确的错误码
+            throw new BusinessException(ErrorCode.WECHAT_API_ERROR, "获取微信access_token失败");
         }
 
         try {
@@ -112,9 +122,9 @@ public class WeChatController {
                     ? resp.getHeaders().getContentType().toString() : "";
             if (contentType.contains("application/json")) {
                 // 微信返回了错误JSON，不应缓存或作为图片输出
-                String errorJson = imageBytes != null ? new String(imageBytes) : "unknown error";
+                String errorJson = imageBytes != null ? new String(imageBytes, java.nio.charset.StandardCharsets.UTF_8) : "unknown error";
                 log.error("微信小程序码API返回错误: scene={}, response={}", scene, errorJson);
-                throw new BusinessException(ErrorCode.PAYMENT_FAILED, "生成小程序码失败: " + errorJson);
+                throw new BusinessException(ErrorCode.WECHAT_API_ERROR, "生成小程序码失败: " + errorJson);
             }
 
             if (imageBytes != null && imageBytes.length > 0) {
@@ -126,19 +136,20 @@ public class WeChatController {
                 response.getOutputStream().write(imageBytes);
                 response.getOutputStream().flush();
             } else {
-                throw new BusinessException(ErrorCode.PAYMENT_FAILED, "生成小程序码失败: 返回数据为空");
+                throw new BusinessException(ErrorCode.WECHAT_API_ERROR, "生成小程序码失败: 返回数据为空");
             }
         } catch (BusinessException e) {
             // 已知业务异常直接抛出，保留原始错误信息（如微信API返回的具体错误）
             throw e;
         } catch (Exception e) {
             log.error("生成小程序码失败: scene={}, err={}", scene, e.getMessage(), e);
-            throw new BusinessException(ErrorCode.PAYMENT_FAILED, "生成小程序码失败");
+            throw new BusinessException(ErrorCode.WECHAT_API_ERROR, "生成小程序码失败");
         }
     }
 
     @Operation(summary = "记录用户订阅授权")
     @PostMapping("/subscribe/record")
+    @RateLimit(key = "user", limit = 10, window = 60, name = "wx-subscribe-record")
     public CommonResult<Void> recordSubscription(@RequestParam int count, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         if (userId == null) {

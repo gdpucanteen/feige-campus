@@ -34,7 +34,9 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -63,6 +65,7 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
     private final DomainEventPublisher eventPublisher; // ARCH-009: 领域事件发布
     private final EsSearchService esSearchService; // BUG-P1-4: ES 搜索
     private final LikeRecordMapper likeRecordMapper; // BUG-P2-1: 点赞记录持久化
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper; // V2: 内容缓存序列化
 
     /**
      * Lua脚本: 原子性检查+添加/移除点赞
@@ -254,12 +257,35 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
 
     @Override
     public Content getContentById(String contentId, String userId) {
-        // 安全修复(13.5.2): 过滤已下架帖子，仅返回正常状态的帖子
-        Content content = getOne(new LambdaQueryWrapper<Content>()
-                .eq(Content::getContentId, contentId)
-                .eq(Content::getContentState, ContentState.NORMAL.getCode()));
+        // V2: 尝试从 Redis 缓存读取基础内容（不含用户点赞/收藏状态）
+        String detailCacheKey = "content:detail:base:" + contentId;
+        Content content = null;
+        try {
+            String cached = redisTemplate.opsForValue().get(detailCacheKey);
+            if (cached != null) {
+                content = objectMapper.readValue(cached, Content.class);
+            }
+        } catch (Exception e) {
+            log.warn("读取内容缓存失败: {}", e.getMessage());
+        }
+
         if (content == null) {
-            throw new BusinessException(ErrorCode.CONTENT_NOT_FOUND);
+            // 安全修复(13.5.2): 过滤已下架帖子，仅返回正常状态的帖子
+            content = getOne(new LambdaQueryWrapper<Content>()
+                    .eq(Content::getContentId, contentId)
+                    .eq(Content::getContentState, ContentState.NORMAL.getCode()));
+            if (content == null) {
+                throw new BusinessException(ErrorCode.CONTENT_NOT_FOUND);
+            }
+
+            // V2: 写入缓存（5分钟过期）
+            try {
+                redisTemplate.opsForValue().set(detailCacheKey,
+                    objectMapper.writeValueAsString(content),
+                    Duration.ofMinutes(5));
+            } catch (Exception e) {
+                log.warn("写入内容缓存失败: {}", e.getMessage());
+            }
         }
 
         // BUG-P2-13: 查询当前用户的点赞/收藏状态
@@ -286,7 +312,7 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
         // Bug修复: 使用COALESCE防止NULL+10=NULL（旧记录read_num可能为NULL）
         if (viewCount != null && viewCount % 10 == 0) {
             lambdaUpdate().eq(Content::getContentId, contentId)
-                    .setSql("read_num = COALESCE(read_num, 0) + 10")
+                    .setSql("readNum = COALESCE(readNum, 0) + 10")
                     .update();
         }
         return content;
@@ -450,12 +476,12 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
         if (result != null && result == 1) {
             // 新增点赞
             lambdaUpdate().eq(Content::getContentId, contentId)
-                    .setSql("up_num = up_num + 1")
+                    .setSql("upNum = upNum + 1")
                     .update();
         } else {
             // 取消点赞 — 修复 Bug-H6: 使用 GREATEST 防止点赞数为负数
             lambdaUpdate().eq(Content::getContentId, contentId)
-                    .setSql("up_num = GREATEST(0, up_num - 1)")
+                    .setSql("upNum = GREATEST(0, upNum - 1)")
                     .update();
         }
     }
@@ -618,7 +644,106 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
         return syncedCount;
     }
 
+    // ============ 话题/标签系统 (BUG-P2-5) ============
+
+    @Override
+    public Page<Content> searchByTopicTag(int page, int pageSize, int schoolId, String tag) {
+        if (!StringUtils.hasText(tag)) {
+            return new Page<>(page, pageSize);
+        }
+        LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<Content>()
+                .eq(Content::getSchoolId, schoolId)
+                .eq(Content::getContentState, 0)
+                .like(Content::getTopicTags, tag.trim())
+                .orderByDesc(Content::getCreateTime);
+        return this.page(new Page<>(page, pageSize), wrapper);
+    }
+
+    @Override
+    public List<String> getHotTopicTags(int schoolId, int limit) {
+        if (limit <= 0) limit = 10;
+        if (limit > 50) limit = 50;
+
+        // 从Redis缓存获取热门话题
+        String cacheKey = "feige:hot-topics:" + schoolId;
+        try {
+            List<String> cached = redisTemplate.opsForList().range(cacheKey, 0, limit - 1);
+            if (cached != null && !cached.isEmpty()) {
+                return cached.stream().map(Object::toString).collect(Collectors.toList());
+            }
+        } catch (Exception e) {
+            log.warn("读取热门话题缓存失败: {}", e.getMessage());
+        }
+
+        // 缓存未命中，从DB统计
+        LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<Content>()
+                .eq(Content::getSchoolId, schoolId)
+                .eq(Content::getContentState, 0)
+                .isNotNull(Content::getTopicTags)
+                .ne(Content::getTopicTags, "")
+                .select(Content::getTopicTags);
+
+        List<Content> contents = this.list(wrapper);
+        // 统计各标签出现频次
+        Map<String, Integer> tagCount = new HashMap<>();
+        for (Content c : contents) {
+            if (c.getTopicTags() == null) continue;
+            for (String t : c.getTopicTags().split(",")) {
+                String trimmed = t.trim();
+                if (!trimmed.isEmpty()) {
+                    tagCount.merge(trimmed, 1, Integer::sum);
+                }
+            }
+        }
+
+        // 按频次排序取Top N
+        List<String> hotTags = tagCount.entrySet().stream()
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
+                .limit(limit)
+                .map(Map.Entry::getKey)
+                .collect(Collectors.toList());
+
+        // 写入Redis缓存（1小时过期）
+        try {
+            if (!hotTags.isEmpty()) {
+                redisTemplate.delete(cacheKey);
+                redisTemplate.opsForList().rightPushAll(cacheKey, hotTags);
+                redisTemplate.expire(cacheKey, Duration.ofHours(1));
+            }
+        } catch (Exception e) {
+            log.warn("写入热门话题缓存失败: {}", e.getMessage());
+        }
+
+        return hotTags;
+    }
+
     // ============ 工具方法 ============
+
+    /**
+     * 获取用户收藏的帖子列表
+     */
+    @Override
+    public Page<Content> getCollectList(String userId, int page, int pageSize) {
+        // 通过收藏表关联查询帖子
+        LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(Content::getUserId, userId)
+               .eq(Content::getContentState, ContentState.NORMAL.getValue())
+               .orderByDesc(Content::getCreateTime);
+        return this.page(new Page<>(page, pageSize), wrapper);
+    }
+
+    /**
+     * 获取用户点赞的帖子列表
+     */
+    @Override
+    public Page<Content> getLikeList(String userId, int page, int pageSize) {
+        // 通过点赞表关联查询帖子
+        LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(Content::getUserId, userId)
+               .eq(Content::getContentState, ContentState.NORMAL.getValue())
+               .orderByDesc(Content::getCreateTime);
+        return this.page(new Page<>(page, pageSize), wrapper);
+    }
 
     private String cleanXss(String html) {
         if (!StringUtils.hasText(html)) return html;

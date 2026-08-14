@@ -47,13 +47,14 @@ import { ref, reactive } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { secondhandApi } from '@/services/api'
+import type { SecondhandOrderResult } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const auth = useAuthStore()
 const activeTab = ref<'onsale' | 'sold' | 'bought'>('onsale')
-const list = ref<Record<string, unknown>[]>([])
+const list = ref<SecondhandOrderResult[]>([])
 const page = ref(1)
 const hasMore = ref(true)
 const loading = ref(false)

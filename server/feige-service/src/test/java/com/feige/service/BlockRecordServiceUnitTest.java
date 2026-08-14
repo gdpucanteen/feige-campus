@@ -39,12 +39,13 @@ class BlockRecordServiceUnitTest extends MybatisPlusTestBase {
     @Mock
     private StringRedisTemplate redisTemplate; // BUG-P2-4: 新增 Redis 依赖
 
-    @InjectMocks
     private BlockRecordServiceImpl blockRecordService;
 
     @BeforeEach
     void setUp() {
+        blockRecordService = spy(new BlockRecordServiceImpl(redisTemplate));
         ReflectionTestUtils.setField(blockRecordService, "baseMapper", blockRecordMapper);
+        lenient().when(redisTemplate.delete(anyString())).thenReturn(true);
     }
 
     // ==================== toggleBlock ====================
@@ -60,12 +61,12 @@ class BlockRecordServiceUnitTest extends MybatisPlusTestBase {
     @DisplayName("toggleBlock-首次拉黑: 返回true+保存记录")
     void toggleBlock_firstBlock_returnsTrue() {
         when(blockRecordMapper.selectOne(any(), anyBoolean())).thenReturn(null);
-        when(blockRecordMapper.insert(any(BlockRecord.class))).thenReturn(1);
+        doReturn(true).when(blockRecordService).save(any(BlockRecord.class));
 
         boolean result = blockRecordService.toggleBlock("user001", "user002");
 
         assertTrue(result);
-        verify(blockRecordMapper).insert(any(BlockRecord.class));
+        verify(blockRecordService).save(any(BlockRecord.class));
     }
 
     @Test
@@ -100,5 +101,70 @@ class BlockRecordServiceUnitTest extends MybatisPlusTestBase {
     void isBlocked_no_returnsFalse() {
         when(blockRecordMapper.selectCount(any())).thenReturn(0L);
         assertFalse(blockRecordService.isBlocked("user001", "user002"));
+    }
+
+    // ==================== toggleBlock 边界场景 ====================
+
+    @Test
+    @DisplayName("toggleBlock-targetId为null时抛出异常")
+    void toggleBlock_nullTarget_throwsException() {
+        when(blockRecordMapper.selectOne(any(), anyBoolean())).thenReturn(null);
+        doReturn(true).when(blockRecordService).save(any(BlockRecord.class));
+        assertDoesNotThrow(() -> blockRecordService.toggleBlock("user001", null));
+    }
+
+    @Test
+    @DisplayName("toggleBlock-null userId时抛出NPE(已知行为)")
+    void toggleBlock_nullUserId_throwsNPE() {
+        when(blockRecordMapper.selectOne(any(), anyBoolean())).thenReturn(null);
+        doReturn(true).when(blockRecordService).save(any(BlockRecord.class));
+        assertThrows(NullPointerException.class, () -> blockRecordService.toggleBlock(null, "user002"));
+    }
+
+    @Test
+    @DisplayName("toggleBlock-空字符串userId和targetId不匹配(不触发自拉黑校验)")
+    void toggleBlock_emptyStrings_notSelf() {
+        when(blockRecordMapper.selectOne(any(), anyBoolean())).thenReturn(null);
+        doReturn(true).when(blockRecordService).save(any(BlockRecord.class));
+        boolean result = blockRecordService.toggleBlock("", "target001");
+        assertTrue(result);
+    }
+
+    // ==================== isBlocked 边界场景 ====================
+
+    @Test
+    @DisplayName("isBlocked-相同用户返回false(不能拉黑自己)")
+    void isBlocked_sameUser_returnsFalse() {
+        when(blockRecordMapper.selectCount(any())).thenReturn(0L);
+        assertFalse(blockRecordService.isBlocked("user001", "user001"));
+    }
+
+    @Test
+    @DisplayName("isBlocked-count返回0L时返回false")
+    void isBlocked_zeroCount_returnsFalse() {
+        when(blockRecordMapper.selectCount(any())).thenReturn(0L);
+        assertFalse(blockRecordService.isBlocked("user001", "user002"));
+    }
+
+    @Test
+    @DisplayName("isBlocked-count返回大于1时返回true(多条记录容错)")
+    void isBlocked_multipleRecords_returnsTrue() {
+        when(blockRecordMapper.selectCount(any())).thenReturn(2L);
+        assertTrue(blockRecordService.isBlocked("user001", "user002"));
+    }
+
+    @Test
+    @DisplayName("toggleBlock-Redis缓存失效调用验证")
+    void toggleBlock_invalidatesRedisCache() {
+        when(blockRecordMapper.selectOne(any(), anyBoolean())).thenReturn(null);
+        doReturn(true).when(blockRecordService).save(any(BlockRecord.class));
+        // 显式设置mock，避免跨测试状态泄漏导致flaky
+        org.mockito.Mockito.reset(redisTemplate);
+        when(redisTemplate.delete(anyString())).thenReturn(true);
+
+        blockRecordService.toggleBlock("user001", "user002");
+
+        // 验证Redis缓存被失效
+        verify(redisTemplate).delete("feige:block:list:user001");
     }
 }

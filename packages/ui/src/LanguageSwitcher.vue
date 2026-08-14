@@ -51,7 +51,7 @@ interface LocaleOption {
   label: string
 }
 
-const props = withDefaults(defineProps<{
+withDefaults(defineProps<{
   /** 显示模式: dropdown 下拉菜单 | buttons 按钮组 */
   variant?: 'dropdown' | 'buttons'
 }>(), {

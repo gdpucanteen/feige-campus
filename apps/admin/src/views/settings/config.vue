@@ -123,6 +123,22 @@
         :label="t('系统监控')"
         name="monitor"
       >
+        <el-alert
+          v-if="configAlerts.overall === 'critical'"
+          :title="t('严重告警：系统资源超过临界阈值！')"
+          type="error"
+          show-icon
+          :closable="false"
+          style="margin-bottom: 16px"
+        />
+        <el-alert
+          v-else-if="configAlerts.overall === 'warning'"
+          :title="t('警告：部分资源超过告警阈值')"
+          type="warning"
+          show-icon
+          :closable="false"
+          style="margin-bottom: 16px"
+        />
         <el-row
           v-loading="monitorLoading"
           :gutter="16"
@@ -133,6 +149,7 @@
                 :title="t('CPU使用率')"
                 :value="monitor.cpuUsage || 0"
                 suffix="%"
+                :value-style="{ color: getMonitorAlertColor(configAlerts.cpu) }"
               />
             </el-card>
           </el-col>
@@ -140,8 +157,9 @@
             <el-card shadow="hover">
               <el-statistic
                 :title="t('内存使用率')"
-                :value="monitor.memoryUsage || 0"
+                :value="monitor.memUsage || monitor.memoryUsage || 0"
                 suffix="%"
+                :value-style="{ color: getMonitorAlertColor(configAlerts.memory) }"
               />
             </el-card>
           </el-col>
@@ -151,6 +169,7 @@
                 :title="t('磁盘使用率')"
                 :value="monitor.diskUsage || 0"
                 suffix="%"
+                :value-style="{ color: getMonitorAlertColor(configAlerts.disk) }"
               />
             </el-card>
           </el-col>
@@ -189,7 +208,7 @@
           >{{ t('查询配置') }}</el-button>
           <el-button
             type="success"
-            @click="showAddBbsConfig = true"
+            @click="openAddBbsConfig"
           >{{ t('新增配置') }}</el-button>
         </div>
         <el-table
@@ -285,7 +304,7 @@
 import { ref, reactive, onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { adminApi, configApi } from '@/api'
+import { adminApi, configApi, bbsConfigApi } from '@/api'
 import type { TableRecord } from '@/api'
 import ImageUpload from '@/components/ImageUpload.vue'
 import { useI18n } from 'vue-i18n'
@@ -300,6 +319,15 @@ const config = reactive({
 })
 const monitor = reactive<Record<string, number>>({})
 const monitorLoading = ref(false)
+// B10修复: 配置页监控告警状态
+const configAlerts = reactive<Record<string, string>>({
+  cpu: 'normal', memory: 'normal', disk: 'normal', overall: 'normal',
+})
+const getMonitorAlertColor = (level: string): string => {
+  if (level === 'critical') return '#ef4444'
+  if (level === 'warning') return '#f59e0b'
+  return '#10b981'
+}
 
 // A20修复: 从后端加载配置时，敏感字段为空不覆盖本地默认值
 const loadConfig = async () => {
@@ -320,7 +348,12 @@ const loadMonitor = async () => {
   monitorLoading.value = true
   try {
     const data = await adminApi.getSystemMonitor()
-    Object.assign(monitor, data)
+    // B10修复: 提取告警状态
+    if (data.alerts) {
+      Object.assign(configAlerts, data.alerts)
+    }
+    const { alerts: _a, thresholds: _t, ...metrics } = data
+    Object.assign(monitor, metrics)
   } catch (e) { console.warn('系统监控数据加载失败', e) } finally { monitorLoading.value = false }
 }
 
@@ -350,18 +383,20 @@ const editingBbsConfig = reactive<TableRecord>({})
 const loadBbsConfigs = async () => {
   bbsConfigLoading.value = true
   try {
-    const params = bbsConfigFilter.schoolId ? `?schoolId=${bbsConfigFilter.schoolId}` : ''
-    const res = await fetch(`${import.meta.env.VITE_API_BASE || ''}/v1/common/admin/configs${params}`, {
-      headers: { Authorization: `Bearer ${localStorage.getItem('admin_token') || ''}` },
-    })
-    const data = await res.json()
-    if (data.code === 200) bbsConfigList.value = data.data || []
-    else ElMessage.error(data.message || t('加载失败'))
+    const params = bbsConfigFilter.schoolId ? { schoolId: Number(bbsConfigFilter.schoolId) } : undefined
+    const res = await bbsConfigApi.list(params)
+    bbsConfigList.value = (res as TableRecord[]) || []
   } catch { ElMessage.error(t('加载配置失败')) } finally { bbsConfigLoading.value = false }
 }
 
 const editBbsConfig = (row: TableRecord) => {
+  Object.keys(editingBbsConfig).forEach(key => delete editingBbsConfig[key])
   Object.assign(editingBbsConfig, row)
+  showAddBbsConfig.value = true
+}
+
+const openAddBbsConfig = () => {
+  Object.keys(editingBbsConfig).forEach(key => delete editingBbsConfig[key])
   showAddBbsConfig.value = true
 }
 
@@ -369,35 +404,24 @@ const saveBbsConfig = async () => {
   if (!editingBbsConfig.configKey) { ElMessage.warning(t('请输入配置键')); return }
   bbsConfigSaving.value = true
   try {
-    const params = new URLSearchParams()
-    params.append('configValue', editingBbsConfig.configValue || '')
-    params.append('description', editingBbsConfig.description || '')
-    if (editingBbsConfig.schoolId) params.append('schoolId', editingBbsConfig.schoolId)
-    const res = await fetch(`${import.meta.env.VITE_API_BASE || ''}/v1/common/admin/config/${editingBbsConfig.configKey}`, {
-      method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${localStorage.getItem('admin_token') || ''}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: params.toString(),
+    await bbsConfigApi.save({
+      configKey: editingBbsConfig.configKey,
+      configValue: editingBbsConfig.configValue || '',
+      schoolId: editingBbsConfig.schoolId ? Number(editingBbsConfig.schoolId) : undefined,
+      description: editingBbsConfig.description || undefined,
     })
-    const data = await res.json()
-    if (data.code === 200) { ElMessage.success(t('保存成功')); showAddBbsConfig.value = false; loadBbsConfigs() }
-    else ElMessage.error(data.message || t('保存失败'))
+    ElMessage.success(t('保存成功'))
+    showAddBbsConfig.value = false
+    loadBbsConfigs()
   } catch { ElMessage.error(t('保存失败')) } finally { bbsConfigSaving.value = false }
 }
 
 const deleteBbsConfig = async (row: TableRecord) => {
   try {
     await ElMessageBox.confirm(`确认删除配置 ${row.configKey}?`, t('提示'), { type: 'warning' })
-    const params = row.schoolId ? `?schoolId=${row.schoolId}` : ''
-    const res = await fetch(`${import.meta.env.VITE_API_BASE || ''}/v1/common/admin/config/${row.configKey}${params}`, {
-      method: 'DELETE',
-      headers: { Authorization: `Bearer ${localStorage.getItem('admin_token') || ''}` },
-    })
-    const data = await res.json()
-    if (data.code === 200) { ElMessage.success(t('删除成功')); loadBbsConfigs() }
-    else ElMessage.error(data.message || t('删除失败'))
+    await bbsConfigApi.delete(row.configKey, row.schoolId ? { schoolId: Number(row.schoolId) } : undefined)
+    ElMessage.success(t('删除成功'))
+    loadBbsConfigs()
   } catch { /* cancelled */ }
 }
 </script>

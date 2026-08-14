@@ -64,7 +64,7 @@ feige-campus/
 ## 深度审计与修复记录
 
 ### 第一轮：功能迁移 + P1安全加固
-- 9大缺失功能模块迁移（盲盒社交/七日情侣/邀请码抽奖/打卡支付等云函数本地化）
+- 9大缺失功能模块迁移（七日情侣/邀请码抽奖/打卡支付等云函数本地化）
 - SocialFeatureController 3个桩接口升级为完整业务实现
 - 打卡支付云函数本地化（`payClockIn` → `ClockInService` + `PaymentService`）
 - P1安全修复（ES认证/Redis加固/JWT黑名单/支付验签/文件上传Magic Number/限流/异常处理/HTTPS/CORS）
@@ -81,7 +81,7 @@ feige-campus/
 | 4 | ChatServiceImpl | sendMessage未校验messageContent空值/XSS | 增加校验+XSS过滤 |
 | 5 | ChatServiceImpl | sendMessage返回接收者副本而非发送者副本 | 返回senderCopy |
 | 6 | ChatServiceImpl | markAsRead逐条更新效率低 | 改为单条UPDATE SQL |
-| 7 | SocialFeatureServiceImpl | blindBoxUnpack的open_count可能变为负数 | 加GREATEST+CAS条件 |
+| 7 | SocialFeatureServiceImpl | blindBoxUnpack的open_count可能变为负数 | 盲盒功能已整体下线（P8移除），代码删除 |
 | 8 | SocialFeatureServiceImpl | sevenDayLikePerson取消心动未减squareLikeNum | 增加原子减操作 |
 | 9 | SocialFeatureServiceImpl | sevenDayLikePerson返回的squareLikeNum是过期值 | 重新查询DB |
 | 10 | SignController | dailySign并发请求可重复签到 | CAS原子插入+唯一约束 |
@@ -181,7 +181,7 @@ feige-campus/
 | 88 | CourseImportController | importJson无JSON体大小限制，可发送超大请求导致OOM | 添加500KB大小限制 |
 | 89 | AIController | executor线程池未注册@PreDestroy，应用关闭时**线程泄漏** | 添加@PreDestroy优雅关闭 |
 | 90 | ErrandRiderServiceImpl | auditRider无auditState合法性校验，可传入任意整数值 | 添加1=通过/2=拒绝白名单 |
-| 91 | SocialFeatureController | blindBoxUnpack的selectLimit参数无上限，可传超大值加载海量数据 | 限制范围1~20 |
+| 91 | SocialFeatureController | blindBoxUnpack的selectLimit参数无上限，可传超大值加载海量数据 | 盲盒功能已整体下线（P8移除），代码删除 |
 | 92 | ErrandOrderServiceImpl | publishErrand无条件setIsPublic(1)覆盖Controller从DTO设置的值 | 改为仅null时设默认值 |
 | 93 | CommentServiceImpl | likeComment中opsForSet().add()返回Long被当作Boolean比较，**NPE风险** | 改为Long类型正确比较 |
 | 94 | LotteryController | create/draw/cancel接口无限流，可被恶意刷接口 | 添加@RateLimit |

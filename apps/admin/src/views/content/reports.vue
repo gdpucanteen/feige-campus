@@ -150,7 +150,7 @@ const loadData = async () => {
 }
 
 const handleProcess = async (row: TableRecord, state: number) => {
-  await ElMessageBox.confirm(`确定要${state === 1 ? t(t('通过')) : t('驳回')}此举报吗？`, '提示', { type: 'warning' })
+  await ElMessageBox.confirm(`确定要${state === 1 ? t('通过') : t('驳回')}此举报吗？`, t('提示'), { type: 'warning' })
   try {
     await informApi.handle(row.informId, state)
     ElMessage.success(t('处理成功'))

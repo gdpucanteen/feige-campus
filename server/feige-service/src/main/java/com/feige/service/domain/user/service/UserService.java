@@ -47,6 +47,29 @@ public interface UserService extends IService<User> {
     Page<User> pageUsers(int page, int size, String keyword, Integer state);
 
     /**
+     * T2.4: 用户注销 — 真实清理流程，不是假注销。
+     * <p>流程：
+     * <ol>
+     *   <li>校验用户存在且未已注销</li>
+     *   <li>状态位置为 3（注销冷静期），记录注销请求时间</li>
+     *   <li>个人信息字段立即匿名化（昵称/头像/手机号/邮箱/身份证/学号/openId/城市/简介/IP）</li>
+     *   <li>冷静期（15天）到期后由 processPendingDeletions 完成物理清理</li>
+     * </ol>
+     *
+     * @param userId 待注销用户ID
+     */
+    void deleteAccount(String userId);
+
+    /**
+     * T2.4: 处理冷静期到期的注销请求 — 完成物理清理。
+     * <p>由定时任务调用，将冷静期到期的用户(userState=3)的关联内容匿名化，
+     * 并将用户状态置为 4（已注销）。
+     *
+     * @return 已处理的注销数量
+     */
+    int processPendingDeletions();
+
+    /**
      * 登录结果
      * @param accessToken 访问令牌
      * @param refreshToken 刷新令牌

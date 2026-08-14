@@ -24,8 +24,8 @@ const CURRENT_PRIVACY_VERSION = '1.0.0'
 const isPrivacyAgreed = ref(false)
 const showPrivacyPopup = ref(false)
 
-/** 弹层 resolve 回调（wx.onNeedPrivacyAuthorization 的 resolve） */
-let pendingResolve: ((result: { event: string; buttonId?: string }) => void) | null = null
+/** 弹层 resolve 回调（wx.onNeedPrivacyAuthorization 的 resolve，event 为字面量联合） */
+let pendingResolve: ((result: { event: 'exposureAuthorization' | 'agree' | 'disagree'; buttonId?: string }) => void) | null = null
 
 /** 初始化隐私模块 */
 function initPrivacy() {

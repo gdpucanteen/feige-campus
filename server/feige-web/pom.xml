@@ -21,37 +21,6 @@
             <version>${project.version}</version>
         </dependency>
 
-        <!-- P3: 微服务 API 模块 (Feign 客户端 + 跨服务 DTO) -->
-        <dependency>
-            <groupId>com.feige</groupId>
-            <artifactId>feige-api</artifactId>
-            <version>${project.version}</version>
-        </dependency>
-
-        <!-- P3: Spring Cloud Nacos 服务发现 -->
-        <dependency>
-            <groupId>com.alibaba.cloud</groupId>
-            <artifactId>spring-cloud-starter-alibaba-nacos-discovery</artifactId>
-        </dependency>
-
-        <!-- P3: OpenFeign 服务间调用 -->
-        <dependency>
-            <groupId>org.springframework.cloud</groupId>
-            <artifactId>spring-cloud-starter-openfeign</artifactId>
-        </dependency>
-
-        <!-- P3: Spring Cloud LoadBalancer (Feign 负载均衡) -->
-        <dependency>
-            <groupId>org.springframework.cloud</groupId>
-            <artifactId>spring-cloud-starter-loadbalancer</artifactId>
-        </dependency>
-
-        <!-- P3: Spring Cloud CircuitBreaker (Feign 熔断降级) -->
-        <dependency>
-            <groupId>org.springframework.cloud</groupId>
-            <artifactId>spring-cloud-starter-circuitbreaker-resilience4j</artifactId>
-        </dependency>
-
         <!-- MyBatis-Plus JSqlParser (TenantLineHandler 等需要) -->
         <dependency>
             <groupId>com.baomidou</groupId>
@@ -127,6 +96,12 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- Spring Security Test (WithMockUser等测试注解) -->
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-test</artifactId>
             <scope>test</scope>
         </dependency>
         <!-- P2-11: ArchUnit — 领域边界约束测试 -->

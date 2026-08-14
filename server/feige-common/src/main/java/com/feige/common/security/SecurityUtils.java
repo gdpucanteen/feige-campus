@@ -27,10 +27,16 @@ public final class SecurityUtils {
     /**
      * 由Spring容器在启动时通过ContextRefreshedEvent注入Environment
      * INFRA-027修复: 从ApplicationContext中获取Environment，确保profile检测准确
+     * SpotBugs ST_WRITE_TO_STATIC_FROM_INSTANCE_METHOD 修复: 实例监听器仅桥接，
+     * 静态字段的写入收敛在静态 setter 中（标准静态持有模式）
      */
     @EventListener(ContextRefreshedEvent.class)
     public void onContextRefreshed(ContextRefreshedEvent event) {
-        environment = event.getApplicationContext().getEnvironment();
+        setEnvironment(event.getApplicationContext().getEnvironment());
+    }
+
+    private static void setEnvironment(Environment env) {
+        environment = env;
     }
 
     /**

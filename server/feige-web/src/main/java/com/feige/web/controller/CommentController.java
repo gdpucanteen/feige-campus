@@ -74,6 +74,7 @@ public class CommentController {
 
     @Operation(summary = "点赞/取消点赞评论")
     @PostMapping("/{commentId}/like")
+    @com.feige.web.security.RateLimit(key = "user", limit = 30, window = 60, name = "like-comment")
     public CommonResult<Void> likeComment(
             @PathVariable String commentId,
             @RequestParam(defaultValue = "true") boolean isLike,

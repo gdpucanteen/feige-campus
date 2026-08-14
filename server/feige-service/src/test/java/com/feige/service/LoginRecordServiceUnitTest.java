@@ -136,11 +136,14 @@ class LoginRecordServiceUnitTest extends MybatisPlusTestBase {
         @Test
         @DisplayName("今天有2条登录记录(同一天): 返回true(Set去重后size=1)")
         void twoRecordsSameDay_true() {
-            // 同一天多条记录在Set<LocalDate>中只算1个日期
+            // 修复: 以当日中午为基准，避免凌晨运行时 minusHours(2) 跨天导致 flaky
+            LocalDateTime base = LocalDateTime.now().toLocalDate().atTime(12, 0);
             List<LoginRecord> records = new ArrayList<>();
-            records.add(createRecord(LocalDateTime.now()));
-            records.add(createRecord(LocalDateTime.now().minusHours(2)));
+            records.add(createRecord(base));
+            records.add(createRecord(base.minusHours(2)));
 
+            // 显式重置mock，避免跨测试状态泄漏
+            org.mockito.Mockito.reset(loginRecordMapper);
             when(loginRecordMapper.selectList(any(Wrapper.class))).thenReturn(records);
 
             assertTrue(loginRecordService.isFirstLoginToday("user001"));

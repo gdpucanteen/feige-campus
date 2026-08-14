@@ -21,6 +21,7 @@
         <view class="user-home__info-card">
           <view class="user-home__name-row">
             <text class="user-home__name">{{ userInfo.nickName || t('校园用户') }}</text>
+            <text v-if="userLevelIcon" class="user-home__level-icon">{{ userLevelIcon }}</text>
             <text v-if="userInfo.userState === 2" class="user-home__badge user-home__badge--verified">{{ t('已认证') }}</text>
             <text v-else class="user-home__badge user-home__badge--unverified">{{ t('未认证') }}</text>
           </view>
@@ -32,6 +33,14 @@
             <view class="user-home__stat" @tap="goFans">
               <text class="user-home__stat-num">{{ userInfo.fansCount || 0 }}</text>
               <text class="user-home__stat-label">{{ t('粉丝') }}</text>
+            </view>
+            <view class="user-home__stat">
+              <text class="user-home__stat-num">{{ postList.length || 0 }}</text>
+              <text class="user-home__stat-label">{{ t('帖子') }}</text>
+            </view>
+            <view class="user-home__stat">
+              <text class="user-home__stat-num">{{ userInfo.scores || 0 }}</text>
+              <text class="user-home__stat-label">{{ t('积分') }}</text>
             </view>
           </view>
           <!-- 关注/拉黑按钮（非自己才显示） -->
@@ -67,6 +76,29 @@
             />
           </view>
           <text v-if="userInfo.introduction" class="user-home__intro">{{ userInfo.introduction }}</text>
+          <!-- U1: 加入时间 + 最后活跃 -->
+          <view class="user-home__meta-row">
+            <text v-if="userInfo.createTime" class="user-home__meta-item">📅 {{ formatDate(userInfo.createTime) }}</text>
+            <text v-if="userInfo.lastLoginTime" class="user-home__meta-item">⚡ {{ formatRelativeTime(userInfo.lastLoginTime) }}</text>
+          </view>
+          <!-- U1: 数据概览条 -->
+          <view v-if="!isSelf || postList.length > 0" class="user-home__data-bar">
+            <view class="user-home__data-item">
+              <text class="user-home__data-icon">📝</text>
+              <text class="user-home__data-num">{{ userInfo.plateNum || postList.length || 0 }}</text>
+              <text class="user-home__data-label">{{ t('发帖') }}</text>
+            </view>
+            <view class="user-home__data-item">
+              <text class="user-home__data-icon">👁</text>
+              <text class="user-home__data-num">{{ userInfo.homepageView || 0 }}</text>
+              <text class="user-home__data-label">{{ t('浏览') }}</text>
+            </view>
+            <view class="user-home__data-item">
+              <text class="user-home__data-icon">⭐</text>
+              <text class="user-home__data-num">{{ userInfo.scores || 0 }}</text>
+              <text class="user-home__data-label">{{ t('积分') }}</text>
+            </view>
+          </view>
         </view>
       </view>
 
@@ -185,6 +217,10 @@ type UserProfile = {
   introduction?: string
   city?: string
   homepageView?: number
+  scores?: number
+  plateNum?: number
+  createTime?: string
+  lastLoginTime?: string
 }
 type Plate = { plateId?: string | number; plateName?: string; introduction?: string }
 const userInfo = ref<UserProfile | null>(null)
@@ -209,6 +245,18 @@ const noHomepageView = ref(false)
 
 const isSelf = computed(() => {
   return auth.user?.id === userId.value
+})
+
+// 用户等级图标（与后端 UserLevelUtil 对齐）
+const userLevelIcon = computed(() => {
+  const score = userInfo.value?.scores ?? 0
+  if (score >= 6000) return '🦅'
+  if (score >= 3000) return '💎'
+  if (score >= 1500) return '👑'
+  if (score >= 700) return '🏅'
+  if (score >= 300) return '🌟'
+  if (score >= 100) return '⭐'
+  return ''
 })
 
 useLoad((options) => {
@@ -388,6 +436,24 @@ const goFans = () => {
 const goPlate = (plateId: string | number | undefined) => {
   Taro.navigateTo({ url: `/pages/choose-plate/index?plateId=${plateId}` })
 }
+
+// U1: 日期格式化
+const formatDate = (dateStr: string): string => {
+  if (!dateStr) return ''
+  try { return dateStr.substring(0, 10) } catch { return '' }
+}
+
+// U1: 相对时间格式化
+const formatRelativeTime = (dateStr: string): string => {
+  if (!dateStr) return ''
+  try {
+    const diff = Date.now() - new Date(dateStr).getTime()
+    if (diff < 3600000) return `${Math.floor(diff / 60000)}分钟前`
+    if (diff < 86400000) return `${Math.floor(diff / 3600000)}小时前`
+    if (diff < 604800000) return `${Math.floor(diff / 86400000)}天前`
+    return dateStr.substring(0, 10)
+  } catch { return '' }
+}
 </script>
 
 <style lang="scss">
@@ -422,6 +488,7 @@ const goPlate = (plateId: string | number | undefined) => {
   &__name-row { display: flex; align-items: center; gap: 12rpx; }
 
   &__name { font-size: 36rpx; font-weight: 600; color: #1a1a1a; }
+  &__level-icon { font-size: 32rpx; }
 
   &__badge {
     font-size: 20rpx; padding: 4rpx 12rpx; border-radius: 8rpx;
@@ -430,7 +497,7 @@ const goPlate = (plateId: string | number | undefined) => {
   }
 
   &__stats {
-    display: flex; gap: 48rpx; margin: 20rpx 0;
+    display: flex; gap: 32rpx; margin: 20rpx 0;
   }
 
   &__stat { display: flex; flex-direction: column; align-items: center; }
@@ -456,6 +523,18 @@ const goPlate = (plateId: string | number | undefined) => {
   &__privacy-label { font-size: 26rpx; color: #666; }
 
   &__intro { font-size: 24rpx; color: #999; margin-top: 12rpx; text-align: center; }
+
+  &__meta-row { display: flex; gap: 20rpx; margin-top: 12rpx; }
+  &__meta-item { font-size: 22rpx; color: #bbb; }
+
+  &__data-bar {
+    display: flex; justify-content: space-around; width: 100%;
+    margin-top: 20rpx; padding-top: 20rpx; border-top: 1px solid #f0f0f0;
+  }
+  &__data-item { display: flex; flex-direction: column; align-items: center; gap: 4rpx; }
+  &__data-icon { font-size: 32rpx; }
+  &__data-num { font-size: 28rpx; font-weight: 600; color: #333; }
+  &__data-label { font-size: 20rpx; color: #999; }
 
   &__blocked {
     display: flex; justify-content: center; align-items: center;
@@ -512,6 +591,8 @@ const goPlate = (plateId: string | number | undefined) => {
     &__basic-value { color: #ccc; }
     &__plate { background: #1e1e1e; }
     &__plate-name { color: #f5f5f5; }
+    &__data-num { color: #f5f5f5; }
+    &__data-bar { border-top-color: #333; }
   }
 }
 </style>

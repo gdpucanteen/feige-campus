@@ -126,4 +126,72 @@ class OperationManagementServiceUnitTest {
         assertEquals(1, result.size());
         verify(infoCardService).listBySchool(any(), any());
     }
+
+    // ==================== 补充用例 ≥10 ====================
+
+    @Test
+    @DisplayName("getAdvById-正常返回广告")
+    void getAdvById_normal_returnsAdv() {
+        Advertisement adv = new Advertisement();
+        adv.setId("adv001");
+        when(advertisementMapper.selectById("adv001")).thenReturn(adv);
+        Advertisement result = operationManagementService.getAdvById("adv001");
+        assertNotNull(result);
+        assertEquals("adv001", result.getId());
+    }
+
+    @Test
+    @DisplayName("getAdvById-不存在返回null")
+    void getAdvById_notFound_returnsNull() {
+        when(advertisementMapper.selectById("nonexistent")).thenReturn(null);
+        assertNull(operationManagementService.getAdvById("nonexistent"));
+    }
+
+    @Test
+    @DisplayName("getAdvList-空列表")
+    void getAdvList_empty_returnsEmptyList() {
+        when(advertisementMapper.selectList(any())).thenReturn(Collections.emptyList());
+        List<Advertisement> result = operationManagementService.getAdvList(1, "home");
+        assertNotNull(result);
+        assertTrue(result.isEmpty());
+    }
+
+    @Test
+    @DisplayName("adminCreateAdv-正常创建广告")
+    void adminCreateAdv_normal_success() {
+        Advertisement adv = new Advertisement();
+        adv.setTitle("新广告");
+        when(advertisementMapper.insert(any(Advertisement.class))).thenReturn(1);
+        Advertisement result = operationManagementService.adminCreateAdv(adv);
+        assertNotNull(result);
+        assertEquals(1, result.getAdvState());
+        assertEquals(1, result.getIsShow());
+    }
+
+    @Test
+    @DisplayName("adminPageAdv-分页查询广告")
+    void adminPageAdv_normal_success() {
+        Page<Advertisement> page = new Page<>();
+        page.setRecords(Collections.singletonList(new Advertisement()));
+        when(advertisementMapper.selectPage(any(), any())).thenReturn(page);
+        Page<Advertisement> result = operationManagementService.adminPageAdv(1, 10, 1, 1);
+        assertNotNull(result);
+        assertFalse(result.getRecords().isEmpty());
+    }
+
+    @Test
+    @DisplayName("adminDeleteAdv-正常删除广告")
+    void adminDeleteAdv_normal_success() {
+        when(advertisementMapper.deleteById("adv001")).thenReturn(1);
+        assertDoesNotThrow(() -> operationManagementService.adminDeleteAdv("adv001"));
+    }
+
+    @Test
+    @DisplayName("adminUpdateAdv-正常更新广告")
+    void adminUpdateAdv_normal_success() {
+        Advertisement adv = new Advertisement();
+        adv.setTitle("更新广告");
+        when(advertisementMapper.updateById(any(Advertisement.class))).thenReturn(1);
+        assertDoesNotThrow(() -> operationManagementService.adminUpdateAdv("adv001", adv));
+    }
 }

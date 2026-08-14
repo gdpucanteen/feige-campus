@@ -20,7 +20,7 @@
 public class ServiceTemplate {
 
     // private final ExampleMapper exampleMapper;  // ✅ 注入 Mapper
-    // private final ExampleFeignClient exampleFeignClient;  // ✅ 跨域通过 Feign
+    // private final ExampleService exampleService;  // ✅ 单体架构直接注入 Service
 
     /**
      * 创建资源 — 包含业务校验 + 事务

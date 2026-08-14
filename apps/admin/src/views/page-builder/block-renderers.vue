@@ -991,19 +991,6 @@
       <div style="text-align:center;margin-top:12px;font-size:12px;color:#999">签到 7 天可获得额外奖励</div>
     </div>
 
-    <!-- 盲盒入口卡片 -->
-    <div
-      v-else-if="type === 'blind-box-entry'"
-      :style="{ background: data.bgColor || '#f3f0ff', borderRadius: (data.borderRadius||12)+'px', padding: '20px', textAlign:'center' }"
-    >
-      <div style="font-size:48px;margin-bottom:8px">🎁</div>
-      <div style="font-size:18px;font-weight:700;color:#333">{{ data.title || '神秘盲盒' }}</div>
-      <div style="font-size:13px;color:#999;margin-top:4px">{{ data.desc || '开启一段缘分' }}</div>
-      <div :style="{ background: data.accentColor || '#8b5cf6', color: '#fff', borderRadius: '20px', padding: '8px 24px', fontSize: '14px', fontWeight: '600', display: 'inline-block', marginTop: '12px' }">
-        剩余 {{ data.remainingCount || 3 }} 次 →
-      </div>
-    </div>
-
     <!-- 七日情侣入口 -->
     <div
       v-else-if="type === 'seven-day-entry'"

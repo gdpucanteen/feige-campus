@@ -8,6 +8,7 @@ import com.feige.service.domain.user.entity.User;
 import com.feige.service.domain.user.mapper.FocusMapper;
 import com.feige.service.domain.user.mapper.UserMapper;
 import com.feige.service.domain.user.service.impl.FocusServiceImpl;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -44,12 +45,13 @@ class FocusServiceUnitTest extends MybatisPlusTestBase {
 
     @Mock private FocusMapper focusMapper;
     @Mock private UserMapper userMapper;
+    @Mock private StringRedisTemplate redisTemplate;
 
     private FocusServiceImpl focusService;
 
     @BeforeEach
     void setUp() {
-        focusService = spy(new FocusServiceImpl(userMapper));
+        focusService = spy(new FocusServiceImpl(userMapper, redisTemplate));
         ReflectionTestUtils.setField(focusService, "baseMapper", focusMapper);
         lenient().when(focusMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
     }
@@ -196,7 +198,7 @@ class FocusServiceUnitTest extends MybatisPlusTestBase {
             u3.setPassword("secret");
             u3.setIdCardUrl("https://example.com/id.jpg");
 
-            when(userMapper.selectBatchIds(List.of("user002", "user003"))).thenReturn(List.of(u2, u3));
+            when(userMapper.selectByIds(List.of("user002", "user003"))).thenReturn(List.of(u2, u3));
 
             Page<User> result = focusService.getFollowingList("user001", 1, 10);
 
@@ -250,7 +252,7 @@ class FocusServiceUnitTest extends MybatisPlusTestBase {
             u2.setPassword("secret");
             u2.setPhone("13900139000");
 
-            when(userMapper.selectBatchIds(List.of("user002"))).thenReturn(List.of(u2));
+            when(userMapper.selectByIds(List.of("user002"))).thenReturn(List.of(u2));
 
             Page<User> result = focusService.getFollowerList("user001", 1, 10);
 

@@ -27,12 +27,14 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 
 import java.util.stream.Collectors;
+import java.util.UUID;
 
 /**
  * 全局异常处理器
  * 统一异常处理，替代旧系统中Controller各自try-catch的混乱做法
  * <p>
  * i18n: 所有面向用户的消息均通过 MessageUtils 解析，根据 Accept-Language 头返回对应语言。
+ * AM2: 增强错误追踪 — 每次异常生成唯一 traceId，便于运维排查
  */
 @Slf4j
 @RestControllerAdvice
@@ -45,10 +47,17 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<CommonResult<?>> handleBusinessException(BusinessException e, HttpServletRequest request) {
         HttpStatus httpStatus = resolveHttpStatus(e.getCode());
-        log.warn("业务异常: {} | path={} | message={} | httpStatus={}", e.getCode(), request.getRequestURI(), e.getMessage(), httpStatus.value());
+        // AM2: 生成 traceId 便于排查
+        String traceId = UUID.randomUUID().toString().substring(0, 8);
+        log.warn("业务异常 [traceId={}] | code={} | path={} | message={} | httpStatus={}",
+                traceId, e.getCode(), request.getRequestURI(), e.getMessage(), httpStatus.value());
         // i18n: 如果异常携带了 ErrorCode, 则用 messageKey 翻译; 否则用原始 message
         String i18nMessage = resolveI18nMessage(e);
-        return ResponseEntity.status(httpStatus).body(CommonResult.fail(e.getCode(), i18nMessage));
+        CommonResult<?> result = CommonResult.fail(e.getCode(), i18nMessage);
+        // AM2: 在响应头中返回 traceId
+        return ResponseEntity.status(httpStatus)
+                .header("X-Trace-Id", traceId)
+                .body(result);
     }
 
     /**
@@ -292,11 +301,13 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public CommonResult<?> handleException(Exception e, HttpServletRequest request) {
+        // AM2: 生成 traceId 便于排查
+        String traceId = UUID.randomUUID().toString().substring(0, 8);
         // INFRA-050修复: 可预期异常（网络超时、连接中断等）降级为WARN
         if (isExpectedException(e)) {
-            log.warn("可预期异常: path={} | error={}", request.getRequestURI(), e.getMessage());
+            log.warn("可预期异常 [traceId={}] | path={} | error={}", traceId, request.getRequestURI(), e.getMessage());
         } else {
-            log.error("系统异常: path={} | error={}", request.getRequestURI(), e.getMessage(), e);
+            log.error("系统异常 [traceId={}] | path={} | error={}", traceId, request.getRequestURI(), e.getMessage(), e);
         }
         return CommonResult.fail(ErrorCode.SYSTEM_ERROR.getCode(), MessageUtils.get("common.system_error_retry"));
     }

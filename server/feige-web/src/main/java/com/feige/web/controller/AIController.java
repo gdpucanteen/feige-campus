@@ -24,6 +24,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
+
 /**
  * AI模块控制器
  * 迁移旧系统: AISearchController + AIChatStreamController + AITokenController
@@ -163,6 +164,9 @@ public class AIController {
         response.put("total", searchResults.size());
         response.put("searchWay", searchWay);
         response.put("searchMode", searchMode);
+        // T2.3: AI生成标识 — 搜索结果由AI语义检索产出，追加显式标识字段
+        response.put("aiGenerated", true);
+        response.put("aiLabel", "内容由 AI 生成");
         return CommonResult.ok(response);
     }
 
@@ -190,6 +194,16 @@ public class AIController {
 
         SseEmitter emitter = new SseEmitter(60_000L);
 
+        // T2.3: AI生成标识 — SSE流式输出前先发送AI生成标识事件
+        try {
+            emitter.send(SseEmitter.event().name("ai-label").data(
+                    Map.of("aiGenerated", true, "aiLabel", "内容由 AI 生成")));
+        } catch (java.io.IOException e) {
+            log.warn("发送AI标识事件失败: userId={}", userId);
+            emitter.complete();
+            return emitter;
+        }
+
         executor.execute(() -> {
             cozeService.chatStream(message, userId, emitter);
         });
@@ -200,7 +214,7 @@ public class AIController {
     @Operation(summary = "AI Agent (WebSocket端点说明)")
     @GetMapping("/agent/info")
     public CommonResult<?> aiAgentInfo() {
-        // TODO-002修复: 返回实际的 Agent WebSocket 端点配置
+        // 返回 Agent WebSocket 端点配置 (BUG-002 已修复)
         Map<String, Object> info = new HashMap<>();
         info.put("endpoint", "/ws/ai-agent");
         info.put("protocol", "STOMP");
@@ -213,6 +227,9 @@ public class AIController {
                 "maxMessageLength", 2000,
                 "timeout", "60s"
         ));
+        // T2.3: AI生成标识 — Agent信息也追加AI生成标识
+        info.put("aiGenerated", true);
+        info.put("aiLabel", "内容由 AI 生成");
         return CommonResult.ok(info);
     }
 }

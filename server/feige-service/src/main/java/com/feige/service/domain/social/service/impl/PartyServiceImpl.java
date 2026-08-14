@@ -314,7 +314,7 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
                 .collect(Collectors.toList());
         
         // 批量查询Party信息
-        List<Party> parties = baseMapper.selectBatchIds(partyIds);
+        List<Party> parties = baseMapper.selectByIds(partyIds);
         java.util.Map<String, Party> partyMap = parties.stream()
                 .collect(Collectors.toMap(p -> String.valueOf(p.getId()), p -> p, (a, b) -> a));
         

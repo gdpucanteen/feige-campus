@@ -45,8 +45,12 @@ export const adminApi = {
   getPayments: (params: { page?: number; pageSize?: number; keyword?: string; state?: number }) =>
     request<PageResult<PayRecord>>({ url: '/v1/admin/payments', params: params as Record<string, string | number | boolean | undefined> }),
   getPaymentStats: () => request<Record<string, number>>({ url: '/v1/admin/payments/stats' }),
-  getSystemMonitor: () => request<Record<string, number>>({ url: '/v1/admin/monitor' }),
+  getSystemMonitor: () => request<Record<string, unknown>>({ url: '/v1/admin/monitor' }),
   getAITokenStats: () => request<Record<string, number>>({ url: '/v1/admin/ai-token/stats' }),
+  // B10修复: 告警阈值配置
+  getAlertThresholds: () => request<Record<string, number>>({ url: '/v1/admin/monitor/thresholds' }),
+  updateAlertThresholds: (data: Record<string, number>) =>
+    request<Record<string, number>>({ url: '/v1/admin/monitor/thresholds', method: 'PUT', data }),
   migratePasswords: () => request<Record<string, number>>({ url: '/v1/admin/migrate-passwords', method: 'POST' }),
   // 学校管理 CRUD — 对应后端 AdminSchoolController /v1/admin/schools
   getSchools: (params?: { page?: number; pageSize?: number; keyword?: string }) =>
@@ -58,6 +62,16 @@ export const adminApi = {
     request<void>({ url: `/v1/admin/schools/${schoolId}`, method: 'PUT', data }),
   deleteSchool: (schoolId: number) =>
     request<void>({ url: `/v1/admin/schools/${schoolId}`, method: 'DELETE' }),
+  // 学生认证审核 — 对应后端 P4-T4.6 契约
+  // GET /v1/admin/users/verifications: 认证列表（state: 0=待审 1=已通过 2=已拒绝）
+  getVerifications: (params: { page?: number; pageSize?: number; state?: number; schoolId?: number; keyword?: string }) =>
+    request<PageResult<Record<string, unknown>>>({ url: '/v1/admin/users/verifications', params: params as Record<string, string | number | boolean | undefined> }),
+  // PUT /v1/admin/users/verifications/{id}/approve: 通过认证
+  approveVerification: (id: string) =>
+    request<void>({ url: `/v1/admin/users/verifications/${id}/approve`, method: 'PUT' }),
+  // PUT /v1/admin/users/verifications/{id}/reject: 驳回认证（含驳回原因）
+  rejectVerification: (id: string, reason: string) =>
+    request<void>({ url: `/v1/admin/users/verifications/${id}/reject`, method: 'PUT', params: { reason } }),
 }
 
 // ============ Content API ============
@@ -222,8 +236,9 @@ export const ragApi = {
     request({ url: '/v1/rag/dataset/cleanup', method: 'POST', params: { schoolId } }),
   datasets: (params?: { name?: string; type?: number; schoolId?: number; page?: number; pageSize?: number }) =>
     request<unknown[]>({ url: '/v1/rag/datasets', params: params as Record<string, string | number | boolean | undefined> }),
-  chatStreamUrl: (message: string, schoolId?: number) =>
-    `${import.meta.env.VITE_API_BASE || ''}/v1/rag/chat/stream?message=${encodeURIComponent(message)}${schoolId ? '&schoolId=' + schoolId : ''}`,
+  // B17/S3修复: 后端已改为POST方法，Token通过Header传递
+  chatStream: (message: string, schoolId?: number) =>
+    request({ url: '/v1/rag/chat/stream', method: 'POST', data: { message, schoolId } }),
   schoolConfig: (schoolId: number) => request<unknown>({ url: '/v1/rag/school-config', params: { schoolId } }),
   uploadDocument: (datasetId: string, documentName: string, content: string) =>
     request({ url: `/v1/rag/document/upload`, method: 'POST', params: { datasetId, documentName }, data: content }),
@@ -370,11 +385,16 @@ export const bbsConfigApi = {
   list: (params?: { schoolId?: number }) =>
     request<unknown[]>({ url: '/v1/common/admin/configs', params: params as Record<string, string | number | boolean | undefined> }),
   // 保存或更新配置
+  // 修复: configValue 是 JSON 字符串，可能很长，改用 request body 传输而非 URL query params，避免 URL 超长截断
   save: (data: { configKey: string; configValue: string; schoolId?: number; description?: string }) =>
-    request<unknown>({ url: `/v1/common/admin/config/${data.configKey}`, method: 'PUT', params: data }),
+    request<unknown>({
+      url: `/v1/common/admin/config/${encodeURIComponent(data.configKey)}`,
+      method: 'PUT',
+      data: { configValue: data.configValue, schoolId: data.schoolId, description: data.description },
+    }),
   // 删除配置
   delete: (configKey: string, params?: { schoolId?: number }) =>
-    request<void>({ url: `/v1/common/admin/config/${configKey}`, method: 'DELETE', params }),
+    request<void>({ url: `/v1/common/admin/config/${encodeURIComponent(configKey)}`, method: 'DELETE', params }),
 }
 
 // ============ 公告管理 API ============
@@ -461,11 +481,185 @@ export const logApi = {
 }
 
 // ============ 社交功能 API ============
-// P3-01 断链修复: 后端 SocialFeatureController 仅有用户端接口，管理端列表接口待后续迭代补充。
-// 仅保留后端已实现的端点，移除不存在的管理端调用以避免断链。
+// A2/B2修复: 补全社交功能API，添加batchNum参数
 export const socialFeatureApi = {
-  // 获取七日情侣信息（后端已实现 GET /v1/social/seven-day/info）
-  sevenDayInfo: () => request<unknown>({ url: '/v1/social/seven-day/info' }),
+  // 七日情侣
+  sevenDaySignup: (batchNum: string, sex: string, education: string) =>
+    request({ url: '/v1/social/seven-day/signup', method: 'POST', params: { batchNum, sex, education } }),
+  sevenDayInfo: (batchNum: string) =>
+    request<unknown>({ url: '/v1/social/seven-day/info', params: { batchNum } }),
+  sevenDayLike: (batchNum: string, targetUserId: string, likeState: number) =>
+    request({ url: '/v1/social/seven-day/like', method: 'POST', params: { batchNum, targetUserId, likeState } }),
+  sevenDayJudgeLike: (batchNum: string, targetUserId: string) =>
+    request({ url: '/v1/social/seven-day/judge-like', method: 'POST', params: { batchNum, targetUserId } }),
+  sevenDayQuit: (batchNum: string) =>
+    request<void>({ url: '/v1/social/seven-day/quit', method: 'POST', params: { batchNum } }),
+  sevenDayMyLikes: (batchNum: string) =>
+    request<unknown[]>({ url: '/v1/social/seven-day/my-likes', params: { batchNum } }),
+  sevenDayWhoLikesMe: (batchNum: string) =>
+    request<unknown[]>({ url: '/v1/social/seven-day/who-likes-me', params: { batchNum } }),
+  // 邀请码抽奖
+  inviteCodeInfo: () => request<unknown>({ url: '/v1/social/invite-code/info' }),
+  inviteCodeEnter: (code: string) =>
+    request({ url: '/v1/social/invite-code/enter', method: 'POST', params: { code } }),
+  inviteCodeDraw: () =>
+    request({ url: '/v1/social/invite-code/draw', method: 'POST' }),
+}
+
+// ============ 活动报名 API ============
+// A3修复: 补全活动API，对齐后端ActivityController 12个接口
+export const activityApi = {
+  // 主办方管理
+  applyOwner: (data: { ownerName: string; ownerType?: number; contactInfo?: string }) =>
+    request({ url: '/v1/activity/owner/apply', method: 'POST', data }),
+  getMyOwnerInfo: () => request<unknown>({ url: '/v1/activity/owner/me' }),
+  getOwnerList: (params: { schoolId?: number; state?: number; page?: number; pageSize?: number }) =>
+    request<unknown>({ url: '/v1/activity/owner/list', params: params as Record<string, string | number | boolean | undefined> }),
+  // 活动管理
+  create: (data: Record<string, unknown>) =>
+    request({ url: '/v1/activity', method: 'POST', data }),
+  list: (params: { ownerId?: string; kind?: number; state?: number; schoolId?: number; alumniOnly?: number; page?: number; pageSize?: number }) =>
+    request<unknown>({ url: '/v1/activity/list', params: params as Record<string, string | number | boolean | undefined> }),
+  detail: (activityId: string) => request<unknown>({ url: `/v1/activity/${activityId}` }),
+  // 报名管理
+  signUp: (activityId: string, data: { name: string; phone?: string; remark?: string }) =>
+    request({ url: `/v1/activity/${activityId}/sign-up`, method: 'POST', data }),
+  cancelSignUp: (activityId: string) =>
+    request<void>({ url: `/v1/activity/${activityId}/sign-up`, method: 'DELETE' }),
+  checkIn: (activityId: string) =>
+    request<void>({ url: `/v1/activity/${activityId}/check-in`, method: 'POST' }),
+  hasSignedUp: (activityId: string) =>
+    request<boolean>({ url: `/v1/activity/${activityId}/signed-up` }),
+  getParticipants: (activityId: string, params?: { page?: number; pageSize?: number }) =>
+    request<unknown>({ url: `/v1/activity/${activityId}/participants`, params: params as Record<string, string | number | boolean | undefined> | undefined }),
+  getMyActivities: (params?: { page?: number; pageSize?: number }) =>
+    request<unknown>({ url: '/v1/activity/my', params: params as Record<string, string | number | boolean | undefined> | undefined }),
+  /** [Admin] 取消活动（管理端） */
+  cancel: (activityId: string) =>
+    request<void>({ url: `/v1/activity/${activityId}/cancel`, method: 'POST' }),
+}
+
+// ============ 积分兑换 API ============
+// A4修复: 补全管理后台积分兑换API
+export const exchangeApi = {
+  getItemList: (params?: { page?: number; pageSize?: number; schoolId?: number; keyword?: string }) =>
+    request<PageResult<unknown>>({ url: '/v1/exchange/items', params: params as Record<string, string | number | boolean | undefined> | undefined }),
+  createItem: (data: Record<string, unknown>) =>
+    request({ url: '/v1/exchange/items', method: 'POST', data }),
+  updateItem: (itemId: string, data: Record<string, unknown>) =>
+    request({ url: `/v1/exchange/items/${itemId}`, method: 'PUT', data }),
+  deleteItem: (itemId: string) =>
+    request<void>({ url: `/v1/exchange/items/${itemId}`, method: 'DELETE' }),
+  getRecords: (params?: { page?: number; pageSize?: number; userId?: string; state?: number }) =>
+    request<PageResult<unknown>>({ url: '/v1/exchange/records', params: params as Record<string, string | number | boolean | undefined> | undefined }),
+}
+
+// ============ 打卡活动 API ============
+// A5修复: 补全管理后台打卡活动API
+export const clockInApi = {
+  getList: (params?: { page?: number; pageSize?: number; schoolId?: number; state?: number }) =>
+    request<PageResult<unknown>>({ url: '/v1/clock-in/list', params: params as Record<string, string | number | boolean | undefined> | undefined }),
+  detail: (activityId: string) =>
+    request<unknown>({ url: `/v1/clock-in/${activityId}` }),
+  create: (data: Record<string, unknown>) =>
+    request({ url: '/v1/clock-in/create', method: 'POST', data }),
+  update: (activityId: string, data: Record<string, unknown>) =>
+    request({ url: `/v1/clock-in/${activityId}`, method: 'PUT', data }),
+  delete: (activityId: string) =>
+    request<void>({ url: `/v1/clock-in/${activityId}`, method: 'DELETE' }),
+  getRecords: (activityId: string, params?: { page?: number; pageSize?: number }) =>
+    request<PageResult<unknown>>({ url: `/v1/clock-in/${activityId}/records`, params: params as Record<string, string | number | boolean | undefined> | undefined }),
+}
+
+// ============ 题库管理 API ============
+// 对应后端 ExamineQuestionController /v1/examine/* + AdminExamineController /v1/admin/examine/*
+export const examineApi = {
+  /** 随机获取认证题目（用户端） */
+  getQuestions: (schoolId?: number, count = 5) =>
+    request<unknown[]>({ url: '/v1/examine/questions', params: { schoolId, count } as Record<string, string | number | boolean | undefined> }),
+  /** 提交答题认证 */
+  submit: (data: Record<string, unknown>) =>
+    request({ url: '/v1/examine/submit', method: 'POST', data }),
+  /** [Admin] 题库列表 */
+  list: (params: { page?: number; pageSize?: number; schoolId?: number }) =>
+    request<PageResult<unknown>>({ url: '/v1/admin/examine/list', params: params as Record<string, string | number | boolean | undefined> }),
+  /** [Admin] 新增题目 */
+  create: (data: Record<string, unknown>) =>
+    request<unknown>({ url: '/v1/admin/examine', method: 'POST', data }),
+  /** [Admin] 更新题目 */
+  update: (id: number | string, data: Record<string, unknown>) =>
+    request<void>({ url: `/v1/admin/examine/${id}`, method: 'PUT', data }),
+  /** [Admin] 删除题目 */
+  delete: (id: number | string) =>
+    request<void>({ url: `/v1/admin/examine/${id}`, method: 'DELETE' }),
+}
+
+// ============ 拉黑管理 API ============
+// 对应后端 AuxiliaryController 拉黑相关接口 + AdminBlockController /v1/admin/block/*
+export const blockApi = {
+  /** 切换拉黑状态（用户端） */
+  toggle: (targetId: string) =>
+    request<boolean>({ url: '/v1/auxiliary/block/toggle', method: 'POST', params: { targetId } }),
+  /** 检查是否已拉黑 */
+  check: (targetId: string) =>
+    request<boolean>({ url: '/v1/auxiliary/block/check', params: { targetId } }),
+  /** [Admin] 拉黑记录列表 */
+  list: (params: { page?: number; pageSize?: number; userId?: string; targetId?: string }) =>
+    request<PageResult<unknown>>({ url: '/v1/admin/block/list', params: params as Record<string, string | number | boolean | undefined> }),
+  /** [Admin] 解除拉黑 */
+  unblock: (recordId: string) =>
+    request<void>({ url: `/v1/admin/block/${recordId}`, method: 'DELETE' }),
+}
+
+// ============ 信息卡片管理 API ============
+// 对应后端 OperationController infocard 相关接口
+export const infocardApi = {
+  /** 获取信息卡片列表 */
+  list: (params: { schoolId: number; kind?: number }) =>
+    request<unknown[]>({ url: '/v1/operation/infocard/list', params: params as Record<string, string | number | boolean | undefined> }),
+  /** 新增信息卡片 */
+  create: (data: Record<string, unknown>) =>
+    request<unknown>({ url: '/v1/operation/infocard/create', method: 'POST', data }),
+  /** 更新信息卡片 */
+  update: (id: string, data: Record<string, unknown>) =>
+    request<void>({ url: `/v1/operation/infocard/${id}`, method: 'PUT', data }),
+  /** 删除信息卡片 */
+  delete: (id: string) =>
+    request<void>({ url: `/v1/operation/infocard/${id}`, method: 'DELETE' }),
+}
+
+// ============ 广告管理 API ============
+// B-8: 对应后端 AdminAdvertisementController /v1/admin/adv/*
+export const advertisementApi = {
+  /** [Admin] 广告列表 */
+  list: (params: { page?: number; pageSize?: number; schoolId?: number; state?: number }) =>
+    request<PageResult<unknown>>({ url: '/v1/admin/adv/list', params: params as Record<string, string | number | boolean | undefined> }),
+  /** [Admin] 新增广告 */
+  create: (data: Record<string, unknown>) =>
+    request<unknown>({ url: '/v1/admin/adv', method: 'POST', data }),
+  /** [Admin] 更新广告 */
+  update: (advId: string, data: Record<string, unknown>) =>
+    request<void>({ url: `/v1/admin/adv/${advId}`, method: 'PUT', data }),
+  /** [Admin] 删除广告 */
+  delete: (advId: string) =>
+    request<void>({ url: `/v1/admin/adv/${advId}`, method: 'DELETE' }),
+}
+
+// ============ VIP 会员管理 API ============
+// 对应后端 AdminVipController /v1/admin/vip/*
+export const vipApi = {
+  /** [Admin] VIP 记录列表 */
+  list: (params: { page?: number; pageSize?: number; schoolId?: number; state?: number; userId?: string; vipType?: number }) =>
+    request<PageResult<unknown>>({ url: '/v1/admin/vip/list', params: params as Record<string, string | number | boolean | undefined> }),
+  /** [Admin] 新增 VIP 记录（手动开通） */
+  create: (data: Record<string, unknown>) =>
+    request<unknown>({ url: '/v1/admin/vip', method: 'POST', data }),
+  /** [Admin] 更新 VIP 记录 */
+  update: (recordId: string, data: Record<string, unknown>) =>
+    request<void>({ url: `/v1/admin/vip/${recordId}`, method: 'PUT', data }),
+  /** [Admin] 删除 VIP 记录 */
+  delete: (recordId: string) =>
+    request<void>({ url: `/v1/admin/vip/${recordId}`, method: 'DELETE' }),
 }
 
 // ============ 小程序管理 API ============
