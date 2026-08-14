@@ -41,14 +41,14 @@
         </view>
       </view>
       <view class="detail-stats">
-        <text>阅读 {{ content.readNum }}</text>
-        <text>点赞 {{ content.upNum }}</text>
-        <text>评论 {{ content.commentNum }}</text>
+        <text>{{ t('阅读') }} {{ content.readNum }}</text>
+        <text>{{ t('点赞') }} {{ content.upNum }}</text>
+        <text>{{ t('评论') }} {{ content.commentNum }}</text>
         <text v-if="readTime > 0">⏱ {{ readTime }}分钟</text>
       </view>
       <view class="comment-section">
         <view class="comment-section__header">
-          <text class="section-title">评论 ({{ content?.commentNum ?? 0 }})</text>
+          <text class="section-title">{{ t('评论') }} ({{ content?.commentNum ?? 0 }})</text>
           <!-- AE1: 评论排序切换 -->
           <view class="comment-sort">
             <text
@@ -62,7 +62,7 @@
             >{{ t('最热') }}</text>
           </view>
         </view>
-        <view v-if="comments.length === 0" class="empty-comments"><text>暂无评论，快来发表第一条吧~</text></view>
+        <view v-if="comments.length === 0" class="empty-comments"><text>{{ t('暂无评论，快来发表第一条吧~') }}</text></view>
         <view v-for="comment in comments" :key="comment.commentId" class="comment-item">
           <image class="comment-avatar" :src="comment.headimgUrl || ''" mode="aspectFill" />
           <view class="comment-body">
@@ -276,10 +276,10 @@ const handleScroll = (e: { detail: { scrollTop: number; scrollHeight: number } }
 
 onUnmounted(() => { readingProgress.value = 0 })
 const fontSizes = [
-  { label: '小', value: 24 },
-  { label: '中', value: 28 },
-  { label: '大', value: 32 },
-  { label: '特大', value: 36 },
+  { label: t('小'), value: 24 },
+  { label: t('中'), value: 28 },
+  { label: t('大'), value: 32 },
+  { label: t('特大'), value: 36 },
 ]
 const fontSizePx = computed(() => `${fontSize.value}rpx`)
 
@@ -293,6 +293,8 @@ interface RelatedPost {
 const relatedPosts = ref<RelatedPost[]>([])
 
 const contentId = ref('')
+// 修复: 请求 ID 追踪，防止快速切换帖子时旧请求覆盖新数据
+let loadRequestId = 0
 
 const images = computed(() => {
   if (!content.value?.contentUrl) return []
@@ -323,20 +325,27 @@ usePullDownRefresh(() => {
 
 const loadData = async () => {
   if (!contentId.value) return
+  // 修复: 竞态条件防护
+  const currentRequestId = ++loadRequestId
   loading.value = true
   try {
-    content.value = await contentApi.getDetail(contentId.value) as unknown as DetailContent
+    const res = await contentApi.getDetail(contentId.value) as unknown as DetailContent
+    if (currentRequestId !== loadRequestId) return // 已有新请求，放弃当前结果
+    content.value = res
     // T7.2: 标题就绪后更新分享插值，生成真实分享标题/路径/分享图
     updateShareInterpolations({ id: contentId.value, title: content.value.title })
     // 修复Bug#57: 页面加载时从服务端获取点赞/收藏状态
     try { liked.value = await contentApi.checkLike(contentId.value) } catch { liked.value = false }
+    if (currentRequestId !== loadRequestId) return
     try { collected.value = await contentApi.checkCollect(contentId.value) } catch { collected.value = false }
+    if (currentRequestId !== loadRequestId) return
     await loadComments()
+    if (currentRequestId !== loadRequestId) return
     // 加载相关推荐
     loadRelatedPosts()
     // 生成自定义分享卡片（异步，不阻塞页面）
     generateShareImage()
-  } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) } finally { loading.value = false }
+  } catch { if (currentRequestId === loadRequestId) Taro.showToast({ title: t('加载失败'), icon: 'none' }) } finally { if (currentRequestId === loadRequestId) loading.value = false }
 }
 
 const loadComments = async () => {
@@ -370,7 +379,10 @@ const setFontSize = (size: number) => {
 
 // 跳转相关帖子
 const goRelated = (id: string) => {
-  Taro.redirectTo({ url: `/pages/content-detail/index?id=${id}` })
+  // 修复: id 参数校验，防止 URL 注入
+  if (id && /^[a-zA-Z0-9\-_]+$/.test(id)) {
+    Taro.redirectTo({ url: `/pages/content-detail/index?id=${id}` })
+  }
 }
 
 const handleLike = async () => {

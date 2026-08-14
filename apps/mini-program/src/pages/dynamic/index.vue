@@ -66,6 +66,9 @@ const onTabChange = (blockId: string, tabIndex: number) => { activeTabs[blockId]
 const countdownTimers: ReturnType<typeof setInterval>[] = []
 const pageKey = ref('home')
 
+// 修复: 请求 ID 追踪，防止快速切换页面时旧请求覆盖新数据
+let loadRequestId = 0
+
 useLoad((options) => {
   pageKey.value = options?.key || 'home'
   loadPage()
@@ -76,12 +79,23 @@ const loadPage = async () => {
   countdownTimers.forEach(timer => clearInterval(timer))
   countdownTimers.length = 0
   clearParseCache()
+  // 修复: 获取唯一请求 ID，用于竞态条件防护
+  const currentRequestId = ++loadRequestId
   loading.value = true
   loadError.value = false
   try {
     const res = await pageBuilderApi.getPublished(pageKey.value) as { pageName?: string; schema?: string }
+    // 修复: 如果已有新请求发出，放弃当前结果
+    if (currentRequestId !== loadRequestId) return
     pageName.value = res.pageName || t('页面')
-    blocks.value = res.schema ? JSON.parse(res.schema) : []
+    // 修复: JSON.parse 加 try-catch，防止 schema 无效 JSON 导致崩溃
+    try {
+      blocks.value = res.schema ? JSON.parse(res.schema) : []
+    } catch {
+      blocks.value = []
+      loadError.value = true
+      return
+    }
 
     // 加载帖子列表组件的数据
     const postListBlocks = blocks.value.filter(b => b.type === 'post-list')
@@ -95,11 +109,17 @@ const loadPage = async () => {
         if (block.props.sortType === 'hot') params.requestType = 'hot'
         if (block.props.plateId) params.plateId = block.props.plateId
         const result = await contentApi.getHome(params)
+        // 修复: 检查请求是否已过期
+        if (currentRequestId !== loadRequestId) return
         postListMap[block.id] = result.list || []
       } catch {
+        if (currentRequestId !== loadRequestId) return
         postListMap[block.id] = []
       }
     }
+
+    // 修复: 最终检查请求是否已过期
+    if (currentRequestId !== loadRequestId) return
 
     // 初始化标签页状态和倒计时
     blocks.value.forEach(block => {
@@ -107,9 +127,13 @@ const loadPage = async () => {
       if (block.type === 'countdown' && block.props.endTime) startCountdown(block)
     })
   } catch {
+    if (currentRequestId !== loadRequestId) return
     loadError.value = true
   } finally {
-    loading.value = false
+    // 修复: 仅当当前请求是最新请求时才更新 loading 状态
+    if (currentRequestId === loadRequestId) {
+      loading.value = false
+    }
   }
 }
 
@@ -119,7 +143,7 @@ const startCountdown = (block: BlockData) => {
     const now = Date.now()
     const diff = end - now
     if (diff <= 0) {
-      countdownMap[block.id] = { days: '00', hours: '00', minutes: '00', seconds: '00', text: '已结束' }
+      countdownMap[block.id] = { days: '00', hours: '00', minutes: '00', seconds: '00', text: t('已结束') }
       return
     }
     const d = Math.floor(diff / 86400000)

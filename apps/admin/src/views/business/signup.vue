@@ -187,7 +187,7 @@
             :min="0"
             placeholder="0"
           />
-          <span style="margin-left: 8px; color: #999">0 = 不限</span>
+          <span style="margin-left: 8px; color: #999">{{ t('0 = 不限') }}</span>
         </el-form-item>
         <el-form-item :label="t('仅校友')">
           <el-switch v-model="form.alumniOnly" />

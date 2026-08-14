@@ -74,8 +74,8 @@
         <PostCard v-for="item in contents" :key="item.contentId" :content="item"
           @like="(id: string) => handleLike(id)" @collect="(id: string) => handleCollect(id)" />
       </view>
-      <view v-if="hasMore" class="index-page__loading"><text>加载中...</text></view>
-      <view v-else class="index-page__end"><text>没有更多了~</text></view>
+      <view v-if="hasMore" class="index-page__loading"><text>{{ t('加载中...') }}</text></view>
+      <view v-else class="index-page__end"><text>{{ t('没有更多了~') }}</text></view>
       <!-- IntersectionObserver 哨兵元素 -->
       <view id="load-more-sentinel" class="index-page__sentinel" />
     </scroll-view>
@@ -141,6 +141,8 @@ const hasMore = ref(true)
 const sort = ref<'latest' | 'hottest'>('latest')
 const hotTopics = ref<string[]>([])
 const selectedTopic = ref('')
+// 修复: 请求 ID 追踪，防止快速切换排序/话题时旧请求覆盖新数据
+let loadRequestId = 0
 
 const tabs = [
   { label: t('最新'), value: 'latest' as const },
@@ -149,10 +151,13 @@ const tabs = [
 
 const loadData = async (pageNum = 1, sortType = sort.value) => {
   if (pageNum === 1) loading.value = true
+  // 修复: 竞态条件防护
+  const currentRequestId = ++loadRequestId
   try {
     // 话题筛选优先
     if (selectedTopic.value) {
       const res = await contentApi.searchByTopic(selectedTopic.value, pageNum, 10)
+      if (currentRequestId !== loadRequestId) return // 已有新请求，放弃当前结果
       const list = res.list as unknown as HomeContentItem[]
       // 推荐排序: 「最新」模式下使用推荐算法排序
       const sorted = sortType === 'latest' ? recommendSort(list) : list
@@ -160,6 +165,7 @@ const loadData = async (pageNum = 1, sortType = sort.value) => {
       hasMore.value = res.hasMore
     } else {
       const res = await contentApi.getHome({ page: pageNum, pageSize: 10, schoolId: auth.schoolId, requestType: sortType === 'hottest' ? 'hot' : '' })
+      if (currentRequestId !== loadRequestId) return // 已有新请求，放弃当前结果
       const list = res.list as unknown as HomeContentItem[]
       const sorted = sortType === 'latest' ? recommendSort(list) : list
       contents.value = pageNum === 1 ? sorted : [...contents.value, ...sorted]
@@ -167,9 +173,9 @@ const loadData = async (pageNum = 1, sortType = sort.value) => {
     }
     page.value = pageNum
   } catch {
-    Taro.showToast({ title: t('加载失败'), icon: 'none' })
+    if (currentRequestId === loadRequestId) Taro.showToast({ title: t('加载失败'), icon: 'none' })
   } finally {
-    loading.value = false
+    if (currentRequestId === loadRequestId) loading.value = false
     Taro.stopPullDownRefresh()
   }
 }
@@ -182,6 +188,7 @@ usePullDownRefresh(() => {
 
 // IntersectionObserver 无限滚动优化
 let scrollObserver: Taro.IntersectionObserver | null = null
+let observerTimer: ReturnType<typeof setTimeout> | null = null
 const setupObserver = () => {
   if (scrollObserver) scrollObserver.disconnect()
   scrollObserver = Taro.createIntersectionObserver({ thresholds: [0], observeAll: false })
@@ -199,13 +206,14 @@ useLoad(async () => {
   try { hotTopics.value = await contentApi.getHotTopics(10) } catch { /* ignore */ }
   await loadData(1, 'latest')
   // 延迟设置观察者，确保 DOM 已渲染
-  setTimeout(setupObserver, 500)
+  observerTimer = setTimeout(setupObserver, 500)
   endPageTimer('index')
   // 网络状态检查
   if (!isOnline.value) showOfflineToast()
 })
 
 onUnmounted(() => {
+  if (observerTimer) { clearTimeout(observerTimer); observerTimer = null }
   if (scrollObserver) { scrollObserver.disconnect(); scrollObserver = null }
 })
 

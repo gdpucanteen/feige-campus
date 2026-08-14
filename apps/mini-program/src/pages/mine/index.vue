@@ -16,13 +16,13 @@
               <text class="mine-page__badge-text">Lv.{{ levelInfo.level }} {{ levelInfo.title }}</text>
             </view>
           </view>
-          <text class="mine-page__score">积分: {{ auth.user?.score || 0 }}</text>
+          <text class="mine-page__score">{{ t('积分') }}: {{ auth.user?.score || 0 }}</text>
           <!-- 等级进度条 -->
           <view v-if="levelInfo && !levelInfo.maxLevel" class="mine-page__progress">
             <view class="mine-page__progress-bar">
               <view class="mine-page__progress-fill" :style="{ width: levelInfo.progressPercent + '%' }" />
             </view>
-            <text class="mine-page__progress-text">还差 {{ levelInfo.nextLevelNeeded }} 积分升级</text>
+            <text class="mine-page__progress-text">{{ t('还差') }} {{ levelInfo.nextLevelNeeded }} {{ t('积分升级') }}</text>
           </view>
           <view v-else-if="levelInfo && levelInfo.maxLevel" class="mine-page__max-level">
             <text>🏆 {{ t('已达到最高等级') }}</text>
@@ -152,22 +152,29 @@ const contentTabs = [
 const activeTab = ref<'posts' | 'collects' | 'likes'>('posts')
 const tabContents = ref<TabContent[]>([])
 const tabLoading = ref(false)
+// 修复: 请求 ID 追踪，防止快速切换 tab 时旧请求覆盖新数据
+let tabRequestId = 0
 
 const loadTabContents = async () => {
   if (!auth.user?.id) return
+  // 修复: 竞态条件防护
+  const currentRequestId = ++tabRequestId
   tabLoading.value = true
   try {
     if (activeTab.value === 'posts') {
       const res = await contentApi.getUserContents(auth.user.id, { page: 1, pageSize: 10 })
+      if (currentRequestId !== tabRequestId) return
       tabContents.value = (res.list || []) as unknown as TabContent[]
     } else if (activeTab.value === 'collects') {
       const res = await contentApi.getMyCollects(1, 10)
+      if (currentRequestId !== tabRequestId) return
       tabContents.value = (res.list || []) as unknown as TabContent[]
     } else {
       const res = await contentApi.getMyLikes(1, 10)
+      if (currentRequestId !== tabRequestId) return
       tabContents.value = (res.list || []) as unknown as TabContent[]
     }
-  } catch { tabContents.value = [] } finally { tabLoading.value = false }
+  } catch { if (currentRequestId === tabRequestId) tabContents.value = [] } finally { if (currentRequestId === tabRequestId) tabLoading.value = false }
 }
 
 const switchTab = (tab: 'posts' | 'collects' | 'likes') => {
@@ -175,7 +182,12 @@ const switchTab = (tab: 'posts' | 'collects' | 'likes') => {
   loadTabContents()
 }
 
-const goDetail = (id: string) => Taro.navigateTo({ url: `/pages/content-detail/index?id=${id}` })
+const goDetail = (id: string) => {
+  // 修复: id 参数校验，防止 URL 注入
+  if (id && /^[a-zA-Z0-9\-_]+$/.test(id)) {
+    Taro.navigateTo({ url: `/pages/content-detail/index?id=${id}` })
+  }
+}
 
 // 用户等级信息
 interface LevelInfo {
