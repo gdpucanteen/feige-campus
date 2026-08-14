@@ -3,24 +3,24 @@
   <div v-if="type === 'image'">
     <img
       v-if="data.src"
-      :src="data.src"
+      :src="String(data.src)"
       :style="imgStyle"
       loading="lazy"
     >
     <div
       v-else
-      :style="{ width: data.width, height: (data.height||120)+'px', borderRadius: (data.borderRadius||8)+'px', background: '#f5f5f5', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ccc', fontSize: '13px' }"
+      :style="placeholderStyle"
     >{{ t('请上传图片') }}</div>
   </div>
 
   <!-- 轮播图 -->
   <div
     v-else-if="type === 'carousel'"
-    :style="{ height: (data.height||160)+'px', borderRadius: (data.borderRadius||12)+'px', overflow: 'hidden', background: '#f5f5f5', position: 'relative' }"
+    :style="carouselStyle"
   >
     <template v-if="parsedImages.length">
       <img
-        :src="parsedImages[0].src"
+        :src="String(parsedImages[0].src || '')"
         style="width:100%;height:100%;object-fit:cover"
         loading="lazy"
       >
@@ -41,7 +41,7 @@
   <!-- 视频 -->
   <div
     v-else-if="type === 'video'"
-    :style="{ height: (data.height||200)+'px', borderRadius: (data.borderRadius||8)+'px', overflow: 'hidden', background: '#000', display: 'flex', alignItems: 'center', justifyContent: 'center' }"
+    :style="videoStyle"
   >
     <span
       v-if="!data.src"
@@ -49,10 +49,10 @@
     >{{ t('请输入视频地址') }}</span>
     <video
       v-else
-      :src="data.src"
-      :poster="data.poster"
-      :controls="data.controls"
-      :loop="data.loop"
+      :src="String(data.src)"
+      :poster="String(data.poster || '')"
+      :controls="!!data.controls"
+      :loop="!!data.loop"
       style="width:100%;height:100%;object-fit:cover"
       loading="lazy"
     />
@@ -62,16 +62,16 @@
   <div v-else-if="type === 'image-group'">
     <div
       v-if="data.layout === 'grid'"
-      :style="{ display: 'grid', gridTemplateColumns: `repeat(${data.columns||3}, 1fr)`, gap: (data.gap||8)+'px' }"
+      :style="gridStyle"
     >
       <div
         v-for="(item, i) in parsedImages"
         :key="i"
-        :style="{ height: (data.height||100)+'px', borderRadius: (data.borderRadius||8)+'px', overflow: 'hidden', background: '#f5f5f5' }"
+        :style="gridItemStyle"
       >
         <img
           v-if="item.src"
-          :src="item.src"
+          :src="String(item.src)"
           style="width:100%;height:100%;object-fit:cover"
           loading="lazy"
         >
@@ -79,22 +79,22 @@
           v-else
           style="display:flex;align-items:center;justify-content:center;height:100%;color:#ccc;font-size:12px"
         >
-          图片{{ i+1 }}
+          {{ t('图片') }}{{ i+1 }}
         </div>
       </div>
     </div>
     <div
       v-else
-      style="display:flex;gap:(data.gap||8)+'px';overflow-x:auto"
+      style="display:flex;gap:8px;overflow-x:auto"
     >
       <div
         v-for="(item, i) in parsedImages"
         :key="i"
-        :style="{ minWidth: (data.height||100)+'px', height: (data.height||100)+'px', borderRadius: (data.borderRadius||8)+'px', overflow: 'hidden', background: '#f5f5f5' }"
+        :style="flexItemStyle"
       >
         <img
           v-if="item.src"
-          :src="item.src"
+          :src="String(item.src)"
           style="width:100%;height:100%;object-fit:cover"
           loading="lazy"
         >
@@ -106,17 +106,17 @@
   <div v-else-if="type === 'ad-banner'">
     <div
       v-if="data.src"
-      :style="{ height: (data.height||80)+'px', borderRadius: (data.borderRadius||12)+'px', overflow: 'hidden' }"
+      :style="adBannerStyle"
     >
       <img
-        :src="data.src"
+        :src="String(data.src)"
         style="width:100%;height:100%;object-fit:cover"
         loading="lazy"
       >
     </div>
     <div
       v-else
-      :style="{ height: (data.height||80)+'px', borderRadius: (data.borderRadius||12)+'px', background: 'linear-gradient(135deg, #667eea, #764ba2)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: '14px' }"
+      :style="adPlaceholderStyle"
     >{{ t('广告位') }}</div>
   </div>
 </template>
@@ -135,10 +135,78 @@ const { type, data } = defineProps<{
 const parsedImages = computed(() => parseJson(data.images))
 
 const imgStyle = computed<CSSProperties>(() => ({
-  width: data.width || '100%',
+  width: data.width ? String(data.width) : '100%',
   height: (data.height || 120) + 'px',
   borderRadius: (data.borderRadius || 8) + 'px',
   objectFit: data.mode === 'aspectFill' ? 'cover' : data.mode === 'aspectFit' ? 'contain' : data.mode === 'center' ? 'contain' : 'fill',
   display: 'block',
+}))
+
+const placeholderStyle = computed<CSSProperties>(() => ({
+  width: data.width ? String(data.width) : '100%',
+  height: (data.height || 120) + 'px',
+  borderRadius: (data.borderRadius || 8) + 'px',
+  background: '#f5f5f5',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  color: '#ccc',
+  fontSize: '13px',
+}))
+
+const carouselStyle = computed<CSSProperties>(() => ({
+  height: (data.height || 160) + 'px',
+  borderRadius: (data.borderRadius || 12) + 'px',
+  overflow: 'hidden',
+  background: '#f5f5f5',
+  position: 'relative',
+}))
+
+const videoStyle = computed<CSSProperties>(() => ({
+  height: (data.height || 200) + 'px',
+  borderRadius: (data.borderRadius || 8) + 'px',
+  overflow: 'hidden',
+  background: '#000',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+}))
+
+const gridStyle = computed<CSSProperties>(() => ({
+  display: 'grid',
+  gridTemplateColumns: `repeat(${data.columns || 3}, 1fr)`,
+  gap: (data.gap || 8) + 'px',
+}))
+
+const gridItemStyle = computed<CSSProperties>(() => ({
+  height: (data.height || 100) + 'px',
+  borderRadius: (data.borderRadius || 8) + 'px',
+  overflow: 'hidden',
+  background: '#f5f5f5',
+}))
+
+const flexItemStyle = computed<CSSProperties>(() => ({
+  minWidth: (data.height || 100) + 'px',
+  height: (data.height || 100) + 'px',
+  borderRadius: (data.borderRadius || 8) + 'px',
+  overflow: 'hidden',
+  background: '#f5f5f5',
+}))
+
+const adBannerStyle = computed<CSSProperties>(() => ({
+  height: (data.height || 80) + 'px',
+  borderRadius: (data.borderRadius || 12) + 'px',
+  overflow: 'hidden',
+}))
+
+const adPlaceholderStyle = computed<CSSProperties>(() => ({
+  height: (data.height || 80) + 'px',
+  borderRadius: (data.borderRadius || 12) + 'px',
+  background: 'linear-gradient(135deg, #667eea, #764ba2)',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  color: '#fff',
+  fontSize: '14px',
 }))
 </script>

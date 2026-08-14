@@ -142,6 +142,7 @@ import { Plus, User } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { adminApi } from '@/api'
 import type { TableRecord } from '@/api'
+import type { User as UserType } from '@/api/types'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -177,7 +178,7 @@ const loadRoleStats = async () => {
   try {
     // 通过用户列表API获取各角色用户数
     const allUsers = await adminApi.getUsers({ page: 1, pageSize: 1 })
-    const totalUsers = (allUsers as TableRecord).total || 0
+    const totalUsers = allUsers.total || 0
 
     // 初始化统计
     const counts: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0 }
@@ -188,7 +189,7 @@ const loadRoleStats = async () => {
     for (let p = 1; p <= pages; p++) {
       const res = await adminApi.getUsers({ page: p, pageSize })
       const list = res.list || []
-      list.forEach((u: TableRecord) => {
+      list.forEach((u: UserType) => {
         const userType = Number(u.userType ?? 0)
         counts[userType] = (counts[userType] || 0) + 1
       })
@@ -213,7 +214,7 @@ const loadRoleStats = async () => {
 
 const openDialog = (row?: TableRecord) => {
   if (row) {
-    editingId.value = row.id
+    editingId.value = String(row.id ?? '')
     Object.assign(form, { name: row.name, desc: row.desc, permissions: row.permissions || [] })
   } else {
     editingId.value = ''

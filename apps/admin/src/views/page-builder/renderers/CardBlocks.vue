@@ -2,11 +2,11 @@
   <!-- 用户卡片 -->
   <div
     v-if="type === 'user-card'"
-    :style="{ background: data.bgColor || '#fff', display: 'flex', alignItems: 'center', gap: '12px' }"
+    :style="userCardStyle"
   >
     <div
       v-if="data.showAvatar"
-      :style="{ width: (data.avatarSize||48)+'px', height: (data.avatarSize||48)+'px', borderRadius: '50%', background: 'linear-gradient(135deg, #667eea, #764ba2)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: (data.avatarSize||48)*0.4+'px' }"
+      :style="avatarStyle"
     >
       U
     </div>
@@ -19,7 +19,7 @@
         <span
           v-if="data.showScore"
           style="font-size:12px;color:#999"
-        >积分: 1000</span>
+        >{{ t('积分') }}: 1000</span>
         <span
           v-if="data.showLevel"
           style="font-size:12px;color:#4f46e5"
@@ -31,7 +31,7 @@
   <!-- 倒计时 -->
   <div
     v-else-if="type === 'countdown'"
-    :style="{ background: data.bgColor || '#4f46e5', color: data.textColor || '#fff', textAlign: 'center', fontSize: (data.fontSize||16)+'px', fontWeight: '600' }"
+    :style="countdownStyle"
   >
     <span>{{ data.label }}</span>
     <span style="margin-left:8px;font-size:1.2em">00:00:00</span>
@@ -40,7 +40,7 @@
   <!-- 优惠券 -->
   <div
     v-else-if="type === 'coupon'"
-    :style="{ background: data.bgColor || '#ff4d4f', color: data.textColor || '#fff', borderRadius: (data.borderRadius||8)+'px', display: 'flex', alignItems: 'center', overflow: 'hidden', opacity: data.expired ? 0.5 : 1 }"
+    :style="couponStyle"
   >
     <div style="flex:0 0 auto;padding:12px 20px;text-align:center;border-right:2px dashed rgba(255,255,255,0.3)">
       <div style="font-size:24px;font-weight:bold">
@@ -63,12 +63,12 @@
   <!-- 活动卡片 -->
   <div
     v-else-if="type === 'activity-card'"
-    :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px', overflow: 'hidden', boxShadow: '0 2px 12px rgba(0,0,0,0.08)' }"
+    :style="activityCardStyle"
   >
-    <div :style="{ height: '140px', background: '#f5f5f5', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '32px', color: '#ccc' }">
+    <div style="height:140px;background:#f5f5f5;display:flex;align-items:center;justify-content:center;font-size:32px;color:#ccc">
       <img
         v-if="data.image"
-        :src="data.image"
+        :src="String(data.image)"
         style="width:100%;height:100%;object-fit:cover"
         loading="lazy"
       >
@@ -86,15 +86,15 @@
         <span v-if="data.location">📍 {{ data.location }}</span>
       </div>
       <div style="margin-top:8px;font-size:12px;color:#4f46e5">
-        已报名 {{ data.joinCount || 0 }} 人
+        {{ t('已报名') }} {{ data.joinCount || 0 }} {{ t('人') }}
       </div>
     </div>
   </div>
 
   <!-- 悬浮按钮 -->
   <div v-else-if="type === 'float-button'">
-    <div :style="{ position: 'relative', display: 'flex', justifyContent: data.position?.includes('right') ? 'flex-end' : 'flex-start' }">
-      <div :style="{ width: (data.size||48)+'px', height: (data.size||48)+'px', borderRadius: '50%', background: data.bgColor, color: data.textColor, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: (data.size||48)*0.5+'px', boxShadow: '0 4px 12px rgba(0,0,0,0.2)' }">
+    <div :style="floatButtonWrapStyle">
+      <div :style="floatButtonStyle">
         {{ data.icon || '➕' }}
       </div>
     </div>
@@ -102,13 +102,81 @@
 </template>
 
 <script setup lang="ts">
+import { computed, type CSSProperties } from 'vue'
 import type { BlockProps } from './shared'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 
-defineProps<{
+const props = defineProps<{
   type: string
   data: BlockProps
 }>()
+
+const userCardStyle = computed<CSSProperties>(() => ({
+  background: String(props.data.bgColor || '#fff'),
+  display: 'flex',
+  alignItems: 'center',
+  gap: '12px',
+}))
+
+const avatarSize = computed(() => Number(props.data.avatarSize || 48))
+
+const avatarStyle = computed<CSSProperties>(() => ({
+  width: avatarSize.value + 'px',
+  height: avatarSize.value + 'px',
+  borderRadius: '50%',
+  background: 'linear-gradient(135deg, #667eea, #764ba2)',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  color: '#fff',
+  fontSize: avatarSize.value * 0.4 + 'px',
+}))
+
+const countdownStyle = computed<CSSProperties>(() => ({
+  background: String(props.data.bgColor || '#4f46e5'),
+  color: String(props.data.textColor || '#fff'),
+  textAlign: 'center',
+  fontSize: (Number(props.data.fontSize) || 16) + 'px',
+  fontWeight: '600',
+}))
+
+const couponStyle = computed<CSSProperties>(() => ({
+  background: String(props.data.bgColor || '#ff4d4f'),
+  color: String(props.data.textColor || '#fff'),
+  borderRadius: (Number(props.data.borderRadius) || 8) + 'px',
+  display: 'flex',
+  alignItems: 'center',
+  overflow: 'hidden',
+  opacity: props.data.expired ? 0.5 : 1,
+}))
+
+const activityCardStyle = computed<CSSProperties>(() => ({
+  background: String(props.data.bgColor || '#fff'),
+  borderRadius: (Number(props.data.borderRadius) || 12) + 'px',
+  overflow: 'hidden',
+  boxShadow: '0 2px 12px rgba(0,0,0,0.08)',
+}))
+
+const floatButtonWrapStyle = computed<CSSProperties>(() => ({
+  position: 'relative',
+  display: 'flex',
+  justifyContent: String(props.data.position || '').includes('right') ? 'flex-end' : 'flex-start',
+}))
+
+const floatButtonSize = computed(() => Number(props.data.size || 48))
+
+const floatButtonStyle = computed<CSSProperties>(() => ({
+  width: floatButtonSize.value + 'px',
+  height: floatButtonSize.value + 'px',
+  borderRadius: '50%',
+  background: String(props.data.bgColor || ''),
+  color: String(props.data.textColor || ''),
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  fontSize: floatButtonSize.value * 0.5 + 'px',
+  boxShadow: '0 4px 12px rgba(0,0,0,0.2)',
+}))
 </script>

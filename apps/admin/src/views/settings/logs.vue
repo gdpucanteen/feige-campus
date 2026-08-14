@@ -151,9 +151,10 @@ const filteredData = computed(() => {
 const loadData = async () => {
   loading.value = true
   try {
-    const res: TableRecord = await logApi.list({ page: page.value, pageSize: pageSize.value })
-    tableData.value = Array.isArray(res) ? res : (res.list || [])
-    total.value = Array.isArray(res) ? res.length : (res.total || 0)
+    const res = await logApi.list({ page: page.value, pageSize: pageSize.value })
+    const list = Array.isArray(res) ? res : []
+    tableData.value = list as TableRecord[]
+    total.value = list.length
   } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
 }
 

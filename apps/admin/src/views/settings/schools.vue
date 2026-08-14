@@ -135,7 +135,7 @@ const openCreate = () => {
 
 // A12修复: 编辑学校
 const handleEdit = (row: TableRecord) => {
-  editingId.value = row.schoolId
+  editingId.value = row.schoolId != null ? Number(row.schoolId) : null
   Object.assign(form, { schoolName: row.schoolName || '', appId: row.appId || '', schoolState: row.schoolState ?? 0 })
   showDialog.value = true
 }

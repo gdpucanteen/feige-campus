@@ -163,15 +163,15 @@ const form = reactive({ title: '', type: 1, content: '', state: 0 })
 const loadData = async () => {
   loading.value = true
   try {
-    const res: TableRecord = await announcementApi.list({ page: page.value, pageSize: pageSize.value })
-    tableData.value = res.list || []
+    const res = await announcementApi.list({ page: page.value, pageSize: pageSize.value })
+    tableData.value = (res.list || []) as TableRecord[]
     total.value = res.total || 0
   } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
 }
 
 const openDialog = (row?: TableRecord) => {
   if (row) {
-    editingId.value = row.id
+    editingId.value = String(row.id ?? '')
     Object.assign(form, { title: row.title, type: row.type, content: row.content, state: row.state })
   } else {
     editingId.value = ''
@@ -200,7 +200,7 @@ const handleSubmit = async () => {
 const handleDelete = async (row: TableRecord) => {
   try {
     await ElMessageBox.confirm(`确定删除公告"${row.title}"吗？`, t('删除确认'), { type: 'warning' })
-    await announcementApi.delete(row.id)
+    await announcementApi.delete(String(row.id ?? ''))
     ElMessage.success(t('删除成功'))
     loadData()
   } catch (e) {

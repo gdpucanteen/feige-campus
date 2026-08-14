@@ -9,18 +9,18 @@
 
   <!-- 标题 -->
   <div v-else-if="type === 'title'">
-    <div :style="{ fontSize: (data.fontSize||20)+'px', color: data.color, fontWeight: data.fontWeight, textAlign: data.textAlign }">
+    <div :style="titleStyle">
       {{ data.content }}
     </div>
     <div
       v-if="data.subTitle"
-      :style="{ fontSize: '13px', color: data.subColor, marginTop: '4px', textAlign: data.textAlign }"
+      :style="subTitleStyle"
     >
       {{ data.subTitle }}
     </div>
     <div
       v-if="data.showDivider"
-      :style="{ height: '1px', background: data.dividerColor, marginTop: '8px' }"
+      :style="dividerStyle"
     />
   </div>
 
@@ -40,7 +40,7 @@
   <!-- 富文本 (XSS修复: 通过 DOMPurify 净化后渲染) -->
   <div
     v-else-if="type === 'rich-text'"
-    :style="{ fontSize: (data.fontSize||14)+'px', color: data.color, lineHeight: 1.8 }"
+    :style="richTextStyle"
     v-html="sanitizedHtml"
   />
 
@@ -64,21 +64,47 @@ const noop = () => { /* noop */ }
 
 const sanitizedHtml = computed(() => sanitizeHtml(data.html))
 
+const titleStyle = computed<CSSProperties>(() => ({
+  fontSize: (data.fontSize || 20) + 'px',
+  color: String(data.color || ''),
+  fontWeight: String(data.fontWeight || ''),
+  textAlign: String(data.textAlign || '') as CSSProperties['textAlign'],
+}))
+
+const subTitleStyle = computed<CSSProperties>(() => ({
+  fontSize: '13px',
+  color: String(data.subColor || ''),
+  marginTop: '4px',
+  textAlign: String(data.textAlign || '') as CSSProperties['textAlign'],
+}))
+
+const dividerStyle = computed<CSSProperties>(() => ({
+  height: '1px',
+  background: String(data.dividerColor || ''),
+  marginTop: '8px',
+}))
+
+const richTextStyle = computed<CSSProperties>(() => ({
+  fontSize: (data.fontSize || 14) + 'px',
+  color: String(data.color || ''),
+  lineHeight: 1.8,
+}))
+
 const textStyle = computed<CSSProperties>(() => ({
   fontSize: (data.fontSize || 14) + 'px',
-  color: data.color || '#333',
-  fontWeight: data.fontWeight || 'normal',
-  textAlign: data.textAlign || 'left',
-  lineHeight: data.lineHeight || 1.6,
+  color: String(data.color || '#333'),
+  fontWeight: String(data.fontWeight || 'normal'),
+  textAlign: String(data.textAlign || 'left') as CSSProperties['textAlign'],
+  lineHeight: Number(data.lineHeight || 1.6),
   letterSpacing: (data.letterSpacing || 0) + 'px',
   wordBreak: 'break-word',
 }))
 
-const btnStyle = computed(() => ({
+const btnStyle = computed<CSSProperties>(() => ({
   width: data.fullWidth ? '100%' : 'auto',
   padding: '8px 24px',
-  background: data.bgColor,
-  color: data.textColor,
+  background: String(data.bgColor || ''),
+  color: String(data.textColor || ''),
   border: 'none',
   borderRadius: data.round ? '24px' : '6px',
   fontSize: (data.fontSize || 14) + 'px',

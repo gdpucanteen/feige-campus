@@ -378,7 +378,15 @@ const bbsConfigLoading = ref(false)
 const bbsConfigSaving = ref(false)
 const showAddBbsConfig = ref(false)
 const bbsConfigFilter = reactive({ schoolId: '' })
-const editingBbsConfig = reactive<TableRecord>({})
+interface BbsConfigForm {
+  id?: string
+  configKey?: string
+  configValue?: string
+  schoolId?: number | string
+  description?: string
+  [key: string]: string | number | undefined | void
+}
+const editingBbsConfig = reactive<BbsConfigForm>({})
 
 const loadBbsConfigs = async () => {
   bbsConfigLoading.value = true
@@ -391,7 +399,7 @@ const loadBbsConfigs = async () => {
 
 const editBbsConfig = (row: TableRecord) => {
   Object.keys(editingBbsConfig).forEach(key => delete editingBbsConfig[key])
-  Object.assign(editingBbsConfig, row)
+  Object.assign(editingBbsConfig, row as unknown as BbsConfigForm)
   showAddBbsConfig.value = true
 }
 
@@ -405,10 +413,10 @@ const saveBbsConfig = async () => {
   bbsConfigSaving.value = true
   try {
     await bbsConfigApi.save({
-      configKey: editingBbsConfig.configKey,
-      configValue: editingBbsConfig.configValue || '',
+      configKey: String(editingBbsConfig.configKey ?? ''),
+      configValue: String(editingBbsConfig.configValue ?? ''),
       schoolId: editingBbsConfig.schoolId ? Number(editingBbsConfig.schoolId) : undefined,
-      description: editingBbsConfig.description || undefined,
+      description: editingBbsConfig.description ? String(editingBbsConfig.description) : undefined,
     })
     ElMessage.success(t('保存成功'))
     showAddBbsConfig.value = false
@@ -419,7 +427,7 @@ const saveBbsConfig = async () => {
 const deleteBbsConfig = async (row: TableRecord) => {
   try {
     await ElMessageBox.confirm(`确认删除配置 ${row.configKey}?`, t('提示'), { type: 'warning' })
-    await bbsConfigApi.delete(row.configKey, row.schoolId ? { schoolId: Number(row.schoolId) } : undefined)
+    await bbsConfigApi.delete(String(row.configKey ?? ''), row.schoolId ? { schoolId: Number(row.schoolId) } : undefined)
     ElMessage.success(t('删除成功'))
     loadBbsConfigs()
   } catch { /* cancelled */ }

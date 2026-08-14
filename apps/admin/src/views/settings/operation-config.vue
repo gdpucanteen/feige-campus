@@ -20,8 +20,8 @@
         >
           <el-option
             v-for="school in schools"
-            :key="school.id"
-            :label="school.schoolName || school.name || String(school.id)"
+            :key="String(school.id)"
+            :label="String(school.schoolName ?? school.name ?? school.id)"
             :value="Number(school.id)"
           />
         </el-select>
@@ -88,8 +88,8 @@
           >
             <el-option
               v-for="school in schools"
-              :key="school.id"
-              :label="school.schoolName || school.name || String(school.id)"
+              :key="String(school.id)"
+              :label="String(school.schoolName ?? school.name ?? school.id)"
               :value="Number(school.id)"
             />
           </el-select>
@@ -125,7 +125,15 @@ const showDialog = ref(false)
 const formRef = ref<FormInstance>()
 const jsonError = ref('')
 
-const editing = reactive<TableRecord>({
+interface ConfigEditForm {
+  id: string
+  configKey: string
+  configValue: string
+  schoolId: number | undefined
+  description: string
+}
+
+const editing = reactive<ConfigEditForm>({
   id: '',
   configKey: '',
   configValue: '',
@@ -201,7 +209,7 @@ const openCreate = () => {
 
 const openEdit = (row: TableRecord) => {
   resetForm()
-  Object.assign(editing, row)
+  Object.assign(editing, row as unknown as ConfigEditForm)
   showDialog.value = true
 }
 
@@ -230,7 +238,7 @@ const handleSave = async () => {
       await bbsConfigApi.save({
         configKey: editing.configKey,
         configValue: editing.configValue,
-        schoolId: editing.schoolId ? Number(editing.schoolId) : undefined,
+        schoolId: editing.schoolId,
         description: editing.description || undefined,
       })
       ElMessage.success(t('保存成功'))
@@ -251,7 +259,7 @@ const handleDelete = async (row: TableRecord) => {
       t('提示'),
       { type: 'warning' },
     )
-    await bbsConfigApi.delete(row.configKey, row.schoolId ? { schoolId: Number(row.schoolId) } : undefined)
+    await bbsConfigApi.delete(String(row.configKey ?? ''), row.schoolId ? { schoolId: Number(row.schoolId) } : undefined)
     ElMessage.success(t('删除成功'))
     loadData()
   } catch {

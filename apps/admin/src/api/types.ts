@@ -20,6 +20,7 @@ export interface User extends BaseEntity {
   sex?: number
   scores?: number
   userState?: number
+  userType?: number
   schoolId?: number
   phone?: string
   openId?: string

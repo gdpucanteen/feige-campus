@@ -26,8 +26,8 @@
         >
           <el-option
             v-for="school in schools"
-            :key="school.id"
-            :label="school.schoolName || school.name || String(school.id)"
+            :key="String(school.id)"
+            :label="String(school.schoolName ?? school.name ?? school.id)"
             :value="Number(school.id)"
           />
         </el-select>
@@ -150,7 +150,8 @@ const stateTagType = (state: number): 'warning' | 'success' | 'danger' | 'info' 
 
 const getSchoolName = (schoolId: number): string => {
   const school = schools.value.find((s) => Number(s.id) === schoolId)
-  return school?.schoolName || school?.name || String(schoolId || '')
+  const name = school?.schoolName ?? school?.name
+  return typeof name === 'string' ? name : String(schoolId)
 }
 
 const loadSchools = async () => {
@@ -174,7 +175,7 @@ const loadData = async () => {
     if (filterSchoolId.value !== undefined) params.schoolId = filterSchoolId.value
 
     const res = await adminApi.getVerifications(params)
-    tableData.value = res.list || []
+    tableData.value = (res.list || []) as TableRecord[]
     total.value = res.total || 0
   } catch {
     ElMessage.error(t('加载失败'))
@@ -187,7 +188,7 @@ const loadData = async () => {
 
 const handleApprove = async (row: TableRecord) => {
   try {
-    await adminApi.approveVerification(row.id)
+    await adminApi.approveVerification(String(row.id))
     ElMessage.success(t('已通过认证'))
     loadData()
   } catch {
@@ -205,7 +206,7 @@ const handleReject = async () => {
   if (!rejectingRow.value || !rejectReason.value.trim()) return
   rejecting.value = true
   try {
-    await adminApi.rejectVerification(rejectingRow.value.id, rejectReason.value.trim())
+    await adminApi.rejectVerification(String(rejectingRow.value.id), rejectReason.value.trim())
     ElMessage.success(t('已驳回认证'))
     showRejectDialog.value = false
     loadData()
