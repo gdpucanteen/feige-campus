@@ -1,4 +1,4 @@
-import { ref, nextTick, type Ref } from 'vue'
+import { ref, nextTick, onUnmounted, type Ref } from 'vue'
 import type { BlockData } from '@/api'
 
 /**
@@ -105,6 +105,11 @@ export function useEditorHistory(blocks: Ref<BlockData[]>) {
     if (historyTimer) clearTimeout(historyTimer)
     historyTimer = setTimeout(pushHistory, 500)
   }
+
+  // 修复: 组件卸载时清除防抖定时器，防止回调在卸载后操作已销毁的响应式状态
+  onUnmounted(() => {
+    if (historyTimer) { clearTimeout(historyTimer); historyTimer = null }
+  })
 
   return {
     history,

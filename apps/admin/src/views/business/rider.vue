@@ -278,13 +278,13 @@ const handleAudit = async (row: TableRecord, state: number) => {
     await riderApi.audit(row.id, state)
     ElMessage.success(state === 1 ? t('已通过') : t('已拒绝'))
     loadData()
-  } catch (e) { ElMessage.error((e as Error).message || t('操作失败'))
+  } catch (e) { ElMessage.error((e as Error)?.message || t('操作失败'))
   }
 }
 
 const handleBan = async (row: TableRecord) => {
   try {
-    await ElMessageBox.confirm(`确定${row.isBanned === 1 ? t('解封') : t('封禁')}该骑手？`, t('提示'), { type: 'warning' })
+    await ElMessageBox.confirm(`${t('确定')}${row.isBanned === 1 ? t('解封') : t('封禁')}${t('该骑手')}${t('吗？')}`, t('提示'), { type: 'warning' })
     await riderApi.toggleBan(row.id)
     ElMessage.success(t('操作成功'))
     loadData()

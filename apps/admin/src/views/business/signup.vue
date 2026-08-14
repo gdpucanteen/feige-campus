@@ -334,7 +334,7 @@ const handleCreate = async () => {
     ElMessage.success(t('创建成功'))
     showDialog.value = false
     loadData()
-  } catch (e) { ElMessage.error((e as Error).message || t('创建失败'))
+  } catch (e) { ElMessage.error((e as Error)?.message || t('创建失败'))
   } finally { creating.value = false }
 }
 

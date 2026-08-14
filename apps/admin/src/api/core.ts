@@ -276,8 +276,15 @@ export async function request<T = unknown>(config: {
 
       return result.data
     } catch (err) {
-      if (err instanceof ApiError) throw err
-      lastError = err as Error
+      // 修复: 不可重试的错误（4xx 客户端错误、认证失败等）直接抛出，不重试
+      // 可重试的错误（5xx 服务端错误、网络超时等）继续重试
+      if (err instanceof ApiError) {
+        const isRetryable = err.code === 0 || (err.code >= 500 && err.code < 600)
+        if (!isRetryable || config.skipRetry) throw err
+        lastError = err
+      } else {
+        lastError = err as Error
+      }
       if (attempt < maxAttempts - 1) {
         await new Promise(r => setTimeout(r, 500 * (attempt + 1)))
         continue

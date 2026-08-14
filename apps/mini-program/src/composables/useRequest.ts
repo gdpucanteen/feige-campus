@@ -79,7 +79,7 @@ export function useRequest<T = unknown>(
   }
 
   if (immediate) {
-    execute()
+    execute().catch(() => { /* 错误已在 execute 内部处理 */ })
   }
 
   return { data, loading, error, execute, reset }
@@ -150,7 +150,7 @@ export function usePagination<T = unknown>(
   }
 
   if (immediate) {
-    refresh()
+    refresh().catch(() => { /* 错误已在 refresh/loadMore 内部处理 */ })
   }
 
   return { list, total, page, pageSize, hasMore, loading, refresh, loadMore }

@@ -102,7 +102,11 @@ export function usePageEditor() {
   }
 
   onMounted(() => { window.addEventListener('keydown', handleKeydown) })
-  onUnmounted(() => { window.removeEventListener('keydown', handleKeydown) })
+  onUnmounted(() => {
+    window.removeEventListener('keydown', handleKeydown)
+    // 修复: 组件卸载时清除自动保存定时器，防止回调在卸载后操作已销毁的响应式状态
+    if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null }
+  })
 
   // ============ 缩放控制 ============
   const zoomIn = () => { zoom.value = Math.min(1.5, zoom.value + 0.1) }
