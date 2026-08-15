@@ -312,6 +312,7 @@ import type { TableRecord } from '@/api'
 import ImageUpload from '@/components/ImageUpload.vue'
 import { useI18n } from 'vue-i18n'
 import { version as appVersion } from '../../../package.json'
+import { escapeHtml } from '@/utils/frontend-helpers'
 
 const { t } = useI18n()
 const activeTab = ref('basic')
@@ -431,7 +432,7 @@ const saveBbsConfig = async () => {
 
 const deleteBbsConfig = async (row: TableRecord) => {
   try {
-    await ElMessageBox.confirm(`确认删除配置 ${row.configKey}?`, t('提示'), { type: 'warning' })
+    await ElMessageBox.confirm(`确认删除配置 ${escapeHtml(row.configKey)}?`, t('提示'), { type: 'warning' })
     await bbsConfigApi.delete(String(row.configKey ?? ''), row.schoolId ? { schoolId: Number(row.schoolId) } : undefined)
     ElMessage.success(t('删除成功'))
     loadBbsConfigs()

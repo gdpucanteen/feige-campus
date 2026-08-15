@@ -18,6 +18,7 @@ import lombok.Getter;
  *   PAID(1)    → CANCELLED(10)  [支付后取消]
  *   ACCEPTED(2) → CANCELLED(10)  [接单后取消]
  *   APPEALING(7)→ CANCELLED(10)  [申诉后取消]
+ *   PAID(1)    → EXCEPTION(99)  [SEC-M02: 履约补偿异常状态]
  */
 @Getter
 @AllArgsConstructor
@@ -27,7 +28,8 @@ public enum ErrandOrderState implements IEnum<Integer> {
     ACCEPTED(2, "已接单"),
     FINISHED(5, "已完成"),
     APPEALING(7, "申诉中"),
-    CANCELLED(10, "已取消");
+    CANCELLED(10, "已取消"),
+    EXCEPTION(99, "异常");
 
     @JsonValue
     private final int code;

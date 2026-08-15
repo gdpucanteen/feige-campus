@@ -2417,3 +2417,268 @@ feige-campus/
 10. **中危：动态支付配置读写不一致** — `refresh` 加锁但读取方法无锁，可能使用旧 SDK 实例
 11. **中危：随行付配置使用 System.setProperty** — 多租户场景下商户 Key 互相覆盖
 12. **中危：课程表 getCourse O(n) 遍历** — 84 个格子每格遍历所有课程，课程多时渲染卡顿
+
+---
+
+## 15. 第十轮审查补充 (新增)
+
+### 15.1 小程序分包 package_cross 页面
+
+#### 15.1.1 跨校广场 (`square/index.vue`)
+
+#### 安全加固措施 ✅
+- **事件监听清理**: `onUnmounted` 移除 `eventCenter` 监听
+- **学校切换**: 通过 `eventCenter` 通知广场页刷新
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-CROSS-SQUARE-01 | 中危 | `currentSchoolName` 初始值为硬编码 `'我的学校'`，`loadSchoolName` 异步加载后更新。但 `loadSchoolName` 中 `contentApi.getSchools()` 返回所有学校列表，再 `.find()` 查找当前学校。如果学校列表很长（1000+），每次进入页面都全量拉取并遍历查找，性能不佳 | L102-108 |
+| MP-CROSS-SQUARE-02 | 低危 | `Taro.eventCenter.on('cross:schoolChanged', onSchoolChanged)` 在组件 setup 顶层注册（非 `useLoad` 内），如果 Taro 的 eventCenter 在组件初始化前就触发事件，可能丢失 | L73 |
+| MP-CROSS-SQUARE-03 | 低危 | `loadData` 中 `res.list as unknown as SquareContent[]` 使用双重类型断言（`as unknown as`），绕过 TypeScript 类型检查。如果后端返回的字段名不匹配（如 `title` vs `contentTitle`），运行时会显示 `undefined` | L84 |
+
+#### 15.1.2 跨校帖子详情 (`detail/index.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-CROSS-DETAIL-01 | 中危 | `onFollow` 中 `userApi.follow(detail.value.userId || '')` 如果 `userId` 为空字符串，会发送 `follow('')` 请求。后端可能将空字符串视为有效参数，导致关注不存在的用户 | L126 |
+| MP-CROSS-DETAIL-02 | 低危 | `onFollow` 和 `toggleLike` 的 catch 中 `console.warn('加载跨校内容失败', e)` 错误信息不精确，实际是关注/点赞操作失败而非加载失败 | L129, L138 |
+| MP-CROSS-DETAIL-03 | 低危 | `onShare` 中 `Taro.showShareMenu({ withShareTicket: true })` 仅显示分享菜单，不提供实际的分享内容。用户点击分享后可能只分享小程序卡片无自定义标题 | L146 |
+| MP-CROSS-DETAIL-04 | 低危 | `previewImage` 中 `detail.value.imageUrls[index]` 作为 `current` 参数，如果 `index` 越界（如 `imageUrls` 长度变化），`current` 为 `undefined`，`previewImage` 可能出错 | L117-120 |
+
+#### 15.1.3 跨校评论 (`comments/index.vue`)
+
+#### 安全加固措施 ✅
+- **参数校验**: `contentId` 为空时提示并返回
+- **加载失败回退**: `loadMore` 失败时 `page.value--` 防跳页
+- **发送锁**: `loading` 状态防止重复提交
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-CROSS-COMMENT-01 | 中危 | `sendComment` 中 `contentApi.comment(contentId.value, { commentText: inputText.value, parentId: replyTo.value?.commentId })` 未检查 `contentId` 是否为空。如果 `useLoad` 的 `options?.id` 为空（已在 `useLoad` 中检查），但用户在页面加载后到 `sendComment` 之间 `contentId` 可能被意外修改（虽然不太可能），缺少二次校验 | L124-127 |
+| MP-CROSS-COMMENT-02 | 低危 | `commentList` 使用 `v-for="(comment, i) in commentList" :key="i"` 以数组索引为 key。如果评论列表有插入/删除操作（如新评论插入头部），Vue 可能错误复用 DOM | L9 |
+| MP-CROSS-COMMENT-03 | 低危 | `toggleCommentLike` 中 `comment.likeNum = (comment.likeNum || 0) + (comment.isLike ? 1 : -1)` 乐观更新，但如果 `contentApi.likeComment` 返回了实际的新点赞数，未使用后端返回值 | L141 |
+| MP-CROSS-COMMENT-04 | 低危 | `placeholder` 使用 `` `回复 ${replyTo.value.nickName}` `` 模板字符串未走 i18n | L76 |
+
+#### 15.1.4 跨校发帖 (`publish/index.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-CROSS-PUBLISH-01 | 中危 | `chooseImage` 中 `Taro.chooseImage` 已废弃，应使用 `Taro.chooseMedia`。且选图后直接将 `res.tempFilePaths` push 到 `imageList`，未上传 OSS。但 `onSubmit` 中才 `ossApi.uploadImage` 逐个上传。如果 9 张图都未提前上传，提交时串行上传 9 张图会很慢 | L67-74, L84-87 |
+| MP-CROSS-PUBLISH-02 | 低危 | `onSubmit` 中图片上传串行 `for (const img of imageList.value) { const url = await ossApi.uploadImage(img, 'cross-school'); imgUrls.push(url) }`。应改为 `Promise.all` 并行上传 | L84-87 |
+| MP-CROSS-PUBLISH-03 | 低危 | `form.plateId` 初始值为 `0`，如果 `useLoad` 的 `options?.plateId` 不存在，`plateId` 保持 `0`。`contentApi.publish` 时 `String(form.plateId)` 为 `"0"`，后端可能将 `plateId=0` 视为有效板块 ID | L58, L90 |
+
+#### 15.1.5 学校列表 (`school-list/index.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-CROSS-SCHOOL-01 | 中危 | `loadSchools` 拉取所有学校列表 `contentApi.getSchools()` 无分页。如果学校数量多（1000+），一次性加载会导致页面卡顿和流量浪费 | L58-62 |
+| MP-CROSS-SCHOOL-02 | 低危 | `selectSchool` 中 `Taro.eventCenter.trigger('cross:schoolChanged', { schoolId: id, schoolName: name })` 中 `id` 类型为 `number | undefined`。如果 `schoolId` 和 `id` 都不存在，`id` 为 `undefined`，广场页 `currentSchoolId.value = data.schoolId` 变为 `undefined` | L76-79 |
+| MP-CROSS-SCHOOL-03 | 低危 | `search` 中 `contentApi.searchSchool(auth.schoolId.toString(), keyword.value)` 第一个参数是当前学校 ID，但搜索是跨校的，不应限制在当前学校。参数语义不明确 | L70 |
+
+### 15.2 小程序分包 package_ai 页面
+
+#### 15.2.1 AI 助手 (`ai-chat/index.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-AICHAT-01 | 中危 | `messages` 数组无长度限制，用户持续对话时 `messages.value.push(...)` 不断追加。如果对话 100+ 轮，`scroll-view` 渲染所有消息会导致内存增长和滚动卡顿。应限制最大消息数或使用虚拟列表 | L35, L45 |
+| MP-AICHAT-02 | 中危 | `send` 方法中 `aiApi.search({ text, schoolId: auth.schoolId })` 调用 AI 搜索接口。AI 响应通常较慢（5-30 秒），但前端无超时机制。如果后端长时间不响应，用户会看到持续的"思考中..."状态。应设置前端超时 | L43 |
+| MP-AICHAT-03 | 低危 | `scrollTop.value = 99999` 使用硬编码大值滚动到底部。如果消息内容很长，`scroll-view` 的 `scroll-top` 最大值可能不够。应使用 `Taro.pageScrollTo` 或计算实际 `scrollHeight` | L39, L51 |
+| MP-AICHAT-04 | 低危 | `send` 中 `messages.value.push({ role: 'user', content: text })` 立即清空 `input.value`，但如果 API 调用失败，用户消息已加入列表但无对应回复。用户无法区分"已发送"和"已回复" | L35-36 |
+| MP-AICHAT-05 | 低危 | 无对话历史持久化。用户退出页面再进入，对话历史丢失。应使用 `sessionStorage` 或后端存储 | 全文 |
+
+### 15.3 小程序分包 package_errand 页面
+
+#### 15.3.1 跑腿大厅 (`errand-list/index.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-ERRAND-LIST-01 | 低危 | `loadMore` 中未检查 `loading.value`，如果用户快速滑动到底部，会触发多次 `loadData`。虽然 `loadData` 内有 `if (loading.value) return`，但 `loadMore` 本身也应加锁 | L59 |
+| MP-ERRAND-LIST-02 | 低危 | `stateText` 中 `{ 0: t('待接单'), ... }[s]` 如果 `s` 不在 0-4 范围内，返回 `undefined`。应加 `|| t('未知')` | L60 |
+| MP-ERRAND-LIST-03 | 低危 | 列表项 `v-for="item in list" :key="item.orderId"` 以 `orderId` 为 key。如果后端返回的 `orderId` 有重复（虽然不应该），会导致 Vue 渲染错误 | L5 |
+
+#### 15.3.2 跑腿详情 (`errand-detail/index.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-ERRAND-DETAIL-01 | 中危 | `detail.orderContact` 联系方式直接显示在页面上，任何用户都可以看到发单人的联系方式。应做部分脱敏（如手机号中间 4 位用 `****` 替换），仅接单后才显示完整信息 | L14 |
+| MP-ERRAND-DETAIL-02 | 低危 | `handleAccept` 和 `handleFinish` 无防重复点击锁。如果用户快速点击两次"接单"按钮，会发送两次 `accept` 请求 | L56-57 |
+| MP-ERRAND-DETAIL-03 | 低危 | `loadDetail` 中 `detail.value = await errandApi.detail(orderId.value) as unknown as ErrandDetail` 双重类型断言。如果后端返回的 `orderCost` 为字符串 `"10.00"` 而非数字，模板中 `¥{{ detail.orderCost }}` 显示为 `¥10.00`，但类型定义是 `number` | L54 |
+
+#### 15.3.3 跑腿发布 (`errand-publish/index.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-ERRAND-PUBLISH-01 | 中危 | `handleSubmit` 中无表单校验。`form.orderContent`、`form.orderStartPlace`、`form.orderEndPlace`、`form.orderContact` 均未检查非空。用户可以提交只有标题的跑腿订单 | L33-34 |
+| MP-ERRAND-PUBLISH-02 | 中危 | `form.orderCost` 类型为 `string | number`，使用 `type="digit"` 输入框。用户可输入 `0` 或负数作为跑腿费。应校验 `orderCost > 0` | L12, L30 |
+| MP-ERRAND-PUBLISH-03 | 低危 | `form.orderContact` 无格式校验。用户可输入任意字符串作为联系方式。应至少校验手机号格式 | L9, L30 |
+
+### 15.4 小程序分包 package_trade 页面
+
+#### 15.4.1 二手交易支付 (`secondhand/payment.vue`)
+
+#### 安全加固措施 ✅
+- **金额服务端产出**: 仅传 `itemId`，金额由服务端 `createOrder` 返回
+- **支付参数校验**: 检查 `paySign` 存在
+- **支付取消区分**: `errMsg.includes('cancel')`
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-SH-PAY-01 | 中危 | `useRouter()` 在 Taro 3 中的顶层调用可能返回空值。`const router = useRouter()` 在 setup 顶层调用，`router.params.itemId` 可能为 undefined。其他页面（如 lottery）已修复为从 `useLoad` 回调获取 options，但此页面未修复 | L66-67 |
+| MP-SH-PAY-02 | 低危 | `handlePay` 中 `Taro.redirectTo({ url: '/package_trade/pages/secondhand/my-orders' })` 支付成功后跳转到订单页，但如果跳转失败（如页面不存在），用户停留在支付页但订单已支付 | L125-127 |
+| MP-SH-PAY-03 | 低危 | `createOrder` 成功但 `handlePay` 中 `paymentApi.paymentForSecondHand` 失败时，订单已创建但未支付。用户再次进入时会重复创建订单 | L88-97, L102-140 |
+
+#### 15.4.2 二手商品详情 (`secondhand/detail.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-SH-DETAIL-01 | 中危 | `detail.orderContact` 联系方式直接显示在详情页。与跑腿详情类似，应部分脱敏 | L13 |
+| MP-SH-DETAIL-02 | 中危 | `handleContact` 中 `Taro.showToast({ title: t('聊天功能开发中') })` 联系卖家功能未实现。用户看到"联系卖家"按钮但点击后只显示 Toast，体验差 | L65-67 |
+| MP-SH-DETAIL-03 | 低危 | `handleBuy` 中 `buying.value = true` 后 `Taro.navigateTo` 成功才在 `finally` 中设 `buying.value = false`。但 `navigateTo` 是异步的且通常很快完成，`buying` 锁意义不大 | L71-81 |
+| MP-SH-DETAIL-04 | 低危 | `canBuy` 中 `state === 0 || state === undefined` 允许 `undefined` 状态购买。如果后端返回的 `orderState` 字段缺失，用户可购买状态不明的商品 | L62 |
+
+### 15.5 小程序分包 package_rating 页面
+
+#### 15.5.1 评分详情 (`object-detail/index.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-RATING-DETAIL-01 | 中危 | `useRouter()` 在 Taro 3 中的顶层调用可能返回空值。`const router = useRouter()` 在 setup 顶层调用，`router.params.objectId` 可能为 undefined 或空字符串 | L88, L96 |
+| MP-RATING-DETAIL-02 | 低危 | `likeScore` 中 `ratingApi.scoreLike(ratingId)` 后 `loadDetail(obj.value.id)` 重新加载整个详情。如果评分列表很长，重新加载会导致已滚动位置丢失 | L130-135 |
+| MP-RATING-DETAIL-03 | 低危 | `setScore` 中 `myScore.value = s` 无防误触。用户可能误触 1 星后需重新点击。可添加"确认评分"步骤 | L111 |
+| MP-RATING-DETAIL-04 | 低危 | `submitScore` 中 `myComment.value` 未做 XSS 过滤。虽然小程序前端通常不解析 HTML，但如果后端存储后在其他端（如 H5）展示，可能存在 XSS 风险 | L120 |
+
+#### 15.5.2 分享海报 (`share-poster/index.vue`)
+
+#### 安全加固措施 ✅
+- **Canvas 2D API**: 使用新版 Canvas 2D 而非旧版
+- **图片加载超时**: 5 秒超时防止无限等待
+- **权限处理**: `saveImageToPhotosAlbum` 失败时引导用户去设置
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-RATING-POSTER-01 | 中危 | `downloadWxacode` 中 `Taro.getStorageSync('feige-auth')` 直接读取 auth storage 并 `JSON.parse`。如果 storage 中存储的 JSON 格式异常（如被其他代码修改），`JSON.parse` 会抛出未捕获异常 | L192-198 |
+| MP-RATING-POSTER-02 | 中危 | `downloadWxacode` 中 token 从 `feige-auth` storage 读取，但 `Taro.downloadFile` 的 URL 中 `scene` 和 `page` 参数拼接在 query string 中。如果 `BASE_URL` 不支持 HTTPS（如开发环境 HTTP），token 会明文传输 | L187, L200-203 |
+| MP-RATING-POSTER-03 | 低危 | `composePoster` 中 `ctx.fillText(t('肥哥校园'), 200, 880)` 等使用 `t()` 在 Canvas 中绘制国际化文本。但 Canvas 的 `fillText` 不支持自动换行，如果翻译后的文本很长（如英文 "Feige Campus"），可能超出画布范围 | L351 |
+| MP-RATING-POSTER-04 | 低危 | `initCanvas` 中 `Taro.getSystemInfoSync().pixelRatio` 已废弃，应使用 `Taro.getWindowInfo().pixelRatio` 或 `Taro.getDeviceInfo()` | L148 |
+| MP-RATING-POSTER-05 | 低危 | `scoreDistribution` 默认值硬编码百分比 `[60, 20, 10, 5, 5]`，如果后端返回的分布数据为空，使用默认值可能显示不准确的评分分布 | L100-106 |
+
+### 15.6 小程序主包页面
+
+#### 15.6.1 帖子详情 (`content-detail/index.vue`)
+
+#### 安全加固措施 ✅
+- **竞态防护**: `loadRequestId` 追踪防止旧请求覆盖
+- **ID 校验**: `goRelated` 中 `/^[a-zA-Z0-9\-_]+$/` 防注入
+- **字体持久化**: `Taro.setStorageSync` 保存字体偏好
+- **点赞状态追踪**: `likeDelta` 防止已点赞时重复计数
+- **加载失败回退**: 评论 `page.value--` 防跳页
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-CONTENT-DETAIL-01 | 中危 | `handleScroll` 中 `windowHeight = 600` 硬编码估计可视区域高度。不同设备屏幕高度不同，阅读进度条计算会不准。应使用 `Taro.getSystemInfoSync().windowHeight` | L270 |
+| MP-CONTENT-DETAIL-02 | 中危 | `handleReport` 中 `Taro.showActionSheet` 选择举报类型后仅 `Taro.showToast({ title: t('举报已提交') })`，实际未调用后端举报 API。用户以为举报成功但实际未提交 | L243-251 |
+| MP-CONTENT-DETAIL-03 | 低危 | `saveImage` 中 `Taro.downloadFile({ url })` 后未调用 `Taro.saveImageToPhotosAlbum`。仅下载未保存到相册，用户看不到图片已保存 | L404-412 |
+| MP-CONTENT-DETAIL-04 | 低危 | `loadRelatedPosts` 中 `contentApi.getHome({ ..., requestType: 'hot' })` 获取热帖作为相关推荐。但未按板块 `plateName` 过滤，推荐的是全站热帖而非同板块相关帖子 | L369-376 |
+| MP-CONTENT-DETAIL-05 | 低危 | `generateShareImage` 在 `loadData` 末尾异步调用，但如果 `content.value` 为 null（加载失败），`generateShareImage` 内 `if (!content.value) return` 保护了。但如果分享卡片生成失败，`shareCardUrl` 保持空字符串，分享时使用 `shareInfo.value.imageUrl` 默认图 | L484-496 |
+
+#### 15.6.2 我的页面 (`mine/index.vue`)
+
+#### 安全加固措施 ✅
+- **竞态防护**: `tabRequestId` 追踪防止 Tab 切换时旧请求覆盖
+- **ID 校验**: `goDetail` 中 `/^[a-zA-Z0-9\-_]+$/` 防注入
+- **退出确认**: `showModal` 确认退出
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-MINE-01 | 中危 | `useDidShow` 中并行调用 `loadLevelInfo(); loadTabContents(); loadAchievements(); initCheckinWeek(); loadCheckinStatus()` 5 个异步函数。如果其中任何一个抛出未捕获异常（如 `loadLevelInfo` 中 `userApi.getMyLevel()` 返回非预期格式），可能影响其他函数执行 | L266 |
+| MP-MINE-02 | 低危 | `menuItems` 数组硬编码 22 个菜单项。如果需要动态控制菜单项的显示/隐藏（如某个功能未上线时隐藏），需要修改代码。应从配置或后端获取 | L268-291 |
+| MP-MINE-03 | 低危 | `handleCheckin` 中 `checkinStreak.value++` 乐观更新连续签到天数。但如果后端实际签到失败（如已签到过），前端已加 1。`checkinDone.value = true` 也乐观设置，但后端可能返回"今日已签到" | L237-238 |
+| MP-MINE-04 | 低危 | `loadCheckinStatus` 中 `res.weekChecked.forEach((checked, i) => { if (checkinWeek.value[i]) checkinWeek.value[i].checked = checked })`。如果 `res.weekChecked` 长度超过 7（一周），多余的会被忽略。如果长度不足 7，剩余天保持 `false` | L253-256 |
+| MP-MINE-05 | 低危 | `initCheckinWeek` 中 `weekdayLabels` 硬编码中文 `['一', '二', '三', '四', '五', '六', '日']` 未走 i18n | L224 |
+
+### 15.7 后端 Controller
+
+#### 15.7.1 ContentController (`ContentController.java`)
+
+#### 安全加固措施 ✅
+- **DTO 防止 Mass Assignment**: 使用 `ContentPublishDTO` 仅暴露允许字段
+- **schoolId 从 JWT 获取**: 防止跨校发帖
+- **userId 服务端赋值**: 客户端不可控
+- **RateLimit**: 发帖 3 次/5 分钟、点赞/收藏 30 次/分钟
+- **PreAuthorize**: 管理员操作加权限注解
+- **state 合法值校验**: 仅允许 NORMAL/FOLDED/TAKEN_DOWN
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-CONTENT-CTRL-01 | 中危 | `getHomeContents` 中 Redis 缓存仅存储 `"1"` 字符串作为标记，实际每次都调用 `contentService.getHomeContents` 查询数据库。缓存标记的作用是"60 秒内不重复写缓存"，但读取缓存时仍然查库。这个缓存设计是无效的 | L101-127 |
+| SVC-CONTENT-CTRL-02 | 中危 | `getUserContents` 中 `schoolId` 参数默认值 `-1`，但校验逻辑 `if (jwtSchoolId != null && schoolId > 0 && schoolId != jwtSchoolId)` 仅在 `schoolId > 0` 时校验。如果客户端传 `schoolId=-1`（默认值），校验被绕过，后端 `contentService.getUserContents(page, pageSize, targetUserId, -1)` 会查询 schoolId=-1 的数据 | L185-194 |
+| SVC-CONTENT-CTRL-03 | 低危 | `getPlateList` 中 `schoolId` 由客户端传参，无 JWT 校验。客户端可传入任意 `schoolId` 获取其他学校的板块列表。虽然板块列表非敏感数据，但与 `getHomeContents` 的 schoolId 从 JWT 获取策略不一致 | L349-356 |
+| SVC-CONTENT-CTRL-04 | 低危 | `getPlateInfo` 中 `userId` 由客户端传参，未从 JWT 获取。`plateService.isJoin(plateId, userId)` 使用客户端传的 userId 检查是否加入板块。但返回的 `Plate` 对象未设置 `joined` 字段，`isJoin` 检查结果被丢弃 | L359-368 |
+| SVC-CONTENT-CTRL-05 | 低危 | `searchContents` 中 `keyword` 参数无长度限制。用户可传超长 keyword 导致 SQL LIKE 查询性能问题。应限制 keyword 最大长度（如 50 字符） | L162-177 |
+
+### 15.8 Admin 业务视图
+
+#### 15.8.1 抽奖管理 (`business/lottery.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| ADMIN-LOTTERY-01 | 低危 | `handleDraw` 中 `lotteryApi.adminDraw(lotteryId)` 后 `ElMessage.success(t('开奖成功'))`，但未返回开奖结果（中奖名单）。管理员需要额外点击"查看奖项"才能看到结果 | L167-175 |
+| ADMIN-LOTTERY-02 | 低危 | `handleViewPrizes` 中 `lotteryApi.prizes(lotteryId)` 返回的 `prizeList` 可能包含大量中奖者。但弹窗中 `el-table` 无分页，如果中奖者 100+ 人，弹窗会很长 | L101-120, L178-184 |
+
+#### 15.8.2 活动管理 (`business/activity.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| ADMIN-ACTIVITY-01 | 中危 | `viewParticipants` 中 `activityApi.getParticipants(row.activityId, { page: 1, pageSize: 100 })` 固定拉取 100 条。如果参与者超过 100 人，管理员无法查看全部。弹窗内 `el-table` 也无分页 | L164-174 |
+| ADMIN-ACTIVITY-02 | 低危 | `viewDetail` 中 `activityApi.detail(row.activityId)` 失败时 `detailData.value = row` 使用列表行数据作为详情。但列表行可能缺少某些详情字段（如 `activityDesc`, `location`），导致详情对话框显示不完整 | L153-161 |
+| ADMIN-ACTIVITY-03 | 低危 | `handleCancel` 中 `activityApi.cancel(activityId)` 后 `ElMessage.success(t('活动已取消'))`，但未在 UI 上即时更新列表状态（虽然 `loadData()` 会刷新，但有延迟） | L176-186 |
+| ADMIN-ACTIVITY-04 | 低危 | `kindText` 和 `stateText` 使用 `?? t('未知')` 但 `kindTagType` 和 `stateTagType` 使用 `?? 'info'`。不一致的 fallback 策略 | L125-128 |
+
+---
+
+## 16. 第十轮审查汇总
+
+### 第十轮新增问题统计
+
+| 模块 | 高危 | 中危 | 低危 | 小计 |
+|------|------|------|------|------|
+| package_cross 页面 (15.1) | 0 | 3 | 8 | 11 |
+| package_ai 页面 (15.2) | 0 | 2 | 3 | 5 |
+| package_errand 页面 (15.3) | 0 | 3 | 3 | 6 |
+| package_trade 页面 (15.4) | 0 | 2 | 3 | 5 |
+| package_rating 页面 (15.5) | 0 | 2 | 4 | 6 |
+| 小程序主包页面 (15.6) | 0 | 2 | 5 | 7 |
+| 后端 Controller (15.7) | 0 | 2 | 3 | 5 |
+| Admin 业务视图 (15.8) | 0 | 1 | 4 | 5 |
+| **第十轮小计** | **0** | **17** | **33** | **50** |
+
+### 累计问题统计 (第一至第十轮)
+
+| 严重度 | 第一至九轮 | 第十轮新增 | 累计 |
+|--------|-----------|-----------|------|
+| 高危 | 13 | 0 | 13 |
+| 中危 | 58 | 17 | 75 |
+| 低危 | 170 | 33 | 203 |
+| 信息性 | 1 | 0 | 1 |
+| **合计** | **242** | **50** | **292** |
+
+### 第十轮关键发现
+
+1. **中危：跨校广场学校名称加载性能** — 每次进入页面全量拉取学校列表再遍历查找当前学校
+2. **中危：跑腿详情联系方式暴露** — 发单人手机号直接显示，无脱敏处理
+3. **中危：跑腿发布无表单校验** — 内容/地址/联系方式均可为空，跑腿费可为零或负数
+4. **中危：二手商品联系方式暴露** — 与跑腿详情类似，卖家联系方式未脱敏
+5. **中危：二手交易联系卖家未实现** — UI 提供按钮但功能未实现，仅显示"开发中" Toast
+6. **中危：帖子详情举报未提交后端** — 用户选择举报类型后仅显示 Toast，实际未调用举报 API
+7. **中危：帖子详情阅读进度 windowHeight 硬编码** — 600px 硬编码导致不同设备进度条不准
+8. **中危：ContentController 首页缓存设计无效** — 缓存仅存标记字符串，每次仍查库
+9. **中危：ContentController getUserContents schoolId 绕过** — 传 `-1` 可绕过跨校校验
+10. **中危：AI 对话消息无长度限制** — 100+ 轮对话后内存增长和滚动卡顿
+11. **中危：AI 对话无超时机制** — 后端长时间不响应时用户持续看到"思考中"
+12. **中危：分享海报 token 明文传输** — 开发环境 HTTP 下 token 在 URL 中明文
+13. **中危：活动管理参与者列表无分页** — 固定 100 条，超出无法查看
+14. **中危：跨校发帖图片串行上传** — 9 张图串行上传导致提交很慢
+15. **中危：跨校发帖 chooseImage 废弃 API** — 应使用 `Taro.chooseMedia`
+16. **中危：评分详情 useRouter 顶层调用** — Taro 3 中可能返回空值
+17. **中危：跑腿详情无防重复点击** — 接单/完成按钮无锁，可重复提交

@@ -98,6 +98,7 @@ import { adminApi } from '@/api'
 import type { TableRecord } from '@/api'
 import CrudTable, { type PageResult } from '@/components/CrudTable.vue'
 import { useI18n } from 'vue-i18n'
+import { escapeHtml } from '@/utils/frontend-helpers'
 
 const { t } = useI18n()
 interface UserItem {
@@ -120,7 +121,7 @@ const fetchUsers = async (params: { page: number; pageSize: number; keyword?: st
 
 const handleStateChange = async (row: TableRecord) => {
   const newState = row.userState === 2 ? 0 : 2
-  await ElMessageBox.confirm(`确定要${newState === 2 ? t('封禁') : t('解封')}用户 "${row.nickName}" 吗？`, t('提示'), { type: 'warning' })
+  await ElMessageBox.confirm(`确定要${newState === 2 ? t('封禁') : t('解封')}用户 "${escapeHtml(row.nickName)}" 吗？`, t('提示'), { type: 'warning' })
   await adminApi.updateUserState(String(row.userId), newState)
   ElMessage.success(t('操作成功'))
   crudRef.value?.refresh()

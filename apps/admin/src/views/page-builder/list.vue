@@ -87,6 +87,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { pageBuilderApi } from '@/api'
 import type { TableRecord } from '@/api'
 import { useI18n } from 'vue-i18n'
+import { escapeHtml } from '@/utils/frontend-helpers'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -104,7 +105,7 @@ const goEditor = (id?: string) => router.push(id ? `/page-builder/editor/${id}` 
 
 const handlePublish = async (row: TableRecord) => {
   try {
-    await ElMessageBox.confirm(`确定要发布页面 "${row.pageName}" 吗？发布后小程序将立即生效。`, t('发布确认'), { type: 'warning' })
+    await ElMessageBox.confirm(`确定要发布页面 "${escapeHtml(row.pageName)}" 吗？发布后小程序将立即生效。`, t('发布确认'), { type: 'warning' })
     await pageBuilderApi.publish(String(row.id ?? ''))
     ElMessage.success(t('发布成功'))
     loadData()
@@ -115,7 +116,7 @@ const handlePublish = async (row: TableRecord) => {
 
 const handleDelete = async (row: TableRecord) => {
   try {
-    await ElMessageBox.confirm(`确定要删除页面 "${row.pageName}" 吗？`, t('删除确认'), { type: 'warning' })
+    await ElMessageBox.confirm(`确定要删除页面 "${escapeHtml(row.pageName)}" 吗？`, t('删除确认'), { type: 'warning' })
     await pageBuilderApi.delete(String(row.id ?? ''))
     ElMessage.success(t('删除成功'))
     loadData()

@@ -147,6 +147,7 @@ import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import { announcementApi } from '@/api'
 import type { TableRecord } from '@/api'
 import { useI18n } from 'vue-i18n'
+import { escapeHtml } from '@/utils/frontend-helpers'
 
 const { t } = useI18n()
 const loading = ref(false)
@@ -199,7 +200,7 @@ const handleSubmit = async () => {
 
 const handleDelete = async (row: TableRecord) => {
   try {
-    await ElMessageBox.confirm(`确定删除公告"${row.title}"吗？`, t('删除确认'), { type: 'warning' })
+    await ElMessageBox.confirm(`确定删除公告"${escapeHtml(row.title)}"吗？`, t('删除确认'), { type: 'warning' })
     await announcementApi.delete(String(row.id ?? ''))
     ElMessage.success(t('删除成功'))
     loadData()

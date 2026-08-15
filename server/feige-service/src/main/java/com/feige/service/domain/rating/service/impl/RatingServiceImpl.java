@@ -152,16 +152,13 @@ public class RatingServiceImpl extends ServiceImpl<RatingCategoryMapper, RatingC
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已评分过，不能重复评分");
         }
         
-        // P9修复: 使用SQL聚合查询替代内存计算，避免加载全量评分到内存
-        Map<String, Object> agg = userRatingService.getScoreAggregate(rating.getObjectId());
-        long ratingCount = agg != null && agg.get("cnt") != null ? ((Number) agg.get("cnt")).longValue() : 0;
-        double avgScore = agg != null && agg.get("avg_score") != null ? ((Number) agg.get("avg_score")).doubleValue() : 0.0;
-
+        // SEC-M06修复: 使用子查询在 UPDATE 中直接计算聚合值，避免查询与更新之间的事务隔离级别不一致
+        // 原代码先 SELECT 聚合再 UPDATE，两步非原子，可能在事务隔离级别下导致 averageScore 和 ratingCount 不一致
         ratingObjectMapper.update(null,
                 new LambdaUpdateWrapper<RatingObject>()
                         .eq(RatingObject::getId, rating.getObjectId())
-                        .set(RatingObject::getAverageScore, avgScore)
-                        .set(RatingObject::getRatingCount, (int) ratingCount)
+                        .setSql("average_score = (SELECT COALESCE(AVG(score), 0.0) FROM bbs_user_rating WHERE object_id = " + rating.getObjectId() + ")")
+                        .setSql("rating_count = (SELECT COUNT(*) FROM bbs_user_rating WHERE object_id = " + rating.getObjectId() + ")")
                         .set(RatingObject::getUpdateTime, LocalDateTime.now()));
 
         log.info("用户评分: objectId={}, userId={}, score={}", rating.getObjectId(), userId, rating.getScore());

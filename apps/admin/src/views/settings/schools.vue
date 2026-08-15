@@ -111,6 +111,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { contentApi } from '@/api'
 import type { TableRecord } from '@/api'
 import { useI18n } from 'vue-i18n'
+import { escapeHtml } from '@/utils/frontend-helpers'
 
 const { t } = useI18n()
 const loading = ref(false)
@@ -150,7 +151,7 @@ const handleSave = async () => {
 // C11修复: 后端暂无学校删除接口
 const handleDelete = async (row: TableRecord) => {
   try {
-    await ElMessageBox.confirm(`确定要删除学校「${row.schoolName}」吗？此操作不可恢复。`, t('删除确认'), { type: 'warning' })
+    await ElMessageBox.confirm(`确定要删除学校「${escapeHtml(row.schoolName)}」吗？此操作不可恢复。`, t('删除确认'), { type: 'warning' })
     ElMessage.warning(t('后端暂未提供学校删除接口，请联系后端开发人员添加对应端点。'))
   } catch {
     // 用户取消，静默处理

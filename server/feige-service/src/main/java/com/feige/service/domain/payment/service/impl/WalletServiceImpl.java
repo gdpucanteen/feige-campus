@@ -21,6 +21,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
@@ -202,28 +203,53 @@ public class WalletServiceImpl implements WalletService {
                 // T1.4: Redis 单日累计提现金额已在Lua脚本中原子累加（以分为单位），此处无需再操作
             }
         } catch (Exception e) {
-            log.error("微信转账失败，解冻余额: userId={}, amount={}, outDetailNo={}, err={}",
+            log.error("微信转账失败，独立事务解冻余额: userId={}, amount={}, outDetailNo={}, err={}",
                     userId, amount, outDetailNo, e.getMessage(), e);
-            // 转账失败: 回滚解冻
-            errandRiderService.getBaseMapper().update(null, new LambdaUpdateWrapper<ErrandRider>()
-                    .eq(ErrandRider::getId, rider.getId())
-                    .setSql("balance = balance + {0}", amount)
-                    .set(ErrandRider::getUpdateTime, LocalDateTime.now()));
-
-            payRecordMapper.update(null,
-                    new LambdaUpdateWrapper<PayRecord>()
-                            .eq(PayRecord::getOrderNum, outDetailNo)
-                            .eq(PayRecord::getPayState, PayState.REFUNDING.getCode())
-                            .set(PayRecord::getPayState, PayState.PAID.getCode())
-                            .set(PayRecord::getUpdateTime, LocalDateTime.now()));
-
-            // P1修复: 转账失败时回滚Redis中的单日累计提现金额
-            redisTemplate.opsForValue().increment(dailyKey, -amountFen);
-
+            // SEC-M01修复: 回滚逻辑通过独立事务执行（REQUIRES_NEW），避免回滚失败导致余额永久冻结
+            ((WalletServiceImpl) org.springframework.aop.framework.AopContext.currentProxy())
+                    .rollbackWithdraw(rider.getId(), outDetailNo, amount, dailyKey, amountFen);
             throw new BusinessException(ErrorCode.PAYMENT_FAILED, "提现失败: " + e.getMessage());
         }
 
         return record;
+    }
+
+    /**
+     * SEC-M01修复: 提现回滚逻辑 — 使用独立事务（REQUIRES_NEW）
+     *
+     * 问题: 原回滚逻辑在主事务中执行，如果回滚操作本身失败，
+     *       事务回滚后余额冻结仍存在，导致用户余额永久冻结。
+     *
+     * 修复: 将回滚逻辑提取为独立事务方法，即使主事务回滚，
+     *       回滚操作也能独立提交，确保余额解冻。
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
+    public void rollbackWithdraw(String riderId, String outDetailNo, BigDecimal amount, String dailyKey, long amountFen) {
+        // 1. 解冻余额
+        int restoreAffected = errandRiderService.getBaseMapper().update(null, new LambdaUpdateWrapper<ErrandRider>()
+                .eq(ErrandRider::getId, riderId)
+                .setSql("balance = balance + {0}", amount)
+                .set(ErrandRider::getUpdateTime, LocalDateTime.now()));
+        if (restoreAffected == 0) {
+            log.error("SEC-M01回滚: 余额解冻失败! riderId={}, amount={}", riderId, amount);
+        }
+
+        // 2. 更新提现记录状态为失败
+        payRecordMapper.update(null,
+                new LambdaUpdateWrapper<PayRecord>()
+                        .eq(PayRecord::getOrderNum, outDetailNo)
+                        .eq(PayRecord::getPayState, PayState.REFUNDING.getCode())
+                        .set(PayRecord::getPayState, PayState.PAID.getCode())
+                        .set(PayRecord::getUpdateTime, LocalDateTime.now()));
+
+        // 3. 回滚 Redis 中的单日累计提现金额
+        try {
+            redisTemplate.opsForValue().increment(dailyKey, -amountFen);
+        } catch (Exception e) {
+            log.error("SEC-M01回滚: Redis累计金额回滚失败, dailyKey={}", dailyKey, e);
+        }
+
+        log.info("SEC-M01回滚完成: riderId={}, amount={}, outDetailNo={}", riderId, amount, outDetailNo);
     }
 
     /**

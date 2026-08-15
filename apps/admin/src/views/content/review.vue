@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <div>
     <div class="page-header">
       <h2>{{ t('内容审核') }}</h2>
@@ -84,6 +84,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi } from '@/api'
 import type { TableRecord } from '@/api'
 import { useI18n } from 'vue-i18n'
+import { escapeHtml } from '@/utils/frontend-helpers'
 const { t } = useI18n()
 const loading = ref(false)
 const tableData = ref<TableRecord[]>([])
@@ -104,7 +105,7 @@ const loadData = async () => {
 // A9修复: 添加确认框防止误操作
 const handleApprove = async (row: TableRecord) => {
   try {
-    await ElMessageBox.confirm(`确定通过帖子「${row.title}」的审核吗？`, t('审核确认'), { type: 'success' })
+    await ElMessageBox.confirm(`确定通过帖子「${escapeHtml(row.title)}」的审核吗？`, t('审核确认'), { type: 'success' })
     await adminApi.updateContentState(row.contentId, 0)
     ElMessage.success(t('已通过'))
     loadData()
@@ -115,7 +116,7 @@ const handleApprove = async (row: TableRecord) => {
 // A9修复: 添加确认框防止误操作
 const handleReject = async (row: TableRecord) => {
   try {
-    await ElMessageBox.confirm(`确定驳回帖子「${row.title}」的审核吗？`, t('审核确认'), { type: 'warning' })
+    await ElMessageBox.confirm(`确定驳回帖子「${escapeHtml(row.title)}」的审核吗？`, t('审核确认'), { type: 'warning' })
     await adminApi.updateContentState(row.contentId, 2)
     ElMessage.success(t('已驳回'))
     loadData()

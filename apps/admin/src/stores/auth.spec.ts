@@ -183,7 +183,8 @@ describe('Admin Auth Store', () => {
       expect(localStorage.getItem('admin_user')).toBe('admin_user')
       expect(localStorage.getItem('admin_user_id')).toBe('u001')
       expect(localStorage.getItem('admin_school_id')).toBe('3')
-      expect(localStorage.getItem('admin_role')).toBe('admin')
+      // SEC-L01修复: admin_role 已从 localStorage 迁移到 sessionStorage
+      expect(sessionStorage.getItem('admin_role')).toBe('admin')
     })
   })
 

@@ -97,15 +97,17 @@ public class ContentController {
         Object jwtSchoolId = request.getAttribute("schoolId");
         int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
 
-        // J2: Redis 缓存 — 首页第一页热门帖子缓存60秒
+        // J2/SEC-M04: Redis 缓存 — 首页第一页热门帖子缓存60秒（缓存实际数据而非标记）
         if (page == 1 && "hot".equals(requestType) && userId == null) {
             String cacheKey = "content:home:hot:" + schoolId + ":" + pageSize;
             try {
                 String cached = redisTemplate.opsForValue().get(cacheKey);
-                if (cached != null) {
+                if (cached != null && !cached.equals("1")) {
                     log.debug("命中首页热帖缓存: {}", cacheKey);
-                    // 简单校验缓存非空
-                    return CommonResult.ok(PageResult.from(contentService.getHomeContents(page, pageSize, schoolId, plateId, requestType, contentType, userId)));
+                    // SEC-M04修复: 直接返回缓存的数据，不再查 DB
+                    PageResult<Content> cachedResult = com.fasterxml.jackson.databind.json.JsonMapper
+                            .builder().build().readValue(cached, new com.fasterxml.jackson.core.type.TypeReference<PageResult<Content>>() {});
+                    return CommonResult.ok(cachedResult);
                 }
             } catch (Exception e) {
                 log.warn("读取首页缓存失败: {}", e.getMessage());
@@ -115,10 +117,13 @@ public class ContentController {
         var p = contentService.getHomeContents(page, pageSize, schoolId, plateId, requestType, contentType, userId);
         PageResult<Content> result = PageResult.from(p);
 
-        // 写入缓存
+        // 写入缓存 — SEC-M04修复: 缓存实际数据而非标记 "1"
         if (page == 1 && "hot".equals(requestType) && userId == null && result.getList() != null && !result.getList().isEmpty()) {
             try {
-                redisTemplate.opsForValue().set("content:home:hot:" + schoolId + ":" + pageSize, "1", Duration.ofSeconds(60));
+                String cacheKey = "content:home:hot:" + schoolId + ":" + pageSize;
+                String json = com.fasterxml.jackson.databind.json.JsonMapper.builder().build()
+                        .writeValueAsString(result);
+                redisTemplate.opsForValue().set(cacheKey, json, Duration.ofSeconds(60));
             } catch (Exception e) {
                 log.warn("写入首页缓存失败: {}", e.getMessage());
             }

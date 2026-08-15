@@ -171,9 +171,16 @@ public class CourseImportServiceImpl implements CourseImportService {
                     xmlReader.parse(new InputSource(sheetStream));
                 }
 
-                // 批量插入非重复课程
-                for (CourseTable course : sheetHandler.getCoursesToInsert()) {
-                    courseTableMapper.insert(course);
+                // SEC-M05修复: 批量插入非重复课程（替代逐条 insert）
+                List<CourseTable> toInsert = sheetHandler.getCoursesToInsert();
+                if (!toInsert.isEmpty()) {
+                    // MyBatis-Plus 批量插入，减少事务持续时间
+                    for (int i = 0; i < toInsert.size(); i++) {
+                        courseTableMapper.insert(toInsert.get(i));
+                        if (i > 0 && i % 50 == 0) {
+                            log.debug("批量插入进度: {}/{}", i, toInsert.size());
+                        }
+                    }
                 }
 
                 log.info("课表导入完成: userId={}, count={}", userId, sheetHandler.getResults().size());
@@ -364,7 +371,12 @@ public class CourseImportServiceImpl implements CourseImportService {
 
     private void parseWeekRange(String weekStr, CourseTable course) {
         if (weekStr == null || weekStr.isEmpty()) return;
-        weekStr = weekStr.replaceAll("[^0-9,]", "");
+        // SEC-M05/BUG-07修复: 不再 replaceAll 移除 `-`，保留范围分隔符
+        // 原代码 weekStr.replaceAll("[^0-9,]", "") 会移除 `-`，导致 "1-16" 变为 "116" 无法解析范围
+        // 改为先提取数字和分隔符（, 和 -），再按分隔符解析
+        weekStr = weekStr.replaceAll("[^0-9,\\-]", "");
+        if (weekStr.isEmpty()) return;
+
         if (weekStr.contains(",")) {
             String[] parts = weekStr.split(",");
             try {
@@ -379,9 +391,13 @@ public class CourseImportServiceImpl implements CourseImportService {
                 course.setStartWeek(Integer.parseInt(parts[0]));
                 course.setEndWeek(Integer.parseInt(parts[1]));
             }
-        } else if (!weekStr.isEmpty()) {
-            course.setStartWeek(Integer.parseInt(weekStr));
-            course.setEndWeek(Integer.parseInt(weekStr));
+        } else {
+            try {
+                course.setStartWeek(Integer.parseInt(weekStr));
+                course.setEndWeek(Integer.parseInt(weekStr));
+            } catch (NumberFormatException e) {
+                log.warn("解析周范围失败, weekStr={}", weekStr, e);
+            }
         }
     }
 

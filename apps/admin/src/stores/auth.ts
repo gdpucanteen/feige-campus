@@ -87,8 +87,8 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.setItem('admin_refresh_token', encodeToken(res.refreshToken))
     localStorage.setItem('admin_user', res.nickname || user)
     localStorage.setItem('admin_user_id', res.userId || '')
-    localStorage.setItem('admin_school_id', String(res.schoolId || 1))
-    localStorage.setItem('admin_role', role.value)
+localStorage.setItem('admin_school_id', String(res.schoolId || 1))
+// SEC-L01修复: 删除 localStorage.setItem('admin_role') 残留（已改为 sessionStorage 第85行）
   }
 
   async function refreshAccessToken(): Promise<string | null> {

@@ -1,6 +1,7 @@
 package com.feige.service.domain.user.service;
 
 import com.feige.service.domain.content.service.BbsConfigService;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -37,6 +38,7 @@ import java.util.Map;
 public class MinorProtectionService {
 
     private final BbsConfigService bbsConfigService;
+    private final StringRedisTemplate redisTemplate;
 
     // 默认值
     private static final int DEFAULT_SINGLE_PAYMENT_LIMIT = 5000;   // 50.00 元
@@ -88,12 +90,27 @@ public class MinorProtectionService {
                     com.feige.common.result.ErrorCode.WITHDRAW_LIMIT,
                     "青少年模式下单笔支付限额" + (singleLimit / 100.0) + "元");
         }
+        // SEC-M03修复: 累加当日实际支付金额校验（原代码仅比较单笔金额与日限额）
         int dailyLimit = getIntConfig("minor_daily_payment_limit", DEFAULT_DAILY_PAYMENT_LIMIT);
-        if (amountCent > dailyLimit) {
-            log.warn("未成年人单日支付超限: userId={}, amount={}, limit={}", userId, amountCent, dailyLimit);
-            throw new com.feige.common.exception.BusinessException(
-                    com.feige.common.result.ErrorCode.WITHDRAW_LIMIT,
-                    "青少年模式下单日支付限额" + (dailyLimit / 100.0) + "元");
+        String dailyKey = "minor:daily_pay:" + java.time.LocalDate.now() + ":" + userId;
+        try {
+            Long currentDaily = redisTemplate.opsForValue().increment(dailyKey, amountCent);
+            // 设置 TTL（如果 key 是新创建的）
+            redisTemplate.expire(dailyKey, java.time.Duration.ofDays(1));
+            long totalAfter = (currentDaily != null ? currentDaily : 0);
+            if (totalAfter > dailyLimit) {
+                // 回滚刚累加的金额
+                redisTemplate.opsForValue().increment(dailyKey, -amountCent);
+                log.warn("未成年人单日累计支付超限: userId={}, totalAfter={}, limit={}", userId, totalAfter, dailyLimit);
+                throw new com.feige.common.exception.BusinessException(
+                        com.feige.common.result.ErrorCode.WITHDRAW_LIMIT,
+                        "青少年模式下单日累计支付限额" + (dailyLimit / 100.0) + "元");
+            }
+        } catch (com.feige.common.exception.BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            // Redis 异常时降级为仅校验单笔（不阻断支付）
+            log.error("SEC-M03: 当日累计支付校验Redis异常, 降级为单笔校验", e);
         }
     }
 

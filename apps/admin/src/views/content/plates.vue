@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <div>
     <div class="page-header">
       <h2>{{ t('板块管理') }}</h2>
@@ -127,6 +127,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { plateApi, contentApi } from '@/api'
 import type { TableRecord } from '@/api'
 import { useI18n } from 'vue-i18n'
+import { escapeHtml } from '@/utils/frontend-helpers'
 // P2: 使用 Store 替代直接读 localStorage
 import { useAuthStore } from '@/stores'
 
@@ -205,7 +206,7 @@ const handleSave = async () => {
 // A19修复: 添加删除功能
 const handleDelete = async (row: TableRecord) => {
   try {
-    await ElMessageBox.confirm(`确定要删除板块「${row.plateName}」吗？`, t('删除确认'), { type: 'warning' })
+    await ElMessageBox.confirm(`确定要删除板块「${escapeHtml(row.plateName)}」吗？`, t('删除确认'), { type: 'warning' })
     await plateApi.delete(row.plateId)
     ElMessage.success(t('删除成功'))
     loadData()

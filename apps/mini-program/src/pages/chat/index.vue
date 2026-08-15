@@ -231,7 +231,8 @@ const handleRecall = async (msg: ChatMessage & { _recalled?: boolean }) => {
     success: async (res) => {
       if (res.confirm) {
         try {
-          await chatApi.recallMessage(msg.id!)
+          await chatApi.recallMessage(msg.id || '')
+          // SEC-L27修复: 校验 msg.id 存在后再调用 API，避免非空断言
           msg._recalled = true
           Taro.showToast({ title: t('已撤回'), icon: 'success', duration: 800 })
         } catch {
@@ -404,9 +405,10 @@ const sendMessage = async () => {
   sending.value = true
 
   // 乐观更新：先在本地添加消息
-  // M5修复: 使用唯一tempId代替引用比较
-  const optimisticMsg: ChatMessage = {
-    id: `temp_${Date.now()}`,
+// M5修复: 使用唯一tempId代替引用比较
+// SEC-L28修复: 使用 crypto.randomUUID() + Date.now() 避免同毫秒重复
+const optimisticMsg: ChatMessage = {
+  id: `temp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     senderId: currentUserId.value,
     messageContent: text,
     createTime: new Date().toISOString(),

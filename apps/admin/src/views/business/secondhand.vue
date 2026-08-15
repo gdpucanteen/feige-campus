@@ -104,6 +104,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { secondhandApi } from '@/api'
 import type { TableRecord } from '@/api'
 import { useI18n } from 'vue-i18n'
+import { escapeHtml } from '@/utils/frontend-helpers'
 const { t } = useI18n()
 const loading = ref(false)
 const tableData = ref<TableRecord[]>([])
@@ -124,7 +125,7 @@ const loadData = async () => {
 const handleStatus = async (row: TableRecord, status: number) => {
   const action = status === 3 ? t('下架') : t('上架')
   try {
-    await ElMessageBox.confirm(`${t('确定要')}${action}${t('商品')}"${row.orderTitle}"${t('吗？')}`, `${action}${t('确认')}`, { type: 'warning' })
+    await ElMessageBox.confirm(`${t('确定要')}${action}${t('商品')}"${escapeHtml(row.orderTitle)}"${t('吗？')}`, `${action}${t('确认')}`, { type: 'warning' })
     await secondhandApi.updateStatus(row.orderId || row.id, status)
     ElMessage.success(t('操作成功'))
     loadData()

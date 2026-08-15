@@ -167,7 +167,10 @@ public class ErrandOrderSaga {
                             new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<ErrandOrder>()
                                     .eq(ErrandOrder::getOrderPayNumber, orderNum), false);
                     if (errandOrder != null) {
-                        errandOrderService.updateErrandStatus(errandOrder.getId(), ErrandOrderState.PENDING.getCode());
+                        // SEC-M02修复: 不再将 PAID 回退到 PENDING（可能导致重复履约）
+                        // 改为标记为异常状态，由人工审核处理
+                        errandOrderService.updateErrandStatus(errandOrder.getId(), ErrandOrderState.EXCEPTION.getCode());
+                        log.warn("SEC-M02: 订单标记为异常状态(履约补偿), orderId={}", errandOrder.getId());
                     }
                 }
             ),
