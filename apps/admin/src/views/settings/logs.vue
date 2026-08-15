@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div>
     <div class="page-header">
       <h2>{{ t('操作日志') }}</h2>
@@ -28,7 +28,7 @@
           clearable
           :placeholder="t('全部')"
           style="width: 140px"
-          @change="loadData"
+          @change="handleFilter"
         >
           <el-option
             :label="t('全部')"
@@ -147,6 +147,9 @@ const filteredData = computed(() => {
     return true
   })
 })
+
+// P1修复: 筛选/页大小变化时重置到第一页
+const handleFilter = () => { page.value = 1; loadData() }
 
 const loadData = async () => {
   loading.value = true

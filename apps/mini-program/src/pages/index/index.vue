@@ -220,12 +220,12 @@ onUnmounted(() => {
 // M16修复: 添加防抖锁，防止快速多次触发 loadMore
 let loadMoreLock = false
 const handleLoadMore = () => {
-  if (loadMoreLock || loading.value || !hasMore.value) return
-  loadMoreLock = true
-  loadData(page.value + 1, sort.value).finally(() => {
-    // 延迟释放锁，防止快速连续触发
-    setTimeout(() => { loadMoreLock = false }, 300)
-  })
+if (loadMoreLock || loading.value || !hasMore.value) return
+loadMoreLock = true
+// P1修复: 锁在请求完成后释放（而非固定300ms），防止慢网重复加载同一页
+loadData(page.value + 1, sort.value).finally(() => {
+  loadMoreLock = false
+})
 }
 const handleSort = (s: 'latest' | 'hottest') => { sort.value = s; trackInteraction('sort_change', { sort: s }); loadData(1, s) }
 const handleSelectTopic = (topic: string) => {
@@ -252,12 +252,23 @@ const goQuickEntry = (type: string) => {
   const routes: Record<string, string> = {
     publish: '/pages/publish/index',
     vote: '/pages/vote/index',
-    errand: '/pages/errand/index',
-    checkin: '/pages/check-in/index',
+    // P0修复: 跑腿入口改为正确的分包路径
+    errand: '/package_errand/pages/errand-list/index',
+    // P0修复: 签到入口改为正确的分包路径
+    checkin: '/package_misc/pages/clock-in/index',
   }
   const route = routes[type]
   if (route) {
-    Taro.navigateTo({ url: route })
+    // P0修复: navigateTo 添加 fail 回调，给用户反馈
+    Taro.navigateTo({
+      url: route,
+      fail: (err) => {
+        console.error('导航失败:', type, err)
+        Taro.showToast({ title: '页面打开失败', icon: 'none' })
+      },
+    })
+  } else {
+    Taro.showToast({ title: '功能开发中', icon: 'none' })
   }
 }
 

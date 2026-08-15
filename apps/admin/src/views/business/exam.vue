@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div>
     <div class="page-header">
       <h2>{{ t('题库管理') }}</h2>
@@ -40,7 +40,7 @@
       :page-sizes="[10, 20, 50]"
       layout="total, sizes, prev, pager, next"
       style="margin-top: 16px; justify-content: flex-end"
-      @size-change="loadData"
+      @size-change="handleFilter"
       @current-change="loadData"
     />
     <el-empty v-if="!loading && tableData.length === 0" :description="t('暂无题目')" />
@@ -112,6 +112,9 @@ const formatOptions = (options: string): string => {
     return options
   }
 }
+
+// P1修复: 筛选/页大小变化时重置到第一页
+const handleFilter = () => { page.value = 1; loadData() }
 
 const loadData = async () => {
   loading.value = true

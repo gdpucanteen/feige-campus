@@ -118,4 +118,45 @@ class CourseImportControllerTest {
 
         assertEquals(200, result.getCode());
     }
+
+    // ========== 补充分支测试 ==========
+
+    @Test
+    @DisplayName("参数校验 - .xls格式文件可正常导入")
+    void testImportExcel_xlsFormat_success() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(1L);
+        MockMultipartFile file = new MockMultipartFile("file", "课表.xls", "application/vnd.ms-excel", "data".getBytes());
+        when(courseImportService.importFromExcel(any(), eq("user001"), eq(1)))
+                .thenReturn(List.of());
+
+        CommonResult<List<Map<String, Object>>> result = courseImportController.importExcel(file, request);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("参数校验 - filename为null时抛出异常")
+    void testImportExcel_nullFilename_throwsException() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        // 创建一个 filename 为 null 的 MockMultipartFile
+        org.springframework.web.multipart.MultipartFile file = mock(org.springframework.web.multipart.MultipartFile.class);
+        when(file.getOriginalFilename()).thenReturn(null);
+
+        assertThrows(com.feige.common.exception.BusinessException.class, () ->
+                courseImportController.importExcel(file, request));
+    }
+
+    @Test
+    @DisplayName("边界条件 - JSON导入schoolId为null")
+    void testImportJson_schoolIdNull() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        when(courseImportService.importFromJson(any(), eq("user001"), isNull()))
+                .thenReturn(List.of());
+
+        CommonResult<List<Map<String, Object>>> result = courseImportController.importJson("[{\"course\":\"数学\"}]", request);
+
+        assertEquals(200, result.getCode());
+    }
 }

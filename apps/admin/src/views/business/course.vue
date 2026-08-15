@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div>
     <div class="page-header">
       <h2>{{ t('课程管理') }}</h2>
@@ -7,7 +7,7 @@
           v-model="selectedSchoolId"
           :placeholder="t('选择校区')"
           style="width: 180px; margin-right: 12px"
-          @change="loadData"
+          @change="handleFilter"
         >
           <el-option
             v-for="school in schools"
@@ -95,6 +95,9 @@ const loadSchools = async () => {
     schools.value = []
   }
 }
+
+// P1修复: 筛选/页大小变化时重置到第一页
+const handleFilter = () => { page.value = 1; loadData() }
 
 const loadData = async () => {
   loading.value = true

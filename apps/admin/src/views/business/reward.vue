@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div>
     <div class="page-header">
       <h2>{{ t('悬赏管理') }}</h2>
@@ -83,7 +83,7 @@
       :page-sizes="[10, 20, 50]"
       layout="total, sizes, prev, pager, next"
       style="margin-top: 16px; justify-content: flex-end"
-      @size-change="loadData"
+      @size-change="handleFilter"
       @current-change="loadData"
     />
     <el-empty
@@ -111,6 +111,9 @@ const stateText = (s: number) => ({ 0: t('进行中'), 1: t('已完成'), 2: t('
 const stateTagType = (s: number) => ({ 0: 'success', 1: 'info', 2: 'danger' } as const)[s] || 'info'
 
 // A11修复: 通过内容搜索含"悬赏"关键词的帖子，再批量查询悬赏详情
+// P1修复: 筛选/页大小变化时重置到第一页
+const handleFilter = () => { page.value = 1; loadData() }
+
 const loadData = async () => {
   loading.value = true
   try {

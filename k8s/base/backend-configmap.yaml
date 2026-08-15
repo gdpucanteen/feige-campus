@@ -28,3 +28,10 @@ data:
   SMS_ALIYUN_ENDPOINT: "dysmsapi.aliyuncs.com"
   # INFRA-062: 分片一致性校验开关
   SHARDING_CONSISTENCY_CHECK_ENABLED: "false"
+  # B-7: 钉钉告警配置
+  ALERT_DINGTALK_ENABLED: "false"
+  ALERT_DINGTALK_WEBHOOK_URL: ""
+  ALERT_DINGTALK_SECRET: ""
+  # 教务系统
+  EDU_SYSTEM_ENABLED: "true"
+  EDU_SYSTEM_LOGIN_URL: "http://jwsys.gdpu.edu.cn/xtgl/login_slogin.html"

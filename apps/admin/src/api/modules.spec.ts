@@ -107,24 +107,24 @@ describe('Admin API 模块', () => {
     it('getVerifications 应携带分页与状态参数', async () => {
       await adminApi.getVerifications({ page: 1, pageSize: 20, state: 0 })
       const call = requestMock.mock.calls[0][0]
-      expect(call.url).toBe('/v1/admin/users/verifications')
+      expect(call.url).toBe('/v1/admin/certification/list')
       expect((call.params as Record<string, unknown>).page).toBe(1)
       expect((call.params as Record<string, unknown>).state).toBe(0)
     })
 
-    it('approveVerification 应发起 PUT 请求', async () => {
+    it('approveVerification 应发起 POST 请求', async () => {
       await adminApi.approveVerification('v001')
       expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/admin/users/verifications/v001/approve',
-        method: 'PUT',
+        url: '/v1/admin/certification/v001/approve',
+        method: 'POST',
       })
     })
 
-    it('rejectVerification 应发起 PUT 并携带驳回原因', async () => {
+    it('rejectVerification 应发起 POST 并携带驳回原因', async () => {
       await adminApi.rejectVerification('v001', '材料不齐')
       expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/admin/users/verifications/v001/reject',
-        method: 'PUT',
+        url: '/v1/admin/certification/v001/reject',
+        method: 'POST',
         params: { reason: '材料不齐' },
       })
     })

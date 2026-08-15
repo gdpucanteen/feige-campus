@@ -83,8 +83,8 @@ class AnalyticsControllerTest {
     }
 
     @Test
-    @DisplayName("边界条件 - Redis写入失败不影响返回")
-    void testTrack_redisError_noException() {
+    @DisplayName("边界条件 - trackSingle Redis写入失败不影响返回")
+    void testTrackSingle_redisError_noException() {
         when(redisTemplate.opsForList()).thenReturn(listOps);
         doThrow(new RuntimeException("Redis不可用"))
                 .when(listOps).rightPush(any(), any());
@@ -111,5 +111,108 @@ class AnalyticsControllerTest {
 
         assertEquals(200, result.getCode());
         verify(listOps, times(1)).rightPush(any(), any());
+    }
+
+    @Test
+    @DisplayName("异常处理 - 批量上报Redis写入异常不抛出")
+    void testTrack_redisError_noException() {
+        when(redisTemplate.opsForList()).thenReturn(listOps);
+        doThrow(new RuntimeException("Redis不可用"))
+                .when(listOps).rightPush(any(), any());
+
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("events", List.of(
+                Map.of("event", "click", "page", "home")
+        ));
+
+        CommonResult<Void> result = analyticsController.track(payload);
+
+        assertEquals(200, result.getCode());
+        verify(listOps, times(1)).rightPush(any(), any());
+    }
+
+    @Test
+    @DisplayName("边界条件 - events值为null")
+    void testTrack_eventsNull() {
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("events", null);
+
+        CommonResult<Void> result = analyticsController.track(payload);
+
+        assertEquals(200, result.getCode());
+        verifyNoInteractions(listOps);
+    }
+
+    @Test
+    @DisplayName("边界条件 - events值类型不是List")
+    void testTrack_eventsNotList() {
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("events", "not_a_list");
+
+        CommonResult<Void> result = analyticsController.track(payload);
+
+        assertEquals(200, result.getCode());
+        verifyNoInteractions(listOps);
+    }
+
+    @Test
+    @DisplayName("边界条件 - trackSingle传入null不影响返回")
+    void testTrackSingle_nullEvent() {
+        when(redisTemplate.opsForList()).thenReturn(listOps);
+        doThrow(new RuntimeException("NPE模拟"))
+                .when(listOps).rightPush(any(), any());
+
+        Map<String, Object> event = null;
+
+        CommonResult<Void> result = analyticsController.trackSingle(event);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("异常处理 - trackSingle中opsForList抛出异常")
+    void testTrackSingle_opsForListError() {
+        when(redisTemplate.opsForList()).thenThrow(new RuntimeException("Redis连接失败"));
+
+        Map<String, Object> event = Map.of("event", "click");
+
+        CommonResult<Void> result = analyticsController.trackSingle(event);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("异常处理 - track中opsForList抛出异常")
+    void testTrack_opsForListError() {
+        when(redisTemplate.opsForList()).thenThrow(new RuntimeException("Redis连接失败"));
+
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("events", List.of(
+                Map.of("event", "click", "page", "home")
+        ));
+
+        CommonResult<Void> result = analyticsController.track(payload);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("边界条件 - 批量上报混合事件类型含null元素")
+    void testTrack_mixedEventsWithNullElement() {
+        when(redisTemplate.opsForList()).thenReturn(listOps);
+
+        List<Object> events = new ArrayList<>();
+        events.add(null);
+        events.add(Map.of("event", "view"));
+        events.add("string_event");
+        events.add(Map.of("event", "click", "page", "detail"));
+
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("events", events);
+
+        CommonResult<Void> result = analyticsController.track(payload);
+
+        assertEquals(200, result.getCode());
+        verify(listOps, times(2)).rightPush(any(), any());
     }
 }

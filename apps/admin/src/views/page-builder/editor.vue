@@ -277,10 +277,11 @@ const pageInfo = reactive({
 })
 
 // ============ 撤销/重做（使用提取的 composable） ============
+// P0修复: 传入 pageId 避免跨页面历史污染
 const {
   history, historyIndex, isRestoring,
-  pushHistory, undo, redo, initHistory, debouncePushHistory,
-} = useEditorHistory(blocks)
+  pushHistory, undo, redo, initHistory, debouncePushHistory, clearPersistedHistory,
+} = useEditorHistory(blocks, pageInfo.id)
 
 // ============ 计算属性 ============
 const selectedBlock = computed(() => blocks.value.find(b => b.id === selectedBlockId.value) ?? null)
@@ -316,7 +317,11 @@ const handleKeydown = (e: KeyboardEvent) => {
 }
 
 onMounted(() => { window.addEventListener('keydown', handleKeydown) })
-onUnmounted(() => { window.removeEventListener('keydown', handleKeydown) })
+// 修复: 组件卸载时清理自动保存定时器，防止内存泄漏
+onUnmounted(() => {
+  window.removeEventListener('keydown', handleKeydown)
+  if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null }
+})
 
 // ============ 缩放控制 ============
 const zoomIn = () => { zoom.value = Math.min(1.5, zoom.value + 0.1) }
@@ -412,7 +417,14 @@ const loadPage = async () => {
     pageInfo.pageKey = data.pageKey as string || ''
     pageInfo.pageType = Number(data.pageType) || 0
     pageInfo.status = Number(data.status) || 0
-    const loaded = data.schema ? JSON.parse(data.schema as string) : []
+    // 修复: JSON.parse 加 try-catch，防止 schema 无效 JSON 导致崩溃
+    let loaded: BlockData[] = []
+    try {
+      loaded = data.schema ? JSON.parse(data.schema as string) : []
+    } catch {
+      loaded = []
+      ElMessage.warning(t('页面数据格式异常，已重置'))
+    }
     loaded.forEach((b: BlockData) => { if (b.props && b.props._hidden === undefined) b.props._hidden = false })
     blocks.value = loaded
     initHistory(blocks.value)
@@ -432,6 +444,8 @@ const handleSave = async (): Promise<boolean> => {
       schema: JSON.stringify(blocks.value),
     })
     if (!pageInfo.id && (data as TableRecord)?.id) pageInfo.id = (data as TableRecord).id as string
+    // P0修复: 保存成功后清除持久化历史，避免旧历史残留
+    clearPersistedHistory()
     ElMessage.success(t('保存成功'))
     autoSaved.value = true
     return true
@@ -445,6 +459,8 @@ const handlePublish = async () => {
   publishing.value = true
   try {
     await pageBuilderApi.publish(pageInfo.id)
+    // P0修复: 发布成功后清除持久化历史
+    clearPersistedHistory()
     ElMessage.success(t('发布成功！小程序已立即生效'))
   } catch { ElMessage.error(t('发布失败')) } finally { publishing.value = false }
 }

@@ -193,4 +193,127 @@ class InformControllerTest {
 
         assertEquals(200, result.getCode());
     }
+
+    // ==================== 补充分支覆盖 ====================
+
+    @Test
+    @DisplayName("adminPage - state为null不添加过滤")
+    void testAdminPage_stateNull() {
+        setAdminContext();
+        var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Inform>(1, 10);
+        when(informService.page(any(), any())).thenReturn(page);
+
+        CommonResult<?> result = informController.adminPage(1, 10, null, 1, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("adminPage - state为负数不添加过滤")
+    void testAdminPage_stateNegative() {
+        setAdminContext();
+        var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Inform>(1, 10);
+        when(informService.page(any(), any())).thenReturn(page);
+
+        CommonResult<?> result = informController.adminPage(1, 10, -1, 1, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("adminPage - schoolId为null不添加过滤")
+    void testAdminPage_schoolIdNull() {
+        setAdminContext();
+        var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Inform>(1, 10);
+        when(informService.page(any(), any())).thenReturn(page);
+
+        CommonResult<?> result = informController.adminPage(1, 10, 0, null, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("adminPage - schoolId为0或负数不添加过滤")
+    void testAdminPage_schoolIdZeroOrNegative() {
+        setAdminContext();
+        var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Inform>(1, 10);
+        when(informService.page(any(), any())).thenReturn(page);
+
+        CommonResult<?> result = informController.adminPage(1, 10, 0, 0, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("handle - isContent为0不联动下架")
+    void testHandle_isContentZero() {
+        setAdminContext();
+        when(request.getAttribute("userId")).thenReturn("admin001");
+        Inform inform = new Inform();
+        inform.setInformId("inf001");
+        inform.setContentId("content001");
+        inform.setIsContent(0); // 非内容举报
+        when(informService.getById("inf001")).thenReturn(inform);
+        doNothing().when(informService).handleInform("inf001", 1, "admin001");
+
+        CommonResult<Void> result = informController.handle("inf001", 1, null, request);
+        assertEquals(200, result.getCode());
+        verify(contentService, never()).updateContentState(any(), anyInt());
+    }
+
+    @Test
+    @DisplayName("handle - contentId为null不联动下架")
+    void testHandle_contentIdNull() {
+        setAdminContext();
+        when(request.getAttribute("userId")).thenReturn("admin001");
+        Inform inform = new Inform();
+        inform.setInformId("inf001");
+        inform.setContentId(null); // 无关联内容
+        inform.setIsContent(1);
+        when(informService.getById("inf001")).thenReturn(inform);
+        doNothing().when(informService).handleInform("inf001", 1, "admin001");
+
+        CommonResult<Void> result = informController.handle("inf001", 1, null, request);
+        assertEquals(200, result.getCode());
+        verify(contentService, never()).updateContentState(any(), anyInt());
+    }
+
+    @Test
+    @DisplayName("handle - 非管理员抛出FORBIDDEN")
+    void testHandle_notAdmin_throwsForbidden() {
+        setUserContext();
+        assertThrows(BusinessException.class, () ->
+                informController.handle("inf001", 1, null, request));
+    }
+
+    @Test
+    @DisplayName("requireAdmin - 无认证信息抛出FORBIDDEN")
+    void testRequireAdmin_noAuth_throwsForbidden() {
+        SecurityContextHolder.clearContext();
+        assertThrows(BusinessException.class, () ->
+                informController.adminPage(1, 10, null, null, request));
+    }
+
+    @Test
+    @DisplayName("requireAdmin - 认证信息authority为null抛出FORBIDDEN")
+    void testRequireAdmin_nullAuthorities_throwsForbidden() {
+        Authentication auth = new UsernamePasswordAuthenticationToken("admin", null, null);
+        SecurityContextHolder.getContext().setAuthentication(auth);
+        assertThrows(BusinessException.class, () ->
+                informController.adminPage(1, 10, null, null, request));
+    }
+
+    // ========== 补充分支测试 ==========
+
+    @Test
+    @DisplayName("handle - 联动下架contentService抛异常不影响举报处理")
+    void testHandle_contentServiceError_noException() {
+        setAdminContext();
+        when(request.getAttribute("userId")).thenReturn("admin001");
+        Inform inform = new Inform();
+        inform.setIsContent(1);
+        inform.setContentId("content001");
+        when(informService.getById("inf001")).thenReturn(inform);
+        doNothing().when(informService).handleInform("inf001", 1, "admin001");
+        doThrow(new RuntimeException("DB不可用")).when(contentService).updateContentState("content001", 2);
+
+        CommonResult<Void> result = informController.handle("inf001", 1, null, request);
+        assertEquals(200, result.getCode());
+    }
 }

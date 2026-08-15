@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div>
     <div class="page-header">
       <h2>{{ t('VIP管理') }}</h2>
@@ -8,7 +8,7 @@
           :placeholder="t('状态')"
           clearable
           style="width: 120px"
-          @change="loadData"
+          @change="handleFilter"
         >
           <el-option :label="t('全部')" :value="-1" />
           <el-option :label="t('未生效')" :value="0" />
@@ -20,7 +20,7 @@
           :placeholder="t('会员类型')"
           clearable
           style="width: 120px"
-          @change="loadData"
+          @change="handleFilter"
         >
           <el-option :label="t('全部')" :value="-1" />
           <el-option :label="t('月卡')" :value="1" />
@@ -66,7 +66,7 @@
       :page-sizes="[10, 20, 50]"
       layout="total, sizes, prev, pager, next"
       style="margin-top: 16px; justify-content: flex-end"
-      @size-change="loadData"
+      @size-change="handleFilter"
       @current-change="loadData"
     />
     <el-empty v-if="!loading && tableData.length === 0" :description="t('暂无VIP记录')" />
@@ -96,6 +96,9 @@ const stateText = (s: number) => ({ 0: t('未生效'), 1: t('生效中'), 2: t('
 const stateTagType = (s: number) => ({ 0: 'info', 1: 'success', 2: 'danger' } as const)[s] ?? 'info'
 const vipTypeText = (t2: number) => ({ 1: t('月卡'), 2: t('季卡'), 3: t('年卡') }[t2] ?? t('未知'))
 const vipTypeTagType = (t2: number) => ({ 1: 'primary', 2: 'success', 3: 'warning' } as const)[t2] ?? 'info'
+
+// P1修复: 筛选/页大小变化时重置到第一页
+const handleFilter = () => { page.value = 1; loadData() }
 
 const loadData = async () => {
   loading.value = true

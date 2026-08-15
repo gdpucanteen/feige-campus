@@ -27,8 +27,9 @@ public interface UserService extends IService<User> {
 
     /**
      * 刷新Token
+     * P1修复: 返回新的 accessToken + refreshToken（轮换），旧 refreshToken 自动失效
      */
-    String refreshToken(String refreshToken);
+    RefreshResult refreshToken(String refreshToken);
 
     /**
      * 获取用户公开信息
@@ -83,4 +84,9 @@ public interface UserService extends IService<User> {
             this(accessToken, refreshToken, user, false);
         }
     }
+
+    /**
+     * P1修复: Token 刷新结果 — 包含新的 accessToken 和轮换后的 refreshToken
+     */
+    record RefreshResult(String accessToken, String refreshToken) {}
 }

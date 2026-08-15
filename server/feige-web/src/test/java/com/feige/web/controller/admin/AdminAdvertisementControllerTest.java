@@ -80,6 +80,21 @@ class AdminAdvertisementControllerTest {
         assertEquals(0, result.getData().getTotal());
     }
 
+    @Test
+    @DisplayName("广告列表-第2页查询应返回正确分页数据")
+    void testList_secondPage() {
+        Page<Advertisement> page = new Page<>(2, 10);
+        page.setRecords(List.of(new Advertisement()));
+        page.setTotal(11);
+        when(operationManagementService.adminPageAdv(eq(2), eq(10), isNull(), isNull())).thenReturn(page);
+
+        CommonResult<PageResult<Advertisement>> result = controller.list(2, 10, null, null);
+
+        assertEquals(200, result.getCode());
+        assertEquals(11, result.getData().getTotal());
+        assertEquals(1, result.getData().getList().size());
+    }
+
     // ==================== create ====================
 
     @Test
@@ -98,6 +113,22 @@ class AdminAdvertisementControllerTest {
         assertNotNull(result.getData());
         assertEquals("adv001", result.getData().getId());
         assertEquals("创建成功", result.getMessage());
+    }
+
+    @Test
+    @DisplayName("新增广告-验证Service调用参数")
+    void testCreate_verifyServiceCall() {
+        Advertisement adv = new Advertisement();
+        adv.setTitle("新广告");
+        Advertisement saved = new Advertisement();
+        saved.setId("adv002");
+        saved.setTitle("新广告");
+        when(operationManagementService.adminCreateAdv(any(Advertisement.class))).thenReturn(saved);
+
+        CommonResult<Advertisement> result = controller.create(adv);
+
+        assertEquals(200, result.getCode());
+        verify(operationManagementService, times(1)).adminCreateAdv(any(Advertisement.class));
     }
 
     // ==================== update ====================

@@ -18,6 +18,12 @@ import java.util.List;
 /**
  * 跑腿订单 Saga 事务编排
  * <p>
+ * <strong>注意: 此类当前为死代码，没有生产代码调用。</strong>
+ * 跑腿订单创建走 ErrandOrderController → ErrandOrderService + 独立支付流程。
+ * 保留此类供未来重构参考，但启用前需修复以下问题:
+ *   - Step 2 应调用 PaymentService.createPayment() 而非直接 save PayRecord
+ *   - 需与 PaymentCallbackConsumer 的履约逻辑协调
+ * <p>
  * 完整流程:
  * 1. 创建跑腿订单 (Errand Service)
  * 2. 创建支付订单 (Payment Service)
@@ -32,6 +38,7 @@ import java.util.List;
  * 2. 取消支付订单
  * 1. 取消跑腿订单
  */
+@Deprecated
 @Slf4j
 @Service
 public class ErrandOrderSaga {
@@ -91,29 +98,23 @@ public class ErrandOrderSaga {
                 "CREATE_PAYMENT_ORDER",
                 () -> {
                     log.info("Saga: 创建支付订单 userId={} amount={} orderType=errand", userId, reward);
-                    String orderNum = IdUtils.generateId();
-                    PayRecord record = new PayRecord()
-                            .setUserId(userId)
-                            .setOrderNum(orderNum)
-                            .setAmount(reward)
-                            .setPayType("WECHAT")
-                            .setPayState(0) // 待支付
-                            .setOrderType("ORDER")
-                            .setCreateTime(LocalDateTime.now())
-                            .setUpdateTime(LocalDateTime.now());
-                    paymentService.save(record);
-                    orderNumHolder[0] = orderNum;
-                    log.info("Saga: 支付订单已创建 orderNum={}", orderNumHolder[0]);
+                    // P1修复: 调用 PaymentService.createPayment() 正式接口创建支付订单
+                    // 不再直接 save PayRecord，确保金额校验、订单号生成、预支付参数都走统一入口
+                    String bizId = orderIdHolder[0] != null ? orderIdHolder[0] : IdUtils.generateId();
+                    com.feige.service.domain.payment.service.PaymentService.PaymentResult payResult =
+                        paymentService.createPayment(null, userId, "ERRAND", bizId, reward, description);
 
                     // 关联跑腿订单与支付订单号
                     if (orderIdHolder[0] != null) {
                         ErrandOrder errandOrder = errandOrderService.getById(orderIdHolder[0]);
                         if (errandOrder != null) {
-                            errandOrder.setOrderPayNumber(orderNum);
+                            errandOrder.setOrderPayNumber(payResult.payNumber());
                             errandOrder.setUpdateTime(LocalDateTime.now());
                             errandOrderService.updateById(errandOrder);
                         }
                     }
+                    orderNumHolder[0] = payResult.payNumber();
+                    log.info("Saga: 支付订单已创建 orderNum={}", orderNumHolder[0]);
                 },
                 () -> {
                     log.info("Saga 补偿: 取消支付订单 orderNum={}", orderNumHolder[0]);

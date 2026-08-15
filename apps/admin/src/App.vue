@@ -11,6 +11,8 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 // PM-UX: 全局 ErrorBoundary 组件
 import { ErrorBoundary } from '@feige/ui'
+// P2: 使用 Store 统一管理暗色模式状态
+import { useAppStore } from '@/stores'
 // Element Plus 各语言包
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import zhTw from 'element-plus/es/locale/lang/zh-tw'
@@ -18,6 +20,7 @@ import enUs from 'element-plus/es/locale/lang/en'
 import jaJp from 'element-plus/es/locale/lang/ja'
 
 const { locale } = useI18n()
+const appStore = useAppStore()
 
 // PM-UX: 根据当前语言切换 Element Plus 语言包
 const elementLocale = computed(() => {
@@ -32,46 +35,15 @@ const elementLocale = computed(() => {
 
 // PM-UX: 暗色模式支持
 const namespace = ref('el')
-const isDark = ref(false)
 
-function applyDarkMode(dark: boolean) {
-  isDark.value = dark
-  const html = document.documentElement
-  if (dark) {
-    html.classList.add('dark')
-  } else {
-    html.classList.remove('dark')
-  }
-}
-
-function initDarkMode() {
-  // 从 localStorage 读取暗色模式偏好
-  const stored = localStorage.getItem('admin_theme')
-  if (stored === 'dark') {
-    applyDarkMode(true)
-  } else if (stored === 'light') {
-    applyDarkMode(false)
-  } else if (window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
-    // 跟随系统偏好
-    applyDarkMode(true)
-  }
-
-  // 监听系统暗色模式变化
-  window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
-    if (localStorage.getItem('admin_theme') !== 'dark' && localStorage.getItem('admin_theme') !== 'light') {
-      applyDarkMode(e.matches)
-    }
-  })
-}
-
-// 暴露切换暗色模式的方法（供 layout 组件调用）
+// P2: 暴露切换暗色模式的方法（供 layout 组件调用）
+// 通过 Store 统一管理，替代原来直接操作 localStorage
 ;(window as unknown as { __toggleDarkMode?: () => void }).__toggleDarkMode = () => {
-  const newDark = !isDark.value
-  applyDarkMode(newDark)
-  localStorage.setItem('admin_theme', newDark ? 'dark' : 'light')
+  appStore.toggleDarkMode()
 }
 
 onMounted(() => {
-  initDarkMode()
+  // P2: 通过 Store 初始化暗色模式，不再直接操作 localStorage
+  appStore.initTheme()
 })
 </script>

@@ -117,6 +117,19 @@ class AdminExamineControllerTest {
         verify(examineQuestionService, times(1)).adminUpdate(eq(1L), any(ExamineQuestion.class));
     }
 
+    @Test
+    @DisplayName("更新题目-验证不同ID传递正确")
+    void testUpdate_differentId() {
+        ExamineQuestion question = new ExamineQuestion();
+        question.setQuestion("另一道题");
+        doNothing().when(examineQuestionService).adminUpdate(eq(2L), any(ExamineQuestion.class));
+
+        CommonResult<Void> result = controller.update(2L, question);
+
+        assertEquals(200, result.getCode());
+        verify(examineQuestionService).adminUpdate(eq(2L), any(ExamineQuestion.class));
+    }
+
     // ==================== delete ====================
 
     @Test
@@ -129,5 +142,17 @@ class AdminExamineControllerTest {
         assertEquals(200, result.getCode());
         assertEquals("删除成功", result.getMessage());
         verify(examineQuestionService, times(1)).adminDelete(1L);
+    }
+
+    @Test
+    @DisplayName("删除题目-验证不同ID正确传递")
+    void testDelete_differentId() {
+        doNothing().when(examineQuestionService).adminDelete(99L);
+
+        CommonResult<Void> result = controller.delete(99L);
+
+        assertEquals(200, result.getCode());
+        assertEquals("删除成功", result.getMessage());
+        verify(examineQuestionService).adminDelete(99L);
     }
 }

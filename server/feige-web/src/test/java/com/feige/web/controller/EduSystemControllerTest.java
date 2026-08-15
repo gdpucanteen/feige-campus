@@ -115,4 +115,28 @@ class EduSystemControllerTest {
 
         assertEquals(200, result.getCode());
     }
+
+    // ========== 补充分支测试 ==========
+
+    @Test
+    @DisplayName("参数校验 - 密码为null")
+    void testLoginImport_nullPassword() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        EduSystemService.LoginRequest req = buildLoginRequest("student001", null);
+
+        CommonResult<List<Map<String, Object>>> result = eduSystemController.loginImport(req, request);
+
+        assertEquals(400, result.getCode());
+    }
+
+    @Test
+    @DisplayName("参数校验 - 账号为null")
+    void testLoginImport_nullUsername() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        EduSystemService.LoginRequest req = buildLoginRequest(null, "password123");
+
+        CommonResult<List<Map<String, Object>>> result = eduSystemController.loginImport(req, request);
+
+        assertEquals(400, result.getCode());
+    }
 }

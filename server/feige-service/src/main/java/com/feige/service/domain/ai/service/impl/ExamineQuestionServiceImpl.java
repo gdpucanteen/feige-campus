@@ -26,7 +26,6 @@ public class ExamineQuestionServiceImpl implements ExamineQuestionService {
     private final ExamineQuestionMapper examineQuestionMapper;
 
     @Override
-    @SuppressWarnings("java:S2245") // 题目顺序随机化不涉及安全令牌
     public List<ExamineQuestion> getQuestions(Long schoolId, int count) {
         // 修复: 限制count范围，防止恶意请求拉取全表数据
         if (count < 1) count = 1;

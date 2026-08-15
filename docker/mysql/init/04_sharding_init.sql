@@ -16,13 +16,19 @@ CREATE DATABASE IF NOT EXISTS feige_course     DEFAULT CHARACTER SET utf8mb4 COL
 
 -- ===== 授权 feige_app 用户访问所有分库 =====
 -- 注意: feige_app 用户由 01_create_app_user.sh 创建
--- 此处仅授权，如果用户已存在则直接授权
-GRANT ALL PRIVILEGES ON feige_user.*       TO 'feige_app'@'%';
-GRANT ALL PRIVILEGES ON feige_content.*    TO 'feige_app'@'%';
-GRANT ALL PRIVILEGES ON feige_social.*     TO 'feige_app'@'%';
-GRANT ALL PRIVILEGES ON feige_trade.*      TO 'feige_app'@'%';
-GRANT ALL PRIVILEGES ON feige_errand.*     TO 'feige_app'@'%';
-GRANT ALL PRIVILEGES ON feige_payment.*    TO 'feige_app'@'%';
-GRANT ALL PRIVILEGES ON feige_operation.*  TO 'feige_app'@'%';
-GRANT ALL PRIVILEGES ON feige_course.*     TO 'feige_app'@'%';
+-- 安全修复: 遵循最小权限原则，仅授予数据操作权限（不含 DDL）
+GRANT SELECT, INSERT, UPDATE, DELETE ON feige_user.*       TO 'feige_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON feige_content.*    TO 'feige_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON feige_social.*     TO 'feige_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON feige_trade.*      TO 'feige_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON feige_errand.*     TO 'feige_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON feige_payment.*    TO 'feige_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON feige_operation.*  TO 'feige_app'@'%';
+GRANT SELECT, INSERT, UPDATE, DELETE ON feige_course.*     TO 'feige_app'@'%';
+-- ShardingSphere 运行期需要 DDL 权限（创建分表）
+GRANT CREATE, ALTER, DROP, INDEX ON feige_content.*    TO 'feige_app'@'%';
+GRANT CREATE, ALTER, DROP, INDEX ON feige_social.*     TO 'feige_app'@'%';
+GRANT CREATE, ALTER, DROP, INDEX ON feige_user.*       TO 'feige_app'@'%';
+GRANT CREATE, ALTER, DROP, INDEX ON feige_errand.*     TO 'feige_app'@'%';
+GRANT CREATE, ALTER, DROP, INDEX ON feige_payment.*    TO 'feige_app'@'%';
 FLUSH PRIVILEGES;

@@ -21,8 +21,11 @@ export interface PageResult<T> {
 export interface UserVO {
   id: string
   nickname: string
+  nickName?: string
   avatarUrl: string | null
+  headimgUrl?: string
   gender: 0 | 1 | 2
+  sex?: number
   city: string | null
   introduction: string | null
   score: number
@@ -33,6 +36,7 @@ export interface UserVO {
   vipExpireAt: string | null
   createdAt: string
   homepageView?: number
+  stuNum?: string
 }
 
 export enum UserState {

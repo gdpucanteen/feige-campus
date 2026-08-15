@@ -81,7 +81,7 @@
 
 <script setup lang="ts">
 import { ref, onUnmounted } from 'vue'
-import Taro, { useDidShow } from '@tarojs/taro'
+import Taro, { useDidShow, useDidHide } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { chatApi, remindApi } from '@/services/api'
 import { useI18n } from 'vue-i18n'
@@ -191,12 +191,17 @@ const loadUnreadCount = async () => {
 }
 
 useDidShow(() => {
-  loadChatList()
-  loadNotifyList(1)
-  loadUnreadCount()
-  // 启动实时未读数轮询（每30秒）
-  if (unreadTimer) clearInterval(unreadTimer)
-  unreadTimer = setInterval(loadUnreadCount, 30000)
+loadChatList()
+loadNotifyList(1)
+loadUnreadCount()
+// P1修复: 启动实时未读数轮询（每30秒）——仅在页面可见时运行
+if (unreadTimer) clearInterval(unreadTimer)
+unreadTimer = setInterval(loadUnreadCount, 30000)
+})
+
+// P1修复: 页面隐藏时停止轮询，避免后台无效请求
+useDidHide(() => {
+if (unreadTimer) { clearInterval(unreadTimer); unreadTimer = null }
 })
 
 // 实时未读数轮询

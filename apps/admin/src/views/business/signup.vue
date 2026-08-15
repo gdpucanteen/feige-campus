@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div>
     <div class="page-header">
       <h2>{{ t('报名活动管理') }}</h2>
@@ -8,7 +8,7 @@
           :placeholder="t('全部')"
           clearable
           style="width: 140px"
-          @change="loadData"
+          @change="handleFilter"
         >
           <el-option
             :label="t('报名活动')"
@@ -24,7 +24,7 @@
           :placeholder="t('状态')"
           clearable
           style="width: 120px"
-          @change="loadData"
+          @change="handleFilter"
         >
           <el-option
             :label="t('进行中')"
@@ -283,6 +283,9 @@ const form = reactive({
   alumniOnly: false,
   content: '',
 })
+
+// P1修复: 筛选/页大小变化时重置到第一页
+const handleFilter = () => { page.value = 1; loadData() }
 
 const loadData = async () => {
   loading.value = true

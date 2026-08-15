@@ -155,7 +155,7 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
 
         if (!targetIds.isEmpty()) {
             List<User> users = userMapper.selectByIds(targetIds);
-            // 修复Bug#63: 保持与关注记录相同的顺序，selectBatchIds不保证顺序
+            // 修复Bug#63: 保持与关注记录相同的顺序，selectByIds不保证顺序
             java.util.Map<String, User> userMap = users.stream()
                     .collect(java.util.stream.Collectors.toMap(User::getUserId, u -> u, (a, b) -> a));
             List<User> orderedUsers = targetIds.stream()

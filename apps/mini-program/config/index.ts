@@ -3,6 +3,9 @@ import { defineConfig } from '@tarojs/cli'
 import devConfig from './dev'
 import prodConfig from './prod'
 
+// P1-2修复: 从 package.json 读取版本号，编译时注入
+import pkg from '../package.json'
+
 export default defineConfig(async (merge) => {
   const baseConfig = {
     projectName: 'feige-campus',
@@ -12,7 +15,9 @@ export default defineConfig(async (merge) => {
     sourceRoot: 'src',
     outputRoot: 'dist',
     plugins: ['@tarojs/plugin-html'],
-    defineConstants: {},
+    defineConstants: {
+      'process.env.APP_VERSION': JSON.stringify(pkg.version),
+    },
     copy: {
       patterns: [
         { from: 'src/project.config.json', to: 'project.config.json' },

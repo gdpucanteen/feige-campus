@@ -35,15 +35,21 @@ public class PaymentController {
     private final PaymentService paymentService;
     private final DynamicPayConfigManager dynamicPayConfigManager;
     private final PayCallbackHelper payCallbackHelper;
+    private final com.feige.service.domain.user.service.VirtualPaymentComplianceService virtualPaymentComplianceService;
 
     /**
-     * P1-T1.1: 统一创建支付入口
+     * P1-T1.1 + T2.2: 统一创建支付入口
      * 金额服务端为准: SECONDHAND 类型从商品表查询金额，RECHARGE/ADMIRE 类型用户指定金额(服务端校验)
-     * 订单号服务端生成，客户端不可指定
+     * 订单号服务端生成，客户端不可指定。
+     *
+     * T2.2: 虚拟商品（vip/ai_token/admire）自动路由到微信虚拟支付合规通道，
+     * 实物商品（secondhand/errand/party）走普通微信JSAPI支付。
+     * 铁律 — 不留双轨，虚拟商品走合规通道，普通支付路径中虚拟商品零残留。
      */
-    @Operation(summary = "创建支付(统一入口)")
+    @Operation(summary = "创建支付(统一入口, 自动路由虚拟/实物通道)")
     @PostMapping("/create")
-    public CommonResult<PaymentService.PaymentResult> createPayment(
+    @com.feige.web.security.RateLimit(key = "user", limit = 5, window = 60)  // P1修复: 支付接口限流
+    public CommonResult<?> createPayment(
             @Valid @RequestBody CreatePaymentRequest req,
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
@@ -51,6 +57,18 @@ public class PaymentController {
             throw new BusinessException(ErrorCode.UNAUTHORIZED);
         }
 
+        // T2.2: 按 bizType 路由到虚拟支付合规通道或普通微信支付
+        String normalizedBizType = req.getBizType().toLowerCase();
+        if (virtualPaymentComplianceService.isVirtual(normalizedBizType)) {
+            // 虚拟商品 → 微信虚拟支付合规通道
+            log.info("T2.2: 虚拟商品路由到合规通道: bizType={}", req.getBizType());
+            PaymentService.VirtualPaymentResult virtualResult = paymentService.createVirtualPayment(
+                    req.getAppId(), userId, req.getBizType(), req.getBizId(),
+                    req.getAmount(), req.getDescription());
+            return CommonResult.ok(virtualResult);
+        }
+
+        // 实物商品 → 普通微信支付（原逻辑不变）
         PaymentService.PaymentResult result;
         if ("tianque".equalsIgnoreCase(dynamicPayConfigManager.getActivePayway())) {
             result = paymentService.createPaymentByTianQue(
@@ -66,6 +84,7 @@ public class PaymentController {
 
     @Operation(summary = "退款")
     @PostMapping("/refund")
+    @com.feige.web.security.RateLimit(key = "user", limit = 3, window = 60)  // P1修复: 退款接口限流
     public CommonResult<Integer> refund(
             @Valid @RequestBody RefundRequest req,
             HttpServletRequest request) {
@@ -166,6 +185,37 @@ public class PaymentController {
         }
 
         log.info("提现回调验签通过");
+        payCallbackHelper.responseToWeixin(response);
+    }
+
+    // ============ T2.2: 虚拟支付回调 ============
+
+    /**
+     * T2.2: 虚拟支付成功回调(微信调用)
+     * 虚拟支付回调签名/格式与普通支付不同，使用独立回调端点。
+     * 验签使用 PayCallbackHelper（复用 SDK NotificationParser）。
+     */
+    @Operation(summary = "虚拟支付成功回调(微信调用)")
+    @PostMapping("/virtual/callback")
+    public void virtualPaySuccessNotify(HttpServletRequest request, HttpServletResponse response) throws Exception {
+        String body = payCallbackHelper.readBody(request);
+
+        Transaction transaction = payCallbackHelper.verifyAndParseNotification(request, body, Transaction.class);
+        if (transaction == null) {
+            log.warn("T2.2: 虚拟支付回调验签失败: 拒收");
+            response.setStatus(401);
+            return;
+        }
+
+        String outTradeNo = transaction.getOutTradeNo();
+        String transactionId = transaction.getTransactionId();
+
+        log.info("T2.2: 虚拟支付回调验签通过: outTradeNo={}", outTradeNo);
+
+        // 虚拟支付回调走独立的处理逻辑（handleVirtualPaySuccess）
+        // orderType 从 PayRecord 中获取，无需从回调体推断
+        paymentService.handleVirtualPaySuccess(outTradeNo, transactionId, null);
+
         payCallbackHelper.responseToWeixin(response);
     }
 

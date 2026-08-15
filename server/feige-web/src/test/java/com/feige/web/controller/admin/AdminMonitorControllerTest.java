@@ -2,7 +2,6 @@ package com.feige.web.controller.admin;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.feige.common.result.CommonResult;
-import com.feige.common.utils.PasswordUtils;
 import com.feige.service.domain.ai.service.AITokenService;
 import com.feige.service.domain.user.entity.User;
 import com.feige.service.domain.user.service.UserService;
@@ -14,8 +13,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.security.crypto.password.PasswordEncoder;
-
 import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -36,8 +33,6 @@ class AdminMonitorControllerTest {
     private UserService userService;
     @Mock
     private AITokenService aiTokenService;
-    @Mock
-    private PasswordEncoder passwordEncoder;
     @Mock
     private AlertService alertService;
 
@@ -72,8 +67,7 @@ class AdminMonitorControllerTest {
     @DisplayName("获取监控数据-告警阈值应包含所有字段")
     void testGetSystemMonitorThresholds() {
         CommonResult<Map<String, Object>> result = controller.getSystemMonitor();
-        @SuppressWarnings("unchecked")
-        Map<String, Object> thresholds = (Map<String, Object>) result.getData().get("thresholds");
+                Map<String, Object> thresholds = (Map<String, Object>) result.getData().get("thresholds");
 
         assertNotNull(thresholds.get("cpuWarn"));
         assertNotNull(thresholds.get("cpuCritical"));
@@ -87,8 +81,7 @@ class AdminMonitorControllerTest {
     @DisplayName("获取监控数据-告警状态应包含所有字段")
     void testGetSystemMonitorAlerts() {
         CommonResult<Map<String, Object>> result = controller.getSystemMonitor();
-        @SuppressWarnings("unchecked")
-        Map<String, Object> alerts = (Map<String, Object>) result.getData().get("alerts");
+                Map<String, Object> alerts = (Map<String, Object>) result.getData().get("alerts");
 
         assertNotNull(alerts.get("cpu"));
         assertNotNull(alerts.get("memory"));
@@ -179,71 +172,6 @@ class AdminMonitorControllerTest {
     }
 
     @Test
-    @DisplayName("密码迁移-空列表应返回0")
-    void testMigratePasswords_emptyList() {
-        when(userService.list(any(LambdaQueryWrapper.class))).thenReturn(Collections.emptyList());
-
-        CommonResult<Map<String, Object>> result = controller.migratePasswords();
-
-        assertEquals(200, result.getCode());
-        assertEquals(0, result.getData().get("total"));
-        assertEquals(0, result.getData().get("migrated"));
-        assertEquals(0, result.getData().get("skipped (already BCrypt)"));
-        assertEquals(0, result.getData().get("failed"));
-    }
-
-    @Test
-    @DisplayName("密码迁移-已为BCrypt应跳过")
-    void testMigratePasswords_alreadyBcrypt() {
-        User user = new User();
-        user.setUserId("u001");
-        user.setPassword("$2a$10$abcdefghijklmnopqrstuv1234567890abcdefghijklmnopqrstu");
-        when(userService.list(any(LambdaQueryWrapper.class))).thenReturn(List.of(user));
-
-        CommonResult<Map<String, Object>> result = controller.migratePasswords();
-
-        assertEquals(200, result.getCode());
-        assertEquals(1, result.getData().get("total"));
-        assertEquals(0, result.getData().get("migrated"));
-        assertEquals(1, result.getData().get("skipped (already BCrypt)"));
-    }
-
-    @Test
-    @DisplayName("密码迁移-明文密码应迁移为BCrypt")
-    void testMigratePasswords_plaintextMigrated() {
-        User user = new User();
-        user.setUserId("u001");
-        user.setPassword("plaintext123");
-        when(userService.list(any(LambdaQueryWrapper.class))).thenReturn(List.of(user));
-        when(passwordEncoder.encode("plaintext123")).thenReturn("$2a$10$encodedhashvalue");
-        when(userService.updateById(any(User.class))).thenReturn(true);
-
-        CommonResult<Map<String, Object>> result = controller.migratePasswords();
-
-        assertEquals(200, result.getCode());
-        assertEquals(1, result.getData().get("total"));
-        assertEquals(1, result.getData().get("migrated"));
-        assertEquals(0, result.getData().get("skipped (already BCrypt)"));
-    }
-
-    @Test
-    @DisplayName("密码迁移-迁移失败应计入failed")
-    void testMigratePasswords_migrationFailed() {
-        User user = new User();
-        user.setUserId("u001");
-        user.setPassword("plaintext123");
-        when(userService.list(any(LambdaQueryWrapper.class))).thenReturn(List.of(user));
-        when(passwordEncoder.encode("plaintext123")).thenThrow(new RuntimeException("编码失败"));
-
-        CommonResult<Map<String, Object>> result = controller.migratePasswords();
-
-        assertEquals(200, result.getCode());
-        assertEquals(1, result.getData().get("total"));
-        assertEquals(0, result.getData().get("migrated"));
-        assertEquals(1, result.getData().get("failed"));
-    }
-
-    @Test
     @DisplayName("销毁-应正常关闭线程池")
     void testDestroy() {
         // 验证 destroy 不抛出异常
@@ -268,8 +196,7 @@ class AdminMonitorControllerTest {
         CommonResult<Map<String, Object>> result = controller.getSystemMonitor();
 
         assertEquals(200, result.getCode());
-        @SuppressWarnings("unchecked")
-        Map<String, Object> alerts = (Map<String, Object>) result.getData().get("alerts");
+                Map<String, Object> alerts = (Map<String, Object>) result.getData().get("alerts");
         // 在低阈值下，至少应该有 warning 或 critical
         assertNotNull(alerts.get("overall"));
     }
@@ -378,8 +305,7 @@ class AdminMonitorControllerTest {
         CommonResult<Map<String, Object>> result = controller.getSystemMonitor();
         assertEquals(200, result.getCode());
 
-        @SuppressWarnings("unchecked")
-        Map<String, Object> alerts = (Map<String, Object>) result.getData().get("alerts");
+                Map<String, Object> alerts = (Map<String, Object>) result.getData().get("alerts");
         // 在极低阈值下，overall 应为 critical 或 warning
         String overall = (String) alerts.get("overall");
         assertTrue("critical".equals(overall) || "warning".equals(overall));
@@ -404,8 +330,7 @@ class AdminMonitorControllerTest {
         CommonResult<Map<String, Object>> result = controller.getSystemMonitor();
         assertEquals(200, result.getCode());
 
-        @SuppressWarnings("unchecked")
-        Map<String, Object> alerts = (Map<String, Object>) result.getData().get("alerts");
+                Map<String, Object> alerts = (Map<String, Object>) result.getData().get("alerts");
         assertEquals("normal", alerts.get("overall"));
     }
 
@@ -425,8 +350,7 @@ class AdminMonitorControllerTest {
         CommonResult<Map<String, Object>> result = controller.getSystemMonitor();
         assertEquals(200, result.getCode());
 
-        @SuppressWarnings("unchecked")
-        Map<String, Object> alerts = (Map<String, Object>) result.getData().get("alerts");
+                Map<String, Object> alerts = (Map<String, Object>) result.getData().get("alerts");
         // CPU 应该 >= 0.1%，所以至少 warning
         String overall = (String) alerts.get("overall");
         assertTrue("warning".equals(overall) || "critical".equals(overall));
@@ -506,36 +430,6 @@ class AdminMonitorControllerTest {
         assertDoesNotThrow(() -> controller.destroy());
     }
 
-    @Test
-    @DisplayName("密码迁移-多个用户混合场景")
-    void testMigratePasswords_mixedUsers() {
-        User bcryptUser = new User();
-        bcryptUser.setUserId("u001");
-        bcryptUser.setPassword("$2a$10$abcdefghijklmnopqrstuv1234567890abcdefghijklmnopqrstu");
-
-        User plaintextUser = new User();
-        plaintextUser.setUserId("u002");
-        plaintextUser.setPassword("plaintext123");
-
-        User failedUser = new User();
-        failedUser.setUserId("u003");
-        failedUser.setPassword("plaintext456");
-
-        when(userService.list(any(LambdaQueryWrapper.class)))
-                .thenReturn(List.of(bcryptUser, plaintextUser, failedUser));
-        when(passwordEncoder.encode("plaintext123")).thenReturn("$2a$10$encodedhash1");
-        when(passwordEncoder.encode("plaintext456")).thenThrow(new RuntimeException("编码失败"));
-        when(userService.updateById(any(User.class))).thenReturn(true);
-
-        CommonResult<Map<String, Object>> result = controller.migratePasswords();
-
-        assertEquals(200, result.getCode());
-        assertEquals(3, result.getData().get("total"));
-        assertEquals(1, result.getData().get("migrated"));
-        assertEquals(1, result.getData().get("skipped (already BCrypt)"));
-        assertEquals(1, result.getData().get("failed"));
-    }
-
     // ==================== 私有方法反射测试 ====================
 
     @Test
@@ -550,8 +444,7 @@ class AdminMonitorControllerTest {
 
         java.lang.reflect.Method m = AdminMonitorController.class.getDeclaredMethod("getAlertStatusMap", double.class, double.class, double.class);
         m.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        Map<String, Object> alerts = (Map<String, Object>) m.invoke(controller, 10.0, 10.0, 10.0);
+                Map<String, Object> alerts = (Map<String, Object>) m.invoke(controller, 10.0, 10.0, 10.0);
 
         assertEquals("normal", alerts.get("cpu"));
         assertEquals("normal", alerts.get("memory"));
@@ -573,8 +466,7 @@ class AdminMonitorControllerTest {
 
         java.lang.reflect.Method m = AdminMonitorController.class.getDeclaredMethod("getAlertStatusMap", double.class, double.class, double.class);
         m.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        Map<String, Object> alerts = (Map<String, Object>) m.invoke(controller, 10.0, 1.0, 1.0);
+                Map<String, Object> alerts = (Map<String, Object>) m.invoke(controller, 10.0, 1.0, 1.0);
 
         assertEquals("warning", alerts.get("cpu"));
         assertEquals("normal", alerts.get("memory"));
@@ -596,8 +488,7 @@ class AdminMonitorControllerTest {
 
         java.lang.reflect.Method m = AdminMonitorController.class.getDeclaredMethod("getAlertStatusMap", double.class, double.class, double.class);
         m.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        Map<String, Object> alerts = (Map<String, Object>) m.invoke(controller, 50.0, 1.0, 1.0);
+                Map<String, Object> alerts = (Map<String, Object>) m.invoke(controller, 50.0, 1.0, 1.0);
 
         assertEquals("critical", alerts.get("cpu"));
         assertEquals("normal", alerts.get("memory"));
@@ -619,8 +510,7 @@ class AdminMonitorControllerTest {
 
         java.lang.reflect.Method m = AdminMonitorController.class.getDeclaredMethod("getAlertStatusMap", double.class, double.class, double.class);
         m.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        Map<String, Object> alerts = (Map<String, Object>) m.invoke(controller, 50.0, 50.0, 50.0);
+                Map<String, Object> alerts = (Map<String, Object>) m.invoke(controller, 50.0, 50.0, 50.0);
 
         assertEquals("critical", alerts.get("cpu"));
         assertEquals("critical", alerts.get("memory"));
@@ -642,8 +532,7 @@ class AdminMonitorControllerTest {
 
         java.lang.reflect.Method m = AdminMonitorController.class.getDeclaredMethod("getAlertStatusMap", double.class, double.class, double.class);
         m.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        Map<String, Object> alerts = (Map<String, Object>) m.invoke(controller, 1.0, 10.0, 1.0);
+                Map<String, Object> alerts = (Map<String, Object>) m.invoke(controller, 1.0, 10.0, 1.0);
 
         assertEquals("normal", alerts.get("cpu"));
         assertEquals("warning", alerts.get("memory"));
@@ -665,8 +554,7 @@ class AdminMonitorControllerTest {
 
         java.lang.reflect.Method m = AdminMonitorController.class.getDeclaredMethod("getAlertStatusMap", double.class, double.class, double.class);
         m.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        Map<String, Object> alerts = (Map<String, Object>) m.invoke(controller, 1.0, 1.0, 10.0);
+                Map<String, Object> alerts = (Map<String, Object>) m.invoke(controller, 1.0, 1.0, 10.0);
 
         assertEquals("normal", alerts.get("cpu"));
         assertEquals("normal", alerts.get("memory"));
@@ -688,8 +576,7 @@ class AdminMonitorControllerTest {
 
         java.lang.reflect.Method m = AdminMonitorController.class.getDeclaredMethod("getAlertStatusMap", double.class, double.class, double.class);
         m.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        Map<String, Object> alerts = (Map<String, Object>) m.invoke(controller, 1.0, 50.0, 10.0);
+                Map<String, Object> alerts = (Map<String, Object>) m.invoke(controller, 1.0, 50.0, 10.0);
 
         assertEquals("normal", alerts.get("cpu"));
         assertEquals("critical", alerts.get("memory"));

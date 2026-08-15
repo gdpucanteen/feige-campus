@@ -264,7 +264,7 @@ public class OperationController {
         if (userId == null) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED);
         }
-        // INFRA-060/TODO-001修复: 接入微信订阅消息API查询剩余次数
+        // 微信订阅消息API查询剩余次数
         int quota = weChatSubscribeService.getSubscriptionQuota(userId, templateId);
         return CommonResult.ok(quota);
     }

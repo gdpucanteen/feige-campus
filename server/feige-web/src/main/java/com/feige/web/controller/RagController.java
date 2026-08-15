@@ -10,6 +10,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
+import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -182,7 +183,9 @@ public class RagController {
                                 long updated = Long.parseLong(String.valueOf(updateTs));
                                 long daysOld = (System.currentTimeMillis() / 1000 - updated) / 86400;
                                 if (daysOld > 30) isExpired = true;
-                            } catch (NumberFormatException ignored) {}
+                            } catch (NumberFormatException e) {
+                                log.warn("RAG dataset过期检查解析失败: updateTs={}", updateTs, e);
+                            }
                         }
                         if (isExpired) {
                             sharedRestClient.delete()
@@ -253,7 +256,7 @@ public class RagController {
     @Operation(summary = "RAG聊天流(SSE)")
     @PostMapping(value = "/chat/stream", produces = "text/event-stream")
     public SseEmitter ragChatStream(
-            @RequestBody RagChatRequest req,
+            @Valid @RequestBody RagChatRequest req,
             HttpServletRequest request) {
         // B17/S3修复: 改用POST方法，Token通过Header传递，避免出现在URL/日志中
         // Bug Fix: userId从JWT获取，不接受客户端传入（IDOR修复）
@@ -323,7 +326,8 @@ public class RagController {
                             log.debug("RAG SSE客户端断开: userId={}", userId);
                             break;
                         } catch (Exception e) {
-                            // 忽略解析错误，继续处理下一行
+                            // 解析错误，记录并继续处理下一行
+                            log.debug("RAG SSE行解析失败: line={}, err={}", line, e.getMessage());
                         }
                     }
                 }

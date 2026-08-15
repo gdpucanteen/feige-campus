@@ -105,7 +105,9 @@ public class EsIndexConsumer {
             esSearchService.deleteContent(contentId);
             log.info("ES删除成功: contentId={}", contentId);
         } catch (Exception e) {
-            log.error("ES删除失败: contentId={} | error={}", contentId, e.getMessage());
+            log.error("ES删除失败: contentId={} | error={}", contentId, e.getMessage(), e);
+            // 历史问题修复: rethrow异常，与 doIndex 一致，统一由外层 handleEsIndexMessage 处理(进入死信队列)
+            throw new RuntimeException("ES删除失败: " + contentId, e);
         }
     }
 }

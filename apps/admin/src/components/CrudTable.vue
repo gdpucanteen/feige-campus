@@ -46,7 +46,7 @@
       :page-sizes="pageSizes"
       style="margin-top: 16px; justify-content: flex-end"
       @current-change="loadData"
-      @size-change="loadData"
+      @size-change="handleSizeChange"
     />
   </div>
 </template>
@@ -96,8 +96,12 @@ const page = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
 
+// P0修复: 请求序号守卫，防止慢旧响应覆盖新响应
+let requestSeq = 0
+
 /** 加载数据 */
 const loadData = async () => {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
     const res = await props.fetchFn({
@@ -105,13 +109,22 @@ const loadData = async () => {
       pageSize: pageSize.value,
       keyword: keyword.value || undefined,
     })
+    // P0修复: 只处理最新请求的响应，丢弃过期的旧响应
+    if (currentSeq !== requestSeq) return
     tableData.value = res.list
     total.value = res.total
   } catch {
+    if (currentSeq !== requestSeq) return
     ElMessage.error(props.errorMsg)
   } finally {
-    loading.value = false
+    if (currentSeq === requestSeq) loading.value = false
   }
+}
+
+/** P0修复: size-change 时重置到第一页 */
+const handleSizeChange = () => {
+  page.value = 1
+  loadData()
 }
 
 /** 搜索（重置到第一页） */

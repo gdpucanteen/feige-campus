@@ -50,16 +50,22 @@ export function useFormValidation<T extends Record<string, unknown>>(
 
       // min length
       if (rule.min !== undefined) {
-        const min = typeof rule.min === 'number' ? rule.min : parseInt(rule.min)
-        const msg = typeof rule.min === 'string' ? rule.min : `最少${min}个字符`
-        if (typeof value === 'string' && value.length < min) return msg
+        const min = typeof rule.min === 'number' ? rule.min : parseInt(rule.min, 10)
+        // 修复: parseInt 可能返回 NaN，需防护
+        if (!Number.isNaN(min)) {
+          const msg = typeof rule.min === 'string' ? rule.min : `最少${min}个字符`
+          if (typeof value === 'string' && value.length < min) return msg
+        }
       }
 
       // max length
       if (rule.max !== undefined) {
-        const max = typeof rule.max === 'number' ? rule.max : parseInt(rule.max)
-        const msg = typeof rule.max === 'string' ? rule.max : `最多${max}个字符`
-        if (typeof value === 'string' && value.length > max) return msg
+        const max = typeof rule.max === 'number' ? rule.max : parseInt(rule.max, 10)
+        // 修复: parseInt 可能返回 NaN，需防护
+        if (!Number.isNaN(max)) {
+          const msg = typeof rule.max === 'string' ? rule.max : `最多${max}个字符`
+          if (typeof value === 'string' && value.length > max) return msg
+        }
       }
 
       // pattern

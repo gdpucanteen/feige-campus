@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div>
     <div class="page-header">
       <h2>{{ t('信息卡片管理') }}</h2>
@@ -8,7 +8,7 @@
           :placeholder="t('搜索标题')"
           clearable
           style="width: 200px"
-          @change="loadData"
+          @change="handleFilter"
         />
         <el-button :icon="Refresh" @click="loadData">{{ t('刷新') }}</el-button>
       </el-space>
@@ -58,7 +58,7 @@
       :page-sizes="[10, 20, 50]"
       layout="total, sizes, prev, pager, next"
       style="margin-top: 16px; justify-content: flex-end"
-      @size-change="loadData"
+      @size-change="handleFilter"
       @current-change="loadData"
     />
     <el-empty v-if="!loading && tableData.length === 0" :description="t('暂无信息卡片')" />
@@ -134,6 +134,9 @@ const form = reactive({
 
 const kindText = (k: number) => ({ 0: t('普通'), 1: t('通知'), 2: t('活动') }[k] ?? t('其他'))
 const kindTagType = (k: number) => ({ 0: 'primary', 1: 'warning', 2: 'success' } as const)[k] ?? 'info'
+
+// P1修复: 筛选/页大小变化时重置到第一页
+const handleFilter = () => { page.value = 1; loadData() }
 
 const loadData = async () => {
   loading.value = true

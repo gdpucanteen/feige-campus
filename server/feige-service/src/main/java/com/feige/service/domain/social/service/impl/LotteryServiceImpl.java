@@ -134,11 +134,16 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已参与过此抽奖");
         }
 
-        // 修复: 使用原子更新防止竞态条件
-        baseMapper.update(null,
+        // P1修复: 原子更新参与人数时加状态守卫，防止活动已开奖时仍增加参与计数
+        int affected = baseMapper.update(null,
                 new LambdaUpdateWrapper<LotteryActivity>()
                         .eq(LotteryActivity::getLotteryId, lotteryId)
+                        .eq(LotteryActivity::getState, 0)
                         .setSql("current_participants = current_participants + 1"));
+        if (affected == 0) {
+            // 活动已开奖或取消，回滚参与记录（事务会自动回滚 insert）
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "抽奖已结束");
+        }
 
         log.info("用户参与抽奖: lotteryId={}, userId={}", lotteryId, userId);
     }
@@ -192,21 +197,31 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
 
         int idx = 0;
         List<Map<String, Object>> winners = new ArrayList<>();
+        // P1修复: 消除 N+1 更新 — 按奖品分组后批量 UPDATE，而非逐条 updateById
+        LocalDateTime winTime = LocalDateTime.now();
         for (LotteryPrize prize : prizes) {
             int winnerCount = prize.getWinnerCount() != null ? prize.getWinnerCount() : 0;
+            // 收集当前奖项的中奖者 ID 列表
+            List<String> winnerIds = new ArrayList<>();
             for (int i = 0; i < winnerCount && idx < participants.size(); i++, idx++) {
                 LotteryParticipant p = participants.get(idx);
-                p.setIsWinner(1);
-                p.setPrizeId(prize.getPrizeId());
-                p.setPrizeLevel(prize.getPrizeLevel());
-                p.setWinTime(LocalDateTime.now());
-                lotteryParticipantMapper.updateById(p);
+                winnerIds.add(p.getId());
 
                 Map<String, Object> w = new HashMap<>();
                 w.put("userId", p.getUserId());
                 w.put("prizeName", prize.getPrizeName());
                 w.put("prizeLevel", prize.getPrizeLevel());
                 winners.add(w);
+            }
+            // 批量更新: 一条 SQL 更新所有中奖者
+            if (!winnerIds.isEmpty()) {
+                lotteryParticipantMapper.update(null,
+                        new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<LotteryParticipant>()
+                                .in(LotteryParticipant::getId, winnerIds)
+                                .set(LotteryParticipant::getIsWinner, 1)
+                                .set(LotteryParticipant::getPrizeId, prize.getPrizeId())
+                                .set(LotteryParticipant::getPrizeLevel, prize.getPrizeLevel())
+                                .set(LotteryParticipant::getWinTime, winTime));
             }
         }
 

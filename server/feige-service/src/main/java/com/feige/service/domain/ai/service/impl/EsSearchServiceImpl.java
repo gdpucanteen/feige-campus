@@ -1,5 +1,6 @@
 package com.feige.service.domain.ai.service.impl;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.feige.service.domain.content.entity.Content;
 import com.feige.service.domain.ai.service.EsSearchService;
@@ -194,7 +195,6 @@ public class EsSearchServiceImpl implements EsSearchService {
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     public List<Content> search(String keyword, int schoolId, int from, int size, Integer searchDuration) {
         if (!isAvailable()) return Collections.emptyList();
         try {
@@ -238,16 +238,21 @@ public class EsSearchServiceImpl implements EsSearchService {
             List<Content> results = new ArrayList<>();
             try (Response response = httpClient.newCall(request).execute()) {
                 if (response.body() != null) {
-                    Map<String, Object> body = objectMapper.readValue(response.body().string(), Map.class);
-                    Map<String, Object> hits = (Map<String, Object>) body.get("hits");
+                    Map<String, Object> body = objectMapper.readValue(response.body().string(),
+                            new TypeReference<Map<String, Object>>() {});
+                    Object hitsObj = body.get("hits");
                     // 修复: hits可能为null（ES返回错误响应时），添加null检查防止NPE
-                    if (hits != null) {
-                        List<Map<String, Object>> hitList = (List<Map<String, Object>>) hits.get("hits");
-                        if (hitList != null) {
-                            for (Map<String, Object> hit : hitList) {
-                                Map<String, Object> source = (Map<String, Object>) hit.get("_source");
-                                Content content = objectMapper.convertValue(source, Content.class);
-                                results.add(content);
+                    if (hitsObj instanceof Map<?, ?> hits) {
+                        Object hitListObj = hits.get("hits");
+                        if (hitListObj instanceof List<?> hitList) {
+                            for (Object hitObj : hitList) {
+                                if (hitObj instanceof Map<?, ?> hit) {
+                                    Object sourceObj = hit.get("_source");
+                                    if (sourceObj instanceof Map<?, ?>) {
+                                        Content content = objectMapper.convertValue(sourceObj, Content.class);
+                                        results.add(content);
+                                    }
+                                }
                             }
                         }
                     }
@@ -262,7 +267,6 @@ public class EsSearchServiceImpl implements EsSearchService {
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     public List<String> suggest(String prefix, Integer schoolId) {
         if (!isAvailable()) return Collections.emptyList();
         try {
@@ -290,21 +294,26 @@ public class EsSearchServiceImpl implements EsSearchService {
             List<String> suggestions = new ArrayList<>();
             try (Response response = httpClient.newCall(request).execute()) {
                 if (response.body() != null) {
-                    Map<String, Object> body = objectMapper.readValue(response.body().string(), Map.class);
-                    Map<String, Object> suggestResult = (Map<String, Object>) body.get("suggest");
-                    if (suggestResult != null) {
-                        List<Map<String, Object>> options = (List<Map<String, Object>>) suggestResult.get("title-suggest");
-                        if (options != null) {
-                            for (Map<String, Object> option : options) {
-                                List<Map<String, Object>> opts = (List<Map<String, Object>>) option.get("options");
-                                if (opts != null) {
-                                    for (Map<String, Object> opt : opts) {
-                                        Map<String, Object> source = (Map<String, Object>) opt.get("_source");
-                                        // 从_source中获取title，或从opt的text中获取
-                                        if (source != null && source.get("title") != null) {
-                                            suggestions.add((String) source.get("title"));
-                                        } else if (opt.get("text") != null) {
-                                            suggestions.add((String) opt.get("text"));
+                    Map<String, Object> body = objectMapper.readValue(response.body().string(),
+                            new TypeReference<Map<String, Object>>() {});
+                    Object suggestResultObj = body.get("suggest");
+                    if (suggestResultObj instanceof Map<?, ?> suggestResult) {
+                        Object optionsObj = suggestResult.get("title-suggest");
+                        if (optionsObj instanceof List<?> options) {
+                            for (Object optionObj : options) {
+                                if (optionObj instanceof Map<?, ?> option) {
+                                    Object optsObj = option.get("options");
+                                    if (optsObj instanceof List<?> opts) {
+                                        for (Object optObj : opts) {
+                                            if (optObj instanceof Map<?, ?> opt) {
+                                                Object sourceObj = opt.get("_source");
+                                                // 从_source中获取title，或从opt的text中获取
+                                                if (sourceObj instanceof Map<?, ?> source && source.get("title") != null) {
+                                                    suggestions.add(String.valueOf(source.get("title")));
+                                                } else if (opt.get("text") != null) {
+                                                    suggestions.add(String.valueOf(opt.get("text")));
+                                                }
+                                            }
                                         }
                                     }
                                 }

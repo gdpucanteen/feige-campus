@@ -139,7 +139,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { HomeFilled, Fold, Expand, Bell, ArrowDown, User, SwitchButton } from '@element-plus/icons-vue'
@@ -148,6 +148,7 @@ import { ElMessage } from 'element-plus'
 import { remindApi } from '@/api'
 import { useAuthStore, useAppStore } from '@/stores'
 import { LanguageSwitcher } from '@feige/ui'
+import { authEvents, type AuthEventDetail } from '@/utils/auth-events'
 
 const { t } = useI18n()
 
@@ -198,7 +199,20 @@ const handleCommand = (cmd: string) => {
 
 // 加载未读消息数
 // 修复 H10: 未读数加载失败时不显示badge(不误导用户)
-// 修复 H2: 监听 auth:logout 事件，用 router.push 代替 window.location.href
+// P2-11修复: 使用 authEvents 替代 window 事件，类型安全
+const handleAuthLogout = (detail: AuthEventDetail) => {
+  console.warn('认证失效:', detail.reason)
+  import('element-plus').then(({ ElMessage }) => {
+    ElMessage.warning(t('common.loginExpired'))
+  }).catch(() => { /* element-plus 加载失败，忽略 */ })
+  authStore.logout()
+  router.push('/login')
+}
+
+// P2-11修复: 通过 authEvents 注册监听（替代 window.addEventListener）
+// authEvents.on 返回取消注册函数，存以便卸载时调用
+let unsubAuthLogout: (() => void) | null = null
+
 onMounted(async () => {
   try {
     const count = await remindApi.unread()
@@ -209,16 +223,15 @@ onMounted(async () => {
     appStore.setUnreadCount(null) // null 表示加载失败，不显示badge
   }
 
-  // 修复 H2: 监听全局登出事件
-  window.addEventListener('auth:logout', ((event: Event) => {
-    const detail = (event as CustomEvent).detail
-    console.warn('认证失效:', detail?.reason)
-    import('element-plus').then(({ ElMessage }) => {
-      ElMessage.warning(t('common.loginExpired'))
-    }).catch(() => { /* element-plus 加载失败，忽略 */ })
-    authStore.logout()
-    router.push('/login')
-  }))
+  // P2-11修复: 通过 authEvents 注册监听
+  unsubAuthLogout = authEvents.on(handleAuthLogout)
+})
+
+// P1修复: 卸载时移除监听，防止重复注册
+onUnmounted(() => {
+  if (unsubAuthLogout) unsubAuthLogout()
+  // P1修复: 移除 matchMedia 监听器，防止内存泄漏
+  appStore.destroyTheme()
 })
 </script>
 

@@ -18,9 +18,12 @@
           <el-form-item :label="t('系统名称')">
             <el-input v-model="config.systemName" />
           </el-form-item>
-          <el-form-item :label="t('系统版本')">
-            <el-input v-model="config.version" />
-          </el-form-item>
+<el-form-item :label="t('系统版本')">
+          <el-input
+            v-model="config.version"
+            disabled
+          />
+        </el-form-item>
           <el-form-item :label="t('客服QQ')">
             <el-input v-model="config.qq" />
           </el-form-item>
@@ -308,12 +311,13 @@ import { adminApi, configApi, bbsConfigApi } from '@/api'
 import type { TableRecord } from '@/api'
 import ImageUpload from '@/components/ImageUpload.vue'
 import { useI18n } from 'vue-i18n'
+import { version as appVersion } from '../../../package.json'
 
 const { t } = useI18n()
 const activeTab = ref('basic')
 const saving = ref(false)
 const config = reactive({
-  systemName: t('肥哥校园'), version: '2.0.0', qq: '', wechat: '', phone: '', logo: '',
+  systemName: t('肥哥校园'), version: appVersion, qq: '', wechat: '', phone: '', logo: '',
   loginLock: true, maxLoginFail: 5, tokenExpire: 120, ipWhitelist: '',
   aiEnabled: true, aiModel: 'gpt-4o', aiApiKey: '', aiTokenLimit: 100000,
 })
@@ -330,11 +334,12 @@ const getMonitorAlertColor = (level: string): string => {
 }
 
 // A20修复: 从后端加载配置时，敏感字段为空不覆盖本地默认值
+// P1-5修复: 统一配置接口后，后端返回 { configKey, configValue, ... } 格式
 const loadConfig = async () => {
   try {
     const data = await configApi.get()
     if (data) {
-      const parsed = typeof data.schema === 'string' ? JSON.parse(data.schema) : data
+      const parsed = typeof data.configValue === 'string' ? JSON.parse(data.configValue) : data
       Object.keys(parsed).forEach(key => {
         if (key in config) {
           ;(config as TableRecord)[key] = parsed[key]

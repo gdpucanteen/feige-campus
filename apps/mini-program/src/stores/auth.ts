@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import Taro from '@tarojs/taro'
+import { injectAuthState, notifyCacheClear, type AuthStateProvider } from '@/services/api/auth-di'
 
 /**
  * F8修复: Token存储安全增强
@@ -85,8 +86,8 @@ export const useAuthStore = defineStore('auth', {
       this.isAuthenticated = true
       if (data.schoolId) this.schoolId = data.schoolId
       this._persist()
-      // 修复Bug#29: 新用户登录时清除上一个用户的请求缓存，防止跨用户数据泄漏
-      Taro.eventCenter.trigger('auth:login')
+      // P3-12修复: 通过 auth-di 通知缓存清理（替代 Taro.eventCenter.trigger('auth:login')）
+      notifyCacheClear()
     },
 
     setSchoolId(schoolId: number) {
@@ -101,13 +102,17 @@ export const useAuthStore = defineStore('auth', {
       this.isAuthenticated = false
       Taro.removeStorageSync('feige-auth')
       Taro.removeTabBarBadge({ index: 1 })
-      // 修复: 登出时清除请求缓存，防止下一个用户看到上一个用户的数据
-      // requestCache 和 pendingRequests 在 api.ts 模块级定义，这里通过事件通知清除
-      Taro.eventCenter.trigger('auth:logout')
+      // P3-12修复: 通过 auth-di 通知缓存清理（替代 Taro.eventCenter.trigger('auth:logout')）
+      notifyCacheClear()
     },
 
     setAccessToken(token: string) {
       this.accessToken = token
+      this._persist()
+    },
+
+    setRefreshToken(token: string) {
+      this.refreshToken = token
       this._persist()
     },
 
@@ -139,3 +144,23 @@ export const useAuthStore = defineStore('auth', {
     },
   },
 })
+
+// P3-12修复: 注入认证状态提供者到 core.ts 的依赖注入容器
+// 延迟注入：在首次 useAuthStore() 调用后执行
+let _injected = false
+const _originalUseAuthStore = useAuthStore
+export function useAuthStoreInjected() {
+  const store = _originalUseAuthStore()
+  if (!_injected) {
+    _injected = true
+    injectAuthState({
+      getAccessToken: () => store.accessToken,
+      getRefreshToken: () => store.refreshToken,
+      getSchoolId: () => store.schoolId,
+      setAccessToken: (token: string) => store.setAccessToken(token),
+      setRefreshToken: (token: string) => store.setRefreshToken(token),
+      logout: () => store.logout(),
+    } satisfies AuthStateProvider)
+  }
+  return store
+}

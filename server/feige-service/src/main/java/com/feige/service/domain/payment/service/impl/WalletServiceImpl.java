@@ -19,6 +19,7 @@ import com.feige.common.utils.IdUtils;
 import com.feige.common.enums.PayState;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -44,6 +45,11 @@ public class WalletServiceImpl implements WalletService {
     private final WeChatPayConfig weChatPayConfig;
     private final PayRecordMapper payRecordMapper;
     private final UserService userService;
+    private final StringRedisTemplate redisTemplate;
+
+    /** T1.4: 单日提现限额 — 默认 5000 元 */
+    private static final BigDecimal DAILY_WITHDRAW_LIMIT = new BigDecimal("5000");
+    private static final String DAILY_WITHDRAW_KEY_PREFIX = "withdraw:daily:";
 
     // ==================== 骑手余额（骑手接单收入专用） ====================
 
@@ -103,6 +109,27 @@ public class WalletServiceImpl implements WalletService {
         // 单笔限额
         if (amount.compareTo(new BigDecimal("10000")) > 0) {
             throw new BusinessException(ErrorCode.WITHDRAW_LIMIT, "单次提现金额不能超过10000元");
+        }
+
+        // T1.4: 单日提现限额风控 — P1修复: 使用Redis Lua脚本原子检查+累加，消除check-then-act竞态
+        String dailyKey = DAILY_WITHDRAW_KEY_PREFIX + java.time.LocalDate.now() + ":" + userId;
+        // P1修复: 金额以"分"存整数，避免浮点精度风险
+        long amountFen = amount.multiply(new BigDecimal("100")).setScale(0, RoundingMode.HALF_UP).longValueExact();
+        long limitFen = DAILY_WITHDRAW_LIMIT.multiply(new BigDecimal("100")).setScale(0, RoundingMode.HALF_UP).longValueExact();
+        // Lua脚本: 原子检查+累加，如果超限返回-1
+        String luaScript =
+            "local current = redis.call('GET', KEYS[1]) " +
+            "local total = current and tonumber(current) or 0 " +
+            "if total + tonumber(ARGV[1]) > tonumber(ARGV[2]) then return -1 end " +
+            "redis.call('INCRBY', KEYS[1], tonumber(ARGV[1])) " +
+            "redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3])) " +
+            "return total + tonumber(ARGV[1])";
+        Long result = redisTemplate.execute(new org.springframework.data.redis.core.script.DefaultRedisScript<>(luaScript, Long.class),
+                java.util.Collections.singletonList(dailyKey),
+                String.valueOf(amountFen), String.valueOf(limitFen), "172800");
+        if (result != null && result == -1) {
+            throw new BusinessException(ErrorCode.WITHDRAW_LIMIT,
+                    "今日累计提现金额已超过限额(" + DAILY_WITHDRAW_LIMIT + "元)");
         }
 
         ErrandRider rider = errandRiderService.getRiderByUserId(userId);
@@ -172,6 +199,7 @@ public class WalletServiceImpl implements WalletService {
                             .set(PayRecord::getUpdateTime, LocalDateTime.now()));
             if (confirmAffected > 0) {
                 log.info("骑手提现成功(转账完成): userId={}, amount={}, outDetailNo={}", userId, amount, outDetailNo);
+                // T1.4: Redis 单日累计提现金额已在Lua脚本中原子累加（以分为单位），此处无需再操作
             }
         } catch (Exception e) {
             log.error("微信转账失败，解冻余额: userId={}, amount={}, outDetailNo={}, err={}",
@@ -188,6 +216,9 @@ public class WalletServiceImpl implements WalletService {
                             .eq(PayRecord::getPayState, PayState.REFUNDING.getCode())
                             .set(PayRecord::getPayState, PayState.PAID.getCode())
                             .set(PayRecord::getUpdateTime, LocalDateTime.now()));
+
+            // P1修复: 转账失败时回滚Redis中的单日累计提现金额
+            redisTemplate.opsForValue().increment(dailyKey, -amountFen);
 
             throw new BusinessException(ErrorCode.PAYMENT_FAILED, "提现失败: " + e.getMessage());
         }

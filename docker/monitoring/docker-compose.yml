@@ -1,10 +1,11 @@
 # ============================
 # Day13: 肥哥校园监控栈 (Prometheus + Grafana)
 # P0增强: 添加 cAdvisor(容器指标) + node-exporter(主机指标) + Redis exporter
+# P0安全修复: Grafana密码强制注入 + 端口仅内网暴露
 # 启动: docker compose up -d
-# 访问:
-#   Prometheus → http://localhost:9090
-#   Grafana    → http://localhost:3000 (admin/admin)
+# 访问(仅内网):
+#   Prometheus → http://prometheus:9090
+#   Grafana    → http://grafana:3000 (需配置 GRAFANA_ADMIN_PASSWORD)
 # ============================
 
 services:
@@ -13,8 +14,9 @@ services:
     image: prom/prometheus:v2.54.0
     container_name: feige-prometheus
     restart: always
-    ports:
-      - "9090:9090"
+    # P0安全修复: 端口仅内网暴露，不映射到宿主机
+    expose:
+      - "9090"
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus-data:/prometheus
@@ -32,10 +34,12 @@ services:
     image: grafana/grafana:11.3.0
     container_name: feige-grafana
     restart: always
-    ports:
-      - "3000:3000"
+    # P0安全修复: 端口仅内网暴露，不映射到宿主机
+    expose:
+      - "3000"
     environment:
-      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
+      # P0安全修复: 密码强制注入，不再默认 admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?必须设置 GRAFANA_ADMIN_PASSWORD}
       - GF_USERS_ALLOW_SIGN_UP=false
     volumes:
       - grafana-data:/var/lib/grafana
@@ -52,8 +56,9 @@ services:
     image: gcr.io/cadvisor/cadvisor:v0.49.1
     container_name: feige-cadvisor
     restart: always
-    ports:
-      - "8080:8080"
+    # P0安全修复: 端口仅内网暴露
+    expose:
+      - "8080"
     volumes:
       - /:/rootfs:ro
       - /var/run:/var/run:ro
@@ -70,8 +75,9 @@ services:
     image: prom/node-exporter:v1.8.2
     container_name: feige-node-exporter
     restart: always
-    ports:
-      - "9100:9100"
+    # P0安全修复: 端口仅内网暴露
+    expose:
+      - "9100"
     volumes:
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
@@ -89,8 +95,9 @@ services:
     image: oliver006/redis_exporter:v1.67.0
     container_name: feige-redis-exporter
     restart: always
-    ports:
-      - "9121:9121"
+    # P0安全修复: 端口仅内网暴露
+    expose:
+      - "9121"
     environment:
       - REDIS_ADDR=redis://host.docker.internal:6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
@@ -104,8 +111,9 @@ services:
     image: grafana/loki:3.2.1
     container_name: feige-loki
     restart: always
-    ports:
-      - "3100:3100"
+    # P0安全修复: 端口仅内网暴露
+    expose:
+      - "3100"
     command: -config.file=/etc/loki/local-config.yaml
     volumes:
       - loki-data:/loki
@@ -117,8 +125,9 @@ services:
     image: grafana/promtail:3.2.1
     container_name: feige-promtail
     restart: always
-    ports:
-      - "9080:9080"
+    # P0安全修复: 端口仅内网暴露
+    expose:
+      - "9080"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /var/lib/docker/containers:/var/lib/docker/containers:ro

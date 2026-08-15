@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div>
     <div class="page-header">
       <h2>{{ t('内容审核') }}</h2>
@@ -73,7 +73,7 @@
       :page-sizes="[20, 50, 100]"
       layout="total, sizes, prev, pager, next"
       style="margin-top: 16px; justify-content: flex-end"
-      @size-change="loadData"
+      @size-change="handleFilter"
       @current-change="loadData"
     />
   </div>
@@ -90,6 +90,9 @@ const tableData = ref<TableRecord[]>([])
 const page = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
+// P1修复: 筛选/页大小变化时重置到第一页
+const handleFilter = () => { page.value = 1; loadData() }
+
 const loadData = async () => {
   loading.value = true
   try {

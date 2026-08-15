@@ -112,8 +112,51 @@ public interface PaymentService extends IService<PayRecord> {
     java.util.Map<String, Object> getPaymentStats();
 
     /**
+     * T2.2: 创建虚拟支付订单（微信虚拟支付合规通道）
+     * 虚拟商品（VIP/AI积分/赞赏）走微信虚拟支付，不走普通JSAPI支付。
+     *
+     * @param appId 微信小程序appId
+     * @param userId 用户ID
+     * @param bizType 业务类型: vip/ai_token/admire
+     * @param bizId 业务ID（如赞赏目标ID）
+     * @param clientAmount 金额（用户指定）
+     * @param description 商品描述
+     * @return 虚拟支付参数（供小程序 wx.requestVirtualPayment 使用）
+     */
+    VirtualPaymentResult createVirtualPayment(String appId, String userId, String bizType, String bizId,
+                                               BigDecimal clientAmount, String description);
+
+    /**
+     * T2.2: 虚拟支付回调处理
+     * 微信虚拟支付回调签名/格式与普通支付不同，需独立处理。
+     *
+     * @param outTradeNo 商户订单号
+     * @param transactionId 微信交易号
+     * @param orderType 订单类型
+     */
+    void handleVirtualPaySuccess(String outTradeNo, String transactionId, String orderType);
+
+    /**
      * 支付结果DTO
      */
     record PaymentResult(String nonceStr, String paySign, String timeStamp,
                           String signType, String pkg, String payNumber) {}
+
+    /**
+     * T2.2: 虚拟支付结果DTO
+     * 微信虚拟支付返回参数与普通JSAPI不同，需要额外字段。
+     *
+     * @param nonceStr 随机字符串
+     * @param timeStamp 时间戳
+     * @param signType 签名类型
+     * @param paySign 签名
+     * @param pkg package字符串
+     * @param payNumber 商户订单号
+     * @param channel 支付通道标识: "virtual"
+     * @param virtualAmount 虚拟支付金额（单位: 微信虚拟支付分，1元=10分）
+     * @param bizType 业务类型
+     */
+    record VirtualPaymentResult(String nonceStr, String paySign, String timeStamp,
+                                 String signType, String pkg, String payNumber,
+                                 String channel, int virtualAmount, String bizType) {}
 }

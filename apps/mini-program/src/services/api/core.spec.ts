@@ -5,14 +5,14 @@
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
 
-// ============ 使用 vi.hoisted 提升 mock 变量（解决 vi.mock 工厂函数 hoisting 问题） ============
-const { taroRequestMock, eventCenterOn, eventCenterTrigger, reLaunchMock,
-        setAccessTokenMock, logoutMock } = vi.hoisted(() => ({
+// ============ 使用 vi.hoisted 提升 mock 变量 ============
+const { taroRequestMock, onCacheClearCallback, reLaunchMock,
+        setAccessTokenMock, setRefreshTokenMock, logoutMock } = vi.hoisted(() => ({
   taroRequestMock: vi.fn(),
-  eventCenterOn: vi.fn(),
-  eventCenterTrigger: vi.fn(),
+  onCacheClearCallback: vi.fn(),
   reLaunchMock: vi.fn(),
   setAccessTokenMock: vi.fn(),
+  setRefreshTokenMock: vi.fn(),
   logoutMock: vi.fn(),
 }))
 
@@ -20,10 +20,6 @@ const { taroRequestMock, eventCenterOn, eventCenterTrigger, reLaunchMock,
 vi.mock('@tarojs/taro', () => ({
   default: {
     request: (...args: unknown[]) => taroRequestMock(...args),
-    eventCenter: {
-      on: eventCenterOn,
-      trigger: eventCenterTrigger,
-    },
     reLaunch: reLaunchMock,
     getStorageSync: vi.fn(() => ''),
     setStorageSync: vi.fn(),
@@ -31,15 +27,20 @@ vi.mock('@tarojs/taro', () => ({
   },
 }))
 
-// Mock @/stores/auth（core.ts 内动态 import 使用）
-vi.mock('@/stores/auth', () => ({
-  useAuthStore: () => ({
-    accessToken: 'access-token',
-    refreshToken: 'refresh-token',
-    schoolId: 1,
+// P3-12修复: Mock ./auth-di（替代 @/stores/auth 动态 import）
+vi.mock('./auth-di', () => ({
+  getAuthProvider: () => ({
+    getAccessToken: () => 'access-token',
+    getRefreshToken: () => 'refresh-token',
+    getSchoolId: () => 1,
     setAccessToken: setAccessTokenMock,
+    setRefreshToken: setRefreshTokenMock,
     logout: logoutMock,
   }),
+  onCacheClear: (cb: () => void) => {
+    onCacheClearCallback.mockImplementation(cb)
+    return () => { /* cleanup noop */ }
+  },
 }))
 
 // 导入被测模块

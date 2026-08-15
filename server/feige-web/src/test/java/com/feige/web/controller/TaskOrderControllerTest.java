@@ -134,4 +134,42 @@ class TaskOrderControllerTest {
         String longId = "a".repeat(65);
         assertThrows(BusinessException.class, () -> taskOrderController.getOrderDetail(longId));
     }
+
+    // ========== 补充分支测试 ==========
+
+    @Test
+    @DisplayName("边界条件 - orderKind为null时默认设为0")
+    void testCreateOrder_orderKindNull_defaultsToZero() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(1L);
+        TaskOrderCreateDTO dto = buildValidDTO();
+        dto.setOrderKind(null); // orderKind 为 null
+        TaskOrder order = new TaskOrder();
+        order.setOrderId("to001");
+        when(taskOrderService.createOrder(any(), eq("user001"), eq(1L))).thenReturn(order);
+
+        CommonResult<TaskOrder> result = taskOrderController.createOrder(dto, request);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("边界条件 - orderId为空白字符抛出异常")
+    void testGetOrderDetail_blankId_throwsException() {
+        assertThrows(BusinessException.class, () -> taskOrderController.getOrderDetail("   "));
+    }
+
+    @Test
+    @DisplayName("边界条件 - schoolId为null时创建订单")
+    void testCreateOrder_schoolIdNull() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        TaskOrder order = new TaskOrder();
+        order.setOrderId("to001");
+        when(taskOrderService.createOrder(any(), eq("user001"), isNull())).thenReturn(order);
+
+        CommonResult<TaskOrder> result = taskOrderController.createOrder(buildValidDTO(), request);
+
+        assertEquals(200, result.getCode());
+    }
 }

@@ -97,9 +97,8 @@ class AdminSchoolControllerTest extends AdminTestBase {
 
         assertEquals(200, result.getCode());
         assertNotNull(result.getData());
-        @SuppressWarnings("unchecked")
-        List<School> data = (List<School>) result.getData();
-        assertEquals(3, data.size());
+List<School> data = (List<School>) result.getData();
+assertEquals(3, data.size());
     }
 
     @Test
@@ -110,9 +109,8 @@ class AdminSchoolControllerTest extends AdminTestBase {
         CommonResult<?> result = controller.all();
 
         assertEquals(200, result.getCode());
-        @SuppressWarnings("unchecked")
-        List<School> data = (List<School>) result.getData();
-        assertTrue(data.isEmpty());
+List<School> data = (List<School>) result.getData();
+assertTrue(data.isEmpty());
     }
 
     // ==================== create ====================

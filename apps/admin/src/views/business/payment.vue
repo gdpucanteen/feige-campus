@@ -1,17 +1,14 @@
-<template>
+﻿<template>
   <div>
     <div class="page-header">
       <h2>{{ t('支付/财务') }}</h2>
     </div>
-    <el-row
-      :gutter="16"
-      style="margin-bottom: 16px"
-    >
+    <el-row :gutter="16" style="margin-bottom: 16px">
       <el-col :span="6">
         <el-card shadow="hover">
           <el-statistic
             :title="t('今日收入')"
-            :value="stats.todayIncome || 0"
+            :value="Number(stats.todayIncome) || 0"
             prefix="¥"
             :precision="2"
           />
@@ -21,7 +18,7 @@
         <el-card shadow="hover">
           <el-statistic
             :title="t('今日支出')"
-            :value="stats.todayExpense || 0"
+            :value="Number(stats.todayExpense) || 0"
             prefix="¥"
             :precision="2"
           />
@@ -31,7 +28,7 @@
         <el-card shadow="hover">
           <el-statistic
             :title="t('待处理退款')"
-            :value="stats.pendingRefunds || 0"
+            :value="Number(stats.pendingRefunds) || 0"
           />
         </el-card>
       </el-col>
@@ -39,19 +36,14 @@
         <el-card shadow="hover">
           <el-statistic
             :title="t('本月总额')"
-            :value="stats.monthTotal || 0"
+            :value="Number(stats.monthTotal) || 0"
             prefix="¥"
             :precision="2"
           />
         </el-card>
       </el-col>
     </el-row>
-    <el-table
-      v-loading="loading"
-      :data="tableData"
-      stripe
-      border
-    >
+    <el-table v-loading="loading" :data="tableData" stripe border>
       <el-table-column
         prop="orderNumber"
         :label="t('订单号')"
@@ -106,7 +98,7 @@
         :total="total"
         :page-sizes="[20, 50, 100]"
         layout="total, sizes, prev, pager, next"
-        @size-change="loadData"
+        @size-change="handleFilter"
         @current-change="loadData"
       />
     </div>
@@ -121,10 +113,14 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 const loading = ref(false)
 const tableData = ref<TableRecord[]>([])
-const stats = reactive<Record<string, number>>({})
+// P1修复: 金额统计后端返回 BigDecimal 字符串，需转为 number 供 el-statistic 使用
+const stats = reactive<Record<string, number | string>>({})
 const page = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
+// P1修复: 筛选/页大小变化时重置到第一页
+const handleFilter = () => { page.value = 1; loadData() }
+
 const loadData = async () => {
   loading.value = true
   try {

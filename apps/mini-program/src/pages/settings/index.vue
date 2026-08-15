@@ -60,11 +60,12 @@
     <view class="settings__section">
       <text class="settings__section-title">{{ t('通用') }}</text>
       <view class="settings__card">
-        <!-- Q1: 暗色模式切换 -->
-        <view class="settings__item">
+        <!-- P1-4: 暗色模式（三态: 跟随系统 / 亮色 / 暗色） -->
+        <view class="settings__item" @tap="showDarkModePicker">
           <text class="settings__item-icon">🌙</text>
           <text class="settings__item-text">{{ t('暗色模式') }}</text>
-          <switch :checked="darkMode" color="#4f46e5" @change="toggleDarkMode" />
+          <text class="settings__item-value">{{ darkModeLabel }}</text>
+          <text class="settings__item-arrow">›</text>
         </view>
         <!-- Q1: 字号设置 -->
         <view class="settings__item" @tap="showFontSizePicker">
@@ -98,7 +99,7 @@
 
     <!-- 版本号 -->
     <view class="settings__version">
-      <text>肥哥校园 v2.0.0</text>
+      <text>肥哥校园 v{{ appVersion }}</text>
     </view>
   </view>
 </template>
@@ -106,24 +107,47 @@
 <script setup lang="ts">
 import Taro from '@tarojs/taro'
 import { ref, computed } from 'vue'
+import { storeToRefs } from 'pinia'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { useAuthStore } from '@/stores/auth'
+import { useThemeStore } from '@/stores/theme'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const auth = useAuthStore()
+const theme = useThemeStore()
 
-// Q1: 暗色模式
-const darkMode = ref(Taro.getStorageSync('setting_darkMode') || false)
-const toggleDarkMode = (e: Event) => {
-  const detail = (e as unknown as Taro.MpEvent).detail as { value: boolean }
-  darkMode.value = detail.value
-  Taro.setStorageSync('setting_darkMode', darkMode.value)
-  Taro.showToast({ title: darkMode.value ? t('已切换暗色模式') : t('已切换亮色模式'), icon: 'none' })
+// P1-4: 使用 storeToRefs 保持与 Store 的响应性关联
+const { darkPreference, fontSize } = storeToRefs(theme)
+
+// P1-2修复: 版本号从 package.json 编译时注入，不再硬编码
+const appVersion = (process.env.APP_VERSION as string) || '2.0.0'
+
+// P1-4: 暗色模式三态选择（跟随系统 / 亮色 / 暗色）
+const darkModeLabel = computed(() => {
+  const labels: Record<string, string> = {
+    auto: t('跟随系统'),
+    light: t('亮色'),
+    dark: t('暗色'),
+  }
+  return labels[darkPreference.value] || t('跟随系统')
+})
+const showDarkModePicker = () => {
+  Taro.showActionSheet({
+    itemList: [t('跟随系统'), t('亮色'), t('暗色')],
+    success: (res) => {
+      const prefs = ['auto', 'light', 'dark'] as const
+      const pref = prefs[res.tapIndex] || 'auto'
+      theme.setDarkPreference(pref)
+      Taro.showToast({
+        title: pref === 'dark' ? t('已切换暗色模式') : pref === 'light' ? t('已切换亮色模式') : t('已切换跟随系统'),
+        icon: 'none',
+      })
+    }
+  })
 }
 
-// Q1: 字号设置
-const fontSize = ref(Taro.getStorageSync('setting_fontSize') || 'medium')
+// P1-4: 字号通过全局 Theme Store 生效
 const fontSizeLabel = computed(() => {
   const labels: Record<string, string> = { small: t('小'), medium: t('标准'), large: t('大'), xlarge: t('超大') }
   return labels[fontSize.value] || t('标准')
@@ -132,9 +156,10 @@ const showFontSizePicker = () => {
   Taro.showActionSheet({
     itemList: [t('小'), t('标准'), t('大'), t('超大')],
     success: (res) => {
-      const sizes = ['small', 'medium', 'large', 'xlarge']
-      fontSize.value = sizes[res.tapIndex] || 'medium'
-      Taro.setStorageSync('setting_fontSize', fontSize.value)
+      const sizes = ['small', 'medium', 'large', 'xlarge'] as const
+      const size = sizes[res.tapIndex] || 'medium'
+      // 通过全局 Store 设置，所有页面即时生效
+      theme.setFontSize(size)
       Taro.showToast({ title: t('已设置'), icon: 'success' })
     }
   })
@@ -193,8 +218,15 @@ const clearCache = () => {
       if (res.confirm) {
         // 保留登录信息，只清除其他缓存
         const authData = Taro.getStorageSync('feige-auth')
+        // P1-4: 保留主题设置，避免清缓存后主题丢失
+        const themePref = Taro.getStorageSync('theme_darkPreference')
+        const themeFontSize = Taro.getStorageSync('theme_fontSize')
         Taro.clearStorageSync()
         if (authData) Taro.setStorageSync('feige-auth', authData)
+        if (themePref) Taro.setStorageSync('theme_darkPreference', themePref)
+        if (themeFontSize) Taro.setStorageSync('theme_fontSize', themeFontSize)
+        // P1-4: 重新初始化主题 Store 以同步状态
+        theme.init()
         Taro.showToast({ title: t('缓存已清除'), icon: 'success' })
       }
     }
@@ -216,40 +248,31 @@ const handleLogout = () => {
 </script>
 
 <style lang="scss">
+/* P1-4: 全部颜色改用 CSS 变量，暗色模式由 .theme-dark class 自动切换 */
 .settings {
-  min-height: 100vh; background: #f5f5f5; padding-bottom: env(safe-area-inset-bottom);
+  min-height: 100vh; background: var(--bg-primary); padding-bottom: env(safe-area-inset-bottom);
 
   &__section { margin: 24rpx; }
-  &__section-title { font-size: 24rpx; color: #999; margin-left: 12rpx; margin-bottom: 12rpx; display: block; }
+  &__section-title { font-size: var(--font-sm); color: var(--text-tertiary); margin-left: 12rpx; margin-bottom: 12rpx; display: block; }
 
-  &__card { background: #fff; border-radius: 16rpx; overflow: hidden; }
+  &__card { background: var(--bg-card); border-radius: var(--radius-lg); overflow: hidden; }
 
   &__item {
     display: flex; align-items: center; padding: 28rpx 24rpx;
-    border-bottom: 1px solid #f5f5f5;
+    border-bottom: 1px solid var(--border-light);
     &:last-child { border-bottom: none; }
     &--logout { justify-content: center; }
   }
 
-  &__item-icon { font-size: 36rpx; margin-right: 16rpx; }
-  &__item-text { flex: 1; font-size: 28rpx; color: #333; }
-  &__item-value { font-size: 26rpx; color: #999; margin-right: 8rpx; }
-  &__item-arrow { font-size: 36rpx; color: #ccc; }
+  &__item-icon { font-size: var(--font-xl); margin-right: 16rpx; }
+  &__item-text { flex: 1; font-size: var(--font-md); color: var(--text-primary); }
+  &__item-value { font-size: var(--font-sm); color: var(--text-tertiary); margin-right: 8rpx; }
+  &__item-arrow { font-size: var(--font-xl); color: var(--text-disabled); }
 
-  &__item--logout &__item-text { flex: none; color: #ff4d4f; text-align: center; }
+  &__item--logout &__item-text { flex: none; color: var(--danger); text-align: center; }
 
   &__version {
-    text-align: center; padding: 48rpx 0; color: #ccc; font-size: 24rpx;
-  }
-}
-
-@media (prefers-color-scheme: dark) {
-  .settings {
-    background: #121212;
-    &__card { background: #1e1e1e; }
-    &__item { border-bottom-color: #333; }
-    &__item-text { color: #f5f5f5; }
-    &__section-title { color: #666; }
+    text-align: center; padding: 48rpx 0; color: var(--text-disabled); font-size: var(--font-sm);
   }
 }
 </style>

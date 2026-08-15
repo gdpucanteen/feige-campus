@@ -1,9 +1,9 @@
-<template>
+﻿<template>
   <div>
     <div class="page-header">
       <h2>{{ t('学生认证审核') }}</h2>
       <div class="header-actions">
-        <el-radio-group v-model="filterState" @change="loadData">
+        <el-radio-group v-model="filterState" @change="handleFilter">
           <el-radio-button :value="-1">{{ t('全部') }}</el-radio-button>
           <el-radio-button :value="0">{{ t('待审核') }}</el-radio-button>
           <el-radio-button :value="1">{{ t('已通过') }}</el-radio-button>
@@ -22,7 +22,7 @@
           :placeholder="t('选择校区')"
           style="width: 160px; margin-left: 12px"
           clearable
-          @change="loadData"
+          @change="handleFilter"
         >
           <el-option
             v-for="school in schools"
@@ -69,7 +69,7 @@
       :page-sizes="[10, 20, 50]"
       layout="total, sizes, prev, pager, next"
       style="margin-top: 16px; justify-content: flex-end"
-      @size-change="loadData"
+      @size-change="handleFilter"
       @current-change="loadData"
     />
 
@@ -162,6 +162,9 @@ const loadSchools = async () => {
     schools.value = []
   }
 }
+
+// P1修复: 筛选/页大小变化时重置到第一页
+const handleFilter = () => { page.value = 1; loadData() }
 
 const loadData = async () => {
   loading.value = true

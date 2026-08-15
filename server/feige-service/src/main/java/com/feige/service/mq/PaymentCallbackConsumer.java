@@ -232,6 +232,7 @@ public class PaymentCallbackConsumer {
     /**
      * SVC-006修复: 骑手打款补偿
      * 当 confirmFinish 中 addIncome 失败时，通过 MQ 消息触发重试
+     * P1修复: 补充终态校验 — 仅当订单状态为 FINISHED 时才打款，防止订单被取消/申诉后退回仍补偿打款
      */
     private void handleRiderIncomeCompensate(String orderId) {
         log.info("骑手打款补偿: orderId={}", orderId);
@@ -239,6 +240,12 @@ public class PaymentCallbackConsumer {
             ErrandOrder order = errandOrderService.getById(orderId);
             if (order == null) {
                 log.warn("骑手打款补偿: 订单不存在 orderId={}", orderId);
+                return;
+            }
+            // P1修复: 终态校验 — 仅 FINISHED 状态的订单才允许补偿打款
+            if (order.getOrderState() == null || order.getOrderState() != com.feige.common.enums.ErrandOrderState.FINISHED.getCode()) {
+                log.warn("骑手打款补偿: 订单非终态(FINISHED)，跳过打款 orderId={}, currentState={}",
+                        orderId, order.getOrderState());
                 return;
             }
             if (order.getApplicantId() == null || order.getOrderCost() == null) {

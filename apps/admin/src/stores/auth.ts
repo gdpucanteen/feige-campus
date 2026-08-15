@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { authApi, setToken } from '@/api'
 import JSEncrypt from 'jsencrypt'
+import { authEvents } from '@/utils/auth-events'
 
 /**
  * G2修复: Token存储安全增强
@@ -32,8 +33,8 @@ export const useAuthStore = defineStore('auth', () => {
   const schoolId = ref<number>(Number(localStorage.getItem('admin_school_id')) || 1)
   const publicKey = ref<string>('')
 
-  // RBAC: 从 JWT 解析角色
-  const role = ref<string>(localStorage.getItem('admin_role') || '')
+  // RBAC: P0修复 — role 从 sessionStorage 读取（与 token 生命周期一致），不存 localStorage 防篡改
+  const role = ref<string>(sessionStorage.getItem('admin_role') || '')
 
   // ===== Getters =====
   const isLoggedIn = computed(() => !!token.value)
@@ -80,6 +81,8 @@ export const useAuthStore = defineStore('auth', () => {
     setToken(res.accessToken)
     // C6修复: accessToken 存入 sessionStorage（非 localStorage），降低 XSS 窃取窗口
     sessionStorage.setItem('admin_token', res.accessToken)
+    // P0修复: role 也存 sessionStorage（与 token 生命周期一致），不存 localStorage 防篡改
+    sessionStorage.setItem('admin_role', role.value)
     // G2修复: refreshToken 编码后存储
     localStorage.setItem('admin_refresh_token', encodeToken(res.refreshToken))
     localStorage.setItem('admin_user', res.nickname || user)
@@ -110,13 +113,22 @@ export const useAuthStore = defineStore('auth', () => {
     username.value = null
     setToken(null)
     sessionStorage.removeItem('admin_token')
+    sessionStorage.removeItem('admin_role')
     localStorage.removeItem('admin_token')
     localStorage.removeItem('admin_refresh_token')
     localStorage.removeItem('admin_user')
     localStorage.removeItem('admin_user_id')
     localStorage.removeItem('admin_school_id')
+    // P0修复: 不再从 localStorage 删除 role（已改为 sessionStorage）
+    // 清理可能残留的旧 localStorage role
     localStorage.removeItem('admin_role')
   }
+
+  // P2-11修复: 通过 authEvents 替代 window 事件，实现跨模块状态同步
+  // 当 token 刷新失败或 401 请求触发时，api/core.ts 会 emit 事件
+  authEvents.on(() => {
+    logout()
+  })
 
   return {
     // state

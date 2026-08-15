@@ -48,6 +48,26 @@ const rendererMap: Partial<Record<BlockType, Component>> = {
   'tag-cloud': defineAsyncComponent(() => import('./TagCloudBlock.vue')),
   'gradient-header': defineAsyncComponent(() => import('./GradientHeaderBlock.vue')),
   'qrcode-display': defineAsyncComponent(() => import('./QrcodeDisplayBlock.vue')),
+  // P0-3: 补齐 19 个缺失业务渲染器
+  'errand-list': defineAsyncComponent(() => import('./ErrandListBlock.vue')),
+  'lottery-wheel': defineAsyncComponent(() => import('./LotteryWheelBlock.vue')),
+  'clock-in-calendar': defineAsyncComponent(() => import('./ClockInCalendarBlock.vue')),
+  'rating-card': defineAsyncComponent(() => import('./RatingCardBlock.vue')),
+  'reward-list': defineAsyncComponent(() => import('./RewardListBlock.vue')),
+  'exchange-grid': defineAsyncComponent(() => import('./ExchangeGridBlock.vue')),
+  'wallet-card': defineAsyncComponent(() => import('./WalletCardBlock.vue')),
+  'sign-calendar': defineAsyncComponent(() => import('./SignCalendarBlock.vue')),
+  'seven-day-entry': defineAsyncComponent(() => import('./SevenDayEntryBlock.vue')),
+  'vip-card': defineAsyncComponent(() => import('./VipCardBlock.vue')),
+  'invite-poster': defineAsyncComponent(() => import('./InvitePosterBlock.vue')),
+  'schedule-table': defineAsyncComponent(() => import('./ScheduleTableBlock.vue')),
+  'plate-grid': defineAsyncComponent(() => import('./PlateGridBlock.vue')),
+  'chat-entry': defineAsyncComponent(() => import('./ChatEntryBlock.vue')),
+  'ai-chat-entry': defineAsyncComponent(() => import('./AiChatEntryBlock.vue')),
+  'rider-ranking': defineAsyncComponent(() => import('./RiderRankingBlock.vue')),
+  'secondhand-list': defineAsyncComponent(() => import('./SecondhandListBlock.vue')),
+  'party-list': defineAsyncComponent(() => import('./PartyListBlock.vue')),
+  'activity-signup-list': defineAsyncComponent(() => import('./ActivitySignupListBlock.vue')),
 }
 
 /** 未知组件 fallback 渲染器 */

@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div>
     <div class="page-header">
       <h2>{{ t('活动管理') }}</h2>
@@ -8,7 +8,7 @@
           :placeholder="t('状态')"
           clearable
           style="width: 120px"
-          @change="loadData"
+          @change="handleFilter"
         >
           <el-option :label="t('全部')" :value="-1" />
           <el-option :label="t('进行中')" :value="0" />
@@ -58,7 +58,7 @@
       :page-sizes="[10, 20, 50]"
       layout="total, sizes, prev, pager, next"
       style="margin-top: 16px; justify-content: flex-end"
-      @size-change="loadData"
+      @size-change="handleFilter"
       @current-change="loadData"
     />
     <el-empty v-if="!loading && tableData.length === 0" :description="t('暂无活动数据')" />
@@ -126,6 +126,9 @@ const stateText = (s: number) => ({ 0: t('进行中'), 1: t('已结束'), 2: t('
 const stateTagType = (s: number) => ({ 0: 'success', 1: 'info', 2: 'danger' } as const)[s] ?? 'info'
 const kindText = (k: number) => ({ 0: t('报名活动'), 1: t('打卡活动'), 99: t('公告') }[k] ?? t('其他'))
 const kindTagType = (k: number) => ({ 0: 'primary', 1: 'warning', 99: 'info' } as const)[k] ?? 'success'
+
+// P1修复: 筛选/页大小变化时重置到第一页
+const handleFilter = () => { page.value = 1; loadData() }
 
 const loadData = async () => {
   loading.value = true

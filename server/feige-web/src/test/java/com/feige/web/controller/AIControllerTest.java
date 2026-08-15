@@ -18,8 +18,14 @@ import org.mockito.quality.Strictness;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.*;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter.SseEventBuilder;
+
+import java.io.IOException;
+import java.lang.reflect.Field;
+import java.util.concurrent.*;
 
 import java.util.*;
 
@@ -246,5 +252,107 @@ class AIControllerTest {
     @DisplayName("销毁-应正常关闭线程池")
     void testShutdown() {
         assertDoesNotThrow(() -> aiController.shutdown());
+    }
+
+    // ========== 补充分支测试 ==========
+
+    @Test
+    @DisplayName("权限校验 - rechargeToken无认证信息应抛出FORBIDDEN")
+    void testRechargeToken_noAuth_throwsException() {
+        SecurityContextHolder.clearContext();
+        when(request.getAttribute("userId")).thenReturn("user001");
+        assertThrows(BusinessException.class, () -> aiController.rechargeToken(100, "order001", request));
+    }
+
+    @Test
+    @DisplayName("权限校验 - rechargeToken auth.getAuthorities为null应抛出FORBIDDEN")
+    void testRechargeToken_nullAuthorities_throwsException() {
+        SecurityContext ctx = SecurityContextHolder.createEmptyContext();
+        Authentication auth = mock(Authentication.class);
+        when(auth.getAuthorities()).thenReturn(null);
+        ctx.setAuthentication(auth);
+        SecurityContextHolder.setContext(ctx);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        assertThrows(BusinessException.class, () -> aiController.rechargeToken(100, "order001", request));
+    }
+
+    @Test
+    @DisplayName("参数校验 - AI聊天message为null抛出异常")
+    void testAiChatStream_nullMessage_throwsException() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        assertThrows(BusinessException.class, () -> aiController.aiChatStream(null, request));
+    }
+
+    @Test
+    @DisplayName("异常处理 - 发送AI标识事件IOException应完成emitter")
+    void testAiChatStream_ioException_completesEmitter() throws Exception {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        doReturn(true).when(aiTokenService).consumeToken("user001", 2);
+
+        // 使用 MockedConstruction 拦截 new SseEmitter() 构造，模拟 send 抛出 IOException
+        try (MockedConstruction<SseEmitter> mockedConstruction =
+                     Mockito.mockConstruction(SseEmitter.class, (mock, ctx) -> {
+                         // 模拟 send 方法抛出 IOException
+                         Mockito.doThrow(new java.io.IOException("模拟发送失败"))
+                                 .when(mock).send(Mockito.any(SseEventBuilder.class));
+                     })) {
+            // 由于 cozeService.chatStream 不会被调用（emitter.send 失败后直接 return），
+            // 但 executor.execute 不会执行，所以不需要 mock cozeService
+            SseEmitter emitter = aiController.aiChatStream("你好", request);
+            assertNotNull(emitter);
+            // 验证 send 被调用过（触发了 IOException）
+            // 验证 emitter.complete 被调用
+            verify(emitter).complete();
+        }
+    }
+
+    @Test
+    @DisplayName("销毁 - 线程池awaitTermination超时应强制关闭")
+    void testShutdown_awaitTerminationTimeout() throws Exception {
+        // 使用 Mock ExecutorService，让 awaitTermination 直接返回 false（模拟超时）
+        ExecutorService mockExecutor = mock(ExecutorService.class);
+        when(mockExecutor.awaitTermination(10, TimeUnit.SECONDS)).thenReturn(false);
+        when(mockExecutor.shutdownNow()).thenReturn(new java.util.ArrayList<>());
+
+        Field f = AIController.class.getDeclaredField("executor");
+        f.setAccessible(true);
+        f.set(aiController, mockExecutor);
+
+        assertDoesNotThrow(() -> aiController.shutdown());
+        verify(mockExecutor).shutdownNow();
+    }
+
+    @Test
+    @DisplayName("销毁 - 线程池awaitTermination被中断")
+    void testShutdown_interrupted() throws Exception {
+        // 使用 Mock ExecutorService，让 awaitTermination 抛出 InterruptedException
+        ExecutorService mockExecutor = mock(ExecutorService.class);
+        when(mockExecutor.awaitTermination(10, TimeUnit.SECONDS))
+                .thenThrow(new InterruptedException("模拟中断"));
+        when(mockExecutor.shutdownNow()).thenReturn(new java.util.ArrayList<>());
+
+        Field f = AIController.class.getDeclaredField("executor");
+        f.setAccessible(true);
+        f.set(aiController, mockExecutor);
+
+        assertDoesNotThrow(() -> aiController.shutdown());
+        verify(mockExecutor).shutdownNow();
+        // 验证当前线程的中断标志被重新设置
+        assertTrue(Thread.currentThread().isInterrupted());
+        Thread.interrupted(); // 清除中断标志
+    }
+
+    @Test
+    @DisplayName("Agent信息 - cozeService为null时status应为未配置")
+    void testAiAgentInfo_cozeServiceNull() throws Exception {
+        // 通过反射将cozeService设为null
+        Field f = AIController.class.getDeclaredField("cozeService");
+        f.setAccessible(true);
+        f.set(aiController, null);
+
+        CommonResult<?> result = aiController.aiAgentInfo();
+        assertEquals(200, result.getCode());
+        Map<?, ?> data = (Map<?, ?>) result.getData();
+        assertEquals("未配置", data.get("status"));
     }
 }

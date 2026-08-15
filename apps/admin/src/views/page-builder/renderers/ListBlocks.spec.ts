@@ -4,13 +4,29 @@
  */
 import { describe, it, expect } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { ElTag } from 'element-plus'
+import { createI18n } from 'vue-i18n'
 import ListBlocks from './ListBlocks.vue'
+
+const i18n = createI18n({
+  legacy: false,
+  locale: 'zh',
+  messages: { zh: {} },
+})
+
+const globalConfig = {
+  global: {
+    components: { ElTag },
+    plugins: [i18n],
+  },
+}
 
 describe('ListBlocks 渲染器', () => {
   describe('post-list 类型', () => {
     it('应渲染 3 个帖子卡片', () => {
       const wrapper = mount(ListBlocks, {
         props: { type: 'post-list', data: {} },
+        ...globalConfig,
       })
       const cards = wrapper.findAll('div').filter(d => d.text().includes('示例帖子标题'))
       expect(cards.length).toBeGreaterThanOrEqual(3)
@@ -19,6 +35,7 @@ describe('ListBlocks 渲染器', () => {
     it('应显示作者信息', () => {
       const wrapper = mount(ListBlocks, {
         props: { type: 'post-list', data: { showAuthor: true } },
+        ...globalConfig,
       })
       expect(wrapper.text()).toContain('用户1')
     })
@@ -26,6 +43,7 @@ describe('ListBlocks 渲染器', () => {
     it('应显示统计信息', () => {
       const wrapper = mount(ListBlocks, {
         props: { type: 'post-list', data: { showStats: true } },
+        ...globalConfig,
       })
       expect(wrapper.text()).toContain('👍')
     })
@@ -39,6 +57,7 @@ describe('ListBlocks 渲染器', () => {
       ])
       const wrapper = mount(ListBlocks, {
         props: { type: 'product-card', data: { products, columns: 2, showPrice: true } },
+        ...globalConfig,
       })
       expect(wrapper.text()).toContain('商品A')
       expect(wrapper.text()).toContain('商品B')
@@ -49,6 +68,7 @@ describe('ListBlocks 渲染器', () => {
       const products = JSON.stringify([{ title: 'A', price: 10, tag: '新品' }])
       const wrapper = mount(ListBlocks, {
         props: { type: 'product-card', data: { products, showTag: true } },
+        ...globalConfig,
       })
       expect(wrapper.text()).toContain('新品')
     })
@@ -57,6 +77,7 @@ describe('ListBlocks 渲染器', () => {
       const products = JSON.stringify([{ title: 'A', price: 10 }])
       const wrapper = mount(ListBlocks, {
         props: { type: 'product-card', data: { products } },
+        ...globalConfig,
       })
       expect(wrapper.text()).toContain('📦')
     })
@@ -66,6 +87,7 @@ describe('ListBlocks 渲染器', () => {
     it('应渲染排行榜标题', () => {
       const wrapper = mount(ListBlocks, {
         props: { type: 'ranking', data: { title: '积分榜', limit: 3 } },
+        ...globalConfig,
       })
       expect(wrapper.text()).toContain('积分榜')
     })
@@ -73,6 +95,7 @@ describe('ListBlocks 渲染器', () => {
     it('limit 超过 5 应截断为 5', () => {
       const wrapper = mount(ListBlocks, {
         props: { type: 'ranking', data: { limit: 10 } },
+        ...globalConfig,
       })
       // 排行榜渲染 5 个用户 (用户1 ~ 用户5)
       for (let i = 1; i <= 5; i++) {
@@ -83,6 +106,7 @@ describe('ListBlocks 渲染器', () => {
     it('limit 为 3 应只渲染 3 个', () => {
       const wrapper = mount(ListBlocks, {
         props: { type: 'ranking', data: { limit: 3 } },
+        ...globalConfig,
       })
       expect(wrapper.text()).toContain('用户1')
       expect(wrapper.text()).toContain('用户3')
@@ -92,6 +116,7 @@ describe('ListBlocks 渲染器', () => {
     it('应显示头像', () => {
       const wrapper = mount(ListBlocks, {
         props: { type: 'ranking', data: { limit: 2, showAvatar: true } },
+        ...globalConfig,
       })
       expect(wrapper.text()).toContain('U1')
       expect(wrapper.text()).toContain('U2')
@@ -100,6 +125,7 @@ describe('ListBlocks 渲染器', () => {
     it('应显示积分', () => {
       const wrapper = mount(ListBlocks, {
         props: { type: 'ranking', data: { limit: 2, showScore: true } },
+        ...globalConfig,
       })
       expect(wrapper.text()).toContain('分')
     })
@@ -107,6 +133,7 @@ describe('ListBlocks 渲染器', () => {
     it('默认 limit 应为 10 但截断为 5', () => {
       const wrapper = mount(ListBlocks, {
         props: { type: 'ranking', data: {} },
+        ...globalConfig,
       })
       expect(wrapper.text()).toContain('用户5')
       expect(wrapper.text()).not.toContain('用户6')
@@ -121,6 +148,7 @@ describe('ListBlocks 渲染器', () => {
       ])
       const wrapper = mount(ListBlocks, {
         props: { type: 'step-guide', data: { steps } },
+        ...globalConfig,
       })
       expect(wrapper.text()).toContain('步骤1')
       expect(wrapper.text()).toContain('步骤2')
@@ -132,6 +160,7 @@ describe('ListBlocks 渲染器', () => {
       const steps = JSON.stringify([{ title: 'A', desc: 'a' }])
       const wrapper = mount(ListBlocks, {
         props: { type: 'step-guide', data: { steps } },
+        ...globalConfig,
       })
       expect(wrapper.text()).toContain('1')
     })
@@ -140,6 +169,7 @@ describe('ListBlocks 渲染器', () => {
       const steps = JSON.stringify([{ title: 'A', desc: 'a', icon: '🎯' }])
       const wrapper = mount(ListBlocks, {
         props: { type: 'step-guide', data: { steps } },
+        ...globalConfig,
       })
       expect(wrapper.text()).toContain('🎯')
     })
@@ -153,6 +183,7 @@ describe('ListBlocks 渲染器', () => {
       ])
       const wrapper = mount(ListBlocks, {
         props: { type: 'data-stats', data: { stats, columns: 2 } },
+        ...globalConfig,
       })
       expect(wrapper.text()).toContain('总用户')
       expect(wrapper.text()).toContain('1000')

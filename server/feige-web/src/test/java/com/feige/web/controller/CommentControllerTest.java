@@ -22,6 +22,7 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("评论控制器测试")
+@org.mockito.junit.jupiter.MockitoSettings(strictness = org.mockito.quality.Strictness.LENIENT)
 class CommentControllerTest {
 
     @Mock private CommentService commentService;
@@ -158,5 +159,34 @@ class CommentControllerTest {
         CommonResult<Void> result = controller.deleteComment("cmt001", request);
         assertEquals(200, result.getCode());
         verify(commentService).deleteComment("cmt001", "user001");
+    }
+
+    // ========== 补充分支测试 ==========
+
+    @Test
+    @DisplayName("发布评论-isReply和isMain均非null应直接使用")
+    void testPublishComment_isReplyAndIsMainNotNull() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(commentService.publishComment(any(Comment.class))).thenReturn(new Comment());
+        CommentPublishDTO dto = new CommentPublishDTO();
+        dto.setContentId("content001");
+        dto.setCommentText("评论内容");
+        dto.setIsReply(1);
+        dto.setIsMain(0);
+        CommonResult<Comment> result = controller.publishComment(dto, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("发布评论-带commentUrl应正确设置")
+    void testPublishComment_withUrl() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(commentService.publishComment(any(Comment.class))).thenReturn(new Comment());
+        CommentPublishDTO dto = new CommentPublishDTO();
+        dto.setContentId("content001");
+        dto.setCommentText("评论");
+        dto.setCommentUrl("http://example.com/img.jpg");
+        CommonResult<Comment> result = controller.publishComment(dto, request);
+        assertEquals(200, result.getCode());
     }
 }

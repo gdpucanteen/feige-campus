@@ -7,16 +7,20 @@ import com.feige.service.domain.social.service.WeChatSubscribeService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -46,6 +50,7 @@ public class WeChatSubscribeServiceImpl implements WeChatSubscribeService {
     private final SubscriptionLogMapper subscriptionLogMapper;
     // INFRA-055修复: 注入共享 RestTemplate Bean, 不再 new RestTemplate()
     private final RestTemplate restTemplate;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     private static final String ACCESS_TOKEN_CACHE_KEY = "wechat:access_token";
     private static final Duration ACCESS_TOKEN_TTL = Duration.ofMinutes(110); // 微信token有效期2h，缓存110分钟
@@ -147,8 +152,8 @@ public class WeChatSubscribeServiceImpl implements WeChatSubscribeService {
             headers.setContentType(MediaType.APPLICATION_JSON);
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(body, headers);
 
-            @SuppressWarnings("unchecked")
-            Map<String, Object> response = restTemplate.postForObject(url, entity, Map.class);
+            Map<String, Object> response = restTemplate.exchange(url, HttpMethod.POST, entity,
+                    new ParameterizedTypeReference<Map<String, Object>>() {}).getBody();
 
             int resultCode = extractErrCode(response);
             if (resultCode == 0) {
@@ -190,8 +195,8 @@ public class WeChatSubscribeServiceImpl implements WeChatSubscribeService {
             headers.setContentType(MediaType.APPLICATION_JSON);
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(body, headers);
 
-            @SuppressWarnings("unchecked")
-            Map<String, Object> response = restTemplate.postForObject(url, entity, Map.class);
+            Map<String, Object> response = restTemplate.exchange(url, HttpMethod.POST, entity,
+                    new ParameterizedTypeReference<Map<String, Object>>() {}).getBody();
 
             int errCode = extractErrCode(response);
             if (errCode == 0) {
@@ -204,7 +209,6 @@ public class WeChatSubscribeServiceImpl implements WeChatSubscribeService {
         }
     }
 
-    @SuppressWarnings("unchecked")
     private int extractErrCode(Map<String, Object> response) {
         if (response == null) return -1;
         Object errcode = response.get("errcode");
@@ -249,8 +253,8 @@ public class WeChatSubscribeServiceImpl implements WeChatSubscribeService {
                 weChatProperties.getApp().getId(),
                 weChatProperties.getApp().getSecret());
 
-            @SuppressWarnings("unchecked")
-            Map<String, Object> response = restTemplate.getForObject(url, Map.class);
+            Map<String, Object> response = restTemplate.exchange(url, HttpMethod.GET, null,
+                    new ParameterizedTypeReference<Map<String, Object>>() {}).getBody();
 
             if (response != null && response.containsKey("access_token")) {
                 String token = (String) response.get("access_token");
@@ -273,7 +277,7 @@ public class WeChatSubscribeServiceImpl implements WeChatSubscribeService {
     }
 
     /**
-     * INFRA-060/TODO-001修复: 查询用户订阅消息剩余次数
+     * 查询用户订阅消息剩余次数
      * 从 Redis 缓存中读取用户剩余订阅次数, 并尝试通过微信API获取配额
      */
     @Override
@@ -288,11 +292,17 @@ public class WeChatSubscribeServiceImpl implements WeChatSubscribeService {
             String accessToken = getAccessToken();
             if (accessToken != null) {
                 String url = "https://api.weixin.qq.com/cgi-bin/message/subscribe/get_category?access_token=" + accessToken;
-                @SuppressWarnings("unchecked")
-                Map<String, Object> response = restTemplate.getForObject(url, Map.class);
+                ResponseEntity<Map<String, Object>> resp = restTemplate.exchange(
+                        url,
+                        org.springframework.http.HttpMethod.GET,
+                        null,
+                        new ParameterizedTypeReference<Map<String, Object>>() {});
+                Map<String, Object> response = resp.getBody();
                 if (response != null && Integer.valueOf(0).equals(response.get("errcode"))) {
-                    @SuppressWarnings("unchecked")
-                    java.util.List<Map<String, Object>> categoryList = (java.util.List<Map<String, Object>>) response.get("category_list");
+                    // 使用 objectMapper.convertValue 实现类型安全的反序列化
+                    List<Map<String, Object>> categoryList = objectMapper.convertValue(
+                            response.get("category_list"),
+                            new com.fasterxml.jackson.core.type.TypeReference<List<Map<String, Object>>>() {});
                     if (categoryList != null) {
                         for (Map<String, Object> category : categoryList) {
                             Object quotaObj = category.get("quota");

@@ -175,7 +175,6 @@ public class BbsConfigServiceImpl extends ServiceImpl<BbsConfigMapper, BbsConfig
         return result;
     }
     
-    @SuppressWarnings("unchecked")
     private Object parseJsonConfig(String value) {
         if (value == null || value.isEmpty()) return null;
         try {

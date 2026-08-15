@@ -280,6 +280,111 @@ export const BLOCK_DEFAULTS: Record<BlockType, Record<string, number | string | 
     borderRadius: 16,
     paddingTop: 24,
   },
+  // ==================== Business 组件（19 个补齐） ====================
+  'errand-list': {
+    pageSize: 10,
+    showCost: true,
+    showPublisher: false,
+    layout: 'list',
+  },
+  'lottery-wheel': {
+    mode: 'grid',
+    title: '幸运抽奖',
+  },
+  'clock-in-calendar': {
+    continuousDays: 0,
+    monthView: true,
+    accentColor: '#4f46e5',
+  },
+  'rating-card': {
+    pageSize: 5,
+    showScore: true,
+    showCount: true,
+    columns: 1,
+  },
+  'reward-list': {
+    pageSize: 10,
+    showAmount: true,
+    showStatus: true,
+    layout: 'list',
+  },
+  'exchange-grid': {
+    pageSize: 8,
+    columns: 2,
+    showPrice: true,
+    showStock: true,
+  },
+  'wallet-card': {
+    showBalance: true,
+    showIncome: true,
+    showWithdraw: true,
+    accentColor: '#4f46e5',
+  },
+  'sign-calendar': {
+    continuousDays: 0,
+    totalDays: 7,
+    accentColor: '#10b981',
+  },
+  'seven-day-entry': {
+    title: '七日情侣',
+    desc: '匹配你的专属缘分',
+    matchState: 0,
+    accentColor: '#ec4899',
+  },
+  'vip-card': {
+    level: 1,
+    showBenefits: true,
+    accentColor: '#f59e0b',
+  },
+  'invite-poster': {
+    showQrcode: true,
+    showShare: true,
+    accentColor: '#4f46e5',
+  },
+  'schedule-table': {
+    weekStart: 1,
+    showEmpty: false,
+    accentColor: '#4f46e5',
+  },
+  'plate-grid': {
+    columns: 3,
+    showPostNum: true,
+    showJoinBtn: false,
+  },
+  'chat-entry': {
+    unreadCount: 0,
+    showAvatar: true,
+  },
+  'ai-chat-entry': {
+    title: 'AI助手',
+    desc: '智能问答，随时为你服务',
+    tokenBalance: 0,
+    accentColor: '#6366f1',
+  },
+  'rider-ranking': {
+    title: '骑手排行榜',
+    limit: 10,
+    showAvatar: true,
+    showIncome: true,
+  },
+  'secondhand-list': {
+    pageSize: 10,
+    columns: 2,
+    showPrice: true,
+    showSeller: false,
+  },
+  'party-list': {
+    pageSize: 10,
+    layout: 'card',
+    showJoinNum: true,
+    showPublisher: false,
+  },
+  'activity-signup-list': {
+    pageSize: 10,
+    layout: 'card',
+    showState: true,
+    showJoinBtn: true,
+  },
 }
 
 /**

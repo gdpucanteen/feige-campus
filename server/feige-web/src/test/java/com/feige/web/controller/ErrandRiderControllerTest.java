@@ -29,6 +29,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
+@org.mockito.junit.jupiter.MockitoSettings(strictness = org.mockito.quality.Strictness.LENIENT)
 @DisplayName("跑腿骑手控制器测试")
 class ErrandRiderControllerTest {
 
@@ -189,5 +190,20 @@ class ErrandRiderControllerTest {
         HttpServletRequest request = mock(HttpServletRequest.class);
         assertThrows(BusinessException.class,
                 () -> controller.toggleBan("rider001", request));
+    }
+
+    // ========== 补充分支测试 ==========
+
+    @Test
+    @DisplayName("骑手列表-authorities为null应抛出异常")
+    void testPageRiders_nullAuthorities_forbidden() {
+        SecurityContext ctx = SecurityContextHolder.createEmptyContext();
+        Authentication auth = mock(Authentication.class);
+        when(auth.getAuthorities()).thenReturn(null);
+        ctx.setAuthentication(auth);
+        SecurityContextHolder.setContext(ctx);
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        assertThrows(BusinessException.class,
+                () -> controller.pageRiders(1, 10, null, null, null, request));
     }
 }

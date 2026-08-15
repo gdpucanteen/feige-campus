@@ -183,16 +183,26 @@ public class CommonApiController {
         return CommonResult.ok(bbsConfigService.getConfigsBySchool(schoolId));
     }
 
+    // P1-架构5修复: 添加 GET /admin/config/{configKey} 端点，统一配置管理
+    @Operation(summary = "[Admin] 获取单个配置")
+    @GetMapping("/admin/config/{configKey}")
+    @PreAuthorize("hasRole('ADMIN')")
+    public CommonResult<BbsConfig> adminGetConfig(
+            @PathVariable String configKey,
+            @RequestParam(required = false) Long schoolId) {
+        BbsConfig config = bbsConfigService.getConfig(configKey, schoolId);
+        return CommonResult.ok(config);
+    }
+
     @Operation(summary = "[Admin] 创建/更新配置")
     @PutMapping("/admin/config/{configKey}")
     @PreAuthorize("hasRole('ADMIN')")
     @RateLimit(key = "user", limit = 10, window = 60, name = "admin-save-config")
+    // P1-架构5修复: 改用 @RequestBody 接收 configValue，支持长 JSON 字符串
     public CommonResult<BbsConfig> adminSaveConfig(
             @PathVariable String configKey,
-            @RequestParam String configValue,
-            @RequestParam(required = false) Long schoolId,
-            @RequestParam(required = false) String description) {
-        BbsConfig result = bbsConfigService.saveOrUpdateConfig(configKey, configValue, schoolId, description);
+            @RequestBody ConfigSaveRequest req) {
+        BbsConfig result = bbsConfigService.saveOrUpdateConfig(configKey, req.getConfigValue(), req.getSchoolId(), req.getDescription());
         return CommonResult.ok(result, "配置保存成功");
     }
 
@@ -263,5 +273,13 @@ public class CommonApiController {
             @RequestParam(required = false) Long schoolId) {
         // 多业务广告通过 BbsConfig 管理，配置键: multi_adv_config
         return CommonResult.ok(bbsConfigService.getConfigAsMap("multi_adv_config", schoolId));
+    }
+
+    // ============ P1-架构5: 配置保存 DTO ============
+    @lombok.Data
+    public static class ConfigSaveRequest {
+        private String configValue;
+        private Long schoolId;
+        private String description;
     }
 }

@@ -4,6 +4,7 @@
  *       GET 缓存、401 Token 刷新流程
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
+import { authEvents } from '@/utils/auth-events'
 
 // ============ 使用 vi.hoisted 提升 fetch mock ============
 const { fetchMock } = vi.hoisted(() => ({
@@ -205,12 +206,12 @@ describe('API 核心模块 core.ts', () => {
       expect(getToken()).toBe('new-token')
     })
 
-    it('401 刷新失败应触发 auth:logout 事件', async () => {
+    it('401 刷新失败应触发 authEvents 事件', async () => {
       localStorage.setItem('admin_refresh_token', btoa('test-refresh-token'))
       setToken('expired-token')
 
       const logoutHandler = vi.fn()
-      window.addEventListener('auth:logout', logoutHandler)
+      const unsub = authEvents.on(logoutHandler)
 
       // 第一次请求返回 401
       fetchMock.mockResolvedValueOnce(mockResponse(false, 401, {}))
@@ -222,7 +223,7 @@ describe('API 核心模块 core.ts', () => {
       ).rejects.toThrow()
 
       expect(logoutHandler).toHaveBeenCalled()
-      window.removeEventListener('auth:logout', logoutHandler)
+      unsub()
     })
   })
 })

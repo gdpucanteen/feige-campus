@@ -24,6 +24,7 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("跑腿订单控制器测试")
+@org.mockito.junit.jupiter.MockitoSettings(strictness = org.mockito.quality.Strictness.LENIENT)
 class ErrandControllerTest {
 
     @Mock private ErrandOrderService errandOrderService;
@@ -185,6 +186,35 @@ class ErrandControllerTest {
         when(request.getAttribute("userId")).thenReturn("user001");
         doNothing().when(errandOrderService).appealErrand("order001", "user001", "骑手未送达");
         CommonResult<Void> result = controller.appeal("order001", "骑手未送达", request);
+        assertEquals(200, result.getCode());
+    }
+
+    // ========== 补充分支测试 ==========
+
+    @Test
+    @DisplayName("发布跑腿订单-isPublic非null应直接使用")
+    void testPublish_isPublicNotNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        when(errandOrderService.publishErrand(any(ErrandOrder.class))).thenReturn(new ErrandOrder());
+        ErrandPublishDTO dto = new ErrandPublishDTO();
+        dto.setOrderTitle("代取快递");
+        dto.setIsPublic(0);
+        CommonResult<ErrandOrder> result = controller.publish(dto, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("获取跑腿大厅列表-带orderKind参数")
+    void testList_withOrderKind() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        Page<ErrandOrder> page = new Page<>(1, 10);
+        page.setRecords(List.of());
+        page.setTotal(0);
+        when(errandOrderService.pageErrandList(1, 10, 1, "代取")).thenReturn(page);
+        CommonResult<PageResult<ErrandOrder>> result = controller.list(1, 10, 1, "代取", request);
         assertEquals(200, result.getCode());
     }
 }

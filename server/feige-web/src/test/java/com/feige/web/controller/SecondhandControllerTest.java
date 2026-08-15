@@ -18,6 +18,7 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("二手交易控制器测试")
+@org.mockito.junit.jupiter.MockitoSettings(strictness = org.mockito.quality.Strictness.LENIENT)
 class SecondhandControllerTest {
 
     @InjectMocks
@@ -152,6 +153,58 @@ class SecondhandControllerTest {
         when(secondhandService.pageSecondhand(1, 10, 2, "手机", null, "latest")).thenReturn(page);
 
         CommonResult<?> result = secondhandController.list(1, 10, 1, "手机", null, "latest", request);
+
+        assertEquals(200, result.getCode());
+    }
+
+    // ========== 补充分支测试 ==========
+
+    @Test
+    @DisplayName("边界条件 - list中schoolIdObj为null应保持原参数值")
+    void testList_schoolIdObjNull() {
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Secondhand>(1, 10);
+        when(secondhandService.pageSecondhand(1, 10, 1, null, null, "latest")).thenReturn(page);
+
+        CommonResult<?> result = secondhandController.list(1, 10, 1, null, null, "latest", request);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("边界条件 - publish中schoolIdObj为null应使用req.getSchoolId")
+    void testPublish_schoolIdObjNull() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        Secondhand item = new Secondhand();
+        item.setId("sh001");
+        when(secondhandService.publishSecondhand(any())).thenReturn(item);
+
+        CommonResult<Secondhand> result = secondhandController.publish(buildValidPublishRequest(), request);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("正常场景 - list带orderKind参数")
+    void testList_withOrderKind() {
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Secondhand>(1, 10);
+        when(secondhandService.pageSecondhand(1, 10, 1, null, "数码电子", "latest")).thenReturn(page);
+
+        CommonResult<?> result = secondhandController.list(1, 10, null, null, "数码电子", "latest", request);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("正常场景 - mySecondhand带status参数")
+    void testMySecondhand_withStatus() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Secondhand>(1, 10);
+        when(secondhandService.pageUserSecondhand(1, 10, "user001", 1)).thenReturn(page);
+
+        CommonResult<?> result = secondhandController.mySecondhand(1, 10, 1, request);
 
         assertEquals(200, result.getCode());
     }

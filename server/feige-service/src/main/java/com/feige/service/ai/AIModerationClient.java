@@ -3,6 +3,7 @@ package com.feige.service.ai;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.*;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestTemplate;
@@ -54,7 +55,6 @@ public class AIModerationClient {
     /**
      * 审核内容
      */
-    @SuppressWarnings("unchecked")
     public ModerationResult moderate(String content, String contentType) {
         if (!enabled) {
             // AI 审核未启用, 直接通过
@@ -72,13 +72,18 @@ public class AIModerationClient {
             body.put("type", contentType);
 
             HttpEntity<Map<String, Object>> request = new HttpEntity<>(body, headers);
-            ResponseEntity<Map> response = getRestTemplate().postForEntity(apiUrl, request, Map.class);
+            ResponseEntity<Map<String, Object>> response = getRestTemplate().exchange(
+                    apiUrl,
+                    HttpMethod.POST,
+                    request,
+                    new ParameterizedTypeReference<Map<String, Object>>() {});
 
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
-                Map body2 = response.getBody();
-                String decision = (String) body2.getOrDefault("decision", "APPROVED");
-                String reason = (String) body2.getOrDefault("reason", "");
-                Double confidence = (Double) body2.getOrDefault("confidence", 0.99);
+                Map<String, Object> body2 = response.getBody();
+                String decision = String.valueOf(body2.getOrDefault("decision", "APPROVED"));
+                String reason = String.valueOf(body2.getOrDefault("reason", ""));
+                Object confidenceObj = body2.getOrDefault("confidence", 0.99);
+                Double confidence = confidenceObj instanceof Number ? ((Number) confidenceObj).doubleValue() : 0.99;
                 Object categoriesObj = body2.getOrDefault("categories", Collections.emptyList());
                 String[] categories = categoriesObj instanceof List
                     ? ((List<?>) categoriesObj).stream()

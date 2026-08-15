@@ -363,4 +363,51 @@ class ActivityControllerTest {
             assertEquals(1, result.getData().getTotal());
         }
     }
+
+    // ========== 补充分支测试 ==========
+
+    @Test
+    @DisplayName("创建活动-schoolId为null时应正常创建")
+    void testCreateActivity_schoolIdNull() {
+        try (MockedStatic<SecurityUtils> ms = mockStatic(SecurityUtils.class)) {
+            ms.when(SecurityUtils::getCurrentUserId).thenReturn("user001");
+            ms.when(SecurityUtils::getCurrentSchoolId).thenReturn(null);
+            ActivityOwner owner = new ActivityOwner();
+            owner.setState(1);
+            when(activityOwnerService.getMyOwnerInfo("user001")).thenReturn(owner);
+            SignUpActivity created = new SignUpActivity();
+            created.setId("act001");
+            when(signUpService.createActivity(any(SignUpActivity.class))).thenReturn(created);
+            ActivityCreateDTO dto = new ActivityCreateDTO();
+            dto.setTitle("测试活动");
+            dto.setDeadline(LocalDateTime.now().plusDays(7));
+            dto.setQuota(100);
+            CommonResult<SignUpActivity> result = controller.createActivity(dto);
+            assertEquals(200, result.getCode());
+            assertEquals("活动创建成功", result.getMessage());
+        }
+    }
+
+    @Test
+    @DisplayName("获取报名列表-管理员应可查看")
+    void testGetParticipants_admin_success() {
+        try (MockedStatic<SecurityUtils> ms = mockStatic(SecurityUtils.class)) {
+            ms.when(SecurityUtils::getCurrentUserId).thenReturn("admin001");
+            ms.when(SecurityUtils::isAdmin).thenReturn(true);
+            SignUpActivity activity = new SignUpActivity();
+            activity.setOwnerId("user001"); // 不同用户
+            when(signUpService.getActivityDetail("act001")).thenReturn(activity);
+            Page<SignUpInfo> infoPage = new Page<>(1, 20);
+            SignUpInfo info = new SignUpInfo();
+            info.setId("si001");
+            info.setPhone("13800138000");
+            infoPage.setRecords(List.of(info));
+            infoPage.setTotal(1);
+            when(signUpService.getSignUpList("act001", 1, 20)).thenReturn(infoPage);
+            when(piiEncryptionService.maskPhone("13800138000")).thenReturn("138****8000");
+            CommonResult<?> result = controller.getParticipants("act001", 1, 20);
+            assertEquals(200, result.getCode());
+            assertNotNull(result.getData());
+        }
+    }
 }

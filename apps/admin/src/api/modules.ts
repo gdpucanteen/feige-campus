@@ -51,7 +51,7 @@ export const adminApi = {
   getAlertThresholds: () => request<Record<string, number>>({ url: '/v1/admin/monitor/thresholds' }),
   updateAlertThresholds: (data: Record<string, number>) =>
     request<Record<string, number>>({ url: '/v1/admin/monitor/thresholds', method: 'PUT', data }),
-  migratePasswords: () => request<Record<string, number>>({ url: '/v1/admin/migrate-passwords', method: 'POST' }),
+  // P0-1: 密码迁移工具已下线，删除 migratePasswords API
   // 学校管理 CRUD — 对应后端 AdminSchoolController /v1/admin/schools
   getSchools: (params?: { page?: number; pageSize?: number; keyword?: string }) =>
     request<PageResult<Record<string, unknown>>>({ url: '/v1/admin/schools', params: params as Record<string, string | number | boolean | undefined> | undefined }),
@@ -62,16 +62,16 @@ export const adminApi = {
     request<void>({ url: `/v1/admin/schools/${schoolId}`, method: 'PUT', data }),
   deleteSchool: (schoolId: number) =>
     request<void>({ url: `/v1/admin/schools/${schoolId}`, method: 'DELETE' }),
-  // 学生认证审核 — 对应后端 P4-T4.6 契约
-  // GET /v1/admin/users/verifications: 认证列表（state: 0=待审 1=已通过 2=已拒绝）
+  // 学生认证审核 — 对应后端 AdminCertificationController
+  // GET /v1/admin/certification/list: 认证列表（state: 0=待审 1=已通过 2=已拒绝）
   getVerifications: (params: { page?: number; pageSize?: number; state?: number; schoolId?: number; keyword?: string }) =>
-    request<PageResult<Record<string, unknown>>>({ url: '/v1/admin/users/verifications', params: params as Record<string, string | number | boolean | undefined> }),
-  // PUT /v1/admin/users/verifications/{id}/approve: 通过认证
+    request<PageResult<Record<string, unknown>>>({ url: '/v1/admin/certification/list', params: params as Record<string, string | number | boolean | undefined> }),
+  // POST /v1/admin/certification/{id}/approve: 通过认证
   approveVerification: (id: string) =>
-    request<void>({ url: `/v1/admin/users/verifications/${id}/approve`, method: 'PUT' }),
-  // PUT /v1/admin/users/verifications/{id}/reject: 驳回认证（含驳回原因）
+    request<void>({ url: `/v1/admin/certification/${id}/approve`, method: 'POST' }),
+  // POST /v1/admin/certification/{id}/reject: 驳回认证（含驳回原因）
   rejectVerification: (id: string, reason: string) =>
-    request<void>({ url: `/v1/admin/users/verifications/${id}/reject`, method: 'PUT', params: { reason } }),
+    request<void>({ url: `/v1/admin/certification/${id}/reject`, method: 'POST', params: { reason } }),
 }
 
 // ============ Content API ============
@@ -262,6 +262,10 @@ export const lotteryApi = {
   // 新增：管理员获取抽奖列表
   adminList: (params: { page?: number; pageSize?: number; schoolId?: number }) =>
     request<PageResult<unknown>>({ url: '/v1/admin/lottery/list', params: params as Record<string, string | number | boolean | undefined> }),
+  // 管理员强制开奖
+  adminDraw: (id: string) => request<void>({ url: `/v1/admin/lottery/${id}/draw`, method: 'POST' }),
+  // 管理员取消抽奖
+  adminCancel: (id: string) => request<void>({ url: `/v1/admin/lottery/${id}/cancel`, method: 'PUT' }),
 }
 
 // ============ Rating API ============
@@ -380,10 +384,14 @@ export const pageBuilderApi = {
 }
 
 // ============ BbsConfig Admin API ============
+// P1-架构5修复: 统一配置管理，合并 configApi 到 bbsConfigApi
 export const bbsConfigApi = {
   // 获取配置列表（带学校ID筛选）
   list: (params?: { schoolId?: number }) =>
     request<unknown[]>({ url: '/v1/common/admin/configs', params: params as Record<string, string | number | boolean | undefined> }),
+  // 获取单个配置（P1-架构5: 从 configApi 合并而来）
+  get: (configKey: string, params?: { schoolId?: number }) =>
+    request<Record<string, unknown>>({ url: `/v1/common/admin/config/${encodeURIComponent(configKey)}`, params: params as Record<string, string | number | boolean | undefined> | undefined }),
   // 保存或更新配置
   // 修复: configValue 是 JSON 字符串，可能很长，改用 request body 传输而非 URL query params，避免 URL 超长截断
   save: (data: { configKey: string; configValue: string; schoolId?: number; description?: string }) =>
@@ -429,11 +437,14 @@ export const payConfigApi = {
   test: () => request<Record<string, unknown>>({ url: '/v1/admin/pay-config/test', method: 'POST' }),
 }
 
-// ============ 系统配置 API ============
+// ============ 系统配置 API（已合并到 bbsConfigApi）============
+// P1-架构5修复: configApi 已合并到 bbsConfigApi，统一配置管理
+// 旧代码可使用 bbsConfigApi.get('__system_config') 替代 configApi.get()
+// 旧代码可使用 bbsConfigApi.save({configKey: '__system_config', ...}) 替代 configApi.save()
 export const configApi = {
-  get: () => request<Record<string, unknown>>({ url: '/v1/page-builder/published/__system_config' }),
+  get: () => bbsConfigApi.get('__system_config'),
   save: (data: Record<string, unknown>) =>
-    request({ url: '/v1/page-builder/save', method: 'POST', data: { pageKey: '__system_config', pageName: '系统配置', schema: JSON.stringify(data), pageType: 99 } }),
+    bbsConfigApi.save({ configKey: '__system_config', configValue: JSON.stringify(data), schoolId: 0, description: '系统配置' }),
 }
 
 // ============ 跑腿骑手 API ============

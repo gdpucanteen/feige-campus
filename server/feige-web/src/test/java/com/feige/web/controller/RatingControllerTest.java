@@ -186,4 +186,94 @@ class RatingControllerTest {
         assertThrows(BusinessException.class,
                 () -> controller.searchByCourseOrTeacher("数学", 1, request));
     }
+
+    // ==================== 补充分支覆盖 ====================
+
+    @Test
+    @DisplayName("获取分类列表-jwtSchoolId为null不校验跨校")
+    void testGetCategoryList_jwtNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        when(ratingService.getCategoryList(1)).thenReturn(List.of(new RatingCategory()));
+        CommonResult<List<RatingCategory>> result = controller.getCategoryList(1, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("获取分类列表-schoolId为null不校验跨校")
+    void testGetCategoryList_schoolIdNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        when(ratingService.getCategoryList(null)).thenReturn(List.of(new RatingCategory()));
+        CommonResult<List<RatingCategory>> result = controller.getCategoryList(null, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("获取评分对象列表-jwtSchoolId为null不校验跨校")
+    void testGetObjectList_jwtNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        when(ratingService.getObjectList(1, null, null)).thenReturn(List.of(new RatingObject()));
+        CommonResult<List<RatingObject>> result = controller.getObjectList(1, null, null, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("获取评分对象列表-schoolId为null不校验跨校")
+    void testGetObjectList_schoolIdNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        when(ratingService.getObjectList(null, null, null)).thenReturn(List.of(new RatingObject()));
+        CommonResult<List<RatingObject>> result = controller.getObjectList(null, null, null, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("搜索评分对象-jwtSchoolId为null不校验跨校")
+    void testSearchByCourseOrTeacher_jwtNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        when(ratingService.searchByCourseOrTeacher("数学", 1)).thenReturn(List.of(new RatingObject()));
+        CommonResult<List<RatingObject>> result = controller.searchByCourseOrTeacher("数学", 1, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("搜索评分对象-schoolId为null不校验跨校")
+    void testSearchByCourseOrTeacher_schoolIdNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        when(ratingService.searchByCourseOrTeacher("数学", null)).thenReturn(List.of(new RatingObject()));
+        CommonResult<List<RatingObject>> result = controller.searchByCourseOrTeacher("数学", null, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("删除分类-非管理员应成功(isAdmin=false)")
+    void testDeleteCategory_notAdmin() {
+        SecurityContext ctx = SecurityContextHolder.createEmptyContext();
+        ctx.setAuthentication(new UsernamePasswordAuthenticationToken(
+                "user", null, List.of(new SimpleGrantedAuthority("ROLE_USER"))));
+        SecurityContextHolder.setContext(ctx);
+
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        doNothing().when(ratingService).deleteCategory(1L, "user001", false);
+        CommonResult<Void> result = controller.deleteCategory(1L, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("删除分类-无认证信息(isAdmin=false)")
+    void testDeleteCategory_noAuth() {
+        SecurityContext ctx = SecurityContextHolder.createEmptyContext();
+        SecurityContextHolder.setContext(ctx);
+
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        doNothing().when(ratingService).deleteCategory(1L, "user001", false);
+        CommonResult<Void> result = controller.deleteCategory(1L, request);
+        assertEquals(200, result.getCode());
+    }
 }

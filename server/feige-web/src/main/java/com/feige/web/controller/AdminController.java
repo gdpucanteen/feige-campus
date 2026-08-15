@@ -7,6 +7,8 @@ import com.feige.service.domain.user.entity.User;
 import com.feige.service.domain.user.service.UserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -15,6 +17,7 @@ import org.springframework.web.bind.annotation.*;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -36,6 +39,7 @@ public class AdminController {
     private final ContentService contentService;
     private final UserService userService;
     private final StringRedisTemplate redisTemplate;
+    private final ObjectMapper objectMapper;
 
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
 
@@ -102,9 +106,11 @@ public class AdminController {
             @RequestBody Map<String, Object> payload
     ) {
         try {
-            @SuppressWarnings("unchecked")
-            var contentIds = (java.util.List<String>) payload.get("contentIds");
-            Integer state = (Integer) payload.get("state"); // 0=通过, 2=下架, 3=删除
+            // 使用 TypeReference 实现类型安全的反序列化，消除 unchecked 警告
+            List<String> contentIds = objectMapper.convertValue(
+                    payload.get("contentIds"), new TypeReference<List<String>>() {});
+            Integer state = objectMapper.convertValue(
+                    payload.get("state"), Integer.class); // 0=通过, 2=下架, 3=删除
 
             if (contentIds == null || contentIds.isEmpty() || state == null) {
                 return CommonResult.fail(400, "参数错误");

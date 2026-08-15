@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div>
     <div class="page-header">
       <h2>{{ t('举报管理') }}</h2>
@@ -8,7 +8,7 @@
           :placeholder="t('全部状态')"
           clearable
           style="width: 140px"
-          @change="loadData"
+          @change="handleFilter"
         >
           <el-option
             :label="t('待处理')"
@@ -116,7 +116,7 @@
       layout="total, sizes, prev, pager, next"
       style="margin-top: 16px; justify-content: flex-end"
       @current-change="loadData"
-      @size-change="loadData"
+      @size-change="handleFilter"
     />
   </div>
 </template>
@@ -139,6 +139,9 @@ const filters = reactive({ state: undefined as number | undefined })
 const stateTagType = (s: number) => ({ 0: 'warning', 1: 'success', 2: 'danger' } as const)[s] || 'info'
 const stateText = (s: number) => ({ 0: t('待处理'), 1: t('已通过'), 2: t('已驳回') }[s] || t('未知'))
 const informTypeText = (val: number) => ({ 0: t('垃圾广告'), 1: t('色情低俗'), 2: t('违法违规'), 3: t('人身攻击'), 4: t('其他') }[val] || t('其他'))
+
+// P1修复: 筛选/页大小变化时重置到第一页
+const handleFilter = () => { page.value = 1; loadData() }
 
 const loadData = async () => {
   loading.value = true

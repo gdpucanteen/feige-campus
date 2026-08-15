@@ -125,7 +125,9 @@ public class CozeServiceImpl implements CozeService {
             log.error("Coze对话异常: userId={}, err={}", userId, e.getMessage(), e);
             try {
                 emitter.send(SseEmitter.event().data("AI对话出现异常，请稍后再试"));
-            } catch (Exception ignored) {}
+            } catch (Exception sendEx) {
+                log.warn("Coze SSE发送异常消息失败: userId={}", userId, sendEx);
+            }
             // S5修复: 不向客户端泄露堆栈，用 complete() 代替 completeWithError(e)
             emitter.complete();
         }

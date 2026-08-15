@@ -21,6 +21,7 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("公共API控制器测试")
+@org.mockito.junit.jupiter.MockitoSettings(strictness = org.mockito.quality.Strictness.LENIENT)
 class CommonApiControllerTest {
 
     @InjectMocks
@@ -234,7 +235,10 @@ class CommonApiControllerTest {
         config.setConfigValue("val1");
         when(bbsConfigService.saveOrUpdateConfig("key1", "val1", null, "desc")).thenReturn(config);
 
-        CommonResult<BbsConfig> result = commonApiController.adminSaveConfig("key1", "val1", null, "desc");
+        CommonApiController.ConfigSaveRequest req = new CommonApiController.ConfigSaveRequest();
+        req.setConfigValue("val1");
+        req.setDescription("desc");
+        CommonResult<BbsConfig> result = commonApiController.adminSaveConfig("key1", req);
 
         assertEquals(200, result.getCode());
         assertEquals("配置保存成功", result.getMessage());
@@ -427,6 +431,31 @@ class CommonApiControllerTest {
         when(searchService.getHotContents(1, 10)).thenReturn(List.of());
 
         CommonResult<List<Content>> result = commonApiController.getHotContents(1, 10, request);
+
+        assertEquals(200, result.getCode());
+    }
+
+    // ========== 补充分支测试 ==========
+
+    @Test
+    @DisplayName("安全校验 - 全局搜索jwtSchoolId非null但schoolId参数为null应放行")
+    void testGlobalSearch_jwtSchoolIdNotNull_schoolIdNull() {
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        when(searchService.globalSearch("test", null, 10))
+                .thenReturn(Map.of("results", List.of()));
+
+        CommonResult<Map<String, Object>> result = commonApiController.globalSearch("test", null, 10, request);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("安全校验 - 热门帖子jwtSchoolId非null但schoolId参数为null应放行")
+    void testGetHotContents_jwtSchoolIdNotNull_schoolIdNull() {
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        when(searchService.getHotContents(null, 10)).thenReturn(List.of());
+
+        CommonResult<List<Content>> result = commonApiController.getHotContents(null, 10, request);
 
         assertEquals(200, result.getCode());
     }

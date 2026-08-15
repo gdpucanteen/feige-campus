@@ -17,22 +17,23 @@ vi.mock('./core', () => ({
   },
 }))
 
-// Mock @/stores/auth（core.ts 内部动态 import 使用）
-vi.mock('@/stores/auth', () => ({
-  useAuthStore: () => ({
-    accessToken: 'test-token',
-    refreshToken: 'test-refresh',
-    schoolId: 1,
+// Mock ./auth-di（P3-12修复: core.ts 不再动态 import auth store）
+vi.mock('./auth-di', () => ({
+  getAuthProvider: () => ({
+    getAccessToken: () => 'test-token',
+    getRefreshToken: () => 'test-refresh',
+    getSchoolId: () => 1,
     setAccessToken: vi.fn(),
+    setRefreshToken: vi.fn(),
     logout: vi.fn(),
   }),
+  onCacheClear: () => () => { /* cleanup noop */ },
 }))
 
 // Mock @tarojs/taro（oss.ts 直接使用 Taro.uploadFile）
 vi.mock('@tarojs/taro', () => ({
   default: {
     uploadFile: vi.fn(),
-    eventCenter: { on: vi.fn(), trigger: vi.fn() },
     request: vi.fn(),
   },
 }))

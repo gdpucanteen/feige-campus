@@ -296,12 +296,12 @@ describe('Admin API 模块补充测试', () => {
   describe('configApi', () => {
     it('get 应发起 GET', async () => {
       await configApi.get()
-      expect(requestMock).toHaveBeenCalledWith({ url: '/v1/page-builder/published/__system_config' })
+      expect(requestMock).toHaveBeenCalledWith({ url: '/v1/common/admin/config/__system_config' })
     })
 
-    it('save 应发起 POST', async () => {
+    it('save 应发起 PUT', async () => {
       await configApi.save({ key: 'value' })
-      expect(requestMock.mock.calls[0][0].method).toBe('POST')
+      expect(requestMock.mock.calls[0][0].method).toBe('PUT')
     })
   })
 

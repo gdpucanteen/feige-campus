@@ -99,6 +99,8 @@ const loadComments = async (isLoadMore = false) => {
     }
     hasMore.value = items.length >= 20
   } catch (e) {
+    // P1修复: 加载更多失败时回退页码，防止跳页丢数据
+    if (isLoadMore && page.value > 1) page.value--
     Taro.showToast({ title: e instanceof Error ? e.message : t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false

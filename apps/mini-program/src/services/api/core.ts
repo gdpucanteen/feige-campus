@@ -12,6 +12,7 @@
  *  - MP-006: 网络错误自动重试 2 次 + 指数退避
  */
 import Taro from '@tarojs/taro'
+import { getAuthProvider, onCacheClear } from './auth-di'
 
 // ============ MP-001: 构建时强制校验 TARO_APP_API ============
 // 生产环境必须通过 config/prod.ts defineConstants 注入 TARO_APP_API
@@ -106,14 +107,8 @@ const requestCache = new LruCache<string, CacheEntry>()
 // 性能优化: 请求去重（同时多个相同请求合并为一个）
 const pendingRequests = new Map<string, Promise<unknown>>()
 
-// 修复: 登出时清除缓存，防止跨用户数据泄漏
-Taro.eventCenter.on('auth:logout', () => {
-  requestCache.clear()
-  pendingRequests.clear()
-})
-
-// 修复Bug#29: 新用户登录时也清除缓存，防止上一个用户的缓存数据泄漏给新用户
-Taro.eventCenter.on('auth:login', () => {
+// P3-12修复: 通过 auth-di 替代 Taro.eventCenter 事件中心和动态 import
+onCacheClear(() => {
   requestCache.clear()
   pendingRequests.clear()
 })
@@ -148,14 +143,8 @@ function enqueue(): Promise<void> {
 }
 function dequeue() { activeCount--; const next = requestQueue.shift(); if (next) next() }
 
-// ============ MP-002: 缓存动态 import 结果到模块级变量 ============
-let _authStoreModule: typeof import('@/stores/auth') | null = null
-async function getAuthStore() {
-  if (!_authStoreModule) {
-    _authStoreModule = await import('@/stores/auth')
-  }
-  return _authStoreModule.useAuthStore()
-}
+// ============ P3-12修复: 通过 auth-di 获取认证状态（替代动态 import） ============
+// auth store 的状态通过 getAuthProvider() 获取，无需动态 import
 
 // Token 管理（延迟导入 store 避免循环依赖）
 let isRefreshing = false
@@ -210,8 +199,8 @@ export async function request<T = unknown>(config: {
   // 性能优化: GET请求缓存检查
   // 修复: 缓存 key 纳入 schoolId，防止跨校数据串读
   // MP-002: 使用缓存的 auth store 获取 schoolId
-  const _auth = await getAuthStore()
-  const schoolIdKey = _auth.schoolId || 0
+  const _auth = getAuthProvider()
+  const schoolIdKey = _auth.getSchoolId() || 0
   if (method === 'GET' && !config.skipCache) {
     const cacheTtl = getCacheTtl(config.url)
     // MP-003: TTL 为 0 的接口不缓存
@@ -231,9 +220,9 @@ export async function request<T = unknown>(config: {
 
   await enqueue()
   try {
-    const auth = await getAuthStore()
+    const auth = getAuthProvider()
     const header: Record<string, string> = { 'Content-Type': 'application/json', ...config.header }
-    if (auth.accessToken) header['Authorization'] = `Bearer ${auth.accessToken}`
+    if (auth.getAccessToken()) header['Authorization'] = `Bearer ${auth.getAccessToken()}`
     // i18n: 发送用户语言偏好给后端
     try {
       const lang = Taro.getStorageSync('lang')
@@ -257,7 +246,12 @@ export async function request<T = unknown>(config: {
             timeout,
           })
 
-          if (res.statusCode === 401 && auth.refreshToken) {
+          // P1修复: 401/403 分支细化 — 403（封禁/无权限）不尝试刷新，直接抛错
+          if (res.statusCode === 403) {
+            throw new ApiError(403, '无权限访问')
+          }
+
+          if (res.statusCode === 401 && auth.getRefreshToken()) {
             // 修复: 并发 401 请求通过队列等待刷新完成
             if (isRefreshing) {
               // 已有刷新在进行，加入队列等待
@@ -281,13 +275,17 @@ export async function request<T = unknown>(config: {
             // 发起刷新
             isRefreshing = true
             try {
-              const refreshRes = await Taro.request<{ data: { accessToken: string } }>({
+              const refreshRes = await Taro.request<{ data: { accessToken: string; refreshToken?: string } }>({
                 url: `${BASE_URL}/v1/auth/refresh`, method: 'POST',
-                data: { refreshToken: auth.refreshToken }, header: { 'Content-Type': 'application/json' },
+                data: { refreshToken: auth.getRefreshToken() }, header: { 'Content-Type': 'application/json' },
               })
               if (refreshRes.statusCode === 200 && refreshRes.data?.data?.accessToken) {
                 const newToken = refreshRes.data.data.accessToken
                 auth.setAccessToken(newToken)
+                // P1修复: 保存轮换后的新 refreshToken，旧 token 已失效
+                if (refreshRes.data.data.refreshToken) {
+                  auth.setRefreshToken(refreshRes.data.data.refreshToken)
+                }
                 header['Authorization'] = `Bearer ${newToken}`
 
                 // 通知所有排队请求
@@ -304,17 +302,24 @@ export async function request<T = unknown>(config: {
                 if (result.code !== 200) throw new ApiError(result.code, result.message)
                 return result.data
               }
+              // P1修复: 细化刷新失败分支 — 刷新失败一律触发 logout
+              // 无论 refresh endpoint 返回 401/403（token失效）还是 5xx（服务异常），
+              // 用户都无法继续操作，必须重新登录
+              while (refreshWaitQueue.length > 0) {
+                const resolve = refreshWaitQueue.shift()!
+                resolve(null)
+              }
+              auth.logout()
+              Taro.reLaunch({ url: '/pages/login/index' })
+              throw new ApiError(401, '登录已过期，请重新登录')
             } finally {
               isRefreshing = false
             }
-            // 刷新失败，通知所有排队请求
-            while (refreshWaitQueue.length > 0) {
-              const resolve = refreshWaitQueue.shift()!
-              resolve(null)
-            }
+          } else if (res.statusCode === 401) {
+            // P1修复: 401 但无 refreshToken — 引导用户重新登录
             auth.logout()
             Taro.reLaunch({ url: '/pages/login/index' })
-            throw new ApiError(401, '登录已过期，请重新登录')
+            throw new ApiError(401, '请先登录')
           }
 
           if (res.statusCode >= 400) throw new ApiError(res.statusCode, `网络错误: ${res.statusCode}`)

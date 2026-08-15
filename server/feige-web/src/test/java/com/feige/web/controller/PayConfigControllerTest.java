@@ -21,7 +21,6 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 @DisplayName("支付配置管理控制器测试")
-@SuppressWarnings({"unchecked", "varargs"})
 class PayConfigControllerTest {
 
     @InjectMocks

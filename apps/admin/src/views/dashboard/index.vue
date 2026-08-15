@@ -3,15 +3,30 @@
     v-loading="dashboardLoading"
     class="dashboard"
   >
+    <!-- P1修复: 错误状态展示 + 重试按钮 -->
+    <el-result
+      v-if="dashboardError"
+      icon="warning"
+      :title="t('admin.dashboard.loadFailed')"
+      :sub-title="dashboardError"
+    >
+      <template #extra>
+        <el-button
+          type="primary"
+          @click="loadDashboard"
+        >{{ t('admin.dashboard.retry') }}</el-button>
+      </template>
+    </el-result>
+    <template v-else>
     <div class="dashboard-header">
-      <h2>{{ t('数据看板') }}</h2>
+      <h2>{{ t('admin.dashboard.title') }}</h2>
       <el-space>
         <el-date-picker
           v-model="dateRange"
           type="daterange"
-          :range-separator="t('至')"
-          :start-placeholder="t('开始日期')"
-          :end-placeholder="t('结束日期')"
+          :range-separator="t('admin.dashboard.to')"
+          :start-placeholder="t('admin.dashboard.startDate')"
+          :end-placeholder="t('admin.dashboard.endDate')"
           value-format="YYYY-MM-DD"
           @change="handleDateChange"
         />
@@ -19,7 +34,7 @@
           type="primary"
           :icon="Download"
           @click="handleExport"
-        >{{ t('导出报表') }}</el-button>
+        >{{ t('admin.dashboard.exportReport') }}</el-button>
       </el-space>
     </div>
 
@@ -74,7 +89,7 @@
         :lg="16"
       >
         <el-card shadow="hover">
-          <template #header>{{ t('近7天趋势') }}</template>
+          <template #header>{{ t('admin.dashboard.trend7days') }}</template>
           <v-chart
             :option="trendOption"
             style="height: 320px"
@@ -87,7 +102,7 @@
         :lg="8"
       >
         <el-card shadow="hover">
-          <template #header>{{ t('板块分布') }}</template>
+          <template #header>{{ t('admin.dashboard.plateDist') }}</template>
           <v-chart
             :option="pieOption"
             style="height: 320px"
@@ -102,7 +117,7 @@
       shadow="hover"
       style="margin-top: 16px"
     >
-      <template #header>{{ t('最新帖子') }}</template>
+      <template #header>{{ t('admin.dashboard.latestPosts') }}</template>
       <el-table
         :data="latestContents"
         size="default"
@@ -110,34 +125,34 @@
       >
         <el-table-column
           prop="title"
-          :label="t('标题')"
+          :label="t('admin.dashboard.title_')"
           min-width="200"
           show-overflow-tooltip
         />
         <el-table-column
           prop="plateName"
-          :label="t('板块')"
+          :label="t('admin.dashboard.plate')"
           width="120"
         />
         <el-table-column
           prop="nickName"
-          :label="t('作者')"
+          :label="t('admin.dashboard.author')"
           width="120"
         />
         <el-table-column
           prop="upNum"
-          :label="t('点赞')"
+          :label="t('admin.dashboard.upvote')"
           width="80"
           sortable
         />
         <el-table-column
           prop="commentNum"
-          :label="t('评论')"
+          :label="t('admin.dashboard.comment')"
           width="80"
           sortable
         />
         <el-table-column
-          :label="t('状态')"
+          :label="t('admin.dashboard.status')"
           width="100"
         >
           <template #default="{ row }">
@@ -148,11 +163,12 @@
         </el-table-column>
         <el-table-column
           prop="createTime"
-          :label="t('发布时间')"
+          :label="t('admin.dashboard.publishTime')"
           width="180"
         />
       </el-table>
     </el-card>
+    </template>
   </div>
 </template>
 
@@ -174,7 +190,9 @@ use([CanvasRenderer, LineChart, PieChart, GridComponent, TooltipComponent, Legen
 
 const dateRange = ref<[string, string] | null>(null)
 const dashboardLoading = ref(false)
-const statsData = ref<Record<string, number>>({})
+// P1修复: 添加错误状态和重试机制
+const dashboardError = ref<string | null>(null)
+const statsData = ref<Record<string, number | string>>({})
 const trendData = ref<{ dates: string[]; posts: number[]; comments: number[]; newUsers: number[] }>({
   dates: [], posts: [], comments: [], newUsers: [],
 })
@@ -182,22 +200,22 @@ const latestContents = ref<TableRecord[]>([])
 const plateDist = ref<{ plateId: string; plateName: string; count: number }[]>([])
 
 const stats = computed(() => [
-  { title: t('日活用户'), value: statsData.value.dau ?? 0, suffix: t('人'), color: '#4f46e5', icon: User },
-  { title: t('今日发帖'), value: statsData.value.todayPosts ?? 0, suffix: t('帖'), color: '#06b6d4', icon: Document },
-  { title: t('今日评论'), value: statsData.value.todayComments ?? 0, suffix: t('条'), color: '#10b981', icon: ChatDotRound },
-  { title: t('今日交易'), value: statsData.value.todayRevenue ?? 0, suffix: t('元'), color: '#f59e0b', icon: Money },
+  { title: t('admin.dashboard.dau'), value: statsData.value.dau ?? 0, suffix: t('admin.dashboard.unitPerson'), color: '#4f46e5', icon: User },
+  { title: t('admin.dashboard.todayPosts'), value: statsData.value.todayPosts ?? 0, suffix: t('admin.dashboard.unitPost'), color: '#06b6d4', icon: Document },
+  { title: t('admin.dashboard.todayComments'), value: statsData.value.todayComments ?? 0, suffix: t('admin.dashboard.unitComment'), color: '#10b981', icon: ChatDotRound },
+  { title: t('admin.dashboard.todayRevenue'), value: statsData.value.todayRevenue ?? 0, suffix: t('admin.dashboard.unitYuan'), color: '#f59e0b', icon: Money },
 ])
 
 const trendOption = computed(() => ({
   tooltip: { trigger: 'axis' },
-  legend: { data: ['发帖数', '评论数', '新用户'] },
+  legend: { data: [t('admin.dashboard.postsCount'), t('admin.dashboard.commentsCount'), t('admin.dashboard.newUsers')] },
   grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
-  xAxis: { type: 'category', boundaryGap: false, data: trendData.value.dates.length ? trendData.value.dates : ['周一','周二','周三','周四','周五','周六','周日'] },
+  xAxis: { type: 'category', boundaryGap: false, data: trendData.value.dates.length ? trendData.value.dates : [t('admin.dashboard.mon'),t('admin.dashboard.tue'),t('admin.dashboard.wed'),t('admin.dashboard.thu'),t('admin.dashboard.fri'),t('admin.dashboard.sat'),t('admin.dashboard.sun')] },
   yAxis: { type: 'value' },
   series: [
-    { name: t('发帖数'), type: 'line', smooth: true, data: trendData.value.posts.length ? trendData.value.posts : [0,0,0,0,0,0,0], areaStyle: { opacity: 0.3 }, itemStyle: { color: '#4f46e5' } },
-    { name: t('评论数'), type: 'line', smooth: true, data: trendData.value.comments.length ? trendData.value.comments : [0,0,0,0,0,0,0], areaStyle: { opacity: 0.3 }, itemStyle: { color: '#06b6d4' } },
-    { name: t('新用户'), type: 'line', smooth: true, data: trendData.value.newUsers.length ? trendData.value.newUsers : [0,0,0,0,0,0,0], areaStyle: { opacity: 0.3 }, itemStyle: { color: '#10b981' } },
+    { name: t('admin.dashboard.postsCount'), type: 'line', smooth: true, data: trendData.value.posts.length ? trendData.value.posts : [0,0,0,0,0,0,0], areaStyle: { opacity: 0.3 }, itemStyle: { color: '#4f46e5' } },
+    { name: t('admin.dashboard.commentsCount'), type: 'line', smooth: true, data: trendData.value.comments.length ? trendData.value.comments : [0,0,0,0,0,0,0], areaStyle: { opacity: 0.3 }, itemStyle: { color: '#06b6d4' } },
+    { name: t('admin.dashboard.newUsers'), type: 'line', smooth: true, data: trendData.value.newUsers.length ? trendData.value.newUsers : [0,0,0,0,0,0,0], areaStyle: { opacity: 0.3 }, itemStyle: { color: '#10b981' } },
   ],
 }))
 
@@ -213,26 +231,26 @@ const pieOption = computed(() => ({
     emphasis: { label: { show: true, fontSize: 18, fontWeight: 'bold' } },
     data: plateDist.value.length > 0
       ? plateDist.value.map((item, i) => ({ value: item.count, name: item.plateName, itemStyle: { color: pieColors[i % pieColors.length] } }))
-      : [{ value: 0, name: t('暂无数据') }],
+      : [{ value: 0, name: t('admin.dashboard.noData') }],
   }],
 }))
 
 const stateTagType = (state: number) => ({ 0: 'success', 1: 'warning', 2: 'danger', 3: 'info' } as const)[state] || 'info'
-const stateText = (state: number) => ({ 0: t('正常'), 1: t('折叠'), 2: t('下架'), 3: t('待审') }[state] || t('未知'))
+const stateText = (state: number) => ({ 0: t('admin.dashboard.stateNormal'), 1: t('admin.dashboard.stateFolded'), 2: t('admin.dashboard.stateOffline'), 3: t('admin.dashboard.statePending') }[state] || t('admin.dashboard.stateUnknown'))
 
 // A22修复: 实现CSV导出功能
 const handleExport = () => {
   const rows: string[][] = []
-  rows.push(['指标', '值'])
+  rows.push([t('admin.dashboard.indicator'), t('admin.dashboard.value')])
   stats.value.forEach(s => rows.push([s.title, String(s.value)]))
   rows.push([])
-  rows.push(['日期', '发帖数', '评论数', '新用户'])
+  rows.push([t('admin.dashboard.date'), t('admin.dashboard.postsCount'), t('admin.dashboard.commentsCount'), t('admin.dashboard.newUsers')])
   const dates = trendData.value.dates
   for (let i = 0; i < dates.length; i++) {
     rows.push([dates[i], String(trendData.value.posts[i] || 0), String(trendData.value.comments[i] || 0), String(trendData.value.newUsers[i] || 0)])
   }
   rows.push([])
-  rows.push(['板块', '帖子数'])
+  rows.push([t('admin.dashboard.plate'), t('admin.dashboard.postCount')])
   plateDist.value.forEach(p => rows.push([p.plateName, String(p.count)]))
 
   const csv = '\uFEFF' + rows.map(r => r.map(c => `"${c.replace(/"/g, '""')}"`).join(',')).join('\n')
@@ -242,22 +260,26 @@ const handleExport = () => {
   link.download = `dashboard_${new Date().toISOString().slice(0, 10)}.csv`
   link.click()
   URL.revokeObjectURL(link.href)
-  ElMessage.success(t('导出成功'))
+  ElMessage.success(t('admin.dashboard.exportSuccess'))
 }
 
 // A7修复: 日期范围变化时重新加载统计数据
+// P1修复: 失败时展示错误提示而非仅 console.warn
 const handleDateChange = async (val: [string, string] | null) => {
   if (!val) return
   try {
     const res = await adminApi.getDashboardStats({ startDate: val[0], endDate: val[1] })
     if (res) statsData.value = res
   } catch (e) {
-    console.warn('按日期加载统计失败', e)
+    ElMessage.error(t('admin.dashboard.loadByDateFailed'))
+    console.error('按日期加载统计失败:', e)
   }
 }
 
-onMounted(async () => {
+// P1修复: 提取加载函数以便重试
+const loadDashboard = async () => {
   dashboardLoading.value = true
+  dashboardError.value = null
   // H1修复: 使用 Promise.allSettled 替代 Promise.all，单个接口失败不影响其他数据加载
   const [statsRes, trendRes, distRes] = await Promise.allSettled([
     adminApi.getDashboardStats(),
@@ -265,20 +287,43 @@ onMounted(async () => {
     adminApi.getPlateDistribution(),
   ])
 
-  if (statsRes.status === 'fulfilled') statsData.value = statsRes.value
-  if (trendRes.status === 'fulfilled') trendData.value = trendRes.value
-  if (distRes.status === 'fulfilled') plateDist.value = distRes.value || []
+  let failedCount = 0
+  if (statsRes.status === 'fulfilled') {
+    statsData.value = statsRes.value
+  } else {
+    failedCount++
+  }
+  if (trendRes.status === 'fulfilled') {
+    trendData.value = trendRes.value
+  } else {
+    failedCount++
+  }
+  if (distRes.status === 'fulfilled') {
+    plateDist.value = distRes.value || []
+  } else {
+    failedCount++
+  }
+
+  // P1修复: 全部失败时展示错误状态和重试按钮
+  if (failedCount === 3) {
+    dashboardError.value = t('admin.dashboard.networkError')
+    dashboardLoading.value = false
+    return
+  }
 
   // 加载最新帖子（独立 try-catch，不阻塞仪表盘渲染）
   try {
     const contentsRes = await adminApi.getContents({ page: 1, pageSize: 5 })
     latestContents.value = contentsRes.list
   } catch (e) {
-    console.warn('最新帖子加载失败', e)
+    console.error('最新帖子加载失败:', e)
+    // 不展示全局错误，只是帖子区域为空
   } finally {
     dashboardLoading.value = false
   }
-})
+}
+
+onMounted(loadDashboard)
 </script>
 
 <style scoped>

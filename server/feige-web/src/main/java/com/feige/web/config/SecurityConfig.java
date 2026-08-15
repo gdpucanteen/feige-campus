@@ -48,7 +48,6 @@ public class SecurityConfig {
     private String activeProfile;
 
     @Bean
-    @SuppressWarnings("java:S4502") // JWT无状态API不需要CSRF保护，认证通过Authorization Header
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
             .csrf(csrf -> csrf.disable())
@@ -86,6 +85,8 @@ public class SecurityConfig {
                 .requestMatchers("/v1/payment/paySuccess").permitAll()
                 .requestMatchers("/v1/payment/refundSuccess").permitAll()
                 .requestMatchers("/v1/payment/transferSuccess").permitAll()
+                // P0修复: 虚拟支付回调端点也需permitAll，否则微信回调被401拒绝
+                .requestMatchers("/v1/payment/virtual/callback").permitAll()
                 // 内部API（仅限集群内Feign调用，外部不可达）
                 .requestMatchers("/api/internal/**").denyAll()
                 // ============ 其余所有请求通过@PublicApi注解判断 ============

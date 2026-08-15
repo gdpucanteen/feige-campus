@@ -1,5 +1,6 @@
 package com.feige.web.ws;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -62,13 +63,14 @@ public class RemindWebSocketHandler extends TextWebSocketHandler {
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     protected void handleTextMessage(WebSocketSession session, TextMessage message) {
         String userId = (String) session.getAttributes().get("userId");
         if (userId == null) return;
 
         try {
-            Map<String, Object> msg = objectMapper.readValue(message.getPayload(), Map.class);
+            // 使用 TypeReference 实现类型安全的反序列化，消除 unchecked 警告
+            Map<String, Object> msg = objectMapper.readValue(message.getPayload(),
+                    new TypeReference<Map<String, Object>>() {});
             String type = (String) msg.get("type");
 
             if ("markRead".equals(type)) {

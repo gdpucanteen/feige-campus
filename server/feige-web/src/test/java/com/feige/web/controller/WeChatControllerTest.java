@@ -26,7 +26,6 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 @DisplayName("微信功能控制器测试")
-@SuppressWarnings("unchecked")
 class WeChatControllerTest {
 
     @InjectMocks
@@ -247,5 +246,67 @@ class WeChatControllerTest {
         verify(response).setContentType("image/png");
         // 验证缓存key中包含了默认首页路径
         verify(valueOps).set(contains("pages/index/index"), anyString(), any());
+    }
+
+    // ========== 补充分支测试 ==========
+
+    @Test
+    @DisplayName("小程序码-contentType为null时应正常返回图片")
+    void testGetWxacode_nullContentType_success() throws Exception {
+        ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.get(anyString())).thenReturn(null);
+        when(weChatSubscribeService.getAccessToken()).thenReturn("token001");
+
+        // contentType 为 null（new HttpHeaders() 默认无 Content-Type）
+        ResponseEntity<byte[]> resp = new ResponseEntity<>("fake-png".getBytes(), new HttpHeaders(), HttpStatus.OK);
+        when(restTemplate.postForEntity(anyString(), any(), eq(byte[].class))).thenReturn(resp);
+
+        ServletOutputStream sos = mock(ServletOutputStream.class);
+        when(response.getOutputStream()).thenReturn(sos);
+
+        weChatController.getWxacode("scene1", "pages/index/index", 430, response);
+
+        // contentType 为 null 时，toString() 返回空字符串，不包含 application/json
+        // imageBytes 不为空，所以会正常缓存和返回图片
+        verify(response).setContentType("image/png");
+        verify(sos).write(any(byte[].class));
+        verify(valueOps).set(anyString(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("小程序码-响应body为null但contentType为image/png应抛出异常")
+    void testGetWxacode_nullBody_throwsException() {
+        ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.get(anyString())).thenReturn(null);
+        when(weChatSubscribeService.getAccessToken()).thenReturn("token001");
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.IMAGE_PNG);
+        ResponseEntity<byte[]> resp = new ResponseEntity<>(null, headers, HttpStatus.OK);
+        when(restTemplate.postForEntity(anyString(), any(), eq(byte[].class))).thenReturn(resp);
+
+        BusinessException ex = assertThrows(BusinessException.class, () ->
+                weChatController.getWxacode("scene1", "pages/index/index", 430, response));
+        assertTrue(ex.getMessage().contains("返回数据为空"));
+    }
+
+    @Test
+    @DisplayName("小程序码-微信API返回JSON错误且body为null")
+    void testGetWxacode_jsonError_nullBody_throwsException() {
+        ValueOperations<String, String> valueOps = mock(ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.get(anyString())).thenReturn(null);
+        when(weChatSubscribeService.getAccessToken()).thenReturn("token001");
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        ResponseEntity<byte[]> resp = new ResponseEntity<>(null, headers, HttpStatus.OK);
+        when(restTemplate.postForEntity(anyString(), any(), eq(byte[].class))).thenReturn(resp);
+
+        BusinessException ex = assertThrows(BusinessException.class, () ->
+                weChatController.getWxacode("scene1", "pages/index/index", 430, response));
+        assertTrue(ex.getMessage().contains("生成小程序码失败"));
     }
 }

@@ -43,6 +43,26 @@ export type BlockType =
   | 'tag-cloud'
   | 'gradient-header'
   | 'qrcode-display'
+  // business 组件 — 补齐 19 个缺失业务组件
+  | 'errand-list'
+  | 'lottery-wheel'
+  | 'clock-in-calendar'
+  | 'rating-card'
+  | 'reward-list'
+  | 'exchange-grid'
+  | 'wallet-card'
+  | 'sign-calendar'
+  | 'seven-day-entry'
+  | 'vip-card'
+  | 'invite-poster'
+  | 'schedule-table'
+  | 'plate-grid'
+  | 'chat-entry'
+  | 'ai-chat-entry'
+  | 'rider-ranking'
+  | 'secondhand-list'
+  | 'party-list'
+  | 'activity-signup-list'
 
 /** 通用 Block 外层 wrapper props */
 export interface WrapperProps {
@@ -510,6 +530,160 @@ export interface QrcodeDisplayBlockProps extends WrapperProps {
   showTitle?: boolean
   showDesc?: boolean
   paddingTop?: number
+}
+
+// ==================== Business 组件 Props（补齐 19 个） ====================
+
+/** 跑腿订单列表组件 */
+export interface ErrandListBlockProps extends WrapperProps {
+  pageSize?: number
+  orderKind?: string
+  showCost?: boolean
+  showPublisher?: boolean
+  layout?: 'list' | 'card'
+}
+
+/** 抽奖转盘组件 */
+export interface LotteryWheelBlockProps extends WrapperProps {
+  title?: string
+  contentId?: string
+  mode?: 'grid' | 'wheel'
+  participantCount?: number
+  winnerCount?: number
+  state?: number
+}
+
+/** 打卡日历组件 */
+export interface ClockInCalendarBlockProps extends WrapperProps {
+  activityId?: string
+  continuousDays?: number
+  monthView?: boolean
+  accentColor?: string
+}
+
+/** 评分卡片组件 */
+export interface RatingCardBlockProps extends WrapperProps {
+  categoryId?: string
+  pageSize?: number
+  showScore?: boolean
+  showCount?: boolean
+  columns?: number
+}
+
+/** 悬赏任务列表组件 */
+export interface RewardListBlockProps extends WrapperProps {
+  pageSize?: number
+  showAmount?: boolean
+  showStatus?: boolean
+  layout?: 'list' | 'card'
+}
+
+/** 积分兑换商品组件 */
+export interface ExchangeGridBlockProps extends WrapperProps {
+  pageSize?: number
+  columns?: number
+  showPrice?: boolean
+  showStock?: boolean
+}
+
+/** 钱包余额卡片组件 */
+export interface WalletCardBlockProps extends WrapperProps {
+  showBalance?: boolean
+  showIncome?: boolean
+  showWithdraw?: boolean
+  accentColor?: string
+}
+
+/** 签到日历组件 */
+export interface SignCalendarBlockProps extends WrapperProps {
+  continuousDays?: number
+  totalDays?: number
+  accentColor?: string
+}
+
+/** 七日情侣入口组件 */
+export interface SevenDayEntryBlockProps extends WrapperProps {
+  title?: string
+  desc?: string
+  matchState?: number
+  accentColor?: string
+}
+
+/** 会员卡片组件 */
+export interface VipCardBlockProps extends WrapperProps {
+  level?: number
+  expireTime?: string
+  showBenefits?: boolean
+  accentColor?: string
+}
+
+/** 邀请海报组件 */
+export interface InvitePosterBlockProps extends WrapperProps {
+  inviteCode?: string
+  showQrcode?: boolean
+  showShare?: boolean
+  accentColor?: string
+}
+
+/** 课程表展示组件 */
+export interface ScheduleTableBlockProps extends WrapperProps {
+  weekStart?: number
+  showEmpty?: boolean
+  accentColor?: string
+}
+
+/** 板块列表组件 */
+export interface PlateGridBlockProps extends WrapperProps {
+  columns?: number
+  showPostNum?: boolean
+  showJoinBtn?: boolean
+}
+
+/** 私信入口组件 */
+export interface ChatEntryBlockProps extends WrapperProps {
+  unreadCount?: number
+  previewText?: string
+  showAvatar?: boolean
+}
+
+/** AI聊天入口组件 */
+export interface AiChatEntryBlockProps extends WrapperProps {
+  title?: string
+  desc?: string
+  tokenBalance?: number
+  accentColor?: string
+}
+
+/** 骑手收益排行组件 */
+export interface RiderRankingBlockProps extends WrapperProps {
+  title?: string
+  limit?: number
+  showAvatar?: boolean
+  showIncome?: boolean
+}
+
+/** 二手动态列表组件 */
+export interface SecondhandListBlockProps extends WrapperProps {
+  pageSize?: number
+  columns?: number
+  showPrice?: boolean
+  showSeller?: boolean
+}
+
+/** 组局列表组件 */
+export interface PartyListBlockProps extends WrapperProps {
+  pageSize?: number
+  layout?: 'list' | 'card'
+  showJoinNum?: boolean
+  showPublisher?: boolean
+}
+
+/** 活动报名列表组件 */
+export interface ActivitySignupListBlockProps extends WrapperProps {
+  pageSize?: number
+  layout?: 'card' | 'list'
+  showState?: boolean
+  showJoinBtn?: boolean
 }
 
 /** 通用 Block 数据结构 */

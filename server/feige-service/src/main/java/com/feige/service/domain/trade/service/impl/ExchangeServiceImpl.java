@@ -4,8 +4,6 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.feige.common.event.DomainEventPublisher;
-import com.feige.common.event.ScoreRedeemEvent;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import com.feige.service.domain.trade.entity.ExchangeItem;
@@ -29,7 +27,7 @@ import java.time.LocalDateTime;
  * 2. 校验库存 > 0
  * 3. 校验用户兑换次数 < limitPerUser
  * 4. CAS原子扣减库存 (WHERE stock > 0)
- * 5. 发布积分兑换事件 (ScoreRedeemEvent) — ARCH-006: 解耦 ScoreRecordService
+ * 5. 同步事务内扣减积分 — P1修复: 从异步事件改为同步调用，确保同一事务一致性
  * 6. 写兑换记录
  */
 @Slf4j
@@ -39,9 +37,7 @@ public class ExchangeServiceImpl extends ServiceImpl<ExchangeItemMapper, Exchang
 
     private final ExchangeItemMapper exchangeItemMapper;
     private final ExchangeRecordMapper exchangeRecordMapper;
-    // ARCH-006: 移除 ScoreRecordService 直接依赖，改用领域事件解耦
-    private final DomainEventPublisher eventPublisher;
-    // BUG-P2-19修复: 引入ScoreRecordService用于兑换前校验积分余额
+    // P1修复: 直接依赖 ScoreRecordService，同步事务内扣减积分，不再使用异步事件
     private final com.feige.service.domain.social.service.ScoreRecordService scoreRecordService;
 
     @Override
@@ -99,9 +95,10 @@ public class ExchangeServiceImpl extends ServiceImpl<ExchangeItemMapper, Exchang
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "库存不足（并发兑换失败）");
         }
 
-        // 5. ARCH-006: 发布积分兑换事件，由 ScoreRecordService 监听执行扣减
-        eventPublisher.publish(new ScoreRedeemEvent(userId, item.getPointsRequired(),
-                "兑换商品: " + item.getName(), String.valueOf(itemId), "EXCHANGE"));
+        // 5. P1修复: 同步事务内扣减积分（而非异步事件），确保库存和积分在同一事务内一致
+        // 如果积分扣减失败，库存CAS也会回滚
+        scoreRecordService.redeemScore(userId, item.getPointsRequired(),
+                "兑换商品: " + item.getName());
 
         // 6. 写兑换记录
         ExchangeRecord record = new ExchangeRecord();

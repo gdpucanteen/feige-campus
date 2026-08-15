@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div>
     <div class="page-header">
       <h2>{{ t('运营配置') }}</h2>
@@ -16,7 +16,7 @@
           :placeholder="t('选择校区')"
           style="width: 180px; margin-right: 8px"
           clearable
-          @change="loadData"
+          @change="handleFilter"
         >
           <el-option
             v-for="school in schools"
@@ -175,6 +175,9 @@ const loadSchools = async () => {
     schools.value = []
   }
 }
+
+// P1修复: 筛选变化时重新加载数据
+const handleFilter = () => { loadData() }
 
 const loadData = async () => {
   loading.value = true

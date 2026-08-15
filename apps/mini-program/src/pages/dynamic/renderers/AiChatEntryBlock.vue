@@ -1,0 +1,59 @@
+<template>
+  <view :style="entryStyle" @tap="goAiChat">
+    <view class="aichat__icon">🤖</view>
+    <view class="aichat__content">
+      <text class="aichat__title">{{ p.title || 'AI助手' }}</text>
+      <text class="aichat__desc">{{ p.desc || '智能问答，随时为你服务' }}</text>
+    </view>
+    <view v-if="tokenBalance > 0" class="aichat__token">
+      <text class="aichat__token-num">{{ tokenBalance }}</text>
+      <text class="aichat__token-unit">Tokens</text>
+    </view>
+    <text class="aichat__arrow">›</text>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref, onMounted, computed } from 'vue'
+import Taro from '@tarojs/taro'
+import { aiApi } from '@/services/api'
+import { getWrapperStyle } from './composables'
+
+const props = defineProps<{ block: { id: string; type: string; props: Record<string, unknown> }; props: Record<string, unknown> }>()
+const p = computed(() => props.props || props.block?.props || {})
+const tokenBalance = ref(0)
+
+const entryStyle = computed(() => ({
+  ...getWrapperStyle(p.value),
+  background: (p.value.bgColor as string) || '#eef2ff',
+  borderRadius: ((p.value.borderRadius as number) || 12) * 2 + 'rpx',
+  padding: ((p.value.paddingTop as number) || 20) * 2 + 'rpx 32rpx',
+  display: 'flex',
+  alignItems: 'center',
+  gap: '24rpx',
+}))
+
+const goAiChat = () => {
+  Taro.navigateTo({ url: '/package_ai/pages/ai-chat/index' })
+}
+
+onMounted(async () => {
+  try {
+    const res = await aiApi.getToken() as { balance?: number; totalTokens?: number; remaining?: number }
+    tokenBalance.value = res?.balance ?? res?.totalTokens ?? res?.remaining ?? 0
+  } catch {
+    // 静默失败
+  }
+})
+</script>
+
+<style scoped>
+.aichat__icon { font-size: 56rpx; }
+.aichat__content { flex: 1; }
+.aichat__title { font-size: 32rpx; font-weight: 700; color: #6366f1; display: block; }
+.aichat__desc { font-size: 24rpx; color: #999; display: block; margin-top: 4rpx; }
+.aichat__token { text-align: right; }
+.aichat__token-num { font-size: 28rpx; font-weight: 700; color: #6366f1; }
+.aichat__token-unit { font-size: 20rpx; color: #999; display: block; }
+.aichat__arrow { font-size: 36rpx; color: #ccc; }
+</style>

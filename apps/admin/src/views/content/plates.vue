@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div>
     <div class="page-header">
       <h2>{{ t('板块管理') }}</h2>
@@ -7,7 +7,7 @@
           v-model="schoolId"
           :placeholder="t('选择学校')"
           style="width: 200px"
-          @change="loadData"
+          @change="handleFilter"
         >
           <el-option
             v-for="s in schools"
@@ -127,8 +127,12 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { plateApi, contentApi } from '@/api'
 import type { TableRecord } from '@/api'
 import { useI18n } from 'vue-i18n'
+// P2: 使用 Store 替代直接读 localStorage
+import { useAuthStore } from '@/stores'
 
 const { t } = useI18n()
+// P2: 从 Store 获取 schoolId
+const authStore = useAuthStore()
 const loading = ref(false)
 const tableData = ref<TableRecord[]>([])
 const showDialog = ref(false)
@@ -145,14 +149,16 @@ const loadSchools = async () => {
   try {
     schools.value = await contentApi.getSchools() as TableRecord[]
     if (schools.value.length > 0) {
-      // H4修复: 原代码 Number(...) || schools[0] 在 localStorage 值为 0 时会错误地回退
-      // 改用 ?? (nullish coalescing) 仅在 null/undefined 时回退
-      const storedSchoolId = localStorage.getItem('admin_school_id')
-      schoolId.value = storedSchoolId !== null ? Number(storedSchoolId) : (schools.value[0].schoolId as number)
+      // P2: 从 Store 获取 schoolId，替代直接读 localStorage
+      // authStore.schoolId 默认值为 1，始终为有效数字
+      schoolId.value = authStore.schoolId || (schools.value[0].schoolId as number)
       loadData()
     }
   } catch { ElMessage.error(t('加载学校列表失败')) }
 }
+
+// P1修复: 筛选/页大小变化时重置到第一页
+const handleFilter = () => { page.value = 1; loadData() }
 
 const loadData = async () => {
   if (!schoolId.value) return

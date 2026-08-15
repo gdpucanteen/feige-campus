@@ -1,0 +1,96 @@
+<template>
+  <view :style="getWrapperStyle(p)">
+    <view
+      v-for="item in list"
+      :key="item.activityId || item.id"
+      class="activity-item"
+      @tap="goDetail(item.activityId || item.id)"
+    >
+      <image v-if="item.image || item.coverUrl" class="activity-item__img" :src="item.image || item.coverUrl" mode="aspectFill" />
+      <view v-else class="activity-item__placeholder">
+        <text>🎉</text>
+      </view>
+      <view class="activity-item__info">
+        <text class="activity-item__title">{{ item.title || '活动' }}</text>
+        <view class="activity-item__meta">
+          <text v-if="item.startTime" class="activity-item__time">{{ item.startTime }}</text>
+          <text v-if="p.showState" class="activity-item__state" :class="stateClass(item.state)">{{ stateText(item.state) }}</text>
+        </view>
+        <view v-if="p.showJoinBtn && item.state === 0" class="activity-item__action" @tap.stop="handleSignUp(item)">
+          <text class="activity-item__btn">立即报名</text>
+        </view>
+      </view>
+    </view>
+    <view v-if="!list.length" class="activity-empty">
+      <text>暂无活动</text>
+    </view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref, onMounted, computed } from 'vue'
+import Taro from '@tarojs/taro'
+import { activityApi } from '@/services/api'
+import { getWrapperStyle } from './composables'
+
+interface ActivityItem {
+  activityId?: string
+  id?: string
+  title?: string
+  image?: string
+  coverUrl?: string
+  startTime?: string
+  state?: number
+}
+
+const props = defineProps<{ block: { id: string; type: string; props: Record<string, unknown> }; props: Record<string, unknown> }>()
+const p = computed(() => props.props || props.block?.props || {})
+const list = ref<ActivityItem[]>([])
+
+const stateText = (s?: number) => ({ 0: '报名中', 1: '进行中', 2: '已结束', 3: '已取消' }[s ?? 0] || '未知')
+const stateClass = (s?: number) => `activity-item__state--${s ?? 0}`
+
+const goDetail = (id?: string) => {
+  if (id && /^[a-zA-Z0-9\-_]+$/.test(id)) {
+    Taro.navigateTo({ url: `/package_misc/pages/sign-up/index?id=${id}` })
+  }
+}
+
+const handleSignUp = async (item: ActivityItem) => {
+  const id = item.activityId || item.id
+  if (!id) return
+  try {
+    await activityApi.signUp(id, { name: (Taro.getStorageSync('userInfo') as { nickname?: string })?.nickname || '匿名', phone: '' })
+    Taro.showToast({ title: '报名成功', icon: 'success' })
+  } catch {
+    Taro.showToast({ title: '报名失败', icon: 'none' })
+  }
+}
+
+onMounted(async () => {
+  try {
+    const res = await activityApi.list({ page: 1, pageSize: (p.value.pageSize as number) || 10 })
+    list.value = ((res as { list?: ActivityItem[] })?.list) || []
+  } catch {
+    list.value = []
+  }
+})
+</script>
+
+<style scoped>
+.activity-item { display: flex; gap: 16rpx; background: #fff; padding: 24rpx; border-bottom: 1rpx solid #f5f5f5; }
+.activity-item__img { width: 160rpx; height: 160rpx; border-radius: 12rpx; flex-shrink: 0; }
+.activity-item__placeholder { width: 160rpx; height: 160rpx; border-radius: 12rpx; background: #f5f5f5; display: flex; align-items: center; justify-content: center; font-size: 56rpx; flex-shrink: 0; }
+.activity-item__info { flex: 1; }
+.activity-item__title { font-size: 28rpx; font-weight: 600; color: #333; display: block; }
+.activity-item__meta { display: flex; gap: 16rpx; margin-top: 8rpx; }
+.activity-item__time { font-size: 24rpx; color: #999; }
+.activity-item__state { font-size: 22rpx; padding: 2rpx 12rpx; border-radius: 16rpx; }
+.activity-item__state--0 { background: #f6ffed; color: #52c41a; }
+.activity-item__state--1 { background: #e6f7ff; color: #1890ff; }
+.activity-item__state--2 { background: #f5f5f5; color: #999; }
+.activity-item__state--3 { background: #fff1f0; color: #ff4d4f; }
+.activity-item__action { margin-top: 12rpx; }
+.activity-item__btn { display: inline-block; padding: 8rpx 32rpx; background: #4f46e5; color: #fff; font-size: 24rpx; border-radius: 24rpx; }
+.activity-empty { text-align: center; padding: 40rpx; color: #ccc; font-size: 26rpx; }
+</style>

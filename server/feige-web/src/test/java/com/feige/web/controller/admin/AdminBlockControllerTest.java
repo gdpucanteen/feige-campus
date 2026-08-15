@@ -27,7 +27,6 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 @DisplayName("管理后台-拉黑管理控制器测试")
-@SuppressWarnings("unchecked")
 class AdminBlockControllerTest extends AdminTestBase {
 
     @Mock
@@ -135,5 +134,17 @@ class AdminBlockControllerTest extends AdminTestBase {
         assertEquals(200, result.getCode());
         assertEquals("已解除拉黑", result.getMessage());
         verify(blockRecordService, times(1)).removeById("record001");
+    }
+
+    @Test
+    @DisplayName("解除拉黑-验证不同recordId正确传递")
+    void testDelete_differentRecordId() {
+        when(blockRecordService.removeById(eq("record002"))).thenReturn(true);
+
+        CommonResult<Void> result = controller.delete("record002");
+
+        assertEquals(200, result.getCode());
+        assertEquals("已解除拉黑", result.getMessage());
+        verify(blockRecordService).removeById("record002");
     }
 }

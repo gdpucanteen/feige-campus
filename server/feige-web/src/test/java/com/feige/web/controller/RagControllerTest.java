@@ -40,7 +40,6 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 @DisplayName("Coze RAG知识库控制器测试")
-@SuppressWarnings("unchecked")
 class RagControllerTest {
 
     @InjectMocks
@@ -661,7 +660,6 @@ class RagControllerTest {
 
     // ==================== SSE 流式处理核心逻辑（反射替换 streamingClient + executor） ====================
 
-    @SuppressWarnings("unchecked")
     private void replaceStreamingClient(HttpClient mockClient) throws Exception {
         Field field = RagController.class.getDeclaredField("streamingClient");
         field.setAccessible(true);

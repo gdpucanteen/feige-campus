@@ -142,12 +142,20 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         }
         // BUG-P1-13: 当状态变更为已售(2)时，初始化担保交易状态为待确认(0)
         if (status == 2) {
-            update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Secondhand>()
+            // P1修复: 补充 escrowState 守卫条件，仅当 escrowState 为 null 时才初始化
+            // 防止覆盖已确认(1)或已退款(2)的终态
+            boolean escrowInit = update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Secondhand>()
                     .eq(Secondhand::getId, id)
                     .eq(Secondhand::getOrderState, 2)
+                    .isNull(Secondhand::getEscrowState)
                     .set(Secondhand::getEscrowState, 0)
                     .set(Secondhand::getFinishTime, LocalDateTime.now()));
-            log.info("二手交易担保交易初始化: id={}, sellerId={}", id, item.getPublisherId());
+            if (escrowInit) {
+                log.info("二手交易担保交易初始化: id={}, sellerId={}", id, item.getPublisherId());
+            } else {
+                // escrowState 已有值（重入或异常），不覆盖
+                log.warn("二手交易担保交易已存在escrowState，跳过初始化: id={}, currentEscrowState={}", id, item.getEscrowState());
+            }
         }
         log.info("二手订单状态更新: id={}, {}->{}, userId={}", id, currentState, status, userId);
     }

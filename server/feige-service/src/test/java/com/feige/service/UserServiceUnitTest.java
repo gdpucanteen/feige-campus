@@ -484,7 +484,7 @@ class UserServiceUnitTest extends MybatisPlusTestBase {
             when(userMapper.selectById("user001")).thenReturn(user);
             when(jwtUtils.generateAccessToken("user001", "user", 2L)).thenReturn("new-access-token");
 
-            String newToken = userService.refreshToken("valid-token");
+            String newToken = userService.refreshToken("valid-token").accessToken();
             assertEquals("new-access-token", newToken);
             verify(jwtUtils).generateAccessToken("user001", "user", 2L);
         }
@@ -503,7 +503,7 @@ class UserServiceUnitTest extends MybatisPlusTestBase {
             when(userMapper.selectById("admin001")).thenReturn(admin);
             when(jwtUtils.generateAccessToken("admin001", "admin", 1L)).thenReturn("admin-access-token");
 
-            String newToken = userService.refreshToken("valid-token");
+            String newToken = userService.refreshToken("valid-token").accessToken();
             assertEquals("admin-access-token", newToken);
             verify(jwtUtils).generateAccessToken("admin001", "admin", 1L);
         }
@@ -517,7 +517,7 @@ class UserServiceUnitTest extends MybatisPlusTestBase {
             when(userMapper.selectById("user001")).thenReturn(null); // 用户已删除
             when(jwtUtils.generateAccessToken("user001", "user", 0L)).thenReturn("new-token");
 
-            String newToken = userService.refreshToken("valid-token");
+            String newToken = userService.refreshToken("valid-token").accessToken();
             assertEquals("new-token", newToken);
             verify(jwtUtils).generateAccessToken("user001", "user", 0L);
         }

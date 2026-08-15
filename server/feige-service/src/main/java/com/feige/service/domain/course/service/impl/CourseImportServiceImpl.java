@@ -49,7 +49,8 @@ import com.feige.common.utils.IdUtils;
 public class CourseImportServiceImpl implements CourseImportService {
 
     private final CourseTableMapper courseTableMapper;
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    // INFRA修复: 注入Spring管理的ObjectMapper Bean(含JavaTimeModule等自定义配置), 不再new ObjectMapper()
+    private final ObjectMapper objectMapper;
 
     // ==================== INFRA-035: SAX 流式 Excel 解析 ====================
 
@@ -276,11 +277,11 @@ public class CourseImportServiceImpl implements CourseImportService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @SuppressWarnings("unchecked")
     public List<Map<String, Object>> importFromJson(String json, String userId, Integer schoolId) {
         List<Map<String, Object>> results = new ArrayList<>();
         try {
-            List<Map<String, Object>> courses = objectMapper.readValue(json, List.class);
+            List<Map<String, Object>> courses = objectMapper.readValue(json,
+                    new com.fasterxml.jackson.core.type.TypeReference<List<Map<String, Object>>>() {});
             // INFRA-036: 批量预加载已有课程，避免逐行查重
             Set<String> existingKeys = loadExistingCourseKeys(userId, schoolId);
 
@@ -369,7 +370,9 @@ public class CourseImportServiceImpl implements CourseImportService {
             try {
                 course.setStartWeek(Integer.parseInt(parts[0]));
                 course.setEndWeek(Integer.parseInt(parts[parts.length - 1]));
-            } catch (NumberFormatException ignored) {}
+            } catch (NumberFormatException e) {
+                log.warn("解析周范围失败, weekStr={}", weekStr, e);
+            }
         } else if (weekStr.contains("-")) {
             String[] parts = weekStr.split("-");
             if (parts.length >= 2) {

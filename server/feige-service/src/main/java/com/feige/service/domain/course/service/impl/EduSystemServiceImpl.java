@@ -116,7 +116,6 @@ public class EduSystemServiceImpl implements EduSystemService {
         }
 
         /** 从 List<Map> 反序列化并重建 CookieJar */
-        @SuppressWarnings("unchecked")
         static SessionCookieJar fromSerializable(List<Map<String, Object>> data) {
             SessionCookieJar jar = new SessionCookieJar();
             if (data != null) {
@@ -177,7 +176,6 @@ public class EduSystemServiceImpl implements EduSystemService {
         }
 
         /** 从 Map 反序列化 */
-        @SuppressWarnings("unchecked")
         static LoginContext fromMap(Map<String, Object> m) {
             LoginContext ctx = new LoginContext();
             ctx.formAction = (String) m.get("formAction");
@@ -199,8 +197,18 @@ public class EduSystemServiceImpl implements EduSystemService {
                 ctx.createTime = ((Number) ct).longValue();
             }
             Object cookies = m.get("cookies");
-            if (cookies instanceof List) {
-                ctx.cookieJar = SessionCookieJar.fromSerializable((List<Map<String, Object>>) cookies);
+            if (cookies instanceof List<?> cookiesList) {
+                List<Map<String, Object>> cookieMaps = new ArrayList<>();
+                for (Object o : cookiesList) {
+                    if (o instanceof Map<?, ?> map) {
+                        Map<String, Object> cookieMap = new LinkedHashMap<>();
+                        for (Map.Entry<?, ?> entry : map.entrySet()) {
+                            cookieMap.put(String.valueOf(entry.getKey()), entry.getValue());
+                        }
+                        cookieMaps.add(cookieMap);
+                    }
+                }
+                ctx.cookieJar = SessionCookieJar.fromSerializable(cookieMaps);
             }
             return ctx;
         }
@@ -662,7 +670,9 @@ public class EduSystemServiceImpl implements EduSystemService {
             String[] parts = digits.split("-");
             try {
                 return new int[]{Integer.parseInt(parts[0]), Integer.parseInt(parts[parts.length - 1])};
-            } catch (Exception ignored) {}
+            } catch (NumberFormatException e) {
+                log.warn("解析节次失败, 输入={}", s, e);
+            }
         }
         Integer v = parseIntSafe(digits);
         int x = v != null ? v : 1;
@@ -677,7 +687,9 @@ public class EduSystemServiceImpl implements EduSystemService {
             String[] parts = digits.split("-");
             try {
                 return new int[]{Integer.parseInt(parts[0]), Integer.parseInt(parts[parts.length - 1])};
-            } catch (Exception ignored) {}
+            } catch (NumberFormatException e) {
+                log.warn("解析周次失败, 输入={}", s, e);
+            }
         }
         Integer v = parseIntSafe(digits);
         int x = v != null ? v : 1;

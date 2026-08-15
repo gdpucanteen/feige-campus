@@ -103,4 +103,48 @@ class ErrandInternalControllerTest {
 
         assertFalse(result);
     }
+
+    @Test
+    @DisplayName("正常场景 - DTO字段完整映射验证")
+    void testGetErrandById_dtoFieldMapping() {
+        ErrandOrder order = new ErrandOrder();
+        order.setId("errand010");
+        order.setOrderCode("ORD010");
+        order.setPublisherId("user010");
+        order.setSchoolId(2);
+        order.setOrderCost(new BigDecimal("25.50"));
+        order.setOrderState(1);
+        order.setOrderContent("帮我买饭");
+        order.setOrderTitle("午餐跑腿");
+        order.setApplicantId("rider010");
+        order.setCreateTime(LocalDateTime.of(2024,1,1,10,0));
+        order.setFinishTime(LocalDateTime.of(2024,1,1,12,0));
+        when(errandOrderService.getById("errand010")).thenReturn(order);
+
+        ErrandOrderDTO dto = errandInternalController.getErrandById("errand010");
+
+        assertNotNull(dto);
+        assertEquals("errand010", dto.getId());
+        assertEquals("ORD010", dto.getOrderNum());
+        assertEquals("user010", dto.getUserId());
+        assertEquals(2, dto.getSchoolId());
+        assertEquals(new BigDecimal("25.50"), dto.getReward());
+        assertEquals(1, dto.getStatus());
+        assertEquals("帮我买饭", dto.getDescription());
+        assertEquals("午餐跑腿", dto.getTitle());
+        assertEquals("rider010", dto.getRiderId());
+        assertNotNull(dto.getCreatedAt());
+        assertNotNull(dto.getCompletedAt());
+    }
+
+    @Test
+    @DisplayName("正常场景 - 更新不同订单状态")
+    void testUpdateErrandStatus_differentStatus() {
+        when(errandOrderService.updateErrandStatus("errand002", 2)).thenReturn(true);
+
+        Boolean result = errandInternalController.updateErrandStatus("errand002", 2);
+
+        assertTrue(result);
+        verify(errandOrderService).updateErrandStatus("errand002", 2);
+    }
 }

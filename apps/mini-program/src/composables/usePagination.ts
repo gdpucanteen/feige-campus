@@ -22,23 +22,31 @@ export function usePagination<T>(options: PaginationOptions<T>) {
   const total = ref(0)
   const error = ref<string | null>(null)
 
+  // 修复: 请求 ID 追踪，防止快速调用时旧请求覆盖新数据
+  let loadFirstRequestId = 0
+
   const pageSize = options.pageSize ?? 10
 
   /** 加载第一页（重置） */
   const loadFirst = async () => {
+    // 修复: 竞态条件防护
+    const currentRequestId = ++loadFirstRequestId
     loading.value = true
     error.value = null
     page.value = 1
     try {
       const res = await options.fetchFn(1, pageSize)
+      // 修复: 如果已有新请求发出，放弃当前结果
+      if (currentRequestId !== loadFirstRequestId) return
       list.value = res.list
       hasMore.value = res.hasMore
       total.value = res.total ?? res.list.length
     } catch (e) {
+      if (currentRequestId !== loadFirstRequestId) return
       error.value = e instanceof Error ? e.message : String(e)
       list.value = []
     } finally {
-      loading.value = false
+      if (currentRequestId === loadFirstRequestId) loading.value = false
     }
   }
 

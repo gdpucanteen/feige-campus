@@ -521,7 +521,6 @@ public class SocialFeatureServiceImpl implements SocialFeatureService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    @SuppressWarnings("java:S2245") // 抽奖游戏随机不涉及安全令牌
     public Map<String, Object> inviteLotteryDraw(String userId, Integer schoolId) {
         InviteCodeLottery lottery = inviteCodeLotteryMapper.selectOne(
                 new LambdaQueryWrapper<InviteCodeLottery>()

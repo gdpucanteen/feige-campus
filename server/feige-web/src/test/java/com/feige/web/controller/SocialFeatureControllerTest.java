@@ -18,6 +18,7 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("社交功能控制器测试")
+@org.mockito.junit.jupiter.MockitoSettings(strictness = org.mockito.quality.Strictness.LENIENT)
 class SocialFeatureControllerTest {
 
     @Mock private SocialFeatureService socialFeatureService;
@@ -153,6 +154,115 @@ class SocialFeatureControllerTest {
         when(request.getAttribute("userId")).thenReturn("user001");
         when(request.getAttribute("schoolId")).thenReturn(1);
         when(socialFeatureService.inviteLotteryDraw("user001", 1))
+                .thenReturn(Map.of("winner", "user001"));
+        CommonResult<Map<String, Object>> result = controller.inviteCodeDraw(request);
+        assertEquals(200, result.getCode());
+    }
+
+    // ========== 补充schoolId为null的分支测试 ==========
+
+    @Test
+    @DisplayName("七日情侣获取报名信息-schoolId为null应传null")
+    void testSevenDayGetUserInfo_schoolIdNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        when(socialFeatureService.sevenDayGetUserInfo("user001", null, "batch001"))
+                .thenReturn(Map.of("state", "none"));
+        CommonResult<Map<String, Object>> result = controller.sevenDayGetUserInfo("batch001", request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("七日情侣心动某人-schoolId为null应传null")
+    void testSevenDayLikePerson_schoolIdNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        when(socialFeatureService.sevenDayLikePerson("user001", null, "batch001", "user002", 1))
+                .thenReturn(Map.of("liked", true));
+        CommonResult<Map<String, Object>> result = controller.sevenDayLikePerson("batch001", "user002", 1, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("七日情侣判断心动匹配-schoolId为null应传null")
+    void testSevenDayJudgeLikeState_schoolIdNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        when(socialFeatureService.sevenDayJudgeLikeState("user001", null, "batch001", "user002"))
+                .thenReturn(Map.of("matched", false));
+        CommonResult<Map<String, Object>> result = controller.sevenDayJudgeLikeState("batch001", "user002", request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("七日情侣退出心动广场-schoolId为null应传null")
+    void testSevenDayQuitSquare_schoolIdNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        doNothing().when(socialFeatureService).sevenDayQuitSquare("user001", null, "batch001");
+        CommonResult<Void> result = controller.sevenDayQuitSquare("batch001", request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("七日情侣我心动的用户列表-schoolId为null应传null")
+    void testSevenDayGetMyLikes_schoolIdNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        when(socialFeatureService.sevenDayGetMyLikes("user001", null, "batch001"))
+                .thenReturn(java.util.List.of());
+        CommonResult<?> result = controller.sevenDayGetMyLikes("batch001", request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("七日情侣心动我的用户列表-schoolId为null应传null")
+    void testSevenDayGetWhoLikesMe_schoolIdNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        when(socialFeatureService.sevenDayGetWhoLikesMe("user001", null, "batch001"))
+                .thenReturn(java.util.List.of());
+        CommonResult<?> result = controller.sevenDayGetWhoLikesMe("batch001", request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("邀请码抽奖获取信息-schoolId为null应传null")
+    void testInviteLotteryGetInfo_schoolIdNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        when(socialFeatureService.inviteLotteryGetInfo("user001", null))
+                .thenReturn(Map.of("inviteCode", "ABC123"));
+        CommonResult<Map<String, Object>> result = controller.inviteLotteryGetInfo(request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("邀请码输入-schoolId为null应传null")
+    void testInviteLotteryEnterCode_schoolIdNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        when(socialFeatureService.inviteLotteryEnterCode("user001", null, "ABC123"))
+                .thenReturn(Map.of("success", true));
+        CommonResult<Map<String, Object>> result = controller.inviteLotteryEnterCode("ABC123", request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("邀请码抽奖开奖-schoolId为null应传null")
+    void testInviteCodeDraw_schoolIdNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        when(socialFeatureService.inviteLotteryDraw("user001", null))
                 .thenReturn(Map.of("winner", "user001"));
         CommonResult<Map<String, Object>> result = controller.inviteCodeDraw(request);
         assertEquals(200, result.getCode());

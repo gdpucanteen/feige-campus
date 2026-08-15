@@ -8,14 +8,13 @@ import com.feige.common.result.PageResult;
 import com.feige.service.domain.content.entity.Plate;
 import com.feige.service.domain.content.service.PlateService;
 import jakarta.servlet.http.HttpServletRequest;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -28,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
 @DisplayName("板块控制器测试")
 class PlateControllerTest {
 
@@ -42,6 +42,25 @@ class PlateControllerTest {
         SecurityContext ctx = SecurityContextHolder.createEmptyContext();
         ctx.setAuthentication(new UsernamePasswordAuthenticationToken(
                 "admin", null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
+        SecurityContextHolder.setContext(ctx);
+    }
+
+    private void setUserContext() {
+        SecurityContext ctx = SecurityContextHolder.createEmptyContext();
+        ctx.setAuthentication(new UsernamePasswordAuthenticationToken(
+                "user", null, List.of(new SimpleGrantedAuthority("ROLE_USER"))));
+        SecurityContextHolder.setContext(ctx);
+    }
+
+    private void clearContext() {
+        SecurityContextHolder.clearContext();
+    }
+
+    private void setNullAuthoritiesContext() {
+        SecurityContext ctx = SecurityContextHolder.createEmptyContext();
+        Authentication auth = mock(Authentication.class);
+        when(auth.getAuthorities()).thenReturn(null);
+        ctx.setAuthentication(auth);
         SecurityContextHolder.setContext(ctx);
     }
 
@@ -171,5 +190,164 @@ class PlateControllerTest {
         when(plateService.removeById("plate001")).thenReturn(true);
         CommonResult<Void> result = controller.deletePlate("plate001", request);
         assertEquals(200, result.getCode());
+    }
+
+    // ========== 补充分支测试 ==========
+
+    @Test
+    @DisplayName("获取板块列表-jwtSchoolId为null应放行")
+    void testGetPlateList_jwtSchoolIdNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        when(plateService.getPlateList(1, 0)).thenReturn(List.of(new Plate()));
+        CommonResult<List<Plate>> result = controller.getPlateList(1, 0, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("获取板块详情-板块不存在应返回null")
+    void testGetPlateInfo_plateNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(plateService.getPlateInfo("plate999")).thenReturn(null);
+        CommonResult<Plate> result = controller.getPlateInfo("plate999", request);
+        assertEquals(200, result.getCode());
+        assertNull(result.getData());
+    }
+
+    @Test
+    @DisplayName("获取板块详情-板块schoolId为null应放行")
+    void testGetPlateInfo_plateSchoolIdNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        Plate plate = new Plate();
+        plate.setSchoolId(null);
+        when(plateService.getPlateInfo("plate001")).thenReturn(plate);
+        CommonResult<Plate> result = controller.getPlateInfo("plate001", request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("获取板块详情-jwtSchoolId为null应放行")
+    void testGetPlateInfo_jwtSchoolIdNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        Plate plate = new Plate();
+        plate.setSchoolId(1);
+        when(plateService.getPlateInfo("plate001")).thenReturn(plate);
+        CommonResult<Plate> result = controller.getPlateInfo("plate001", request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("分页查询板块-非管理员应抛出FORBIDDEN")
+    void testPagePlates_notAdmin() {
+        setUserContext();
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> controller.pagePlates(1, 10, null, null, request));
+        assertEquals(ErrorCode.FORBIDDEN.getCode(), ex.getCode());
+    }
+
+    @Test
+    @DisplayName("分页查询板块-无认证信息应抛出FORBIDDEN")
+    void testPagePlates_noAuth() {
+        clearContext();
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> controller.pagePlates(1, 10, null, null, request));
+        assertEquals(ErrorCode.FORBIDDEN.getCode(), ex.getCode());
+    }
+
+    @Test
+    @DisplayName("分页查询板块-auth.getAuthorities为null应抛出FORBIDDEN")
+    void testPagePlates_nullAuthorities() {
+        setNullAuthoritiesContext();
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> controller.pagePlates(1, 10, null, null, request));
+        assertEquals(ErrorCode.FORBIDDEN.getCode(), ex.getCode());
+    }
+
+    @Test
+    @DisplayName("更新板块-非管理员应抛出FORBIDDEN")
+    void testUpdatePlate_notAdmin() {
+        setUserContext();
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> controller.updatePlate("plate001", new Plate(), request));
+        assertEquals(ErrorCode.FORBIDDEN.getCode(), ex.getCode());
+    }
+
+    @Test
+    @DisplayName("更新板块-管理员schoolId为null应跳过赋值")
+    void testUpdatePlate_schoolIdNull() {
+        setAdminContext();
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        when(plateService.updateById(any(Plate.class))).thenReturn(true);
+        CommonResult<Plate> result = controller.updatePlate("plate001", new Plate(), request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("删除板块-非管理员应抛出FORBIDDEN")
+    void testDeletePlate_notAdmin() {
+        setUserContext();
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> controller.deletePlate("plate001", request));
+        assertEquals(ErrorCode.FORBIDDEN.getCode(), ex.getCode());
+    }
+
+    @Test
+    @DisplayName("删除板块-板块不存在应直接删除")
+    void testDeletePlate_plateNull() {
+        setAdminContext();
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(plateService.getPlateInfo("plate999")).thenReturn(null);
+        when(plateService.removeById("plate999")).thenReturn(true);
+        CommonResult<Void> result = controller.deletePlate("plate999", request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("删除板块-板块schoolId为null应直接删除")
+    void testDeletePlate_plateSchoolIdNull() {
+        setAdminContext();
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        Plate plate = new Plate();
+        plate.setSchoolId(null);
+        when(plateService.getPlateInfo("plate001")).thenReturn(plate);
+        when(plateService.removeById("plate001")).thenReturn(true);
+        CommonResult<Void> result = controller.deletePlate("plate001", request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("删除板块-jwtSchoolId为null应放行删除")
+    void testDeletePlate_jwtSchoolIdNull() {
+        setAdminContext();
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        Plate plate = new Plate();
+        plate.setSchoolId(1);
+        when(plateService.getPlateInfo("plate001")).thenReturn(plate);
+        when(plateService.removeById("plate001")).thenReturn(true);
+        CommonResult<Void> result = controller.deletePlate("plate001", request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("删除板块-跨校删除应抛出FORBIDDEN")
+    void testDeletePlate_crossSchool() {
+        setAdminContext();
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(2);
+        Plate plate = new Plate();
+        plate.setSchoolId(1);
+        when(plateService.getPlateInfo("plate001")).thenReturn(plate);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> controller.deletePlate("plate001", request));
+        assertEquals(ErrorCode.FORBIDDEN.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("无权删除"));
     }
 }

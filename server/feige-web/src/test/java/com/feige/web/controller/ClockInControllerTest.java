@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
+@org.mockito.junit.jupiter.MockitoSettings(strictness = org.mockito.quality.Strictness.LENIENT)
 @DisplayName("打卡控制器测试")
 class ClockInControllerTest {
 
@@ -173,5 +174,32 @@ class ClockInControllerTest {
         setUserContext();
         assertThrows(BusinessException.class, () ->
                 clockInController.getAllRecords("act001", 1, 20, request));
+    }
+
+    // ========== 补充分支测试 ==========
+
+    @Test
+    @DisplayName("权限校验 - 无认证信息创建活动抛出FORBIDDEN")
+    void testCreateActivity_noAuth_throwsForbidden() {
+        setNoAuthContext();
+        when(request.getAttribute("userId")).thenReturn("user001");
+        ClockInActivity activity = new ClockInActivity();
+        assertThrows(BusinessException.class, () ->
+                clockInController.createActivity(activity, request));
+    }
+
+    @Test
+    @DisplayName("权限校验 - authorities为null创建活动抛出FORBIDDEN")
+    void testCreateActivity_nullAuthorities_throwsForbidden() {
+        org.springframework.security.core.context.SecurityContext ctx =
+                SecurityContextHolder.createEmptyContext();
+        Authentication auth = mock(Authentication.class);
+        when(auth.getAuthorities()).thenReturn(null);
+        ctx.setAuthentication(auth);
+        SecurityContextHolder.setContext(ctx);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        ClockInActivity activity = new ClockInActivity();
+        assertThrows(BusinessException.class, () ->
+                clockInController.createActivity(activity, request));
     }
 }

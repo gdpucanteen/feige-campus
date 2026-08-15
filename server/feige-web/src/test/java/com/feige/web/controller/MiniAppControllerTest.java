@@ -337,4 +337,38 @@ class MiniAppControllerTest {
                 () -> miniAppController.publishPage(1L));
         assertTrue(ex.getMessage().contains("发布页面失败"));
     }
+
+    // ========== 补充分支测试 ==========
+
+    @Test
+    @DisplayName("边界条件 - 保存配置时appSecret为null保留原有密钥")
+    void testSaveConfig_nullSecret_retainsOld() throws Exception {
+        when(bbsConfigService.getConfigAsMap(any(), any())).thenReturn(new HashMap<>(Map.of("appSecret", "oldSecret")));
+        when(objectMapper.writeValueAsString(any())).thenReturn("{}");
+
+        MiniAppController.MiniAppConfigRequest req = new MiniAppController.MiniAppConfigRequest();
+        req.setAppId("wx123");
+        req.setAppSecret(null); // null secret
+
+        CommonResult<Void> result = miniAppController.saveConfig(req);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("边界条件 - maskSecret(null)应返回null")
+    void testMaskSecret_null() throws Exception {
+        // 通过反射调用 private maskSecret 方法
+        java.lang.reflect.Method m = MiniAppController.class.getDeclaredMethod("maskSecret", String.class);
+        m.setAccessible(true);
+        assertNull(m.invoke(miniAppController, (String) null));
+    }
+
+    @Test
+    @DisplayName("边界条件 - maskSecret(空字符串)应返回null")
+    void testMaskSecret_empty() throws Exception {
+        java.lang.reflect.Method m = MiniAppController.class.getDeclaredMethod("maskSecret", String.class);
+        m.setAccessible(true);
+        assertNull(m.invoke(miniAppController, ""));
+    }
 }

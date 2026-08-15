@@ -21,6 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
@@ -293,7 +294,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     }
 
     @Override
-    public String refreshToken(String refreshToken) {
+    public UserService.RefreshResult refreshToken(String refreshToken) {
         // 安全修复: 使用refresh密钥验证RefreshToken
         String userId = jwtUtils.getUserIdFromRefreshToken(refreshToken);
         if (userId == null) {
@@ -310,7 +311,18 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         long userSchoolId = user != null && user.getSchoolId() != null ? user.getSchoolId() : 0;
         // T2.9: 统一使用 resolveRole 从用户实体读取真实角色，删除内联硬编码
         String role = resolveRole(user);
-        return jwtUtils.generateAccessToken(userId, role, userSchoolId);
+        String newAccessToken = jwtUtils.generateAccessToken(userId, role, userSchoolId);
+
+        // P1修复: Refresh Token 轮换 — 每次刷新生成新的 refreshToken，旧 token 自动失效
+        String newRefreshToken = jwtUtils.generateRefreshToken(userId);
+        redisTemplate.opsForValue().set(
+                CommonConstants.REFRESH_TOKEN_KEY + userId,
+                newRefreshToken,
+                Duration.ofSeconds(CommonConstants.REFRESH_TOKEN_EXPIRE)
+        );
+
+        log.info("Token刷新成功(含轮换): userId={}", userId);
+        return new UserService.RefreshResult(newAccessToken, newRefreshToken);
     }
 
     @Override
@@ -386,7 +398,6 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
      * 调用微信 code2Session
      * 接入真实微信API: https://api.weixin.qq.com/sns/jscode2session
      */
-    @SuppressWarnings("unchecked")
     private String wxCode2Session(String code, String schoolAppId) {
         log.info("wxCode2Session: code={}, appId={}", code, schoolAppId);
 
@@ -414,10 +425,10 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
                     "https://api.weixin.qq.com/sns/jscode2session?appid=%s&secret=%s&js_code=%s&grant_type=authorization_code",
                     encodedAppId, encodedAppSecret, encodedCode);
 
-            ResponseEntity<Map> resp = sharedRestClient.get()
+            ResponseEntity<Map<String, Object>> resp = sharedRestClient.get()
                     .uri(url)
                     .retrieve()
-                    .toEntity(Map.class);
+                    .toEntity(new org.springframework.core.ParameterizedTypeReference<Map<String, Object>>() {});
 
             if (resp.getBody() != null) {
                 Map<String, Object> body = resp.getBody();

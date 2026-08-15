@@ -4,7 +4,6 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.feige.common.event.ScoreRedeemEvent;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import com.feige.service.domain.social.entity.ScoreRecord;
@@ -17,8 +16,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.event.TransactionPhase;
-import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -191,15 +188,6 @@ public class ScoreRecordServiceImpl extends ServiceImpl<ScoreRecordMapper, Score
         log.info("积分兑换: userId={}, points={}, newScore={}", userId, points, newScore);
     }
 
-    /**
-     * ARCH-006: 监听积分兑换事件 — 由 ExchangeService 发布
-     * 使用 AFTER_COMMIT 确保兑换事务提交后才扣减积分，避免回滚导致积分已扣但兑换未成功
-     */
-    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
-    @Transactional(rollbackFor = Exception.class)
-    public void handleScoreRedeemEvent(ScoreRedeemEvent event) {
-        log.info("收到积分兑换事件: userId={}, points={}, reason={}, sourceType={}",
-                event.getUserId(), event.getPoints(), event.getReason(), event.getSourceType());
-        redeemScore(event.getUserId(), event.getPoints(), event.getReason());
-    }
+    // P1修复: handleScoreRedeemEvent 已删除 — ExchangeServiceImpl 已改为同步事务内直接调用 redeemScore，
+    // 不再通过 AFTER_COMMIT 事件异步扣减积分（异步失败无补偿、可能导致双重扣减）。
 }

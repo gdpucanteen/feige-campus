@@ -5,6 +5,7 @@ import com.feige.service.domain.content.service.BbsConfigService;
 import com.feige.service.domain.social.service.WeChatWorkService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -38,7 +39,6 @@ public class WeChatWorkServiceImpl implements WeChatWorkService {
     private final RestClient restClient = RestClient.builder().build();
 
     @Override
-    @SuppressWarnings("unchecked")
     public String getAccessToken(String corpId, String corpSecret) {
         String cacheKey = ACCESS_TOKEN_CACHE_KEY + corpId;
         String cached = redisTemplate.opsForValue().get(cacheKey);
@@ -50,7 +50,7 @@ public class WeChatWorkServiceImpl implements WeChatWorkService {
             Map<String, Object> response = restClient.get()
                     .uri(QYAPI_BASE + "/gettoken?corpid={corpId}&corpsecret={corpSecret}", corpId, corpSecret)
                     .retrieve()
-                    .body(Map.class);
+                    .body(new org.springframework.core.ParameterizedTypeReference<Map<String, Object>>() {});
 
             if (response != null && Integer.valueOf(0).equals(response.get("errcode"))) {
                 String token = (String) response.get("access_token");
@@ -70,7 +70,6 @@ public class WeChatWorkServiceImpl implements WeChatWorkService {
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     public List<String> getGroupMemberIds(String accessToken, String groupId) {
         try {
             Map<String, Object> body = Map.of("chat_id", groupId, "limit", 1000);
@@ -78,15 +77,19 @@ public class WeChatWorkServiceImpl implements WeChatWorkService {
                     .uri(QYAPI_BASE + "/externalcontact/groupchat/get?access_token={token}", accessToken)
                     .body(body)
                     .retrieve()
-                    .body(Map.class);
+                    .body(new ParameterizedTypeReference<Map<String, Object>>() {});
 
             if (response != null && Integer.valueOf(0).equals(response.get("errcode"))) {
-                Map<String, Object> chatInfo = (Map<String, Object>) response.get("group_chat");
-                if (chatInfo != null) {
-                    List<Map<String, Object>> members = (List<Map<String, Object>>) chatInfo.get("member_list");
-                    if (members != null) {
-                        return members.stream()
-                                .map(m -> (String) m.get("userid"))
+                Object chatInfoObj = response.get("group_chat");
+                if (chatInfoObj instanceof Map<?, ?> chatInfoRaw) {
+                    Object membersObj = chatInfoRaw.get("member_list");
+                    if (membersObj instanceof List<?> membersRaw) {
+                        return membersRaw.stream()
+                                .filter(m -> m instanceof Map<?, ?>)
+                                .map(m -> (Map<?, ?>) m)
+                                .map(m -> m.get("userid"))
+                                .filter(o -> o instanceof String)
+                                .map(o -> (String) o)
                                 .filter(StringUtils::hasText)
                                 .toList();
                     }

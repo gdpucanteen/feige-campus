@@ -26,7 +26,7 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("组局控制器测试")
-@SuppressWarnings("unchecked")
+@org.mockito.junit.jupiter.MockitoSettings(strictness = org.mockito.quality.Strictness.LENIENT)
 class PartyControllerTest {
 
     @Mock private PartyService partyService;
@@ -216,5 +216,89 @@ class PartyControllerTest {
         CommonResult<Integer> result = controller.totalPeople(1);
         assertEquals(200, result.getCode());
         assertEquals(100, result.getData());
+    }
+
+    // ========== 补充分支测试 ==========
+
+    @Test
+    @DisplayName("创建活动-manNum/womanNum/num为null应默认0")
+    void testCreate_nullableFields() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        doNothing().when(partyService).createParty(any(Party.class));
+        PartyCreateDTO dto = new PartyCreateDTO();
+        dto.setTitle("免费活动");
+        dto.setPrice(null);
+        dto.setManNum(null);
+        dto.setWomanNum(null);
+        dto.setNum(null);
+        CommonResult<Party> result = controller.create(dto, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("创建活动-manNum/womanNum/num非null应直接使用")
+    void testCreate_allFieldsProvided() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        doNothing().when(partyService).createParty(any(Party.class));
+        PartyCreateDTO dto = new PartyCreateDTO();
+        dto.setTitle("篮球赛");
+        dto.setPrice(new BigDecimal("50"));
+        dto.setManNum(5);
+        dto.setWomanNum(3);
+        dto.setNum(8);
+        CommonResult<Party> result = controller.create(dto, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("获取活动列表-schoolIdObj为null应保持原值")
+    void testList_schoolIdObjNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        doNothing().when(partyService).pageParties(any(Page.class), eq(1));
+        CommonResult<PageResult<Party>> result = controller.list(1, 10, 1, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("获取活动列表-schoolId参数为null且jwtSchoolId也为null")
+    void testList_bothSchoolIdNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        doNothing().when(partyService).pageParties(any(Page.class), isNull());
+        CommonResult<PageResult<Party>> result = controller.list(1, 10, null, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("搜索组局-全部参数为null应返回数据")
+    void testSearch_allNull() {
+        Page<Party> page = new Page<>(1, 10);
+        page.setRecords(List.of());
+        page.setTotal(0);
+        when(partyService.search(null, null, null, 1, 10)).thenReturn(page);
+        CommonResult<PageResult<Party>> result = controller.search(null, null, null, 1, 10);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("总参与人数-schoolId为null应返回数据")
+    void testTotalPeople_schoolIdNull() {
+        when(partyService.totalPeople(null)).thenReturn(0);
+        CommonResult<Integer> result = controller.totalPeople(null);
+        assertEquals(200, result.getCode());
+        assertEquals(0, result.getData());
+    }
+
+    @Test
+    @DisplayName("获取分类列表-schoolId为null应返回数据")
+    void testKindList_schoolIdNull() {
+        when(partyService.getKindList(null)).thenReturn(List.of());
+        CommonResult<List<PartyKind>> result = controller.kindList(null);
+        assertEquals(200, result.getCode());
     }
 }

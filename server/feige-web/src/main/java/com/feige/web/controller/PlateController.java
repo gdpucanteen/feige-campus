@@ -7,6 +7,7 @@ import com.feige.service.domain.content.service.PlateService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
@@ -101,7 +102,7 @@ public class PlateController {
     @PutMapping("/{plateId}")
     public CommonResult<Plate> updatePlate(
             @PathVariable String plateId,
-            @RequestBody Plate plate,
+            @Valid @RequestBody Plate plate,
             HttpServletRequest request) {
         requireAdmin(request);
         plate.setPlateId(plateId);

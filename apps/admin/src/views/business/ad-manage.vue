@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div>
     <div class="page-header">
       <h2>{{ t('广告管理') }}</h2>
@@ -8,7 +8,7 @@
           :placeholder="t('展示位置筛选')"
           clearable
           style="width: 180px"
-          @change="loadData"
+          @change="handleFilter"
         />
         <el-button :icon="Refresh" @click="loadData">{{ t('刷新') }}</el-button>
       </el-space>
@@ -61,7 +61,7 @@
       :page-sizes="[10, 20, 50]"
       layout="total, sizes, prev, pager, next"
       style="margin-top: 16px; justify-content: flex-end"
-      @size-change="loadData"
+      @size-change="handleFilter"
       @current-change="loadData"
     />
     <el-empty v-if="!loading && tableData.length === 0" :description="t('暂无广告数据')" />
@@ -137,6 +137,9 @@ const form = reactive({
   dateRange: [] as string[],
   state: 1,
 })
+
+// P1修复: 筛选/页大小变化时重置到第一页
+const handleFilter = () => { page.value = 1; loadData() }
 
 const loadData = async () => {
   loading.value = true

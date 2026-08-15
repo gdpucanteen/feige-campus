@@ -3,6 +3,7 @@ package com.feige.service;
 import com.feige.service.domain.course.entity.CourseTable;
 import com.feige.service.domain.course.mapper.CourseTableMapper;
 import com.feige.service.domain.course.service.impl.CourseImportServiceImpl;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -31,11 +32,13 @@ class CourseImportServiceUnitTest {
     @Mock
     private CourseTableMapper courseTableMapper;
 
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
     private CourseImportServiceImpl courseImportService;
 
     @BeforeEach
     void setUp() {
-        courseImportService = new CourseImportServiceImpl(courseTableMapper);
+        courseImportService = new CourseImportServiceImpl(courseTableMapper, objectMapper);
     }
 
     @Test

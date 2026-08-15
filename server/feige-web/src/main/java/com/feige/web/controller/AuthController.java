@@ -100,8 +100,8 @@ public class AuthController {
     @PublicApi
     @RateLimit(key = "ip", limit = 5, window = 60, name = "refresh")
     public CommonResult<RefreshResponse> refresh(@Valid @RequestBody RefreshRequest req) {
-        String accessToken = userService.refreshToken(req.getRefreshToken());
-        return CommonResult.ok(new RefreshResponse(accessToken));
+        UserService.RefreshResult result = userService.refreshToken(req.getRefreshToken());
+        return CommonResult.ok(new RefreshResponse(result.accessToken(), result.refreshToken()));
     }
 
     @Operation(summary = "管理员登录")
@@ -219,7 +219,7 @@ public class AuthController {
         }
     }
 
-    public record RefreshResponse(String accessToken) {}
+    public record RefreshResponse(String accessToken, String refreshToken) {}
 
     @Data
     public static class AdminLoginRequest {

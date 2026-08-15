@@ -68,9 +68,9 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
                 .lt(Comment::getCreateTime, todayEnd));
         stats.put("todayComments", todayComments);
 
-        // 今日收入
-        double todayRevenue = sumPaymentAmount(todayStart, todayEnd);
-        stats.put("todayRevenue", Math.round(todayRevenue * 100) / 100.0);
+        // P1修复: 统计金额用 BigDecimal 替代 double，防止浮点精度丢失
+        java.math.BigDecimal todayRevenue = sumPaymentAmount(todayStart, todayEnd);
+        stats.put("todayRevenue", todayRevenue.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString());
 
         // 总用户数
         stats.put("totalUsers", userService.count());
@@ -151,9 +151,9 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
     // ============ 私有数据访问方法 ============
 
     /**
-     * 查询指定时间范围内的支付金额总和
+     * P1修复: 查询指定时间范围内的支付金额总和 — 返回 BigDecimal 替代 double
      */
-    private double sumPaymentAmount(LocalDateTime start, LocalDateTime end) {
+    private java.math.BigDecimal sumPaymentAmount(LocalDateTime start, LocalDateTime end) {
         List<Map<String, Object>> rows = paymentService.getBaseMapper().selectMaps(
                 new QueryWrapper<PayRecord>()
                         .select("COALESCE(SUM(amount), 0) AS total")
@@ -161,7 +161,7 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
                         .ge("create_time", start)
                         .lt("create_time", end));
         return rows.isEmpty() || rows.get(0).get("total") == null
-                ? 0 : ((Number) rows.get(0).get("total")).doubleValue();
+                ? java.math.BigDecimal.ZERO : new java.math.BigDecimal(rows.get(0).get("total").toString());
     }
 
     /**

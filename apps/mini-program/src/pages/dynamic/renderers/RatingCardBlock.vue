@@ -1,0 +1,79 @@
+<template>
+  <view :style="getWrapperStyle(p)">
+    <view
+      v-for="item in list"
+      :key="item.id || item.objectId"
+      class="rating-card"
+      @tap="goDetail(item.id || item.objectId)"
+    >
+      <view class="rating-card__main">
+        <text class="rating-card__name">{{ item.name || item.objectName || '评分对象' }}</text>
+        <text v-if="p.showCount" class="rating-card__count">{{ item.commentCount || item.rateCount || 0 }}人评价</text>
+      </view>
+      <view v-if="p.showScore" class="rating-card__score">
+        <text class="rating-card__score-num">{{ item.avgScore || item.averageScore || '0.0' }}</text>
+        <text class="rating-card__score-unit">分</text>
+      </view>
+    </view>
+    <view v-if="!list.length" class="rating-empty">
+      <text>暂无评分数据</text>
+    </view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref, onMounted, computed } from 'vue'
+import Taro from '@tarojs/taro'
+import { ratingApi } from '@/services/api'
+import { useAuthStore } from '@/stores/auth'
+import { getWrapperStyle } from './composables'
+
+interface RatingItem {
+  id?: string
+  objectId?: string
+  name?: string
+  objectName?: string
+  avgScore?: number
+  averageScore?: number
+  commentCount?: number
+  rateCount?: number
+}
+
+const props = defineProps<{ block: { id: string; type: string; props: Record<string, unknown> }; props: Record<string, unknown> }>()
+const p = computed(() => props.props || props.block?.props || {})
+const list = ref<RatingItem[]>([])
+const auth = useAuthStore()
+
+const goDetail = (id?: string) => {
+  if (id && /^[a-zA-Z0-9\-_]+$/.test(id)) {
+    Taro.navigateTo({ url: `/package_rating/pages/object-detail/index?id=${id}` })
+  }
+}
+
+onMounted(async () => {
+  try {
+    const params: Record<string, string | number | boolean | undefined> = {
+      schoolId: auth.schoolId,
+    }
+    if (p.value.categoryId) params.categoryId = Number(p.value.categoryId)
+    const res = await ratingApi.objectList(params as { schoolId: number; categoryId?: number; keyword?: string })
+    list.value = (res as RatingItem[]) || []
+    if (list.value.length > (p.value.pageSize as number || 10)) {
+      list.value = list.value.slice(0, p.value.pageSize as number || 10)
+    }
+  } catch {
+    list.value = []
+  }
+})
+</script>
+
+<style scoped>
+.rating-card { display: flex; justify-content: space-between; align-items: center; background: #fff; padding: 24rpx; border-bottom: 1rpx solid #f5f5f5; }
+.rating-card__main { flex: 1; }
+.rating-card__name { font-size: 28rpx; font-weight: 600; color: #333; }
+.rating-card__count { font-size: 24rpx; color: #999; display: block; margin-top: 8rpx; }
+.rating-card__score { display: flex; align-items: baseline; gap: 4rpx; }
+.rating-card__score-num { font-size: 36rpx; font-weight: 700; color: #f59e0b; }
+.rating-card__score-unit { font-size: 22rpx; color: #f59e0b; }
+.rating-empty { text-align: center; padding: 40rpx; color: #ccc; font-size: 26rpx; }
+</style>

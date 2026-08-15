@@ -1,5 +1,6 @@
 package com.feige.web.ws;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.feige.service.domain.content.service.BlockRecordService;
 import com.feige.service.domain.social.entity.Chat;
@@ -52,6 +53,8 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     private final ObjectMapper objectMapper;
     // BUG-P2-11: 注入WebSocketPushService用于离线消息补偿
     private final WebSocketPushService webSocketPushService;
+    // P1修复: 注入RedisTemplate用于消息频率控制
+    private final org.springframework.data.redis.core.RedisTemplate<String, String> redisTemplate;
 
     // INFRA-034修复: 使用单一ConcurrentHashMap, 合并sessions和lastActiveTime, 避免Map不一致
     private static final class SessionEntry {
@@ -112,7 +115,6 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     }
 
     @Override
-    @SuppressWarnings("unchecked")
     protected void handleTextMessage(WebSocketSession session, TextMessage message) throws Exception {
         String userId = extractUserId(session);
         if (userId == null) return;
@@ -123,13 +125,41 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             entry.lastActiveTime = System.currentTimeMillis();
         }
 
-        Map<String, Object> payload = objectMapper.readValue(message.getPayload(), Map.class);
+        // 使用 TypeReference 实现类型安全的反序列化，消除 unchecked 警告
+        Map<String, Object> payload = objectMapper.readValue(message.getPayload(),
+                new TypeReference<Map<String, Object>>() {});
         String type = (String) payload.get("type");
 
         switch (type) {
             case "send" -> {
                 String receiverId = (String) payload.get("receiverId");
                 String content = (String) payload.get("content");
+
+                // P1修复: 消息长度限制（防滥用刷屏/撑爆Redis离线队列）
+                final int MAX_CONTENT_LENGTH = 5000;
+                if (content != null && content.length() > MAX_CONTENT_LENGTH) {
+                    Map<String, Object> errorMsg = Map.of(
+                            "type", "error",
+                            "message", "消息内容不能超过" + MAX_CONTENT_LENGTH + "字"
+                    );
+                    session.sendMessage(new TextMessage(objectMapper.writeValueAsString(errorMsg)));
+                    return;
+                }
+
+                // P1修复: 频率控制 — 每用户每秒最多3条消息
+                String rateLimitKey = "chat_rate:" + userId;
+                Long count = redisTemplate.opsForValue().increment(rateLimitKey);
+                if (count != null && count == 1) {
+                    redisTemplate.expire(rateLimitKey, java.time.Duration.ofSeconds(1));
+                }
+                if (count != null && count > 3) {
+                    Map<String, Object> rateMsg = Map.of(
+                            "type", "error",
+                            "message", "发送过于频繁，请稍后再试"
+                    );
+                    session.sendMessage(new TextMessage(objectMapper.writeValueAsString(rateMsg)));
+                    return;
+                }
 
                 // T4.1修复: 仅当 senderId == receiverId 时拒绝自发自收
                 if (userId.equals(receiverId)) {
@@ -253,8 +283,15 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws Exception {
         String userId = extractUserId(session);
         if (userId != null) {
-            sessionMap.remove(userId);
-            log.info("WebSocket连接关闭: userId={}, status={}", userId, status);
+            // P1修复: 只有当当前 session 就是 map 中存储的那个时才移除
+            // 防止重连场景：旧连接关闭时把新连接也踢出 map
+            SessionEntry entry = sessionMap.get(userId);
+            if (entry != null && entry.session == session) {
+                sessionMap.remove(userId);
+                log.info("WebSocket连接关闭: userId={}, status={}", userId, status);
+            } else {
+                log.debug("WebSocket旧连接关闭(已有新连接替代): userId={}, status={}", userId, status);
+            }
         }
     }
 

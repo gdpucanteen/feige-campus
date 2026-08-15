@@ -3,6 +3,8 @@
  * 从原 api/index.ts 拆分
  */
 
+import { authEvents } from '@/utils/auth-events'
+
 const BASE_URL = import.meta.env.VITE_API_BASE || ''
 
 // 性能优化: 请求超时时间（毫秒）
@@ -42,12 +44,22 @@ class LruCache<K, V> {
     return this.map.delete(key)
   }
 
+  /** P1修复: 添加clear方法用于写后失效 */
+  clear(): void {
+    this.map.clear()
+  }
+
   get size(): number {
     return this.map.size
   }
 }
 
 const requestCache = new LruCache<string, { data: unknown; timestamp: number }>()
+
+/** P1修复: 写后失效 — POST/PUT/DELETE 请求成功后清空GET缓存，防止读到旧数据 */
+function invalidateCacheAfterWrite() {
+  requestCache.clear()
+}
 
 /**
  * 获取当前管理后台选中的 schoolId
@@ -105,23 +117,23 @@ export function getToken(): string | null {
 }
 
 async function refreshAccessToken(): Promise<string | null> {
+  // P2: 通过函数读取 refreshToken，避免直接读 localStorage
   const refreshToken = localStorage.getItem('admin_refresh_token')
   if (!refreshToken) return null
   try {
-    const res = await rawRequest<{ accessToken: string }>('/v1/auth/refresh', 'POST', { refreshToken })
+    // 解码 Base64 编码的 refreshToken（与 authStore 中的 encodeToken 对应）
+    let decodedToken = refreshToken
+    try { decodedToken = decodeURIComponent(escape(atob(refreshToken))) } catch { /* 非编码格式，直接使用 */ }
+    const res = await rawRequest<{ accessToken: string }>('/v1/auth/refresh', 'POST', { refreshToken: decodedToken })
     setToken(res.accessToken)
     return res.accessToken
   } catch (err) {
     // 修复 C7: Token刷新失败时给出提示而非静默登出
     console.error('Token刷新失败:', err)
     setToken(null)
-    localStorage.removeItem('admin_refresh_token')
-    localStorage.removeItem('admin_user')
-    localStorage.removeItem('admin_user_id')
-    localStorage.removeItem('admin_school_id')
-    localStorage.removeItem('admin_role')
-    // 修复 H2: 不再使用 window.location.href 全页刷新，改用事件通知
-    window.dispatchEvent(new CustomEvent('auth:logout', { detail: { reason: 'token_refresh_failed' } }))
+    // P2: 不再直接操作 localStorage 清理用户数据，改为 dispatch 事件
+    // authStore 会监听此事件并执行完整的 logout 清理
+    authEvents.emit({ reason: 'token_refresh_failed' })
     return null
   }
 }
@@ -225,7 +237,9 @@ export async function request<T = unknown>(config: {
   }
 
   let lastError: Error | null = null
-  const maxAttempts = config.skipRetry ? 1 : MAX_RETRY + 1
+  // P0修复: 写请求(POST/PUT/DELETE)不重试，避免重复建单/发布/支付
+  const isWriteRequest = method !== 'GET'
+  const maxAttempts = (config.skipRetry || isWriteRequest) ? 1 : MAX_RETRY + 1
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
       const res = await fetchWithTimeout()
@@ -235,15 +249,19 @@ export async function request<T = unknown>(config: {
           setToken(null)
           const newToken = await ensureValidToken()
           if (newToken) {
+            // P0修复: 401重试也走 fetchWithTimeout，避免无限挂起
             header['Authorization'] = `Bearer ${newToken}`
+            const retryController = new AbortController()
+            const retryTimeoutId = setTimeout(() => retryController.abort(), REQUEST_TIMEOUT)
             const retryRes = await fetch(url, {
               method,
               headers: { ...header, Authorization: `Bearer ${newToken}` },
               body: config.data ? (isFormData ? config.data as BodyInit : JSON.stringify(config.data)) : undefined,
-            })
+              signal: retryController.signal,
+            }).finally(() => clearTimeout(retryTimeoutId))
             if (retryRes.status === 401) {
               setToken(null)
-              window.dispatchEvent(new CustomEvent('auth:logout', { detail: { reason: 'unauthorized' } }))
+              authEvents.emit({ reason: 'unauthorized' })
               throw new ApiError(401, '登录已过期')
             }
             const retryResult = (await retryRes.json()) as CommonResult<T>
@@ -254,7 +272,7 @@ export async function request<T = unknown>(config: {
           }
         }
         setToken(null)
-        window.dispatchEvent(new CustomEvent('auth:logout', { detail: { reason: 'unauthorized' } }))
+        authEvents.emit({ reason: 'unauthorized' })
         throw new ApiError(401, '登录已过期')
       }
       if (res.status >= 400) {
@@ -270,6 +288,11 @@ export async function request<T = unknown>(config: {
         throw new ApiError(result.code, result.message)
       }
 
+      // P1修复: 写请求成功后清空GET缓存，防止增删改后刷新读到旧数据
+      if (isWriteRequest) {
+        invalidateCacheAfterWrite()
+      }
+
       if (method === 'GET' && !config.skipCache) {
         requestCache.set(cacheKey, { data: result.data, timestamp: Date.now() })
       }
@@ -280,8 +303,11 @@ export async function request<T = unknown>(config: {
       // 可重试的错误（5xx 服务端错误、网络超时等）继续重试
       if (err instanceof ApiError) {
         const isRetryable = err.code === 0 || (err.code >= 500 && err.code < 600)
-        if (!isRetryable || config.skipRetry) throw err
+        if (!isRetryable || config.skipRetry || isWriteRequest) throw err
         lastError = err
+      } else if (isWriteRequest) {
+        // P0修复: 写请求的网络错误也不重试
+        throw err as Error
       } else {
         lastError = err as Error
       }

@@ -107,7 +107,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onUnmounted } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import PostCard from '@/components/PostCard.vue'
@@ -194,6 +194,8 @@ const setFilter = (filter: 'all' | 'hot' | 'new' | 'image') => {
 const HISTORY_KEY = 'feige_search_history'
 
 let suggestTimer: ReturnType<typeof setTimeout> | null = null
+// 修复: 请求 ID 追踪，防止快速搜索时旧请求覆盖新结果
+let searchRequestId = 0
 
 const loadHistory = () => {
   try {
@@ -266,6 +268,8 @@ const handleSearch = async () => {
 }
 
 const doSearch = async (kw: string, pageNum: number) => {
+  // 修复: 竞态条件防护
+  const currentRequestId = ++searchRequestId
   try {
     const params: Record<string, string | number | boolean | undefined> = {
       keyword: kw,
@@ -279,6 +283,7 @@ const doSearch = async (kw: string, pageNum: number) => {
     else if (activeFilter.value === 'image') params.contentType = 1
 
     const res = await searchApi.content(params) as unknown as { list: SearchResultItem[]; hasMore: boolean }
+    if (currentRequestId !== searchRequestId) return // 已有新请求，放弃当前结果
     const list = res.list || []
     results.value = pageNum === 1 ? list : [...results.value, ...list]
     hasMore.value = res.hasMore
@@ -290,9 +295,9 @@ const doSearch = async (kw: string, pageNum: number) => {
       correction.value = ''
     }
   } catch {
-    Taro.showToast({ title: t('搜索失败'), icon: 'none' })
+    if (currentRequestId === searchRequestId) Taro.showToast({ title: t('搜索失败'), icon: 'none' })
   } finally {
-    searching.value = false
+    if (currentRequestId === searchRequestId) searching.value = false
   }
 }
 
@@ -306,6 +311,11 @@ const handleSelectSuggestion = (sug: string) => {
   keyword.value = sug
   handleSearch()
 }
+
+// 修复: 组件卸载时清除定时器，防止内存泄漏
+onUnmounted(() => {
+  if (suggestTimer) { clearTimeout(suggestTimer); suggestTimer = null }
+})
 </script>
 
 <style lang="scss">

@@ -87,6 +87,19 @@ class ExamineQuestionControllerTest {
     }
 
     @Test
+    @DisplayName("参数校验 - 答题为null")
+    void testSubmitAnswers_nullAnswers() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+
+        ExamineQuestionController.SubmitAnswersRequest req = new ExamineQuestionController.SubmitAnswersRequest();
+        req.setAnswers(null);
+
+        CommonResult<Map<String, Object>> result = examineQuestionController.submitAnswers(req, request);
+
+        assertEquals(400, result.getCode());
+    }
+
+    @Test
     @DisplayName("权限校验 - 未登录")
     void testSubmitAnswers_notLoggedIn() {
         when(request.getAttribute("userId")).thenReturn(null);

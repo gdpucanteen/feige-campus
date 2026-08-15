@@ -84,15 +84,8 @@ const draftSaved = ref(false)
 const hasDraft = ref(false)
 const moderationWarning = ref('')
 
-// 实时内容审核
+// 实时内容审核定时器引用
 let moderationTimer: ReturnType<typeof setTimeout> | null = null
-watch([() => form.title, () => form.contentText, () => form.topicTags], () => {
-  if (moderationTimer) clearTimeout(moderationTimer)
-  moderationTimer = setTimeout(() => {
-    const result = moderatePost(form.title, form.contentText, form.topicTags)
-    moderationWarning.value = result.passed ? '' : result.warning
-  }, 500)
-}, { immediate: false })
 
 // 草稿箱 — localStorage 自动保存/恢复
 const DRAFT_KEY = 'feige_publish_draft'
@@ -112,7 +105,19 @@ const checkDraft = () => {
   } catch { /* ignore */ }
 }
 
-const saveDraft = () => {
+// P1修复: 草稿防抖 — 内存暂存 + 延迟落盘，避免每次按键触发同步 IO
+let draftDirty = false
+let draftDebounceTimer: ReturnType<typeof setTimeout> | null = null
+const DRAFT_DEBOUNCE_MS = 2000
+
+/** 将草稿真正写入 storage（同步操作） */
+const flushDraft = () => {
+  if (draftDebounceTimer) {
+    clearTimeout(draftDebounceTimer)
+    draftDebounceTimer = null
+  }
+  if (!draftDirty) return
+  draftDirty = false
   if (!form.title && !form.contentText) return
   try {
     const draft: DraftData = {
@@ -126,6 +131,13 @@ const saveDraft = () => {
     draftSaved.value = true
     setTimeout(() => { draftSaved.value = false }, 2000)
   } catch { /* ignore */ }
+}
+
+/** 标记草稿已变脏，延迟落盘（防抖） */
+const saveDraft = () => {
+  draftDirty = true
+  if (draftDebounceTimer) clearTimeout(draftDebounceTimer)
+  draftDebounceTimer = setTimeout(flushDraft, DRAFT_DEBOUNCE_MS)
 }
 
 const restoreDraft = () => {
@@ -161,6 +173,15 @@ interface PlateItem {
 const selectedPlate = ref<PlateItem | null>(null)
 const form = reactive({ title: '', contentText: '', plateId: '', schoolId: auth.schoolId, contentType: 0, visibleRange: 0, topicTags: '' })
 
+// P0修复: watch 移到 form 声明之后，避免 TDZ 崩溃
+watch([() => form.title, () => form.contentText, () => form.topicTags], () => {
+  if (moderationTimer) clearTimeout(moderationTimer)
+  moderationTimer = setTimeout(() => {
+    const result = moderatePost(form.title, form.contentText, form.topicTags)
+    moderationWarning.value = result.passed ? '' : result.warning
+  }, 500)
+}, { immediate: false })
+
 // 话题标签
 const topicTags = ref<string[]>([])
 const tagInput = ref('')
@@ -194,8 +215,8 @@ useLoad(() => {
   Taro.eventCenter.once('choosePlate', choosePlateCallback)
   // 检查是否有草稿
   checkDraft()
-  // 启动自动保存定时器（每30秒）
-  draftTimer = setInterval(saveDraft, 30000)
+  // 启动自动保存定时器（每30秒兜底落盘）
+  draftTimer = setInterval(flushDraft, 30000)
 })
 
 // 修复: 页面卸载时移除事件监听，防止内存泄漏
@@ -204,8 +225,10 @@ let navTimer: ReturnType<typeof setTimeout> | null = null
 onUnmounted(() => {
   Taro.eventCenter.off('choosePlate', choosePlateCallback)
   if (navTimer) clearTimeout(navTimer)
-  // 保存草稿并清理定时器
-  saveDraft()
+  // 修复: 清理内容审核定时器，防止内存泄漏
+  if (moderationTimer) clearTimeout(moderationTimer)
+  // P1修复: 卸载时立即落盘未保存的草稿，防抖期间数据不丢
+  flushDraft()
   if (draftTimer) clearInterval(draftTimer)
 })
 
@@ -279,16 +302,41 @@ const handleSubmit = async () => {
   try {
     // 上传图片（如有）
     const imageUrls: string[] = []
+    let uploadFailCount = 0
     for (const img of images.value) {
       try {
+        // P0修复: 上传时携带 Authorization 头，否则被鉴权拦截
+        const token = auth.accessToken
+        if (!token) {
+          Taro.showToast({ title: t('请先登录'), icon: 'none' })
+          return
+        }
         const uploadRes = await Taro.uploadFile({
           url: `${process.env.TARO_APP_API || ''}/v1/content/upload`,
           filePath: img,
           name: 'file',
+          header: { Authorization: `Bearer ${token}` },
         })
-        const resData = JSON.parse(uploadRes.data)
+        // 修复: JSON.parse 加 try-catch，防止上传响应非 JSON 导致崩溃
+        let resData: { code?: number; data?: string }
+        try { resData = JSON.parse(uploadRes.data) } catch { 
+          uploadFailCount++
+          continue 
+        }
         if (resData.code === 200 && resData.data) imageUrls.push(resData.data)
-      } catch { /* 上传失败跳过 */ }
+        else uploadFailCount++
+      } catch { 
+        // P0修复: 上传失败不静默丢弃，计数以便后续提示
+        uploadFailCount++
+      }
+    }
+    // P0修复: 如果有图片上传失败，提示用户
+    if (uploadFailCount > 0 && imageUrls.length === 0 && images.value.length > 0) {
+      Taro.showToast({ title: t('图片上传失败，请重试'), icon: 'none' })
+      return
+    }
+    if (uploadFailCount > 0) {
+      Taro.showToast({ title: `${uploadFailCount}张图片上传失败`, icon: 'none' })
     }
     await contentApi.publish({ ...form, contentUrl: imageUrls.length > 0 ? JSON.stringify(imageUrls) : '' })
     // 发布成功后清除草稿

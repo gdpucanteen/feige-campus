@@ -132,9 +132,9 @@ describe('useEditorHistory', () => {
     expect(history.value.length).toBeLessThanOrEqual(50)
   })
 
-  it('initHistory 从 sessionStorage 恢复历史', async () => {
+  it('initHistory 不从 sessionStorage 恢复历史（P0修复: 防止旧快照覆盖服务端最新数据）', async () => {
     const blocks = ref<BlockData[]>([createBlock('1', 'initial')])
-    const { initHistory, pushHistory } = useEditorHistory(blocks)
+    const { initHistory, pushHistory } = useEditorHistory(blocks, 'page-1')
 
     // 初始化并推入一些历史
     initHistory([createBlock('1', 'initial')])
@@ -142,26 +142,33 @@ describe('useEditorHistory', () => {
     pushHistory()
     await nextTick()
 
-    // 模拟页面刷新: 创建新实例
+    // 模拟页面刷新: 创建新实例，传入服务端返回的 blocks
     const newBlocks = ref<BlockData[]>([])
-    const newHistory = useEditorHistory(newBlocks)
-    newHistory.initHistory([])
+    const newHistory = useEditorHistory(newBlocks, 'page-1')
+    // P0修复: initHistory 不再从 sessionStorage 恢复，而是用传入的 blocks 初始化
+    newHistory.initHistory([createBlock('1', 'server-data')])
     await nextTick()
 
-    // 应从 sessionStorage 恢复
-    expect(newHistory.historyIndex.value).toBe(1)
-    expect(newBlocks.value[0].props.content).toBe('modified')
+    // 应使用服务端数据初始化，而非 sessionStorage 中的旧快照
+    expect(newHistory.historyIndex.value).toBe(0)
+    expect(newHistory.history.value[0]).toHaveLength(1)
+    expect((newHistory.history.value[0][0] as BlockData).props.content).toBe('server-data')
   })
 
-  it('clearPersistedHistory 清除 sessionStorage', () => {
+  it('clearPersistedHistory 清除 sessionStorage', async () => {
     const blocks = ref<BlockData[]>([createBlock('1', 'test')])
-    const { initHistory, clearPersistedHistory } = useEditorHistory(blocks)
+    const { initHistory, pushHistory, clearPersistedHistory } = useEditorHistory(blocks, 'page-1')
 
     initHistory([createBlock('1', 'test')])
-    expect(sessionStorageMock.getItem('pb-editor-history')).not.toBeNull()
+    blocks.value = [createBlock('1', 'test2')]
+    pushHistory()
+    await nextTick()
+
+    // P0修复: key 包含 pageId
+    expect(sessionStorageMock.getItem('pb-editor-history-page-1')).not.toBeNull()
 
     clearPersistedHistory()
-    expect(sessionStorageMock.getItem('pb-editor-history')).toBeNull()
+    expect(sessionStorageMock.getItem('pb-editor-history-page-1')).toBeNull()
   })
 
   it('undo 后 pushHistory 截断后续历史', async () => {

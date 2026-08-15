@@ -40,6 +40,13 @@ public class WeChatPayConfig {
     }
 
     /**
+     * 获取 API V3 密钥（优先从动态配置获取）
+     */
+    public String getApiV3Key() {
+        return dynamicPayConfigManager.getApiV3Key();
+    }
+
+    /**
      * 获取 JsapiService（优先从动态配置获取）
      */
     public JsapiService getJsapiService() {

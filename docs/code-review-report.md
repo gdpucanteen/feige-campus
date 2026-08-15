@@ -1,0 +1,2419 @@
+# 肥哥校园 (feige-campus) 全维度代码审查报告
+
+> **审查日期**: 2026-08-16  
+> **审查范围**: 后端 feige-service / feige-web / feige-common、前端 admin 管理端、小程序端、共享包 (packages/)、基础设施配置 (Docker/K8s/Nginx)  
+> **审查约束**: 仅撰写报告，严禁修改代码
+
+---
+
+## 目录
+
+1. [项目概览](#1-项目概览)
+2. [架构与技术栈](#2-架构与技术栈)
+3. [后端审查](#3-后端审查)
+4. [前端 Admin 管理端审查](#4-前端-admin-管理端审查)
+5. [小程序端审查](#5-小程序端审查)
+6. [共享包审查](#6-共享包审查)
+7. [基础设施配置审查](#7-基础设施配置审查)
+8. [安全问题汇总](#8-安全问题汇总)
+9. [Bug 与风险汇总](#9-bug-与风险汇总)
+10. [重构建议](#10-重构建议)
+
+---
+
+## 1. 项目概览
+
+**肥哥校园** 是一个校园社区综合平台，包含论坛、跑腿、二手交易、组局、打卡、抽奖、评分、AI 搜索、课表导入等丰富功能。项目采用 monorepo 结构管理，技术栈为 Java (Spring Boot 3) + Vue 3 + Taro 3 (微信小程序)。
+
+### 目录结构
+```
+feige-campus/
+├── server/
+│   ├── feige-service/     # 核心业务服务 (用户/内容/社交/跑腿/支付/二手/AI)
+│   ├── feige-web/         # Web API 层 (Controller/Security/WebSocket/MQ Config)
+│   └── feige-common/     # 公共模块 (Security/JWT/Utils/Constants)
+├── apps/
+│   ├── admin/             # 管理后台 (Vue3 + Element Plus + Pinia)
+│   └── mini-program/      # 微信小程序 (Taro 3 + Vue3)
+├── packages/
+│   ├── shared-types/      # 前后端共享类型定义 (SSOT)
+│   ├── page-renderer-schema/ # 页面装修渲染规范 (SSOT)
+│   ├── i18n/              # 国际化 (4种语言: zh-CN/en-US/zh-TW/ja-JP)
+│   └── ui/                # 共享 UI 组件库
+├── docker/                # Docker 配置 (Nginx/MySQL/监控)
+├── k8s/                  # Kubernetes 配置 (部署/中间件/网络策略)
+└── docs/                  # 文档
+```
+
+---
+
+## 2. 架构与技术栈
+
+### 2.1 后端技术栈
+| 技术 | 版本 | 用途 |
+|------|------|------|
+| Java | 17+ | 编程语言 |
+| Spring Boot | 3.x | 应用框架 |
+| MyBatis-Plus | 3.x | ORM 框架 |
+| MySQL | 8.x | 主数据库 |
+| Redis | 7.x | 缓存/分布式锁/Lua脚本限流 |
+| RabbitMQ | 3.x | 消息队列 (Saga/通知/死信) |
+| Elasticsearch | 8.x | 全文搜索 |
+| JWT | - | 双Token认证 (Access + Refresh) |
+| BCrypt | - | 管理员密码哈希 |
+| AES-GCM | - | PII 字段加密存储 |
+
+### 2.2 前端技术栈
+| 技术 | 版本 | 用途 |
+|------|------|------|
+| Vue 3 | 3.x | 前端框架 |
+| Element Plus | 5.x | Admin UI 组件库 |
+| Pinia | 2.x | 状态管理 |
+| Taro | 3.x | 小程序跨端框架 |
+| ECharts | 5.x | 数据可视化 |
+| JSEncrypt | - | RSA 前端加密 |
+| vue-i18n | 9.x | 国际化 |
+
+### 2.3 基础设施
+| 技术 | 用途 |
+|------|------|
+| Docker | 容器化 |
+| Kubernetes | 集群编排 (HPA/NetworkPolicy/Ingress) |
+| Nginx | 反向代理/负载均衡/SSL/限流 |
+| Prometheus + Grafana | 监控告警 |
+| Loki + Promtail | 日志收集 |
+
+---
+
+## 3. 后端审查
+
+### 3.1 用户服务 (`UserServiceImpl.java`)
+
+#### 安全加固措施 ✅
+- **PII 保护**: 手机号使用 RSA 加密存储，`phoneHash` (HMAC-SHA256) 用于查询，密钥启动时校验 (`validateHmacSecret`)
+- **验证码安全**: `SecureRandom` 生成 6 位验证码，`MessageDigest.isEqual` 常量时间比较防时序攻击，5 次错误锁定
+- **短信限频**: 手机号 60s 限频 + IP 每小时 10 次限制
+- **生产环境安全**: 微信 AppID/Secret 未配置时生产环境直接拒绝，不降级为 mock
+- **用户注销**: 15 天冷静期 + PII 立即匿名化 + 定时任务处理到期注销
+- **角色解析**: `resolveRole()` 统一从用户实体读取角色，删除全仓硬编码
+
+#### 发现的问题
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-U01 | 低危 | `loginByWechat` 中新用户注册时 `DuplicateKeyException` 捕获后重试查询，但未包裹在事务中，极端场景下 `save(user)` 和后续 `updateById(user)` 之间可能产生数据不一致 | L102-128 |
+| SVC-U02 | 信息性 | `getPublicUserInfo` 缓存使用 Jackson 序列化 `User` 对象，字段变更时缓存与 DB 可能短暂不一致 (TTL 5分钟) | L319-363 |
+| SVC-U03 | 信息性 | `pageUsers` 的 `keyword` 搜索使用 `LIKE` 模糊匹配，大数据量下可能慢查询，建议全文索引或 ES | L374-384 |
+
+### 3.2 未成年人保护 (`MinorProtectionService.java`)
+
+#### 安全加固措施 ✅
+- 支付限额校验 (单笔/单日)
+- 时段限制 (22:00-06:00 禁用，支持跨午夜)
+- 内容过滤级别 (0/1/2)
+- 管理员可设置用户未成年标记
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| SVC-M01 | 低危 | `validatePayment` 中单日限额校验仅比较单笔金额与日限额，未累加当日实际支付总额，无法真正防止单日累计超限 |
+
+### 3.3 PII 加密服务 (`PiiEncryptionService.java`)
+
+#### 安全加固措施 ✅
+- AES-GCM 256 加密 + 12 字节随机 IV
+- 生产环境密钥未配置时启动失败 (fail-fast)
+- 密钥长度自动补齐/截断 (16/24/32 字节)
+- 脱敏工具: 姓名/身份证/手机号
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| SVC-P01 | 低危 | `isEncrypted` 方法仅判断 Base64 可解码且长度 > IV_LENGTH，可能误判普通 Base64 字符串为已加密数据 |
+
+### 3.4 支付与钱包服务
+
+#### `WalletServiceImpl.java`
+
+#### 安全加固措施 ✅
+- **提现两阶段流程**: 冻结→微信转账→确认/解冻
+- **Redis Lua 脚本限流**: 单日提现限额原子检查+累加，消除 check-then-act 竞态
+- **CAS 原子扣减**: `balance = balance - {0} WHERE balance >= amount` 防并发超扣
+- **转账失败回滚**: 余额退回 + Redis 累计回退 + PayRecord 状态修正
+- **管理员调整**: CAS 更新 + 流水记录 + 操作人审计
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-W01 | 中危 | `withdraw` 方法中，微信转账 API 调用失败时的回滚逻辑与主事务不在同一事务上下文中。`callWeChatTransfer` 在 `@Transactional` 方法内被调用，但如果回滚 `errandRiderService.getBaseMapper().update()` 失败，则余额可能永久被冻结。建议将回滚逻辑放在 try-catch 内并增加重试或补偿机制 | L191-224 |
+| SVC-W02 | 低危 | `callWeChatTransfer` 使用 `System.getProperty("wechat.miniapp.appid")` 获取 AppID，应使用 `@Value` 注入或配置中心 | L254 |
+| SVC-W03 | 低危 | `addIncome` 中先更新骑手余额再查询新余额写流水，如果查询失败则余额已变但流水缺失。建议在事务内先计算新余额再一次性写入 | L65-98 |
+
+#### `PaymentCompensationServiceImpl.java`
+
+#### 安全加固措施 ✅
+- 补偿记录持久化 + 重试计数器
+- 使用 MyBatis-Plus Page 替代 `.last("LIMIT")` 防 SQL 注入
+- CAS 更新补偿状态
+
+### 3.5 跑腿订单服务 (`ErrandOrderServiceImpl.java`)
+
+#### 安全加固措施 ✅
+- **状态机白名单**: `VALID_TRANSITIONS` Map 定义合法状态转换路径
+- **CAS 原子操作**: 接单、确认完成、取消、申诉均使用 `eq(orderState, currentStatus)` CAS 更新
+- **权限校验**: 发布者才能确认完成，禁止自接单，申诉需为当事人
+- **超时自动取消**: 定时任务 5 分钟执行，30 分钟未接单自动取消
+- **打款补偿**: 收入入账失败入 MQ 补偿队列，不静默吞掉
+- **评价系统**: 订单完成后发布者可评价骑手 (1-5 星)，幂等防重复评价
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| SVC-E01 | 低危 | `confirmFinish` 中打款 `addIncome` 失败后发送 MQ 补偿消息，但如果 MQ 也失败，仅记录日志无进一步补偿。建议落补偿表 + 告警 |
+| SVC-E02 | 信息性 | `cancelExpiredOrders` 逐条 CAS 更新，大量超时订单时效率较低。建议批量 UPDATE |
+
+### 3.6 二手交易服务 (`SecondhandServiceImpl.java`)
+
+#### 安全加固措施 ✅
+- **CAS 下单**: `orderState 0→1` 原子更新防并发抢购
+- **担保交易**: 确认收货触发打款，CAS `escrowState 0→1` 防重复确认
+- **超时自动确认**: 7 天未确认自动确认 + 打款
+- **打款补偿**: 失败落 `PaymentCompensation` 表
+- **状态机校验**: `validateStatusTransition` 白名单校验
+- **金额服务端取值**: 客户端不可控金额
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| SVC-S01 | 低危 | `incrementViewCount` 先 `getById` 查询商品再写 Redis，每次浏览都查 DB，高并发时 DB 压力大。建议直接操作 Redis，异步同步 DB |
+
+### 3.7 内容服务 (`ContentServiceImpl.java`)
+
+#### 安全加固措施 ✅
+- **XSS 过滤**: `Jsoup.clean` + `Safelist.relaxed()` 过滤标题和内容
+- **频率限制**: 发帖 5 分钟 3 条，点赞 60 秒内限制，Redis 返回 null 时拒绝 (不绕过限流)
+- **Lua 原子操作**: 点赞/收藏使用 Lua 脚本保证 `SISMEMBER + SADD/SREM` 原子性
+- **GREATEST 防负数**: 取消点赞时 `upNum = GREATEST(0, upNum - 1)` 防止负数
+- **拉黑过滤**: Redis Set 缓存拉黑列表 (TTL 5 分钟)，消除 N+1 查询
+- **ES 搜索 + MySQL 降级**: ES 不可用时自动降级为 MySQL LIKE 搜索
+- **内容缓存**: Redis 缓存帖子详情 (TTL 5 分钟)
+- **阅读量同步**: Redis INCR + 每 10 次同步 DB，`COALESCE` 防 NULL
+- **定时同步**: 点赞/收藏 Redis Set → DB `LikeRecord` 表，5 分钟一次
+- **SCAN 替代 KEYS**: 使用 `Cursor` + `ScanOptions` 避免阻塞 Redis
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| SVC-C01 | 低危 | `syncRedisSetToDb` 逐条 `insert` 新增点赞记录，大批量时效率低。建议批量 INSERT |
+| SVC-C02 | 低危 | `getCollectList` 和 `getLikeList` 查询条件为 `Content::getUserId` 而非关联点赞/收藏表，查询结果不正确 (返回的是用户发的帖子而非收藏的帖子) |
+| SVC-C03 | 信息性 | `searchByTopicTag` 使用 `LIKE` 匹配 `topicTags` 字段，逗号分隔的标签无法精确匹配 (如搜索"test"会匹配"testing") |
+
+### 3.8 AI 内容审核 (`AIContentModerationService.java`)
+
+#### 安全加固措施 ✅
+- **Fail-Closed 策略**: 审核服务异常时不默认通过，降级为待人工审核
+- **三级审核结果**: APPROVED → 发布、NEED_REVIEW → 人工队列、REJECTED → 下架+通知
+- **通知用户**: 审核结果通过 MQ 通知用户
+
+### 3.9 Saga 事务编排 (`SagaOrchestrator.java` + `ErrandOrderSaga.java`)
+
+#### 安全加固措施 ✅
+- **编排式 Saga**: 按顺序执行步骤，失败时逆序补偿
+- **指数退避重试**: 补偿操作 5 次重试 (1s/2s/4s/8s/16s)
+- **死信队列**: 补偿全部失败后发 DLQ + ERROR 告警
+- **跨服务事务**: 跑腿订单创建 + 支付订单创建 + 支付完成履约
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| SAGA-01 | 中危 | `ErrandOrderSaga.handlePaymentCompleted` 中履约补偿操作将订单状态从 PAID 回退到 PENDING，但用户已付款，回退到 PENDING 意味着订单可以被其他人接单，可能导致重复履约 |
+| SAGA-02 | 低危 | `SagaOrchestrator.execute` 中 `step.getAction().run()` 抛异常后直接进入补偿，但如果补偿也失败并进入 DLQ，没有持久化 Saga 事务状态供后续恢复 |
+
+### 3.10 MQ 消费者
+
+#### 安全加固措施 ✅
+- **幂等性检查**: `MqIdempotentService` 基于 Redis SETNX + 24h TTL
+- **fail-close/fail-open**: 关键消息 (支付) Redis 故障时拒绝消费，非关键消息 (通知) 允许消费
+- **手动 ACK/NACK**: 消费成功 ACK，失败 NACK + requeue=false 进入死信
+- **幂等标记清除**: 异常时清除幂等标记允许重试
+- **死信消费者**: 记录详细日志 + 告警，手动 ACK 避免循环
+- **SHA-256 消息ID**: 无 messageId 时基于消息体哈希生成确定性 ID
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| MQ-01 | 低危 | `NotificationConsumer` 的 `messageId` 在 `bizId` 为 null 时使用 `message.toString()` 生成，如果消息对象未重写 `toString()` 则可能不稳定 |
+| MQ-02 | 低危 | `PaymentCallbackConsumer.handleRiderIncomeCompensate` 直接调用 `walletService.addIncome`，如果补偿消息重复消费 (幂等检查失效)，可能导致骑手重复收入 |
+
+### 3.11 分库分表一致性检查 (`ShardingDataConsistencyChecker.java`)
+
+#### 安全加固措施 ✅
+- 表名白名单防 SQL 注入
+- 精确 `COUNT(*)` 替代 `information_schema.tables.table_rows` (InnoDB 估算误差 10-50%)
+- `@ConditionalOnProperty` 开关，迁移完成后可关闭
+- 定时执行 (1 小时)
+
+### 3.12 Security 配置 (`SecurityConfig.java`)
+
+#### 安全加固措施 ✅
+- **默认拒绝策略**: `@PublicApi` 注解驱动公开接口，未标记的接口默认要求认证
+- **STATELESS 会话**: `SessionCreationPolicy.STATELESS`，无服务端 Session
+- **安全响应头**: HSTS、X-Frame-Options DENY、X-Content-Type-Options、XSS-Protection
+- **CORS 环境隔离**: 生产环境仅允许 `*.feige-campus.com`，开发环境追加 localhost
+- **BCrypt cost=12**: 管理员密码哈希使用高成本因子
+- **支付回调 IP 白名单**: `PaymentCallbackIpFilter` 仅允许微信支付回调 IP
+- **生产环境启动校验**: `ProductionSecurityValidator` 检查密钥/密码是否为 dev 默认值，CRITICAL 级直接阻止启动
+- **内部 API 拒绝外部访问**: `/api/internal/**` → `denyAll()`
+- **CSRF 禁用**: 纯 JWT 无状态认证，无需 CSRF Token
+- **WebSocket 认证**: `/ws/**` 要求 `authenticated()`，由 `JwtHandshakeInterceptor` 握手阶段验证
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SEC-CFG-01 | 低危 | `corsConfigurationSource` 中 `setAllowedHeaders(List.of("*"))` 允许所有请求头，可能允许非标准头通过 CORS 预检，建议限制为业务需要的头 | L133 |
+| SEC-CFG-02 | 信息性 | `xssProtection` 使用 `ENABLED_MODE_BLOCK`，但现代浏览器已废弃 X-XSS-Protection 头，建议依赖 CSP 而非此遗留头 | L64 |
+
+### 3.13 JWT 认证过滤器 (`JwtAuthenticationFilter.java`)
+
+#### 安全加固措施 ✅
+- **单次验签**: 仅调用 `jwtUtils.verify(token)` 一次，复用 `DecodedJWT` 提取所有 Claim
+- **JWT 黑名单**: `jwtBlacklistService.isTokenValid` 检查 Token 是否被吊销
+- **MDC 链路追踪**: userId/schoolId 写入 MDC，finally 块清理
+- **SecurityContext 清理**: finally 块最后清理，确保清理顺序正确
+- **WebSocket Token 提取**: 支持从 `Sec-WebSocket-Protocol` 子协议头提取 Token
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SEC-JWT-01 | 低危 | `SecurityContextHolder.clearContext()` 在 finally 块中无条件执行，即使当前线程没有设置 Authentication 也会清理。虽然功能无害，但可能掩盖其他过滤器设置 Context 的场景。建议仅在实际设置了 Authentication 时清理 | L86 |
+
+### 3.14 限流切面 (`RateLimitAspect.java`)
+
+#### 安全加固措施 ✅
+- **Lua 脚本原子限流**: `INCR + EXPIRE` 原子执行，消除 check-then-act 竞态
+- **始终设置 EXPIRE**: 不检查 `current == 1`，防止 key 无 TTL 永不过期
+- **Redis 故障 fail-close**: Redis 异常时拒绝请求而非放行，防止攻击者利用 Redis 故障绕过限流
+- **多维度限流**: 支持 IP / 用户 / 全局三种维度
+- **ClientIpUtils 统一 IP**: 委托公共工具处理可信代理判断，防止伪造 `X-Forwarded-For`
+
+### 3.15 WebSocket 消息处理 (`ChatWebSocketHandler.java`)
+
+#### 安全加固措施 ✅
+- **XSS 消毒**: `Jsoup.clean(content, Safelist.none())` 清理 WebSocket 消息中的 HTML/JS
+- **消息长度限制**: 最大 5000 字符，防滥用刷屏
+- **频率控制**: 每用户每秒最多 3 条消息，Redis INCR + EXPIRE
+- **自发自收拦截**: `senderId == receiverId` 时拒绝
+- **拉黑校验**: 发送前检查发送者是否被接收者拉黑
+- **连接数上限**: MAX_CONNECTIONS = 10000，超限拒绝新连接
+- **旧连接关闭**: 同用户重连时关闭旧连接，防孤儿 Session
+- **Session Map 清理**: 每 60 秒清理 5 分钟无活动的连接
+- **心跳保活**: 每 30 秒发送 heartbeat，发送失败自动移除
+- **离线消息缓冲**: 接收者离线时消息缓冲到 Redis List，重连后投递
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SEC-WS-01 | 低危 | `sendHeartbeat` 遍历 `sessionMap.entrySet()` 时，如果 `sessionMap.remove(key)` 与迭代同时发生，`ConcurrentHashMap` 迭代器是 weakly consistent 的，不会抛异常但可能跳过某些 entry。功能上无害但可能遗漏清理个别过期连接 | L306-318 |
+| SEC-WS-02 | 低危 | 频率控制使用 `redisTemplate.opsForValue().increment(rateLimitKey)` + `expire`，两步非原子操作。如果 `increment` 成功但 `expire` 失败（Redis 异常），key 可能无 TTL 永不过期，导致用户被永久限流。建议使用 Lua 脚本 | L151-153 |
+| SEC-WS-03 | 信息性 | `recall` (消息撤回) 仅向接收方推送撤回通知，但未校验 `messageId` 是否确实由当前用户发送。恶意用户可撤回他人的消息 | L257-278 |
+
+### 3.16 WebSocket 会话注册中心 (`WebSocketSessionRegistry.java`)
+
+#### 安全加固措施 ✅
+- **Redis + 本地双层管理**: 本地 ConcurrentHashMap + Redis Set 维护全局在线用户
+- **实例 ID 唯一性**: 使用 IP + PID 生成实例 ID，避免多实例碰撞
+- **Lua 原子缓冲**: `LPUSH + LTRIM + EXPIRE + INCR` 原子操作，避免消息丢失
+- **降级策略**: Lua 脚本失败时回退到分步操作
+- **离线消息上限**: 最多 100 条，7 天 TTL
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SEC-REG-01 | 低危 | `drainOfflineMessages` 先 `range` 再 `delete`，两步非原子。如果 `range` 成功但 `delete` 失败，用户重连时可能重复投递消息。建议使用 `RPOPLPUSH` 或 Lua 脚本原子操作 | L166-174 |
+| SEC-REG-02 | 信息性 | `unregister` 中比较 `current.getId().equals(session.getId())` 防止误删，但 `register` 时未做类似检查，同一用户快速重连可能覆盖旧 Session 引用 | L89-94 |
+
+### 3.17 异步线程池配置 (`AsyncConfig.java`)
+
+#### 安全加固措施 ✅
+- **IO 线程池日志化丢弃**: `LoggingDiscardOldestPolicy` 替代 `DiscardOldestPolicy`，丢弃时记录 WARN 日志
+- **优雅关闭**: `waitForTasksToCompleteOnShutdown = true`，等待任务完成
+- **CPU 自适应**: 线程数根据 `availableProcessors` 动态计算
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| PERF-ASYNC-01 | 低危 | `ioExecutor` 队列容量 1000 + maxPoolSize = CPU*8，极端高并发下仍可能丢弃 IO 任务。丢弃虽记录日志但任务本身已丢失，建议关键 IO 操作改用 MQ 持久化 | L49-55 |
+
+### 3.18 请求日志过滤器 (`RequestLoggingFilter.java`)
+
+#### 安全加固措施 ✅
+- **不记录请求体/响应体**: 防止密码、Token 等敏感信息泄露到日志
+- **静态资源跳过**: .js/.css/.png 等不记录
+- **健康检查降级**: `/actuator/health` 降为 DEBUG 级别
+- **慢请求告警**: >3s 的请求用 WARN 级别
+- **状态码分级**: 5xx ERROR / 4xx WARN / 2xx INFO
+
+### 3.19 分页安全拦截器 (`PageSizeLimitInterceptor.java`)
+
+#### 安全加固措施 ✅
+- **全局 pageSize 上限**: MyBatis Interceptor 层面自动限制 `pageSize`，防止恶意大分页导致内存溢出
+- **页码下界保护**: `page.getCurrent() < 1` 时重置为默认页码
+
+### 3.20 Controller 层审查
+
+#### `AuthController.java`
+
+#### 安全加固措施 ✅
+- **RSA 密码加密传输**: 前端 JSEncrypt RSA 公钥加密，后端 RSA 解密
+- **日志脱敏**: 管理员登录日志中用户名脱敏处理
+- **管理员白名单配置化**: 从 `System.getProperty` 改为 `@Value` 配置
+- **RateLimit**: 微信登录 10/min、短信 5/min、手机登录 10/min、刷新 5/min、管理员登录 5/min
+- **BCrypt 密码验证**: 不再支持 MD5 旧密码迁移
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SEC-AUTH-01 | 低危 | `adminLogin` 中先按 `userId` 查询，再按 `phoneHash` 查询，两次 DB 查询。但第一次查询使用 `eq(User::getUserId, req.getUsername())`，如果用户名是手机号则第一次查询必然失败浪费一次 DB 查询。建议先判断用户名格式再决定查询方式 | L127-134 |
+| SEC-AUTH-02 | 信息性 | `adminLogin` 中管理员密码错误返回 `UNAUTHORIZED` 而非 `FORBIDDEN`，与"非管理员"返回 `FORBIDDEN` 不同，攻击者可据此判断用户是否存在（虽然密码已 RSA 加密） | L139, L151 |
+
+#### `PaymentController.java`
+
+#### 安全加固措施 ✅
+- **金额服务端为准**: SECONDHAND 类型从商品表查询金额
+- **退款三重校验**: 调用人 == 订单 payerId
+- **虚拟/实物路由**: 虚拟商品自动路由到合规通道
+- **RateLimit**: 支付创建 5/min、退款 3/min
+- **微信回调验签**: 使用 `NotificationParser` 做平台证书真实验签
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SEC-PAY-01 | 信息性 | `PayCallbackHelper.readBody` 读取请求体后用于验签，但需确保 `Content-Length` 有上限保护，防止恶意大 body 攻击。Nginx 已有 50MB 限制，但直接调用后端时需确认 | - |
+
+#### `ContentController.java`
+
+#### 安全加固措施 ✅
+- **Mass Assignment 防护**: DTO 仅接收安全字段，userId/contentState/schoolId 服务端强制赋值
+- **schoolId 从 JWT 获取**: 移除客户端参数，防止跨校数据访问
+- **RateLimit**: 发帖 3/5min、点赞 30/min、收藏 30/min、首页 60/min
+- **管理员状态校验**: `updateState` 校验 state 合法值 (NORMAL/FOLDED/TAKEN_DOWN)
+- **PreAuthorize**: 管理员操作使用 `@PreAuthorize("hasRole('ADMIN')")`
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SEC-CTN-01 | 中危 | `getHomeContents` 首页热帖缓存逻辑有问题：先查缓存命中则直接返回 `contentService.getHomeContents()` 的结果而非缓存的数据本身，缓存仅存了 `"1"` 标记。这意味着缓存命中时仍然查 DB，缓存形同虚设 | L101-113 |
+| SEC-CTN-02 | 低危 | `getPlateInfo` 接收客户端 `userId` 参数查询用户是否已关注板块，但该参数未做任何权限校验，攻击者可传入任意 userId 探测他人是否关注某板块 | L362-365 |
+| SEC-CTN-03 | 低危 | `getUserContents` 中 `schoolId` 参数默认值为 `-1`，当 JWT 无 schoolId 时 `jwtSchoolId` 为 null，跳过校验后 `schoolId` 参数值为 -1 直接传入查询。建议默认值改为 0 并在 JWT 无 schoolId 时拒绝 | L185-194 |
+
+---
+
+## 4. 前端 Admin 管理端审查
+
+### 4.1 API 核心模块 (`api/core.ts`)
+
+#### 安全加固措施 ✅
+- **Token 存储**: AccessToken 存 sessionStorage (关闭标签即失效)，RefreshToken 存 localStorage + Base64 编码
+- **401 自动刷新**: 并发 401 请求排队等待刷新，不重复刷新
+- **写后失效**: POST/PUT/DELETE 成功后清空 GET 缓存
+- **写请求不重试**: POST/PUT/DELETE 不重试，避免重复建单/支付
+- **AbortController 超时**: 15s 超时 + abort
+- **LRU 缓存**: 50 条上限，5s TTL
+- **auth:logout 事件**: Token 刷新失败时 dispatch 事件，Store 监听清理
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| FE-API-01 | 低危 | `refreshAccessToken` 中 `decodeURIComponent(escape(atob(refreshToken)))` 解码可能失败 (非编码格式)，catch 中直接使用原始 token，但编码/解码逻辑不对称 (Store 用 `btoa(unescape(encodeURIComponent(token)))` 编码) |
+| FE-API-02 | 信息性 | `request` 函数中 401 重试逻辑内联了 `fetch` 调用而非复用 `fetchWithTimeout`，增加了代码重复 |
+
+### 4.2 认证 Store (`stores/auth.ts`)
+
+#### 安全加固措施 ✅
+- **RBAC**: Role 从 JWT payload 解析，存 sessionStorage (与 Token 生命周期一致)
+- **安全模式**: JWT 角色解析失败时默认无角色权限
+- **RSA 加密**: 密码前端 JSEncrypt RSA 公钥加密后传输
+- **auth:logout 事件监听**: api/core.ts 中的登出操作同步到 Store
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| FE-AUTH-01 | 低危 | `login` 方法中 `role.value` 存入 sessionStorage 后，同时执行 `localStorage.setItem('admin_role', role.value)` (L90)，与 P0 修复声明 "role 存 sessionStorage 不存 localStorage" 矛盾，可能残留旧值 |
+
+### 4.3 CrudTable 组件 (`CrudTable.vue`)
+
+#### 安全加固措施 ✅
+- **请求序号守卫**: `requestSeq` 防止慢旧响应覆盖新响应
+- **size-change 重置第一页**: 防止页码越界
+
+### 4.4 仪表盘 (`dashboard/index.vue`)
+
+#### 安全加固措施 ✅
+- **Promise.allSettled**: 单接口失败不影响其他数据加载
+- **CSV 导出**: BOM + 引号转义 + `URL.revokeObjectURL` 释放内存
+
+### 4.5 页面编辑器 (`page-builder/`)
+
+#### 安全加固措施 ✅
+- **撤销/重做**: 历史栈 50 条上限，防抖推入 (500ms)，sessionStorage 持久化
+- **跨页面隔离**: 历史 key 包含 pageId，避免跨页面污染
+- **自动保存**: 3s 防抖，卸载时清除定时器
+- **键盘快捷键**: Ctrl+Z/Y/S，onUnmounted 移除监听
+- **isRestoring 防护**: 加载页面时设置 isRestoring 防止历史栈被污染
+
+### 4.6 路由守卫 (`router/index.ts`)
+
+#### 安全加固措施 ✅
+- **RBAC 路由守卫**: `meta.roles` 校验当前角色
+- **schoolId 校验**: 防止跨校越权访问
+- **404 兜底路由**: 不存在的路径显示 404 页面
+
+---
+
+## 5. 小程序端审查
+
+### 5.1 API 核心模块 (`services/api/core.ts`)
+
+#### 安全加固措施 ✅
+- **LRU 缓存 + 按接口 TTL**: 板块 5min / 用户 30s / 配置 60s / 评论不缓存
+- **请求去重**: 同时相同 GET 请求合并为一个 Promise
+- **并发限制**: MAX_CONCURRENT = 8，请求队列
+- **指数退避重试**: 5xx/超时重试 2 次，4xx 不重试
+- **上传超时**: FormData/upload 请求 60s 超时
+- **缓存 key 含 schoolId**: 防止跨校数据串读
+- **登出/登录清缓存**: `auth:logout` / `auth:login` 事件清除缓存和 pending 请求
+- **生产环境强制校验**: `TARO_APP_API` 未设置时生产环境直接抛出
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| MP-API-01 | 低危 | `getAuthStore` 使用动态 `import('@/stores/auth')` 首次加载时有延迟，且缓存到模块级变量 `_authStoreModule`，如果 Store 被重建 (如 HMR) 则缓存的 Store 过期 |
+| MP-API-02 | 低危 | `doRequestWithRetry` 中 401 刷新 Token 的逻辑内联在循环中，且 `isRefreshing` 全局变量在模块级，如果多个不同 URL 的请求同时 401，第一个刷新成功后其他请求的 `header['Authorization']` 可能未更新 (因为 header 在循环外构建) |
+
+### 5.2 认证 Store (`stores/auth.ts`)
+
+#### 安全加固措施 ✅
+- **Token hex 编码**: 存储前 hex 编码，防止明文直接暴露 (注意: 仅混淆，非加密)
+- **存储损坏处理**: JSON 解析失败时清除损坏数据 + 记录错误
+- **持久化重试**: 失败后重试一次，重试包含 user 字段
+- **事件通知**: 登录/登出触发事件清除 API 缓存
+
+### 5.3 WebSocket (`useChatWebSocket.ts`)
+
+#### 安全加固措施 ✅
+- **JWT 握手**: 连接时携带 `Authorization: Bearer` header
+- **30s 心跳**: ping/pong 保活
+- **指数退避 + 随机抖动**: 1s/2s/4s/8s...上限 30s，±30% 抖动防雪崩
+- **重连拉取离线**: 重连成功后通知调用方拉取离线消息
+- **卸载清理**: onUnmounted 主动断开 + 清除定时器
+
+---
+
+## 6. 共享包审查
+
+### 6.1 `@feige/shared-types`
+
+#### 安全加固措施 ✅
+- **SSOT**: 前后端共享的类型定义 (UserVO, ContentVO, ErrandVO 等)
+- **枚举对齐**: `ErrandStatus` 与 Java 端 `ErrandOrderState` 枚举值对齐 (S13 修复)
+
+### 6.2 `@feige/page-renderer-schema`
+
+#### 安全加固措施 ✅
+- **SSOT**: Admin 端和小程序端共享的页面渲染规范
+- **单位转换**: `toAdminPx` / `toMiniRpx` 统一跨端尺寸
+- **一致性校验**: `verifyConsistency` 函数
+
+### 6.3 `@feige/i18n`
+
+#### 安全加固措施 ✅
+- **按需加载**: 首次仅加载 common 模块，其余动态 import
+- **语言同步**: 切换语言时同步到后端
+- **跨端兼容**: 同时支持 Web (localStorage) 和 Taro (Storage)
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| PKG-I18N-01 | 低危 | `syncLocaleToBackend` 中直接使用 `fetch` 而非应用层 API client，绕过了 Token 刷新机制和错误处理 |
+| PKG-I18N-02 | 信息性 | 日语翻译标记 `needsReview: true`，需母语审校后再正式发布 |
+
+### 6.4 `@feige/ui`
+
+#### 安全加固措施 ✅
+- 共享组件: Skeleton, LoadingButton (防重复提交), EmptyState, ErrorBoundary, LanguageSwitcher
+
+---
+
+## 7. 基础设施配置审查
+
+### 7.1 Nginx 配置 (`docker/nginx/nginx.conf`)
+
+#### 安全加固措施 ✅
+- **强制 HTTPS**: HTTP 301 跳转 HTTPS
+- **安全响应头**: HSTS, X-Frame-Options DENY, X-Content-Type-Options, CSP (nonce-based), COOP/CORP
+- **隐藏版本号**: `server_tokens off`
+- **文件上传限制**: 50MB (从 500MB 降低)
+- **三级限流**: 全局 API 30r/s / 管理后台 10r/s / 登录 5r/m
+- **SSL 安全**: TLSv1.2+1.3, GCM 密码套件, session cache
+- **WebSocket 代理**: Upgrade headers + 86400s read timeout
+- **API 缓存**: GET 请求 60s 缓存, `$http_authorization` 旁路
+- **upstream keepalive**: 32 连接复用
+- **Gzip**: level 6 + vary + proxied
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| INFRA-NGINX-01 | 信息性 | SSL 证书路径硬编码为 `/etc/nginx/ssl/`，需确保容器挂载正确 |
+| INFRA-NGINX-02 | 低危 | `limit_req_zone` 使用 `$binary_remote_addr`，如果后端在 Nginx 后面 (如 K8s Ingress)，所有请求 IP 可能相同，需配置 `X-Real-IP` 或 `X-Forwarded-For` |
+
+### 7.2 Kubernetes 配置 (`k8s/`)
+
+#### 安全加固措施 ✅
+- **NetworkPolicy**: 默认拒绝所有 (default-deny-all)，仅允许 backend→中间件、admin/nginx→backend
+- **HPA**: 自动伸缩
+- **滚动更新**: maxSurge=1, maxUnavailable=0
+- **探针**: readiness + liveness + startup 三探针
+- **资源限制**: requests 1Gi/500m, limits 2Gi/2
+- **Snowflake Worker-ID**: init container 从 Pod IP 提取唯一 worker-id
+- **蓝绿/金丝雀**: production overlay 支持 canary deployment
+- **Ingress**: TLS + 限流 + WebSocket 配置
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| INFRA-K8S-01 | 低危 | `worker-id-init` container 使用 `$(($(echo $POD_IP | tr "." "\n" | tail -1) % 1024))` 计算 worker-id，如果两个 Pod 的 IP 末段对 1024 取模相同则 worker-id 碰撞，可能导致 ID 重复 |
+| INFRA-K8S-02 | 信息性 | `backend-secret` 使用 SecretRef，但未配置 `imagePullSecrets`，如果镜像在私有仓库需补充 |
+
+### 7.3 监控配置
+
+#### 安全加固措施 ✅
+- **Prometheus**: 指标采集
+- **Grafana**: 仪表盘 + 告警规则 + 通知渠道
+- **Promtail + Loki**: 日志收集
+
+---
+
+## 8. 安全问题汇总
+
+### 8.1 高危 (无)
+
+当前代码库未发现高危安全漏洞。核心安全机制 (JWT双Token、RSA加密、CAS原子操作、幂等性检查、SSRF防御、SQL注入防护、XSS过滤) 已全面实施。
+
+### 8.2 中危
+
+| ID | 模块 | 描述 | 建议 |
+|----|------|------|------|
+| SEC-M01 | WalletServiceImpl | 提现回滚逻辑不在独立事务中，回滚失败可能导致余额永久冻结 | 将回滚逻辑独立事务化 + 补偿重试 |
+| SEC-M02 | ErrandOrderSaga | 履约补偿将 PAID 回退到 PENDING，可能导致重复履约 | 补偿应回退到更安全的中间状态或标记为异常 |
+| SEC-M03 | MinorProtectionService | 单日支付限额仅比较单笔金额，未累加当日实际支付 | 实现当日累计支付金额校验 |
+| SEC-M04 | ContentController | `getHomeContents` 首页热帖缓存仅存标记 `"1"`，缓存命中时仍查 DB，缓存形同虚设 | 应缓存实际数据或使用 Redis 缓存 + 缓存击穿保护 |
+| SEC-M05 | CourseImportServiceImpl | 课表批量导入逐条 INSERT，事务持续时间长可能导致行锁持有过久 | 改为 `batchInsert` 或 MyBatis-Plus `saveBatch` |
+| SEC-M06 | RatingServiceImpl | 评分后聚合查询可能在事务隔离级别下导致 averageScore 和 ratingCount 不一致 | 使用子查询在 UPDATE 中直接计算聚合值 |
+| SEC-M07 | ExchangeServiceImpl | 积分预校验与扣减之间存在 TOCTOU 窗口，需确认 `redeemScore` 是否使用 CAS | 确保 `redeemScore` 内部使用 CAS 原子扣减 |
+
+### 8.3 低危
+
+| ID | 模块 | 描述 |
+|----|------|------|
+| SEC-L01 | Auth Store | `localStorage.setItem('admin_role', role.value)` 残留，与 sessionStorage 策略矛盾 |
+| SEC-L02 | i18n | `syncLocaleToBackend` 绕过 API client，无 Token 刷新 |
+| SEC-L03 | MP API | 401 并发刷新时 header 可能在循环外构建未更新 |
+| SEC-L04 | K8s | Snowflake worker-id 碰撞风险 (IP 末段 % 1024) |
+| SEC-L05 | SecurityConfig | CORS `setAllowedHeaders(List.of("*"))` 允许所有请求头 |
+| SEC-L06 | JwtAuthenticationFilter | `clearContext()` 无条件执行，可能掩盖其他过滤器设置的 Context |
+| SEC-L07 | ChatWebSocketHandler | 频率控制 `increment + expire` 非原子，Redis 异常时可能永久限流 |
+| SEC-L08 | WebSocketSessionRegistry | `drainOfflineMessages` 先 range 再 delete 非原子，可能重复投递 |
+| SEC-L09 | AuthController | `adminLogin` 两次 DB 查询 (先 userId 再 phoneHash)，浪费查询 |
+| SEC-L10 | ContentController | `getPlateInfo` 客户端 userId 参数无权限校验，可探测他人关注状态 |
+| SEC-L11 | ContentController | `getUserContents` schoolId 默认 -1，JWT 无 schoolId 时跳过校验 |
+| SEC-L12 | AsyncConfig | `ioExecutor` 队列满时丢弃 IO 任务，关键操作可能丢失 |
+| SEC-L13 | ChatWebSocketHandler | `recall` 消息撤回未校验 messageId 发送者，恶意用户可撤回他人消息 |
+| SEC-L14 | AITokenServiceImpl | `rechargeToken` 三次 DB 操作冗余，可在 recharge 后直接返回更新记录 |
+| SEC-L15 | CozeServiceImpl | `chatStream` 中 user_id 未做防御性校验，依赖 Controller 层认证 |
+| SEC-L16 | EsSearchServiceImpl | `ensureIndexMapping` 每次健康检查都发 HEAD 请求，不必要的网络开销 |
+| SEC-L17 | EsSearchServiceImpl | `batchIndex` 逐条 HTTP PUT，未使用 ES Bulk API，性能极差 |
+| SEC-L18 | CourseImportServiceImpl | `parseWeekRange` 中 `replaceAll` 移除了 `-`，导致范围解析逻辑矛盾 |
+| SEC-L19 | CourseImportServiceImpl | `parseWeekRange` 不连续周次输入丢失实际周次信息 |
+| SEC-L20 | EduSystemServiceImpl | `logActiveSessionCount` 使用 `KEYS` 命令，生产 Redis 可能阻塞 |
+| SEC-L21 | EduSystemServiceImpl | `fetchPublicKey` URL 拼接 `&_` 参数多余 |
+| SEC-L22 | ExchangeServiceImpl | 积分预校验与扣减之间 TOCTOU 窗口，需确认 `redeemScore` 实现 |
+| SEC-L23 | RatingServiceImpl | `likeRating`/`dislikeRating` 切换路径无 CAS 保护，可能并发覆盖 |
+| SEC-L24 | OperationManagementServiceImpl | `adminDeleteAdv` 物理删除广告，可能产生悬空引用 |
+| SEC-L25 | OperationManagementServiceImpl | `adminUpdateAdv` 全字段更新，Mass Assignment 风险 |
+| SEC-L26 | CommentServiceImpl | `likeComment` 中 `expire` 操作独立于 Lua 脚本，失败则 key 无 TTL 永不过期 |
+| SEC-L27 | Chat (MP) | `handleRecall` 使用 `!` 非空断言，temp_ 消息可能传 undefined |
+| SEC-L28 | Chat (MP) | 乐观更新 `id: 'temp_' + Date.now()`，同毫秒重复 |
+| SEC-L29 | Docker Compose | Redis 健康检查密码出现在命令行参数中，可被 `docker inspect` 看到 |
+| SEC-L30 | Docker Compose | `ES_ENABLED: 'false'` 但 ES 服务仍运行消耗 2G 内存 |
+| SEC-L31 | SQL | `bbs_announcement.content` 为 TEXT (64KB)，长公告可能截断 |
+| SEC-L32 | SQL | `idx_content_topic_tags` 普通索引无法精确匹配逗号分隔标签 |
+
+---
+
+## 9. Bug 与风险汇总
+
+### 9.1 Bug
+
+| ID | 模块 | 级别 | 描述 |
+|----|------|------|------|
+| BUG-01 | ContentServiceImpl | 低危 | `getCollectList` / `getLikeList` 查询条件为 `Content::getUserId`，返回用户发的帖子而非收藏/点赞的帖子 |
+| BUG-02 | Auth Store | 低危 | `localStorage.setItem('admin_role', ...)` 与 sessionStorage 策略矛盾 |
+| BUG-03 | WalletServiceImpl | 低危 | `addIncome` 先更新余额再查询写流水，查询失败时流水缺失 |
+| BUG-04 | ContentController | 中危 | `getHomeContents` 首页热帖缓存仅存标记 `"1"`，缓存命中时仍查 DB，缓存形同虚设 |
+| BUG-05 | ChatWebSocketHandler | 低危 | 频率控制 `increment + expire` 非原子，Redis 异常时 key 无 TTL 导致用户被永久限流 |
+| BUG-06 | WebSocketSessionRegistry | 低危 | `drainOfflineMessages` 先 range 再 delete 非原子，用户重连可能重复投递消息 |
+| BUG-07 | CourseImportServiceImpl | 低危 | `parseWeekRange` 中 `replaceAll("[^0-9,]", "")` 移除了 `-`，导致周次范围解析逻辑失败 |
+| BUG-08 | OperationManagementServiceImpl | 低危 | `adminUpdateAdv` 使用 `updateById` 全字段更新，Mass Assignment 风险 (可覆盖 schoolId) |
+| BUG-09 | OperationManagementServiceImpl | 低危 | `adminDeleteAdv` 物理删除广告，页面模板中的广告 ID 产生悬空引用 |
+| BUG-10 | OperationManagementServiceImpl | 低危 | `adminCreateAdv` 中 `== 0` 判断，如果 `advState`/`isShow` 为 null 则 NPE |
+| BUG-11 | Chat (MP) | 低危 | `handleRecall` 中 `msg.id!` 非空断言，乐观更新消息可能传 undefined |
+| BUG-12 | EsSearchServiceImpl | 低危 | `batchIndex` 逐条 HTTP 请求，大量索引时性能极差 |
+| BUG-13 | SQL | 低危 | `bbs_announcement` 表 `content` 字段为 TEXT，长公告可能被截断 |
+
+### 9.2 性能风险
+
+| ID | 模块 | 描述 |
+|----|------|------|
+| PERF-01 | ContentServiceImpl | `syncRedisSetToDb` 逐条 INSERT 点赞记录，大批量时低效 |
+| PERF-02 | SecondhandServiceImpl | `incrementViewCount` 每次浏览都查 DB |
+| PERF-03 | ErrandOrderServiceImpl | `cancelExpiredOrders` 逐条 CAS 更新 |
+| PERF-04 | UserServiceImpl | `pageUsers` 使用 LIKE 模糊搜索 |
+| PERF-05 | ContentController | `getHomeContents` 首页热帖缓存失效，每次请求都查 DB |
+| PERF-06 | AsyncConfig | `ioExecutor` 队列满时丢弃 IO 任务，高并发时关键通知丢失 |
+| PERF-07 | CourseImportServiceImpl | 课表导入逐条 INSERT，事务持续长，行锁持有久 |
+| PERF-08 | EsSearchServiceImpl | `batchIndex` 逐条 HTTP PUT，未使用 ES Bulk API |
+| PERF-09 | EsSearchServiceImpl | `ensureIndexMapping` 每次健康检查都发 HEAD 请求 |
+| PERF-10 | EduSystemServiceImpl | `logActiveSessionCount` 使用 `KEYS` 命令，可能阻塞 Redis |
+| PERF-11 | CommentServiceImpl | `likeComment` 中 `expire` 操作独立于 Lua 脚本，额外网络往返 |
+
+### 9.3 健壮性风险
+
+| ID | 模块 | 描述 |
+|----|------|------|
+| ROBUST-01 | SagaOrchestrator | Saga 事务状态未持久化，节点故障后无法恢复 |
+| ROBUST-02 | PaymentCallbackConsumer | 骑手打款补偿如果幂等检查失效可能重复入账 |
+| ROBUST-03 | WebSocketSessionRegistry | `drainOfflineMessages` 非原子操作，网络抖动时可能重复或丢失消息 |
+| ROBUST-04 | ChatWebSocketHandler | 消息撤回无发送者校验，恶意用户可撤回他人消息 |
+| ROBUST-05 | RatingServiceImpl | 评分聚合查询在事务隔离级别下可能不一致 |
+| ROBUST-06 | ExchangeServiceImpl | 积分预校验与扣减之间 TOCTOU 窗口，需确认 redeemScore 实现 |
+| ROBUST-07 | EduSystemServiceImpl | 教务系统登录密码在 CAS 明文模式下非 HTTPS 时明文传输 |
+| ROBUST-08 | OperationManagementServiceImpl | 广告物理删除产生悬空引用 |
+| ROBUST-09 | SQL | 同库不同表排序规则不一致 (`utf8mb4_unicode_ci` vs `utf8mb4_0900_ai_ci`)，JOIN 时可能冲突 |
+
+---
+
+## 10. 重构建议
+
+### 10.1 删除兼容性代码
+- `UserServiceImpl.wxCode2Session` 中的开发环境 mock 模式 (`mock_open_id_`) 可考虑移至测试代码而非生产代码路径
+- `ContentServiceImpl` 中的 `pageContents` / `getContentDetail` / `toggleLike` 等兼容旧接口，迁移完成后可删除
+- `ShardingDataConsistencyChecker` 迁移完成后通过 `@ConditionalOnProperty` 关闭
+
+### 10.2 升级建议
+- Java 17 → 21 (虚拟线程提升并发性能)
+- Spring Boot 3.x → 最新 LTS
+- Vue 3.3+ → 3.4+ (defineModel 简化双向绑定)
+- Taro 3.x → 4.x (编译优化)
+
+### 10.3 架构优化
+- **Saga 持久化**: 将 Saga 事务状态持久化到 DB，支持节点故障后恢复
+- **Outbox 模式**: MQ 消息发送改为 Outbox 模式，确保消息不丢失
+- **批量操作**: 点赞同步、订单取消等批量场景改为批量 SQL
+- **ES 全文搜索**: 用户搜索、帖子搜索统一走 ES，减少 MySQL LIKE 查询
+- **分库分表完成**: 数据一致性检查完成后关闭 `ShardingDataConsistencyChecker`
+
+### 10.4 安全加固
+- 管理端 Token 迁移到 httpOnly Cookie (需后端配合)
+- K8s worker-id 改用分布式协调器 (如 Zookeeper/Redis) 分配唯一 ID
+- 单日支付限额实现实际累计校验
+- `syncLocaleToBackend` 改为通过 API client 发送
+
+### 3.21 AI 服务审查
+
+#### `AITokenServiceImpl.java`
+
+#### 安全加固措施 ✅
+- **CAS 原子扣减**: `consumeToken` 使用 Mapper 参数化 SQL (`balance = balance - amount WHERE balance >= amount`)，防并发超扣
+- **并发竞态处理**: `getAITokenByUserId` 中 `DuplicateKeyException` 捕获后重查，处理并发创建
+- **原子充值**: `rechargeToken` 使用原子 UPDATE 替代 read-modify-write
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-AI-01 | 低危 | `rechargeToken` 中先 `getAITokenByUserId` 确保记录存在，但该调用内部已有 `DuplicateKeyException` 重试逻辑。如果记录不存在且 `save` 成功，随后 `baseMapper.rechargeToken` 和再次 `getAITokenByUserId` 存在三次 DB 操作，其中第二次查询是冗余的 (可在 `rechargeToken` 后直接返回更新后的记录) | L67-87 |
+| SVC-AI-02 | 信息性 | `getStats` 中 `getMap(new QueryWrapper<>().select("IFNULL(SUM(...),0)"))` 返回的 Map 值类型可能为 String 或 BigDecimal，使用 `new BigDecimal(value.toString())` 转换，虽然安全但不够优雅 | L102-113 |
+
+#### `CozeServiceImpl.java`
+
+#### 安全加固措施 ✅
+- **降级策略**: Coze Token/Bot ID 未配置时返回友好提示，不暴露内部错误
+- **不泄露堆栈**: 异常时 `emitter.complete()` 而非 `completeWithError(e)`，不向客户端泄露堆栈
+- **共享 OkHttpClient**: 注入 Spring Bean 而非 `new OkHttpClient.Builder()`
+- **资源释放**: `BufferedReader` 嵌套在 `try-with-resources` 中
+- **关键词过滤**: `expandSearchKeywords` 中过滤过长关键词 (≤50 字符) 防注入
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-AI-03 | 低危 | `chatStream` 中 `user_id` 直接使用后端传入的 `userId`，但未校验该 userId 是否为有效用户。如果 Controller 层已做认证则无问题，但 Service 层缺乏防御性校验 | L69 |
+| SVC-AI-04 | 信息性 | `expandSearchKeywords` 中将用户关键词拼接进 prompt 字符串 (`"你是一个校园论坛搜索助手..."`)，如果 keyword 包含特殊字符可能影响 AI 生成结果。建议对 keyword 做转义或使用模板占位符 | L166 |
+
+#### `EsSearchServiceImpl.java`
+
+#### 安全加固措施 ✅
+- **搜索结果上限**: `MAX_SEARCH_SIZE = 100` 防止恶意大结果集
+- **ES 认证**: 支持 Basic Auth 用户名密码
+- **降级策略**: ES 不可用时返回空列表而非抛异常
+- **索引自动创建**: 首次使用时自动创建索引映射 (含 completion suggester)
+- **null 安全**: 响应解析中使用 `instanceof` 模式匹配防止 NPE
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-AI-05 | 低危 | `ensureIndexMapping` 在每次 `isAvailable()` 检查时被调用（通过健康检查），虽然仅 404 时才创建索引，但每次健康检查都发一个 HEAD 请求检查索引存在性，增加了不必要的网络开销。建议加一个本地缓存标记 | L69-86 |
+| SVC-AI-06 | 低危 | `batchIndex` 逐条发送 HTTP PUT 请求，没有使用 ES Bulk API。大量文档索引时性能极差。建议使用 `/_bulk` 接口 | L172-178 |
+| SVC-AI-07 | 信息性 | `search` 方法中 `schoolId` 参数为 `int` 类型，如果调用方传入 0 或负数会直接作为过滤条件，可能导致查询不到结果。建议校验 schoolId 有效性 | L198 |
+
+### 3.22 课程服务审查 (`CourseImportServiceImpl.java` + `EduSystemServiceImpl.java`)
+
+#### 安全加固措施 ✅
+- **文件大小限制**: Excel 导入限制 10MB
+- **SAX 流式解析**: 使用 `XSSFReader + SAX` 避免 `XSSFWorkbook` 全量加载导致 OOM
+- **批量预加载查重**: 一次性加载用户已有课程到 `HashSet`，避免逐行 SELECT
+- **临时文件清理**: `finally` 块中删除临时文件
+- **PII 脱敏**: 教务系统登录日志中用户名(学号)脱敏 (`maskPii`)
+- **密码不落库**: 教务系统密码仅用于转发登录，不存储、不打日志
+- **会话 Redis 存储**: 教务系统会话上下文存储在 Redis，跨实例共享
+- **会话过期处理**: 会话过期时拒绝登录，不再重建空上下文 (BUG-P2-36 修复)
+- **CAS 明文模式安全警告**: 非 HTTPS 登录 URL 时记录安全告警
+- **RSA 加密模式**: 正方教务系统支持 RSA 公钥加密密码
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-CRS-01 | 中危 | `CourseImportServiceImpl.importFromExcel` 中批量插入使用 `for (course : coursesToInsert) { courseTableMapper.insert(course); }` 逐条 INSERT，而非 `batchInsert`。大量课程导入时 (如一学期 20+ 门课) 效率低，且事务持续时间长可能导致行锁持有过久 | L175-177 |
+| SVC-CRS-02 | 低危 | `parseWeekRange` 中 `weekStr.replaceAll("[^0-9,]", "")` 移除了 `-` 字符，但随后检查 `weekStr.contains("-")` 永远为 false。代码逻辑矛盾 — 周次范围如 "1-16" 的 `-` 被移除后变成 "116"，无法正确解析范围 | L367-383 |
+| SVC-CRS-03 | 低危 | `parseWeekRange` 中 `weekStr.split(",")` 后取 `parts[0]` 和 `parts[parts.length-1]` 作为起止周，但如果输入是 "1,3,5,7,9" (不连续周次) 则 startWeek=1, endWeek=9，丢失了实际周次信息 | L370-372 |
+| SVC-CRS-04 | 低危 | `EduSystemServiceImpl.logActiveSessionCount` 使用 `redisTemplate.keys(SESSION_KEY_PREFIX + "*")`，在生产 Redis 中使用 `KEYS` 命令会阻塞 Redis。建议改用 `SCAN` | L540 |
+| SVC-CRS-05 | 信息性 | `EduSystemServiceImpl.client()` 使用 `synchronized` 延迟初始化 OkHttpClient，虽然线程安全但每次调用 `client()` 都有同步开销。建议改为 `@PostConstruct` 初始化或 Spring Bean 注入 | L58-68 |
+| SVC-CRS-06 | 低危 | `EduSystemServiceImpl.fetchPublicKey` 中拼接 URL 参数 `?time=` + `System.currentTimeMillis()` + `&_=` + `System.currentTimeMillis()`，两个值相同，`&_` 参数是多余的。虽然功能无害但不规范 | L427 |
+
+### 3.23 交易兑换服务审查 (`ExchangeServiceImpl.java`)
+
+#### 安全加固措施 ✅
+- **CAS 原子扣减库存**: `stock = stock - 1 WHERE stock > 0` 防并发超卖
+- **积分预校验**: 扣减库存前先校验用户积分余额，不足直接拒绝
+- **同步事务积分扣减**: 库存和积分在同一事务内一致性更新 (P1 修复，从异步事件改为同步)
+- **CAS 上架/下架/删除**: 使用 `eq(isActive, currentActive)` CAS 防并发
+- **逻辑删除**: `adminDeleteItem` 改为逻辑删除 (下架) 而非物理删除，避免兑换记录悬空引用
+- **schoolId 过滤**: `pageActiveItems` 添加 schoolId 过滤防止跨校数据泄露 (SVC-030 修复)
+- **兑换次数限制**: `limitPerUser` 校验
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-EXC-01 | 低危 | `redeem` 中积分预校验 (`userScore < item.getPointsRequired()`) 与实际扣减 (`scoreRecordService.redeemScore`) 之间存在 TOCTOU 窗口。虽然两者在同一事务内，但如果 `redeemScore` 内部未使用 CAS 原子扣减，则积分可能被并发超扣。需确认 `redeemScore` 实现 | L83-100 |
+| SVC-EXC-02 | 信息性 | `adminCreateItem` 中 `if (adv.getAdvState() == 0)` 使用 `== 0` 而非 `null` 判断，如果 `advState` 为 null 则自动拆箱 NPE。虽然 `Advertisement` 实体中 `advState` 可能有默认值，但缺乏防御性 | L83-88 |
+
+### 3.24 评分服务审查 (`RatingServiceImpl.java`)
+
+#### 安全加固措施 ✅
+- **幂等校验**: 评分前检查是否已评分，`DuplicateKeyException` 兜底并发
+- **原子浏览量更新**: `view_count = view_count + 1` 独立 SQL，避免长事务
+- **SQL 聚合**: 评分统计使用 SQL `COUNT/AVG` 聚合替代内存计算
+- **点赞/点踩切换**: 已点赞→点踩时递减 like_count，已点踩→点赞时递增
+- **唯一约束兜底**: 点赞/点踩 `DuplicateKeyException` 捕获
+- **权限校验**: 仅创建者或管理员可删除分类
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-RAT-01 | 中危 | `rate` 方法中先 `userRatingService.save(rating)` 再 `userRatingService.getScoreAggregate(rating.getObjectId())` 计算聚合。如果两个用户同时评分，两者的聚合查询可能在对方 INSERT 可见/不可见之间 (取决于事务隔离级别)，导致 `averageScore` 和 `ratingCount` 不一致。建议使用 `REPEATABLE_READ` 或在 UPDATE 语句中直接使用子查询 | L148-165 |
+| SVC-RAT-02 | 低危 | `likeRating` 和 `dislikeRating` 中先 `selectOne` 检查再 `insert/update`，存在 TOCTOU 窗口。虽然 `DuplicateKeyException` 兜底了 insert 场景，但 `selectOne → updateById` (切换赞/踩) 的路径没有 CAS 保护，可能并发更新覆盖 | L188-198, L234-246 |
+| SVC-RAT-03 | 信息性 | `getObjectDetail` 中 `obj.setViewCount(obj.getViewCount() + 1)` 在内存中修改了返回值，但 DB 中的 `view_count` 是独立 SQL 更新的。如果查询和更新之间有其他请求更新了 view_count，返回给客户端的值可能比 DB 实际值小 1 | L96-108 |
+
+### 3.25 运营管理服务审查 (`OperationManagementServiceImpl.java`)
+
+#### 安全加固措施 ✅
+- **跨上下文调用**: 通过 `InfoCardService` 接口调用 user 上下文，遵循限界上下文边界
+- **CAS 风格更新**: `adminUpdateAdv` 只更新目标字段
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-OPS-01 | 低危 | `adminDeleteAdv` 使用 `deleteById` 物理删除广告记录，而非逻辑删除。已删除的广告如果有引用关系 (如页面模板中的广告 ID) 则会产生悬空引用。建议改为逻辑删除 (`advState = 0`) | L103-106 |
+| SVC-OPS-02 | 低危 | `adminUpdateAdv` 使用 `updateById(adv)` 全字段更新，客户端可通过构造恶意 Advertisement 对象覆盖服务端字段 (如 schoolId)。建议使用 `LambdaUpdateWrapper` 只更新目标字段 | L95-99 |
+| SVC-OPS-03 | 信息性 | `adminCreateAdv` 中 `if (adv.getAdvState() == 0)` 和 `if (adv.getIsShow() == 0)` 使用 `== 0` 而非 `null` 判断，如果字段为 null 则 NPE | L83-88 |
+
+### 3.26 评论服务审查 (`CommentServiceImpl.java`)
+
+#### 安全加固措施 ✅
+- **Lua 原子点赞**: `SISMEMBER + SADD/SREM` 原子执行，消除竞态
+- **GREATEST 防负数**: 取消点赞时 `upNum = GREATEST(0, upNum - 1)`
+- **XSS 过滤**: `Jsoup.clean` + `Safelist.relaxed()` 过滤评论文本
+- **评论数同步**: 发布/删除评论时同步更新帖子 `commentNum`
+- **子评论数同步**: 发布/删除子评论时更新主评论 `childrenNum`
+- **权限校验**: 仅评论作者可删除自己的评论
+- **评论数缓存**: 首页查询时缓存评论总数 (60s TTL)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-CMT-01 | 低危 | `likeComment` 中 Lua 脚本执行成功后 `redisTemplate.expire(likeKey, Duration.ofDays(30))` 是独立操作，如果 `expire` 失败则 likeKey 无 TTL 永不过期，导致点赞数据残留。建议将 `expire` 合并到 Lua 脚本中 | L194 |
+| SVC-CMT-02 | 信息性 | `pageMainComments` 中 `redisTemplate.opsForValue().set(countKey, ...)` 在 `pageNum == 1` 时缓存评论总数，但后续页面请求不会刷新缓存，如果评论被删除/新增，缓存的评论总数会过时 (最多 60s) | L144-153 |
+
+---
+
+## 4.2.1 前端 Admin 视图补充审查
+
+### `business/wallet.vue`
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| FE-WALLET-01 | 低危 | `loadData` 中 `const res = await walletApi.records(...) as TableRecord`，随后 `tableData.value = (res as TableRecord)?.list || []`，类型断言链冗余且不安全。如果 API 返回格式变化，`list` 可能为 undefined 导致空表格而非报错 |
+| FE-WALLET-02 | 信息性 | 钱包流水页面无搜索/筛选功能，无法按用户 ID 或时间范围过滤。对于管理员排查问题不便 |
+
+### `business/payment.vue`
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| FE-PAY-01 | 低危 | `loadData` 中 `Promise.all([adminApi.getPayments(...), adminApi.getPaymentStats()])`，如果其中一个请求失败则两个都失败 (`Promise.all` 快速失败)。建议改用 `Promise.allSettled` 或分开加载 |
+| FE-PAY-02 | 信息性 | 支付记录页面无导出功能，无法导出 Excel 供财务对账 |
+
+### `business/errand.vue`
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| FE-ERRAND-01 | 信息性 | 跑腿管理页面无订单详情查看功能，仅展示列表。管理员无法查看订单的详细信息 (如配送地址、骑手信息等) |
+| FE-ERRAND-02 | 低危 | `pageSize` 默认为 10，但无 `page-sizes` 选择器，管理员无法调整每页条数。与 `secondhand.vue` 和 `wallet.vue` 的分页配置不一致 |
+
+### `business/secondhand.vue`
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| FE-SH-01 | 低危 | `handleStatus` 中 `secondhandApi.updateStatus(row.orderId || row.id, status)` 使用 `orderId || id` 兜底，说明 API 返回的字段名不确定。应统一后端返回格式 |
+| FE-SH-02 | 信息性 | 二手管理页面无删除功能，管理员只能上/下架商品，无法删除违规商品 |
+
+### `data/monitor.vue`
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| FE-MON-01 | 低危 | 监控页面无自动刷新机制，管理员需要手动点击刷新按钮。建议添加轮询 (如 30s 自动刷新) 或 WebSocket 实时推送 |
+| FE-MON-02 | 信息性 | 告警阈值配置仅保存在前端 (reactive 对象)，如果后端不持久化则刷新页面后丢失。需确认 `adminApi.updateAlertThresholds` 是否持久化到后端 |
+
+---
+
+## 5.1.1 小程序聊天页面审查 (`pages/chat/index.vue`)
+
+#### 安全加固措施 ✅
+- **WebSocket 消息去重**: `messageList.some(m => m.id === newMsg.id)` 防止重复消息
+- **会话过滤**: 仅接收当前聊天对象的消息
+- **竞态保护**: `loadMessagesRequestId` 防止旧请求覆盖新数据
+- **历史消息去重**: 加载更多时使用 `Set` 过滤已存在消息
+- **乐观更新**: 发送消息先本地显示，失败后回退
+- **时间限制撤回**: 2 分钟内可撤回
+- **定时器清理**: `onUnmounted` 清理 `scrollToBottomTimer`
+- **安全解码**: `safeDecode` 防止畸形 URL 参数导致崩溃
+- **自发自收拦截**: userId 相同时提示并返回
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-CHAT-01 | 低危 | `handleRecall` 中 `chatApi.recallMessage(msg.id!)` 使用 `!` 非空断言，如果 `msg.id` 为 undefined (如乐观更新的 temp_ 消息) 则会传递 undefined 给 API。应先校验 `msg.id` 是否存在 | L234 |
+| MP-CHAT-02 | 低危 | `sendMessage` 中乐观更新使用 `id: 'temp_' + Date.now()`，如果用户在同一毫秒内发送两条消息则 ID 重复。建议追加随机数 | L409 |
+| MP-CHAT-03 | 信息性 | 消息内容直接渲染在 `msg-bubble__content` 中 (`{{ msg.messageContent }}`)，虽然小程序框架默认转义，但如果后端 XSS 过滤有遗漏则可能存在 XSS 风险 | L54, L70 |
+| MP-CHAT-04 | 信息性 | WebSocket 在 `useDidShow` 时连接，`useDidHide` 时断开。如果用户在聊天页面收到系统通知弹出后 (页面未完全隐藏)，WebSocket 可能仍在连接但消息处理可能被暂停 | L294-310 |
+
+---
+
+## 7.1.1 SQL 迁移脚本补充审查
+
+### `03_page_builder_migration.sql`
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| SQL-03-01 | 信息性 | 默认首页模板 JSON 中使用单引号包裹双引号字符串，虽然 MySQL 支持但可读性差。建议使用 `INSERT INTO ... VALUES (...)` 配合转义 |
+
+### `05_announcement_migration.sql`
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| SQL-05-01 | 低危 | `bbs_announcement` 表的 `content` 字段为 `TEXT` 类型 (64KB 上限)，如果公告内容较长 (如包含 HTML 格式) 可能被截断。建议改为 `MEDIUMTEXT` (16MB) |
+| SQL-05-02 | 信息性 | 表使用 `utf8mb4_unicode_ci` 排序规则，而 `02_security_migration.sql` 和 `03_page_builder_migration.sql` 使用 `utf8mb4_0900_ai_ci`。同库不同表排序规则不一致可能导致 JOIN 查询时的排序规则冲突错误 |
+
+### `06_topic_tags_migration.sql`
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| SQL-06-01 | 低危 | `idx_content_topic_tags` 是对 `topicTags` 字段的普通索引，但 `topicTags` 是逗号分隔字符串，普通索引只能前缀匹配。如搜索 "考研" 会匹配到 "考研复习" 的前缀但无法精确匹配 "考研" 作为独立标签。建议使用全文索引或关联表 |
+
+---
+
+## 7.2.1 Docker Compose 补充审查
+
+### `docker-compose.yml`
+
+#### 安全加固措施 ✅
+- **密码强制配置**: `MYSQL_ROOT_PASSWORD`, `FEIGE_APP_PASSWORD`, `REDIS_PASSWORD`, `ES_PASSWORD` 等使用 `${VAR:?error}` 语法，未配置时启动失败
+- **应用用户隔离**: 创建专用 `feige_app` 用户 (仅限 bbs_feige 库权限)
+- **密码不在进程列表**: MySQL 健康检查使用 `MYSQL_PWD` 环境变量
+- **Redis 安全**: 禁用 `FLUSHALL`, `FLUSHDB`, `DEBUG` 命令
+- **ES X-Pack 安全**: 启用传输层 + HTTP 层 SSL 加密
+- **RabbitMQ 管理界面不暴露**: 15672 端口仅内部网络访问
+- **资源限制**: 所有服务配置 CPU/内存 limits
+- **健康检查**: 所有服务配置 healthcheck，`depends_on` 使用 `service_healthy` 条件
+- **ES 内存配置**: JVM 512m-1g，容器 limit 2G
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| INFRA-DC-01 | 低危 | Redis 健康检查 `redis-cli -a ${REDIS_PASSWORD} ping` 中密码出现在命令行参数中，可通过 `docker inspect` 或进程列表看到。建议使用 `redis-cli -a "$REDIS_PASSWORD"` (shell 环境变量) 或 `REDISCLI_AUTH` 环境变量 | L66 |
+| INFRA-DC-02 | 低危 | `ES_ENABLED: 'false'` 在 docker-compose.yml 中显式禁用 ES，但 ES 服务仍在运行且消耗资源 (2G 内存 limit)。如果 ES 不使用，建议在 docker-compose.yml 中注释掉 ES 服务或使用 profile 隔离 | L172 |
+| INFRA-DC-03 | 信息性 | `EDU_SYSTEM_LOGIN_URL` 默认值为 `http://jwsys.gdpu.edu.cn/...`，非 HTTPS。虽然代码中有安全告警，但默认配置不安全 | L218 |
+| INFRA-DC-04 | 信息性 | backend 健康检查 `curl -sf http://localhost:8082/actuator/health`，但容器内 `curl` 命令可能不存在 (取决于 Dockerfile 基础镜像)。建议使用 `wget` 或 Java 健康检查 | L225 |
+
+---
+
+## 3.27 社交功能服务审查 (第五轮新增)
+
+### `LotteryServiceImpl.java`
+
+#### 安全加固措施 ✅
+- **CAS 原子开奖**: `state 0→1` CAS 更新防并发重复开奖
+- **先校验所有权再 CAS**: 开奖前检查 `userId == activity.userId`，防止非创建者开奖
+- **状态守卫更新参与计数**: `current_participants + 1` 仅在 `state=0` 时执行
+- **CAS 取消抽奖**: 仅 `state=0` 的活动可取消，防取消已开奖活动
+- **DuplicateKeyException 兜底**: 并发参与抽奖时唯一约束兜底
+- **ThreadLocalRandom 洗牌**: 中奖者随机选取使用 `ThreadLocalRandom`
+- **批量 UPDATE 中奖者**: 消除 N+1 逐条更新
+- **安全的类型转换**: `toInt` / `toString` 辅助方法防 `ClassCastException`
+- **截止时间校验**: 参与时检查是否已过期
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-LOT-01 | 低危 | `drawLottery` 中参与人数不足时回退状态 `state 1→0`，但回退操作未使用 CAS (仅有 `eq(state, 1)`)，极端场景下可能与并发参与操作的 CAS 产生冲突 | L187-192 |
+| SVC-LOT-02 | 低危 | `createLottery` 中奖品逐条 `insert`，大量奖品时效率低。建议 `batchInsert` | L79-96 |
+| SVC-LOT-03 | 信息性 | `drawLottery` 使用 `Collections.shuffle` + `ThreadLocalRandom` 洗牌参与列表，全量加载到内存。万级参与量时内存压力大 | L196 |
+
+### `PartyServiceImpl.java`
+
+#### 安全加固措施 ✅
+- **CAS 原子加入**: `num_join + 1` 配合 `lt(numJoin, maxNum)` 防超额加入
+- **DB 唯一约束兜底**: `(party_id, user_id)` 唯一索引 + `DuplicateKeyException` 捕获
+- **CAS 状态更新**: `updatePartyStatus` 使用 `eq(status, currentStatus)` CAS 防并发覆盖
+- **GREATEST 防负数**: 退出时 `num_join = GREATEST(0, num_join - 1)`
+- **Redis 事务后提交**: `TransactionSynchronization.afterCommit` 确保事务回滚后 Redis 一致
+- **权限校验**: 仅创建者可管理参与人员/更新状态
+- **性别限制校验**: `sexId` 限制仅特定性别可加入
+- **N+1 消除**: `myJoins` 先分页查 PartyJoin 再批量查 Party
+- **SQL SUM 聚合**: `totalPeople` 使用 `COALESCE(SUM(num_join), 0)` 替代全表加载
+- **自动结束定时任务**: 10 分钟执行，CAS `status 1→2`
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-PARTY-01 | 低危 | `joinParty` 中 `getPublicUserInfo(userId)` 获取用户性别，但 `getPublicUserInfo` 默认返回的是当前 JWT 用户的性别而非目标 userId 的性别。如果方法参数确实传的是当前用户 ID 则无问题，但方法签名暗示可查任意用户 | L103 |
+| SVC-PARTY-02 | 低危 | `leaveParty` 中 `partyJoinMapper.delete(wrapper)` 是物理删除而非逻辑删除，删除后无法恢复记录。如果需要审计或回溯无法实现 | L187 |
+| SVC-PARTY-03 | 信息性 | `autoEndExpiredParties` 逐条 CAS 更新，大量到期活动时效率较低。建议批量 UPDATE | L396-411 |
+
+### `ScoreRecordServiceImpl.java`
+
+#### 安全加固措施 ✅
+- **服务端规则表**: `SCORE_RULES` 固定分值，客户端传入 `changeNum` 被忽略
+- **幂等校验**: 逐日幂等 (签到/活跃) + 同目标幂等 (发帖/被赞/被关注/邀请)
+- **CAS 原子扣减**: `redeemScore` 使用 `ge(scores, points)` CAS 防并发超扣
+- **原子加分**: `scores = scores + {0}` 原子更新
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-SCORE-01 | 低危 | `addScore` 中 `isDuplicateScore` 先查后写 (SELECT → INSERT)，并发场景下两个请求可能同时通过幂等检查，导致重复计分。虽然可通过唯一索引兜底，但当前未设置复合唯一索引 | L68-72, L113-130 |
+| SVC-SCORE-02 | 低危 | `addScore` 中先 `getById` 读取当前积分再 `setSql("scores = scores + {0}")`，`newScore` 的值基于旧 `currentScore` 计算，如果并发加分则 `newScore` 记录可能不准确 (虽然 DB 中的 `scores` 字段是正确的) | L80-90 |
+| SVC-SCORE-03 | 信息性 | `redeemScore` 确认使用 CAS 原子扣减 (`ge(scores, points)`)，解决了 `ExchangeServiceImpl` 中 SEC-M07 的 TOCTOU 顾虑 | L170-173 |
+
+### `ClockInServiceImpl.java`
+
+#### 安全加固措施 ✅
+- **CAS 原子确认打卡**: `state 0→1` CAS 防并发重复确认
+- **CAS 防奖励重复发放**: `rewardStatus 0→1` CAS 守卫
+- **DuplicateKeyException 重试**: 并发 dayIndex 冲突时自动重新计算重试
+- **幂等校验**: `confirmClockIn` 已确认则跳过
+- **时区一致性**: 使用 `Asia/Shanghai` 时区判断"今日"
+- **待支付+已确认双检查**: `hasClockedToday` 检查 `state IN (0, 1)`，防创建待支付记录后重复创建
+- **超时清理定时任务**: 30 分钟未支付自动取消 (`state 0→-1`)
+- **奖励重试队列**: Redis List 持久化失败记录，10 分钟定时重试
+- **事件驱动确认**: `PaymentCompletedEvent` AFTER_COMMIT 自动确认打卡
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-CLOCK-01 | 低危 | `retryFailedRewardRecords` 中失败记录推回 Redis 队列时无重试次数限制 (仅有 `if (retryCount > 50) break` 的循环计数)，可能导致同一失败记录无限循环重试 | L408-416 |
+| SVC-CLOCK-02 | 低危 | `retryFailedRewardRecords` 使用 `rightPop` 消费 + `leftPush` 推回，形成队列模式。但如果 `rightPop` 后处理过程中 JVM 崩溃，消息已弹出但未推回，消息丢失 | L376 |
+| SVC-CLOCK-03 | 信息性 | `cancelExpiredPendingRecords` 逐条 CAS 更新，大量超时记录时效率较低 | L331-338 |
+
+### `SocialFeatureServiceImpl.java` (七日情侣 + 邀请码抽奖)
+
+#### 安全加固措施 ✅
+- **SecureRandom 加权随机**: 邀请码抽奖使用 `SecureRandom` 防止预测
+- **CAS 原子开奖**: `state 1→0` CAS 防并发重复开奖
+- **DuplicateKeyException 兜底**: 七日情侣配对并发去重
+- **加权随机 O(n)O(1)**: 消除内存膨胀，不再展开 token 到 List
+- **配对前检查已有配对**: 防止与已配对用户重复配对
+- **GREATEST 防负数**: 取消心动时 `square_like_num = GREATEST(0, ...)` 
+- **SecureRandom 实例复用**: 静态实例，避免重复创建
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-SOC-01 | 低危 | `sevenDayLikePerson` 中先 `selectOne` 检查再 `insert/update`，存在 TOCTOU 窗口。并发心动时可能重复递增 `squareLikeNum` | L164-195 |
+| SVC-SOC-02 | 低危 | `sevenDayQuitSquare` 使用 `updateById(person)` 全字段更新，而非 `LambdaUpdateWrapper` 指定字段。如果客户端传入的 person 对象有其他字段被修改，会被一起写入 | L355-357 |
+| SVC-SOC-03 | 信息性 | `inviteLotteryEnterCode` 中邀请码验证成功后双方各加 1 个抽奖码，使用两次独立 UPDATE 而非事务内批量更新。如果第二次 UPDATE 失败，第一次已提交 | L504-514 |
+| SVC-SOC-04 | 信息性 | `inviteLotteryGetInfo` 中邀请码生成使用 `IdUtils.generateId().substring(0, 8)` 截取 8 字符，碰撞概率虽低但仅重试 5 次。如果大批用户同时参与可能 5 次内无法生成唯一码 | L424-431 |
+
+### `RewardServiceImpl.java`
+
+#### 安全加固措施 ✅
+- **CAS 原子领取悬赏**: `rewardState 0→1` CAS 防并发重复领取
+- **CAS 原子完成悬赏**: `rewardState 1→2` CAS
+- **跨帖子校验**: `claimReward` 验证 answerId(评论)属于同一帖子
+- **权限校验**: 仅悬赏发布者可领取/完成
+- **原子更新帖子标记**: `haveReward` 使用 `LambdaUpdateWrapper` 而非 `updateById`
+- **NPE 防护**: `rewardNumber` null 检查防自动拆箱
+
+### `ChatServiceImpl.java`
+
+#### 安全加固措施 ✅
+- **XSS 过滤**: `Jsoup.clean` + `Safelist.relaxed()` 过滤私信内容
+- **消息长度限制**: 5000 字符上限
+- **双方各保存一份**: 发送者和接收者各有一份消息副本
+- **schoolId 隔离**: `pageMessages` 和 `getChatList` 按 schoolId 过滤
+- **批量已读**: `markAsRead` 使用单条 UPDATE SQL
+- **子查询分页**: `getChatList` 使用子查询获取每个会话最新消息
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-CHAT-01 | 低危 | `sendMessage` 中双方各保存一份消息，但两次 `save()` 不在同一唯一约束保护下。如果第二次 `save` 失败，发送者有消息但接收者没有 | L65-70 |
+| SVC-CHAT-02 | 信息性 | `sendMessage` 返回 `senderCopy`，但如果 `save(chat)` (接收者副本) 失败则抛异常，发送者副本已保存。虽然 `@Transactional` 会回滚，但事务回滚后 Redis 离线消息缓冲可能已写入 (如果有的话) | L65-74 |
+
+### `SignUpServiceImpl.java`
+
+#### 安全加固措施 ✅
+- **原子自增计数**: `atomicIncrementCount` CAS 防名额超卖
+- **原子自减计数**: `cancelSignUp` 时 `atomicDecrementCount` 
+- **CAS 原子签到**: `atomicCheckIn` 防重复签到
+- **CAS 取消**: `state 0/1 → 2` CAS 防双重取消
+- **事务回滚保护**: `atomicIncrementCount` 失败后不再手动 decrement (事务自动回滚)
+- **Mass Assignment 防护**: 服务端强制赋值 `id/state/currentCount`
+- **N+1 消除**: `getMyActivities` 先分页查报名记录再批量查活动
+
+---
+
+## 3.28 支付服务审查 (第五轮新增)
+
+### `PaymentServiceImpl.java`
+
+#### 安全加固措施 ✅
+- **金额服务端为准**: SECONDHAND 类型从商品表查询金额，不接受客户端传值
+- **金额上限校验**: RECHARGE/ADMIRE 上限 10000 元
+- **幂等防重复支付**: 已有 PAID 状态订单拒绝再次创建
+- **CAS 原子回调**: `ne(payState, PAID)` CAS 防重复回调
+- **退款 CAS 累计**: `refundAmount + amount <= amount` CAS 防超额退款
+- **退款业务状态联动**: escrowState CAS `0→2` 联动
+- **退款失败回滚**: 微信退款 API 失败时 `@Transactional` 回滚 CAS 累加
+- **补偿表持久化**: 充值/赞赏结算失败落 `PaymentCompensation` 表
+- **事件驱动履约**: `PaymentCompletedEvent` AFTER_COMMIT 驱动打卡确认
+- **BigDecimal 统计**: 支付统计使用 `BigDecimal` 替代 `double` 防浮点丢失
+- **虚拟支付隔离**: 虚拟商品走 `/v3/ee/pay/transactions/native` 独立通道
+- **天阙支付降级**: 天阙支付异常时自动降级到微信支付
+- **inferOrderType 兜底**: 无 orderType 时从订单号前缀推断
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-PAY-01 | 中危 | `fulfillBusinessOrder` 中 ORDER 类型直接 `errandOrderService.updateById(errandOrder)` 设置 `orderState=PAID`，但未使用 CAS 更新。如果支付回调并发 (微信重复通知)，可能重复执行履约逻辑 | L943-953 |
+| SVC-PAY-02 | 低危 | `executeTianQuePayment` 中使用 `java.net.http.HttpClient.newBuilder()` 每次调用都创建新实例，未复用。虽然功能正确但性能不佳 | L543 |
+| SVC-PAY-03 | 低危 | `generateTianQueSign` 使用 MD5 签名，MD5 已被认为不安全 (碰撞攻击)。虽然天阙 API 可能要求 MD5，但建议确认是否支持 HMAC-SHA256 | L600-617 |
+| SVC-PAY-04 | 低危 | `refundByTianQue` 中天阙退款失败时手动 `setSql("refundAmount = refundAmount - {0}")` 回退 CAS 累加，但此操作在 `@Transactional` 方法内，如果后续事务回滚则 CAS 累加和回退都回滚，refundAmount 不变 | L801-803, L810-812 |
+| SVC-PAY-05 | 低危 | `executeWeChatPayment` 中先查 `existing` 订单，如果存在 PENDING 状态则复用 `updateById`，但未校验 `existing.userId` 是否与当前 `userId` 一致。极端场景下可能复用他人的 PENDING 订单 | L436-438, L473-478 |
+| SVC-PAY-06 | 信息性 | `handleRefundSuccess` 中退款回调通过 `LIKE` 查询 `refundNum` 字段匹配退款单号 (`like(refundNum, "\"refundNum\"")`)，如果 refundNum JSON 中包含特殊字符可能匹配失败 | L1104-1105 |
+| SVC-PAY-07 | 信息性 | `paySearchStatus` 中主动查微信支付状态后直接 `fulfillBusinessOrder`，但此方法未标注 `@Transactional` (仅 `paySearchStatus` 没有)，履约操作可能在无事务上下文中执行 | L836-868 |
+
+### `PaymentInternalController.java`
+
+#### 安全加固措施 ✅
+- **SecurityConfig denyAll**: `/api/internal/**` 已在 SecurityConfig 中配置 `denyAll()`，仅限同应用内调用
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-PAYINT-01 | 低危 | `AuthInternalController.verifyToken` 直接返回 `token != null && !token.isEmpty()`，未实际验证 JWT 签名。虽然注释说明"单体模式下 JWT 过滤器已验证"，但如果有其他调用路径绕过过滤器则存在风险 | L47-51 |
+| SVC-PAYINT-02 | 信息性 | `AuthInternalController.toDTO` 中 `dto.setPhone(user.getPhone())` 返回加密的手机号原文给内部调用方，需确保内部调用方不再将此字段返回给终端用户 | L72 |
+
+---
+
+## 3.29 签到服务审查 (第五轮新增)
+
+### `SignServiceImpl.java`
+
+#### 安全加固措施 ✅
+- **Asia/Shanghai 时区**: 签到日期边界一致
+- **范围查询替代 DATE()**: `ge(signTime, startOfDay) + lt(signTime, endOfDay)` 使索引生效
+- **DuplicateKeyException 兜底**: 并发签到唯一约束拦截
+- **连续天数计算**: 查询昨日记录递增，无昨日则重置为 1
+- **阶梯奖励**: 1 分基础 + 连续 3 天 2 分 + 连续 7 天 3 分
+- **积分规则表驱动**: `scoreRecordService.addScore(userId, 6, null, rewardScore)` 由规则表决定分值
+
+---
+
+## 3.30 后端 Controller 层补充审查 (第五轮新增)
+
+### `LotteryController.java`
+
+#### 安全加固措施 ✅
+- **DTO + @Valid**: `LotteryCreateRequest` 替代 `Map<String, Object>` 入参校验
+- **schoolId 从 JWT**: 防止跨校创建抽奖
+- **RateLimit**: 创建 3/min、参与 5/min、开奖 2/min、取消 3/min
+
+### `PartyController.java`
+
+#### 安全加固措施 ✅
+- **DTO 防护**: `PartyCreateDTO` 替代直接接收 `Party` 实体
+- **schoolId 从 JWT**: 防止跨校创建
+- **404 兜底**: `detail` 方法 `getById` 返回 null 时抛 `NOT_FOUND`
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SEC-PARTY-CTL-01 | 低危 | `search` 接口接收客户端 `schoolId` 参数，虽然 `pageParties` 中有 schoolId 过滤，但搜索接口未从 JWT 获取 schoolId，攻击者可传入任意 schoolId 搜索其他学校活动 | L188-197 |
+| SEC-PARTY-CTL-02 | 低危 | `applicants` 接口接收 `@PathVariable String id` 查询参加人员列表，未校验当前用户是否有权查看该活动的参加人员 (如仅创建者或参与者可查看) | L128-131 |
+| SEC-PARTY-CTL-03 | 信息性 | `totalPeople` 接口接收客户端 `schoolId` 参数，可查询任意学校的总参与人数。虽然不算敏感信息但与 schoolId-from-JWT 策略不一致 | L199-203 |
+
+### `SearchController.java`
+
+#### 安全加固措施 ✅
+- **schoolId 从 JWT**: 所有搜索接口均从 JWT 获取 schoolId
+- **RateLimit**: 搜索 30/min (IP 维度)
+- **pageSize 上限**: `Math.min(pageSize, 50)` 防大分页
+
+### `AnalyticsController.java`
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SEC-ANALYTICS-01 | 低危 | `track` 和 `trackSingle` 接口接收 `Map<String, Object>` 直接 `toString()` 存入 Redis，未校验内容大小。恶意用户可发送超大 payload 填满 Redis | L34-52 |
+| SEC-ANALYTICS-02 | 低危 | 埋点接口无 `@RateLimit` 限流，无认证 (未标注 `@PublicApi` 但依赖 SecurityConfig 默认认证)，但无大小/频率限制 | L33-65 |
+| SEC-ANALYTICS-03 | 信息性 | 埋点数据按日期分 key 但无 TTL 设置，如果不清除会永久占用 Redis 空间 | L43-44 |
+
+### `AnnouncementController.java`
+
+#### 安全加固措施 ✅
+- **@PublicApi 公开列表**: 已发布公告列表无需认证
+- **@PreAuthorize ADMIN**: 创建/更新/发布/下架/删除均需管理员
+- **schoolId 从 JWT**: 公开列表从 JWT 获取 schoolId
+- **DTO + @Valid**: `AnnouncementRequest` 入参校验
+
+### `ExamineQuestionController.java`
+
+#### 安全加固措施 ✅
+- **清除正确答案**: `getQuestions` 返回前 `setCorrectAnswer(null)` 防泄露
+- **@PreAuthorize ADMIN**: 题库 CRUD 需管理员
+- **@Valid + DTO**: `SubmitAnswersRequest` 入参校验
+
+### `OssController.java` (补充审查)
+
+#### 安全加固措施 ✅
+- **三层文件校验**: 扩展名白名单 + Content-Type + Magic Number
+- **路径遍历防护**: `folder` 参数检查 `..` / `/` / `\`
+- **文件名长度限制**: 255 字符上限
+- **Magic Number 8 字节**: 只读文件头避免大文件 OOM
+- **RateLimit**: 图片 10/min、视频 5/min
+- **不泄露内部异常**: 上传失败返回通用错误信息
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SEC-OSS-01 | 低危 | WebP 和 AVI 都以 RIFF 开头，Magic Number 校验无法区分。攻击者可将 AVI 文件伪装成 WebP 上传 (通过 `/image` 接口绕过视频大小限制) | L59, L63 |
+| SEC-OSS-02 | 信息性 | `uploadImage` 和 `uploadVideo` 未校验 `userId`，如果用户未登录理论上无法到达此接口 (SecurityConfig 默认认证)，但接口内无显式用户校验 | L150-151 |
+
+### `RagController.java` (补充审查)
+
+#### 安全加固措施 ✅
+- **SSE 不泄露堆栈**: 异常时 `emitter.complete()` 而非 `completeWithError(e)`
+- **userId 从 JWT**: 不接受客户端传入 (IDOR 修复)
+- **消息长度限制**: 2000 字符上限
+- **有界线程池**: 2-8 线程 + 50 队列 + CallerRunsPolicy
+- **@PreDestroy 优雅关闭**: 线程池和 HttpClient 资源释放
+- **共享 RestClient Bean**: 不再每次创建
+- **共享 ObjectMapper**: 不再 `new ObjectMapper()`
+- **URL 变量防注入**: URI 模式参数替代字符串拼接
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SEC-RAG-01 | 低危 | `ragChatStream` 的 SSE Emitter 超时为 120s，但 Coze API 超时 60s。如果 Coze API 恰好在 60s 返回但 SSE 传输慢，客户端可能超时断开 | L275 |
+| SEC-RAG-02 | 信息性 | `streamingClient` 是 `HttpClient.newBuilder().build()`，未设置请求重定向策略。如果 Coze API 返回 3xx 重定向，默认行为是 `NEVER` (不跟随) | L67-69 |
+| SEC-RAG-03 | 信息性 | `getSchoolConfig` 接口返回 `cozeBaseUrl`，虽然不算敏感但暴露了内部 API 地址 | L358 |
+
+### `UserController.java` (补充审查)
+
+#### 安全加固措施 ✅
+- **敏感字段清空**: `updateProfile` 返回前清空 `password/phone/phoneHash/idCardUrl/openId/unionId/lastIp/stuNum/inviter`
+- **Mass Assignment 防护**: `UpdateProfileRequest` 仅允许非敏感字段
+- **面对面认证校验**: `offlineVerification` 校验 `BbsConfig` 中的验证码
+- **@PreAuthorize ADMIN**: 设置未成年标记需管理员
+- **id 参数校验**: `goDetail` 中 `id` 参数正则校验 `^[a-zA-Z0-9\-_]+$`
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SEC-USER-CTL-01 | 低危 | `getFollowingList` 和 `getFollowerList` 接收 `@PathVariable String userId`，未校验当前用户是否有权查看任意用户的关注/粉丝列表。虽然关注关系是公开信息但与最小信息暴露原则不符 | L152-165 |
+| SEC-USER-CTL-02 | 低危 | `updateProfile` 中 `req.getEmail()` 直接 `user.setEmail()` 未做邮箱格式校验。虽然 `@Valid` 在 DTO 层面做了基本校验，但 DTO 中 `email` 字段未标注 `@Email` 注解 | L106 |
+| SEC-USER-CTL-03 | 信息性 | `getPublicProfile` 返回完整 `User` 对象，虽然 `getPublicUserInfo` 应返回脱敏后的用户信息，但需确认 `User` 实体的 `phone/openId` 等字段在 `getPublicUserInfo` 中已被清空 | L79-90 |
+
+### `WalletController.java` (补充审查)
+
+#### 安全加固措施 ✅
+- **金额通过 POST body**: 提现金额不在 URL 中
+- **金额上限**: 单次提现 10000 元
+- **管理员权限校验**: 查看他人流水/调整余额需 ADMIN
+- **schoolId 跨校校验**: profitRanking 校验 JWT schoolId
+- **RateLimit**: 提现 3/hour、调整 5/5min
+
+---
+
+## 3.31 配置类补充审查 (第五轮新增)
+
+### `MybatisPlusConfig.java`
+
+#### 安全加固措施 ✅
+- **多租户隔离**: `TenantLineInnerInterceptor` 自动注入 `school_id` 条件
+- **忽略表白名单**: 无 school_id 列的表显式排除
+- **乐观锁插件**: `OptimisticLockerInnerInterceptor` 支持 `@Version`
+- **自动填充**: `createTime` / `updateTime` 自动填充
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SEC-MP-01 | 中危 | `getTenantId()` 在未登录或无 schoolId 时返回 `0L`。如果 `school_id=0` 是合法值 (表示全局数据)，那么多租户拦截器会注入 `school_id=0` 条件，可能将其他学校的数据也过滤掉。更严重的是，如果某些表的 school_id 列允许 NULL，注入 `= 0` 条件会导致 NULL 值记录被排除 | L70-74 |
+| SEC-MP-02 | 低危 | `IGNORE_TABLES` 列表是静态的，新增表如果无 school_id 列但未加入忽略列表会导致 SQL 错误。建议使用 `@TableField(exist = false)` 或运行时检测 | L33-62 |
+
+### `CacheConfig.java`
+
+#### 安全加固措施 ✅
+- **全局 TTL 1 小时**: 防缓存雪崩
+- **disableCachingNullValues**: 防 NULL 缓存穿透
+- **Jackson 序列化**: 跨语言兼容
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SEC-CACHE-01 | 低危 | `disableCachingNullValues` 会使得 `@Cacheable` 方法返回 null 时抛异常而非缓存空值。虽然有防穿透作用但可能导致调用方处理异常。建议配合 `@Cacheable(unless = "#result == null")` 使用 | L55 |
+
+### `OssConfig.java`
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SEC-OSS-CFG-01 | 低危 | `accessKeyId` 和 `accessKeySecret` 通过 `@ConfigurationProperties` 注入，虽然比 `System.getProperty` 好，但仍在内存中明文保存。建议使用阿里云 RAM 角色或 KMS | L23-24 |
+| SEC-OSS-CFG-02 | 信息性 | `ossClient()` Bean 创建时未校验 `endpoint` / `bucketName` / `accessKeyId` / `accessKeySecret` 是否为 null。如果配置缺失 OSS 客户端会以 null 参数创建，使用时报错 | L34-37 |
+
+---
+
+## 4.2.2 前端 Admin 视图补充审查 (第五轮新增)
+
+### `business/party.vue`
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| FE-PARTY-01 | 低危 | `handleCancel` 调用 `partyApi.leave(id)` 关闭组局，但 `leave` API 实际是"退出活动"而非"关闭活动"。API 调用不匹配业务意图 |
+| FE-PARTY-02 | 低危 | `stateText` 和 `stateTagType` 中状态映射 `{ 0: '进行中', 1: '已结束', 2: '已取消' }`，但后端 `PartyServiceImpl` 中 `status=1` 是正常、`status=0` 是待审核、`status=2` 是已结束。前后端状态映射不一致 |
+| FE-PARTY-03 | 信息性 | 无搜索/筛选功能，管理员无法按标题或状态过滤组局列表 |
+
+### `business/lottery.vue`
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| FE-LOTTERY-01 | 低危 | `handleDraw` 中管理员可手动开奖任意抽奖活动，但后端 `LotteryServiceImpl.drawLottery` 校验 `activity.getUserId() == userId`，管理员非创建者会被拒绝。前后端权限逻辑不一致 |
+| FE-LOTTERY-02 | 信息性 | 中奖名单弹窗中 `prizeList` 返回的是奖品列表而非中奖者列表，缺少中奖者 userId/nickname 信息 |
+
+### `settings/announcements.vue`
+
+| ID | 级别 | 描述 |
+|----|------|------|
+| FE-ANN-01 | 低危 | 公告编辑弹窗中 `schoolId` 字段缺失。后端 `AnnouncementController.AnnouncementRequest` 有 `schoolId` 字段，但前端表单无该字段输入，导致创建公告时 schoolId 默认为 0 (全局) |
+| FE-ANN-02 | 信息性 | 公告内容使用 `el-input type="textarea"` 编辑，无富文本功能。如果公告需要 HTML 格式则无法编辑 |
+
+---
+
+## 5.1.2 小程序发帖页面审查 (`pages/publish/index.vue`)
+
+#### 安全加固措施 ✅
+- **草稿自动保存**: 防抖 2s 落盘 + 30s 兜底定时器
+- **内容审核**: `useContentModeration` 实时审核 + 提交前二次审核
+- **字数统计**: 5000 字上限 + 实时计数 + 阅读时间估算
+- **图片上传携带 Token**: `Authorization: Bearer` 头
+- **图片压缩**: `compressImage` 80% 质量 + 1080px 宽度
+- **上传失败计数**: 不静默丢弃失败上传
+- **事件监听清理**: `onUnmounted` 清理 `eventCenter` + 定时器
+- **URL 参数校验**: `goDetail` 中 `id` 参数正则校验
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-PUBLISH-01 | 低危 | `chooseImages` 使用 `Taro.chooseImage` (已废弃)，建议改用 `Taro.chooseMedia`。chooseImage 在新版本微信中可能不可用 | L248 |
+| MP-PUBLISH-02 | 低危 | 图片上传 URL 使用 `process.env.TARO_APP_API` 拼接，但如果环境变量未设置则为空字符串，上传请求发送到 `undefined/v1/content/upload` | L315 |
+| MP-PUBLISH-03 | 信息性 | 话题标签输入框 `@blur="addTag"` 在失焦时添加标签，但如果用户输入后直接点击"发布"按钮，blur 事件可能先触发添加标签再提交。时序依赖可能导致标签未添加就提交 | L27 |
+
+---
+
+## 7.1.2 Nginx 配置补充审查 (第五轮新增)
+
+#### 安全加固措施 ✅ (前序审查已覆盖)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| INFRA-NGINX-03 | 低危 | API 直连服务器的 `proxy_cache` 对所有 GET 请求缓存 60s，但某些 GET 接口 (如用户信息、搜索结果) 不应缓存。`proxy_cache_bypass $http_authorization` 仅跳过带 Authorization 头的请求，但有些 GET 接口 (如公开公告列表) 不带 Authorization 也会被缓存，可能导致数据过时 | L200-205 |
+| INFRA-NGINX-04 | 低危 | 两个 server 块 (admin + api) 共用同一个 SSL 证书路径 `/etc/nginx/ssl/`，如果多域名需要不同证书则需配置 SNI |
+| INFRA-NGINX-05 | 信息性 | `gzip_disable "msie6"` 在现代环境中无实际意义，IE6 已基本绝迹 |
+
+---
+
+## 7.2.2 K8s Ingress 补充审查 (第五轮新增)
+
+#### 安全加固措施 ✅ (前序审查已覆盖)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| INFRA-K8S-INGRESS-02 | 低危 | Ingress 缓存绕过逻辑仅检查 Authorization 头，公开 GET 接口仍可能被缓存 | L20-25 |
+
+---
+
+## 3.9 后端服务补充审查 (第六轮新增)
+
+### 3.9.1 课表导入服务 (`CourseImportServiceImpl.java`)
+
+#### 安全加固措施 ✅
+- **文件大小限制**: 10MB 上限防止 OOM
+- **SAX 流式解析**: 避免全量加载 Excel 到内存
+- **批量预加载去重**: 避免逐行 SELECT 查重
+- **临时文件清理**: finally 块删除临时文件
+- **事务回滚**: `@Transactional(rollbackFor = Exception.class)`
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-COURSE-01 | 低危 | `parseWeekRange` 中 `weekStr.replaceAll("[^0-9,]", "")` 先移除 `-`，导致 `"1-16"` 被错误地解析为逗号分隔而非范围分隔，最终 `parts[0]="1"` 和 `parts[parts.length-1]="16"` 虽然碰巧正确但逻辑有误。应先检查 `-` 再替换 | L365-386 |
+| SVC-COURSE-02 | 低危 | `importFromExcel` 中批量插入使用 for 循环逐条 `courseTableMapper.insert(course)`，大量课程时性能不佳。建议改为批量 `insertBatch` | L175-177 |
+| SVC-COURSE-03 | 低危 | `parseSectionRange` 中 `Integer.parseInt(parts[0])` 未做异常捕获，如果 Excel 中节次数据格式异常（如空字符串）会抛出未捕获的 `NumberFormatException` | L393-394 |
+
+### 3.9.2 教务系统导入服务 (`EduSystemServiceImpl.java`)
+
+#### 安全加固措施 ✅
+- **密码不落库**: 明确注释不存储密码
+- **PII 脱敏**: `maskPii` 方法对学号进行日志脱敏
+- **Redis 会话管理**: TTL 自动过期，跨实例共享
+- **HTTPS 安全检查**: CAS 明文模式下检测并告警
+- **会话过期处理**: 不重建无验证码上下文，直接拒绝
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-EDU-01 | 中危 | `logActiveSessionCount` 使用 `redisTemplate.keys(SESSION_KEY_PREFIX + "*")` 扫描所有会话 Key，在活跃会话量大时（如考试前集中导入课表）会导致 Redis 阻塞。应改用 `SCAN` 命令或维护计数器 | L537-548 |
+| SVC-EDU-02 | 低危 | `OkHttpClient` 的 `baseClient` 初始化使用 `synchronized` 但非双重检查锁，首次调用后仍有锁开销。建议改用 `volatile + DCL` 或 `@PostConstruct` | L58-68 |
+| SVC-EDU-03 | 低危 | `checkLoginResult` 中 `props.getLoginErrorKeywords().split(",")` 每次调用都分割字符串，可缓存为 Set | L562 |
+| SVC-EDU-04 | 低危 | `fetchCaptchaBase64` 未校验验证码图片大小，恶意教务系统可返回超大图片导致 Base64 编码后响应体过大 | L305-320 |
+
+### 3.9.3 正方 RSA 加密工具 (`ZhengfangRsaEncryptor.java`)
+
+#### 安全加固措施 ✅
+- **RSA/PKCS1Padding**: 与正方前端 JS 加密逻辑一致
+- **指数兜底**: 解析失败时使用默认值 65537
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-RSA-01 | 信息性 | RSA 使用 `PKCS1Padding` 而非更安全的 `OAEP` 填充。这是为了兼容正方系统的前端加密逻辑，非本系统可控制 | L56 |
+
+### 3.9.4 二手交易服务 (`SecondhandServiceImpl.java`)
+
+#### 安全加固措施 ✅
+- **CAS 原子更新**: 状态变更使用乐观锁
+- **状态机校验**: `validateStatusTransition` 确保合法转换
+- **担保交易补偿**: 打款失败落补偿表
+- **超时自动确认**: 定时任务 30 分钟执行
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-TRADE-01 | 中危 | `confirmReceipt` 中 CAS 更新 `escrowState` 成功后，`walletService.addBalanceInternal` 在同一事务内执行。如果钱包服务内部调用外部 API（如微信支付），长事务会持有数据库连接过久。建议将打款移出事务，改为事件驱动 | L278-317 |
+| SVC-TRADE-02 | 低危 | `autoConfirmEscrow` 中遍历所有过期订单逐个 CAS + 打款，如果订单量大（如大促后），单次定时任务执行可能超时。建议分批处理 | L326-370 |
+| SVC-TRADE-03 | 低危 | `incrementViewCount` 中 `getById(id)` 先查一次数据库获取 schoolId，再 increment。如果浏览量统计不需要精确 schoolId，可简化为纯 Redis 操作 | L196-216 |
+
+### 3.9.5 积分兑换服务 (`ExchangeServiceImpl.java`)
+
+#### 安全加固措施 ✅
+- **CAS 原子扣减库存**: `WHERE stock > 0` + `stock = stock - 1`
+- **同步事务扣减积分**: 库存与积分在同一事务内
+- **积分余额预检**: CAS 前先校验积分
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-EXCHANGE-01 | 中危 | `redeem` 方法中先 CAS 扣减库存，再调用 `scoreRecordService.redeemScore` 扣减积分。虽然标注为同一事务，但 `redeemScore` 内部如果也有自己的事务传播级别（如 `REQUIRES_NEW`），会导致库存扣减与积分扣减不在同一事务。需确认 `redeemScore` 的事务传播行为 | L88-101 |
+| SVC-EXCHANGE-02 | 低危 | `adminUpdateItem` 使用 `updateById` 直接更新，未校验字段合法性（如 stock 可被设为负数）。应添加 `stock >= 0` 的业务校验 | L148-152 |
+| SVC-EXCHANGE-03 | 低危 | `adminCreateItem` 未校验 `pointsRequired` 必须大于 0，管理员可能误设为 0 或负数 | L136-145 |
+
+### 3.9.6 评分服务 (`RatingServiceImpl.java`)
+
+#### 安全加固措施 ✅
+- **唯一约束兜底**: 捕获 `DuplicateKeyException` 防止并发重复评分
+- **SQL 聚合查询**: 使用数据库聚合替代内存计算
+- **原子自增浏览量**: `setSql("view_count = view_count + 1")`
+- **点赞/点踩切换**: 支持赞踩互斥切换
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-RATING-01 | 中危 | `likeRating` 中先 `selectOne` 检查是否已存在点赞记录，再 `insert`。并发下两个请求可能同时通过检查，虽然 `DuplicateKeyException` 兜底，但 `incrementLikeCount` 在 catch 之前已执行，导致点赞数多增。应在 catch 中回退 `incrementLikeCount` | L178-217 |
+| SVC-RATING-02 | 低危 | `rate` 方法中更新 `RatingObject` 的 `averageScore` 和 `ratingCount` 不是 CAS 操作，如果两个用户同时评分，后更新的会覆盖前者的统计数据。应改为 `setSql("rating_count = rating_count + 1")` | L160-165 |
+| SVC-RATING-03 | 低危 | `deleteCategory` 使用 `update` 设置 `status=0`（逻辑删除），但未检查是否有关联的 `RatingObject` 仍引用此分类，可能导致孤儿对象 | L67-79 |
+
+### 3.9.7 运营管理服务 (`OperationManagementServiceImpl.java`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-OP-01 | 中危 | `adminDeleteAdv` 使用 `deleteById` 物理删除广告，已发布的广告如果在小程序端有缓存或引用，删除后可能导致图片 404 或链接失效。应改为逻辑删除 | L103-106 |
+| SVC-OP-02 | 低危 | `adminCreateAdv` 中 `if (adv.getAdvState() == 0)` 和 `if (adv.getIsShow() == 0)` 使用基本类型比较，如果字段为 `Integer` 且值为 `null`，拆箱会抛 NPE | L83-88 |
+| SVC-OP-03 | 低危 | `adminUpdateAdv` 使用 `updateById` 全量更新，管理员可通过此接口覆盖 `schoolId` 等敏感字段，应使用白名单更新 | L95-99 |
+
+### 3.9.8 页面模板服务 (`PageTemplateServiceImpl.java`)
+
+#### 安全加固措施 ✅
+- **事务后缓存更新**: `TransactionSynchronization.afterCommit` 避免回滚后缓存不一致
+- **版本化缓存 Key**: 避免旧版本缓存被读取
+- **缓存 TTL**: 7 天过期
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-TEMPLATE-01 | 低危 | `getPublishedByKey` 在缓存未命中时从数据库读取后直接调用 `updateRedisCache`，但此时不在事务中，`updateRedisCache` 中的 Redis 操作如果部分失败（如写 versionedKey 成功但写 currentVersionKey 失败），会导致版本指针不一致 | L126-134 |
+| SVC-TEMPLATE-02 | 低危 | `deleteById` 中先 `getById` 再 `removeById`，两步之间如果有并发发布操作，可能导致缓存中残留已删除的模板 | L67-86 |
+
+### 3.9.9 提醒服务 (`RemindServiceImpl.java`)
+
+#### 安全加固措施 ✅
+- **CAS 标记已读**: 原子更新 + 幂等
+- **批量删除归属校验**: `eq(Remind::getUserId, userId)` 确保只删自己的
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-REMIND-01 | 低危 | `batchDeleteReminds` 使用 `IN(remindIds)` + `eq(userId)` 批量删除，如果 `remindIds` 列表非常大（如用户全选删除），SQL 语句可能过长。建议分批处理（如每 500 条） | L104-111 |
+
+---
+
+## 5.3 小程序 Composables 审查 (第六轮新增)
+
+### 5.3.1 `useRequest.ts`
+
+#### 安全加固措施 ✅
+- **错误自动提示**: `autoErrorToast` 开关
+- **loading 状态管理**: 防止重复请求
+- **错误回调**: 支持自定义错误处理
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-REQ-01 | 低危 | `useRequest` 的 `execute` 函数没有防重入保护，如果用户快速点击按钮触发同一 `execute`，会发出多个并发请求。应在 `loading.value` 为 true 时直接返回 | L50-73 |
+| MP-REQ-02 | 低危 | `usePagination` 的 `loadMore` 检查了 `loading.value`，但 `refresh` 没有检查。快速连续调用 `refresh` 会导致数据混乱 | L125-130 |
+
+### 5.3.2 `useCache.ts`
+
+#### 安全加固措施 ✅
+- **LRU 淘汰策略**: 超出 maxSize 时删除最旧条目
+- **TTL 过期**: 读取时检查过期时间
+- **前缀隔离**: 不同模块缓存互不干扰
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-CACHE-01 | 低危 | `getOrSet` 方法存在缓存击穿风险：缓存过期时，多个请求同时发现缓存未命中并执行 `fn()`，导致重复请求。应加互斥锁或使用 Promise 缓存 | L66-72 |
+| MP-CACHE-02 | 低危 | `cleanup` 方法遍历所有条目检查过期，如果缓存量大（maxSize=50 时影响小，但如被修改为更大值），遍历开销高。建议维护一个按过期时间排序的优先队列 | L87-93 |
+
+### 5.3.3 `useFormValidation.ts`
+
+#### 安全加固措施 ✅
+- **链式规则**: 支持多条规则按序校验
+- **自定义校验器**: 支持异步校验
+- **NaN 防护**: parseInt 返回 NaN 时跳过
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-VALID-01 | 低危 | `url` 正则 `/^https?:\/\/.+/` 过于宽松，`http://evil.com` 也能通过。如用于用户输入的外链，应增加域名白名单校验 | L38 |
+| MP-VALID-02 | 低危 | `validate` 使用 `Promise.all` 并行校验所有字段，但 `validating` 在 Promise 完成后才置 false，如果某个字段的 `validator` 耗时较长，会阻塞整个表单 | L113-128 |
+
+### 5.3.4 `useErrorHandler.ts`
+
+#### 安全加固措施 ✅
+- **错误队列**: 最多 50 条，超出自动裁剪
+- **友好提示**: 错误码到用户提示的映射
+- **重试机制**: `showErrorWithRetry` 支持重试
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-ERR-01 | 低危 | `errorQueue` 是全局 `ref`，所有调用 `useErrorHandler` 的组件共享同一队列。如果多个组件同时报错，错误信息可能交叉污染。应改为组件级队列 | L15 |
+| MP-ERR-02 | 低危 | `captureError` 中 `detail: error` 保存了原始 Error 对象，如果 Error 中包含敏感信息（如 Token），会通过 `errorQueue` 暴露 | L43 |
+
+### 5.3.5 `useNetworkStatus.ts`
+
+#### 安全加固措施 ✅
+- **离线队列**: 最大 50 条，超出淘汰最旧
+- **本地持久化**: 离线队列保存到 Storage
+- **自动重发**: 网络恢复时自动 flush
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-NET-01 | 中危 | `flushOfflineQueue` 中重发的请求使用 `Taro.request` 裸调用，不携带 Authorization 头。如果请求需要认证，重发会全部 401 失败。应从 Storage 中读取 Token 并附加到请求头 | L77-89 |
+| MP-NET-02 | 低危 | `flushOfflineQueue` 中重发失败的请求被 `push` 回队列尾部，但如果一直失败，这些请求会永久留在队列中，没有最大重试次数限制 | L86-88 |
+| MP-NET-03 | 低危 | `enqueueOffline` 使用 `offlineQueue.value.shift()` 淘汰最旧请求时，被淘汰的请求没有记录日志，用户可能不知道自己的请求被丢弃 | L63-64 |
+
+### 5.3.6 `useVirtualList.ts`
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-VLIST-01 | 低危 | `itemHeight` 是固定值（rpx），但实际列表项高度可能不一致（如帖子内容长短不同）。固定高度会导致虚拟列表定位偏差。应支持动态高度测量 | L8-9 |
+| MP-VLIST-02 | 低危 | `viewportHeight` 默认值 600（rpx），在不同设备屏幕尺寸下不准确。应在运行时通过 `Taro.getSystemInfoSync()` 获取实际可视区域高度 | L36 |
+
+### 5.3.7 `useShareCard.ts`
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-SHARE-01 | 低危 | `generateShareCard` 使用 `Taro.createCanvasContext`（已废弃），新版本微信推荐使用 `Canvas` 组件的 `node.getContext('2d')` API | L55 |
+| MP-SHARE-02 | 低危 | `ctx.draw(false, callback)` 中的 `false` 表示不保留上次绘制，如果 Canvas 复用，可能导致残留。且 `setTimeout(300)` 是硬编码等待绘制完成，不同设备渲染速度不同 | L136-150 |
+
+---
+
+## 5.4 小程序页面补充审查 (第六轮新增)
+
+### 5.4.1 二手交易列表页 (`package_trade/pages/secondhand/index.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-SECONDHAND-01 | 低危 | `loadData` 函数中 `res` 类型断言为 `{ list: typeof list.value; hasMore: boolean }`，但 `secondhandApi.list` 的返回类型可能不包含 `hasMore`。如果后端返回的 `hasMore` 为 `undefined`，`hasMore.value = res.hasMore` 会设为 undefined 而非 false | L47 |
+| MP-SECONDHAND-02 | 低危 | 列表项 `item.orderCost` 类型为 `number | string`，模板中直接 `¥{{ item.orderCost }}` 展示，如果是 string 可能显示为 `¥abc`。应做数字格式化 | L9 |
+
+---
+
+## 4.3 Admin 管理端补充审查 (第六轮新增)
+
+### 4.3.1 二手交易管理 (`business/secondhand.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| ADMIN-SECONDHAND-01 | 低危 | `handleStatus` 中 `secondhandApi.updateStatus(row.orderId || row.id, status)` 先尝试 `orderId` 再回退 `id`，说明字段不明确。应统一使用一个字段 | L128 |
+| ADMIN-SECONDHAND-02 | 低危 | 前端状态映射 `{ 0: 在售, 1: 已预订, 2: 已售出, 3: 已下架 }` 与后端 `SecondhandStatus` 枚举一致，但 `viewCount` 列实际绑定的是 `readNum` 或 `realReadNum`，前后端字段名不一致 | L48-51 |
+
+### 4.3.2 评分管理 (`business/rating.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| ADMIN-RATING-01 | 中危 | `loadData` 一次性加载所有评分对象到 `allData`，再客户端分页。如果评分对象数量大（如数千门课程），会导致页面卡顿和内存溢出。应改为服务端分页 | L134-145 |
+| ADMIN-RATING-02 | 低危 | `el-option` 的 `:label="cat.name"` 直接使用属性名而非方法调用，如果 `cat` 为 null 会导致报错。应加可选链 `cat?.name` | L32 |
+
+### 4.3.3 跑腿管理 (`business/errand.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| ADMIN-ERRAND-01 | 低危 | 前端状态映射包含 6 个状态 (0-5)，但 `shared-types` 中 `ErrandStatus` 枚举有 5 个值 (PENDING=0, ACCEPTED=2, FINISHED=5, APPEALING=7, CANCELLED=10)，前后端状态码不一致 | L96 |
+| ADMIN-ERRAND-02 | 低危 | `publisherId` 列直接显示用户 ID，未关联查询用户昵称。管理员无法识别用户身份 | L49-52 |
+
+### 4.3.4 课程管理 (`business/course.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| ADMIN-COURSE-01 | 中危 | `handleBeforeUpload` 使用 `:before-upload` 拦截上传并自行调用 `courseImportApi.importExcel(file)`，但 `el-upload` 的 `before-upload` 返回 false 会阻止 Element Plus 的默认上传，自定义上传逻辑如果抛异常不会被 `el-upload` 的 `on-error` 捕获 | L123-132 |
+| ADMIN-COURSE-02 | 低危 | 客户端分页注释写"后端 course/list 不支持分页参数"，但后端 `CourseImportServiceImpl.getUserCourses` 返回全量数据。如果课程量大，前端一次性加载所有数据性能差 | L84-88 |
+
+### 4.3.5 广告管理 (`business/ad-manage.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| ADMIN-ADV-01 | 低危 | `handleSave` 中 `form.imageUrl` 使用 `el-input` 手动输入 URL，未提供图片上传组件。管理员需要手动拼 OSS URL，易出错 | L76 |
+| ADMIN-ADV-02 | 低危 | `handleToggleState` 中使用 `...row` 展开所有字段后更新，可能覆盖服务端字段（如 createTime）。应只更新必要字段 | L218-227 |
+
+### 4.3.6 系统配置 (`settings/config.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| ADMIN-CONFIG-01 | 中危 | AI API Key 以 `type="password"` 展示但保存时明文传输到后端。后端 `configApi.save` 未做加密存储。如果管理员账号被盗，攻击者可通过配置页获取 AI API Key | L100-105 |
+| ADMIN-CONFIG-02 | 低危 | `loadConfig` 中 `JSON.parse(data.configValue)` 如果后端返回的 `configValue` 不是有效 JSON（如配置被手动修改），会抛异常导致整个配置页白屏。应加 try-catch | L338 |
+| ADMIN-CONFIG-03 | 低危 | `deleteBbsConfig` 中 `ElMessageBox.confirm` 使用模板字符串 `` `确认删除配置 ${row.configKey}?` `` 未走 i18n，多语言环境下会显示中文 | L430 |
+
+---
+
+## 6.2 共享包与公共模块补充审查 (第六轮新增)
+
+### 6.2.1 `feige-common` — `JwtUtils.java`
+
+#### 安全加固措施 ✅
+- **双密钥签名**: Access 和 Refresh 使用不同 HMAC 密钥
+- **issuer/audience 验证**: 防止跨域 Token 重放
+- **nbf 声明**: 防止 Token 在签发前被使用
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| COMMON-JWT-01 | 中危 | JWT 密钥通过 `@Value("${jwt.access-secret}")` 从配置文件读取，如果配置文件中是硬编码密钥且提交到 Git，密钥会泄露。应使用环境变量或密钥管理服务 | L29-30 |
+| COMMON-JWT-02 | 低危 | `verify` 方法在验证失败时返回 `null` 而非抛异常，调用方如果忘记 null 检查，会导致 NPE。建议改为抛出 `JWTVerificationException` | L89-100 |
+
+### 6.2.2 `feige-common` — `RsaUtils.java`
+
+#### 安全加固措施 ✅
+- **RSA-OAEP with SHA-256**: 比 PKCS1 更安全的填充方案
+- **开发环境密钥文件**: 避免每次重启生成新密钥
+- **HMAC-SHA256**: 手机号索引使用不可逆哈希
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| COMMON-RSA-01 | 低危 | `hmacSha256` 是 static 方法，secret 通过参数传入。如果调用方将 secret 硬编码在代码中，会导致密钥泄露。建议通过配置注入 | L125-134 |
+
+### 6.2.3 `feige-common` — `GlobalExceptionHandler.java`
+
+#### 安全加固措施 ✅
+- **i18n 国际化**: 所有错误消息走 `MessageUtils`
+- **traceId 追踪**: 每个异常生成唯一 traceId
+- **HTTP 状态码映射**: 业务码映射正确 HTTP 状态
+- **可预期异常降级**: 网络超时等降为 WARN
+- **NPE 兜底**: 空指针不暴露堆栈
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| COMMON-EX-01 | 低危 | `resolveHttpStatus` 中的错误码映射使用 `switch(code / 10000)` 硬编码前缀，如果后续新增业务域（如 code 90000），需手动添加 case。建议改为配置化或注解驱动 | L84-127 |
+
+### 6.2.4 `feige-common` — `ClientIpUtils.java`
+
+#### 安全加固措施 ✅
+- **可信代理校验**: 仅内网代理 IP 才信任 X-Forwarded-For
+- **IPv6 支持**: 包含 `::1` 和 IPv6 本地地址
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| COMMON-IP-01 | 低危 | 可信代理前缀列表硬编码，包含 `172.16.` 到 `172.31.` 的所有前缀。如果生产环境 Nginx 的 IP 恰好在 `172.16.0.0/12` 范围内但非真实代理（如云厂商 NAT），会被误判为可信代理。建议改为配置化 | L27-34 |
+
+### 6.2.5 `feige-common` — `IdUtils.java`
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| COMMON-ID-01 | 低危 | `IdUtils.generateId()` 使用 `UUID.randomUUID()`，基于系统随机数生成器。在高并发场景下，如果 `/dev/urandom` 不可用（如某些 Docker 容器），可能导致阻塞或生成弱随机数。且 UUID 作为主键在 InnoDB 中不利于 B+ 树索引性能（随机插入导致页分裂）。建议改用 Snowflake ID | L17-19 |
+
+### 6.2.6 `packages/shared-types` — `index.ts`
+
+#### 安全加固措施 ✅
+- **SSOT 原则**: 前后端共享类型定义
+- **枚举值对齐**: 如 `ErrandStatus` 与 Java 端一致
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| PKG-TYPES-01 | 低危 | `UserVO` 同时存在 `nickname` 和 `nickName`、`avatarUrl` 和 `headimgUrl` 等重复字段，是兼容旧系统的遗留代码。应在重构中统一为一个命名 | L22-27 |
+| PKG-TYPES-02 | 低危 | `SecondhandVO` 的字段名（`title`, `description`, `price`, `images`）与后端 `Secondhand` 实体的字段名（`orderTitle`, `orderContent`, `orderCost`, `orderImg`）不一致，容易在开发中混淆 | L188-204 |
+
+---
+
+## 8. 第六轮审查汇总 (新增)
+
+### 第六轮新增问题统计
+
+| 模块 | 高危 | 中危 | 低危 | 信息性 | 小计 |
+|------|------|------|------|--------|------|
+| 后端服务 (3.9) | 0 | 5 | 14 | 1 | 20 |
+| 小程序 Composables (5.3) | 0 | 1 | 12 | 0 | 13 |
+| 小程序页面 (5.4) | 0 | 0 | 2 | 0 | 2 |
+| Admin 管理端 (4.3) | 0 | 3 | 9 | 0 | 12 |
+| 共享包与公共模块 (6.2) | 0 | 1 | 5 | 0 | 6 |
+| 基础设施 (7.2.2) | 0 | 0 | 1 | 0 | 1 |
+| **第六轮小计** | **0** | **10** | **43** | **1** | **54** |
+
+### 累计问题统计 (第一至第六轮)
+
+| 严重度 | 第一至五轮 | 第六轮新增 | 累计 |
+|--------|-----------|-----------|------|
+| 高危 | 12 | 0 | 12 |
+| 中危 | 21 | 10 | 31 |
+| 低危 | 51 | 43 | 94 |
+| 信息性 | 0 | 1 | 1 |
+| **合计** | **84** | **54** | **138** |
+
+### 第六轮关键发现
+
+1. **中危：离线队列重发不带 Token** (`useNetworkStatus.ts`) — 离线重发的请求不携带 Authorization 头，认证接口会全部 401 失败
+2. **中危：Redis KEYS 扫描** (`EduSystemServiceImpl.java`) — 定时任务使用 `keys(*)` 扫描会话，高活跃时阻塞 Redis
+3. **中危：担保交易长事务** (`SecondhandServiceImpl.java`) — 打款在数据库事务内执行，外部 API 调用可能持有连接过久
+4. **中危：积分兑换事务传播不确定** (`ExchangeServiceImpl.java`) — `redeemScore` 的事务传播级别未明确，可能导致库存与积分不一致
+5. **中危：评分点赞数多增** (`RatingServiceImpl.java`) — 并发下 `incrementLikeCount` 在 `DuplicateKeyException` 兜底前已执行
+6. **中危：广告物理删除** (`OperationManagementServiceImpl.java`) — 已发布广告物理删除导致引用失效
+7. **中危：评分管理客户端分页** (`rating.vue`) — 全量加载到前端再分页，大数据量下卡顿
+8. **中危：AI API Key 明文传输** (`config.vue`) — 配置页面保存 API Key 时未加密
+9. **中危：JWT 密钥硬编码风险** (`JwtUtils.java`) — 密钥从配置文件读取，如提交到 Git 会泄露
+10. **中危：课程上传异常未捕获** (`course.vue`) — `before-upload` 返回 false 后自定义上传的异常不被捕获
+
+---
+
+## 9. 第七轮审查补充 (新增)
+
+### 9.1 页面装修编辑器 (`page-builder/editor.vue`)
+
+#### 安全加固措施 ✅
+- **撤销/重做**: 最多 50 步历史，sessionStorage 持久化
+- **自动保存**: 防抖 3s + 定时器清理
+- **JSON.parse try-catch**: schema 无效 JSON 不崩溃
+- **pageId 隔离**: 历史栈 Key 含 pageId 避免跨页面污染
+- **快捷键清理**: `onUnmounted` 移除 keydown 监听
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| PB-EDITOR-01 | 中危 | `editor.vue` 中 `loadPage` 方法调用 `JSON.parse(data.schema)` 但 `usePageEditor.ts` 中同样有 `loadPage` 且直接 `JSON.parse(data.schema)` 无 try-catch。两份 `loadPage` 代码不一致（editor.vue 有 try-catch，usePageEditor.ts 没有），如果使用 usePageEditor 版本则可能崩溃 | editor.vue L422-427, usePageEditor.ts L207 |
+| PB-EDITOR-02 | 低危 | `editor.vue` 和 `usePageEditor.ts` 存在重复的编辑器逻辑（两份代码几乎相同但有关键差异如上述），说明重构未完成。应删除 editor.vue 中的内联逻辑，统一使用 usePageEditor composable | 全文 |
+| PB-EDITOR-03 | 低危 | `duplicateBlock` 使用 `JSON.parse(JSON.stringify(...))` 深拷贝，如果 block 的 props 中含有函数或循环引用（虽然当前不支持），会报错。可使用 `structuredClone` | editor.vue L378 |
+| PB-EDITOR-04 | 低危 | `autoSaveTimer` 在 editor.vue 中声明为 `let` 变量而非 `ref`，在 Vue 3 的 `<script setup>` 中不会触发响应式。虽然功能正常，但不符合 Vue 3 最佳实践 | editor.vue L291 |
+
+### 9.2 编辑器历史栈 (`useEditorHistory.ts`)
+
+#### 安全加固措施 ✅
+- **MAX_HISTORY 限制**: 50 步上限防止内存溢出
+- **isRestoring 防护**: 恢复历史时不触发 pushHistory
+- **防抖推入**: 500ms 防抖减少历史碎片
+- **定时器清理**: `onUnmounted` 清除防抖定时器
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| PB-HISTORY-01 | 低危 | `pushHistory` 中 `JSON.parse(JSON.stringify(blocks.value))` 深拷贝在每次操作时都执行，如果 blocks 数据量大（如 50+ 组件），频繁深拷贝会卡顿。可考虑增量快照或 Immutable.js | L64 |
+| PB-HISTORY-02 | 低危 | `sessionStorage.setItem` 存储完整历史（最多 50 个深拷贝快照），如果每个快照 100KB，则总共 5MB，可能超出 sessionStorage 限制（通常 5-10MB）。catch 了异常但用户无感知 | L27-33 |
+
+### 9.3 小程序动态页面 (`dynamic/index.vue`)
+
+#### 安全加固措施 ✅
+- **竞态条件防护**: `loadRequestId` 追踪，旧请求结果被丢弃
+- **JSON.parse try-catch**: schema 无效 JSON 不崩溃
+- **倒计时定时器清理**: `onUnmounted` 清除所有 timer
+- **重载前清旧定时器**: `loadPage` 开头清除 countdownTimers
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-DYNAMIC-01 | 中危 | `loadPage` 中加载帖子列表时，`for (const block of postListBlocks)` 串行 await `contentApi.getHome`，如果页面有多个 post-list 组件，会串行加载，页面白屏时间长。应改为 `Promise.all` 并行加载 | L101-118 |
+| MP-DYNAMIC-02 | 低危 | `startCountdown` 中 `setInterval(update, 1000)` 每秒更新 `countdownMap`，如果页面有多个 countdown 组件，会创建多个定时器。应合并为一个全局定时器 | L140-164 |
+| MP-DYNAMIC-03 | 低危 | `pageKey` 从 URL 参数 `options?.key` 获取，如果未传则默认 `'home'`。但未校验 pageKey 格式，恶意 URL 可传任意 key 导致后端查询不存在的页面 | L73 |
+
+### 9.4 渲染器共享逻辑 (`composables.ts`)
+
+#### 安全加固措施 ✅
+- **URL 白名单**: `isAllowedUrl` 限制跳转域名
+- **电话号码校验**: 正则校验防注入
+- **ID 参数校验**: `goContentDetail` 的 id 正则校验
+- **parseList 记忆化**: LRU 缓存 + 上限 200
+- **clearParseCache**: 页面重载时清理缓存
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-COMPOSABLE-01 | 低危 | `ALLOWED_HOSTS` 硬编码为 `['feige.com', 'www.feige.com', 'mp.feige.com']`，如果部署到不同域名或学校有独立域名，所有跳转都会被拦截。应改为配置化或从后端获取 | L40 |
+| MP-COMPOSABLE-02 | 低危 | `handleAction` 中 `Taro.navigateTo({ url })` 虽然经过 `isAllowedUrl` 校验，但 URL 参数部分未做编码处理。如果 URL 包含特殊字符（如 `&`），可能导致参数注入 | L81-88 |
+| MP-COMPOSABLE-03 | 低危 | `getWrapperStyle` 等 CSS 构建函数直接使用 `props.bgColor` 等用户输入值拼接到 CSS 中，虽然小程序环境无 XSS 风险，但非法 CSS 值可能导致样式异常。应做格式校验 | L128-143 |
+
+### 9.5 蓝绿部署配置 (`docker-compose.blue.yml`, `nginx-blue-green.conf`)
+
+#### 安全加固措施 ✅
+- **端口隔离**: Blue 8083/8084，Green 8085/8086
+- **网络别名**: `backend-blue`, `admin-blue` 等
+- **健康检查**: 完整 healthcheck 配置
+- **CSP nonce**: 使用 `nonce-$request_id` 替代 `unsafe-inline`
+- **HSTS**: max-age 31536000 + includeSubDomains + preload
+- **限流分区**: api_limit 30r/s, admin_limit 10r/s, login_limit 5r/m
+- **强制 HTTPS**: 80 端口 301 到 443
+- **server_tokens off**: 隐藏 Nginx 版本
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| INFRA-BLUEGREEN-01 | 中危 | `nginx-blue-green.conf` 中 API server 块的 `Content-Security-Policy` 设为 `"default-src 'none'; frame-ancestors 'none';"`，这对纯 API 接口合理，但缺少 `X-Download-Options` 头（防止 IE 文件下载时打开 HTML） | L154 |
+| INFRA-BLUEGREEN-02 | 低危 | 蓝绿部署的 `nginx -s reload` 不是原子的，reload 期间可能有极短暂的 502。可考虑使用 `nginx -t && nginx -s reload` 或 `kill -HUP` | deploy.sh L210 |
+| INFRA-BLUEGREEN-03 | 低危 | admin server 块中 `style-src 'self' 'unsafe-inline'` 仍包含 `unsafe-inline`，虽然注释说"改用 nonce"，但 CSS 内联仍被允许。Element Plus 的某些组件确实需要内联样式，完全移除 unsafe-inline 可能导致样式异常 | L86 |
+
+### 9.6 蓝绿部署脚本 (`blue-green-deploy.sh`)
+
+#### 安全加固措施 ✅
+- **自动检测活跃环境**: awk 精确匹配 upstream 块
+- **健康检查 + 自动回滚**: 最多 30 次重试，失败自动恢复
+- **配置修改验证**: awk 验证修改成功
+- **Nginx 配置测试**: `nginx -t` 预检
+- **备份配置**: 修改前 cp 备份
+- **旧环境延迟清理**: 10 分钟后自动清理
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| INFRA-DEPLOY-01 | 中危 | `blue-green-deploy.sh` Step 1 执行 `git pull origin main`，如果生产环境 Git 仓库有本地修改（如配置文件临时调整），pull 会失败并因 `set -euo pipefail` 导致部署中止。应加 `git stash` 或 `git checkout -- .` 前置处理 | L76 |
+| INFRA-DEPLOY-02 | 低危 | Step 8 的旧环境清理在后台子 shell 中执行 `(sleep 600 && docker compose stop ...) &`，但如果部署脚本进程被 kill，后台子进程可能成为孤儿进程。应使用 `nohup` 或 `systemd timer` | L257-261 |
+| INFRA-DEPLOY-03 | 低危 | `HEALTH_CHECK_PATH="/actuator/health"` 暴露了 Spring Boot Actuator 端点。生产环境应限制 Actuator 端点暴露范围（如仅 health 和 info），避免泄露内部信息 | L35 |
+
+### 9.7 数据库备份脚本 (`backup.sh`)
+
+#### 安全加固措施 ✅
+- **密码环境变量注入**: `MYSQL_ROOT_PASSWORD` 必须设置
+- **密码不在命令行暴露**: 通过 `-p"$MYSQL_PWD"` 传递（虽然仍有进程列表可见风险）
+- **保留期清理**: 7 天自动清理
+- **ES HTTPS**: 使用 `-k` 跳过自签证书
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| INFRA-BACKUP-01 | 中危 | `mysqldump -u root -p"$MYSQL_PWD"` 中密码以 `-p"密码"` 形式出现在命令行，通过 `ps` 或 `/proc/*/cmdline` 可见。应使用 `--defaults-file` 或 `MYSQL_PWD` 环境变量 | L30 |
+| INFRA-BACKUP-02 | 低危 | Redis 备份中 `redis-cli -a "$REDIS_PASSWORD"` 同样在命令行暴露密码。应使用 `redis-cli --pass-env` 或配置文件 | L36 |
+| INFRA-BACKUP-03 | 低危 | 旧备份清理 `find "$f" -mtime +$RETENTION_DAYS -delete` 中 `$f` 来自 `find` 管道，如果文件名包含特殊字符（如换行），可能导致误删。应使用 `find -print0 | xargs -0` | L52-54 |
+| INFRA-BACKUP-04 | 低危 | ES 备份仅导出索引列表而非真正的数据快照。真正的 ES 备份需要注册 snapshot repository 并调用 `_snapshot` API | L47 |
+
+### 9.8 监控栈 (`docker/monitoring/docker-compose.yml`)
+
+#### 安全加固措施 ✅
+- **端口仅内网暴露**: 所有服务使用 `expose` 而非 `ports`
+- **Grafana 密码强制注入**: `${GRAFANA_ADMIN_PASSWORD:?必须设置}`
+- **禁止注册**: `GF_USERS_ALLOW_SIGN_UP=false`
+- **数据保留**: Prometheus 30 天
+- **完整监控**: cAdvisor + node-exporter + Redis exporter + Loki + Promtail
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| INFRA-MONITOR-01 | 中危 | `cAdvisor` 配置 `privileged: true` 且挂载了 `/:/rootfs:ro`、`/var/run:/var/run:ro`、`/sys:/sys:ro`、`/dev/disk/:/dev/disk:ro`。虽然标记为 `ro`，但 `privileged: true` 实际上给予了容器几乎 root 级别的权限。如果 cAdvisor 镜像被入侵，攻击者可访问宿主机文件系统 | L68 |
+| INFRA-MONITOR-02 | 低危 | `promtail` 挂载了 `/var/run/docker.sock:/var/run/docker.sock:ro`，虽然只读，但 Docker socket 仍然可以查看所有容器信息。应使用 `--read-only` 或限制 Docker API 版本 | L132 |
+| INFRA-MONITOR-03 | 低危 | `redis-exporter` 中 `REDIS_PASSWORD=${REDIS_PASSWORD:-}` 默认为空，如果环境变量未设置，Redis 无密码时可正常工作，但有密码的 Redis 会连接失败。应加必填校验 `:?必须设置` | L103 |
+
+### 9.9 SQL 安全迁移脚本 (`02_security_migration.sql`)
+
+#### 安全加固措施 ✅
+- **幂等化**: 存储过程检查表/列/索引是否存在
+- **空数据库兼容**: 表不存在时跳过而非报错
+- **存储过程清理**: `DROP PROCEDURE IF EXISTS` 后重建
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| INFRA-SQL-01 | 低危 | `phoneHash` 列设为 `VARCHAR(128) DEFAULT NULL`，但 HMAC-SHA256 的 Base64 编码长度固定为 44 字符。使用 `VARCHAR(128)` 浪费空间且允许无效数据。应改为 `CHAR(64)`（Hex 编码为 64 字符）或 `CHAR(44)`（Base64） | L21 |
+| INFRA-SQL-02 | 低危 | `schoolId` 列设为 `INT DEFAULT 0`，默认值 0 表示"无学校"。但在业务逻辑中 `schoolId > 0` 才过滤，如果查询时忘记 `> 0` 检查，`schoolId = 0` 的记录会出现在所有学校的查询中 | L45 |
+
+---
+
+## 10. 第七轮审查汇总
+
+### 第七轮新增问题统计
+
+| 模块 | 高危 | 中危 | 低危 | 小计 |
+|------|------|------|------|------|
+| 页面装修编辑器 (9.1) | 0 | 1 | 3 | 4 |
+| 编辑器历史栈 (9.2) | 0 | 0 | 2 | 2 |
+| 小程序动态页面 (9.3) | 0 | 1 | 2 | 3 |
+| 渲染器共享逻辑 (9.4) | 0 | 0 | 3 | 3 |
+| 蓝绿部署配置 (9.5) | 0 | 1 | 2 | 3 |
+| 蓝绿部署脚本 (9.6) | 0 | 1 | 2 | 3 |
+| 数据库备份脚本 (9.7) | 0 | 1 | 3 | 4 |
+| 监控栈 (9.8) | 0 | 1 | 2 | 3 |
+| SQL 迁移脚本 (9.9) | 0 | 0 | 2 | 2 |
+| **第七轮小计** | **0** | **6** | **21** | **27** |
+
+### 累计问题统计 (第一至第七轮)
+
+| 严重度 | 第一至六轮 | 第七轮新增 | 累计 |
+|--------|-----------|-----------|------|
+| 高危 | 12 | 0 | 12 |
+| 中危 | 31 | 6 | 37 |
+| 低危 | 94 | 21 | 115 |
+| 信息性 | 1 | 0 | 1 |
+| **合计** | **138** | **27** | **165** |
+
+### 第七轮关键发现
+
+1. **中危：editor.vue 与 usePageEditor.ts 代码不一致** — 两份 loadPage 逻辑在 JSON.parse 异常处理上有差异，重构未完成
+2. **中危：动态页面串行加载帖子列表** — 多个 post-list 组件串行 await 导致页面白屏
+3. **中危：备份脚本命令行暴露密码** — mysqldump 和 redis-cli 的密码在进程列表可见
+4. **中危：cAdvisor privileged 模式** — 特权容器挂载宿主机文件系统，镜像被入侵时可访问宿主机
+5. **中危：部署脚本 git pull 可能失败** — 生产环境如有本地修改，pull 会中止部署
+6. **中危：蓝绿部署 Actuator 端点暴露** — `/actuator/health` 在生产环境暴露 Spring Boot 内部信息
+
+---
+
+## 11. 第八轮审查补充 (新增)
+
+### 11.1 Admin 管理端视图
+
+#### 11.1.1 仪表盘 (`dashboard/index.vue`)
+
+#### 安全加固措施 ✅
+- **Promise.allSettled**: 单个接口失败不影响其他数据加载
+- **错误状态 + 重试**: 全部失败时展示 el-result + 重试按钮
+- **CSV 导出**: BOM 头 + 双引号转义
+- **ECharts 按需引入**: 仅加载需要的 chart 类型
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| ADMIN-DASHBOARD-01 | 低危 | `handleExport` 中 `URL.createObjectURL(blob)` 创建后立即 `link.click()`，然后 `URL.revokeObjectURL(link.href)`。但 `click()` 是异步的，某些浏览器中 `revokeObjectURL` 可能在下载完成前执行，导致下载失败。应使用 `setTimeout(() => URL.revokeObjectURL(...), 1000)` | L259-262 |
+| ADMIN-DASHBOARD-02 | 低危 | `handleDateChange` 中 `const res = await adminApi.getDashboardStats(...)` 成功后直接 `statsData.value = res`，但 `res` 类型未校验。如果后端返回 null 或空对象，`stats.value` 中 `statsData.value.dau` 会访问 null 属性 | L271-276 |
+
+#### 11.1.2 登录页 (`login/index.vue`)
+
+#### 安全加固措施 ✅
+- **RSA 加密**: `onMounted` 加载公钥
+- **表单校验**: required 规则
+- **loading 防重复**: 按钮 loading 状态
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| ADMIN-LOGIN-01 | 中危 | `handleLogin` 中 `await formRef.value.validate(async (valid) => {...})` 的回调是 async 的，但 Element Plus 的 `validate` 方法不会 await 回调中的 Promise。如果回调中的 async 操作抛异常，不会被外层 try-catch 捕获。应改为 `return new Promise(...)` 或使用 `await formRef.value.validate()` 返回 Promise 模式 | L83-94 |
+| ADMIN-LOGIN-02 | 低危 | `onMounted` 中 `authStore.loadPublicKey()` 失败时仅 `ElMessage.warning`，但登录按钮仍然可用。用户可以在没有公钥的情况下尝试登录，导致 RSA 加密失败。应在无公钥时禁用登录按钮 | L74-79 |
+
+#### 11.1.3 数据分析 (`data/analysis.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| ADMIN-ANALYSIS-01 | 低危 | `userOption` 中 `legend: { data: ['新增用户'] }` 使用硬编码中文而非 i18n。`t('新增用户')` 只在 series 中使用，legend 仍然是中文字面量 | L153 |
+| ADMIN-ANALYSIS-02 | 低危 | `compareOption` 中 `legend: { data: ['新增用户', '新增帖子', '新增评论'] }` 同样硬编码中文 | L183 |
+
+#### 11.1.4 系统监控 (`data/monitor.vue`)
+
+#### 安全加固措施 ✅
+- **告警阈值配置**: 可自定义 CPU/内存/磁盘阈值
+- **阈值校验**: warn < critical
+- **全局告警横幅**: critical/warning 级别自动展示
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| ADMIN-MONITOR-01 | 中危 | `loadData` 中 `const { thresholds: _t, alerts: _a, ...metrics } = monitorRes` 解构后 `monitor` 合并了所有 metrics 字段。但如果后端返回的 `monitorRes` 包含非数值字段（如字符串类型的时间戳），也会被合并到 `monitor` reactive 对象中，可能导致 `el-statistic` 组件渲染异常 | L255-256 |
+| ADMIN-MONITOR-02 | 低危 | `formatBytes` 中 `sizes = ['B', 'KB', 'MB', 'GB']` 只有 4 个单位，如果 `bytes` 超过 1TB，`Math.floor(Math.log(bytes) / Math.log(k))` 返回 4，`sizes[4]` 为 `undefined` | L233-234 |
+
+#### 11.1.5 内容审核 (`content/review.vue`)
+
+#### 安全加固措施 ✅
+- **确认框防误操作**: 通过/驳回前 ElMessageBox.confirm
+- **分页重置**: 筛选/页大小变化时重置到第一页
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| ADMIN-REVIEW-01 | 低危 | `handleApprove` 和 `handleReject` 中确认框消息使用模板字符串 `` `确定通过帖子「${row.title}」的审核吗？` `` 未走 i18n，多语言环境下会显示中文 | L107, L118 |
+| ADMIN-REVIEW-02 | 低危 | `handleReject` 中 `adminApi.updateContentState(row.contentId, 2)` 设置状态为 2（下架），但逻辑上"驳回"应该设置为"待修改"状态而非直接下架。如果后端没有"待修改"状态，驳回后用户无法修改重新提交 | L119 |
+
+#### 11.1.6 举报管理 (`content/reports.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| ADMIN-REPORTS-01 | 低危 | `handleProcess` 中确认框使用模板字符串 `` `确定要${state === 1 ? t('通过') : t('驳回')}此举报吗？` `` 混合了 i18n 和模板字符串。虽然功能正常，但多语言拼接可能产生语法不通顺的句子 | L156 |
+| ADMIN-REPORTS-02 | 低危 | `el-pagination` 缺少 `:page-sizes` 属性，用户无法更改每页条数。其他管理页面（如 review.vue）有此属性 | L112-120 |
+
+#### 11.1.7 角色管理 (`users/roles.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| ADMIN-ROLES-01 | 中危 | `loadRoleStats` 通过分批查询所有用户来统计各角色用户数。如果总用户数很大（如 10000+），需要 100 次分页请求，每次 `await adminApi.getUsers(...)` 串行执行，会导致页面长时间 loading。后端应提供按 userType 分组统计的 API | L189-196 |
+| ADMIN-ROLES-02 | 低危 | `handleSave` 和 `handleDelete` 实际上只显示 warning 提示，不执行任何操作。UI 上的"新增角色"按钮和"编辑/删除"操作会误导用户以为可以修改角色 | L226-241 |
+| ADMIN-ROLES-03 | 低危 | `roleDefinitions` 数组中角色名称使用 `t()` 函数在模块顶层调用，但 `t` 在 `useI18n()` 之前定义。如果 `useI18n` 在组件 setup 外调用，可能无法正确获取 i18n 实例。虽然当前代码中 `t` 在 setup 内获取，但 `roleDefinitions` 的初始化在 setup 顶层 | L161-166 |
+
+#### 11.1.8 学生认证审核 (`users/verification-review.vue`)
+
+#### 安全加固措施 ✅
+- **驳回原因必填**: `:disabled="!rejectReason.trim()"`
+- **多维度筛选**: 状态/关键词/校区
+- **分页重置**: 筛选变化时重置
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| ADMIN-VERIFY-01 | 低危 | `handleApprove` 中 `adminApi.approveVerification(String(row.id))` 直接调用，没有确认框。误点击"通过"会直接通过认证，无法撤销 | L192-199 |
+| ADMIN-VERIFY-02 | 低危 | `getSchoolName` 中 `schools.value.find((s) => Number(s.id) === schoolId)` 遍历所有学校，如果学校数量多（如 100+），每次渲染都会遍历。应改为 Map 查找 | L151-155 |
+
+#### 11.1.9 学校管理 (`settings/schools.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| ADMIN-SCHOOLS-01 | 中危 | `handleSave` 和 `handleDelete` 实际上只显示 warning 提示，不执行任何操作。UI 上的"添加学校"、"编辑"、"删除"按钮会误导管理员以为可以操作。如果后端确实没有 CRUD 接口，应在 UI 上禁用这些按钮而非显示操作后提示 | L144-158 |
+| ADMIN-SCHOOLS-02 | 低危 | `loadData` 中 `tableData.value = await contentApi.getSchools() as TableRecord[]` 直接使用 `as` 类型断言，如果后端返回 null 或非数组，会赋值为 null 导致后续渲染崩溃 | L125 |
+
+### 11.2 小程序页面
+
+#### 11.2.1 搜索页 (`search/index.vue`)
+
+#### 安全加固措施 ✅
+- **竞态条件防护**: `searchRequestId` 追踪
+- **防抖搜索建议**: 300ms
+- **搜索历史**: 去重 + 最多 15 条
+- **智能纠错**: 编辑距离检查
+- **定时器清理**: `onUnmounted` 清除 suggestTimer
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-SEARCH-01 | 中危 | `sortedResults` 中 `sortBy.value === 'time'` 分支注释"按时间排序（需要 createTime 字段，如果没有就保持原序）"但实际上没有实现时间排序，直接 `return list`。用户切换到"最新发布"排序时无效果 | L166-168 |
+| MP-SEARCH-02 | 低危 | `findCorrection` 中编辑距离检查仅支持等长或差一个字符的情况，对于中文输入法常见的"同音字错误"无法纠错。如"肥歌校园"→"肥哥校园"差一个字但可以纠错，而"飞鸽"→"肥哥"差两个字无法纠错 | L227-243 |
+| MP-SEARCH-03 | 低危 | `sortOptions` 和 `filterOptions` 的 `label` 使用硬编码中文（如 '综合排序', '热门'），未走 i18n | L148-152, L182-187 |
+| MP-SEARCH-04 | 低危 | `_highlightKeyword` 函数以下划线开头但未被使用（模板中没有调用），是死代码 | L155-161 |
+
+#### 11.2.2 编辑资料页 (`edit-profile/index.vue`)
+
+#### 安全加固措施 ✅
+- **昵称校验**: 长度 + 特殊字符检查
+- **标签上限**: 最多 5 个兴趣标签
+- **注销确认**: showModel 二次确认
+- **上传中 loading**: mask 防止重复操作
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-EDITPROFILE-01 | 中危 | `handleLogout` 中调用 `userApi.logout()` 后 `auth.logout()` 清除本地状态，但 `logout` API 调用失败时 catch 块直接提示"注销失败，请联系客服"，不执行 `auth.logout()`。如果 API 返回 401（token 已过期），用户实际上需要本地清除但代码不会执行 | L304-316 |
+| MP-EDITPROFILE-02 | 低危 | `chooseAvatar` 中 `Taro.chooseImage` 已被微信废弃，推荐使用 `Taro.chooseMedia`。`chooseImage` 在新版本微信中可能不可用 | L194-210 |
+| MP-EDITPROFILE-03 | 低危 | `availableTags` 数组在模块顶层定义，使用 `t()` 函数。但 `t` 是在 `useI18n()` 之后获取的，模块顶层执行时 `t` 可能未初始化。实际上由于 Vue 3 的 setup 执行顺序，`useI18n()` 在组件初始化时调用，`availableTags` 在之后定义，功能正常但不规范 | L235-238 |
+| MP-EDITPROFILE-04 | 低危 | `handleSave` 中 `userApi.updateProfile` 传入 `form.stuNum`（学号），但学号通常需要后端验证是否属于当前学校。前端允许用户随意修改学号可能导致认证绕过 | L281-288 |
+
+#### 11.2.3 用户主页 (`user-home/index.vue`)
+
+#### 安全加固措施 ✅
+- **隐私开关**: 不允许别人访问主页
+- **拉黑功能**: 屏蔽用户内容
+- **骨架屏**: 加载中展示
+- **下拉刷新**: usePullDownRefresh
+- **分页加载**: useReachBottom
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-USERHOME-01 | 中危 | `loadUserInfo` 中 `userApi.getProfile(userId.value)` 获取用户信息，但没有检查 `userInfo.value.homepageView`（隐私设置）。如果用户设置了"不允许别人访问主页"且当前用户非自己，应该拒绝展示。当前代码在隐私开关打开时仍然展示用户信息 | L283-298 |
+| MP-USERHOME-02 | 低危 | `loadPosts` 和 `loadManagePosts` 中 `postHasMore.value = records.length === 10`，硬编码 10 作为分页大小判断。如果 `pageSize` 被修改为其他值，判断逻辑会失效 | L310, L329 |
+| MP-USERHOME-03 | 低危 | `goPlate` 中 `Taro.navigateTo({ url: \`/pages/choose-plate/index?plateId=${plateId}\` })` 直接拼接 URL，如果 `plateId` 为 `undefined` 会生成 `plateId=undefined`。应加空值检查 | L436-438 |
+| MP-USERHOME-04 | 低危 | `formatRelativeTime` 中 `new Date(dateStr).getTime()` 如果 `dateStr` 格式异常会返回 NaN，`diff` 会是 NaN，所有比较都返回 false，最终 `return dateStr.substring(0, 10)` 可能报错 | L447-456 |
+
+### 11.3 后端 AI 服务
+
+#### 11.3.1 AI 内容审核 (`AIContentModerationService.java`)
+
+#### 安全加固措施 ✅
+- **异常降级**: AI 审核异常时改为待人工审核（state=2），不默认通过
+- **用户通知**: 审核结果通过 MQ 通知用户
+- **try-catch 包裹**: 每个关键操作都有异常处理
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-AI-MOD-01 | 中危 | `moderateContent` 中 `contentService.updateContentState(String.valueOf(task.getContentId()), 0)` 审核通过后直接发布。但如果 `task.getContentId()` 为 null，`String.valueOf(null)` 会返回字符串 `"null"`，传给 `updateContentState` 会导致查询不到内容。应加 null 检查 | L57 |
+| SVC-AI-MOD-02 | 低危 | `moderateContent` 中 `redisTemplate.opsForList().leftPush(MANUAL_REVIEW_QUEUE_KEY, task.getContentId())` 将 contentId 推入 Redis List，但没有设置 List 的最大长度。如果人工审核积压大量未处理项，Redis List 会无限增长 | L66, L95 |
+| SVC-AI-MOD-03 | 低危 | `notifyUser` 方法中 `NotificationMessage.builder().toUserId(String.valueOf(userId))` 将 Long 类型的 userId 转为 String。如果 `userId` 为 null，`String.valueOf(null)` 返回 `"null"`，通知会发送到无效用户 | L116-122 |
+
+#### 11.3.2 智能客服 (`SmartCustomerService.java`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-AI-CS-01 | 中危 | `handleComplaint` 中 `String ticketData = String.format("%s|%d|%d|%s", ticketId, userId, priority, message)` 将用户消息原文拼接到工单数据中存储到 Redis。如果用户消息包含 `|` 字符，后续解析工单数据时字段会错乱。应使用 JSON 序列化 | L189 |
+| SVC-AI-CS-02 | 低危 | `handleFAQ` 中 FAQ 关键词列表硬编码为 `{"注册", "密码", "积分", "签到", "提现", "充值", "发帖", "评论"}`，无法动态扩展。应从 Redis Hash 中获取所有 key 而非遍历固定列表 | L118 |
+| SVC-AI-CS-03 | 低危 | `recognizeIntent` 使用简单关键词匹配，没有 NLP 能力。用户输入"我想充值但支付不了"会匹配到"支付"而非"充值"，因为"支付"在"支付问题"分支中优先于"充值"在通用分支中 | L85-101 |
+| SVC-AI-CS-04 | 低危 | `handleOrderQuery` 和 `handleErrandTracking` 查询逻辑几乎相同（都查 `ErrandOrder` by `publisherId`），代码重复。应提取为通用方法 | L145-176, L207-239 |
+
+#### 11.3.3 死信消费者 (`DeadLetterConsumer.java`)
+
+#### 安全加固措施 ✅
+- **手动 ACK**: 处理后确认，避免循环
+- **异常 ACK**: 即使处理异常也 ACK，防止死信循环
+- **消息截断**: 500 字符上限防止日志爆炸
+- **死因提取**: 从 x-death header 解析
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-MQ-DLX-01 | 低危 | `handleDeadLetterMessage` 中 `message.getBody()` 可能是序列化的 Java 对象而非 UTF-8 文本。`new String(message.getBody(), StandardCharsets.UTF_8)` 会显示乱码。应检查 `message.getMessageProperties().getContentType()` 判断是否为 JSON | L55 |
+| SVC-MQ-DLX-02 | 低危 | 死信消息被 ACK 后直接丢弃，没有持久化到数据库。如果需要后续分析或重试，无法恢复。应考虑将死信消息写入数据库表 | L75 |
+
+#### 11.3.4 通知消费者 (`NotificationConsumer.java`)
+
+#### 安全加固措施 ✅
+- **消息幂等**: `MqIdempotentService.checkAndMark` 防止重复消费
+- **失败清除标记**: 消费失败时清除幂等标记允许重试
+- **手动 ACK/NACK**: 成功 ACK，失败 NACK + requeue=false
+- **微信订阅按需发送**: `weChatSubscribeService` 可选注入
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-MQ-NOTIFY-01 | 中危 | `persistAndPush` 中 `remind.setUserId(String.valueOf(msg.getToUserId()))` 如果 `toUserId` 为 null，会设为 `"null"`。虽然 `handleSystemNotification` 中检查了 `toUserId == null` 走广播逻辑，但其他类型的通知（CHAT/LIKE/COMMENT 等）如果 `toUserId` 意外为 null，会写入无效消息记录 | L97 |
+| SVC-MQ-NOTIFY-02 | 低危 | `sendWeChatSubscribe` 中 `content.substring(0, Math.min(content.length(), 20))` 截取前 20 个字符。如果 content 包含 emoji（占 2 个 char），截取可能切断 emoji 导致乱码 | L133 |
+| SVC-MQ-NOTIFY-03 | 低危 | `handleSystemNotification` 中广播消息 `redisTemplate.convertAndSend(WS_PUSH_CHANNEL + "broadcast", wsMsg)` 发送到 Redis pub/sub。但如果此时没有 WebSocket 订阅者在线，消息会丢失。广播消息也应持久化到 DB | L177-184 |
+
+#### 11.3.5 消息幂等服务 (`MqIdempotentService.java`)
+
+#### 安全加固措施 ✅
+- **SETNX 原子操作**: 原子性检查与标记
+- **TTL 自动过期**: 24 小时自动清理
+- **关键消息 fail-close**: 支付/积分等关键消息 Redis 故障时拒绝消费
+- **非关键消息 fail-open**: 通知/推送等允许降级
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-MQ-IDEM-01 | 低危 | `generateMessageId` 中 `Integer.toHexString(messageBody.hashCode())` 降级方案中 `hashCode()` 可能碰撞（不同消息体生成相同 hash），导致合法消息被误判为重复。但注释已说明"可能碰撞但总比随机UUID好"，属于已知限制 | L120 |
+| SVC-MQ-IDEM-02 | 低危 | `checkAndMark` 中 `redisTemplate.opsForValue().setIfAbsent(key, "1", IDEMPOTENT_TTL)` 使用 `StringRedisTemplate`，但 Redis 故障时的异常类型未区分。如果是连接超时（临时故障），fail-close 会导致消息进入死信队列，可能需要人工干预 | L76-94 |
+
+#### 11.3.6 分片数据一致性检查 (`ShardingDataConsistencyChecker.java`)
+
+#### 安全加固措施 ✅
+- **条件加载**: `@ConditionalOnProperty` 迁移完成后可关闭
+- **表名白名单**: 防止 SQL 注入
+- **精确 COUNT(*)**: 不使用估算值
+- **差异率阈值**: 1% 以内视为一致
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-SHARD-01 | 中危 | `checkTableConsistency` 中 `jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + tableName, Long.class)` 虽然有白名单校验，但 `tableName` 直接拼接到 SQL 中。如果白名单逻辑被修改引入漏洞，可能导致 SQL 注入。建议使用参数化查询 | L73-74 |
+| SVC-SHARD-02 | 低危 | `checkConsistency` 每小时执行一次全量 COUNT(*)。如果表数据量大（如 content 表千万行），COUNT(*) 会很慢且锁表。应考虑使用 `INFORMATION_SCHEMA.TABLES.TABLE_ROWS` 估算值做快速检查，仅差异超阈值时做精确 COUNT | L46-57 |
+| SVC-SHARD-03 | 低危 | `checkTableConsistency` 中 `newDbName` 和 `shardPattern` 直接拼接或参数化传入 SQL，但 `shardTable` 来自 `information_schema` 查询结果，直接拼接为 `"SELECT COUNT(*) FROM " + newDbName + "." + shardTable`。如果 `shardTable` 被篡改（虽然来自 DB 查询），仍存在理论风险 | L87-88 |
+
+### 11.4 小程序 Composables
+
+#### 11.4.1 `useContentModeration.ts`
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-MOD-01 | 中危 | 敏感词库仅 15 个词条，且硬编码在前端。生产环境中用户可以轻松绕过（如使用谐音、拼音、emoji 替代）。前端审核仅作为提示性检查，不应作为安全防线。后端 AI 审核才是主要防线 | L12-32 |
+| MP-MOD-02 | 低危 | `checkText` 中 `lowerText.includes(word.toLowerCase())` 对中文无大小写概念，`toLowerCase()` 无实际意义。且检测逻辑是简单子串匹配，不支持变体检测（如空格分隔、符号插入） | L58 |
+
+#### 11.4.2 `useRecommend.ts`
+
+#### 安全加固措施 ✅
+- **LRU 淘汰**: 兴趣向量最多 100 项
+- **时间衰减**: 7 天半衰期
+- **多样性保证**: 同一作者最多连续 2 条
+- **质量过滤**: 低互动 + 旧内容降权
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-RECOMMEND-01 | 低危 | `trackInterest` 中 `writeInterest(data)` 使用 `Taro.setStorageSync` 同步写入。如果兴趣数据量大（100 plates + 100 topics + 100 authors = 300 项），同步写入会阻塞 UI 线程。应使用异步 `setStorage` | L140 |
+| MP-RECOMMEND-02 | 低危 | `recommendSort` 中 `authorStreak` 的重置逻辑：每次添加一个帖子后，遍历所有 key 将非当前作者的计数归零。如果作者数量多（如列表中有 50+ 不同作者），这个遍历会增加排序的时间复杂度 | L183-186 |
+| MP-RECOMMEND-03 | 低危 | `scoreContent` 中 `new Date(content.createTime).getTime()` 如果 `createTime` 格式异常（如 `null` 或 `undefined`），`new Date(null)` 返回 epoch 0（1970-01-01），`Date.now() - 0` 会得到非常大的 ageMs，`decay` 结果接近 0，帖子被极度降权 | L96-97 |
+
+#### 11.4.3 `usePrivacy.ts`
+
+#### 安全加固措施 ✅
+- **隐私版本控制**: 版本不匹配时重新弹层
+- **功能降级矩阵**: 未同意时敏感功能不可用
+- **按场景授权**: 不一揽子请求权限
+- **wx.onNeedPrivacyAuthorization**: 接入微信隐私授权回调
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-PRIVACY-01 | 中危 | `CURRENT_PRIVACY_VERSION` 硬编码为 `'1.0.0'`，注释说"P2 后端配置接口下发后可动态更新"但当前未实现。如果隐私政策更新但版本号不变，已同意的用户不会看到新政策 | L21 |
+| MP-PRIVACY-02 | 低危 | `isFeatureAvailable` 中 `SENSITIVE_FEATURES` 列表不包含 `'payment'`，但 `SensitiveFeature` 类型定义中包含 `'payment'`。如果调用 `isFeatureAvailable('payment')` 会始终返回 true，支付功能不受隐私政策限制 | L103-110, L93-100 |
+| MP-PRIVACY-03 | 低危 | `requestScope` 中 `Taro.authorize({ scope: ... })` 的 `scope` 参数使用 `as 'scope.userInfo'` 类型断言，但实际运行时 `scope` 可能是任意字符串。如果传入无效 scope，`Taro.authorize` 会失败但不会抛异常 | L133 |
+
+#### 11.4.4 `useRequestCancel.ts`
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-REQCANCEL-01 | 低危 | `run` 方法中 `catch` 块捕获所有异常，但只区分了版本不匹配（返回 null）和版本匹配（抛新异常）两种情况。原始错误信息丢失，调用方无法区分是"请求取消"还是"请求失败"。应保留原始 error 对象 | L26-29 |
+
+#### 11.4.5 `PostCard.vue` 组件
+
+#### 安全加固措施 ✅
+- **图片懒加载**: `lazy-load` 属性
+- **图片错误回退**: coverError 状态展示 fallback
+- **渐显动画**: loaded 状态控制 opacity
+- **长按操作**: longpress 事件
+- **数字格式化**: 万/亿单位
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-POSTCARD-01 | 低危 | `previewImage` 中 `Taro.previewImage({ urls: imageList.value, current: imageList.value[i] })` 传入 `current` 为 URL 字符串。但某些微信版本中 `current` 需要是 URL 在 `urls` 数组中的索引（数字）而非 URL 本身 | 需查看完整代码 |
+| MP-POSTCARD-02 | 低危 | `displayImages` 限制最多显示 3 张图片，但如果图片列表只有 2 张，`displayImages` 返回 2 张但 `imageList.length > 3` 判断为 false，不会展示"+N"提示。逻辑正确但如果 `imageList.length === 3` 则不展示提示，用户不知道是否还有更多 | L57-61 |
+
+---
+
+## 12. 第八轮审查汇总
+
+### 第八轮新增问题统计
+
+| 模块 | 高危 | 中危 | 低危 | 小计 |
+|------|------|------|------|------|
+| Admin 视图 (11.1) | 0 | 3 | 9 | 12 |
+| 小程序页面 (11.2) | 0 | 2 | 7 | 9 |
+| 后端 AI/MQ 服务 (11.3) | 0 | 3 | 8 | 11 |
+| 小程序 Composables (11.4) | 0 | 2 | 5 | 7 |
+| 小程序组件 (11.4.5) | 0 | 0 | 2 | 2 |
+| **第八轮小计** | **0** | **10** | **31** | **41** |
+
+### 累计问题统计 (第一至第八轮)
+
+| 严重度 | 第一至七轮 | 第八轮新增 | 累计 |
+|--------|-----------|-----------|------|
+| 高危 | 12 | 0 | 12 |
+| 中危 | 37 | 10 | 47 |
+| 低危 | 115 | 31 | 146 |
+| 信息性 | 1 | 0 | 1 |
+| **合计** | **165** | **41** | **206** |
+
+### 第八轮关键发现
+
+1. **中危：登录页 validate 回调 async 问题** — Element Plus 的 `validate` 不会 await async 回调中的 Promise，异常无法被捕获
+2. **中危：角色管理全量分页查询** — 通过串行分页查询所有用户来统计角色人数，大量用户时页面长时间 loading
+3. **中危：学校管理虚假操作** — UI 提供添加/编辑/删除按钮但实际不执行任何操作，误导管理员
+4. **中危：搜索排序未实现** — "最新发布"排序分支注释"保持原序"，实际未实现时间排序
+5. **中危：用户主页隐私检查缺失** — 被设置隐私保护的用户主页仍可被他人查看
+6. **中危：智能客服工单数据格式** — 使用 `|` 分隔符拼接用户消息，消息含 `|` 会导致解析错乱
+7. **中危：通知消费者 toUserId null 问题** — 非 SYSTEM 类型的通知如果 toUserId 为 null 会写入无效记录
+8. **中危：分片校验 SQL 拼接** — 虽然 `tableName` 有白名单，但直接拼接到 SQL 中存在理论风险
+9. **中危：客户端敏感词库过于简陋** — 仅 15 个词条，用户可轻松绕过
+10. **中危：隐私版本号硬编码** — 隐私政策更新但版本号不变时，已同意用户不会看到新政策
+
+---
+
+## 13. 第九轮审查补充 (新增)
+
+### 13.1 小程序分包 package_misc 页面
+
+#### 13.1.1 打卡活动 (`clock-in/index.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-CLOCKIN-01 | 中危 | `loadData` 中串行 `for (const activity of activityList.value)` 逐个 `await clockInApi.checkToday(activity.id)` 检查今日打卡状态。如果活动列表有 10+ 项，串行请求会导致页面长时间 loading。应改为 `Promise.all` 并行检查 | L86-95 |
+| MP-CLOCKIN-02 | 低危 | `handleClockIn` 中 `Taro.showModal` 的 `content` 使用模板字符串 `` `该活动需支付 ¥${activity.fee} 报名费，是否继续？` `` 未走 i18n | L109 |
+| MP-CLOCKIN-03 | 低危 | `payAndClockIn` 中 `clockInApi.pay(activity.id)` 返回的支付参数中 `signType` 默认为 `'RSA'`，但微信支付 V3 API 应始终使用 `RSA`。硬编码 fallback 可能掩盖后端未返回 signType 的问题 | L134 |
+| MP-CLOCKIN-04 | 低危 | `goClockInPost` 中 URL 参数 `clockIn=2` 硬编码，含义不明确。如果后端依赖此参数判断打卡类型，应使用常量或枚举 | L156 |
+
+#### 13.1.2 积分兑换 (`exchange-center/index.vue`)
+
+#### 安全加固措施 ✅
+- **并行加载**: `Promise.all` 同时加载积分和商品
+- **乐观更新**: 兑换成功后本地扣减积分和库存
+- **分页加载**: `scrolltolower` 触发 `loadMore`
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-EXCHANGE-01 | 中危 | `handleRedeem` 中兑换成功后 `myScore.value -= item.pointsRequired; item.stock -= 1` 是乐观更新。如果后端实际扣减失败（如并发库存不足），前端显示的积分和库存与后端不一致。应等待 `exchangeApi.redeem` 成功后重新拉取积分和列表 | L113-114 |
+| MP-EXCHANGE-02 | 低危 | `defaultImg` 使用 SVG data URI 包含 `t('礼品')` 的中文。在部分小程序版本中，SVG data URI 中的中文可能无法正确渲染 | L67 |
+| MP-EXCHANGE-03 | 低危 | `loadData` 中 `hasMore.value = list.length >= 10` 硬编码 10 作为分页判断。如果 `pageSize` 被修改，判断会失效 | L92 |
+
+#### 13.1.3 幸运抽奖 (`lottery/index.vue`)
+
+#### 安全加固措施 ✅
+- **防重复点击**: `spinning` 状态锁
+- **定时器清理**: `onUnmounted` 清除 `drawTimer`
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-LOTTERY-01 | 中危 | `draw` 方法中 `chances.value--` 在 API 调用成功后立即扣减，但如果 `setTimeout` 回调中 `res?.prizeName` 存在但 `res.prizeName` 实际为 `undefined`（后端返回格式不一致），用户会看到"谢谢参与"但 chances 已扣减。应在 API 返回后立即判断而非延迟 3.1 秒 | L95-106 |
+| MP-LOTTERY-02 | 中危 | `onUnmounted(() => clearTimeout(drawTimer))` 在 `draw` 方法内部注册，每次抽奖都会注册新的 `onUnmounted` 回调。如果用户抽 10 次，会注册 10 个 `onUnmounted` 回调。应在组件顶层声明 `drawTimer` 并注册一次 | L108 |
+| MP-LOTTERY-03 | 低危 | `loadLottery` 中 `participated.participated` 检查后 `chances.value = 0`，但 `participated` 的 catch 返回 `{ participated: false }`，如果 API 返回的格式不是 `{ participated: boolean }` 而是其他格式（如 `{ hasParticipated: true }`），检查会失效 | L80-83 |
+| MP-LOTTERY-04 | 低危 | `prizes` 默认列表硬编码 6 个奖项，但 `loadLottery` 中 `if (prizeList && prizeList.length > 0)` 才替换。如果后端返回空列表，使用默认奖品而非提示"无奖品" | L82 |
+| MP-LOTTERY-05 | 低危 | 转盘动画 `rotation.value += 360 * 5 + (360 - targetAngle)` 计算最终角度，但如果 `winIdx` 为 -1（`findIndex` 未找到），`targetAngle` 为 0，转盘会停在 360 度（即原位），用户无法直观判断中奖结果 | L93-94 |
+
+#### 13.1.4 增值服务充值 (`recharge/index.vue`)
+
+#### 安全加固措施 ✅
+- **登录校验**: `auth.isAuthenticated` 检查
+- **支付参数校验**: 检查 `timeStamp`, `nonceStr`, `paySign`, `pkg` 均存在
+- **余额刷新**: 支付成功后重新 `loadBalance`
+- **支付取消区分**: `errMsg.includes('cancel')` 区分用户取消
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-RECHARGE-01 | 高危 | `handleRecharge` 中 `await Taro.requestPayment(...)` 成功后立即 `await aiApi.rechargeToken(item.coinNum, payResult.payNumber)` 充值 Token。如果 `rechargeToken` 调用失败（如网络超时），用户已支付但未获得 Token。应在 `rechargeToken` 失败时提供重试机制或后端通过支付回调自动充值 | L155-157 |
+| MP-RECHARGE-02 | 中危 | `rechargeList` 套餐硬编码在客户端，如果后端调整价格或套餐，需要发版才能更新。应从后端动态获取 | L108-113 |
+| MP-RECHARGE-03 | 低危 | `loadRecords` 中 `scoreApi.records({ page: 1, pageSize: 50 })` 固定拉取 50 条，无分页加载。如果充值记录超过 50 条，用户无法查看更早的记录 | L177 |
+| MP-RECHARGE-04 | 低危 | `paymentApi.create` 中 `appId: ''` 传空字符串。如果后端依赖 appId 做路由，可能导致支付创建失败。应从 auth store 或配置中获取 appId | L141 |
+
+#### 13.1.5 资料干货/福利 (`welfare/index.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-WELFARE-01 | 中危 | `submitClaim` 中 `commonApi.comment(Number(currentItem.value?.id), { content: JSON.stringify(claimForm), ... })` 将领取表单数据 JSON 序列化为评论内容提交。这是对 `comment` API 的滥用，领取信息（姓名、手机号、地址）作为评论存储，可能被其他用户在评论区看到。应使用专用的福利领取 API | L136-141 |
+| MP-WELFARE-02 | 低危 | `loadData` 中 `JSON.parse(res.configJson)` 无 try-catch。如果后端返回的 `configJson` 格式异常，会抛出未捕获异常导致页面白屏 | L110 |
+| MP-WELFARE-03 | 低危 | `claimForm` 中 `phone` 使用 `type="number"` 输入框，但未做手机号格式校验。用户可输入任意数字 | L54 |
+| MP-WELFARE-04 | 低危 | `submitClaim` 中 `claimForm.name` 和 `claimForm.phone` 检查了非空，但 `claimForm.address` 未检查。如果地址为空，提交后无法发货 | L129 |
+
+#### 13.1.6 WebView (`webview/index.vue`)
+
+#### 安全加固措施 ✅
+- **域名白名单**: 仅允许 `feige-campus.com`, `feige.cn`, `mp.weixin.qq.com` 等
+- **URL 解码 try-catch**: `decodeURIComponent` 包裹异常处理
+- **内部路径允许**: 以 `/` 开头的路径允许加载
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-WEBVIEW-01 | 中危 | `ALLOWED_DOMAINS` 硬编码，如果部署到不同域名的学校（如 `gdpu.edu.cn`），所有 WebView 链接都会被拦截。应从后端配置动态获取 | L21-27 |
+| MP-WEBVIEW-02 | 低危 | 内部路径检查 `decodedUrl.startsWith('/')` 允许任意以 `/` 开头的路径，如 `javascript:/alert(1)` 也以 `/` 开头。虽然 WebView 组件不会执行 `javascript:` 协议，但应在白名单中排除 | L55-57 |
+| MP-WEBVIEW-03 | 低危 | `new URL(decodedUrl)` 在小程序环境中可能不被完全支持（小程序中 `URL` API 可能受限）。如果解析失败，会走到 catch 分支检查内部路径，可能导致合法 URL 被误判为内部路径 | L42 |
+
+#### 13.1.7 悬赏大厅 (`reward/index.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-REWARD-01 | 中危 | `loadData` 中 `contentApi.getHome({ ..., requestType: 'reward' })` 通过通用首页接口获取悬赏列表。但 `getHome` 返回的是通用帖子列表，`bounty`（悬赏金额）字段可能不存在。悬赏列表应使用专用 `rewardApi` 获取 | L62 |
+| MP-REWARD-02 | 低危 | `stateText` 中 `item.bounty` 类型为 `number | string`，模板中 `¥{{ item.bounty }}` 如果 `bounty` 是字符串 "10.00" 会显示为 `¥10.00`，但如果是 `null` 会显示 `¥` | L8 |
+| MP-REWARD-03 | 低危 | `loadMore` 中未检查 `loading.value`，如果用户快速滑动到底部，会触发多次 `loadData` | L73 |
+
+#### 13.1.8 意见反馈 (`feedback/index.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-FEEDBACK-01 | 低危 | `loadHistory` 中 `request<FeedbackItem[]>({ url: '/v1/feedback/list' })` 直接使用底层 `request` 而非专用 API 模块。如果其他页面也需要调用反馈 API，会导致 URL 硬编码重复 | L126 |
+| MP-FEEDBACK-02 | 低危 | `feedbackTypes` 的 `label` 使用 `t()` 拼接 emoji，如 `'🐛 ' + t('Bug反馈')`。如果 i18n 返回值本身包含 emoji，会导致重复 | L81-84 |
+
+#### 13.1.9 举报 (`report/index.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-REPORT-01 | 中危 | `useRouter()` 在 Taro 3 中的顶层调用可能返回空值。`const router = useRouter()` 在 setup 顶层调用，`router.params.targetId` 可能为 undefined。注释中其他页面（如 lottery）已修复为从 `useLoad` 回调获取 options，但此页面未修复 | L58-60 |
+| MP-REPORT-02 | 低危 | `chooseImage` 中 `Taro.chooseImage` 已废弃，应使用 `Taro.chooseMedia` | L87 |
+| MP-REPORT-03 | 低危 | `informApi.submit` 中 `images: images.value.join(',')` 将图片 URL 数组拼接为逗号分隔字符串。如果图片 URL 本身包含逗号（虽然罕见但可能），会导致后端解析错误 | L107 |
+
+### 13.2 小程序分包 package_schedule 页面
+
+#### 13.2.1 课程表 (`schedule/index.vue`)
+
+#### 安全加固措施 ✅
+- **颜色分配**: `colorMap` 为每个课程名分配固定颜色
+- **周次范围**: 检查 `startWeek` 和 `endWeek`
+- **删除确认**: 二次 `showModal` 确认删除
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-SCHEDULE-01 | 中危 | `getCourse` 使用 `courses.value.find(...)` 遍历所有课程，在渲染 12 行 × 7 列 = 84 个格子时每格都遍历。如果课程数多（如 50+ 门），`find` 的 O(n) 复杂度会导致渲染卡顿。应预构建 `Map<day, Map<section, Course>>` | L112-120 |
+| MP-SCHEDULE-02 | 低危 | `goToday` 中以 9 月 1 日为学期开始计算周次，这是硬编码假设。不同学校学期开始时间不同，应从后端获取学期开始日期 | L127-133 |
+| MP-SCHEDULE-03 | 低危 | `goAddCourse` 中 `Taro.showActionSheet` 的 `itemList` 使用硬编码中文 `'教务系统导入', '手动添加课程'` 未走 i18n | L165-166 |
+| MP-SCHEDULE-04 | 低危 | `goCourseDetail` 中 `Taro.showModal` 的 `content` 使用模板字符串拼接课程信息，未走 i18n。多语言环境下显示中文 | L140-141 |
+
+#### 13.2.2 教务系统导入 (`edu-system/index.vue`)
+
+#### 安全加固措施 ✅
+- **密码不保存**: UI 提示"密码仅用于本次登录"
+- **验证码刷新**: 登录失败后自动刷新验证码
+- **Excel 导入备用**: 提供文件上传方式
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| MP-EDUSYS-01 | 中危 | `loadCaptcha` 中 `console.warn('[edu-system] 登录页诊断', { finalLoginUrl, formAction, ... })` 在生产环境输出教务系统的登录页结构信息（包括 URL 和表单字段），可能泄露后端爬虫实现细节。应在生产环境移除或降为 `debug` 级别 | L85-92 |
+| MP-EDUSYS-02 | 中危 | `importExcel` 中 `Taro.uploadFile` 的 URL 使用 `process.env.TARO_APP_API || ''` 拼接。如果 `TARO_APP_API` 环境变量未设置（如生产构建遗漏），URL 变为 `/v1/course/import/excel`（相对路径），小程序中相对路径可能无法正确解析 | L142 |
+| MP-EDUSYS-03 | 低危 | `handleLogin` 中密码以明文传输到后端 `eduSystemApi.loginImport`。虽然 HTTPS 加密了传输层，但后端日志可能记录密码。应在前端对密码做 RSA 加密后再传输 | L109-114 |
+| MP-EDUSYS-04 | 低危 | `handleLogin` 中 `Taro.showToast({ title: \`成功导入${courses?.length || 0}门课程\` })` 使用模板字符串拼接未走 i18n | L116 |
+
+### 13.3 后端 Saga 服务
+
+#### 13.3.1 Saga 编排器 (`SagaOrchestrator.java`)
+
+#### 安全加固措施 ✅
+- **补偿重试**: 指数退避 1s/2s/4s/8s/16s，最多 5 次
+- **DLQ 告警**: 补偿全失败发到死信队列
+- **中断处理**: `Thread.currentThread().interrupt()` 正确处理
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-SAGA-01 | 中危 | `compensate` 方法在调用线程同步执行，`Thread.sleep(backoffMillis[attempt])` 会阻塞当前线程。如果在 RabbitMQ 消费线程中执行（如 PaymentCallbackConsumer 触发 Saga），5 次重试最多阻塞 31 秒，可能导致 MQ 消费超时。应改为异步执行或使用 ScheduledExecutor | L73-93 |
+| SVC-SAGA-02 | 低危 | `execute` 方法中 `step.getAction().run()` 的 `run()` 是 `Runnable.run()`，不返回值。如果步骤执行需要返回中间状态（如创建的订单 ID），只能通过外部变量（如 `orderIdHolder`）传递。类型不安全 | L47 |
+| SVC-SAGA-03 | 低危 | `rabbitTemplate.convertAndSend("feige.dlx.exchange", "#", ...)` 中 routing key `"#"` 可能不匹配死信队列的 binding。应确认 DLX exchange 的 binding key 配置 | L98 |
+
+#### 13.3.2 跑腿订单 Saga (`ErrandOrderSaga.java`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-SAGA-04 | 中危 | 类标注 `@Deprecated` 但仍作为 `@Service` 注册在 Spring 容器中。如果未来开发者误调用此类，会使用未经验证的 Saga 流程。应在彻底废弃前移除 `@Service` 注解或使用 `@ConditionalOnProperty` 控制加载 | L41-43 |
+| SVC-SAGA-05 | 低危 | `createErrandOrderWithPayment` 中 Step 2 的 `errandOrderService.getById(orderIdHolder[0])` 和 `errandOrderService.updateById(errandOrder)` 两次 DB 操作不在同一事务中。如果 `getById` 后 `updateById` 前有并发修改，会覆盖其他修改 | L109-114 |
+
+### 13.4 后端配置服务
+
+#### 13.4.1 动态支付配置 (`DynamicPayConfigManager.java`)
+
+#### 安全加固措施 ✅
+- **AtomicReference**: 线程安全缓存 SDK 实例
+- **临时文件安全**: POSIX 权限仅 owner 可读写
+- **临时文件清理**: SDK 初始化后立即删除
+- **配置回退**: 数据库无配置时回退到 yml
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| SVC-PAYCFG-01 | 中危 | `refresh` 方法使用 `synchronized`，但 `getJsapiService` 等读取方法使用 `AtomicReference.get()` 无锁。如果 `refresh` 正在替换 SDK 实例，其他线程可能获取到旧的 SDK 实例（配置已变更但 SDK 未更新）。虽然 `AtomicReference` 保证引用可见性，但旧 SDK 实例仍会使用旧配置发起支付 | L52, L219-221 |
+| SVC-PAYCFG-02 | 中危 | `refreshTianqueConfig` 中 `System.setProperty("tianque.merchant-key", tianqueConfig.getTianqueMerchantKey())` 使用 `System.setProperty` 设置全局属性。如果多个学校部署在同一 JVM（多租户），随行付商户 Key 会互相覆盖。应使用 Spring `@Value` 或 `Environment` 抽象 | L168 |
+| SVC-PAYCFG-03 | 低危 | `resolvePrivateKeyPath` 中 `createSecureTempFile()` 创建临时文件后 `Files.write(tempPath, keyBytes)` 写入私钥。如果 `Files.write` 抛异常（如磁盘满），临时文件会残留。应使用 try-with-resources 或 finally 删除 | L180-182 |
+| SVC-PAYCFG-04 | 低危 | `refresh` 方法标注 `synchronized` 但 `init` 方法在 `@PostConstruct` 时调用 `refresh()`。如果 Spring 初始化期间有其他线程访问支付 SDK，可能等待 `synchronized` 锁释放。但 `@PostConstruct` 在单线程初始化阶段执行，实际影响小 | L44-47, L52 |
+
+### 13.5 Admin 业务视图
+
+#### 13.5.1 支付/财务 (`business/payment.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| ADMIN-PAYMENT-01 | 低危 | `loadData` 中 `const [list, s] = await Promise.all([adminApi.getPayments(...), adminApi.getPaymentStats()])` 并行加载，但如果 `getPaymentStats` 失败，`Promise.all` 会 reject 导致整个页面加载失败（包括支付列表也无法展示）。应改为 `Promise.allSettled` | L127-128 |
+| ADMIN-PAYMENT-02 | 低危 | `stats.todayIncome` 等使用 `Number(stats.todayIncome) || 0` 转换。如果后端返回 `"-0.01"`（负数支出），`Number("-0.01")` 返回 `-0.01`，`-0.01 || 0` 返回 `-0.01`。但如果后端返回空字符串 `""`，`Number("")` 返回 `0`，`0 || 0` 返回 `0`，逻辑正确 | L11 |
+
+#### 13.5.2 钱包管理 (`business/wallet.vue`)
+
+| ID | 级别 | 描述 | 位置 |
+|----|------|------|------|
+| ADMIN-WALLET-01 | 中危 | `loadData` 中 `walletApi.records(page.value, pageSize.value) as TableRecord` 类型断言。如果 `walletApi.records` 返回 `null`，`(res as TableRecord)?.list` 为 `undefined`，`(undefined) || []` 返回 `[]`。但 `total.value` 设置为 `(res as TableRecord)?.total || tableData.value.length`，如果 `tableData.value` 为空数组，`total` 为 0，逻辑正确但类型不安全 | L57-59 |
+| ADMIN-WALLET-02 | 低危 | `changeType` 列使用 `row.changeType >= 0 ? t('收入') : t('支出')` 判断。但 `changeType` 可能不是数值类型（如后端返回 `"income"` 或 `"expense"` 字符串），`>=` 比较会返回 `false`，全部显示为"支出" | L12-15 |
+
+---
+
+## 14. 第九轮审查汇总
+
+### 第九轮新增问题统计
+
+| 模块 | 高危 | 中危 | 低危 | 小计 |
+|------|------|------|------|------|
+| package_misc 页面 (13.1) | 1 | 4 | 12 | 17 |
+| package_schedule 页面 (13.2) | 0 | 2 | 4 | 6 |
+| 后端 Saga 服务 (13.3) | 0 | 2 | 3 | 5 |
+| 后端配置服务 (13.4) | 0 | 2 | 2 | 4 |
+| Admin 业务视图 (13.5) | 0 | 1 | 3 | 4 |
+| **第九轮小计** | **1** | **11** | **24** | **36** |
+
+### 累计问题统计 (第一至第九轮)
+
+| 严重度 | 第一至八轮 | 第九轮新增 | 累计 |
+|--------|-----------|-----------|------|
+| 高危 | 12 | 1 | 13 |
+| 中危 | 47 | 11 | 58 |
+| 低危 | 146 | 24 | 170 |
+| 信息性 | 1 | 0 | 1 |
+| **合计** | **206** | **36** | **242** |
+
+### 第九轮关键发现
+
+1. **高危：充值支付成功但 Token 充值失败** — `recharge/index.vue` 中 `aiApi.rechargeToken` 在支付成功后调用，如果失败用户已付款但无 Token，缺少补偿机制
+2. **中危：打卡活动串行检查** — 逐个活动 `await checkToday` 导致页面长时间 loading
+3. **中危：积分兑换乐观更新不一致** — 本地扣减积分和库存但后端可能实际扣减失败
+4. **中危：抽奖定时器重复注册** — `onUnmounted` 在 `draw` 方法内注册，多次抽奖会注册多个回调
+5. **中危：福利领取滥用 comment API** — 领取信息（姓名/手机号/地址）作为评论提交，可能被其他用户看到
+6. **中危：WebView 域名白名单硬编码** — 部署到不同域名的学校时所有链接被拦截
+7. **中危：教务系统诊断日志泄露** — 生产环境输出教务系统登录页结构信息
+8. **中危：教务系统 Excel 上传 URL 可能为空** — `TARO_APP_API` 环境变量未设置时 URL 变为相对路径
+9. **中危：Saga 补偿阻塞 MQ 消费线程** — `Thread.sleep` 最多 31 秒，可能导致 MQ 消费超时
+10. **中危：动态支付配置读写不一致** — `refresh` 加锁但读取方法无锁，可能使用旧 SDK 实例
+11. **中危：随行付配置使用 System.setProperty** — 多租户场景下商户 Key 互相覆盖
+12. **中危：课程表 getCourse O(n) 遍历** — 84 个格子每格遍历所有课程，课程多时渲染卡顿

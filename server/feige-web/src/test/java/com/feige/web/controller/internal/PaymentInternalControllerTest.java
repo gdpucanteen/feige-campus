@@ -42,6 +42,20 @@ class PaymentInternalControllerTest {
     }
 
     @Test
+    @DisplayName("正常场景 - 创建大额支付记录")
+    void testCreatePayment_largeAmount() {
+        when(paymentService.save(any(PayRecord.class))).thenReturn(true);
+
+        PaymentRecordDTO dto = paymentInternalController.createPayment(
+                "user002", new BigDecimal("9999.99"), "ERRAND", "跑腿大单");
+
+        assertNotNull(dto);
+        assertEquals("user002", dto.getUserId());
+        assertEquals(new BigDecimal("9999.99"), dto.getAmount());
+        assertEquals("ERRAND", dto.getOrderType());
+    }
+
+    @Test
     @DisplayName("正常场景 - 根据订单号获取支付记录")
     void testGetPaymentByOrderNum_success() {
         PayRecord record = new PayRecord();
@@ -110,5 +124,20 @@ class PaymentInternalControllerTest {
         Boolean result = paymentInternalController.refund("order001", "退款失败");
 
         assertFalse(result);
+    }
+
+    @Test
+    @DisplayName("边界条件 - 退款成功验证refundWithOrderNum调用参数")
+    void testRefund_verifyRefundCall() {
+        PayRecord record = new PayRecord();
+        record.setAmount(new BigDecimal("50.00"));
+        record.setOrderNum("order005");
+        when(paymentService.getOne(any(LambdaQueryWrapper.class), eq(false))).thenReturn(record);
+        when(paymentService.refundWithOrderNum(new BigDecimal("50.00"), "order005")).thenReturn(1);
+
+        Boolean result = paymentInternalController.refund("order005", "商品退款");
+
+        assertTrue(result);
+        verify(paymentService).refundWithOrderNum(new BigDecimal("50.00"), "order005");
     }
 }

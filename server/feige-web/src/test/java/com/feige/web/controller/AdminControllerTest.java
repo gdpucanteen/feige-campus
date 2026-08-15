@@ -12,6 +12,9 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.data.redis.core.*;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import java.util.*;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -43,6 +46,9 @@ class AdminControllerTest {
 
     @Mock
     private ListOperations<String, String> listOps;
+
+    @Mock
+    private ObjectMapper objectMapper;
 
     @Test
     @DisplayName("正常场景 - 平台概览统计")
@@ -81,6 +87,8 @@ class AdminControllerTest {
     @Test
     @DisplayName("正常场景 - 批量审核内容(通过)")
     void testReviewContent_approve() {
+        when(objectMapper.convertValue(any(), any(TypeReference.class))).thenReturn(List.of("c1", "c2"));
+        when(objectMapper.convertValue(any(), eq(Integer.class))).thenReturn(0);
         when(contentService.updateById(any())).thenReturn(true);
         when(redisTemplate.delete(any(String.class))).thenReturn(true);
 
@@ -96,6 +104,9 @@ class AdminControllerTest {
     @Test
     @DisplayName("参数校验 - 批量审核参数错误")
     void testReviewContent_invalidParams() {
+        when(objectMapper.convertValue(any(), any(TypeReference.class))).thenReturn(List.of());
+        when(objectMapper.convertValue(any(), eq(Integer.class))).thenReturn(null);
+
         Map<String, Object> payload = new HashMap<>();
         payload.put("contentIds", List.of());
         payload.put("state", null);
@@ -174,6 +185,8 @@ class AdminControllerTest {
     @Test
     @DisplayName("异常场景 - 批量审核内容失败")
     void testReviewContent_exception() {
+        when(objectMapper.convertValue(any(), any(TypeReference.class))).thenReturn(List.of("c1"));
+        when(objectMapper.convertValue(any(), eq(Integer.class))).thenReturn(0);
         when(contentService.updateById(any())).thenThrow(new RuntimeException("DB不可用"));
 
         Map<String, Object> payload = new HashMap<>();
@@ -219,9 +232,47 @@ class AdminControllerTest {
     @Test
     @DisplayName("参数校验 - 批量审核contentIds为null")
     void testReviewContent_contentIdsNull() {
+        when(objectMapper.convertValue(any(), any(TypeReference.class))).thenReturn(null);
+        when(objectMapper.convertValue(any(), eq(Integer.class))).thenReturn(0);
+
         Map<String, Object> payload = new HashMap<>();
         payload.put("contentIds", null);
         payload.put("state", 0);
+
+        CommonResult<Void> result = adminController.reviewContent(payload);
+
+        assertEquals(400, result.getCode());
+    }
+
+    // ========== 补充分支测试 ==========
+
+    @Test
+    @DisplayName("边界条件 - dashboard在线数非数字时降级为0")
+    void testDashboard_onlineNotNumber() {
+        when(userService.count()).thenReturn(100L);
+        when(contentService.count()).thenReturn(500L);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.get("ws:online_count")).thenReturn("abc"); // 非数字
+        when(redisTemplate.opsForHyperLogLog()).thenReturn(hllOps);
+        when(hllOps.size(anyString())).thenReturn(50L);
+        when(redisTemplate.opsForList()).thenReturn(listOps);
+        when(listOps.size(anyString())).thenReturn(10L);
+
+        CommonResult<Map<String, Object>> result = adminController.dashboard();
+
+        assertEquals(200, result.getCode());
+        assertEquals(0, (int) result.getData().get("onlineCount"));
+    }
+
+    @Test
+    @DisplayName("参数校验 - 批量审核state为null但contentIds非空")
+    void testReviewContent_stateNull() {
+        when(objectMapper.convertValue(any(), any(TypeReference.class))).thenReturn(List.of("c1"));
+        when(objectMapper.convertValue(any(), eq(Integer.class))).thenReturn(null);
+
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("contentIds", List.of("c1"));
+        payload.put("state", null);
 
         CommonResult<Void> result = adminController.reviewContent(payload);
 

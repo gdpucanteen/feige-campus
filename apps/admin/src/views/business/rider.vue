@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div>
     <div class="page-header">
       <h2>{{ t('骑手管理') }}</h2>
@@ -17,7 +17,7 @@
           clearable
           :placeholder="t('全部')"
           style="width: 120px"
-          @change="loadData"
+          @change="handleFilter"
         >
           <el-option
             :label="t('待审核')"
@@ -39,7 +39,7 @@
           clearable
           :placeholder="t('全部')"
           style="width: 120px"
-          @change="loadData"
+          @change="handleFilter"
         >
           <el-option
             :label="t('正常')"
@@ -254,6 +254,9 @@ const filterBanned = ref<number | undefined>(undefined)
 
 const auditTagType = (s: number) => ({ 0: 'warning', 1: 'success', 2: 'danger' } as const)[s] || 'info'
 const auditText = (s: number) => ({ 0: t('待审核'), 1: t('已通过'), 2: t('已拒绝') }[s] || t('未知'))
+
+// P1修复: 筛选/页大小变化时重置到第一页
+const handleFilter = () => { page.value = 1; loadData() }
 
 const loadData = async () => {
   loading.value = true

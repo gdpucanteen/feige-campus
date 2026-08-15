@@ -242,10 +242,18 @@ const formatImageUrl = (url: string): string => {
 const imageList = computed<string[]>(() => {
   if (!props.content.contentUrl) return []
   try {
-    return typeof props.content.contentUrl === 'string'
+    const parsed = typeof props.content.contentUrl === 'string'
       ? JSON.parse(props.content.contentUrl)
       : props.content.contentUrl
+    // 修复: 确保返回数组，防止 JSON.parse 解析出非数组值导致后续 slice 出错
+    if (Array.isArray(parsed)) return parsed as string[]
+    if (typeof parsed === 'string') return [parsed]
+    return []
   } catch {
+    // JSON 解析失败时，按逗号分隔处理
+    if (typeof props.content.contentUrl === 'string') {
+      return props.content.contentUrl.split(',').filter(Boolean)
+    }
     return []
   }
 })

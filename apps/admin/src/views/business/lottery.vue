@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div>
     <div class="page-header">
       <h2>{{ t('抽奖管理') }}</h2>
@@ -32,12 +32,12 @@
         show-overflow-tooltip
       />
       <el-table-column
-        prop="participantCount"
+        prop="currentParticipants"
         :label="t('参与人数')"
         width="100"
       />
       <el-table-column
-        prop="winnerCount"
+        prop="totalWinnerCount"
         :label="t('中奖人数')"
         width="100"
       />
@@ -77,7 +77,7 @@
         </template>
       </el-table-column>
     </el-table>
-    <!-- A10修复: 分页 -->
+    <!-- 分页 -->
     <el-pagination
       v-model:current-page="page"
       v-model:page-size="pageSize"
@@ -85,7 +85,7 @@
       :page-sizes="[10, 20, 50]"
       layout="total, sizes, prev, pager, next"
       style="margin-top: 16px; justify-content: flex-end"
-      @size-change="loadData"
+      @size-change="handleFilter"
       @current-change="loadData"
     />
     <el-empty
@@ -125,7 +125,7 @@
 import { ref, onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { lotteryApi, contentApi } from '@/api'
+import { lotteryApi } from '@/api'
 import type { TableRecord } from '@/api'
 import { useI18n } from 'vue-i18n'
 
@@ -141,39 +141,24 @@ const total = ref(0)
 const stateText = (s: number) => ({ 0: t('进行中'), 1: t('已开奖'), 2: t('已取消') }[s] || t('未知'))
 const stateTagType = (s: number) => ({ 0: 'success', 1: 'warning', 2: 'danger' } as const)[s] || 'info'
 
-// A10修复: 通过内容接口搜索含抽奖标识的帖子，然后批量查询抽奖详情
+/**
+ * P0-2修复: 使用后端管理端专用 API `GET /v1/admin/lottery/list` 获取分页列表，
+ * 替代原来通过搜索"抽奖"关键词查帖子再逐个查详情的 N+1 查询方案。
+ */
+// P1修复: 筛选/页大小变化时重置到第一页
+const handleFilter = () => { page.value = 1; loadData() }
+
 const loadData = async () => {
   loading.value = true
   try {
-    // 搜索包含"抽奖"关键词的帖子
-    const res = await contentApi.search({ keyword: t('抽奖'), page: page.value, pageSize: pageSize.value })
-    const contents = (res as TableRecord)?.list || []
-
-    // 批量查询每个帖子的关联抽奖活动
-    const lotteryItems: TableRecord[] = []
-    for (const content of contents) {
-      try {
-        const lottery = await lotteryApi.detailByContent(content.contentId || content.id) as TableRecord
-        if (lottery && lottery.lotteryId) {
-          lotteryItems.push({
-            lotteryId: lottery.lotteryId,
-            title: content.title || lottery.title || t('未命名'),
-            contentId: content.contentId || content.id,
-            participantCount: lottery.participantCount || 0,
-            winnerCount: lottery.winnerCount || 0,
-            state: lottery.state ?? 0,
-          })
-        }
-      } catch {
-        // 该帖子无关联抽奖，跳过
-      }
-    }
-
-    tableData.value = lotteryItems
-    total.value = (res as TableRecord)?.total || lotteryItems.length
+    const res = await lotteryApi.adminList({ page: page.value, pageSize: pageSize.value })
+    const result = res as unknown as { list?: TableRecord[]; total?: number }
+    tableData.value = result?.list || []
+    total.value = result?.total || 0
   } catch {
     ElMessage.error(t('加载失败'))
     tableData.value = []
+    total.value = 0
   } finally {
     loading.value = false
   }
@@ -182,7 +167,7 @@ const loadData = async () => {
 const handleDraw = async (lotteryId: string) => {
   try {
     await ElMessageBox.confirm(t('确定要手动开奖吗？此操作不可撤销。'), t('开奖确认'), { type: 'warning' })
-    await lotteryApi.draw(lotteryId)
+    await lotteryApi.adminDraw(lotteryId)
     ElMessage.success(t('开奖成功'))
     loadData()
   } catch (e) {
@@ -201,7 +186,7 @@ const handleViewPrizes = async (lotteryId: string) => {
 const handleCancel = async (lotteryId: string) => {
   try {
     await ElMessageBox.confirm(t('确定取消此抽奖活动吗？'), t('提示'), { type: 'warning' })
-    await lotteryApi.cancel(lotteryId)
+    await lotteryApi.adminCancel(lotteryId)
     ElMessage.success(t('已取消'))
     loadData()
   } catch (e) {

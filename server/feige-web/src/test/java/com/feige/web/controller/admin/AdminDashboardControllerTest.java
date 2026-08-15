@@ -130,4 +130,14 @@ class AdminDashboardControllerTest {
         assertEquals(200, result.getCode());
         assertTrue(result.getData().isEmpty());
     }
+
+    @Test
+    @DisplayName("Dashboard统计-验证Service调用")
+    void testGetDashboardStats_verifyServiceCall() {
+        when(adminDashboardService.getDashboardStats()).thenReturn(Map.of("dau", 1));
+
+        controller.getDashboardStats();
+
+        verify(adminDashboardService, times(1)).getDashboardStats();
+    }
 }

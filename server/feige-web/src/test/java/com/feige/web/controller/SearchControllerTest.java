@@ -121,4 +121,30 @@ class SearchControllerTest {
         assertEquals(200, result.getCode());
         assertTrue(result.getData().isEmpty());
     }
+
+    // ========== 补充分支测试 ==========
+
+    @Test
+    @DisplayName("边界条件 - 用户发帖搜索schoolId为null时使用0")
+    void testSearchUserContent_schoolIdNull() {
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Content>(1, 10);
+        when(searchService.searchUserContent("user001", 0, 1, 10)).thenReturn(page);
+
+        CommonResult<?> result = searchController.searchUserContent("user001", 1, 10, request);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("边界条件 - 时光机搜索schoolId为null时使用0")
+    void testSearchHistory_schoolIdNull() {
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Content>(1, 10);
+        when(searchService.searchHistory(0, 1, 10, 0, null)).thenReturn(page);
+
+        CommonResult<?> result = searchController.searchHistory(1, 10, 0, null, request);
+
+        assertEquals(200, result.getCode());
+    }
 }

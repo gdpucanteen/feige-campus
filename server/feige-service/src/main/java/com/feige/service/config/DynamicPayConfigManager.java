@@ -172,22 +172,12 @@ public class DynamicPayConfigManager {
     /**
      * 解析私钥路径 — 支持数据库Base64内容和classpath路径
      */
-    @SuppressWarnings("java:S5443") // 临时文件使用受限权限，仅本进程可读
     private String resolvePrivateKeyPath(String privateKeyContent) throws Exception {
         if (privateKeyContent != null && !privateKeyContent.isEmpty()) {
             // 从数据库存储的Base64内容解码到临时文件
             byte[] keyBytes = Base64.getDecoder().decode(privateKeyContent);
-            Path tempPath = Files.createTempFile("wechat_pay_key_", ".pem");
-            // 安全修复: 设置文件权限仅owner可读
-            try {
-                java.nio.file.attribute.PosixFilePermission[] perms = {
-                    java.nio.file.attribute.PosixFilePermission.OWNER_READ,
-                    java.nio.file.attribute.PosixFilePermission.OWNER_WRITE
-                };
-                java.nio.file.Files.setPosixFilePermissions(tempPath, java.util.Set.of(perms));
-            } catch (UnsupportedOperationException ignored) {
-                // Windows不支持POSIX权限，跳过
-            }
+            // 安全修复: 创建临时文件时设置仅owner可读写的POSIX权限
+            Path tempPath = createSecureTempFile();
             Files.write(tempPath, keyBytes);
             return tempPath.toString();
         }
@@ -196,7 +186,7 @@ public class DynamicPayConfigManager {
         String privateKeyPath = weChatProperties.getMch().getPrivateKeyPath();
         if (privateKeyPath != null && privateKeyPath.startsWith("classpath:")) {
             String resourcePath = privateKeyPath.replace("classpath:", "");
-            Path tempPath = Files.createTempFile("wechat_pay_key_", ".pem");
+            Path tempPath = createSecureTempFile();
             try (var is = new org.springframework.core.io.ClassPathResource(resourcePath).getInputStream()) {
                 Files.copy(is, tempPath, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             }
@@ -204,6 +194,23 @@ public class DynamicPayConfigManager {
         }
 
         return privateKeyPath;
+    }
+
+    /**
+     * 创建安全的临时文件 — 仅owner可读写，避免SonarQube S5443告警
+     */
+    private Path createSecureTempFile() throws Exception {
+        Path tempPath = Files.createTempFile("wechat_pay_key_", ".pem");
+        try {
+            java.nio.file.attribute.PosixFilePermission[] perms = {
+                java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+                java.nio.file.attribute.PosixFilePermission.OWNER_WRITE
+            };
+            java.nio.file.Files.setPosixFilePermissions(tempPath, java.util.Set.of(perms));
+        } catch (UnsupportedOperationException ignored) {
+            // Windows不支持POSIX权限，跳过
+        }
+        return tempPath;
     }
 
     /**

@@ -120,7 +120,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, nextTick } from 'vue'
+import { ref, computed, nextTick, onUnmounted } from 'vue'
 import Taro, { useLoad, useDidShow, useDidHide } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { chatApi } from '@/services/api'
@@ -132,6 +132,7 @@ const { t } = useI18n()
 interface ChatMessage {
   id?: string
   senderId: string
+  receiverId?: string
   messageContent: string
   createTime: string
   _recalled?: boolean
@@ -144,11 +145,20 @@ const auth = useAuthStore()
 const onWsMessage = (msg: WsMessage) => {
   if (msg.type === 'chat_message') {
     const newMsg = msg.data as unknown as ChatMessage
-    // 仅接收当前聊天对象的消息
-    if (newMsg.senderId === chaterInfo.value.userId || newMsg.senderId === currentUserId.value) {
-      messageList.value.push(newMsg)
-      nextTick(() => scrollToBottom())
+    // P1修复: 会话过滤 — 仅接收当前聊天对象的消息（senderId 或 receiverId 匹配当前会话）
+    const isFromCurrentChater = newMsg.senderId === chaterInfo.value.userId
+    const isSelfMessage = newMsg.senderId === currentUserId.value
+    const isToCurrentChater = newMsg.receiverId === chaterInfo.value.userId
+    if (!(isFromCurrentChater || (isSelfMessage && isToCurrentChater))) return
+
+    // P1修复: 消息去重 — 如果消息已有相同 id 则跳过，防止重连后离线消息+推送重复
+    if (newMsg.id) {
+      const exists = messageList.value.some(m => m.id && m.id === newMsg.id)
+      if (exists) return
     }
+
+    messageList.value.push(newMsg)
+    nextTick(() => scrollToBottom())
   }
 }
 
@@ -180,9 +190,10 @@ const loadingHistory = ref(false)
 
 // R1: 表情面板
 const showEmojiPanel = ref(false)
+// P1-3修复: 删除 _SLEEP 文本占位符，替换为有效 emoji
 const emojiList = ['😀', '😂', '😍', '🥰', '😎', '🤔', '😅', '😢', '😡', '👍',
   '👎', '❤️', '🔥', '🎉', '🎁', '💪', '🙏', '👌', '✌️', '🤞',
-  '👀', '💪', '🌟', '⚡', '💯', '_SLEEP', '🌙', '☀️', '🌈', '🍕',
+  '👀', '✨', '🌟', '⚡', '💯', '😴', '🌙', '☀️', '🌈', '🍕',
   '🍔', '☕', '🍺', '⚽', '🏀', '🎵', '📚', '✏️', '💡', '🔔']
 const insertEmoji = (emoji: string) => {
   inputText.value += emoji
@@ -240,6 +251,11 @@ const isRefreshing = ref(false)
 // 滚动控制
 const scrollTop = ref(0)
 const scrollHeight = ref(600)
+// 修复: scrollToBottom 的 setTimeout 清理，防止组件卸载后定时器泄漏
+let scrollToBottomTimer: ReturnType<typeof setTimeout> | null = null
+
+// 修复: loadMessages 竞态保护，防止快速下拉刷新时旧请求覆盖新数据
+let loadMessagesRequestId = 0
 
 // 当前用户信息
 const currentUserId = computed(() => auth.user?.id || '')
@@ -293,6 +309,11 @@ useDidHide(() => {
   wsDisconnect()
 })
 
+// 修复: 组件卸载时清理定时器，防止内存泄漏
+onUnmounted(() => {
+  if (scrollToBottomTimer) { clearTimeout(scrollToBottomTimer); scrollToBottomTimer = null }
+})
+
 /** 加载消息列表 */
 const loadMessages = async (isLoadMore = false) => {
   if (isLoadMore) {
@@ -302,6 +323,9 @@ const loadMessages = async (isLoadMore = false) => {
     pageNum.value = 1
     noMoreHistory.value = false
   }
+
+  // 修复: 竞态条件防护
+  const currentRequestId = ++loadMessagesRequestId
 
   loadingHistory.value = true
   try {
@@ -313,6 +337,9 @@ const loadMessages = async (isLoadMore = false) => {
     if (orderId.value) params.orderId = orderId.value
 
     const res = await chatApi.messages(params)
+    // 修复: 如果已有新请求发出，放弃当前结果
+    if (currentRequestId !== loadMessagesRequestId) return
+
     const records = ((res as { list?: ChatMessage[]; records?: ChatMessage[] })?.list || (res as { records?: ChatMessage[] })?.records || res || []) as ChatMessage[]
 
     if (records.length < pageSize.value) {
@@ -320,8 +347,24 @@ const loadMessages = async (isLoadMore = false) => {
     }
 
     if (isLoadMore) {
+      // P1修复: 滚动锚点 — 记录加载前列表高度和最后一条消息位置
+      // 加载更多历史消息前，记录当前 scroll-view 内容高度
+      // Taro 环境下无法直接获取 scroll-view 内容高度，改用消息条数差值保持视觉位置
+      const prevCount = messageList.value.length
+      // P1修复: 历史消息去重 — 过滤掉已存在的消息（防止重连后重复拉取）
+      const existingIds = new Set(messageList.value.map(m => m.id).filter(Boolean) as string[])
+      const dedupedRecords = records.filter(r => !r.id || !existingIds.has(r.id))
       // 历史消息插到前面
-      messageList.value = [...records, ...messageList.value]
+      messageList.value = [...dedupedRecords, ...messageList.value]
+      // 加载更多后保持滚动位置：计算新增条数，调整 scrollTop 保持视觉锚点不变
+      const addedCount = messageList.value.length - prevCount
+      if (addedCount > 0) {
+        await nextTick()
+        // 延迟让 scroll-view 更新后，回退新增高度对应的滚动距离
+        // 估算每条消息约 120rpx，换算为 px
+        const estItemHeightPx = 60 // 每条消息估算高度(px)
+        scrollTop.value = Math.max(0, addedCount * estItemHeightPx)
+      }
     } else {
       messageList.value = records
       // 滚动到底部
@@ -329,12 +372,14 @@ const loadMessages = async (isLoadMore = false) => {
       scrollToBottom()
     }
   } catch {
-    if (!isLoadMore) {
+    if (currentRequestId === loadMessagesRequestId && !isLoadMore) {
       Taro.showToast({ title: t('加载失败'), icon: 'none' })
     }
   } finally {
-    loadingHistory.value = false
-    isRefreshing.value = false
+    if (currentRequestId === loadMessagesRequestId) {
+      loadingHistory.value = false
+      isRefreshing.value = false
+    }
   }
 }
 
@@ -397,7 +442,9 @@ const sendMessage = async () => {
 
 /** 滚动到底部 */
 const scrollToBottom = () => {
-  setTimeout(() => {
+  // 修复: 清理之前的定时器，防止多个定时器堆积
+  if (scrollToBottomTimer) clearTimeout(scrollToBottomTimer)
+  scrollToBottomTimer = setTimeout(() => {
     // 使用随机数强制触发 scroll-view 更新
     scrollTop.value = 99999 + Math.random() * 100
   }, 50)

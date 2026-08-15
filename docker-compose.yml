@@ -63,10 +63,13 @@ services:
       --rename-command FLUSHDB ''
       --rename-command DEBUG ''"
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      # 安全修复: 使用 REDISCLI_AUTH 环境变量传递密码，避免密码出现在进程列表中
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping"]
       interval: 10s
       timeout: 3s
       retries: 5
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
     networks:
       - feige-net
 
@@ -192,6 +195,32 @@ services:
       # SHARD-002: Snowflake worker-id（K8s 部署时从 Pod 序号注入）
       WORKER_ID: ${WORKER_ID:-1}
       JAVA_OPTS: "-Xms512m -Xmx1g -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
+      # 补全缺失的环境变量（与 application.yml 中的配置项对齐）
+      RSA_PRIVATE_KEY: ${RSA_PRIVATE_KEY:-}
+      COZE_TOKEN: ${COZE_TOKEN:-}
+      COZE_BOT_ID: ${COZE_BOT_ID:-}
+      OSS_ENDPOINT: ${OSS_ENDPOINT:-}
+      OSS_ACCESS_KEY_ID: ${OSS_ACCESS_KEY_ID:-}
+      OSS_ACCESS_KEY_SECRET: ${OSS_ACCESS_KEY_SECRET:-}
+      OSS_BUCKET_NAME: ${OSS_BUCKET_NAME:-}
+      OSS_CDN_DOMAIN: ${OSS_CDN_DOMAIN:-}
+      TIANQUE_MERCHANT_KEY: ${TIANQUE_MERCHANT_KEY:-}
+      WECHAT_CERT_PATH: ${WECHAT_CERT_PATH:-}
+      WECHAT_PRIVATE_KEY_PATH: ${WECHAT_PRIVATE_KEY_PATH:-}
+      WECHAT_MCH_SERIAL_NO: ${WECHAT_MCH_SERIAL_NO:-}
+      WECHAT_NOTIFY_URL: ${WECHAT_NOTIFY_URL:-}
+      WECHAT_REFUND_NOTIFY_URL: ${WECHAT_REFUND_NOTIFY_URL:-}
+      WECHAT_TRANSFER_NOTIFY_URL: ${WECHAT_TRANSFER_NOTIFY_URL:-}
+      WECHAT_PAYWAY: ${WECHAT_PAYWAY:-wechat}
+      # B-7: 钉钉告警配置
+      ALERT_DINGTALK_ENABLED: ${ALERT_DINGTALK_ENABLED:-false}
+      ALERT_DINGTALK_WEBHOOK_URL: ${ALERT_DINGTALK_WEBHOOK_URL:-}
+      ALERT_DINGTALK_SECRET: ${ALERT_DINGTALK_SECRET:-}
+      # 教务系统
+      EDU_SYSTEM_ENABLED: ${EDU_SYSTEM_ENABLED:-true}
+      EDU_SYSTEM_LOGIN_URL: ${EDU_SYSTEM_LOGIN_URL:-http://jwsys.gdpu.edu.cn/xtgl/login_slogin.html}
+      # Sentry 错误监控
+      SENTRY_DSN: ${SENTRY_DSN:-}
     expose:
       - "8082"
     healthcheck:

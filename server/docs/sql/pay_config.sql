@@ -2,6 +2,12 @@
 -- 支付配置表 — 管理后台在线配置微信支付/随行付
 -- 创建时间: 2026-07-15
 -- ============================================
+-- 注意: 此表的正式定义由 Flyway 迁移脚本管理:
+--   server/feige-web/src/main/resources/db/migration/V2__add_payconfig_and_balance_tables.sql
+-- 本文件仅作为参考文档和手动恢复用途，不应被任何自动化工具执行。
+-- Flyway 是唯一的 DDL 执行入口，重复执行本文件不会产生冲突(均为 IF NOT EXISTS)，
+-- 但应避免在 Docker init 或 CI 流程中引用此文件。
+-- ============================================
 
 CREATE TABLE IF NOT EXISTS `pay_config` (
     `id` BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '主键ID',

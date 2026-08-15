@@ -386,7 +386,9 @@ public class UserController {
         try {
             var posts = contentService.getUserContents(1, 1, userId, 0);
             postCount = posts.getTotal();
-        } catch (Exception ignored) { }
+        } catch (Exception e) {
+            log.warn("获取用户帖子数失败: userId={}, err={}", userId, e.getMessage());
+        }
         badges.add(new AchievementBadge("poster", "发帖达人",
                 "📝", "发布 " + Math.max(postCount, 0) + " 篇帖子", postCount >= 10, "post_count"));
 
@@ -430,7 +432,9 @@ public class UserController {
         try {
             var posts = contentService.getUserContents(1, 1, userId, 0);
             stats.postCount = posts.getTotal();
-        } catch (Exception ignored) { }
+        } catch (Exception e) {
+            log.warn("获取用户帖子数失败: userId={}, err={}", userId, e.getMessage());
+        }
 
         var levelInfo = UserLevelUtil.getLevelInfo(stats.scores);
         stats.level = levelInfo.getLevel();

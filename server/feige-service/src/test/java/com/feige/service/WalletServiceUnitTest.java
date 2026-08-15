@@ -49,14 +49,17 @@ class WalletServiceUnitTest extends MybatisPlusTestBase {
     @Mock private WeChatPayConfig weChatPayConfig;
     @Mock private PayRecordMapper payRecordMapper;
     @Mock private com.feige.service.domain.user.service.UserService userService;
+    @Mock private org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
 
     private WalletServiceImpl walletService;
 
     @BeforeEach
     void setUp() {
         walletService = new WalletServiceImpl(errandRiderService, riderBalanceRecordService,
-                userWalletService, weChatPayConfig, payRecordMapper, userService);
+                userWalletService, weChatPayConfig, payRecordMapper, userService, redisTemplate);
         lenient().when(errandRiderService.getBaseMapper()).thenReturn(errandRiderMapper);
+        // Mock redisTemplate for withdraw daily limit check
+        lenient().when(redisTemplate.opsForValue()).thenReturn(org.mockito.Mockito.mock(org.springframework.data.redis.core.ValueOperations.class));
     }
 
     // ==================== getBalance ====================

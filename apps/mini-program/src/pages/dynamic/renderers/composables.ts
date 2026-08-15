@@ -62,7 +62,13 @@ export function handleAction(props: Record<string, any>, t?: I18nFn): void {
   if (!url) return
 
   if (props.actionType === 'call') {
-    Taro.makePhoneCall({ phoneNumber: url.replace(/^tel:/, '') })
+    // 修复: 电话号码格式校验，防止注入任意字符
+    const phone = url.replace(/^tel:/, '').trim()
+    if (!/^[\d\-+\s()]+$/.test(phone)) {
+      Taro.showToast({ title: (t ? t('号码格式不正确') : '号码格式不正确'), icon: 'none' })
+      return
+    }
+    Taro.makePhoneCall({ phoneNumber: phone })
     return
   }
 
@@ -89,11 +95,17 @@ export function navigateTo(url: string): void {
 }
 
 export function handleCall(phone: string): void {
-  if (phone) Taro.makePhoneCall({ phoneNumber: phone })
+  // 修复: 电话号码格式校验
+  if (phone && /^[\d\-+\s()]+$/.test(phone.trim())) {
+    Taro.makePhoneCall({ phoneNumber: phone.trim() })
+  }
 }
 
 export function goContentDetail(id: string): void {
-  Taro.navigateTo({ url: `/pages/content-detail/index?id=${id}` })
+  // 修复: id 参数校验，防止 URL 注入
+  if (id && /^[a-zA-Z0-9\-_]+$/.test(id)) {
+    Taro.navigateTo({ url: `/pages/content-detail/index?id=${id}` })
+  }
 }
 
 // ==================== 样式辅助函数 ====================

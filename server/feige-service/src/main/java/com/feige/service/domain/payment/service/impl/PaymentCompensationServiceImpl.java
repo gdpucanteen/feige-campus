@@ -55,10 +55,15 @@ public class PaymentCompensationServiceImpl extends ServiceImpl<PaymentCompensat
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void markCompensated(Long id) {
-        update(new LambdaUpdateWrapper<PaymentCompensation>()
+        // P1修复: 补充终态守卫 — 仅当 status=0(待补偿) 时才标记为已补偿，防止重复打款
+        boolean affected = update(new LambdaUpdateWrapper<PaymentCompensation>()
                 .eq(PaymentCompensation::getId, id)
+                .eq(PaymentCompensation::getStatus, 0)
                 .set(PaymentCompensation::getStatus, 1)
                 .set(PaymentCompensation::getUpdateTime, LocalDateTime.now()));
+        if (!affected) {
+            log.warn("补偿记录 {} 已被处理或不存在，跳过重复标记", id);
+        }
     }
 
     @Override

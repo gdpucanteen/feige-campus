@@ -17,15 +17,17 @@ vi.mock('@tarojs/taro', () => ({
   },
 }))
 
-// Mock @/stores/auth
-vi.mock('@/stores/auth', () => ({
-  useAuthStore: () => ({
-    accessToken: 'test-token',
-    refreshToken: 'test-refresh',
-    schoolId: 1,
+// Mock ./auth-di（P3-12修复: oss.ts 改为从 auth-di 获取认证状态）
+vi.mock('./auth-di', () => ({
+  getAuthProvider: () => ({
+    getAccessToken: () => 'test-token',
+    getRefreshToken: () => 'test-refresh',
+    getSchoolId: () => 1,
     setAccessToken: vi.fn(),
+    setRefreshToken: vi.fn(),
     logout: vi.fn(),
   }),
+  onCacheClear: (_cb: () => void) => () => { /* cleanup noop */ },
 }))
 
 import { ossApi } from './oss'

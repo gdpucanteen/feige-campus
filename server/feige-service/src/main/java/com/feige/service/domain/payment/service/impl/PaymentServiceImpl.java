@@ -20,11 +20,13 @@ import com.feige.service.domain.payment.service.PaymentCompensationService;
 import com.feige.service.domain.payment.service.UserWalletService;
 import com.feige.service.domain.user.service.UserService;
 import com.feige.service.domain.payment.service.WalletService;
+import com.feige.service.domain.user.service.VirtualPaymentComplianceService;
 import com.feige.service.config.WeChatPayConfig;
 import com.feige.service.mq.MessageProducer;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.wechat.pay.java.core.Config;
 import com.wechat.pay.java.service.payments.jsapi.JsapiService;
 import com.wechat.pay.java.service.payments.jsapi.model.*;
 import com.wechat.pay.java.service.payments.model.Transaction;
@@ -63,6 +65,10 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
     private final DomainEventPublisher eventPublisher;
     private final MessageProducer messageProducer;
     private final ObjectMapper objectMapper;
+    private final VirtualPaymentComplianceService virtualPaymentComplianceService;
+
+    @org.springframework.beans.factory.annotation.Value("${server.base-url:}")
+    private String serverBaseUrl;
 
     // ==================== P1-T1.1: 创建支付（金额服务端为准） ====================
 
@@ -73,6 +79,10 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         if (!StringUtils.hasText(bizType)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "业务类型不能为空");
         }
+
+        // T2.2: 虚拟商品路由由 Controller 层完成（createPayment 返回 PaymentResult，
+        // createVirtualPayment 返回 VirtualPaymentResult，类型不同）
+        // 铁律 — 普通支付路径中虚拟商品零残留，Controller 按 bizType 路由到正确方法
 
         // P1-T1.1: 金额服务端为准，按 bizType 反查业务表得到服务端金额
         BigDecimal serverAmount;
@@ -193,6 +203,223 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             log.error("天阙支付异常，降级到微信支付: orderNum={}, err={}", orderNum, e.getMessage(), e);
             return paymentByMiniApp(appId, userId, amount, orderNum, description, orderType);
         }
+    }
+
+    // ==================== T2.2: 虚拟支付合规通道 ====================
+
+    /**
+     * T2.2: 创建虚拟支付订单（微信虚拟支付合规通道）
+     *
+     * 虚拟商品（VIP/AI积分/赞赏）走微信虚拟支付，不走普通JSAPI支付。
+     * 微信虚拟支付使用 /v3/ee/pay/transactions/native 接口下单，
+     * 小程序端调用 wx.requestVirtualPayment（非 wx.requestPayment）。
+     *
+     * 金额规则:
+     * - 微信虚拟支付金额单位为"分"（1元=100分），但虚拟支付要求使用"虚拟支付分"（1元=10分）
+     * - 最低金额: 1元（10虚拟支付分），最高金额: 10000元（100000虚拟支付分）
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public VirtualPaymentResult createVirtualPayment(String appId, String userId, String bizType, String bizId,
+                                                      BigDecimal clientAmount, String description) {
+        if (!StringUtils.hasText(bizType)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "业务类型不能为空");
+        }
+
+        String normalizedBizType = bizType.toLowerCase();
+        if (!virtualPaymentComplianceService.isVirtual(normalizedBizType)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "非虚拟商品不允许走虚拟支付通道: bizType=" + bizType);
+        }
+
+        if (clientAmount == null || clientAmount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "金额必须大于0");
+        }
+        if (clientAmount.compareTo(new BigDecimal("10000")) > 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "虚拟支付金额不能超过10000元");
+        }
+
+        User user = userService.getPublicUserInfo(userId);
+        if (user == null || !StringUtils.hasText(user.getOpenId())) {
+            throw new BusinessException(ErrorCode.USER_NOT_FOUND, "用户不存在或未绑定微信");
+        }
+
+        String orderNum = IdUtils.generateId();
+        String relatedId = bizId;
+
+        // 虚拟支付金额: 1元 = 10虚拟支付分
+        int virtualAmount = clientAmount.multiply(new BigDecimal("10"))
+                .setScale(0, RoundingMode.HALF_UP).intValueExact();
+
+        try {
+            // 构建微信虚拟支付下单请求
+            // 微信虚拟支付 API: POST /v3/ee/pay/transactions/native
+            String virtualPayUrl = "https://api.mch.weixin.qq.com/v3/ee/pay/transactions/native";
+
+            String merchantId = weChatPayConfig.getMerchantId();
+            String apiV3Key = weChatPayConfig.getApiV3Key();
+            Config sdkConfig = weChatPayConfig.getSdkConfig();
+            if (sdkConfig == null) {
+                throw new BusinessException(ErrorCode.PAYMENT_FAILED, "微信支付SDK未初始化，无法创建虚拟支付订单");
+            }
+
+            // 构建请求体
+            var requestBodyNode = objectMapper.createObjectNode();
+            requestBodyNode.put("appid", appId);
+            requestBodyNode.put("mchid", merchantId);
+            requestBodyNode.put("description", description != null ? description : "虚拟商品");
+            requestBodyNode.put("out_trade_no", orderNum);
+            // P0修复: notify_url 必须是完整URL（微信回调不支持相对路径）
+            String notifyUrl = System.getProperty("wechat.virtual.notify_url", "");
+            if (!StringUtils.hasText(notifyUrl)) {
+                notifyUrl = serverBaseUrl + "/v1/payment/virtual/callback";
+            }
+            requestBodyNode.put("notify_url", notifyUrl);
+
+            var amountNode = requestBodyNode.putObject("amount");
+            amountNode.put("total", virtualAmount);
+            amountNode.put("currency", "CNY");
+
+            var payerNode = requestBodyNode.putObject("payer");
+            payerNode.put("openid", user.getOpenId());
+
+            // P0修复: 使用SDK的HttpClient发送签名请求（而非手写非法Authorization头）
+            String requestBody = objectMapper.writeValueAsString(requestBodyNode);
+
+            // 使用SDK配置好的HttpClient（包含合法签名、超时等）
+            com.wechat.pay.java.core.RSAAutoCertificateConfig rsaConfig =
+                    (com.wechat.pay.java.core.RSAAutoCertificateConfig) sdkConfig;
+            com.wechat.pay.java.core.http.HttpClient httpClient =
+                    new com.wechat.pay.java.core.http.DefaultHttpClientBuilder()
+                            .config(rsaConfig)
+                            .build();
+
+            com.wechat.pay.java.core.http.JsonRequestBody jsonBody =
+                    new com.wechat.pay.java.core.http.JsonRequestBody.Builder()
+                            .body(requestBody)
+                            .build();
+
+            com.wechat.pay.java.core.http.HttpRequest httpRequest =
+                    new com.wechat.pay.java.core.http.HttpRequest.Builder()
+                            .httpMethod(com.wechat.pay.java.core.http.HttpMethod.POST)
+                            .url(virtualPayUrl)
+                            .body(jsonBody)
+                            .build();
+
+            com.wechat.pay.java.core.http.HttpResponse<com.wechat.pay.java.core.http.JsonResponseBody> response =
+                    httpClient.execute(httpRequest, com.wechat.pay.java.core.http.JsonResponseBody.class);
+
+            JsonNode respNode = objectMapper.readTree(response.getServiceResponse().getBody());
+
+            // respNode 已在上面赋值
+            String prepayId = respNode.path("prepay_id").asText("");
+            if (!StringUtils.hasText(prepayId)) {
+                throw new BusinessException(ErrorCode.PAYMENT_FAILED,
+                        "虚拟支付下单失败: " + respNode.path("message").asText("未知错误"));
+            }
+
+            // 生成虚拟支付签名参数
+            String nonceStr = IdUtils.generateId();
+            String timeStamp = String.valueOf(System.currentTimeMillis() / 1000);
+            String pkg = "prepay_id=" + prepayId;
+
+            // 虚拟支付的签名方式与普通JSAPI不同，使用微信虚拟支付签名算法
+            // 签名串: appId,timeStamp,nonceStr,prepayId
+            String paySign = generateVirtualPaySign(appId, timeStamp, nonceStr, prepayId, apiV3Key);
+
+            // 记录支付订单（标记 payType=VIRTUAL）
+            PayRecord record = new PayRecord()
+                    .setUserId(userId)
+                    .setOrderNum(orderNum)
+                    .setAmount(clientAmount)
+                    .setPayType("VIRTUAL")
+                    .setPayState(PayState.PENDING.getCode())
+                    .setOrderType(bizType.toUpperCase())
+                    .setRelatedId(relatedId)
+                    .setCreateTime(LocalDateTime.now())
+                    .setUpdateTime(LocalDateTime.now());
+            save(record);
+
+            log.info("T2.2: 虚拟支付订单创建: orderNum={}, userId={}, bizType={}, virtualAmount={}",
+                    orderNum, userId, bizType, virtualAmount);
+
+            return new VirtualPaymentResult(nonceStr, paySign, timeStamp, "RSA", pkg,
+                    orderNum, "virtual", virtualAmount, bizType);
+
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("T2.2: 虚拟支付下单失败: orderNum={}, userId={}, err={}", orderNum, userId, e.getMessage(), e);
+            throw new BusinessException(ErrorCode.PAYMENT_FAILED, "虚拟支付下单失败: " + e.getMessage());
+        }
+    }
+
+    /**
+     * T2.2: 虚拟支付签名生成
+     * 微信虚拟支付签名串: appId\ntimeStamp\nnonceStr\nprepayId\n
+     * 使用商户APIv3密钥做HMAC-SHA256签名
+     */
+    private String generateVirtualPaySign(String appId, String timeStamp, String nonceStr,
+                                           String prepayId, String apiV3Key) {
+        try {
+            String signStr = appId + "\n" + timeStamp + "\n" + nonceStr + "\n" + prepayId + "\n";
+            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            mac.init(new javax.crypto.spec.SecretKeySpec(apiV3Key.getBytes(java.nio.charset.StandardCharsets.UTF_8), "HmacSHA256"));
+            byte[] hash = mac.doFinal(signStr.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.Base64.getEncoder().encodeToString(hash);
+        } catch (Exception e) {
+            log.error("虚拟支付签名生成失败: {}", e.getMessage(), e);
+            throw new BusinessException(ErrorCode.PAYMENT_FAILED, "虚拟支付签名生成失败");
+        }
+    }
+
+    /**
+     * T2.2: 虚拟支付回调处理
+     * 虚拟支付回调与普通支付回调不同:
+     * - 回调签名验证使用微信虚拟支付专属密钥
+     * - 回调格式使用虚拟支付专属字段
+     * - 业务履约逻辑复用 fulfillBusinessOrder（按 orderType 路由）
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void handleVirtualPaySuccess(String outTradeNo, String transactionId, String orderType) {
+        PayRecord record = getOne(new LambdaQueryWrapper<PayRecord>()
+                .eq(PayRecord::getOrderNum, outTradeNo), false);
+        if (record == null) {
+            log.warn("T2.2: 虚拟支付回调: 订单不存在 orderNum={}", outTradeNo);
+            return;
+        }
+
+        // 幂等: 已支付直接返回
+        if (record.getPayState() != null && record.getPayState() == PayState.PAID.getCode()) {
+            log.info("T2.2: 虚拟支付回调: 订单已处理 orderNum={}", outTradeNo);
+            return;
+        }
+
+        // CAS 原子更新支付状态
+        int affected = baseMapper.update(null,
+                new LambdaUpdateWrapper<PayRecord>()
+                        .eq(PayRecord::getId, record.getId())
+                        .ne(PayRecord::getPayState, PayState.PAID.getCode())
+                        .set(PayRecord::getPayState, PayState.PAID.getCode())
+                        .set(PayRecord::getTransactionId, transactionId)
+                        .set(PayRecord::getUpdateTime, LocalDateTime.now()));
+        if (affected == 0) {
+            log.info("T2.2: 虚拟支付回调CAS失败(已被并发处理): orderNum={}", outTradeNo);
+            return;
+        }
+
+        String effectiveOrderType = StringUtils.hasText(orderType) ? orderType : record.getOrderType();
+        if (!StringUtils.hasText(effectiveOrderType)) {
+            effectiveOrderType = inferOrderType(outTradeNo);
+        }
+
+        log.info("T2.2: 虚拟支付回调处理: orderNum={}, transactionId={}, orderType={}",
+                outTradeNo, transactionId, effectiveOrderType);
+
+        // 复用普通履约逻辑（按 orderType 路由到 VIP/ADMIRE/RECHARGE 等）
+        fulfillBusinessOrder(outTradeNo, transactionId, record, effectiveOrderType, false);
+        log.info("T2.2: 虚拟支付回调处理完成: orderNum={}", outTradeNo);
     }
 
     /**
@@ -476,8 +703,10 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         } catch (BusinessException e) {
             throw e;
         } catch (Exception e) {
-            log.error("退款失败: orderNum={}, err={}", orderNum, e.getMessage(), e);
-            return 0;
+            // P0修复: 微信退款调用失败时必须重抛，触发@Transactional回滚
+            // 否则CAS已累加的refundAmount不会回滚，订单进入"假已退"状态
+            log.error("退款失败(CAS已回滚): orderNum={}, err={}", orderNum, e.getMessage(), e);
+            throw new BusinessException(ErrorCode.PAYMENT_FAILED, "退款失败: " + e.getMessage());
         }
     }
 
@@ -755,11 +984,19 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                             new LambdaQueryWrapper<com.feige.service.domain.trade.entity.Secondhand>()
                                     .eq(com.feige.service.domain.trade.entity.Secondhand::getOrderPayNumber, orderNum), false);
                     if (secondhandItem != null) {
-                        secondhandService.update(new LambdaUpdateWrapper<com.feige.service.domain.trade.entity.Secondhand>()
+                        // P0修复: escrowState更新加CAS守卫，防止重复回调导致卖家双收
+                        // 只有escrowState=null(未初始化)或-1(待支付)时才设为0(待确认)
+                        boolean affected = secondhandService.update(new LambdaUpdateWrapper<com.feige.service.domain.trade.entity.Secondhand>()
                                 .eq(com.feige.service.domain.trade.entity.Secondhand::getId, secondhandItem.getId())
+                                .and(w -> w.isNull(com.feige.service.domain.trade.entity.Secondhand::getEscrowState)
+                                        .or().eq(com.feige.service.domain.trade.entity.Secondhand::getEscrowState, -1))
                                 .set(com.feige.service.domain.trade.entity.Secondhand::getEscrowState, 0)
                                 .set(com.feige.service.domain.trade.entity.Secondhand::getUpdateTime, LocalDateTime.now()));
-                        log.info("二手交易担保初始化: orderNum={}", orderNum);
+                        if (affected) {
+                            log.info("二手交易担保初始化: orderNum={}", orderNum);
+                        } else {
+                            log.warn("二手交易担保初始化跳过(escrowState已变更): orderNum={}", orderNum);
+                        }
                     }
                 }
                 case "ADMIRE" -> {
@@ -995,7 +1232,9 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         if (lastR > 0 && lastR + 2 < refundNo.length()) {
             try {
                 return Integer.parseInt(refundNo.substring(lastR + 2));
-            } catch (NumberFormatException ignored) {}
+            } catch (NumberFormatException e) {
+                log.warn("解析退款序号失败, refundNo={}", refundNo, e);
+            }
         }
         return 0;
     }
@@ -1051,6 +1290,7 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         java.time.LocalDateTime todayEnd = todayStart.plusDays(1);
         java.time.LocalDateTime monthStart = today.withDayOfMonth(1).atStartOfDay();
 
+        // P1修复: 统计金额用 BigDecimal 替代 double，防止浮点精度丢失
         // 今日收入 — SUM聚合
         com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<PayRecord> incomeWrapper =
                 new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<PayRecord>()
@@ -1059,10 +1299,11 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                         .ge("create_time", todayStart)
                         .lt("create_time", todayEnd);
         java.util.List<java.util.Map<String, Object>> todayIncomeRows = getBaseMapper().selectMaps(incomeWrapper);
-        double todayIncome = todayIncomeRows.isEmpty() || todayIncomeRows.get(0).get("total") == null
-                ? 0 : ((Number) todayIncomeRows.get(0).get("total")).doubleValue();
-        stats.put("todayIncome", Math.round(todayIncome * 100) / 100.0);
+        BigDecimal todayIncome = todayIncomeRows.isEmpty() || todayIncomeRows.get(0).get("total") == null
+                ? BigDecimal.ZERO : new BigDecimal(todayIncomeRows.get(0).get("total").toString());
+        stats.put("todayIncome", todayIncome.setScale(2, RoundingMode.HALF_UP).toPlainString());
 
+        // P1修复: 统计金额用 BigDecimal 替代 double
         // 今日退款 — SUM聚合
         com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<PayRecord> refundWrapper =
                 new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<PayRecord>()
@@ -1072,15 +1313,16 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                         .ge("update_time", todayStart)
                         .lt("update_time", todayEnd);
         java.util.List<java.util.Map<String, Object>> todayRefundRows = getBaseMapper().selectMaps(refundWrapper);
-        double todayExpense = todayRefundRows.isEmpty() || todayRefundRows.get(0).get("total") == null
-                ? 0 : ((Number) todayRefundRows.get(0).get("total")).doubleValue();
-        stats.put("todayExpense", Math.round(todayExpense * 100) / 100.0);
+        BigDecimal todayExpense = todayRefundRows.isEmpty() || todayRefundRows.get(0).get("total") == null
+                ? BigDecimal.ZERO : new BigDecimal(todayRefundRows.get(0).get("total").toString());
+        stats.put("todayExpense", todayExpense.setScale(2, RoundingMode.HALF_UP).toPlainString());
 
         // 待处理退款数 — COUNT
         long pendingRefunds = count(new LambdaQueryWrapper<PayRecord>()
                 .eq(PayRecord::getPayState, PayState.REFUNDING.getCode()));
         stats.put("pendingRefunds", pendingRefunds);
 
+        // P1修复: 统计金额用 BigDecimal 替代 double
         // 本月总收入 — SUM聚合
         com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<PayRecord> monthWrapper =
                 new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<PayRecord>()
@@ -1088,9 +1330,9 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                         .eq("pay_state", PayState.PAID.getCode())
                         .ge("create_time", monthStart);
         java.util.List<java.util.Map<String, Object>> monthRows = getBaseMapper().selectMaps(monthWrapper);
-        double monthTotal = monthRows.isEmpty() || monthRows.get(0).get("total") == null
-                ? 0 : ((Number) monthRows.get(0).get("total")).doubleValue();
-        stats.put("monthTotal", Math.round(monthTotal * 100) / 100.0);
+        BigDecimal monthTotal = monthRows.isEmpty() || monthRows.get(0).get("total") == null
+                ? BigDecimal.ZERO : new BigDecimal(monthRows.get(0).get("total").toString());
+        stats.put("monthTotal", monthTotal.setScale(2, RoundingMode.HALF_UP).toPlainString());
 
         return stats;
     }

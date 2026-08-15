@@ -161,8 +161,12 @@ import { Picture } from '@element-plus/icons-vue'
 import { bbsConfigApi } from '@/api'
 import ImageUpload from '@/components/ImageUpload.vue'
 import { useI18n } from 'vue-i18n'
+// P2: 使用 Store 替代直接读 localStorage
+import { useAuthStore } from '@/stores'
 
 const { t } = useI18n()
+// P2: 从 Store 获取 schoolId，替代直接读 localStorage
+const authStore = useAuthStore()
 
 // 场景定义
 interface ShareScene {
@@ -269,12 +273,18 @@ const previewTitle = computed(() => {
 const getConfigKey = (scene: string) => `share.config.${scene}`
 
 // 加载配置
+// P0修复: 添加请求序号守卫，防止场景Tab快速切换时慢旧响应覆盖新响应
+let configRequestSeq = 0
 const loadConfig = async () => {
+  const currentSeq = ++configRequestSeq
+  const sceneKey = activeScene.value
   loading.value = true
   try {
-    const schoolId = Number(localStorage.getItem('admin_school_id')) || 0
+    const schoolId = authStore.schoolId
     const data = await bbsConfigApi.list({ schoolId }) as Array<Record<string, unknown>>
-    const configKey = getConfigKey(activeScene.value)
+    // P0修复: 如果用户已切换到其他场景，丢弃这个过期的响应
+    if (currentSeq !== configRequestSeq) return
+    const configKey = getConfigKey(sceneKey)
     const found = data?.find((item: Record<string, unknown>) => item.configKey === configKey)
 
     if (found && found.configValue) {
@@ -291,20 +301,21 @@ const loadConfig = async () => {
       })
     } else {
       // 未找到配置，使用默认值
-      const scene = scenes.find(s => s.key === activeScene.value)
+      const scene = scenes.find(s => s.key === sceneKey)
       if (scene) {
         Object.assign(formData, scene.defaultConfig)
       }
     }
   } catch (e) {
+    if (currentSeq !== configRequestSeq) return
     console.warn('加载分享配置失败', e)
     // 加载失败使用默认值
-    const scene = scenes.find(s => s.key === activeScene.value)
+    const scene = scenes.find(s => s.key === sceneKey)
     if (scene) {
       Object.assign(formData, scene.defaultConfig)
     }
   } finally {
-    loading.value = false
+    if (currentSeq === configRequestSeq) loading.value = false
   }
 }
 
@@ -330,7 +341,7 @@ const handleSave = async () => {
     await bbsConfigApi.save({
       configKey,
       configValue,
-      schoolId: Number(localStorage.getItem('admin_school_id')) || undefined,
+      schoolId: authStore.schoolId || undefined,
       description: `分享配置 - ${activeScene.value}`,
     })
 

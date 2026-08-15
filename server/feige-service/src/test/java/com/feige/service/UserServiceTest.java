@@ -58,7 +58,7 @@ class UserServiceTest {
     void testRefreshToken() {
         if (testUserId == null) testUserId = userService.loginByWechat("test_code_001", "test_app_id").user().getUserId();
         UserService.LoginResult loginResult = userService.loginByWechat("test_code_002", "test_app_id");
-        String newAccessToken = userService.refreshToken(loginResult.refreshToken());
+        String newAccessToken = userService.refreshToken(loginResult.refreshToken()).accessToken();
         assertNotNull(newAccessToken);
         assertTrue(jwtUtils.isValid(newAccessToken));
     }

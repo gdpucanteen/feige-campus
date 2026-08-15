@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div>
     <div class="page-header">
       <h2>{{ t('评分管理') }}</h2>
@@ -15,7 +15,7 @@
         <el-input-number
           v-model="schoolId"
           :min="1"
-          @change="loadData"
+          @change="handleFilter"
         />
       </el-form-item>
       <el-form-item :label="t('分类')">
@@ -24,7 +24,7 @@
           clearable
           :placeholder="t('全部分类')"
           style="width: 160px"
-          @change="loadData"
+          @change="handleFilter"
         >
           <el-option
             v-for="cat in categories"
@@ -112,17 +112,24 @@ import { ElMessage } from 'element-plus'
 import { ratingApi } from '@/api'
 import type { TableRecord } from '@/api'
 import { useI18n } from 'vue-i18n'
+// P2: 使用 Store 替代直接读 localStorage
+import { useAuthStore } from '@/stores'
 
 const { t } = useI18n()
+// P2: 从 Store 获取 schoolId，替代直接读 localStorage
+const authStore = useAuthStore()
 const loading = ref(false)
 const allData = ref<TableRecord[]>([])
 const tableData = computed(() => allData.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
 const page = ref(1)
 const pageSize = ref(20)
-const schoolId = ref(Number(localStorage.getItem('admin_school_id')) || 1)
+const schoolId = ref(authStore.schoolId || 1)
 const categoryId = ref<number | undefined>(undefined)
 const keyword = ref('')
 const categories = ref<TableRecord[]>([])
+
+// P1修复: 筛选/页大小变化时重置到第一页
+const handleFilter = () => { page.value = 1; loadData() }
 
 const loadData = async () => {
   loading.value = true
