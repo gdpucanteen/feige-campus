@@ -399,3 +399,159 @@ groups:
           severity: critical
           team: backend
         isPaused: false
+
+      # ===== 告警 11: MySQL 连接数使用率高 (P3新增) =====
+      - title: "MySQL 连接数使用率高"
+        uid: alert-mysql-conn
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'mysql_global_status_threads_connected / mysql_global_variables_max_connections'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0.8
+        noDataState: NoData
+        execErrState: Error
+        for: 3m
+        annotations:
+          summary: "MySQL 连接使用率超过 80%"
+          description: "当前连接使用率: {{ $values.A }}，阈值 80%。可能需要增加 max_connections。"
+        labels:
+          severity: warning
+          team: backend
+        isPaused: false
+
+      # ===== 告警 12: MySQL 慢查询率过高 (P3新增) =====
+      - title: "MySQL 慢查询率过高"
+        uid: alert-mysql-slow
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'rate(mysql_global_status_slow_queries[5m])'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 1
+        noDataState: NoData
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "MySQL 慢查询率过高"
+          description: "慢查询速率: {{ $values.A }}/s，阈值 1/s。建议检查慢查询日志。"
+        labels:
+          severity: warning
+          team: backend
+        isPaused: false
+
+      # ===== 告警 13: Redis 内存使用率高 (P3新增) =====
+      - title: "Redis 内存使用率高"
+        uid: alert-redis-mem
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'redis_memory_used_bytes / redis_memory_max_bytes'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0.8
+        noDataState: NoData
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "Redis 内存使用率超过 80%"
+          description: "当前内存使用率: {{ $values.A }}，阈值 80%。建议扩容或清理过期 key。"
+        labels:
+          severity: warning
+          team: backend
+        isPaused: false
+
+      # ===== 告警 14: JVM GC 停顿时间过长 (P3新增) =====
+      - title: "JVM GC 停顿时间过长"
+        uid: alert-jvm-gc
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'rate(jvm_gc_pause_seconds_sum[5m])'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0.5
+        noDataState: NoData
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "JVM GC 每秒停顿超过 0.5s"
+          description: "GC 速率: {{ $values.A }}s/s，可能影响吞吐量。建议检查 GC 日志。"
+        labels:
+          severity: warning
+          team: backend
+        isPaused: false

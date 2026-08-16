@@ -112,6 +112,11 @@ public class AIContentModerationService {
      * 通知用户 — INFRA-002修复: 通过 RabbitMQ notification.queue 发送, 由 NotificationConsumer 消费
      */
     private void notifyUser(String userId, String message) {
+        // SVC-AI-MOD-03修复: userId null 检查，避免发送到无效用户
+        if (userId == null || "null".equals(userId) || userId.isEmpty()) {
+            log.warn("notifyUser 跳过: userId 为 null 或空");
+            return;
+        }
         try {
             NotificationMessage notification = NotificationMessage.builder()
                     .type(NotificationMessage.NotificationType.SYSTEM)

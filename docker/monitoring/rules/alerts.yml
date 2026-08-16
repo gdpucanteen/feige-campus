@@ -1,0 +1,159 @@
+# P3: Prometheus 告警规则 (原生 Alerting)
+# 覆盖: 服务可用性 / JVM / MySQL / Redis / 容器 / 主机
+# 补充 Grafana alerting 未覆盖的 MySQL 层面告警
+
+groups:
+  # ===== 服务可用性告警 =====
+  - name: service-availability
+    rules:
+      - alert: FeigeServiceDown
+        expr: up{job="feige-campus"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: ops
+        annotations:
+          summary: "后端服务不可用"
+          description: "Prometheus 无法抓取后端指标 ({{ $labels.instance }})，服务可能已宕机。"
+
+      - alert: RedisDown
+        expr: redis_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: backend
+        annotations:
+          summary: "Redis 不可用"
+          description: "Redis 实例 {{ $labels.addr }} 不可用，缓存和限流功能将受影响。"
+
+      - alert: MySQLDown
+        expr: mysql_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: backend
+        annotations:
+          summary: "MySQL 不可用"
+          description: "MySQL 实例 {{ $labels.addr }} 不可用，数据库操作将全部失败。"
+
+  # ===== JVM 告警 =====
+  - name: jvm-alerts
+    rules:
+      - alert: JvmHeapUsageHigh
+        expr: sum(jvm_memory_used_bytes{area="heap"}) / sum(jvm_memory_max_bytes{area="heap"}) > 0.85
+        for: 5m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: "JVM 堆内存使用率超过 85%"
+          description: "当前使用率: {{ $value | humanizePercentage }}，阈值 85%。"
+
+      - alert: JvmThreadsHigh
+        expr: jvm_threads_states_threads{state="runnable"} > 200
+        for: 5m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: "JVM runnable 线程数超过 200"
+          description: "当前线程数: {{ $value }}，阈值 200。"
+
+      - alert: JvmGcPauseLong
+        expr: rate(jvm_gc_pause_seconds_sum[5m]) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: "JVM GC 停顿时间过长"
+          description: "GC 每秒暂停时间超过 0.5s，可能影响吞吐量。"
+
+  # ===== MySQL 告警 =====
+  - name: mysql-alerts
+    rules:
+      - alert: MySQLTooManyConnections
+        expr: mysql_global_status_threads_connected / mysql_global_variables_max_connections > 0.8
+        for: 3m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: "MySQL 连接数使用率超过 80%"
+          description: "当前连接: {{ $value | humanizePercentage }}，可能需要增加 max_connections。"
+
+      - alert: MySQLSlowQueries
+        expr: rate(mysql_global_status_slow_queries[5m]) > 1
+        for: 5m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: "MySQL 慢查询率过高"
+          description: "慢查询速率: {{ $value }}/s，建议检查慢查询日志。"
+
+      - alert: MySQLReplicationBroken
+        expr: mysql_slave_status_slave_io_running{master_host=~".+"} == 0 or mysql_slave_status_slave_sql_running{master_host=~".+"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          team: backend
+        annotations:
+          summary: "MySQL 主从复制中断"
+          description: "IO 或 SQL 线程已停止，数据不一致风险。"
+
+  # ===== Redis 告警 =====
+  - name: redis-alerts
+    rules:
+      - alert: RedisMemoryUsageHigh
+        expr: redis_memory_used_bytes / redis_memory_max_bytes > 0.8
+        for: 5m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: "Redis 内存使用率超过 80%"
+          description: "当前使用率: {{ $value | humanizePercentage }}，建议扩容或清理过期 key。"
+
+      - alert: RedisConnectedClientsHigh
+        expr: redis_connected_clients > 500
+        for: 5m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: "Redis 连接客户端数过多"
+          description: "当前连接数: {{ $value }}，阈值 500。"
+
+  # ===== 容器 & 主机告警 =====
+  - name: infra-alerts
+    rules:
+      - alert: ContainerRestartFrequent
+        expr: increase(container_restart_total{container_label_com_docker_compose_service=~"feige.*"}[10m]) > 3
+        for: 0s
+        labels:
+          severity: critical
+          team: ops
+        annotations:
+          summary: "容器频繁重启"
+          description: "容器 {{ $labels.container_label_com_docker_compose_service }} 在 10 分钟内重启超过 3 次。"
+
+      - alert: HostCpuHigh
+        expr: 100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 80
+        for: 5m
+        labels:
+          severity: warning
+          team: ops
+        annotations:
+          summary: "主机 CPU 使用率超过 80%"
+          description: "当前 CPU: {{ $value }}%"
+
+      - alert: HostDiskSpaceLow
+        expr: 100 - (node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} * 100) > 85
+        for: 5m
+        labels:
+          severity: warning
+          team: ops
+        annotations:
+          summary: "主机磁盘空间不足"
+          description: "当前使用率: {{ $value }}%，阈值 85%。"

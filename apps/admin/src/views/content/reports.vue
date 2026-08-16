@@ -1,4 +1,4 @@
-﻿<template>
+﻿﻿<template>
   <div>
     <div class="page-header">
       <h2>{{ t('举报管理') }}</h2>
@@ -113,6 +113,7 @@
       v-model:current-page="page"
       v-model:page-size="pageSize"
       :total="total"
+      :page-sizes="[10, 20, 50]"
       layout="total, sizes, prev, pager, next"
       style="margin-top: 16px; justify-content: flex-end"
       @current-change="loadData"

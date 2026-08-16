@@ -53,7 +53,7 @@ class SecondhandControllerTest {
         var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Secondhand>(1, 10);
         when(secondhandService.pageSecondhand(1, 10, 1, null, null, "latest")).thenReturn(page);
 
-        CommonResult<?> result = secondhandController.list(1, 10, null, null, null, "latest", request);
+        CommonResult<?> result = secondhandController.list(1, 10, null, null, null, "latest", null, null, request);
 
         assertEquals(200, result.getCode());
     }
@@ -66,7 +66,7 @@ class SecondhandControllerTest {
         when(secondhandService.getSecondhandDetail("sh001")).thenReturn(item);
         doNothing().when(secondhandService).incrementViewCount("sh001");
 
-        CommonResult<Secondhand> result = secondhandController.detail("sh001");
+        CommonResult<Secondhand> result = secondhandController.detail("sh001", request);
 
         assertEquals(200, result.getCode());
         assertEquals("sh001", result.getData().getId());
@@ -152,7 +152,7 @@ class SecondhandControllerTest {
         var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Secondhand>(1, 10);
         when(secondhandService.pageSecondhand(1, 10, 2, "手机", null, "latest")).thenReturn(page);
 
-        CommonResult<?> result = secondhandController.list(1, 10, 1, "手机", null, "latest", request);
+        CommonResult<?> result = secondhandController.list(1, 10, 1, "手机", null, "latest", null, null, request);
 
         assertEquals(200, result.getCode());
     }
@@ -166,7 +166,7 @@ class SecondhandControllerTest {
         var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Secondhand>(1, 10);
         when(secondhandService.pageSecondhand(1, 10, 1, null, null, "latest")).thenReturn(page);
 
-        CommonResult<?> result = secondhandController.list(1, 10, 1, null, null, "latest", request);
+        CommonResult<?> result = secondhandController.list(1, 10, 1, null, null, "latest", null, null, request);
 
         assertEquals(200, result.getCode());
     }
@@ -192,7 +192,7 @@ class SecondhandControllerTest {
         var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Secondhand>(1, 10);
         when(secondhandService.pageSecondhand(1, 10, 1, null, "数码电子", "latest")).thenReturn(page);
 
-        CommonResult<?> result = secondhandController.list(1, 10, null, null, "数码电子", "latest", request);
+        CommonResult<?> result = secondhandController.list(1, 10, null, null, "数码电子", "latest", null, null, request);
 
         assertEquals(200, result.getCode());
     }

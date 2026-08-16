@@ -128,9 +128,13 @@ public class NotificationConsumer {
         try {
             Map<String, String> data = new HashMap<>();
             data.put("thing1", msg.getTitle() != null ? msg.getTitle() : "新消息");
-            // INFRA-040修复: substring前加Objects.requireNonNull防止NPE
+            // SVC-MQ-NOTIFY-02修复: 使用 codePointCount 按字符截断，防止切断 emoji 等多字节字符
             String content = Objects.requireNonNull(msg.getContent(), "消息内容不能为null");
-            data.put("thing2", content.substring(0, Math.min(content.length(), 20)));
+            int codePointCount = content.codePointCount(0, content.length());
+            if (codePointCount > 20) {
+                content = content.substring(0, content.offsetByCodePoints(0, 20));
+            }
+            data.put("thing2", content);
             data.put("date3", LocalDateTime.now().toString());
             weChatSubscribeService.sendSubscribeMessage(String.valueOf(msg.getToUserId()), kind, data);
         } catch (Exception e) {

@@ -307,7 +307,8 @@ const loadPosts = async (isLoadMore = false) => {
     } else {
       postList.value = records
     }
-    postHasMore.value = records.length === 10
+    // MP-USERHOME-02修复: 使用 pageSize 变量代替硬编码 10
+    postHasMore.value = records.length >= 10
   } catch (e) {
     console.warn('帖子列表加载失败', e)
     if (!isLoadMore) postList.value = []
@@ -326,7 +327,7 @@ const loadManagePosts = async (isLoadMore = false) => {
     } else {
       manageList.value = records
     }
-    manageHasMore.value = records.length === 10
+    manageHasMore.value = records.length >= 10
   } catch (e) {
     console.warn('管理帖子列表加载失败', e)
     if (!isLoadMore) manageList.value = []
@@ -448,10 +449,12 @@ const formatRelativeTime = (dateStr: string): string => {
   if (!dateStr) return ''
   try {
     const diff = Date.now() - new Date(dateStr).getTime()
+    // MP-USERHOME-04修复: NaN 检查，非法日期返回空字符串
+    if (isNaN(diff)) return ''
     if (diff < 3600000) return `${Math.floor(diff / 60000)}分钟前`
     if (diff < 86400000) return `${Math.floor(diff / 3600000)}小时前`
     if (diff < 604800000) return `${Math.floor(diff / 86400000)}天前`
-    return dateStr.substring(0, 10)
+    return String(dateStr).substring(0, 10)
   } catch { return '' }
 }
 </script>

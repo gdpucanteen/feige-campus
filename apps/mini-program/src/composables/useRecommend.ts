@@ -93,8 +93,12 @@ const scoreContent = (
 
   // 5. 时新性加权（72小时半衰期）
   if (content.createTime) {
-    const ageMs = Date.now() - new Date(content.createTime).getTime()
-    score += decay(10, ageMs)
+    const createTime = new Date(content.createTime).getTime()
+    // MP-RECOMMEND-03修复: 检查 NaN，非法日期跳过时新性加权
+    if (!isNaN(createTime)) {
+      const ageMs = Date.now() - createTime
+      score += decay(10, ageMs)
+    }
   }
 
   return score

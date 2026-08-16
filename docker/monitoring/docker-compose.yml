@@ -19,11 +19,13 @@ services:
       - "9090"
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./rules:/etc/prometheus/rules:ro
       - prometheus-data:/prometheus
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.path=/prometheus'
       - '--storage.tsdb.retention.time=30d'
+      - '--web.enable-lifecycle'
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:
@@ -101,6 +103,21 @@ services:
     environment:
       - REDIS_ADDR=redis://host.docker.internal:6379
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - monitor-net
+
+  # ===== MySQL Exporter: MySQL 指标采集 (P3新增) =====
+  # 采集 MySQL 连接数/慢查询/复制状态 指标
+  mysql-exporter:
+    image: prom/mysqld-exporter:v0.16.0
+    container_name: feige-mysql-exporter
+    restart: always
+    expose:
+      - "9104"
+    environment:
+      - DATA_SOURCE_NAME=feige_monitor:monitor_pass@(host.docker.internal:3306)/
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:

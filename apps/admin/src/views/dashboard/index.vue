@@ -325,7 +325,9 @@ const handleExport = () => {
   link.href = URL.createObjectURL(blob)
   link.download = `dashboard_${new Date().toISOString().slice(0, 10)}.csv`
   link.click()
-  URL.revokeObjectURL(link.href)
+  // ADMIN-DASHBOARD-01修复: 延迟释放 URL，确保浏览器下载完成
+  const href = link.href
+  setTimeout(() => URL.revokeObjectURL(href), 1000)
   ElMessage.success(t('admin.dashboard.exportSuccess'))
 }
 

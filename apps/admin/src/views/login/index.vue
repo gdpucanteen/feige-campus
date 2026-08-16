@@ -50,6 +50,7 @@
           size="large"
           class="login-btn"
           :loading="loading"
+          :disabled="!keyLoaded"
           @click="handleLogin"
         >{{ t('登 录') }}</el-button>
       </el-form>
@@ -70,6 +71,7 @@ const router = useRouter()
 const authStore = useAuthStore()
 const formRef = ref<FormInstance>()
 const loading = ref(false)
+const keyLoaded = ref(false) // ADMIN-LOGIN-02修复: 公钥加载完成前禁用登录按钮
 
 const form = reactive({
   username: '',
@@ -85,6 +87,8 @@ onMounted(async () => {
   await authStore.loadPublicKey()
   if (!authStore.publicKey) {
     ElMessage.warning(t('无法获取公钥，请检查后端服务'))
+  } else {
+    keyLoaded.value = true
   }
 })
 

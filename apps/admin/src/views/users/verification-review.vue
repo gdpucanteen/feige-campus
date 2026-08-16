@@ -1,4 +1,4 @@
-﻿<template>
+﻿﻿<template>
   <div>
     <div class="page-header">
       <h2>{{ t('学生认证审核') }}</h2>
@@ -106,7 +106,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi } from '@/api'
 import type { TableRecord } from '@/api'
 import { useI18n } from 'vue-i18n'
@@ -190,6 +190,10 @@ const loadData = async () => {
 }
 
 const handleApprove = async (row: TableRecord) => {
+  // ADMIN-VERIFY-01修复: 添加确认框防止误点击
+  try {
+    await ElMessageBox.confirm(t('确定通过此认证申请吗？'), t('提示'), { type: 'warning' })
+  } catch { return }
   try {
     await adminApi.approveVerification(String(row.id))
     ElMessage.success(t('已通过认证'))
