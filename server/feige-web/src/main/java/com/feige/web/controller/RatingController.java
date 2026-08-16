@@ -14,7 +14,10 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 评分系统控制器 — 迁移自旧系统 RatingController
@@ -66,10 +69,12 @@ public class RatingController {
 
     @Operation(summary = "获取评分对象列表")
     @GetMapping("/object/list")
-    public CommonResult<List<RatingObject>> getObjectList(
+    public CommonResult<Map<String, Object>> getObjectList(
             @RequestParam Integer schoolId,
             @RequestParam(required = false) Long categoryId,
             @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer pageSize,
             HttpServletRequest request) {
         // Bug修复: schoolId从JWT校验，防止跨校数据访问
         Object jwtSchoolId = request.getAttribute("schoolId");
@@ -77,7 +82,20 @@ public class RatingController {
             throw new com.feige.common.exception.BusinessException(
                     com.feige.common.result.ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
         }
-        return CommonResult.ok(ratingService.getObjectList(schoolId, categoryId, keyword));
+        // FIX-BUG-03修复: 支持服务端分页，兼容旧版无分页参数的调用
+        if (page != null && pageSize != null) {
+            Page<RatingObject> p = ratingService.getObjectListPage(schoolId, categoryId, keyword, page, pageSize);
+            Map<String, Object> result = new HashMap<>();
+            result.put("list", p.getRecords());
+            result.put("total", p.getTotal());
+            return CommonResult.ok(result);
+        }
+        // 无分页参数时返回全量列表（兼容旧版前端）
+        List<RatingObject> list = ratingService.getObjectList(schoolId, categoryId, keyword);
+        Map<String, Object> legacyResult = new HashMap<>();
+        legacyResult.put("list", list);
+        legacyResult.put("total", list.size());
+        return CommonResult.ok(legacyResult);
     }
 
     @Operation(summary = "获取评分对象详情")

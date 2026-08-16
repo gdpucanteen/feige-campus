@@ -1,6 +1,7 @@
 package com.feige.service.domain.rating.service;
 
 import com.baomidou.mybatisplus.extension.service.IService;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.feige.service.domain.rating.entity.RatingCategory;
 import com.feige.service.domain.rating.entity.RatingObject;
 import com.feige.service.domain.social.entity.UserRating;
@@ -35,6 +36,11 @@ public interface RatingService extends IService<RatingCategory> {
      * 获取评分对象列表
      */
     List<RatingObject> getObjectList(Integer schoolId, Long categoryId, String keyword);
+
+    /**
+     * FIX-BUG-03修复: 获取评分对象列表（分页）
+     */
+    Page<RatingObject> getObjectListPage(Integer schoolId, Long categoryId, String keyword, int page, int pageSize);
 
     /**
      * 获取评分对象详情（含浏览量+1）

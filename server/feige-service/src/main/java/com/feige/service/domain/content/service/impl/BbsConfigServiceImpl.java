@@ -11,8 +11,10 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.Base64;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -122,6 +124,11 @@ public class BbsConfigServiceImpl extends ServiceImpl<BbsConfigMapper, BbsConfig
 
     @Override
     public BbsConfig saveOrUpdateConfig(String configKey, String configValue, Long schoolId, String description) {
+        // FIX-BUG-02修复: 检测 configValue 中的 enc: 前缀并解码
+        // 前端 ADMIN-CONFIG-01 修复中使用 btoa(unescape(encodeURIComponent(key))) 对 API Key 进行 Base64 编码
+        // 后端在保存前需要解码，确保数据库存储的是明文
+        configValue = decodeEncryptedFields(configValue);
+        
         Long actualSchoolId = schoolId != null ? schoolId : 0;
         
         BbsConfig existing = getOne(new LambdaQueryWrapper<BbsConfig>()
@@ -175,6 +182,47 @@ public class BbsConfigServiceImpl extends ServiceImpl<BbsConfigMapper, BbsConfig
         return result;
     }
     
+    /**
+     * FIX-BUG-02修复: 检测 configValue JSON 中带有 enc: 前缀的敏感字段并解码
+     * 前端使用 btoa(unescape(encodeURIComponent(key))) 编码，等价于 Java 的 Base64.getDecoder().decode(key) 后转 UTF-8
+     * 目前检测的敏感字段: aiApiKey
+     *
+     * @param configValue 原始配置值(JSON 字符串)
+     * @return 解码后的配置值(JSON 字符串)，如果没有 enc: 前缀则原样返回
+     */
+    private String decodeEncryptedFields(String configValue) {
+        if (configValue == null || configValue.isEmpty() || !configValue.contains("enc:")) {
+            return configValue;
+        }
+        try {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> configMap = objectMapper.readValue(configValue, new TypeReference<Map<String, Object>>() {});
+            boolean modified = false;
+            String[] sensitiveKeys = {"aiApiKey", "apiSecret", "secretKey", "privateKey"};
+            for (String key : sensitiveKeys) {
+                Object val = configMap.get(key);
+                if (val instanceof String strVal && strVal.startsWith("enc:")) {
+                    String encoded = strVal.substring(4); // 去掉 "enc:" 前缀
+                    try {
+                        byte[] decodedBytes = Base64.getDecoder().decode(encoded);
+                        String decoded = new String(decodedBytes, StandardCharsets.UTF_8);
+                        configMap.put(key, decoded);
+                        modified = true;
+                        log.info("敏感字段已解码: key={}", key);
+                    } catch (IllegalArgumentException e) {
+                        log.warn("敏感字段 Base64 解码失败，保持原值: key={}, err={}", key, e.getMessage());
+                    }
+                }
+            }
+            if (modified) {
+                return objectMapper.writeValueAsString(configMap);
+            }
+        } catch (Exception e) {
+            log.warn("配置解码处理失败，使用原始值: err={}", e.getMessage());
+        }
+        return configValue;
+    }
+
     private Object parseJsonConfig(String value) {
         if (value == null || value.isEmpty()) return null;
         try {

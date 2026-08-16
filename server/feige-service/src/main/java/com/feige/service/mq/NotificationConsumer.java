@@ -130,6 +130,10 @@ public class NotificationConsumer {
             data.put("thing1", msg.getTitle() != null ? msg.getTitle() : "新消息");
             // SVC-MQ-NOTIFY-02修复: 使用 codePointCount 按字符截断，防止切断 emoji 等多字节字符
             String content = Objects.requireNonNull(msg.getContent(), "消息内容不能为null");
+            // FIX-BUG-06修复: 空字符串保护 — 微信模板消息 thing2 为空会导致发送失败
+            if (content.isEmpty()) {
+                content = " ";
+            }
             int codePointCount = content.codePointCount(0, content.length());
             if (codePointCount > 20) {
                 content = content.substring(0, content.offsetByCodePoints(0, 20));

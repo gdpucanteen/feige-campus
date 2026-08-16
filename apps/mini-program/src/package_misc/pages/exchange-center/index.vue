@@ -71,8 +71,8 @@ useLoad(async () => {
   await loadData()
 })
 
-const loadData = async (isLoadMore = false) => {
-  if (!isLoadMore) {
+const loadData = async (mode: boolean | 'refresh' = false) => {
+  if (mode === false) {
     page.value = 1
     loading.value = true
     hasMore.value = true
@@ -85,9 +85,11 @@ const loadData = async (isLoadMore = false) => {
     ])
     myScore.value = typeof scoreRes === 'number' ? scoreRes : 0
     const list = itemsRes?.list || []
-    if (isLoadMore) {
+    if (mode === true) {
+      // 加载更多：追加到列表末尾
       itemList.value = [...itemList.value, ...list]
     } else {
+      // 初始加载或刷新当前页：替换列表
       itemList.value = list
     }
     hasMore.value = list.length >= pageSize
@@ -111,7 +113,8 @@ const handleRedeem = (item: ExchangeItem) => {
           Taro.hideLoading()
           Taro.showToast({ title: t('兑换成功'), icon: 'success' })
           // MP-EXCHANGE-01修复: 重新拉取积分和列表，而非乐观更新
-          await loadData()
+          // FIX-BUG-05修复: 保持当前页而非跳回第一页
+          await loadData('refresh')
         } catch (e: unknown) {
           Taro.hideLoading()
           Taro.showToast({ title: (e as Error)?.message || t('兑换失败'), icon: 'none' })

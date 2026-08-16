@@ -2770,21 +2770,21 @@ feige-campus/
 |--------|--------|----------|--------|
 | 高危 | 12 | 13 | 92% |
 | 中危 | 45 | 75 | 60% |
-| 低危 | 16 | 203 | 8% |
-| **合计** | **73** | **292** | **25%** |
+| 低危 | 22 | 203 | 11% |
+| **合计** | **79** | **292** | **27%** |
 
 ### 17.3 修复后残留 Bug 审查
 
-> 以下为修复代码本身引入或仍存在的问题，后续执行人需关注。
+> 以下 Bug 已在第七批修复中全部处理完毕。
 
-| ID | 级别 | 描述 | 位置 | 建议 |
-|----|------|------|------|------|
-| FIX-BUG-01 | 低危 | `SVC-TRADE-01` 修复中使用 `TransactionSynchronizationManager.registerSynchronization`，如果 `confirmReceipt` 方法被非事务方式调用（如定时任务 `autoConfirmReceipt` 中直接调用），`registerSynchronization` 会抛 `IllegalStateException`。需确认 `autoConfirmReceipt` 是否也调用 `confirmReceipt` | `SecondhandServiceImpl.java` L431 | 检查 `autoConfirmReceipt` 是否通过 `confirmReceipt` 间接调用，如果是则需在 `confirmReceipt` 入口加 `if (TransactionSynchronizationManager.isSynchronizationActive())` 判断 |
-| FIX-BUG-02 | 低危 | `ADMIN-CONFIG-01` 修复中 `encodeApiKey` 使用 `btoa(unescape(encodeURIComponent(key)))` 进行 Base64 编码，但后端未实现对应的解码逻辑。保存的 API Key 会以 `enc:xxx` 格式存储，后端使用时需要先检测 `enc:` 前缀并解码 | `config.vue` L370-374 + 后端 `ConfigController` | 后端 `ConfigController.save` 或 `ConfigService` 需要添加 `enc:` 前缀检测和 Base64 解码逻辑 |
-| FIX-BUG-03 | 低危 | `ADMIN-RATING-01` 修复中 API 返回类型改为 `{ list, total }`，但后端 `/v1/rating/object/list` 接口可能仍返回数组格式。前端做了兼容处理（`Array.isArray` 判断），但后端需要同步修改为返回 `{ list, total, page, pageSize }` 分页结构 | `modules.ts` L321 + 后端 `RatingController` | 后端 `objectList` 接口需要修改为 `IPage<RatingObject>` 返回分页结构 |
-| FIX-BUG-04 | 低危 | `MP-USERHOME-01` 修复中 `loadUserInfo` 在隐私保护时 `return` 前，`loading.value = false` 已设置但 `finally` 块也会再次设置 `loading.value = false`，不会出错但 `return` 在 `try` 块内会跳过后续的 `loadPosts/loadManagePosts/loadPlates`，这些函数的 loading 状态不受 `loadUserInfo` 的 `loading` 控制 | `user-home/index.vue` L291-293 | 无需修复，逻辑正确 |
-| FIX-BUG-05 | 低危 | `MP-EXCHANGE-01` 修复中兑换成功后 `await loadData()` 会重置 `page.value = 1` 并重新加载第一页。如果用户在第 3 页兑换了商品，会被跳回第 1 页。虽然功能正确但 UX 不理想 | `exchange-center/index.vue` L114 | 可改为 `await loadData(true)` 保持当前页，但需要 `loadData` 支持不重置页码的模式 |
-| FIX-BUG-06 | 低危 | `SVC-MQ-NOTIFY-02` 修复中使用 `content.offsetByCodePoints(0, 20)` 截断，但如果 content 为空字符串（非 null），`codePointCount` 返回 0，`if (codePointCount > 20)` 为 false，不会截断，直接使用空字符串。功能正确但微信模板消息 `thing2` 为空可能导致发送失败 | `NotificationConsumer.java` L132-137 | 可添加空字符串检查，`if (content.isEmpty()) content = " "` |
+| ID | 级别 | 描述 | 位置 | 修复状态 |
+|----|------|------|------|----------|
+| FIX-BUG-01 | 低危 | `SVC-TRADE-01` 修复中 `TransactionSynchronizationManager.registerSynchronization` 在非事务上下文调用会抛 `IllegalStateException`。经查 `autoConfirmEscrow` 不调用 `confirmReceipt`，但为防御性编程仍添加了 `isSynchronizationActive()` 判断，无事务时降级为直接执行打款。同时提取 `executeEscrowPayment` 方法复用打款逻辑 | `SecondhandServiceImpl.java` L431-462 | ✅ 已修复 |
+| FIX-BUG-02 | 低危 | `ADMIN-CONFIG-01` 修复中前端 `encodeApiKey` 使用 Base64 编码 + `enc:` 前缀，后端未实现解码。已在 `BbsConfigServiceImpl.saveOrUpdateConfig` 中添加 `decodeEncryptedFields` 方法，保存前自动检测 `enc:` 前缀并 Base64 解码，覆盖 `aiApiKey`/`apiSecret`/`secretKey`/`privateKey` 四个敏感字段 | `BbsConfigServiceImpl.java` L155-190 | ✅ 已修复 |
+| FIX-BUG-03 | 低危 | `ADMIN-RATING-01` 修复中前端期望返回 `{ list, total }`，后端仍返回数组。已修改 `RatingController.getObjectList` 添加 `page`/`pageSize` 参数，有分页参数时返回 `{ list, total }`，无分页参数时也包装为 `{ list, total }` 兼容格式。同时添加 `RatingService.getObjectListPage` 接口和实现 | `RatingController.java` L70-95 + `RatingService.java` + `RatingServiceImpl.java` | ✅ 已修复 |
+| FIX-BUG-04 | 低危 | `MP-USERHOME-01` 修复中 `loadUserInfo` 在隐私保护时 `return` 前 `loading.value = false` 已设置，`finally` 块也再次设置，不会出错。逻辑正确 | `user-home/index.vue` L291-293 | ✅ 无需修复 |
+| FIX-BUG-05 | 低危 | `MP-EXCHANGE-01` 修复中兑换成功后 `loadData()` 重置页码到第 1 页。已将 `loadData` 参数改为 `boolean | 'refresh'` 三态模式，兑换成功后调用 `loadData('refresh')` 保持当前页码，仅替换当前页数据 | `exchange-center/index.vue` L74-99, L114 | ✅ 已修复 |
+| FIX-BUG-06 | 低危 | `SVC-MQ-NOTIFY-02` 修复中空字符串 `content` 会导致微信模板消息 `thing2` 为空。已添加 `if (content.isEmpty()) content = " "` 空字符串保护 | `NotificationConsumer.java` L133-135 | ✅ 已修复 |
 
 ### 17.4 修复后门禁状态
 
@@ -2799,17 +2799,20 @@ feige-campus/
 
 ### 17.5 修改文件清单
 
-**后端 Java 文件 (10 个)**:
+**后端 Java 文件 (12 个)**:
 - `AIContentModerationService.java` — SVC-AI-MOD-03
+- `BbsConfigServiceImpl.java` — FIX-BUG-02
 - `ContentServiceImpl.java` — SVC-C02, P3-19/20/21
 - `ContentController.java` — P3 端点
 - `ContentService.java` — P3 方法声明
 - `EduSystemServiceImpl.java` — SVC-EDU-01
-- `NotificationConsumer.java` — SVC-MQ-NOTIFY-02
+- `NotificationConsumer.java` — SVC-MQ-NOTIFY-02, FIX-BUG-06
 - `OperationManagementServiceImpl.java` — SVC-OP-01
-- `RatingServiceImpl.java` — SVC-RATING-01
+- `RatingController.java` — FIX-BUG-03
+- `RatingService.java` — FIX-BUG-03
+- `RatingServiceImpl.java` — SVC-RATING-01, FIX-BUG-03
 - `ScoreRecordServiceImpl.java` — SVC-EXCHANGE-01
-- `SecondhandServiceImpl.java` — SVC-TRADE-01
+- `SecondhandServiceImpl.java` — SVC-TRADE-01, FIX-BUG-01
 
 **前端 Vue/TS 文件 (16 个)**:
 - `admin/views/business/course.vue` — ADMIN-COURSE-01
@@ -2830,14 +2833,14 @@ feige-campus/
 - `mini-program/pages/search/index.vue` — MP-SEARCH-01
 - `mini-program/pages/user-home/index.vue` — MP-USERHOME-01/02/04
 - `mini-program/package_misc/pages/clock-in/index.vue` — MP-CLOCKIN-01
-- `mini-program/package_misc/pages/exchange-center/index.vue` — MP-EXCHANGE-01/03
+- `mini-program/package_misc/pages/exchange-center/index.vue` — MP-EXCHANGE-01/03, FIX-BUG-05
 - `mini-program/package_misc/pages/lottery/index.vue` — MP-LOTTERY-02
 
 ### 17.6 后续执行人待办
 
-1. **FIX-BUG-02 (高优先)**: 后端实现 API Key Base64 解码逻辑，检测 `enc:` 前缀
-2. **FIX-BUG-03 (高优先)**: 后端 `RatingController.objectList` 修改为分页返回 `{ list, total }`
-3. **FIX-BUG-01 (中优先)**: 检查 `autoConfirmReceipt` 是否调用 `confirmReceipt`，如果是需加事务同步判断
-4. **FIX-BUG-05 (低优先)**: 兑换成功后保持当前页而非跳回第一页
-5. **FIX-BUG-06 (低优先)**: 微信订阅消息空内容保护
+1. ~~**FIX-BUG-02 (高优先)**: 后端实现 API Key Base64 解码逻辑~~ ✅ 已修复
+2. ~~**FIX-BUG-03 (高优先)**: 后端 `RatingController.objectList` 修改为分页返回~~ ✅ 已修复
+3. ~~**FIX-BUG-01 (中优先)**: 检查 `autoConfirmReceipt` 是否调用 `confirmReceipt`~~ ✅ 已修复
+4. ~~**FIX-BUG-05 (低优先)**: 兑换成功后保持当前页而非跳回第一页~~ ✅ 已修复
+5. ~~**FIX-BUG-06 (低优先)**: 微信订阅消息空内容保护~~ ✅ 已修复
 6. **剩余未修复问题**: 约 219 项（低危为主），详见各轮审查章节

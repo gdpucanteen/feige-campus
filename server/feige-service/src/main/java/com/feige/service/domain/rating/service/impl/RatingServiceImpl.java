@@ -2,6 +2,7 @@ package com.feige.service.domain.rating.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
@@ -89,6 +90,20 @@ public class RatingServiceImpl extends ServiceImpl<RatingCategoryMapper, RatingC
         if (StringUtils.hasText(keyword)) wrapper.like(RatingObject::getObjectName, keyword);
         wrapper.orderByDesc(RatingObject::getRatingCount);
         return ratingObjectMapper.selectList(wrapper);
+    }
+
+    /**
+     * FIX-BUG-03修复: 分页查询评分对象列表
+     */
+    @Override
+    public Page<RatingObject> getObjectListPage(Integer schoolId, Long categoryId, String keyword, int page, int pageSize) {
+        LambdaQueryWrapper<RatingObject> wrapper = new LambdaQueryWrapper<RatingObject>()
+                .eq(RatingObject::getSchoolId, schoolId)
+                .eq(RatingObject::getStatus, 1);
+        if (categoryId != null) wrapper.eq(RatingObject::getCategoryId, categoryId);
+        if (StringUtils.hasText(keyword)) wrapper.like(RatingObject::getObjectName, keyword);
+        wrapper.orderByDesc(RatingObject::getRatingCount);
+        return ratingObjectMapper.selectPage(new Page<>(page, pageSize), wrapper);
     }
 
     @Override
