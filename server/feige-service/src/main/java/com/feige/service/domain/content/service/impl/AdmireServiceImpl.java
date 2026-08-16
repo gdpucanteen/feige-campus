@@ -9,6 +9,8 @@ import com.feige.service.domain.content.service.AdmireService;
 import com.feige.service.domain.content.service.ContentService;
 import com.feige.service.domain.social.service.ScoreRecordService;
 import com.feige.service.domain.user.service.UserLevelService;
+import com.feige.service.mq.MessageProducer;
+import com.feige.service.mq.NotificationMessage;
 import com.feige.common.utils.IdUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -34,6 +36,7 @@ public class AdmireServiceImpl extends ServiceImpl<AdmireMapper, Admire> impleme
     private final ContentService contentService; // P2-11: 点赞时查询帖子作者
     private final UserLevelService userLevelService; // P2-11: 成长值
     private final ScoreRecordService scoreRecordService; // P2-13: 创作激励
+    private final MessageProducer messageProducer; // P0-1: 点赞通知接线
 
     /**
      * B2修复: 根据 isContent 值构建 Redis key 前缀
@@ -87,15 +90,25 @@ public class AdmireServiceImpl extends ServiceImpl<AdmireMapper, Admire> impleme
             save(admire);
 
             // P2-11/P2-13: 点赞帖子时给作者增加成长值(被赞+1)和积分(actionType=3 → 2分)
+            // P0-1: 同时发送点赞通知给帖子作者
             if (isContent == 1) {
                 try {
                     Content content = contentService.getById(targetId);
                     if (content != null && !content.getUserId().equals(userId)) {
                         userLevelService.addGrowth(content.getUserId(), 1, "liked", 1);
                         scoreRecordService.addScore(content.getUserId(), 3, targetId, 2);
+                        // P0-1: 发送点赞通知
+                        messageProducer.sendNotification(NotificationMessage.builder()
+                                .type(NotificationMessage.NotificationType.LIKE)
+                                .toUserId(content.getUserId())
+                                .fromUserId(userId)
+                                .title("你的帖子收到了一个赞")
+                                .content(content.getTitle() != null && content.getTitle().length() > 100 ? content.getTitle().substring(0, 100) : content.getTitle())
+                                .bizId(targetId)
+                                .build());
                     }
                 } catch (Exception e) {
-                    log.warn("点赞成长值/积分发放失败: targetId={}, error={}", targetId, e.getMessage());
+                    log.warn("点赞成长值/积分/通知发送失败: targetId={}, error={}", targetId, e.getMessage());
                 }
             }
         }

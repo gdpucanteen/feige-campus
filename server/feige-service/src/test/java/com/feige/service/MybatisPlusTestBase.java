@@ -104,6 +104,12 @@ public abstract class MybatisPlusTestBase {
             // 补充实体 — 第五批覆盖率提升测试(AIToken/ExamineQuestion/PaymentCompensation/SubscriptionLog等)
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.ai.entity.AIToken.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.ai.entity.ExamineQuestion.class);
+            // P2/P3 补充实体 — 成长体系/勋章/话题
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.user.entity.UserLevel.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.user.entity.Badge.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.user.entity.UserBadge.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.content.entity.Topic.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.content.entity.TopicSubscribe.class);
 
             initialized = true;
         }
