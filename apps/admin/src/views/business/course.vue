@@ -1,4 +1,4 @@
-﻿<template>
+﻿﻿<template>
   <div>
     <div class="page-header">
       <h2>{{ t('课程管理') }}</h2>
@@ -121,12 +121,25 @@ const onPageChange = () => {
 }
 
 const handleBeforeUpload = async (file: File) => {
+  // ADMIN-COURSE-01修复: 添加文件校验和完整异常捕获
+  const isValidType = file.name.endsWith('.xlsx') || file.name.endsWith('.xls')
+  if (!isValidType) {
+    ElMessage.error(t('仅支持 .xlsx 和 .xls 格式'))
+    return false
+  }
+  // 文件大小限制 10MB
+  if (file.size > 10 * 1024 * 1024) {
+    ElMessage.error(t('文件大小不能超过10MB'))
+    return false
+  }
   try {
     await courseImportApi.importExcel(file)
     ElMessage.success(t('导入成功'))
     loadData()
-  } catch {
-    ElMessage.error(t('导入失败'))
+  } catch (e: unknown) {
+    // ADMIN-COURSE-01修复: 捕获并展示具体错误信息
+    const errorMsg = e instanceof Error ? e.message : String(e)
+    ElMessage.error(t('导入失败') + ': ' + errorMsg)
   }
   return false // 阻止默认上传行为
 }

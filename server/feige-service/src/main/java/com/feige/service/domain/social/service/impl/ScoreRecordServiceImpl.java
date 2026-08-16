@@ -15,6 +15,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
@@ -153,7 +154,8 @@ public class ScoreRecordServiceImpl extends ServiceImpl<ScoreRecordMapper, Score
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    // SVC-EXCHANGE-01修复: 明确事务传播级别为 REQUIRED，确保库存与积分在同一事务内一致
+    @Transactional(propagation = Propagation.REQUIRED, rollbackFor = Exception.class)
     public void redeemScore(String userId, int points, String description) {
         if (points <= 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "兑换积分必须大于0");

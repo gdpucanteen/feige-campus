@@ -44,12 +44,14 @@ class UserLevelServiceUnitTest extends MybatisPlusTestBase {
     @Mock private UserLevelMapper userLevelMapper;
     @Mock private BadgeMapper badgeMapper;
     @Mock private UserBadgeMapper userBadgeMapper;
+    @Mock private org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
+    @Mock private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     private UserLevelServiceImpl userLevelService;
 
     @BeforeEach
     void setUp() {
-        userLevelService = spy(new UserLevelServiceImpl(badgeMapper, userBadgeMapper));
+        userLevelService = spy(new UserLevelServiceImpl(badgeMapper, userBadgeMapper, redisTemplate, objectMapper));
         ReflectionTestUtils.setField(userLevelService, "baseMapper", userLevelMapper);
     }
 
@@ -229,13 +231,15 @@ class UserLevelServiceUnitTest extends MybatisPlusTestBase {
         activeBadge.setConditionValue(10);
         activeBadge.setState(0);
 
+        // checkAndAwardBadges 调用 4 次 autoAwardByCondition, 只有 post_count 有满足的勋章
         when(badgeMapper.selectList(any())).thenReturn(List.of(activeBadge));
         when(userBadgeMapper.selectCount(any())).thenReturn(0L);
+        when(userBadgeMapper.insert(any(UserBadge.class))).thenReturn(1);
 
         userLevelService.checkAndAwardBadges("u-badge");
 
         // 验证勋章被插入
-        verify(userBadgeMapper, times(1)).insert(argThat((UserBadge ub) ->
+        verify(userBadgeMapper, atLeastOnce()).insert(argThat((UserBadge ub) ->
                 ub.getUserId().equals("u-badge") &&
                 ub.getBadgeId().equals("badge-active")));
     }

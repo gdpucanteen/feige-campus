@@ -1,4 +1,4 @@
-﻿<template>
+﻿﻿<template>
   <div>
     <div class="page-header">
       <h2>{{ t('评分管理') }}</h2>
@@ -91,22 +91,24 @@
       </el-table-column>
     </el-table>
     <el-empty
-      v-if="!loading && allData.length === 0"
+      v-if="!loading && tableData.length === 0"
       :description="t('暂无评分数据')"
     />
-    <!-- A15修复: 添加分页（客户端分页） -->
+    <!-- ADMIN-RATING-01修复: 改为服务端分页 -->
     <el-pagination
       v-model:current-page="page"
       v-model:page-size="pageSize"
-      :total="allData.length"
+      :total="total"
       :page-sizes="[10, 20, 50]"
       layout="total, sizes, prev, pager, next"
       style="margin-top: 16px; justify-content: flex-end"
+      @current-change="loadData"
+      @size-change="handlePageSizeChange"
     />
   </div>
 </template>
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { ratingApi } from '@/api'
@@ -119,8 +121,8 @@ const { t } = useI18n()
 // P2: 从 Store 获取 schoolId，替代直接读 localStorage
 const authStore = useAuthStore()
 const loading = ref(false)
-const allData = ref<TableRecord[]>([])
-const tableData = computed(() => allData.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
+const tableData = ref<TableRecord[]>([])
+const total = ref(0)
 const page = ref(1)
 const pageSize = ref(20)
 const schoolId = ref(authStore.schoolId || 1)
@@ -130,6 +132,7 @@ const categories = ref<TableRecord[]>([])
 
 // P1修复: 筛选/页大小变化时重置到第一页
 const handleFilter = () => { page.value = 1; loadData() }
+const handlePageSizeChange = () => { page.value = 1; loadData() }
 
 const loadData = async () => {
   loading.value = true
@@ -138,9 +141,16 @@ const loadData = async () => {
     if (categories.value.length === 0) {
       categories.value = (await ratingApi.categoryList(schoolId.value)) as TableRecord[] || []
     }
-    const res = await ratingApi.objectList({ schoolId: schoolId.value, categoryId: categoryId.value, keyword: keyword.value || undefined })
-    allData.value = res as TableRecord[] || []
-    page.value = 1
+    const res = await ratingApi.objectList({ schoolId: schoolId.value, categoryId: categoryId.value, keyword: keyword.value || undefined, page: page.value, pageSize: pageSize.value })
+    const data = res as { list: TableRecord[]; total: number } | TableRecord[]
+    // 兼容旧版返回数组格式
+    if (Array.isArray(data)) {
+      tableData.value = data
+      total.value = data.length
+    } else {
+      tableData.value = data.list || []
+      total.value = data.total || 0
+    }
   } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
 }
 

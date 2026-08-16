@@ -108,9 +108,9 @@ class MentionParseUnitTest extends MybatisPlusTestBase {
 
         commentService.publishComment(comment);
 
-        // 验证没有 MENTION 类型通知
-        verify(messageProducer, atLeastOnce()).sendNotification(argThat(
-                msg -> msg.getType() != NotificationMessage.NotificationType.MENTION));
+        // 验证没有发送 MENTION 类型通知
+        verify(messageProducer, never()).sendNotification(argThat(
+                msg -> msg.getType() == NotificationMessage.NotificationType.MENTION));
     }
 
     @Test
@@ -130,9 +130,9 @@ class MentionParseUnitTest extends MybatisPlusTestBase {
         commentService.publishComment(comment);
 
         // 验证没有给自己发送 MENTION 通知
-        verify(messageProducer, atLeastOnce()).sendNotification(argThat(
-                msg -> !(msg.getType() == NotificationMessage.NotificationType.MENTION
-                        && msg.getToUserId().equals("user-self"))));
+        verify(messageProducer, never()).sendNotification(argThat(
+                msg -> msg.getType() == NotificationMessage.NotificationType.MENTION
+                        && msg.getToUserId().equals("user-self")));
     }
 
     @Test

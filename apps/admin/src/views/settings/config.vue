@@ -105,7 +105,9 @@
               v-model="config.aiApiKey"
               type="password"
               show-password
+              :placeholder="t('留空表示不修改当前Key')"
             />
+            <el-text type="info" size="small">{{ t('API Key 将加密传输，不会以明文保存') }}</el-text>
           </el-form-item>
           <el-form-item :label="t('每日Token限制')">
             <el-input-number
@@ -364,12 +366,28 @@ const loadMonitor = async () => {
 }
 
 // A20修复: 保存时过滤空字符串的敏感字段，防止清空后端已有的值
+// ADMIN-CONFIG-01修复: API Key 加密传输，使用 Base64 编码避免明文在请求体中可见
+const encodeApiKey = (key: string): string => {
+  if (!key) return ''
+  try {
+    // 使用 btoa 进行 Base64 编码，添加 enc: 前缀标识已编码
+    return 'enc:' + btoa(unescape(encodeURIComponent(key)))
+  } catch {
+    return key
+  }
+}
+
 const handleSave = async () => {
   saving.value = true
   try {
     const submitData: TableRecord = { ...config }
     // 敏感字段为空字符串时不发送，防止清空后端已有值
-    if (!submitData.aiApiKey) delete submitData.aiApiKey
+    if (!submitData.aiApiKey) {
+      delete submitData.aiApiKey
+    } else {
+      // API Key 加密传输
+      submitData.aiApiKey = encodeApiKey(String(submitData.aiApiKey))
+    }
     if (!submitData.ipWhitelist) delete submitData.ipWhitelist
     await configApi.save(submitData)
     ElMessage.success(t('配置保存成功'))

@@ -7,11 +7,14 @@ import com.feige.service.domain.content.entity.Topic;
 import com.feige.service.domain.content.entity.TopicSubscribe;
 import com.feige.service.domain.content.mapper.TopicMapper;
 import com.feige.service.domain.content.mapper.TopicSubscribeMapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -26,6 +29,8 @@ import java.util.List;
 public class TopicService extends ServiceImpl<TopicMapper, Topic> {
 
     private final TopicSubscribeMapper topicSubscribeMapper;
+    private final StringRedisTemplate redisTemplate;
+    private final ObjectMapper objectMapper;
 
     /**
      * 获取或创建话题（按名称）
@@ -59,6 +64,8 @@ public class TopicService extends ServiceImpl<TopicMapper, Topic> {
         update(new LambdaUpdateWrapper<Topic>()
                 .eq(Topic::getId, topic.getId())
                 .setSql("post_count = post_count + 1"));
+        // 清除热门话题缓存
+        redisTemplate.delete("feige:topic:hot:10");
     }
 
     /**
@@ -76,6 +83,8 @@ public class TopicService extends ServiceImpl<TopicMapper, Topic> {
             update(new LambdaUpdateWrapper<Topic>()
                     .eq(Topic::getId, topicId)
                     .setSql("subscribe_count = GREATEST(0, subscribe_count - 1)"));
+            // 清除热门话题缓存
+            redisTemplate.delete("feige:topic:hot:10");
             return false;
         } else {
             TopicSubscribe sub = new TopicSubscribe();
@@ -87,6 +96,8 @@ public class TopicService extends ServiceImpl<TopicMapper, Topic> {
             update(new LambdaUpdateWrapper<Topic>()
                     .eq(Topic::getId, topicId)
                     .setSql("subscribe_count = subscribe_count + 1"));
+            // 清除热门话题缓存
+            redisTemplate.delete("feige:topic:hot:10");
             return true;
         }
     }
@@ -103,23 +114,57 @@ public class TopicService extends ServiceImpl<TopicMapper, Topic> {
     }
 
     /**
-     * 获取热门话题
+     * 获取热门话题 (Redis 缓存 10 分钟)
      */
+    @SuppressWarnings("unchecked")
     public List<Topic> getHotTopics(int limit) {
-        return list(new LambdaQueryWrapper<Topic>()
+        String cacheKey = "feige:topic:hot:" + limit;
+        try {
+            String cached = redisTemplate.opsForValue().get(cacheKey);
+            if (cached != null) {
+                return objectMapper.readValue(cached, List.class);
+            }
+        } catch (Exception e) {
+            log.warn("读取热门话题缓存失败: {}", e.getMessage());
+        }
+        List<Topic> topics = list(new LambdaQueryWrapper<Topic>()
                 .eq(Topic::getState, 0)
                 .orderByDesc(Topic::getPostCount)
                 .last("LIMIT " + limit));
+        try {
+            redisTemplate.opsForValue().set(cacheKey,
+                    objectMapper.writeValueAsString(topics), Duration.ofMinutes(10));
+        } catch (Exception e) {
+            log.warn("写入热门话题缓存失败: {}", e.getMessage());
+        }
+        return topics;
     }
 
     /**
-     * 获取官方话题
+     * 获取官方话题 (Redis 缓存 30 分钟)
      */
+    @SuppressWarnings("unchecked")
     public List<Topic> getOfficialTopics() {
-        return list(new LambdaQueryWrapper<Topic>()
+        String cacheKey = "feige:topic:official";
+        try {
+            String cached = redisTemplate.opsForValue().get(cacheKey);
+            if (cached != null) {
+                return objectMapper.readValue(cached, List.class);
+            }
+        } catch (Exception e) {
+            log.warn("读取官方话题缓存失败: {}", e.getMessage());
+        }
+        List<Topic> topics = list(new LambdaQueryWrapper<Topic>()
                 .eq(Topic::getState, 0)
                 .eq(Topic::getIsOfficial, 1)
                 .orderByDesc(Topic::getCreateTime));
+        try {
+            redisTemplate.opsForValue().set(cacheKey,
+                    objectMapper.writeValueAsString(topics), Duration.ofMinutes(30));
+        } catch (Exception e) {
+            log.warn("写入官方话题缓存失败: {}", e.getMessage());
+        }
+        return topics;
     }
 
     /**

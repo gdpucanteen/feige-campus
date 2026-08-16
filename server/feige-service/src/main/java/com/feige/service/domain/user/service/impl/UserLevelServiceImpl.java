@@ -10,11 +10,14 @@ import com.feige.service.domain.user.mapper.BadgeMapper;
 import com.feige.service.domain.user.mapper.UserBadgeMapper;
 import com.feige.service.domain.user.mapper.UserLevelMapper;
 import com.feige.service.domain.user.service.UserLevelService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.*;
 
@@ -33,6 +36,8 @@ public class UserLevelServiceImpl extends ServiceImpl<UserLevelMapper, UserLevel
 
     private final BadgeMapper badgeMapper;
     private final UserBadgeMapper userBadgeMapper;
+    private final StringRedisTemplate redisTemplate;
+    private final ObjectMapper objectMapper;
 
     /**
      * 等级配置: level -> [所需成长值, 头衔]
@@ -145,6 +150,9 @@ public class UserLevelServiceImpl extends ServiceImpl<UserLevelMapper, UserLevel
             log.info("用户升级: userId={}, {} -> Lv{} ({})", userId, oldLevel, newLevel, getLevelTitle(newLevel));
         }
 
+        // 性能优化: 成长值变化时清除等级信息缓存
+        redisTemplate.delete("feige:level:info:" + userId);
+
         // 检查勋章
         try {
             checkAndAwardBadges(userId);
@@ -162,7 +170,18 @@ public class UserLevelServiceImpl extends ServiceImpl<UserLevelMapper, UserLevel
     }
 
     @Override
+    @SuppressWarnings("unchecked")
     public Map<String, Object> getUserLevelInfo(String userId) {
+        // 性能优化: Redis 缓存用户等级信息, TTL 5分钟
+        String cacheKey = "feige:level:info:" + userId;
+        try {
+            String cached = redisTemplate.opsForValue().get(cacheKey);
+            if (cached != null) {
+                return objectMapper.readValue(cached, Map.class);
+            }
+        } catch (Exception e) {
+            log.warn("读取等级缓存失败: {}", e.getMessage());
+        }
         UserLevel level = getOrCreate(userId);
         Map<String, Object> info = new LinkedHashMap<>();
         info.put("userId", userId);
@@ -190,6 +209,13 @@ public class UserLevelServiceImpl extends ServiceImpl<UserLevelMapper, UserLevel
             info.put("progressPercent", 100);
         }
 
+        // 写入缓存
+        try {
+            redisTemplate.opsForValue().set(cacheKey,
+                    objectMapper.writeValueAsString(info), Duration.ofMinutes(5));
+        } catch (Exception e) {
+            log.warn("写入等级缓存失败: {}", e.getMessage());
+        }
         return info;
     }
 
@@ -238,7 +264,18 @@ public class UserLevelServiceImpl extends ServiceImpl<UserLevelMapper, UserLevel
     }
 
     @Override
+    @SuppressWarnings("unchecked")
     public List<Map<String, Object>> getLevelConfigs() {
+        // 性能优化: 等级配置是静态数据, 缓存 1 小时
+        String cacheKey = "feige:level:configs";
+        try {
+            String cached = redisTemplate.opsForValue().get(cacheKey);
+            if (cached != null) {
+                return objectMapper.readValue(cached, List.class);
+            }
+        } catch (Exception e) {
+            log.warn("读取等级配置缓存失败: {}", e.getMessage());
+        }
         List<Map<String, Object>> configs = new ArrayList<>();
         for (int i = 0; i < LEVEL_CONFIG.length; i++) {
             Map<String, Object> config = new LinkedHashMap<>();
@@ -246,6 +283,13 @@ public class UserLevelServiceImpl extends ServiceImpl<UserLevelMapper, UserLevel
             config.put("minGrowth", LEVEL_CONFIG[i][0]);
             config.put("title", LEVEL_TITLES[i]);
             configs.add(config);
+        }
+        // 写入缓存
+        try {
+            redisTemplate.opsForValue().set(cacheKey,
+                    objectMapper.writeValueAsString(configs), Duration.ofHours(1));
+        } catch (Exception e) {
+            log.warn("写入等级配置缓存失败: {}", e.getMessage());
         }
         return configs;
     }

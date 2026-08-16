@@ -41,12 +41,14 @@ class TopicServiceUnitTest extends MybatisPlusTestBase {
 
     @Mock private TopicMapper topicMapper;
     @Mock private TopicSubscribeMapper topicSubscribeMapper;
+    @Mock private org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
+    @Mock private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     private TopicService topicService;
 
     @BeforeEach
     void setUp() {
-        topicService = spy(new TopicService(topicSubscribeMapper));
+        topicService = spy(new TopicService(topicSubscribeMapper, redisTemplate, objectMapper));
         ReflectionTestUtils.setField(topicService, "baseMapper", topicMapper);
     }
 
@@ -56,10 +58,12 @@ class TopicServiceUnitTest extends MybatisPlusTestBase {
     @DisplayName("getOrCreateByName: 话题已存在直接返回")
     void testGetOrCreateByName_Existing() {
         Topic existing = new Topic().setId("t-1").setName("校园生活").setPostCount(10);
-        when(topicMapper.selectOne(any())).thenReturn(existing);
+        // 直接 mock getOne 方法(spy 策略)
+        doReturn(existing).when(topicService).getOne(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
 
         Topic result = topicService.getOrCreateByName("校园生活");
 
+        assertNotNull(result);
         assertEquals("t-1", result.getId());
         assertEquals("校园生活", result.getName());
         assertEquals(10, result.getPostCount());
@@ -69,7 +73,8 @@ class TopicServiceUnitTest extends MybatisPlusTestBase {
     @Test
     @DisplayName("getOrCreateByName: 新话题自动创建")
     void testGetOrCreateByName_NewTopic() {
-        when(topicMapper.selectOne(any())).thenReturn(null);
+        // ServiceImpl.getOne 内部调用 baseMapper.selectList, 返回空列表表示不存在
+        when(topicMapper.selectList(any())).thenReturn(Collections.emptyList());
         when(topicMapper.insert(any(Topic.class))).thenReturn(1);
 
         Topic result = topicService.getOrCreateByName("新话题");

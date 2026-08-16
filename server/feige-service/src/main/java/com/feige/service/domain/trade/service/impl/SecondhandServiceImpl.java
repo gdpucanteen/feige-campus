@@ -413,31 +413,43 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         if (affected == 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "确认收货失败，请刷新后重试");
         }
-        // P1-T1.6: 触发打款给卖家，失败落补偿表（不吞异常）
-        if (item.getPublisherId() != null && item.getOrderCost() != null) {
-            try {
-                walletService.addBalanceInternal(item.getPublisherId(), item.getOrderCost(),
-                        "二手交易担保打款(订单: " + id + ")", "SECONDHAND_ESCROW");
-                log.info("二手交易担保打款成功: id={}, sellerId={}, amount={}", id, item.getPublisherId(), item.getOrderCost());
-            } catch (Exception e) {
-                log.error("二手交易担保打款失败，已落补偿表: id={}, sellerId={}, amount={}, err={}",
-                        id, item.getPublisherId(), item.getOrderCost(), e.getMessage(), e);
-                paymentCompensationService.recordCompensation(
-                        id, item.getPublisherId(), item.getOrderCost(),
-                        "ESCROW_RELEASE", id, e.getMessage());
-            }
-        }
-        log.info("买家确认收货: id={}, buyerId={}", id, userId);
-        // P1: 订阅消息通知卖家 — 货款已到账
-        try {
-            subscribeService.sendFinishRemind(
-                    item.getPublisherId(),
-                    "二手交易: " + item.getOrderTitle(),
-                    "买家已确认收货，货款已到账",
-                    LocalDateTime.now().toString());
-        } catch (Exception e) {
-            log.warn("订阅消息发送失败(确认收货通知): id={}, err={}", id, e.getMessage());
-        }
+        // SVC-TRADE-01修复: 打款和通知移出事务，在事务提交后异步执行，避免长事务持有数据库连接
+        // 原代码在 @Transactional 方法内直接调用 walletService.addBalanceInternal 和 subscribeService.sendFinishRemind，
+        // 外部 API 调用可能持有数据库连接过久。改为事务提交后执行。
+        final Secondhand itemRef = item;
+        final String idRef = id;
+        final String userIdRef = userId;
+        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+            new org.springframework.transaction.support.TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    // P1-T1.6: 触发打款给卖家，失败落补偿表（不吞异常）
+                    if (itemRef.getPublisherId() != null && itemRef.getOrderCost() != null) {
+                        try {
+                            walletService.addBalanceInternal(itemRef.getPublisherId(), itemRef.getOrderCost(),
+                                    "二手交易担保打款(订单: " + idRef + ")", "SECONDHAND_ESCROW");
+                            log.info("二手交易担保打款成功: id={}, sellerId={}, amount={}", idRef, itemRef.getPublisherId(), itemRef.getOrderCost());
+                        } catch (Exception e) {
+                            log.error("二手交易担保打款失败，已落补偿表: id={}, sellerId={}, amount={}, err={}",
+                                    idRef, itemRef.getPublisherId(), itemRef.getOrderCost(), e.getMessage(), e);
+                            paymentCompensationService.recordCompensation(
+                                    idRef, itemRef.getPublisherId(), itemRef.getOrderCost(),
+                                    "ESCROW_RELEASE", idRef, e.getMessage());
+                        }
+                    }
+                    log.info("买家确认收货(事务后): id={}, buyerId={}", idRef, userIdRef);
+                    // P1: 订阅消息通知卖家 — 货款已到账
+                    try {
+                        subscribeService.sendFinishRemind(
+                                itemRef.getPublisherId(),
+                                "二手交易: " + itemRef.getOrderTitle(),
+                                "买家已确认收货，货款已到账",
+                                LocalDateTime.now().toString());
+                    } catch (Exception e) {
+                        log.warn("订阅消息发送失败(确认收货通知): id={}, err={}", idRef, e.getMessage());
+                    }
+                }
+            });
     }
 
     /**

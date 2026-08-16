@@ -97,9 +97,9 @@ const loadPage = async () => {
       return
     }
 
-    // 加载帖子列表组件的数据
+    // MP-DYNAMIC-01修复: 将串行加载改为 Promise.all 并行加载，减少白屏时间
     const postListBlocks = blocks.value.filter(b => b.type === 'post-list')
-    for (const block of postListBlocks) {
+    await Promise.all(postListBlocks.map(async (block) => {
       try {
         const params: Record<string, string | number | boolean | undefined> = {
           page: 1,
@@ -116,7 +116,7 @@ const loadPage = async () => {
         if (currentRequestId !== loadRequestId) return
         postListMap[block.id] = []
       }
-    }
+    }))
 
     // 修复: 最终检查请求是否已过期
     if (currentRequestId !== loadRequestId) return
