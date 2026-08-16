@@ -144,10 +144,20 @@
           <text class="action-sheet__icon">🚩</text>
           <text>{{ t('举报') }}</text>
         </view>
-        <view class="action-sheet__item" @tap="handleShareCard">
-          <text class="action-sheet__icon">🖼️</text>
-          <text>{{ t('生成分享图') }}</text>
-        </view>
+<view class="action-sheet__item" @tap="handleShareCard">
+<text class="action-sheet__icon">🖼️</text>
+<text>{{ t('生成分享图') }}</text>
+</view>
+<!-- P3-19: 转发 -->
+<view class="action-sheet__item" @tap="handleForward">
+<text class="action-sheet__icon">📤</text>
+<text>{{ t('转发') }}</text>
+</view>
+<!-- P3-20: 已解决标记（仅作者可见） -->
+<view v-if="content && content.userId === auth.user?.id" class="action-sheet__item" @tap="handleToggleSolved">
+<text class="action-sheet__icon">{{ content.isSolved ? '↩️' : '✅' }}</text>
+<text>{{ content.isSolved ? t('取消已解决') : t('标记已解决') }}</text>
+</view>
         <view class="action-sheet__item action-sheet__item--cancel" @tap="showActionSheet = false">
           <text>{{ t('取消') }}</text>
         </view>
@@ -166,12 +176,15 @@ import { contentApi, commentApi } from '@/services/api'
 import type { PageResult } from '@/services/api/core'
 import { useShareCenter } from '@/composables/useShareCenter'
 import { useShareCard } from '@/composables/useShareCard'
+import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
+const auth = useAuthStore()
 // 帖子详情数据结构（匹配后端实际返回字段）
 interface DetailContent {
   contentId: string
+  userId?: string
   title: string
   contentText: string
   contentUrl?: string
@@ -183,8 +196,10 @@ interface DetailContent {
   readNum?: number
   upNum: number
   commentNum: number
+  forwardNum?: number
   isLiked?: boolean
   isCollected?: boolean
+  isSolved?: number
 }
 
 // 评论数据结构
@@ -258,6 +273,32 @@ const handleReportComment = (comment: DetailComment) => {
 const handleShareCard = () => {
   showActionSheet.value = false
   generateShareImage()
+}
+
+// P3-19: 转发
+const handleForward = async () => {
+  showActionSheet.value = false
+  if (!contentId.value) return
+  try {
+    await contentApi.forward(contentId.value)
+    Taro.showToast({ title: t('转发成功'), icon: 'success', duration: 800 })
+  } catch {
+    Taro.showToast({ title: t('转发失败'), icon: 'none' })
+  }
+}
+
+// P3-20: 标记已解决
+const handleToggleSolved = async () => {
+  showActionSheet.value = false
+  if (!contentId.value || !content.value) return
+  const solved = !content.value.isSolved
+  try {
+    await contentApi.markSolved(contentId.value, solved)
+    content.value.isSolved = solved ? 1 : 0
+    Taro.showToast({ title: solved ? t('已标记为已解决') : t('已取消标记'), icon: 'success', duration: 800 })
+  } catch {
+    Taro.showToast({ title: t('操作失败'), icon: 'none' })
+  }
 }
 
 // 字体大小调节

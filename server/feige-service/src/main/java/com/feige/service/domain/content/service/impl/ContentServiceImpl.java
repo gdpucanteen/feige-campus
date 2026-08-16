@@ -930,6 +930,85 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
         return list(wrapper);
     }
 
+    /**
+     * P3-20: 标记帖子为已解决/取消标记
+     * 仅帖子作者可操作，用于悬赏帖沉淀知识
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void toggleSolved(String contentId, String userId, boolean solved) {
+        Content content = getById(contentId);
+        if (content == null) {
+            throw new BusinessException(ErrorCode.CONTENT_NOT_FOUND);
+        }
+        if (!content.getUserId().equals(userId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "仅作者可标记已解决");
+        }
+        update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Content>()
+                .eq(Content::getContentId, contentId)
+                .set(Content::getIsSolved, solved ? 1 : 0));
+        log.info("帖子已解决标记: contentId={}, solved={}, userId={}", contentId, solved, userId);
+        // 同步 ES 索引
+        try {
+            messageProducer.sendEsIndexMessage(contentId, "INDEX");
+        } catch (Exception e) {
+            log.warn("已解决标记后ES索引同步失败: contentId={}, error={}", contentId, e.getMessage());
+        }
+    }
+
+    /**
+     * P3-19: 增加转发数
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void incrementForward(String contentId) {
+        update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Content>()
+                .eq(Content::getContentId, contentId)
+                .setSql("forwardNum = forwardNum + 1"));
+        log.info("帖子转发数+1: contentId={}", contentId);
+    }
+
+    /**
+     * P3-20: 查询已解决帖子列表
+     */
+    @Override
+    public Page<Content> getSolvedContents(int page, int pageSize, int schoolId) {
+        LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<Content>()
+                .eq(Content::getContentState, ContentState.NORMAL.getCode())
+                .eq(Content::getIsSolved, 1);
+        if (schoolId > 0) {
+            wrapper.eq(Content::getSchoolId, schoolId);
+        }
+        wrapper.orderByDesc(Content::getCreateTime);
+        return page(new Page<>(page, pageSize), wrapper);
+    }
+
+    /**
+     * P3-21: 获取话题详情
+     */
+    @Override
+    public java.util.Map<String, Object> getTopicDetail(String tag, int schoolId) {
+        // 统计该话题下的帖子数
+        LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<Content>()
+                .eq(Content::getContentState, ContentState.NORMAL.getCode())
+                .like(Content::getTopicTags, tag);
+        if (schoolId > 0) {
+            wrapper.eq(Content::getSchoolId, schoolId);
+        }
+        long count = count(wrapper);
+
+        // 获取该话题下最新的几条帖子
+        wrapper.orderByDesc(Content::getCreateTime).last("LIMIT 5");
+        java.util.List<Content> recentPosts = list(wrapper);
+
+        java.util.Map<String, Object> result = new java.util.HashMap<>();
+        result.put("tag", tag);
+        result.put("postCount", count);
+        result.put("recentPosts", recentPosts);
+        result.put("description", "#" + tag);
+        return result;
+    }
+
     private String cleanXss(String html) {
         if (!StringUtils.hasText(html)) return html;
         return org.jsoup.Jsoup.clean(html, org.jsoup.safety.Safelist.relaxed());

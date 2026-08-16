@@ -50,13 +50,17 @@ class CommentServiceUnitTest extends MybatisPlusTestBase {
     @Mock private CommentMapper commentMapper;
     @Mock private StringRedisTemplate redisTemplate;
     @Mock private ContentService contentService;
+    @Mock private com.feige.service.mq.MessageProducer messageProducer;
+    @Mock private com.feige.service.domain.content.service.ContentSecurityService contentSecurityService;
+    @Mock private com.feige.service.domain.user.service.UserLevelService userLevelService;
+    @Mock private com.feige.service.domain.social.service.ScoreRecordService scoreRecordService;
+    @Mock private com.feige.service.domain.user.service.UserService userService;
 
     private CommentServiceImpl commentService;
 
     @BeforeEach
     void setUp() {
-        // BUG-P1-1: CommentServiceImpl 新增 ContentService 依赖
-        commentService = spy(new CommentServiceImpl(redisTemplate, contentService));
+        commentService = spy(new CommentServiceImpl(redisTemplate, contentService, messageProducer, contentSecurityService, userLevelService, scoreRecordService, userService));
         ReflectionTestUtils.setField(commentService, "baseMapper", commentMapper);
         // Mock contentService.update 返回 true（评论数同步操作）
         lenient().when(contentService.update(any(Wrapper.class))).thenReturn(true);

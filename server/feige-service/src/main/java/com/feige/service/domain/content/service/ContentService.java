@@ -139,4 +139,25 @@ public interface ContentService extends IService<Content> {
      * 获取用户点赞的帖子列表
      */
     Page<Content> getLikeList(String userId, int page, int pageSize);
+
+    /**
+     * P3-20: 标记帖子为已解决/取消标记（悬赏帖用）
+     * 仅帖子作者可操作
+     */
+    void toggleSolved(String contentId, String userId, boolean solved);
+
+    /**
+     * P3-19: 增加转发数（转发时调用）
+     */
+    void incrementForward(String contentId);
+
+    /**
+     * P3-20: 查询已解决帖子列表（知识库沉淀）
+     */
+    Page<Content> getSolvedContents(int page, int pageSize, int schoolId);
+
+    /**
+     * P3-21: 获取话题详情（含帖子数、简介等统计信息）
+     */
+    java.util.Map<String, Object> getTopicDetail(String tag, int schoolId);
 }

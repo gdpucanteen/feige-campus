@@ -102,11 +102,11 @@ class BadgeServiceUnitTest extends MybatisPlusTestBase {
         Badge badge = new Badge().setId("b-1").setName("活动勋章").setState(0);
         when(badgeMapper.selectById("b-1")).thenReturn(badge);
         when(userBadgeMapper.selectCount(any())).thenReturn(0L);
-        when(userBadgeMapper.insert(any())).thenReturn(1);
+        when(userBadgeMapper.insert(any(UserBadge.class))).thenReturn(1);
 
         badgeService.awardBadge("u-award", "b-1", "admin-001");
 
-        verify(userBadgeMapper, times(1)).insert(argThat(ub ->
+        verify(userBadgeMapper, times(1)).insert(argThat((UserBadge ub) ->
                 ub.getUserId().equals("u-award") &&
                 ub.getBadgeId().equals("b-1") &&
                 "admin-001".equals(ub.getAwardedBy())));
@@ -163,7 +163,7 @@ class BadgeServiceUnitTest extends MybatisPlusTestBase {
 
         badgeService.autoAwardBadges("u-auto", "post_count", 10);
 
-        verify(userBadgeMapper, times(1)).insert(argThat(ub ->
+        verify(userBadgeMapper, times(1)).insert(argThat((UserBadge ub) ->
                 ub.getUserId().equals("u-auto") &&
                 ub.getBadgeId().equals("b-auto")));
     }
@@ -178,7 +178,7 @@ class BadgeServiceUnitTest extends MybatisPlusTestBase {
 
         badgeService.autoAwardBadges("u1", "post_count", 10);
 
-        verify(userBadgeMapper, never()).insert(any());
+        verify(userBadgeMapper, never()).insert(any(UserBadge.class));
     }
 
     // ==================== getUserBadgeDetail ====================

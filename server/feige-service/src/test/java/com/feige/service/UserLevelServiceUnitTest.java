@@ -59,11 +59,11 @@ class UserLevelServiceUnitTest extends MybatisPlusTestBase {
     @DisplayName("initUserLevel: 新用户初始化等级为 Lv1")
     void testInitUserLevel_NewUser() {
         when(userLevelMapper.selectById(anyString())).thenReturn(null);
-        when(userLevelMapper.insert(any())).thenReturn(1);
+        when(userLevelMapper.insert(any(UserLevel.class))).thenReturn(1);
 
         userLevelService.initUserLevel("user-001");
 
-        verify(userLevelMapper, times(1)).insert(argThat(ul ->
+        verify(userLevelMapper, times(1)).insert(argThat((UserLevel ul) ->
                 ul.getUserId().equals("user-001") &&
                 ul.getGrowthValue() == 0 &&
                 ul.getLevel() == 1 &&
@@ -83,7 +83,7 @@ class UserLevelServiceUnitTest extends MybatisPlusTestBase {
 
         userLevelService.initUserLevel("user-002");
 
-        verify(userLevelMapper, never()).insert(any());
+        verify(userLevelMapper, never()).insert(any(UserLevel.class));
     }
 
     // ==================== getOrCreate ====================
@@ -235,7 +235,7 @@ class UserLevelServiceUnitTest extends MybatisPlusTestBase {
         userLevelService.checkAndAwardBadges("u-badge");
 
         // 验证勋章被插入
-        verify(userBadgeMapper, times(1)).insert(argThat(ub ->
+        verify(userBadgeMapper, times(1)).insert(argThat((UserBadge ub) ->
                 ub.getUserId().equals("u-badge") &&
                 ub.getBadgeId().equals("badge-active")));
     }
@@ -262,6 +262,6 @@ class UserLevelServiceUnitTest extends MybatisPlusTestBase {
 
         userLevelService.checkAndAwardBadges("u-dup");
 
-        verify(userBadgeMapper, never()).insert(any());
+        verify(userBadgeMapper, never()).insert(any(UserBadge.class));
     }
 }

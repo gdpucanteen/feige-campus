@@ -15,6 +15,10 @@ import com.feige.service.domain.content.mapper.HotPostUserMapper;
 import com.feige.service.domain.content.mapper.InformMapper;
 import com.feige.service.domain.content.mapper.VoteMapper;
 import com.feige.service.domain.content.service.impl.AdmireServiceImpl;
+import com.feige.service.domain.content.service.ContentService;
+import com.feige.service.domain.user.service.UserLevelService;
+import com.feige.service.domain.social.service.ScoreRecordService;
+import com.feige.service.mq.MessageProducer;
 import com.feige.service.domain.content.service.impl.BlockRecordServiceImpl;
 import com.feige.service.domain.content.service.impl.HotPostServiceImpl;
 import com.feige.service.domain.content.service.impl.InformServiceImpl;
@@ -86,11 +90,15 @@ class ServiceSupplementTest extends MybatisPlusTestBase {
         @Mock private AdmireMapper admireMapper;
         @Mock private StringRedisTemplate redisTemplate;
         @Mock private SetOperations<String, String> setOperations;
+        @Mock private ContentService contentService;
+        @Mock private UserLevelService userLevelService;
+        @Mock private ScoreRecordService scoreRecordService;
+        @Mock private MessageProducer messageProducer;
         private AdmireServiceImpl admireService;
 
         @BeforeEach
         void setUp() {
-            admireService = new AdmireServiceImpl(redisTemplate);
+            admireService = new AdmireServiceImpl(redisTemplate, contentService, userLevelService, scoreRecordService, messageProducer);
             ReflectionTestUtils.setField(admireService, "baseMapper", admireMapper);
             lenient().when(redisTemplate.opsForSet()).thenReturn(setOperations);
         }

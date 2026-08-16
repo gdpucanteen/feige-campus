@@ -10,6 +10,7 @@ import com.feige.service.domain.user.entity.User;
 import com.feige.service.domain.user.mapper.SchoolMapper;
 import com.feige.service.domain.user.mapper.UserMapper;
 import com.feige.service.domain.user.service.SmsService;
+import com.feige.service.domain.user.service.UserLevelService;
 import com.feige.service.domain.user.service.UserService;
 import com.feige.service.domain.user.service.impl.UserServiceImpl;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -59,13 +60,14 @@ class UserServiceUnitTest extends MybatisPlusTestBase {
     @Mock private SchoolMapper schoolMapper; // 构造器新增依赖
     @Mock private SmsService smsService;     // 构造器新增依赖
     @Mock private ObjectMapper objectMapper; // 构造器新增依赖
+    @Mock private UserLevelService userLevelService; // P2: 构造器新增依赖
 
     private UserServiceImpl userService;
 
     @BeforeEach
     void setUp() {
         // 手动创建实例确保依赖正确注入
-        userService = spy(new UserServiceImpl(jwtUtils, rsaUtils, redisTemplate, objectMapper, schoolMapper, smsService));
+        userService = spy(new UserServiceImpl(jwtUtils, rsaUtils, redisTemplate, objectMapper, schoolMapper, smsService, userLevelService));
         ReflectionTestUtils.setField(userService, "baseMapper", userMapper);
         ReflectionTestUtils.setField(userService, "phoneHmacSecret", "test-hmac-secret-key-32chars!!!");
         ReflectionTestUtils.setField(userService, "activeProfile", "dev");

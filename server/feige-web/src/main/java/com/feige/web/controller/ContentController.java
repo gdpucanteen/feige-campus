@@ -513,4 +513,53 @@ public class ContentController {
         }
         return CommonResult.ok(plateModeratorService.canManageContent(userId, content));
     }
+
+    // ============ P3-20: 已解决标记 ============
+
+    @Operation(summary = "标记帖子为已解决/取消标记")
+    @PutMapping("/{contentId}/solved")
+    @RateLimit(key = "user", limit = RateLimit.RELAXED_LIMIT, window = RateLimit.RELAXED_WINDOW, name = "toggle-solved")
+    public CommonResult<Void> toggleSolved(
+            @PathVariable String contentId,
+            @RequestParam boolean solved,
+            HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        contentService.toggleSolved(contentId, userId, solved);
+        return CommonResult.ok(null, solved ? "已标记为已解决" : "已取消标记");
+    }
+
+    // ============ P3-19: 转发 ============
+
+    @Operation(summary = "记录转发行为（转发数+1）")
+    @PostMapping("/{contentId}/forward")
+    @RateLimit(key = "ip", limit = RateLimit.RELAXED_LIMIT, window = RateLimit.RELAXED_WINDOW, name = "forward")
+    public CommonResult<Void> forward(
+            @PathVariable String contentId) {
+        contentService.incrementForward(contentId);
+        return CommonResult.ok(null);
+    }
+
+    // ============ P3-20: 已解决帖子列表（知识库） ============
+
+    @Operation(summary = "获取已解决帖子列表")
+    @GetMapping("/solved")
+    @RateLimit(key = "ip", limit = RateLimit.RELAXED_LIMIT, window = RateLimit.RELAXED_WINDOW, name = "solved-list")
+    public CommonResult<PageResult<Content>> getSolvedContents(
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam(defaultValue = "0") int schoolId) {
+        var p = contentService.getSolvedContents(page, pageSize, schoolId);
+        return CommonResult.ok(PageResult.from(p));
+    }
+
+    // ============ P3-21: 话题详情 ============
+
+    @Operation(summary = "获取话题详情")
+    @GetMapping("/topics/{tag}")
+    @RateLimit(key = "ip", limit = RateLimit.RELAXED_LIMIT, window = RateLimit.RELAXED_WINDOW, name = "topic-detail")
+    public CommonResult<java.util.Map<String, Object>> getTopicDetail(
+            @PathVariable String tag,
+            @RequestParam(defaultValue = "0") int schoolId) {
+        return CommonResult.ok(contentService.getTopicDetail(tag, schoolId));
+    }
 }

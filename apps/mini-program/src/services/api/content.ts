@@ -95,8 +95,8 @@ export const contentApi = {
   forward: (contentId: string, comment?: string) =>
     request<{ contentId?: string }>({ url: `/v1/content/${contentId}/forward`, method: 'POST', params: comment ? { comment } : undefined }),
   // P3-20: 已解决标记
-  markSolved: (contentId: string) =>
-    request<void>({ url: `/v1/content/${contentId}/solve`, method: 'PUT' }),
+  markSolved: (contentId: string, solved = true) =>
+    request<void>({ url: `/v1/content/${contentId}/solved`, method: 'PUT', params: { solved } }),
   getSolvedContents: (params: Record<string, string | number | boolean | undefined>) =>
     request<PageResult<unknown>>({ url: '/v1/content/solved', params }),
   // P3-21: 话题深度运营
