@@ -183,12 +183,18 @@ public class RatingServiceImpl extends ServiceImpl<RatingCategoryMapper, RatingC
                         .eq(RatingLike::getUserId, userId));
         if (existing != null) {
             if (existing.getIsDislike() != null && existing.getIsDislike() == 1) {
-                // 已点踩→切换为点赞
-                existing.setIsDislike(0);
-                existing.setUpdateTime(LocalDateTime.now());
-                ratingLikeMapper.updateById(existing);
-                // 点踩不修改like_count，切换为点赞时才递增
-                userRatingService.incrementLikeCount(ratingId);
+// 已点踩→切换为点赞
+// SVC-RATING-01修复: 使用 CAS 更新，确保只有真正从 isDislike=1 切换到 0 时才递增点赞数
+int updated = ratingLikeMapper.update(null,
+    new LambdaUpdateWrapper<RatingLike>()
+        .eq(RatingLike::getId, existing.getId())
+        .eq(RatingLike::getIsDislike, 1) // CAS: 只有当前是点踩状态才更新
+        .set(RatingLike::getIsDislike, 0)
+        .set(RatingLike::getUpdateTime, LocalDateTime.now()));
+if (updated > 0) {
+    // CAS 成功，说明本次操作真正切换了状态，才递增点赞数
+    userRatingService.incrementLikeCount(ratingId);
+}
             } else {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已点赞过");
             }

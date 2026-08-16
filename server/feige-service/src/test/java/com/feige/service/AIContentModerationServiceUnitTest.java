@@ -61,7 +61,7 @@ class AIContentModerationServiceUnitTest {
     @DisplayName("审核通过: 更新帖子状态为正常(state=0)")
     void testModerateContent_approved() {
         ContentModerationTask task = ContentModerationTask.builder()
-            .contentId(1001L).userId(2001L).content("正常内容").contentType("post").build();
+            .contentId("1001").userId("2001").content("正常内容").contentType("post").build();
         when(aiClient.moderate("正常内容", "post"))
             .thenReturn(ModerationResult.approved());
 
@@ -75,21 +75,21 @@ class AIContentModerationServiceUnitTest {
     @DisplayName("审核待人工: 推入人工审核队列")
     void testModerateContent_needReview() {
         ContentModerationTask task = ContentModerationTask.builder()
-            .contentId(1002L).userId(2002L).content("待审核内容").contentType("post").build();
+            .contentId("1002").userId("2002").content("待审核内容").contentType("post").build();
         when(aiClient.moderate("待审核内容", "post"))
             .thenReturn(ModerationResult.needReview("疑似广告"));
 
         service.moderateContent(task);
 
         verify(contentService, never()).updateContentState(anyString(), anyInt());
-        verify(listOperations).leftPush("feige:review:manual:queue", 1002L);
+        verify(listOperations).leftPush("feige:review:manual:queue", "1002");
     }
 
     @Test
     @DisplayName("审核拒绝: 下架帖子(state=2) + 通知用户")
     void testModerateContent_rejected() {
         ContentModerationTask task = ContentModerationTask.builder()
-            .contentId(1003L).userId(2003L).content("违规内容").contentType("comment").build();
+            .contentId("1003").userId("2003").content("违规内容").contentType("comment").build();
         when(aiClient.moderate("违规内容", "comment"))
             .thenReturn(ModerationResult.rejected("包含敏感词", "sensitive_word"));
 
@@ -102,7 +102,7 @@ class AIContentModerationServiceUnitTest {
     @DisplayName("审核异常: 降级为待人工审核(state=2, INFRA-001修复)")
     void testModerateContent_exception() {
         ContentModerationTask task = ContentModerationTask.builder()
-            .contentId(1004L).userId(2004L).content("测试内容").contentType("post").build();
+            .contentId("1004").userId("2004").content("测试内容").contentType("post").build();
         when(aiClient.moderate(anyString(), anyString()))
             .thenThrow(new RuntimeException("AI API 连接超时"));
 
@@ -128,7 +128,7 @@ class AIContentModerationServiceUnitTest {
     @DisplayName("审核通过: 验证不推入人工审核队列")
     void testModerateContent_approved_noManualQueue() {
         ContentModerationTask task = ContentModerationTask.builder()
-            .contentId(2001L).userId(3001L).content("正常帖子内容").contentType("post").build();
+            .contentId("2001").userId("3001").content("正常帖子内容").contentType("post").build();
         when(aiClient.moderate("正常帖子内容", "post"))
             .thenReturn(ModerationResult.approved());
         service.moderateContent(task);
@@ -139,18 +139,18 @@ class AIContentModerationServiceUnitTest {
     @DisplayName("审核待人工: 验证通知用户")
     void testModerateContent_needReview_notifiesUser() {
         ContentModerationTask task = ContentModerationTask.builder()
-            .contentId(2002L).userId(3002L).content("疑似广告内容").contentType("post").build();
+            .contentId("2002").userId("3002").content("疑似广告内容").contentType("post").build();
         when(aiClient.moderate("疑似广告内容", "post"))
             .thenReturn(ModerationResult.needReview("疑似广告"));
         service.moderateContent(task);
-        verify(listOperations).leftPush("feige:review:manual:queue", 2002L);
+        verify(listOperations).leftPush("feige:review:manual:queue", "2002");
     }
 
     @Test
     @DisplayName("审核拒绝: 验证帖子下架state=2")
     void testModerateContent_rejected_updatesState() {
         ContentModerationTask task = ContentModerationTask.builder()
-            .contentId(2003L).userId(3003L).content("违规内容").contentType("comment").build();
+            .contentId("2003").userId("3003").content("违规内容").contentType("comment").build();
         when(aiClient.moderate("违规内容", "comment"))
             .thenReturn(ModerationResult.rejected("包含敏感词", "sensitive_word"));
         service.moderateContent(task);
@@ -161,22 +161,22 @@ class AIContentModerationServiceUnitTest {
     @DisplayName("审核异常: 验证降级为人工审核state=2")
     void testModerateContent_exception_degradesToManual() {
         ContentModerationTask task = ContentModerationTask.builder()
-            .contentId(2004L).userId(3004L).content("测试内容").contentType("post").build();
+            .contentId("2004").userId("3004").content("测试内容").contentType("post").build();
         when(aiClient.moderate(anyString(), anyString()))
             .thenThrow(new RuntimeException("AI API 超时"));
         service.moderateContent(task);
         verify(contentService).updateContentState("2004", 2);
-        verify(listOperations).leftPush("feige:review:manual:queue", 2004L);
+        verify(listOperations).leftPush("feige:review:manual:queue", "2004");
     }
 
     @Test
     @DisplayName("审核异常: 验证加入人工审核队列")
     void testModerateContent_exception_addsToManualQueue() {
         ContentModerationTask task = ContentModerationTask.builder()
-            .contentId(2005L).userId(3005L).content("内容").contentType("post").build();
+            .contentId("2005").userId("3005").content("内容").contentType("post").build();
         when(aiClient.moderate(anyString(), anyString()))
             .thenThrow(new RuntimeException("连接超时"));
         service.moderateContent(task);
-        verify(listOperations).leftPush("feige:review:manual:queue", 2005L);
+        verify(listOperations).leftPush("feige:review:manual:queue", "2005");
     }
 }

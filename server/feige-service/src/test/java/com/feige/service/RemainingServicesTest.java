@@ -838,11 +838,12 @@ class RemainingServicesTest extends MybatisPlusTestBase {
 
         @Mock private SignMapper signMapper;
         @Mock private ScoreRecordService scoreRecordService;
+        @Mock private com.feige.service.domain.user.service.UserLevelService userLevelService;
         private SignServiceImpl signService;
 
         @BeforeEach
         void setUp() {
-            signService = spy(new SignServiceImpl(scoreRecordService));
+            signService = spy(new SignServiceImpl(scoreRecordService, userLevelService));
             ReflectionTestUtils.setField(signService, "baseMapper", signMapper);
         }
 

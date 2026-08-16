@@ -74,19 +74,26 @@ export function useNetworkStatus() {
     offlineQueue.value = []
     persistQueue()
 
-    for (const req of batch) {
-      try {
-        await Taro.request({
-          url: req.url,
-          method: req.method,
-          data: req.data,
-          timeout: 10000,
-        })
-      } catch {
-        // 重发失败，重新加入队列
-        offlineQueue.value.push(req)
-      }
-    }
+for (const req of batch) {
+try {
+// MP-NET-01修复: 从 Storage 读取 Token 并附加到请求头
+const token = Taro.getStorageSync('token') || Taro.getStorageSync('access_token')
+const header: Record<string, string> = { 'Content-Type': 'application/json' }
+if (token) {
+header['Authorization'] = `Bearer ${token}`
+}
+await Taro.request({
+url: req.url,
+method: req.method,
+data: req.data,
+header,
+timeout: 10000,
+})
+} catch {
+// 重发失败，重新加入队列
+offlineQueue.value.push(req)
+}
+}
     persistQueue()
   }
 

@@ -12,6 +12,7 @@ import com.feige.common.result.ErrorCode;
 import com.feige.common.utils.IdUtils;
 import com.feige.service.domain.ai.service.EsSearchService;
 import com.feige.service.domain.content.entity.BlockRecord;
+import com.feige.service.domain.content.entity.Admire;
 import com.feige.service.domain.content.entity.Content;
 import com.feige.service.domain.content.entity.LikeRecord;
 import com.feige.service.domain.content.mapper.ContentMapper;
@@ -72,6 +73,7 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
     private final MessageProducer messageProducer; // P0-1: 互动通知接线
     private final ContentSecurityService contentSecurityService; // P0-2: 机审接入
     private final com.feige.service.domain.user.mapper.FocusMapper focusMapper; // P1-7: 关注流
+    private final com.feige.service.domain.content.service.AdmireService admireService; // SVC-C02: 收藏/点赞列表关联查询
 
     /**
      * Lua脚本: 原子性检查+添加/移除点赞
@@ -847,31 +849,77 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
 
     // ============ 工具方法 ============
 
-    /**
-     * 获取用户收藏的帖子列表
-     */
-    @Override
-    public Page<Content> getCollectList(String userId, int page, int pageSize) {
-        // 通过收藏表关联查询帖子
-        LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(Content::getUserId, userId)
-               .eq(Content::getContentState, ContentState.NORMAL.getValue())
-               .orderByDesc(Content::getCreateTime);
-        return this.page(new Page<>(page, pageSize), wrapper);
+/**
+ * 获取用户收藏的帖子列表
+ * SVC-C02修复: 通过 Admire 表关联查询，而非错误地按 Content.userId 查询
+ */
+@Override
+public Page<Content> getCollectList(String userId, int page, int pageSize) {
+    // 先查收藏表获取用户收藏的 contentId 列表
+    com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Admire> admireWrapper =
+            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Admire>()
+                    .eq(Admire::getUserId, userId)
+                    .eq(Admire::getIsContent, 2) // 2=收藏
+                    .eq(Admire::getIsLike, 1)
+                    .orderByDesc(Admire::getCreateTime);
+    Page<Admire> admirePage = admireService.page(new Page<>(page, pageSize), admireWrapper);
+    if (admirePage.getRecords().isEmpty()) {
+        return new Page<>(page, pageSize);
     }
+    // 取出 contentId 列表，批量查询帖子
+    java.util.List<String> contentIds = admirePage.getRecords().stream()
+            .map(Admire::getTargetId).toList();
+    LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<Content>()
+            .in(Content::getContentId, contentIds)
+            .eq(Content::getContentState, ContentState.NORMAL.getCode());
+    java.util.List<Content> contents = this.list(wrapper);
+    // 按 admirePage 顺序排序
+    java.util.Map<String, Content> contentMap = contents.stream()
+            .collect(java.util.stream.Collectors.toMap(Content::getContentId, c -> c, (a, b) -> a));
+    java.util.List<Content> sorted = contentIds.stream()
+            .map(contentMap::get)
+            .filter(java.util.Objects::nonNull)
+            .toList();
+    Page<Content> result = new Page<>(page, pageSize, admirePage.getTotal());
+    result.setRecords(sorted);
+    return result;
+}
 
-    /**
-     * 获取用户点赞的帖子列表
-     */
-    @Override
-    public Page<Content> getLikeList(String userId, int page, int pageSize) {
-        // 通过点赞表关联查询帖子
-        LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(Content::getUserId, userId)
-               .eq(Content::getContentState, ContentState.NORMAL.getValue())
-               .orderByDesc(Content::getCreateTime);
-        return this.page(new Page<>(page, pageSize), wrapper);
+/**
+ * 获取用户点赞的帖子列表
+ * SVC-C02修复: 通过 Admire 表关联查询，而非错误地按 Content.userId 查询
+ */
+@Override
+public Page<Content> getLikeList(String userId, int page, int pageSize) {
+    // 先查点赞表获取用户点赞的 contentId 列表
+    com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Admire> admireWrapper =
+            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Admire>()
+                    .eq(Admire::getUserId, userId)
+                    .eq(Admire::getIsContent, 1) // 1=帖子点赞
+                    .eq(Admire::getIsLike, 1)
+                    .orderByDesc(Admire::getCreateTime);
+    Page<Admire> admirePage = admireService.page(new Page<>(page, pageSize), admireWrapper);
+    if (admirePage.getRecords().isEmpty()) {
+        return new Page<>(page, pageSize);
     }
+    // 取出 contentId 列表，批量查询帖子
+    java.util.List<String> contentIds = admirePage.getRecords().stream()
+            .map(Admire::getTargetId).toList();
+    LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<Content>()
+            .in(Content::getContentId, contentIds)
+            .eq(Content::getContentState, ContentState.NORMAL.getCode());
+    java.util.List<Content> contents = this.list(wrapper);
+    // 按 admirePage 顺序排序
+    java.util.Map<String, Content> contentMap = contents.stream()
+            .collect(java.util.stream.Collectors.toMap(Content::getContentId, c -> c, (a, b) -> a));
+    java.util.List<Content> sorted = contentIds.stream()
+            .map(contentMap::get)
+            .filter(java.util.Objects::nonNull)
+            .toList();
+    Page<Content> result = new Page<>(page, pageSize, admirePage.getTotal());
+    result.setRecords(sorted);
+    return result;
+}
 
     // ============ P1-6: 置顶/加精 ============
 

@@ -39,12 +39,22 @@ import static org.mockito.Mockito.*;
 class ForwardAndSolvedUnitTest extends MybatisPlusTestBase {
 
     @Mock private ContentMapper contentMapper;
+    @Mock private org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
+    @Mock private com.feige.service.domain.content.service.BlockRecordService blockRecordService;
+    @Mock private com.feige.common.event.DomainEventPublisher eventPublisher;
+    @Mock private com.feige.service.domain.ai.service.EsSearchService esSearchService;
+    @Mock private com.feige.service.domain.content.mapper.LikeRecordMapper likeRecordMapper;
+    @Mock private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+    @Mock private com.feige.service.mq.MessageProducer messageProducer;
+    @Mock private com.feige.service.domain.content.service.ContentSecurityService contentSecurityService;
+    @Mock private com.feige.service.domain.user.mapper.FocusMapper focusMapper;
 
     private ContentServiceImpl contentService;
 
     @BeforeEach
     void setUp() {
-        contentService = spy(new ContentServiceImpl());
+        contentService = spy(new ContentServiceImpl(redisTemplate, blockRecordService, eventPublisher,
+                esSearchService, likeRecordMapper, objectMapper, messageProducer, contentSecurityService, focusMapper));
         ReflectionTestUtils.setField(contentService, "baseMapper", contentMapper);
     }
 

@@ -46,12 +46,13 @@ class FocusServiceUnitTest extends MybatisPlusTestBase {
     @Mock private FocusMapper focusMapper;
     @Mock private UserMapper userMapper;
     @Mock private StringRedisTemplate redisTemplate;
+    @Mock private com.feige.service.mq.MessageProducer messageProducer;
 
     private FocusServiceImpl focusService;
 
     @BeforeEach
     void setUp() {
-        focusService = spy(new FocusServiceImpl(userMapper, redisTemplate));
+        focusService = spy(new FocusServiceImpl(userMapper, redisTemplate, messageProducer));
         ReflectionTestUtils.setField(focusService, "baseMapper", focusMapper);
         lenient().when(focusMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
     }

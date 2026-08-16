@@ -99,9 +99,14 @@ public class OperationManagementServiceImpl implements OperationManagementServic
         log.info("广告更新: id={}", advId);
     }
 
-    @Override
-    public void adminDeleteAdv(String advId) {
-        advertisementMapper.deleteById(advId);
-        log.info("广告删除: id={}", advId);
-    }
+@Override
+public void adminDeleteAdv(String advId) {
+    // SVC-OP-01修复: 改为逻辑删除，防止已发布广告引用失效
+    advertisementMapper.update(null,
+        new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Advertisement>()
+            .eq(Advertisement::getId, advId)
+            .set(Advertisement::getAdvState, 1) // 1=已下架/逻辑删除
+    );
+    log.info("广告逻辑删除(下架): id={}", advId);
+}
 }

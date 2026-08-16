@@ -76,7 +76,7 @@ class SecondhandServiceUnitTest extends MybatisPlusTestBase {
                 "user001", 1, "", "描述",
                 "起点", "终点", "CODE",
                 "联系方式", "img.jpg", "备注",
-                new BigDecimal("10.00"), "sell", LocalDateTime.now().plusDays(7)
+                new BigDecimal("10.00"), "sell", 0, LocalDateTime.now().plusDays(7)
         );
 
         BusinessException ex = assertThrows(BusinessException.class,
@@ -91,7 +91,7 @@ class SecondhandServiceUnitTest extends MybatisPlusTestBase {
                 "user001", 1, "出售 textbooks", "描述",
                 "起点", "终点", "CODE",
                 "联系方式", "img.jpg", "备注",
-                BigDecimal.ZERO, "sell", LocalDateTime.now().plusDays(7)
+                BigDecimal.ZERO, "sell", 0, LocalDateTime.now().plusDays(7)
         );
 
         BusinessException ex = assertThrows(BusinessException.class,
@@ -106,7 +106,7 @@ class SecondhandServiceUnitTest extends MybatisPlusTestBase {
                 "user001", 1, "出售 textbook", "描述",
                 "起点", "终点", "CODE",
                 "联系方式", "img.jpg", "备注",
-                new BigDecimal("-5.00"), "sell", LocalDateTime.now().plusDays(7)
+                new BigDecimal("-5.00"), "sell", 0, LocalDateTime.now().plusDays(7)
         );
 
         assertThrows(BusinessException.class,
@@ -121,7 +121,7 @@ class SecondhandServiceUnitTest extends MybatisPlusTestBase {
                 "user001", 1, "出售高数课本", "九成新",
                 "梅苑", "校门口", "CODE",
                 "13800138000", "img.jpg", "可议价",
-                preciseCost, "sell", LocalDateTime.now().plusDays(7)
+                preciseCost, "sell", 0, LocalDateTime.now().plusDays(7)
         );
 
         when(secondhandMapper.insert(any(Secondhand.class))).thenReturn(1);

@@ -534,18 +534,25 @@ public class EduSystemServiceImpl implements EduSystemService {
      * 实际上会话已迁移至 Redis（INFRA-010），Redis TTL 自动管理过期，
      * 此方法仅作为监控用途，记录当前活跃会话数量，不做真正的清理操作。
      */
-    @Scheduled(fixedRate = 300_000) // 每5分钟执行一次
-    public void logActiveSessionCount() {
-        try {
-            Set<String> keys = redisTemplate.keys(SESSION_KEY_PREFIX + "*");
-            int count = keys != null ? keys.size() : 0;
-            if (count > 0) {
-                log.debug("教务系统活跃会话数: {}（Redis TTL 自动过期）", count);
-            }
-        } catch (Exception e) {
-            log.debug("教务系统会话清理任务执行异常: {}", e.getMessage());
-        }
-    }
+@Scheduled(fixedRate = 300_000) // 每5分钟执行一次
+public void logActiveSessionCount() {
+try {
+// SVC-EDU-01修复: 使用 SCAN 替代 KEYS，避免阻塞 Redis
+int count = 0;
+try (var cursor = redisTemplate.scan(org.springframework.data.redis.core.ScanOptions
+.scanOptions().match(SESSION_KEY_PREFIX + "*").count(100).build())) {
+while (cursor.hasNext()) {
+cursor.next();
+count++;
+}
+}
+if (count > 0) {
+log.debug("教务系统活跃会话数: {}（Redis TTL 自动过期）", count);
+}
+} catch (Exception e) {
+log.debug("教务系统会话清理任务执行异常: {}", e.getMessage());
+}
+}
 
     // ==================== 辅助方法 ====================
 
