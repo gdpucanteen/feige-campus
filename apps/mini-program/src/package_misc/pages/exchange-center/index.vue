@@ -1,4 +1,4 @@
-﻿<template>
+﻿﻿<template>
   <view class="exchange-page">
     <CustomNavBar :title="t('积分兑换')" show-back />
 
@@ -62,6 +62,7 @@ const loading = ref(true)
 const myScore = ref(0)
 const itemList = ref<ExchangeItem[]>([])
 const page = ref(1)
+const pageSize = 10 // MP-EXCHANGE-03修复: 提取为变量，避免硬编码
 const hasMore = ref(true)
 
 const defaultImg = `data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill="%23f0f0f0"/><text x="50" y="60" font-size="30" text-anchor="middle" fill="%23ccc">${t('礼品')}</text></svg>`
@@ -80,7 +81,7 @@ const loadData = async (isLoadMore = false) => {
     // 并行加载积分和商品列表
     const [scoreRes, itemsRes] = await Promise.all([
       scoreApi.balance().catch(() => 0),
-      exchangeApi.items(page.value, 10),
+      exchangeApi.items(page.value, pageSize),
     ])
     myScore.value = typeof scoreRes === 'number' ? scoreRes : 0
     const list = itemsRes?.list || []
@@ -89,7 +90,7 @@ const loadData = async (isLoadMore = false) => {
     } else {
       itemList.value = list
     }
-    hasMore.value = list.length >= 10
+    hasMore.value = list.length >= pageSize
   } catch (e: unknown) {
     Taro.showToast({ title: (e as Error)?.message || t('加载失败'), icon: 'none' })
   } finally {
@@ -109,9 +110,8 @@ const handleRedeem = (item: ExchangeItem) => {
           await exchangeApi.redeem(item.id)
           Taro.hideLoading()
           Taro.showToast({ title: t('兑换成功'), icon: 'success' })
-          // 刷新积分和列表
-          myScore.value -= item.pointsRequired
-          item.stock -= 1
+          // MP-EXCHANGE-01修复: 重新拉取积分和列表，而非乐观更新
+          await loadData()
         } catch (e: unknown) {
           Taro.hideLoading()
           Taro.showToast({ title: (e as Error)?.message || t('兑换失败'), icon: 'none' })

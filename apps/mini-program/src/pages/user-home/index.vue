@@ -286,6 +286,12 @@ const loadUserInfo = async () => {
     const res = await userApi.getProfile(userId.value) as unknown as UserProfile
     userInfo.value = res
     noHomepageView.value = res.homepageView === 0
+    // MP-USERHOME-01修复: 隐私保护时，非本人不加载帖子/圈子内容
+    const isSelf = String(userId.value) === String(auth.user?.id || '')
+    if (noHomepageView.value && !isSelf) {
+      loading.value = false
+      return
+    }
     // 并行加载帖子和圈子
     loadPosts()
     loadManagePosts()

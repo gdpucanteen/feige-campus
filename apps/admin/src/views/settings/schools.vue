@@ -123,7 +123,9 @@ const form = reactive({ schoolName: '', appId: '', schoolState: 0 })
 const loadData = async () => {
   loading.value = true
   try {
-    tableData.value = await contentApi.getSchools() as TableRecord[]
+    // ADMIN-SCHOOLS-02修复: 添加数组校验，防止 null 或非数组导致渲染崩溃
+    const res = await contentApi.getSchools()
+    tableData.value = Array.isArray(res) ? res as TableRecord[] : []
   } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
 }
 

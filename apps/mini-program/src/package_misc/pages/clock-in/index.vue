@@ -1,4 +1,4 @@
-﻿<template>
+﻿﻿<template>
   <view class="clock-in-page">
     <CustomNavBar :title="t('打卡活动')" show-back />
 
@@ -82,17 +82,16 @@ const loadData = async () => {
     const schoolId = auth.schoolId || 1
     const res = await clockInApi.activityList(schoolId)
     activityList.value = res || []
-    // 检查每个活动的今日打卡状态
-    for (const activity of activityList.value) {
-      if (activity.state === 1) {
-        try {
-          const checkRes = await clockInApi.checkToday(activity.id)
-          clockedToday[activity.id] = checkRes.hasClocked
-        } catch {
-          // 忽略单个活动检查失败
-        }
+    // MP-CLOCKIN-01修复: 串行改并行，使用 Promise.all 同时检查所有活动打卡状态
+    const activeActivities = activityList.value.filter(a => a.state === 1)
+    await Promise.all(activeActivities.map(async (activity) => {
+      try {
+        const checkRes = await clockInApi.checkToday(activity.id)
+        clockedToday[activity.id] = checkRes.hasClocked
+      } catch {
+        // 忽略单个活动检查失败
       }
-    }
+    }))
   } catch (e) {
     Taro.showToast({ title: e instanceof Error ? e.message : t('加载失败'), icon: 'none' })
   } finally {

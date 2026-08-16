@@ -66,6 +66,11 @@ const chances = ref(3)
 const spinning = ref(false)
 const rotation = ref(0)
 const records = ref<LotteryRecord[]>([])
+// MP-LOTTERY-02修复: drawTimer 提到组件顶层，onUnmounted 只注册一次
+let drawTimer: ReturnType<typeof setTimeout> | null = null
+onUnmounted(() => {
+  if (drawTimer) clearTimeout(drawTimer)
+})
 
 useLoad((options) => {
   // 修复V7: 从 useLoad 回调的 options 中获取路由参数
@@ -94,8 +99,8 @@ const draw = async () => {
     rotation.value += 360 * 5 + (360 - targetAngle)
     chances.value--
 
-    // 修复: timer 引用，用于组件卸载时清理
-    const drawTimer = setTimeout(() => {
+    // MP-LOTTERY-02修复: 使用顶层 drawTimer 变量，不再每次注册 onUnmounted
+    drawTimer = setTimeout(() => {
       spinning.value = false
       if (res?.prizeName) {
         records.value.unshift({ id: Date.now(), prizeName: res.prizeName as string, createTime: new Date().toLocaleString() })
@@ -104,8 +109,6 @@ const draw = async () => {
         Taro.showToast({ title: t('谢谢参与'), icon: 'none' })
       }
     }, 3100)
-    // 修复: 组件卸载时清理 timer
-    onUnmounted(() => clearTimeout(drawTimer))
   } catch {
     spinning.value = false
     Taro.showToast({ title: t('抽奖失败'), icon: 'none' })

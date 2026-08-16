@@ -107,6 +107,7 @@ const SENSITIVE_FEATURES: SensitiveFeature[] = [
   'chooseLocation',
   'saveImageToAlbum',
   'camera',
+  'payment', // MP-PRIVACY-02修复: payment 纳入敏感功能，未同意隐私政策时降级
 ]
 
 /** 检查功能是否可用（降级矩阵） */

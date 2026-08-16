@@ -99,6 +99,12 @@
             <artifactId>jackson-databind</artifactId>
         </dependency>
 
+        <!-- P3: Micrometer — 业务指标注册 (Counter/Gauge/Timer) -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-core</artifactId>
+        </dependency>
+
         <!-- INFRA-051: 阿里云短信 SDK -->
         <dependency>
             <groupId>com.aliyun</groupId>

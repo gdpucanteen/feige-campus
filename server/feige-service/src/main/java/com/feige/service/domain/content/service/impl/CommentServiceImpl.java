@@ -53,6 +53,7 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
     private final UserLevelService userLevelService; // P2-11: 成长值
     private final ScoreRecordService scoreRecordService; // P2-13: 创作激励
     private final UserService userService; // P2-15: @提及用户查询
+    private final com.feige.service.config.BusinessMetrics businessMetrics; // P3: 业务指标埋点
 
     /**
      * BUG-P2-2: 评论点赞 Lua 脚本 — 原子性 check + add/remove
@@ -122,6 +123,9 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
         save(comment);
         log.info("评论发布成功: commentId={}, contentId={}, userId={}",
                 comment.getCommentId(), comment.getContentId(), comment.getUserId());
+
+        // P3: 业务指标 — 评论发布计数
+        businessMetrics.incrementCommentPublished();
 
         // BUG-P1-1: 发布评论后同步更新帖子 commentNum +1
         contentService.update(new LambdaUpdateWrapper<Content>()
@@ -240,6 +244,10 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
      */
     @Override
     public void likeComment(String commentId, String userId, boolean isLike) {
+        // P3: 业务指标 — 评论点赞计数
+        if (isLike) {
+            businessMetrics.incrementCommentLiked();
+        }
         Comment comment = getById(commentId);
         if (comment == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "评论不存在");

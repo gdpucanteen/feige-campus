@@ -171,6 +171,7 @@ interface SearchResultItem {
   upNum: number
   commentNum: number
   isLiked: boolean
+  createTime?: string // MP-SEARCH-01: 添加 createTime 用于时间排序
 }
 
 const keyword = ref('')
@@ -206,8 +207,15 @@ const _highlightKeyword = (text: string): string => {
 const sortedResults = computed(() => {
   const list = [...results.value]
   if (sortBy.value === 'time') {
-    // 按时间排序（需要 createTime 字段，如果没有就保持原序）
-    return list
+    // MP-SEARCH-01修复: 实现按时间排序（降序），createTime 无效的排到最后
+    return list.sort((a, b) => {
+      const timeA = new Date(a.createTime || 0).getTime()
+      const timeB = new Date(b.createTime || 0).getTime()
+      if (isNaN(timeA) && isNaN(timeB)) return 0
+      if (isNaN(timeA)) return 1
+      if (isNaN(timeB)) return -1
+      return timeB - timeA
+    })
   } else if (sortBy.value === 'likes') {
     return list.sort((a, b) => (b.upNum || 0) - (a.upNum || 0))
   }

@@ -312,7 +312,10 @@ const handleLogout = () => {
           setTimeout(() => Taro.reLaunch({ url: '/pages/login/index' }), 1000)
         } catch {
           Taro.hideLoading()
-          Taro.showToast({ title: t('注销失败，请联系客服'), icon: 'none' })
+          // MP-EDITPROFILE-01修复: API 失败时（如 401 token 已过期），仍然清除本地状态并跳转登录页
+          auth.logout()
+          Taro.showToast({ title: t('注销失败，已退出登录'), icon: 'none' })
+          setTimeout(() => Taro.reLaunch({ url: '/pages/login/index' }), 1000)
         }
       }
     }

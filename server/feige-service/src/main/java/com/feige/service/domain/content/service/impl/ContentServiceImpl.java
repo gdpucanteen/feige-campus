@@ -74,6 +74,7 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
     private final ContentSecurityService contentSecurityService; // P0-2: 机审接入
     private final com.feige.service.domain.user.mapper.FocusMapper focusMapper; // P1-7: 关注流
     private final com.feige.service.domain.content.service.AdmireService admireService; // SVC-C02: 收藏/点赞列表关联查询
+    private final com.feige.service.config.BusinessMetrics businessMetrics; // P3: 业务指标埋点
 
     /**
      * Lua脚本: 原子性检查+添加/移除点赞
@@ -119,6 +120,8 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Content publishContent(Content content) {
+        // P3: 业务指标 — 发帖耗时计时
+        io.micrometer.core.instrument.Timer.Sample publishSample = businessMetrics.startPublishTimer();
         // 1. 频率限制: 5分钟内最多3条
         // 修复Bug#12: Redis返回null时(连接异常)应拒绝请求而非绕过限流
         String rateKey = CommonConstants.RATE_LIMIT_KEY + "post:" + content.getUserId();
@@ -193,6 +196,9 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
             log.warn("ES索引消息投递失败: contentId={}, error={}", content.getContentId(), e.getMessage());
         }
 
+        // P3: 业务指标 — 发帖计数 + 耗时记录
+        businessMetrics.incrementContentPublished(String.valueOf(content.getContentType()));
+        businessMetrics.stopPublishTimer(publishSample, String.valueOf(content.getContentType()));
         // ARCH-009: 发布内容发布事件，供 ES 索引同步、通知关注者等消费
         eventPublisher.publish(new ContentPublishedEvent(
                 content.getContentId(), content.getUserId(),
@@ -459,6 +465,7 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
                         resultPage.setTotal(total);
                     }
                     log.debug("ES搜索成功: keyword={}, results={}", keyword, esResults.size());
+                    businessMetrics.incrementContentSearch("es");
                     return resultPage;
                 }
                 // ES 返回空结果，说明确实没有匹配，直接返回空页
@@ -474,6 +481,7 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
 
         // 降级: MySQL LIKE 搜索
         log.debug("MySQL LIKE搜索(降级): keyword={}, schoolId={}", keyword, schoolId);
+        businessMetrics.incrementContentSearch("mysql");
         LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(Content::getContentState, ContentState.NORMAL.getCode())
                .eq(Content::getSchoolId, schoolId);
@@ -521,6 +529,8 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
                 .set(Content::getUpdateTime, LocalDateTime.now()));
         log.info("帖子删除成功: contentId={}, userId={}", contentId, userId);
 
+        // P3: 业务指标 — 帖子删除计数
+        businessMetrics.incrementContentDeleted();
         // P0-3: ES 索引同步接线 — 删帖时投递删除消息
         try {
             messageProducer.sendEsIndexMessage(contentId, "DELETE");
@@ -559,6 +569,8 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
 
     @Override
     public void likeContent(String contentId, String userId) {
+        // P3: 业务指标 — 点赞计数
+        businessMetrics.incrementContentLiked();
         // 频率限制
         // 修复Bug#13: Redis返回null时(连接异常)应拒绝请求而非绕过限流
         String rateKey = CommonConstants.RATE_LIMIT_KEY + "like:" + userId;
@@ -622,6 +634,8 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
 
     @Override
     public Content getContentDetail(String id) {
+        // P3: 业务指标 — 帖子查看计数
+        businessMetrics.incrementContentViewed();
         Content content = getContentById(id);
         // P2-14: 匿名/树洞模式 — 隐藏作者身份
         if (content != null && content.getContentType() == 2) {

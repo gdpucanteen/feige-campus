@@ -56,6 +56,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     private final SchoolMapper schoolMapper;
     private final SmsService smsService;
     private final UserLevelService userLevelService; // P2-11: 用户等级初始化
+    private final com.feige.service.config.BusinessMetrics businessMetrics; // P3: 业务指标埋点
 
     @Value("${phone.hmac-secret}")
     private String phoneHmacSecret;
@@ -151,6 +152,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         // PM-001: 新用户 schoolId=0 时返回特殊状态，前端引导选学校
         boolean needSelectSchool = userSchoolId == 0;
 
+        // P3: 业务指标 — 微信登录成功计数
+        businessMetrics.incrementUserLogin("wechat", true);
         return new LoginResult(accessToken, refreshToken, user, needSelectSchool);
     }
 
@@ -298,6 +301,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         // PM-001: 新用户 schoolId=0 时返回特殊状态，前端引导选学校
         boolean needSelectSchool = userSchoolId == 0;
 
+        // P3: 业务指标 — 手机号登录成功计数
+        businessMetrics.incrementUserLogin("phone", true);
         return new LoginResult(accessToken, refreshToken, user, needSelectSchool);
     }
 

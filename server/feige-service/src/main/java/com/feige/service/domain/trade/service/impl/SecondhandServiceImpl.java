@@ -52,6 +52,8 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
     // P2: ES搜索（可选依赖）
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.feige.service.domain.ai.service.EsSearchService esSearchService;
+    // P3: 业务指标埋点
+    private final com.feige.service.config.BusinessMetrics businessMetrics;
 
     @Override
     public Page<Secondhand> pageSecondhand(int page, int size, Integer schoolId,
@@ -149,6 +151,9 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
 
         save(item);
         log.info("二手订单发布成功: id={}, publisherId={}, title={}", item.getId(), cmd.publisherId(), cmd.orderTitle());
+        // P3: 业务指标 — 二手发布计数 + 交易金额
+        businessMetrics.incrementTradePublished();
+        businessMetrics.incrementTradeAmount(item.getOrderCost().multiply(new BigDecimal("100")).longValue());
         return item;
     }
 
@@ -381,6 +386,8 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         // 重新查询返回最新状态（含服务端金额）
         Secondhand updated = getById(itemId);
         log.info("二手下单成功: itemId={}, buyerId={}, amount={}", itemId, buyerId, updated.getOrderCost());
+        // P3: 业务指标 — 订单创建计数
+        businessMetrics.incrementTradeOrderCreated(true);
         return updated;
     }
 
@@ -416,6 +423,8 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         // SVC-TRADE-01修复: 打款和通知移出事务，在事务提交后异步执行，避免长事务持有数据库连接
         // 原代码在 @Transactional 方法内直接调用 walletService.addBalanceInternal 和 subscribeService.sendFinishRemind，
         // 外部 API 调用可能持有数据库连接过久。改为事务提交后执行。
+        // P3: 业务指标 — 订单完成计数
+        businessMetrics.incrementTradeOrderCompleted();
         final Secondhand itemRef = item;
         final String idRef = id;
         final String userIdRef = userId;

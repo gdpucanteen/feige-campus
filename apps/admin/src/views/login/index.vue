@@ -94,18 +94,21 @@ onMounted(async () => {
 
 const handleLogin = async () => {
   if (!formRef.value) return
-  await formRef.value.validate(async (valid) => {
-    if (!valid) return
-    loading.value = true
-    try {
-      await authStore.login(form.username, form.password)
-      ElMessage.success(t('登录成功'))
-      router.push('/dashboard')
-    } catch (e) { ElMessage.error((e as Error).message || t('登录失败'))
-    } finally {
-      loading.value = false
-    }
-  })
+  // ADMIN-LOGIN-01修复: 使用 Promise 模式而非 async 回调，确保异常能被 try-catch 捕获
+  try {
+    await formRef.value.validate()
+  } catch {
+    return // 校验不通过
+  }
+  loading.value = true
+  try {
+    await authStore.login(form.username, form.password)
+    ElMessage.success(t('登录成功'))
+    router.push('/dashboard')
+  } catch (e) { ElMessage.error((e as Error).message || t('登录失败'))
+  } finally {
+    loading.value = false
+  }
 }
 </script>
 
