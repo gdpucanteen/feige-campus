@@ -45,6 +45,13 @@ public class Secondhand implements Serializable {
     @TableField("order_kind")
     private String orderKind;
 
+    /**
+     * P1: 成色/新旧程度
+     * 0=全新, 1=几乎全新, 2=轻微使用痕迹, 3=明显使用痕迹
+     */
+    @TableField("condition_level")
+    private Integer conditionLevel;
+
     @TableField("order_state")
     private Integer orderState;
 
@@ -115,6 +122,42 @@ public class Secondhand implements Serializable {
 
     @TableField(value = "update_time", fill = FieldFill.INSERT_UPDATE)
     private LocalDateTime updateTime;
+
+    /**
+     * P2: 买家对卖家的评分 (1-5, null=未评价)
+     */
+    @TableField("order_buyer_rating")
+    private Integer orderBuyerRating;
+
+    /**
+     * P2: 买家评价内容
+     */
+    @TableField("order_buyer_review")
+    private String orderBuyerReview;
+
+    /**
+     * P2: 买家评价时间
+     */
+    @TableField("order_buyer_review_time")
+    private LocalDateTime orderBuyerReviewTime;
+
+    /**
+     * P2: 卖家对买家的评分 (1-5, null=未评价)
+     */
+    @TableField("order_seller_rating")
+    private Integer orderSellerRating;
+
+    /**
+     * P2: 卖家评价内容
+     */
+    @TableField("order_seller_review")
+    private String orderSellerReview;
+
+    /**
+     * P2: 卖家评价时间
+     */
+    @TableField("order_seller_review_time")
+    private LocalDateTime orderSellerReviewTime;
 
     @TableLogic
     @TableField(value = "deleted")

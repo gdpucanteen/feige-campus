@@ -32,4 +32,19 @@ public class SecondHandChatSendDTO implements Serializable {
     @NotBlank(message = "消息内容不能为空")
     @Size(max = 2000, message = "消息内容不能超过2000字")
     private String messageContent;
+
+    /**
+     * P2: 消息类型 (0=普通消息, 2=出价, 3=接受出价)
+     */
+    private Integer messageType;
+
+    /**
+     * P2: 出价金额（messageType=2 时必填）
+     */
+    private java.math.BigDecimal offerPrice;
+
+    /**
+     * P2: 关联商品ID（出价时必填）
+     */
+    private String itemId;
 }

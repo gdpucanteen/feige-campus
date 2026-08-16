@@ -22,10 +22,10 @@ describe('Secondhand API', () => {
 
   describe('secondhandApi', () => {
     it('list 应携带分页参数', async () => {
-      await secondhandApi.list({ page: 1, pageSize: 10 })
+      await secondhandApi.list({ page: 1, size: 10 })
       expect(requestMock).toHaveBeenCalledWith({
         url: '/v1/secondhand',
-        params: { page: 1, pageSize: 10 },
+        params: { page: 1, size: 10 },
       })
     })
 
@@ -82,7 +82,7 @@ describe('Secondhand API', () => {
 
   describe('secondhandChatApi', () => {
     it('send 应发起 POST 发送聊天消息', async () => {
-      const data = { chaterId: 'u002', messageContent: '你好' }
+      const data = { receiverId: 'u002', messageContent: '你好' }
       await secondhandChatApi.send(data)
       expect(requestMock).toHaveBeenCalledWith({
         url: '/v1/secondhand-chat/send',

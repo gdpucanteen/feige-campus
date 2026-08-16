@@ -40,6 +40,44 @@ export const adminApi = {
     request<void>({ url: `/v1/admin/contents/${contentId}/state`, method: 'PUT', params: { state } }),
   foldContent: (contentId: string, reason?: string) =>
     request<void>({ url: `/v1/admin/contents/${contentId}/fold`, method: 'POST', params: { reason } }),
+  // P1-6: 置顶/加精
+  toggleTop: (contentId: string, isTop: boolean) =>
+    request<void>({ url: `/v1/admin/contents/${contentId}/top`, method: 'PUT', params: { isTop } }),
+  toggleSpecial: (contentId: string, isSpecial: boolean) =>
+    request<void>({ url: `/v1/admin/contents/${contentId}/special`, method: 'PUT', params: { isSpecial } }),
+  // P1-8: 评论管理
+  getComments: (params: { page?: number; pageSize?: number; contentId?: string; userId?: string; state?: number; keyword?: string }) =>
+    request<PageResult<unknown>>({ url: '/v1/admin/comments', params: params as Record<string, string | number | boolean | undefined> }),
+  updateCommentState: (commentId: string, state: number) =>
+    request<void>({ url: `/v1/admin/comments/${commentId}/state`, method: 'PUT', params: { state } }),
+  deleteComment: (commentId: string) =>
+    request<void>({ url: `/v1/admin/comments/${commentId}`, method: 'DELETE' }),
+  // P1-9: 敏感词管理
+  getSensitiveWords: (params: { page?: number; pageSize?: number; category?: string; state?: number; keyword?: string }) =>
+    request<PageResult<Record<string, unknown>>>({ url: '/v1/admin/sensitive-words', params: params as Record<string, string | number | boolean | undefined> }),
+  addSensitiveWord: (data: { word: string; category?: string; state?: number }) =>
+    request<void>({ url: '/v1/admin/sensitive-words', method: 'POST', data }),
+  updateSensitiveWord: (id: string, data: { word?: string; category?: string; state?: number }) =>
+    request<void>({ url: `/v1/admin/sensitive-words/${id}`, method: 'PUT', data }),
+  deleteSensitiveWord: (id: string) =>
+    request<void>({ url: `/v1/admin/sensitive-words/${id}`, method: 'DELETE' }),
+  batchImportSensitiveWords: (data: { words: string[]; category?: string }) =>
+    request<number>({ url: '/v1/admin/sensitive-words/batch', method: 'POST', data }),
+  // P2-12: 勋章管理
+  getBadges: (params: { page?: number; pageSize?: number; category?: string; state?: number }) =>
+    request<PageResult<Record<string, unknown>>>({ url: '/v1/admin/badges', params: params as Record<string, string | number | boolean | undefined> }),
+  createBadge: (data: { name: string; description?: string; iconUrl?: string; category: string; conditionType: string; conditionValue?: number; state?: number; sortOrder?: number }) =>
+    request<void>({ url: '/v1/admin/badges', method: 'POST', data }),
+  updateBadge: (badgeId: string, data: Partial<{ name: string; description: string; iconUrl: string; category: string; conditionType: string; conditionValue: number; state: number; sortOrder: number }>) =>
+    request<void>({ url: `/v1/admin/badges/${badgeId}`, method: 'PUT', data }),
+  deleteBadge: (badgeId: string) =>
+    request<void>({ url: `/v1/admin/badges/${badgeId}`, method: 'DELETE' }),
+  toggleBadgeState: (badgeId: string, state: number) =>
+    request<void>({ url: `/v1/admin/badges/${badgeId}/state`, method: 'PUT', params: { state } }),
+  awardBadge: (userId: string, badgeId: string, awardedBy?: string) =>
+    request<void>({ url: '/v1/admin/badges/award', method: 'POST', params: { userId, badgeId, awardedBy: awardedBy || 'admin' } }),
+  revokeBadge: (userId: string, badgeId: string) =>
+    request<void>({ url: '/v1/admin/badges/revoke', method: 'DELETE', params: { userId, badgeId } }),
   getErrands: (params: { page?: number; pageSize?: number; keyword?: string; state?: number }) =>
     request<PageResult<ErrandOrder>>({ url: '/v1/admin/errands', params: params as Record<string, string | number | boolean | undefined> }),
   getPayments: (params: { page?: number; pageSize?: number; keyword?: string; state?: number }) =>
@@ -157,15 +195,22 @@ export const remindApi = {
   unread: () => request<number>({ url: '/v1/remind/unread' }),
 }
 
-// ============ Secondhand API ============
+// ============ Secondhand API (Admin) ============
+// P0-9修复: 管理后台使用 admin 专用接口，全状态分页/强制下架
 export const secondhandApi = {
-  list: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/secondhand', params: params as Record<string, string | number | boolean | undefined> }),
-  detail: (id: string) => request<unknown>({ url: `/v1/secondhand/${id}` }),
-  publish: (data: Record<string, unknown>) => request({ url: '/v1/secondhand', method: 'POST', data }),
+  list: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/admin/secondhand', params: params as Record<string, string | number | boolean | undefined> }),
+  detail: (id: string) => request<unknown>({ url: `/v1/admin/secondhand/${id}` }),
   updateStatus: (id: string, status: number) =>
-    request<void>({ url: `/v1/secondhand/${id}/status`, method: 'PUT', params: { status } }),
-  my: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/secondhand/my', params: params as Record<string, string | number | boolean | undefined> }),
+    request<void>({ url: `/v1/admin/secondhand/${id}/status`, method: 'PUT', params: { status } }),
   categories: () => request<unknown[]>({ url: '/v1/secondhand/categories' }),
+  // P2: 运营看板
+  dashboard: (schoolId?: number) => request<Record<string, number>>({ url: '/v1/admin/secondhand/dashboard', params: { schoolId } }),
+  // P2: 纠纷仲裁
+  getArbitrationList: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/admin/secondhand/arbitration', params: params as Record<string, string | number | boolean | undefined> }),
+  forceRelease: (id: string) => request<void>({ url: `/v1/admin/secondhand/arbitration/${id}/release`, method: 'PUT' }),
+  forceRefund: (id: string) => request<void>({ url: `/v1/admin/secondhand/arbitration/${id}/refund`, method: 'PUT' }),
+  // P3: 在途资金监控
+  escrowFund: () => request<Record<string, number>>({ url: '/v1/admin/secondhand/escrow-fund' }),
 }
 
 // ============ SecondHand Chat API ============

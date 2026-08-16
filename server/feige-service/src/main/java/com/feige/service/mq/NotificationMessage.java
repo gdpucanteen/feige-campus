@@ -72,5 +72,7 @@ public class NotificationMessage implements Serializable {
         SYSTEM,
         /** 跑腿相关 */
         ERRAND,
+        /** @提及通知 P2-15 */
+        MENTION,
     }
 }

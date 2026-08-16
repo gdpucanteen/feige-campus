@@ -46,4 +46,9 @@ public class ContentPublishDTO {
      */
     @Size(max = 120, message = "话题标签总长度不能超过120字符")
     private String topicTags;
+
+    /**
+     * P2-14: 匿名/树洞模式 — true=匿名发布(contentType=2), false=普通帖
+     */
+    private Boolean isAnonymous;
 }

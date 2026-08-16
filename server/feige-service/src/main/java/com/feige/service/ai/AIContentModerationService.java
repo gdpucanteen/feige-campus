@@ -54,7 +54,7 @@ public class AIContentModerationService {
                     log.info("AI 审核通过: contentId={}", task.getContentId());
                     // 审核通过: 将帖子状态改为正常 (state=0)
                     try {
-                        contentService.updateContentState(String.valueOf(task.getContentId()), 0);
+                        contentService.updateContentState(task.getContentId(), 0);
                     } catch (Exception e) {
                         log.error("审核通过后更新帖子状态失败: contentId={}", task.getContentId(), e);
                     }
@@ -74,7 +74,7 @@ public class AIContentModerationService {
                     log.warn("AI 审核拒绝: contentId={} | reason={}", task.getContentId(), result.getReason());
                     // 将帖子状态改为下架 (state=2)
                     try {
-                        contentService.updateContentState(String.valueOf(task.getContentId()), 2);
+                        contentService.updateContentState(task.getContentId(), 2);
                     } catch (Exception e) {
                         log.error("审核拒绝后更新帖子状态失败: contentId={}", task.getContentId(), e);
                     }
@@ -86,7 +86,7 @@ public class AIContentModerationService {
             log.error("AI 内容审核异常: contentId={} | error={}", task.getContentId(), e.getMessage(), e);
             // INFRA-001修复: 审核异常时改为待人工审核(state=2), 不默认通过
             try {
-                contentService.updateContentState(String.valueOf(task.getContentId()), 2);
+                contentService.updateContentState(task.getContentId(), 2);
             } catch (Exception ex) {
                 log.error("异常降级后更新帖子状态失败: contentId={}", task.getContentId(), ex);
             }
@@ -111,11 +111,11 @@ public class AIContentModerationService {
     /**
      * 通知用户 — INFRA-002修复: 通过 RabbitMQ notification.queue 发送, 由 NotificationConsumer 消费
      */
-    private void notifyUser(Long userId, String message) {
+    private void notifyUser(String userId, String message) {
         try {
             NotificationMessage notification = NotificationMessage.builder()
                     .type(NotificationMessage.NotificationType.SYSTEM)
-                    .toUserId(String.valueOf(userId))
+                    .toUserId(userId)
                     .title("内容审核通知")
                     .content(message)
                     .build();

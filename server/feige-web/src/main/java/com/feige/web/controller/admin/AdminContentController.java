@@ -63,4 +63,35 @@ public class AdminContentController {
         contentService.foldContent(contentId, operatorId, reason);
         return CommonResult.ok();
     }
+
+    // P1-6: 置顶/取消置顶
+    @Operation(summary = "置顶/取消置顶帖子")
+    @PutMapping("/{contentId}/top")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-toggle-top")
+    public CommonResult<Void> toggleTop(
+            @PathVariable String contentId,
+            @RequestParam boolean isTop) {
+        contentService.toggleTop(contentId, isTop);
+        return CommonResult.ok();
+    }
+
+    // P1-6: 加精/取消加精
+    @Operation(summary = "加精/取消加精帖子")
+    @PutMapping("/{contentId}/special")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-toggle-special")
+    public CommonResult<Void> toggleSpecial(
+            @PathVariable String contentId,
+            @RequestParam boolean isSpecial) {
+        contentService.toggleSpecial(contentId, isSpecial);
+        return CommonResult.ok();
+    }
+
+    // P1-6: 获取置顶帖子列表
+    @Operation(summary = "获取置顶帖子列表")
+    @GetMapping("/top")
+    public CommonResult<java.util.List<Content>> getTopContents(
+            @RequestParam(defaultValue = "0") int schoolId,
+            @RequestParam(required = false) String plateId) {
+        return CommonResult.ok(contentService.getTopContents(schoolId, plateId));
+    }
 }

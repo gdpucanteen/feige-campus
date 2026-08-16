@@ -3,8 +3,12 @@ package com.feige.service.domain.content.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.feige.service.domain.content.entity.Admire;
+import com.feige.service.domain.content.entity.Content;
 import com.feige.service.domain.content.mapper.AdmireMapper;
 import com.feige.service.domain.content.service.AdmireService;
+import com.feige.service.domain.content.service.ContentService;
+import com.feige.service.domain.social.service.ScoreRecordService;
+import com.feige.service.domain.user.service.UserLevelService;
 import com.feige.common.utils.IdUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,6 +31,9 @@ import java.time.LocalDateTime;
 public class AdmireServiceImpl extends ServiceImpl<AdmireMapper, Admire> implements AdmireService {
 
     private final StringRedisTemplate redisTemplate;
+    private final ContentService contentService; // P2-11: 点赞时查询帖子作者
+    private final UserLevelService userLevelService; // P2-11: 成长值
+    private final ScoreRecordService scoreRecordService; // P2-13: 创作激励
 
     /**
      * B2修复: 根据 isContent 值构建 Redis key 前缀
@@ -78,6 +85,19 @@ public class AdmireServiceImpl extends ServiceImpl<AdmireMapper, Admire> impleme
             admire.setCreateTime(LocalDateTime.now());
             admire.setUpdateTime(LocalDateTime.now());
             save(admire);
+
+            // P2-11/P2-13: 点赞帖子时给作者增加成长值(被赞+1)和积分(actionType=3 → 2分)
+            if (isContent == 1) {
+                try {
+                    Content content = contentService.getById(targetId);
+                    if (content != null && !content.getUserId().equals(userId)) {
+                        userLevelService.addGrowth(content.getUserId(), 1, "liked", 1);
+                        scoreRecordService.addScore(content.getUserId(), 3, targetId, 2);
+                    }
+                } catch (Exception e) {
+                    log.warn("点赞成长值/积分发放失败: targetId={}, error={}", targetId, e.getMessage());
+                }
+            }
         }
     }
 

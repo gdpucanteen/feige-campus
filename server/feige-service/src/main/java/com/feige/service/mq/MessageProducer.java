@@ -74,6 +74,22 @@ public class MessageProducer {
     }
 
     /**
+     * P0-2: 发送 AI 内容审核消息
+     *
+     * @param task 内容审核任务
+     */
+    public void sendAiModerationMessage(com.feige.service.ai.ContentModerationTask task) {
+        String routingKey = "feige.ai.moderation.content";
+        rabbitTemplate.convertAndSend(
+                "feige.topic.exchange",
+                routingKey,
+                task
+        );
+        log.info("发送AI审核消息: contentId={}, userId={}, contentType={}",
+                task.getContentId(), task.getUserId(), task.getContentType());
+    }
+
+    /**
      * ES 索引消息模型
      */
     public record EsIndexMessage(String contentId, String action) {}

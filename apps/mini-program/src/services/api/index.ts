@@ -49,6 +49,9 @@ export { activityApi } from './activity'
 export type { SignUpActivity } from './activity'
 export { eduSystemApi } from './eduSystem'
 export type { CaptchaResult, EduLoginRequest } from './eduSystem'
+export { sensitiveWordApi } from './sensitiveWord'
+export { userLevelApi } from './userLevel'
+export type { LevelInfo, BadgeItem, BadgeDetail, LevelConfig } from './userLevel'
 
 // F1优化: 移除默认导出，避免 bundler 将所有 API 模块打入同一 chunk
 // 所有页面已使用具名导入 (import { xxxApi } from '@/services/api')，无需 default export

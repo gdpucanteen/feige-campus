@@ -11,7 +11,14 @@ import com.feige.service.domain.content.entity.Comment;
 import com.feige.service.domain.content.entity.Content;
 import com.feige.service.domain.content.mapper.CommentMapper;
 import com.feige.service.domain.content.service.CommentService;
+import com.feige.service.domain.content.service.ContentSecurityService;
 import com.feige.service.domain.content.service.ContentService;
+import com.feige.service.domain.social.service.ScoreRecordService;
+import com.feige.service.domain.user.entity.User;
+import com.feige.service.domain.user.service.UserLevelService;
+import com.feige.service.domain.user.service.UserService;
+import com.feige.service.mq.MessageProducer;
+import com.feige.service.mq.NotificationMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -41,6 +48,11 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
 
     private final StringRedisTemplate redisTemplate;
     private final ContentService contentService; // BUG-P1-1: 评论数同步需要操作 Content
+    private final MessageProducer messageProducer; // P0-1: 互动通知接线
+    private final ContentSecurityService contentSecurityService; // P0-2: 评论机审
+    private final UserLevelService userLevelService; // P2-11: 成长值
+    private final ScoreRecordService scoreRecordService; // P2-13: 创作激励
+    private final UserService userService; // P2-15: @提及用户查询
 
     /**
      * BUG-P2-2: 评论点赞 Lua 脚本 — 原子性 check + add/remove
@@ -91,6 +103,13 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
             );
         }
 
+        // P0-2: 评论文本同步审核（Fail-Closed）
+        if (StringUtils.hasText(comment.getCommentText())) {
+            if (!contentSecurityService.checkText(comment.getCommentText(), comment.getUserId())) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "评论内容包含违规信息，请修改后重新发布");
+            }
+        }
+
         comment.setCommentId(IdUtils.generateId());
         comment.setCommentState(0);
         comment.setUpNum(0);
@@ -112,6 +131,57 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
         // BUG-P1-2: 发布子评论时同步更新主评论 childrenNum +1
         if (comment.getIsMain() == 0 && StringUtils.hasText(comment.getReplyCommentId())) {
             updateChildrenNum(comment.getReplyCommentId(), 1);
+        }
+
+        // P0-1: 互动通知接线 — 评论后发送通知给帖子作者或被回复者
+        try {
+            String notifyToUserId = null;
+            String notifyTitle = null;
+            String notifyContent = null;
+            String bizId = comment.getContentId();
+
+            if (comment.getIsMain() == 0 && StringUtils.hasText(comment.getReplyUserId())) {
+                // 子评论：通知被回复者
+                notifyToUserId = comment.getReplyUserId();
+                notifyTitle = "有人回复了你的评论";
+                notifyContent = comment.getCommentText();
+            } else {
+                // 主评论：通知帖子作者
+                Content content = contentService.getContentDetail(comment.getContentId());
+                if (content != null && !content.getUserId().equals(comment.getUserId())) {
+                    notifyToUserId = content.getUserId();
+                    notifyTitle = "你的帖子收到了新评论";
+                    notifyContent = comment.getCommentText();
+                }
+            }
+
+            if (notifyToUserId != null) {
+                messageProducer.sendNotification(NotificationMessage.builder()
+                        .type(NotificationMessage.NotificationType.COMMENT)
+                        .toUserId(notifyToUserId)
+                        .fromUserId(comment.getUserId())
+                        .title(notifyTitle)
+                        .content(notifyContent != null && notifyContent.length() > 200 ? notifyContent.substring(0, 200) : notifyContent)
+                        .bizId(bizId)
+                        .build());
+            }
+        } catch (Exception e) {
+            log.warn("评论通知发送失败: commentId={}, error={}", comment.getCommentId(), e.getMessage());
+        }
+
+        // P2-11/P2-13: 评论后增加成长值(评论+2)和积分(actionType=2 → 5分)
+        try {
+            userLevelService.addGrowth(comment.getUserId(), 2, "comment", 1);
+            scoreRecordService.addScore(comment.getUserId(), 2, comment.getCommentId(), 5);
+        } catch (Exception e) {
+            log.warn("评论成长值/积分发放失败: commentId={}, error={}", comment.getCommentId(), e.getMessage());
+        }
+
+        // P2-15: @提及解析与通知联动
+        try {
+            parseMentionsAndNotify(comment.getCommentText(), comment.getUserId(), comment.getContentId());
+        } catch (Exception e) {
+            log.warn("@提及解析失败: commentId={}, error={}", comment.getCommentId(), e.getMessage());
         }
 
         return comment;
@@ -195,6 +265,21 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
             update(new LambdaUpdateWrapper<Comment>()
                     .eq(Comment::getCommentId, commentId)
                     .setSql("upNum = upNum + 1"));
+            // P0-1: 互动通知接线 — 评论被点赞时通知评论作者
+            try {
+                if (!comment.getUserId().equals(userId)) {
+                    messageProducer.sendNotification(NotificationMessage.builder()
+                            .type(NotificationMessage.NotificationType.LIKE)
+                            .toUserId(comment.getUserId())
+                            .fromUserId(userId)
+                            .title("你的评论收到了一个赞")
+                            .content(comment.getCommentText() != null && comment.getCommentText().length() > 200 ? comment.getCommentText().substring(0, 200) : comment.getCommentText())
+                            .bizId(commentId)
+                            .build());
+                }
+            } catch (Exception e) {
+                log.warn("评论点赞通知发送失败: commentId={}, userId={}, error={}", commentId, userId, e.getMessage());
+            }
         } else if (result == 0) {
             // 取消点赞 — 使用 GREATEST 防止负数
             update(new LambdaUpdateWrapper<Comment>()
@@ -244,6 +329,46 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
             update(new LambdaUpdateWrapper<Comment>()
                     .eq(Comment::getCommentId, commentId)
                     .setSql("childrenNum = GREATEST(0, childrenNum + {0})", delta));
+        }
+    }
+
+    /**
+     * P2-15: 解析文本中的 @昵称 提及并发送通知
+     * 格式: @昵称 (昵称后以空格/标点/结尾分隔)
+     */
+    private void parseMentionsAndNotify(String text, String fromUserId, String contentId) {
+        if (!StringUtils.hasText(text)) return;
+
+        // 正则匹配 @后面的昵称（2-20个中英文字符）
+        java.util.regex.Pattern pattern = java.util.regex.Pattern.compile("@([\\u4e00-\\u9fa5a-zA-Z0-9_]{2,20})");
+        java.util.regex.Matcher matcher = pattern.matcher(text);
+
+        java.util.Set<String> notifiedUsers = new java.util.HashSet<>();
+        while (matcher.find()) {
+            String nickName = matcher.group(1);
+            // 查找用户
+            try {
+                User mentionedUser = userService.getOne(
+                        new LambdaQueryWrapper<User>()
+                                .eq(User::getNickName, nickName)
+                                .last("LIMIT 1"));
+                if (mentionedUser != null && !mentionedUser.getUserId().equals(fromUserId)
+                        && !notifiedUsers.contains(mentionedUser.getUserId())) {
+                    notifiedUsers.add(mentionedUser.getUserId());
+                    // 发送 @提及通知
+                    messageProducer.sendNotification(NotificationMessage.builder()
+                            .type(NotificationMessage.NotificationType.MENTION)
+                            .toUserId(mentionedUser.getUserId())
+                            .fromUserId(fromUserId)
+                            .title("有人@提到了你")
+                            .content(text.length() > 200 ? text.substring(0, 200) : text)
+                            .bizId(contentId)
+                            .build());
+                    log.info("@提及通知已发送: from={}, to={}, nickName={}", fromUserId, mentionedUser.getUserId(), nickName);
+                }
+            } catch (Exception e) {
+                log.warn("@提及用户查询失败: nickName={}, error={}", nickName, e.getMessage());
+            }
         }
     }
 }

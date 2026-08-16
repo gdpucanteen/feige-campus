@@ -27,6 +27,24 @@
       </view>
     </view>
 
+    <!-- P1-6: 置顶帖区域（仅在“最新”/“热门”tab 且无话题筛选时显示） -->
+    <view v-if="topContents.length > 0 && !selectedTopic && sort !== 'follow'" class="index-page__top-section">
+      <view class="index-page__top-header">
+        <text class="index-page__top-title">📌 {{ t('置顶') }}</text>
+      </view>
+      <scroll-view scroll-x class="index-page__top-scroll" show-scrollbar="false">
+        <view class="index-page__top-list">
+          <view v-for="item in topContents" :key="item.contentId" class="index-page__top-item" @tap="goDetail(item.contentId)">
+            <view class="index-page__top-item-content">
+              <text class="index-page__top-item-title">{{ item.title }}</text>
+              <text class="index-page__top-item-meta">{{ item.nickName }} · 👍{{ item.upNum }}</text>
+            </view>
+            <text v-if="item.isSpecial" class="index-page__top-item-special">⭐</text>
+          </view>
+        </view>
+      </scroll-view>
+    </view>
+
     <!-- 排序选项 -->
     <view class="index-page__tabs">
       <text v-for="tab in tabs" :key="tab.value"
@@ -129,6 +147,7 @@ interface HomeContentItem {
   forwardNum?: number
   isLiked: boolean
   isCollected?: boolean
+  isSpecial?: number
 }
 
 const auth = useAuthStore()
@@ -138,13 +157,16 @@ const loading = ref(true)
 const refreshing = ref(false)
 const page = ref(1)
 const hasMore = ref(true)
-const sort = ref<'latest' | 'hottest'>('latest')
+const sort = ref<'follow' | 'latest' | 'hottest'>('latest')
 const hotTopics = ref<string[]>([])
 const selectedTopic = ref('')
+// P1-6: 置顶帖
+const topContents = ref<HomeContentItem[]>([])
 // 修复: 请求 ID 追踪，防止快速切换排序/话题时旧请求覆盖新数据
 let loadRequestId = 0
 
 const tabs = [
+  { label: t('关注'), value: 'follow' as const },
   { label: t('最新'), value: 'latest' as const },
   { label: t('热门'), value: 'hottest' as const },
 ]
@@ -164,7 +186,7 @@ const loadData = async (pageNum = 1, sortType = sort.value) => {
       contents.value = pageNum === 1 ? sorted : [...contents.value, ...sorted]
       hasMore.value = res.hasMore
     } else {
-      const res = await contentApi.getHome({ page: pageNum, pageSize: 10, schoolId: auth.schoolId, requestType: sortType === 'hottest' ? 'hot' : '' })
+      const res = await contentApi.getHome({ page: pageNum, pageSize: 10, schoolId: auth.schoolId, requestType: sortType === 'hottest' ? 'hot' : sortType === 'follow' ? 'follow' : '', userId: sortType === 'follow' ? auth.user?.id : undefined })
       if (currentRequestId !== loadRequestId) return // 已有新请求，放弃当前结果
       const list = res.list as unknown as HomeContentItem[]
       const sorted = sortType === 'latest' ? recommendSort(list) : list
@@ -204,6 +226,10 @@ useLoad(async () => {
   trackPageView('index')
   // 加载热门话题
   try { hotTopics.value = await contentApi.getHotTopics(10) } catch { /* ignore */ }
+  // P1-6: 加载置顶帖（仅在非关注流时加载）
+  try {
+    topContents.value = (await contentApi.getTopContents()) as unknown as HomeContentItem[] || []
+  } catch { /* ignore */ }
   await loadData(1, 'latest')
   // 延迟设置观察者，确保 DOM 已渲染
   observerTimer = setTimeout(setupObserver, 500)
@@ -227,7 +253,7 @@ loadData(page.value + 1, sort.value).finally(() => {
   loadMoreLock = false
 })
 }
-const handleSort = (s: 'latest' | 'hottest') => { sort.value = s; trackInteraction('sort_change', { sort: s }); loadData(1, s) }
+const handleSort = (s: 'follow' | 'latest' | 'hottest') => { sort.value = s; trackInteraction('sort_change', { sort: s }); loadData(1, s) }
 const handleSelectTopic = (topic: string) => {
   selectedTopic.value = topic
   loadData(1)
@@ -246,6 +272,8 @@ const handleCollect = (id: string) => {
 }
 const goPublish = () => Taro.navigateTo({ url: '/pages/publish/index' })
 const goSearch = () => Taro.navigateTo({ url: '/pages/search/index' })
+// P1-6: 跳转帖子详情
+const goDetail = (contentId: string) => Taro.navigateTo({ url: `/pages/content-detail/index?contentId=${contentId}` })
 
 // AG1: 快捷入口
 const goQuickEntry = (type: string) => {
@@ -282,6 +310,17 @@ const onOnboardingFinish = () => { Taro.showToast({ title: t('欢迎来到肥哥
 <style lang="scss">
 .index-page {
   min-height: 100vh; background: #f5f5f5;
+  /* P1-6: 置顶帖区域 */
+  &__top-section { background: #fff; margin-top: 12rpx; padding: 16rpx 0; }
+  &__top-header { padding: 0 24rpx 12rpx; }
+  &__top-title { font-size: 28rpx; font-weight: 600; color: #333; }
+  &__top-scroll { white-space: nowrap; }
+  &__top-list { display: inline-flex; gap: 12rpx; padding: 0 24rpx; }
+  &__top-item { display: inline-flex; align-items: center; gap: 12rpx; min-width: 400rpx; padding: 16rpx 24rpx; background: #f5f5f5; border-radius: 16rpx; }
+  &__top-item-content { flex: 1; }
+  &__top-item-title { display: block; font-size: 26rpx; color: #333; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 300rpx; }
+  &__top-item-meta { display: block; font-size: 22rpx; color: #999; margin-top: 4rpx; }
+  &__top-item-special { font-size: 28rpx; }
   &__tabs { display: flex; padding: 16rpx 24rpx; gap: 32rpx; background: #fff; }
   &__search { display: flex; align-items: center; gap: 8rpx; margin: 16rpx 24rpx 0; height: 64rpx; background: #fff; border-radius: 32rpx; padding: 0 24rpx; }
   &__search-icon { font-size: 28rpx; }
@@ -330,6 +369,11 @@ const onOnboardingFinish = () => { Taro.showToast({ title: t('欢迎来到肥哥
     &__tab { color: #666; }
     &__topics { background: #1e1e1e; border-bottom-color: #333; }
     &__topic-chip { color: #aaa; background: #2a2a2a; }
+    &__top-section { background: #1e1e1e; }
+    &__top-title { color: #ccc; }
+    &__top-item { background: #2a2a2a; }
+    &__top-item-title { color: #ddd; }
+    &__top-item-meta { color: #666; }
     &__refreshing { background: #1e1e1e; }
     &__refreshing-icon { color: #818cf8; }
     &__refreshing-text { color: #888; }

@@ -116,6 +116,21 @@ public interface ContentService extends IService<Content> {
     void foldContent(String contentId, String operatorId, String reason);
 
     /**
+     * P1-6: 置顶/取消置顶帖子
+     */
+    void toggleTop(String contentId, boolean isTop);
+
+    /**
+     * P1-6: 加精/取消加精帖子
+     */
+    void toggleSpecial(String contentId, boolean isSpecial);
+
+    /**
+     * P1-6: 获取置顶帖子列表
+     */
+    java.util.List<Content> getTopContents(int schoolId, String plateId);
+
+    /**
      * 获取用户收藏的帖子列表
      */
     Page<Content> getCollectList(String userId, int page, int pageSize);

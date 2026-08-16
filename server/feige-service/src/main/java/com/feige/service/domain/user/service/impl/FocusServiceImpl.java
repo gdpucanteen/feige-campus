@@ -12,6 +12,8 @@ import com.feige.service.domain.user.entity.User;
 import com.feige.service.domain.user.mapper.FocusMapper;
 import com.feige.service.domain.user.mapper.UserMapper;
 import com.feige.service.domain.user.service.FocusService;
+import com.feige.service.mq.MessageProducer;
+import com.feige.service.mq.NotificationMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -34,6 +36,7 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
 
     private final UserMapper userMapper;
     private final StringRedisTemplate redisTemplate;
+    private final MessageProducer messageProducer; // P0-1: 互动通知接线
 
     // U2: Redis 缓存 key 前缀
     private static final String FOLLOW_KEY = "feige:follow:";       // uid -> Set(tid)
@@ -87,6 +90,20 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
         } catch (DuplicateKeyException e) {
             // S6修复: 并发场景下唯一约束兜底，重复关注视为成功（幂等）
             log.info("并发关注去重: uid={}, tid={}", uid, tid);
+        }
+
+        // P0-1: 互动通知接线 — 关注后通知被关注者
+        try {
+            messageProducer.sendNotification(NotificationMessage.builder()
+                    .type(NotificationMessage.NotificationType.FOLLOW)
+                    .toUserId(tid)
+                    .fromUserId(uid)
+                    .title("你有一个新的关注者")
+                    .content("用户关注了你")
+                    .bizId(uid)
+                    .build());
+        } catch (Exception e) {
+            log.warn("关注通知发送失败: uid={}, tid={}, error={}", uid, tid, e.getMessage());
         }
     }
 

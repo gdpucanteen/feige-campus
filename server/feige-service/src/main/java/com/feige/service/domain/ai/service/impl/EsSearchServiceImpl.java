@@ -329,4 +329,157 @@ public class EsSearchServiceImpl implements EsSearchService {
             return Collections.emptyList();
         }
     }
+
+    // ==================== P2: 二手商品搜索 ====================
+
+    private static final String SECONDHAND_INDEX = "feige_secondhand";
+
+    @Override
+    public void indexSecondhand(com.feige.service.domain.trade.entity.Secondhand item) {
+        if (!isAvailable()) return;
+        try {
+            ensureSecondhandIndex();
+            Map<String, Object> doc = new LinkedHashMap<>();
+            doc.put("id", item.getId());
+            doc.put("title", item.getOrderTitle());
+            doc.put("content", item.getOrderContent());
+            doc.put("price", item.getOrderCost() != null ? item.getOrderCost().doubleValue() : 0);
+            doc.put("orderKind", item.getOrderKind());
+            doc.put("schoolId", item.getSchoolId());
+            doc.put("orderState", item.getOrderState());
+            doc.put("publisherId", item.getPublisherId());
+            doc.put("createTime", item.getCreateTime() != null ? item.getCreateTime().toString() : null);
+
+            String json = objectMapper.writeValueAsString(doc);
+            RequestBody body = RequestBody.create(json, MediaType.parse("application/json"));
+            Request request = authRequest(esUrl() + "/" + SECONDHAND_INDEX + "/_doc/" + item.getId())
+                    .put(body).build();
+            try (Response response = httpClient.newCall(request).execute()) {
+                if (!response.isSuccessful()) {
+                    log.warn("ES索引二手商品失败: id={}, code={}", item.getId(), response.code());
+                }
+            }
+        } catch (Exception e) {
+            log.warn("ES索引二手商品异常: id={}, err={}", item.getId(), e.getMessage());
+        }
+    }
+
+    @Override
+    public void deleteSecondhand(String itemId) {
+        if (!isAvailable()) return;
+        try {
+            Request request = authRequest(esUrl() + "/" + SECONDHAND_INDEX + "/_doc/" + itemId)
+                    .delete().build();
+            try (Response response = httpClient.newCall(request).execute()) {
+                if (!response.isSuccessful()) {
+                    log.warn("ES删除二手商品索引失败: id={}, code={}", itemId, response.code());
+                }
+            }
+        } catch (Exception e) {
+            log.warn("ES删除二手商品索引异常: id={}, err={}", itemId, e.getMessage());
+        }
+    }
+
+    @Override
+    public List<com.feige.service.domain.trade.entity.Secondhand> searchSecondhand(String keyword, int schoolId, int from, int size) {
+        if (!isAvailable()) return Collections.emptyList();
+        try {
+            Map<String, Object> query = new LinkedHashMap<>();
+            Map<String, Object> bool = new LinkedHashMap<>();
+
+            List<Map<String, Object>> must = new ArrayList<>();
+            // 全文匹配 title + content
+            Map<String, Object> multiMatch = new LinkedHashMap<>();
+            multiMatch.put("query", keyword);
+            multiMatch.put("fields", new String[]{"title", "content"});
+            must.add(Map.of("multi_match", multiMatch));
+
+            if (schoolId > 0) {
+                must.add(Map.of("term", Map.of("schoolId", schoolId)));
+            }
+            // 仅搜索在售商品
+            must.add(Map.of("term", Map.of("orderState", 0)));
+
+            bool.put("must", must);
+            query.put("query", Map.of("bool", bool));
+            query.put("from", from);
+            query.put("size", size);
+            query.put("sort", List.of(Map.of("_score", "desc"), Map.of("createTime", "desc")));
+
+            String json = objectMapper.writeValueAsString(query);
+            RequestBody body = RequestBody.create(json, MediaType.parse("application/json"));
+            Request request = authRequest(esUrl() + "/" + SECONDHAND_INDEX + "/_search")
+                    .post(body).build();
+
+            List<com.feige.service.domain.trade.entity.Secondhand> results = new ArrayList<>();
+            try (Response response = httpClient.newCall(request).execute()) {
+                if (!response.isSuccessful() || response.body() == null) {
+                    log.warn("ES搜索二手商品失败: code={}", response.code());
+                    return results;
+                }
+                String respJson = response.body().string();
+                Map<String, Object> resp = objectMapper.readValue(respJson, Map.class);
+                Map<String, Object> hits = (Map<String, Object>) resp.get("hits");
+                if (hits != null) {
+                    List<Map<String, Object>> hitList = (List<Map<String, Object>>) hits.get("hits");
+                    if (hitList != null) {
+                        for (Map<String, Object> hit : hitList) {
+                            Map<String, Object> source = (Map<String, Object>) hit.get("_source");
+                            if (source != null && source.get("id") != null) {
+                                com.feige.service.domain.trade.entity.Secondhand item = new com.feige.service.domain.trade.entity.Secondhand();
+                                item.setId(String.valueOf(source.get("id")));
+                                item.setOrderTitle(source.get("title") != null ? String.valueOf(source.get("title")) : null);
+                                item.setOrderContent(source.get("content") != null ? String.valueOf(source.get("content")) : null);
+                                if (source.get("price") != null) {
+                                    item.setOrderCost(new java.math.BigDecimal(String.valueOf(source.get("price"))));
+                                }
+                                item.setOrderKind(source.get("orderKind") != null ? String.valueOf(source.get("orderKind")) : null);
+                                if (source.get("schoolId") != null) {
+                                    item.setSchoolId(((Number) source.get("schoolId")).intValue());
+                                }
+                                if (source.get("orderState") != null) {
+                                    item.setOrderState(((Number) source.get("orderState")).intValue());
+                                }
+                                results.add(item);
+                            }
+                        }
+                    }
+                }
+            }
+            return results;
+        } catch (Exception e) {
+            log.error("ES搜索二手商品异常: keyword={}", keyword, e);
+            return Collections.emptyList();
+        }
+    }
+
+    /** 确保二手商品索引存在 */
+    private void ensureSecondhandIndex() {
+        try {
+            Request checkReq = authRequest(esUrl() + "/" + SECONDHAND_INDEX).head().build();
+            try (Response resp = httpClient.newCall(checkReq).execute()) {
+                if (resp.isSuccessful()) return; // 索引已存在
+            }
+            // 创建索引
+            String mapping = "{\"mappings\":{\"properties\":{" +
+                    "\"title\":{\"type\":\"text\",\"analyzer\":\"ik_max_word\",\"search_analyzer\":\"ik_smart\"}," +
+                    "\"content\":{\"type\":\"text\",\"analyzer\":\"ik_max_word\",\"search_analyzer\":\"ik_smart\"}," +
+                    "\"price\":{\"type\":\"double\"}," +
+                    "\"orderKind\":{\"type\":\"keyword\"}," +
+                    "\"schoolId\":{\"type\":\"integer\"}," +
+                    "\"orderState\":{\"type\":\"integer\"}," +
+                    "\"publisherId\":{\"type\":\"keyword\"}," +
+                    "\"createTime\":{\"type\":\"date\"}" +
+                    "}}}";
+            RequestBody body = RequestBody.create(mapping, MediaType.parse("application/json"));
+            Request createReq = authRequest(esUrl() + "/" + SECONDHAND_INDEX).put(body).build();
+            try (Response resp = httpClient.newCall(createReq).execute()) {
+                if (resp.isSuccessful()) {
+                    log.info("ES二手商品索引创建成功: {}", SECONDHAND_INDEX);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("确保二手商品索引存在时异常: {}", e.getMessage());
+        }
+    }
 }

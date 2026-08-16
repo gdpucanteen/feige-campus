@@ -31,6 +31,14 @@ public class Admire implements Serializable {
     @TableField("isContent")
     private int isContent;
 
+    /**
+     * P3-18: 表情回应类型
+     * like/dislike/love/haha/wow/sad/angry
+     * null 表示使用旧版 isLike 字段
+     */
+    @TableField("reaction_type")
+    private String reactionType;
+
     @TableField(value = "createTime", fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 

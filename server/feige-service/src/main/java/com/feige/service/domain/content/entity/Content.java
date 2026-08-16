@@ -102,6 +102,19 @@ public class Content implements Serializable {
     @TableField("isSpecial")
     private int isSpecial;
 
+    /**
+     * P1-6: 置顶标志 (0=否, 1=置顶)
+     */
+    @TableField("isTop")
+    private Integer isTop;
+
+    /**
+     * P3-20: 已解决标记 (0=否, 1=已解决)
+     * 用于悬赏帖标记已解决，沉淀校园知识库
+     */
+    @TableField("isSolved")
+    private Integer isSolved;
+
     @TableField("visibleRange")
     private int visibleRange;
 

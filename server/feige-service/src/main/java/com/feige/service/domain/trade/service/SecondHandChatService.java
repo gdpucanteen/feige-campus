@@ -17,4 +17,22 @@ public interface SecondHandChatService extends IService<SecondHandChat> {
     void markRead(String chatId, String userId);
 
     long getUnreadCount(String userId);
+
+    /**
+     * P2: 卖家接受出价并更新商品价格
+     * @param chatId 出价消息ID
+     * @param sellerId 卖家ID（必须验证）
+     * @param newPrice 新价格
+     * @param itemId 商品ID
+     */
+    void acceptOfferAndUpdatePrice(String chatId, String sellerId, java.math.BigDecimal newPrice, String itemId);
+
+    /**
+     * P3: 发送商品卡片消息（IM统一 — 支持商品卡片类型）
+     * @param receiverId 接收者ID
+     * @param itemId 商品ID
+     * @param senderId 发送者ID
+     * @return 消息实体
+     */
+    SecondHandChat sendItemCard(String receiverId, String itemId, String senderId);
 }

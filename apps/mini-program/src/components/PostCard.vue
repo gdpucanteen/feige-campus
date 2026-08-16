@@ -24,6 +24,12 @@
       <view v-if="!coverLoaded && !coverError" class="post-card__cover-placeholder" />
     </view>
     <view class="post-card__body">
+      <!-- P1-6: 置顶/精华标记 -->
+      <view v-if="content.isTop || content.isSpecial || content.isSolved" class="post-card__badges">
+        <text v-if="content.isTop" class="post-card__badge post-card__badge--top">📌 {{ t('置顶') }}</text>
+        <text v-if="content.isSpecial" class="post-card__badge post-card__badge--special">⭐ {{ t('精华') }}</text>
+        <text v-if="content.isSolved" class="post-card__badge post-card__badge--solved">✅ {{ t('已解决') }}</text>
+      </view>
       <!-- 标题（最多2行） -->
       <text class="post-card__title">
         {{ content.title }}
@@ -58,6 +64,22 @@
           class="post-card__img-more"
         >
           +{{ imageList.length - 3 }}
+        </view>
+      </view>
+      <!-- P3-17: 视频渲染 -->
+      <view v-if="videoUrl" class="post-card__video" @tap.stop="handleTap">
+        <video
+          class="post-card__video-player"
+          :src="formatImageUrl(videoUrl)"
+          :controls="false"
+          :autoplay="false"
+          :poster="content.coverUrl || ''"
+          object-fit="cover"
+          lazy-load
+          style="width: 100%; height: 200rpx;"
+        />
+        <view class="post-card__video-overlay">
+          <text class="post-card__video-play">▶</text>
         </view>
       </view>
       <!-- 话题标签展示 -->
@@ -117,6 +139,13 @@
           >
             {{ isCollected ? '📌' : '🔖' }} {{ formatNum(collectNum) }}
           </text>
+          <!-- P3-19: 转发按钮 -->
+          <text
+            class="post-card__stat"
+            @tap.stop="handleForward"
+          >
+            🔄 {{ formatNum(content.forwardNum || 0) }}
+          </text>
         </view>
       </view>
     </view>
@@ -146,6 +175,14 @@ export interface PostCardContent {
   forwardNum?: number
   isLiked: boolean
   isCollected?: boolean
+  // P1-6: 置顶/精华标记
+  isTop?: number
+  isSpecial?: number
+  // P3-17: 视频支持
+  mediaType?: number
+  mediaUrls?: string
+  // P3-20: 已解决标记
+  isSolved?: number
 }
 
 const props = defineProps<{ content: PostCardContent }>()
@@ -261,6 +298,29 @@ const imageList = computed<string[]>(() => {
 // 只展示前3张
 const displayImages = computed(() => imageList.value.slice(0, 3))
 
+// P3-17: 视频URL解析
+const videoUrl = computed<string>(() => {
+  if (props.content.mediaType !== 2) return ''
+  // 优先从 mediaUrls 解析
+  if (props.content.mediaUrls) {
+    try {
+      const parsed = JSON.parse(props.content.mediaUrls)
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed[0] as string
+    } catch { /* ignore */ }
+  }
+  // 降级从 contentUrl 解析
+  if (props.content.contentUrl && typeof props.content.contentUrl === 'string') {
+    try {
+      const parsed = JSON.parse(props.content.contentUrl)
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed[0] as string
+      return props.content.contentUrl
+    } catch {
+      return props.content.contentUrl
+    }
+  }
+  return ''
+})
+
 // 数字格式化：>999显示1k+，>9999显示1w+
 const formatNum = (num: number): string => {
   if (num >= 10000) return (num / 10000).toFixed(1) + 'w'
@@ -328,6 +388,27 @@ const handleCollect = async () => {
   }
 }
 
+// P3-19: 转发
+const handleForward = async () => {
+  try {
+    Taro.vibrateShort({ type: 'light' })
+    Taro.showActionSheet({
+      itemList: [t('转发到动态'), t('复制链接')],
+      success: async (res) => {
+        if (res.tapIndex === 0) {
+          // 转发到动态
+          await contentApi.forward(props.content.contentId)
+          Taro.showToast({ title: t('转发成功'), icon: 'success', duration: 1000 })
+        } else if (res.tapIndex === 1) {
+          Taro.setClipboardData({ data: `/pages/content-detail/index?id=${props.content.contentId}`, success: () => Taro.showToast({ title: t('链接已复制'), icon: 'none', duration: 800 }) })
+        }
+      }
+    })
+  } catch {
+    Taro.showToast({ title: t('操作失败'), icon: 'none' })
+  }
+}
+
 // 预览图片
 const previewImage = (index: number) => {
   const formatted = imageList.value.map(formatImageUrl)
@@ -339,7 +420,8 @@ const previewImage = (index: number) => {
 
 // 跳转用户主页
 const goUserHome = () => {
-  if (props.content.userId) {
+  // P2-14: 匿名帖不跳转用户主页
+  if (props.content.userId && props.content.userId !== 'anonymous') {
     Taro.navigateTo({ url: `/pages/user-home/index?userId=${props.content.userId}` })
   }
 }
@@ -358,6 +440,13 @@ const goUserHome = () => {
   &__cover-fallback { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: #f5f5f5; }
 
   &__body { padding: 20rpx; }
+
+  /* P1-6: 置顶/精华标记 */
+  &__badges { display: flex; gap: 8rpx; margin-bottom: 8rpx; }
+  &__badge { font-size: 20rpx; padding: 2rpx 12rpx; border-radius: 8rpx; }
+  &__badge--top { background: #fee2e2; color: #dc2626; }
+  &__badge--special { background: #fef3c7; color: #d97706; }
+  &__badge--solved { background: #d1fae5; color: #059669; }
 
   &__title {
     font-size: 30rpx; font-weight: 600; color: #1a1a1a;
@@ -390,6 +479,12 @@ const goUserHome = () => {
     display: flex; align-items: center; justify-content: center;
     font-size: 28rpx;
   }
+
+  /* P3-17: 视频渲染 */
+  &__video { position: relative; margin-top: 12rpx; border-radius: 12rpx; overflow: hidden; }
+  &__video-player { width: 100%; height: 200rpx; border-radius: 12rpx; }
+  &__video-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0.15); }
+  &__video-play { font-size: 48rpx; color: #fff; opacity: 0.9; }
 
   &__footer {
     display: flex; justify-content: space-between;

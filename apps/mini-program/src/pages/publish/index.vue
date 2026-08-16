@@ -28,23 +28,40 @@
           />
         </view>
       </view>
-      <!-- 图片上传 -->
+      <!-- 图片/视频上传 -->
       <view class="form__images">
         <view class="form__images-grid">
           <view v-for="(img, i) in images" :key="i" class="form__image-item">
             <image class="form__image-preview" :src="img" mode="aspectFill" @tap="previewImage(i)" />
             <text class="form__image-remove" @tap.stop="removeImage(i)">×</text>
-            <!-- Y1: 图片排序按钮 -->
             <view v-if="i > 0" class="form__image-move form__image-move--left" @tap.stop="moveImage(i, -1)"><text>‹</text></view>
             <view v-if="i < images.length - 1" class="form__image-move form__image-move--right" @tap.stop="moveImage(i, 1)"><text>›</text></view>
             <view class="form__image-index"><text>{{ i + 1 }}</text></view>
           </view>
-          <view v-if="images.length < 9" class="form__image-add" @tap="chooseImages">
+          <!-- P3-17: 视频预览 -->
+          <view v-if="videoFile" class="form__image-item form__video-item">
+            <video
+              class="form__image-preview"
+              :src="videoFile"
+              :controls="false"
+              :autoplay="false"
+              object-fit="cover"
+              style="width: 100%; height: 100%;"
+            />
+            <text class="form__image-remove" @tap.stop="removeVideo">×</text>
+            <view class="form__image-index"><text>🎬</text></view>
+          </view>
+          <view v-if="images.length < 9 && !videoFile" class="form__image-add" @tap="chooseImages">
             <text class="form__image-add-icon">+</text>
             <text class="form__image-add-text">{{ t('添加图片') }}</text>
           </view>
+          <!-- P3-17: 视频上传入口 -->
+          <view v-if="!videoFile && images.length === 0" class="form__image-add form__video-add" @tap="chooseVideo">
+            <text class="form__image-add-icon">🎬</text>
+            <text class="form__image-add-text">{{ t('添加视频') }}</text>
+          </view>
         </view>
-        <text class="form__images-count">{{ images.length }}/9</text>
+        <text class="form__images-count">{{ images.length }}/9{{ videoFile ? ' +1🎬' : '' }}</text>
       </view>
       <!-- 草稿提示 -->
       <view v-if="hasDraft && !form.title && !form.contentText" class="form__draft-hint" @tap="restoreDraft">
@@ -62,7 +79,11 @@
         <text :class="['form__word-count-text', { 'form__word-count-text--over': form.contentText.length > 5000 }]">{{ form.contentText.length }} / 5000</text>
         <text v-if="readTimeEst > 0" class="form__word-count-read">⏱ ~{{ readTimeEst }}min</text>
       </view>
-      <button class="form__submit" :loading="submitting" :disabled="!!moderationWarning" @tap="handleSubmit">{{ t('发布') }}</button>
+      <view class="form__anon-toggle">
+  <text class="form__anon-label">🎭 {{ t('匿名发布') }}</text>
+  <switch :checked="form.isAnonymous" color="#4f46e5" @change="(e: any) => form.isAnonymous = e.detail.value" />
+</view>
+<button class="form__submit" :loading="submitting" :disabled="!!moderationWarning" @tap="handleSubmit">{{ t('发布') }}</button>
     </view>
   </view>
 </template>
@@ -77,7 +98,7 @@ import { useContentModeration } from '@/composables/useContentModeration'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
-const { moderatePost } = useContentModeration()
+const { moderatePost, moderatePostAsync } = useContentModeration()
 const auth = useAuthStore()
 const submitting = ref(false)
 const draftSaved = ref(false)
@@ -171,7 +192,10 @@ interface PlateItem {
 }
 
 const selectedPlate = ref<PlateItem | null>(null)
-const form = reactive({ title: '', contentText: '', plateId: '', schoolId: auth.schoolId, contentType: 0, visibleRange: 0, topicTags: '' })
+const form = reactive({ title: '', contentText: '', plateId: '', schoolId: auth.schoolId, contentType: 0, visibleRange: 0, topicTags: '', isAnonymous: false, mediaType: 0 })
+// P3-17: 视频文件
+const videoFile = ref<string>('')
+const videoUrl = ref<string>('')
 
 // P0修复: watch 移到 form 声明之后，避免 TDZ 崩溃
 watch([() => form.title, () => form.contentText, () => form.topicTags], () => {
@@ -288,6 +312,32 @@ const previewImage = (index: number) => {
   })
 }
 
+// P3-17: 视频选择
+const chooseVideo = async () => {
+  try {
+    const res = await Taro.chooseVideo({
+      sourceType: ['album', 'camera'],
+      maxDuration: 60,
+      compressed: true,
+    })
+    if (res.tempFilePath) {
+      // 校验视频大小（限制50MB）
+      if (res.size && res.size > 50 * 1024 * 1024) {
+        Taro.showToast({ title: t('视频不能超过50MB'), icon: 'none' })
+        return
+      }
+      videoFile.value = res.tempFilePath
+      form.mediaType = 2
+    }
+  } catch { /* 用户取消 */ }
+}
+
+const removeVideo = () => {
+  videoFile.value = ''
+  videoUrl.value = ''
+  form.mediaType = 0
+}
+
 const handleSubmit = async () => {
   if (!auth.isAuthenticated) { Taro.showToast({ title: t('请先登录'), icon: 'none' }); return }
   if (!form.title) { Taro.showToast({ title: t('请输入标题'), icon: 'none' }); return }
@@ -295,8 +345,8 @@ const handleSubmit = async () => {
   if (!form.contentText || !form.contentText.trim()) { Taro.showToast({ title: t('请输入内容'), icon: 'none' }); return }
   if (form.contentText.length > 5000) { Taro.showToast({ title: t('内容不能超过5000字'), icon: 'none' }); return }
   if (!form.plateId) { Taro.showToast({ title: t('请选择板块'), icon: 'none' }); return }
-  // 内容审核检查
-  const modResult = moderatePost(form.title, form.contentText, form.topicTags)
+  // 内容审核检查（异步版本确保词库已加载）
+  const modResult = await moderatePostAsync(form.title, form.contentText, form.topicTags)
   if (!modResult.passed) { Taro.showToast({ title: modResult.warning, icon: 'none', duration: 3000 }); return }
   submitting.value = true
   try {
@@ -305,7 +355,6 @@ const handleSubmit = async () => {
     let uploadFailCount = 0
     for (const img of images.value) {
       try {
-        // P0修复: 上传时携带 Authorization 头，否则被鉴权拦截
         const token = auth.accessToken
         if (!token) {
           Taro.showToast({ title: t('请先登录'), icon: 'none' })
@@ -317,7 +366,6 @@ const handleSubmit = async () => {
           name: 'file',
           header: { Authorization: `Bearer ${token}` },
         })
-        // 修复: JSON.parse 加 try-catch，防止上传响应非 JSON 导致崩溃
         let resData: { code?: number; data?: string }
         try { resData = JSON.parse(uploadRes.data) } catch { 
           uploadFailCount++
@@ -326,8 +374,40 @@ const handleSubmit = async () => {
         if (resData.code === 200 && resData.data) imageUrls.push(resData.data)
         else uploadFailCount++
       } catch { 
-        // P0修复: 上传失败不静默丢弃，计数以便后续提示
         uploadFailCount++
+      }
+    }
+    // P3-17: 上传视频（如有）
+    if (videoFile.value) {
+      try {
+        const token = auth.accessToken
+        if (!token) {
+          Taro.showToast({ title: t('请先登录'), icon: 'none' })
+          return
+        }
+        Taro.showLoading({ title: t('上传视频中...') })
+        const uploadRes = await Taro.uploadFile({
+          url: `${process.env.TARO_APP_API || ''}/v1/content/upload`,
+          filePath: videoFile.value,
+          name: 'file',
+          header: { Authorization: `Bearer ${token}` },
+        })
+        Taro.hideLoading()
+        let resData: { code?: number; data?: string }
+        try { resData = JSON.parse(uploadRes.data) } catch { 
+          Taro.showToast({ title: t('视频上传失败'), icon: 'none' })
+          return
+        }
+        if (resData.code === 200 && resData.data) {
+          videoUrl.value = resData.data
+        } else {
+          Taro.showToast({ title: t('视频上传失败'), icon: 'none' })
+          return
+        }
+      } catch {
+        Taro.hideLoading()
+        Taro.showToast({ title: t('视频上传失败'), icon: 'none' })
+        return
       }
     }
     // P0修复: 如果有图片上传失败，提示用户
@@ -338,7 +418,7 @@ const handleSubmit = async () => {
     if (uploadFailCount > 0) {
       Taro.showToast({ title: `${uploadFailCount}张图片上传失败`, icon: 'none' })
     }
-    await contentApi.publish({ ...form, contentUrl: imageUrls.length > 0 ? JSON.stringify(imageUrls) : '' })
+    await contentApi.publish({ ...form, contentUrl: imageUrls.length > 0 ? JSON.stringify(imageUrls) : (videoUrl.value || ''), mediaUrls: videoUrl.value ? JSON.stringify([videoUrl.value]) : (imageUrls.length > 0 ? JSON.stringify(imageUrls) : ''), mediaType: videoFile.value ? 2 : (imageUrls.length > 0 ? 1 : 0) })
     // 发布成功后清除草稿
     try { Taro.removeStorageSync(DRAFT_KEY) } catch { /* ignore */ }
     Taro.showToast({ title: t('发布成功'), icon: 'success' })
@@ -366,6 +446,9 @@ const handleSubmit = async () => {
 .form__image-add { width: 200rpx; height: 200rpx; background: #fff; border-radius: 12rpx; border: 2rpx dashed #ddd; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8rpx; }
 .form__image-add-icon { font-size: 48rpx; color: #ccc; }
 .form__image-add-text { font-size: 22rpx; color: #999; }
+/* P3-17: 视频上传 */
+.form__video-add { border-color: #a78bfa; }
+.form__video-item { position: relative; overflow: hidden; }
 .form__images-count { font-size: 22rpx; color: #999; margin-top: 8rpx; display: block; }
 .form__topics { background: #fff; border-radius: 12rpx; padding: 20rpx 24rpx; margin-bottom: 16rpx; }
 .form__topics-label { font-size: 26rpx; color: #999; display: block; margin-bottom: 12rpx; }
@@ -385,6 +468,8 @@ const handleSubmit = async () => {
 .form__moderation-warning { display: flex; align-items: flex-start; gap: 8rpx; background: #fff3e0; border: 1rpx solid #ffcc80; border-radius: 12rpx; padding: 16rpx 24rpx; margin-bottom: 16rpx; }
 .form__moderation-icon { font-size: 28rpx; flex-shrink: 0; }
 .form__moderation-text { font-size: 24rpx; color: #e65100; flex: 1; line-height: 1.5; }
+.form__anon-toggle { display: flex; justify-content: space-between; align-items: center; background: #fff; border-radius: 12rpx; padding: 20rpx 24rpx; margin-bottom: 16rpx; }
+.form__anon-label { font-size: 28rpx; color: #333; }
 
 @media (prefers-color-scheme: dark) {
   .publish-page { background: #121212; }
@@ -400,5 +485,7 @@ const handleSubmit = async () => {
   .form__tag { background: #312e81; color: #818cf8; }
   .form__tag-input { background: #2a2a2a; color: #ccc; }
   .form__draft-hint { background: #2a2a1a; color: #faad14; }
+  .form__anon-toggle { background: #1e1e1e; }
+  .form__anon-label { color: #ccc; }
 }
 </style>

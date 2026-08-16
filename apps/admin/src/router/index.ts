@@ -53,6 +53,18 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/views/content/reports.vue'),
         meta: { title: '举报管理', i18nKey: 'admin.menu.reports', icon: 'Warning' },
       },
+      {
+        path: 'comments',
+        name: 'CommentManage',
+        component: () => import('@/views/content/comments.vue'),
+        meta: { title: '评论管理', i18nKey: 'admin.menu.commentManage', icon: 'ChatLineRound' },
+      },
+      {
+        path: 'sensitive-words',
+        name: 'SensitiveWordManage',
+        component: () => import('@/views/content/sensitive-words.vue'),
+        meta: { title: '敏感词管理', i18nKey: 'admin.menu.sensitiveWords', icon: 'WarningFilled' },
+      },
     ],
   },
   {
@@ -78,6 +90,12 @@ export const routes: RouteRecordRaw[] = [
         name: 'VerificationReview',
         component: () => import('@/views/users/verification-review.vue'),
         meta: { title: '认证审核', i18nKey: 'admin.menu.verificationReview', icon: 'CircleCheck', roles: ['admin'] },
+      },
+      {
+        path: 'badges',
+        name: 'BadgeManage',
+        component: () => import('@/views/user/badges.vue'),
+        meta: { title: '勋章管理', i18nKey: 'admin.menu.badges', icon: 'Medal' },
       },
     ],
   },

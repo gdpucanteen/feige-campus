@@ -78,6 +78,7 @@
                 @tap.stop="handleLikeComment(comment)"
               >❤ {{ comment.upNum }}</text>
               <text class="comment-action" @tap.stop="handleReplyTo(comment)">{{ t('回复') }}</text>
+              <text class="comment-action" @tap.stop="handleReportComment(comment)">🚩 {{ t('举报') }}</text>
             </view>
             <!-- AE1: 子评论（楼中楼）可展开/折叠 -->
             <view v-if="comment.children && comment.children.length > 0" class="comment-children">
@@ -242,11 +243,16 @@ const handleCopyLink = () => {
 }
 const handleReport = () => {
   showActionSheet.value = false
-  Taro.showActionSheet({
-    itemList: [t('垃圾广告'), t('色情低俗'), t('违法违规'), t('诈骗信息'), t('其他')],
-    success: (_res) => {
-      Taro.showToast({ title: t('举报已提交'), icon: 'success' })
-    }
+  // P0-4: 举报链路打通 — 跳转到举报页并带上 contentId
+  Taro.navigateTo({
+    url: `/package_misc/pages/report/index?contentId=${contentId.value}`,
+  })
+}
+
+// P0-4: 评论举报入口 — 跳转举报页并带上 commentId 作为 targetId
+const handleReportComment = (comment: DetailComment) => {
+  Taro.navigateTo({
+    url: `/package_misc/pages/report/index?targetId=${comment.commentId}`,
   })
 }
 const handleShareCard = () => {

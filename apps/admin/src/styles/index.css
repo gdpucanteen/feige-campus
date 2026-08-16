@@ -1,44 +1,168 @@
-/* 全局样式 — 设计 Token 体系 */
+/* ═══════════════════════════════════════════════════════════
+   肥哥校园管理后台 — Apple-inspired Design Token System
+   以 macOS Sonoma / Vision Pro 为参考设计语言
+   ═══════════════════════════════════════════════════════════ */
+
+/* ─── 1. Design Tokens ──────────────────────────────────── */
 :root {
-  /* 品牌色 */
+  /* 品牌色 — Indigo */
   --feige-primary: #4f46e5;
   --feige-primary-light: #6366f1;
+  --feige-primary-lighter: #818cf8;
   --feige-primary-dark: #4338ca;
+  --feige-primary-darker: #3730a3;
+  --feige-primary-rgb: 79, 70, 229;
+
+  /* 品牌色透明变体 (用于背景、hover、状态色) */
+  --feige-primary-5: rgba(var(--feige-primary-rgb), 0.05);
+  --feige-primary-8: rgba(var(--feige-primary-rgb), 0.08);
+  --feige-primary-10: rgba(var(--feige-primary-rgb), 0.10);
+  --feige-primary-15: rgba(var(--feige-primary-rgb), 0.15);
+  --feige-primary-20: rgba(var(--feige-primary-rgb), 0.20);
+  --feige-primary-25: rgba(var(--feige-primary-rgb), 0.25);
+  --feige-primary-50: rgba(var(--feige-primary-rgb), 0.50);
+  --feige-primary-80: rgba(var(--feige-primary-rgb), 0.80);
+
+  /* 语义色 */
   --feige-success: #10b981;
+  --feige-success-rgb: 16, 185, 129;
   --feige-warning: #f59e0b;
+  --feige-warning-rgb: 245, 158, 11;
   --feige-danger: #ef4444;
+  --feige-danger-rgb: 239, 68, 68;
   --feige-info: #06b6d4;
+  --feige-info-rgb: 6, 182, 212;
 
   /* 布局 */
-  --feige-sidebar-bg: #1e1e2d;
-  --feige-sidebar-width: 220px;
-  --feige-sidebar-collapsed-width: 64px;
+  --feige-sidebar-bg: #f9fafb;
+  --feige-sidebar-width: 240px;
+  --feige-sidebar-collapsed-width: 72px;
   --feige-header-bg: #ffffff;
   --feige-header-height: 60px;
-  --feige-main-bg: #f5f5f5;
+  --feige-main-bg: #f5f6fa;
+  --feige-content-max-width: 1600px;
 
   /* 文字 */
-  --feige-text-primary: #303133;
-  --feige-text-regular: #606266;
-  --feige-text-secondary: #909399;
-  --feige-text-placeholder: #a2a5b9;
+  --feige-text-primary: #1d2939;
+  --feige-text-regular: #475467;
+  --feige-text-secondary: #98a2b3;
+  --feige-text-placeholder: #d0d5dd;
   --feige-text-inverse: #ffffff;
 
   /* 边框/分割线 */
-  --feige-border-color: #e8e8e8;
-  --feige-divider-color: #f0f0f0;
+  --feige-border-color: rgba(16, 24, 40, 0.06);
+  --feige-border-color-strong: rgba(16, 24, 40, 0.12);
+  --feige-divider-color: rgba(16, 24, 40, 0.04);
 
-  /* 阴影 */
-  --feige-shadow-light: 0 1px 4px rgba(0, 0, 0, 0.08);
-  --feige-shadow-medium: 0 2px 12px rgba(0, 0, 0, 0.08);
-  --feige-shadow-hover: 0 4px 20px rgba(0, 0, 0, 0.08);
+  /* 毛玻璃 (Glassmorphism) */
+  --feige-glass-bg: rgba(255, 255, 255, 0.72);
+  --feige-glass-bg-heavy: rgba(255, 255, 255, 0.85);
+  --feige-glass-bg-light: rgba(255, 255, 255, 0.48);
+  --feige-glass-border: rgba(255, 255, 255, 0.50);
+  --feige-glass-border-subtle: rgba(255, 255, 255, 0.25);
+  --feige-glass-blur: blur(20px) saturate(180%);
+  --feige-glass-blur-light: blur(12px) saturate(160%);
 
-  /* 圆角 */
+  /* Apple 式阴影 — 多层叠加 */
+  --feige-shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.04);
+  --feige-shadow-sm: 0 1px 3px rgba(16, 24, 40, 0.04), 0 1px 2px rgba(16, 24, 40, 0.06);
+  --feige-shadow-md: 0 4px 8px -2px rgba(16, 24, 40, 0.04), 0 2px 4px -2px rgba(16, 24, 40, 0.06);
+  --feige-shadow-lg: 0 12px 16px -4px rgba(16, 24, 40, 0.06), 0 4px 6px -2px rgba(16, 24, 40, 0.04);
+  --feige-shadow-xl: 0 20px 24px -4px rgba(16, 24, 40, 0.06), 0 8px 8px -4px rgba(16, 24, 40, 0.04);
+  --feige-shadow-hover: 0 16px 24px -4px rgba(16, 24, 40, 0.08), 0 4px 6px -2px rgba(16, 24, 40, 0.04);
+
+  /* Glow (发光效果，用于品牌色元素) */
+  --feige-glow-sm: 0 0 12px rgba(var(--feige-primary-rgb), 0.15);
+  --feige-glow-md: 0 0 24px rgba(var(--feige-primary-rgb), 0.20);
+  --feige-glow-lg: 0 0 40px rgba(var(--feige-primary-rgb), 0.25);
+
+  /* 圆角 (Apple 式 — 更大更圆润) */
+  --feige-radius-xs: 4px;
   --feige-radius-sm: 6px;
-  --feige-radius-md: 8px;
-  --feige-radius-lg: 12px;
+  --feige-radius-md: 10px;
+  --feige-radius-lg: 14px;
+  --feige-radius-xl: 16px;
+  --feige-radius-2xl: 20px;
+  --feige-radius-3xl: 24px;
   --feige-radius-full: 50%;
+
+  /* 间距系统 */
+  --feige-space-1: 4px;
+  --feige-space-2: 8px;
+  --feige-space-3: 12px;
+  --feige-space-4: 16px;
+  --feige-space-5: 20px;
+  --feige-space-6: 24px;
+  --feige-space-8: 32px;
+  --feige-space-10: 40px;
+
+  /* 动画系统 (Apple 缓动曲线) */
+  --feige-ease-default: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --feige-ease-in: cubic-bezier(0.42, 0, 1, 1);
+  --feige-ease-out: cubic-bezier(0, 0, 0.58, 1);
+  --feige-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --feige-ease-bounce: cubic-bezier(0.68, -0.55, 0.265, 1.55);
+  --feige-duration-instant: 100ms;
+  --feige-duration-fast: 200ms;
+  --feige-duration-normal: 300ms;
+  --feige-duration-mid: 400ms;
+  --feige-duration-slow: 600ms;
 }
+
+/* ─── 2. Element Plus 主题覆盖 ─────────────────────────── */
+
+/* 主色 */
+:root {
+  --el-color-primary: var(--feige-primary);
+  --el-color-primary-light-3: var(--feige-primary-light);
+  --el-color-primary-light-5: var(--feige-primary-lighter);
+  --el-color-primary-light-7: #a5b4fc;
+  --el-color-primary-light-8: #c7d2fe;
+  --el-color-primary-light-9: #e0e7ff;
+  --el-color-primary-dark-2: var(--feige-primary-dark);
+}
+
+/* 圆角 */
+:root {
+  --el-border-radius-base: var(--feige-radius-md);
+  --el-border-radius-small: var(--feige-radius-sm);
+  --el-border-radius-round: var(--feige-radius-2xl);
+  --el-border-radius-circle: var(--feige-radius-full);
+}
+
+/* 阴影 */
+:root {
+  --el-box-shadow: var(--feige-shadow-sm);
+  --el-box-shadow-light: var(--feige-shadow-xs);
+  --el-box-shadow-lighter: var(--feige-shadow-xs);
+  --el-box-shadow-dark: var(--feige-shadow-md);
+}
+
+/* 填充色 (更细腻的灰阶) */
+:root {
+  --el-fill-color: rgba(16, 24, 40, 0.04);
+  --el-fill-color-light: rgba(16, 24, 40, 0.03);
+  --el-fill-color-lighter: rgba(16, 24, 40, 0.02);
+  --el-fill-color-blank: #ffffff;
+  --el-fill-color-extra-light: rgba(16, 24, 40, 0.01);
+}
+
+/* 字号微调 */
+:root {
+  --el-font-size-base: 14px;
+  --el-font-size-small: 13px;
+  --el-font-size-extra-small: 12px;
+}
+
+/* 边框 */
+:root {
+  --el-border-color: var(--feige-border-color-strong);
+  --el-border-color-light: var(--feige-border-color);
+  --el-border-color-lighter: rgba(16, 24, 40, 0.03);
+  --el-border-color-extra-light: rgba(16, 24, 40, 0.02);
+}
+
+/* ─── 3. Global Reset & Base ─────────────────────────────── */
 
 * {
   margin: 0;
@@ -52,79 +176,494 @@ html, body, #app {
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans SC', sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
   color: var(--feige-text-primary);
+  background: var(--feige-main-bg);
 }
 
-/* 滚动条美化 */
+/* ─── 4. Scrollbar — 隐形精致 ────────────────────────────── */
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
+
 ::-webkit-scrollbar-thumb {
-  background: #c1c1c1;
+  background: rgba(0, 0, 0, 0.12);
   border-radius: 3px;
-}
-::-webkit-scrollbar-track {
-  background: #f1f1f1;
+  transition: background 0.2s var(--feige-ease-default);
 }
 
-/* 页面过渡动画 */
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.20);
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* ─── 5. Page Transitions ────────────────────────────────── */
+
+/* Apple 风格 slide-fade (上滑 + 淡入) */
+.slide-fade-enter-active {
+  transition: all 0.35s var(--feige-ease-default);
+}
+
+.slide-fade-leave-active {
+  transition: all 0.25s var(--feige-ease-in);
+}
+
+.slide-fade-enter-from {
+  opacity: 0;
+  transform: translateY(12px);
+}
+
+.slide-fade-leave-to {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+/* 旧 fade 过渡保留兼容 */
 .fade-enter-active,
 .fade-leave-active {
-  transition: opacity 0.2s ease;
+  transition: opacity 0.25s var(--feige-ease-default);
 }
+
 .fade-enter-from,
 .fade-leave-to {
   opacity: 0;
 }
 
-/* 卡片悬浮效果 */
-.feige-card {
-  border-radius: var(--feige-radius-lg);
-  transition: all 0.3s ease;
+/* Scale 弹入 */
+.scale-fade-enter-active {
+  transition: all 0.3s var(--feige-ease-spring);
 }
+
+.scale-fade-leave-active {
+  transition: all 0.2s var(--feige-ease-in);
+}
+
+.scale-fade-enter-from {
+  opacity: 0;
+  transform: scale(0.92);
+}
+
+.scale-fade-leave-to {
+  opacity: 0;
+  transform: scale(0.96);
+}
+
+/* ─── 6. Animation Utilities ─────────────────────────────── */
+
+/* 悬浮抬升 */
+.feige-hover-lift {
+  transition: transform var(--feige-duration-normal) var(--feige-ease-default),
+              box-shadow var(--feige-duration-normal) var(--feige-ease-default);
+}
+
+.feige-hover-lift:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--feige-shadow-hover);
+}
+
+/* 按压缩小 */
+.feige-press {
+  transition: transform var(--feige-duration-fast) var(--feige-ease-spring);
+}
+
+.feige-press:active {
+  transform: scale(0.97);
+}
+
+/* 卡片 */
+.feige-card {
+  border-radius: var(--feige-radius-xl);
+  transition: transform var(--feige-duration-normal) var(--feige-ease-default),
+              box-shadow var(--feige-duration-normal) var(--feige-ease-default);
+}
+
 .feige-card:hover {
   box-shadow: var(--feige-shadow-hover);
 }
 
-/* ============ PM-UX: 暗色主题变量 ============ */
+/* 毛玻璃卡片 */
+.feige-glass-card {
+  background: var(--feige-glass-bg);
+  backdrop-filter: var(--feige-glass-blur);
+  -webkit-backdrop-filter: var(--feige-glass-blur);
+  border: 1px solid var(--feige-glass-border-subtle);
+  border-radius: var(--feige-radius-xl);
+  transition: transform var(--feige-duration-normal) var(--feige-ease-default),
+              box-shadow var(--feige-duration-normal) var(--feige-ease-default);
+}
+
+.feige-glass-card:hover {
+  box-shadow: var(--feige-shadow-hover);
+}
+
+/* Shimmer 骨架加载 */
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.feige-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(16, 24, 40, 0.04) 25%,
+    rgba(16, 24, 40, 0.08) 50%,
+    rgba(16, 24, 40, 0.04) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.8s ease-in-out infinite;
+}
+
+/* Glow 脉冲 */
+@keyframes glow-pulse {
+  0%, 100% { box-shadow: 0 0 12px rgba(var(--feige-primary-rgb), 0.15); }
+  50% { box-shadow: 0 0 24px rgba(var(--feige-primary-rgb), 0.25); }
+}
+
+/* 微妙浮动 */
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+
+/* ─── 7. Element Plus 组件精细化覆盖 ─────────────────── */
+
+/* Button — 更圆润、按压反馈 */
+.el-button {
+  border-radius: var(--feige-radius-md);
+  font-weight: 500;
+  transition: all var(--feige-duration-fast) var(--feige-ease-default);
+}
+
+.el-button:active {
+  transform: scale(0.97);
+}
+
+.el-button--primary {
+  background: linear-gradient(135deg, var(--feige-primary) 0%, var(--feige-primary-light) 100%);
+  border: none;
+  box-shadow: 0 2px 8px rgba(var(--feige-primary-rgb), 0.25);
+}
+
+.el-button--primary:hover {
+  background: linear-gradient(135deg, var(--feige-primary-light) 0%, var(--feige-primary-lighter) 100%);
+  box-shadow: 0 4px 16px rgba(var(--feige-primary-rgb), 0.35);
+  transform: translateY(-1px);
+}
+
+.el-button--primary:active {
+  transform: translateY(0) scale(0.98);
+}
+
+/* Card — 更圆润、细腻阴影 */
+.el-card {
+  border-radius: var(--feige-radius-xl);
+  border: 1px solid var(--feige-border-color);
+  box-shadow: var(--feige-shadow-xs);
+  transition: all var(--feige-duration-normal) var(--feige-ease-default);
+}
+
+.el-card:hover {
+  box-shadow: var(--feige-shadow-md);
+}
+
+.el-card__header {
+  border-bottom: 1px solid var(--feige-divider-color);
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--feige-text-primary);
+}
+
+/* Input — 圆润、柔和边框 */
+.el-input__wrapper {
+  border-radius: var(--feige-radius-md) !important;
+  transition: all var(--feige-duration-fast) var(--feige-ease-default);
+  box-shadow: 0 0 0 1px var(--feige-border-color-strong) !important;
+}
+
+.el-input__wrapper:hover {
+  box-shadow: 0 0 0 1px rgba(var(--feige-primary-rgb), 0.30) !important;
+}
+
+.el-input__wrapper.is-focus {
+  box-shadow: 0 0 0 1px var(--feige-primary), 0 0 0 3px rgba(var(--feige-primary-rgb), 0.10) !important;
+}
+
+/* Dialog — 毛玻璃效果 */
+.el-overlay-dialog {
+  backdrop-filter: blur(4px) saturate(120%);
+  -webkit-backdrop-filter: blur(4px) saturate(120%);
+}
+
+.el-dialog {
+  border-radius: var(--feige-radius-2xl) !important;
+  overflow: hidden;
+  box-shadow: var(--feige-shadow-xl);
+}
+
+.el-dialog__header {
+  padding: var(--feige-space-6) var(--feige-space-6) var(--feige-space-4);
+}
+
+.el-dialog__body {
+  padding: var(--feige-space-4) var(--feige-space-6);
+}
+
+/* Table — 精致化 */
+.el-table {
+  --el-table-border-color: var(--feige-divider-color);
+  --el-table-header-bg-color: rgba(16, 24, 40, 0.02);
+  --el-table-header-text-color: var(--feige-text-secondary);
+  --el-table-row-hover-bg-color: rgba(var(--feige-primary-rgb), 0.04);
+  border-radius: var(--feige-radius-lg);
+  overflow: hidden;
+}
+
+.el-table th.el-table__cell {
+  font-size: var(--el-font-size-small);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+/* Tag — 更圆润 */
+.el-tag {
+  border-radius: var(--feige-radius-sm);
+  font-weight: 500;
+}
+
+/* Badge */
+.el-badge__content {
+  border-radius: var(--feige-radius-full);
+  font-weight: 600;
+}
+
+/* Pagination — 精致 */
+.el-pagination {
+  --el-pagination-button-bg-color: transparent;
+}
+
+.el-pagination .el-pager li {
+  border-radius: var(--feige-radius-sm);
+  font-weight: 500;
+  transition: all var(--feige-duration-fast) var(--feige-ease-default);
+}
+
+.el-pagination .el-pager li.is-active {
+  background: var(--feige-primary);
+  box-shadow: 0 2px 8px rgba(var(--feige-primary-rgb), 0.30);
+}
+
+/* Statistic */
+.el-statistic__number {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Message — 毛玻璃 */
+.el-message {
+  border-radius: var(--feige-radius-lg) !important;
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid var(--feige-glass-border-subtle);
+  box-shadow: var(--feige-shadow-lg);
+}
+
+/* Select Dropdown */
+.el-select-dropdown {
+  border-radius: var(--feige-radius-lg) !important;
+  box-shadow: var(--feige-shadow-lg);
+  border: 1px solid var(--feige-border-color);
+}
+
+.el-select-dropdown__item.is-selected {
+  font-weight: 600;
+}
+
+/* Dropdown Menu */
+.el-dropdown-menu {
+  border-radius: var(--feige-radius-lg) !important;
+  box-shadow: var(--feige-shadow-lg);
+  border: 1px solid var(--feige-border-color);
+}
+
+/* Menu (sidebar) — 精细化 */
+.el-menu {
+  transition: all var(--feige-duration-normal) var(--feige-ease-default);
+}
+
+/* Loading */
+.el-loading-spinner .circular .path {
+  stroke: var(--feige-primary) !important;
+}
+
+/* Scrollbar in el-scrollbar */
+.el-scrollbar__bar.is-vertical {
+  width: 4px;
+}
+
+.el-scrollbar__bar.is-horizontal {
+  height: 4px;
+}
+
+.el-scrollbar__thumb {
+  background: rgba(0, 0, 0, 0.10) !important;
+  border-radius: 2px !important;
+}
+
+.el-scrollbar__thumb:hover {
+  background: rgba(0, 0, 0, 0.18) !important;
+}
+
+/* Avatar */
+.el-avatar {
+  border-radius: var(--feige-radius-md);
+  font-weight: 600;
+}
+
+/* Switch */
+.el-switch {
+  --el-switch-on-color: var(--feige-primary);
+}
+
+/* ─── 8. Dark Mode — 暗色主题 ───────────────────────────── */
+
 html.dark {
   /* 品牌色保持不变 */
 
-  /* 布局 — 暗色背景 */
-  --feige-sidebar-bg: #1a1a2e;
-  --feige-header-bg: #1e1e2d;
-  --feige-main-bg: #14141e;
+  /* 布局 — 暗色毛玻璃 */
+  --feige-sidebar-bg: rgba(15, 15, 26, 0.72);
+  --feige-header-bg: rgba(15, 15, 26, 0.65);
+  --feige-main-bg: #0c0c16;
+  --feige-content-max-width: 1600px;
 
-  /* 文字 — 暗色背景下的浅色文字 */
-  --feige-text-primary: #e5e7eb;
-  --feige-text-regular: #d1d5db;
-  --feige-text-secondary: #9ca3af;
-  --feige-text-placeholder: #6b7280;
-  --feige-text-inverse: #1f2937;
+  /* 文字 — 暗色背景下的浅色 */
+  --feige-text-primary: #f0f1f3;
+  --feige-text-regular: #d0d5dd;
+  --feige-text-secondary: #8b95a5;
+  --feige-text-placeholder: #5a6478;
+  --feige-text-inverse: #0f172a;
 
-  /* 边框/分割线 — 暗色 */
-  --feige-border-color: #374151;
-  --feige-divider-color: #1f2937;
+  /* 边框 — 暗色半透明 */
+  --feige-border-color: rgba(255, 255, 255, 0.06);
+  --feige-border-color-strong: rgba(255, 255, 255, 0.12);
+  --feige-divider-color: rgba(255, 255, 255, 0.04);
 
-  /* 阴影 — 暗色更柔和 */
-  --feige-shadow-light: 0 1px 4px rgba(0, 0, 0, 0.3);
-  --feige-shadow-medium: 0 2px 12px rgba(0, 0, 0, 0.3);
-  --feige-shadow-hover: 0 4px 20px rgba(0, 0, 0, 0.4);
+  /* 毛玻璃 — 暗色 */
+  --feige-glass-bg: rgba(20, 20, 32, 0.72);
+  --feige-glass-bg-heavy: rgba(20, 20, 32, 0.85);
+  --feige-glass-bg-light: rgba(20, 20, 32, 0.48);
+  --feige-glass-border: rgba(255, 255, 255, 0.08);
+  --feige-glass-border-subtle: rgba(255, 255, 255, 0.06);
+
+  /* 阴影 — 暗色更强 */
+  --feige-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.20);
+  --feige-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.20), 0 1px 2px rgba(0, 0, 0, 0.30);
+  --feige-shadow-md: 0 4px 8px -2px rgba(0, 0, 0, 0.20), 0 2px 4px -2px rgba(0, 0, 0, 0.30);
+  --feige-shadow-lg: 0 12px 16px -4px rgba(0, 0, 0, 0.30), 0 4px 6px -2px rgba(0, 0, 0, 0.20);
+  --feige-shadow-xl: 0 20px 24px -4px rgba(0, 0, 0, 0.30), 0 8px 8px -4px rgba(0, 0, 0, 0.20);
+  --feige-shadow-hover: 0 16px 24px -4px rgba(0, 0, 0, 0.35), 0 4px 6px -2px rgba(0, 0, 0, 0.20);
+
+  /* Glow — 暗色下更亮 */
+  --feige-glow-sm: 0 0 12px rgba(var(--feige-primary-rgb), 0.25);
+  --feige-glow-md: 0 0 24px rgba(var(--feige-primary-rgb), 0.35);
+  --feige-glow-lg: 0 0 40px rgba(var(--feige-primary-rgb), 0.45);
+
+  /* Element Plus 暗色覆盖 */
+  --el-fill-color: rgba(255, 255, 255, 0.06);
+  --el-fill-color-light: rgba(255, 255, 255, 0.04);
+  --el-fill-color-lighter: rgba(255, 255, 255, 0.02);
+  --el-fill-color-blank: rgba(255, 255, 255, 0.03);
+  --el-fill-color-extra-light: rgba(255, 255, 255, 0.01);
+
+  --el-border-color: rgba(255, 255, 255, 0.12);
+  --el-border-color-light: rgba(255, 255, 255, 0.08);
+  --el-border-color-lighter: rgba(255, 255, 255, 0.04);
+  --el-border-color-extra-light: rgba(255, 255, 255, 0.02);
+
+  --el-table-border-color: rgba(255, 255, 255, 0.06);
+  --el-table-header-bg-color: rgba(255, 255, 255, 0.03);
+  --el-table-header-text-color: #8b95a5;
+  --el-table-row-hover-bg-color: rgba(var(--feige-primary-rgb), 0.08);
+
+  --el-box-shadow: var(--feige-shadow-sm);
+  --el-box-shadow-light: var(--feige-shadow-xs);
+  --el-box-shadow-lighter: var(--feige-shadow-xs);
+  --el-box-shadow-dark: var(--feige-shadow-md);
 }
 
 /* 暗色模式滚动条 */
 html.dark ::-webkit-scrollbar-thumb {
-  background: #4b5563;
+  background: rgba(255, 255, 255, 0.12);
 }
+
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.20);
+}
+
 html.dark ::-webkit-scrollbar-track {
-  background: #1f2937;
+  background: transparent;
 }
 
 /* 暗色模式全局背景 */
 html.dark body {
   background-color: var(--feige-main-bg);
+}
+
+/* 暗色模式 — Element Plus 组件精细化 */
+
+/* 暗色 Input */
+html.dark .el-input__wrapper {
+  background: rgba(255, 255, 255, 0.05) !important;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.10) !important;
+}
+
+html.dark .el-input__wrapper:hover {
+  box-shadow: 0 0 0 1px rgba(var(--feige-primary-rgb), 0.40) !important;
+}
+
+html.dark .el-input__wrapper.is-focus {
+  box-shadow: 0 0 0 1px var(--feige-primary), 0 0 0 3px rgba(var(--feige-primary-rgb), 0.15) !important;
+}
+
+/* 暗色 Card */
+html.dark .el-card {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.06);
+}
+
+html.dark .el-card__header {
+  border-bottom-color: rgba(255, 255, 255, 0.06);
+  color: #f0f1f3;
+}
+
+/* 暗色 Dialog */
+html.dark .el-dialog {
+  background: rgba(20, 20, 32, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* 暗色 Dropdown */
+html.dark .el-select-dropdown,
+html.dark .el-dropdown-menu {
+  background: rgba(20, 20, 32, 0.92);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+/* 暗色 Shimmer */
+html.dark .feige-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.03) 25%,
+    rgba(255, 255, 255, 0.06) 50%,
+    rgba(255, 255, 255, 0.03) 75%
+  );
+  background-size: 200% 100%;
 }

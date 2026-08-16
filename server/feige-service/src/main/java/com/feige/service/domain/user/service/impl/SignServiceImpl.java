@@ -10,6 +10,7 @@ import com.feige.service.domain.user.entity.Sign;
 import com.feige.service.domain.user.mapper.SignMapper;
 import com.feige.service.domain.social.service.ScoreRecordService;
 import com.feige.service.domain.user.service.SignService;
+import com.feige.service.domain.user.service.UserLevelService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -29,6 +30,7 @@ import java.util.Map;
 public class SignServiceImpl extends ServiceImpl<SignMapper, Sign> implements SignService {
 
     private final ScoreRecordService scoreRecordService;
+    private final UserLevelService userLevelService; // P2-11: 成长值
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -83,6 +85,13 @@ public class SignServiceImpl extends ServiceImpl<SignMapper, Sign> implements Si
 
         // 发放积分 (actionType=6 表示签到)
         scoreRecordService.addScore(userId, 6, null, rewardScore);
+
+        // P2-11: 签到增加成长值(签到+3成长值, 统计+1)
+        try {
+            userLevelService.addGrowth(userId, 3, "signin", 1);
+        } catch (Exception e) {
+            log.warn("签到成长值发放失败: userId={}, error={}", userId, e.getMessage());
+        }
 
         Map<String, Object> result = new HashMap<>();
         result.put("consecutiveDays", consecutiveDays);

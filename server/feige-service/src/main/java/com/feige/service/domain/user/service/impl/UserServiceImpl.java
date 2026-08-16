@@ -15,6 +15,7 @@ import com.feige.service.domain.user.entity.User;
 import com.feige.service.domain.user.mapper.SchoolMapper;
 import com.feige.service.domain.user.mapper.UserMapper;
 import com.feige.service.domain.user.service.SmsService;
+import com.feige.service.domain.user.service.UserLevelService;
 import com.feige.service.domain.user.service.UserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -54,6 +55,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     private final ObjectMapper objectMapper;
     private final SchoolMapper schoolMapper;
     private final SmsService smsService;
+    private final UserLevelService userLevelService; // P2-11: 用户等级初始化
 
     @Value("${phone.hmac-secret}")
     private String phoneHmacSecret;
@@ -109,6 +111,12 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
                 if (user == null) {
                     throw new BusinessException(ErrorCode.OPENID_DUPLICATE, "注册冲突，请重试");
                 }
+            }
+            // P2-11: 新用户注册后初始化等级记录
+            try {
+                userLevelService.initUserLevel(user.getUserId());
+            } catch (Exception e) {
+                log.warn("用户等级初始化失败: userId={}, error={}", user.getUserId(), e.getMessage());
             }
         }
 

@@ -19,6 +19,9 @@ export interface ContentPublishParams {
   isCrossSchool?: boolean
   imgs?: string
   video?: string
+  isAnonymous?: boolean // P2-14: 匿名发布
+  mediaUrls?: string
+  mediaType?: number
 }
 
 export const contentApi = {
@@ -74,4 +77,41 @@ export const contentApi = {
     request<PageResult<unknown>>({ url: '/v1/content/my-collects', params: { page, pageSize } }),
   getMyLikes: (page = 1, pageSize = 10) =>
     request<PageResult<unknown>>({ url: '/v1/content/my-likes', params: { page, pageSize } }),
+  // P1-6: 获取置顶帖列表
+  getTopContents: (plateId?: string) =>
+    request<ContentVO[]>({ url: '/v1/content/top', params: plateId ? { plateId } : undefined, skipCache: true }),
+  // P2-16: 版主操作
+  checkModerator: (contentId: string) =>
+    request<boolean>({ url: `/v1/content/${contentId}/moderator-check` }),
+  moderateDelete: (contentId: string) =>
+    request<void>({ url: `/v1/content/${contentId}/moderate-delete`, method: 'DELETE' }),
+  moderateToggleTop: (contentId: string, isTop: boolean) =>
+    request<void>({ url: `/v1/content/${contentId}/moderate-top`, method: 'PUT', params: { isTop } }),
+  moderateToggleSpecial: (contentId: string, isSpecial: boolean) =>
+    request<void>({ url: `/v1/content/${contentId}/moderate-special`, method: 'PUT', params: { isSpecial } }),
+  moderateFold: (contentId: string, reason?: string) =>
+    request<void>({ url: `/v1/content/${contentId}/moderate-fold`, method: 'PUT', params: reason ? { reason } : undefined }),
+  // P3-19: 转发帖子
+  forward: (contentId: string, comment?: string) =>
+    request<{ contentId?: string }>({ url: `/v1/content/${contentId}/forward`, method: 'POST', params: comment ? { comment } : undefined }),
+  // P3-20: 已解决标记
+  markSolved: (contentId: string) =>
+    request<void>({ url: `/v1/content/${contentId}/solve`, method: 'PUT' }),
+  getSolvedContents: (params: Record<string, string | number | boolean | undefined>) =>
+    request<PageResult<unknown>>({ url: '/v1/content/solved', params }),
+  // P3-21: 话题深度运营
+  getTopicDetail: (topicId: string) =>
+    request<unknown>({ url: `/v1/content/topics/${topicId}` }),
+  getTopicByName: (name: string) =>
+    request<unknown>({ url: '/v1/content/topics/by-name', params: { name } }),
+  toggleSubscribeTopic: (topicId: string) =>
+    request<boolean>({ url: `/v1/content/topics/${topicId}/subscribe`, method: 'POST' }),
+  isTopicSubscribed: (topicId: string) =>
+    request<boolean>({ url: `/v1/content/topics/${topicId}/subscribed` }),
+  getHotTopicsV2: (limit = 10) =>
+    request<unknown[]>({ url: '/v1/content/topics/hot', params: { limit } }),
+  getOfficialTopics: () =>
+    request<unknown[]>({ url: '/v1/content/topics/official' }),
+  getMySubscribedTopics: () =>
+    request<unknown[]>({ url: '/v1/content/topics/my-subscriptions' }),
 }

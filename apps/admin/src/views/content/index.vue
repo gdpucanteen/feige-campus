@@ -46,16 +46,35 @@
       </template>
     </el-table-column>
     <el-table-column
+      :label="t('标记')"
+      width="120"
+    >
+      <template #default="{ row }">
+        <el-tag v-if="row.isTop" type="danger" size="small">{{ t('置顶') }}</el-tag>
+        <el-tag v-if="row.isSpecial" type="warning" size="small" style="margin-left: 4px">{{ t('精华') }}</el-tag>
+      </template>
+    </el-table-column>
+    <el-table-column
       prop="createTime"
       :label="t('发布时间')"
       width="180"
     />
     <el-table-column
       :label="t('操作')"
-      width="240"
+      width="360"
       fixed="right"
     >
       <template #default="{ row }">
+        <el-button
+          size="small"
+          :type="row.isTop ? 'danger' : 'primary'"
+          @click="handleToggleTop(row)"
+        >{{ row.isTop ? t('取消置顶') : t('置顶') }}</el-button>
+        <el-button
+          size="small"
+          :type="row.isSpecial ? 'warning' : 'success'"
+          @click="handleToggleSpecial(row)"
+        >{{ row.isSpecial ? t('取消加精') : t('加精') }}</el-button>
         <el-button
           size="small"
           @click="handleFold(row)"
@@ -92,6 +111,8 @@ interface ContentItem {
   commentNum?: number
   readNum?: number
   contentState?: number
+  isTop?: number
+  isSpecial?: number
   createTime?: string
 }
 
@@ -115,6 +136,22 @@ const handleFold = async (row: TableRecord) => {
 const handleState = async (row: TableRecord, state: number) => {
   await adminApi.updateContentState(row.contentId, state)
   ElMessage.success(t('操作成功'))
+  crudRef.value?.refresh()
+}
+
+// P1-6: 置顶/取消置顶 — row.isTop 是 number(0/1)，需正确转换为 boolean
+const handleToggleTop = async (row: TableRecord) => {
+  const isTop = !row.isTop
+  await adminApi.toggleTop(row.contentId, isTop)
+  ElMessage.success(isTop ? t('已置顶') : t('已取消置顶'))
+  crudRef.value?.refresh()
+}
+
+// P1-6: 加精/取消加精 — row.isSpecial 是 number(0/1)，需正确转换为 boolean
+const handleToggleSpecial = async (row: TableRecord) => {
+  const isSpecial = !row.isSpecial
+  await adminApi.toggleSpecial(row.contentId, isSpecial)
+  ElMessage.success(isSpecial ? t('已加精') : t('已取消加精'))
   crudRef.value?.refresh()
 }
 </script>

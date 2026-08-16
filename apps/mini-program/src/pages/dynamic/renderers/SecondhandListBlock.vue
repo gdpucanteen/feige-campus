@@ -56,7 +56,7 @@ const goDetail = (id?: string) => {
 
 onMounted(async () => {
   try {
-    const res = await secondhandApi.list({ page: 1, pageSize: p.value.pageSize as number || 10 })
+    const res = await secondhandApi.list({ page: 1, size: p.value.pageSize as number || 10 })
     list.value = ((res as { list?: SecondhandItem[] })?.list) || []
   } catch {
     list.value = []

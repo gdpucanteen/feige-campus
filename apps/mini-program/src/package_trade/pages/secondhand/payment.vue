@@ -2,10 +2,10 @@
   <view class="sh-pay">
     <CustomNavBar :title="t('订单支付')" show-back />
     <view v-if="orderInfo" class="sh-pay__container">
-      <!-- 金额展示 — 来自服务端，非 URL 参数 -->
+      <!-- 金额展示 -->
       <view class="sh-pay__amount-section">
         <text class="sh-pay__amount-label">{{ t('支付金额') }}</text>
-        <text class="sh-pay__amount">¥{{ orderInfo.orderCost }}</text>
+        <text class="sh-pay__amount">¥{{ formatPrice(orderInfo.orderCost) }}</text>
       </view>
       <!-- 商品信息 -->
       <view class="sh-pay__info-section">
@@ -15,7 +15,7 @@
         </view>
         <view class="sh-pay__info-row">
           <text class="sh-pay__info-label">{{ t('订单编号') }}</text>
-          <text class="sh-pay__info-value">{{ orderInfo.orderPayNumber }}</text>
+          <text class="sh-pay__info-value">{{ payNumber || t('生成中...') }}</text>
         </view>
       </view>
       <!-- 支付方式 -->
@@ -29,15 +29,15 @@
           </text>
         </view>
       </view>
+      <!-- 安全提示 -->
+      <view class="sh-pay__notice">
+        <text>🔒 {{ t('平台担保交易，确认收货后卖家才能收到钱款。请勿线下转账。') }}</text>
+      </view>
       <!-- 支付按钮 -->
       <view class="sh-pay__submit">
         <button class="sh-pay__submit-btn" :disabled="paying" @tap="handlePay">
-          {{ paying ? t('支付处理中...') : `${t('确认支付')} ¥${orderInfo.orderCost}` }}
+          {{ paying ? t('支付处理中...') : `${t('确认支付')} ¥${formatPrice(orderInfo.orderCost)}` }}
         </button>
-      </view>
-      <!-- 安全提示 -->
-      <view class="sh-pay__notice">
-        <text>🔒 {{ t('支付过程受到加密保护，请放心支付') }}</text>
       </view>
     </view>
     <view v-else-if="loadingOrder" class="sh-pay__loading">
@@ -51,9 +51,10 @@
 
 <script setup lang="ts">
 /**
- * T5.1/T5.2 重写: 支付页仅从 URL 读取 itemId，
- * 金额/订单号全部由服务端 createOrder 接口产出，
- * 支付也仅传 secondHandId，杜绝客户端篡改金额。
+ * UX修复:
+ * - 支付成功后用 queryStatus 轮询确认（微信回调可能延迟）
+ * - 支付单号改为创建支付后回显
+ * - 防诈骗提示
  */
 import { ref } from 'vue'
 import Taro, { useLoad, useRouter } from '@tarojs/taro'
@@ -65,15 +66,14 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 const router = useRouter()
 
-/** 服务端返回的订单信息 — 金额/订单号均由服务端产出 */
 const orderInfo = ref<SecondhandOrderResult | null>(null)
 const loadingOrder = ref(true)
 const payMethod = ref('wechat')
 const paying = ref(false)
 const itemId = ref('')
+const payNumber = ref('')
 
 useLoad(() => {
-  // T5.2: URL 只允许携带 itemId，不再接收 amount/orderNum/title
   const { itemId: urlItemId } = router.params
   if (!urlItemId) {
     Taro.showToast({ title: t('参数错误'), icon: 'none' })
@@ -84,7 +84,6 @@ useLoad(() => {
   createOrder()
 })
 
-/** T5.1: 调用服务端创建订单，获取金额/订单号 */
 const createOrder = async () => {
   loadingOrder.value = true
   try {
@@ -98,20 +97,29 @@ const createOrder = async () => {
 
 const selectMethod = (method: string) => { payMethod.value = method }
 
-/** T5.2: 支付 — 仅传 secondHandId，金额由服务端按商品价收取 */
+const formatPrice = (price: number | string | undefined): string => {
+  if (price == null) return '0.00'
+  const n = typeof price === 'string' ? parseFloat(price) : price
+  return n.toFixed(2)
+}
+
+/** 支付 — 创建支付后回显订单号，支付成功后查询确认 */
 const handlePay = async () => {
   if (paying.value || !orderInfo.value) return
   paying.value = true
   try {
-    // 获取小程序 appId（H5 环境为空字符串，后端会降级处理）
     let appId = ''
     try {
       const accountInfo = Taro.getAccountInfoSync()
       appId = accountInfo.miniProgram.appId
-    } catch {
-      // H5 环境无 getAccountInfoSync，appId 留空
-    }
+    } catch { /* H5 环境 */ }
+
     const payRes = await paymentApi.paymentForSecondHand(itemId.value, appId) as WxPayParams
+
+    // 回显支付单号
+    if (payRes?.payNumber) {
+      payNumber.value = payRes.payNumber
+    }
 
     if (payRes?.paySign) {
       await Taro.requestPayment({
@@ -121,7 +129,26 @@ const handlePay = async () => {
         signType: (payRes.signType || 'RSA') as 'RSA' | 'HMAC-SHA256' | 'MD5',
         paySign: payRes.paySign,
       })
-      Taro.showToast({ title: t('支付成功'), icon: 'success' })
+
+      // UX修复: 支付成功后查询确认（微信回调可能延迟）
+      Taro.showLoading({ title: t('确认中...') })
+      let confirmed = false
+      for (let i = 0; i < 3; i++) {
+        try {
+          await new Promise(resolve => setTimeout(resolve, 1500))
+          const status = await paymentApi.queryStatus(payRes.payNumber) as { payState?: number }
+          if (status?.payState === 2) { // PayState.PAID = 2
+            confirmed = true
+            break
+          }
+        } catch { /* 重试 */ }
+      }
+      Taro.hideLoading()
+
+      Taro.showToast({
+        title: confirmed ? t('支付成功') : t('支付处理中，请稍后查看订单'),
+        icon: confirmed ? 'success' : 'none',
+      })
       setTimeout(() => {
         Taro.redirectTo({ url: '/package_trade/pages/secondhand/my-orders' })
       }, 1500)
@@ -151,17 +178,17 @@ const handlePay = async () => {
   &__info-section { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-top: 16rpx; }
   &__info-row { display: flex; justify-content: space-between; padding: 12rpx 0; border-bottom: 1rpx solid #f5f5f5; }
   &__info-label { font-size: 26rpx; color: #999; }
-  &__info-value { font-size: 26rpx; color: #333; }
+  &__info-value { font-size: 26rpx; color: #333; word-break: break-all; text-align: right; max-width: 60%; }
   &__method-section { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-top: 16rpx; }
   &__section-title { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
   &__method { display: flex; align-items: center; padding: 20rpx 0; border-bottom: 1rpx solid #f5f5f5; }
   &__method-name { flex: 1; margin-left: 16rpx; font-size: 28rpx; color: #333; }
   &__method-check { width: 40rpx; height: 40rpx; border-radius: 50%; border: 2rpx solid #ddd; text-align: center; line-height: 36rpx; font-size: 24rpx; color: #fff; }
   &__method-check--active { background: #4f46e5; border-color: #4f46e5; }
+  &__notice { background: #e6f7ff; border-radius: 12rpx; padding: 20rpx; margin-top: 16rpx; }
+  &__notice text { font-size: 24rpx; color: #1890ff; line-height: 1.6; }
   &__submit { padding: 32rpx 16rpx; }
   &__submit-btn { width: 100%; height: 88rpx; background: #4f46e5; color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; font-weight: 600; }
-  &__notice { text-align: center; padding: 16rpx; }
-  &__notice text { font-size: 24rpx; color: #ccc; }
   &__loading { display: flex; align-items: center; justify-content: center; min-height: 50vh; font-size: 28rpx; color: #ccc; }
 }
 </style>

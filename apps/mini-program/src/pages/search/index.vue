@@ -2,6 +2,43 @@
   <view class="search-page">
     <CustomNavBar :title="t('搜索')" show-back />
 
+    <!-- P0-5: Tab 切换 — 帖子搜索 / 话题广场 -->
+    <view class="search-page__tabs">
+      <text
+        :class="['search-page__tab', { 'search-page__tab--active': activeTab === 'search' }]"
+        @tap="switchTab('search')"
+      >{{ t('帖子搜索') }}</text>
+      <text
+        :class="['search-page__tab', { 'search-page__tab--active': activeTab === 'topic' }]"
+        @tap="switchTab('topic')"
+      >{{ t('话题广场') }}</text>
+    </view>
+
+    <!-- 话题广场内容 -->
+    <view v-if="activeTab === 'topic'" class="search-page__topic-square">
+      <view v-if="topicLoading" class="search-page__skeleton">
+        <Skeleton :loading="true" type="default" :count="4" />
+      </view>
+      <view v-else>
+        <view v-if="topicResults.length > 0" class="search-page__topic-list">
+          <view v-for="topic in topicResults" :key="topic.tag" class="search-page__topic-item" @tap="handleSelectTopicTag(topic.tag)">
+            <view class="search-page__topic-info">
+              <text class="search-page__topic-tag">#{{ topic.tag }}</text>
+              <text class="search-page__topic-count">{{ topic.count }} {{ t('篇帖子') }}</text>
+            </view>
+            <text class="search-page__topic-arrow">›</text>
+          </view>
+        </view>
+        <view v-else class="search-page__no-result">
+          <text style="font-size: 80rpx">🏷️</text>
+          <text class="search-page__no-result-text">{{ t('暂无话题') }}</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- 帖子搜索内容 -->
+    <template v-else>
+
     <!-- 搜索栏 -->
     <view class="search-page__bar">
       <input
@@ -103,21 +140,26 @@
         </view>
       </view>
     </view>
+    </template>
   </view>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onUnmounted } from 'vue'
-import Taro, { useLoad } from '@tarojs/taro'
+import Taro, { useLoad, useRouter } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import PostCard from '@/components/PostCard.vue'
 import Skeleton from '@/components/Skeleton.vue'
-import { searchApi } from '@/services/api'
+import { searchApi, contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const auth = useAuthStore()
+const router = useRouter()
+
+// P0-5: 话题广场入口修复 — 添加 tab 切换
+const activeTab = ref<'search' | 'topic'>(router.params.tab === 'topic' ? 'topic' : 'search')
 
 interface SearchResultItem {
   contentId: string
@@ -245,6 +287,10 @@ const findCorrection = (kw: string): string => {
 useLoad(async () => {
   loadHistory()
   try { hotKeywords.value = await searchApi.hotKeywords(auth.schoolId) } catch { /* ignore */ }
+  // P0-5: 如果 tab=topic，加载话题列表
+  if (activeTab.value === 'topic') {
+    await loadTopicList()
+  }
 })
 
 const handleSuggest = () => {
@@ -307,6 +353,38 @@ const loadMore = () => {
   }
 }
 
+// P0-5: 话题广场相关
+const topicLoading = ref(false)
+const topicResults = ref<{ tag: string; count: number }[]>([])
+
+const loadTopicList = async () => {
+  topicLoading.value = true
+  try {
+    const tags = await contentApi.getHotTopics(20) as unknown as string[]
+    // 按热度排序，这里简化处理：后端已按热度返回
+    topicResults.value = tags.map(tag => ({ tag, count: 0 }))
+  } catch {
+    topicResults.value = []
+  } finally {
+    topicLoading.value = false
+  }
+}
+
+const switchTab = (tab: 'search' | 'topic') => {
+  if (activeTab.value === tab) return
+  activeTab.value = tab
+  if (tab === 'topic' && topicResults.value.length === 0) {
+    loadTopicList()
+  }
+}
+
+const handleSelectTopicTag = (tag: string) => {
+  // 选择话题后切换到搜索 tab 并搜索该话题
+  activeTab.value = 'search'
+  keyword.value = tag
+  handleSearch()
+}
+
 const handleSelectSuggestion = (sug: string) => {
   keyword.value = sug
   handleSearch()
@@ -321,6 +399,16 @@ onUnmounted(() => {
 <style lang="scss">
 .search-page {
   min-height: 100vh; background: #f5f5f5;
+  &__tabs { display: flex; background: #fff; border-bottom: 1rpx solid #f0f0f0; }
+  &__tab { flex: 1; text-align: center; padding: 20rpx 0; font-size: 28rpx; color: #999; position: relative; }
+  &__tab--active { color: #4f46e5; font-weight: 600; &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 48rpx; height: 6rpx; background: #4f46e5; border-radius: 3rpx; } }
+  &__topic-square { padding: 16rpx; }
+  &__topic-list { background: #fff; border-radius: 16rpx; overflow: hidden; }
+  &__topic-item { display: flex; align-items: center; justify-content: space-between; padding: 24rpx; border-bottom: 1rpx solid #f5f5f5; }
+  &__topic-info { display: flex; flex-direction: column; gap: 8rpx; }
+  &__topic-tag { font-size: 30rpx; font-weight: 600; color: #4f46e5; }
+  &__topic-count { font-size: 22rpx; color: #999; }
+  &__topic-arrow { font-size: 36rpx; color: #ccc; }
   &__bar { display: flex; align-items: center; padding: 16rpx 24rpx; background: #fff; gap: 16rpx; }
   &__input { flex: 1; height: 72rpx; background: #f5f5f5; border-radius: 36rpx; padding: 0 28rpx; font-size: 28rpx; }
   &__btn { font-size: 28rpx; color: #4f46e5; font-weight: 600; padding: 0 8rpx; }
@@ -356,7 +444,15 @@ onUnmounted(() => {
   .search-page {
     background: #121212;
     &__bar { background: #1e1e1e; }
-    &__input { background: #2a2a2a; color: #ccc; }
+    &__tabs { background: #1e1e1e; border-bottom-color: #333; }
+  &__tab { color: #888; }
+  &__tab--active { color: #818cf8; &::after { background: #818cf8; } }
+  &__topic-list { background: #1e1e1e; }
+  &__topic-item { border-bottom-color: #333; }
+  &__topic-tag { color: #818cf8; }
+  &__topic-count { color: #666; }
+  &__topic-arrow { color: #444; }
+  &__input { background: #2a2a2a; color: #ccc; }
     &__btn { color: #818cf8; }
     &__suggestions { background: #1e1e1e; }
     &__suggestion-item { color: #ccc; border-bottom-color: #333; }

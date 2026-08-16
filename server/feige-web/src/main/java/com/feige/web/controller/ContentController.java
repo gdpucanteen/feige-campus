@@ -10,6 +10,7 @@ import com.feige.service.domain.content.entity.Plate;
 import com.feige.service.domain.user.entity.School;
 import com.feige.service.domain.content.service.ContentService;
 import com.feige.service.domain.content.service.HotPostService;
+import com.feige.service.domain.content.service.PlateModeratorService;
 import com.feige.service.domain.content.service.PlateService;
 import com.feige.service.domain.user.service.SchoolService;
 import com.feige.web.dto.content.ContentPublishDTO;
@@ -45,6 +46,7 @@ public class ContentController {
     private final PlateService plateService;
     private final HotPostService hotPostService;
     private final StringRedisTemplate redisTemplate;
+    private final PlateModeratorService plateModeratorService; // P2-16: 版主权限校验
 
     @Operation(summary = "发布帖子")
     @PostMapping("/publish")
@@ -59,6 +61,10 @@ public class ContentController {
         content.setPlace(dto.getPlace());
         content.setPlateId(dto.getPlateId());
         content.setContentType(dto.getContentType() != null ? dto.getContentType() : 0);
+        // P2-14: 匿名/树洞模式 — isAnonymous=true 时覆盖 contentType=2
+        if (Boolean.TRUE.equals(dto.getIsAnonymous())) {
+            content.setContentType(2); // 2=匿名帖
+        }
         content.setVisibleRange(dto.getVisibleRange() != null ? dto.getVisibleRange() : 0);
         content.setNoComment(dto.getNoComment() != null ? dto.getNoComment() : 0);
         content.setAlumniOnly(dto.getAlumniOnly() != null ? dto.getAlumniOnly() : 0);
@@ -96,6 +102,12 @@ public class ContentController {
         // DATA-002/PERF-005: schoolId 从 JWT 获取，移除客户端参数
         Object jwtSchoolId = request.getAttribute("schoolId");
         int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+
+        // P1-7: 关注流需要从 JWT 获取 userId
+        String jwtUserId = (String) request.getAttribute("userId");
+        if (jwtUserId != null && (userId == null || userId.isEmpty())) {
+            userId = jwtUserId;
+        }
 
         // J2/SEC-M04: Redis 缓存 — 首页第一页热门帖子缓存60秒（缓存实际数据而非标记）
         if (page == 1 && "hot".equals(requestType) && userId == null) {
@@ -285,6 +297,18 @@ public class ContentController {
 
     // ============ 话题/标签相关 (BUG-P2-5) ============
 
+    // P1-6: 获取置顶帖子列表
+    @Operation(summary = "获取置顶帖子列表")
+    @GetMapping("/top")
+    public CommonResult<List<Content>> getTopContents(
+            @RequestParam(required = false) String plateId,
+            HttpServletRequest request
+    ) {
+        Object jwtSchoolId = request.getAttribute("schoolId");
+        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        return CommonResult.ok(contentService.getTopContents(schoolId, plateId));
+    }
+
     @Operation(summary = "按话题标签搜索帖子")
     @GetMapping("/topic")
     @RateLimit(key = "ip", limit = 10, window = 60, name = "topic_search")
@@ -401,5 +425,92 @@ public class ContentController {
     ) {
         String userId = (String) request.getAttribute("userId");
         return CommonResult.ok(PageResult.from(contentService.getLikeList(userId, page, pageSize)));
+    }
+
+    // ============ P2-16: 版主操作端点 ============
+
+    @Operation(summary = "[版主] 删除帖子")
+    @DeleteMapping("/{contentId}/moderate-delete")
+    public CommonResult<Void> moderateDelete(
+            @PathVariable String contentId,
+            HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        Content content = contentService.getContentDetail(contentId);
+        if (content == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "帖子不存在");
+        }
+        // 版主权限校验：必须是帖子所属板块的版主
+        if (!plateModeratorService.canManageContent(userId, content)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无版主权限");
+        }
+        contentService.deleteContent(contentId, userId);
+        return CommonResult.ok(null, "帖子已删除");
+    }
+
+    @Operation(summary = "[版主] 置顶/取消置顶")
+    @PutMapping("/{contentId}/moderate-top")
+    public CommonResult<Void> moderateToggleTop(
+            @PathVariable String contentId,
+            @RequestParam boolean isTop,
+            HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        Content content = contentService.getContentDetail(contentId);
+        if (content == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "帖子不存在");
+        }
+        if (!plateModeratorService.canManageContent(userId, content)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无版主权限");
+        }
+        contentService.toggleTop(contentId, isTop);
+        return CommonResult.ok(null, isTop ? "已置顶" : "已取消置顶");
+    }
+
+    @Operation(summary = "[版主] 加精/取消加精")
+    @PutMapping("/{contentId}/moderate-special")
+    public CommonResult<Void> moderateToggleSpecial(
+            @PathVariable String contentId,
+            @RequestParam boolean isSpecial,
+            HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        Content content = contentService.getContentDetail(contentId);
+        if (content == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "帖子不存在");
+        }
+        if (!plateModeratorService.canManageContent(userId, content)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无版主权限");
+        }
+        contentService.toggleSpecial(contentId, isSpecial);
+        return CommonResult.ok(null, isSpecial ? "已加精" : "已取消加精");
+    }
+
+    @Operation(summary = "[版主] 折叠帖子")
+    @PutMapping("/{contentId}/moderate-fold")
+    public CommonResult<Void> moderateFold(
+            @PathVariable String contentId,
+            @RequestParam(required = false) String reason,
+            HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        Content content = contentService.getContentDetail(contentId);
+        if (content == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "帖子不存在");
+        }
+        if (!plateModeratorService.canManageContent(userId, content)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无版主权限");
+        }
+        contentService.foldContent(contentId, userId, reason != null ? reason : "版主折叠");
+        return CommonResult.ok(null, "帖子已折叠");
+    }
+
+    @Operation(summary = "检查版主权限")
+    @GetMapping("/{contentId}/moderator-check")
+    public CommonResult<Boolean> checkModerator(
+            @PathVariable String contentId,
+            HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        Content content = contentService.getContentDetail(contentId);
+        if (content == null) {
+            return CommonResult.ok(false);
+        }
+        return CommonResult.ok(plateModeratorService.canManageContent(userId, content));
     }
 }

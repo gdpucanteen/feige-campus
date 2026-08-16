@@ -17,7 +17,10 @@ import com.feige.service.domain.content.entity.LikeRecord;
 import com.feige.service.domain.content.mapper.ContentMapper;
 import com.feige.service.domain.content.mapper.LikeRecordMapper;
 import com.feige.service.domain.content.service.BlockRecordService;
+import com.feige.service.domain.content.service.ContentSecurityService;
 import com.feige.service.domain.content.service.ContentService;
+import com.feige.service.mq.MessageProducer;
+import com.feige.service.mq.NotificationMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -66,6 +69,9 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
     private final EsSearchService esSearchService; // BUG-P1-4: ES 搜索
     private final LikeRecordMapper likeRecordMapper; // BUG-P2-1: 点赞记录持久化
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper; // V2: 内容缓存序列化
+    private final MessageProducer messageProducer; // P0-1: 互动通知接线
+    private final ContentSecurityService contentSecurityService; // P0-2: 机审接入
+    private final com.feige.service.domain.user.mapper.FocusMapper focusMapper; // P1-7: 关注流
 
     /**
      * Lua脚本: 原子性检查+添加/移除点赞
@@ -137,6 +143,13 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
         content.setTitle(cleanXss(content.getTitle()));
         content.setContentText(cleanXss(content.getContentText()));
 
+        // P0-2: 机审接入发帖主流程 — 文本同步审核（Fail-Closed）
+        // 审核不通过时拒绝发布，防止违规内容上线
+        String textToCheck = content.getTitle() + "\n" + content.getContentText();
+        if (!contentSecurityService.checkText(textToCheck, content.getUserId())) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "内容包含违规信息，请修改后重新发布");
+        }
+
         // 4. 构建实体
         content.setContentId(IdUtils.generateId());
         content.setContentState(ContentState.NORMAL.getCode());
@@ -156,6 +169,28 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
 
         save(content);
         log.info("帖子发布成功: contentId={}, userId={}", content.getContentId(), content.getUserId());
+
+        // P0-2: 投递 AI 审核队列消息
+        try {
+            messageProducer.sendAiModerationMessage(
+                    new com.feige.service.ai.ContentModerationTask(
+                            content.getContentId(),
+                            content.getUserId(),
+                            content.getTitle() + "\n" + content.getContentText(),
+                            "post"
+                    )
+            );
+        } catch (Exception e) {
+            log.warn("AI审核消息投递失败: contentId={}, error={}", content.getContentId(), e.getMessage());
+        }
+
+        // P0-3: ES 索引同步接线 — 发帖后投递索引消息
+        try {
+            messageProducer.sendEsIndexMessage(content.getContentId(), "INDEX");
+        } catch (Exception e) {
+            log.warn("ES索引消息投递失败: contentId={}, error={}", content.getContentId(), e.getMessage());
+        }
+
         // ARCH-009: 发布内容发布事件，供 ES 索引同步、通知关注者等消费
         eventPublisher.publish(new ContentPublishedEvent(
                 content.getContentId(), content.getUserId(),
@@ -181,6 +216,43 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
             }
         }
 
+        // P1-7: 关注流 — 只显示关注用户的帖子
+        if ("follow".equals(requestType)) {
+            if (!StringUtils.hasText(userId)) {
+                // 未登录用户无关注流，返回空
+                return new Page<>(page, pageSize, 0);
+            }
+            // 从 Redis 缓存获取关注列表
+            String followKey = "feige:follow:" + userId;
+            Set<String> followingIds = null;
+            try {
+                followingIds = redisTemplate.opsForSet().members(followKey);
+            } catch (Exception e) {
+                log.warn("读取关注列表缓存失败: {}", e.getMessage());
+            }
+            // Redis 未命中时查 DB
+            if (followingIds == null || followingIds.isEmpty()) {
+                // 查 DB 关注列表
+                List<String> dbFollowing = focusMapper.selectList(
+                    new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.feige.service.domain.user.entity.Focus>()
+                        .eq(com.feige.service.domain.user.entity.Focus::getUid, userId)
+                        .select(com.feige.service.domain.user.entity.Focus::getTid))
+                    .stream()
+                    .map(com.feige.service.domain.user.entity.Focus::getTid)
+                    .filter(StringUtils::hasText)
+                    .collect(java.util.stream.Collectors.toList());
+                if (dbFollowing.isEmpty()) {
+                    return new Page<>(page, pageSize, 0);
+                }
+                followingIds = new java.util.HashSet<>(dbFollowing);
+            }
+            if (!followingIds.isEmpty()) {
+                wrapper.in(Content::getUserId, followingIds);
+            } else {
+                return new Page<>(page, pageSize, 0);
+            }
+        }
+
         if (StringUtils.hasText(plateId)) {
             wrapper.eq(Content::getPlateId, plateId);
         }
@@ -188,16 +260,29 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
             wrapper.eq(Content::getContentType, contentType);
         }
 
-        // 排序策略
+        // P1-10: 热度排序加时间衰减 — Reddit hot 式算法
+        // hot_score = log10(upNum + 1) + (createTime - epoch) / 12h
+        // 使用 SQL 表达式实现时间衰减排序，防止老帖霸榜
         if ("hot".equals(requestType)) {
-            wrapper.orderByDesc(Content::getUpNum);
+            // 使用 SQL 计算热度分: log10(upNum+1) + TIMESTAMPDIFF(HOUR, createTime, NOW())/30
+            // 30小时 = 时间衰减半衰期，老帖热度自然下降
+            wrapper.last("ORDER BY (LOG10(GREATEST(upNum,0)+1) + TIMESTAMPDIFF(HOUR, createTime, NOW())/30) DESC");
         } else if ("essence".equals(requestType)) {
             wrapper.orderByDesc(Content::getRealReadNum);
         } else {
             wrapper.orderByDesc(Content::getCreateTime); // 默认最新
         }
 
-        return page(new Page<>(page, pageSize), wrapper);
+        Page<Content> result = page(new Page<>(page, pageSize), wrapper);
+        // P2-14: 匿名/树洞模式 — 隐藏匿名帖作者身份
+        if (result.getRecords() != null) {
+            for (Content c : result.getRecords()) {
+                if (c.getContentType() == 2) {
+                    c.setUserId("anonymous");
+                }
+            }
+        }
+        return result;
     }
 
     /**
@@ -427,10 +512,19 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
         if (!java.util.Objects.equals(content.getUserId(), userId)) {
             throw new BusinessException(ErrorCode.CONTENT_NO_PERMISSION, "无权删除他人帖子");
         }
-        content.setContentState(ContentState.TAKEN_DOWN.getCode());
-        content.setUpdateTime(LocalDateTime.now());
-        updateById(content);
+        // SVC-033修复: 使用LambdaUpdateWrapper只更新目标字段，避免updateById覆盖其他字段
+        update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Content>()
+                .eq(Content::getContentId, contentId)
+                .set(Content::getContentState, ContentState.TAKEN_DOWN.getCode())
+                .set(Content::getUpdateTime, LocalDateTime.now()));
         log.info("帖子删除成功: contentId={}, userId={}", contentId, userId);
+
+        // P0-3: ES 索引同步接线 — 删帖时投递删除消息
+        try {
+            messageProducer.sendEsIndexMessage(contentId, "DELETE");
+        } catch (Exception e) {
+            log.warn("ES索引删除消息投递失败: contentId={}, error={}", contentId, e.getMessage());
+        }
     }
 
     @Override
@@ -446,6 +540,19 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
                 .set(Content::getContentState, state)
                 .set(Content::getUpdateTime, LocalDateTime.now()));
         log.info("帖子状态更新: contentId={}, state={}", contentId, state);
+
+        // P0-3: ES 索引同步接线 — 下架/恢复时同步 ES 索引
+        try {
+            if (state == ContentState.TAKEN_DOWN.getCode()) {
+                // 下架 → 从 ES 删除
+                messageProducer.sendEsIndexMessage(contentId, "DELETE");
+            } else if (state == ContentState.NORMAL.getCode()) {
+                // 恢复正常 → 重新索引
+                messageProducer.sendEsIndexMessage(contentId, "INDEX");
+            }
+        } catch (Exception e) {
+            log.warn("ES索引状态同步消息投递失败: contentId={}, state={}, error={}", contentId, state, e.getMessage());
+        }
     }
 
     @Override
@@ -478,6 +585,22 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
             lambdaUpdate().eq(Content::getContentId, contentId)
                     .setSql("upNum = upNum + 1")
                     .update();
+            // P0-1: 互动通知接线 — 帖子被点赞时通知作者
+            try {
+                Content content = getById(contentId);
+                if (content != null && !content.getUserId().equals(userId)) {
+                    messageProducer.sendNotification(NotificationMessage.builder()
+                            .type(NotificationMessage.NotificationType.LIKE)
+                            .toUserId(content.getUserId())
+                            .fromUserId(userId)
+                            .title("你的帖子收到了一个赞")
+                            .content(content.getTitle() != null && content.getTitle().length() > 200 ? content.getTitle().substring(0, 200) : content.getTitle())
+                            .bizId(contentId)
+                            .build());
+                }
+            } catch (Exception e) {
+                log.warn("帖子点赞通知发送失败: contentId={}, userId={}, error={}", contentId, userId, e.getMessage());
+            }
         } else {
             // 取消点赞 — 修复 Bug-H6: 使用 GREATEST 防止点赞数为负数
             lambdaUpdate().eq(Content::getContentId, contentId)
@@ -497,7 +620,12 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
 
     @Override
     public Content getContentDetail(String id) {
-        return getContentById(id);
+        Content content = getContentById(id);
+        // P2-14: 匿名/树洞模式 — 隐藏作者身份
+        if (content != null && content.getContentType() == 2) {
+            content.setUserId("anonymous");
+        }
+        return content;
     }
 
     @Override
@@ -743,6 +871,63 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
                .eq(Content::getContentState, ContentState.NORMAL.getValue())
                .orderByDesc(Content::getCreateTime);
         return this.page(new Page<>(page, pageSize), wrapper);
+    }
+
+    // ============ P1-6: 置顶/加精 ============
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void toggleTop(String contentId, boolean isTop) {
+        Content content = getById(contentId);
+        if (content == null) {
+            throw new BusinessException(ErrorCode.CONTENT_NOT_FOUND);
+        }
+        update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Content>()
+                .eq(Content::getContentId, contentId)
+                .set(Content::getIsTop, isTop ? 1 : 0)
+                .set(Content::getUpdateTime, LocalDateTime.now()));
+        log.info("帖子置顶操作: contentId={}, isTop={}", contentId, isTop);
+        // 置顶操作同步 ES 索引
+        try {
+            messageProducer.sendEsIndexMessage(contentId, "INDEX");
+        } catch (Exception e) {
+            log.warn("置顶后ES索引同步失败: contentId={}, error={}", contentId, e.getMessage());
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void toggleSpecial(String contentId, boolean isSpecial) {
+        Content content = getById(contentId);
+        if (content == null) {
+            throw new BusinessException(ErrorCode.CONTENT_NOT_FOUND);
+        }
+        update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Content>()
+                .eq(Content::getContentId, contentId)
+                .set(Content::getIsSpecial, isSpecial ? 1 : 0)
+                .set(Content::getUpdateTime, LocalDateTime.now()));
+        log.info("帖子加精操作: contentId={}, isSpecial={}", contentId, isSpecial);
+        // 加精操作同步 ES 索引
+        try {
+            messageProducer.sendEsIndexMessage(contentId, "INDEX");
+        } catch (Exception e) {
+            log.warn("加精后ES索引同步失败: contentId={}, error={}", contentId, e.getMessage());
+        }
+    }
+
+    @Override
+    public java.util.List<Content> getTopContents(int schoolId, String plateId) {
+        LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<Content>()
+                .eq(Content::getContentState, ContentState.NORMAL.getCode())
+                .eq(Content::getIsTop, 1);
+        if (schoolId > 0) {
+            wrapper.eq(Content::getSchoolId, schoolId);
+        }
+        if (StringUtils.hasText(plateId)) {
+            wrapper.eq(Content::getPlateId, plateId);
+        }
+        wrapper.orderByDesc(Content::getCreateTime);
+        return list(wrapper);
     }
 
     private String cleanXss(String html) {

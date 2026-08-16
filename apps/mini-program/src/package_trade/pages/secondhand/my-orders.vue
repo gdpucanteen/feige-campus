@@ -1,34 +1,42 @@
 <template>
   <view class="sh-orders">
     <CustomNavBar :title="t('我的订单')" show-back />
-    <!-- Tab 切换 -->
+    <!-- Tab 切换 — P0-6修复: status 参数对齐后端 -->
     <view class="sh-orders__tabs">
       <text v-for="tab in tabs" :key="tab.value"
         :class="['sh-orders__tab', { 'sh-orders__tab--active': activeTab === tab.value }]"
         @tap="switchTab(tab.value)">{{ tab.label }}</text>
     </view>
     <!-- 订单列表 -->
-    <scroll-view scroll-y class="sh-orders__scroll" @scrolltolower="loadMore">
-      <view v-for="order in list" :key="order.orderId || order.id" class="sh-orders__card">
+    <scroll-view scroll-y class="sh-orders__scroll" refresher-enabled
+      :refresher-triggered="refreshing" @scrolltolower="loadMore" @refresherrefresh="onRefresh">
+      <view v-for="order in list" :key="order.id" class="sh-orders__card">
         <view class="sh-orders__card-header">
-          <text class="sh-orders__order-num">{{ t('订单号') }}: {{ order.orderNum || order.id }}</text>
-          <text class="sh-orders__order-state" :class="`sh-orders__order-state--${order.state}`">
-            {{ stateText(order.state) }}
+          <text class="sh-orders__order-num">{{ t('订单号') }}: {{ order.orderPayNumber || order.id }}</text>
+          <text class="sh-orders__order-state" :class="`sh-orders__order-state--${buyerState(order)}`">
+            {{ buyerStateText(order) }}
           </text>
         </view>
-        <view class="sh-orders__card-body">
+        <view class="sh-orders__card-body" @tap="goDetail(order.id)">
           <image v-if="order.orderImg" class="sh-orders__card-img" :src="order.orderImg" mode="aspectFill" />
           <view class="sh-orders__card-info">
             <text class="sh-orders__card-title">{{ order.orderTitle }}</text>
-            <text class="sh-orders__card-price">¥{{ order.orderCost }}</text>
+            <text class="sh-orders__card-price">¥{{ formatPrice(order.orderCost) }}</text>
           </view>
         </view>
         <view class="sh-orders__card-footer">
-          <text class="sh-orders__card-time">{{ order.createTime }}</text>
+          <text class="sh-orders__card-time">{{ formatTime(order.createTime) }}</text>
           <view class="sh-orders__card-actions">
-            <button v-if="order.state === 0" size="mini" @tap.stop="handlePay(order)">{{ t('立即付款') }}</button>
-            <button v-if="order.state === 1" size="mini" @tap.stop="handleConfirm(order)">{{ t('确认收货') }}</button>
-            <button v-if="order.state === 2" size="mini" @tap.stop="handleReview(order)">{{ t('评价') }}</button>
+            <!-- P0-4修复: 待支付状态显示"去支付" -->
+            <button v-if="getBuyerState(order) === 'unpaid'" size="mini" class="uni-btn-warn" @tap.stop="handlePay(order)">{{ t('去支付') }}</button>
+            <!-- P0-1修复: 待收货状态显示"确认收货" — 调用 confirm 端点 -->
+            <button v-if="getBuyerState(order) === 'receiving'" size="mini" class="uni-btn-primary" @tap.stop="handleConfirm(order)">{{ t('确认收货') }}</button>
+            <!-- P1: 待收货状态显示"申请退款" -->
+            <button v-if="getBuyerState(order) === 'receiving'" size="mini" @tap.stop="handleRefund(order)">{{ t('申请退款') }}</button>
+            <!-- P1: 退款申请中状态显示“退款处理中” -->
+            <text v-if="getBuyerState(order) === 'refund_pending'" class="sh-orders__refund-pending">{{ t('退款处理中') }}</text>
+            <!-- P2: 已完成状态显示“去评价” -->
+            <button v-if="getBuyerState(order) === 'done'" size="mini" @tap.stop="handleReview(order)">{{ t('评价') }}</button>
           </view>
         </view>
       </view>
@@ -36,100 +44,148 @@
         <text style="font-size: 80rpx">🛒</text>
         <text class="sh-orders__empty-text">{{ t('暂无订单') }}</text>
       </view>
-    </scroll-view>
-
-    <!-- D15修复: 自定义评价弹窗（替代不兼容的 showModal editable） -->
-    <view v-if="showReviewDialog" class="sh-orders__review-mask" @tap="showReviewDialog = false">
-      <view class="sh-orders__review-dialog" @tap.stop>
-        <view class="sh-orders__review-title">{{ t('评价订单') }}</view>
-        <textarea v-model="reviewText" class="sh-orders__review-input" :placeholder="t('请输入评价内容...')" maxlength="500" :auto-height="true" />
-        <view class="sh-orders__review-actions">
-          <button class="sh-orders__review-cancel" @tap="showReviewDialog = false">{{ t('取消') }}</button>
-          <button class="sh-orders__review-submit" @tap="submitReview">{{ t('提交评价') }}</button>
-        </view>
+      <view v-if="loading" class="sh-orders__loading">
+        <text>{{ t('加载中...') }}</text>
       </view>
-    </view>
+      <view v-if="!hasMore && list.length > 0" class="sh-orders__no-more">
+        <text>{{ t('没有更多了') }}</text>
+      </view>
+    </scroll-view>
   </view>
 </template>
 
 <script setup lang="ts">
+/**
+ * P0-4 重写: my-orders 从"卖家发布的"改为"买家买到的"订单页
+ * P0-6 修复: pageSize→size, state→status
+ * P0-7 修复: 移除评价按钮（commonApi.comment 不存在，运行时必崩）
+ * P0-1 修复: 确认收货调用 confirm 端点（非 updateStatus）
+ */
 import { ref } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { secondhandApi, commonApi } from '@/services/api'
-import { useAuthStore } from '@/stores/auth'
+import { secondhandApi } from '@/services/api'
+import type { SecondhandOrderResult } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
-const auth = useAuthStore()
-const activeTab = ref<'all' | 'unpaid' | 'done'>('all')
-type Order = {
-  id?: string | number
-  orderId?: string | number
-  orderNum?: string
-  orderTitle?: string
-  orderCost?: number | string
-  orderImg?: string
-  createTime?: string
-  state?: number
-}
-const list = ref<Order[]>([])
+const activeTab = ref<'all' | 'unpaid' | 'receiving' | 'done'>('all')
+const list = ref<SecondhandOrderResult[]>([])
 const page = ref(1)
 const hasMore = ref(true)
 const loading = ref(false)
-const showReviewDialog = ref(false)
-const reviewOrder = ref<Order | null>(null)
-const reviewText = ref('')
+const refreshing = ref(false)
 
 const tabs = [
   { label: t('全部'), value: 'all' as const },
   { label: t('待付款'), value: 'unpaid' as const },
+  { label: t('待收货'), value: 'receiving' as const },
   { label: t('已完成'), value: 'done' as const },
 ]
 
 useLoad(() => loadData(1))
 
-const switchTab = (tab: 'all' | 'unpaid' | 'done') => {
+const switchTab = (tab: 'all' | 'unpaid' | 'receiving' | 'done') => {
   activeTab.value = tab
   loadData(1)
 }
 
+/**
+ * 买家状态映射:
+ * orderState=1 + escrowState=null → 待付款
+ * orderState=2 + escrowState=0   → 待收货
+ * orderState=2 + escrowState=1   → 已完成(已放款)
+ * orderState=2 + escrowState=2   → 已退款
+ * orderState=2 + escrowState=3   → 退款申请中
+ */
+const getBuyerState = (order: SecondhandOrderResult): string => {
+  if (order.orderState === 1 && order.escrowState == null) return 'unpaid'
+  if (order.orderState === 2 && order.escrowState === 0) return 'receiving'
+  if (order.orderState === 2 && order.escrowState === 1) return 'done'
+  if (order.orderState === 2 && order.escrowState === 2) return 'refunded'
+  if (order.orderState === 2 && order.escrowState === 3) return 'refund_pending'
+  return 'unknown'
+}
+
+const buyerStateText = (order: SecondhandOrderResult): string => {
+  const state = getBuyerState(order)
+  const map: Record<string, string> = {
+    unpaid: t('待付款'),
+    receiving: t('待收货'),
+    done: t('已完成'),
+    refunded: t('已退款'),
+    refund_pending: t('退款申请中'),
+    unknown: t('未知'),
+  }
+  return map[state] || t('未知')
+}
+
+const buyerState = (order: SecondhandOrderResult): string => getBuyerState(order)
+
 const loadData = async (p: number) => {
   if (loading.value) return
   loading.value = true
-  // 竞态防护: 记录本次请求的 tab，完成后校验是否仍为当前 tab
   const requestTab = activeTab.value
   try {
-    const stateMap = { all: undefined, unpaid: 0, done: 2 }
-    const res = await secondhandApi.my({ page: p, pageSize: 10, schoolId: auth.schoolId, state: stateMap[requestTab] }) as { list: Order[]; hasMore: boolean }
-    // 若用户已切换到其他 tab，丢弃本次结果
+    // P0-4修复: 使用 purchased 接口（买家视角）
+    // P0-6修复: size/status 参数名对齐后端
+    const statusMap: Record<string, number | undefined> = {
+      all: undefined,
+      unpaid: 1,    // orderState=1
+      receiving: 2, // orderState=2
+      done: 2,      // orderState=2（前端按 escrowState 二次筛选）
+    }
+    const res = await secondhandApi.purchased({ page: p, size: 10, status: statusMap[requestTab] }) as { list: SecondhandOrderResult[]; hasMore: boolean }
     if (requestTab !== activeTab.value) return
-    list.value = p === 1 ? res.list : [...list.value, ...res.list]
+    let filtered = res.list || []
+    // 待收货/已完成 tab 需按 escrowState 二次筛选
+    if (requestTab === 'receiving') {
+      filtered = filtered.filter(o => o.escrowState === 0)
+    } else if (requestTab === 'done') {
+      filtered = filtered.filter(o => o.escrowState === 1)
+    }
+    list.value = p === 1 ? filtered : [...list.value, ...filtered]
     hasMore.value = res.hasMore
     page.value = p
   } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }
   finally { loading.value = false }
 }
 
-const loadMore = () => { if (hasMore.value) loadData(page.value + 1) }
-const stateText = (s: number | undefined) => ({ 0: t('待付款'), 1: t('待收货'), 2: t('已完成'), 3: t('已取消') } as Record<number, string>)[s ?? -1] || t('未知')
-
-const handlePay = (order: Order) => {
-  // T5.1/T5.2 修复: 仅传 itemId，金额/订单号由服务端产出，杜绝篡改
-  const itemId = order.id || order.orderId
-  if (!itemId) {
-    Taro.showToast({ title: t('订单信息错误'), icon: 'none' })
-    return
-  }
-  Taro.navigateTo({ url: `/package_trade/pages/secondhand/payment?itemId=${itemId}` })
+const onRefresh = async () => {
+  refreshing.value = true
+  await loadData(1)
+  refreshing.value = false
 }
-const handleConfirm = (order: Order) => {
+
+const loadMore = () => { if (hasMore.value && !loading.value) loadData(page.value + 1) }
+
+const formatPrice = (price: number | string | undefined): string => {
+  if (price == null) return '0.00'
+  const n = typeof price === 'string' ? parseFloat(price) : price
+  return n.toFixed(2)
+}
+
+const formatTime = (time: string | undefined): string => {
+  if (!time) return ''
+  return time.replace('T', ' ').substring(0, 16)
+}
+
+const goDetail = (id: string) => Taro.navigateTo({ url: `/package_trade/pages/secondhand/detail?id=${id}` })
+
+const handlePay = (order: SecondhandOrderResult) => {
+  // 跳转支付页，仅传 itemId
+  Taro.navigateTo({ url: `/package_trade/pages/secondhand/payment?itemId=${order.id}` })
+}
+
+/** P0-1修复: 确认收货 — 调用 confirm 端点（非 updateStatus） */
+const handleConfirm = (order: SecondhandOrderResult) => {
   Taro.showModal({
-    title: t('确认收货'), content: t('确认已收到商品？'),
+    title: t('确认收货'),
+    content: t('确认已收到商品？确认后货款将打给卖家。'),
     success: async (res) => {
       if (res.confirm) {
         try {
-          await secondhandApi.updateStatus(String(order.id ?? ''), 2)
+          await secondhandApi.confirm(order.id)
           Taro.showToast({ title: t('已确认'), icon: 'success' })
           loadData(1)
         } catch { Taro.showToast({ title: t('操作失败'), icon: 'none' }) }
@@ -137,30 +193,54 @@ const handleConfirm = (order: Order) => {
     }
   })
 }
-const handleReview = (order: Order) => {
-  // D15修复: 不使用 showModal editable（微信不兼容），改为自定义弹窗收集评价
-  reviewOrder.value = order
-  reviewText.value = ''
-  showReviewDialog.value = true
+
+/** P1: 买家申请退款 */
+const handleRefund = (order: SecondhandOrderResult) => {
+  let reason = ''
+  Taro.showModal({
+    title: t('申请退款'),
+    editable: true,
+    placeholderText: t('请输入退款原因'),
+    success: async (res: { confirm: boolean; content?: string }) => {
+      if (res.confirm) {
+        reason = res.content || ''
+        if (!reason.trim()) {
+          Taro.showToast({ title: t('请输入退款原因'), icon: 'none' })
+          return
+        }
+        try {
+          await secondhandApi.requestRefund(order.id, reason)
+          Taro.showToast({ title: t('退款申请已提交'), icon: 'success' })
+          loadData(1)
+        } catch { Taro.showToast({ title: t('操作失败'), icon: 'none' }) }
+      }
+    }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  } as any) // Taro showModal editable 不在类型定义中
 }
 
-const submitReview = async () => {
-  if (!reviewText.value.trim()) {
-    Taro.showToast({ title: t('请输入评价内容'), icon: 'none' })
-    return
-  }
-  try {
-    // 调用评论接口发布二手交易评价
-    await commonApi.comment(Number(reviewOrder.value?.id), {
-      content: reviewText.value.trim(),
-      type: 'secondhand_review',
-    } as Record<string, string | number | boolean | undefined>)
-    Taro.showToast({ title: t('评价成功'), icon: 'success' })
-    showReviewDialog.value = false
-    loadData(1)
-  } catch (e) {
-    Taro.showToast({ title: e instanceof Error ? e.message : t('评价失败'), icon: 'none' })
-  }
+/** P2: 评价订单 */
+const handleReview = (order: SecondhandOrderResult) => {
+  Taro.showActionSheet({
+    itemList: ['⭐⭐⭐⭐⭐', '⭐⭐⭐⭐', '⭐⭐⭐', '⭐⭐', '⭐'],
+    success: (res) => {
+      const rating = 5 - res.tapIndex
+      Taro.showModal({
+        title: t('评价'),
+        editable: true,
+        placeholderText: t('写点什么吧...'),
+        success: async (modalRes: { confirm: boolean; content?: string }) => {
+          if (modalRes.confirm) {
+            try {
+              await secondhandApi.submitReview(order.id, 'buyer', rating, modalRes.content || '')
+              Taro.showToast({ title: t('评价成功'), icon: 'success' })
+            } catch { Taro.showToast({ title: t('评价失败'), icon: 'none' }) }
+          }
+        }
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      } as any) // Taro showModal editable 不在类型定义中
+    }
+  })
 }
 </script>
 
@@ -175,10 +255,12 @@ const submitReview = async () => {
   &__card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16rpx; }
   &__order-num { font-size: 22rpx; color: #999; }
   &__order-state { font-size: 24rpx; font-weight: 600; }
-  &__order-state--0 { color: #ff4d4f; }
-  &__order-state--1 { color: #f59e0b; }
-  &__order-state--2 { color: #10b981; }
-  &__order-state--3 { color: #999; }
+  &__order-state--unpaid { color: #ff4d4f; }
+  &__order-state--receiving { color: #f59e0b; }
+  &__order-state--done { color: #10b981; }
+  &__order-state--refunded { color: #6b7280; }
+  &__order-state--refund_pending { color: #f59e0b; }
+  &__order-state--unknown { color: #999; }
   &__card-body { display: flex; gap: 16rpx; }
   &__card-img { width: 140rpx; height: 140rpx; border-radius: 12rpx; flex-shrink: 0; }
   &__card-info { flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
@@ -187,14 +269,10 @@ const submitReview = async () => {
   &__card-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 16rpx; padding-top: 16rpx; border-top: 1rpx solid #f5f5f5; }
   &__card-time { font-size: 22rpx; color: #ccc; }
   &__card-actions { display: flex; gap: 12rpx; }
+  &__refund-pending { font-size: 22rpx; color: #f59e0b; }
   &__empty { display: flex; flex-direction: column; align-items: center; padding: 120rpx 0; }
   &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
-  &__review-mask { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; z-index: 999; }
-  &__review-dialog { width: 80%; background: #fff; border-radius: 16rpx; padding: 32rpx; }
-  &__review-title { font-size: 32rpx; font-weight: 600; color: #333; margin-bottom: 24rpx; text-align: center; }
-  &__review-input { width: 100%; min-height: 200rpx; background: #f5f5f5; border-radius: 12rpx; padding: 20rpx; font-size: 28rpx; box-sizing: border-box; margin-bottom: 24rpx; }
-  &__review-actions { display: flex; gap: 16rpx; }
-  &__review-cancel { flex: 1; height: 72rpx; background: #f5f5f5; color: #666; border-radius: 36rpx; font-size: 28rpx; border: none; }
-  &__review-submit { flex: 1; height: 72rpx; background: #4f46e5; color: #fff; border-radius: 36rpx; font-size: 28rpx; border: none; }
+  &__loading { text-align: center; padding: 24rpx; font-size: 24rpx; color: #999; }
+  &__no-more { text-align: center; padding: 24rpx; font-size: 24rpx; color: #ccc; }
 }
 </style>

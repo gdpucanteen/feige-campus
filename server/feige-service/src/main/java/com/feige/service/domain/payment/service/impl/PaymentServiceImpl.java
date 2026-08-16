@@ -101,6 +101,13 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                 if (item.getOrderCost() == null || item.getOrderCost().compareTo(BigDecimal.ZERO) <= 0) {
                     throw new BusinessException(ErrorCode.VALIDATION_ERROR, "二手商品价格异常");
                 }
+                // P0-2修复: 校验下单人与商品状态 — 只有下单人(orderState=1且applicantId=userId)才能付款
+                if (item.getOrderState() == null || item.getOrderState() != 1) {
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR, "商品状态不允许支付（非待支付状态）");
+                }
+                if (!StringUtils.hasText(item.getApplicantId()) || !item.getApplicantId().equals(userId)) {
+                    throw new BusinessException(ErrorCode.FORBIDDEN, "无权为他人订单支付");
+                }
                 serverAmount = item.getOrderCost();
                 // 关联订单号到二手商品
                 secondhandService.update(new LambdaUpdateWrapper<com.feige.service.domain.trade.entity.Secondhand>()
@@ -153,6 +160,16 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             var item = secondhandService.getById(bizId);
             if (item == null) {
                 throw new BusinessException(ErrorCode.NOT_FOUND, "二手商品不存在");
+            }
+            // P0-2修复: 校验下单人与商品状态
+            if (item.getOrderState() == null || item.getOrderState() != 1) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "商品状态不允许支付（非待支付状态）");
+            }
+            if (!StringUtils.hasText(item.getApplicantId()) || !item.getApplicantId().equals(userId)) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "无权为他人订单支付");
+            }
+            if (item.getOrderCost() == null || item.getOrderCost().compareTo(BigDecimal.ZERO) <= 0) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "二手商品价格异常");
             }
             serverAmount = item.getOrderCost();
             secondhandService.update(new LambdaUpdateWrapper<com.feige.service.domain.trade.entity.Secondhand>()
@@ -984,18 +1001,28 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                             new LambdaQueryWrapper<com.feige.service.domain.trade.entity.Secondhand>()
                                     .eq(com.feige.service.domain.trade.entity.Secondhand::getOrderPayNumber, orderNum), false);
                     if (secondhandItem != null) {
-                        // P0修复: escrowState更新加CAS守卫，防止重复回调导致卖家双收
-                        // 只有escrowState=null(未初始化)或-1(待支付)时才设为0(待确认)
+                        // P0-1/P0-3修复: 单次CAS UPDATE同时完成:
+                        //   1. escrowState → 0(待确认)
+                        //   2. orderState 1→2(已售/待收货)
+                        //   3. finishTime=now(启动7天自动确认倒计时)
+                        // 条件: escrowState为null或-1(未初始化)且orderState=1(已预订/待支付)
+                        // 这消除了finishTime永远不写入的死锁问题
                         boolean affected = secondhandService.update(new LambdaUpdateWrapper<com.feige.service.domain.trade.entity.Secondhand>()
                                 .eq(com.feige.service.domain.trade.entity.Secondhand::getId, secondhandItem.getId())
+                                .eq(com.feige.service.domain.trade.entity.Secondhand::getOrderState, 1)
                                 .and(w -> w.isNull(com.feige.service.domain.trade.entity.Secondhand::getEscrowState)
                                         .or().eq(com.feige.service.domain.trade.entity.Secondhand::getEscrowState, -1))
                                 .set(com.feige.service.domain.trade.entity.Secondhand::getEscrowState, 0)
+                                .set(com.feige.service.domain.trade.entity.Secondhand::getOrderState, 2)
+                                .set(com.feige.service.domain.trade.entity.Secondhand::getFinishTime, LocalDateTime.now())
                                 .set(com.feige.service.domain.trade.entity.Secondhand::getUpdateTime, LocalDateTime.now()));
                         if (affected) {
-                            log.info("二手交易担保初始化: orderNum={}", orderNum);
+                            log.info("二手交易担保初始化+状态联动: orderNum={}, itemId={}, orderState 1→2, finishTime已设置", 
+                                    orderNum, secondhandItem.getId());
                         } else {
-                            log.warn("二手交易担保初始化跳过(escrowState已变更): orderNum={}", orderNum);
+                            // 可能是 escrowState 已有值（重复回调）或 orderState 不是 1（已被其他流程处理）
+                            log.warn("二手交易担保初始化跳过(CAS未命中): orderNum={}, currentOrderState={}, currentEscrowState={}",
+                                    orderNum, secondhandItem.getOrderState(), secondhandItem.getEscrowState());
                         }
                     }
                 }

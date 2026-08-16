@@ -130,7 +130,8 @@ import { ref } from 'vue'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import { useAuthStore } from '@/stores/auth'
-import { userApi, contentApi } from '@/services/api'
+import { userApi, contentApi, userLevelApi } from '@/services/api'
+import type { LevelInfo as UserLevelInfo, BadgeDetail, BadgeItem } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -189,7 +190,7 @@ const goDetail = (id: string) => {
   }
 }
 
-// 用户等级信息
+// 用户等级信息 — P2-11: 改用新的 userLevelApi
 interface LevelInfo {
   level: number
   title: string
@@ -203,10 +204,23 @@ const levelInfo = ref<LevelInfo | null>(null)
 
 const loadLevelInfo = async () => {
   if (!auth.isAuthenticated) return
-  try { levelInfo.value = await userApi.getMyLevel() as unknown as LevelInfo } catch { /* ignore */ }
+  try {
+    const res = await userLevelApi.getMyLevelInfo()
+    const apiData = res as unknown as UserLevelInfo
+    const maxLevel = apiData.nextLevel === null
+    levelInfo.value = {
+      level: apiData.level,
+      title: apiData.levelTitle || '',
+      icon: '🎖️',
+      currentScore: apiData.growthValue || 0,
+      progressPercent: apiData.progressPercent || 0,
+      nextLevelNeeded: maxLevel ? 0 : ((apiData.nextLevelGrowth || 0) - apiData.growthValue),
+      maxLevel,
+    }
+  } catch { /* ignore */ }
 }
 
-// K1: 成就徽章
+// K1: 成就徽章 — P2-12: 改用新的 userLevelApi
 interface Achievement {
   id: string
   name: string
@@ -216,6 +230,23 @@ interface Achievement {
   category: string
 }
 const achievements = ref<Achievement[]>([])
+
+const loadAchievements = async () => {
+  if (!auth.isAuthenticated) return
+  try {
+    const res = await userLevelApi.getMyBadges() as unknown as BadgeDetail
+    const earned = (res.earned || []) as BadgeItem[]
+    const unearned = (res.unearned || []) as BadgeItem[]
+    achievements.value = [
+      ...earned.map((b: BadgeItem) => ({
+        id: b.id, name: b.name, icon: '🏅', desc: b.description || '', unlocked: true, category: b.category,
+      })),
+      ...unearned.map((b: BadgeItem) => ({
+        id: b.id, name: b.name, icon: '🔒', desc: b.description || '', unlocked: false, category: b.category,
+      })),
+    ]
+  } catch { /* ignore */ }
+}
 
 // Z1: 签到功能
 const checkinStreak = ref(0)
@@ -258,12 +289,7 @@ const loadCheckinStatus = async () => {
   } catch { /* ignore */ }
 }
 
-const loadAchievements = async () => {
-  if (!auth.isAuthenticated) return
-  try { achievements.value = await userApi.getAchievements() as unknown as Achievement[] } catch { /* ignore */ }
-}
-
-useDidShow(() => { loadLevelInfo(); loadTabContents(); loadAchievements(); initCheckinWeek(); loadCheckinStatus() })
+useDidShow(() => { loadLevelInfo(); loadTabContents(); initCheckinWeek(); loadCheckinStatus(); loadAchievements() })
 
 const menuItems = [
   { icon: '🛵', text: t('跑腿大厅'), url: '/package_errand/pages/errand-list/index' },

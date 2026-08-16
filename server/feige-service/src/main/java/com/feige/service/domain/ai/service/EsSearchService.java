@@ -38,4 +38,21 @@ public interface EsSearchService {
      * 检查ES是否可用
      */
     boolean isAvailable();
+
+    // ==================== P2: 二手商品搜索 ====================
+
+    /**
+     * P2: 索引二手商品到ES
+     */
+    void indexSecondhand(com.feige.service.domain.trade.entity.Secondhand item);
+
+    /**
+     * P2: 从ES删除二手商品索引
+     */
+    void deleteSecondhand(String itemId);
+
+    /**
+     * P2: 搜索二手商品
+     */
+    List<com.feige.service.domain.trade.entity.Secondhand> searchSecondhand(String keyword, int schoolId, int from, int size);
 }

@@ -1,15 +1,18 @@
 /**
- * Secondhand API (SecondhandController - 7端点) + SecondHand Chat API (SecondHandChatController - 4端点)
+ * Secondhand API (SecondhandController) + SecondHand Chat API (SecondHandChatController)
  *
- * T5.1/T5.2 修复: 新增 createOrder 接口，金额/orderNum 全部由服务端产出，客户端仅传 itemId
- * 契约: POST /v1/secondhand/order { itemId } → { orderNum, amount, title, itemId }
+ * P0修复:
+ * - P0-6: pageSize→size, state→status 参数名对齐后端
+ * - P0-8: chaterId→receiverId 修复聊天API契约
+ * - P0-1: 新增 confirm(确认收货) 方法
+ * - P0-4: 新增 purchased(买家订单) 方法
  */
 import { request, type PageResult } from './core'
 import type { SecondhandVO } from '@feige/shared-types'
 
 export type { SecondhandVO }
 
-/** 二手下单响应 — 对齐后端 Secondhand 实体字段 */
+/** 二手商品/订单响应 — 对齐后端 Secondhand 实体字段 */
 export interface SecondhandOrderResult {
   id: string
   /** 支付订单号（下单后才有值） */
@@ -21,6 +24,20 @@ export interface SecondhandOrderResult {
   orderKind?: string
   orderContent?: string
   orderContact?: string
+  /** 担保交易状态: 0=待确认, 1=已放款, 2=已退款, 3=退款申请中 */
+  escrowState?: number
+  /** P1: 成色 0=全新 1=几乎全新 2=轻微使用痕迹 3=明显使用痕迹 */
+  conditionLevel?: number
+  /** 买家ID */
+  applicantId?: string
+  /** 卖家ID */
+  publisherId?: string
+  /** 浏览量 */
+  readNum?: number
+  /** 退款原因 */
+  appealReason?: string
+  createTime?: string
+  finishTime?: string
 }
 
 /** 二手商品发布参数 */
@@ -29,42 +46,193 @@ export interface SecondhandPublishParams {
   orderContent: string
   orderCost: number | string
   orderKind?: string
+  /** P1: 成色 0=全新 1=几乎全新 2=轻微使用痕迹 3=明显使用痕迹 */
+  conditionLevel?: number
   orderContact?: string
   orderImg?: string
   schoolId?: number
 }
 
-/** 二手聊天发送参数 */
+/** 二手聊天发送参数 — P0-8修复: chaterId → receiverId */
 export interface SecondhandChatSendParams {
-  chaterId: string
+  receiverId: string
   messageContent: string
 }
 
+/** P1: 退款请求参数 */
+export interface SecondhandRefundParams {
+  reason: string
+}
+
+/** 二手列表查询参数 */
+export interface SecondhandListParams {
+  page?: number
+  size?: number
+  schoolId?: number
+  keyword?: string
+  orderKind?: string
+  sort?: string
+  /** P1: 价格区间 */
+  minPrice?: number
+  maxPrice?: number
+}
+
+/** 我的订单查询参数 — P0-6修复: state → status */
+export interface SecondhandMyParams {
+  page?: number
+  size?: number
+  status?: number
+}
+
 export const secondhandApi = {
-  list: (params: Record<string, string | number | boolean | undefined>) =>
-    request<PageResult<SecondhandOrderResult>>({ url: '/v1/secondhand', params }),
+  /** 二手商品列表 */
+  list: (params: SecondhandListParams) =>
+    request<PageResult<SecondhandOrderResult>>({ url: '/v1/secondhand', params: params as Record<string, string | number | boolean | undefined> }),
+  /** 商品详情 */
   detail: (id: string) =>
     request<SecondhandOrderResult>({ url: `/v1/secondhand/${id}` }),
+  /** 发布二手商品 */
   publish: (data: SecondhandPublishParams) =>
-    request<void>({ url: '/v1/secondhand', method: 'POST', data }),
+    request<SecondhandOrderResult>({ url: '/v1/secondhand', method: 'POST', data }),
+  /** 更新订单状态（卖家操作：下架/上架等） */
   updateStatus: (id: string, status: number) =>
     request<void>({ url: `/v1/secondhand/${id}/status`, method: 'PUT', params: { status } }),
-  my: (params: Record<string, string | number | boolean | undefined>) =>
-    request<PageResult<unknown>>({ url: '/v1/secondhand/my', params }),
+  /** P0-1: 买家确认收货 — 触发担保交易打款给卖家 */
+  confirm: (id: string) =>
+    request<void>({ url: `/v1/secondhand/${id}/confirm`, method: 'PUT' }),
+  /** 我的订单（卖家视角：我发布的） */
+  my: (params: SecondhandMyParams) =>
+    request<PageResult<SecondhandOrderResult>>({ url: '/v1/secondhand/my', params: params as Record<string, string | number | boolean | undefined> }),
+  /** P0-4: 我买到的订单（买家视角） */
+  purchased: (params: SecondhandMyParams) =>
+    request<PageResult<SecondhandOrderResult>>({ url: '/v1/secondhand/purchased', params: params as Record<string, string | number | boolean | undefined> }),
+  /** 获取分类列表 */
   categories: () =>
-    request<unknown[]>({ url: '/v1/secondhand/categories' }),
-  /** T5.1: 创建二手订单 — 仅传 itemId，金额/订单号由服务端产出 */
+    request<{ name: string; icon: string }[]>({ url: '/v1/secondhand/categories' }),
+  /** 创建二手订单 — 仅传 itemId，金额/订单号由服务端产出 */
   createOrder: (itemId: string) =>
     request<SecondhandOrderResult>({ url: '/v1/secondhand/order', method: 'POST', data: { itemId } }),
+  /** P1: 买家申请退款 */
+  requestRefund: (id: string, reason: string) =>
+    request<void>({ url: `/v1/secondhand/${id}/refund/request`, method: 'PUT', data: { reason } }),
+  /** P1: 卖家同意退款 */
+  approveRefund: (id: string) =>
+    request<void>({ url: `/v1/secondhand/${id}/refund/approve`, method: 'PUT' }),
+  /** P1: 卖家拒绝退款 */
+  rejectRefund: (id: string, reason: string) =>
+    request<void>({ url: `/v1/secondhand/${id}/refund/reject`, method: 'PUT', data: { reason } }),
+  /** P1: 收藏/取消收藏 */
+  toggleFavorite: (id: string) =>
+    request<boolean>({ url: `/v1/secondhand/${id}/favorite`, method: 'POST' }),
+  /** P1: 检查收藏状态 */
+  checkFavorite: (id: string) =>
+    request<boolean>({ url: `/v1/secondhand/${id}/favorite` }),
+  /** P1: 我的收藏列表 */
+  favorites: (params: SecondhandMyParams) =>
+    request<PageResult<SecondhandOrderResult>>({ url: '/v1/secondhand/favorites', params: params as Record<string, string | number | boolean | undefined> }),
+
+  // ==================== P2: 评价体系 ====================
+
+  /** P2: 提交交易评价 */
+  submitReview: (id: string, role: 'buyer' | 'seller', rating: number, comment?: string) =>
+    request<void>({ url: `/v1/secondhand/${id}/review`, method: 'POST', data: { role, rating, comment } }),
+  /** P2: 获取商品评价列表 */
+  getReviews: (id: string) =>
+    request<Array<{ role: string; rating: number; comment: string; time: string }>>({ url: `/v1/secondhand/${id}/reviews` }),
+  /** P2: 查询是否已评价 */
+  hasReviewed: (id: string) =>
+    request<boolean>({ url: `/v1/secondhand/${id}/reviewed` }),
+
+  // ==================== P2: 卖家信用分 ====================
+
+  /** P2: 获取卖家信用摘要 */
+  getSellerCredit: (sellerId: string) =>
+    request<{ totalDeals: number; goodRate: number; avgRating: number; ratedCount: number }>({ url: `/v1/secondhand/credit/${sellerId}` }),
+
+  // ==================== P2: 举报/拉黑 ====================
+
+  /** P2: 举报二手商品 */
+  reportItem: (id: string, reason: string, description?: string) =>
+    request<void>({ url: `/v1/secondhand/${id}/report`, method: 'POST', data: { reason, description } }),
+  /** P2: 拉黑/取消拉黑用户 */
+  toggleBlock: (targetId: string) =>
+    request<boolean>({ url: `/v1/secondhand/block/${targetId}`, method: 'POST' }),
+  /** P2: 检查是否已拉黑 */
+  checkBlocked: (targetId: string) =>
+    request<boolean>({ url: `/v1/secondhand/block/check/${targetId}` }),
+
+  // ==================== P2: 一键转卖 ====================
+
+  /** P2: 一键转卖（预填发布信息） */
+  resell: (id: string) =>
+    request<SecondhandPublishParams & { orderDeadline?: string }>({ url: `/v1/secondhand/${id}/resell` }),
+
+  // ==================== P2: ES搜索 ====================
+
+  /** P2: ES全文搜索 */
+  search: (keyword: string, schoolId?: number, page?: number, size?: number) =>
+    request<SecondhandOrderResult[]>({ url: '/v1/secondhand/search', params: { keyword, schoolId: schoolId ?? 0, page: page ?? 0, size: size ?? 10 } as Record<string, string | number | boolean | undefined> }),
+
+  // ==================== P3: 校园鱼塘/配送/自提 ====================
+
+  /** P3: 获取鱼塘列表 */
+  getFishtanks: (schoolId?: number) =>
+    request<Array<{ id: string; name: string; itemCount: number; type: string }>>({ url: '/v1/secondhand/fishtanks', params: { schoolId: schoolId ?? 0 } as Record<string, string | number | boolean | undefined> }),
+  /** P3: 鱼塘内商品列表 */
+  getFishtankItems: (fishtankId: string, page?: number, size?: number) =>
+    request<PageResult<SecondhandOrderResult>>({ url: `/v1/secondhand/fishtanks/${fishtankId}/items`, params: { page: page ?? 1, size: size ?? 10 } as Record<string, string | number | boolean | undefined> }),
+  /** P3: 创建跑腿配送 */
+  createDelivery: (id: string, deliveryAddress: string, deliveryFee: number) =>
+    request<Record<string, unknown>>({ url: `/v1/secondhand/${id}/delivery`, method: 'POST', data: { deliveryAddress, deliveryFee } }),
+  /** P3: 获取自提点列表 */
+  getPickupPoints: (schoolId?: number) =>
+    request<Array<{ id: string; name: string; location: string; hours: string }>>({ url: '/v1/secondhand/pickup-points', params: { schoolId: schoolId ?? 0 } as Record<string, string | number | boolean | undefined> }),
+  /** P3: 设置自提点 */
+  setPickupPoint: (id: string, pickupPointId: string) =>
+    request<void>({ url: `/v1/secondhand/${id}/pickup-point`, method: 'PUT', params: { pickupPointId } }),
+
+  // ==================== P3: 智能定价/擦亮/推荐/资金 ====================
+
+  /** P3: 智能定价建议 */
+  getPriceSuggestion: (orderKind?: string, schoolId?: number) =>
+    request<{ median: number; min: number; max: number; sampleSize: number; suggestedRange?: string }>({ url: '/v1/secondhand/price-suggestion', params: { orderKind, schoolId: schoolId ?? 0 } as Record<string, string | number | boolean | undefined> }),
+  /** P3: 擦亮商品 */
+  bump: (id: string) =>
+    request<boolean>({ url: `/v1/secondhand/${id}/bump`, method: 'PUT' }),
+  /** P3: 个性化推荐 */
+  recommend: (schoolId?: number, size?: number) =>
+    request<SecondhandOrderResult[]>({ url: '/v1/secondhand/recommend', params: { schoolId: schoolId ?? 0, size: size ?? 10 } as Record<string, string | number | boolean | undefined> }),
+  /** P3: 卖家收入明细 */
+  income: (page?: number, size?: number) =>
+    request<PageResult<SecondhandOrderResult>>({ url: '/v1/secondhand/income', params: { page: page ?? 1, size: size ?? 10 } as Record<string, string | number | boolean | undefined> }),
+  /** P3: 买家支出明细 */
+  spending: (page?: number, size?: number) =>
+    request<PageResult<SecondhandOrderResult>>({ url: '/v1/secondhand/spending', params: { page: page ?? 1, size: size ?? 10 } as Record<string, string | number | boolean | undefined> }),
 }
 
 export const secondhandChatApi = {
+  /** P0-8修复: 发送消息 — chaterId → receiverId */
   send: (data: SecondhandChatSendParams) =>
     request<void>({ url: '/v1/secondhand-chat/send', method: 'POST', data }),
+  /** 获取对话列表 */
   list: (chaterId?: string) =>
     request<unknown[]>({ url: '/v1/secondhand-chat/list', params: chaterId ? { chaterId } : undefined }),
+  /** 标记已读 */
   markRead: (chatId: string) =>
     request<void>({ url: `/v1/secondhand-chat/read/${chatId}`, method: 'PUT' }),
+  /** 获取未读消息数 */
   unread: () =>
     request<number>({ url: '/v1/secondhand-chat/unread' }),
+
+  // ==================== P2: 议价/砍价 ====================
+
+  /** P2: 发送出价 */
+  sendOffer: (receiverId: string, messageContent: string, offerPrice: number, itemId?: string) =>
+    request<unknown>({ url: '/v1/secondhand-chat/offer', method: 'POST', data: { receiverId, messageContent, offerPrice, itemId } }),
+  /** P2: 卖家接受出价并改价 */
+  acceptOffer: (chatId: string, newPrice: number, itemId: string) =>
+    request<void>({ url: `/v1/secondhand-chat/offer/accept/${chatId}`, method: 'PUT', params: { newPrice, itemId } }),
+  /** P3: 发送商品卡片消息 */
+  sendItemCard: (receiverId: string, itemId: string) =>
+    request<unknown>({ url: '/v1/secondhand-chat/item-card', method: 'POST', params: { receiverId, itemId } }),
 }
