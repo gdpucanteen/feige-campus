@@ -180,15 +180,15 @@ const loadData = async (pageNum = 1, sortType = sort.value) => {
     if (selectedTopic.value) {
       const res = await contentApi.searchByTopic(selectedTopic.value, pageNum, 10)
       if (currentRequestId !== loadRequestId) return // 已有新请求，放弃当前结果
-      const list = res.list as unknown as HomeContentItem[]
+      const list = (res?.list || []) as unknown as HomeContentItem[]
       // 推荐排序: 「最新」模式下使用推荐算法排序
       const sorted = sortType === 'latest' ? recommendSort(list) : list
       contents.value = pageNum === 1 ? sorted : [...contents.value, ...sorted]
-      hasMore.value = res.hasMore
+      hasMore.value = res?.hasMore
     } else {
       const res = await contentApi.getHome({ page: pageNum, pageSize: 10, schoolId: auth.schoolId, requestType: sortType === 'hottest' ? 'hot' : sortType === 'follow' ? 'follow' : '', userId: sortType === 'follow' ? auth.user?.id : undefined })
       if (currentRequestId !== loadRequestId) return // 已有新请求，放弃当前结果
-      const list = res.list as unknown as HomeContentItem[]
+      const list = (res?.list || []) as unknown as HomeContentItem[]
       const sorted = sortType === 'latest' ? recommendSort(list) : list
       contents.value = pageNum === 1 ? sorted : [...contents.value, ...sorted]
       hasMore.value = res.hasMore

@@ -227,7 +227,7 @@ class ActivityControllerTest {
         Page<SignUpActivity> page = new Page<>(1, 20);
         page.setRecords(List.of(new SignUpActivity()));
         page.setTotal(1);
-        when(signUpService.getActivityList(null, -1, -1, -1, -1, 1, 20)).thenReturn(page);
+        when(signUpService.getActivityList(null, -1, 0, -1, -1, 1, 20)).thenReturn(page);
         CommonResult<Page<SignUpActivity>> result = controller.getActivityList(null, -1, -1, -1, -1, 1, 20);
         assertEquals(200, result.getCode());
         assertEquals(1, result.getData().getTotal());

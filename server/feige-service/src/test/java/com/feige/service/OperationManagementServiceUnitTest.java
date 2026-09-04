@@ -1,5 +1,6 @@
 package com.feige.service;
 
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.feige.service.domain.operation.entity.Advertisement;
 import com.feige.service.domain.user.entity.InfoCard;
@@ -9,6 +10,7 @@ import com.feige.service.domain.user.service.InfoCardService;
 import com.feige.service.domain.operation.mapper.OperationRecordMapper;
 import com.feige.service.domain.operation.service.OperationManagementService;
 import com.feige.service.domain.operation.service.impl.OperationManagementServiceImpl;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -35,6 +37,15 @@ import static org.mockito.Mockito.*;
 @MockitoSettings(strictness = Strictness.LENIENT)
 @Tag("unit")
 class OperationManagementServiceUnitTest {
+
+    @BeforeAll
+    static void initMybatisPlus() {
+        // 初始化 MyBatis-Plus Lambda 缓存，防止 LambdaUpdateWrapper 报 can not find lambda cache
+        org.apache.ibatis.session.Configuration configuration = new com.baomidou.mybatisplus.core.MybatisConfiguration();
+        org.apache.ibatis.builder.MapperBuilderAssistant assistant = new org.apache.ibatis.builder.MapperBuilderAssistant(configuration, "");
+        TableInfoHelper.initTableInfo(assistant, Advertisement.class);
+        TableInfoHelper.initTableInfo(assistant, OperationRecord.class);
+    }
 
     @Mock
     private AdvertisementMapper advertisementMapper;

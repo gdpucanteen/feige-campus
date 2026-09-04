@@ -3,7 +3,9 @@ package com.feige.common.utils;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.util.StringUtils;
 
+import java.util.Arrays;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 客户端真实 IP 解析工具 — 统一可信代理判断逻辑
@@ -15,30 +17,51 @@ import java.util.Set;
  *   - RateLimitAspect (限流)
  *   - PaymentCallbackIpFilter (支付回调 IP 白名单)
  *   - RequestLoggingFilter (请求日志)
+ * <p>
+ * P3-7修复 (COMMON-IP-01): 可信代理前缀列表从硬编码改为 @Value 配置注入。
+ * 默认值覆盖 Docker/K8s 常见内网网段，可通过 application.yml 的
+ * security.trusted-proxy-prefixes 属性自定义。
  */
 public final class ClientIpUtils {
+
+    /**
+     * 可信代理 IP 前缀集合
+     * P3-7修复: 从 application.yml 读取，默认覆盖 Docker/K8s 内网网段
+     */
+    private static volatile Set<String> trustedProxyPrefixes = defaultTrustedPrefixes();
+
+    private static Set<String> defaultTrustedPrefixes() {
+        return Set.of(
+                "172.16.", "172.17.", "172.18.", "172.19.", "172.20.", "172.21.",
+                "172.22.", "172.23.", "172.24.", "172.25.", "172.26.", "172.27.",
+                "172.28.", "172.29.", "172.30.", "172.31.",
+                "10.", "192.168.", "127.",
+                "::1", "0:0:0:0:0:0:0:1"
+        );
+    }
 
     private ClientIpUtils() {}
 
     /**
-     * 可信代理 IP 前缀集合
-     * Docker 网络中 Nginx 容器 IP 通常在 172.x.x.x / 10.x / 192.168.x 范围
+     * P3-7修复: 从配置注入可信代理前缀列表
+     * 由 Spring 配置类在启动时调用
+     * @param prefixes 逗号分隔的前缀列表，如 "172.16.,10.,192.168.,127."
      */
-    private static final Set<String> TRUSTED_PROXY_PREFIXES = Set.of(
-            "172.16.", "172.17.", "172.18.", "172.19.", "172.20.", "172.21.",
-            "172.22.", "172.23.", "172.24.", "172.25.", "172.26.", "172.27.",
-            "172.28.", "172.29.", "172.30.", "172.31.",
-            "10.", "192.168.", "127.",
-            // IPv6 loopback 及本地地址
-            "::1", "0:0:0:0:0:0:0:1"
-    );
+    public static void setTrustedProxyPrefixes(String prefixes) {
+        if (StringUtils.hasText(prefixes)) {
+            trustedProxyPrefixes = Arrays.stream(prefixes.split(","))
+                    .map(String::trim)
+                    .filter(StringUtils::hasText)
+                    .collect(Collectors.toUnmodifiableSet());
+        }
+    }
 
     /**
      * 判断 remoteAddr 是否来自可信代理
      */
     public static boolean isTrustedProxy(String remoteAddr) {
         if (remoteAddr == null) return false;
-        return TRUSTED_PROXY_PREFIXES.stream().anyMatch(remoteAddr::startsWith);
+        return trustedProxyPrefixes.stream().anyMatch(remoteAddr::startsWith);
     }
 
     /**

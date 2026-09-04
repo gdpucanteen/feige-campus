@@ -40,7 +40,7 @@ class SchoolServiceUnitTest extends MybatisPlusTestBase {
 
     @BeforeEach
     void setUp() {
-        schoolService = new SchoolServiceImpl();
+        schoolService = new SchoolServiceImpl(new com.feige.service.config.SchoolEncryptConfig());
         ReflectionTestUtils.setField(schoolService, "baseMapper", schoolMapper);
         lenient().when(schoolMapper.selectList(any(Wrapper.class))).thenReturn(java.util.Collections.emptyList());
     }

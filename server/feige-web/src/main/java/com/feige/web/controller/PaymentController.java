@@ -12,12 +12,14 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import com.feige.web.security.PublicApi;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
+import java.util.Objects;
 
 /**
  * 支付控制器
@@ -117,8 +119,9 @@ public class PaymentController {
 
     // ============ 微信支付回调 ============
 
-    @Operation(summary = "支付成功回调(微信调用)")
-    @PostMapping("/paySuccess")
+@Operation(summary = "支付成功回调(微信调用)")
+@PublicApi  // BUG-J修复: 与 SecurityConfig permitAll("/v1/payment/paySuccess") 保持一致
+@PostMapping("/paySuccess")
     public void paySuccessNotify(HttpServletRequest request, HttpServletResponse response) throws Exception {
         String body = payCallbackHelper.readBody(request);
 
@@ -132,15 +135,31 @@ public class PaymentController {
         String outTradeNo = transaction.getOutTradeNo();
         String transactionId = transaction.getTransactionId();
 
+        if (transaction.getTradeState() != Transaction.TradeStateEnum.SUCCESS
+                || transaction.getAmount() == null || transaction.getAmount().getTotal() == null) {
+            log.warn("支付回调状态或金额无效: outTradeNo={}, state={}", outTradeNo, transaction.getTradeState());
+            response.setStatus(400);
+            return;
+        }
+        if (!isTrustedPaymentTransaction(transaction)) {
+            log.warn("支付回调商户、应用或币种不匹配: outTradeNo={}, mchid={}, appid={}, currency={}",
+                    outTradeNo, transaction.getMchid(), transaction.getAppid(),
+                    transaction.getAmount().getCurrency());
+            response.setStatus(400);
+            return;
+        }
+        BigDecimal notifiedAmount = BigDecimal.valueOf(transaction.getAmount().getTotal(), 2);
+
         log.info("支付回调验签通过: outTradeNo={}", outTradeNo);
 
-        paymentService.handlePaySuccess(outTradeNo, transactionId);
+        paymentService.handlePaySuccess(outTradeNo, transactionId, null, notifiedAmount);
 
         payCallbackHelper.responseToWeixin(response);
     }
 
-    @Operation(summary = "退款成功回调(微信调用)")
-    @PostMapping("/refundSuccess")
+@Operation(summary = "退款成功回调(微信调用)")
+@PublicApi  // BUG-J修复: 与 SecurityConfig permitAll("/v1/payment/refundSuccess") 保持一致
+@PostMapping("/refundSuccess")
     public void refundSuccessNotify(HttpServletRequest request, HttpServletResponse response) throws Exception {
         String body = payCallbackHelper.readBody(request);
 
@@ -154,7 +173,21 @@ public class PaymentController {
         String outRefundNo = refundNotification.getOutRefundNo();
         boolean success = "SUCCESS".equals(refundNotification.getRefundStatus());
         if (outRefundNo != null && !outRefundNo.isEmpty()) {
-            paymentService.handleRefundSuccess(outRefundNo, success);
+            BigDecimal notifiedRefundAmount = null;
+            if (refundNotification.getAmount() != null
+                    && refundNotification.getAmount().getRefund() != null) {
+                if (!"CNY".equals(refundNotification.getAmount().getCurrency())) {
+                    response.setStatus(400);
+                    return;
+                }
+                notifiedRefundAmount = BigDecimal.valueOf(refundNotification.getAmount().getRefund(), 2);
+            }
+            if (notifiedRefundAmount != null || hasText(refundNotification.getOriginalTradeNo())) {
+                paymentService.handleRefundSuccess(outRefundNo, success,
+                        notifiedRefundAmount, refundNotification.getOriginalTradeNo());
+            } else {
+                paymentService.handleRefundSuccess(outRefundNo, success);
+            }
         } else {
             log.warn("退款回调: 未找到 out_refund_no");
         }
@@ -163,8 +196,9 @@ public class PaymentController {
         payCallbackHelper.responseToWeixin(response);
     }
 
-    @Operation(summary = "提现回调(微信调用)")
-    @PostMapping("/transferSuccess")
+@Operation(summary = "提现回调(微信调用)")
+@PublicApi  // BUG-J修复: 与 SecurityConfig permitAll("/v1/payment/transferSuccess") 保持一致
+@PostMapping("/transferSuccess")
     public void transferSuccessNotify(HttpServletRequest request, HttpServletResponse response) throws Exception {
         String body = payCallbackHelper.readBody(request);
 
@@ -178,10 +212,12 @@ public class PaymentController {
         String outBatchNo = transferNotification.getOutBatchNo();
         String outDetailNo = transferNotification.getOutDetailNo();
         boolean success = "SUCCESS".equals(transferNotification.getTransferStatus());
-        if (outDetailNo != null && !outDetailNo.isEmpty()) {
+        if (hasText(outBatchNo) && hasText(outDetailNo)) {
             paymentService.handleTransferSuccess(outBatchNo, outDetailNo, success);
         } else {
-            log.warn("提现回调: 未找到 out_detail_no");
+            log.warn("提现回调缺少 out_batch_no 或 out_detail_no");
+            response.setStatus(400);
+            return;
         }
 
         log.info("提现回调验签通过");
@@ -195,8 +231,9 @@ public class PaymentController {
      * 虚拟支付回调签名/格式与普通支付不同，使用独立回调端点。
      * 验签使用 PayCallbackHelper（复用 SDK NotificationParser）。
      */
-    @Operation(summary = "虚拟支付成功回调(微信调用)")
-    @PostMapping("/virtual/callback")
+@Operation(summary = "虚拟支付成功回调(微信调用)")
+@PublicApi  // BUG-J修复: 与 SecurityConfig permitAll("/v1/payment/virtual/callback") 保持一致
+@PostMapping("/virtual/callback")
     public void virtualPaySuccessNotify(HttpServletRequest request, HttpServletResponse response) throws Exception {
         String body = payCallbackHelper.readBody(request);
 
@@ -210,6 +247,14 @@ public class PaymentController {
         String outTradeNo = transaction.getOutTradeNo();
         String transactionId = transaction.getTransactionId();
 
+        if (transaction.getTradeState() != Transaction.TradeStateEnum.SUCCESS
+                || transaction.getAmount() == null || transaction.getAmount().getTotal() == null
+                || !isTrustedPaymentTransaction(transaction)) {
+            log.warn("虚拟支付回调元数据无效: outTradeNo={}", outTradeNo);
+            response.setStatus(400);
+            return;
+        }
+
         log.info("T2.2: 虚拟支付回调验签通过: outTradeNo={}", outTradeNo);
 
         // 虚拟支付回调走独立的处理逻辑（handleVirtualPaySuccess）
@@ -217,6 +262,22 @@ public class PaymentController {
         paymentService.handleVirtualPaySuccess(outTradeNo, transactionId, null);
 
         payCallbackHelper.responseToWeixin(response);
+    }
+
+    private boolean isTrustedPaymentTransaction(Transaction transaction) {
+        String merchantId = dynamicPayConfigManager.getMerchantId();
+        String appId = dynamicPayConfigManager.getAppId();
+        String currency = transaction.getAmount().getCurrency();
+        return hasText(merchantId) && hasText(appId)
+                && Objects.equals(merchantId, transaction.getMchid())
+                && Objects.equals(appId, transaction.getAppid())
+                && "CNY".equals(currency)
+                && hasText(transaction.getOutTradeNo())
+                && hasText(transaction.getTransactionId());
+    }
+
+    private boolean hasText(String value) {
+        return value != null && !value.trim().isEmpty();
     }
 
     // ========== 请求DTO ==========
@@ -254,6 +315,15 @@ public class PaymentController {
         private String outRefundNo;
         private String refundId;
         private String refundStatus;
+        private String originalTradeNo;
+        private RefundAmount amount;
+    }
+
+    @Data
+    public static class RefundAmount {
+        private Long refund;
+        private Long total;
+        private String currency;
     }
 
     @Data

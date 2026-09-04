@@ -9,7 +9,7 @@ import { createI18n } from 'vue-i18n'
 const i18n = createI18n({
   legacy: false,
   locale: 'zh-CN',
-  messages: { 'zh-CN': {} },
+  messages: { 'zh-CN': { '点赞成功': '点赞成功' } },
 })
 
 // Mock Taro API (Taro在小程序环境不可直接mount，需mock为web兼容API)
@@ -17,8 +17,12 @@ vi.mock('@tarojs/taro', () => ({
   default: {
     navigateTo: vi.fn(),
     showToast: vi.fn(),
-    showActionSheet: vi.fn(),
-    setClipboardData: vi.fn(),
+    showActionSheet: vi.fn((options: { success: (result: { tapIndex: number }) => void }) => {
+      options.success({ tapIndex: 0 })
+    }),
+    setClipboardData: vi.fn((options: { success: () => void }) => {
+      options.success()
+    }),
     previewImage: vi.fn(),
     vibrateShort: vi.fn(),
     eventCenter: { trigger: vi.fn() },

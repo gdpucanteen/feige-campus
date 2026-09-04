@@ -28,6 +28,10 @@ public interface ClockInService {
     /** 创建打卡活动 */
     ClockInActivity createActivity(ClockInActivity activity, String creatorId);
 
+    ClockInActivity updateActivity(String activityId, ClockInActivity update);
+
+    boolean deleteActivity(String activityId);
+
     /** 获取活动列表 */
     List<ClockInActivity> getActivityList(Integer schoolId);
 

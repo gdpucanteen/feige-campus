@@ -52,7 +52,7 @@ public class BlockRecordServiceImpl extends ServiceImpl<BlockRecordMapper, Block
         } else {
             // 拉黑 — 修复并发竞态: 捕获唯一约束冲突，视为已拉黑
             BlockRecord record = new BlockRecord();
-            record.setId(IdUtils.generateId());
+            record.setId(IdUtils.generateOrderedId());
             record.setUserId(userId);
             record.setTargetId(targetId);
             record.setTargetState(1);

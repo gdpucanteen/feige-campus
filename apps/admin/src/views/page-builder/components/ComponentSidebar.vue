@@ -106,7 +106,7 @@ const filteredCategories = computed(() => {
   }
   return cats.map(cat => ({
     name: cat,
-    label: getCategoryName(cat),
+    label: getCategoryName(cat, (s: string) => t(s)),
     color: categoryColors[cat] || '#4f46e5',
     items: componentRegistry.filter(c => {
       if (c.category !== cat) return false

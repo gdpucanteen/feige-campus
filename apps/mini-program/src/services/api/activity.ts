@@ -13,6 +13,13 @@ import { request, type PageResult } from './core'
 // Bug修复: 定义活动列表查询参数类型，消除 as any
 type ActivityListParams = Record<string, string | number | boolean | undefined>
 
+/** SignUpService 的真实状态：0=报名中，1/2/3=不可报名（结束/取消/历史状态）。 */
+export const ACTIVITY_OPEN_STATE = 0
+
+export function isActivitySignupOpen(state: number | null | undefined): boolean {
+  return state === ACTIVITY_OPEN_STATE
+}
+
 export interface SignUpActivity {
   id: string           // 主键(UUID)
   title: string

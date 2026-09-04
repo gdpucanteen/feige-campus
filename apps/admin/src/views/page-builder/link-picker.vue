@@ -1,35 +1,3 @@
-<template>
-  <div class="link-picker">
-    <el-input
-      v-model="linkValue"
-      size="small"
-      :placeholder="t('选择或输入页面路径')"
-      style="flex: 1"
-    />
-    <el-select
-      v-model="selectedPreset"
-      size="small"
-      :placeholder="t('常用页面')"
-      filterable
-      style="width: 160px"
-      @change="onPresetChange"
-    >
-      <el-option-group
-        v-for="group in linkGroups"
-        :key="group.label"
-        :label="group.label"
-      >
-        <el-option
-          v-for="link in group.items"
-          :key="link.value"
-          :label="link.label"
-          :value="link.value"
-        />
-      </el-option-group>
-    </el-select>
-  </div>
-</template>
-
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -53,7 +21,7 @@ const linkGroups = [
       { label: t('搜索'), value: '/pages/search/index' },
       { label: t('发帖'), value: '/pages/publish/index' },
       { label: t('消息'), value: '/pages/message/index' },
-      { label: t('我的'), value: '/pages/user/index' },
+      { label: t('我的'), value: '/pages/mine/index' },
       { label: t('登录'), value: '/pages/login/index' },
       { label: t('设置'), value: '/pages/setting/index' },
     ],
@@ -115,6 +83,38 @@ const onPresetChange = (val: string) => {
   selectedPreset.value = ''
 }
 </script>
+
+<template>
+  <div class="link-picker">
+    <el-input
+      v-model="linkValue"
+      size="small"
+      :placeholder="t('选择或输入页面路径')"
+      style="flex: 1"
+    />
+    <el-select
+      v-model="selectedPreset"
+      size="small"
+      :placeholder="t('常用页面')"
+      filterable
+      style="width: 160px"
+      @change="onPresetChange"
+    >
+      <el-option-group
+        v-for="group in linkGroups"
+        :key="group.label"
+        :label="group.label"
+      >
+        <el-option
+          v-for="link in group.items"
+          :key="link.value"
+          :label="link.label"
+          :value="link.value"
+        />
+      </el-option-group>
+    </el-select>
+  </div>
+</template>
 
 <style scoped>
 .link-picker { display: flex; gap: 4px; align-items: center; }

@@ -2,6 +2,7 @@ package com.feige.web.config;
 
 import com.aliyun.oss.OSS;
 import com.aliyun.oss.OSSClientBuilder;
+import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -29,6 +30,23 @@ public class OssConfig {
     private int maxVideoSize = 50;   // MB
 
     private OSS ossClient;
+
+    // SEC-OSS-CFG-02修复: 添加 @PostConstruct 校验，配置缺失时 fail-fast
+    @PostConstruct
+    public void validateConfig() {
+        if (endpoint == null || endpoint.isBlank()) {
+            throw new IllegalStateException("OSS endpoint 未配置，请检查 aliyun.oss.endpoint 环境变量");
+        }
+        if (accessKeyId == null || accessKeyId.isBlank()) {
+            throw new IllegalStateException("OSS accessKeyId 未配置，请检查 aliyun.oss.access-key-id 环境变量");
+        }
+        if (accessKeySecret == null || accessKeySecret.isBlank()) {
+            throw new IllegalStateException("OSS accessKeySecret 未配置，请检查 aliyun.oss.access-key-secret 环境变量");
+        }
+        if (bucketName == null || bucketName.isBlank()) {
+            throw new IllegalStateException("OSS bucketName 未配置，请检查 aliyun.oss.bucket-name 环境变量");
+        }
+    }
 
     @Bean
     public OSS ossClient() {

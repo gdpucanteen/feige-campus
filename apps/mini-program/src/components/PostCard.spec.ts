@@ -8,8 +8,12 @@ vi.mock('@tarojs/taro', () => ({
   default: {
     navigateTo: vi.fn(),
     showToast: vi.fn(),
-    showActionSheet: vi.fn(),
-    setClipboardData: vi.fn(),
+    showActionSheet: vi.fn((options: { success: (result: { tapIndex: number }) => void }) => {
+      options.success({ tapIndex: 0 })
+    }),
+    setClipboardData: vi.fn((options: { success: () => void }) => {
+      options.success()
+    }),
     previewImage: vi.fn(),
     vibrateShort: vi.fn(),
     eventCenter: { trigger: vi.fn() },

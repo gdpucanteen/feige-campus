@@ -51,7 +51,7 @@ public class UserSchoolServiceImpl extends ServiceImpl<UserSchoolMapper, UserSch
         }
 
         UserSchool record = new UserSchool();
-        record.setId(IdUtils.generateId());
+        record.setId(IdUtils.generateOrderedId());
         record.setUserId(userId);
         record.setSchoolId(schoolId);
         record.setStuNum(stuNum);

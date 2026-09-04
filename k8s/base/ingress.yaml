@@ -12,6 +12,9 @@ metadata:
     nginx.ingress.kubernetes.io/limit-rps: "30"
     nginx.ingress.kubernetes.io/limit-burst: "50"
     nginx.ingress.kubernetes.io/configuration-snippet: |
+      # INFRA-K8S-INGRESS-02修复: 对所有动态 API 接口禁用缓存，防止公开 GET 接口被缓存
+      proxy_no_cache $http_authorization $http_cookie;
+      proxy_cache_bypass $http_authorization $http_cookie;
       location ~ ^/v1/(auth|user)/login {
         limit_req zone=login_limit burst=5 nodelay;
       }
@@ -21,8 +24,12 @@ metadata:
         proxy_set_header Connection "upgrade";
         proxy_read_timeout 86400;
       }
+    # #111修复: cert-manager 自动申请 TLS 证书
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    acme.cert-manager.io/http01-edit-in-place: "true"
 spec:
   ingressClassName: nginx
+  # #111修复: 配置 TLS 终结，确保所有 HTTP 流量自动重定向到 HTTPS
   tls:
     - hosts:
         - admin.feige-campus.com

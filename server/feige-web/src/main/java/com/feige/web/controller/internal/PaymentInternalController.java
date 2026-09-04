@@ -4,10 +4,10 @@ import com.feige.common.api.client.PaymentInternalClient;
 import com.feige.common.api.dto.PaymentRecordDTO;
 import com.feige.service.domain.payment.entity.PayRecord;
 import com.feige.service.domain.payment.service.PaymentService;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.feige.common.utils.IdUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
@@ -24,6 +24,10 @@ public class PaymentInternalController implements PaymentInternalClient {
 
     private final PaymentService paymentService;
 
+    // CURR-P1-4修复: 内部API鉴权 — 校验 X-Internal-Token 请求头
+    @Value("${internal.api.token:}")
+    private String internalApiToken;
+
     @Override
     @PostMapping("/payments/create")
     public PaymentRecordDTO createPayment(
@@ -31,8 +35,10 @@ public class PaymentInternalController implements PaymentInternalClient {
             @RequestParam("amount") BigDecimal amount,
             @RequestParam("orderType") String orderType,
             @RequestParam("description") String description) {
+        // CURR-P1-4修复: 内部API鉴权校验
+        validateInternalToken();
         // 创建支付记录（内部调用，不调用微信支付API）
-        String orderNum = IdUtils.generateId();
+        String orderNum = IdUtils.generateOrderedId();
         PayRecord record = new PayRecord()
                 .setUserId(userId)
                 .setOrderNum(orderNum)
@@ -50,9 +56,10 @@ public class PaymentInternalController implements PaymentInternalClient {
     @Override
     @GetMapping("/payments/{orderNum}")
     public PaymentRecordDTO getPaymentByOrderNum(@PathVariable("orderNum") String orderNum) {
-        PayRecord record = paymentService.getOne(
-                new LambdaQueryWrapper<PayRecord>()
-                        .eq(PayRecord::getOrderNum, orderNum), false);
+        // CURR-P1-4修复: 内部API鉴权校验
+        validateInternalToken();
+        // P1修复: 查询逻辑下沉到PaymentService，不再直接使用LambdaQueryWrapper
+        PayRecord record = paymentService.paySearchStatus(orderNum);
         if (record == null) return null;
         return toDTO(record);
     }
@@ -60,10 +67,10 @@ public class PaymentInternalController implements PaymentInternalClient {
     @Override
     @PostMapping("/payments/{orderNum}/refund")
     public Boolean refund(@PathVariable("orderNum") String orderNum, @RequestParam("reason") String reason) {
-        // 查询支付记录获取金额
-        PayRecord record = paymentService.getOne(
-                new LambdaQueryWrapper<PayRecord>()
-                        .eq(PayRecord::getOrderNum, orderNum), false);
+        // CURR-P1-4修复: 内部API鉴权校验
+        validateInternalToken();
+        // P1修复: 查询逻辑下沉到PaymentService，不再直接使用LambdaQueryWrapper
+        PayRecord record = paymentService.paySearchStatus(orderNum);
         if (record == null) {
             log.warn("退款失败: 订单不存在 orderNum={}", orderNum);
             return Boolean.FALSE;
@@ -71,6 +78,32 @@ public class PaymentInternalController implements PaymentInternalClient {
         int result = paymentService.refundWithOrderNum(record.getAmount(), orderNum);
         log.info("退款结果: orderNum={}, result={}, reason={}", orderNum, result, reason);
         return result > 0;
+    }
+
+    /**
+     * CURR-P1-4修复: 校验内部API调用令牌
+     * 安全铁律: 未配置token时拒绝请求而非跳过校验，防止生产环境忘记配置导致裸奔
+     */
+    private void validateInternalToken() {
+        if (internalApiToken == null || internalApiToken.isEmpty()) {
+            // 未配置token时拒绝请求，不跳过校验
+            log.error("内部API令牌未配置，拒绝访问。生产环境必须配置 internal.api.token");
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.UNAUTHORIZED, "内部API鉴权未配置");
+        }
+        var requestAttrs = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        if (requestAttrs == null) {
+            // 非Web环境（如单元测试），token已配置即放行
+            return;
+        }
+        jakarta.servlet.http.HttpServletRequest request =
+                ((org.springframework.web.context.request.ServletRequestAttributes) requestAttrs).getRequest();
+        String token = request.getHeader("X-Internal-Token");
+        if (token == null || !token.equals(internalApiToken)) {
+            log.warn("内部API鉴权失败: token无效或缺失");
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.UNAUTHORIZED, "内部API鉴权失败");
+        }
     }
 
     private PaymentRecordDTO toDTO(PayRecord record) {

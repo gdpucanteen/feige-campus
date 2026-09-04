@@ -13,9 +13,11 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 /**
  * Coze API集成实现
@@ -44,6 +46,9 @@ public class CozeServiceImpl implements CozeService {
     private final ObjectMapper objectMapper;
 
     @Autowired
+    private StringRedisTemplate redisTemplate;
+
+    @Autowired
     public CozeServiceImpl(OkHttpClient httpClient, ObjectMapper objectMapper) {
         this.httpClient = httpClient;
         this.objectMapper = objectMapper;
@@ -51,6 +56,27 @@ public class CozeServiceImpl implements CozeService {
 
     @Override
     public void chatStream(String message, String userId, SseEmitter emitter) {
+        // SVC-AI-03修复: 防御性校验 userId 是否有效
+        if (userId == null || userId.isEmpty()) {
+            sendFallbackResponse(emitter, "用户身份验证失败，请重新登录");
+            return;
+        }
+        // Bug #218: 消息长度限制，防止超长输入消耗API额度和资源
+        if (message == null || message.trim().isEmpty()) {
+            sendFallbackResponse(emitter, "请输入有效内容");
+            return;
+        }
+        if (message.length() > 2000) {
+            sendFallbackResponse(emitter, "消息内容过长，请限制在2000字以内");
+            return;
+        }
+        // Bug #219: 频率限制，每个用户30秒内只能发送1次AI对话
+        String rateLimitKey = "ai:coze:rate:" + userId;
+        Boolean allowed = redisTemplate.opsForValue().setIfAbsent(rateLimitKey, "1", Duration.ofSeconds(30));
+        if (Boolean.FALSE.equals(allowed)) {
+            sendFallbackResponse(emitter, "请求过于频繁，请稍后再试");
+            return;
+        }
         // 降级检查
         if (cozeToken == null || cozeToken.isEmpty() || botId == null || botId.isEmpty()) {
             sendFallbackResponse(emitter, message);
@@ -162,10 +188,18 @@ public class CozeServiceImpl implements CozeService {
 
         try {
             // 构建Coze非流式对话请求 — 让AI扩展搜索关键词
+            // Bug #220修复: 对 keyword 做完整转义处理，防止 prompt 注入和 JSON 结构破坏
+            // 转义反斜杠、双引号、换行符、回车符、制表符等控制字符
+            String sanitizedKeyword = trimmedKeyword
+                    .replace("\\", "\\\\")
+                    .replace("\"", "\\\"")
+                    .replace("\n", "\\n")
+                    .replace("\r", "\\r")
+                    .replace("\t", "\\t");
             Map<String, Object> messageObj = new LinkedHashMap<>();
             messageObj.put("role", "user");
             // 精心设计的prompt: 要求AI返回JSON格式的关键词列表
-            messageObj.put("content", "你是一个校园论坛搜索助手。用户想搜索以下内容: \"" + trimmedKeyword +
+            messageObj.put("content", "你是一个校园论坛搜索助手。用户想搜索以下内容: \"" + sanitizedKeyword +
                     "\"。请基于校园场景，给出5-10个语义相关的搜索关键词（包括原始词），用逗号分隔，不要有其他内容。例如: 考研 → 考研,研究生,复习,备考,初试,复试");
             messageObj.put("content_type", "text");
 
@@ -265,9 +299,9 @@ public class CozeServiceImpl implements CozeService {
                     "你问的是: \"", message, "\"。\n",
                     "AI功能正在配置中", "，请联系管理员完成Coze API配置", "后即可使用完整AI对话功能。"
             };
+            // Bug #221修复: 移除 Thread.sleep() 阻塞，直接发送所有分块
             for (String chunk : response) {
                 emitter.send(SseEmitter.event().data(chunk));
-                Thread.sleep(50);
             }
             emitter.complete();
         } catch (Exception e) {

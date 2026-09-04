@@ -97,10 +97,10 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
         // 频率限制统一由 CommentController @RateLimit(key="user", limit=10, window=60) 处理
         // 避免 Controller 和 Service 双重限流导致用户体验不一致
 
-        // XSS过滤
+        // Bug #143: XSS白名单收紧 — relaxed 允许过多标签(class/id/style等)，改用 basic 只允许基本格式标签
         if (StringUtils.hasText(comment.getCommentText())) {
             comment.setCommentText(
-                org.jsoup.Jsoup.clean(comment.getCommentText(), org.jsoup.safety.Safelist.relaxed())
+                org.jsoup.Jsoup.clean(comment.getCommentText(), org.jsoup.safety.Safelist.basic())
             );
         }
 
@@ -111,7 +111,7 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
             }
         }
 
-        comment.setCommentId(IdUtils.generateId());
+        comment.setCommentId(IdUtils.generateOrderedId());
         comment.setCommentState(0);
         comment.setUpNum(0);
         comment.setDownNum(0);

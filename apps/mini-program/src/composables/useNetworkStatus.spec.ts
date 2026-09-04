@@ -25,6 +25,10 @@ vi.mock('@tarojs/taro', () => ({
   },
 }))
 
+vi.mock('@/stores/auth', () => ({
+  useAuthStoreInjected: () => ({ accessToken: 'test-token' }),
+}))
+
 // Mock onUnmounted
 vi.mock('vue', async () => {
   const actual = await vi.importActual<typeof import('vue')>('vue')

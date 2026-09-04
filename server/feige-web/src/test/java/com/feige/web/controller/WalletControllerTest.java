@@ -147,6 +147,17 @@ class WalletControllerTest {
     }
 
     @Test
+    @DisplayName("累计收益-返回服务端聚合金额")
+    void testGetIncomeTotal() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(walletService.getIncomeTotal("user001")).thenReturn(new BigDecimal("123.45"));
+        CommonResult<BigDecimal> result = controller.getIncomeTotal(request);
+        assertEquals(200, result.getCode());
+        assertEquals(new BigDecimal("123.45"), result.getData());
+    }
+
+    @Test
     @DisplayName("余额流水-管理员查看他人应成功")
     void testGetRecords_adminViewOther() {
         setAdminContext();

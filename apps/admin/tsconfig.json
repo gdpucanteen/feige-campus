@@ -16,8 +16,14 @@
     "paths": {
       "@/*": ["src/*"]
     },
-    "types": ["node"]
+    "types": ["node"],
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUncheckedIndexedAccess": false,
+    "forceConsistentCasingInFileNames": true,
+    "noPropertyAccessFromIndexSignature": false
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "src/**/*.vue", "src/auto-imports.d.ts", "src/components.d.ts", "src/vite-env.d.ts"],
+  "exclude": ["src/**/*.spec.ts", "src/**/*.test.ts", "src/test/**"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

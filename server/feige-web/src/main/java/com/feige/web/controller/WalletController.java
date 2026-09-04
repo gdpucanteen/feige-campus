@@ -82,6 +82,13 @@ public class WalletController {
         return CommonResult.ok(PageResult.from(p));
     }
 
+    @Operation(summary = "鑾峰彇绱鏀剁泭")
+    @GetMapping("/income-total")
+    public CommonResult<BigDecimal> getIncomeTotal(HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        return CommonResult.ok(walletService.getIncomeTotal(userId));
+    }
+
     @Operation(summary = "管理员调整余额")
     @PutMapping("/adjust")
     @PreAuthorize("hasRole('ADMIN')")

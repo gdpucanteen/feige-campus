@@ -68,7 +68,7 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
 
         try {
             Focus focus = new Focus();
-            focus.setId(IdUtils.generateId());
+            focus.setId(IdUtils.generateOrderedId());
             focus.setUid(uid);
             focus.setTid(tid);
             focus.setCreateTime(LocalDateTime.now());

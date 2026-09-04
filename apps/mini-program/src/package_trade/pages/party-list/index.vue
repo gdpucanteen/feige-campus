@@ -44,7 +44,7 @@ const hasMore = ref(true)
 const loading = ref(false)
 
 useLoad(() => loadData(1))
-const loadData = async (p: number) => { if (loading.value) return; loading.value = true; try { const res = await partyApi.list({ page: p, pageSize: 10, schoolId: auth.schoolId }) as { list: typeof list.value; hasMore: boolean }; list.value = p === 1 ? res.list : [...list.value, ...res.list]; hasMore.value = res.hasMore; page.value = p } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) } finally { loading.value = false } }
+const loadData = async (p: number) => { if (loading.value) return; loading.value = true; try { const res = await partyApi.list({ page: p, pageSize: 10, schoolId: auth.schoolId }) as { list: typeof list.value; hasMore: boolean }; const items = res?.list || []; list.value = p === 1 ? items : [...list.value, ...items]; hasMore.value = res?.hasMore ?? false; page.value = p } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) } finally { loading.value = false } }
 const loadMore = () => { if (hasMore.value && !loading.value) loadData(page.value + 1) }
 const goDetail = (id: string) => Taro.navigateTo({ url: `/package_trade/pages/party-detail/index?id=${id}` })
 </script>

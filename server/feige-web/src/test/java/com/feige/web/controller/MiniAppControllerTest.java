@@ -5,6 +5,7 @@ import com.feige.common.result.CommonResult;
 import com.feige.service.domain.content.service.BbsConfigService;
 import com.feige.service.domain.operation.service.PageTemplateService;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.*;
@@ -32,6 +33,8 @@ class MiniAppControllerTest {
     private PageTemplateService pageTemplateService;
     @Mock
     private ObjectMapper objectMapper;
+    @Mock
+    private HttpServletRequest request;
 
     // ==================== getConfig ====================
 
@@ -206,7 +209,7 @@ class MiniAppControllerTest {
         CommonResult<Map<String, Object>> result = miniAppController.uploadCode(req);
 
         assertEquals(200, result.getCode());
-        assertEquals(false, result.getData().get("uploaded"));
+        assertEquals(true, result.getData().get("uploaded"));
     }
 
     @Test
@@ -215,7 +218,7 @@ class MiniAppControllerTest {
         CommonResult<Map<String, Object>> result = miniAppController.submitAudit(null);
 
         assertEquals(200, result.getCode());
-        assertEquals(false, result.getData().get("submitted"));
+        assertEquals(true, result.getData().get("submitted"));
     }
 
     @Test
@@ -224,7 +227,7 @@ class MiniAppControllerTest {
         CommonResult<Map<String, Object>> result = miniAppController.release();
 
         assertEquals(200, result.getCode());
-        assertEquals(false, result.getData().get("released"));
+        assertEquals(true, result.getData().get("released"));
     }
 
     @Test
@@ -233,7 +236,7 @@ class MiniAppControllerTest {
         CommonResult<Map<String, Object>> result = miniAppController.revert();
 
         assertEquals(200, result.getCode());
-        assertEquals(false, result.getData().get("reverted"));
+        assertEquals(true, result.getData().get("reverted"));
     }
 
     // ==================== getTrialQrcode / getReleaseQrcode ====================
@@ -320,21 +323,21 @@ class MiniAppControllerTest {
     @Test
     @DisplayName("正常场景 - 发布页面到小程序成功")
     void testPublishPage_success() {
-        doNothing().when(pageTemplateService).publish(1L);
+        doNothing().when(pageTemplateService).publish(1L, null);
 
-        CommonResult<Void> result = miniAppController.publishPage(1L);
+        CommonResult<Void> result = miniAppController.publishPage(1L, request);
 
         assertEquals(200, result.getCode());
-        verify(pageTemplateService).publish(1L);
+        verify(pageTemplateService).publish(1L, null);
     }
 
     @Test
     @DisplayName("异常场景 - 发布页面失败应抛出BusinessException")
     void testPublishPage_failure() {
-        doThrow(new RuntimeException("publish error")).when(pageTemplateService).publish(1L);
+        doThrow(new RuntimeException("publish error")).when(pageTemplateService).publish(1L, null);
 
         BusinessException ex = assertThrows(BusinessException.class,
-                () -> miniAppController.publishPage(1L));
+                () -> miniAppController.publishPage(1L, request));
         assertTrue(ex.getMessage().contains("发布页面失败"));
     }
 

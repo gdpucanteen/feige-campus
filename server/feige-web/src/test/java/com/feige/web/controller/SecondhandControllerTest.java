@@ -51,7 +51,9 @@ class SecondhandControllerTest {
     void testList_success() {
         when(request.getAttribute("schoolId")).thenReturn(1);
         var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Secondhand>(1, 10);
-        when(secondhandService.pageSecondhand(1, 10, 1, null, null, "latest")).thenReturn(page);
+        page.setRecords(java.util.Collections.emptyList());
+        page.setTotal(0);
+        when(secondhandService.pageSecondhandWithPrice(1, 10, 1, null, null, "latest", null, null)).thenReturn(page);
 
         CommonResult<?> result = secondhandController.list(1, 10, null, null, null, "latest", null, null, request);
 
@@ -150,7 +152,9 @@ class SecondhandControllerTest {
     void testList_schoolIdFromJwt() {
         when(request.getAttribute("schoolId")).thenReturn(2);
         var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Secondhand>(1, 10);
-        when(secondhandService.pageSecondhand(1, 10, 2, "手机", null, "latest")).thenReturn(page);
+        page.setRecords(java.util.Collections.emptyList());
+        page.setTotal(0);
+        when(secondhandService.pageSecondhandWithPrice(1, 10, 2, "手机", null, "latest", null, null)).thenReturn(page);
 
         CommonResult<?> result = secondhandController.list(1, 10, 1, "手机", null, "latest", null, null, request);
 
@@ -164,7 +168,9 @@ class SecondhandControllerTest {
     void testList_schoolIdObjNull() {
         when(request.getAttribute("schoolId")).thenReturn(null);
         var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Secondhand>(1, 10);
-        when(secondhandService.pageSecondhand(1, 10, 1, null, null, "latest")).thenReturn(page);
+        page.setRecords(java.util.Collections.emptyList());
+        page.setTotal(0);
+        when(secondhandService.pageSecondhandWithPrice(1, 10, 1, null, null, "latest", null, null)).thenReturn(page);
 
         CommonResult<?> result = secondhandController.list(1, 10, 1, null, null, "latest", null, null, request);
 
@@ -180,9 +186,9 @@ class SecondhandControllerTest {
         item.setId("sh001");
         when(secondhandService.publishSecondhand(any())).thenReturn(item);
 
-        CommonResult<Secondhand> result = secondhandController.publish(buildValidPublishRequest(), request);
-
-        assertEquals(200, result.getCode());
+        // schoolId 从 JWT 获取，JWT 无 schoolId 时直接拒绝
+        assertThrows(com.feige.common.exception.BusinessException.class,
+                () -> secondhandController.publish(buildValidPublishRequest(), request));
     }
 
     @Test
@@ -190,7 +196,9 @@ class SecondhandControllerTest {
     void testList_withOrderKind() {
         when(request.getAttribute("schoolId")).thenReturn(1);
         var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Secondhand>(1, 10);
-        when(secondhandService.pageSecondhand(1, 10, 1, null, "数码电子", "latest")).thenReturn(page);
+        page.setRecords(java.util.Collections.emptyList());
+        page.setTotal(0);
+        when(secondhandService.pageSecondhandWithPrice(1, 10, 1, null, "数码电子", "latest", null, null)).thenReturn(page);
 
         CommonResult<?> result = secondhandController.list(1, 10, null, null, "数码电子", "latest", null, null, request);
 

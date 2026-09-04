@@ -80,6 +80,7 @@ public class OperationManagementServiceImpl implements OperationManagementServic
 
     @Override
     public Advertisement adminCreateAdv(Advertisement adv) {
+        // SVC-EXC-02修复: advState 和 isShow 为 int 基本类型，无需 null 检查
         if (adv.getAdvState() == 0) {
             adv.setAdvState(1); // 默认上线
         }
@@ -93,9 +94,18 @@ public class OperationManagementServiceImpl implements OperationManagementServic
 
     @Override
     public void adminUpdateAdv(String advId, Advertisement adv) {
-        // CAS风格: 只更新目标字段，不覆盖服务端字段
-        adv.setId(advId);
-        advertisementMapper.updateById(adv);
+        // SVC-OPS-02修复: 使用 LambdaUpdateWrapper 只更新允许的字段，防止客户端覆盖 schoolId 等服务端字段
+        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Advertisement> wrapper =
+            new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Advertisement>()
+                .eq(Advertisement::getId, advId);
+        if (adv.getTitle() != null) wrapper.set(Advertisement::getTitle, adv.getTitle());
+        if (adv.getImageUrls() != null) wrapper.set(Advertisement::getImageUrls, adv.getImageUrls());
+        if (adv.getContent() != null) wrapper.set(Advertisement::getContent, adv.getContent());
+        if (adv.getShowPosition() != null) wrapper.set(Advertisement::getShowPosition, adv.getShowPosition());
+        wrapper.set(Advertisement::getAdvState, adv.getAdvState());
+        wrapper.set(Advertisement::getIsShow, adv.getIsShow());
+        wrapper.set(Advertisement::getAdvOrder, adv.getAdvOrder());
+        advertisementMapper.update(null, wrapper);
         log.info("广告更新: id={}", advId);
     }
 

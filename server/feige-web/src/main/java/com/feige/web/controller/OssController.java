@@ -194,7 +194,7 @@ public class OssController {
         // 生成OSS路径: {folder}/{date}/{uuid}.{ext}
         String datePath = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy/MM/dd"));
         String objectKey = (folder != null ? folder : "images") + "/" + datePath + "/"
-                + IdUtils.generateId() + ext;
+                + IdUtils.generateOrderedId() + ext;
 
         try {
             // 上传到OSS
@@ -257,7 +257,7 @@ public class OssController {
 
         String datePath = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy/MM/dd"));
         String objectKey = (folder != null ? folder : "videos") + "/" + datePath + "/"
-                + IdUtils.generateId() + ext;
+                + IdUtils.generateOrderedId() + ext;
 
         try {
             ossConfig.getOssClient().putObject(ossConfig.getBucketName(), objectKey, file.getInputStream());

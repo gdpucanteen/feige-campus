@@ -34,7 +34,7 @@
     :style="countdownStyle"
   >
     <span>{{ data.label }}</span>
-    <span style="margin-left:8px;font-size:1.2em">00:00:00</span>
+    <span style="margin-left:8px;font-size:1.2em">{{ countdownDisplay }}</span>
   </div>
 
   <!-- 优惠券 -->
@@ -102,7 +102,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, type CSSProperties } from 'vue'
+import { computed, ref, onUnmounted, watch, type CSSProperties } from 'vue'
 import type { BlockProps } from './shared'
 import { useI18n } from 'vue-i18n'
 
@@ -141,6 +141,49 @@ const countdownStyle = computed<CSSProperties>(() => ({
   fontSize: (Number(props.data.fontSize) || 16) + 'px',
   fontWeight: '600',
 }))
+
+// 倒计时实时更新
+const countdownDisplay = ref('00:00:00')
+let countdownTimer: ReturnType<typeof setInterval> | null = null
+
+const updateCountdown = () => {
+  const endTime = props.data.endTime
+  if (!endTime) {
+    countdownDisplay.value = '00:00:00'
+    return
+  }
+  const end = new Date(String(endTime)).getTime()
+  if (isNaN(end)) {
+    countdownDisplay.value = '00:00:00'
+    return
+  }
+  const diff = end - Date.now()
+  if (diff <= 0) {
+    countdownDisplay.value = '00:00:00'
+    return
+  }
+  const days = Math.floor(diff / (1000 * 60 * 60 * 24))
+  const hours = Math.floor((diff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60))
+  const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60))
+  const seconds = Math.floor((diff % (1000 * 60)) / 1000)
+  if (days > 0) {
+    countdownDisplay.value = `${days}d ${String(hours).padStart(2,'0')}:${String(minutes).padStart(2,'0')}:${String(seconds).padStart(2,'0')}`
+  } else {
+    countdownDisplay.value = `${String(hours).padStart(2,'0')}:${String(minutes).padStart(2,'0')}:${String(seconds).padStart(2,'0')}`
+  }
+}
+
+watch(() => props.type, (newType) => {
+  if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null }
+  if (newType === 'countdown') {
+    updateCountdown()
+    countdownTimer = setInterval(updateCountdown, 1000)
+  }
+}, { immediate: true })
+
+onUnmounted(() => {
+  if (countdownTimer) clearInterval(countdownTimer)
+})
 
 const couponStyle = computed<CSSProperties>(() => ({
   background: String(props.data.bgColor || '#ff4d4f'),

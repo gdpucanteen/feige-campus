@@ -67,12 +67,17 @@ public class AdminCommentController {
             throw new com.feige.common.exception.BusinessException(
                     com.feige.common.result.ErrorCode.VALIDATION_ERROR, "非法的评论状态值");
         }
-        commentService.update(
+        // SEC修复: CAS原子更新，校验评论存在性，避免对不存在的评论静默成功
+        boolean success = commentService.update(
             new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Comment>()
                 .eq(Comment::getCommentId, commentId)
                 .set(Comment::getCommentState, state)
                 .set(Comment::getUpdateTime, java.time.LocalDateTime.now())
         );
+        if (!success) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.NOT_FOUND, "评论不存在");
+        }
         return CommonResult.ok();
     }
 

@@ -1,6 +1,6 @@
 # Day13: Prometheus 采集配置
 # P0增强: 添加 cAdvisor/node-exporter/redis-exporter 采集
-# P3增强: 添加 MySQL exporter 采集 + 告警规则文件
+# P3增强: 添加 MySQL exporter 采集 + 告警规则文件 + Blackbox 黑盒探针
 global:
   scrape_interval: 15s       # 默认采集间隔
   evaluation_interval: 15s   # 告警规则评估间隔
@@ -52,3 +52,86 @@ scrape_configs:
       - targets: ['mysql-exporter:9104']
         labels:
           application: 'mysql'
+
+  # ============ P3: Blackbox 黑盒探针 ============
+
+  # HTTP API 端点可达性监控 (通过 Blackbox Exporter 代理)
+  - job_name: 'blackbox-http'
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+          # 后端健康检查端点
+          - http://host.docker.internal:8082/actuator/health
+          # 后端 API 入口
+          - http://host.docker.internal:8082/
+          # Nginx 反代 API 域名 (内网)
+          - http://api.feige-campus.com/health
+          # Nginx 反代 Admin 域名 (内网)
+          - http://admin.feige-campus.com/
+        labels:
+          application: 'feige-campus'
+          probe_type: 'http'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115
+
+  # HTTPS 证书有效期监控 (通过 Blackbox Exporter)
+  - job_name: 'blackbox-https'
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    scrape_interval: 60s  # HTTPS 证书检查频率降低到每分钟
+    static_configs:
+      - targets:
+          # HTTPS API 域名
+          - https://api.feige-campus.com/health
+          # HTTPS Admin 域名
+          - https://admin.feige-campus.com/
+          # 微信 API (外部依赖可达性)
+          - https://api.weixin.qq.com/
+          # 阿里云 OSS (外部依赖可达性)
+          - https://oss-cn.aliyuncs.com/
+        labels:
+          application: 'feige-campus'
+          probe_type: 'https'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115
+
+  # TCP 端口连通性监控
+  - job_name: 'blackbox-tcp'
+    metrics_path: /probe
+    params:
+      module: [tcp_connect]
+    static_configs:
+      - targets:
+          # MySQL 端口
+          - host.docker.internal:3306
+          # Redis 端口
+          - host.docker.internal:6379
+          # RabbitMQ AMQP 端口
+          - host.docker.internal:5672
+          # Elasticsearch 端口
+          - host.docker.internal:9200
+          # 后端服务端口
+          - host.docker.internal:8082
+        labels:
+          application: 'feige-campus'
+          probe_type: 'tcp'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115

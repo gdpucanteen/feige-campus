@@ -27,6 +27,24 @@ public class PaymentCompensationServiceImpl extends ServiceImpl<PaymentCompensat
     @Transactional(rollbackFor = Exception.class)
     public void recordCompensation(String orderNum, String userId, BigDecimal amount,
                                    String compType, String relatedId, String failReason) {
+        // Bug #233: amount参数校验
+        if (orderNum == null || orderNum.trim().isEmpty()) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.VALIDATION_ERROR, "订单号不能为空");
+        }
+        if (userId == null || userId.trim().isEmpty()) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.VALIDATION_ERROR, "用户ID不能为空");
+        }
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.VALIDATION_ERROR, "补偿金额必须大于0");
+        }
+        // Bug #233: 补偿金额上限校验，防止异常大金额
+        if (amount.compareTo(new BigDecimal("1000000")) > 0) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.VALIDATION_ERROR, "补偿金额超过上限");
+        }
         PaymentCompensation comp = new PaymentCompensation()
                 .setOrderNum(orderNum)
                 .setUserId(userId)
@@ -69,6 +87,23 @@ public class PaymentCompensationServiceImpl extends ServiceImpl<PaymentCompensat
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void incrementRetryCount(Long id) {
+        // Bug #232: 最大重试次数限制，超过后标记为失败状态
+        PaymentCompensation comp = getById(id);
+        if (comp == null) {
+            log.warn("补偿记录 {} 不存在，无法递增重试次数", id);
+            return;
+        }
+        int maxRetry = 10; // 最大重试10次
+        int currentRetry = comp.getRetryCount() != null ? comp.getRetryCount() : 0;
+        if (currentRetry >= maxRetry) {
+            // Bug #232: 超过最大重试次数，标记为永久失败
+            update(new LambdaUpdateWrapper<PaymentCompensation>()
+                    .eq(PaymentCompensation::getId, id)
+                    .set(PaymentCompensation::getStatus, 2) // 2=永久失败
+                    .set(PaymentCompensation::getUpdateTime, LocalDateTime.now()));
+            log.error("补偿记录 {} 达到最大重试次数 {}，标记为永久失败", id, maxRetry);
+            return;
+        }
         update(new LambdaUpdateWrapper<PaymentCompensation>()
                 .eq(PaymentCompensation::getId, id)
                 .setSql("retry_count = retry_count + 1")

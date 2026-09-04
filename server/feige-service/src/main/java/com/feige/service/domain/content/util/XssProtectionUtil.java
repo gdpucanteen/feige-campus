@@ -1,4 +1,4 @@
-package main.java.com.feige.service.domain.content.util;
+package com.feige.service.domain.content.util;
 
 import java.util.regex.Pattern;
 

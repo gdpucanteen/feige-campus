@@ -1,17 +1,19 @@
 package com.feige.service.config;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.feige.common.constant.CommonConstants;
 import com.feige.service.domain.user.entity.User;
 import com.feige.service.domain.user.mapper.UserMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.Set;
 
 /**
  * P3: 业务 Gauge 指标定时更新器
@@ -62,13 +64,21 @@ public class BusinessGaugeUpdater {
     private void updateActiveUsers() {
         try {
             // 扫描 Redis key: feige:refresh_token:* — 统计近24小时的活跃会话
-            String pattern = "feige:refresh_token:*";
-            Set<String> keys = redisTemplate.keys(pattern);
-            if (keys != null) {
-                long count = keys.size();
-                businessMetrics.updateActiveUsersCount(count);
-                log.debug("Gauge更新: activeUsers={}", count);
+            String pattern = CommonConstants.REFRESH_TOKEN_KEY + "*";
+            // Use SCAN instead of KEYS so a large keyspace cannot block Redis.
+            long count = 0;
+            ScanOptions options = ScanOptions.scanOptions()
+                    .match(pattern)
+                    .count(500)
+                    .build();
+            try (Cursor<String> cursor = redisTemplate.scan(options)) {
+                while (cursor.hasNext()) {
+                    cursor.next();
+                    count++;
+                }
             }
+            businessMetrics.updateActiveUsersCount(count);
+            log.debug("Gauge更新: activeUsers={}", count);
         } catch (Exception e) {
             log.warn("更新活跃用户数 Gauge 失败: {}", e.getMessage());
             // 降级: 使用近24小时登录的用户数

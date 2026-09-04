@@ -103,19 +103,17 @@ public final class SecurityUtils {
         if ("dev-hmac-secret-do-not-use-in-production".equals(secretValue)) {
             boolean isProd = false;
             if (environment != null) {
-                // INFRA-027修复: 优先使用 Environment.getActiveProfiles()
+                // INFRA-027修复: 使用 Environment.getActiveProfiles()
                 for (String profile : environment.getActiveProfiles()) {
                     if ("prod".equals(profile)) {
                         isProd = true;
                         break;
                     }
                 }
-            } else {
-                // 降级: Environment未注入时使用系统属性（兼容非Spring环境）
-                String profile = System.getProperty("spring.profiles.active",
-                        System.getenv().getOrDefault("SPRING_PROFILES_ACTIVE", "dev"));
-                isProd = "prod".equals(profile);
             }
+            // Bug #229修复: 移除 System.getProperty/System.getenv 降级路径
+            // Environment 未注入时，保守处理为非生产环境（不阻止启动）
+            // 生产环境的强制校验由 ProductionSecurityValidator 负责
             if (isProd) {
                 throw new IllegalStateException(
                         "生产环境必须配置 " + secretName + "，不能使用默认开发值");

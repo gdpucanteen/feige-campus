@@ -19,6 +19,7 @@ import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.security.access.prepost.PreAuthorize;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -75,7 +76,9 @@ public class ActivityController {
             @RequestParam(required = false) Integer state,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize) {
-        return CommonResult.ok(activityOwnerService.pageOwners(page, pageSize, schoolId, state));
+        Integer currentSchool = currentSchoolId();
+        if (currentSchool != null) schoolId = currentSchool;
+        return CommonResult.ok(toCompatPage(activityOwnerService.pageOwners(page, pageSize, schoolId, state)));
     }
 
     // ==================== 活动管理 ====================
@@ -132,13 +135,41 @@ public class ActivityController {
             @RequestParam(defaultValue = "-1") int alumniOnly,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize) {
-        return CommonResult.ok(signUpService.getActivityList(ownerId, kind, state, schoolId, alumniOnly, page, pageSize));
+        Integer currentSchool = currentSchoolId();
+        if (currentSchool != null) schoolId = currentSchool;
+        // Public endpoint defaults to the service's signup-open state.
+        if (state < 0) state = 0;
+        return CommonResult.ok(toCompatPage(signUpService.getActivityList(ownerId, kind, state, schoolId, alumniOnly, page, pageSize)));
+    }
+
+    @GetMapping("/admin/list")
+    @PreAuthorize("hasRole('ADMIN')")
+    public CommonResult<Page<SignUpActivity>> getAdminActivityList(
+            @RequestParam(required = false) String ownerId,
+            @RequestParam(defaultValue = "-1") int kind,
+            @RequestParam(defaultValue = "-1") int state,
+            @RequestParam(defaultValue = "-1") int alumniOnly,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int pageSize) {
+        Integer schoolId = currentSchoolId();
+        return CommonResult.ok(toCompatPage(signUpService.getActivityList(ownerId, kind, state,
+                schoolId == null ? -1 : schoolId, alumniOnly, page, pageSize)));
     }
 
     @Operation(summary = "获取活动详情(公开)")
     @GetMapping("/{activityId}")
     public CommonResult<SignUpActivity> getActivityDetail(@PathVariable String activityId) {
-        return CommonResult.ok(signUpService.getActivityDetail(activityId));
+        SignUpActivity activity = signUpService.getActivityDetail(activityId);
+        if (activity == null) throw new com.feige.common.exception.BusinessException(ErrorCode.NOT_FOUND, "活动不存在");
+        Integer currentSchool = currentSchoolId();
+        if (currentSchool != null && activity.getSchoolId() > 0
+                && activity.getSchoolId() != currentSchool) {
+            throw new com.feige.common.exception.BusinessException(ErrorCode.FORBIDDEN, "无权访问其他学校的活动");
+        }
+        if (activity.getState() == 2) {
+            throw new com.feige.common.exception.BusinessException(ErrorCode.NOT_FOUND, "活动不存在或已取消");
+        }
+        return CommonResult.ok(activity);
     }
 
     // ==================== 报名管理 ====================
@@ -150,6 +181,7 @@ public class ActivityController {
             @PathVariable String activityId,
             @Valid @RequestBody SignUpRequest req) {
         String userId = SecurityUtils.getCurrentUserId();
+        ensureActivitySchool(activityId);
         SignUpInfo info = signUpService.signUp(activityId, userId, req.getName(), req.getPhone(), req.getRemark());
         return CommonResult.ok(info, "报名成功");
     }
@@ -159,6 +191,7 @@ public class ActivityController {
     @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "activity-cancel-signup")
     public CommonResult<Void> cancelSignUp(@PathVariable String activityId) {
         String userId = SecurityUtils.getCurrentUserId();
+        ensureActivitySchool(activityId);
         signUpService.cancelSignUp(activityId, userId);
         return CommonResult.ok(null, "已取消报名");
     }
@@ -168,6 +201,7 @@ public class ActivityController {
     @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "activity-checkin")
     public CommonResult<Void> checkIn(@PathVariable String activityId) {
         String userId = SecurityUtils.getCurrentUserId();
+        ensureActivitySchool(activityId);
         // A-4/B12修复: 服务层 atomicCheckIn 使用 CAS 原子条件 UPDATE 防止重复签到
         // SQL: UPDATE bbs_signupinfo SET state=1 WHERE activityId=? AND userId=? AND state=0
         // 若已签到(state=1)或已取消(state=2)或记录不存在，affected=0，抛出 BusinessException
@@ -179,6 +213,7 @@ public class ActivityController {
     @GetMapping("/{activityId}/signed-up")
     public CommonResult<Boolean> hasSignedUp(@PathVariable String activityId) {
         String userId = SecurityUtils.getCurrentUserId();
+        ensureActivitySchool(activityId);
         return CommonResult.ok(signUpService.hasSignedUp(activityId, userId));
     }
 
@@ -215,7 +250,7 @@ public class ActivityController {
                 .collect(Collectors.toList());
         Page<SignUpInfoVO> voPage = new Page<>(infoPage.getCurrent(), infoPage.getSize(), infoPage.getTotal());
         voPage.setRecords(voList);
-        return CommonResult.ok(voPage);
+        return CommonResult.ok(toCompatPage(voPage));
     }
 
     @Operation(summary = "获取我报名的活动")
@@ -224,7 +259,7 @@ public class ActivityController {
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize) {
         String userId = SecurityUtils.getCurrentUserId();
-        return CommonResult.ok(signUpService.getMyActivities(userId, page, pageSize));
+        return CommonResult.ok(toCompatPage(signUpService.getMyActivities(userId, page, pageSize)));
     }
 
     // ==================== DTO ====================
@@ -260,5 +295,37 @@ public class ActivityController {
         private Integer state;
         private LocalDateTime createTime;
         private LocalDateTime updateTime;
+    }
+
+    private Integer currentSchoolId() {
+        Long schoolId = SecurityUtils.getCurrentSchoolId();
+        return schoolId == null ? null : schoolId.intValue();
+    }
+
+    private void ensureActivitySchool(String activityId) {
+        Integer schoolId = currentSchoolId();
+        if (schoolId == null) return;
+        SignUpActivity activity = signUpService.getActivityDetail(activityId);
+        if (activity != null && activity.getSchoolId() > 0 && activity.getSchoolId() != schoolId) {
+            throw new com.feige.common.exception.BusinessException(ErrorCode.FORBIDDEN, "无权访问其他学校的活动");
+        }
+    }
+
+    /** Exposes the standard list/page/pageSize/hasMore fields while retaining Page for old callers. */
+    private static <T> CompatPage<T> toCompatPage(Page<T> source) {
+        CompatPage<T> target = new CompatPage<>(source.getCurrent(), source.getSize(), source.getTotal());
+        target.setRecords(source.getRecords());
+        return target;
+    }
+
+    private static final class CompatPage<T> extends Page<T> {
+        private CompatPage(long current, long size, long total) {
+            super(current, size, total);
+        }
+
+        public List<T> getList() { return getRecords(); }
+        public long getPage() { return getCurrent(); }
+        public long getPageSize() { return getSize(); }
+        public boolean isHasMore() { return getCurrent() * getSize() < getTotal(); }
     }
 }

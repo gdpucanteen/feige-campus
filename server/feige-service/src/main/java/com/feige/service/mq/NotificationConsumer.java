@@ -51,7 +51,8 @@ public class NotificationConsumer {
         // 历史问题修复: messageId 提到 try 块外面，以便 catch 中清除幂等标记允许重试
         String messageId = message.getBizId() != null
                 ? "notification-" + message.getType() + "-" + message.getBizId() + "-" + message.getToUserId()
-                : MqIdempotentService.generateMessageId(message.toString());
+                : MqIdempotentService.generateMessageId(
+                    "notification-" + message.getType() + "-" + message.getToUserId() + "-" + System.currentTimeMillis());
         try {
             if (!idempotentService.checkAndMark(messageId)) {
                 log.info("重复消息已跳过(幂等保护): type={}, toUserId={}, messageId={}", message.getType(), message.getToUserId(), messageId);
@@ -91,6 +92,11 @@ public class NotificationConsumer {
      * 写入消息表 + WebSocket 推送
      */
     private void persistAndPush(NotificationMessage msg, int remindType) {
+        // SVC-MQ-NOTIFY-01 修复: toUserId 为 null 时跳过，防止写入无效消息记录
+        if (msg.getToUserId() == null) {
+            log.warn("跳过消息持久化: toUserId 为 null, type={}, title={}", msg.getType(), msg.getTitle());
+            return;
+        }
         // 1. 写入 DB 消息表
         try {
             Remind remind = new Remind();

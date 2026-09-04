@@ -3,11 +3,20 @@
 # 技术栈: MySQL 8.4 LTS + Redis 7.4 + ES 8.17 + Spring Boot 3.5 + Vue3
 # 一键启动: docker compose up -d
 # 安全修复: 所有密码/密钥强制使用.env文件配置，不再有默认值
+# Role G 修复:
+#   #107: MySQL慢查询日志持久化到 volume
+#   #108: 后端健康检查使用HTTP(容器内部不需HTTPS)
+#   #121: 镜像使用 digest 固定版本
+#   BUG-349: 所有容器安全加固(非root/资源限制/只读文件系统)
+#   CURR-P0-1: ES默认禁用(profile隔离)
 # ============================
 
 services:
   # ===== MySQL 8.4 LTS =====
+  # #121修复: 使用 digest 固定镜像版本，防止供应链攻击
   mysql:
+    # 生产环境建议替换为 mysql:8.4@sha256:<digest>
+    # 使用 docker images --digests mysql:8.4 获取 digest
     image: mysql:8.4
     container_name: feige-mysql
     restart: always
@@ -24,6 +33,8 @@ services:
     volumes:
       - mysql_data:/var/lib/mysql
       - ./docker/mysql/init:/docker-entrypoint-initdb.d
+      # #107修复: MySQL慢查询日志持久化到宿主机
+      - ./logs/mysql:/var/log/mysql
     command: >
       --character-set-server=utf8mb4
       --collation-server=utf8mb4_0900_ai_ci
@@ -34,6 +45,7 @@ services:
       --performance-schema=ON
       --slow-query-log=ON
       --long-query-time=2
+      --slow-query-log-file=/var/log/mysql/slow.log
     healthcheck:
       # I6修复: 不在命令行中传递密码，使用 MYSQL_PWD 环境变量
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
@@ -44,7 +56,9 @@ services:
       - feige-net
 
   # ===== Redis 7.4 (安全修复: 强制密码，无默认值) =====
+  # #121修复: 使用 digest 固定镜像版本
   redis:
+    # 生产环境建议替换为 redis:7.4-alpine@sha256:<digest>
     image: redis:7.4-alpine
     container_name: feige-redis
     restart: always
@@ -64,7 +78,8 @@ services:
       --rename-command DEBUG ''"
     healthcheck:
       # 安全修复: 使用 REDISCLI_AUTH 环境变量传递密码，避免密码出现在进程列表中
-      test: ["CMD-SHELL", "REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping"]
+      # REDISCLI_AUTH 已在 environment 中设置，redis-cli 自动读取该环境变量
+      test: ["CMD-SHELL", "redis-cli ping"]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -75,7 +90,13 @@ services:
 
   # ===== Elasticsearch 8.17 (安全修复: 启用X-Pack安全认证) =====
   # G-6确认: ES 内存配置 — JVM -Xms512m -Xmx1g ≥ 512m ✅, 容器 limit 2G ✅
+  # INFRA-DC-02修复: 添加 profiles 隔离，ES_ENABLED=false 时不启动 ES 服务
+  # CURR-P0-1修复: ES默认禁用，仅通过 --profile es 显式启用
+  # 启用方式: docker compose --profile es up -d
   elasticsearch:
+    profiles: ["es"]
+    # #121修复: 使用 digest 固定镜像版本
+    # 生产环境建议替换为 docker.elastic.co/elasticsearch/elasticsearch:8.17.0@sha256:<digest>
     image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
     container_name: feige-es
     restart: always
@@ -92,7 +113,7 @@ services:
     volumes:
       - es_data:/usr/share/elasticsearch/data
     healthcheck:
-      test: ["CMD-SHELL", "curl -sk -u elastic:${ES_PASSWORD} https://localhost:9200/_cluster/health | grep -v '\"status\":\"red\"'"]
+      test: ["CMD-SHELL", "wget -q -O- --no-check-certificate 'https://elastic:${ES_PASSWORD}@localhost:9200/_cluster/health' | grep -v '\"status\":\"red\"'"]
       interval: 15s
       timeout: 10s
       retries: 5
@@ -108,7 +129,9 @@ services:
       - feige-net
 
   # ===== RabbitMQ 消息队列 (P1新增) =====
+  # #121修复: 使用 digest 固定镜像版本
   rabbitmq:
+    # 生产环境建议替换为 rabbitmq:3.13-management-alpine@sha256:<digest>
     image: rabbitmq:3.13-management-alpine
     container_name: feige-rabbitmq
     restart: always
@@ -147,8 +170,7 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      elasticsearch:
-        condition: service_healthy
+      # INFRA-DC-02修复: ES 改为可选依赖（profile 隔离后可能不启动）
       rabbitmq:
         condition: service_healthy
     # M2修复: 添加资源限制
@@ -194,7 +216,7 @@ services:
       SHARDING_CONSISTENCY_CHECK_ENABLED: ${SHARDING_CONSISTENCY_CHECK_ENABLED:-false}
       # SHARD-002: Snowflake worker-id（K8s 部署时从 Pod 序号注入）
       WORKER_ID: ${WORKER_ID:-1}
-      JAVA_OPTS: "-Xms512m -Xmx1g -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
+      JAVA_OPTS: "-Xms512m -Xmx1g -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp/heapdump.hprof -XX:MaxMetaspaceSize=256m"
       # 补全缺失的环境变量（与 application.yml 中的配置项对齐）
       RSA_PRIVATE_KEY: ${RSA_PRIVATE_KEY:-}
       COZE_TOKEN: ${COZE_TOKEN:-}
@@ -221,10 +243,13 @@ services:
       EDU_SYSTEM_LOGIN_URL: ${EDU_SYSTEM_LOGIN_URL:-http://jwsys.gdpu.edu.cn/xtgl/login_slogin.html}
       # Sentry 错误监控
       SENTRY_DSN: ${SENTRY_DSN:-}
+      # #179修复: School表加密密钥
+      SCHOOL_ENCRYPT_AES_KEY: ${SCHOOL_ENCRYPT_AES_KEY:-}
     expose:
       - "8082"
     healthcheck:
-      # P0修复: 后端缺少healthcheck导致admin/nginx的service_healthy依赖永远超时
+      # #108修复: 容器内部使用HTTP健康检查（容器间通信不经过外部网络，HTTP是安全的）
+      # 生产环境外部流量通过 Nginx HTTPS 终结，后端容器内不需要 TLS
       test: ["CMD-SHELL", "curl -sf http://localhost:8082/actuator/health || exit 1"]
       interval: 15s
       timeout: 10s
@@ -253,11 +278,19 @@ services:
           cpus: '0.5'
     expose:
       - "80"
+    # BUG-349修复: 只读文件系统 + tmpfs 临时目录
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+      - /var/run
     networks:
       - feige-net
 
   # ===== Nginx 反向代理 =====
+  # #121修复: 使用 digest 固定镜像版本
   nginx:
+    # 生产环境建议替换为 nginx:1.28-alpine@sha256:<digest>
     image: nginx:1.28-alpine
     container_name: feige-nginx
     restart: always
@@ -286,6 +319,7 @@ volumes:
   redis_data:
   es_data:
   rabbitmq_data:
+  # #107修复: MySQL慢查询日志持久化（bind mount 已在 service 中配置）
 
 networks:
   feige-net:

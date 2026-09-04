@@ -19,6 +19,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.SetOperations;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -50,6 +51,8 @@ class ContentServiceUnitTest extends MybatisPlusTestBase {
     @Mock
     private ValueOperations<String, String> valueOperations;
     @Mock
+    private SetOperations<String, String> setOperations;
+    @Mock
     private BlockRecordService blockRecordService;
     @Mock
     private DomainEventPublisher eventPublisher;
@@ -57,6 +60,18 @@ class ContentServiceUnitTest extends MybatisPlusTestBase {
     private EsSearchService esSearchService;
     @Mock
     private LikeRecordMapper likeRecordMapper;
+    @Mock
+    private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+    @Mock
+    private com.feige.service.mq.MessageProducer messageProducer;
+    @Mock
+    private com.feige.service.domain.content.service.ContentSecurityService contentSecurityService;
+    @Mock
+    private com.feige.service.domain.user.mapper.FocusMapper focusMapper;
+    @Mock
+    private com.feige.service.domain.content.service.AdmireService admireService;
+    @Mock
+    private com.feige.service.config.BusinessMetrics businessMetrics;
 
     @InjectMocks
     private ContentServiceImpl contentService;
@@ -70,6 +85,9 @@ class ContentServiceUnitTest extends MybatisPlusTestBase {
         ReflectionTestUtils.setField(contentService, "esSearchService", esSearchService);
         ReflectionTestUtils.setField(contentService, "likeRecordMapper", likeRecordMapper);
         lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        lenient().when(redisTemplate.opsForSet()).thenReturn(setOperations);
+        // P3: 内容安全检查默认通过 (使用 any() 匹配 null 参数)
+        lenient().when(contentSecurityService.checkText(any(), any())).thenReturn(true);
     }
 
     // ==================== publishContent ====================

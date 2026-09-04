@@ -55,7 +55,7 @@ export const businessComponents: ComponentConfig[] = [
   },
   {
     type: 'user-card', name: '用户卡片', icon: 'User', category: 'business', description: '用户信息展示',
-    defaultProps: { showAvatar: true, showNickname: true, showScore: true, showLevel: false, avatarSize: 48, level: 1, actionType: 'navigate', actionUrl: '/pages/user/index', marginTop: 0, marginBottom: 0, marginLeft: 12, marginRight: 12, paddingTop: 16, paddingBottom: 16, borderRadius: 0, bgColor: '#fff', borderColor: 'transparent', borderWidth: 0 },
+    defaultProps: { showAvatar: true, showNickname: true, showScore: true, showLevel: false, avatarSize: 48, level: 1, actionType: 'navigate', actionUrl: '/pages/mine/index', marginTop: 0, marginBottom: 0, marginLeft: 12, marginRight: 12, paddingTop: 16, paddingBottom: 16, borderRadius: 0, bgColor: '#fff', borderColor: 'transparent', borderWidth: 0 },
     propsConfig: [
       { key: 'showAvatar', label: '显示头像', type: 'switch', default: true, group: '显示' },
       { key: 'showNickname', label: '显示昵称', type: 'switch', default: true, group: '显示' },
@@ -63,7 +63,7 @@ export const businessComponents: ComponentConfig[] = [
       { key: 'showLevel', label: '显示等级', type: 'switch', default: false, group: '显示' },
       { key: 'avatarSize', label: '头像大小', type: 'slider', min: 32, max: 96, step: 4, default: 48, group: '样式' },
       { key: 'actionType', label: '点击行为', type: 'select', options: [{ label: '跳转页面', value: 'navigate' }, { label: '无', value: 'none' }], default: 'navigate', group: '交互' },
-      { key: 'actionUrl', label: '跳转路径', type: 'link-picker', default: '/pages/user/index', group: '交互' },
+      { key: 'actionUrl', label: '跳转路径', type: 'link-picker', default: '/pages/mine/index', group: '交互' },
       ...commonAdvancedProps,
     ],
   },
@@ -72,7 +72,7 @@ export const businessComponents: ComponentConfig[] = [
     defaultProps: { endTime: '', label: '距活动结束', bgColor: '#4f46e5', textColor: '#fff', fontSize: 16, marginTop: 0, marginBottom: 0, marginLeft: 12, marginRight: 12, paddingTop: 12, paddingBottom: 12, borderRadius: 8, borderColor: 'transparent', borderWidth: 0 },
     propsConfig: [
       { key: 'label', label: '标签文字', type: 'text', default: '距活动结束', group: '内容' },
-      { key: 'endTime', label: '结束时间', type: 'text', default: '', group: '内容' },
+      { key: 'endTime', label: '结束时间', type: 'datetime-picker', default: '', group: '内容' },
       { key: 'fontSize', label: '字号', type: 'slider', min: 10, max: 32, step: 1, default: 16, group: '样式' },
       { key: 'textColor', label: '文字色', type: 'color', default: '#fff', group: '样式' },
       ...commonAdvancedProps,

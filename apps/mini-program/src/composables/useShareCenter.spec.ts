@@ -20,7 +20,9 @@ const {
   mockGetImageInfo: vi.fn(),
   mockCreateCanvasContext: vi.fn(() => ({
     drawImage: vi.fn(),
-    draw: vi.fn(),
+    draw: vi.fn((_reserve: boolean, callback?: () => void) => {
+      callback?.()
+    }),
   })),
   mockCanvasToTempFilePath: vi.fn(),
   mockGetConfig: vi.fn(),
@@ -40,6 +42,10 @@ vi.mock('@/services/api', () => ({
   commonApi: {
     getConfig: mockGetConfig,
   },
+}))
+
+vi.mock('@/stores/auth', () => ({
+  useAuthStoreInjected: () => ({ schoolId: 1 }),
 }))
 
 // useShareCenter 内部有模块级 60s 配置缓存，为保证用例间隔离，

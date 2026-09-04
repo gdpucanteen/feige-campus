@@ -143,10 +143,39 @@ export interface PayRecord extends BaseEntity {
 export interface PageTemplate extends BaseEntity {
   id: string
   pageName: string
-  pageType: string
-  pageConfig: string
+  pageKey: string
+  pageType: number
+  schema?: string
   schoolId?: number
   status?: number
+  version?: number
+  draftVersionId?: string
+  publishedVersionId?: string
+  publishedAt?: string
+}
+
+export interface PageTemplateRevision extends BaseEntity {
+  templateId: string
+  revisionNo: number
+  schema: string
+  schemaHash: string
+  source: 'SAVE' | 'ROLLBACK' | 'MIGRATION' | string
+  validationState: 'VALID' | 'UNVERIFIED' | 'INVALID' | string
+  createdBy?: string
+  createdAt?: string
+}
+
+export interface PageTemplateDraftResult {
+  template: PageTemplate
+  revision: PageTemplateRevision
+}
+
+export interface PageTemplateReleaseResult {
+  releaseId: string
+  templateId: string
+  revisionId: string
+  version: number
+  state: 'PENDING' | 'SUCCEEDED' | 'FAILED' | string
 }
 
 // ============ 报名活动 ============

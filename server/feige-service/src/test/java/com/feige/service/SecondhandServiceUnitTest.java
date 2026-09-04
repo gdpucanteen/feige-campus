@@ -57,6 +57,9 @@ class SecondhandServiceUnitTest extends MybatisPlusTestBase {
     @Mock
     private PaymentCompensationService paymentCompensationService;
 
+    @Mock
+    private com.feige.service.config.BusinessMetrics businessMetrics;
+
     @InjectMocks
     private SecondhandServiceImpl secondhandService;
 

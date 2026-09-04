@@ -87,19 +87,21 @@ class PartyControllerTest {
     @Test
     @DisplayName("获取活动详情-存在应返回数据")
     void testDetail_found() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
         Party party = new Party();
         party.setId(1);
         when(partyService.getById(1)).thenReturn(party);
-        CommonResult<Party> result = controller.detail(1);
+        CommonResult<Party> result = controller.detail(1, request);
         assertEquals(200, result.getCode());
     }
 
     @Test
     @DisplayName("获取活动详情-不存在应抛出NOT_FOUND")
     void testDetail_notFound() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
         when(partyService.getById(999)).thenReturn(null);
         BusinessException ex = assertThrows(BusinessException.class,
-                () -> controller.detail(999));
+                () -> controller.detail(999, request));
         assertEquals(ErrorCode.NOT_FOUND.getCode(), ex.getCode());
         assertTrue(ex.getMessage().contains("活动不存在"));
     }
@@ -109,6 +111,7 @@ class PartyControllerTest {
     void testJoin_success() {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getAttribute("userId")).thenReturn("user001");
+        when(partyService.getById("1")).thenReturn(new Party());
         doNothing().when(partyService).joinParty("1", "user001");
         CommonResult<Void> result = controller.join("1", request);
         assertEquals(200, result.getCode());
@@ -119,6 +122,7 @@ class PartyControllerTest {
     void testLeave_success() {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getAttribute("userId")).thenReturn("user001");
+        when(partyService.getById("1")).thenReturn(new Party());
         doNothing().when(partyService).leaveParty("1", "user001");
         CommonResult<Void> result = controller.leave("1", request);
         assertEquals(200, result.getCode());
@@ -127,8 +131,9 @@ class PartyControllerTest {
     @Test
     @DisplayName("获取分类列表-正常应返回列表")
     void testKindList_success() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
         when(partyService.getKindList(1)).thenReturn(List.of(new PartyKind()));
-        CommonResult<List<PartyKind>> result = controller.kindList(1);
+        CommonResult<List<PartyKind>> result = controller.kindList(1, request);
         assertEquals(200, result.getCode());
         assertEquals(1, result.getData().size());
     }
@@ -136,8 +141,12 @@ class PartyControllerTest {
     @Test
     @DisplayName("获取参加人员列表-正常应返回列表")
     void testApplicants_success() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(partyService.getById("1")).thenReturn(new Party());
+        doNothing().when(partyService).checkCanViewApplicants("1", "user001");
         when(partyService.getJoinList("1")).thenReturn(List.of(new PartyJoin()));
-        CommonResult<List<PartyJoin>> result = controller.applicants("1");
+        CommonResult<List<PartyJoin>> result = controller.applicants("1", request);
         assertEquals(200, result.getCode());
     }
 
@@ -146,6 +155,7 @@ class PartyControllerTest {
     void testApprove_success() {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getAttribute("userId")).thenReturn("user001");
+        when(partyService.getById("1")).thenReturn(new Party());
         doNothing().when(partyService).updateJoinState("1", "user002", 2, "user001");
         CommonResult<Void> result = controller.approve("1", "user002", request);
         assertEquals(200, result.getCode());
@@ -156,6 +166,7 @@ class PartyControllerTest {
     void testReject_success() {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getAttribute("userId")).thenReturn("user001");
+        when(partyService.getById("1")).thenReturn(new Party());
         doNothing().when(partyService).updateJoinState("1", "user002", 0, "user001");
         CommonResult<Void> result = controller.reject("1", "user002", request);
         assertEquals(200, result.getCode());
@@ -166,6 +177,7 @@ class PartyControllerTest {
     void testUpdateStatus_success() {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getAttribute("userId")).thenReturn("user001");
+        when(partyService.getById("1")).thenReturn(new Party());
         doNothing().when(partyService).updatePartyStatus("1", 1, "user001");
         CommonResult<Void> result = controller.updateStatus("1", 1, request);
         assertEquals(200, result.getCode());
@@ -205,15 +217,19 @@ class PartyControllerTest {
         page.setRecords(List.of(new Party()));
         page.setTotal(1);
         when(partyService.search("篮球", null, 1, 1, 10)).thenReturn(page);
-        CommonResult<PageResult<Party>> result = controller.search("篮球", null, 1, 1, 10);
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        CommonResult<PageResult<Party>> result = controller.search("篮球", null, 1, 1, 10, request);
         assertEquals(200, result.getCode());
     }
 
     @Test
     @DisplayName("总参与人数-正常应返回数字")
     void testTotalPeople_success() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(1);
         when(partyService.totalPeople(1)).thenReturn(100);
-        CommonResult<Integer> result = controller.totalPeople(1);
+        CommonResult<Integer> result = controller.totalPeople(request);
         assertEquals(200, result.getCode());
         assertEquals(100, result.getData());
     }
@@ -281,15 +297,19 @@ class PartyControllerTest {
         page.setRecords(List.of());
         page.setTotal(0);
         when(partyService.search(null, null, null, 1, 10)).thenReturn(page);
-        CommonResult<PageResult<Party>> result = controller.search(null, null, null, 1, 10);
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        CommonResult<PageResult<Party>> result = controller.search(null, null, null, 1, 10, request);
         assertEquals(200, result.getCode());
     }
 
     @Test
     @DisplayName("总参与人数-schoolId为null应返回数据")
     void testTotalPeople_schoolIdNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(null);
         when(partyService.totalPeople(null)).thenReturn(0);
-        CommonResult<Integer> result = controller.totalPeople(null);
+        CommonResult<Integer> result = controller.totalPeople(request);
         assertEquals(200, result.getCode());
         assertEquals(0, result.getData());
     }
@@ -297,8 +317,9 @@ class PartyControllerTest {
     @Test
     @DisplayName("获取分类列表-schoolId为null应返回数据")
     void testKindList_schoolIdNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
         when(partyService.getKindList(null)).thenReturn(List.of());
-        CommonResult<List<PartyKind>> result = controller.kindList(null);
+        CommonResult<List<PartyKind>> result = controller.kindList(null, request);
         assertEquals(200, result.getCode());
     }
 }

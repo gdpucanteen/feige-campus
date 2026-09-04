@@ -211,10 +211,11 @@ class OperationControllerTest {
     @DisplayName("正常场景 - 获取用户课程列表")
     void testGetUserCourses_success() {
         when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(1);
         when(courseTableService.getCoursesByUserId("user001", 1))
                 .thenReturn(List.of(new CourseTable()));
 
-        CommonResult<?> result = operationController.getUserCourses(1, request);
+        CommonResult<?> result = operationController.getUserCourses(request);
 
         assertEquals(200, result.getCode());
     }
@@ -225,7 +226,7 @@ class OperationControllerTest {
         when(request.getAttribute("userId")).thenReturn(null);
 
         BusinessException ex = assertThrows(BusinessException.class,
-                () -> operationController.getUserCourses(1, request));
+                () -> operationController.getUserCourses(request));
         assertEquals(401, ex.getCode());
     }
 
@@ -282,9 +283,10 @@ class OperationControllerTest {
     @Test
     @DisplayName("正常场景 - 获取广告列表")
     void testGetAdvList_success() {
+        when(request.getAttribute("schoolId")).thenReturn(1);
         when(operationManagementService.getAdvList(1, null)).thenReturn(List.of(new Advertisement()));
 
-        CommonResult<?> result = operationController.getAdvList(1, null);
+        CommonResult<?> result = operationController.getAdvList(null, request);
 
         assertEquals(200, result.getCode());
     }
@@ -325,10 +327,11 @@ class OperationControllerTest {
     @Test
     @DisplayName("正常场景 - 获取操作记录")
     void testGetOperationRecords_success() {
+        when(request.getAttribute("schoolId")).thenReturn(1);
         when(operationManagementService.getOperationRecords(eq(1), eq(1), eq(10)))
                 .thenReturn(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>());
 
-        CommonResult<?> result = operationController.getOperationRecords(1, 1, 10);
+        CommonResult<?> result = operationController.getOperationRecords(1, 10, request);
 
         assertEquals(200, result.getCode());
     }
@@ -338,9 +341,10 @@ class OperationControllerTest {
     @Test
     @DisplayName("正常场景 - 获取信息卡列表")
     void testGetInfoCards_success() {
+        when(request.getAttribute("schoolId")).thenReturn(1);
         when(operationManagementService.getInfoCards(1, null)).thenReturn(List.of(new InfoCard()));
 
-        CommonResult<?> result = operationController.getInfoCards(1, null);
+        CommonResult<?> result = operationController.getInfoCards(null, request);
 
         assertEquals(200, result.getCode());
     }
@@ -350,8 +354,10 @@ class OperationControllerTest {
     void testCreateInfoCard_success() {
         InfoCard infoCard = new InfoCard();
         when(infoCardService.create(any(InfoCard.class))).thenReturn(infoCard);
+        OperationController.InfoCardDTO dto = new OperationController.InfoCardDTO();
+        dto.setTitle("信息卡");
 
-        CommonResult<?> result = operationController.createInfoCard(infoCard);
+        CommonResult<?> result = operationController.createInfoCard(dto);
 
         assertEquals(200, result.getCode());
         assertEquals("创建成功", result.getMessage());
@@ -361,8 +367,10 @@ class OperationControllerTest {
     @DisplayName("正常场景 - [Admin]更新信息卡")
     void testUpdateInfoCard_success() {
         doNothing().when(infoCardService).update(eq(1), any(InfoCard.class));
+        OperationController.InfoCardDTO dto = new OperationController.InfoCardDTO();
+        dto.setTitle("信息卡");
 
-        CommonResult<?> result = operationController.updateInfoCard(1, new InfoCard());
+        CommonResult<?> result = operationController.updateInfoCard(1, dto);
 
         assertEquals(200, result.getCode());
         assertEquals("更新成功", result.getMessage());
@@ -452,7 +460,12 @@ class OperationControllerTest {
         BbsConfig config = new BbsConfig();
         when(bbsConfigService.saveOrUpdateConfig(eq("key1"), eq("value1"), isNull(), isNull())).thenReturn(config);
 
-        CommonResult<?> result = operationController.configSave("key1", "value1", null, null);
+        OperationController.ConfigSaveRequest req = new OperationController.ConfigSaveRequest();
+        req.setConfigKey("key1");
+        req.setConfigValue("value1");
+        req.setSchoolId(null);
+        req.setDescription(null);
+        CommonResult<?> result = operationController.configSave(req);
 
         assertEquals(200, result.getCode());
         assertEquals("配置保存成功", result.getMessage());

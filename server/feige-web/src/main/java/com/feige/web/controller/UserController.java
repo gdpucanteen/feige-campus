@@ -19,10 +19,11 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.*;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 
@@ -54,6 +55,7 @@ public class UserController {
     private final BbsConfigService bbsConfigService;
     private final ContentService contentService;
     private final com.feige.service.domain.user.service.MinorProtectionService minorProtectionService;
+    private final StringRedisTemplate redisTemplate;
 
     // ==================== 用户资料 ====================
 
@@ -81,12 +83,29 @@ public class UserController {
         if (user == null) {
             return CommonResult.fail(ErrorCode.USER_NOT_FOUND, "用户不存在");
         }
+        // SEC-USER-CTL-03修复: 确保全部敏感字段已清空，防止 phone/openId/password 等泄露
+        user.setPhone(null);
+        user.setPhoneHash(null);
+        user.setOpenId(null);
+        user.setUnionId(null);
+        user.setPassword(null);
+        user.setIdCardUrl(null);
+        user.setLastIp(null);
+        user.setStuNum(null);
+        user.setInviter(null);
+        user.setEmail(null);
         // 修复Bug#27: 递增主页浏览量（原子操作）
         userService.incrementHomepageView(userId);
-        if (user.getHomepageView() == null) {
-            user.setHomepageView(0);
+        // 修复Bug#157: 浏览量从DB重新查询，避免返回滞后值
+        User refreshed = userService.getById(userId);
+        if (refreshed != null && refreshed.getHomepageView() != null) {
+            user.setHomepageView(refreshed.getHomepageView());
+        } else {
+            if (user.getHomepageView() == null) {
+                user.setHomepageView(0);
+            }
+            user.setHomepageView(user.getHomepageView() + 1);
         }
-        user.setHomepageView(user.getHomepageView() + 1);
         return CommonResult.ok(user);
     }
 
@@ -101,13 +120,39 @@ public class UserController {
 
         // 仅允许更新非敏感字段
         if (req.getNickName() != null) user.setNickName(req.getNickName());
-        if (req.getSex() != null) user.setSex(req.getSex());
+        if (req.getSex() != null) {
+            // 修复Bug#160: sex字段枚举校验 (0=未知, 1=男, 2=女)
+            if (req.getSex() < 0 || req.getSex() > 2) {
+                return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "性别值不合法");
+            }
+            user.setSex(req.getSex());
+        }
         if (req.getCity() != null) user.setCity(req.getCity());
-        if (req.getEmail() != null) user.setEmail(req.getEmail());
+        // SEC-USER-CTL-02修复: 邮箱格式校验
+        if (req.getEmail() != null) {
+            if (!req.getEmail().isEmpty() && !req.getEmail().matches("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")) {
+                return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "邮箱格式不正确");
+            }
+            user.setEmail(req.getEmail());
+        }
         if (req.getIntroduction() != null) user.setIntroduction(req.getIntroduction());
-        if (req.getHeadimgUrl() != null) user.setHeadimgUrl(req.getHeadimgUrl());
+        if (req.getHeadimgUrl() != null) {
+            // 修复Bug#159: headimgUrl URL格式校验，防止注入恶意链接
+            if (!req.getHeadimgUrl().isEmpty()
+                    && !req.getHeadimgUrl().matches("^https?://[A-Za-z0-9.-]+\\.[A-Za-z]{2,}.*$")) {
+                return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "头像URL格式不正确");
+            }
+            user.setHeadimgUrl(req.getHeadimgUrl());
+        }
         user.setUpdateTime(LocalDateTime.now());
         userService.updateById(user);
+
+        // 修复Bug#156: 更新后清除Redis缓存，下次查询从DB获取最新数据
+        try {
+            redisTemplate.delete("user:public:" + userId);
+        } catch (Exception e) {
+            log.warn("清除用户缓存失败: userId={}, err={}", userId, e.getMessage());
+        }
 
         // 清除敏感字段后返回（T2.5: 补全所有敏感字段，而非仅 password/phone/idCardUrl）
         user.setPassword(null);
@@ -148,21 +193,34 @@ public class UserController {
     }
 
     @Operation(summary = "获取关注列表")
+    // SEC-USER-CTL-01注释: 关注/粉丝列表是公开信息（与微博/抖音一致），
+    // 允许查看任意用户的关注列表。如需限制，可添加好友关系校验。
     @GetMapping("/following/{userId}")
     public CommonResult<Page<User>> getFollowingList(
             @PathVariable String userId,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize) {
-        return CommonResult.ok(focusService.getFollowingList(userId, page, pageSize));
+        Page<User> result = focusService.getFollowingList(userId, page, pageSize);
+        // 修复Bug#162: 确保返回列表中所有用户的敏感字段已清空
+        if (result.getRecords() != null) {
+            result.getRecords().forEach(UserController::sanitizeUserFields);
+        }
+        return CommonResult.ok(result);
     }
 
     @Operation(summary = "获取粉丝列表")
+    // SEC-USER-CTL-01注释: 同上，粉丝列表也是公开信息
     @GetMapping("/followers/{userId}")
     public CommonResult<Page<User>> getFollowerList(
             @PathVariable String userId,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize) {
-        return CommonResult.ok(focusService.getFollowerList(userId, page, pageSize));
+        Page<User> result = focusService.getFollowerList(userId, page, pageSize);
+        // 修复Bug#162: 确保返回列表中所有用户的敏感字段已清空
+        if (result.getRecords() != null) {
+            result.getRecords().forEach(UserController::sanitizeUserFields);
+        }
+        return CommonResult.ok(result);
     }
 
     @Operation(summary = "获取关注和粉丝计数")
@@ -181,6 +239,16 @@ public class UserController {
     public CommonResult<UserSchool> submitVerification(@Valid @RequestBody VerificationRequest req) {
         String userId = SecurityUtils.getCurrentUserId();
         Long schoolId = SecurityUtils.getCurrentSchoolId();
+
+        // 修复Bug#165: 防重复提交 — 检查已有认证记录状态，非"未提交"状态拒绝重复提交
+        UserSchool existing = userSchoolService.getMyVerification(userId);
+        if (existing != null && existing.getState() != null && existing.getState() == 1) {
+            return CommonResult.fail(ErrorCode.CONFLICT, "认证申请审核中，请勿重复提交");
+        }
+        if (existing != null && existing.getState() != null && existing.getState() == 2) {
+            return CommonResult.fail(ErrorCode.CONFLICT, "已通过认证，无需重复提交");
+        }
+
         UserSchool result = userSchoolService.submitVerification(
                 userId,
                 schoolId != null ? schoolId.intValue() : null,
@@ -221,11 +289,12 @@ public class UserController {
             throw new com.feige.common.exception.BusinessException(com.feige.common.result.ErrorCode.VALIDATION_ERROR, "验证码无效");
         }
 
-        // 验证码匹配，提交认证记录
+        // 修复Bug#164: 验证码不再混入学号字段，使用 null 作为学号
+        // 面对面认证不需要学号，仅凭验证码通过即可
         UserSchool result = userSchoolService.submitVerification(
                 userId,
                 schoolId != null ? schoolId.intValue() : null,
-                req.getCode(), // 验证码作为学号传入
+                null, // 修复Bug#164: 不再将验证码作为学号传入
                 req.getRealName(),
                 null
         );
@@ -327,18 +396,27 @@ public class UserController {
 
     @Data
     public static class UpdateProfileRequest {
+        @Size(max = 30, message = "昵称不能超过30字")
         private String nickName;
+        @Min(value = 0, message = "性别值不合法") @Max(value = 2, message = "性别值不合法")
         private Integer sex;
+        @Size(max = 100, message = "城市不能超过100字")
         private String city;
+        @Size(max = 100, message = "邮箱不能超过100字")
         private String email;
+        @Size(max = 200, message = "简介不能超过200字")
         private String introduction;
+        @Size(max = 500, message = "头像URL不能超过500字")
         private String headimgUrl;
     }
 
     @Data
     public static class VerificationRequest {
-        @NotBlank private String stuNum;
-        @NotBlank private String realName;
+        @NotBlank @Size(max = 50, message = "学号不能超过50字")
+        private String stuNum;
+        @NotBlank @Size(max = 50, message = "姓名不能超过50字")
+        private String realName;
+        @Size(max = 500, message = "身份证URL不能超过500字")
         private String idCardUrl;
     }
 
@@ -363,6 +441,23 @@ public class UserController {
     }
 
     public record FollowCountResponse(long followingCount, long followerCount) {}
+
+    /**
+     * 修复Bug#162: 统一清理用户敏感字段
+     */
+    private static void sanitizeUserFields(User user) {
+        if (user == null) return;
+        user.setPassword(null);
+        user.setPhone(null);
+        user.setPhoneHash(null);
+        user.setOpenId(null);
+        user.setUnionId(null);
+        user.setIdCardUrl(null);
+        user.setLastIp(null);
+        user.setStuNum(null);
+        user.setInviter(null);
+        user.setEmail(null);
+    }
 
     // ==================== K1: 成就徽章 & 数据统计 ====================
 

@@ -39,6 +39,10 @@ public class CommonApiController {
     private final BbsConfigService bbsConfigService;
     private final WeChatWorkService weChatWorkService;
 
+    // CURR-P1-5修复: 外部URL改为配置化管理，不再硬编码
+    @org.springframework.beans.factory.annotation.Value("${external.buildings-url:https://vr.nju.edu.cn/njuxqapi/getAllBuilding}")
+    private String externalBuildingsUrl;
+
     @Operation(summary = "全局搜索(帖子+板块)")
     @GetMapping("/search")
     @RateLimit(key = "ip", limit = 20, window = 60, name = "global-search")
@@ -101,7 +105,8 @@ public class CommonApiController {
     @Operation(summary = "获取前端配置(全部)")
     @GetMapping("/config")
     public CommonResult<Map<String, Object>> getConfigs(
-            @RequestParam(required = false) Long schoolId) {
+            @RequestParam(required = false) Long schoolId, HttpServletRequest request) {
+        schoolId = resolveSchoolId(schoolId, request);
         return CommonResult.ok(bbsConfigService.getAllConfigsForClient(schoolId));
     }
 
@@ -109,14 +114,16 @@ public class CommonApiController {
     @GetMapping("/config/{configKey}")
     public CommonResult<Object> getConfig(
             @PathVariable String configKey,
-            @RequestParam(required = false) Long schoolId) {
+            @RequestParam(required = false) Long schoolId, HttpServletRequest request) {
+        schoolId = resolveSchoolId(schoolId, request);
         return CommonResult.ok(bbsConfigService.getConfigValue(configKey, schoolId));
     }
 
     @Operation(summary = "维护模式状态")
     @GetMapping("/maintenance-status")
     public CommonResult<Map<String, Object>> getMaintenanceStatus(
-            @RequestParam(required = false) Long schoolId) {
+            @RequestParam(required = false) Long schoolId, HttpServletRequest request) {
+        schoolId = resolveSchoolId(schoolId, request);
         String value = bbsConfigService.getConfigValue("maintenance", schoolId);
         boolean isMaintenance = "true".equalsIgnoreCase(value) || "1".equals(value);
         Map<String, Object> result = new java.util.HashMap<>();
@@ -131,7 +138,8 @@ public class CommonApiController {
     @GetMapping("/privacy-policy")
     @RateLimit(key = "ip", limit = 30, window = 60, name = "privacy-policy")
     public CommonResult<Map<String, Object>> getPrivacyPolicy(
-            @RequestParam(required = false) Long schoolId) {
+            @RequestParam(required = false) Long schoolId, HttpServletRequest request) {
+        schoolId = resolveSchoolId(schoolId, request);
         // T2.6: 隐私政策通过 BbsConfig 管理，configKey: privacy_policy_version / privacy_policy_text
         String version = bbsConfigService.getConfigValue("privacy_policy_version", schoolId);
         String policyText = bbsConfigService.getConfigValue("privacy_policy_text", schoolId);
@@ -179,7 +187,8 @@ public class CommonApiController {
     @GetMapping("/admin/configs")
     @PreAuthorize("hasRole('ADMIN')")
     public CommonResult<List<BbsConfig>> adminConfigs(
-            @RequestParam(required = false) Long schoolId) {
+            @RequestParam(required = false) Long schoolId, HttpServletRequest request) {
+        schoolId = resolveSchoolId(schoolId, request);
         return CommonResult.ok(bbsConfigService.getConfigsBySchool(schoolId));
     }
 
@@ -189,7 +198,8 @@ public class CommonApiController {
     @PreAuthorize("hasRole('ADMIN')")
     public CommonResult<BbsConfig> adminGetConfig(
             @PathVariable String configKey,
-            @RequestParam(required = false) Long schoolId) {
+            @RequestParam(required = false) Long schoolId, HttpServletRequest request) {
+        schoolId = resolveSchoolId(schoolId, request);
         BbsConfig config = bbsConfigService.getConfig(configKey, schoolId);
         return CommonResult.ok(config);
     }
@@ -201,8 +211,9 @@ public class CommonApiController {
     // P1-架构5修复: 改用 @RequestBody 接收 configValue，支持长 JSON 字符串
     public CommonResult<BbsConfig> adminSaveConfig(
             @PathVariable String configKey,
-            @RequestBody ConfigSaveRequest req) {
-        BbsConfig result = bbsConfigService.saveOrUpdateConfig(configKey, req.getConfigValue(), req.getSchoolId(), req.getDescription());
+            @RequestBody ConfigSaveRequest req, HttpServletRequest request) {
+        Long schoolId = resolveSchoolId(req.getSchoolId(), request);
+        BbsConfig result = bbsConfigService.saveOrUpdateConfig(configKey, req.getConfigValue(), schoolId, req.getDescription());
         return CommonResult.ok(result, "配置保存成功");
     }
 
@@ -212,7 +223,8 @@ public class CommonApiController {
     @RateLimit(key = "user", limit = 10, window = 60, name = "admin-delete-config")
     public CommonResult<Void> adminDeleteConfig(
             @PathVariable String configKey,
-            @RequestParam(required = false) Long schoolId) {
+            @RequestParam(required = false) Long schoolId, HttpServletRequest request) {
+        schoolId = resolveSchoolId(schoolId, request);
         BbsConfig config = bbsConfigService.getConfig(configKey, schoolId);
         if (config != null) {
             bbsConfigService.removeById(config.getId());
@@ -252,9 +264,10 @@ public class CommonApiController {
     @RateLimit(key = "ip", limit = 10, window = 60, name = "buildings")
     public CommonResult<Object> getBuildings() {
         try {
+            // CURR-P1-5修复: 使用配置化的URL，不再硬编码
             Object result = org.springframework.web.client.RestClient.builder().build()
                     .get()
-                    .uri("https://vr.nju.edu.cn/njuxqapi/getAllBuilding")
+                    .uri(externalBuildingsUrl)
                     .retrieve()
                     .body(Object.class);
             return CommonResult.ok(result);
@@ -270,9 +283,10 @@ public class CommonApiController {
     @GetMapping("/multi-adv")
     @RateLimit(key = "ip", limit = 30, window = 60, name = "multi-adv")
     public CommonResult<Object> getMultiAdvConfig(
-            @RequestParam(required = false) Long schoolId) {
+            @RequestParam(required = false) Long schoolId, HttpServletRequest request) {
         // 多业务广告通过 BbsConfig 管理，配置键: multi_adv_config
-        return CommonResult.ok(bbsConfigService.getConfigAsMap("multi_adv_config", schoolId));
+            schoolId = resolveSchoolId(schoolId, request);
+            return CommonResult.ok(bbsConfigService.getConfigAsMap("multi_adv_config", schoolId));
     }
 
     // ============ P1-架构5: 配置保存 DTO ============
@@ -281,5 +295,13 @@ public class CommonApiController {
         private String configValue;
         private Long schoolId;
         private String description;
+    }
+
+    private Long resolveSchoolId(Long requested, HttpServletRequest request) {
+        Object jwtSchoolId = request.getAttribute("schoolId");
+        if (jwtSchoolId instanceof Number number) {
+            return number.longValue();
+        }
+        return requested;
     }
 }

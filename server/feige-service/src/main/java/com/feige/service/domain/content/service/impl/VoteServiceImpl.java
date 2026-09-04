@@ -79,14 +79,59 @@ public class VoteServiceImpl extends ServiceImpl<VoteMapper, Vote> implements Vo
                 }
                 throw e;
             }
+            // Bug #153修复: 注册事务同步回调，如果事务在提交前回滚则回滚Redis操作
+            // 原问题：@Transactional只能回滚DB，Redis操作不在事务管理范围内
+            // 如果事务在DB更新后回滚（如上层方法抛异常），Redis中用户已被标记为已投票，导致永久无法投票
+            final String fVoteKey = voteKey;
+            final String fContentVoteKey = vote.getIsMultiple() == 0
+                    ? "feige:vote:content:" + vote.getContentId() : null;
+            final String fUserId = userId;
+            final int fIsMultiple = vote.getIsMultiple();
+            // 直接调用服务（例如异步消费或单元测试）可能没有事务同步上下文；
+            // 此时 DB 失败已在上方即时回滚，不能再调用 registerSynchronization 触发 IllegalStateException。
+            if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+                org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                        new org.springframework.transaction.support.TransactionSynchronization() {
+                            @Override
+                            public void afterCompletion(int status) {
+                                if (status == STATUS_ROLLED_BACK) {
+                                    try {
+                                        redisTemplate.opsForSet().remove(fVoteKey, fUserId);
+                                        if (fIsMultiple == 0 && fContentVoteKey != null) {
+                                            redisTemplate.opsForSet().remove(fContentVoteKey, fUserId);
+                                        }
+                                        log.info("事务回滚，已回滚Redis投票记录: voteId={}, userId={}", voteId, fUserId);
+                                    } catch (Exception ex) {
+                                        log.error("回滚Redis投票记录失败: voteId={}, userId={}", voteId, fUserId, ex);
+                                    }
+                                }
+                            }
+                        });
+            }
         }
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Vote createVote(String contentId, int isMultiple, String optionText, int deadlineDays) {
+        // Bug #152: createVote完整参数校验
+        if (contentId == null || contentId.isEmpty()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "帖子ID不能为空");
+        }
+        if (optionText == null || optionText.trim().isEmpty()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "投票选项文本不能为空");
+        }
+        if (optionText.length() > 500) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "投票选项文本过长");
+        }
+        if (isMultiple != 0 && isMultiple != 1) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "投票类型参数无效");
+        }
+        if (deadlineDays < 0 || deadlineDays > 365) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "投票截止天数应在0-365天之间");
+        }
         Vote vote = new Vote();
-        vote.setVoteId(IdUtils.generateId());
+        vote.setVoteId(IdUtils.generateOrderedId());
         vote.setContentId(contentId);
         vote.setIsMultiple(isMultiple);
         vote.setTicketNum(0);

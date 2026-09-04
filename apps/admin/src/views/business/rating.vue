@@ -1,100 +1,135 @@
-﻿﻿<template>
+﻿<script setup lang="ts">
+import { ref, onMounted } from 'vue'
+import { Refresh } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { ratingApi } from '@/api'
+import type { TableRecord } from '@/api'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+const loading = ref(false)
+const tableData = ref<TableRecord[]>([])
+const page = ref(1)
+const pageSize = ref(20)
+const total = ref(0)
+const keyword = ref('')
+const categoryId = ref<number | undefined>(undefined)
+const categories = ref<TableRecord[]>([])
+
+// 评分详情弹窗
+const scoreDialogVisible = ref(false)
+const scoreLoading = ref(false)
+const scoreList = ref<TableRecord[]>([])
+const currentObjectId = ref('')
+
+const handleFilter = () => { page.value = 1; loadData() }
+
+async function loadData() {
+  loading.value = true
+  try {
+    // ADMIN-RATING-01修复: 使用服务端分页，不再全量加载
+    const res = await ratingApi.objectList({
+      schoolId: 0,
+      categoryId: categoryId.value,
+      keyword: keyword.value || undefined,
+      page: page.value,
+      pageSize: pageSize.value,
+    }) as unknown as { list?: TableRecord[]; total?: number } | null
+
+    tableData.value = Array.isArray(res?.list) ? res!.list : []
+    total.value = (typeof res?.total === 'number' ? res!.total : tableData.value.length) || 0
+  } catch {
+    ElMessage.error(t('加载失败'))
+    tableData.value = []
+  } finally {
+    loading.value = false
+  }
+}
+
+const loadCategories = async () => {
+  try {
+    const res = await ratingApi.categoryList(0) as unknown
+    categories.value = Array.isArray(res) ? res as TableRecord[] : []
+  } catch {
+    categories.value = []
+  }
+}
+
+const viewScores = (row: TableRecord) => {
+  currentObjectId.value = String(row.objectId || row.id || '')
+  scoreDialogVisible.value = true
+}
+
+const loadScores = async () => {
+  if (!currentObjectId.value) return
+  scoreLoading.value = true
+  try {
+    const res = await ratingApi.scoreList(Number(currentObjectId.value)) as unknown
+    scoreList.value = Array.isArray(res) ? res as TableRecord[] : []
+  } catch {
+    ElMessage.error(t('加载评分详情失败'))
+    scoreList.value = []
+  } finally {
+    scoreLoading.value = false
+  }
+}
+
+const formatScore = (val: unknown): string => {
+  const n = Number(val)
+  return isNaN(n) ? '-' : n.toFixed(1)
+}
+
+const scoreTagType = (val: unknown): 'success' | 'warning' | 'info' | 'danger' => {
+  const n = Number(val)
+  if (isNaN(n)) return 'info'
+  if (n >= 4) return 'success'
+  if (n >= 3) return 'warning'
+  if (n > 0) return 'danger'
+  return 'info'
+}
+
+onMounted(() => {
+  loadCategories()
+  loadData()
+})
+</script>
+
+<template>
   <div>
     <div class="page-header">
       <h2>{{ t('评分管理') }}</h2>
-      <el-button
-        :icon="Refresh"
-        @click="loadData"
-      >{{ t('刷新') }}</el-button>
+      <el-button :icon="Refresh" @click="loadData">{{ t('刷新') }}</el-button>
     </div>
-    <el-form
-      :inline="true"
-      style="margin-bottom: 12px"
-    >
-      <el-form-item :label="t('学校')">
-        <el-input-number
-          v-model="schoolId"
-          :min="1"
-          @change="handleFilter"
-        />
-      </el-form-item>
-      <el-form-item :label="t('分类')">
-        <el-select
-          v-model="categoryId"
-          clearable
-          :placeholder="t('全部分类')"
-          style="width: 160px"
-          @change="handleFilter"
-        >
-          <el-option
-            v-for="cat in categories"
-            :key="cat.id"
-            :label="cat.name"
-            :value="cat.id"
-          />
-        </el-select>
-      </el-form-item>
-      <el-form-item :label="t('关键词')">
-        <el-input
-          v-model="keyword"
-          clearable
-          :placeholder="t('搜索')"
-          style="width: 160px"
-          @clear="loadData"
-          @keyup.enter="loadData"
-        />
-      </el-form-item>
-    </el-form>
-    <el-table
-      v-loading="loading"
-      :data="tableData"
-      stripe
-      border
-    >
-      <el-table-column
-        prop="name"
-        :label="t('名称')"
-        min-width="180"
-        show-overflow-tooltip
-      />
-      <el-table-column
-        prop="categoryName"
-        :label="t('分类')"
-        width="120"
-      />
-      <el-table-column
-        prop="avgScore"
-        :label="t('平均分')"
-        width="100"
-      >
+
+    <!-- 筛选 -->
+    <div class="filter-bar">
+      <el-select v-model="categoryId" :placeholder="t('选择分类')" clearable style="width: 200px" @change="handleFilter">
+        <el-option v-for="cat in categories" :key="cat.categoryId" :label="cat?.name ?? t('未知')" :value="cat.categoryId" />
+      </el-select>
+      <el-input v-model="keyword" :placeholder="t('搜索评分对象')" clearable style="width: 260px" @keyup.enter="handleFilter" />
+      <el-button type="primary" @click="handleFilter">{{ t('查询') }}</el-button>
+    </div>
+
+    <!-- 评分对象表格 -->
+    <el-table v-loading="loading" :data="tableData" stripe border>
+      <el-table-column prop="objectName" :label="t('对象名称')" min-width="180" show-overflow-tooltip />
+      <el-table-column prop="categoryName" :label="t('分类')" width="140" show-overflow-tooltip />
+      <el-table-column prop="averageScore" :label="t('平均分')" width="100">
         <template #default="{ row }">
-          <el-tag type="warning">
-            {{ (row.avgScore || 0).toFixed(1) }}
-          </el-tag>
+          <el-tag :type="scoreTagType(row.averageScore)">{{ formatScore(row.averageScore) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column
-        prop="scoreCount"
-        :label="t('评分数')"
-        width="100"
-      />
-      <el-table-column
-        prop="state"
-        :label="t('状态')"
-        width="80"
-      >
+      <el-table-column prop="ratingCount" :label="t('评分人数')" width="100" />
+      <el-table-column prop="likeCount" :label="t('点赞数')" width="100" />
+      <el-table-column prop="createTime" :label="t('创建时间')" width="180" show-overflow-tooltip />
+      <el-table-column :label="t('操作')" width="160" fixed="right">
         <template #default="{ row }">
-          <el-tag :type="row.state === 0 ? 'success' : 'danger'">
-            {{ row.state === 0 ? t('正常') : t('禁用') }}
-          </el-tag>
+          <el-button size="small" @click="viewScores(row)">{{ t('查看评分') }}</el-button>
         </template>
       </el-table-column>
     </el-table>
-    <el-empty
-      v-if="!loading && tableData.length === 0"
-      :description="t('暂无评分数据')"
-    />
-    <!-- ADMIN-RATING-01修复: 改为服务端分页 -->
+
+    <!-- 分页 -->
     <el-pagination
       v-model:current-page="page"
       v-model:page-size="pageSize"
@@ -102,58 +137,42 @@
       :page-sizes="[10, 20, 50]"
       layout="total, sizes, prev, pager, next"
       style="margin-top: 16px; justify-content: flex-end"
+      @size-change="handleFilter"
       @current-change="loadData"
-      @size-change="handlePageSizeChange"
     />
+    <el-empty v-if="!loading && tableData.length === 0" :description="t('暂无评分对象')" />
+
+    <!-- 评分详情弹窗 -->
+    <el-dialog v-model="scoreDialogVisible" :title="t('评分详情')" width="700px" @open="loadScores">
+      <el-table v-loading="scoreLoading" :data="scoreList" stripe max-height="400">
+        <el-table-column prop="userId" :label="t('用户ID')" width="140" show-overflow-tooltip />
+        <el-table-column prop="score" :label="t('评分')" width="80">
+          <template #default="{ row }">
+            <el-rate v-model="row.score" disabled />
+          </template>
+        </el-table-column>
+        <el-table-column prop="comment" :label="t('评论')" min-width="200" show-overflow-tooltip />
+        <el-table-column prop="likeCount" :label="t('点赞')" width="80" />
+        <el-table-column prop="createTime" :label="t('时间')" width="180" show-overflow-tooltip />
+      </el-table>
+    </el-dialog>
   </div>
 </template>
-<script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { Refresh } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
-import { ratingApi } from '@/api'
-import type { TableRecord } from '@/api'
-import { useI18n } from 'vue-i18n'
-// P2: 使用 Store 替代直接读 localStorage
-import { useAuthStore } from '@/stores'
 
-const { t } = useI18n()
-// P2: 从 Store 获取 schoolId，替代直接读 localStorage
-const authStore = useAuthStore()
-const loading = ref(false)
-const tableData = ref<TableRecord[]>([])
-const total = ref(0)
-const page = ref(1)
-const pageSize = ref(20)
-const schoolId = ref(authStore.schoolId || 1)
-const categoryId = ref<number | undefined>(undefined)
-const keyword = ref('')
-const categories = ref<TableRecord[]>([])
-
-// P1修复: 筛选/页大小变化时重置到第一页
-const handleFilter = () => { page.value = 1; loadData() }
-const handlePageSizeChange = () => { page.value = 1; loadData() }
-
-const loadData = async () => {
-  loading.value = true
-  try {
-    // 先加载分类
-    if (categories.value.length === 0) {
-      categories.value = (await ratingApi.categoryList(schoolId.value)) as TableRecord[] || []
-    }
-    const res = await ratingApi.objectList({ schoolId: schoolId.value, categoryId: categoryId.value, keyword: keyword.value || undefined, page: page.value, pageSize: pageSize.value })
-    const data = res as { list: TableRecord[]; total: number } | TableRecord[]
-    // 兼容旧版返回数组格式
-    if (Array.isArray(data)) {
-      tableData.value = data
-      total.value = data.length
-    } else {
-      tableData.value = data.list || []
-      total.value = data.total || 0
-    }
-  } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
+<style scoped>
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 16px;
 }
-
-onMounted(loadData)
-</script>
-<style scoped>.page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; } .page-header h2 { font-size: 20px; font-weight: 600; }</style>
+.page-header h2 {
+  font-size: 20px;
+  font-weight: 600;
+}
+.filter-bar {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+</style>

@@ -27,7 +27,7 @@ public class InformServiceImpl extends ServiceImpl<InformMapper, Inform> impleme
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void submitInform(Inform inform) {
-        inform.setInformId(IdUtils.generateId());
+        inform.setInformId(IdUtils.generateOrderedId());
         inform.setState(0); // 待处理
         inform.setCreateTime(LocalDateTime.now());
         inform.setUpdateTime(LocalDateTime.now());

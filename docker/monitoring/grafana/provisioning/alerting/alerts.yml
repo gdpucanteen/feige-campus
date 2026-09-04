@@ -555,3 +555,276 @@ groups:
           severity: warning
           team: backend
         isPaused: false
+
+      # ===== 告警 15: 黑盒探针失败 (P3新增) =====
+      - title: "端点不可达"
+        uid: alert-blackbox-down
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'probe_success'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params:
+                      - 1
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 2m
+        annotations:
+          summary: "端点不可达: {{ $labels.instance }}"
+          description: "目标 {{ $labels.instance }} ({{ $labels.probe_type }}) 连续 2 分钟不可达。"
+        labels:
+          severity: critical
+          team: ops
+        isPaused: false
+
+      # ===== 告警 16: SSL 证书即将过期 (P3新增) =====
+      - title: "SSL 证书即将过期"
+        uid: alert-ssl-expiring
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'probe_ssl_earliest_cert_expiry - time()'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params:
+                      - 1209600
+        noDataState: NoData
+        execErrState: Error
+        for: 1h
+        annotations:
+          summary: "SSL 证书即将过期: {{ $labels.instance }}"
+          description: "证书将在 {{ $values.A | humanizeDuration }} 后过期，请及时续期。"
+        labels:
+          severity: warning
+          team: ops
+        isPaused: false
+
+      # ===== 告警 17: ERROR 日志突增 (P3新增, Loki) =====
+      - title: "ERROR 日志突增"
+        uid: alert-loki-error-spike
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: loki
+            model:
+              expr: 'sum(count_over_time({app="feige-campus", level="ERROR"}[5m]))'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 10
+        noDataState: NoData
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "ERROR 日志在 5 分钟内超过 10 条"
+          description: "近5分钟 ERROR 日志数: {{ $values.A }}，阈值 10。请检查日志排查问题。"
+        labels:
+          severity: critical
+          team: backend
+        isPaused: false
+
+      # ===== 告警 18: WARN 日志大量堆积 (P3新增, Loki) =====
+      - title: "WARN 日志大量堆积"
+        uid: alert-loki-warn-flood
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: loki
+            model:
+              expr: 'sum(count_over_time({app="feige-campus", level="WARN"}[10m]))'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 100
+        noDataState: NoData
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "WARN 日志在 10 分钟内超过 100 条"
+          description: "近10分钟 WARN 日志数: {{ $values.A }}，阈值 100。可能存在潜在问题。"
+        labels:
+          severity: warning
+          team: backend
+        isPaused: false
+
+      # ===== 告警 19: 异常退出/Stacktrace (P3新增, Loki) =====
+      - title: "检测到异常 StackTrace"
+        uid: alert-loki-stacktrace
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: loki
+            model:
+              expr: 'sum(count_over_time({app="feige-campus"} |= "Exception" | regexp "(?i)(NullPointer|OutOfMemory|StackOverflow|ClassNotFound|IllegalState|ConcurrentModification)"[5m]))'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0
+        noDataState: NoData
+        execErrState: Error
+        for: 1m
+        annotations:
+          summary: "检测到 Java 异常 StackTrace"
+          description: "近5分钟检测到 {{ $values.A }} 条包含严重异常类型的日志 (NPE/OOM/SOF/CNF/ISE/CME)。"
+        labels:
+          severity: critical
+          team: backend
+        isPaused: false
+
+      # ===== 告警 20: 数据库连接异常 (P3新增, Loki) =====
+      - title: "数据库连接异常日志"
+        uid: alert-loki-db-error
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: loki
+            model:
+              expr: 'sum(count_over_time({app="feige-campus"} |= "HikariPool" |~ "(?i)(Connection.*not available|timeout|deadlock|too many connections)"[5m]))'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 3
+        noDataState: NoData
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "HikariCP 数据库连接池异常"
+          description: "近5分钟检测到 {{ $values.A }} 条数据库连接相关错误日志。"
+        labels:
+          severity: warning
+          team: backend
+        isPaused: false
+
+      # ===== 告警 21: OOM 内存溢出风险 (P3新增, Loki) =====
+      - title: "OOM 内存溢出风险"
+        uid: alert-loki-oom
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: loki
+            model:
+              expr: 'sum(count_over_time({app="feige-campus"} |~ "(?i)(OutOfMemoryError|heap space|GC overhead|Direct buffer memory)"[5m]))'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0
+        noDataState: NoData
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: "检测到 OOM 内存溢出错误"
+          description: "近5分钟检测到 {{ $values.A }} 条 OOM 相关日志，可能需要扩容或排查内存泄漏。"
+        labels:
+          severity: critical
+          team: backend
+        isPaused: false

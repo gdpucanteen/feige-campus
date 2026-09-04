@@ -92,7 +92,7 @@ class UncoveredServiceImplTest extends MybatisPlusTestBase {
         void updateAnnouncement_notFound_throws() {
             when(announcementMapper.selectById("nonexistent")).thenReturn(null);
             Announcement ann = new Announcement();
-            assertThrows(BusinessException.class, () -> announcementService.updateAnnouncement("nonexistent", ann));
+            assertThrows(BusinessException.class, () -> announcementService.updateAnnouncement("nonexistent", ann, null));
         }
 
         @Test
@@ -102,48 +102,51 @@ class UncoveredServiceImplTest extends MybatisPlusTestBase {
             existing.setId("ann001");
             existing.setState(1);
             when(announcementMapper.selectById("ann001")).thenReturn(existing);
-            when(announcementMapper.updateById(any(Announcement.class))).thenReturn(1);
+            when(announcementMapper.update(any(), any())).thenReturn(1);
 
             Announcement update = new Announcement();
             update.setTitle("更新标题");
-            announcementService.updateAnnouncement("ann001", update);
-            assertEquals(1, update.getState());
-            assertEquals("ann001", update.getId());
+            announcementService.updateAnnouncement("ann001", update, null);
+            verify(announcementMapper).update(isNull(), any());
         }
 
         @Test
         @DisplayName("publish-正常发布")
         void publish_normal() {
             when(announcementMapper.update(any(), any())).thenReturn(1);
-            assertDoesNotThrow(() -> announcementService.publish("ann001"));
+            when(announcementMapper.selectById("ann001")).thenReturn(new Announcement().setId("ann001").setState(0));
+            assertDoesNotThrow(() -> announcementService.publish("ann001", null));
         }
 
         @Test
         @DisplayName("publish-非草稿状态发布失败抛出异常")
         void publish_notDraft_throws() {
             when(announcementMapper.update(any(), any())).thenReturn(0);
-            assertThrows(BusinessException.class, () -> announcementService.publish("ann001"));
+            when(announcementMapper.selectById("ann001")).thenReturn(new Announcement().setId("ann001").setState(0));
+            assertThrows(BusinessException.class, () -> announcementService.publish("ann001", null));
         }
 
         @Test
         @DisplayName("unpublish-正常下架")
         void unpublish_normal() {
             when(announcementMapper.update(any(), any())).thenReturn(1);
-            assertDoesNotThrow(() -> announcementService.unpublish("ann001"));
+            when(announcementMapper.selectById("ann001")).thenReturn(new Announcement().setId("ann001").setState(1));
+            assertDoesNotThrow(() -> announcementService.unpublish("ann001", null));
         }
 
         @Test
         @DisplayName("unpublish-非发布状态下架失败抛出异常")
         void unpublish_notPublished_throws() {
             when(announcementMapper.update(any(), any())).thenReturn(0);
-            assertThrows(BusinessException.class, () -> announcementService.unpublish("ann001"));
+            when(announcementMapper.selectById("ann001")).thenReturn(new Announcement().setId("ann001").setState(0));
+            assertThrows(BusinessException.class, () -> announcementService.unpublish("ann001", null));
         }
 
         @Test
         @DisplayName("deleteAnnouncement-公告不存在抛出异常")
         void deleteAnnouncement_notFound_throws() {
             when(announcementMapper.selectById("nonexistent")).thenReturn(null);
-            assertThrows(BusinessException.class, () -> announcementService.deleteAnnouncement("nonexistent"));
+            assertThrows(BusinessException.class, () -> announcementService.deleteAnnouncement("nonexistent", "user001", false, null));
         }
 
         @Test
@@ -151,10 +154,11 @@ class UncoveredServiceImplTest extends MybatisPlusTestBase {
         void deleteAnnouncement_normal() {
             Announcement existing = new Announcement();
             existing.setId("ann001");
+            existing.setCreateBy("user001");
             when(announcementMapper.selectById("ann001")).thenReturn(existing);
             when(announcementMapper.deleteById("ann001")).thenReturn(1);
 
-            assertDoesNotThrow(() -> announcementService.deleteAnnouncement("ann001"));
+            assertDoesNotThrow(() -> announcementService.deleteAnnouncement("ann001", "user001", false, null));
         }
 
         @Test
@@ -163,7 +167,7 @@ class UncoveredServiceImplTest extends MybatisPlusTestBase {
             Page<Announcement> mockPage = new Page<>(1, 10);
             when(announcementMapper.selectPage(any(), any())).thenReturn(mockPage);
 
-            Page<Announcement> result = announcementService.pageAnnouncements(1, 10, 1, 0);
+            Page<Announcement> result = announcementService.pageAnnouncements(1, 10, 1, 0, null);
             assertNotNull(result);
         }
 
@@ -214,7 +218,7 @@ class UncoveredServiceImplTest extends MybatisPlusTestBase {
             pt.setPageKey("home");
             when(pageTemplateMapper.selectList(any())).thenReturn(List.of(pt));
 
-            List<PageTemplate> result = pageTemplateService.listAll();
+            List<PageTemplate> result = pageTemplateService.listAll(null);
             assertNotNull(result);
             assertEquals(1, result.size());
         }
@@ -226,7 +230,7 @@ class UncoveredServiceImplTest extends MybatisPlusTestBase {
             pt.setId(1L);
             when(pageTemplateMapper.selectById(1L)).thenReturn(pt);
 
-            PageTemplate result = pageTemplateService.getPageById(1L);
+            PageTemplate result = pageTemplateService.getPageById(1L, null);
             assertNotNull(result);
             assertEquals(1L, result.getId());
         }
@@ -235,7 +239,7 @@ class UncoveredServiceImplTest extends MybatisPlusTestBase {
         @DisplayName("getPageById-不存在返回null")
         void getPageById_notFound() {
             when(pageTemplateMapper.selectById(999L)).thenReturn(null);
-            assertNull(pageTemplateService.getPageById(999L));
+            assertNull(pageTemplateService.getPageById(999L, null));
         }
 
         @Test
@@ -268,10 +272,10 @@ class UncoveredServiceImplTest extends MybatisPlusTestBase {
         @DisplayName("getPublishedByKey-Redis缓存命中")
         void getPublishedByKey_cacheHit() {
             String json = "{\"id\":1,\"pageKey\":\"home\",\"status\":1,\"schema\":\"{}\"}";
-            when(valueOperations.get("page:template:home:current_version")).thenReturn("1234567890");
-            when(valueOperations.get("page:template:home:v1234567890")).thenReturn(json);
+            when(valueOperations.get("page:template:0:home:current_version")).thenReturn("1234567890");
+            when(valueOperations.get("page:template:0:home:v1234567890")).thenReturn(json);
 
-            PageTemplate result = pageTemplateService.getPublishedByKey("home");
+            PageTemplate result = pageTemplateService.getPublishedByKey("home", null);
             assertNotNull(result);
             assertEquals("home", result.getPageKey());
         }
@@ -288,7 +292,7 @@ class UncoveredServiceImplTest extends MybatisPlusTestBase {
             pt.setUpdateTime(LocalDateTime.now());
             when(pageTemplateMapper.selectOne(any(), anyBoolean())).thenReturn(pt);
 
-            PageTemplate result = pageTemplateService.getPublishedByKey("home");
+            PageTemplate result = pageTemplateService.getPublishedByKey("home", null);
             assertNotNull(result);
         }
 
@@ -298,7 +302,7 @@ class UncoveredServiceImplTest extends MybatisPlusTestBase {
             when(valueOperations.get(anyString())).thenReturn(null);
             when(pageTemplateMapper.selectOne(any(), anyBoolean())).thenReturn(null);
 
-            assertNull(pageTemplateService.getPublishedByKey("nonexistent"));
+            assertNull(pageTemplateService.getPublishedByKey("nonexistent", null));
         }
 
         @Test
@@ -314,7 +318,7 @@ class UncoveredServiceImplTest extends MybatisPlusTestBase {
             pt.setUpdateTime(LocalDateTime.now());
             when(pageTemplateMapper.selectOne(any(), anyBoolean())).thenReturn(pt);
 
-            PageTemplate result = pageTemplateService.getPublishedByKey("home");
+            PageTemplate result = pageTemplateService.getPublishedByKey("home", null);
             assertNotNull(result);
         }
 
@@ -331,7 +335,7 @@ class UncoveredServiceImplTest extends MybatisPlusTestBase {
             // 激活事务同步以支持 TransactionSynchronizationManager
             org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
             try {
-                pageTemplateService.deleteById(1L);
+                pageTemplateService.deleteById(1L, null);
                 verify(pageTemplateMapper).deleteById(1L);
             } finally {
                 org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
@@ -344,7 +348,7 @@ class UncoveredServiceImplTest extends MybatisPlusTestBase {
             when(pageTemplateMapper.selectById(999L)).thenReturn(null);
             when(pageTemplateMapper.deleteById(999L)).thenReturn(0);
 
-            assertDoesNotThrow(() -> pageTemplateService.deleteById(999L));
+            assertDoesNotThrow(() -> pageTemplateService.deleteById(999L, null));
         }
 
         @Test
@@ -357,7 +361,7 @@ class UncoveredServiceImplTest extends MybatisPlusTestBase {
             when(pageTemplateMapper.selectById(1L)).thenReturn(pt);
             when(pageTemplateMapper.deleteById(1L)).thenReturn(1);
 
-            assertDoesNotThrow(() -> pageTemplateService.deleteById(1L));
+            assertDoesNotThrow(() -> pageTemplateService.deleteById(1L, null));
         }
     }
 }

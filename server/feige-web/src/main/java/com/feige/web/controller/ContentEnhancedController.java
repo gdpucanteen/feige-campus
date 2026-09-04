@@ -35,10 +35,17 @@ public class ContentEnhancedController {
     private final TopicService topicService;
 
     // ============ P3-19: 转发/引用 ============
+    // 注意: 转发端点 POST /{contentId}/forward 和已解决标记 PUT /{contentId}/solve
+    // 以及 GET /solved 列表端点已在 ContentController 中定义，
+    // 此处不再重复定义，避免 Spring MVC 路径冲突。
+    // ContentEnhancedController 仅保留话题相关端点，路径以 /topics 开头。
 
-    @Operation(summary = "[P3-19] 转发帖子")
-    @PostMapping("/{contentId}/forward")
-    public CommonResult<com.feige.service.domain.content.entity.Content> forwardContent(
+    // ============ P3-19: 转发帖子(含评论) ============
+    // 此端点与 ContentController 的 POST /{contentId}/forward 冲突，
+    // 改为独立路径 /{contentId}/forward-with-comment 以避免路径冲突
+    @Operation(summary = "[P3-19] 转发帖子(含评论内容)")
+    @PostMapping("/{contentId}/forward-with-comment")
+    public CommonResult<com.feige.service.domain.content.entity.Content> forwardContentWithComment(
             @PathVariable String contentId,
             @RequestParam(required = false) String comment,
             HttpServletRequest request) {
@@ -81,62 +88,16 @@ public class ContentEnhancedController {
 
         var result = contentService.publishContent(forwardContent);
 
-        // 递增原帖转发数
-        contentService.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<com.feige.service.domain.content.entity.Content>()
-                .eq(com.feige.service.domain.content.entity.Content::getContentId, contentId)
-                .setSql("forwardNum = forwardNum + 1"));
+        // CURR-P2-9修复: 递增原帖转发数下沉到ContentService
+        contentService.incrementForward(contentId);
 
         return CommonResult.ok(result, "转发成功");
     }
 
-    // ============ P3-20: 已解决标记 ============
-
-    @Operation(summary = "[P3-20] 标记帖子为已解决")
-    @PutMapping("/{contentId}/solve")
-    public CommonResult<Void> markSolved(
-            @PathVariable String contentId,
-            HttpServletRequest request) {
-        String userId = SecurityUtils.getCurrentUserId();
-        // 只允许帖子作者标记已解决
-        var content = contentService.getContentDetail(contentId);
-        if (content == null) {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "帖子不存在");
-        }
-        if (!userId.equals(content.getUserId())) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "只有作者可以标记已解决");
-        }
-        contentService.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<com.feige.service.domain.content.entity.Content>()
-                .eq(com.feige.service.domain.content.entity.Content::getContentId, contentId)
-                .set(com.feige.service.domain.content.entity.Content::getIsSolved, 1)
-                .set(com.feige.service.domain.content.entity.Content::getUpdateTime, java.time.LocalDateTime.now()));
-        return CommonResult.ok(null, "已标记为已解决");
-    }
-
-    @Operation(summary = "[P3-20] 获取已解决帖子列表（知识库）")
-    @GetMapping("/solved")
-    public CommonResult<Object> getSolvedContents(
-            @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "10") int pageSize,
-            @RequestParam(required = false) String plateId,
-            HttpServletRequest request) {
-        Object jwtSchoolId = request.getAttribute("schoolId");
-        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
-        var wrapper = new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.feige.service.domain.content.entity.Content>()
-                .eq(com.feige.service.domain.content.entity.Content::getContentState, 0)
-                .eq(com.feige.service.domain.content.entity.Content::getSchoolId, schoolId)
-                .eq(com.feige.service.domain.content.entity.Content::getIsSolved, 1);
-        if (plateId != null && !plateId.isEmpty()) {
-            wrapper.eq(com.feige.service.domain.content.entity.Content::getPlateId, plateId);
-        }
-        wrapper.orderByDesc(com.feige.service.domain.content.entity.Content::getUpdateTime);
-        var p = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.feige.service.domain.content.entity.Content>(page, pageSize);
-        return CommonResult.ok(com.feige.common.result.PageResult.from(contentService.page(p, wrapper)));
-    }
-
     // ============ P3-21: 话题深度运营 ============
 
-    @Operation(summary = "[P3-21] 获取话题详情")
-    @GetMapping("/topics/{topicId}")
+    @Operation(summary = "[P3-21] 获取话题详情(按ID)")
+    @GetMapping("/topics/detail/{topicId}")
     public CommonResult<Topic> getTopicDetail(@PathVariable String topicId) {
         Topic topic = topicService.getById(topicId);
         if (topic == null || topic.getState() != 0) {

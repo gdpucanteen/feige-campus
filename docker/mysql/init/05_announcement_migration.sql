@@ -4,7 +4,7 @@
 CREATE TABLE IF NOT EXISTS `bbs_announcement` (
     `id`          VARCHAR(32)  NOT NULL COMMENT '主键ID(UUID)',
     `title`       VARCHAR(200) NOT NULL COMMENT '标题',
-    `content`     TEXT         NULL     COMMENT '内容',
+    `content`     MEDIUMTEXT   NULL     COMMENT '内容', -- SQL-05-01修复: TEXT(64KB) 改为 MEDIUMTEXT(16MB)，防止长公告截断
     `type`        INT          NOT NULL DEFAULT 1 COMMENT '公告类型: 1=系统公告 2=活动公告 3=维护通知',
     `schoolId`    INT          NOT NULL DEFAULT 0 COMMENT '学校ID，0=全局公告',
     `state`       INT          NOT NULL DEFAULT 0 COMMENT '状态: 0=草稿 1=已发布 2=已下架',

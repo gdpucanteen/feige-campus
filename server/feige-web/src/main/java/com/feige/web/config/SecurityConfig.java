@@ -61,8 +61,9 @@ public class SecurityConfig {
                     .includeSubDomains(true)
                     .maxAgeInSeconds(31536000)
                 )
-                .xssProtection(xss -> xss.headerValue( org.springframework.security.web.header.writers.XXssProtectionHeaderWriter.HeaderValue.ENABLED_MODE_BLOCK))
-            )
+        // SEC-CFG-02修复: 移除已废弃的 X-XSS-Protection 头，现代浏览器已不支持此头，
+        // 反而可能引入安全风险。XSS 防护依赖 CSP (Content-Security-Policy) 头。
+        )
             .authorizeHttpRequests(auth -> auth
                 // ============ 非Controller公开路径（无法用@PublicApi标记） ============
                 // API文档
@@ -78,15 +79,19 @@ public class SecurityConfig {
                 // 认证由JwtHandshakeInterceptor在握手阶段完成，Token通过Authorization头或Sec-WebSocket-Protocol传递
                 .requestMatchers("/ws/**").authenticated()
                 // 管理后台登录接口（无需认证即可登录）
+                // BUG-J修复: 已在 AuthController.adminLogin() 标注 @PublicApi
                 .requestMatchers("/v1/auth/admin/login").permitAll()
                 // 管理后台接口需要ADMIN角色
                 .requestMatchers("/v1/admin/**").hasRole("ADMIN")
                 // 支付回调（微信回调不带Token，但需其他验签方式）
-                .requestMatchers("/v1/payment/paySuccess").permitAll()
-                .requestMatchers("/v1/payment/refundSuccess").permitAll()
-                .requestMatchers("/v1/payment/transferSuccess").permitAll()
-                // P0修复: 虚拟支付回调端点也需permitAll，否则微信回调被401拒绝
-                .requestMatchers("/v1/payment/virtual/callback").permitAll()
+                // Bug #195修复: 合并4个支付回调路径为1个通配符模式，减少白名单条数
+                // BUG-J修复: 已在 PaymentController 的4个回调方法标注 @PublicApi
+                .requestMatchers(
+                    "/v1/payment/paySuccess",
+                    "/v1/payment/refundSuccess",
+                    "/v1/payment/transferSuccess",
+                    "/v1/payment/virtual/callback"
+                ).permitAll()
                 // 内部API（仅限集群内Feign调用，外部不可达）
                 .requestMatchers("/api/internal/**").denyAll()
                 // ============ 其余所有请求通过@PublicApi注解判断 ============
@@ -130,7 +135,11 @@ public class SecurityConfig {
             ));
         }
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"));
-        config.setAllowedHeaders(List.of("*"));
+        // SEC-CFG-01修复: 限制允许的请求头为业务需要的头，而非通配符 "*"
+        config.setAllowedHeaders(List.of(
+            "Authorization", "Content-Type", "Accept", "X-Requested-With",
+            "X-CSRF-TOKEN", "Sec-WebSocket-Protocol"
+        ));
         config.setAllowCredentials(true);
         config.setMaxAge(3600L);
 

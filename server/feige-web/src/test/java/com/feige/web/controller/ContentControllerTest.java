@@ -168,7 +168,7 @@ class ContentControllerTest {
         Page<Content> page = new Page<>(1, 10);
         page.setRecords(List.of(new Content()));
         page.setTotal(1);
-        when(contentService.getUserContents(1, 10, "user001", -1)).thenReturn(page);
+        when(contentService.getUserContents(1, 10, "user001", 1)).thenReturn(page);
         CommonResult<PageResult<Content>> result = controller.getUserContents("user001", 1, 10, -1, request);
         assertEquals(200, result.getCode());
     }
@@ -353,8 +353,10 @@ class ContentControllerTest {
     @Test
     @DisplayName("获取板块列表-正常应返回列表")
     void testGetPlateList_success() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(1);
         when(plateService.getPlateList(1, 0)).thenReturn(List.of(new Plate()));
-        CommonResult<List<Plate>> result = controller.getPlateList(1, 0);
+        CommonResult<List<Plate>> result = controller.getPlateList(0, request);
         assertEquals(200, result.getCode());
         assertEquals(1, result.getData().size());
     }
@@ -364,7 +366,9 @@ class ContentControllerTest {
     void testGetPlateInfo_success() {
         Plate plate = new Plate();
         when(plateService.getPlateInfo("plate001")).thenReturn(plate);
-        CommonResult<Plate> result = controller.getPlateInfo("plate001", "user001");
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn(null);
+        CommonResult<Plate> result = controller.getPlateInfo("plate001", request);
         assertEquals(200, result.getCode());
     }
 
@@ -373,7 +377,9 @@ class ContentControllerTest {
     void testGetPlateInfo_userIdNull() {
         Plate plate = new Plate();
         when(plateService.getPlateInfo("plate001")).thenReturn(plate);
-        CommonResult<Plate> result = controller.getPlateInfo("plate001", null);
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn(null);
+        CommonResult<Plate> result = controller.getPlateInfo("plate001", request);
         assertEquals(200, result.getCode());
         verify(plateService, never()).isJoin(anyString(), anyString());
     }
@@ -665,7 +671,8 @@ class ContentControllerTest {
         Page<Content> page = new Page<>(1, 10);
         page.setRecords(List.of(new Content()));
         page.setTotal(1);
-        when(contentService.getUserContents(1, 10, "user001", 0)).thenReturn(page);
+        // Controller 从 JWT 获取 schoolId=1，所以 stub 参数应该是 1
+        when(contentService.getUserContents(1, 10, "user001", 1)).thenReturn(page);
         CommonResult<PageResult<Content>> result = controller.getUserContents("user001", 1, 10, 0, request);
         assertEquals(200, result.getCode());
     }
@@ -678,7 +685,8 @@ class ContentControllerTest {
         Page<Content> page = new Page<>(1, 10);
         page.setRecords(List.of(new Content()));
         page.setTotal(1);
-        when(contentService.getUserContents(1, 10, "user001", -1)).thenReturn(page);
+        // Controller 从 JWT 获取 schoolId=1，所以 stub 参数应该是 1
+        when(contentService.getUserContents(1, 10, "user001", 1)).thenReturn(page);
         CommonResult<PageResult<Content>> result = controller.getUserContents("user001", 1, 10, -1, request);
         assertEquals(200, result.getCode());
     }
@@ -691,8 +699,9 @@ class ContentControllerTest {
         Page<Content> page = new Page<>(1, 10);
         page.setRecords(List.of(new Content()));
         page.setTotal(1);
-        when(contentService.getUserContents(1, 10, "user001", 1)).thenReturn(page);
-        CommonResult<PageResult<Content>> result = controller.getUserContents("user001", 1, 10, 1, request);
+        // JWT schoolId 为 null 时 resolvedSchoolId=0
+        when(contentService.getUserContents(1, 10, "user001", 0)).thenReturn(page);
+        CommonResult<PageResult<Content>> result = controller.getUserContents("user001", 1, 10, null, request);
         assertEquals(200, result.getCode());
     }
 
@@ -702,7 +711,9 @@ class ContentControllerTest {
         Plate plate = new Plate();
         when(plateService.getPlateInfo("plate001")).thenReturn(plate);
         when(plateService.isJoin("plate001", "user001")).thenReturn(true);
-        CommonResult<Plate> result = controller.getPlateInfo("plate001", "user001");
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        CommonResult<Plate> result = controller.getPlateInfo("plate001", request);
         assertEquals(200, result.getCode());
         verify(plateService).isJoin("plate001", "user001");
     }

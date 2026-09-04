@@ -14,6 +14,12 @@ public interface SecondHandChatService extends IService<SecondHandChat> {
 
     List<SecondHandChat> getChatList(String userId, String chatterId);
 
+    /**
+     * Bug #215: 分页查询聊天记录
+     */
+    com.baomidou.mybatisplus.extension.plugins.pagination.Page<SecondHandChat> getChatListPage(
+            String userId, String chatterId, int pageNum, int pageSize);
+
     void markRead(String chatId, String userId);
 
     long getUnreadCount(String userId);

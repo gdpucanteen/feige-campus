@@ -79,6 +79,14 @@ public class WeChatPayConfig {
     }
 
     /**
+     * 获取随行付商户密钥（优先从动态配置获取）
+     * SVC-PAYCFG-02 修复: 使用实例字段而非 System.setProperty
+     */
+    public String getTianqueMerchantKey() {
+        return dynamicPayConfigManager.getTianqueMerchantKey();
+    }
+
+    /**
      * Spring Bean — 委托给动态管理器
      * 注意: 返回值可能为null（配置不完整时），调用方需null检查
      */

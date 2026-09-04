@@ -158,6 +158,13 @@ knife4j:
   setting:
     language: zh_cn
 
+# 安全配置
+# P3-7: 可信代理 IP 前缀，用于 ClientIpUtils 判断是否信任 X-Forwarded-For 头
+# 默认留空则使用 ClientIpUtils 中的内置默认值（Docker/K8s 内网网段）
+# 自定义示例: "172.16.,172.17.,172.18.,10.,192.168.,127."
+security:
+  trusted-proxy-prefixes: ${TRUSTED_PROXY_PREFIXES:}
+
 # 日志
 logging:
   level:
@@ -170,7 +177,8 @@ management:
     web:
       exposure:
         # Day13: 新增 prometheus 端点供 Prometheus 抓取
-        include: health, info, metrics, prometheus
+        # #176修复: 新增 scheduledtasks 端点供定时任务健康监控
+        include: health, info, metrics, prometheus, scheduledtasks
   endpoint:
     health:
       show-details: when_authorized
@@ -233,6 +241,13 @@ elasticsearch:
   username: ${ES_USERNAME:elastic}
   password: ${ES_PASSWORD:}
 
+# Bug #200修复: HTTP 客户端 SSL 配置
+# insecure=true 时信任所有证书（仅限开发/测试环境，用于 ES 自签名证书）
+# 生产环境必须设置为 false，自签名证书应通过 trustStore 系统属性配置
+http:
+  ssl:
+    insecure: ${HTTP_SSL_INSECURE:false}
+
 # INFRA-051: 阿里云短信服务配置
 sms:
   provider: ${SMS_PROVIDER:aliyun}
@@ -259,6 +274,18 @@ alert:
 tianque:
   merchant-key: ${TIANQUE_MERCHANT_KEY:}
 
+# #179修复: School表敏感字段(AppSecret)加密密钥
+# 加密算法: AES-256-CBC，密钥从环境变量注入
+school:
+  encrypt:
+    aes-key: ${SCHOOL_ENCRYPT_AES_KEY:}
+
+# BUG-350修复: 邀请码生成配置 — 邀请码由后端生成，禁止前端 Math.random
+invitation:
+  code-length: 8
+  code-chars: "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+  max-retries: 10
+
 # 教务系统导入（正方教务系统，经 WebVPN + CAS 单点登录）
 edu-system:
   enabled: ${EDU_SYSTEM_ENABLED:true}
@@ -279,6 +306,8 @@ spring:
   config:
     activate:
       on-profile: prod
+  flyway:
+    baseline-on-migrate: false
 
 # 生产环境日志级别
 # L9修复: warn改为info，避免掩盖问题
@@ -298,10 +327,6 @@ knife4j:
   enable: false
 
 # M7修复: 生产环境关闭 baseline-on-migrate
-spring:
-  flyway:
-    baseline-on-migrate: false
-
 # ============================
 # 开发环境配置覆盖
 # I5修复: dev profile 提供开发用默认密钥（仅本地开发使用，不可用于生产）

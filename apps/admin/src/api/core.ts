@@ -1,59 +1,39 @@
 /**
- * API 请求核心模块 — 类型定义 + Token管理 + 请求封装
- * 从原 api/index.ts 拆分
+ * API 请求核心模块 — Admin 端（浏览器环境）
+ *
+ * 共享逻辑从 @feige/api-core 导入，仅保留 Admin 端特有逻辑:
+ *   - Token 管理（sessionStorage 读写）
+ *   - Admin 端请求封装（fetch + AbortController）
+ *   - Admin 端 401 重试策略（仅 GET 请求）
  */
 
 import { authEvents } from '@/utils/auth-events'
+// 共享包: 类型定义、LRU缓存、错误类、Base64编解码、重试策略
+import {
+  type CommonResult,
+  type PageResult,
+  ApiError,
+  LruCache,
+  decodeBase64Utf8,
+  isWriteRequest as sharedIsWriteRequest,
+  getMaxAttempts,
+  isRetryableError,
+  getBackoffDelay,
+  canRetryOn401,
+} from '@feige/api-core'
+
+// 重新导出共享包的类型和类，保持现有 import 路径不变
+export type { CommonResult, PageResult }
+export { ApiError }
 
 const BASE_URL = import.meta.env.VITE_API_BASE || ''
 
 // 性能优化: 请求超时时间（毫秒）
 const REQUEST_TIMEOUT = 15000
-// 性能优化: 最大重试次数
-const MAX_RETRY = 2
 // 性能优化: GET请求缓存（5秒内相同请求直接返回缓存结果）
 const CACHE_TTL = 5000
-const MAX_CACHE_SIZE = 50
 
-/** LRU 缓存 — 与小程序端 core.ts 保持一致 */
-class LruCache<K, V> {
-  private map = new Map<K, V>()
-
-  get(key: K): V | undefined {
-    // 使用 has() 检查键是否存在，避免 falsy 值被误判为未命中（与小程序端 core.ts 一致）
-    if (this.map.has(key)) {
-      const val = this.map.get(key)!
-      this.map.delete(key)
-      this.map.set(key, val)
-      return val
-    }
-    return undefined
-  }
-
-  set(key: K, val: V): void {
-    if (this.map.has(key)) this.map.delete(key)
-    this.map.set(key, val)
-    while (this.map.size > MAX_CACHE_SIZE) {
-      const firstKey = this.map.keys().next().value
-      if (firstKey !== undefined) this.map.delete(firstKey)
-      else break
-    }
-  }
-
-  delete(key: K): boolean {
-    return this.map.delete(key)
-  }
-
-  /** P1修复: 添加clear方法用于写后失效 */
-  clear(): void {
-    this.map.clear()
-  }
-
-  get size(): number {
-    return this.map.size
-  }
-}
-
+// 使用共享包的 LruCache 替代本地实现
 const requestCache = new LruCache<string, { data: unknown; timestamp: number }>()
 
 /** P1修复: 写后失效 — POST/PUT/DELETE 请求成功后清空GET缓存，防止读到旧数据 */
@@ -64,32 +44,23 @@ function invalidateCacheAfterWrite() {
 /**
  * 获取当前管理后台选中的 schoolId
  * B5修复: 导出此函数，避免 modules.ts 中重复定义
+ * #209修复: 支持从 authStore 获取 userId/schoolId，避免直接读 localStorage
  */
+// #209修复: 通过回调函数获取 store 中的 schoolId，避免直接读 localStorage
+let schoolIdProvider: (() => number) | null = null
+
+export function setSchoolIdProvider(provider: (() => number) | null) {
+  schoolIdProvider = provider
+}
+
 export function getCurrentSchoolId(): number {
-  return Number(localStorage.getItem('admin_school_id')) || 1
-}
-
-// ============ 类型定义 ============
-
-export interface CommonResult<T = unknown> {
-  code: number
-  message: string
-  data: T
-  timestamp: number
-}
-
-export interface PageResult<T> {
-  list: T[]
-  total: number
-  page: number
-  pageSize: number
-  hasMore: boolean
-}
-
-export class ApiError extends Error {
-  constructor(public code: number, message: string) {
-    super(message)
+  // 优先从 authStore 回调获取
+  if (schoolIdProvider) {
+    const id = schoolIdProvider()
+    if (id > 0) return id
   }
+  // 降级到 sessionStorage（与 token 生命周期一致）
+  return Number(sessionStorage.getItem('admin_school_id')) || Number(localStorage.getItem('admin_school_id')) || 1
 }
 
 // ============ Token 管理 ============
@@ -121,9 +92,14 @@ async function refreshAccessToken(): Promise<string | null> {
   const refreshToken = localStorage.getItem('admin_refresh_token')
   if (!refreshToken) return null
   try {
-    // 解码 Base64 编码的 refreshToken（与 authStore 中的 encodeToken 对应）
-    let decodedToken = refreshToken
-    try { decodedToken = decodeURIComponent(escape(atob(refreshToken))) } catch { /* 非编码格式，直接使用 */ }
+    // FE-API-01修复: 解码 Base64 编码的 refreshToken（与 authStore 中的 encodeToken 对应）
+    // BUG-C修复: 使用共享包的 decodeBase64Utf8 替代手动 atob+TextDecoder
+    // 解码失败时返回 null 而非使用原始 token，避免无效 token 被发送到后端
+    const decodedToken = decodeBase64Utf8(refreshToken)
+    if (!decodedToken) {
+      console.warn('refreshToken 解码失败，无法刷新')
+      return null
+    }
     const res = await rawRequest<{ accessToken: string }>('/v1/auth/refresh', 'POST', { refreshToken: decodedToken })
     setToken(res.accessToken)
     return res.accessToken
@@ -238,42 +214,55 @@ export async function request<T = unknown>(config: {
 
   let lastError: Error | null = null
   // P0修复: 写请求(POST/PUT/DELETE)不重试，避免重复建单/发布/支付
-  const isWriteRequest = method !== 'GET'
-  const maxAttempts = (config.skipRetry || isWriteRequest) ? 1 : MAX_RETRY + 1
+  // 使用共享包的重试策略函数
+  const isWrite = sharedIsWriteRequest(method)
+  const maxAttempts = getMaxAttempts(method, config.skipRetry)
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
       const res = await fetchWithTimeout()
 
       if (res.status === 401) {
-        if (!config.url.includes('/v1/auth/')) {
+        // BUG-E修复: 使用共享包的 canRetryOn401 判断是否安全重试
+        // 写请求(POST/PUT/DELETE)遇到401不重试，直接引导重新登录。
+        // 原因: 写请求可能已在服务端创建了数据(如创建订单/发帖)，重试会导致重复操作。
+        // 安全原则: 写请求遇到401 → Token过期 → 用户重新登录后重新操作
+        if (!canRetryOn401(method, config.url)) {
           setToken(null)
-          const newToken = await ensureValidToken()
-          if (newToken) {
-            // P0修复: 401重试也走 fetchWithTimeout，避免无限挂起
-            header['Authorization'] = `Bearer ${newToken}`
-            const retryController = new AbortController()
-            const retryTimeoutId = setTimeout(() => retryController.abort(), REQUEST_TIMEOUT)
-            const retryRes = await fetch(url, {
-              method,
-              headers: { ...header, Authorization: `Bearer ${newToken}` },
-              body: config.data ? (isFormData ? config.data as BodyInit : JSON.stringify(config.data)) : undefined,
-              signal: retryController.signal,
-            }).finally(() => clearTimeout(retryTimeoutId))
-            if (retryRes.status === 401) {
-              setToken(null)
-              authEvents.emit({ reason: 'unauthorized' })
-              throw new ApiError(401, '登录已过期')
-            }
-            const retryResult = (await retryRes.json()) as CommonResult<T>
-            if (retryResult.code !== 200) {
-              throw new ApiError(retryResult.code, retryResult.message)
-            }
-            return retryResult.data
+          authEvents.emit({ reason: 'unauthorized' })
+          throw new ApiError(401, '登录已过期，请重新登录后重试操作')
+        }
+        // GET 请求可以安全重试（幂等），刷新Token后重试一次
+        setToken(null)
+        const newToken = await ensureValidToken()
+        if (newToken) {
+          // P0修复: 401重试也走 fetchWithTimeout，避免无限挂起
+          header['Authorization'] = `Bearer ${newToken}`
+          const retryController = new AbortController()
+          const retryTimeoutId = setTimeout(() => retryController.abort(), REQUEST_TIMEOUT)
+          const retryRes = await fetch(url, {
+            method,
+            headers: { ...header, Authorization: `Bearer ${newToken}` },
+            body: config.data ? (isFormData ? config.data as BodyInit : JSON.stringify(config.data)) : undefined,
+            signal: retryController.signal,
+          }).finally(() => clearTimeout(retryTimeoutId))
+          if (retryRes.status === 401) {
+            setToken(null)
+            authEvents.emit({ reason: 'unauthorized' })
+            throw new ApiError(401, '登录已过期')
           }
+          const retryResult = (await retryRes.json()) as CommonResult<T>
+          if (retryResult.code !== 200) {
+            throw new ApiError(retryResult.code, retryResult.message)
+          }
+          return retryResult.data
         }
         setToken(null)
         authEvents.emit({ reason: 'unauthorized' })
         throw new ApiError(401, '登录已过期')
+      }
+      // #175修复: 429 RateLimit 错误码处理
+      if (res.status === 429) {
+        throw new ApiError(ApiError.RATE_LIMIT_CODE, ApiError.RATE_LIMIT_MESSAGE)
       }
       if (res.status >= 400) {
         throw new ApiError(res.status, `网络错误: ${res.status}`)
@@ -285,11 +274,15 @@ export async function request<T = unknown>(config: {
 
       const result = (await res.json()) as CommonResult<T>
       if (result.code !== 200) {
+        // #175修复: 后端返回 429 也作为限流处理
+        if (result.code === ApiError.RATE_LIMIT_CODE) {
+          throw new ApiError(ApiError.RATE_LIMIT_CODE, result.message || ApiError.RATE_LIMIT_MESSAGE)
+        }
         throw new ApiError(result.code, result.message)
       }
 
       // P1修复: 写请求成功后清空GET缓存，防止增删改后刷新读到旧数据
-      if (isWriteRequest) {
+      if (isWrite) {
         invalidateCacheAfterWrite()
       }
 
@@ -301,18 +294,19 @@ export async function request<T = unknown>(config: {
     } catch (err) {
       // 修复: 不可重试的错误（4xx 客户端错误、认证失败等）直接抛出，不重试
       // 可重试的错误（5xx 服务端错误、网络超时等）继续重试
+      // 使用共享包的 isRetryableError 函数
       if (err instanceof ApiError) {
-        const isRetryable = err.code === 0 || (err.code >= 500 && err.code < 600)
-        if (!isRetryable || config.skipRetry || isWriteRequest) throw err
+        if (!isRetryableError(err.code) || config.skipRetry || isWrite) throw err
         lastError = err
-      } else if (isWriteRequest) {
+      } else if (isWrite) {
         // P0修复: 写请求的网络错误也不重试
         throw err as Error
       } else {
         lastError = err as Error
       }
       if (attempt < maxAttempts - 1) {
-        await new Promise(r => setTimeout(r, 500 * (attempt + 1)))
+        // 使用共享包的指数退避策略
+        await new Promise(r => setTimeout(r, getBackoffDelay(attempt)))
         continue
       }
     }

@@ -1,4 +1,131 @@
-﻿﻿<template>
+﻿<script setup lang="ts">
+import { ref, onMounted } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { adminApi } from '@/api'
+import type { TableRecord } from '@/api'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+const loading = ref(false)
+const tableData = ref<TableRecord[]>([])
+const page = ref(1)
+const pageSize = ref(20)
+const total = ref(0)
+const filterState = ref(-1)
+const filterKeyword = ref('')
+const schools = ref<TableRecord[]>([])
+
+// ADMIN-VERIFY-02修复: 使用 Map 查找学校名称，替代每次遍历
+const schoolMap = new Map<number, string>()
+const buildSchoolMap = () => {
+  schoolMap.clear()
+  for (const s of schools.value) {
+    const id = Number(s.id ?? s.schoolId)
+    const name = String(s.schoolName ?? s.name ?? '')
+    if (id && name) schoolMap.set(id, name)
+  }
+}
+const getSchoolName = (schoolId: unknown): string => {
+  const id = Number(schoolId)
+  return schoolMap.get(id) ?? '-'
+}
+
+const handleFilter = () => { page.value = 1; loadData() }
+
+async function loadData() {
+  loading.value = true
+  try {
+    const res = await adminApi.getVerifications({
+      page: page.value,
+      pageSize: pageSize.value,
+      state: filterState.value >= 0 ? filterState.value : undefined,
+      keyword: filterKeyword.value || undefined,
+    }) as unknown as { list?: TableRecord[]; total?: number } | null
+
+    tableData.value = Array.isArray(res?.list) ? res!.list : []
+    total.value = (typeof res?.total === 'number' ? res!.total : tableData.value.length) || 0
+  } catch {
+    ElMessage.error(t('加载失败'))
+    tableData.value = []
+  } finally {
+    loading.value = false
+  }
+}
+
+const loadSchools = async () => {
+  try {
+    const res = await adminApi.getAllSchools() as unknown
+    if (Array.isArray(res)) {
+      schools.value = res as TableRecord[]
+      buildSchoolMap()
+    }
+  } catch {
+    schools.value = []
+  }
+}
+
+// ADMIN-VERIFY-01修复: 通过认证前添加确认框
+const handleApprove = (row: TableRecord) => {
+  const id = String(row.id || '')
+  if (!id) {
+    ElMessage.warning(t('无法获取记录ID'))
+    return
+  }
+  ElMessageBox.confirm(t('确认通过此认证申请？'), t('提示'), { type: 'warning' })
+    .then(async () => {
+      try {
+        await adminApi.approveVerification(id)
+        ElMessage.success(t('已通过'))
+        loadData()
+      } catch {
+        ElMessage.error(t('操作失败'))
+      }
+    })
+    .catch(() => { /* 用户取消 */ })
+}
+
+const handleReject = (row: TableRecord) => {
+  const id = String(row.id || '')
+  if (!id) {
+    ElMessage.warning(t('无法获取记录ID'))
+    return
+  }
+  ElMessageBox.prompt(t('请输入拒绝原因'), t('拒绝认证'), { type: 'warning' })
+    .then(async ({ value }) => {
+      try {
+        await adminApi.rejectVerification(id, value)
+        ElMessage.success(t('已拒绝'))
+        loadData()
+      } catch {
+        ElMessage.error(t('操作失败'))
+      }
+    })
+    .catch(() => { /* 用户取消 */ })
+}
+
+const stateText = (state: unknown): string => {
+  const s = Number(state)
+  const map: Record<number, string> = { 0: t('待审核'), 1: t('已通过'), 2: t('已拒绝') }
+  return map[s] ?? t('未知')
+}
+
+const stateTagType = (state: unknown): 'success' | 'warning' | 'info' | 'danger' => {
+  const s = Number(state)
+  const map: Record<number, 'success' | 'warning' | 'info' | 'danger'> = {
+    0: 'warning',
+    1: 'success',
+    2: 'danger',
+  }
+  return map[s] ?? 'info'
+}
+
+onMounted(() => {
+  loadSchools()
+  loadData()
+})
+</script>
+
+<template>
   <div>
     <div class="page-header">
       <h2>{{ t('学生认证审核') }}</h2>
@@ -12,56 +139,54 @@
         <el-input
           v-model="filterKeyword"
           :placeholder="t('搜索姓名/学号')"
+          clearable
           style="width: 200px; margin-left: 12px"
-          clearable
-          @clear="loadData"
-          @keyup.enter="loadData"
+          @keyup.enter="handleFilter"
         />
-        <el-select
-          v-model="filterSchoolId"
-          :placeholder="t('选择校区')"
-          style="width: 160px; margin-left: 12px"
-          clearable
-          @change="handleFilter"
-        >
-          <el-option
-            v-for="school in schools"
-            :key="String(school.id)"
-            :label="String(school.schoolName ?? school.name ?? school.id)"
-            :value="Number(school.id)"
-          />
-        </el-select>
-        <el-button :icon="Refresh" style="margin-left: 12px" @click="loadData">{{ t('刷新') }}</el-button>
+        <el-button type="primary" style="margin-left: 12px" @click="handleFilter">{{ t('查询') }}</el-button>
       </div>
     </div>
 
-    <el-table v-loading="loading" :data="tableData" border stripe>
-      <el-table-column prop="realName" :label="t('真实姓名')" width="120" />
-      <el-table-column prop="stuNum" :label="t('学号')" width="140" show-overflow-tooltip />
-      <el-table-column :label="t('校区')" width="120">
+    <!-- 认证列表 -->
+    <el-table v-loading="loading" :data="tableData" stripe border>
+      <el-table-column prop="realName" :label="t('姓名')" width="120" show-overflow-tooltip />
+      <el-table-column prop="studentId" :label="t('学号')" width="140" show-overflow-tooltip />
+      <el-table-column prop="schoolName" :label="t('学校')" width="180" show-overflow-tooltip>
         <template #default="{ row }">
           {{ getSchoolName(row.schoolId) }}
         </template>
       </el-table-column>
-      <el-table-column prop="userId" :label="t('用户ID')" width="140" show-overflow-tooltip />
-      <el-table-column :label="t('认证状态')" width="100">
+      <el-table-column prop="idCardImage" :label="t('证件照')" width="100">
         <template #default="{ row }">
-          <el-tag :type="stateTagType(row.state)">{{ stateLabel(row.state) }}</el-tag>
+          <el-image
+            v-if="row.idCardImage"
+            :src="row.idCardImage"
+            :preview-src-list="[row.idCardImage]"
+            fit="cover"
+            style="width: 60px; height: 60px; border-radius: 8px"
+          />
+          <span v-else>-</span>
         </template>
       </el-table-column>
-      <el-table-column prop="rejectReason" :label="t('驳回原因')" width="200" show-overflow-tooltip />
-      <el-table-column prop="createTime" :label="t('提交时间')" width="180" show-overflow-tooltip />
+      <el-table-column prop="state" :label="t('状态')" width="100">
+        <template #default="{ row }">
+          <el-tag :type="stateTagType(row.state)">{{ stateText(row.state) }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column prop="submitTime" :label="t('提交时间')" width="180" show-overflow-tooltip />
+      <el-table-column prop="rejectReason" :label="t('驳回原因')" min-width="160" show-overflow-tooltip />
       <el-table-column :label="t('操作')" width="180" fixed="right">
         <template #default="{ row }">
           <template v-if="row.state === 0">
+            <!-- ADMIN-VERIFY-01修复: 添加确认框 -->
             <el-button size="small" type="success" @click="handleApprove(row)">{{ t('通过') }}</el-button>
-            <el-button size="small" type="danger" @click="openRejectDialog(row)">{{ t('驳回') }}</el-button>
+            <el-button size="small" type="danger" @click="handleReject(row)">{{ t('拒绝') }}</el-button>
           </template>
-          <span v-else class="text-muted">{{ t('已处理') }}</span>
         </template>
       </el-table-column>
     </el-table>
 
+    <!-- 分页 -->
     <el-pagination
       v-model:current-page="page"
       v-model:page-size="pageSize"
@@ -72,170 +197,18 @@
       @size-change="handleFilter"
       @current-change="loadData"
     />
-
-    <el-empty v-if="!loading && tableData.length === 0" :description="t('暂无认证记录')" />
-
-    <!-- 驳回原因对话框 -->
-    <el-dialog v-model="showRejectDialog" :title="t('驳回认证')" width="480px">
-      <el-form label-width="80px">
-        <el-form-item :label="t('姓名')">
-          <span>{{ rejectingRow?.realName }}</span>
-        </el-form-item>
-        <el-form-item :label="t('学号')">
-          <span>{{ rejectingRow?.stuNum }}</span>
-        </el-form-item>
-        <el-form-item :label="t('驳回原因')" required>
-          <el-input
-            v-model="rejectReason"
-            type="textarea"
-            :rows="3"
-            :placeholder="t('请输入驳回原因')"
-          />
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <el-button @click="showRejectDialog = false">{{ t('取消') }}</el-button>
-        <el-button type="danger" :loading="rejecting" :disabled="!rejectReason.trim()" @click="handleReject">
-          {{ t('确认驳回') }}
-        </el-button>
-      </template>
-    </el-dialog>
+    <el-empty v-if="!loading && tableData.length === 0" :description="t('暂无认证申请')" />
   </div>
 </template>
-
-<script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { Refresh } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { adminApi } from '@/api'
-import type { TableRecord } from '@/api'
-import { useI18n } from 'vue-i18n'
-
-const { t } = useI18n()
-const loading = ref(false)
-const tableData = ref<TableRecord[]>([])
-const page = ref(1)
-const pageSize = ref(20)
-const total = ref(0)
-
-// 筛选条件
-const filterState = ref(0) // 默认待审核
-const filterKeyword = ref('')
-const filterSchoolId = ref<number | undefined>(undefined)
-const schools = ref<TableRecord[]>([])
-
-// 驳回对话框
-const showRejectDialog = ref(false)
-const rejectingRow = ref<TableRecord | null>(null)
-const rejectReason = ref('')
-const rejecting = ref(false)
-
-const stateLabel = (state: number): string => {
-  switch (state) {
-    case 0: return t('待审核')
-    case 1: return t('已通过')
-    case 2: return t('已拒绝')
-    default: return t('未知')
-  }
-}
-
-const stateTagType = (state: number): 'warning' | 'success' | 'danger' | 'info' => {
-  switch (state) {
-    case 0: return 'warning'
-    case 1: return 'success'
-    case 2: return 'danger'
-    default: return 'info'
-  }
-}
-
-const getSchoolName = (schoolId: number): string => {
-  const school = schools.value.find((s) => Number(s.id) === schoolId)
-  const name = school?.schoolName ?? school?.name
-  return typeof name === 'string' ? name : String(schoolId)
-}
-
-const loadSchools = async () => {
-  try {
-    const res = await adminApi.getAllSchools()
-    schools.value = res as TableRecord[]
-  } catch {
-    schools.value = []
-  }
-}
-
-// P1修复: 筛选/页大小变化时重置到第一页
-const handleFilter = () => { page.value = 1; loadData() }
-
-const loadData = async () => {
-  loading.value = true
-  try {
-    const params: TableRecord = {
-      page: page.value,
-      pageSize: pageSize.value,
-    }
-    if (filterState.value >= 0) params.state = filterState.value
-    if (filterKeyword.value) params.keyword = filterKeyword.value
-    if (filterSchoolId.value !== undefined) params.schoolId = filterSchoolId.value
-
-    const res = await adminApi.getVerifications(params)
-    tableData.value = (res.list || []) as TableRecord[]
-    total.value = res.total || 0
-  } catch {
-    ElMessage.error(t('加载失败'))
-    tableData.value = []
-    total.value = 0
-  } finally {
-    loading.value = false
-  }
-}
-
-const handleApprove = async (row: TableRecord) => {
-  // ADMIN-VERIFY-01修复: 添加确认框防止误点击
-  try {
-    await ElMessageBox.confirm(t('确定通过此认证申请吗？'), t('提示'), { type: 'warning' })
-  } catch { return }
-  try {
-    await adminApi.approveVerification(String(row.id))
-    ElMessage.success(t('已通过认证'))
-    loadData()
-  } catch {
-    ElMessage.error(t('操作失败'))
-  }
-}
-
-const openRejectDialog = (row: TableRecord) => {
-  rejectingRow.value = row
-  rejectReason.value = ''
-  showRejectDialog.value = true
-}
-
-const handleReject = async () => {
-  if (!rejectingRow.value || !rejectReason.value.trim()) return
-  rejecting.value = true
-  try {
-    await adminApi.rejectVerification(String(rejectingRow.value.id), rejectReason.value.trim())
-    ElMessage.success(t('已驳回认证'))
-    showRejectDialog.value = false
-    loadData()
-  } catch {
-    ElMessage.error(t('操作失败'))
-  } finally {
-    rejecting.value = false
-  }
-}
-
-onMounted(() => {
-  loadSchools()
-  loadData()
-})
-</script>
 
 <style scoped>
 .page-header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   margin-bottom: 16px;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 .page-header h2 {
   font-size: 20px;
@@ -244,9 +217,6 @@ onMounted(() => {
 .header-actions {
   display: flex;
   align-items: center;
-}
-.text-muted {
-  color: var(--el-text-color-secondary);
-  font-size: 13px;
+  flex-wrap: wrap;
 }
 </style>

@@ -15,7 +15,7 @@ const { fetchMock } = vi.hoisted(() => ({
 vi.stubGlobal('fetch', fetchMock)
 
 // 导入被测模块
-import { request, ApiError, setToken, getToken } from './core'
+import { request, ApiError, setToken, getToken, getCurrentSchoolId, setSchoolIdProvider } from './core'
 
 // 辅助：构造 fetch Response
 function mockResponse(ok: boolean, status: number, body: unknown): Response {
@@ -195,9 +195,10 @@ describe('API 核心模块 core.ts', () => {
         mockResponse(true, 200, { code: 200, message: 'ok', data: 'retried', timestamp: 0 })
       )
 
+      // BUG-E修复: 写请求(POST/PUT/DELETE)遇到401不重试，直接引导重新登录
+      // 测试 token 刷新只能用 GET 请求
       const result = await request<string>({
         url: '/v1/protected',
-        method: 'POST',
         skipCache: true,
         skipRetry: true,
       })
@@ -218,12 +219,169 @@ describe('API 核心模块 core.ts', () => {
       // 刷新 token 请求失败
       fetchMock.mockResolvedValueOnce(mockResponse(false, 500, {}))
 
+      // BUG-E修复: 写请求遇到401不重试，用 GET 测试刷新失败
       await expect(
-        request({ url: '/v1/protected-fail', method: 'POST', skipCache: true, skipRetry: true })
+        request({ url: '/v1/protected-fail', skipCache: true, skipRetry: true })
       ).rejects.toThrow()
 
       expect(logoutHandler).toHaveBeenCalled()
       unsub()
+    })
+
+    it('401 无 refreshToken 时应直接触发 authEvents', async () => {
+      setToken('expired-token')
+
+      const logoutHandler = vi.fn()
+      const unsub = authEvents.on(logoutHandler)
+
+      fetchMock.mockResolvedValueOnce(mockResponse(false, 401, {}))
+
+      await expect(
+        request({ url: '/v1/no-refresh', method: 'POST', skipCache: true, skipRetry: true })
+      ).rejects.toThrow()
+
+      expect(logoutHandler).toHaveBeenCalled()
+      unsub()
+    })
+  })
+
+  // ============ 429 Rate Limit ============
+  describe('429 限流处理', () => {
+    it('HTTP 429 应抛出 ApiError', async () => {
+      fetchMock.mockResolvedValueOnce(mockResponse(false, 429, {}))
+      await expect(
+        request({ url: '/v1/rate-limited', skipCache: true, skipRetry: true })
+      ).rejects.toThrow(ApiError.RATE_LIMIT_MESSAGE)
+    })
+
+    it('业务 code 429 也应作为限流处理', async () => {
+      fetchMock.mockResolvedValueOnce(
+        mockResponse(true, 200, { code: 429, message: '请求过于频繁', data: null, timestamp: 0 })
+      )
+      await expect(
+        request({ url: '/v1/biz-rate-limited', skipCache: true, skipRetry: true })
+      ).rejects.toThrow('请求过于频繁')
+    })
+  })
+
+  // ============ getCurrentSchoolId ============
+  describe('getCurrentSchoolId', () => {
+    it('无 provider 时应降级到 sessionStorage', () => {
+      setSchoolIdProvider(null)
+      sessionStorage.clear()
+      localStorage.clear()
+      expect(getCurrentSchoolId()).toBe(1)
+    })
+
+    it('sessionStorage 有值时应返回该值', () => {
+      setSchoolIdProvider(null)
+      sessionStorage.setItem('admin_school_id', '5')
+      expect(getCurrentSchoolId()).toBe(5)
+    })
+
+    it('sessionStorage 无值时 localStorage 有值应返回 localStorage 值', () => {
+      setSchoolIdProvider(null)
+      sessionStorage.clear()
+      localStorage.setItem('admin_school_id', '8')
+      expect(getCurrentSchoolId()).toBe(8)
+    })
+
+    it('有 provider 时应优先从 provider 获取', () => {
+      setSchoolIdProvider(() => 99)
+      expect(getCurrentSchoolId()).toBe(99)
+      setSchoolIdProvider(null)
+    })
+
+    it('provider 返回 0 时应降级到 storage', () => {
+      setSchoolIdProvider(() => 0)
+      sessionStorage.setItem('admin_school_id', '3')
+      expect(getCurrentSchoolId()).toBe(3)
+      setSchoolIdProvider(null)
+    })
+  })
+
+  // ============ 写后失效缓存 ============
+  describe('写后失效缓存', () => {
+    it('POST 请求成功后应清空 GET 缓存', async () => {
+      // 先 GET 请求填充缓存
+      fetchMock.mockResolvedValueOnce(
+        mockResponse(true, 200, { code: 200, message: 'ok', data: { v: 1 }, timestamp: 0 })
+      )
+      await request<{ v: number }>({ url: '/v1/data', skipRetry: true })
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+
+      // POST 请求
+      fetchMock.mockResolvedValueOnce(
+        mockResponse(true, 200, { code: 200, message: 'ok', data: null, timestamp: 0 })
+      )
+      await request({ url: '/v1/data', method: 'POST', data: { k: 'v' }, skipCache: true, skipRetry: true })
+
+      // 再次 GET 应重新请求（缓存已被清空）
+      fetchMock.mockResolvedValueOnce(
+        mockResponse(true, 200, { code: 200, message: 'ok', data: { v: 2 }, timestamp: 0 })
+      )
+      const result = await request<{ v: number }>({ url: '/v1/data', skipRetry: true })
+      expect(result).toEqual({ v: 2 })
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+    })
+  })
+
+  // ============ 重试逻辑 ============
+  describe('重试逻辑', () => {
+    it('GET 请求遇到可重试的 500 错误应重试', async () => {
+      fetchMock
+        .mockResolvedValueOnce(mockResponse(false, 500, {}))
+        .mockResolvedValueOnce(mockResponse(true, 200, { code: 200, message: 'ok', data: 'recovered', timestamp: 0 }))
+
+      const result = await request<string>({ url: '/v1/retry-test', skipCache: true })
+      expect(result).toBe('recovered')
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+    })
+
+    it('POST 请求遇到网络错误不应重试', async () => {
+      fetchMock.mockRejectedValueOnce(new TypeError('network error'))
+      await expect(
+        request({ url: '/v1/write-fail', method: 'POST', data: {}, skipCache: true })
+      ).rejects.toThrow('network error')
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('GET 请求遇到不可重试的 400 错误应直接抛出', async () => {
+      fetchMock.mockResolvedValueOnce(mockResponse(false, 400, {}))
+      await expect(
+        request({ url: '/v1/bad-request', skipCache: true })
+      ).rejects.toThrow()
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('GET 请求重试次数用尽应抛出最后一个错误', async () => {
+      fetchMock
+        .mockResolvedValueOnce(mockResponse(false, 500, {}))
+        .mockResolvedValueOnce(mockResponse(false, 500, {}))
+        .mockResolvedValueOnce(mockResponse(false, 500, {}))
+
+      await expect(
+        request({ url: '/v1/exhaust-retry', skipCache: true })
+      ).rejects.toThrow()
+      expect(fetchMock).toHaveBeenCalledTimes(3)
+    })
+
+    it('GET 请求遇到网络错误应重试', async () => {
+      fetchMock
+        .mockRejectedValueOnce(new TypeError('network error'))
+        .mockResolvedValueOnce(mockResponse(true, 200, { code: 200, message: 'ok', data: 'ok', timestamp: 0 }))
+
+      const result = await request<string>({ url: '/v1/network-retry', skipCache: true })
+      expect(result).toBe('ok')
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+    })
+
+    it('skipRetry=true 时不应重试 500 错误', async () => {
+      fetchMock.mockResolvedValueOnce(mockResponse(false, 500, {}))
+      await expect(
+        request({ url: '/v1/no-retry', skipCache: true, skipRetry: true })
+      ).rejects.toThrow()
+      expect(fetchMock).toHaveBeenCalledTimes(1)
     })
   })
 })

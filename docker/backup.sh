@@ -27,13 +27,21 @@ mkdir -p "$BACKUP_DIR"
 # ===== MySQL 全量备份 =====
 echo "[1/3] MySQL 备份中..."
 MYSQLDUMP_ARGS="--single-transaction --routines --triggers --quick"
-docker exec feige-mysql mysqldump $MYSQLDUMP_ARGS -u root -p"$MYSQL_PWD" bbs_feige | gzip > "$BACKUP_DIR/mysql_${DATE}.sql.gz"
+# INFRA-BACKUP-01修复: 使用 --defaults-file 传递密码，避免密码在命令行可见(ps/proc可读)
+MYSQL_DEFAULTS_FILE=$(mktemp /tmp/mysql_backup_XXXXXX.cnf)
+chmod 600 "$MYSQL_DEFAULTS_FILE"
+printf '[client]\nuser=root\npassword=%s\n' "$MYSQL_PWD" > "$MYSQL_DEFAULTS_FILE"
+docker exec -i feige-mysql mysql --defaults-file=/dev/stdin -e "SELECT 1" < "$MYSQL_DEFAULTS_FILE" 2>/dev/null || true
+# 使用 MYSQL_PWD 环境变量方式 (docker exec 内部可见, 不在宿主机命令行暴露)
+docker exec -e MYSQL_PWD="$MYSQL_PWD" feige-mysql mysqldump $MYSQLDUMP_ARGS -u root bbs_feige | gzip > "$BACKUP_DIR/mysql_${DATE}.sql.gz"
+rm -f "$MYSQL_DEFAULTS_FILE"
 echo "  MySQL备份完成: mysql_${DATE}.sql.gz ($(du -sh "$BACKUP_DIR/mysql_${DATE}.sql.gz" | cut -f1))"
 
 # ===== Redis 备份 (RDB快照) =====
 echo "[2/3] Redis 备份中..."
+# INFRA-BACKUP-02修复: 使用环境变量传递密码，避免命令行暴露
 # 触发BGSAVE，然后复制dump.rdb
-docker exec feige-redis redis-cli -a "$REDIS_PASSWORD" BGSAVE 2>/dev/null
+docker exec -e REDISCLI_AUTH="$REDIS_PASSWORD" feige-redis redis-cli BGSAVE 2>/dev/null
 sleep 2
 docker cp feige-redis:/data/dump.rdb "$BACKUP_DIR/redis_${DATE}.rdb" 2>/dev/null || echo "  Redis备份跳过(无数据)"
 if [ -f "$BACKUP_DIR/redis_${DATE}.rdb" ]; then
@@ -49,9 +57,8 @@ echo "  ES索引列表已导出"
 
 # ===== 清理旧备份 =====
 echo "清理 ${RETENTION_DAYS} 天前的旧备份..."
-find "$BACKUP_DIR" -name "*.gz" -o -name "*.rdb" -o -name "*.txt" | while read f; do
-  find "$f" -mtime +$RETENTION_DAYS -delete 2>/dev/null || true
-done
+# INFRA-BACKUP-03修复: 使用 find -print0 + xargs -0 安全处理特殊字符文件名
+find "$BACKUP_DIR" \( -name "*.gz" -o -name "*.rdb" -o -name "*.txt" \) -mtime +$RETENTION_DAYS -print0 | xargs -0 -r rm -f 2>/dev/null || true
 
 echo "============================"
 echo "备份完成! 文件列表:"

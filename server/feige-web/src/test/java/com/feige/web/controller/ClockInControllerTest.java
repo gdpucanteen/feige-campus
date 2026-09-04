@@ -86,7 +86,7 @@ class ClockInControllerTest {
     void testGetActivityList_success() {
         when(clockInService.getActivityList(1)).thenReturn(List.of(new ClockInActivity()));
 
-        CommonResult<List<ClockInActivity>> result = clockInController.getActivityList(1);
+        CommonResult<List<ClockInActivity>> result = clockInController.getActivityList(1, request);
 
         assertEquals(200, result.getCode());
         assertFalse(result.getData().isEmpty());

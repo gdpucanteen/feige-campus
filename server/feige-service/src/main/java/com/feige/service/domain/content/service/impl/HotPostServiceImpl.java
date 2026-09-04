@@ -48,11 +48,24 @@ public class HotPostServiceImpl implements HotPostService {
             return null;
         }
 
-        // 1. 查询该学校的热帖库
-        List<HotPostLibrary> library = hotPostLibraryMapper.selectList(
+        // Bug #154: 查询热帖库时过滤已删除/已下架的帖子
+        List<HotPostLibrary> allLibrary = hotPostLibraryMapper.selectList(
                 new LambdaQueryWrapper<HotPostLibrary>()
                         .eq(HotPostLibrary::getSchoolId, schoolId)
                         .eq(HotPostLibrary::getIsActive, 1));
+        // 过滤掉已下架的帖子
+        List<HotPostLibrary> library = new java.util.ArrayList<>();
+        for (HotPostLibrary h : allLibrary) {
+            try {
+                Content content = contentService.getContentById(h.getContentId());
+                if (content != null && content.getContentState() == 0) {
+                    library.add(h);
+                }
+            } catch (Exception e) {
+                // 帖子已删除，跳过
+                log.debug("热帖库中帖子已删除: contentId={}", h.getContentId());
+            }
+        }
         if (library.isEmpty()) {
             return null;
         }
@@ -95,7 +108,33 @@ public class HotPostServiceImpl implements HotPostService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void addHotPost(String contentId, int schoolId, int weight) {
+        // Bug #155: addHotPost完整参数校验
+        if (contentId == null || contentId.trim().isEmpty()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "帖子ID不能为空");
+        }
+        if (schoolId <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "学校ID无效");
+        }
+        if (weight < 0 || weight > 1000) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "权重值应在0-1000之间");
+        }
+
+        // Bug #155: 校验帖子存在且未删除
+        Content content;
+        try {
+            content = contentService.getContentById(contentId);
+        } catch (Exception e) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "帖子不存在");
+        }
+        if (content == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "帖子不存在");
+        }
+        if (content.getContentState() != 0) {
+            throw new BusinessException(ErrorCode.CONTENT_ALREADY_DELETED, "帖子已删除，不可添加为热帖");
+        }
+
         // 去重检查
         Long existing = hotPostLibraryMapper.selectCount(
                 new LambdaQueryWrapper<HotPostLibrary>()

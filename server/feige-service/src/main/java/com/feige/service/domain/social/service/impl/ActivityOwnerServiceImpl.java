@@ -42,7 +42,7 @@ public class ActivityOwnerServiceImpl extends ServiceImpl<ActivityOwnerMapper, A
         }
 
         ActivityOwner owner = new ActivityOwner();
-        owner.setId(IdUtils.generateId());
+        owner.setId(IdUtils.generateOrderedId());
         owner.setUserId(userId);
         owner.setOwnerName(ownerName);
         owner.setOwnerType(ownerType);

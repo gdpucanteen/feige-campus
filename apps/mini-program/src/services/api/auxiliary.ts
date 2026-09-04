@@ -10,7 +10,7 @@ export const auxiliaryApi = {
   isBlocked: (targetId: string) =>
     request<boolean>({ url: '/v1/auxiliary/block/check', params: { targetId } }),
   getVotes: (contentId: string) =>
-    request<unknown>({ url: `/v1/auxiliary/vote/${contentId}` }),
+    request<{ id: string; options: unknown[]; total: number }>({ url: `/v1/auxiliary/vote/${contentId}` }),
   vote: (voteId: string) =>
     request<void>({ url: `/v1/auxiliary/vote/${voteId}`, method: 'POST' }),
   createVote: (contentId: string, isMultiple = 0, optionText: string, deadlineDays = 7) =>

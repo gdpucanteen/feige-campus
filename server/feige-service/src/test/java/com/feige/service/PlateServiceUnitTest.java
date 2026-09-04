@@ -209,7 +209,8 @@ class PlateServiceUnitTest extends MybatisPlusTestBase {
         @DisplayName("未加入→加入: DB userNum+1 + Redis add + 设置TTL")
         void notMember_joins_success() {
             String joinKey = "feige:plate:join:plate001";
-            when(setOperations.isMember(joinKey, "user001")).thenReturn(false); // 未加入
+            when(setOperations.remove(joinKey, "user001")).thenReturn(0L); // 未加入
+            when(setOperations.add(joinKey, "user001")).thenReturn(1L);
             doReturn(true).when(plateService).update(any(Wrapper.class)); // DB成功
 
             boolean result = plateService.toggleJoin("plate001", "user001");
@@ -223,7 +224,7 @@ class PlateServiceUnitTest extends MybatisPlusTestBase {
         @DisplayName("已加入→退出: DB userNum-1 + Redis remove")
         void member_leaves_success() {
             String joinKey = "feige:plate:join:plate001";
-            when(setOperations.isMember(joinKey, "user001")).thenReturn(true); // 已加入
+            when(setOperations.remove(joinKey, "user001")).thenReturn(1L); // 已加入
             doReturn(true).when(plateService).update(any(Wrapper.class)); // DB成功
 
             boolean result = plateService.toggleJoin("plate001", "user001");
@@ -238,13 +239,15 @@ class PlateServiceUnitTest extends MybatisPlusTestBase {
         @DisplayName("加入时DB更新失败→不修改Redis(数据一致性保护)")
         void join_dbFails_noRedisChange() {
             String joinKey = "feige:plate:join:plate001";
-            when(setOperations.isMember(joinKey, "user001")).thenReturn(false);
+            when(setOperations.remove(joinKey, "user001")).thenReturn(0L);
+            when(setOperations.add(joinKey, "user001")).thenReturn(1L);
             doReturn(false).when(plateService).update(any(Wrapper.class)); // DB失败
 
-            plateService.toggleJoin("plate001", "user001");
+            assertThrows(BusinessException.class, () -> plateService.toggleJoin("plate001", "user001"));
 
-            // DB失败，不应修改Redis
-            verify(setOperations, never()).add(anyString(), anyString());
+            // DB失败时补偿回滚Redis，且不设置TTL
+            verify(setOperations, times(2)).remove(joinKey, "user001");
+            verify(setOperations).add(joinKey, "user001");
             verify(redisTemplate, never()).expire(anyString(), anyLong(), any(TimeUnit.class));
         }
 
@@ -252,19 +255,20 @@ class PlateServiceUnitTest extends MybatisPlusTestBase {
         @DisplayName("退出时DB更新失败→不修改Redis(数据一致性保护)")
         void leave_dbFails_noRedisChange() {
             String joinKey = "feige:plate:join:plate001";
-            when(setOperations.isMember(joinKey, "user001")).thenReturn(true);
+            when(setOperations.remove(joinKey, "user001")).thenReturn(1L);
             doReturn(false).when(plateService).update(any(Wrapper.class)); // DB失败
 
-            plateService.toggleJoin("plate001", "user001");
+            assertThrows(BusinessException.class, () -> plateService.toggleJoin("plate001", "user001"));
 
-            verify(setOperations, never()).remove(anyString(), anyString());
+            verify(setOperations).remove(joinKey, "user001");
+            verify(setOperations).add(joinKey, "user001");
         }
 
         @Test
         @DisplayName("退出时使用GREATEST(0, userNum-1)防止负数")
         void leave_neverNegative() {
             String joinKey = "feige:plate:join:plate001";
-            when(setOperations.isMember(joinKey, "user001")).thenReturn(true);
+            when(setOperations.remove(joinKey, "user001")).thenReturn(1L);
             doReturn(true).when(plateService).update(any(Wrapper.class));
 
             assertDoesNotThrow(() -> plateService.toggleJoin("plate001", "user001"));

@@ -98,7 +98,7 @@ const createOrder = async () => {
 const selectMethod = (method: string) => { payMethod.value = method }
 
 const formatPrice = (price: number | string | undefined): string => {
-  if (price == null) return '0.00'
+  if (price === null || price === undefined) return '0.00'
   const n = typeof price === 'string' ? parseFloat(price) : price
   return n.toFixed(2)
 }

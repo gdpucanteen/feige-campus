@@ -8,6 +8,8 @@ import { pageBuilderApi, miniAppApi } from '@/api'
 import type { BlockData } from '@/api'
 import BlockRenderers from '../block-renderers.vue'
 import { useEditorHistory } from './useEditorHistory'
+import { useI18n } from 'vue-i18n'
+import { parsePageSchema } from '@feige/page-renderer-schema'
 
 /** 页面装修详情数据 — 对齐后端 PageTemplate 实体 */
 interface PageBuilderDetail {
@@ -18,8 +20,12 @@ interface PageBuilderDetail {
   status: number
   schema?: string
   schoolId?: number
+  version?: number
+  draftVersionId?: string
+  publishedVersionId?: string
 }
-import { useI18n } from 'vue-i18n'
+
+type EditorState = 'clean' | 'dirty' | 'saving' | 'save_failed' | 'conflict' | 'publishing' | 'publish_failed' | 'published'
 
 /**
  * 页面搭建编辑器核心 composable
@@ -34,6 +40,7 @@ export function usePageEditor() {
   const blocks = ref<BlockData[]>([])
   const selectedBlockId = ref<string | null>(null)
   const saving = ref(false)
+  const publishing = ref(false)
   const applyingMini = ref(false)
   const applyingH5 = ref(false)
   const hasUnsavedChanges = ref(false)
@@ -42,6 +49,11 @@ export function usePageEditor() {
   const dragType = ref('')
   const isDragOver = ref(false)
   const autoSaved = ref(false)
+  const editorState = ref<EditorState>('clean')
+  const lastError = ref('')
+  const versions = ref<import('@/api/types').PageTemplateRevision[]>([])
+  const versionsLoading = ref(false)
+  const versionHistoryVisible = ref(false)
   const pageBgColor = ref('#f0f2f5')
 
   const deviceType = ref<'mobile' | 'tablet'>('mobile')
@@ -53,13 +65,16 @@ export function usePageEditor() {
     pageKey: '',
     pageType: 0,
     status: 0,
+    version: 0,
+    draftVersionId: '',
+    publishedVersionId: '',
   })
 
   // ============ 撤销/重做 ============
   const {
     history, historyIndex, isRestoring,
-    pushHistory, undo, redo, initHistory, debouncePushHistory,
-  } = useEditorHistory(blocks)
+    pushHistory, undo, redo, initHistory, debouncePushHistory, clearPersistedHistory,
+  } = useEditorHistory(blocks, pageInfo.id)
 
   // ============ 计算属性 ============
   const selectedBlock = computed(() => blocks.value.find(b => b.id === selectedBlockId.value) ?? null)
@@ -70,19 +85,23 @@ export function usePageEditor() {
   watch(blocks, () => {
     if (!pageInfo.id || isRestoring.value) return
     hasUnsavedChanges.value = true
+    if (editorState.value !== 'saving' && editorState.value !== 'publishing') editorState.value = 'dirty'
     if (autoSaveTimer) clearTimeout(autoSaveTimer)
     autoSaveTimer = setTimeout(async () => {
       try {
-        await pageBuilderApi.save({
+        const result = await saveDraftRequest({
           id: pageInfo.id,
           pageName: pageInfo.pageName,
           pageKey: pageInfo.pageKey,
           pageType: pageInfo.pageType,
           schema: JSON.stringify(blocks.value),
         })
+        applySaveResult(result)
         autoSaved.value = true
         hasUnsavedChanges.value = false
-      } catch (e) { console.warn('自动保存失败', e) }
+        editorState.value = 'clean'
+        lastError.value = ''
+      } catch (e) { handleSaveError(e, true) }
     }, 3000)
     debouncePushHistory()
   }, { deep: true })
@@ -90,6 +109,7 @@ export function usePageEditor() {
   watch(pageInfo, () => {
     if (isRestoring.value) return
     hasUnsavedChanges.value = true
+    if (editorState.value !== 'saving' && editorState.value !== 'publishing') editorState.value = 'dirty'
   }, { deep: true })
 
   // ============ 键盘快捷键 ============
@@ -126,7 +146,7 @@ export function usePageEditor() {
     isDragOver.value = false
   }
 
-  const addBlock = (type: string) => {
+  function addBlock(type: string) {
     const block = createDefaultBlock(type)
     if (block) {
       block.props._hidden = false
@@ -198,42 +218,55 @@ export function usePageEditor() {
   const loadPage = async () => {
     if (!pageInfo.id) return
     try {
-      const data = await pageBuilderApi.detail(pageInfo.id) as PageBuilderDetail
+      const data = await pageBuilderApi.detail(pageInfo.id) as unknown as PageBuilderDetail
       isRestoring.value = true
       pageInfo.pageName = data.pageName
       pageInfo.pageKey = data.pageKey
       pageInfo.pageType = data.pageType
       pageInfo.status = data.status
-      const loaded = data.schema ? JSON.parse(data.schema) : []
-      loaded.forEach((b: BlockData) => { if (b.props && b.props._hidden === undefined) b.props._hidden = false })
+      pageInfo.version = data.version ?? 0
+      pageInfo.draftVersionId = data.draftVersionId ?? ''
+      pageInfo.publishedVersionId = data.publishedVersionId ?? ''
+      // 修复: JSON.parse 加 try-catch，防止 schema 无效 JSON 导致崩溃
+      const parsed = parsePageSchema(data.schema || '[]')
+      const loaded: BlockData[] = parsed.ok ? parsed.schema!.blocks : []
+      if (!parsed.ok) ElMessage.warning(t('页面数据格式异常，已重置'))
       blocks.value = loaded
       initHistory(blocks.value)
       nextTick(() => {
         isRestoring.value = false
         hasUnsavedChanges.value = false
         autoSaved.value = false
+        editorState.value = 'clean'
+        lastError.value = ''
       })
     } catch { ElMessage.error(t('加载页面失败')) }
   }
 
-  const handleSave = async (): Promise<boolean> => {
-if (!pageInfo.pageName) { ElMessage.warning(t('请输入页面名称')); return false }
-if (!pageInfo.pageKey) { ElMessage.warning(t('请输入页面标识')); return false }
+  async function handleSave(): Promise<boolean> {
+    if (!pageInfo.pageName) { ElMessage.warning(t('请输入页面名称')); return false }
+    if (!pageInfo.pageKey) { ElMessage.warning(t('请输入页面标识')); return false }
     saving.value = true
+    editorState.value = 'saving'
+    lastError.value = ''
     try {
-      const data = await pageBuilderApi.save({
+      // Bug #14: 手动保存时清除自动保存定时器，避免重复保存
+      if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null }
+      const data = await saveDraftRequest({
         id: pageInfo.id || undefined,
         pageName: pageInfo.pageName,
         pageKey: pageInfo.pageKey,
         pageType: pageInfo.pageType,
         schema: JSON.stringify(blocks.value),
+        expectedVersion: pageInfo.version,
       })
-      if (!pageInfo.id && (data as { id?: string })?.id) pageInfo.id = (data as { id?: string }).id as string
+      applySaveResult(data)
       ElMessage.success(t('保存成功'))
       autoSaved.value = true
       hasUnsavedChanges.value = false
+      editorState.value = 'clean'
       return true
-    } catch { ElMessage.error(t('保存失败')); return false } finally { saving.value = false }
+    } catch (error) { handleSaveError(error); return false } finally { saving.value = false }
   }
 
   /** 确保页面已保存（存在未保存更改时先静默自动保存） */
@@ -243,20 +276,25 @@ if (!pageInfo.pageKey) { ElMessage.warning(t('请输入页面标识')); return f
       ElMessage.warning(t('请先填写页面名称和页面标识'))
       return false
     }
+    // Bug #14: 静默保存时也清除自动保存定时器
+    if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null }
     try {
-      const data = await pageBuilderApi.save({
+      editorState.value = 'saving'
+      const data = await saveDraftRequest({
         id: pageInfo.id || undefined,
         pageName: pageInfo.pageName,
         pageKey: pageInfo.pageKey,
         pageType: pageInfo.pageType,
         schema: JSON.stringify(blocks.value),
+        expectedVersion: pageInfo.version,
       })
-      if (!pageInfo.id && (data as { id?: string })?.id) pageInfo.id = (data as { id?: string }).id as string
+      applySaveResult(data)
       autoSaved.value = true
       hasUnsavedChanges.value = false
+      editorState.value = 'clean'
       return true
-    } catch {
-      ElMessage.error(t('保存失败，请重试'))
+    } catch (error) {
+      handleSaveError(error)
       return false
     }
   }
@@ -276,7 +314,7 @@ if (!pageInfo.pageKey) { ElMessage.warning(t('请输入页面标识')); return f
     if (!saved || !pageInfo.id) return
     applyingMini.value = true
     try {
-      await pageBuilderApi.publish(pageInfo.id)
+      await publishRequest(pageInfo.id)
       await miniAppApi.publishPage(pageInfo.id)
       ElMessage.success(t('已成功应用到小程序！'))
     } catch { ElMessage.error(t('应用到小程序失败')) } finally { applyingMini.value = false }
@@ -297,9 +335,108 @@ if (!pageInfo.pageKey) { ElMessage.warning(t('请输入页面标识')); return f
     if (!saved || !pageInfo.id) return
     applyingH5.value = true
     try {
-      await pageBuilderApi.publish(pageInfo.id)
+      await publishRequest(pageInfo.id)
       ElMessage.success(t('已成功应用到 H5！'))
     } catch { ElMessage.error(t('应用到 H5 失败')) } finally { applyingH5.value = false }
+  }
+
+  const handlePublish = async () => {
+    const saved = await handleSave()
+    if (!saved || !pageInfo.id) return
+    await ElMessageBox.confirm(t('发布后小程序将立即生效，确定发布吗？'), t('发布确认'), { type: 'warning' })
+    publishing.value = true
+    editorState.value = 'publishing'
+    lastError.value = ''
+    try {
+      const result = await publishRequest(pageInfo.id)
+      if (result && typeof result === 'object' && 'version' in result) {
+        pageInfo.version = Number((result as { version: number }).version)
+      }
+      pageInfo.status = 1
+      // P0修复: 发布成功后清除持久化历史
+      clearPersistedHistory()
+      ElMessage.success(t('发布成功！小程序已立即生效'))
+      editorState.value = 'published'
+    } catch (error) {
+      editorState.value = isConflictError(error) ? 'conflict' : 'publish_failed'
+      lastError.value = errorMessage(error)
+      ElMessage.error(isConflictError(error) ? t('页面已被其他管理员修改，请刷新后重试') : t('发布失败'))
+    } finally { publishing.value = false }
+  }
+
+  const loadVersions = async () => {
+    if (!pageInfo.id || typeof pageBuilderApi.versions !== 'function') return
+    versionsLoading.value = true
+    try {
+      const result = await pageBuilderApi.versions(pageInfo.id, { page: 1, pageSize: 50 })
+      versions.value = result.list || []
+    } finally {
+      versionsLoading.value = false
+    }
+  }
+
+  const openVersionHistory = async () => {
+    versionHistoryVisible.value = true
+    await loadVersions()
+  }
+
+  const rollbackToVersion = async (revisionId: string) => {
+    if (!pageInfo.id || typeof pageBuilderApi.rollback !== 'function') return false
+    try {
+      const result = await pageBuilderApi.rollback(pageInfo.id, { targetRevisionId: revisionId, expectedVersion: pageInfo.version })
+      applySaveResult(result)
+      const parsed = parsePageSchema(result.revision?.schema || '[]')
+      blocks.value = parsed.ok ? parsed.schema!.blocks : []
+      hasUnsavedChanges.value = false
+      editorState.value = 'clean'
+      await loadVersions()
+      ElMessage.success(t('已回滚为新草稿'))
+      return true
+    } catch (error) {
+      handleSaveError(error)
+      return false
+    }
+  }
+
+  async function saveDraftRequest(data: Record<string, unknown>): Promise<unknown> {
+    const versioned = pageBuilderApi.saveDraft
+    if (typeof versioned === 'function') return versioned(data as Parameters<typeof versioned>[0])
+    return pageBuilderApi.save(data)
+  }
+
+  async function publishRequest(id: string): Promise<unknown> {
+    const versioned = pageBuilderApi.publishVersion
+    if (typeof versioned === 'function') {
+      return versioned(id, { expectedVersion: pageInfo.version || undefined, revisionId: pageInfo.draftVersionId || undefined })
+    }
+    return pageBuilderApi.publish(id)
+  }
+
+  function applySaveResult(result: unknown) {
+    if (!result || typeof result !== 'object') return
+    const value = result as { id?: string | number; template?: PageBuilderDetail; revision?: { id?: string | number } }
+    const template = value.template || (value as unknown as PageBuilderDetail)
+    if (template.id !== undefined && template.id !== null) pageInfo.id = String(template.id)
+    if (template.version !== undefined && template.version !== null) pageInfo.version = Number(template.version)
+    if (template.draftVersionId !== undefined && template.draftVersionId !== null) pageInfo.draftVersionId = String(template.draftVersionId)
+    if (value.revision?.id !== undefined && value.revision.id !== null) pageInfo.draftVersionId = String(value.revision.id)
+  }
+
+  function handleSaveError(error: unknown, automatic = false) {
+    const conflict = isConflictError(error)
+    editorState.value = conflict ? 'conflict' : 'save_failed'
+    lastError.value = errorMessage(error)
+    if (!automatic) ElMessage.error(conflict ? t('页面已被其他管理员修改，请刷新后重试') : t('保存失败，请重试'))
+  }
+
+  function isConflictError(error: unknown): boolean {
+    const value = error as { code?: number; response?: { data?: { code?: number } }; message?: string } | null
+    return value?.code === 409 || value?.response?.data?.code === 409 || /冲突|conflict|concurrent/i.test(value?.message || '')
+  }
+
+  function errorMessage(error: unknown): string {
+    const value = error as { message?: string } | null
+    return value?.message || ''
   }
 
   const handlePreview = () => { previewVisible.value = true }
@@ -308,13 +445,14 @@ if (!pageInfo.pageKey) { ElMessage.warning(t('请输入页面标识')); return f
 
   return {
     // 状态
-    blocks, selectedBlockId, saving, applyingMini, applyingH5, hasUnsavedChanges,
+    blocks, selectedBlockId, saving, publishing, applyingMini, applyingH5, hasUnsavedChanges,
+    editorState, lastError, versions, versionsLoading, versionHistoryVisible,
     previewVisible, showTemplates, isDragOver, autoSaved, pageBgColor,
     deviceType, zoom, pageInfo, history, historyIndex,
     selectedBlock, visibleBlocks,
     // 方法
-    goBack, undo, redo, zoomIn, zoomOut, handlePreview, handleSave,
-    handleApplyMini, handleApplyH5,
+    goBack, undo, redo, zoomIn, zoomOut, handlePreview, handleSave, handlePublish,
+    handleApplyMini, handleApplyH5, openVersionHistory, rollbackToVersion,
     onDragStart, onDragOver, onDragStartCanvas, onDragEnd, onDrop,
     addBlock, deleteBlock, moveUp, moveDown, duplicateBlock, toggleBlockVisibility,
     applyTemplate, getCompName, getBlockRenderer, pushHistory,

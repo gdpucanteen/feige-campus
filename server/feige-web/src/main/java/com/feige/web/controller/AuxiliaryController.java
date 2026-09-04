@@ -38,7 +38,6 @@ public class AuxiliaryController {
     @PreAuthorize("hasRole('ADMIN')")
     public CommonResult<?> checkContent(
             @RequestParam String contentId,
-            @RequestParam int schoolId,
             HttpServletRequest request) {
         // Bug Fix: userId从JWT获取，不接受客户端传入（IDOR修复）
         // 安全修复: 仅管理员可调用内容审核接口
@@ -46,6 +45,9 @@ public class AuxiliaryController {
         if (userId == null) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED);
         }
+        // SEC-AUX-01修复: schoolId从JWT获取，不接受客户端传入，防止跨校数据篡改
+        Object jwtSchoolId = request.getAttribute("schoolId");
+        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
         return CommonResult.ok(checkRecordService.checkContent(contentId, userId, schoolId));
     }
 

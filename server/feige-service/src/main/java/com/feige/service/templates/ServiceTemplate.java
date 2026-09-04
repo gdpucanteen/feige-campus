@@ -34,7 +34,6 @@ import java.time.LocalDateTime;
  * </ul>
  */
 @Slf4j
-@Service
 @RequiredArgsConstructor
 public class ServiceTemplate implements TemplateService {
 
@@ -58,7 +57,7 @@ public class ServiceTemplate implements TemplateService {
 
         // ✅ 字段初始化在 Service
         Template entity = new Template();
-        entity.setId(com.feige.common.utils.IdUtils.generateId());
+        entity.setId(com.feige.common.utils.IdUtils.generateOrderedId());
         entity.setName(name);
         entity.setUserId(userId);
         entity.setCreateTime(LocalDateTime.now());

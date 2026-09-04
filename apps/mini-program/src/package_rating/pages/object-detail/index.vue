@@ -10,7 +10,7 @@
       <view class="rating-detail-page__info">
         <text class="rating-detail-page__name">{{ obj.objectName }}</text>
         <view class="rating-detail-page__score-bar">
-          <text class="rating-detail-page__avg">⭐ {{ obj.averageScore?.toFixed(1) || t('暂无') }}</text>
+          <text class="rating-detail-page__avg">⭐ {{ obj.averageScore != null ? Number(obj.averageScore).toFixed(1) : t('暂无') }}</text>
           <text class="rating-detail-page__count">{{ obj.ratingCount || 0 }} 人评分</text>
         </view>
       </view>
@@ -103,7 +103,7 @@ const loadDetail = async (objectId: number) => {
       ratingApi.objectDetail(objectId),
       ratingApi.scoreList(objectId),
     ])
-    obj.value = (detail || {}) as RatingObjectDetail
+    obj.value = (detail || {}) as unknown as RatingObjectDetail
     scoreList.value = (scores || []) as ScoreItem[]
   } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }
 }

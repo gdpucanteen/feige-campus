@@ -70,13 +70,13 @@ class AnnouncementControllerTest {
     @Test
     @DisplayName("正常场景 - 更新公告")
     void testUpdate_success() {
-        doNothing().when(announcementService).updateAnnouncement(eq("ann001"), any());
+        doNothing().when(announcementService).updateAnnouncement(eq("ann001"), any(), isNull());
 
         AnnouncementController.AnnouncementRequest req = new AnnouncementController.AnnouncementRequest();
         req.setTitle("更新公告");
         req.setContent("内容更新");
 
-        CommonResult<Void> result = announcementController.update("ann001", req);
+        CommonResult<Void> result = announcementController.update("ann001", req, request);
 
         assertEquals(200, result.getCode());
     }
@@ -84,9 +84,9 @@ class AnnouncementControllerTest {
     @Test
     @DisplayName("正常场景 - 发布公告")
     void testPublish_success() {
-        doNothing().when(announcementService).publish("ann001");
+        doNothing().when(announcementService).publish("ann001", null);
 
-        CommonResult<Void> result = announcementController.publish("ann001");
+        CommonResult<Void> result = announcementController.publish("ann001", request);
 
         assertEquals(200, result.getCode());
     }
@@ -94,9 +94,9 @@ class AnnouncementControllerTest {
     @Test
     @DisplayName("正常场景 - 下架公告")
     void testUnpublish_success() {
-        doNothing().when(announcementService).unpublish("ann001");
+        doNothing().when(announcementService).unpublish("ann001", null);
 
-        CommonResult<Void> result = announcementController.unpublish("ann001");
+        CommonResult<Void> result = announcementController.unpublish("ann001", request);
 
         assertEquals(200, result.getCode());
     }
@@ -104,9 +104,11 @@ class AnnouncementControllerTest {
     @Test
     @DisplayName("正常场景 - 删除公告")
     void testDelete_success() {
-        doNothing().when(announcementService).deleteAnnouncement("ann001");
+        doNothing().when(announcementService).deleteAnnouncement(eq("ann001"), anyString(), anyBoolean(), isNull());
 
-        CommonResult<Void> result = announcementController.delete("ann001");
+        HttpServletRequest mockRequest = mock(HttpServletRequest.class);
+        when(mockRequest.getAttribute("userId")).thenReturn("admin001");
+        CommonResult<Void> result = announcementController.delete("ann001", mockRequest);
 
         assertEquals(200, result.getCode());
     }
@@ -115,9 +117,9 @@ class AnnouncementControllerTest {
     @DisplayName("正常场景 - 管理端公告列表(含草稿)")
     void testAdminList_success() {
         var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Announcement>(1, 10);
-        when(announcementService.pageAnnouncements(1, 10, null, null)).thenReturn(page);
+        when(announcementService.pageAnnouncements(1, 10, null, null, null)).thenReturn(page);
 
-        CommonResult<?> result = announcementController.adminList(1, 10, null, null);
+        CommonResult<?> result = announcementController.adminList(1, 10, null, null, request);
 
         assertEquals(200, result.getCode());
     }

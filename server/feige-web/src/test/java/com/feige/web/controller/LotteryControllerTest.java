@@ -70,7 +70,6 @@ class LotteryControllerTest {
         req.setSchoolId(999); // 与JWT不同，应被覆盖
 
         CommonResult<String> result = lotteryController.createLottery(req, request);
-
         assertEquals(200, result.getCode());
         assertEquals("lottery002", result.getData());
     }
@@ -80,16 +79,11 @@ class LotteryControllerTest {
     void testCreateLottery_schoolIdNull_fallbackToDto() {
         when(request.getAttribute("userId")).thenReturn("user001");
         when(request.getAttribute("schoolId")).thenReturn(null);
-        when(lotteryService.createLottery(eq("user001"), any(), eq(1),
-                any(), any(), any(), any(), any(), any()))
-                .thenReturn("lottery003");
-
         LotteryController.LotteryCreateRequest req = buildValidRequest();
         req.setSchoolId(1);
 
-        CommonResult<String> result = lotteryController.createLottery(req, request);
-
-        assertEquals(200, result.getCode());
+        assertThrows(com.feige.common.exception.BusinessException.class,
+                () -> lotteryController.createLottery(req, request));
     }
 
     @Test

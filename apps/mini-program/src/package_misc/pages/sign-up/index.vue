@@ -38,7 +38,7 @@
       </view>
 
       <!-- 报名表单 -->
-      <view v-if="!hasSignedUp && activity.state === 1" class="sign-up-page__form">
+      <view v-if="!hasSignedUp && isActivitySignupOpen(activity.state)" class="sign-up-page__form">
         <text class="sign-up-page__form-title">{{ t('填写报名信息') }}</text>
         <view class="sign-up-page__form-item">
           <text class="sign-up-page__form-label">{{ t('姓名') }}</text>
@@ -68,7 +68,7 @@
       </view>
 
       <!-- 报名按钮 -->
-      <view v-if="!hasSignedUp && activity.state === 1" class="sign-up-page__action">
+      <view v-if="!hasSignedUp && isActivitySignupOpen(activity.state)" class="sign-up-page__action">
         <button
           class="sign-up-page__submit-btn"
           :loading="submitting"
@@ -84,7 +84,7 @@
 import { ref, reactive } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { activityApi, type SignUpActivity } from '@/services/api'
+import { activityApi, isActivitySignupOpen, type SignUpActivity } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -96,7 +96,7 @@ const activityId = ref('')
 const form = reactive({ name: '', phone: '', remark: '' })
 
 useLoad(async (options) => {
-  activityId.value = options?.activityId || ''
+  activityId.value = options?.activityId || options?.id || ''
   await loadData()
 })
 

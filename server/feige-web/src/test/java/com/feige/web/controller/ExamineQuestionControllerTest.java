@@ -130,7 +130,11 @@ class ExamineQuestionControllerTest {
         question.setId(1L);
         when(examineQuestionService.adminCreate(any())).thenReturn(question);
 
-        CommonResult<ExamineQuestion> result = examineQuestionController.adminCreate(question);
+        ExamineQuestionController.ExamineQuestionDTO dto = new ExamineQuestionController.ExamineQuestionDTO();
+        dto.setQuestion("测试题目");
+        dto.setOptions("A,B,C,D");
+        dto.setCorrectAnswer("A");
+        CommonResult<ExamineQuestion> result = examineQuestionController.adminCreate(dto);
 
         assertEquals(200, result.getCode());
     }
@@ -140,7 +144,11 @@ class ExamineQuestionControllerTest {
     void testAdminUpdate_success() {
         doNothing().when(examineQuestionService).adminUpdate(eq(1L), any());
 
-        CommonResult<Void> result = examineQuestionController.adminUpdate(1L, new ExamineQuestion());
+        ExamineQuestionController.ExamineQuestionDTO dto = new ExamineQuestionController.ExamineQuestionDTO();
+        dto.setQuestion("更新题目");
+        dto.setOptions("A,B,C,D");
+        dto.setCorrectAnswer("A");
+        CommonResult<Void> result = examineQuestionController.adminUpdate(1L, dto);
 
         assertEquals(200, result.getCode());
     }

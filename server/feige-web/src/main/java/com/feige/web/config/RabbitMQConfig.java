@@ -9,6 +9,7 @@ import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFacto
 import org.springframework.amqp.core.AcknowledgeMode;
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
 import org.springframework.amqp.support.converter.MessageConverter;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.client.RestClient;
@@ -71,9 +72,11 @@ public class RabbitMQConfig {
     }
 
     // ===== 死信队列 (DLX) =====
+    // SVC-SAGA-03修复: 将 DirectExchange 改为 FanoutExchange，避免 routing key 匹配问题
+    // FanoutExchange 会广播到所有绑定的队列，无需 routing key 精确匹配
     @Bean
-    public DirectExchange dlxExchange() {
-        return new DirectExchange(DLX_EXCHANGE);
+    public FanoutExchange dlxExchange() {
+        return new FanoutExchange(DLX_EXCHANGE);
     }
 
     @Bean
@@ -83,7 +86,7 @@ public class RabbitMQConfig {
 
     @Bean
     public Binding dlxBinding() {
-        return BindingBuilder.bind(dlxQueue()).to(dlxExchange()).with("#");
+        return BindingBuilder.bind(dlxQueue()).to(dlxExchange());
     }
 
     // ===== 通知队列 =====
@@ -96,7 +99,6 @@ public class RabbitMQConfig {
     public Queue notificationQueue() {
         return QueueBuilder.durable(NOTIFICATION_QUEUE)
                 .withArgument("x-dead-letter-exchange", DLX_EXCHANGE)
-                .withArgument("x-dead-letter-routing-key", "#")
                 .withArgument("x-message-ttl", 86400000) // 24h TTL
                 .build();
     }
@@ -111,7 +113,6 @@ public class RabbitMQConfig {
     public Queue esIndexQueue() {
         return QueueBuilder.durable(ES_INDEX_QUEUE)
                 .withArgument("x-dead-letter-exchange", DLX_EXCHANGE)
-                .withArgument("x-dead-letter-routing-key", "#")
                 .withArgument("x-message-ttl", 3600000) // 1h TTL
                 .build();
     }
@@ -126,7 +127,6 @@ public class RabbitMQConfig {
     public Queue paymentCallbackQueue() {
         return QueueBuilder.durable(PAYMENT_CALLBACK_QUEUE)
                 .withArgument("x-dead-letter-exchange", DLX_EXCHANGE)
-                .withArgument("x-dead-letter-routing-key", "#")
                 .withArgument("x-message-ttl", 7200000) // 2h TTL
                 .build();
     }
@@ -159,7 +159,21 @@ public class RabbitMQConfig {
     // 注: 理想情况下应由 F 的 HttpClientConfig 提供, 此处临时定义以保证代码可运行
 
     /** 共享 OkHttpClient — 供 CozeServiceImpl/WeChatContentModerationService/EsSearchServiceImpl 注入使用
-     *  DEPLOY-007: 支持 HTTPS 自签名证书（Docker/K8s 内部 ES 通信使用自签名证书） */
+     *  Bug #200修复: 移除信任所有SSL证书的不安全配置，改为通过受控 TrustStore 加载自签名证书。
+     *  生产环境禁止信任所有证书。ES 自签名证书通过 trustStore 系统属性配置。
+     *  当 http.ssl.insecure=true（仅开发/测试环境）时，允许信任自签名证书以便 ES 连接。
+     *
+     *  ┌─ 防复发措施 (RC-4: 安全配置不安全) ─────────────────────────┐
+     *  │ 1. sslInsecure 默认 false — 生产环境安全                     │
+     *  │ 2. 仅在 http.ssl.insecure=true 时才信任所有证书              │
+     *  │ 3. 开启时输出 WARN 日志 — 便于安全审计发现                  │
+     *  │ 4. ProductionSecurityValidator 在 prod profile 下检查       │
+     *  │    http.ssl.insecure 必须为 false，否则拒绝启动              │
+     *  └────────────────────────────────────────────────────────────┘
+     */
+    @Value("${http.ssl.insecure:false}")
+    private boolean sslInsecure;
+
     @Bean
     public OkHttpClient sharedOkHttpClient() {
         OkHttpClient.Builder builder = new OkHttpClient.Builder()
@@ -167,25 +181,35 @@ public class RabbitMQConfig {
                 .readTimeout(60, TimeUnit.SECONDS)
                 .writeTimeout(10, TimeUnit.SECONDS);
 
-        // DEPLOY-007: 配置 SSL 信任所有证书（仅用于内部 Docker/K8s 网络的 ES 自签名证书）
-        try {
-            javax.net.ssl.TrustManager[] trustAllCerts = new javax.net.ssl.TrustManager[]{
-                new javax.net.ssl.X509TrustManager() {
-                    @Override
-                    public void checkClientTrusted(java.security.cert.X509Certificate[] chain, String authType) {}
-                    @Override
-                    public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String authType) {}
-                    @Override
-                    public java.security.cert.X509Certificate[] getAcceptedIssuers() { return new java.security.cert.X509Certificate[0]; }
-                }
-            };
-            javax.net.ssl.SSLContext sslContext = javax.net.ssl.SSLContext.getInstance("TLS");
-            sslContext.init(null, trustAllCerts, new java.security.SecureRandom());
-            builder.sslSocketFactory(sslContext.getSocketFactory(), (javax.net.ssl.X509TrustManager) trustAllCerts[0]);
-            builder.hostnameVerifier((hostname, session) -> true);
-        } catch (Exception e) {
-            log.warn("OkHttpClient SSL 信任配置失败，将使用默认 SSL 配置: {}", e.getMessage());
+        // SEC-RAG-02修复: 设置 followRedirects(NORMAL)，自动跟随 301/302/307/308 重定向
+        // Coze API 返回 3xx 时不跟随会导致请求失败
+        builder.followRedirects(true);
+
+        // Bug #200修复: 仅在显式配置 http.ssl.insecure=true 时（开发/测试环境）
+        // 才信任自签名证书，生产环境默认使用系统信任库
+        if (sslInsecure) {
+            log.warn("HTTP SSL insecure 模式已启用 — 信任所有证书。仅限开发/测试环境使用，生产环境必须设置为 false。");
+            try {
+                javax.net.ssl.TrustManager[] trustManagers = new javax.net.ssl.TrustManager[]{
+                    new javax.net.ssl.X509TrustManager() {
+                        @Override
+                        public void checkClientTrusted(java.security.cert.X509Certificate[] chain, String authType) {}
+                        @Override
+                        public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String authType) {}
+                        @Override
+                        public java.security.cert.X509Certificate[] getAcceptedIssuers() { return new java.security.cert.X509Certificate[0]; }
+                    }
+                };
+                javax.net.ssl.SSLContext sslContext = javax.net.ssl.SSLContext.getInstance("TLS");
+                sslContext.init(null, trustManagers, new java.security.SecureRandom());
+                builder.sslSocketFactory(sslContext.getSocketFactory(), (javax.net.ssl.X509TrustManager) trustManagers[0]);
+                builder.hostnameVerifier((hostname, session) -> true);
+            } catch (Exception e) {
+                log.warn("OkHttpClient SSL insecure 配置失败，将使用默认 SSL 配置: {}", e.getMessage());
+            }
         }
+        // 生产环境: 使用系统默认信任库，不信任所有证书
+        // 自签名证书应通过 -Djavax.net.ssl.trustStore=... 系统属性配置
 
         return builder.build();
     }

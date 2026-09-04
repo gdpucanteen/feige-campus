@@ -175,14 +175,30 @@ const flexStyle = computed<CSSProperties>(() => ({
   gap: (Number(data.gap) || 8) + 'px',
 }))
 
-const flexChildStyle = (child: TableRecord): CSSProperties => ({
-  background: String(child.bgColor || ''),
-  padding: '12px 16px',
-  borderRadius: '6px',
-  fontSize: '13px',
-  flex: 1,
-  textAlign: 'center',
-})
+const flexChildStyle = (child: TableRecord): CSSProperties => {
+  const flexVal = Number(child.flex) || 0
+  const style: CSSProperties = {
+    background: String(child.bgColor || ''),
+    padding: '12px 16px',
+    borderRadius: '6px',
+    fontSize: '13px',
+    textAlign: 'center',
+  }
+  // #133修复: flex=0 时使用固定宽度，支持嵌套子组件
+  if (flexVal > 0) {
+    style.flex = flexVal
+  } else {
+    style.flex = '0 0 auto'
+    const w = Number(child.width)
+    if (w > 0) style.width = w + 'px'
+  }
+  const h = Number(child.height)
+  if (h > 0) style.height = h + 'px'
+  if (child.align) {
+    style.alignSelf = String(child.align) as CSSProperties['alignSelf']
+  }
+  return style
+}
 
 const noticeStyle = computed<CSSProperties>(() => ({
   background: String(data.bgColor || '#fff7e6'),

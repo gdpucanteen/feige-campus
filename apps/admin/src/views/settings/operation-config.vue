@@ -212,7 +212,12 @@ const openCreate = () => {
 
 const openEdit = (row: TableRecord) => {
   resetForm()
-  Object.assign(editing, row as unknown as ConfigEditForm)
+  // Restrict assignment to editable fields to avoid injecting server-only properties.
+  editing.id = String(row.id ?? '')
+  editing.configKey = String(row.configKey ?? '')
+  editing.configValue = String(row.configValue ?? '')
+  editing.schoolId = row.schoolId !== null && row.schoolId !== undefined ? Number(row.schoolId) : undefined
+  editing.description = String(row.description ?? '')
   showDialog.value = true
 }
 

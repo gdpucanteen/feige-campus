@@ -122,11 +122,11 @@
 </template>
 
 <script setup lang="ts">
-const { t } = useI18n()
 import { useI18n } from 'vue-i18n'
 import { computed, type CSSProperties } from 'vue'
 import { parseJson, type BlockProps } from './shared'
 
+const { t } = useI18n()
 const { type, data } = defineProps<{
   type: string
   data: BlockProps
@@ -136,16 +136,16 @@ const parsedImages = computed(() => parseJson(data.images))
 
 const imgStyle = computed<CSSProperties>(() => ({
   width: data.width ? String(data.width) : '100%',
-  height: (data.height || 120) + 'px',
-  borderRadius: (data.borderRadius || 8) + 'px',
+  height: (Number(data.height) || 120) + 'px',
+  borderRadius: (Number(data.borderRadius) || 8) + 'px',
   objectFit: data.mode === 'aspectFill' ? 'cover' : data.mode === 'aspectFit' ? 'contain' : data.mode === 'center' ? 'contain' : 'fill',
   display: 'block',
 }))
 
 const placeholderStyle = computed<CSSProperties>(() => ({
   width: data.width ? String(data.width) : '100%',
-  height: (data.height || 120) + 'px',
-  borderRadius: (data.borderRadius || 8) + 'px',
+  height: (Number(data.height) || 120) + 'px',
+  borderRadius: (Number(data.borderRadius) || 8) + 'px',
   background: '#f5f5f5',
   display: 'flex',
   alignItems: 'center',
@@ -155,16 +155,16 @@ const placeholderStyle = computed<CSSProperties>(() => ({
 }))
 
 const carouselStyle = computed<CSSProperties>(() => ({
-  height: (data.height || 160) + 'px',
-  borderRadius: (data.borderRadius || 12) + 'px',
+  height: (Number(data.height) || 160) + 'px',
+  borderRadius: (Number(data.borderRadius) || 12) + 'px',
   overflow: 'hidden',
   background: '#f5f5f5',
   position: 'relative',
 }))
 
 const videoStyle = computed<CSSProperties>(() => ({
-  height: (data.height || 200) + 'px',
-  borderRadius: (data.borderRadius || 8) + 'px',
+  height: (Number(data.height) || 200) + 'px',
+  borderRadius: (Number(data.borderRadius) || 8) + 'px',
   overflow: 'hidden',
   background: '#000',
   display: 'flex',
@@ -175,33 +175,33 @@ const videoStyle = computed<CSSProperties>(() => ({
 const gridStyle = computed<CSSProperties>(() => ({
   display: 'grid',
   gridTemplateColumns: `repeat(${data.columns || 3}, 1fr)`,
-  gap: (data.gap || 8) + 'px',
+  gap: (Number(data.gap) || 8) + 'px',
 }))
 
 const gridItemStyle = computed<CSSProperties>(() => ({
-  height: (data.height || 100) + 'px',
-  borderRadius: (data.borderRadius || 8) + 'px',
+  height: (Number(data.height) || 100) + 'px',
+  borderRadius: (Number(data.borderRadius) || 8) + 'px',
   overflow: 'hidden',
   background: '#f5f5f5',
 }))
 
 const flexItemStyle = computed<CSSProperties>(() => ({
-  minWidth: (data.height || 100) + 'px',
-  height: (data.height || 100) + 'px',
-  borderRadius: (data.borderRadius || 8) + 'px',
+  minWidth: (Number(data.height) || 100) + 'px',
+  height: (Number(data.height) || 100) + 'px',
+  borderRadius: (Number(data.borderRadius) || 8) + 'px',
   overflow: 'hidden',
   background: '#f5f5f5',
 }))
 
 const adBannerStyle = computed<CSSProperties>(() => ({
-  height: (data.height || 80) + 'px',
-  borderRadius: (data.borderRadius || 12) + 'px',
+  height: (Number(data.height) || 80) + 'px',
+  borderRadius: (Number(data.borderRadius) || 12) + 'px',
   overflow: 'hidden',
 }))
 
 const adPlaceholderStyle = computed<CSSProperties>(() => ({
-  height: (data.height || 80) + 'px',
-  borderRadius: (data.borderRadius || 12) + 'px',
+  height: (Number(data.height) || 80) + 'px',
+  borderRadius: (Number(data.borderRadius) || 12) + 'px',
   background: 'linear-gradient(135deg, #667eea, #764ba2)',
   display: 'flex',
   alignItems: 'center',

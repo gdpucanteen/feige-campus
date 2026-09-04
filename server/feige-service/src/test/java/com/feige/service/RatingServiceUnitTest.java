@@ -27,6 +27,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
 import java.util.*;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -59,6 +60,12 @@ class RatingServiceUnitTest extends MybatisPlusTestBase {
 
     @BeforeEach
     void setUp() {
+        // 初始化 MyBatis-Plus Lambda 缓存，防止 LambdaUpdateWrapper 报 can not find lambda cache
+        com.baomidou.mybatisplus.core.MybatisConfiguration configuration = new com.baomidou.mybatisplus.core.MybatisConfiguration();
+        org.apache.ibatis.builder.MapperBuilderAssistant assistant = new org.apache.ibatis.builder.MapperBuilderAssistant(configuration, "");
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, RatingLike.class);
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, RatingCategory.class);
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, RatingObject.class);
         // 手动创建实例确保依赖正确注入
         ratingService = new RatingServiceImpl(ratingObjectMapper, userRatingService, ratingLikeMapper);
         ReflectionTestUtils.setField(ratingService, "baseMapper", ratingCategoryMapper);
@@ -439,16 +446,18 @@ class RatingServiceUnitTest extends MybatisPlusTestBase {
 
             RatingLike existing = new RatingLike();
             existing.setIsDislike(1); // 已点踩
+            existing.setId("100");
 
             when(userRatingService.getById(1L)).thenReturn(rating);
             when(ratingLikeMapper.selectOne(any(Wrapper.class))).thenReturn(existing);
-            doReturn(1).when(ratingLikeMapper).updateById((RatingLike) any());
+            // 源码使用 update(null, LambdaUpdateWrapper) 而非 updateById
+            doReturn(1).when(ratingLikeMapper).update(isNull(), any());
             doNothing().when(userRatingService).incrementLikeCount(any());
 
             assertDoesNotThrow(() -> ratingService.likeRating(1L, "user001"));
 
-            // 验证点踩被切换为点赞
-            verify(ratingLikeMapper).updateById(argThat((RatingLike like) -> like.getIsDislike() == 0));
+            // 验证 CAS update 被调用（从点踩切换为点赞）
+            verify(ratingLikeMapper).update(isNull(), any());
             // 验证点赞数+1
             verify(userRatingService).incrementLikeCount(any());
         }
@@ -535,14 +544,12 @@ class RatingServiceUnitTest extends MybatisPlusTestBase {
             when(userRatingService.getById(1L)).thenReturn(rating);
             when(ratingLikeMapper.selectOne(any(Wrapper.class))).thenReturn(existing);
             doReturn(1).when(ratingLikeMapper).updateById((RatingLike) any());
-            doNothing().when(userRatingService).decrementLikeCount(any());
-
             assertDoesNotThrow(() -> ratingService.dislikeRating(1L, "user001"));
 
             // 验证点赞被切换为点踩
-            verify(ratingLikeMapper).updateById(argThat((RatingLike like) -> like.getIsDislike() == 1));
-            // 验证点赞数-1
-            verify(userRatingService).decrementLikeCount(any());
+            verify(ratingLikeMapper).update(isNull(), argThat((Wrapper<RatingLike> wrapper) -> wrapper != null));
+            // 点踩不再修改点赞数，避免将 like_count 错误地当作净互动数
+            verify(userRatingService, never()).decrementLikeCount(any());
         }
 
         @Test
@@ -640,13 +647,15 @@ class RatingServiceUnitTest extends MybatisPlusTestBase {
         r1.setId(1L);
         r1.setLikeCount(10);
 
-        when(userRatingService.listByObject(any())).thenReturn(List.of(r1));
+        Page<UserRating> page = new Page<>(1, 50);
+        page.setRecords(List.of(r1));
+        when(userRatingService.pageByObject(eq(1L), eq(1), eq(50))).thenReturn(page);
 
         List<UserRating> result = ratingService.getRatingList(1L);
 
         assertNotNull(result);
         assertEquals(1, result.size());
-        verify(userRatingService).listByObject(any());
+        verify(userRatingService).pageByObject(1L, 1, 50);
     }
 
     // ==================== searchByCourseOrTeacher ====================
@@ -659,19 +668,23 @@ class RatingServiceUnitTest extends MybatisPlusTestBase {
         obj.setObjectName("线性代数");
         obj.setDescription("张老师");
 
-        when(ratingObjectMapper.selectList(any(Wrapper.class))).thenReturn(List.of(obj));
+        Page<RatingObject> page = new Page<>(1, 100);
+        page.setRecords(List.of(obj));
+        when(ratingObjectMapper.selectPage(any(Page.class), any(Wrapper.class))).thenReturn(page);
 
         List<RatingObject> result = ratingService.searchByCourseOrTeacher("张老师", 1);
 
         assertNotNull(result);
         assertEquals(1, result.size());
-        verify(ratingObjectMapper).selectList(any(Wrapper.class));
+        verify(ratingObjectMapper).selectPage(any(Page.class), any(Wrapper.class));
     }
 
     @Test
     @DisplayName("searchByCourseOrTeacher: 无关键词时返回全部启用对象")
     void searchNoKeyword_returnsAll() {
-        when(ratingObjectMapper.selectList(any(Wrapper.class))).thenReturn(Collections.emptyList());
+        Page<RatingObject> page = new Page<>(1, 100);
+        page.setRecords(Collections.emptyList());
+        when(ratingObjectMapper.selectPage(any(Page.class), any(Wrapper.class))).thenReturn(page);
 
         List<RatingObject> result = ratingService.searchByCourseOrTeacher("", 1);
         assertNotNull(result);

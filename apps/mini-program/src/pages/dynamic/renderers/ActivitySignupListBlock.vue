@@ -31,6 +31,7 @@
 import { ref, onMounted, computed } from 'vue'
 import Taro from '@tarojs/taro'
 import { activityApi } from '@/services/api'
+import { useAuthStore } from '@/stores/auth'
 import { getWrapperStyle } from './composables'
 
 interface ActivityItem {
@@ -46,13 +47,14 @@ interface ActivityItem {
 const props = defineProps<{ block: { id: string; type: string; props: Record<string, unknown> }; props: Record<string, unknown> }>()
 const p = computed(() => props.props || props.block?.props || {})
 const list = ref<ActivityItem[]>([])
+const auth = useAuthStore()
 
-const stateText = (s?: number) => ({ 0: '报名中', 1: '进行中', 2: '已结束', 3: '已取消' }[s ?? 0] || '未知')
+const stateText = (s?: number) => ({ 0: '报名中', 1: '已结束', 2: '已取消' }[s ?? 0] || '未知')
 const stateClass = (s?: number) => `activity-item__state--${s ?? 0}`
 
 const goDetail = (id?: string) => {
   if (id && /^[a-zA-Z0-9\-_]+$/.test(id)) {
-    Taro.navigateTo({ url: `/package_misc/pages/sign-up/index?id=${id}` })
+    Taro.navigateTo({ url: `/package_misc/pages/sign-up/index?activityId=${id}` })
   }
 }
 
@@ -69,10 +71,16 @@ const handleSignUp = async (item: ActivityItem) => {
 
 onMounted(async () => {
   try {
-    const res = await activityApi.list({ page: 1, pageSize: (p.value.pageSize as number) || 10 })
+    const res = await activityApi.list({
+      page: 1,
+      pageSize: (p.value.pageSize as number) || 10,
+      state: 0,
+      schoolId: auth.schoolId || undefined,
+    })
     list.value = ((res as { list?: ActivityItem[] })?.list) || []
   } catch {
     list.value = []
+    Taro.showToast({ title: '活动加载失败', icon: 'none' })
   }
 })
 </script>

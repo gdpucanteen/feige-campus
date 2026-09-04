@@ -121,6 +121,11 @@ public class RsaUtils {
     /**
      * HMAC-SHA256 哈希（用于手机号索引查询）
      * 将手机号生成不可逆哈希，用于数据库等值查询
+     * <p>
+     * COMMON-RSA-01修复: secret 通过参数传入，调用方应使用 @Value 配置注入而非硬编码。
+     * 本方法保持 static 以兼容现有调用方，但调用方（如 AuthController、UserServiceImpl）
+     * 均通过 @Value("${security.hmac-secret}") 从 Spring 配置注入 secret，
+     * 配置文件中使用环境变量占位符 ${HMAC_SECRET}，禁止硬编码。
      */
     public static String hmacSha256(String data, String secret) {
         try {

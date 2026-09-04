@@ -516,8 +516,7 @@ class FinalUncoveredServicesTest extends MybatisPlusTestBase {
         @Test
         @DisplayName("recordCompensation-金额为0也记录")
         void recordCompensation_zeroAmount() {
-            doReturn(true).when(compensationService).save(any(PaymentCompensation.class));
-            assertDoesNotThrow(() -> compensationService.recordCompensation(
+            assertThrows(BusinessException.class, () -> compensationService.recordCompensation(
                     "order002", "user001", BigDecimal.ZERO, "ESCROW_RELEASE", "r002", "fail"));
         }
 
@@ -603,6 +602,9 @@ class FinalUncoveredServicesTest extends MybatisPlusTestBase {
         @DisplayName("incrementRetryCount-多次递增")
         void incrementRetryCount_multiple() {
             doReturn(true).when(compensationService).update(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+            PaymentCompensation comp = new PaymentCompensation();
+            comp.setRetryCount(0);
+            doReturn(comp).when(compensationService).getById(1L);
             for (int i = 0; i < 3; i++) {
                 assertDoesNotThrow(() -> compensationService.incrementRetryCount(1L));
             }

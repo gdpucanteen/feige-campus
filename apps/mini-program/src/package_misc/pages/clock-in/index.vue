@@ -1,4 +1,4 @@
-﻿﻿<template>
+<template>
   <view class="clock-in-page">
     <CustomNavBar :title="t('打卡活动')" show-back />
 

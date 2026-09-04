@@ -371,7 +371,11 @@ const encodeApiKey = (key: string): string => {
   if (!key) return ''
   try {
     // 使用 btoa 进行 Base64 编码，添加 enc: 前缀标识已编码
-    return 'enc:' + btoa(unescape(encodeURIComponent(key)))
+    // BUG-C修复: 替换已废弃的 unescape(encodeURIComponent()) 为 TextEncoder
+    const bytes = new TextEncoder().encode(key)
+    let binary = ''
+    bytes.forEach(b => { binary += String.fromCharCode(b) })
+    return 'enc:' + btoa(binary)
   } catch {
     return key
   }
@@ -423,7 +427,12 @@ const loadBbsConfigs = async () => {
 
 const editBbsConfig = (row: TableRecord) => {
   Object.keys(editingBbsConfig).forEach(key => delete editingBbsConfig[key])
-  Object.assign(editingBbsConfig, row as unknown as BbsConfigForm)
+  // Bug fix: 只赋值需要的字段，防止 Object.assign 注入额外字段
+  if (row.id !== null && row.id !== undefined) editingBbsConfig.id = String(row.id)
+  editingBbsConfig.configKey = String(row.configKey ?? '')
+  editingBbsConfig.configValue = String(row.configValue ?? '')
+  editingBbsConfig.schoolId = row.schoolId !== null && row.schoolId !== undefined ? Number(row.schoolId) : undefined
+  editingBbsConfig.description = String(row.description ?? '')
   showAddBbsConfig.value = true
 }
 
@@ -450,7 +459,8 @@ const saveBbsConfig = async () => {
 
 const deleteBbsConfig = async (row: TableRecord) => {
   try {
-    await ElMessageBox.confirm(`确认删除配置 ${escapeHtml(row.configKey)}?`, t('提示'), { type: 'warning' })
+    // ADMIN-CONFIG-03修复: 确认框文案走 i18n 而非模板字符串拼接
+    await ElMessageBox.confirm(t('确认删除配置 {key}?', { key: escapeHtml(String(row.configKey ?? '')) }), t('提示'), { type: 'warning' })
     await bbsConfigApi.delete(String(row.configKey ?? ''), row.schoolId ? { schoolId: Number(row.schoolId) } : undefined)
     ElMessage.success(t('删除成功'))
     loadBbsConfigs()

@@ -103,7 +103,7 @@ const loadComments = async () => {
 const toggleLike = async (comment: CommentItem, type: number) => {
   try {
     const scoreId = comment.ratingId || comment.id || comment.scoreId
-    if (scoreId != null) {
+    if (scoreId !== null && scoreId !== undefined) {
       await ratingApi.scoreLike(Number(scoreId))
     }
     if (type === 1) {

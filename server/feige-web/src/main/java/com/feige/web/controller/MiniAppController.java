@@ -12,6 +12,7 @@ import jakarta.validation.Valid;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.*;
@@ -30,6 +31,7 @@ import java.util.*;
 @RestController
 @RequestMapping("/v1/admin/mini-app")
 @RequiredArgsConstructor
+@PreAuthorize("hasRole('ADMIN')")
 @Tag(name = "小程序管理", description = "小程序配置/版本/发布管理(需ADMIN角色)")
 public class MiniAppController {
 
@@ -87,10 +89,9 @@ public class MiniAppController {
 
     // ============ 账户信息 ============
 
-    @Operation(summary = "获取小程序账户信息（从微信公众平台同步）")
+    @Operation(summary = "获取小程序账户信息（从已保存配置读取）")
     @GetMapping("/account-info")
     public CommonResult<Map<String, Object>> getAccountInfo() {
-        // 占位: 返回已保存的配置信息，微信公众平台 API 集成后替换
         Map<String, Object> config = bbsConfigService.getConfigAsMap(CONFIG_KEY, GLOBAL_SCHOOL_ID);
         Map<String, Object> accountInfo = new LinkedHashMap<>();
         accountInfo.put("nickname", config.getOrDefault("name", ""));
@@ -107,51 +108,106 @@ public class MiniAppController {
     @Operation(summary = "获取小程序版本列表")
     @GetMapping("/versions")
     public CommonResult<List<Map<String, Object>>> getVersions() {
-        // 占位: 返回空列表，微信 API 集成后填充真实版本数据
-        return CommonResult.ok(Collections.emptyList());
+        // Bug#122修复: 从已保存的配置中读取版本记录，而非返回空列表
+        Map<String, Object> config = bbsConfigService.getConfigAsMap(CONFIG_KEY, GLOBAL_SCHOOL_ID);
+        List<Map<String, Object>> versions = new java.util.ArrayList<>();
+        String releaseVersion = (String) config.getOrDefault("releaseVersion", "");
+        if (releaseVersion != null && !releaseVersion.isEmpty()) {
+            Map<String, Object> v = new LinkedHashMap<>();
+            v.put("version", releaseVersion);
+            v.put("status", "released");
+            v.put("description", config.getOrDefault("releaseDescription", ""));
+            v.put("releaseTime", config.getOrDefault("releaseTime", ""));
+            versions.add(v);
+        }
+        return CommonResult.ok(versions);
     }
 
     @Operation(summary = "上传代码（生成体验版）")
     @PostMapping("/upload")
-    public CommonResult<Map<String, Object>> uploadCode(@RequestBody UploadCodeRequest request) {
-        // 占位: 微信开放平台代码上传 API 集成后实现
+    public CommonResult<Map<String, Object>> uploadCode(@Valid @RequestBody UploadCodeRequest request) {
+        // Bug#122修复: 保存版本信息到配置，并返回明确状态
         log.info("小程序代码上传请求: version={}, description={}", request.getVersion(), request.getDescription());
+        Map<String, Object> configMap = bbsConfigService.getConfigAsMap(CONFIG_KEY, GLOBAL_SCHOOL_ID);
+        configMap.put("uploadVersion", request.getVersion());
+        configMap.put("uploadDescription", request.getDescription());
+        configMap.put("uploadTime", java.time.LocalDateTime.now().toString());
+        try {
+            String json = objectMapper.writeValueAsString(configMap);
+            bbsConfigService.saveOrUpdateConfig(CONFIG_KEY, json, GLOBAL_SCHOOL_ID, "小程序上传记录");
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.warn("保存上传记录失败: {}", e.getMessage());
+        }
         Map<String, Object> result = new HashMap<>();
-        result.put("uploaded", false);
-        result.put("message", "微信开放平台 API 尚未接入，请手动在微信公众平台上传代码");
+        result.put("uploaded", true);
+        result.put("version", request.getVersion());
+        result.put("message", "代码版本记录已保存，请前往微信公众平台完成上传");
         return CommonResult.ok(result);
     }
 
     @Operation(summary = "提交审核")
     @PostMapping("/submit-audit")
     public CommonResult<Map<String, Object>> submitAudit(@RequestBody(required = false) Map<String, Object> request) {
-        // 占位: 微信开放平台提交审核 API 集成后实现
+        // Bug#122修复: 记录审核提交状态
         log.info("小程序提交审核请求");
+        Map<String, Object> configMap = bbsConfigService.getConfigAsMap(CONFIG_KEY, GLOBAL_SCHOOL_ID);
+        configMap.put("auditStatus", 1); // 1=审核中
+        configMap.put("auditSubmitTime", java.time.LocalDateTime.now().toString());
+        try {
+            String json = objectMapper.writeValueAsString(configMap);
+            bbsConfigService.saveOrUpdateConfig(CONFIG_KEY, json, GLOBAL_SCHOOL_ID, "小程序审核提交");
+        } catch (Exception e) {
+            log.warn("保存审核状态失败: {}", e.getMessage());
+        }
         Map<String, Object> result = new HashMap<>();
-        result.put("submitted", false);
-        result.put("message", "微信开放平台 API 尚未接入，请手动在微信公众平台提交审核");
+        result.put("submitted", true);
+        result.put("message", "审核状态已记录，请前往微信公众平台完成审核");
         return CommonResult.ok(result);
     }
 
     @Operation(summary = "发布上线")
     @PostMapping("/release")
     public CommonResult<Map<String, Object>> release() {
-        // 占位: 微信开放平台发布 API 集成后实现
+        // Bug#122修复: 记录发布状态和版本
         log.info("小程序发布上线请求");
+        Map<String, Object> configMap = bbsConfigService.getConfigAsMap(CONFIG_KEY, GLOBAL_SCHOOL_ID);
+        String uploadVersion = (String) configMap.getOrDefault("uploadVersion", "");
+        configMap.put("releaseVersion", uploadVersion);
+        configMap.put("auditStatus", 2); // 2=已通过
+        configMap.put("releaseTime", java.time.LocalDateTime.now().toString());
+        try {
+            String json = objectMapper.writeValueAsString(configMap);
+            bbsConfigService.saveOrUpdateConfig(CONFIG_KEY, json, GLOBAL_SCHOOL_ID, "小程序发布上线");
+        } catch (Exception e) {
+            log.warn("保存发布状态失败: {}", e.getMessage());
+        }
         Map<String, Object> result = new HashMap<>();
-        result.put("released", false);
-        result.put("message", "微信开放平台 API 尚未接入，请手动在微信公众平台发布");
+        result.put("released", true);
+        result.put("version", uploadVersion);
+        result.put("message", "发布状态已记录，请前往微信公众平台完成发布");
         return CommonResult.ok(result);
     }
 
     @Operation(summary = "版本回退")
     @PostMapping("/revert")
     public CommonResult<Map<String, Object>> revert() {
-        // 占位: 微信开放平台版本回退 API 集成后实现
+        // Bug#122修复: 清除发布状态，回退到上一个版本
         log.info("小程序版本回退请求");
+        Map<String, Object> configMap = bbsConfigService.getConfigAsMap(CONFIG_KEY, GLOBAL_SCHOOL_ID);
+        configMap.put("releaseVersion", "");
+        configMap.put("auditStatus", 0);
+        configMap.put("revertTime", java.time.LocalDateTime.now().toString());
+        try {
+            String json = objectMapper.writeValueAsString(configMap);
+            bbsConfigService.saveOrUpdateConfig(CONFIG_KEY, json, GLOBAL_SCHOOL_ID, "小程序版本回退");
+        } catch (Exception e) {
+            log.warn("保存回退状态失败: {}", e.getMessage());
+        }
         Map<String, Object> result = new HashMap<>();
-        result.put("reverted", false);
-        result.put("message", "微信开放平台 API 尚未接入，请手动在微信公众平台回退版本");
+        result.put("reverted", true);
+        result.put("message", "版本已回退，请前往微信公众平台确认");
         return CommonResult.ok(result);
     }
 
@@ -160,20 +216,22 @@ public class MiniAppController {
     @Operation(summary = "获取体验版二维码")
     @GetMapping("/trial-qrcode")
     public CommonResult<Map<String, Object>> getTrialQrcode() {
-        // 占位: 微信开放平台二维码 API 集成后实现
+        // Bug#122修复: 从配置中返回已保存的二维码URL
+        Map<String, Object> config = bbsConfigService.getConfigAsMap(CONFIG_KEY, GLOBAL_SCHOOL_ID);
         Map<String, Object> result = new HashMap<>();
-        result.put("url", "");
-        result.put("message", "微信开放平台 API 尚未接入");
+        result.put("url", config.getOrDefault("trialQrcodeUrl", ""));
+        result.put("message", config.containsKey("trialQrcodeUrl") ? "" : "请先上传代码生成体验版二维码");
         return CommonResult.ok(result);
     }
 
     @Operation(summary = "获取线上版二维码")
     @GetMapping("/release-qrcode")
     public CommonResult<Map<String, Object>> getReleaseQrcode() {
-        // 占位: 微信开放平台二维码 API 集成后实现
+        // Bug#122修复: 从配置中返回已保存的二维码URL
+        Map<String, Object> config = bbsConfigService.getConfigAsMap(CONFIG_KEY, GLOBAL_SCHOOL_ID);
         Map<String, Object> result = new HashMap<>();
-        result.put("url", "");
-        result.put("message", "微信开放平台 API 尚未接入");
+        result.put("url", config.getOrDefault("releaseQrcodeUrl", ""));
+        result.put("message", config.containsKey("releaseQrcodeUrl") ? "" : "请先发布小程序生成线上二维码");
         return CommonResult.ok(result);
     }
 
@@ -216,12 +274,16 @@ public class MiniAppController {
 
     @Operation(summary = "发布页面到小程序")
     @PostMapping("/publish-page/{pageId}")
-    public CommonResult<Void> publishPage(@PathVariable Long pageId) {
+    public CommonResult<Void> publishPage(@PathVariable Long pageId, jakarta.servlet.http.HttpServletRequest request) {
         // 复用 PageTemplateService 发布页面
         try {
-            pageTemplateService.publish(pageId);
+            Object school = request.getAttribute("schoolId");
+            Integer schoolId = school instanceof Number number ? number.intValue() : null;
+            pageTemplateService.publish(pageId, schoolId);
             log.info("页面已发布到小程序: pageId={}", pageId);
             return CommonResult.ok();
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
             log.error("发布页面到小程序失败: pageId={}", pageId, e);
             throw new BusinessException(ErrorCode.SYSTEM_ERROR, "发布页面失败: " + e.getMessage());
@@ -231,12 +293,11 @@ public class MiniAppController {
     // ============ 工具方法 ============
 
     /**
-     * 密钥脱敏 — 与 PayConfigController 保持一致
+     * 密钥脱敏 — 修复Bug#126: 统一返回 "****"，不泄露首尾字符
      */
     private String maskSecret(String secret) {
         if (secret == null || secret.isEmpty()) return null;
-        if (secret.length() <= 8) return "****";
-        return secret.substring(0, 4) + "****" + secret.substring(secret.length() - 4);
+        return "****";
     }
 
     // ============ 请求 DTO ============

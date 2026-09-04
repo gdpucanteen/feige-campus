@@ -1,6 +1,7 @@
 package com.feige.web.controller;
 
 import com.feige.common.result.CommonResult;
+import com.feige.common.constant.CommonConstants;
 import com.feige.service.domain.content.entity.Content;
 import com.feige.service.domain.content.service.ContentService;
 import com.feige.service.domain.user.entity.User;
@@ -12,6 +13,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
@@ -33,6 +35,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/v1/admin")
 @RequiredArgsConstructor
+@PreAuthorize("hasRole('ADMIN')")
 @Tag(name = "管理后台", description = "管理员统计与管理接口")
 public class AdminController {
 
@@ -62,7 +65,10 @@ public class AdminController {
 
             // 今日新增帖子
             LocalDateTime todayStart = LocalDateTime.now().toLocalDate().atStartOfDay();
-            stats.put("todayContentCount", "N/A"); // 简化版，生产环境用 mapper 查询
+            long todayContentCount = contentService.count(
+                    new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Content>()
+                            .ge(Content::getCreateTime, todayStart));
+            stats.put("todayContentCount", todayContentCount);
 
             // Redis 在线用户数（通过 WebSocket session 估算）
             try {
@@ -156,7 +162,9 @@ public class AdminController {
 
             // 如果封禁，清除其登录 token
             if (state == 2) {
-                redisTemplate.delete("refresh_token:" + userId);
+                // Use the canonical key shared with UserService so banned users
+                // cannot continue refreshing an already-issued session.
+                redisTemplate.delete(CommonConstants.REFRESH_TOKEN_KEY + userId);
             }
 
             log.info("用户状态变更: userId={}, state={}", userId, state);

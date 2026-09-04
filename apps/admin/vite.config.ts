@@ -12,11 +12,11 @@ export default defineConfig({
       // 修复: 禁用样式自动导入，避免生成错误的 message2/style/css 路径
       resolvers: [ElementPlusResolver({ importStyle: false })],
       imports: ['vue', 'vue-router', 'pinia'],
-      dts: 'src/auto-imports.d.ts',
+      dts: false,
     }),
     Components({
       resolvers: [ElementPlusResolver()],
-      dts: 'src/components.d.ts',
+      dts: false,
     }),
   ],
   resolve: {

@@ -23,7 +23,7 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
 import Taro from '@tarojs/taro'
-import { request } from '@/services/api'
+import { rewardApi } from '@/services/api'
 import { getWrapperStyle } from './composables'
 
 interface RewardItem {
@@ -50,9 +50,11 @@ const goDetail = (contentId?: string) => {
 }
 
 onMounted(async () => {
+  const contentId = typeof p.value.contentId === 'string' ? p.value.contentId : ''
+  if (!contentId) return
   try {
-    const res = await request<{ list?: RewardItem[] }>({ url: '/v1/reward/list', params: { page: 1, pageSize: (p.value.pageSize as number) || 10 } })
-    list.value = res?.list || []
+    const reward = await rewardApi.getByContent(contentId)
+    list.value = reward && typeof reward === 'object' ? [reward as RewardItem] : []
   } catch {
     list.value = []
   }

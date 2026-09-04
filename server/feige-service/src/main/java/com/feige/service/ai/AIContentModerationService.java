@@ -38,12 +38,19 @@ public class AIContentModerationService {
     private MessageProducer messageProducer;
 
     private static final String MANUAL_REVIEW_QUEUE_KEY = "feige:review:manual:queue";
+    // SVC-AI-MOD-02修复: 限制人工审核队列最大长度，防止无限增长
+    private static final int MAX_REVIEW_QUEUE_LENGTH = 10000;
 
     /**
      * 监听内容审核队列
      */
     @RabbitListener(queues = "feige.ai.content.moderation.queue")
     public void moderateContent(ContentModerationTask task) {
+        // SVC-AI-MOD-01 修复: 检查 contentId 是否为 null
+        if (task.getContentId() == null || task.getContentId().isEmpty()) {
+            log.warn("AI 内容审核跳过: contentId 为 null 或空");
+            return;
+        }
         log.info("AI 内容审核开始: contentId={} | userId={}", task.getContentId(), task.getUserId());
 
         try {
@@ -64,6 +71,8 @@ public class AIContentModerationService {
                     // 加入人工审核队列 (Redis List)
                     try {
                         redisTemplate.opsForList().leftPush(MANUAL_REVIEW_QUEUE_KEY, task.getContentId());
+                        // SVC-AI-MOD-02修复: 裁剪队列到最大长度，丢弃最旧的待审核项
+                        redisTemplate.opsForList().trim(MANUAL_REVIEW_QUEUE_KEY, 0, MAX_REVIEW_QUEUE_LENGTH - 1);
                     } catch (Exception e) {
                         log.error("加入人工审核队列失败: contentId={}", task.getContentId(), e);
                     }
@@ -93,6 +102,8 @@ public class AIContentModerationService {
             // 加入人工审核队列
             try {
                 redisTemplate.opsForList().leftPush(MANUAL_REVIEW_QUEUE_KEY, task.getContentId());
+                // SVC-AI-MOD-02修复: 裁剪队列到最大长度
+                redisTemplate.opsForList().trim(MANUAL_REVIEW_QUEUE_KEY, 0, MAX_REVIEW_QUEUE_LENGTH - 1);
             } catch (Exception ex) {
                 log.error("异常降级后加入人工审核队列失败: contentId={}", task.getContentId(), ex);
             }

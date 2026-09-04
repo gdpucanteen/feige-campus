@@ -25,7 +25,8 @@
 
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
-import { request } from '@/services/api'
+import { operationApi } from '@/services/api'
+import { useAuthStore } from '@/stores/auth'
 import { getWrapperStyle } from './composables'
 
 interface CourseItem {
@@ -40,6 +41,7 @@ const props = defineProps<{ block: { id: string; type: string; props: Record<str
 const p = computed(() => props.props || props.block?.props || {})
 const schedule = ref<CourseItem[]>([])
 const loaded = ref(false)
+const auth = useAuthStore()
 
 const weekDays = computed(() => {
   const start = p.value.weekStart as number || 1
@@ -68,8 +70,12 @@ const getCourse = (day: number, period: number): string => {
 
 onMounted(async () => {
   try {
-    const res = await request<CourseItem[]>({ url: '/v1/edu/schedule' })
-    schedule.value = (res as CourseItem[]) || []
+    const res = await operationApi.courseList(auth.schoolId)
+    schedule.value = ((res as CourseItem[]) || []).map((course) => ({
+      ...course,
+      dayOfWeek: course.dayOfWeek ?? (course as CourseItem & { weekDay?: number }).weekDay,
+      period: course.period ?? (course as CourseItem & { sectionStart?: number }).sectionStart,
+    }))
   } catch {
     schedule.value = []
   } finally {

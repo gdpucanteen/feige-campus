@@ -20,6 +20,15 @@ public interface AITokenService extends IService<AIToken> {
     boolean consumeToken(String userId, int amount);
 
     /**
+     * Bug #222: 带幂等key的扣分方法，防止重试导致重复扣分
+     * @param userId 用户ID
+     * @param amount 扣分数量
+     * @param idempotencyKey 幂等键（如订单号/请求ID）
+     * @return 是否扣分成功
+     */
+    boolean consumeTokenIdempotent(String userId, int amount, String idempotencyKey);
+
+    /**
      * 充值AI积分
      */
     AIToken rechargeToken(String userId, int amount, String orderNum);

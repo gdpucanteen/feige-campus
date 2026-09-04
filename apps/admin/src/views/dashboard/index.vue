@@ -325,9 +325,9 @@ const handleExport = () => {
   link.href = URL.createObjectURL(blob)
   link.download = `dashboard_${new Date().toISOString().slice(0, 10)}.csv`
   link.click()
-  // ADMIN-DASHBOARD-01修复: 延迟释放 URL，确保浏览器下载完成
+  // ADMIN-DASHBOARD-01修复 + Bug #18: 延迟释放 URL 10秒，确保大文件下载完成
   const href = link.href
-  setTimeout(() => URL.revokeObjectURL(href), 1000)
+  setTimeout(() => URL.revokeObjectURL(href), 10000)
   ElMessage.success(t('admin.dashboard.exportSuccess'))
 }
 
@@ -335,7 +335,12 @@ const handleDateChange = async (val: [string, string] | null) => {
   if (!val) return
   try {
     const res = await adminApi.getDashboardStats({ startDate: val[0], endDate: val[1] })
-    if (res) statsData.value = res
+    // ADMIN-DASHBOARD-02修复: 校验返回值类型，避免 null/空对象导致属性访问异常
+    if (res && typeof res === 'object' && Object.keys(res).length > 0) {
+      statsData.value = res
+    } else {
+      ElMessage.warning(t('admin.dashboard.noData') || '暂无数据')
+    }
   } catch (e) {
     ElMessage.error(t('admin.dashboard.loadByDateFailed'))
     console.error('按日期加载统计失败:', e)

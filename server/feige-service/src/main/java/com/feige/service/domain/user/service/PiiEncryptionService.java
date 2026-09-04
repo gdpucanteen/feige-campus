@@ -187,7 +187,10 @@ public class PiiEncryptionService {
     }
 
     /**
-     * 判断是否已加密（简单判断：Base64可解码且长度 > IV_LENGTH）
+     * 判断是否已加密（判断：Base64可解码 + 长度 > IV_LENGTH + GCM tag 16字节）
+     * SVC-P01修复: 原仅判断 length > IV_LENGTH 可误判普通 Base64 字符串为已加密。
+     * 现增加 GCM tag 长度校验 (decoded.length >= IV_LENGTH + TAG_LENGTH/8 + 1)，
+     * 即至少 12(IV) + 16(tag) + 1(密文) = 29 字节才认为是密文。
      */
     public boolean isEncrypted(String value) {
         if (value == null || value.isEmpty()) {
@@ -195,7 +198,8 @@ public class PiiEncryptionService {
         }
         try {
             byte[] decoded = Base64.getDecoder().decode(value);
-            return decoded.length > IV_LENGTH;
+            // SVC-P01: 需至少 IV(12) + GCM tag(16) + 1字节密文 = 29字节
+            return decoded.length >= IV_LENGTH + (TAG_LENGTH / 8) + 1;
         } catch (Exception e) {
             return false;
         }

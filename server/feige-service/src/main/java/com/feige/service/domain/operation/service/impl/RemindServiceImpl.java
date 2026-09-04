@@ -27,7 +27,7 @@ public class RemindServiceImpl extends ServiceImpl<RemindMapper, Remind> impleme
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void createRemind(Remind remind) {
-        remind.setId(IdUtils.generateId());
+        remind.setId(IdUtils.generateOrderedId());
         remind.setState(0); // 未读
         remind.setCreateTime(LocalDateTime.now());
         remind.setUpdateTime(LocalDateTime.now());

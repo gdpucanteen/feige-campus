@@ -80,6 +80,7 @@ import CustomNavBar from '@/components/CustomNavBar.vue'
 import { ratingApi } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 import { BASE_URL } from '@/services/api/core'
+import { useAuthStoreInjected } from '@/stores/auth'
 
 const { t } = useI18n()
 const saving = ref(false)
@@ -187,16 +188,7 @@ const downloadWxacode = async () => {
     const url = `${BASE_URL}/v1/wx/wxacode?scene=${encodeURIComponent(scene)}&page=${encodeURIComponent(page)}&width=280`
 
     // 从 auth storage 获取 token（存储在 feige-auth JSON 中）
-    let token = ''
-    try {
-      const authData = Taro.getStorageSync('feige-auth')
-      if (authData) {
-        const parsed = JSON.parse(authData)
-        token = parsed.accessToken || ''
-      }
-    } catch {
-      // storage 读取失败
-    }
+    const token = useAuthStoreInjected().accessToken || ''
     const downloadRes = await Taro.downloadFile({
       url,
       header: token ? { Authorization: `Bearer ${token}` } : {},

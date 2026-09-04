@@ -3,6 +3,7 @@
  * 监听网络状态变化，离线时缓存请求，恢复在线时自动重发
  */
 import Taro from '@tarojs/taro'
+import { useAuthStoreInjected } from '@/stores/auth'
 import { ref, onUnmounted } from 'vue'
 
 interface QueuedRequest {
@@ -77,7 +78,7 @@ export function useNetworkStatus() {
 for (const req of batch) {
 try {
 // MP-NET-01修复: 从 Storage 读取 Token 并附加到请求头
-const token = Taro.getStorageSync('token') || Taro.getStorageSync('access_token')
+const token = useAuthStoreInjected().accessToken
 const header: Record<string, string> = { 'Content-Type': 'application/json' }
 if (token) {
 header['Authorization'] = `Bearer ${token}`

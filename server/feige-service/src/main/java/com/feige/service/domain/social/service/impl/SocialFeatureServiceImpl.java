@@ -73,7 +73,7 @@ public class SocialFeatureServiceImpl implements SocialFeatureService {
         }
 
         SevenDayPerson person = new SevenDayPerson();
-        person.setId(IdUtils.generateId());
+        person.setId(IdUtils.generateOrderedId());
         person.setUserId(userId);
         person.setSchoolId(schoolId);
         person.setBatchNum(batchNum);
@@ -165,7 +165,7 @@ public class SocialFeatureServiceImpl implements SocialFeatureService {
             // 心动
             if (squareRecord == null) {
                 squareRecord = new SevenDaySquare();
-                squareRecord.setId(IdUtils.generateId());
+                squareRecord.setId(IdUtils.generateOrderedId());
                 squareRecord.setUserId(userId);
                 squareRecord.setSchoolId(schoolId);
                 squareRecord.setBatchNum(batchNum);
@@ -280,7 +280,7 @@ public class SocialFeatureServiceImpl implements SocialFeatureService {
                             .eq(SevenDayCouple::getSchoolId, schoolId));
             if (existingCouple == null) {
                 SevenDayCouple couple = new SevenDayCouple();
-                couple.setId(IdUtils.generateId());
+                couple.setId(IdUtils.generateOrderedId());
                 couple.setSchoolId(schoolId);
                 couple.setBatchNum(batchNum);
                 couple.setBoyUserId(boyUserId);
@@ -415,14 +415,14 @@ public class SocialFeatureServiceImpl implements SocialFeatureService {
 
         if (participant == null) {
             participant = new InviteCodeParticipant();
-            participant.setId(IdUtils.generateId());
+            participant.setId(IdUtils.generateOrderedId());
             participant.setLotteryId(lottery.getId());
             participant.setUserId(userId);
             // 修复Bug#24: 邀请码生成增加去重检查，避免碰撞
             String invitationCode;
             int retry = 0;
             do {
-                invitationCode = IdUtils.generateId().substring(0, 8).toUpperCase();
+                invitationCode = IdUtils.generateOrderedId().substring(0, 8).toUpperCase();
                 retry++;
                 if (retry > 5) break; // 防止死循环
             } while (inviteCodeParticipantMapper.selectOne(

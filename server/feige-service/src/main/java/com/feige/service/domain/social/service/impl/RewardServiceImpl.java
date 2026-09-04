@@ -38,14 +38,35 @@ public class RewardServiceImpl extends ServiceImpl<RewardMapper, Reward> impleme
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Reward createReward(Reward reward, String userId) {
+        // Bug #200: createReward完整参数校验
         if (!StringUtils.hasText(reward.getContentId())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "帖子ID不能为空");
+        }
+        if (!StringUtils.hasText(userId)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "用户ID不能为空");
         }
         // Bug#91修复: rewardNumber可能为null(Integer)，防止自动拆箱NPE
         if (reward.getRewardNumber() == null || reward.getRewardNumber() <= 0) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "悬赏数量必须大于0");
         }
-        reward.setId(IdUtils.generateId());
+        // Bug #200: 悬赏数量上限校验，防止恶意设置超大值
+        if (reward.getRewardNumber() > 9999) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "悬赏数量不能超过9999");
+        }
+        // Bug #200: XSS清洗悬赏分配说明
+        if (StringUtils.hasText(reward.getRewardAllocation())) {
+            String cleaned = org.jsoup.Jsoup.clean(reward.getRewardAllocation(), org.jsoup.safety.Safelist.basic());
+            reward.setRewardAllocation(cleaned);
+        }
+        // Bug #200: 校验帖子存在且未删除
+        Content content = contentService.getContentById(reward.getContentId());
+        if (content == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "帖子不存在");
+        }
+        if (content.getContentState() != 0) {
+            throw new BusinessException(ErrorCode.CONTENT_ALREADY_DELETED, "帖子已删除");
+        }
+        reward.setId(IdUtils.generateOrderedId());
         reward.setUserId(userId);
         reward.setRewardState(0);
         reward.setCreateTime(LocalDateTime.now());

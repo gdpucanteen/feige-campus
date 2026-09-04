@@ -63,7 +63,7 @@ public class CourseTableServiceImpl extends ServiceImpl<CourseTableMapper, Cours
 
     @Override
     public CourseTable addCourse(CourseTable course) {
-        course.setId(IdUtils.generateId());
+        course.setId(IdUtils.generateOrderedId());
         // T3.2修复: 手动添加课程时补 school_id 赋值（取当前登录用户所属校区）
         if (course.getSchoolId() == null || course.getSchoolId() <= 0) {
             Long currentSchoolId = SecurityUtils.getCurrentSchoolId();

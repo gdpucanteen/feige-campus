@@ -42,6 +42,9 @@ public class Announcement {
     @Schema(description = "排序权重，越大越靠前")
     private Integer sortWeight;
 
+    @Schema(description = "公告配图URL")
+    private String imageUrl;
+
     @Schema(description = "创建人ID")
     private String createBy;
 

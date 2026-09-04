@@ -8,6 +8,7 @@ import com.feige.service.domain.user.service.VirtualPaymentComplianceService;
 import com.feige.web.controller.PaymentController.CreatePaymentRequest;
 import com.feige.web.controller.PaymentController.RefundRequest;
 import com.feige.web.controller.PaymentController.RefundNotification;
+import com.feige.web.controller.PaymentController.RefundAmount;
 import com.feige.web.controller.PaymentController.TransferNotification;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -307,13 +308,54 @@ class PaymentControllerTest {
         when(payCallbackHelper.verifyAndParseNotification(eq(request), eq("body"), eq(com.wechat.pay.java.service.payments.model.Transaction.class))).thenReturn(txn);
         when(txn.getOutTradeNo()).thenReturn("order001");
         when(txn.getTransactionId()).thenReturn("txn001");
-        doNothing().when(paymentService).handlePaySuccess("order001", "txn001");
+        when(txn.getTradeState()).thenReturn(com.wechat.pay.java.service.payments.model.Transaction.TradeStateEnum.SUCCESS);
+        when(txn.getMchid()).thenReturn("mch001");
+        when(dynamicPayConfigManager.getMerchantId()).thenReturn("mch001");
+        when(txn.getAppid()).thenReturn("wx_app001");
+        when(dynamicPayConfigManager.getAppId()).thenReturn("wx_app001");
+        com.wechat.pay.java.service.payments.model.TransactionAmount amount = mock(com.wechat.pay.java.service.payments.model.TransactionAmount.class);
+        when(amount.getTotal()).thenReturn(100);
+        when(amount.getCurrency()).thenReturn("CNY");
+        when(txn.getAmount()).thenReturn(amount);
+        when(txn.getTradeState()).thenReturn(com.wechat.pay.java.service.payments.model.Transaction.TradeStateEnum.SUCCESS);
+        doNothing().when(paymentService).handlePaySuccess("order001", "txn001", null, new java.math.BigDecimal("1.00"));
         doNothing().when(payCallbackHelper).responseToWeixin(response);
 
         paymentController.paySuccessNotify(request, response);
 
-        verify(paymentService).handlePaySuccess("order001", "txn001");
+        verify(paymentService).handlePaySuccess("order001", "txn001", null, new java.math.BigDecimal("1.00"));
         verify(payCallbackHelper).responseToWeixin(response);
+    }
+
+    @Test
+    @DisplayName("支付回调-商户号不匹配时拒绝履约")
+    void paySuccessNotify_rejectsMismatchedMerchant() throws Exception {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        com.wechat.pay.java.service.payments.model.Transaction txn =
+                mock(com.wechat.pay.java.service.payments.model.Transaction.class);
+
+        when(payCallbackHelper.readBody(request)).thenReturn("body");
+        when(payCallbackHelper.verifyAndParseNotification(
+                eq(request), eq("body"), eq(com.wechat.pay.java.service.payments.model.Transaction.class)))
+                .thenReturn(txn);
+        when(txn.getOutTradeNo()).thenReturn("order001");
+        when(txn.getTransactionId()).thenReturn("txn001");
+        when(txn.getTradeState()).thenReturn(com.wechat.pay.java.service.payments.model.Transaction.TradeStateEnum.SUCCESS);
+        when(txn.getMchid()).thenReturn("foreign-mch");
+        when(dynamicPayConfigManager.getMerchantId()).thenReturn("local-mch");
+        when(txn.getAppid()).thenReturn("wx_app001");
+        when(dynamicPayConfigManager.getAppId()).thenReturn("wx_app001");
+        com.wechat.pay.java.service.payments.model.TransactionAmount mismatchAmount = mock(com.wechat.pay.java.service.payments.model.TransactionAmount.class);
+        when(mismatchAmount.getTotal()).thenReturn(100);
+        when(mismatchAmount.getCurrency()).thenReturn("CNY");
+        when(txn.getAmount()).thenReturn(mismatchAmount);
+
+        paymentController.paySuccessNotify(request, response);
+
+        verify(response).setStatus(400);
+        verify(paymentService, never()).handlePaySuccess(any(), any(), any(), any());
+        verify(payCallbackHelper, never()).responseToWeixin(response);
     }
 
     @Test
@@ -351,6 +393,53 @@ class PaymentControllerTest {
 
         verify(paymentService).handleRefundSuccess("refund001", true);
         verify(payCallbackHelper).responseToWeixin(response);
+    }
+
+    @Test
+    @DisplayName("退款回调-完整元数据传入服务层绑定校验")
+    void refundSuccessNotify_passesVerifiedMetadata() throws Exception {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        RefundNotification notification = new RefundNotification();
+        notification.setOutRefundNo("refund001");
+        notification.setRefundStatus("SUCCESS");
+        notification.setOriginalTradeNo("order001");
+        RefundAmount amount = new RefundAmount();
+        amount.setRefund(1234L);
+        amount.setCurrency("CNY");
+        notification.setAmount(amount);
+        when(payCallbackHelper.readBody(request)).thenReturn("body");
+        when(payCallbackHelper.verifyAndParseNotification(request, "body", RefundNotification.class))
+                .thenReturn(notification);
+
+        paymentController.refundSuccessNotify(request, response);
+
+        verify(paymentService).handleRefundSuccess(
+                "refund001", true, new BigDecimal("12.34"), "order001");
+        verify(payCallbackHelper).responseToWeixin(response);
+    }
+
+    @Test
+    @DisplayName("退款回调-非人民币通知拒绝处理")
+    void refundSuccessNotify_rejectsUnexpectedCurrency() throws Exception {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        RefundNotification notification = new RefundNotification();
+        notification.setOutRefundNo("refund001");
+        notification.setRefundStatus("SUCCESS");
+        RefundAmount amount = new RefundAmount();
+        amount.setRefund(100L);
+        amount.setCurrency("USD");
+        notification.setAmount(amount);
+        when(payCallbackHelper.readBody(request)).thenReturn("body");
+        when(payCallbackHelper.verifyAndParseNotification(request, "body", RefundNotification.class))
+                .thenReturn(notification);
+
+        paymentController.refundSuccessNotify(request, response);
+
+        verify(response).setStatus(400);
+        verify(paymentService, never()).handleRefundSuccess(anyString(), anyBoolean(), any(), any());
+        verify(payCallbackHelper, never()).responseToWeixin(response);
     }
 
     @Test
@@ -452,10 +541,10 @@ class PaymentControllerTest {
         transferNotification.setOutDetailNo("");
         transferNotification.setTransferStatus("FAIL");
         when(payCallbackHelper.verifyAndParseNotification(eq(request), eq("body"), eq(TransferNotification.class))).thenReturn(transferNotification);
-        doNothing().when(payCallbackHelper).responseToWeixin(response);
 
         paymentController.transferSuccessNotify(request, response);
 
+        verify(response).setStatus(400);
         verify(paymentService, never()).handleTransferSuccess(any(), any(), anyBoolean());
     }
 
@@ -471,11 +560,31 @@ class PaymentControllerTest {
         transferNotification.setOutDetailNo(null);
         transferNotification.setTransferStatus("SUCCESS");
         when(payCallbackHelper.verifyAndParseNotification(eq(request), eq("body"), eq(TransferNotification.class))).thenReturn(transferNotification);
-        doNothing().when(payCallbackHelper).responseToWeixin(response);
 
         paymentController.transferSuccessNotify(request, response);
 
+        verify(response).setStatus(400);
         verify(paymentService, never()).handleTransferSuccess(any(), any(), anyBoolean());
+    }
+
+    @Test
+    @DisplayName("提现回调-批次号为空时拒绝并不确认")
+    void transferSuccessNotify_emptyBatchNo_rejected() throws Exception {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        when(payCallbackHelper.readBody(request)).thenReturn("body");
+        TransferNotification notification = new TransferNotification();
+        notification.setOutBatchNo(" ");
+        notification.setOutDetailNo("detail001");
+        notification.setTransferStatus("SUCCESS");
+        when(payCallbackHelper.verifyAndParseNotification(request, "body", TransferNotification.class))
+                .thenReturn(notification);
+
+        paymentController.transferSuccessNotify(request, response);
+
+        verify(response).setStatus(400);
+        verify(paymentService, never()).handleTransferSuccess(any(), any(), anyBoolean());
+        verify(payCallbackHelper, never()).responseToWeixin(response);
     }
 
     // ==================== 虚拟支付回调测试 ====================
@@ -491,6 +600,15 @@ class PaymentControllerTest {
         when(payCallbackHelper.verifyAndParseNotification(eq(request), eq("body"), eq(com.wechat.pay.java.service.payments.model.Transaction.class))).thenReturn(txn);
         when(txn.getOutTradeNo()).thenReturn("vorder001");
         when(txn.getTransactionId()).thenReturn("vtxn001");
+        when(txn.getTradeState()).thenReturn(com.wechat.pay.java.service.payments.model.Transaction.TradeStateEnum.SUCCESS);
+        when(txn.getMchid()).thenReturn("mch001");
+        when(dynamicPayConfigManager.getMerchantId()).thenReturn("mch001");
+        when(txn.getAppid()).thenReturn("wx_app001");
+        when(dynamicPayConfigManager.getAppId()).thenReturn("wx_app001");
+        com.wechat.pay.java.service.payments.model.TransactionAmount amount = mock(com.wechat.pay.java.service.payments.model.TransactionAmount.class);
+        when(amount.getTotal()).thenReturn(100);
+        when(amount.getCurrency()).thenReturn("CNY");
+        when(txn.getAmount()).thenReturn(amount);
         doNothing().when(paymentService).handleVirtualPaySuccess("vorder001", "vtxn001", null);
         doNothing().when(payCallbackHelper).responseToWeixin(response);
 

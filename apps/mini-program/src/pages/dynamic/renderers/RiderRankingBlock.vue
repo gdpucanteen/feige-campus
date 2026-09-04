@@ -50,7 +50,7 @@ const rankClass = (i: number) => ({
 
 onMounted(async () => {
   try {
-    const res = await request<{ list?: RiderItem[] }>({ url: '/v1/rider/list', params: { page: 1, pageSize: (p.value.limit as number) || 10, auditState: 1, isBanned: 0 } })
+    const res = await request<{ list?: RiderItem[] }>({ url: '/v1/rider/ranking', params: { page: 1, pageSize: (p.value.limit as number) || 10 } })
     list.value = res?.list || []
   } catch {
     list.value = []

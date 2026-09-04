@@ -2,6 +2,7 @@ package com.feige.web.controller;
 
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.ErrorCode;
+import com.feige.common.security.RsaUtils;
 import com.feige.service.domain.course.service.EduSystemService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -33,6 +34,7 @@ import java.util.Map;
 public class EduSystemController {
 
     private final EduSystemService eduSystemService;
+    private final RsaUtils rsaUtils;
 
     @Operation(summary = "获取教务系统登录验证码")
     @GetMapping("/captcha")
@@ -51,12 +53,30 @@ public class EduSystemController {
             return CommonResult.fail(ErrorCode.UNAUTHORIZED, "未登录");
         }
         // B13/S1修复: 入参校验 — 防止空密码或超长密码
+        // P2-1修复: 前端 RSA 加密密码后传输，后端先解密再使用
         if (req.getPassword() == null || req.getPassword().isEmpty()) {
             return CommonResult.fail(ErrorCode.BAD_REQUEST, "教务系统密码不能为空");
         }
-        if (req.getPassword().length() > 64) {
+        // RSA 加密后的 Base64 密文约 344 字符（2048位密钥），放宽上限
+        if (req.getPassword().length() > 512) {
             return CommonResult.fail(ErrorCode.BAD_REQUEST, "密码长度异常，请检查输入");
         }
+        // P2-1: 解密 RSA 加密的密码
+        String plainPassword;
+        try {
+            plainPassword = rsaUtils.decrypt(req.getPassword());
+        } catch (Exception e) {
+            log.warn("教务系统密码 RSA 解密失败: userId={}, error={}", userId, e.getMessage());
+            return CommonResult.fail(ErrorCode.BAD_REQUEST, "密码解密失败，请刷新页面重试");
+        }
+        if (plainPassword.isEmpty()) {
+            return CommonResult.fail(ErrorCode.BAD_REQUEST, "教务系统密码不能为空");
+        }
+        if (plainPassword.length() > 64) {
+            return CommonResult.fail(ErrorCode.BAD_REQUEST, "密码长度异常，请检查输入");
+        }
+        // 覆盖为解密后的明文密码，后续 Service 层直接使用
+        req.setPassword(plainPassword);
         if (req.getUsername() == null || req.getUsername().isEmpty()) {
             return CommonResult.fail(ErrorCode.BAD_REQUEST, "教务系统账号不能为空");
         }

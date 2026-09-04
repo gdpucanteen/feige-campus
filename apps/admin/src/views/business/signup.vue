@@ -297,7 +297,7 @@ const loadData = async () => {
       pageNum: page.value,
       pageSize: pageSize.value,
     }) as TableRecord
-    tableData.value = res.list || res || []
+    tableData.value = Array.isArray(res?.list) ? res.list : (Array.isArray(res) ? res : [])
     total.value = res.total || tableData.value.length
   } catch (e) { ElMessage.error((e as Error)?.message || t('加载失败'))
   } finally {

@@ -149,7 +149,8 @@ const loadData = async () => {
 
 const userOption = computed(() => ({
   tooltip: { trigger: 'axis' },
-  legend: { data: ['新增用户'] },
+  // ADMIN-ANALYSIS-01修复: legend data 走 i18n
+  legend: { data: [t('新增用户')] },
   xAxis: { type: 'category', data: trend.dates },
   yAxis: { type: 'value' },
   series: [{
@@ -179,7 +180,8 @@ const commentOption = computed(() => ({
 
 const compareOption = computed(() => ({
   tooltip: { trigger: 'axis' },
-  legend: { data: ['新增用户', '新增帖子', '新增评论'] },
+  // ADMIN-ANALYSIS-02修复: compareOption legend data 走 i18n
+  legend: { data: [t('新增用户'), t('新增帖子'), t('新增评论')] },
   xAxis: { type: 'category', data: trend.dates },
   yAxis: { type: 'value' },
   series: [

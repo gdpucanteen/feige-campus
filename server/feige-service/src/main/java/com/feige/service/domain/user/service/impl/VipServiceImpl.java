@@ -136,7 +136,7 @@ public class VipServiceImpl extends ServiceImpl<VipMapper, Vip> implements VipSe
         };
 
         Vip vip = new Vip();
-        vip.setId(IdUtils.generateId());
+        vip.setId(IdUtils.generateOrderedId());
         vip.setUserId(userId);
         vip.setVipType(vipType);
         vip.setStartTime(now);

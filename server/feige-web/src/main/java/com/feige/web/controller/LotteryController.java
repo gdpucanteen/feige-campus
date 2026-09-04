@@ -38,9 +38,13 @@ public class LotteryController {
                                                HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         // BUG-011: 使用 DTO + @Valid 替代 Map<String, Object>，自动校验入参
-        // schoolId 从 JWT 获取，防止跨校创建
+        // SEC修复: schoolId 从 JWT 获取，不回退到客户端值，防止跨校创建
         Object schoolIdObj = request.getAttribute("schoolId");
-        Integer schoolId = schoolIdObj != null ? ((Number) schoolIdObj).intValue() : req.getSchoolId();
+        if (schoolIdObj == null) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.VALIDATION_ERROR, "无法获取学校信息，请重新登录");
+        }
+        Integer schoolId = ((Number) schoolIdObj).intValue();
 
         String lotteryId = lotteryService.createLottery(userId, req.getContentId(), schoolId,
                 req.getTitle(), req.getDescription(), req.getJoinCondition(),

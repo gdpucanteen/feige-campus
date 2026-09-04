@@ -7,6 +7,9 @@ import com.feige.service.domain.rating.entity.RatingCategory;
 import com.feige.service.domain.rating.entity.RatingObject;
 import com.feige.service.domain.rating.service.RatingService;
 import com.feige.service.domain.social.entity.UserRating;
+
+import java.util.List;
+import java.util.Map;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -93,7 +96,7 @@ class RatingControllerTest {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getAttribute("schoolId")).thenReturn(1);
         when(ratingService.getObjectList(1, null, null)).thenReturn(List.of(new RatingObject()));
-        CommonResult<List<RatingObject>> result = controller.getObjectList(1, null, null, request);
+        CommonResult<Map<String, Object>> result = controller.getObjectList(1, null, null, null, null, request);
         assertEquals(200, result.getCode());
     }
 
@@ -103,7 +106,7 @@ class RatingControllerTest {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getAttribute("schoolId")).thenReturn(2);
         assertThrows(BusinessException.class,
-                () -> controller.getObjectList(1, null, null, request));
+                () -> controller.getObjectList(1, null, null, null, null, request));
     }
 
     @Test
@@ -215,7 +218,7 @@ class RatingControllerTest {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getAttribute("schoolId")).thenReturn(null);
         when(ratingService.getObjectList(1, null, null)).thenReturn(List.of(new RatingObject()));
-        CommonResult<List<RatingObject>> result = controller.getObjectList(1, null, null, request);
+        CommonResult<Map<String, Object>> result = controller.getObjectList(1, null, null, null, null, request);
         assertEquals(200, result.getCode());
     }
 
@@ -225,7 +228,7 @@ class RatingControllerTest {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getAttribute("schoolId")).thenReturn(1);
         when(ratingService.getObjectList(null, null, null)).thenReturn(List.of(new RatingObject()));
-        CommonResult<List<RatingObject>> result = controller.getObjectList(null, null, null, request);
+        CommonResult<Map<String, Object>> result = controller.getObjectList(null, null, null, null, null, request);
         assertEquals(200, result.getCode());
     }
 

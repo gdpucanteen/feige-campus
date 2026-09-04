@@ -42,7 +42,7 @@ import CustomNavBar from '@/components/CustomNavBar.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import { pageBuilderApi, contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
-import type { BlockData } from '@feige/page-renderer-schema'
+import { parsePageSchema, type BlockData } from '@feige/page-renderer-schema'
 import { useI18n } from 'vue-i18n'
 import { getWrapperStyle, clearParseCache } from './renderers/composables'
 import LayoutRenderer from './renderers/LayoutRenderer.vue'
@@ -65,6 +65,7 @@ const onTabChange = (blockId: string, tabIndex: number) => { activeTabs[blockId]
 
 const countdownTimers: ReturnType<typeof setInterval>[] = []
 const pageKey = ref('home')
+const postRequestCache = new Map<string, Promise<unknown[]>>()
 
 // 修复: 请求 ID 追踪，防止快速切换页面时旧请求覆盖新数据
 let loadRequestId = 0
@@ -79,6 +80,10 @@ const loadPage = async () => {
   countdownTimers.forEach(timer => clearInterval(timer))
   countdownTimers.length = 0
   clearParseCache()
+  postRequestCache.clear()
+  Object.keys(postListMap).forEach(key => delete postListMap[key])
+  Object.keys(countdownMap).forEach(key => delete countdownMap[key])
+  Object.keys(activeTabs).forEach(key => delete activeTabs[key])
   // 修复: 获取唯一请求 ID，用于竞态条件防护
   const currentRequestId = ++loadRequestId
   loading.value = true
@@ -88,18 +93,18 @@ const loadPage = async () => {
     // 修复: 如果已有新请求发出，放弃当前结果
     if (currentRequestId !== loadRequestId) return
     pageName.value = res.pageName || t('页面')
-    // 修复: JSON.parse 加 try-catch，防止 schema 无效 JSON 导致崩溃
-    try {
-      blocks.value = res.schema ? JSON.parse(res.schema) : []
-    } catch {
+    const parsed = parsePageSchema(res.schema || '[]')
+    if (!parsed.ok) {
       blocks.value = []
       loadError.value = true
       return
     }
+    blocks.value = parsed.schema!.blocks
 
     // MP-DYNAMIC-01修复: 将串行加载改为 Promise.all 并行加载，减少白屏时间
     const postListBlocks = blocks.value.filter(b => b.type === 'post-list')
     await Promise.all(postListBlocks.map(async (block) => {
+      let requestKey = ''
       try {
         const params: Record<string, string | number | boolean | undefined> = {
           page: 1,
@@ -108,11 +113,18 @@ const loadPage = async () => {
         }
         if (block.props.sortType === 'hot') params.requestType = 'hot'
         if (block.props.plateId) params.plateId = block.props.plateId
-        const result = await contentApi.getHome(params)
+        requestKey = JSON.stringify(params)
+        let request = postRequestCache.get(requestKey)
+        if (!request) {
+          request = contentApi.getHome(params).then(result => result.list || [])
+          postRequestCache.set(requestKey, request)
+        }
+        const list = await request
         // 修复: 检查请求是否已过期
         if (currentRequestId !== loadRequestId) return
-        postListMap[block.id] = result.list || []
+        postListMap[block.id] = list
       } catch {
+        if (requestKey) postRequestCache.delete(requestKey)
         if (currentRequestId !== loadRequestId) return
         postListMap[block.id] = []
       }

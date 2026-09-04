@@ -39,6 +39,14 @@ interface RatingItem {
   rateCount?: number
 }
 
+function normalizeRatingItems(response: unknown): RatingItem[] {
+  if (Array.isArray(response)) return response as RatingItem[]
+  if (response && typeof response === 'object' && Array.isArray((response as { list?: unknown[] }).list)) {
+    return (response as { list: RatingItem[] }).list
+  }
+  return []
+}
+
 const props = defineProps<{ block: { id: string; type: string; props: Record<string, unknown> }; props: Record<string, unknown> }>()
 const p = computed(() => props.props || props.block?.props || {})
 const list = ref<RatingItem[]>([])
@@ -46,7 +54,7 @@ const auth = useAuthStore()
 
 const goDetail = (id?: string) => {
   if (id && /^[a-zA-Z0-9\-_]+$/.test(id)) {
-    Taro.navigateTo({ url: `/package_rating/pages/object-detail/index?id=${id}` })
+    Taro.navigateTo({ url: `/package_rating/pages/object-detail/index?objectId=${id}` })
   }
 }
 
@@ -57,7 +65,7 @@ onMounted(async () => {
     }
     if (p.value.categoryId) params.categoryId = Number(p.value.categoryId)
     const res = await ratingApi.objectList(params as { schoolId: number; categoryId?: number; keyword?: string })
-    list.value = (res as RatingItem[]) || []
+    list.value = normalizeRatingItems(res)
     if (list.value.length > (p.value.pageSize as number || 10)) {
       list.value = list.value.slice(0, p.value.pageSize as number || 10)
     }

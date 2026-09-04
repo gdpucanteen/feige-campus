@@ -131,21 +131,25 @@ const loadData = async () => {
 }
 
 const handleFinish = async (orderId: string) => {
-  await ElMessageBox.confirm(t('确定完成此订单吗？'), t('提示'), { type: 'warning' })
   try {
+    await ElMessageBox.confirm(t('确定完成此订单吗？'), t('提示'), { type: 'warning' })
     await taskOrderApi.finish(orderId)
     ElMessage.success(t('已完成'))
     loadData()
-  } catch { ElMessage.error(t('操作失败')) }
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error(t('操作失败'))
+  }
 }
 
 const handleCancel = async (orderId: string) => {
-  await ElMessageBox.confirm(t('确定取消此订单吗？'), t('提示'), { type: 'warning' })
   try {
+    await ElMessageBox.confirm(t('确定取消此订单吗？'), t('提示'), { type: 'warning' })
     await taskOrderApi.cancel(orderId)
     ElMessage.success(t('已取消'))
     loadData()
-  } catch { ElMessage.error(t('操作失败')) }
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error(t('操作失败'))
+  }
 }
 
 onMounted(loadData)

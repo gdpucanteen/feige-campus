@@ -116,14 +116,14 @@ describe('Admin API 模块补充测试', () => {
   describe('exchangeApi', () => {
     it('getItemList 应携带分页参数', async () => {
       await exchangeApi.getItemList({ page: 1, pageSize: 10 })
-      expect(requestMock.mock.calls[0][0].url).toBe('/v1/exchange/items')
+      expect(requestMock.mock.calls[0][0].url).toBe('/v1/exchange/admin/items')
     })
 
     it('createItem 应发起 POST', async () => {
       const data = { name: '商品1' }
       await exchangeApi.createItem(data)
       expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/exchange/items',
+        url: '/v1/exchange/admin/items',
         method: 'POST',
         data,
       })
@@ -133,7 +133,7 @@ describe('Admin API 模块补充测试', () => {
       const data = { name: '更新' }
       await exchangeApi.updateItem('item001', data)
       expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/exchange/items/item001',
+        url: '/v1/exchange/admin/items/item001',
         method: 'PUT',
         data,
       })
@@ -142,7 +142,7 @@ describe('Admin API 模块补充测试', () => {
     it('deleteItem 应发起 DELETE', async () => {
       await exchangeApi.deleteItem('item001')
       expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/exchange/items/item001',
+        url: '/v1/exchange/admin/items/item001',
         method: 'DELETE',
       })
     })
@@ -152,14 +152,14 @@ describe('Admin API 模块补充测试', () => {
   describe('clockInApi', () => {
     it('getList 应携带分页参数', async () => {
       await clockInApi.getList({ page: 1, pageSize: 10 })
-      expect(requestMock.mock.calls[0][0].url).toBe('/v1/clock-in/list')
+      expect(requestMock.mock.calls[0][0].url).toBe('/v1/clock-in/activity/list')
     })
 
     it('create 应发起 POST', async () => {
       const data = { activityName: '打卡' }
       await clockInApi.create(data)
       expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/clock-in/create',
+        url: '/v1/clock-in/activity/create',
         method: 'POST',
         data,
       })
@@ -168,7 +168,7 @@ describe('Admin API 模块补充测试', () => {
     it('delete 应发起 DELETE', async () => {
       await clockInApi.delete('c001')
       expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/clock-in/c001',
+        url: '/v1/clock-in/activity/c001',
         method: 'DELETE',
       })
     })

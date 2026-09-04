@@ -18,13 +18,21 @@ export interface PageResult<T> {
 }
 
 // ========== 用户相关 ==========
+// PKG-TYPES-01修复: 统一字段命名为 nickName/avatarUrl/gender，旧字段名作为弃用别名保留兼容。
+// 新代码应使用 nickName/avatarUrl/gender，旧字段 nickname/headimgUrl/sex 将在后端 VO 转换层自动映射。
 export interface UserVO {
   id: string
-  nickname: string
-  nickName?: string
+  /** 规范字段名（原 nickname） */
+  nickName: string
+  /** @deprecated 使用 nickName */
+  nickname?: string
+  /** 规范字段名（原 headimgUrl） */
   avatarUrl: string | null
+  /** @deprecated 使用 avatarUrl */
   headimgUrl?: string
+  /** 规范字段名（原 sex） */
   gender: 0 | 1 | 2
+  /** @deprecated 使用 gender */
   sex?: number
   city: string | null
   introduction: string | null
@@ -43,6 +51,20 @@ export enum UserState {
   NORMAL = 0,
   MUTED = 1,
   BANNED = 2,
+}
+
+// PKG-TYPES-01修复: 统一字段访问工具函数，自动 fallback 到旧字段名
+/** 获取用户昵称（优先 nickName，兼容旧 nickname） */
+export function getUserNickName(user: UserVO): string {
+  return user.nickName || user.nickname || ''
+}
+/** 获取用户头像（优先 avatarUrl，兼容旧 headimgUrl） */
+export function getUserAvatar(user: UserVO): string | null {
+  return user.avatarUrl ?? user.headimgUrl ?? null
+}
+/** 获取用户性别（优先 gender，兼容旧 sex） */
+export function getUserGender(user: UserVO): 0 | 1 | 2 {
+  return user.gender ?? (user.sex as 0 | 1 | 2) ?? 0
 }
 
 export interface AuthResult {
@@ -185,6 +207,9 @@ export enum ErrandType {
 }
 
 // ========== 二手交易 ==========
+// PKG-TYPES-02设计注释: SecondhandVO 的字段名（title, description, price, images）
+// 与后端 Secondhand 实体字段名（orderTitle, orderContent, orderCost, orderImg）不一致。
+// 前端 VO 面向用户语义，后端实体复用 ErrandOrder 表结构。后续重构应统一命名。
 export interface SecondhandVO {
   id: string
   userId: string

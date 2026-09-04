@@ -3,7 +3,6 @@ package com.feige.web.controller.internal;
 import com.feige.common.api.dto.PaymentRecordDTO;
 import com.feige.service.domain.payment.entity.PayRecord;
 import com.feige.service.domain.payment.service.PaymentService;
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.*;
@@ -23,6 +22,13 @@ class PaymentInternalControllerTest {
 
     @Mock
     private PaymentService paymentService;
+
+    @BeforeEach
+    void setUp() {
+        // 设置 internalApiToken 字段，使 validateInternalToken 校验通过
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                paymentInternalController, "internalApiToken", "test-token");
+    }
 
     @Test
     @DisplayName("正常场景 - 创建支付记录")
@@ -67,7 +73,7 @@ class PaymentInternalControllerTest {
         record.setOrderType("ERRAND");
         record.setPayType("WECHAT");
         record.setTransactionId("tx001");
-        when(paymentService.getOne(any(LambdaQueryWrapper.class), eq(false))).thenReturn(record);
+        when(paymentService.paySearchStatus("order001")).thenReturn(record);
 
         PaymentRecordDTO dto = paymentInternalController.getPaymentByOrderNum("order001");
 
@@ -82,7 +88,7 @@ class PaymentInternalControllerTest {
     @Test
     @DisplayName("边界条件 - 订单号不存在返回null")
     void testGetPaymentByOrderNum_notFound_returnsNull() {
-        when(paymentService.getOne(any(LambdaQueryWrapper.class), eq(false))).thenReturn(null);
+        when(paymentService.paySearchStatus("order999")).thenReturn(null);
 
         PaymentRecordDTO dto = paymentInternalController.getPaymentByOrderNum("order999");
 
@@ -95,7 +101,7 @@ class PaymentInternalControllerTest {
         PayRecord record = new PayRecord();
         record.setAmount(new BigDecimal("10.00"));
         record.setOrderNum("order001");
-        when(paymentService.getOne(any(LambdaQueryWrapper.class), eq(false))).thenReturn(record);
+        when(paymentService.paySearchStatus("order001")).thenReturn(record);
         when(paymentService.refundWithOrderNum(new BigDecimal("10.00"), "order001")).thenReturn(1);
 
         Boolean result = paymentInternalController.refund("order001", "用户退款");
@@ -106,7 +112,7 @@ class PaymentInternalControllerTest {
     @Test
     @DisplayName("边界条件 - 退款失败(订单不存在)")
     void testRefund_orderNotFound_returnsFalse() {
-        when(paymentService.getOne(any(LambdaQueryWrapper.class), eq(false))).thenReturn(null);
+        when(paymentService.paySearchStatus("order999")).thenReturn(null);
 
         Boolean result = paymentInternalController.refund("order999", "用户退款");
 
@@ -118,7 +124,7 @@ class PaymentInternalControllerTest {
     void testRefund_refundFailed_returnsFalse() {
         PayRecord record = new PayRecord();
         record.setAmount(new BigDecimal("10.00"));
-        when(paymentService.getOne(any(LambdaQueryWrapper.class), eq(false))).thenReturn(record);
+        when(paymentService.paySearchStatus("order001")).thenReturn(record);
         when(paymentService.refundWithOrderNum(new BigDecimal("10.00"), "order001")).thenReturn(0);
 
         Boolean result = paymentInternalController.refund("order001", "退款失败");
@@ -132,7 +138,7 @@ class PaymentInternalControllerTest {
         PayRecord record = new PayRecord();
         record.setAmount(new BigDecimal("50.00"));
         record.setOrderNum("order005");
-        when(paymentService.getOne(any(LambdaQueryWrapper.class), eq(false))).thenReturn(record);
+        when(paymentService.paySearchStatus("order005")).thenReturn(record);
         when(paymentService.refundWithOrderNum(new BigDecimal("50.00"), "order005")).thenReturn(1);
 
         Boolean result = paymentInternalController.refund("order005", "商品退款");

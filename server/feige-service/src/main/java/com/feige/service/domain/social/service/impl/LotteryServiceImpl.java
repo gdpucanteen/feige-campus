@@ -45,7 +45,7 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
         }
 
         LotteryActivity activity = new LotteryActivity();
-        activity.setLotteryId(IdUtils.generateId());
+        activity.setLotteryId(IdUtils.generateOrderedId());
         activity.setContentId(contentId);
         activity.setSchoolId(schoolId);
         activity.setUserId(userId);
@@ -78,7 +78,7 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
         if (prizesData != null) {
             for (Map<String, Object> p : prizesData) {
                 LotteryPrize prize = new LotteryPrize();
-                prize.setPrizeId(IdUtils.generateId());
+                prize.setPrizeId(IdUtils.generateOrderedId());
                 prize.setLotteryId(activity.getLotteryId());
                 prize.setContentId(contentId);
                 prize.setSchoolId(schoolId);
@@ -120,7 +120,7 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
         }
 
         LotteryParticipant participant = new LotteryParticipant();
-        participant.setId(IdUtils.generateId());
+        participant.setId(IdUtils.generateOrderedId());
         participant.setLotteryId(lotteryId);
         participant.setContentId(activity.getContentId());
         participant.setUserId(userId);
@@ -157,6 +157,7 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
         if (!java.util.Objects.equals(activity.getUserId(), userId)) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权开奖");
         }
+        // Bug #224修复: 抽奖幂等性已通过CAS原子抢锁(state=0→1)保证，不会重复开奖
         // CAS原子抢锁 — UPDATE SET state=1 WHERE id=? AND state=0
         int locked = baseMapper.update(null,
                 new LambdaUpdateWrapper<LotteryActivity>()
@@ -193,7 +194,9 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
             throw new BusinessException(ErrorCode.VALIDATION_ERROR,
                     "参与人数不足，至少需要" + minParticipants + "人参与才能开奖");
         }
-        Collections.shuffle(participants, java.util.concurrent.ThreadLocalRandom.current());
+        // Bug #223修复: 使用SecureRandom替代ThreadLocalRandom进行shuffle，防止抽奖结果可预测
+        java.security.SecureRandom secureRandom = new java.security.SecureRandom();
+        Collections.shuffle(participants, secureRandom);
 
         int idx = 0;
         List<Map<String, Object>> winners = new ArrayList<>();

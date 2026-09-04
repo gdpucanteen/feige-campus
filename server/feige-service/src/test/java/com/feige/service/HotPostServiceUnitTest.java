@@ -48,6 +48,9 @@ class HotPostServiceUnitTest extends MybatisPlusTestBase {
     @BeforeEach
     void setUp() {
         hotPostService = new HotPostServiceImpl(hotPostLibraryMapper, hotPostUserMapper, contentService);
+        Content content = new Content();
+        content.setContentState(0);
+        lenient().when(contentService.getContentById(anyString())).thenReturn(content);
     }
 
     // ==================== getHotPost ====================
@@ -218,13 +221,9 @@ class HotPostServiceUnitTest extends MybatisPlusTestBase {
     }
 
     @Test
-    @DisplayName("addHotPost-负权重时仍可添加(无校验)")
+    @DisplayName("addHotPost-负权重时拒绝")
     void addHotPost_negativeWeight_success() {
-        when(hotPostLibraryMapper.selectCount(any())).thenReturn(0L);
-        when(hotPostLibraryMapper.insert(any(HotPostLibrary.class))).thenReturn(1);
-
-        assertDoesNotThrow(() -> hotPostService.addHotPost("content001", 1, -5));
-        verify(hotPostLibraryMapper).insert(any(HotPostLibrary.class));
+        assertThrows(BusinessException.class, () -> hotPostService.addHotPost("content001", 1, -5));
     }
 
     // ==================== getHotPostLibrary 边界场景 ====================

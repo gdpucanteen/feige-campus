@@ -72,8 +72,19 @@
         <el-form-item :label="t('广告标题')">
           <el-input v-model="form.title" :placeholder="t('请输入广告标题')" />
         </el-form-item>
+        <!-- ADMIN-ADV-01修复: 支持图片上传组件与手动 URL 输入双模式，降低拼 URL 出错率 -->
         <el-form-item :label="t('广告图片')">
-          <el-input v-model="form.imageUrl" :placeholder="t('请输入图片URL或上传')" />
+          <el-input v-model="form.imageUrl" :placeholder="t('请输入图片URL或上传')">
+            <template #append>
+              <el-upload
+                :show-file-list="false"
+                :before-upload="handleUploadImage"
+                accept="image/*"
+              >
+                <el-button :icon="Upload" size="small">{{ t('上传') }}</el-button>
+              </el-upload>
+            </template>
+          </el-input>
         </el-form-item>
         <el-form-item :label="t('跳转链接')">
           <el-input v-model="form.linkUrl" :placeholder="t('请输入跳转链接')" />
@@ -108,9 +119,9 @@
 
 <script setup lang="ts">
 import { ref, reactive, onMounted } from 'vue'
-import { Refresh } from '@element-plus/icons-vue'
+import { Refresh, Upload } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { advertisementApi } from '@/api'
+import { advertisementApi, ossApi } from '@/api'
 import type { TableRecord } from '@/api'
 import { useAuthStore } from '@/stores'
 import { useI18n } from 'vue-i18n'
@@ -166,6 +177,22 @@ const loadData = async () => {
   } finally {
     loading.value = false
   }
+}
+
+// ADMIN-ADV-01修复: 图片上传处理函数，上传成功后自动填充 imageUrl
+const handleUploadImage = async (file: File) => {
+  try {
+    const res = await ossApi.uploadImage(file, 'advertisement') as unknown as string
+    if (res) {
+      form.imageUrl = res
+      ElMessage.success(t('上传成功'))
+    } else {
+      ElMessage.error(t('上传失败，未返回URL'))
+    }
+  } catch {
+    ElMessage.error(t('上传失败'))
+  }
+  return false // 阻止 el-upload 默认上传行为
 }
 
 const handleEdit = (row: TableRecord) => {

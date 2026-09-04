@@ -1,5 +1,7 @@
 package com.feige.service;
 
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.enums.PayState;
 import com.feige.service.domain.payment.entity.PayRecord;
@@ -62,6 +64,7 @@ class PaymentServiceUnitTest extends MybatisPlusTestBase {
     @BeforeEach
     void setUp() {
         ReflectionTestUtils.setField(paymentService, "baseMapper", payRecordMapper);
+        ReflectionTestUtils.setField(paymentService, "objectMapper", new ObjectMapper());
     }
 
     // ==================== createPayment (P1-T1.1) ====================
@@ -224,5 +227,84 @@ class PaymentServiceUnitTest extends MybatisPlusTestBase {
         lenient().when(payRecordMapper.selectOne(any(), anyBoolean())).thenReturn(record);
 
         assertDoesNotThrow(() -> paymentService.validateOrderOwnership("order001", "user001"));
+    }
+
+    @Test
+    @DisplayName("handleTransferSuccess-回调查询必须同时绑定批次号和明细号")
+    void handleTransferSuccess_bindsBatchAndDetailNumbers() {
+        PayRecord record = new PayRecord()
+                .setId(99L)
+                .setRefundNum("detail001")
+                .setTransferBatchNum("batch001")
+                .setPayState(PayState.REFUNDING.getCode());
+
+        when(payRecordMapper.selectOne(any(), anyBoolean())).thenAnswer(invocation -> {
+            @SuppressWarnings("rawtypes")
+            Wrapper wrapper = invocation.getArgument(0);
+            String segment = wrapper.getCustomSqlSegment();
+            assertTrue(segment.contains("refundNum"), "callback lookup must constrain detail number");
+            assertTrue(segment.contains("transferBatchNum"), "callback lookup must constrain batch number");
+            return record;
+        });
+        when(payRecordMapper.update(isNull(), any())).thenReturn(1);
+
+        paymentService.handleTransferSuccess("batch001", "detail001", true);
+
+        verify(payRecordMapper).update(isNull(), any());
+    }
+
+    @Test
+    @DisplayName("handleTransferSuccess-缺少批次号时拒绝处理")
+    void handleTransferSuccess_missingBatch_isIgnored() {
+        paymentService.handleTransferSuccess(null, "detail001", true);
+
+        verifyNoInteractions(payRecordMapper);
+    }
+
+    @Test
+    @DisplayName("handleRefundSuccess-原订单号不匹配时拒绝退款回调")
+    void handleRefundSuccess_mismatchedOriginalOrder_isRejected() {
+        PayRecord record = new PayRecord()
+                .setId(100L)
+                .setOrderNum("order-local")
+                .setRefundNum("[{\"no\":\"refund001\",\"amount\":\"10.00\"}]")
+                .setPayState(PayState.REFUNDING.getCode());
+        when(payRecordMapper.selectOne(any(), anyBoolean())).thenReturn(record);
+
+        assertThrows(BusinessException.class, () -> paymentService.handleRefundSuccess(
+                "refund001", true, new BigDecimal("10.00"), "order-attacker"));
+        verify(payRecordMapper, never()).update(isNull(), any());
+    }
+
+    @Test
+    @DisplayName("handleRefundSuccess-金额与原订单匹配时正常推进状态")
+    void handleRefundSuccess_matchingMetadata_updatesState() {
+        PayRecord record = new PayRecord()
+                .setId(101L)
+                .setOrderNum("order001")
+                .setRefundNum("[{\"no\":\"refund001\",\"amount\":\"10.00\"}]")
+                .setPayState(PayState.REFUNDING.getCode());
+        when(payRecordMapper.selectOne(any(), anyBoolean())).thenReturn(record);
+        when(payRecordMapper.update(isNull(), any())).thenReturn(1);
+
+        paymentService.handleRefundSuccess("refund001", true,
+                new BigDecimal("10.00"), "order001");
+
+        verify(payRecordMapper).update(isNull(), any());
+    }
+
+    @Test
+    @DisplayName("handleRefundSuccess-退款金额不匹配时拒绝回调")
+    void handleRefundSuccess_mismatchedAmount_isRejected() {
+        PayRecord record = new PayRecord()
+                .setId(102L)
+                .setOrderNum("order001")
+                .setRefundNum("[{\"no\":\"refund001\",\"amount\":\"10.00\"}]")
+                .setPayState(PayState.REFUNDING.getCode());
+        when(payRecordMapper.selectOne(any(), anyBoolean())).thenReturn(record);
+
+        assertThrows(BusinessException.class, () -> paymentService.handleRefundSuccess(
+                "refund001", true, new BigDecimal("9.99"), "order001"));
+        verify(payRecordMapper, never()).update(isNull(), any());
     }
 }

@@ -54,7 +54,8 @@ class TemplatesTest extends MybatisPlusTestBase {
             when(templateMapper.insert(any(Template.class))).thenReturn(1);
             String id = serviceTemplate.create("test-name", "user001");
             assertNotNull(id);
-            assertEquals(32, id.length());
+            // generateOrderedId() 返回 Snowflake ID（18位数字字符串）
+            assertTrue(id.length() >= 15, "ID should be a Snowflake ID (>=15 chars), got: " + id);
         }
 
         @Test

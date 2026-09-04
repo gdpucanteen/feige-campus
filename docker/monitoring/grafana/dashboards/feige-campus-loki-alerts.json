@@ -1,0 +1,204 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "liveNow": false,
+  "panels": [
+    {
+      "title": "ERROR 日志计数 (近5分钟)",
+      "type": "stat",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 5 },
+              { "color": "red", "value": 10 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({app=\"feige-campus\", level=\"ERROR\"}[5m]))",
+          "instant": true
+        }
+      ]
+    },
+    {
+      "title": "WARN 日志计数 (近10分钟)",
+      "type": "stat",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 50 },
+              { "color": "red", "value": 100 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({app=\"feige-campus\", level=\"WARN\"}[10m]))",
+          "instant": true
+        }
+      ]
+    },
+    {
+      "title": "异常 StackTrace 计数 (近5分钟)",
+      "type": "stat",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({app=\"feige-campus\"} |= \"Exception\" | regexp \"(?i)(NullPointer|OutOfMemory|StackOverflow|ClassNotFound|IllegalState|ConcurrentModification)\"[5m]))",
+          "instant": true
+        }
+      ]
+    },
+    {
+      "title": "OOM 风险计数 (近5分钟)",
+      "type": "stat",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({app=\"feige-campus\"} |~ \"(?i)(OutOfMemoryError|heap space|GC overhead|Direct buffer memory)\"[5m]))",
+          "instant": true
+        }
+      ]
+    },
+    {
+      "title": "日志级别分布趋势",
+      "type": "timeseries",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 6 },
+      "fieldConfig": {
+        "defaults": {
+          "custom": { "drawStyle": "line", "lineInterpolation": "smooth", "fillOpacity": 10 }
+        }
+      },
+      "targets": [
+        { "expr": "sum(count_over_time({app=\"feige-campus\", level=\"ERROR\"}[1m]))", "legendFormat": "ERROR", "refId": "A" },
+        { "expr": "sum(count_over_time({app=\"feige-campus\", level=\"WARN\"}[1m]))", "legendFormat": "WARN", "refId": "B" },
+        { "expr": "sum(count_over_time({app=\"feige-campus\", level=\"INFO\"}[1m]))", "legendFormat": "INFO", "refId": "C" },
+        { "expr": "sum(count_over_time({app=\"feige-campus\", level=\"DEBUG\"}[1m]))", "legendFormat": "DEBUG", "refId": "D" }
+      ]
+    },
+    {
+      "title": "ERROR 日志详情 (实时)",
+      "type": "logs",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "h": 10, "w": 24, "x": 0, "y": 14 },
+      "targets": [
+        {
+          "expr": "{app=\"feige-campus\", level=\"ERROR\"}",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "showCommonLabels": false,
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "title": "数据库连接异常日志 (HikariPool)",
+      "type": "logs",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 24 },
+      "targets": [
+        {
+          "expr": "{app=\"feige-campus\"} |= \"HikariPool\" |~ \"(?i)(Connection.*not available|timeout|deadlock|too many connections)\"",
+          "refId": "A"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "title": "按 Logger 分类的错误日志计数 (Top 10)",
+      "type": "bargauge",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 32 },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 5 },
+              { "color": "red", "value": 20 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "expr": "topk(10, sum by (logger) (count_over_time({app=\"feige-campus\", level=\"ERROR\"}[5m])))",
+          "legendFormat": "{{logger}}",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient"
+      }
+    }
+  ],
+  "refresh": "10s",
+  "schemaVersion": 39,
+  "tags": ["feige-campus", "loki", "logs", "alerting"],
+  "templating": { "list": [] },
+  "time": { "from": "now-1h", "to": "now" },
+  "timepicker": {},
+  "timezone": "browser",
+  "title": "肥哥校园 — 日志告警监控 (Loki)",
+  "uid": "feige-loki-alerts",
+  "version": 1,
+  "weekStart": ""
+}

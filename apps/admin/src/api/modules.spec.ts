@@ -276,12 +276,12 @@ describe('Admin API 模块', () => {
   // ============ Payment API ============
   describe('paymentApi', () => {
     it('paymentByMiniApp 应发起 POST', async () => {
-      const data = { appId: 'wx', amount: 10, orderNum: 'ORD001' }
+      const data = { appId: 'wx', amount: 10, description: '余额充值' }
       await paymentApi.paymentByMiniApp(data)
       expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/payment/paymentByMiniApp',
+        url: '/v1/payment/create',
         method: 'POST',
-        data,
+        data: { appId: 'wx', bizType: 'RECHARGE', amount: 10, description: '余额充值' },
       })
     })
 
@@ -442,15 +442,15 @@ data: { amount: 100, description: '提现' },
 
   // ============ Secondhand API ============
   describe('secondhandApi', () => {
-    it('detail 应拼装 id 路径', async () => {
+    it('detail 应拼装 admin id 路径', async () => {
       await secondhandApi.detail('sh001')
-      expect(requestMock).toHaveBeenCalledWith({ url: '/v1/secondhand/sh001' })
+      expect(requestMock).toHaveBeenCalledWith({ url: '/v1/admin/secondhand/sh001' })
     })
 
     it('updateStatus 应发起 PUT', async () => {
       await secondhandApi.updateStatus('sh001', 2)
       expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/secondhand/sh001/status',
+        url: '/v1/admin/secondhand/sh001/status',
         method: 'PUT',
         params: { status: 2 },
       })

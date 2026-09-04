@@ -2,6 +2,7 @@ package com.feige.web.config;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.data.elasticsearch.client.ClientConfiguration;
 import org.springframework.data.elasticsearch.client.elc.ElasticsearchConfiguration;
@@ -16,6 +17,7 @@ import java.net.URI;
  */
 @Slf4j
 @Configuration
+@ConditionalOnProperty(name = "elasticsearch.enabled", havingValue = "true")
 public class ElasticsearchConfig extends ElasticsearchConfiguration {
 
     @Value("${elasticsearch.scheme:https}")

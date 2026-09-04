@@ -32,7 +32,7 @@
       <el-table-column prop="nickName" :label="t('昵称')" min-width="140" show-overflow-tooltip />
       <el-table-column prop="sex" :label="t('性别')" width="80">
         <template #default="{ row }">
-          <el-tag :type="row.sex === 1 ? 'primary' : 'danger'">{{ row.sex === 1 ? t('男') : t('女') }}</el-tag>
+          <el-tag :type="row.gender === 1 ? 'primary' : 'danger'">{{ row.gender === 1 ? t('男') : t('女') }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column prop="education" :label="t('学历')" width="100" />

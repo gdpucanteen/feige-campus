@@ -134,7 +134,7 @@ const handleSubmit = async () => {
   if (!form.content.trim()) return
   submitting.value = true
   try {
-    await request({
+    await request<void>({
       url: '/v1/feedback/submit',
       method: 'POST',
       data: {

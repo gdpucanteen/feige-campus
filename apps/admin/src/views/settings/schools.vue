@@ -5,7 +5,8 @@
       <el-button
         type="primary"
         :icon="Plus"
-        @click="openCreate"
+        disabled
+        :title="t('后端暂未提供学校CRUD接口')"
       >{{ t('添加学校') }}</el-button>
     </div>
     <el-table
@@ -52,17 +53,22 @@
         width="160"
         fixed="right"
       >
-        <template #default="{ row }">
-          <el-button
-            size="small"
-            type="primary"
-            @click="handleEdit(row)"
-          >{{ t('编辑') }}</el-button>
-          <el-button
-            size="small"
-            type="danger"
-            @click="handleDelete(row)"
-          >{{ t('删除') }}</el-button>
+        <template #default>
+          <!-- ADMIN-SCHOOLS-01 修复: 后端无CRUD接口，禁用编辑/删除按钮 -->
+          <el-tooltip :content="t('后端暂未提供学校编辑接口')" placement="top">
+            <el-button
+              size="small"
+              type="primary"
+              disabled
+            >{{ t('编辑') }}</el-button>
+          </el-tooltip>
+          <el-tooltip :content="t('后端暂未提供学校删除接口')" placement="top">
+            <el-button
+              size="small"
+              type="danger"
+              disabled
+            >{{ t('删除') }}</el-button>
+          </el-tooltip>
         </template>
       </el-table-column>
     </el-table>
@@ -107,11 +113,10 @@
 <script setup lang="ts">
 import { ref, reactive, onMounted } from 'vue'
 import { Plus } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { contentApi } from '@/api'
 import type { TableRecord } from '@/api'
 import { useI18n } from 'vue-i18n'
-import { escapeHtml } from '@/utils/frontend-helpers'
 
 const { t } = useI18n()
 const loading = ref(false)
@@ -129,36 +134,20 @@ const loadData = async () => {
   } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
 }
 
-// A12修复: 新建时重置编辑状态
-const openCreate = () => {
-  editingId.value = null
-  Object.assign(form, { schoolName: '', appId: '', schoolState: 0 })
-  showDialog.value = true
-}
+// ADMIN-SCHOOLS-01 修复: 后端无CRUD接口，以下函数已禁用
+// const openCreate = () => { ... }
+// const handleEdit = (row) => { ... }
+// const handleDelete = async (row) => { ... }
 
-// A12修复: 编辑学校
-const handleEdit = (row: TableRecord) => {
-  editingId.value = row.schoolId != null ? Number(row.schoolId) : null
-  Object.assign(form, { schoolName: row.schoolName || '', appId: row.appId || '', schoolState: row.schoolState ?? 0 })
-  showDialog.value = true
-}
-
-// C11修复: 后端暂无学校CRUD接口，保存/删除操作给出明确提示
+// 保留 handleSave 供电台“保存”按钮使用（显示提示）
 const handleSave = async () => {
   if (!form.schoolName) { ElMessage.warning(t('请输入学校名称')); return }
   ElMessage.warning(t('后端暂未提供学校创建/编辑接口，请联系后端开发人员添加 SchoolController CRUD 端点后再启用此功能。'))
   showDialog.value = false
 }
 
-// C11修复: 后端暂无学校删除接口
-const handleDelete = async (row: TableRecord) => {
-  try {
-    await ElMessageBox.confirm(`确定要删除学校「${escapeHtml(row.schoolName)}」吗？此操作不可恢复。`, t('删除确认'), { type: 'warning' })
-    ElMessage.warning(t('后端暂未提供学校删除接口，请联系后端开发人员添加对应端点。'))
-  } catch {
-    // 用户取消，静默处理
-  }
-}
+// ADMIN-SCHOOLS-01: 后端无删除接口，已禁用按钮
+// const handleDelete = async (row: TableRecord) => { ... }
 
 onMounted(loadData)
 </script>

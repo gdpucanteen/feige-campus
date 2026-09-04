@@ -87,7 +87,25 @@ public enum ErrorCode {
     AI_QUERY_TOO_LONG(70003, "查询内容过长", "ai.query_too_long"),
 
     // 参数校验 8xxxx
-    VALIDATION_ERROR(80001, "参数校验失败", "validation.error");
+    VALIDATION_ERROR(80001, "参数校验失败", "validation.error"),
+
+    // 限流相关 9xxxx (Bug#175修复)
+    RATE_LIMIT_PUBLISH(90001, "发帖过于频繁，请稍后再试", "rate_limit.publish"),
+    RATE_LIMIT_LIKE(90002, "点赞过于频繁，请稍后再试", "rate_limit.like"),
+    RATE_LIMIT_COMMENT(90003, "评论过于频繁，请稍后再试", "rate_limit.comment"),
+    RATE_LIMIT_CHAT(90004, "发送消息过于频繁，请稍后再试", "rate_limit.chat"),
+    RATE_LIMIT_SEARCH(90005, "搜索过于频繁，请稍后再试", "rate_limit.search"),
+    RATE_LIMIT_PAYMENT(90006, "支付请求过于频繁，请稍后再试", "rate_limit.payment"),
+    RATE_LIMIT_UPLOAD(90007, "上传请求过于频繁，请稍后再试", "rate_limit.upload"),
+    RATE_LIMIT_API(90008, "API调用过于频繁，请稍后再试", "rate_limit.api"),
+
+    // WebSocket相关 10xxxx (Bug#174修复, Bug#176修复: 原与文件6xxxx冲突，改为10xxxx)
+    WS_AUTH_FAILED(100001, "WebSocket认证失败", "ws.auth_failed"),
+    WS_CONNECTION_NOT_FOUND(100002, "WebSocket连接不存在", "ws.connection_not_found"),
+    WS_SESSION_EXPIRED(100003, "WebSocket会话已过期", "ws.session_expired"),
+    WS_RATE_LIMIT(100004, "WebSocket消息频率超限", "ws.rate_limit"),
+    WS_MESSAGE_TOO_LARGE(100005, "WebSocket消息过大", "ws.message_too_large"),
+    WS_MESSAGE_INVALID(100006, "WebSocket消息格式无效", "ws.message_invalid");
 
     private final int code;
     private final String message;

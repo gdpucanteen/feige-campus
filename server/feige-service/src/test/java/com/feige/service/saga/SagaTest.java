@@ -198,8 +198,8 @@ class SagaTest {
 
             SagaResult result = sagaOrchestrator.execute("COMPENSATION_FAIL_SAGA", steps);
             assertFalse(result.isSuccess());
-            // 死信队列消息发送验证
-            verify(rabbitTemplate, atLeastOnce()).convertAndSend(eq("feige.dlx.exchange"), eq("#"), anyString());
+            // 死信队列消息发送验证 (SVC-SAGA-03: DLX 改为 FanoutExchange，routing key 为空字符串)
+            verify(rabbitTemplate, atLeastOnce()).convertAndSend(eq("feige.dlx.exchange"), eq(""), anyString());
         }
 
         @Test

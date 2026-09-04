@@ -55,6 +55,20 @@ public class UserRatingServiceImpl implements UserRatingService {
                         .orderByDesc(UserRating::getCreateTime));
     }
 
+    /**
+     * Bug #227: 按对象分页查询评分列表
+     */
+    @Override
+    public com.baomidou.mybatisplus.extension.plugins.pagination.Page<UserRating> pageByObject(Long objectId, int pageNum, int pageSize) {
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<UserRating> page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(pageNum, pageSize);
+        return userRatingMapper.selectPage(page,
+                new LambdaQueryWrapper<UserRating>()
+                        .eq(UserRating::getObjectId, objectId)
+                        .eq(UserRating::getStatus, 1)
+                        .orderByDesc(UserRating::getLikeCount)
+                        .orderByDesc(UserRating::getCreateTime));
+    }
+
     @Override
     public UserRating getById(Long ratingId) {
         return userRatingMapper.selectById(ratingId);

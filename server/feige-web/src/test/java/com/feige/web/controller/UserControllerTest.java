@@ -273,7 +273,7 @@ class UserControllerTest {
             when(bbsConfigService.getConfigValue("offline_verification_code", 1L)).thenReturn("123456");
             UserSchool us = new UserSchool();
             us.setId("us001");
-            when(userSchoolService.submitVerification("user001", 1, "123456", "张三", null))
+            when(userSchoolService.submitVerification("user001", 1, null, "张三", null))
                     .thenReturn(us);
             doNothing().when(userSchoolService).reviewVerification("us001", true, "面对面认证通过");
             OfflineVerificationRequest req = new OfflineVerificationRequest();
@@ -643,7 +643,7 @@ class UserControllerTest {
             ms.when(SecurityUtils::getCurrentUserId).thenReturn("user001");
             ms.when(SecurityUtils::getCurrentSchoolId).thenReturn(1L);
             when(bbsConfigService.getConfigValue("offline_verification_code", 1L)).thenReturn("123456");
-            when(userSchoolService.submitVerification("user001", 1, "123456", "张三", null)).thenReturn(null);
+            when(userSchoolService.submitVerification("user001", 1, null, "张三", null)).thenReturn(null);
             OfflineVerificationRequest req = new OfflineVerificationRequest();
             req.setCode("123456");
             req.setRealName("张三");

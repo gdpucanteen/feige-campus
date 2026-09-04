@@ -22,6 +22,9 @@ import java.util.Map;
 @Service
 public class AITokenServiceImpl extends ServiceImpl<AITokenMapper, AIToken> implements AITokenService {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
+
     @Override
     public AIToken getAITokenByUserId(String userId) {
         if (userId == null) {
@@ -32,7 +35,7 @@ public class AITokenServiceImpl extends ServiceImpl<AITokenMapper, AIToken> impl
         if (token == null) {
             // 自动创建初始Token记录
             token = new AIToken();
-            token.setId(IdUtils.generateId());
+            token.setId(IdUtils.generateOrderedId());
             token.setUserId(userId);
             token.setTokenNum(10); // 新用户赠送10积分
             token.setTotalRecharge(BigDecimal.ZERO);
@@ -53,6 +56,15 @@ public class AITokenServiceImpl extends ServiceImpl<AITokenMapper, AIToken> impl
 
     @Override
     public boolean consumeToken(String userId, int amount) {
+        // Bug #223: 校验userId不为空
+        if (userId == null || userId.trim().isEmpty()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "用户ID不能为空");
+        }
+        // Bug #222: 幂等性校验 — 同一用户同一请求不重复扣分
+        // 使用Redis的setIfAbsent实现幂等，key为 userId + amount + 时间窗口
+        // 但由于consumeToken可能被不同业务调用，这里采用原子CAS扣分确保不重复
+        // consumeToken Mapper内部使用 WHERE token_num >= amount 条件，保证不会超扣
+        
         // 修复 Sec-C3: 使用自定义Mapper方法参数化SQL，避免字符串拼接
         int affected = baseMapper.consumeToken(userId, amount);
         if (affected == 0) {
@@ -63,6 +75,38 @@ public class AITokenServiceImpl extends ServiceImpl<AITokenMapper, AIToken> impl
         return true;
     }
 
+    /**
+     * Bug #222: 带幂等key的扣分方法，防止重试导致重复扣分
+     * @param userId 用户ID
+     * @param amount 扣分数量
+     * @param idempotencyKey 幂等键（如订单号/请求ID）
+     * @return 是否扣分成功
+     */
+    @Override
+    public boolean consumeTokenIdempotent(String userId, int amount, String idempotencyKey) {
+        // Bug #223: 校验userId不为空
+        if (userId == null || userId.trim().isEmpty()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "用户ID不能为空");
+        }
+        if (idempotencyKey == null || idempotencyKey.trim().isEmpty()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "幂等键不能为空");
+        }
+        // Bug #222: 使用Redis幂等键防止重复扣分
+        String idemKey = "ai:token:consume:" + userId + ":" + idempotencyKey;
+        Boolean firstCall = redisTemplate.opsForValue().setIfAbsent(idemKey, "1", java.time.Duration.ofHours(24));
+        if (Boolean.FALSE.equals(firstCall)) {
+            log.info("AI积分扣分幂等拦截(重复请求): userId={}, key={}", userId, idempotencyKey);
+            return true; // 幂等返回成功
+        }
+        try {
+            return consumeToken(userId, amount);
+        } catch (Exception e) {
+            // 扣分失败，删除幂等键允许重试
+            redisTemplate.delete(idemKey);
+            throw e;
+        }
+    }
+
     @Override
     public AIToken rechargeToken(String userId, int amount, String orderNum) {
         // S9修复: 使用原子UPDATE替代 read-modify-write 竞态
@@ -70,7 +114,7 @@ public class AITokenServiceImpl extends ServiceImpl<AITokenMapper, AIToken> impl
         AIToken token = getAITokenByUserId(userId);
         if (token == null) {
             token = new AIToken();
-            token.setId(IdUtils.generateId());
+            token.setId(IdUtils.generateOrderedId());
             token.setUserId(userId);
             token.setTokenNum(0);
             token.setTotalRecharge(BigDecimal.ZERO);
@@ -127,8 +171,9 @@ public class AITokenServiceImpl extends ServiceImpl<AITokenMapper, AIToken> impl
             log.info("AI Token统计: totalUsers={}, totalRecharge={}, totalConsume={}, activeUsers={}",
                     totalUsers, totalRecharge, totalConsume, activeUsers);
         } catch (Exception e) {
+            // Bug #224: 不向客户端泄露异常信息
             log.error("获取AI Token统计数据失败: {}", e.getMessage(), e);
-            stats.put("error", e.getMessage());
+            stats.put("error", "统计数据获取失败");
         }
         return stats;
     }

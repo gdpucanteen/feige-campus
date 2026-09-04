@@ -32,7 +32,6 @@ import org.springframework.web.bind.annotation.*;
  * </ul>
  */
 @Slf4j
-@RestController
 @RequestMapping("/v1/template")
 @RequiredArgsConstructor
 @Tag(name = "模板管理", description = "Controller-Service 分层模板示例")

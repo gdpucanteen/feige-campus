@@ -19,6 +19,7 @@ import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 import java.lang.reflect.Field;
 
@@ -35,6 +36,7 @@ class AuthControllerTest {
     @Mock private RsaUtils rsaUtils;
     @Mock private JwtUtils jwtUtils;
     @Mock private PasswordEncoder passwordEncoder;
+    @Mock private StringRedisTemplate redisTemplate;
     @InjectMocks private AuthController controller;
 
     private void setField(String name, String value) throws Exception {
@@ -186,7 +188,7 @@ class AuthControllerTest {
     }
 
     @Test
-    @DisplayName("管理员登录-非管理员用户应返回403")
+    @DisplayName("管理员登录-非管理员用户应返回401")
     void testAdminLogin_notAdmin() {
         AdminLoginRequest req = new AdminLoginRequest();
         req.setUsername("admin001");
@@ -201,8 +203,8 @@ class AuthControllerTest {
             when(userService.getOne(any(), eq(false))).thenReturn(user);
             when(passwordEncoder.matches("password123", "hashedPassword")).thenReturn(true);
             CommonResult<?> result = controller.adminLogin(req);
-            assertEquals(403, result.getCode());
-            assertTrue(result.getMessage().contains("无管理员权限"));
+            assertEquals(401, result.getCode());
+            assertTrue(result.getMessage().contains("用户名或密码错误"));
         }
     }
 
@@ -320,7 +322,7 @@ class AuthControllerTest {
     }
 
     @Test
-    @DisplayName("管理员登录-userType=3但不在白名单应返回403")
+    @DisplayName("管理员登录-userType=3但不在白名单应返回401")
     void testAdminLogin_userType3NotInWhitelist() throws Exception {
         setField("adminUserIds", "otherAdmin");
         AdminLoginRequest req = new AdminLoginRequest();
@@ -336,7 +338,7 @@ class AuthControllerTest {
             when(userService.getOne(any(), eq(false))).thenReturn(user);
             when(passwordEncoder.matches("password123", "hashedPassword")).thenReturn(true);
             CommonResult<?> result = controller.adminLogin(req);
-            assertEquals(403, result.getCode());
+            assertEquals(401, result.getCode());
         }
     }
 
@@ -364,7 +366,7 @@ class AuthControllerTest {
     }
 
     @Test
-    @DisplayName("管理员登录-userType=2应返回403")
+    @DisplayName("管理员登录-userType=2应返回401")
     void testAdminLogin_userType2() throws Exception {
         setField("adminUserIds", "admin001");
         AdminLoginRequest req = new AdminLoginRequest();
@@ -380,7 +382,7 @@ class AuthControllerTest {
             when(userService.getOne(any(), eq(false))).thenReturn(user);
             when(passwordEncoder.matches("password123", "hashedPassword")).thenReturn(true);
             CommonResult<?> result = controller.adminLogin(req);
-            assertEquals(403, result.getCode());
+            assertEquals(401, result.getCode());
         }
     }
 

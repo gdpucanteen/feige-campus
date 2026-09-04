@@ -73,7 +73,14 @@ echo "=========================================="
 echo "📦 [1/8] 拉取最新代码..."
 cd "$PROJECT_ROOT"
 if [ -d .git ]; then
-    git pull origin main
+    # INFRA-DEPLOY-01修复: 处理生产环境可能的本地修改，避免 git pull 失败导致部署中止
+    git stash --include-untracked -q 2>/dev/null || true
+    git pull origin main || {
+        echo "  ⚠️ git pull 失败，尝试恢复 stash 后继续..."
+        git stash pop -q 2>/dev/null || true
+    }
+    # 恢复 stash 中的本地修改（如果有）
+    git stash pop -q 2>/dev/null || true
 else
     echo "  ⚠️ 非 git 仓库，跳过 git pull"
 fi
@@ -253,12 +260,14 @@ fi
 echo "🧹 [8/8] 保留 $ACTIVE 环境用于回滚 (10 分钟后自动清理)..."
 echo "  回滚命令: ./scripts/blue-green-rollback.sh $ACTIVE"
 
+# INFRA-DEPLOY-02修复: 使用 nohup + disown 确保子 shell 不会成为孤儿进程
 # 10 分钟后自动清理旧环境
-(
+nohup bash -c "
     sleep 600
-    docker compose -f "$COMPOSE_FILE" -f "$BLUE_GREEN_BASE" -f "$ACTIVE_OVERRIDE" stop backend admin 2>/dev/null
-    echo "  ✅ 旧环境 $ACTIVE 已自动清理"
-) &
+    docker compose -f \"$COMPOSE_FILE\" -f \"$BLUE_GREEN_BASE\" -f \"$ACTIVE_OVERRIDE\" stop backend admin 2>/dev/null
+    echo '  ✅ 旧环境 $ACTIVE 已自动清理'
+" > /tmp/feige-cleanup-$ACTIVE.log 2>&1 &
+disown $!
 
 echo ""
 echo "=========================================="

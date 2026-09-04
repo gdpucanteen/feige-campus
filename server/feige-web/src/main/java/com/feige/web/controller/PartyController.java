@@ -88,13 +88,14 @@ public class PartyController {
 
     @Operation(summary = "获取活动详情")
     @GetMapping("/{id}")
-    public CommonResult<Party> detail(@PathVariable Integer id) {
+    public CommonResult<Party> detail(@PathVariable Integer id, HttpServletRequest request) {
         // 修复Bug#30: getById可能返回null，应抛出404而非返回ok(null)
         Party party = partyService.getById(id);
         if (party == null) {
             throw new com.feige.common.exception.BusinessException(
                     com.feige.common.result.ErrorCode.NOT_FOUND, "活动不存在");
         }
+        ensureSameSchool(party, request);
         return CommonResult.ok(party);
     }
 
@@ -103,6 +104,7 @@ public class PartyController {
     @RateLimit(key = "user", limit = 10, window = 60, name = "party-join")
     public CommonResult<Void> join(@PathVariable String id, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
+        ensureSameSchool(partyService.getById(id), request);
         partyService.joinParty(id, userId);
         return CommonResult.ok();
     }
@@ -112,6 +114,7 @@ public class PartyController {
     @RateLimit(key = "user", limit = 10, window = 60, name = "party-leave")
     public CommonResult<Void> leave(@PathVariable String id, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
+        ensureSameSchool(partyService.getById(id), request);
         partyService.leaveParty(id, userId);
         return CommonResult.ok();
     }
@@ -120,13 +123,23 @@ public class PartyController {
 
     @Operation(summary = "获取组局分类列表")
     @GetMapping("/kind-list")
-    public CommonResult<List<PartyKind>> kindList(@RequestParam(required = false) Integer schoolId) {
+    public CommonResult<List<PartyKind>> kindList(@RequestParam(required = false) Integer schoolId,
+                                                   HttpServletRequest request) {
+        Object jwtSchoolId = request.getAttribute("schoolId");
+        if (jwtSchoolId instanceof Number currentSchoolId) {
+            schoolId = currentSchoolId.intValue();
+        }
         return CommonResult.ok(partyService.getKindList(schoolId));
     }
 
     @Operation(summary = "获取活动参加人员列表")
     @GetMapping("/{id}/applicants")
-    public CommonResult<List<PartyJoin>> applicants(@PathVariable String id) {
+    public CommonResult<List<PartyJoin>> applicants(@PathVariable String id,
+            HttpServletRequest request) {
+        // SEC-PARTY-CTL-02修复: 校验当前用户是否有权查看（活动创建者或管理员）
+        String currentUserId = (String) request.getAttribute("userId");
+        ensureSameSchool(partyService.getById(id), request);
+        partyService.checkCanViewApplicants(id, currentUserId);
         return CommonResult.ok(partyService.getJoinList(id));
     }
 
@@ -136,6 +149,7 @@ public class PartyController {
     public CommonResult<Void> approve(@PathVariable String id, @PathVariable String userId,
                                       HttpServletRequest request) {
         String currentUserId = (String) request.getAttribute("userId");
+        ensureSameSchool(partyService.getById(id), request);
         partyService.updateJoinState(id, userId, 2, currentUserId);
         return CommonResult.ok();
     }
@@ -146,6 +160,7 @@ public class PartyController {
     public CommonResult<Void> reject(@PathVariable String id, @PathVariable String userId,
                                      HttpServletRequest request) {
         String currentUserId = (String) request.getAttribute("userId");
+        ensureSameSchool(partyService.getById(id), request);
         partyService.updateJoinState(id, userId, 0, currentUserId);
         return CommonResult.ok();
     }
@@ -155,6 +170,7 @@ public class PartyController {
     public CommonResult<Void> updateStatus(@PathVariable String id, @RequestParam int status,
                                             HttpServletRequest request) {
         String currentUserId = (String) request.getAttribute("userId");
+        ensureSameSchool(partyService.getById(id), request);
         partyService.updatePartyStatus(id, status, currentUserId);
         return CommonResult.ok();
     }
@@ -190,15 +206,35 @@ public class PartyController {
             @RequestParam(required = false) Integer kindId,
             @RequestParam(required = false) Integer schoolId,
             @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "10") int pageSize
+            @RequestParam(defaultValue = "10") int pageSize,
+            HttpServletRequest request
     ) {
-        var result = partyService.search(keyword, kindId, schoolId, page, pageSize);
+        // SEC-PARTY-CTL-01修复: schoolId 从 JWT 获取，防止跨校搜索
+        Integer jwtSchoolId = (Integer) request.getAttribute("schoolId");
+        Integer effectiveSchoolId = jwtSchoolId != null ? jwtSchoolId : schoolId;
+        var result = partyService.search(keyword, kindId, effectiveSchoolId, page, pageSize);
         return CommonResult.ok(PageResult.from(result));
     }
 
     @Operation(summary = "总参与人数")
     @GetMapping("/total-people")
-    public CommonResult<Integer> totalPeople(@RequestParam(required = false) Integer schoolId) {
+    // SEC-PARTY-CTL-03修复: schoolId 从 JWT 获取，不接收客户端传参，与 schoolId-from-JWT 策略一致
+    public CommonResult<Integer> totalPeople(HttpServletRequest request) {
+        Object jwtSchoolId = request.getAttribute("schoolId");
+        Integer schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : null;
         return CommonResult.ok(partyService.totalPeople(schoolId));
+    }
+
+    private void ensureSameSchool(Party party, HttpServletRequest request) {
+        if (party == null) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.NOT_FOUND, "娲诲姩涓嶅瓨鍦");
+        }
+        Object schoolId = request.getAttribute("schoolId");
+        if (schoolId instanceof Number current && party.getSchoolId() != null
+                && party.getSchoolId().intValue() != current.intValue()) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.FORBIDDEN, "鏃犳潈璁块棶鍏朵粬瀛︽牎鐨勭粍灞€");
+        }
     }
 }

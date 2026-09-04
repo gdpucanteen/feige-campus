@@ -195,7 +195,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { Refresh, Setting } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { adminApi } from '@/api'
@@ -251,9 +251,14 @@ const loadData = async () => {
     if (monitorRes.alerts) {
       Object.assign(alerts, monitorRes.alerts)
     }
-    // 移除 thresholds 和 alerts 后合并数值
-    const { thresholds: _t, alerts: _a, ...metrics } = monitorRes
-    Object.assign(monitor, metrics)
+      // 移除 thresholds 和 alerts 后合并数值
+      const { thresholds: _t, alerts: _a, ...metrics } = monitorRes
+      // ADMIN-MONITOR-01 修复: 仅合并数值类型字段，防止非数值字段导致 el-statistic 渲染异常
+      for (const [key, val] of Object.entries(metrics)) {
+        if (typeof val === 'number' || (typeof val === 'string' && !isNaN(Number(val)))) {
+          (monitor as Record<string, unknown>)[key] = Number(val)
+        }
+      }
     Object.assign(aiStats, aiRes)
   } catch (e) {
     console.error('监控数据加载失败', e)
@@ -279,6 +284,7 @@ const saveThresholds = async () => {
   }
   thresholdSaving.value = true
   try {
+    // FE-MON-02确认: 告警阈值通过 adminApi.updateAlertThresholds 调用后端 API 持久化，刷新页面不会丢失
     const res = await adminApi.updateAlertThresholds(thresholdForm)
     Object.assign(thresholds, res)
     ElMessage.success(t('告警阈值保存成功'))
@@ -291,6 +297,17 @@ const saveThresholds = async () => {
   }
 }
 
-onMounted(loadData)
+// FE-MON-01修复: 添加 30 秒自动刷新机制
+let autoRefreshTimer: ReturnType<typeof setInterval> | null = null
+onMounted(() => {
+  loadData()
+  autoRefreshTimer = setInterval(loadData, 30000)
+})
+onUnmounted(() => {
+  if (autoRefreshTimer) {
+    clearInterval(autoRefreshTimer)
+    autoRefreshTimer = null
+  }
+})
 </script>
 <style scoped>.page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; } .page-header h2 { font-size: 20px; font-weight: 600; }</style>

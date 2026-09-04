@@ -100,7 +100,7 @@ class AdminAdvertisementControllerTest {
     @Test
     @DisplayName("新增广告-正常创建应返回数据")
     void testCreate_success() {
-        Advertisement adv = new Advertisement();
+        AdminAdvertisementController.AdvDTO adv = new AdminAdvertisementController.AdvDTO();
         adv.setTitle("测试广告");
         Advertisement saved = new Advertisement();
         saved.setId("adv001");
@@ -118,7 +118,7 @@ class AdminAdvertisementControllerTest {
     @Test
     @DisplayName("新增广告-验证Service调用参数")
     void testCreate_verifyServiceCall() {
-        Advertisement adv = new Advertisement();
+        AdminAdvertisementController.AdvDTO adv = new AdminAdvertisementController.AdvDTO();
         adv.setTitle("新广告");
         Advertisement saved = new Advertisement();
         saved.setId("adv002");
@@ -136,7 +136,7 @@ class AdminAdvertisementControllerTest {
     @Test
     @DisplayName("更新广告-正常更新应成功")
     void testUpdate_success() {
-        Advertisement adv = new Advertisement();
+        AdminAdvertisementController.AdvDTO adv = new AdminAdvertisementController.AdvDTO();
         adv.setTitle("更新广告");
         doNothing().when(operationManagementService).adminUpdateAdv(eq("adv001"), any(Advertisement.class));
 

@@ -21,6 +21,8 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import jakarta.annotation.PostConstruct;
+
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.*;
@@ -55,16 +57,15 @@ public class EduSystemServiceImpl implements EduSystemService {
 
     private OkHttpClient baseClient;
 
-    private synchronized OkHttpClient client() {
-        if (baseClient == null) {
-            baseClient = new OkHttpClient.Builder()
-                    .connectTimeout(Duration.ofSeconds(props.getTimeoutSeconds()))
-                    .readTimeout(Duration.ofSeconds(props.getTimeoutSeconds()))
-                    .followRedirects(true)
-                    .followSslRedirects(true)
-                    .build();
-        }
-        return baseClient;
+    // SVC-CRS-05优化: 改为 @PostConstruct 初始化，消除每次调用 client() 的 synchronized 开销。
+    @PostConstruct
+    void initClient() {
+        baseClient = new OkHttpClient.Builder()
+                .connectTimeout(Duration.ofSeconds(props.getTimeoutSeconds()))
+                .readTimeout(Duration.ofSeconds(props.getTimeoutSeconds()))
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .build();
     }
 
     // ==================== INFRA-010: 可序列化的 CookieJar ====================
@@ -259,7 +260,7 @@ public class EduSystemServiceImpl implements EduSystemService {
         ctx.cookieJar = new SessionCookieJar();
         ctx.createTime = System.currentTimeMillis();
 
-        OkHttpClient client = client().newBuilder().cookieJar(ctx.cookieJar).build();
+        OkHttpClient client = baseClient.newBuilder().cookieJar(ctx.cookieJar).build();
         try {
             // 1. 访问登录入口，跟随 CAS/WebVPN 重定向到真实登录页
             Request req = new Request.Builder().url(props.getLoginUrl())
@@ -308,6 +309,12 @@ public class EduSystemServiceImpl implements EduSystemService {
             try (Response resp = client.newCall(req).execute()) {
                 if (resp.isSuccessful() && resp.body() != null) {
                     byte[] bytes = resp.body().bytes();
+                    // SVC-EDU-04修复: 校验验证码图片大小，防止超大图片导致响应体过大
+                    final int MAX_CAPTCHA_SIZE = 512 * 1024; // 512KB
+                    if (bytes.length > MAX_CAPTCHA_SIZE) {
+                        log.warn("验证码图片过大，跳过: size={}bytes, url={}", bytes.length, captchaUrl);
+                        return null;
+                    }
                     String contentType = resp.header("Content-Type", "image/jpeg");
                     String mime = contentType.contains("png") ? "image/png" : "image/jpeg";
                     return "data:" + mime + ";base64," + Base64.getEncoder().encodeToString(bytes);
@@ -423,8 +430,9 @@ public class EduSystemServiceImpl implements EduSystemService {
 
     /** 获取正方 RSA 公钥，返回 [modulus, exponent]（Base64） */
     private String[] fetchPublicKey(OkHttpClient client, String serviceBase) throws Exception {
+        // SVC-CRS-06修复: 移除多余的 &_ 参数，只保留一个时间戳防缓存
         String url = serviceBase + props.getPublicKeyPath()
-                + "?time=" + System.currentTimeMillis() + "&_=" + System.currentTimeMillis();
+                + "?time=" + System.currentTimeMillis();
         Request req = new Request.Builder().url(url)
                 .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) feige-campus")
                 .get().build();
@@ -459,7 +467,7 @@ public class EduSystemServiceImpl implements EduSystemService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "会话已过期，请重新获取验证码");
         }
 
-        OkHttpClient client = client().newBuilder().cookieJar(ctx.cookieJar).build();
+        OkHttpClient client = baseClient.newBuilder().cookieJar(ctx.cookieJar).build();
         try {
             // 1. 构建登录表单（按加密模式分支：CAS 明文 / 正方 RSA）
             FormBody form = buildLoginForm(req, ctx, client);

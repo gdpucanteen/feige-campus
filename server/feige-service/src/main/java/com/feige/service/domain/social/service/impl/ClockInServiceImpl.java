@@ -20,6 +20,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.util.StringUtils;
@@ -63,7 +64,7 @@ public class ClockInServiceImpl implements ClockInService {
         if (activity.getFee() == null || activity.getFee().compareTo(BigDecimal.ZERO) < 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "费用不能为负");
         }
-        activity.setId(IdUtils.generateId());
+        activity.setId(IdUtils.generateOrderedId());
         activity.setCreatorId(creatorId);
         activity.setState(1); // 进行中
         activity.setCreateTime(LocalDateTime.now());
@@ -71,6 +72,26 @@ public class ClockInServiceImpl implements ClockInService {
         clockInActivityMapper.insert(activity);
         log.info("打卡活动创建: id={}, name={}, creator={}", activity.getId(), activity.getActivityName(), creatorId);
         return activity;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public ClockInActivity updateActivity(String activityId, ClockInActivity update) {
+        ClockInActivity existing = getActivityDetail(activityId);
+        if (update.getActivityName() != null) existing.setActivityName(update.getActivityName());
+        if (update.getFee() != null) existing.setFee(update.getFee());
+        if (update.getTotalDays() != null) existing.setTotalDays(update.getTotalDays());
+        if (update.getRewardAmount() != null) existing.setRewardAmount(update.getRewardAmount());
+        if (update.getState() != null) existing.setState(update.getState());
+        existing.setUpdateTime(LocalDateTime.now());
+        clockInActivityMapper.updateById(existing);
+        return existing;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean deleteActivity(String activityId) {
+        return clockInActivityMapper.deleteById(activityId) > 0;
     }
 
     @Override
@@ -116,9 +137,9 @@ public class ClockInServiceImpl implements ClockInService {
 
         // 创建打卡记录(待支付状态)
         // SVC-014修复: 并发请求可能计算相同dayIndex，DuplicateKeyException时优雅重试而非报错
-        String orderNum = "clockIn_" + IdUtils.generateId();
+        String orderNum = "clockIn_" + IdUtils.generateOrderedId();
         ClockInRecord record = new ClockInRecord();
-        record.setId(IdUtils.generateId());
+        record.setId(IdUtils.generateOrderedId());
         record.setUserId(userId);
         record.setActivityId(activityId);
         record.setSchoolId(activity.getSchoolId());
@@ -346,7 +367,7 @@ public class ClockInServiceImpl implements ClockInService {
      * 使用 AFTER_COMMIT 确保支付事务提交后才执行
      */
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
-    @Transactional(rollbackFor = Exception.class)
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
     public void handlePaymentCompleted(PaymentCompletedEvent event) {
         if (!"CLOCK_IN".equals(event.getOrderType())) {
             return;

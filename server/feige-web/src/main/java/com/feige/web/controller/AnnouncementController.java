@@ -62,9 +62,10 @@ public class AnnouncementController {
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
             @RequestParam(required = false) Integer type,
-            @RequestParam(required = false) Integer state
+            @RequestParam(required = false) Integer state,
+            HttpServletRequest request
     ) {
-        var p = announcementService.pageAnnouncements(page, pageSize, type, state);
+        var p = announcementService.pageAnnouncements(page, pageSize, type, state, jwtSchoolId(request));
         return CommonResult.ok(PageResult.from(p));
     }
 
@@ -77,7 +78,7 @@ public class AnnouncementController {
                 .setTitle(req.getTitle())
                 .setContent(req.getContent())
                 .setType(req.getType())
-                .setSchoolId(req.getSchoolId())
+                .setSchoolId(jwtSchoolId(request) != null ? jwtSchoolId(request) : 0)
                 .setSortWeight(req.getSortWeight());
         return CommonResult.ok(announcementService.createAnnouncement(announcement, userId), "创建成功");
     }
@@ -85,39 +86,46 @@ public class AnnouncementController {
     @Operation(summary = "更新公告")
     @PutMapping("/{id}")
     @PreAuthorize("hasRole('ADMIN')")
-    public CommonResult<Void> update(@PathVariable String id, @Valid @RequestBody AnnouncementRequest req) {
+    public CommonResult<Void> update(@PathVariable String id, @Valid @RequestBody AnnouncementRequest req, HttpServletRequest request) {
         Announcement announcement = new Announcement()
                 .setTitle(req.getTitle())
                 .setContent(req.getContent())
                 .setType(req.getType())
-                .setSchoolId(req.getSchoolId())
+                .setSchoolId(jwtSchoolId(request) != null ? jwtSchoolId(request) : 0)
                 .setSortWeight(req.getSortWeight());
-        announcementService.updateAnnouncement(id, announcement);
+        announcementService.updateAnnouncement(id, announcement, jwtSchoolId(request));
         return CommonResult.ok();
     }
 
     @Operation(summary = "发布公告")
     @PostMapping("/{id}/publish")
     @PreAuthorize("hasRole('ADMIN')")
-    public CommonResult<Void> publish(@PathVariable String id) {
-        announcementService.publish(id);
+    public CommonResult<Void> publish(@PathVariable String id, HttpServletRequest request) {
+        announcementService.publish(id, jwtSchoolId(request));
         return CommonResult.ok(null, "发布成功");
     }
 
     @Operation(summary = "下架公告")
     @PostMapping("/{id}/unpublish")
     @PreAuthorize("hasRole('ADMIN')")
-    public CommonResult<Void> unpublish(@PathVariable String id) {
-        announcementService.unpublish(id);
+    public CommonResult<Void> unpublish(@PathVariable String id, HttpServletRequest request) {
+        announcementService.unpublish(id, jwtSchoolId(request));
         return CommonResult.ok(null, "已下架");
     }
 
     @Operation(summary = "删除公告")
     @DeleteMapping("/{id}")
     @PreAuthorize("hasRole('ADMIN')")
-    public CommonResult<Void> delete(@PathVariable String id) {
-        announcementService.deleteAnnouncement(id);
+    public CommonResult<Void> delete(@PathVariable String id, HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        // BUG-236: 传递userId和isAdmin到Service层进行权限校验
+        announcementService.deleteAnnouncement(id, userId, true, jwtSchoolId(request));
         return CommonResult.ok();
+    }
+
+    private Integer jwtSchoolId(HttpServletRequest request) {
+        Object value = request.getAttribute("schoolId");
+        return value instanceof Number number ? number.intValue() : null;
     }
 
     // ============ DTO ============

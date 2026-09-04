@@ -61,13 +61,14 @@ class UserServiceUnitTest extends MybatisPlusTestBase {
     @Mock private SmsService smsService;     // 构造器新增依赖
     @Mock private ObjectMapper objectMapper; // 构造器新增依赖
     @Mock private UserLevelService userLevelService; // P2: 构造器新增依赖
+    @Mock private com.feige.service.config.BusinessMetrics businessMetrics; // P3: 业务指标
 
     private UserServiceImpl userService;
 
     @BeforeEach
     void setUp() {
         // 手动创建实例确保依赖正确注入
-        userService = spy(new UserServiceImpl(jwtUtils, rsaUtils, redisTemplate, objectMapper, schoolMapper, smsService, userLevelService));
+        userService = spy(new UserServiceImpl(jwtUtils, rsaUtils, redisTemplate, objectMapper, schoolMapper, smsService, userLevelService, businessMetrics));
         ReflectionTestUtils.setField(userService, "baseMapper", userMapper);
         ReflectionTestUtils.setField(userService, "phoneHmacSecret", "test-hmac-secret-key-32chars!!!");
         ReflectionTestUtils.setField(userService, "activeProfile", "dev");

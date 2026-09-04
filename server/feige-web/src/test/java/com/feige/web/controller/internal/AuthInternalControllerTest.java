@@ -1,6 +1,7 @@
 package com.feige.web.controller.internal;
 
 import com.feige.common.api.dto.UserDTO;
+import com.feige.common.security.JwtUtils;
 import com.feige.service.domain.user.entity.User;
 import com.feige.service.domain.user.service.UserService;
 import org.junit.jupiter.api.*;
@@ -22,6 +23,9 @@ class AuthInternalControllerTest {
 
     @Mock
     private UserService userService;
+
+    @Mock
+    private JwtUtils jwtUtils;
 
     @Test
     @DisplayName("正常场景 - 根据userId获取用户")
@@ -91,6 +95,7 @@ class AuthInternalControllerTest {
     @Test
     @DisplayName("正常场景 - 验证Token(非空)")
     void testVerifyToken_notEmpty() {
+        when(jwtUtils.isValid("validToken")).thenReturn(true);
         Boolean result = authInternalController.verifyToken("validToken");
 
         assertTrue(result);

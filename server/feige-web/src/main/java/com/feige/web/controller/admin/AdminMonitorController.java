@@ -31,6 +31,7 @@ import java.util.concurrent.TimeUnit;
  */
 @Slf4j
 @RestController
+@RequestMapping("/v1/admin")
 @RequiredArgsConstructor
 @PreAuthorize("hasRole('ADMIN')")
 @Tag(name = "管理后台-系统监控", description = "系统监控/AI Token/工具接口")
@@ -59,7 +60,7 @@ public class AdminMonitorController {
     // ============ 系统监控 ============
 
     @Operation(summary = "系统监控数据")
-    @GetMapping("/v1/admin/monitor")
+    @GetMapping("/monitor")
     @PreAuthorize("hasRole('ADMIN')")
     public CommonResult<Map<String, Object>> getSystemMonitor() {
         Map<String, Object> monitor = new HashMap<>();
@@ -96,14 +97,14 @@ public class AdminMonitorController {
 
     // B10修复: 获取/设置告警阈值
     @Operation(summary = "获取告警阈值配置")
-    @GetMapping("/v1/admin/monitor/thresholds")
+    @GetMapping("/monitor/thresholds")
     @PreAuthorize("hasRole('ADMIN')")
     public CommonResult<Map<String, Object>> getAlertThresholds() {
         return CommonResult.ok(getThresholdsMap());
     }
 
     @Operation(summary = "更新告警阈值配置")
-    @PutMapping("/v1/admin/monitor/thresholds")
+    @PutMapping("/monitor/thresholds")
     @PreAuthorize("hasRole('ADMIN')")
     @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-update-thresholds")
     public CommonResult<Map<String, Object>> updateAlertThresholds(@RequestBody Map<String, Double> thresholds) {
@@ -178,7 +179,7 @@ public class AdminMonitorController {
      * BUG-002修复: 接入AITokenService查询真实统计数据，替代硬编码0
      */
     @Operation(summary = "AI Token统计")
-    @GetMapping("/v1/admin/ai-token/stats")
+    @GetMapping("/ai-token/stats")
     @PreAuthorize("hasRole('ADMIN')")
     public CommonResult<Map<String, Object>> getAITokenStats() {
         // BUG-P2-43修复: Controller 不再直接操作 Mapper，统计逻辑下沉到 Service 层

@@ -29,12 +29,12 @@ export const userApi = {
   submitVerification: (data: { stuNum: string; realName: string; idCardUrl?: string; email?: string; sex?: number | string }) =>
     request<void>({ url: '/v1/user/verification', method: 'POST', data }),
   getVerification: () =>
-    request<unknown>({ url: '/v1/user/verification' }), // 认证状态结构复杂，待定义VerificationVO
+    request<Record<string, unknown>>({ url: '/v1/user/verification' }),
   checkVerified: () =>
     request<boolean>({ url: '/v1/user/verification/check' }),
   // === 会员 ===
   getMyVip: () =>
-    request<unknown>({ url: '/v1/user/vip' }), // Vip结构待定义VipVO
+    request<{ id: string; vipType: number; state: number; expireTime?: string } | null>({ url: '/v1/user/vip' }),
   activateVip: (vipType: number, orderNum: string) =>
     request<void>({ url: '/v1/user/vip/activate', method: 'POST', data: { vipType, orderNum } }),
   checkVip: () =>

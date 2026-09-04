@@ -22,7 +22,7 @@ const decodeToken = (encoded: string): string => {
     // hex 解码
     let result = ''
     for (let i = 0; i < encoded.length; i += 2) {
-      result += String.fromCharCode(parseInt(encoded.substr(i, 2), 16))
+      result += String.fromCharCode(parseInt(encoded.slice(i, i + 2), 16))
     }
     return result
   } catch {

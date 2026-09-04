@@ -7,9 +7,36 @@
         @click="loadData"
       >{{ t('刷新') }}</el-button>
     </div>
+    <!-- FE-PARTY-03修复: 添加搜索框 + 状态筛选，管理员可按标题或状态过滤组局列表 -->
+    <div class="filter-bar" style="margin-bottom: 16px; display: flex; gap: 12px;">
+      <el-input
+        v-model="keyword"
+        :placeholder="t('搜索活动标题')"
+        style="width: 240px"
+        clearable
+        @clear="handleFilter"
+        @keyup.enter="handleFilter"
+      >
+        <template #append>
+          <el-button :icon="Search" @click="handleFilter" />
+        </template>
+      </el-input>
+      <el-select
+        v-model="filterState"
+        :placeholder="t('状态')"
+        clearable
+        style="width: 120px"
+        @change="handleFilter"
+      >
+        <el-option :label="t('全部')" :value="-1" />
+        <el-option :label="t('进行中')" :value="0" />
+        <el-option :label="t('已结束')" :value="1" />
+        <el-option :label="t('已取消')" :value="2" />
+      </el-select>
+    </div>
     <el-table
       v-loading="loading"
-      :data="tableData"
+      :data="filteredData"
       stripe
       border
     >
@@ -82,8 +109,8 @@
   </div>
 </template>
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { Refresh } from '@element-plus/icons-vue'
+import { ref, computed, onMounted } from 'vue'
+import { Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { partyApi } from '@/api'
 import type { TableRecord } from '@/api'
@@ -95,9 +122,34 @@ const tableData = ref<TableRecord[]>([])
 const page = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
+// FE-PARTY-03修复: 搜索关键词和状态筛选
+const keyword = ref('')
+const filterState = ref(-1)
 
 const stateText = (s: number) => ({ 0: t('进行中'), 1: t('已结束'), 2: t('已取消') }[s] || t('未知'))
 const stateTagType = (s: number) => ({ 0: 'success', 1: 'info', 2: 'danger' } as const)[s] || 'info'
+
+// FE-PARTY-03修复: 前端过滤搜索关键词和状态
+const filteredData = computed(() => {
+  let result = tableData.value
+  if (keyword.value.trim()) {
+    const kw = keyword.value.trim().toLowerCase()
+    result = result.filter((r: TableRecord) => {
+      const title = String(r.title || '').toLowerCase()
+      return title.includes(kw)
+    })
+  }
+  if (filterState.value >= 0) {
+    result = result.filter((r: TableRecord) => Number(r.state) === filterState.value)
+  }
+  return result
+})
+
+// FE-PARTY-03修复: 筛选变化时重置到第一页
+const handleFilter = () => {
+  page.value = 1
+  loadData()
+}
 
 const loadData = async () => {
   loading.value = true
@@ -109,12 +161,14 @@ const loadData = async () => {
 }
 
 const handleCancel = async (id: string) => {
-  await ElMessageBox.confirm(t('确定关闭此组局吗？'), t('提示'), { type: 'warning' })
   try {
-    await partyApi.leave(id)
+    await ElMessageBox.confirm(t('确定关闭此组局吗？'), t('提示'), { type: 'warning' })
+    await partyApi.updateStatus(id, 1)
     ElMessage.success(t('已关闭'))
     loadData()
-  } catch { ElMessage.error(t('操作失败')) }
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error(t('操作失败'))
+  }
 }
 
 onMounted(loadData)

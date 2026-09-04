@@ -183,8 +183,7 @@ class VoteServiceUnitTest extends MybatisPlusTestBase {
     @Test
     @DisplayName("createVote-null contentId时仍可创建(无校验)")
     void createVote_nullContentId_success() {
-        when(voteMapper.insert(any(Vote.class))).thenReturn(1);
-        Vote result = voteService.createVote(null, 0, "[\"A\",\"B\"]", 7);
-        assertNotNull(result.getVoteId());
+        assertThrows(BusinessException.class,
+                () -> voteService.createVote(null, 0, "[\"A\",\"B\"]", 7));
     }
 }

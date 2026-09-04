@@ -228,11 +228,11 @@ export const secondhandChatApi = {
 
   /** P2: 发送出价 */
   sendOffer: (receiverId: string, messageContent: string, offerPrice: number, itemId?: string) =>
-    request<unknown>({ url: '/v1/secondhand-chat/offer', method: 'POST', data: { receiverId, messageContent, offerPrice, itemId } }),
+    request<Record<string, unknown>>({ url: '/v1/secondhand-chat/offer', method: 'POST', data: { receiverId, messageContent, offerPrice, itemId } }),
   /** P2: 卖家接受出价并改价 */
   acceptOffer: (chatId: string, newPrice: number, itemId: string) =>
     request<void>({ url: `/v1/secondhand-chat/offer/accept/${chatId}`, method: 'PUT', params: { newPrice, itemId } }),
   /** P3: 发送商品卡片消息 */
   sendItemCard: (receiverId: string, itemId: string) =>
-    request<unknown>({ url: '/v1/secondhand-chat/item-card', method: 'POST', params: { receiverId, itemId } }),
+    request<Record<string, unknown>>({ url: '/v1/secondhand-chat/item-card', method: 'POST', params: { receiverId, itemId } }),
 }

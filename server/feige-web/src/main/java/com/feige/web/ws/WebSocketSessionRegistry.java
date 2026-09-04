@@ -5,6 +5,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
+import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.WebSocketSession;
 
 import java.net.InetAddress;
@@ -87,6 +88,17 @@ public class WebSocketSessionRegistry {
      * 注册用户连接
      */
     public void register(String userId, WebSocketSession session) {
+        // SEC-REG-02修复: 检查是否已有旧 Session，如果有则先关闭旧连接
+        WebSocketSession oldSession = localSessions.get(userId);
+        if (oldSession != null && oldSession.isOpen() && !oldSession.getId().equals(session.getId())) {
+            log.info("WebSocket用户快速重连，关闭旧连接: userId={}, oldSessionId={}, newSessionId={}",
+                    userId, oldSession.getId(), session.getId());
+            try {
+                oldSession.close(CloseStatus.NORMAL);
+            } catch (Exception e) {
+                log.debug("关闭旧WebSocket连接失败: userId={}, err={}", userId, e.getMessage());
+            }
+        }
         localSessions.put(userId, session);
         redisTemplate.opsForSet().add(ONLINE_USERS_KEY, userId);
         redisTemplate.opsForValue().set(USER_INSTANCE_KEY + userId, getInstanceId());
@@ -162,15 +174,35 @@ public class WebSocketSessionRegistry {
 
     /**
      * 获取并清除离线消息
+     * SEC-REG-01修复: 使用 Lua 脚本将 range + delete 合并为原子操作，防止 range 成功但 delete 失败导致重复投递
      */
     public java.util.List<String> drainOfflineMessages(String userId) {
         String key = OFFLINE_MESSAGE_QUEUE + userId;
-        java.util.List<String> messages = redisTemplate.opsForList().range(key, 0, -1);
-        if (messages != null && !messages.isEmpty()) {
-            redisTemplate.delete(key);
-            redisTemplate.delete(UNREAD_COUNT_KEY + userId);
+        String unreadKey = UNREAD_COUNT_KEY + userId;
+        // 使用 Lua 脚本原子性地获取所有消息并删除 key
+        try {
+            String script =
+                "local msgs = redis.call('LRANGE', KEYS[1], 0, -1) " +
+                "if #msgs > 0 then " +
+                "  redis.call('DEL', KEYS[1]) " +
+                "  redis.call('DEL', KEYS[2]) " +
+                "end " +
+                "return msgs";
+            List<String> messages = redisTemplate.execute(
+                new org.springframework.data.redis.core.script.DefaultRedisScript<>(script, java.util.List.class),
+                java.util.List.of(key, unreadKey)
+            );
+            return messages != null ? messages : java.util.List.of();
+        } catch (Exception e) {
+            // 降级: Lua 脚本失败时回退到分步操作
+            log.warn("drainOfflineMessages Lua 脚本失败, 降级为分步操作: userId={}, err={}", userId, e.getMessage());
+            java.util.List<String> messages = redisTemplate.opsForList().range(key, 0, -1);
+            if (messages != null && !messages.isEmpty()) {
+                redisTemplate.delete(key);
+                redisTemplate.delete(unreadKey);
+            }
+            return messages != null ? messages : java.util.List.of();
         }
-        return messages != null ? messages : java.util.List.of();
     }
 
     /**

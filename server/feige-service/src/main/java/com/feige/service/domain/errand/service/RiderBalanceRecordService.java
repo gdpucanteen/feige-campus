@@ -19,4 +19,7 @@ public interface RiderBalanceRecordService {
      * 按用户分页查询余额流水（按创建时间倒序）
      */
     Page<RiderBalanceRecord> pageByUser(int page, int pageSize, String userId);
+
+    /** Sum of positive ledger entries for the user, independent of page size. */
+    java.math.BigDecimal sumIncomeByUser(String userId);
 }

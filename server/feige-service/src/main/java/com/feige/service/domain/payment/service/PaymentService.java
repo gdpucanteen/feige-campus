@@ -68,6 +68,9 @@ public interface PaymentService extends IService<PayRecord> {
      */
     void handlePaySuccess(String outTradeNo, String transactionId);
 
+    /** Process a verified callback, including the amount reported by WeChat in yuan. */
+    void handlePaySuccess(String outTradeNo, String transactionId, String orderType, BigDecimal notifiedAmount);
+
     /**
      * 支付成功回调处理 — 带订单类型路由
      */
@@ -87,6 +90,12 @@ public interface PaymentService extends IService<PayRecord> {
      * 退款回调处理 — 更新支付记录状态
      */
     void handleRefundSuccess(String refundNum, boolean success);
+
+    /** Process a refund callback with optional provider metadata for binding checks. */
+    default void handleRefundSuccess(String refundNum, boolean success,
+                                     BigDecimal notifiedAmount, String originalTradeNo) {
+        handleRefundSuccess(refundNum, success);
+    }
 
     /**
      * 提现回调处理 — 更新提现状态

@@ -106,7 +106,7 @@ const stateText = (s: number) => ({ 0: t('正常'), 3: t('已下架') }[s] || t(
 
 const fetchComments = async (params: { page: number; pageSize: number; keyword?: string }): Promise<PageResult<CommentItem>> => {
   const res = await adminApi.getComments({ ...params, keyword: params.keyword }) as unknown as { list: CommentItem[]; total: number }
-  return { list: res.list, total: res.total }
+  return { list: res?.list || [], total: res?.total || 0 }
 }
 
 const handleUpdateState = async (row: TableRecord, state: number) => {

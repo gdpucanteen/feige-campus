@@ -5,6 +5,7 @@ import com.feige.service.domain.social.entity.ClockInActivity;
 import com.feige.service.domain.social.entity.ClockInRecord;
 import com.feige.service.domain.social.service.ClockInService;
 import com.feige.web.security.RateLimit;
+import com.feige.common.security.SecurityUtils;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -44,17 +45,47 @@ public class ClockInController {
         return CommonResult.ok(clockInService.createActivity(activity, userId), "创建成功");
     }
 
+    @Operation(summary = "更新打卡活动（管理员）")
+    @PutMapping("/activity/{activityId}")
+    public CommonResult<ClockInActivity> updateActivity(@PathVariable String activityId,
+                                                          @Valid @RequestBody ClockInActivity activity,
+                                                          HttpServletRequest request) {
+        requireAdmin(request);
+        return CommonResult.ok(clockInService.updateActivity(activityId, activity), "更新成功");
+    }
+
+    @Operation(summary = "删除打卡活动（管理员）")
+    @DeleteMapping("/activity/{activityId}")
+    public CommonResult<Void> deleteActivity(@PathVariable String activityId, HttpServletRequest request) {
+        requireAdmin(request);
+        if (!clockInService.deleteActivity(activityId)) {
+            return CommonResult.fail(com.feige.common.result.ErrorCode.NOT_FOUND, "打卡活动不存在");
+        }
+        return CommonResult.ok(null, "删除成功");
+    }
+
     @Operation(summary = "获取打卡活动列表")
     @GetMapping("/activity/list")
     public CommonResult<List<ClockInActivity>> getActivityList(
-            @RequestParam Integer schoolId) {
+            @RequestParam(required = false) Integer schoolId,
+            HttpServletRequest request) {
+        Long currentSchool = SecurityUtils.getCurrentSchoolId();
+        if (currentSchool != null) schoolId = currentSchool.intValue();
+        if (schoolId == null) {
+            return CommonResult.fail(com.feige.common.result.ErrorCode.VALIDATION_ERROR, "缺少学校信息");
+        }
         return CommonResult.ok(clockInService.getActivityList(schoolId));
     }
 
     @Operation(summary = "获取打卡活动详情")
     @GetMapping("/activity/{activityId}")
     public CommonResult<ClockInActivity> getActivityDetail(@PathVariable String activityId) {
-        return CommonResult.ok(clockInService.getActivityDetail(activityId));
+        ClockInActivity activity = clockInService.getActivityDetail(activityId);
+        Long currentSchool = SecurityUtils.getCurrentSchoolId();
+        if (currentSchool != null && activity.getSchoolId() != null && activity.getSchoolId().intValue() != currentSchool.intValue()) {
+            return CommonResult.fail(com.feige.common.result.ErrorCode.FORBIDDEN, "无权访问其他学校的活动");
+        }
+        return CommonResult.ok(activity);
     }
 
     @Operation(summary = "打卡支付(创建支付订单)")

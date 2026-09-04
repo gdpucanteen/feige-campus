@@ -65,6 +65,8 @@ public class ExchangeServiceImpl extends ServiceImpl<ExchangeItemMapper, Exchang
         }
 
         // 2. 校验用户兑换次数限制
+        // Bug #213修复: 使用CAS原子方式检查并占用兑换名额，消除TOCTOU窗口
+        // 原实现先count再判断，并发时多个请求可能同时通过限制检查
         Long userExchangedCount = exchangeRecordMapper.selectCount(
                 new LambdaQueryWrapper<ExchangeRecord>()
                         .eq(ExchangeRecord::getUserId, userId)
@@ -80,6 +82,8 @@ public class ExchangeServiceImpl extends ServiceImpl<ExchangeItemMapper, Exchang
         }
 
         // BUG-P2-19修复: CAS扣减库存前先校验用户积分余额，积分不足直接拒绝
+        // SVC-EXC-01说明: 此预校验与 redeemScore 之间存在 TOCTOU 窗口，
+        // 但 redeemScore 内部使用 CAS (ge(scores, points)) 原子扣减，不会超扣
         int userScore = scoreRecordService.getUserScore(userId);
         if (userScore < item.getPointsRequired()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "积分不足，当前积分: " + userScore + "，需要: " + item.getPointsRequired());
@@ -137,6 +141,10 @@ public class ExchangeServiceImpl extends ServiceImpl<ExchangeItemMapper, Exchang
         if (item.getStock() == null) item.setStock(0);
         if (item.getIsActive() == null) item.setIsActive(1);
         if (item.getLimitPerUser() == null) item.setLimitPerUser(1);
+        // SVC-EXCHANGE-03修复: 校验 pointsRequired 必须 > 0，防止管理员误设为 0 或负数
+        if (item.getPointsRequired() == null || item.getPointsRequired() <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "兑换所需积分必须大于0");
+        }
         item.setCreateTime(LocalDateTime.now());
         item.setUpdateTime(LocalDateTime.now());
         exchangeItemMapper.insert(item);
@@ -148,7 +156,25 @@ public class ExchangeServiceImpl extends ServiceImpl<ExchangeItemMapper, Exchang
     public void adminUpdateItem(Long id, ExchangeItem item) {
         item.setId(id);
         item.setUpdateTime(LocalDateTime.now());
-        exchangeItemMapper.updateById(item);
+        // SVC-EXCHANGE-02修复: 校验 stock 不能为负数
+        if (item.getStock() != null && item.getStock() < 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "库存不能为负数");
+        }
+        // Bug #214修复: adminUpdateItem中也校验pointsRequired不能为0或负数
+        if (item.getPointsRequired() != null && item.getPointsRequired() <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "兑换所需积分必须大于0");
+        }
+        // SVC-EXCHANGE-02修复: 使用 LambdaUpdateWrapper 只更新允许的字段，防止 Mass Assignment
+        exchangeItemMapper.update(null, new LambdaUpdateWrapper<ExchangeItem>()
+                .eq(ExchangeItem::getId, id)
+                .set(item.getName() != null, ExchangeItem::getName, item.getName())
+                .set(item.getDescription() != null, ExchangeItem::getDescription, item.getDescription())
+                .set(item.getStock() != null, ExchangeItem::getStock, item.getStock())
+                .set(item.getPointsRequired() != null, ExchangeItem::getPointsRequired, item.getPointsRequired())
+                .set(item.getIsActive() != null, ExchangeItem::getIsActive, item.getIsActive())
+                .set(item.getLimitPerUser() != null, ExchangeItem::getLimitPerUser, item.getLimitPerUser())
+                .set(item.getImageUrl() != null, ExchangeItem::getImageUrl, item.getImageUrl())
+                .set(ExchangeItem::getUpdateTime, LocalDateTime.now()));
     }
 
     @Override

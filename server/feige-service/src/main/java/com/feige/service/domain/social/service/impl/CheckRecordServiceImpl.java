@@ -37,7 +37,7 @@ public class CheckRecordServiceImpl extends ServiceImpl<CheckRecordMapper, Check
 
         // 创建审核记录
         CheckRecord record = new CheckRecord();
-        record.setId(IdUtils.generateId());
+        record.setId(IdUtils.generateOrderedId());
         record.setContentId(contentId);
         record.setUserId(userId);
         record.setSchoolId(schoolId);

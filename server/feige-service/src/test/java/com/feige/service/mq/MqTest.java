@@ -275,9 +275,9 @@ assertTrue(id.length() > 0);
         }
 
         @Test
-        @DisplayName("NotificationType-包含8种类型")
+        @DisplayName("NotificationType-包含9种类型")
         void notificationType_8types() {
-            assertEquals(8, NotificationMessage.NotificationType.values().length);
+            assertEquals(9, NotificationMessage.NotificationType.values().length);
             assertNotNull(NotificationMessage.NotificationType.valueOf("CHAT"));
             assertNotNull(NotificationMessage.NotificationType.valueOf("LIKE"));
             assertNotNull(NotificationMessage.NotificationType.valueOf("COMMENT"));
@@ -286,6 +286,7 @@ assertTrue(id.length() > 0);
             assertNotNull(NotificationMessage.NotificationType.valueOf("PAYMENT"));
             assertNotNull(NotificationMessage.NotificationType.valueOf("SYSTEM"));
             assertNotNull(NotificationMessage.NotificationType.valueOf("ERRAND"));
+            assertNotNull(NotificationMessage.NotificationType.valueOf("MENTION"));
         }
     }
 
@@ -335,6 +336,8 @@ assertTrue(id.length() > 0);
         @DisplayName("handleEsIndexMessage-INDEX操作正常执行并ACK")
         void handleEsIndexMessage_index_acks() throws Exception {
             MessageProducer.EsIndexMessage msg = new MessageProducer.EsIndexMessage("content-001", "INDEX");
+            when(idempotentService.checkAndMark(anyString(), anyBoolean())).thenReturn(true);
+            when(idempotentService.checkAndMark(anyString(), anyBoolean())).thenReturn(true);
             when(idempotentService.checkAndMark(anyString())).thenReturn(true);
             Content content = new Content();
             content.setContentId("content-001");
@@ -570,6 +573,82 @@ assertTrue(id.length() > 0);
 
             verify(idempotentService).clearMark(anyString());
             verify(channel).basicNack(34L, false, false);
+        }
+
+        // Bug #106 回归测试: 骑手打款补偿金额校验
+        @Test
+        @DisplayName("handlePaymentCallback-RIDER_INCOME_COMPENSATE正常打款并ACK")
+        void handlePaymentCallback_riderIncomeCompensate_normal_acks() throws Exception {
+            MessageProducer.PaymentCallbackMessage msg = new MessageProducer.PaymentCallbackMessage("order-100", "RIDER_INCOME_COMPENSATE");
+            when(idempotentService.checkAndMark(anyString(), anyBoolean())).thenReturn(true);
+            when(idempotentService.checkAndMark(anyString())).thenReturn(true);
+            ErrandOrder order = new ErrandOrder();
+            order.setId("order-100");
+            order.setApplicantId("rider001");
+            order.setOrderCost(new BigDecimal("50.00"));
+            order.setOrderTitle("代取快递");
+            order.setOrderState(com.feige.common.enums.ErrandOrderState.FINISHED.getCode());
+            when(errandOrderService.getById("order-100")).thenReturn(order);
+
+            paymentCallbackConsumer.handlePaymentCallback(msg, channel, 40L);
+
+            verify(channel).basicAck(40L, false);
+            verify(walletService).addIncome(eq("rider001"), eq("order-100"), eq(new BigDecimal("50.00")), anyString());
+        }
+
+        @Test
+        @DisplayName("handlePaymentCallback-RIDER_INCOME_COMPENSATE金额<=0跳过打款")
+        void handlePaymentCallback_riderIncomeCompensate_zeroAmount_skips() throws Exception {
+            MessageProducer.PaymentCallbackMessage msg = new MessageProducer.PaymentCallbackMessage("order-101", "RIDER_INCOME_COMPENSATE");
+            when(idempotentService.checkAndMark(anyString())).thenReturn(true);
+            ErrandOrder order = new ErrandOrder();
+            order.setId("order-101");
+            order.setApplicantId("rider001");
+            order.setOrderCost(BigDecimal.ZERO);
+            order.setOrderState(com.feige.common.enums.ErrandOrderState.FINISHED.getCode());
+            when(errandOrderService.getById("order-101")).thenReturn(order);
+
+            paymentCallbackConsumer.handlePaymentCallback(msg, channel, 41L);
+
+            verify(channel).basicAck(41L, false);
+            verify(walletService, never()).addIncome(anyString(), anyString(), any(BigDecimal.class), anyString());
+        }
+
+        @Test
+        @DisplayName("handlePaymentCallback-RIDER_INCOME_COMPENSATE金额超限跳过打款")
+        void handlePaymentCallback_riderIncomeCompensate_overLimit_skips() throws Exception {
+            MessageProducer.PaymentCallbackMessage msg = new MessageProducer.PaymentCallbackMessage("order-102", "RIDER_INCOME_COMPENSATE");
+            when(idempotentService.checkAndMark(anyString())).thenReturn(true);
+            ErrandOrder order = new ErrandOrder();
+            order.setId("order-102");
+            order.setApplicantId("rider001");
+            order.setOrderCost(new BigDecimal("99999.99"));
+            order.setOrderTitle("异常大额订单");
+            order.setOrderState(com.feige.common.enums.ErrandOrderState.FINISHED.getCode());
+            when(errandOrderService.getById("order-102")).thenReturn(order);
+
+            paymentCallbackConsumer.handlePaymentCallback(msg, channel, 42L);
+
+            verify(channel).basicAck(42L, false);
+            verify(walletService, never()).addIncome(anyString(), anyString(), any(BigDecimal.class), anyString());
+        }
+
+        @Test
+        @DisplayName("handlePaymentCallback-RIDER_INCOME_COMPENSATE订单非FINISHED跳过打款")
+        void handlePaymentCallback_riderIncomeCompensate_notFinished_skips() throws Exception {
+            MessageProducer.PaymentCallbackMessage msg = new MessageProducer.PaymentCallbackMessage("order-103", "RIDER_INCOME_COMPENSATE");
+            when(idempotentService.checkAndMark(anyString())).thenReturn(true);
+            ErrandOrder order = new ErrandOrder();
+            order.setId("order-103");
+            order.setApplicantId("rider001");
+            order.setOrderCost(new BigDecimal("50.00"));
+            order.setOrderState(com.feige.common.enums.ErrandOrderState.CANCELLED.getCode());
+            when(errandOrderService.getById("order-103")).thenReturn(order);
+
+            paymentCallbackConsumer.handlePaymentCallback(msg, channel, 43L);
+
+            verify(channel).basicAck(43L, false);
+            verify(walletService, never()).addIncome(anyString(), anyString(), any(BigDecimal.class), anyString());
         }
     }
 }

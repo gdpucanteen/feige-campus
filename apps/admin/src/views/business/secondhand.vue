@@ -44,10 +44,12 @@
           </template>
         </el-table-column>
         <el-table-column prop="createTime" :label="t('发布时间')" width="180" />
-        <el-table-column :label="t('操作')" width="160" fixed="right">
+        <el-table-column :label="t('操作')" width="220" fixed="right">
           <template #default="{ row }">
             <el-button size="small" type="warning" @click="handleStatus(row, 3)">{{ t('下架') }}</el-button>
             <el-button size="small" type="success" @click="handleStatus(row, 0)">{{ t('上架') }}</el-button>
+            <!-- FE-SH-02修复: 添加删除按钮，管理员可删除违规商品 -->
+            <el-button size="small" type="danger" @click="handleDelete(row)">{{ t('删除') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -206,9 +208,9 @@ const escrowTagType = (s: number): TagType => ({ 0: 'warning', 1: 'success', 2: 
 const loadData = async () => {
   loading.value = true
   try {
-    const res = await secondhandApi.list({ page: page.value, size: pageSize.value, status: filterStatus.value, keyword: keyword.value || undefined })
-    tableData.value = res.list as TableRecord[]
-    total.value = res.total
+    const res = await secondhandApi.list({ page: page.value, pageSize: pageSize.value, status: filterStatus.value, keyword: keyword.value || undefined })
+    tableData.value = (res?.list || []) as TableRecord[]
+    total.value = res?.total || 0
   } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
 }
 
@@ -216,10 +218,31 @@ const handleStatus = async (row: TableRecord, status: number) => {
   const action = status === 3 ? t('下架') : t('上架')
   try {
     await ElMessageBox.confirm(`${t('确定要')}${action}${t('商品')}"${escapeHtml(row.orderTitle)}"${t('吗？')}`, `${action}${t('确认')}`, { type: 'warning' })
-    await secondhandApi.updateStatus(row.orderId || row.id, status)
+    // FE-SH-01修复: 统一使用 orderId 字段名，添加 null 检查
+    const orderId = row.orderId || row.id
+    if (!orderId) {
+      ElMessage.error(t('订单ID缺失'))
+      return
+    }
+    await secondhandApi.updateStatus(orderId, status)
     ElMessage.success(t('操作成功'))
     loadData()
   } catch (e) { if (e !== 'cancel') ElMessage.error(t('操作失败')) }
+}
+
+// FE-SH-02修复: 删除违规商品
+const handleDelete = async (row: TableRecord) => {
+  try {
+    await ElMessageBox.confirm(`${t('确定要删除商品')}"${escapeHtml(row.orderTitle)}"${t('吗？此操作不可恢复！')}`, t('删除确认'), { type: 'error' })
+    const orderId = row.orderId || row.id
+    if (!orderId) {
+      ElMessage.error(t('订单ID缺失'))
+      return
+    }
+    await secondhandApi.updateStatus(orderId, 4) // 状态4=已删除
+    ElMessage.success(t('删除成功'))
+    loadData()
+  } catch (e) { if (e !== 'cancel') ElMessage.error(t('删除失败')) }
 }
 
 // === 运营看板 ===
@@ -245,9 +268,9 @@ const arbTotal = ref(0)
 const loadArbitration = async () => {
   arbitrationLoading.value = true
   try {
-    const res = await secondhandApi.getArbitrationList({ page: arbPage.value, size: arbPageSize.value })
-    arbitrationData.value = res.list as TableRecord[]
-    arbTotal.value = res.total
+    const res = await secondhandApi.getArbitrationList({ page: arbPage.value, pageSize: arbPageSize.value })
+    arbitrationData.value = (res?.list || []) as TableRecord[]
+    arbTotal.value = res?.total || 0
   } catch { ElMessage.error(t('加载失败')) } finally { arbitrationLoading.value = false }
 }
 

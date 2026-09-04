@@ -100,7 +100,7 @@ public class ErrandOrderSaga {
                     log.info("Saga: 创建支付订单 userId={} amount={} orderType=errand", userId, reward);
                     // P1修复: 调用 PaymentService.createPayment() 正式接口创建支付订单
                     // 不再直接 save PayRecord，确保金额校验、订单号生成、预支付参数都走统一入口
-                    String bizId = orderIdHolder[0] != null ? orderIdHolder[0] : IdUtils.generateId();
+                    String bizId = orderIdHolder[0] != null ? orderIdHolder[0] : IdUtils.generateOrderedId();
                     com.feige.service.domain.payment.service.PaymentService.PaymentResult payResult =
                         paymentService.createPayment(null, userId, "ERRAND", bizId, reward, description);
 

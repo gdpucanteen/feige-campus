@@ -114,7 +114,7 @@ class CommonApiControllerTest {
         when(bbsConfigService.getAllConfigsForClient(null))
                 .thenReturn(Map.of("key1", "value1"));
 
-        CommonResult<Map<String, Object>> result = commonApiController.getConfigs(null);
+        CommonResult<Map<String, Object>> result = commonApiController.getConfigs(null, request);
 
         assertEquals(200, result.getCode());
     }
@@ -124,7 +124,7 @@ class CommonApiControllerTest {
     void testGetConfig_success() {
         when(bbsConfigService.getConfigValue("test_key", null)).thenReturn("test_value");
 
-        CommonResult<Object> result = commonApiController.getConfig("test_key", null);
+        CommonResult<Object> result = commonApiController.getConfig("test_key", null, request);
 
         assertEquals(200, result.getCode());
         assertEquals("test_value", result.getData());
@@ -135,7 +135,7 @@ class CommonApiControllerTest {
     void testGetMaintenanceStatus_notMaintenance() {
         when(bbsConfigService.getConfigValue("maintenance", null)).thenReturn("false");
 
-        CommonResult<Map<String, Object>> result = commonApiController.getMaintenanceStatus(null);
+        CommonResult<Map<String, Object>> result = commonApiController.getMaintenanceStatus(null, request);
 
         assertEquals(200, result.getCode());
         assertEquals(false, result.getData().get("maintenance"));
@@ -146,7 +146,7 @@ class CommonApiControllerTest {
     void testGetMaintenanceStatus_inMaintenance() {
         when(bbsConfigService.getConfigValue("maintenance", null)).thenReturn("true");
 
-        CommonResult<Map<String, Object>> result = commonApiController.getMaintenanceStatus(null);
+        CommonResult<Map<String, Object>> result = commonApiController.getMaintenanceStatus(null, request);
 
         assertEquals(200, result.getCode());
         assertEquals(true, result.getData().get("maintenance"));
@@ -159,7 +159,7 @@ class CommonApiControllerTest {
         when(bbsConfigService.getConfigValue("privacy_policy_text", null)).thenReturn("隐私政策内容");
         when(bbsConfigService.getConfigValue("privacy_require_consent", null)).thenReturn("true");
 
-        CommonResult<Map<String, Object>> result = commonApiController.getPrivacyPolicy(null);
+        CommonResult<Map<String, Object>> result = commonApiController.getPrivacyPolicy(null, request);
 
         assertEquals(200, result.getCode());
         assertEquals("2.0", result.getData().get("version"));
@@ -221,7 +221,7 @@ class CommonApiControllerTest {
         config.setConfigValue("val1");
         when(bbsConfigService.getConfigsBySchool(null)).thenReturn(List.of(config));
 
-        CommonResult<List<BbsConfig>> result = commonApiController.adminConfigs(null);
+        CommonResult<List<BbsConfig>> result = commonApiController.adminConfigs(null, request);
 
         assertEquals(200, result.getCode());
         assertEquals(1, result.getData().size());
@@ -238,7 +238,7 @@ class CommonApiControllerTest {
         CommonApiController.ConfigSaveRequest req = new CommonApiController.ConfigSaveRequest();
         req.setConfigValue("val1");
         req.setDescription("desc");
-        CommonResult<BbsConfig> result = commonApiController.adminSaveConfig("key1", req);
+        CommonResult<BbsConfig> result = commonApiController.adminSaveConfig("key1", req, request);
 
         assertEquals(200, result.getCode());
         assertEquals("配置保存成功", result.getMessage());
@@ -252,7 +252,7 @@ class CommonApiControllerTest {
         config.setConfigKey("key1");
         when(bbsConfigService.getConfig("key1", null)).thenReturn(config);
 
-        CommonResult<Void> result = commonApiController.adminDeleteConfig("key1", null);
+        CommonResult<Void> result = commonApiController.adminDeleteConfig("key1", null, request);
 
         assertEquals(200, result.getCode());
         assertEquals("配置已删除", result.getMessage());
@@ -264,7 +264,7 @@ class CommonApiControllerTest {
     void testAdminDeleteConfig_notExists() {
         when(bbsConfigService.getConfig("nonexistent", null)).thenReturn(null);
 
-        CommonResult<Void> result = commonApiController.adminDeleteConfig("nonexistent", null);
+        CommonResult<Void> result = commonApiController.adminDeleteConfig("nonexistent", null, request);
 
         assertEquals(200, result.getCode());
         verify(bbsConfigService, never()).removeById(any());
@@ -335,7 +335,7 @@ class CommonApiControllerTest {
     void testGetMaintenanceStatus_valueOne() {
         when(bbsConfigService.getConfigValue("maintenance", null)).thenReturn("1");
 
-        CommonResult<Map<String, Object>> result = commonApiController.getMaintenanceStatus(null);
+        CommonResult<Map<String, Object>> result = commonApiController.getMaintenanceStatus(null, request);
 
         assertEquals(200, result.getCode());
         assertEquals(true, result.getData().get("maintenance"));
@@ -348,7 +348,7 @@ class CommonApiControllerTest {
         when(bbsConfigService.getConfigValue("privacy_policy_text", null)).thenReturn(null);
         when(bbsConfigService.getConfigValue("privacy_require_consent", null)).thenReturn(null);
 
-        CommonResult<Map<String, Object>> result = commonApiController.getPrivacyPolicy(null);
+        CommonResult<Map<String, Object>> result = commonApiController.getPrivacyPolicy(null, request);
 
         assertEquals(200, result.getCode());
         assertEquals("1.0", result.getData().get("version"));
@@ -363,7 +363,7 @@ class CommonApiControllerTest {
         when(bbsConfigService.getConfigValue("privacy_policy_text", null)).thenReturn("text");
         when(bbsConfigService.getConfigValue("privacy_require_consent", null)).thenReturn("false");
 
-        CommonResult<Map<String, Object>> result = commonApiController.getPrivacyPolicy(null);
+        CommonResult<Map<String, Object>> result = commonApiController.getPrivacyPolicy(null, request);
 
         assertEquals(200, result.getCode());
         assertEquals(false, result.getData().get("requireConsent"));
@@ -398,7 +398,7 @@ class CommonApiControllerTest {
     void testGetMultiAdvConfig_success() {
         when(bbsConfigService.getConfigAsMap("multi_adv_config", null)).thenReturn(Map.of("banners", List.of()));
 
-        CommonResult<Object> result = commonApiController.getMultiAdvConfig(null);
+        CommonResult<Object> result = commonApiController.getMultiAdvConfig(null, request);
 
         assertEquals(200, result.getCode());
     }

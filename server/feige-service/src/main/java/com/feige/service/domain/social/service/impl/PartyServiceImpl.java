@@ -99,6 +99,7 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
         }
 
         // BUG-P2-25修复: 校验性别限制 — party.sexId: 0=不限, 1=仅限男, 2=仅限女
+        // SVC-PARTY-01确认: getPublicUserInfo(userId) 按 userId 参数查询对应用户的性别，非 JWT 用户
         if (party.getSexId() != null && party.getSexId() != 0) {
             User joinUser = userService.getPublicUserInfo(userId);
             if (joinUser != null) {
@@ -181,15 +182,36 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void leaveParty(String partyId, String userId) {
-        LambdaQueryWrapper<PartyJoin> wrapper = new LambdaQueryWrapper<>();
-        wrapper.eq(PartyJoin::getPartyId, partyId)
-               .eq(PartyJoin::getUserId, userId);
-        int deleted = partyJoinMapper.delete(wrapper);
+        // Bug #96: leaveParty校验组局状态是否"进行中"
+        Party party = getById(partyId);
+        if (party == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "组局不存在");
+        }
+        if (party.getStatus() == null || party.getStatus() == 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该组局已关闭，无法退出");
+        }
+        if (party.getStatus() == 2) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该组局已结束，无法退出");
+        }
+        // SVC-PARTY-02修复: 改为逻辑删除（state=0），保留记录便于审计和回溯
+        LambdaQueryWrapper<PartyJoin> queryWrapper = new LambdaQueryWrapper<>();
+        queryWrapper.eq(PartyJoin::getPartyId, partyId)
+                    .eq(PartyJoin::getUserId, userId);
+        // 先查询是否存在记录
+        PartyJoin existing = partyJoinMapper.selectOne(queryWrapper);
+        int deleted = existing != null ? 1 : 0;
+        if (existing != null) {
+            partyJoinMapper.update(null,
+                new LambdaUpdateWrapper<PartyJoin>()
+                    .eq(PartyJoin::getPartyId, partyId)
+                    .eq(PartyJoin::getUserId, userId)
+                    .set(PartyJoin::getState, 0));
+        }
 
         // Bug#97修复: 只有实际删除了记录才递减num_join，防止未加入的用户调用导致计数错误
         if (deleted > 0) {
-            Party party = getById(partyId);
-            if (party != null) {
+            Party partyEntity = getById(partyId);
+            if (partyEntity != null) {
                 // 修复Bug#52: 使用原子CAS更新numJoin，防止并发覆盖
                 baseMapper.update(null,
                         new LambdaUpdateWrapper<Party>()
@@ -225,6 +247,18 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
         wrapper.eq(PartyJoin::getPartyId, partyId)
                .orderByDesc(PartyJoin::getJoinTime);
         return partyJoinMapper.selectList(wrapper);
+    }
+
+    @Override
+    public void checkCanViewApplicants(String partyId, String currentUserId) {
+        // SEC-PARTY-CTL-02修复: 仅活动创建者可查看参加人员列表
+        Party party = getById(partyId);
+        if (party == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "活动不存在");
+        }
+        if (currentUserId == null || !currentUserId.equals(party.getUserId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "仅活动创建者可查看参加人员列表");
+        }
     }
 
     @Override
@@ -393,21 +427,19 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
             return;
         }
         int endedCount = 0;
-        for (Party party : expiredParties) {
-            // CAS原子更新: status 1→2
+        // SVC-PARTY-03修复: 改为批量 UPDATE，避免逐条 CAS 更新
+        if (!expiredParties.isEmpty()) {
+            List<Integer> expiredIds = expiredParties.stream().map(Party::getId).toList();
             int affected = baseMapper.update(null,
                     new LambdaUpdateWrapper<Party>()
-                            .eq(Party::getId, party.getId())
+                            .in(Party::getId, expiredIds)
                             .eq(Party::getStatus, 1)
                             .set(Party::getStatus, 2)
                             .set(Party::getUpdateTime, LocalDateTime.now()));
+            endedCount = affected;
             if (affected > 0) {
-                endedCount++;
-                log.info("组局自动结束: partyId={}, title={}, time={}", party.getId(), party.getTitle(), party.getTime());
+                log.info("组局自动结束任务完成: 批量结束 {} 个活动", affected);
             }
-        }
-        if (endedCount > 0) {
-            log.info("组局自动结束任务完成: 结束 {} 个活动", endedCount);
         }
     }
 }

@@ -50,6 +50,8 @@ public class EsSearchServiceImpl implements EsSearchService {
     private final ObjectMapper objectMapper;
     // INFRA-057修复: 注入共享OkHttpClient Bean, 不再new OkHttpClient.Builder()
     private final OkHttpClient httpClient;
+    // SVC-AI-05修复: 本地缓存标记，避免每次健康检查都发 HEAD 请求检查索引存在性
+    private volatile boolean indexMappingEnsured = false;
 
     private String esUrl() {
         // T6修复: 从配置读取scheme，不再硬编码http://
@@ -73,7 +75,11 @@ public class EsSearchServiceImpl implements EsSearchService {
             try (Response response = httpClient.newCall(request).execute()) {
                 if (response.isSuccessful()) {
                     // P16修复: 确保索引映射包含completion字段
-                    ensureIndexMapping();
+                    // SVC-AI-05修复: 仅首次检查时调用 ensureIndexMapping，后续健康检查跳过
+                    if (!indexMappingEnsured) {
+                        ensureIndexMapping();
+                        indexMappingEnsured = true;
+                    }
                     return true;
                 }
                 return false;
@@ -172,8 +178,54 @@ public class EsSearchServiceImpl implements EsSearchService {
     public void batchIndex(List<Content> contents) {
         // 修复性能: 只检查一次ES可用性，避免循环中每次indexContent都发HTTP健康检查
         if (!isAvailable()) return;
-        for (Content content : contents) {
-            indexContentInternal(content);
+        // SVC-AI-06修复: 使用 ES _bulk API 批量索引，替代逐条 PUT 请求，大幅提升性能
+        if (contents.isEmpty()) return;
+        
+        try {
+            // 构建 NDJSON 格式的 bulk 请求体
+            StringBuilder bulkBody = new StringBuilder();
+            for (Content content : contents) {
+                // action line
+                bulkBody.append("{\"index\":{\"_index\":\"")
+                       .append(INDEX_NAME)
+                       .append("\",\"_id\":\"")
+                       .append(content.getContentId())
+                       .append("\"}}\n");
+                
+                // source line — 复用 indexContentInternal 的文档构建逻辑
+                Map<String, Object> doc = new java.util.HashMap<>();
+                doc.put("contentId", content.getContentId());
+                doc.put("title", content.getTitle() != null ? content.getTitle() : "");
+                doc.put("contentText", content.getContentText() != null ?
+                    org.jsoup.Jsoup.clean(content.getContentText(), org.jsoup.safety.Safelist.none()) : "");
+                doc.put("userId", content.getUserId());
+                doc.put("schoolId", content.getSchoolId());
+                doc.put("plateId", content.getPlateId());
+                doc.put("createTime", content.getCreateTime() != null ? content.getCreateTime().toString() : "");
+                if (content.getTitle() != null && !content.getTitle().isEmpty()) {
+                    doc.put("titleSuggest", Map.of("input", List.of(content.getTitle())));
+                }
+
+                bulkBody.append(objectMapper.writeValueAsString(doc)).append("\n");
+            }
+
+            // 发送 bulk 请求
+            Request bulkRequest = authRequest(esUrl() + "/" + INDEX_NAME + "/_bulk")
+                    .post(RequestBody.create(bulkBody.toString(), MediaType.parse("application/x-ndjson")))
+                    .build();
+            try (Response response = httpClient.newCall(bulkRequest).execute()) {
+                if (!response.isSuccessful()) {
+                    log.warn("ES bulk 索引失败: count={}, code={}", contents.size(), response.code());
+                } else {
+                    log.info("ES bulk 索引成功: count={}", contents.size());
+                }
+            }
+        } catch (Exception e) {
+            log.error("ES bulk 索引异常，回退到逐条索引: count={}", contents.size(), e);
+            // 回退到逐条索引
+            for (Content content : contents) {
+                indexContentInternal(content);
+            }
         }
     }
 
@@ -197,6 +249,10 @@ public class EsSearchServiceImpl implements EsSearchService {
     @Override
     public List<Content> search(String keyword, int schoolId, int from, int size, Integer searchDuration) {
         if (!isAvailable()) return Collections.emptyList();
+        // SVC-AI-07修复: 校验 schoolId 有效性，0 或负数可能导致查询不到结果
+        if (schoolId <= 0) {
+            log.warn("ES搜索 schoolId 无效: schoolId={}, 跳过学校过滤", schoolId);
+        }
         try {
             Map<String, Object> query = new LinkedHashMap<>();
             Map<String, Object> bool = new LinkedHashMap<>();

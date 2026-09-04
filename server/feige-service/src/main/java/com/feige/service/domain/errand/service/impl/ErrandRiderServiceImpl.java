@@ -32,7 +32,7 @@ public class ErrandRiderServiceImpl extends ServiceImpl<ErrandRiderMapper, Erran
         if (existing != null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "您已提交过骑手申请");
         }
-        rider.setId(IdUtils.generateId());
+        rider.setId(IdUtils.generateOrderedId());
         rider.setUserId(userId);
         rider.setAuditState(0); // 待审核
         rider.setBalance(BigDecimal.ZERO);

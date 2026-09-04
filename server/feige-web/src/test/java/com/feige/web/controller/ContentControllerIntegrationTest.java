@@ -59,32 +59,32 @@ class ContentControllerIntegrationTest {
     }
 
     @Test
-    @DisplayName("发帖-未认证应拒绝403")
+    @DisplayName("发帖-未认证应返回401")
     void testPublishWithoutAuth() throws Exception {
         mockMvc.perform(post("/v1/content/publish")
                         .contentType("application/json")
                         .content("{\"title\":\"test\",\"contentText\":\"hello\"}"))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
-    @DisplayName("删除帖子-未认证应拒绝403")
+    @DisplayName("删除帖子-未认证应返回401")
     void testDeleteWithoutAuth() throws Exception {
         mockMvc.perform(delete("/v1/content/c001"))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
-    @DisplayName("点赞帖子-未认证应拒绝403")
+    @DisplayName("点赞帖子-未认证应返回401")
     void testLikeWithoutAuth() throws Exception {
         mockMvc.perform(post("/v1/content/c001/like"))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
     }
 
     @Test
-    @DisplayName("收藏帖子-未认证应拒绝403")
+    @DisplayName("收藏帖子-未认证应返回401")
     void testCollectWithoutAuth() throws Exception {
         mockMvc.perform(post("/v1/content/c001/collect"))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
     }
 }

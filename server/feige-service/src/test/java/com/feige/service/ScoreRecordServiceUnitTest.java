@@ -16,7 +16,11 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.util.ReflectionTestUtils;
+
+import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -45,17 +49,29 @@ class ScoreRecordServiceUnitTest extends MybatisPlusTestBase {
     @Mock
     private UserService userService;
 
+    @Mock
+    private RedisTemplate<String, String> redisTemplate;
+
     private ScoreRecordServiceImpl scoreRecordService;
 
     @BeforeEach
     void setUp() {
         // PER_CLASS 下 MockitoExtension 不自动重置mock，手动reset防止stub泄漏
-        org.mockito.Mockito.reset(userService, scoreRecordMapper);
-        // 手动构造确保 userService 正确注入
-        scoreRecordService = spy(new ScoreRecordServiceImpl(userService));
+        org.mockito.Mockito.reset(userService, scoreRecordMapper, redisTemplate);
+        // 手动构造确保 userService 和 redisTemplate 正确注入
+        scoreRecordService = spy(new ScoreRecordServiceImpl(userService, redisTemplate));
         ReflectionTestUtils.setField(scoreRecordService, "baseMapper", scoreRecordMapper);
         // ServiceImpl.getOne 内部调用 selectList，返回空列表时 getOne 返回 null
         lenient().when(scoreRecordMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
+        // Mock RedisTemplate.opsForValue() 防止 NPE
+        ValueOperations<String, String> mockValueOps = mock(ValueOperations.class);
+        lenient().when(redisTemplate.opsForValue()).thenReturn(mockValueOps);
+        lenient().when(mockValueOps.get(anyString())).thenReturn(null);
+        lenient().when(redisTemplate.hasKey(anyString())).thenReturn(false);
+        // SVC-SCORE-01修复: setIfAbsent 必须返回 true，否则 addScore 会被分布式锁拦截
+        lenient().when(mockValueOps.setIfAbsent(anyString(), anyString(), any())).thenReturn(true);
+        // delete 操作返回 true
+        lenient().when(redisTemplate.delete(anyString())).thenReturn(true);
     }
 
     /** 创建带积分的 User mock */
@@ -72,7 +88,7 @@ class ScoreRecordServiceUnitTest extends MybatisPlusTestBase {
     @DisplayName("T4.5-addScore-规则表事件(actionType=1发帖)用固定分值10，忽略客户端传入的50")
     void addScore_ruleBasedEvent_usesRuleTableValue() {
         String userId = "user001";
-        lenient().when(userService.getById(userId)).thenReturn(mockUser(100));
+        lenient().when(userService.getById(userId)).thenReturn(mockUser(100), mockUser(110));
         lenient().when(userService.update(any(Wrapper.class))).thenReturn(true);
         lenient().when(scoreRecordMapper.selectCount(any())).thenReturn(0L);
         lenient().when(scoreRecordMapper.insert(any(ScoreRecord.class))).thenReturn(1);
@@ -104,7 +120,7 @@ class ScoreRecordServiceUnitTest extends MybatisPlusTestBase {
     @DisplayName("T4.5-addScore-非规则事件(actionType=8支付返积分)使用调用方传入的分值")
     void addScore_nonRuleEvent_usesPassedValue() {
         String userId = "user001";
-        lenient().when(userService.getById(userId)).thenReturn(mockUser(50));
+        lenient().when(userService.getById(userId)).thenReturn(mockUser(50), mockUser(80));
         lenient().when(userService.update(any(Wrapper.class))).thenReturn(true);
         lenient().when(scoreRecordMapper.selectCount(any())).thenReturn(0L);
         lenient().when(scoreRecordMapper.insert(any(ScoreRecord.class))).thenReturn(1);

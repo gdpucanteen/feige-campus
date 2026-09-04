@@ -123,25 +123,33 @@ const stateText = (s: number) => ({ 0: t('正常'), 1: t('折叠'), 2: t('下架
 
 const fetchContents = async (params: { page: number; pageSize: number; keyword?: string }): Promise<PageResult<ContentItem>> => {
   const res = await adminApi.getContents(params)
-  return { list: res.list, total: res.total }
+  return { list: res?.list || [], total: res?.total || 0 }
 }
 
 const handleFold = async (row: TableRecord) => {
-  const { value } = await ElMessageBox.prompt(t('请输入折叠原因'), t('折叠帖子'), { type: 'warning' })
-  await adminApi.foldContent(row.contentId, value)
-  ElMessage.success(t('已折叠'))
-  crudRef.value?.refresh()
+  try {
+    const { value } = await ElMessageBox.prompt(t('请输入折叠原因'), t('折叠帖子'), { type: 'warning' })
+    await adminApi.foldContent(row.contentId, value)
+    ElMessage.success(t('已折叠'))
+    crudRef.value?.refresh()
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error(t('操作失败'))
+  }
 }
 
 const handleState = async (row: TableRecord, state: number) => {
-  await adminApi.updateContentState(row.contentId, state)
-  ElMessage.success(t('操作成功'))
-  crudRef.value?.refresh()
+  try {
+    await adminApi.updateContentState(row.contentId, state)
+    ElMessage.success(t('操作成功'))
+    crudRef.value?.refresh()
+  } catch {
+    ElMessage.error(t('操作失败'))
+  }
 }
 
 // P1-6: 置顶/取消置顶 — row.isTop 是 number(0/1)，需正确转换为 boolean
 const handleToggleTop = async (row: TableRecord) => {
-  const isTop = !row.isTop
+  const isTop = Number(row.isTop) !== 1
   await adminApi.toggleTop(row.contentId, isTop)
   ElMessage.success(isTop ? t('已置顶') : t('已取消置顶'))
   crudRef.value?.refresh()
@@ -149,7 +157,7 @@ const handleToggleTop = async (row: TableRecord) => {
 
 // P1-6: 加精/取消加精 — row.isSpecial 是 number(0/1)，需正确转换为 boolean
 const handleToggleSpecial = async (row: TableRecord) => {
-  const isSpecial = !row.isSpecial
+  const isSpecial = Number(row.isSpecial) !== 1
   await adminApi.toggleSpecial(row.contentId, isSpecial)
   ElMessage.success(isSpecial ? t('已加精') : t('已取消加精'))
   crudRef.value?.refresh()

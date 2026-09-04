@@ -30,7 +30,7 @@ public class SignUpServiceImpl extends ServiceImpl<SignUpActivityMapper, SignUpA
     @Transactional(rollbackFor = Exception.class)
     public SignUpActivity createActivity(SignUpActivity activity) {
         // 修复 Mass Assignment: 强制服务端赋值敏感字段，覆盖客户端传入值
-        activity.setId(IdUtils.generateId());
+        activity.setId(IdUtils.generateOrderedId());
         activity.setState(0);
         activity.setCurrentCount(0);
         activity.setCreateTime(LocalDateTime.now());
@@ -67,6 +67,9 @@ public class SignUpServiceImpl extends ServiceImpl<SignUpActivityMapper, SignUpA
     @Transactional(rollbackFor = Exception.class)
     public SignUpInfo signUp(String activityId, String userId, String name, String phone, String remark) {
         SignUpActivity activity = getActivityDetail(activityId);
+        if (activity.getState() != 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该活动当前不可报名");
+        }
 
         // 检查报名截止时间
         if (activity.getDeadline() != null && activity.getDeadline().isBefore(LocalDateTime.now())) {
@@ -88,7 +91,7 @@ public class SignUpServiceImpl extends ServiceImpl<SignUpActivityMapper, SignUpA
         // 整个方法有 @Transactional，insert 失败时事务会自动回滚 atomicIncrementCount
         // 手动 decrement 会导致双重回退（手动 + 事务），使报名计数被多减
         SignUpInfo info = new SignUpInfo();
-        info.setId(IdUtils.generateId());
+        info.setId(IdUtils.generateOrderedId());
         info.setActivityId(activityId);
         info.setUserId(userId);
         info.setName(name);

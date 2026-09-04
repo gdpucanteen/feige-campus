@@ -78,6 +78,18 @@ export {
 } from './units'
 export type { Platform } from './units'
 
+// Runtime schema validation and one-time legacy normalization
+export {
+  CURRENT_SCHEMA_VERSION,
+  MAX_SCHEMA_BYTES,
+  MAX_BLOCKS,
+  MAX_NESTING_DEPTH,
+  normalizeLegacySchema,
+  parsePageSchema,
+  validateActionUrl,
+} from './validation'
+export type { SchemaIssue, SchemaParseResult } from './validation'
+
 // 样式计算
 export {
   computeWrapperStyle,

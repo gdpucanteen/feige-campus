@@ -109,14 +109,25 @@ public class PayCallbackHelper {
 
     /**
      * 读取请求体
+     * SEC-PAY-01修复: 添加 Content-Length 上限校验，防止恶意大 body 攻击
      */
     public String readBody(HttpServletRequest request) throws Exception {
+        // SEC-PAY-01: 校验 Content-Length，防止超大请求体
+        int contentLength = request.getContentLength();
+        final int MAX_BODY_LENGTH = 1024 * 1024; // 1MB 上限
+        if (contentLength > MAX_BODY_LENGTH) {
+            throw new IllegalArgumentException("请求体过大，最大允许 " + MAX_BODY_LENGTH + " 字节");
+        }
         BufferedReader reader = request.getReader();
         StringBuilder sb = new StringBuilder();
         String line;
         while ((line = reader.readLine()) != null) {
             if (sb.length() > 0) sb.append("\n");
             sb.append(line);
+            // SEC-PAY-01: 额外防护：即使 Content-Length 被伪造，实际读取时也限制
+            if (sb.length() > MAX_BODY_LENGTH) {
+                throw new IllegalArgumentException("请求体超过最大允许长度");
+            }
         }
         return sb.toString();
     }

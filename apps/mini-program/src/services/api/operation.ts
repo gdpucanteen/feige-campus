@@ -39,9 +39,9 @@ export const operationApi = {
   signupCreate: (data: SignupCreateParams) =>
     request<void>({ url: '/v1/operation/signup/create', method: 'POST', data }),
   signupList: (params: { ownerId?: string; kind?: number; state?: number; schoolId?: number; alumniOnly?: number; pageNum?: number; pageSize?: number }) =>
-    request<unknown>({ url: '/v1/operation/signup/list', params: params as Record<string, string | number | boolean | undefined> }),
+    request<{ list: unknown[]; total: number }>({ url: '/v1/operation/signup/list', params: params as Record<string, string | number | boolean | undefined> }),
   signupDetail: (activityId: string) =>
-    request<unknown>({ url: `/v1/operation/signup/${activityId}` }),
+    request<Record<string, unknown>>({ url: `/v1/operation/signup/${activityId}` }),
   courseList: (schoolId: number) =>
     request<unknown[]>({ url: '/v1/operation/course/list', params: { schoolId } }),
   courseAdd: (data: CourseAddParams) =>

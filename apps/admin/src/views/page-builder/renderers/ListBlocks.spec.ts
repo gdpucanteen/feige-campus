@@ -11,7 +11,14 @@ import ListBlocks from './ListBlocks.vue'
 const i18n = createI18n({
   legacy: false,
   locale: 'zh',
-  messages: { zh: {} },
+  messages: {
+    zh: {
+      '用户': '用户',
+      '示例帖子标题': '示例帖子标题',
+      '这是帖子的摘要内容，支持多行文字展示...': '这是帖子的摘要内容，支持多行文字展示...',
+      '分': '分',
+    },
+  },
 })
 
 const globalConfig = {

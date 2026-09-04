@@ -99,7 +99,7 @@ const switchTab = (tab: 'all' | 'unpaid' | 'receiving' | 'done') => {
  * orderState=2 + escrowState=3   → 退款申请中
  */
 const getBuyerState = (order: SecondhandOrderResult): string => {
-  if (order.orderState === 1 && order.escrowState == null) return 'unpaid'
+  if (order.orderState === 1 && (order.escrowState === null || order.escrowState === undefined)) return 'unpaid'
   if (order.orderState === 2 && order.escrowState === 0) return 'receiving'
   if (order.orderState === 2 && order.escrowState === 1) return 'done'
   if (order.orderState === 2 && order.escrowState === 2) return 'refunded'
@@ -160,7 +160,7 @@ const onRefresh = async () => {
 const loadMore = () => { if (hasMore.value && !loading.value) loadData(page.value + 1) }
 
 const formatPrice = (price: number | string | undefined): string => {
-  if (price == null) return '0.00'
+  if (price === null || price === undefined) return '0.00'
   const n = typeof price === 'string' ? parseFloat(price) : price
   return n.toFixed(2)
 }

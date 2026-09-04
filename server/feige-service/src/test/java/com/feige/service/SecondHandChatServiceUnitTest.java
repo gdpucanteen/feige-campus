@@ -16,6 +16,7 @@ import org.mockito.quality.Strictness;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -110,7 +111,9 @@ class SecondHandChatServiceUnitTest extends MybatisPlusTestBase {
         msg.setChatterId("userB");
         msg.setMessageContent("test");
 
-        when(secondHandChatMapper.selectList(any())).thenReturn(java.util.List.of(msg));
+        Page<SecondHandChat> page = new Page<>(1, 200);
+        page.setRecords(java.util.List.of(msg));
+        when(secondHandChatMapper.selectPage(any(Page.class), any())).thenReturn(page);
 
         List<SecondHandChat> list = secondHandChatService.getChatList("userA", "userB");
         assertNotNull(list);
@@ -159,7 +162,9 @@ class SecondHandChatServiceUnitTest extends MybatisPlusTestBase {
     @Test
     @DisplayName("T4.2-getChatList-无消息返回空列表")
     void getChatList_empty() {
-        when(secondHandChatMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
+        Page<SecondHandChat> page = new Page<>(1, 200);
+        page.setRecords(java.util.Collections.emptyList());
+        when(secondHandChatMapper.selectPage(any(Page.class), any())).thenReturn(page);
         List<SecondHandChat> list = secondHandChatService.getChatList("userA", "userB");
         assertNotNull(list);
         assertTrue(list.isEmpty());
@@ -177,7 +182,9 @@ class SecondHandChatServiceUnitTest extends MybatisPlusTestBase {
         msg2.setChatterId("userB");
         msg2.setMessageContent("msg2");
 
-        when(secondHandChatMapper.selectList(any())).thenReturn(java.util.List.of(msg1, msg2));
+        Page<SecondHandChat> page = new Page<>(1, 200);
+        page.setRecords(java.util.List.of(msg1, msg2));
+        when(secondHandChatMapper.selectPage(any(Page.class), any())).thenReturn(page);
         List<SecondHandChat> list = secondHandChatService.getChatList("userA", "userB");
         assertEquals(2, list.size());
     }

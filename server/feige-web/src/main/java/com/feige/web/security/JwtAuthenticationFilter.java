@@ -45,32 +45,38 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
             if (StringUtils.hasText(token)) {
                 // 性能修复: 仅验签一次，复用 DecodedJWT 提取所有Claim
-                DecodedJWT jwt = jwtUtils.verify(token);
+                // COMMON-JWT-02修复: verify() 现在抛异常而非返回null，需要try-catch
+                try {
+                    DecodedJWT jwt = jwtUtils.verify(token);
 
-                if (jwt != null) {
-                    String userId = jwt.getClaim("userId").asString();
-                    String role = jwt.getClaim("role").asString();
-                    Long schoolId = jwt.getClaim("schoolId").asLong();
-                    long issuedAt = jwt.getIssuedAt().getTime();
+                    if (jwt != null) {
+                        String userId = jwt.getClaim("userId").asString();
+                        String role = jwt.getClaim("role").asString();
+                        Long schoolId = jwt.getClaim("schoolId").asLong();
+                        long issuedAt = jwt.getIssuedAt().getTime();
 
-                    if (userId != null) {
-                        if (jwtBlacklistService.isTokenValid(token, userId, issuedAt)) {
-                            var authorities = List.of(new SimpleGrantedAuthority("ROLE_" + (role != null ? role.toUpperCase() : "USER")));
-                            UsernamePasswordAuthenticationToken auth =
-                                    new UsernamePasswordAuthenticationToken(userId, null, authorities);
-                            SecurityContextHolder.getContext().setAuthentication(auth);
+                        if (userId != null) {
+                            if (jwtBlacklistService.isTokenValid(token, userId, issuedAt)) {
+                                var authorities = List.of(new SimpleGrantedAuthority("ROLE_" + (role != null ? role.toUpperCase() : "USER")));
+                                UsernamePasswordAuthenticationToken auth =
+                                        new UsernamePasswordAuthenticationToken(userId, null, authorities);
+                                SecurityContextHolder.getContext().setAuthentication(auth);
 
-                            request.setAttribute("userId", userId);
-                            MDC.put("userId", userId);
-                            if (schoolId != null) {
-                                request.setAttribute("schoolId", schoolId);
-                                MDC.put("schoolId", String.valueOf(schoolId));
+                                request.setAttribute("userId", userId);
+                                MDC.put("userId", userId);
+                                if (schoolId != null) {
+                                    request.setAttribute("schoolId", schoolId);
+                                    MDC.put("schoolId", String.valueOf(schoolId));
+                                }
+                            } else {
+                                log.warn("JWT Token已被吊销: userId={}", userId);
+                                SecurityContextHolder.clearContext();
                             }
-                        } else {
-                            log.warn("JWT Token已被吊销: userId={}", userId);
-                            SecurityContextHolder.clearContext();
                         }
                     }
+                } catch (Exception e) {
+                    // COMMON-JWT-02: verify失败抛异常，此处捕获并记录日志，不中断请求链
+                    log.debug("JWT验证失败: {}", e.getMessage());
                 }
             }
 
@@ -83,7 +89,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 MDC.remove("schoolId");
             } finally {
                 // clearContext必须在最后执行，确保异步任务完成后再清理
-                SecurityContextHolder.clearContext();
+                // SEC-JWT-01修复: 仅在实际设置了 Authentication 时才清理，避免掩盖其他过滤器设置 Context 的场景
+                if (SecurityContextHolder.getContext().getAuthentication() != null) {
+                    SecurityContextHolder.clearContext();
+                }
             }
         }
     }

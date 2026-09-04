@@ -32,6 +32,7 @@ import com.wechat.pay.java.service.payments.jsapi.model.*;
 import com.wechat.pay.java.service.payments.model.Transaction;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -41,6 +42,9 @@ import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.List;
 import com.feige.common.utils.IdUtils;
+import org.springframework.data.redis.core.StringRedisTemplate;
+
+import java.time.Duration;
 
 /**
  * 支付服务实现
@@ -49,10 +53,14 @@ import com.feige.common.utils.IdUtils;
  * P1-T1.2: 退款增加业务状态校验(escrowState=0才可退)+事务联动(CAS 0→2)
  * P1-T1.3: 充值入账失败落补偿表，不静默吞异常
  * P1-T1.7: 赞赏结算到作者用户钱包
+ *
+ * Bug #84: 降级路径添加Redis幂等Key
+ * Bug #85: 虚拟支付使用单例HttpClient
+ * Bug #117: MQ发送移到afterCommit回调
+ * Bug #229: System.getProperty改为@Value注入
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> implements PaymentService {
 
     private final UserService userService;
@@ -66,9 +74,62 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
     private final MessageProducer messageProducer;
     private final ObjectMapper objectMapper;
     private final VirtualPaymentComplianceService virtualPaymentComplianceService;
+    private final StringRedisTemplate stringRedisTemplate;
+
+    public PaymentServiceImpl(UserService userService,
+                              WeChatPayConfig weChatPayConfig,
+                              ErrandOrderService errandOrderService,
+                              @Lazy com.feige.service.domain.trade.service.SecondhandService secondhandService,
+                              WalletService walletService,
+                              UserWalletService userWalletService,
+                              PaymentCompensationService paymentCompensationService,
+                              DomainEventPublisher eventPublisher,
+                              MessageProducer messageProducer,
+                              ObjectMapper objectMapper,
+                              VirtualPaymentComplianceService virtualPaymentComplianceService,
+                              StringRedisTemplate stringRedisTemplate) {
+        this.userService = userService;
+        this.weChatPayConfig = weChatPayConfig;
+        this.errandOrderService = errandOrderService;
+        this.secondhandService = secondhandService;
+        this.walletService = walletService;
+        this.userWalletService = userWalletService;
+        this.paymentCompensationService = paymentCompensationService;
+        this.eventPublisher = eventPublisher;
+        this.messageProducer = messageProducer;
+        this.objectMapper = objectMapper;
+        this.virtualPaymentComplianceService = virtualPaymentComplianceService;
+        this.stringRedisTemplate = stringRedisTemplate;
+    }
 
     @org.springframework.beans.factory.annotation.Value("${server.base-url:}")
     private String serverBaseUrl;
+
+    @org.springframework.beans.factory.annotation.Value("${tianque.merchant-key:}")
+    private String tianqueMerchantKey;
+
+    @org.springframework.beans.factory.annotation.Value("${tianque.api.url:https://openapi.tianque.com/api/v1/pay/unifiedOrder}")
+    private String tianqueApiUrl;
+
+    @org.springframework.beans.factory.annotation.Value("${tianque.merchant-id:}")
+    private String tianqueMerchantId;
+
+    @org.springframework.beans.factory.annotation.Value("${tianque.notify.url:/v1/payment/paySuccess}")
+    private String tianqueNotifyUrl;
+
+    @org.springframework.beans.factory.annotation.Value("${tianque.api.refund.url:https://openapi.tianque.com/api/v1/pay/refund}")
+    private String tianqueRefundUrl;
+
+    @org.springframework.beans.factory.annotation.Value("${wechat.virtual.notify-url:}")
+    private String virtualNotifyUrl;
+
+    /**
+     * Bug #85: 虚拟支付复用单例HttpClient（避免每次请求新建连接）
+     */
+    private static final java.net.http.HttpClient SHARED_HTTP_CLIENT =
+            java.net.http.HttpClient.newBuilder()
+                    .connectTimeout(java.time.Duration.ofSeconds(10))
+                    .build();
 
     // ==================== P1-T1.1: 创建支付（金额服务端为准） ====================
 
@@ -86,7 +147,7 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
 
         // P1-T1.1: 金额服务端为准，按 bizType 反查业务表得到服务端金额
         BigDecimal serverAmount;
-        String orderNum = IdUtils.generateId();
+        String orderNum = IdUtils.generateOrderedId();
         String relatedId = bizId;
 
         switch (bizType) {
@@ -110,9 +171,24 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                 }
                 serverAmount = item.getOrderCost();
                 // 关联订单号到二手商品
-                secondhandService.update(new LambdaUpdateWrapper<com.feige.service.domain.trade.entity.Secondhand>()
-                        .eq(com.feige.service.domain.trade.entity.Secondhand::getId, bizId)
-                        .set(com.feige.service.domain.trade.entity.Secondhand::getOrderPayNumber, orderNum));
+                if (StringUtils.hasText(item.getOrderPayNumber())) {
+                    PayRecord existingOrder = getOne(new LambdaQueryWrapper<PayRecord>()
+                            .eq(PayRecord::getOrderNum, item.getOrderPayNumber()), false);
+                    if (existingOrder != null && userId.equals(existingOrder.getUserId())) {
+                        if (java.util.Objects.equals(PayState.PAID.getCode(), existingOrder.getPayState())) {
+                            throw new BusinessException(ErrorCode.ORDER_ALREADY_PAID, "璁㈠崟宸叉敮浠樿鍕挎噽澶嶆搷浣?");
+                        }
+                        if (java.util.Objects.equals(PayState.PENDING.getCode(), existingOrder.getPayState())) {
+                            orderNum = item.getOrderPayNumber();
+                        }
+                    }
+                }
+                if (!orderNum.equals(item.getOrderPayNumber())) {
+                    secondhandService.update(new LambdaUpdateWrapper<com.feige.service.domain.trade.entity.Secondhand>()
+                            .eq(com.feige.service.domain.trade.entity.Secondhand::getId, bizId)
+                            .eq(com.feige.service.domain.trade.entity.Secondhand::getApplicantId, userId)
+                            .set(com.feige.service.domain.trade.entity.Secondhand::getOrderPayNumber, orderNum));
+                }
             }
             case "RECHARGE", "ADMIRE" -> {
                 if (clientAmount == null || clientAmount.compareTo(BigDecimal.ZERO) <= 0) {
@@ -138,10 +214,23 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
     @Transactional(rollbackFor = Exception.class)
     public PaymentResult createPaymentByTianQue(String appId, String userId, String bizType, String bizId,
                                                  BigDecimal clientAmount, String description) {
-        String merchantKey = System.getProperty("tianque.merchant-key");
+        // Bug #229: 使用@Value注入替代System.getProperty
+        String merchantKey = tianqueMerchantKey;
         if (merchantKey == null || merchantKey.isEmpty()) {
             log.warn("天阙支付未配置商户密钥，降级到微信支付: bizType={}", bizType);
-            return createPayment(appId, userId, bizType, bizId, clientAmount, description);
+            // Bug #84: 降级路径添加Redis幂等Key，防止降级后重复创建订单
+            String idempotentKey = "pay:idempotent:" + bizType + ":" + bizId + ":" + userId;
+            Boolean absent = stringRedisTemplate.opsForValue().setIfAbsent(idempotentKey, "1", Duration.ofHours(24));
+            if (Boolean.FALSE.equals(absent)) {
+                throw new BusinessException(ErrorCode.ORDER_ALREADY_PAID, "订单正在处理中，请勿重复提交");
+            }
+            try {
+                return createPayment(appId, userId, bizType, bizId, clientAmount, description);
+            } catch (Exception e) {
+                // 降级失败时清除幂等标记，允许重试
+                stringRedisTemplate.delete(idempotentKey);
+                throw e;
+            }
         }
 
         if (!StringUtils.hasText(bizType)) {
@@ -150,7 +239,7 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
 
         // P1-T1.1: 金额服务端为准
         BigDecimal serverAmount;
-        String orderNum = IdUtils.generateId();
+        String orderNum = IdUtils.generateOrderedId();
         String relatedId = bizId;
 
         if ("SECONDHAND".equals(bizType)) {
@@ -210,7 +299,8 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
     @Transactional(rollbackFor = Exception.class)
     public PaymentResult paymentByTianQue(String appId, String userId, BigDecimal amount,
                                            String orderNum, String description, String orderType) {
-        String merchantKey = System.getProperty("tianque.merchant-key");
+        // Bug #229: 使用@Value注入替代System.getProperty
+        String merchantKey = tianqueMerchantKey;
         if (merchantKey == null || merchantKey.isEmpty()) {
             return paymentByMiniApp(appId, userId, amount, orderNum, description, orderType);
         }
@@ -261,7 +351,7 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             throw new BusinessException(ErrorCode.USER_NOT_FOUND, "用户不存在或未绑定微信");
         }
 
-        String orderNum = IdUtils.generateId();
+        String orderNum = IdUtils.generateOrderedId();
         String relatedId = bizId;
 
         // 虚拟支付金额: 1元 = 10虚拟支付分
@@ -287,7 +377,8 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             requestBodyNode.put("description", description != null ? description : "虚拟商品");
             requestBodyNode.put("out_trade_no", orderNum);
             // P0修复: notify_url 必须是完整URL（微信回调不支持相对路径）
-            String notifyUrl = System.getProperty("wechat.virtual.notify_url", "");
+            // Bug #229: 使用@Value注入替代System.getProperty
+            String notifyUrl = virtualNotifyUrl;
             if (!StringUtils.hasText(notifyUrl)) {
                 notifyUrl = serverBaseUrl + "/v1/payment/virtual/callback";
             }
@@ -306,6 +397,7 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             // 使用SDK配置好的HttpClient（包含合法签名、超时等）
             com.wechat.pay.java.core.RSAAutoCertificateConfig rsaConfig =
                     (com.wechat.pay.java.core.RSAAutoCertificateConfig) sdkConfig;
+            // Bug #85: 使用SDK配置好的HttpClient（签名、超时等由SDK管理）
             com.wechat.pay.java.core.http.HttpClient httpClient =
                     new com.wechat.pay.java.core.http.DefaultHttpClientBuilder()
                             .config(rsaConfig)
@@ -336,7 +428,7 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             }
 
             // 生成虚拟支付签名参数
-            String nonceStr = IdUtils.generateId();
+            String nonceStr = IdUtils.generateOrderedId();
             String timeStamp = String.valueOf(System.currentTimeMillis() / 1000);
             String pkg = "prepay_id=" + prepayId;
 
@@ -486,7 +578,7 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             }
             PrepayResponse response = service.prepay(request);
 
-            String nonceStr = IdUtils.generateId();
+            String nonceStr = IdUtils.generateOrderedId();
             String timeStamp = String.valueOf(System.currentTimeMillis() / 1000);
             String pkg = "prepay_id=" + response.getPrepayId();
 
@@ -545,10 +637,9 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             throw new BusinessException(ErrorCode.ORDER_ALREADY_PAID, "订单已支付");
         }
 
-        String tianqueApiUrl = System.getProperty("tianque.api.url",
-                "https://openapi.tianque.com/api/v1/pay/unifiedOrder");
-        String merchantId = System.getProperty("tianque.merchant-id", weChatPayConfig.getMerchantId());
-        String notifyUrl = System.getProperty("tianque.notify.url", "/v1/payment/paySuccess");
+        // Bug #229: 使用@Value注入替代System.getProperty
+        String merchantId = StringUtils.hasText(tianqueMerchantId) ? tianqueMerchantId : weChatPayConfig.getMerchantId();
+        String notifyUrl = tianqueNotifyUrl;
 
         java.util.Map<String, String> params = new java.util.TreeMap<>();
         params.put("merchantId", merchantId);
@@ -562,9 +653,7 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         String sign = generateTianQueSign(params, merchantKey);
         params.put("sign", sign);
 
-        java.net.http.HttpClient httpClient = java.net.http.HttpClient.newBuilder()
-                .connectTimeout(java.time.Duration.ofSeconds(10))
-                .build();
+        // Bug #85: 使用共享单例HttpClient
         String requestBody = objectMapper.writeValueAsString(params);
         java.net.http.HttpRequest httpRequest = java.net.http.HttpRequest.newBuilder()
                 .uri(java.net.URI.create(tianqueApiUrl))
@@ -573,7 +662,7 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                 .POST(java.net.http.HttpRequest.BodyPublishers.ofString(requestBody))
                 .build();
 
-        java.net.http.HttpResponse<String> response = httpClient.send(httpRequest,
+        java.net.http.HttpResponse<String> response = SHARED_HTTP_CLIENT.send(httpRequest,
                 java.net.http.HttpResponse.BodyHandlers.ofString());
 
         if (response.statusCode() != 200) {
@@ -589,7 +678,7 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
 
         String prepayId = respNode.path("prepayId").asText("");
         String paySign = respNode.path("paySign").asText("");
-        String nonceStr = IdUtils.generateId();
+        String nonceStr = IdUtils.generateOrderedId();
         String timeStamp = String.valueOf(System.currentTimeMillis() / 1000);
         String pkg = "prepay_id=" + prepayId;
 
@@ -619,6 +708,11 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         return new PaymentResult(nonceStr, paySign, timeStamp, "RSA", pkg, orderNum);
     }
 
+    /**
+     * P2-4说明: 天阙支付 API 强制要求 MD5 签名，这是第三方 API 的限制。
+     * 虚拟支付已使用 HMAC-SHA256 (见 generateVirtualPaySign)。
+     * 如天阙后续支持 HMAC-SHA256，应立即切换此方法以提升安全性。
+     */
     private String generateTianQueSign(java.util.Map<String, String> params, String merchantKey) {
         StringBuilder sb = new StringBuilder();
         params.entrySet().stream()
@@ -768,7 +862,8 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public int refundByTianQue(BigDecimal amount, String orderNum) {
-        String merchantKey = System.getProperty("tianque.merchant-key");
+        // Bug #229: 使用@Value注入替代System.getProperty
+        String merchantKey = tianqueMerchantKey;
         if (merchantKey == null || merchantKey.isEmpty()) {
             return refundWithOrderNum(amount, orderNum);
         }
@@ -794,9 +889,8 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                             .set(PayRecord::getUpdateTime, LocalDateTime.now()));
             if (casAffected == 0) return 0;
 
-            String tianqueRefundUrl = System.getProperty("tianque.api.refund.url",
-                    "https://openapi.tianque.com/api/v1/pay/refund");
-            String merchantId = System.getProperty("tianque.merchant-id", weChatPayConfig.getMerchantId());
+            // Bug #229: 使用@Value注入替代System.getProperty
+            String merchantId = StringUtils.hasText(tianqueMerchantId) ? tianqueMerchantId : weChatPayConfig.getMerchantId();
             String outRefundNo = orderNum + "_R" + System.currentTimeMillis();
 
             java.util.Map<String, String> params = new java.util.TreeMap<>();
@@ -807,8 +901,7 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             params.put("outRefundNo", outRefundNo);
             params.put("sign", generateTianQueSign(params, merchantKey));
 
-            java.net.http.HttpClient httpClient = java.net.http.HttpClient.newBuilder()
-                    .connectTimeout(java.time.Duration.ofSeconds(10)).build();
+            // Bug #85: 使用共享单例HttpClient
             String requestBody = objectMapper.writeValueAsString(params);
             java.net.http.HttpRequest httpRequest = java.net.http.HttpRequest.newBuilder()
                     .uri(java.net.URI.create(tianqueRefundUrl))
@@ -816,7 +909,7 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                     .timeout(java.time.Duration.ofSeconds(30))
                     .POST(java.net.http.HttpRequest.BodyPublishers.ofString(requestBody))
                     .build();
-            java.net.http.HttpResponse<String> response = httpClient.send(httpRequest,
+            java.net.http.HttpResponse<String> response = SHARED_HTTP_CLIENT.send(httpRequest,
                     java.net.http.HttpResponse.BodyHandlers.ofString());
 
             if (response.statusCode() != 200) {
@@ -894,17 +987,30 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void handlePaySuccess(String outTradeNo, String transactionId) {
-        handlePaySuccess(outTradeNo, transactionId, null);
+        handlePaySuccess(outTradeNo, transactionId, null, null);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void handlePaySuccess(String outTradeNo, String transactionId, String orderType) {
+        handlePaySuccess(outTradeNo, transactionId, orderType, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void handlePaySuccess(String outTradeNo, String transactionId, String orderType, BigDecimal notifiedAmount) {
         PayRecord record = getOne(new LambdaQueryWrapper<PayRecord>()
                 .eq(PayRecord::getOrderNum, outTradeNo), false);
         if (record == null) {
             log.warn("支付回调: 订单不存在 orderNum={}", outTradeNo);
             return;
+        }
+
+        if (notifiedAmount != null && (record.getAmount() == null
+                || record.getAmount().compareTo(notifiedAmount) != 0)) {
+            log.error("支付回调金额不匹配，拒绝履约: orderNum={}, localAmount={}, notifiedAmount={}",
+                    outTradeNo, record.getAmount(), notifiedAmount);
+            throw new BusinessException(ErrorCode.PAYMENT_FAILED, "支付金额校验失败");
         }
 
         if (record.getPayState() != null && record.getPayState() == PayState.PAID.getCode()) {
@@ -1050,11 +1156,18 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                 log.error("支付履约重试仍失败(需人工介入): orderNum={}, err={}", orderNum, e.getMessage(), e);
             } else {
                 log.error("支付履约失败(已入MQ重试): orderNum={}, err={}", orderNum, e.getMessage(), e);
-                try {
-                    messageProducer.sendPaymentCallbackMessage(orderNum, "FULFILL_RETRY");
-                } catch (Exception mqEx) {
-                    log.error("支付履约失败且MQ也失败(需人工介入): orderNum={}", orderNum, mqEx.getMessage(), mqEx);
-                }
+                // Bug #117: MQ发送移到事务提交后执行（afterCommit），确保DB事务已提交才发MQ
+                org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                        new org.springframework.transaction.support.TransactionSynchronization() {
+                            @Override
+                            public void afterCommit() {
+                                try {
+                                    messageProducer.sendPaymentCallbackMessage(orderNum, "FULFILL_RETRY");
+                                } catch (Exception mqEx) {
+                                    log.error("支付履约失败且MQ也失败(需人工介入): orderNum={}", orderNum, mqEx.getMessage(), mqEx);
+                                }
+                            }
+                        });
             }
         }
     }
@@ -1130,6 +1243,13 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void handleRefundSuccess(String refundNum, boolean success) {
+        handleRefundSuccess(refundNum, success, null, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void handleRefundSuccess(String refundNum, boolean success,
+                                    BigDecimal notifiedAmount, String originalTradeNo) {
         PayRecord record = getOne(new LambdaQueryWrapper<PayRecord>()
                 .eq(PayRecord::getRefundNum, refundNum), false);
         if (record == null) {
@@ -1142,6 +1262,18 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         }
 
         BigDecimal refundAmount = extractRefundAmount(record.getRefundNum(), refundNum);
+        if (StringUtils.hasText(originalTradeNo)
+                && !originalTradeNo.trim().equals(record.getOrderNum())) {
+            log.error("退款回调原支付单号不匹配，拒绝处理: refundNum={}, localOrder={}, notifiedOrder={}",
+                    refundNum, record.getOrderNum(), originalTradeNo);
+            throw new BusinessException(ErrorCode.PAYMENT_FAILED, "退款原支付订单校验失败");
+        }
+        if (notifiedAmount != null && refundAmount != null
+                && refundAmount.compareTo(notifiedAmount) != 0) {
+            log.error("退款回调金额不匹配，拒绝处理: refundNum={}, localAmount={}, notifiedAmount={}",
+                    refundNum, refundAmount, notifiedAmount);
+            throw new BusinessException(ErrorCode.PAYMENT_FAILED, "退款金额校验失败");
+        }
 
         if (success) {
             int affected = baseMapper.update(null,
@@ -1176,8 +1308,13 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void handleTransferSuccess(String outBatchNo, String outDetailNo, boolean success) {
+        if (!StringUtils.hasText(outBatchNo) || !StringUtils.hasText(outDetailNo)) {
+            log.warn("提现回调缺少批次号或明细号: outBatchNo={}, outDetailNo={}", outBatchNo, outDetailNo);
+            return;
+        }
         PayRecord record = getOne(new LambdaQueryWrapper<PayRecord>()
-                .eq(PayRecord::getRefundNum, outDetailNo), false);
+                .eq(PayRecord::getRefundNum, outDetailNo)
+                .eq(PayRecord::getTransferBatchNum, outBatchNo), false);
         if (record == null) {
             log.warn("提现回调: 未找到明细单号 outDetailNo={}", outDetailNo);
             return;

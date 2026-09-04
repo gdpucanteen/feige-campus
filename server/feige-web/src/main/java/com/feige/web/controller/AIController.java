@@ -107,7 +107,6 @@ public class AIController {
     @RateLimit(key = "user", limit = 10, window = 60, name = "ai-search")
     public CommonResult<?> aiSearch(
             @RequestParam String text,
-            @RequestParam int schoolId,
             @RequestParam(defaultValue = "0") int searchWay,
             HttpServletRequest request) {
         // 安全修复: userId从JWT获取
@@ -115,6 +114,9 @@ public class AIController {
         if (userId == null) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED);
         }
+        // SEC-AI-01修复: schoolId从JWT获取，不接受客户端传入，防止跨校数据泄露
+        Object jwtSchoolId = request.getAttribute("schoolId");
+        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
 
         // 消耗1积分
         aiTokenService.consumeToken(userId, 1);
@@ -142,7 +144,8 @@ public class AIController {
             } else {
                 // ES不可用: 降级为MySQL LIKE搜索（用原始关键词）
                 var result = contentService.searchContents(1, 20, schoolId, text, -1, userId);
-                searchResults = result.getRecords();
+                searchResults = result == null || result.getRecords() == null
+                        ? java.util.Collections.emptyList() : result.getRecords();
                 searchMode = "AI语义搜索降级(MySQL LIKE, ES不可用)";
             }
         } else {
@@ -152,7 +155,8 @@ public class AIController {
                 searchMode = "ES搜索";
             } else {
                 var result = contentService.searchContents(1, 20, schoolId, text, -1, userId);
-                searchResults = result.getRecords();
+                searchResults = result == null || result.getRecords() == null
+                        ? java.util.Collections.emptyList() : result.getRecords();
                 searchMode = "MySQL LIKE搜索(ES不可用)";
             }
         }

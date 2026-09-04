@@ -35,6 +35,10 @@ vi.mock('@/services/api', () => ({
   },
 }))
 
+vi.mock('@/stores/auth', () => ({
+  useAuthStoreInjected: () => ({ schoolId: 1 }),
+}))
+
 import { getCachedThemeTokens, applyThemeTokens, refreshThemeTokens } from './useThemeTokens'
 
 describe('useThemeTokens', () => {

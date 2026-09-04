@@ -114,8 +114,8 @@ const getCourse = (day: number, section: number) => {
     c.weekDay === day &&
     c.sectionStart <= section &&
     c.sectionEnd >= section &&
-    (c.startWeek == null || c.startWeek <= currentWeek.value) &&
-    (c.endWeek == null || c.endWeek >= currentWeek.value)
+    (c.startWeek === null || c.startWeek === undefined || c.startWeek <= currentWeek.value) &&
+    (c.endWeek === null || c.endWeek === undefined || c.endWeek >= currentWeek.value)
   )
 }
 

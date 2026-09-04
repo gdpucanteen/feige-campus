@@ -3,6 +3,7 @@ package com.feige.service.domain.errand.entity;
 import com.baomidou.mybatisplus.annotation.*;
 import lombok.Data;
 import lombok.experimental.Accessors;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.io.Serializable;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -23,14 +24,18 @@ public class ErrandRider implements Serializable {
     @TableField("real_name")
     private String realName;
     @TableField("id_card")
+    @JsonIgnore
     private String idCard;
     @TableField("student_id")
+    @JsonIgnore
     private String studentId;
     @TableField("qualification_img")
+    @JsonIgnore
     private String qualificationImg;
     @TableField("audit_state")
     private Integer auditState;
     @TableField("balance")
+    @JsonIgnore
     private BigDecimal balance;
     @TableField("total_income")
     private BigDecimal totalIncome;

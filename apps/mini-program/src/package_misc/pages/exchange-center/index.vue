@@ -1,4 +1,4 @@
-﻿﻿<template>
+<template>
   <view class="exchange-page">
     <CustomNavBar :title="t('积分兑换')" show-back />
 

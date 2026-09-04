@@ -6,6 +6,8 @@ import 'element-plus/theme-chalk/dark/css-vars.css'
 import i18n, { initLocaleModules, syncLocaleToBackend } from '@feige/i18n'
 import App from './App.vue'
 import router from './router'
+import { setSchoolIdProvider } from '@/api'
+import { useAuthStore } from './stores'
 import './styles/index.css'
 
 /**
@@ -31,6 +33,16 @@ if (SENTRY_DSN) {
 app.use(createPinia())
 app.use(router)
 app.use(i18n)
+
+// #209修复: 注册 schoolIdProvider，使 API 请求层从 authStore 获取 schoolId，避免直接读 localStorage
+setSchoolIdProvider(() => {
+  try {
+    const authStore = useAuthStore()
+    return authStore.schoolId
+  } catch {
+    return 0
+  }
+})
 
 app.mount('#app')
 

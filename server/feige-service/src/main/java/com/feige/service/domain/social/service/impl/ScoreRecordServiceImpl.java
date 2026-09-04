@@ -18,9 +18,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Map;
+import org.springframework.data.redis.core.RedisTemplate;
 
 @Slf4j
 @Service
@@ -28,6 +30,7 @@ import java.util.Map;
 public class ScoreRecordServiceImpl extends ServiceImpl<ScoreRecordMapper, ScoreRecord> implements ScoreRecordService {
 
     private final UserService userService;
+    private final RedisTemplate<String, String> redisTemplate;
 
     /**
      * T4.5: 积分规则表 — 事件类型 → 分值映射
@@ -67,43 +70,55 @@ public class ScoreRecordServiceImpl extends ServiceImpl<ScoreRecordMapper, Score
         }
 
         // T4.5: 幂等校验 — 同事件同日/同目标不重复计分
-        if (isDuplicateScore(userId, actionType, relatedId)) {
-            log.info("积分重复计分被拦截(幂等): userId={}, actionType={}, relatedId={}", userId, actionType, relatedId);
+        // SVC-SCORE-01修复: 使用 Redis 分布式锁防止并发幂等绕过
+        String lockKey = "score:lock:" + userId + ":" + actionType + ":" + (relatedId != null ? relatedId : LocalDate.now().toString());
+        // Bug #202修复: 锁TTL从5秒增至30秒，防止DB操作耗时超过锁过期时间导致并发幂等绕过
+        Boolean locked = redisTemplate.opsForValue().setIfAbsent(lockKey, "1", Duration.ofSeconds(30));
+        if (Boolean.FALSE.equals(locked)) {
+            log.info("积分并发记账被拦截(分布式锁): userId={}, actionType={}, relatedId={}", userId, actionType, relatedId);
             return;
         }
+        try {
+            if (isDuplicateScore(userId, actionType, relatedId)) {
+                log.info("积分重复计分被拦截(幂等): userId={}, actionType={}, relatedId={}", userId, actionType, relatedId);
+                return;
+            }
 
-        // 读取用户当前积分
-        User user = userService.getById(userId);
-        if (user == null) {
-            log.warn("积分记账失败: 用户不存在, userId={}, actionType={}", userId, actionType);
-            return;
+            // 读取用户当前积分
+            User user = userService.getById(userId);
+            if (user == null) {
+                log.warn("积分记账失败: 用户不存在, userId={}, actionType={}", userId, actionType);
+                return;
+            }
+            int currentScore = user.getScores();
+
+            // 原子更新 User.scores
+            boolean updated = userService.update(new LambdaUpdateWrapper<User>()
+                    .eq(User::getUserId, userId)
+                    .setSql("scores = scores + {0}", actualChangeNum));
+            if (!updated) {
+                log.warn("积分更新User表失败(用户不存在?): userId={}, changeNum={}", userId, actualChangeNum);
+            }
+
+            // Bug #201修复: newScore从DB重新查询原子更新后的值，避免并发加分时流水记录不准确
+            User updatedUser = userService.getById(userId);
+            int newScore = updatedUser != null ? updatedUser.getScores() : Math.max(0, currentScore + actualChangeNum);
+
+            // 记录积分流水
+            ScoreRecord record = new ScoreRecord();
+            record.setUserId(userId);
+            record.setActionType(actionType);
+            record.setRelatedId(relatedId);
+            record.setChangeNum(actualChangeNum);
+            record.setNewScore(newScore);
+            record.setCreateTime(LocalDateTime.now());
+            record.setUpdateTime(LocalDateTime.now());
+            save(record);
+            log.info("score: userId={}, action={}, change={}, newScore={}", userId, actionType, actualChangeNum, newScore);
+        } finally {
+            // SVC-SCORE-01修复: 释放分布式锁
+            redisTemplate.delete(lockKey);
         }
-        int currentScore = user.getScores();
-
-        // 原子更新 User.scores
-        boolean updated = userService.update(new LambdaUpdateWrapper<User>()
-                .eq(User::getUserId, userId)
-                .setSql("scores = scores + {0}", actualChangeNum));
-        if (!updated) {
-            log.warn("积分更新User表失败(用户不存在?): userId={}, changeNum={}", userId, actualChangeNum);
-        }
-
-        int newScore = currentScore + actualChangeNum;
-        if (newScore < 0) {
-            newScore = 0;
-        }
-
-        // 记录积分流水
-        ScoreRecord record = new ScoreRecord();
-        record.setUserId(userId);
-        record.setActionType(actionType);
-        record.setRelatedId(relatedId);
-        record.setChangeNum(actualChangeNum);
-        record.setNewScore(newScore);
-        record.setCreateTime(LocalDateTime.now());
-        record.setUpdateTime(LocalDateTime.now());
-        save(record);
-        log.info("score: userId={}, action={}, change={}, newScore={}", userId, actionType, actualChangeNum, newScore);
     }
 
     /**
@@ -126,6 +141,18 @@ public class ScoreRecordServiceImpl extends ServiceImpl<ScoreRecordMapper, Score
             // 同目标幂等
             wrapper.eq(ScoreRecord::getRelatedId, relatedId);
             return count(wrapper) > 0;
+        } else if (actionType == 2) {
+            // Bug #203修复: 评论(actionType=2)按relatedId(帖子ID+评论)幂等
+            if (relatedId != null) {
+                wrapper.eq(ScoreRecord::getRelatedId, relatedId);
+                return count(wrapper) > 0;
+            }
+        } else if (actionType == 7 || actionType == 8) {
+            // Bug #203修复: 兑换(7)和支付返积分(8)按relatedId(订单号)幂等
+            if (relatedId != null) {
+                wrapper.eq(ScoreRecord::getRelatedId, relatedId);
+                return count(wrapper) > 0;
+            }
         }
         return false;
     }

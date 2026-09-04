@@ -11,6 +11,9 @@ import {
   validateImageFile,
   validateVideoFile,
   sanitizeForm,
+  safeCall,
+  confirmDelete,
+  setupNetworkMonitor,
 } from './frontend-helpers'
 
 // Mock element-plus（safeCall/confirmDelete 内部动态 import）
@@ -255,5 +258,57 @@ describe('frontend-helpers 工具函数', () => {
       expect(result.name).toBe('')
       expect(result.code).toBe('')
     })
+  })
+
+  describe('safeCall', () => {
+    it('成功时返回真实结果', async () => {
+      await expect(safeCall(async () => ({ id: 1 }))).resolves.toEqual({ id: 1 })
+    })
+
+    it('失败时返回 fallback 且可关闭 toast', async () => {
+      await expect(safeCall(async () => { throw new Error('boom') }, { fallback: 'fallback', showToast: false })).resolves.toBe('fallback')
+    })
+  })
+
+  describe('confirmDelete', () => {
+    it('取消确认时不调用删除函数', async () => {
+      const { ElMessageBox } = await import('element-plus')
+      vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce(new Error('cancel'))
+      const remove = vi.fn()
+      await expect(confirmDelete('remove?', remove)).resolves.toBe(false)
+      expect(remove).not.toHaveBeenCalled()
+    })
+
+    it('确认后删除成功并提示', async () => {
+      const { ElMessageBox, ElMessage } = await import('element-plus')
+      vi.mocked(ElMessageBox.confirm).mockResolvedValueOnce(undefined)
+      const remove = vi.fn().mockResolvedValue(undefined)
+      await expect(confirmDelete('remove?', remove, 'removed')).resolves.toBe(true)
+      expect(remove).toHaveBeenCalledTimes(1)
+      expect(ElMessage.success).toHaveBeenCalledWith('removed')
+    })
+
+    it('删除失败时返回 false 并提示错误', async () => {
+      const { ElMessageBox, ElMessage } = await import('element-plus')
+      vi.mocked(ElMessageBox.confirm).mockResolvedValueOnce(undefined)
+      await expect(confirmDelete('remove?', async () => { throw new Error('failed') })).resolves.toBe(false)
+      expect(ElMessage.error).toHaveBeenCalledWith('failed')
+    })
+  })
+
+  it('网络监听器应为 offline/online 注册对应提示', async () => {
+    const { ElMessage } = await import('element-plus')
+    const addEventListener = vi.spyOn(window, 'addEventListener')
+    setupNetworkMonitor()
+    expect(addEventListener).toHaveBeenCalledWith('offline', expect.any(Function))
+    expect(addEventListener).toHaveBeenCalledWith('online', expect.any(Function))
+    const offline = addEventListener.mock.calls.filter(([name]) => name === 'offline').at(-1)?.[1] as EventListener
+    const online = addEventListener.mock.calls.filter(([name]) => name === 'online').at(-1)?.[1] as EventListener
+    offline(new Event('offline'))
+    online(new Event('online'))
+    await Promise.resolve()
+    await Promise.resolve()
+    await vi.dynamicImportSettled()
+    expect(ElMessage.warning).toHaveBeenCalled()
   })
 })

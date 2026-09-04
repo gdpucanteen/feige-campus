@@ -210,9 +210,7 @@ const handleCommand = (cmd: string) => {
 // 加载未读消息数
 const handleAuthLogout = (detail: AuthEventDetail) => {
   console.warn('认证失效:', detail.reason)
-  import('element-plus').then(({ ElMessage }) => {
-    ElMessage.warning(t('common.loginExpired'))
-  }).catch(() => { /* element-plus 加载失败，忽略 */ })
+  ElMessage.warning(t('common.loginExpired'))
   authStore.logout()
   router.push('/login')
 }

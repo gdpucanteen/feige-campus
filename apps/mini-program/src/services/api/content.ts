@@ -57,7 +57,7 @@ export const contentApi = {
   getPlates: (schoolId: number, cateId = 0) =>
     request<unknown[]>({ url: '/v1/content/plates', params: { schoolId, cateId } }),
   getPlateInfo: (plateId: string, userId?: string) =>
-    request<unknown>({ url: `/v1/content/plates/${plateId}`, params: userId ? { userId } : undefined }),
+    request<Record<string, unknown>>({ url: `/v1/content/plates/${plateId}`, params: userId ? { userId } : undefined }),
   toggleJoinPlate: (plateId: string) =>
     request<boolean>({ url: `/v1/content/plates/${plateId}/join`, method: 'POST' }),
   // 兼容别名已移除(F1优化): detail → 请使用 getDetail
@@ -101,9 +101,9 @@ export const contentApi = {
     request<PageResult<unknown>>({ url: '/v1/content/solved', params }),
   // P3-21: 话题深度运营
   getTopicDetail: (topicId: string) =>
-    request<unknown>({ url: `/v1/content/topics/${topicId}` }),
+    request<Record<string, unknown>>({ url: `/v1/content/topics/${topicId}` }),
   getTopicByName: (name: string) =>
-    request<unknown>({ url: '/v1/content/topics/by-name', params: { name } }),
+    request<Record<string, unknown>>({ url: '/v1/content/topics/by-name', params: { name } }),
   toggleSubscribeTopic: (topicId: string) =>
     request<boolean>({ url: `/v1/content/topics/${topicId}/subscribe`, method: 'POST' }),
   isTopicSubscribed: (topicId: string) =>

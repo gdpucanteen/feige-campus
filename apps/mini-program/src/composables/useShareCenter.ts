@@ -17,6 +17,7 @@
 import { ref, type Ref } from 'vue'
 import Taro from '@tarojs/taro'
 import { commonApi } from '@/services/api'
+import { useAuthStoreInjected } from '@/stores/auth'
 
 // ============ 类型定义 ============
 
@@ -40,7 +41,7 @@ export interface ShareConfig {
 }
 
 export interface ShareInterpolations {
-  [key: string]: string | number | undefined
+  [key: string]: string | number | null | undefined
 }
 
 // ============ 配置缓存（60s TTL）============
@@ -61,16 +62,7 @@ async function fetchShareConfig(scene: ShareScene): Promise<ShareConfig> {
   try {
     // 从 BbsConfig 拉取配置，configKey = share.config.<scene>
     // schoolId 存储在 feige-auth JSON 中
-    let schoolId = 0
-    try {
-      const authData = Taro.getStorageSync('feige-auth')
-      if (authData) {
-        const parsed = JSON.parse(authData)
-        schoolId = parsed.schoolId || 0
-      }
-    } catch {
-      // storage 读取失败，使用 0（全站默认）
-    }
+    const schoolId = useAuthStoreInjected().schoolId
     const raw = await commonApi.getConfig(schoolId, cacheKey) as Record<string, unknown>
     let config: ShareConfig = { enabled: true }
 

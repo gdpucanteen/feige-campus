@@ -98,14 +98,15 @@ const loadData = async () => {
   loading.value = true
   try {
     const res = await adminApi.getContents({ page: page.value, pageSize: pageSize.value, state: 3 })
-    tableData.value = res.list
-    total.value = res.total || 0
+    tableData.value = res?.list || []
+    total.value = res?.total || 0
   } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
 }
 // A9修复: 添加确认框防止误操作
 const handleApprove = async (row: TableRecord) => {
   try {
-    await ElMessageBox.confirm(`确定通过帖子「${escapeHtml(row.title)}」的审核吗？`, t('审核确认'), { type: 'success' })
+    // ADMIN-REVIEW-01修复: 确认框文案走 i18n 而非模板字符串拼接
+    await ElMessageBox.confirm(t('确定通过帖子「{title}」的审核吗？', { title: escapeHtml(String(row.title ?? '')) }), t('审核确认'), { type: 'success' })
     await adminApi.updateContentState(row.contentId, 0)
     ElMessage.success(t('已通过'))
     loadData()
@@ -116,7 +117,8 @@ const handleApprove = async (row: TableRecord) => {
 // A9修复: 添加确认框防止误操作
 const handleReject = async (row: TableRecord) => {
   try {
-    await ElMessageBox.confirm(`确定驳回帖子「${escapeHtml(row.title)}」的审核吗？`, t('审核确认'), { type: 'warning' })
+    // ADMIN-REVIEW-01修复: 确认框文案走 i18n 而非模板字符串拼接
+    await ElMessageBox.confirm(t('确定驳回帖子「{title}」的审核吗？', { title: escapeHtml(String(row.title ?? '')) }), t('审核确认'), { type: 'warning' })
     await adminApi.updateContentState(row.contentId, 2)
     ElMessage.success(t('已驳回'))
     loadData()

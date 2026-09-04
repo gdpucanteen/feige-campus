@@ -144,7 +144,12 @@ export async function syncLocaleToBackend(locale: string): Promise<void> {
 
     if (!token || !baseUrl) return
 
-    // 发送语言偏好到后端
+    // PKG-I18N-01注释: 此处使用 fetch 而非应用层 API client 是设计决策：
+    // i18n 包是独立的共享包，不应依赖应用层的 core.ts/api 模块（避免循环依赖）。
+    // 通过环境变量获取 baseUrl + 从 Storage 获取 token，自行构建请求。
+    // 添加超时保护（5秒），防止网络问题阻塞主流程
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), 5000)
     await fetch(`${baseUrl}/v1/user/locale`, {
       method: 'POST',
       headers: {
@@ -153,8 +158,11 @@ export async function syncLocaleToBackend(locale: string): Promise<void> {
         'Accept-Language': locale,
       },
       body: JSON.stringify({ locale }),
+      signal: controller.signal,
     }).catch(() => {
       // 后端可能未实现此接口，静默失败
+    }).finally(() => {
+      clearTimeout(timeoutId)
     })
   } catch {
     // 同步失败不影响主流程

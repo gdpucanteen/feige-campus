@@ -47,15 +47,16 @@ class ForwardAndSolvedUnitTest extends MybatisPlusTestBase {
     @Mock private com.fasterxml.jackson.databind.ObjectMapper objectMapper;
     @Mock private com.feige.service.mq.MessageProducer messageProducer;
     @Mock private com.feige.service.domain.content.service.ContentSecurityService contentSecurityService;
-    @Mock private com.feige.service.domain.user.mapper.FocusMapper focusMapper;
+    @Mock private com.feige.service.domain.user.service.FocusService focusService;
     @Mock private com.feige.service.domain.content.service.AdmireService admireService;
+    @Mock private com.feige.service.config.BusinessMetrics businessMetrics;
 
     private ContentServiceImpl contentService;
 
     @BeforeEach
     void setUp() {
         contentService = spy(new ContentServiceImpl(redisTemplate, blockRecordService, eventPublisher,
-                esSearchService, likeRecordMapper, objectMapper, messageProducer, contentSecurityService, focusMapper, admireService));
+                esSearchService, likeRecordMapper, objectMapper, messageProducer, contentSecurityService, focusService, admireService, businessMetrics));
         ReflectionTestUtils.setField(contentService, "baseMapper", contentMapper);
     }
 

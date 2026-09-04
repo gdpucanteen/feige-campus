@@ -34,6 +34,9 @@ List<PartyKind> getKindList(Integer schoolId);
 /** 获取活动参加人员列表 */
 List<PartyJoin> getJoinList(String partyId);
 
+/** SEC-PARTY-CTL-02: 校验用户是否有权查看活动参加人员（仅创建者） */
+void checkCanViewApplicants(String partyId, String currentUserId);
+
 /** 更新参加人员状态 (0=踢出, 2=确认) — 需验证创建者权限 */
 void updateJoinState(String partyId, String userId, int state, String operatorId);
 

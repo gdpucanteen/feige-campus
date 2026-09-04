@@ -39,14 +39,17 @@ public class AsyncConfig {
         return executor;
     }
 
+    // PERF-ASYNC-01修复: 增大队列容量至 2000，并添加注释说明
+    // 注意: 关键 IO 操作（如支付回调、通知发送）应通过 MQ (RabbitMQ) 持久化，不依赖此线程池
     @Bean("ioExecutor")
     public Executor ioExecutor() {
         int cpuCores = Runtime.getRuntime().availableProcessors();
-        
+
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
         executor.setCorePoolSize(cpuCores * 4);
         executor.setMaxPoolSize(cpuCores * 8);
-        executor.setQueueCapacity(1000);
+        // PERF-ASYNC-01修复: 队列容量从 1000 增至 2000，减少极端高并发下的任务丢弃
+        executor.setQueueCapacity(2000);
         executor.setKeepAliveSeconds(120);
         executor.setThreadNamePrefix("feige-io-");
         // BUG-P2-45修复: ioExecutor 从 DiscardOldestPolicy 改为自定义 LoggingDiscardOldestPolicy

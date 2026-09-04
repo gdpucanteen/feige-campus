@@ -24,6 +24,9 @@ class EduSystemControllerTest {
     private EduSystemService eduSystemService;
 
     @Mock
+    private com.feige.common.security.RsaUtils rsaUtils;
+
+    @Mock
     private HttpServletRequest request;
 
     private EduSystemService.LoginRequest buildLoginRequest(String username, String password) {
@@ -50,8 +53,9 @@ class EduSystemControllerTest {
         when(request.getAttribute("userId")).thenReturn("user001");
         when(request.getAttribute("schoolId")).thenReturn(1);
         EduSystemService.LoginRequest req = buildLoginRequest("student001", "password123");
+        when(rsaUtils.decrypt(anyString())).thenReturn("password123");
         when(eduSystemService.loginAndImport(any(), eq("user001"), eq(1)))
-                .thenReturn(List.of(Map.of("course", "数学")));
+                    .thenReturn(List.of(Map.of("course", "数学")));
 
         CommonResult<List<Map<String, Object>>> result = eduSystemController.loginImport(req, request);
 
@@ -85,6 +89,7 @@ class EduSystemControllerTest {
     void testLoginImport_passwordTooLong() {
         when(request.getAttribute("userId")).thenReturn("user001");
         EduSystemService.LoginRequest req = buildLoginRequest("student001", "a".repeat(65));
+        when(rsaUtils.decrypt(anyString())).thenReturn("a".repeat(65));
 
         CommonResult<List<Map<String, Object>>> result = eduSystemController.loginImport(req, request);
 
@@ -96,6 +101,7 @@ class EduSystemControllerTest {
     void testLoginImport_emptyUsername() {
         when(request.getAttribute("userId")).thenReturn("user001");
         EduSystemService.LoginRequest req = buildLoginRequest("", "password123");
+        when(rsaUtils.decrypt(anyString())).thenReturn("password123");
 
         CommonResult<List<Map<String, Object>>> result = eduSystemController.loginImport(req, request);
 
@@ -108,8 +114,9 @@ class EduSystemControllerTest {
         when(request.getAttribute("userId")).thenReturn("user001");
         when(request.getAttribute("schoolId")).thenReturn(null);
         EduSystemService.LoginRequest req = buildLoginRequest("student001", "password123");
+        when(rsaUtils.decrypt(anyString())).thenReturn("password123");
         when(eduSystemService.loginAndImport(any(), eq("user001"), isNull()))
-                .thenReturn(List.of());
+                    .thenReturn(List.of());
 
         CommonResult<List<Map<String, Object>>> result = eduSystemController.loginImport(req, request);
 
@@ -134,6 +141,7 @@ class EduSystemControllerTest {
     void testLoginImport_nullUsername() {
         when(request.getAttribute("userId")).thenReturn("user001");
         EduSystemService.LoginRequest req = buildLoginRequest(null, "password123");
+        when(rsaUtils.decrypt(anyString())).thenReturn("password123");
 
         CommonResult<List<Map<String, Object>>> result = eduSystemController.loginImport(req, request);
 

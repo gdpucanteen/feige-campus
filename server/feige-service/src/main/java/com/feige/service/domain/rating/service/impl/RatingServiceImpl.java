@@ -168,12 +168,12 @@ public class RatingServiceImpl extends ServiceImpl<RatingCategoryMapper, RatingC
         }
         
         // SEC-M06修复: 使用子查询在 UPDATE 中直接计算聚合值，避免查询与更新之间的事务隔离级别不一致
-        // 原代码先 SELECT 聚合再 UPDATE，两步非原子，可能在事务隔离级别下导致 averageScore 和 ratingCount 不一致
+        // Bug #225修复: 原代码使用字符串拼接SQL，存在注入风险，改为参数化查询
         ratingObjectMapper.update(null,
                 new LambdaUpdateWrapper<RatingObject>()
                         .eq(RatingObject::getId, rating.getObjectId())
-                        .setSql("average_score = (SELECT COALESCE(AVG(score), 0.0) FROM bbs_user_rating WHERE object_id = " + rating.getObjectId() + ")")
-                        .setSql("rating_count = (SELECT COUNT(*) FROM bbs_user_rating WHERE object_id = " + rating.getObjectId() + ")")
+                        .setSql("average_score = (SELECT COALESCE(AVG(score), 0.0) FROM bbs_user_rating WHERE object_id = {0})", rating.getObjectId())
+                        .setSql("rating_count = (SELECT COUNT(*) FROM bbs_user_rating WHERE object_id = {0})", rating.getObjectId())
                         .set(RatingObject::getUpdateTime, LocalDateTime.now()));
 
         log.info("用户评分: objectId={}, userId={}, score={}", rating.getObjectId(), userId, rating.getScore());
@@ -182,7 +182,17 @@ public class RatingServiceImpl extends ServiceImpl<RatingCategoryMapper, RatingC
 
     @Override
     public List<UserRating> getRatingList(Long objectId) {
-        return userRatingService.listByObject(objectId);
+        // Bug #227修复: 原实现返回全部评分无分页，改为分页查询
+        return getRatingListPage(objectId, 1, 50).getRecords();
+    }
+
+    /**
+     * Bug #227: 分页查询评分列表
+     */
+    @Override
+    public Page<UserRating> getRatingListPage(Long objectId, int pageNum, int pageSize) {
+        if (pageSize > 100) pageSize = 100;
+        return userRatingService.pageByObject(objectId, pageNum, pageSize);
     }
 
     @Override
@@ -218,7 +228,7 @@ if (updated > 0) {
 
         // 记录点赞关系 — 修复并发竞态: 捕获唯一约束冲突
         RatingLike like = new RatingLike();
-        like.setId(IdUtils.generateId());
+        like.setId(IdUtils.generateOrderedId());
         like.setRatingId(ratingId);
         like.setUserId(userId);
         like.setIsDislike(0);
@@ -253,19 +263,24 @@ if (updated > 0) {
             if (existing.getIsDislike() != null && existing.getIsDislike() == 1) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已点踩过");
             } else {
-                // 已点赞→切换为点踩
-                existing.setIsDislike(1);
-                existing.setUpdateTime(LocalDateTime.now());
-                ratingLikeMapper.updateById(existing);
-                // 点赞切换为点踩时递减like_count
-                userRatingService.decrementLikeCount(ratingId);
+                // Bug #226修复: 使用 CAS 原子更新，确保只有从 isDislike=0 切换到 1 时才递减点赞数
+                int updated = ratingLikeMapper.update(null,
+                        new LambdaUpdateWrapper<RatingLike>()
+                                .eq(RatingLike::getId, existing.getId())
+                                .eq(RatingLike::getIsDislike, 0) // CAS: 只有当前是点赞状态才更新
+                                .set(RatingLike::getIsDislike, 1)
+                                .set(RatingLike::getUpdateTime, LocalDateTime.now()));
+                if (updated > 0) {
+                    // CAS 成功，说明本次操作真正切换了状态，递减点赞数
+                    userRatingService.decrementLikeCount(ratingId);
+                }
             }
             return;
         }
 
         // 记录点踩关系 — 修复并发竞态: 捕获唯一约束冲突
         RatingLike dislike = new RatingLike();
-        dislike.setId(IdUtils.generateId());
+        dislike.setId(IdUtils.generateOrderedId());
         dislike.setRatingId(ratingId);
         dislike.setUserId(userId);
         dislike.setIsDislike(1);
@@ -286,6 +301,16 @@ if (updated > 0) {
      */
     @Override
     public List<RatingObject> searchByCourseOrTeacher(String keyword, Integer schoolId) {
+        // Bug #227修复: 委托给分页方法，默认取前100条
+        return searchByCourseOrTeacherPage(keyword, schoolId, 1, 100).getRecords();
+    }
+
+    /**
+     * Bug #227修复: 按课程名/老师名搜索评分对象，增加分页
+     */
+    @Override
+    public Page<RatingObject> searchByCourseOrTeacherPage(String keyword, Integer schoolId, int pageNum, int pageSize) {
+        if (pageSize > 100) pageSize = 100;
         LambdaQueryWrapper<RatingObject> wrapper = new LambdaQueryWrapper<RatingObject>()
                 .eq(RatingObject::getSchoolId, schoolId)
                 .eq(RatingObject::getStatus, 1);
@@ -294,6 +319,6 @@ if (updated > 0) {
                     .or().like(RatingObject::getDescription, keyword));
         }
         wrapper.orderByDesc(RatingObject::getRatingCount);
-        return ratingObjectMapper.selectList(wrapper);
+        return ratingObjectMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
     }
 }

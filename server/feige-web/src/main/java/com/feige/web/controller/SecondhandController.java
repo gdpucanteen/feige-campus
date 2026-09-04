@@ -317,10 +317,12 @@ public class SecondhandController {
     @Operation(summary = "P3: 获取鱼塘列表")
     @GetMapping("/fishtanks")
     public CommonResult<List<java.util.Map<String, Object>>> getFishtanks(
-            @RequestParam(defaultValue = "0") int schoolId,
             HttpServletRequest request
     ) {
         String userId = (String) request.getAttribute("userId");
+        // SEC修复: schoolId 从 JWT 获取，防止跨校数据访问
+        Object schoolIdObj = request.getAttribute("schoolId");
+        int schoolId = schoolIdObj != null ? ((Number) schoolIdObj).intValue() : 0;
         return CommonResult.ok(secondhandService.getFishtanks(userId, schoolId));
     }
 
@@ -349,8 +351,11 @@ public class SecondhandController {
     @Operation(summary = "P3: 获取自提点列表")
     @GetMapping("/pickup-points")
     public CommonResult<List<java.util.Map<String, Object>>> getPickupPoints(
-            @RequestParam(defaultValue = "0") int schoolId
+            HttpServletRequest request
     ) {
+        // SEC修复: schoolId 从 JWT 获取，防止跨校数据访问
+        Object schoolIdObj = request.getAttribute("schoolId");
+        int schoolId = schoolIdObj != null ? ((Number) schoolIdObj).intValue() : 0;
         return CommonResult.ok(secondhandService.getPickupPoints(schoolId));
     }
 
@@ -372,8 +377,11 @@ public class SecondhandController {
     @GetMapping("/price-suggestion")
     public CommonResult<java.util.Map<String, Object>> getPriceSuggestion(
             @RequestParam(required = false) String orderKind,
-            @RequestParam(defaultValue = "0") int schoolId
+            HttpServletRequest request
     ) {
+        // SEC修复: schoolId 从 JWT 获取，防止跨校数据访问
+        Object schoolIdObj = request.getAttribute("schoolId");
+        int schoolId = schoolIdObj != null ? ((Number) schoolIdObj).intValue() : 0;
         return CommonResult.ok(secondhandService.getPriceSuggestion(orderKind, schoolId));
     }
 
@@ -391,11 +399,13 @@ public class SecondhandController {
     @Operation(summary = "P3: 个性化推荐")
     @GetMapping("/recommend")
     public CommonResult<List<Secondhand>> getRecommendations(
-            @RequestParam(defaultValue = "0") int schoolId,
             @RequestParam(defaultValue = "10") int size,
             HttpServletRequest request
     ) {
         String userId = (String) request.getAttribute("userId");
+        // SEC修复: schoolId 从 JWT 获取，防止跨校数据访问
+        Object schoolIdObj = request.getAttribute("schoolId");
+        int schoolId = schoolIdObj != null ? ((Number) schoolIdObj).intValue() : 0;
         return CommonResult.ok(secondhandService.getRecommendations(userId, schoolId, size));
     }
 
@@ -429,10 +439,13 @@ public class SecondhandController {
     @GetMapping("/search")
     public CommonResult<List<Secondhand>> esSearch(
             @RequestParam String keyword,
-            @RequestParam(defaultValue = "0") int schoolId,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "10") int size
+            @RequestParam(defaultValue = "10") int size,
+            HttpServletRequest request
     ) {
+        // SEC修复: schoolId 从 JWT 获取，防止跨校数据访问
+        Object schoolIdObj = request.getAttribute("schoolId");
+        int schoolId = schoolIdObj != null ? ((Number) schoolIdObj).intValue() : 0;
         return CommonResult.ok(secondhandService.esSearch(keyword, schoolId, page, size));
     }
 

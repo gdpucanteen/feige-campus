@@ -42,7 +42,7 @@ public class ChatServiceImpl extends ServiceImpl<ChatMapper, Chat> implements Ch
             org.jsoup.Jsoup.clean(chat.getMessageContent(), org.jsoup.safety.Safelist.relaxed())
         );
 
-        chat.setId(IdUtils.generateId());
+        chat.setId(IdUtils.generateOrderedId());
         chat.setMessageType(1); // 普通消息
         chat.setState(1); // 未读
         chat.setCreateTime(LocalDateTime.now());
@@ -51,7 +51,7 @@ public class ChatServiceImpl extends ServiceImpl<ChatMapper, Chat> implements Ch
         // 双方各保存一份
         // SVC-029修复: 传播schoolId到双方消息副本
         Chat senderCopy = new Chat();
-        senderCopy.setId(IdUtils.generateId());
+        senderCopy.setId(IdUtils.generateOrderedId());
         senderCopy.setSenderId(chat.getSenderId());
         senderCopy.setReceiverId(chat.getReceiverId());
         senderCopy.setUserId(chat.getSenderId());

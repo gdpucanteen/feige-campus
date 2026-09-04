@@ -6,7 +6,7 @@
       class="list-item"
     >
       <div class="list-item-header">
-        <span class="list-item-title">项 {{ index + 1 }}</span>
+        <span class="list-item-title">{{ t('项') }} {{ index + 1 }}</span>
         <div class="list-item-actions">
           <el-button
             size="small"

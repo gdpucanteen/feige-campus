@@ -1,18 +1,41 @@
 /**
- * API 请求核心模块 — Vue3 版本
- * 使用 Taro.request，支持双Token刷新
- * 性能优化: GET请求缓存 + 请求超时优化 + 请求去重
+ * API 请求核心模块 — 小程序端（Taro 环境）
+ *
+ * 共享逻辑从 @feige/api-core 导入，仅保留小程序端特有逻辑:
+ *   - Taro.request 封装（含上传超时、并发控制）
+ *   - 小程序端 401 重试策略（仅 GET 请求）
+ *   - 按接口类型设置不同缓存 TTL
+ *   - 请求去重（同时多个相同请求合并）
  *
  * MP-001~006 修复:
  *  - MP-001: 构建时强制校验 TARO_APP_API 环境变量
  *  - MP-002: 缓存动态 import 结果到模块级变量
  *  - MP-003: 按接口类型设置不同缓存 TTL
  *  - MP-004: 文件上传请求单独设置 timeout: 60000
- *  - MP-005: 缓存改为 LRU 淘汰策略
- *  - MP-006: 网络错误自动重试 2 次 + 指数退避
+ *  - MP-005: 缓存改为 LRU 淘汰策略（使用共享包）
+ *  - MP-006: 网络错误自动重试 2 次 + 指数退避（使用共享包）
  */
 import Taro from '@tarojs/taro'
 import { getAuthProvider, onCacheClear } from './auth-di'
+// 共享包: 类型定义、LRU缓存、错误类、重试策略
+import {
+  type CommonResult,
+  type PageResult,
+  type CacheEntry,
+  ApiError,
+  LruCache,
+  isRetryableError,
+  isWriteRequest as sharedIsWriteRequest,
+  getMaxAttempts,
+  getBackoffDelay,
+  buildParams,
+  canRetryOn401,
+  sleep,
+} from '@feige/api-core'
+
+// 重新导出共享包的类型和类，保持现有 import 路径不变
+export type { CommonResult, PageResult }
+export { ApiError }
 
 // ============ MP-001: 构建时强制校验 TARO_APP_API ============
 // 生产环境必须通过 config/prod.ts defineConstants 注入 TARO_APP_API
@@ -49,59 +72,30 @@ function getCacheTtl(url: string): number {
   return DEFAULT_CACHE_TTL
 }
 
-// ============ MP-005: 缓存改为 LRU 淘汰策略 ============
-const MAX_CACHE_SIZE = 50
-
-class LruCache<K, V> {
-  private map = new Map<K, V>()
-
-  get(key: K): V | undefined {
-    // F2修复: 使用 has() 检查键是否存在，避免 falsy 值（0/""/false）被误判为未命中
-    if (this.map.has(key)) {
-      const val = this.map.get(key)!
-      // LRU: 命中后移到末尾（最新使用）
-      this.map.delete(key)
-      this.map.set(key, val)
-      return val
-    }
-    return undefined
-  }
-
-  set(key: K, val: V): void {
-    // 如果已存在先删除再插入，保证 LRU 顺序
-    if (this.map.has(key)) this.map.delete(key)
-    this.map.set(key, val)
-    // 超出容量时淘汰最久未使用（Map 迭代顺序为插入顺序）
-    while (this.map.size > MAX_CACHE_SIZE) {
-      const firstKey = this.map.keys().next().value
-      if (firstKey !== undefined) this.map.delete(firstKey)
-      else break
-    }
-  }
-
-  delete(key: K): boolean {
-    return this.map.delete(key)
-  }
-
-  clear(): void {
-    this.map.clear()
-  }
-
-  get size(): number {
-    return this.map.size
-  }
-
-  entries(): IterableIterator<[K, V]> {
-    return this.map.entries()
-  }
+/** 用户态响应包含余额、未读数或互动状态，不能在账号之间共享。 */
+function isUserScopedEndpoint(url: string): boolean {
+  return /\/(?:user\/me|wallet|remind|common\/unread-count|subscribed|checkLike|checkCollect|admire\/check)(?:\/|$)/i.test(url)
+    || /\/(?:activity\/owner\/me|activity\/my|activity\/[^/]+\/(?:signed-up|participants))(?:\/|$)/i.test(url)
+    || /\/(?:operation\/course\/list|secondhand\/(?:my|purchased)|secondhand-chat\/unread|errand\/my|party\/my-(?:joins|posts)|clock-in\/my-records|content\/my-(?:collects|likes)|content\/topics\/my-subscriptions|plate\/my-plates|chat\/messages)(?:\/|$)/i.test(url)
+    || /\/content\/[^/]+\/(?:check-collect|moderator-check)(?:\/|$)/i.test(url)
 }
 
-interface CacheEntry {
-  data: unknown
-  timestamp: number
-  ttl: number
+/**
+ * Build a stable, non-reversible cache scope for the current login session.
+ * The access token is intentionally never stored verbatim in cache keys so
+ * diagnostics cannot accidentally expose credentials.
+ */
+function getAuthScopeKey(accessToken: string | null): string {
+  if (!accessToken) return 'anonymous'
+  let hash = 2166136261
+  for (let i = 0; i < accessToken.length; i += 1) {
+    hash ^= accessToken.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  return `u${(hash >>> 0).toString(16)}`
 }
 
+// ============ MP-005: 使用共享包的 LruCache ============
 const requestCache = new LruCache<string, CacheEntry>()
 
 // 性能优化: 请求去重（同时多个相同请求合并为一个）
@@ -112,25 +106,6 @@ onCacheClear(() => {
   requestCache.clear()
   pendingRequests.clear()
 })
-
-export interface CommonResult<T = unknown> {
-  code: number
-  message: string
-  data: T
-  timestamp: number
-}
-
-export interface PageResult<T> {
-  list: T[]
-  total: number
-  page: number
-  pageSize: number
-  hasMore: boolean
-}
-
-export class ApiError extends Error {
-  constructor(public code: number, message: string) { super(message) }
-}
 
 // 请求队列
 const requestQueue: Array<() => void> = []
@@ -144,7 +119,8 @@ function enqueue(): Promise<void> {
 function dequeue() { activeCount--; const next = requestQueue.shift(); if (next) next() }
 
 // ============ P3-12修复: 通过 auth-di 获取认证状态（替代动态 import） ============
-// auth store 的状态通过 getAuthProvider() 获取，无需动态 import
+// MP-API-01修复: 不再使用动态 import + 模块级缓存，改用 auth-di 依赖注入模式
+// 避免了 HMR 时缓存的 Store 过期问题，auth-di 每次调用都获取最新的 auth provider
 
 // Token 管理（延迟导入 store 避免循环依赖）
 let isRefreshing = false
@@ -154,29 +130,6 @@ const refreshWaitQueue: Array<(token: string | null) => void> = []
 // ============ MP-004: 上传请求单独设置超时 ============
 const DEFAULT_TIMEOUT = 10000
 const UPLOAD_TIMEOUT = 60000
-
-/** 构建query string */
-function buildParams(params?: Record<string, string | number | boolean | undefined>): string {
-  if (!params) return ''
-  const pairs: string[] = []
-  Object.entries(params).forEach(([k, v]) => {
-    if (v !== undefined && v !== null) pairs.push(`${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
-  })
-  return pairs.length ? `?${pairs.join('&')}` : ''
-}
-
-// ============ MP-006: 网络错误自动重试 ============
-const MAX_RETRY = 2
-const BASE_BACKOFF_MS = 500
-
-function isRetryableError(statusCode: number): boolean {
-  // 5xx 服务端错误和超时(0)可重试，4xx 客户端错误不重试
-  return statusCode === 0 || (statusCode >= 500 && statusCode < 600)
-}
-
-async function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
 
 export async function request<T = unknown>(config: {
   url: string
@@ -189,23 +142,26 @@ export async function request<T = unknown>(config: {
   timeout?: number     // MP-004: 自定义超时
 }): Promise<T> {
   const method = config.method || 'GET'
+  // 使用共享包的 buildParams 替代本地实现
   const qs = buildParams(config.params)
   const fullUrl = `${BASE_URL}${config.url}${qs}`
 
   // MP-004: 判断是否为上传请求（FormData 或 /upload 路径）
-  const isUpload = config.data instanceof FormData || config.url.includes('/upload')
+  const isUpload = (typeof FormData !== 'undefined' && config.data instanceof FormData) || config.url.includes('/upload')
   const timeout = config.timeout ?? (isUpload ? UPLOAD_TIMEOUT : DEFAULT_TIMEOUT)
 
   // 性能优化: GET请求缓存检查
   // 修复: 缓存 key 纳入 schoolId，防止跨校数据串读
   // MP-002: 使用缓存的 auth store 获取 schoolId
-  const _auth = getAuthProvider()
-  const schoolIdKey = _auth.getSchoolId() || 0
-  if (method === 'GET' && !config.skipCache) {
+  const auth = getAuthProvider()
+  const schoolIdKey = auth.getSchoolId() || 0
+  const accessToken = auth.getAccessToken()
+  const authScopeKey = getAuthScopeKey(accessToken)
+  if (method === 'GET' && !config.skipCache && !isUserScopedEndpoint(config.url)) {
     const cacheTtl = getCacheTtl(config.url)
     // MP-003: TTL 为 0 的接口不缓存
     if (cacheTtl > 0) {
-      const cacheKey = `${fullUrl}:s${schoolIdKey}`
+      const cacheKey = `${fullUrl}:s${schoolIdKey}:a${authScopeKey}`
       const cached = requestCache.get(cacheKey)
       if (cached && Date.now() - cached.timestamp < cached.ttl) {
         return cached.data as T
@@ -220,9 +176,9 @@ export async function request<T = unknown>(config: {
 
   await enqueue()
   try {
-    const auth = getAuthProvider()
+    // MP-API-02说明: header 虽在循环外构建，但 401 刷新后排队请求会收到新 token 并更新 header (第262行)
     const header: Record<string, string> = { 'Content-Type': 'application/json', ...config.header }
-    if (auth.getAccessToken()) header['Authorization'] = `Bearer ${auth.getAccessToken()}`
+    if (accessToken) header['Authorization'] = `Bearer ${accessToken}`
     // i18n: 发送用户语言偏好给后端
     try {
       const lang = Taro.getStorageSync('lang')
@@ -232,9 +188,12 @@ export async function request<T = unknown>(config: {
     }
 
     // MP-006: 带重试的请求执行函数
+    // P0修复(BUG-E): 写请求(POST/PUT/DELETE)不重试，避免重复发帖/支付/下单
+    // 使用共享包的 isWriteRequest 和 getMaxAttempts 函数
+    const isWriteRequest = sharedIsWriteRequest(method)
     const doRequestWithRetry = async (): Promise<T> => {
       let lastError: Error | null = null
-      const maxAttempts = config.skipRetry ? 1 : MAX_RETRY + 1
+      const maxAttempts = getMaxAttempts(method, config.skipRetry)
 
       for (let attempt = 0; attempt < maxAttempts; attempt++) {
         try {
@@ -252,6 +211,15 @@ export async function request<T = unknown>(config: {
           }
 
           if (res.statusCode === 401 && auth.getRefreshToken()) {
+            // P0修复(BUG-E): 使用共享包的 canRetryOn401 判断是否安全重试
+            // 写请求(POST/PUT/DELETE)遇到401不重试，直接引导重新登录。
+            // 原因: 写请求可能已在服务端创建了数据(如创建订单/发帖)，重试会导致重复操作。
+            // 安全原则: 写请求遇到401 → Token过期 → 用户重新登录后重新操作
+            if (!canRetryOn401(method, config.url)) {
+              auth.logout()
+              Taro.reLaunch({ url: '/pages/login/index' })
+              throw new ApiError(401, '登录已过期，请重新登录后重试操作')
+            }
             // 修复: 并发 401 请求通过队列等待刷新完成
             if (isRefreshing) {
               // 已有刷新在进行，加入队列等待
@@ -303,8 +271,6 @@ export async function request<T = unknown>(config: {
                 return result.data
               }
               // P1修复: 细化刷新失败分支 — 刷新失败一律触发 logout
-              // 无论 refresh endpoint 返回 401/403（token失效）还是 5xx（服务异常），
-              // 用户都无法继续操作，必须重新登录
               while (refreshWaitQueue.length > 0) {
                 const resolve = refreshWaitQueue.shift()!
                 resolve(null)
@@ -326,13 +292,18 @@ export async function request<T = unknown>(config: {
           const result = res.data as CommonResult<T>
           if (result.code !== 200) throw new ApiError(result.code, result.message)
 
+          // P1修复: 写后失效 — POST/PUT/DELETE 请求成功后清空GET缓存，防止读到旧数据
+          if (isWriteRequest) {
+            requestCache.clear()
+          }
+
           // 性能优化: 缓存GET请求结果
           // 修复: 缓存 key 纳入 schoolId
           // MP-003: 按接口类型设置不同 TTL
-          if (method === 'GET' && !config.skipCache) {
+          if (method === 'GET' && !config.skipCache && !isUserScopedEndpoint(config.url)) {
             const cacheTtl = getCacheTtl(config.url)
             if (cacheTtl > 0) {
-              const cacheKey = `${fullUrl}:s${schoolIdKey}`
+              const cacheKey = `${fullUrl}:s${schoolIdKey}:a${authScopeKey}`
               requestCache.set(cacheKey, { data: result.data, timestamp: Date.now(), ttl: cacheTtl })
             }
           }
@@ -341,15 +312,16 @@ export async function request<T = unknown>(config: {
         } catch (err) {
           // F3修复: 类型安全地处理 catch 中的 unknown 错误
           // MP-006: 仅对可重试错误进行重试（5xx / 超时），4xx 不重试
+          // 使用共享包的 isRetryableError 函数
           const errCode = err instanceof ApiError ? err.code : 0
-          if (!isRetryableError(errCode) || config.skipRetry) {
+          if (!isRetryableError(errCode) || config.skipRetry || isWriteRequest) {
             throw err
           }
           // F3修复: 安全地将 unknown 转为 Error，避免类型断言不安全
           lastError = err instanceof Error ? err : new Error(String(err))
           if (attempt < maxAttempts - 1) {
-            // MP-006: 指数退避: 500ms, 1000ms, ...
-            await sleep(BASE_BACKOFF_MS * Math.pow(2, attempt))
+            // MP-006: 指数退避 — 使用共享包的 getBackoffDelay 函数
+            await sleep(getBackoffDelay(attempt))
             continue
           }
         }
@@ -358,10 +330,10 @@ export async function request<T = unknown>(config: {
     }
 
     // 请求去重：同时发起的相同GET请求合并
-    if (method === 'GET' && !config.skipCache) {
+    if (method === 'GET' && !config.skipCache && !isUserScopedEndpoint(config.url)) {
       const cacheTtl = getCacheTtl(config.url)
       if (cacheTtl > 0) {
-        const cacheKey = `${fullUrl}:s${schoolIdKey}`
+        const cacheKey = `${fullUrl}:s${schoolIdKey}:a${authScopeKey}`
         const promise = doRequestWithRetry().finally(() => pendingRequests.delete(cacheKey))
         pendingRequests.set(cacheKey, promise)
         return promise as Promise<T>

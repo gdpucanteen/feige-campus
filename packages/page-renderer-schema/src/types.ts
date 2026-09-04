@@ -696,6 +696,9 @@ export interface BlockData {
 
 /** 页面 Schema 结构 */
 export interface PageSchema {
+  /** Schema contract version. This is independent from page revision/version. */
+  schemaVersion?: number
+  /** @deprecated Use schemaVersion for the schema contract version. */
   version?: number
   blocks: BlockData[]
 }

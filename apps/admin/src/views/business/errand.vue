@@ -41,15 +41,17 @@
         width="80"
       >
         <template #default="{ row }">
-          ¥{{ row.orderCost?.toFixed(2) }}
+          ¥{{ Number(row.orderCost || 0).toFixed(2) }}
         </template>
       </el-table-column>
+      <!-- ADMIN-ERRAND-02修复: 显示发布者昵称而非裸 ID，回退到 publisherId -->
       <el-table-column
-        prop="publisherId"
         :label="t('发布者')"
         width="180"
         show-overflow-tooltip
-      />
+      >
+        <template #default="{ row }">{{ row.publisherName || row.publisherId || '-' }}</template>
+      </el-table-column>
       <el-table-column
         prop="orderState"
         :label="t('状态')"
@@ -64,19 +66,49 @@
         :label="t('创建时间')"
         width="180"
       />
+      <!-- FE-ERRAND-01修复: 添加操作列，支持查看订单详情 -->
+      <el-table-column
+        :label="t('操作')"
+        width="100"
+        fixed="right"
+      >
+        <template #default="{ row }">
+          <el-button size="small" link type="primary" @click="handleViewDetail(row)">
+            {{ t('详情') }}
+          </el-button>
+        </template>
+      </el-table-column>
     </el-table>
+    <!-- FE-ERRAND-01修复: 订单详情弹窗 -->
+    <el-dialog
+      v-model="detailVisible"
+      :title="t('订单详情')"
+      width="600px"
+    >
+      <el-descriptions v-if="detailRow" :column="1" border>
+        <el-descriptions-item :label="t('标题')">{{ detailRow.orderTitle }}</el-descriptions-item>
+        <el-descriptions-item :label="t('类型')">{{ detailRow.orderKind }}</el-descriptions-item>
+        <el-descriptions-item :label="t('费用')">¥{{ Number(detailRow.orderCost || 0).toFixed(2) }}</el-descriptions-item>
+        <!-- ADMIN-ERRAND-02修复: 详情中也显示昵称，回退到 ID -->
+<el-descriptions-item :label="t('发布者')">{{ detailRow.publisherName || detailRow.publisherId || '-' }}</el-descriptions-item>
+        <el-descriptions-item :label="t('状态')">{{ detailRow.orderState }}</el-descriptions-item>
+        <el-descriptions-item :label="t('创建时间')">{{ detailRow.createTime }}</el-descriptions-item>
+      </el-descriptions>
+    </el-dialog>
     <el-empty
       v-if="!loading && tableData.length === 0"
       :description="t('暂无跑腿订单')"
     />
-    <el-pagination
-      v-model:current-page="page"
-      v-model:page-size="pageSize"
-      :total="total"
-      layout="total, prev, pager, next"
-      style="margin-top: 16px; justify-content: flex-end"
-      @current-change="loadData"
-    />
+<el-pagination
+v-model:current-page="page"
+v-model:page-size="pageSize"
+:total="total"
+:page-sizes="[10, 20, 50, 100]"
+layout="total, sizes, prev, pager, next"
+style="margin-top: 16px; justify-content: flex-end"
+@current-change="loadData"
+@size-change="onSizeChange"
+/>
   </div>
 </template>
 <script setup lang="ts">
@@ -98,10 +130,24 @@ const loadData = async () => {
   loading.value = true
   try {
     const res = await adminApi.getErrands({ page: page.value, pageSize: pageSize.value, keyword: keyword.value || undefined })
-    tableData.value = res.list
-    total.value = res.total
+    tableData.value = res?.list || []
+    total.value = res?.total || 0
   } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
 }
 onMounted(loadData)
+
+// FE-ERRAND-02修复: 添加 page-sizes 选择器，切换每页条数时重置到第一页
+const onSizeChange = () => {
+  page.value = 1
+  loadData()
+}
+
+// FE-ERRAND-01修复: 订单详情查看
+const detailVisible = ref(false)
+const detailRow = ref<TableRecord | null>(null)
+const handleViewDetail = (row: TableRecord) => {
+  detailRow.value = row
+  detailVisible.value = true
+}
 </script>
 <style scoped>.page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; } .page-header h2 { font-size: 20px; font-weight: 600; }</style>

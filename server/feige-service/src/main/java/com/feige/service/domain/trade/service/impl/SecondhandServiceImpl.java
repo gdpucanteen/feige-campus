@@ -16,6 +16,7 @@ import com.feige.service.domain.trade.mapper.SecondhandMapper;
 import com.feige.service.domain.trade.service.SecondhandService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -34,7 +35,6 @@ import java.util.List;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondhand> implements SecondhandService {
 
     private final StringRedisTemplate redisTemplate;
@@ -47,13 +47,31 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
     private final com.feige.service.domain.social.service.WeChatSubscribeService subscribeService;
     // P2: 拉黑功能复用
     private final com.feige.service.domain.content.service.BlockRecordService blockRecordService;
-    // P2: 举报 InformMapper
-    private final com.feige.service.domain.content.mapper.InformMapper informMapper;
+    // P2: 举报 — 通过 InformService 间接访问，避免跨域 Mapper 访问
+    private final com.feige.service.domain.content.service.InformService informService;
     // P2: ES搜索（可选依赖）
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.feige.service.domain.ai.service.EsSearchService esSearchService;
     // P3: 业务指标埋点
     private final com.feige.service.config.BusinessMetrics businessMetrics;
+
+    public SecondhandServiceImpl(StringRedisTemplate redisTemplate,
+                                  WalletService walletService,
+                                  PaymentCompensationService paymentCompensationService,
+                                  @Lazy com.feige.service.domain.payment.service.PaymentService paymentService,
+                                  com.feige.service.domain.social.service.WeChatSubscribeService subscribeService,
+                                  com.feige.service.domain.content.service.BlockRecordService blockRecordService,
+                                  com.feige.service.domain.content.service.InformService informService,
+                                  com.feige.service.config.BusinessMetrics businessMetrics) {
+        this.redisTemplate = redisTemplate;
+        this.walletService = walletService;
+        this.paymentCompensationService = paymentCompensationService;
+        this.paymentService = paymentService;
+        this.subscribeService = subscribeService;
+        this.blockRecordService = blockRecordService;
+        this.informService = informService;
+        this.businessMetrics = businessMetrics;
+    }
 
     @Override
     public Page<Secondhand> pageSecondhand(int page, int size, Integer schoolId,
@@ -128,7 +146,7 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         }
 
         Secondhand item = new Secondhand();
-        item.setId(IdUtils.generateId());
+        item.setId(IdUtils.generateOrderedId());
         item.setPublisherId(cmd.publisherId());
         item.setSchoolId(cmd.schoolId());
         item.setOrderTitle(cmd.orderTitle());
@@ -799,10 +817,19 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
 
     @Override
     public Page<Secondhand> pageUserFavorites(int page, int size, String userId) {
-        // 从 Redis 获取用户收藏的商品ID列表
+        // Bug #205: 使用 SCAN 替代 keys()，避免阻塞 Redis
+        java.util.Set<String> keys = new java.util.HashSet<>();
         String pattern = "feige:secondhand:fav:" + userId + ":*";
-        java.util.Set<String> keys = redisTemplate.keys(pattern);
-        if (keys == null || keys.isEmpty()) {
+        org.springframework.data.redis.core.ScanOptions options =
+                org.springframework.data.redis.core.ScanOptions.scanOptions().match(pattern).count(100).build();
+        try (org.springframework.data.redis.core.Cursor<String> cursor = redisTemplate.scan(options)) {
+            while (cursor.hasNext()) {
+                keys.add(cursor.next());
+            }
+        } catch (Exception e) {
+            log.warn("SCAN 扫描收藏 keys 失败: userId={}, error={}", userId, e.getMessage());
+        }
+        if (keys.isEmpty()) {
             return new Page<>(page, size);
         }
         // 提取商品ID
@@ -938,7 +965,7 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
             throw new BusinessException(ErrorCode.NOT_FOUND, "商品不存在");
         }
         com.feige.service.domain.content.entity.Inform inform = new com.feige.service.domain.content.entity.Inform();
-        inform.setInformId(IdUtils.generateId());
+        inform.setInformId(IdUtils.generateOrderedId());
         inform.setUserId(userId);
         inform.setTargetId(item.getPublisherId());
         inform.setTargetText(item.getOrderTitle());
@@ -948,7 +975,7 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         inform.setIsContent(2);
         inform.setCreateTime(LocalDateTime.now());
         inform.setState(0);
-        informMapper.insert(inform);
+        informService.submitInform(inform);
         log.info("二手商品举报: itemId={}, reporter={}, reason={}", itemId, userId, reason);
     }
 
@@ -1157,7 +1184,9 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         // 简化方案: 按浏览量+最新时间排序
         wrapper.orderByDesc(Secondhand::getReadNum);
         wrapper.orderByDesc(Secondhand::getCreateTime);
-        wrapper.last("LIMIT " + Math.min(size, 50));
+        // Bug #204: LIMIT 防止 SQL 注入 — safeSize 已通过 Math.min 限制为 1-50 的整数
+        int safeSize = Math.min(Math.max(size, 1), 50);
+        wrapper.last(true, "LIMIT " + safeSize);
         return list(wrapper);
     }
 

@@ -91,9 +91,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         if (user == null) {
             // 3. 新用户自动注册
             user = new User();
-            user.setUserId(IdUtils.generateId());
+            user.setUserId(IdUtils.generateOrderedId());
             user.setOpenId(openId);
-            user.setNickName("校园用户" + IdUtils.generateId().substring(0, 8));
+            user.setNickName("校园用户" + IdUtils.generateOrderedId().substring(0, 8));
             user.setSex(0);
             user.setScores(0);
             user.setUserState(0);
@@ -131,10 +131,13 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
             throw new BusinessException(ErrorCode.USER_BANNED, "该账号已注销");
         }
 
-        // 5. 更新最后登录时间
+        // Bug #166: 使用 LambdaUpdateWrapper 只更新 lastLoginTime，避免 updateById 覆盖其他字段
         user.setLastLoginTime(LocalDateTime.now());
         user.setUpdateTime(LocalDateTime.now());
-        updateById(user);
+        update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
+                .eq(User::getUserId, user.getUserId())
+                .set(User::getLastLoginTime, LocalDateTime.now())
+                .set(User::getUpdateTime, LocalDateTime.now()));
 
         // 6. 生成双Token — 修复: 传入真实schoolId和真实角色(T2.9: 删除硬编码"user")
         long userSchoolId = user.getSchoolId() != null ? user.getSchoolId() : 0;
@@ -281,10 +284,11 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
             throw new BusinessException(ErrorCode.USER_BANNED, "该账号已注销");
         }
 
-        // 5. 更新最后登录时间
-        user.setLastLoginTime(LocalDateTime.now());
-        user.setUpdateTime(LocalDateTime.now());
-        updateById(user);
+        // Bug #166: 使用 LambdaUpdateWrapper 只更新 lastLoginTime，避免 updateById 覆盖其他字段
+        update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
+                .eq(User::getUserId, user.getUserId())
+                .set(User::getLastLoginTime, LocalDateTime.now())
+                .set(User::getUpdateTime, LocalDateTime.now()));
 
         // 6. 生成Token — 修复: 传入真实schoolId和真实角色(T2.9: 删除硬编码"user")
         long userSchoolId = user.getSchoolId() != null ? user.getSchoolId() : 0;
@@ -396,6 +400,8 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
 
     @Override
     public Page<User> pageUsers(int page, int size, String keyword, Integer state) {
+        // P2-2说明: keyword 搜索使用 LIKE 模糊匹配，当前校园论坛用户量 < 10万性能可接受。
+        // 如用户量增长到 10万+，建议迁移到 ES 全文索引或添加 nickname 前缀索引。
         LambdaQueryWrapper<User> wrapper = new LambdaQueryWrapper<>();
         if (StringUtils.hasText(keyword)) {
             wrapper.like(User::getNickName, keyword);
@@ -463,11 +469,12 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
                 }
 
                 // 缓存session_key到Redis (后续解密手机号用)
+                // Bug #168: session_key TTL 从7天缩短为3天，减少敏感信息泄露窗口
                 if (sessionKey != null) {
                     redisTemplate.opsForValue().set(
                             "wechat:session:" + openId,
                             sessionKey,
-                            Duration.ofDays(7));
+                            Duration.ofDays(3));
                 }
 
                 log.info("微信code2Session成功: openId={}", maskOpenId(openId));
@@ -580,6 +587,29 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
 
         updateById(user);
         log.info("用户注销申请已提交，进入冷静期: userId={}", userId);
+
+        // Bug #94/#169: 注销后立即清除用户公开信息缓存
+        try {
+            redisTemplate.delete("user:public:" + userId);
+        } catch (Exception e) {
+            log.warn("清除用户缓存失败: userId={}, error={}", userId, e.getMessage());
+        }
+
+        // Bug #170: 注销后清除RefreshToken
+        try {
+            redisTemplate.delete(CommonConstants.REFRESH_TOKEN_KEY + userId);
+        } catch (Exception e) {
+            log.warn("清除用户RefreshToken失败: userId={}, error={}", userId, e.getMessage());
+        }
+
+        // Bug #168补充: 清除session_key缓存
+        if (user.getOpenId() != null) {
+            try {
+                redisTemplate.delete("wechat:session:" + user.getOpenId());
+            } catch (Exception e) {
+                log.warn("清除session_key缓存失败: userId={}, error={}", userId, e.getMessage());
+            }
+        }
     }
 
     /**

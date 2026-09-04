@@ -12,6 +12,15 @@
  */
 import { request } from './core'
 
+/** Accept the canonical array and the legacy PageResult envelope during rollout. */
+export function normalizeClockInRecords(value: unknown): ClockInRecord[] {
+  if (Array.isArray(value)) return value as ClockInRecord[]
+  if (value && typeof value === 'object' && Array.isArray((value as { list?: unknown }).list)) {
+    return (value as { list: ClockInRecord[] }).list
+  }
+  return []
+}
+
 export interface ClockInActivity {
   id: string
   activityName: string

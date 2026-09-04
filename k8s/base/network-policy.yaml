@@ -1,5 +1,6 @@
 # DEPLOY-005修复: NetworkPolicy 限制 Pod 间通信
 # 仅允许 backend 访问中间件（MySQL/Redis/ES/RabbitMQ），拒绝其他 Pod 访问
+# #109修复: 确保 middleware 命名空间有 name: feige-middleware 标签（见 namespace.yaml）
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -34,7 +35,9 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # 允许访问中间件命名空间
+    # #109修复: 确保中间件命名空间有 name: feige-middleware 标签
+    # namespaceSelector 依赖 namespace.yaml 中 feige-middleware 的 name 标签
+    # 该标签已在 namespace.yaml 中声明: name: feige-middleware
     - to:
         - namespaceSelector:
             matchLabels:

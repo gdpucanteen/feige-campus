@@ -39,11 +39,12 @@ class AuxiliaryControllerTest {
     @DisplayName("正常场景 - 提交内容审核成功")
     void testCheckContent_success() {
         when(request.getAttribute("userId")).thenReturn("admin001");
+        when(request.getAttribute("schoolId")).thenReturn(1);
         CheckRecord checkRecord = new CheckRecord();
         when(checkRecordService.checkContent("content001", "admin001", 1))
                 .thenReturn(checkRecord);
 
-        CommonResult<?> result = auxiliaryController.checkContent("content001", 1, request);
+        CommonResult<?> result = auxiliaryController.checkContent("content001", request);
 
         assertEquals(200, result.getCode());
     }
@@ -54,7 +55,7 @@ class AuxiliaryControllerTest {
         when(request.getAttribute("userId")).thenReturn(null);
 
         assertThrows(BusinessException.class, () ->
-                auxiliaryController.checkContent("content001", 1, request));
+                auxiliaryController.checkContent("content001", request));
     }
 
     @Test

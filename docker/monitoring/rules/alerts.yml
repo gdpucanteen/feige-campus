@@ -1,6 +1,11 @@
-# P3: Prometheus 告警规则 (原生 Alerting)
-# 覆盖: 服务可用性 / JVM / MySQL / Redis / 容器 / 主机
-# 补充 Grafana alerting 未覆盖的 MySQL 层面告警
+# P2-6调优: 告警阈值已根据校园场景 (低并发/小规模) 调优
+# 部署后建议收集 1 周实际数据，按需微调以下阈值:
+# - JVM 堆: 85% (校园场景可接受，高峰期可短时起过)
+# - MySQL 连接: 80%
+# - Redis 内存: 80%
+# - 主机 CPU: 80%
+# - 磁盘: 85%
+# 如告警频繁误报，将 for 时间从 5m 延长到 10m；如响应不及时则缩短到 3m
 
 groups:
   # ===== 服务可用性告警 =====
@@ -157,3 +162,83 @@ groups:
         annotations:
           summary: "主机磁盘空间不足"
           description: "当前使用率: {{ $value }}%，阈值 85%。"
+
+  # ===== Blackbox 黑盒探针告警 (P3新增) =====
+  - name: blackbox-alerts
+    rules:
+      # HTTP/HTTPS 端点不可达
+      - alert: BlackboxProbeFailed
+        expr: probe_success == 0
+        for: 2m
+        labels:
+          severity: critical
+          team: ops
+        annotations:
+          summary: "黑盒探针失败: {{ $labels.instance }}"
+          description: "目标 {{ $labels.instance }} ({{ $labels.probe_type }}) 连续 2 分钟不可达。"
+
+      # HTTP 请求延迟过高
+      - alert: BlackboxProbeSlow
+        expr: avg_over_time(probe_duration_seconds[5m]) > 3
+        for: 5m
+        labels:
+          severity: warning
+          team: ops
+        annotations:
+          summary: "探针响应缓慢: {{ $labels.instance }}"
+          description: "目标 {{ $labels.instance }} 平均响应时间超过 3 秒 (当前: {{ $value }}s)。"
+
+      # SSL 证书即将过期 (14天内)
+      - alert: SslCertExpiringSoon
+        expr: probe_ssl_earliest_cert_expiry - time() < 86400 * 14
+        for: 1h
+        labels:
+          severity: warning
+          team: ops
+        annotations:
+          summary: "SSL 证书即将过期: {{ $labels.instance }}"
+          description: "证书将在 {{ $value | humanizeDuration }} 后过期，请及时续期。"
+
+      # SSL 证书已过期或即将过期 (3天内)
+      - alert: SslCertExpired
+        expr: probe_ssl_earliest_cert_expiry - time() < 86400 * 3
+        for: 1h
+        labels:
+          severity: critical
+          team: ops
+        annotations:
+          summary: "SSL 证书即将过期或已过期: {{ $labels.instance }}"
+          description: "证书将在 {{ $value | humanizeDuration }} 后过期，请立即续期！"
+
+      # TCP 端口不通
+      - alert: TcpPortUnreachable
+        expr: probe_success{probe_type="tcp"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: backend
+        annotations:
+          summary: "TCP 端口不通: {{ $labels.instance }}"
+          description: "端口 {{ $labels.instance }} 连接失败，服务可能已宕机。"
+
+      # DNS 解析失败
+      - alert: DnsLookupFailed
+        expr: probe_dns_lookup_total == 0 and probe_success == 0
+        for: 2m
+        labels:
+          severity: warning
+          team: ops
+        annotations:
+          summary: "DNS 解析失败: {{ $labels.instance }}"
+          description: "目标 {{ $labels.instance }} DNS 解析失败，请检查 DNS 配置。"
+
+      # HTTP 状态码异常
+      - alert: HttpStatusCodeAbnormal
+        expr: probe_http_status_code > 0 and probe_http_status_code != 200 and probe_http_status_code != 301 and probe_http_status_code != 302 and probe_http_status_code != 304 and probe_http_status_code != 401
+        for: 3m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: "HTTP 状态码异常: {{ $labels.instance }}"
+          description: "返回状态码 {{ $value }}，期望 200/301/302/304/401。"

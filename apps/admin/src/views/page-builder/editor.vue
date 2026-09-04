@@ -8,6 +8,7 @@
       :device-type="deviceType"
       :zoom="zoom"
       :block-count="blocks.length"
+      :editor-state="editorState"
       :auto-saved="autoSaved"
       :saving="saving"
       :publishing="publishing"
@@ -21,6 +22,7 @@
       @save="handleSave"
       @publish="handlePublish"
       @show-templates="showTemplates = true"
+      @version-history="openVersionHistory"
       @update:page-info="(v) => Object.assign(pageInfo, v)"
       @update:device-type="(v) => deviceType = v"
     />
@@ -187,7 +189,7 @@
     <el-dialog
       v-model="previewVisible"
       :title="t('页面预览')"
-      width="400px"
+      width="375px"
       class="preview-dialog"
       :close-on-click-modal="true"
     >
@@ -225,249 +227,50 @@
         </div>
       </div>
     </el-dialog>
+
+    <VersionHistoryDialog
+      :visible="versionHistoryVisible"
+      :loading="versionsLoading"
+      :versions="versions"
+      :draft-version-id="pageInfo.draftVersionId"
+      :published-version-id="pageInfo.publishedVersionId"
+      @close="versionHistoryVisible = false"
+      @rollback="rollbackToVersion"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
 import draggable from 'vuedraggable'
 import {
   Plus, Close, View, Top, Bottom, CopyDocument, Hide,
 } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  getComponentByType, createDefaultBlock,
   pageTemplates,
 } from './registry'
-import { pageBuilderApi } from '@/api'
-import type { BlockData, TableRecord } from '@/api'
-import BlockRenderers from './block-renderers.vue'
 import EditorToolbar from './components/EditorToolbar.vue'
 import ComponentSidebar from './components/ComponentSidebar.vue'
 import PropsPanel from './components/PropsPanel.vue'
-import { useEditorHistory } from './composables/useEditorHistory'
+import VersionHistoryDialog from './components/VersionHistoryDialog.vue'
+import { usePageEditor } from './composables/usePageEditor'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
-const route = useRoute()
-const router = useRouter()
 
-// ============ 状态 ============
-const blocks = ref<BlockData[]>([])
-const selectedBlockId = ref<string | null>(null)
-const saving = ref(false)
-const publishing = ref(false)
-const previewVisible = ref(false)
-const showTemplates = ref(false)
-const dragType = ref('')
-const isDragOver = ref(false)
-const autoSaved = ref(false)
-const pageBgColor = ref('#f0f2f5')
-
-const deviceType = ref<'mobile' | 'tablet'>('mobile')
-const zoom = ref(1)
-
-const pageInfo = reactive({
-  id: route.params.id as string || '',
-  pageName: '',
-  pageKey: '',
-  pageType: 0,
-  status: 0,
-})
-
-// ============ 撤销/重做（使用提取的 composable） ============
-// P0修复: 传入 pageId 避免跨页面历史污染
+// PB-EDITOR-02修复: editor.vue 现在使用 usePageEditor composable，消除重复逻辑
 const {
-  history, historyIndex, isRestoring,
-  pushHistory, undo, redo, initHistory, debouncePushHistory, clearPersistedHistory,
-} = useEditorHistory(blocks, pageInfo.id)
-
-// ============ 计算属性 ============
-const selectedBlock = computed(() => blocks.value.find(b => b.id === selectedBlockId.value) ?? null)
-const visibleBlocks = computed(() => blocks.value.filter(b => !b.props._hidden))
-
-// ============ 自动保存 ============
-let autoSaveTimer: ReturnType<typeof setTimeout> | null = null
-watch(blocks, () => {
-  if (!pageInfo.id || isRestoring.value) return
-  if (autoSaveTimer) clearTimeout(autoSaveTimer)
-  autoSaveTimer = setTimeout(async () => {
-    try {
-      await pageBuilderApi.save({
-        id: pageInfo.id,
-        pageName: pageInfo.pageName,
-        pageKey: pageInfo.pageKey,
-        pageType: pageInfo.pageType,
-        schema: JSON.stringify(blocks.value),
-      })
-      autoSaved.value = true
-    } catch (e) { console.warn('自动保存失败', e) }
-  }, 3000)
-  debouncePushHistory()
-}, { deep: true })
-
-// ============ 键盘快捷键 ============
-const handleKeydown = (e: KeyboardEvent) => {
-  const ctrl = e.ctrlKey || e.metaKey
-  if (!ctrl) return
-  if (e.key === 'z' && !e.shiftKey) { e.preventDefault(); undo() }
-  else if ((e.key === 'y') || (e.key === 'z' && e.shiftKey)) { e.preventDefault(); redo() }
-  else if (e.key === 's') { e.preventDefault(); handleSave() }
-}
-
-onMounted(() => { window.addEventListener('keydown', handleKeydown) })
-// 修复: 组件卸载时清理自动保存定时器，防止内存泄漏
-onUnmounted(() => {
-  window.removeEventListener('keydown', handleKeydown)
-  if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null }
-})
-
-// ============ 缩放控制 ============
-const zoomIn = () => { zoom.value = Math.min(1.5, zoom.value + 0.1) }
-const zoomOut = () => { zoom.value = Math.max(0.5, zoom.value - 0.1) }
-
-// ============ 方法 ============
-const getCompName = (type: string) => getComponentByType(type)?.name || type
-const getBlockRenderer = (_type: string) => BlockRenderers
-
-const onDragStart = (_e: DragEvent, type: string) => { dragType.value = type }
-const onDragOver = (e: DragEvent) => { e.dataTransfer!.dropEffect = 'copy'; isDragOver.value = true }
-const onDragStartCanvas = () => { /* handled by onDragStart */ }
-const onDragEnd = () => { pushHistory() }
-
-const onDrop = () => {
-  if (dragType.value) { addBlock(dragType.value); dragType.value = '' }
-  isDragOver.value = false
-}
-
-const addBlock = (type: string) => {
-  const block = createDefaultBlock(type)
-  if (block) {
-    block.props._hidden = false
-    blocks.value.push(block)
-    selectedBlockId.value = block.id
-    pushHistory()
-  }
-}
-
-const deleteBlock = (index: number) => {
-  blocks.value.splice(index, 1)
-  selectedBlockId.value = null
-  pushHistory()
-}
-
-const moveUp = (index: number) => {
-  if (index === 0) return
-  const tmp = blocks.value[index - 1]
-  blocks.value[index - 1] = blocks.value[index]
-  blocks.value[index] = tmp
-  pushHistory()
-}
-
-const moveDown = (index: number) => {
-  if (index === blocks.value.length - 1) return
-  const tmp = blocks.value[index + 1]
-  blocks.value[index + 1] = blocks.value[index]
-  blocks.value[index] = tmp
-  pushHistory()
-}
-
-const duplicateBlock = () => {
-  if (!selectedBlock.value) return
-  const copy = JSON.parse(JSON.stringify(selectedBlock.value))
-  copy.id = `block_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-  const index = blocks.value.findIndex(b => b.id === selectedBlockId.value)
-  blocks.value.splice(index + 1, 0, copy)
-  selectedBlockId.value = copy.id
-  pushHistory()
-}
-
-const toggleBlockVisibility = (element: BlockData) => {
-  element.props._hidden = !element.props._hidden
-  pushHistory()
-}
-
-const applyTemplate = (tpl: { name: string; blocks: () => (BlockData | null)[] }) => {
-  const doApply = () => {
-    const newBlocks = tpl.blocks().filter((b): b is BlockData => b !== null)
-    newBlocks.forEach((b) => { b.props._hidden = false })
-    blocks.value = newBlocks
-    selectedBlockId.value = null
-    showTemplates.value = false
-    pushHistory()
-    ElMessage.success(t('模板已应用'))
-  }
-
-  if (blocks.value.length > 0) {
-    ElMessageBox.confirm(t('应用模板将清空当前内容，确定吗？'), t('提示'), { type: 'warning' })
-      .then(doApply).catch(() => { /* user cancelled */ })
-  } else {
-    doApply()
-  }
-}
-
-const goBack = () => router.push('/page-builder/list')
-
-const loadPage = async () => {
-  if (!pageInfo.id) return
-  try {
-    const data = await pageBuilderApi.detail(pageInfo.id) as TableRecord
-    pageInfo.pageName = data.pageName as string || ''
-    pageInfo.pageKey = data.pageKey as string || ''
-    pageInfo.pageType = Number(data.pageType) || 0
-    pageInfo.status = Number(data.status) || 0
-    // 修复: JSON.parse 加 try-catch，防止 schema 无效 JSON 导致崩溃
-    let loaded: BlockData[] = []
-    try {
-      loaded = data.schema ? JSON.parse(data.schema as string) : []
-    } catch {
-      loaded = []
-      ElMessage.warning(t('页面数据格式异常，已重置'))
-    }
-    loaded.forEach((b: BlockData) => { if (b.props && b.props._hidden === undefined) b.props._hidden = false })
-    blocks.value = loaded
-    initHistory(blocks.value)
-  } catch { ElMessage.error(t('加载页面失败')) }
-}
-
-const handleSave = async (): Promise<boolean> => {
-  if (!pageInfo.pageName) { ElMessage.warning(t('请输入页面名称')); return false }
-  if (!pageInfo.pageKey) { ElMessage.warning(t('请输入页面标识')); return false }
-  saving.value = true
-  try {
-    const data = await pageBuilderApi.save({
-      id: pageInfo.id || undefined,
-      pageName: pageInfo.pageName,
-      pageKey: pageInfo.pageKey,
-      pageType: pageInfo.pageType,
-      schema: JSON.stringify(blocks.value),
-    })
-    if (!pageInfo.id && (data as TableRecord)?.id) pageInfo.id = (data as TableRecord).id as string
-    // P0修复: 保存成功后清除持久化历史，避免旧历史残留
-    clearPersistedHistory()
-    ElMessage.success(t('保存成功'))
-    autoSaved.value = true
-    return true
-  } catch { ElMessage.error(t('保存失败')); return false } finally { saving.value = false }
-}
-
-const handlePublish = async () => {
-  const saved = await handleSave()
-  if (!saved || !pageInfo.id) return
-  await ElMessageBox.confirm(t('发布后小程序将立即生效，确定发布吗？'), t('发布确认'), { type: 'warning' })
-  publishing.value = true
-  try {
-    await pageBuilderApi.publish(pageInfo.id)
-    // P0修复: 发布成功后清除持久化历史
-    clearPersistedHistory()
-    ElMessage.success(t('发布成功！小程序已立即生效'))
-  } catch { ElMessage.error(t('发布失败')) } finally { publishing.value = false }
-}
-
-const handlePreview = () => { previewVisible.value = true }
-
-loadPage()
+  // 状态
+  blocks, selectedBlockId, saving, publishing, previewVisible, showTemplates,
+  isDragOver, autoSaved, pageBgColor, deviceType, zoom, pageInfo,
+  history, historyIndex,
+  editorState, versions, versionsLoading, versionHistoryVisible,
+  selectedBlock, visibleBlocks,
+  // 方法
+  goBack, undo, redo, zoomIn, zoomOut, handlePreview, handleSave, handlePublish,
+  onDragStart, onDragOver, onDragStartCanvas, onDragEnd, onDrop,
+  addBlock, deleteBlock, moveUp, moveDown, duplicateBlock, toggleBlockVisibility,
+  applyTemplate, getCompName, getBlockRenderer, pushHistory, openVersionHistory, rollbackToVersion,
+} = usePageEditor()
 </script>
 
 <style scoped>
@@ -557,7 +360,7 @@ loadPage()
 
 /* ==================== 预览 ==================== */
 .preview-dialog :deep(.el-dialog__body) { padding: 0; }
-.preview-phone { width: 375px; height: 667px; margin: 0 auto; background: #fff; overflow-y: auto; }
+.preview-phone { width: 375px; max-height: 70vh; margin: 0 auto; background: #fff; overflow-y: auto; -webkit-overflow-scrolling: touch; }
 .preview-phone-screen { min-height: 100%; }
 
 /* ==================== 模板 ==================== */

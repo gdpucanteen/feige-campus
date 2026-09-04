@@ -1,5 +1,6 @@
 package com.feige.web.controller;
 
+import com.feige.common.constant.CommonConstants;
 import com.feige.common.result.CommonResult;
 import com.feige.service.domain.content.service.ContentService;
 import com.feige.service.domain.user.entity.User;
@@ -55,6 +56,7 @@ class AdminControllerTest {
     void testDashboard_success() {
         when(userService.count()).thenReturn(100L);
         when(contentService.count()).thenReturn(500L);
+        when(contentService.count(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class))).thenReturn(12L);
         when(redisTemplate.opsForValue()).thenReturn(valueOps);
         when(valueOps.get("ws:online_count")).thenReturn("15");
         when(redisTemplate.opsForHyperLogLog()).thenReturn(hllOps);
@@ -67,6 +69,7 @@ class AdminControllerTest {
         assertEquals(200, result.getCode());
         assertEquals(100L, result.getData().get("userCount"));
         assertEquals(500L, result.getData().get("contentCount"));
+        assertEquals(12L, result.getData().get("todayContentCount"));
     }
 
     @Test
@@ -125,6 +128,7 @@ class AdminControllerTest {
         CommonResult<Void> result = adminController.updateUserState("user001", 2);
 
         assertEquals(200, result.getCode());
+        verify(redisTemplate).delete(CommonConstants.REFRESH_TOKEN_KEY + "user001");
     }
 
     @Test

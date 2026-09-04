@@ -94,7 +94,10 @@ class ExchangeControllerTest {
         ExchangeItem item = new ExchangeItem();
         item.setId(1L);
         when(exchangeService.adminCreateItem(any(ExchangeItem.class))).thenReturn(item);
-        CommonResult<ExchangeItem> result = controller.adminCreate(item);
+        ExchangeController.ExchangeItemDTO dto = new ExchangeController.ExchangeItemDTO();
+        dto.setItemName("测试商品");
+        dto.setPointsCost(100);
+        CommonResult<ExchangeItem> result = controller.adminCreate(dto);
         assertEquals(200, result.getCode());
         assertEquals("创建成功", result.getMessage());
     }
@@ -103,7 +106,10 @@ class ExchangeControllerTest {
     @DisplayName("Admin更新商品-正常应成功")
     void testAdminUpdate_success() {
         doNothing().when(exchangeService).adminUpdateItem(eq(1L), any(ExchangeItem.class));
-        CommonResult<Void> result = controller.adminUpdate(1L, new ExchangeItem());
+        ExchangeController.ExchangeItemDTO dto = new ExchangeController.ExchangeItemDTO();
+        dto.setItemName("测试商品");
+        dto.setPointsCost(100);
+        CommonResult<Void> result = controller.adminUpdate(1L, dto);
         assertEquals(200, result.getCode());
         assertEquals("更新成功", result.getMessage());
     }

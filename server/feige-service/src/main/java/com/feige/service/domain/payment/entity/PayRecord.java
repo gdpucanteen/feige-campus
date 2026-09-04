@@ -55,6 +55,10 @@ public class PayRecord implements Serializable {
     @TableField("refundNum")
     private String refundNum;
 
+    /** 微信商家转账批次号；提现回调必须与明细号同时匹配。 */
+    @TableField("transferBatchNum")
+    private String transferBatchNum;
+
     @TableField(value = "createTime", fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 

@@ -96,7 +96,7 @@ public class UserWalletServiceImpl extends ServiceImpl<UserWalletMapper, UserWal
 
         // 记录流水
         UserWalletRecord record = new UserWalletRecord()
-                .setId(IdUtils.generateId())
+                .setId(IdUtils.generateOrderedId())
                 .setUserId(userId)
                 .setChangeType(changeType)
                 .setAmount(amount)
@@ -177,7 +177,7 @@ public class UserWalletServiceImpl extends ServiceImpl<UserWalletMapper, UserWal
                 ? updated.getBalance() : BigDecimal.ZERO;
 
         UserWalletRecord record = new UserWalletRecord()
-                .setId(IdUtils.generateId())
+                .setId(IdUtils.generateOrderedId())
                 .setUserId(userId)
                 .setChangeType(5) // 提现成功
                 .setAmount(amount.negate())

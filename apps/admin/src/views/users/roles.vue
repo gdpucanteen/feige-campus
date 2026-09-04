@@ -137,7 +137,7 @@
   </div>
 </template>
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, computed } from 'vue'
 import { Plus, User } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { adminApi } from '@/api'
@@ -157,50 +157,63 @@ const allPermissions = [
   { label: t('数据分析'), value: 'data:view' },
 ]
 
-// 角色定义（基于userType映射）
-const roleDefinitions = [
+// ADMIN-ROLES-03修复: roleDefinitions 改为 computed，确保 t() 在 i18n 就绪后才调用
+// 原实现: 在 setup 顶层直接调用 t()，i18n 可能未初始化完成导致翻译缺失
+const roleDefinitions = computed(() => [
   { id: '1', name: t('超级管理员'), desc: t('拥有全部权限'), userType: 3, permissions: allPermissions.map(p => p.value), isSystem: true, color: '#f56c6c' },
   { id: '2', name: t('内容管理员'), desc: t('管理帖子、评论、板块'), userType: 2, permissions: ['content:manage', 'content:review'], isSystem: false, color: '#e6a23c' },
   { id: '3', name: t('运营人员'), desc: t('管理活动、公告、广告'), userType: 1, permissions: ['business:manage', 'pagebuilder:manage'], isSystem: false, color: '#67c23a' },
   { id: '4', name: t('普通用户'), desc: t('基础浏览权限'), userType: 0, permissions: [], isSystem: true, color: '#909399' },
-]
+])
 
-const roles = ref(roleDefinitions.map(r => ({ ...r, userCount: 0 })))
-const roleStats = ref(roleDefinitions.map(r => ({ ...r, count: 0 })))
+const roles = ref<TableRecord[]>([])
+const roleStats = ref<TableRecord[]>([])
 const loading = ref(false)
 const showDialog = ref(false)
 const editingId = ref('')
 const form = reactive({ name: '', desc: '', permissions: [] as string[] })
 
-// 从后端加载用户统计
+// ADMIN-ROLES-01修复: 从后端加载用户统计
+// 原实现串行分批查询所有用户来统计角色数量，用户量大时（10000+）需要 100 次串行请求
+// 优化为并行分批查询，最多 5 个并发请求，减少总等待时间
 const loadRoleStats = async () => {
   loading.value = true
   try {
-    // 通过用户列表API获取各角色用户数
+    // 先获取总数
     const allUsers = await adminApi.getUsers({ page: 1, pageSize: 1 })
     const totalUsers = allUsers.total || 0
 
     // 初始化统计
     const counts: Record<number, number> = { 0: 0, 1: 0, 2: 0, 3: 0 }
 
-    // 分批查询各类型用户数量（每批100条）
+    // ADMIN-ROLES-01修复: 并行分批查询，最多 5 个并发
     const pageSize = 100
     const pages = Math.ceil(totalUsers / pageSize)
-    for (let p = 1; p <= pages; p++) {
-      const res = await adminApi.getUsers({ page: p, pageSize })
-      const list = res.list || []
-      list.forEach((u: UserType) => {
-        const userType = Number(u.userType ?? 0)
-        counts[userType] = (counts[userType] || 0) + 1
+    const MAX_CONCURRENT = 5
+
+    for (let start = 1; start <= pages; start += MAX_CONCURRENT) {
+      const batch: number[] = []
+      for (let p = start; p < start + MAX_CONCURRENT && p <= pages; p++) {
+        batch.push(p)
+      }
+      const results = await Promise.all(
+        batch.map(p => adminApi.getUsers({ page: p, pageSize }).catch(() => ({ list: [] })))
+      )
+      results.forEach(res => {
+        const list = res.list || []
+        list.forEach((u: UserType) => {
+          const userType = Number(u.userType ?? 0)
+          counts[userType] = (counts[userType] || 0) + 1
+        })
       })
     }
 
     // 更新角色统计
-    roles.value = roleDefinitions.map(r => ({
+    roles.value = roleDefinitions.value.map(r => ({
       ...r,
       userCount: counts[r.userType] || 0,
     }))
-    roleStats.value = roleDefinitions.map(r => ({
+    roleStats.value = roleDefinitions.value.map(r => ({
       ...r,
       count: counts[r.userType] || 0,
     }))

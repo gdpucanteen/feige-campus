@@ -20,6 +20,7 @@
  */
 import Taro from '@tarojs/taro'
 import { commonApi } from '@/services/api'
+import { useAuthStoreInjected } from '@/stores/auth'
 
 // 缓存 key 与 TTL
 const THEME_TOKENS_CACHE_KEY = 'theme_tokens_cache'
@@ -31,16 +32,7 @@ const THEME_TOKENS_TTL = 5 * 60 * 1000 // 5 分钟
 async function fetchThemeTokens(): Promise<Record<string, string> | null> {
   try {
     // schoolId 存储在 feige-auth JSON 中
-    let schoolId = 0
-    try {
-      const authData = Taro.getStorageSync('feige-auth')
-      if (authData) {
-        const parsed = JSON.parse(authData)
-        schoolId = parsed.schoolId || 0
-      }
-    } catch {
-      // storage 读取失败，使用 0（全站默认）
-    }
+    const schoolId = useAuthStoreInjected().schoolId
     const raw = await commonApi.getConfig(schoolId, 'theme.tokens') as Record<string, unknown>
 
     if (!raw || typeof raw !== 'object') return null

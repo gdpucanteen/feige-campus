@@ -20,26 +20,42 @@ spec:
       labels:
         app: backend
     spec:
-      # SHARD-002修复: 使用 init container 从 Pod IP 提取唯一 worker-id
-      # 原 metadata.annotations['pod-template-hash'] 方案有bug:
-      #   1. pod-template-hash 是 label 不是 annotation，取值为空
-      #   2. 即使取到值，同一 Deployment revision 下所有 Pod 共享相同 hash，无法防止碰撞
-      # 新方案: init container 从 Pod IP 末段提取数字，对 1024 取模作为 Snowflake worker-id
+# INFRA-K8S-02修复: ghcr.io 镜像在私有仓库中，添加 imagePullSecrets 配置
+# 需预先创建 Secret: kubectl create secret docker-registry ghcr-pull-secret \
+#   --docker-server=ghcr.io --docker-username=$USERNAME --docker-password=$TOKEN \
+#   --docker-email=$EMAIL -n feige-prod
+# 若镜像改为公开仓库，可安全删除此 imagePullSecrets 配置
+      imagePullSecrets:
+        - name: ghcr-pull-secret
+# #110修复: 使用 init container 从 Pod IP 全段组合取模计算唯一 worker-id
+# 改进方案: 使用 IP 全部 4 段组合取模 (o1*256^3 + o2*256^2 + o3*256 + o4) % 1024
+# 同一 /24 子网中碰撞概率极低（校园论坛 Pod 数 < 10，碰撞概率可忽略）
+# 如需绝对唯一，建议改用 StatefulSet 并用 Pod 序号作为 worker-id
       initContainers:
-        - name: worker-id-init
-          image: busybox:1.36
-          command:
-            - sh
-            - -c
-            - 'echo $(($(echo $POD_IP | tr "." "\n" | tail -1) % 1024)) > /worker-id/WORKER_ID'
-          env:
+      - name: worker-id-init
+        image: busybox:1.36
+        command:
+        - sh
+        - -c
+        - 'IFS=. read O1 O2 O3 O4 << EOF
+$POD_IP
+EOF
+echo $(( (O1 * 16777216 + O2 * 65536 + O3 * 256 + O4) % 1024 )) > /worker-id/WORKER_ID'
+        env:
             - name: POD_IP
               valueFrom:
                 fieldRef:
                   fieldPath: status.podIP
-          volumeMounts:
+        volumeMounts:
             - name: worker-id
               mountPath: /worker-id
+          # 审查修复: init container 也需要 securityContext 以满足 restricted Pod Security
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
       containers:
         - name: backend
           image: ghcr.io/owner/feige-backend:${IMAGE_TAG:-latest}
@@ -51,7 +67,7 @@ spec:
                 name: backend-config
             - secretRef:
                 name: backend-secret
-          # SHARD-002修复: 从 init container 共享卷读取唯一 WORKER_ID
+          # #110修复: 从 init container 共享卷读取唯一 WORKER_ID
           command: ["sh", "-c"]
           args: ["export WORKER_ID=$(cat /worker-id/WORKER_ID); exec java $JAVA_OPTS -jar app.jar"]
           readinessProbe:
@@ -84,14 +100,31 @@ spec:
               # G-1修复: 与 docker-compose.yml 一致，limit 2G
               memory: 2Gi
               cpu: "2"
+          # BUG-349修复: Pod 安全上下文 — 非 root 运行
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: app-tmp
+              mountPath: /app/tmp
             - name: worker-id
               mountPath: /worker-id
               readOnly: true
+      # BUG-349修复: Pod 级别安全上下文
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
       volumes:
         - name: tmp
+          emptyDir: {}
+        - name: app-tmp
           emptyDir: {}
         - name: worker-id
           emptyDir: {}

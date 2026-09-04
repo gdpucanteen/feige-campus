@@ -5,12 +5,14 @@
 export type PropType =
   | 'text' | 'textarea' | 'number' | 'color' | 'select' | 'switch'
   | 'image' | 'slider' | 'list' | 'icon-picker' | 'link-picker' | 'rich-text'
+  | 'datetime-picker'
 
 export interface ListItemField {
   key: string
   label: string
   type: 'text' | 'image' | 'link-picker' | 'icon-picker' | 'color' | 'switch' | 'number' | 'select'
   options?: { label: string; value: string | number | boolean }[]
+  default?: string | number | boolean
 }
 
 export interface ComponentPropConfig {

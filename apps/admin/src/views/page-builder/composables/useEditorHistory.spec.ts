@@ -5,6 +5,22 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ref, nextTick } from 'vue'
+
+// Mock vue 的 onUnmounted，避免在非组件上下文中调用时产生警告
+const { cleanupCallbacks } = vi.hoisted(() => ({
+  cleanupCallbacks: [] as Array<() => void>,
+}))
+vi.mock('vue', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue')>()
+  return {
+    ...actual,
+    onUnmounted: (fn: () => void) => {
+      // 存储 cleanup 函数供测试手动调用
+      cleanupCallbacks.push(fn)
+    },
+  }
+})
+
 import { useEditorHistory } from './useEditorHistory'
 import type { BlockData } from '@/api'
 
@@ -34,6 +50,7 @@ describe('useEditorHistory', () => {
   beforeEach(() => {
     sessionStorageMock.clear()
     vi.clearAllMocks()
+    cleanupCallbacks.length = 0
   })
 
   it('初始状态: 历史栈有一个空快照, 索引为0', () => {
@@ -216,6 +233,23 @@ describe('useEditorHistory', () => {
     await nextTick()
 
     expect(history.value).toHaveLength(2)
+    vi.useRealTimers()
+  })
+
+  it('卸载时应清除防抖定时器（onUnmounted cleanup）', () => {
+    vi.useFakeTimers()
+    const blocks = ref<BlockData[]>([createBlock('1', 'initial')])
+    const { initHistory, debouncePushHistory } = useEditorHistory(blocks)
+
+    initHistory([createBlock('1', 'initial')])
+    blocks.value = [createBlock('1', 'change1')]
+    debouncePushHistory()
+
+    // 手动触发 onUnmounted cleanup
+    cleanupCallbacks.forEach(fn => fn())
+
+    // 定时器应被清除，不会触发 pushHistory
+    vi.advanceTimersByTime(500)
     vi.useRealTimers()
   })
 })

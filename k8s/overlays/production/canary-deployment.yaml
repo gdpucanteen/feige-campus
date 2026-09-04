@@ -33,13 +33,21 @@ spec:
         app: backend
         track: canary
     spec:
+      # 审查修复: 与主 deployment 一致，添加 imagePullSecrets
+      imagePullSecrets:
+        - name: ghcr-pull-secret
       initContainers:
         - name: worker-id-init
           image: busybox:1.36
           command:
             - sh
             - -c
-            - 'echo $(($(echo $POD_IP | tr "." "\n" | tail -1) % 1024)) > /worker-id/WORKER_ID'
+            # 审查修复: 与主 backend-deployment.yaml 使用相同的 IP 全段组合取模算法
+            # 使用 IFS 分割 IP，比 tr+head+sed 更健壮
+            - 'IFS=. read O1 O2 O3 O4 << EOF
+$POD_IP
+EOF
+echo $(( (O1 * 16777216 + O2 * 65536 + O3 * 256 + O4) % 1024 )) > /worker-id/WORKER_ID'
           env:
             - name: POD_IP
               valueFrom:
@@ -48,6 +56,13 @@ spec:
           volumeMounts:
             - name: worker-id
               mountPath: /worker-id
+          # 审查修复: init container 也需要 securityContext 以满足 restricted Pod Security
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
       containers:
         - name: backend
           # G-1修复: 使用 ${CANARY_IMAGE_TAG:-latest} 语法 (CI/CD envsubst 替换)
@@ -84,14 +99,31 @@ spec:
             limits:
               memory: 2Gi
               cpu: "2"
+          # 审查修复: 与主 deployment 一致，添加 securityContext
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            - name: app-tmp
+              mountPath: /app/tmp
             - name: worker-id
               mountPath: /worker-id
               readOnly: true
+      # 审查修复: Pod 级别安全上下文
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
       volumes:
         - name: tmp
+          emptyDir: {}
+        - name: app-tmp
           emptyDir: {}
         - name: worker-id
           emptyDir: {}

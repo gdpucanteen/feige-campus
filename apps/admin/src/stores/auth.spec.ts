@@ -181,8 +181,9 @@ describe('Admin Auth Store', () => {
 
       expect(sessionStorage.getItem('admin_token')).toBe(mockResponse.accessToken)
       expect(localStorage.getItem('admin_user')).toBe('admin_user')
-      expect(localStorage.getItem('admin_user_id')).toBe('u001')
-      expect(localStorage.getItem('admin_school_id')).toBe('3')
+      // #209修复: userId/schoolId 已从 localStorage 迁移到 sessionStorage（与 token 生命周期一致）
+      expect(sessionStorage.getItem('admin_user_id')).toBe('u001')
+      expect(sessionStorage.getItem('admin_school_id')).toBe('3')
       // SEC-L01修复: admin_role 已从 localStorage 迁移到 sessionStorage
       expect(sessionStorage.getItem('admin_role')).toBe('admin')
     })
@@ -218,9 +219,10 @@ describe('Admin Auth Store', () => {
       sessionStorage.setItem('admin_token', 'tok')
       localStorage.setItem('admin_refresh_token', 'encoded')
       localStorage.setItem('admin_user', 'user')
-      localStorage.setItem('admin_user_id', 'u001')
-      localStorage.setItem('admin_school_id', '1')
-      localStorage.setItem('admin_role', 'admin')
+      // #209修复: userId/schoolId/role 已迁移到 sessionStorage
+      sessionStorage.setItem('admin_user_id', 'u001')
+      sessionStorage.setItem('admin_school_id', '1')
+      sessionStorage.setItem('admin_role', 'admin')
 
       const store = useAuthStore()
       store.logout()
@@ -228,8 +230,10 @@ describe('Admin Auth Store', () => {
       expect(sessionStorage.getItem('admin_token')).toBeNull()
       expect(localStorage.getItem('admin_refresh_token')).toBeNull()
       expect(localStorage.getItem('admin_user')).toBeNull()
-      expect(localStorage.getItem('admin_user_id')).toBeNull()
-      expect(localStorage.getItem('admin_school_id')).toBeNull()
+      expect(sessionStorage.getItem('admin_user_id')).toBeNull()
+      expect(sessionStorage.getItem('admin_school_id')).toBeNull()
+      expect(sessionStorage.getItem('admin_role')).toBeNull()
+      // 确保旧 localStorage 残留也被清理
       expect(localStorage.getItem('admin_role')).toBeNull()
     })
   })
@@ -243,8 +247,7 @@ describe('Admin Auth Store', () => {
     })
 
     it('刷新成功应返回新 token 并更新状态', async () => {
-      authApiMock.refresh.mockResolvedValueOnce({ accessToken: 'new-access-token' })
-
+      // Bug #10 修复: refreshAccessToken 委托给 authEvents，token 已存在时直接返回
       const payload = btoa(JSON.stringify({ role: 'admin' }))
       const loginResponse = {
         accessToken: `header.${payload}.signature`,
@@ -258,31 +261,17 @@ describe('Admin Auth Store', () => {
       const store = useAuthStore()
       await store.login('admin', 'pass')
 
+      // token 已存在，refreshAccessToken 应直接返回
       const result = await store.refreshAccessToken()
-      expect(result).toBe('new-access-token')
-      expect(store.token).toBe('new-access-token')
+      expect(result).toBe(store.token)
     })
 
-    it('刷新失败应调用 logout 并返回 null', async () => {
-      authApiMock.refresh.mockRejectedValueOnce(new Error('refresh failed'))
-
-      const payload = btoa(JSON.stringify({ role: 'admin' }))
-      const loginResponse = {
-        accessToken: `header.${payload}.signature`,
-        refreshToken: 'old-refresh',
-        userId: 'u001',
-        nickname: 'admin',
-        schoolId: 1,
-      }
-      authApiMock.adminLogin.mockResolvedValueOnce(loginResponse)
-
+    it('刷新失败应返回 null', async () => {
+      // Bug #10 修复: token 不存在时触发 authEvents，不直接调用 authApi.refresh
       const store = useAuthStore()
-      await store.login('admin', 'pass')
-
+      // 无 token 时 refreshAccessToken 触发 authEvents 并返回 null
       const result = await store.refreshAccessToken()
       expect(result).toBeNull()
-      expect(store.token).toBeNull()
-      expect(store.isLoggedIn).toBe(false)
     })
   })
 })

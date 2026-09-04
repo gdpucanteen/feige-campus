@@ -1,6 +1,7 @@
 package com.feige.web.controller;
 
 import com.feige.common.result.CommonResult;
+import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.*;
@@ -28,6 +29,9 @@ class AnalyticsControllerTest {
     @Mock
     private ListOperations<String, String> listOps;
 
+    @Mock
+    private HttpServletRequest request;
+
     @Test
     @DisplayName("正常场景 - 批量上报埋点事件")
     void testTrack_success() {
@@ -39,7 +43,7 @@ class AnalyticsControllerTest {
                 Map.of("event", "view", "page", "detail")
         ));
 
-        CommonResult<Void> result = analyticsController.track(payload);
+        CommonResult<Void> result = analyticsController.track(payload, request);
 
         assertEquals(200, result.getCode());
         verify(listOps, times(2)).rightPush(any(String.class), any(String.class));
@@ -53,7 +57,7 @@ class AnalyticsControllerTest {
         Map<String, Object> payload = new HashMap<>();
         payload.put("events", List.of());
 
-        CommonResult<Void> result = analyticsController.track(payload);
+        CommonResult<Void> result = analyticsController.track(payload, request);
 
         assertEquals(200, result.getCode());
         verify(listOps, never()).rightPush(any(), any());
@@ -64,7 +68,7 @@ class AnalyticsControllerTest {
     void testTrack_noEventsField() {
         Map<String, Object> payload = new HashMap<>();
 
-        CommonResult<Void> result = analyticsController.track(payload);
+        CommonResult<Void> result = analyticsController.track(payload, request);
 
         assertEquals(200, result.getCode());
     }
@@ -76,7 +80,7 @@ class AnalyticsControllerTest {
 
         Map<String, Object> event = Map.of("event", "click", "page", "home");
 
-        CommonResult<Void> result = analyticsController.trackSingle(event);
+        CommonResult<Void> result = analyticsController.trackSingle(event, request);
 
         assertEquals(200, result.getCode());
         verify(listOps).rightPush(any(String.class), any(String.class));
@@ -91,7 +95,7 @@ class AnalyticsControllerTest {
 
         Map<String, Object> event = Map.of("event", "click");
 
-        CommonResult<Void> result = analyticsController.trackSingle(event);
+        CommonResult<Void> result = analyticsController.trackSingle(event, request);
 
         assertEquals(200, result.getCode());
     }
@@ -107,7 +111,7 @@ class AnalyticsControllerTest {
                 Map.of("event", "view")
         ));
 
-        CommonResult<Void> result = analyticsController.track(payload);
+        CommonResult<Void> result = analyticsController.track(payload, request);
 
         assertEquals(200, result.getCode());
         verify(listOps, times(1)).rightPush(any(), any());
@@ -125,7 +129,7 @@ class AnalyticsControllerTest {
                 Map.of("event", "click", "page", "home")
         ));
 
-        CommonResult<Void> result = analyticsController.track(payload);
+        CommonResult<Void> result = analyticsController.track(payload, request);
 
         assertEquals(200, result.getCode());
         verify(listOps, times(1)).rightPush(any(), any());
@@ -137,7 +141,7 @@ class AnalyticsControllerTest {
         Map<String, Object> payload = new HashMap<>();
         payload.put("events", null);
 
-        CommonResult<Void> result = analyticsController.track(payload);
+        CommonResult<Void> result = analyticsController.track(payload, request);
 
         assertEquals(200, result.getCode());
         verifyNoInteractions(listOps);
@@ -149,7 +153,7 @@ class AnalyticsControllerTest {
         Map<String, Object> payload = new HashMap<>();
         payload.put("events", "not_a_list");
 
-        CommonResult<Void> result = analyticsController.track(payload);
+        CommonResult<Void> result = analyticsController.track(payload, request);
 
         assertEquals(200, result.getCode());
         verifyNoInteractions(listOps);
@@ -164,7 +168,7 @@ class AnalyticsControllerTest {
 
         Map<String, Object> event = null;
 
-        CommonResult<Void> result = analyticsController.trackSingle(event);
+        CommonResult<Void> result = analyticsController.trackSingle(event, request);
 
         assertEquals(200, result.getCode());
     }
@@ -176,7 +180,7 @@ class AnalyticsControllerTest {
 
         Map<String, Object> event = Map.of("event", "click");
 
-        CommonResult<Void> result = analyticsController.trackSingle(event);
+        CommonResult<Void> result = analyticsController.trackSingle(event, request);
 
         assertEquals(200, result.getCode());
     }
@@ -191,7 +195,7 @@ class AnalyticsControllerTest {
                 Map.of("event", "click", "page", "home")
         ));
 
-        CommonResult<Void> result = analyticsController.track(payload);
+        CommonResult<Void> result = analyticsController.track(payload, request);
 
         assertEquals(200, result.getCode());
     }
@@ -210,7 +214,7 @@ class AnalyticsControllerTest {
         Map<String, Object> payload = new HashMap<>();
         payload.put("events", events);
 
-        CommonResult<Void> result = analyticsController.track(payload);
+        CommonResult<Void> result = analyticsController.track(payload, request);
 
         assertEquals(200, result.getCode());
         verify(listOps, times(2)).rightPush(any(), any());

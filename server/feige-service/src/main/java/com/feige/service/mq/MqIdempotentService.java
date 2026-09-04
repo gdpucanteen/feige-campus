@@ -83,13 +83,21 @@ public class MqIdempotentService {
             }
         } catch (Exception e) {
             // BUG-P2-42修复: 区分关键消息和非关键消息的降级策略
+            // SVC-MQ-IDEM-02注释: Redis 故障时区分异常类型：
+            // - 连接超时/网络异常 (RedisConnectionFailureException): 临时故障，可重试
+            // - 数据访问异常 (RedisDataAccessException): 可能是 Redis 内部错误
+            // 当前实现: 关键消息 fail-close 防止重复履约，非关键消息 fail-open 允许消费
+            // fail-close 的消息会进入死信队列，需人工干预或等待 Redis 恢复后重试
+            boolean isConnectionError = e instanceof org.springframework.data.redis.RedisConnectionFailureException
+                    || e instanceof java.net.ConnectException
+                    || e instanceof java.net.SocketTimeoutException;
             if (critical) {
-                // 关键消息（支付/积分/退款）: fail-close，拒绝消费防止重复履约
-                log.error("消息幂等检查异常，关键消息拒绝消费(fail-close): messageId={}, err={}", messageId, e.getMessage());
+                log.error("消息幂等检查异常，关键消息拒绝消费(fail-close): messageId={}, isConnErr={}, err={}",
+                        messageId, isConnectionError, e.getMessage());
                 return false;
             } else {
-                // 非关键消息（通知/推送）: fail-open，允许消费
-                log.warn("消息幂等检查异常，非关键消息降级为允许消费(fail-open): messageId={}, err={}", messageId, e.getMessage());
+                log.warn("消息幂等检查异常，非关键消息降级为允许消费(fail-open): messageId={}, isConnErr={}, err={}",
+                        messageId, isConnectionError, e.getMessage());
                 return true;
             }
         }
@@ -116,8 +124,20 @@ public class MqIdempotentService {
             }
             return "msg-" + hexString.substring(0, 32); // 取前128bit作为ID
         } catch (Exception e) {
-            // 降级: 使用hashCode（虽然可能碰撞，但总比随机UUID好）
-            return "msg-" + Integer.toHexString(messageBody.hashCode());
+            // SVC-MQ-IDEM-01修复: 降级方案从 hashCode() 改为 MD5 摘要，避免碰撞
+            // hashCode() 可能碰撞导致不同消息体生成相同 ID，合法消息被误判重复
+            try {
+                java.security.MessageDigest md5Digest = java.security.MessageDigest.getInstance("MD5");
+                byte[] hash = md5Digest.digest(messageBody.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                StringBuilder hexString = new StringBuilder();
+                for (byte b : hash) {
+                    hexString.append(String.format("%02x", b));
+                }
+                return "msg-" + hexString.substring(0, 32);
+            } catch (Exception md5Ex) {
+                // 最终降级: 使用 UUID + messageBody 长度作为区分
+                return "msg-fallback-" + UUID.randomUUID();
+            }
         }
     }
 

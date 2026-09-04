@@ -179,6 +179,18 @@
                     @update:model-value="(val) => updateProp(prop.key, val)"
                     @change="$emit('change')"
                   />
+                  <!-- datetime-picker: 日期时间选择器，用于倒计时等组件 -->
+                  <el-date-picker
+                    v-else-if="prop.type === 'datetime-picker'"
+                    :model-value="selectedBlock.props[prop.key] as string"
+                    type="datetime"
+                    :placeholder="t('选择日期时间')"
+                    format="YYYY-MM-DD HH:mm:ss"
+                    value-format="YYYY-MM-DD HH:mm:ss"
+                    style="width: 100%"
+                    @update:model-value="(val) => updateProp(prop.key, val)"
+                    @change="$emit('change')"
+                  />
                 </el-form-item>
               </template>
             </el-collapse-item>

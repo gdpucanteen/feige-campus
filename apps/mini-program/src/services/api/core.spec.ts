@@ -158,6 +158,26 @@ describe('API 核心模块 core.ts', () => {
 
   // ============ GET 缓存 ============
   describe('GET 请求缓存', () => {
+    it('用户态 GET 不得在账号之间共享缓存', async () => {
+      taroRequestMock
+        .mockResolvedValueOnce(mockResponse(200, { code: 200, message: 'ok', data: { balance: 10 }, timestamp: 0 }))
+        .mockResolvedValueOnce(mockResponse(200, { code: 200, message: 'ok', data: { balance: 20 }, timestamp: 0 }))
+      const first = await request<{ balance: number }>({ url: '/v1/wallet/balance' })
+      const second = await request<{ balance: number }>({ url: '/v1/wallet/balance' })
+      expect(first.balance).toBe(10)
+      expect(second.balance).toBe(20)
+      expect(taroRequestMock).toHaveBeenCalledTimes(2)
+    })
+    it('user-scoped course GET requests bypass the shared school cache', async () => {
+      taroRequestMock
+        .mockResolvedValueOnce(mockResponse(200, { code: 200, message: 'ok', data: [{ id: 'c1' }], timestamp: 0 }))
+        .mockResolvedValueOnce(mockResponse(200, { code: 200, message: 'ok', data: [{ id: 'c2' }], timestamp: 0 }))
+      const first = await request<unknown[]>({ url: '/v1/operation/course/list', params: { schoolId: 1 } })
+      const second = await request<unknown[]>({ url: '/v1/operation/course/list', params: { schoolId: 1 } })
+      expect(first).toEqual([{ id: 'c1' }])
+      expect(second).toEqual([{ id: 'c2' }])
+      expect(taroRequestMock).toHaveBeenCalledTimes(2)
+    })
     it('相同 GET 请求在 TTL 内应命中缓存（只发一次网络请求）', async () => {
       taroRequestMock.mockResolvedValue(
         mockResponse(200, { code: 200, message: 'ok', data: { v: 1 }, timestamp: 0 })
@@ -182,7 +202,8 @@ describe('API 核心模块 core.ts', () => {
 
   // ============ 401 Token 刷新 ============
   describe('401 Token 刷新流程', () => {
-    it('401 且刷新成功应重试原请求', async () => {
+    it('401 且刷新成功应重试原请求（GET 请求）', async () => {
+      // P0修复(BUG-E): 写请求(POST/PUT/DELETE)遇到401不重试，只有 GET 请求才会刷新token并重试
       // 第一次 401
       taroRequestMock.mockResolvedValueOnce(mockResponse(401, {}))
       // 刷新 token 请求返回新 token
@@ -201,7 +222,7 @@ describe('API 核心模块 core.ts', () => {
 
       const result = await request<string>({
         url: '/v1/protected',
-        method: 'POST',
+        method: 'GET',
         skipCache: true,
       })
 
@@ -210,14 +231,29 @@ describe('API 核心模块 core.ts', () => {
       expect(setAccessTokenMock).toHaveBeenCalledWith('new-token')
     })
 
-    it('401 刷新失败应触发 logout 与 reLaunch', async () => {
+    it('POST 请求遇到 401 应直接 logout 而不重试（BUG-E 安全策略）', async () => {
+      // P0修复(BUG-E): 写请求遇到 401 不重试，避免重复操作
+      taroRequestMock.mockResolvedValueOnce(mockResponse(401, {}))
+
+      await expect(
+        request({ url: '/v1/protected-post', method: 'POST', skipCache: true })
+      ).rejects.toThrow('登录已过期，请重新登录后重试操作')
+
+      // 不应尝试刷新 token（无第二次 Taro.request 调用）
+      expect(taroRequestMock).toHaveBeenCalledTimes(1)
+      expect(logoutMock).toHaveBeenCalled()
+      expect(reLaunchMock).toHaveBeenCalledWith({ url: '/pages/login/index' })
+    })
+
+    it('401 刷新失败应触发 logout 与 reLaunch（GET 请求）', async () => {
+      // P0修复(BUG-E): 使用 GET 请求才能触发 401 刷新流程
       // 第一次 401
       taroRequestMock.mockResolvedValueOnce(mockResponse(401, {}))
       // 刷新 token 请求失败（statusCode 非 200）
       taroRequestMock.mockResolvedValueOnce(mockResponse(500, {}))
 
       await expect(
-        request({ url: '/v1/protected-fail', method: 'POST', skipCache: true })
+        request({ url: '/v1/protected-fail', method: 'GET', skipCache: true })
       ).rejects.toThrow()
 
       expect(logoutMock).toHaveBeenCalled()

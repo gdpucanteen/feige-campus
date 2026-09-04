@@ -43,26 +43,32 @@ public class JwtHandshakeInterceptor implements HandshakeInterceptor {
 
             if (token != null) {
                 // S6修复: 使用 verify() 一次解析，避免多次验签
-                DecodedJWT jwt = jwtUtils.verify(token);
-                if (jwt != null) {
-                    String userId = jwt.getClaim("userId").asString();
-                    String role = jwt.getClaim("role").asString();
-                    
-                    if (userId != null) {
-                        // S6修复: 检查Token黑名单（之前只验签名不查黑名单，被封禁用户仍可连接WebSocket）
-                        long issuedAt = jwt.getIssuedAt() != null ? jwt.getIssuedAt().getTime() : 0;
-                        if (!jwtBlacklistService.isTokenValid(token, userId, issuedAt)) {
-                            log.warn("WebSocket握手拒绝(Token在黑名单中): userId={}", userId);
-                            response.setStatusCode(org.springframework.http.HttpStatus.UNAUTHORIZED);
-                            return false;
-                        }
+                // COMMON-JWT-02修复: verify() 现在抛异常而非返回null，需要try-catch
+                try {
+                    DecodedJWT jwt = jwtUtils.verify(token);
+                    if (jwt != null) {
+                        String userId = jwt.getClaim("userId").asString();
+                        String role = jwt.getClaim("role").asString();
                         
-                        // 将用户信息存入WebSocket Session属性，后续消息处理可使用
-                        attributes.put("userId", userId);
-                        attributes.put("role", role);
-                        log.info("WebSocket握手认证成功: userId={}", userId);
-                        return true;
+                        if (userId != null) {
+                            // S6修复: 检查Token黑名单（之前只验签名不查黑名单，被封禁用户仍可连接WebSocket）
+                            long issuedAt = jwt.getIssuedAt() != null ? jwt.getIssuedAt().getTime() : 0;
+                            if (!jwtBlacklistService.isTokenValid(token, userId, issuedAt)) {
+                                log.warn("WebSocket握手拒绝(Token在黑名单中): userId={}", userId);
+                                response.setStatusCode(org.springframework.http.HttpStatus.UNAUTHORIZED);
+                                return false;
+                            }
+                            
+                            // 将用户信息存入WebSocket Session属性，后续消息处理可使用
+                            attributes.put("userId", userId);
+                            attributes.put("role", role);
+                            log.info("WebSocket握手认证成功: userId={}", userId);
+                            return true;
+                        }
                     }
+                } catch (Exception e) {
+                    // COMMON-JWT-02: verify失败抛异常，此处捕获并拒绝握手
+                    log.warn("WebSocket握手JWT验证失败: {}", e.getMessage());
                 }
             }
 

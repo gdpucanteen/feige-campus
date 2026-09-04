@@ -202,7 +202,7 @@
         >
           <template #default="{ row }">
             <span :style="{ color: row.amount >= 0 ? '#10b981' : '#ef4444' }">
-              {{ row.amount >= 0 ? '+' : '' }}¥{{ row.amount?.toFixed(2) }}
+              {{ Number(row.amount || 0) >= 0 ? '+' : '' }}¥{{ Number(row.amount || 0).toFixed(2) }}
             </span>
           </template>
         </el-table-column>
@@ -212,7 +212,7 @@
           width="120"
         >
           <template #default="{ row }">
-            ¥{{ row.balanceAfter?.toFixed(2) }}
+            ¥{{ Number(row.balanceAfter || 0).toFixed(2) }}
           </template>
         </el-table-column>
         <el-table-column

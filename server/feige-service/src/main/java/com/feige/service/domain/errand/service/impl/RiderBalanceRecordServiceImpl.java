@@ -31,4 +31,15 @@ public class RiderBalanceRecordServiceImpl implements RiderBalanceRecordService 
                         .eq(RiderBalanceRecord::getUserId, userId)
                         .orderByDesc(RiderBalanceRecord::getCreateTime));
     }
+
+    @Override
+    public java.math.BigDecimal sumIncomeByUser(String userId) {
+        Object value = riderBalanceRecordMapper.selectObjs(
+                new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<RiderBalanceRecord>()
+                        .select("COALESCE(SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END), 0)")
+                        .eq("user_id", userId))
+                .stream().findFirst().orElse(null);
+        if (value instanceof java.math.BigDecimal decimal) return decimal;
+        return value == null ? java.math.BigDecimal.ZERO : new java.math.BigDecimal(value.toString());
+    }
 }

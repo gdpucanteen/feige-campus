@@ -21,7 +21,8 @@ data:
   RABBITMQ_PORT: "5672"
   # DEPLOY-002修复: RABBITMQ_USER 移入 backend-secret.yaml，不在 ConfigMap 中硬编码
   # G-1修复: 与 docker-compose.yml 一致，-Xmx1g
-  JAVA_OPTS: "-Xms512m -Xmx1g -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
+  # BUG-349修复: HeapDumpPath 改为 /tmp，兼容 readOnlyRootFilesystem
+  JAVA_OPTS: "-Xms512m -Xmx1g -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp/heapdump.hprof -XX:MaxMetaspaceSize=256m"
   SPRINGDOC_ENABLED: "false"
   # INFRA-051: 阿里云短信服务配置
   SMS_ALIYUN_SIGN_NAME: "肥哥校园"
@@ -35,3 +36,7 @@ data:
   # 教务系统
   EDU_SYSTEM_ENABLED: "true"
   EDU_SYSTEM_LOGIN_URL: "http://jwsys.gdpu.edu.cn/xtgl/login_slogin.html"
+  # BUG-350修复: 邀请码生成配置
+  INVITATION_CODE_LENGTH: "8"
+  INVITATION_CODE_CHARS: "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+  INVITATION_MAX_RETRIES: "10"

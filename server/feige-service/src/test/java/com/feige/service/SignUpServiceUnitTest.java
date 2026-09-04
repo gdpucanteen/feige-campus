@@ -157,6 +157,21 @@ class SignUpServiceUnitTest extends MybatisPlusTestBase {
         }
 
         @Test
+        @DisplayName("已结束活动不可报名")
+        void endedActivity_throwsException() {
+            SignUpActivity activity = new SignUpActivity();
+            activity.setId("act-ended");
+            activity.setState(1);
+            activity.setDeadline(LocalDateTime.now().plusDays(1));
+            when(signUpActivityMapper.selectById("act-ended")).thenReturn(activity);
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> signUpService.signUp("act-ended", "user001", "张三", "13800138000", null));
+            assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+            verify(signUpInfoMapper, never()).atomicIncrementCount(anyString());
+        }
+
+        @Test
         @DisplayName("已报名过时抛出异常(幂等防重)")
         void alreadySignedUp_throwsException() {
             SignUpActivity activity = new SignUpActivity();

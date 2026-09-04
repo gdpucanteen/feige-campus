@@ -2,6 +2,9 @@
   <div>
     <div class="page-header">
       <h2>{{ t('支付/财务') }}</h2>
+      <el-button :icon="Download" :disabled="tableData.length === 0" @click="exportCsv">
+        {{ t('导出CSV') }}
+      </el-button>
     </div>
     <el-row :gutter="16" style="margin-bottom: 16px">
       <el-col :span="6">
@@ -106,6 +109,7 @@
 </template>
 <script setup lang="ts">
 import { ref, reactive, onMounted } from 'vue'
+import { Download } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { adminApi } from '@/api'
 import type { TableRecord } from '@/api'
@@ -124,9 +128,53 @@ const handleFilter = () => { page.value = 1; loadData() }
 const loadData = async () => {
   loading.value = true
   try {
-    const [list, s] = await Promise.all([adminApi.getPayments({ page: page.value, pageSize: pageSize.value }), adminApi.getPaymentStats()])
-    tableData.value = list.list; total.value = list.total || 0; Object.assign(stats, s)
+    const [listResult, statsResult] = await Promise.allSettled([
+      adminApi.getPayments({ page: page.value, pageSize: pageSize.value }),
+      adminApi.getPaymentStats(),
+    ])
+    if (listResult.status === 'fulfilled') {
+      tableData.value = Array.isArray(listResult.value.list) ? listResult.value.list : []
+      total.value = listResult.value.total || 0
+    } else {
+      tableData.value = []
+      total.value = 0
+      ElMessage.error(t('加载失败'))
+    }
+    if (statsResult.status === 'fulfilled') {
+      Object.assign(stats, {
+        todayIncome: Number(statsResult.value.todayIncome) || 0,
+        todayExpense: Number(statsResult.value.todayExpense) || 0,
+        pendingRefunds: Number(statsResult.value.pendingRefunds) || 0,
+        monthTotal: Number(statsResult.value.monthTotal) || 0,
+      })
+    }
   } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
+}
+
+const exportCsv = () => {
+  if (tableData.value.length === 0) {
+    ElMessage.warning(t('暂无数据可导出'))
+    return
+  }
+  const header = ['订单号', '商品', '金额', '支付方式', '状态', '时间']
+  const rows = tableData.value.map(row => [
+    row.orderNumber,
+    row.title,
+    Number(row.amount || 0).toFixed(2),
+    row.payType,
+    row.state === 1 ? t('已支付') : t('待支付'),
+    row.createTime,
+  ])
+  const csv = [header, ...rows]
+    .map(row => row.map(value => `"${String(value ?? '').replaceAll('"', '""')}"`).join(','))
+    .join('\n')
+  const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `payment-${new Date().toISOString().slice(0, 10)}.csv`
+  link.click()
+  URL.revokeObjectURL(url)
+  ElMessage.success(t('导出成功'))
 }
 onMounted(loadData)
 </script>

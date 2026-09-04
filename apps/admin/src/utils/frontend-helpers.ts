@@ -143,7 +143,7 @@ export function validateVideoFile(file: File): { valid: boolean; error?: string 
  * 虽然默认不渲染 HTML，但作为深度防御措施，统一对用户输入进行转义。
  */
 export function escapeHtml(str: unknown): string {
-  if (str == null) return ''
+  if (str === null || str === undefined) return ''
   return String(str)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')

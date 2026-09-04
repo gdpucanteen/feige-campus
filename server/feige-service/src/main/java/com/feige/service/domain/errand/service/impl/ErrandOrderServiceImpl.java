@@ -59,7 +59,7 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "订单费用必须大于0");
         }
 
-        order.setId(IdUtils.generateId());
+        order.setId(IdUtils.generateOrderedId());
         order.setOrderState(ErrandOrderState.PENDING.getCode()); // 待接单
         // Bug#24修复: 移除无条件setIsPublic(1)，保留Controller从DTO设置的值
         // 如果isPublic为null则设默认值1(公开)
@@ -366,7 +366,7 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
         }
 
         ErrandRating rating = new ErrandRating();
-        rating.setId(IdUtils.generateId());
+        rating.setId(IdUtils.generateOrderedId());
         rating.setOrderId(orderId);
         rating.setRaterId(raterId);
         rating.setRateeId(order.getApplicantId());

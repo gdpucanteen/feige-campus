@@ -65,6 +65,11 @@ public interface RatingService extends IService<RatingCategory> {
     List<UserRating> getRatingList(Long objectId);
 
     /**
+     * Bug #227: 分页获取评分列表
+     */
+    Page<UserRating> getRatingListPage(Long objectId, int pageNum, int pageSize);
+
+    /**
      * 评分点赞（含幂等校验 + 原子自增）
      */
     void likeRating(Long ratingId, String userId);
@@ -78,4 +83,9 @@ public interface RatingService extends IService<RatingCategory> {
      * 课程评价专属特性: 按课程名/老师名搜索
      */
     List<RatingObject> searchByCourseOrTeacher(String keyword, Integer schoolId);
+
+    /**
+     * Bug #227: 分页搜索
+     */
+    Page<RatingObject> searchByCourseOrTeacherPage(String keyword, Integer schoolId, int pageNum, int pageSize);
 }

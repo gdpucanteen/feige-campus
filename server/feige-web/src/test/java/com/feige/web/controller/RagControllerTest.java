@@ -415,7 +415,7 @@ class RagControllerTest {
         RestClient.RequestBodySpec bodySpec = mock(RestClient.RequestBodySpec.class);
         RestClient.ResponseSpec responseSpec = mock(RestClient.ResponseSpec.class);
         doReturn(uriSpec).when(sharedRestClient).post();
-        doReturn(bodySpec).when(uriSpec).uri(anyString());
+        doReturn(bodySpec).when(uriSpec).uri(any(java.net.URI.class));
         doReturn(bodySpec).when(bodySpec).header(anyString(), anyString());
         doReturn(bodySpec).when(bodySpec).contentType(any(MediaType.class));
         doReturn(bodySpec).when(bodySpec).body(any(Map.class));
@@ -434,7 +434,7 @@ class RagControllerTest {
         RestClient.RequestBodySpec bodySpec = mock(RestClient.RequestBodySpec.class);
         RestClient.ResponseSpec responseSpec = mock(RestClient.ResponseSpec.class);
         doReturn(uriSpec).when(sharedRestClient).post();
-        doReturn(bodySpec).when(uriSpec).uri(anyString());
+        doReturn(bodySpec).when(uriSpec).uri(any(java.net.URI.class));
         doReturn(bodySpec).when(bodySpec).header(anyString(), anyString());
         doReturn(bodySpec).when(bodySpec).contentType(any(MediaType.class));
         doReturn(bodySpec).when(bodySpec).body(any(Map.class));
@@ -760,6 +760,32 @@ class RagControllerTest {
         SseEmitter emitter = ragController.ragChatStream(req, request);
         assertNotNull(emitter);
         Thread.sleep(500);
+    }
+
+    @Test
+    @DisplayName("SSE异常处理 - emitter完成操作最多执行一次")
+    void testRagChatStream_completionAttemptedOnce() throws Exception {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(objectMapper.writeValueAsString(any())).thenReturn("{}");
+
+        replaceExecutorWithSync();
+
+        HttpClient mockClient = mock(HttpClient.class);
+        when(mockClient.send(any(HttpRequest.class), any(HttpResponse.BodyHandler.class)))
+                .thenThrow(new RuntimeException("connection refused"));
+        replaceStreamingClient(mockClient);
+
+        try (MockedConstruction<SseEmitter> mocked = mockConstruction(SseEmitter.class,
+                (emitter, context) -> doThrow(new IllegalStateException("already complete"))
+                        .when(emitter).complete())) {
+            RagController.RagChatRequest req = new RagController.RagChatRequest();
+            req.setMessage("你好");
+            assertNotNull(ragController.ragChatStream(req, request));
+            Thread.sleep(200);
+
+            SseEmitter constructed = mocked.constructed().get(0);
+            verify(constructed, times(1)).complete();
+        }
     }
 
     @Test

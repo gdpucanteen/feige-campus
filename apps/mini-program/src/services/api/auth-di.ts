@@ -18,6 +18,8 @@
  *   - 类型安全的依赖注入
  */
 
+import Taro from '@tarojs/taro'
+
 /** 认证状态接口 — core.ts 只需这些信息 */
 export interface AuthStateProvider {
   /** 获取当前 accessToken */
@@ -57,8 +59,6 @@ export function getAuthProvider(): AuthStateProvider {
   if (_provider) return _provider
 
   // 降级实现：从 Taro Storage 直接读取（在 auth store 初始化前可能被调用）
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const Taro = require('@tarojs/taro')
   return {
     getAccessToken() {
       try {
@@ -126,7 +126,7 @@ function _decodeHex(encoded: string): string {
   try {
     let result = ''
     for (let i = 0; i < encoded.length; i += 2) {
-      result += String.fromCharCode(parseInt(encoded.substr(i, 2), 16))
+      result += String.fromCharCode(parseInt(encoded.slice(i, i + 2), 16))
     }
     return result
   } catch {

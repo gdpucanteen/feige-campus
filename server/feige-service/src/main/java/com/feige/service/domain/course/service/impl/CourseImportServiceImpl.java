@@ -201,7 +201,7 @@ public class CourseImportServiceImpl implements CourseImportService {
     /** 从 SAX 行数据构建 CourseTable 对象 */
     private CourseTable parseExcelRow(List<String> row, String userId, Integer schoolId) {
         CourseTable course = new CourseTable();
-        course.setId(IdUtils.generateId());
+        course.setId(IdUtils.generateOrderedId());
         course.setUserId(userId);
         course.setSchoolId(schoolId);
         course.setCourseName(getColString(row, 0));
@@ -294,7 +294,7 @@ public class CourseImportServiceImpl implements CourseImportService {
 
             for (Map<String, Object> item : courses) {
                 CourseTable course = new CourseTable();
-                course.setId(IdUtils.generateId());
+                course.setId(IdUtils.generateOrderedId());
                 course.setUserId(userId);
                 course.setSchoolId(schoolId);
                 course.setCourseName((String) item.get("courseName"));

@@ -27,6 +27,9 @@ public interface UserRatingService {
     /** 按对象查询生效中的评分列表（按点赞数、创建时间倒序） */
     List<UserRating> listByObject(Long objectId);
 
+    /** Bug #227: 按对象分页查询评分列表 */
+    com.baomidou.mybatisplus.extension.plugins.pagination.Page<UserRating> pageByObject(Long objectId, int pageNum, int pageSize);
+
     /** 按ID查询评分记录 */
     UserRating getById(Long ratingId);
 

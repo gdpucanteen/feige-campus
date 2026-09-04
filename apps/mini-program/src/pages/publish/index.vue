@@ -93,6 +93,7 @@ import { ref, reactive, onUnmounted, watch, computed } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { contentApi } from '@/services/api'
+import { BASE_URL } from '@/services/api/core'
 import { useAuthStore } from '@/stores/auth'
 import { useContentModeration } from '@/composables/useContentModeration'
 import { useI18n } from 'vue-i18n'
@@ -361,7 +362,7 @@ const handleSubmit = async () => {
           return
         }
         const uploadRes = await Taro.uploadFile({
-          url: `${process.env.TARO_APP_API || ''}/v1/content/upload`,
+          url: `${BASE_URL}/v1/upload/image`,
           filePath: img,
           name: 'file',
           header: { Authorization: `Bearer ${token}` },
@@ -387,7 +388,7 @@ const handleSubmit = async () => {
         }
         Taro.showLoading({ title: t('上传视频中...') })
         const uploadRes = await Taro.uploadFile({
-          url: `${process.env.TARO_APP_API || ''}/v1/content/upload`,
+          url: `${BASE_URL}/v1/upload/video`,
           filePath: videoFile.value,
           name: 'file',
           header: { Authorization: `Bearer ${token}` },

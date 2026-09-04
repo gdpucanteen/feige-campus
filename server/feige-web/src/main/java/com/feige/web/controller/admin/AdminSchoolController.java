@@ -14,6 +14,8 @@ import org.springframework.web.bind.annotation.*;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 
+import java.util.List;
+
 /**
  * 学校管理控制器 — 管理端 CRUD
  * 路径: /v1/admin/schools
@@ -45,13 +47,22 @@ public class AdminSchoolController {
         } else {
             p = schoolService.page(p);
         }
+        // 安全修复: 管理端列表脱敏 appSecret，避免明文返回
+        if (p.getRecords() != null) {
+            p.getRecords().forEach(s -> s.setAppSecret(maskAppSecret(s.getAppSecret())));
+        }
         return CommonResult.ok(PageResult.from(p));
     }
 
     @Operation(summary = "获取所有学校（不分页）")
     @GetMapping("/all")
     public CommonResult<?> all() {
-        return CommonResult.ok(schoolService.list());
+        List<School> schools = schoolService.list();
+        // 安全修复: 脱敏 appSecret
+        if (schools != null) {
+            schools.forEach(s -> s.setAppSecret(maskAppSecret(s.getAppSecret())));
+        }
+        return CommonResult.ok(schools);
     }
 
     @Operation(summary = "创建学校")
@@ -61,7 +72,10 @@ public class AdminSchoolController {
         if (school.getSchoolName() == null || school.getSchoolName().isBlank()) {
             return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "学校名称不能为空");
         }
+        // 安全修复: 保存前对 appSecret 加密（SchoolServiceImpl.save 已覆写加密逻辑）
         schoolService.save(school);
+        // 返回时脱敏
+        school.setAppSecret(maskAppSecret(school.getAppSecret()));
         log.info("管理员创建学校: {}", school.getSchoolName());
         return CommonResult.ok(school, "创建成功");
     }
@@ -75,6 +89,7 @@ public class AdminSchoolController {
             return CommonResult.fail(ErrorCode.NOT_FOUND, "学校不存在");
         }
         school.setSchoolId(schoolId);
+        // SchoolServiceImpl.updateById 已覆写加密逻辑
         schoolService.updateById(school);
         log.info("管理员更新学校: {} -> {}", schoolId, school.getSchoolName());
         return CommonResult.ok(null, "更新成功");
@@ -91,5 +106,19 @@ public class AdminSchoolController {
         schoolService.removeById(schoolId);
         log.info("管理员删除学校: {} ({})", schoolId, existing.getSchoolName());
         return CommonResult.ok(null, "删除成功");
+    }
+
+    /**
+     * 安全修复: 对 appSecret 进行脱敏处理
+     * 管理端列表/创建返回时，仅显示前4位+****，避免完整密钥泄露
+     */
+    private String maskAppSecret(String appSecret) {
+        if (appSecret == null || appSecret.isEmpty()) {
+            return appSecret;
+        }
+        if (appSecret.length() <= 8) {
+            return "****";
+        }
+        return appSecret.substring(0, 4) + "****" + appSecret.substring(appSecret.length() - 4);
     }
 }

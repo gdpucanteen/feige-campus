@@ -43,15 +43,53 @@ public class AdminAdvertisementController {
 
     @Operation(summary = "新增广告")
     @PostMapping
-    public CommonResult<Advertisement> create(@Valid @RequestBody Advertisement adv) {
+    public CommonResult<Advertisement> create(@Valid @RequestBody AdvDTO dto) {
+        // SEC-ADV-01修复: 使用DTO防止Mass Assignment，id/advState由服务端控制
+        Advertisement adv = new Advertisement();
+        adv.setKind(dto.getKind());
+        adv.setShowPosition(dto.getShowPosition());
+        adv.setImageUrls(dto.getImageUrls());
+        adv.setTitle(dto.getTitle());
+        adv.setContent(dto.getContent());
+        adv.setSchoolId(dto.getSchoolId());
+        adv.setAdvOrder(dto.getAdvOrder() != null ? dto.getAdvOrder() : 0);
+        adv.setIsShow(dto.getIsShow() != null ? dto.getIsShow() : 1);
+        adv.setAdvState(dto.getAdvState() != null ? dto.getAdvState() : 0);
         return CommonResult.ok(operationManagementService.adminCreateAdv(adv), "创建成功");
     }
 
     @Operation(summary = "更新广告")
     @PutMapping("/{advId}")
-    public CommonResult<Void> update(@PathVariable String advId, @Valid @RequestBody Advertisement adv) {
+    public CommonResult<Void> update(@PathVariable String advId, @Valid @RequestBody AdvDTO dto) {
+        // SEC-ADV-01修复: 使用DTO防止Mass Assignment，id由路径参数提供
+        Advertisement adv = new Advertisement();
+        adv.setId(advId);
+        adv.setKind(dto.getKind());
+        adv.setShowPosition(dto.getShowPosition());
+        adv.setImageUrls(dto.getImageUrls());
+        adv.setTitle(dto.getTitle());
+        adv.setContent(dto.getContent());
+        adv.setSchoolId(dto.getSchoolId());
+        adv.setAdvOrder(dto.getAdvOrder() != null ? dto.getAdvOrder() : 0);
+        adv.setIsShow(dto.getIsShow() != null ? dto.getIsShow() : 1);
+        adv.setAdvState(dto.getAdvState() != null ? dto.getAdvState() : 0);
         operationManagementService.adminUpdateAdv(advId, adv);
         return CommonResult.ok(null, "更新成功");
+    }
+
+    // SEC-ADV-01修复: 广告DTO，防止Mass Assignment
+    @lombok.Data
+    public static class AdvDTO {
+        private int kind;
+        private String showPosition;
+        private String imageUrls;
+        @jakarta.validation.constraints.NotBlank(message = "标题不能为空")
+        private String title;
+        private String content;
+        private int schoolId;
+        private Integer advOrder;
+        private Integer isShow;
+        private Integer advState;
     }
 
     @Operation(summary = "删除广告")

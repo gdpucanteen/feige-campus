@@ -13,7 +13,9 @@ import org.springframework.web.bind.annotation.*;
 import jakarta.validation.Valid;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.util.UriComponentsBuilder;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import org.springframework.validation.annotation.Validated;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.annotation.PreDestroy;
 
@@ -21,6 +23,7 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -29,6 +32,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.URI;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.feige.common.security.SecurityUtils;
 
 /**
  * Coze RAG 知识库控制器 — 接入真实Coze API
@@ -39,6 +43,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 @Slf4j
 @RestController
 @RequestMapping("/v1/rag")
+@Validated
 @RequiredArgsConstructor
 @Tag(name = "Coze RAG", description = "知识库管理/RAG聊天")
 public class RagController {
@@ -108,6 +113,7 @@ public class RagController {
             @RequestParam(required = false) String endTime,
             HttpServletRequest request) {
         requireAdmin(request);
+        schoolId = scopedSchoolId(schoolId);
         log.info("RAG知识上传请求: schoolId={}, startTime={}, endTime={}", schoolId, startTime, endTime);
 
         if (cozeToken == null || cozeToken.isEmpty()) {
@@ -152,6 +158,7 @@ public class RagController {
     @PreAuthorize("hasRole('ADMIN')")
     public CommonResult<?> cleanupDataset(@RequestParam(required = false) Integer schoolId, HttpServletRequest request) {
         requireAdmin(request);
+        schoolId = scopedSchoolId(schoolId);
         log.info("RAG dataset清理请求: schoolId={}", schoolId);
 
         if (cozeToken == null || cozeToken.isEmpty()) {
@@ -217,6 +224,7 @@ public class RagController {
             @RequestParam(required = false) Integer schoolId,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize) {
+        schoolId = scopedSchoolId(schoolId);
         log.info("RAG dataset查询: name={}, schoolId={}", name, schoolId);
 
         if (cozeToken == null || cozeToken.isEmpty()) {
@@ -254,7 +262,7 @@ public class RagController {
     // ========== RAG聊天 ==========
 
     @Operation(summary = "RAG聊天流(SSE)")
-    @PostMapping(value = "/chat/stream", produces = "text/event-stream")
+    @PostMapping("/chat/stream")
     public SseEmitter ragChatStream(
             @Valid @RequestBody RagChatRequest req,
             HttpServletRequest request) {
@@ -265,7 +273,7 @@ public class RagController {
             throw new BusinessException(ErrorCode.UNAUTHORIZED);
         }
         String message = req.getMessage();
-        Integer schoolId = req.getSchoolId();
+        Integer schoolId = scopedSchoolId(req.getSchoolId());
         // 修复: 校验消息长度，防止超长消息压垮Coze API
         if (message == null || message.trim().isEmpty()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "消息内容不能为空");
@@ -273,14 +281,17 @@ public class RagController {
         if (message.length() > 2000) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "消息内容过长，请限制在2000字以内");
         }
-        SseEmitter emitter = new SseEmitter(120_000L);
+        // SEC-RAG-01修复: SSE 超时从 120s 调整为 90s（比 Coze API 60s 多 30s 缓冲）
+        // 原 120s 超时远大于 Coze API 60s 超时，Coze 恰在 60s 返回但 SSE 传输慢时客户端可能断开
+        SseEmitter emitter = new SseEmitter(90_000L);
+        AtomicBoolean emitterCompleted = new AtomicBoolean(false);
         log.info("RAG聊天请求: userId={}, schoolId={}", userId, schoolId);
 
         executor.execute(() -> {
             try {
                 if (cozeToken == null || cozeToken.isEmpty() || cozeBotId == null || cozeBotId.isEmpty()) {
                     emitter.send(SseEmitter.event().data("Coze API未配置，请联系管理员"));
-                    emitter.complete();
+                    completeEmitter(emitter, emitterCompleted);
                     return;
                 }
 
@@ -332,16 +343,16 @@ public class RagController {
                     }
                 }
 
-                emitter.complete();
+                completeEmitter(emitter, emitterCompleted);
             } catch (Exception e) {
                 log.error("RAG聊天流异常: userId={}, err={}", userId, e.getMessage(), e);
                 try {
                     // E2修复: 不向用户泄露内部异常信息
                     emitter.send(SseEmitter.event().data("RAG服务暂时不可用，请稍后重试"));
-                    emitter.complete();
+                    completeEmitter(emitter, emitterCompleted);
                 } catch (Exception ignored) {
                     // 历史问题修复: 用 complete() 代替 completeWithError(e)，不向客户端泄露堆栈
-                    emitter.complete();
+                    completeEmitter(emitter, emitterCompleted);
                 }
             }
         });
@@ -349,14 +360,27 @@ public class RagController {
         return emitter;
     }
 
+    /** Complete an SSE emitter at most once across normal and error paths. */
+    private void completeEmitter(SseEmitter emitter, AtomicBoolean completed) {
+        if (!completed.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            emitter.complete();
+        } catch (IllegalStateException e) {
+            log.debug("SSE emitter已完成或客户端已断开: {}", e.getMessage());
+        }
+    }
+
     @Operation(summary = "RAG学校配置")
     @GetMapping("/school-config")
     public CommonResult<?> getSchoolConfig(@RequestParam Integer schoolId) {
+        schoolId = scopedSchoolId(schoolId);
         Map<String, Object> config = new HashMap<>();
+        // SEC-RAG-03修复: 移除 apiBaseUrl 返回值，避免暴露内部 Coze API 地址
         config.put("schoolId", schoolId);
         config.put("enabled", cozeToken != null && !cozeToken.isEmpty());
         config.put("botId", cozeBotId);
-        config.put("apiBaseUrl", cozeBaseUrl);
         return CommonResult.ok(config);
     }
 
@@ -364,11 +388,14 @@ public class RagController {
     @PostMapping("/document/upload")
     @PreAuthorize("hasRole('ADMIN')")
     public CommonResult<?> uploadDocument(
-            @RequestParam String datasetId,
-            @RequestParam String documentName,
-            @RequestBody String content,
+            @RequestParam @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 128) String datasetId,
+            @RequestParam @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 255) String documentName,
+            @Valid @RequestBody @jakarta.validation.constraints.NotNull @jakarta.validation.constraints.Size(max = 5 * 1024 * 1024) String content,
             HttpServletRequest request) {
         requireAdmin(request);
+        if (!datasetId.matches("[A-Za-z0-9_-]+")) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "datasetId格式不合法");
+        }
         log.info("RAG文档上传: datasetId={}, docName={}", datasetId, documentName);
 
         if (cozeToken == null || cozeToken.isEmpty()) {
@@ -384,8 +411,12 @@ public class RagController {
                     "source_info", Map.of("content", content)
             )));
 
+            URI documentUri = UriComponentsBuilder.fromUriString(cozeBaseUrl)
+                    .pathSegment("v1", "datasets", datasetId, "documents")
+                    .build()
+                    .toUri();
             ResponseEntity<Map> resp = sharedRestClient.post()
-                    .uri(cozeBaseUrl + "/v1/datasets/" + datasetId + "/documents")
+                    .uri(documentUri)
                     .header("Authorization", "Bearer " + cozeToken)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(req)
@@ -410,6 +441,11 @@ public class RagController {
         }
     }
 
+    private Integer scopedSchoolId(Integer requested) {
+        Long current = SecurityUtils.getCurrentSchoolId();
+        if (current != null) return current.intValue();
+        return requested;
+    }
     // ========== DTO ==========
 
     @lombok.Data

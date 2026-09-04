@@ -18,7 +18,9 @@ BEGIN
         -- 检查列是否已存在
         IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS 
             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bbs_user' AND COLUMN_NAME = 'phoneHash') THEN
-            ALTER TABLE bbs_user ADD COLUMN phoneHash VARCHAR(128) DEFAULT NULL COMMENT '手机号HMAC-SHA256哈希' AFTER phone;
+-- P3-9修复: phoneHash 从 VARCHAR(128) 缩小到 VARCHAR(64)。
+-- HMAC-SHA256 的 Base64 编码固定 44 字符，VARCHAR(64) 足够且节省索引空间。
+ALTER TABLE bbs_user ADD COLUMN phoneHash VARCHAR(64) DEFAULT NULL COMMENT '手机号HMAC-SHA256哈希' AFTER phone;
             SELECT 'phoneHash column added' AS info;
         ELSE
             SELECT 'phoneHash column already exists' AS info;
@@ -42,10 +44,19 @@ BEGIN
         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bbs_user') THEN
         IF NOT EXISTS (SELECT 1 FROM information_schema.COLUMNS 
             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bbs_user' AND COLUMN_NAME = 'schoolId') THEN
+-- P3-10修复: 添加 CHECK 约束确保 schoolId >= 0，防止负值跨校数据泄露
             ALTER TABLE bbs_user ADD COLUMN schoolId INT DEFAULT 0 COMMENT '学校ID' AFTER scores;
             SELECT 'schoolId column added' AS info;
         ELSE
             SELECT 'schoolId column already exists' AS info;
+        END IF;
+        -- P3-10修复: 添加 CHECK 约束确保 schoolId >= 0
+        IF NOT EXISTS (SELECT 1 FROM information_schema.TABLE_CONSTRAINTS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bbs_user' AND CONSTRAINT_NAME = 'chk_school_id_nonneg') THEN
+            ALTER TABLE bbs_user ADD CONSTRAINT chk_school_id_nonneg CHECK (schoolId >= 0);
+            SELECT 'schoolId CHECK constraint added' AS info;
+        ELSE
+            SELECT 'schoolId CHECK constraint already exists' AS info;
         END IF;
     ELSE
         SELECT 'bbs_user table not found, skipping (Flyway will create it)' AS info;

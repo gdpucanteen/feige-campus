@@ -220,7 +220,7 @@
       <div
         v-for="(child, i) in parsedChildren"
         :key="i"
-        :style="{ background: child.bgColor, padding: '12px 16px', borderRadius: '6px', fontSize: '13px', flex: 1, textAlign: 'center' }"
+        :style="flexChildStyle(child)"
       >
         {{ child.text }}
       </div>
@@ -277,15 +277,15 @@
             <div style="width:28px;height:28px;border-radius:50%;background:#4f46e5;display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px">
               U
             </div>
-            <span style="font-size:13px;color:#666">用户{{ i }}</span>
+            <span style="font-size:13px;color:#666">{{ t('用户') }}{{ i }}</span>
           </div>
           <div style="display:flex;gap:8px">
             <div style="flex:1">
               <div style="font-size:14px;font-weight:600;margin-bottom:4px">
-                示例帖子标题 {{ i }}
+                {{ t('示例帖子标题') }} {{ i }}
               </div>
               <div style="font-size:12px;color:#999;line-height:1.5">
-                这是帖子的摘要内容，支持多行文字展示...
+                {{ t('这是帖子的摘要内容，支持多行文字展示...') }}
               </div>
             </div>
             <div
@@ -445,7 +445,7 @@
         >
           U{{ i }}
         </div>
-        <span style="flex:1;font-size:14px">用户{{ i }}</span>
+        <span style="flex:1;font-size:14px">{{ t('用户') }}{{ i }}</span>
         <span
           v-if="data.showScore"
           style="font-size:13px;color:#4f46e5;font-weight:600"
@@ -813,15 +813,16 @@
       </div>
     </div>
 
-    <!-- 二维码展示 -->
+    <!-- 二维码展示 (#134修复: 集成 qrcode 库生成真实二维码) -->
     <div
       v-else-if="type === 'qrcode-display'"
       :style="{ background:data.bgColor||'#fff', borderRadius:(data.borderRadius||16)+'px', padding:(data.paddingTop||24)+'px 20px', textAlign:'center' }"
     >
       <div v-if="data.showTitle" style="font-size:16px;font-weight:700;color:#333;margin-bottom:4px">{{ data.title }}</div>
       <div v-if="data.showDesc" style="font-size:13px;color:#999;margin-bottom:16px">{{ data.desc }}</div>
-      <div :style="{ width:(data.qrSize||160)+'px', height:(data.qrSize||160)+'px', margin:'0 auto', background:'#f5f5f5', borderRadius:'12px', display:'flex', alignItems:'center', justifyContent:'center', border:'1px solid #e8e8e8' }">
-        <span style="font-size:48px;color:#999">📋</span>
+      <div :style="{ width:(data.qrSize||160)+'px', height:(data.qrSize||160)+'px', margin:'0 auto', background:'#f5f5f5', borderRadius:'12px', display:'flex', alignItems:'center', justifyContent:'center', border:'1px solid #e8e8e8', overflow:'hidden' }">
+        <img v-if="qrCodeDataUrl" :src="qrCodeDataUrl" :style="{ width:(data.qrSize||160)+'px', height:(data.qrSize||160)+'px' }" alt="QR Code">
+        <span v-else style="font-size:48px;color:#999">📋</span>
       </div>
     </div>
 
@@ -844,8 +845,8 @@
           </div>
           <div style="font-size:14px;margin-top:6px">代取快递 / 代买奶茶</div>
           <div style="display:flex;justify-content:space-between;margin-top:8px">
-            <span style="font-size:12px;color:#999">👤 用户{{ i }}</span>
-            <span style="font-size:15px;color:#ff4d4f;font-weight:bold">¥{{ i * 5 + 3 }}</span>
+        <span style="font-size:12px;color:#999">👤 {{ t('用户') }}{{ i }}</span>
+        <span style="font-size:15px;color:#ff4d4f;font-weight:bold">¥{{ i * 5 + 3 }}</span>
           </div>
         </div>
       </div>
@@ -967,7 +968,7 @@
           <div style="font-size:16px;font-weight:600">¥200.00</div>
         </div>
         <div style="margin-left:auto">
-          <div style="background:rgba(255,255,255,0.2);border-radius:20px;padding:6px 16px;font-size:13px;font-weight:600;cursor:pointer">提现 →</div>
+        {{ t('提现') }} →
         </div>
       </div>
     </div>
@@ -988,7 +989,7 @@
           :style="{ width:'36px',height:'36px',borderRadius:'50%',display:'flex',alignItems:'center',justifyContent:'center',fontSize:'12px',fontWeight:'600', background: i <= 3 ? (data.accentColor || '#10b981') : '#f0f0f0', color: i <= 3 ? '#fff' : '#999' }"
         >{{ i <= 3 ? '✓' : i }}</div>
       </div>
-      <div style="text-align:center;margin-top:12px;font-size:12px;color:#999">签到 7 天可获得额外奖励</div>
+      <div style="text-align:center;margin-top:12px;font-size:12px;color:#999">{{ t('签到 7 天可获得额外奖励') }}</div>
     </div>
 
     <!-- 七日情侣入口 -->
@@ -1000,7 +1001,7 @@
       <div style="font-size:18px;font-weight:700;color:#333">{{ data.title || '七日情侣' }}</div>
       <div style="font-size:13px;color:#999;margin-top:4px">{{ data.desc || '匹配你的专属缘分' }}</div>
       <div :style="{ background: data.accentColor || '#ec4899', color: '#fff', borderRadius: '20px', padding: '8px 24px', fontSize: '14px', fontWeight: '600', display: 'inline-block', marginTop: '12px' }">
-        立即匹配 →
+        {{ t('立即匹配') }} →
       </div>
     </div>
 
@@ -1029,8 +1030,8 @@
       v-else-if="type === 'invite-poster'"
       :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px', padding: '20px', textAlign: 'center' }"
     >
-      <div style="font-size:18px;font-weight:700;margin-bottom:8px">邀好友 赚积分</div>
-      <div style="font-size:13px;color:#999;margin-bottom:16px">每邀请一位好友注册，双方各得 500 积分</div>
+      <div style="font-size:18px;font-weight:700;margin-bottom:8px">{{ t('邀好友 赚积分') }}</div>
+      <div style="font-size:13px;color:#999;margin-bottom:16px">{{ t('每邀请一位好友注册，双方各得 500 积分') }}</div>
       <div v-if="data.showQrcode" style="width:120px;height:120px;margin:0 auto;background:#f5f5f5;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:36px;color:#999;border:1px solid #e8e8e8">
         📱
       </div>
@@ -1107,7 +1108,7 @@
         <div style="font-size:13px;color:#999;margin-top:2px">{{ data.desc || '智能问答，随时为你服务' }}</div>
       </div>
       <div :style="{ background: data.accentColor || '#6366f1', color: '#fff', borderRadius: '20px', padding: '8px 20px', fontSize: '13px', fontWeight: '600', flexShrink: 0 }">
-        开始对话 →
+        {{ t('开始对话') }} →
       </div>
     </div>
 
@@ -1193,7 +1194,7 @@
           <div style="font-size:12px;color:#999;margin-top:2px">校园歌手大赛 / 社团招新 / 志愿活动</div>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
             <span style="font-size:12px;color:#4f46e5">已报名 {{ i * 15 }} 人</span>
-            <div style="background:#4f46e5;color:#fff;border-radius:16px;padding:4px 16px;font-size:12px;font-weight:600">立即报名</div>
+        {{ t('立即报名') }}
           </div>
         </div>
       </div>
@@ -1212,7 +1213,8 @@
 <script setup lang="ts">
 import { computed, ref, onUnmounted, watch, type CSSProperties } from 'vue'
 import type { TableRecord } from '@/api'
-import DOMPurify from 'dompurify'
+import { sanitizeHtml } from './renderers/shared'
+import QRCode from 'qrcode'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -1293,15 +1295,9 @@ const handleCarouselIndicator = (i: number) => {
   startCarousel()
 }
 
-// XSS防护: 对所有 v-html 内容进行 DOMPurify 净化
-const sanitizedHtml = computed(() => {
-  const raw = data.html || ''
-  return DOMPurify.sanitize(raw, {
-    ALLOWED_TAGS: ['p', 'br', 'b', 'i', 'strong', 'em', 'u', 's', 'a', 'img', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'code', 'pre', 'span', 'div', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'hr'],
-    ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'style', 'class', 'target', 'width', 'height'],
-    ALLOW_DATA_ATTR: false,
-  })
-})
+// XSS防护: 统一使用 shared.ts 的 sanitizeHtml 净化函数
+// S6修复: 移除 style 属性白名单，防止 CSS expression / background:url(javascript:) 绕过
+const sanitizedHtml = computed(() => sanitizeHtml(data.html))
 
 // 修复 A1: 运算符优先级BUG — 原代码 (data.limit||10 > 5 ? 5 : data.limit) 因优先级错误
 // 实际执行为 data.limit || (10 > 5 ? 5 : data.limit)，导致 limit 为 truthy 时始终返回 limit
@@ -1356,6 +1352,46 @@ const parsedTags = computed(() => parseJson(data.tags))
 const parsedList = parseJson as (val: unknown) => TableRecord[]
 
 // ==================== 新组件计算属性 ====================
+
+// #134修复: 使用 qrcode 库生成真实二维码
+const qrCodeDataUrl = ref('')
+const generateQrCode = async () => {
+  if (type !== 'qrcode-display') return
+  const content = String(data.qrContent || '')
+  if (!content) { qrCodeDataUrl.value = ''; return }
+  try {
+    const size = Number(data.qrSize) || 160
+    qrCodeDataUrl.value = await QRCode.toDataURL(content, { width: size, margin: 1 })
+  } catch {
+    qrCodeDataUrl.value = ''
+  }
+}
+watch(() => [type, data.qrContent, data.qrSize], generateQrCode, { immediate: true })
+
+// #133修复: flex 子元素支持 flex/width/height/align 属性
+const flexChildStyle = (child: TableRecord): CSSProperties => {
+  const flexVal = Number(child.flex) || 0
+  const style: CSSProperties = {
+    background: String(child.bgColor || ''),
+    padding: '12px 16px',
+    borderRadius: '6px',
+    fontSize: '13px',
+    textAlign: 'center',
+  }
+  if (flexVal > 0) {
+    style.flex = flexVal
+  } else {
+    style.flex = '0 0 auto'
+    const w = Number(child.width)
+    if (w > 0) style.width = w + 'px'
+  }
+  const h = Number(child.height)
+  if (h > 0) style.height = h + 'px'
+  if (child.align) {
+    style.alignSelf = String(child.align) as CSSProperties['alignSelf']
+  }
+  return style
+}
 
 const weatherStyle = computed(() => {
   const isGradient = data.variant === 'glass' || data.variant === 'detailed'

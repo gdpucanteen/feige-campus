@@ -43,6 +43,8 @@ public class SmartCustomerService {
 
     private static final String FAQ_KNOWLEDGE_KEY = "feige:ai:faq:";   // Redis Hash: keyword → answer
     private static final String TICKET_KEY = "feige:ticket:list";       // Redis List: ticket IDs
+    // SVC-AI-CS-01: 复用 ObjectMapper 实例
+    private static final com.fasterxml.jackson.databind.ObjectMapper JSON_MAPPER = new com.fasterxml.jackson.databind.ObjectMapper();
 
     /**
      * 意图枚举
@@ -113,8 +115,25 @@ public class SmartCustomerService {
     private CustomerServiceResponse handleFAQ(String message) {
         // 从 Redis Hash 中匹配 FAQ
         try {
-            // 遍历 FAQ 关键词, 查找匹配的回答
-            // FAQ_KNOWLEDGE_KEY 是一个 Hash, key=keyword, value=answer
+            // SVC-AI-CS-02修复: 从 Redis Hash 获取所有 key，不再硬编码关键词列表
+            // 这样管理员可以在后台动态添加 FAQ 关键词而无需修改代码
+            java.util.Set<Object> faqKeys = redisTemplate.opsForHash().keys(FAQ_KNOWLEDGE_KEY);
+            if (faqKeys != null && !faqKeys.isEmpty()) {
+                for (Object keyObj : faqKeys) {
+                    String keyword = keyObj.toString();
+                    if (message.contains(keyword)) {
+                        Object answer = redisTemplate.opsForHash().get(FAQ_KNOWLEDGE_KEY, keyword);
+                        if (answer != null) {
+                            return CustomerServiceResponse.builder()
+                                .intent(Intent.FAQ)
+                                .reply(answer.toString())
+                                .needHuman(false)
+                                .build();
+                        }
+                    }
+                }
+            }
+            // 降级: 如果 Redis 无 FAQ 数据，使用硬编码默认关键词
             for (String keyword : new String[]{"注册", "密码", "积分", "签到", "提现", "充值", "发帖", "评论"}) {
                 if (message.contains(keyword)) {
                     Object answer = redisTemplate.opsForHash().get(FAQ_KNOWLEDGE_KEY, keyword);
@@ -143,29 +162,19 @@ public class SmartCustomerService {
      * 订单查询: 查询用户最近订单状态
      */
     private CustomerServiceResponse handleOrderQuery(Long userId, String message) {
-        try {
-            // 查询用户最近的跑腿订单
-            LambdaQueryWrapper<ErrandOrder> wrapper = new LambdaQueryWrapper<>();
-            wrapper.eq(ErrandOrder::getPublisherId, String.valueOf(userId))
-                   .orderByDesc(ErrandOrder::getCreateTime)
-                   .last("LIMIT 1");
-
-            ErrandOrder latestOrder = errandOrderService.getOne(wrapper, false);
-
-            if (latestOrder != null) {
-                String statusText = mapErrandStatus(latestOrder.getOrderState());
-                String reply = String.format(
-                    "您最近的跑腿订单 (编号: %s) 当前状态: %s。",
-                    latestOrder.getOrderCode(), statusText
-                );
-                return CustomerServiceResponse.builder()
-                    .intent(Intent.ORDER_QUERY)
-                    .reply(reply)
-                    .needHuman(false)
-                    .build();
-            }
-        } catch (Exception e) {
-            log.warn("订单查询失败: userId={} | error={}", userId, e.getMessage());
+        // SVC-AI-CS-04修复: 提取通用查询逻辑，与 handleErrandTracking 复用
+        ErrandOrder latestOrder = queryLatestErrandOrder(userId);
+        if (latestOrder != null) {
+            String statusText = mapErrandStatus(latestOrder.getOrderState());
+            String reply = String.format(
+                "您最近的跑腿订单 (编号: %s) 当前状态: %s。",
+                latestOrder.getOrderCode(), statusText
+            );
+            return CustomerServiceResponse.builder()
+                .intent(Intent.ORDER_QUERY)
+                .reply(reply)
+                .needHuman(false)
+                .build();
         }
 
         return CustomerServiceResponse.builder()
@@ -186,7 +195,15 @@ public class SmartCustomerService {
         // 创建工单 (写入 Redis List)
         try {
             String ticketId = "T" + System.currentTimeMillis();
-            String ticketData = String.format("%s|%d|%d|%s", ticketId, userId, priority, message);
+            // SVC-AI-CS-01 修复: 使用 JSON 序列化替代 | 分隔符，防止消息含 | 导致解析错乱
+            String ticketData = JSON_MAPPER.writeValueAsString(
+                    new java.util.LinkedHashMap<String, Object>() {{
+                        put("ticketId", ticketId);
+                        put("userId", userId);
+                        put("priority", priority);
+                        put("message", message);
+                    }}
+            );
             redisTemplate.opsForList().leftPush(TICKET_KEY, ticketData);
             log.info("工单已创建: ticketId={} userId={} priority={}", ticketId, userId, priority);
         } catch (Exception e) {
@@ -205,30 +222,20 @@ public class SmartCustomerService {
      * 跑腿追踪
      */
     private CustomerServiceResponse handleErrandTracking(Long userId, String message) {
-        try {
-            // 查询用户最近的跑腿订单状态
-            LambdaQueryWrapper<ErrandOrder> wrapper = new LambdaQueryWrapper<>();
-            wrapper.eq(ErrandOrder::getPublisherId, String.valueOf(userId))
-                   .orderByDesc(ErrandOrder::getCreateTime)
-                   .last("LIMIT 1");
-
-            ErrandOrder latestOrder = errandOrderService.getOne(wrapper, false);
-
-            if (latestOrder != null) {
-                String statusText = mapErrandStatus(latestOrder.getOrderState());
-                String reply = String.format(
-                    "您的跑腿订单 (编号: %s) 状态: %s。%s",
-                    latestOrder.getOrderCode(), statusText,
-                    getStatusFollowUp(latestOrder.getOrderState())
-                );
-                return CustomerServiceResponse.builder()
-                    .intent(Intent.ERRAND_TRACKING)
-                    .reply(reply)
-                    .needHuman(false)
-                    .build();
-            }
-        } catch (Exception e) {
-            log.warn("跑腿追踪查询失败: userId={} | error={}", userId, e.getMessage());
+        // SVC-AI-CS-04修复: 复用通用查询逻辑
+        ErrandOrder latestOrder = queryLatestErrandOrder(userId);
+        if (latestOrder != null) {
+            String statusText = mapErrandStatus(latestOrder.getOrderState());
+            String reply = String.format(
+                "您的跑腿订单 (编号: %s) 状态: %s。%s",
+                latestOrder.getOrderCode(), statusText,
+                getStatusFollowUp(latestOrder.getOrderState())
+            );
+            return CustomerServiceResponse.builder()
+                .intent(Intent.ERRAND_TRACKING)
+                .reply(reply)
+                .needHuman(false)
+                .build();
         }
 
         return CustomerServiceResponse.builder()
@@ -236,6 +243,22 @@ public class SmartCustomerService {
             .reply("未找到您的跑腿订单。如需帮助，请提供订单号。")
             .needHuman(false)
             .build();
+    }
+
+    /**
+     * SVC-AI-CS-04修复: 提取通用的“查询用户最近跑腿订单”逻辑，消除 handleOrderQuery 和 handleErrandTracking 的代码重复
+     */
+    private ErrandOrder queryLatestErrandOrder(Long userId) {
+        try {
+            LambdaQueryWrapper<ErrandOrder> wrapper = new LambdaQueryWrapper<>();
+            wrapper.eq(ErrandOrder::getPublisherId, String.valueOf(userId))
+                   .orderByDesc(ErrandOrder::getCreateTime)
+                   .last("LIMIT 1");
+            return errandOrderService.getOne(wrapper, false);
+        } catch (Exception e) {
+            log.warn("查询用户最近跑腿订单失败: userId={} | error={}", userId, e.getMessage());
+            return null;
+        }
     }
 
     /**

@@ -51,8 +51,11 @@ public class CacheConfig {
     @Bean
     public RedisCacheManager cacheManager(RedisConnectionFactory factory) {
         RedisCacheConfiguration config = RedisCacheConfiguration.defaultCacheConfig()
-                .entryTtl(Duration.ofHours(CACHE_TTL_HOURS))
-                .disableCachingNullValues();
+                .entryTtl(Duration.ofHours(CACHE_TTL_HOURS));
+        // SEC-CACHE-01修复: 移除 disableCachingNullValues()，
+        // 改为配合 @Cacheable(unless = "#result == null") 在方法层面控制 null 缓存。
+        // disableCachingNullValues 会导致 @Cacheable 方法返回 null 时抛异常，
+        // 调用方忘记处理异常会导致 NPE。
 
         return RedisCacheManager.builder(factory)
                 .cacheDefaults(config)

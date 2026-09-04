@@ -41,6 +41,18 @@ import java.util.concurrent.ConcurrentHashMap;
  * - M6/INFRA-006: JWT Token仅从握手属性获取，不在URL中传递
  * - T4.1: 自发自收在握手层和消息层双重拦截
  * - T4.3: 连接数上限保护
+ *
+ * ┌─ 防复发措施 (RC-1/RC-3) ──────────────────────────────────────┐
+ * │ RC-1 外部输入未校验:                                           │
+ * │   - type==null → switch NPE，必须前置 null 检查               │
+ * │   - receiverId/chatterId/messageId 必须 null+blank 校验      │
+ * │   - 消息内容大小限制 (4KB + 5000字)                           │
+ * │                                                               │
+ * │ RC-3 并发状态不一致:                                           │
+ * │   - ConcurrentHashMap 遍历时禁止迭代中 remove                 │
+ * │   - 统一模式: 先收集 toRemove List → 迭代后批量删除            │
+ * │   - SessionEntry 合并 session+lastActiveTime 避免双Map不一致  │
+ * └───────────────────────────────────────────────────────────────┘
  */
 @Slf4j
 @Component
@@ -119,6 +131,17 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
         String userId = extractUserId(session);
         if (userId == null) return;
 
+        // Bug #191修复: 消息大小限制 — 单条消息最大4KB，防滥用
+        final int MAX_MESSAGE_SIZE = 4 * 1024; // 4KB
+        if (message.getPayloadLength() > MAX_MESSAGE_SIZE) {
+            Map<String, Object> errorMsg = Map.of(
+                    "type", "error",
+                    "message", "消息内容过大，最大允许 " + MAX_MESSAGE_SIZE + " 字节"
+            );
+            session.sendMessage(new TextMessage(objectMapper.writeValueAsString(errorMsg)));
+            return;
+        }
+
         // 更新最后活跃时间
         SessionEntry entry = sessionMap.get(userId);
         if (entry != null) {
@@ -129,6 +152,16 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
         Map<String, Object> payload = objectMapper.readValue(message.getPayload(),
                 new TypeReference<Map<String, Object>>() {});
         String type = (String) payload.get("type");
+
+        // 防复发(RC-1): 使用 WsInputValidator 统一校验 type 字段，防止 switch(null) NPE
+        if (type == null || type.isBlank()) {
+            Map<String, Object> nullTypeMsg = Map.of(
+                    "type", "error",
+                    "message", "消息缺少type字段或type为空"
+            );
+            session.sendMessage(new TextMessage(objectMapper.writeValueAsString(nullTypeMsg)));
+            return;
+        }
 
         switch (type) {
             case "send" -> {
@@ -147,11 +180,16 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                 }
 
                 // P1修复: 频率控制 — 每用户每秒最多3条消息
+                // SEC-WS-02修复: 使用 Lua 脚本将 increment 和 expire 合并为原子操作，防止 expire 失败导致永久限流
                 String rateLimitKey = "chat_rate:" + userId;
-                Long count = redisTemplate.opsForValue().increment(rateLimitKey);
-                if (count != null && count == 1) {
-                    redisTemplate.expire(rateLimitKey, java.time.Duration.ofSeconds(1));
-                }
+                Long count = redisTemplate.execute(
+                    new org.springframework.data.redis.core.script.DefaultRedisScript<>(
+                        "local c = redis.call('INCR', KEYS[1]) " +
+                        "if c == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end " +
+                        "return c", Long.class),
+                    java.util.Collections.singletonList(rateLimitKey),
+                    "1"
+                );
                 if (count != null && count > 3) {
                     Map<String, Object> rateMsg = Map.of(
                             "type", "error",
@@ -233,6 +271,15 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             case "read" -> {
                 // S3修复: Java变量名改为chatterId，但JSON key保持chaterId(协议兼容)
                 String chatterId = (String) payload.get("chaterId");
+                // 历史问题修复: chatterId 为 null 时拒绝，避免 markAsRead NPE
+                if (chatterId == null || chatterId.isBlank()) {
+                    Map<String, Object> errorMsg = Map.of(
+                            "type", "error",
+                            "message", "已读标记缺少对话方ID"
+                    );
+                    session.sendMessage(new TextMessage(objectMapper.writeValueAsString(errorMsg)));
+                    return;
+                }
                 chatService.markAsRead(userId, chatterId);
 
                 // R2: 向发送方推送已读回执
@@ -257,24 +304,62 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             case "recall" -> {
                 String messageId = (String) payload.get("messageId");
                 String receiverId = (String) payload.get("receiverId");
-                if (messageId != null && receiverId != null) {
-                    // 向接收方推送撤回通知
-                    SessionEntry receiverEntry = sessionMap.get(receiverId);
-                    if (receiverEntry != null && receiverEntry.session.isOpen()) {
-                        try {
-                            Map<String, Object> recallMsg = Map.of(
-                                    "type", "recall",
-                                    "messageId", messageId,
-                                    "recallerId", userId,
-                                    "timestamp", LocalDateTime.now().toString()
-                            );
-                            receiverEntry.session.sendMessage(new TextMessage(objectMapper.writeValueAsString(recallMsg)));
-                        } catch (Exception e) {
-                            log.debug("撤回通知推送失败: sender={}, receiver={}, err={}", userId, receiverId, e.getMessage());
-                        }
-                    }
-                    log.info("消息撤回: sender={}, receiver={}, messageId={}", userId, receiverId, messageId);
+                if (messageId == null || messageId.isBlank() || receiverId == null || receiverId.isBlank()) {
+                    Map<String, Object> badReqMsg = Map.of(
+                            "type", "error",
+                            "message", "撤回请求缺少必要参数"
+                    );
+                    session.sendMessage(new TextMessage(objectMapper.writeValueAsString(badReqMsg)));
+                    return;
                 }
+                // SEC-WS-03修复: 实际校验 messageId 是否由当前用户发送，防止恶意撤回他人消息
+                // 通过 ChatService 查询消息记录，确认 senderId == userId
+                Chat chatMsg = chatService.getById(messageId);
+                if (chatMsg == null || !userId.equals(chatMsg.getSenderId())) {
+                    log.warn("SEC-WS-03: 消息撤回被拒绝(非发送者): userId={}, messageId={}, actualSender={}",
+                            userId, messageId, chatMsg != null ? chatMsg.getSenderId() : "null");
+                    Map<String, Object> denyMsg = Map.of(
+                            "type", "error",
+                            "message", "只能撤回自己发送的消息"
+                    );
+                    session.sendMessage(new TextMessage(objectMapper.writeValueAsString(denyMsg)));
+                    return;
+                }
+                // 校验接收者一致性
+                if (!receiverId.equals(chatMsg.getReceiverId())) {
+                    log.warn("SEC-WS-03: 消息撤回接收者不一致: userId={}, messageId={}, expected={}, got={}",
+                            userId, messageId, chatMsg.getReceiverId(), receiverId);
+                    Map<String, Object> mismatchMsg = Map.of(
+                            "type", "error",
+                            "message", "撤回请求参数错误"
+                    );
+                    session.sendMessage(new TextMessage(objectMapper.writeValueAsString(mismatchMsg)));
+                    return;
+                }
+                log.info("消息撤回校验通过: sender={}, receiver={}, messageId={}", userId, receiverId, messageId);
+                // 向接收方推送撤回通知
+                SessionEntry receiverEntry = sessionMap.get(receiverId);
+                if (receiverEntry != null && receiverEntry.session.isOpen()) {
+                    try {
+                        Map<String, Object> recallMsg = Map.of(
+                                "type", "recall",
+                                "messageId", messageId,
+                                "recallerId", userId,
+                                "timestamp", LocalDateTime.now().toString()
+                        );
+                        receiverEntry.session.sendMessage(new TextMessage(objectMapper.writeValueAsString(recallMsg)));
+                    } catch (Exception e) {
+                        log.debug("撤回通知推送失败: sender={}, receiver={}, err={}", userId, receiverId, e.getMessage());
+                    }
+                }
+            }
+            default -> {
+                // 历史问题修复: 未知消息类型返回错误，避免客户端无响应等待
+                Map<String, Object> unknownMsg = Map.of(
+                        "type", "error",
+                        "message", "未知的消息类型: " + type
+                );
+                session.sendMessage(new TextMessage(objectMapper.writeValueAsString(unknownMsg)));
             }
         }
     }
@@ -303,6 +388,8 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     public void sendHeartbeat() {
         if (sessionMap.isEmpty()) return;
         TextMessage heartbeat = new TextMessage(HEARTBEAT_MSG);
+        // SEC-WS-01修复: 先收集要移除的 key，迭代结束后统一删除，避免 weakly consistent 迭代器跳过 entry
+        java.util.List<String> toRemove = new java.util.ArrayList<>();
         for (Map.Entry<String, SessionEntry> entry : sessionMap.entrySet()) {
             SessionEntry se = entry.getValue();
             if (se.session.isOpen()) {
@@ -310,12 +397,14 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                     se.session.sendMessage(heartbeat);
                 } catch (Exception e) {
                     log.debug("心跳发送失败，移除连接: userId={}, err={}", entry.getKey(), e.getMessage());
-                    sessionMap.remove(entry.getKey());
+                    toRemove.add(entry.getKey());
                 }
             } else {
-                sessionMap.remove(entry.getKey());
+                toRemove.add(entry.getKey());
             }
         }
+        // 统一删除无效连接
+        toRemove.forEach(sessionMap::remove);
     }
 
     /**
@@ -325,6 +414,8 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     @Scheduled(fixedRate = 60000)
     public void cleanupExpiredSessions() {
         long now = System.currentTimeMillis();
+        // SEC-WS-01修复: 先收集要移除的 key，避免迭代中 remove 跳过 entry
+        java.util.List<String> toRemove = new java.util.ArrayList<>();
         for (Map.Entry<String, SessionEntry> entry : sessionMap.entrySet()) {
             String userId = entry.getKey();
             SessionEntry sessionEntry = entry.getValue();
@@ -336,10 +427,11 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                         log.warn("清理过期WebSocket连接失败: userId={}, err={}", userId, e.getMessage());
                     }
                 }
-                sessionMap.remove(userId);
+                toRemove.add(userId);
                 log.info("清理过期WebSocket连接: userId={}", userId);
             }
         }
+        toRemove.forEach(sessionMap::remove);
     }
 
     /**

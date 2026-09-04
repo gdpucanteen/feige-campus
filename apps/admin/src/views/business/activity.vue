@@ -1,4 +1,122 @@
-﻿<template>
+<script setup lang="ts">
+import { ref, computed, onMounted } from 'vue'
+import { Refresh } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { activityApi } from '@/api'
+import type { TableRecord } from '@/api'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+const loading = ref(false)
+const tableData = ref<TableRecord[]>([])
+const page = ref(1)
+const pageSize = ref(20)
+const total = ref(0)
+const filterState = ref<number>(-1)
+
+const detailDialog = ref(false)
+const detailData = ref<TableRecord>({})
+const participantDialog = ref(false)
+const participantList = ref<TableRecord[]>([])
+// ADMIN-ACTIVITY-01修复: 前端分页控制
+const participantPage = ref(1)
+const participantPageSize = ref(10)
+const participantTotal = computed(() => participantList.value.length)
+const pagedParticipantList = computed(() => {
+  const start = (participantPage.value - 1) * participantPageSize.value
+  return participantList.value.slice(start, start + participantPageSize.value)
+})
+const onParticipantSizeChange = () => { participantPage.value = 1 }
+
+const stateText = (state: unknown): string => {
+  const s = Number(state)
+  const map: Record<number, string> = { 0: t('进行中'), 1: t('已结束'), 2: t('已取消') }
+  return map[s] ?? t('未知')
+}
+const stateTagType = (state: unknown): 'success' | 'warning' | 'info' | 'danger' => {
+  const s = Number(state)
+  const map: Record<number, 'success' | 'warning' | 'info' | 'danger'> = { 0: 'success', 1: 'info', 2: 'danger' }
+  return map[s] ?? 'info'
+}
+const kindText = (kind: unknown): string => {
+  const k = Number(kind)
+  const map: Record<number, string> = { 0: t('报名活动'), 1: t('打卡活动'), 99: t('公告') }
+  return map[k] ?? t('其他')
+}
+const kindTagType = (kind: unknown): 'success' | 'warning' | 'info' => {
+  const k = Number(kind)
+  const map: Record<number, 'success' | 'warning' | 'info'> = { 0: 'success', 1: 'warning' }
+  return map[k] ?? 'info'
+}
+
+// P1修复: 筛选/页大小变化时重置到第一页
+const handleFilter = () => { page.value = 1; loadData() }
+
+const loadData = async () => {
+  loading.value = true
+  try {
+    const res = await activityApi.adminList({
+      state: filterState.value >= 0 ? filterState.value : undefined,
+      page: page.value,
+      pageSize: pageSize.value,
+    }) as TableRecord
+    const data = res as TableRecord
+    tableData.value = data?.list || (Array.isArray(res) ? res as TableRecord[] : [])
+    total.value = data?.total || tableData.value.length
+  } catch {
+    ElMessage.error(t('加载失败'))
+    tableData.value = []
+  } finally {
+    loading.value = false
+  }
+}
+
+const viewDetail = async (row: TableRecord) => {
+  try {
+    const res = await activityApi.detail(row.activityId) as TableRecord
+    detailData.value = res || row
+    detailDialog.value = true
+  } catch {
+    detailData.value = row
+    detailDialog.value = true
+  }
+}
+
+const viewParticipants = async (row: TableRecord) => {
+  try {
+    // ADMIN-ACTIVITY-01修复: 后端可能不支持分页，前端做分页
+    const res = await activityApi.getParticipants(row.activityId, { page: 1, pageSize: 100 }) as TableRecord
+    participantList.value = (res?.list || (Array.isArray(res) ? res : [])) as TableRecord[]
+    participantPage.value = 1 // ADMIN-ACTIVITY-01修复: 重置到第一页
+    participantDialog.value = true
+  } catch {
+    ElMessage.info(t('暂无报名数据'))
+    participantList.value = []
+    participantDialog.value = true
+  }
+}
+
+const handleCancel = async (activityId: string) => {
+  try {
+    await ElMessageBox.confirm(t('确定取消此活动吗？取消后不可恢复。'), t('提示'), { type: 'warning' })
+    // 调用管理端取消活动接口
+    await activityApi.cancel(activityId)
+    ElMessage.success(t('活动已取消'))
+    // ADMIN-ACTIVITY-03修复: 乐观更新，立即将行状态改为已取消(2)，避免等待 loadData 延迟
+    const targetRow = tableData.value.find((r: TableRecord) => r.activityId === activityId)
+    if (targetRow) {
+      targetRow.state = 2
+    }
+    loadData()
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error(t('操作失败'))
+  }
+}
+
+onMounted(loadData)
+</script>
+
+<template>
   <div>
     <div class="page-header">
       <h2>{{ t('活动管理') }}</h2>
@@ -82,7 +200,7 @@
 
     <!-- 参与者列表对话框 -->
     <el-dialog v-model="participantDialog" :title="t('参与者列表')" width="600px">
-      <el-table :data="participantList" stripe border>
+      <el-table :data="pagedParticipantList" stripe border>
         <el-table-column prop="name" :label="t('姓名')" width="120" />
         <el-table-column prop="phone" :label="t('手机号')" width="140" show-overflow-tooltip />
         <el-table-column prop="signupTime" :label="t('报名时间')" min-width="160" />
@@ -95,98 +213,19 @@
         </el-table-column>
       </el-table>
       <el-empty v-if="participantList.length === 0" :description="t('暂无报名记录')" />
+      <!-- ADMIN-ACTIVITY-01修复: 添加分页控件，避免一次性渲染大量参与者 -->
+      <el-pagination
+        v-if="participantTotal > participantPageSize"
+        v-model:current-page="participantPage"
+        :page-size="participantPageSize"
+        :total="participantTotal"
+        layout="prev, pager, next"
+        style="margin-top: 12px; justify-content: flex-end"
+        @size-change="onParticipantSizeChange"
+      />
     </el-dialog>
   </div>
-</template>
-
-<script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { Refresh } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { activityApi } from '@/api'
-import type { TableRecord } from '@/api'
-import { useAuthStore } from '@/stores'
-import { useI18n } from 'vue-i18n'
-
-const { t } = useI18n()
-const authStore = useAuthStore()
-const loading = ref(false)
-const tableData = ref<TableRecord[]>([])
-const page = ref(1)
-const pageSize = ref(20)
-const total = ref(0)
-const filterState = ref<number>(-1)
-
-const detailDialog = ref(false)
-const detailData = ref<TableRecord>({})
-const participantDialog = ref(false)
-const participantList = ref<TableRecord[]>([])
-
-const stateText = (s: number) => ({ 0: t('进行中'), 1: t('已结束'), 2: t('已取消') }[s] ?? t('未知'))
-const stateTagType = (s: number) => ({ 0: 'success', 1: 'info', 2: 'danger' } as const)[s] ?? 'info'
-const kindText = (k: number) => ({ 0: t('报名活动'), 1: t('打卡活动'), 99: t('公告') }[k] ?? t('其他'))
-const kindTagType = (k: number) => ({ 0: 'primary', 1: 'warning', 99: 'info' } as const)[k] ?? 'success'
-
-// P1修复: 筛选/页大小变化时重置到第一页
-const handleFilter = () => { page.value = 1; loadData() }
-
-const loadData = async () => {
-  loading.value = true
-  try {
-    const res = await activityApi.list({
-      schoolId: authStore.schoolId,
-      state: filterState.value >= 0 ? filterState.value : undefined,
-      page: page.value,
-      pageSize: pageSize.value,
-    }) as TableRecord
-    const data = res as TableRecord
-    tableData.value = data?.list || (Array.isArray(res) ? res as TableRecord[] : [])
-    total.value = data?.total || tableData.value.length
-  } catch {
-    ElMessage.error(t('加载失败'))
-    tableData.value = []
-  } finally {
-    loading.value = false
-  }
-}
-
-const viewDetail = async (row: TableRecord) => {
-  try {
-    const res = await activityApi.detail(row.activityId) as TableRecord
-    detailData.value = res || row
-    detailDialog.value = true
-  } catch {
-    detailData.value = row
-    detailDialog.value = true
-  }
-}
-
-const viewParticipants = async (row: TableRecord) => {
-  try {
-    const res = await activityApi.getParticipants(row.activityId, { page: 1, pageSize: 100 }) as TableRecord
-    participantList.value = (res?.list || (Array.isArray(res) ? res : [])) as TableRecord[]
-    participantDialog.value = true
-  } catch {
-    ElMessage.info(t('暂无报名数据'))
-    participantList.value = []
-    participantDialog.value = true
-  }
-}
-
-const handleCancel = async (activityId: string) => {
-  try {
-    await ElMessageBox.confirm(t('确定取消此活动吗？取消后不可恢复。'), t('提示'), { type: 'warning' })
-    // 调用管理端取消活动接口
-    await activityApi.cancel(activityId)
-    ElMessage.success(t('活动已取消'))
-    loadData()
-  } catch (e) {
-    if (e !== 'cancel') ElMessage.error(t('操作失败'))
-  }
-}
-
-onMounted(loadData)
-</script>
+</template>
 
 <style scoped>
 .page-header {

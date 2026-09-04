@@ -70,7 +70,7 @@ public class SignServiceImpl extends ServiceImpl<SignMapper, Sign> implements Si
         // 写签到记录
         // 修复Bug#10: 并发请求可能同时通过"今日已签到"检查，使用try-catch捕获唯一约束冲突
         Sign sign = new Sign();
-        sign.setId(IdUtils.generateId());
+        sign.setId(IdUtils.generateOrderedId());
         sign.setUserId(userId);
         sign.setSignTime(LocalDateTime.now());
         sign.setConsecutiveDays(consecutiveDays);

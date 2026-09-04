@@ -9,7 +9,7 @@
  */
 
 // 核心请求能力
-export { request, setToken, getToken, ApiError } from './core'
+export { request, setToken, getToken, ApiError, getCurrentSchoolId, setSchoolIdProvider } from './core'
 export type { CommonResult, PageResult } from './core'
 
 // 通用类型（替代 any）

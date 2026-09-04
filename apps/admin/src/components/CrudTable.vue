@@ -120,7 +120,7 @@ const loadData = async () => {
     if (currentSeq !== requestSeq) return
     ElMessage.error(props.errorMsg)
   } finally {
-    if (currentSeq !== requestSeq) loading.value = false
+    if (currentSeq === requestSeq) loading.value = false
   }
 }
 

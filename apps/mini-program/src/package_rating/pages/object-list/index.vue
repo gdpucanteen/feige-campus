@@ -17,7 +17,7 @@
         <view class="rating-object-page__info">
           <text class="rating-object-page__name">{{ obj.objectName }}</text>
           <view class="rating-object-page__meta">
-            <text class="rating-object-page__score">⭐ {{ obj.avgScore?.toFixed(1) || t('暂无') }}</text>
+            <text class="rating-object-page__score">⭐ {{ obj.avgScore != null ? Number(obj.avgScore).toFixed(1) : t('暂无') }}</text>
             <text class="rating-object-page__count">{{ obj.scoreCount || 0 }} 人评分</text>
           </view>
         </view>
@@ -47,6 +47,14 @@ interface RatingObjectItem {
   scoreCount?: number
 }
 
+function normalizeObjectList(response: unknown): RatingObjectItem[] {
+  if (Array.isArray(response)) return response as RatingObjectItem[]
+  if (response && typeof response === 'object' && Array.isArray((response as { list?: unknown[] }).list)) {
+    return (response as { list: RatingObjectItem[] }).list
+  }
+  return []
+}
+
 const { t } = useI18n()
 const auth = useAuthStore()
 const router = useRouter()
@@ -70,7 +78,7 @@ const loadData = async () => {
       categoryId: Number(categoryId.value) || undefined,
       keyword: keyword.value || undefined,
     })
-    list.value = (res || []) as RatingObjectItem[]
+    list.value = normalizeObjectList(res)
   } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }
   finally { loading.value = false }
 }

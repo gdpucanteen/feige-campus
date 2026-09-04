@@ -32,6 +32,7 @@ import { Upload } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { ossApi } from '@/api'
 import type { TableRecord } from '@/api'
+import { validateImageFile } from '@/utils/frontend-helpers'
 
 const { modelValue } = defineProps<{ modelValue: string }>()
 const emit = defineEmits(['update:modelValue'])
@@ -44,6 +45,13 @@ const imageUrl = computed({
 })
 
 const handleUpload = async (options: TableRecord) => {
+  // Bug #12: 上传前校验文件类型和大小
+  const file = options.file as File
+  const check = validateImageFile(file)
+  if (!check.valid) {
+    ElMessage.error(check.error!)
+    return
+  }
   uploading.value = true
   try {
     const url = await ossApi.uploadImage(options.file)

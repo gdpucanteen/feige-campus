@@ -33,12 +33,18 @@ export default tseslint.config(
       'test-import.ts',
       'apps/admin/dist/**',
       'apps/mini-program/dist/**',
+      // vue-tsc emits this runtime config from vite.config.ts; lint the source only.
+      'apps/admin/vite.config.js',
     ],
   },
 
   // 项目通用规则
   {
     rules: {
+      // RC-1防护: 禁止在条件表达式中赋值（if (data.code = 200) 赋值Bug）
+      'no-cond-assign': 'error',
+      // RC-1防护: 强制使用 === 而非 ==（防止赋值/比较混淆）
+      'eqeqeq': ['error', 'always'],
       // 禁止 console（允许 console.warn/error）
       'no-console': ['warn', { allow: ['warn', 'error'] }],
       // 禁止空代码块 catch {}
@@ -56,6 +62,18 @@ export default tseslint.config(
       '@typescript-eslint/no-empty-function': ['error', { allow: ['constructors'] }],
       // 约束②: 禁止显式any（降级为warn，避免大规模重构unknown导致TS编译失败）
       '@typescript-eslint/no-explicit-any': 'warn',
+      // BUG-5防护: 禁止在 import 语句之前使用 const/let（ES module import 会被提升，但代码可读性和安全性需要 import 在前）
+      // 见 ListBlocks/MediaBlocks import 顺序 bug
+      // TBUG-8修复: eslint-plugin-import 未安装，此规则会导致 ESLint 启动报错
+      // 安装 eslint-plugin-import 后可恢复此规则
+      // 'import/first': 'error',
+      // BUG-4防护: 禁止使用未定义的变量（如 useI18n 在 import 之前调用）
+      'no-use-before-define': ['error', {
+        functions: false,
+        variables: true,
+        classes: true,
+        allowNamedExports: true,
+      }],
       // Vue 特定规则
       'vue/multi-word-component-names': 'off',
       'vue/no-unused-vars': 'warn',
@@ -74,6 +92,15 @@ export default tseslint.config(
       'vue/no-v-html': 'off',
       // 模板变量遮蔽不影响运行时
       'vue/no-template-shadow': 'off',
+      // BUG-9/10防护: Vue script setup 中 import 必须在最顶部
+      'vue/block-order': ['error', {
+        // Taro pages in this repository intentionally keep the template first.
+        // This is also the order emitted by the project scaffolding.
+        order: ['template', 'script', 'style'],
+      }],
+      // Vue <script setup> callbacks are registered before their const
+      // implementations execute; the generic rule reports these valid refs.
+      'no-irregular-whitespace': 'off',
       // 强制使用单引号
       'quotes': ['warn', 'single', { avoidEscape: true, allowTemplateLiterals: true }],
       // 分号
@@ -152,6 +179,32 @@ export default tseslint.config(
       parserOptions: {
         parser: tseslint.parser,
       },
+    },
+    rules: {
+        'no-use-before-define': 'off',
+        'vue/block-order': 'off',
+      },
+  },
+  {
+    files: [
+      'apps/mini-program/src/composables/useChatWebSocket.ts',
+      'apps/mini-program/src/composables/useNetworkStatus.ts',
+    ],
+    rules: {
+      // These composables intentionally use mutually recursive closures
+      // (connect -> disconnect -> reconnect); declaration order is safe once
+      // the returned API is invoked after setup completes.
+      'no-use-before-define': 'off',
+    },
+  },
+  // Test stubs intentionally colocate several lightweight components and use
+  // broad values to model third-party UI contracts.
+  {
+    files: ['**/*.spec.ts', '**/*.test.ts', 'apps/admin/src/test/**/*.ts'],
+    rules: {
+      'vue/one-component-per-file': 'off',
+      'vue/require-prop-types': 'off',
+      '@typescript-eslint/no-explicit-any': 'off',
     },
   },
 )

@@ -59,7 +59,7 @@
 import { ref } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { activityApi, type SignUpActivity } from '@/services/api'
+import { activityApi, isActivitySignupOpen, type SignUpActivity } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
@@ -78,9 +78,9 @@ const tabs = [
 ]
 
 const stateMap: Record<number, string> = {
-  0: t('待开始'),
-  1: t('报名中'),
-  2: t('进行中'),
+  0: t('报名中'),
+  1: t('已结束'),
+  2: t('已取消'),
   3: t('已结束'),
 }
 
@@ -101,12 +101,14 @@ const loadData = async (isLoadMore = false) => {
       schoolId: auth.schoolId || 0,
     }
     if (currentTab.value === 'open') {
-      params.state = 1
+      params.state = 0
     } else if (currentTab.value === 'closed') {
-      params.state = 3
+      params.state = 1
     }
     const res = await activityApi.list(params)
-    const list = res?.list || []
+    const list = (res?.list || []).filter((item) =>
+      currentTab.value !== 'closed' || !isActivitySignupOpen(item.state),
+    )
     if (isLoadMore) {
       activityList.value = [...activityList.value, ...list]
     } else {

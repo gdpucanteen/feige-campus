@@ -15,6 +15,8 @@ resources:
   - backup-cronjob.yaml
   # DEPLOY-005修复: 添加 NetworkPolicy
   - network-policy.yaml
+  # K8s安全加固: ResourceQuota + Pod Security + RBAC
+  - resource-quota.yaml
 
 commonLabels:
   app.kubernetes.io/part-of: feige-campus

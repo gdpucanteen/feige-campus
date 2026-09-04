@@ -12,7 +12,7 @@
     </view>
     <view v-if="p.showIncome" class="wallet-card__income">
       <text class="wallet-card__income-label">累计收益</text>
-      <text class="wallet-card__income-num">{{ totalIncome }}</text>
+      <text class="wallet-card__income-num">{{ loadError ? '--' : totalIncome }}</text>
     </view>
   </view>
 </template>
@@ -27,6 +27,7 @@ const props = defineProps<{ block: { id: string; type: string; props: Record<str
 const p = computed(() => props.props || props.block?.props || {})
 const balance = ref('0.00')
 const totalIncome = ref('0.00')
+const loadError = ref(false)
 
 const walletStyle = computed(() => ({
   ...getWrapperStyle(p.value),
@@ -43,11 +44,9 @@ onMounted(async () => {
   try {
     const bal = await walletApi.balance()
     balance.value = String(bal ?? '0.00')
-    const res = await walletApi.records(1, 1)
-    const result = res as { total?: number; totalAmount?: number }
-    totalIncome.value = String(result?.total ?? result?.totalAmount ?? '0.00')
+    totalIncome.value = String(await walletApi.incomeTotal())
   } catch {
-    // 静默失败
+    loadError.value = true
   }
 })
 </script>

@@ -4,21 +4,22 @@ import com.feige.common.exception.BusinessException;
 import com.feige.common.result.CommonResult;
 import com.feige.service.domain.operation.entity.PageTemplate;
 import com.feige.service.domain.operation.service.PageTemplateService;
-import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.*;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.*;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.security.core.context.SecurityContextHolder;
+import jakarta.servlet.http.HttpServletRequest;
 
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/**
+ * 页面编辑器控制器测试
+ * 注意: @PreAuthorize 鉴权由 Spring Security 拦截器在 Web 层执行，
+ * 纯 Mockito 单元测试不触发拦截器，因此鉴权测试在集成测试中覆盖。
+ */
 @ExtendWith(MockitoExtension.class)
 @DisplayName("页面编辑器控制器测试")
 class PageBuilderControllerTest {
@@ -32,29 +33,12 @@ class PageBuilderControllerTest {
     @Mock
     private HttpServletRequest request;
 
-    private void setAdminContext() {
-        Authentication auth = new UsernamePasswordAuthenticationToken(
-                "admin", null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN")));
-        SecurityContextHolder.getContext().setAuthentication(auth);
-    }
-
-    private void setUserContext() {
-        Authentication auth = new UsernamePasswordAuthenticationToken(
-                "user", null, List.of(new SimpleGrantedAuthority("ROLE_USER")));
-        SecurityContextHolder.getContext().setAuthentication(auth);
-    }
-
-    @AfterEach
-    void tearDown() {
-        SecurityContextHolder.clearContext();
-    }
-
     @Test
     @DisplayName("正常场景 - 获取页面列表")
     void testList_success() {
-        when(pageTemplateService.listAll()).thenReturn(List.of(new PageTemplate()));
+        when(pageTemplateService.listAll(null)).thenReturn(List.of(new PageTemplate()));
 
-        CommonResult<List<PageTemplate>> result = pageBuilderController.list();
+        CommonResult<List<PageTemplate>> result = pageBuilderController.list(request);
 
         assertEquals(200, result.getCode());
         assertFalse(result.getData().isEmpty());
@@ -65,18 +49,17 @@ class PageBuilderControllerTest {
     void testDetail_success() {
         PageTemplate template = new PageTemplate();
         template.setId(1L);
-        when(pageTemplateService.getPageById(1L)).thenReturn(template);
+        when(pageTemplateService.getPageById(1L, null)).thenReturn(template);
 
-        CommonResult<PageTemplate> result = pageBuilderController.detail(1L);
+        CommonResult<PageTemplate> result = pageBuilderController.detail(1L, request);
 
         assertEquals(200, result.getCode());
         assertEquals(1L, result.getData().getId());
     }
 
     @Test
-    @DisplayName("正常场景 - 管理员保存页面")
-    void testSave_admin_success() {
-        setAdminContext();
+    @DisplayName("正常场景 - 保存页面")
+    void testSave_success() {
         PageTemplate saved = new PageTemplate();
         saved.setId(1L);
         when(pageTemplateService.savePage(any())).thenReturn(saved);
@@ -93,62 +76,48 @@ class PageBuilderControllerTest {
     }
 
     @Test
-    @DisplayName("权限校验 - 非管理员保存页面抛出FORBIDDEN")
-    void testSave_notAdmin_throwsException() {
-        setUserContext();
-
-        PageBuilderController.SavePageRequest req = new PageBuilderController.SavePageRequest();
-
-        assertThrows(BusinessException.class, () -> pageBuilderController.save(req, request));
-    }
-
-    @Test
     @DisplayName("参数校验 - 页面配置JSON过大抛出异常")
     void testSave_schemaTooLarge_throwsException() {
-        setAdminContext();
-
         PageBuilderController.SavePageRequest req = new PageBuilderController.SavePageRequest();
+        req.setPageName("测试");
+        req.setPageKey("test");
         req.setSchema("a".repeat(500_001));
 
         assertThrows(BusinessException.class, () -> pageBuilderController.save(req, request));
     }
 
     @Test
-    @DisplayName("正常场景 - 管理员删除页面")
-    void testDelete_admin_success() {
-        setAdminContext();
-        doNothing().when(pageTemplateService).deleteById(1L);
+    @DisplayName("参数校验 - 非法JSON schema拒绝保存")
+    void testSave_malformedSchema_throwsException() {
+        PageBuilderController.SavePageRequest req = new PageBuilderController.SavePageRequest();
+        req.setPageName("测试");
+        req.setPageKey("malformed");
+        req.setSchema("{\"blocks\":[");
+
+        assertThrows(BusinessException.class, () -> pageBuilderController.save(req, request));
+        verifyNoInteractions(pageTemplateService);
+    }
+
+    @Test
+    @DisplayName("正常场景 - 删除页面")
+    void testDelete_success() {
+        doNothing().when(pageTemplateService).deleteById(1L, null);
 
         CommonResult<Void> result = pageBuilderController.delete(1L, request);
 
         assertEquals(200, result.getCode());
-        verify(pageTemplateService).deleteById(1L);
+        verify(pageTemplateService).deleteById(1L, null);
     }
 
     @Test
-    @DisplayName("权限校验 - 非管理员删除页面抛出FORBIDDEN")
-    void testDelete_notAdmin_throwsException() {
-        setUserContext();
-        assertThrows(BusinessException.class, () -> pageBuilderController.delete(1L, request));
-    }
-
-    @Test
-    @DisplayName("正常场景 - 管理员发布页面")
-    void testPublish_admin_success() {
-        setAdminContext();
-        doNothing().when(pageTemplateService).publish(1L);
+    @DisplayName("正常场景 - 发布页面")
+    void testPublish_success() {
+        doNothing().when(pageTemplateService).publish(1L, null);
 
         CommonResult<Void> result = pageBuilderController.publish(1L, request);
 
         assertEquals(200, result.getCode());
-        verify(pageTemplateService).publish(1L);
-    }
-
-    @Test
-    @DisplayName("权限校验 - 非管理员发布页面抛出FORBIDDEN")
-    void testPublish_notAdmin_throwsException() {
-        setUserContext();
-        assertThrows(BusinessException.class, () -> pageBuilderController.publish(1L, request));
+        verify(pageTemplateService).publish(1L, null);
     }
 
     @Test
@@ -156,9 +125,9 @@ class PageBuilderControllerTest {
     void testGetPublished_success() {
         PageTemplate page = new PageTemplate();
         page.setId(1L);
-        when(pageTemplateService.getPublishedByKey("home")).thenReturn(page);
+        when(pageTemplateService.getPublishedByKey("home", null)).thenReturn(page);
 
-        CommonResult<PageTemplate> result = pageBuilderController.getPublished("home");
+        CommonResult<PageTemplate> result = pageBuilderController.getPublished("home", request);
 
         assertEquals(200, result.getCode());
     }
@@ -166,8 +135,8 @@ class PageBuilderControllerTest {
     @Test
     @DisplayName("边界条件 - 获取不存在的已发布页面抛出异常")
     void testGetPublished_notFound_throwsException() {
-        when(pageTemplateService.getPublishedByKey("nonexist")).thenReturn(null);
+        when(pageTemplateService.getPublishedByKey("nonexist", null)).thenReturn(null);
 
-        assertThrows(BusinessException.class, () -> pageBuilderController.getPublished("nonexist"));
+        assertThrows(BusinessException.class, () -> pageBuilderController.getPublished("nonexist", request));
     }
 }

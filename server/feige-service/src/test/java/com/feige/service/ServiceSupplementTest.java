@@ -305,7 +305,7 @@ class ServiceSupplementTest extends MybatisPlusTestBase {
 
         @BeforeEach
         void setUp() {
-            schoolService = new SchoolServiceImpl();
+            schoolService = new SchoolServiceImpl(new com.feige.service.config.SchoolEncryptConfig());
             ReflectionTestUtils.setField(schoolService, "baseMapper", schoolMapper);
         }
 
@@ -603,6 +603,9 @@ class ServiceSupplementTest extends MybatisPlusTestBase {
         @BeforeEach
         void setUp() {
             hotPostService = new HotPostServiceImpl(hotPostLibraryMapper, hotPostUserMapper, contentService);
+            com.feige.service.domain.content.entity.Content content = new com.feige.service.domain.content.entity.Content();
+            content.setContentState(0);
+            lenient().when(contentService.getContentById(anyString())).thenReturn(content);
         }
 
         @Test

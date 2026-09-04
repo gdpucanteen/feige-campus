@@ -2,6 +2,7 @@
  * Auth Store 单元测试
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 
 // Mock Taro Storage
 const mockStorage: Record<string, string> = {}
@@ -20,6 +21,62 @@ describe('Auth Store', () => {
     // 清空模拟存储
     Object.keys(mockStorage).forEach(k => delete mockStorage[k])
     vi.clearAllMocks()
+    setActivePinia(createPinia())
+  })
+
+  it('真实 store login 应持久化编码 token 并通知缓存清理', async () => {
+    const { useAuthStoreInjected } = await import('./auth')
+    const { onCacheClear } = await import('@/services/api/auth-di')
+    const clear = vi.fn()
+    const stop = onCacheClear(clear)
+    const store = useAuthStoreInjected()
+
+    store.login({
+      user: { id: 'u1', nickname: 'User', avatarUrl: null, gender: 0, score: 10 },
+      accessToken: 'access-token',
+      refreshToken: 'refresh-token',
+      schoolId: 7,
+    })
+
+    expect(store.isAuthenticated).toBe(true)
+    expect(store.schoolId).toBe(7)
+    expect(store.accessToken).toBe('access-token')
+    expect(clear).toHaveBeenCalledTimes(1)
+    const persisted = JSON.parse(mockStorage['feige-auth'])
+    expect(persisted.accessToken).toBe('6163636573732d746f6b656e')
+    expect(persisted.refreshToken).toBe('726566726573682d746f6b656e')
+    stop()
+  })
+
+  it('真实 store 应恢复持久化状态并在 logout 时清理', async () => {
+    mockStorage['feige-auth'] = JSON.stringify({
+      user: { id: 'u2', nickname: 'Saved', avatarUrl: null, gender: 0, score: 0 },
+      accessToken: '746f6b656e',
+      refreshToken: '72746f6b656e',
+      schoolId: 3,
+    })
+    const { useAuthStoreInjected } = await import('./auth')
+    const store = useAuthStoreInjected()
+
+    expect(store.accessToken).toBe('token')
+    expect(store.refreshToken).toBe('rtoken')
+    expect(store.schoolId).toBe(3)
+    store.setSchoolId(5)
+    store.setAccessToken('next')
+    store.setRefreshToken('next-refresh')
+    expect(JSON.parse(mockStorage['feige-auth']).schoolId).toBe(5)
+    store.logout()
+    expect(store.isAuthenticated).toBe(false)
+    expect(mockStorage['feige-auth']).toBeUndefined()
+  })
+
+  it('真实 store 遇到损坏存储时应回退到默认状态', async () => {
+    mockStorage['feige-auth'] = '{broken'
+    const { useAuthStoreInjected } = await import('./auth')
+    const store = useAuthStoreInjected()
+    expect(store.accessToken).toBeNull()
+    expect(store.schoolId).toBe(1)
+    expect(mockStorage['feige-auth']).toBeUndefined()
   })
 
   it('login方法应正确设置用户状态', () => {

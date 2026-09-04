@@ -76,14 +76,29 @@ public class ExamineQuestionController {
     @Operation(summary = "[Admin] 新增题目")
     @PostMapping("/admin/create")
     @PreAuthorize("hasRole('ADMIN')")
-    public CommonResult<ExamineQuestion> adminCreate(@Valid @RequestBody ExamineQuestion question) {
+    public CommonResult<ExamineQuestion> adminCreate(@Valid @RequestBody ExamineQuestionDTO dto) {
+        // SEC-EXAM-01修复: 使用DTO防止Mass Assignment，敏感字段服务端赋值
+        ExamineQuestion question = new ExamineQuestion();
+        question.setSchoolId(dto.getSchoolId());
+        question.setQuestion(dto.getQuestion());
+        question.setOptions(dto.getOptions());
+        question.setCorrectAnswer(dto.getCorrectAnswer());
+        question.setIsActive(dto.getIsActive() != null ? dto.getIsActive() : 1);
         return CommonResult.ok(examineQuestionService.adminCreate(question), "创建成功");
     }
 
     @Operation(summary = "[Admin] 更新题目")
     @PutMapping("/admin/{id}")
     @PreAuthorize("hasRole('ADMIN')")
-    public CommonResult<Void> adminUpdate(@PathVariable Long id, @Valid @RequestBody ExamineQuestion question) {
+    public CommonResult<Void> adminUpdate(@PathVariable Long id, @Valid @RequestBody ExamineQuestionDTO dto) {
+        // SEC-EXAM-01修复: 使用DTO防止Mass Assignment，id由路径参数提供
+        ExamineQuestion question = new ExamineQuestion();
+        question.setId(id);
+        question.setSchoolId(dto.getSchoolId());
+        question.setQuestion(dto.getQuestion());
+        question.setOptions(dto.getOptions());
+        question.setCorrectAnswer(dto.getCorrectAnswer());
+        question.setIsActive(dto.getIsActive());
         examineQuestionService.adminUpdate(id, question);
         return CommonResult.ok(null, "更新成功");
     }
@@ -101,5 +116,18 @@ public class ExamineQuestionController {
     @Data
     public static class SubmitAnswersRequest {
         private List<ExamineAnswerItem> answers;
+    }
+
+    // SEC-EXAM-01修复: 题目DTO，防止Mass Assignment
+    @Data
+    public static class ExamineQuestionDTO {
+        private Long schoolId;
+        @jakarta.validation.constraints.NotBlank(message = "题目内容不能为空")
+        private String question;
+        @jakarta.validation.constraints.NotBlank(message = "选项不能为空")
+        private String options;
+        @jakarta.validation.constraints.NotBlank(message = "正确答案不能为空")
+        private String correctAnswer;
+        private Integer isActive;
     }
 }

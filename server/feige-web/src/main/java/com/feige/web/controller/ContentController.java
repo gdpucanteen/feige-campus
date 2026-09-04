@@ -186,6 +186,10 @@ public class ContentController {
             @RequestParam(required = false) String userId,
             HttpServletRequest request
     ) {
+        // SVC-CONTENT-CTRL-05修复: 限制 keyword 最大长度为 50 字符，防止超长 LIKE 查询性能问题
+        if (keyword != null && keyword.length() > 50) {
+            keyword = keyword.substring(0, 50);
+        }
         // DATA-002/PERF-005: schoolId 从 JWT 获取，移除客户端参数
         Object jwtSchoolId = request.getAttribute("schoolId");
         int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
@@ -199,15 +203,17 @@ public class ContentController {
             @PathVariable String targetUserId,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
-            @RequestParam(defaultValue = "-1") int schoolId,
+            @RequestParam(required = false) Integer schoolId,
             HttpServletRequest request
     ) {
-        // Bug修复: schoolId从JWT校验，防止跨校数据访问
+        // SVC-CONTENT-CTRL-02 修复: schoolId 从 JWT 强制获取，防止 schoolId=-1 绕过跨校校验
         Object jwtSchoolId = request.getAttribute("schoolId");
-        if (jwtSchoolId != null && schoolId > 0 && schoolId != ((Number) jwtSchoolId).intValue()) {
+        int resolvedSchoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        // 如果客户端传入了 schoolId，校验与 JWT 一致性
+        if (schoolId != null && schoolId > 0 && schoolId != resolvedSchoolId) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
         }
-        var p = contentService.getUserContents(page, pageSize, targetUserId, schoolId);
+        var p = contentService.getUserContents(page, pageSize, targetUserId, resolvedSchoolId);
         return CommonResult.ok(PageResult.from(p));
     }
 
@@ -378,9 +384,12 @@ public class ContentController {
     @Operation(summary = "获取板块列表")
     @GetMapping("/plates")
     public CommonResult<List<Plate>> getPlateList(
-            @RequestParam int schoolId,
-            @RequestParam(defaultValue = "0") int cateId
+            @RequestParam(defaultValue = "0") int cateId,
+            HttpServletRequest request
     ) {
+        // SEC修复: schoolId 从 JWT 获取，防止跨校数据访问
+        Object jwtSchoolId = request.getAttribute("schoolId");
+        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
         return CommonResult.ok(plateService.getPlateList(schoolId, cateId));
     }
 
@@ -388,9 +397,11 @@ public class ContentController {
     @GetMapping("/plates/{plateId}")
     public CommonResult<Plate> getPlateInfo(
             @PathVariable String plateId,
-            @RequestParam(required = false) String userId
+            HttpServletRequest request
     ) {
         Plate plate = plateService.getPlateInfo(plateId);
+        // SEC-L10 修复: 从 JWT 获取 userId，而非客户端传参，防止探测他人关注状态
+        String userId = (String) request.getAttribute("userId");
         boolean joined = userId != null && plateService.isJoin(plateId, userId);
         // 可以在VO中设置joined状态
         return CommonResult.ok(plate);
@@ -547,7 +558,10 @@ public class ContentController {
     public CommonResult<PageResult<Content>> getSolvedContents(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
-            @RequestParam(defaultValue = "0") int schoolId) {
+            HttpServletRequest request) {
+        // SEC修复: schoolId 从 JWT 获取，防止跨校数据访问
+        Object jwtSchoolId = request.getAttribute("schoolId");
+        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
         var p = contentService.getSolvedContents(page, pageSize, schoolId);
         return CommonResult.ok(PageResult.from(p));
     }
@@ -559,7 +573,10 @@ public class ContentController {
     @RateLimit(key = "ip", limit = RateLimit.RELAXED_LIMIT, window = RateLimit.RELAXED_WINDOW, name = "topic-detail")
     public CommonResult<java.util.Map<String, Object>> getTopicDetail(
             @PathVariable String tag,
-            @RequestParam(defaultValue = "0") int schoolId) {
+            HttpServletRequest request) {
+        // SEC修复: schoolId 从 JWT 获取，防止跨校数据访问
+        Object jwtSchoolId = request.getAttribute("schoolId");
+        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
         return CommonResult.ok(contentService.getTopicDetail(tag, schoolId));
     }
 }

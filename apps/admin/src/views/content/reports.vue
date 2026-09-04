@@ -1,4 +1,68 @@
-﻿﻿<template>
+<script setup lang="ts">
+import { ref, reactive, onMounted } from 'vue'
+import { Refresh } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { informApi } from '@/api'
+import type { TableRecord } from '@/api'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+const loading = ref(false)
+const tableData = ref<TableRecord[]>([])
+const page = ref(1)
+const pageSize = ref(20)
+const total = ref(0)
+const filters = reactive({
+  state: undefined as number | undefined,
+  keyword: '',
+})
+
+// ADMIN-REPORTS-01修复: 类型安全改进，使用 unknown 参数 + Number() 转换
+const stateTagType = (state: unknown): 'success' | 'warning' | 'info' | 'danger' => {
+  const s = Number(state)
+  const map: Record<number, 'success' | 'warning' | 'info' | 'danger'> = { 0: 'warning', 1: 'success', 2: 'danger' }
+  return map[s] ?? 'info'
+}
+const stateText = (state: unknown): string => {
+  const s = Number(state)
+  const map: Record<number, string> = { 0: t('待处理'), 1: t('已处理'), 2: t('已驳回') }
+  return map[s] ?? t('未知')
+}
+const informTypeText = (type: unknown): string => {
+  const val = Number(type)
+  const map: Record<number, string> = { 0: t('垃圾广告'), 1: t('色情低俗'), 2: t('违法违规'), 3: t('人身攻击'), 4: t('其他') }
+  return map[val] ?? t('其他')
+}
+
+// P1修复: 筛选/页大小变化时重置到第一页
+const handleFilter = () => { page.value = 1; loadData() }
+
+const loadData = async () => {
+  loading.value = true
+  try {
+    const res = await informApi.page({ page: page.value, pageSize: pageSize.value, state: filters.state })
+    tableData.value = (res?.list || []) as TableRecord[]
+    total.value = res?.total || 0
+  } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
+}
+
+// ADMIN-REPORTS-01修复: 确认框使用完整的 i18n 句子
+const handleProcess = (row: TableRecord, state: number) => {
+  const action = state === 1 ? t('通过') : t('驳回')
+  ElMessageBox.confirm(t('确定要{action}此举报吗？', { action }), t('提示'), { type: 'warning' })
+    .then(async () => {
+      try {
+        await informApi.handle(row.informId, state)
+        ElMessage.success(t('处理成功'))
+        loadData()
+      } catch { ElMessage.error(t('处理失败')) }
+    })
+    .catch(() => { /* 用户取消 */ })
+}
+
+onMounted(loadData)
+</script>
+<template>
   <div>
     <div class="page-header">
       <h2>{{ t('举报管理') }}</h2>
@@ -120,48 +184,5 @@
       @size-change="handleFilter"
     />
   </div>
-</template>
-<script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
-import { Refresh } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { informApi } from '@/api'
-import type { TableRecord } from '@/api'
-import { useI18n } from 'vue-i18n'
-
-const { t } = useI18n()
-const loading = ref(false)
-const tableData = ref<TableRecord[]>([])
-const page = ref(1)
-const pageSize = ref(10)
-const total = ref(0)
-const filters = reactive({ state: undefined as number | undefined })
-
-const stateTagType = (s: number) => ({ 0: 'warning', 1: 'success', 2: 'danger' } as const)[s] || 'info'
-const stateText = (s: number) => ({ 0: t('待处理'), 1: t('已通过'), 2: t('已驳回') }[s] || t('未知'))
-const informTypeText = (val: number) => ({ 0: t('垃圾广告'), 1: t('色情低俗'), 2: t('违法违规'), 3: t('人身攻击'), 4: t('其他') }[val] || t('其他'))
-
-// P1修复: 筛选/页大小变化时重置到第一页
-const handleFilter = () => { page.value = 1; loadData() }
-
-const loadData = async () => {
-  loading.value = true
-  try {
-    const res = await informApi.page({ page: page.value, pageSize: pageSize.value, state: filters.state })
-    tableData.value = res.list as TableRecord[]
-    total.value = res.total
-  } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
-}
-
-const handleProcess = async (row: TableRecord, state: number) => {
-  await ElMessageBox.confirm(`确定要${state === 1 ? t('通过') : t('驳回')}此举报吗？`, t('提示'), { type: 'warning' })
-  try {
-    await informApi.handle(row.informId, state)
-    ElMessage.success(t('处理成功'))
-    loadData()
-  } catch { ElMessage.error(t('处理失败')) }
-}
-
-onMounted(loadData)
-</script>
+</template>
 <style scoped>.page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; } .page-header h2 { font-size: 20px; font-weight: 600; }</style>

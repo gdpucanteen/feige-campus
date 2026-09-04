@@ -35,6 +35,23 @@ public class SearchServiceImpl implements SearchService {
     @Override
     public Map<String, Object> searchContent(String keyword, int schoolId, int pageNum, int pageSize,
                                               Integer searchDuration, String userId) {
+        // Bug #150: keyword长度限制，超长输入直接拒绝，避免截断导致搜索语义错误或性能问题
+        if (keyword == null || keyword.trim().isEmpty()) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.VALIDATION_ERROR, "搜索关键词不能为空");
+        }
+        if (keyword.length() > 50) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.VALIDATION_ERROR, "搜索关键词过长，请限制在50字符以内");
+        }
+        // 记录用户搜索词到Redis ZSet，用于hotKeywords统计
+        try {
+            String hotKey = "search:keywords:" + schoolId;
+            redisTemplate.opsForZSet().incrementScore(hotKey, keyword.trim(), 1);
+            redisTemplate.expire(hotKey, 24, java.util.concurrent.TimeUnit.HOURS);
+        } catch (Exception e) {
+            log.warn("记录搜索关键词失败: {}", e.getMessage());
+        }
         // 优先使用ES搜索
         if (esSearchService.isAvailable()) {
             try {
@@ -144,8 +161,12 @@ public class SearchServiceImpl implements SearchService {
 
     @Override
     public List<String> hotKeywords(Integer schoolId) {
-        // Redis 缓存检查（5分钟过期）
+        // Bug #151修复: hotKeywords应返回热门搜索词，而非帖子标题
+        // 改用Redis ZSet存储用户搜索词，按搜索次数排序
         String cacheKey = "search:hot:" + (schoolId != null ? schoolId : 0);
+        String zsetKey = "search:keywords:" + (schoolId != null ? schoolId : 0);
+
+        // Redis 缓存检查（5分钟过期）
         try {
             String cached = redisTemplate.opsForValue().get(cacheKey);
             if (cached != null && !cached.isEmpty()) {
@@ -155,18 +176,29 @@ public class SearchServiceImpl implements SearchService {
             log.warn("读取热门搜索缓存失败: {}", e.getMessage());
         }
 
-        LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<>();
-        if (schoolId != null && schoolId > 0) wrapper.eq(Content::getSchoolId, schoolId);
-        wrapper.eq(Content::getContentState, 0);
-        wrapper.orderByDesc(Content::getUpNum);
-        // 修复: 用 Page 对象替代 .last("LIMIT 20") 统一分页方式
-        Page<Content> hotPage = contentService.page(new Page<>(1, 20), wrapper);
-        List<Content> contents = hotPage.getRecords();
+        List<String> result = new ArrayList<>();
+        try {
+            // 从ZSet中获取搜索次数最多的20个关键词
+            Set<String> topKeywords = redisTemplate.opsForZSet().reverseRange(zsetKey, 0, 19);
+            if (topKeywords != null && !topKeywords.isEmpty()) {
+                result = new ArrayList<>(topKeywords);
+            }
+        } catch (Exception e) {
+            log.warn("读取搜索关键词ZSet失败: {}", e.getMessage());
+        }
 
-        List<String> result = contents.stream()
-                .map(Content::getTitle)
-                .filter(Objects::nonNull)
-                .toList();
+        // 如果ZSet为空（系统刚启动无搜索记录），降级为取帖子标题
+        if (result.isEmpty()) {
+            LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<>();
+            if (schoolId != null && schoolId > 0) wrapper.eq(Content::getSchoolId, schoolId);
+            wrapper.eq(Content::getContentState, 0);
+            wrapper.orderByDesc(Content::getUpNum);
+            Page<Content> hotPage = contentService.page(new Page<>(1, 20), wrapper);
+            result = hotPage.getRecords().stream()
+                    .map(Content::getTitle)
+                    .filter(Objects::nonNull)
+                    .toList();
+        }
 
         // 写入缓存（5分钟过期）
         if (!result.isEmpty()) {

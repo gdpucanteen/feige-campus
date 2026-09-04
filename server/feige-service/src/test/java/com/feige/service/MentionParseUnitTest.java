@@ -53,13 +53,14 @@ class MentionParseUnitTest extends MybatisPlusTestBase {
     @Mock private UserLevelService userLevelService;
     @Mock private ScoreRecordService scoreRecordService;
     @Mock private UserService userService;
+    @Mock private com.feige.service.config.BusinessMetrics businessMetrics;
 
     private CommentServiceImpl commentService;
 
     @BeforeEach
     void setUp() {
         commentService = spy(new CommentServiceImpl(redisTemplate, contentService, messageProducer,
-                contentSecurityService, userLevelService, scoreRecordService, userService));
+                contentSecurityService, userLevelService, scoreRecordService, userService, businessMetrics));
         ReflectionTestUtils.setField(commentService, "baseMapper", commentMapper);
 
         // 默认通过安全检查

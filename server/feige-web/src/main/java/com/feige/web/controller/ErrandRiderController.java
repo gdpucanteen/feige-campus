@@ -13,6 +13,11 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
 /**
  * 跑腿骑手控制器
  * 路径: /v1/rider
@@ -31,11 +36,27 @@ public class ErrandRiderController {
 
     @Operation(summary = "申请成为骑手")
     @PostMapping("/apply")
-    public CommonResult<ErrandRider> applyRider(@Valid @RequestBody ErrandRider rider, HttpServletRequest request) {
+    public CommonResult<ErrandRider> applyRider(@Valid @RequestBody RiderApplyDTO dto, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         Long schoolId = (Long) request.getAttribute("schoolId");
+        // SEC-RIDER-01修复: 使用DTO防止Mass Assignment，敏感字段服务端赋值
+        ErrandRider rider = new ErrandRider();
+        rider.setRealName(dto.getRealName());
+        rider.setIdCard(dto.getIdCard());
+        rider.setStudentId(dto.getStudentId());
+        rider.setQualificationImg(dto.getQualificationImg());
         if (schoolId != null) rider.setSchoolId(schoolId.intValue());
         return CommonResult.ok(errandRiderService.applyRider(rider, userId), "申请成功");
+    }
+
+    // SEC-RIDER-01修复: 骑手申请DTO，防止Mass Assignment
+    @lombok.Data
+    public static class RiderApplyDTO {
+        @jakarta.validation.constraints.NotBlank(message = "真实姓名不能为空")
+        private String realName;
+        private String idCard;
+        private String studentId;
+        private String qualificationImg;
     }
 
     @Operation(summary = "获取骑手信息")
@@ -43,6 +64,28 @@ public class ErrandRiderController {
     public CommonResult<ErrandRider> getRiderInfo(HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         return CommonResult.ok(errandRiderService.getRiderByUserId(userId));
+    }
+
+    @Operation(summary = "获取公开骑手收益排行")
+    @GetMapping("/ranking")
+    public CommonResult<PageResult<Map<String, Object>>> ranking(
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int pageSize,
+            HttpServletRequest request) {
+        Object school = request.getAttribute("schoolId");
+        Integer schoolId = school instanceof Number ? ((Number) school).intValue() : null;
+        int safePage = Math.max(page, 1);
+        int safeSize = Math.min(Math.max(pageSize, 1), 50);
+        Page<ErrandRider> riders = errandRiderService.pageRiders(safePage, safeSize, schoolId, 1, 0);
+        List<Map<String, Object>> records = riders.getRecords().stream().map(rider -> {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("userId", rider.getUserId());
+            item.put("totalIncome", rider.getTotalIncome());
+            item.put("totalOrders", rider.getTotalOrders());
+            item.put("rating", rider.getRating());
+            return item;
+        }).collect(Collectors.toList());
+        return CommonResult.ok(PageResult.of(records, riders.getTotal(), safePage, safeSize));
     }
 
     @Operation(summary = "骑手列表(管理端)")

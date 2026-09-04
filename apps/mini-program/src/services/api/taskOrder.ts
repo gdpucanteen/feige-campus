@@ -19,7 +19,7 @@ export const taskOrderApi = {
   list: (params: Record<string, string | number | boolean | undefined>) =>
     request<PageResult<unknown>>({ url: '/v1/task-order/list', params }),
   detail: (orderId: string) =>
-    request<unknown>({ url: `/v1/task-order/${orderId}` }),
+    request<Record<string, unknown>>({ url: `/v1/task-order/${orderId}` }),
   apply: (orderId: string) =>
     request<void>({ url: `/v1/task-order/${orderId}/apply`, method: 'POST' }),
   finish: (orderId: string) =>

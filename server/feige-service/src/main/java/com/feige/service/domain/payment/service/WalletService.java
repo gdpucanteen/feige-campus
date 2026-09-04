@@ -30,6 +30,9 @@ public interface WalletService {
      */
     Page<RiderBalanceRecord> pageRecords(int page, int pageSize, String userId);
 
+    /** Total positive ledger income for the user. */
+    BigDecimal getIncomeTotal(String userId);
+
     /**
      * 管理员调整余额（需ADMIN权限，通过Controller层@PreAuthorize控制）
      */

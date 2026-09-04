@@ -43,6 +43,9 @@ services:
       # P0安全修复: 密码强制注入，不再默认 admin
       - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?必须设置 GRAFANA_ADMIN_PASSWORD}
       - GF_USERS_ALLOW_SIGN_UP=false
+      # 告警通知渠道 webhook URL (通过 .env 注入)
+      - FEISHU_WEBHOOK_URL=${FEISHU_WEBHOOK_URL:-https://open.feishu.cn/open-apis/bot/v2/hook/placeholder}
+      - DINGTALK_WEBHOOK_URL=${DINGTALK_WEBHOOK_URL:-https://oapi.dingtalk.com/robot/send?access_token=placeholder}
     volumes:
       - grafana-data:/var/lib/grafana
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
@@ -54,22 +57,33 @@ services:
 
   # ===== cAdvisor: 容器指标采集 (P0新增) =====
   # 采集容器 CPU/内存/网络/磁盘 IO 指标
-  cadvisor:
-    image: gcr.io/cadvisor/cadvisor:v0.49.1
-    container_name: feige-cadvisor
-    restart: always
-    # P0安全修复: 端口仅内网暴露
-    expose:
-      - "8080"
-    volumes:
-      - /:/rootfs:ro
-      - /var/run:/var/run:ro
-      - /sys:/sys:ro
-      - /var/lib/docker/:/var/lib/docker:ro
-      - /dev/disk/:/dev/disk:ro
-    privileged: true
-    networks:
-      - monitor-net
+  # NOTE: gcr.io 镜像需科学上网，国内镜像源 403。
+  #       可通过以下方式解决:
+  #   方式1: 在 Docker Desktop Settings > Docker Engine 中添加 proxy
+  #   方式2: 手动构建: docker build -t cadvisor:v0.49.1 github.com/google/cadvisor#v0.49.1
+  #   方式3: 使用替代方案如 ebcflare/ebpf_exporter
+  # INFRA-MONITOR-01修复: 移除 privileged: true，仅保留必要的 device 挂载
+  # cAdvisor 需要 /dev/kmsg 和 /sys/fs/cgroup 访问权限，但不需 privileged 模式
+  # cadvisor:
+  #   image: gcr.io/cadvisor/cadvisor:v0.49.1
+  #   container_name: feige-cadvisor
+  #   restart: always
+  #   expose:
+  #     - "8080"
+  #   volumes:
+  #     - /:/rootfs:ro
+  #     - /var/run:/var/run:ro
+  #     - /sys:/sys:ro
+  #     - /var/lib/docker/:/var/lib/docker:ro
+  #     - /dev/disk/:/dev/disk:ro
+  #   # INFRA-MONITOR-01: 移除 privileged: true，改用 device 挂载
+  #   # privileged: true  # 已移除：给予容器 root 级权限，镜像被入侵后可访问宿主机文件系统
+  #   devices:
+  #     - /dev/kmsg:/dev/kmsg
+  #   security_opt:
+  #     - no-new-privileges:true
+  #   networks:
+  #     - monitor-net
 
   # ===== Node Exporter: 主机指标采集 (P0新增) =====
   # 采集主机 CPU/内存/磁盘/网络 指标
@@ -102,7 +116,7 @@ services:
       - "9121"
     environment:
       - REDIS_ADDR=redis://host.docker.internal:6379
-      - REDIS_PASSWORD=${REDIS_PASSWORD:-}
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?必须设置REDIS_PASSWORD环境变量}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks:
@@ -145,13 +159,37 @@ services:
     # P0安全修复: 端口仅内网暴露
     expose:
       - "9080"
+    # INFRA-MONITOR-02修复: promtail 挂载 Docker socket 虽为只读，仍可查看所有容器信息
+    # 使用 --set docker.mode=disabled 限制 Docker API 访问，仅通过日志文件采集
+    # 或使用 read-only 模式挂载，并限制 Docker API 版本
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
       - ./promtail-config.yml:/etc/promtail/promtail-config.yml:ro
     command: -config.file=/etc/promtail/promtail-config.yml
+    # INFRA-MONITOR-02: 限制 Docker socket 访问权限，仅采集日志不查询容器信息
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       - loki
+    networks:
+      - monitor-net
+
+  # ===== Blackbox Exporter: 黑盒探针 (P3新增) =====
+  # 监控外部 API 可达性、HTTPS 证书有效期、TCP 端口连通性
+  blackbox:
+    image: prom/blackbox-exporter:v0.26.0
+    container_name: feige-blackbox
+    restart: always
+    expose:
+      - "9115"
+    volumes:
+      - ./blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+    command:
+      - '--config.file=/etc/blackbox_exporter/config.yml'
+      - '--log.level=info'
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     networks:
       - monitor-net
 

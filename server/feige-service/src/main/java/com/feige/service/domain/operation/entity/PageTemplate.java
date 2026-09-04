@@ -28,11 +28,25 @@ public class PageTemplate {
     @Schema(description = "页面类型: 0-首页, 1-自定义页, 2-活动页")
     private Integer pageType;
 
+    /** 所属学校，0 表示全局模板 */
+    private Integer schoolId;
+
     @Schema(description = "页面JSON Schema (组件树)")
     private String schema;
 
     @Schema(description = "状态: 0-草稿, 1-已发布")
     private Integer status;
+
+    /** Immutable revision referenced by the current draft. */
+    @TableField("draft_version_id")
+    private Long draftVersionId;
+
+    /** Immutable revision currently served to users. */
+    @TableField("published_version_id")
+    private Long publishedVersionId;
+
+    @TableField("published_at")
+    private LocalDateTime publishedAt;
 
     @Schema(description = "创建人ID")
     private String createBy;

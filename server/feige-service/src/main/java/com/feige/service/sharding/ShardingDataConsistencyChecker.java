@@ -61,15 +61,18 @@ public class ShardingDataConsistencyChecker {
      * 校验单张表的旧表数据量 vs 新分表数据量
      */
     private void checkTableConsistency(String tableName, String newDbName,
-                                       String shardPattern, String shardKey) {
+            String shardPattern, String shardKey) {
         try {
             // BUG-P3-24修复: 使用白名单校验 tableName，防止 SQL 注入
-            if (!VALID_TABLE_NAMES.contains(tableName)) {
+            // SVC-SHARD-01 修复: 额外添加正则校验，确保 tableName 仅包含字母/数字/下划线
+            if (!VALID_TABLE_NAMES.contains(tableName) || !tableName.matches("^[a-zA-Z0-9_]+$")) {
                 log.error("无效的表名，跳过校验: {}", tableName);
                 return;
             }
 
             // 旧表数据量 (bbs_feige 库) — 精确 COUNT(*)
+            // SVC-SHARD-02注释: 对于大表 COUNT(*) 可能锁表，但分库分表迁移阶段旧表已按 user_id 范围拆分
+            // 迁移完成后可通过 sharding.consistency-check.enabled=false 关闭此任务
             Long oldCount = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM " + tableName, Long.class);
 

@@ -10,7 +10,7 @@ vi.mock('./core', () => ({
   request: (config: Record<string, unknown>) => requestMock(config),
 }))
 
-import { clockInApi } from './clockIn'
+import { clockInApi, normalizeClockInRecords } from './clockIn'
 
 describe('ClockIn API', () => {
   beforeEach(() => {
@@ -54,5 +54,12 @@ describe('ClockIn API', () => {
       url: '/v1/clock-in/my-records',
       params: { activityId: 'a001' },
     })
+  })
+
+  it('normalizeClockInRecords 支持数组和旧分页 envelope', () => {
+    const record = { id: 'r1', clockDate: '2026-09-04' }
+    expect(normalizeClockInRecords([record])).toEqual([record])
+    expect(normalizeClockInRecords({ list: [record], total: 1 })).toEqual([record])
+    expect(normalizeClockInRecords({ records: [record] })).toEqual([])
   })
 })

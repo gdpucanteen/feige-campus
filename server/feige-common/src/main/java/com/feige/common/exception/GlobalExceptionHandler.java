@@ -80,48 +80,61 @@ public class GlobalExceptionHandler {
     /**
      * A1修复: 根据业务错误码映射HTTP状态码
      * 约束5: 业务异常不再以HTTP 200返回
+     * <p>
+     * P3-6修复 (COMMON-EX-01): 错误码到 HTTP 状态码的映射从 switch-case 改为静态 Map 查表，
+     * 新增业务域时只需在 HTTP_STATUS_MAP 中添加条目，无需修改方法逻辑。
      */
+    private static final java.util.Map<Integer, HttpStatus> HTTP_STATUS_MAP = java.util.Map.ofEntries(
+        java.util.Map.entry(10004, HttpStatus.FORBIDDEN),       // USER_BANNED
+        java.util.Map.entry(10005, HttpStatus.FORBIDDEN),       // USER_MUTED
+        java.util.Map.entry(10007, HttpStatus.UNAUTHORIZED),    // TOKEN_INVALID
+        java.util.Map.entry(10008, HttpStatus.UNAUTHORIZED),    // TOKEN_EXPIRED
+        java.util.Map.entry(10009, HttpStatus.UNAUTHORIZED),    // REFRESH_TOKEN_INVALID
+        java.util.Map.entry(20001, HttpStatus.NOT_FOUND),       // CONTENT_NOT_FOUND
+        java.util.Map.entry(20003, HttpStatus.FORBIDDEN),       // CONTENT_NO_PERMISSION
+        java.util.Map.entry(20006, HttpStatus.NOT_FOUND),       // PLATE_NOT_FOUND
+        java.util.Map.entry(30001, HttpStatus.NOT_FOUND),       // COMMENT_NOT_FOUND
+        java.util.Map.entry(40001, HttpStatus.NOT_FOUND),       // ORDER_NOT_FOUND
+        java.util.Map.entry(40005, HttpStatus.PAYMENT_REQUIRED),// INSUFFICIENT_BALANCE
+        java.util.Map.entry(50001, HttpStatus.NOT_FOUND),       // ERRAND_NOT_FOUND
+        java.util.Map.entry(50003, HttpStatus.FORBIDDEN)        // ERRAND_NO_PERMISSION
+    );
+
+    /**
+     * AI 相关错误码前缀 (70000 段) → 503 Service Unavailable
+     */
+    private static final int AI_ERROR_PREFIX = 7;
+
+    /**
+     * 参数校验错误码前缀 (80000 段) → 400 Bad Request
+     */
+    private static final int VALIDATION_ERROR_PREFIX = 8;
+
     private HttpStatus resolveHttpStatus(int code) {
         // 标准HTTP错误码直接映射
         if (code >= 400 && code < 600) {
             return HttpStatus.valueOf(code);
         }
-        // 自定义错误码按前缀映射
-        return switch (code / 10000) {
-            case 1 -> // 用户相关: 认证/封禁/验证码
-                switch (code % 10000) {
-                    case 4, 5 -> HttpStatus.FORBIDDEN;      // USER_BANNED, USER_MUTED
-                    case 7, 8, 9 -> HttpStatus.UNAUTHORIZED; // TOKEN_INVALID, TOKEN_EXPIRED, REFRESH_TOKEN_INVALID
-                    default -> HttpStatus.BAD_REQUEST;
-                };
-            case 2 -> // 帖子相关
-                switch (code % 10000) {
-                    case 1 -> HttpStatus.NOT_FOUND;        // CONTENT_NOT_FOUND
-                    case 3 -> HttpStatus.FORBIDDEN;        // CONTENT_NO_PERMISSION
-                    case 6 -> HttpStatus.NOT_FOUND;        // PLATE_NOT_FOUND
-                    default -> HttpStatus.BAD_REQUEST;
-                };
-            case 3 -> // 评论相关
-                switch (code % 10000) {
-                    case 1 -> HttpStatus.NOT_FOUND;        // COMMENT_NOT_FOUND
-                    default -> HttpStatus.BAD_REQUEST;
-                };
-            case 4 -> // 交易相关
-                switch (code % 10000) {
-                    case 1 -> HttpStatus.NOT_FOUND;        // ORDER_NOT_FOUND
-                    case 5 -> HttpStatus.PAYMENT_REQUIRED; // INSUFFICIENT_BALANCE
-                    default -> HttpStatus.BAD_REQUEST;
-                };
-            case 5 -> // 跑腿相关
-                switch (code % 10000) {
-                    case 1 -> HttpStatus.NOT_FOUND;        // ERRAND_NOT_FOUND
-                    case 3 -> HttpStatus.FORBIDDEN;        // ERRAND_NO_PERMISSION
-                    default -> HttpStatus.BAD_REQUEST;
-                };
-            case 7 -> // AI相关
-                HttpStatus.SERVICE_UNAVAILABLE;
-            case 8 -> // 参数校验
-                HttpStatus.BAD_REQUEST;
+        // 精确匹配已知错误码
+        HttpStatus mapped = HTTP_STATUS_MAP.get(code);
+        if (mapped != null) {
+            return mapped;
+        }
+        // 按前缀降级匹配
+        int prefix = code / 10000;
+        if (prefix == AI_ERROR_PREFIX) {
+            return HttpStatus.SERVICE_UNAVAILABLE;
+        }
+        if (prefix == VALIDATION_ERROR_PREFIX) {
+            return HttpStatus.BAD_REQUEST;
+        }
+        // 同前缀内的默认值
+        return switch (prefix) {
+            case 1 -> HttpStatus.BAD_REQUEST;     // 用户相关默认
+            case 2 -> HttpStatus.BAD_REQUEST;     // 帖子相关默认
+            case 3 -> HttpStatus.BAD_REQUEST;     // 评论相关默认
+            case 4 -> HttpStatus.BAD_REQUEST;     // 交易相关默认
+            case 5 -> HttpStatus.BAD_REQUEST;     // 跑腿相关默认
             default -> HttpStatus.INTERNAL_SERVER_ERROR;
         };
     }

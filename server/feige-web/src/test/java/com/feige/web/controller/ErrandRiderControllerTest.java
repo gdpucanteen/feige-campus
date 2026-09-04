@@ -78,7 +78,7 @@ class ErrandRiderControllerTest {
         ErrandRider rider = new ErrandRider();
         rider.setId("rider001");
         when(errandRiderService.applyRider(any(ErrandRider.class), eq("user001"))).thenReturn(rider);
-        ErrandRider input = new ErrandRider();
+        ErrandRiderController.RiderApplyDTO input = new ErrandRiderController.RiderApplyDTO();
         input.setRealName("张三");
         CommonResult<ErrandRider> result = controller.applyRider(input, request);
         assertEquals(200, result.getCode());
@@ -92,7 +92,8 @@ class ErrandRiderControllerTest {
         when(request.getAttribute("userId")).thenReturn("user001");
         when(request.getAttribute("schoolId")).thenReturn(null);
         when(errandRiderService.applyRider(any(ErrandRider.class), eq("user001"))).thenReturn(new ErrandRider());
-        ErrandRider input = new ErrandRider();
+        ErrandRiderController.RiderApplyDTO input = new ErrandRiderController.RiderApplyDTO();
+        input.setRealName("张三");
         CommonResult<ErrandRider> result = controller.applyRider(input, request);
         assertEquals(200, result.getCode());
     }

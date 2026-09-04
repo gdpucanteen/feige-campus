@@ -111,10 +111,13 @@
       <el-divider direction="vertical" />
 
       <span class="toolbar-info">组件: {{ blockCount }}</span>
+      <el-tag v-if="editorState && editorState !== 'clean'" size="small" :type="editorState === 'conflict' ? 'danger' : 'warning'">
+        {{ editorStateText }}
+      </el-tag>
       <span
         v-if="autoSaved"
         class="toolbar-auto-saved"
-      >✓ 已自动保存</span>
+      >✓ {{ t('已自动保存') }}</span>
     </div>
 
     <div class="toolbar-right">
@@ -123,6 +126,12 @@
         size="small"
         @click="$emit('showTemplates')"
       >{{ t('模板') }}</el-button>
+      <el-button
+        :icon="Files"
+        size="small"
+        :title="t('版本历史')"
+        @click="$emit('versionHistory')"
+      >{{ t('版本') }}</el-button>
       <el-button
         :icon="View"
         size="small"
@@ -151,6 +160,7 @@ import {
   ArrowLeft, RefreshLeft, RefreshRight, Files, View, Check, Promotion,
   ZoomIn, ZoomOut,
 } from '@element-plus/icons-vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 
@@ -162,7 +172,7 @@ interface PageInfo {
   status: number
 }
 
-defineProps<{
+const props = defineProps<{
   pageInfo: PageInfo
   historyIndex: number
   historyLength: number
@@ -172,7 +182,18 @@ defineProps<{
   autoSaved: boolean
   saving: boolean
   publishing: boolean
+  editorState?: string
 }>()
+
+const editorStateText = computed(() => ({
+  dirty: t('有未保存修改'),
+  saving: t('保存中'),
+  save_failed: t('保存失败'),
+  conflict: t('存在并发冲突'),
+  publishing: t('发布中'),
+  publish_failed: t('发布失败'),
+  published: t('已发布'),
+}[props.editorState || ''] || ''))
 
 defineEmits<{
   back: []
@@ -185,6 +206,7 @@ defineEmits<{
   save: []
   publish: []
   showTemplates: []
+  versionHistory: []
   'update:pageInfo': [PageInfo]
   'update:deviceType': ['mobile' | 'tablet']
 }>()

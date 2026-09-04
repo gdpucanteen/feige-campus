@@ -14,6 +14,7 @@ import com.feige.service.mq.NotificationMessage;
 import com.feige.common.utils.IdUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,7 +30,6 @@ import java.time.LocalDateTime;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class AdmireServiceImpl extends ServiceImpl<AdmireMapper, Admire> implements AdmireService {
 
     private final StringRedisTemplate redisTemplate;
@@ -37,6 +37,18 @@ public class AdmireServiceImpl extends ServiceImpl<AdmireMapper, Admire> impleme
     private final UserLevelService userLevelService; // P2-11: 成长值
     private final ScoreRecordService scoreRecordService; // P2-13: 创作激励
     private final MessageProducer messageProducer; // P0-1: 点赞通知接线
+
+    public AdmireServiceImpl(StringRedisTemplate redisTemplate,
+                             @Lazy ContentService contentService,
+                             UserLevelService userLevelService,
+                             ScoreRecordService scoreRecordService,
+                             MessageProducer messageProducer) {
+        this.redisTemplate = redisTemplate;
+        this.contentService = contentService;
+        this.userLevelService = userLevelService;
+        this.scoreRecordService = scoreRecordService;
+        this.messageProducer = messageProducer;
+    }
 
     /**
      * B2修复: 根据 isContent 值构建 Redis key 前缀
@@ -80,7 +92,7 @@ public class AdmireServiceImpl extends ServiceImpl<AdmireMapper, Admire> impleme
                     .eq(Admire::getIsContent, isContent));
 
             Admire admire = new Admire();
-            admire.setId(IdUtils.generateId());
+            admire.setId(IdUtils.generateOrderedId());
             admire.setUserId(userId);
             admire.setTargetId(targetId);
             admire.setIsLike(1);
@@ -144,7 +156,7 @@ public class AdmireServiceImpl extends ServiceImpl<AdmireMapper, Admire> impleme
                     .eq(Admire::getIsContent, isContent));
 
             Admire admire = new Admire();
-            admire.setId(IdUtils.generateId());
+            admire.setId(IdUtils.generateOrderedId());
             admire.setUserId(userId);
             admire.setTargetId(targetId);
             admire.setIsLike(2);

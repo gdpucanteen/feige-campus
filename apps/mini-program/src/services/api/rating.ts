@@ -26,6 +26,11 @@ export interface RatingScoreParams {
   comment?: string
 }
 
+export interface RatingObjectListResult {
+  list: unknown[]
+  total: number
+}
+
 export const ratingApi = {
   categoryList: (schoolId: number) =>
     request<unknown[]>({ url: '/v1/rating/category/list', params: { schoolId } }),
@@ -34,9 +39,9 @@ export const ratingApi = {
   categoryDelete: (categoryId: string) =>
     request<void>({ url: `/v1/rating/category/delete/${categoryId}`, method: 'DELETE' }),
   objectList: (params: { schoolId: number; categoryId?: number; keyword?: string; searchType?: string }) =>
-    request<unknown[]>({ url: '/v1/rating/object/list', params: params as Record<string, string | number | boolean | undefined> }),
+    request<RatingObjectListResult>({ url: '/v1/rating/object/list', params: params as Record<string, string | number | boolean | undefined> }),
   objectDetail: (objectId: number) =>
-    request<unknown>({ url: `/v1/rating/object/${objectId}` }),
+    request<Record<string, unknown>>({ url: `/v1/rating/object/${objectId}` }),
   objectCreate: (data: RatingObjectCreateParams) =>
     request<{ objectId?: number; id?: number }>({ url: '/v1/rating/object/create', method: 'POST', data }),
   score: (data: RatingScoreParams) =>

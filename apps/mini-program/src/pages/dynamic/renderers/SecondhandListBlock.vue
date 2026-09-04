@@ -50,7 +50,7 @@ const list = ref<SecondhandItem[]>([])
 
 const goDetail = (id?: string) => {
   if (id && /^[a-zA-Z0-9\-_]+$/.test(id)) {
-    Taro.navigateTo({ url: `/package_trade/pages/secondhand/detail/index?id=${id}` })
+    Taro.navigateTo({ url: `/package_trade/pages/secondhand/detail?id=${id}` })
   }
 }
 

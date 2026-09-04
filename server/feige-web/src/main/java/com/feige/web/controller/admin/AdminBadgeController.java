@@ -5,6 +5,9 @@ import com.feige.service.domain.user.entity.Badge;
 import com.feige.service.domain.user.service.BadgeService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -45,7 +48,15 @@ public class AdminBadgeController {
 
     @Operation(summary = "新增勋章")
     @PostMapping
-    public CommonResult<Void> create(@RequestBody Badge badge) {
+    public CommonResult<Void> create(@Valid @RequestBody BadgeDTO dto) {
+        // SEC修复: 使用DTO防止Mass Assignment
+        Badge badge = new Badge();
+        badge.setName(dto.getName());
+        badge.setDescription(dto.getDescription());
+        badge.setIconUrl(dto.getIcon());
+        badge.setCategory(dto.getCategory());
+        badge.setSortOrder(dto.getSortOrder() != null ? dto.getSortOrder() : 0);
+        badge.setState(dto.getState() != null ? dto.getState() : 1);
         badge.setCreateTime(java.time.LocalDateTime.now());
         badge.setUpdateTime(java.time.LocalDateTime.now());
         badgeService.save(badge);
@@ -54,8 +65,16 @@ public class AdminBadgeController {
 
     @Operation(summary = "编辑勋章")
     @PutMapping("/{badgeId}")
-    public CommonResult<Void> update(@PathVariable String badgeId, @RequestBody Badge badge) {
+    public CommonResult<Void> update(@PathVariable String badgeId, @Valid @RequestBody BadgeDTO dto) {
+        // SEC修复: 使用DTO防止Mass Assignment，id由路径参数提供
+        Badge badge = new Badge();
         badge.setId(badgeId);
+        badge.setName(dto.getName());
+        badge.setDescription(dto.getDescription());
+        badge.setIconUrl(dto.getIcon());
+        badge.setCategory(dto.getCategory());
+        badge.setSortOrder(dto.getSortOrder());
+        badge.setState(dto.getState());
         badge.setUpdateTime(java.time.LocalDateTime.now());
         badgeService.updateById(badge);
         return CommonResult.ok();
@@ -96,5 +115,21 @@ public class AdminBadgeController {
             @RequestParam String badgeId) {
         badgeService.revokeBadge(userId, badgeId);
         return CommonResult.ok();
+    }
+
+    // ============ DTO ============
+
+    /**
+     * SEC修复: 勋章DTO，防止Mass Assignment
+     */
+    @Data
+    public static class BadgeDTO {
+        @NotBlank(message = "勋章名称不能为空")
+        private String name;
+        private String description;
+        private String icon;
+        private String category;
+        private Integer sortOrder;
+        private Integer state;
     }
 }

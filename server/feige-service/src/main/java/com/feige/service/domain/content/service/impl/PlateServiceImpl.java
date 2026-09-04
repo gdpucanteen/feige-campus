@@ -43,7 +43,7 @@ public class PlateServiceImpl extends ServiceImpl<PlateMapper, Plate> implements
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "学校ID不能为空");
         }
 
-        plate.setPlateId(IdUtils.generateId());
+        plate.setPlateId(IdUtils.generateOrderedId());
         plate.setPlateState(0);
         plate.setContentNum(0);
         plate.setUserNum(0);
@@ -83,32 +83,61 @@ public class PlateServiceImpl extends ServiceImpl<PlateMapper, Plate> implements
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(value = "plateList", allEntries = true)
     public boolean toggleJoin(String plateId, String userId) {
         String joinKey = "feige:plate:join:" + plateId;
-        Boolean isMember = redisTemplate.opsForSet().isMember(joinKey, userId);
 
-        if (Boolean.TRUE.equals(isMember)) {
-            // Bug修复: DB更新在先，Redis操作在后，确保DB成功后才修改Redis
-            // 修复并发Bug: 原子SQL减1，防止read-modify-write丢失更新
+        // Bug #148修复: 使用Redis SET原子操作消除TOCTOU竞态
+        // 原实现先isMember检查再操作，两步之间存在窗口期，并发请求可能同时判定"未加入"导致userNum重复+1
+        // 改用SET的SREM原子操作：尝试移除，如果成功说明用户已加入(执行退出逻辑)，
+        // 如果失败说明用户未加入(执行加入逻辑)
+        Long removed = redisTemplate.opsForSet().remove(joinKey, userId);
+
+        if (removed != null && removed > 0) {
+            // 用户已加入 -> 退出
             boolean dbUpdated = update(new LambdaUpdateWrapper<Plate>()
                     .eq(Plate::getPlateId, plateId)
                     .setSql("userNum = GREATEST(0, userNum - 1)"));
-            if (dbUpdated) {
-                redisTemplate.opsForSet().remove(joinKey, userId);
+            if (!dbUpdated) {
+                // DB更新失败，回滚Redis操作：重新加入
+                redisTemplate.opsForSet().add(joinKey, userId);
+                throw new BusinessException(ErrorCode.SYSTEM_ERROR, "退出板块失败");
             }
+            // Bug #149修复: 清除板块缓存，防止列表中userNum过期
+            clearPlateCache(plateId);
             return false;
         } else {
-            // Bug修复: DB更新在先，Redis操作在后，确保DB成功后才修改Redis
-            // 修复并发Bug: 原子SQL加1，防止read-modify-write丢失更新
+            // 用户未加入 -> 加入
+            // Bug #148修复: 使用SADD原子操作，如果已存在返回0，防止并发重复加入
+            Long added = redisTemplate.opsForSet().add(joinKey, userId);
+            if (added == null || added == 0) {
+                // 并发情况下另一个请求已先加入，直接返回已加入
+                return true;
+            }
             boolean dbUpdated = update(new LambdaUpdateWrapper<Plate>()
                     .eq(Plate::getPlateId, plateId)
                     .setSql("userNum = userNum + 1"));
-            if (dbUpdated) {
-                redisTemplate.opsForSet().add(joinKey, userId);
-                // Bug#69修复: 为Redis Set设置TTL(30天)，防止废弃板块的Join记录永不过期导致内存泄漏
-                redisTemplate.expire(joinKey, 30, java.util.concurrent.TimeUnit.DAYS);
+            if (!dbUpdated) {
+                // DB更新失败，回滚Redis操作
+                redisTemplate.opsForSet().remove(joinKey, userId);
+                throw new BusinessException(ErrorCode.SYSTEM_ERROR, "加入板块失败");
             }
+            // Bug#69修复: 为Redis Set设置TTL(30天)
+            redisTemplate.expire(joinKey, 30, java.util.concurrent.TimeUnit.DAYS);
+            // Bug #149修复: 清除板块缓存
+            clearPlateCache(plateId);
             return true;
+        }
+    }
+
+    /**
+     * Bug #149: 清除板块相关缓存
+     */
+    private void clearPlateCache(String plateId) {
+        try {
+            redisTemplate.delete("plate:detail:" + plateId);
+        } catch (Exception e) {
+            log.warn("清除板块缓存失败: plateId={}, error={}", plateId, e.getMessage());
         }
     }
 

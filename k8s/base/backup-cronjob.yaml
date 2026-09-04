@@ -16,6 +16,12 @@ spec:
       template:
         spec:
           restartPolicy: OnFailure
+          # 审查修复: 添加 securityContext 以满足 Pod Security Standards: restricted
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
           containers:
             - name: mysql-backup
               image: mysql:8.4
@@ -66,6 +72,16 @@ spec:
                 limits:
                   memory: 512Mi
                   cpu: "1"
+              # 审查修复: 容器级别安全上下文
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 1000
+                runAsGroup: 1000
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop:
+                    - ALL
           volumes:
             - name: backup-data
               persistentVolumeClaim:

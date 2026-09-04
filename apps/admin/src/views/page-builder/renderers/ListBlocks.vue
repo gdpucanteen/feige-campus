@@ -168,11 +168,11 @@
 </template>
 
 <script setup lang="ts">
-const { t } = useI18n()
 import { useI18n } from 'vue-i18n'
 import { computed, type CSSProperties } from 'vue'
 import { parseJson, type BlockProps } from './shared'
 
+const { t } = useI18n()
 const { type, data } = defineProps<{
   type: string
   data: BlockProps
@@ -204,12 +204,12 @@ const productGridStyle = computed<CSSProperties>(() => ({
 
 const rankingStyle = computed<CSSProperties>(() => ({
   background: String(data.bgColor || '#fff'),
-  borderRadius: (data.borderRadius || 12) + 'px',
+  borderRadius: (Number(data.borderRadius) || 12) + 'px',
 }))
 
 const stepGuideStyle = computed<CSSProperties>(() => ({
   background: String(data.bgColor || '#fff'),
-  borderRadius: (data.borderRadius || 12) + 'px',
+  borderRadius: (Number(data.borderRadius) || 12) + 'px',
 }))
 
 const stepCircleStyle = (_index: number): CSSProperties => ({
@@ -238,7 +238,7 @@ const stepLineStyle = computed<CSSProperties>(() => ({
 
 const dataStatsStyle = computed<CSSProperties>(() => ({
   background: String(data.bgColor || '#fff'),
-  borderRadius: (data.borderRadius || 12) + 'px',
+  borderRadius: (Number(data.borderRadius) || 12) + 'px',
   display: 'grid',
   gridTemplateColumns: `repeat(${data.columns || 3}, 1fr)`,
 }))

@@ -166,8 +166,8 @@ const loadData = async () => {
   loading.value = true
   try {
     const res = await plateApi.page({ schoolId: schoolId.value, page: page.value, pageSize: pageSize.value })
-    tableData.value = res.list as TableRecord[]
-    total.value = res.total
+    tableData.value = (res?.list || []) as TableRecord[]
+    total.value = res?.total || 0
   } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
 }
 

@@ -96,6 +96,7 @@
       ref="editorRef"
       class="rte-content"
       contenteditable="true"
+      :data-placeholder="t('在此输入内容...')"
       @input="onInput"
       @blur="onInput"
     />
@@ -196,5 +197,5 @@ const syncFromHtml = () => {
 .rte-color-btn input { position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .rte-content { min-height: 80px; padding: 8px 12px; font-size: 14px; line-height: 1.6; outline: none; }
 .rte-content:focus { background: #fff; }
-.rte-content:empty::before { content: t('在此输入内容...'); color: #ccc; }
+.rte-content:empty::before { content: attr(data-placeholder); color: #ccc; }
 </style>

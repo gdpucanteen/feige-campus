@@ -3,17 +3,20 @@
  * 从原 api/index.ts 拆分
  */
 import { request, getCurrentSchoolId, type PageResult } from './core'
-import type { User, Content, ErrandOrder, PayRecord } from './types'
+import type {
+  User, Content, ErrandOrder, PayRecord, PageTemplate, PageTemplateDraftResult,
+  PageTemplateReleaseResult, PageTemplateRevision,
+} from './types'
 
 // ============ Auth API ============
 export const authApi = {
   getPublicKey: () => request<string>({ url: '/v1/auth/public-key' }),
   wxLogin: (code: string, schoolAppId?: string) =>
-    request({ url: '/v1/auth/wx-login', method: 'POST', data: { code, schoolAppId } }),
+    request<{ accessToken: string; refreshToken: string; userId: string }>({ url: '/v1/auth/wx-login', method: 'POST', data: { code, schoolAppId } }),
   sendSmsCode: (encryptedPhone: string) =>
-    request({ url: '/v1/auth/sms/send', method: 'POST', data: { encryptedPhone } }),
+    request<void>({ url: '/v1/auth/sms/send', method: 'POST', data: { encryptedPhone } }),
   phoneLogin: (encryptedPhone: string, code: string) =>
-    request({ url: '/v1/auth/phone-login', method: 'POST', data: { encryptedPhone, code } }),
+    request<{ accessToken: string; refreshToken: string; userId: string }>({ url: '/v1/auth/phone-login', method: 'POST', data: { encryptedPhone, code } }),
   refresh: (refreshToken: string) =>
     request<{ accessToken: string }>({ url: '/v1/auth/refresh', method: 'POST', data: { refreshToken } }),
   adminLogin: (username: string, encryptedPassword: string) =>
@@ -114,9 +117,9 @@ export const adminApi = {
 
 // ============ Content API ============
 export const contentApi = {
-  publish: (data: Record<string, unknown>) => request({ url: '/v1/content/publish', method: 'POST', data }),
+  publish: (data: Record<string, unknown>) => request<void>({ url: '/v1/content/publish', method: 'POST', data }),
   getHome: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/content/home', params: params as Record<string, string | number | boolean | undefined> }),
-  getDetail: (contentId: string) => request<unknown>({ url: `/v1/content/${contentId}` }),
+  getDetail: (contentId: string) => request<Record<string, unknown>>({ url: `/v1/content/${contentId}` }),
   getHistory: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/content/history', params: params as Record<string, string | number | boolean | undefined> }),
   search: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/content/search', params: params as Record<string, string | number | boolean | undefined> }),
   getUserContents: (targetUserId: string, params: Record<string, unknown>) =>
@@ -129,13 +132,13 @@ export const contentApi = {
   searchSchool: (appId: string, keyword: string) =>
     request<unknown[]>({ url: '/v1/content/schools/search', params: { appId, keyword } }),
   getPlates: (schoolId: number, cateId = 0) => request<unknown[]>({ url: '/v1/content/plates', params: { schoolId, cateId } }),
-  getPlateInfo: (plateId: string, userId?: string) => request<unknown>({ url: `/v1/content/plates/${plateId}`, params: { userId } }),
+  getPlateInfo: (plateId: string, userId?: string) => request<Record<string, unknown>>({ url: `/v1/content/plates/${plateId}`, params: { userId } }),
   toggleJoinPlate: (plateId: string) => request<boolean>({ url: `/v1/content/plates/${plateId}/join`, method: 'POST' }),
 }
 
 // ============ Comment API ============
 export const commentApi = {
-  publish: (data: Record<string, unknown>) => request({ url: '/v1/comment/publish', method: 'POST', data }),
+  publish: (data: Record<string, unknown>) => request<void>({ url: '/v1/comment/publish', method: 'POST', data }),
   getMain: (contentId: string, page = 1, pageSize = 10) =>
     request<PageResult<unknown>>({ url: `/v1/comment/main/${contentId}`, params: { page, pageSize } }),
   getChild: (commentId: string) => request<unknown[]>({ url: `/v1/comment/child/${commentId}` }),
@@ -146,21 +149,21 @@ export const commentApi = {
 
 // ============ Plate API ============
 export const plateApi = {
-  create: (data: Record<string, unknown>) => request({ url: '/v1/plate/create', method: 'POST', data }),
-  list: () => request<unknown[]>({ url: '/v1/plate/list' }),
-  detail: (plateId: string) => request<unknown>({ url: `/v1/plate/${plateId}` }),
+  create: (data: Record<string, unknown>) => request<void>({ url: '/v1/plate/create', method: 'POST', data }),
+  list: () => request<Record<string, unknown>[]>({ url: '/v1/plate/list' }),
+  detail: (plateId: string) => request<Record<string, unknown>>({ url: `/v1/plate/${plateId}` }),
   join: (plateId: string) => request<void>({ url: `/v1/plate/${plateId}/join`, method: 'POST' }),
   page: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/plate/page', params: params as Record<string, string | number | boolean | undefined> }),
   // A19修复: 添加更新和删除方法
-  update: (plateId: string, data: Record<string, unknown>) => request({ url: `/v1/plate/${plateId}`, method: 'PUT', data }),
+  update: (plateId: string, data: Record<string, unknown>) => request<void>({ url: `/v1/plate/${plateId}`, method: 'PUT', data }),
   delete: (plateId: string) => request<void>({ url: `/v1/plate/${plateId}`, method: 'DELETE' }),
 }
 
 // ============ Errand API ============
 export const errandApi = {
-  publish: (data: Record<string, unknown>) => request({ url: '/v1/errand/publish', method: 'POST', data }),
+  publish: (data: Record<string, unknown>) => request<void>({ url: '/v1/errand/publish', method: 'POST', data }),
   list: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/errand/list', params: params as Record<string, string | number | boolean | undefined> }),
-  detail: (id: string) => request<unknown>({ url: `/v1/errand/${id}` }),
+  detail: (id: string) => request<Record<string, unknown>>({ url: `/v1/errand/${id}` }),
   accept: (id: string) => request<void>({ url: `/v1/errand/${id}/accept`, method: 'POST' }),
   finish: (id: string) => request<void>({ url: `/v1/errand/${id}/finish`, method: 'POST' }),
   cancel: (id: string) => request<void>({ url: `/v1/errand/${id}/cancel`, method: 'POST' }),
@@ -171,9 +174,9 @@ export const errandApi = {
 
 // ============ Party API ============
 export const partyApi = {
-  create: (data: Record<string, unknown>) => request({ url: '/v1/party/create', method: 'POST', data }),
+  create: (data: Record<string, unknown>) => request<void>({ url: '/v1/party/create', method: 'POST', data }),
   list: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/party/list', params: params as Record<string, string | number | boolean | undefined> }),
-  detail: (id: string | number) => request<unknown>({ url: `/v1/party/${id}` }),
+  detail: (id: string | number) => request<Record<string, unknown>>({ url: `/v1/party/${id}` }),
   join: (id: string) => request<void>({ url: `/v1/party/${id}/join`, method: 'POST' }),
   leave: (id: string) => request<void>({ url: `/v1/party/${id}/leave`, method: 'POST' }),
   // 新增：更新组局状态（用于关闭/取消组局）
@@ -182,7 +185,7 @@ export const partyApi = {
 
 // ============ Chat API ============
 export const chatApi = {
-  send: (data: Record<string, unknown>) => request({ url: '/v1/chat/send', method: 'POST', data }),
+  send: (data: Record<string, unknown>) => request<void>({ url: '/v1/chat/send', method: 'POST', data }),
   messages: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/chat/messages', params: params as Record<string, string | number | boolean | undefined> }),
   markRead: (chaterId: string) => request<void>({ url: '/v1/chat/read', method: 'POST', params: { chaterId } }),
   list: () => request<unknown[]>({ url: '/v1/chat/list' }),
@@ -199,7 +202,7 @@ export const remindApi = {
 // P0-9修复: 管理后台使用 admin 专用接口，全状态分页/强制下架
 export const secondhandApi = {
   list: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/admin/secondhand', params: params as Record<string, string | number | boolean | undefined> }),
-  detail: (id: string) => request<unknown>({ url: `/v1/admin/secondhand/${id}` }),
+  detail: (id: string) => request<Record<string, unknown>>({ url: `/v1/admin/secondhand/${id}` }),
   updateStatus: (id: string, status: number) =>
     request<void>({ url: `/v1/admin/secondhand/${id}/status`, method: 'PUT', params: { status } }),
   categories: () => request<unknown[]>({ url: '/v1/secondhand/categories' }),
@@ -215,7 +218,7 @@ export const secondhandApi = {
 
 // ============ SecondHand Chat API ============
 export const secondhandChatApi = {
-  send: (data: Record<string, unknown>) => request({ url: '/v1/secondhand-chat/send', method: 'POST', data }),
+  send: (data: Record<string, unknown>) => request<void>({ url: '/v1/secondhand-chat/send', method: 'POST', data }),
   list: (chaterId?: string) => request<unknown[]>({ url: '/v1/secondhand-chat/list', params: chaterId ? { chaterId } : undefined }),
   markRead: (chatId: string) => request<void>({ url: `/v1/secondhand-chat/read/${chatId}`, method: 'PUT' }),
   unread: () => request<number>({ url: '/v1/secondhand-chat/unread' }),
@@ -232,20 +235,20 @@ export const searchApi = {
 
 // ============ Payment API ============
 export const paymentApi = {
-  paymentByMiniApp: (data: { appId: string; amount: number; orderNum: string; description?: string }) =>
-    request({ url: '/v1/payment/paymentByMiniApp', method: 'POST', data }),
+  paymentByMiniApp: (data: { appId: string; amount: number; description?: string }) =>
+    request<Record<string, unknown>>({ url: '/v1/payment/create', method: 'POST', data: { appId: data.appId, bizType: 'RECHARGE', amount: data.amount, description: data.description } }),
   paymentForSecondHand: (data: { appId: string; amount: number; orderNum: string; secondHandId?: string }) =>
-    request({ url: '/v1/payment/paymentForSecondHand', method: 'POST', data }),
+    request<Record<string, unknown>>({ url: '/v1/payment/create', method: 'POST', data: { appId: data.appId, bizType: 'SECONDHAND', bizId: data.secondHandId } }),
   refund: (data: { amount: number; orderNum: string }) =>
     request<number>({ url: '/v1/payment/refund', method: 'POST', data }),
   queryStatus: (orderNum: string) =>
-    request<unknown>({ url: '/v1/payment/paySearchStatus', params: { orderNum } }),
+    request<Record<string, unknown>>({ url: '/v1/payment/paySearchStatus', params: { orderNum } }),
   paySuccessNotify: (data: Record<string, unknown>) =>
-    request({ url: '/v1/payment/paySuccess', method: 'POST', data }),
+    request<void>({ url: '/v1/payment/paySuccess', method: 'POST', data }),
   refundSuccessNotify: (data: Record<string, unknown>) =>
-    request({ url: '/v1/payment/refundSuccess', method: 'POST', data }),
+    request<void>({ url: '/v1/payment/refundSuccess', method: 'POST', data }),
   transferSuccessNotify: (data: Record<string, unknown>) =>
-    request({ url: '/v1/payment/transferSuccess', method: 'POST', data }),
+    request<void>({ url: '/v1/payment/transferSuccess', method: 'POST', data }),
 }
 
 // ============ OSS API ============
@@ -264,29 +267,29 @@ export const ossApi = {
 
 // ============ AI API ============
 export const aiApi = {
-  getToken: () => request<unknown>({ url: '/v1/ai/token' }),
+  getToken: () => request<Record<string, unknown>>({ url: '/v1/ai/token' }),
   rechargeToken: (amount: number, orderNum: string) =>
-    request({ url: '/v1/ai/token/recharge', method: 'POST', params: { amount, orderNum } }),
+    request<void>({ url: '/v1/ai/token/recharge', method: 'POST', params: { amount, orderNum } }),
   search: (params: { text: string; schoolId: number; searchWay?: number }) =>
-    request({ url: '/v1/ai/search', params: params as Record<string, string | number | boolean | undefined> }),
-  agentInfo: () => request<unknown>({ url: '/v1/ai/agent/info' }),
+    request<Record<string, unknown>>({ url: '/v1/ai/search', params: params as Record<string, string | number | boolean | undefined> }),
+  agentInfo: () => request<Record<string, unknown>>({ url: '/v1/ai/agent/info' }),
   chatStreamUrl: (message: string) => `${import.meta.env.VITE_API_BASE || ''}/v1/ai/chat/stream?message=${encodeURIComponent(message)}`,
 }
 
 // ============ RAG API ============
 export const ragApi = {
   uploadKnowledge: (schoolId?: number, startTime?: string, endTime?: string) =>
-    request({ url: '/v1/rag/knowledge/upload', method: 'POST', params: { schoolId, startTime, endTime } }),
+    request<void>({ url: '/v1/rag/knowledge/upload', method: 'POST', params: { schoolId, startTime, endTime } }),
   cleanupDataset: (schoolId?: number) =>
-    request({ url: '/v1/rag/dataset/cleanup', method: 'POST', params: { schoolId } }),
+    request<void>({ url: '/v1/rag/dataset/cleanup', method: 'POST', params: { schoolId } }),
   datasets: (params?: { name?: string; type?: number; schoolId?: number; page?: number; pageSize?: number }) =>
     request<unknown[]>({ url: '/v1/rag/datasets', params: params as Record<string, string | number | boolean | undefined> }),
   // B17/S3修复: 后端已改为POST方法，Token通过Header传递
   chatStream: (message: string, schoolId?: number) =>
-    request({ url: '/v1/rag/chat/stream', method: 'POST', data: { message, schoolId } }),
-  schoolConfig: (schoolId: number) => request<unknown>({ url: '/v1/rag/school-config', params: { schoolId } }),
+    request<Record<string, unknown>>({ url: '/v1/rag/chat/stream', method: 'POST', data: { message, schoolId } }),
+  schoolConfig: (schoolId: number) => request<Record<string, unknown>>({ url: '/v1/rag/school-config', params: { schoolId } }),
   uploadDocument: (datasetId: string, documentName: string, content: string) =>
-    request({ url: `/v1/rag/document/upload`, method: 'POST', params: { datasetId, documentName }, data: content }),
+    request<void>({ url: `/v1/rag/document/upload`, method: 'POST', params: { datasetId, documentName }, data: content }),
 }
 
 // ============ Score API ============
@@ -297,7 +300,7 @@ export const scoreApi = {
 
 // ============ Lottery API ============
 export const lotteryApi = {
-  create: (data: Record<string, unknown>) => request({ url: '/v1/lottery/create', method: 'POST', data }),
+  create: (data: Record<string, unknown>) => request<void>({ url: '/v1/lottery/create', method: 'POST', data }),
   participate: (lotteryId: string) => request<void>({ url: '/v1/lottery/participate', method: 'POST', params: { lotteryId } }),
   draw: (lotteryId: string) => request<Record<string, unknown>>({ url: '/v1/lottery/draw', method: 'POST', params: { lotteryId } }),
   cancel: (lotteryId: string) => request<void>({ url: '/v1/lottery/cancel', method: 'POST', params: { lotteryId } }),
@@ -316,22 +319,22 @@ export const lotteryApi = {
 // ============ Rating API ============
 export const ratingApi = {
   categoryList: (schoolId: number) => request<unknown[]>({ url: '/v1/rating/category/list', params: { schoolId } }),
-  categoryCreate: (data: Record<string, unknown>) => request({ url: '/v1/rating/category/create', method: 'POST', data }),
+  categoryCreate: (data: Record<string, unknown>) => request<void>({ url: '/v1/rating/category/create', method: 'POST', data }),
   categoryDelete: (categoryId: string) => request<void>({ url: `/v1/rating/category/delete/${categoryId}`, method: 'DELETE' }),
   // ADMIN-RATING-01修复: 添加分页参数，改为服务端分页
   objectList: (params: { schoolId: number; categoryId?: number; keyword?: string; page?: number; pageSize?: number }) =>
     request<{ list: unknown[]; total: number }>({ url: '/v1/rating/object/list', params: params as Record<string, string | number | boolean | undefined> }),
-  objectDetail: (objectId: string) => request<unknown>({ url: `/v1/rating/object/${objectId}` }),
-  objectCreate: (data: Record<string, unknown>) => request({ url: '/v1/rating/object/create', method: 'POST', data }),
-  score: (data: Record<string, unknown>) => request({ url: '/v1/rating/score', method: 'POST', data }),
+  objectDetail: (objectId: string) => request<Record<string, unknown>>({ url: `/v1/rating/object/${objectId}` }),
+  objectCreate: (data: Record<string, unknown>) => request<void>({ url: '/v1/rating/object/create', method: 'POST', data }),
+  score: (data: Record<string, unknown>) => request<void>({ url: '/v1/rating/score', method: 'POST', data }),
   scoreList: (objectId: number) => request<unknown[]>({ url: '/v1/rating/score/list', params: { objectId } }),
   scoreLike: (ratingId: string) => request<void>({ url: `/v1/rating/score/${ratingId}/like`, method: 'POST' }),
 }
 
 // ============ Reward API ============
 export const rewardApi = {
-  create: (data: Record<string, unknown>) => request({ url: '/v1/reward/create', method: 'POST', data }),
-  getByContent: (contentId: string) => request<unknown>({ url: `/v1/reward/content/${contentId}` }),
+  create: (data: Record<string, unknown>) => request<void>({ url: '/v1/reward/create', method: 'POST', data }),
+  getByContent: (contentId: string) => request<Record<string, unknown>>({ url: `/v1/reward/content/${contentId}` }),
   claim: (rewardId: string, answerId: string) =>
     request<void>({ url: `/v1/reward/${rewardId}/claim`, method: 'POST', params: { answerId } }),
   finish: (rewardId: string) => request<void>({ url: `/v1/reward/${rewardId}/finish`, method: 'POST' }),
@@ -342,9 +345,9 @@ export const rewardApi = {
 
 // ============ TaskOrder API ============
 export const taskOrderApi = {
-  create: (data: Record<string, unknown>) => request({ url: '/v1/task-order/create', method: 'POST', data }),
+  create: (data: Record<string, unknown>) => request<void>({ url: '/v1/task-order/create', method: 'POST', data }),
   list: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/task-order/list', params: params as Record<string, string | number | boolean | undefined> }),
-  detail: (orderId: string) => request<unknown>({ url: `/v1/task-order/${orderId}` }),
+  detail: (orderId: string) => request<Record<string, unknown>>({ url: `/v1/task-order/${orderId}` }),
   apply: (orderId: string) => request<void>({ url: `/v1/task-order/${orderId}/apply`, method: 'POST' }),
   finish: (orderId: string) => request<void>({ url: `/v1/task-order/${orderId}/finish`, method: 'POST' }),
   cancel: (orderId: string) => request<void>({ url: `/v1/task-order/${orderId}/cancel`, method: 'POST' }),
@@ -362,7 +365,7 @@ export const admireApi = {
 
 // ============ Inform API ============
 export const informApi = {
-  submit: (data: Record<string, unknown>) => request({ url: '/v1/inform/submit', method: 'POST', data }),
+  submit: (data: Record<string, unknown>) => request<void>({ url: '/v1/inform/submit', method: 'POST', data }),
   page: (params: { page?: number; pageSize?: number; schoolId?: number; state?: number }) =>
     request<PageResult<unknown>>({ url: '/v1/inform/page', params: params as Record<string, string | number | boolean | undefined> }),
   handle: (informId: string, state: number) =>
@@ -372,35 +375,37 @@ export const informApi = {
 // ============ Auxiliary API ============
 export const auxiliaryApi = {
   checkContent: (contentId: string, schoolId: number) =>
-    request({ url: '/v1/auxiliary/check', method: 'POST', params: { contentId, schoolId } }),
+    request<Record<string, unknown>>({ url: '/v1/auxiliary/check', method: 'POST', params: { contentId, schoolId } }),
   toggleBlock: (targetId: string) =>
     request<boolean>({ url: '/v1/auxiliary/block/toggle', method: 'POST', params: { targetId } }),
   isBlocked: (targetId: string) =>
     request<boolean>({ url: '/v1/auxiliary/block/check', params: { targetId } }),
-  getVotes: (contentId: string) => request<unknown>({ url: `/v1/auxiliary/vote/${contentId}` }),
+  getVotes: (contentId: string) => request<Record<string, unknown>>({ url: `/v1/auxiliary/vote/${contentId}` }),
   vote: (voteId: string) =>
     request<void>({ url: `/v1/auxiliary/vote/${voteId}`, method: 'POST' }),
   createVote: (contentId: string, isMultiple = 0, optionText: string, deadlineDays = 7) =>
-    request({ url: '/v1/auxiliary/vote/create', method: 'POST', params: { contentId, isMultiple, optionText, deadlineDays } }),
+    request<void>({ url: '/v1/auxiliary/vote/create', method: 'POST', params: { contentId, isMultiple, optionText, deadlineDays } }),
 }
 
 // ============ Operation API ============
 export const operationApi = {
   signupCreate: (data: Record<string, unknown>) =>
-    request({ url: '/v1/operation/signup/create', method: 'POST', data }),
+    request<void>({ url: '/v1/operation/signup/create', method: 'POST', data }),
   signupList: (params: { ownerId?: string; kind?: number; state?: number; schoolId?: number; alumniOnly?: number; pageNum?: number; pageSize?: number }) =>
-    request<unknown>({ url: '/v1/operation/signup/list', params: params as Record<string, string | number | boolean | undefined> }),
+    request<Record<string, unknown>>({ url: '/v1/operation/signup/list', params: params as Record<string, string | number | boolean | undefined> }),
   signupDetail: (activityId: string) =>
-    request<unknown>({ url: `/v1/operation/signup/${activityId}` }),
+    request<Record<string, unknown>>({ url: `/v1/operation/signup/${activityId}` }),
   // A5修复: 新增 signupDelete 方法，删除报名活动时调用专用接口
   signupDelete: (activityId: string) =>
     request<void>({ url: `/v1/operation/signup/${activityId}`, method: 'DELETE' }),
   courseList: (schoolId: number) =>
     request<unknown[]>({ url: '/v1/operation/course/list', params: { schoolId } }),
+  courseAdminList: (params?: { schoolId?: number; keyword?: string; page?: number; pageSize?: number }) =>
+    request<PageResult<unknown>>({ url: '/v1/operation/course/admin/list', params: params as Record<string, string | number | boolean | undefined> | undefined }),
   courseAdd: (data: Record<string, unknown>) =>
-    request({ url: '/v1/operation/course/add', method: 'POST', data }),
+    request<void>({ url: '/v1/operation/course/add', method: 'POST', data }),
   courseDelete: (courseId: string) =>
-    request({ url: `/v1/operation/course/${courseId}`, method: 'DELETE' }),
+    request<void>({ url: `/v1/operation/course/${courseId}`, method: 'DELETE' }),
   advList: (schoolId: number, showPosition?: string) =>
     request<unknown[]>({ url: '/v1/operation/adv/list', params: { schoolId, showPosition } }),
   recordList: (schoolId: number, pageNum = 1, pageSize = 10) =>
@@ -421,12 +426,34 @@ export const commonApi = {
 
 // ============ Page Builder API ============
 export const pageBuilderApi = {
-  list: () => request<unknown[]>({ url: '/v1/page-builder/list' }),
-  detail: (id: string) => request<unknown>({ url: `/v1/page-builder/${id}` }),
-  save: (data: Record<string, unknown>) => request({ url: '/v1/page-builder/save', method: 'POST', data }),
+  list: () => request<PageTemplate[]>({ url: '/v1/page-builder/list' }),
+  detail: (id: string) => request<PageTemplate>({ url: `/v1/page-builder/${id}` }),
+  save: (data: Record<string, unknown>) => request<Record<string, unknown>>({ url: '/v1/page-builder/save', method: 'POST', data }),
+  saveDraft: (data: {
+    id?: string
+    pageName: string
+    pageKey: string
+    pageType?: number
+    schema: string
+    expectedVersion?: number
+    clientMutationId?: string
+  }) => request<PageTemplateDraftResult>({ url: '/v1/page-builder/draft', method: 'POST', data }),
   delete: (id: string) => request<void>({ url: `/v1/page-builder/${id}`, method: 'DELETE' }),
   publish: (id: string) => request<void>({ url: `/v1/page-builder/${id}/publish`, method: 'POST' }),
-  getPublished: (pageKey: string) => request<unknown>({ url: `/v1/page-builder/published/${pageKey}` }),
+  publishVersion: (id: string, data?: {
+    expectedVersion?: number
+    revisionId?: string
+    releaseId?: string
+    releaseNote?: string
+  }) => request<PageTemplateReleaseResult>({ url: `/v1/page-builder/${id}/publish-version`, method: 'POST', data }),
+  versions: (id: string, params?: { page?: number; pageSize?: number }) =>
+    request<{ list: PageTemplateRevision[]; total: number; page: number; pageSize: number; hasMore: boolean }>({
+      url: `/v1/page-builder/${id}/versions`, params,
+    }),
+  version: (id: string, revisionId: string) => request<PageTemplateRevision>({ url: `/v1/page-builder/${id}/versions/${revisionId}` }),
+  rollback: (id: string, data: { targetRevisionId: string; expectedVersion?: number }) =>
+    request<PageTemplateDraftResult>({ url: `/v1/page-builder/${id}/rollback`, method: 'POST', data }),
+  getPublished: (pageKey: string) => request<Record<string, unknown>>({ url: `/v1/page-builder/published/${pageKey}` }),
 }
 
 // ============ BbsConfig Admin API ============
@@ -441,7 +468,7 @@ export const bbsConfigApi = {
   // 保存或更新配置
   // 修复: configValue 是 JSON 字符串，可能很长，改用 request body 传输而非 URL query params，避免 URL 超长截断
   save: (data: { configKey: string; configValue: string; schoolId?: number; description?: string }) =>
-    request<unknown>({
+    request<Record<string, unknown>>({
       url: `/v1/common/admin/config/${encodeURIComponent(data.configKey)}`,
       method: 'PUT',
       data: { configValue: data.configValue, schoolId: data.schoolId, description: data.description },
@@ -457,12 +484,16 @@ export const bbsConfigApi = {
 export const announcementApi = {
   list: (params?: { page?: number; pageSize?: number; type?: number; state?: number }) =>
     request<PageResult<unknown>>({ url: '/v1/announcement/list', params: params as Record<string, string | number | boolean | undefined> | undefined }),
+  adminList: (params?: { page?: number; pageSize?: number; type?: number; state?: number }) =>
+    request<PageResult<unknown>>({ url: '/v1/announcement/admin/list', params: params as Record<string, string | number | boolean | undefined> | undefined }),
   create: (data: Record<string, unknown>) =>
-    request({ url: '/v1/announcement/create', method: 'POST', data }),
+    request<{ id?: string }>({ url: '/v1/announcement/create', method: 'POST', data }),
   update: (id: string, data: Record<string, unknown>) =>
-    request({ url: `/v1/announcement/${id}`, method: 'PUT', data }),
+    request<void>({ url: `/v1/announcement/${id}`, method: 'PUT', data }),
   publish: (id: string) =>
     request<void>({ url: `/v1/announcement/${id}/publish`, method: 'POST' }),
+  unpublish: (id: string) =>
+    request<void>({ url: `/v1/announcement/${id}/unpublish`, method: 'POST' }),
   delete: (id: string) =>
     request<void>({ url: `/v1/announcement/${id}`, method: 'DELETE' }),
 }
@@ -495,8 +526,8 @@ export const configApi = {
 
 // ============ 跑腿骑手 API ============
 export const riderApi = {
-  apply: (data: Record<string, unknown>) => request({ url: '/v1/rider/apply', method: 'POST', data }),
-  info: () => request<unknown>({ url: '/v1/rider/info' }),
+  apply: (data: Record<string, unknown>) => request<void>({ url: '/v1/rider/apply', method: 'POST', data }),
+  info: () => request<Record<string, unknown>>({ url: '/v1/rider/info' }),
   list: (params: { page?: number; pageSize?: number; schoolId?: number; auditState?: number; isBanned?: number }) =>
     request<PageResult<unknown>>({ url: '/v1/rider/list', params: params as Record<string, string | number | boolean | undefined> }),
   audit: (riderId: string, auditState: number, reason?: string) =>
@@ -509,7 +540,7 @@ export const walletApi = {
   balance: () => request<number>({ url: '/v1/wallet/balance' }),
   // FE-003修复: 金额改为 POST body 传参，避免出现在 URL 日志中
   withdraw: (amount: number, description?: string) =>
-    request<unknown>({ url: '/v1/wallet/withdraw', method: 'POST', data: { amount, description } }),
+    request<Record<string, unknown>>({ url: '/v1/wallet/withdraw', method: 'POST', data: { amount, description } }),
   // A6修复: records 支持 targetUserId 参数，查指定骑手流水而非当前管理员
   records: (page = 1, pageSize = 10, targetUserId?: string) =>
     request<PageResult<unknown>>({ url: '/v1/wallet/records', params: { page, pageSize, targetUserId } as Record<string, string | number | boolean | undefined> }),
@@ -542,13 +573,13 @@ export const logApi = {
 export const socialFeatureApi = {
   // 七日情侣
   sevenDaySignup: (batchNum: string, sex: string, education: string) =>
-    request({ url: '/v1/social/seven-day/signup', method: 'POST', params: { batchNum, sex, education } }),
+    request<void>({ url: '/v1/social/seven-day/signup', method: 'POST', params: { batchNum, sex, education } }),
   sevenDayInfo: (batchNum: string) =>
-    request<unknown>({ url: '/v1/social/seven-day/info', params: { batchNum } }),
+    request<Record<string, unknown>>({ url: '/v1/social/seven-day/info', params: { batchNum } }),
   sevenDayLike: (batchNum: string, targetUserId: string, likeState: number) =>
-    request({ url: '/v1/social/seven-day/like', method: 'POST', params: { batchNum, targetUserId, likeState } }),
+    request<void>({ url: '/v1/social/seven-day/like', method: 'POST', params: { batchNum, targetUserId, likeState } }),
   sevenDayJudgeLike: (batchNum: string, targetUserId: string) =>
-    request({ url: '/v1/social/seven-day/judge-like', method: 'POST', params: { batchNum, targetUserId } }),
+    request<Record<string, unknown>>({ url: '/v1/social/seven-day/judge-like', method: 'POST', params: { batchNum, targetUserId } }),
   sevenDayQuit: (batchNum: string) =>
     request<void>({ url: '/v1/social/seven-day/quit', method: 'POST', params: { batchNum } }),
   sevenDayMyLikes: (batchNum: string) =>
@@ -556,11 +587,11 @@ export const socialFeatureApi = {
   sevenDayWhoLikesMe: (batchNum: string) =>
     request<unknown[]>({ url: '/v1/social/seven-day/who-likes-me', params: { batchNum } }),
   // 邀请码抽奖
-  inviteCodeInfo: () => request<unknown>({ url: '/v1/social/invite-code/info' }),
+  inviteCodeInfo: () => request<Record<string, unknown>>({ url: '/v1/social/invite-code/info' }),
   inviteCodeEnter: (code: string) =>
-    request({ url: '/v1/social/invite-code/enter', method: 'POST', params: { code } }),
+    request<void>({ url: '/v1/social/invite-code/enter', method: 'POST', params: { code } }),
   inviteCodeDraw: () =>
-    request({ url: '/v1/social/invite-code/draw', method: 'POST' }),
+    request<void>({ url: '/v1/social/invite-code/draw', method: 'POST' }),
 }
 
 // ============ 活动报名 API ============
@@ -568,19 +599,21 @@ export const socialFeatureApi = {
 export const activityApi = {
   // 主办方管理
   applyOwner: (data: { ownerName: string; ownerType?: number; contactInfo?: string }) =>
-    request({ url: '/v1/activity/owner/apply', method: 'POST', data }),
-  getMyOwnerInfo: () => request<unknown>({ url: '/v1/activity/owner/me' }),
+    request<void>({ url: '/v1/activity/owner/apply', method: 'POST', data }),
+  getMyOwnerInfo: () => request<Record<string, unknown>>({ url: '/v1/activity/owner/me' }),
   getOwnerList: (params: { schoolId?: number; state?: number; page?: number; pageSize?: number }) =>
-    request<unknown>({ url: '/v1/activity/owner/list', params: params as Record<string, string | number | boolean | undefined> }),
+    request<Record<string, unknown>>({ url: '/v1/activity/owner/list', params: params as Record<string, string | number | boolean | undefined> }),
   // 活动管理
   create: (data: Record<string, unknown>) =>
-    request({ url: '/v1/activity', method: 'POST', data }),
+    request<void>({ url: '/v1/activity', method: 'POST', data }),
   list: (params: { ownerId?: string; kind?: number; state?: number; schoolId?: number; alumniOnly?: number; page?: number; pageSize?: number }) =>
-    request<unknown>({ url: '/v1/activity/list', params: params as Record<string, string | number | boolean | undefined> }),
-  detail: (activityId: string) => request<unknown>({ url: `/v1/activity/${activityId}` }),
+    request<Record<string, unknown>>({ url: '/v1/activity/list', params: params as Record<string, string | number | boolean | undefined> }),
+  adminList: (params: { ownerId?: string; kind?: number; state?: number; alumniOnly?: number; page?: number; pageSize?: number }) =>
+    request<Record<string, unknown>>({ url: '/v1/activity/admin/list', params: params as Record<string, string | number | boolean | undefined> }),
+  detail: (activityId: string) => request<Record<string, unknown>>({ url: `/v1/activity/${activityId}` }),
   // 报名管理
   signUp: (activityId: string, data: { name: string; phone?: string; remark?: string }) =>
-    request({ url: `/v1/activity/${activityId}/sign-up`, method: 'POST', data }),
+    request<void>({ url: `/v1/activity/${activityId}/sign-up`, method: 'POST', data }),
   cancelSignUp: (activityId: string) =>
     request<void>({ url: `/v1/activity/${activityId}/sign-up`, method: 'DELETE' }),
   checkIn: (activityId: string) =>
@@ -588,25 +621,25 @@ export const activityApi = {
   hasSignedUp: (activityId: string) =>
     request<boolean>({ url: `/v1/activity/${activityId}/signed-up` }),
   getParticipants: (activityId: string, params?: { page?: number; pageSize?: number }) =>
-    request<unknown>({ url: `/v1/activity/${activityId}/participants`, params: params as Record<string, string | number | boolean | undefined> | undefined }),
+    request<Record<string, unknown>>({ url: `/v1/activity/${activityId}/participants`, params: params as Record<string, string | number | boolean | undefined> | undefined }),
   getMyActivities: (params?: { page?: number; pageSize?: number }) =>
-    request<unknown>({ url: '/v1/activity/my', params: params as Record<string, string | number | boolean | undefined> | undefined }),
+    request<Record<string, unknown>>({ url: '/v1/activity/my', params: params as Record<string, string | number | boolean | undefined> | undefined }),
   /** [Admin] 取消活动（管理端） */
   cancel: (activityId: string) =>
-    request<void>({ url: `/v1/activity/${activityId}/cancel`, method: 'POST' }),
+    request<void>({ url: `/v1/operation/signup/${activityId}`, method: 'DELETE' }),
 }
 
 // ============ 积分兑换 API ============
 // A4修复: 补全管理后台积分兑换API
 export const exchangeApi = {
   getItemList: (params?: { page?: number; pageSize?: number; schoolId?: number; keyword?: string }) =>
-    request<PageResult<unknown>>({ url: '/v1/exchange/items', params: params as Record<string, string | number | boolean | undefined> | undefined }),
+    request<PageResult<unknown>>({ url: '/v1/exchange/admin/items', params: params as Record<string, string | number | boolean | undefined> | undefined }),
   createItem: (data: Record<string, unknown>) =>
-    request({ url: '/v1/exchange/items', method: 'POST', data }),
+    request<void>({ url: '/v1/exchange/admin/items', method: 'POST', data }),
   updateItem: (itemId: string, data: Record<string, unknown>) =>
-    request({ url: `/v1/exchange/items/${itemId}`, method: 'PUT', data }),
+    request<void>({ url: `/v1/exchange/admin/items/${itemId}`, method: 'PUT', data }),
   deleteItem: (itemId: string) =>
-    request<void>({ url: `/v1/exchange/items/${itemId}`, method: 'DELETE' }),
+    request<void>({ url: `/v1/exchange/admin/items/${itemId}`, method: 'DELETE' }),
   getRecords: (params?: { page?: number; pageSize?: number; userId?: string; state?: number }) =>
     request<PageResult<unknown>>({ url: '/v1/exchange/records', params: params as Record<string, string | number | boolean | undefined> | undefined }),
 }
@@ -615,17 +648,17 @@ export const exchangeApi = {
 // A5修复: 补全管理后台打卡活动API
 export const clockInApi = {
   getList: (params?: { page?: number; pageSize?: number; schoolId?: number; state?: number }) =>
-    request<PageResult<unknown>>({ url: '/v1/clock-in/list', params: params as Record<string, string | number | boolean | undefined> | undefined }),
+    request<PageResult<unknown>>({ url: '/v1/clock-in/activity/list', params: params as Record<string, string | number | boolean | undefined> | undefined }),
   detail: (activityId: string) =>
-    request<unknown>({ url: `/v1/clock-in/${activityId}` }),
+    request<Record<string, unknown>>({ url: `/v1/clock-in/activity/${activityId}` }),
   create: (data: Record<string, unknown>) =>
-    request({ url: '/v1/clock-in/create', method: 'POST', data }),
+    request<void>({ url: '/v1/clock-in/activity/create', method: 'POST', data }),
   update: (activityId: string, data: Record<string, unknown>) =>
-    request({ url: `/v1/clock-in/${activityId}`, method: 'PUT', data }),
+    request<void>({ url: `/v1/clock-in/activity/${activityId}`, method: 'PUT', data }),
   delete: (activityId: string) =>
-    request<void>({ url: `/v1/clock-in/${activityId}`, method: 'DELETE' }),
+    request<void>({ url: `/v1/clock-in/activity/${activityId}`, method: 'DELETE' }),
   getRecords: (activityId: string, params?: { page?: number; pageSize?: number }) =>
-    request<PageResult<unknown>>({ url: `/v1/clock-in/${activityId}/records`, params: params as Record<string, string | number | boolean | undefined> | undefined }),
+    request<PageResult<unknown>>({ url: '/v1/clock-in/all-records', params: { activityId, ...(params || {}) } as Record<string, string | number | boolean | undefined> }),
 }
 
 // ============ 题库管理 API ============
@@ -636,13 +669,13 @@ export const examineApi = {
     request<unknown[]>({ url: '/v1/examine/questions', params: { schoolId, count } as Record<string, string | number | boolean | undefined> }),
   /** 提交答题认证 */
   submit: (data: Record<string, unknown>) =>
-    request({ url: '/v1/examine/submit', method: 'POST', data }),
+    request<void>({ url: '/v1/examine/submit', method: 'POST', data }),
   /** [Admin] 题库列表 */
   list: (params: { page?: number; pageSize?: number; schoolId?: number }) =>
     request<PageResult<unknown>>({ url: '/v1/admin/examine/list', params: params as Record<string, string | number | boolean | undefined> }),
   /** [Admin] 新增题目 */
   create: (data: Record<string, unknown>) =>
-    request<unknown>({ url: '/v1/admin/examine', method: 'POST', data }),
+    request<Record<string, unknown>>({ url: '/v1/admin/examine', method: 'POST', data }),
   /** [Admin] 更新题目 */
   update: (id: number | string, data: Record<string, unknown>) =>
     request<void>({ url: `/v1/admin/examine/${id}`, method: 'PUT', data }),
@@ -676,7 +709,7 @@ export const infocardApi = {
     request<unknown[]>({ url: '/v1/operation/infocard/list', params: params as Record<string, string | number | boolean | undefined> }),
   /** 新增信息卡片 */
   create: (data: Record<string, unknown>) =>
-    request<unknown>({ url: '/v1/operation/infocard/create', method: 'POST', data }),
+    request<Record<string, unknown>>({ url: '/v1/operation/infocard/create', method: 'POST', data }),
   /** 更新信息卡片 */
   update: (id: string, data: Record<string, unknown>) =>
     request<void>({ url: `/v1/operation/infocard/${id}`, method: 'PUT', data }),
@@ -693,7 +726,7 @@ export const advertisementApi = {
     request<PageResult<unknown>>({ url: '/v1/admin/adv/list', params: params as Record<string, string | number | boolean | undefined> }),
   /** [Admin] 新增广告 */
   create: (data: Record<string, unknown>) =>
-    request<unknown>({ url: '/v1/admin/adv', method: 'POST', data }),
+    request<Record<string, unknown>>({ url: '/v1/admin/adv', method: 'POST', data }),
   /** [Admin] 更新广告 */
   update: (advId: string, data: Record<string, unknown>) =>
     request<void>({ url: `/v1/admin/adv/${advId}`, method: 'PUT', data }),
@@ -710,7 +743,7 @@ export const vipApi = {
     request<PageResult<unknown>>({ url: '/v1/admin/vip/list', params: params as Record<string, string | number | boolean | undefined> }),
   /** [Admin] 新增 VIP 记录（手动开通） */
   create: (data: Record<string, unknown>) =>
-    request<unknown>({ url: '/v1/admin/vip', method: 'POST', data }),
+    request<Record<string, unknown>>({ url: '/v1/admin/vip', method: 'POST', data }),
   /** [Admin] 更新 VIP 记录 */
   update: (recordId: string, data: Record<string, unknown>) =>
     request<void>({ url: `/v1/admin/vip/${recordId}`, method: 'PUT', data }),
@@ -725,33 +758,33 @@ export const miniAppApi = {
   getConfig: () => request<Record<string, unknown>>({ url: '/v1/admin/mini-app/config' }),
   /** 保存小程序配置 */
   saveConfig: (data: Record<string, unknown>) =>
-    request({ url: '/v1/admin/mini-app/config', method: 'POST', data }),
+    request<void>({ url: '/v1/admin/mini-app/config', method: 'POST', data }),
   /** 获取小程序基本信息（从微信公众平台同步） */
   getAccountInfo: () => request<Record<string, unknown>>({ url: '/v1/admin/mini-app/account-info' }),
   /** 获取小程序版本列表 */
   getVersions: () => request<unknown[]>({ url: '/v1/admin/mini-app/versions' }),
   /** 上传代码（生成体验版） */
   uploadCode: (data: { version: string; description?: string }) =>
-    request({ url: '/v1/admin/mini-app/upload', method: 'POST', data }),
+    request<Record<string, unknown>>({ url: '/v1/admin/mini-app/upload', method: 'POST', data }),
   /** 提交审核 */
   submitAudit: (data?: { item_list?: unknown[] }) =>
-    request({ url: '/v1/admin/mini-app/submit-audit', method: 'POST', data }),
+    request<Record<string, unknown>>({ url: '/v1/admin/mini-app/submit-audit', method: 'POST', data }),
   /** 发布上线 */
-  release: () => request({ url: '/v1/admin/mini-app/release', method: 'POST' }),
+  release: () => request<Record<string, unknown>>({ url: '/v1/admin/mini-app/release', method: 'POST' }),
   /** 版本回退 */
-  revert: () => request({ url: '/v1/admin/mini-app/revert', method: 'POST' }),
+  revert: () => request<Record<string, unknown>>({ url: '/v1/admin/mini-app/revert', method: 'POST' }),
   /** 获取体验版二维码 */
   getTrialQrcode: () => request<{ url: string }>({ url: '/v1/admin/mini-app/trial-qrcode' }),
   /** 获取线上版二维码 */
   getReleaseQrcode: () => request<{ url: string }>({ url: '/v1/admin/mini-app/release-qrcode' }),
   /** 设置服务器域名 */
   setDomain: (data: Record<string, unknown>) =>
-    request({ url: '/v1/admin/mini-app/domain', method: 'POST', data }),
+    request<void>({ url: '/v1/admin/mini-app/domain', method: 'POST', data }),
   /** 获取服务器域名配置 */
   getDomain: () => request<Record<string, unknown>>({ url: '/v1/admin/mini-app/domain' }),
   /** 发布页面装修到小程序 */
   publishPage: (pageId: string) =>
-    request({ url: `/v1/admin/mini-app/publish-page/${pageId}`, method: 'POST' }),
+    request<void>({ url: `/v1/admin/mini-app/publish-page/${pageId}`, method: 'POST' }),
   /** 获取小程序页面列表（装修用） */
   getPages: () => request<unknown[]>({ url: '/v1/page-builder/list', params: { pageType: 'mini' } }),
 }

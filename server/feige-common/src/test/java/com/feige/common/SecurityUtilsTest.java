@@ -15,7 +15,7 @@ class SecurityUtilsTest {
     @DisplayName("JWT生成和验证")
     void testJwtGenerateAndVerify() {
         JwtUtils jwtUtils = new JwtUtils(
-            "test-access-secret", "test-refresh-secret", 1800, 604800,
+            "test-access-secret-key-32bytes!!", "test-refresh-secret-key-32bytes!!", 1800, 604800,
             "feige-campus", "feige-api"
         );
 
@@ -31,7 +31,7 @@ class SecurityUtilsTest {
     @DisplayName("JWT无效Token")
     void testJwtInvalid() {
         JwtUtils jwtUtils = new JwtUtils(
-            "test-access-secret", "test-refresh-secret", 1800, 604800,
+            "test-access-secret-key-32bytes!!", "test-refresh-secret-key-32bytes!!", 1800, 604800,
             "feige-campus", "feige-api"
         );
         assertFalse(jwtUtils.isValid("invalid-token"));

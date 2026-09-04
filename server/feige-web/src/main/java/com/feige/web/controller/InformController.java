@@ -40,7 +40,7 @@ public class InformController {
         // T4.4修复: 使用DTO防止Mass Assignment，服务端强制赋值敏感字段
         String userId = (String) request.getAttribute("userId");
         Inform inform = new Inform();
-        inform.setInformId(IdUtils.generateId());
+        inform.setInformId(IdUtils.generateOrderedId());
         inform.setUserId(userId);
         inform.setContentId(dto.getContentId());
         inform.setTargetId(dto.getTargetId());

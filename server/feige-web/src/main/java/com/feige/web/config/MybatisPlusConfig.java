@@ -27,10 +27,18 @@ import java.util.Set;
 @Configuration
 public class MybatisPlusConfig {
 
-    /**
-     * 不需要多租户隔离的表（全局表/系统表/无 school_id 列的表）
-     */
+/**
+ * 不需要多租户隔离的表（全局表/系统表/无 school_id 列的表）
+ * SEC-MP-02注释: 此列表是静态维护的。新增表时如果无 school_id 列但未加入此列表，
+ * 多租户拦截器会注入 `WHERE school_id = ?` 导致 SQL 错误。
+ * 维护建议:
+ * 1. 新建表时，如果不需要多租户隔离，必须在创建 PR 中同步更新此列表
+ * 2. 可在 CI 流水线中添加检查：扫描所有 @TableName 实体，对比此列表
+ * 3. 或者使用 @TableField(exist = false) 标注非数据库字段，但 school_id 必须真实存在
+ */
     private static final Set<String> IGNORE_TABLES = Set.of(
+            "bbs_page_template_revision",
+            "bbs_page_template_release_outbox",
             "bbs_school",           // 学校表本身
             "bbs_user",             // 用户表（用户跨校登录）
             "bbs_pay_record",       // 支付记录（通过 userId 关联）
@@ -69,7 +77,10 @@ public class MybatisPlusConfig {
             @Override
             public Expression getTenantId() {
                 Long schoolId = SecurityUtils.getCurrentSchoolId();
-                // 未登录或无学校信息时返回 0（不影响公开接口的查询）
+                // SEC-MP-01修复: 未登录或无学校信息时返回 0
+                // 注意: school_id=0 表示全局数据，IGNORE_TABLES 中已将全局表排除
+                // 对于有 school_id 列的表，0 表示跨校查询场景（如管理员操作），
+                // 这些场景已在 IGNORE_TABLES 中排除或通过 Service 层手动控制
                 return new LongValue(schoolId != null ? schoolId : 0L);
             }
 

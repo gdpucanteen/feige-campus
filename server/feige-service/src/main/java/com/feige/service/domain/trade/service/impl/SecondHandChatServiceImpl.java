@@ -31,6 +31,9 @@ public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper,
     @org.springframework.beans.factory.annotation.Autowired
     private com.feige.service.domain.trade.service.SecondhandService secondhandService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.mq.MessageProducer messageProducer;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public SecondHandChat sendMessage(SecondHandChat chat, String userId) {
@@ -63,7 +66,7 @@ public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper,
 
         // 发送者副本: userId=sender, chatterId=receiver, state=2(已读), readState=1
         SecondHandChat senderCopy = new SecondHandChat();
-        senderCopy.setId(IdUtils.generateId());
+        senderCopy.setId(IdUtils.generateOrderedId());
         senderCopy.setSenderId(userId);
         senderCopy.setReceiverId(chat.getReceiverId());
         senderCopy.setUserId(userId);
@@ -78,7 +81,7 @@ public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper,
 
         // 接收者副本: userId=receiver, chatterId=sender, state=1(未读), readState=0
         SecondHandChat receiverCopy = new SecondHandChat();
-        receiverCopy.setId(IdUtils.generateId());
+        receiverCopy.setId(IdUtils.generateOrderedId());
         receiverCopy.setSenderId(userId);
         receiverCopy.setReceiverId(chat.getReceiverId());
         receiverCopy.setUserId(chat.getReceiverId());
@@ -97,13 +100,24 @@ public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper,
 
     @Override
     public List<SecondHandChat> getChatList(String userId, String chatterId) {
+        // Bug #215修复: getChatList增加分页，原实现返回全部消息，大量消息时内存溢出
+        return getChatListPage(userId, chatterId, 1, 200).getRecords();
+    }
+
+    @Override
+    public com.baomidou.mybatisplus.extension.plugins.pagination.Page<SecondHandChat> getChatListPage(
+            String userId, String chatterId, int pageNum, int pageSize) {
+        // Bug #215: 分页查询聊天记录，默认每次最多200条
+        if (pageSize > 200) {
+            pageSize = 200;
+        }
         LambdaQueryWrapper<SecondHandChat> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(SecondHandChat::getUserId, userId);
         if (chatterId != null) {
             wrapper.eq(SecondHandChat::getChatterId, chatterId);
         }
         wrapper.orderByDesc(SecondHandChat::getCreateTime);
-        return list(wrapper);
+        return page(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(pageNum, pageSize), wrapper);
     }
 
     @Override
@@ -165,11 +179,17 @@ public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper,
                 new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<com.feige.service.domain.trade.entity.Secondhand>()
                         .eq(com.feige.service.domain.trade.entity.Secondhand::getId, itemId)
                         .set(com.feige.service.domain.trade.entity.Secondhand::getOrderCost, newPrice));
-        // 4. 发送系统消息通知买家
+        // 4. Bug #216修复: 发送系统消息通知买家（带消息类型标记）
         SecondHandChat notify = new SecondHandChat();
         notify.setReceiverId(offerMsg.getSenderId());
         notify.setMessageContent("卖家已接受您的出价 ¥" + newPrice.toPlainString() + "，请尽快下单。");
         sendMessage(notify, sellerId);
+        // Bug #216: 尝试发送实时通知（WebSocket推送）
+        try {
+            notifyUser(offerMsg.getSenderId(), "出价被接受", "卖家已接受您的出价，请尽快下单");
+        } catch (Exception e) {
+            log.warn("发送实时通知失败: userId={}, error={}", offerMsg.getSenderId(), e.getMessage());
+        }
         log.info("卖家接受出价: seller={}, buyer={}, itemId={}, newPrice={}", sellerId, offerMsg.getSenderId(), itemId, newPrice);
     }
 
@@ -193,7 +213,7 @@ public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper,
         LocalDateTime now = LocalDateTime.now();
         // 发送者副本
         SecondHandChat senderCopy = new SecondHandChat();
-        senderCopy.setId(IdUtils.generateId());
+        senderCopy.setId(IdUtils.generateOrderedId());
         senderCopy.setSenderId(senderId);
         senderCopy.setReceiverId(receiverId);
         senderCopy.setUserId(senderId);
@@ -208,7 +228,7 @@ public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper,
 
         // 接收者副本
         SecondHandChat receiverCopy = new SecondHandChat();
-        receiverCopy.setId(IdUtils.generateId());
+        receiverCopy.setId(IdUtils.generateOrderedId());
         receiverCopy.setSenderId(senderId);
         receiverCopy.setReceiverId(receiverId);
         receiverCopy.setUserId(receiverId);
@@ -249,10 +269,38 @@ public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper,
         if (content.matches(".*1[3-9]\\d{9}.*")) {
             return "消息包含手机号，请使用平台担保交易，禁止站外引流";
         }
-        // QQ号检测（5-12位纯数字）
-        if (content.matches(".*\\b[1-9]\\d{4,11}\\b.*") && lower.contains("qq")) {
+        // Bug #217修复: QQ号检测改进
+        // 原正则 .*\\b[1-9]\\d{4,11}\\b.* 配合 lower.contains("qq") 条件
+        // 问题1: \\b 在数字边界不总是正常工作
+        // 问题2: 只要内容中任何位置出现"qq"就触发，过于宽浮
+        // 修复: 改为检测"qq"后紧跟数字的模式，或"qq号"后跟数字
+        if (content.matches(".*(?:qq|扣扣|q\\s*号).{0,3}[1-9]\\d{4,11}.*")
+                || content.matches(".*[1-9]\\d{4,11}.{0,3}(?:qq|扣扣).*")) {
             return "消息包含QQ号，请使用平台担保交易，禁止站外引流";
         }
         return null;
+    }
+
+    /**
+     * Bug #216: 发送实时通知给用户
+     * 通过MQ发送异步通知，由WebSocket消费端推送给在线用户
+     */
+    private void notifyUser(String userId, String title, String content) {
+        if (messageProducer == null) {
+            log.debug("MessageProducer未注入，跳过实时通知: userId={}", userId);
+            return;
+        }
+        try {
+            messageProducer.sendNotification(
+                    com.feige.service.mq.NotificationMessage.builder()
+                            .type(com.feige.service.mq.NotificationMessage.NotificationType.ORDER_STATUS)
+                            .toUserId(userId)
+                            .title(title)
+                            .content(content)
+                            .build()
+            );
+        } catch (Exception e) {
+            log.warn("发送MQ通知失败: userId={}, error={}", userId, e.getMessage());
+        }
     }
 }

@@ -19,10 +19,13 @@ import com.feige.common.utils.IdUtils;
 import com.feige.common.enums.PayState;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
@@ -48,6 +51,9 @@ public class WalletServiceImpl implements WalletService {
     private final UserService userService;
     private final StringRedisTemplate redisTemplate;
 
+    @Value("${wechat.miniapp.appid:}")
+    private String miniAppAppId;
+
     /** T1.4: 单日提现限额 — 默认 5000 元 */
     private static final BigDecimal DAILY_WITHDRAW_LIMIT = new BigDecimal("5000");
     private static final String DAILY_WITHDRAW_KEY_PREFIX = "withdraw:daily:";
@@ -64,6 +70,10 @@ public class WalletServiceImpl implements WalletService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void addIncome(String userId, String orderId, BigDecimal amount, String description) {
+        // Bug #231: amount 正数校验
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "收入金额必须大于0");
+        }
         ErrandRider rider = errandRiderService.getRiderByUserId(userId);
         if (rider == null) throw new BusinessException(ErrorCode.NOT_FOUND, "骑手信息不存在");
 
@@ -83,7 +93,7 @@ public class WalletServiceImpl implements WalletService {
                 ? updatedRider.getBalance() : BigDecimal.ZERO;
 
         RiderBalanceRecord record = new RiderBalanceRecord();
-        record.setId(IdUtils.generateId());
+        record.setId(IdUtils.generateOrderedId());
         record.setRiderId(rider.getId());
         record.setUserId(userId);
         record.setChangeType(1); // 接单收入
@@ -113,6 +123,20 @@ public class WalletServiceImpl implements WalletService {
         }
 
         // T1.4: 单日提现限额风控 — P1修复: 使用Redis Lua脚本原子检查+累加，消除check-then-act竞态
+        // Validate eligibility before reserving daily quota. Rejected requests must
+        // never consume a user's withdrawal limit in Redis.
+        ErrandRider prevalidatedRider = errandRiderService.getRiderByUserId(userId);
+        if (prevalidatedRider == null) throw new BusinessException(ErrorCode.NOT_FOUND, "rider not found");
+        if (prevalidatedRider.getAuditState() == null || prevalidatedRider.getAuditState() != 1) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "rider is not approved");
+        }
+        if (prevalidatedRider.getIsBanned() != null && prevalidatedRider.getIsBanned() == 1) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "rider is banned");
+        }
+        if (prevalidatedRider.getBalance() == null || prevalidatedRider.getBalance().compareTo(amount) < 0) {
+            throw new BusinessException(ErrorCode.INSUFFICIENT_BALANCE, "insufficient balance");
+        }
+
         String dailyKey = DAILY_WITHDRAW_KEY_PREFIX + java.time.LocalDate.now() + ":" + userId;
         // P1修复: 金额以"分"存整数，避免浮点精度风险
         long amountFen = amount.multiply(new BigDecimal("100")).setScale(0, RoundingMode.HALF_UP).longValueExact();
@@ -128,7 +152,11 @@ public class WalletServiceImpl implements WalletService {
         Long result = redisTemplate.execute(new org.springframework.data.redis.core.script.DefaultRedisScript<>(luaScript, Long.class),
                 java.util.Collections.singletonList(dailyKey),
                 String.valueOf(amountFen), String.valueOf(limitFen), "172800");
-        if (result != null && result == -1) {
+        registerWithdrawalQuotaCompensation(result, dailyKey, amountFen);
+        if (result == null) {
+            throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "鎻愮幇闄愰鏈嶅姟涓嶅彲鐢紝璇风◢鍚庨噸璇?");
+        }
+        if (result == -1) {
             throw new BusinessException(ErrorCode.WITHDRAW_LIMIT,
                     "今日累计提现金额已超过限额(" + DAILY_WITHDRAW_LIMIT + "元)");
         }
@@ -146,7 +174,8 @@ public class WalletServiceImpl implements WalletService {
         }
 
         // === 阶段1: 冻结余额（CAS原子扣减 + 记录提现单） ===
-        String outDetailNo = "WD_" + IdUtils.generateId();
+        String outDetailNo = "WD_" + IdUtils.generateOrderedId();
+        String outBatchNo = "BATCH_" + outDetailNo;
         int updated = errandRiderService.getBaseMapper().update(null, new LambdaUpdateWrapper<ErrandRider>()
                 .eq(ErrandRider::getId, rider.getId())
                 .ge(ErrandRider::getBalance, amount)
@@ -165,6 +194,7 @@ public class WalletServiceImpl implements WalletService {
                 .setPayState(PayState.REFUNDING.getCode()) // 退款中=提现处理中
                 .setOrderType("WITHDRAW")
                 .setRefundNum(outDetailNo)
+                .setTransferBatchNum(outBatchNo)
                 .setCreateTime(LocalDateTime.now())
                 .setUpdateTime(LocalDateTime.now());
         payRecordMapper.insert(transferRecord);
@@ -175,7 +205,7 @@ public class WalletServiceImpl implements WalletService {
                 ? updatedRider.getBalance() : BigDecimal.ZERO;
 
         RiderBalanceRecord record = new RiderBalanceRecord();
-        record.setId(IdUtils.generateId());
+        record.setId(IdUtils.generateOrderedId());
         record.setRiderId(rider.getId());
         record.setUserId(userId);
         record.setChangeType(2); // 提现
@@ -190,7 +220,7 @@ public class WalletServiceImpl implements WalletService {
 
         // === 阶段2: 调用微信商家转账API ===
         try {
-            callWeChatTransfer(userId, outDetailNo, amount, rider);
+            callWeChatTransfer(userId, outBatchNo, outDetailNo, amount, rider);
             // 转账成功: 确认冻结出账
             int confirmAffected = payRecordMapper.update(null,
                     new LambdaUpdateWrapper<PayRecord>()
@@ -212,6 +242,26 @@ public class WalletServiceImpl implements WalletService {
         }
 
         return record;
+    }
+
+    private void registerWithdrawalQuotaCompensation(Long reservationResult, String dailyKey, long amountFen) {
+        if (reservationResult == null || reservationResult < 0
+                || !TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) {
+                    try {
+                        redisTemplate.opsForValue().decrement(dailyKey, amountFen);
+                    } catch (Exception ex) {
+                        log.error("failed to compensate daily withdrawal quota: key={}, amountFen={}",
+                                dailyKey, amountFen, ex);
+                    }
+                }
+            }
+        });
     }
 
     /**
@@ -242,9 +292,17 @@ public class WalletServiceImpl implements WalletService {
                         .set(PayRecord::getPayState, PayState.PAID.getCode())
                         .set(PayRecord::getUpdateTime, LocalDateTime.now()));
 
-        // 3. 回滚 Redis 中的单日累计提现金额
+        // Bug #228: 回滚 Redis 中的单日累计提现金额 — 使用 Lua 脚本防止负数
         try {
-            redisTemplate.opsForValue().increment(dailyKey, -amountFen);
+            String rollbackScript =
+                "local current = redis.call('GET', KEYS[1]) " +
+                "local total = current and tonumber(current) or 0 " +
+                "local newVal = math.max(0, total - tonumber(ARGV[1])) " +
+                "redis.call('SET', KEYS[1], tostring(newVal)) " +
+                "return newVal";
+            redisTemplate.execute(new org.springframework.data.redis.core.script.DefaultRedisScript<>(rollbackScript, Long.class),
+                    java.util.Collections.singletonList(dailyKey),
+                    String.valueOf(amountFen));
         } catch (Exception e) {
             log.error("SEC-M01回滚: Redis累计金额回滚失败, dailyKey={}", dailyKey, e);
         }
@@ -256,7 +314,7 @@ public class WalletServiceImpl implements WalletService {
      * P1-T1.4: 调用微信商家转账API
      * 使用 wechatpay-java SDK 的 TransferBatchService 发起转账到零钱
      */
-    private void callWeChatTransfer(String userId, String outDetailNo, BigDecimal amount, ErrandRider rider) throws Exception {
+    private void callWeChatTransfer(String userId, String outBatchNo, String outDetailNo, BigDecimal amount, ErrandRider rider) throws Exception {
         com.wechat.pay.java.core.Config config = weChatPayConfig.getSdkConfig();
         if (config == null) {
             throw new BusinessException(ErrorCode.PAYMENT_FAILED, "微信支付未配置，无法发起转账");
@@ -268,8 +326,6 @@ public class WalletServiceImpl implements WalletService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "转账金额必须大于0");
         }
 
-        String outBatchNo = "BATCH_" + outDetailNo;
-
         try {
             // 使用 SDK 的 TransferBatchService 发起商家转账
             com.wechat.pay.java.service.transferbatch.TransferBatchService transferService =
@@ -277,7 +333,7 @@ public class WalletServiceImpl implements WalletService {
 
             com.wechat.pay.java.service.transferbatch.model.InitiateBatchTransferRequest batchRequest =
                     new com.wechat.pay.java.service.transferbatch.model.InitiateBatchTransferRequest();
-            batchRequest.setAppid(System.getProperty("wechat.miniapp.appid", ""));
+            batchRequest.setAppid(miniAppAppId);
             batchRequest.setOutBatchNo(outBatchNo);
             batchRequest.setBatchName("骑手提现");
             batchRequest.setBatchRemark("用户提现 " + amount + " 元");
@@ -314,6 +370,11 @@ public class WalletServiceImpl implements WalletService {
         return riderBalanceRecordService.pageByUser(page, pageSize, userId);
     }
 
+    @Override
+    public BigDecimal getIncomeTotal(String userId) {
+        return riderBalanceRecordService.sumIncomeByUser(userId);
+    }
+
     // ==================== 管理员调整余额 ====================
 
     @Override
@@ -345,7 +406,7 @@ public class WalletServiceImpl implements WalletService {
                 ? updatedRider.getBalance() : newBalance;
 
         RiderBalanceRecord record = new RiderBalanceRecord();
-        record.setId(IdUtils.generateId());
+        record.setId(IdUtils.generateOrderedId());
         record.setRiderId(rider.getId());
         record.setUserId(userId);
         record.setChangeType(4); // 管理员调整
@@ -431,7 +492,7 @@ public class WalletServiceImpl implements WalletService {
                 ? updatedRider.getBalance() : BigDecimal.ZERO;
 
         RiderBalanceRecord record = new RiderBalanceRecord();
-        record.setId(IdUtils.generateId());
+        record.setId(IdUtils.generateOrderedId());
         record.setRiderId(rider.getId());
         record.setUserId(userId);
         record.setChangeType(6); // 提现失败退回

@@ -21,8 +21,15 @@ RUN pnpm run build
 # D8修复: nginx 1.27-alpine → 1.28-alpine (安全补丁)
 FROM nginx:1.28-alpine
 LABEL maintainer="feige-campus"
+# BUG-349修复: 创建非root用户运行nginx
+RUN addgroup -S appgroup && adduser -S appuser -G appgroup
 COPY --from=builder /build/apps/admin/dist /usr/share/nginx/html
 # I1修复: 创建 docker/nginx.conf 文件确保路径正确
 COPY apps/admin/docker/nginx.conf /etc/nginx/conf.d/default.conf
+# BUG-349修复: 确保非root用户可访问必要的目录
+RUN chown -R appuser:appgroup /usr/share/nginx/html /var/cache/nginx /var/run /etc/nginx/conf.d
 EXPOSE 80
+# BUG-349修复: 使用非root用户运行
+USER appuser
+# BUG-349修复: 临时目录使用 tmpfs（在 docker-compose.yml 中配置 read_only + tmpfs）
 CMD ["nginx", "-g", "daemon off;"]

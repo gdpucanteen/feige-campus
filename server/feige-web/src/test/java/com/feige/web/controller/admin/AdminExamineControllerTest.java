@@ -85,8 +85,9 @@ class AdminExamineControllerTest {
     @Test
     @DisplayName("新增题目-正常创建应返回数据")
     void testCreate_success() {
-        ExamineQuestion question = new ExamineQuestion();
+        AdminExamineController.ExamineQuestionDTO question = new AdminExamineController.ExamineQuestionDTO();
         question.setQuestion("测试题目");
+        question.setOptions("A,B,C,D");
         question.setCorrectAnswer("A");
         ExamineQuestion saved = new ExamineQuestion();
         saved.setId(1L);
@@ -106,8 +107,10 @@ class AdminExamineControllerTest {
     @Test
     @DisplayName("更新题目-正常更新应成功")
     void testUpdate_success() {
-        ExamineQuestion question = new ExamineQuestion();
+        AdminExamineController.ExamineQuestionDTO question = new AdminExamineController.ExamineQuestionDTO();
         question.setQuestion("更新题目");
+        question.setOptions("A,B,C,D");
+        question.setCorrectAnswer("A");
         doNothing().when(examineQuestionService).adminUpdate(eq(1L), any(ExamineQuestion.class));
 
         CommonResult<Void> result = controller.update(1L, question);
@@ -120,8 +123,10 @@ class AdminExamineControllerTest {
     @Test
     @DisplayName("更新题目-验证不同ID传递正确")
     void testUpdate_differentId() {
-        ExamineQuestion question = new ExamineQuestion();
+        AdminExamineController.ExamineQuestionDTO question = new AdminExamineController.ExamineQuestionDTO();
         question.setQuestion("另一道题");
+        question.setOptions("A,B,C,D");
+        question.setCorrectAnswer("A");
         doNothing().when(examineQuestionService).adminUpdate(eq(2L), any(ExamineQuestion.class));
 
         CommonResult<Void> result = controller.update(2L, question);

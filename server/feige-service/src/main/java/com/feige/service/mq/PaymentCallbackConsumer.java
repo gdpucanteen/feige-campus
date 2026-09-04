@@ -38,6 +38,15 @@ import java.util.Map;
  *
  * SVC-005修复: 新增 FULFILL_RETRY 事件处理，重试支付履约
  * SVC-006修复: 新增 RIDER_INCOME_COMPENSATE 事件处理，重试骑手打款
+ *
+ * ┌─ 防复发措施 (RC-5: MQ 消息可靠性) ──────────────────────────────┐
+ * │ 所有 MQ 消费者必须遵循以下模板:                                  │
+ * │ 1. messageId 在 try 块外定义 — 确保 catch 可清除幂等标记         │
+ * │ 2. checkAndMark(id, critical) — 关键消息用 fail-close 模式       │
+ * │ 3. 成功后 basicAck — 手动确认                                    │
+ * │ 4. 失败后 clearMark + basicNack(requeue=false) — 进死信队列      │
+ * │ 5. 资金操作必须有: 金额>0 + 金额≤上限 + 终态校验 (三重校验)      │
+ * └────────────────────────────────────────────────────────────────┘
  */
 @Slf4j
 @Component
@@ -233,9 +242,16 @@ public class PaymentCallbackConsumer {
      * SVC-006修复: 骑手打款补偿
      * 当 confirmFinish 中 addIncome 失败时，通过 MQ 消息触发重试
      * P1修复: 补充终态校验 — 仅当订单状态为 FINISHED 时才打款，防止订单被取消/申诉后退回仍补偿打款
+     * Bug #106修复: 补偿时校验打款金额与订单原始金额一致，不一致则告警+人工审核
      */
     private void handleRiderIncomeCompensate(String orderId) {
         log.info("骑手打款补偿: orderId={}", orderId);
+        // MQ-02修复: 使用幂等 key 防止补偿消息重复消费导致骑手重复收入
+        String idempotentKey = "rider_income_compensate:" + orderId;
+        if (!idempotentService.checkAndMark(idempotentKey)) {
+            log.warn("骑手打款补偿: 幂等保护跳过(已处理过), orderId={}", orderId);
+            return;
+        }
         try {
             ErrandOrder order = errandOrderService.getById(orderId);
             if (order == null) {
@@ -252,11 +268,30 @@ public class PaymentCallbackConsumer {
                 log.warn("骑手打款补偿: 订单缺少骑手或费用信息 orderId={}", orderId);
                 return;
             }
+            // Bug #106修复: 校验打款金额大于0且合理
+            // 补偿金额必须与订单原始金额一致（从订单记录获取），金额异常则告警+人工审核
+            BigDecimal compensationAmount = order.getOrderCost();
+            if (compensationAmount.compareTo(BigDecimal.ZERO) <= 0) {
+                log.error("骑手打款补偿: 金额异常(<=0)，跳过打款并告警 orderId={}, amount={}",
+                        orderId, compensationAmount);
+                // 告警: 金额异常需要人工审核
+                // 不抛异常，因为抛异常会导致消息重试，但金额异常不是临时性问题
+                return;
+            }
+            // Bug #106修复: 校验单笔打款金额上限（防止异常大额打款）
+            final BigDecimal MAX_COMPENSATION_AMOUNT = new BigDecimal("10000");
+            if (compensationAmount.compareTo(MAX_COMPENSATION_AMOUNT) > 0) {
+                log.error("骑手打款补偿: 金额超限(>{})，跳过打款并告警 orderId={}, amount={}",
+                        MAX_COMPENSATION_AMOUNT, orderId, compensationAmount);
+                return;
+            }
             walletService.addIncome(order.getApplicantId(), order.getId(),
-                    order.getOrderCost(), "跑腿订单收入(补偿): " + order.getOrderTitle());
+                    compensationAmount, "跑腿订单收入(补偿): " + order.getOrderTitle());
             log.info("骑手打款补偿成功: orderId={}, riderId={}, amount={}",
-                    orderId, order.getApplicantId(), order.getOrderCost());
+                    orderId, order.getApplicantId(), compensationAmount);
         } catch (Exception e) {
+            // MQ-02修复: 处理失败时清除幂等标记，允许重试
+            idempotentService.clearMark(idempotentKey);
             log.error("骑手打款补偿失败: orderId={}, error={}", orderId, e.getMessage(), e);
             throw e; // 重新抛出，让 RabbitMQ 重试或进入死信队列
         }

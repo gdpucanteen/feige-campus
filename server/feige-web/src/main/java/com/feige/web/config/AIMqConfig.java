@@ -26,12 +26,12 @@ public class AIMqConfig {
 
     /**
      * AI 内容审核队列
+     * SVC-SAGA-03修复: DLX 改为 FanoutExchange，移除无意义的 x-dead-letter-routing-key 参数
      */
     @Bean
     public Queue aiModerationQueue() {
         return QueueBuilder.durable(AI_MODERATION_QUEUE)
             .withArgument("x-dead-letter-exchange", RabbitMQConfig.DLX_EXCHANGE)
-            .withArgument("x-dead-letter-routing-key", "#")
             .withArgument("x-message-ttl", 3600000) // 1h TTL
             .build();
     }
@@ -43,12 +43,12 @@ public class AIMqConfig {
 
     /**
      * AI 推荐计算队列
+     * SVC-SAGA-03修复: DLX 改为 FanoutExchange，移除无意义的 x-dead-letter-routing-key 参数
      */
     @Bean
     public Queue aiRecommendationQueue() {
         return QueueBuilder.durable(AI_RECOMMENDATION_QUEUE)
             .withArgument("x-dead-letter-exchange", RabbitMQConfig.DLX_EXCHANGE)
-            .withArgument("x-dead-letter-routing-key", "#")
             .withArgument("x-message-ttl", 600000) // 10min TTL
             .build();
     }
@@ -60,12 +60,12 @@ public class AIMqConfig {
 
     /**
      * 智能客服队列
+     * SVC-SAGA-03修复: DLX 改为 FanoutExchange，移除无意义的 x-dead-letter-routing-key 参数
      */
     @Bean
     public Queue aiCustomerServiceQueue() {
         return QueueBuilder.durable(AI_CUSTOMER_SERVICE_QUEUE)
             .withArgument("x-dead-letter-exchange", RabbitMQConfig.DLX_EXCHANGE)
-            .withArgument("x-dead-letter-routing-key", "#")
             .withArgument("x-message-ttl", 1800000) // 30min TTL
             .build();
     }

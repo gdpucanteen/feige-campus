@@ -2,6 +2,7 @@ package com.feige.web.controller.internal;
 
 import com.feige.common.api.client.AuthInternalClient;
 import com.feige.common.api.dto.UserDTO;
+import com.feige.common.security.JwtUtils;
 import com.feige.service.domain.user.entity.User;
 import com.feige.service.domain.user.service.UserService;
 import lombok.RequiredArgsConstructor;
@@ -22,6 +23,7 @@ import java.util.List;
 public class AuthInternalController implements AuthInternalClient {
 
     private final UserService userService;
+    private final JwtUtils jwtUtils;
 
     @Override
     @GetMapping("/users/{userId}")
@@ -45,9 +47,18 @@ public class AuthInternalController implements AuthInternalClient {
     @Override
     @GetMapping("/auth/verify")
     public Boolean verifyToken(@RequestParam("token") String token) {
-        // 委托给 AuthService 验证
-        // 在单体模式下直接返回 true（JWT 过滤器已验证）
-        return token != null && !token.isEmpty();
+        // SVC-PAYINT-01修复: 实际验证 JWT 而非仅检查非空
+        // 单体模式下 JWT 过滤器已验证请求，但内部调用可能绕过过滤器
+        if (token == null || token.isEmpty()) {
+            return false;
+        }
+        try {
+            // SVC-PAYINT-01修复: 使用 JwtUtils 实际验证 JWT 签名
+            return jwtUtils.isValid(token);
+        } catch (Exception e) {
+            log.warn("内部认证接口 verifyToken 失败: {}", e.getMessage());
+            return false;
+        }
     }
 
     @Override

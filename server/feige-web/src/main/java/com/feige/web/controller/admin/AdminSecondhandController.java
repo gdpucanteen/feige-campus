@@ -81,18 +81,14 @@ public class AdminSecondhandController {
         if (status < 0 || status > 3) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "无效状态码: " + status);
         }
-        Secondhand item = secondhandService.getById(id);
-        if (item == null) {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "二手商品不存在");
-        }
-        // CAS原子更新 — 管理员不校验 publisherId
+        // SEC修复: 移除 getById read-modify-write 竞态窗口，直接 CAS 更新
         int affected = secondhandService.getBaseMapper().update(null,
                 new LambdaUpdateWrapper<Secondhand>()
                         .eq(Secondhand::getId, id)
                         .set(Secondhand::getOrderState, status)
                         .set(Secondhand::getUpdateTime, LocalDateTime.now()));
         if (affected == 0) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "状态更新失败，请重试");
+            throw new BusinessException(ErrorCode.NOT_FOUND, "二手商品不存在");
         }
         return CommonResult.ok(null, "操作成功");
     }

@@ -8,6 +8,8 @@ import com.feige.service.domain.ai.service.ExamineQuestionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -42,15 +44,47 @@ public class AdminExamineController {
 
     @Operation(summary = "新增题目")
     @PostMapping
-    public CommonResult<ExamineQuestion> create(@Valid @RequestBody ExamineQuestion question) {
+    public CommonResult<ExamineQuestion> create(@Valid @RequestBody ExamineQuestionDTO dto) {
+        // SEC修复: 使用DTO防止Mass Assignment，敏感字段服务端赋值
+        ExamineQuestion question = new ExamineQuestion();
+        question.setSchoolId(dto.getSchoolId());
+        question.setQuestion(dto.getQuestion());
+        question.setOptions(dto.getOptions());
+        question.setCorrectAnswer(dto.getCorrectAnswer());
+        question.setIsActive(dto.getIsActive() != null ? dto.getIsActive() : 1);
         return CommonResult.ok(examineQuestionService.adminCreate(question), "创建成功");
     }
 
     @Operation(summary = "更新题目")
     @PutMapping("/{id}")
-    public CommonResult<Void> update(@PathVariable Long id, @Valid @RequestBody ExamineQuestion question) {
+    public CommonResult<Void> update(@PathVariable Long id, @Valid @RequestBody ExamineQuestionDTO dto) {
+        // SEC修复: 使用DTO防止Mass Assignment，id由路径参数提供
+        ExamineQuestion question = new ExamineQuestion();
+        question.setId(id);
+        question.setSchoolId(dto.getSchoolId());
+        question.setQuestion(dto.getQuestion());
+        question.setOptions(dto.getOptions());
+        question.setCorrectAnswer(dto.getCorrectAnswer());
+        question.setIsActive(dto.getIsActive());
         examineQuestionService.adminUpdate(id, question);
         return CommonResult.ok(null, "更新成功");
+    }
+
+    // ============ DTO ============
+
+    /**
+     * SEC修复: 题目DTO，防止Mass Assignment
+     */
+    @Data
+    public static class ExamineQuestionDTO {
+        private Long schoolId;
+        @NotBlank(message = "题目内容不能为空")
+        private String question;
+        @NotBlank(message = "选项不能为空")
+        private String options;
+        @NotBlank(message = "正确答案不能为空")
+        private String correctAnswer;
+        private Integer isActive;
     }
 
     @Operation(summary = "删除题目")

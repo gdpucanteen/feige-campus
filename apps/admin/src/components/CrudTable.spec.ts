@@ -1,6 +1,6 @@
-/**
+﻿/**
  * Admin CrudTable 组件测试
- * 覆盖: 数据加载、搜索、分页、刷新/重置、加载失败提示
+ * 覆盖: 数据加载、搜索、分页、刷新、重置、加载失败提示
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -36,8 +36,16 @@ describe('CrudTable 组件', () => {
         stubs: {
           ElTable: { template: '<div class="el-table"><slot /></div>' },
           ElPagination: { template: '<div class="el-pagination" />' },
-          ElInput: { template: '<input v-model="modelValue" @keyup.enter="$emit(\'keyup\', { key: \'Enter\' })" />' },
+          ElInput: {
+            props: { modelValue: { type: String, default: '' } },
+            emits: ['update:modelValue', 'keyup'],
+            template: '<input class="el-input" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" @keyup.enter="$emit(\'keyup\', { key: \'Enter\' })" />',
+          },
+          ElTableColumn: { template: '<div class="el-table-column"><slot /></div>' },
           ElButton: { template: '<button @click="$emit(\'click\')"><slot /></button>' },
+        },
+        directives: {
+          loading: { mounted: () => undefined, updated: () => undefined, unmounted: () => undefined },
         },
       },
     })
@@ -108,7 +116,7 @@ describe('CrudTable 组件', () => {
 
   it('自定义 pageSizes 应正确传递', () => {
     fetchFn.mockResolvedValue({ list: [], total: 0 })
-    mountComponent({ pageSizes: () => [5, 10, 20] })
+    mountComponent({ pageSizes: [5, 10, 20] })
     expect(fetchFn).toHaveBeenCalled()
   })
 })

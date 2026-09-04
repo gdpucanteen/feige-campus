@@ -317,6 +317,10 @@ class RemainingServicesTest extends MybatisPlusTestBase {
             Reward reward = new Reward();
             reward.setContentId("c001");
             reward.setRewardNumber(10);
+            com.feige.service.domain.content.entity.Content content = new com.feige.service.domain.content.entity.Content();
+            content.setContentState(0);
+            when(contentService.getContentById("c001")).thenReturn(content);
+            when(contentService.update(any())).thenReturn(true);
             doReturn(true).when(rewardService).save(any(Reward.class));
             Reward result = rewardService.createReward(reward, "user001");
             assertNotNull(result);

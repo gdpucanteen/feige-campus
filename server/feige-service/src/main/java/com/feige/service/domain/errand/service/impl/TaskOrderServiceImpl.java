@@ -38,7 +38,7 @@ public class TaskOrderServiceImpl extends ServiceImpl<TaskOrderMapper, TaskOrder
         if (!StringUtils.hasText(order.getOrderContent())) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "订单内容不能为空");
         }
-        order.setOrderId(IdUtils.generateId());
+        order.setOrderId(IdUtils.generateOrderedId());
         order.setPublisherId(userId);
         if (schoolId != null) {
             order.setSchoolId(schoolId.intValue());
@@ -85,7 +85,7 @@ public class TaskOrderServiceImpl extends ServiceImpl<TaskOrderMapper, TaskOrder
         }
 
         TaskOrderApplicant applicant = new TaskOrderApplicant();
-        applicant.setId(IdUtils.generateId());
+        applicant.setId(IdUtils.generateOrderedId());
         applicant.setOrderId(orderId);
         applicant.setApplicantId(userId);
         applicant.setApplicantState(0);

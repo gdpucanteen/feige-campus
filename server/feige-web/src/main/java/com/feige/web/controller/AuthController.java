@@ -5,10 +5,12 @@ import com.feige.common.result.ErrorCode;
 import com.feige.common.security.JwtUtils;
 import com.feige.common.security.RsaUtils;
 import com.feige.common.security.SecurityUtils;
+import com.feige.common.security.TotpUtils;
 import com.feige.service.domain.user.entity.User;
 import com.feige.service.domain.user.service.UserService;
 import com.feige.web.security.PublicApi;
 import com.feige.web.security.RateLimit;
+// BUG-J修复: adminLogin 需要标注 @PublicApi，与 SecurityConfig permitAll 保持一致
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -17,6 +19,7 @@ import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
@@ -24,6 +27,8 @@ import org.springframework.web.bind.annotation.*;
 import jakarta.servlet.http.HttpServletRequest;
 
 import java.util.Arrays;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 认证控制器
@@ -32,18 +37,26 @@ import java.util.Arrays;
  * BUG-009修复: 合并两层userType检查为单条件
  * COMPAT-002/004修复: 移除MD5迁移逻辑和import（迁移截止期已过）
  * SEC-RISK-003修复: 管理员白名单改为配置化管理，支持环境变量和Nacos动态配置
+ *
+ * Bug #45修复: 管理员2FA（双因素认证）
+ * - 管理员首次登录后可设置 TOTP 2FA
+ * - 设置后，后续登录需要两步：密码验证 + TOTP验证码
+ * - TOTP密钥存储在 Redis 中，无需新增数据库表
+ * - 支持备用码（单次使用，防止丢失手机无法登录）
  */
 @Slf4j
 @RestController
 @RequestMapping("/v1/auth")
 @RequiredArgsConstructor
-@Tag(name = "认证", description = "登录/注册/Token刷新")
+@Tag(name = "认证", description = "登录/注册/Token刷新/2FA")
 public class AuthController {
 
     private final UserService userService;
     private final RsaUtils rsaUtils;
     private final JwtUtils jwtUtils;
     private final PasswordEncoder passwordEncoder;
+    private final TotpUtils totpUtils;
+    private final StringRedisTemplate redisTemplate;
 
     @Value("${phone.hmac-secret}")
     private String phoneHmacSecret;
@@ -52,6 +65,13 @@ public class AuthController {
     // 格式: "admin1,admin2,admin3" — 生产环境通过Nacos配置中心管理
     @Value("${feige.admin.user-ids:}")
     private String adminUserIds;
+
+    // Bug #45修复: Redis Key 前缀
+    private static final String TOTP_SECRET_KEY = "admin:totp:secret:";      // 管理员TOTP密钥
+    private static final String TOTP_ENABLED_KEY = "admin:totp:enabled:";    // 管理员是否已启用2FA
+    private static final String TOTP_BACKUP_CODES_KEY = "admin:totp:backup:"; // 备用码
+    private static final String ADMIN_LOGIN_PENDING_KEY = "admin:login:pending:"; // 登录待验证(密码已通过，待TOTP)
+    private static final long LOGIN_PENDING_TTL = 300; // 5分钟内完成TOTP验证
 
     @jakarta.annotation.PostConstruct
     void validateHmacSecret() {
@@ -104,10 +124,18 @@ public class AuthController {
         return CommonResult.ok(new RefreshResponse(result.accessToken(), result.refreshToken()));
     }
 
-    @Operation(summary = "管理员登录")
-    @PostMapping("/admin/login")
+    /**
+     * 管理员登录（第一步：密码验证）
+     *
+     * Bug #45修复: 如果管理员已启用2FA，密码验证通过后返回 pendingToken，
+     * 客户端需用 pendingToken + TOTP验证码调用 /admin/2fa/verify 完成登录。
+     * 如果未启用2FA，直接返回Token（兼容原有流程）。
+     */
+@Operation(summary = "管理员登录(第一步:密码验证)")
+@PublicApi  // BUG-J修复: 与 SecurityConfig permitAll("/v1/auth/admin/login") 保持一致
+@PostMapping("/admin/login")
     @RateLimit(key = "ip", limit = 5, window = 60, name = "admin-login")
-    public CommonResult<AdminLoginResponse> adminLogin(@Valid @RequestBody AdminLoginRequest req) {
+    public CommonResult<?> adminLogin(@Valid @RequestBody AdminLoginRequest req) {
         // 安全修复: 日志脱敏，不记录完整用户名（可能含手机号）
         String maskedUsername = req.getUsername().length() > 4
                 ? req.getUsername().substring(0, 3) + "****" + req.getUsername().substring(req.getUsername().length() - 1)
@@ -124,14 +152,23 @@ public class AuthController {
         }
 
         // 2. 查询用户 — 安全修复: 使用phoneHash而非明文phone查询
-        User user = userService.getOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<User>()
-                .eq(User::getUserId, req.getUsername()), false);
-
-        if (user == null) {
-            // 尝试按手机号查询 — 计算HMAC哈希
+        // SEC-AUTH-01修复: 根据用户名格式决定查询方式，避免无效的第一次查询
+        User user;
+        boolean isPhoneFormat = req.getUsername().matches("\\d{11}");
+        if (isPhoneFormat) {
+            // 用户名是11位数字，按手机号查询 — 计算HMAC哈希
             String phoneHash = RsaUtils.hmacSha256(req.getUsername(), phoneHmacSecret);
             user = userService.getOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<User>()
                     .eq(User::getPhoneHash, phoneHash), false);
+            // 手机号查询失败时再尝试 userId 查询（兼容场景）
+            if (user == null) {
+                user = userService.getOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<User>()
+                        .eq(User::getUserId, req.getUsername()), false);
+            }
+        } else {
+            // 用户名非手机号格式，直接按 userId 查询
+            user = userService.getOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<User>()
+                    .eq(User::getUserId, req.getUsername()), false);
         }
 
         if (user == null) {
@@ -163,11 +200,148 @@ public class AuthController {
 
         // 管理员条件: userType == 9（系统内置管理员）或 (userType >= 3 且 在管理员白名单中)
         if (user.getUserType() != 9 && (user.getUserType() < 3 || !isSuperAdmin)) {
+            // SEC-AUTH-02修复: 统一返回 UNAUTHORIZED + "用户名或密码错误"，防止攻击者通过不同返回码判断用户是否存在
             log.warn("管理员登录失败: 非管理员用户 username={}, userType={}", maskedUsername, user.getUserType());
-            return CommonResult.fail(ErrorCode.FORBIDDEN, "无管理员权限");
+            return CommonResult.fail(ErrorCode.UNAUTHORIZED, "用户名或密码错误");
         }
 
-        // 5. 生成带admin角色的Token
+        // 5. Bug #45修复: 检查是否已启用2FA
+        Boolean twoFactorEnabled = redisTemplate.hasKey(TOTP_ENABLED_KEY + user.getUserId());
+        if (Boolean.TRUE.equals(twoFactorEnabled)) {
+            // 已启用2FA：生成 pendingToken，客户端需继续调用 /admin/2fa/verify
+            String pendingToken = UUID.randomUUID().toString().replace("-", "");
+            redisTemplate.opsForValue().set(
+                    ADMIN_LOGIN_PENDING_KEY + pendingToken,
+                    user.getUserId(),
+                    LOGIN_PENDING_TTL,
+                    TimeUnit.SECONDS
+            );
+            log.info("管理员登录第一步通过(等待2FA验证): userId={}", user.getUserId());
+            return CommonResult.ok(new AdminLoginPendingResponse(pendingToken, true));
+        }
+
+        // 6. 未启用2FA：直接返回Token（兼容原有流程）
+        return generateAndReturnTokens(user);
+    }
+
+    /**
+     * Bug #45修复: 管理员2FA设置
+     * 生成 TOTP 密钥和 otpauth URL，管理员用 Google Authenticator 扫描绑定
+     */
+    @Operation(summary = "管理员2FA设置(生成TOTP密钥)")
+    @PostMapping("/admin/2fa/setup")
+    @RateLimit(key = "user", limit = 3, window = 300, name = "2fa-setup")
+    public CommonResult<TwoFactorSetupResponse> setup2FA() {
+        String userId = SecurityUtils.getCurrentUserId();
+        if (userId == null) {
+            return CommonResult.fail(ErrorCode.UNAUTHORIZED, "请先登录");
+        }
+        if (!SecurityUtils.isAdmin()) {
+            return CommonResult.fail(ErrorCode.FORBIDDEN, "仅管理员可设置二次验证");
+        }
+
+        // 检查是否已设置
+        String existingSecret = redisTemplate.opsForValue().get(TOTP_SECRET_KEY + userId);
+        if (existingSecret != null) {
+            // 已有密钥，返回现有的（允许重新扫描）
+            String otpAuthUrl = totpUtils.generateOtpAuthUrl(existingSecret, userId, "肥哥校园");
+            return CommonResult.ok(new TwoFactorSetupResponse(existingSecret, otpAuthUrl, false));
+        }
+
+        // 生成新密钥
+        String secret = totpUtils.generateSecret();
+        String otpAuthUrl = totpUtils.generateOtpAuthUrl(secret, userId, "肥哥校园");
+
+        // 临时存储密钥（验证后正式启用），TTL=10分钟
+        redisTemplate.opsForValue().set(
+                TOTP_SECRET_KEY + userId,
+                secret,
+                600,
+                TimeUnit.SECONDS
+        );
+
+        log.info("管理员2FA设置: userId={}", userId);
+        return CommonResult.ok(new TwoFactorSetupResponse(secret, otpAuthUrl, true));
+    }
+
+    /**
+     * Bug #45修复: 管理员2FA验证
+     * - 设置阶段：验证TOTP码，验证通过后正式启用2FA，生成备用码
+     * - 登录阶段：用 pendingToken + TOTP码完成登录
+     */
+    @Operation(summary = "管理员2FA验证")
+    @PostMapping("/admin/2fa/verify")
+    @PublicApi
+    @RateLimit(key = "ip", limit = 5, window = 60, name = "2fa-verify")
+    public CommonResult<?> verify2FA(@Valid @RequestBody TwoFactorVerifyRequest req) {
+        // 场景1: 登录验证（有 pendingToken）
+        if (StringUtils.hasText(req.getPendingToken())) {
+            String userId = redisTemplate.opsForValue().get(ADMIN_LOGIN_PENDING_KEY + req.getPendingToken());
+            if (userId == null) {
+                return CommonResult.fail(ErrorCode.UNAUTHORIZED, "登录凭证已过期，请重新登录");
+            }
+
+            String secret = redisTemplate.opsForValue().get(TOTP_SECRET_KEY + userId);
+            if (secret == null) {
+                return CommonResult.fail(ErrorCode.SYSTEM_ERROR, "2FA未设置，请联系管理员");
+            }
+
+            if (!totpUtils.verifyCode(secret, req.getCode())) {
+                // 检查备用码
+                if (!verifyBackupCode(userId, req.getCode())) {
+                    log.warn("管理员2FA验证失败: userId={}", userId);
+                    return CommonResult.fail(ErrorCode.UNAUTHORIZED, "验证码错误");
+                }
+            }
+
+            // 验证通过：清除 pendingToken，返回Token
+            redisTemplate.delete(ADMIN_LOGIN_PENDING_KEY + req.getPendingToken());
+
+            User user = userService.getById(userId);
+            if (user == null) {
+                return CommonResult.fail(ErrorCode.UNAUTHORIZED, "用户不存在");
+            }
+
+            log.info("管理员2FA登录成功: userId={}", userId);
+            return generateAndReturnTokens(user);
+        }
+
+        // 场景2: 首次设置验证（无 pendingToken，需已登录）
+        String userId = SecurityUtils.getCurrentUserId();
+        if (userId == null) {
+            return CommonResult.fail(ErrorCode.UNAUTHORIZED, "请先登录");
+        }
+
+        String secret = redisTemplate.opsForValue().get(TOTP_SECRET_KEY + userId);
+        if (secret == null) {
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "请先调用 /admin/2fa/setup 生成密钥");
+        }
+
+        if (!totpUtils.verifyCode(secret, req.getCode())) {
+            log.warn("管理员2FA设置验证失败: userId={}", userId);
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "验证码错误");
+        }
+
+        // 验证通过：正式启用2FA，延长密钥TTL为永久，生成备用码
+        redisTemplate.opsForValue().set(TOTP_ENABLED_KEY + userId, "1");
+        redisTemplate.opsForValue().set(TOTP_SECRET_KEY + userId, secret); // 覆盖，无TTL
+
+        // 生成10个备用码（单次使用）
+        String[] backupCodes = generateBackupCodes();
+        for (String code : backupCodes) {
+            redisTemplate.opsForValue().set(
+                    TOTP_BACKUP_CODES_KEY + userId + ":" + code,
+                    "1"
+            );
+        }
+
+        log.info("管理员2FA设置完成: userId={}", userId);
+        return CommonResult.ok(new TwoFactorSetupConfirmResponse(java.util.Arrays.asList(backupCodes)));
+    }
+
+    // ============ 私有辅助方法 ============
+
+    private CommonResult<AdminLoginResponse> generateAndReturnTokens(User user) {
         long adminSchoolId = user.getSchoolId() != null ? user.getSchoolId() : 0;
         String accessToken = jwtUtils.generateAccessToken(user.getUserId(), "admin", adminSchoolId);
         String refreshToken = jwtUtils.generateRefreshToken(user.getUserId());
@@ -184,7 +358,29 @@ public class AuthController {
         ));
     }
 
+    private boolean verifyBackupCode(String userId, String code) {
+        String key = TOTP_BACKUP_CODES_KEY + userId + ":" + code;
+        Boolean exists = redisTemplate.hasKey(key);
+        if (Boolean.TRUE.equals(exists)) {
+            redisTemplate.delete(key);
+            log.info("管理员2FA备用码使用: userId={}", userId);
+            return true;
+        }
+        return false;
+    }
+
+    private String[] generateBackupCodes() {
+        String[] codes = new String[10];
+        java.security.SecureRandom random = new java.security.SecureRandom();
+        for (int i = 0; i < 10; i++) {
+            int code = 100000 + random.nextInt(900000);
+            codes[i] = String.valueOf(code);
+        }
+        return codes;
+    }
+
     // ========== DTO ==========
+
     @Data
     public static class WxLoginRequest {
         @NotBlank private String code;
@@ -227,6 +423,16 @@ public class AuthController {
         @NotBlank private String encryptedPassword;
     }
 
+    /**
+     * 管理员登录响应（可能返回Token或2FA pending）
+     * - twoFactorRequired=false: 直接返回Token（data为AdminLoginResponse）
+     * - twoFactorRequired=true: 返回pendingToken（data为AdminLoginPendingResponse）
+     */
+    public record AdminLoginPendingResponse(
+        String pendingToken,
+        boolean twoFactorRequired
+    ) {}
+
     public record AdminLoginResponse(
         String accessToken,
         String refreshToken,
@@ -234,5 +440,32 @@ public class AuthController {
         String nickname,
         String avatarUrl,
         long schoolId
+    ) {}
+
+    // Bug #45修复: 2FA 相关 DTO
+
+    /**
+     * 2FA设置响应: 返回 TOTP 密钥和 otpauth URL
+     */
+    public record TwoFactorSetupResponse(
+        String secret,       // Base32 编码的 TOTP 密钥
+        String otpAuthUrl,   // otpauth:// URL（用于生成二维码）
+        boolean isNew        // true=新生成, false=已有
+    ) {}
+
+    /**
+     * 2FA验证请求
+     */
+    @Data
+    public static class TwoFactorVerifyRequest {
+        private String pendingToken; // 登录验证时传入，设置验证时为空
+        @NotBlank private String code; // 6位TOTP码或备用码
+    }
+
+    /**
+     * 2FA设置完成响应: 返回备用码（请妥善保存）
+     */
+    public record TwoFactorSetupConfirmResponse(
+        java.util.List<String> backupCodes
     ) {}
 }

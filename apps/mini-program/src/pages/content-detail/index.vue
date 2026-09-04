@@ -400,8 +400,8 @@ const loadComments = async () => {
   commentsLoading.value = true
   try {
     const res = await commentApi.getMain(contentId.value, commentPage.value, 20) as unknown as PageResult<DetailComment>
-    comments.value = commentPage.value === 1 ? res.list : [...comments.value, ...res.list]
-    hasMoreComments.value = res.hasMore
+    comments.value = commentPage.value === 1 ? (res?.list || []) : [...comments.value, ...(res?.list || [])]
+    hasMoreComments.value = res?.hasMore
   } catch (e) {
     // P1修复: 加载失败时回退页码，防止跳页丢数据
     if (commentPage.value > 1) commentPage.value--

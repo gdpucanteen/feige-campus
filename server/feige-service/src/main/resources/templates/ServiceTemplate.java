@@ -38,7 +38,7 @@ public class ServiceTemplate {
 
         // 2. 构建实体
         Example entity = new Example();
-        entity.setId(IdUtils.generateId());
+        entity.setId(IdUtils.generateOrderedId());
         entity.setName(dto.getName());
         entity.setCreateTime(LocalDateTime.now());
         entity.setUpdateTime(LocalDateTime.now());

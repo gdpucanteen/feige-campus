@@ -9,9 +9,9 @@ export const commonApi = {
   unreadStats: () =>
     request<Record<string, number>>({ url: '/v1/common/unread-count' }),
   getConfig: (schoolId: number, configType: string) =>
-    request<unknown>({ url: '/v1/common/config', params: { schoolId, configType } }),
+    request<Record<string, string>>({ url: '/v1/common/config', params: { schoolId, configType } }),
   detail: (contentId: number, userId?: string) =>
-    request<unknown>({ url: `/v1/content/${contentId}`, params: userId ? { userId } : undefined }),
+    request<Record<string, unknown>>({ url: `/v1/content/${contentId}`, params: userId ? { userId } : undefined }),
   comments: (contentId: number, params?: Record<string, string | number | boolean | undefined>) =>
     request<PageResult<unknown>>({ url: `/v1/comment/main/${contentId}`, params }),
   comment: (contentId: number, data: Record<string, unknown>) =>

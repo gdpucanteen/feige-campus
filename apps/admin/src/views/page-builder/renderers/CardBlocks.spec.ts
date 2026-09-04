@@ -2,7 +2,7 @@
  * CardBlocks.vue 渲染器组件测试
  * 覆盖: user-card/countdown/coupon/activity-card/float-button
  */
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import CardBlocks from './CardBlocks.vue'
 
@@ -10,8 +10,6 @@ import CardBlocks from './CardBlocks.vue'
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (key: string) => key }),
 }))
-
-import { vi } from 'vitest'
 
 describe('CardBlocks 渲染器', () => {
   describe('user-card 类型', () => {
@@ -54,6 +52,39 @@ describe('CardBlocks 渲染器', () => {
       })
       expect(wrapper.text()).toContain('距开始还有')
       expect(wrapper.text()).toContain('00:00:00')
+    })
+
+    it('endTime 为无效日期应显示 00:00:00', () => {
+      const wrapper = mount(CardBlocks, {
+        props: { type: 'countdown', data: { label: '倒计时', endTime: 'invalid-date' } },
+      })
+      expect(wrapper.text()).toContain('00:00:00')
+    })
+
+    it('endTime 为已过去的时间应显示 00:00:00', () => {
+      const wrapper = mount(CardBlocks, {
+        props: { type: 'countdown', data: { label: '倒计时', endTime: '2020-01-01 00:00:00' } },
+      })
+      expect(wrapper.text()).toContain('00:00:00')
+    })
+
+    it('endTime 为未来时间应显示倒计时', () => {
+      const future = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000 + 5000).toISOString()
+      const wrapper = mount(CardBlocks, {
+        props: { type: 'countdown', data: { label: '倒计时', endTime: future } },
+      })
+      const text = wrapper.text()
+      expect(text).toContain('倒计时')
+      expect(text).toContain('d')
+    })
+
+    it('endTime 为未来时间(小于1天)应不含 d', () => {
+      const future = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString()
+      const wrapper = mount(CardBlocks, {
+        props: { type: 'countdown', data: { label: '倒计时', endTime: future } },
+      })
+      const text = wrapper.text()
+      expect(text).not.toContain('d')
     })
   })
 

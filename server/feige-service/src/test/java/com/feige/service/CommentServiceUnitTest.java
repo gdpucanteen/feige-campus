@@ -55,16 +55,19 @@ class CommentServiceUnitTest extends MybatisPlusTestBase {
     @Mock private com.feige.service.domain.user.service.UserLevelService userLevelService;
     @Mock private com.feige.service.domain.social.service.ScoreRecordService scoreRecordService;
     @Mock private com.feige.service.domain.user.service.UserService userService;
+    @Mock private com.feige.service.config.BusinessMetrics businessMetrics;
 
     private CommentServiceImpl commentService;
 
     @BeforeEach
     void setUp() {
-        commentService = spy(new CommentServiceImpl(redisTemplate, contentService, messageProducer, contentSecurityService, userLevelService, scoreRecordService, userService));
+        commentService = spy(new CommentServiceImpl(redisTemplate, contentService, messageProducer, contentSecurityService, userLevelService, scoreRecordService, userService, businessMetrics));
         ReflectionTestUtils.setField(commentService, "baseMapper", commentMapper);
         // Mock contentService.update 返回 true（评论数同步操作）
         lenient().when(contentService.update(any(Wrapper.class))).thenReturn(true);
         lenient().when(commentMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
+        // P3: 内容安全检查默认通过 (使用 any() 匹配 null 参数)
+        lenient().when(contentSecurityService.checkText(any(), any())).thenReturn(true);
     }
 
     // ==================== publishComment ====================

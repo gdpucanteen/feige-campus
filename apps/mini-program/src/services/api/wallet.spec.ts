@@ -61,6 +61,13 @@ describe('Wallet API', () => {
     })
   })
 
+  it('incomeTotal calls the aggregate endpoint', async () => {
+    await walletApi.incomeTotal()
+    expect(requestMock).toHaveBeenCalledWith({
+      url: '/v1/wallet/income-total',
+    })
+  })
+
   it('profitRanking 无参数时 params 应为 undefined', async () => {
     await walletApi.profitRanking()
     expect(requestMock).toHaveBeenCalledWith({

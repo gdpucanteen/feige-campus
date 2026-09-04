@@ -126,7 +126,7 @@ class AIControllerTest {
         when(esSearchService.search("test", 1, 0, 20, -1))
                 .thenReturn(List.of(new Content()));
 
-        CommonResult<?> result = aiController.aiSearch("test", 1, 0, request);
+        CommonResult<?> result = aiController.aiSearch("test", 0, request);
 
         assertEquals(200, result.getCode());
         Map<?, ?> data = (Map<?, ?>) result.getData();
@@ -143,7 +143,7 @@ class AIControllerTest {
         page.setRecords(List.of(new Content()));
         when(contentService.searchContents(1, 20, 1, "test", -1, "user001")).thenReturn(page);
 
-        CommonResult<?> result = aiController.aiSearch("test", 1, 0, request);
+        CommonResult<?> result = aiController.aiSearch("test", 0, request);
 
         assertEquals(200, result.getCode());
         Map<?, ?> data = (Map<?, ?>) result.getData();
@@ -159,7 +159,7 @@ class AIControllerTest {
         when(esSearchService.search("test 测试 实验", 1, 0, 20, -1))
                 .thenReturn(List.of(new Content()));
 
-        CommonResult<?> result = aiController.aiSearch("test", 1, 2, request);
+        CommonResult<?> result = aiController.aiSearch("test", 2, request);
 
         assertEquals(200, result.getCode());
         Map<?, ?> data = (Map<?, ?>) result.getData();
@@ -176,7 +176,7 @@ class AIControllerTest {
         page.setRecords(List.of(new Content()));
         when(contentService.searchContents(1, 20, 1, "test", -1, "user001")).thenReturn(page);
 
-        CommonResult<?> result = aiController.aiSearch("test", 1, 2, request);
+        CommonResult<?> result = aiController.aiSearch("test", 2, request);
 
         assertEquals(200, result.getCode());
         Map<?, ?> data = (Map<?, ?>) result.getData();
@@ -229,7 +229,7 @@ class AIControllerTest {
     void testAiSearch_userIdNull_throwsException() {
         when(request.getAttribute("userId")).thenReturn(null);
 
-        assertThrows(BusinessException.class, () -> aiController.aiSearch("test", 1, 0, request));
+        assertThrows(BusinessException.class, () -> aiController.aiSearch("test", 1, request));
     }
 
     @Test
