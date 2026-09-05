@@ -603,6 +603,7 @@ export interface SignCalendarBlockProps extends WrapperProps {
 
 /** 七日情侣入口组件 */
 export interface SevenDayEntryBlockProps extends WrapperProps {
+  batchNum?: string
   title?: string
   desc?: string
   matchState?: number

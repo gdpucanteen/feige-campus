@@ -71,6 +71,7 @@ public class NotificationConsumer {
                 case PAYMENT -> handlePaymentNotification(message);
                 case SYSTEM -> handleSystemNotification(message);
                 case ERRAND -> handleErrandNotification(message);
+                case MENTION -> handleMentionNotification(message);
             }
             // INFRA-046修复: 消费成功后手动ACK
             channel.basicAck(tag, false);
@@ -209,5 +210,10 @@ public class NotificationConsumer {
         persistAndPush(msg, 8); // type=8: 跑腿
         // 跑腿通知发送微信订阅消息
         sendWeChatSubscribe(msg, 1);
+    }
+
+    private void handleMentionNotification(NotificationMessage msg) {
+        log.debug("处理提及通知: from={}, to={}", msg.getFromUserId(), msg.getToUserId());
+        persistAndPush(msg, 7);
     }
 }

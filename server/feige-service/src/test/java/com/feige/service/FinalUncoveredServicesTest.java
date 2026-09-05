@@ -324,6 +324,18 @@ class FinalUncoveredServicesTest extends MybatisPlusTestBase {
         }
 
         @Test
+        @DisplayName("submitAnswers-限制单次提交题目数量")
+        void submitAnswers_rejectsOversizedPayload() {
+            ExamineAnswerItem item = new ExamineAnswerItem();
+            item.setQuestionId(1L);
+            item.setAnswer("A");
+
+            assertThrows(BusinessException.class,
+                    () -> examineQuestionService.submitAnswers("user001", Collections.nCopies(101, item)));
+            verify(examineQuestionMapper, never()).selectByIds(anyList());
+        }
+
+        @Test
         @DisplayName("adminCreate-正常创建设置isActive=1")
         void adminCreate_normal() {
             ExamineQuestion q = new ExamineQuestion();

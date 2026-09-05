@@ -31,7 +31,12 @@ const entryStyle = computed(() => ({
 }))
 
 const goSevenDay = () => {
-  Taro.navigateTo({ url: '/package_misc/pages/seven-day/index' })
+  const batchNum = typeof p.value.batchNum === 'string' ? p.value.batchNum.trim() : ''
+  if (!batchNum) {
+    Taro.showToast({ title: 'Please configure a batch first', icon: 'none' })
+    return
+  }
+  Taro.navigateTo({ url: `/package_misc/pages/seven-day/index?batchNum=${encodeURIComponent(batchNum)}` })
 }
 </script>
 

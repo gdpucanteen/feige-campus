@@ -100,6 +100,18 @@ class SecondhandServiceEscrowTest extends MybatisPlusTestBase {
     }
 
     @Test
+    void confirmReceiptDoesNotReleaseFundsWhenEscrowCasLosesTheRace() {
+        Secondhand item = new Secondhand().setId("i1").setApplicantId("buyer")
+                .setPublisherId("seller").setOrderCost(BigDecimal.ONE).setEscrowState(0);
+        when(mapper.selectById("i1")).thenReturn(item);
+        when(mapper.update(isNull(), any())).thenReturn(0);
+
+        assertThrows(BusinessException.class, () -> service.confirmReceipt("i1", "buyer"));
+
+        org.mockito.Mockito.verifyNoInteractions(wallet, compensation, subscribe);
+    }
+
+    @Test
     void scheduledEscrowAndReleaseJobsReturnAffectedCounts() {
         Secondhand escrow = new Secondhand().setId("i1").setPublisherId("seller")
                 .setOrderCost(BigDecimal.TEN).setEscrowState(0).setOrderState(2);
@@ -115,6 +127,21 @@ class SecondhandServiceEscrowTest extends MybatisPlusTestBase {
         doReturn(List.of(pending)).when(service).list(any(LambdaQueryWrapper.class));
         when(mapper.update(isNull(), any())).thenReturn(1);
         assertEquals(1, service.releaseExpiredOrders());
+    }
+
+    @Test
+    void automaticEscrowConfirmationRecordsCompensationWhenSellerPayoutFails() {
+        Secondhand escrow = new Secondhand().setId("i1").setPublisherId("seller")
+                .setOrderCost(BigDecimal.TEN).setEscrowState(0).setOrderState(2);
+        doReturn(List.of(escrow)).when(service).list(any(LambdaQueryWrapper.class));
+        when(mapper.update(isNull(), any())).thenReturn(1);
+        doThrow(new RuntimeException("wallet down")).when(wallet)
+                .addBalanceInternal(anyString(), any(), anyString(), eq("SECONDHAND_ESCROW_AUTO"));
+
+        assertEquals(1, service.autoConfirmEscrow());
+
+        verify(compensation).recordCompensation(eq("i1"), eq("seller"), eq(BigDecimal.TEN),
+                eq("ESCROW_RELEASE"), eq("i1"), anyString());
     }
 
     @Test

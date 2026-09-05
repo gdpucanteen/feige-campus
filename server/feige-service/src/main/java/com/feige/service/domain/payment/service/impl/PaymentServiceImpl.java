@@ -300,7 +300,9 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             throw e;
         } catch (Exception e) {
             log.error("天阙支付异常，降级到微信支付: orderNum={}, err={}", orderNum, e.getMessage(), e);
-            return createPayment(appId, userId, bizType, bizId, clientAmount, description);
+            // The business order has already been claimed and its amount validated above.
+            // Re-entering createPayment performs a second CAS claim and rejects this fallback.
+            return executeWeChatPayment(appId, userId, serverAmount, orderNum, description, bizType, relatedId);
         }
     }
 

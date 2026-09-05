@@ -6,6 +6,8 @@ import com.feige.common.exception.BusinessException;
 import com.feige.service.config.BusinessMetrics;
 import com.feige.service.domain.ai.service.EsSearchService;
 import com.feige.service.domain.content.entity.Content;
+import com.feige.service.domain.content.entity.LikeRecord;
+import com.feige.service.domain.content.entity.Admire;
 import com.feige.service.domain.content.mapper.ContentMapper;
 import com.feige.service.domain.content.mapper.LikeRecordMapper;
 import com.feige.service.domain.content.service.*;
@@ -134,6 +136,62 @@ class ContentServiceBranchCoverageTest extends MybatisPlusTestBase {
         Content foreign = new Content().setContentId("c2").setUserId("other");
         doReturn(foreign).when(service).getById("c2");
         assertThrows(BusinessException.class, () -> service.toggleSolved("c2", "owner", false));
+    }
+
+    @Test
+    void flagOperationsRejectMissingContentAndDoNotRollbackForIndexDeliveryFailure() {
+        doReturn(null).when(service).getById("missing");
+        assertThrows(BusinessException.class, () -> service.toggleTop("missing", true));
+        assertThrows(BusinessException.class, () -> service.toggleSpecial("missing", true));
+        assertThrows(BusinessException.class, () -> service.toggleSolved("missing", "owner", true));
+        verify(service, never()).update(any());
+
+        Content owned = new Content().setContentId("c1").setUserId("owner");
+        doReturn(owned).when(service).getById("c1");
+        doReturn(true).when(service).update(any());
+        doThrow(new IllegalStateException("broker unavailable")).when(producer)
+                .sendEsIndexMessage(eq("c1"), eq("INDEX"));
+
+        assertDoesNotThrow(() -> service.toggleTop("c1", false));
+        assertDoesNotThrow(() -> service.toggleSpecial("c1", true));
+        assertDoesNotThrow(() -> service.toggleSolved("c1", "owner", false));
+        verify(service, times(3)).update(any());
+    }
+
+    @Test
+    void dirtyRecordSyncPersistsRedisMembersAndAlwaysClearsProcessedMarker() {
+        when(sets.members("feige:like:dirty")).thenReturn(Set.of("c1"));
+        when(sets.members("feige:like:content:c1")).thenReturn(Set.of("u1"));
+        when(sets.members("feige:collect:content:c1")).thenReturn(Set.of());
+        when(likes.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(), List.of());
+        when(likes.insert(any(LikeRecord.class))).thenReturn(1);
+
+        service.syncLikeRecordsToDb();
+
+        verify(likes).insert(argThat((LikeRecord record) -> "c1".equals(record.getContentId())
+                && "u1".equals(record.getUserId()) && record.getRecordType() == 0));
+        verify(redis).delete("feige:like:dirty");
+    }
+
+    @Test
+    void collectAndLikeListsPreserveInteractionOrderAndOmitRemovedContent() {
+        Page<Admire> collectPage = new Page<>(1, 10, 3);
+        collectPage.setRecords(List.of(new Admire().setTargetId("c2"), new Admire().setTargetId("gone"),
+                new Admire().setTargetId("c1")));
+        Page<Admire> likePage = new Page<>(1, 10, 2);
+        likePage.setRecords(List.of(new Admire().setTargetId("c1"), new Admire().setTargetId("c2")));
+        when(admire.page(any(Page.class), any(LambdaQueryWrapper.class))).thenReturn(collectPage, likePage);
+        Content first = new Content().setContentId("c1");
+        Content second = new Content().setContentId("c2");
+        doReturn(List.of(first, second)).when(service).list(any(LambdaQueryWrapper.class));
+
+        Page<Content> collected = service.getCollectList("u1", 1, 10);
+        Page<Content> liked = service.getLikeList("u1", 1, 10);
+
+        assertEquals(List.of("c2", "c1"), collected.getRecords().stream().map(Content::getContentId).toList());
+        assertEquals(3L, collected.getTotal());
+        assertEquals(List.of("c1", "c2"), liked.getRecords().stream().map(Content::getContentId).toList());
+        assertEquals(2L, liked.getTotal());
     }
 
     @Test

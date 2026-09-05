@@ -2,6 +2,8 @@ package com.feige.service.domain.ai.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.feige.common.exception.BusinessException;
+import com.feige.common.result.ErrorCode;
 import com.feige.service.dto.ExamineAnswerItem;
 import com.feige.service.domain.ai.entity.ExamineQuestion;
 import com.feige.service.domain.ai.mapper.ExamineQuestionMapper;
@@ -49,6 +51,12 @@ public class ExamineQuestionServiceImpl implements ExamineQuestionService {
 
     @Override
     public Map<String, Object> submitAnswers(String userId, List<ExamineAnswerItem> answers) {
+        if (answers == null || answers.isEmpty()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "answers must not be empty");
+        }
+        if (answers.size() > 100) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "too many answers in one submission");
+        }
         int correctCount = 0;
         int totalCount = answers.size();
         List<Long> wrongIds = new ArrayList<>();

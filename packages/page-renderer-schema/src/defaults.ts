@@ -326,6 +326,7 @@ export const BLOCK_DEFAULTS: Record<BlockType, Record<string, number | string | 
     accentColor: '#10b981',
   },
   'seven-day-entry': {
+    batchNum: '',
     title: '七日情侣',
     desc: '匹配你的专属缘分',
     matchState: 0,

@@ -40,6 +40,7 @@ import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -305,6 +306,34 @@ class PaymentServiceDeepCoverageTest extends MybatisPlusTestBase {
     }
 
     @Test
+    void refundCallbackRejectsMismatchedNotificationAndLegacyEntryPointDelegates() {
+        PayRecord refund = new PayRecord().setId(24L).setOrderNum("original-order")
+                .setPayState(PayState.REFUNDING.getCode())
+                .setRefundNum("[{\"no\":\"refund-2\",\"amount\":\"3.00\"}]");
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(refund);
+
+        assertThrows(BusinessException.class,
+                () -> service.handleRefundSuccess("refund-2", true, new BigDecimal("3.00"), "other-order"));
+        assertThrows(BusinessException.class,
+                () -> service.handleRefundSuccess("refund-2", true, new BigDecimal("2.99"), "original-order"));
+
+        when(mapper.update(isNull(), any())).thenReturn(1);
+        service.handleRefundSuccess("refund-2", true);
+        verify(mapper).update(isNull(), any());
+    }
+
+    @Test
+    void transferCallbackIgnoresMalformedOrUnknownNotifications() {
+        service.handleTransferSuccess("", "detail", true);
+        service.handleTransferSuccess("batch", "", false);
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(null);
+        service.handleTransferSuccess("batch", "unknown-detail", true);
+
+        verify(mapper, never()).update(isNull(), any());
+        verifyNoInteractions(walletService, compensationService);
+    }
+
+    @Test
     void retryFulfillmentSkipsMissingRecordAndUsesInferredType() {
         when(mapper.selectOne(any(), anyBoolean())).thenReturn(null);
         assertDoesNotThrow(() -> service.retryFulfillOrder("missing"));
@@ -481,6 +510,184 @@ class PaymentServiceDeepCoverageTest extends MybatisPlusTestBase {
         verify(mapper, times(7)).update(isNull(), any());
         verify(walletService).addBalanceInternal(eq("u1"), eq(BigDecimal.ONE), anyString(), eq("SYSTEM_PAY_CALLBACK"));
         verify(userWalletService).addBalance(eq("author"), eq(BigDecimal.ONE), eq(3), contains("admire_1"), anyString());
+    }
+
+    @Test
+    void tianQueFallbackReleasesIdempotencyKeyWhenWechatCreationFails() {
+        ReflectionTestUtils.setField(service, "tianqueMerchantKey", "");
+        when(values.setIfAbsent(anyString(), eq("1"), any())).thenReturn(true);
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.createPaymentByTianQue("app", "u", "RECHARGE", "wallet",
+                        BigDecimal.ZERO, "invalid recharge"));
+
+        assertEquals(com.feige.common.result.ErrorCode.VALIDATION_ERROR.getCode(), error.getCode());
+        verify(redis).delete("pay:idempotent:RECHARGE:wallet:u");
+    }
+
+    @Test
+    void tianQueFallbackRejectsDuplicateRequestBeforeCreatingAnOrder() {
+        ReflectionTestUtils.setField(service, "tianqueMerchantKey", "");
+        when(values.setIfAbsent(anyString(), eq("1"), any())).thenReturn(false);
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.createPaymentByTianQue("app", "u", "RECHARGE", "wallet",
+                        BigDecimal.ONE, "duplicate"));
+
+        assertEquals(com.feige.common.result.ErrorCode.ORDER_ALREADY_PAID.getCode(), error.getCode());
+        verifyNoInteractions(userService, secondhandService);
+    }
+
+    @Test
+    void tianQueSecondhandPaymentRejectsStaleOrForeignOrderBeforeGatewayCall() {
+        ReflectionTestUtils.setField(service, "tianqueMerchantKey", "merchant-secret");
+        var stale = new com.feige.service.domain.trade.entity.Secondhand()
+                .setId("item-stale").setOrderState(2).setApplicantId("buyer").setOrderCost(BigDecimal.ONE);
+        when(secondhandService.getById("item-stale")).thenReturn(stale);
+
+        BusinessException staleError = assertThrows(BusinessException.class,
+                () -> service.createPaymentByTianQue("app", "buyer", "SECONDHAND", "item-stale",
+                        BigDecimal.ONE, "item"));
+        assertEquals(com.feige.common.result.ErrorCode.VALIDATION_ERROR.getCode(), staleError.getCode());
+
+        var foreign = new com.feige.service.domain.trade.entity.Secondhand()
+                .setId("item-foreign").setOrderState(1).setApplicantId("seller").setOrderCost(BigDecimal.ONE);
+        when(secondhandService.getById("item-foreign")).thenReturn(foreign);
+        BusinessException foreignError = assertThrows(BusinessException.class,
+                () -> service.createPaymentByTianQue("app", "buyer", "SECONDHAND", "item-foreign",
+                        BigDecimal.ONE, "item"));
+        assertEquals(com.feige.common.result.ErrorCode.FORBIDDEN.getCode(), foreignError.getCode());
+        verifyNoInteractions(userService);
+    }
+
+    @Test
+    void createPaymentRejectsAnAlreadyPaidSecondhandOrder() {
+        var item = new com.feige.service.domain.trade.entity.Secondhand()
+                .setId("item-paid").setOrderState(1).setApplicantId("buyer")
+                .setOrderCost(new BigDecimal("18.80")).setOrderPayNumber("paid-order");
+        when(secondhandService.getById("item-paid")).thenReturn(item);
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(new PayRecord()
+                .setOrderNum("paid-order").setUserId("buyer").setPayState(PayState.PAID.getCode()));
+
+        BusinessException error = assertThrows(BusinessException.class,
+                () -> service.createPayment("app", "buyer", "SECONDHAND", "item-paid",
+                        BigDecimal.ONE, "item"));
+
+        assertEquals(com.feige.common.result.ErrorCode.ORDER_ALREADY_PAID.getCode(), error.getCode());
+        verify(secondhandService, never()).update(any());
+        verifyNoInteractions(userService);
+    }
+
+    @Test
+    void createPaymentReusesPendingSecondhandOrderWithoutReclaimingItem() {
+        var item = new com.feige.service.domain.trade.entity.Secondhand()
+                .setId("item-pending").setOrderState(1).setApplicantId("buyer")
+                .setOrderCost(new BigDecimal("18.80")).setOrderPayNumber("pending-order");
+        PayRecord pending = new PayRecord().setId(29L).setOrderNum("pending-order")
+                .setUserId("buyer").setPayState(PayState.PENDING.getCode());
+        when(secondhandService.getById("item-pending")).thenReturn(item);
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(pending);
+        when(userService.getPublicUserInfo("buyer")).thenReturn(new User().setOpenId("buyer-openid"));
+        when(payConfig.getMerchantId()).thenReturn("merchant");
+        var jsapi = mock(com.wechat.pay.java.service.payments.jsapi.JsapiService.class);
+        var response = new com.wechat.pay.java.service.payments.jsapi.model.PrepayResponse();
+        response.setPrepayId("pending-prepay");
+        when(payConfig.getJsapiService()).thenReturn(jsapi);
+        when(jsapi.prepay(any())).thenReturn(response);
+
+        PaymentServiceImpl.PaymentResult result = service.createPayment("app", "buyer", "SECONDHAND",
+                "item-pending", BigDecimal.ONE, "item");
+
+        assertEquals("pending-order", result.payNumber());
+        assertEquals("prepay_id=pending-prepay", result.pkg());
+        verify(secondhandService, never()).update(any());
+        verify(mapper).updateById(argThat((PayRecord record) ->
+                "pending-order".equals(record.getOrderNum()) && record.getAmount().compareTo(new BigDecimal("18.80")) == 0));
+    }
+
+    @Test
+    void configuredTianQueFailureFallsBackToWechatPayment() {
+        ReflectionTestUtils.setField(service, "tianqueMerchantKey", "merchant-secret");
+        ReflectionTestUtils.setField(service, "tianqueApiUrl", "http://127.0.0.1:1/unavailable");
+        when(userService.getPublicUserInfo("buyer")).thenReturn(new User().setOpenId("buyer-openid"));
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(null);
+        when(mapper.insert(any(PayRecord.class))).thenReturn(1);
+        when(payConfig.getMerchantId()).thenReturn("merchant");
+        var jsapi = mock(com.wechat.pay.java.service.payments.jsapi.JsapiService.class);
+        var response = new com.wechat.pay.java.service.payments.jsapi.model.PrepayResponse();
+        response.setPrepayId("wechat-fallback");
+        when(payConfig.getJsapiService()).thenReturn(jsapi);
+        when(jsapi.prepay(any())).thenReturn(response);
+
+        PaymentServiceImpl.PaymentResult result = service.createPaymentByTianQue(
+                "app", "buyer", "ORDER", "order-fallback", BigDecimal.ONE, "order");
+
+        assertEquals("prepay_id=wechat-fallback", result.pkg());
+        verify(mapper).insert(argThat((PayRecord record) -> "WECHAT".equals(record.getPayType())));
+    }
+
+    @Test
+    void tianQueTransportFailureForSecondhandOrderFallsBackUsingTheClaimedOrderNumber() {
+        ReflectionTestUtils.setField(service, "tianqueMerchantKey", "merchant-secret");
+        ReflectionTestUtils.setField(service, "tianqueApiUrl", "http://127.0.0.1:1/unavailable");
+        var item = new com.feige.service.domain.trade.entity.Secondhand()
+                .setId("item-fallback").setOrderState(1).setApplicantId("buyer")
+                .setOrderCost(new BigDecimal("9.90"));
+        when(secondhandService.getById("item-fallback")).thenReturn(item);
+        AtomicInteger updates = new AtomicInteger();
+        when(secondhandService.update(any())).thenAnswer(invocation -> {
+            if (updates.getAndIncrement() == 0) {
+                item.setOrderPayNumber("claimed-by-tianque");
+                return true;
+            }
+            return false;
+        });
+        when(userService.getPublicUserInfo("buyer")).thenReturn(new User().setOpenId("buyer-openid"));
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(null);
+        when(mapper.insert(any(PayRecord.class))).thenReturn(1);
+        when(payConfig.getMerchantId()).thenReturn("merchant");
+        var jsapi = mock(com.wechat.pay.java.service.payments.jsapi.JsapiService.class);
+        var response = new com.wechat.pay.java.service.payments.jsapi.model.PrepayResponse();
+        response.setPrepayId("secondhand-wechat-fallback");
+        when(payConfig.getJsapiService()).thenReturn(jsapi);
+        when(jsapi.prepay(any())).thenReturn(response);
+
+        PaymentServiceImpl.PaymentResult result = service.createPaymentByTianQue(
+                "app", "buyer", "SECONDHAND", "item-fallback", BigDecimal.ONE, "item");
+
+        assertEquals("prepay_id=secondhand-wechat-fallback", result.pkg());
+        verify(secondhandService, times(1)).update(any());
+        verify(mapper).insert(argThat((PayRecord record) ->
+                "WECHAT".equals(record.getPayType()) && record.getAmount().compareTo(new BigDecimal("9.90")) == 0));
+    }
+
+    @Test
+    void refundCallbackFindsLegacyJsonEntryAndRestoresPaidStateOnProviderFailure() {
+        PayRecord legacy = new PayRecord().setId(25L).setOrderNum("legacy-order")
+                .setPayState(PayState.REFUNDING.getCode())
+                .setRefundNum("[{\"no\":\"legacy-r1\",\"amount\":\"3.50\"}]");
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(null, legacy);
+        when(mapper.update(isNull(), any())).thenReturn(1);
+
+        service.handleRefundSuccess("legacy-r1", false, new BigDecimal("3.50"), "legacy-order");
+
+        verify(mapper, times(2)).selectOne(any(), anyBoolean());
+        verify(mapper).update(isNull(), any());
+    }
+
+    @Test
+    void failedTransferRestoresRiderBalanceOnlyAfterWinningStateTransition() {
+        PayRecord transfer = new PayRecord().setId(26L).setUserId("rider").setAmount(new BigDecimal("8.00"))
+                .setRefundNum("detail-cas").setTransferBatchNum("batch-cas")
+                .setPayState(PayState.REFUNDING.getCode());
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(transfer);
+        when(mapper.update(isNull(), any())).thenReturn(0, 1);
+
+        service.handleTransferSuccess("batch-cas", "detail-cas", false);
+        verifyNoInteractions(walletService);
+
+        service.handleTransferSuccess("batch-cas", "detail-cas", false);
+        verify(walletService).restoreRiderBalance(eq("rider"), eq(new BigDecimal("8.00")), contains("detail-cas"));
     }
 
     @SuppressWarnings("unchecked")

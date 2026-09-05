@@ -583,6 +583,84 @@ assertTrue(id.length() > 0);
             verify(idempotentService).clearMark(anyString());
             verify(channel).basicNack(42L, false, false);
         }
+
+        @Test
+        @DisplayName("handleNotification-Redis推送失败仍ACK并保留提醒")
+        void handleNotification_redisPushFailure_isolated() throws Exception {
+            NotificationMessage msg = NotificationMessage.builder()
+                    .type(NotificationMessage.NotificationType.LIKE).toUserId("user-redis")
+                    .title("like").content("content").bizId("like-redis").build();
+            when(idempotentService.checkAndMark(anyString())).thenReturn(true);
+            doThrow(new IllegalStateException("redis unavailable"))
+                    .when(redisTemplate).convertAndSend(anyString(), any());
+
+            notificationConsumer.handleNotification(msg, channel, 45L);
+
+            verify(remindService).createRemind(any(Remind.class));
+            verify(channel).basicAck(45L, false);
+            verify(channel, never()).basicNack(anyLong(), anyBoolean(), anyBoolean());
+        }
+
+        @Test
+        @DisplayName("handleNotification-微信内容为空时使用占位符")
+        void handleNotification_emptyWeChatContent_usesPlaceholder() throws Exception {
+            NotificationMessage msg = NotificationMessage.builder()
+                    .type(NotificationMessage.NotificationType.ORDER_STATUS).toUserId("user-wechat")
+                    .title(null).content("").bizId("order-empty").build();
+            when(idempotentService.checkAndMark(anyString())).thenReturn(true);
+
+            notificationConsumer.handleNotification(msg, channel, 46L);
+
+            verify(weChatSubscribeService).sendSubscribeMessage(eq("user-wechat"), eq(1),
+                    argThat(data -> " ".equals(data.get("thing2")) && "新消息".equals(data.get("thing1"))));
+            verify(channel).basicAck(46L, false);
+        }
+
+        @Test
+        @DisplayName("handleNotification-微信内容为空引用时隔离异常")
+        void handleNotification_nullWeChatContent_isolated() throws Exception {
+            NotificationMessage msg = NotificationMessage.builder()
+                    .type(NotificationMessage.NotificationType.ORDER_STATUS).toUserId("user-wechat-null")
+                    .title("order").content(null).bizId("order-null").build();
+            when(idempotentService.checkAndMark(anyString())).thenReturn(true);
+
+            notificationConsumer.handleNotification(msg, channel, 47L);
+
+            verify(weChatSubscribeService, never()).sendSubscribeMessage(anyString(), anyInt(), anyMap());
+            verify(channel).basicAck(47L, false);
+        }
+
+        @Test
+        @DisplayName("handleNotification-NACK失败不向外抛出")
+        void handleNotification_nackFailure_isolated() throws Exception {
+            NotificationMessage msg = NotificationMessage.builder()
+                    .type(NotificationMessage.NotificationType.CHAT).toUserId("user-nack")
+                    .title("chat").content("content").bizId("chat-nack").build();
+            when(idempotentService.checkAndMark(anyString())).thenThrow(new IllegalStateException("redis down"));
+            doThrow(new RuntimeException("channel closed")).when(channel).basicNack(48L, false, false);
+
+            assertDoesNotThrow(() -> notificationConsumer.handleNotification(msg, channel, 48L));
+            verify(idempotentService).clearMark(anyString());
+        }
+
+        @Test
+        @DisplayName("handleNotification-MENTION落库为提及提醒并推送")
+        void handleNotification_mention_persistsMentionReminder() throws Exception {
+            NotificationMessage msg = NotificationMessage.builder()
+                    .type(NotificationMessage.NotificationType.MENTION).toUserId("mentioned-user")
+                    .fromUserId("author-user").title("mention").content("@ you").bizId("content-mention")
+                    .build();
+            when(idempotentService.checkAndMark(anyString())).thenReturn(true);
+
+            notificationConsumer.handleNotification(msg, channel, 49L);
+
+            verify(remindService).createRemind(argThat(remind -> "mentioned-user".equals(remind.getUserId())
+                    && "author-user".equals(remind.getFromUserId())
+                    && remind.getType() == 7
+                    && "content-mention".equals(remind.getRelateId())));
+            verify(redisTemplate).convertAndSend(eq("feige:ws:push:mentioned-user"), anyMap());
+            verify(channel).basicAck(49L, false);
+        }
     }
 
     @Nested

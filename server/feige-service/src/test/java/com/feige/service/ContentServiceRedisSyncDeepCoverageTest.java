@@ -108,7 +108,8 @@ class ContentServiceRedisSyncDeepCoverageTest extends MybatisPlusTestBase {
 
     @Test
     void scanFallbackTreatsConcurrentDuplicateAsIdempotentWhileRemovingStaleRows() {
-        when(redisTemplate.scan(any())).thenReturn(cursor("feige:like:content:c1"));
+        Cursor<String> likes = cursor("feige:like:content:c1");
+        when(redisTemplate.scan(any())).thenReturn(likes);
         when(sets.members("feige:like:content:c1")).thenReturn(Set.of("already-inserted"));
         LikeRecord stale = new LikeRecord().setId("stale").setUserId("removed-user")
                 .setContentId("c1").setRecordType(0);

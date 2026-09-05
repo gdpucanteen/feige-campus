@@ -288,4 +288,37 @@ class SecondhandServiceDeepCoverageTest extends MybatisPlusTestBase {
         assertEquals("pending", response.get("status"));
         assertNotNull(response.get("message"));
     }
+
+    @Test
+    void buyerConfirmationReleasesEscrowToSellerAndNotifiesThem() {
+        Secondhand item = new Secondhand().setId("escrow-order").setApplicantId("buyer")
+                .setPublisherId("seller").setOrderTitle("textbook").setOrderCost(new BigDecimal("18.50"))
+                .setEscrowState(0);
+        when(mapper.selectById("escrow-order")).thenReturn(item);
+        when(mapper.update(isNull(), any())).thenReturn(1);
+
+        service.confirmReceipt("escrow-order", "buyer");
+
+        verify(wallet).addBalanceInternal(eq("seller"), eq(new BigDecimal("18.50")),
+                contains("escrow-order"), eq("SECONDHAND_ESCROW"));
+        verify(subscribe).sendFinishRemind(eq("seller"), contains("textbook"), anyString(), anyString());
+        verify(metrics).incrementTradeOrderCompleted();
+    }
+
+    @Test
+    void expiredEscrowWritesCompensationWhenAutomaticSellerPayoutFails() {
+        Secondhand item = new Secondhand().setId("expired-escrow").setPublisherId("seller")
+                .setOrderTitle("calculator").setOrderCost(new BigDecimal("25.00"))
+                .setOrderState(2).setEscrowState(0);
+        doReturn(List.of(item)).when(service).list(any(LambdaQueryWrapper.class));
+        when(mapper.update(isNull(), any())).thenReturn(1);
+        doThrow(new IllegalStateException("wallet unavailable")).when(wallet)
+                .addBalanceInternal(eq("seller"), eq(new BigDecimal("25.00")), anyString(), eq("SECONDHAND_ESCROW_AUTO"));
+
+        assertEquals(1, service.autoConfirmEscrow());
+
+        verify(compensation).recordCompensation(eq("expired-escrow"), eq("seller"),
+                eq(new BigDecimal("25.00")), eq("ESCROW_RELEASE"), eq("expired-escrow"),
+                contains("wallet unavailable"));
+    }
 }

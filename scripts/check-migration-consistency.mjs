@@ -34,10 +34,24 @@ if (!fs.existsSync(migrationDir)) {
   const baseline = fs.readFileSync(path.join(migrationDir, 'V1__baseline.sql'), 'utf8')
   const payRecord = fs.readFileSync(path.join(root, 'server', 'feige-service', 'src', 'main', 'java', 'com', 'feige', 'service', 'domain', 'payment', 'entity', 'PayRecord.java'), 'utf8')
   const transferMigration = fs.readFileSync(path.join(migrationDir, 'V28__pay_record_transfer_batch_scope.sql'), 'utf8')
+  const sevenDayMigrationPath = path.join(migrationDir, 'V31__seven_day_matching_schema.sql')
 
   if (!baseline.includes('bbs_pay_record')) fail('baseline does not define bbs_pay_record')
   if (!payRecord.includes('@TableField("transferBatchNum")')) fail('PayRecord is missing transferBatchNum mapping')
   if (!transferMigration.includes('transferBatchNum')) fail('V28 does not add transferBatchNum')
+  if (fs.existsSync(sevenDayMigrationPath)) {
+    const sevenDayMigration = fs.readFileSync(sevenDayMigrationPath, 'utf8')
+    for (const table of ['bbs_seven_day_person', 'bbs_seven_day_square']) {
+      if (!sevenDayMigration.includes(`CREATE TABLE IF NOT EXISTS \`${table}\``)) {
+        fail(`V31 does not create ${table}`)
+      }
+    }
+    for (const column of ['boy_user_id', 'girl_user_id', 'batch_num']) {
+      if (!sevenDayMigration.includes(`ADD COLUMN IF NOT EXISTS \`${column}\``)) {
+        fail(`V31 does not add seven-day couple column ${column}`)
+      }
+    }
+  }
 
   const rollbackFiles = fs.existsSync(rollbackDir) ? fs.readdirSync(rollbackDir) : []
   const rollbackVersions = new Set(

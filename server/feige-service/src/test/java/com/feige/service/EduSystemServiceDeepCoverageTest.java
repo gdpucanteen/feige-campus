@@ -117,6 +117,45 @@ class EduSystemServiceDeepCoverageTest {
     }
 
     @Test
+    void captchaFlowRejectsOversizedImageWithoutFailingLoginPageRequest() throws IOException {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/login", exchange -> respond(exchange, 200,
+                "<form action='/login'><img id='captchaImg' src='/captcha-large.png'></form>", "text/html"));
+        server.createContext("/captcha-large.png", exchange -> {
+            byte[] bytes = new byte[512 * 1024 + 1];
+            exchange.getResponseHeaders().set("Content-Type", "image/jpeg");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (var output = exchange.getResponseBody()) {
+                output.write(bytes);
+            }
+        });
+        server.start();
+        props.setLoginUrl(url("/login"));
+
+        EduSystemService.CaptchaResult result = service.getCaptcha();
+
+        assertTrue(result.isHasCaptcha());
+        assertNull(result.getCaptchaBase64());
+        verify(values).set(startsWith("edu:session:"), anyString(), any());
+    }
+
+    @Test
+    void captchaFlowKeepsSessionWhenCaptchaEndpointFails() throws IOException {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/login", exchange -> respond(exchange, 200,
+                "<form action='/login'><img id='captchaImg' src='/captcha-down.png'></form>", "text/html"));
+        server.createContext("/captcha-down.png", exchange -> respond(exchange, 503, "down", "text/plain"));
+        server.start();
+        props.setLoginUrl(url("/login"));
+
+        EduSystemService.CaptchaResult result = service.getCaptcha();
+
+        assertTrue(result.isHasCaptcha());
+        assertNull(result.getCaptchaBase64());
+        verify(values).set(startsWith("edu:session:"), anyString(), any());
+    }
+
+    @Test
     void captchaFlowReturnsServiceUnavailableForRemoteFailure() {
         startServer("unavailable", 503);
         props.setLoginUrl(url("/login"));

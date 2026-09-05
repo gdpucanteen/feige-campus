@@ -58,8 +58,12 @@ public class SocialFeatureServiceImpl implements SocialFeatureService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> sevenDaySignup(String userId, Integer schoolId, String batchNum,
                                                 String sex, String education) {
-        if (!StringUtils.hasText(sex) || !StringUtils.hasText(education) || !StringUtils.hasText(batchNum)) {
+        if (!StringUtils.hasText(userId) || schoolId == null || schoolId < 1
+                || !StringUtils.hasText(sex) || !StringUtils.hasText(education) || !StringUtils.hasText(batchNum)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "性别/学历/批次号不能为空");
+        }
+        if (!"男".equals(sex) && !"女".equals(sex)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "性别值无效");
         }
 
         // 幂等: 检查是否已报名
@@ -130,6 +134,16 @@ public class SocialFeatureServiceImpl implements SocialFeatureService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> sevenDayLikePerson(String userId, Integer schoolId, String batchNum,
                                                     String targetUserId, int likeState) {
+        if (!StringUtils.hasText(userId) || schoolId == null || schoolId < 1
+                || !StringUtils.hasText(batchNum) || !StringUtils.hasText(targetUserId)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "批次号和目标用户不能为空");
+        }
+        if (userId.equals(targetUserId)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "不能对自己表达心动");
+        }
+        if (likeState != 0 && likeState != 1) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "心动状态无效");
+        }
         // 获取用户记录
         SevenDayPerson userRecord = sevenDayPersonMapper.selectOne(
                 new LambdaQueryWrapper<SevenDayPerson>()
@@ -141,6 +155,10 @@ public class SocialFeatureServiceImpl implements SocialFeatureService {
         }
 
         // 检查目标用户是否在广场
+        if (Objects.equals(userRecord.getSquareState(), 0)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "Requester has left the seven-day square");
+        }
+
         SevenDayPerson target = sevenDayPersonMapper.selectOne(
                 new LambdaQueryWrapper<SevenDayPerson>()
                         .eq(SevenDayPerson::getUserId, targetUserId)

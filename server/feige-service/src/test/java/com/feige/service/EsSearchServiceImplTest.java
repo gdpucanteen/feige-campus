@@ -98,6 +98,40 @@ class EsSearchServiceImplTest {
     }
 
     @Test
+    void batchIndexPreservesUsableDocumentsWhenBulkEndpointFails() throws Exception {
+        RecordingTransport transport = new RecordingTransport();
+        transport.defaultCode = 503;
+        EsSearchServiceImpl service = service(transport, true);
+        Content content = new Content().setContentId("c1").setTitle(null).setContentText(null);
+
+        service.batchIndex(List.of(content));
+
+        Request bulk = transport.requests.stream()
+                .filter(request -> request.url().encodedPath().endsWith("/_bulk"))
+                .findFirst().orElseThrow();
+        String body = transport.requestBody(bulk);
+        assertTrue(body.contains("\"title\":\"\""));
+        assertTrue(body.contains("\"contentText\":\"\""));
+        assertFalse(body.contains("titleSuggest"));
+    }
+
+    @Test
+    void batchIndexFallsBackToIndividualDocumentsAfterBulkTransportFailure() {
+        RecordingTransport transport = new RecordingTransport();
+        transport.failPath = "/feige_content/_bulk";
+        EsSearchServiceImpl service = service(transport, true);
+
+        service.batchIndex(List.of(
+                new Content().setContentId("first").setTitle("First"),
+                new Content().setContentId("second").setTitle("Second")));
+
+        assertEquals(2, transport.requests.stream()
+                .filter(request -> request.method().equals("PUT")
+                        && request.url().encodedPath().contains("/_doc/"))
+                .count());
+    }
+
+    @Test
     void deleteContentAndSecondhandAreBestEffort() {
         RecordingTransport transport = new RecordingTransport();
         transport.defaultCode = 500;
@@ -106,6 +140,19 @@ class EsSearchServiceImplTest {
         assertDoesNotThrow(() -> service.deleteContent("c1"));
         assertDoesNotThrow(() -> service.deleteSecondhand("i1"));
         assertTrue(transport.requests.stream().anyMatch(r -> r.method().equals("DELETE")));
+    }
+
+    @Test
+    void indexingAndDeletingAreBestEffortWhenTransportThrows() {
+        RecordingTransport transport = new RecordingTransport();
+        transport.failPath = "/feige_content/_doc/c1";
+        EsSearchServiceImpl service = service(transport, true);
+
+        assertDoesNotThrow(() -> service.indexContent(new Content().setContentId("c1")));
+        assertDoesNotThrow(() -> service.deleteContent("c1"));
+        assertEquals(2, transport.requests.stream()
+                .filter(request -> request.url().encodedPath().equals("/feige_content/_doc/c1"))
+                .count());
     }
 
     @Test
@@ -166,6 +213,39 @@ class EsSearchServiceImplTest {
     }
 
     @Test
+    void secondhandIndexUsesDefaultsAndRemainsBestEffortOnFailure() throws Exception {
+        RecordingTransport transport = new RecordingTransport();
+        transport.secondhandHeadCode = 200;
+        transport.defaultCode = 503;
+        EsSearchServiceImpl service = service(transport, true);
+        Secondhand item = new Secondhand().setId("i1").setOrderTitle("Book");
+
+        service.indexSecondhand(item);
+
+        Request request = transport.requests.stream()
+                .filter(candidate -> candidate.url().encodedPath().equals("/feige_secondhand/_doc/i1"))
+                .findFirst().orElseThrow();
+        JsonNode document = new ObjectMapper().readTree(transport.requestBody(request));
+        assertEquals(0, document.get("price").asInt());
+        assertTrue(document.get("createTime").isNull());
+    }
+
+    @Test
+    void secondhandSearchAcceptsDocumentsWithOnlyTheirRequiredIdentity() {
+        RecordingTransport transport = new RecordingTransport();
+        transport.secondhandSearchBody = "{\"hits\":{\"hits\":[{\"_source\":{\"id\":\"i1\"}}]}}";
+        EsSearchServiceImpl service = service(transport, true);
+
+        List<Secondhand> results = service.searchSecondhand("book", 0, 0, 20);
+
+        assertEquals(1, results.size());
+        assertEquals("i1", results.getFirst().getId());
+        assertNull(results.getFirst().getOrderTitle());
+        assertNull(results.getFirst().getOrderContent());
+        assertNull(results.getFirst().getOrderKind());
+    }
+
+    @Test
     void secondhandSearchHandlesNonSuccessfulAndMalformedResponses() {
         RecordingTransport transport = new RecordingTransport();
         EsSearchServiceImpl service = service(transport, true);
@@ -194,12 +274,16 @@ class EsSearchServiceImplTest {
         int searchCode = 200, secondhandSearchCode = 200, defaultCode = 200;
         String searchBody = "{\"hits\":{\"hits\":[]}}";
         String secondhandSearchBody = "{\"hits\":{\"hits\":[]}}";
+        String failPath;
 
         @Override
         public Response intercept(Chain chain) throws java.io.IOException {
             Request request = chain.request();
             requests.add(request);
             String path = request.url().encodedPath();
+            if (path.equals(failPath)) {
+                throw new java.io.IOException("simulated Elasticsearch transport failure");
+            }
             int code = defaultCode;
             String body = "{}";
             if (path.endsWith("/_cluster/health")) code = healthCode;

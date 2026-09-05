@@ -209,8 +209,9 @@ export const businessComponents: ComponentConfig[] = [
   // 第二批（中优先级 — 增强用户体验）
   {
     type: 'seven-day-entry', name: '七日情侣入口', icon: 'MagicStick', category: 'business', description: '配对状态展示+心动广场入口',
-    defaultProps: { title: '七日情侣', desc: '匹配你的专属缘分', matchState: 0, accentColor: '#ec4899', marginTop: 8, marginBottom: 8, marginLeft: 12, marginRight: 12, paddingTop: 20, paddingBottom: 20, borderRadius: 12, bgColor: '#fdf2f8', borderColor: 'transparent', borderWidth: 0 },
+    defaultProps: { batchNum: '', title: '七日情侣', desc: '匹配你的专属缘分', matchState: 0, accentColor: '#ec4899', marginTop: 8, marginBottom: 8, marginLeft: 12, marginRight: 12, paddingTop: 20, paddingBottom: 20, borderRadius: 12, bgColor: '#fdf2f8', borderColor: 'transparent', borderWidth: 0 },
     propsConfig: [
+      { key: 'batchNum', label: '批次号', type: 'text', default: '', group: '内容' },
       { key: 'title', label: '标题', type: 'text', default: '七日情侣', group: '内容' },
       { key: 'desc', label: '描述', type: 'textarea', default: '匹配你的专属缘分', group: '内容' },
       { key: 'accentColor', label: '主色调', type: 'color', default: '#ec4899', group: '样式' },

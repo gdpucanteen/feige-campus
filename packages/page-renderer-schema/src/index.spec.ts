@@ -111,6 +111,10 @@ describe('page-renderer-schema', () => {
     it('card 组件应有 borderRadius 默认值', () => {
       expect(BLOCK_DEFAULTS['card'].borderRadius).toBe(12)
     })
+
+    it('seven-day-entry includes an operator-configurable batch number', () => {
+      expect(BLOCK_DEFAULTS['seven-day-entry'].batchNum).toBe('')
+    })
   })
 
   describe('getBlockDefaults', () => {

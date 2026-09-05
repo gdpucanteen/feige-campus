@@ -171,7 +171,7 @@ class SocialFeatureServiceUnitTest extends MybatisPlusTestBase {
 void emptyUserId_throwsException() {
 when(sevenDayPersonMapper.selectOne(any())).thenReturn(null);
 when(sevenDayPersonMapper.insert(any(SevenDayPerson.class))).thenReturn(1);
-assertDoesNotThrow(() ->
+assertThrows(BusinessException.class, () ->
 socialFeatureService.sevenDaySignup("", 1, "batch001", "男", "本科"));
 }
 
@@ -180,7 +180,7 @@ socialFeatureService.sevenDaySignup("", 1, "batch001", "男", "本科"));
 void nullSchoolId_throwsException() {
 when(sevenDayPersonMapper.selectOne(any())).thenReturn(null);
 when(sevenDayPersonMapper.insert(any(SevenDayPerson.class))).thenReturn(1);
-assertDoesNotThrow(() ->
+assertThrows(BusinessException.class, () ->
 socialFeatureService.sevenDaySignup("user001", null, "batch001", "男", "本科"));
 }
 
@@ -189,8 +189,7 @@ socialFeatureService.sevenDaySignup("user001", null, "batch001", "男", "本科"
 void invalidSex_throwsException() {
 when(sevenDayPersonMapper.selectOne(any())).thenReturn(null);
 when(sevenDayPersonMapper.insert(any(SevenDayPerson.class))).thenReturn(1);
-// "未知" 不在校验范围内，只要非空就通过
-assertDoesNotThrow(() ->
+assertThrows(BusinessException.class, () ->
 socialFeatureService.sevenDaySignup("user001", 1, "batch001", "未知", "本科"));
 }
 
@@ -214,6 +213,25 @@ socialFeatureService.sevenDaySignup("user001", 1, "batch001", "未知", "本科"
         Map<String, Object> result = socialFeatureService.sevenDayLikePerson("u1", 1, "b1", "u2", 1);
         assertEquals(0, result.get("squareState"));
         verify(sevenDaySquareMapper, never()).insert(any(SevenDaySquare.class));
+    }
+
+    @Test
+    void likePersonRejectsRequesterWhoAlreadyQuitSquare() {
+        SevenDayPerson withdrawn = new SevenDayPerson().setId("p1").setSquareState(0);
+        when(sevenDayPersonMapper.selectOne(any())).thenReturn(withdrawn);
+
+        assertThrows(BusinessException.class,
+                () -> socialFeatureService.sevenDayLikePerson("u1", 1, "b1", "u2", 1));
+        verify(sevenDaySquareMapper, never()).selectOne(any());
+        verify(sevenDaySquareMapper, never()).insert(any(SevenDaySquare.class));
+    }
+
+    @Test
+    void likePersonRejectsSelfLikeAndInvalidState() {
+        assertThrows(BusinessException.class,
+                () -> socialFeatureService.sevenDayLikePerson("u1", 1, "b1", "u1", 1));
+        assertThrows(BusinessException.class,
+                () -> socialFeatureService.sevenDayLikePerson("u1", 1, "b1", "u2", 2));
     }
 
     @Test
