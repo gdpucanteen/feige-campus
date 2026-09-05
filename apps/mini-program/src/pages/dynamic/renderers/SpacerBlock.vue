@@ -1,8 +1,9 @@
 <template>
-  <view :style="{ height: (p.height || 20) * 2 + 'rpx' }" />
+  <view :style="{ height: (toNumber(p.height, 20)) * 2 + 'rpx' }" />
 </template>
 
 <script setup lang="ts">
+import { toNumber } from './composables'
 import { computed } from 'vue'
 
 interface SpacerBlockData {

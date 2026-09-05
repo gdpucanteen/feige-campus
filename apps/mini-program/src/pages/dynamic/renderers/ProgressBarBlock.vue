@@ -4,13 +4,13 @@
       <view :style="getProgressBarStyle(p)" />
     </view>
     <view v-if="p.label && p.labelPosition !== 'none'" style="margin-top: 8rpx">
-      <text style="font-size: 22rpx; color: #999">{{ p.label }}: {{ Math.min(100, Math.round(((p.value || 0) / (p.max || 100)) * 100)) }}%</text>
+      <text style="font-size: 22rpx; color: #999">{{ p.label }}: {{ Math.round(getProgressPercent(p.value, p.max)) }}%</text>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { getWrapperStyle, getProgressBarStyle } from './composables'
+import { getWrapperStyle, getProgressBarStyle, getProgressPercent } from './composables'
 import { computed } from 'vue'
 
 interface ProgressBarBlockData {

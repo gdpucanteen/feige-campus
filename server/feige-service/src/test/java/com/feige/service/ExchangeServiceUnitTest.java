@@ -236,4 +236,49 @@ class ExchangeServiceUnitTest extends MybatisPlusTestBase {
         assertThrows(BusinessException.class,
                 () -> exchangeService.adminToggleItem(1L));
     }
+
+    @Test
+    void adminCreateItem_defaultsFieldsAndPersists() {
+        ExchangeItem item = new ExchangeItem().setName("badge").setPointsRequired(25);
+        when(exchangeItemMapper.insert(any(ExchangeItem.class))).thenReturn(1);
+
+        ExchangeItem result = exchangeService.adminCreateItem(item);
+
+        assertSame(item, result);
+        assertEquals(0, item.getStock());
+        assertEquals(1, item.getIsActive());
+        assertEquals(1, item.getLimitPerUser());
+        assertNotNull(item.getCreateTime());
+        verify(exchangeItemMapper).insert(item);
+    }
+
+    @Test
+    void adminCreateItem_rejectsMissingOrNonPositivePoints() {
+        assertThrows(BusinessException.class,
+                () -> exchangeService.adminCreateItem(new ExchangeItem()));
+        assertThrows(BusinessException.class,
+                () -> exchangeService.adminCreateItem(new ExchangeItem().setPointsRequired(0)));
+        verify(exchangeItemMapper, never()).insert((ExchangeItem) any());
+    }
+
+    @Test
+    void adminUpdateItem_rejectsNegativeStockAndPoints() {
+        assertThrows(BusinessException.class,
+                () -> exchangeService.adminUpdateItem(1L, new ExchangeItem().setStock(-1)));
+        assertThrows(BusinessException.class,
+                () -> exchangeService.adminUpdateItem(1L, new ExchangeItem().setPointsRequired(0)));
+        verify(exchangeItemMapper, never()).update(isNull(), any());
+    }
+
+    @Test
+    void adminDeleteItem_requiresExistingItemAndUsesLogicalDelete() {
+        when(exchangeItemMapper.selectById(1L)).thenReturn(null);
+        assertThrows(BusinessException.class, () -> exchangeService.adminDeleteItem(1L));
+
+        ExchangeItem item = new ExchangeItem().setId(1L).setIsActive(1).setName("badge");
+        when(exchangeItemMapper.selectById(1L)).thenReturn(item);
+        when(exchangeItemMapper.update(isNull(), any())).thenReturn(1);
+        assertDoesNotThrow(() -> exchangeService.adminDeleteItem(1L));
+        verify(exchangeItemMapper).update(isNull(), any());
+    }
 }

@@ -88,7 +88,7 @@
                 >{{ t('上传私钥文件') }}</el-button>
               </el-upload>
               <el-tag
-                v-if="wechatConfig.privateKeyContent === '已上传'"
+                v-if="wechatConfig.privateKeyContent === t('已上传')"
                 type="success"
               >{{ t('已上传') }}</el-tag>
               <el-tag
@@ -96,9 +96,7 @@
                 type="warning"
               >{{ t('未上传') }}</el-tag>
             </div>
-            <div class="form-tip">
-              请上传微信支付商户后台下载的 apiclient_key.pem 文件
-            </div>
+            <div class="form-tip">{{ t('请上传微信支付商户后台下载的 apiclient_key.pem 文件') }}</div>
           </el-form-item>
 
           <el-divider content-position="left">{{ t('回调地址配置') }}</el-divider>
@@ -420,8 +418,8 @@ const saveTianqueConfig = async () => {
 const handlePrivateKeyUpload = async (file: File) => {
   try {
     const result = await payConfigApi.uploadPrivateKey(file)
-    wechatConfig.privateKeyContent = '已上传'
-    ElMessage.success(`私钥文件已上传: ${result.fileName}`)
+    wechatConfig.privateKeyContent = t('已上传')
+    ElMessage.success(t('私钥文件已上传: {fileName}', { fileName: result.fileName }))
   } catch {
     ElMessage.error(t('私钥上传失败'))
   }

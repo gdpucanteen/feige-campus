@@ -25,7 +25,7 @@
 import { ref, onMounted, computed } from 'vue'
 import Taro from '@tarojs/taro'
 import { errandApi } from '@/services/api'
-import { getWrapperStyle } from './composables'
+import { getWrapperStyle, toPositiveInt } from './composables'
 
 interface ErrandItem {
   id: string
@@ -52,7 +52,7 @@ onMounted(async () => {
   try {
     const params: Record<string, string | number | boolean | undefined> = {
       page: 1,
-      pageSize: (p.value.pageSize as number) || 10,
+      pageSize: toPositiveInt(p.value.pageSize, 10, 100),
     }
     if (p.value.orderKind) params.orderKind = p.value.orderKind as string
     const res = await errandApi.list(params)

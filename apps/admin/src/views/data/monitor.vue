@@ -99,7 +99,7 @@
       <el-col :span="12">
         <el-card shadow="hover">
           <template #header>
-            JVM 内存详情
+            {{ t('JVM 内存详情') }}
           </template>
           <el-descriptions
             :column="1"

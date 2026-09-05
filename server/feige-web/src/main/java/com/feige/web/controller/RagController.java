@@ -323,7 +323,15 @@ public class RagController {
 
                 // 逐行读取 SSE 响应并转发给客户端
                 // 历史问题修复: 使用 Iterator 替代 forEach，send 失败时立即中断循环，避免大量无效日志
-                try (var lines = response.body()) {
+                int statusCode = response.statusCode();
+                if (statusCode > 0 && (statusCode < 200 || statusCode >= 300)) {
+                    throw new IllegalStateException("Coze API returned HTTP " + statusCode);
+                }
+                java.util.stream.Stream<String> responseLines = response.body();
+                if (responseLines == null) {
+                    throw new IllegalStateException("Coze API returned an empty response body");
+                }
+                try (var lines = responseLines) {
                     var iterator = lines.iterator();
                     while (iterator.hasNext()) {
                         String line = iterator.next();

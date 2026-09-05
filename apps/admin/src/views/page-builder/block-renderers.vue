@@ -3,6 +3,15 @@
     class="block-renderer"
     :style="wrapperStyle"
   >
+    <div
+      v-if="isSampleBusinessData"
+      class="block-renderer__sample-data"
+      data-testid="preview-sample-data"
+      role="status"
+    >
+      {{ t('示例数据，仅用于编辑器预览') }}
+    </div>
+
     <!-- 文本 -->
     <div
       v-if="type === 'text'"
@@ -13,7 +22,7 @@
 
     <!-- 标题 -->
     <div v-else-if="type === 'title'">
-      <div :style="{ fontSize: (data.fontSize||20)+'px', color: data.color, fontWeight: data.fontWeight, textAlign: data.textAlign }">
+      <div :style="{ fontSize: toNumber(data.fontSize, 20)+'px', color: data.color, fontWeight: data.fontWeight, textAlign: data.textAlign }">
         {{ data.content }}
       </div>
       <div
@@ -44,7 +53,7 @@
     <!-- 富文本 (XSS修复: 通过 DOMPurify 净化后渲染) -->
     <div
       v-else-if="type === 'rich-text'"
-      :style="{ fontSize: (data.fontSize||14)+'px', color: data.color, lineHeight: 1.8 }"
+      :style="{ fontSize: toNumber(data.fontSize, 14)+'px', color: data.color, lineHeight: 1.8 }"
       v-html="sanitizedHtml"
     />
 
@@ -58,14 +67,14 @@
       >
       <div
         v-else
-        :style="{ width: data.width, height: (data.height||120)+'px', borderRadius: (data.borderRadius||8)+'px', background: '#f5f5f5', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ccc', fontSize: '13px' }"
+        :style="{ width: data.width, height: toNumber(data.height, 120)+'px', borderRadius: toNumber(data.borderRadius, 8)+'px', background: '#f5f5f5', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ccc', fontSize: '13px' }"
       >{{ t('请上传图片') }}</div>
     </div>
 
     <!-- 轮播图 P2-29: 自动轮播 + 手动切换 -->
     <div
       v-else-if="type === 'carousel'"
-      :style="{ height: (data.height||160)+'px', borderRadius: (data.borderRadius||12)+'px', overflow: 'hidden', background: '#f5f5f5', position: 'relative' }"
+      :style="{ height: toNumber(data.height, 160)+'px', borderRadius: toNumber(data.borderRadius, 12)+'px', overflow: 'hidden', background: '#f5f5f5', position: 'relative' }"
     >
       <template v-if="parsedImages.length">
         <img
@@ -91,7 +100,7 @@
     <!-- 视频 -->
     <div
       v-else-if="type === 'video'"
-      :style="{ height: (data.height||200)+'px', borderRadius: (data.borderRadius||8)+'px', overflow: 'hidden', background: '#000', display: 'flex', alignItems: 'center', justifyContent: 'center' }"
+      :style="{ height: toNumber(data.height, 200)+'px', borderRadius: toNumber(data.borderRadius, 8)+'px', overflow: 'hidden', background: '#000', display: 'flex', alignItems: 'center', justifyContent: 'center' }"
     >
       <span
         v-if="!data.src"
@@ -112,12 +121,12 @@
     <div v-else-if="type === 'image-group'">
       <div
         v-if="data.layout === 'grid'"
-        :style="{ display: 'grid', gridTemplateColumns: `repeat(${data.columns||3}, 1fr)`, gap: (data.gap||8)+'px' }"
+        :style="{ display: 'grid', gridTemplateColumns: `repeat(${toNumber(data.columns, 3)}, 1fr)`, gap: toNumber(data.gap, 8)+'px' }"
       >
         <div
           v-for="(item, i) in parsedImages"
           :key="i"
-          :style="{ height: (data.height||100)+'px', borderRadius: (data.borderRadius||8)+'px', overflow: 'hidden', background: '#f5f5f5' }"
+          :style="{ height: toNumber(data.height, 100)+'px', borderRadius: toNumber(data.borderRadius, 8)+'px', overflow: 'hidden', background: '#f5f5f5' }"
         >
           <img
             v-if="item.src"
@@ -135,12 +144,12 @@
       </div>
       <div
         v-else
-        :style="{ display: 'flex', gap: (data.gap||8)+'px', overflowX: 'auto' }"
+        :style="{ display: 'flex', gap: toNumber(data.gap, 8)+'px', overflowX: 'auto' }"
       >
         <div
           v-for="(item, i) in parsedImages"
           :key="i"
-          :style="{ minWidth: (data.height||100)+'px', height: (data.height||100)+'px', borderRadius: (data.borderRadius||8)+'px', overflow: 'hidden', background: '#f5f5f5' }"
+          :style="{ minWidth: toNumber(data.height, 100)+'px', height: toNumber(data.height, 100)+'px', borderRadius: toNumber(data.borderRadius, 8)+'px', overflow: 'hidden', background: '#f5f5f5' }"
         >
           <img
             v-if="item.src"
@@ -157,14 +166,14 @@
       v-else-if="type === 'grid'"
       :style="{ background: data.bgColor || '#fff' }"
     >
-      <div :style="{ display: 'grid', gridTemplateColumns: `repeat(${data.columns||4}, 1fr)`, gap: '8px' }">
+      <div :style="{ display: 'grid', gridTemplateColumns: `repeat(${toNumber(data.columns, 4)}, 1fr)`, gap: '8px' }">
         <div
           v-for="(item, i) in parsedItems"
           :key="i"
           style="display:flex;flex-direction:column;align-items:center;gap:4px;cursor:pointer;padding:8px 0"
         >
-          <span :style="{ fontSize: (data.iconSize||28)+'px' }">{{ item.icon }}</span>
-          <span :style="{ fontSize: (data.textSize||12)+'px', color: data.textColor || '#333' }">{{ item.text }}</span>
+          <span :style="{ fontSize: toNumber(data.iconSize, 28)+'px' }">{{ item.icon }}</span>
+          <span :style="{ fontSize: toNumber(data.textSize, 12)+'px', color: data.textColor || '#333' }">{{ item.text }}</span>
         </div>
       </div>
     </div>
@@ -172,13 +181,13 @@
     <!-- 分割线 -->
     <div
       v-else-if="type === 'divider'"
-      :style="{ height: (data.height||1)+'px', background: data.color || '#e8e8e8', margin: (data.margin||8)+'px 0', borderTop: data.dashed ? `1px dashed ${data.color}` : 'none', borderBottom: data.dashed ? 'none' : 'none' }"
+      :style="{ height: toNumber(data.height, 1)+'px', background: data.color || '#e8e8e8', margin: toNumber(data.margin, 8)+'px 0', borderTop: data.dashed ? `1px dashed ${data.color}` : 'none', borderBottom: data.dashed ? 'none' : 'none' }"
     />
 
     <!-- 间距 -->
     <div
       v-else-if="type === 'spacer'"
-      :style="{ height: (data.height||16)+'px', background: data.bgColor || '#f5f5f5' }"
+      :style="{ height: toNumber(data.height, 16)+'px', background: data.bgColor || '#f5f5f5' }"
     />
 
     <!-- 标签页 P2-28: 点击切换激活项 -->
@@ -199,7 +208,7 @@
     <!-- 卡片容器 -->
     <div
       v-else-if="type === 'card'"
-      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px', boxShadow: data.shadow ? '0 2px 12px rgba(0,0,0,0.08)' : 'none', overflow: 'hidden' }"
+      :style="{ background: data.bgColor || '#fff', borderRadius: toNumber(data.borderRadius, 12)+'px', boxShadow: data.shadow ? '0 2px 12px rgba(0,0,0,0.08)' : 'none', overflow: 'hidden' }"
     >
       <div
         v-if="data.showTitle"
@@ -207,7 +216,7 @@
       >
         {{ data.title }}
       </div>
-      <div :style="{ padding: (data.bodyPadding||12)+'px', fontSize: '14px', color: '#666', lineHeight: 1.6 }">
+      <div :style="{ padding: toNumber(data.bodyPadding, 12)+'px', fontSize: '14px', color: '#666', lineHeight: 1.6 }">
         {{ data.content }}
       </div>
     </div>
@@ -215,7 +224,7 @@
     <!-- 弹性布局 -->
     <div
       v-else-if="type === 'flex'"
-      :style="{ display: 'flex', flexDirection: data.direction, justifyContent: data.justify, alignItems: data.align, gap: (data.gap||8)+'px' }"
+      :style="{ display: 'flex', flexDirection: data.direction, justifyContent: data.justify, alignItems: data.align, gap: toNumber(data.gap, 8)+'px' }"
     >
       <div
         v-for="(child, i) in parsedChildren"
@@ -229,7 +238,7 @@
     <!-- 公告栏 P2-27: 滚动动画 -->
     <div
       v-else-if="type === 'notice'"
-      :style="{ background: `linear-gradient(90deg, ${data.bgColor || '#fff7e6'}, ${data.bgColor || '#fff7e6'}dd)`, padding: '8px 12px', display: 'flex', alignItems: 'center', gap: '8px', borderRadius: (data.borderRadius||0)+'px' }"
+      :style="{ background: `linear-gradient(90deg, ${data.bgColor || '#fff7e6'}, ${data.bgColor || '#fff7e6'}dd)`, padding: '8px 12px', display: 'flex', alignItems: 'center', gap: '8px', borderRadius: toNumber(data.borderRadius, 0)+'px' }"
     >
       <span style="font-size:16px;flex-shrink:0">{{ data.icon || '📢' }}</span>
       <div style="flex:1;overflow:hidden">
@@ -307,7 +316,7 @@
 
     <!-- 商品卡片 -->
     <div v-else-if="type === 'product-card'">
-      <div :style="{ display: 'grid', gridTemplateColumns: `repeat(${data.columns||2}, 1fr)`, gap: '8px' }">
+      <div :style="{ display: 'grid', gridTemplateColumns: `repeat(${toNumber(data.columns, 2)}, 1fr)`, gap: '8px' }">
         <div
           v-for="(item, i) in parsedProducts"
           :key="i"
@@ -351,7 +360,7 @@
     >
       <div
         v-if="data.showAvatar"
-        :style="{ width: (data.avatarSize||48)+'px', height: (data.avatarSize||48)+'px', borderRadius: '50%', background: 'linear-gradient(135deg, #667eea, #764ba2)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: (data.avatarSize||48)*0.4+'px' }"
+        :style="{ width: toNumber(data.avatarSize, 48)+'px', height: toNumber(data.avatarSize, 48)+'px', borderRadius: '50%', background: 'linear-gradient(135deg, #667eea, #764ba2)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: toNumber(data.avatarSize, 48)*0.4+'px' }"
       >
         U
       </div>
@@ -376,9 +385,9 @@
     <!-- 倒计时 P2-26: 实时倒计时 -->
     <div
       v-else-if="type === 'countdown'"
-      :style="{ background: `linear-gradient(135deg, ${data.bgColor || '#4f46e5'}, ${data.bgColor || '#6366f1'})`, color: data.textColor || '#fff', textAlign: 'center', padding: (data.paddingTop||12)+'px 16px', borderRadius: (data.borderRadius||8)+'px' }"
+      :style="{ background: `linear-gradient(135deg, ${data.bgColor || '#4f46e5'}, ${data.bgColor || '#6366f1'})`, color: data.textColor || '#fff', textAlign: 'center', padding: toNumber(data.paddingTop, 12)+'px 16px', borderRadius: toNumber(data.borderRadius, 8)+'px' }"
     >
-      <div :style="{ fontSize: (data.fontSize||16)+'px', fontWeight: 600, marginBottom: '8px', opacity: 0.9 }">{{ data.label }}</div>
+      <div :style="{ fontSize: toNumber(data.fontSize, 16)+'px', fontWeight: 600, marginBottom: '8px', opacity: 0.9 }">{{ data.label }}</div>
       <div style="display:flex;align-items:center;justify-content:center;gap:6px">
         <div style="display:flex;flex-direction:column;align-items:center">
           <div style="background:rgba(255,255,255,0.2);border-radius:6px;padding:4px 10px;font-size:1.4em;font-weight:800;min-width:36px">{{ String(countdownTime.days).padStart(2, '0') }}</div>
@@ -405,7 +414,7 @@
     <!-- 优惠券 -->
     <div
       v-else-if="type === 'coupon'"
-      :style="{ background: data.bgColor || '#ff4d4f', color: data.textColor || '#fff', borderRadius: (data.borderRadius||8)+'px', display: 'flex', alignItems: 'center', overflow: 'hidden', opacity: data.expired ? 0.5 : 1 }"
+      :style="{ background: data.bgColor || '#ff4d4f', color: data.textColor || '#fff', borderRadius: toNumber(data.borderRadius, 8)+'px', display: 'flex', alignItems: 'center', overflow: 'hidden', opacity: data.expired ? 0.5 : 1 }"
     >
       <div style="flex:0 0 auto;padding:12px 20px;text-align:center;border-right:2px dashed rgba(255,255,255,0.3)">
         <div style="font-size:24px;font-weight:bold">
@@ -428,7 +437,7 @@
     <!-- 排行榜 -->
     <div
       v-else-if="type === 'ranking'"
-      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px' }"
+      :style="{ background: data.bgColor || '#fff', borderRadius: toNumber(data.borderRadius, 12)+'px' }"
     >
       <div style="padding:12px 16px;font-size:16px;font-weight:600;border-bottom:1px solid #f5f5f5">
         {{ data.title }}
@@ -456,7 +465,7 @@
     <!-- 活动卡片 -->
     <div
       v-else-if="type === 'activity-card'"
-      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px', overflow: 'hidden', boxShadow: '0 2px 12px rgba(0,0,0,0.08)' }"
+      :style="{ background: data.bgColor || '#fff', borderRadius: toNumber(data.borderRadius, 12)+'px', overflow: 'hidden', boxShadow: '0 2px 12px rgba(0,0,0,0.08)' }"
     >
       <div :style="{ height: '140px', background: '#f5f5f5', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '32px', color: '#ccc' }">
         <img
@@ -487,7 +496,7 @@
     <!-- 悬浮按钮 P2-33: position 空值保护 -->
     <div v-else-if="type === 'float-button'">
       <div :style="{ position: 'relative', display: 'flex', justifyContent: (data.position || '').includes('right') ? 'flex-end' : 'flex-start' }">
-        <div :style="{ width: (data.size||48)+'px', height: (data.size||48)+'px', borderRadius: '50%', background: data.bgColor, color: data.textColor, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: (data.size||48)*0.5+'px', boxShadow: '0 4px 12px rgba(0,0,0,0.2)' }">
+        <div :style="{ width: toNumber(data.size, 48)+'px', height: toNumber(data.size, 48)+'px', borderRadius: '50%', background: data.bgColor, color: data.textColor, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: toNumber(data.size, 48)*0.5+'px', boxShadow: '0 4px 12px rgba(0,0,0,0.2)' }">
           {{ data.icon || '➕' }}
         </div>
       </div>
@@ -503,7 +512,7 @@
     <div v-else-if="type === 'ad-banner'">
       <div
         v-if="data.src"
-        :style="{ height: (data.height||80)+'px', borderRadius: (data.borderRadius||12)+'px', overflow: 'hidden' }"
+        :style="{ height: toNumber(data.height, 80)+'px', borderRadius: toNumber(data.borderRadius, 12)+'px', overflow: 'hidden' }"
       >
         <img
           :src="data.src"
@@ -513,14 +522,14 @@
       </div>
       <div
         v-else
-        :style="{ height: (data.height||80)+'px', borderRadius: (data.borderRadius||12)+'px', background: 'linear-gradient(135deg, #667eea, #764ba2)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: '14px' }"
+        :style="{ height: toNumber(data.height, 80)+'px', borderRadius: toNumber(data.borderRadius, 12)+'px', background: 'linear-gradient(135deg, #667eea, #764ba2)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: '14px' }"
       >{{ t('广告位') }}</div>
     </div>
 
     <!-- 步骤指引 P2-34: 统一使用 parsedSteps -->
     <div
       v-else-if="type === 'step-guide'"
-      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px' }"
+      :style="{ background: data.bgColor || '#fff', borderRadius: toNumber(data.borderRadius, 12)+'px' }"
     >
       <div
         v-for="(step, i) in parsedSteps"
@@ -552,7 +561,7 @@
     <!-- 数据统计 -->
     <div
       v-else-if="type === 'data-stats'"
-      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px', display: 'grid', gridTemplateColumns: `repeat(${data.columns||3}, 1fr)` }"
+      :style="{ background: data.bgColor || '#fff', borderRadius: toNumber(data.borderRadius, 12)+'px', display: 'grid', gridTemplateColumns: `repeat(${toNumber(data.columns, 3)}, 1fr)` }"
     >
       <div
         v-for="(stat, i) in parsedStats"
@@ -579,9 +588,9 @@
       <!-- 横条形 -->
       <div v-if="data.variant === 'horizontal'" style="display:flex;align-items:center;justify-content:space-between;gap:12px">
         <div style="display:flex;align-items:center;gap:12px">
-          <span :style="{ fontSize: (data.iconSize||28)+'px' }">{{ data.weatherIcon || '☀️' }}</span>
+          <span :style="{ fontSize: toNumber(data.iconSize, 28)+'px' }">{{ data.weatherIcon || '☀️' }}</span>
           <div>
-            <div :style="{ fontSize: (data.tempFontSize||32)+'px', fontWeight:'700', color: data.tempColor, lineHeight:1 }">{{ data.temp }}°</div>
+            <div :style="{ fontSize: toNumber(data.tempFontSize, 32)+'px', fontWeight:'700', color: data.tempColor, lineHeight:1 }">{{ data.temp }}°</div>
             <div style="font-size:13px;opacity:0.8;margin-top:2px">{{ data.city }} · {{ data.weatherDesc }}</div>
           </div>
         </div>
@@ -592,8 +601,8 @@
       </div>
       <!-- 方形 -->
       <div v-else-if="data.variant === 'square'" style="display:flex;flex-direction:column;align-items:center;text-align:center;padding:8px">
-        <span :style="{ fontSize: (data.iconSize||28)+'px' }">{{ data.weatherIcon || '☀️' }}</span>
-        <div :style="{ fontSize: (data.tempFontSize||32)+'px', fontWeight:'700', color: data.tempColor, lineHeight:1.2 }">{{ data.temp }}°</div>
+        <span :style="{ fontSize: toNumber(data.iconSize, 28)+'px' }">{{ data.weatherIcon || '☀️' }}</span>
+        <div :style="{ fontSize: toNumber(data.tempFontSize, 32)+'px', fontWeight:'700', color: data.tempColor, lineHeight:1.2 }">{{ data.temp }}°</div>
         <div style="font-size:13px;opacity:0.8;margin-top:4px">{{ data.city }}</div>
         <div style="font-size:12px;opacity:0.6;margin-top:2px">{{ data.weatherDesc }}</div>
         <div v-if="data.showHumidity || data.showWind" style="display:flex;gap:12px;font-size:11px;opacity:0.6;margin-top:6px">
@@ -603,8 +612,8 @@
       </div>
       <!-- 紧凑型 -->
       <div v-else-if="data.variant === 'compact'" style="display:flex;align-items:center;gap:8px">
-        <span :style="{ fontSize: (data.iconSize||28)+'px' }">{{ data.weatherIcon || '☀️' }}</span>
-        <span :style="{ fontSize: (data.tempFontSize||32)+'px', fontWeight:'700', color: data.tempColor }">{{ data.temp }}°</span>
+        <span :style="{ fontSize: toNumber(data.iconSize, 28)+'px' }">{{ data.weatherIcon || '☀️' }}</span>
+        <span :style="{ fontSize: toNumber(data.tempFontSize, 32)+'px', fontWeight:'700', color: data.tempColor }">{{ data.temp }}°</span>
         <span style="font-size:13px;opacity:0.7">{{ data.city }} {{ data.weatherDesc }}</span>
       </div>
       <!-- 玻璃拟态 -->
@@ -612,9 +621,9 @@
         <div :style="{ position:'absolute',inset:'0',background:`linear-gradient(135deg, ${data.gradientFrom||'#667eea'}, ${data.gradientTo||'#764ba2'})` }" />
         <div style="position:relative;display:flex;align-items:center;justify-content:space-between;gap:12px">
           <div style="display:flex;align-items:center;gap:12px">
-            <span :style="{ fontSize: (data.iconSize||28)+'px' }">{{ data.weatherIcon || '☀️' }}</span>
+            <span :style="{ fontSize: toNumber(data.iconSize, 28)+'px' }">{{ data.weatherIcon || '☀️' }}</span>
             <div>
-              <div :style="{ fontSize: (data.tempFontSize||32)+'px', fontWeight:'700', color:'#fff', lineHeight:1 }">{{ data.temp }}°</div>
+              <div :style="{ fontSize: toNumber(data.tempFontSize, 32)+'px', fontWeight:'700', color:'#fff', lineHeight:1 }">{{ data.temp }}°</div>
               <div style="font-size:13px;color:rgba(255,255,255,0.9);margin-top:2px">{{ data.city }} · {{ data.weatherDesc }}</div>
             </div>
           </div>
@@ -631,10 +640,10 @@
           <div style="display:flex;align-items:flex-start;justify-content:space-between">
             <div>
               <div style="font-size:14px;color:rgba(255,255,255,0.9)">{{ data.city }}</div>
-              <div :style="{ fontSize: (data.tempFontSize||32)+'px', fontWeight:'700', color:'#fff', lineHeight:1.2 }">{{ data.temp }}°</div>
+              <div :style="{ fontSize: toNumber(data.tempFontSize, 32)+'px', fontWeight:'700', color:'#fff', lineHeight:1.2 }">{{ data.temp }}°</div>
               <div style="font-size:13px;color:rgba(255,255,255,0.8)">{{ data.weatherDesc }}</div>
             </div>
-            <span :style="{ fontSize: (data.iconSize||28)+'px' }">{{ data.weatherIcon || '☀️' }}</span>
+            <span :style="{ fontSize: toNumber(data.iconSize, 28)+'px' }">{{ data.weatherIcon || '☀️' }}</span>
           </div>
           <div style="display:flex;gap:16px;margin-top:16px;padding-top:12px;border-top:1px solid rgba(255,255,255,0.15)">
             <div v-if="data.showHumidity" style="display:flex;flex-direction:column;align-items:center;flex:1">
@@ -658,7 +667,7 @@
         <span style="font-size:13px;color:#666">{{ data.labelText || (data.value + '%') }}</span>
       </div>
       <div style="display:flex;align-items:center;gap:8px">
-        <div :style="{ flex:1, height:(data.height||12)+'px', background:data.trackColor||'#e8e8e8', borderRadius:(data.borderRadius||6)+'px', overflow:'hidden', position:'relative' }">
+        <div :style="{ flex:1, height:toNumber(data.height, 12)+'px', background:data.trackColor||'#e8e8e8', borderRadius:toNumber(data.borderRadius, 6)+'px', overflow:'hidden', position:'relative' }">
           <div :style="progressBarStyle" />
         </div>
         <span v-if="data.showLabel && data.labelPosition === 'right'" style="font-size:13px;color:#666;min-width:40px;text-align:right">{{ data.labelText || (data.value + '%') }}</span>
@@ -673,29 +682,29 @@
       v-else-if="type === 'progress-ring'"
       style="display:flex;flex-direction:column;align-items:center;justify-content:center"
     >
-      <div :style="{ position:'relative', width:(data.size||120)+'px', height:(data.size||120)+'px' }">
-        <svg :width="data.size||120" :height="data.size||120" style="transform:rotate(-90deg)">
+      <div :style="{ position:'relative', width:toNumber(data.size, 120)+'px', height:toNumber(data.size, 120)+'px' }">
+        <svg :width="toNumber(data.size, 120)" :height="toNumber(data.size, 120)" style="transform:rotate(-90deg)">
           <defs>
-            <linearGradient :id="'ring-grad-' + (data.size||120)" x1="0%" y1="0%" x2="100%" y2="100%">
+            <linearGradient :id="'ring-grad-' + toNumber(data.size, 120)" x1="0%" y1="0%" x2="100%" y2="100%">
               <stop offset="0%" :stop-color="data.ringColor||'#4f46e5'" />
               <stop offset="100%" :stop-color="data.ringColorTo||'#6366f1'" />
             </linearGradient>
           </defs>
           <circle
-            :cx="(data.size||120)/2"
-            :cy="(data.size||120)/2"
-            :r="((data.size||120) - (data.strokeWidth||8)) / 2"
+            :cx="toNumber(data.size, 120)/2"
+            :cy="toNumber(data.size, 120)/2"
+            :r="(toNumber(data.size, 120) - toNumber(data.strokeWidth, 8)) / 2"
             :fill="'none'"
             :stroke="data.trackColor||'#e8e8e8'"
-            :stroke-width="data.strokeWidth||8"
+            :stroke-width="toNumber(data.strokeWidth, 8)"
           />
           <circle
-            :cx="(data.size||120)/2"
-            :cy="(data.size||120)/2"
-            :r="((data.size||120) - (data.strokeWidth||8)) / 2"
+            :cx="toNumber(data.size, 120)/2"
+            :cy="toNumber(data.size, 120)/2"
+            :r="(toNumber(data.size, 120) - toNumber(data.strokeWidth, 8)) / 2"
             :fill="'none'"
-            :stroke="'url(#ring-grad-' + (data.size||120) + ')'"
-            :stroke-width="data.strokeWidth||8"
+            :stroke="'url(#ring-grad-' + toNumber(data.size, 120) + ')'"
+            :stroke-width="toNumber(data.strokeWidth, 8)"
             :stroke-linecap="'round'"
             :stroke-dasharray="progressRingCircumference"
             :stroke-dashoffset="progressRingOffset"
@@ -703,7 +712,7 @@
           />
         </svg>
         <div v-if="data.showLabel" style="position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);text-align:center">
-          <div :style="{ fontSize:(data.labelFontSize||20)+'px', fontWeight:'700', color:data.labelColor||'#333' }">{{ data.labelText || (data.value + '%') }}</div>
+          <div :style="{ fontSize:toNumber(data.labelFontSize, 20)+'px', fontWeight:'700', color:data.labelColor||'#333' }">{{ data.labelText || (data.value + '%') }}</div>
         </div>
       </div>
     </div>
@@ -741,8 +750,8 @@
           {{ item.icon || '📋' }}
         </div>
         <div style="flex:1">
-          <div :style="{ fontSize:(data.textSize||14)+'px', fontWeight:'600', color:'#333' }">{{ item.text }}</div>
-          <div v-if="item.desc" :style="{ fontSize:(data.descSize||12)+'px', color:'#999', marginTop:'2px' }">{{ item.desc }}</div>
+          <div :style="{ fontSize:toNumber(data.textSize, 14)+'px', fontWeight:'600', color:'#333' }">{{ item.text }}</div>
+          <div v-if="item.desc" :style="{ fontSize:toNumber(data.descSize, 12)+'px', color:'#999', marginTop:'2px' }">{{ item.desc }}</div>
         </div>
         <span v-if="data.showArrow" style="color:#ccc;font-size:16px">›</span>
       </div>
@@ -751,7 +760,7 @@
     <!-- 联系人卡片 -->
     <div
       v-else-if="type === 'contact-card'"
-      :style="{ background:`linear-gradient(135deg, ${data.gradientFrom||'#667eea'}, ${data.gradientTo||'#764ba2'})`, borderRadius:(data.borderRadius||16)+'px', padding:(data.paddingTop||20)+'px '+(16)+'px', color:'#fff', overflow:'hidden' }"
+      :style="{ background:`linear-gradient(135deg, ${data.gradientFrom||'#667eea'}, ${data.gradientTo||'#764ba2'})`, borderRadius:toNumber(data.borderRadius, 16)+'px', padding:toNumber(data.paddingTop, 20)+'px '+(16)+'px', color:'#fff', overflow:'hidden' }"
     >
       <div style="display:flex;align-items:center;gap:16px">
         <div v-if="data.avatar" style="width:56px;height:56px;border-radius:50%;overflow:hidden;flex-shrink:0;border:2px solid rgba(255,255,255,0.3)">
@@ -792,7 +801,10 @@
           :style="tagStyle(tag)"
         >{{ tag.text }}</span>
       </div>
-      <div v-else style="display:flex;flex-wrap:wrap;gap:(data.gap||8)+'px';padding:4px 0">
+      <div
+        v-else
+        :style="{ display: 'flex', flexWrap: 'wrap', gap: toNumber(data.gap, 8) + 'px', padding: '4px 0' }"
+      >
         <span
           v-for="(tag, i) in parsedTags"
           :key="i"
@@ -804,24 +816,24 @@
     <!-- 渐变标题栏 -->
     <div
       v-else-if="type === 'gradient-header'"
-      :style="{ background:`linear-gradient(135deg, ${data.gradientFrom||'#667eea'}, ${data.gradientTo||'#764ba2'})`, height:(data.height||120)+'px', borderRadius:(data.borderRadius||0)+'px', display:'flex', alignItems:'center', padding:'0 20px', gap:'16px', overflow:'hidden' }"
+      :style="{ background:`linear-gradient(135deg, ${data.gradientFrom||'#667eea'}, ${data.gradientTo||'#764ba2'})`, height:toNumber(data.height, 120)+'px', borderRadius:toNumber(data.borderRadius, 0)+'px', display:'flex', alignItems:'center', padding:'0 20px', gap:'16px', overflow:'hidden' }"
     >
-      <span v-if="data.showIcon" :style="{ fontSize:(data.iconSize||40)+'px' }">{{ data.icon || '🍲' }}</span>
+      <span v-if="data.showIcon" :style="{ fontSize:toNumber(data.iconSize, 40)+'px' }">{{ data.icon || '🍲' }}</span>
       <div :style="{ textAlign:data.textAlign||'left', flex:1 }">
-        <div :style="{ fontSize:(data.titleSize||24)+'px', fontWeight:'800', color:data.textColor||'#fff', lineHeight:1.3 }">{{ data.title }}</div>
-        <div v-if="data.subtitle" :style="{ fontSize:(data.subtitleSize||14)+'px', color:data.textColor||'#fff', opacity:0.8, marginTop:'4px' }">{{ data.subtitle }}</div>
+        <div :style="{ fontSize:toNumber(data.titleSize, 24)+'px', fontWeight:'800', color:data.textColor||'#fff', lineHeight:1.3 }">{{ data.title }}</div>
+        <div v-if="data.subtitle" :style="{ fontSize:toNumber(data.subtitleSize, 14)+'px', color:data.textColor||'#fff', opacity:0.8, marginTop:'4px' }">{{ data.subtitle }}</div>
       </div>
     </div>
 
     <!-- 二维码展示 (#134修复: 集成 qrcode 库生成真实二维码) -->
     <div
       v-else-if="type === 'qrcode-display'"
-      :style="{ background:data.bgColor||'#fff', borderRadius:(data.borderRadius||16)+'px', padding:(data.paddingTop||24)+'px 20px', textAlign:'center' }"
+      :style="{ background:data.bgColor||'#fff', borderRadius:toNumber(data.borderRadius, 16)+'px', padding:toNumber(data.paddingTop, 24)+'px 20px', textAlign:'center' }"
     >
       <div v-if="data.showTitle" style="font-size:16px;font-weight:700;color:#333;margin-bottom:4px">{{ data.title }}</div>
       <div v-if="data.showDesc" style="font-size:13px;color:#999;margin-bottom:16px">{{ data.desc }}</div>
-      <div :style="{ width:(data.qrSize||160)+'px', height:(data.qrSize||160)+'px', margin:'0 auto', background:'#f5f5f5', borderRadius:'12px', display:'flex', alignItems:'center', justifyContent:'center', border:'1px solid #e8e8e8', overflow:'hidden' }">
-        <img v-if="qrCodeDataUrl" :src="qrCodeDataUrl" :style="{ width:(data.qrSize||160)+'px', height:(data.qrSize||160)+'px' }" alt="QR Code">
+      <div :style="{ width:toNumber(data.qrSize, 160)+'px', height:toNumber(data.qrSize, 160)+'px', margin:'0 auto', background:'#f5f5f5', borderRadius:'12px', display:'flex', alignItems:'center', justifyContent:'center', border:'1px solid #e8e8e8', overflow:'hidden' }">
+        <img v-if="qrCodeDataUrl" :src="qrCodeDataUrl" :style="{ width:toNumber(data.qrSize, 160)+'px', height:toNumber(data.qrSize, 160)+'px' }" alt="QR Code">
         <span v-else style="font-size:48px;color:#999">📋</span>
       </div>
     </div>
@@ -855,7 +867,7 @@
     <!-- 抽奖转盘 -->
     <div
       v-else-if="type === 'lottery-wheel'"
-      :style="{ background: data.bgColor || '#fff7e6', borderRadius: (data.borderRadius||12)+'px', padding: '16px', textAlign: 'center' }"
+      :style="{ background: data.bgColor || '#fff7e6', borderRadius: toNumber(data.borderRadius, 12)+'px', padding: '16px', textAlign: 'center' }"
     >
       <div style="font-size:18px;font-weight:700;margin-bottom:12px">{{ data.title || '幸运抽奖' }}</div>
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;max-width:200px;margin:0 auto">
@@ -871,7 +883,7 @@
     <!-- 打卡日历 -->
     <div
       v-else-if="type === 'clock-in-calendar'"
-      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px', padding: '16px' }"
+      :style="{ background: data.bgColor || '#fff', borderRadius: toNumber(data.borderRadius, 12)+'px', padding: '16px' }"
     >
       <div style="font-size:16px;font-weight:600;margin-bottom:12px">📅 打卡日历</div>
       <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center">
@@ -889,7 +901,7 @@
     <!-- 评分卡片 -->
     <div
       v-else-if="type === 'rating-card'"
-      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px', padding: '8px' }"
+      :style="{ background: data.bgColor || '#fff', borderRadius: toNumber(data.borderRadius, 12)+'px', padding: '8px' }"
     >
       <div
         v-for="i in 3"
@@ -931,9 +943,9 @@
     <!-- 积分兑换商品 -->
     <div
       v-else-if="type === 'exchange-grid'"
-      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px', padding: '8px' }"
+      :style="{ background: data.bgColor || '#fff', borderRadius: toNumber(data.borderRadius, 12)+'px', padding: '8px' }"
     >
-      <div :style="{ display: 'grid', gridTemplateColumns: `repeat(${data.columns||2}, 1fr)`, gap: '8px' }">
+      <div :style="{ display: 'grid', gridTemplateColumns: `repeat(${toNumber(data.columns, 2)}, 1fr)`, gap: '8px' }">
         <div
           v-for="i in 4"
           :key="i"
@@ -954,7 +966,7 @@
     <!-- 钱包余额卡片 -->
     <div
       v-else-if="type === 'wallet-card'"
-      :style="{ background: `linear-gradient(135deg, ${data.accentColor || '#4f46e5'}, ${data.accentColor || '#6366f1'}99)`, borderRadius: (data.borderRadius||12)+'px', padding: '20px', color: '#fff' }"
+      :style="{ background: `linear-gradient(135deg, ${data.accentColor || '#4f46e5'}, ${data.accentColor || '#6366f1'}99)`, borderRadius: toNumber(data.borderRadius, 12)+'px', padding: '20px', color: '#fff' }"
     >
       <div style="font-size:13px;opacity:0.8">钱包余额</div>
       <div style="font-size:32px;font-weight:800;margin-top:4px">¥ 128.50</div>
@@ -976,7 +988,7 @@
     <!-- 签到日历 -->
     <div
       v-else-if="type === 'sign-calendar'"
-      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px', padding: '16px' }"
+      :style="{ background: data.bgColor || '#fff', borderRadius: toNumber(data.borderRadius, 12)+'px', padding: '16px' }"
     >
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
         <span style="font-size:16px;font-weight:600">✅ 每日签到</span>
@@ -995,7 +1007,7 @@
     <!-- 七日情侣入口 -->
     <div
       v-else-if="type === 'seven-day-entry'"
-      :style="{ background: data.bgColor || '#fdf2f8', borderRadius: (data.borderRadius||12)+'px', padding: '20px', textAlign:'center' }"
+      :style="{ background: data.bgColor || '#fdf2f8', borderRadius: toNumber(data.borderRadius, 12)+'px', padding: '20px', textAlign:'center' }"
     >
       <div style="font-size:48px;margin-bottom:8px">💕</div>
       <div style="font-size:18px;font-weight:700;color:#333">{{ data.title || '七日情侣' }}</div>
@@ -1008,7 +1020,7 @@
     <!-- 会员卡片 -->
     <div
       v-else-if="type === 'vip-card'"
-      :style="{ background: `linear-gradient(135deg, ${data.bgColor || '#1a1a2e'}, #16213e)`, borderRadius: (data.borderRadius||12)+'px', padding: '20px', color: '#fff' }"
+      :style="{ background: `linear-gradient(135deg, ${data.bgColor || '#1a1a2e'}, #16213e)`, borderRadius: toNumber(data.borderRadius, 12)+'px', padding: '20px', color: '#fff' }"
     >
       <div style="display:flex;justify-content:space-between;align-items:center">
         <div>
@@ -1028,7 +1040,7 @@
     <!-- 邀请海报 -->
     <div
       v-else-if="type === 'invite-poster'"
-      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px', padding: '20px', textAlign: 'center' }"
+      :style="{ background: data.bgColor || '#fff', borderRadius: toNumber(data.borderRadius, 12)+'px', padding: '20px', textAlign: 'center' }"
     >
       <div style="font-size:18px;font-weight:700;margin-bottom:8px">{{ t('邀好友 赚积分') }}</div>
       <div style="font-size:13px;color:#999;margin-bottom:16px">{{ t('每邀请一位好友注册，双方各得 500 积分') }}</div>
@@ -1043,7 +1055,7 @@
     <!-- 课程表展示 -->
     <div
       v-else-if="type === 'schedule-table'"
-      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||0)+'px', padding: '8px' }"
+      :style="{ background: data.bgColor || '#fff', borderRadius: toNumber(data.borderRadius, 0)+'px', padding: '8px' }"
     >
       <div style="display:grid;grid-template-columns:40px repeat(5,1fr);gap:2px;font-size:11px">
         <div style="background:#f5f5f5;padding:6px 0;text-align:center;font-weight:600">节次</div>
@@ -1063,9 +1075,9 @@
     <!-- 板块列表 -->
     <div
       v-else-if="type === 'plate-grid'"
-      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px', padding: '12px' }"
+      :style="{ background: data.bgColor || '#fff', borderRadius: toNumber(data.borderRadius, 12)+'px', padding: '12px' }"
     >
-      <div :style="{ display: 'grid', gridTemplateColumns: `repeat(${data.columns||3}, 1fr)`, gap: '12px' }">
+      <div :style="{ display: 'grid', gridTemplateColumns: `repeat(${toNumber(data.columns, 3)}, 1fr)`, gap: '12px' }">
         <div
           v-for="i in 6"
           :key="i"
@@ -1083,7 +1095,7 @@
     <!-- 私信入口 -->
     <div
       v-else-if="type === 'chat-entry'"
-      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px', padding: '12px', display:'flex',alignItems:'center',gap:'12px' }"
+      :style="{ background: data.bgColor || '#fff', borderRadius: toNumber(data.borderRadius, 12)+'px', padding: '12px', display:'flex',alignItems:'center',gap:'12px' }"
     >
       <div style="width:44px;height:44px;border-radius:50%;background:linear-gradient(135deg,#4f46e5,#6366f1);display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;flex-shrink:0">
         💬
@@ -1100,7 +1112,7 @@
     <!-- AI聊天入口 -->
     <div
       v-else-if="type === 'ai-chat-entry'"
-      :style="{ background: data.bgColor || '#eef2ff', borderRadius: (data.borderRadius||12)+'px', padding: '20px', display:'flex',alignItems:'center',gap:'16px' }"
+      :style="{ background: data.bgColor || '#eef2ff', borderRadius: toNumber(data.borderRadius, 12)+'px', padding: '20px', display:'flex',alignItems:'center',gap:'16px' }"
     >
       <div :style="{ width:'56px',height:'56px',borderRadius:'16px',background:data.accentColor || '#6366f1',display:'flex',alignItems:'center',justifyContent:'center',fontSize:'28px',flexShrink:0 }">🤖</div>
       <div style="flex:1">
@@ -1115,7 +1127,7 @@
     <!-- 骑手收益排行 -->
     <div
       v-else-if="type === 'rider-ranking'"
-      :style="{ background: data.bgColor || '#fff', borderRadius: (data.borderRadius||12)+'px' }"
+      :style="{ background: data.bgColor || '#fff', borderRadius: toNumber(data.borderRadius, 12)+'px' }"
     >
       <div style="padding:12px 16px;font-size:16px;font-weight:600;border-bottom:1px solid #f5f5f5">
         🏆 {{ data.title || '骑手排行榜' }}
@@ -1137,7 +1149,7 @@
       v-else-if="type === 'secondhand-list'"
       style="padding:8px"
     >
-      <div :style="{ display: 'grid', gridTemplateColumns: `repeat(${data.columns||2}, 1fr)`, gap: '8px' }">
+      <div :style="{ display: 'grid', gridTemplateColumns: `repeat(${toNumber(data.columns, 2)}, 1fr)`, gap: '8px' }">
         <div
           v-for="i in 4"
           :key="i"
@@ -1213,7 +1225,7 @@
 <script setup lang="ts">
 import { computed, ref, onUnmounted, watch, type CSSProperties } from 'vue'
 import type { TableRecord } from '@/api'
-import { sanitizeHtml } from './renderers/shared'
+import { sanitizeHtml, toNumber } from './renderers/shared'
 import QRCode from 'qrcode'
 import { useI18n } from 'vue-i18n'
 
@@ -1228,6 +1240,16 @@ const noop = () => { /* noop */ }
 
 // P2-30: 预览模式下禁用所有交互（仅展示效果，不响应点击）
 const isInteractive = computed(() => !preview)
+
+// Business blocks are rendered without user-scoped API calls in the admin editor.
+// Keep that distinction visible so operators never mistake placeholders for live data.
+const SAMPLE_BUSINESS_TYPES = new Set([
+  'post-list', 'errand-list', 'lottery-wheel', 'clock-in-calendar', 'rating-card',
+  'reward-list', 'exchange-grid', 'wallet-card', 'sign-calendar', 'seven-day-entry',
+  'vip-card', 'invite-poster', 'schedule-table', 'plate-grid', 'chat-entry',
+  'ai-chat-entry', 'rider-ranking', 'secondhand-list', 'party-list', 'activity-signup-list',
+])
+const isSampleBusinessData = computed(() => SAMPLE_BUSINESS_TYPES.has(type))
 
 // ==================== P2-26: 倒计时实时更新 ====================
 const countdownTime = ref({ days: 0, hours: 0, minutes: 0, seconds: 0 })
@@ -1299,7 +1321,7 @@ const handleCarouselIndicator = (i: number) => {
 // S6修复: 移除 style 属性白名单，防止 CSS expression / background:url(javascript:) 绕过
 const sanitizedHtml = computed(() => sanitizeHtml(data.html))
 
-// 修复 A1: 运算符优先级BUG — 原代码 (data.limit||10 > 5 ? 5 : data.limit) 因优先级错误
+// 修复 A1: 运算符优先级BUG — 原代码 (toNumber(data.limit, 10) > 5 ? 5 : data.limit) 因优先级错误
 // 实际执行为 data.limit || (10 > 5 ? 5 : data.limit)，导致 limit 为 truthy 时始终返回 limit
 const rankingLimit = computed(() => {
   const limit = data.limit || 10
@@ -1397,18 +1419,18 @@ const weatherStyle = computed(() => {
   const isGradient = data.variant === 'glass' || data.variant === 'detailed'
   return {
     background: isGradient ? 'transparent' : (data.bgColor || '#fff'),
-    borderRadius: (data.borderRadius || 12) + 'px',
-    padding: (data.paddingTop || 16) + 'px ' + (16) + 'px',
+    borderRadius: toNumber(data.borderRadius, 12) + 'px',
+    padding: toNumber(data.paddingTop, 16) + 'px ' + (16) + 'px',
     boxShadow: data.variant === 'horizontal' ? '0 2px 12px rgba(0,0,0,0.06)' : 'none',
   }
 })
 
 const progressBarStyle = computed(() => {
-  const percent = Math.min(100, Math.max(0, ((data.value || 0) / (data.max || 100)) * 100))
+  const percent = Math.min(100, Math.max(0, (toNumber(data.value, 0) / toNumber(data.max, 100)) * 100))
   const base: Record<string, string | number> = {
     width: percent + '%',
     height: '100%',
-    borderRadius: (data.borderRadius || 6) + 'px',
+    borderRadius: toNumber(data.borderRadius, 6) + 'px',
     background: `linear-gradient(90deg, ${data.barColor || '#4f46e5'}, ${data.barColorTo || '#6366f1'})`,
     transition: 'width 0.6s ease',
   }
@@ -1418,59 +1440,59 @@ const progressBarStyle = computed(() => {
   return base
 })
 
-const progressRingRadius = computed(() => ((data.size || 120) - (data.strokeWidth || 8)) / 2)
+const progressRingRadius = computed(() => (toNumber(data.size, 120) - toNumber(data.strokeWidth, 8)) / 2)
 const progressRingCircumference = computed(() => 2 * Math.PI * progressRingRadius.value)
 const progressRingOffset = computed(() => {
-  const percent = Math.min(100, Math.max(0, ((data.value || 0) / (data.max || 100)) * 100))
+  const percent = Math.min(100, Math.max(0, (toNumber(data.value, 0) / toNumber(data.max, 100)) * 100))
   return progressRingCircumference.value * (1 - percent / 100)
 })
 
 const statCardStyle = computed(() => ({
   background: `linear-gradient(135deg, ${data.gradientFrom || '#667eea'}, ${data.gradientTo || '#764ba2'})`,
-  borderRadius: (data.borderRadius || 16) + 'px',
-  padding: (data.paddingTop || 20) + 'px ' + (20) + 'px',
+  borderRadius: toNumber(data.borderRadius, 16) + 'px',
+  padding: toNumber(data.paddingTop, 20) + 'px ' + (20) + 'px',
   boxShadow: '0 4px 20px rgba(0,0,0,0.1)',
 }))
 
 const tagStyle = (tag: { color?: string; text?: string }) => ({
   display: 'inline-block',
   padding: '4px 12px',
-  fontSize: (data.textSize || 13) + 'px',
+  fontSize: toNumber(data.textSize, 13) + 'px',
   color: tag.color || '#4f46e5',
   background: data.tagBg || (data.tagBorder ? 'transparent' : tag.color + '15'),
   border: data.tagBorder ? `1px solid ${tag.color || '#4f46e5'}` : 'none',
-  borderRadius: (data.tagRadius || 20) + 'px',
+  borderRadius: toNumber(data.tagRadius, 20) + 'px',
   cursor: 'pointer',
   whiteSpace: 'nowrap',
 })
 
 const wrapperStyle = computed(() => ({
-  marginTop: (data.marginTop || 0) + 'px',
-  marginBottom: (data.marginBottom || 0) + 'px',
-  marginLeft: (data.marginLeft || 0) + 'px',
-  marginRight: (data.marginRight || 0) + 'px',
-  paddingTop: (data.paddingTop || 0) + 'px',
-  paddingBottom: (data.paddingBottom || 0) + 'px',
-  borderRadius: (data.borderRadius || 0) + 'px',
+  marginTop: toNumber(data.marginTop, 0) + 'px',
+  marginBottom: toNumber(data.marginBottom, 0) + 'px',
+  marginLeft: toNumber(data.marginLeft, 0) + 'px',
+  marginRight: toNumber(data.marginRight, 0) + 'px',
+  paddingTop: toNumber(data.paddingTop, 0) + 'px',
+  paddingBottom: toNumber(data.paddingBottom, 0) + 'px',
+  borderRadius: toNumber(data.borderRadius, 0) + 'px',
   background: data.bgColor && data.bgColor !== 'transparent' ? data.bgColor : 'transparent',
-  border: (data.borderWidth || 0) > 0 ? `${data.borderWidth}px solid ${data.borderColor || '#e8e8e8'}` : 'none',
+  border: toNumber(data.borderWidth, 0) > 0 ? `${toNumber(data.borderWidth, 0)}px solid ${data.borderColor || '#e8e8e8'}` : 'none',
   overflow: 'hidden',
 }))
 
 const textStyle = computed<CSSProperties>(() => ({
-  fontSize: (data.fontSize || 14) + 'px',
+  fontSize: toNumber(data.fontSize, 14) + 'px',
   color: data.color || '#333',
   fontWeight: data.fontWeight || 'normal',
   textAlign: data.textAlign || 'left',
   lineHeight: data.lineHeight || 1.6,
-  letterSpacing: (data.letterSpacing || 0) + 'px',
+  letterSpacing: toNumber(data.letterSpacing, 0) + 'px',
   wordBreak: 'break-word',
 }))
 
 const imgStyle = computed<CSSProperties>(() => ({
   width: data.width || '100%',
-  height: (data.height || 120) + 'px',
-  borderRadius: (data.borderRadius || 8) + 'px',
+  height: toNumber(data.height, 120) + 'px',
+  borderRadius: toNumber(data.borderRadius, 8) + 'px',
   objectFit: data.mode === 'aspectFill' ? 'cover' : data.mode === 'aspectFit' ? 'contain' : data.mode === 'center' ? 'contain' : 'fill',
   display: 'block',
 }))
@@ -1482,7 +1504,7 @@ const btnStyle = computed(() => ({
   color: data.textColor,
   border: 'none',
   borderRadius: data.round ? '24px' : '6px',
-  fontSize: (data.fontSize || 14) + 'px',
+  fontSize: toNumber(data.fontSize, 14) + 'px',
   fontWeight: data.bold ? 'bold' : 'normal',
   cursor: 'pointer',
 }))
@@ -1506,6 +1528,20 @@ const tabStyle = (d: TableRecord, i: number) => ({
 </script>
 
 <style>
+.block-renderer__sample-data {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  margin: 0 0 6px;
+  padding: 2px 8px;
+  border: 1px solid #f3d19e;
+  border-radius: 4px;
+  color: #8a5a00;
+  background: #fdf6ec;
+  font-size: 11px;
+  line-height: 16px;
+}
+
 /* P2-27: 公告栏滚动动画 — 从右侧滑入，向左侧滑出 */
 @keyframes notice-scroll {
   0% { transform: translateX(100%); }

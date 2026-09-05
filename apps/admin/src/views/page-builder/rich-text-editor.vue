@@ -115,24 +115,26 @@
 <script setup lang="ts">
 import { ref, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { sanitizeHtml } from './renderers/shared'
 
 const { t } = useI18n()
 const { modelValue } = defineProps<{ modelValue: string }>()
 const emit = defineEmits(['update:modelValue'])
 
 const editorRef = ref<HTMLElement>()
-const htmlValue = ref(modelValue || '')
+const htmlValue = ref(sanitizeHtml(modelValue || ''))
 
 onMounted(() => {
   if (editorRef.value) {
-    editorRef.value.innerHTML = modelValue || ''
+    editorRef.value.innerHTML = htmlValue.value
   }
 })
 
 watch(() => modelValue, (val) => {
-  if (editorRef.value && editorRef.value.innerHTML !== val) {
-    editorRef.value.innerHTML = val || ''
-    htmlValue.value = val || ''
+  const sanitized = sanitizeHtml(val || '')
+  if (editorRef.value && editorRef.value.innerHTML !== sanitized) {
+    editorRef.value.innerHTML = sanitized
+    htmlValue.value = sanitized
   }
 })
 
@@ -173,16 +175,19 @@ const exec = (cmd: string, val?: string) => {
 
 const onInput = () => {
   if (editorRef.value) {
-    const html = editorRef.value.innerHTML
-    htmlValue.value = html
-    emit('update:modelValue', html)
+    const sanitized = sanitizeHtml(editorRef.value.innerHTML)
+    if (editorRef.value.innerHTML !== sanitized) editorRef.value.innerHTML = sanitized
+    htmlValue.value = sanitized
+    emit('update:modelValue', sanitized)
   }
 }
 
 const syncFromHtml = () => {
   if (editorRef.value) {
-    editorRef.value.innerHTML = htmlValue.value
-    emit('update:modelValue', htmlValue.value)
+    const sanitized = sanitizeHtml(htmlValue.value)
+    htmlValue.value = sanitized
+    editorRef.value.innerHTML = sanitized
+    emit('update:modelValue', sanitized)
   }
 }
 </script>

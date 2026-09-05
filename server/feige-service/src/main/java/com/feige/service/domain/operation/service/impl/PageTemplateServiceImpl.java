@@ -23,6 +23,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -128,7 +129,13 @@ public class PageTemplateServiceImpl extends ServiceImpl<PageTemplateMapper, Pag
                     .setPageType(command.pageType() == null ? 1 : command.pageType())
                     .setSchoolId(command.schoolId() == null ? 0 : command.schoolId()).setSchema(schema).setStatus(0)
                     .setVersion(0).setUpdateBy(command.actorId());
-            this.save(page);
+            try {
+                if (!this.save(page) || page.getId() == null) {
+                    throw new BusinessException(ErrorCode.SYSTEM_ERROR, "椤甸潰淇濆瓨澶辫触");
+                }
+            } catch (DataIntegrityViolationException duplicate) {
+                throw duplicatePageKey(duplicate);
+            }
             PageTemplateRevision revision = createRevision(page, schema, "SAVE", command.actorId());
             page.setDraftVersionId(revision.getId());
             updateDraftPointer(page, 0);
@@ -144,7 +151,11 @@ public class PageTemplateServiceImpl extends ServiceImpl<PageTemplateMapper, Pag
                 .set("page_key", command.pageKey().trim()).set("page_type", command.pageType() == null ? existing.getPageType() : command.pageType())
                 .set("schema", schema).set("draft_version_id", revision.getId())
                 .set("update_by", command.actorId()).set("version", expected + 1);
-        if (!this.update(update)) throw conflict();
+        try {
+            if (!this.update(update)) throw conflict();
+        } catch (DataIntegrityViolationException duplicate) {
+            throw duplicatePageKey(duplicate);
+        }
         return new PageTemplateDraftResult(getPageById(existing.getId(), command.schoolId()), revision);
     }
 
@@ -386,7 +397,15 @@ public class PageTemplateServiceImpl extends ServiceImpl<PageTemplateMapper, Pag
                 root.set("blocks", parsed);
             } else if (parsed != null && parsed.isObject()) {
                 root = (com.fasterxml.jackson.databind.node.ObjectNode) parsed;
-                if (!root.has("schemaVersion")) root.put("schemaVersion", 1);
+                // Older editor releases used `components` and `version`; normalize them
+                // at the service boundary so admin and mini-program share one contract.
+                if (!root.has("blocks") && root.get("components") != null && root.get("components").isArray()) {
+                    root.set("blocks", root.get("components"));
+                }
+                if (!root.has("schemaVersion")) {
+                    JsonNode legacyVersion = root.get("version");
+                    root.put("schemaVersion", legacyVersion != null && legacyVersion.isNumber() ? legacyVersion.asInt() : 1);
+                }
             } else throw new IllegalArgumentException("schema must be object or array");
             if (root.path("schemaVersion").asInt(1) != 1) throw new IllegalArgumentException("unsupported schema version");
             JsonNode blocks = root.get("blocks");
@@ -420,7 +439,10 @@ public class PageTemplateServiceImpl extends ServiceImpl<PageTemplateMapper, Pag
                 if (value.isTextual() && isUrlField(field.getKey())) {
                     String url = value.asText().trim();
                     String lower = url.toLowerCase(java.util.Locale.ROOT);
-                    if (lower.startsWith("javascript:") || lower.startsWith("vbscript:") || lower.startsWith("data:") || lower.startsWith("file:") || lower.startsWith("//")) {
+                    boolean protocol = lower.matches("^[a-z][a-z\\d+.-]*:.*");
+                    if (lower.startsWith("javascript:") || lower.startsWith("vbscript:") || lower.startsWith("data:")
+                            || lower.startsWith("file:") || lower.startsWith("//")
+                            || (!"actionUrl".equals(field.getKey()) && protocol && !lower.startsWith("https:"))) {
                         throw new IllegalArgumentException("unsafe url");
                     }
                     if ("actionUrl".equals(field.getKey()) && !isAllowedActionUrl(url)) throw new IllegalArgumentException("unsafe action url");
@@ -458,6 +480,10 @@ public class PageTemplateServiceImpl extends ServiceImpl<PageTemplateMapper, Pag
 
     private BusinessException conflict() {
         return new BusinessException(ErrorCode.CONCURRENT_UPDATE_FAILED, "页面已被其他管理员更新，请刷新后重试");
+    }
+
+    private BusinessException duplicatePageKey(DataIntegrityViolationException cause) {
+        return new BusinessException(ErrorCode.CONFLICT, "page key already exists", cause);
     }
 
     private void requireText(String value, String message) {

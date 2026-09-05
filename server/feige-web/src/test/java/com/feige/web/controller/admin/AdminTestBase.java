@@ -36,6 +36,11 @@ public abstract class AdminTestBase {
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.user.entity.User.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.user.entity.School.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.content.entity.BlockRecord.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.trade.entity.Secondhand.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.content.entity.Comment.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.content.entity.SensitiveWord.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.user.entity.Badge.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.user.entity.Vip.class);
 
             initialized = true;
         }

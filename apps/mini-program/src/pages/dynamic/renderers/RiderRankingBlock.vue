@@ -27,7 +27,7 @@
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
 import { request } from '@/services/api'
-import { getWrapperStyle } from './composables'
+import { getWrapperStyle, toPositiveInt } from './composables'
 
 interface RiderItem {
   userId?: string
@@ -50,7 +50,7 @@ const rankClass = (i: number) => ({
 
 onMounted(async () => {
   try {
-    const res = await request<{ list?: RiderItem[] }>({ url: '/v1/rider/ranking', params: { page: 1, pageSize: (p.value.limit as number) || 10 } })
+    const res = await request<{ list?: RiderItem[] }>({ url: '/v1/rider/ranking', params: { page: 1, pageSize: toPositiveInt(p.value.limit, 10, 100) } })
     list.value = res?.list || []
   } catch {
     list.value = []

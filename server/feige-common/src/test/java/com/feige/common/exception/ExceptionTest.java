@@ -13,6 +13,9 @@ import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.servlet.NoHandlerFoundException;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.beans.TypeMismatchException;
 
 import com.feige.common.result.CommonResult;
 
@@ -260,6 +263,51 @@ class ExceptionTest {
                     new org.springframework.web.HttpRequestMethodNotSupportedException("DELETE");
             CommonResult<?> result = handler.handleMethodNotAllowed(ex);
             assertEquals(ErrorCode.METHOD_NOT_ALLOWED.getCode(), result.getCode());
+        }
+
+        @Test
+        void handleBindException_returnsValidationErrorWithField() {
+            BindException ex = new BindException(new Object(), "form");
+            ex.addError(new FieldError("form", "name", "required"));
+            CommonResult<?> result = handler.handleBindException(ex);
+            assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), result.getCode());
+            assertTrue(result.getMessage().contains("name"));
+        }
+
+        @Test
+        void handleConstraintViolation_returnsValidationError() {
+            jakarta.validation.ConstraintViolation<?> violation = mock(jakarta.validation.ConstraintViolation.class);
+            when(violation.getMessage()).thenReturn("invalid value");
+            jakarta.validation.ConstraintViolationException ex =
+                    new jakarta.validation.ConstraintViolationException(java.util.Set.of(violation));
+            CommonResult<?> result = handler.handleConstraintViolationException(ex);
+            assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), result.getCode());
+            assertTrue(result.getMessage().contains("invalid value"));
+        }
+
+        @Test
+        void handleNotFound_returns404() {
+            NoHandlerFoundException ex = new NoHandlerFoundException("GET", "/missing", new org.springframework.http.HttpHeaders());
+            CommonResult<?> result = handler.handleNotFound(ex);
+            assertEquals(ErrorCode.NOT_FOUND.getCode(), result.getCode());
+        }
+
+        @Test
+        void handleMalformedAndUnsupportedRequests_returnBadRequest() {
+            HttpMessageNotReadableException malformed = new HttpMessageNotReadableException("bad json", mock(org.springframework.http.HttpInputMessage.class));
+            assertEquals(ErrorCode.BAD_REQUEST.getCode(), handler.handleHttpMessageNotReadableException(malformed).getCode());
+            org.springframework.web.HttpMediaTypeNotSupportedException media =
+                    new org.springframework.web.HttpMediaTypeNotSupportedException("text/plain");
+            assertEquals(ErrorCode.BAD_REQUEST.getCode(), handler.handleHttpMediaTypeNotSupportedException(media).getCode());
+        }
+
+        @Test
+        void handleTypeMismatch_returnsBadRequest() {
+            TypeMismatchException mismatch = new TypeMismatchException("value", Integer.class);
+            assertEquals(ErrorCode.BAD_REQUEST.getCode(), handler.handleTypeMismatchException(mismatch).getCode());
+            MethodArgumentTypeMismatchException argumentMismatch = new MethodArgumentTypeMismatchException(
+                    "abc", Integer.class, "page", null, new IllegalArgumentException("bad"));
+            assertEquals(ErrorCode.BAD_REQUEST.getCode(), handler.handleMethodArgumentTypeMismatch(argumentMismatch).getCode());
         }
     }
 }

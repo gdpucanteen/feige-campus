@@ -1,10 +1,11 @@
 <template>
   <video :src="p.src" :poster="p.poster"
     :autoplay="p.autoplay" :loop="p.loop" :controls="p.controls"
-    :style="{ width: '100%', height: (p.height || 200) * 2 + 'rpx', borderRadius: (p.borderRadius || 8) * 2 + 'rpx' }" />
+    :style="{ width: '100%', height: (toNumber(p.height, 200)) * 2 + 'rpx', borderRadius: (toNumber(p.borderRadius, 8)) * 2 + 'rpx' }" />
 </template>
 
 <script setup lang="ts">
+import { toNumber } from './composables'
 import { computed } from 'vue'
 
 interface VideoBlockData {

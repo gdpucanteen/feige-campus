@@ -115,4 +115,16 @@ describe('Party API', () => {
       params: undefined,
     })
   })
+
+  it('myJoins, myPosts and search forward pagination params', async () => {
+    const params = { page: 1, pageSize: 10, keyword: '桌游' }
+    await partyApi.myJoins(params)
+    await partyApi.myPosts(params)
+    await partyApi.search(params)
+    expect(requestMock.mock.calls).toEqual([
+      [{ url: '/v1/party/my-joins', params }],
+      [{ url: '/v1/party/my-posts', params }],
+      [{ url: '/v1/party/search', params }],
+    ])
+  })
 })

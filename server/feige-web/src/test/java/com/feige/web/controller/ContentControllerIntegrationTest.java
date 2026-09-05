@@ -8,6 +8,19 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.feige.service.domain.content.service.ContentService;
+import com.feige.service.domain.content.service.HotPostService;
+import com.feige.service.domain.content.service.PlateModeratorService;
+import com.feige.service.domain.content.service.PlateService;
+import com.feige.service.domain.user.service.SchoolService;
+import com.feige.web.security.RateLimitAspect;
+import java.util.List;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.when;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -25,6 +38,22 @@ class ContentControllerIntegrationTest {
     @Autowired
     private MockMvc mockMvc;
 
+    @MockBean private ContentService contentService;
+    @MockBean private SchoolService schoolService;
+    @MockBean private PlateService plateService;
+    @MockBean private HotPostService hotPostService;
+    @MockBean private PlateModeratorService plateModeratorService;
+    @MockBean private RateLimitAspect rateLimitAspect;
+
+    @org.junit.jupiter.api.BeforeEach
+    void stubControllerDependencies() {
+        when(schoolService.getSchoolList(anyString())).thenReturn(List.of());
+        when(plateService.getPlateList(anyInt(), anyInt())).thenReturn(List.of());
+        when(contentService.getHomeContents(anyInt(), anyInt(), anyInt(), anyString(), anyString(), anyInt(), any()))
+                .thenReturn(new Page<>(1, 10, 0));
+        when(contentService.getContentById(anyString(), any())).thenReturn(null);
+    }
+
     @Test
     @DisplayName("获取首页帖子列表-公开GET应成功")
     void testGetHomeContents() throws Exception {
@@ -36,11 +65,11 @@ class ContentControllerIntegrationTest {
     }
 
     @Test
-    @DisplayName("获取帖子详情-不存在的ID应返回错误")
+    @DisplayName("获取帖子详情-未认证应先返回401")
     void testGetContentById_NotFound() throws Exception {
         mockMvc.perform(get("/v1/content/non-existent-id"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").exists());
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value(401));
     }
 
     @Test
@@ -56,6 +85,13 @@ class ContentControllerIntegrationTest {
         mockMvc.perform(get("/v1/content/plates")
                         .param("schoolId", "1"))
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("受保护的历史帖子接口-未认证应返回401")
+    void testHistoryRequiresAuthentication() throws Exception {
+        mockMvc.perform(get("/v1/content/history"))
+                .andExpect(status().isUnauthorized());
     }
 
     @Test

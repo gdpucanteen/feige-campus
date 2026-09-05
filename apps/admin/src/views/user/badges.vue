@@ -3,51 +3,51 @@
     <el-card>
       <template #header>
         <div class="badge-manage__header">
-          <span>勋章管理</span>
+          <span>{{ t('勋章管理') }}</span>
           <div class="badge-manage__actions">
-            <el-select v-model="filters.category" placeholder="分类" clearable style="width: 140px" @change="loadList">
-              <el-option label="全部" value="" />
-              <el-option label="新人" value="newcomer" />
-              <el-option label="活跃" value="active" />
-              <el-option label="质量" value="quality" />
-              <el-option label="社交" value="social" />
-              <el-option label="活动" value="event" />
+            <el-select v-model="filters.category" :placeholder="t('分类')" clearable style="width: 140px" @change="loadList">
+              <el-option :label="t('全部')" value="" />
+              <el-option :label="t('新人')" value="newcomer" />
+              <el-option :label="t('活跃')" value="active" />
+              <el-option :label="t('质量')" value="quality" />
+              <el-option :label="t('社交')" value="social" />
+              <el-option :label="t('活动')" value="event" />
             </el-select>
-            <el-select v-model="filters.state" placeholder="状态" clearable style="width: 120px" @change="loadList">
-              <el-option label="全部" :value="-1" />
-              <el-option label="启用" :value="0" />
-              <el-option label="禁用" :value="1" />
+            <el-select v-model="filters.state" :placeholder="t('状态')" clearable style="width: 120px" @change="loadList">
+              <el-option :label="t('全部')" :value="-1" />
+              <el-option :label="t('启用')" :value="0" />
+              <el-option :label="t('禁用')" :value="1" />
             </el-select>
-            <el-button type="primary" @click="showDialog()">新增勋章</el-button>
+            <el-button type="primary" @click="showDialog()">{{ t('新增勋章') }}</el-button>
           </div>
         </div>
       </template>
 
       <el-table v-loading="loading" :data="tableData" border>
-        <el-table-column prop="name" label="名称" width="140" />
-        <el-table-column prop="description" label="描述" min-width="200" show-overflow-tooltip />
-        <el-table-column prop="category" label="分类" width="100">
+        <el-table-column prop="name" :label="t('名称')" width="140" />
+        <el-table-column prop="description" :label="t('描述')" min-width="200" show-overflow-tooltip />
+        <el-table-column prop="category" :label="t('分类')" width="100">
           <template #default="{ row }">
             <el-tag size="small">{{ row.category }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="conditionType" label="条件类型" width="120" />
-        <el-table-column prop="conditionValue" label="条件值" width="90" />
-        <el-table-column prop="sortOrder" label="排序" width="70" />
-        <el-table-column label="状态" width="80">
+        <el-table-column prop="conditionType" :label="t('条件类型')" width="120" />
+        <el-table-column prop="conditionValue" :label="t('条件值')" width="90" />
+        <el-table-column prop="sortOrder" :label="t('排序')" width="70" />
+        <el-table-column :label="t('状态')" width="80">
           <template #default="{ row }">
             <el-tag :type="row.state === 0 ? 'success' : 'danger'" size="small">
-              {{ row.state === 0 ? '启用' : '禁用' }}
+              {{ row.state === 0 ? t('启用') : t('禁用') }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="280" fixed="right">
+        <el-table-column :label="t('操作')" width="280" fixed="right">
           <template #default="{ row }">
-            <el-button size="small" @click="showDialog(row as BadgeRow)">编辑</el-button>
+            <el-button size="small" @click="showDialog(row as BadgeRow)">{{ t('编辑') }}</el-button>
             <el-button size="small" :type="row.state === 0 ? 'warning' : 'success'" @click="toggleState(row as BadgeRow)">
-              {{ row.state === 0 ? '禁用' : '启用' }}
+              {{ row.state === 0 ? t('禁用') : t('启用') }}
             </el-button>
-            <el-button size="small" type="danger" @click="handleDelete(row as BadgeRow)">删除</el-button>
+            <el-button size="small" type="danger" @click="handleDelete(row as BadgeRow)">{{ t('删除') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -66,64 +66,64 @@
     <!-- 手动颁发区域 -->
     <el-card style="margin-top: 16px">
       <template #header>
-        <span>手动颁发/撤销勋章</span>
+        <span>{{ t('手动颁发/撤销勋章') }}</span>
       </template>
       <el-form :inline="true">
-        <el-form-item label="用户ID">
-          <el-input v-model="awardForm.userId" placeholder="输入用户ID" style="width: 240px" />
+        <el-form-item :label="t('用户ID')">
+          <el-input v-model="awardForm.userId" :placeholder="t('输入用户ID')" style="width: 240px" />
         </el-form-item>
-        <el-form-item label="勋章">
-          <el-select v-model="awardForm.badgeId" placeholder="选择勋章" style="width: 200px">
+        <el-form-item :label="t('勋章')">
+          <el-select v-model="awardForm.badgeId" :placeholder="t('选择勋章')" style="width: 200px">
             <el-option v-for="b in allBadges" :key="b.id" :label="b.name" :value="b.id" />
           </el-select>
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" @click="handleAward">颁发</el-button>
-          <el-button type="warning" @click="handleRevoke">撤销</el-button>
+          <el-button type="primary" @click="handleAward">{{ t('颁发') }}</el-button>
+          <el-button type="warning" @click="handleRevoke">{{ t('撤销') }}</el-button>
         </el-form-item>
       </el-form>
     </el-card>
 
     <!-- 编辑弹窗 -->
-    <el-dialog v-model="dialogVisible" :title="editForm.id ? '编辑勋章' : '新增勋章'" width="500px">
+    <el-dialog v-model="dialogVisible" :title="editForm.id ? t('编辑勋章') : t('新增勋章')" width="500px">
       <el-form :model="editForm" label-width="90px">
-        <el-form-item label="名称" required>
-          <el-input v-model="editForm.name" placeholder="勋章名称" />
+        <el-form-item :label="t('名称')" required>
+          <el-input v-model="editForm.name" :placeholder="t('勋章名称')" />
         </el-form-item>
-        <el-form-item label="描述">
-          <el-input v-model="editForm.description" type="textarea" :rows="2" placeholder="勋章描述" />
+        <el-form-item :label="t('描述')">
+          <el-input v-model="editForm.description" type="textarea" :rows="2" :placeholder="t('勋章描述')" />
         </el-form-item>
-        <el-form-item label="图标URL">
-          <el-input v-model="editForm.iconUrl" placeholder="图标URL（可选）" />
+        <el-form-item :label="t('图标URL')">
+          <el-input v-model="editForm.iconUrl" :placeholder="t('图标URL（可选）')" />
         </el-form-item>
-        <el-form-item label="分类" required>
+        <el-form-item :label="t('分类')" required>
           <el-select v-model="editForm.category" style="width: 100%">
-            <el-option label="新人" value="newcomer" />
-            <el-option label="活跃" value="active" />
-            <el-option label="质量" value="quality" />
-            <el-option label="社交" value="social" />
-            <el-option label="活动" value="event" />
+            <el-option :label="t('新人')" value="newcomer" />
+            <el-option :label="t('活跃')" value="active" />
+            <el-option :label="t('质量')" value="quality" />
+            <el-option :label="t('社交')" value="social" />
+            <el-option :label="t('活动')" value="event" />
           </el-select>
         </el-form-item>
-        <el-form-item label="条件类型" required>
+        <el-form-item :label="t('条件类型')" required>
           <el-select v-model="editForm.conditionType" style="width: 100%">
-            <el-option label="发帖数" value="post_count" />
-            <el-option label="评论数" value="comment_count" />
-            <el-option label="被赞数" value="liked_count" />
-            <el-option label="签到天数" value="signin_days" />
-            <el-option label="手动颁发" value="manual" />
+            <el-option :label="t('发帖数')" value="post_count" />
+            <el-option :label="t('评论数')" value="comment_count" />
+            <el-option :label="t('被赞数')" value="liked_count" />
+            <el-option :label="t('签到天数')" value="signin_days" />
+            <el-option :label="t('手动颁发')" value="manual" />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="editForm.conditionType !== 'manual'" label="条件阈值">
+        <el-form-item v-if="editForm.conditionType !== 'manual'" :label="t('条件阈值')">
           <el-input-number v-model="editForm.conditionValue" :min="0" />
         </el-form-item>
-        <el-form-item label="排序权重">
+        <el-form-item :label="t('排序权重')">
           <el-input-number v-model="editForm.sortOrder" :min="0" />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" @click="handleSave">保存</el-button>
+        <el-button @click="dialogVisible = false">{{ t('取消') }}</el-button>
+        <el-button type="primary" @click="handleSave">{{ t('保存') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -133,6 +133,9 @@
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi } from '@/api/modules'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 interface BadgeRow {
   id: string
@@ -173,7 +176,7 @@ const loadList = async () => {
     tableData.value = res.list || []
     pagination.total = res.total || 0
   } catch {
-    ElMessage.error('加载勋章列表失败')
+    ElMessage.error(t('加载勋章列表失败'))
   } finally {
     loading.value = false
   }
@@ -225,7 +228,7 @@ const showDialog = (row?: BadgeRow) => {
 
 const handleSave = async () => {
   if (!editForm.name) {
-    ElMessage.warning('请输入勋章名称')
+    ElMessage.warning(t('请输入勋章名称'))
     return
   }
   try {
@@ -234,30 +237,30 @@ const handleSave = async () => {
     } else {
       await adminApi.createBadge({ ...editForm })
     }
-    ElMessage.success('保存成功')
+    ElMessage.success(t('保存成功'))
     dialogVisible.value = false
     loadList()
     loadAllBadges()
   } catch {
-    ElMessage.error('保存失败')
+    ElMessage.error(t('保存失败'))
   }
 }
 
 const toggleState = async (row: BadgeRow) => {
   try {
     await adminApi.toggleBadgeState(row.id, row.state === 0 ? 1 : 0)
-    ElMessage.success('状态已更新')
+    ElMessage.success(t('状态已更新'))
     loadList()
   } catch {
-    ElMessage.error('操作失败')
+    ElMessage.error(t('操作失败'))
   }
 }
 
 const handleDelete = async (row: BadgeRow) => {
   try {
-    await ElMessageBox.confirm(`确定删除勋章「${row.name}」吗？`, '提示', { type: 'warning' })
+    await ElMessageBox.confirm(t('确定删除勋章「{name}」吗？', { name: row.name }), t('提示'), { type: 'warning' })
     await adminApi.deleteBadge(row.id)
-    ElMessage.success('删除成功')
+    ElMessage.success(t('删除成功'))
     loadList()
     loadAllBadges()
   } catch { /* cancelled */ }
@@ -271,26 +274,26 @@ const awardForm = reactive({
 
 const handleAward = async () => {
   if (!awardForm.userId || !awardForm.badgeId) {
-    ElMessage.warning('请填写用户ID和选择勋章')
+    ElMessage.warning(t('请填写用户ID和选择勋章'))
     return
   }
   try {
     await adminApi.awardBadge(awardForm.userId, awardForm.badgeId)
-    ElMessage.success('勋章颁发成功')
+    ElMessage.success(t('勋章颁发成功'))
   } catch {
-    ElMessage.error('颁发失败')
+    ElMessage.error(t('颁发失败'))
   }
 }
 
 const handleRevoke = async () => {
   if (!awardForm.userId || !awardForm.badgeId) {
-    ElMessage.warning('请填写用户ID和选择勋章')
+    ElMessage.warning(t('请填写用户ID和选择勋章'))
     return
   }
   try {
-    await ElMessageBox.confirm('确定撤销该用户的此勋章吗？', '提示', { type: 'warning' })
+    await ElMessageBox.confirm(t('确定撤销该用户的此勋章吗？'), t('提示'), { type: 'warning' })
     await adminApi.revokeBadge(awardForm.userId, awardForm.badgeId)
-    ElMessage.success('勋章已撤销')
+    ElMessage.success(t('勋章已撤销'))
   } catch { /* cancelled */ }
 }
 

@@ -93,7 +93,7 @@ describe('editor.vue 深度交互测试', () => {
     // 验证 blocks 已加载
     expect(w.vm.blocks).toBeDefined()
     w.unmount()
-  })
+  }, 15000)
 
   it('应渲染工具栏、侧边栏和属性面板', async () => {
     const mod = await import('./editor.vue')

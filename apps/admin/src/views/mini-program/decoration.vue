@@ -17,8 +17,8 @@
       class="mb-16"
     >
       <template #default>
-        在此管理小程序端的页面布局。编辑完成后点击「发布到小程序」，页面将自动同步至小程序端。
-        支持拖拽排序组件、实时预览、一键发布。
+        {{ t('在此管理小程序端的页面布局。编辑完成后点击「发布到小程序」，页面将自动同步至小程序端。') }}
+        {{ t('支持拖拽排序组件、实时预览、一键发布。') }}
       </template>
     </el-alert>
 
@@ -188,7 +188,15 @@ const handlePublish = async (row: TableRecord) => {
   try {
     // 先发布页面（使其 status=1）
     if (row.status !== 1) {
-      await pageBuilderApi.publish(row.id)
+      const pageId = String(row.id ?? '')
+      if (typeof pageBuilderApi.publishVersion === 'function') {
+        await pageBuilderApi.publishVersion(pageId, {
+          expectedVersion: typeof row.version === 'number' ? row.version : undefined,
+          revisionId: row.draftVersionId ? String(row.draftVersionId) : undefined,
+        })
+      } else {
+        await pageBuilderApi.publish(pageId)
+      }
     }
     // 同步到小程序
     await miniAppApi.publishPage(row.id)

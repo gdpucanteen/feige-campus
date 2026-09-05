@@ -67,4 +67,15 @@ describe('Common API', () => {
       params: { userId: 'u001' },
     })
   })
+
+  it('comments, comment and likeComment use the comment endpoints', async () => {
+    await commonApi.comments(123, { page: 2, pageSize: 10 })
+    await commonApi.comment(123, { text: '很好' })
+    await commonApi.likeComment('c001')
+    expect(requestMock.mock.calls).toEqual([
+      [{ url: '/v1/comment/main/123', params: { page: 2, pageSize: 10 } }],
+      [{ url: '/v1/comment/publish', method: 'POST', data: { text: '很好', contentId: 123 } }],
+      [{ url: '/v1/comment/c001/like', method: 'POST', params: { isLike: true } }],
+    ])
+  })
 })

@@ -1,6 +1,6 @@
 <template>
   <view :style="getWrapperStyle(p)">
-    <view class="exchange-grid" :style="{ gridTemplateColumns: `repeat(${p.columns || 2}, 1fr)` }">
+    <view class="exchange-grid" :style="{ gridTemplateColumns: `repeat(${toPositiveInt(p.columns, 2, 4)}, 1fr)` }">
       <view
         v-for="item in list"
         :key="item.id || item.itemId"
@@ -29,7 +29,7 @@
 import { ref, onMounted, computed } from 'vue'
 import Taro from '@tarojs/taro'
 import { exchangeApi } from '@/services/api'
-import { getWrapperStyle } from './composables'
+import { getWrapperStyle, toPositiveInt } from './composables'
 
 interface ExchangeItem {
   id?: number
@@ -53,7 +53,7 @@ const goExchange = () => {
 
 onMounted(async () => {
   try {
-    const res = await exchangeApi.items(1, (p.value.pageSize as number) || 8)
+    const res = await exchangeApi.items(1, toPositiveInt(p.value.pageSize, 8, 100))
     list.value = ((res as unknown as { list?: ExchangeItem[] })?.list) || []
   } catch {
     list.value = []

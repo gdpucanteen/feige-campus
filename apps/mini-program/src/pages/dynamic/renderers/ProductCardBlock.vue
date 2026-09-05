@@ -2,7 +2,7 @@
   <view :style="getWrapperStyle(p)">
     <!-- P0修复: 支持多商品列表（admin 写入 products[]），回退到单商品模式 -->
     <view v-if="productList.length > 0" style="display: flex; flex-wrap: wrap; gap: 16rpx">
-      <view v-for="(product, i) in productList" :key="i" :style="{ width: columnWidth, borderRadius: (p.borderRadius || 12) * 2 + 'rpx', overflow: 'hidden', background: '#fff' }" @tap="navigateTo(product.url || '')">
+      <view v-for="(product, i) in productList" :key="i" :style="{ width: columnWidth, borderRadius: (toNumber(p.borderRadius, 12)) * 2 + 'rpx', overflow: 'hidden', background: '#fff' }" @tap="navigateTo(product.url || '')">
         <image v-if="product.image" :src="product.image" mode="aspectFill" style="width: 100%; height: 280rpx" />
         <view style="padding: 16rpx">
           <text style="font-size: 26rpx; font-weight: 600; color: #333; display: block">{{ product.title }}</text>
@@ -26,7 +26,7 @@
 </template>
 
 <script setup lang="ts">
-import { getWrapperStyle, parseList, navigateTo } from './composables'
+import { getWrapperStyle, parseList, navigateTo, toNumber, toPositiveInt } from './composables'
 import { computed } from 'vue'
 
 interface ProductItem {
@@ -67,7 +67,7 @@ const productList = computed(() => {
 })
 
 const columnWidth = computed(() => {
-  const cols = p.value.columns || 2
+  const cols = toPositiveInt(p.value.columns, 2, 4)
   return `calc(${Math.floor(100 / cols)}% - 16rpx)`
 })
 </script>

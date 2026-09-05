@@ -1,6 +1,6 @@
 <template>
   <view :style="getWrapperStyle(p)">
-    <view class="plate-grid" :style="{ gridTemplateColumns: `repeat(${p.columns || 3}, 1fr)` }">
+    <view class="plate-grid" :style="{ gridTemplateColumns: `repeat(${toPositiveInt(p.columns, 3, 6)}, 1fr)` }">
       <view
         v-for="item in list"
         :key="item.plateId || item.id"
@@ -31,7 +31,7 @@ import { ref, onMounted, computed } from 'vue'
 import Taro from '@tarojs/taro'
 import { contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
-import { getWrapperStyle } from './composables'
+import { getWrapperStyle, toPositiveInt } from './composables'
 
 interface PlateItem {
   plateId?: string

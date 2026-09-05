@@ -27,6 +27,27 @@ describe('Activity API', () => {
     })
   })
 
+  it('owner and activity management endpoints use the documented routes', async () => {
+    const owner = { ownerName: '学生会', ownerType: 2 }
+    await activityApi.applyOwner(owner)
+    await activityApi.getMyOwnerInfo()
+    await activityApi.getOwnerList({ schoolId: 1, state: 1 })
+    await activityApi.createActivity({
+      title: '迎新', kind: 1, alumniOnly: 0, deposit: 0, quota: 100, deadline: '2026-09-10',
+    })
+
+    expect(requestMock.mock.calls.map(([config]) => config)).toEqual([
+      { url: '/v1/activity/owner/apply', method: 'POST', data: owner },
+      { url: '/v1/activity/owner/me' },
+      { url: '/v1/activity/owner/list', params: { schoolId: 1, state: 1 } },
+      {
+        url: '/v1/activity',
+        method: 'POST',
+        data: { title: '迎新', kind: 1, alumniOnly: 0, deposit: 0, quota: 100, deadline: '2026-09-10' },
+      },
+    ])
+  })
+
   it('detail 应拼装 activityId 路径', async () => {
     await activityApi.detail('a001')
     expect(requestMock).toHaveBeenCalledWith({ url: '/v1/activity/a001' })
@@ -78,5 +99,14 @@ describe('Activity API', () => {
       url: '/v1/activity/my',
       params: { page: 3, pageSize: 50 },
     })
+  })
+
+  it('getParticipants uses default and custom pagination', async () => {
+    await activityApi.getParticipants('a001')
+    await activityApi.getParticipants('a002', 3, 50)
+    expect(requestMock.mock.calls).toEqual([
+      [{ url: '/v1/activity/a001/participants', params: { page: 1, pageSize: 20 } }],
+      [{ url: '/v1/activity/a002/participants', params: { page: 3, pageSize: 50 } }],
+    ])
   })
 })

@@ -3,7 +3,20 @@
  * 覆盖: parseJson 安全解析 + sanitizeHtml XSS 防护
  */
 import { describe, it, expect } from 'vitest'
-import { parseJson, sanitizeHtml } from './shared'
+import { parseJson, sanitizeHtml, toNumber } from './shared'
+
+describe('toNumber', () => {
+  it('uses the fallback for invalid legacy schema values', () => {
+    expect(toNumber('24', 14)).toBe(24)
+    expect(toNumber('not-a-number', 14)).toBe(14)
+    expect(toNumber(Number.NaN, 14)).toBe(14)
+    expect(toNumber(undefined, 14)).toBe(14)
+    expect(toNumber('', 14)).toBe(14)
+    expect(toNumber('   ', 14)).toBe(14)
+    expect(toNumber(null, 14)).toBe(14)
+    expect(toNumber(true, 14)).toBe(14)
+  })
+})
 
 describe('parseJson', () => {
   it('应正确解析 JSON 字符串数组', () => {

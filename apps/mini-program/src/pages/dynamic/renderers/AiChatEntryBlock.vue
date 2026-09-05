@@ -17,7 +17,7 @@
 import { ref, onMounted, computed } from 'vue'
 import Taro from '@tarojs/taro'
 import { aiApi } from '@/services/api'
-import { getWrapperStyle } from './composables'
+import { getWrapperStyle , toNumber } from './composables'
 
 const props = defineProps<{ block: { id: string; type: string; props: Record<string, unknown> }; props: Record<string, unknown> }>()
 const p = computed(() => props.props || props.block?.props || {})
@@ -26,8 +26,8 @@ const tokenBalance = ref(0)
 const entryStyle = computed(() => ({
   ...getWrapperStyle(p.value),
   background: (p.value.bgColor as string) || '#eef2ff',
-  borderRadius: ((p.value.borderRadius as number) || 12) * 2 + 'rpx',
-  padding: ((p.value.paddingTop as number) || 20) * 2 + 'rpx 32rpx',
+  borderRadius: (toNumber(p.value.borderRadius, 12)) * 2 + 'rpx',
+  padding: (toNumber(p.value.paddingTop, 20)) * 2 + 'rpx 32rpx',
   display: 'flex',
   alignItems: 'center',
   gap: '24rpx',

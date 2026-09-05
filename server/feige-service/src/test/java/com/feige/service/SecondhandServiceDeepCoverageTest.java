@@ -1,0 +1,174 @@
+package com.feige.service;
+
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.feige.common.exception.BusinessException;
+import com.feige.service.config.BusinessMetrics;
+import com.feige.service.domain.ai.service.EsSearchService;
+import com.feige.service.domain.content.service.BlockRecordService;
+import com.feige.service.domain.content.service.InformService;
+import com.feige.service.domain.payment.service.PaymentCompensationService;
+import com.feige.service.domain.payment.service.PaymentService;
+import com.feige.service.domain.payment.service.WalletService;
+import com.feige.service.domain.social.service.WeChatSubscribeService;
+import com.feige.service.domain.trade.entity.Secondhand;
+import com.feige.service.domain.trade.mapper.SecondhandMapper;
+import com.feige.service.domain.trade.service.impl.SecondhandServiceImpl;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+class SecondhandServiceDeepCoverageTest extends MybatisPlusTestBase {
+    @Mock SecondhandMapper mapper;
+    @Mock StringRedisTemplate redis;
+    @Mock ValueOperations<String, String> values;
+    @Mock WalletService wallet;
+    @Mock PaymentCompensationService compensation;
+    @Mock PaymentService payment;
+    @Mock WeChatSubscribeService subscribe;
+    @Mock BlockRecordService block;
+    @Mock InformService inform;
+    @Mock BusinessMetrics metrics;
+    @Mock EsSearchService search;
+
+    private SecondhandServiceImpl service;
+
+    @BeforeEach
+    void setUp() {
+        service = spy(new SecondhandServiceImpl(redis, wallet, compensation, payment, subscribe, block, inform, metrics));
+        ReflectionTestUtils.setField(service, "baseMapper", mapper);
+        ReflectionTestUtils.setField(service, "esSearchService", search);
+        lenient().when(redis.opsForValue()).thenReturn(values);
+        lenient().when(mapper.selectPage(any(), any())).thenAnswer(inv -> inv.getArgument(0));
+        lenient().when(mapper.selectList(any())).thenReturn(List.of());
+    }
+
+    @Test
+    void listQueriesApplyFiltersAndReturnPageForEachSortMode() {
+        assertEquals(1, service.pageSecondhand(1, 10, 1, "book", "book", "price_asc").getCurrent());
+        assertEquals(1, service.pageSecondhand(1, 10, 1, "book", "book", "price_desc").getCurrent());
+        assertEquals(1, service.pageSecondhandWithPrice(1, 10, 0, "", "", "other", BigDecimal.ZERO, new BigDecimal("20")).getCurrent());
+        assertEquals(1, service.pageUserSecondhand(1, 10, "seller", -1).getCurrent());
+        assertEquals(1, service.pagePurchasedSecondhand(1, 10, "buyer", 2).getCurrent());
+        verify(mapper, atLeast(5)).selectPage(any(), any());
+    }
+
+    @Test
+    void publicationRejectsProhibitedAndSensitiveContentAndRecordsMetrics() {
+        final var command = new com.feige.service.domain.trade.service.SecondhandService.PublishCommand(
+                "seller", 1, "电动车电池", "safe", "a", "b", "code", "contact", null, null,
+                BigDecimal.TEN, "sell", 1, LocalDateTime.now().plusDays(1));
+        assertThrows(BusinessException.class, () -> service.publishSecondhand(command));
+        var sensitive = new com.feige.service.domain.trade.service.SecondhandService.PublishCommand(
+                "seller", 1, "book", "加微信联系", "a", "b", "code", "contact", null, null,
+                BigDecimal.TEN, "sell", 1, LocalDateTime.now().plusDays(1));
+        assertThrows(BusinessException.class, () -> service.publishSecondhand(sensitive));
+        var valid = new com.feige.service.domain.trade.service.SecondhandService.PublishCommand(
+                "seller", 1, "book", "safe", "a", "b", "code", "contact", null, null,
+                BigDecimal.TEN, "sell", 1, LocalDateTime.now().plusDays(1));
+        when(mapper.insert(any(Secondhand.class))).thenReturn(1);
+        Secondhand created = service.publishSecondhand(valid);
+        assertEquals(BigDecimal.TEN, created.getOrderCost());
+        verify(metrics).incrementTradePublished();
+        verify(metrics).incrementTradeAmount(1000L);
+    }
+
+    @Test
+    void statusTransitionsAndViewCountingHandleInvalidAndRedisEdges() {
+        Secondhand item = new Secondhand().setId("i").setPublisherId("seller").setOrderState(0).setSchoolId(1);
+        when(mapper.selectById("i")).thenReturn(item);
+        when(mapper.update(isNull(), any())).thenReturn(1);
+        service.updateStatus("i", 3, "seller");
+        item.setOrderState(2);
+        assertThrows(BusinessException.class, () -> service.updateStatus("i", 0, "seller"));
+        item.setOrderState(0);
+        assertThrows(BusinessException.class, () -> service.updateStatus("i", 99, "seller"));
+        when(values.increment("feige:secondhand:views:1:i")).thenReturn(1L, 10L);
+        service.incrementViewCount("i");
+        service.incrementViewCount("i");
+        verify(redis).expire(eq("feige:secondhand:views:1:i"), any());
+        verify(mapper, atLeastOnce()).update(isNull(), any());
+        when(values.setIfAbsent(anyString(), anyString(), any())).thenReturn(false);
+        service.incrementViewCount("i", "buyer");
+        verify(values).setIfAbsent(contains("userview"), eq("1"), any());
+        service.incrementViewCount("i", null);
+    }
+
+    @Test
+    void adminAndSearchFlowsValidateStateAndUseEsOrDbFallback() {
+        Secondhand invalid = new Secondhand().setId("i").setEscrowState(1);
+        when(mapper.selectById("i")).thenReturn(invalid);
+        assertThrows(BusinessException.class, () -> service.adminForceRelease("i"));
+        assertThrows(BusinessException.class, () -> service.adminForceRefund("i"));
+        Secondhand releasable = new Secondhand().setId("i").setEscrowState(0);
+        when(mapper.selectById("i")).thenReturn(releasable);
+        when(mapper.update(isNull(), any())).thenReturn(1);
+        service.adminForceRelease("i");
+        releasable.setOrderPayNumber("pay").setStateBeforeRefund(1).setEscrowState(0).setOrderCost(BigDecimal.ONE);
+        service.adminForceRefund("i");
+        verify(payment).refundWithOrderNum(BigDecimal.ONE, "pay");
+
+        when(search.isAvailable()).thenReturn(true);
+        when(search.searchSecondhand("key", 1, 20, 10)).thenReturn(List.of(releasable));
+        assertEquals(1, service.esSearch("key", 1, 2, 10).size());
+        when(search.isAvailable()).thenReturn(false);
+        Page<Secondhand> fallback = new Page<>(1, 10);
+        fallback.setRecords(List.of(releasable));
+        when(mapper.selectPage(any(), any())).thenReturn(fallback);
+        assertEquals(1, service.esSearch("key", 0, 0, 10).size());
+    }
+
+    @Test
+    void reviewAndRefundLifecycleCoversCasAndNotificationFailures() {
+        Secondhand item = new Secondhand().setId("i").setApplicantId("buyer").setPublisherId("seller")
+                .setOrderState(2).setEscrowState(0).setOrderCost(BigDecimal.TEN).setOrderPayNumber("pay");
+        when(mapper.selectById("i")).thenReturn(item);
+        when(mapper.update(isNull(), any())).thenReturn(0);
+        assertThrows(BusinessException.class, () -> service.requestRefund("i", "buyer", "reason"));
+        when(mapper.update(isNull(), any())).thenReturn(1);
+        doThrow(new IllegalStateException("notify")).when(subscribe).sendFinishRemind(anyString(), anyString(), anyString(), anyString());
+        service.requestRefund("i", "buyer", "reason");
+        item.setEscrowState(3);
+        doThrow(new IllegalStateException("refund")).when(payment).refundWithOrderNum(any(), anyString());
+        assertThrows(BusinessException.class, () -> service.approveRefund("i", "seller"));
+        item.setOrderPayNumber("pay");
+        reset(payment);
+        when(payment.refundWithOrderNum(any(), anyString())).thenReturn(1);
+        service.approveRefund("i", "seller");
+        item.setEscrowState(3);
+        service.rejectRefund("i", "seller", "reason");
+    }
+
+    @Test
+    void recommendationAndDeliveryOperationsHonorLimitsAndParticipants() {
+        Secondhand item = new Secondhand().setId("i").setApplicantId("buyer").setPublisherId("seller");
+        when(mapper.selectById("i")).thenReturn(item);
+        assertThrows(BusinessException.class, () -> service.createDeliveryOrder("i", "other", "addr", BigDecimal.ONE));
+        assertEquals("pending", service.createDeliveryOrder("i", "buyer", "addr", BigDecimal.ONE).get("status"));
+        assertThrows(BusinessException.class, () -> service.setOrderPickupPoint("i", "p", "other"));
+        when(mapper.update(isNull(), any())).thenReturn(1);
+        service.setOrderPickupPoint("i", "p", "buyer");
+        doReturn(List.of(item)).when(service).list(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+        assertEquals(1, service.getRecommendations("buyer", 1, 100).size());
+        when(values.setIfAbsent(anyString(), anyString(), any())).thenReturn(null);
+        item.setOrderState(0);
+        assertFalse(service.bumpItem("i", "seller"));
+    }
+}

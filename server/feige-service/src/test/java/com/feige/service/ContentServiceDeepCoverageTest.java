@@ -1,0 +1,428 @@
+package com.feige.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.feige.common.event.DomainEventPublisher;
+import com.feige.common.exception.BusinessException;
+import com.feige.service.config.BusinessMetrics;
+import com.feige.service.domain.content.entity.Admire;
+import com.feige.service.domain.content.entity.BlockRecord;
+import com.feige.service.domain.content.entity.Content;
+import com.feige.service.domain.content.entity.LikeRecord;
+import com.feige.service.domain.content.mapper.ContentMapper;
+import com.feige.service.domain.content.mapper.LikeRecordMapper;
+import com.feige.service.domain.content.service.AdmireService;
+import com.feige.service.domain.content.service.BlockRecordService;
+import com.feige.service.domain.content.service.ContentSecurityService;
+import com.feige.service.domain.content.service.impl.ContentServiceImpl;
+import com.feige.service.domain.ai.service.EsSearchService;
+import com.feige.service.domain.user.entity.Focus;
+import com.feige.service.domain.user.service.FocusService;
+import com.feige.service.mq.MessageProducer;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
+import org.springframework.data.redis.core.ListOperations;
+import org.springframework.data.redis.core.SetOperations;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
+class ContentServiceDeepCoverageTest extends MybatisPlusTestBase {
+    @Mock private ContentMapper contentMapper;
+    @Mock private StringRedisTemplate redisTemplate;
+    @Mock private ValueOperations<String, String> valueOperations;
+    @Mock private SetOperations<String, String> setOperations;
+    @Mock private ListOperations<String, String> listOperations;
+    @Mock private BlockRecordService blockRecordService;
+    @Mock private DomainEventPublisher eventPublisher;
+    @Mock private EsSearchService esSearchService;
+    @Mock private LikeRecordMapper likeRecordMapper;
+    @Mock private ObjectMapper objectMapper;
+    @Mock private MessageProducer messageProducer;
+    @Mock private ContentSecurityService contentSecurityService;
+    @Mock private FocusService focusService;
+    @Mock private AdmireService admireService;
+    @Mock private BusinessMetrics businessMetrics;
+
+    private ContentServiceImpl service;
+
+    @BeforeEach
+    void setUp() {
+        service = spy(new ContentServiceImpl(redisTemplate, blockRecordService, eventPublisher,
+                esSearchService, likeRecordMapper, objectMapper, messageProducer,
+                contentSecurityService, focusService, admireService, businessMetrics));
+        ReflectionTestUtils.setField(service, "baseMapper", contentMapper);
+        lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        lenient().when(redisTemplate.opsForSet()).thenReturn(setOperations);
+        lenient().when(redisTemplate.opsForList()).thenReturn(listOperations);
+    }
+
+    @Test
+    void publishContentSanitizesInitializesAndPublishesEvents() {
+        Content content = new Content().setUserId("u1")
+                .setTitle("<b>Title</b><script>alert(1)</script>")
+                .setContentText("<p>Hello</p>")
+                .setSchoolId(1);
+        when(valueOperations.increment(anyString())).thenReturn(1L);
+        when(contentSecurityService.checkText(anyString(), eq("u1"))).thenReturn(true);
+        when(contentMapper.insert(any(Content.class))).thenReturn(1);
+
+        Content result = service.publishContent(content);
+
+        assertNotNull(result.getContentId());
+        assertFalse(result.getTitle().contains("script"));
+        assertEquals(0, result.getMediaType());
+        assertEquals(0, result.getContentState());
+        verify(messageProducer).sendAiModerationMessage(any());
+        verify(messageProducer).sendEsIndexMessage(result.getContentId(), "INDEX");
+        verify(eventPublisher).publish(any());
+        verify(redisTemplate).expire(anyString(), any());
+    }
+
+    @Test
+    void publishContentRejectsRateLimitInvalidInputAndModeration() {
+        Content valid = new Content().setUserId("u1").setTitle("Title").setContentText("Text");
+        when(valueOperations.increment(anyString())).thenReturn(null);
+        assertThrows(BusinessException.class, () -> service.publishContent(valid));
+
+        when(valueOperations.increment(anyString())).thenReturn(4L);
+        assertThrows(BusinessException.class, () -> service.publishContent(valid));
+
+        when(valueOperations.increment(anyString())).thenReturn(1L);
+        Content blankTitle = new Content().setUserId("u1").setTitle(" ").setContentText("Text");
+        assertThrows(BusinessException.class, () -> service.publishContent(blankTitle));
+        Content blankText = new Content().setUserId("u1").setTitle("Title").setContentText(" ");
+        assertThrows(BusinessException.class, () -> service.publishContent(blankText));
+
+        when(contentSecurityService.checkText(anyString(), eq("u1"))).thenReturn(false);
+        Content rejected = new Content().setUserId("u1").setTitle("Title").setContentText("Text");
+        assertThrows(BusinessException.class, () -> service.publishContent(rejected));
+    }
+
+    @Test
+    void getContentById_cacheHit_populatesViewerFlagsAndIncrementsViews() throws Exception {
+        Content content = new Content();
+        content.setContentId("c1");
+        when(valueOperations.get("content:detail:base:c1")).thenReturn("json");
+        when(objectMapper.readValue("json", Content.class)).thenReturn(content);
+        when(setOperations.isMember("feige:like:content:c1", "u1")).thenReturn(true);
+        when(setOperations.isMember("feige:collect:content:c1", "u1")).thenReturn(false);
+        when(valueOperations.increment("feige:content:views:c1")).thenReturn(2L);
+
+        Content result = service.getContentById("c1", "u1");
+
+        assertSame(content, result);
+        assertTrue(result.getLiked());
+        assertFalse(result.getCollected());
+        verify(service, never()).getOne(any());
+    }
+
+    @Test
+    void getContentById_cacheMiss_readsNormalContentAndCachesIt() throws Exception {
+        Content content = new Content();
+        content.setContentId("c2");
+        when(valueOperations.get("content:detail:base:c2")).thenReturn(null);
+        doReturn(content).when(service).getOne(any());
+        when(objectMapper.writeValueAsString(content)).thenReturn("json");
+        when(valueOperations.increment("feige:content:views:c2")).thenReturn(1L);
+
+        Content result = service.getContentById("c2", null);
+
+        assertSame(content, result);
+        assertFalse(result.getLiked());
+        assertFalse(result.getCollected());
+        verify(valueOperations).set(eq("content:detail:base:c2"), eq("json"), any());
+        verify(redisTemplate).expire(eq("feige:content:views:c2"), any());
+    }
+
+    @Test
+    void getContentById_missingContent_throwsNotFound() {
+        when(valueOperations.get(anyString())).thenReturn(null);
+        doReturn(null).when(service).getOne(any());
+        assertThrows(BusinessException.class, () -> service.getContentById("missing"));
+    }
+
+    @Test
+    void getHomeContents_followWithoutUser_returnsEmptyPage() {
+        Page<Content> result = service.getHomeContents(2, 10, 1, null, "follow", -1, null);
+        assertEquals(2, result.getCurrent());
+        assertEquals(10, result.getSize());
+        assertEquals(0, result.getTotal());
+        verify(service, never()).page(any(), any());
+    }
+
+    @Test
+    void getHomeContents_followUsesCachedFollowingIds() {
+        Page<Content> page = new Page<>(1, 10);
+        when(setOperations.members("feige:follow:u1")).thenReturn(Set.of("u2"));
+        doReturn(page).when(service).page(any(), any());
+
+        assertSame(page, service.getHomeContents(1, 10, 1, null, "follow", -1, "u1"));
+        verify(service).page(any(), any());
+    }
+
+    @Test
+    void getHomeContents_followCacheMissUsesFocusService() {
+        Page<Content> page = new Page<>(1, 10);
+        Focus focus = new Focus();
+        focus.setTid("u3");
+        when(setOperations.members("feige:follow:u1")).thenReturn(Set.of());
+        when(focusService.list(any(LambdaQueryWrapper.class))).thenReturn(List.of(focus));
+        doReturn(page).when(service).page(any(), any());
+
+        assertSame(page, service.getHomeContents(1, 10, 1, null, "follow", 0, "u1"));
+        verify(focusService).list(any(LambdaQueryWrapper.class));
+    }
+
+    @Test
+    void getHomeContents_blockCacheHitExcludesBlockedUsers() {
+        Page<Content> page = new Page<>(1, 10);
+        when(redisTemplate.hasKey("feige:block:list:u1")).thenReturn(true);
+        when(setOperations.members("feige:block:list:u1")).thenReturn(Set.of("blocked"));
+        doReturn(page).when(service).page(any(), any());
+
+        assertSame(page, service.getHomeContents(1, 10, 1, null, "latest", -1, "u1"));
+        verify(setOperations).members("feige:block:list:u1");
+    }
+
+    @Test
+    void getHomeContents_blockCacheMissQueriesAndCachesEmptyList() {
+        Page<Content> page = new Page<>(1, 10);
+        when(redisTemplate.hasKey("feige:block:list:u1")).thenReturn(false);
+        when(blockRecordService.list(any(LambdaQueryWrapper.class))).thenReturn(List.of());
+        doReturn(page).when(service).page(any(), any());
+
+        assertSame(page, service.getHomeContents(1, 10, 1, null, null, -1, "u1"));
+        verify(setOperations).add("feige:block:list:u1", "__empty_marker__");
+        verify(redisTemplate).expire(eq("feige:block:list:u1"), any());
+    }
+
+    @Test
+    void getHistoryContents_rejectsInvalidSchoolAndPagesValidQuery() {
+        Page<Content> page = new Page<>(1, 10);
+        assertEquals(0, service.getHistoryContents(1, 10, 0, null, -1, 0, "u1").getTotal());
+        doReturn(page).when(service).page(any(), any());
+        assertSame(page, service.getHistoryContents(1, 10, 1, "hot", 0, 7, "u1"));
+    }
+
+    @Test
+    void searchContents_esResultsSetTotalAndEmptyResultAreHandled() {
+        Content c = new Content();
+        when(esSearchService.isAvailable()).thenReturn(true);
+        when(esSearchService.search(eq("key"), eq(1), eq(0), eq(2), isNull())).thenReturn(List.of(c));
+        Page<Content> result = service.searchContents(1, 2, 1, "key", -1, "u1");
+        assertEquals(1, result.getTotal());
+        assertEquals(1, result.getRecords().size());
+
+        when(esSearchService.search(eq("none"), eq(1), eq(0), eq(10), isNull())).thenReturn(List.of());
+        Page<Content> empty = service.searchContents(1, 10, 1, "none", -1, "u1");
+        assertEquals(0, empty.getTotal());
+
+        Content fullOne = new Content();
+        Content fullTwo = new Content();
+        when(esSearchService.search(eq("full"), eq(1), eq(0), eq(2), isNull()))
+                .thenReturn(List.of(fullOne, fullTwo));
+        doReturn(7L).when(service).count(any());
+        Page<Content> full = service.searchContents(1, 2, 1, "full", -1, null);
+        assertEquals(7L, full.getTotal());
+    }
+
+    @Test
+    void searchContents_esFailureFallsBackToMysql() {
+        Page<Content> page = new Page<>(1, 10);
+        when(esSearchService.isAvailable()).thenReturn(true);
+        when(esSearchService.search(anyString(), anyInt(), anyInt(), anyInt(), isNull()))
+                .thenThrow(new RuntimeException("es down"));
+        doReturn(page).when(service).page(any(), any());
+        assertSame(page, service.searchContents(1, 10, 1, "key", 0, null));
+        verify(service).page(any(), any());
+    }
+
+    @Test
+    void getUserContentsAndStateChangesUseTargetedUpdates() {
+        Page<Content> page = new Page<>(1, 10);
+        doReturn(page).when(service).page(any(), any());
+        assertSame(page, service.getUserContents(1, 10, "u1", 0));
+
+        Content content = new Content();
+        content.setContentId("c1");
+        content.setUserId("u1");
+        doReturn(content).when(service).getById("c1");
+        doReturn(true).when(service).update(any());
+        service.updateContentState("c1", 3);
+        service.updateContentState("c1", 0);
+        verify(messageProducer).sendEsIndexMessage("c1", "DELETE");
+        verify(messageProducer).sendEsIndexMessage("c1", "INDEX");
+    }
+
+    @Test
+    void deleteContentAndFoldContentValidateOwnerAndClearCache() {
+        Content content = new Content();
+        content.setContentId("c1");
+        content.setUserId("u1");
+        doReturn(content).when(service).getById("c1");
+        doReturn(true).when(service).update(any());
+
+        service.deleteContent("c1", "u1");
+        service.foldContent("c1", "admin", "moderation");
+        verify(redisTemplate, atLeast(2)).delete(anyString());
+        assertThrows(BusinessException.class, () -> service.deleteContent("c1", "other"));
+    }
+
+    @Test
+    void likeContentNotifiesOwnerAndCancelDecrements() {
+        Content content = new Content();
+        content.setContentId("c1");
+        content.setUserId("owner");
+        content.setTitle("title");
+        content.setContentType(1);
+        when(valueOperations.increment(anyString())).thenReturn(1L);
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(1L);
+        doReturn(content).when(service).getById("c1");
+        when(contentMapper.update(isNull(), any())).thenReturn(1);
+        service.likeContent("c1", "u1");
+        verify(messageProducer).sendNotification(any());
+
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(0L);
+        service.likeContent("c1", "u1");
+        verify(contentMapper, atLeast(2)).update(isNull(), any());
+    }
+
+    @Test
+    void toggleLikeCollectAndIsCollectedExposeRedisState() {
+        doNothing().when(service).likeContent("c1", "u1");
+        when(setOperations.isMember("feige:like:content:c1", "u1")).thenReturn(true);
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(1L);
+        assertTrue(service.toggleLike("c1", "u1"));
+        assertTrue(service.toggleCollect("c1", "u1"));
+        when(setOperations.isMember("feige:collect:content:c1", "u1")).thenReturn(true);
+        assertTrue(service.isCollected("c1", "u1"));
+    }
+
+    @Test
+    void syncLikeRecords_dirtySetPersistsAddsAndDeletes() {
+        LikeRecord stale = new LikeRecord();
+        stale.setId("r9");
+        stale.setUserId("stale");
+        when(setOperations.members("feige:like:dirty")).thenReturn(Set.of("c1"));
+        when(setOperations.members("feige:like:content:c1")).thenReturn(Set.of("new-user"));
+        when(setOperations.members("feige:collect:content:c1")).thenReturn(Set.of());
+        when(likeRecordMapper.selectList(any())).thenReturn(List.of(stale), List.of());
+        when(likeRecordMapper.insert(any(LikeRecord.class))).thenReturn(1);
+        when(likeRecordMapper.deleteById("r9")).thenReturn(1);
+
+        service.syncLikeRecordsToDb();
+
+        verify(likeRecordMapper).insert(argThat((LikeRecord r) -> "new-user".equals(r.getUserId()) && "c1".equals(r.getContentId())));
+        verify(likeRecordMapper).deleteById("r9");
+        verify(redisTemplate).delete("feige:like:dirty");
+    }
+
+    @Test
+    void searchByTopicAndHotTopicsHandleBlankCacheAndAggregation() {
+        assertTrue(service.searchByTopicTag(1, 10, 1, " ").getRecords().isEmpty());
+        Page<Content> page = new Page<>(1, 10);
+        doReturn(page).when(service).page(any(), any());
+        assertSame(page, service.searchByTopicTag(1, 10, 1, " campus "));
+
+        when(listOperations.range(anyString(), anyLong(), anyLong())).thenReturn(List.of("cached"));
+        assertEquals(List.of("cached"), service.getHotTopicTags(1, 0));
+
+        when(listOperations.range(anyString(), anyLong(), anyLong())).thenReturn(null);
+        Content a = new Content();
+        a.setTopicTags("campus,help");
+        Content b = new Content();
+        b.setTopicTags("campus");
+        doReturn(List.of(a, b)).when(service).list(any(LambdaQueryWrapper.class));
+        assertEquals(List.of("campus", "help"), service.getHotTopicTags(1, 60));
+    }
+
+    @Test
+    void collectAndLikeListsPreserveAdmireOrderAndSkipMissingContent() {
+        Admire first = new Admire();
+        first.setTargetId("c2");
+        Admire second = new Admire();
+        second.setTargetId("c1");
+        Page<Admire> admirePage = new Page<>(1, 10);
+        admirePage.setTotal(2);
+        admirePage.setRecords(List.of(first, second));
+        when(admireService.page(any(), any())).thenReturn(admirePage);
+        Content c1 = new Content();
+        c1.setContentId("c1");
+        Content c2 = new Content();
+        c2.setContentId("c2");
+        doReturn(List.of(c1)).when(service).list(any(LambdaQueryWrapper.class));
+
+        Page<Content> collected = service.getCollectList("u1", 1, 10);
+        assertEquals(List.of(c1), collected.getRecords());
+        Page<Content> liked = service.getLikeList("u1", 1, 10);
+        assertEquals(List.of(c1), liked.getRecords());
+    }
+
+    @Test
+    void topSpecialSolvedAndTopicDetailsDelegateToQueries() {
+        Content content = new Content();
+        content.setContentId("c1");
+        content.setUserId("u1");
+        doReturn(content).when(service).getById("c1");
+        doReturn(true).when(service).update(any());
+        service.toggleTop("c1", true);
+        service.toggleSpecial("c1", false);
+        service.toggleSolved("c1", "u1", true);
+        assertThrows(BusinessException.class, () -> service.toggleSolved("c1", "other", true));
+
+        doReturn(List.of(content)).when(service).list(any(LambdaQueryWrapper.class));
+        assertEquals(1, service.getTopContents(0, null).size());
+        Page<Content> solved = new Page<>(1, 5);
+        doReturn(solved).when(service).page(any(), any());
+        assertSame(solved, service.getSolvedContents(1, 5, 1));
+        doReturn(1L).when(service).count(any());
+        Map<String, Object> detail = service.getTopicDetail("campus", 1);
+        assertEquals("campus", detail.get("tag"));
+        assertEquals(1L, detail.get("postCount"));
+    }
+
+    @Test
+    void homeContentsMasksAnonymousPostsAndForwardUsesAtomicUpdate() {
+        Content anonymous = new Content().setContentType(2).setUserId("real-user");
+        Page<Content> page = new Page<>(1, 5);
+        page.setRecords(List.of(anonymous));
+        doReturn(page).when(service).page(any(), any());
+        Page<Content> result = service.getHomeContents(1, 5, 1, null, "hot", -1, null);
+        assertEquals("anonymous", result.getRecords().get(0).getUserId());
+
+        service.incrementForward("c1");
+        verify(contentMapper).update(isNull(), any());
+    }
+
+    @Test
+    void contentCacheReadFailureFallsBackToDatabaseAndClearsCacheFailures() throws Exception {
+        Content content = new Content().setContentId("c3");
+        when(valueOperations.get("content:detail:base:c3")).thenReturn("bad-json");
+        when(objectMapper.readValue("bad-json", Content.class)).thenThrow(new RuntimeException("bad cache"));
+        doReturn(content).when(service).getOne(any());
+        when(objectMapper.writeValueAsString(content)).thenReturn("json");
+        when(valueOperations.increment("feige:content:views:c3")).thenReturn(10L);
+        doThrow(new RuntimeException("redis down")).when(redisTemplate).delete(anyString());
+
+        assertSame(content, service.getContentById("c3"));
+        verify(valueOperations).set(eq("content:detail:base:c3"), eq("json"), any());
+    }
+}

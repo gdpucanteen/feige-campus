@@ -1,7 +1,7 @@
 <template>
   <div>
     <div class="page-header">
-      <h2>PC端装修</h2>
+      <h2>{{ t('PC端装修') }}</h2>
       <el-button
         type="primary"
         :icon="Plus"
@@ -106,7 +106,15 @@ const goEditor = (id?: string) => router.push(id ? `/page-builder/editor/${id}` 
 const handlePublish = async (row: TableRecord) => {
   try {
     await ElMessageBox.confirm(`确定要发布页面 "${escapeHtml(row.pageName)}" 吗？发布后小程序将立即生效。`, t('发布确认'), { type: 'warning' })
-    await pageBuilderApi.publish(String(row.id ?? ''))
+    const pageId = String(row.id ?? '')
+    if (typeof pageBuilderApi.publishVersion === 'function') {
+      await pageBuilderApi.publishVersion(pageId, {
+        expectedVersion: typeof row.version === 'number' ? row.version : undefined,
+        revisionId: row.draftVersionId ? String(row.draftVersionId) : undefined,
+      })
+    } else {
+      await pageBuilderApi.publish(pageId)
+    }
     ElMessage.success(t('发布成功'))
     loadData()
   } catch (e) {

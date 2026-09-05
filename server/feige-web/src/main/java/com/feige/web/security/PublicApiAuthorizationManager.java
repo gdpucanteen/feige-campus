@@ -10,7 +10,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.stereotype.Component;
 import org.springframework.web.method.HandlerMethod;
-import org.springframework.web.servlet.HandlerExecutionChain;
+import org.springframework.web.servlet.mvc.method.RequestMappingInfo;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 import java.util.function.Supplier;
@@ -65,11 +65,17 @@ public class PublicApiAuthorizationManager implements AuthorizationManager<Reque
      */
     private boolean isPublicApi(HttpServletRequest request) {
         try {
-            HandlerExecutionChain chain = handlerMapping.getHandler(request);
-            if (chain != null && chain.getHandler() instanceof HandlerMethod handlerMethod) {
-                // 检查方法级别或类级别是否标注了@PublicApi
-                return handlerMethod.hasMethodAnnotation(PublicApi.class)
-                        || handlerMethod.getBeanType().isAnnotationPresent(PublicApi.class);
+            // Security filters run before DispatcherServlet stores the selected handler
+            // on the request. Match the registered mappings directly instead of calling
+            // getHandler(request), which depends on that later lifecycle step.
+            for (var entry : handlerMapping.getHandlerMethods().entrySet()) {
+                RequestMappingInfo mapping = entry.getKey();
+                HandlerMethod handlerMethod = entry.getValue();
+                if ((handlerMethod.hasMethodAnnotation(PublicApi.class)
+                        || handlerMethod.getBeanType().isAnnotationPresent(PublicApi.class))
+                        && mapping.getMatchingCondition(request) != null) {
+                    return true;
+                }
             }
         } catch (Exception e) {
             // 查找handler失败时，保守处理：不视为公开API

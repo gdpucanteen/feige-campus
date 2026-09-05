@@ -10,12 +10,19 @@ vi.mock('./core', () => ({
   request: (config: Record<string, unknown>) => requestMock(config),
 }))
 
-import { paymentApi } from './payment'
+import { isVirtualPayResult, paymentApi } from './payment'
 
 describe('Payment API', () => {
   beforeEach(() => {
     requestMock.mockClear()
     requestMock.mockResolvedValue(undefined)
+  })
+
+  it('isVirtualPayResult recognizes only virtual payment payloads', () => {
+    expect(isVirtualPayResult({ channel: 'virtual', virtualAmount: 10 })).toBe(true)
+    expect(isVirtualPayResult({ channel: 'wechat' })).toBe(false)
+    expect(isVirtualPayResult(null)).toBe(false)
+    expect(isVirtualPayResult('virtual')).toBe(false)
   })
 
   it('create 应发起 POST', async () => {

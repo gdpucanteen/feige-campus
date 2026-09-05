@@ -4,6 +4,8 @@ import com.feige.common.exception.BusinessException;
 import com.feige.common.result.CommonResult;
 import com.feige.service.domain.operation.entity.PageTemplate;
 import com.feige.service.domain.operation.service.PageTemplateService;
+import com.feige.service.domain.operation.service.PageTemplateDraftCommand;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.*;
@@ -32,6 +34,9 @@ class PageBuilderControllerTest {
 
     @Mock
     private HttpServletRequest request;
+
+    @Spy
+    private ObjectMapper objectMapper = new ObjectMapper();
 
     @Test
     @DisplayName("正常场景 - 获取页面列表")
@@ -96,6 +101,26 @@ class PageBuilderControllerTest {
 
         assertThrows(BusinessException.class, () -> pageBuilderController.save(req, request));
         verifyNoInteractions(pageTemplateService);
+    }
+
+    @Test
+    @DisplayName("版本化草稿保存会先清洗 schema")
+    void testSaveDraft_sanitizesSchemaBeforeDelegating() {
+        PageBuilderController.SavePageRequest req = new PageBuilderController.SavePageRequest();
+        req.setPageName("测试");
+        req.setPageKey("draft");
+        req.setSchema("{\"schemaVersion\":1,\"blocks\":[{\"type\":\"rich-text\",\"props\":{\"content\":\"<img src='x' onerror='alert(1)'>\"}}]}");
+
+        when(pageTemplateService.saveDraft(any(PageTemplateDraftCommand.class)))
+                .thenReturn(null);
+
+        pageBuilderController.saveDraft(req, request);
+
+        ArgumentCaptor<PageTemplateDraftCommand> captor = ArgumentCaptor.forClass(PageTemplateDraftCommand.class);
+        verify(pageTemplateService).saveDraft(captor.capture());
+        String schema = captor.getValue().schema();
+        assertNotNull(schema);
+        assertFalse(schema.contains("onerror"));
     }
 
     @Test

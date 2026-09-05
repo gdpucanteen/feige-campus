@@ -7,6 +7,25 @@ import Taro from '@tarojs/taro'
 export type StyleObj = Record<string, string | number | undefined>
 export type I18nFn = (key: string) => string
 
+/** Normalize values from legacy page schemas before doing CSS arithmetic. */
+export function toNumber(value: unknown, fallback: number): number {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : fallback
+  if (typeof value !== 'string' || value.trim() === '') return fallback
+  const parsed = Number(value)
+  return Number.isFinite(parsed) ? parsed : fallback
+}
+
+export function toPositiveInt(value: unknown, fallback: number, max: number): number {
+  const parsed = Math.floor(toNumber(value, fallback))
+  return parsed > 0 ? Math.min(parsed, max) : fallback
+}
+
+export function getProgressPercent(value: unknown, max: unknown): number {
+  const normalizedMax = toNumber(max, 100)
+  if (normalizedMax <= 0) return 0
+  return Math.min(100, Math.max(0, (toNumber(value, 0) / normalizedMax) * 100))
+}
+
 /** 将 JSON 字符串或数组安全解析为数组（带记忆化缓存） */
 // 缓存上限，防止内存泄漏
 const MAX_PARSE_CACHE_SIZE = 200
@@ -113,13 +132,13 @@ export function goContentDetail(id: string): void {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function getTextStyle(props: Record<string, any>): StyleObj {
   return {
-    fontSize: (props.fontSize || 14) * 2 + 'rpx',
+    fontSize: toNumber(props.fontSize, 14) * 2 + 'rpx',
     color: props.color || '#333',
     fontWeight: props.fontWeight || 'normal',
     textAlign: props.textAlign || 'left',
-    lineHeight: props.lineHeight || 1.6,
-    letterSpacing: (props.letterSpacing || 0) * 2 + 'rpx',
-    padding: ((props.paddingTop ?? 8) * 2) + 'rpx ' + '24rpx',
+    lineHeight: toNumber(props.lineHeight, 1.6),
+    letterSpacing: toNumber(props.letterSpacing, 0) * 2 + 'rpx',
+    padding: toNumber(props.paddingTop, 8) * 2 + 'rpx ' + '24rpx',
     wordBreak: 'break-word',
   }
 }
@@ -127,15 +146,15 @@ export function getTextStyle(props: Record<string, any>): StyleObj {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function getWrapperStyle(props: Record<string, any>): StyleObj {
   return {
-    marginTop: (props.marginTop || 0) * 2 + 'rpx',
-    marginBottom: (props.marginBottom || 0) * 2 + 'rpx',
-    marginLeft: (props.marginLeft || 0) * 2 + 'rpx',
-    marginRight: (props.marginRight || 0) * 2 + 'rpx',
-    paddingTop: (props.paddingTop || 0) * 2 + 'rpx',
-    paddingBottom: (props.paddingBottom || 0) * 2 + 'rpx',
-    borderRadius: (props.borderRadius || 0) * 2 + 'rpx',
+    marginTop: toNumber(props.marginTop, 0) * 2 + 'rpx',
+    marginBottom: toNumber(props.marginBottom, 0) * 2 + 'rpx',
+    marginLeft: toNumber(props.marginLeft, 0) * 2 + 'rpx',
+    marginRight: toNumber(props.marginRight, 0) * 2 + 'rpx',
+    paddingTop: toNumber(props.paddingTop, 0) * 2 + 'rpx',
+    paddingBottom: toNumber(props.paddingBottom, 0) * 2 + 'rpx',
+    borderRadius: toNumber(props.borderRadius, 0) * 2 + 'rpx',
     background: props.bgColor && props.bgColor !== 'transparent' ? props.bgColor : 'transparent',
-    borderWidth: (props.borderWidth || 0) > 0 ? props.borderWidth + 'px' : '0',
+    borderWidth: toNumber(props.borderWidth, 0) > 0 ? toNumber(props.borderWidth, 0) * 2 + 'rpx' : '0',
     borderColor: props.borderColor || 'transparent',
     borderStyle: 'solid',
     overflow: 'hidden',
@@ -151,7 +170,7 @@ export function getBtnStyle(props: Record<string, any>): StyleObj {
     color: props.textColor,
     border: 'none',
     borderRadius: props.round ? '48rpx' : '12rpx',
-    fontSize: (props.fontSize || 14) * 2 + 'rpx',
+    fontSize: toNumber(props.fontSize, 14) * 2 + 'rpx',
     fontWeight: props.bold ? 'bold' : 'normal',
   }
 }
@@ -159,12 +178,14 @@ export function getBtnStyle(props: Record<string, any>): StyleObj {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function getFloatStyle(props: Record<string, any>): StyleObj {
   const pos: StyleObj = { position: 'fixed', zIndex: 999 }
-  if (props.position === 'bottom-right') { pos.bottom = (props.offsetBottom || 80) * 2 + 'rpx'; pos.right = (props.offsetSide || 24) * 2 + 'rpx' }
-  else if (props.position === 'bottom-left') { pos.bottom = (props.offsetBottom || 80) * 2 + 'rpx'; pos.left = (props.offsetSide || 24) * 2 + 'rpx' }
-  else if (props.position === 'top-right') { pos.top = (props.offsetBottom || 80) * 2 + 'rpx'; pos.right = (props.offsetSide || 24) * 2 + 'rpx' }
-  else if (props.position === 'top-left') { pos.top = (props.offsetBottom || 80) * 2 + 'rpx'; pos.left = (props.offsetSide || 24) * 2 + 'rpx' }
-  pos.width = (props.size || 48) * 2 + 'rpx'
-  pos.height = (props.size || 48) * 2 + 'rpx'
+  const offsetBottom = toNumber(props.offsetBottom, 80)
+  const offsetSide = toNumber(props.offsetSide, 24)
+  if (props.position === 'bottom-right') { pos.bottom = offsetBottom * 2 + 'rpx'; pos.right = offsetSide * 2 + 'rpx' }
+  else if (props.position === 'bottom-left') { pos.bottom = offsetBottom * 2 + 'rpx'; pos.left = offsetSide * 2 + 'rpx' }
+  else if (props.position === 'top-right') { pos.top = offsetBottom * 2 + 'rpx'; pos.right = offsetSide * 2 + 'rpx' }
+  else if (props.position === 'top-left') { pos.top = offsetBottom * 2 + 'rpx'; pos.left = offsetSide * 2 + 'rpx' }
+  pos.width = toNumber(props.size, 48) * 2 + 'rpx'
+  pos.height = toNumber(props.size, 48) * 2 + 'rpx'
   pos.borderRadius = '50%'
   pos.background = props.bgColor
   pos.display = 'flex'
@@ -252,15 +273,15 @@ export function getWeatherStyle(props: Record<string, any>): StyleObj {
   const isGradient = props.variant === 'glass' || props.variant === 'detailed'
   return {
     background: isGradient ? 'transparent' : (props.bgColor || '#fff'),
-    borderRadius: (props.borderRadius || 12) * 2 + 'rpx',
-    padding: (props.paddingTop || 16) * 2 + 'rpx ' + '32rpx',
+    borderRadius: toNumber(props.borderRadius, 12) * 2 + 'rpx',
+    padding: toNumber(props.paddingTop, 16) * 2 + 'rpx ' + '32rpx',
     boxShadow: props.variant === 'horizontal' ? '0 4rpx 24rpx rgba(0,0,0,0.06)' : 'none',
   }
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function getProgressBarStyle(props: Record<string, any>): StyleObj {
-  const percent = Math.min(100, Math.max(0, ((props.value || 0) / (props.max || 100)) * 100))
+  const percent = getProgressPercent(props.value, props.max)
   const barColor = props.barColor || '#4f46e5'
   const barColorTo = props.barColorTo || '#6366f1'
   let background: string = `linear-gradient(90deg, ${barColor}, ${barColorTo})`
@@ -270,7 +291,7 @@ export function getProgressBarStyle(props: Record<string, any>): StyleObj {
   return {
     width: percent + '%',
     height: '100%',
-    borderRadius: (props.borderRadius || 6) * 2 + 'rpx',
+    borderRadius: toNumber(props.borderRadius, 6) * 2 + 'rpx',
     background,
     transition: props.animated ? 'width 0.8s ease' : 'width 0.6s ease',
   }
@@ -278,8 +299,8 @@ export function getProgressBarStyle(props: Record<string, any>): StyleObj {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function getProgressRingStyle(props: Record<string, any>): StyleObj {
-  const size = (props.size || 120) * 2
-  const percent = Math.min(100, Math.max(0, ((props.value || 0) / (props.max || 100)) * 100))
+  const size = toNumber(props.size, 120) * 2
+  const percent = getProgressPercent(props.value, props.max)
   return {
     width: size + 'rpx',
     height: size + 'rpx',
@@ -293,9 +314,9 @@ export function getProgressRingStyle(props: Record<string, any>): StyleObj {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function getProgressRingInnerStyle(props: Record<string, any>): StyleObj {
-  const size = (props.size || 120) * 2
-  const stroke = (props.strokeWidth || 8) * 2
-  const innerSize = size - stroke * 2
+  const size = toNumber(props.size, 120) * 2
+  const stroke = toNumber(props.strokeWidth, 8) * 2
+  const innerSize = Math.max(0, size - stroke * 2)
   return {
     width: innerSize + 'rpx',
     height: innerSize + 'rpx',
@@ -311,8 +332,8 @@ export function getProgressRingInnerStyle(props: Record<string, any>): StyleObj 
 export function getStatCardStyle(props: Record<string, any>): StyleObj {
   return {
     background: `linear-gradient(135deg, ${props.gradientFrom || '#667eea'}, ${props.gradientTo || '#764ba2'})`,
-    borderRadius: (props.borderRadius || 16) * 2 + 'rpx',
-    padding: (props.paddingTop || 20) * 2 + 'rpx ' + '40rpx',
+    borderRadius: toNumber(props.borderRadius, 16) * 2 + 'rpx',
+    padding: toNumber(props.paddingTop, 20) * 2 + 'rpx ' + '40rpx',
     boxShadow: '0 8rpx 40rpx rgba(0,0,0,0.1)',
   }
 }
@@ -322,12 +343,12 @@ export function getTagStyle(tag: any, props: Record<string, any>): StyleObj {
   return {
     display: 'inline-block',
     padding: '8rpx 24rpx',
-    fontSize: (props.textSize || 13) * 2 + 'rpx',
+    fontSize: toNumber(props.textSize, 13) * 2 + 'rpx',
     color: tag.color || '#4f46e5',
     background: props.tagBg && props.tagBg !== 'transparent' ? props.tagBg : (props.tagBorder ? 'transparent' : (tag.color || '#4f46e5') + '15'),
     border: props.tagBorder ? `1rpx solid ${tag.color || '#4f46e5'}` : 'none',
-    borderRadius: (props.tagRadius || 20) * 2 + 'rpx',
-    marginRight: (props.gap || 8) * 2 + 'rpx',
-    marginBottom: (props.gap || 8) * 2 + 'rpx',
+    borderRadius: toNumber(props.tagRadius, 20) * 2 + 'rpx',
+    marginRight: toNumber(props.gap, 8) * 2 + 'rpx',
+    marginBottom: toNumber(props.gap, 8) * 2 + 'rpx',
   }
 }

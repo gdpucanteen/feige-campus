@@ -32,6 +32,7 @@ public abstract class MybatisPlusTestBase {
 
             // 初始化所有需要的实体类
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.errand.entity.ErrandOrder.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.errand.entity.ErrandRating.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.payment.entity.PayRecord.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.trade.entity.ExchangeItem.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.trade.entity.ExchangeRecord.class);

@@ -1,7 +1,7 @@
 <template>
   <view :style="cardStyle">
     <view class="vip-card__top">
-      <text class="vip-card__level">VIP {{ p.level || 1 }}</text>
+      <text class="vip-card__level">VIP {{ toNumber(p.level, 1) }}</text>
       <text v-if="p.expireTime" class="vip-card__expire">{{ p.expireTime }}到期</text>
     </view>
     <view v-if="p.showBenefits" class="vip-card__benefits">
@@ -18,7 +18,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import Taro from '@tarojs/taro'
-import { getWrapperStyle } from './composables'
+import { getWrapperStyle , toNumber } from './composables'
 
 const props = defineProps<{ block: { id: string; type: string; props: Record<string, unknown> }; props: Record<string, unknown> }>()
 const p = computed(() => props.props || props.block?.props || {})
@@ -26,8 +26,8 @@ const p = computed(() => props.props || props.block?.props || {})
 const cardStyle = computed(() => ({
   ...getWrapperStyle(p.value),
   background: `linear-gradient(135deg, ${p.value.bgColor || '#1a1a2e'}, ${p.value.accentColor || '#f59e0b'}55)`,
-  borderRadius: ((p.value.borderRadius as number) || 12) * 2 + 'rpx',
-  padding: ((p.value.paddingTop as number) || 20) * 2 + 'rpx 32rpx',
+  borderRadius: (toNumber(p.value.borderRadius, 12)) * 2 + 'rpx',
+  padding: (toNumber(p.value.paddingTop, 20)) * 2 + 'rpx 32rpx',
 }))
 
 const goVip = () => {

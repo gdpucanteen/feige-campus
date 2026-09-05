@@ -67,6 +67,7 @@ import org.mockito.quality.Strictness;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.SetOperations;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -265,6 +266,70 @@ class RemainingServicesTest extends MybatisPlusTestBase {
         void autoEndExpiredParties_noExpired() {
             doReturn(Collections.emptyList()).when(partyService).list(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
             assertDoesNotThrow(() -> partyService.autoEndExpiredParties());
+        }
+
+        @Test
+        void partyLifecycleHandlesRejoinLeaveAndOwnerChecks() {
+            Party party = new Party().setId(1).setUserId("owner").setStatus(1).setNum(3).setNumJoin(1);
+            doReturn(party).when(partyService).getById("p1");
+            PartyJoin removed = new PartyJoin().setId("j1").setPartyId("p1").setUserId("u1").setState(0);
+            when(partyJoinMapper.selectOne(any())).thenReturn(removed);
+            when(partyJoinMapper.update(isNull(), any())).thenReturn(1);
+            when(partyMapper.update(isNull(), any())).thenReturn(1);
+            TransactionSynchronizationManager.initSynchronization();
+            try {
+                partyService.joinParty("p1", "u1");
+                verify(partyJoinMapper).update(isNull(), any());
+            } finally {
+                TransactionSynchronizationManager.clearSynchronization();
+            }
+
+            partyService.checkCanViewApplicants("p1", "owner");
+            assertThrows(BusinessException.class, () -> partyService.checkCanViewApplicants("p1", "other"));
+            assertThrows(BusinessException.class, () -> partyService.updateJoinState("p1", "u1", 1, "other"));
+            TransactionSynchronizationManager.initSynchronization();
+            try {
+                partyService.updateJoinState("p1", "u1", 0, "owner");
+                partyService.leaveParty("p1", "u1");
+            } finally {
+                TransactionSynchronizationManager.clearSynchronization();
+            }
+        }
+
+        @Test
+        void partyLifecycleRejectsClosedEndedAndCasFailures() {
+            Party closed = new Party().setId(1).setStatus(0).setUserId("owner");
+            doReturn(closed).when(partyService).getById("p1");
+            assertThrows(BusinessException.class, () -> partyService.leaveParty("p1", "u1"));
+
+            Party ended = new Party().setId(1).setStatus(2).setUserId("owner");
+            doReturn(ended).when(partyService).getById("p1");
+            assertThrows(BusinessException.class, () -> partyService.leaveParty("p1", "u1"));
+
+            Party active = new Party().setId(1).setStatus(1).setUserId("owner");
+            doReturn(active).when(partyService).getById("p1");
+            when(partyMapper.update(isNull(), any())).thenReturn(0);
+            assertThrows(BusinessException.class, () -> partyService.updatePartyStatus("p1", 2, "owner"));
+            assertThrows(BusinessException.class, () -> partyService.updatePartyStatus("p1", 9, "owner"));
+        }
+
+        @Test
+        void partyAggregatesHandleEmptyAndPopulatedPages() {
+            when(partyMapper.selectMaps(any())).thenReturn(Collections.emptyList(), List.of(Map.of("total", 5L)));
+            assertEquals(0, partyService.totalPeople(null));
+            assertEquals(5, partyService.totalPeople(1));
+
+            Page<PartyJoin> joins = new Page<>(1, 10);
+            joins.setTotal(1);
+            joins.setRecords(List.of(new PartyJoin().setPartyId("1").setUserId("u1")));
+            when(partyJoinMapper.selectPage(any(), any())).thenAnswer(inv -> {
+                Page<PartyJoin> target = inv.getArgument(0);
+                target.setTotal(1);
+                target.setRecords(joins.getRecords());
+                return target;
+            });
+            when(partyMapper.selectByIds(anyCollection())).thenReturn(List.of(new Party().setId(1).setTitle("p")));
+            assertEquals(1, partyService.myJoins("u1", 1, 10).getRecords().size());
         }
     }
 

@@ -32,7 +32,7 @@ import { ref, onMounted, computed } from 'vue'
 import Taro from '@tarojs/taro'
 import { activityApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
-import { getWrapperStyle } from './composables'
+import { getWrapperStyle, toPositiveInt } from './composables'
 
 interface ActivityItem {
   activityId?: string
@@ -73,7 +73,7 @@ onMounted(async () => {
   try {
     const res = await activityApi.list({
       page: 1,
-      pageSize: (p.value.pageSize as number) || 10,
+      pageSize: toPositiveInt(p.value.pageSize, 10, 100),
       state: 0,
       schoolId: auth.schoolId || undefined,
     })

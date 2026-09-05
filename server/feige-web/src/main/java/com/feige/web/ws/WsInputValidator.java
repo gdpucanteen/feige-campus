@@ -36,8 +36,8 @@ public final class WsInputValidator {
      * @throws WsValidationException 如果 type 为 null 或空
      */
     public static String requireType(Map<String, Object> payload) {
-        String type = (String) payload.get("type");
-        if (type == null || type.isBlank()) {
+        Object rawType = payload.get("type");
+        if (!(rawType instanceof String type) || type.isBlank()) {
             throw new WsValidationException("消息缺少type字段或type为空");
         }
         return type;

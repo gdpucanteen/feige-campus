@@ -110,7 +110,7 @@
 
       <el-divider direction="vertical" />
 
-      <span class="toolbar-info">组件: {{ blockCount }}</span>
+      <span class="toolbar-info">{{ t('组件') }}: {{ blockCount }}</span>
       <el-tag v-if="editorState && editorState !== 'clean'" size="small" :type="editorState === 'conflict' ? 'danger' : 'warning'">
         {{ editorStateText }}
       </el-tag>

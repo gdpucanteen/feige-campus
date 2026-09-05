@@ -39,6 +39,15 @@ describe('TextBlocks 渲染器', () => {
       expect(div.element.style.fontWeight).toBe('bold')
       expect(div.element.style.textAlign).toBe('center')
     })
+
+    it('应将迁移后的非法数字样式回退为默认值', () => {
+      const wrapper = mount(TextBlocks, {
+        props: { type: 'text', data: { content: 'legacy', fontSize: 'invalid', letterSpacing: 'invalid' } },
+      })
+      const div = wrapper.find('div')
+      expect(div.element.style.fontSize).toBe('14px')
+      expect(div.element.style.letterSpacing).toBe('0px')
+    })
   })
 
   describe('title 类型', () => {

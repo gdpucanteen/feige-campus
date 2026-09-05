@@ -27,7 +27,7 @@
 import { ref, onMounted, computed } from 'vue'
 import { operationApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
-import { getWrapperStyle } from './composables'
+import { getWrapperStyle, toNumber } from './composables'
 
 interface CourseItem {
   dayOfWeek?: number
@@ -44,7 +44,7 @@ const loaded = ref(false)
 const auth = useAuthStore()
 
 const weekDays = computed(() => {
-  const start = p.value.weekStart as number || 1
+  const start = toNumber(p.value.weekStart, 1)
   const names = start === 0 ? ['日', '一', '二', '三', '四', '五', '六'] : ['一', '二', '三', '四', '五', '六', '日']
   return names
 })
@@ -56,13 +56,13 @@ const maxPeriods = computed(() => {
 })
 
 const hasCourse = (day: number, period: number) => {
-  const start = p.value.weekStart as number || 1
+  const start = toNumber(p.value.weekStart, 1)
   const adjustedDay = start === 0 ? day : (day === 7 ? 0 : day)
   return schedule.value.some(c => c.dayOfWeek === adjustedDay && c.period === period)
 }
 
 const getCourse = (day: number, period: number): string => {
-  const start = p.value.weekStart as number || 1
+  const start = toNumber(p.value.weekStart, 1)
   const adjustedDay = start === 0 ? day : (day === 7 ? 0 : day)
   const course = schedule.value.find(c => c.dayOfWeek === adjustedDay && c.period === period)
   return course?.courseName || ''

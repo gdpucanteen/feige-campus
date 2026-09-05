@@ -53,7 +53,7 @@
 
 <script setup lang="ts">
 import { computed, type CSSProperties } from 'vue'
-import { sanitizeHtml, type BlockProps } from './shared'
+import { sanitizeHtml, toNumber, type BlockProps } from './shared'
 
 const { type, data } = defineProps<{
   type: string
@@ -65,7 +65,7 @@ const noop = () => { /* noop */ }
 const sanitizedHtml = computed(() => sanitizeHtml(data.html))
 
 const titleStyle = computed<CSSProperties>(() => ({
-  fontSize: (data.fontSize || 20) + 'px',
+  fontSize: toNumber(data.fontSize, 20) + 'px',
   color: String(data.color || ''),
   fontWeight: String(data.fontWeight || ''),
   textAlign: String(data.textAlign || '') as CSSProperties['textAlign'],
@@ -85,18 +85,18 @@ const dividerStyle = computed<CSSProperties>(() => ({
 }))
 
 const richTextStyle = computed<CSSProperties>(() => ({
-  fontSize: (data.fontSize || 14) + 'px',
+  fontSize: toNumber(data.fontSize, 14) + 'px',
   color: String(data.color || ''),
   lineHeight: 1.8,
 }))
 
 const textStyle = computed<CSSProperties>(() => ({
-  fontSize: (data.fontSize || 14) + 'px',
+  fontSize: toNumber(data.fontSize, 14) + 'px',
   color: String(data.color || '#333'),
   fontWeight: String(data.fontWeight || 'normal'),
   textAlign: String(data.textAlign || 'left') as CSSProperties['textAlign'],
-  lineHeight: Number(data.lineHeight || 1.6),
-  letterSpacing: (data.letterSpacing || 0) + 'px',
+  lineHeight: toNumber(data.lineHeight, 1.6),
+  letterSpacing: toNumber(data.letterSpacing, 0) + 'px',
   wordBreak: 'break-word',
 }))
 
@@ -107,7 +107,7 @@ const btnStyle = computed<CSSProperties>(() => ({
   color: String(data.textColor || ''),
   border: 'none',
   borderRadius: data.round ? '24px' : '6px',
-  fontSize: (data.fontSize || 14) + 'px',
+  fontSize: toNumber(data.fontSize, 14) + 'px',
   fontWeight: data.bold ? 'bold' : 'normal',
   cursor: 'pointer',
 }))

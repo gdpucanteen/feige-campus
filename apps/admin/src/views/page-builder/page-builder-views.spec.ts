@@ -163,6 +163,23 @@ describe('PageBuilder 视图模块交互测试', () => {
       w.unmount()
     })
 
+    it('有版本化发布 API 时应携带版本和草稿修订号', async () => {
+      const publishVersion = vi.fn().mockResolvedValue({ releaseId: 'r1', state: 'PENDING' })
+      ;(mockPageBuilderApi as Record<string, unknown>).publishVersion = publishVersion
+      const mod = await import('./list.vue')
+      const w = mount(mod.default, createGlobalConfig())
+      await flushPromises()
+      await w.vm.handlePublish({
+        id: '2', pageName: '活动页', pageKey: 'activity', pageType: 2, status: 0,
+        version: 7, draftVersionId: 'rev-9',
+      })
+      await flushPromises()
+      expect(publishVersion).toHaveBeenCalledWith('2', { expectedVersion: 7, revisionId: 'rev-9' })
+      expect(mockPageBuilderApi.publish).not.toHaveBeenCalled()
+      delete (mockPageBuilderApi as Record<string, unknown>).publishVersion
+      w.unmount()
+    })
+
     it('取消发布不应调用 publish', async () => {
       mockElMessageBox.confirm.mockRejectedValueOnce('cancel')
       const mod = await import('./list.vue')
@@ -300,6 +317,20 @@ describe('PageBuilder 视图模块交互测试', () => {
       w.unmount()
     })
 
+    it('sanitizes untrusted HTML before inserting it into the editor', async () => {
+      const mod = await import('./rich-text-editor.vue')
+      const w = mount(mod.default, {
+        ...createGlobalConfig(),
+        props: { modelValue: '<p>safe</p><img src="x" onerror="alert(1)"><script>document.cookie</script>' },
+      })
+      await flushPromises()
+      expect(w.vm.editorRef.innerHTML).toContain('<p>safe</p>')
+      expect(w.vm.editorRef.innerHTML).not.toContain('onerror')
+      expect(w.vm.editorRef.innerHTML).not.toContain('<script')
+      expect(w.vm.htmlValue).not.toContain('onerror')
+      w.unmount()
+    })
+
     it('exec 应调用 document.execCommand', async () => {
       const mockExecCommand = vi.fn()
       Object.defineProperty(document, 'execCommand', { value: mockExecCommand, configurable: true, writable: true })
@@ -340,6 +371,21 @@ describe('PageBuilder 视图模块交互测试', () => {
       expect(w.vm.editorRef.innerHTML).toBe('<b>new</b>')
       expect(w.emitted('update:modelValue')).toBeTruthy()
       expect(w.emitted('update:modelValue')![0]).toEqual(['<b>new</b>'])
+      w.unmount()
+    })
+
+    it('sanitizes HTML textarea content before syncing it into the editor', async () => {
+      const mod = await import('./rich-text-editor.vue')
+      const w = mount(mod.default, {
+        ...createGlobalConfig(),
+        props: { modelValue: '' },
+      })
+      await flushPromises()
+      w.vm.htmlValue = '<img src="x" onerror="alert(1)"><script>alert(2)</script>'
+      w.vm.syncFromHtml()
+      expect(w.vm.editorRef.innerHTML).not.toContain('onerror')
+      expect(w.vm.editorRef.innerHTML).not.toContain('<script')
+      expect(w.emitted('update:modelValue')?.at(-1)?.[0]).not.toContain('onerror')
       w.unmount()
     })
 

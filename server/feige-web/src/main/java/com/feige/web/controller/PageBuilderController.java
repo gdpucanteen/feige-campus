@@ -10,6 +10,7 @@ import com.feige.service.domain.operation.service.PageTemplatePublishCommand;
 import com.feige.service.domain.operation.service.PageTemplateReleaseResult;
 import com.feige.service.domain.operation.service.PageTemplateRollbackCommand;
 import com.feige.service.domain.operation.service.PageTemplateService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
@@ -37,6 +38,9 @@ public class PageBuilderController {
 
     @Resource
     private PageTemplateService pageTemplateService;
+
+    @Resource
+    private ObjectMapper objectMapper;
 
     @GetMapping("/list")
     @Operation(summary = "获取页面列表")
@@ -101,6 +105,12 @@ public class PageBuilderController {
     @com.feige.web.security.RateLimit(key = "user", limit = 20, window = 60, name = "page-builder-draft")
     public CommonResult<PageTemplateDraftResult> saveDraft(@Valid @RequestBody SavePageRequest request,
                                                             HttpServletRequest httpRequest) {
+        if (request.getSchema() != null && request.getSchema().length() > 500_000) {
+            throw new com.feige.common.exception.BusinessException(com.feige.common.result.ErrorCode.VALIDATION_ERROR, "页面配置过大，请限制在500KB以内");
+        }
+        if (request.getSchema() != null && !request.getSchema().isEmpty()) {
+            request.setSchema(sanitizeJsonString(request.getSchema()));
+        }
         Integer schoolId = schoolId(httpRequest);
         PageTemplateDraftResult result = pageTemplateService.saveDraft(new PageTemplateDraftCommand(
                 request.getId(), request.getPageName(), request.getPageKey(), request.getPageType(), schoolId,
@@ -234,14 +244,12 @@ public class PageBuilderController {
      * 修复Bug#125: 递归清洗JSON中的字符串值，防止XSS
      * 解析JSON后遍历所有字符串值，用Jsoup.clean做HTML白名单过滤，不破坏JSON结构
      */
-    private static final com.fasterxml.jackson.databind.ObjectMapper JSON_MAPPER = new com.fasterxml.jackson.databind.ObjectMapper();
-
     @SuppressWarnings("unchecked")
     private String sanitizeJsonString(String json) {
         try {
-            Object parsed = JSON_MAPPER.readValue(json, Object.class);
+            Object parsed = objectMapper.readValue(json, Object.class);
             Object sanitized = sanitizeObject(parsed);
-            return JSON_MAPPER.writeValueAsString(sanitized);
+            return objectMapper.writeValueAsString(sanitized);
         } catch (Exception e) {
             // Malformed schema must never be persisted. Regex cleanup cannot
             // preserve JSON structure and would make a broken draft publishable.

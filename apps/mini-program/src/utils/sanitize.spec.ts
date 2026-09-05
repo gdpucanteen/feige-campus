@@ -32,11 +32,18 @@ describe('sanitizeHtml', () => {
   })
 
   // ============ 危险标签移除 ============
-  it('<script> 标签被替换为 span', () => {
+  it('<script> 标签及内容被移除', () => {
     const result = sanitizeHtml('<script>alert(1)</script>')
     expect(result).not.toContain('<script')
     expect(result).not.toContain('</script')
-    expect(result).toContain('span')
+    expect(result).not.toContain('alert(1)')
+  })
+
+  it('危险标签及其内容都会被移除', () => {
+    const result = sanitizeHtml('<p>safe</p><script>document.cookie</script><iframe>secret</iframe>')
+    expect(result).toContain('safe')
+    expect(result).not.toContain('document.cookie')
+    expect(result).not.toContain('secret')
   })
 
   it('<iframe> 标签被替换为 span', () => {
@@ -152,6 +159,20 @@ describe('sanitizeHtml', () => {
     expect(result).not.toContain('@import')
   })
 
+  it('HTML 实体编码的 javascript 协议也会被拦截', () => {
+    const result = sanitizeHtml('<a href="&#106;&#97;vascript:alert(1)">click</a>')
+    expect(result).toContain('href="#"')
+  })
+
+  it('超范围数值实体不会让清洗器抛异常', () => {
+    expect(() => sanitizeHtml('<a href="&#99999999;">link</a>')).not.toThrow()
+  })
+
+  it('未加引号的事件属性也会被移除', () => {
+    const result = sanitizeHtml('<img src=x onerror=alert(1)>')
+    expect(result.toLowerCase()).not.toContain('onerror')
+  })
+
   // ============ 组合攻击 ============
   it('嵌套攻击: script + onclick + javascript:', () => {
     const html = '<div onclick="alert(1)"><script>document.cookie</script><a href="javascript:alert(2)">x</a></div>'
@@ -188,5 +209,18 @@ describe('sanitizeHtml', () => {
   it('安全样式保留', () => {
     const html = '<div style="color:#fff;font-size:14px">text</div>'
     expect(sanitizeHtml(html)).toBe(html)
+  })
+
+  it('removes style and inert-looking executable containers with their contents', () => {
+    const result = sanitizeHtml('<p>safe</p><style>@import url(evil.css)</style><noscript>secret</noscript><template>payload</template>')
+    expect(result).toContain('safe')
+    expect(result).not.toContain('@import')
+    expect(result).not.toContain('secret')
+    expect(result).not.toContain('payload')
+  })
+
+  it('removes dangerous CSS from unquoted style attributes', () => {
+    const result = sanitizeHtml('<div style=background:url(javascript:alert(1))>text</div>')
+    expect(result).not.toContain('javascript:')
   })
 })

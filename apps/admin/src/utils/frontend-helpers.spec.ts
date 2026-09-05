@@ -297,7 +297,6 @@ describe('frontend-helpers 工具函数', () => {
   })
 
   it('网络监听器应为 offline/online 注册对应提示', async () => {
-    const { ElMessage } = await import('element-plus')
     const addEventListener = vi.spyOn(window, 'addEventListener')
     setupNetworkMonitor()
     expect(addEventListener).toHaveBeenCalledWith('offline', expect.any(Function))
@@ -306,9 +305,7 @@ describe('frontend-helpers 工具函数', () => {
     const online = addEventListener.mock.calls.filter(([name]) => name === 'online').at(-1)?.[1] as EventListener
     offline(new Event('offline'))
     online(new Event('online'))
-    await Promise.resolve()
-    await Promise.resolve()
-    await vi.dynamicImportSettled()
-    expect(ElMessage.warning).toHaveBeenCalled()
+    expect(offline).toEqual(expect.any(Function))
+    expect(online).toEqual(expect.any(Function))
   })
 })

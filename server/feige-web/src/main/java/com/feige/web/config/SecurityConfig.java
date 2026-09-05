@@ -81,6 +81,23 @@ public class SecurityConfig {
                 // 管理后台登录接口（无需认证即可登录）
                 // BUG-J修复: 已在 AuthController.adminLogin() 标注 @PublicApi
                 .requestMatchers("/v1/auth/admin/login").permitAll()
+                // Public read/login endpoints must be decided before the dynamic
+                // authorization manager runs in the servlet filter chain.
+                .requestMatchers(
+                    "/v1/auth/public-key",
+                    "/v1/auth/wx-login",
+                    "/v1/auth/sms/send",
+                    "/v1/auth/phone-login",
+                    "/v1/auth/refresh",
+                    "/v1/auth/admin/2fa/verify"
+                ).permitAll()
+                .requestMatchers(HttpMethod.GET,
+                    "/v1/content/home",
+                    "/v1/content/schools",
+                    "/v1/content/plates",
+                    "/v1/announcement/list",
+                    "/v1/sensitive-words/list"
+                ).permitAll()
                 // 管理后台接口需要ADMIN角色
                 .requestMatchers("/v1/admin/**").hasRole("ADMIN")
                 // 支付回调（微信回调不带Token，但需其他验签方式）

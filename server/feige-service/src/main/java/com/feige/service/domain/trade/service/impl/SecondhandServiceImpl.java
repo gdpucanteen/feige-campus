@@ -256,8 +256,10 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
      */
     private void validateStatusTransition(int from, int to) {
         // 验证目标状态合法
-        SecondhandStatus targetStatus = SecondhandStatus.fromCode(to);
-        if (targetStatus.getCode() != to) {
+        SecondhandStatus targetStatus;
+        try {
+            targetStatus = SecondhandStatus.fromCode(to);
+        } catch (IllegalArgumentException exception) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "无效的状态码: " + to);
         }
 

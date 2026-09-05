@@ -25,7 +25,7 @@
 import { ref, onMounted, computed } from 'vue'
 import Taro from '@tarojs/taro'
 import { partyApi } from '@/services/api'
-import { getWrapperStyle } from './composables'
+import { getWrapperStyle, toPositiveInt } from './composables'
 
 interface PartyItem {
   id?: string
@@ -53,7 +53,7 @@ const goDetail = (id?: string) => {
 
 onMounted(async () => {
   try {
-    const res = await partyApi.list({ page: 1, pageSize: p.value.pageSize as number || 10 })
+    const res = await partyApi.list({ page: 1, pageSize: toPositiveInt(p.value.pageSize, 10, 100) })
     list.value = ((res as { list?: PartyItem[] })?.list) || []
   } catch {
     list.value = []

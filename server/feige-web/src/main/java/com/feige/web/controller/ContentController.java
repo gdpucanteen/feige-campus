@@ -21,6 +21,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import com.feige.web.security.RateLimit;
+import com.feige.web.security.PublicApi;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
@@ -89,6 +90,7 @@ public class ContentController {
 
     @Operation(summary = "获取首页帖子列表")
     @GetMapping("/home")
+    @PublicApi
     @RateLimit(key = "ip", limit = 60, window = 60, name = "home-content")
     public CommonResult<PageResult<Content>> getHomeContents(
             @RequestParam(defaultValue = "1") int page,
@@ -367,6 +369,7 @@ public class ContentController {
     // ============ 学校相关 ============
     @Operation(summary = "获取学校列表")
     @GetMapping("/schools")
+    @PublicApi
     public CommonResult<List<School>> getSchoolList(@RequestParam(required = false) String appId) {
         return CommonResult.ok(schoolService.getSchoolList(appId));
     }
@@ -383,6 +386,7 @@ public class ContentController {
     // ============ 板块相关 ============
     @Operation(summary = "获取板块列表")
     @GetMapping("/plates")
+    @PublicApi
     public CommonResult<List<Plate>> getPlateList(
             @RequestParam(defaultValue = "0") int cateId,
             HttpServletRequest request

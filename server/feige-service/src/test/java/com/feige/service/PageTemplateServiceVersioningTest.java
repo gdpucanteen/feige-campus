@@ -24,6 +24,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
@@ -74,6 +75,35 @@ class PageTemplateServiceVersioningTest {
         assertEquals(101L, result.revision().getId());
         assertEquals(1, result.revision().getRevisionNo());
         verify(revisionMapper).insert(any(PageTemplateRevision.class));
+    }
+
+    @Test
+    void saveDraft_normalizesLegacyComponentsObject() {
+        PageTemplate page = new PageTemplate().setId(1L).setVersion(0).setSchoolId(7).setPageName("Home").setPageKey("home");
+        when(pageTemplateMapper.selectById(1L)).thenReturn(page);
+        when(revisionMapper.selectList(any())).thenReturn(List.of());
+        doAnswer(invocation -> {
+            PageTemplateRevision revision = invocation.getArgument(0);
+            revision.setId(102L);
+            return 1;
+        }).when(revisionMapper).insert(any(PageTemplateRevision.class));
+        when(pageTemplateMapper.update(any(), any())).thenReturn(1);
+
+        var result = service.saveDraft(new PageTemplateDraftCommand(
+                1L, "Home", "home", 0, 7,
+                "{\"version\":1,\"components\":[{\"id\":\"legacy\",\"type\":\"text\",\"props\":{}}]}",
+                0, "m-2", "admin"));
+
+        assertTrue(result.revision().getSchema().contains("\"blocks\""));
+        assertTrue(result.revision().getSchema().contains("\"schemaVersion\":1"));
+    }
+
+    @Test
+    void saveDraft_rejectsInsecureAssetProtocol() {
+        assertThrows(BusinessException.class, () -> service.saveDraft(new PageTemplateDraftCommand(
+                1L, "Home", "home", 0, 7,
+                "{\"schemaVersion\":1,\"blocks\":[{\"id\":\"image\",\"type\":\"image\",\"props\":{\"src\":\"http://evil.example/image.png\"}}]}",
+                0, "m-3", "admin")));
     }
 
     @Test

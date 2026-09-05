@@ -26,13 +26,16 @@
 import { ref, onMounted, computed } from 'vue'
 import Taro from '@tarojs/taro'
 import { userApi } from '@/services/api'
-import { getWrapperStyle } from './composables'
+import { getWrapperStyle, toNumber } from './composables'
 
 const props = defineProps<{ block: { id: string; type: string; props: Record<string, unknown> }; props: Record<string, unknown> }>()
 const p = computed(() => props.props || props.block?.props || {})
 
-const continuousDays = ref(p.value.continuousDays as number || 0)
-const totalDays = computed(() => p.value.totalDays as number || 7)
+const continuousDays = ref(Math.max(0, toNumber(p.value.continuousDays, 0)))
+const totalDays = computed(() => {
+  const configured = toNumber(p.value.totalDays, 7)
+  return configured > 0 ? Math.floor(configured) : 7
+})
 const signedToday = ref(false)
 
 const handleSignIn = async () => {
@@ -49,8 +52,8 @@ const handleSignIn = async () => {
 onMounted(async () => {
   try {
     const res = await userApi.getCheckinStatus()
-    const data = res as { streak?: number; checkedToday?: boolean }
-    if (data.streak !== undefined) continuousDays.value = data.streak
+    const data = res as { streak?: unknown; checkedToday?: boolean }
+    if (data.streak !== undefined) continuousDays.value = Math.max(0, toNumber(data.streak, continuousDays.value))
     if (data.checkedToday !== undefined) signedToday.value = data.checkedToday
   } catch {
     // 静默失败

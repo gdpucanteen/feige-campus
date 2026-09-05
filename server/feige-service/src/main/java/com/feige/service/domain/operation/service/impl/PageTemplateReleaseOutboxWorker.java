@@ -30,6 +30,8 @@ public class PageTemplateReleaseOutboxWorker {
 
     private static final String PREFIX = "page:template:";
     private static final int MAX_ATTEMPTS = 8;
+    /** Lease prevents a crashed worker from leaving an event permanently stuck in PROCESSING. */
+    private static final long PROCESSING_LEASE_SECONDS = 60L;
 
     private final PageTemplateReleaseOutboxMapper outboxMapper;
     private final PageTemplateMapper pageTemplateMapper;
@@ -41,9 +43,10 @@ public class PageTemplateReleaseOutboxWorker {
     @SchedulerLock(name = "pageTemplateReleaseOutbox", lockAtMostFor = "PT30S", lockAtLeastFor = "PT1S")
     @Transactional
     public void processDueReleases() {
+        LocalDateTime now = LocalDateTime.now();
         List<PageTemplateReleaseOutbox> due = outboxMapper.selectList(new LambdaQueryWrapper<PageTemplateReleaseOutbox>()
-                .eq(PageTemplateReleaseOutbox::getState, "PENDING")
-                .le(PageTemplateReleaseOutbox::getNextAttemptAt, LocalDateTime.now())
+                .in(PageTemplateReleaseOutbox::getState, "PENDING", "PROCESSING")
+                .le(PageTemplateReleaseOutbox::getNextAttemptAt, now)
                 .orderByAsc(PageTemplateReleaseOutbox::getNextAttemptAt)
                 .last("LIMIT 20"));
         for (PageTemplateReleaseOutbox outbox : due) {
@@ -58,9 +61,17 @@ public class PageTemplateReleaseOutboxWorker {
     }
 
     private boolean claim(PageTemplateReleaseOutbox outbox) {
-        return outboxMapper.update(new UpdateWrapper<PageTemplateReleaseOutbox>()
-                .eq("id", outbox.getId()).eq("state", "PENDING")
-                .set("state", "PROCESSING").set("attempts", (outbox.getAttempts() == null ? 0 : outbox.getAttempts()) + 1)) > 0;
+        LocalDateTime now = LocalDateTime.now();
+        int attempts = (outbox.getAttempts() == null ? 0 : outbox.getAttempts()) + 1;
+        boolean claimed = outboxMapper.update(new UpdateWrapper<PageTemplateReleaseOutbox>()
+                .eq("id", outbox.getId())
+                .in("state", "PENDING", "PROCESSING")
+                .le("next_attempt_at", now)
+                .set("state", "PROCESSING")
+                .set("attempts", attempts)
+                .set("next_attempt_at", now.plusSeconds(PROCESSING_LEASE_SECONDS))) > 0;
+        if (claimed) outbox.setAttempts(attempts).setState("PROCESSING");
+        return claimed;
     }
 
     private void refreshCache(PageTemplateReleaseOutbox outbox) throws Exception {
@@ -82,7 +93,8 @@ public class PageTemplateReleaseOutboxWorker {
 
     private void markSucceeded(PageTemplateReleaseOutbox outbox) {
         outboxMapper.update(new UpdateWrapper<PageTemplateReleaseOutbox>().eq("id", outbox.getId())
-                .eq("state", "PROCESSING").set("state", "SUCCEEDED").set("processed_at", LocalDateTime.now()));
+                .eq("state", "PROCESSING").set("state", "SUCCEEDED")
+                .set("next_attempt_at", null).set("processed_at", LocalDateTime.now()));
     }
 
     private void markFailedOrRetry(PageTemplateReleaseOutbox outbox, Exception error) {

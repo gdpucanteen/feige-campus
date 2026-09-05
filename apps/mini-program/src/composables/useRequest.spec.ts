@@ -19,7 +19,7 @@ vi.mock('vue', async () => {
 })
 
 import Taro from '@tarojs/taro'
-import { useRequest } from './useRequest'
+import { useRequest, usePagination } from './useRequest'
 
 describe('useRequest', () => {
   beforeEach(() => {
@@ -119,5 +119,63 @@ describe('useRequest', () => {
     expect(data.value).toBe('initial')
     expect(loading.value).toBe(false)
     expect(error.value).toBeNull()
+  })
+})
+
+describe('usePagination (useRequest module)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('supports refresh and derives hasMore when the API omits it', async () => {
+    const fn = vi.fn()
+      .mockResolvedValueOnce({ list: ['first'], total: 2 })
+      .mockResolvedValueOnce({ list: ['second'], total: 2 })
+    const pagination = usePagination(fn, { pageSize: 1, immediate: false })
+
+    await pagination.refresh()
+    expect(fn).toHaveBeenCalledWith({ page: 1, pageSize: 1 })
+    expect(pagination.list.value).toEqual(['first'])
+    expect(pagination.hasMore.value).toBe(true)
+    expect(pagination.page.value).toBe(2)
+
+    await pagination.loadMore()
+    expect(fn).toHaveBeenCalledWith({ page: 2, pageSize: 1 })
+    expect(pagination.list.value).toEqual(['first', 'second'])
+    expect(pagination.hasMore.value).toBe(false)
+  })
+
+  it('does not request when already loading or when there are no more results', async () => {
+    let resolve: ((value: { list: number[]; total: number; hasMore: boolean }) => void) | undefined
+    const fn = vi.fn(() => new Promise<{ list: number[]; total: number; hasMore: boolean }>(r => { resolve = r }))
+    const pagination = usePagination(fn, { immediate: false })
+
+    const first = pagination.loadMore()
+    const second = pagination.loadMore()
+    expect(fn).toHaveBeenCalledTimes(1)
+    resolve?.({ list: [1], total: 1, hasMore: false })
+    await Promise.all([first, second])
+    await pagination.loadMore()
+    expect(fn).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows a fallback toast and clears loading after a failed page request', async () => {
+    const fn = vi.fn().mockRejectedValue({ message: '' })
+    const pagination = usePagination(fn, { immediate: false })
+
+    await pagination.loadMore()
+
+    expect(Taro.showToast).toHaveBeenCalledWith({ title: '加载失败', icon: 'none' })
+    expect(pagination.loading.value).toBe(false)
+    expect(pagination.page.value).toBe(1)
+  })
+
+  it('runs the first page immediately when requested', async () => {
+    const fn = vi.fn().mockResolvedValue({ list: ['ready'], total: 1, hasMore: false })
+    const pagination = usePagination(fn, { pageSize: 3, immediate: true })
+
+    await vi.waitFor(() => expect(fn).toHaveBeenCalledWith({ page: 1, pageSize: 3 }))
+    await vi.waitFor(() => expect(pagination.list.value).toEqual(['ready']))
+    expect(pagination.hasMore.value).toBe(false)
   })
 })

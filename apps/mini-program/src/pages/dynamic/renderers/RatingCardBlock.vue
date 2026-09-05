@@ -26,7 +26,7 @@ import { ref, onMounted, computed } from 'vue'
 import Taro from '@tarojs/taro'
 import { ratingApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
-import { getWrapperStyle } from './composables'
+import { getWrapperStyle, toPositiveInt } from './composables'
 
 interface RatingItem {
   id?: string
@@ -66,8 +66,9 @@ onMounted(async () => {
     if (p.value.categoryId) params.categoryId = Number(p.value.categoryId)
     const res = await ratingApi.objectList(params as { schoolId: number; categoryId?: number; keyword?: string })
     list.value = normalizeRatingItems(res)
-    if (list.value.length > (p.value.pageSize as number || 10)) {
-      list.value = list.value.slice(0, p.value.pageSize as number || 10)
+    const pageSize = toPositiveInt(p.value.pageSize, 10, 100)
+    if (list.value.length > pageSize) {
+      list.value = list.value.slice(0, pageSize)
     }
   } catch {
     list.value = []

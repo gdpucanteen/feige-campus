@@ -1,6 +1,6 @@
 <template>
   <view :style="getWrapperStyle(p)">
-    <view class="secondhand-list" :style="{ gridTemplateColumns: `repeat(${p.columns || 2}, 1fr)` }">
+    <view class="secondhand-list" :style="{ gridTemplateColumns: `repeat(${toPositiveInt(p.columns, 2, 6)}, 1fr)` }">
       <view
         v-for="item in list"
         :key="item.id || item.secondHandId"
@@ -30,7 +30,7 @@
 import { ref, onMounted, computed } from 'vue'
 import Taro from '@tarojs/taro'
 import { secondhandApi } from '@/services/api'
-import { getWrapperStyle } from './composables'
+import { getWrapperStyle, toPositiveInt } from './composables'
 
 interface SecondhandItem {
   id?: string
@@ -56,7 +56,7 @@ const goDetail = (id?: string) => {
 
 onMounted(async () => {
   try {
-    const res = await secondhandApi.list({ page: 1, size: p.value.pageSize as number || 10 })
+    const res = await secondhandApi.list({ page: 1, size: toPositiveInt(p.value.pageSize, 10, 100) })
     list.value = ((res as { list?: SecondhandItem[] })?.list) || []
   } catch {
     list.value = []

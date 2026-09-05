@@ -7,6 +7,7 @@ vi.mock('@/api', () => ({
   default: { oss: { uploadImage: vi.fn().mockResolvedValue('https://cdn.example.com/test.png') } },
 }))
 vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() } }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 vi.mock('@element-plus/icons-vue', () => createIconMock())
 // Bug #12 修复: mock validateImageFile 返回 valid
 vi.mock('@/utils/frontend-helpers', () => ({

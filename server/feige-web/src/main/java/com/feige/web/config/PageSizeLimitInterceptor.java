@@ -1,33 +1,29 @@
 package com.feige.web.config;
 
-import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
-import com.baomidou.mybatisplus.core.metadata.TableInfo;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.feige.common.constant.CommonConstants;
-import net.sf.jsqlparser.parser.JSqlParser;
 import org.apache.ibatis.executor.Executor;
-import org.apache.ibatis.mapping.BoundSql;
 import org.apache.ibatis.mapping.MappedStatement;
+import org.apache.ibatis.plugin.Intercepts;
+import org.apache.ibatis.plugin.Interceptor;
+import org.apache.ibatis.plugin.Invocation;
+import org.apache.ibatis.plugin.Signature;
 import org.apache.ibatis.session.ResultHandler;
 import org.apache.ibatis.session.RowBounds;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
-import org.apache.ibatis.plugin.*;
 
-import java.sql.Statement;
-import java.util.Properties;
+import java.util.Map;
 
 /**
- * 全局分页上限拦截器 — 在 MyBatis 执行前自动限制 pageSize
- * 防止恶意请求 pageSize=999999 导致内存溢出
- * 
- * 使用 MyBatis Interceptor 而非逐个Controller修改，一劳永逸
+ * Enforces pagination bounds before MyBatis executes a query.
+ * MyBatis-Plus carries Page as the mapper parameter, not RowBounds.
  */
 @Component
 @Intercepts({
-    @Signature(type = Executor.class, method = "query",
-        args = {MappedStatement.class, Object.class, RowBounds.class, ResultHandler.class})
+        @Signature(type = Executor.class, method = "query",
+                args = {MappedStatement.class, Object.class, RowBounds.class, ResultHandler.class})
 })
 public class PageSizeLimitInterceptor implements Interceptor {
 
@@ -35,23 +31,33 @@ public class PageSizeLimitInterceptor implements Interceptor {
 
     @Override
     public Object intercept(Invocation invocation) throws Throwable {
-        // 获取参数中的 RowBounds
         Object[] args = invocation.getArgs();
-        Object rowBoundsObj = args[2];
-        
-        // 如果是 MyBatis-Plus 的 Page 对象（通过 RowBounds 传入）
-        if (rowBoundsObj instanceof Page) {
-            Page<?> page = (Page<?>) rowBoundsObj;
+        IPage<?> page = findPage(args.length > 1 ? args[1] : null);
+        if (page == null && args.length > 2 && args[2] instanceof IPage<?> rowBoundsPage) {
+            page = rowBoundsPage;
+        }
+        if (page != null) {
             long size = page.getSize();
             if (size > CommonConstants.MAX_PAGE_SIZE) {
                 page.setSize(CommonConstants.MAX_PAGE_SIZE);
                 log.warn("pageSize被自动限制: {} -> {}", size, CommonConstants.MAX_PAGE_SIZE);
+            } else if (size < 1) {
+                page.setSize(CommonConstants.DEFAULT_PAGE_SIZE);
             }
             if (page.getCurrent() < 1) {
                 page.setCurrent(CommonConstants.DEFAULT_PAGE);
             }
         }
-        
         return invocation.proceed();
+    }
+
+    private IPage<?> findPage(Object parameter) {
+        if (parameter instanceof IPage<?> page) return page;
+        if (parameter instanceof Map<?, ?> map) {
+            for (Object value : map.values()) {
+                if (value instanceof IPage<?> page) return page;
+            }
+        }
+        return null;
     }
 }

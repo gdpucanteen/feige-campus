@@ -3,9 +3,9 @@
     <!-- 横条形 -->
     <view v-if="p.variant === 'horizontal'" style="display: flex; align-items: center; justify-content: space-between">
       <view style="display: flex; align-items: center">
-        <text :style="{ fontSize: (p.iconSize || 28) * 2 + 'rpx', marginRight: '16rpx' }">{{ p.weatherIcon || '☀️' }}</text>
+        <text :style="{ fontSize: (toNumber(p.iconSize, 28)) * 2 + 'rpx', marginRight: '16rpx' }">{{ p.weatherIcon || '☀️' }}</text>
         <view>
-          <text :style="{ fontSize: (p.tempFontSize || 32) * 2 + 'rpx', fontWeight: '700', color: p.tempColor, lineHeight: 1 }">{{ p.temp }}°</text>
+          <text :style="{ fontSize: (toNumber(p.tempFontSize, 32)) * 2 + 'rpx', fontWeight: '700', color: p.tempColor, lineHeight: 1 }">{{ p.temp }}°</text>
           <text style="font-size: 26rpx; color: #666; display: block; margin-top: 4rpx">{{ p.city }} · {{ p.weatherDesc }}</text>
         </view>
       </view>
@@ -16,8 +16,8 @@
     </view>
     <!-- 方形 -->
     <view v-else-if="p.variant === 'square'" style="display: flex; flex-direction: column; alignItems: center; text-align: center">
-      <text :style="{ fontSize: (p.iconSize || 28) * 2 + 'rpx' }">{{ p.weatherIcon || '☀️' }}</text>
-      <text :style="{ fontSize: (p.tempFontSize || 32) * 2 + 'rpx', fontWeight: '700', color: p.tempColor, lineHeight: 1.2 }">{{ p.temp }}°</text>
+      <text :style="{ fontSize: (toNumber(p.iconSize, 28)) * 2 + 'rpx' }">{{ p.weatherIcon || '☀️' }}</text>
+      <text :style="{ fontSize: (toNumber(p.tempFontSize, 32)) * 2 + 'rpx', fontWeight: '700', color: p.tempColor, lineHeight: 1.2 }">{{ p.temp }}°</text>
       <text style="font-size: 26rpx; color: #666; margin-top: 8rpx">{{ p.city }}</text>
       <text style="font-size: 24rpx; color: #999; margin-top: 4rpx">{{ p.weatherDesc }}</text>
       <view v-if="p.showHumidity || p.showWind" style="display: flex; margin-top: 12rpx">
@@ -27,8 +27,8 @@
     </view>
     <!-- 紧凑型 -->
     <view v-else-if="p.variant === 'compact'" style="display: flex; align-items: center">
-      <text :style="{ fontSize: (p.iconSize || 28) * 2 + 'rpx', marginRight: '8rpx' }">{{ p.weatherIcon || '☀️' }}</text>
-      <text :style="{ fontSize: (p.tempFontSize || 32) * 2 + 'rpx', fontWeight: '700', color: p.tempColor, marginRight: '12rpx' }">{{ p.temp }}°</text>
+      <text :style="{ fontSize: (toNumber(p.iconSize, 28)) * 2 + 'rpx', marginRight: '8rpx' }">{{ p.weatherIcon || '☀️' }}</text>
+      <text :style="{ fontSize: (toNumber(p.tempFontSize, 32)) * 2 + 'rpx', fontWeight: '700', color: p.tempColor, marginRight: '12rpx' }">{{ p.temp }}°</text>
       <text style="font-size: 26rpx; color: #999">{{ p.city }} {{ p.weatherDesc }}</text>
     </view>
     <!-- 玻璃拟态 / 详细型 -->
@@ -38,10 +38,10 @@
         <view style="display: flex; align-items: flex-start; justify-content: space-between">
           <view>
             <text style="font-size: 28rpx; color: rgba(255,255,255,0.9)">{{ p.city }}</text>
-            <text :style="{ fontSize: (p.tempFontSize || 32) * 2 + 'rpx', fontWeight: '700', color: '#fff', lineHeight: 1.2, display: 'block' }">{{ p.temp }}°</text>
+            <text :style="{ fontSize: (toNumber(p.tempFontSize, 32)) * 2 + 'rpx', fontWeight: '700', color: '#fff', lineHeight: 1.2, display: 'block' }">{{ p.temp }}°</text>
             <text style="font-size: 26rpx; color: rgba(255,255,255,0.8)">{{ p.weatherDesc }}</text>
           </view>
-          <text :style="{ fontSize: (p.iconSize || 28) * 2 + 'rpx' }">{{ p.weatherIcon || '☀️' }}</text>
+          <text :style="{ fontSize: (toNumber(p.iconSize, 28)) * 2 + 'rpx' }">{{ p.weatherIcon || '☀️' }}</text>
         </view>
         <view v-if="p.variant === 'detailed' && (p.showHumidity || p.showWind)" style="display: flex; margin-top: 32rpx; padding-top: 24rpx; border-top: 1rpx solid rgba(255,255,255,0.15)">
           <view v-if="p.showHumidity" style="display: flex; flex-direction: column; alignItems: center; flex: 1">
@@ -65,7 +65,7 @@
 </template>
 
 <script setup lang="ts">
-import { getWeatherStyle } from './composables'
+import { getWeatherStyle , toNumber } from './composables'
 import { computed } from 'vue'
 
 interface WeatherBlockData {
