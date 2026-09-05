@@ -335,10 +335,12 @@ class ContentControllerTest {
     @Test
     @DisplayName("获取学校列表-正常应返回列表")
     void testGetSchoolList_success() {
-        when(schoolService.getSchoolList("wxAppId")).thenReturn(List.of(new School()));
+        School school = new School().setAppSecret("super-secret");
+        when(schoolService.getSchoolList("wxAppId")).thenReturn(List.of(school));
         CommonResult<List<School>> result = controller.getSchoolList("wxAppId");
         assertEquals(200, result.getCode());
         assertEquals(1, result.getData().size());
+        assertNull(result.getData().get(0).getAppSecret(), "public school responses must never expose appSecret");
     }
 
     @Test

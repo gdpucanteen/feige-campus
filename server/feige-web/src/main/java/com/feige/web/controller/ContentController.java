@@ -17,6 +17,7 @@ import com.feige.web.dto.content.ContentPublishDTO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import com.feige.web.util.RequestAttributes;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -82,7 +83,8 @@ public class ContentController {
         // C1修复: schoolId 从JWT令牌获取并强制覆盖，防止跨校发帖
         Object schoolIdObj = request.getAttribute("schoolId");
         if (schoolIdObj != null) {
-            content.setSchoolId(((Number) schoolIdObj).intValue());
+            Integer schoolId = RequestAttributes.schoolIdInt(schoolIdObj);
+            if (schoolId != null) content.setSchoolId(schoolId);
         }
         Content result = contentService.publishContent(content);
         return CommonResult.ok(result, "发帖成功");
@@ -103,7 +105,7 @@ public class ContentController {
     ) {
         // DATA-002/PERF-005: schoolId 从 JWT 获取，移除客户端参数
         Object jwtSchoolId = request.getAttribute("schoolId");
-        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
 
         // P1-7: 关注流需要从 JWT 获取 userId
         String jwtUserId = (String) request.getAttribute("userId");
@@ -173,7 +175,7 @@ public class ContentController {
     ) {
         // DATA-002/PERF-005: schoolId 从 JWT 获取，移除客户端参数
         Object jwtSchoolId = request.getAttribute("schoolId");
-        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
         var p = contentService.getHistoryContents(page, pageSize, schoolId, requestType, contentType, duration, userId);
         return CommonResult.ok(PageResult.from(p));
     }
@@ -194,7 +196,7 @@ public class ContentController {
         }
         // DATA-002/PERF-005: schoolId 从 JWT 获取，移除客户端参数
         Object jwtSchoolId = request.getAttribute("schoolId");
-        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
         var p = contentService.searchContents(page, pageSize, schoolId, keyword, contentType, userId);
         return CommonResult.ok(PageResult.from(p));
     }
@@ -210,7 +212,7 @@ public class ContentController {
     ) {
         // SVC-CONTENT-CTRL-02 修复: schoolId 从 JWT 强制获取，防止 schoolId=-1 绕过跨校校验
         Object jwtSchoolId = request.getAttribute("schoolId");
-        int resolvedSchoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        int resolvedSchoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
         // 如果客户端传入了 schoolId，校验与 JWT 一致性
         if (schoolId != null && schoolId > 0 && schoolId != resolvedSchoolId) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
@@ -284,7 +286,7 @@ public class ContentController {
         }
         // DATA-002/PERF-005: schoolId 从 JWT 获取，移除客户端参数
         Object jwtSchoolId = request.getAttribute("schoolId");
-        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
 
         // P0修复: 热帖逻辑下沉到HotPostService
         Content content = hotPostService.getHotPost(schoolId, userId);
@@ -313,7 +315,7 @@ public class ContentController {
             HttpServletRequest request
     ) {
         Object jwtSchoolId = request.getAttribute("schoolId");
-        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
         return CommonResult.ok(contentService.getTopContents(schoolId, plateId));
     }
 
@@ -327,7 +329,7 @@ public class ContentController {
             HttpServletRequest request
     ) {
         Object jwtSchoolId = request.getAttribute("schoolId");
-        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
         var p = contentService.searchByTopicTag(page, pageSize, schoolId, tag);
         return CommonResult.ok(PageResult.from(p));
     }
@@ -339,7 +341,7 @@ public class ContentController {
             HttpServletRequest request
     ) {
         Object jwtSchoolId = request.getAttribute("schoolId");
-        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
 
         // J2: Redis 缓存热门话题（5分钟过期）
         String cacheKey = "content:hot-topics:" + schoolId + ":" + limit;
@@ -371,7 +373,9 @@ public class ContentController {
     @GetMapping("/schools")
     @PublicApi
     public CommonResult<List<School>> getSchoolList(@RequestParam(required = false) String appId) {
-        return CommonResult.ok(schoolService.getSchoolList(appId));
+        List<School> schools = schoolService.getSchoolList(appId);
+        if (schools != null) schools.forEach(school -> school.setAppSecret(null));
+        return CommonResult.ok(schools);
     }
 
     @Operation(summary = "搜索学校")
@@ -380,7 +384,9 @@ public class ContentController {
             @RequestParam(required = false) String appId,
             @RequestParam String keyword
     ) {
-        return CommonResult.ok(schoolService.searchSchool(appId, keyword));
+        List<School> schools = schoolService.searchSchool(appId, keyword);
+        if (schools != null) schools.forEach(school -> school.setAppSecret(null));
+        return CommonResult.ok(schools);
     }
 
     // ============ 板块相关 ============
@@ -393,7 +399,7 @@ public class ContentController {
     ) {
         // SEC修复: schoolId 从 JWT 获取，防止跨校数据访问
         Object jwtSchoolId = request.getAttribute("schoolId");
-        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
         return CommonResult.ok(plateService.getPlateList(schoolId, cateId));
     }
 
@@ -565,7 +571,7 @@ public class ContentController {
             HttpServletRequest request) {
         // SEC修复: schoolId 从 JWT 获取，防止跨校数据访问
         Object jwtSchoolId = request.getAttribute("schoolId");
-        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
         var p = contentService.getSolvedContents(page, pageSize, schoolId);
         return CommonResult.ok(PageResult.from(p));
     }
@@ -580,7 +586,7 @@ public class ContentController {
             HttpServletRequest request) {
         // SEC修复: schoolId 从 JWT 获取，防止跨校数据访问
         Object jwtSchoolId = request.getAttribute("schoolId");
-        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
         return CommonResult.ok(contentService.getTopicDetail(tag, schoolId));
     }
 }

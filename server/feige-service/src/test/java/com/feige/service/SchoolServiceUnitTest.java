@@ -17,6 +17,7 @@ import org.mockito.quality.Strictness;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -153,6 +154,37 @@ class SchoolServiceUnitTest extends MybatisPlusTestBase {
         assertNotNull(result);
     }
 
+    @Test
+    @DisplayName("公共学校列表不应解密并缓存 appSecret")
+    void getSchoolList_keepsStoredSecretOutOfPublicCache() {
+        School stored = new School().setAppSecret("ENC:stored-ciphertext");
+        when(schoolMapper.selectList(any(Wrapper.class))).thenReturn(List.of(stored));
+
+        List<School> result = schoolService.getSchoolList(null);
+
+        assertEquals("ENC:stored-ciphertext", result.get(0).getAppSecret());
+    }
+
+    @Test
+    @DisplayName("公开学校列表仅返回正常状态")
+    void publicSchoolQueries_filterNormalState() {
+        schoolService.getSchoolList(null);
+        schoolService.searchSchool(null, null);
+
+        var captor = org.mockito.ArgumentCaptor.forClass(Wrapper.class);
+        verify(schoolMapper, times(2)).selectList(captor.capture());
+        for (Wrapper<?> wrapper : captor.getAllValues()) {
+            String sqlSegment = wrapper.getSqlSegment();
+            Map<String, Object> params = ((com.baomidou.mybatisplus.core.conditions.AbstractWrapper<?, ?, ?>) wrapper)
+                    .getParamNameValuePairs();
+            assertTrue(sqlSegment.contains("state ="), "public school query must filter by state");
+            assertTrue(params.values().stream().anyMatch(value -> "0".equals(String.valueOf(value))),
+                    "public school query must filter state=0");
+            assertFalse(params.values().stream().anyMatch(value -> "1".equals(String.valueOf(value))),
+                    "public school query must not filter disabled state=1");
+        }
+    }
+
     // ==================== searchSchool 边界场景 ====================
 
     @Test
@@ -182,5 +214,18 @@ class SchoolServiceUnitTest extends MybatisPlusTestBase {
 
         List<School> result = schoolService.searchSchool(null, "北京");
         assertEquals(2, result.size());
+    }
+
+    @Test
+    @DisplayName("updateById 接收管理端掩码时保留原密钥")
+    void updateById_maskedSecret_doesNotOverwrite() {
+        when(schoolMapper.updateById(any(School.class))).thenReturn(1);
+
+        School update = new School().setSchoolId(1).setSchoolName("新名称")
+                .setAppSecret("abcd****wxyz");
+        schoolService.updateById(update);
+
+        assertNull(update.getAppSecret());
+        verify(schoolMapper).updateById(update);
     }
 }

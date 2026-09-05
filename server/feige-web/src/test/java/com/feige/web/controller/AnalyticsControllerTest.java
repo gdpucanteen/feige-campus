@@ -50,6 +50,21 @@ class AnalyticsControllerTest {
     }
 
     @Test
+    @DisplayName("埋点必须以合法 JSON 存储，而不是 Map.toString")
+    void testTrack_storesValidJson() throws Exception {
+        when(redisTemplate.opsForList()).thenReturn(listOps);
+
+        Map<String, Object> payload = new HashMap<>();
+        payload.put("events", List.of(Map.of("event", "click", "page", "home")));
+
+        analyticsController.track(payload, request);
+
+        ArgumentCaptor<String> captor = ArgumentCaptor.forClass(String.class);
+        verify(listOps).rightPush(any(String.class), captor.capture());
+        assertDoesNotThrow(() -> new com.fasterxml.jackson.databind.ObjectMapper().readTree(captor.getValue()));
+    }
+
+    @Test
     @DisplayName("边界条件 - 批量上报空事件列表")
     void testTrack_emptyEvents() {
         when(redisTemplate.opsForList()).thenReturn(listOps);

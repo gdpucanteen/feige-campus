@@ -66,4 +66,29 @@ describe('Auth Store', () => {
     expect(store.schoolId).toBe(1)
     expect(mockStorage['feige-auth']).toBeUndefined()
   })
+
+  it('retries persistence with the complete auth payload after a storage failure', async () => {
+    const { default: taro } = await import('@tarojs/taro')
+    const setStorage = vi.mocked(taro.setStorageSync)
+    setStorage.mockImplementationOnce(() => { throw new Error('quota') })
+    const { useAuthStoreInjected } = await import('./auth')
+    const store = useAuthStoreInjected()
+    store.login({
+      user: { id: 'u3', nickname: 'Retry', avatarUrl: null, gender: 0, score: 1 },
+      accessToken: 'access', refreshToken: 'refresh', schoolId: 9,
+    })
+    expect(setStorage).toHaveBeenCalledTimes(2)
+    const payload = JSON.parse(mockStorage['feige-auth'])
+    expect(payload.user.id).toBe('u3')
+    expect(payload.schoolId).toBe(9)
+  })
+
+  it('does not throw when both persistence attempts fail', async () => {
+    const { default: taro } = await import('@tarojs/taro')
+    vi.mocked(taro.setStorageSync).mockImplementation(() => { throw new Error('storage unavailable') })
+    const { useAuthStoreInjected } = await import('./auth')
+    const store = useAuthStoreInjected()
+    expect(() => store.setAccessToken('token')).not.toThrow()
+    expect(store.accessToken).toBe('token')
+  })
 })

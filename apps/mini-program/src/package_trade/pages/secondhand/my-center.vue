@@ -183,14 +183,12 @@ const handleResell = async (itemId: string) => {
 
 /** P3: 收入明细 */
 const goIncome = () => {
-  Taro.showToast({ title: t('功能开发中'), icon: 'none' })
-  // TODO: 跳转收入明细页 secondhandApi.income()
+  Taro.navigateTo({ url: '/package_trade/pages/secondhand/finance-detail?type=income' })
 }
 
 /** P3: 支出明细 */
 const goSpending = () => {
-  Taro.showToast({ title: t('功能开发中'), icon: 'none' })
-  // TODO: 跳转支出明细页 secondhandApi.spending()
+  Taro.navigateTo({ url: '/package_trade/pages/secondhand/finance-detail?type=spending' })
 }
 </script>
 

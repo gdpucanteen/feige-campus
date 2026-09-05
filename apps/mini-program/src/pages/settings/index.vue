@@ -190,7 +190,8 @@ const goMyFans = () => {
 }
 
 const openCustomerService = () => {
-  Taro.showToast({ title: t('客服功能开发中'), icon: 'none' })
+  // 反馈页是当前所有平台都支持的客服入口，避免在 H5/开发工具调用不存在的原生 API。
+  Taro.navigateTo({ url: '/package_misc/pages/feedback/index' })
 }
 
 const goRules = () => {

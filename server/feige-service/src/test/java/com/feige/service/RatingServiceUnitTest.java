@@ -325,6 +325,19 @@ class RatingServiceUnitTest extends MybatisPlusTestBase {
         }
 
         @Test
+        void objectNotFound_throwsException() {
+            UserRating rating = new UserRating();
+            rating.setObjectId(404L);
+            rating.setScore(8.0);
+            when(ratingObjectMapper.selectById(404L)).thenReturn(null);
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> ratingService.rate(rating, "user001"));
+            assertEquals(ErrorCode.NOT_FOUND.getCode(), ex.getCode());
+            verify(userRatingService, never()).save(any(UserRating.class));
+        }
+
+        @Test
         @DisplayName("已评分过(幂等校验)时抛出异常")
         void alreadyRated_throwsException() {
             UserRating rating = new UserRating();
@@ -333,6 +346,10 @@ class RatingServiceUnitTest extends MybatisPlusTestBase {
 
             UserRating existing = new UserRating();
             existing.setId(1L);
+            RatingObject object = new RatingObject();
+            object.setId(1L);
+            object.setStatus(1);
+            when(ratingObjectMapper.selectById(1L)).thenReturn(object);
             when(userRatingService.getByObjectAndUser(any(), any())).thenReturn(existing);
 
             BusinessException ex = assertThrows(BusinessException.class,
@@ -347,6 +364,12 @@ class RatingServiceUnitTest extends MybatisPlusTestBase {
             UserRating rating = new UserRating();
             rating.setObjectId(1L);
             rating.setScore(8.5);
+
+            RatingObject object = new RatingObject();
+            object.setId(1L);
+            object.setSchoolId(1);
+            object.setStatus(1);
+            when(ratingObjectMapper.selectById(1L)).thenReturn(object);
 
             when(userRatingService.getByObjectAndUser(any(), any())).thenReturn(null); // 未评过
             doNothing().when(userRatingService).save(any(UserRating.class));
@@ -376,6 +399,10 @@ class RatingServiceUnitTest extends MybatisPlusTestBase {
             UserRating rating = new UserRating();
             rating.setObjectId(1L);
             rating.setScore(8.0);
+            RatingObject object = new RatingObject();
+            object.setId(1L);
+            object.setStatus(1);
+            when(ratingObjectMapper.selectById(1L)).thenReturn(object);
 
             when(userRatingService.getByObjectAndUser(any(), any())).thenReturn(null); // 先查没有
             doThrow(new org.springframework.dao.DuplicateKeyException("Duplicate"))
@@ -393,6 +420,10 @@ class RatingServiceUnitTest extends MybatisPlusTestBase {
             UserRating rating = new UserRating();
             rating.setObjectId(1L);
             rating.setScore(8.0);
+            RatingObject object = new RatingObject();
+            object.setId(1L);
+            object.setStatus(1);
+            when(ratingObjectMapper.selectById(1L)).thenReturn(object);
 
             when(userRatingService.getByObjectAndUser(any(), any())).thenReturn(null);
             doNothing().when(userRatingService).save(any(UserRating.class));

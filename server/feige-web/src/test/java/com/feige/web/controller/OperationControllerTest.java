@@ -133,6 +133,17 @@ class OperationControllerTest {
     }
 
     @Test
+    void testGetActivityList_clampsPageSizeAndUsesJwtSchool() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(9L);
+        when(signUpService.getActivityList(eq("user001"), eq(-1), eq(-1), eq(9), eq(-1), eq(1), eq(100)))
+                .thenReturn(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>());
+        CommonResult<?> result = operationController.getActivityList(null, -1, -1, -1, -1, 1, 1000, request);
+        assertEquals(200, result.getCode());
+        verify(signUpService).getActivityList("user001", -1, -1, 9, -1, 1, 100);
+    }
+
+    @Test
     @DisplayName("正常场景 - 活动详情")
     void testGetActivityDetail_success() {
         when(signUpService.getActivityDetail("act001")).thenReturn(new SignUpActivity());
@@ -228,6 +239,23 @@ class OperationControllerTest {
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> operationController.getUserCourses(request));
         assertEquals(401, ex.getCode());
+    }
+
+    @Test
+    void testGetAdminCourses_clampsBoundsWithoutJwtSchool() {
+        when(courseTableService.pageCoursesForAdmin(1, 100, 3, "math")).thenReturn(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>());
+        CommonResult<?> result = operationController.getAdminCourses(3, "math", 0, 1000, request);
+        assertEquals(200, result.getCode());
+        verify(courseTableService).pageCoursesForAdmin(1, 100, 3, "math");
+    }
+
+    @Test
+    void testGetAdminCourses_rejectsCrossSchoolRequest() {
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> operationController.getAdminCourses(2, null, 1, 20, request));
+        assertEquals(403, ex.getCode());
+        verifyNoInteractions(courseTableService);
     }
 
     @Test

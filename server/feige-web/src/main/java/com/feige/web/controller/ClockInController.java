@@ -6,6 +6,7 @@ import com.feige.service.domain.social.entity.ClockInRecord;
 import com.feige.service.domain.social.service.ClockInService;
 import com.feige.web.security.RateLimit;
 import com.feige.common.security.SecurityUtils;
+import com.feige.web.util.RequestAttributes;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -42,6 +43,7 @@ public class ClockInController {
         String userId = (String) request.getAttribute("userId");
         // 鉴权: 仅管理员可创建
         requireAdmin(request);
+        activity.setSchoolId(requireCurrentSchoolId(request));
         return CommonResult.ok(clockInService.createActivity(activity, userId), "创建成功");
     }
 
@@ -51,6 +53,7 @@ public class ClockInController {
                                                           @Valid @RequestBody ClockInActivity activity,
                                                           HttpServletRequest request) {
         requireAdmin(request);
+        ensureActivitySchool(activityId, request);
         return CommonResult.ok(clockInService.updateActivity(activityId, activity), "更新成功");
     }
 
@@ -58,6 +61,7 @@ public class ClockInController {
     @DeleteMapping("/activity/{activityId}")
     public CommonResult<Void> deleteActivity(@PathVariable String activityId, HttpServletRequest request) {
         requireAdmin(request);
+        ensureActivitySchool(activityId, request);
         if (!clockInService.deleteActivity(activityId)) {
             return CommonResult.fail(com.feige.common.result.ErrorCode.NOT_FOUND, "打卡活动不存在");
         }
@@ -81,6 +85,9 @@ public class ClockInController {
     @GetMapping("/activity/{activityId}")
     public CommonResult<ClockInActivity> getActivityDetail(@PathVariable String activityId) {
         ClockInActivity activity = clockInService.getActivityDetail(activityId);
+        if (activity == null) {
+            return CommonResult.fail(com.feige.common.result.ErrorCode.NOT_FOUND, "鎵撳崱娲诲姩涓嶅瓨鍦?");
+        }
         Long currentSchool = SecurityUtils.getCurrentSchoolId();
         if (currentSchool != null && activity.getSchoolId() != null && activity.getSchoolId().intValue() != currentSchool.intValue()) {
             return CommonResult.fail(com.feige.common.result.ErrorCode.FORBIDDEN, "无权访问其他学校的活动");
@@ -96,6 +103,7 @@ public class ClockInController {
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         String appId = (String) request.getAttribute("appId");
+        ensureActivitySchool(activityId, request);
         // BUG-010: appId 为 null 时直接传给 PaymentService，由服务端处理默认值
         return CommonResult.ok(clockInService.payClockIn(userId, activityId, appId));
     }
@@ -106,6 +114,7 @@ public class ClockInController {
             @RequestParam String activityId,
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
+        ensureActivitySchool(activityId, request);
         boolean hasClocked = clockInService.hasClockedToday(userId, activityId);
         return CommonResult.ok(Map.of("hasClocked", hasClocked));
     }
@@ -116,6 +125,7 @@ public class ClockInController {
             @RequestParam String activityId,
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
+        ensureActivitySchool(activityId, request);
         return CommonResult.ok(clockInService.getMyRecords(userId, activityId));
     }
 
@@ -127,7 +137,30 @@ public class ClockInController {
             @RequestParam(defaultValue = "20") int pageSize,
             HttpServletRequest request) {
         requireAdmin(request);
+        ensureActivitySchool(activityId, request);
         return CommonResult.ok(clockInService.getAllRecords(activityId, page, pageSize));
+    }
+
+    private Integer requireCurrentSchoolId(HttpServletRequest request) {
+        Integer schoolId = RequestAttributes.schoolIdInt(request.getAttribute("schoolId"));
+        if (schoolId == null || schoolId <= 0) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.VALIDATION_ERROR, "无法获取学校信息，请重新登录");
+        }
+        return schoolId;
+    }
+
+    private void ensureActivitySchool(String activityId, HttpServletRequest request) {
+        ClockInActivity activity = clockInService.getActivityDetail(activityId);
+        if (activity == null) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.NOT_FOUND, "打卡活动不存在");
+        }
+        Integer currentSchoolId = requireCurrentSchoolId(request);
+        if (activity.getSchoolId() == null || !currentSchoolId.equals(activity.getSchoolId().intValue())) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.FORBIDDEN, "无权访问其他学校的打卡活动");
+        }
     }
 
     private void requireAdmin(HttpServletRequest request) {

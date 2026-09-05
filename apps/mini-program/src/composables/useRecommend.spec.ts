@@ -24,7 +24,7 @@ import { useRecommend } from './useRecommend'
 
 describe('useRecommend', () => {
   beforeEach(() => {
-    vi.clearAllMocks()
+    vi.resetAllMocks()
     mockGetStorageSync.mockReturnValue(null)
   })
 
@@ -154,6 +154,46 @@ describe('useRecommend', () => {
       const { clearInterest } = useRecommend()
       clearInterest()
       expect(mockRemoveStorageSync).toHaveBeenCalledWith('feige_user_interest')
+    })
+    it('storage 删除失败时仍不抛出异常', () => {
+      mockRemoveStorageSync.mockImplementation(() => { throw new Error('storage unavailable') })
+      const { clearInterest } = useRecommend()
+      expect(() => clearInterest()).not.toThrow()
+    })
+  })
+
+  describe('edge cases', () => {
+    it('storage 读取或写入失败时仍不抛出异常', () => {
+      mockGetStorageSync.mockImplementation(() => { throw new Error('storage unavailable') })
+      const { trackInterest } = useRecommend()
+      expect(() => trackInterest('like', { topicTags: 'tag' })).not.toThrow()
+      mockSetStorageSync.mockImplementation(() => { throw new Error('quota exceeded') })
+      expect(() => trackInterest('publish', { plateName: 'plate' })).not.toThrow()
+    })
+
+    it('topic 标签会去空白并限制每个维度最多保存100项', () => {
+      const initial = { plates: {}, topics: {}, authors: {}, updatedAt: 0 }
+      mockGetStorageSync.mockReturnValue(initial)
+      const { trackInterest } = useRecommend()
+      trackInterest('view', { topicTags: '  one, ,two  ' })
+      const saved = mockSetStorageSync.mock.calls[0][1]
+      expect(saved.topics).toEqual({ one: 1, two: 1 })
+      mockGetStorageSync.mockReturnValue({ ...saved, topics: Object.fromEntries(Array.from({ length: 101 }, (_, i) => [`t${i}`, i])) })
+      trackInterest('view', { topicTags: 'new' })
+      expect(Object.keys(mockSetStorageSync.mock.calls[1][1].topics)).toHaveLength(100)
+    })
+
+    it('会计算主题、作者、热度和有效/无效时间的综合得分', () => {
+      mockGetStorageSync.mockReturnValue({
+        plates: { '生活': 3 }, topics: { '旅行': 4 }, authors: { '小明': 2 }, updatedAt: Date.now(),
+      })
+      const { recommendSort } = useRecommend()
+      const list = [
+        { contentId: 'low', plateName: '其他', nickName: '其他', topicTags: '其他', createTime: 'invalid', upNum: 0, commentNum: 0 },
+        { contentId: 'high', plateName: '生活', nickName: '小明', topicTags: '旅行, ', createTime: new Date().toISOString(), upNum: 10, commentNum: 5 },
+      ]
+      const sorted = recommendSort(list)
+      expect(sorted.map(item => item.contentId)).toEqual(['high', 'low'])
     })
   })
 })

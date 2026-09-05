@@ -69,6 +69,9 @@ export function usePageEditor() {
     draftVersionId: '',
     publishedVersionId: '',
   })
+  // Server responses update pageInfo as part of a successful save/publish. The
+  // deep watcher must not interpret those bookkeeping changes as user edits.
+  let serverPageInfoUpdatePending = false
 
   // ============ 撤销/重做 ============
   const {
@@ -107,6 +110,10 @@ export function usePageEditor() {
   }, { deep: true })
 
   watch(pageInfo, () => {
+    if (serverPageInfoUpdatePending) {
+      serverPageInfoUpdatePending = false
+      return
+    }
     if (isRestoring.value) return
     hasUnsavedChanges.value = true
     if (editorState.value !== 'saving' && editorState.value !== 'publishing') editorState.value = 'dirty'
@@ -349,6 +356,7 @@ export function usePageEditor() {
     lastError.value = ''
     try {
       const result = await publishRequest(pageInfo.id)
+      serverPageInfoUpdatePending = true
       if (result && typeof result === 'object' && 'version' in result) {
         pageInfo.version = Number((result as { version: number }).version)
       }
@@ -416,10 +424,24 @@ export function usePageEditor() {
     if (!result || typeof result !== 'object') return
     const value = result as { id?: string | number; template?: PageBuilderDetail; revision?: { id?: string | number } }
     const template = value.template || (value as unknown as PageBuilderDetail)
-    if (template.id !== undefined && template.id !== null) pageInfo.id = String(template.id)
-    if (template.version !== undefined && template.version !== null) pageInfo.version = Number(template.version)
-    if (template.draftVersionId !== undefined && template.draftVersionId !== null) pageInfo.draftVersionId = String(template.draftVersionId)
-    if (value.revision?.id !== undefined && value.revision.id !== null) pageInfo.draftVersionId = String(value.revision.id)
+    let changed = false
+    if (template.id !== undefined && template.id !== null) {
+      const id = String(template.id)
+      if (pageInfo.id !== id) { pageInfo.id = id; changed = true }
+    }
+    if (template.version !== undefined && template.version !== null) {
+      const version = Number(template.version)
+      if (pageInfo.version !== version) { pageInfo.version = version; changed = true }
+    }
+    if (template.draftVersionId !== undefined && template.draftVersionId !== null) {
+      const draftVersionId = String(template.draftVersionId)
+      if (pageInfo.draftVersionId !== draftVersionId) { pageInfo.draftVersionId = draftVersionId; changed = true }
+    }
+    if (value.revision?.id !== undefined && value.revision.id !== null) {
+      const draftVersionId = String(value.revision.id)
+      if (pageInfo.draftVersionId !== draftVersionId) { pageInfo.draftVersionId = draftVersionId; changed = true }
+    }
+    if (changed) serverPageInfoUpdatePending = true
   }
 
   function handleSaveError(error: unknown, automatic = false) {

@@ -8,6 +8,7 @@ import com.feige.web.security.PublicApi;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import com.feige.web.util.RequestAttributes;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import lombok.Data;
@@ -47,7 +48,7 @@ public class AnnouncementController {
         // schoolId 从 JWT 获取，未登录时使用参数
         Object jwtSchoolId = request.getAttribute("schoolId");
         if (jwtSchoolId != null) {
-            schoolId = ((Number) jwtSchoolId).intValue();
+            schoolId = RequestAttributes.schoolIdInt(jwtSchoolId);
         }
         var p = announcementService.pagePublished(page, pageSize, schoolId, type);
         return CommonResult.ok(PageResult.from(p));

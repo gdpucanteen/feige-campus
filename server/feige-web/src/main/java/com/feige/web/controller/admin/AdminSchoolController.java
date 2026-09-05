@@ -73,6 +73,10 @@ public class AdminSchoolController {
             return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "学校名称不能为空");
         }
         // 安全修复: 保存前对 appSecret 加密（SchoolServiceImpl.save 已覆写加密逻辑）
+        // Only server-side fields may participate in an INSERT. The client must
+        // not be able to choose the primary key or audit timestamp.
+        school.setSchoolId(null);
+        school.setCreateTime(null);
         schoolService.save(school);
         // 返回时脱敏
         school.setAppSecret(maskAppSecret(school.getAppSecret()));
@@ -89,6 +93,8 @@ public class AdminSchoolController {
             return CommonResult.fail(ErrorCode.NOT_FOUND, "学校不存在");
         }
         school.setSchoolId(schoolId);
+        // The path owns identity; audit timestamps are managed by persistence.
+        school.setCreateTime(null);
         // SchoolServiceImpl.updateById 已覆写加密逻辑
         schoolService.updateById(school);
         log.info("管理员更新学校: {} -> {}", schoolId, school.getSchoolName());

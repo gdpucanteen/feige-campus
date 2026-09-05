@@ -40,6 +40,9 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
                                 String title, String description, String joinCondition,
                                 Integer minParticipants, String deadlineStr,
                                 List<Map<String, Object>> prizesData) {
+        if (schoolId == null || schoolId <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "school context is required");
+        }
         if (!StringUtils.hasText(contentId) || !StringUtils.hasText(title)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "帖子ID和标题不能为空");
         }
@@ -150,6 +153,13 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
 
     @Override
     @Transactional(rollbackFor = Exception.class)
+    public void participate(String lotteryId, String userId, Integer schoolId) {
+        ensureTenant(getById(lotteryId), schoolId);
+        participate(lotteryId, userId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> drawLottery(String lotteryId, String userId) {
         // Bug#81修复: 先检查所有权再CAS抢锁，避免非创建者锁定活动
         LotteryActivity activity = getById(lotteryId);
@@ -242,6 +252,13 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> drawLottery(String lotteryId, String userId, Integer schoolId) {
+        ensureTenant(getById(lotteryId), schoolId);
+        return drawLottery(lotteryId, userId);
+    }
+
+    @Override
     public Map<String, Object> getLotteryByContentId(String contentId) {
         LotteryActivity activity = getOne(new LambdaQueryWrapper<LotteryActivity>()
                 .eq(LotteryActivity::getContentId, contentId));
@@ -259,11 +276,25 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
     }
 
     @Override
+    public Map<String, Object> getLotteryByContentId(String contentId, Integer schoolId) {
+        LotteryActivity activity = getOne(new LambdaQueryWrapper<LotteryActivity>()
+                .eq(LotteryActivity::getContentId, contentId));
+        ensureTenant(activity, schoolId);
+        return getLotteryByContentId(contentId);
+    }
+
+    @Override
     public List<?> getPrizes(String lotteryId) {
         return lotteryPrizeMapper.selectList(
                 new LambdaQueryWrapper<LotteryPrize>()
                         .eq(LotteryPrize::getLotteryId, lotteryId)
-                        .orderByAsc(LotteryPrize::getPrizeLevel));
+                .orderByAsc(LotteryPrize::getPrizeLevel));
+    }
+
+    @Override
+    public List<?> getPrizes(String lotteryId, Integer schoolId) {
+        ensureTenant(getById(lotteryId), schoolId);
+        return getPrizes(lotteryId);
     }
 
     @Override
@@ -288,12 +319,40 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelLottery(String lotteryId, String userId, Integer schoolId) {
+        ensureTenant(getById(lotteryId), schoolId);
+        cancelLottery(lotteryId, userId);
+    }
+
+    @Override
     public boolean checkParticipated(String lotteryId, String userId) {
         long count = lotteryParticipantMapper.selectCount(
                 new LambdaQueryWrapper<LotteryParticipant>()
                         .eq(LotteryParticipant::getLotteryId, lotteryId)
                         .eq(LotteryParticipant::getUserId, userId));
         return count > 0;
+    }
+
+    @Override
+    public boolean checkParticipated(String lotteryId, String userId, Integer schoolId) {
+        ensureTenant(getById(lotteryId), schoolId);
+        return checkParticipated(lotteryId, userId);
+    }
+
+    private static void ensureTenant(LotteryActivity activity, Integer schoolId) {
+        if (activity == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "抽奖活动不存在");
+        }
+        if (schoolId == null || schoolId <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "无法获取学校信息，请重新登录");
+        }
+        if (activity.getSchoolId() == null || activity.getSchoolId() <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "lottery has no valid school scope");
+        }
+        if (!Objects.equals(activity.getSchoolId(), schoolId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无权访问其他学校的抽奖活动");
+        }
     }
 
     // Bug#33修复: 安全的类型转换辅助方法，防止ClassCastException

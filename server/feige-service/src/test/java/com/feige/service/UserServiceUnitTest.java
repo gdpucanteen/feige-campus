@@ -13,6 +13,7 @@ import com.feige.service.domain.user.service.SmsService;
 import com.feige.service.domain.user.service.UserLevelService;
 import com.feige.service.domain.user.service.UserService;
 import com.feige.service.domain.user.service.impl.UserServiceImpl;
+import com.feige.service.config.SchoolEncryptConfig;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -27,6 +28,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Duration;
@@ -619,6 +621,106 @@ class UserServiceUnitTest extends MybatisPlusTestBase {
         assertDoesNotThrow(() -> userService.incrementHomepageView("user001"));
 
         verify(userMapper).update(isNull(), any());
+    }
+
+    @Test
+    @DisplayName("微信登录从学校表读取加密密钥时应先解密")
+    void encryptedSchoolSecret_isDecryptedBeforeWechatCall() throws Exception {
+        SchoolEncryptConfig encryptConfig = new SchoolEncryptConfig();
+        ReflectionTestUtils.setField(encryptConfig, "aesKey", "test-school-aes-key-32-bytes-long");
+        encryptConfig.init();
+        String encrypted = encryptConfig.encrypt("plain-wechat-secret");
+        when(schoolMapper.selectOne(any(Wrapper.class))).thenReturn(new com.feige.service.domain.user.entity.School()
+                .setAppSecret(encrypted));
+        ReflectionTestUtils.setField(userService, "schoolEncryptConfig", encryptConfig);
+
+        String result = ReflectionTestUtils.invokeMethod(userService, "getWeChatAppSecret", "wx_app");
+
+        assertEquals("plain-wechat-secret", result);
+    }
+
+    @Test
+    @DisplayName("getPublicUserInfo: 缓存命中直接反序列化且不查询数据库")
+    void publicInfo_cacheHit_returnsCachedUser() throws Exception {
+        ReflectionTestUtils.setField(userService, "objectMapper", new ObjectMapper());
+        when(valueOperations.get("user:public:user001"))
+                .thenReturn("{\"userId\":\"user001\",\"nickName\":\"缓存用户\"}");
+
+        User result = userService.getPublicUserInfo("user001");
+
+        assertEquals("user001", result.getUserId());
+        assertEquals("缓存用户", result.getNickName());
+        verify(userMapper, never()).selectById(anyString());
+    }
+
+    @Test
+    @DisplayName("getPublicUserInfo: 缓存损坏后回退数据库并尝试重建缓存")
+    void publicInfo_corruptCache_fallsBackToDatabase() throws Exception {
+        ReflectionTestUtils.setField(userService, "objectMapper", new ObjectMapper());
+        when(valueOperations.get("user:public:user001")).thenReturn("not-json");
+        User source = new User().setUserId("user001").setNickName("数据库用户").setPassword("secret");
+        when(userMapper.selectById("user001")).thenReturn(source);
+
+        User result = userService.getPublicUserInfo("user001");
+
+        assertEquals("数据库用户", result.getNickName());
+        assertNull(result.getPassword());
+        verify(valueOperations).set(eq("user:public:user001"), contains("数据库用户"), any(Duration.class));
+    }
+
+    @Test
+    @DisplayName("sendSmsCode: 生产环境短信服务失败时抛出系统错误")
+    void sendSmsCode_prodProviderFailure_throwsSystemError() {
+        ReflectionTestUtils.setField(userService, "activeProfile", "prod");
+        when(rsaUtils.decrypt("encrypted_phone")).thenReturn("13800138000");
+        when(valueOperations.get(contains("verify:code:"))).thenReturn(null);
+        when(valueOperations.get(contains("sms:ip:"))).thenReturn("0");
+        when(smsService.sendVerifyCode(eq("13800138000"), matches("\\d{6}"))).thenReturn(false);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> userService.sendSmsCode("encrypted_phone", "192.0.2.1"));
+
+        assertEquals(ErrorCode.SYSTEM_ERROR.getCode(), ex.getCode());
+        verify(smsService).sendVerifyCode(eq("13800138000"), matches("\\d{6}"));
+    }
+
+    @Test
+    @DisplayName("loginByWechat: openId唯一键冲突后读取并继续登录")
+    void loginByWechat_duplicateRegistration_usesExistingWinner() {
+        User winner = new User().setUserId("winner").setOpenId("mock_open_id_code").setUserState(0).setSchoolId(1);
+        doReturn(null, winner).when(userService).getOne(any(Wrapper.class));
+        doThrow(new DuplicateKeyException("openId duplicate")).when(userService).save(any(User.class));
+        when(jwtUtils.generateAccessToken("winner", "user", 1L)).thenReturn("access");
+        when(jwtUtils.generateRefreshToken("winner")).thenReturn("refresh");
+
+        UserService.LoginResult result = userService.loginByWechat("code", "test_app_id");
+
+        assertEquals("winner", result.user().getUserId());
+        verify(userService).save(any(User.class));
+        verify(userLevelService).initUserLevel("winner");
+    }
+
+    @Test
+    @DisplayName("processPendingDeletions: 冷静期到期用户转为已注销")
+    void processPendingDeletions_marksExpiredUsersDeleted() {
+        User first = new User().setUserId("u1").setUserState(3);
+        User second = new User().setUserId("u2").setUserState(3);
+        doReturn(java.util.List.of(first, second)).when(userService).list(any(Wrapper.class));
+        doReturn(true).when(userService).updateById(any(User.class));
+
+        assertEquals(2, userService.processPendingDeletions());
+        assertEquals(4, first.getUserState());
+        assertEquals(4, second.getUserState());
+        verify(userService, times(2)).updateById(any(User.class));
+    }
+
+    @Test
+    @DisplayName("loginByWechat: 生产环境未配置微信密钥时拒绝登录")
+    void loginByWechat_prodMissingWechatConfig_rejectsInsteadOfMockOpenId() {
+        ReflectionTestUtils.setField(userService, "activeProfile", "prod");
+        ReflectionTestUtils.setField(userService, "defaultAppSecret", "");
+        assertThrows(BusinessException.class, () -> userService.loginByWechat("code", ""));
+        verify(userMapper, never()).insert(any(User.class));
     }
 
     // ==================== T2.4: deleteAccount ====================

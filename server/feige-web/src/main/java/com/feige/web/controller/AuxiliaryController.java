@@ -10,6 +10,7 @@ import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import com.feige.web.util.RequestAttributes;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -47,7 +48,7 @@ public class AuxiliaryController {
         }
         // SEC-AUX-01修复: schoolId从JWT获取，不接受客户端传入，防止跨校数据篡改
         Object jwtSchoolId = request.getAttribute("schoolId");
-        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
         return CommonResult.ok(checkRecordService.checkContent(contentId, userId, schoolId));
     }
 

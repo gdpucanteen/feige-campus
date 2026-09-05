@@ -9,6 +9,8 @@ import com.feige.service.domain.user.mapper.FocusMapper;
 import com.feige.service.domain.user.mapper.UserMapper;
 import com.feige.service.domain.user.service.impl.FocusServiceImpl;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.SetOperations;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -26,6 +28,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
+import org.springframework.dao.DuplicateKeyException;
 
 /**
  * 关注关系服务单元测试
@@ -46,6 +49,8 @@ class FocusServiceUnitTest extends MybatisPlusTestBase {
     @Mock private FocusMapper focusMapper;
     @Mock private UserMapper userMapper;
     @Mock private StringRedisTemplate redisTemplate;
+    @Mock private ValueOperations<String, String> valueOperations;
+    @Mock private SetOperations<String, String> setOperations;
     @Mock private com.feige.service.mq.MessageProducer messageProducer;
 
     private FocusServiceImpl focusService;
@@ -54,6 +59,8 @@ class FocusServiceUnitTest extends MybatisPlusTestBase {
     void setUp() {
         focusService = spy(new FocusServiceImpl(userMapper, redisTemplate, messageProducer));
         ReflectionTestUtils.setField(focusService, "baseMapper", focusMapper);
+        lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        lenient().when(redisTemplate.opsForSet()).thenReturn(setOperations);
         lenient().when(focusMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
     }
 
@@ -294,5 +301,72 @@ class FocusServiceUnitTest extends MybatisPlusTestBase {
         doReturn(10L).when(focusService).count(any(Wrapper.class));
 
         assertEquals(10L, focusService.getFollowerCount("user001"));
+    }
+
+    @Test
+    void cachedCounts_neverExposeNegativeValues() {
+        when(redisTemplate.opsForValue().get("feige:follow:count:user001")).thenReturn("-1");
+
+        assertEquals(0L, focusService.getFollowingCount("user001"));
+
+        when(redisTemplate.opsForValue().get("feige:fans:count:user001")).thenReturn("-2");
+        assertEquals(0L, focusService.getFollowerCount("user001"));
+    }
+
+    @Test
+    void redisHitAndMutualFollowIntersectionAvoidDatabaseFallback() {
+        when(redisTemplate.hasKey("feige:follow:user001")).thenReturn(true);
+        when(setOperations.isMember("feige:follow:user001", "user002")).thenReturn(true);
+        assertTrue(focusService.isFollowing("user001", "user002"));
+
+        when(setOperations.intersect("feige:follow:user001", "feige:fans:user001"))
+                .thenReturn(java.util.Set.of("mutual-1", "mutual-2"));
+        assertEquals(java.util.Set.of("mutual-1", "mutual-2"), focusService.getMutualFollowIds("user001"));
+        verify(focusService, never()).count(any());
+    }
+
+    @Test
+    void followUpdatesRedisAndToleratesNotificationFailure() {
+        User target = new User().setUserId("user002");
+        when(userMapper.selectById("user002")).thenReturn(target);
+        doReturn(false).when(focusService).isFollowing("user001", "user002");
+        when(focusMapper.insert(any(Focus.class))).thenReturn(1);
+        doThrow(new IllegalStateException("mq down")).when(messageProducer).sendNotification(any());
+
+        focusService.follow("user001", "user002");
+
+        verify(setOperations).add("feige:follow:user001", "user002");
+        verify(setOperations).add("feige:fans:user002", "user001");
+        verify(valueOperations).increment("feige:follow:count:user001");
+        verify(redisTemplate).expire(eq("feige:follow:user001"), any(java.time.Duration.class));
+    }
+
+    @Test
+    void duplicateFollowInvalidatesCountCachesAndUnfollowClampsNegativeCounts() {
+        when(userMapper.selectById("user002")).thenReturn(new User().setUserId("user002"));
+        doReturn(false).when(focusService).isFollowing("user001", "user002");
+        doThrow(new DuplicateKeyException("duplicate")).when(focusMapper).insert(any(Focus.class));
+
+        focusService.follow("user001", "user002");
+        verify(redisTemplate).delete("feige:follow:count:user001");
+        verify(redisTemplate).delete("feige:fans:count:user002");
+
+        doReturn(true).when(focusService).remove(any());
+        when(redisTemplate.hasKey("feige:follow:count:user001")).thenReturn(true);
+        when(redisTemplate.hasKey("feige:fans:count:user002")).thenReturn(true);
+        when(redisTemplate.opsForValue().decrement(anyString())).thenReturn(-1L);
+        focusService.unfollow("user001", "user002");
+        verify(valueOperations, atLeastOnce()).set(anyString(), eq("0"), any(java.time.Duration.class));
+    }
+
+    @Test
+    void cacheFailuresFallBackToDatabaseAndMutualFailureReturnsEmptySet() {
+        when(redisTemplate.hasKey(anyString())).thenThrow(new IllegalStateException("redis down"));
+        doReturn(1L).when(focusService).count(any());
+        assertTrue(focusService.isFollowing("user001", "user002"));
+
+        when(setOperations.intersect(anyString(), anyString()))
+                .thenThrow(new IllegalStateException("redis down"));
+        assertTrue(focusService.getMutualFollowIds("user001").isEmpty());
     }
 }

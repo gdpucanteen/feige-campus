@@ -268,4 +268,57 @@ class UserLevelServiceUnitTest extends MybatisPlusTestBase {
 
         verify(userBadgeMapper, never()).insert(any(UserBadge.class));
     }
+
+    @Test
+    @DisplayName("addGrowth updates stats and levels")
+    void testAddGrowth_updatesStatsAndLevels() {
+        UserLevel level = new UserLevel().setUserId("u-growth").setGrowthValue(0).setLevel(1)
+                .setTotalPosts(0).setTotalComments(0).setTotalLiked(0).setTotalSigninDays(0);
+        when(userLevelMapper.selectById("u-growth")).thenReturn(level);
+        when(userLevelMapper.update(isNull(), any())).thenReturn(1);
+        when(badgeMapper.selectList(any())).thenReturn(List.of());
+
+        userLevelService.addGrowth("u-growth", 120, "post", 1);
+        userLevelService.addGrowth("u-growth", 1, "comment", 1);
+        userLevelService.addGrowth("u-growth", 1, "liked", 1);
+        userLevelService.addGrowth("u-growth", 1, "signin", 1);
+        userLevelService.addGrowth("u-growth", 1, "unknown", 1);
+
+        verify(userLevelMapper, atLeast(5)).update(isNull(), any());
+        verify(redisTemplate, atLeast(5)).delete("feige:level:info:u-growth");
+        verify(badgeMapper, atLeast(4)).selectList(any());
+    }
+
+    @Test
+    void testAddGrowthSkipsInvalidDeltaAndStopsWhenCasUpdateFails() {
+        userLevelService.addGrowth("u", 0, null, 0);
+        verifyNoInteractions(userLevelMapper, redisTemplate, badgeMapper);
+
+        UserLevel level = new UserLevel().setUserId("u").setGrowthValue(10).setLevel(1);
+        when(userLevelMapper.selectById("u")).thenReturn(level);
+        when(userLevelMapper.update(isNull(), any())).thenReturn(0);
+        userLevelService.addGrowth("u", 5, null, 0);
+        verify(userLevelMapper).update(isNull(), any());
+        verify(redisTemplate, never()).delete(anyString());
+    }
+
+    @Test
+    void testLevelInfoAndConfigsUseCacheAndHandleSerializationFailures() throws Exception {
+        org.springframework.data.redis.core.ValueOperations<String, String> values = mock(org.springframework.data.redis.core.ValueOperations.class);
+        when(redisTemplate.opsForValue()).thenReturn(values);
+        when(values.get("feige:level:info:cached")).thenReturn("{\"level\":2}");
+        when(objectMapper.readValue(eq("{\"level\":2}"), eq(Map.class)))
+                .thenReturn(Map.of("level", 2));
+        assertEquals(2, userLevelService.getUserLevelInfo("cached").get("level"));
+
+        when(values.get("feige:level:configs")).thenReturn("invalid");
+        when(objectMapper.readValue(eq("invalid"), eq(List.class)))
+                .thenThrow(new IllegalArgumentException("bad cache"));
+        UserLevel level = new UserLevel().setUserId("fresh").setGrowthValue(10).setLevel(1)
+                .setTotalPosts(0).setTotalComments(0).setTotalLiked(0).setTotalSigninDays(0);
+        when(userLevelMapper.selectById("fresh")).thenReturn(level);
+        when(objectMapper.writeValueAsString(any())).thenThrow(new IllegalStateException("serializer down"));
+        assertEquals(10, userLevelService.getLevelConfigs().size());
+        assertEquals(2, userLevelService.getUserLevelInfo("fresh").get("nextLevel"));
+    }
 }

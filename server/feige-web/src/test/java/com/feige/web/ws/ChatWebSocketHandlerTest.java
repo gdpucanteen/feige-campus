@@ -148,6 +148,76 @@ class ChatWebSocketHandlerTest {
     }
 
     @Test
+    void sendRejectsMessageSizeAndRateLimitBeforePersistence() throws Exception {
+        Map<String, Object> attrs = attributes("user-1");
+        when(sender.getAttributes()).thenReturn(attrs);
+        handler.afterConnectionEstablished(sender);
+
+        handler.handleTextMessage(sender, new TextMessage(
+                "{\"type\":\"send\",\"receiverId\":\"user-2\",\"content\":\"" + "x".repeat(5001) + "\"}"));
+        verify(sender).sendMessage(contains("4096"));
+        verifyNoInteractions(chatService, blockRecordService);
+
+        reset(sender, chatService, blockRecordService);
+        when(sender.getAttributes()).thenReturn(attrs);
+        when(redisTemplate.execute(any(), anyList(), anyString())).thenReturn(4L);
+        handler.handleTextMessage(sender, new TextMessage(
+                "{\"type\":\"send\",\"receiverId\":\"user-2\",\"content\":\"hello\"}"));
+        verify(sender).sendMessage(contains("error"));
+        verifyNoInteractions(chatService, blockRecordService);
+    }
+
+    @Test
+    void readRejectsBlankChatterAndSendsReceiptToOnlinePeer() throws Exception {
+        Map<String, Object> senderAttrs = attributes("user-1");
+        Map<String, Object> peerAttrs = attributes("user-2");
+        when(sender.getAttributes()).thenReturn(senderAttrs);
+        when(receiver.getAttributes()).thenReturn(peerAttrs);
+        handler.afterConnectionEstablished(sender);
+        handler.afterConnectionEstablished(receiver);
+
+        handler.handleTextMessage(sender, new TextMessage("{\"type\":\"read\"}"));
+        verify(sender).sendMessage(contains("error"));
+        verify(chatService, never()).markAsRead(anyString(), anyString());
+
+        reset(sender);
+        when(sender.getAttributes()).thenReturn(senderAttrs);
+        handler.handleTextMessage(sender, new TextMessage("{\"type\":\"read\",\"chaterId\":\"user-2\"}"));
+        verify(chatService).markAsRead("user-1", "user-2");
+        verify(receiver).sendMessage(contains("read_receipt"));
+    }
+
+    @Test
+    void recallRejectsUnknownOwnerAndReceiverMismatch() throws Exception {
+        Map<String, Object> attrs = attributes("user-1");
+        when(sender.getAttributes()).thenReturn(attrs);
+        handler.afterConnectionEstablished(sender);
+
+        when(chatService.getById("m1")).thenReturn(null);
+        handler.handleTextMessage(sender, new TextMessage(
+                "{\"type\":\"recall\",\"messageId\":\"m1\",\"receiverId\":\"user-2\"}"));
+        verify(sender).sendMessage(contains("error"));
+
+        reset(sender);
+        when(sender.getAttributes()).thenReturn(attrs);
+        when(chatService.getById("m1")).thenReturn(new Chat().setSenderId("user-1").setReceiverId("user-3"));
+        handler.handleTextMessage(sender, new TextMessage(
+                "{\"type\":\"recall\",\"messageId\":\"m1\",\"receiverId\":\"user-2\"}"));
+        verify(sender).sendMessage(contains("error"));
+    }
+
+    @Test
+    void heartbeatRemovesClosedAndFailingSessionsAndOfflineDeliveryErrorsAreContained() throws Exception {
+        Map<String, Object> attrs = attributes("user-1");
+        when(sender.getAttributes()).thenReturn(attrs);
+        when(pushService.deliverOfflineMessages("user-1", sender)).thenThrow(new IllegalStateException("redis down"));
+        handler.afterConnectionEstablished(sender);
+        doThrow(new IllegalStateException("socket down")).when(sender).sendMessage(any(TextMessage.class));
+        handler.sendHeartbeat();
+        assertFalse(((Map<?, ?>) ReflectionTestUtils.getField(handler, "sessionMap")).containsKey("user-1"));
+    }
+
+    @Test
     void pingRecallAndUnknownTypesHaveProtocolResponses() throws Exception {
         Map<String, Object> senderAttrs = attributes("user-1");
         Map<String, Object> receiverAttrs = attributes("user-2");
@@ -189,6 +259,57 @@ class ChatWebSocketHandlerTest {
         handler.sendHeartbeat();
         verify(sender).sendMessage(argThat((org.springframework.web.socket.WebSocketMessage<?> message) ->
                 message instanceof TextMessage && ((TextMessage) message).getPayload().contains("heartbeat")));
+    }
+
+    @Test
+    void reconnectClosesOldSessionAndUnauthenticatedMessagesAreIgnored() throws Exception {
+        Map<String, Object> attrs = attributes("user-1");
+        when(sender.getAttributes()).thenReturn(attrs);
+        when(receiver.getAttributes()).thenReturn(attrs);
+        handler.afterConnectionEstablished(sender);
+        handler.afterConnectionEstablished(receiver);
+
+        verify(sender).close(CloseStatus.NORMAL);
+        verify(pushService).deliverOfflineMessages("user-1", receiver);
+
+        reset(sender);
+        when(sender.getAttributes()).thenReturn(new HashMap<>());
+        handler.handleTextMessage(sender, new TextMessage("{\"type\":\"ping\"}"));
+        verify(sender, never()).sendMessage(any(TextMessage.class));
+    }
+
+    @Test
+    void cleanupExpiredSessionsClosesExpiredEntriesAndKeepsActiveEntries() throws Exception {
+        Map<String, Object> attrs = attributes("user-1");
+        when(sender.getAttributes()).thenReturn(attrs);
+        handler.afterConnectionEstablished(sender);
+        Map<?, ?> sessions = (Map<?, ?>) ReflectionTestUtils.getField(handler, "sessionMap");
+        Object entry = sessions.get("user-1");
+        ReflectionTestUtils.setField(entry, "lastActiveTime", System.currentTimeMillis() - 6 * 60 * 1000L);
+
+        handler.cleanupExpiredSessions();
+
+        verify(sender).close(CloseStatus.NORMAL);
+        assertFalse(sessions.containsKey("user-1"));
+    }
+
+    @Test
+    void recallMissingParametersAndReadReceiptTransportFailureAreHandled() throws Exception {
+        Map<String, Object> senderAttrs = attributes("user-1");
+        Map<String, Object> receiverAttrs = attributes("user-2");
+        when(sender.getAttributes()).thenReturn(senderAttrs);
+        when(receiver.getAttributes()).thenReturn(receiverAttrs);
+        handler.afterConnectionEstablished(sender);
+        handler.afterConnectionEstablished(receiver);
+
+        handler.handleTextMessage(sender, new TextMessage("{\"type\":\"recall\",\"messageId\":\"\"}"));
+        verify(sender).sendMessage(any(TextMessage.class));
+
+        reset(sender);
+        when(sender.getAttributes()).thenReturn(senderAttrs);
+        doThrow(new IllegalStateException("peer closed")).when(receiver).sendMessage(any(TextMessage.class));
+        handler.handleTextMessage(sender, new TextMessage("{\"type\":\"read\",\"chaterId\":\"user-2\"}"));
+        verify(chatService).markAsRead("user-1", "user-2");
     }
 
     private static Map<String, Object> attributes(String userId) {

@@ -8,7 +8,9 @@
 -- 生成动态 SQL 批量转换所有不匹配的表
 -- 此脚本会查找所有使用 utf8mb4_unicode_ci 的表并转换为 utf8mb4_0900_ai_ci
 DELIMITER $$
-BEGIN NOT ATOMIC
+DROP PROCEDURE IF EXISTS `feige_unify_collation`$$
+CREATE PROCEDURE `feige_unify_collation`()
+BEGIN
     DECLARE done INT DEFAULT FALSE;
     DECLARE tbl_name VARCHAR(255);
     DECLARE cur CURSOR FOR
@@ -31,6 +33,8 @@ BEGIN NOT ATOMIC
     END LOOP;
     CLOSE cur;
 END$$
+CALL `feige_unify_collation`()$$
+DROP PROCEDURE `feige_unify_collation`$$
 DELIMITER ;
 
 -- 同时统一数据库默认排序规则

@@ -13,7 +13,7 @@ ALTER TABLE `bbs_content` ADD INDEX IF NOT EXISTS `idx_content_school_solved_sta
 -- 已在 V19 中创建 idx_user_nickName, 无需重复
 
 -- P3-18: 表情回应 — reaction_type 复合索引(优化按表情类型统计)
-ALTER TABLE `bbs_admire` ADD INDEX IF NOT EXISTS `idx_admire_contentId_reaction` (`contentId`, `reaction_type`);
+ALTER TABLE `bbs_admire` ADD INDEX IF NOT EXISTS `idx_admire_targetId_reaction` (`targetId`, `reaction_type`);
 
 -- P2-12: 勋章查询 — 按分类+状态索引
 ALTER TABLE `bbs_badge` ADD INDEX IF NOT EXISTS `idx_badge_category_state` (`category`, `state`);

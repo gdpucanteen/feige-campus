@@ -197,6 +197,16 @@ class MiniAppControllerTest {
         assertTrue(result.getData().isEmpty());
     }
 
+    @Test
+    void testGetVersions_includesPersistedReleaseMetadata() {
+        when(bbsConfigService.getConfigAsMap("mini_app_config", 0L)).thenReturn(new HashMap<>(Map.of(
+                "releaseVersion", "2.3.4", "releaseDescription", "stable", "releaseTime", "2026-01-01T00:00")));
+        CommonResult<List<Map<String, Object>>> result = miniAppController.getVersions();
+        assertEquals(1, result.getData().size());
+        assertEquals("2.3.4", result.getData().get(0).get("version"));
+        assertEquals("released", result.getData().get(0).get("status"));
+    }
+
     // ==================== uploadCode / submitAudit / release / revert ====================
 
     @Test
@@ -213,6 +223,16 @@ class MiniAppControllerTest {
     }
 
     @Test
+    void testUploadCode_serializationFailureStillReturnsUploadReceipt() throws Exception {
+        when(objectMapper.writeValueAsString(any())).thenThrow(new RuntimeException("encode"));
+        MiniAppController.UploadCodeRequest req = new MiniAppController.UploadCodeRequest();
+        req.setVersion("1.2.0");
+        CommonResult<Map<String, Object>> result = miniAppController.uploadCode(req);
+        assertTrue((Boolean) result.getData().get("uploaded"));
+        verify(bbsConfigService, never()).saveOrUpdateConfig(any(), any(), any(), any());
+    }
+
+    @Test
     @DisplayName("正常场景 - 提交审核(占位)")
     void testSubmitAudit_success() {
         CommonResult<Map<String, Object>> result = miniAppController.submitAudit(null);
@@ -222,12 +242,27 @@ class MiniAppControllerTest {
     }
 
     @Test
+    void testSubmitAudit_serializationFailureDegradesToReceipt() throws Exception {
+        when(objectMapper.writeValueAsString(any())).thenThrow(new RuntimeException("encode"));
+        CommonResult<Map<String, Object>> result = miniAppController.submitAudit(Map.of("x", "y"));
+        assertTrue((Boolean) result.getData().get("submitted"));
+    }
+
+    @Test
     @DisplayName("正常场景 - 发布上线(占位)")
     void testRelease_success() {
         CommonResult<Map<String, Object>> result = miniAppController.release();
 
         assertEquals(200, result.getCode());
         assertEquals(true, result.getData().get("released"));
+    }
+
+    @Test
+    void testRelease_usesUploadedVersion() {
+        when(bbsConfigService.getConfigAsMap("mini_app_config", 0L))
+                .thenReturn(new HashMap<>(Map.of("uploadVersion", "3.0.0")));
+        CommonResult<Map<String, Object>> result = miniAppController.release();
+        assertEquals("3.0.0", result.getData().get("version"));
     }
 
     @Test
@@ -329,6 +364,14 @@ class MiniAppControllerTest {
 
         assertEquals(200, result.getCode());
         verify(pageTemplateService).publish(1L, null);
+    }
+
+    @Test
+    void testPublishPage_passesJwtSchoolId() {
+        when(request.getAttribute("schoolId")).thenReturn(7L);
+        CommonResult<Void> result = miniAppController.publishPage(2L, request);
+        assertEquals(200, result.getCode());
+        verify(pageTemplateService).publish(2L, 7);
     }
 
     @Test

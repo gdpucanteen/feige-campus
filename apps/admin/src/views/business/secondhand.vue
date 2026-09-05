@@ -208,7 +208,9 @@ const escrowTagType = (s: number): TagType => ({ 0: 'warning', 1: 'success', 2: 
 const loadData = async () => {
   loading.value = true
   try {
-    const res = await secondhandApi.list({ page: page.value, pageSize: pageSize.value, status: filterStatus.value, keyword: keyword.value || undefined })
+    // The admin endpoint names the page-size parameter `size`; sending the
+    // frontend-only `pageSize` silently falls back to the backend default.
+    const res = await secondhandApi.list({ page: page.value, size: pageSize.value, status: filterStatus.value, keyword: keyword.value || undefined })
     tableData.value = (res?.list || []) as TableRecord[]
     total.value = res?.total || 0
   } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }

@@ -97,9 +97,8 @@ class UserServiceTest {
     @Order(7)
     @DisplayName("获取用户信息-不存在用户返回null或抛异常")
     void testGetPublicUserInfo_notExist() {
-        User user = userService.getPublicUserInfo("non_existent_user_999");
-        // 不存在时返回null或抛异常都是合理行为
-        assertTrue(user == null || user.getUserId() == null);
+        assertThrows(com.feige.common.exception.BusinessException.class,
+                () -> userService.getPublicUserInfo("non_existent_user_999"));
     }
 
     @Test

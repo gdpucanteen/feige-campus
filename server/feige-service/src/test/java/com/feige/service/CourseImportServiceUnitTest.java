@@ -10,12 +10,21 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
+import org.mockito.ArgumentCaptor;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.apache.poi.xssf.usermodel.XSSFComment;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.io.ByteArrayOutputStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -155,6 +164,18 @@ class CourseImportServiceUnitTest {
     }
 
     @Test
+    @DisplayName("importFromJson: 数据库存储异常转换为校验错误")
+    void importJson_insertFailure_throwsValidationError() {
+        when(courseTableMapper.selectList(any())).thenReturn(List.of());
+        when(courseTableMapper.insert(any(CourseTable.class))).thenThrow(new IllegalStateException("db down"));
+
+        var ex = assertThrows(com.feige.common.exception.BusinessException.class,
+                () -> courseImportService.importFromJson("[{\"courseName\":\"数学\"}]", "user001", 1));
+
+        assertEquals(com.feige.common.result.ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+    }
+
+    @Test
     @DisplayName("getUserCourses: 正常返回用户课程列表")
     void getUserCourses_normal_returnsList() {
         CourseTable course = new CourseTable();
@@ -186,5 +207,119 @@ class CourseImportServiceUnitTest {
         List<Map<String, Object>> result = courseImportService.importFromJson(json, "user001", 1);
         assertEquals(1, result.size());
         assertEquals("success", result.get(0).get("status"));
+    }
+
+    @Test
+    @DisplayName("CourseSheetHandler: SAX单元格解析、去重和格式错误")
+    @SuppressWarnings("unchecked")
+    void courseSheetHandler_parsesRowsDeduplicatesAndSkipsMalformedData() throws Exception {
+        Class<?> type = Class.forName(CourseImportServiceImpl.class.getName() + "$CourseSheetHandler");
+        Constructor<?> constructor = type.getDeclaredConstructor(CourseImportServiceImpl.class, java.util.Set.class,
+                String.class, Integer.class);
+        constructor.setAccessible(true);
+        Object handler = constructor.newInstance(courseImportService, new HashSet<String>(), "user001", 1);
+        Method startRow = type.getDeclaredMethod("startRow", int.class);
+        Method cell = type.getDeclaredMethod("cell", String.class, String.class, XSSFComment.class);
+        Method endRow = type.getDeclaredMethod("endRow", int.class);
+        Method getResults = type.getDeclaredMethod("getResults");
+        Method getCourses = type.getDeclaredMethod("getCoursesToInsert");
+        startRow.setAccessible(true);
+        cell.setAccessible(true);
+        endRow.setAccessible(true);
+        getResults.setAccessible(true);
+        getCourses.setAccessible(true);
+
+        startRow.invoke(handler, 0);
+        endRow.invoke(handler, 0);
+        String[] values = {"数据结构", "CS101", "李老师", "3", "必修", "1-16", "2", "3-4", "A101"};
+        startRow.invoke(handler, 1);
+        for (int i = 0; i < values.length; i++) cell.invoke(handler, "" + (char) ('A' + i) + "2", values[i], null);
+        endRow.invoke(handler, 1);
+        startRow.invoke(handler, 2);
+        for (int i = 0; i < values.length; i++) cell.invoke(handler, "" + (char) ('A' + i) + "3", values[i], null);
+        endRow.invoke(handler, 2);
+        startRow.invoke(handler, 3);
+        cell.invoke(handler, "A4", "坏数据", null);
+        cell.invoke(handler, "F4", "x,1", null);
+        cell.invoke(handler, "H4", "x-y", null);
+        endRow.invoke(handler, 3);
+
+        List<Map<String, Object>> results = (List<Map<String, Object>>) getResults.invoke(handler);
+        List<CourseTable> courses = (List<CourseTable>) getCourses.invoke(handler);
+        assertEquals(3, results.size());
+        assertEquals("success", results.get(0).get("status"));
+        assertEquals("duplicate", results.get(1).get("status"));
+        assertEquals("skipped", results.get(2).get("status"));
+        assertEquals(1, courses.size());
+        assertEquals(1, courses.get(0).getStartWeek());
+        assertEquals(16, courses.get(0).getEndWeek());
+        assertEquals(3, courses.get(0).getSectionStart());
+        assertEquals(4, courses.get(0).getSectionEnd());
+    }
+
+    @Test
+    @DisplayName("importFromExcel: 使用真实XLSX流式解析并批量写入")
+    void importExcel_validWorkbookParsesAndInsertsCourses() throws Exception {
+        when(courseTableMapper.selectList(any())).thenReturn(List.of());
+        when(courseTableMapper.insert(any(CourseTable.class))).thenReturn(1);
+        byte[] workbook;
+        try (XSSFWorkbook book = new XSSFWorkbook(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            var sheet = book.createSheet("课程");
+            String[] header = {"课程名称", "课程代码", "教师", "学分", "类型", "周次", "星期", "节次", "地点"};
+            var headerRow = sheet.createRow(0);
+            for (int i = 0; i < header.length; i++) headerRow.createCell(i).setCellValue(header[i]);
+            var row = sheet.createRow(1);
+            String[] values = {"数据库", "CS201", "王老师", "3", "必修", "1-16", "2", "3-4", "B202"};
+            for (int i = 0; i < values.length; i++) row.createCell(i).setCellValue(values[i]);
+            book.write(output);
+            workbook = output.toByteArray();
+        }
+
+        MockMultipartFile file = new MockMultipartFile("file", "courses.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", workbook);
+        List<Map<String, Object>> result = courseImportService.importFromExcel(file, "user001", 1);
+
+        assertEquals(1, result.size());
+        assertEquals("success", result.get(0).get("status"));
+        ArgumentCaptor<CourseTable> inserted = ArgumentCaptor.forClass(CourseTable.class);
+        verify(courseTableMapper).insert(inserted.capture());
+        assertEquals("数据库", inserted.getValue().getCourseName());
+        assertEquals(1, inserted.getValue().getStartWeek());
+        assertEquals(16, inserted.getValue().getEndWeek());
+        assertEquals(3, inserted.getValue().getSectionStart());
+        assertEquals(4, inserted.getValue().getSectionEnd());
+    }
+
+    @Test
+    @DisplayName("importFromExcel/解析辅助方法-拒绝超大文件并处理空值与范围格式")
+    void excelValidationAndParsingHelpersCoverBoundaryBranches() {
+        MultipartFile oversized = mock(MultipartFile.class);
+        when(oversized.getSize()).thenReturn(10L * 1024 * 1024 + 1);
+        assertThrows(com.feige.common.exception.BusinessException.class,
+                () -> courseImportService.importFromExcel(oversized, "u1", 1));
+
+        CourseTable course = new CourseTable();
+        assertDoesNotThrow(() -> invoke("parseWeekRange", "1,3,5周", course));
+        assertEquals(1, course.getStartWeek());
+        assertEquals(5, course.getEndWeek());
+        invoke("parseWeekRange", "9周", course);
+        assertEquals(9, course.getStartWeek());
+        assertEquals(9, course.getEndWeek());
+        invoke("parseWeekRange", "bad", course);
+        invoke("parseWeekRange", "1-", course);
+        invoke("parseSectionRange", "6", course);
+        assertEquals(6, course.getSectionStart());
+        assertEquals(6, course.getSectionEnd());
+
+        assertNull(invoke("getColDouble", List.of("not-a-number"), 0));
+        assertNull(invoke("getColDouble", List.of(), 0));
+        assertNull(invoke("getColInt", List.of("letters"), 0));
+        assertNull(invoke("getColInt", List.of(), 0));
+        assertEquals("#4f46e5", invoke("generateColor", (Object) null));
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> T invoke(String method, Object... args) {
+        return (T) org.springframework.test.util.ReflectionTestUtils.invokeMethod(courseImportService, method, args);
     }
 }

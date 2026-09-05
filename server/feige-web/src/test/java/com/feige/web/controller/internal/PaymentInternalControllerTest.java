@@ -7,6 +7,9 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.*;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.math.BigDecimal;
 
@@ -28,6 +31,11 @@ class PaymentInternalControllerTest {
         // 设置 internalApiToken 字段，使 validateInternalToken 校验通过
         org.springframework.test.util.ReflectionTestUtils.setField(
                 paymentInternalController, "internalApiToken", "test-token");
+    }
+
+    @AfterEach
+    void clearRequestContext() {
+        RequestContextHolder.resetRequestAttributes();
     }
 
     @Test
@@ -145,5 +153,58 @@ class PaymentInternalControllerTest {
 
         assertTrue(result);
         verify(paymentService).refundWithOrderNum(new BigDecimal("50.00"), "order005");
+    }
+
+    @Test
+    @DisplayName("内部支付接口在未配置令牌时拒绝创建记录")
+    void testCreatePayment_missingToken_rejected() {
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                paymentInternalController, "internalApiToken", "");
+
+        var ex = assertThrows(com.feige.common.exception.BusinessException.class,
+                () -> paymentInternalController.createPayment(
+                        "user001", new BigDecimal("10.00"), "ERRAND", "internal order"));
+
+        assertEquals(com.feige.common.result.ErrorCode.UNAUTHORIZED.getCode(), ex.getCode());
+        verifyNoInteractions(paymentService);
+    }
+
+    @Test
+    @DisplayName("内部支付接口在HTTP请求令牌错误时拒绝查询")
+    void testGetPayment_wrongRequestToken_rejected() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("X-Internal-Token", "wrong-token");
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+
+        var ex = assertThrows(com.feige.common.exception.BusinessException.class,
+                () -> paymentInternalController.getPaymentByOrderNum("order001"));
+
+        assertEquals(com.feige.common.result.ErrorCode.UNAUTHORIZED.getCode(), ex.getCode());
+        verifyNoInteractions(paymentService);
+    }
+
+    @Test
+    @DisplayName("内部支付接口在HTTP请求令牌正确时查询并映射支付记录")
+    void testGetPayment_matchingRequestToken_succeeds() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.addHeader("X-Internal-Token", "test-token");
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        PayRecord record = new PayRecord()
+                .setId(5L)
+                .setOrderNum("order005")
+                .setUserId("user005")
+                .setAmount(new BigDecimal("3.50"))
+                .setPayState(0)
+                .setPayType("INTERNAL")
+                .setOrderType("SCORE");
+        when(paymentService.paySearchStatus("order005")).thenReturn(record);
+
+        PaymentRecordDTO dto = paymentInternalController.getPaymentByOrderNum("order005");
+
+        assertEquals("5", dto.getId());
+        assertEquals("user005", dto.getUserId());
+        assertEquals(new BigDecimal("3.50"), dto.getAmount());
+        assertEquals("INTERNAL", dto.getPayMethod());
+        verify(paymentService).paySearchStatus("order005");
     }
 }

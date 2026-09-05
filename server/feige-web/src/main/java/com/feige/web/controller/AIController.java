@@ -13,6 +13,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.PreDestroy;
 import jakarta.servlet.http.HttpServletRequest;
+import com.feige.web.util.RequestAttributes;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
@@ -116,7 +117,7 @@ public class AIController {
         }
         // SEC-AI-01修复: schoolId从JWT获取，不接受客户端传入，防止跨校数据泄露
         Object jwtSchoolId = request.getAttribute("schoolId");
-        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
 
         // 消耗1积分
         aiTokenService.consumeToken(userId, 1);

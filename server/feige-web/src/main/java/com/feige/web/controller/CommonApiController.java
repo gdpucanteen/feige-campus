@@ -12,6 +12,7 @@ import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import com.feige.web.util.RequestAttributes;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -63,10 +64,11 @@ public class CommonApiController {
             limit = 10;
         }
         // Bug修复: schoolId从JWT校验，防止跨校数据访问
-        Object jwtSchoolId = request.getAttribute("schoolId");
-        if (jwtSchoolId != null && schoolId != null && schoolId != ((Number) jwtSchoolId).intValue()) {
+        Integer jwtSchoolId = RequestAttributes.schoolIdInt(request.getAttribute("schoolId"));
+        if (jwtSchoolId != null && schoolId != null && !schoolId.equals(jwtSchoolId)) {
             return CommonResult.fail(ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
         }
+        if (jwtSchoolId != null) schoolId = jwtSchoolId;
         Map<String, Object> result = searchService.globalSearch(keyword, schoolId, limit);
         return CommonResult.ok(result);
     }
@@ -82,10 +84,11 @@ public class CommonApiController {
             limit = 10;
         }
         // Bug修复: schoolId从JWT校验，防止跨校数据访问
-        Object jwtSchoolId = request.getAttribute("schoolId");
-        if (jwtSchoolId != null && schoolId != null && schoolId != ((Number) jwtSchoolId).intValue()) {
+        Integer jwtSchoolId = RequestAttributes.schoolIdInt(request.getAttribute("schoolId"));
+        if (jwtSchoolId != null && schoolId != null && !schoolId.equals(jwtSchoolId)) {
             return CommonResult.fail(ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
         }
+        if (jwtSchoolId != null) schoolId = jwtSchoolId;
         return CommonResult.ok(searchService.getHotContents(schoolId, limit));
     }
 
@@ -239,7 +242,7 @@ public class CommonApiController {
     public CommonResult<Map<String, Object>> checkPopup(HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         Object schoolIdObj = request.getAttribute("schoolId");
-        String schoolId = schoolIdObj != null ? String.valueOf(((Number) schoolIdObj).intValue()) : "0";
+        String schoolId = String.valueOf(RequestAttributes.schoolIdOrZero(schoolIdObj));
         return CommonResult.ok(weChatWorkService.checkPopup(userId, schoolId));
     }
 
@@ -251,7 +254,8 @@ public class CommonApiController {
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         Object schoolIdObj = request.getAttribute("schoolId");
-        Long schoolId = schoolIdObj != null ? ((Number) schoolIdObj).longValue() : 0L;
+        Long schoolId = RequestAttributes.schoolId(schoolIdObj);
+        if (schoolId == null) schoolId = 0L;
         // 业务逻辑(白名单校验+幂等插入)下沉至 Service 层
         weChatWorkService.setNoRemind(userId, popupType, schoolId);
         return CommonResult.ok(null, "已设置不再提醒");
@@ -298,9 +302,12 @@ public class CommonApiController {
     }
 
     private Long resolveSchoolId(Long requested, HttpServletRequest request) {
-        Object jwtSchoolId = request.getAttribute("schoolId");
-        if (jwtSchoolId instanceof Number number) {
-            return number.longValue();
+        Long jwtSchoolId = RequestAttributes.schoolId(request.getAttribute("schoolId"));
+        if (jwtSchoolId != null) {
+            if (requested != null && !requested.equals(jwtSchoolId)) {
+                throw new com.feige.common.exception.BusinessException(ErrorCode.FORBIDDEN, "鏃犳潈璁块棶鍏朵粬瀛︽牎鐨勬暟鎹?");
+            }
+            return jwtSchoolId;
         }
         return requested;
     }

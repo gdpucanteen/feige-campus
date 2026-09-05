@@ -12,6 +12,10 @@ const mockGetSystemMonitor = vi.fn().mockResolvedValue({ cpuUsage: 50, memUsage:
 const mockGetAllSchools = vi.fn().mockResolvedValue([{ id: 1, schoolName: '测试大学' }])
 const mockGetSchools = vi.fn().mockResolvedValue([{ id: 1, name: '测试大学', domain: 'test.edu.cn' }])
 const mockOperationGet = vi.fn().mockResolvedValue({})
+const mockAdminGetSchools = vi.fn().mockResolvedValue({ list: [{ schoolId: 1, schoolName: '测试大学', appId: 'wx-test', state: 0 }], total: 1, page: 1, pageSize: 20 })
+const mockCreateSchool = vi.fn().mockResolvedValue({ schoolId: 2, schoolName: '新学校', state: 0 })
+const mockUpdateSchool = vi.fn().mockResolvedValue(undefined)
+const mockDeleteSchool = vi.fn().mockResolvedValue(undefined)
 const mockOperationSave = vi.fn().mockResolvedValue({})
 const mockAnnouncementList = vi.fn().mockResolvedValue({ list: [{ id: '1', title: '公告', content: '内容' }], total: 1 })
 const mockAnnouncementCreate = vi.fn().mockResolvedValue({})
@@ -24,8 +28,11 @@ vi.mock('@/api', () => ({
   bbsConfigApi: { list: mockBbsConfigList, save: mockBbsConfigSave, delete: mockBbsConfigDelete },
   adminApi: {
     getSystemMonitor: mockGetSystemMonitor,
-    getSchools: mockGetSchools,
+    getSchools: mockAdminGetSchools,
     getAllSchools: mockGetAllSchools,
+    createSchool: mockCreateSchool,
+    updateSchool: mockUpdateSchool,
+    deleteSchool: mockDeleteSchool,
   },
   operationApi: { getOperationConfig: mockOperationGet, saveOperationConfig: mockOperationSave },
   announcementApi: {
@@ -58,6 +65,10 @@ vi.mock('echarts', () => ({
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mockAdminGetSchools.mockResolvedValue({ list: [{ schoolId: 1, schoolName: '测试大学', appId: 'wx-test', state: 0 }], total: 1, page: 1, pageSize: 20 })
+  mockCreateSchool.mockResolvedValue({ schoolId: 2, schoolName: '新学校', state: 0 })
+  mockUpdateSchool.mockResolvedValue(undefined)
+  mockDeleteSchool.mockResolvedValue(undefined)
   // 重置默认返回值
   mockConfigGet.mockResolvedValue({ configValue: JSON.stringify({ systemName: '测试校园', qq: '12345' }) })
   mockGetSystemMonitor.mockResolvedValue({ cpuUsage: 50, memUsage: 60, diskUsage: 70, onlineUsers: 10, alerts: { cpu: 'normal', memory: 'warning', disk: 'normal', overall: 'normal' } })
@@ -444,13 +455,13 @@ describe('Settings > schools.vue 测试', () => {
     const mod = await import('./schools.vue')
     const w = mount(mod.default, createGlobalConfig())
     await flushPromises()
-    expect(mockGetSchools).toHaveBeenCalled()
+    expect(mockAdminGetSchools).toHaveBeenCalledWith({ page: 1, pageSize: 20 })
     w.unmount()
   })
 
   it('loadData 失败应显示错误', async () => {
     const { ElMessage } = await import('element-plus')
-    mockGetSchools.mockRejectedValueOnce(new Error('network'))
+    mockAdminGetSchools.mockRejectedValueOnce(new Error('network'))
     const mod = await import('./schools.vue')
     const w = mount(mod.default, createGlobalConfig())
     await flushPromises()
@@ -459,7 +470,7 @@ describe('Settings > schools.vue 测试', () => {
   })
 
   it('后端返回非数组时应安全降级', async () => {
-    mockGetSchools.mockResolvedValueOnce(null)
+    mockAdminGetSchools.mockResolvedValueOnce(null)
     const mod = await import('./schools.vue')
     const w = mount(mod.default, createGlobalConfig())
     await flushPromises()
@@ -485,8 +496,7 @@ describe('Settings > schools.vue 测试', () => {
     w.unmount()
   })
 
-  it('handleSave 有学校名应提示后端未实现', async () => {
-    const { ElMessage } = await import('element-plus')
+  it('handleSave 有学校名应调用创建 API', async () => {
     const mod = await import('./schools.vue')
     const w = mount(mod.default, createGlobalConfig())
     await flushPromises()
@@ -497,8 +507,52 @@ describe('Settings > schools.vue 测试', () => {
     }
     vm.form.schoolName = '新学校'
     await vm.handleSave()
-    expect(ElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('后端暂未提供'))
+    expect(mockCreateSchool).toHaveBeenCalledWith({ schoolName: '新学校', appId: '', state: 0 })
     expect(vm.showDialog).toBe(false)
+    w.unmount()
+  })
+
+  it('handleEdit 应使用后端字段填充表单', async () => {
+    const mod = await import('./schools.vue')
+    const w = mount(mod.default, createGlobalConfig())
+    await flushPromises()
+    const vm = w.vm as unknown as {
+      handleEdit: (row: Record<string, unknown>) => void
+      form: { schoolName: string; appId: string; state: number }
+      editingId: number | null
+      showDialog: boolean
+    }
+    vm.handleEdit({ schoolId: 7, schoolName: '编辑学校', appId: 'wx-7', state: 1 })
+    expect(vm.editingId).toBe(7)
+    expect(vm.form).toMatchObject({ schoolName: '编辑学校', appId: 'wx-7', state: 1 })
+    expect(vm.showDialog).toBe(true)
+    w.unmount()
+  })
+
+  it('handleSave 编辑时应调用更新 API', async () => {
+    const mod = await import('./schools.vue')
+    const w = mount(mod.default, createGlobalConfig())
+    await flushPromises()
+    const vm = w.vm as unknown as {
+      handleEdit: (row: Record<string, unknown>) => void
+      handleSave: () => Promise<void>
+      form: { schoolName: string; appId: string; state: number }
+    }
+    vm.handleEdit({ schoolId: 7, schoolName: '旧', appId: '', state: 0 })
+    vm.form.schoolName = '新名称'
+    await vm.handleSave()
+    expect(mockUpdateSchool).toHaveBeenCalledWith(7, { schoolName: '新名称', appId: '', state: 0 })
+    w.unmount()
+  })
+
+  it('handleDelete 确认后应调用删除 API 并刷新列表', async () => {
+    const mod = await import('./schools.vue')
+    const w = mount(mod.default, createGlobalConfig())
+    await flushPromises()
+    const vm = w.vm as unknown as { handleDelete: (row: Record<string, unknown>) => Promise<void> }
+    await vm.handleDelete({ schoolId: 1, schoolName: '测试大学' })
+    expect(mockDeleteSchool).toHaveBeenCalledWith(1)
+    expect(mockAdminGetSchools).toHaveBeenCalledTimes(2)
     w.unmount()
   })
 })

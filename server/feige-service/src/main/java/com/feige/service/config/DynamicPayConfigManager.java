@@ -117,13 +117,16 @@ public class DynamicPayConfigManager {
         }
 
         // 如果配置完整，初始化SDK
+        cachedMchId = mchId;
+        cachedApiV3Key = apiV3Key;
+
         if (mchId != null && !mchId.isEmpty()
                 && apiV3Key != null && !apiV3Key.isEmpty()
                 && mchSerialNo != null && !mchSerialNo.isEmpty()) {
 
             try {
                 String privateKeyPath = resolvePrivateKeyPath(privateKeyContent);
-                boolean isTempFile = privateKeyContent != null || 
+                boolean isTempFile = (privateKeyContent != null && !privateKeyContent.isBlank()) ||
                         (weChatProperties.getMch().getPrivateKeyPath() != null 
                                 && weChatProperties.getMch().getPrivateKeyPath().startsWith("classpath:"));
 
@@ -201,9 +204,9 @@ public class DynamicPayConfigManager {
      * SVC-PAYCFG-03修复: 使用 finally 确保临时文件在异常时也被清理
      */
     private String resolvePrivateKeyPath(String privateKeyContent) throws Exception {
-        if (privateKeyContent != null && !privateKeyContent.isEmpty()) {
+        if (privateKeyContent != null && !privateKeyContent.isBlank()) {
             // 从数据库存储的Base64内容解码到临时文件
-            byte[] keyBytes = Base64.getDecoder().decode(privateKeyContent);
+            byte[] keyBytes = Base64.getDecoder().decode(privateKeyContent.trim());
             // 安全修复: 创建临时文件时设置仅owner可读写的POSIX权限
             Path tempPath = createSecureTempFile();
             try {

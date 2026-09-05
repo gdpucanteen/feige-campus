@@ -42,6 +42,7 @@ export default defineAppConfig({
         'pages/secondhand/publish',
         'pages/secondhand/my-center',
         'pages/secondhand/my-orders',
+        'pages/secondhand/finance-detail',
         'pages/secondhand/payment',
         'pages/party-list/index',
         'pages/party-detail/index',

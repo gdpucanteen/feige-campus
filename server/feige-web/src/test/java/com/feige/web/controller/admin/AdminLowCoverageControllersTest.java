@@ -160,9 +160,12 @@ class AdminLowCoverageControllersTest extends AdminTestBase {
         assertEquals(200, secondhandController.escrowFundSummary().getCode());
 
         when(secondhandService.count(any())).thenReturn(4L, 9L, 2L);
-        when(secondhandService.list(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class))).thenReturn(
-                List.of(new Secondhand().setOrderCost(new BigDecimal("2.30"))),
-                List.of(new Secondhand().setOrderCost(new BigDecimal("1.10")), new Secondhand().setOrderCost(null)));
+        when(secondhandMapper.selectMaps(any())).thenReturn(List.of(Map.of(
+                "gmv", new BigDecimal("2.30"),
+                "total_deals", 1L,
+                "escrow_amount", new BigDecimal("1.10"),
+                "escrow_count", 2L,
+                "refund_pending", 0L)));
         CommonResult<Map<String, Object>> dashboard = secondhandController.dashboard(1);
         assertEquals(200, dashboard.getCode());
         assertEquals(2, dashboard.getData().get("escrowCount"));

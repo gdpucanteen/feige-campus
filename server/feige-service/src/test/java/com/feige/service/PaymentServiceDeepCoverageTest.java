@@ -232,6 +232,117 @@ class PaymentServiceDeepCoverageTest extends MybatisPlusTestBase {
         verify(walletService).restoreRiderBalance(eq("u"), eq(BigDecimal.ONE), anyString());
     }
 
+    @Test
+    void paymentStatusQueryCompletesSuccessfulOrderAndToleratesNetworkFailure() {
+        PayRecord record = new PayRecord().setId(20L).setOrderNum("recharge_status")
+                .setOrderType("RECHARGE").setUserId("u").setAmount(new BigDecimal("4.20"))
+                .setPayState(PayState.PENDING.getCode());
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(record);
+        com.wechat.pay.java.service.payments.jsapi.JsapiService jsapi =
+                mock(com.wechat.pay.java.service.payments.jsapi.JsapiService.class);
+        com.wechat.pay.java.service.payments.model.Transaction transaction =
+                new com.wechat.pay.java.service.payments.model.Transaction();
+        transaction.setTradeState(com.wechat.pay.java.service.payments.model.Transaction.TradeStateEnum.SUCCESS);
+        transaction.setTransactionId("tx-status");
+        when(payConfig.getJsapiService()).thenReturn(jsapi);
+        when(payConfig.getMerchantId()).thenReturn("merchant");
+        when(jsapi.queryOrderByOutTradeNo(any())).thenReturn(transaction);
+        when(mapper.update(isNull(), any())).thenReturn(1);
+
+        PayRecord result = service.paySearchStatus("recharge_status");
+
+        assertSame(record, result);
+        verify(mapper).updateById((PayRecord) any());
+        verify(walletService).addBalanceInternal(eq("u"), eq(new BigDecimal("4.20")), anyString(), eq("SYSTEM_PAY_CALLBACK"));
+
+        when(jsapi.queryOrderByOutTradeNo(any()))
+                .thenThrow(new org.springframework.web.client.ResourceAccessException("offline"));
+        assertSame(record, service.paySearchStatus("recharge_status"));
+    }
+
+    @Test
+    void virtualCallbackCompletesOrderAndHandlesCasRace() {
+        PayRecord record = new PayRecord().setId(21L).setOrderNum("virtual_vip")
+                .setOrderType("VIP").setPayState(PayState.PENDING.getCode()).setUserId("u");
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(record);
+        when(mapper.update(isNull(), any())).thenReturn(1);
+        service.handleVirtualPaySuccess("virtual_vip", "tx-v", null);
+        verify(mapper).update(isNull(), any());
+
+        reset(mapper);
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(record);
+        when(mapper.update(isNull(), any())).thenReturn(0);
+        service.handleVirtualPaySuccess("virtual_vip", "tx-race", "VIP");
+        verify(mapper, never()).updateById((PayRecord) any());
+    }
+
+    @Test
+    void refundAndTransferCallbacksCoverCasBranchesAndCompensation() {
+        PayRecord refund = new PayRecord().setId(22L).setOrderNum("refund-callback")
+                .setPayState(PayState.REFUNDING.getCode()).setRefundNum("[{\"no\":\"r1\",\"amount\":\"2.50\"}]");
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(refund);
+        when(mapper.update(isNull(), any())).thenReturn(1);
+        service.handleRefundSuccess("r1", true, new BigDecimal("2.50"), "refund-callback");
+        verify(mapper).update(isNull(), any());
+
+        when(mapper.update(isNull(), any())).thenReturn(0);
+        service.handleRefundSuccess("r1", false, new BigDecimal("2.50"), "refund-callback");
+
+        PayRecord transfer = new PayRecord().setId(23L).setUserId("rider").setAmount(BigDecimal.ONE)
+                .setRefundNum("detail").setTransferBatchNum("batch").setPayState(PayState.REFUNDING.getCode());
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(transfer);
+        when(mapper.update(isNull(), any())).thenReturn(1);
+        service.handleTransferSuccess("batch", "detail", true);
+        service.handleTransferSuccess("batch", "detail", false);
+        verify(mapper, atLeast(2)).update(isNull(), any());
+
+        when(mapper.update(isNull(), any())).thenReturn(1);
+        doThrow(new IllegalStateException("restore unavailable")).when(walletService)
+                .restoreRiderBalance(eq("rider"), eq(BigDecimal.ONE), anyString());
+        service.handleTransferSuccess("batch", "detail", false);
+        verify(compensationService).recordCompensation(eq("detail"), eq("rider"), eq(BigDecimal.ONE),
+                eq("TRANSFER_REFUND"), isNull(), contains("restore"));
+    }
+
+    @Test
+    void retryFulfillmentSkipsMissingRecordAndUsesInferredType() {
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(null);
+        assertDoesNotThrow(() -> service.retryFulfillOrder("missing"));
+
+        PayRecord record = new PayRecord().setOrderNum("recharge_retry").setUserId("u")
+                .setAmount(BigDecimal.ONE).setTransactionId("tx");
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(record);
+        service.retryFulfillOrder("recharge_retry");
+        verify(walletService).addBalanceInternal(eq("u"), eq(BigDecimal.ONE), anyString(), eq("SYSTEM_PAY_CALLBACK"));
+    }
+
+    @Test
+    void refundJsonHelpersHandleLegacyMalformedAndMissingEntries() {
+        assertEquals(Integer.valueOf(12), (Integer) invoke("extractMaxRefundSeq", "[{\"no\":\"order_R3\"},{\"no\":\"order_R12\"}]"));
+        assertEquals(Integer.valueOf(0), (Integer) invoke("extractMaxRefundSeq", "not-a-refund"));
+        assertEquals(Integer.valueOf(0), (Integer) invoke("extractSeqFromRefundNo", "order_Rbad"));
+        String appended = invoke("appendRefundEntry", "legacy", "new_R2", new BigDecimal("1.50"));
+        assertTrue(appended.contains("legacy") && appended.contains("new_R2"));
+        assertEquals(new BigDecimal("1.50"), (BigDecimal) invoke("extractRefundAmount",
+                "[{\"no\":\"new_R2\",\"amount\":\"1.50\"}]", "new_R2"));
+        assertNull((BigDecimal) invoke("extractRefundAmount", "[]", "missing"));
+        assertEquals(Long.valueOf(100L), (Long) invoke("yuanToFen", BigDecimal.ONE));
+    }
+
+    @Test
+    void paymentStatsConvertsAggregatesAndHandlesEmptyRows() {
+        when(mapper.selectMaps(any())).thenReturn(
+                List.of(java.util.Map.of("total", "12.345")),
+                List.of(java.util.Map.of("total", new BigDecimal("2.1"))),
+                List.of());
+        when(mapper.selectCount(any())).thenReturn(3L);
+        java.util.Map<String, Object> stats = service.getPaymentStats();
+        assertEquals("12.35", stats.get("todayIncome"));
+        assertEquals("2.10", stats.get("todayExpense"));
+        assertEquals(3L, stats.get("pendingRefunds"));
+        assertEquals("0.00", stats.get("monthTotal"));
+    }
+
     private void startServer(int status, String body) throws IOException {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> respond(exchange, status, body));
@@ -245,4 +356,135 @@ class PaymentServiceDeepCoverageTest extends MybatisPlusTestBase {
     }
 
     private String url() { return "http://127.0.0.1:" + server.getAddress().getPort() + "/"; }
+
+    @Test
+    void createPaymentByTianQueBuildsConfiguredOrderAndPersistsTianQueRecord() throws Exception {
+        ReflectionTestUtils.setField(service, "tianqueMerchantKey", "merchant-secret");
+        ReflectionTestUtils.setField(service, "tianqueMerchantId", "merchant-id");
+        ReflectionTestUtils.setField(service, "tianqueNotifyUrl", "/notify");
+        when(userService.getPublicUserInfo("u1")).thenReturn(new User().setOpenId("openid-1"));
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(null);
+        when(mapper.insert(any(PayRecord.class))).thenReturn(1);
+        startServer(200, "{\"code\":\"SUCCESS\",\"prepayId\":\"tq-prepay\",\"paySign\":\"tq-sign\"}");
+        ReflectionTestUtils.setField(service, "tianqueApiUrl", url());
+
+        PaymentServiceImpl.PaymentResult result = service.createPaymentByTianQue(
+                "app", "u1", "ORDER", "order-1", new BigDecimal("2.35"), "course fee");
+
+        assertEquals("prepay_id=tq-prepay", result.pkg());
+        verify(mapper).insert(argThat((PayRecord r) ->
+                "TIANQUE".equals(r.getPayType())
+                        && r.getAmount().compareTo(new BigDecimal("2.35")) == 0
+                        && "ORDER".equals(r.getOrderType())));
+    }
+
+    @Test
+    void createPaymentByTianQueValidatesConfiguredInputAndRethrowsProviderFailures() throws Exception {
+        ReflectionTestUtils.setField(service, "tianqueMerchantKey", "merchant-secret");
+        when(userService.getPublicUserInfo("u1")).thenReturn(new User().setOpenId("openid-1"));
+
+        assertThrows(BusinessException.class, () -> service.createPaymentByTianQue(
+                "app", "u1", "ORDER", "order-1", BigDecimal.ZERO, "bad amount"));
+        assertThrows(BusinessException.class, () -> service.createPaymentByTianQue(
+                "app", "u1", "", "order-1", BigDecimal.ONE, "missing type"));
+
+        startServer(500, "{}");
+        ReflectionTestUtils.setField(service, "tianqueApiUrl", url());
+        assertThrows(BusinessException.class, () -> service.createPaymentByTianQue(
+                "app", "u1", "ORDER", "order-2", BigDecimal.ONE, "provider failure"));
+    }
+
+    @Test
+    void createPaymentByTianQueSecondhandUsesServerPriceAndRejectsUnboundFallback() throws Exception {
+        ReflectionTestUtils.setField(service, "tianqueMerchantKey", "merchant-secret");
+        ReflectionTestUtils.setField(service, "tianqueMerchantId", "merchant-id");
+        var item = new com.feige.service.domain.trade.entity.Secondhand()
+                .setId("item-tq").setOrderState(1).setApplicantId("buyer")
+                .setOrderCost(new BigDecimal("9.90"));
+        when(secondhandService.getById("item-tq")).thenReturn(item);
+        when(secondhandService.update(any())).thenReturn(true);
+        when(userService.getPublicUserInfo("buyer")).thenReturn(new User().setOpenId("buyer-openid"));
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(null);
+        when(mapper.insert(any(PayRecord.class))).thenReturn(1);
+        startServer(200, "{\"code\":\"0\",\"prepayId\":\"secondhand-tq\",\"paySign\":\"sig\"}");
+        ReflectionTestUtils.setField(service, "tianqueApiUrl", url());
+
+        PaymentServiceImpl.PaymentResult result = service.createPaymentByTianQue(
+                "app", "buyer", "SECONDHAND", "item-tq", new BigDecimal("0.01"), "item");
+        assertEquals("prepay_id=secondhand-tq", result.pkg());
+        verify(mapper).insert(argThat((PayRecord r) -> r.getAmount().compareTo(new BigDecimal("9.90")) == 0));
+
+        server.stop(0);
+        ReflectionTestUtils.setField(service, "tianqueApiUrl", "http://127.0.0.1:1/unavailable");
+        when(userService.getPublicUserInfo("buyer")).thenReturn(null);
+        assertThrows(BusinessException.class, () -> service.createPaymentByTianQue(
+                "app", "buyer", "SECONDHAND", "item-tq", new BigDecimal("0.01"), "item"));
+    }
+
+    @Test
+    void tianQueAndMiniAppEntrypointsUseWechatFallbackWhenMerchantKeyMissing() {
+        ReflectionTestUtils.setField(service, "tianqueMerchantKey", "");
+        when(values.setIfAbsent(anyString(), eq("1"), any())).thenReturn(true);
+        when(userService.getPublicUserInfo("u1")).thenReturn(new User().setOpenId("openid"));
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(null);
+        when(mapper.insert(any(PayRecord.class))).thenReturn(1);
+        when(payConfig.getMerchantId()).thenReturn("merchant");
+        com.wechat.pay.java.service.payments.jsapi.JsapiService jsapi =
+                mock(com.wechat.pay.java.service.payments.jsapi.JsapiService.class);
+        com.wechat.pay.java.service.payments.jsapi.model.PrepayResponse response =
+                new com.wechat.pay.java.service.payments.jsapi.model.PrepayResponse();
+        response.setPrepayId("fallback-prepay");
+        when(payConfig.getJsapiService()).thenReturn(jsapi);
+        when(jsapi.prepay(any())).thenReturn(response);
+
+        PaymentServiceImpl.PaymentResult fallback = service.paymentByTianQue(
+                "app", "u1", BigDecimal.ONE, "fallback-order", "desc", "ORDER");
+        assertEquals("prepay_id=fallback-prepay", fallback.pkg());
+        PaymentServiceImpl.PaymentResult guardedFallback = service.createPaymentByTianQue(
+                "app", "u1", "ORDER", "guarded-order", BigDecimal.ONE, "desc");
+        assertEquals("prepay_id=fallback-prepay", guardedFallback.pkg());
+        PaymentServiceImpl.PaymentResult direct = service.paymentByMiniApp(
+                "app", "u1", BigDecimal.ONE, "mini-order", "desc", "ORDER");
+        assertEquals("prepay_id=fallback-prepay", direct.pkg());
+        verify(mapper, times(3)).insert(any(PayRecord.class));
+        verify(values).setIfAbsent(anyString(), eq("1"), any());
+    }
+
+    @Test
+    void wechatPaymentMapsProviderFailureAndVirtualSignRejectsInvalidKey() {
+        when(userService.getPublicUserInfo("u1")).thenReturn(new User().setOpenId("openid"));
+        when(payConfig.getMerchantId()).thenReturn("merchant");
+        com.wechat.pay.java.service.payments.jsapi.JsapiService jsapi =
+                mock(com.wechat.pay.java.service.payments.jsapi.JsapiService.class);
+        when(payConfig.getJsapiService()).thenReturn(jsapi);
+        when(jsapi.prepay(any())).thenThrow(new IllegalStateException("provider unavailable"));
+
+        BusinessException failure = assertThrows(BusinessException.class,
+                () -> service.paymentByMiniApp("app", "u1", BigDecimal.ONE,
+                        "provider-failure", "desc", "ORDER"));
+        assertEquals(com.feige.common.result.ErrorCode.PAYMENT_FAILED.getCode(), failure.getCode());
+        assertThrows(BusinessException.class, () -> invoke("generateVirtualPaySign",
+                "app", "time", "nonce", "prepay", null));
+    }
+
+    @Test
+    void callbackInfersSupportedOrderTypesWhenRecordOmitsType() {
+        for (String orderNum : List.of("signup_1", "vip_1", "recharge_1", "sevenDay_1",
+                "clockIn_1", "admire_1", "ordinary_1")) {
+            PayRecord record = new PayRecord().setId((long) orderNum.hashCode()).setOrderNum(orderNum)
+                    .setUserId("u1").setAmount(BigDecimal.ONE).setPayState(PayState.PENDING.getCode());
+            if (orderNum.startsWith("admire_")) record.setRelatedId("author");
+            when(mapper.selectOne(any(), anyBoolean())).thenReturn(record);
+            when(mapper.update(isNull(), any())).thenReturn(1);
+            service.handlePaySuccess(orderNum, "tx-" + orderNum);
+        }
+        verify(mapper, times(7)).update(isNull(), any());
+        verify(walletService).addBalanceInternal(eq("u1"), eq(BigDecimal.ONE), anyString(), eq("SYSTEM_PAY_CALLBACK"));
+        verify(userWalletService).addBalance(eq("author"), eq(BigDecimal.ONE), eq(3), contains("admire_1"), anyString());
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> T invoke(String method, Object... args) {
+        return (T) ReflectionTestUtils.invokeMethod(service, method, args);
+    }
 }

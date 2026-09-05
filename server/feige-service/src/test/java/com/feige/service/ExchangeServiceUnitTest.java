@@ -1,6 +1,7 @@
 package com.feige.service;
 
 import com.feige.common.exception.BusinessException;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.feige.service.domain.trade.entity.ExchangeItem;
 import com.feige.service.domain.trade.entity.ExchangeRecord;
 import com.feige.service.domain.trade.mapper.ExchangeItemMapper;
@@ -280,5 +281,51 @@ class ExchangeServiceUnitTest extends MybatisPlusTestBase {
         when(exchangeItemMapper.update(isNull(), any())).thenReturn(1);
         assertDoesNotThrow(() -> exchangeService.adminDeleteItem(1L));
         verify(exchangeItemMapper).update(isNull(), any());
+    }
+
+    @Test
+    void pagingMethodsDelegateWithRequestedScopeAndReturnPage() {
+        Page<ExchangeItem> items = new Page<>(2, 5);
+        items.setTotal(1);
+        when(exchangeItemMapper.selectPage(any(), any())).thenReturn(items);
+        assertSame(items, exchangeService.pageActiveItems(2, 5, 7));
+        assertSame(items, exchangeService.adminPageItems(2, 5));
+
+        Page<ExchangeRecord> records = new Page<>(1, 10);
+        records.setTotal(2);
+        when(exchangeRecordMapper.selectPage(any(), any())).thenReturn(records);
+        assertSame(records, exchangeService.pageUserRecords(1, 10, "user001"));
+        assertSame(records, exchangeService.adminPageRecords(1, 10));
+        verify(exchangeItemMapper, times(2)).selectPage(any(), any());
+        verify(exchangeRecordMapper, times(2)).selectPage(any(), any());
+    }
+
+    @Test
+    void pageActiveItemsAllowsGlobalScopeWhenSchoolMissing() {
+        Page<ExchangeItem> page = new Page<>(1, 10);
+        when(exchangeItemMapper.selectPage(any(), any())).thenReturn(page);
+        assertSame(page, exchangeService.pageActiveItems(1, 10, null));
+        assertSame(page, exchangeService.pageActiveItems(1, 10, 0));
+        verify(exchangeItemMapper, times(2)).selectPage(any(), any());
+    }
+
+    @Test
+    void adminUpdateItemPersistsAllowedFieldsAndDeleteReportsCasFailure() {
+        when(exchangeItemMapper.update(isNull(), any())).thenReturn(1);
+        exchangeService.adminUpdateItem(3L, new ExchangeItem().setName("updated").setStock(4)
+                .setPointsRequired(20).setIsActive(1).setLimitPerUser(2).setImageUrl("img"));
+        verify(exchangeItemMapper).update(isNull(), any());
+
+        ExchangeItem existing = new ExchangeItem().setId(3L).setIsActive(1).setName("updated");
+        when(exchangeItemMapper.selectById(3L)).thenReturn(existing);
+        when(exchangeItemMapper.update(isNull(), any())).thenReturn(0);
+        assertThrows(BusinessException.class, () -> exchangeService.adminDeleteItem(3L));
+    }
+
+    @Test
+    void adminToggleItemTreatsNullActiveAsInactive() {
+        when(exchangeItemMapper.selectById(4L)).thenReturn(new ExchangeItem().setId(4L).setIsActive(null));
+        when(exchangeItemMapper.update(isNull(), any())).thenReturn(1);
+        assertEquals("已上架", exchangeService.adminToggleItem(4L));
     }
 }

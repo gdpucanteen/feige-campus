@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.feige.common.exception.BusinessException;
 import com.feige.service.domain.content.entity.Comment;
 import com.feige.service.domain.content.entity.Content;
+import com.feige.service.domain.user.entity.User;
 import com.feige.service.domain.content.mapper.CommentMapper;
 import com.feige.service.domain.content.service.ContentService;
 import com.feige.service.domain.content.service.impl.CommentServiceImpl;
@@ -19,10 +20,12 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
+import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -49,6 +52,7 @@ class CommentServiceUnitTest extends MybatisPlusTestBase {
 
     @Mock private CommentMapper commentMapper;
     @Mock private StringRedisTemplate redisTemplate;
+    @Mock private ValueOperations<String, String> valueOperations;
     @Mock private ContentService contentService;
     @Mock private com.feige.service.mq.MessageProducer messageProducer;
     @Mock private com.feige.service.domain.content.service.ContentSecurityService contentSecurityService;
@@ -65,6 +69,7 @@ class CommentServiceUnitTest extends MybatisPlusTestBase {
         ReflectionTestUtils.setField(commentService, "baseMapper", commentMapper);
         // Mock contentService.update 返回 true（评论数同步操作）
         lenient().when(contentService.update(any(Wrapper.class))).thenReturn(true);
+        lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         lenient().when(commentMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
         // P3: 内容安全检查默认通过 (使用 any() 匹配 null 参数)
         lenient().when(contentSecurityService.checkText(any(), any())).thenReturn(true);
@@ -408,12 +413,67 @@ class CommentServiceUnitTest extends MybatisPlusTestBase {
 
         @Test
         @DisplayName("delta为0: 走正数分支")
-        void zeroDelta_success() {
+    void zeroDelta_success() {
             doReturn(true).when(commentService).update(any(Wrapper.class));
 
             commentService.updateChildrenNum("comment001", 0);
 
             verify(commentService).update(any(Wrapper.class));
         }
+    }
+
+    @Test
+    void publishCommentNotifiesPostOwnerAndMentionsUsers() {
+        Comment comment = new Comment().setContentId("content-1").setUserId("author")
+                .setCommentText("hello @TargetUser").setIsMain(1);
+        when(commentMapper.insert(any(Comment.class))).thenReturn(1);
+        when(contentService.getContentDetail("content-1"))
+                .thenReturn(new Content().setContentId("content-1").setUserId("owner"));
+        when(userService.getOne(any(Wrapper.class))).thenReturn(new User().setUserId("target").setNickName("TargetUser"));
+
+        Comment result = commentService.publishComment(comment);
+
+        assertNotNull(result.getCommentId());
+        verify(messageProducer, atLeast(2)).sendNotification(any());
+        verify(userService).getOne(any(Wrapper.class));
+    }
+
+    @Test
+    void publishCommentReplyNotifiesReplyOwnerAndSecurityFailureRejects() {
+        Comment reply = new Comment().setContentId("content-1").setUserId("author")
+                .setCommentText("reply").setIsMain(0).setReplyCommentId("parent").setReplyUserId("parent-user");
+        when(commentMapper.insert(any(Comment.class))).thenReturn(1);
+        commentService.publishComment(reply);
+        verify(messageProducer).sendNotification(argThat(msg -> "parent-user".equals(msg.getToUserId())));
+
+        when(contentSecurityService.checkText(any(), eq("author"))).thenReturn(false);
+        Comment blocked = new Comment().setContentId("content-2").setUserId("author").setCommentText("blocked");
+        assertThrows(BusinessException.class, () -> commentService.publishComment(blocked));
+        verify(commentMapper, times(1)).insert(any(Comment.class));
+    }
+
+    @Test
+    void pageMainCommentsHotSortCachesCountAndToleratesCacheFailure() {
+        Page<Comment> page = new Page<>(1, 10, 4);
+        when(commentMapper.selectPage(any(), any(Wrapper.class))).thenReturn(page);
+        assertSame(page, commentService.pageMainComments(1, 10, "content-1", "hot"));
+        verify(redisTemplate.opsForValue()).set(eq("comment:count:content-1"), eq("4"), any(Duration.class));
+
+        doThrow(new IllegalStateException("redis down")).when(redisTemplate).opsForValue();
+        when(commentMapper.selectPage(any(), any(Wrapper.class))).thenReturn(new Page<>(2, 10, 4));
+        assertNotNull(commentService.pageMainComments(2, 10, "content-1", "new"));
+    }
+
+    @Test
+    void likeCommentNotifiesDifferentAuthorAndIgnoresNotificationFailure() {
+        Comment comment = new Comment().setCommentId("comment-1").setUserId("owner").setCommentText("text");
+        when(commentMapper.selectById("comment-1")).thenReturn(comment);
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any())).thenReturn(1L);
+        doThrow(new IllegalStateException("mq down")).when(messageProducer).sendNotification(any());
+        doReturn(true).when(commentService).update(any(Wrapper.class));
+
+        assertDoesNotThrow(() -> commentService.likeComment("comment-1", "liker", true));
+        verify(messageProducer).sendNotification(any());
+        verify(commentService).update(any(Wrapper.class));
     }
 }

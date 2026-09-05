@@ -7,6 +7,7 @@ import com.feige.service.domain.content.service.PlateService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import com.feige.web.util.RequestAttributes;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -29,13 +30,14 @@ public class PlateController {
 
     @Operation(summary = "创建板块")
     @PostMapping("/create")
-    public CommonResult<Plate> createPlate(Plate plate, HttpServletRequest request) {
+    public CommonResult<Plate> createPlate(@Valid @RequestBody Plate plate, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         plate.setUserId(userId);
         // Bug#32修复: schoolId从JWT令牌强制注入，防止客户端篡改跨校创建板块
         Object schoolIdObj = request.getAttribute("schoolId");
         if (schoolIdObj != null) {
-            plate.setSchoolId(((Number) schoolIdObj).intValue());
+            Integer currentSchoolId = RequestAttributes.schoolIdInt(schoolIdObj);
+            if (currentSchoolId != null) plate.setSchoolId(currentSchoolId);
         }
         Plate result = plateService.createPlate(plate);
         return CommonResult.ok(result, "板块创建成功");
@@ -50,7 +52,8 @@ public class PlateController {
     ) {
         // Bug修复: schoolId从JWT校验，防止跨校数据访问
         Object jwtSchoolId = request.getAttribute("schoolId");
-        if (jwtSchoolId != null && schoolId != ((Number) jwtSchoolId).intValue()) {
+        Integer currentSchoolId = RequestAttributes.schoolIdInt(jwtSchoolId);
+        if (currentSchoolId != null && schoolId != currentSchoolId) {
             throw new com.feige.common.exception.BusinessException(
                     com.feige.common.result.ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
         }
@@ -67,7 +70,8 @@ public class PlateController {
         // Bug修复: schoolId从JWT校验，防止跨校数据访问
         if (plate != null && plate.getSchoolId() != null) {
             Object jwtSchoolId = request.getAttribute("schoolId");
-            if (jwtSchoolId != null && plate.getSchoolId() != ((Number) jwtSchoolId).intValue()) {
+            Integer currentSchoolId = RequestAttributes.schoolIdInt(jwtSchoolId);
+            if (currentSchoolId != null && !plate.getSchoolId().equals(currentSchoolId)) {
                 throw new com.feige.common.exception.BusinessException(
                         com.feige.common.result.ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
             }
@@ -109,7 +113,8 @@ public class PlateController {
         // schoolId从JWT强制注入，防止跨校篡改
         Object schoolIdObj = request.getAttribute("schoolId");
         if (schoolIdObj != null) {
-            plate.setSchoolId(((Number) schoolIdObj).intValue());
+            Integer currentSchoolId = RequestAttributes.schoolIdInt(schoolIdObj);
+            if (currentSchoolId != null) plate.setSchoolId(currentSchoolId);
         }
         plateService.updateById(plate);
         return CommonResult.ok(plate, "板块更新成功");
@@ -125,7 +130,8 @@ public class PlateController {
         Plate plate = plateService.getPlateInfo(plateId);
         if (plate != null && plate.getSchoolId() != null) {
             Object jwtSchoolId = request.getAttribute("schoolId");
-            if (jwtSchoolId != null && plate.getSchoolId() != ((Number) jwtSchoolId).intValue()) {
+            Integer currentSchoolId = RequestAttributes.schoolIdInt(jwtSchoolId);
+            if (currentSchoolId != null && !plate.getSchoolId().equals(currentSchoolId)) {
                 throw new com.feige.common.exception.BusinessException(
                         com.feige.common.result.ErrorCode.FORBIDDEN, "无权删除其他学校的板块");
             }

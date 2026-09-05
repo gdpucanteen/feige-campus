@@ -925,7 +925,8 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
 
         // 按频次排序取Top N
         List<String> hotTags = tagCount.entrySet().stream()
-                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed()
+                        .thenComparing(Map.Entry::getKey))
                 .limit(limit)
                 .map(Map.Entry::getKey)
                 .collect(Collectors.toList());

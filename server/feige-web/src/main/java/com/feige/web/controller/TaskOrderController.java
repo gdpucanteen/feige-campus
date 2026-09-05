@@ -11,6 +11,7 @@ import com.feige.web.dto.TaskOrderCreateDTO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import com.feige.web.util.RequestAttributes;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -40,7 +41,7 @@ public class TaskOrderController {
     @com.feige.web.security.RateLimit(key = "user", limit = 5, window = 300, name = "task-create")
     public CommonResult<TaskOrder> createOrder(@Valid @RequestBody TaskOrderCreateDTO dto, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        Long schoolId = (Long) request.getAttribute("schoolId");
+        Long schoolId = RequestAttributes.schoolId(request.getAttribute("schoolId"));
         // S5修复: 使用DTO防止Mass Assignment，敏感字段服务端赋值
         TaskOrder order = new TaskOrder();
         order.setOrderContent(dto.getOrderContent());

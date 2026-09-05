@@ -8,6 +8,7 @@ import com.feige.service.domain.payment.service.WalletService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import com.feige.web.util.RequestAttributes;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotNull;
@@ -114,9 +115,11 @@ public class WalletController {
             HttpServletRequest request) {
         // Bug修复: schoolId从JWT校验，防止跨校数据访问
         Object jwtSchoolId = request.getAttribute("schoolId");
-        if (jwtSchoolId != null && schoolId != null && schoolId != ((Number) jwtSchoolId).intValue()) {
+        Integer currentSchoolId = RequestAttributes.schoolIdInt(jwtSchoolId);
+        if (currentSchoolId != null && schoolId != null && !schoolId.equals(currentSchoolId)) {
             return CommonResult.fail(com.feige.common.result.ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
         }
+        if (currentSchoolId != null) schoolId = currentSchoolId;
         var result = walletService.getProfitRanking(schoolId, page, pageSize);
         return CommonResult.ok(PageResult.from(result));
     }

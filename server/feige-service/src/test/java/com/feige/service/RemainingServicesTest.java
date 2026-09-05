@@ -377,6 +377,32 @@ class RemainingServicesTest extends MybatisPlusTestBase {
         }
 
         @Test
+        void createReward_rejectsMissingOwnerAndExcessiveNumber() {
+            Reward reward = new Reward().setContentId("c001").setRewardNumber(10);
+            assertThrows(BusinessException.class, () -> rewardService.createReward(reward, " "));
+            reward.setRewardNumber(10000);
+            assertThrows(BusinessException.class, () -> rewardService.createReward(reward, "user001"));
+        }
+
+        @Test
+        void createReward_rejectsDeletedContentAndCleansAllocationHtml() {
+            Reward reward = new Reward().setContentId("c001").setRewardNumber(10)
+                    .setRewardAllocation("<script>alert(1)</script><b>10</b>");
+            Content deleted = new Content().setContentState(1);
+            when(contentService.getContentById("c001")).thenReturn(deleted);
+            assertThrows(BusinessException.class, () -> rewardService.createReward(reward, "user001"));
+
+            Content active = new Content().setContentState(0);
+            when(contentService.getContentById("c001")).thenReturn(active);
+            doReturn(true).when(rewardService).save(any(Reward.class));
+            when(contentService.update(any())).thenReturn(true);
+            Reward created = rewardService.createReward(reward, "user001");
+            assertNotNull(created.getRewardAllocation());
+            assertFalse(created.getRewardAllocation().contains("script"));
+            assertTrue(created.getRewardAllocation().contains("<b>10</b>"));
+        }
+
+        @Test
         @DisplayName("createReward-正常创建成功")
         void createReward_normal_success() {
             Reward reward = new Reward();
@@ -443,6 +469,29 @@ class RemainingServicesTest extends MybatisPlusTestBase {
         }
 
         @Test
+        void claimReward_updatesStateWhenCasSucceeds() {
+            Reward reward = new Reward().setUserId("user001").setContentId("c001");
+            Comment comment = new Comment().setContentId("c001");
+            doReturn(reward).when(rewardService).getById("r001");
+            when(commentService.getById("a001")).thenReturn(comment);
+            when(rewardMapper.update(isNull(), any())).thenReturn(1);
+
+            assertDoesNotThrow(() -> rewardService.claimReward("r001", "a001", "user001"));
+            verify(rewardMapper).update(isNull(), any());
+        }
+
+        @Test
+        void claimReward_rejectsCasConflict() {
+            Reward reward = new Reward().setUserId("user001").setContentId("c001");
+            Comment comment = new Comment().setContentId("c001");
+            doReturn(reward).when(rewardService).getById("r001");
+            when(commentService.getById("a001")).thenReturn(comment);
+            when(rewardMapper.update(isNull(), any())).thenReturn(0);
+
+            assertThrows(BusinessException.class, () -> rewardService.claimReward("r001", "a001", "user001"));
+        }
+
+        @Test
         @DisplayName("finishReward-悬赏不存在抛出异常")
         void finishReward_notFound_throws() {
             doReturn(null).when(rewardService).getById("r001");
@@ -456,6 +505,25 @@ class RemainingServicesTest extends MybatisPlusTestBase {
             reward.setUserId("creator001");
             doReturn(reward).when(rewardService).getById("r001");
             assertThrows(BusinessException.class, () -> rewardService.finishReward("r001", "user002"));
+        }
+
+        @Test
+        void finishReward_updatesStateWhenCasSucceeds() {
+            Reward reward = new Reward().setUserId("user001");
+            doReturn(reward).when(rewardService).getById("r001");
+            when(rewardMapper.update(isNull(), any())).thenReturn(1);
+
+            assertDoesNotThrow(() -> rewardService.finishReward("r001", "user001"));
+            verify(rewardMapper).update(isNull(), any());
+        }
+
+        @Test
+        void finishReward_rejectsCasConflict() {
+            Reward reward = new Reward().setUserId("user001");
+            doReturn(reward).when(rewardService).getById("r001");
+            when(rewardMapper.update(isNull(), any())).thenReturn(0);
+
+            assertThrows(BusinessException.class, () -> rewardService.finishReward("r001", "user001"));
         }
     }
 

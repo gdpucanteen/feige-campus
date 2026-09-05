@@ -165,4 +165,38 @@ describe('usePrivacy', () => {
     const result = await requestScope('userInfo')
     expect(result).toBe(false)
   })
+
+  it('handles storage failures and completes pending platform authorization callbacks', async () => {
+    mockGetStorageSync.mockImplementation(() => { throw new Error('storage unavailable') })
+    const { usePrivacy } = await loadModule()
+    const first = usePrivacy()
+    first.initPrivacy()
+    expect(first.isPrivacyAgreed.value).toBe(false)
+    expect(first.showPrivacyPopup.value).toBe(true)
+
+    let onNeedHandler: ((resolve: (result: { event: 'exposureAuthorization' | 'agree' | 'disagree'; buttonId?: string }) => void) => void) | undefined
+    mockOnNeedPrivacyAuthorization.mockImplementation((handler: typeof onNeedHandler) => { onNeedHandler = handler })
+    first.agreePrivacy()
+    first.initPrivacy()
+    expect(mockOnNeedPrivacyAuthorization).toHaveBeenCalled()
+    const platformResolver = vi.fn()
+    onNeedHandler?.(platformResolver)
+    first.refusePrivacy()
+    expect(first.isPrivacyAgreed.value).toBe(false)
+    expect(platformResolver).toHaveBeenCalledWith({ event: 'disagree' })
+
+    mockSetStorageSync.mockImplementation(() => { throw new Error('quota exceeded') })
+    first.agreePrivacy()
+    first.refusePrivacy()
+    expect(first.showPrivacyPopup.value).toBe(false)
+  })
+
+  it('returns false when reading platform authorization settings fails', async () => {
+    mockGetStorageSync.mockImplementation((key: string) => key === 'privacy-agreed' ? true : '1.0.0')
+    mockGetSetting.mockRejectedValue(new Error('platform unavailable'))
+    const { usePrivacy } = await loadModule()
+    const { initPrivacy, requestScope } = usePrivacy()
+    initPrivacy()
+    await expect(requestScope('location')).resolves.toBe(false)
+  })
 })

@@ -3,9 +3,13 @@ import vue from '@vitejs/plugin-vue'
 import AutoImport from 'unplugin-auto-import/vite'
 import Components from 'unplugin-vue-components/vite'
 import { ElementPlusResolver } from 'unplugin-vue-components/resolvers'
-import { resolve } from 'path'
+import { resolve, dirname } from 'path'
+import { fileURLToPath } from 'url'
+
+const __dirname = dirname(fileURLToPath(import.meta.url))
 
 export default defineConfig({
+  envDir: resolve(__dirname, '../..'),
   plugins: [
     vue(),
     AutoImport({
@@ -34,19 +38,27 @@ export default defineConfig({
     },
   },
   build: {
+    // ECharts is loaded only by the dashboard/analysis routes. Its split
+    // async chunk is intentionally larger than ordinary page chunks, while
+    // the remaining bundles keep Vite's default performance signal.
+    chunkSizeWarningLimit: 550,
     rollupOptions: {
+      onwarn(warning, defaultHandler) {
+        if (warning.code === 'INVALID_ANNOTATION' && warning.id?.includes('@vueuse/core')) {
+          return
+        }
+        defaultHandler(warning)
+      },
       output: {
         // A22修复: 使用 function 形式 manualChunks，确保拆包生效
         // 对象形式在某些情况下无法正确匹配模块路径，导致单文件过大
         manualChunks(id) {
-          if (id.includes('echarts') || id.includes('vue-echarts') || id.includes('zrender')) {
+          const normalizedId = id.replace(/\\/g, '/')
+          if (normalizedId.includes('/zrender/')) {
+            return 'zrender'
+          }
+          if (normalizedId.includes('/echarts/') || normalizedId.includes('/vue-echarts/')) {
             return 'echarts'
-          }
-          if (id.includes('element-plus') || id.includes('@element-plus')) {
-            return 'element-plus'
-          }
-          if (id.includes('node_modules')) {
-            return 'vendor'
           }
         },
       },

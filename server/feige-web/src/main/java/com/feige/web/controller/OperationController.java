@@ -19,6 +19,7 @@ import com.feige.web.dto.CourseTableCreateDTO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import com.feige.web.util.RequestAttributes;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -92,7 +93,7 @@ public class OperationController {
         // SEC-ACT-01修复: schoolId从JWT校验，防止跨校数据访问
         Object jwtSchoolId = request.getAttribute("schoolId");
         if (jwtSchoolId != null) {
-            schoolId = ((Number) jwtSchoolId).intValue();
+            schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
         }
         return CommonResult.ok(signUpService.getActivityList(ownerId, kind, state, schoolId, alumniOnly, page, Math.min(pageSize, 100)));
     }
@@ -138,7 +139,7 @@ public class OperationController {
         }
         // SEC-COURSE-01修复: schoolId从JWT获取，不接受客户端传入
         Object jwtSchoolId = request.getAttribute("schoolId");
-        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
         return CommonResult.ok(courseTableService.getCoursesByUserId(userId, schoolId));
     }
 
@@ -213,7 +214,7 @@ public class OperationController {
             HttpServletRequest request) {
         // SEC-ADV-01修复: schoolId从JWT获取，不接受客户端传入
         Object jwtSchoolId = request.getAttribute("schoolId");
-        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
         // P1-5修复: 经Service层调用，不再直注Mapper
         return CommonResult.ok(operationManagementService.getAdvList(schoolId, showPosition));
     }
@@ -243,7 +244,7 @@ public class OperationController {
             HttpServletRequest request) {
         // SEC-REC-01修复: schoolId从JWT获取，不接受客户端传入
         Object jwtSchoolId = request.getAttribute("schoolId");
-        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
         // P1-5修复: 经Service层调用
         return CommonResult.ok(operationManagementService.getOperationRecords(schoolId, page, Math.min(pageSize, 100)));
     }
@@ -257,7 +258,7 @@ public class OperationController {
             HttpServletRequest request) {
         // SEC-INFOCARD-02修复: schoolId从JWT获取，不接受客户端传入
         Object jwtSchoolId = request.getAttribute("schoolId");
-        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
         // P1-5修复: 经Service层调用
         return CommonResult.ok(operationManagementService.getInfoCards(schoolId, kind));
     }

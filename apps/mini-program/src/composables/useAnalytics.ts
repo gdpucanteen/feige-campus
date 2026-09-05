@@ -45,12 +45,17 @@ async function flushEvents() {
   const batch = eventQueue.splice(0, BATCH_SIZE)
   try {
     // 上报到后端（失败则放回队列）
-    await Taro.request({
+    const response = await Taro.request({
       url: `${process.env.TARO_APP_API || ''}/v1/analytics/track`,
       method: 'POST',
       data: { events: batch },
       timeout: 5000,
     })
+    // Taro resolves HTTP 4xx/5xx responses instead of rejecting the promise.
+    // Treat them as failed delivery so events are not silently discarded.
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw new Error(`analytics upload failed: HTTP ${response.statusCode}`)
+    }
   } catch {
     // 上报失败，事件放回队列头部
     eventQueue.unshift(...batch)

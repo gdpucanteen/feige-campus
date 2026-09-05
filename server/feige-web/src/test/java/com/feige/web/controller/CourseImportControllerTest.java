@@ -159,4 +159,18 @@ class CourseImportControllerTest {
 
         assertEquals(200, result.getCode());
     }
+
+    @Test
+    @DisplayName("兼容不同认证过滤器写入的 Integer schoolId")
+    void testImportExcel_integerSchoolId() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        MockMultipartFile file = new MockMultipartFile("file", "课程.xlsx", "application/vnd.ms-excel", "data".getBytes());
+        when(courseImportService.importFromExcel(any(), eq("user001"), eq(1)))
+                .thenReturn(List.of());
+
+        CommonResult<List<Map<String, Object>>> result = courseImportController.importExcel(file, request);
+
+        assertEquals(200, result.getCode());
+    }
 }

@@ -166,6 +166,41 @@ class RemindWebSocketHandlerTest {
         assertFalse(handler.isUserOnline("user-1"));
     }
 
+    @Test
+    void transportErrorClosesAndRemovesOnlyTheFailedSession() throws Exception {
+        Map<String, Object> attrs = attributes("user-1");
+        when(first.getAttributes()).thenReturn(attrs);
+        handler.afterConnectionEstablished(first);
+
+        handler.handleTransportError(first, new IllegalStateException("broken"));
+
+        verify(first).close(CloseStatus.SERVER_ERROR);
+        assertFalse(handler.isUserOnline("user-1"));
+    }
+
+    @Test
+    void cleanupRemovesClosedSessionWithoutAttemptingToCloseItAgain() throws Exception {
+        Map<String, Object> attrs = attributes("user-1");
+        when(first.getAttributes()).thenReturn(attrs);
+        handler.afterConnectionEstablished(first);
+        when(first.isOpen()).thenReturn(false);
+
+        handler.cleanupExpiredSessions();
+
+        assertFalse(handler.isUserOnline("user-1"));
+        verify(first, never()).close(any(CloseStatus.class));
+    }
+
+    @Test
+    void pingTransportFailureIsContained() throws Exception {
+        Map<String, Object> attrs = attributes("user-1");
+        when(first.getAttributes()).thenReturn(attrs);
+        handler.afterConnectionEstablished(first);
+        doThrow(new IllegalStateException("socket closed")).when(first).sendMessage(any(TextMessage.class));
+
+        assertDoesNotThrow(() -> handler.handleTextMessage(first, new TextMessage("{\"type\":\"ping\"}")));
+    }
+
     private static Map<String, Object> attributes(String userId) {
         Map<String, Object> attributes = new HashMap<>();
         attributes.put("userId", userId);

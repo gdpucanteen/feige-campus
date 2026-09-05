@@ -1,6 +1,7 @@
 package com.feige.service;
 
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import com.feige.service.domain.course.entity.CourseTable;
@@ -239,5 +240,34 @@ class CourseTableServiceUnitTest extends MybatisPlusTestBase {
         CourseTable result = courseTableService.addCourse(course);
         assertNotNull(result.getId());
         assertNotNull(result.getCreateTime());
+    }
+
+    @Test
+    void schoolContextFillsMissingSchoolForReadAndWrite() {
+        try (org.mockito.MockedStatic<com.feige.common.security.SecurityUtils> security =
+                     org.mockito.Mockito.mockStatic(com.feige.common.security.SecurityUtils.class)) {
+            security.when(com.feige.common.security.SecurityUtils::getCurrentSchoolId).thenReturn(6L);
+            when(courseTableMapper.selectList(any(Wrapper.class))).thenReturn(List.of());
+            assertTrue(courseTableService.getCoursesByUserId("user001", 0).isEmpty());
+
+            CourseTable course = new CourseTable().setUserId("user001").setSchoolId(0);
+            when(courseTableMapper.insert(any(CourseTable.class))).thenReturn(1);
+            assertEquals(6, courseTableService.addCourse(course).getSchoolId());
+        }
+    }
+
+    @Test
+    void adminCoursePagingSupportsSchoolKeywordAndUnscopedAdmin() {
+        Page<CourseTable> page = new Page<>(1, 20);
+        page.setTotal(1);
+        when(courseTableMapper.selectPage(any(), any())).thenReturn(page);
+        assertSame(page, courseTableService.pageCoursesForAdmin(1, 20, 3, "math"));
+
+        try (org.mockito.MockedStatic<com.feige.common.security.SecurityUtils> security =
+                     org.mockito.Mockito.mockStatic(com.feige.common.security.SecurityUtils.class)) {
+            security.when(com.feige.common.security.SecurityUtils::isAdmin).thenReturn(true);
+            assertSame(page, courseTableService.pageCoursesForAdmin(2, 10, null, null));
+        }
+        verify(courseTableMapper, times(2)).selectPage(any(), any());
     }
 }

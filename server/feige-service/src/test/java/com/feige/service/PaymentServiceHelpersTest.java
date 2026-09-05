@@ -2,6 +2,7 @@ package com.feige.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.feige.service.config.WeChatPayConfig;
+import com.feige.common.exception.BusinessException;
 import com.feige.service.domain.errand.service.ErrandOrderService;
 import com.feige.service.domain.payment.entity.PayRecord;
 import com.feige.service.domain.payment.mapper.PayRecordMapper;
@@ -10,6 +11,7 @@ import com.feige.service.domain.payment.service.UserWalletService;
 import com.feige.service.domain.payment.service.WalletService;
 import com.feige.service.domain.payment.service.impl.PaymentServiceImpl;
 import com.feige.service.domain.user.service.UserService;
+import com.feige.service.domain.user.entity.User;
 import com.feige.service.domain.user.service.VirtualPaymentComplianceService;
 import com.feige.service.mq.MessageProducer;
 import com.feige.common.event.DomainEventPublisher;
@@ -491,10 +493,70 @@ class PaymentServiceHelpersTest extends MybatisPlusTestBase {
     }
 
     @Test
+    void createPaymentSecondhandRejectsWhenOrderNumberClaimLosesRace() {
+        var item = new com.feige.service.domain.trade.entity.Secondhand()
+                .setId("item-race").setOrderCost(new BigDecimal("18.00"))
+                .setOrderState(1).setApplicantId("buyer-race");
+        when(secondhandService.getById("item-race")).thenReturn(item);
+        when(secondhandService.update(any())).thenReturn(false);
+
+        assertThrows(com.feige.common.exception.BusinessException.class,
+                () -> service.createPayment("app", "buyer-race", "SECONDHAND", "item-race",
+                        new BigDecimal("18.00"), "商品"));
+        verifyNoInteractions(weChatPayConfig, userService);
+        verify(mapper, never()).insert((PayRecord) any(PayRecord.class));
+    }
+
+    @Test
     void paymentByMiniAppRejectsInvalidAmountBeforeExternalPayment() {
         assertThrows(com.feige.common.exception.BusinessException.class,
                 () -> service.paymentByMiniApp("app", "u1", BigDecimal.ZERO, "o1", "desc", "ORDER"));
         verifyNoInteractions(userService, weChatPayConfig);
+    }
+
+    @Test
+    void createPaymentSecondhandValidatesStateOwnerPriceAndReusesPendingOrder() {
+        var item = new com.feige.service.domain.trade.entity.Secondhand().setId("item-check")
+                .setOrderCost(BigDecimal.TEN).setApplicantId("buyer").setOrderState(0);
+        when(secondhandService.getById("item-check")).thenReturn(item);
+        assertThrows(BusinessException.class, () -> service.createPayment("app", "buyer", "SECONDHAND",
+                "item-check", BigDecimal.TEN, "item"));
+
+        item.setOrderState(1).setApplicantId("other");
+        assertThrows(BusinessException.class, () -> service.createPayment("app", "buyer", "SECONDHAND",
+                "item-check", BigDecimal.TEN, "item"));
+        item.setApplicantId("buyer").setOrderCost(BigDecimal.ZERO);
+        assertThrows(BusinessException.class, () -> service.createPayment("app", "buyer", "SECONDHAND",
+                "item-check", BigDecimal.TEN, "item"));
+
+        item.setOrderCost(BigDecimal.TEN).setOrderPayNumber("pending-order");
+        PayRecord pending = new PayRecord().setId(40L).setUserId("buyer").setPayState(PayState.PENDING.getCode());
+        when(mapper.selectOne(any(), eq(false))).thenReturn(pending);
+        when(userService.getPublicUserInfo("buyer")).thenReturn(new User().setOpenId("openid"));
+        when(weChatPayConfig.getMerchantId()).thenReturn("merchant");
+        var jsapi = mock(com.wechat.pay.java.service.payments.jsapi.JsapiService.class);
+        var response = new PrepayResponse();
+        response.setPrepayId("pending-prepay");
+        when(weChatPayConfig.getJsapiService()).thenReturn(jsapi);
+        when(jsapi.prepay(any())).thenReturn(response);
+        assertNotNull(service.createPayment("app", "buyer", "SECONDHAND", "item-check",
+                BigDecimal.ONE, "item"));
+        verify(mapper).updateById(pending);
+    }
+
+    @Test
+    void paymentByTianQueFallsBackToWechatWhenRemoteThrows() {
+        ReflectionTestUtils.setField(service, "tianqueMerchantKey", "merchant-key");
+        when(userService.getPublicUserInfo("u")).thenReturn(new User().setOpenId("openid"));
+        when(weChatPayConfig.getMerchantId()).thenReturn("merchant");
+        var jsapi = mock(com.wechat.pay.java.service.payments.jsapi.JsapiService.class);
+        var response = new PrepayResponse();
+        response.setPrepayId("fallback-prepay");
+        when(weChatPayConfig.getJsapiService()).thenReturn(jsapi);
+        when(jsapi.prepay(any())).thenReturn(response);
+        ReflectionTestUtils.setField(service, "tianqueApiUrl", "http://127.0.0.1:1/unavailable");
+        assertNotNull(service.paymentByTianQue("app", "u", BigDecimal.ONE, "fallback-order", "desc", "ORDER"));
+        verify(jsapi).prepay(any());
     }
 
     @SuppressWarnings("unchecked")

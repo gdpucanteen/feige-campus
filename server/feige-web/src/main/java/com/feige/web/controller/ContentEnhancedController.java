@@ -10,6 +10,7 @@ import com.feige.service.domain.content.service.TopicService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import com.feige.web.util.RequestAttributes;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
@@ -51,7 +52,7 @@ public class ContentEnhancedController {
             HttpServletRequest request) {
         String userId = SecurityUtils.getCurrentUserId();
         Object schoolIdObj = request.getAttribute("schoolId");
-        int schoolId = schoolIdObj != null ? ((Number) schoolIdObj).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(schoolIdObj);
 
         var original = contentService.getContentDetail(contentId);
         if (original == null) {

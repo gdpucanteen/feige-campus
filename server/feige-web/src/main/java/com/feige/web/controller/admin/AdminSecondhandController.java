@@ -1,6 +1,7 @@
 package com.feige.web.controller.admin;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.feige.common.exception.BusinessException;
@@ -16,6 +17,8 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 
 /**
  * P0-9修复: 管理后台 - 二手交易管理
@@ -128,40 +131,70 @@ public class AdminSecondhandController {
         weekWrapper.ge(Secondhand::getCreateTime, weekStart);
         long weekPublished = secondhandService.count(weekWrapper);
 
-        LambdaQueryWrapper<Secondhand> dealtWrapper = new LambdaQueryWrapper<>();
-        if (schoolId != null && schoolId > 0) dealtWrapper.eq(Secondhand::getSchoolId, schoolId);
-        dealtWrapper.eq(Secondhand::getEscrowState, 1);
-        java.util.List<Secondhand> dealtItems = secondhandService.list(dealtWrapper);
-        double gmv = dealtItems.stream()
-                .mapToDouble(i -> i.getOrderCost() != null ? i.getOrderCost().doubleValue() : 0)
-                .sum();
+        // Aggregate monetary metrics in SQL. Loading every transaction into the
+        // application made the dashboard O(n) in heap and converted currency
+        // through double, which is both slow and lossy at scale.
+        QueryWrapper<Secondhand> summaryWrapper = new QueryWrapper<>();
+        if (schoolId != null && schoolId > 0) summaryWrapper.eq("school_id", schoolId);
+        summaryWrapper.select(
+                "COALESCE(SUM(CASE WHEN escrow_state = 1 THEN order_cost ELSE 0 END), 0) AS gmv",
+                "SUM(CASE WHEN escrow_state = 1 THEN 1 ELSE 0 END) AS total_deals",
+                "COALESCE(SUM(CASE WHEN escrow_state = 0 THEN order_cost ELSE 0 END), 0) AS escrow_amount",
+                "SUM(CASE WHEN escrow_state = 0 THEN 1 ELSE 0 END) AS escrow_count",
+                "SUM(CASE WHEN escrow_state = 3 THEN 1 ELSE 0 END) AS refund_pending");
+        java.util.Map<String, Object> summary = secondhandService.getBaseMapper().selectMaps(summaryWrapper)
+                .stream().findFirst().orElse(java.util.Collections.emptyMap());
 
-        LambdaQueryWrapper<Secondhand> escrowWrapper = new LambdaQueryWrapper<>();
-        if (schoolId != null && schoolId > 0) escrowWrapper.eq(Secondhand::getSchoolId, schoolId);
-        escrowWrapper.eq(Secondhand::getEscrowState, 0);
-        java.util.List<Secondhand> escrowItems = secondhandService.list(escrowWrapper);
-        double escrowAmount = escrowItems.stream()
-                .mapToDouble(i -> i.getOrderCost() != null ? i.getOrderCost().doubleValue() : 0)
-                .sum();
-
-        LambdaQueryWrapper<Secondhand> refundWrapper = new LambdaQueryWrapper<>();
-        if (schoolId != null && schoolId > 0) refundWrapper.eq(Secondhand::getSchoolId, schoolId);
-        refundWrapper.eq(Secondhand::getEscrowState, 3);
-        long refundPending = secondhandService.count(refundWrapper);
-
-        long totalDeals = dealtItems.size();
-        double disputeRate = totalDeals > 0 ? (double) refundPending / totalDeals * 100 : 0;
+        BigDecimal gmv = decimalMetric(metric(summary, "gmv"));
+        BigDecimal escrowAmount = decimalMetric(metric(summary, "escrow_amount"));
+        long totalDeals = longMetric(metric(summary, "total_deals"));
+        long escrowCount = longMetric(metric(summary, "escrow_count"));
+        long refundPending = longMetric(metric(summary, "refund_pending"));
+        BigDecimal disputeRate = totalDeals > 0
+                ? BigDecimal.valueOf(refundPending).multiply(BigDecimal.valueOf(100))
+                .divide(BigDecimal.valueOf(totalDeals), 2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO;
 
         java.util.Map<String, Object> stats = new java.util.LinkedHashMap<>();
         stats.put("todayPublished", todayPublished);
         stats.put("weekPublished", weekPublished);
         stats.put("totalDeals", totalDeals);
-        stats.put("gmv", Math.round(gmv * 100) / 100.0);
-        stats.put("escrowAmount", Math.round(escrowAmount * 100) / 100.0);
-        stats.put("escrowCount", escrowItems.size());
+        stats.put("gmv", gmv.setScale(2, RoundingMode.HALF_UP));
+        stats.put("escrowAmount", escrowAmount.setScale(2, RoundingMode.HALF_UP));
+        // Preserve the historical JSON shape (an integer count) while keeping
+        // the internal aggregate type wide enough for database results.
+        stats.put("escrowCount", Math.toIntExact(escrowCount));
         stats.put("refundPending", refundPending);
-        stats.put("disputeRate", Math.round(disputeRate * 100) / 100.0);
+        stats.put("disputeRate", disputeRate);
         return CommonResult.ok(stats);
+    }
+
+    private static BigDecimal decimalMetric(Object value) {
+        if (value instanceof BigDecimal decimal) return decimal;
+        if (value instanceof Number number) {
+            try { return new BigDecimal(number.toString()); } catch (NumberFormatException ignored) { }
+        }
+        if (value != null) {
+            try { return new BigDecimal(value.toString()); } catch (NumberFormatException ignored) { }
+        }
+        return BigDecimal.ZERO;
+    }
+
+    private static Object metric(java.util.Map<String, Object> summary, String name) {
+        Object direct = summary.get(name);
+        if (direct != null) return direct;
+        return summary.entrySet().stream()
+                .filter(entry -> name.equalsIgnoreCase(entry.getKey()))
+                .map(java.util.Map.Entry::getValue)
+                .findFirst().orElse(null);
+    }
+
+    private static long longMetric(Object value) {
+        if (value instanceof Number number) return number.longValue();
+        if (value != null) {
+            try { return Long.parseLong(value.toString()); } catch (NumberFormatException ignored) { }
+        }
+        return 0L;
     }
 
     // ==================== P2: 纠纷仲裁工作台 ====================

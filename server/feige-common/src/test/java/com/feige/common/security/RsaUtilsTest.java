@@ -145,6 +145,25 @@ class RsaUtilsTest {
         }
 
         @Test
+        @DisplayName("从真实开发密钥文件加载 PKCS8 私钥")
+        void loadFromDevKeyFile_success() throws Exception {
+            java.security.KeyPairGenerator generator = java.security.KeyPairGenerator.getInstance("RSA");
+            generator.initialize(2048);
+            String privateKey = Base64.getEncoder().encodeToString(generator.generateKeyPair().getPrivate().getEncoded());
+            java.nio.file.Path keyFile = java.nio.file.Files.createTempFile("rsa-dev-key-", ".txt");
+            try {
+                java.nio.file.Files.writeString(keyFile, "  " + privateKey + System.lineSeparator());
+
+                RsaUtils loaded = new RsaUtils("", keyFile.toString());
+
+                assertNotNull(loaded.getPublicKeyBase64());
+                assertFalse(loaded.getPublicKeyBase64().isBlank());
+            } finally {
+                java.nio.file.Files.deleteIfExists(keyFile);
+            }
+        }
+
+        @Test
         @DisplayName("devKeyFile不存在时回退到生成临时密钥")
         void devKeyFileNotExists_fallbackToTemp() throws Exception {
             RsaUtils rsaFromDevFile = new RsaUtils("", "/non/existent/path/key.pem");

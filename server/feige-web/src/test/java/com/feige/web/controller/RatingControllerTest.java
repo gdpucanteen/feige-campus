@@ -68,10 +68,19 @@ class RatingControllerTest {
     }
 
     @Test
+    void testGetCategoryList_stringSchoolId_isParsedSafely() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn("2");
+        assertThrows(BusinessException.class,
+                () -> controller.getCategoryList(1, request));
+    }
+
+    @Test
     @DisplayName("创建分类-正常应成功")
     void testCreateCategory_success() {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(1);
         when(ratingService.createCategory(any(RatingCategory.class), eq("user001")))
                 .thenReturn(new RatingCategory());
         CommonResult<RatingCategory> result = controller.createCategory(new RatingCategory(), request);
@@ -122,6 +131,7 @@ class RatingControllerTest {
     void testCreateObject_success() {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(1);
         when(ratingService.createObject(any(RatingObject.class), eq("user001")))
                 .thenReturn(new RatingObject());
         CommonResult<RatingObject> result = controller.createObject(new RatingObject(), request);

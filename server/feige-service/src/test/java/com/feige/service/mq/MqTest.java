@@ -396,6 +396,60 @@ assertTrue(id.length() > 0);
             verify(idempotentService).clearMark(anyString());
             verify(channel).basicNack(14L, false, false);
         }
+
+        @Test
+        @DisplayName("INDEX 查询不到帖子时只确认消息")
+        void handleEsIndexMessage_missingContent_acksWithoutIndex() throws Exception {
+            MessageProducer.EsIndexMessage msg = new MessageProducer.EsIndexMessage("content-missing", "INDEX");
+            when(idempotentService.checkAndMark(anyString())).thenReturn(true);
+            when(contentService.getContentDetail("content-missing")).thenReturn(null);
+
+            esIndexConsumer.handleEsIndexMessage(msg, channel, 15L);
+
+            verify(channel).basicAck(15L, false);
+            verify(esSearchService, never()).indexContent(any());
+        }
+
+        @Test
+        @DisplayName("ES 索引失败进入死信并清理幂等标记")
+        void handleEsIndexMessage_indexFailure_nacks() throws Exception {
+            MessageProducer.EsIndexMessage msg = new MessageProducer.EsIndexMessage("content-fail", "INDEX");
+            when(idempotentService.checkAndMark(anyString())).thenReturn(true);
+            Content content = new Content();
+            content.setContentId("content-fail");
+            when(contentService.getContentDetail("content-fail")).thenReturn(content);
+            doThrow(new IllegalStateException("es unavailable")).when(esSearchService).indexContent(content);
+
+            esIndexConsumer.handleEsIndexMessage(msg, channel, 16L);
+
+            verify(idempotentService).clearMark("es-index-content-fail-INDEX");
+            verify(channel).basicNack(16L, false, false);
+        }
+
+        @Test
+        @DisplayName("DELETE 失败进入死信")
+        void handleEsIndexMessage_deleteFailure_nacks() throws Exception {
+            MessageProducer.EsIndexMessage msg = new MessageProducer.EsIndexMessage("content-delete-fail", "DELETE");
+            when(idempotentService.checkAndMark(anyString())).thenReturn(true);
+            doThrow(new IllegalStateException("es unavailable")).when(esSearchService).deleteContent("content-delete-fail");
+
+            esIndexConsumer.handleEsIndexMessage(msg, channel, 17L);
+
+            verify(channel).basicNack(17L, false, false);
+            verify(idempotentService).clearMark("es-index-content-delete-fail-DELETE");
+        }
+
+        @Test
+        @DisplayName("NACK 本身失败也不向外抛异常")
+        void handleEsIndexMessage_nackFailure_isolated() throws Exception {
+            MessageProducer.EsIndexMessage msg = new MessageProducer.EsIndexMessage("content-nack", "INDEX");
+            when(idempotentService.checkAndMark(anyString())).thenReturn(true);
+            when(contentService.getContentDetail("content-nack")).thenThrow(new IllegalStateException("db unavailable"));
+            doThrow(new RuntimeException("channel closed")).when(channel).basicNack(18L, false, false);
+
+            assertDoesNotThrow(() -> esIndexConsumer.handleEsIndexMessage(msg, channel, 18L));
+            verify(idempotentService).clearMark("es-index-content-nack-INDEX");
+        }
     }
 
     @Nested
@@ -488,6 +542,47 @@ assertTrue(id.length() > 0);
             verify(channel).basicAck(24L, false);
             verify(channel, never()).basicNack(anyLong(), anyBoolean(), anyBoolean());
         }
+
+        @Test
+        @DisplayName("handleNotification-覆盖评论关注支付跑腿和空收件人分支")
+        void handleNotification_coversRemainingTypesAndNullRecipient() throws Exception {
+            when(idempotentService.checkAndMark(anyString())).thenReturn(true);
+            for (NotificationMessage.NotificationType type : new NotificationMessage.NotificationType[]{
+                    NotificationMessage.NotificationType.COMMENT,
+                    NotificationMessage.NotificationType.FOLLOW,
+                    NotificationMessage.NotificationType.PAYMENT}) {
+                NotificationMessage msg = NotificationMessage.builder()
+                        .type(type).toUserId("user-1").fromUserId("from-1")
+                        .title("title").content("content").bizId(type.name()).build();
+                notificationConsumer.handleNotification(msg, channel, type.ordinal() + 30L);
+            }
+            NotificationMessage errand = NotificationMessage.builder()
+                    .type(NotificationMessage.NotificationType.ERRAND).toUserId("user-1")
+                    .title("task").content("😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀").bizId("errand-1").build();
+            notificationConsumer.handleNotification(errand, channel, 40L);
+            NotificationMessage nullRecipient = NotificationMessage.builder()
+                    .type(NotificationMessage.NotificationType.LIKE).toUserId(null)
+                    .title("broadcast").content("content").bizId("like-1").build();
+            notificationConsumer.handleNotification(nullRecipient, channel, 41L);
+
+            verify(remindService, atLeast(4)).createRemind(any());
+            verify(weChatSubscribeService).sendSubscribeMessage(eq("user-1"), eq(1), any());
+            verify(channel, atLeast(5)).basicAck(anyLong(), eq(false));
+        }
+
+        @Test
+        @DisplayName("handleNotification-幂等标记异常会清理并进入死信")
+        void handleNotification_idempotencyFailureNacksAndClears() throws Exception {
+            NotificationMessage msg = NotificationMessage.builder()
+                    .type(NotificationMessage.NotificationType.CHAT).toUserId("user-1")
+                    .bizId("chat-failure").title("chat").content("content").build();
+            when(idempotentService.checkAndMark(anyString())).thenThrow(new IllegalStateException("redis down"));
+
+            notificationConsumer.handleNotification(msg, channel, 42L);
+
+            verify(idempotentService).clearMark(anyString());
+            verify(channel).basicNack(42L, false, false);
+        }
     }
 
     @Nested
@@ -549,6 +644,49 @@ assertTrue(id.length() > 0);
 
             verify(channel).basicAck(32L, false);
             verify(remindService).createRemind(any());
+        }
+
+        @Test
+        @DisplayName("handlePaymentCallback-TRANSFER_SUCCESS处理提现通知")
+        void handlePaymentCallback_transferSuccess_acksAndNotifies() throws Exception {
+            MessageProducer.PaymentCallbackMessage msg = new MessageProducer.PaymentCallbackMessage("withdraw-001", "TRANSFER_SUCCESS");
+            when(idempotentService.checkAndMark(anyString(), anyBoolean())).thenReturn(true);
+            PayRecord record = new PayRecord().setUserId("rider-1").setOrderNum("withdraw-001")
+                    .setAmount(new BigDecimal("12.50"));
+            when(paymentService.getOne(any(), anyBoolean())).thenReturn(record);
+
+            paymentCallbackConsumer.handlePaymentCallback(msg, channel, 35L);
+
+            verify(channel).basicAck(35L, false);
+            verify(remindService).createRemind(argThat(remind -> "rider-1".equals(remind.getUserId())
+                    && "withdraw-001".equals(remind.getRelateId())));
+        }
+
+        @Test
+        @DisplayName("handlePaymentCallback-订单不存在仍确认消息")
+        void handlePaymentCallback_missingRecord_acksWithoutSideEffects() throws Exception {
+            MessageProducer.PaymentCallbackMessage msg = new MessageProducer.PaymentCallbackMessage("missing", "PAY_SUCCESS");
+            when(idempotentService.checkAndMark(anyString(), anyBoolean())).thenReturn(true);
+            when(paymentService.getOne(any(), anyBoolean())).thenReturn(null);
+
+            paymentCallbackConsumer.handlePaymentCallback(msg, channel, 36L);
+
+            verify(channel).basicAck(36L, false);
+            verifyNoInteractions(remindService, scoreRecordService, redisTemplate);
+        }
+
+        @Test
+        @DisplayName("handlePaymentCallback-骑手补偿订单不存在时确认")
+        void handlePaymentCallback_riderCompensationMissingOrder_acks() throws Exception {
+            MessageProducer.PaymentCallbackMessage msg = new MessageProducer.PaymentCallbackMessage("order-missing", "RIDER_INCOME_COMPENSATE");
+            when(idempotentService.checkAndMark(anyString())).thenReturn(true);
+            when(idempotentService.checkAndMark(anyString(), anyBoolean())).thenReturn(true);
+            when(errandOrderService.getById("order-missing")).thenReturn(null);
+
+            paymentCallbackConsumer.handlePaymentCallback(msg, channel, 44L);
+
+            verify(channel).basicAck(44L, false);
+            verify(walletService, never()).addIncome(anyString(), anyString(), any(), anyString());
         }
 
         @Test

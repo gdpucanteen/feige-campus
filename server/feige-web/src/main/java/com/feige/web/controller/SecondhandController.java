@@ -10,6 +10,7 @@ import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import com.feige.web.util.RequestAttributes;
 import jakarta.validation.Valid;
 import java.math.BigDecimal;
 import jakarta.validation.constraints.NotBlank;
@@ -53,7 +54,8 @@ public class SecondhandController {
         // BUG-006/DATA-001: schoolId 从 JWT 获取，防止 NPE 和跨校访问
         Object schoolIdObj = request.getAttribute("schoolId");
         if (schoolIdObj != null) {
-            schoolId = ((Number) schoolIdObj).intValue();
+            Integer currentSchoolId = RequestAttributes.schoolIdInt(schoolIdObj);
+            if (currentSchoolId != null) schoolId = currentSchoolId;
         }
         var p = secondhandService.pageSecondhandWithPrice(page, size, schoolId, keyword, orderKind, sort, minPrice, maxPrice);
         return CommonResult.ok(PageResult.from(p));
@@ -86,7 +88,10 @@ public class SecondhandController {
         if (schoolIdObj == null) {
             throw new com.feige.common.exception.BusinessException(ErrorCode.VALIDATION_ERROR, "无法获取学校信息，请重新登录");
         }
-        Integer schoolId = ((Number) schoolIdObj).intValue();
+        Integer schoolId = RequestAttributes.schoolIdInt(schoolIdObj);
+        if (schoolId == null || schoolId <= 0) {
+            throw new com.feige.common.exception.BusinessException(ErrorCode.VALIDATION_ERROR, "鏃犳硶鑾峰彇瀛︽牎淇℃伅锛岃閲嶆柊鐧诲綍");
+        }
         var cmd = new SecondhandService.PublishCommand(
                 userId, schoolId, req.getOrderTitle(), req.getOrderContent(),
                 req.getOrderStartPlace(), req.getOrderEndPlace(), req.getOrderCode(),
@@ -322,7 +327,7 @@ public class SecondhandController {
         String userId = (String) request.getAttribute("userId");
         // SEC修复: schoolId 从 JWT 获取，防止跨校数据访问
         Object schoolIdObj = request.getAttribute("schoolId");
-        int schoolId = schoolIdObj != null ? ((Number) schoolIdObj).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(schoolIdObj);
         return CommonResult.ok(secondhandService.getFishtanks(userId, schoolId));
     }
 
@@ -355,7 +360,7 @@ public class SecondhandController {
     ) {
         // SEC修复: schoolId 从 JWT 获取，防止跨校数据访问
         Object schoolIdObj = request.getAttribute("schoolId");
-        int schoolId = schoolIdObj != null ? ((Number) schoolIdObj).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(schoolIdObj);
         return CommonResult.ok(secondhandService.getPickupPoints(schoolId));
     }
 
@@ -381,7 +386,7 @@ public class SecondhandController {
     ) {
         // SEC修复: schoolId 从 JWT 获取，防止跨校数据访问
         Object schoolIdObj = request.getAttribute("schoolId");
-        int schoolId = schoolIdObj != null ? ((Number) schoolIdObj).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(schoolIdObj);
         return CommonResult.ok(secondhandService.getPriceSuggestion(orderKind, schoolId));
     }
 
@@ -405,7 +410,7 @@ public class SecondhandController {
         String userId = (String) request.getAttribute("userId");
         // SEC修复: schoolId 从 JWT 获取，防止跨校数据访问
         Object schoolIdObj = request.getAttribute("schoolId");
-        int schoolId = schoolIdObj != null ? ((Number) schoolIdObj).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(schoolIdObj);
         return CommonResult.ok(secondhandService.getRecommendations(userId, schoolId, size));
     }
 
@@ -445,7 +450,7 @@ public class SecondhandController {
     ) {
         // SEC修复: schoolId 从 JWT 获取，防止跨校数据访问
         Object schoolIdObj = request.getAttribute("schoolId");
-        int schoolId = schoolIdObj != null ? ((Number) schoolIdObj).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(schoolIdObj);
         return CommonResult.ok(secondhandService.esSearch(keyword, schoolId, page, size));
     }
 

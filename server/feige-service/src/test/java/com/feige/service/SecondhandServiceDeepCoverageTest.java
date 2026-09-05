@@ -1,6 +1,7 @@
 package com.feige.service;
 
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.feige.common.exception.BusinessException;
 import com.feige.service.config.BusinessMetrics;
@@ -28,6 +29,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -170,5 +172,120 @@ class SecondhandServiceDeepCoverageTest extends MybatisPlusTestBase {
         when(values.setIfAbsent(anyString(), anyString(), any())).thenReturn(null);
         item.setOrderState(0);
         assertFalse(service.bumpItem("i", "seller"));
+    }
+
+    @Test
+    void viewCountingHandlesMissingItemsNullCountsAndTenViewFlushes() {
+        when(mapper.selectById("missing")).thenReturn(null);
+        service.incrementViewCount("missing");
+
+        Secondhand item = new Secondhand().setId("i").setSchoolId(null);
+        when(mapper.selectById("i")).thenReturn(item);
+        when(values.increment("feige:secondhand:views:0:i")).thenReturn(null, 10L);
+        service.incrementViewCount("i");
+        service.incrementViewCount("i");
+        verify(mapper).update(isNull(), any());
+
+        when(values.setIfAbsent(anyString(), anyString(), any())).thenReturn(true);
+        when(values.increment(anyString())).thenReturn(1L);
+        service.incrementViewCount("i", "u");
+        verify(redis).expire(contains("views:0:i"), any());
+        when(values.setIfAbsent(anyString(), anyString(), any())).thenReturn(false);
+        service.incrementViewCount("i", "u");
+    }
+
+    @Test
+    void createOrderAndReviewTransitionsCoverIdempotencyAndSellerRole() {
+        Secondhand item = new Secondhand().setId("i").setPublisherId("seller")
+                .setApplicantId("buyer").setOrderState(1).setEscrowState(1);
+        when(mapper.selectById("i")).thenReturn(item);
+        assertSame(item, service.createOrder("i", "buyer"));
+        assertThrows(BusinessException.class, () -> service.createOrder("i", "seller"));
+
+        service.submitReview("i", "seller", "seller", 4, "good");
+        verify(mapper).update(isNull(), any());
+        assertThrows(BusinessException.class, () -> service.submitReview("i", "buyer", "seller", 5, "bad role"));
+        item.setEscrowState(0);
+        assertThrows(BusinessException.class, () -> service.submitReview("i", "buyer", "buyer", 5, "too early"));
+    }
+
+    @Test
+    void scheduledJobsHandleEmptyCasAndCompensationFailureBranches() {
+        Secondhand expired = new Secondhand().setId("expired").setPublisherId("seller")
+                .setOrderCost(BigDecimal.ONE).setOrderState(2).setEscrowState(0);
+        doReturn(List.of(expired)).when(service).list(any(LambdaQueryWrapper.class));
+        when(mapper.update(isNull(), any())).thenReturn(0);
+        assertEquals(0, service.autoConfirmEscrow());
+
+        Secondhand pending = new Secondhand().setId("pending").setOrderState(1).setEscrowState(null);
+        doReturn(List.of(pending)).when(service).list(any(LambdaQueryWrapper.class));
+        when(mapper.update(isNull(), any())).thenReturn(0);
+        assertEquals(0, service.releaseExpiredOrders());
+
+        Secondhand refund = new Secondhand().setId("refund").setEscrowState(3)
+                .setOrderPayNumber("pay").setOrderCost(BigDecimal.ONE);
+        doReturn(List.of(refund)).when(service).list(any(LambdaQueryWrapper.class));
+        doThrow(new IllegalStateException("refund down")).when(payment).refundWithOrderNum(any(), eq("pay"));
+        assertEquals(0, service.autoApproveRefund());
+    }
+
+    @Test
+    void favoriteScanLoadsIdsAndPageQueriesSellerBuyerIncome() {
+        org.springframework.data.redis.core.Cursor<String> cursor = mock(org.springframework.data.redis.core.Cursor.class);
+        when(redis.scan(any())).thenReturn(cursor);
+        when(cursor.hasNext()).thenReturn(true, true, false);
+        when(cursor.next()).thenReturn("feige:secondhand:fav:u:i1", "feige:secondhand:fav:u:i2");
+        Page<Secondhand> page = new Page<>(1, 10);
+        page.setRecords(List.of(new Secondhand().setId("i1")));
+        when(mapper.selectPage(any(), any())).thenReturn(page);
+        assertEquals(1, service.pageUserFavorites(1, 10, "u").getRecords().size());
+        assertSame(page, service.getSellerIncome("seller", 1, 10));
+        assertSame(page, service.getBuyerSpending("buyer", 1, 10));
+    }
+
+    @Test
+    void reportAndBlockOperationsDelegateWithRealPayloads() {
+        Secondhand item = new Secondhand().setId("i").setPublisherId("seller").setOrderTitle("book");
+        when(mapper.selectById("i")).thenReturn(item);
+        assertThrows(BusinessException.class, () -> service.reportItem("missing", "u", "spam", "detail"));
+        service.reportItem("i", "u", "spam", "detail");
+        verify(inform).submitInform(argThat(report -> "u".equals(report.getUserId())
+                && "i".equals(report.getContentId()) && "spam".equals(report.getInformInfo())));
+        when(block.toggleBlock("u", "seller")).thenReturn(true);
+        when(block.isBlocked("u", "seller")).thenReturn(true);
+        assertTrue(service.toggleBlockUser("seller", "u"));
+        assertTrue(service.isBlocked("u", "seller"));
+    }
+
+    @Test
+    void adminForceOperationsExposeCasFailuresAndPriceSuggestionHandlesNullPrices() {
+        Secondhand releasable = new Secondhand().setId("i").setEscrowState(0).setOrderPayNumber("pay")
+                .setOrderCost(BigDecimal.ONE);
+        when(mapper.selectById("i")).thenReturn(releasable);
+        when(mapper.update(isNull(), any())).thenReturn(0);
+        assertThrows(BusinessException.class, () -> service.adminForceRelease("i"));
+        assertThrows(BusinessException.class, () -> service.adminForceRefund("i"));
+
+        when(mapper.selectList(any())).thenReturn(List.of(new Secondhand(), new Secondhand().setOrderCost(null)));
+        Map<String, Object> suggestion = service.getPriceSuggestion("book", 1);
+        assertEquals(0, suggestion.get("sampleSize"));
+        assertEquals(0, suggestion.get("median"));
+    }
+
+    @Test
+    void bumpSuccessUpdatesTimestampAndDeliveryCacheFailureStillReturnsResponse() {
+        Secondhand item = new Secondhand().setId("i").setPublisherId("seller").setApplicantId("buyer")
+                .setOrderState(0);
+        when(mapper.selectById("i")).thenReturn(item);
+        when(values.setIfAbsent(anyString(), anyString(), any())).thenReturn(true);
+        when(mapper.update(isNull(), any())).thenReturn(1);
+        assertTrue(service.bumpItem("i", "seller"));
+        verify(mapper).update(isNull(), any());
+
+        doThrow(new IllegalStateException("redis down")).when(values)
+                .set(anyString(), anyString(), any());
+        Map<String, Object> response = service.createDeliveryOrder("i", "buyer", "Dorm", BigDecimal.ONE);
+        assertEquals("pending", response.get("status"));
+        assertNotNull(response.get("message"));
     }
 }

@@ -95,4 +95,15 @@ describe('useAnalytics', () => {
     // 失败后应调用 persistQueue
     expect(mockSetStorageSync).toHaveBeenCalled()
   })
+
+  it('HTTP failed responses return events to the queue', async () => {
+    mockRequest.mockResolvedValue({ statusCode: 503 })
+    const { trackInteraction, flush } = useAnalytics()
+    trackInteraction('server_error')
+    flush()
+    await vi.advanceTimersByTimeAsync(100)
+
+    expect(mockSetStorageSync).toHaveBeenCalled()
+    expect(mockSetStorageSync.mock.calls.at(-1)?.[0]).toBe('feige_analytics_queue')
+  })
 })

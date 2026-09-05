@@ -7,7 +7,10 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import lombok.RequiredArgsConstructor;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
@@ -27,6 +30,10 @@ import java.util.Map;
 public class AnalyticsController {
 
     private final StringRedisTemplate redisTemplate;
+
+    /** Jackson keeps persisted events machine-readable and escapes user data safely. */
+    @Autowired(required = false)
+    private ObjectMapper objectMapper = JsonMapper.builder().build();
 
     private static final String ANALYTICS_KEY = "analytics:events";
     private static final DateTimeFormatter FORMATTER = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
@@ -55,7 +62,7 @@ public class AnalyticsController {
                         Map<String, Object> eventPayload = new java.util.HashMap<>();
                         eventMap.forEach((key, value) -> eventPayload.put(String.valueOf(key), value));
                         eventPayload.put("userId", userId);
-                        String eventJson = eventPayload.toString();
+                        String eventJson = objectMapper.writeValueAsString(eventPayload);
                         // SEC-ANALYTICS-01修复: 限制单条事件长度
                         if (eventJson.length() > MAX_EVENT_LENGTH) {
                             log.warn("埋点事件过长，跳过: length={}", eventJson.length());
@@ -85,7 +92,7 @@ public class AnalyticsController {
             // SEC修复: 注入 userId 到事件中，便于按用户分析
             Map<String, Object> eventPayload = new java.util.HashMap<>(event);
             eventPayload.put("userId", userId);
-            String eventJson = eventPayload.toString();
+            String eventJson = objectMapper.writeValueAsString(eventPayload);
             // SEC-ANALYTICS-01修复: 限制单条事件长度
             if (eventJson.length() > MAX_EVENT_LENGTH) {
                 log.warn("埋点事件过长，跳过: length={}", eventJson.length());

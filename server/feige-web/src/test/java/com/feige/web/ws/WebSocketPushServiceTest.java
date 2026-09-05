@@ -12,12 +12,15 @@ import org.springframework.web.socket.WebSocketSession;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.lenient;
 
 @ExtendWith(MockitoExtension.class)
 class WebSocketPushServiceTest {
@@ -29,7 +32,7 @@ class WebSocketPushServiceTest {
     @BeforeEach
     void setUp() throws Exception {
         service = new WebSocketPushService(registry, objectMapper);
-        when(objectMapper.writeValueAsString(any())).thenReturn("{\"type\":\"chat\"}");
+        lenient().when(objectMapper.writeValueAsString(any())).thenReturn("{\"type\":\"chat\"}");
     }
 
     @Test
@@ -80,5 +83,37 @@ class WebSocketPushServiceTest {
         verify(registry, never()).drainOfflineMessages("u1");
         doThrow(new RuntimeException("redis down")).when(registry).bufferOfflineMessage("u3", "bad");
         service.bufferOffline("u3", "bad");
+    }
+
+    @Test
+    void pushToUserContainsSerializationAndTransportFailures() throws Exception {
+        WebSocketMessage message = WebSocketMessage.chat("u1", "hello", "m1");
+        when(registry.getLocalSession("u1")).thenReturn(session);
+        when(session.isOpen()).thenReturn(true);
+        doThrow(new IllegalStateException("closed")).when(session).sendMessage(any(TextMessage.class));
+
+        assertDoesNotThrow(() -> service.pushToUser("u1", message));
+        verify(session).sendMessage(any(TextMessage.class));
+    }
+
+    @Test
+    void pushToUserIgnoresSerializationFailureWithoutTouchingRegistry() throws Exception {
+        WebSocketMessage message = WebSocketMessage.chat("u1", "hello", "m1");
+        when(objectMapper.writeValueAsString(message)).thenThrow(new IllegalStateException("encode failed"));
+
+        assertDoesNotThrow(() -> service.pushToUser("u1", message));
+        verifyNoInteractions(registry);
+    }
+
+    @Test
+    void rawPushBuffersClosedSessionAndIgnoresRegistryFailures() {
+        when(registry.getLocalSession("u1")).thenReturn(session);
+        when(session.isOpen()).thenReturn(false);
+        service.pushRawToUser("u1", "raw");
+        verify(registry).bufferOfflineMessage("u1", "raw");
+
+        org.mockito.Mockito.reset(registry);
+        doThrow(new IllegalStateException("redis down")).when(registry).bufferOfflineMessage("u2", "raw");
+        assertDoesNotThrow(() -> service.pushRawToUser("u2", "raw"));
     }
 }

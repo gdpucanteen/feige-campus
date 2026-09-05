@@ -9,6 +9,58 @@ const MODULE_NAMES = [
     'content', 'errand', 'user', 'trade', 'social', 'payment',
     'course', 'ai', 'validation', 'admin',
 ];
+// Keep the eagerly loaded common bundle out of the dynamic import graph. An
+// explicit map works in Vite and Webpack without ambiguous template imports.
+const localeModuleLoaders = {
+    'zh-CN': {
+        content: () => import('./locales/zh-CN/content.json'),
+        errand: () => import('./locales/zh-CN/errand.json'),
+        user: () => import('./locales/zh-CN/user.json'),
+        trade: () => import('./locales/zh-CN/trade.json'),
+        social: () => import('./locales/zh-CN/social.json'),
+        payment: () => import('./locales/zh-CN/payment.json'),
+        course: () => import('./locales/zh-CN/course.json'),
+        ai: () => import('./locales/zh-CN/ai.json'),
+        validation: () => import('./locales/zh-CN/validation.json'),
+        admin: () => import('./locales/zh-CN/admin.json'),
+    },
+    'en-US': {
+        content: () => import('./locales/en-US/content.json'),
+        errand: () => import('./locales/en-US/errand.json'),
+        user: () => import('./locales/en-US/user.json'),
+        trade: () => import('./locales/en-US/trade.json'),
+        social: () => import('./locales/en-US/social.json'),
+        payment: () => import('./locales/en-US/payment.json'),
+        course: () => import('./locales/en-US/course.json'),
+        ai: () => import('./locales/en-US/ai.json'),
+        validation: () => import('./locales/en-US/validation.json'),
+        admin: () => import('./locales/en-US/admin.json'),
+    },
+    'zh-TW': {
+        content: () => import('./locales/zh-TW/content.json'),
+        errand: () => import('./locales/zh-TW/errand.json'),
+        user: () => import('./locales/zh-TW/user.json'),
+        trade: () => import('./locales/zh-TW/trade.json'),
+        social: () => import('./locales/zh-TW/social.json'),
+        payment: () => import('./locales/zh-TW/payment.json'),
+        course: () => import('./locales/zh-TW/course.json'),
+        ai: () => import('./locales/zh-TW/ai.json'),
+        validation: () => import('./locales/zh-TW/validation.json'),
+        admin: () => import('./locales/zh-TW/admin.json'),
+    },
+    'ja-JP': {
+        content: () => import('./locales/ja-JP/content.json'),
+        errand: () => import('./locales/ja-JP/errand.json'),
+        user: () => import('./locales/ja-JP/user.json'),
+        trade: () => import('./locales/ja-JP/trade.json'),
+        social: () => import('./locales/ja-JP/social.json'),
+        payment: () => import('./locales/ja-JP/payment.json'),
+        course: () => import('./locales/ja-JP/course.json'),
+        ai: () => import('./locales/ja-JP/ai.json'),
+        validation: () => import('./locales/ja-JP/validation.json'),
+        admin: () => import('./locales/ja-JP/admin.json'),
+    },
+};
 /** 已加载的模块缓存（避免重复加载） */
 const loadedModules = new Set();
 /**
@@ -67,8 +119,10 @@ export async function loadLocaleModule(locale, moduleName) {
         return;
     try {
         // 使用动态 import 实现按需加载（Vite/Webpack/Taro 均支持）
-        const mod = await import(`./locales/${locale}/${moduleName}.json`);
-        const messages = mod.default || mod;
+        const loader = localeModuleLoaders[locale][moduleName];
+        if (!loader)
+            return;
+        const messages = (await loader()).default;
         i18n.global.mergeLocaleMessage(locale, messages);
         loadedModules.add(cacheKey);
     }
@@ -126,7 +180,7 @@ export async function syncLocaleToBackend(locale) {
                 // 非 Taro 环境
             }
         }
-        if (!token || !baseUrl)
+        if (!token)
             return;
         // PKG-I18N-01注释: 此处使用 fetch 而非应用层 API client 是设计决策：
         // i18n 包是独立的共享包，不应依赖应用层的 core.ts/api 模块（避免循环依赖）。

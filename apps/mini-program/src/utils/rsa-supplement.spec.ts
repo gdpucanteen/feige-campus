@@ -159,5 +159,29 @@ describe('rsa.ts 降级路径补充', () => {
       expect(mockAuthApi.getPublicKey).toHaveBeenCalled()
       expect(mockImportKey).toHaveBeenCalled()
     })
+    it('uses Base64 and UTF-8 fallbacks when browser globals are unavailable', async () => {
+      mockTaro.getEnv.mockReturnValue('WEB')
+      const originalAtob = globalThis.atob
+      const originalBtoa = globalThis.btoa
+      const originalTextEncoder = globalThis.TextEncoder
+      Object.defineProperty(globalThis, 'atob', { configurable: true, value: undefined })
+      Object.defineProperty(globalThis, 'btoa', { configurable: true, value: undefined })
+      Object.defineProperty(globalThis, 'TextEncoder', { configurable: true, value: undefined })
+      const subtleDescriptor = Object.getOwnPropertyDescriptor(crypto, 'subtle')
+      Object.defineProperty(crypto, 'subtle', {
+        configurable: true,
+        value: { importKey: vi.fn().mockResolvedValue({}), encrypt: vi.fn().mockResolvedValue(new ArrayBuffer(1)) },
+      })
+      try {
+        const result = await rsaEncrypt('hello', 'dGVzdC1rZXk=')
+        expect(result).toBe('AA==')
+        expect(result).toMatch(/^[A-Za-z0-9+/]+=*$/)
+      } finally {
+        Object.defineProperty(globalThis, 'atob', { configurable: true, value: originalAtob })
+        Object.defineProperty(globalThis, 'btoa', { configurable: true, value: originalBtoa })
+        Object.defineProperty(globalThis, 'TextEncoder', { configurable: true, value: originalTextEncoder })
+        if (subtleDescriptor) Object.defineProperty(crypto, 'subtle', subtleDescriptor)
+      }
+    })
   })
 })

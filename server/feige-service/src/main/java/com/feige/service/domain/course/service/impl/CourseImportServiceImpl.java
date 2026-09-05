@@ -166,7 +166,9 @@ public class CourseImportServiceImpl implements CourseImportService {
                 ContentHandler handler = new XSSFSheetXMLHandler(stylesTable, stringsTable, sheetHandler, false);
 
                 try (InputStream sheetStream = sheets.next()) {
-                    XMLReader xmlReader = SAXParserFactory.newInstance().newSAXParser().getXMLReader();
+                    SAXParserFactory saxFactory = SAXParserFactory.newInstance();
+                    saxFactory.setNamespaceAware(true);
+                    XMLReader xmlReader = saxFactory.newSAXParser().getXMLReader();
                     xmlReader.setContentHandler(handler);
                     xmlReader.parse(new InputSource(sheetStream));
                 }

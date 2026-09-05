@@ -62,6 +62,12 @@ class LotteryServiceCoverageTest extends MybatisPlusTestBase {
     }
 
     @Test
+    void creationRequiresTenantSchool() {
+        assertThrows(BusinessException.class, () -> service.createLottery("owner", "c4", null, "draw",
+                null, null, 1, null, null));
+    }
+
+    @Test
     void participationRejectsExpiredDuplicateAndConcurrentClosure() {
         when(activityMapper.selectById("missing")).thenReturn(null);
         assertThrows(BusinessException.class, () -> service.participate("missing", "u1"));
@@ -154,4 +160,44 @@ class LotteryServiceCoverageTest extends MybatisPlusTestBase {
         assertTrue(service.checkParticipated("l1", "u1"));
         assertFalse(service.checkParticipated("l1", "u2"));
     }
+
+    @Test
+    void tenantAwareOperationsRejectMissingAndForeignSchool() {
+        when(activityMapper.selectById("l1")).thenReturn(activity(0));
+        assertThrows(BusinessException.class, () -> service.participate("l1", "u1", null));
+        assertThrows(BusinessException.class, () -> service.participate("l1", "u1", 2));
+        assertThrows(BusinessException.class, () -> service.drawLottery("l1", "owner", 2));
+        assertThrows(BusinessException.class, () -> service.getPrizes("l1", 2));
+        assertThrows(BusinessException.class, () -> service.cancelLottery("l1", "owner", 2));
+        assertThrows(BusinessException.class, () -> service.checkParticipated("l1", "u1", 2));
+    }
+
+    @Test
+    void tenantAwareQueriesDelegateAfterMatchingSchool() {
+        LotteryActivity lottery = activity(0);
+        when(activityMapper.selectById("l1")).thenReturn(lottery);
+        when(activityMapper.selectOne(any(), anyBoolean())).thenReturn(lottery);
+        List<LotteryPrize> prizes = List.of(new LotteryPrize().setPrizeId("p1"));
+        when(prizeMapper.selectList(any())).thenReturn(prizes);
+        when(participantMapper.selectCount(any())).thenReturn(1L);
+
+        assertSame(prizes, service.getPrizes("l1", 1));
+        assertSame(lottery, service.getLotteryByContentId("c1", 1).get("activity"));
+        assertTrue(service.checkParticipated("l1", "u1", 1));
+    }
+
+    @Test
+    void creationConvertsUnsupportedPrizeTypesToNull() {
+        when(activityMapper.insert(any(LotteryActivity.class))).thenReturn(1);
+        when(prizeMapper.insert(any(LotteryPrize.class))).thenReturn(1);
+        Map<String, Object> unsupported = new java.util.HashMap<>();
+        unsupported.put("prizeLevel", Boolean.TRUE);
+        unsupported.put("winnerCount", new Object());
+        unsupported.put("sortOrder", null);
+        assertDoesNotThrow(() -> service.createLottery("owner", "c1", 1, "draw", null,
+                null, 1, null, List.of(unsupported)));
+        verify(prizeMapper).insert(argThat((LotteryPrize prize) -> prize.getPrizeLevel() == null
+                && prize.getWinnerCount() == null && prize.getSortOrder() == null));
+    }
+
 }

@@ -84,10 +84,13 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
                 redisTemplate.opsForValue().increment(FANS_COUNT_KEY + tid);
                 redisTemplate.expire(FOLLOW_KEY + uid, java.time.Duration.ofSeconds(CACHE_TTL_SECONDS));
                 redisTemplate.expire(FANS_KEY + tid, java.time.Duration.ofSeconds(CACHE_TTL_SECONDS));
+                redisTemplate.expire(FOLLOW_COUNT_KEY + uid, java.time.Duration.ofSeconds(CACHE_TTL_SECONDS));
+                redisTemplate.expire(FANS_COUNT_KEY + tid, java.time.Duration.ofSeconds(CACHE_TTL_SECONDS));
             } catch (Exception e) {
                 log.warn("更新关注Redis缓存失败: {}", e.getMessage());
             }
         } catch (DuplicateKeyException e) {
+            invalidateCountCaches(uid, tid);
             // S6修复: 并发场景下唯一约束兜底，重复关注视为成功（幂等）
             log.info("并发关注去重: uid={}, tid={}", uid, tid);
         }
@@ -129,8 +132,8 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
             try {
                 redisTemplate.opsForSet().remove(FOLLOW_KEY + uid, tid);
                 redisTemplate.opsForSet().remove(FANS_KEY + tid, uid);
-                redisTemplate.opsForValue().decrement(FOLLOW_COUNT_KEY + uid);
-                redisTemplate.opsForValue().decrement(FANS_COUNT_KEY + tid);
+                decrementCountIfPresent(FOLLOW_COUNT_KEY + uid);
+                decrementCountIfPresent(FANS_COUNT_KEY + tid);
             } catch (Exception e) {
                 log.warn("更新取关Redis缓存失败: {}", e.getMessage());
             }
@@ -227,7 +230,7 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
         try {
             String countStr = redisTemplate.opsForValue().get(FOLLOW_COUNT_KEY + uid);
             if (countStr != null) {
-                return Long.parseLong(countStr);
+                return Math.max(0L, Long.parseLong(countStr));
             }
         } catch (Exception e) {
             log.warn("Redis查询关注数失败: {}", e.getMessage());
@@ -241,7 +244,7 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
         try {
             String countStr = redisTemplate.opsForValue().get(FANS_COUNT_KEY + tid);
             if (countStr != null) {
-                return Long.parseLong(countStr);
+                return Math.max(0L, Long.parseLong(countStr));
             }
         } catch (Exception e) {
             log.warn("Redis查询粉丝数失败: {}", e.getMessage());
@@ -269,5 +272,25 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
         }
         // 降级: DB查询互关
         return new java.util.HashSet<>();
+    }
+
+    private void decrementCountIfPresent(String key) {
+        if (!Boolean.TRUE.equals(redisTemplate.hasKey(key))) {
+            return;
+        }
+        Long value = redisTemplate.opsForValue().decrement(key);
+        if (value != null && value < 0) {
+            redisTemplate.opsForValue().set(key, "0", java.time.Duration.ofSeconds(CACHE_TTL_SECONDS));
+        }
+        redisTemplate.expire(key, java.time.Duration.ofSeconds(CACHE_TTL_SECONDS));
+    }
+
+    private void invalidateCountCaches(String uid, String tid) {
+        try {
+            redisTemplate.delete(FOLLOW_COUNT_KEY + uid);
+            redisTemplate.delete(FANS_COUNT_KEY + tid);
+        } catch (Exception ignored) {
+            // Cache invalidation is best effort; DB remains authoritative.
+        }
     }
 }

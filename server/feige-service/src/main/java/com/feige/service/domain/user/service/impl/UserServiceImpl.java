@@ -11,6 +11,7 @@ import com.feige.common.security.RsaUtils;
 import com.feige.common.security.SecurityUtils;
 import com.feige.common.utils.IdUtils;
 import com.feige.service.domain.user.entity.School;
+import com.feige.service.config.SchoolEncryptConfig;
 import com.feige.service.domain.user.entity.User;
 import com.feige.service.domain.user.mapper.SchoolMapper;
 import com.feige.service.domain.user.mapper.UserMapper;
@@ -48,6 +49,9 @@ import java.util.Map;
 @Service
 @RequiredArgsConstructor
 public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements UserService {
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SchoolEncryptConfig schoolEncryptConfig;
 
     private final JwtUtils jwtUtils;
     private final RsaUtils rsaUtils;
@@ -394,7 +398,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     public void incrementHomepageView(String userId) {
         // 修复Bug#27: 原子递增主页浏览量
         lambdaUpdate().eq(User::getUserId, userId)
-                .setSql("homepage_view = COALESCE(homepage_view, 0) + 1")
+                .setSql("homepageView = COALESCE(homepageView, 0) + 1")
                 .update();
     }
 
@@ -512,7 +516,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
             School school = schoolMapper.selectOne(
                     new LambdaQueryWrapper<School>().eq(School::getAppId, appId));
             if (school != null && school.getAppSecret() != null && !school.getAppSecret().isEmpty()) {
-                return school.getAppSecret();
+                return schoolEncryptConfig == null
+                        ? school.getAppSecret()
+                        : schoolEncryptConfig.decrypt(school.getAppSecret());
             }
             log.warn("School 表中未找到 appId={} 对应的 appSecret，降级使用全局配置", appId);
         }

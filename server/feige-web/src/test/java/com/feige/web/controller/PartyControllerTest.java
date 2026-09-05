@@ -33,6 +33,17 @@ class PartyControllerTest {
     @InjectMocks private PartyController controller;
 
     @Test
+    @DisplayName("搜索接口支持 JWT 以 Long 传递的 schoolId")
+    void search_longSchoolId_isAccepted() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(7L);
+        when(partyService.search("keyword", null, 7, 1, 10))
+                .thenReturn(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 10));
+
+        assertDoesNotThrow(() -> controller.search("keyword", null, null, 1, 10, request));
+    }
+
+    @Test
     @DisplayName("创建活动-正常应成功")
     void testCreate_success() {
         HttpServletRequest request = mock(HttpServletRequest.class);

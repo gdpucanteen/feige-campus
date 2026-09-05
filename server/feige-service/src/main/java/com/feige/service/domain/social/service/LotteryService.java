@@ -25,29 +25,53 @@ public interface LotteryService extends IService<LotteryActivity> {
      */
     void participate(String lotteryId, String userId);
 
+    default void participate(String lotteryId, String userId, Integer schoolId) {
+        participate(lotteryId, userId);
+    }
+
     /**
      * 手动开奖
      * @return 中奖结果
      */
     Map<String, Object> drawLottery(String lotteryId, String userId);
 
+    default Map<String, Object> drawLottery(String lotteryId, String userId, Integer schoolId) {
+        return drawLottery(lotteryId, userId);
+    }
+
     /**
      * 根据帖子ID获取抽奖详情
      */
     Map<String, Object> getLotteryByContentId(String contentId);
+
+    default Map<String, Object> getLotteryByContentId(String contentId, Integer schoolId) {
+        return getLotteryByContentId(contentId);
+    }
 
     /**
      * 获取奖项列表
      */
     List<?> getPrizes(String lotteryId);
 
+    default List<?> getPrizes(String lotteryId, Integer schoolId) {
+        return getPrizes(lotteryId);
+    }
+
     /**
      * 取消抽奖活动
      */
     void cancelLottery(String lotteryId, String userId);
 
+    default void cancelLottery(String lotteryId, String userId, Integer schoolId) {
+        cancelLottery(lotteryId, userId);
+    }
+
     /**
      * 检查用户是否已参与
      */
     boolean checkParticipated(String lotteryId, String userId);
+
+    default boolean checkParticipated(String lotteryId, String userId, Integer schoolId) {
+        return checkParticipated(lotteryId, userId);
+    }
 }

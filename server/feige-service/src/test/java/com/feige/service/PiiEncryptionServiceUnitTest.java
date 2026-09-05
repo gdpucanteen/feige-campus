@@ -152,4 +152,24 @@ class PiiEncryptionServiceUnitTest {
             assertEquals(input, result);
         }
     }
+
+    @Test
+    void maskingAndEncryptedDetectionHandleBoundariesAndMalformedValues() {
+        assertNull(piiEncryptionService.maskName(null));
+        assertNull(piiEncryptionService.maskName(""));
+        assertEquals("Z", piiEncryptionService.maskName("Z"));
+        assertNull(piiEncryptionService.maskIdNumber(null));
+        assertNull(piiEncryptionService.maskIdNumber("123456"));
+        assertNull(piiEncryptionService.maskPhone(null));
+        assertNull(piiEncryptionService.maskPhone("123456"));
+
+        String encrypted = piiEncryptionService.encrypt("boundary");
+        assertTrue(piiEncryptionService.isEncrypted(encrypted));
+        assertFalse(piiEncryptionService.isEncrypted(null));
+        assertFalse(piiEncryptionService.isEncrypted(""));
+        assertFalse(piiEncryptionService.isEncrypted("not-base64"));
+        assertFalse(piiEncryptionService.isEncrypted(java.util.Base64.getEncoder().encodeToString(new byte[28])));
+        assertNull(piiEncryptionService.decrypt("not-base64"));
+        assertNull(piiEncryptionService.decrypt(java.util.Base64.getEncoder().encodeToString(new byte[11])));
+    }
 }

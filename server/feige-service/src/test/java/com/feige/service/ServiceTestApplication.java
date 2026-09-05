@@ -40,19 +40,18 @@ public class ServiceTestApplication {
         return new RestTemplate();
     }
 
-    @Bean
+    @Bean(name = "redisTemplate")
     @org.springframework.context.annotation.Primary
     RedisTemplate<String, String> testStringValueRedisTemplate() {
         return mockRedisTemplate(new ConcurrentHashMap<>());
     }
 
-    @Bean
+    @Bean(name = "objectRedisTemplate")
     RedisTemplate<String, Object> testObjectRedisTemplate() {
         return mockRedisTemplate(new ConcurrentHashMap<>());
     }
 
-    @Bean
-    @org.springframework.context.annotation.Primary
+    @Bean(name = "stringRedisTemplate")
     StringRedisTemplate testStringRedisTemplate() {
         StringRedisTemplate redis = Mockito.mock(StringRedisTemplate.class);
         configureValueOperations(redis, new ConcurrentHashMap<>());
@@ -88,10 +87,6 @@ public class ServiceTestApplication {
                 .thenAnswer(invocation -> increment(store, invocation.getArgument(0), 1L));
         Mockito.when(valueOperations.increment(Mockito.any(), Mockito.anyLong()))
                 .thenAnswer(invocation -> increment(store, invocation.getArgument(0), invocation.getArgument(1)));
-        Mockito.doAnswer(invocation -> {
-            store.remove(invocation.getArgument(0));
-            return true;
-        }).when(redis).delete(Mockito.any());
     }
 
     private static Long increment(Map<Object, Object> store, Object key, long delta) {

@@ -37,6 +37,8 @@ export interface SecondhandOrderResult {
   /** 退款原因 */
   appealReason?: string
   createTime?: string
+  /** 托管完成/资金结算时间 */
+  confirmTime?: string
   finishTime?: string
 }
 

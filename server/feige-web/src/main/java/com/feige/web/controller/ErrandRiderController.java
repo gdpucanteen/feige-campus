@@ -8,6 +8,7 @@ import com.feige.service.domain.errand.service.ErrandRiderService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import com.feige.web.util.RequestAttributes;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -38,7 +39,7 @@ public class ErrandRiderController {
     @PostMapping("/apply")
     public CommonResult<ErrandRider> applyRider(@Valid @RequestBody RiderApplyDTO dto, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        Long schoolId = (Long) request.getAttribute("schoolId");
+        Long schoolId = RequestAttributes.schoolId(request.getAttribute("schoolId"));
         // SEC-RIDER-01修复: 使用DTO防止Mass Assignment，敏感字段服务端赋值
         ErrandRider rider = new ErrandRider();
         rider.setRealName(dto.getRealName());
@@ -73,7 +74,7 @@ public class ErrandRiderController {
             @RequestParam(defaultValue = "10") int pageSize,
             HttpServletRequest request) {
         Object school = request.getAttribute("schoolId");
-        Integer schoolId = school instanceof Number ? ((Number) school).intValue() : null;
+        Integer schoolId = RequestAttributes.schoolIdInt(school);
         int safePage = Math.max(page, 1);
         int safeSize = Math.min(Math.max(pageSize, 1), 50);
         Page<ErrandRider> riders = errandRiderService.pageRiders(safePage, safeSize, schoolId, 1, 0);

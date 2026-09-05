@@ -6,6 +6,7 @@ import com.feige.service.domain.rating.entity.RatingObject;
 import com.feige.service.domain.social.entity.UserRating;
 import com.feige.service.domain.rating.service.RatingService;
 import com.feige.web.security.RateLimit;
+import com.feige.web.util.RequestAttributes;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -41,7 +42,7 @@ public class RatingController {
     public CommonResult<List<RatingCategory>> getCategoryList(@RequestParam Integer schoolId, HttpServletRequest request) {
         // Bug修复: schoolId从JWT校验，防止跨校数据访问
         Object jwtSchoolId = request.getAttribute("schoolId");
-        if (jwtSchoolId != null && schoolId != null && schoolId != ((Number) jwtSchoolId).intValue()) {
+        if (jwtSchoolId != null && schoolId != null && schoolId != toSchoolId(jwtSchoolId)) {
             throw new com.feige.common.exception.BusinessException(
                     com.feige.common.result.ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
         }
@@ -52,6 +53,8 @@ public class RatingController {
     @PostMapping("/category/create")
     public CommonResult<RatingCategory> createCategory(@Valid @RequestBody RatingCategory category, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
+        // 租户边界由 JWT 决定，不能信任客户端携带的 schoolId。
+        category.setSchoolId(requireCurrentSchoolId(request));
         RatingCategory created = ratingService.createCategory(category, userId);
         return CommonResult.ok(created, "创建成功");
     }
@@ -78,7 +81,7 @@ public class RatingController {
             HttpServletRequest request) {
         // Bug修复: schoolId从JWT校验，防止跨校数据访问
         Object jwtSchoolId = request.getAttribute("schoolId");
-        if (jwtSchoolId != null && schoolId != null && schoolId != ((Number) jwtSchoolId).intValue()) {
+        if (jwtSchoolId != null && schoolId != null && schoolId != toSchoolId(jwtSchoolId)) {
             throw new com.feige.common.exception.BusinessException(
                     com.feige.common.result.ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
         }
@@ -108,6 +111,8 @@ public class RatingController {
     @PostMapping("/object/create")
     public CommonResult<RatingObject> createObject(@Valid @RequestBody RatingObject obj, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
+        // 租户边界由 JWT 决定，避免创建评分对象时跨校写入。
+        obj.setSchoolId(requireCurrentSchoolId(request));
         RatingObject created = ratingService.createObject(obj, userId);
         return CommonResult.ok(created, "创建成功");
     }
@@ -156,7 +161,7 @@ public class RatingController {
             HttpServletRequest request) {
         // Bug修复: schoolId从JWT校验，防止跨校数据访问
         Object jwtSchoolId = request.getAttribute("schoolId");
-        if (jwtSchoolId != null && schoolId != null && schoolId != ((Number) jwtSchoolId).intValue()) {
+        if (jwtSchoolId != null && schoolId != null && schoolId != toSchoolId(jwtSchoolId)) {
             throw new com.feige.common.exception.BusinessException(
                     com.feige.common.result.ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
         }
@@ -170,5 +175,29 @@ public class RatingController {
         var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
         return auth != null && auth.getAuthorities() != null &&
                 auth.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"));
+    }
+
+    private int toSchoolId(Object value) {
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        if (value instanceof String text) {
+            try {
+                return Integer.parseInt(text.trim());
+            } catch (NumberFormatException ignored) {
+                // fall through to a typed authorization error
+            }
+        }
+        throw new com.feige.common.exception.BusinessException(
+                com.feige.common.result.ErrorCode.FORBIDDEN, "invalid school context");
+    }
+
+    private Integer requireCurrentSchoolId(HttpServletRequest request) {
+        Integer schoolId = RequestAttributes.schoolIdInt(request.getAttribute("schoolId"));
+        if (schoolId == null || schoolId <= 0) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.VALIDATION_ERROR, "无法获取学校信息，请重新登录");
+        }
+        return schoolId;
     }
 }

@@ -9,6 +9,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -53,5 +54,26 @@ class SnowflakeIdGeneratorTest {
         } finally {
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    void nextId_recoversFromClockMovingBackwards() throws Exception {
+        long previous = (long) ReflectionTestUtils.getField(SnowflakeIdGenerator.class, "lastTimestamp");
+        long future = System.currentTimeMillis() + 2;
+        ReflectionTestUtils.setField(SnowflakeIdGenerator.class, "lastTimestamp", future);
+        try {
+            long id = SnowflakeIdGenerator.nextId();
+            assertTrue(id > 0);
+        } finally {
+            ReflectionTestUtils.setField(SnowflakeIdGenerator.class, "lastTimestamp", previous);
+        }
+    }
+
+    @Test
+    void waitUntilNextMillis_returnsAfterProvidedTimestamp() {
+        long before = System.currentTimeMillis();
+        long result = (long) ReflectionTestUtils.invokeMethod(
+                SnowflakeIdGenerator.class, "waitUntilNextMillis", before);
+        assertTrue(result > before);
     }
 }

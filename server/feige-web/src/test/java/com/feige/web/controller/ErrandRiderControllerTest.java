@@ -23,6 +23,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.context.SecurityContext;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -206,5 +207,54 @@ class ErrandRiderControllerTest {
         HttpServletRequest request = mock(HttpServletRequest.class);
         assertThrows(BusinessException.class,
                 () -> controller.pageRiders(1, 10, null, null, null, request));
+    }
+
+    @Test
+    @DisplayName("公开收入排行会限制分页参数并仅暴露排名所需字段")
+    void testRanking_clampsPageAndMapsPublicFields() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn("12");
+        ErrandRider rider = new ErrandRider();
+        rider.setUserId("rider-user");
+        rider.setTotalIncome(new java.math.BigDecimal("128.50"));
+        rider.setTotalOrders(9);
+        rider.setRating(4.8D);
+        Page<ErrandRider> page = new Page<>(1, 50);
+        page.setRecords(List.of(rider));
+        page.setTotal(51);
+        when(errandRiderService.pageRiders(1, 50, 12, 1, 0)).thenReturn(page);
+
+        CommonResult<PageResult<Map<String, Object>>> result = controller.ranking(0, 99, request);
+
+        assertEquals(200, result.getCode());
+        assertEquals(51, result.getData().getTotal());
+        assertEquals(1, result.getData().getPage());
+        assertEquals(50, result.getData().getPageSize());
+        assertTrue(result.getData().isHasMore());
+        Map<String, Object> publicRider = result.getData().getList().getFirst();
+        assertEquals("rider-user", publicRider.get("userId"));
+        assertEquals(new java.math.BigDecimal("128.50"), publicRider.get("totalIncome"));
+        assertEquals(9, publicRider.get("totalOrders"));
+        assertEquals(4.8D, publicRider.get("rating"));
+        assertEquals(4, publicRider.size());
+        verify(errandRiderService).pageRiders(1, 50, 12, 1, 0);
+    }
+
+    @Test
+    @DisplayName("公开收入排行接受最小有效分页并在学校缺失时查询全局排行")
+    void testRanking_usesProvidedPageAndEmptyResult() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn("not-a-school-id");
+        Page<ErrandRider> page = new Page<>(3, 1);
+        page.setRecords(List.of());
+        page.setTotal(0);
+        when(errandRiderService.pageRiders(3, 1, null, 1, 0)).thenReturn(page);
+
+        CommonResult<PageResult<Map<String, Object>>> result = controller.ranking(3, 1, request);
+
+        assertEquals(200, result.getCode());
+        assertTrue(result.getData().getList().isEmpty());
+        assertFalse(result.getData().isHasMore());
+        verify(errandRiderService).pageRiders(3, 1, null, 1, 0);
     }
 }

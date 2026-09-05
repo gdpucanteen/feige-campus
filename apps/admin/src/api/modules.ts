@@ -97,9 +97,9 @@ export const adminApi = {
   getSchools: (params?: { page?: number; pageSize?: number; keyword?: string }) =>
     request<PageResult<Record<string, unknown>>>({ url: '/v1/admin/schools', params: params as Record<string, string | number | boolean | undefined> | undefined }),
   getAllSchools: () => request<Record<string, unknown>[]>({ url: '/v1/admin/schools/all' }),
-  createSchool: (data: { schoolName: string; appId?: string; schoolState?: number }) =>
+  createSchool: (data: { schoolName: string; appId?: string; state?: number }) =>
     request<Record<string, unknown>>({ url: '/v1/admin/schools', method: 'POST', data }),
-  updateSchool: (schoolId: number, data: { schoolName?: string; appId?: string; schoolState?: number }) =>
+  updateSchool: (schoolId: number, data: { schoolName?: string; appId?: string; state?: number }) =>
     request<void>({ url: `/v1/admin/schools/${schoolId}`, method: 'PUT', data }),
   deleteSchool: (schoolId: number) =>
     request<void>({ url: `/v1/admin/schools/${schoolId}`, method: 'DELETE' }),
@@ -201,7 +201,14 @@ export const remindApi = {
 // ============ Secondhand API (Admin) ============
 // P0-9修复: 管理后台使用 admin 专用接口，全状态分页/强制下架
 export const secondhandApi = {
-  list: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/admin/secondhand', params: params as Record<string, string | number | boolean | undefined> }),
+  list: (params: {
+    page?: number
+    size?: number
+    status?: number
+    keyword?: string
+    orderKind?: string
+    schoolId?: number
+  }) => request<PageResult<unknown>>({ url: '/v1/admin/secondhand', params: params as Record<string, string | number | boolean | undefined> }),
   detail: (id: string) => request<Record<string, unknown>>({ url: `/v1/admin/secondhand/${id}` }),
   updateStatus: (id: string, status: number) =>
     request<void>({ url: `/v1/admin/secondhand/${id}/status`, method: 'PUT', params: { status } }),

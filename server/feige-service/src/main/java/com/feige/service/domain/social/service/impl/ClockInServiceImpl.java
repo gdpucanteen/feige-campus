@@ -208,6 +208,11 @@ public class ClockInServiceImpl implements ClockInService {
         ClockInRecord record = clockInRecordMapper.selectOne(
                 new LambdaQueryWrapper<ClockInRecord>()
                         .eq(ClockInRecord::getPayOrderNum, payOrderNum));
+        if (record != null && (!Objects.equals(record.getUserId(), userId)
+                || !Objects.equals(record.getActivityId(), activityId))) {
+            log.warn("clock-in ownership validation failed: payOrderNum={}", payOrderNum);
+            throw new BusinessException(ErrorCode.FORBIDDEN, "支付订单与打卡记录归属不一致");
+        }
         if (record == null) {
             log.warn("打卡确认失败: 记录不存在 payOrderNum={}", payOrderNum);
             return;

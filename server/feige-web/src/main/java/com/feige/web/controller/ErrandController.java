@@ -9,6 +9,7 @@ import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import com.feige.web.util.RequestAttributes;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -50,7 +51,8 @@ public class ErrandController {
         // C1修复: schoolId 从JWT令牌获取并强制覆盖，防止跨校发布
         Object schoolIdObj = request.getAttribute("schoolId");
         if (schoolIdObj != null) {
-            order.setSchoolId(((Number) schoolIdObj).intValue());
+            Integer currentSchoolId = RequestAttributes.schoolIdInt(schoolIdObj);
+            if (currentSchoolId != null) order.setSchoolId(currentSchoolId);
         }
         return CommonResult.ok(errandOrderService.publishErrand(order), "发布成功");
     }
@@ -66,7 +68,8 @@ public class ErrandController {
     ) {
         // Bug修复: schoolId从JWT校验，防止跨校数据访问
         Object jwtSchoolId = request.getAttribute("schoolId");
-        if (jwtSchoolId != null && schoolId != ((Number) jwtSchoolId).intValue()) {
+        Integer currentSchoolId = RequestAttributes.schoolIdInt(jwtSchoolId);
+        if (currentSchoolId != null && schoolId != currentSchoolId) {
             throw new com.feige.common.exception.BusinessException(
                     com.feige.common.result.ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
         }

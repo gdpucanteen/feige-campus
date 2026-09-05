@@ -1218,22 +1218,24 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         LambdaQueryWrapper<Secondhand> escrowWrapper = new LambdaQueryWrapper<>();
         escrowWrapper.eq(Secondhand::getEscrowState, 0);
         java.util.List<Secondhand> escrowItems = list(escrowWrapper);
-        double totalEscrow = escrowItems.stream()
-                .mapToDouble(i -> i.getOrderCost() != null ? i.getOrderCost().doubleValue() : 0)
-                .sum();
+        BigDecimal totalEscrow = escrowItems.stream()
+                .map(Secondhand::getOrderCost)
+                .filter(java.util.Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         // 退款中金额 (escrowState=3)
         LambdaQueryWrapper<Secondhand> refundWrapper = new LambdaQueryWrapper<>();
         refundWrapper.eq(Secondhand::getEscrowState, 3);
         java.util.List<Secondhand> refundItems = list(refundWrapper);
-        double totalRefundPending = refundItems.stream()
-                .mapToDouble(i -> i.getOrderCost() != null ? i.getOrderCost().doubleValue() : 0)
-                .sum();
+        BigDecimal totalRefundPending = refundItems.stream()
+                .map(Secondhand::getOrderCost)
+                .filter(java.util.Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
 
         java.util.Map<String, Object> summary = new java.util.LinkedHashMap<>();
-        summary.put("totalEscrow", Math.round(totalEscrow * 100) / 100.0);
+        summary.put("totalEscrow", totalEscrow.setScale(2, java.math.RoundingMode.HALF_UP));
         summary.put("escrowCount", escrowItems.size());
-        summary.put("totalRefundPending", Math.round(totalRefundPending * 100) / 100.0);
+        summary.put("totalRefundPending", totalRefundPending.setScale(2, java.math.RoundingMode.HALF_UP));
         summary.put("refundPendingCount", refundItems.size());
         return summary;
     }

@@ -441,7 +441,7 @@ class CommonApiControllerTest {
     @DisplayName("安全校验 - 全局搜索jwtSchoolId非null但schoolId参数为null应放行")
     void testGlobalSearch_jwtSchoolIdNotNull_schoolIdNull() {
         when(request.getAttribute("schoolId")).thenReturn(1);
-        when(searchService.globalSearch("test", null, 10))
+        when(searchService.globalSearch("test", 1, 10))
                 .thenReturn(Map.of("results", List.of()));
 
         CommonResult<Map<String, Object>> result = commonApiController.globalSearch("test", null, 10, request);
@@ -453,7 +453,7 @@ class CommonApiControllerTest {
     @DisplayName("安全校验 - 热门帖子jwtSchoolId非null但schoolId参数为null应放行")
     void testGetHotContents_jwtSchoolIdNotNull_schoolIdNull() {
         when(request.getAttribute("schoolId")).thenReturn(1);
-        when(searchService.getHotContents(null, 10)).thenReturn(List.of());
+        when(searchService.getHotContents(1, 10)).thenReturn(List.of());
 
         CommonResult<List<Content>> result = commonApiController.getHotContents(null, 10, request);
 

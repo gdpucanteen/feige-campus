@@ -221,9 +221,9 @@ class SecondhandServiceAdditionalTest extends MybatisPlusTestBase {
         Map<String, Object> summary = service.getEscrowFundSummary();
 
         assertEquals(2, summary.get("escrowCount"));
-        assertEquals(1.24, summary.get("totalEscrow"));
+        assertEquals(new BigDecimal("1.24"), summary.get("totalEscrow"));
         assertEquals(1, summary.get("refundPendingCount"));
-        assertEquals(2.35, summary.get("totalRefundPending"));
+        assertEquals(new BigDecimal("2.35"), summary.get("totalRefundPending"));
     }
 
     @Test

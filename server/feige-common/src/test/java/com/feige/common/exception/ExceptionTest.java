@@ -309,5 +309,70 @@ class ExceptionTest {
                     "abc", Integer.class, "page", null, new IllegalArgumentException("bad"));
             assertEquals(ErrorCode.BAD_REQUEST.getCode(), handler.handleMethodArgumentTypeMismatch(argumentMismatch).getCode());
         }
+
+        @Test
+        void handleBusinessException_mapsDomainPrefixesToBadRequestOrUnavailable() {
+            HttpServletRequest request = mock(HttpServletRequest.class);
+            when(request.getRequestURI()).thenReturn("/api/test");
+
+            assertEquals(HttpStatus.BAD_REQUEST,
+                    handler.handleBusinessException(new BusinessException(10001, "user"), request).getStatusCode());
+            assertEquals(HttpStatus.BAD_REQUEST,
+                    handler.handleBusinessException(new BusinessException(20002, "content"), request).getStatusCode());
+            assertEquals(HttpStatus.BAD_REQUEST,
+                    handler.handleBusinessException(new BusinessException(30002, "comment"), request).getStatusCode());
+            assertEquals(HttpStatus.BAD_REQUEST,
+                    handler.handleBusinessException(new BusinessException(40002, "trade"), request).getStatusCode());
+            assertEquals(HttpStatus.BAD_REQUEST,
+                    handler.handleBusinessException(new BusinessException(50002, "errand"), request).getStatusCode());
+            assertEquals(HttpStatus.SERVICE_UNAVAILABLE,
+                    handler.handleBusinessException(new BusinessException(70001, "ai"), request).getStatusCode());
+            assertEquals(HttpStatus.BAD_REQUEST,
+                    handler.handleBusinessException(new BusinessException(80001, "validation"), request).getStatusCode());
+            assertEquals(HttpStatus.INTERNAL_SERVER_ERROR,
+                    handler.handleBusinessException(new BusinessException(60001, "unknown-prefix"), request).getStatusCode());
+        }
+
+        @Test
+        void handleBusinessException_preservesUnknownCustomMessage() {
+            HttpServletRequest request = mock(HttpServletRequest.class);
+            when(request.getRequestURI()).thenReturn("/api/test");
+            CommonResult<?> body = handler.handleBusinessException(
+                    new BusinessException(99999, "custom failure"), request).getBody();
+            assertNotNull(body);
+            assertEquals("custom failure", body.getMessage());
+        }
+
+        @Test
+        void handleException_expectedNetworkFailures_allReturnSystemError() {
+            HttpServletRequest request = mock(HttpServletRequest.class);
+            when(request.getRequestURI()).thenReturn("/api/test");
+            Exception[] expected = {
+                    new java.net.ConnectException("refused"),
+                    new java.io.IOException("Broken pipe"),
+                    new java.io.IOException("Connection reset"),
+                    new java.io.IOException("closed"),
+                    new org.springframework.web.client.ResourceAccessException("network"),
+                    new java.util.concurrent.TimeoutException("timeout")
+            };
+            for (Exception exception : expected) {
+                assertEquals(ErrorCode.SYSTEM_ERROR.getCode(), handler.handleException(exception, request).getCode());
+            }
+        }
+
+        @Test
+        void handleValidationException_collectsMultipleFieldErrors() {
+            org.springframework.validation.BeanPropertyBindingResult bindingResult =
+                    new org.springframework.validation.BeanPropertyBindingResult(new Object(), "form");
+            bindingResult.addError(new FieldError("form", "name", "required"));
+            bindingResult.addError(new FieldError("form", "age", "must be positive"));
+            MethodArgumentNotValidException exception = new MethodArgumentNotValidException(null, bindingResult);
+
+            CommonResult<?> result = handler.handleValidationException(exception);
+
+            assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), result.getCode());
+            assertTrue(result.getMessage().contains("name"));
+            assertTrue(result.getMessage().contains("age"));
+        }
     }
 }

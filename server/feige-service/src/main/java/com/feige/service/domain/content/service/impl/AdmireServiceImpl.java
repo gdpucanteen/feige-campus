@@ -69,6 +69,11 @@ public class AdmireServiceImpl extends ServiceImpl<AdmireMapper, Admire> impleme
         String likeKey = "feige:admire:like:" + typePrefix + targetId;
         String dislikeKey = "feige:admire:dislike:" + typePrefix + targetId;
         Boolean isMember = redisTemplate.opsForSet().isMember(likeKey, userId);
+        if (!Boolean.TRUE.equals(isMember) && hasDbReaction(targetId, userId, isContent, 1)) {
+            // Redis is a cache and may have expired; the database remains the
+            // source of truth for the toggle decision.
+            isMember = true;
+        }
 
         if (Boolean.TRUE.equals(isMember)) {
             // 取消点赞: Redis + DB 同步删除
@@ -133,6 +138,9 @@ public class AdmireServiceImpl extends ServiceImpl<AdmireMapper, Admire> impleme
         String likeKey = "feige:admire:like:" + typePrefix + targetId;
         String dislikeKey = "feige:admire:dislike:" + typePrefix + targetId;
         Boolean isMember = redisTemplate.opsForSet().isMember(dislikeKey, userId);
+        if (!Boolean.TRUE.equals(isMember) && hasDbReaction(targetId, userId, isContent, 2)) {
+            isMember = true;
+        }
 
         if (Boolean.TRUE.equals(isMember)) {
             // 取消踩: Redis + DB 同步删除
@@ -171,6 +179,21 @@ public class AdmireServiceImpl extends ServiceImpl<AdmireMapper, Admire> impleme
     public boolean isLiked(String targetId, String userId, int isContent) {
         String typePrefix = getTypePrefix(isContent);
         String likeKey = "feige:admire:like:" + typePrefix + targetId;
-        return Boolean.TRUE.equals(redisTemplate.opsForSet().isMember(likeKey, userId));
+        try {
+            if (Boolean.TRUE.equals(redisTemplate.opsForSet().isMember(likeKey, userId))) {
+                return true;
+            }
+        } catch (Exception e) {
+            log.debug("Redis like lookup failed, falling back to DB: {}", e.getMessage());
+        }
+        return hasDbReaction(targetId, userId, isContent, 1);
+    }
+
+    private boolean hasDbReaction(String targetId, String userId, int isContent, int isLike) {
+        return count(new LambdaQueryWrapper<Admire>()
+                .eq(Admire::getTargetId, targetId)
+                .eq(Admire::getUserId, userId)
+                .eq(Admire::getIsContent, isContent)
+                .eq(Admire::getIsLike, isLike)) > 0;
     }
 }

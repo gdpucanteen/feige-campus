@@ -5,6 +5,7 @@ import com.feige.common.result.CommonResult;
 import com.feige.service.domain.content.entity.Content;
 import com.feige.service.domain.content.service.SearchService;
 import com.feige.web.security.RateLimit;
+import com.feige.web.util.RequestAttributes;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -46,7 +47,7 @@ public class SearchController {
 
         // SEC-RISK-005: schoolId 从 JWT 获取，移除客户端参数
         Object jwtSchoolId = request.getAttribute("schoolId");
-        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
 
         Map<String, Object> result = searchService.searchContent(keyword, schoolId, page, Math.min(pageSize, 50),
                 searchDuration, userId);
@@ -63,7 +64,7 @@ public class SearchController {
             jakarta.servlet.http.HttpServletRequest request) {
         // SEC-RISK-005: schoolId 从 JWT 获取
         Object jwtSchoolId = request.getAttribute("schoolId");
-        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
 
         Page<Content> result = searchService.searchUserContent(searchUserId, schoolId, page, Math.min(pageSize, 50));
         return CommonResult.ok(result);
@@ -80,7 +81,7 @@ public class SearchController {
             jakarta.servlet.http.HttpServletRequest request) {
         // SEC-RISK-005: schoolId 从 JWT 获取
         Object jwtSchoolId = request.getAttribute("schoolId");
-        int schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : 0;
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
 
         Page<Content> result = searchService.searchHistory(schoolId, page, Math.min(pageSize, 50), duration, userId);
         return CommonResult.ok(result);
@@ -93,7 +94,7 @@ public class SearchController {
                                                 jakarta.servlet.http.HttpServletRequest request) {
         // SEC-RISK-005: schoolId 从 JWT 获取
         Object jwtSchoolId = request.getAttribute("schoolId");
-        Integer schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : null;
+        Integer schoolId = RequestAttributes.schoolIdInt(jwtSchoolId);
         return CommonResult.ok(searchService.suggest(prefix, schoolId));
     }
 
@@ -102,7 +103,7 @@ public class SearchController {
     public CommonResult<List<String>> hotKeywords(jakarta.servlet.http.HttpServletRequest request) {
         // SEC-RISK-005: schoolId 从 JWT 获取
         Object jwtSchoolId = request.getAttribute("schoolId");
-        Integer schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : null;
+        Integer schoolId = RequestAttributes.schoolIdInt(jwtSchoolId);
         return CommonResult.ok(searchService.hotKeywords(schoolId));
     }
 }

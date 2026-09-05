@@ -18,6 +18,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ListOperations;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -161,5 +162,108 @@ class SmartCustomerServiceUnitTest {
         assertEquals(Intent.COMPLAINT, resp.getIntent());
         assertEquals(1, resp.getPriority());
         assertTrue(resp.isNeedHuman());
+    }
+
+    @Test
+    @DisplayName("FAQ 动态知识库和异常降级")
+    void faqDynamicHitAndRedisFailureFallback() {
+        var hashOps = mock(org.springframework.data.redis.core.HashOperations.class);
+        when(redisTemplate.opsForHash()).thenReturn(hashOps);
+        when(hashOps.keys("feige:ai:faq:")).thenReturn(java.util.Set.of("退货"));
+        when(hashOps.get("feige:ai:faq:", "退货")).thenReturn("请提交退款申请");
+        CustomerServiceResponse hit = service.handleMessage(1012L, "我想退货");
+        assertEquals("请提交退款申请", hit.getReply());
+
+        when(hashOps.keys("feige:ai:faq:")).thenThrow(new IllegalStateException("redis down"));
+        CustomerServiceResponse fallback = service.handleMessage(1012L, "你好");
+        assertEquals(Intent.FAQ, fallback.getIntent());
+        assertFalse(fallback.isNeedHuman());
+    }
+
+    @Test
+    @DisplayName("订单和支付状态映射覆盖全部状态")
+    void statusMappingHandlesKnownUnknownAndNullStates() {
+        for (int state = 0; state <= 4; state++) {
+            ErrandOrder order = new ErrandOrder().setOrderCode("O" + state).setOrderState(state);
+            when(errandOrderService.getOne(any(), anyBoolean())).thenReturn(order);
+            CustomerServiceResponse response = service.handleMessage(1013L, "查询订单状态");
+            assertEquals(Intent.ORDER_QUERY, response.getIntent());
+            assertTrue(response.getReply().contains("O" + state));
+        }
+        when(errandOrderService.getOne(any(), anyBoolean())).thenReturn(new ErrandOrder().setOrderState(99));
+        assertTrue(service.handleMessage(1013L, "查询订单").getReply().contains("未知"));
+        when(errandOrderService.getOne(any(), anyBoolean())).thenReturn(null);
+        assertTrue(service.handleMessage(1013L, "查询订单").getReply().contains("未找到"));
+
+        for (int state = 0; state <= 3; state++) {
+            PayRecord payment = new PayRecord().setOrderNum("P" + state).setPayState(state);
+            when(paymentService.getOne(any(), anyBoolean())).thenReturn(payment);
+            CustomerServiceResponse response = service.handleMessage(1014L, "支付遇到问题");
+            assertEquals(Intent.PAYMENT_ISSUE, response.getIntent());
+            assertTrue(response.getReply().contains("P" + state));
+        }
+        when(paymentService.getOne(any(), anyBoolean())).thenReturn(new PayRecord().setPayState(99));
+        assertTrue(service.handleMessage(1014L, "支付问题").getReply().contains("未知"));
+    }
+
+    @Test
+    @DisplayName("投诉工单序列化失败与查询异常均保持降级响应")
+    void complaintAndQueryFailuresRemainUserSafe() {
+        when(redisTemplate.opsForList()).thenThrow(new IllegalStateException("redis down"));
+        CustomerServiceResponse complaint = service.handleMessage(1015L, "投诉服务太差");
+        assertEquals(Intent.COMPLAINT, complaint.getIntent());
+        assertEquals(1, complaint.getPriority());
+
+        when(errandOrderService.getOne(any(), anyBoolean())).thenThrow(new IllegalStateException("db down"));
+        CustomerServiceResponse order = service.handleMessage(1015L, "订单查询");
+        assertEquals(Intent.ORDER_QUERY, order.getIntent());
+        assertFalse(order.isNeedHuman());
+        when(paymentService.getOne(any(), anyBoolean())).thenThrow(new IllegalStateException("db down"));
+        CustomerServiceResponse payment = service.handleMessage(1015L, "支付问题");
+        assertTrue(payment.isNeedHuman());
+    }
+
+    @Test
+    @DisplayName("私有意图与情感识别覆盖中性和正向路径")
+    void intentAndSentimentHelpersCoverFallbacks() {
+        assertEquals(Intent.FAQ, ReflectionTestUtils.invokeMethod(service, "recognizeIntent", "随便问问"));
+        assertEquals("neutral", ReflectionTestUtils.invokeMethod(service, "analyzeSentiment", "一般般"));
+        assertEquals("positive", ReflectionTestUtils.invokeMethod(service, "analyzeSentiment", "服务不错"));
+        assertEquals("negative", ReflectionTestUtils.invokeMethod(service, "analyzeSentiment", "非常生气"));
+        assertEquals("未知", ReflectionTestUtils.invokeMethod(service, "mapErrandStatus", 99));
+        assertEquals("", ReflectionTestUtils.invokeMethod(service, "getStatusFollowUp", 99));
+        assertEquals("未知", ReflectionTestUtils.invokeMethod(service, "mapPayStatus", 99));
+    }
+
+    @Test
+    @DisplayName("跑腿跟踪返回每个订单状态的后续指引")
+    void errandTracking_foundOrder_includesStatusFollowUp() {
+        for (int state = 0; state <= 4; state++) {
+            ErrandOrder order = new ErrandOrder().setOrderCode("TRACK-" + state).setOrderState(state);
+            when(errandOrderService.getOne(any(), anyBoolean())).thenReturn(order);
+
+            CustomerServiceResponse response = service.handleMessage(2020L, "跑腿订单进度");
+
+            assertEquals(Intent.ERRAND_TRACKING, response.getIntent());
+            assertFalse(response.isNeedHuman());
+            assertTrue(response.getReply().contains("TRACK-" + state));
+            assertFalse(response.getReply().isBlank());
+        }
+    }
+
+    @Test
+    @DisplayName("跑腿订单的未知和空状态不会导致客服回复失败")
+    void errandTracking_unknownAndNullStatus_degradeSafely() {
+        when(errandOrderService.getOne(any(), anyBoolean()))
+                .thenReturn(new ErrandOrder().setOrderCode("UNKNOWN").setOrderState(99))
+                .thenReturn(new ErrandOrder().setOrderCode("NULL").setOrderState(null));
+
+        CustomerServiceResponse unknown = service.handleMessage(2021L, "骑手进度");
+        CustomerServiceResponse nullState = service.handleMessage(2021L, "骑手进度");
+
+        assertEquals(Intent.ERRAND_TRACKING, unknown.getIntent());
+        assertTrue(unknown.getReply().contains("UNKNOWN"));
+        assertEquals(Intent.ERRAND_TRACKING, nullState.getIntent());
+        assertTrue(nullState.getReply().contains("NULL"));
     }
 }

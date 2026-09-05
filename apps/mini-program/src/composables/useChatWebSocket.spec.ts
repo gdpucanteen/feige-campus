@@ -203,4 +203,30 @@ describe('useChatWebSocket', () => {
     if (socketTask._onOpen) socketTask._onOpen() // 重连成功
     expect(onReconnect).toHaveBeenCalled()
   })
+
+  it('ignores malformed messages and returns false when send throws', async () => {
+    const onMessage = vi.fn()
+    const { connect, send } = useChatWebSocket(onMessage)
+    await connect()
+    socketTask._onOpen?.()
+    socketTask._onMessage?.({ data: '{malformed' })
+    expect(onMessage).not.toHaveBeenCalled()
+    vi.mocked(socketTask.send).mockImplementation(() => { throw new Error('closed') })
+    expect(send({ type: 'chat', data: {} })).toBe(false)
+  })
+
+  it('schedules reconnect after socket errors and handles connect rejection', async () => {
+    const { connect, connectionState } = useChatWebSocket(vi.fn())
+    await connect()
+    socketTask._onOpen?.()
+    socketTask._onError?.()
+    expect(connectionState.value).toBe('disconnected')
+    vi.advanceTimersByTime(2000)
+    expect(mockConnectSocket).toHaveBeenCalledTimes(2)
+
+    mockConnectSocket.mockRejectedValueOnce(new Error('offline'))
+    const second = useChatWebSocket(vi.fn())
+    await second.connect()
+    expect(second.connectionState.value).toBe('disconnected')
+  })
 })

@@ -11,6 +11,7 @@ import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import com.feige.web.util.RequestAttributes;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -62,7 +63,8 @@ public class PartyController {
         // C1修复: schoolId 从JWT令牌获取并强制覆盖，防止跨校创建
         Object schoolIdObj = request.getAttribute("schoolId");
         if (schoolIdObj != null) {
-            party.setSchoolId(((Number) schoolIdObj).intValue());
+            Integer currentSchoolId = RequestAttributes.schoolIdInt(schoolIdObj);
+            if (currentSchoolId != null) party.setSchoolId(currentSchoolId);
         }
         partyService.createParty(party);
         return CommonResult.ok(party, "创建成功");
@@ -79,7 +81,7 @@ public class PartyController {
         // BUG-005: schoolId 从 JWT 获取，防止跨校访问
         Object schoolIdObj = request.getAttribute("schoolId");
         if (schoolIdObj != null) {
-            schoolId = ((Number) schoolIdObj).intValue();
+            schoolId = RequestAttributes.schoolIdInt(schoolIdObj);
         }
         var p = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Party>(page, pageSize);
         partyService.pageParties(p, schoolId);
@@ -210,8 +212,9 @@ public class PartyController {
             HttpServletRequest request
     ) {
         // SEC-PARTY-CTL-01修复: schoolId 从 JWT 获取，防止跨校搜索
-        Integer jwtSchoolId = (Integer) request.getAttribute("schoolId");
-        Integer effectiveSchoolId = jwtSchoolId != null ? jwtSchoolId : schoolId;
+        Object jwtSchoolId = request.getAttribute("schoolId");
+        Integer effectiveSchoolId = jwtSchoolId instanceof Number
+                ? RequestAttributes.schoolIdInt(jwtSchoolId) : schoolId;
         var result = partyService.search(keyword, kindId, effectiveSchoolId, page, pageSize);
         return CommonResult.ok(PageResult.from(result));
     }
@@ -221,7 +224,7 @@ public class PartyController {
     // SEC-PARTY-CTL-03修复: schoolId 从 JWT 获取，不接收客户端传参，与 schoolId-from-JWT 策略一致
     public CommonResult<Integer> totalPeople(HttpServletRequest request) {
         Object jwtSchoolId = request.getAttribute("schoolId");
-        Integer schoolId = jwtSchoolId != null ? ((Number) jwtSchoolId).intValue() : null;
+        Integer schoolId = RequestAttributes.schoolIdInt(jwtSchoolId);
         return CommonResult.ok(partyService.totalPeople(schoolId));
     }
 

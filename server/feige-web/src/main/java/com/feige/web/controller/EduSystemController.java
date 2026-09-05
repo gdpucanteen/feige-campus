@@ -7,6 +7,7 @@ import com.feige.service.domain.course.service.EduSystemService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import com.feige.web.util.RequestAttributes;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
@@ -84,7 +85,7 @@ public class EduSystemController {
         log.info("教务系统课表导入请求: userId={}, username={}, schoolId={}",
                 userId, req.getUsername(), request.getAttribute("schoolId"));
         Object schoolIdObj = request.getAttribute("schoolId");
-        Integer schoolId = schoolIdObj != null ? ((Number) schoolIdObj).intValue() : null;
+        Integer schoolId = RequestAttributes.schoolIdInt(schoolIdObj);
         List<Map<String, Object>> courses = eduSystemService.loginAndImport(req, userId, schoolId);
         log.info("教务系统课表导入成功: userId={}, 课程数量={}", userId, courses.size());
         return CommonResult.ok(courses, "课表导入成功");

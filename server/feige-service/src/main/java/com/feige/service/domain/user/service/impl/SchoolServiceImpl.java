@@ -33,10 +33,10 @@ public class SchoolServiceImpl extends ServiceImpl<SchoolMapper, School> impleme
         if (StringUtils.hasText(appId)) {
             wrapper.eq(School::getAppId, appId);
         }
-        wrapper.eq(School::getState, 1);
+        // bbs_school.state: 0 = normal, 1 = disabled.
+        wrapper.eq(School::getState, 0);
         List<School> schools = list(wrapper);
         // #179修复: 解密 appSecret
-        decryptAppSecrets(schools);
         return schools;
     }
 
@@ -50,10 +50,10 @@ public class SchoolServiceImpl extends ServiceImpl<SchoolMapper, School> impleme
         if (StringUtils.hasText(keyword)) {
             wrapper.like(School::getSchoolName, keyword);
         }
-        wrapper.eq(School::getState, 1);
+        // Keep public discovery limited to normal schools.
+        wrapper.eq(School::getState, 0);
         List<School> schools = list(wrapper);
         // #179修复: 解密 appSecret
-        decryptAppSecrets(schools);
         return schools;
     }
 
@@ -78,7 +78,10 @@ public class SchoolServiceImpl extends ServiceImpl<SchoolMapper, School> impleme
         if (school != null && StringUtils.hasText(school.getAppSecret())) {
             // 如果传入的值不是 ENC: 开头（即不是已加密的值），则加密
             String appSecret = school.getAppSecret();
-            if (!appSecret.startsWith("ENC:")) {
+            // A masked value from the admin UI means "keep the existing secret".
+            if (appSecret.contains("****")) {
+                school.setAppSecret(null);
+            } else if (!appSecret.startsWith("ENC:")) {
                 school.setAppSecret(schoolEncryptConfig.encrypt(appSecret));
             }
         }
@@ -89,13 +92,4 @@ public class SchoolServiceImpl extends ServiceImpl<SchoolMapper, School> impleme
      * #179修复: 解密 School 列表中的 appSecret 字段
      * 向后兼容：如未启用加密或数据为明文，decrypt 方法返回原文
      */
-    private void decryptAppSecrets(List<School> schools) {
-        if (schools == null || schools.isEmpty()) {
-            return;
-        }
-        for (School school : schools) {
-            String decrypted = schoolEncryptConfig.decrypt(school.getAppSecret());
-            school.setAppSecret(decrypted);
-        }
-    }
 }

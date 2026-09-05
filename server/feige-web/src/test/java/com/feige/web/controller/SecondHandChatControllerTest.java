@@ -1,6 +1,7 @@
 package com.feige.web.controller;
 
 import com.feige.common.result.CommonResult;
+import com.feige.common.result.ErrorCode;
 import com.feige.service.domain.trade.entity.SecondHandChat;
 import com.feige.service.domain.trade.service.SecondHandChatService;
 import com.feige.web.dto.SecondHandChatSendDTO;
@@ -11,6 +12,7 @@ import org.mockito.*;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.math.BigDecimal;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -133,5 +135,66 @@ class SecondHandChatControllerTest {
         CommonResult<Void> result = secondHandChatController.markRead("chat999", request);
 
         assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("P2 - 鍑轰环閲戦蹇呴』澶т簬0")
+    void testSendOffer_invalidPrice_rejected() {
+        SecondHandChatSendDTO dto = buildValidDTO();
+        dto.setOfferPrice(BigDecimal.ZERO);
+        when(request.getAttribute("userId")).thenReturn("user001");
+
+        var ex = assertThrows(com.feige.common.exception.BusinessException.class,
+                () -> secondHandChatController.sendOffer(dto, request));
+
+        assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+        verifyNoInteractions(secondHandChatService);
+    }
+
+    @Test
+    @DisplayName("P2 - 鍑轰环娑堟伅搴斿垱寤烘纭秷鎭苟杩斿洖")
+    void testSendOffer_success() {
+        SecondHandChatSendDTO dto = buildValidDTO();
+        dto.setOfferPrice(new BigDecimal("88.50"));
+        when(request.getAttribute("userId")).thenReturn("user001");
+        SecondHandChat sent = new SecondHandChat().setReceiverId("user002").setMessageType(2);
+        when(secondHandChatService.sendMessage(any(SecondHandChat.class), eq("user001"))).thenReturn(sent);
+
+        CommonResult<SecondHandChat> result = secondHandChatController.sendOffer(dto, request);
+
+        assertEquals(200, result.getCode());
+        assertEquals(2, result.getData().getMessageType());
+        ArgumentCaptor<SecondHandChat> captor = ArgumentCaptor.forClass(SecondHandChat.class);
+        verify(secondHandChatService).sendMessage(captor.capture(), eq("user001"));
+        assertEquals("user002", captor.getValue().getReceiverId());
+        assertEquals(dto.getMessageContent(), captor.getValue().getMessageContent());
+    }
+
+    @Test
+    @DisplayName("P2 - 鍗栧鎺ュ彈鍑轰环搴旇皟鐢ㄦ湇鍔?")
+    void testAcceptOffer_success() {
+        when(request.getAttribute("userId")).thenReturn("seller001");
+
+        CommonResult<Void> result = secondHandChatController.acceptOffer(
+                "chat001", new BigDecimal("79.90"), "item001", request);
+
+        assertEquals(200, result.getCode());
+        verify(secondHandChatService).acceptOfferAndUpdatePrice(
+                "chat001", "seller001", new BigDecimal("79.90"), "item001");
+    }
+
+    @Test
+    @DisplayName("P3 - 鍙戦€佸晢鍝佸崱鐗囧簲浼犻€掓纭弬鏁?")
+    void testSendItemCard_success() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        SecondHandChat sent = new SecondHandChat().setReceiverId("user002").setMessageType(3);
+        when(secondHandChatService.sendItemCard("user002", "item001", "user001")).thenReturn(sent);
+
+        CommonResult<SecondHandChat> result = secondHandChatController.sendItemCard(
+                "user002", "item001", request);
+
+        assertEquals(200, result.getCode());
+        assertSame(sent, result.getData());
+        verify(secondHandChatService).sendItemCard("user002", "item001", "user001");
     }
 }

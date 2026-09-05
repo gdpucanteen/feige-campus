@@ -39,12 +39,7 @@ public class LotteryController {
         String userId = (String) request.getAttribute("userId");
         // BUG-011: 使用 DTO + @Valid 替代 Map<String, Object>，自动校验入参
         // SEC修复: schoolId 从 JWT 获取，不回退到客户端值，防止跨校创建
-        Object schoolIdObj = request.getAttribute("schoolId");
-        if (schoolIdObj == null) {
-            throw new com.feige.common.exception.BusinessException(
-                    com.feige.common.result.ErrorCode.VALIDATION_ERROR, "无法获取学校信息，请重新登录");
-        }
-        Integer schoolId = ((Number) schoolIdObj).intValue();
+        Integer schoolId = requiredSchoolId(request);
 
         String lotteryId = lotteryService.createLottery(userId, req.getContentId(), schoolId,
                 req.getTitle(), req.getDescription(), req.getJoinCondition(),
@@ -70,7 +65,7 @@ public class LotteryController {
     @RateLimit(key = "user", limit = 5, window = 60, name = "lottery-participate")
     public CommonResult<Void> participate(@RequestParam String lotteryId, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        lotteryService.participate(lotteryId, userId);
+        lotteryService.participate(lotteryId, userId, requiredSchoolId(request));
         return CommonResult.ok(null, "参与成功");
     }
 
@@ -80,20 +75,21 @@ public class LotteryController {
     public CommonResult<Map<String, Object>> drawLottery(@RequestParam String lotteryId,
                                                            HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        Map<String, Object> result = lotteryService.drawLottery(lotteryId, userId);
+        Map<String, Object> result = lotteryService.drawLottery(lotteryId, userId, requiredSchoolId(request));
         return CommonResult.ok(result, "开奖成功");
     }
 
     @Operation(summary = "根据帖子ID获取抽奖详情")
     @GetMapping("/detail/byContent")
-    public CommonResult<Map<String, Object>> getLotteryByContentId(@RequestParam String contentId) {
-        return CommonResult.ok(lotteryService.getLotteryByContentId(contentId));
+    public CommonResult<Map<String, Object>> getLotteryByContentId(@RequestParam String contentId,
+                                                                    HttpServletRequest request) {
+        return CommonResult.ok(lotteryService.getLotteryByContentId(contentId, requiredSchoolId(request)));
     }
 
     @Operation(summary = "获取奖项列表及中奖名单")
     @GetMapping("/prizes")
-    public CommonResult<List<?>> getPrizesWithWinners(@RequestParam String lotteryId) {
-        return CommonResult.ok(lotteryService.getPrizes(lotteryId));
+    public CommonResult<List<?>> getPrizesWithWinners(@RequestParam String lotteryId, HttpServletRequest request) {
+        return CommonResult.ok(lotteryService.getPrizes(lotteryId, requiredSchoolId(request)));
     }
 
     @Operation(summary = "取消抽奖活动")
@@ -101,7 +97,7 @@ public class LotteryController {
     @RateLimit(key = "user", limit = 3, window = 60, name = "lottery-cancel")
     public CommonResult<Void> cancelLottery(@RequestParam String lotteryId, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        lotteryService.cancelLottery(lotteryId, userId);
+        lotteryService.cancelLottery(lotteryId, userId, requiredSchoolId(request));
         return CommonResult.ok(null, "取消成功");
     }
 
@@ -110,9 +106,28 @@ public class LotteryController {
     public CommonResult<Map<String, Object>> checkParticipated(@RequestParam String lotteryId,
                                                                  HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        boolean participated = lotteryService.checkParticipated(lotteryId, userId);
+        boolean participated = lotteryService.checkParticipated(lotteryId, userId, requiredSchoolId(request));
         Map<String, Object> data = new HashMap<>();
         data.put("participated", participated);
         return CommonResult.ok(data);
+    }
+
+    private static Integer requiredSchoolId(HttpServletRequest request) {
+        Object value = request.getAttribute("schoolId");
+        Integer schoolId = null;
+        if (value instanceof Number number) {
+            schoolId = number.intValue();
+        } else if (value instanceof String text) {
+            try {
+                schoolId = Integer.parseInt(text.trim());
+            } catch (NumberFormatException ignored) {
+                // handled by the validation below
+            }
+        }
+        if (schoolId == null || schoolId <= 0) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.VALIDATION_ERROR, "无法获取学校信息，请重新登录");
+        }
+        return schoolId;
     }
 }

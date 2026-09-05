@@ -27,6 +27,11 @@ class LotteryControllerTest {
     @Mock
     private HttpServletRequest request;
 
+    @BeforeEach
+    void setUpRequestContext() {
+        when(request.getAttribute("schoolId")).thenReturn(1);
+    }
+
     private LotteryController.LotteryCreateRequest buildValidRequest() {
         LotteryController.LotteryCreateRequest req = new LotteryController.LotteryCreateRequest();
         req.setContentId("content001");
@@ -90,12 +95,24 @@ class LotteryControllerTest {
     @DisplayName("正常场景 - 用户参与抽奖成功")
     void testParticipate_success() {
         when(request.getAttribute("userId")).thenReturn("user001");
-        doNothing().when(lotteryService).participate("lottery001", "user001");
+        doNothing().when(lotteryService).participate("lottery001", "user001", 1);
 
         CommonResult<Void> result = lotteryController.participate("lottery001", request);
 
         assertEquals(200, result.getCode());
-        verify(lotteryService).participate("lottery001", "user001");
+        verify(lotteryService).participate("lottery001", "user001", 1);
+    }
+
+    @Test
+    void testParticipate_stringSchoolId_isParsedSafely() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn("2");
+        doNothing().when(lotteryService).participate("lottery001", "user001", 2);
+
+        CommonResult<Void> result = lotteryController.participate("lottery001", request);
+
+        assertEquals(200, result.getCode());
+        verify(lotteryService).participate("lottery001", "user001", 2);
     }
 
     @Test
@@ -103,7 +120,7 @@ class LotteryControllerTest {
     void testDrawLottery_success() {
         when(request.getAttribute("userId")).thenReturn("user001");
         Map<String, Object> drawResult = Map.of("winners", List.of("user001", "user002"));
-        when(lotteryService.drawLottery("lottery001", "user001")).thenReturn(drawResult);
+        when(lotteryService.drawLottery("lottery001", "user001", 1)).thenReturn(drawResult);
 
         CommonResult<Map<String, Object>> result = lotteryController.drawLottery("lottery001", request);
 
@@ -115,10 +132,10 @@ class LotteryControllerTest {
     @Test
     @DisplayName("正常场景 - 根据帖子ID获取抽奖详情")
     void testGetLotteryByContentId_success() {
-        when(lotteryService.getLotteryByContentId("content001"))
+        when(lotteryService.getLotteryByContentId("content001", 1))
                 .thenReturn(Map.of("lotteryId", "lottery001", "title", "开学抽奖"));
 
-        CommonResult<Map<String, Object>> result = lotteryController.getLotteryByContentId("content001");
+        CommonResult<Map<String, Object>> result = lotteryController.getLotteryByContentId("content001", request);
 
         assertEquals(200, result.getCode());
         assertNotNull(result.getData());
@@ -127,10 +144,10 @@ class LotteryControllerTest {
     @Test
     @DisplayName("正常场景 - 获取奖项列表及中奖名单")
     void testGetPrizesWithWinners_success() {
-        when(lotteryService.getPrizes("lottery001"))
+        when(lotteryService.getPrizes("lottery001", 1))
                 .thenAnswer(invocation -> List.of((Object)Map.of("name", "一等奖", "winner", "user001")));
 
-        CommonResult<List<?>> result = lotteryController.getPrizesWithWinners("lottery001");
+        CommonResult<List<?>> result = lotteryController.getPrizesWithWinners("lottery001", request);
 
         assertEquals(200, result.getCode());
         assertNotNull(result.getData());
@@ -141,19 +158,19 @@ class LotteryControllerTest {
     @DisplayName("正常场景 - 取消抽奖活动成功")
     void testCancelLottery_success() {
         when(request.getAttribute("userId")).thenReturn("user001");
-        doNothing().when(lotteryService).cancelLottery("lottery001", "user001");
+        doNothing().when(lotteryService).cancelLottery("lottery001", "user001", 1);
 
         CommonResult<Void> result = lotteryController.cancelLottery("lottery001", request);
 
         assertEquals(200, result.getCode());
-        verify(lotteryService).cancelLottery("lottery001", "user001");
+        verify(lotteryService).cancelLottery("lottery001", "user001", 1);
     }
 
     @Test
     @DisplayName("正常场景 - 检查用户是否已参与(已参与)")
     void testCheckParticipated_true() {
         when(request.getAttribute("userId")).thenReturn("user001");
-        when(lotteryService.checkParticipated("lottery001", "user001")).thenReturn(true);
+        when(lotteryService.checkParticipated("lottery001", "user001", 1)).thenReturn(true);
 
         CommonResult<Map<String, Object>> result = lotteryController.checkParticipated("lottery001", request);
 
@@ -165,7 +182,7 @@ class LotteryControllerTest {
     @DisplayName("边界条件 - 检查用户是否已参与(未参与)")
     void testCheckParticipated_false() {
         when(request.getAttribute("userId")).thenReturn("user002");
-        when(lotteryService.checkParticipated("lottery001", "user002")).thenReturn(false);
+        when(lotteryService.checkParticipated("lottery001", "user002", 1)).thenReturn(false);
 
         CommonResult<Map<String, Object>> result = lotteryController.checkParticipated("lottery001", request);
 

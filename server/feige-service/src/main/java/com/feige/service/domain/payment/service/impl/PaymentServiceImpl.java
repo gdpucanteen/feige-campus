@@ -184,10 +184,14 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                     }
                 }
                 if (!orderNum.equals(item.getOrderPayNumber())) {
-                    secondhandService.update(new LambdaUpdateWrapper<com.feige.service.domain.trade.entity.Secondhand>()
+                    boolean claimed = secondhandService.update(new LambdaUpdateWrapper<com.feige.service.domain.trade.entity.Secondhand>()
                             .eq(com.feige.service.domain.trade.entity.Secondhand::getId, bizId)
                             .eq(com.feige.service.domain.trade.entity.Secondhand::getApplicantId, userId)
+                            .isNull(com.feige.service.domain.trade.entity.Secondhand::getOrderPayNumber)
                             .set(com.feige.service.domain.trade.entity.Secondhand::getOrderPayNumber, orderNum));
+                    if (!claimed) {
+                        throw new BusinessException(ErrorCode.CONFLICT, "订单正在支付中，请勿重复提交");
+                    }
                 }
             }
             case "RECHARGE", "ADMIRE" -> {
@@ -261,9 +265,28 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "二手商品价格异常");
             }
             serverAmount = item.getOrderCost();
-            secondhandService.update(new LambdaUpdateWrapper<com.feige.service.domain.trade.entity.Secondhand>()
-                    .eq(com.feige.service.domain.trade.entity.Secondhand::getId, bizId)
-                    .set(com.feige.service.domain.trade.entity.Secondhand::getOrderPayNumber, orderNum));
+            if (StringUtils.hasText(item.getOrderPayNumber())) {
+                PayRecord existingOrder = getOne(new LambdaQueryWrapper<PayRecord>()
+                        .eq(PayRecord::getOrderNum, item.getOrderPayNumber()), false);
+                if (existingOrder != null && userId.equals(existingOrder.getUserId())) {
+                    if (java.util.Objects.equals(PayState.PAID.getCode(), existingOrder.getPayState())) {
+                        throw new BusinessException(ErrorCode.ORDER_ALREADY_PAID, "订单已支付，请勿重复操作");
+                    }
+                    if (java.util.Objects.equals(PayState.PENDING.getCode(), existingOrder.getPayState())) {
+                        orderNum = item.getOrderPayNumber();
+                    }
+                }
+            }
+            if (!orderNum.equals(item.getOrderPayNumber())) {
+                boolean claimed = secondhandService.update(new LambdaUpdateWrapper<com.feige.service.domain.trade.entity.Secondhand>()
+                        .eq(com.feige.service.domain.trade.entity.Secondhand::getId, bizId)
+                        .eq(com.feige.service.domain.trade.entity.Secondhand::getApplicantId, userId)
+                        .isNull(com.feige.service.domain.trade.entity.Secondhand::getOrderPayNumber)
+                        .set(com.feige.service.domain.trade.entity.Secondhand::getOrderPayNumber, orderNum));
+                if (!claimed) {
+                    throw new BusinessException(ErrorCode.CONFLICT, "订单正在支付中，请勿重复提交");
+                }
+            }
         } else {
             if (clientAmount == null || clientAmount.compareTo(BigDecimal.ZERO) <= 0) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "金额必须大于0");

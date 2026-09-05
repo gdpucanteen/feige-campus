@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
+import com.feige.common.security.SecurityUtils;
 import com.feige.common.utils.IdUtils;
 import com.feige.service.domain.rating.entity.RatingCategory;
 import com.feige.service.domain.rating.entity.RatingLike;
@@ -110,6 +111,7 @@ public class RatingServiceImpl extends ServiceImpl<RatingCategoryMapper, RatingC
     // BUG-P2-18修复: 移除 @Transactional，浏览量自增改为独立SQL，避免长事务
     public RatingObject getObjectDetail(Long objectId) {
         RatingObject obj = ratingObjectMapper.selectById(objectId);
+        enforceSchoolAccess(obj != null ? obj.getSchoolId() : null);
         if (obj == null) throw new BusinessException(ErrorCode.NOT_FOUND, "对象不存在");
         // 修复Bug#47: 使用原子SQL更新浏览量，防止并发Lost Update
         // BUG-P2-18修复: 浏览量自增直接执行SQL（auto-commit），不开启事务避免长事务
@@ -150,12 +152,21 @@ public class RatingServiceImpl extends ServiceImpl<RatingCategoryMapper, RatingC
         }
 
         // 幂等校验（通过 social 上下文服务调用，避免跨上下文访问 Mapper）
+        // Resolve the rated object on the server. Trusting a client supplied
+        // schoolId permits orphan ratings and cross-school writes.
+        RatingObject object = ratingObjectMapper.selectById(rating.getObjectId());
+        if (object == null || (object.getStatus() != null && object.getStatus() != 1)) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "rating object is missing or inactive");
+        }
+        enforceSchoolAccess(object.getSchoolId());
+
         UserRating exist = userRatingService.getByObjectAndUser(rating.getObjectId(), userId);
         if (exist != null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已评分过，不能重复评分");
         }
         
         rating.setUserId(userId);
+        rating.setSchoolId(object.getSchoolId());
         rating.setStatus(1);
         rating.setLikeCount(0);
         rating.setCreateTime(LocalDateTime.now());
@@ -199,6 +210,7 @@ public class RatingServiceImpl extends ServiceImpl<RatingCategoryMapper, RatingC
     @Transactional(rollbackFor = Exception.class)
     public void likeRating(Long ratingId, String userId) {
         UserRating rating = userRatingService.getById(ratingId);
+        enforceSchoolAccess(rating != null ? rating.getSchoolId() : null);
         if (rating == null) throw new BusinessException(ErrorCode.NOT_FOUND, "评分不存在");
 
         // Bug修复: 检查是否已存在任何记录(赞或踩)
@@ -252,6 +264,7 @@ if (updated > 0) {
     @Transactional(rollbackFor = Exception.class)
     public void dislikeRating(Long ratingId, String userId) {
         UserRating rating = userRatingService.getById(ratingId);
+        enforceSchoolAccess(rating != null ? rating.getSchoolId() : null);
         if (rating == null) throw new BusinessException(ErrorCode.NOT_FOUND, "评分不存在");
 
         // Bug修复: 检查是否已存在任何记录(赞或踩)
@@ -320,5 +333,13 @@ if (updated > 0) {
         }
         wrapper.orderByDesc(RatingObject::getRatingCount);
         return ratingObjectMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+    }
+
+    private void enforceSchoolAccess(Integer objectSchoolId) {
+        Long currentSchoolId = SecurityUtils.getCurrentSchoolId();
+        if (currentSchoolId != null && objectSchoolId != null
+                && !currentSchoolId.equals(objectSchoolId.longValue())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "cross-school rating access is forbidden");
+        }
     }
 }

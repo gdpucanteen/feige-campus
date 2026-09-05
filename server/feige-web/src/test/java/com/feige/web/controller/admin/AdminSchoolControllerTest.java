@@ -131,6 +131,20 @@ assertTrue(data.isEmpty());
     }
 
     @Test
+    void testCreate_ignoresClientControlledFields() {
+        School school = new School();
+        school.setSchoolId(999);
+        school.setSchoolName("test school");
+        school.setCreateTime(java.time.LocalDateTime.of(2000, 1, 1, 0, 0));
+        when(schoolService.save(any(School.class))).thenReturn(true);
+
+        controller.create(school);
+
+        assertNull(school.getSchoolId());
+        assertNull(school.getCreateTime());
+    }
+
+    @Test
     @DisplayName("创建学校-名称为空应返回校验失败")
     void testCreate_nameNull_fail() {
         School school = new School();
@@ -173,6 +187,24 @@ assertTrue(data.isEmpty());
         assertEquals(200, result.getCode());
         assertEquals("更新成功", result.getMessage());
         assertEquals(1, update.getSchoolId());
+    }
+
+    @Test
+    void testUpdate_ignoresClientControlledFields() {
+        School existing = new School();
+        existing.setSchoolId(1);
+        when(schoolService.getById(1)).thenReturn(existing);
+        when(schoolService.updateById(any(School.class))).thenReturn(true);
+
+        School update = new School();
+        update.setSchoolName("new name");
+        update.setCreateTime(java.time.LocalDateTime.of(2000, 1, 1, 0, 0));
+        update.setSchoolId(999);
+
+        controller.update(1, update);
+
+        assertEquals(1, update.getSchoolId());
+        assertNull(update.getCreateTime());
     }
 
     @Test

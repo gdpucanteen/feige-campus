@@ -147,4 +147,44 @@ class JwtUtilsTest {
         assertNull(jwtUtils.getUserIdFromRefreshToken("invalid.refresh.token"));
         assertNull(jwtUtils.getUserIdFromRefreshToken(null));
     }
+
+    @Test
+    void verifyRefreshToken_nullOrBlank_throwsVerificationException() {
+        assertThrows(Exception.class, () -> jwtUtils.verifyRefreshToken(null));
+        assertThrows(Exception.class, () -> jwtUtils.verifyRefreshToken("   "));
+    }
+
+    @Test
+    void getRoleAndSchoolId_invalidToken_returnNull() {
+        assertNull(jwtUtils.getRole("bad-token"));
+        assertNull(jwtUtils.getSchoolId("bad-token"));
+    }
+
+    @Test
+    void constructor_rejectsMissingOrShortSecrets() {
+        assertThrows(IllegalStateException.class, () -> new JwtUtils(
+                null, "valid-refresh-secret-12345678901234567890", 10, 10,
+                "issuer", "audience"));
+        assertThrows(IllegalStateException.class, () -> new JwtUtils(
+                "   ", "valid-refresh-secret-12345678901234567890", 10, 10,
+                "issuer", "audience"));
+        assertThrows(IllegalStateException.class, () -> new JwtUtils(
+                "short", "valid-refresh-secret-12345678901234567890", 10, 10,
+                "issuer", "audience"));
+        assertThrows(IllegalStateException.class, () -> new JwtUtils(
+                "valid-access-secret-12345678901234567890", "short", 10, 10,
+                "issuer", "audience"));
+    }
+
+    @Test
+    void tokenVerification_rejectsWrongIssuerAndAudience() {
+        JwtUtils other = new JwtUtils(
+                "test-access-secret-key-1234567890",
+                "test-refresh-secret-key-different-0987654321",
+                1800, 604800, "other-issuer", "other-audience");
+        String token = other.generateAccessToken("user001", "user", 1L);
+
+        assertThrows(Exception.class, () -> jwtUtils.verify(token));
+        assertNull(jwtUtils.getUserId(token));
+    }
 }

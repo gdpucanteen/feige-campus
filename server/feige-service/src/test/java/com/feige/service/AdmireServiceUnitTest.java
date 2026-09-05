@@ -111,6 +111,21 @@ class AdmireServiceUnitTest extends MybatisPlusTestBase {
     }
 
     @Test
+    void toggleLike_cacheMissUsesDatabaseState() {
+        String targetId = "content001";
+        String userId = "user001";
+        when(setOperations.isMember("feige:admire:like:content:" + targetId, userId))
+                .thenReturn(false);
+        when(admireMapper.selectCount(any())).thenReturn(1L);
+        when(admireMapper.delete(any())).thenReturn(1);
+
+        admireService.toggleLike(targetId, userId, 1);
+
+        verify(admireMapper, never()).insert(any(Admire.class));
+        verify(admireMapper).delete(any());
+    }
+
+    @Test
     @DisplayName("点赞-评论维度(isContent=0)使用正确的Redis Key")
     void toggleLike_commentTarget_usesCommentKey() {
         String targetId = "comment001";
@@ -205,6 +220,17 @@ class AdmireServiceUnitTest extends MybatisPlusTestBase {
                 .thenReturn(null); // Redis key不存在时可能返回null
 
         assertFalse(admireService.isLiked(targetId, userId, 1));
+    }
+
+    @Test
+    void isLiked_redisFailureFallsBackToDatabase() {
+        String targetId = "content001";
+        String userId = "user001";
+        when(setOperations.isMember("feige:admire:like:content:" + targetId, userId))
+                .thenThrow(new IllegalStateException("redis unavailable"));
+        when(admireMapper.selectCount(any())).thenReturn(1L);
+
+        assertTrue(admireService.isLiked(targetId, userId, 1));
     }
 
     // ==================== 收藏功能 (isContent=2) ====================

@@ -159,12 +159,12 @@ class ClockInServiceCoverageTest extends MybatisPlusTestBase {
     void confirmClockInCoversCasRewardAndFailureQueue() {
         service.confirmClockIn("u1", "a1", "missing");
 
-        ClockInRecord already = new ClockInRecord().setId("r0").setState(1);
+        ClockInRecord already = new ClockInRecord().setId("r0").setUserId("u1").setActivityId("a1").setState(1);
         when(recordMapper.selectOne(any())).thenReturn(already);
         service.confirmClockIn("u1", "a1", "paid-0");
         verify(recordMapper, never()).update(isNull(), any());
 
-        ClockInRecord record = new ClockInRecord().setId("r1").setState(0).setDayIndex(2);
+        ClockInRecord record = new ClockInRecord().setId("r1").setUserId("u1").setActivityId("a1").setState(0).setDayIndex(2);
         ClockInActivity activity = new ClockInActivity().setId("a1").setActivityName("reward")
                 .setTotalDays(2).setRewardAmount(new BigDecimal("5"));
         when(recordMapper.selectOne(any())).thenReturn(record);

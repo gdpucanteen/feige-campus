@@ -14,6 +14,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -170,5 +173,31 @@ class ChatServiceUnitTest extends MybatisPlusTestBase {
 
         chatService.sendMessage(chat);
         assertFalse(chat.getMessageContent().contains("<script>"));
+    }
+
+    @Test
+    @DisplayName("pageMessages/markAsRead-当前学校存在时附加学校条件")
+    void messageQueriesApplyCurrentSchoolScope() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute("schoolId", 7L);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        try {
+            when(chatMapper.selectPage(any(), any())).thenAnswer(invocation -> invocation.getArgument(0));
+            assertNotNull(chatService.pageMessages(2, 10, "u1", "u2"));
+            chatService.markAsRead("u1", "u2");
+            verify(chatMapper).update(any(), any());
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
+    @Test
+    @DisplayName("pageMessages/markAsRead-无请求或无学校时仍可查询")
+    void messageQueriesWorkWithoutSchoolContext() {
+        RequestContextHolder.resetRequestAttributes();
+        when(chatMapper.selectPage(any(), any())).thenAnswer(invocation -> invocation.getArgument(0));
+        assertNotNull(chatService.pageMessages(1, 5, "u1", "u2"));
+        chatService.markAsRead("u1", "u2");
+        verify(chatMapper).update(any(), any());
     }
 }

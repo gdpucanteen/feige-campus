@@ -4,6 +4,8 @@ import com.feige.service.ai.AIContentModerationService;
 import com.feige.service.ai.AIModerationClient;
 import com.feige.service.ai.ContentModerationTask;
 import com.feige.service.ai.ModerationResult;
+import com.feige.service.mq.MessageProducer;
+import com.feige.service.mq.NotificationMessage;
 import com.feige.service.domain.content.service.ContentService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -48,6 +50,9 @@ class AIContentModerationServiceUnitTest {
 
     @Mock
     private ListOperations<String, Object> listOperations;
+
+    @Mock
+    private MessageProducer messageProducer;
 
     @InjectMocks
     private AIContentModerationService service;
@@ -178,5 +183,54 @@ class AIContentModerationServiceUnitTest {
             .thenThrow(new RuntimeException("连接超时"));
         service.moderateContent(task);
         verify(listOperations).leftPush("feige:review:manual:queue", "2005");
+    }
+
+    @Test
+    @DisplayName("空 contentId 直接跳过，不调用 AI")
+    void moderateContent_blankId_skips() {
+        service.moderateContent(ContentModerationTask.builder().contentId("").userId("u").content("x").contentType("post").build());
+        verifyNoInteractions(aiClient, contentService, messageProducer);
+    }
+
+    @Test
+    @DisplayName("拒绝内容发送系统通知")
+    void rejected_sendsNotification() {
+        ContentModerationTask task = ContentModerationTask.builder().contentId("n1").userId("u1").content("bad").contentType("post").build();
+        when(aiClient.moderate("bad", "post")).thenReturn(ModerationResult.rejected("policy", "sensitive_word"));
+        service.moderateContent(task);
+        verify(messageProducer).sendNotification(argThat(n -> n.getType() == NotificationMessage.NotificationType.SYSTEM
+                && "u1".equals(n.getToUserId()) && n.getContent().contains("policy")));
+    }
+
+    @Test
+    @DisplayName("人工审核通知发送失败不影响入队")
+    void review_notificationFailure_isolated() {
+        ContentModerationTask task = ContentModerationTask.builder().contentId("n2").userId("u2").content("maybe").contentType("post").build();
+        when(aiClient.moderate("maybe", "post")).thenReturn(ModerationResult.needReview("uncertain"));
+        doThrow(new IllegalStateException("broker down")).when(messageProducer).sendNotification(any());
+        service.moderateContent(task);
+        verify(listOperations).leftPush("feige:review:manual:queue", "n2");
+        verify(listOperations).trim("feige:review:manual:queue", 0, 9999);
+    }
+
+    @Test
+    @DisplayName("用户为空时不发送通知")
+    void rejected_nullUser_skipsNotification() {
+        ContentModerationTask task = ContentModerationTask.builder().contentId("n3").userId(null).content("bad").contentType("post").build();
+        when(aiClient.moderate("bad", "post")).thenReturn(ModerationResult.rejected("policy", "x"));
+        service.moderateContent(task);
+        verify(contentService).updateContentState("n3", 2);
+        verifyNoInteractions(messageProducer);
+    }
+
+    @Test
+    @DisplayName("状态更新失败仍完成审核流程")
+    void approved_stateUpdateFailure_isolated() {
+        ContentModerationTask task = ContentModerationTask.builder().contentId("n4").userId("u4").content("ok").contentType("post").build();
+        when(aiClient.moderate("ok", "post")).thenReturn(ModerationResult.approved());
+        doThrow(new IllegalStateException("db down")).when(contentService).updateContentState("n4", 0);
+        assertDoesNotThrow(() -> service.moderateContent(task));
+        verify(contentService).updateContentState("n4", 0);
+        verifyNoInteractions(messageProducer);
     }
 }

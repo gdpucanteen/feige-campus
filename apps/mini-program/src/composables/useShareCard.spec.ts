@@ -135,4 +135,22 @@ describe('useShareCard', () => {
 
     await expect(promise).rejects.toThrow('生成失败')
   })
+
+  it('tolerates image drawing failures and truncates long text', async () => {
+    mockCtx.drawImage.mockImplementation(() => { throw new Error('image unavailable') })
+    mockCtx.measureText.mockImplementation((value: string) => ({ width: value.length * 400 }))
+    const { generateShareCard } = useShareCard()
+    const promise = generateShareCard({
+      title: 'A very long title that needs truncation',
+      content: 'A very long content summary that needs truncation',
+      authorName: '',
+      coverUrl: 'cover.png',
+      authorAvatar: 'avatar.png',
+      contentId: 'c002',
+    })
+    vi.advanceTimersByTime(300)
+    await expect(promise).resolves.toBe('/tmp/share_card.png')
+    expect(mockCtx.drawImage).toHaveBeenCalledTimes(2)
+    expect(mockCtx.fillText.mock.calls.some(([text]) => String(text).endsWith('...'))).toBe(true)
+  })
 })

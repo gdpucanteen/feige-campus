@@ -123,4 +123,68 @@ class DynamicPayConfigManagerTest {
         verify(payConfigService).getActivePayway();
     }
 
+    @Test
+    void refreshFallsBackWhenDatabaseConfigIsDisabledOrIncomplete() {
+        PayConfig disabled = new PayConfig().setEnabled(0)
+                .setMchId("db-mch").setApiV3Key("db-key").setMchSerialNo("db-serial");
+        when(payConfigService.getConfig("wechat")).thenReturn(disabled);
+        when(payConfigService.getConfig("tianque")).thenReturn(null);
+
+        manager.refresh();
+
+        assertEquals("static-mch", manager.getMerchantId());
+        assertEquals("static-key", manager.getApiV3Key());
+        assertNull(manager.getSdkConfig());
+    }
+
+    @Test
+    void refreshClearsSdkReferencesWhenStaticMerchantConfigurationIncomplete() {
+        properties.getMch().setId("");
+        properties.getMch().setApiV3Key("");
+        properties.getMch().setMchSerialNo("");
+        when(payConfigService.getConfig("wechat")).thenReturn(null);
+        when(payConfigService.getConfig("tianque")).thenThrow(new IllegalStateException("temporarily unavailable"));
+
+        manager.refresh();
+
+        assertNull(manager.getSdkConfig());
+        assertNull(manager.getJsapiService());
+        assertNull(manager.getJsapiServiceExtension());
+        assertNull(manager.getTianqueMerchantKey());
+    }
+
+    @Test
+    void resolvePrivateKeyPathReturnsConfiguredFilesystemPath() throws Exception {
+        properties.getMch().setPrivateKeyPath("C:/keys/wechat.pem");
+        assertEquals("C:/keys/wechat.pem",
+                ReflectionTestUtils.invokeMethod(manager, "resolvePrivateKeyPath", (String) null));
+    }
+
+    @Test
+    void resolvePrivateKeyPathRejectsInvalidBase64() {
+        assertThrows(IllegalArgumentException.class,
+                () -> ReflectionTestUtils.invokeMethod(manager, "resolvePrivateKeyPath", "%%%invalid%%%"));
+    }
+
+    @Test
+    void resolvePrivateKeyPathClasspathFailureCleansUpAndPropagates() {
+        properties.getMch().setPrivateKeyPath("classpath:missing-wechat-key.pem");
+        Exception error = assertThrows(Exception.class,
+                () -> ReflectionTestUtils.invokeMethod(manager, "resolvePrivateKeyPath", (String) null));
+        assertNotNull(error.getCause() == null ? error : error.getCause());
+    }
+
+    @Test
+    void gettersExposeCachedValuesAndOptionalAppConfiguration() {
+        ReflectionTestUtils.setField(manager, "cachedMchId", "cached-mch");
+        ReflectionTestUtils.setField(manager, "cachedApiV3Key", "cached-key");
+        assertEquals("cached-mch", manager.getMerchantId());
+        assertEquals("cached-key", manager.getApiV3Key());
+        assertNull(manager.getAppId());
+        properties.getApp().setId("cached-app");
+        assertEquals("cached-app", manager.getAppId());
+        ReflectionTestUtils.setField(properties, "app", null);
+        assertNull(manager.getAppId());
+    }
+
 }

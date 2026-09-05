@@ -425,4 +425,72 @@ class ContentServiceDeepCoverageTest extends MybatisPlusTestBase {
         assertSame(content, service.getContentById("c3"));
         verify(valueOperations).set(eq("content:detail:base:c3"), eq("json"), any());
     }
+
+    @Test
+    void publishContinuesWhenModerationAndIndexMessagesFail() {
+        Content content = new Content().setUserId("u1").setTitle("Title").setContentText("Text");
+        when(valueOperations.increment(anyString())).thenReturn(1L);
+        when(contentSecurityService.checkText(anyString(), eq("u1"))).thenReturn(true);
+        when(contentMapper.insert(any(Content.class))).thenReturn(1);
+        doThrow(new IllegalStateException("moderation unavailable")).when(messageProducer)
+                .sendAiModerationMessage(any());
+        doThrow(new IllegalStateException("index unavailable")).when(messageProducer)
+                .sendEsIndexMessage(anyString(), eq("INDEX"));
+
+        Content result = service.publishContent(content);
+
+        assertNotNull(result.getContentId());
+        verify(contentMapper).insert(any(Content.class));
+        verify(eventPublisher).publish(any());
+    }
+
+    @Test
+    void contentCacheAndBlockCacheFailuresFallBackToDatabase() throws Exception {
+        when(redisTemplate.hasKey("feige:block:list:u2")).thenThrow(new IllegalStateException("redis down"));
+        when(blockRecordService.list(any(LambdaQueryWrapper.class)))
+                .thenReturn(List.of(new BlockRecord().setTargetId("blocked")));
+        Page<Content> page = new Page<>(1, 10);
+        doReturn(page).when(service).page(any(), any());
+        assertSame(page, service.getHomeContents(1, 10, 1, null, "latest", -1, "u2"));
+
+        Content content = new Content().setContentId("c4");
+        when(valueOperations.get("content:detail:base:c4")).thenReturn(null);
+        doReturn(content).when(service).getOne(any());
+        when(objectMapper.writeValueAsString(content)).thenThrow(new IllegalStateException("serializer down"));
+        when(valueOperations.increment("feige:content:views:c4")).thenReturn(10L);
+        when(contentMapper.update(isNull(), any())).thenReturn(1);
+        assertSame(content, service.getContentById("c4", null));
+        verify(contentMapper).update(isNull(), any());
+    }
+
+    @Test
+    void topicAndLikeListsHandleCacheWriteFailuresAndEmptyRelations() {
+        when(listOperations.range(anyString(), anyLong(), anyLong())).thenReturn(null);
+        Content c = new Content().setTopicTags("campus,help");
+        doReturn(List.of(c)).when(service).list(any(LambdaQueryWrapper.class));
+        doThrow(new IllegalStateException("cache write down")).when(redisTemplate).delete(anyString());
+        assertEquals(List.of("campus", "help"), service.getHotTopicTags(1, 100));
+
+        Page<Admire> empty = new Page<>(1, 10);
+        empty.setRecords(List.of());
+        when(admireService.page(any(), any())).thenReturn(empty);
+        assertTrue(service.getCollectList("u1", 1, 10).getRecords().isEmpty());
+        assertTrue(service.getLikeList("u1", 1, 10).getRecords().isEmpty());
+    }
+
+    @Test
+    void likeSyncHandlesNullSetsAndConcurrentDuplicateInsert() {
+        when(setOperations.members("feige:like:content:c5")).thenReturn(null);
+        LikeRecord stale = new LikeRecord().setId("stale").setUserId("u1").setContentId("c5").setRecordType(0);
+        when(likeRecordMapper.selectList(any())).thenReturn(List.of(stale));
+        when(likeRecordMapper.deleteById("stale")).thenReturn(1);
+        int deleted = ReflectionTestUtils.invokeMethod(service, "syncSingleContentLikeRecords", "c5", 0);
+        assertEquals(1, deleted);
+
+        when(setOperations.members("feige:like:content:c6")).thenReturn(Set.of("u2"));
+        when(likeRecordMapper.selectList(any())).thenReturn(List.of());
+        when(likeRecordMapper.insert(any(LikeRecord.class))).thenThrow(new org.springframework.dao.DuplicateKeyException("race"));
+        int duplicate = ReflectionTestUtils.invokeMethod(service, "syncSingleContentLikeRecords", "c6", 0);
+        assertEquals(0, duplicate);
+    }
 }

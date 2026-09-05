@@ -193,11 +193,29 @@ class ClockInServiceUnitTest extends MybatisPlusTestBase {
     void confirmClockIn_alreadyConfirmed_idempotent() {
         ClockInRecord record = new ClockInRecord();
         record.setId("record001");
+        record.setUserId("user001");
+        record.setActivityId("act001");
+        record.setPayOrderNum("order001");
         record.setState(1); // 已确认
         when(clockInRecordMapper.selectOne(any())).thenReturn(record);
 
         assertDoesNotThrow(() -> clockInService.confirmClockIn("user001", "act001", "order001"));
         // 不应执行CAS更新
+        verify(clockInRecordMapper, never()).update(any(), any());
+    }
+
+    @Test
+    @DisplayName("confirmClockIn-支付记录归属人与活动不一致时拒绝确认")
+    void confirmClockIn_mismatchedOwnership_rejected() {
+        ClockInRecord record = new ClockInRecord();
+        record.setId("record001");
+        record.setUserId("owner");
+        record.setActivityId("activity-owner");
+        record.setState(0);
+        when(clockInRecordMapper.selectOne(any())).thenReturn(record);
+
+        assertThrows(BusinessException.class,
+                () -> clockInService.confirmClockIn("attacker", "activity-attacker", "order001"));
         verify(clockInRecordMapper, never()).update(any(), any());
     }
 

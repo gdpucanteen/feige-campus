@@ -81,12 +81,12 @@ export default defineConfig(async (merge) => {
       },
       subPackages: [
         { root: 'package_errand', pages: ['pages/errand-list/index', 'pages/errand-detail/index', 'pages/errand-publish/index', 'pages/my-orders/index', 'pages/my-center/index'] },
-        { root: 'package_trade', pages: ['pages/secondhand/index', 'pages/secondhand/detail', 'pages/secondhand/publish', 'pages/secondhand/my-center', 'pages/secondhand/my-orders', 'pages/secondhand/payment', 'pages/party-list/index', 'pages/party-detail/index', 'pages/party/publish/index', 'pages/party/manage/index', 'pages/party/my-joins/index', 'pages/party/my-posts/index', 'pages/party/search/index'] },
+        { root: 'package_trade', pages: ['pages/secondhand/index', 'pages/secondhand/detail', 'pages/secondhand/publish', 'pages/secondhand/my-center', 'pages/secondhand/my-orders', 'pages/secondhand/finance-detail', 'pages/secondhand/payment', 'pages/party-list/index', 'pages/party-detail/index', 'pages/party/publish/index', 'pages/party/manage/index', 'pages/party/my-joins/index', 'pages/party/my-posts/index', 'pages/party/search/index'] },
         { root: 'package_ai', pages: ['pages/ai-chat/index'] },
         { root: 'package_schedule', pages: ['pages/schedule/index', 'pages/add/index', 'pages/settings/index', 'pages/edu-system/index', 'pages/time-schedule/index', 'pages/reviews/index', 'pages/review-detail/index', 'pages/review-add/index'] },
         { root: 'package_rating', pages: ['pages/category-list/index', 'pages/object-list/index', 'pages/object-detail/index', 'pages/share-poster/index'] },
         { root: 'package_cross', pages: ['pages/square/index', 'pages/school-list/index', 'pages/publish/index', 'pages/detail/index', 'pages/comments/index'] },
-        { root: 'package_misc', pages: ['pages/lottery/index', 'pages/reward/index', 'pages/admire/index', 'pages/report/index', 'pages/about/index', 'pages/recharge/index', 'pages/verify/index', 'pages/answer-verify/index', 'pages/hot-posts/index', 'pages/adv-detail/index', 'pages/multi-adv/index', 'pages/webview/index', 'pages/change-school/index', 'pages/group-code/index', 'pages/welfare/index', 'pages/rules/index', 'pages/maintenance/index'] },
+        { root: 'package_misc', pages: ['pages/lottery/index', 'pages/reward/index', 'pages/admire/index', 'pages/report/index', 'pages/about/index', 'pages/recharge/index', 'pages/verify/index', 'pages/answer-verify/index', 'pages/hot-posts/index', 'pages/adv-detail/index', 'pages/multi-adv/index', 'pages/webview/index', 'pages/change-school/index', 'pages/group-code/index', 'pages/welfare/index', 'pages/rules/index', 'pages/maintenance/index', 'pages/plate-list/index', 'pages/clock-in/index', 'pages/clock-in-records/index', 'pages/exchange-center/index', 'pages/exchange-records/index', 'pages/activity-list/index', 'pages/sign-up/index'] },
       ],
       preloadRule: {
         // F6优化: 分包预加载策略优化

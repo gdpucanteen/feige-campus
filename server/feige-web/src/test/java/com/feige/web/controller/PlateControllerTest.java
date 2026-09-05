@@ -22,6 +22,8 @@ import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.util.List;
+import java.lang.reflect.Method;
+import org.springframework.web.bind.annotation.RequestBody;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -62,6 +64,14 @@ class PlateControllerTest {
         when(auth.getAuthorities()).thenReturn(null);
         ctx.setAuthentication(auth);
         SecurityContextHolder.setContext(ctx);
+    }
+
+    @Test
+    @DisplayName("创建板块必须从 JSON request body 绑定")
+    void createPlate_requiresRequestBodyBinding() throws Exception {
+        Method method = PlateController.class.getDeclaredMethod("createPlate", Plate.class, HttpServletRequest.class);
+        assertTrue(java.util.Arrays.stream(method.getParameterAnnotations()[0])
+                        .anyMatch(annotation -> annotation.annotationType() == RequestBody.class));
     }
 
     @Test

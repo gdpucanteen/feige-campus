@@ -34,6 +34,14 @@ class ClockInControllerTest {
     @Mock
     private HttpServletRequest request;
 
+    @BeforeEach
+    void setUpTenantContext() {
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        ClockInActivity activity = new ClockInActivity();
+        activity.setSchoolId(1);
+        when(clockInService.getActivityDetail(anyString())).thenReturn(activity);
+    }
+
     private void setAdminContext() {
         Authentication auth = new UsernamePasswordAuthenticationToken(
                 "admin", null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN")));
@@ -56,6 +64,15 @@ class ClockInControllerTest {
     }
 
     @Test
+    @DisplayName("活动详情不存在时返回404而不是触发空指针")
+    void getActivityDetail_missing_returnsNotFound() {
+        when(clockInService.getActivityDetail("missing")).thenReturn(null);
+
+        CommonResult<ClockInActivity> result = clockInController.getActivityDetail("missing");
+        assertEquals(404, result.getCode());
+    }
+
+    @Test
     @DisplayName("正常场景 - 管理员创建打卡活动成功")
     void testCreateActivity_admin_success() {
         setAdminContext();
@@ -68,6 +85,19 @@ class ClockInControllerTest {
 
         assertEquals(200, result.getCode());
         verify(clockInService).createActivity(any(), eq("admin001"));
+    }
+
+    @Test
+    @DisplayName("租户隔离 - 管理员创建活动必须绑定当前学校")
+    void testCreateActivity_missingSchool_throwsValidation() {
+        setAdminContext();
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        ClockInActivity activity = new ClockInActivity();
+        activity.setActivityName("每日打卡");
+
+        assertThrows(BusinessException.class, () ->
+                clockInController.createActivity(activity, request));
+        verify(clockInService, never()).createActivity(any(), anyString());
     }
 
     @Test
@@ -117,6 +147,17 @@ class ClockInControllerTest {
 
         assertEquals(200, result.getCode());
         assertEquals("order001", result.getData().get("orderNum"));
+    }
+
+    @Test
+    @DisplayName("租户隔离 - 不能支付其他学校的打卡活动")
+    void testPayClockIn_crossSchool_throwsForbidden() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(2);
+
+        assertThrows(BusinessException.class, () ->
+                clockInController.payClockIn("act001", request));
+        verify(clockInService, never()).payClockIn(anyString(), anyString(), any());
     }
 
     @Test
