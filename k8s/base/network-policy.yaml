@@ -16,14 +16,20 @@ spec:
     - Ingress
     - Egress
   ingress:
-    # 允许来自 admin 和 nginx 的流量
+    # BUG-3修复: 外部流量经 ingress-nginx 控制器（ingress-nginx 命名空间）进入，
+    # 必须放行该命名空间的控制器 Pod，否则 default-deny-all 下所有 Ingress 流量被丢弃
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ingress-nginx
+    # 允许来自 admin 的流量（同命名空间，如 Pod 直连后端）
     - from:
         - podSelector:
             matchLabels:
               app: admin
-        - podSelector:
-            matchLabels:
-              app: nginx
       ports:
         - protocol: TCP
           port: 8082
@@ -57,7 +63,9 @@ spec:
         - protocol: TCP
           port: 443
 ---
-# DEPLOY-005修复: 允许 admin 和 nginx Pod 的出站流量到 backend
+# DEPLOY-005修复: 允许 admin Pod 的出站流量到 backend
+# BUG-3修复: 同时放行 ingress-nginx 控制器进入 admin:80 的入站流量
+# （default-deny-all 默认丢弃所有 Ingress，外部访问 admin 静态资源必须显式放行）
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -68,7 +76,19 @@ spec:
     matchLabels:
       app: admin
   policyTypes:
+    - Ingress
     - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 80
   egress:
     # 允许 admin 访问 backend
     - to:

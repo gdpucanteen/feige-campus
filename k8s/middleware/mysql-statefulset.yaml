@@ -30,6 +30,14 @@ spec:
                   key: root-password
             - name: MYSQL_DATABASE
               value: "bbs_feige"
+            # BUG-4修复: 首次初始化时由 initdb 脚本创建 feige_app 用户
+            # （值必须与 feige-prod 命名空间 backend-secret 的 DB_PASSWORD/FEIGE_APP_PASSWORD 一致，
+            #   Secret 跨命名空间不可引用，CD 需从同一来源创建两个 Secret）
+            - name: FEIGE_APP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secret
+                  key: app-password
           args:
             - --character-set-server=utf8mb4
             - --collation-server=utf8mb4_0900_ai_ci
@@ -43,6 +51,10 @@ spec:
           volumeMounts:
             - name: mysql-data
               mountPath: /var/lib/mysql
+            # BUG-4修复: 挂载 initdb 脚本，首次初始化空数据目录时创建 feige_app 用户
+            - name: mysql-initdb
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
           resources:
             requests:
               memory: 512Mi
@@ -60,6 +72,11 @@ spec:
               command: ["mysqladmin", "ping", "-h", "localhost"]
             initialDelaySeconds: 30
             periodSeconds: 20
+      volumes:
+        # BUG-4修复: initdb 脚本来自 ConfigMap（密码经 FEIGE_APP_PASSWORD 环境变量注入，不落盘）
+        - name: mysql-initdb
+          configMap:
+            name: mysql-initdb
   volumeClaimTemplates:
     - metadata:
         name: mysql-data
@@ -69,6 +86,36 @@ spec:
         resources:
           requests:
             storage: 50Gi
+---
+# BUG-4修复: MySQL 首次初始化脚本 — 创建应用用户 feige_app
+# 注意: /docker-entrypoint-initdb.d 只在空数据目录首次启动时执行；
+# 对已初始化的存量库，需手动执行一次:
+#   kubectl -n feige-middleware exec deploy/mysql -- mysql -uroot -p -e \
+#     "CREATE USER IF NOT EXISTS 'feige_app'@'%' IDENTIFIED BY '<密码>'; GRANT SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,DROP,INDEX,REFERENCES ON bbs_feige.* TO 'feige_app'@'%'; FLUSH PRIVILEGES;"
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mysql-initdb
+  namespace: feige-middleware
+  labels:
+    app: mysql
+data:
+  01_create_app_user.sh: |
+    #!/bin/bash
+    # 与 docker/mysql/init/01_create_app_user.sh 保持一致（最小权限）
+    set -euo pipefail
+    if [ -z "${FEIGE_APP_PASSWORD:-}" ]; then
+        echo "ERROR: FEIGE_APP_PASSWORD is not set" >&2
+        exit 1
+    fi
+    echo "Creating feige_app user with limited privileges..."
+    mysql -u root -p"${MYSQL_ROOT_PASSWORD}" <<EOSQL
+        CREATE USER IF NOT EXISTS 'feige_app'@'%' IDENTIFIED BY '${FEIGE_APP_PASSWORD}';
+        GRANT SELECT, INSERT, UPDATE, DELETE ON bbs_feige.* TO 'feige_app'@'%';
+        GRANT CREATE, ALTER, DROP, INDEX, REFERENCES ON bbs_feige.* TO 'feige_app'@'%';
+        FLUSH PRIVILEGES;
+    EOSQL
+    echo "feige_app user created successfully."
 ---
 apiVersion: v1
 kind: Service
@@ -104,3 +151,7 @@ metadata:
 type: Opaque
 stringData:
   root-password: "CHANGE_ME_IN_PRODUCTION"
+  # BUG-4修复: feige_app 应用用户密码（initdb 脚本创建用户使用）。
+  # 必须与 feige-prod 命名空间 backend-secret 的 DB_PASSWORD/FEIGE_APP_PASSWORD 保持一致，
+  # 且 Secret 跨命名空间不可引用 — 生产应通过 kubectl create secret / Sealed Secrets 从同一来源创建
+  app-password: "CHANGE_ME_IN_PRODUCTION"

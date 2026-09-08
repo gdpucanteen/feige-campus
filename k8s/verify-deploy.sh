@@ -6,7 +6,13 @@
 set -euo pipefail
 
 ENV="${1:-staging}"
-NAMESPACE="feige-prod"
+# BUG-10修复: staging 与 production 命名空间隔离（与 overlays/*/kustomization.yaml 保持一致）
+if [ "$ENV" = "production" ]; then
+    NAMESPACE="feige-prod"
+else
+    NAMESPACE="feige-staging"
+    ENV="staging"
+fi
 
 echo "=========================================="
 echo "  肥哥校园 K8s 部署验证"
@@ -32,8 +38,21 @@ kubectl apply -f k8s/base/namespace.yaml
 echo ""
 echo "📋 [3/8] 应用 ConfigMap 和 Secret..."
 kubectl apply -f k8s/base/backend-configmap.yaml -n "$NAMESPACE"
-kubectl apply -f k8s/base/backend-secret.yaml -n "$NAMESPACE"
-echo "✅ ConfigMap 和 Secret 已应用"
+# BUG-23修复: 不再 apply backend-secret.yaml — 文件内容为 CHANGE_ME_IN_PRODUCTION 占位符，
+# 直接 apply 会把生产上用 kubectl create secret 创建的真实密钥覆盖回占位值，
+# 导致随后的滚动更新全体认证失败。这里只校验 Secret 存在且非占位值。
+if ! kubectl get secret backend-secret -n "$NAMESPACE" >/dev/null 2>&1; then
+    echo "❌ backend-secret 不存在于命名空间 $NAMESPACE，请先创建:"
+    echo "   kubectl create secret generic backend-secret --from-literal=DB_PASSWORD=... -n $NAMESPACE"
+    exit 1
+fi
+PLACEHOLDER_COUNT=$(kubectl get secret backend-secret -n "$NAMESPACE" -o jsonpath='{.data}' \
+    | grep -o 'Q0hBTkdFX01FX0lOX1BST0RVQ1RJT04=' | wc -l || true)
+if [ "${PLACEHOLDER_COUNT:-0}" -gt 0 ]; then
+    echo "❌ backend-secret 中仍含 CHANGE_ME_IN_PRODUCTION 占位值，请先更新真实密钥"
+    exit 1
+fi
+echo "✅ ConfigMap 已应用，Secret 已存在且无占位值"
 
 # 4. 部署应用
 echo ""

@@ -114,15 +114,22 @@ jobs:
           script: |
             cd /opt/feige-campus
             git pull origin main
+            # BUG-24修复: 预创建慢查询日志目录并赋予 mysql 用户(999:999)属主，
+            # 否则 mysqld 无法创建 slow.log，慢查询日志被静默禁用
+            sudo install -d -o 999 -g 999 logs/mysql || true
             # 拉取最新镜像
             docker compose pull
             # 滚动重启（零停机）
-            docker compose up -d --no-deps --build backend admin
+            # BUG-18修复: 去掉 --no-deps，让 depends_on 的健康条件生效，
+            # 避免在 MySQL/Redis 未就绪时启动新容器
+            docker compose up -d --build backend admin
+            # BUG-18修复: 8082 在 compose 中仅 expose 未发布到宿主机，
+            # 原宿主机 curl 永远 connection refused → CD 必失败。
+            # 改用 --wait 等待健康条件 + 容器内 exec 健康检查
+            docker compose up -d --wait backend admin || exit 1
             # 清理旧镜像
             docker image prune -f
-            # 健康检查
-            sleep 15
-            curl -sf http://localhost:8082/actuator/health || exit 1
+            docker exec feige-backend curl -sf http://localhost:8082/actuator/health || exit 1
             echo "✅ Staging 部署成功"
 
   # ===== 部署到 Production (手动触发) =====

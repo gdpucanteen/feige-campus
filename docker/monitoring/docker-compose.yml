@@ -26,10 +26,11 @@ services:
       - '--storage.tsdb.path=/prometheus'
       - '--storage.tsdb.retention.time=30d'
       - '--web.enable-lifecycle'
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     networks:
       - monitor-net
+      # BUG-16修复: 加入主栈 feige-net（外部网络），直接经服务名抓取 backend 等指标，
+      # 不再依赖 host.docker.internal（生产拓扑下相关端口未发布到宿主机，不可达）
+      - feige-net
 
   # ===== Grafana 可视化 =====
   grafana:
@@ -115,12 +116,12 @@ services:
     expose:
       - "9121"
     environment:
-      - REDIS_ADDR=redis://host.docker.internal:6379
-      - REDIS_PASSWORD=${REDIS_PASSWORD:?必须设置REDIS_PASSWORD环境变量}
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      # BUG-16修复: 直连主栈 redis 容器（经 feige-net），不再经 host.docker.internal
+      - REDIS_ADDR=redis://redis:6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?必须设置REDIS_PASSWORD环境变量（与主栈 .env 的 REDIS_PASSWORD 一致）}
     networks:
       - monitor-net
+      - feige-net
 
   # ===== MySQL Exporter: MySQL 指标采集 (P3新增) =====
   # 采集 MySQL 连接数/慢查询/复制状态 指标
@@ -130,12 +131,18 @@ services:
     restart: always
     expose:
       - "9104"
-    environment:
-      - DATA_SOURCE_NAME=feige_monitor:monitor_pass@(host.docker.internal:3306)/
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    # BUG-7修复: mysqld-exporter 自 v0.15.0 移除 DATA_SOURCE_NAME 环境变量，
+    # v0.16.0 缺少 my.cnf 会直接退出（"no configuration found"）。
+    # 改为挂载 my.cnf 并通过 --config.my-cnf 指定：
+    #   cp mysqld-exporter.my.cnf.example mysqld-exporter.my.cnf
+    #   并将 password 填为与主栈 .env 中 MYSQL_MONITOR_PASSWORD 相同的值
+    volumes:
+      - ./mysqld-exporter.my.cnf:/cfg/my.cnf:ro
+    command: ["--config.my-cnf=/cfg/my.cnf"]
     networks:
       - monitor-net
+      # BUG-16修复: 经 feige-net 直连 mysql:3306
+      - feige-net
 
   # ===== Loki 日志聚合 (P1新增) =====
   loki:
@@ -188,10 +195,10 @@ services:
     command:
       - '--config.file=/etc/blackbox_exporter/config.yml'
       - '--log.level=info'
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     networks:
       - monitor-net
+      # BUG-16修复: 经 feige-net 直连 backend/mysql/redis/rabbitmq/elasticsearch 做探针
+      - feige-net
 
 volumes:
   prometheus-data:
@@ -201,3 +208,7 @@ volumes:
 networks:
   monitor-net:
     driver: bridge
+  # BUG-16修复: 主栈 docker-compose.yml 已将 feige-net 固定命名为 feige-net，
+  # 监控栈以 external 方式加入。注意: 需先启动主栈（docker compose up -d）再启动监控栈
+  feige-net:
+    external: true

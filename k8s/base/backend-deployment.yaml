@@ -19,6 +19,9 @@ spec:
     metadata:
       labels:
         app: backend
+        # BUG-11修复: 主 Service 选择器将包含 track: stable，
+        # Pod 模板必须带该标签才能注册进 Service Endpoints（同时把 canary Pod 隔离在外）
+        track: stable
     spec:
 # INFRA-K8S-02修复: ghcr.io 镜像在私有仓库中，添加 imagePullSecrets 配置
 # 需预先创建 Secret: kubectl create secret docker-registry ghcr-pull-secret \
@@ -37,25 +40,30 @@ spec:
         command:
         - sh
         - -c
-        - 'IFS=. read O1 O2 O3 O4 << EOF
-$POD_IP
-EOF
-echo $(( (O1 * 16777216 + O2 * 65536 + O3 * 256 + O4) % 1024 )) > /worker-id/WORKER_ID'
+        # 修复(附带): 原单引号多行标量缩进不合法（续行缩进小于父节点，kubectl 无法解析），
+        # 且引号标量折叠会把换行折成空格破坏 heredoc。改为字面量块标量 |-
+        - |-
+          IFS=. read O1 O2 O3 O4 << EOF
+          $POD_IP
+          EOF
+          echo $(( (O1 * 16777216 + O2 * 65536 + O3 * 256 + O4) % 1024 )) > /worker-id/WORKER_ID
+        # 修复(附带): env/volumeMounts/securityContext 原本缩进不一致（8/10 空格混用），
+        # 映射键不在同一列，kubectl 无法解析，统一为与相邻键相同的缩进
         env:
-            - name: POD_IP
-              valueFrom:
-                fieldRef:
-                  fieldPath: status.podIP
+          - name: POD_IP
+            valueFrom:
+              fieldRef:
+                fieldPath: status.podIP
         volumeMounts:
-            - name: worker-id
-              mountPath: /worker-id
-          # 审查修复: init container 也需要 securityContext 以满足 restricted Pod Security
-          securityContext:
-            runAsNonRoot: true
-            runAsUser: 1000
-            runAsGroup: 1000
-            readOnlyRootFilesystem: true
-            allowPrivilegeEscalation: false
+          - name: worker-id
+            mountPath: /worker-id
+        # 审查修复: init container 也需要 securityContext 以满足 restricted Pod Security
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 1000
+          runAsGroup: 1000
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
       containers:
         - name: backend
           image: ghcr.io/owner/feige-backend:${IMAGE_TAG:-latest}
@@ -138,7 +146,11 @@ metadata:
     app: backend
 spec:
   selector:
-    app: backend
+    # BUG-11修复: 增加 track: stable，避免灰度（track: canary）Pod 被主 Service 选中、
+    # 承接全量生产流量导致灰度 Ingress 权重形同虚设
+    matchLabels:
+      app: backend
+      track: stable
   ports:
     - port: 8082
       targetPort: 8082

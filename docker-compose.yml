@@ -28,12 +28,17 @@ services:
       # I2修复: 创建专用应用用户（仅限 bbs_feige 库权限）
       FEIGE_APP_USER: feige_app
       FEIGE_APP_PASSWORD: ${FEIGE_APP_PASSWORD:?必须配置FEIGE_APP_PASSWORD环境变量}
+      # BUG-17修复: 监控用户密码由环境变量注入（首次初始化时由 initdb 脚本创建 feige_monitor），
+      # 不再硬编码弱口令 monitor_pass；密码需与 docker/monitoring/.env 中 MYSQL_MONITOR_PASSWORD 一致
+      MYSQL_MONITOR_PASSWORD: ${MYSQL_MONITOR_PASSWORD:?必须配置MYSQL_MONITOR_PASSWORD环境变量}
     expose:
       - "3306"
     volumes:
       - mysql_data:/var/lib/mysql
       - ./docker/mysql/init:/docker-entrypoint-initdb.d
       # #107修复: MySQL慢查询日志持久化到宿主机
+      # BUG-24修复: 宿主机目录必须预先以 mysql 用户(999:999)属主创建，否则 mysqld 无法创建 slow.log，
+      #   慢查询日志会被静默禁用: 部署前执行 install -d -o 999 -g 999 ./logs/mysql
       - ./logs/mysql:/var/log/mysql
     command: >
       --character-set-server=utf8mb4
@@ -113,7 +118,8 @@ services:
     volumes:
       - es_data:/usr/share/elasticsearch/data
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O- --no-check-certificate 'https://elastic:${ES_PASSWORD}@localhost:9200/_cluster/health' | grep -v '\"status\":\"red\"'"]
+      # BUG-6修复: ES 官方镜像只内置 curl，不含 wget（wget 会退出码 127 导致容器永远 unhealthy）
+      test: ["CMD-SHELL", "curl -skf -u elastic:${ES_PASSWORD} https://localhost:9200/_cluster/health | grep -v '\"status\":\"red\"'"]
       interval: 15s
       timeout: 10s
       retries: 5
@@ -261,8 +267,11 @@ services:
   # ===== 管理后台前端 (Vue3 + Element Plus) =====
   admin:
     build:
-      context: ./apps/admin
-      dockerfile: Dockerfile
+      # BUG-1修复: 与 CI/CD 一致使用仓库根目录作为构建上下文
+      # （pnpm-lock.yaml/根 package.json/pnpm-workspace.yaml 只存在于根目录，
+      #   ./apps/admin 上下文下 COPY 必然失败）
+      context: .
+      dockerfile: apps/admin/Dockerfile
     container_name: feige-admin
     restart: always
     # M1修复: depends_on 添加健康检查条件
@@ -324,3 +333,6 @@ volumes:
 networks:
   feige-net:
     driver: bridge
+    # BUG-16修复: 固定网络名称，供 docker/monitoring 监控栈以 external 网络加入，
+    # 使 Prometheus/blackbox/exporter 直接经服务名访问 backend/mysql/redis/rabbitmq/elasticsearch
+    name: feige-net

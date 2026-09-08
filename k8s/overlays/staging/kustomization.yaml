@@ -1,10 +1,13 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
-namespace: feige-prod
+# BUG-10修复: staging 与 production 命名空间隔离，
+# staging 部署不再覆盖 feige-prod 中的生产同名资源
+namespace: feige-staging
 
 resources:
   - ../../base
+  - namespace.yaml
 
 patches:
   - replica-patch.yaml

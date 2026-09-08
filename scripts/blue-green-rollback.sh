@@ -80,7 +80,8 @@ echo "=========================================="
 echo "🔍 [1/5] 验证 $TARGET 环境是否在运行..."
 if ! docker ps --format '{{.Names}}' | grep -q "feige-backend-$TARGET"; then
     echo "  ⚠️ $TARGET 环境未运行, 尝试启动..."
-    docker compose -f "$COMPOSE_FILE" -f "$BLUE_GREEN_BASE" -f "$COMPOSE_OVERRIDE" up -d --no-deps backend admin
+    # BUG-12修复: 目标环境为独立 service（backend-blue|green / admin-blue|green）
+    docker compose -f "$COMPOSE_FILE" -f "$BLUE_GREEN_BASE" -f "$COMPOSE_OVERRIDE" up -d --no-deps "backend-$TARGET" "admin-$TARGET"
 
     echo "  ⏳ 等待 $TARGET 环境启动..."
     RETRY=0
@@ -179,7 +180,8 @@ echo "  ✅ Nginx 已切换到 $TARGET"
 
 # Step 3: 停止失败环境
 echo "🧹 [3/5] 停止 $ACTIVE 环境..."
-docker compose -f "$COMPOSE_FILE" -f "$BLUE_GREEN_BASE" -f "$ACTIVE_OVERRIDE" stop backend admin 2>/dev/null || true
+# BUG-12修复: 停止的是失败环境的独立 service，不影响回滚目标
+docker compose -f "$COMPOSE_FILE" -f "$BLUE_GREEN_BASE" -f "$ACTIVE_OVERRIDE" stop "backend-$ACTIVE" "admin-$ACTIVE" 2>/dev/null || true
 echo "  ✅ $ACTIVE 环境已停止"
 
 # Step 4: 最终验证

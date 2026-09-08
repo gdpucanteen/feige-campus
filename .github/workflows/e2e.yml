@@ -16,13 +16,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # BUG-15修复: 不再指定 version — pnpm/action-setup 会读取根 package.json 的
+      # packageManager 字段（pnpm@10.0.0）；显式 version: 9 与其冲突导致
+      # "Multiple versions of pnpm specified"，E2E 永远失败于安装阶段
       - uses: pnpm/action-setup@v4
-        with:
-          version: 9
 
+      # BUG-15修复: Node 20 → 22（package.json engines 要求 >=22）
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'pnpm'
 
       - name: Install dependencies

@@ -8,16 +8,18 @@ metadata:
     nginx.ingress.kubernetes.io/proxy-read-timeout: "86400"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "30"
     nginx.ingress.kubernetes.io/proxy-buffer-size: "16k"
-    nginx.ingress.kubernetes.io/proxy-buffers: "8 16k"
+    # BUG-9修复: 原注解名 proxy-buffers 无效（被静默忽略），正确的是 proxy-buffers-number
+    nginx.ingress.kubernetes.io/proxy-buffers-number: "8"
     nginx.ingress.kubernetes.io/limit-rps: "30"
     nginx.ingress.kubernetes.io/limit-burst: "50"
     nginx.ingress.kubernetes.io/configuration-snippet: |
       # INFRA-K8S-INGRESS-02修复: 对所有动态 API 接口禁用缓存，防止公开 GET 接口被缓存
       proxy_no_cache $http_authorization $http_cookie;
       proxy_cache_bypass $http_authorization $http_cookie;
-      location ~ ^/v1/(auth|user)/login {
-        limit_req zone=login_limit burst=5 nodelay;
-      }
+      # BUG-9修复: 删除 location ~ ^/v1/(auth|user)/login { limit_req zone=login_limit ... } 段。
+      # login_limit zone 需在 http 级别用 limit_req_zone 声明，ingress-nginx 控制器中并不存在，
+      # 注入后 nginx -t 报 "login_limit" not found，导致控制器拒绝/reload 失败。
+      # 登录防爆破限流请通过控制器全局 ConfigMap（limit_req_zone）或按路径拆分 Ingress + limit-rps 注解实现。
       location /ws/ {
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;

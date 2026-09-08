@@ -44,10 +44,12 @@ spec:
             - -c
             # 审查修复: 与主 backend-deployment.yaml 使用相同的 IP 全段组合取模算法
             # 使用 IFS 分割 IP，比 tr+head+sed 更健壮
-            - 'IFS=. read O1 O2 O3 O4 << EOF
-$POD_IP
-EOF
-echo $(( (O1 * 16777216 + O2 * 65536 + O3 * 256 + O4) % 1024 )) > /worker-id/WORKER_ID'
+            # 修复(附带): 原单引号多行标量缩进不合法（kubectl 无法解析），改为字面量块标量 |-
+            - |-
+              IFS=. read O1 O2 O3 O4 << EOF
+              $POD_IP
+              EOF
+              echo $(( (O1 * 16777216 + O2 * 65536 + O3 * 256 + O4) % 1024 )) > /worker-id/WORKER_ID
           env:
             - name: POD_IP
               valueFrom:

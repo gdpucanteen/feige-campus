@@ -94,3 +94,13 @@ server/test-output*.txt
 # bbs-all-master 为旧系统目录，已归档移除，禁止重新引入
 bbs-all-master/
 bbs_all_master/
+
+# === BUG-7修复: mysqld-exporter 真实 my.cnf 含密码，禁止入库（模板为 .example） ===
+docker/monitoring/mysqld-exporter.my.cnf
+
+# 本地工具状态（勿提交）
+.mimosa/
+.superpowers/
+.m2/
+controller-map.txt
+i18n-check.cjs

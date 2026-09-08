@@ -18,8 +18,11 @@ scrape_configs:
       - host: unix:///var/run/docker.sock
         refresh_interval: 5s
         filters:
+          # BUG-8修复: com.docker.compose.service 标签的值是 compose 中的 service 名
+          # （backend/admin/nginx），不是 container_name（feige-backend 等），
+          # 原过滤值永远匹配不到任何容器，导致 Loki 收不到日志
           - name: label
-            values: ["com.docker.compose.service=feige-backend", "com.docker.compose.service=feige-admin", "com.docker.compose.service=feige-nginx"]
+            values: ["com.docker.compose.service=backend", "com.docker.compose.service=admin", "com.docker.compose.service=nginx"]
     relabel_configs:
       # 提取服务名作为标签
       - source_labels: ['__meta_docker_container_label_com_docker_compose_service']

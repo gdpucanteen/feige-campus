@@ -14,9 +14,10 @@ scrape_configs:
   - job_name: 'feige-campus'
     metrics_path: '/actuator/prometheus'
     static_configs:
-      # host.docker.internal 指向宿主机（即运行后端的机器）
-      # 8082 为后端服务端口（见 application.yml server.port）
-      - targets: ['host.docker.internal:8082']
+      # BUG-16修复: 监控栈已加入主栈 feige-net 网络，直接经服务名抓取；
+      # 原目标 host.docker.internal:8082 在生产 compose 拓扑下不可达
+      # （backend 仅 expose 8082，端口未发布到宿主机），导致采集永久失败
+      - targets: ['backend:8082']
         labels:
           application: 'feige-campus'
 
@@ -25,12 +26,7 @@ scrape_configs:
     static_configs:
       - targets: ['localhost:9090']
 
-  # P0新增: cAdvisor 容器指标
-  - job_name: 'cadvisor'
-    static_configs:
-      - targets: ['cadvisor:8080']
-        labels:
-          application: 'cadvisor'
+  # BUG-16修复: 删除 cadvisor 采集项 — 对应服务已被注释移除，该目标永远为 down
 
   # P0新增: Node Exporter 主机指标
   - job_name: 'node-exporter'
@@ -62,10 +58,11 @@ scrape_configs:
       module: [http_2xx]
     static_configs:
       - targets:
+          # BUG-16修复: 经 feige-net 直连容器（端口未发布到宿主机时 host.docker.internal 不可达）
           # 后端健康检查端点
-          - http://host.docker.internal:8082/actuator/health
+          - http://backend:8082/actuator/health
           # 后端 API 入口
-          - http://host.docker.internal:8082/
+          - http://backend:8082/
           # Nginx 反代 API 域名 (内网)
           - http://api.feige-campus.com/health
           # Nginx 反代 Admin 域名 (内网)
@@ -115,16 +112,17 @@ scrape_configs:
       module: [tcp_connect]
     static_configs:
       - targets:
+          # BUG-16修复: 经 feige-net 直连容器服务名（原 host.docker.internal 生产不可达）
           # MySQL 端口
-          - host.docker.internal:3306
+          - mysql:3306
           # Redis 端口
-          - host.docker.internal:6379
+          - redis:6379
           # RabbitMQ AMQP 端口
-          - host.docker.internal:5672
+          - rabbitmq:5672
           # Elasticsearch 端口
-          - host.docker.internal:9200
+          - elasticsearch:9200
           # 后端服务端口
-          - host.docker.internal:8082
+          - backend:8082
         labels:
           application: 'feige-campus'
           probe_type: 'tcp'

@@ -262,14 +262,21 @@ jobs:
         run: |
           # 使用 kube-linter 检查 K8s YAML 安全合规性
           kube-linter lint k8s/ --config k8s/kube-linter.yaml || true
-          # 硬性检查: 所有部署文件中的容器必须有 securityContext
-          echo "🔍 检查所有容器是否有 securityContext..."
-          if grep -rL "securityContext" k8s/base/ --include="*.yaml" | grep -v "kustomization\|namespace\|network-policy\|resource-quota\|kube-linter" | grep -q .; then
-            echo "❌ 以下 K8s YAML 文件缺少 securityContext:"
-            grep -rL "securityContext" k8s/base/ --include="*.yaml" | grep -v "kustomization\|namespace\|network-policy\|resource-quota\|kube-linter"
+          # 硬性检查: 承载容器的资源（Deployment/CronJob/StatefulSet）必须声明 securityContext
+          # BUG-14修复: 原 grep -rL 排除清单与实际文件不符（configmap/secret/ingress/hpa
+          # 均无 securityContext 概念也不在排除正则内），检查恒为红色。
+          # 现改为只检查真正运行容器的清单文件（k8s/middleware 为 baseline PSS，
+          # 镜像需 root 初始化，不在本检查范围）
+          echo "🔍 检查所有容器工作负载是否声明 securityContext..."
+          MISSING=""
+          while IFS= read -r f; do
+            grep -q "securityContext" "$f" || MISSING="$MISSING $f"
+          done < <(find k8s/base k8s/overlays -type f \( -name "*deployment*.yaml" -o -name "*cronjob*.yaml" -o -name "*statefulset*.yaml" \) | sort)
+          if [ -n "$MISSING" ]; then
+            echo "❌ 以下 K8s 工作负载文件缺少 securityContext:$MISSING"
             exit 1
           fi
-          echo "✅ 所有 K8s 部署文件都包含 securityContext"
+          echo "✅ 所有 K8s 工作负载都包含 securityContext"
       # Bug 归因防护: GitHub Actions 版本固定检查
       - name: Check GitHub Actions version pinning
         run: |

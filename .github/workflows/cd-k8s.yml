@@ -97,7 +97,9 @@ jobs:
       - name: Deploy to K8s (Staging)
         uses: azure/k8s-deploy@v5
         with:
-          namespace: feige-prod
+          # BUG-10修复: staging 与生产命名空间隔离（与 overlays/staging 一致），
+          # staging 部署不再覆盖 feige-prod 中的生产资源
+          namespace: feige-staging
           # G-1修复: 使用 Kustomize 而非逐个列出 manifest，
           # 确保所有 base 资源（含 network-policy/backup-cronjob）一致部署
           manifests: |
@@ -109,8 +111,8 @@ jobs:
 
       - name: Verify deployment
         run: |
-          kubectl rollout status deployment/backend -n feige-prod --timeout=300s
-          kubectl rollout status deployment/admin -n feige-prod --timeout=120s
+          kubectl rollout status deployment/backend -n feige-staging --timeout=300s
+          kubectl rollout status deployment/admin -n feige-staging --timeout=120s
           echo "✅ Staging K8s 部署成功"
 
   deploy-production:

@@ -89,12 +89,21 @@ fi
 echo "🐳 [2/8] 拉取最新 Docker 镜像..."
 docker compose -f "$COMPOSE_FILE" -f "$BLUE_GREEN_BASE" pull 2>/dev/null || true
 
+# BUG-24修复: 预创建慢查询日志目录并赋予 mysql 用户(999:999)属主，
+# 否则 mysqld 无法创建 slow.log，启动时会静默禁用慢查询日志
+if ! install -d -o 999 -g 999 "$PROJECT_ROOT/logs/mysql" 2>/dev/null; then
+    echo "  ⚠️ 无法创建/授权 $PROJECT_ROOT/logs/mysql（需要 root），请手动执行:"
+    echo "     sudo install -d -o 999 -g 999 $PROJECT_ROOT/logs/mysql"
+fi
+
 # Step 3: 确保 Nginx 使用蓝绿配置
 echo "🔧 [3/8] 检查 Nginx 蓝绿配置..."
 # 检查 nginx 是否在运行且使用蓝绿配置
 if ! docker ps --format '{{.Names}}' | grep -q 'feige-nginx'; then
-    echo "  → Nginx 未运行, 启动所有基础服务..."
-    docker compose -f "$COMPOSE_FILE" -f "$BLUE_GREEN_BASE" up -d
+    echo "  → Nginx 未运行, 启动中间件与 Nginx..."
+    # BUG-12修复: 只启动中间件与 Nginx，不启动基础 backend/admin（蓝绿环境由独立
+    # service backend-blue|green / admin-blue|green 提供，全量 up -d 会重复启动）
+    docker compose -f "$COMPOSE_FILE" -f "$BLUE_GREEN_BASE" up -d mysql redis rabbitmq nginx
     sleep 5
 elif ! docker exec feige-nginx cat /etc/nginx/nginx.conf 2>/dev/null | grep -q 'backend_active'; then
     echo "  → Nginx 未使用蓝绿配置, 切换中..."
@@ -110,7 +119,9 @@ echo "  ✅ Nginx 蓝绿配置已就绪"
 
 # Step 4: 启动目标环境
 echo "🚀 [4/8] 启动 $TARGET 环境..."
-docker compose -f "$COMPOSE_FILE" -f "$BLUE_GREEN_BASE" -f "$COMPOSE_OVERRIDE" up -d --build --no-deps backend admin
+# BUG-12修复: 目标环境为独立 service（backend-blue|green / admin-blue|green），
+# 新旧两套环境可同时在线，启动过程不影响当前活跃环境
+docker compose -f "$COMPOSE_FILE" -f "$BLUE_GREEN_BASE" -f "$COMPOSE_OVERRIDE" up -d --build --no-deps "backend-$TARGET" "admin-$TARGET"
 
 # Step 5: 等待健康检查
 echo "🏥 [5/8] 等待 $TARGET 环境健康检查 (port $TARGET_PORT, 最多 $((MAX_RETRIES * RETRY_INTERVAL))s)..."
@@ -142,7 +153,7 @@ if [ $RETRY -eq $MAX_RETRIES ]; then
     docker logs --tail 20 "feige-backend-$TARGET" 2>/dev/null || true
     echo ""
     echo "  🔄 自动回滚: 保持 $ACTIVE 环境运行，停止 $TARGET 环境"
-    docker compose -f "$COMPOSE_FILE" -f "$BLUE_GREEN_BASE" -f "$COMPOSE_OVERRIDE" stop backend admin 2>/dev/null || true
+    docker compose -f "$COMPOSE_FILE" -f "$BLUE_GREEN_BASE" -f "$COMPOSE_OVERRIDE" stop "backend-$TARGET" "admin-$TARGET" 2>/dev/null || true
     echo "❌ 部署失败，已回滚。手动回滚命令: ./scripts/blue-green-rollback.sh $ACTIVE"
     exit 1
 fi
@@ -198,7 +209,7 @@ if ! awk '
 ' "$NGINX_CONF"; then
     echo "  ❌ Nginx 配置修改失败！恢复备份"
     cp "${NGINX_CONF}.bak" "$NGINX_CONF"
-    docker compose -f "$COMPOSE_FILE" -f "$BLUE_GREEN_BASE" -f "$COMPOSE_OVERRIDE" stop backend admin 2>/dev/null || true
+    docker compose -f "$COMPOSE_FILE" -f "$BLUE_GREEN_BASE" -f "$COMPOSE_OVERRIDE" stop "backend-$TARGET" "admin-$TARGET" 2>/dev/null || true
     echo "❌ 部署失败，已回滚。"
     exit 1
 fi
@@ -209,7 +220,7 @@ if ! docker exec feige-nginx nginx -t 2>&1; then
     echo "  ❌ Nginx 配置测试失败！恢复备份"
     cp "${NGINX_CONF}.bak" "$NGINX_CONF"
     docker exec feige-nginx nginx -s reload 2>/dev/null || true
-    docker compose -f "$COMPOSE_FILE" -f "$BLUE_GREEN_BASE" -f "$COMPOSE_OVERRIDE" stop backend admin 2>/dev/null || true
+    docker compose -f "$COMPOSE_FILE" -f "$BLUE_GREEN_BASE" -f "$COMPOSE_OVERRIDE" stop "backend-$TARGET" "admin-$TARGET" 2>/dev/null || true
     echo "❌ 部署失败，已回滚。"
     exit 1
 fi
@@ -251,7 +262,7 @@ if [ "$VERIFY_SUCCESS" = false ]; then
     echo "  ❌ 切换后验证失败！自动回滚到 $ACTIVE"
     cp "${NGINX_CONF}.bak" "$NGINX_CONF"
     docker exec feige-nginx nginx -t && docker exec feige-nginx nginx -s reload
-    docker compose -f "$COMPOSE_FILE" -f "$BLUE_GREEN_BASE" -f "$COMPOSE_OVERRIDE" stop backend admin 2>/dev/null || true
+    docker compose -f "$COMPOSE_FILE" -f "$BLUE_GREEN_BASE" -f "$COMPOSE_OVERRIDE" stop "backend-$TARGET" "admin-$TARGET" 2>/dev/null || true
     echo "❌ 部署失败，已自动回滚到 $ACTIVE。"
     exit 1
 fi
@@ -264,7 +275,9 @@ echo "  回滚命令: ./scripts/blue-green-rollback.sh $ACTIVE"
 # 10 分钟后自动清理旧环境
 nohup bash -c "
     sleep 600
-    docker compose -f \"$COMPOSE_FILE\" -f \"$BLUE_GREEN_BASE\" -f \"$ACTIVE_OVERRIDE\" stop backend admin 2>/dev/null
+    # BUG-12修复: 停止的是旧环境的独立 service（backend-\$ACTIVE / admin-\$ACTIVE），
+    # 不再误停新环境
+    docker compose -f \"$COMPOSE_FILE\" -f \"$BLUE_GREEN_BASE\" -f \"$ACTIVE_OVERRIDE\" stop \"backend-$ACTIVE\" \"admin-$ACTIVE\" 2>/dev/null
     echo '  ✅ 旧环境 $ACTIVE 已自动清理'
 " > /tmp/feige-cleanup-$ACTIVE.log 2>&1 &
 disown $!

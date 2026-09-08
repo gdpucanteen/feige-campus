@@ -159,8 +159,8 @@ docker compose up -d
 ### HTTP 探针 (每15s)
 | 目标 | 用途 |
 |------|------|
-| `http://host.docker.internal:8082/actuator/health` | 后端健康检查 |
-| `http://host.docker.internal:8082/` | 后端 API 入口 |
+| `http://backend:8082/actuator/health` | 后端健康检查（经 feige-net 直连，BUG-16修复） |
+| `http://backend:8082/` | 后端 API 入口 |
 | `http://api.feige-campus.com/health` | Nginx 反代 API |
 | `http://admin.feige-campus.com/` | Nginx 反代 Admin |
 
@@ -175,11 +175,14 @@ docker compose up -d
 ### TCP 端口探针 (每15s)
 | 端口 | 服务 |
 |------|------|
-| `host.docker.internal:3306` | MySQL |
-| `host.docker.internal:6379` | Redis |
-| `host.docker.internal:5672` | RabbitMQ AMQP |
-| `host.docker.internal:9200` | Elasticsearch |
-| `host.docker.internal:8082` | 后端服务 |
+| `mysql:3306` | MySQL |
+| `redis:6379` | Redis |
+| `rabbitmq:5672` | RabbitMQ AMQP |
+| `elasticsearch:9200` | Elasticsearch |
+| `backend:8082` | 后端服务 |
+
+> BUG-16修复: 采集/探针目标已从 host.docker.internal 改为容器服务名（监控栈加入主栈
+> feige-net 外部网络）。需先启动主栈（`docker compose up -d`）再启动监控栈。
 
 ## 配置飞书告警通知
 
@@ -204,9 +207,15 @@ docker compose up -d
 ## MySQL 监控用户初始化 (P3)
 
 MySQL Exporter 需要一个只读监控账户，初始化脚本位于：
-`docker/mysql/init/07_mysql_monitor_user.sql`
+`docker/mysql/init/07_mysql_monitor_user.sh`
 
-MySQL 容器启动时自动执行，创建 `feige_monitor` 用户，授予 `PROCESS, REPLICATION CLIENT, SELECT` 权限。
+MySQL 容器首次初始化时自动执行，创建 `feige_monitor` 用户（来源限 172.16.0.0/12 网段，
+权限为 `PROCESS, REPLICATION CLIENT` + `SELECT ON performance_schema.*`）。
+密码来自环境变量 `MYSQL_MONITOR_PASSWORD`（主栈 `.env` 强制配置），
+需与 `mysqld-exporter.my.cnf`（由 `mysqld-exporter.my.cnf.example` 复制）中的密码一致。
+
+> BUG-17修复: 原硬编码弱口令 `monitor_pass` 的 07_mysql_monitor_user.sql 已删除。
+> BUG-7修复: mysqld-exporter v0.16.0 不再支持 DATA_SOURCE_NAME，必须使用 my.cnf 配置文件。
 
 ## 测试告警
 
