@@ -109,6 +109,20 @@ class ResultTest {
         }
 
         @Test
+        @DisplayName("BUG-3修复-错误码全局唯一，409仅对应CONFLICT，40901对应CONCURRENT_UPDATE_FAILED")
+        void errorCode_noDuplicateCodes() {
+            // 历史 BUG: CONFLICT 与 CONCURRENT_UPDATE_FAILED 均为 409，
+            // fromCode 线性扫描永远命中 CONFLICT，并发冲突文案被顶替
+            assertEquals(ErrorCode.CONFLICT, ErrorCode.fromCode(409));
+            assertEquals(ErrorCode.CONCURRENT_UPDATE_FAILED, ErrorCode.fromCode(40901));
+            assertEquals(40901, ErrorCode.CONCURRENT_UPDATE_FAILED.getCode());
+
+            // 守护: 所有枚举 code 不得重复
+            long distinctCodes = Arrays.stream(ErrorCode.values()).mapToInt(ErrorCode::getCode).distinct().count();
+            assertEquals(ErrorCode.values().length, distinctCodes);
+        }
+
+        @Test
         @DisplayName("fromCode-未知code兜底为SYSTEM_ERROR")
         void fromCode_unknownCode_returnsSystemError() {
             assertEquals(ErrorCode.SYSTEM_ERROR, ErrorCode.fromCode(99999));

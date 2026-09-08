@@ -62,7 +62,9 @@ class WebConfigCoverageTest {
         assertEquals(RabbitMQConfig.TOPIC_EXCHANGE, rabbit.topicExchange().getName());
         assertEquals(86400000, rabbit.notificationQueue().getArguments().get("x-message-ttl"));
         assertEquals(3600000, rabbit.esIndexQueue().getArguments().get("x-message-ttl"));
-        assertEquals(7200000, rabbit.paymentCallbackQueue().getArguments().get("x-message-ttl"));
+        // R05-BUG-12: 支付回调队列已移除 2h TTL，防止停机期间履约重试消息过期进死信丢失
+        assertNull(rabbit.paymentCallbackQueue().getArguments().get("x-message-ttl"));
+        assertEquals(RabbitMQConfig.DLX_EXCHANGE, rabbit.paymentCallbackQueue().getArguments().get("x-dead-letter-exchange"));
         Binding notification = rabbit.notificationBinding();
         assertEquals(RabbitMQConfig.NOTIFICATION_ROUTING_KEY, notification.getRoutingKey());
         assertEquals(RabbitMQConfig.PAYMENT_CALLBACK_ROUTING_KEY, rabbit.paymentCallbackBinding().getRoutingKey());
@@ -83,7 +85,9 @@ class WebConfigCoverageTest {
     void rabbitTemplateAndListenerFactoryUseManualAcknowledgement() {
         RabbitMQConfig config = new RabbitMQConfig();
         ConnectionFactory connectionFactory = Mockito.mock(ConnectionFactory.class);
-        var template = config.rabbitTemplate(connectionFactory);
+        // R10-BUG-12: confirm 回调现在注入 ObjectProvider<AlertService> 做告警
+        var template = config.rabbitTemplate(connectionFactory,
+                Mockito.mock(org.springframework.beans.factory.ObjectProvider.class));
         assertNotNull(template.getMessageConverter());
         MessageConverter converter = config.jsonMessageConverter();
         var factory = config.rabbitListenerContainerFactory(connectionFactory, converter);
@@ -95,6 +99,12 @@ class WebConfigCoverageTest {
                 ReflectionTestUtils.getField(factory, "acknowledgeMode"));
         assertEquals(10, ReflectionTestUtils.getField(factory, "prefetchCount"));
         assertFalse((Boolean) ReflectionTestUtils.getField(factory, "defaultRequeueRejected"));
+
+        // R10-BUG-1: AI 审核队列专用 AUTO ACK 工厂
+        var aiFactory = config.aiListenerContainerFactory(connectionFactory, converter);
+        assertEquals(org.springframework.amqp.core.AcknowledgeMode.AUTO,
+                ReflectionTestUtils.getField(aiFactory, "acknowledgeMode"));
+        assertFalse((Boolean) ReflectionTestUtils.getField(aiFactory, "defaultRequeueRejected"));
     }
 
     @Test
@@ -124,16 +134,22 @@ class WebConfigCoverageTest {
 
     @Test
     void securityCorsAndPasswordConfigurationFollowEnvironment() {
+        // R10-BUG-7: prod 判定改为 Environment.matchesProfiles
         SecurityConfig security = new SecurityConfig(Mockito.mock(JwtAuthenticationFilter.class),
-                Mockito.mock(JwtAuthenticationEntryPoint.class), Mockito.mock(PublicApiAuthorizationManager.class));
-        ReflectionTestUtils.setField(security, "activeProfile", "dev");
+                Mockito.mock(JwtAuthenticationEntryPoint.class), Mockito.mock(PublicApiAuthorizationManager.class),
+                new org.springframework.mock.env.MockEnvironment());
         var dev = security.corsConfigurationSource().getCorsConfiguration(new org.springframework.mock.web.MockHttpServletRequest());
         assertTrue(dev.getAllowedOriginPatterns().contains("http://localhost:*"));
         assertTrue(dev.getAllowedMethods().contains("PATCH"));
         assertTrue(dev.getAllowedHeaders().contains("Authorization"));
         assertEquals(3600L, dev.getMaxAge());
-        ReflectionTestUtils.setField(security, "activeProfile", "prod");
-        var prod = security.corsConfigurationSource().getCorsConfiguration(new org.springframework.mock.web.MockHttpServletRequest());
+
+        org.springframework.mock.env.MockEnvironment prodEnv = new org.springframework.mock.env.MockEnvironment();
+        prodEnv.setActiveProfiles("prod", "sharding");
+        SecurityConfig prodSecurity = new SecurityConfig(Mockito.mock(JwtAuthenticationFilter.class),
+                Mockito.mock(JwtAuthenticationEntryPoint.class), Mockito.mock(PublicApiAuthorizationManager.class),
+                prodEnv);
+        var prod = prodSecurity.corsConfigurationSource().getCorsConfiguration(new org.springframework.mock.web.MockHttpServletRequest());
         assertFalse(prod.getAllowedOriginPatterns().contains("http://localhost:*"));
         PasswordEncoder encoder = security.passwordEncoder();
         assertTrue(encoder.matches("correct horse", encoder.encode("correct horse")));
@@ -182,8 +198,8 @@ class WebConfigCoverageTest {
         WebSocketConfig config = new WebSocketConfig(
                 Mockito.mock(com.feige.web.ws.ChatWebSocketHandler.class),
                 Mockito.mock(com.feige.web.ws.RemindWebSocketHandler.class),
-                Mockito.mock(com.feige.web.security.JwtHandshakeInterceptor.class));
-        ReflectionTestUtils.setField(config, "activeProfile", "dev");
+                Mockito.mock(com.feige.web.security.JwtHandshakeInterceptor.class),
+                new org.springframework.mock.env.MockEnvironment());
         WebSocketHandlerRegistry registry = Mockito.mock(WebSocketHandlerRegistry.class);
         WebSocketHandlerRegistration chat = Mockito.mock(WebSocketHandlerRegistration.class);
         WebSocketHandlerRegistration remind = Mockito.mock(WebSocketHandlerRegistration.class);

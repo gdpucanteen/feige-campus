@@ -332,6 +332,10 @@ class FocusServiceUnitTest extends MybatisPlusTestBase {
         doReturn(false).when(focusService).isFollowing("user001", "user002");
         when(focusMapper.insert(any(Focus.class))).thenReturn(1);
         doThrow(new IllegalStateException("mq down")).when(messageProducer).sendNotification(any());
+        // BUG-10修复: 计数缓存存在时 increment，不存在时以 DB count 初始化(set)。
+        // 桩化"缓存已存在"以保持 increment 语义
+        when(redisTemplate.hasKey("feige:follow:count:user001")).thenReturn(true);
+        when(redisTemplate.hasKey("feige:fans:count:user002")).thenReturn(true);
 
         focusService.follow("user001", "user002");
 

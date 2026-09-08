@@ -8,6 +8,7 @@ import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import com.feige.common.security.SecurityUtils;
 import com.feige.common.utils.IdUtils;
+import com.feige.service.domain.content.service.BlockRecordService;
 import com.feige.service.domain.social.entity.Chat;
 import com.feige.service.domain.social.mapper.ChatMapper;
 import com.feige.service.domain.social.service.ChatService;
@@ -27,6 +28,9 @@ import java.util.List;
 @RequiredArgsConstructor
 public class ChatServiceImpl extends ServiceImpl<ChatMapper, Chat> implements ChatService {
 
+    // BUG-1修复: 注入拉黑服务，REST发送路径与WebSocket路径(ChatWebSocketHandler INFRA-047)保持一致
+    private final BlockRecordService blockRecordService;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Chat sendMessage(Chat chat) {
@@ -41,6 +45,17 @@ public class ChatServiceImpl extends ServiceImpl<ChatMapper, Chat> implements Ch
         chat.setMessageContent(
             org.jsoup.Jsoup.clean(chat.getMessageContent(), org.jsoup.safety.Safelist.relaxed())
         );
+
+        // BUG-1修复: 保存前校验拉黑状态 — isBlocked(receiverId, senderId) 语义为"接收方已拉黑发送方"
+        // 原REST路径缺失该校验，被拉黑后可改走HTTP接口绕过拉黑继续骚扰
+        if (blockRecordService.isBlocked(chat.getReceiverId(), chat.getSenderId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "对方已将你拉黑，消息无法发送");
+        }
+
+        // BUG-17修复: SVC-029 学校隔离 — 发送路径主动获取当前用户schoolId，双方副本均赋值
+        // 原实现仅"传播"chat.getSchoolId()(发送路径恒为null)，导致所有bbs_chat新行schoolId为NULL、隔离过滤永不生效
+        Long currentSchoolId = SecurityUtils.getCurrentSchoolId();
+        Integer schoolIdValue = (currentSchoolId != null && currentSchoolId > 0) ? currentSchoolId.intValue() : null;
 
         chat.setId(IdUtils.generateOrderedId());
         chat.setMessageType(1); // 普通消息
@@ -59,7 +74,7 @@ public class ChatServiceImpl extends ServiceImpl<ChatMapper, Chat> implements Ch
         senderCopy.setMessageType(1);
         senderCopy.setMessageContent(chat.getMessageContent());
         senderCopy.setState(2); // 发送者已读
-        senderCopy.setSchoolId(chat.getSchoolId()); // SVC-029: 传播schoolId
+        senderCopy.setSchoolId(schoolIdValue); // BUG-17修复: 赋值当前用户schoolId
         senderCopy.setCreateTime(LocalDateTime.now());
         senderCopy.setUpdateTime(LocalDateTime.now());
         save(senderCopy);
@@ -67,6 +82,7 @@ public class ChatServiceImpl extends ServiceImpl<ChatMapper, Chat> implements Ch
         // 接收者一份
         chat.setUserId(chat.getReceiverId());
         chat.setChatterId(chat.getSenderId());
+        chat.setSchoolId(schoolIdValue); // BUG-17修复: 接收者副本同样赋值schoolId
         save(chat);
 
         log.info("私信发送成功: sender={}, receiver={}", chat.getSenderId(), chat.getReceiverId());
@@ -114,5 +130,63 @@ public class ChatServiceImpl extends ServiceImpl<ChatMapper, Chat> implements Ch
         Long schoolId = SecurityUtils.getCurrentSchoolId();
         baseMapper.selectChatListPage(p, userId, schoolId);
         return p;
+    }
+
+    /**
+     * 收尾修复(AF1/AF2配套): 消息撤回（HTTP端点补齐）
+     * 语义与 WS ChatWebSocketHandler "recall" 一致:
+     * ① 仅消息发送者可撤回（SEC-WS-03 同款归属校验）;
+     * ② 撤回落库 bbs_chat.state = 3(已撤回)，防止接收者拉历史时消息"复活"。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean recallMessage(String messageId, String userId) {
+        if (messageId == null || messageId.isBlank() || userId == null || userId.isBlank()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "撤回参数不能为空");
+        }
+        Chat msg = getById(messageId);
+        if (msg == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "消息不存在");
+        }
+        // SEC-WS-03同款校验: 只能撤回自己发送的消息
+        if (!userId.equals(msg.getSenderId())) {
+            log.warn("消息撤回被拒绝(非发送者): userId={}, messageId={}, actualSender={}",
+                    userId, messageId, msg.getSenderId());
+            throw new BusinessException(ErrorCode.FORBIDDEN, "只能撤回自己发送的消息");
+        }
+        // R10-BUG-9同款落库: state=3 已撤回
+        boolean recalled = update(new LambdaUpdateWrapper<Chat>()
+                .eq(Chat::getId, messageId)
+                .set(Chat::getState, 3)
+                .set(Chat::getUpdateTime, LocalDateTime.now()));
+        if (recalled) {
+            log.info("消息撤回成功: sender={}, messageId={}", userId, messageId);
+        }
+        return recalled;
+    }
+
+    /**
+     * 收尾修复: 删除会话 — 最小语义为删除当前用户侧的会话消息副本
+     * （bbs_chat 为双方各存一份副本的设计，删除 (userId, chatterId) 的当前用户副本
+     * 即"该用户与会话对象聊天记录清空"；对方副本不受影响）。
+     * chatType/orderId 等前端附加参数不参与过滤: bbs_chat 表无类型/订单列，
+     * 任务会话与普通会话同按 (userId, chatterId) 组织。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteConversation(String userId, String chatterId) {
+        if (userId == null || userId.isBlank() || chatterId == null || chatterId.isBlank()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "会话参数不能为空");
+        }
+        LambdaQueryWrapper<Chat> wrapper = new LambdaQueryWrapper<Chat>()
+                .eq(Chat::getUserId, userId)
+                .eq(Chat::getChatterId, chatterId);
+        // SVC-029: 学校隔离过滤，与 pageMessages 保持一致
+        Long schoolId = SecurityUtils.getCurrentSchoolId();
+        if (schoolId != null && schoolId > 0) {
+            wrapper.eq(Chat::getSchoolId, schoolId.intValue());
+        }
+        remove(wrapper);
+        log.info("会话删除成功(当前用户副本): userId={}, chatterId={}", userId, chatterId);
     }
 }

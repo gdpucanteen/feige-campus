@@ -106,4 +106,14 @@ public class SearchController {
         Integer schoolId = RequestAttributes.schoolIdInt(jwtSchoolId);
         return CommonResult.ok(searchService.hotKeywords(schoolId));
     }
+
+    @Operation(summary = "用户搜索(按昵称模糊，脱敏返回)")
+    @GetMapping("/user")
+    @RateLimit(key = "ip", limit = 30, window = 60, name = "search-user")
+    public CommonResult<?> searchUser(
+            @RequestParam String keyword,
+            jakarta.servlet.http.HttpServletRequest request) {
+        // P1-3: 搜索页用户Tab — 仅返回昵称/头像/等级等公开字段
+        return CommonResult.ok(searchService.searchUser(keyword));
+    }
 }

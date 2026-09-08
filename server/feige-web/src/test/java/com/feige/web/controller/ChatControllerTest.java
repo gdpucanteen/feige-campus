@@ -133,4 +133,48 @@ class ChatControllerTest {
 
         assertEquals(200, result.getCode());
     }
+
+    // ==================== 撤回/删除会话 (收尾修复) ====================
+
+    @Test
+    @DisplayName("撤回消息-正常应调用service并返回成功")
+    void testRecall_success() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(chatService.recallMessage("msg001", "user001")).thenReturn(true);
+
+        CommonResult<Void> result = chatController.recall("msg001", request);
+
+        assertEquals(200, result.getCode());
+        verify(chatService).recallMessage("msg001", "user001");
+    }
+
+    @Test
+    @DisplayName("撤回消息-未登录应抛UNAUTHORIZED")
+    void testRecall_unauthenticated() {
+        when(request.getAttribute("userId")).thenReturn(null);
+
+        assertThrows(BusinessException.class, () -> chatController.recall("msg001", request));
+        verify(chatService, never()).recallMessage(anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("删除会话-正常应调用service(chatType/orderId为兼容参数)")
+    void testDelete_success() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+
+        CommonResult<Void> result = chatController.delete("user002", "taskChat", "order001", request);
+
+        assertEquals(200, result.getCode());
+        verify(chatService).deleteConversation("user001", "user002");
+    }
+
+    @Test
+    @DisplayName("删除会话-未登录应抛UNAUTHORIZED")
+    void testDelete_unauthenticated() {
+        when(request.getAttribute("userId")).thenReturn(null);
+
+        assertThrows(BusinessException.class,
+                () -> chatController.delete("user002", null, null, request));
+        verify(chatService, never()).deleteConversation(anyString(), anyString());
+    }
 }

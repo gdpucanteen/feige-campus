@@ -87,4 +87,41 @@ public class ChatController {
         var p = chatService.getChatList(userId, page, pageSize);
         return CommonResult.ok(PageResult.from(p));
     }
+
+    /**
+     * 收尾修复(AF1): 消息撤回端点补齐（小程序 chatApi.recallMessage 调用 /v1/chat/recall）。
+     * 仅消息发送者可撤回，state 置 3，与 WS 撤回落库语义一致（归属校验在 Service 层）。
+     */
+    @Operation(summary = "撤回消息(仅发送者)")
+    @PostMapping("/recall")
+    @RateLimit(key = "user", limit = RateLimit.MODERATE_LIMIT, window = RateLimit.MODERATE_WINDOW, name = "chat-recall")
+    public CommonResult<Void> recall(@RequestParam String messageId, HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        chatService.recallMessage(messageId, userId);
+        return CommonResult.ok(null, "已撤回");
+    }
+
+    /**
+     * 收尾修复: 会话删除端点补齐（小程序 chatApi.delete 调用 DELETE /v1/chat/delete）。
+     * 最小语义: 删除当前登录用户侧的会话消息副本（对方副本保留）。
+     * chatType/orderId 为前端兼容参数: bbs_chat 表无类型/订单维度，不做过滤。
+     */
+    @Operation(summary = "删除会话(删除当前用户侧副本)")
+    @DeleteMapping("/delete")
+    @RateLimit(key = "user", limit = RateLimit.MODERATE_LIMIT, window = RateLimit.MODERATE_WINDOW, name = "chat-delete")
+    public CommonResult<Void> delete(
+            @RequestParam String chatterId,
+            @RequestParam(required = false) String chatType,
+            @RequestParam(required = false) String orderId,
+            HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        chatService.deleteConversation(userId, chatterId);
+        return CommonResult.ok(null, "会话已删除");
+    }
 }

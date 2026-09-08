@@ -116,7 +116,12 @@ public class ErrandRiderServiceImpl extends ServiceImpl<ErrandRiderMapper, Erran
         if (rider == null) return;
         int totalOrders = rider.getTotalOrders() != null ? rider.getTotalOrders() : 0;
         double oldRating = rider.getRating() != null ? rider.getRating() : 5.0;
-        double newRating = (oldRating * totalOrders + rating) / (totalOrders + 1);
+        // BUG-9修复: totalOrders 已由 WalletServiceImpl.addIncome 原子递增（含当前这一单），
+        // oldRating 实际只覆盖 totalOrders-1 单 — 权重用 (totalOrders-1)、分母用 totalOrders，
+        // 消除旧公式 (oldRating*totalOrders + rating)/(totalOrders+1) 的 off-by-one
+        int ratedOrders = Math.max(totalOrders - 1, 0);
+        int denominator = Math.max(totalOrders, 1);
+        double newRating = (oldRating * ratedOrders + rating) / denominator;
 
         // Bug修复: totalOrders已由WalletServiceImpl.addIncome原子递增，此处不再重复+1
         // 仅更新评分，避免双计数

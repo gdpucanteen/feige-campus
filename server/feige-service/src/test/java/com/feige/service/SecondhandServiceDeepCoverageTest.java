@@ -24,6 +24,8 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
@@ -202,11 +204,25 @@ class SecondhandServiceDeepCoverageTest extends MybatisPlusTestBase {
         assertSame(item, service.createOrder("i", "buyer"));
         assertThrows(BusinessException.class, () -> service.createOrder("i", "seller"));
 
+        // BUG-10: 评价为一次性 CAS 更新，update 影响行数必须 > 0
+        when(mapper.update(isNull(), any())).thenReturn(1);
         service.submitReview("i", "seller", "seller", 4, "good");
         verify(mapper).update(isNull(), any());
         assertThrows(BusinessException.class, () -> service.submitReview("i", "buyer", "seller", 5, "bad role"));
         item.setEscrowState(0);
         assertThrows(BusinessException.class, () -> service.submitReview("i", "buyer", "buyer", 5, "too early"));
+    }
+
+    @Test
+    void submitReviewRejectsSecondReviewWhenCasSeesExistingRating() {
+        // BUG-10: 已有评分(rating非空)时 CAS 不命中 → 拒绝重复/覆盖评价
+        Secondhand item = new Secondhand().setId("i").setPublisherId("seller")
+                .setApplicantId("buyer").setOrderState(2).setEscrowState(1);
+        when(mapper.selectById("i")).thenReturn(item);
+        when(mapper.update(isNull(), any())).thenReturn(0);
+
+        assertThrows(BusinessException.class, () -> service.submitReview("i", "buyer", "buyer", 5, "again"));
+        assertThrows(BusinessException.class, () -> service.submitReview("i", "seller", "seller", 3, "again"));
     }
 
     @Test
@@ -320,5 +336,93 @@ class SecondhandServiceDeepCoverageTest extends MybatisPlusTestBase {
         verify(compensation).recordCompensation(eq("expired-escrow"), eq("seller"),
                 eq(new BigDecimal("25.00")), eq("ESCROW_RELEASE"), eq("expired-escrow"),
                 contains("wallet unavailable"));
+    }
+
+    @Test
+    void confirmationDefersPayoutUntilCommitAndToleratesNotificationFailure() {
+        Secondhand item = new Secondhand().setId("committed-escrow").setApplicantId("buyer")
+                .setPublisherId("seller").setOrderTitle("book").setOrderCost(BigDecimal.TEN)
+                .setEscrowState(0);
+        when(mapper.selectById("committed-escrow")).thenReturn(item);
+        when(mapper.update(isNull(), any())).thenReturn(1);
+        doThrow(new IllegalStateException("subscribe unavailable")).when(subscribe)
+                .sendFinishRemind(anyString(), anyString(), anyString(), anyString());
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            service.confirmReceipt("committed-escrow", "buyer");
+
+            verifyNoInteractions(wallet);
+            List<TransactionSynchronization> callbacks = TransactionSynchronizationManager.getSynchronizations();
+            assertEquals(1, callbacks.size());
+            callbacks.forEach(TransactionSynchronization::afterCommit);
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+
+        verify(wallet).addBalanceInternal(eq("seller"), eq(BigDecimal.TEN),
+                contains("committed-escrow"), eq("SECONDHAND_ESCROW"));
+        verify(subscribe).sendFinishRemind(eq("seller"), contains("book"), anyString(), anyString());
+    }
+
+    @Test
+    void expiredPaymentReservationIsReleasedAndRefundConcurrencyIsReported() {
+        Secondhand expired = new Secondhand().setId("expired-payment").setApplicantId("buyer")
+                .setOrderPayNumber("pay-old").setOrderState(1).setEscrowState(null)
+                .setStartTime(LocalDateTime.now().minusHours(1));
+        doReturn(List.of(expired)).when(service).list(any(LambdaQueryWrapper.class));
+        when(mapper.update(isNull(), any())).thenReturn(1);
+        // BUG-6: 带支付单的过期预订仅当支付已全额退款时才释放
+        when(payment.getOne(any(), anyBoolean())).thenReturn(new com.feige.service.domain.payment.entity.PayRecord()
+                .setOrderNum("pay-old").setPayState(com.feige.common.enums.PayState.REFUNDED.getCode()));
+
+        assertEquals(1, service.releaseExpiredOrders());
+        verify(mapper).update(isNull(), argThat(wrapper -> wrapper.getSqlSet().contains("applicant_id")
+                && wrapper.getSqlSet().contains("order_pay_number")));
+
+        Secondhand refund = new Secondhand().setId("refund-race").setPublisherId("seller")
+                .setApplicantId("buyer").setOrderPayNumber("pay-race").setOrderCost(BigDecimal.ONE)
+                .setEscrowState(3);
+        when(mapper.selectById("refund-race")).thenReturn(refund);
+        when(payment.refundWithOrderNum(BigDecimal.ONE, "pay-race")).thenReturn(1);
+        when(mapper.update(isNull(), any())).thenReturn(0);
+
+        assertThrows(BusinessException.class, () -> service.approveRefund("refund-race", "seller"));
+        verify(payment).refundWithOrderNum(BigDecimal.ONE, "pay-race");
+    }
+
+    @Test
+    void releaseSkipsExpiredReservationWhenPaymentStillInFlight() {
+        // BUG-6: 支付单仍在途(PENDING)或记录缺失时不得释放，防止回调静默丢单
+        Secondhand inFlight = new Secondhand().setId("in-flight").setApplicantId("buyer")
+                .setOrderPayNumber("pay-live").setOrderState(1).setEscrowState(null)
+                .setStartTime(LocalDateTime.now().minusHours(1));
+        doReturn(List.of(inFlight)).when(service).list(any(LambdaQueryWrapper.class));
+        when(mapper.update(isNull(), any())).thenReturn(1);
+        when(payment.getOne(any(), anyBoolean())).thenReturn(new com.feige.service.domain.payment.entity.PayRecord()
+                .setOrderNum("pay-live").setPayState(com.feige.common.enums.PayState.PENDING.getCode()));
+
+        assertEquals(0, service.releaseExpiredOrders());
+        verify(mapper, never()).update(isNull(), any());
+
+        // PayRecord 查不到（创建支付事务已回滚但快照残留/在途写入）→ 同样跳过
+        when(payment.getOne(any(), anyBoolean())).thenReturn(null);
+        assertEquals(0, service.releaseExpiredOrders());
+        verify(mapper, never()).update(isNull(), any());
+    }
+
+    @Test
+    void reviewAndAdministrativeOperationsRejectMissingOrInvalidOrders() {
+        when(mapper.selectById("missing")).thenReturn(null);
+        assertThrows(BusinessException.class, () -> service.submitReview("missing", "buyer", "buyer", 5, "good"));
+        assertThrows(BusinessException.class, () -> service.adminForceRelease("missing"));
+        assertThrows(BusinessException.class, () -> service.adminForceRefund("missing"));
+        assertThrows(BusinessException.class, () -> service.bumpItem("missing", "seller"));
+        assertTrue(service.getItemReviews("missing").isEmpty());
+
+        Secondhand pendingRefund = new Secondhand().setId("pending").setPublisherId("seller").setEscrowState(0);
+        when(mapper.selectById("pending")).thenReturn(pendingRefund);
+        assertThrows(BusinessException.class, () -> service.approveRefund("pending", "seller"));
+        assertThrows(BusinessException.class, () -> service.rejectRefund("pending", "seller", "reason"));
     }
 }

@@ -1,6 +1,7 @@
 package com.feige.web.controller;
 
 import com.feige.common.exception.BusinessException;
+import com.feige.common.enums.ContentState;
 import com.feige.common.result.CommonResult;
 import com.feige.service.domain.content.entity.Inform;
 import com.feige.service.domain.content.service.ContentService;
@@ -140,12 +141,12 @@ class InformControllerTest {
         inform.setIsContent(1);
         when(informService.getById("inf001")).thenReturn(inform);
         doNothing().when(informService).handleInform("inf001", 1, "admin001");
-        doNothing().when(contentService).updateContentState("content001", 2);
+        doNothing().when(contentService).updateContentState("content001", ContentState.TAKEN_DOWN.getCode());
 
         CommonResult<Void> result = informController.handle("inf001", 1, "违规内容", request);
 
         assertEquals(200, result.getCode());
-        verify(contentService).updateContentState("content001", 2);
+        verify(contentService).updateContentState("content001", ContentState.TAKEN_DOWN.getCode());
     }
 
     @Test
@@ -187,7 +188,7 @@ class InformControllerTest {
         inform.setIsContent(1);
         when(informService.getById("inf001")).thenReturn(inform);
         doNothing().when(informService).handleInform("inf001", 1, "admin001");
-        doThrow(new RuntimeException("内容不存在")).when(contentService).updateContentState("content001", 2);
+        doThrow(new RuntimeException("内容不存在")).when(contentService).updateContentState("content001", ContentState.TAKEN_DOWN.getCode());
 
         CommonResult<Void> result = informController.handle("inf001", 1, null, request);
 
@@ -311,7 +312,7 @@ class InformControllerTest {
         inform.setContentId("content001");
         when(informService.getById("inf001")).thenReturn(inform);
         doNothing().when(informService).handleInform("inf001", 1, "admin001");
-        doThrow(new RuntimeException("DB不可用")).when(contentService).updateContentState("content001", 2);
+        doThrow(new RuntimeException("DB不可用")).when(contentService).updateContentState("content001", ContentState.TAKEN_DOWN.getCode());
 
         CommonResult<Void> result = informController.handle("inf001", 1, null, request);
         assertEquals(200, result.getCode());

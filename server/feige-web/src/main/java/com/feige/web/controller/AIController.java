@@ -84,9 +84,10 @@ public class AIController {
         return CommonResult.ok(aiTokenService.getAITokenByUserId(userId));
     }
 
-    @Operation(summary = "AI积分充值")
+    @Operation(summary = "AI积分充值(管理员指定目标用户)")
     @PostMapping("/token/recharge")
     public CommonResult<?> rechargeToken(
+            @RequestParam String targetUserId,
             @RequestParam int amount,
             @RequestParam String orderNum,
             HttpServletRequest request) {
@@ -100,7 +101,18 @@ public class AIController {
                 auth.getAuthorities().stream().noneMatch(a -> a.getAuthority().equals("ROLE_ADMIN"))) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "AI积分充值请通过支付流程完成");
         }
-        return CommonResult.ok(aiTokenService.rechargeToken(userId, amount, orderNum));
+        // BUG-3(P1)修复: 管理员手动充值必须指定目标用户（原实现无 targetUserId 参数，
+        // 只能给管理员自己的 ai_token 记录加积分，管理端补单能力不可达）；
+        // amount 必须为正数（原实现负数会直接扣减用户积分）
+        if (targetUserId == null || targetUserId.isBlank()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "目标用户不能为空");
+        }
+        if (amount <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "充值积分必须为正数");
+        }
+        log.info("管理员AI积分充值: operator={}, targetUserId={}, amount={}, orderNum={}",
+                userId, targetUserId, amount, orderNum);
+        return CommonResult.ok(aiTokenService.rechargeToken(targetUserId, amount, orderNum));
     }
 
     @Operation(summary = "AI搜索帖子")

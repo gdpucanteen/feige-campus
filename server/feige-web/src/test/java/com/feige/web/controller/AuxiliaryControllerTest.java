@@ -2,8 +2,10 @@ package com.feige.web.controller;
 
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.CommonResult;
+import com.feige.service.domain.content.entity.Content;
 import com.feige.service.domain.content.entity.Vote;
 import com.feige.service.domain.content.service.BlockRecordService;
+import com.feige.service.domain.content.service.ContentService;
 import com.feige.service.domain.social.entity.CheckRecord;
 import com.feige.service.domain.social.service.CheckRecordService;
 import com.feige.service.domain.content.service.VoteService;
@@ -31,6 +33,9 @@ class AuxiliaryControllerTest {
 
     @Mock
     private VoteService voteService;
+
+    @Mock
+    private ContentService contentService;
 
     @Mock
     private HttpServletRequest request;
@@ -129,9 +134,12 @@ class AuxiliaryControllerTest {
     }
 
     @Test
-    @DisplayName("正常场景 - 创建投票")
+    @DisplayName("正常场景 - 创建投票(帖主本人)")
     void testCreateVote_success() {
         when(request.getAttribute("userId")).thenReturn("user001");
+        Content content = new Content();
+        content.setUserId("user001");
+        when(contentService.getContentDetail("content001")).thenReturn(content);
         Vote vote = new Vote();
         when(voteService.createVote("content001", 0, "选项1,选项2,选项3", 7))
                 .thenReturn(vote);
@@ -139,6 +147,32 @@ class AuxiliaryControllerTest {
         CommonResult<?> result = auxiliaryController.createVote("content001", 0, "选项1,选项2,选项3", 7, request);
 
         assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("权限校验 - 创建投票非帖主且非管理员抛出FORBIDDEN(BUG-4修复)")
+    void testCreateVote_notOwner_throwsForbidden() {
+        when(request.getAttribute("userId")).thenReturn("attacker");
+        Content content = new Content();
+        content.setUserId("owner001");
+        when(contentService.getContentDetail("content001")).thenReturn(content);
+
+        BusinessException ex = assertThrows(BusinessException.class, () ->
+                auxiliaryController.createVote("content001", 0, "选项1", 7, request));
+        assertEquals(403, ex.getCode());
+        verify(voteService, never()).createVote(anyString(), anyInt(), anyString(), anyInt());
+    }
+
+    @Test
+    @DisplayName("权限校验 - 创建投票帖子不存在抛出NOT_FOUND(BUG-4修复)")
+    void testCreateVote_contentNotFound_throwsNotFound() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(contentService.getContentDetail("ghost")).thenReturn(null);
+
+        BusinessException ex = assertThrows(BusinessException.class, () ->
+                auxiliaryController.createVote("ghost", 0, "选项1", 7, request));
+        assertEquals(404, ex.getCode());
+        verify(voteService, never()).createVote(anyString(), anyInt(), anyString(), anyInt());
     }
 
     // ==================== userId为null分支测试 ====================

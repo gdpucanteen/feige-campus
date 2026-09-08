@@ -105,19 +105,53 @@ public class CommonApiController {
 
     // ============ 系统配置 ============
 
-    @Operation(summary = "获取前端配置(全部)")
+    /**
+     * BUG-1(P0)修复: 客户端配置键白名单。
+     * BbsConfig 同时存放小程序 AppSecret(mini_app_config)、AI密钥(aiApiKey/apiSecret)、
+     * 校友面对面认证码(offline_verification_code)、企微配置(wecom_group_config)等
+     * 服务端敏感配置；原实现 getAllConfigsForClient/getConfigValue 不做键过滤即整体下发，
+     * 任意登录用户可读取全部密钥，并用 offline_verification_code 组合
+     * POST /v1/user/verification/offline 绕过校友认证。
+     * 此处仅放行前端渲染确需的公开键，其余键一律拒绝；
+     * 敏感键的存储与轮换由运维侧处理（见审计报告 r09 BUG-1 修复项4）。
+     */
+    static final java.util.Set<String> CLIENT_ALLOWED_CONFIG_KEYS = java.util.Set.of(
+            "maintenance", "multi_adv_config",
+            "privacy_policy_version", "privacy_policy_text", "privacy_require_consent",
+            "minor_mode_enabled", "minor_curfew_start", "minor_curfew_end",
+            // 收尾修复: 小程序公开渲染内容键（键名与 /v1/common/config/{key} 调用侧完全一致）:
+            // welfareList → package_misc/pages/welfare, textPageList → package_misc/pages/rules,
+            // QRCodeConfig → package_misc/pages/group-code。均为运营配置的公开内容，非敏感凭证。
+            "welfareList", "textPageList", "QRCodeConfig");
+
+    @Operation(summary = "获取前端配置(全部, 白名单键)")
     @GetMapping("/config")
     public CommonResult<Map<String, Object>> getConfigs(
             @RequestParam(required = false) Long schoolId, HttpServletRequest request) {
         schoolId = resolveSchoolId(schoolId, request);
-        return CommonResult.ok(bbsConfigService.getAllConfigsForClient(schoolId));
+        Map<String, Object> all = bbsConfigService.getAllConfigsForClient(schoolId);
+        // BUG-1(P0)修复: 服务端白名单过滤，仅返回公开必要配置键
+        Map<String, Object> safe = new java.util.LinkedHashMap<>();
+        if (all != null) {
+            for (Map.Entry<String, Object> e : all.entrySet()) {
+                if (e.getKey() != null && CLIENT_ALLOWED_CONFIG_KEYS.contains(e.getKey())) {
+                    safe.put(e.getKey(), e.getValue());
+                }
+            }
+        }
+        return CommonResult.ok(safe);
     }
 
-    @Operation(summary = "获取单个配置项")
+    @Operation(summary = "获取单个配置项(仅白名单键)")
     @GetMapping("/config/{configKey}")
     public CommonResult<Object> getConfig(
             @PathVariable String configKey,
             @RequestParam(required = false) Long schoolId, HttpServletRequest request) {
+        // BUG-1(P0)修复: 非白名单键（含 offline_verification_code/mini_app_config 等）直接 403
+        if (!CLIENT_ALLOWED_CONFIG_KEYS.contains(configKey)) {
+            log.warn("拒绝访问非白名单配置项: configKey={}", configKey);
+            throw new com.feige.common.exception.BusinessException(ErrorCode.FORBIDDEN, "无权访问该配置项");
+        }
         schoolId = resolveSchoolId(schoolId, request);
         return CommonResult.ok(bbsConfigService.getConfigValue(configKey, schoolId));
     }
@@ -305,7 +339,7 @@ public class CommonApiController {
         Long jwtSchoolId = RequestAttributes.schoolId(request.getAttribute("schoolId"));
         if (jwtSchoolId != null) {
             if (requested != null && !requested.equals(jwtSchoolId)) {
-                throw new com.feige.common.exception.BusinessException(ErrorCode.FORBIDDEN, "鏃犳潈璁块棶鍏朵粬瀛︽牎鐨勬暟鎹?");
+                throw new com.feige.common.exception.BusinessException(ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
             }
             return jwtSchoolId;
         }

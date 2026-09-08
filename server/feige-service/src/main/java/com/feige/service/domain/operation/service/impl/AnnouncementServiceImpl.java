@@ -26,6 +26,9 @@ public class AnnouncementServiceImpl extends ServiceImpl<AnnouncementMapper, Ann
 
     @Override
     public Page<Announcement> pageAnnouncements(int page, int pageSize, Integer type, Integer state, Integer schoolId) {
+        // R07-BUG-8修复: 分页参数夹紧，防止超大 pageSize 放大查询（管理端入口同样防护）
+        page = Math.max(page, 1);
+        pageSize = clampPageSize(pageSize);
         LambdaQueryWrapper<Announcement> wrapper = new LambdaQueryWrapper<>();
         if (type != null) {
             wrapper.eq(Announcement::getType, type);
@@ -43,6 +46,9 @@ public class AnnouncementServiceImpl extends ServiceImpl<AnnouncementMapper, Ann
 
     @Override
     public Page<Announcement> pagePublished(int page, int pageSize, Integer schoolId, Integer type) {
+        // R07-BUG-8修复: 公开接口（GET /v1/announcement/list 为 permitAll）分页参数夹紧
+        page = Math.max(page, 1);
+        pageSize = clampPageSize(pageSize);
         LambdaQueryWrapper<Announcement> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(Announcement::getState, 1); // 已发布
         // schoolId > 0 时按学校过滤，同时包含全局公告(schoolId=0)
@@ -108,15 +114,17 @@ public class AnnouncementServiceImpl extends ServiceImpl<AnnouncementMapper, Ann
         if (announcement.getType() != null) {
             wrapper.set(Announcement::getType, announcement.getType());
         }
-        if (announcement.getSchoolId() != null) {
+        // R07-BUG-7修复: 仅平台级管理员（操作者 schoolId 为空/0）可变更公告归属。
+        // 学校管理员传入的 schoolId 一律忽略，防止把全局公告(schoolId=0)改挂到自己学校。
+        // 注: 操作者身份来自 Controller 传入的 JWT schoolId（服务端属性，非客户端可控输入）。
+        if (announcement.getSchoolId() != null && isPlatformLevel(schoolId)) {
             wrapper.set(Announcement::getSchoolId, announcement.getSchoolId());
         }
         if (announcement.getSortWeight() != null) {
             wrapper.set(Announcement::getSortWeight, announcement.getSortWeight());
         }
-        if (announcement.getImageUrl() != null) {
-            wrapper.set(Announcement::getImageUrl, announcement.getImageUrl());
-        }
+        // R07-BUG-1补充: imageUrl 为非表字段（DDL 无该列，@TableField(exist=false)），
+        // LambdaUpdateWrapper 对非表字段生成列名会抛异常，且即使映射也无法持久化，故移除该分支。
         // 不允许通过更新改变 state、createBy、createTime，需调用 publish/unpublish
         update(wrapper);
     }
@@ -171,11 +179,38 @@ public class AnnouncementServiceImpl extends ServiceImpl<AnnouncementMapper, Ann
         log.info("公告删除: id={}, createBy={}, deleteBy={}", id, existing.getCreateBy(), userId);
     }
 
+    /**
+     * R07-BUG-7修复: 学校资源访问校验。
+     * <ul>
+     *   <li>全局公告(schoolId=0)：仅平台级管理员（操作者 schoolId 为空/0）可更新/发布/下架/删除；
+     *       学校管理员直接拒绝，防止跨租户篡改全局公告内容或将其改挂到自己学校。</li>
+     *   <li>学校级公告：仅本校管理员（或平台级管理员）可操作。</li>
+     * </ul>
+     */
     private void assertSchoolAccess(Announcement announcement, Integer schoolId) {
+        if (isGlobal(announcement.getSchoolId()) && !isPlatformLevel(schoolId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无权操作全局公告，仅平台管理员可操作");
+        }
         if (schoolId != null && schoolId > 0
                 && announcement.getSchoolId() != null && announcement.getSchoolId() > 0
                 && !schoolId.equals(announcement.getSchoolId())) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权操作其他学校公告");
         }
+    }
+
+    /** 全局公告: school_id = 0 */
+    private static boolean isGlobal(Integer schoolId) {
+        return schoolId != null && schoolId == 0;
+    }
+
+    /** 平台级管理员: 操作者 schoolId 为空或 0（超管 JWT 无学校信息） */
+    private static boolean isPlatformLevel(Integer schoolId) {
+        return schoolId == null || schoolId <= 0;
+    }
+
+    /** R07-BUG-8修复: pageSize 统一上限，防止单次请求拉取全量行 */
+    private static int clampPageSize(int pageSize) {
+        if (pageSize > 100) return 100;
+        return Math.max(pageSize, 1);
     }
 }

@@ -34,6 +34,18 @@ public class SagaOrchestrator {
     @Autowired
     private StringRedisTemplate redisTemplate;
 
+    /**
+     * BUG-16修复: 自身代理注入（@Lazy 解决自注入循环）。
+     * 原实现 execute() 内 compensateAsync(...) 为 this 自调用，不经过 Spring 代理，
+     * @Async 不生效 → 补偿同步执行，每步最多 5 次指数退避（1+2+4+8+16≈31s），
+     * 阻塞 MQ 消费线程（与 SVC-SAGA-01 的设计目标相悖）。
+     * 经代理调用 compensateAsync 后 @Async 生效。
+     * 单元测试直接 new 时该字段为 null，回退为同步执行（与原行为一致）。
+     */
+    @Autowired
+    @org.springframework.context.annotation.Lazy
+    private SagaOrchestrator selfProxy;
+
     private static final String SAGA_STATE_KEY_PREFIX = "saga:state:";
     private static final long SAGA_STATE_TTL_HOURS = 24;
 
@@ -68,8 +80,9 @@ public class SagaOrchestrator {
             } catch (Exception e) {
                 log.error("Saga 步骤失败: {} | sagaId={} | error={}", step.getName(), sagaId, e.getMessage(), e);
                 // SVC-SAGA-01修复: 补偿改为异步执行，防止阻塞 MQ 消费线程
+                // BUG-16修复: 经代理调用使 @Async 真正生效
                 persistSagaState(sagaId, sagaName, i, steps.size(), "COMPENSATING");
-                compensateAsync(sagaId, sagaName, completedSteps);
+                compensateViaProxy(sagaId, sagaName, completedSteps);
                 return SagaResult.failed(sagaId, sagaName, step.getName(), e.getMessage());
             }
         }
@@ -85,6 +98,19 @@ public class SagaOrchestrator {
     @Async
     public void compensateAsync(String sagaId, String sagaName, List<SagaStep> completedSteps) {
         compensate(sagaId, sagaName, completedSteps);
+    }
+
+    /**
+     * BUG-16修复: 经代理触发异步补偿。
+     * this 自调用不经过 Spring 代理 → @Async 失效；必须通过代理对象调用。
+     */
+    private void compensateViaProxy(String sagaId, String sagaName, List<SagaStep> completedSteps) {
+        if (selfProxy != null && selfProxy != this) {
+            selfProxy.compensateAsync(sagaId, sagaName, completedSteps);
+        } else {
+            // 无代理环境兜底（单元测试直接 new）: 退化为同步补偿
+            compensateAsync(sagaId, sagaName, completedSteps);
+        }
     }
 
     /**

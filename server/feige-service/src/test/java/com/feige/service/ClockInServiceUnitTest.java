@@ -43,6 +43,10 @@ class ClockInServiceUnitTest extends MybatisPlusTestBase {
     @Mock private ClockInRecordMapper clockInRecordMapper;
     @Mock private PaymentService paymentService;
     @Mock private WalletService walletService;
+    // BUG-15/BUG-3修复: ClockInServiceImpl 新增 StringRedisTemplate(分布式锁)与 TransactionTemplate(重试事务)构造参数
+    @Mock private org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
+    @Mock private org.springframework.data.redis.core.ValueOperations<String, String> valueOperations;
+    @Mock private org.springframework.transaction.support.TransactionTemplate transactionTemplate;
 
     @InjectMocks
     private ClockInServiceImpl clockInService;
@@ -53,6 +57,9 @@ class ClockInServiceUnitTest extends MybatisPlusTestBase {
         ReflectionTestUtils.setField(clockInService, "clockInRecordMapper", clockInRecordMapper);
         ReflectionTestUtils.setField(clockInService, "paymentService", paymentService);
         ReflectionTestUtils.setField(clockInService, "walletService", walletService);
+        // BUG-15修复: payClockIn 使用 SET NX EX 分布式锁，占位需桩化为成功
+        lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        lenient().when(valueOperations.setIfAbsent(any(), any(), any(java.time.Duration.class))).thenReturn(true);
     }
 
     // ==================== createActivity ====================

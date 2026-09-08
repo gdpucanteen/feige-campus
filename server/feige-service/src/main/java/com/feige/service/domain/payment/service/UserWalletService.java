@@ -41,4 +41,19 @@ public interface UserWalletService extends IService<UserWallet> {
      * 确认冻结出账（提现成功: frozen扣减，不恢复balance）
      */
     void confirmFrozenOut(String userId, BigDecimal amount, String relatedId, String description);
+
+    /**
+     * BUG-1修复: 原子扣减钱包余额（退款回收已入账资金专用）。
+     * CAS 语义: UPDATE bbs_user_wallet SET balance = balance - amount
+     *           WHERE user_id = ? AND balance >= amount
+     * 余额不足时 affected=0，返回 false，不产生任何写入与流水。
+     *
+     * @param userId 钱包属主
+     * @param amount 扣减金额（正数）
+     * @param changeType 流水变动类型: 7=退款扣回
+     * @param relatedId 关联业务ID（原支付单号）
+     * @param description 流水描述
+     * @return true=扣减成功, false=余额不足（钱包不存在同样视为不足）
+     */
+    boolean deductBalance(String userId, BigDecimal amount, int changeType, String relatedId, String description);
 }

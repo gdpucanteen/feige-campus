@@ -67,6 +67,9 @@ class MentionParseUnitTest extends MybatisPlusTestBase {
         when(contentSecurityService.checkText(anyString(), anyString())).thenReturn(true);
         // 默认 save 成功
         when(commentMapper.insert(any(Comment.class))).thenReturn(1);
+        // P0-4: 评论前置校验 — 默认返回正常可评论的帖子
+        lenient().when(contentService.getById(any(String.class)))
+                .thenReturn(new com.feige.service.domain.content.entity.Content());
     }
 
     @Test

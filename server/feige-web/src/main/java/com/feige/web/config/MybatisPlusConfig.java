@@ -65,6 +65,13 @@ public class MybatisPlusConfig {
             // 修复: 以下表支持全局+学校级数据(school_id=0或NULL)，多租户拦截器会破坏手动过滤逻辑
             "bbs_examine_question",   // 答题题库（支持 school_id=NULL 的全局题 + 学校级题）
             "bbs_bbsconfig",          // 系统配置（支持 school_id=0 的全局配置 + 学校级配置）
+            // R07-BUG-2修复: 公告表支持全局公告(schoolId=0)+学校级公告，Service 层手动实现"本校+全局"合并过滤，
+            // TenantLine 注入 `AND school_id = ?` 会使 OR school_id=0 分支永远无法命中；
+            // 且该表 DDL 列名为 camelCase(schoolId)，拦截器注入的 school_id 列并不存在，会导致 SQL 直接报错
+            "bbs_announcement",
+            // R07-BUG-2修复: 广告表同理支持全局广告(school_id=0，adminCreateAdv DTO 缺省即为 0)，
+            // 全局/本校过滤由 Service 层手动控制
+            "bbs_adv",
             // O1修复: 移除 bbs_lottery_participant — 该实体有 school_id 列，应在 IGNORE_TABLES 外以启用多租户隔离
             "flyway_schema_history"      // Flyway 迁移表
     );

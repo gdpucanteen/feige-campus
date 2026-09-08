@@ -74,6 +74,8 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
     private final ContentSecurityService contentSecurityService; // P0-2: 机审接入
     private final com.feige.service.domain.user.service.FocusService focusService; // P1-7: 关注流
     private final com.feige.service.domain.content.service.AdmireService admireService; // SVC-C02: 收藏/点赞列表关联查询
+    private final com.feige.service.domain.content.service.TopicService topicService; // P0-10: 话题帖数回写
+    private final com.feige.service.domain.user.service.UserService userService; // P1-9: 正文@提及解析
     private final com.feige.service.config.BusinessMetrics businessMetrics; // P3: 业务指标埋点
 
     /**
@@ -175,6 +177,27 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
         save(content);
         log.info("帖子发布成功: contentId={}, userId={}", content.getContentId(), content.getUserId());
 
+        // P1-9: 正文@提及解析 — 与评论区同规则，@昵称查用户并发送 MENTION 通知
+        try {
+            parseMentionsAndNotify(content.getContentText(), content.getUserId(), content.getContentId());
+        } catch (Exception e) {
+            log.warn("正文@提及解析失败: contentId={}, error={}", content.getContentId(), e.getMessage());
+        }
+
+        // P0-10: 话题帖数回写 — 每个话题标签 getOrCreate + postCount+1（失败不阻塞发帖）
+        if (StringUtils.hasText(content.getTopicTags())) {
+            for (String tag : content.getTopicTags().split(",")) {
+                String topicName = tag.trim();
+                if (!StringUtils.hasText(topicName)) continue;
+                try {
+                    topicService.incrementPostCount(topicName);
+                } catch (Exception e) {
+                    log.warn("话题帖数回写失败: topic={}, contentId={}, error={}",
+                            topicName, content.getContentId(), e.getMessage());
+                }
+            }
+        }
+
         // P0-2: 投递 AI 审核队列消息
         try {
             messageProducer.sendAiModerationMessage(
@@ -196,6 +219,21 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
             log.warn("ES索引消息投递失败: contentId={}, error={}", content.getContentId(), e.getMessage());
         }
 
+        // P0-5: 图片异步机审 — 图文帖将图片送微信 mediaCheckAsync，回调不通过则下架
+        if (Integer.valueOf(1).equals(content.getMediaType()) && StringUtils.hasText(content.getContentUrl())) {
+            try {
+                java.util.List<String> imageUrls = objectMapper.readValue(
+                        content.getContentUrl(), new com.fasterxml.jackson.core.type.TypeReference<java.util.List<String>>() {});
+                for (String imageUrl : imageUrls) {
+                    if (StringUtils.hasText(imageUrl)) {
+                        contentSecurityService.checkImageAsync(imageUrl, "content", content.getContentId(), content.getUserId());
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("图片送审失败: contentId={}, error={}", content.getContentId(), e.getMessage());
+            }
+        }
+
         // P3: 业务指标 — 发帖计数 + 耗时记录
         businessMetrics.incrementContentPublished(String.valueOf(content.getContentType()));
         businessMetrics.stopPublishTimer(publishSample, String.valueOf(content.getContentType()));
@@ -210,15 +248,20 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
     public Page<Content> getHomeContents(int page, int pageSize, int schoolId,
                                           String plateId, String requestType,
                                           int contentType, String userId) {
+        // BUG-2: 可见范围/关注流/拉黑过滤一律以 JWT 解出的身份为准。
+        // userId 请求参数客户端可控（IDOR），Web 请求上下文中必须忽略，防止窥探他人"仅自己可见"帖子
+        String viewerId = resolveViewerId(userId);
         LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(Content::getContentState, ContentState.NORMAL.getCode())
                .eq(Content::getSchoolId, schoolId);
+        // P0-4: 可见范围过滤 — 仅自己可见的帖子不进入公共信息流
+        applyVisibilityFilter(wrapper, viewerId);
 
         // BUG-P2-4: 拉黑列表缓存到 Redis，消除每次首页查询的 N+1 DB 查询
         // 缓存 key: feige:block:list:{userId}，TTL 5 分钟
         // 拉黑/取消拉黑时由 BlockRecordService 主动删除缓存（或依赖 TTL 自动过期）
-        if (StringUtils.hasText(userId)) {
-            List<String> blockedUserIds = getBlockedUserIds(userId);
+        if (StringUtils.hasText(viewerId)) {
+            List<String> blockedUserIds = getBlockedUserIds(viewerId);
             if (!blockedUserIds.isEmpty()) {
                 wrapper.notIn(Content::getUserId, blockedUserIds);
             }
@@ -226,12 +269,12 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
 
         // P1-7: 关注流 — 只显示关注用户的帖子
         if ("follow".equals(requestType)) {
-            if (!StringUtils.hasText(userId)) {
+            if (!StringUtils.hasText(viewerId)) {
                 // 未登录用户无关注流，返回空
                 return new Page<>(page, pageSize, 0);
             }
             // 从 Redis 缓存获取关注列表
-            String followKey = "feige:follow:" + userId;
+            String followKey = "feige:follow:" + viewerId;
             Set<String> followingIds = null;
             try {
                 followingIds = redisTemplate.opsForSet().members(followKey);
@@ -243,7 +286,7 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
                 // 查 DB 关注列表
                 List<String> dbFollowing = focusService.list(
                     new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<com.feige.service.domain.user.entity.Focus>()
-                        .eq(com.feige.service.domain.user.entity.Focus::getUid, userId)
+                        .eq(com.feige.service.domain.user.entity.Focus::getUid, viewerId)
                         .select(com.feige.service.domain.user.entity.Focus::getTid))
                     .stream()
                     .map(com.feige.service.domain.user.entity.Focus::getTid)
@@ -272,9 +315,24 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
         // hot_score = log10(upNum + 1) + (createTime - epoch) / 12h
         // 使用 SQL 表达式实现时间衰减排序，防止老帖霸榜
         if ("hot".equals(requestType)) {
-            // 使用 SQL 计算热度分: log10(upNum+1) + TIMESTAMPDIFF(HOUR, createTime, NOW())/30
-            // 30小时 = 时间衰减半衰期，老帖热度自然下降
-            wrapper.last("ORDER BY (LOG10(GREATEST(upNum,0)+1) + TIMESTAMPDIFF(HOUR, createTime, NOW())/30) DESC");
+            // P1-6: 热度公式v2 — 互动加权(赞1/评2/转3/读0.3) + 时间衰减，防老帖霸榜
+            // 对标小红书CES/Reddit hot：评论转发权重高于点赞，读量低权重防刷
+            wrapper.last("ORDER BY (LOG10(GREATEST(COALESCE(upNum,0) " +
+                    "+ 2*COALESCE(commentNum,0) " +
+                    "+ 3*COALESCE(forwardNum,0) " +
+                    "+ 0.3*COALESCE(realReadNum,0), 0)+1) " +
+                    "- TIMESTAMPDIFF(HOUR, createTime, NOW())/24.0) DESC");
+        } else if ("recommend".equals(requestType)) {
+            // P0-7: 服务端推荐流 — 互动加权(赞/评/转/读) + 新鲜度衰减 + 用户维度打散
+            // 注: ai.ContentRecommendationService(协同过滤多路召回)依赖的 Redis 召回结构
+            //     尚未由写路径维护，数据管道就绪前以此保证服务端推荐体验。
+            int seed = StringUtils.hasText(viewerId) ? Math.abs(viewerId.hashCode()) % 100000 : 42;
+            wrapper.last("ORDER BY (LOG10(GREATEST(COALESCE(upNum,0),0)+1) " +
+                    "+ 1.5*LOG10(GREATEST(COALESCE(commentNum,0),0)+1) " +
+                    "+ 0.5*LOG10(GREATEST(COALESCE(forwardNum,0),0)+1) " +
+                    "+ 0.3*LOG10(GREATEST(COALESCE(realReadNum,0),0)+1) " +
+                    "- TIMESTAMPDIFF(HOUR, createTime, NOW())/24.0 " +
+                    "+ RAND(" + seed + ")*0.05) DESC");
         } else if ("essence".equals(requestType)) {
             wrapper.orderByDesc(Content::getRealReadNum);
         } else {
@@ -291,6 +349,68 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
             }
         }
         return result;
+    }
+
+    /**
+     * P1-9: 正文@提及解析 — 匹配 @昵称（2-20个中英文字符），查到用户则发 MENTION 通知
+     * 与评论区 parseMentionsAndNotify 保持同一规则
+     */
+    private void parseMentionsAndNotify(String text, String fromUserId, String contentId) {
+        if (!StringUtils.hasText(text)) return;
+
+        java.util.regex.Pattern pattern = java.util.regex.Pattern.compile("@([\\u4e00-\\u9fa5a-zA-Z0-9_]{2,20})");
+        java.util.regex.Matcher matcher = pattern.matcher(text);
+
+        java.util.Set<String> notifiedUsers = new java.util.HashSet<>();
+        while (matcher.find()) {
+            String nickName = matcher.group(1);
+            try {
+                com.feige.service.domain.user.entity.User mentionedUser = userService.getOne(
+                        new LambdaQueryWrapper<com.feige.service.domain.user.entity.User>()
+                                .eq(com.feige.service.domain.user.entity.User::getNickName, nickName)
+                                .last("LIMIT 1"));
+                if (mentionedUser != null && !mentionedUser.getUserId().equals(fromUserId)
+                        && notifiedUsers.add(mentionedUser.getUserId())) {
+                    messageProducer.sendNotification(com.feige.service.mq.NotificationMessage.builder()
+                            .type(com.feige.service.mq.NotificationMessage.NotificationType.MENTION)
+                            .toUserId(mentionedUser.getUserId())
+                            .fromUserId(fromUserId)
+                            .title("有人@提到了你")
+                            .content(text.length() > 200 ? text.substring(0, 200) : text)
+                            .bizId(contentId)
+                            .build());
+                    log.info("正文@提及通知已发送: from={}, to={}, nickName={}", fromUserId, mentionedUser.getUserId(), nickName);
+                }
+            } catch (Exception e) {
+                log.warn("@提及用户查询失败: nickName={}, error={}", nickName, e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * P0-4: 可见范围过滤 — visibleRange 非 0（仅自己可见）的帖子仅作者本人可见
+     * 未登录用户只能看到公开帖子
+     */
+    private void applyVisibilityFilter(LambdaQueryWrapper<Content> wrapper, String viewerUserId) {
+        if (StringUtils.hasText(viewerUserId)) {
+            wrapper.and(w -> w.eq(Content::getVisibleRange, 0)
+                    .or().eq(Content::getUserId, viewerUserId));
+        } else {
+            wrapper.eq(Content::getVisibleRange, 0);
+        }
+    }
+
+    /**
+     * BUG-2: 解析查看者身份 — 可见范围/关注流/拉黑过滤一律以 JWT 解出的身份为准。
+     * userId 请求参数客户端可控，Web 请求上下文中必须忽略（SecurityUtils 读取的是
+     * JwtAuthenticationFilter 从验签后的 JWT 写入的 request attribute）；
+     * 仅在无请求上下文（内部任务/单元测试直调）时回退使用入参，保持非 Web 调用方兼容。
+     */
+    private String resolveViewerId(String paramUserId) {
+        if (org.springframework.web.context.request.RequestContextHolder.getRequestAttributes() != null) {
+            return com.feige.common.security.SecurityUtils.getCurrentUserId();
+        }
+        return paramUserId;
     }
 
     /**
@@ -351,6 +471,40 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
     @Override
     public Content getContentById(String contentId, String userId) {
         // V2: 尝试从 Redis 缓存读取基础内容（不含用户点赞/收藏状态）
+        Content content = loadContentBase(contentId);
+
+        // BUG-P2-13: 查询当前用户的点赞/收藏状态
+        if (StringUtils.hasText(userId)) {
+            String likeKey = "feige:like:content:" + contentId;
+            String collectKey = "feige:collect:content:" + contentId;
+            content.setLiked(Boolean.TRUE.equals(redisTemplate.opsForSet().isMember(likeKey, userId)));
+            content.setCollected(Boolean.TRUE.equals(redisTemplate.opsForSet().isMember(collectKey, userId)));
+        } else {
+            content.setLiked(false);
+            content.setCollected(false);
+        }
+
+        // P0-4: 可见范围校验 — 仅自己可见的帖子对非作者返回 404（含未登录访问）
+        if (content.getVisibleRange() != 0
+                && (userId == null || !userId.equals(content.getUserId()))) {
+            throw new BusinessException(ErrorCode.CONTENT_NOT_FOUND);
+        }
+
+        // 增加阅读量 (Redis缓存，定时同步)
+        // BUG-P2-3: 使用 Redis INCR + 每 10 次同步 DB（已有实现）
+        // 建议: Redis 配置 AOF appendfsync everysec，确保 1 秒内数据不丢失
+        //       在 redis.conf 中设置: appendonly yes, appendfsync everysec
+        // BUG-15: 读数递增只保留在真正的详情浏览入口（详情端点走本方法），
+        //         内部读取（ES 索引/热帖过滤/评论通知）走 getContentDetail → loadContentBase，不再刷阅读量
+        incrementViewCount(contentId);
+        return content;
+    }
+
+    /**
+     * BUG-15: 无副作用的帖子基础读取（缓存 + DB + 可见性前置加载）。
+     * 缓存 miss 时查 DB 并回写缓存；查不到（已删除/已下架）抛 404。
+     */
+    private Content loadContentBase(String contentId) {
         String detailCacheKey = "content:detail:base:" + contentId;
         Content content = null;
         try {
@@ -380,22 +534,13 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
                 log.warn("写入内容缓存失败: {}", e.getMessage());
             }
         }
+        return content;
+    }
 
-        // BUG-P2-13: 查询当前用户的点赞/收藏状态
-        if (StringUtils.hasText(userId)) {
-            String likeKey = "feige:like:content:" + contentId;
-            String collectKey = "feige:collect:content:" + contentId;
-            content.setLiked(Boolean.TRUE.equals(redisTemplate.opsForSet().isMember(likeKey, userId)));
-            content.setCollected(Boolean.TRUE.equals(redisTemplate.opsForSet().isMember(collectKey, userId)));
-        } else {
-            content.setLiked(false);
-            content.setCollected(false);
-        }
-
-        // 增加阅读量 (Redis缓存，定时同步)
-        // BUG-P2-3: 使用 Redis INCR + 每 10 次同步 DB（已有实现）
-        // 建议: Redis 配置 AOF appendfsync everysec，确保 1 秒内数据不丢失
-        //       在 redis.conf 中设置: appendonly yes, appendfsync everysec
+    /**
+     * BUG-15: 阅读量递增（Redis INCR，每 10 次回写 DB）
+     */
+    private void incrementViewCount(String contentId) {
         String viewKey = "feige:content:views:" + contentId;
         Long viewCount = redisTemplate.opsForValue().increment(viewKey);
         if (viewCount != null && viewCount == 1) {
@@ -408,7 +553,6 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
                     .setSql("readNum = COALESCE(readNum, 0) + 10")
                     .update();
         }
-        return content;
     }
 
     @Override
@@ -422,6 +566,9 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
         LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(Content::getContentState, ContentState.NORMAL.getCode());
         wrapper.eq(Content::getSchoolId, schoolId);
+        // P0-4: 可见范围过滤 — 仅自己可见的帖子不进入公共列表
+        // BUG-2: 以 JWT 身份为准，忽略客户端可控的 userId 参数
+        applyVisibilityFilter(wrapper, resolveViewerId(userId));
         if (contentType >= 0) {
             wrapper.eq(Content::getContentType, contentType);
         }
@@ -443,12 +590,25 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
     @Override
     public Page<Content> searchContents(int page, int pageSize, int schoolId,
                                         String keyword, int contentType, String userId) {
+        // BUG-2: 查看者身份以 JWT 为准，忽略客户端可控的 userId 参数
+        String viewerId = resolveViewerId(userId);
         // 尝试 ES 搜索
         if (StringUtils.hasText(keyword) && esSearchService.isAvailable()) {
             try {
                 List<Content> esResults = esSearchService.search(
                         keyword, schoolId, (page - 1) * pageSize, pageSize, null);
                 if (esResults != null && !esResults.isEmpty()) {
+                    // BUG-3 修复: ES 索引不含 visibleRange 字段（反序列化恒为 0），
+                    // 结果内字段判断形同虚设。改为按 contentId 批量回查 DB，
+                    // 以 DB 的 visibleRange/userId/contentState 做权威可见性过滤，
+                    // 并用 DB 权威数据替换 ES 反序列化结果（顺带消除索引滞后脏读）。
+                    List<Content> filtered = filterVisible(esResults, viewerId);
+                    if (filtered.isEmpty()) {
+                        Page<Content> emptyPage = new Page<>(page, pageSize);
+                        emptyPage.setTotal(0);
+                        return emptyPage;
+                    }
+                    esResults = filtered;
                     // ES 返回结果，转换为 Page 对象
                     Page<Content> resultPage = new Page<>(page, pageSize);
                     resultPage.setRecords(esResults);
@@ -457,11 +617,14 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
                         resultPage.setTotal((long) (page - 1) * pageSize + esResults.size());
                     } else {
                         // 结果数等于 pageSize，可能有更多页，用 MySQL 查准确 total
-                        long total = count(new LambdaQueryWrapper<Content>()
+                        LambdaQueryWrapper<Content> totalWrapper = new LambdaQueryWrapper<Content>()
                                 .eq(Content::getContentState, ContentState.NORMAL.getCode())
                                 .eq(Content::getSchoolId, schoolId)
                                 .and(w -> w.like(Content::getTitle, keyword)
-                                        .or().like(Content::getContentText, keyword)));
+                                        .or().like(Content::getContentText, keyword));
+                        // BUG-3: total 统计同样按可见范围过滤，与结果集口径一致
+                        applyVisibilityFilter(totalWrapper, viewerId);
+                        long total = count(totalWrapper);
                         resultPage.setTotal(total);
                     }
                     log.debug("ES搜索成功: keyword={}, results={}", keyword, esResults.size());
@@ -485,6 +648,8 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
         LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(Content::getContentState, ContentState.NORMAL.getCode())
                .eq(Content::getSchoolId, schoolId);
+        // P0-4: 可见范围过滤 — 仅自己可见的帖子不进入搜索结果
+        applyVisibilityFilter(wrapper, viewerId);
 
         if (StringUtils.hasText(keyword)) {
             wrapper.and(w -> w.like(Content::getTitle, keyword)
@@ -504,6 +669,16 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
         wrapper.eq(Content::getUserId, userId)
                .ne(Content::getContentState, ContentState.TAKEN_DOWN.getCode());
 
+        // BUG-5 修复: 主页帖子接口此前不过滤"仅自己可见"帖，任何人可翻看他人私密帖。
+        // 查看者身份以 JWT 为准（客户端参数不可信）：非本人访问仅展示公开正常帖
+        //（过滤 visibleRange!=0、FOLDED、PENDING_REVIEW）；本人访问保留原有可见范围。
+        String viewer = resolveViewerId(null);
+        boolean selfViewing = viewer != null && viewer.equals(userId);
+        if (!selfViewing) {
+            wrapper.eq(Content::getContentState, ContentState.NORMAL.getCode())
+                   .eq(Content::getVisibleRange, 0);
+        }
+
         // SVC-021/SEC-014修复: 统一 schoolId > 0 时才过滤，schoolId<=0不过滤（查自己的帖子允许跨校）
         if (schoolId > 0) {
             wrapper.eq(Content::getSchoolId, schoolId);
@@ -522,12 +697,33 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
         if (!java.util.Objects.equals(content.getUserId(), userId)) {
             throw new BusinessException(ErrorCode.CONTENT_NO_PERMISSION, "无权删除他人帖子");
         }
+        doDeleteContent(contentId, userId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteContentByModerator(String contentId, String operatorId) {
+        // BUG-8 修复: 版主删除端点先校验"调用者是板块版主"，原 deleteContent 又要求
+        // "调用者是帖主"，版主 ≠ 帖主导致该端点必然 403。此受信任重载跳过作者校验，
+        // 仅供已在上层完成版主/管理员鉴权的路径调用（operatorId 仅作审计日志）。
+        Content content = getById(contentId);
+        if (content == null) {
+            throw new BusinessException(ErrorCode.CONTENT_NOT_FOUND);
+        }
+        log.info("版主删除帖子: contentId={}, moderator={}", contentId, operatorId);
+        doDeleteContent(contentId, operatorId);
+    }
+
+    /**
+     * BUG-8: 删除帖子公共实现（状态置为已下架 + 清缓存 + ES 删除消息），不做操作人权限校验。
+     */
+    private void doDeleteContent(String contentId, String operatorId) {
         // SVC-033修复: 使用LambdaUpdateWrapper只更新目标字段，避免updateById覆盖其他字段
         update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Content>()
                 .eq(Content::getContentId, contentId)
                 .set(Content::getContentState, ContentState.TAKEN_DOWN.getCode())
                 .set(Content::getUpdateTime, LocalDateTime.now()));
-        log.info("帖子删除成功: contentId={}, userId={}", contentId, userId);
+        log.info("帖子删除成功: contentId={}, userId={}", contentId, operatorId);
 
         // Bug #138: 删除帖子时清除Redis缓存
         clearContentCache(contentId);
@@ -643,12 +839,31 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
     }
 
     @Override
+    public Page<Content> pageContents(int page, int size, Integer plateId, Integer schoolId,
+                                       String keyword, String sort, Integer state) {
+        // 管理端查询：可按状态过滤，覆盖待审核/已下架等非公开内容
+        LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<Content>()
+                .eq(state != null, Content::getContentState, state)
+                .like(keyword != null && !keyword.isEmpty(), Content::getTitle, keyword)
+                .orderByDesc(Content::getCreateTime);
+        return this.page(new Page<>(page, size), wrapper);
+    }
+
+    @Override
     public Content getContentDetail(String id) {
         // P3: 业务指标 — 帖子查看计数
         businessMetrics.incrementContentViewed();
-        Content content = getContentById(id);
+        // BUG-15: 兼容旧接口改为无副作用读取 — 不再递增阅读量。
+        // 本方法被 ES 索引同步(EsIndexConsumer)、评论通知、版主操作等内部路径复用，
+        // 原实现经 getContentById 每次调用无条件 +1 阅读量，系统性污染 readNum 统计。
+        // 阅读量递增仅保留在详情浏览入口 getContentById(contentId, userId)。
+        Content content = loadContentBase(id);
+        // P0-4: 可见范围校验 — 无查看者上下文，仅自己可见帖一律 404
+        if (content.getVisibleRange() != 0) {
+            throw new BusinessException(ErrorCode.CONTENT_NOT_FOUND);
+        }
         // P2-14: 匿名/树洞模式 — 隐藏作者身份
-        if (content != null && content.getContentType() == 2) {
+        if (content.getContentType() == 2) {
             content.setUserId("anonymous");
         }
         return content;
@@ -726,13 +941,23 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
             int likeSynced = 0;
             int collectSynced = 0;
             for (String contentId : dirtyContentIds) {
-                likeSynced += syncSingleContentLikeRecords(contentId, 0);
-                collectSynced += syncSingleContentLikeRecords(contentId, 1);
+                boolean likeOk = syncSingleContentLikeRecords(contentId, 0);
+                boolean collectOk = syncSingleContentLikeRecords(contentId, 1);
+                if (likeOk) {
+                    likeSynced++;
+                }
+                if (collectOk) {
+                    collectSynced++;
+                }
+                // BUG-10 修复: 处理成功后逐个 SREM 脏标记成员，而非整键 DELETE。
+                // 原实现在同步期间新产生的点赞/取消会重新 SADD 同一 contentId，
+                // 随整键删除一起被清掉，导致该次变更永久丢失。
+                if (likeOk && collectOk) {
+                    redisTemplate.opsForSet().remove("feige:like:dirty", contentId);
+                }
             }
-            // 清空脏标记
-            redisTemplate.delete("feige:like:dirty");
             if (likeSynced > 0 || collectSynced > 0) {
-                log.info("点赞/收藏记录同步完成(脏标记): 点赞 {} 条, 收藏 {} 条", likeSynced, collectSynced);
+                log.info("点赞/收藏记录同步完成(脏标记): 点赞 {} 帖, 收藏 {} 帖", likeSynced, collectSynced);
             }
         } catch (Exception e) {
             log.error("同步点赞/收藏记录到DB失败", e);
@@ -744,52 +969,61 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
      * 直接从 Redis Set 获取用户列表，无需 SCAN
      * @param contentId 帖子ID
      * @param recordType 记录类型: 0=点赞, 1=收藏
-     * @return 同步的记录数
+     * @return true=同步流程完成（含无需变更），false=异常未完成（保留脏标记待重试）
      */
-    private int syncSingleContentLikeRecords(String contentId, int recordType) {
+    private boolean syncSingleContentLikeRecords(String contentId, int recordType) {
         String keyPrefix = recordType == 0 ? "feige:like:content:" : "feige:collect:content:";
         String key = keyPrefix + contentId;
         try {
-            Set<String> redisUserIds = redisTemplate.opsForSet().members(key);
-            if (redisUserIds == null) {
-                redisUserIds = Collections.emptySet();
+            // BUG-10 修复: 删除 DB 记录前校验 Redis 键确实存在。
+            // 键不存在时无法区分"全部用户已取消"与"Redis 数据丢失"，
+            // 一律跳过 DB 删除并告警，避免 Redis 故障清空导致 bbs_like_record 备份被整批删除
+            //（该表的设计目的正是防止 Redis 重启后点赞数据丢失）。
+            Set<String> redisUserIds;
+            if (!Boolean.TRUE.equals(redisTemplate.hasKey(key))) {
+                log.warn("Redis点赞/收藏键不存在，跳过DB删除以保护备份数据(需人工核查): key={}", key);
+                redisUserIds = null;
+            } else {
+                redisUserIds = redisTemplate.opsForSet().members(key);
+                if (redisUserIds == null) {
+                    redisUserIds = Collections.emptySet();
+                }
             }
             // 查询 DB 中已有的记录
             List<LikeRecord> dbRecords = likeRecordMapper.selectList(
                     new LambdaQueryWrapper<LikeRecord>()
                             .eq(LikeRecord::getContentId, contentId)
                             .eq(LikeRecord::getRecordType, recordType));
-            Set<String> dbUserIds = dbRecords.stream()
-                    .map(LikeRecord::getUserId)
-                    .collect(Collectors.toSet());
-            int syncedCount = 0;
-            // 新增缺失记录
-            for (String userId : redisUserIds) {
-                if (!dbUserIds.contains(userId)) {
-                    try {
-                        LikeRecord record = new LikeRecord();
-                        record.setContentId(contentId);
-                        record.setUserId(userId);
-                        record.setRecordType(recordType);
-                        record.setCreateTime(LocalDateTime.now());
-                        likeRecordMapper.insert(record);
-                        syncedCount++;
-                    } catch (DuplicateKeyException ignored) {
-                        // 并发重复插入，忽略
+            if (redisUserIds != null) {
+                Set<String> dbUserIds = dbRecords.stream()
+                        .map(LikeRecord::getUserId)
+                        .collect(Collectors.toSet());
+                // 新增缺失记录
+                for (String userId : redisUserIds) {
+                    if (!dbUserIds.contains(userId)) {
+                        try {
+                            LikeRecord record = new LikeRecord();
+                            record.setContentId(contentId);
+                            record.setUserId(userId);
+                            record.setRecordType(recordType);
+                            record.setCreateTime(LocalDateTime.now());
+                            likeRecordMapper.insert(record);
+                        } catch (DuplicateKeyException ignored) {
+                            // 并发重复插入，忽略
+                        }
+                    }
+                }
+                // 删除多余记录（取消点赞/收藏的）
+                for (LikeRecord dbRecord : dbRecords) {
+                    if (!redisUserIds.contains(dbRecord.getUserId())) {
+                        likeRecordMapper.deleteById(dbRecord.getId());
                     }
                 }
             }
-            // 删除多余记录（取消点赞/收藏的）
-            for (LikeRecord dbRecord : dbRecords) {
-                if (!redisUserIds.contains(dbRecord.getUserId())) {
-                    likeRecordMapper.deleteById(dbRecord.getId());
-                    syncedCount++;
-                }
-            }
-            return syncedCount;
+            return true;
         } catch (Exception e) {
             log.warn("同步单个帖子点赞/收藏记录失败: contentId={}, error={}", contentId, e.getMessage());
-            return 0;
+            return false;
         }
     }
 
@@ -819,6 +1053,12 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
         int syncedCount = 0;
         for (String key : keys) {
             try {
+                // BUG-10 修复: 与脏标记路径一致，键已不存在时跳过（无法区分全部取消与 Redis 数据丢失），
+                // 不做 DB 删除，保护备份记录
+                if (!Boolean.TRUE.equals(redisTemplate.hasKey(key))) {
+                    log.warn("Redis点赞/收藏键不存在，跳过该key同步以保护备份数据: key={}", key);
+                    continue;
+                }
                 String contentId = key.substring(keyPrefix.length());
                 Set<String> redisUserIds = redisTemplate.opsForSet().members(key);
                 if (redisUserIds == null) {
@@ -880,7 +1120,9 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
         LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<Content>()
                 .eq(Content::getSchoolId, schoolId)
                 .eq(Content::getContentState, 0)
-                .like(Content::getTopicTags, tag.trim())
+                // BUG-18 修复: LIKE '%tag%' 无词边界，子串误命中（"考"命中"考研,实习"）。
+                // 改为按逗号分隔整体匹配：CONCAT(',', normalized, ',') LIKE '%,tag,%'，{0} 参数化无注入
+                .apply("CONCAT(',', REPLACE(topicTags, ' ', ''), ',') LIKE CONCAT('%,', {0}, ',%')", tag.trim())
                 .orderByDesc(Content::getCreateTime);
         return this.page(new Page<>(page, pageSize), wrapper);
     }
@@ -949,74 +1191,113 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
 
 /**
  * 获取用户收藏的帖子列表
- * SVC-C02修复: 通过 Admire 表关联查询，而非错误地按 Content.userId 查询
+ * BUG-6 修复: 收藏写入路径是 toggleCollect → Redis feige:collect:content:* → 定时同步 bbs_like_record(recordType=1)。
+ * 原实现查询 bbs_admire(isContent=2)，但全代码库无任何路径写入该组合，"我的收藏"恒为空。
+ * 改为从同一事实源 bbs_like_record 读取（表含 uk_user_content_type 唯一键与 idx_like_user_content 索引）。
  */
 @Override
 public Page<Content> getCollectList(String userId, int page, int pageSize) {
-    // 先查收藏表获取用户收藏的 contentId 列表
-    com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Admire> admireWrapper =
-            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Admire>()
-                    .eq(Admire::getUserId, userId)
-                    .eq(Admire::getIsContent, 2) // 2=收藏
-                    .eq(Admire::getIsLike, 1)
-                    .orderByDesc(Admire::getCreateTime);
-    Page<Admire> admirePage = admireService.page(new Page<>(page, pageSize), admireWrapper);
-    if (admirePage.getRecords().isEmpty()) {
+    // 先查收藏记录获取用户收藏的 contentId 列表
+    Page<LikeRecord> recordPage = likeRecordMapper.selectPage(new Page<>(page, pageSize),
+            new LambdaQueryWrapper<LikeRecord>()
+                    .eq(LikeRecord::getUserId, userId)
+                    .eq(LikeRecord::getRecordType, 1) // 1=收藏
+                    .orderByDesc(LikeRecord::getCreateTime));
+    if (recordPage.getRecords().isEmpty()) {
         return new Page<>(page, pageSize);
     }
     // 取出 contentId 列表，批量查询帖子
-    java.util.List<String> contentIds = admirePage.getRecords().stream()
-            .map(Admire::getTargetId).toList();
+    java.util.List<String> contentIds = recordPage.getRecords().stream()
+            .map(LikeRecord::getContentId).toList();
     LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<Content>()
             .in(Content::getContentId, contentIds)
             .eq(Content::getContentState, ContentState.NORMAL.getCode());
     java.util.List<Content> contents = this.list(wrapper);
-    // 按 admirePage 顺序排序
+    // 按 recordPage 顺序排序
     java.util.Map<String, Content> contentMap = contents.stream()
             .collect(java.util.stream.Collectors.toMap(Content::getContentId, c -> c, (a, b) -> a));
     java.util.List<Content> sorted = contentIds.stream()
             .map(contentMap::get)
             .filter(java.util.Objects::nonNull)
             .toList();
-    Page<Content> result = new Page<>(page, pageSize, admirePage.getTotal());
+    Page<Content> result = new Page<>(page, pageSize, recordPage.getTotal());
     result.setRecords(sorted);
     return result;
 }
 
 /**
  * 获取用户点赞的帖子列表
- * SVC-C02修复: 通过 Admire 表关联查询，而非错误地按 Content.userId 查询
+ * BUG-7 修复: 点赞写入路径是 likeContent → Redis feige:like:content:* + bbs_like_record(recordType=0)。
+ * 原实现查询 bbs_admire(isContent=1)，与写入路径互不相通（双存储脑裂），"我的点赞"恒为空。
+ * 改为从同一事实源 bbs_like_record 读取。
  */
 @Override
 public Page<Content> getLikeList(String userId, int page, int pageSize) {
-    // 先查点赞表获取用户点赞的 contentId 列表
-    com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Admire> admireWrapper =
-            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Admire>()
-                    .eq(Admire::getUserId, userId)
-                    .eq(Admire::getIsContent, 1) // 1=帖子点赞
-                    .eq(Admire::getIsLike, 1)
-                    .orderByDesc(Admire::getCreateTime);
-    Page<Admire> admirePage = admireService.page(new Page<>(page, pageSize), admireWrapper);
-    if (admirePage.getRecords().isEmpty()) {
+    // 先查点赞记录获取用户点赞的 contentId 列表
+    Page<LikeRecord> recordPage = likeRecordMapper.selectPage(new Page<>(page, pageSize),
+            new LambdaQueryWrapper<LikeRecord>()
+                    .eq(LikeRecord::getUserId, userId)
+                    .eq(LikeRecord::getRecordType, 0) // 0=点赞
+                    .orderByDesc(LikeRecord::getCreateTime));
+    if (recordPage.getRecords().isEmpty()) {
         return new Page<>(page, pageSize);
     }
     // 取出 contentId 列表，批量查询帖子
-    java.util.List<String> contentIds = admirePage.getRecords().stream()
-            .map(Admire::getTargetId).toList();
+    java.util.List<String> contentIds = recordPage.getRecords().stream()
+            .map(LikeRecord::getContentId).toList();
     LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<Content>()
             .in(Content::getContentId, contentIds)
             .eq(Content::getContentState, ContentState.NORMAL.getCode());
     java.util.List<Content> contents = this.list(wrapper);
-    // 按 admirePage 顺序排序
+    // 按 recordPage 顺序排序
     java.util.Map<String, Content> contentMap = contents.stream()
             .collect(java.util.stream.Collectors.toMap(Content::getContentId, c -> c, (a, b) -> a));
     java.util.List<Content> sorted = contentIds.stream()
             .map(contentMap::get)
             .filter(java.util.Objects::nonNull)
             .toList();
-    Page<Content> result = new Page<>(page, pageSize, admirePage.getTotal());
+    Page<Content> result = new Page<>(page, pageSize, recordPage.getTotal());
     result.setRecords(sorted);
     return result;
+}
+
+/**
+ * BUG-3/BUG-4: 按候选列表的 contentId 批量回查 DB，以 DB 为权威数据源做
+ * 可见范围/状态过滤（ES 索引不含 visibleRange，结果内字段判断恒为 false）。
+ * 返回可见帖子（DB 权威版本），保持入参顺序。
+ */
+@Override
+public java.util.List<Content> filterVisible(java.util.List<Content> candidates, String viewerUserId) {
+    if (candidates == null || candidates.isEmpty()) {
+        return java.util.List.of();
+    }
+    java.util.List<String> ids = candidates.stream()
+            .map(Content::getContentId)
+            .filter(java.util.Objects::nonNull)
+            .toList();
+    if (ids.isEmpty()) {
+        return java.util.List.of();
+    }
+    // listByIds 走 selectBatchIds，@TableLogic 自动过滤已删除行
+    java.util.Map<String, Content> dbMap = listByIds(ids).stream()
+            .collect(java.util.stream.Collectors.toMap(Content::getContentId, c -> c, (a, b) -> a));
+    java.util.List<Content> visible = new java.util.ArrayList<>(candidates.size());
+    for (Content candidate : candidates) {
+        Content db = dbMap.get(candidate.getContentId());
+        if (db == null) {
+            continue; // 已删除或不存在
+        }
+        if (db.getContentState() != ContentState.NORMAL.getCode()) {
+            continue; // 已下架/折叠/待审等非正常状态不入搜索结果
+        }
+        // P0-4: 仅自己可见的帖子仅作者本人可见
+        if (db.getVisibleRange() != 0
+                && (viewerUserId == null || !viewerUserId.equals(db.getUserId()))) {
+            continue;
+        }
+        visible.add(db);
+    }
+    return visible;
 }
 
     // ============ P1-6: 置顶/加精 ============
@@ -1136,8 +1417,11 @@ public Page<Content> getLikeList(String userId, int page, int pageSize) {
     public java.util.Map<String, Object> getTopicDetail(String tag, int schoolId) {
         // 统计该话题下的帖子数
         LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<Content>()
-                .eq(Content::getContentState, ContentState.NORMAL.getCode())
-                .like(Content::getTopicTags, tag);
+                .eq(Content::getContentState, ContentState.NORMAL.getCode());
+        // BUG-18 修复: 与 searchByTopicTag 一致，按逗号分隔标签整体匹配，避免 LIKE 子串误命中
+        if (StringUtils.hasText(tag)) {
+            wrapper.apply("CONCAT(',', REPLACE(topicTags, ' ', ''), ',') LIKE CONCAT('%,', {0}, ',%')", tag.trim());
+        }
         if (schoolId > 0) {
             wrapper.eq(Content::getSchoolId, schoolId);
         }

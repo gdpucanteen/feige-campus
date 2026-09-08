@@ -66,12 +66,28 @@ public class RewardServiceImpl extends ServiceImpl<RewardMapper, Reward> impleme
         if (content.getContentState() != 0) {
             throw new BusinessException(ErrorCode.CONTENT_ALREADY_DELETED, "帖子已删除");
         }
+        // BUG-12修复: 校验帖子归属 — 原实现接受任意contentId，任何用户可对他人帖子创建悬赏(内容注入/误导)
+        if (!java.util.Objects.equals(content.getUserId(), userId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "只能为自己的帖子创建悬赏");
+        }
+        // BUG-12修复: 查重 — 一帖一悬赏，同一contentId创建第二条记录会使getRewardByContentId的
+        // getOne命中多行抛TooManyResultsException，查询接口永久500
+        long existingRewardCount = count(new LambdaQueryWrapper<Reward>()
+                .eq(Reward::getContentId, reward.getContentId()));
+        if (existingRewardCount > 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该帖子已存在悬赏");
+        }
         reward.setId(IdUtils.generateOrderedId());
         reward.setUserId(userId);
         reward.setRewardState(0);
         reward.setCreateTime(LocalDateTime.now());
         reward.setUpdateTime(LocalDateTime.now());
-        save(reward);
+        try {
+            save(reward);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // 并发兜底: content_id唯一约束(若已建)冲突时返回友好提示
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该帖子已存在悬赏");
+        }
 
         // 更新帖子的haveReward标记 — 修复Bug#65: 使用原子UPDATE替代read-modify-write
         contentService.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Content>()
@@ -85,8 +101,11 @@ public class RewardServiceImpl extends ServiceImpl<RewardMapper, Reward> impleme
 
     @Override
     public Reward getRewardByContentId(String contentId) {
+        // BUG-12修复: getOne默认throwEx=true，存量重复数据命中多行时抛TooManyResultsException(接口500)
+        // 改为不抛异常并LIMIT 1兜底
         return getOne(new LambdaQueryWrapper<Reward>()
-                .eq(Reward::getContentId, contentId));
+                .eq(Reward::getContentId, contentId)
+                .last("LIMIT 1"), false);
     }
 
     @Override

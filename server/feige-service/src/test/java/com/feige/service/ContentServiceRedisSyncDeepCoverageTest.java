@@ -50,6 +50,8 @@ class ContentServiceRedisSyncDeepCoverageTest extends MybatisPlusTestBase {
     @Mock ContentSecurityService contentSecurityService;
     @Mock FocusService focusService;
     @Mock AdmireService admireService;
+    @Mock com.feige.service.domain.content.service.TopicService topicService;
+    @Mock com.feige.service.domain.user.service.UserService userService;
     @Mock BusinessMetrics businessMetrics;
 
     private ContentServiceImpl service;
@@ -58,10 +60,12 @@ class ContentServiceRedisSyncDeepCoverageTest extends MybatisPlusTestBase {
     void setUp() {
         service = spy(new ContentServiceImpl(redisTemplate, blockRecordService, eventPublisher,
                 esSearchService, likeRecordMapper, objectMapper, messageProducer,
-                contentSecurityService, focusService, admireService, businessMetrics));
+                contentSecurityService, focusService, admireService, topicService, userService, businessMetrics));
         ReflectionTestUtils.setField(service, "baseMapper", contentMapper);
         lenient().when(redisTemplate.opsForValue()).thenReturn(values);
         lenient().when(redisTemplate.opsForSet()).thenReturn(sets);
+        // BUG-10: 同步删除 DB 记录前校验 Redis 键存在；SCAN 到的键默认视为存在
+        lenient().when(redisTemplate.hasKey(anyString())).thenReturn(true);
     }
 
     @Test

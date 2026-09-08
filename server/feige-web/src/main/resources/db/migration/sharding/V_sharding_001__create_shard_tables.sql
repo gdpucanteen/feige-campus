@@ -57,12 +57,14 @@ CALL create_chat_shards();
 DROP PROCEDURE IF EXISTS create_chat_shards;
 
 -- ===== 4. login_record 表: 8 张分表 (feige_user.login_record_0 ~ login_record_7) =====
+-- R05待办修复: 实体真实表为 bbs_loginrecord（LoginRecord.java @TableName），
+-- 原 LIKE bbs_login_record 引用不存在的表导致分表创建失败
 DELIMITER $$
 CREATE PROCEDURE IF NOT EXISTS create_login_record_shards()
 BEGIN
     DECLARE i INT DEFAULT 0;
     WHILE i < 8 DO
-        SET @sql = CONCAT('CREATE TABLE IF NOT EXISTS feige_user.login_record_', i, ' LIKE bbs_feige.bbs_login_record');
+        SET @sql = CONCAT('CREATE TABLE IF NOT EXISTS feige_user.login_record_', i, ' LIKE bbs_feige.bbs_loginrecord');
         PREPARE stmt FROM @sql;
         EXECUTE stmt;
         DEALLOCATE PREPARE stmt;

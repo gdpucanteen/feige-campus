@@ -53,7 +53,7 @@ class PaymentCallbackConsumerCoverageTest {
         ReflectionTestUtils.setField(consumer, "idempotentService", idempotentService);
         ReflectionTestUtils.setField(consumer, "errandOrderService", errandOrderService);
         ReflectionTestUtils.setField(consumer, "walletService", walletService);
-        when(idempotentService.checkAndMark(anyString(), anyBoolean())).thenReturn(true);
+        when(idempotentService.checkAndMarkStatus(anyString(), anyBoolean())).thenReturn(MqIdempotentService.CheckResult.FIRST);
     }
 
     @Test
@@ -87,12 +87,12 @@ class PaymentCallbackConsumerCoverageTest {
 
     @Test
     void callbackHandlesMissingRecordsAndDuplicateMessagesWithoutSideEffects() throws Exception {
-        when(idempotentService.checkAndMark(anyString(), anyBoolean())).thenReturn(false);
+        when(idempotentService.checkAndMarkStatus(anyString(), anyBoolean())).thenReturn(MqIdempotentService.CheckResult.DUPLICATE);
         consumer.handlePaymentCallback(new PaymentCallbackMessage("duplicate", "PAY_SUCCESS"), channel, 11L);
         verify(channel).basicAck(11L, false);
         verifyNoInteractions(paymentService, remindService, redisTemplate);
 
-        when(idempotentService.checkAndMark(anyString(), anyBoolean())).thenReturn(true);
+        when(idempotentService.checkAndMarkStatus(anyString(), anyBoolean())).thenReturn(MqIdempotentService.CheckResult.FIRST);
         when(paymentService.getOne(any(), anyBoolean())).thenReturn(null);
         consumer.handlePaymentCallback(new PaymentCallbackMessage("missing", "TRANSFER_SUCCESS"), channel, 12L);
         consumer.handlePaymentCallback(new PaymentCallbackMessage("missing", "REFUND_SUCCESS"), channel, 13L);
@@ -103,7 +103,7 @@ class PaymentCallbackConsumerCoverageTest {
 
     @Test
     void riderCompensationRejectsInvalidStateAmountsAndClearsMarkOnFailure() throws Exception {
-        when(idempotentService.checkAndMark(anyString(), anyBoolean())).thenReturn(true);
+        when(idempotentService.checkAndMarkStatus(anyString(), anyBoolean())).thenReturn(MqIdempotentService.CheckResult.FIRST);
         when(idempotentService.checkAndMark(startsWith("rider_income_compensate:"))).thenReturn(true);
 
         when(errandOrderService.getById("not-finished")).thenReturn(

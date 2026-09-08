@@ -1,9 +1,12 @@
 package com.feige.web.controller;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.ErrorCode;
 import com.feige.service.config.WeChatProperties;
+import com.feige.service.domain.content.service.ContentSecurityService;
 import com.feige.service.domain.social.service.WeChatSubscribeService;
 import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
@@ -54,6 +57,9 @@ public class WeChatController {
     private final StringRedisTemplate redisTemplate;
     // INFRA-056修复: 注入共享 RestTemplate Bean, 不再 new RestTemplate()
     private final RestTemplate restTemplate;
+    // P0-5: 图片机审回调
+    private final ContentSecurityService contentSecurityService;
+    private final ObjectMapper objectMapper;
 
     @Operation(summary = "生成小程序码")
     @GetMapping("/wxacode")
@@ -157,5 +163,144 @@ public class WeChatController {
         }
         weChatSubscribeService.recordSubscription(userId, count);
         return CommonResult.ok();
+    }
+
+    // ============ P0-5: 微信消息推送（内容安全 mediaCheckAsync 回调） ============
+
+    /**
+     * 服务器配置验证 — 微信后台"消息推送"URL 校验（GET echostr）
+     * 注意：此接口必须匿名可访问（需在安全配置中放行 /v1/wx/push）
+     */
+    @Operation(summary = "微信消息推送验证")
+    @com.feige.web.security.PublicApi
+    @GetMapping("/push")
+    public String verifyPush(@RequestParam(required = false) String signature,
+                             @RequestParam(required = false) String timestamp,
+                             @RequestParam(required = false) String nonce,
+                             @RequestParam(required = false) String echostr) {
+        if (!verifyWxSignature(signature, timestamp, nonce)) {
+            return "fail";
+        }
+        return echostr != null ? echostr : "fail";
+    }
+
+    /**
+     * 微信消息推送回调 — 处理 wxa_media_check 事件（图片机审结果）
+     * 运维前提：小程序后台开启"消息推送"，URL 填 /v1/wx/push，Token 与 wechat.push.token 一致
+     * BUG-2(P1)修复: POST 推送此前不验签（GET 验证口有校验而 POST 无），
+     * 该端点 @PublicApi 匿名可达，攻击者可凭 trace_id（Redis 7 天有效窗口）伪造
+     * wxa_media_check 结果定向下架他人帖子/放行违规图片。
+     * 现与 GET 验证口共用 verifyWxSignature（sha1(sort(token,timestamp,nonce))），
+     * 兼容 msg_signature 与 signature 两种参数名；验签失败返回 "fail" 拒绝处理。
+     */
+    @Operation(summary = "微信消息推送回调")
+    @com.feige.web.security.PublicApi
+    @PostMapping("/push")
+    public String onPush(@RequestParam(required = false) String msgSignature,
+                         @RequestParam(required = false) String signature,
+                         @RequestParam(required = false) String timestamp,
+                         @RequestParam(required = false) String nonce,
+                         @RequestBody(required = false) String body) {
+        if (!verifyWxSignature(msgSignature != null ? msgSignature : signature, timestamp, nonce)) {
+            log.warn("微信推送POST验签失败: timestamp={}, nonce={}", timestamp, nonce);
+            return "fail";
+        }
+        if (body == null || body.isBlank()) {
+            return "success";
+        }
+        try {
+            JsonNode json = objectMapper.readTree(body);
+            String event = json.path("Event").asText(json.path("event").asText(""));
+            if ("wxa_media_check".equals(event)) {
+                String traceId = json.path("trace_id").asText("");
+                String suggest = "";
+                int label = 0;
+                JsonNode detail = json.path("detail");
+                if (detail.isArray() && detail.size() > 0) {
+                    suggest = detail.get(0).path("suggest").asText("");
+                    label = detail.get(0).path("label").asInt();
+                }
+                dispatchImageAuditResult(traceId, suggest, label);
+            }
+        } catch (Exception jsonEx) {
+            // 兼容 XML 推送格式（控制台未选 JSON 时）
+            handleXmlPush(body);
+        }
+        // 微信约定：返回 success 表示已处理，否则会重试推送
+        return "success";
+    }
+
+    private void handleXmlPush(String body) {
+        try {
+            if (body.contains("wxa_media_check")) {
+                String traceId = extractXmlTag(body, "trace_id");
+                String suggest = extractXmlTag(body, "suggest");
+                String labelStr = extractXmlTag(body, "label");
+                dispatchImageAuditResult(traceId, suggest, parseSafely(labelStr));
+            }
+        } catch (Exception e) {
+            log.error("XML推送回调处理失败: {}", e.getMessage());
+        }
+    }
+
+    private void dispatchImageAuditResult(String traceId, String suggest, int label) {
+        String contentId = resolveContentId(traceId);
+        if (contentId == null) {
+            log.warn("图片审核回调无trace映射: traceId={}", traceId);
+            return;
+        }
+        boolean passed = !"risky".equals(suggest);
+        contentSecurityService.handleImageCallback(contentId, "content", passed, suggest + (label > 0 ? ":" + label : ""));
+    }
+
+    private String resolveContentId(String traceId) {
+        if (traceId == null || traceId.isEmpty()) {
+            return null;
+        }
+        String mapping = redisTemplate.opsForValue().get("feige:audit:trace:" + traceId);
+        if (mapping == null) {
+            return null;
+        }
+        int sep = mapping.indexOf('|');
+        return sep > 0 ? mapping.substring(0, sep) : mapping;
+    }
+
+    private boolean verifyWxSignature(String signature, String timestamp, String nonce) {
+        String token = weChatProperties.getPush().getToken();
+        if (token == null || token.isEmpty() || signature == null) {
+            log.warn("微信推送Token未配置或校验参数缺失");
+            return false;
+        }
+        // SHA-1 为微信"服务器配置"签名校验协议固定算法（sha1(sort(token,timestamp,nonce))），
+        // 协议兼容性要求，不可替换为 SHA-256；此处仅用于校验微信平台请求，非密码存储场景
+        String[] parts = {token, timestamp == null ? "" : timestamp, nonce == null ? "" : nonce};
+        java.util.Arrays.sort(parts);
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-1");
+            byte[] digest = md.digest(String.join("", parts).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder();
+            for (byte b : digest) {
+                hex.append(String.format("%02x", b));
+            }
+            return hex.toString().equalsIgnoreCase(signature);
+        } catch (Exception e) {
+            log.error("微信推送签名计算失败: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    private int parseSafely(String value) {
+        try {
+            return Integer.parseInt(value);
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private String extractXmlTag(String xml, String tag) {
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("<" + tag + ">(?:<!\\[CDATA\\[)?([^<]*?)(?:\\]\\]>)?</" + tag + ">")
+                .matcher(xml);
+        return matcher.find() ? matcher.group(1) : "";
     }
 }

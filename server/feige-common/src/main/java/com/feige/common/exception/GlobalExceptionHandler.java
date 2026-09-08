@@ -63,18 +63,25 @@ public class GlobalExceptionHandler {
     /**
      * i18n: 优先使用 ErrorCode.messageKey 翻译; 若 BusinessException 未携带 ErrorCode 则降级为原始 message
      * INFRA-028修复: 未知code保留原始message，仅补充messageKey
+     * BUG-3修复: 直接使用异常自带的 ErrorCode（权威来源），不再按 code 反查 —
+     * 历史上 409 码重复定义（CONFLICT 与 CONCURRENT_UPDATE_FAILED）时，
+     * fromCode 线性扫描永远命中先声明的 CONFLICT，并发冲突文案被"资源冲突"顶替
      */
     private String resolveI18nMessage(BusinessException e) {
-        ErrorCode errorCode = ErrorCode.fromCode(e.getCode());
-        // INFRA-028修复: 未知code（fromCode回退到SYSTEM_ERROR但实际code不是500）保留原始message
+        ErrorCode errorCode = e.getErrorCode();
+        if (errorCode == null) {
+            // 防御性兜底（BusinessException 构造器保证 errorCode 非空）
+            return e.getMessage() != null ? e.getMessage() : MessageUtils.get("common.system_error_retry");
+        }
+        // INFRA-028修复保留: 未知code（errorCode 回退为 SYSTEM_ERROR 但实际 code 不是500）保留原始message
         if (errorCode == ErrorCode.SYSTEM_ERROR && e.getCode() != ErrorCode.SYSTEM_ERROR.getCode()) {
             return e.getMessage() != null ? e.getMessage() : MessageUtils.get(errorCode.getMessageKey());
         }
-        if (errorCode != ErrorCode.SYSTEM_ERROR) {
-            return MessageUtils.get(errorCode.getMessageKey());
+        if (errorCode == ErrorCode.SYSTEM_ERROR) {
+            // code=500: 保留旧语义 — 优先调用方自定义 message，其次通用重试文案
+            return e.getMessage() != null ? e.getMessage() : MessageUtils.get("common.system_error_retry");
         }
-        // 降级: 无法匹配 ErrorCode 的自定义 code，直接返回原始 message
-        return e.getMessage() != null ? e.getMessage() : MessageUtils.get("common.system_error_retry");
+        return MessageUtils.get(errorCode.getMessageKey());
     }
 
     /**
@@ -97,7 +104,8 @@ public class GlobalExceptionHandler {
         java.util.Map.entry(40001, HttpStatus.NOT_FOUND),       // ORDER_NOT_FOUND
         java.util.Map.entry(40005, HttpStatus.PAYMENT_REQUIRED),// INSUFFICIENT_BALANCE
         java.util.Map.entry(50001, HttpStatus.NOT_FOUND),       // ERRAND_NOT_FOUND
-        java.util.Map.entry(50003, HttpStatus.FORBIDDEN)        // ERRAND_NO_PERMISSION
+        java.util.Map.entry(50003, HttpStatus.FORBIDDEN),       // ERRAND_NO_PERMISSION
+        java.util.Map.entry(40901, HttpStatus.CONFLICT)         // CONCURRENT_UPDATE_FAILED (BUG-3: 原409去重后保持HTTP 409)
     );
 
     /**

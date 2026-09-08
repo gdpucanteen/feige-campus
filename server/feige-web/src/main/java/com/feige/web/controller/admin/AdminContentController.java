@@ -1,6 +1,7 @@
 package com.feige.web.controller.admin;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.feige.common.enums.ContentState;
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.PageResult;
 import com.feige.service.domain.content.entity.Content;
@@ -32,8 +33,8 @@ public class AdminContentController {
             @RequestParam(defaultValue = "10") int pageSize,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) Integer state) {
-        // 管理后台可以查看所有状态的帖子
-        Page<Content> p = contentService.pageContents(page, pageSize, null, null, keyword, "createTime");
+        // 管理后台可以查看所有状态的帖子；传入 state 时按状态过滤（如审核页查待审核）
+        Page<Content> p = contentService.pageContents(page, pageSize, null, null, keyword, "createTime", state);
         return CommonResult.ok(PageResult.from(p));
     }
 
@@ -44,7 +45,10 @@ public class AdminContentController {
             @PathVariable String contentId,
             @RequestParam int state) {
         // 修复Bug#45: Admin端也应校验state合法值
-        if (state != 0 && state != 1 && state != 2 && state != 3) {
+        if (state != ContentState.NORMAL.getCode()
+                && state != ContentState.FOLDED.getCode()
+                && state != ContentState.PENDING_REVIEW.getCode()
+                && state != ContentState.TAKEN_DOWN.getCode()) {
             throw new com.feige.common.exception.BusinessException(
                     com.feige.common.result.ErrorCode.VALIDATION_ERROR, "非法的帖子状态值");
         }

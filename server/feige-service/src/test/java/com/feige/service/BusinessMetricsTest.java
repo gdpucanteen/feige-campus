@@ -82,6 +82,9 @@ class BusinessMetricsTest {
         MeterRegistry registry = new SimpleMeterRegistry();
         BusinessMetrics metrics = new BusinessMetrics(registry);
 
+        // BUG-3 修复后语义: 带维度标签的便捷方法不依赖 init()，可自注册；
+        // 无标签指标仍走 null 保护分支（未 init 时不注册）。
+        // 这里仅验证未初始化时调用所有便捷方法均不抛异常。
         metrics.incrementContentPublished("article");
         metrics.incrementContentDeleted();
         metrics.incrementContentLiked();
@@ -100,7 +103,8 @@ class BusinessMetricsTest {
         metrics.incrementEventFailed("event");
         metrics.stopPublishTimer(null, "article");
 
-        assertEquals(0, registry.getMeters().size());
+        // 无标签指标未 init 时不注册；带维度指标自注册共 6 个序列
+        assertEquals(6, registry.getMeters().size());
     }
 
     private static double counter(MeterRegistry registry, String name, String... tags) {

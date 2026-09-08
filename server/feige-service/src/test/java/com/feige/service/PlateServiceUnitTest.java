@@ -48,13 +48,15 @@ class PlateServiceUnitTest extends MybatisPlusTestBase {
     @Mock private PlateMapper plateMapper;
     @Mock private StringRedisTemplate redisTemplate;
     @Mock private SetOperations<String, String> setOperations;
+    @Mock private com.feige.service.domain.content.mapper.UserPlateMapper userPlateMapper;
 
     private PlateServiceImpl plateService;
 
     @BeforeEach
     void setUp() {
         // 手动构造确保redisTemplate正确注入，使用spy以便stub update方法
-        plateService = spy(new PlateServiceImpl(redisTemplate));
+        // 收尾修复(r02 BUG-16): PlateServiceImpl 新增 UserPlateMapper 依赖（关注关系落库）
+        plateService = spy(new PlateServiceImpl(redisTemplate, userPlateMapper));
         ReflectionTestUtils.setField(plateService, "baseMapper", plateMapper);
         lenient().when(redisTemplate.opsForSet()).thenReturn(setOperations);
         // selectOne 和 list 内部调用 selectList (default 方法 fallback)
@@ -218,6 +220,8 @@ class PlateServiceUnitTest extends MybatisPlusTestBase {
             assertTrue(result); // 返回true表示已加入
             verify(setOperations).add(joinKey, "user001");
             verify(redisTemplate).expire(eq(joinKey), eq(30L), eq(TimeUnit.DAYS));
+            // 收尾修复(r02 BUG-16): 关注关系落库 bbs_userplate
+            verify(userPlateMapper).insert(any(com.feige.service.domain.content.entity.UserPlate.class));
         }
 
         @Test
@@ -233,6 +237,24 @@ class PlateServiceUnitTest extends MybatisPlusTestBase {
             verify(setOperations).remove(joinKey, "user001");
             // 退出时不应设置TTL
             verify(redisTemplate, never()).expire(eq(joinKey), anyLong(), any(TimeUnit.class));
+            // 收尾修复(r02 BUG-16): 同步删除 bbs_userplate 关注关系行
+            verify(userPlateMapper).delete(any());
+        }
+
+        @Test
+        @DisplayName("加入时DB已存在关注关系(唯一键冲突)→幂等视为已加入且不累加userNum")
+        void join_duplicateKey_idempotentJoined() {
+            String joinKey = "feige:plate:join:plate001";
+            when(setOperations.remove(joinKey, "user001")).thenReturn(0L);
+            when(setOperations.add(joinKey, "user001")).thenReturn(1L);
+            when(userPlateMapper.insert(any(com.feige.service.domain.content.entity.UserPlate.class)))
+                    .thenThrow(new org.springframework.dao.DuplicateKeyException("uk_userplate_user_plate"));
+
+            boolean result = plateService.toggleJoin("plate001", "user001");
+
+            assertTrue(result);
+            // 幂等拦截后不再累加 userNum
+            verify(plateService, never()).update(any(Wrapper.class));
         }
 
         @Test
@@ -280,34 +302,94 @@ class PlateServiceUnitTest extends MybatisPlusTestBase {
     // ==================== isJoin ====================
 
     @Nested
-    @DisplayName("isJoin 检查是否已加入")
+    @DisplayName("isJoin 检查是否已加入(以DB为准, Redis降级)")
     class IsJoinTests {
 
         @Test
-        @DisplayName("已加入返回true")
-        void isMember_returnsTrue() {
-            String joinKey = "feige:plate:join:plate001";
-            when(setOperations.isMember(joinKey, "user001")).thenReturn(true);
+        @DisplayName("DB已关注返回true并回填Redis缓存")
+        void dbJoined_returnsTrue() {
+            when(userPlateMapper.selectCount(any())).thenReturn(1L);
+
+            assertTrue(plateService.isJoin("plate001", "user001"));
+            verify(setOperations).add("feige:plate:join:plate001", "user001");
+        }
+
+        @Test
+        @DisplayName("DB未关注返回false")
+        void dbNotJoined_returnsFalse() {
+            when(userPlateMapper.selectCount(any())).thenReturn(0L);
+
+            assertFalse(plateService.isJoin("plate001", "user001"));
+        }
+
+        @Test
+        @DisplayName("DB count为null时安全处理为false")
+        void nullCount_returnsFalse() {
+            when(userPlateMapper.selectCount(any())).thenReturn(null);
+
+            assertFalse(plateService.isJoin("plate001", "user001"));
+        }
+
+        @Test
+        @DisplayName("DB异常时降级回Redis缓存判定")
+        void dbError_fallbackToRedis() {
+            when(userPlateMapper.selectCount(any())).thenThrow(new RuntimeException("db down"));
+            when(setOperations.isMember("feige:plate:join:plate001", "user001")).thenReturn(true);
 
             assertTrue(plateService.isJoin("plate001", "user001"));
         }
 
         @Test
-        @DisplayName("未加入返回false")
-        void notMember_returnsFalse() {
-            String joinKey = "feige:plate:join:plate001";
-            when(setOperations.isMember(joinKey, "user001")).thenReturn(false);
+        @DisplayName("DB与Redis均异常时安全返回false")
+        void dbAndRedisError_returnsFalse() {
+            when(userPlateMapper.selectCount(any())).thenThrow(new RuntimeException("db down"));
+            when(setOperations.isMember(anyString(), anyString())).thenThrow(new RuntimeException("redis down"));
 
             assertFalse(plateService.isJoin("plate001", "user001"));
         }
 
         @Test
-        @DisplayName("Redis返回null时安全处理为false")
-        void nullResult_returnsFalse() {
-            String joinKey = "feige:plate:join:plate001";
-            when(setOperations.isMember(joinKey, "user001")).thenReturn(null);
+        @DisplayName("参数为空直接返回false")
+        void blankParams_returnsFalse() {
+            assertFalse(plateService.isJoin(null, "user001"));
+            assertFalse(plateService.isJoin("plate001", null));
+            assertFalse(plateService.isJoin("", ""));
+        }
+    }
 
-            assertFalse(plateService.isJoin("plate001", "user001"));
+    // ==================== getJoinedPlateIds ====================
+
+    @Nested
+    @DisplayName("getJoinedPlateIds 批量查询用户关注板块")
+    class GetJoinedPlateIdsTests {
+
+        @Test
+        @DisplayName("返回用户已关注的板块ID集合")
+        void returnsJoinedPlateIds() {
+            com.feige.service.domain.content.entity.UserPlate up1 =
+                    new com.feige.service.domain.content.entity.UserPlate().setPlateId("p1");
+            com.feige.service.domain.content.entity.UserPlate up2 =
+                    new com.feige.service.domain.content.entity.UserPlate().setPlateId("p2");
+            when(userPlateMapper.selectList(any())).thenReturn(List.of(up1, up2));
+
+            var result = plateService.getJoinedPlateIds("user001", List.of("p1", "p2", "p3"));
+
+            assertEquals(java.util.Set.of("p1", "p2"), result);
+        }
+
+        @Test
+        @DisplayName("userId为空或板块列表为空时返回空集合")
+        void emptyParams_returnsEmpty() {
+            assertTrue(plateService.getJoinedPlateIds(null, List.of("p1")).isEmpty());
+            assertTrue(plateService.getJoinedPlateIds("user001", java.util.Collections.emptyList()).isEmpty());
+        }
+
+        @Test
+        @DisplayName("DB异常时降级返回空集合")
+        void dbError_returnsEmpty() {
+            when(userPlateMapper.selectList(any())).thenThrow(new RuntimeException("db down"));
+
+            assertTrue(plateService.getJoinedPlateIds("user001", List.of("p1")).isEmpty());
         }
     }
 

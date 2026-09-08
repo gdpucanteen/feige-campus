@@ -98,6 +98,10 @@ public class RatingServiceImpl extends ServiceImpl<RatingCategoryMapper, RatingC
      */
     @Override
     public Page<RatingObject> getObjectListPage(Integer schoolId, Long categoryId, String keyword, int page, int pageSize) {
+        // R07-BUG-8修复: 该公开/登录分页接口遗漏上限（同 getRatingListPage/searchByCourseOrTeacherPage 补齐），
+        // page/pageSize 原样透传可被超大 pageSize 放大查询
+        if (pageSize > 100) pageSize = 100;
+        if (page < 1) page = 1;
         LambdaQueryWrapper<RatingObject> wrapper = new LambdaQueryWrapper<RatingObject>()
                 .eq(RatingObject::getSchoolId, schoolId)
                 .eq(RatingObject::getStatus, 1);

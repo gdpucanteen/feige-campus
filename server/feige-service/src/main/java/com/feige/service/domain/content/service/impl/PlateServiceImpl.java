@@ -7,23 +7,34 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import com.feige.service.domain.content.entity.Plate;
+import com.feige.service.domain.content.entity.UserPlate;
 import com.feige.service.domain.content.mapper.PlateMapper;
+import com.feige.service.domain.content.mapper.UserPlateMapper;
 import com.feige.service.domain.content.service.PlateService;
 import com.feige.common.utils.IdUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 板块服务实现
+ * <p>
+ * 收尾修复(r02 BUG-16): 板块关注关系从 Redis-only 落库到 bbs_userplate
+ * （V32 迁移建表, uk(user_id, plate_id)）。Redis Set 保留为缓存并继续承担
+ * toggle 的原子判定，DB 为关注状态的最终事实来源（isJoin 以 DB 为准，
+ * Redis 异常时降级回源缓存）。
  */
 @Slf4j
 @Service
@@ -31,6 +42,7 @@ import java.util.List;
 public class PlateServiceImpl extends ServiceImpl<PlateMapper, Plate> implements PlateService {
 
     private final StringRedisTemplate redisTemplate;
+    private final UserPlateMapper userPlateMapper;
 
     @Override
     @CacheEvict(value = "plateList", allEntries = true)
@@ -103,6 +115,17 @@ public class PlateServiceImpl extends ServiceImpl<PlateMapper, Plate> implements
                 redisTemplate.opsForSet().add(joinKey, userId);
                 throw new BusinessException(ErrorCode.SYSTEM_ERROR, "退出板块失败");
             }
+            // r02 BUG-16修复: 同步删除DB关注关系(bbs_userplate)，失败回滚Redis保持一致
+            try {
+                userPlateMapper.delete(new LambdaQueryWrapper<UserPlate>()
+                        .eq(UserPlate::getUserId, userId)
+                        .eq(UserPlate::getPlateId, plateId));
+            } catch (Exception e) {
+                log.error("板块关注关系删除失败(已回滚Redis): plateId={}, userId={}, error={}",
+                        plateId, userId, e.getMessage(), e);
+                redisTemplate.opsForSet().add(joinKey, userId);
+                throw new BusinessException(ErrorCode.SYSTEM_ERROR, "退出板块失败");
+            }
             // Bug #149修复: 清除板块缓存，防止列表中userNum过期
             clearPlateCache(plateId);
             return false;
@@ -114,19 +137,49 @@ public class PlateServiceImpl extends ServiceImpl<PlateMapper, Plate> implements
                 // 并发情况下另一个请求已先加入，直接返回已加入
                 return true;
             }
+            // r02 BUG-16修复: 关注关系落库 bbs_userplate（uk(user_id, plate_id)幂等）
+            Plate plate = getById(plateId);
+            try {
+                userPlateMapper.insert(new UserPlate()
+                        .setUserId(userId)
+                        .setPlateId(plateId)
+                        .setSchoolId(plate != null ? plate.getSchoolId() : null));
+            } catch (DuplicateKeyException e) {
+                // DB已存在关注关系（如Redis缓存丢失后重新SADD成功）— 幂等视为已加入，
+                // 不再累加userNum，防止计数虚高
+                log.warn("板块关注关系已存在(DB幂等拦截): plateId={}, userId={}", plateId, userId);
+                return true;
+            } catch (Exception e) {
+                log.error("板块关注关系写入失败(已回滚Redis): plateId={}, userId={}, error={}",
+                        plateId, userId, e.getMessage(), e);
+                redisTemplate.opsForSet().remove(joinKey, userId);
+                throw new BusinessException(ErrorCode.SYSTEM_ERROR, "加入板块失败");
+            }
             boolean dbUpdated = update(new LambdaUpdateWrapper<Plate>()
                     .eq(Plate::getPlateId, plateId)
                     .setSql("userNum = userNum + 1"));
             if (!dbUpdated) {
-                // DB更新失败，回滚Redis操作
+                // DB更新失败，回滚Redis操作与关注关系行
                 redisTemplate.opsForSet().remove(joinKey, userId);
+                deleteUserPlateQuietly(plateId, userId);
                 throw new BusinessException(ErrorCode.SYSTEM_ERROR, "加入板块失败");
             }
-            // Bug#69修复: 为Redis Set设置TTL(30天)
+            // Bug#69修复: 为Redis Set设置TTL(30天) — 现降级为缓存语义，DB为最终事实
             redisTemplate.expire(joinKey, 30, java.util.concurrent.TimeUnit.DAYS);
             // Bug #149修复: 清除板块缓存
             clearPlateCache(plateId);
             return true;
+        }
+    }
+
+    /** 尽力删除关注关系行（userNum 更新失败回滚用），失败仅记日志（外层异常触发事务回滚兜底） */
+    private void deleteUserPlateQuietly(String plateId, String userId) {
+        try {
+            userPlateMapper.delete(new LambdaQueryWrapper<UserPlate>()
+                    .eq(UserPlate::getUserId, userId)
+                    .eq(UserPlate::getPlateId, plateId));
+        } catch (Exception e) {
+            log.warn("回滚板块关注关系行失败: plateId={}, userId={}, error={}", plateId, userId, e.getMessage());
         }
     }
 
@@ -143,8 +196,55 @@ public class PlateServiceImpl extends ServiceImpl<PlateMapper, Plate> implements
 
     @Override
     public boolean isJoin(String plateId, String userId) {
-        String joinKey = "feige:plate:join:" + plateId;
-        return Boolean.TRUE.equals(redisTemplate.opsForSet().isMember(joinKey, userId));
+        if (!StringUtils.hasText(plateId) || !StringUtils.hasText(userId)) {
+            return false;
+        }
+        // r02 BUG-16修复: 关注关系以 DB(bbs_userplate) 为准，Redis Set 降级为缓存
+        try {
+            Long count = userPlateMapper.selectCount(new LambdaQueryWrapper<UserPlate>()
+                    .eq(UserPlate::getUserId, userId)
+                    .eq(UserPlate::getPlateId, plateId));
+            boolean joined = count != null && count > 0;
+            if (joined) {
+                // 缓存回填 + 滑动续期(30天)，保持原缓存语义
+                String joinKey = "feige:plate:join:" + plateId;
+                try {
+                    redisTemplate.opsForSet().add(joinKey, userId);
+                    redisTemplate.expire(joinKey, 30, java.util.concurrent.TimeUnit.DAYS);
+                } catch (Exception cacheEx) {
+                    log.debug("板块关注缓存回填失败(不影响结果): plateId={}, error={}", plateId, cacheEx.getMessage());
+                }
+            }
+            return joined;
+        } catch (Exception e) {
+            // DB 异常时降级回 Redis 缓存判定（原行为），仍失败则视为未关注，不抛 500
+            log.warn("板块关注状态DB查询失败，降级回Redis: plateId={}, userId={}, error={}",
+                    plateId, userId, e.getMessage());
+            try {
+                String joinKey = "feige:plate:join:" + plateId;
+                return Boolean.TRUE.equals(redisTemplate.opsForSet().isMember(joinKey, userId));
+            } catch (Exception cacheEx) {
+                log.warn("板块关注状态缓存降级查询也失败: plateId={}, userId={}, error={}",
+                        plateId, userId, cacheEx.getMessage());
+                return false;
+            }
+        }
+    }
+
+    @Override
+    public Set<String> getJoinedPlateIds(String userId, java.util.Collection<String> plateIds) {
+        if (!StringUtils.hasText(userId) || plateIds == null || plateIds.isEmpty()) {
+            return Collections.emptySet();
+        }
+        try {
+            List<UserPlate> rows = userPlateMapper.selectList(new LambdaQueryWrapper<UserPlate>()
+                    .eq(UserPlate::getUserId, userId)
+                    .in(UserPlate::getPlateId, plateIds));
+            return rows.stream().map(UserPlate::getPlateId).collect(Collectors.toSet());
+        } catch (Exception e) {
+            log.warn("批量查询用户关注板块失败(降级为全部未关注): userId={}, error={}", userId, e.getMessage());
+            return Collections.emptySet();
+        }
     }
 
     @Override

@@ -82,13 +82,25 @@ spring:
     virtual-host: /
     # 连接超时
     connection-timeout: 10000
-    # 消费者预取数量
+    # R10-BUG-12修复: 启用 publisher confirm/return，
+    # RabbitMQConfig 中 RabbitTemplate 的 ConfirmCallback/ReturnsCallback 随之生效，
+    # broker 侧丢消息(未入 Exchange / 路由失败)不再是静默丢失
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+    # 注意: 下方 listener.simple 为 Boot 自动配置默认值 — 项目在 RabbitMQConfig 中
+    # 自定义了 rabbitListenerContainerFactory(全局 MANUAL ACK) 接管后，
+    # 本节 prefetch/acknowledge-mode/retry/concurrency 对实际容器**不生效**
+    #（自定义工厂未配置重试拦截器，实际语义为"一次失败即进死信、无重试"）。
+    # 保留仅作为文档参考，勿按此节调整行为。
     listener:
       simple:
         prefetch: 10
-        # BUG-P2-51修复: 从 auto 改为 manual，与消费者手动 ACK 代码一致
+        # 历史配置: 曾从 auto 改为 manual，与消费者手动 ACK 代码一致
+        # （现由自定义 rabbitListenerContainerFactory 接管生效）
         acknowledge-mode: manual
-        # 消费失败重试: 最多 3 次，间隔 1s
+        # 消费失败重试: 最多 3 次，间隔 1s（自定义工厂接管后此重试配置不生效）
         retry:
           enabled: true
           max-attempts: 3
@@ -205,9 +217,12 @@ aliyun:
 
 # BUG-P2-49修复: 支付回调 IP 白名单（生产环境必须配置，逗号分隔）
 # 参考微信支付文档的回调 IP 段
+# R10-BUG-4修复: 键名与 PaymentCallbackIpFilter 读取的 payment.callback.allowed-ips 对齐 —
+# 原键 ip-whitelist 与代码互不相通，白名单在所有环境静默失效（prod 且为空时甚至无法启动）。
+# 环境变量 PAYMENT_CALLBACK_IP_WHITELIST 保持不变，运维无感。
 payment:
   callback:
-    ip-whitelist: ${PAYMENT_CALLBACK_IP_WHITELIST:}
+    allowed-ips: ${PAYMENT_CALLBACK_IP_WHITELIST:}
 
 # 微信小程序配置
 wechat:

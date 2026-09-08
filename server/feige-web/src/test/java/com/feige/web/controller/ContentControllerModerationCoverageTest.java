@@ -94,6 +94,9 @@ class ContentControllerModerationCoverageTest {
         assertThrows(BusinessException.class, () -> controller.moderateDelete("c1", request));
         when(plateModeratorService.canManageContent("moderator", content)).thenReturn(true);
         assertEquals(200, controller.moderateDelete("c1", request).getCode());
+        // 收尾9修复: 版主删除应走 deleteContentByModerator（跳过帖主校验），而非 deleteContent
+        verify(contentService).deleteContentByModerator("c1", "moderator");
+        verify(contentService, never()).deleteContent("c1", "moderator");
         controller.moderateToggleTop("c1", true, request);
         controller.moderateToggleTop("c1", false, request);
         controller.moderateToggleSpecial("c1", true, request);

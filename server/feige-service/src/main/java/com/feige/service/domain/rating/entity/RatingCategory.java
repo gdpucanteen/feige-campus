@@ -7,7 +7,7 @@ import java.io.Serializable;
 import java.time.LocalDateTime;
 
 /**
- * 评分分类实体 ??对齐原始 bbs_rating_category ??
+ * 评分分类实体 — 对齐原始 bbs_rating_category 表（R07-BUG-9体检: 原注释字符损坏已修复）
  */
 @Data
 @Accessors(chain = true)

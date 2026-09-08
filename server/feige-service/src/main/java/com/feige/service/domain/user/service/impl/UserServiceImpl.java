@@ -9,12 +9,14 @@ import com.feige.common.result.ErrorCode;
 import com.feige.common.security.JwtUtils;
 import com.feige.common.security.RsaUtils;
 import com.feige.common.security.SecurityUtils;
+import com.feige.common.utils.ClientIpUtils;
 import com.feige.common.utils.IdUtils;
 import com.feige.service.domain.user.entity.School;
 import com.feige.service.config.SchoolEncryptConfig;
 import com.feige.service.domain.user.entity.User;
 import com.feige.service.domain.user.mapper.SchoolMapper;
 import com.feige.service.domain.user.mapper.UserMapper;
+import com.feige.service.domain.user.service.LoginRecordService;
 import com.feige.service.domain.user.service.SmsService;
 import com.feige.service.domain.user.service.UserLevelService;
 import com.feige.service.domain.user.service.UserService;
@@ -61,6 +63,12 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     private final SmsService smsService;
     private final UserLevelService userLevelService; // P2-11: 用户等级初始化
     private final com.feige.service.config.BusinessMetrics businessMetrics; // P3: 业务指标埋点
+
+    // BUG-4修复: 登录记录写入端 — 原全链路无任何 insert，bbs_loginrecord 永远为空，
+    // 连续登录奖励(getConsecutiveLoginDays/isFirstLoginToday)永久失效。
+    // required=false: 保持可选依赖（避免影响既有构造与测试上下文）
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private LoginRecordService loginRecordService;
 
     @Value("${phone.hmac-secret}")
     private String phoneHmacSecret;
@@ -159,6 +167,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         // PM-001: 新用户 schoolId=0 时返回特殊状态，前端引导选学校
         boolean needSelectSchool = userSchoolId == 0;
 
+        // BUG-4修复: 微信登录成功后写入登录记录（loginType: 1=微信）
+        recordLoginRecord(user.getUserId(), 1);
+
         // P3: 业务指标 — 微信登录成功计数
         businessMetrics.incrementUserLogin("wechat", true);
         return new LoginResult(accessToken, refreshToken, user, needSelectSchool);
@@ -176,24 +187,26 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         }
 
         // 2. 限频：同一手机号60秒内只能发一次，同一IP每小时最多10次
+        // BUG-8修复: 原实现 get→判断→写回 非原子，并发请求可同时通过检查，且每次请求重置IP键TTL。
+        // 改为原子原语：手机号60秒限频用 SET NX EX，IP限频用 INCR 返回值判断（仅首个请求设置TTL）。
         String phoneHash = RsaUtils.hmacSha256(phone, phoneHmacSecret);
         String codeKey = CommonConstants.VERIFY_CODE_KEY + phoneHash;
         String ipKey = CommonConstants.RATE_LIMIT_KEY + "sms:ip:" + clientIp;
 
-        // 检查手机号限频
-        String existingCode = redisTemplate.opsForValue().get(codeKey);
-        if (existingCode != null) {
-            Long ttl = redisTemplate.getExpire(codeKey);
-            if (ttl != null && ttl > 240) { // 剩余>4分钟说明刚发过
-                throw new BusinessException(ErrorCode.CODE_SEND_TOO_FREQUENTLY, "验证码已发送，请60秒后重试");
-            }
+        // IP限频: 先 increment 后比较（INCR 原子），首次请求（返回1）才设置1小时过期
+        Long ipCount = redisTemplate.opsForValue().increment(ipKey);
+        if (ipCount != null && ipCount > 10) {
+            throw new BusinessException(ErrorCode.CODE_SEND_TOO_FREQUENTLY, "请求过于频繁，请稍后再试");
+        }
+        if (ipCount != null && ipCount == 1) {
+            redisTemplate.expire(ipKey, Duration.ofHours(1));
         }
 
-        // 检查IP限频
-        String ipCountStr = redisTemplate.opsForValue().get(ipKey);
-        int ipCount = safeParseInt(ipCountStr, 0);
-        if (ipCount >= 10) {
-            throw new BusinessException(ErrorCode.CODE_SEND_TOO_FREQUENTLY, "请求过于频繁，请稍后再试");
+        // 手机号限频: SET NX EX 原子占位，60秒内第二个请求直接拒绝
+        String phoneFreqKey = CommonConstants.RATE_LIMIT_KEY + "sms:phone:" + phoneHash;
+        Boolean firstIn60s = redisTemplate.opsForValue().setIfAbsent(phoneFreqKey, "1", Duration.ofSeconds(60));
+        if (!Boolean.TRUE.equals(firstIn60s)) {
+            throw new BusinessException(ErrorCode.CODE_SEND_TOO_FREQUENTLY, "验证码已发送，请60秒后重试");
         }
 
         // 3. 生成6位验证码 — SVC-035: 使用 static final SecureRandom 保证安全随机性且避免重复创建
@@ -201,11 +214,6 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
 
         // 4. 存入Redis，5分钟过期
         redisTemplate.opsForValue().set(codeKey, code, Duration.ofMinutes(5));
-
-        // 5. IP限频计数+1，1小时过期
-        // SVC-013: increment 后始终设置 expire（不检查 ipCount == 0），防止永不过期
-        redisTemplate.opsForValue().increment(ipKey);
-        redisTemplate.expire(ipKey, Duration.ofHours(1));
 
         // 6. 发送验证码
         // INFRA-051: 接入阿里云 SMS 服务，不再仅日志输出
@@ -309,6 +317,9 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         // PM-001: 新用户 schoolId=0 时返回特殊状态，前端引导选学校
         boolean needSelectSchool = userSchoolId == 0;
 
+        // BUG-4修复: 手机号登录成功后写入登录记录（loginType: 2=手机号）
+        recordLoginRecord(user.getUserId(), 2);
+
         // P3: 业务指标 — 手机号登录成功计数
         businessMetrics.incrementUserLogin("phone", true);
         return new LoginResult(accessToken, refreshToken, user, needSelectSchool);
@@ -329,7 +340,22 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
 
         // 修复 Sec-M1: 刷新Token时从DB查询用户角色，防止管理员角色丢失
         User user = getById(userId);
-        long userSchoolId = user != null && user.getSchoolId() != null ? user.getSchoolId() : 0;
+        // BUG-9修复: 刷新时校验用户状态 — 用户不存在/封禁(2)/注销冷静期(3)/已注销(4)一律拒绝，
+        // 并吊销其 refreshToken，防止封禁/注销后凭存量 refreshToken 继续换发新 token。
+        if (user == null) {
+            redisTemplate.delete(CommonConstants.REFRESH_TOKEN_KEY + userId);
+            throw new BusinessException(ErrorCode.REFRESH_TOKEN_INVALID);
+        }
+        int userState = user.getUserState() != null ? user.getUserState() : 0;
+        if (userState == 2) {
+            redisTemplate.delete(CommonConstants.REFRESH_TOKEN_KEY + userId);
+            throw new BusinessException(ErrorCode.USER_BANNED);
+        }
+        if (userState == 3 || userState == 4) {
+            redisTemplate.delete(CommonConstants.REFRESH_TOKEN_KEY + userId);
+            throw new BusinessException(ErrorCode.USER_BANNED, "该账号已注销");
+        }
+        long userSchoolId = user.getSchoolId() != null ? user.getSchoolId() : 0;
         // T2.9: 统一使用 resolveRole 从用户实体读取真实角色，删除内联硬编码
         String role = resolveRole(user);
         String newAccessToken = jwtUtils.generateAccessToken(userId, role, userSchoolId);
@@ -549,6 +575,30 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         return openId.substring(0, 4) + "****" + openId.substring(openId.length() - 4);
     }
 
+    /**
+     * BUG-4修复: 登录成功后写入登录记录（loginType: 1=微信 2=手机号 3=管理员）。
+     * <p>IP 使用项目统一的代理感知 ClientIpUtils 从当前请求上下文解析，
+     * 任何失败都不能阻断登录主流程。
+     */
+    private void recordLoginRecord(String userId, int loginType) {
+        if (loginRecordService == null) {
+            return;
+        }
+        try {
+            String loginIp = null;
+            String deviceInfo = null;
+            org.springframework.web.context.request.RequestAttributes attrs =
+                    org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+            if (attrs instanceof org.springframework.web.context.request.ServletRequestAttributes servletAttrs) {
+                loginIp = ClientIpUtils.getClientIp(servletAttrs.getRequest());
+                deviceInfo = servletAttrs.getRequest().getHeader("User-Agent");
+            }
+            loginRecordService.recordLogin(userId, loginType, loginIp, deviceInfo);
+        } catch (Exception e) {
+            log.warn("写入登录记录失败: userId={}, loginType={}, error={}", userId, loginType, e.getMessage());
+        }
+    }
+
     /** T2.4: 注销冷静期天数 */
     private static final int ACCOUNT_DELETION_COOLING_PERIOD_DAYS = 15;
 
@@ -572,26 +622,31 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "用户已注销或正在注销中");
         }
 
-        // 立即匿名化所有 PII 字段 — 不留原值
-        user.setNickName("已注销用户");
-        user.setHeadimgUrl(null);
-        user.setPhone(null);
-        user.setPhoneHash(null);
-        user.setPassword(null);
-        user.setEmail(null);
-        user.setIdCardUrl(null);
-        user.setStuNum(null);
-        user.setOpenId(null);
-        user.setUnionId(null);
-        user.setCity(null);
-        user.setIntroduction(null);
-        user.setLastIp(null);
-        user.setInviter(null);
-        // 状态置为 3 = 注销冷静期
-        user.setUserState(3);
-        user.setUpdateTime(LocalDateTime.now());
+        // BUG-7修复: 在置空前先读出 openId，用于注销后清理 wechat:session:{openId} 缓存
+        String openId = user.getOpenId();
 
-        updateById(user);
+        // BUG-1修复: MyBatis-Plus updateById 默认 NOT_NULL 更新策略会跳过 null 字段，
+        // 原先 setXxx(null) + updateById 对数据库一个都不生效（假注销，PII 全部残留）。
+        // 改用 LambdaUpdateWrapper.set(column, null) 显式生成 `col = NULL`，不受字段更新策略影响。
+        update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
+                .eq(User::getUserId, userId)
+                .set(User::getNickName, "已注销用户")
+                .set(User::getHeadimgUrl, null)
+                .set(User::getPhone, null)
+                .set(User::getPhoneHash, null)
+                .set(User::getPassword, null)
+                .set(User::getEmail, null)
+                .set(User::getIdCardUrl, null)
+                .set(User::getStuNum, null)
+                .set(User::getOpenId, null)
+                .set(User::getUnionId, null)
+                .set(User::getCity, null)
+                .set(User::getIntroduction, null)
+                .set(User::getLastIp, null)
+                .set(User::getInviter, null)
+                // 状态置为 3 = 注销冷静期
+                .set(User::getUserState, 3)
+                .set(User::getUpdateTime, LocalDateTime.now()));
         log.info("用户注销申请已提交，进入冷静期: userId={}", userId);
 
         // Bug #94/#169: 注销后立即清除用户公开信息缓存
@@ -609,9 +664,10 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         }
 
         // Bug #168补充: 清除session_key缓存
-        if (user.getOpenId() != null) {
+        // BUG-7修复: 使用置空前保留的局部变量 openId（原实现先置空再判空，条件恒为 false，缓存永不清理）
+        if (openId != null) {
             try {
-                redisTemplate.delete("wechat:session:" + user.getOpenId());
+                redisTemplate.delete("wechat:session:" + openId);
             } catch (Exception e) {
                 log.warn("清除session_key缓存失败: userId={}, error={}", userId, e.getMessage());
             }

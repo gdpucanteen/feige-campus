@@ -93,40 +93,53 @@ spring:
         maximum-pool-size: 10
 
     # ===== 分表规则 =====
+    # BUG-10修复(三重错位):
+    #   ① 逻辑表名与实体 @TableName 对齐——全部业务实体表带 bbs_ 前缀
+    #      (bbs_content/bbs_comment/bbs_chat/bbs_loginrecord/bbs_errand_order/bbs_pay_record)，
+    #      原规则逻辑表均无前缀，任何 SQL 都不会命中分片规则，分片形同虚设；
+    #      actualDataNodes 仍指向迁移 DDL(V_sharding_001) 创建的物理分表名(xxx_${0..N})。
+    #   ② 分片列与物理列名对齐——bbs_pay_record/bbs_content/bbs_comment/bbs_chat 的列是
+    #      camelCase(userId/contentId/senderId，分表经 LIKE bbs_* 复制而来)，
+    #      bbs_loginrecord/bbs_errand_order 的列是 snake_case(user_id/school_id)。
+    #   ③ 分片算法——userId/contentId/senderId/user_id 均为字符串列(雪花数字串)，
+    #      INLINE 的 Groovy `${str % N}` 对 String 无法取模，统一改为 HASH_MOD(对字符串哈希取模)；
+    #      school_id 为 INT 列，保留 INLINE 取模。
+    # 注: 未纳入规则的 bbs_* 单表由 ShardingSphere 5.x 单表元数据自动加载路由
+    #     （各表在各限界上下文库中唯一，无需也不能设置单一 default-data-source）。
     rules:
       sharding:
         tables:
-          # content 表: 按 user_id 分 16 表, 存储在 ds_content
-          content:
+          # bbs_content 表: 按 userId 分 16 表, 存储在 ds_content
+          bbs_content:
             actualDataNodes: ds_content.content_${0..15}
             databaseStrategy:
               none: {}
             tableStrategy:
               standard:
-                shardingColumn: user_id
+                shardingColumn: userId
                 shardingAlgorithm:
                   name: content_table_inline
             keyGenerateStrategy:
               column: id
               keyGeneratorName: snowflake
 
-          # comment 表: 按 content_id 分 32 表, 存储在 ds_content
-          comment:
+          # bbs_comment 表: 按 contentId 分 32 表, 存储在 ds_content
+          bbs_comment:
             actualDataNodes: ds_content.comment_${0..31}
             databaseStrategy:
               none: {}
             tableStrategy:
               standard:
-                shardingColumn: content_id
+                shardingColumn: contentId
                 shardingAlgorithm:
                   name: comment_table_inline
             keyGenerateStrategy:
               column: id
               keyGeneratorName: snowflake
 
-          # chat 表: 按 senderId 分 64 表, 存储在 ds_social
+          # bbs_chat 表: 按 senderId 分 64 表, 存储在 ds_social
           # SHARD-004修复: 分片列从 from_uid 改为 senderId（与 Java 实体 @TableField 对齐）
-          chat:
+          bbs_chat:
             actualDataNodes: ds_social.chat_${0..63}
             databaseStrategy:
               none: {}
@@ -139,8 +152,8 @@ spring:
               column: id
               keyGeneratorName: snowflake
 
-          # login_record 表: 按 user_id 分 8 表, 存储在 ds_user
-          login_record:
+          # bbs_loginrecord 表: 按 user_id 分 8 表, 存储在 ds_user（实体列名 snake_case）
+          bbs_loginrecord:
             actualDataNodes: ds_user.login_record_${0..7}
             databaseStrategy:
               none: {}
@@ -153,8 +166,8 @@ spring:
               column: id
               keyGeneratorName: snowflake
 
-          # errand_order 表: 按 school_id 分 8 表, 存储在 ds_errand
-          errand_order:
+          # bbs_errand_order 表: 按 school_id 分 8 表, 存储在 ds_errand（实体列名 snake_case, INT）
+          bbs_errand_order:
             actualDataNodes: ds_errand.errand_order_${0..7}
             databaseStrategy:
               none: {}
@@ -167,14 +180,14 @@ spring:
               column: id
               keyGeneratorName: snowflake
 
-          # pay_record 表: 按 user_id 分 8 表, 存储在 ds_payment
-          pay_record:
+          # bbs_pay_record 表: 按 userId 分 8 表, 存储在 ds_payment（实体列名 camelCase String）
+          bbs_pay_record:
             actualDataNodes: ds_payment.pay_record_${0..7}
             databaseStrategy:
               none: {}
             tableStrategy:
               standard:
-                shardingColumn: user_id
+                shardingColumn: userId
                 shardingAlgorithm:
                   name: pay_record_table_inline
             keyGenerateStrategy:
@@ -184,30 +197,32 @@ spring:
         # ===== 分表算法 =====
         shardingAlgorithms:
           content_table_inline:
-            type: INLINE
+            # BUG-10修复: userId 为字符串列，INLINE 表达式无法取模，改为 HASH_MOD
+            type: HASH_MOD
             props:
-              algorithm-expression: content_${user_id % 16}
+              sharding-count: 16
           comment_table_inline:
-            type: INLINE
+            type: HASH_MOD
             props:
-              algorithm-expression: comment_${content_id % 32}
+              sharding-count: 32
           chat_table_inline:
-            type: INLINE
+            type: HASH_MOD
             props:
-              # SHARD-004修复: 分片算法表达式从 from_uid 改为 senderId
-              algorithm-expression: chat_${senderId % 64}
+              sharding-count: 64
           login_record_table_inline:
-            type: INLINE
+            type: HASH_MOD
             props:
-              algorithm-expression: login_record_${user_id % 8}
+              sharding-count: 8
           errand_order_table_inline:
+            # school_id 为 INT 列，保留 INLINE 取模
             type: INLINE
             props:
               algorithm-expression: errand_order_${school_id % 8}
           pay_record_table_inline:
-            type: INLINE
+            # BUG-10修复: userId 为字符串列(雪花数字串)，INLINE `user_id % 8` 无法计算，改为 HASH_MOD
+            type: HASH_MOD
             props:
-              algorithm-expression: pay_record_${user_id % 8}
+              sharding-count: 8
 
         # ===== 分布式 ID 生成器 (Snowflake) =====
         keyGenerators:

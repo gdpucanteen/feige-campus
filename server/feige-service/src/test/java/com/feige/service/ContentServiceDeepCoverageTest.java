@@ -59,6 +59,8 @@ class ContentServiceDeepCoverageTest extends MybatisPlusTestBase {
     @Mock private ContentSecurityService contentSecurityService;
     @Mock private FocusService focusService;
     @Mock private AdmireService admireService;
+    @Mock private com.feige.service.domain.content.service.TopicService topicService;
+    @Mock private com.feige.service.domain.user.service.UserService userService;
     @Mock private BusinessMetrics businessMetrics;
 
     private ContentServiceImpl service;
@@ -67,7 +69,7 @@ class ContentServiceDeepCoverageTest extends MybatisPlusTestBase {
     void setUp() {
         service = spy(new ContentServiceImpl(redisTemplate, blockRecordService, eventPublisher,
                 esSearchService, likeRecordMapper, objectMapper, messageProducer,
-                contentSecurityService, focusService, admireService, businessMetrics));
+                contentSecurityService, focusService, admireService, topicService, userService, businessMetrics));
         ReflectionTestUtils.setField(service, "baseMapper", contentMapper);
         lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         lenient().when(redisTemplate.opsForSet()).thenReturn(setOperations);
@@ -227,6 +229,9 @@ class ContentServiceDeepCoverageTest extends MybatisPlusTestBase {
         Content c = new Content();
         when(esSearchService.isAvailable()).thenReturn(true);
         when(esSearchService.search(eq("key"), eq(1), eq(0), eq(2), isNull())).thenReturn(List.of(c));
+        // BUG-3修复: ES 结果需经 filterVisible 以 DB 权威数据做可见性过滤，
+        // 本测试聚焦 total/空结果处理口径，桩化为原样透传
+        doAnswer(inv -> inv.getArgument(0)).when(service).filterVisible(anyList(), any());
         Page<Content> result = service.searchContents(1, 2, 1, "key", -1, "u1");
         assertEquals(1, result.getTotal());
         assertEquals(1, result.getRecords().size());
@@ -324,6 +329,9 @@ class ContentServiceDeepCoverageTest extends MybatisPlusTestBase {
         when(setOperations.members("feige:like:dirty")).thenReturn(Set.of("c1"));
         when(setOperations.members("feige:like:content:c1")).thenReturn(Set.of("new-user"));
         when(setOperations.members("feige:collect:content:c1")).thenReturn(Set.of());
+        // BUG-10: 同步删除 DB 前校验 Redis 键存在
+        when(redisTemplate.hasKey("feige:like:content:c1")).thenReturn(true);
+        when(redisTemplate.hasKey("feige:collect:content:c1")).thenReturn(true);
         when(likeRecordMapper.selectList(any())).thenReturn(List.of(stale), List.of());
         when(likeRecordMapper.insert(any(LikeRecord.class))).thenReturn(1);
         when(likeRecordMapper.deleteById("r9")).thenReturn(1);
@@ -332,7 +340,8 @@ class ContentServiceDeepCoverageTest extends MybatisPlusTestBase {
 
         verify(likeRecordMapper).insert(argThat((LikeRecord r) -> "new-user".equals(r.getUserId()) && "c1".equals(r.getContentId())));
         verify(likeRecordMapper).deleteById("r9");
-        verify(redisTemplate).delete("feige:like:dirty");
+        // BUG-10: 处理成功后逐个 SREM 脏标记，不再整键删除
+        verify(setOperations).remove("feige:like:dirty", "c1");
     }
 
     @Test
@@ -356,24 +365,25 @@ class ContentServiceDeepCoverageTest extends MybatisPlusTestBase {
 
     @Test
     void collectAndLikeListsPreserveAdmireOrderAndSkipMissingContent() {
-        Admire first = new Admire();
-        first.setTargetId("c2");
-        Admire second = new Admire();
-        second.setTargetId("c1");
-        Page<Admire> admirePage = new Page<>(1, 10);
-        admirePage.setTotal(2);
-        admirePage.setRecords(List.of(first, second));
-        when(admireService.page(any(), any())).thenReturn(admirePage);
+        // BUG-6/7 修复后 getCollectList/getLikeList 读统一存储 bbs_like_record（LikeRecord）
+        com.feige.service.domain.content.entity.LikeRecord first =
+                new com.feige.service.domain.content.entity.LikeRecord().setContentId("c2");
+        com.feige.service.domain.content.entity.LikeRecord second =
+                new com.feige.service.domain.content.entity.LikeRecord().setContentId("c1");
+        Page<com.feige.service.domain.content.entity.LikeRecord> recordPage = new Page<>(1, 10);
+        recordPage.setTotal(2);
+        recordPage.setRecords(List.of(first, second));
+        when(likeRecordMapper.selectPage(any(), any())).thenReturn(recordPage);
         Content c1 = new Content();
         c1.setContentId("c1");
         Content c2 = new Content();
         c2.setContentId("c2");
-        doReturn(List.of(c1)).when(service).list(any(LambdaQueryWrapper.class));
+        doReturn(List.of(c1, c2)).when(service).list(any(LambdaQueryWrapper.class));
 
         Page<Content> collected = service.getCollectList("u1", 1, 10);
-        assertEquals(List.of(c1), collected.getRecords());
+        assertEquals(List.of(c2, c1), collected.getRecords());
         Page<Content> liked = service.getLikeList("u1", 1, 10);
-        assertEquals(List.of(c1), liked.getRecords());
+        assertEquals(List.of(c2, c1), liked.getRecords());
     }
 
     @Test
@@ -471,26 +481,30 @@ class ContentServiceDeepCoverageTest extends MybatisPlusTestBase {
         doThrow(new IllegalStateException("cache write down")).when(redisTemplate).delete(anyString());
         assertEquals(List.of("campus", "help"), service.getHotTopicTags(1, 100));
 
-        Page<Admire> empty = new Page<>(1, 10);
+        // BUG-6/7 修复后读 bbs_like_record
+        Page<com.feige.service.domain.content.entity.LikeRecord> empty = new Page<>(1, 10);
         empty.setRecords(List.of());
-        when(admireService.page(any(), any())).thenReturn(empty);
+        when(likeRecordMapper.selectPage(any(), any())).thenReturn(empty);
         assertTrue(service.getCollectList("u1", 1, 10).getRecords().isEmpty());
         assertTrue(service.getLikeList("u1", 1, 10).getRecords().isEmpty());
     }
 
     @Test
     void likeSyncHandlesNullSetsAndConcurrentDuplicateInsert() {
+        // BUG-10: 键必须存在才执行同步；返回值语义改为"是否处理成功"(boolean)
+        when(redisTemplate.hasKey("feige:like:content:c5")).thenReturn(true);
         when(setOperations.members("feige:like:content:c5")).thenReturn(null);
         LikeRecord stale = new LikeRecord().setId("stale").setUserId("u1").setContentId("c5").setRecordType(0);
         when(likeRecordMapper.selectList(any())).thenReturn(List.of(stale));
         when(likeRecordMapper.deleteById("stale")).thenReturn(1);
-        int deleted = ReflectionTestUtils.invokeMethod(service, "syncSingleContentLikeRecords", "c5", 0);
-        assertEquals(1, deleted);
+        boolean deletedOk = ReflectionTestUtils.invokeMethod(service, "syncSingleContentLikeRecords", "c5", 0);
+        assertTrue(deletedOk);
 
+        when(redisTemplate.hasKey("feige:like:content:c6")).thenReturn(true);
         when(setOperations.members("feige:like:content:c6")).thenReturn(Set.of("u2"));
         when(likeRecordMapper.selectList(any())).thenReturn(List.of());
         when(likeRecordMapper.insert(any(LikeRecord.class))).thenThrow(new org.springframework.dao.DuplicateKeyException("race"));
-        int duplicate = ReflectionTestUtils.invokeMethod(service, "syncSingleContentLikeRecords", "c6", 0);
-        assertEquals(0, duplicate);
+        boolean duplicateHandled = ReflectionTestUtils.invokeMethod(service, "syncSingleContentLikeRecords", "c6", 0);
+        assertTrue(duplicateHandled);
     }
 }

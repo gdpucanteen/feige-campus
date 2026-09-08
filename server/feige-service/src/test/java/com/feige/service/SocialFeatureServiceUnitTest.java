@@ -356,6 +356,8 @@ socialFeatureService.sevenDaySignup("user001", 1, "batch001", "未知", "本科"
         assertEquals(2, socialFeatureService.inviteLotteryEnterCode("u1", 1, "bad").get("code"));
         InviteCodeParticipant inviter = new InviteCodeParticipant().setId("p2").setUserId("u2");
         when(inviteCodeParticipantMapper.selectOne(any())).thenReturn(participant, inviter);
+        // BUG-7修复: 更新参与状态增加 CAS 守卫 eq(haveInvited,0)，需桩化 CAS 命中才能走到成功分支
+        when(inviteCodeParticipantMapper.update(isNull(), any())).thenReturn(1);
         assertEquals(0, socialFeatureService.inviteLotteryEnterCode("u1", 1, "good").get("code"));
         verify(inviteCodeParticipantMapper, atLeast(2)).update(isNull(), any());
     }

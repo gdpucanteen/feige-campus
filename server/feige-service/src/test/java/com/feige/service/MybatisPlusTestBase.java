@@ -111,6 +111,8 @@ public abstract class MybatisPlusTestBase {
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.user.entity.UserBadge.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.content.entity.Topic.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.content.entity.TopicSubscribe.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.operation.entity.Advertisement.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.operation.entity.OperationRecord.class);
 
             initialized = true;
         }

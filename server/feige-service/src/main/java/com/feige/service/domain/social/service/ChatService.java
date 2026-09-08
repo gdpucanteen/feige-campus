@@ -20,4 +20,18 @@ public interface ChatService extends IService<Chat> {
 
     /** 获取会话列表 (P11修复: 添加分页，避免加载全量消息) */
     Page<Chat> getChatList(String userId, int page, int pageSize);
+
+    /**
+     * 收尾修复(AF1/AF2配套): 撤回消息 — 仅消息发送者可撤回，bbs_chat.state 置 3(已撤回)，
+     * 与 WS ChatWebSocketHandler 撤回落库语义一致
+     *
+     * @return 是否撤回成功
+     */
+    boolean recallMessage(String messageId, String userId);
+
+    /**
+     * 收尾修复: 删除会话 — 删除当前用户侧的会话消息副本（对方副本保留，单侧删除语义）。
+     * bbs_chat 无软删字段，采用物理删除当前用户 (userId, chatterId) 的消息副本。
+     */
+    void deleteConversation(String userId, String chatterId);
 }

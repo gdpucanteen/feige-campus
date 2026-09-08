@@ -87,10 +87,24 @@ public class PaymentCallbackConsumer {
         String messageId = "payment-callback-" + message.orderNum() + "-" + message.event();
         try {
             // BUG-P2-42修复: 支付回调为关键消息，使用 fail-close 模式防止 Redis 故障期间重复履约
-            if (!idempotentService.checkAndMark(messageId, true)) {
+            // BUG-11修复: 三态检查区分"重复消息"与"Redis 故障降级拒绝"——
+            // 降级拒绝(DEGRADED_REJECT)绝不能当重复消息 ACK 丢弃，必须 NACK 送死信队列并告警
+            MqIdempotentService.CheckResult checkResult = idempotentService.checkAndMarkStatus(messageId, true);
+            if (checkResult == MqIdempotentService.CheckResult.DUPLICATE) {
                 log.info("重复支付回调消息已跳过(幂等保护): orderNum={}, event={}, messageId={}", message.orderNum(), message.event(), messageId);
                 // BUG-P1-16修复: 幂等消息手动 ACK，防止重复消费
                 channel.basicAck(deliveryTag, false);
+                return;
+            }
+            if (checkResult == MqIdempotentService.CheckResult.DEGRADED_REJECT) {
+                // Redis 故障期间 fail-close 拒绝: 送入死信队列等待 Redis 恢复后人工/定时重放
+                log.error("支付回调消息因Redis故障被fail-close拒绝，转入死信队列(需人工干预): orderNum={}, event={}, messageId={}",
+                        message.orderNum(), message.event(), messageId);
+                try {
+                    channel.basicNack(deliveryTag, false, false);
+                } catch (Exception nackEx) {
+                    log.error("fail-close NACK 失败(消息将重复投递): orderNum={}, error={}", message.orderNum(), nackEx.getMessage(), nackEx);
+                }
                 return;
             }
 

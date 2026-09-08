@@ -328,7 +328,7 @@ class ErrandRiderServiceUnitTest extends MybatisPlusTestBase {
         }
 
         @Test
-        @DisplayName("多次评分: 加权平均(5.0*10+4.0)/11≈4.91")
+        @DisplayName("多次评分: 加权平均(5.0*(10-1)+4.0)/10=4.90 — BUG-9权重修正(totalOrders含本单)")
         void weightedAverage_success() {
             ErrandRider rider = new ErrandRider();
             rider.setId("rider001");

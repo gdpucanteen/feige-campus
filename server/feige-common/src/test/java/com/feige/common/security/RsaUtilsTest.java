@@ -55,7 +55,7 @@ class RsaUtilsTest {
     }
 
     @Test
-    @DisplayName("decrypt-加密后解密返回原文")
+    @DisplayName("decrypt-WebCrypto OAEP(SHA-256/MGF1-SHA256)密文解密返回原文")
     void decrypt_afterEncrypt_returnsOriginal() throws Exception {
         String plainText = "13800138000";
 
@@ -66,12 +66,37 @@ class RsaUtilsTest {
         KeyFactory kf = KeyFactory.getInstance("RSA");
         PublicKey publicKey = kf.generatePublic(spec);
 
+        // BUG-1修复: 模拟前端 Web Crypto RSA-OAEP(SHA-256) — 主摘要与 MGF1 均为 SHA-256
+        // （转换名 "OAEPWithSHA-256AndMGF1Padding" 不带显式 spec 时 MGF1 默认为 SHA-1，与前端不兼容）
         javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
-        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, publicKey);
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, publicKey,
+                new javax.crypto.spec.OAEPParameterSpec("SHA-256", "MGF1",
+                        java.security.spec.MGF1ParameterSpec.SHA256, javax.crypto.spec.PSource.PSpecified.DEFAULT));
         byte[] encrypted = cipher.doFinal(plainText.getBytes());
         String encryptedBase64 = Base64.getEncoder().encodeToString(encrypted);
 
         // 用私钥解密
+        String decrypted = rsaUtils.decrypt(encryptedBase64);
+        assertEquals(plainText, decrypted);
+    }
+
+    @Test
+    @DisplayName("decrypt-PKCS1密文回退解密成功（兼容JSEncrypt）")
+    void decrypt_pkcs1CipherText_fallbackSuccess() throws Exception {
+        String plainText = "13800138000";
+
+        // 模拟管理后台 JSEncrypt — 仅支持 PKCS#1 v1.5 填充
+        String publicKeyBase64 = rsaUtils.getPublicKeyBase64();
+        byte[] keyBytes = Base64.getDecoder().decode(publicKeyBase64);
+        X509EncodedKeySpec spec = new X509EncodedKeySpec(keyBytes);
+        KeyFactory kf = KeyFactory.getInstance("RSA");
+        PublicKey publicKey = kf.generatePublic(spec);
+
+        javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("RSA/ECB/PKCS1Padding");
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, publicKey);
+        byte[] encrypted = cipher.doFinal(plainText.getBytes());
+        String encryptedBase64 = Base64.getEncoder().encodeToString(encrypted);
+
         String decrypted = rsaUtils.decrypt(encryptedBase64);
         assertEquals(plainText, decrypted);
     }

@@ -30,7 +30,7 @@ import java.util.Map;
  * 模板ID映射:
  * kind=1 → 订单通知
  * kind=5 → 订单内容通知
- * kind=7 → 评论通知(三模板降级链: templateId → templateId9 → templateId10)
+ * kind=7 → 评论通知(降级链: wechat.subscribe.template.comment → comment-2 → comment-3，未配置项自动剔除)
  * kind=8 → 用户互动通知
  * kind=9 → 活动通知
  * kind=10 → 通用通知
@@ -62,6 +62,13 @@ public class WeChatSubscribeServiceImpl implements WeChatSubscribeService {
     private String templateIdOrderContent;
     @Value("${wechat.subscribe.template.comment:686HoQfgbXxWJmsA4GleSKUydD_ipuBGZt6UKyH15rM}")
     private String templateIdComment;
+    // BUG-11修复: 补充kind=7评论通知的两个降级模板配置字段
+    // 原实现把同一个templateIdComment重复放3遍，主模板失败时对同一失败模板重试3次后放弃，降级链完全失效
+    // 未配置(默认空串)时降级链自动退化为仅主模板单次尝试，不再空转重试
+    @Value("${wechat.subscribe.template.comment-2:}")
+    private String templateIdComment2;
+    @Value("${wechat.subscribe.template.comment-3:}")
+    private String templateIdComment3;
     @Value("${wechat.subscribe.template.interaction:MnpqAhLRnormOZDiMB5eQ40Rgq38tYrpCThXwqruChw}")
     private String templateIdInteraction;
     @Value("${wechat.subscribe.template.activity:5hVWMWf7q3cCrc9N5_zQPksFR09KupnCwm6a0HRn9og}")
@@ -108,17 +115,28 @@ public class WeChatSubscribeServiceImpl implements WeChatSubscribeService {
 
     /**
      * INFRA-059修复: 根据kind从配置字段获取模板ID数组
+     * BUG-11修复: kind=7降级链改为 comment → comment-2 → comment-3 三个不同模板(可配置)，
+     * 空配置项自动剔除，不再对同一失败模板重复尝试3次
      */
     private String[] getTemplateIds(int kind) {
         return switch (kind) {
             case 1 -> new String[]{templateIdOrder};
             case 5 -> new String[]{templateIdOrderContent};
-            case 7 -> new String[]{templateIdComment, templateIdComment, templateIdComment}; // 三模板降级链
+            case 7 -> buildFallbackChain(templateIdComment, templateIdComment2, templateIdComment3);
             case 8 -> new String[]{templateIdInteraction};
             case 9 -> new String[]{templateIdActivity};
             case 10 -> new String[]{templateIdCommon};
             default -> null;
         };
+    }
+
+    /**
+     * BUG-11修复: 构建降级模板链，剔除空白配置项
+     */
+    private String[] buildFallbackChain(String... templateIds) {
+        return java.util.Arrays.stream(templateIds)
+                .filter(id -> id != null && !id.isBlank())
+                .toArray(String[]::new);
     }
 
     @Override

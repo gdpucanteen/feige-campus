@@ -5,12 +5,12 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
-import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.WebSocketSession;
 
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.Map;
 import java.time.Duration;
@@ -32,14 +32,22 @@ public class WebSocketSessionRegistry {
 
     private final StringRedisTemplate redisTemplate;
 
-    /** 本地: userId → WebSocketSession（当前实例的连接） */
-    private final Map<String, WebSocketSession> localSessions = new ConcurrentHashMap<>();
+    /**
+     * R10-BUG-5修复: 本地注册表改为 userId → Set<WebSocketSession> —
+     * 同一用户会同时持有 /ws/chat 与 /ws/remind 两类连接，且提醒端点支持多设备。
+     * register/unregister 现由 ChatWebSocketHandler / RemindWebSocketHandler 在
+     * 连接建立/关闭时调用，事件推送(WebSocketEventListener/WebSocketPushService)由此恢复。
+     */
+    private final Map<String, Set<WebSocketSession>> localSessions = new ConcurrentHashMap<>();
 
     /** Redis Key: 在线用户集合 */
     private static final String ONLINE_USERS_KEY = "feige:ws:online_users";
 
     /** Redis Key: 用户 → 实例ID 映射 */
     private static final String USER_INSTANCE_KEY = "feige:ws:user_instance:";
+
+    /** R10-BUG-10修复: user_instance 键滚动 TTL，防流失用户键永久驻留 */
+    private static final Duration USER_INSTANCE_TTL = Duration.ofDays(7);
 
     /** Redis Key: 离线消息缓冲队列 */
     private static final String OFFLINE_MESSAGE_QUEUE = "feige:ws:offline_messages:";
@@ -71,7 +79,7 @@ public class WebSocketSessionRegistry {
         return ip + ":" + pid;
     }
 
-    /** INFRA-048修复: Lua脚本 — LPUSH + LTRIM 原子操作, 避免离线消息丢失 */
+    /** INFRA-048修复: Lua脚本 — LPUSH + LTRIM + EXPIRE + INCR 原子操作, 避免离线消息丢失 */
     private static final String BUFFER_OFFLINE_LUA =
             "redis.call('LPUSH', KEYS[1], ARGV[1]) " +
             "local len = redis.call('LLEN', KEYS[1]) " +
@@ -80,38 +88,44 @@ public class WebSocketSessionRegistry {
             "end " +
             "redis.call('EXPIRE', KEYS[1], tonumber(ARGV[3])) " +
             "redis.call('INCR', KEYS[2]) " +
+            // R10-BUG-10修复: unread_count 键滚动 TTL(与离线队列一致 7 天)，防流失用户计数键永久驻留
+            "redis.call('EXPIRE', KEYS[2], tonumber(ARGV[3])) " +
             "return len";
 
     private final DefaultRedisScript<Long> bufferOfflineScript = new DefaultRedisScript<>(BUFFER_OFFLINE_LUA, Long.class);
 
     /**
      * 注册用户连接
+     * R10-BUG-5修复: 由两个 WS Handler 在 afterConnectionEstablished 调用。
+     * 同一用户可同时持有 chat/remind 多条连接（不再互相关闭——
+     * Chat Handler 有自己的旧连接关闭逻辑，Remind 支持多设备）。
      */
     public void register(String userId, WebSocketSession session) {
-        // SEC-REG-02修复: 检查是否已有旧 Session，如果有则先关闭旧连接
-        WebSocketSession oldSession = localSessions.get(userId);
-        if (oldSession != null && oldSession.isOpen() && !oldSession.getId().equals(session.getId())) {
-            log.info("WebSocket用户快速重连，关闭旧连接: userId={}, oldSessionId={}, newSessionId={}",
-                    userId, oldSession.getId(), session.getId());
-            try {
-                oldSession.close(CloseStatus.NORMAL);
-            } catch (Exception e) {
-                log.debug("关闭旧WebSocket连接失败: userId={}, err={}", userId, e.getMessage());
-            }
-        }
-        localSessions.put(userId, session);
+        Set<WebSocketSession> sessions =
+                localSessions.computeIfAbsent(userId, k -> ConcurrentHashMap.newKeySet());
+        // 防 RPC 重复注册: 按 sessionId 去重
+        sessions.removeIf(s -> java.util.Objects.equals(s.getId(), session.getId()));
+        sessions.add(session);
         redisTemplate.opsForSet().add(ONLINE_USERS_KEY, userId);
-        redisTemplate.opsForValue().set(USER_INSTANCE_KEY + userId, getInstanceId());
-        log.debug("WebSocket用户注册: userId={}, sessionId={}", userId, session.getId());
+        redisTemplate.opsForValue().set(USER_INSTANCE_KEY + userId, getInstanceId(), USER_INSTANCE_TTL);
+        log.debug("WebSocket用户注册: userId={}, sessionId={}, localSessions={}",
+                userId, session.getId(), sessions.size());
     }
 
     /**
      * 注销用户连接
+     * R10-BUG-5修复: 仅当该用户在本实例的最后一条连接关闭时才清理本地条目与 Redis 在线标记，
+     * 防止另一端点(chat/remind)仍在线时被误判离线。
      */
     public void unregister(String userId, WebSocketSession session) {
-        WebSocketSession current = localSessions.get(userId);
-        if (current != null && current.getId().equals(session.getId())) {
-            localSessions.remove(userId);
+        Set<WebSocketSession> sessions = localSessions.get(userId);
+        if (sessions == null) {
+            return;
+        }
+        sessions.removeIf(s -> java.util.Objects.equals(s.getId(), session.getId()));
+        if (sessions.isEmpty()) {
+            // ConcurrentHashMap 两参 remove，防 check-then-act 竞态误删重连后的注册
+            localSessions.remove(userId, sessions);
             redisTemplate.opsForSet().remove(ONLINE_USERS_KEY, userId);
             redisTemplate.delete(USER_INSTANCE_KEY + userId);
             log.debug("WebSocket用户注销: userId={}", userId);
@@ -122,9 +136,13 @@ public class WebSocketSessionRegistry {
      * 获取本地 Session
      */
     public WebSocketSession getLocalSession(String userId) {
-        WebSocketSession session = localSessions.get(userId);
-        if (session != null && session.isOpen()) {
-            return session;
+        Set<WebSocketSession> sessions = localSessions.get(userId);
+        if (sessions != null) {
+            for (WebSocketSession session : sessions) {
+                if (session.isOpen()) {
+                    return session;
+                }
+            }
         }
         return null;
     }
@@ -169,6 +187,8 @@ public class WebSocketSessionRegistry {
             }
             redisTemplate.expire(key, OFFLINE_MESSAGE_TTL);
             redisTemplate.opsForValue().increment(unreadKey);
+            // R10-BUG-10修复: 降级分支同样补 unread_count 滚动 TTL
+            redisTemplate.expire(unreadKey, OFFLINE_MESSAGE_TTL);
         }
     }
 

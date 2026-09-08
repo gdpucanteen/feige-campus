@@ -50,6 +50,9 @@ class EduSystemServiceDeepCoverageTest {
     void setUp() {
         props = new EduSystemProperties();
         props.setTimeoutSeconds(2);
+        // R07-BUG-10修复: 登录地址非 HTTPS 时 CAS 明文模式 fail-fast 拒绝；
+        // 本测试用本地 HttpServer (http://127.0.0.1) 模拟教务系统，需显式允许非 HTTPS
+        props.setAllowInsecure(true);
         redis = mock(StringRedisTemplate.class);
         values = mock(ValueOperations.class);
         importer = mock(CourseImportService.class);
@@ -165,6 +168,8 @@ class EduSystemServiceDeepCoverageTest {
 
     @Test
     void noneModeLoginFormContainsCasFieldsAndOptionalCaptcha() {
+        // R07-BUG-10: 默认非 HTTPS 明文会被阻断（fail-fast），此处显式放行以覆盖 CAS 表单字段分支
+        props.setAllowInsecure(true);
         Object ctx = newContext();
         ReflectionTestUtils.setField(ctx, "formAction", "http://edu/login");
         ReflectionTestUtils.setField(ctx, "execution", "e1");

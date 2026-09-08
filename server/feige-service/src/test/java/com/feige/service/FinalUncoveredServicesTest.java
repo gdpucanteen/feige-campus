@@ -76,12 +76,17 @@ class FinalUncoveredServicesTest extends MybatisPlusTestBase {
     class AITokenServiceImplTest {
 
         @Mock private AITokenMapper aiTokenMapper;
+        @Mock private StringRedisTemplate aiRedis;
+        @Mock private ValueOperations<String, String> aiRedisOps;
         private AITokenServiceImpl aiTokenService;
 
         @BeforeEach
         void setUp() {
             aiTokenService = spy(new AITokenServiceImpl());
             ReflectionTestUtils.setField(aiTokenService, "baseMapper", aiTokenMapper);
+            // BUG-12 修复后 rechargeToken 依赖 Redis 幂等键，mock 默认放行（setIfAbsent 返回 null 视为首次）
+            lenient().doReturn(aiRedisOps).when(aiRedis).opsForValue();
+            ReflectionTestUtils.setField(aiTokenService, "redisTemplate", aiRedis);
         }
 
         @Test
@@ -199,28 +204,28 @@ class FinalUncoveredServicesTest extends MybatisPlusTestBase {
     class ExamineQuestionServiceImplTest {
 
         @Mock private ExamineQuestionMapper examineQuestionMapper;
+        @Mock private StringRedisTemplate examineRedis;
+        @Mock private ValueOperations<String, String> examineRedisOps;
         private ExamineQuestionServiceImpl examineQuestionService;
 
         @BeforeEach
         void setUp() {
-            examineQuestionService = new ExamineQuestionServiceImpl(examineQuestionMapper);
+            // BUG-7 修复后 submitAnswers 依赖 Redis 限流/失败计数，默认放行（mock 未超限）
+            lenient().when(examineRedis.opsForValue()).thenReturn(examineRedisOps);
+            examineQuestionService = new ExamineQuestionServiceImpl(examineQuestionMapper, examineRedis);
         }
 
         @Test
         @DisplayName("getQuestions-count小于1修正为1")
         void getQuestions_countLessThan1_correctedTo1() {
-            Page<ExamineQuestion> mockPage = new Page<>(1, 1);
-            mockPage.setRecords(Collections.emptyList());
-            when(examineQuestionMapper.selectPage(any(), any())).thenReturn(mockPage);
+            when(examineQuestionMapper.selectList(any())).thenReturn(Collections.emptyList());
             assertNotNull(examineQuestionService.getQuestions(1L, 0));
         }
 
         @Test
         @DisplayName("getQuestions-count大于50修正为50")
         void getQuestions_countGreaterThan50_correctedTo50() {
-            Page<ExamineQuestion> mockPage = new Page<>(1, 50);
-            mockPage.setRecords(Collections.emptyList());
-            when(examineQuestionMapper.selectPage(any(), any())).thenReturn(mockPage);
+            when(examineQuestionMapper.selectList(any())).thenReturn(Collections.emptyList());
             assertNotNull(examineQuestionService.getQuestions(1L, 100));
         }
 
@@ -232,9 +237,7 @@ class FinalUncoveredServicesTest extends MybatisPlusTestBase {
             q.setQuestion("1+1=?");
             q.setCorrectAnswer("2");
             q.setIsActive(1);
-            Page<ExamineQuestion> mockPage = new Page<>(1, 1);
-            mockPage.setRecords(List.of(q));
-            when(examineQuestionMapper.selectPage(any(), any())).thenReturn(mockPage);
+            when(examineQuestionMapper.selectList(any())).thenReturn(List.of(q));
 
             List<ExamineQuestion> result = examineQuestionService.getQuestions(1L, 1);
             assertEquals(1, result.size());
@@ -273,9 +276,9 @@ class FinalUncoveredServicesTest extends MybatisPlusTestBase {
             Map<String, Object> result = examineQuestionService.submitAnswers("user001", List.of(item));
             assertEquals(false, result.get("passed"));
             assertEquals(0, result.get("correctCount"));
-            @SuppressWarnings("unchecked") // result.get returns Object, cast to List<Long>
-            List<Long> wrongIds = (List<Long>) result.get("wrongIds");
-            assertTrue(wrongIds.contains(1L));
+            // BUG-7 修复: 未通过时不返回 wrongIds 逐题明细，仅返回 wrongCount
+            assertFalse(result.containsKey("wrongIds"));
+            assertEquals(1, result.get("wrongCount"));
         }
 
         @Test
@@ -747,7 +750,8 @@ class FinalUncoveredServicesTest extends MybatisPlusTestBase {
 
         @BeforeEach
         void setUp() {
-            searchService = new SearchServiceImpl(contentService, esSearchService, redisTemplate, plateService);
+            searchService = new SearchServiceImpl(contentService, esSearchService, redisTemplate, plateService,
+                    org.mockito.Mockito.mock(com.feige.service.domain.user.mapper.UserMapper.class));
             lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         }
 
@@ -764,13 +768,15 @@ class FinalUncoveredServicesTest extends MybatisPlusTestBase {
         }
 
         @Test
-        @DisplayName("searchContent-ES可用返回ES结果")
+        @DisplayName("searchContent-ES可用返回ES结果(经DB可见性过滤)")
         void searchContent_esAvailable_returnsEsResult() {
             when(esSearchService.isAvailable()).thenReturn(true);
             Content content = new Content();
             content.setContentId("c001");
             content.setTitle("test result");
             when(esSearchService.search(anyString(), anyInt(), anyInt(), anyInt(), any())).thenReturn(List.of(content));
+            // BUG-3/BUG-4: ES 结果需回查 DB 做权威可见性过滤
+            when(contentService.filterVisible(any(), any())).thenReturn(List.of(content));
             when(contentService.page(any(), any(com.baomidou.mybatisplus.core.conditions.Wrapper.class))).thenReturn(new Page<>(1, 1));
             Map<String, Object> result = searchService.searchContent("test", 1, 1, 10, null, "user001");
             assertNotNull(result);

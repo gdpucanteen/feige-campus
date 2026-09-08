@@ -43,9 +43,13 @@ class ShardingDataConsistencyCheckerTest {
     @BeforeEach
     void setUp() {
         // 使用spy以便用mock的JdbcTemplate替换
-        checker = spy(new ShardingDataConsistencyChecker(dataSource));
-        // 通过反射替换jdbcTemplate字段
+        // BUG-17配套: 构造函数新增 Environment 参数（构建旧库直连数据源）
+        checker = spy(new ShardingDataConsistencyChecker(dataSource,
+                new org.springframework.mock.env.MockEnvironment()));
+        // 通过反射替换jdbcTemplate字段（分片侧与旧库直连侧均替换为mock，
+        // 使原有桩定义同时覆盖两条查询路径）
         org.springframework.test.util.ReflectionTestUtils.setField(checker, "jdbcTemplate", jdbcTemplate);
+        org.springframework.test.util.ReflectionTestUtils.setField(checker, "legacyJdbcTemplate", jdbcTemplate);
     }
 
     @Test
@@ -136,7 +140,8 @@ class ShardingDataConsistencyCheckerTest {
     @Test
     @DisplayName("构造函数-正常创建JdbcTemplate")
     void constructor_normalCreation() {
-        ShardingDataConsistencyChecker newChecker = new ShardingDataConsistencyChecker(dataSource);
+        ShardingDataConsistencyChecker newChecker = new ShardingDataConsistencyChecker(dataSource,
+                new org.springframework.mock.env.MockEnvironment());
         assertNotNull(newChecker);
     }
 

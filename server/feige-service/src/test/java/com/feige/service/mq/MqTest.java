@@ -699,7 +699,9 @@ assertTrue(id.length() > 0);
         @DisplayName("handlePaymentCallback-重复消息跳过并ACK")
         void handlePaymentCallback_duplicate_skipsAndAcks() throws Exception {
             MessageProducer.PaymentCallbackMessage msg = new MessageProducer.PaymentCallbackMessage("order-002", "PAY_SUCCESS");
-            when(idempotentService.checkAndMark(anyString(), anyBoolean())).thenReturn(false);
+            // BUG-11修复: 幂等检查改为三态 checkAndMarkStatus，重复消息返回 DUPLICATE
+            when(idempotentService.checkAndMarkStatus(anyString(), anyBoolean()))
+                    .thenReturn(MqIdempotentService.CheckResult.DUPLICATE);
 
             paymentCallbackConsumer.handlePaymentCallback(msg, channel, 31L);
 

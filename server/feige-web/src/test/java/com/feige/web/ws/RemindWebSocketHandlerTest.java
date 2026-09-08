@@ -26,6 +26,8 @@ class RemindWebSocketHandlerTest {
     @Mock private StringRedisTemplate redisTemplate;
     @Mock private SetOperations<String, String> setOperations;
     @Mock private WebSocketPushService pushService;
+    // R10-BUG-5/6: handler 现在依赖会话注册中心，并对 session 做 Concurrent 包装
+    @Mock private WebSocketSessionRegistry sessionRegistry;
     @Mock private WebSocketSession first;
     @Mock private WebSocketSession second;
 
@@ -33,13 +35,13 @@ class RemindWebSocketHandlerTest {
 
     @BeforeEach
     void setUp() {
-        handler = new RemindWebSocketHandler(redisTemplate, new ObjectMapper(), pushService);
+        handler = new RemindWebSocketHandler(redisTemplate, new ObjectMapper(), pushService, sessionRegistry);
         lenient().when(redisTemplate.opsForSet()).thenReturn(setOperations);
         lenient().when(first.isOpen()).thenReturn(true);
         lenient().when(second.isOpen()).thenReturn(true);
         lenient().when(first.getId()).thenReturn("first");
         lenient().when(second.getId()).thenReturn("second");
-        lenient().when(pushService.deliverOfflineMessages(anyString())).thenReturn(0);
+        lenient().when(pushService.deliverOfflineMessages(anyString(), any())).thenReturn(0);
     }
 
     @Test

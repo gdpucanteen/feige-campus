@@ -40,7 +40,9 @@ public class LoginRecordServiceImpl implements LoginRecordService {
 
     @Override
     public boolean isFirstLoginToday(String userId) {
-        Set<LocalDate> loginDates = getLoginDateSet(userId, 1);
+        // BUG-4修复: 以自然日为界（原实现取"当前时刻往前24小时"滑动窗口，
+        // 昨晚登录过的用户今日首次登录会被误判为 false）
+        Set<LocalDate> loginDates = getLoginDateSetSinceTodayStart(userId);
         return loginDates.size() == 1 && loginDates.contains(LocalDate.now());
     }
 
@@ -52,6 +54,41 @@ public class LoginRecordServiceImpl implements LoginRecordService {
                         .eq(LoginRecord::getUserId, userId)
                         .ge(LoginRecord::getCreateTime, since)
                         .orderByDesc(LoginRecord::getCreateTime));
+    }
+
+    @Override
+    public void recordLogin(String userId, int loginType, String loginIp, String deviceInfo) {
+        try {
+            LoginRecord record = new LoginRecord();
+            record.setUserId(userId);
+            record.setLoginType(loginType);
+            record.setLoginIp(loginIp);
+            record.setDeviceInfo(deviceInfo);
+            LocalDateTime now = LocalDateTime.now();
+            record.setCreateTime(now);
+            record.setUpdateTime(now);
+            loginRecordMapper.insert(record);
+        } catch (Exception e) {
+            log.warn("写入登录记录失败: userId={}, loginType={}, error={}", userId, loginType, e.getMessage());
+        }
+    }
+
+    /**
+     * 获取用户今日（自然日 0 点起）的登录日期集合
+     */
+    private Set<LocalDate> getLoginDateSetSinceTodayStart(String userId) {
+        List<LoginRecord> records = loginRecordMapper.selectList(
+                new LambdaQueryWrapper<LoginRecord>()
+                        .eq(LoginRecord::getUserId, userId)
+                        .ge(LoginRecord::getCreateTime, LocalDate.now().atStartOfDay())
+                        .orderByDesc(LoginRecord::getCreateTime));
+        Set<LocalDate> dates = new HashSet<>();
+        for (LoginRecord record : records) {
+            if (record.getCreateTime() != null) {
+                dates.add(record.getCreateTime().toLocalDate());
+            }
+        }
+        return dates;
     }
 
     /**

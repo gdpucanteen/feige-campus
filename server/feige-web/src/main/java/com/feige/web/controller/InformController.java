@@ -1,5 +1,6 @@
 package com.feige.web.controller;
 
+import com.feige.common.enums.ContentState;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.ErrorCode;
@@ -122,7 +123,7 @@ public class InformController {
         // T4.4修复: 举报确认后联动内容下架（state=1 表示举报成立，内容下架）
         if (state == 1 && inform.getIsContent() == 1 && inform.getContentId() != null) {
             try {
-                contentService.updateContentState(inform.getContentId(), 2); // 2=下架
+                contentService.updateContentState(inform.getContentId(), ContentState.TAKEN_DOWN.getCode());
                 log.info("举报处理联动内容下架: informId={}, contentId={}, handler={}", informId, inform.getContentId(), handlerId);
             } catch (Exception e) {
                 log.error("举报联动内容下架失败: informId={}, contentId={}, err={}", informId, inform.getContentId(), e.getMessage());

@@ -45,9 +45,12 @@ public class ExamineQuestionController {
 
     @Operation(summary = "提交答题认证")
     @PostMapping("/submit")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 3600, name = "examine-submit")
     public CommonResult<Map<String, Object>> submitAnswers(
             @Valid @RequestBody SubmitAnswersRequest req,
             HttpServletRequest request) {
+        // 收尾17修复: 补齐 @RateLimit（10次/小时，与 service 侧 Redis 限频同口径双保险），
+        // 防止脚本刷答题接口绕过认证限频
         String userId = (String) request.getAttribute("userId");
         if (userId == null) {
             return CommonResult.fail(ErrorCode.UNAUTHORIZED, "未登录");

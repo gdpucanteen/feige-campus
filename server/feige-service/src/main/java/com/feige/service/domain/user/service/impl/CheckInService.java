@@ -25,6 +25,10 @@ public class CheckInService {
 
     private final StringRedisTemplate redisTemplate;
 
+    // BUG-11修复: 与 SignServiceImpl 统一使用 Asia/Shanghai 时区，
+    // 避免容器为 UTC 时两套签到系统的"当天"边界不一致
+    private static final java.time.ZoneId ZONE_SHANGHAI = java.time.ZoneId.of("Asia/Shanghai");
+
     private static final DateTimeFormatter MONTH_FMT = DateTimeFormatter.ofPattern("yyyyMM");
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
 
@@ -36,19 +40,18 @@ public class CheckInService {
      * @return 签到获得的积分 (0表示今天已签过)
      */
     public int checkIn(String userId) {
-        String today = LocalDate.now().format(DATE_FMT);
-        String monthKey = "user:checkin:" + LocalDate.now().format(MONTH_FMT) + ":" + userId;
-        int dayOfMonth = LocalDate.now().getDayOfMonth();
+        String today = LocalDate.now(ZONE_SHANGHAI).format(DATE_FMT);
+        String monthKey = "user:checkin:" + LocalDate.now(ZONE_SHANGHAI).format(MONTH_FMT) + ":" + userId;
+        int dayOfMonth = LocalDate.now(ZONE_SHANGHAI).getDayOfMonth();
         int bitIndex = dayOfMonth - 1;
 
-        // 检查今天是否已签到
-        Boolean alreadyChecked = redisTemplate.opsForValue().getBit(monthKey, bitIndex);
+        // BUG-11修复: SETBIT 原子返回旧位值，天然判重。
+        // 原实现 getBit→setBit 两步非原子，并发双击两次都通过检查、都加分。
+        Boolean alreadyChecked = redisTemplate.opsForValue().setBit(monthKey, bitIndex, true);
         if (Boolean.TRUE.equals(alreadyChecked)) {
             return 0;
         }
 
-        // 设置签到位
-        redisTemplate.opsForValue().setBit(monthKey, bitIndex, true);
         // 设置过期时间（下月初过期）
         redisTemplate.expire(monthKey, Duration.ofDays(35));
 
@@ -74,8 +77,8 @@ public class CheckInService {
      * 获取连续签到天数
      */
     public int getCheckInStreak(String userId) {
-        String monthKey = "user:checkin:" + LocalDate.now().format(MONTH_FMT) + ":" + userId;
-        int dayOfMonth = LocalDate.now().getDayOfMonth();
+        String monthKey = "user:checkin:" + LocalDate.now(ZONE_SHANGHAI).format(MONTH_FMT) + ":" + userId;
+        int dayOfMonth = LocalDate.now(ZONE_SHANGHAI).getDayOfMonth();
         int streak = 0;
 
         // 从今天往前查
@@ -92,7 +95,7 @@ public class CheckInService {
 
         // 如果跨月，查上个月最后几天
         if (dayOfMonth <= 1 && streak <= 1) {
-            LocalDate lastMonth = LocalDate.now().minusMonths(1);
+            LocalDate lastMonth = LocalDate.now(ZONE_SHANGHAI).minusMonths(1);
             String lastMonthKey = "user:checkin:" + lastMonth.format(MONTH_FMT) + ":" + userId;
             int lastDay = lastMonth.lengthOfMonth();
             for (int i = lastDay - 1; i >= 0; i--) {
@@ -112,8 +115,8 @@ public class CheckInService {
      * 今天是否已签到
      */
     public boolean hasCheckedInToday(String userId) {
-        String monthKey = "user:checkin:" + LocalDate.now().format(MONTH_FMT) + ":" + userId;
-        int bitIndex = LocalDate.now().getDayOfMonth() - 1;
+        String monthKey = "user:checkin:" + LocalDate.now(ZONE_SHANGHAI).format(MONTH_FMT) + ":" + userId;
+        int bitIndex = LocalDate.now(ZONE_SHANGHAI).getDayOfMonth() - 1;
         return Boolean.TRUE.equals(redisTemplate.opsForValue().getBit(monthKey, bitIndex));
     }
 
@@ -121,8 +124,8 @@ public class CheckInService {
      * 获取本月签到天数
      */
     public int getMonthCheckInCount(String userId) {
-        String monthKey = "user:checkin:" + LocalDate.now().format(MONTH_FMT) + ":" + userId;
-        int dayOfMonth = LocalDate.now().getDayOfMonth();
+        String monthKey = "user:checkin:" + LocalDate.now(ZONE_SHANGHAI).format(MONTH_FMT) + ":" + userId;
+        int dayOfMonth = LocalDate.now(ZONE_SHANGHAI).getDayOfMonth();
         int count = 0;
         for (int i = 0; i < dayOfMonth; i++) {
             if (Boolean.TRUE.equals(redisTemplate.opsForValue().getBit(monthKey, i))) {

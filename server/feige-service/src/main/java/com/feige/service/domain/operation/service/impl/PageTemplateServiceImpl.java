@@ -131,7 +131,8 @@ public class PageTemplateServiceImpl extends ServiceImpl<PageTemplateMapper, Pag
                     .setVersion(0).setUpdateBy(command.actorId());
             try {
                 if (!this.save(page) || page.getId() == null) {
-                    throw new BusinessException(ErrorCode.SYSTEM_ERROR, "椤甸潰淇濆瓨澶辫触");
+                    // R07-BUG-9修复: 原文案"椤甸潰淇濆瓨澶辫触"为"页面保存失败"的 GBK/UTF-8 编码损坏产物
+                    throw new BusinessException(ErrorCode.SYSTEM_ERROR, "页面保存失败");
                 }
             } catch (DataIntegrityViolationException duplicate) {
                 throw duplicatePageKey(duplicate);
@@ -270,6 +271,10 @@ public class PageTemplateServiceImpl extends ServiceImpl<PageTemplateMapper, Pag
     @Override
     public PageResult<PageTemplateRevision> listVersions(long templateId, int page, int pageSize, Integer schoolId) {
         if (getPageById(templateId, schoolId) == null) throw new BusinessException(ErrorCode.NOT_FOUND, "页面不存在");
+        // R07-BUG-8修复: 分页参数夹紧
+        page = Math.max(page, 1);
+        if (pageSize > 100) pageSize = 100;
+        pageSize = Math.max(pageSize, 1);
         if (revisionMapper == null) return PageResult.empty(page, pageSize);
         Page<PageTemplateRevision> result = revisionMapper.selectPage(new Page<>(page, pageSize), new LambdaQueryWrapper<PageTemplateRevision>()
                 .eq(PageTemplateRevision::getTemplateId, templateId).orderByDesc(PageTemplateRevision::getRevisionNo));

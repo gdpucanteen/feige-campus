@@ -6,10 +6,15 @@ import org.springframework.stereotype.Component;
 
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
+import javax.crypto.BadPaddingException;
 import javax.crypto.Cipher;
+import javax.crypto.IllegalBlockSizeException;
+import javax.crypto.spec.OAEPParameterSpec;
+import javax.crypto.spec.PSource;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
+import java.security.spec.MGF1ParameterSpec;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.RSAPrivateKeySpec;
 import java.security.spec.RSAPublicKeySpec;
@@ -104,13 +109,36 @@ public class RsaUtils {
     }
 
     /**
-     * 使用私钥解密（RSA-OAEP with SHA-256）
+     * 使用私钥解密（双格式兼容：RSA-OAEP-SHA256 优先，PKCS#1 v1.5 回退）
+     * <p>
+     * BUG-1修复:
+     * 1. JCA 转换名 "RSA/ECB/OAEPWithSHA-256AndMGF1Padding" 只固定 OAEP 主摘要为 SHA-256，
+     *    MGF1 的哈希默认落到 SHA-1。而前端 Web Crypto RSA-OAEP（小程序 rsa.ts / H5，
+     *    importKey 时 hash:'SHA-256'）按 W3C 规范主摘要与 MGF1 均使用 SHA-256，
+     *    两者密文格式不兼容，按默认参数解密必然抛 BadPaddingException。
+     *    故解密时显式传入 OAEPParameterSpec 固定 digest=SHA-256 且 MGF1=SHA-256。
+     * 2. 管理后台登录（apps/admin auth.ts）历史上使用 JSEncrypt，其密文为 PKCS#1 v1.5
+     *    填充（JSEncrypt 不支持 OAEP），按 OAEP 解密会抛 BadPaddingException。
+     *    此时回退 "RSA/ECB/PKCS1Padding" 再试，实现双格式平滑兼容：
+     *    两类客户端（WebCrypto-OAEP / JSEncrypt-PKCS1）的密文均可在后端解密，
+     *    加密侧各客户端保持现状（OAEP 仍为首选格式），无需前端同步发版。
      */
     public String decrypt(String encryptedBase64) {
         try {
-            Cipher cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
-            cipher.init(Cipher.DECRYPT_MODE, privateKey);
-            byte[] decrypted = cipher.doFinal(Base64.getDecoder().decode(encryptedBase64));
+            byte[] input = Base64.getDecoder().decode(encryptedBase64);
+            byte[] decrypted;
+            try {
+                // 优先: OAEP(digest=SHA-256, MGF1=SHA-256) — 与 Web Crypto RSA-OAEP(SHA-256) 密文对齐
+                Cipher cipher = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
+                cipher.init(Cipher.DECRYPT_MODE, privateKey,
+                        new OAEPParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT));
+                decrypted = cipher.doFinal(input);
+            } catch (BadPaddingException | IllegalBlockSizeException e) {
+                // 回退: PKCS#1 v1.5 — 兼容 JSEncrypt（管理后台登录）产出的密文
+                Cipher cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding");
+                cipher.init(Cipher.DECRYPT_MODE, privateKey);
+                decrypted = cipher.doFinal(input);
+            }
             return new String(decrypted, StandardCharsets.UTF_8);
         } catch (Exception e) {
             log.error("RSA解密失败: {}", e.getMessage());

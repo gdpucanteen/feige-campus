@@ -67,8 +67,17 @@ public final class ClientIpUtils {
     /**
      * 获取客户端真实 IP（支持代理转发）
      * <p>
+     * BUG-2修复: nginx 使用 {@code proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for}
+     * （追加式），客户端可自带伪造 XFF 头，到达后端的头为 {@code <伪造值>, <真实IP>}，
+     * 取第一个（最左）值即被攻击者完全控制（可绕过支付回调 IP 白名单与按 IP 限流）。
+     * 现改为：
+     * 1. 优先读 X-Real-IP — nginx 用 {@code proxy_set_header X-Real-IP $remote_addr;} 覆盖设置，
+     *    客户端无法伪造；
+     * 2. 若读 X-Forwarded-For，则从右往左跳过可信代理/私有网段 IP，取第一个非可信 IP
+     *    （最右侧紧邻可信代理的值由代理追加，客户端伪造值位于左侧会被跳过）。
+     * <p>
      * 解析顺序:
-     * 1. 若 remoteAddr 来自可信代理 → 读取 X-Forwarded-For (取第一个) → X-Real-IP
+     * 1. 若 remoteAddr 来自可信代理 → X-Real-IP（覆盖式，不可伪造）→ X-Forwarded-For（最右非可信段）
      * 2. 否则直接使用 TCP 连接 IP (remoteAddr)
      *
      * @param request HTTP 请求
@@ -80,16 +89,21 @@ public final class ClientIpUtils {
         String remoteAddr = request.getRemoteAddr();
 
         if (isTrustedProxy(remoteAddr)) {
-            String ip = request.getHeader("X-Forwarded-For");
-            if (StringUtils.hasText(ip) && !"unknown".equalsIgnoreCase(ip)) {
-                if (ip.contains(",")) {
-                    ip = ip.split(",")[0].trim();
-                }
-                return ip;
-            }
-            ip = request.getHeader("X-Real-IP");
+            // X-Real-IP 由可信 Nginx 覆盖设置（$remote_addr），客户端无法伪造
+            String ip = request.getHeader("X-Real-IP");
             if (StringUtils.hasText(ip) && !"unknown".equalsIgnoreCase(ip)) {
                 return ip.trim();
+            }
+            ip = request.getHeader("X-Forwarded-For");
+            if (StringUtils.hasText(ip) && !"unknown".equalsIgnoreCase(ip)) {
+                // 从右向左跳过可信代理，取第一个非可信（公网）IP — 最左侧可能是客户端伪造的值
+                String[] parts = ip.split(",");
+                for (int i = parts.length - 1; i >= 0; i--) {
+                    String candidate = parts[i].trim();
+                    if (StringUtils.hasText(candidate) && !isTrustedProxy(candidate)) {
+                        return candidate;
+                    }
+                }
             }
         }
 

@@ -44,7 +44,7 @@ class AdminCertificationControllerTest {
         page.setTotal(1);
         when(userSchoolService.pageVerifications(1, 10, null, null)).thenReturn(page);
 
-        CommonResult<PageResult<UserSchool>> result = controller.list(1, 10, null, null);
+        CommonResult<PageResult<com.feige.web.vo.AdminCertificationVO>> result = controller.list(1, 10, null, null);
 
         assertEquals(200, result.getCode());
         assertEquals(1, result.getData().getTotal());
@@ -58,7 +58,7 @@ class AdminCertificationControllerTest {
         page.setTotal(2);
         when(userSchoolService.pageVerifications(1, 10, 1, null)).thenReturn(page);
 
-        CommonResult<PageResult<UserSchool>> result = controller.list(1, 10, 1, null);
+        CommonResult<PageResult<com.feige.web.vo.AdminCertificationVO>> result = controller.list(1, 10, 1, null);
 
         assertEquals(200, result.getCode());
         assertEquals(2, result.getData().getTotal());
@@ -72,7 +72,7 @@ class AdminCertificationControllerTest {
         page.setTotal(0);
         when(userSchoolService.pageVerifications(1, 10, null, 0)).thenReturn(page);
 
-        CommonResult<PageResult<UserSchool>> result = controller.list(1, 10, null, 0);
+        CommonResult<PageResult<com.feige.web.vo.AdminCertificationVO>> result = controller.list(1, 10, null, 0);
 
         assertEquals(200, result.getCode());
         assertEquals(0, result.getData().getTotal());
@@ -86,7 +86,7 @@ class AdminCertificationControllerTest {
         page.setTotal(1);
         when(userSchoolService.pageVerifications(1, 10, 2, 1)).thenReturn(page);
 
-        CommonResult<PageResult<UserSchool>> result = controller.list(1, 10, 2, 1);
+        CommonResult<PageResult<com.feige.web.vo.AdminCertificationVO>> result = controller.list(1, 10, 2, 1);
 
         assertEquals(200, result.getCode());
         assertEquals(1, result.getData().getTotal());
@@ -95,20 +95,23 @@ class AdminCertificationControllerTest {
     // ==================== detail ====================
 
     @Test
-    @DisplayName("认证详情-正常应返回记录")
+    @DisplayName("认证详情-正常应返回记录(含管理端可见的idCardUrl)")
     void testDetail_success() {
         UserSchool record = new UserSchool();
         record.setId("cert001");
         record.setUserId("user001");
         record.setState(0);
+        record.setIdCardUrl("https://oss.example.com/idcard.jpg");
         when(userSchoolService.getById("cert001")).thenReturn(record);
 
-        CommonResult<UserSchool> result = controller.detail("cert001");
+        CommonResult<com.feige.web.vo.AdminCertificationVO> result = controller.detail("cert001");
 
         assertEquals(200, result.getCode());
         assertNotNull(result.getData());
         assertEquals("cert001", result.getData().getId());
         assertEquals("user001", result.getData().getUserId());
+        // 收尾修复: 管理端VO必须携带证件照URL
+        assertEquals("https://oss.example.com/idcard.jpg", result.getData().getIdCardUrl());
     }
 
     @Test

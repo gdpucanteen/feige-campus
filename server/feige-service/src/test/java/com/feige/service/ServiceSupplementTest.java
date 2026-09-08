@@ -605,7 +605,8 @@ class ServiceSupplementTest extends MybatisPlusTestBase {
             hotPostService = new HotPostServiceImpl(hotPostLibraryMapper, hotPostUserMapper, contentService);
             com.feige.service.domain.content.entity.Content content = new com.feige.service.domain.content.entity.Content();
             content.setContentState(0);
-            lenient().when(contentService.getContentById(anyString())).thenReturn(content);
+            // BUG-15: addHotPost/getHotPost 改用无副作用的 getById（原为 getContentById）
+            lenient().when(contentService.getById(anyString())).thenReturn(content);
         }
 
         @Test
@@ -659,12 +660,13 @@ class ServiceSupplementTest extends MybatisPlusTestBase {
         @Mock private com.feige.service.domain.payment.service.PaymentService paymentService;
         @Mock private com.feige.service.domain.payment.service.WalletService walletService;
         @Mock private org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
+        @Mock private org.springframework.transaction.support.TransactionTemplate transactionTemplate;
         private ClockInServiceImpl clockInService;
 
         @BeforeEach
         void setUp() {
             clockInService = new ClockInServiceImpl(clockInActivityMapper, clockInRecordMapper,
-                    paymentService, walletService, redisTemplate);
+                    paymentService, walletService, redisTemplate, transactionTemplate);
         }
 
         @Test

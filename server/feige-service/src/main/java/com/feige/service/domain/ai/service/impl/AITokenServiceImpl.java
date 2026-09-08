@@ -109,25 +109,46 @@ public class AITokenServiceImpl extends ServiceImpl<AITokenMapper, AIToken> impl
 
     @Override
     public AIToken rechargeToken(String userId, int amount, String orderNum) {
-        // S9修复: 使用原子UPDATE替代 read-modify-write 竞态
-        // 先确保记录存在
-        AIToken token = getAITokenByUserId(userId);
-        if (token == null) {
-            token = new AIToken();
-            token.setId(IdUtils.generateOrderedId());
-            token.setUserId(userId);
-            token.setTokenNum(0);
-            token.setTotalRecharge(BigDecimal.ZERO);
-            token.setTotalConsume(BigDecimal.ZERO);
-            token.setCreateTime(LocalDateTime.now());
-            token.setUpdateTime(LocalDateTime.now());
-            save(token);
+        // BUG-12 修复: 以 orderNum 为幂等键 — 同一订单号重复提交（网络重试/双击）直接返回当前余额，
+        // 防止重复执行 tokenNum + amount / totalRecharge + amount 导致积分虚增、账目失真。
+        // orderNum 为空时退化为无幂等充值（保持向后兼容）。
+        boolean useIdempotency = orderNum != null && !orderNum.trim().isEmpty();
+        String idemKey = null;
+        if (useIdempotency) {
+            idemKey = "ai:token:recharge:" + orderNum.trim();
+            Boolean firstCall = redisTemplate.opsForValue().setIfAbsent(idemKey, "1", java.time.Duration.ofHours(24));
+            if (Boolean.FALSE.equals(firstCall)) {
+                log.info("AI积分充值幂等拦截(重复订单): userId={}, orderNum={}", userId, orderNum);
+                return getAITokenByUserId(userId);
+            }
         }
-        // 原子加积分
-        baseMapper.rechargeToken(userId, amount);
-        log.info("AI积分充值: userId={}, amount={}", userId, amount);
-        // 返回最新状态
-        return getAITokenByUserId(userId);
+        try {
+            // S9修复: 使用原子UPDATE替代 read-modify-write 竞态
+            // 先确保记录存在
+            AIToken token = getAITokenByUserId(userId);
+            if (token == null) {
+                token = new AIToken();
+                token.setId(IdUtils.generateOrderedId());
+                token.setUserId(userId);
+                token.setTokenNum(0);
+                token.setTotalRecharge(BigDecimal.ZERO);
+                token.setTotalConsume(BigDecimal.ZERO);
+                token.setCreateTime(LocalDateTime.now());
+                token.setUpdateTime(LocalDateTime.now());
+                save(token);
+            }
+            // 原子加积分
+            baseMapper.rechargeToken(userId, amount);
+            log.info("AI积分充值: userId={}, amount={}, orderNum={}", userId, amount, orderNum);
+            // 返回最新状态
+            return getAITokenByUserId(userId);
+        } catch (Exception e) {
+            // 充值失败，删除幂等键允许重试
+            if (idemKey != null) {
+                redisTemplate.delete(idemKey);
+            }
+            throw e;
+        }
     }
 
     /**
@@ -143,17 +164,18 @@ public class AITokenServiceImpl extends ServiceImpl<AITokenMapper, AIToken> impl
             stats.put("totalUsers", totalUsers);
 
             // 总充值金额
+            // BUG-1 修复: 列名为驼峰 totalRecharge（与 bbs_ai_token 真实 schema 一致）
             Map<String, Object> queryMap = getMap(new QueryWrapper<AIToken>()
-                    .select("IFNULL(SUM(total_recharge),0) as total_recharge"));
-            BigDecimal totalRecharge = queryMap != null && queryMap.get("total_recharge") != null
-                    ? new BigDecimal(queryMap.get("total_recharge").toString()) : BigDecimal.ZERO;
+                    .select("IFNULL(SUM(totalRecharge),0) as totalRecharge"));
+            BigDecimal totalRecharge = queryMap != null && queryMap.get("totalRecharge") != null
+                    ? new BigDecimal(queryMap.get("totalRecharge").toString()) : BigDecimal.ZERO;
             stats.put("totalRecharge", totalRecharge);
 
             // 总消耗金额
             Map<String, Object> consumeMap = getMap(new QueryWrapper<AIToken>()
-                    .select("IFNULL(SUM(total_consume),0) as total_consume"));
-            BigDecimal totalConsume = consumeMap != null && consumeMap.get("total_consume") != null
-                    ? new BigDecimal(consumeMap.get("total_consume").toString()) : BigDecimal.ZERO;
+                    .select("IFNULL(SUM(totalConsume),0) as totalConsume"));
+            BigDecimal totalConsume = consumeMap != null && consumeMap.get("totalConsume") != null
+                    ? new BigDecimal(consumeMap.get("totalConsume").toString()) : BigDecimal.ZERO;
             stats.put("totalConsume", totalConsume);
 
             // 活跃用户数 (有消耗记录的用户)
@@ -163,9 +185,9 @@ public class AITokenServiceImpl extends ServiceImpl<AITokenMapper, AIToken> impl
 
             // 总剩余积分
             Map<String, Object> tokenMap = getMap(new QueryWrapper<AIToken>()
-                    .select("IFNULL(SUM(token_num),0) as token_num"));
-            long totalTokens = tokenMap != null && tokenMap.get("token_num") != null
-                    ? Long.parseLong(tokenMap.get("token_num").toString()) : 0;
+                    .select("IFNULL(SUM(tokenNum),0) as tokenNum"));
+            long totalTokens = tokenMap != null && tokenMap.get("tokenNum") != null
+                    ? Long.parseLong(tokenMap.get("tokenNum").toString()) : 0;
             stats.put("totalTokens", totalTokens);
 
             log.info("AI Token统计: totalUsers={}, totalRecharge={}, totalConsume={}, activeUsers={}",

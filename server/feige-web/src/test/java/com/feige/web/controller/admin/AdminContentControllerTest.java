@@ -46,7 +46,7 @@ class AdminContentControllerTest {
         Page<Content> page = new Page<>(1, 10);
         page.setRecords(List.of(new Content()));
         page.setTotal(1);
-        when(contentService.pageContents(eq(1), eq(10), isNull(), isNull(), isNull(), eq("createTime")))
+        when(contentService.pageContents(eq(1), eq(10), isNull(), isNull(), isNull(), eq("createTime"), isNull()))
                 .thenReturn(page);
 
         CommonResult<PageResult<Content>> result = controller.getContents(1, 10, null, null);
@@ -62,7 +62,7 @@ class AdminContentControllerTest {
         Page<Content> page = new Page<>(1, 10);
         page.setRecords(List.of(new Content(), new Content()));
         page.setTotal(2);
-        when(contentService.pageContents(eq(1), eq(10), isNull(), isNull(), eq("测试"), eq("createTime")))
+        when(contentService.pageContents(eq(1), eq(10), isNull(), isNull(), eq("测试"), eq("createTime"), isNull()))
                 .thenReturn(page);
 
         CommonResult<PageResult<Content>> result = controller.getContents(1, 10, "测试", null);
@@ -72,12 +72,27 @@ class AdminContentControllerTest {
     }
 
     @Test
+    @DisplayName("帖子列表-按状态过滤（审核页查待审核）")
+    void testGetContents_withStateFilter() {
+        Page<Content> page = new Page<>(1, 10);
+        page.setRecords(List.of(new Content()));
+        page.setTotal(1);
+        when(contentService.pageContents(eq(1), eq(10), isNull(), isNull(), isNull(), eq("createTime"), eq(2)))
+                .thenReturn(page);
+
+        CommonResult<PageResult<Content>> result = controller.getContents(1, 10, null, 2);
+
+        assertEquals(200, result.getCode());
+        assertEquals(1, result.getData().getTotal());
+    }
+
+    @Test
     @DisplayName("帖子列表-空结果集")
     void testGetContents_emptyResult() {
         Page<Content> page = new Page<>(1, 10);
         page.setRecords(List.of());
         page.setTotal(0);
-        when(contentService.pageContents(anyInt(), anyInt(), any(), any(), any(), anyString()))
+        when(contentService.pageContents(anyInt(), anyInt(), any(), any(), any(), anyString(), any()))
                 .thenReturn(page);
 
         CommonResult<PageResult<Content>> result = controller.getContents(1, 10, null, null);

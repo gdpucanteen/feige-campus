@@ -57,6 +57,9 @@ class WeChatSubscribeServiceImplTest {
                 new com.fasterxml.jackson.databind.ObjectMapper());
         ReflectionTestUtils.setField(service, "templateIdComment", "comment-template");
         ReflectionTestUtils.setField(service, "templateIdFinishRemind", "finish-template");
+        // BUG-11修复: kind=7 降级链为 comment → comment-2 → comment-3（未配置项自动剔除）。
+        // 配置 comment-2 使降级链含两个模板，保证"失败后降级重试"语义可验证
+        ReflectionTestUtils.setField(service, "templateIdComment2", "comment-template-2");
     }
 
     @Test

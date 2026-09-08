@@ -51,6 +51,16 @@ class VoteServiceUnitTest extends MybatisPlusTestBase {
 
     // ==================== vote ====================
 
+    /**
+     * BUG-13 修复后 vote 使用 Lua 原子脚本（返回 1=新投票/0=已投过/-1=单选拒绝），
+     * 统一打桩 redisTemplate.execute
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void stubVoteScript(Long result) {
+        lenient().when(redisTemplate.execute(any(org.springframework.data.redis.core.script.RedisScript.class),
+                anyList(), any(Object[].class))).thenReturn(result);
+    }
+
     @Test
     @DisplayName("vote-投票不存在时抛出NOT_FOUND")
     void vote_notFound_throwsException() {
@@ -72,27 +82,31 @@ class VoteServiceUnitTest extends MybatisPlusTestBase {
     }
 
     @Test
-    @DisplayName("vote-首次投票: Redis新增+DB更新+设置30天TTL")
+    @DisplayName("vote-首次投票: Lua脚本标记+DB更新")
     void vote_firstTime_success() {
         Vote vote = new Vote();
+        vote.setContentId("c1");
         vote.setDeadline(LocalDateTime.now().plusDays(7));
         when(voteMapper.selectById("vote001")).thenReturn(vote);
-        when(setOperations.add("feige:vote:vote001", "user001")).thenReturn(1L);
+        stubVoteScript(1L);
         when(voteMapper.update(any(), any())).thenReturn(1); // lambdaUpdate → mapper.update
 
         assertDoesNotThrow(() -> voteService.vote("vote001", "user001"));
 
-        verify(setOperations).add("feige:vote:vote001", "user001");
-        verify(redisTemplate).expire(eq("feige:vote:vote001"), any());
+        // BUG-13: 防重标记由 Lua 脚本原子完成（含 EXPIRE），验证脚本调用参数
+        verify(redisTemplate).execute(any(org.springframework.data.redis.core.script.RedisScript.class),
+                eq(java.util.List.of("feige:vote:vote001", "feige:vote:content:c1")),
+                eq("user001"), anyString(), anyString());
+        verify(voteMapper).update(any(), any());
     }
 
     @Test
-    @DisplayName("vote-重复投票: Redis已存在不新增")
+    @DisplayName("vote-重复投票: Lua返回0不再更新DB")
     void vote_alreadyVoted_noAction() {
         Vote vote = new Vote();
         vote.setDeadline(LocalDateTime.now().plusDays(7));
         when(voteMapper.selectById("vote001")).thenReturn(vote);
-        when(setOperations.add("feige:vote:vote001", "user001")).thenReturn(0L); // 已存在
+        stubVoteScript(0L); // 已投过该项
 
         assertDoesNotThrow(() -> voteService.vote("vote001", "user001"));
 
@@ -106,7 +120,7 @@ class VoteServiceUnitTest extends MybatisPlusTestBase {
         Vote vote = new Vote();
         vote.setDeadline(LocalDateTime.now().plusDays(7));
         when(voteMapper.selectById("vote001")).thenReturn(vote);
-        when(setOperations.add("feige:vote:vote001", "user001")).thenReturn(1L);
+        stubVoteScript(1L);
         when(voteMapper.update(any(), any())).thenThrow(new RuntimeException("DB失败"));
 
         assertThrows(RuntimeException.class,
@@ -117,15 +131,17 @@ class VoteServiceUnitTest extends MybatisPlusTestBase {
     }
 
     @Test
-    @DisplayName("vote-Redis返回null时安全处理(连接异常防护)")
-    void vote_redisNull_safeHandling() {
+    @DisplayName("vote-Redis返回null时拒绝请求(BUG-12: 不再静默成功)")
+    void vote_redisNull_throwsServiceError() {
         Vote vote = new Vote();
         vote.setDeadline(LocalDateTime.now().plusDays(7));
         when(voteMapper.selectById("vote001")).thenReturn(vote);
-        when(setOperations.add("feige:vote:vote001", "user001")).thenReturn(null);
+        stubVoteScript(null); // Redis 连接异常
 
-        // null时不应触发DB更新，也不应NPE
-        assertDoesNotThrow(() -> voteService.vote("vote001", "user001"));
+        // BUG-12: null 时必须抛 SYSTEM_ERROR 拒绝，而非静默返回成功
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> voteService.vote("vote001", "user001"));
+        assertTrue(ex.getMessage().contains("暂不可用"));
         verify(voteMapper, never()).update(any(), any());
     }
 

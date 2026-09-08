@@ -52,6 +52,9 @@ class RagControllerTest {
     private ObjectMapper objectMapper;
 
     @Mock
+    private com.feige.service.domain.ai.service.AITokenService aiTokenService;
+
+    @Mock
     private HttpServletRequest request;
 
     @BeforeEach
@@ -104,18 +107,20 @@ class RagControllerTest {
     // ==================== datasets ====================
 
     @Test
-    @DisplayName("边界条件 - 查询dataset列表(无token返回空)")
+    @DisplayName("边界条件 - 管理员查询dataset列表(无token返回空)")
     void testDatasets_noToken() {
+        setAdminContext();
         ReflectionTestUtils.setField(ragController, "cozeToken", "");
-        CommonResult<?> result = ragController.datasets(null, null, 1, 1, 20);
+        CommonResult<?> result = ragController.datasets(null, null, 1, 1, 20, request);
         assertEquals(200, result.getCode());
         Map<?, ?> data = (Map<?, ?>) result.getData();
         assertEquals(0, data.get("total"));
     }
 
     @Test
-    @DisplayName("正常场景 - 查询dataset列表(有token带name参数)")
+    @DisplayName("正常场景 - 管理员查询dataset列表(有token带name参数)")
     void testDatasets_withToken_success() {
+        setAdminContext();
         Map<String, Object> body = new HashMap<>();
         body.put("datasets", List.of());
         body.put("total", 0);
@@ -128,13 +133,14 @@ class RagControllerTest {
         doReturn(headersSpec).when(headersSpec).header(anyString(), anyString());
         doReturn(responseSpec).when(headersSpec).retrieve();
         doReturn(resp).when(responseSpec).toEntity(Map.class);
-        CommonResult<?> result = ragController.datasets("test", null, 1, 1, 20);
+        CommonResult<?> result = ragController.datasets("test", null, 1, 1, 20, request);
         assertEquals(200, result.getCode());
     }
 
     @Test
-    @DisplayName("正常场景 - 查询dataset列表(有token无name参数)")
+    @DisplayName("正常场景 - 管理员查询dataset列表(有token无name参数)")
     void testDatasets_withToken_noName() {
+        setAdminContext();
         Map<String, Object> body = new HashMap<>();
         body.put("datasets", List.of());
         body.put("total", 0);
@@ -147,13 +153,14 @@ class RagControllerTest {
         doReturn(headersSpec).when(headersSpec).header(anyString(), anyString());
         doReturn(responseSpec).when(headersSpec).retrieve();
         doReturn(resp).when(responseSpec).toEntity(Map.class);
-        CommonResult<?> result = ragController.datasets(null, null, 1, 1, 20);
+        CommonResult<?> result = ragController.datasets(null, null, 1, 1, 20, request);
         assertEquals(200, result.getCode());
     }
 
     @Test
-    @DisplayName("异常场景 - 查询dataset列表RestClient异常")
+    @DisplayName("异常场景 - 管理员查询dataset列表RestClient异常")
     void testDatasets_restClientError() {
+        setAdminContext();
         RestClient.RequestHeadersUriSpec uriSpec = mock(RestClient.RequestHeadersUriSpec.class);
         RestClient.RequestHeadersSpec headersSpec = mock(RestClient.RequestHeadersSpec.class);
         RestClient.ResponseSpec responseSpec = mock(RestClient.ResponseSpec.class);
@@ -162,9 +169,18 @@ class RagControllerTest {
         doReturn(headersSpec).when(headersSpec).header(anyString(), anyString());
         doReturn(responseSpec).when(headersSpec).retrieve();
         doThrow(new RuntimeException("connection error")).when(responseSpec).toEntity(Map.class);
-        CommonResult<?> result = ragController.datasets("test", null, 1, 1, 20);
+        CommonResult<?> result = ragController.datasets("test", null, 1, 1, 20, request);
         assertEquals(500, result.getCode());
         assertTrue(result.getMessage().contains("查询失败"));
+    }
+
+    @Test
+    @DisplayName("权限校验 - 非管理员查询dataset列表抛出FORBIDDEN(BUG-6修复)")
+    void testDatasets_nonAdmin_throwsForbidden() {
+        setUserContext();
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> ragController.datasets(null, null, 1, 1, 20, request));
+        assertEquals(403, ex.getCode());
     }
 
     // ==================== uploadKnowledge ====================
@@ -593,6 +609,8 @@ class RagControllerTest {
         req.setSchoolId(1);
         SseEmitter emitter = ragController.ragChatStream(req, request);
         assertNotNull(emitter);
+        // BUG-5修复: RAG聊天与AI聊天同标准先扣2积分
+        verify(aiTokenService).consumeToken("user001", 2);
     }
 
     @Test
@@ -949,8 +967,9 @@ class RagControllerTest {
     @Test
     @DisplayName("分支覆盖 - cozeToken为null时datasets")
     void testDatasets_nullToken() {
+        setAdminContext();
         ReflectionTestUtils.setField(ragController, "cozeToken", null);
-        CommonResult<?> result = ragController.datasets(null, null, 1, 1, 20);
+        CommonResult<?> result = ragController.datasets(null, null, 1, 1, 20, request);
         assertEquals(200, result.getCode());
     }
 

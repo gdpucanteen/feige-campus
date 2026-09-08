@@ -53,18 +53,23 @@ public class HotPostServiceImpl implements HotPostService {
                 new LambdaQueryWrapper<HotPostLibrary>()
                         .eq(HotPostLibrary::getSchoolId, schoolId)
                         .eq(HotPostLibrary::getIsActive, 1));
-        // 过滤掉已下架的帖子
+        // BUG-15 修复: 改用无副作用的 getById 读取。
+        // 原实现调 getContentById，其内部每次调用无条件 INCR feige:content:views: 并每10次回写 DB，
+        // 导致每次热帖推荐请求把全校热帖阅读量各刷 +1，readNum 统计被系统性污染。
         List<HotPostLibrary> library = new java.util.ArrayList<>();
         for (HotPostLibrary h : allLibrary) {
-            try {
-                Content content = contentService.getContentById(h.getContentId());
-                if (content != null && content.getContentState() == 0) {
-                    library.add(h);
-                }
-            } catch (Exception e) {
-                // 帖子已删除，跳过
-                log.debug("热帖库中帖子已删除: contentId={}", h.getContentId());
+            Content content = contentService.getById(h.getContentId());
+            // getById 查不到（已删除/逻辑删除）或非正常状态（下架/折叠/待审）→ 跳过
+            if (content == null || content.getContentState() != 0) {
+                log.debug("热帖库中帖子已删除或状态不可用: contentId={}", h.getContentId());
+                continue;
             }
+            // P0-4: 仅自己可见的帖子不进入公共推荐流
+            if (content.getVisibleRange() != 0) {
+                log.debug("热帖库中帖子为仅自己可见，跳过: contentId={}", h.getContentId());
+                continue;
+            }
+            library.add(h);
         }
         if (library.isEmpty()) {
             return null;
@@ -101,10 +106,16 @@ public class HotPostServiceImpl implements HotPostService {
         record.setContentId(selected.getContentId());
         record.setPushTime(LocalDateTime.now());
         record.setCreateTime(LocalDateTime.now());
-        hotPostUserMapper.insert(record);
+        try {
+            hotPostUserMapper.insert(record);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // BUG-15 修复: 并发请求重复推送同一帖 — 依赖 (userId,contentId) 唯一约束幂等
+            //（约束迁移若未就绪则不会触发本分支，check-then-act 窗口仍在，待 DDL 兜底）
+            log.info("热帖推送记录已存在，幂等跳过: userId={}, contentId={}", userId, selected.getContentId());
+        }
 
-        // 5. 返回帖子内容
-        return contentService.getContentById(selected.getContentId());
+        // 5. 返回帖子内容 — 无副作用读取，推荐列表不属于详情浏览，不刷阅读量（BUG-15）
+        return contentService.getById(selected.getContentId());
     }
 
     @Override
@@ -121,13 +132,8 @@ public class HotPostServiceImpl implements HotPostService {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "权重值应在0-1000之间");
         }
 
-        // Bug #155: 校验帖子存在且未删除
-        Content content;
-        try {
-            content = contentService.getContentById(contentId);
-        } catch (Exception e) {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "帖子不存在");
-        }
+        // Bug #155: 校验帖子存在且未删除 — BUG-15: 改用无副作用的 getById
+        Content content = contentService.getById(contentId);
         if (content == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "帖子不存在");
         }
@@ -160,5 +166,45 @@ public class HotPostServiceImpl implements HotPostService {
                 new LambdaQueryWrapper<HotPostLibrary>()
                         .eq(HotPostLibrary::getSchoolId, schoolId)
                         .eq(HotPostLibrary::getIsActive, 1));
+    }
+
+    @Override
+    public List<java.util.Map<String, Object>> getHotPostLibraryDetail(int schoolId) {
+        List<HotPostLibrary> entries = getHotPostLibrary(schoolId);
+        if (entries.isEmpty()) {
+            return List.of();
+        }
+        // 批量取帖子展示信息
+        List<String> contentIds = entries.stream().map(HotPostLibrary::getContentId).toList();
+        java.util.Map<String, Content> contentMap = contentService.listByIds(contentIds).stream()
+                .collect(Collectors.toMap(Content::getContentId, c -> c, (a, b) -> a));
+        List<java.util.Map<String, Object>> result = new java.util.ArrayList<>(entries.size());
+        for (HotPostLibrary entry : entries) {
+            java.util.Map<String, Object> row = new java.util.HashMap<>();
+            row.put("id", entry.getId());
+            row.put("contentId", entry.getContentId());
+            row.put("weight", entry.getWeight());
+            row.put("createTime", entry.getCreateTime());
+            Content c = contentMap.get(entry.getContentId());
+            if (c != null) {
+                row.put("title", c.getTitle());
+                row.put("nickName", c.getUserId());
+                row.put("upNum", c.getUpNum());
+                row.put("contentState", c.getContentState());
+            }
+            result.add(row);
+        }
+        return result;
+    }
+
+    @Override
+    public void setHotPostActive(String id, boolean active) {
+        HotPostLibrary entry = hotPostLibraryMapper.selectById(id);
+        if (entry == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "热帖记录不存在");
+        }
+        entry.setIsActive(active ? 1 : 0);
+        hotPostLibraryMapper.updateById(entry);
+        log.info("热帖上下架: id={}, active={}", id, active);
     }
 }

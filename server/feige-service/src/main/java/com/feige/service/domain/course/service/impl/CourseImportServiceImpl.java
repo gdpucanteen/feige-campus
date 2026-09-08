@@ -371,49 +371,120 @@ public class CourseImportServiceImpl implements CourseImportService {
 
     // ==================== 辅助方法 ====================
 
+    /**
+     * R07-BUG-6修复: 解析周次列。
+     * 支持: "1-16周"、"9周"、"1,3,5,7,9,11,13,15"（单周/双周离散列表）、"1-16周(单周)"、"1-8,13-16"。
+     * <ul>
+     *   <li>连续区间 → startWeek/endWeek</li>
+     *   <li>单双周标识（"单"/"双"，含括号内文字）先于清洗提取，奇偶过滤后保留首尾边界，并把标识写入 remark，
+     *       不再静默拉平为普通区间（旧实现把 "1,3,...,15" 拉平为 1..15）</li>
+     *   <li>不规则离散周次（既非连续也非单双周模式，如 "1,2,5"）→ 抛 NumberFormatException，
+     *       由调用方将该行标记为 skipped，不静默取首尾</li>
+     * </ul>
+     */
     private void parseWeekRange(String weekStr, CourseTable course) {
         if (weekStr == null || weekStr.isEmpty()) return;
-        // SEC-M05/BUG-07修复: 不再 replaceAll 移除 `-`，保留范围分隔符
-        // 原代码 weekStr.replaceAll("[^0-9,]", "") 会移除 `-`，导致 "1-16" 变为 "116" 无法解析范围
-        // 改为先提取数字和分隔符（, 和 -），再按分隔符解析
-        weekStr = weekStr.replaceAll("[^0-9,\\-]", "");
-        if (weekStr.isEmpty()) return;
+        // 先从原文提取单双周标识（后续清洗会丢弃括号内文字）
+        boolean oddWeek = weekStr.contains("单");
+        boolean evenWeek = weekStr.contains("双");
+        List<Integer> weeks = parseNumberList(weekStr.replaceAll("[^0-9,\\-]", ""));
+        if (weeks.isEmpty()) return;
+        if (oddWeek || evenWeek) {
+            weeks = weeks.stream()
+                    .filter(w -> oddWeek ? w % 2 == 1 : w % 2 == 0)
+                    .collect(java.util.stream.Collectors.toList());
+            if (weeks.isEmpty()) return;
+        }
+        if (isContiguous(weeks)) {
+            course.setStartWeek(weeks.get(0));
+            course.setEndWeek(weeks.get(weeks.size() - 1));
+            return;
+        }
+        if (isStepTwo(weeks)) {
+            // 单周/双周离散列表: 保留首尾边界，奇偶标识写入 remark，信息不再丢失
+            course.setStartWeek(weeks.get(0));
+            course.setEndWeek(weeks.get(weeks.size() - 1));
+            boolean odd = oddWeek || weeks.get(0) % 2 == 1;
+            String marker = odd ? "（单周）" : "（双周）";
+            course.setRemark(course.getRemark() == null ? marker : course.getRemark() + marker);
+            return;
+        }
+        // 不规则离散周次: 存储模型(start/end)无法表达区间集合，显式失败由调用方标记 skipped
+        throw new NumberFormatException("不支持的离散周次格式: " + weekStr);
+    }
 
-        if (weekStr.contains(",")) {
-            String[] parts = weekStr.split(",");
-            try {
-                course.setStartWeek(Integer.parseInt(parts[0]));
-                course.setEndWeek(Integer.parseInt(parts[parts.length - 1]));
-            } catch (NumberFormatException e) {
-                log.warn("解析周范围失败, weekStr={}", weekStr, e);
+    /**
+     * R07-BUG-6修复: 解析节次列。旧实现 replaceAll("[^0-9\\-]") 把逗号一并删除，"5,6节" 被拼成 "56"。
+     * 现保留逗号并按逗号/短横线分段解析: "5,6节"/"5-6"/"3-4节" → 对应区间；
+     * 不规则离散节次（如 "1,3,5节"）→ 抛 NumberFormatException 标记该行 skipped，不静默取首尾。
+     */
+    private void parseSectionRange(String sectionStr, CourseTable course) {
+        if (sectionStr == null || sectionStr.isEmpty()) return;
+        List<Integer> sections = parseNumberList(sectionStr.replaceAll("[^0-9,\\-]", ""));
+        if (sections.isEmpty()) return;
+        if (!isContiguous(sections)) {
+            throw new NumberFormatException("不支持的离散节次格式: " + sectionStr);
+        }
+        course.setSectionStart(sections.get(0));
+        course.setSectionEnd(sections.get(sections.size() - 1));
+    }
+
+    /**
+     * 解析逗号分隔的数字/区间列表（如 "1,3-5,8"）为展开后的升序去重列表。
+     * 非法 token 忽略；"a-"（缺右端点）降级为单值；区间跨度上限 52，防止异常输入展开过大。
+     */
+    private List<Integer> parseNumberList(String cleaned) {
+        List<Integer> out = new ArrayList<>();
+        if (cleaned == null || cleaned.isEmpty()) return out;
+        for (String token : cleaned.split(",")) {
+            token = token.trim();
+            if (token.isEmpty()) continue;
+            int dash = token.indexOf('-');
+            if (dash < 0) {
+                Integer v = tryParse(token);
+                if (v != null) out.add(v);
+                continue;
             }
-        } else if (weekStr.contains("-")) {
-            String[] parts = weekStr.split("-");
-            if (parts.length >= 2) {
-                course.setStartWeek(Integer.parseInt(parts[0]));
-                course.setEndWeek(Integer.parseInt(parts[1]));
+            String left = token.substring(0, dash).trim();
+            String right = token.substring(dash + 1).trim();
+            Integer start = tryParse(left);
+            if (start == null) continue;
+            Integer end = right.isEmpty() ? null : tryParse(right);
+            if (end == null) {
+                out.add(start); // "1-" 等残缺格式容错为单值
+            } else if (end >= start && end - start <= 52) {
+                for (int i = start; i <= end; i++) out.add(i);
+            } else {
+                out.add(start); // 逆向/超长区间降级为单值，不静默放大
             }
-        } else {
-            try {
-                course.setStartWeek(Integer.parseInt(weekStr));
-                course.setEndWeek(Integer.parseInt(weekStr));
-            } catch (NumberFormatException e) {
-                log.warn("解析周范围失败, weekStr={}", weekStr, e);
-            }
+        }
+        Collections.sort(out);
+        return out.stream().distinct().collect(java.util.stream.Collectors.toList());
+    }
+
+    private Integer tryParse(String s) {
+        try {
+            return Integer.parseInt(s);
+        } catch (NumberFormatException e) {
+            return null;
         }
     }
 
-    private void parseSectionRange(String sectionStr, CourseTable course) {
-        if (sectionStr == null || sectionStr.isEmpty()) return;
-        sectionStr = sectionStr.replaceAll("[^0-9\\-]", "");
-        if (sectionStr.contains("-")) {
-            String[] parts = sectionStr.split("-");
-            course.setSectionStart(Integer.parseInt(parts[0]));
-            course.setSectionEnd(Integer.parseInt(parts[1]));
-        } else if (!sectionStr.isEmpty()) {
-            course.setSectionStart(Integer.parseInt(sectionStr));
-            course.setSectionEnd(Integer.parseInt(sectionStr));
+    /** 判断升序列表是否连续（相邻 +1） */
+    private boolean isContiguous(List<Integer> list) {
+        for (int i = 1; i < list.size(); i++) {
+            if (list.get(i) != list.get(i - 1) + 1) return false;
         }
+        return true;
+    }
+
+    /** 判断升序列表是否为步长 2 的等差数列（单周/双周模式） */
+    private boolean isStepTwo(List<Integer> list) {
+        if (list.size() < 2) return true;
+        for (int i = 1; i < list.size(); i++) {
+            if (list.get(i) != list.get(i - 1) + 2) return false;
+        }
+        return true;
     }
 
     private String generateColor(String name) {

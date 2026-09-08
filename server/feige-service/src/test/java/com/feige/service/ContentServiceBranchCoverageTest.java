@@ -48,11 +48,13 @@ class ContentServiceBranchCoverageTest extends MybatisPlusTestBase {
     @Mock FocusService focus;
     @Mock AdmireService admire;
     @Mock BusinessMetrics metrics;
+    @Mock com.feige.service.domain.content.service.TopicService topicService;
+    @Mock com.feige.service.domain.user.service.UserService userService;
     private ContentServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = spy(new ContentServiceImpl(redis, blocks, events, search, likes, new ObjectMapper(), producer, security, focus, admire, metrics));
+        service = spy(new ContentServiceImpl(redis, blocks, events, search, likes, new ObjectMapper(), producer, security, focus, admire, topicService, userService, metrics));
         ReflectionTestUtils.setField(service, "baseMapper", mapper);
         lenient().when(redis.opsForValue()).thenReturn(values);
         lenient().when(redis.opsForSet()).thenReturn(sets);
@@ -61,7 +63,8 @@ class ContentServiceBranchCoverageTest extends MybatisPlusTestBase {
     @Test
     void detailMasksAnonymousAndMetricIsRecorded() {
         Content anonymous = new Content().setContentId("c1").setContentType(2).setUserId("owner");
-        doReturn(anonymous).when(service).getContentById("c1");
+        // BUG-15: getContentDetail 改为无副作用读取，直接走 loadContentBase(getOne)
+        doReturn(anonymous).when(service).getOne(any());
         assertEquals("anonymous", service.getContentDetail("c1").getUserId());
         verify(metrics).incrementContentViewed();
     }
@@ -163,6 +166,9 @@ class ContentServiceBranchCoverageTest extends MybatisPlusTestBase {
         when(sets.members("feige:like:dirty")).thenReturn(Set.of("c1"));
         when(sets.members("feige:like:content:c1")).thenReturn(Set.of("u1"));
         when(sets.members("feige:collect:content:c1")).thenReturn(Set.of());
+        // BUG-10: 同步删除 DB 前校验 Redis 键存在
+        when(redis.hasKey("feige:like:content:c1")).thenReturn(true);
+        when(redis.hasKey("feige:collect:content:c1")).thenReturn(true);
         when(likes.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(), List.of());
         when(likes.insert(any(LikeRecord.class))).thenReturn(1);
 
@@ -170,17 +176,24 @@ class ContentServiceBranchCoverageTest extends MybatisPlusTestBase {
 
         verify(likes).insert(argThat((LikeRecord record) -> "c1".equals(record.getContentId())
                 && "u1".equals(record.getUserId()) && record.getRecordType() == 0));
-        verify(redis).delete("feige:like:dirty");
+        // BUG-10: 处理成功后逐个 SREM 脏标记成员，不再整键 DELETE
+        verify(sets).remove("feige:like:dirty", "c1");
+        verify(redis, never()).delete("feige:like:dirty");
     }
 
     @Test
     void collectAndLikeListsPreserveInteractionOrderAndOmitRemovedContent() {
-        Page<Admire> collectPage = new Page<>(1, 10, 3);
-        collectPage.setRecords(List.of(new Admire().setTargetId("c2"), new Admire().setTargetId("gone"),
-                new Admire().setTargetId("c1")));
-        Page<Admire> likePage = new Page<>(1, 10, 2);
-        likePage.setRecords(List.of(new Admire().setTargetId("c1"), new Admire().setTargetId("c2")));
-        when(admire.page(any(Page.class), any(LambdaQueryWrapper.class))).thenReturn(collectPage, likePage);
+        // BUG-6/7 修复后 getCollectList/getLikeList 读统一存储 bbs_like_record（LikeRecord）
+        Page<com.feige.service.domain.content.entity.LikeRecord> collectPage = new Page<>(1, 10, 3);
+        collectPage.setRecords(List.of(
+                new com.feige.service.domain.content.entity.LikeRecord().setContentId("c2"),
+                new com.feige.service.domain.content.entity.LikeRecord().setContentId("gone"),
+                new com.feige.service.domain.content.entity.LikeRecord().setContentId("c1")));
+        Page<com.feige.service.domain.content.entity.LikeRecord> likePage = new Page<>(1, 10, 2);
+        likePage.setRecords(List.of(
+                new com.feige.service.domain.content.entity.LikeRecord().setContentId("c1"),
+                new com.feige.service.domain.content.entity.LikeRecord().setContentId("c2")));
+        when(likes.selectPage(any(Page.class), any(LambdaQueryWrapper.class))).thenReturn(collectPage, likePage);
         Content first = new Content().setContentId("c1");
         Content second = new Content().setContentId("c2");
         doReturn(List.of(first, second)).when(service).list(any(LambdaQueryWrapper.class));

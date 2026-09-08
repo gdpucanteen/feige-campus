@@ -8,9 +8,11 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.socket.*;
+import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -59,6 +61,8 @@ public class RemindWebSocketHandler extends TextWebSocketHandler {
     private final ObjectMapper objectMapper;
     // BUG-P2-11: 注入WebSocketPushService用于离线消息补偿
     private final WebSocketPushService webSocketPushService;
+    // R10-BUG-5修复: 连接建立/关闭时注册/注销到会话注册中心，恢复事件实时推送链路
+    private final WebSocketSessionRegistry sessionRegistry;
 
     /**
      * Bug #189修复: userId → Set<WebSocketSession> 一对多映射
@@ -69,6 +73,34 @@ public class RemindWebSocketHandler extends TextWebSocketHandler {
     /** Bug #192: Session空闲超时时间 5分钟 */
     private static final long SESSION_TIMEOUT_MS = 5 * 60 * 1000;
 
+    // R10-BUG-6修复: 并发发送保护参数 — 发送超时5s、缓冲上限256KB(超限关闭不可靠连接)
+    private static final int SEND_TIME_LIMIT_MS = 5000;
+    private static final int SEND_BUFFER_SIZE_LIMIT = 256 * 1024;
+
+    /** R10-BUG-10修复: remind:read:{userId} 已读集合滚动 TTL，防止无界增长 */
+    private static final Duration REMIND_READ_TTL = Duration.ofDays(30);
+
+    /**
+     * R10-BUG-6修复: 用 ConcurrentWebSocketSessionDecorator 包装后入表 —
+     * 心跳/清理线程、其他推送线程与业务线程并发写同一 session 会抛 IllegalStateException
+     */
+    private static WebSocketSession concurrentSafe(WebSocketSession session) {
+        return new ConcurrentWebSocketSessionDecorator(session, SEND_TIME_LIMIT_MS, SEND_BUFFER_SIZE_LIMIT);
+    }
+
+    /** 按 sessionId 从注册表中取出并发安全的 session（找不到时回退裸 session） */
+    private WebSocketSession findManagedSession(String userId, String sessionId) {
+        Set<WebSocketSession> sessions = userSessions.get(userId);
+        if (sessions != null) {
+            for (WebSocketSession s : sessions) {
+                if (java.util.Objects.equals(s.getId(), sessionId)) {
+                    return s;
+                }
+            }
+        }
+        return null;
+    }
+
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
         String userId = (String) session.getAttributes().get("userId");
@@ -77,15 +109,23 @@ public class RemindWebSocketHandler extends TextWebSocketHandler {
             return;
         }
         // Bug #189修复: 不再关闭旧连接，而是添加到Set中支持多设备同时在线
-        userSessions.computeIfAbsent(userId, k -> ConcurrentHashMap.newKeySet()).add(session);
+        WebSocketSession managedSession = concurrentSafe(session);
+        userSessions.computeIfAbsent(userId, k -> ConcurrentHashMap.newKeySet()).add(managedSession);
         // Bug #192修复: 记录初始活跃时间
         session.getAttributes().put("lastActiveTime", System.currentTimeMillis());
         log.info("提醒WebSocket连接: userId={}, sessionId={}, deviceCount={}",
                 userId, session.getId(), userSessions.get(userId).size());
 
+        // R10-BUG-5修复: 注册到会话注册中心，使事件实时推送(getLocalSession)可用
+        try {
+            sessionRegistry.register(userId, managedSession);
+        } catch (Exception e) {
+            log.warn("提醒WebSocket注册中心注册失败(不影响连接): userId={}, err={}", userId, e.getMessage());
+        }
+
         // BUG-P2-11: 用户重连时投递离线消息补偿
         try {
-            int delivered = webSocketPushService.deliverOfflineMessages(userId);
+            int delivered = webSocketPushService.deliverOfflineMessages(userId, managedSession);
             if (delivered > 0) {
                 log.info("提醒WebSocket离线消息补偿: userId={}, count={}", userId, delivered);
             }
@@ -102,6 +142,12 @@ public class RemindWebSocketHandler extends TextWebSocketHandler {
         // Bug #192修复: 更新最后活跃时间
         session.getAttributes().put("lastActiveTime", System.currentTimeMillis());
 
+        // R10-BUG-6修复: 回包统一走注册表中的并发安全包装 session
+        WebSocketSession self = findManagedSession(userId, session.getId());
+        if (self == null) {
+            self = session;
+        }
+
         try {
             // 使用 TypeReference 实现类型安全的反序列化，消除 unchecked 警告
             Map<String, Object> msg = objectMapper.readValue(message.getPayload(),
@@ -112,7 +158,7 @@ public class RemindWebSocketHandler extends TextWebSocketHandler {
                 type = WsInputValidator.requireType(msg);
             } catch (WsInputValidator.WsValidationException e) {
                 log.warn("提醒WebSocket消息校验失败: userId={}, err={}", userId, e.getMessage());
-                session.sendMessage(new TextMessage(
+                self.sendMessage(new TextMessage(
                     objectMapper.writeValueAsString(Map.of("type", "error", "message", e.getMessage()))));
                 return;
             }
@@ -125,10 +171,13 @@ public class RemindWebSocketHandler extends TextWebSocketHandler {
                     log.warn("提醒已读标记失败: remindId为空, userId={}", userId);
                     return;
                 }
-                redisTemplate.opsForSet().add("feige:remind:read:" + userId, remindId);
+                String readKey = "feige:remind:read:" + userId;
+                redisTemplate.opsForSet().add(readKey, remindId);
+                // R10-BUG-10修复: 已读集合滚动 TTL — 原先每用户永久累积 remindId，内存无界增长
+                redisTemplate.expire(readKey, REMIND_READ_TTL);
                 log.info("提醒已读标记: userId={}, remindId={}", userId, remindId);
             } else if ("ping".equals(type)) {
-                session.sendMessage(new TextMessage("{\"type\":\"pong\"}"));
+                self.sendMessage(new TextMessage("{\"type\":\"pong\"}"));
             }
         } catch (Exception e) {
             log.warn("提醒WebSocket消息处理异常: userId={}, err={}", userId, e.getMessage());
@@ -141,14 +190,21 @@ public class RemindWebSocketHandler extends TextWebSocketHandler {
         if (userId != null) {
             Set<WebSocketSession> sessions = userSessions.get(userId);
             if (sessions != null) {
-                sessions.remove(session);
-                // 如果该用户已无任何连接，清理Map条目
+                // R10-BUG-6修复: Set 中存的是并发安全包装 session，按 sessionId 移除
+                sessions.removeIf(s -> java.util.Objects.equals(s.getId(), session.getId()));
+                // R10-BUG-8修复: 两参条件 remove，防 check-then-act 竞态误删重连后的新 Set
                 if (sessions.isEmpty()) {
-                    userSessions.remove(userId);
+                    userSessions.remove(userId, sessions);
                 }
             }
             log.info("提醒WebSocket断开: userId={}, status={}, remaining={}",
                     userId, status, sessions != null ? sessions.size() : 0);
+            // R10-BUG-5修复: 从注册中心注销（最后一条连接关闭时清理 Redis 在线标记）
+            try {
+                sessionRegistry.unregister(userId, session);
+            } catch (Exception e) {
+                log.warn("提醒WebSocket注册中心注销失败: userId={}, err={}", userId, e.getMessage());
+            }
         }
     }
 
@@ -165,13 +221,19 @@ public class RemindWebSocketHandler extends TextWebSocketHandler {
             // 忽略关闭异常
         }
         // 从userSessions中清理失效session，防止内存泄漏
+        // R10-BUG-6/BUG-8修复: 按 sessionId 清理 + 两参条件 remove
         if (userId != null) {
             Set<WebSocketSession> sessions = userSessions.get(userId);
             if (sessions != null) {
-                sessions.remove(session);
+                sessions.removeIf(s -> java.util.Objects.equals(s.getId(), session.getId()));
                 if (sessions.isEmpty()) {
-                    userSessions.remove(userId);
+                    userSessions.remove(userId, sessions);
                 }
+            }
+            try {
+                sessionRegistry.unregister(userId, session);
+            } catch (Exception e) {
+                log.debug("提醒WebSocket注册中心注销失败: userId={}, err={}", userId, e.getMessage());
             }
         }
     }
@@ -224,8 +286,9 @@ public class RemindWebSocketHandler extends TextWebSocketHandler {
                 sessions.remove(s);
             }
             // 如果所有session都已失效，清理Map条目
+            // R10-BUG-8修复: 两参条件 remove，防 check-then-act 竞态误删重连后的新 Set
             if (sessions.isEmpty()) {
-                userSessions.remove(userId);
+                userSessions.remove(userId, sessions);
             }
         }
 
@@ -261,11 +324,11 @@ public class RemindWebSocketHandler extends TextWebSocketHandler {
     /**
      * Bug #192修复: 定时清理过期WebSocket连接，防止内存泄漏
      * 每60秒执行一次，清理超过5分钟无活动的连接
+     * R10-BUG-8修复: 两参条件 remove，防误删收集期间重连的新 Set
      */
     @Scheduled(fixedRate = 60000)
     public void cleanupExpiredSessions() {
         long now = System.currentTimeMillis();
-        List<String> emptyUsers = new ArrayList<>();
 
         for (Map.Entry<String, Set<WebSocketSession>> entry : userSessions.entrySet()) {
             String userId = entry.getKey();
@@ -301,13 +364,9 @@ public class RemindWebSocketHandler extends TextWebSocketHandler {
             }
 
             if (sessions.isEmpty()) {
-                emptyUsers.add(userId);
+                // 条件删除: 仅当 key 仍映射到当前 Set 时才移除，保护重连新建的 Set
+                userSessions.remove(userId, sessions);
             }
-        }
-
-        // 清理空的用户条目
-        for (String userId : emptyUsers) {
-            userSessions.remove(userId);
         }
     }
 }

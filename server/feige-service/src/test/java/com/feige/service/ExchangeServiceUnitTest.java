@@ -19,6 +19,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -31,6 +33,7 @@ import static org.mockito.Mockito.*;
  * 覆盖核心业务逻辑:
  *  - redeem: 正常兑换(CAS扣库存+扣积分+写记录)
  *  - redeem: 商品不存在/已下架/库存不足/兑换上限/CAS并发失败/积分配置异常
+ *  - redeem: BUG-8 限购Redis原子占位（占位成功/超限拒绝）
  *  - adminToggleItem: CAS原子切换上架/下架
  */
 @ExtendWith(MockitoExtension.class)
@@ -44,6 +47,8 @@ class ExchangeServiceUnitTest extends MybatisPlusTestBase {
     private ExchangeRecordMapper exchangeRecordMapper;
     @Mock
     private ScoreRecordService scoreRecordService;
+    @Mock
+    private StringRedisTemplate redisTemplate;
 
     @InjectMocks
     private ExchangeServiceImpl exchangeService;
@@ -54,8 +59,12 @@ class ExchangeServiceUnitTest extends MybatisPlusTestBase {
         ReflectionTestUtils.setField(exchangeService, "exchangeItemMapper", exchangeItemMapper);
         ReflectionTestUtils.setField(exchangeService, "exchangeRecordMapper", exchangeRecordMapper);
         ReflectionTestUtils.setField(exchangeService, "scoreRecordService", scoreRecordService);
+        ReflectionTestUtils.setField(exchangeService, "redisTemplate", redisTemplate);
         // BUG-P2-19修复: redeem 内部调用 getUserScore 校验积分余额
         lenient().when(scoreRecordService.getUserScore(any())).thenReturn(100);
+        // BUG-8: Redis Lua 限购占位默认成功(返回占用后的计数值)
+        lenient().when(redisTemplate.execute(any(DefaultRedisScript.class), anyList(), any(Object[].class)))
+                .thenReturn(1L);
     }
 
     // ==================== redeem ====================
@@ -137,6 +146,29 @@ class ExchangeServiceUnitTest extends MybatisPlusTestBase {
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> exchangeService.redeem("user001", 1L));
         assertTrue(ex.getMessage().contains("兑换上限"));
+    }
+
+    @Test
+    @DisplayName("redeem-BUG-8: Redis Lua 占位返回-1(并发超限)时拒绝兑换")
+    void redeem_redisQuotaExceeded_throwsException() {
+        ExchangeItem item = new ExchangeItem();
+        item.setIsActive(1);
+        item.setStock(10);
+        item.setPointsRequired(50);
+        item.setLimitPerUser(3);
+
+        when(exchangeItemMapper.selectById(any())).thenReturn(item);
+        when(exchangeRecordMapper.selectCount(any())).thenReturn(0L);
+        // 并发下 Lua 检查+自增判定超限 → -1
+        when(redisTemplate.execute(any(DefaultRedisScript.class), anyList(), any(Object[].class))).thenReturn(-1L);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> exchangeService.redeem("user001", 1L));
+        assertTrue(ex.getMessage().contains("兑换上限"));
+        // 拒绝后不得扣库存/扣积分/写记录
+        verify(exchangeItemMapper, never()).update(isNull(), any());
+        verify(scoreRecordService, never()).redeemScore(any(), anyInt(), any());
+        verify(exchangeRecordMapper, never()).insert(any(ExchangeRecord.class));
     }
 
     @Test

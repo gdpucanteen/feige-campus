@@ -37,6 +37,8 @@ class AuthControllerTest {
     @Mock private JwtUtils jwtUtils;
     @Mock private PasswordEncoder passwordEncoder;
     @Mock private StringRedisTemplate redisTemplate;
+    @Mock private com.feige.service.domain.user.service.LoginRecordService loginRecordService;
+    @Mock private HttpServletRequest httpRequest;
     @InjectMocks private AuthController controller;
 
     private void setField(String name, String value) throws Exception {
@@ -127,7 +129,7 @@ class AuthControllerTest {
         req.setUsername("admin001");
         req.setEncryptedPassword("encryptedPassword");
         when(rsaUtils.decrypt("encryptedPassword")).thenThrow(new RuntimeException("decrypt error"));
-        CommonResult<?> result = controller.adminLogin(req);
+        CommonResult<?> result = controller.adminLogin(req, httpRequest);
         assertEquals(401, result.getCode());
         assertTrue(result.getMessage().contains("用户名或密码错误"));
     }
@@ -144,7 +146,7 @@ class AuthControllerTest {
         try (MockedStatic<RsaUtils> mockRsa = mockStatic(RsaUtils.class)) {
             mockRsa.when(() -> RsaUtils.hmacSha256(anyString(), anyString())).thenReturn("hash001");
             when(userService.getOne(any(), eq(false))).thenReturn(null);
-            CommonResult<?> result = controller.adminLogin(req);
+            CommonResult<?> result = controller.adminLogin(req, httpRequest);
             assertEquals(401, result.getCode());
         }
     }
@@ -162,7 +164,7 @@ class AuthControllerTest {
         try (MockedStatic<RsaUtils> mockRsa = mockStatic(RsaUtils.class)) {
             mockRsa.when(() -> RsaUtils.hmacSha256(anyString(), anyString())).thenReturn("hash001");
             when(userService.getOne(any(), eq(false))).thenReturn(user);
-            CommonResult<?> result = controller.adminLogin(req);
+            CommonResult<?> result = controller.adminLogin(req, httpRequest);
             assertEquals(401, result.getCode());
         }
     }
@@ -182,7 +184,7 @@ class AuthControllerTest {
             mockRsa.when(() -> RsaUtils.hmacSha256(anyString(), anyString())).thenReturn("hash001");
             when(userService.getOne(any(), eq(false))).thenReturn(user);
             when(passwordEncoder.matches("wrongPassword", "hashedPassword")).thenReturn(false);
-            CommonResult<?> result = controller.adminLogin(req);
+            CommonResult<?> result = controller.adminLogin(req, httpRequest);
             assertEquals(401, result.getCode());
         }
     }
@@ -202,7 +204,7 @@ class AuthControllerTest {
             mockRsa.when(() -> RsaUtils.hmacSha256(anyString(), anyString())).thenReturn("hash001");
             when(userService.getOne(any(), eq(false))).thenReturn(user);
             when(passwordEncoder.matches("password123", "hashedPassword")).thenReturn(true);
-            CommonResult<?> result = controller.adminLogin(req);
+            CommonResult<?> result = controller.adminLogin(req, httpRequest);
             assertEquals(401, result.getCode());
             assertTrue(result.getMessage().contains("用户名或密码错误"));
         }
@@ -226,7 +228,7 @@ class AuthControllerTest {
             when(passwordEncoder.matches("password123", "hashedPassword")).thenReturn(true);
             when(jwtUtils.generateAccessToken("admin001", "admin", 1L)).thenReturn("admin-access-token");
             when(jwtUtils.generateRefreshToken("admin001")).thenReturn("admin-refresh-token");
-            CommonResult<?> result = controller.adminLogin(req);
+            CommonResult<?> result = controller.adminLogin(req, httpRequest);
             assertEquals(200, result.getCode());
             assertNotNull(result.getData());
         }
@@ -250,7 +252,7 @@ class AuthControllerTest {
             when(passwordEncoder.matches("password123", "hashedPassword")).thenReturn(true);
             when(jwtUtils.generateAccessToken("admin001", "admin", 1L)).thenReturn("admin-access-token");
             when(jwtUtils.generateRefreshToken("admin001")).thenReturn("admin-refresh-token");
-            CommonResult<?> result = controller.adminLogin(req);
+            CommonResult<?> result = controller.adminLogin(req, httpRequest);
             assertEquals(200, result.getCode());
         }
     }
@@ -268,7 +270,7 @@ class AuthControllerTest {
         try (MockedStatic<RsaUtils> mockRsa = mockStatic(RsaUtils.class)) {
             mockRsa.when(() -> RsaUtils.hmacSha256(anyString(), anyString())).thenReturn("hash001");
             when(userService.getOne(any(), eq(false))).thenReturn(null);
-            CommonResult<?> result = controller.adminLogin(req);
+            CommonResult<?> result = controller.adminLogin(req, httpRequest);
             assertEquals(401, result.getCode());
         }
     }
@@ -292,7 +294,7 @@ class AuthControllerTest {
             when(passwordEncoder.matches("password123", "hashedPassword")).thenReturn(true);
             when(jwtUtils.generateAccessToken("admin001", "admin", 1L)).thenReturn("admin-access-token");
             when(jwtUtils.generateRefreshToken("admin001")).thenReturn("admin-refresh-token");
-            CommonResult<?> result = controller.adminLogin(req);
+            CommonResult<?> result = controller.adminLogin(req, httpRequest);
             assertEquals(200, result.getCode());
         }
     }
@@ -316,7 +318,7 @@ class AuthControllerTest {
             when(passwordEncoder.matches("password123", "hashedPassword")).thenReturn(true);
             when(jwtUtils.generateAccessToken("admin001", "admin", 0L)).thenReturn("admin-access-token");
             when(jwtUtils.generateRefreshToken("admin001")).thenReturn("admin-refresh-token");
-            CommonResult<?> result = controller.adminLogin(req);
+            CommonResult<?> result = controller.adminLogin(req, httpRequest);
             assertEquals(200, result.getCode());
         }
     }
@@ -337,7 +339,7 @@ class AuthControllerTest {
             mockRsa.when(() -> RsaUtils.hmacSha256(anyString(), anyString())).thenReturn("hash001");
             when(userService.getOne(any(), eq(false))).thenReturn(user);
             when(passwordEncoder.matches("password123", "hashedPassword")).thenReturn(true);
-            CommonResult<?> result = controller.adminLogin(req);
+            CommonResult<?> result = controller.adminLogin(req, httpRequest);
             assertEquals(401, result.getCode());
         }
     }
@@ -360,7 +362,7 @@ class AuthControllerTest {
             when(passwordEncoder.matches("password123", "hashedPassword")).thenReturn(true);
             when(jwtUtils.generateAccessToken("admin001", "admin", 1L)).thenReturn("admin-access-token");
             when(jwtUtils.generateRefreshToken("admin001")).thenReturn("admin-refresh-token");
-            CommonResult<?> result = controller.adminLogin(req);
+            CommonResult<?> result = controller.adminLogin(req, httpRequest);
             assertEquals(200, result.getCode());
         }
     }
@@ -381,9 +383,99 @@ class AuthControllerTest {
             mockRsa.when(() -> RsaUtils.hmacSha256(anyString(), anyString())).thenReturn("hash001");
             when(userService.getOne(any(), eq(false))).thenReturn(user);
             when(passwordEncoder.matches("password123", "hashedPassword")).thenReturn(true);
-            CommonResult<?> result = controller.adminLogin(req);
+            CommonResult<?> result = controller.adminLogin(req, httpRequest);
             assertEquals(401, result.getCode());
         }
+    }
+
+    @Test
+    @DisplayName("管理员登录-userType为null不应NPE且应返回401(收尾14修复)")
+    void testAdminLogin_userTypeNull_noNpe() throws Exception {
+        setField("adminUserIds", "admin001");
+        AdminLoginRequest req = new AdminLoginRequest();
+        req.setUsername("admin001");
+        req.setEncryptedPassword("encryptedPassword");
+        when(rsaUtils.decrypt("encryptedPassword")).thenReturn("password123");
+        User user = createUser();
+        user.setPassword("hashedPassword");
+        user.setUserId("admin001");
+        user.setUserType(null);
+        try (MockedStatic<RsaUtils> mockRsa = mockStatic(RsaUtils.class)) {
+            mockRsa.when(() -> RsaUtils.hmacSha256(anyString(), anyString())).thenReturn("hash001");
+            when(userService.getOne(any(), eq(false))).thenReturn(user);
+            when(passwordEncoder.matches("password123", "hashedPassword")).thenReturn(true);
+            CommonResult<?> result = controller.adminLogin(req, httpRequest);
+            assertEquals(401, result.getCode());
+        }
+    }
+
+    @Test
+    @DisplayName("管理员登录-封禁账号应被拒绝(收尾14修复)")
+    void testAdminLogin_bannedUser_rejected() throws Exception {
+        setField("adminUserIds", "");
+        AdminLoginRequest req = new AdminLoginRequest();
+        req.setUsername("admin001");
+        req.setEncryptedPassword("encryptedPassword");
+        when(rsaUtils.decrypt("encryptedPassword")).thenReturn("password123");
+        User user = createUser();
+        user.setPassword("hashedPassword");
+        user.setUserId("admin001");
+        user.setUserType(9);
+        user.setUserState(2);
+        try (MockedStatic<RsaUtils> mockRsa = mockStatic(RsaUtils.class)) {
+            mockRsa.when(() -> RsaUtils.hmacSha256(anyString(), anyString())).thenReturn("hash001");
+            when(userService.getOne(any(), eq(false))).thenReturn(user);
+            when(passwordEncoder.matches("password123", "hashedPassword")).thenReturn(true);
+            CommonResult<?> result = controller.adminLogin(req, httpRequest);
+            assertEquals(com.feige.common.result.ErrorCode.USER_BANNED.getCode(), result.getCode());
+        }
+        verify(jwtUtils, never()).generateAccessToken(anyString(), anyString(), anyLong());
+    }
+
+    @Test
+    @DisplayName("管理员登录-已注销账号应被拒绝(收尾14修复)")
+    void testAdminLogin_deletedUser_rejected() throws Exception {
+        setField("adminUserIds", "");
+        AdminLoginRequest req = new AdminLoginRequest();
+        req.setUsername("admin001");
+        req.setEncryptedPassword("encryptedPassword");
+        when(rsaUtils.decrypt("encryptedPassword")).thenReturn("password123");
+        User user = createUser();
+        user.setPassword("hashedPassword");
+        user.setUserId("admin001");
+        user.setUserType(9);
+        user.setUserState(4);
+        try (MockedStatic<RsaUtils> mockRsa = mockStatic(RsaUtils.class)) {
+            mockRsa.when(() -> RsaUtils.hmacSha256(anyString(), anyString())).thenReturn("hash001");
+            when(userService.getOne(any(), eq(false))).thenReturn(user);
+            when(passwordEncoder.matches("password123", "hashedPassword")).thenReturn(true);
+            CommonResult<?> result = controller.adminLogin(req, httpRequest);
+            assertEquals(com.feige.common.result.ErrorCode.USER_BANNED.getCode(), result.getCode());
+        }
+    }
+
+    @Test
+    @DisplayName("管理员登录-成功应写登录记录loginType=3(收尾14修复)")
+    void testAdminLogin_success_recordsLogin() throws Exception {
+        setField("adminUserIds", "");
+        AdminLoginRequest req = new AdminLoginRequest();
+        req.setUsername("admin001");
+        req.setEncryptedPassword("encryptedPassword");
+        when(rsaUtils.decrypt("encryptedPassword")).thenReturn("password123");
+        User user = createUser();
+        user.setPassword("hashedPassword");
+        user.setUserId("admin001");
+        user.setUserType(9);
+        try (MockedStatic<RsaUtils> mockRsa = mockStatic(RsaUtils.class)) {
+            mockRsa.when(() -> RsaUtils.hmacSha256(anyString(), anyString())).thenReturn("hash001");
+            when(userService.getOne(any(), eq(false))).thenReturn(user);
+            when(passwordEncoder.matches("password123", "hashedPassword")).thenReturn(true);
+            when(jwtUtils.generateAccessToken("admin001", "admin", 1L)).thenReturn("admin-access-token");
+            when(jwtUtils.generateRefreshToken("admin001")).thenReturn("admin-refresh-token");
+            CommonResult<?> result = controller.adminLogin(req, httpRequest);
+            assertEquals(200, result.getCode());
+        }
+        verify(loginRecordService).recordLogin(eq("admin001"), eq(3), any(), any());
     }
 
     @Test

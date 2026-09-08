@@ -100,7 +100,13 @@ public class SignUpServiceImpl extends ServiceImpl<SignUpActivityMapper, SignUpA
         info.setState(0); // 已报名
         info.setCreateTime(LocalDateTime.now());
         info.setUpdateTime(LocalDateTime.now());
-        signUpInfoMapper.insert(info);
+        try {
+            signUpInfoMapper.insert(info);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // BUG-16修复: hasSignedUp为check-then-act，并发重复报名以唯一键兜底
+            // (与LotteryServiceImpl.participate同模式)；事务回滚自动归还atomicIncrementCount占用的名额
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已报名该活动");
+        }
         log.info("用户报名成功: activityId={}, userId={}", activityId, userId);
         return info;
     }

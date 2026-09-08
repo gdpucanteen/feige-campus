@@ -39,23 +39,27 @@ public class AdminCertificationController {
 
     @Operation(summary = "认证申请列表（分页）")
     @GetMapping("/list")
-    public CommonResult<PageResult<UserSchool>> list(
+    public CommonResult<PageResult<com.feige.web.vo.AdminCertificationVO>> list(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
             @RequestParam(required = false) Integer schoolId,
             @RequestParam(required = false) Integer state) {
         var p = userSchoolService.pageVerifications(page, pageSize, schoolId, state);
-        return CommonResult.ok(PageResult.from(p));
+        // 收尾修复: 实体 idCardUrl 带 @JsonIgnore(用户侧脱敏)，管理端审核需查验证件照，
+        // 改用管理端专用 VO 返回（实体到 VO 映射，含 idCardUrl）
+        var voPage = p.convert(com.feige.web.vo.AdminCertificationVO::from);
+        return CommonResult.ok(PageResult.of(voPage.getRecords(), voPage.getTotal(),
+                voPage.getCurrent(), voPage.getSize()));
     }
 
     @Operation(summary = "认证申请详情")
     @GetMapping("/{id}")
-    public CommonResult<UserSchool> detail(@PathVariable String id) {
+    public CommonResult<com.feige.web.vo.AdminCertificationVO> detail(@PathVariable String id) {
         UserSchool record = userSchoolService.getById(id);
         if (record == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "认证记录不存在");
         }
-        return CommonResult.ok(record);
+        return CommonResult.ok(com.feige.web.vo.AdminCertificationVO.from(record));
     }
 
     @Operation(summary = "审核通过")

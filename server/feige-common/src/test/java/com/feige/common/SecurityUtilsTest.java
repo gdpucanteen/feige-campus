@@ -53,7 +53,11 @@ class SecurityUtilsTest {
         java.security.KeyFactory kf = java.security.KeyFactory.getInstance("RSA");
         java.security.PublicKey pubKey = kf.generatePublic(spec);
         javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
-        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, pubKey);
+        // 与前端 Web Crypto RSA-OAEP(SHA-256) 对齐：显式固定 MGF1=SHA-256
+        // （不传 spec 时 MGF1 默认落 SHA-1，与 RsaUtils.decrypt 的 OAEP-SHA256/MGF1-256 分支不兼容）
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, pubKey,
+            new javax.crypto.spec.OAEPParameterSpec("SHA-256", "MGF1",
+                java.security.spec.MGF1ParameterSpec.SHA256, javax.crypto.spec.PSource.PSpecified.DEFAULT));
         byte[] encrypted = cipher.doFinal(plainText.getBytes());
         String encryptedBase64 = java.util.Base64.getEncoder().encodeToString(encrypted);
 

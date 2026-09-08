@@ -92,6 +92,8 @@ class TopicServiceUnitTest extends MybatisPlusTestBase {
     @Test
     @DisplayName("toggleSubscribe: 未订阅 → 订阅成功返回 true")
     void testToggleSubscribe_NewSubscription() {
+        // BUG-17: 订阅前需校验话题存在
+        when(topicMapper.selectById("t-1")).thenReturn(new Topic().setId("t-1"));
         when(topicSubscribeMapper.selectOne(any())).thenReturn(null);
         when(topicSubscribeMapper.insert(any(TopicSubscribe.class))).thenReturn(1);
         when(topicMapper.update(any(), any())).thenReturn(1);
@@ -105,6 +107,8 @@ class TopicServiceUnitTest extends MybatisPlusTestBase {
     @Test
     @DisplayName("toggleSubscribe: 已订阅 → 取消订阅返回 false")
     void testToggleSubscribe_Unsubscribe() {
+        // BUG-17: 订阅前需校验话题存在
+        when(topicMapper.selectById("t-1")).thenReturn(new Topic().setId("t-1"));
         TopicSubscribe existing = new TopicSubscribe().setId("sub-1").setUserId("u-1").setTopicId("t-1");
         when(topicSubscribeMapper.selectOne(any())).thenReturn(existing);
         when(topicSubscribeMapper.deleteById("sub-1")).thenReturn(1);

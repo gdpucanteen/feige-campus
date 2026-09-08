@@ -7,7 +7,8 @@ import java.io.Serializable;
 import java.time.LocalDateTime;
 
 /**
- * 课程表实????对齐原始 bbs_course_table ??(snake_case列名)
+ * 课程表实体 — 对齐原始 bbs_course_table 表(snake_case列名)
+ * (R07-BUG-9体检: 原注释存在字符损坏的 "?" 占位，已修复)
  */
 @Data
 @Accessors(chain = true)

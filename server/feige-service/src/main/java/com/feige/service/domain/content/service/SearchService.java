@@ -47,4 +47,9 @@ public interface SearchService {
      * 首页热门帖子
      */
     List<Content> getHotContents(Integer schoolId, int limit);
+
+    /**
+     * 用户搜索(按昵称模糊，脱敏返回公开字段)
+     */
+    List<java.util.Map<String, Object>> searchUser(String keyword);
 }

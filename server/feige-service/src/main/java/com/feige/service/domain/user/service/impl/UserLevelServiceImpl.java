@@ -109,8 +109,9 @@ public class UserLevelServiceImpl extends ServiceImpl<UserLevelMapper, UserLevel
             return;
         }
 
-        UserLevel level = getOrCreate(userId);
-        int oldLevel = level.getLevel();
+        // 确保等级记录存在（不存在则初始化）
+        // BUG-13修复: 不再用该快照计算等级，等级以更新后的 DB 成长值为准
+        getOrCreate(userId);
 
         // 原子更新成长值和统计字段
         LambdaUpdateWrapper<UserLevel> wrapper = new LambdaUpdateWrapper<>();
@@ -137,17 +138,24 @@ public class UserLevelServiceImpl extends ServiceImpl<UserLevelMapper, UserLevel
             return;
         }
 
-        // 计算新等级
-        int newGrowth = level.getGrowthValue() + Math.max(growthDelta, 0);
-        int newLevel = calculateLevel(newGrowth);
-
-        // 如果升级了
-        if (newLevel > oldLevel) {
-            update(new LambdaUpdateWrapper<UserLevel>()
-                    .eq(UserLevel::getUserId, userId)
-                    .set(UserLevel::getLevel, newLevel)
-                    .set(UserLevel::getUpdateTime, LocalDateTime.now()));
-            log.info("用户升级: userId={}, {} -> Lv{} ({})", userId, oldLevel, newLevel, getLevelTitle(newLevel));
+        // BUG-13修复: 等级计算改为两步原子化 ——
+        // 1) 从 DB 重新读取累加后的最新成长值（原实现基于更新前快照，并发下等级滞留/错算）；
+        // 2) CAS 只升不降（level < newLevel 才写入，防止并发慢事务把高等级覆盖回低等级）。
+        UserLevel fresh = getById(userId);
+        if (fresh != null) {
+            int currentLevel = fresh.getLevel() != null ? fresh.getLevel() : 1;
+            int newGrowth = fresh.getGrowthValue() != null ? fresh.getGrowthValue() : 0;
+            int newLevel = calculateLevel(newGrowth);
+            if (newLevel > currentLevel) {
+                boolean promoted = update(new LambdaUpdateWrapper<UserLevel>()
+                        .eq(UserLevel::getUserId, userId)
+                        .lt(UserLevel::getLevel, newLevel)
+                        .set(UserLevel::getLevel, newLevel)
+                        .set(UserLevel::getUpdateTime, LocalDateTime.now()));
+                if (promoted) {
+                    log.info("用户升级: userId={}, {} -> Lv{} ({})", userId, currentLevel, newLevel, getLevelTitle(newLevel));
+                }
+            }
         }
 
         // 性能优化: 成长值变化时清除等级信息缓存

@@ -154,7 +154,7 @@ public class WalletServiceImpl implements WalletService {
                 String.valueOf(amountFen), String.valueOf(limitFen), "172800");
         registerWithdrawalQuotaCompensation(result, dailyKey, amountFen);
         if (result == null) {
-            throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "鎻愮幇闄愰鏈嶅姟涓嶅彲鐢紝璇风◢鍚庨噸璇?");
+            throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "提现限额服务不可用，请稍后重试");
         }
         if (result == -1) {
             throw new BusinessException(ErrorCode.WITHDRAW_LIMIT,
@@ -218,30 +218,64 @@ public class WalletServiceImpl implements WalletService {
 
         log.info("骑手提现阶段1(冻结)完成: userId={}, amount={}, outDetailNo={}", userId, amount, outDetailNo);
 
-        // === 阶段2: 调用微信商家转账API ===
-        try {
-            callWeChatTransfer(userId, outBatchNo, outDetailNo, amount, rider);
-            // 转账成功: 确认冻结出账
-            int confirmAffected = payRecordMapper.update(null,
-                    new LambdaUpdateWrapper<PayRecord>()
-                            .eq(PayRecord::getOrderNum, outDetailNo)
-                            .eq(PayRecord::getPayState, PayState.REFUNDING.getCode())
-                            .set(PayRecord::getPayState, PayState.TRANSFERRED.getCode())
-                            .set(PayRecord::getUpdateTime, LocalDateTime.now()));
-            if (confirmAffected > 0) {
-                log.info("骑手提现成功(转账完成): userId={}, amount={}, outDetailNo={}", userId, amount, outDetailNo);
-                // T1.4: Redis 单日累计提现金额已在Lua脚本中原子累加（以分为单位），此处无需再操作
+        // === 阶段2: 调用微信商家转账API（BUG-2/BUG-9修复: 移到事务提交后执行） ===
+        // 原实现: 在 DB 事务内发起远程调用，微信受理后若响应超时/读响应异常 → 抛 BusinessException
+        // → 整个事务回滚（扣减/提现单/流水全部消失），但微信侧转账照常执行 → 双倍支出 + 掉单
+        // （提现记录不存在，后续回调永远无法对账）。
+        // 现实现: 冻结扣减 + 提现单(REFUNDING) + 流水先在本事务提交；事务提交后再发起转账；
+        // 受理成功保持 REFUNDING（终态由微信回调驱动，见 BUG-3），受理异常在提交后独立回补。
+        java.util.function.Supplier<Exception> transferTask = () -> {
+            try {
+                callWeChatTransfer(userId, outBatchNo, outDetailNo, amount, rider);
+                // BUG-3修复: 商家转账 API 返回 200 仅代表受理，真实结果由 transferStatus 回调通知。
+                // 此处不再提前置 TRANSFERRED（否则 FAIL 回调的 CAS eq(REFUNDING) 永不命中，
+                // 失败时余额无法回补），保持 REFUNDING(处理中)，由回调驱动终态。
+                log.info("微信转账受理成功(等待回调确认终态): userId={}, amount={}, outDetailNo={}",
+                        userId, amount, outDetailNo);
+                return null;
+            } catch (Exception transferEx) {
+                handleWeChatTransferFailure(rider, outDetailNo, amount, dailyKey, amountFen, transferEx);
+                return transferEx;
             }
-        } catch (Exception e) {
-            log.error("微信转账失败，独立事务解冻余额: userId={}, amount={}, outDetailNo={}, err={}",
-                    userId, amount, outDetailNo, e.getMessage(), e);
-            // SEC-M01修复: 回滚逻辑通过独立事务执行（REQUIRES_NEW），避免回滚失败导致余额永久冻结
-            ((WalletServiceImpl) org.springframework.aop.framework.AopContext.currentProxy())
-                    .rollbackWithdraw(rider.getId(), outDetailNo, amount, dailyKey, amountFen);
-            throw new BusinessException(ErrorCode.PAYMENT_FAILED, "提现失败: " + e.getMessage());
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            // 生产路径: 事务提交后再发起转账（远程调用不再占用任何 DB 行锁）
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    transferTask.get();
+                }
+            });
+            log.info("骑手提现阶段2(受理)完成，微信转账将在事务提交后发起: userId={}, outDetailNo={}", userId, outDetailNo);
+        } else {
+            // 无事务上下文（单元测试等）: 立即执行，失败同步抛出
+            Exception transferError = transferTask.get();
+            if (transferError != null) {
+                throw new BusinessException(ErrorCode.PAYMENT_FAILED, "提现失败: " + transferError.getMessage());
+            }
         }
 
         return record;
+    }
+
+    /**
+     * BUG-2/BUG-9修复: 微信转账失败后的回补。
+     * 调用时机为提现事务提交之后（afterCommit 或无事务环境），
+     * {@link #rollbackWithdraw} 的 REQUIRES_NEW 新事务不再与已提交事务争抢同一行锁
+     * （原实现在事务内 REQUIRES_NEW 更新被外层事务 X 锁持有的 errand_rider 行，
+     * 必然锁等待 50s 超时，解冻/状态修正/限额回滚全部落空）。
+     */
+    private void handleWeChatTransferFailure(ErrandRider rider, String outDetailNo, BigDecimal amount,
+                                             String dailyKey, long amountFen, Exception cause) {
+        log.error("微信转账失败，事务提交后独立回补余额: riderId={}, amount={}, outDetailNo={}, err={}",
+                rider == null ? null : rider.getId(), amount, outDetailNo, cause.getMessage(), cause);
+        try {
+            Object proxy = org.springframework.aop.framework.AopContext.currentProxy();
+            ((WalletServiceImpl) proxy).rollbackWithdraw(rider.getId(), outDetailNo, amount, dailyKey, amountFen);
+        } catch (IllegalStateException noProxy) {
+            // 无 AOP 上下文（如单元测试直接 new）: 退化为本地直接回补
+            rollbackWithdraw(rider.getId(), outDetailNo, amount, dailyKey, amountFen);
+        }
     }
 
     private void registerWithdrawalQuotaCompensation(Long reservationResult, String dailyKey, long amountFen) {
@@ -272,6 +306,11 @@ public class WalletServiceImpl implements WalletService {
      *
      * 修复: 将回滚逻辑提取为独立事务方法，即使主事务回滚，
      *       回滚操作也能独立提交，确保余额解冻。
+     *
+     * BUG-9修复: 本方法现在只在提现主事务提交之后被调用
+     * （见 {@link #handleWeChatTransferFailure}），REQUIRES_NEW 挂起的不再是
+     * 持有 errand_rider 行 X 锁的外层事务，更新同一行不会再锁等待超时。
+     * 注意: 仍不可在提现事务内调用本方法（会复现锁等待）。
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
     public void rollbackWithdraw(String riderId, String outDetailNo, BigDecimal amount, String dailyKey, long amountFen) {

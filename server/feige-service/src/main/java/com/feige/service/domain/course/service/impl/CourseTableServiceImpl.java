@@ -43,6 +43,10 @@ public class CourseTableServiceImpl extends ServiceImpl<CourseTableMapper, Cours
      */
     @Override
     public Page<CourseTable> pageCoursesForAdmin(int page, int size, Integer schoolId, String keyword) {
+        // R07-BUG-8修复: 分页参数夹紧
+        page = Math.max(page, 1);
+        if (size > 100) size = 100;
+        size = Math.max(size, 1);
         LambdaQueryWrapper<CourseTable> wrapper = new LambdaQueryWrapper<>();
         // 超管可跨校区查询（schoolId 为 null 时不过滤），普通管理员只能查本校区
         if (schoolId != null && schoolId > 0) {

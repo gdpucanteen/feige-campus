@@ -70,7 +70,9 @@ class ContentEnhancedControllerCoverageTest {
     void topicEndpointsHandleStateSubscriptionsAndLists() {
         Topic active = new Topic().setId("t1").setName("考试").setState(0);
         when(topicService.getById("t1")).thenReturn(active);
-        when(topicService.getOrCreateByName("考试")).thenReturn(active);
+        // 收尾11修复: by-name 改为只读查询（list+LambdaQueryWrapper），不再自动建话题
+        when(topicService.list(any(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class)))
+                .thenReturn(List.of(active));
         when(topicService.toggleSubscribe("t1", "u1")).thenReturn(true, false);
         when(topicService.isSubscribed("t1", "u1")).thenReturn(true);
         when(topicService.getHotTopics(5)).thenReturn(List.of(active));
@@ -82,6 +84,10 @@ class ContentEnhancedControllerCoverageTest {
 
         assertSame(active, controller.getTopicDetail("t1").getData());
         assertSame(active, controller.getTopicByName("考试").getData());
+        // 不存在的话题应 404 而非自动创建（后续端点均不再走 by-name 只读查询，无需重新桩化 list）
+        when(topicService.list(any(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class)))
+                .thenReturn(List.of());
+        assertThrows(BusinessException.class, () -> controller.getTopicByName("不存在的话题"));
         assertTrue(controller.toggleSubscribeTopic("t1", request).getData());
         assertFalse(controller.toggleSubscribeTopic("t1", request).getData());
         assertTrue(controller.isSubscribed("t1", request).getData());

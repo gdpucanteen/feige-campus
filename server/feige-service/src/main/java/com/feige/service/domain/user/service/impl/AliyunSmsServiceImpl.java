@@ -47,8 +47,14 @@ public class AliyunSmsServiceImpl implements SmsService {
 
     @PostConstruct
     public void init() {
+        // BUG-12修复: prod 下配置缺失直接 fail-fast（原实现静默降级，手机号登录瘫痪只能靠用户投诉发现）
         if (accessKeyId == null || accessKeyId.isEmpty()
                 || accessKeySecret == null || accessKeySecret.isEmpty()) {
+            if ("prod".equals(activeProfile)) {
+                log.error("生产环境阿里云短信服务未配置 accessKeyId/accessKeySecret，启动失败(fail-fast)");
+                throw new IllegalStateException(
+                        "生产环境必须配置 sms.aliyun.access-key-id / sms.aliyun.access-key-secret");
+            }
             log.warn("阿里云短信服务未配置 accessKeyId/accessKeySecret，短信发送将降级为日志输出");
             return;
         }
@@ -61,14 +67,24 @@ public class AliyunSmsServiceImpl implements SmsService {
             client = new Client(config);
             log.info("阿里云短信服务客户端初始化成功, profile={}", activeProfile);
         } catch (Exception e) {
+            // BUG-12修复: prod 下客户端初始化失败同样 fail-fast，避免生产静默降级
+            if ("prod".equals(activeProfile)) {
+                log.error("生产环境阿里云短信客户端初始化失败: {}", e.getMessage(), e);
+                throw new IllegalStateException("阿里云短信客户端初始化失败: " + e.getMessage(), e);
+            }
             log.error("阿里云短信服务客户端初始化失败: {}", e.getMessage(), e);
         }
     }
 
     @Override
     public boolean sendVerifyCode(String phone, String code) {
-        // 开发环境或未配置时降级为日志输出
+        // BUG-12修复: 未配置/初始化失败的降级语义仅限非 prod 环境；
+        // prod 下必须返回 false 让上层明确感知发送失败，而不是静默丢弃验证码
         if (client == null) {
+            if ("prod".equals(activeProfile)) {
+                log.error("短信客户端未初始化，验证码发送失败: phone={}", maskPhone(phone));
+                return false;
+            }
             String maskedPhone = maskPhone(phone);
             log.info("【短信服务降级】验证码已生成: phone={}", maskedPhone);
             return true;

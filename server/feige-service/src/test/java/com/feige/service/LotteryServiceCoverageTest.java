@@ -1,6 +1,7 @@
 package com.feige.service;
 
 import com.feige.common.exception.BusinessException;
+import com.feige.service.domain.content.service.ContentService;
 import com.feige.service.domain.social.entity.LotteryActivity;
 import com.feige.service.domain.social.entity.LotteryParticipant;
 import com.feige.service.domain.social.entity.LotteryPrize;
@@ -29,11 +30,12 @@ class LotteryServiceCoverageTest extends MybatisPlusTestBase {
     @Mock private LotteryActivityMapper activityMapper;
     @Mock private LotteryPrizeMapper prizeMapper;
     @Mock private LotteryParticipantMapper participantMapper;
+    @Mock private ContentService contentService;
     private LotteryServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new LotteryServiceImpl(prizeMapper, participantMapper);
+        service = new LotteryServiceImpl(prizeMapper, participantMapper, contentService);
         ReflectionTestUtils.setField(service, "baseMapper", activityMapper);
     }
 
@@ -46,6 +48,11 @@ class LotteryServiceCoverageTest extends MybatisPlusTestBase {
     void creationParsesDatesAndSafelyConvertsPrizeFields() {
         when(activityMapper.insert(any(LotteryActivity.class))).thenReturn(1);
         when(prizeMapper.insert(any(LotteryPrize.class))).thenReturn(1);
+        // BUG-12修复: 校验帖子存在且归属当前用户，一帖一抽奖查重需通过
+        when(contentService.getContentById(anyString())).thenAnswer(inv ->
+                new com.feige.service.domain.content.entity.Content()
+                        .setContentId(inv.getArgument(0)).setUserId("owner"));
+        when(activityMapper.selectCount(any())).thenReturn(0L);
         List<Map<String, Object>> prizes = List.of(new java.util.HashMap<>(Map.of(
                 "prizeLevel", "1", "prizeName", "first", "prizeDesc", "desc",
                 "prizeImage", 123, "winnerCount", 2L, "sortOrder", "bad")));
@@ -190,6 +197,11 @@ class LotteryServiceCoverageTest extends MybatisPlusTestBase {
     void creationConvertsUnsupportedPrizeTypesToNull() {
         when(activityMapper.insert(any(LotteryActivity.class))).thenReturn(1);
         when(prizeMapper.insert(any(LotteryPrize.class))).thenReturn(1);
+        // BUG-12修复: 校验帖子存在且归属当前用户，一帖一抽奖查重需通过
+        when(contentService.getContentById(anyString())).thenAnswer(inv ->
+                new com.feige.service.domain.content.entity.Content()
+                        .setContentId(inv.getArgument(0)).setUserId("owner"));
+        when(activityMapper.selectCount(any())).thenReturn(0L);
         Map<String, Object> unsupported = new java.util.HashMap<>();
         unsupported.put("prizeLevel", Boolean.TRUE);
         unsupported.put("winnerCount", new Object());

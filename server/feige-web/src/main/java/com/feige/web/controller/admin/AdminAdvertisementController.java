@@ -46,15 +46,7 @@ public class AdminAdvertisementController {
     public CommonResult<Advertisement> create(@Valid @RequestBody AdvDTO dto) {
         // SEC-ADV-01修复: 使用DTO防止Mass Assignment，id/advState由服务端控制
         Advertisement adv = new Advertisement();
-        adv.setKind(dto.getKind());
-        adv.setShowPosition(dto.getShowPosition());
-        adv.setImageUrls(dto.getImageUrls());
-        adv.setTitle(dto.getTitle());
-        adv.setContent(dto.getContent());
-        adv.setSchoolId(dto.getSchoolId());
-        adv.setAdvOrder(dto.getAdvOrder() != null ? dto.getAdvOrder() : 0);
-        adv.setIsShow(dto.getIsShow() != null ? dto.getIsShow() : 1);
-        adv.setAdvState(dto.getAdvState() != null ? dto.getAdvState() : 0);
+        applyDto(adv, dto);
         return CommonResult.ok(operationManagementService.adminCreateAdv(adv), "创建成功");
     }
 
@@ -64,32 +56,77 @@ public class AdminAdvertisementController {
         // SEC-ADV-01修复: 使用DTO防止Mass Assignment，id由路径参数提供
         Advertisement adv = new Advertisement();
         adv.setId(advId);
-        adv.setKind(dto.getKind());
-        adv.setShowPosition(dto.getShowPosition());
-        adv.setImageUrls(dto.getImageUrls());
-        adv.setTitle(dto.getTitle());
-        adv.setContent(dto.getContent());
-        adv.setSchoolId(dto.getSchoolId());
-        adv.setAdvOrder(dto.getAdvOrder() != null ? dto.getAdvOrder() : 0);
-        adv.setIsShow(dto.getIsShow() != null ? dto.getIsShow() : 1);
-        adv.setAdvState(dto.getAdvState() != null ? dto.getAdvState() : 0);
+        applyDto(adv, dto);
         operationManagementService.adminUpdateAdv(advId, adv);
         return CommonResult.ok(null, "更新成功");
     }
 
+    /**
+     * 收尾18修复: DTO → 实体字段映射统一收口。
+     * 1. 补齐管理端 ad-manage.vue 实际提交的别名字段 imageUrl/linkUrl/sort/state；
+     * 2. 去掉原 update/create 对 null 的 ?: 0/1 兜底 — adminUpdateAdv 为"null 不覆盖"语义，
+     *    控制器兜底会把 null 强转 0/1，导致编辑保存不携带状态字段时广告被强制下架（R07-BUG-4）。
+     *    新增场景的默认值由 adminCreateAdv 负责（null → 上线/显示/序0）。
+     */
+    private void applyDto(Advertisement adv, AdvDTO dto) {
+        adv.setKind(dto.getKind());
+        adv.setShowPosition(dto.getShowPosition());
+        adv.setTitle(dto.getTitle());
+        adv.setContent(dto.getContent());
+        adv.setSchoolId(dto.getSchoolId());
+        // 多图(旧字段, 逗号分隔)优先，单图别名(前端契约)兜底
+        if (dto.getImageUrls() != null) {
+            adv.setImageUrls(dto.getImageUrls());
+        }
+        if (dto.getImageUrl() != null) {
+            adv.setImageUrl(dto.getImageUrl());
+        }
+        if (dto.getSort() != null) {
+            adv.setSort(dto.getSort());
+        }
+        if (dto.getAdvOrder() != null) {
+            adv.setAdvOrder(dto.getAdvOrder());
+        }
+        if (dto.getIsShow() != null) {
+            adv.setIsShow(dto.getIsShow());
+        }
+        if (dto.getAdvState() != null) {
+            adv.setAdvState(dto.getAdvState());
+        }
+        if (dto.getState() != null) {
+            adv.setState(dto.getState());
+        }
+        // linkUrl: 表中暂无对应列（Advertisement.linkUrl 为 @TableField(exist=false)），
+        // DDL 落列前仅透传不持久化（待主控处理）
+        adv.setLinkUrl(dto.getLinkUrl());
+    }
+
     // SEC-ADV-01修复: 广告DTO，防止Mass Assignment
+    // 收尾18修复: 补齐管理端前端契约字段 imageUrl/linkUrl/sort/state（ad-manage.vue 提交载荷）
     @lombok.Data
     public static class AdvDTO {
         private int kind;
         private String showPosition;
+        /** 旧字段: 多图逗号分隔存储（与 imageUrl 二选一） */
         private String imageUrls;
+        /** 前端契约: 单图 URL（映射到 imageUrls 存储） */
+        private String imageUrl;
+        /** 前端契约: 跳转链接（表列待 DDL，落列前不持久化） */
+        private String linkUrl;
         @jakarta.validation.constraints.NotBlank(message = "标题不能为空")
         private String title;
         private String content;
         private int schoolId;
+        /** 旧字段: 排序 */
         private Integer advOrder;
+        /** 前端契约: 排序（advOrder 别名） */
+        private Integer sort;
+        /** 旧字段: 是否展示 */
         private Integer isShow;
+        /** 旧字段: 上下架状态 1=正常 0=下架 */
         private Integer advState;
+        /** 前端契约: 状态（advState 别名） */
+        private Integer state;
     }
 
     @Operation(summary = "删除广告")

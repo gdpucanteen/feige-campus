@@ -13,10 +13,15 @@ import com.feige.service.domain.trade.mapper.ExchangeRecordMapper;
 import com.feige.service.domain.trade.service.ExchangeService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
+import java.util.Collections;
 
 /**
  * 积分兑换服务实现
@@ -39,6 +44,34 @@ public class ExchangeServiceImpl extends ServiceImpl<ExchangeItemMapper, Exchang
     private final ExchangeRecordMapper exchangeRecordMapper;
     // P1修复: 直接依赖 ScoreRecordService，同步事务内扣减积分，不再使用异步事件
     private final com.feige.service.domain.social.service.ScoreRecordService scoreRecordService;
+    // BUG-8修复: Redis Lua 原子限购计数
+    private final StringRedisTemplate redisTemplate;
+
+    /**
+     * BUG-8修复: 兑换限购原子占位 Lua 脚本
+     * KEYS[1]=限额计数key; ARGV[1]=DB已完成次数(下限自愈值), ARGV[2]=limitPerUser, ARGV[3]=TTL秒
+     * 逻辑: current = max(redis当前值, DB完成次数) → current+1 > limit 则拒绝(-1)，否则原子+1并续期
+     * DB 下限用于 Redis 键丢失/过期后自愈，并发请求在同一 Lua 中串行判定，消除 count-then-act TOCTOU
+     */
+    private static final String QUOTA_RESERVE_LUA =
+        "local current = tonumber(redis.call('GET', KEYS[1]) or '0') " +
+        "local floor = tonumber(ARGV[1]) " +
+        "if current < floor then current = floor end " +
+        "if current + 1 > tonumber(ARGV[2]) then return -1 end " +
+        "redis.call('SET', KEYS[1], tostring(current + 1), 'EX', tonumber(ARGV[3])) " +
+        "return current + 1";
+
+    /**
+     * BUG-8修复: 事务回滚时归还占位名额（下限0防负数），与 WalletServiceImpl 提现限额回滚同模式
+     */
+    private static final String QUOTA_ROLLBACK_LUA =
+        "local current = tonumber(redis.call('GET', KEYS[1]) or '0') " +
+        "local newVal = math.max(0, current - 1) " +
+        "redis.call('SET', KEYS[1], tostring(newVal)) " +
+        "return newVal";
+
+    private static final String QUOTA_KEY_PREFIX = "feige:exchange:limit:";
+    private static final String QUOTA_KEY_TTL_SECONDS = "2592000"; // 30天
 
     @Override
     public Page<ExchangeItem> pageActiveItems(int page, int pageSize, Integer schoolId) {
@@ -64,9 +97,7 @@ public class ExchangeServiceImpl extends ServiceImpl<ExchangeItemMapper, Exchang
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "库存不足");
         }
 
-        // 2. 校验用户兑换次数限制
-        // Bug #213修复: 使用CAS原子方式检查并占用兑换名额，消除TOCTOU窗口
-        // 原实现先count再判断，并发时多个请求可能同时通过限制检查
+        // 2. 校验用户兑换次数限制（DB 快路径 — 命中直接拒绝；未命中不作为占位依据）
         Long userExchangedCount = exchangeRecordMapper.selectCount(
                 new LambdaQueryWrapper<ExchangeRecord>()
                         .eq(ExchangeRecord::getUserId, userId)
@@ -74,6 +105,11 @@ public class ExchangeServiceImpl extends ServiceImpl<ExchangeItemMapper, Exchang
                         .eq(ExchangeRecord::getStatus, "completed"));
         if (item.getLimitPerUser() != null && userExchangedCount >= item.getLimitPerUser()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已达到兑换上限");
+        }
+        // BUG-8修复: 限购名额原子占位 — 原 count-then-act 在并发下同一用户可全部通过校验突破 limitPerUser；
+        // 改为 Redis Lua 原子"检查+自增"占位（并发请求在 Lua 内串行判定），事务回滚时归还名额
+        if (item.getLimitPerUser() != null) {
+            reserveExchangeQuota(userId, itemId, userExchangedCount.intValue(), item.getLimitPerUser());
         }
 
         // 3. 校验积分配置
@@ -115,6 +151,51 @@ public class ExchangeServiceImpl extends ServiceImpl<ExchangeItemMapper, Exchang
 
         log.info("兑换成功: userId={}, itemId={}, points={}", userId, itemId, item.getPointsRequired());
         return record;
+    }
+
+    /**
+     * BUG-8修复: Redis Lua 原子占位限购名额
+     * 并发下同一 Lua 脚本内串行"检查+自增"，超出 limitPerUser 立即拒绝；
+     * 占位成功后注册事务同步 — 事务回滚(库存/积分/记录任一失败)时自动归还名额
+     */
+    private void reserveExchangeQuota(String userId, Long itemId, int dbCompletedCount, int limitPerUser) {
+        String quotaKey = QUOTA_KEY_PREFIX + itemId + ":" + userId;
+        Long result;
+        try {
+            result = redisTemplate.execute(
+                    new DefaultRedisScript<>(QUOTA_RESERVE_LUA, Long.class),
+                    Collections.singletonList(quotaKey),
+                    String.valueOf(Math.max(dbCompletedCount, 0)),
+                    String.valueOf(limitPerUser),
+                    QUOTA_KEY_TTL_SECONDS);
+        } catch (Exception e) {
+            // 限购是资金相关约束，Redis 不可用时失败关闭（拒绝兑换），防止超发
+            log.error("兑换限购占位 Redis 不可用: userId={}, itemId={}", userId, itemId, e);
+            throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "兑换服务繁忙，请稍后重试");
+        }
+        if (result == null) {
+            throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "兑换服务繁忙，请稍后重试");
+        }
+        if (result < 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已达到兑换上限");
+        }
+        // 事务回滚补偿: 兑换失败(库存CAS失败/积分扣减失败/记录落库失败)时递减占位计数
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status != TransactionSynchronization.STATUS_ROLLED_BACK) {
+                        return;
+                    }
+                    try {
+                        redisTemplate.execute(new DefaultRedisScript<>(QUOTA_ROLLBACK_LUA, Long.class),
+                                Collections.singletonList(quotaKey));
+                    } catch (Exception ex) {
+                        log.error("兑换限购名额回滚归还失败(需人工核对): key={}", quotaKey, ex);
+                    }
+                }
+            });
+        }
     }
 
     @Override

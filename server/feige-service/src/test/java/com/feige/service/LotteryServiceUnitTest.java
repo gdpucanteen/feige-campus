@@ -44,6 +44,8 @@ class LotteryServiceUnitTest extends MybatisPlusTestBase {
     @Mock private LotteryActivityMapper lotteryActivityMapper;
     @Mock private LotteryPrizeMapper lotteryPrizeMapper;
     @Mock private LotteryParticipantMapper lotteryParticipantMapper;
+    // BUG-12修复: LotteryServiceImpl 新增 ContentService 构造参数（校验帖子存在与归属）
+    @Mock private com.feige.service.domain.content.service.ContentService contentService;
 
     @InjectMocks
     private LotteryServiceImpl lotteryService;
@@ -53,6 +55,11 @@ class LotteryServiceUnitTest extends MybatisPlusTestBase {
         ReflectionTestUtils.setField(lotteryService, "baseMapper", lotteryActivityMapper);
         ReflectionTestUtils.setField(lotteryService, "lotteryPrizeMapper", lotteryPrizeMapper);
         ReflectionTestUtils.setField(lotteryService, "lotteryParticipantMapper", lotteryParticipantMapper);
+        // BUG-12修复: createLottery 校验帖子存在、归属当前用户，且一帖一抽奖查重需通过
+        lenient().when(contentService.getContentById(anyString())).thenAnswer(inv ->
+                new com.feige.service.domain.content.entity.Content()
+                        .setContentId(inv.getArgument(0)).setUserId("user001"));
+        lenient().when(lotteryActivityMapper.selectCount(any())).thenReturn(0L);
     }
 
     // ==================== createLottery ====================

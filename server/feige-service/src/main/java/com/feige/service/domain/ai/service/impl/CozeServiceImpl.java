@@ -2,6 +2,7 @@ package com.feige.service.domain.ai.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.feige.service.domain.ai.service.AITokenService;
 import com.feige.service.domain.ai.service.CozeService;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.*;
@@ -48,6 +49,12 @@ public class CozeServiceImpl implements CozeService {
     @Autowired
     private StringRedisTemplate redisTemplate;
 
+    // BUG-4 修复: 退还积分用。金额必须与 AIController.aiChatStream 中的扣费金额(2)保持一致
+    private static final int CHAT_CONSUME_AMOUNT = 2;
+
+    @Autowired
+    private AITokenService aiTokenService;
+
     @Autowired
     public CozeServiceImpl(OkHttpClient httpClient, ObjectMapper objectMapper) {
         this.httpClient = httpClient;
@@ -63,10 +70,14 @@ public class CozeServiceImpl implements CozeService {
         }
         // Bug #218: 消息长度限制，防止超长输入消耗API额度和资源
         if (message == null || message.trim().isEmpty()) {
+            // BUG-4 修复: 本次请求未提供AI服务，退还已扣积分
+            refundChatFee(userId);
             sendFallbackResponse(emitter, "请输入有效内容");
             return;
         }
         if (message.length() > 2000) {
+            // BUG-4 修复: 本次请求未提供AI服务，退还已扣积分
+            refundChatFee(userId);
             sendFallbackResponse(emitter, "消息内容过长，请限制在2000字以内");
             return;
         }
@@ -74,15 +85,21 @@ public class CozeServiceImpl implements CozeService {
         String rateLimitKey = "ai:coze:rate:" + userId;
         Boolean allowed = redisTemplate.opsForValue().setIfAbsent(rateLimitKey, "1", Duration.ofSeconds(30));
         if (Boolean.FALSE.equals(allowed)) {
+            // BUG-4 修复: 限流拒绝前已扣积分，退还避免用户资损
+            refundChatFee(userId);
             sendFallbackResponse(emitter, "请求过于频繁，请稍后再试");
             return;
         }
         // 降级检查
         if (cozeToken == null || cozeToken.isEmpty() || botId == null || botId.isEmpty()) {
+            // BUG-4 修复: AI未配置降级分支同样不提供服务，退还已扣积分
+            refundChatFee(userId);
             sendFallbackResponse(emitter, message);
             return;
         }
 
+        // BUG-4 修复: 记录是否已向用户转发过任何AI内容，用于异常时判断是否退费
+        boolean contentDelivered = false;
         try {
             // 1. 构建Coze对话请求
             Map<String, Object> messageObj = new LinkedHashMap<>();
@@ -110,6 +127,8 @@ public class CozeServiceImpl implements CozeService {
             try (Response response = httpClient.newCall(request).execute()) {
                 if (!response.isSuccessful()) {
                     log.error("Coze API错误: code={}", response.code());
+                    // BUG-4 修复: 上游错误未提供任何AI内容，退还已扣积分
+                    refundChatFee(userId);
                     emitter.send(SseEmitter.event().data("AI服务暂时不可用，请稍后再试"));
                     emitter.complete();
                     return;
@@ -117,27 +136,35 @@ public class CozeServiceImpl implements CozeService {
 
                 // S14修复: BufferedReader 嵌套在 try-with-resources 中，确保资源释放
                 if (response.body() != null) {
+                    // BUG-2 修复: Coze v3 SSE 事件名位于 event: 行（而非 data JSON 内的 event 字段），
+                    // 增量文本位于 data JSON 顶层 content 字段
                     try (BufferedReader reader = new BufferedReader(
                             new InputStreamReader(response.body().byteStream(), StandardCharsets.UTF_8))) {
                         String line;
+                        String currentEvent = "";
                         while ((line = reader.readLine()) != null) {
-                            if (line.startsWith("data:")) {
-                                String data = line.substring(5).trim();
-                                if ("[DONE]".equals(data)) break;
+                            if (line.startsWith("event:")) {
+                                currentEvent = line.substring(6).trim();
+                                continue;
+                            }
+                            if (!line.startsWith("data:")) {
+                                continue;
+                            }
+                            String data = line.substring(5).trim();
+                            if ("[DONE]".equals(data)) break;
 
-                                try {
-                                    JsonNode node = objectMapper.readTree(data);
-                                    String event = node.path("event").asText();
-                                    // type=delta 表示增量内容
-                                    if ("conversation.message.delta".equals(event)) {
-                                        String delta = node.path("data").path("content").asText("");
-                                        if (!delta.isEmpty()) {
-                                            emitter.send(SseEmitter.event().data(delta));
-                                        }
+                            try {
+                                JsonNode node = objectMapper.readTree(data);
+                                if ("conversation.message.delta".equals(currentEvent)
+                                        && "answer".equals(node.path("type").asText("answer"))) {
+                                    String delta = node.path("content").asText("");
+                                    if (!delta.isEmpty()) {
+                                        emitter.send(SseEmitter.event().data(delta));
+                                        contentDelivered = true;
                                     }
-                                } catch (Exception e) {
-                                    // 忽略解析错误的行
                                 }
+                            } catch (Exception e) {
+                                // 忽略解析错误的行
                             }
                         }
                     }
@@ -149,6 +176,10 @@ public class CozeServiceImpl implements CozeService {
 
         } catch (Exception e) {
             log.error("Coze对话异常: userId={}, err={}", userId, e.getMessage(), e);
+            // BUG-4 修复: 异常发生时尚未转发任何AI内容，视为未提供服务，退还已扣积分
+            if (!contentDelivered) {
+                refundChatFee(userId);
+            }
             try {
                 emitter.send(SseEmitter.event().data("AI对话出现异常，请稍后再试"));
             } catch (Exception sendEx) {
@@ -156,6 +187,23 @@ public class CozeServiceImpl implements CozeService {
             }
             // S5修复: 不向客户端泄露堆栈，用 complete() 代替 completeWithError(e)
             emitter.complete();
+        }
+    }
+
+    /**
+     * BUG-4 修复: 退还本次AI对话已扣除的积分。
+     * <p>
+     * AIController.aiChatStream 在调用本服务前已无条件扣除 {@link #CHAT_CONSUME_AMOUNT} 积分，
+     * web 层不在本模块可修改范围内，故在"未提供任何AI服务即返回"的分支
+     * （校验失败/限流拒绝/AI未配置降级/上游错误/流开始前异常）内退还积分，避免用户资损。
+     * orderNum 使用随机 UUID，配合 rechargeToken 的 orderNum 幂等，每次退费独立生效。
+     */
+    private void refundChatFee(String userId) {
+        try {
+            aiTokenService.rechargeToken(userId, CHAT_CONSUME_AMOUNT, "refund:" + java.util.UUID.randomUUID());
+            log.info("AI对话退费: userId={}, amount={}", userId, CHAT_CONSUME_AMOUNT);
+        } catch (Exception e) {
+            log.error("AI对话退费失败: userId={}", userId, e);
         }
     }
 
@@ -188,18 +236,12 @@ public class CozeServiceImpl implements CozeService {
 
         try {
             // 构建Coze非流式对话请求 — 让AI扩展搜索关键词
-            // Bug #220修复: 对 keyword 做完整转义处理，防止 prompt 注入和 JSON 结构破坏
-            // 转义反斜杠、双引号、换行符、回车符、制表符等控制字符
-            String sanitizedKeyword = trimmedKeyword
-                    .replace("\\", "\\\\")
-                    .replace("\"", "\\\"")
-                    .replace("\n", "\\n")
-                    .replace("\r", "\\r")
-                    .replace("\t", "\\t");
+            // BUG-9 修复: objectMapper.writeValueAsString 已对字符串做完整 JSON 转义，
+            // 此处直接拼接原始关键词，避免手工转义+Jackson序列化造成双重转义
             Map<String, Object> messageObj = new LinkedHashMap<>();
             messageObj.put("role", "user");
             // 精心设计的prompt: 要求AI返回JSON格式的关键词列表
-            messageObj.put("content", "你是一个校园论坛搜索助手。用户想搜索以下内容: \"" + sanitizedKeyword +
+            messageObj.put("content", "你是一个校园论坛搜索助手。用户想搜索以下内容: \"" + trimmedKeyword +
                     "\"。请基于校园场景，给出5-10个语义相关的搜索关键词（包括原始词），用逗号分隔，不要有其他内容。例如: 考研 → 考研,研究生,复习,备考,初试,复试");
             messageObj.put("content_type", "text");
 

@@ -392,7 +392,14 @@ public class EduSystemServiceImpl implements EduSystemService {
      */
     private FormBody buildLoginForm(LoginRequest req, LoginContext ctx, OkHttpClient client) throws Exception {
         FormBody.Builder form = new FormBody.Builder();
-        if (isRsaMode()) {
+        // R07-BUG-10修复: 登录页表单为正方原生特征（含 mm 字段且无 password 字段）而配置为 none 时，
+        // 自动切换 rsa-zhengfang 模式——既防止明文密码提交到不存在的字段，也消除明文传输面
+        boolean useRsa = isRsaMode()
+                || (ctx.inputFields != null && ctx.inputFields.contains("mm") && !ctx.inputFields.contains("password"));
+        if (!isRsaMode() && useRsa) {
+            log.info("检测到正方原生登录表单(mm字段且无password字段)，自动切换 rsa-zhengfang 加密模式");
+        }
+        if (useRsa) {
             // 正方原生 RSA 模式：先取公钥加密密码
             String[] key = fetchPublicKey(client, ctx.serviceBase);
             String encrypted = ZhengfangRsaEncryptor.encrypt(req.getPassword(), key[0], key[1]);
@@ -403,11 +410,19 @@ public class EduSystemServiceImpl implements EduSystemService {
             }
         } else {
             // CAS 明文模式
-            // BUG-P2-35: 安全检查 — 明文模式下必须依赖HTTPS，若登录URL非HTTPS则记录安全警告
+            // BUG-P2-35: 明文模式必须依赖HTTPS；R07-BUG-10修复: 默认不再仅告警，非 HTTPS 直接阻断（fail-fast），
+            // 防止用户教务系统密码经 HTTP 明文转发被中间人/内网抓包截获
             String loginUrl = ctx.formAction != null ? ctx.formAction : props.getLoginUrl();
             if (!loginUrl.toLowerCase().startsWith("https://")) {
+                if (!props.isAllowInsecure()) {
+                    log.error("安全阻断: 教务系统登录地址非HTTPS({}), 已拒绝以明文模式提交密码。"
+                            + "处理方式: 1) 将 edu-system.login-url 配置为HTTPS; 2) 或切换 passwordEncryptMode=rsa-zhengfang; "
+                            + "3) 或在明确知悉风险的前提下显式配置 edu-system.allow-insecure=true", loginUrl);
+                    throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE,
+                            "教务系统登录地址非HTTPS，为保护账号密码已阻止明文登录，请联系管理员配置HTTPS或RSA加密模式");
+                }
                 log.warn("安全警告: 教务系统使用CAS明文密码模式但登录URL非HTTPS ({}), " +
-                        "密码将在网络中明文传输！建议: 1. 将教务系统配置为HTTPS; 2. 或切换到rsa-zhengfang加密模式", loginUrl);
+                        "密码将在网络中明文传输（已通过 edu-system.allow-insecure 显式放行）", loginUrl);
             }
             // BUG-P2-35: 若登录页探测到RSA线索，推荐管理员切换到RSA模式
             if (ctx.rsaHint) {
@@ -675,7 +690,15 @@ log.debug("教务系统会话清理任务执行异常: {}", e.getMessage());
         }
     }
 
-    /** 解析节次 "1-2节" → [1,2] */
+    /**
+     * 解析节次，兼容两种格式:
+     * <ul>
+     *   <li>文本范围: "1-2节"、"第3-4节" → [1,2]/[3,4]</li>
+     *   <li>正方两位一组编码: 新版 /kbcx/xskbcx_cxXsKb.html 返回的 jcd 为两位一组节次编码，
+     *       "0102"=第1-2节、"01020304"=第1-4节、"03"=第3节</li>
+     * </ul>
+     * R07-BUG-5修复: 旧实现把 "0102" 整体 parseInt 成第 102 节，导致导入课表节次错乱。
+     */
     private int[] parseSection(String s) {
         if (!StringUtils.hasText(s)) return new int[]{1, 1};
         String digits = s.replaceAll("[^0-9\\-]", "");
@@ -687,7 +710,18 @@ log.debug("教务系统会话清理任务执行异常: {}", e.getMessage());
                 log.warn("解析节次失败, 输入={}", s, e);
             }
         }
-        Integer v = parseIntSafe(digits);
+        // R07-BUG-5修复: 无分隔符且为偶数长度(>=4)时按两位一组解析，取首/尾组为起止节次
+        String d = s.replaceAll("[^0-9]", "");
+        if (d.length() >= 4 && d.length() % 2 == 0) {
+            try {
+                int start = Integer.parseInt(d.substring(0, 2));
+                int end = Integer.parseInt(d.substring(d.length() - 2));
+                return new int[]{start, end};
+            } catch (NumberFormatException e) {
+                log.warn("按两位一组解析节次失败, 输入={}", s, e);
+            }
+        }
+        Integer v = parseIntSafe(d);
         int x = v != null ? v : 1;
         return new int[]{x, x};
     }

@@ -69,8 +69,11 @@ class CozeServiceImplTest {
         assertTrue(transport.requests.isEmpty());
 
         ReflectionTestUtils.setField(service, "cozeToken", "token");
-        transport.body = "data: {\"event\":\"conversation.message.delta\",\"data\":{\"content\":\"Hi\"}}\n"
-                + "data: {\"event\":\"conversation.message.delta\",\"data\":{\"content\":\" there\"}}\n"
+        // Coze v3 真实 SSE 格式: 事件名在 event: 行，增量内容在 data JSON 顶层 content（BUG-2 修复后）
+        transport.body = "event: conversation.message.delta\n"
+                + "data: {\"id\":\"1\",\"role\":\"assistant\",\"type\":\"answer\",\"content\":\"Hi\",\"content_type\":\"text\"}\n"
+                + "event: conversation.message.delta\n"
+                + "data: {\"id\":\"2\",\"role\":\"assistant\",\"type\":\"answer\",\"content\":\" there\"}\n"
                 + "data: [DONE]\n";
         CapturingEmitter emitter = new CapturingEmitter();
         service.chatStream("hello", "u1", emitter);

@@ -38,6 +38,8 @@ class AuthControllerTwoFactorCoverageTest {
     @Mock private TotpUtils totpUtils;
     @Mock private StringRedisTemplate redisTemplate;
     @Mock private ValueOperations<String, String> valueOperations;
+    @Mock private com.feige.service.domain.user.service.LoginRecordService loginRecordService;
+    @Mock private jakarta.servlet.http.HttpServletRequest httpRequest;
     @InjectMocks private AuthController controller;
 
     @Test
@@ -113,7 +115,7 @@ class AuthControllerTwoFactorCoverageTest {
         when(valueOperations.get("admin:login:pending:expired")).thenReturn(null);
         AuthController.TwoFactorVerifyRequest request = request("expired", "123456");
 
-        CommonResult<?> result = controller.verify2FA(request);
+        CommonResult<?> result = controller.verify2FA(request, httpRequest);
 
         assertEquals(ErrorCode.UNAUTHORIZED.getCode(), result.getCode());
         verify(valueOperations, never()).get("admin:totp:secret:any");
@@ -125,7 +127,7 @@ class AuthControllerTwoFactorCoverageTest {
         when(valueOperations.get("admin:login:pending:pending-1")).thenReturn("admin-1");
         when(valueOperations.get("admin:totp:secret:admin-1")).thenReturn(null);
 
-        CommonResult<?> result = controller.verify2FA(request("pending-1", "123456"));
+        CommonResult<?> result = controller.verify2FA(request("pending-1", "123456"), httpRequest);
 
         assertEquals(ErrorCode.SYSTEM_ERROR.getCode(), result.getCode());
         verify(totpUtils, never()).verifyCode(anyString(), anyString());
@@ -139,7 +141,7 @@ class AuthControllerTwoFactorCoverageTest {
         when(totpUtils.verifyCode("SECRET", "123456")).thenReturn(false);
         when(redisTemplate.hasKey("admin:totp:backup:admin-1:123456")).thenReturn(false);
 
-        CommonResult<?> result = controller.verify2FA(request("pending-1", "123456"));
+        CommonResult<?> result = controller.verify2FA(request("pending-1", "123456"), httpRequest);
 
         assertEquals(ErrorCode.UNAUTHORIZED.getCode(), result.getCode());
         verify(redisTemplate, never()).delete("admin:login:pending:pending-1");
@@ -156,7 +158,7 @@ class AuthControllerTwoFactorCoverageTest {
         when(jwtUtils.generateAccessToken("admin-1", "admin", 7L)).thenReturn("access");
         when(jwtUtils.generateRefreshToken("admin-1")).thenReturn("refresh");
 
-        CommonResult<?> result = controller.verify2FA(request("pending-1", "123456"));
+        CommonResult<?> result = controller.verify2FA(request("pending-1", "123456"), httpRequest);
 
         assertEquals(200, result.getCode());
         assertInstanceOf(AuthController.AdminLoginResponse.class, result.getData());
@@ -172,7 +174,7 @@ class AuthControllerTwoFactorCoverageTest {
         when(totpUtils.verifyCode("SECRET", "123456")).thenReturn(true);
         when(userService.getById("admin-1")).thenReturn(null);
 
-        CommonResult<?> result = controller.verify2FA(request("pending-1", "123456"));
+        CommonResult<?> result = controller.verify2FA(request("pending-1", "123456"), httpRequest);
 
         assertEquals(ErrorCode.UNAUTHORIZED.getCode(), result.getCode());
         verify(redisTemplate).delete("admin:login:pending:pending-1");
@@ -183,13 +185,13 @@ class AuthControllerTwoFactorCoverageTest {
         AuthController.TwoFactorVerifyRequest request = request(null, "123456");
         try (MockedStatic<SecurityUtils> security = mockStatic(SecurityUtils.class)) {
             security.when(SecurityUtils::getCurrentUserId).thenReturn(null);
-            CommonResult<?> unauthenticated = controller.verify2FA(request);
+            CommonResult<?> unauthenticated = controller.verify2FA(request, httpRequest);
             assertEquals(ErrorCode.UNAUTHORIZED.getCode(), unauthenticated.getCode());
 
             security.when(SecurityUtils::getCurrentUserId).thenReturn("admin-1");
             when(redisTemplate.opsForValue()).thenReturn(valueOperations);
             when(valueOperations.get("admin:totp:secret:admin-1")).thenReturn(null);
-            CommonResult<?> missingSecret = controller.verify2FA(request);
+            CommonResult<?> missingSecret = controller.verify2FA(request, httpRequest);
             assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), missingSecret.getCode());
         }
     }
@@ -203,7 +205,7 @@ class AuthControllerTwoFactorCoverageTest {
         try (MockedStatic<SecurityUtils> security = mockStatic(SecurityUtils.class)) {
             security.when(SecurityUtils::getCurrentUserId).thenReturn("admin-1");
 
-            CommonResult<?> result = controller.verify2FA(request);
+            CommonResult<?> result = controller.verify2FA(request, httpRequest);
 
             assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), result.getCode());
             verify(valueOperations, never()).set("admin:totp:enabled:admin-1", "1");
@@ -219,7 +221,7 @@ class AuthControllerTwoFactorCoverageTest {
         try (MockedStatic<SecurityUtils> security = mockStatic(SecurityUtils.class)) {
             security.when(SecurityUtils::getCurrentUserId).thenReturn("admin-1");
 
-            CommonResult<?> result = controller.verify2FA(request);
+            CommonResult<?> result = controller.verify2FA(request, httpRequest);
 
             assertEquals(200, result.getCode());
             assertInstanceOf(AuthController.TwoFactorSetupConfirmResponse.class, result.getData());

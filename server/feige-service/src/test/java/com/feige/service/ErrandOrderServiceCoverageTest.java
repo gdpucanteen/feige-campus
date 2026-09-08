@@ -2,12 +2,17 @@ package com.feige.service;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.feige.common.enums.ErrandOrderState;
+import com.feige.common.enums.PayState;
 import com.feige.common.exception.BusinessException;
 import com.feige.service.domain.errand.entity.ErrandOrder;
 import com.feige.service.domain.errand.entity.ErrandRating;
+import com.feige.service.domain.errand.entity.ErrandRider;
 import com.feige.service.domain.errand.mapper.ErrandOrderMapper;
 import com.feige.service.domain.errand.mapper.ErrandRatingMapper;
+import com.feige.service.domain.errand.service.ErrandRiderService;
 import com.feige.service.domain.errand.service.impl.ErrandOrderServiceImpl;
+import com.feige.service.domain.payment.entity.PayRecord;
+import com.feige.service.domain.payment.service.PaymentService;
 import com.feige.service.domain.payment.service.WalletService;
 import com.feige.service.mq.MessageProducer;
 import org.junit.jupiter.api.BeforeEach;
@@ -15,9 +20,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -30,12 +38,29 @@ class ErrandOrderServiceCoverageTest extends MybatisPlusTestBase {
     @Mock private ErrandRatingMapper ratingMapper;
     @Mock private WalletService walletService;
     @Mock private MessageProducer messageProducer;
+    @Mock private ErrandRiderService errandRiderService;
+    @Mock private PaymentService paymentService;
+    @Mock private StringRedisTemplate redisTemplate;
+    @Mock private ValueOperations<String, String> valueOperations;
     private ErrandOrderServiceImpl service;
 
     @BeforeEach
     void setUp() {
         service = new ErrandOrderServiceImpl(walletService, messageProducer, ratingMapper);
         ReflectionTestUtils.setField(service, "baseMapper", orderMapper);
+        ReflectionTestUtils.setField(service, "errandRiderService", errandRiderService);
+        ReflectionTestUtils.setField(service, "paymentService", paymentService);
+        ReflectionTestUtils.setField(service, "redisTemplate", redisTemplate);
+        // BUG-9: rateErrand 的 Redis 幂等占位默认放行
+        lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        lenient().when(valueOperations.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+        // BUG-4: 接单/结算的骑手资质默认通过（订单 applicantId 固定为 rider）
+        lenient().when(errandRiderService.getRiderByUserId("rider"))
+                .thenReturn(new ErrandRider().setId("rider-1").setUserId("rider").setAuditState(1).setIsBanned(0));
+        // BUG-1: confirmFinish 支付校验默认命中（relatedId 反查，金额与订单一致）
+        lenient().when(paymentService.getOne(any(), anyBoolean())).thenAnswer(inv -> new PayRecord()
+                .setOrderNum("pay-o1").setRelatedId("o1").setOrderType("ORDER")
+                .setPayState(PayState.PAID.getCode()).setAmount(new BigDecimal("8.80")));
     }
 
     private ErrandOrder order(int state) {
@@ -190,6 +215,8 @@ class ErrandOrderServiceCoverageTest extends MybatisPlusTestBase {
         ErrandRating rating = service.rateErrand("rated", "publisher", 4, "fast", "good");
         assertEquals("rider", rating.getRateeId());
         assertEquals(4, rating.getScore());
+        // BUG-9: 评价联动骑手评分（骑手均分改为 double 计算，传入 4.0）
+        verify(errandRiderService).updateRating(eq("rider-1"), eq(4.0d));
         List<ErrandRating> ratings = List.of(rating);
         when(ratingMapper.selectList(any())).thenReturn(ratings);
         assertSame(ratings, service.getRatingsByOrderId("rated"));

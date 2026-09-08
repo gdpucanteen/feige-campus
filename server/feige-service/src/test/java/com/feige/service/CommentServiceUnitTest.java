@@ -69,6 +69,8 @@ class CommentServiceUnitTest extends MybatisPlusTestBase {
         ReflectionTestUtils.setField(commentService, "baseMapper", commentMapper);
         // Mock contentService.update 返回 true（评论数同步操作）
         lenient().when(contentService.update(any(Wrapper.class))).thenReturn(true);
+        // P0-4: 评论前置校验 — 默认返回正常可评论的帖子（state=0, noComment=0）
+        lenient().when(contentService.getById(any(String.class))).thenReturn(new com.feige.service.domain.content.entity.Content());
         lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         lenient().when(commentMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
         // P3: 内容安全检查默认通过 (使用 any() 匹配 null 参数)

@@ -57,6 +57,8 @@ public class AuthController {
     private final PasswordEncoder passwordEncoder;
     private final TotpUtils totpUtils;
     private final StringRedisTemplate redisTemplate;
+    // 收尾14修复: 管理员登录成功写 bbs_loginrecord（原全链路管理员登录无写入方）
+    private final com.feige.service.domain.user.service.LoginRecordService loginRecordService;
 
     @Value("${phone.hmac-secret}")
     private String phoneHmacSecret;
@@ -101,7 +103,9 @@ public class AuthController {
     @RateLimit(key = "ip", limit = 5, window = 60, name = "sms-send")
     public CommonResult<Void> sendSmsCode(@Valid @RequestBody SmsCodeRequest req,
                                            HttpServletRequest httpRequest) {
-        String clientIp = httpRequest.getRemoteAddr();
+        // 收尾15修复: 经可信代理解析真实客户端IP（原 getRemoteAddr 在 Nginx 后恒为代理IP，
+        // 短信限频对全部来源共用一个桶，攻击者可无限触发短信）
+        String clientIp = com.feige.common.utils.ClientIpUtils.getClientIp(httpRequest);
         userService.sendSmsCode(req.getEncryptedPhone(), clientIp);
         return CommonResult.ok(null, "验证码已发送");
     }
@@ -135,7 +139,8 @@ public class AuthController {
 @PublicApi  // BUG-J修复: 与 SecurityConfig permitAll("/v1/auth/admin/login") 保持一致
 @PostMapping("/admin/login")
     @RateLimit(key = "ip", limit = 5, window = 60, name = "admin-login")
-    public CommonResult<?> adminLogin(@Valid @RequestBody AdminLoginRequest req) {
+    public CommonResult<?> adminLogin(@Valid @RequestBody AdminLoginRequest req,
+                                      HttpServletRequest httpRequest) {
         // 安全修复: 日志脱敏，不记录完整用户名（可能含手机号）
         String maskedUsername = req.getUsername().length() > 4
                 ? req.getUsername().substring(0, 3) + "****" + req.getUsername().substring(req.getUsername().length() - 1)
@@ -188,6 +193,18 @@ public class AuthController {
             return CommonResult.fail(ErrorCode.UNAUTHORIZED, "用户名或密码错误");
         }
 
+        // 收尾14修复: 封禁/注销账号拒绝管理员登录 — 密码已验证通过，
+        // 此处可给出具体原因（对齐 UserServiceImpl 的 userState 口径: 0正常/1禁言/2封禁/3注销冷静期/4已注销）
+        int userState = user.getUserState() != null ? user.getUserState() : 0;
+        if (userState == 2) {
+            log.warn("管理员登录失败: 账号被封禁 userId={}", user.getUserId());
+            return CommonResult.fail(ErrorCode.USER_BANNED, "账号已被封禁，请联系管理员");
+        }
+        if (userState == 3 || userState == 4) {
+            log.warn("管理员登录失败: 账号已注销 userId={}", user.getUserId());
+            return CommonResult.fail(ErrorCode.USER_BANNED, "该账号已注销");
+        }
+
         // 4. 验证是否管理员
         // BUG-009修复: 合并两层userType检查为单条件
         // SEC-RISK-003修复: 管理员白名单从System.getProperty改为@Value配置
@@ -199,7 +216,9 @@ public class AuthController {
                     .contains(user.getUserId());
 
         // 管理员条件: userType == 9（系统内置管理员）或 (userType >= 3 且 在管理员白名单中)
-        if (user.getUserType() != 9 && (user.getUserType() < 3 || !isSuperAdmin)) {
+        // 收尾14修复: userType 为 Integer，DB 存 null 时原 `!= 9` 拆箱抛 NPE（500而非401）
+        int userType = user.getUserType() != null ? user.getUserType() : 0;
+        if (userType != 9 && (userType < 3 || !isSuperAdmin)) {
             // SEC-AUTH-02修复: 统一返回 UNAUTHORIZED + "用户名或密码错误"，防止攻击者通过不同返回码判断用户是否存在
             log.warn("管理员登录失败: 非管理员用户 username={}, userType={}", maskedUsername, user.getUserType());
             return CommonResult.fail(ErrorCode.UNAUTHORIZED, "用户名或密码错误");
@@ -221,7 +240,7 @@ public class AuthController {
         }
 
         // 6. 未启用2FA：直接返回Token（兼容原有流程）
-        return generateAndReturnTokens(user);
+        return generateAndReturnTokens(user, httpRequest);
     }
 
     /**
@@ -273,7 +292,8 @@ public class AuthController {
     @PostMapping("/admin/2fa/verify")
     @PublicApi
     @RateLimit(key = "ip", limit = 5, window = 60, name = "2fa-verify")
-    public CommonResult<?> verify2FA(@Valid @RequestBody TwoFactorVerifyRequest req) {
+    public CommonResult<?> verify2FA(@Valid @RequestBody TwoFactorVerifyRequest req,
+                                      HttpServletRequest httpRequest) {
         // 场景1: 登录验证（有 pendingToken）
         if (StringUtils.hasText(req.getPendingToken())) {
             String userId = redisTemplate.opsForValue().get(ADMIN_LOGIN_PENDING_KEY + req.getPendingToken());
@@ -303,7 +323,7 @@ public class AuthController {
             }
 
             log.info("管理员2FA登录成功: userId={}", userId);
-            return generateAndReturnTokens(user);
+            return generateAndReturnTokens(user, httpRequest);
         }
 
         // 场景2: 首次设置验证（无 pendingToken，需已登录）
@@ -341,12 +361,21 @@ public class AuthController {
 
     // ============ 私有辅助方法 ============
 
-    private CommonResult<AdminLoginResponse> generateAndReturnTokens(User user) {
+    private CommonResult<AdminLoginResponse> generateAndReturnTokens(User user, HttpServletRequest request) {
         long adminSchoolId = user.getSchoolId() != null ? user.getSchoolId() : 0;
         String accessToken = jwtUtils.generateAccessToken(user.getUserId(), "admin", adminSchoolId);
         String refreshToken = jwtUtils.generateRefreshToken(user.getUserId());
 
         log.info("管理员登录成功: userId={}", user.getUserId());
+
+        // 收尾14修复: 登录成功写登录记录（loginType: 3=管理员，口径与 LoginRecordService 注释一致）
+        // recordLogin 内部已自捕获异常，不影响登录主流程
+        loginRecordService.recordLogin(
+                user.getUserId(),
+                3,
+                request != null ? com.feige.common.utils.ClientIpUtils.getClientIp(request) : null,
+                request != null ? request.getHeader("User-Agent") : null
+        );
 
         return CommonResult.ok(new AdminLoginResponse(
                 accessToken,

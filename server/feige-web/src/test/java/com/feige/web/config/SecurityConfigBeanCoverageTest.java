@@ -23,8 +23,10 @@ class SecurityConfigBeanCoverageTest {
     @Test
     void developmentCorsAllowsLocalOriginsAndUsesStrongPasswordEncoder() {
         JwtAuthenticationFilter jwtFilter = mock(JwtAuthenticationFilter.class);
+        // R10-BUG-7: prod 判定改为 Environment.matchesProfiles — 无激活 profile 视同非生产
         SecurityConfig config = new SecurityConfig(jwtFilter,
-                mock(JwtAuthenticationEntryPoint.class), mock(PublicApiAuthorizationManager.class));
+                mock(JwtAuthenticationEntryPoint.class), mock(PublicApiAuthorizationManager.class),
+                new org.springframework.mock.env.MockEnvironment());
         var source = config.corsConfigurationSource();
         var cors = source.getCorsConfiguration(new org.springframework.mock.web.MockHttpServletRequest("GET", "/v1/content"));
         assertNotNull(cors);
@@ -37,9 +39,11 @@ class SecurityConfigBeanCoverageTest {
 
     @Test
     void productionCorsExcludesLocalOriginsAndAuthenticationManagerDelegates() throws Exception {
+        org.springframework.mock.env.MockEnvironment env = new org.springframework.mock.env.MockEnvironment();
+        // R10-BUG-7: 多 profile 生产部署 prod,sharding 也必须识别为生产
+        env.setActiveProfiles("prod", "sharding");
         SecurityConfig config = new SecurityConfig(mock(JwtAuthenticationFilter.class),
-                mock(JwtAuthenticationEntryPoint.class), mock(PublicApiAuthorizationManager.class));
-        org.springframework.test.util.ReflectionTestUtils.setField(config, "activeProfile", "prod");
+                mock(JwtAuthenticationEntryPoint.class), mock(PublicApiAuthorizationManager.class), env);
         var cors = config.corsConfigurationSource().getCorsConfiguration(
                 new org.springframework.mock.web.MockHttpServletRequest("GET", "/"));
         assertNotNull(cors);
@@ -54,7 +58,8 @@ class SecurityConfigBeanCoverageTest {
     void filterChainBuildsStatelessRulesAndInstallsJwtFilter() throws Exception {
         JwtAuthenticationFilter jwtFilter = mock(JwtAuthenticationFilter.class);
         SecurityConfig config = new SecurityConfig(jwtFilter,
-                mock(JwtAuthenticationEntryPoint.class), mock(PublicApiAuthorizationManager.class));
+                mock(JwtAuthenticationEntryPoint.class), mock(PublicApiAuthorizationManager.class),
+                new org.springframework.mock.env.MockEnvironment());
         ObjectPostProcessor<Object> postProcessor = new ObjectPostProcessor<>() {
             @Override
             public <O extends Object> O postProcess(O object) {

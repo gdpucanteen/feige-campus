@@ -305,6 +305,27 @@ public class ContentController {
         return CommonResult.ok(null, "已添加到热帖库");
     }
 
+    @Operation(summary = "[Admin] 热帖库列表(含帖子信息)")
+    @GetMapping("/hot-post/library")
+    @PreAuthorize("hasRole('ADMIN')")
+    public CommonResult<?> getHotPostLibrary(HttpServletRequest request) {
+        // P0-9: 管理端热帖库列表
+        Object jwtSchoolId = request.getAttribute("schoolId");
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
+        return CommonResult.ok(hotPostService.getHotPostLibraryDetail(schoolId));
+    }
+
+    @Operation(summary = "[Admin] 上/下架热帖")
+    @PutMapping("/hot-post/{id}/active")
+    @PreAuthorize("hasRole('ADMIN')")
+    public CommonResult<Void> setHotPostActive(
+            @PathVariable String id,
+            @RequestParam boolean active) {
+        // P0-9: 热帖软删除
+        hotPostService.setHotPostActive(id, active);
+        return CommonResult.ok();
+    }
+
     // ============ 话题/标签相关 (BUG-P2-5) ============
 
     // P1-6: 获取置顶帖子列表
@@ -400,7 +421,12 @@ public class ContentController {
         // SEC修复: schoolId 从 JWT 获取，防止跨校数据访问
         Object jwtSchoolId = request.getAttribute("schoolId");
         int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
-        return CommonResult.ok(plateService.getPlateList(schoolId, cateId));
+        List<Plate> plates = plateService.getPlateList(schoolId, cateId);
+        // 收尾修复(r02 BUG-33): 回填当前用户 joined 字段（对齐小程序 PlateGridBlock res.joined===true）；
+        // @PublicApi 接口未登录时 userId 为 null，全部标记未关注
+        String userId = (String) request.getAttribute("userId");
+        fillJoinedFlag(plates, userId);
+        return CommonResult.ok(plates);
     }
 
     @Operation(summary = "获取板块详情")
@@ -413,8 +439,25 @@ public class ContentController {
         // SEC-L10 修复: 从 JWT 获取 userId，而非客户端传参，防止探测他人关注状态
         String userId = (String) request.getAttribute("userId");
         boolean joined = userId != null && plateService.isJoin(plateId, userId);
-        // 可以在VO中设置joined状态
+        // 收尾修复(r02 BUG-33): joined 此前计算后未放进返回值（前端恒 undefined），现回填实体瞬态字段
+        if (plate != null) {
+            plate.setJoined(joined);
+        }
         return CommonResult.ok(plate);
+    }
+
+    /** 收尾修复(r02 BUG-33): 列表批量回填 joined 字段（查 bbs_userplate，一次 IN 查询） */
+    private void fillJoinedFlag(List<Plate> plates, String userId) {
+        if (plates == null || plates.isEmpty()) {
+            return;
+        }
+        if (userId == null) {
+            plates.forEach(p -> p.setJoined(false));
+            return;
+        }
+        var joinedIds = plateService.getJoinedPlateIds(userId,
+                plates.stream().map(Plate::getPlateId).collect(java.util.stream.Collectors.toSet()));
+        plates.forEach(p -> p.setJoined(joinedIds.contains(p.getPlateId())));
     }
 
     @Operation(summary = "关注/取消关注板块")
@@ -464,7 +507,9 @@ public class ContentController {
         if (!plateModeratorService.canManageContent(userId, content)) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "无版主权限");
         }
-        contentService.deleteContent(contentId, userId);
+        // 收尾9修复: 改调 deleteContentByModerator（跳过"调用者=帖主"校验，
+        // 版主 ≠ 帖主时原 deleteContent 必然 403，版主删除端点形同虚设）
+        contentService.deleteContentByModerator(contentId, userId);
         return CommonResult.ok(null, "帖子已删除");
     }
 

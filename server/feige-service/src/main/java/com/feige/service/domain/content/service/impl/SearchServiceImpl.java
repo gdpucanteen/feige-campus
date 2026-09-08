@@ -31,6 +31,7 @@ public class SearchServiceImpl implements SearchService {
     private final EsSearchService esSearchService;
     private final StringRedisTemplate redisTemplate;
     private final PlateService plateService;
+    private final com.feige.service.domain.user.mapper.UserMapper userMapper; // P1-3: 用户搜索
 
     @Override
     public Map<String, Object> searchContent(String keyword, int schoolId, int pageNum, int pageSize,
@@ -58,21 +59,45 @@ public class SearchServiceImpl implements SearchService {
                 List<Content> esResults = esSearchService.search(keyword, schoolId,
                         (pageNum - 1) * pageSize, pageSize, searchDuration);
                 if (!esResults.isEmpty()) {
+                    // BUG-4 修复: ES 结果此前原样返回，"仅自己可见"帖经 ES _source 全文泄露。
+                    // 查看者身份以 JWT 为准（不用客户端参数），并回查 DB 做权威可见性过滤
+                    //（ES 索引不含 visibleRange 字段，见 BUG-3）
+                    String viewer = com.feige.common.security.SecurityUtils.getCurrentUserId();
+                    List<Content> visibleResults = contentService.filterVisible(esResults, viewer);
                     Map<String, Object> result = new HashMap<>();
-                    result.put("list", esResults);
+                    if (visibleResults.isEmpty()) {
+                        result.put("list", List.of());
+                        result.put("total", 0);
+                        result.put("page", pageNum);
+                        result.put("pageSize", pageSize);
+                        result.put("source", "elasticsearch");
+                        return result;
+                    }
+                    result.put("list", visibleResults);
                     // Bug修复: ES搜索的total应该从ES响应获取，但当前接口返回List无法获取total
                     // 临时方案: 如果返回结果等于pageSize，说明可能还有更多数据，使用MySQL获取准确total
-                    if (esResults.size() < pageSize) {
+                    if (visibleResults.size() < pageSize) {
                         // 返回结果少于页面大小，说明是最后一页，total可直接计算
-                        result.put("total", (pageNum - 1) * pageSize + esResults.size());
+                        result.put("total", (long) (pageNum - 1) * pageSize + visibleResults.size());
                     } else {
                         // 无法确定是否有更多页，降级为MySQL获取准确total
-                        Page<Content> mysqlTotal = contentService.page(new Page<>(1, 1),
-                                new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Content>()
-                                        .like(Content::getTitle, keyword)
-                                        .or().like(Content::getContentText, keyword)
-                                        .eq(Content::getSchoolId, schoolId)
-                                        .eq(Content::getContentState, 0));
+                        LambdaQueryWrapper<Content> totalWrapper = new LambdaQueryWrapper<Content>()
+                                .eq(Content::getSchoolId, schoolId)
+                                .eq(Content::getContentState, 0);
+                        // BUG-9 修复: like OR like 必须用 and(...) 分组。
+                        // 原写法生成的 SQL 为 title LIKE ? OR content_text LIKE ? AND school_id=? AND content_state=0，
+                        // AND 优先级高于 OR，等价于 (title命中) OR (正文命中 AND 本校 AND 正常)，
+                        // 标题命中的其他学校/已下架帖子全部被计入 total，分页总数虚高
+                        totalWrapper.and(w -> w.like(Content::getTitle, keyword)
+                                .or().like(Content::getContentText, keyword));
+                        // BUG-4: total 与结果集同口径，按可见范围过滤
+                        if (viewer != null) {
+                            totalWrapper.and(w -> w.eq(Content::getVisibleRange, 0)
+                                    .or().eq(Content::getUserId, viewer));
+                        } else {
+                            totalWrapper.eq(Content::getVisibleRange, 0);
+                        }
+                        Page<Content> mysqlTotal = contentService.page(new Page<>(1, 1), totalWrapper);
                         result.put("total", mysqlTotal.getTotal());
                     }
                     result.put("page", pageNum);
@@ -259,6 +284,15 @@ public class SearchServiceImpl implements SearchService {
         LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(Content::getSchoolId, schoolId);
         wrapper.eq(Content::getContentState, 0);
+        // BUG-4 修复: 降级查询此前只过滤 schoolId+contentState，从未过滤 visibleRange，
+        // "仅自己可见"帖可被检索到。查看者身份以 JWT 为准（客户端 userId 参数形同虚设，忽略之）
+        String viewer = com.feige.common.security.SecurityUtils.getCurrentUserId();
+        if (viewer != null) {
+            wrapper.and(w -> w.eq(Content::getVisibleRange, 0)
+                    .or().eq(Content::getUserId, viewer));
+        } else {
+            wrapper.eq(Content::getVisibleRange, 0);
+        }
         if (keyword != null && !keyword.isEmpty()) {
             wrapper.and(w -> w.like(Content::getTitle, keyword)
                     .or().like(Content::getContentText, keyword));
@@ -269,5 +303,32 @@ public class SearchServiceImpl implements SearchService {
         }
         wrapper.orderByDesc(Content::getUpNum);
         return contentService.page(new Page<>(pageNum, pageSize), wrapper);
+    }
+
+    @Override
+    public List<Map<String, Object>> searchUser(String keyword) {
+        // P1-3: 按昵称模糊搜人 — 仅返回公开字段，排除封禁用户
+        if (keyword == null || keyword.trim().isEmpty()) {
+            return List.of();
+        }
+        String kw = keyword.trim();
+        if (kw.length() > 30) {
+            kw = kw.substring(0, 30);
+        }
+        List<com.feige.service.domain.user.entity.User> users = userMapper.selectList(
+                new LambdaQueryWrapper<com.feige.service.domain.user.entity.User>()
+                        .like(com.feige.service.domain.user.entity.User::getNickName, kw)
+                        .eq(com.feige.service.domain.user.entity.User::getUserState, 0)
+                        .last("LIMIT 20"));
+        List<Map<String, Object>> result = new ArrayList<>(users.size());
+        for (com.feige.service.domain.user.entity.User u : users) {
+            Map<String, Object> row = new HashMap<>();
+            row.put("userId", u.getUserId());
+            row.put("nickName", u.getNickName());
+            row.put("headimgUrl", u.getHeadimgUrl());
+            row.put("scores", u.getScores());
+            result.add(row);
+        }
+        return result;
     }
 }

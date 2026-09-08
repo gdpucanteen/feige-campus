@@ -62,4 +62,12 @@ public class Plate implements Serializable {
     @TableLogic
     @TableField(value = "deleted")
     private Integer deleted;
+
+    /**
+     * 收尾修复(r02 BUG-33): 当前用户是否已关注该板块 — 非表字段，
+     * 由 feige-web 的 Plate 相关 Controller 按 JWT userId 回填（对齐小程序
+     * PlateGridBlock / plate-detail 的 res.joined === true 期望）。
+     */
+    @TableField(exist = false)
+    private Boolean joined;
 }

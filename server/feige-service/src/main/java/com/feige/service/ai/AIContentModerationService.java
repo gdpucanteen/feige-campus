@@ -1,5 +1,6 @@
 package com.feige.service.ai;
 
+import com.feige.common.enums.ContentState;
 import com.feige.service.domain.content.service.ContentService;
 import com.feige.service.mq.MessageProducer;
 import com.feige.service.mq.NotificationMessage;
@@ -43,8 +44,12 @@ public class AIContentModerationService {
 
     /**
      * 监听内容审核队列
+     * R10-BUG-1修复: 显式指定 AUTO ACK 专用工厂 aiListenerContainerFactory
+     * （Bean 位于 feige-web config/RabbitMQConfig）。此前走全局 MANUAL 工厂且本方法
+     * 不做 basicAck，prefetch 耗尽后审核队列停摆；AUTO 模式下方法正常返回即 ACK、
+     * 抛异常自动 nack(defaultRequeueRejected=false → DLX)。
      */
-    @RabbitListener(queues = "feige.ai.content.moderation.queue")
+    @RabbitListener(queues = "feige.ai.content.moderation.queue", containerFactory = "aiListenerContainerFactory")
     public void moderateContent(ContentModerationTask task) {
         // SVC-AI-MOD-01 修复: 检查 contentId 是否为 null
         if (task.getContentId() == null || task.getContentId().isEmpty()) {
@@ -68,6 +73,12 @@ public class AIContentModerationService {
                 }
                 case NEED_REVIEW -> {
                     log.info("AI 审核待人工: contentId={} | reason={}", task.getContentId(), result.getReason());
+                    // 状态置为待审核（枚举2），下架于信息流直至人工复核
+                    try {
+                        contentService.updateContentState(task.getContentId(), ContentState.PENDING_REVIEW.getCode());
+                    } catch (Exception e) {
+                        log.error("待人工审核更新帖子状态失败: contentId={}", task.getContentId(), e);
+                    }
                     // 加入人工审核队列 (Redis List)
                     try {
                         redisTemplate.opsForList().leftPush(MANUAL_REVIEW_QUEUE_KEY, task.getContentId());
@@ -81,9 +92,9 @@ public class AIContentModerationService {
                 }
                 case REJECTED -> {
                     log.warn("AI 审核拒绝: contentId={} | reason={}", task.getContentId(), result.getReason());
-                    // 将帖子状态改为下架 (state=2)
+                    // 将帖子状态改为下架 (枚举3=已下架)
                     try {
-                        contentService.updateContentState(task.getContentId(), 2);
+                        contentService.updateContentState(task.getContentId(), ContentState.TAKEN_DOWN.getCode());
                     } catch (Exception e) {
                         log.error("审核拒绝后更新帖子状态失败: contentId={}", task.getContentId(), e);
                     }
@@ -93,9 +104,9 @@ public class AIContentModerationService {
             }
         } catch (Exception e) {
             log.error("AI 内容审核异常: contentId={} | error={}", task.getContentId(), e.getMessage(), e);
-            // INFRA-001修复: 审核异常时改为待人工审核(state=2), 不默认通过
+            // INFRA-001修复: 审核异常时改为待人工审核(枚举2=待审核), 不默认通过
             try {
-                contentService.updateContentState(task.getContentId(), 2);
+                contentService.updateContentState(task.getContentId(), ContentState.PENDING_REVIEW.getCode());
             } catch (Exception ex) {
                 log.error("异常降级后更新帖子状态失败: contentId={}", task.getContentId(), ex);
             }

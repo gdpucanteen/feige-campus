@@ -44,12 +44,13 @@ class ContentSecurityServiceUnitTest {
     @Mock private WeChatContentModerationService moderationService;
     @Mock private StringRedisTemplate redisTemplate;
     @Mock private ValueOperations<String, String> valueOperations;
+    @Mock private org.springframework.beans.factory.ObjectProvider<com.feige.service.domain.content.service.ContentService> contentServiceProvider;
 
     private ContentSecurityService contentSecurityService;
 
     @BeforeEach
     void setUp() {
-        contentSecurityService = new ContentSecurityServiceImpl(moderationService, redisTemplate);
+        contentSecurityService = new ContentSecurityServiceImpl(moderationService, redisTemplate, contentServiceProvider);
         lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
     }
 
@@ -101,14 +102,36 @@ class ContentSecurityServiceUnitTest {
     class CheckImageAsyncTests {
 
         @Test
-        @DisplayName("异步送审状态存入Redis(0=待审)")
+        @DisplayName("异步送审成功: 状态存入Redis(0=待审)并记录trace映射")
         void asyncCheck_stateStoredAsPending() {
+            when(moderationService.submitImageCheckAsync(anyString(), anyString()))
+                    .thenReturn("trace-abc");
+
             contentSecurityService.checkImageAsync(
-                    "https://oss.com/image.jpg", "post", "content001", "user001");
+                    "https://oss.com/image.jpg", "content", "content001", "user001");
 
             verify(valueOperations).set(
                     eq("content:audit:content001"),
                     eq("0"),
+                    any(Duration.class));
+            verify(valueOperations).set(
+                    eq("feige:audit:trace:trace-abc"),
+                    eq("content001|content"),
+                    any(Duration.class));
+        }
+
+        @Test
+        @DisplayName("送审不可用: 先发后审兜底置为通过(1)")
+        void asyncCheck_unavailable_fallbackToPassed() {
+            when(moderationService.submitImageCheckAsync(anyString(), anyString()))
+                    .thenReturn(null);
+
+            contentSecurityService.checkImageAsync(
+                    "https://oss.com/image.jpg", "content", "content002", "user001");
+
+            verify(valueOperations).set(
+                    eq("content:audit:content002"),
+                    eq("1"),
                     any(Duration.class));
         }
     }

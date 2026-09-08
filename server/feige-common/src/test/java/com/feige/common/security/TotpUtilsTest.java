@@ -48,37 +48,37 @@ class TotpUtilsTest {
 
         long currentWindow = System.currentTimeMillis() / 1000 / 30;
         String code = generateCode("JBSWY3DPEHPK3PXP", currentWindow);
-        when(redis.hasKey(anyString())).thenReturn(true);
+        // BUG-5修复: setIfAbsent 原子占位失败（key 已存在）即视为重放
+        when(redis.opsForValue()).thenReturn(values);
+        when(values.setIfAbsent(anyString(), anyString(), anyLong(), any(TimeUnit.class))).thenReturn(false);
         assertFalse(totp.verifyCode("JBSWY3DPEHPK3PXP", code));
-        verify(redis, never()).opsForValue();
     }
 
     @Test
     void verifyCode_acceptsCurrentWindowAndMarksCodeForReplayProtection() throws Exception {
-        when(redis.hasKey(anyString())).thenReturn(false);
         when(redis.opsForValue()).thenReturn(values);
+        when(values.setIfAbsent(anyString(), anyString(), anyLong(), any(TimeUnit.class))).thenReturn(true);
         long currentWindow = System.currentTimeMillis() / 1000 / 30;
         String code = generateCode("JBSWY3DPEHPK3PXP", currentWindow);
 
         assertTrue(totp.verifyCode("JBSWY3DPEHPK3PXP", code));
-        verify(values).set("totp:used:JBSWY3DPEHPK3PXP:" + currentWindow, "1", 60L, TimeUnit.SECONDS);
+        // BUG-5修复: TTL=90s（TOTP_PERIOD*3），原子 setIfAbsent 占位
+        verify(values).setIfAbsent("totp:used:JBSWY3DPEHPK3PXP:" + currentWindow, "1", 90L, TimeUnit.SECONDS);
     }
 
     @Test
     void verifyCode_acceptsAdjacentTimeWindow() throws Exception {
-        when(redis.hasKey(anyString())).thenReturn(false);
         when(redis.opsForValue()).thenReturn(values);
+        when(values.setIfAbsent(anyString(), anyString(), anyLong(), any(TimeUnit.class))).thenReturn(true);
         long currentWindow = System.currentTimeMillis() / 1000 / 30;
         String code = generateCode("JBSWY3DPEHPK3PXP", currentWindow - 1);
 
         assertTrue(totp.verifyCode("JBSWY3DPEHPK3PXP", code));
-        verify(values).set("totp:used:JBSWY3DPEHPK3PXP:" + (currentWindow - 1), "1", 60L, TimeUnit.SECONDS);
+        verify(values).setIfAbsent("totp:used:JBSWY3DPEHPK3PXP:" + (currentWindow - 1), "1", 90L, TimeUnit.SECONDS);
     }
 
     @Test
     void verifyCode_invalidBase32ReturnsFalse() {
-        when(redis.hasKey(anyString())).thenReturn(false);
-
         assertFalse(totp.verifyCode("!!!", "123456"));
     }
 

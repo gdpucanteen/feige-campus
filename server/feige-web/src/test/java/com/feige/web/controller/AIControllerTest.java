@@ -100,7 +100,7 @@ class AIControllerTest {
         setUserContext();
         when(request.getAttribute("userId")).thenReturn("user001");
 
-        assertThrows(BusinessException.class, () -> aiController.rechargeToken(100, "order001", request));
+        assertThrows(BusinessException.class, () -> aiController.rechargeToken("user002", 100, "order001", request));
     }
 
     @Test
@@ -110,12 +110,43 @@ class AIControllerTest {
         when(request.getAttribute("userId")).thenReturn("admin001");
         AIToken rechargedToken = new AIToken();
         rechargedToken.setTokenNum(200);
-        when(aiTokenService.rechargeToken("admin001", 100, "order001")).thenReturn(rechargedToken);
+        when(aiTokenService.rechargeToken("user002", 100, "order001")).thenReturn(rechargedToken);
 
-        CommonResult<?> result = aiController.rechargeToken(100, "order001", request);
+        CommonResult<?> result = aiController.rechargeToken("user002", 100, "order001", request);
 
         assertEquals(200, result.getCode());
         assertNotNull(result.getData());
+        // BUG-3修复: 应为目标用户充值，而非管理员自己
+        verify(aiTokenService).rechargeToken("user002", 100, "order001");
+    }
+
+    @Test
+    @DisplayName("参数校验 - 充值金额为负数抛出VALIDATION_ERROR")
+    void testRechargeToken_negativeAmount_throwsException() {
+        setAdminContext();
+        when(request.getAttribute("userId")).thenReturn("admin001");
+
+        assertThrows(BusinessException.class, () -> aiController.rechargeToken("user002", -5, "order001", request));
+        verify(aiTokenService, never()).rechargeToken(anyString(), anyInt(), anyString());
+    }
+
+    @Test
+    @DisplayName("参数校验 - 充值金额为0抛出VALIDATION_ERROR")
+    void testRechargeToken_zeroAmount_throwsException() {
+        setAdminContext();
+        when(request.getAttribute("userId")).thenReturn("admin001");
+
+        assertThrows(BusinessException.class, () -> aiController.rechargeToken("user002", 0, "order001", request));
+    }
+
+    @Test
+    @DisplayName("参数校验 - 目标用户为空抛出VALIDATION_ERROR")
+    void testRechargeToken_blankTarget_throwsException() {
+        setAdminContext();
+        when(request.getAttribute("userId")).thenReturn("admin001");
+
+        assertThrows(BusinessException.class, () -> aiController.rechargeToken("  ", 100, "order001", request));
+        verify(aiTokenService, never()).rechargeToken(anyString(), anyInt(), anyString());
     }
 
     @Test
@@ -245,7 +276,7 @@ class AIControllerTest {
     void testRechargeToken_userIdNull_throwsException() {
         when(request.getAttribute("userId")).thenReturn(null);
 
-        assertThrows(BusinessException.class, () -> aiController.rechargeToken(100, "order001", request));
+        assertThrows(BusinessException.class, () -> aiController.rechargeToken("user002", 100, "order001", request));
     }
 
     @Test
@@ -261,7 +292,7 @@ class AIControllerTest {
     void testRechargeToken_noAuth_throwsException() {
         SecurityContextHolder.clearContext();
         when(request.getAttribute("userId")).thenReturn("user001");
-        assertThrows(BusinessException.class, () -> aiController.rechargeToken(100, "order001", request));
+        assertThrows(BusinessException.class, () -> aiController.rechargeToken("user002", 100, "order001", request));
     }
 
     @Test
@@ -273,7 +304,7 @@ class AIControllerTest {
         ctx.setAuthentication(auth);
         SecurityContextHolder.setContext(ctx);
         when(request.getAttribute("userId")).thenReturn("user001");
-        assertThrows(BusinessException.class, () -> aiController.rechargeToken(100, "order001", request));
+        assertThrows(BusinessException.class, () -> aiController.rechargeToken("user002", 100, "order001", request));
     }
 
     @Test

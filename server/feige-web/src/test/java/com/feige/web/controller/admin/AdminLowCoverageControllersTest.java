@@ -35,6 +35,7 @@ class AdminLowCoverageControllersTest extends AdminTestBase {
 
     @Mock private SensitiveWordService sensitiveWordService;
     @Mock private CommentService commentService;
+    @Mock private com.feige.service.domain.content.service.ContentService contentService;
     @Mock private BadgeService badgeService;
     @Mock private VipService vipService;
     @Mock private SecondhandService secondhandService;
@@ -80,14 +81,26 @@ class AdminLowCoverageControllersTest extends AdminTestBase {
         assertEquals(200, commentController.getComments(1, 10, "content", "user", 0, "hello").getCode());
 
         assertThrows(BusinessException.class, () -> commentController.updateCommentState("c1", 2));
-        when(commentService.update(any())).thenReturn(false);
+        // 收尾10修复: 先查评论，不存在直接 NOT_FOUND（不再走 update）
+        when(commentService.getById("missing")).thenReturn(null);
         BusinessException missing = assertThrows(BusinessException.class,
                 () -> commentController.updateCommentState("missing", 3));
         assertEquals(ErrorCode.NOT_FOUND.getCode(), missing.getCode());
+
         when(commentService.update(any())).thenReturn(true);
+        // 下架: 0→3，同步递减帖子 commentNum
+        Comment active = new Comment().setCommentId("c1").setContentId("p1").setCommentState(0);
+        when(commentService.getById("c1")).thenReturn(active);
+        assertEquals(200, commentController.updateCommentState("c1", 3).getCode());
+        // 恢复: 3→0，同步递增帖子 commentNum
+        Comment takenDown = new Comment().setCommentId("c1").setContentId("p1").setCommentState(3);
+        when(commentService.getById("c1")).thenReturn(takenDown);
         assertEquals(200, commentController.updateCommentState("c1", 0).getCode());
+        // 删除: 仅正常态 CAS 生效并递减计数
+        when(commentService.getById("c1")).thenReturn(active);
         assertEquals(200, commentController.deleteComment("c1").getCode());
         verify(commentService, times(3)).update(any());
+        verify(contentService, times(3)).update(any());
     }
 
     @Test

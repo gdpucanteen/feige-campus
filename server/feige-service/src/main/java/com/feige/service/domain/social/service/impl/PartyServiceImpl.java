@@ -199,12 +199,15 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
                     .eq(PartyJoin::getUserId, userId);
         // 先查询是否存在记录
         PartyJoin existing = partyJoinMapper.selectOne(queryWrapper);
-        int deleted = existing != null ? 1 : 0;
+        // BUG-8修复: 仅当记录处于有效状态(state=1)时才允许退出 — 原不检查existing.getState()，
+        // 用户被踢出(state=0, num_join已扣)后再调用退出接口会再次扣减num_join，人数失真
+        int deleted = 0;
         if (existing != null) {
-            partyJoinMapper.update(null,
+            deleted = partyJoinMapper.update(null,
                 new LambdaUpdateWrapper<PartyJoin>()
                     .eq(PartyJoin::getPartyId, partyId)
                     .eq(PartyJoin::getUserId, userId)
+                    .eq(PartyJoin::getState, 1)
                     .set(PartyJoin::getState, 0));
         }
 
@@ -275,8 +278,13 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
 
         LambdaUpdateWrapper<PartyJoin> wrapper = new LambdaUpdateWrapper<>();
         wrapper.eq(PartyJoin::getPartyId, partyId)
-               .eq(PartyJoin::getUserId, userId)
-               .set(PartyJoin::getState, state);
+               .eq(PartyJoin::getUserId, userId);
+        // BUG-8修复: 踢出(state=0)仅允许从有效状态(state=1)迁移 — 原无条件UPDATE且始终扣减num_join，
+        // 对已退出用户重复踢出会重复扣减，num_join低于真实人数导致容量判断失真、可超额加入
+        if (state == 0) {
+            wrapper.eq(PartyJoin::getState, 1);
+        }
+        wrapper.set(PartyJoin::getState, state);
         int rows = partyJoinMapper.update(null, wrapper);
         if (rows == 0) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "参加记录不存在");

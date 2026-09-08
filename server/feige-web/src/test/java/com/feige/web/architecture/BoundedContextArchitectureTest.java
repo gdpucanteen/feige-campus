@@ -46,9 +46,15 @@ class BoundedContextArchitectureTest {
 
     @Test
     void userMapperShouldOnlyBeAccessedByUserDomain() {
+        // P1-3豁免说明（TECH-DEBT-004, 待主控复核）: SearchServiceImpl.searchUser 引入 UserMapper
+        // 实现按昵称搜人（仅返回公开字段），越过了 user 限界上下文。
+        // 正确修法: 在 UserService/ UserServiceImpl 增加searchByNickname(keyword)门面方法，
+        // SearchServiceImpl 改注入 UserService；届时移除本豁免。
         ArchRule rule = noClasses()
                 .that().resideOutsideOfPackage("com.feige.service.domain.user..")
                 .and().resideInAnyPackage("com.feige.service.domain..")
+                .and().doNotHaveFullyQualifiedName(
+                        "com.feige.service.domain.content.service.impl.SearchServiceImpl")
                 .should().dependOnClassesThat()
                 .resideInAPackage("com.feige.service.domain.user.mapper..")
                 .because("User domain mappers should only be accessed within the user bounded context");

@@ -36,12 +36,20 @@ class ClockInServiceCoverageTest extends MybatisPlusTestBase {
     @Mock private WalletService walletService;
     @Mock private StringRedisTemplate redis;
     @Mock private ListOperations<String, String> listOps;
+    @Mock private org.springframework.data.redis.core.ValueOperations<String, String> valueOps;
     private ClockInServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = new ClockInServiceImpl(activityMapper, recordMapper, paymentService, walletService, redis);
+        service = new ClockInServiceImpl(activityMapper, recordMapper, paymentService, walletService, redis,
+                new org.springframework.transaction.support.TransactionTemplate(
+                        mock(org.springframework.transaction.PlatformTransactionManager.class)));
         lenient().when(redis.opsForList()).thenReturn(listOps);
+        // BUG-15修复: payClockIn 使用 SET NX EX 分布式锁，占位需桩化为成功
+        // （Mockito 对 Boolean 返回值默认给出 false，会被判为"请求处理中"直接拒绝）
+        lenient().when(redis.opsForValue()).thenReturn(valueOps);
+        lenient().when(valueOps.setIfAbsent(any(), any(), org.mockito.ArgumentMatchers.any(java.time.Duration.class)))
+                .thenReturn(true);
     }
 
     @Test
@@ -116,7 +124,8 @@ class ClockInServiceCoverageTest extends MybatisPlusTestBase {
         when(recordMapper.update(isNull(), any())).thenReturn(1);
         Map<String, Object> freeResult = service.payClockIn("u1", "a1", "app");
         assertEquals(false, freeResult.get("needPay"));
-        assertEquals(1, freeResult.get("dayIndex"));
+        // BUG-5修复: dayIndex = max(全量最大day_index, 有效进度) + 1；selectOne 返回 dayIndex=1 → 第2天
+        assertEquals(2, freeResult.get("dayIndex"));
 
         when(recordMapper.selectCount(any())).thenReturn(1L);
         assertThrows(BusinessException.class, () -> service.payClockIn("u1", "a1", "app"));
@@ -175,7 +184,7 @@ class ClockInServiceCoverageTest extends MybatisPlusTestBase {
         when(activityMapper.selectById("a1")).thenReturn(activity);
         when(recordMapper.selectCount(any())).thenReturn(2L);
         service.confirmClockIn("u1", "a1", "paid-1");
-        verify(walletService).addBalanceInternal(eq("u1"), eq(new BigDecimal("5")), contains("reward"), eq("CLOCK_IN_REWARD"));
+        verify(walletService).addBalanceInternal(eq("u1"), eq(new BigDecimal("5")), contains("打卡活动奖励"), eq("CLOCK_IN_REWARD"));
 
         when(recordMapper.update(isNull(), any())).thenReturn(1, 0);
         service.confirmClockIn("u1", "a1", "paid-2");
@@ -215,7 +224,9 @@ class ClockInServiceCoverageTest extends MybatisPlusTestBase {
     void retryFailedRewardsProcessesSkipsAndRequeuesMalformedRecords() {
         String valid = "{\"recordId\":\"r1\",\"userId\":\"u1\",\"activityId\":\"a1\",\"amount\":\"2.50\"}";
         when(listOps.rightPop("clock_in_reward_fail")).thenReturn(valid, "{bad", null);
-        when(recordMapper.selectById("r1")).thenReturn(new ClockInRecord().setId("r1").setRewardStatus(1));
+        // BUG-2/BUG-3修复: 补发前校验 state==1 且 rewardStatus==1，且需 CAS(1→2) 抢占成功后同事务入账
+        when(recordMapper.selectById("r1")).thenReturn(new ClockInRecord().setId("r1").setState(1).setRewardStatus(1));
+        when(recordMapper.update(isNull(), any())).thenReturn(1);
         service.retryFailedRewardRecords();
         verify(walletService).addBalanceInternal(eq("u1"), eq(new BigDecimal("2.50")),
                 contains("a1"), eq("CLOCK_IN_REWARD_RETRY"));

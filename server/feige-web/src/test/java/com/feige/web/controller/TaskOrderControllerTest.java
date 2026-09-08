@@ -59,14 +59,25 @@ class TaskOrderControllerTest {
     }
 
     @Test
-    @DisplayName("正常场景 - 获取任务订单列表")
+    @DisplayName("正常场景 - 获取任务订单列表(schoolId以JWT为准)")
     void testGetOrderList_success() {
+        when(request.getAttribute("schoolId")).thenReturn(1);
         var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<TaskOrder>(1, 10);
-        when(taskOrderService.getOrderList(1, 10, null, null, null, null)).thenReturn(page);
+        when(taskOrderService.getOrderList(1, 10, 1, null, null, null)).thenReturn(page);
 
-        CommonResult<?> result = taskOrderController.getOrderList(1, 10, null, null, null, null);
+        CommonResult<?> result = taskOrderController.getOrderList(1, 10, null, null, null, null, request);
 
         assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("权限校验 - 列表请求携带他人学校schoolId抛出FORBIDDEN(BUG-7修复)")
+    void testGetOrderList_crossSchool_throwsForbidden() {
+        when(request.getAttribute("schoolId")).thenReturn(1);
+
+        assertThrows(BusinessException.class,
+                () -> taskOrderController.getOrderList(1, 10, 2, null, null, null, request));
+        verify(taskOrderService, never()).getOrderList(anyInt(), anyInt(), any(), any(), any(), any());
     }
 
     @Test

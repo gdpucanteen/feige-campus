@@ -36,6 +36,9 @@ public class RemindServiceImpl extends ServiceImpl<RemindMapper, Remind> impleme
 
     @Override
     public Page<Remind> pageReminds(int page, int pageSize, String userId) {
+        // R07-BUG-8修复: 登录态分页接口 pageSize 夹紧，防超大 pageSize 放大查询
+        page = Math.max(page, 1);
+        pageSize = clampPageSize(pageSize);
         LambdaQueryWrapper<Remind> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(Remind::getUserId, userId)
                .orderByDesc(Remind::getCreateTime);
@@ -84,11 +87,20 @@ public class RemindServiceImpl extends ServiceImpl<RemindMapper, Remind> impleme
 
     @Override
     public Page<Remind> pageRemindsByType(int type, int page, int pageSize, String userId) {
+        // R07-BUG-8修复: 同 pageReminds，分页参数夹紧
+        page = Math.max(page, 1);
+        pageSize = clampPageSize(pageSize);
         LambdaQueryWrapper<Remind> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(Remind::getUserId, userId)
                .eq(Remind::getType, type)
                .orderByDesc(Remind::getCreateTime);
         return page(new Page<>(page, pageSize), wrapper);
+    }
+
+    /** R07-BUG-8修复: pageSize 统一上限 */
+    private static int clampPageSize(int pageSize) {
+        if (pageSize > 100) return 100;
+        return Math.max(pageSize, 1);
     }
 
     @Override

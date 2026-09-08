@@ -4,11 +4,13 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.feige.common.enums.PayState;
 import com.feige.common.enums.SecondhandStatus;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import com.feige.common.utils.IdUtils;
 import com.feige.service.domain.trade.entity.Secondhand;
+import com.feige.service.domain.payment.entity.PayRecord;
 import com.feige.service.domain.payment.service.WalletService;
 import com.feige.service.domain.payment.service.PaymentCompensationService;
 import org.springframework.transaction.annotation.Transactional;
@@ -105,13 +107,14 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
             wrapper.le(Secondhand::getOrderCost, maxPrice);
         }
 
-        // 排序
+        // 排序（BUG-11修复: 默认按 updateTime 降序 — 擦亮(bumpItem)刷新 updateTime 后商品可实际在列表靠前；
+        // 未擦亮商品 updateTime≈createTime，排序语义不变）
         if ("price_asc".equals(sort)) {
             wrapper.orderByAsc(Secondhand::getOrderCost);
         } else if ("price_desc".equals(sort)) {
             wrapper.orderByDesc(Secondhand::getOrderCost);
         } else {
-            wrapper.orderByDesc(Secondhand::getCreateTime);
+            wrapper.orderByDesc(Secondhand::getUpdateTime);
         }
 
         return page(new Page<>(page, size), wrapper);
@@ -169,10 +172,41 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
 
         save(item);
         log.info("二手订单发布成功: id={}, publisherId={}, title={}", item.getId(), cmd.publisherId(), cmd.orderTitle());
+        // BUG-7修复: 发布后同步 ES 索引（失败不影响主流程）
+        indexSecondhandQuietly(item);
         // P3: 业务指标 — 二手发布计数 + 交易金额
         businessMetrics.incrementTradePublished();
         businessMetrics.incrementTradeAmount(item.getOrderCost().multiply(new BigDecimal("100")).longValue());
         return item;
+    }
+
+    /**
+     * BUG-7修复: 二手商品 ES 索引同步（仅同步在售商品，失败仅记日志不影响主流程）
+     */
+    private void indexSecondhandQuietly(Secondhand item) {
+        if (esSearchService == null || item == null) return;
+        try {
+            if (item.getOrderState() != null && item.getOrderState() == 0) {
+                esSearchService.indexSecondhand(item);
+            } else {
+                // 非在售状态（预订/售出/下架）不应出现在搜索结果中
+                esSearchService.deleteSecondhand(item.getId());
+            }
+        } catch (Exception e) {
+            log.warn("ES索引二手商品失败(不影响主流程): id={}, err={}", item.getId(), e.getMessage());
+        }
+    }
+
+    /**
+     * BUG-7修复: 从 ES 删除二手商品索引（失败仅记日志不影响主流程）
+     */
+    private void deleteSecondhandQuietly(String itemId) {
+        if (esSearchService == null || itemId == null) return;
+        try {
+            esSearchService.deleteSecondhand(itemId);
+        } catch (Exception e) {
+            log.warn("ES删除二手商品索引失败(不影响主流程): id={}, err={}", itemId, e.getMessage());
+        }
     }
 
     /**
@@ -231,6 +265,13 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         int currentState = item.getOrderState();
         validateStatusTransition(currentState, status);
 
+        // BUG-5修复: 在途支付的预订(orderState=1 且 orderPayNumber 非空)禁止手动释放/转 sold —
+        // 否则支付回调到达时资金与货权错位（买家付了钱却拿不到担保权益）
+        if (currentState == 1 && StringUtils.hasText(item.getOrderPayNumber())) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "该商品存在进行中的支付，请等待支付完成或超时自动释放，暂不能变更状态");
+        }
+
         // 修复Bug#42: 使用CAS原子UPDATE防止并发状态覆盖
         int affected = baseMapper.update(null,
                 new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Secondhand>()
@@ -244,6 +285,12 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         // P0-1修复: 删除 escrowInit 双头写入分支 — 支付回调 fulfillBusinessOrder 的 SECONDHAND 分支
         // 已经负责 CAS 初始化 escrowState=0 + orderState=1→2 + finishTime=now，此处再写会导致互斥死锁。
         // updateStatus 现在只负责商品状态转换（在售/下架等），不涉及担保交易初始化。
+        // BUG-7修复: 状态变更同步 ES 索引（重新上架→重建索引；售出/下架→删除索引）
+        if (status == 0) {
+            indexSecondhandQuietly(getById(id));
+        } else {
+            deleteSecondhandQuietly(id);
+        }
         log.info("二手订单状态更新: id={}, {}->{}, userId={}", id, currentState, status, userId);
     }
 
@@ -391,12 +438,14 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该商品已被预订或已售出");
         }
         // CAS 原子更新: orderState 0→1，设置买家与开始时间
+        // BUG-5修复: 重下单时同步清空残留的 orderPayNumber，防止旧支付单回调错挂新预订
         int affected = baseMapper.update(null,
                 new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Secondhand>()
                         .eq(Secondhand::getId, itemId)
                         .eq(Secondhand::getOrderState, 0)
                         .set(Secondhand::getOrderState, 1)
                         .set(Secondhand::getApplicantId, buyerId)
+                        .set(Secondhand::getOrderPayNumber, null)
                         .set(Secondhand::getStartTime, LocalDateTime.now())
                         .set(Secondhand::getUpdateTime, LocalDateTime.now()));
         if (affected == 0) {
@@ -406,6 +455,8 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         // 重新查询返回最新状态（含服务端金额）
         Secondhand updated = getById(itemId);
         log.info("二手下单成功: itemId={}, buyerId={}, amount={}", itemId, buyerId, updated.getOrderCost());
+        // BUG-7修复: 商品进入预订态，从 ES 搜索结果移除
+        deleteSecondhandQuietly(itemId);
         // P3: 业务指标 — 订单创建计数
         businessMetrics.incrementTradeOrderCreated(true);
         return updated;
@@ -557,6 +608,11 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
      * 扫描 orderState=1(待支付) 且 escrowState IS NULL 且 startTime < 30分钟前 的订单，
      * CAS 释放回 orderState=0(在售) 并清空 applicantId。
      * 每10分钟执行一次。
+     *
+     * BUG-6修复: 已有支付单(orderPayNumber 非空)的商品不再直接释放 —
+     * 否则"第29分钟拉起支付、31分钟回调"场景下释放清空 orderPayNumber 后，回调反查失败静默丢单。
+     * 此类商品仅当对应 PayRecord 已全额退款(REFUNDED，资金已原路退回)时才安全释放回在售；
+     * 其余在途/支付中的支付单跳过，等待支付回调或人工处理。
      */
     @Override
     @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 600000) // 10分钟
@@ -574,21 +630,50 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         }
         int releasedCount = 0;
         for (Secondhand item : expiredItems) {
-            // CAS原子更新: orderState 1→0, 清空 applicantId/startTime/orderPayNumber
-            int affected = baseMapper.update(null,
-                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Secondhand>()
-                            .eq(Secondhand::getId, item.getId())
-                            .eq(Secondhand::getOrderState, 1)
-                            .isNull(Secondhand::getEscrowState)
-                            .set(Secondhand::getOrderState, 0)
-                            .set(Secondhand::getApplicantId, null)
-                            .set(Secondhand::getStartTime, null)
-                            .set(Secondhand::getOrderPayNumber, null)
-                            .set(Secondhand::getUpdateTime, LocalDateTime.now()));
-            if (affected > 0) {
+            boolean released;
+            if (StringUtils.hasText(item.getOrderPayNumber())) {
+                // BUG-6修复: 存在支付单 — 仅当原路退款已完成时才释放，避免支付回调静默丢单
+                PayRecord payRecord = paymentService.getOne(
+                        new LambdaQueryWrapper<PayRecord>()
+                                .eq(PayRecord::getOrderNum, item.getOrderPayNumber()), false);
+                if (payRecord == null || payRecord.getPayState() == null
+                        || payRecord.getPayState() != PayState.REFUNDED.getCode()) {
+                    log.info("二手订单释放跳过(存在在途/未结清支付单，等待支付回调或人工处理): id={}, orderPayNumber={}, payState={}",
+                            item.getId(), item.getOrderPayNumber(), payRecord == null ? "记录不存在" : payRecord.getPayState());
+                    continue;
+                }
+                // CAS: 已退款的预订安全释放（含 orderPayNumber 快照比对，防止并发支付认领）
+                released = baseMapper.update(null,
+                        new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Secondhand>()
+                                .eq(Secondhand::getId, item.getId())
+                                .eq(Secondhand::getOrderState, 1)
+                                .isNull(Secondhand::getEscrowState)
+                                .eq(Secondhand::getOrderPayNumber, item.getOrderPayNumber())
+                                .set(Secondhand::getOrderState, 0)
+                                .set(Secondhand::getApplicantId, null)
+                                .set(Secondhand::getStartTime, null)
+                                .set(Secondhand::getOrderPayNumber, null)
+                                .set(Secondhand::getUpdateTime, LocalDateTime.now())) > 0;
+            } else {
+                // BUG-6修复: CAS 条件追加 isNull(orderPayNumber) — 与 createPayment 的支付单认领写法互斥，
+                // 释放与"创建支付写入 orderPayNumber"并发时二者必有一个失败，不再出现释放后回调反查失败
+                released = baseMapper.update(null,
+                        new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Secondhand>()
+                                .eq(Secondhand::getId, item.getId())
+                                .eq(Secondhand::getOrderState, 1)
+                                .isNull(Secondhand::getEscrowState)
+                                .isNull(Secondhand::getOrderPayNumber)
+                                .set(Secondhand::getOrderState, 0)
+                                .set(Secondhand::getApplicantId, null)
+                                .set(Secondhand::getStartTime, null)
+                                .set(Secondhand::getUpdateTime, LocalDateTime.now())) > 0;
+            }
+            if (released) {
                 releasedCount++;
                 log.info("二手订单超时释放: id={}, buyerId={}, startTime={}",
                         item.getId(), item.getApplicantId(), item.getStartTime());
+                // BUG-7修复: 释放回在售后重建 ES 索引
+                indexSecondhandQuietly(getById(item.getId()));
             }
         }
         if (releasedCount > 0) {
@@ -662,6 +747,11 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         // 仅卖家(publisherId)可同意退款
         if (!java.util.Objects.equals(item.getPublisherId(), userId)) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "仅卖家可同意退款");
+        }
+        // BUG-2修复(幂等): 已退款状态重复调用直接返回成功，保证卖家同意/超时自动/管理员强制的多入口语义一致
+        if (item.getEscrowState() != null && item.getEscrowState() == 2) {
+            log.info("卖家同意退款-幂等返回(已是已退款状态): id={}", id);
+            return;
         }
         // 必须处于退款申请中状态(escrowState=3)
         if (item.getEscrowState() == null || item.getEscrowState() != 3) {
@@ -866,20 +956,31 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
             if (!userId.equals(item.getApplicantId())) {
                 throw new BusinessException(ErrorCode.FORBIDDEN, "只有买家可以评价卖家");
             }
-            baseMapper.update(null, new LambdaUpdateWrapper<Secondhand>()
+            // BUG-10修复: UPDATE 追加 CAS 条件(orderBuyerRating IS NULL) — 一次性评价约束，
+            // 防止交易完成后反复改写评分/评语操纵好评率与平均分
+            int affected = baseMapper.update(null, new LambdaUpdateWrapper<Secondhand>()
                     .eq(Secondhand::getId, orderId)
+                    .isNull(Secondhand::getOrderBuyerRating)
                     .set(Secondhand::getOrderBuyerRating, rating)
                     .set(Secondhand::getOrderBuyerReview, comment)
                     .set(Secondhand::getOrderBuyerReviewTime, LocalDateTime.now()));
+            if (affected == 0) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "已评价过，不能重复评价");
+            }
         } else if ("seller".equals(role)) {
             if (!userId.equals(item.getPublisherId())) {
                 throw new BusinessException(ErrorCode.FORBIDDEN, "只有卖家可以评价买家");
             }
-            baseMapper.update(null, new LambdaUpdateWrapper<Secondhand>()
+            // BUG-10修复: 同上，卖家侧一次性评价约束
+            int affected = baseMapper.update(null, new LambdaUpdateWrapper<Secondhand>()
                     .eq(Secondhand::getId, orderId)
+                    .isNull(Secondhand::getOrderSellerRating)
                     .set(Secondhand::getOrderSellerRating, rating)
                     .set(Secondhand::getOrderSellerReview, comment)
                     .set(Secondhand::getOrderSellerReviewTime, LocalDateTime.now()));
+            if (affected == 0) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "已评价过，不能重复评价");
+            }
         } else {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "角色必须为buyer或seller");
         }
@@ -1044,6 +1145,8 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         if (affected == 0) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "状态已变更，请刷新重试");
         }
+        // BUG-7修复: 交易完成(已售)从 ES 搜索结果移除
+        deleteSecondhandQuietly(id);
         log.info("管理员强制放款: id={}, admin=system", id);
     }
 
@@ -1053,6 +1156,11 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         Secondhand item = getById(id);
         if (item == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "商品不存在");
+        }
+        // BUG-2修复(幂等): 已退款状态重复调用直接返回，多退款入口语义一致
+        if (item.getEscrowState() != null && item.getEscrowState() == 2) {
+            log.info("管理员强制退款-幂等返回(已是已退款状态): id={}", id);
+            return;
         }
         if (item.getEscrowState() == null || !java.util.Set.of(0, 3, 4).contains(item.getEscrowState())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "当前状态不允许强制退款");
@@ -1071,6 +1179,8 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         if (affected == 0) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "状态已变更，请刷新重试");
         }
+        // BUG-7修复: 退款后若商品回到在售则重建索引，否则移除索引
+        indexSecondhandQuietly(getById(id));
         log.info("管理员强制退款: id={}, admin=system", id);
     }
 
@@ -1165,10 +1275,22 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
             // 冷却中
             return false;
         }
-        // 刷新曝光权重: 更新 updateTime 使其在列表排序中靠前
-        baseMapper.update(null, new LambdaUpdateWrapper<Secondhand>()
-                .eq(Secondhand::getId, itemId)
-                .set(Secondhand::getUpdateTime, LocalDateTime.now()));
+        // BUG-11修复: 刷新 updateTime — 列表(pageSecondhandWithPrice)与推荐(getRecommendations)排序键已对齐 updateTime，
+        // 擦亮后商品实际靠前；DB 更新失败时归还冷却键，避免白扣 24h 冷却
+        try {
+            baseMapper.update(null, new LambdaUpdateWrapper<Secondhand>()
+                    .eq(Secondhand::getId, itemId)
+                    .set(Secondhand::getUpdateTime, LocalDateTime.now()));
+        } catch (Exception e) {
+            try {
+                redisTemplate.delete(cooldownKey);
+            } catch (Exception delEx) {
+                log.warn("擦亮失败归还冷却键失败: itemId={}, err={}", itemId, delEx.getMessage());
+            }
+            throw e;
+        }
+        // BUG-7修复: 擦亮后同步 ES 索引（排序权重字段 updateTime 变化）
+        indexSecondhandQuietly(getById(itemId));
         log.info("商品擦亮成功: itemId={}, userId={}", itemId, userId);
         return true;
     }
@@ -1182,10 +1304,10 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         if (schoolId > 0) {
             wrapper.eq(Secondhand::getSchoolId, schoolId);
         }
-        // 冷启动策略: 按浏览量降序 + 收藏数权重（复用Redis收藏计数）
-        // 简化方案: 按浏览量+最新时间排序
+        // 冷启动策略: 按浏览量降序 + 最新时间（BUG-11修复: 次级排序键与列表一致改为 updateTime，
+        // 擦亮商品可在推荐中实际靠前）
         wrapper.orderByDesc(Secondhand::getReadNum);
-        wrapper.orderByDesc(Secondhand::getCreateTime);
+        wrapper.orderByDesc(Secondhand::getUpdateTime);
         // Bug #204: LIMIT 防止 SQL 注入 — safeSize 已通过 Math.min 限制为 1-50 的整数
         int safeSize = Math.min(Math.max(size, 1), 50);
         wrapper.last(true, "LIMIT " + safeSize);

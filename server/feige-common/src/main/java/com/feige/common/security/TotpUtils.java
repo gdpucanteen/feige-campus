@@ -80,19 +80,25 @@ public class TotpUtils {
         // BUG-F修复: 检查 3 个窗口 (前一个、当前、后一个)
         // 允许 ±1 窗口容差 (±30秒)，兼容用户手机时钟偏差
         for (long window : new long[]{currentWindow - 1, currentWindow, currentWindow + 1}) {
-            // 检查防重放：验证码是否已使用过
-            String replayKey = "totp:used:" + secret + ":" + window;
-            if (Boolean.TRUE.equals(redisTemplate.hasKey(replayKey))) {
-                log.warn("TOTP验证码重放被拦截: window={}", window);
-                continue; // 此窗口已使用，尝试下一个窗口
-            }
-
             // 计算该窗口的验证码
             String expectedCode = generateCode(secret, window);
             if (code.equals(expectedCode)) {
-                // 标记为已使用，TTL = TOTP_PERIOD * 2（60秒，覆盖前后窗口有效期）
-                redisTemplate.opsForValue().set(replayKey, "1", TOTP_PERIOD * 2L, TimeUnit.SECONDS);
-                return true;
+                // BUG-5修复: 用 setIfAbsent 原子占位（SET key val NX EX）替代 hasKey+set 两步操作，
+                // 消除 check-then-act 竞态（并发携带同一验证码的请求可同时通过 hasKey 检查）；
+                // 占位失败即视为重放，继续尝试其他窗口。
+                // TTL = TOTP_PERIOD * 3（90秒）：窗口 W 的验证码在 {W-1, W, W+1} 容差内可被接受，
+                // 即最早于 W*30-30（服务端还在 W-1、手机时钟偏快）、最晚于 W*30+60 被接受；
+                // 旧实现 TTL=60s 自首次使用时刻起算，首用于未来窗口时会在最晚可接受点之前过期，
+                // 留下最长约 30 秒的重放缺口。90s（2 个 step + 1 个 step 余量）自占位时刻起
+                // 覆盖该码的整个剩余可接受期，缺口消除。
+                String replayKey = "totp:used:" + secret + ":" + window;
+                Boolean acquired = redisTemplate.opsForValue()
+                        .setIfAbsent(replayKey, "1", TOTP_PERIOD * 3L, TimeUnit.SECONDS);
+                if (Boolean.TRUE.equals(acquired)) {
+                    return true;
+                }
+                log.warn("TOTP验证码重放被拦截: window={}", window);
+                // 占位失败视为重放，继续尝试其他窗口
             }
         }
 

@@ -57,6 +57,25 @@ public interface ContentService extends IService<Content> {
     void deleteContent(String contentId, String userId);
 
     /**
+     * BUG-8: 受信任的内部删除 — 跳过作者校验。
+     * 仅供已在上层完成版主/管理员鉴权的路径调用（如版主删除端点 moderate-delete），
+     * 解决"先校验版主身份、deleteContent 又要求调用者是帖主"导致的版主删除必然 403。
+     * @param contentId 帖子ID
+     * @param operatorId 操作人（版主/管理员）用户ID，仅用于日志审计
+     */
+    void deleteContentByModerator(String contentId, String operatorId);
+
+    /**
+     * BUG-3/BUG-4: 按帖子ID批量回查 DB，以 DB 为权威数据源做可见范围与状态过滤。
+     * ES 索引不含 visibleRange 字段（反序列化恒为 0），搜索结果必须回查 DB 过滤，
+     * 剔除"仅自己可见"帖（非查看者本人）、非正常状态帖与已删除帖。
+     * @param candidates 候选帖子列表（如 ES 返回结果）
+     * @param viewerUserId 查看者用户ID（JWT 身份），null 表示匿名（仅公开帖可见）
+     * @return 可见的帖子列表（DB 权威版本，保持入参顺序）
+     */
+    java.util.List<Content> filterVisible(java.util.List<Content> candidates, String viewerUserId);
+
+    /**
      * 更新帖子状态（管理员操作）
      */
     void updateContentState(String contentId, int state);
@@ -71,6 +90,12 @@ public interface ContentService extends IService<Content> {
      */
     Page<Content> pageContents(int page, int size, Integer plateId, Integer schoolId,
                                 String keyword, String sort);
+
+    /**
+     * 管理端分页查询：支持按帖子状态过滤（state=null 时不过滤，含待审核/已下架）
+     */
+    Page<Content> pageContents(int page, int size, Integer plateId, Integer schoolId,
+                                String keyword, String sort, Integer state);
 
     /**
      * 兼容旧接口：获取帖子详情

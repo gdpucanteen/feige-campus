@@ -71,6 +71,10 @@ class ContentServiceUnitTest extends MybatisPlusTestBase {
     @Mock
     private com.feige.service.domain.content.service.AdmireService admireService;
     @Mock
+    private com.feige.service.domain.content.service.TopicService topicService;
+    @Mock
+    private com.feige.service.domain.user.service.UserService userService;
+    @Mock
     private com.feige.service.config.BusinessMetrics businessMetrics;
 
     @InjectMocks

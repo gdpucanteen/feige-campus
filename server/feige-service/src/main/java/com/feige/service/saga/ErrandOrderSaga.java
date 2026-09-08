@@ -124,9 +124,12 @@ public class ErrandOrderSaga {
                                         .eq(PayRecord::getOrderNum, orderNumHolder[0]), false);
                         if (record != null && record.getPayState() != null && record.getPayState() == 0) {
                             // 仅待支付状态才取消
-                            record.setPayState(3); // 已取消
-                            record.setUpdateTime(LocalDateTime.now());
-                            paymentService.updateById(record);
+                            // BUG-16配套修复: 原代码 setPayState(3) 注释写"已取消"，但 PayState 3=REFUNDING(退款中)，
+                            // 会把待支付订单误标为退款中并与真实退款流程的 CAS 冲突。
+                            // PayState 枚举目前没有"已取消"值，此处不再写入错误状态(含无效的本地 setUpdateTime)；
+                            // 启用本 Saga 时应改为调用微信关单接口并新增 CANCELLED 终态。
+                            log.warn("Saga 补偿: 待支付订单待关闭(PayState 无 CANCELLED 值，仅记录，需关单接口兜底): orderNum={}",
+                                    orderNumHolder[0]);
                         }
                     }
                 }

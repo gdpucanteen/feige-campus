@@ -38,8 +38,12 @@ public class BusinessMetrics {
 
     // ===== Content 域指标 =====
 
-    /** 发帖总数 (Counter) — 标签: school, contentType */
-    private Counter contentPublishedCounter;
+    // BUG-3 修复: 带维度标签的指标（contentPublished/contentSearch/contentPublishTimer/
+    // userLogin/tradeOrderCreated/eventPublished/eventFailed）不再在 init() 中预注册，
+    // 统一由便捷方法按 (名称 + 标签keys) 首次调用时注册。
+    // PrometheusMeterRegistry 要求同名指标 tag keys 完全一致，此前 init() 以另一组
+    // tag keys 预注册会导致运行期注册新序列时抛 IllegalArgumentException（发帖/登录/搜索/下单崩溃回滚）。
+    // Counter.builder().register() 本身幂等缓存，无需预注册。
 
     /** 帖子删除数 (Counter) */
     private Counter contentDeletedCounter;
@@ -47,19 +51,10 @@ public class BusinessMetrics {
     /** 帖子点赞数 (Counter) */
     private Counter contentLikedCounter;
 
-    /** 帖子搜索次数 (Counter) — 标签: source (es/mysql) */
-    private Counter contentSearchCounter;
-
     /** 帖子详情查看次数 (Counter) */
     private Counter contentViewedCounter;
 
-    /** 发帖耗时 (Timer) */
-    private Timer contentPublishTimer;
-
     // ===== User 域指标 =====
-
-    /** 用户登录次数 (Counter) — 标签: method (wechat/phone), result */
-    private Counter userLoginCounter;
 
     /** 活跃用户数 (Gauge) — 通过定时任务更新 */
     private final AtomicLong activeUsersGauge = new AtomicLong(0);
@@ -71,9 +66,6 @@ public class BusinessMetrics {
 
     /** 二手商品发布数 (Counter) */
     private Counter tradePublishedCounter;
-
-    /** 二手订单创建数 (Counter) — 标签: result */
-    private Counter tradeOrderCreatedCounter;
 
     /** 二手订单完成数 (Counter) */
     private Counter tradeOrderCompletedCounter;
@@ -95,23 +87,13 @@ public class BusinessMetrics {
     /** 社交活动报名数 (Counter) */
     private Counter activitySignupCounter;
 
-    // ===== 事件总线指标 =====
-
-    /** 领域事件发布次数 (Counter) — 标签: eventType */
-    private Counter eventPublishedCounter;
-
-    /** 领域事件处理失败次数 (Counter) */
-    private Counter eventFailedCounter;
-
     @PostConstruct
     public void init() {
         log.info("初始化业务指标注册中心 BusinessMetrics ...");
 
         // --- Content 指标 ---
-        contentPublishedCounter = Counter.builder("feige_content_published_total")
-                .description("帖子发布总数")
-                .tags("school", "all")
-                .register(meterRegistry);
+        // BUG-3 修复: feige_content_published_total / feige_content_search_total /
+        // feige_content_publish_duration 改由便捷方法按维度注册，此处不再预注册
 
         contentDeletedCounter = Counter.builder("feige_content_deleted_total")
                 .description("帖子删除总数")
@@ -121,23 +103,12 @@ public class BusinessMetrics {
                 .description("帖子点赞总数")
                 .register(meterRegistry);
 
-        contentSearchCounter = Counter.builder("feige_content_search_total")
-                .description("帖子搜索次数")
-                .register(meterRegistry);
-
         contentViewedCounter = Counter.builder("feige_content_viewed_total")
                 .description("帖子详情查看次数")
                 .register(meterRegistry);
 
-        contentPublishTimer = Timer.builder("feige_content_publish_duration")
-                .description("发帖耗时")
-                .publishPercentiles(0.5, 0.95, 0.99)
-                .register(meterRegistry);
-
         // --- User 指标 ---
-        userLoginCounter = Counter.builder("feige_user_login_total")
-                .description("用户登录次数")
-                .register(meterRegistry);
+        // BUG-3 修复: feige_user_login_total 改由 incrementUserLogin(method,result) 注册
 
         Gauge.builder("feige_user_active_count", activeUsersGauge, AtomicLong::get)
                 .description("当前活跃用户数 (近24小时)")
@@ -148,12 +119,10 @@ public class BusinessMetrics {
                 .register(meterRegistry);
 
         // --- Trade 指标 ---
+        // BUG-3 修复: feige_trade_order_created_total 改由 incrementTradeOrderCreated(result) 注册
+
         tradePublishedCounter = Counter.builder("feige_trade_published_total")
                 .description("二手商品发布总数")
-                .register(meterRegistry);
-
-        tradeOrderCreatedCounter = Counter.builder("feige_trade_order_created_total")
-                .description("二手订单创建总数")
                 .register(meterRegistry);
 
         tradeOrderCompletedCounter = Counter.builder("feige_trade_order_completed_total")
@@ -182,26 +151,21 @@ public class BusinessMetrics {
                 .register(meterRegistry);
 
         // --- 事件总线指标 ---
-        eventPublishedCounter = Counter.builder("feige_event_published_total")
-                .description("领域事件发布次数")
-                .register(meterRegistry);
+        // BUG-3 修复: feige_event_published_total / feige_event_failed_total
+        // 改由便捷方法按 eventType 维度注册，此处不再预注册
+        // （DomainEventMetricsListener 原以无 tags 版本注册后事件维度方法必然冲突）
 
-        eventFailedCounter = Counter.builder("feige_event_failed_total")
-                .description("领域事件处理失败次数")
-                .register(meterRegistry);
-
-        log.info("业务指标注册完成: 18 个指标已注册");
+        log.info("业务指标注册完成: 12 个基础指标已注册，7 个带维度指标按需注册");
     }
 
     // ===== Content 域便捷方法 =====
 
     public void incrementContentPublished(String contentType) {
-        if (contentPublishedCounter != null) {
-            Counter.builder("feige_content_published_total")
-                    .tags("school", "all", "type", contentType != null ? contentType : "unknown")
-                    .register(meterRegistry)
-                    .increment();
-        }
+        Counter.builder("feige_content_published_total")
+                .description("帖子发布总数")
+                .tags("school", "all", "type", contentType != null ? contentType : "unknown")
+                .register(meterRegistry)
+                .increment();
     }
 
     public void incrementContentDeleted() {
@@ -217,12 +181,11 @@ public class BusinessMetrics {
     }
 
     public void incrementContentSearch(String source) {
-        if (contentSearchCounter != null) {
-            Counter.builder("feige_content_search_total")
-                    .tag("source", source != null ? source : "mysql")
-                    .register(meterRegistry)
-                    .increment();
-        }
+        Counter.builder("feige_content_search_total")
+                .description("帖子搜索次数")
+                .tag("source", source != null ? source : "mysql")
+                .register(meterRegistry)
+                .increment();
     }
 
     public void incrementContentViewed() {
@@ -236,8 +199,9 @@ public class BusinessMetrics {
     }
 
     public void stopPublishTimer(Timer.Sample sample, String contentType) {
-        if (sample != null && contentPublishTimer != null) {
+        if (sample != null) {
             sample.stop(Timer.builder("feige_content_publish_duration")
+                    .description("发帖耗时")
                     .tag("type", contentType != null ? contentType : "unknown")
                     .publishPercentiles(0.5, 0.95, 0.99)
                     .register(meterRegistry));
@@ -247,12 +211,11 @@ public class BusinessMetrics {
     // ===== User 域便捷方法 =====
 
     public void incrementUserLogin(String method, boolean success) {
-        if (userLoginCounter != null) {
-            Counter.builder("feige_user_login_total")
-                    .tags("method", method != null ? method : "unknown", "result", success ? "success" : "failure")
-                    .register(meterRegistry)
-                    .increment();
-        }
+        Counter.builder("feige_user_login_total")
+                .description("用户登录次数")
+                .tags("method", method != null ? method : "unknown", "result", success ? "success" : "failure")
+                .register(meterRegistry)
+                .increment();
     }
 
     public void updateActiveUsersCount(long count) {
@@ -272,12 +235,11 @@ public class BusinessMetrics {
     }
 
     public void incrementTradeOrderCreated(boolean success) {
-        if (tradeOrderCreatedCounter != null) {
-            Counter.builder("feige_trade_order_created_total")
-                    .tag("result", success ? "success" : "failure")
-                    .register(meterRegistry)
-                    .increment();
-        }
+        Counter.builder("feige_trade_order_created_total")
+                .description("二手订单创建总数")
+                .tag("result", success ? "success" : "failure")
+                .register(meterRegistry)
+                .increment();
     }
 
     public void incrementTradeOrderCompleted() {
@@ -321,20 +283,18 @@ public class BusinessMetrics {
     // ===== 事件总线便捷方法 =====
 
     public void incrementEventPublished(String eventType) {
-        if (eventPublishedCounter != null) {
-            Counter.builder("feige_event_published_total")
-                    .tag("eventType", eventType != null ? eventType : "unknown")
-                    .register(meterRegistry)
-                    .increment();
-        }
+        Counter.builder("feige_event_published_total")
+                .description("领域事件发布次数")
+                .tag("eventType", eventType != null ? eventType : "unknown")
+                .register(meterRegistry)
+                .increment();
     }
 
     public void incrementEventFailed(String eventType) {
-        if (eventFailedCounter != null) {
-            Counter.builder("feige_event_failed_total")
-                    .tag("eventType", eventType != null ? eventType : "unknown")
-                    .register(meterRegistry)
-                    .increment();
-        }
+        Counter.builder("feige_event_failed_total")
+                .description("领域事件处理失败次数")
+                .tag("eventType", eventType != null ? eventType : "unknown")
+                .register(meterRegistry)
+                .increment();
     }
 }

@@ -1,5 +1,6 @@
 package com.feige.web.controller;
 
+import com.feige.common.exception.BusinessException;
 import com.feige.common.result.CommonResult;
 import com.feige.service.domain.content.entity.BbsConfig;
 import com.feige.service.domain.content.entity.Content;
@@ -109,25 +110,37 @@ class CommonApiControllerTest {
     }
 
     @Test
-    @DisplayName("正常场景 - 获取前端配置(全部)")
+    @DisplayName("正常场景 - 获取前端配置(全部, 仅白名单键)")
     void testGetConfigs_success() {
+        // BUG-1(P0)修复: 非白名单键(mini_app_config/offline_verification_code)被过滤
         when(bbsConfigService.getAllConfigsForClient(null))
-                .thenReturn(Map.of("key1", "value1"));
+                .thenReturn(Map.of("maintenance", "false", "mini_app_config", "{\"appSecret\":\"x\"}"));
 
         CommonResult<Map<String, Object>> result = commonApiController.getConfigs(null, request);
 
         assertEquals(200, result.getCode());
+        assertEquals("false", result.getData().get("maintenance"));
+        assertFalse(result.getData().containsKey("mini_app_config"));
     }
 
     @Test
-    @DisplayName("正常场景 - 获取单个配置项")
+    @DisplayName("正常场景 - 获取单个配置项(白名单键)")
     void testGetConfig_success() {
-        when(bbsConfigService.getConfigValue("test_key", null)).thenReturn("test_value");
+        when(bbsConfigService.getConfigValue("maintenance", null)).thenReturn("false");
 
-        CommonResult<Object> result = commonApiController.getConfig("test_key", null, request);
+        CommonResult<Object> result = commonApiController.getConfig("maintenance", null, request);
 
         assertEquals(200, result.getCode());
-        assertEquals("test_value", result.getData());
+        assertEquals("false", result.getData());
+    }
+
+    @Test
+    @DisplayName("权限校验 - 获取非白名单配置项应抛出FORBIDDEN(BUG-1修复)")
+    void testGetConfig_notWhitelisted_throwsForbidden() {
+        assertThrows(BusinessException.class,
+                () -> commonApiController.getConfig("offline_verification_code", null, request));
+        assertThrows(BusinessException.class,
+                () -> commonApiController.getConfig("test_key", null, request));
     }
 
     @Test

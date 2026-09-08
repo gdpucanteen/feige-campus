@@ -77,7 +77,7 @@ class AIContentModerationServiceUnitTest {
     }
 
     @Test
-    @DisplayName("审核待人工: 推入人工审核队列")
+    @DisplayName("审核待人工: 帖子置为待审核(state=2)并推入人工审核队列")
     void testModerateContent_needReview() {
         ContentModerationTask task = ContentModerationTask.builder()
             .contentId("1002").userId("2002").content("待审核内容").contentType("post").build();
@@ -86,12 +86,12 @@ class AIContentModerationServiceUnitTest {
 
         service.moderateContent(task);
 
-        verify(contentService, never()).updateContentState(anyString(), anyInt());
+        verify(contentService).updateContentState("1002", 2);
         verify(listOperations).leftPush("feige:review:manual:queue", "1002");
     }
 
     @Test
-    @DisplayName("审核拒绝: 下架帖子(state=2) + 通知用户")
+    @DisplayName("审核拒绝: 下架帖子(state=3=已下架) + 通知用户")
     void testModerateContent_rejected() {
         ContentModerationTask task = ContentModerationTask.builder()
             .contentId("1003").userId("2003").content("违规内容").contentType("comment").build();
@@ -100,7 +100,7 @@ class AIContentModerationServiceUnitTest {
 
         service.moderateContent(task);
 
-        verify(contentService).updateContentState("1003", 2);
+        verify(contentService).updateContentState("1003", 3);
     }
 
     @Test
@@ -152,14 +152,14 @@ class AIContentModerationServiceUnitTest {
     }
 
     @Test
-    @DisplayName("审核拒绝: 验证帖子下架state=2")
+    @DisplayName("审核拒绝: 验证帖子下架state=3(已下架)")
     void testModerateContent_rejected_updatesState() {
         ContentModerationTask task = ContentModerationTask.builder()
             .contentId("2003").userId("3003").content("违规内容").contentType("comment").build();
         when(aiClient.moderate("违规内容", "comment"))
             .thenReturn(ModerationResult.rejected("包含敏感词", "sensitive_word"));
         service.moderateContent(task);
-        verify(contentService).updateContentState("2003", 2);
+        verify(contentService).updateContentState("2003", 3);
     }
 
     @Test
@@ -198,6 +198,7 @@ class AIContentModerationServiceUnitTest {
         ContentModerationTask task = ContentModerationTask.builder().contentId("n1").userId("u1").content("bad").contentType("post").build();
         when(aiClient.moderate("bad", "post")).thenReturn(ModerationResult.rejected("policy", "sensitive_word"));
         service.moderateContent(task);
+        verify(contentService).updateContentState("n1", 3);
         verify(messageProducer).sendNotification(argThat(n -> n.getType() == NotificationMessage.NotificationType.SYSTEM
                 && "u1".equals(n.getToUserId()) && n.getContent().contains("policy")));
     }
@@ -219,7 +220,7 @@ class AIContentModerationServiceUnitTest {
         ContentModerationTask task = ContentModerationTask.builder().contentId("n3").userId(null).content("bad").contentType("post").build();
         when(aiClient.moderate("bad", "post")).thenReturn(ModerationResult.rejected("policy", "x"));
         service.moderateContent(task);
-        verify(contentService).updateContentState("n3", 2);
+        verify(contentService).updateContentState("n3", 3);
         verifyNoInteractions(messageProducer);
     }
 

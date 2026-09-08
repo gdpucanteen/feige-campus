@@ -78,7 +78,9 @@ class ErrandOrderSagaDeepCoverageTest {
 
         assertFalse(result.isSuccess());
         assertNotNull(captured[0]);
-        verify(paymentService).updateById(argThat(record -> record.getPayState() == 3));
+        // BUG-16配套修复: 补偿不再把待支付订单误标为 REFUNDING(3)(原 setPayState(3) 注释写"已取消"
+        // 与 PayState 枚举冲突)，PayState 无 CANCELLED 值，仅记录不落错误状态
+        verify(paymentService, never()).updateById(any(PayRecord.class));
         verify(errandService).updateErrandStatus("errand-2", ErrandOrderState.CANCELLED.getCode());
     }
 

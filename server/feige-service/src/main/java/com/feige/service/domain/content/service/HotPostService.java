@@ -31,4 +31,14 @@ public interface HotPostService {
      * 获取热帖库列表(管理端)
      */
     List<HotPostLibrary> getHotPostLibrary(int schoolId);
+
+    /**
+     * 获取热帖库列表(管理端，含帖子标题/作者等展示信息)
+     */
+    List<java.util.Map<String, Object>> getHotPostLibraryDetail(int schoolId);
+
+    /**
+     * 上/下架热帖（isActive 软删除）
+     */
+    void setHotPostActive(String id, boolean active);
 }

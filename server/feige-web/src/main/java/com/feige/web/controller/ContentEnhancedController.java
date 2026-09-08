@@ -46,6 +46,7 @@ public class ContentEnhancedController {
     // 改为独立路径 /{contentId}/forward-with-comment 以避免路径冲突
     @Operation(summary = "[P3-19] 转发帖子(含评论内容)")
     @PostMapping("/{contentId}/forward-with-comment")
+    @com.feige.web.security.RateLimit(key = "user", limit = 3, window = 300, name = "forward-with-comment")
     public CommonResult<com.feige.service.domain.content.entity.Content> forwardContentWithComment(
             @PathVariable String contentId,
             @RequestParam(required = false) String comment,
@@ -53,6 +54,13 @@ public class ContentEnhancedController {
         String userId = SecurityUtils.getCurrentUserId();
         Object schoolIdObj = request.getAttribute("schoolId");
         int schoolId = RequestAttributes.schoolIdOrZero(schoolIdObj);
+
+        // BUG-8(P2)修复: 该端点本质是发帖(publishContent)，原实现既无 @RateLimit 也无
+        // 评论长度上限，可绕过正常发帖口的频控(3次/300s)与1万字限制批量灌帖。
+        // 现与发布口对齐: 转发附言限1000字，最终帖内容限10000字（与 ContentPublishDTO 一致）。
+        if (comment != null && comment.length() > 1000) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "转发评论不能超过1000字");
+        }
 
         var original = contentService.getContentDetail(contentId);
         if (original == null) {
@@ -73,6 +81,10 @@ public class ContentEnhancedController {
                 + "原帖内容: " + (original.getContentText().length() > 500
                         ? original.getContentText().substring(0, 500) + "..."
                         : original.getContentText());
+        // BUG-8(P2)修复: 拼接后与发布口一致的长度上限兜底
+        if (contentText.length() > 10000) {
+            contentText = contentText.substring(0, 10000);
+        }
         forwardContent.setContentText(contentText);
         forwardContent.setContentType(3); // 3=转发帖
         forwardContent.setContentState(0);
@@ -107,10 +119,27 @@ public class ContentEnhancedController {
         return CommonResult.ok(topic);
     }
 
-    @Operation(summary = "[P3-21] 按话题名称获取详情（自动创建）")
+    @Operation(summary = "[P3-21] 按话题名称获取详情(只读)")
     @GetMapping("/topics/by-name")
     public CommonResult<Topic> getTopicByName(@RequestParam String name) {
-        Topic topic = topicService.getOrCreateByName(name);
+        // 收尾11修复: GET 语义只读 — 原实现调用 getOrCreateByName，查询不存在的
+        // 话题会自动建表记录（GET 副作用刷表风险）。话题创建仅发生在发帖携带
+        // 话题标签时（TopicService.incrementPostCount），本端点改为纯查询。
+        if (name == null || name.isBlank()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "话题名称不能为空");
+        }
+        String trimmed = name.trim();
+        if (trimmed.length() > 30) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "话题名称过长");
+        }
+        Topic topic;
+        var found = topicService.list(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Topic>()
+                .eq(Topic::getName, trimmed)
+                .last("LIMIT 1"));
+        topic = (found == null || found.isEmpty()) ? null : found.get(0);
+        if (topic == null || topic.getState() == null || topic.getState() != 0) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "话题不存在");
+        }
         return CommonResult.ok(topic);
     }
 

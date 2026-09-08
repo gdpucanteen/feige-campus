@@ -1,5 +1,6 @@
 package com.feige.web.config;
 
+import com.feige.web.service.AlertService;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.OkHttpClient;
 import org.springframework.amqp.core.*;
@@ -9,12 +10,14 @@ import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFacto
 import org.springframework.amqp.core.AcknowledgeMode;
 import org.springframework.amqp.support.converter.Jackson2JsonMessageConverter;
 import org.springframework.amqp.support.converter.MessageConverter;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestTemplate;
 
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -54,21 +57,41 @@ public class RabbitMQConfig {
     }
 
     @Bean
-    public RabbitTemplate rabbitTemplate(ConnectionFactory connectionFactory) {
+    public RabbitTemplate rabbitTemplate(ConnectionFactory connectionFactory,
+                                         ObjectProvider<AlertService> alertServiceProvider) {
         RabbitTemplate template = new RabbitTemplate(connectionFactory);
         template.setMessageConverter(jsonMessageConverter());
-        // 消息发布确认
+        // R10-BUG-12修复: 消息发布确认（需配合 application.yml 中
+        // spring.rabbitmq.publisher-confirm-type: correlated 才会生效）
         template.setConfirmCallback((correlationData, ack, cause) -> {
             if (!ack) {
-                // 消息未到达 Exchange，记录日志
+                // 消息未到达 Exchange，记录日志 + 钉钉告警（B-7 告警通道，5分钟去重）
                 log.error("RabbitMQ 消息未到达 Exchange: {}", cause);
+                sendBrokerAlert(alertServiceProvider, "RabbitMQ 消息未到达 Exchange: " + cause);
             }
         });
         // 消息返回回调（Exchange 到 Queue 路由失败）
         template.setReturnsCallback(returned -> {
             log.error("RabbitMQ 消息路由失败: {}", returned.getReplyText());
+            sendBrokerAlert(alertServiceProvider, "RabbitMQ 消息路由失败: " + returned.getReplyText()
+                    + " exchange=" + returned.getExchange() + " routingKey=" + returned.getRoutingKey());
         });
         return template;
+    }
+
+    /**
+     * R10-BUG-12修复: broker 侧丢失(未路由/nack)时通过钉钉告警通道通知，
+     * 避免仅 log.error 无人感知。使用 ObjectProvider 延迟解析，避免启动期循环依赖。
+     */
+    private void sendBrokerAlert(ObjectProvider<AlertService> alertServiceProvider, String message) {
+        try {
+            AlertService alertService = alertServiceProvider.getIfAvailable();
+            if (alertService != null) {
+                alertService.sendAlert("rabbitmq", "critical", 1, 1, Map.of("message", message));
+            }
+        } catch (Exception e) {
+            log.warn("RabbitMQ broker 告警发送失败: {}", e.getMessage());
+        }
     }
 
     // ===== 死信队列 (DLX) =====
@@ -123,11 +146,18 @@ public class RabbitMQConfig {
     }
 
     // ===== 支付回调队列 =====
+    // R05-BUG-12修复: 移除 x-message-ttl=7200000。
+    // 原配置下消费者停机/积压超过 2h 时，FULFILL_RETRY 等履约重试消息到期转入 DLX
+    // 被 DeadLetterConsumer 记日志后 ACK 丢弃 → 已支付订单履约重试永久丢失(掉单)。
+    // 现消息在队列内等待消费者恢复，不再因 TTL 过期。
+    // 注意: x-message-ttl 是队列级参数，已在旧环境声明过的队列不能原地变更参数
+    // (PRECONDITION_FAILED)，上线本变更需在维护窗口删除并重建 feige.payment.callback.queue。
+    // 已处理(feige-service DeadLetterConsumer, 收尾修复): 对 payment.callback 类死信按
+    // 自定义重投计数有限次(3次)重投回 feige.topic.exchange 原路由键，超限告警+落补偿表。
     @Bean
     public Queue paymentCallbackQueue() {
         return QueueBuilder.durable(PAYMENT_CALLBACK_QUEUE)
                 .withArgument("x-dead-letter-exchange", DLX_EXCHANGE)
-                .withArgument("x-message-ttl", 7200000) // 2h TTL
                 .build();
     }
 
@@ -139,6 +169,16 @@ public class RabbitMQConfig {
     // ===== INFRA-046修复: 手动ACK模式配置 =====
     // 消费成功后由消费者显式调用 channel.basicAck;
     // 消费失败时消息进入死信队列, 避免自动ack导致消息丢失
+    // R10-BUG-1修复: 追加 ContainerCustomizer — AI 审核队列的监听方法
+    // (feige-service AIContentModerationService.moderateContent) 不接收 Channel、从不
+    // basicAck，在全局 MANUAL 模式下 prefetch(10)×并发(2)=20 条未 ACK 后 broker 停止投递，
+    // 审核队列永久卡死，所有新帖绕过 AI 审核。
+    // 该 customizer 仅对 AI 审核队列的容器改用 AUTO ACK（异常自动 nack → DLX），
+    // 其余消费者（PaymentCallbackConsumer/EsIndexConsumer/NotificationConsumer/
+    // DeadLetterConsumer，均正确手动 ACK）不受影响。
+    // 待主控处理(feige-service): 按 r10 报告方案 A 在
+    // @RabbitListener(queues = AI_MODERATION_QUEUE, containerFactory = "aiListenerContainerFactory")
+    // 显式指定专用工厂后，可移除本 customizer 中的队列特判。
     @Bean
     public SimpleRabbitListenerContainerFactory rabbitListenerContainerFactory(
             ConnectionFactory connectionFactory,
@@ -152,6 +192,35 @@ public class RabbitMQConfig {
         factory.setMaxConcurrentConsumers(8);
         // 消费失败重试: 最多3次, 间隔1s
         factory.setDefaultRequeueRejected(false);
+        factory.setContainerCustomizer(container -> {
+            for (String queue : container.getQueueNames()) {
+                if (AIMqConfig.AI_MODERATION_QUEUE.equals(queue)) {
+                    container.setAcknowledgeMode(AcknowledgeMode.AUTO);
+                    container.setDefaultRequeueRejected(false);
+                    log.info("AI 审核队列使用 AUTO ACK 容器: queue={}", queue);
+                }
+            }
+        });
+        return factory;
+    }
+
+    // ===== R10-BUG-1修复: AI 消费者专用自动 ACK 工厂 =====
+    // feige-service AIContentModerationService 的 @RabbitListener 已通过
+    // containerFactory = "aiListenerContainerFactory" 显式引用本工厂（收尾修复完成）。
+    // AUTO 模式下监听方法正常返回即自动 ACK、抛异常自动 nack(defaultRequeueRejected=false → DLX)。
+    // 注: 上方 customizer 的 AI 队列特判保留为兜底（行为一致，双保险）。
+    @Bean
+    public SimpleRabbitListenerContainerFactory aiListenerContainerFactory(
+            ConnectionFactory connectionFactory,
+            MessageConverter messageConverter) {
+        SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();
+        factory.setConnectionFactory(connectionFactory);
+        factory.setMessageConverter(messageConverter);
+        factory.setAcknowledgeMode(AcknowledgeMode.AUTO);
+        factory.setDefaultRequeueRejected(false);
+        factory.setPrefetchCount(10);
+        factory.setConcurrentConsumers(2);
+        factory.setMaxConcurrentConsumers(8);
         return factory;
     }
 

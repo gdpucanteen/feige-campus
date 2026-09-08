@@ -50,7 +50,8 @@ class HotPostServiceUnitTest extends MybatisPlusTestBase {
         hotPostService = new HotPostServiceImpl(hotPostLibraryMapper, hotPostUserMapper, contentService);
         Content content = new Content();
         content.setContentState(0);
-        lenient().when(contentService.getContentById(anyString())).thenReturn(content);
+        // BUG-15 修复后热帖过滤改用无副作用的 getById
+        lenient().when(contentService.getById(anyString())).thenReturn(content);
     }
 
     // ==================== getHotPost ====================
@@ -87,7 +88,8 @@ class HotPostServiceUnitTest extends MybatisPlusTestBase {
 
             Content content = new Content();
             content.setContentId("content001");
-            when(contentService.getContentById("content001")).thenReturn(content);
+            content.setContentState(0);
+            when(contentService.getById("content001")).thenReturn(content);
 
             Content result = hotPostService.getHotPost(1, "user001");
 
@@ -111,7 +113,8 @@ class HotPostServiceUnitTest extends MybatisPlusTestBase {
 
             when(hotPostLibraryMapper.selectList(any())).thenReturn(List.of(lib1, lib2));
             when(hotPostUserMapper.selectList(any())).thenReturn(List.of(pushed1, pushed2)); // 全部已推送
-            when(contentService.getContentById(anyString())).thenReturn(new Content());
+            Content resetContent = new Content().setContentState(0);
+            when(contentService.getById(anyString())).thenReturn(resetContent);
 
             Content result = hotPostService.getHotPost(1, "user001");
 
@@ -191,7 +194,8 @@ class HotPostServiceUnitTest extends MybatisPlusTestBase {
         when(hotPostUserMapper.selectList(any())).thenReturn(List.of(pushed)); // 只推送过1个
         Content content = new Content();
         content.setContentId("content002");
-        when(contentService.getContentById("content002")).thenReturn(content);
+        content.setContentState(0);
+        when(contentService.getById("content002")).thenReturn(content);
 
         Content result = hotPostService.getHotPost(1, "user001");
         assertNotNull(result);

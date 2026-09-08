@@ -30,6 +30,8 @@ class ChatWebSocketHandlerTest {
     @Mock private BlockRecordService blockRecordService;
     @Mock private WebSocketPushService pushService;
     @Mock private RedisTemplate<String, String> redisTemplate;
+    // R10-BUG-5/6: handler 现在依赖会话注册中心，并对 session 做 Concurrent 包装
+    @Mock private WebSocketSessionRegistry sessionRegistry;
     @Mock private WebSocketSession sender;
     @Mock private WebSocketSession receiver;
 
@@ -37,8 +39,14 @@ class ChatWebSocketHandlerTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        // R10-BUG-9修复: 撤回改用 LambdaUpdateWrapper(Chat) 定向更新 state=3，
+        // 纯 Mockito 环境无 MyBatis-Plus 启动流程，需手动注册 Chat 实体的 lambda 元数据
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new com.baomidou.mybatisplus.core.MybatisMapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                Chat.class);
         handler = new ChatWebSocketHandler(chatService, blockRecordService,
-                new ObjectMapper(), pushService, redisTemplate);
+                new ObjectMapper(), pushService, redisTemplate, sessionRegistry);
         lenient().when(pushService.deliverOfflineMessages(anyString(), any())).thenReturn(0);
         lenient().when(sender.isOpen()).thenReturn(true);
         lenient().when(receiver.isOpen()).thenReturn(true);
@@ -61,12 +69,15 @@ class ChatWebSocketHandlerTest {
     void establishedConnectionRegistersAndOfflineDeliveryUsesCurrentSession() throws Exception {
         Map<String, Object> attributes = attributes("user-1");
         when(sender.getAttributes()).thenReturn(attributes);
-        when(pushService.deliverOfflineMessages("user-1", sender)).thenReturn(2);
+        when(pushService.deliverOfflineMessages(eq("user-1"), any(WebSocketSession.class))).thenReturn(2);
 
         handler.afterConnectionEstablished(sender);
 
         assertTrue(((Map<?, ?>) ReflectionTestUtils.getField(handler, "sessionMap")).containsKey("user-1"));
-        verify(pushService).deliverOfflineMessages("user-1", sender);
+        // R10-BUG-6: 入表的是 ConcurrentWebSocketSessionDecorator(委托同一 sessionId)
+        verify(pushService).deliverOfflineMessages(eq("user-1"), argThat(s -> "sender-session".equals(s.getId())));
+        // R10-BUG-5: 连接建立时注册到会话注册中心
+        verify(sessionRegistry).register(eq("user-1"), argThat(s -> "sender-session".equals(s.getId())));
     }
 
     @Test
@@ -210,7 +221,8 @@ class ChatWebSocketHandlerTest {
     void heartbeatRemovesClosedAndFailingSessionsAndOfflineDeliveryErrorsAreContained() throws Exception {
         Map<String, Object> attrs = attributes("user-1");
         when(sender.getAttributes()).thenReturn(attrs);
-        when(pushService.deliverOfflineMessages("user-1", sender)).thenThrow(new IllegalStateException("redis down"));
+        when(pushService.deliverOfflineMessages(anyString(), any(WebSocketSession.class)))
+                .thenThrow(new IllegalStateException("redis down"));
         handler.afterConnectionEstablished(sender);
         doThrow(new IllegalStateException("socket down")).when(sender).sendMessage(any(TextMessage.class));
         handler.sendHeartbeat();
@@ -239,12 +251,40 @@ class ChatWebSocketHandlerTest {
         handler.handleTextMessage(sender, new TextMessage("{\"type\":\"recall\",\"messageId\":\"message-3\",\"receiverId\":\"user-2\"}"));
         verify(sender).sendMessage(contains("只能撤回"));
 
-        Chat ownMessage = new Chat().setSenderId("user-1").setReceiverId("user-2");
+        Chat ownMessage = new Chat().setId("message-3").setSenderId("user-1").setReceiverId("user-2");
         when(chatService.getById("message-3")).thenReturn(ownMessage);
+        // R10-BUG-9: 撤回需先落库成功后才推送
+        when(chatService.update(any())).thenReturn(true);
         reset(sender);
         when(sender.getAttributes()).thenReturn(senderAttrs);
         handler.handleTextMessage(sender, new TextMessage("{\"type\":\"recall\",\"messageId\":\"message-3\",\"receiverId\":\"user-2\"}"));
         verify(receiver).sendMessage(contains("message-3"));
+        verify(chatService).update(any());
+    }
+
+    @Test
+    void recallPersistsBeforePushAndBuffersWhenReceiverOffline() throws Exception {
+        Map<String, Object> senderAttrs = attributes("user-1");
+        when(sender.getAttributes()).thenReturn(senderAttrs);
+        handler.afterConnectionEstablished(sender);
+
+        Chat ownMessage = new Chat().setId("message-9").setSenderId("user-1").setReceiverId("user-2");
+        when(chatService.getById("message-9")).thenReturn(ownMessage);
+        when(chatService.update(any())).thenReturn(true);
+        // 接收者离线 → 撤回通知缓冲
+        handler.handleTextMessage(sender, new TextMessage("{\"type\":\"recall\",\"messageId\":\"message-9\",\"receiverId\":\"user-2\"}"));
+        verify(chatService).update(any());
+        verify(pushService).bufferOffline(eq("user-2"), argThat((String value) -> value.contains("recall")));
+        verify(sender).sendMessage(contains("recall_ack"));
+
+        // 落库失败 → 返回错误且不缓冲
+        reset(sender);
+        when(sender.getAttributes()).thenReturn(senderAttrs);
+        when(chatService.update(any())).thenReturn(false);
+        handler.handleTextMessage(sender, new TextMessage("{\"type\":\"recall\",\"messageId\":\"message-9\",\"receiverId\":\"user-2\"}"));
+        verify(sender).sendMessage(contains("撤回失败"));
+        verify(chatService, times(2)).update(any());
+        verify(pushService, times(1)).bufferOffline(anyString(), anyString());
     }
 
     @Test
@@ -270,7 +310,7 @@ class ChatWebSocketHandlerTest {
         handler.afterConnectionEstablished(receiver);
 
         verify(sender).close(CloseStatus.NORMAL);
-        verify(pushService).deliverOfflineMessages("user-1", receiver);
+        verify(pushService).deliverOfflineMessages(eq("user-1"), argThat(s -> "receiver-session".equals(s.getId())));
 
         reset(sender);
         when(sender.getAttributes()).thenReturn(new HashMap<>());

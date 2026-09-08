@@ -60,7 +60,8 @@ class PaymentServiceHelpersTest extends MybatisPlusTestBase {
     void setUp() {
         service = new PaymentServiceImpl(userService, weChatPayConfig, errandOrderService,
                 secondhandService, walletService, userWalletService, compensationService,
-                eventPublisher, messageProducer, new ObjectMapper(), complianceService, redisTemplate);
+                eventPublisher, messageProducer, new ObjectMapper(), complianceService, redisTemplate,
+                mock(com.feige.service.domain.user.service.MinorProtectionService.class));
         ReflectionTestUtils.setField(service, "baseMapper", mapper);
     }
 
@@ -288,8 +289,10 @@ class PaymentServiceHelpersTest extends MybatisPlusTestBase {
 
         assertEquals(1, service.refundWithOrderNum(new BigDecimal("1.25"), "order-2"));
         verify(refundService).create(any());
-        verify(mapper).updateById(argThat((PayRecord r) -> r.getPayState() == PayState.REFUNDING.getCode()
-                && r.getRefundNum() != null));
+        // BUG-1配套修复: 状态回写改用定向 UPDATE(仅写退款单号/REFUNDING 状态/时间)，
+        // 不再 updateById 全量覆盖实体，防止把 CAS 刚累加的 refundAmount 回写旧值
+        verify(mapper, times(2)).update(isNull(), any()); // CAS 累加 + 定向回写
+        verify(mapper, never()).updateById(any(PayRecord.class));
         verify(secondhandService).update(any());
 
         when(weChatPayConfig.getRefundService()).thenReturn(null);

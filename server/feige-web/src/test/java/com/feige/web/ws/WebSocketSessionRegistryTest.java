@@ -10,7 +10,6 @@ import org.springframework.data.redis.core.SetOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.data.redis.core.script.RedisScript;
-import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.WebSocketSession;
 
 import java.time.Duration;
@@ -54,12 +53,18 @@ class WebSocketSessionRegistryTest {
         when(newSession.isOpen()).thenReturn(true);
 
         registry.register("user-1", oldSession);
+        assertSame(oldSession, registry.getLocalSession("user-1"));
         registry.register("user-1", newSession);
-
-        verify(oldSession).close(CloseStatus.NORMAL);
+        // R10-BUG-5修复: 注册中心改为按 sessionId 去重的多会话模型，
+        // 关闭旧连接的职责移至 ChatWebSocketHandler（M6修复），register 不再关闭旧会话
+        verify(oldSession, never()).close(any());
+        // 端点关闭旧会话后注销之，getLocalSession 返回仍在册的新会话
+        registry.unregister("user-1", oldSession);
         assertSame(newSession, registry.getLocalSession("user-1"));
         verify(setOperations, times(2)).add("feige:ws:online_users", "user-1");
-        verify(valueOperations, times(2)).set(eq("feige:ws:user_instance:user-1"), anyString());
+        // 实例注册现在带 TTL 写入(默认7天，重启漂移自愈)
+        verify(valueOperations, times(2)).set(eq("feige:ws:user_instance:user-1"),
+                anyString(), any(java.time.Duration.class));
     }
 
     @Test

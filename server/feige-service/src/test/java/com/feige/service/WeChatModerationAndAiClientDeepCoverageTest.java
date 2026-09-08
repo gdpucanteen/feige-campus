@@ -50,7 +50,8 @@ class WeChatModerationAndAiClientDeepCoverageTest {
             int call = calls.getAndIncrement();
             String body = switch (call) {
                 case 0 -> "{\"access_token\":\"token-1\",\"expires_in\":7200}";
-                case 1 -> "{\"errcode\":0,\"detail\":[{\"strategy\":\"block\",\"suggest\":2,\"label\":\"porn\",\"keyword\":\"bad\"}]}";
+                // BUG-1: version=2 的 suggest 为字符串语义（"risky"=拒绝）
+                case 1 -> "{\"errcode\":0,\"detail\":[{\"strategy\":\"block\",\"suggest\":\"risky\",\"label\":\"porn\",\"keyword\":\"bad\"}]}";
                 default -> "{\"errcode\":0,\"detail\":[]}";
             };
             return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)

@@ -45,6 +45,41 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
     private static final String FANS_COUNT_KEY = "feige:fans:count:";      // tid -> count
     private static final long CACHE_TTL_SECONDS = 3600; // 1小时
 
+    /**
+     * BUG-10修复: 关注集合缓存不存在时从 DB 回填完整集合。
+     * 原实现只在 follow() 时向缓存 add 单个 tid，TTL 过期后重建的集合只包含新关注对象，
+     * 历史关注关系会被 isFollowing 误报为"未关注"。
+     * 无关注记录时不创建空集合，保持"key 不存在 → 走 DB"的语义。
+     */
+    private void ensureFollowingCache(String uid) {
+        String key = FOLLOW_KEY + uid;
+        if (Boolean.TRUE.equals(redisTemplate.hasKey(key))) {
+            return;
+        }
+        List<Focus> rows = list(new LambdaQueryWrapper<Focus>().eq(Focus::getUid, uid));
+        if (rows.isEmpty()) {
+            return;
+        }
+        List<String> tids = rows.stream().map(Focus::getTid).collect(Collectors.toList());
+        redisTemplate.opsForSet().add(key, tids.toArray(new String[0]));
+        redisTemplate.expire(key, java.time.Duration.ofSeconds(CACHE_TTL_SECONDS));
+    }
+
+    /** BUG-10修复: 粉丝集合缓存不存在时从 DB 回填完整集合（同 ensureFollowingCache） */
+    private void ensureFansCache(String tid) {
+        String key = FANS_KEY + tid;
+        if (Boolean.TRUE.equals(redisTemplate.hasKey(key))) {
+            return;
+        }
+        List<Focus> rows = list(new LambdaQueryWrapper<Focus>().eq(Focus::getTid, tid));
+        if (rows.isEmpty()) {
+            return;
+        }
+        List<String> uids = rows.stream().map(Focus::getUid).collect(Collectors.toList());
+        redisTemplate.opsForSet().add(key, uids.toArray(new String[0]));
+        redisTemplate.expire(key, java.time.Duration.ofSeconds(CACHE_TTL_SECONDS));
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void follow(String uid, String tid) {
@@ -78,10 +113,27 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
 
             // U2: 更新 Redis 缓存
             try {
+                // BUG-10修复: 集合缓存不存在时先从 DB 回填全量，再叠加本次关注，避免"从1重建"
+                ensureFollowingCache(uid);
+                ensureFansCache(tid);
                 redisTemplate.opsForSet().add(FOLLOW_KEY + uid, tid);
                 redisTemplate.opsForSet().add(FANS_KEY + tid, uid);
-                redisTemplate.opsForValue().increment(FOLLOW_COUNT_KEY + uid);
-                redisTemplate.opsForValue().increment(FANS_COUNT_KEY + tid);
+                // BUG-10修复: 计数缓存不存在时以 DB count（本事务内已含新插入行）初始化，
+                // 而非 increment 从 0 重建导致关注/粉丝数错报为 1
+                if (Boolean.TRUE.equals(redisTemplate.hasKey(FOLLOW_COUNT_KEY + uid))) {
+                    redisTemplate.opsForValue().increment(FOLLOW_COUNT_KEY + uid);
+                } else {
+                    redisTemplate.opsForValue().set(FOLLOW_COUNT_KEY + uid,
+                            String.valueOf(count(new LambdaQueryWrapper<Focus>().eq(Focus::getUid, uid))),
+                            java.time.Duration.ofSeconds(CACHE_TTL_SECONDS));
+                }
+                if (Boolean.TRUE.equals(redisTemplate.hasKey(FANS_COUNT_KEY + tid))) {
+                    redisTemplate.opsForValue().increment(FANS_COUNT_KEY + tid);
+                } else {
+                    redisTemplate.opsForValue().set(FANS_COUNT_KEY + tid,
+                            String.valueOf(count(new LambdaQueryWrapper<Focus>().eq(Focus::getTid, tid))),
+                            java.time.Duration.ofSeconds(CACHE_TTL_SECONDS));
+                }
                 redisTemplate.expire(FOLLOW_KEY + uid, java.time.Duration.ofSeconds(CACHE_TTL_SECONDS));
                 redisTemplate.expire(FANS_KEY + tid, java.time.Duration.ofSeconds(CACHE_TTL_SECONDS));
                 redisTemplate.expire(FOLLOW_COUNT_KEY + uid, java.time.Duration.ofSeconds(CACHE_TTL_SECONDS));
@@ -145,8 +197,13 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
         // U2: 优先从 Redis 缓存查询
         try {
             String key = FOLLOW_KEY + uid;
-            // 如果 key 存在，直接用 SISMEMBER 查询
             Boolean exists = redisTemplate.hasKey(key);
+            if (!Boolean.TRUE.equals(exists)) {
+                // BUG-10修复: 缓存不存在时回源 DB 回填完整集合后再查，
+                // 避免对"部分集合"（仅含新关注的重建集合）做 SISMEMBER 得到错误结论
+                ensureFollowingCache(uid);
+                exists = redisTemplate.hasKey(key);
+            }
             if (Boolean.TRUE.equals(exists)) {
                 return Boolean.TRUE.equals(redisTemplate.opsForSet().isMember(key, tid));
             }
@@ -235,7 +292,15 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
         } catch (Exception e) {
             log.warn("Redis查询关注数失败: {}", e.getMessage());
         }
-        return count(new LambdaQueryWrapper<Focus>().eq(Focus::getUid, uid));
+        long dbCount = count(new LambdaQueryWrapper<Focus>().eq(Focus::getUid, uid));
+        // BUG-10修复: 回源时以 DB count 初始化计数缓存，防止后续 increment 从 0 重建
+        try {
+            redisTemplate.opsForValue().set(FOLLOW_COUNT_KEY + uid, String.valueOf(dbCount),
+                    java.time.Duration.ofSeconds(CACHE_TTL_SECONDS));
+        } catch (Exception e) {
+            log.warn("回填关注数缓存失败: {}", e.getMessage());
+        }
+        return dbCount;
     }
 
     @Override
@@ -249,7 +314,15 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
         } catch (Exception e) {
             log.warn("Redis查询粉丝数失败: {}", e.getMessage());
         }
-        return count(new LambdaQueryWrapper<Focus>().eq(Focus::getTid, tid));
+        long dbCount = count(new LambdaQueryWrapper<Focus>().eq(Focus::getTid, tid));
+        // BUG-10修复: 回源时以 DB count 初始化计数缓存，防止后续 increment 从 0 重建
+        try {
+            redisTemplate.opsForValue().set(FANS_COUNT_KEY + tid, String.valueOf(dbCount),
+                    java.time.Duration.ofSeconds(CACHE_TTL_SECONDS));
+        } catch (Exception e) {
+            log.warn("回填粉丝数缓存失败: {}", e.getMessage());
+        }
+        return dbCount;
     }
 
     /**
@@ -259,19 +332,30 @@ public class FocusServiceImpl extends ServiceImpl<FocusMapper, Focus> implements
     @Override
     public java.util.Set<String> getMutualFollowIds(String uid) {
         try {
-            // 取关注集合与粉丝集合的交集
-            String followKey = FOLLOW_KEY + uid;
-            String fansKey = FANS_KEY + uid;
+            // BUG-10修复: 求交集前先确保两侧集合为全量（必要时从 DB 回填），避免部分集合失配
+            ensureFollowingCache(uid);
+            ensureFansCache(uid);
             // Redis SINTER 求交集
-            var mutualIds = redisTemplate.opsForSet().intersect(followKey, fansKey);
+            var mutualIds = redisTemplate.opsForSet().intersect(FOLLOW_KEY + uid, FANS_KEY + uid);
             if (mutualIds != null && !mutualIds.isEmpty()) {
                 return new java.util.HashSet<>(mutualIds);
             }
         } catch (Exception e) {
             log.warn("Redis查询互关失败，降级DB: {}", e.getMessage());
         }
-        // 降级: DB查询互关
-        return new java.util.HashSet<>();
+        // BUG-10修复: 降级分支实现真实 DB 互关查询（我关注的人中，对方也关注我）；
+        // 原实现直接返回空集合，任一 key 过期即失配
+        List<Focus> following = list(new LambdaQueryWrapper<Focus>().eq(Focus::getUid, uid));
+        if (following.isEmpty()) {
+            return new java.util.HashSet<>();
+        }
+        List<String> tids = following.stream().map(Focus::getTid).collect(Collectors.toList());
+        List<Focus> mutualRows = list(new LambdaQueryWrapper<Focus>()
+                .in(Focus::getUid, tids)
+                .eq(Focus::getTid, uid));
+        return mutualRows.stream()
+                .map(Focus::getUid)
+                .collect(Collectors.toCollection(java.util.HashSet::new));
     }
 
     private void decrementCountIfPresent(String key) {

@@ -26,4 +26,14 @@ public interface LoginRecordService {
      * 获取最近N天的登录记录
      */
     List<LoginRecord> getRecentLogins(String userId, int days);
+
+    /**
+     * BUG-4修复: 记录一次成功登录（原全链路无写入方，bbs_loginrecord 永远为空）
+     *
+     * @param userId     用户ID
+     * @param loginType  登录类型: 1=微信 2=手机号 3=管理员
+     * @param loginIp    登录IP（可为 null）
+     * @param deviceInfo 设备信息（User-Agent，可为 null）
+     */
+    void recordLogin(String userId, int loginType, String loginIp, String deviceInfo);
 }

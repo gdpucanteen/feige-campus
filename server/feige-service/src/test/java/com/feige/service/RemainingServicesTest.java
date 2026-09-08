@@ -392,8 +392,10 @@ class RemainingServicesTest extends MybatisPlusTestBase {
             when(contentService.getContentById("c001")).thenReturn(deleted);
             assertThrows(BusinessException.class, () -> rewardService.createReward(reward, "user001"));
 
-            Content active = new Content().setContentState(0);
+            // BUG-12修复: 校验帖子归属 — active 帖子必须属于当前用户，且一帖一悬赏查重需通过
+            Content active = new Content().setContentState(0).setContentId("c001").setUserId("user001");
             when(contentService.getContentById("c001")).thenReturn(active);
+            doReturn(0L).when(rewardService).count(any());
             doReturn(true).when(rewardService).save(any(Reward.class));
             when(contentService.update(any())).thenReturn(true);
             Reward created = rewardService.createReward(reward, "user001");
@@ -410,7 +412,10 @@ class RemainingServicesTest extends MybatisPlusTestBase {
             reward.setRewardNumber(10);
             com.feige.service.domain.content.entity.Content content = new com.feige.service.domain.content.entity.Content();
             content.setContentState(0);
+            // BUG-12修复: 帖子归属校验 — content.userId 必须等于当前用户
+            content.setUserId("user001");
             when(contentService.getContentById("c001")).thenReturn(content);
+            doReturn(0L).when(rewardService).count(any());
             when(contentService.update(any())).thenReturn(true);
             doReturn(true).when(rewardService).save(any(Reward.class));
             Reward result = rewardService.createReward(reward, "user001");
@@ -424,7 +429,8 @@ class RemainingServicesTest extends MybatisPlusTestBase {
         void getRewardByContentId_normal() {
             Reward reward = new Reward();
             reward.setId("r001");
-            doReturn(reward).when(rewardService).getOne(any());
+            // BUG-12修复: getOne 改为两参 (wrapper, false) 不抛多行异常版本
+            doReturn(reward).when(rewardService).getOne(any(), anyBoolean());
             assertNotNull(rewardService.getRewardByContentId("c001"));
         }
 
@@ -980,7 +986,15 @@ class RemainingServicesTest extends MybatisPlusTestBase {
 
         @BeforeEach
         void setUp() {
-            signService = spy(new SignServiceImpl(scoreRecordService, userLevelService));
+            // BUG-6修复: SignServiceImpl 新增 StringRedisTemplate 构造参数（当日签到原子标记）；
+            // SET NX EX 占位必须显式桩化为 true — Mockito 对 Boolean 默认返回 false 会被判为"今日已签到"
+            org.springframework.data.redis.core.StringRedisTemplate redisMock =
+                    mock(org.springframework.data.redis.core.StringRedisTemplate.class);
+            org.springframework.data.redis.core.ValueOperations<String, String> vo =
+                    mock(org.springframework.data.redis.core.ValueOperations.class);
+            when(redisMock.opsForValue()).thenReturn(vo);
+            when(vo.setIfAbsent(any(), any(), any(java.time.Duration.class))).thenReturn(true);
+            signService = spy(new SignServiceImpl(scoreRecordService, userLevelService, redisMock));
             ReflectionTestUtils.setField(signService, "baseMapper", signMapper);
         }
 

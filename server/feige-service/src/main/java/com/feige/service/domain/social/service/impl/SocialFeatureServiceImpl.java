@@ -264,6 +264,38 @@ public class SocialFeatureServiceImpl implements SocialFeatureService {
         int pairState = 0;
 
         if (targetSquare != null) {
+            // BUG-6修复(1): 校验自身心动记录存在且有效 — 原实现仅凭对方单方面心动，
+            // 任何被心动者直接调用judge-like即可完成配对
+            SevenDaySquare mySquare = sevenDaySquareMapper.selectOne(
+                    new LambdaQueryWrapper<SevenDaySquare>()
+                            .eq(SevenDaySquare::getUserId, userId)
+                            .eq(SevenDaySquare::getSchoolId, schoolId)
+                            .eq(SevenDaySquare::getBatchNum, batchNum)
+                            .eq(SevenDaySquare::getTargetUserId, targetUserId)
+                            .eq(SevenDaySquare::getLikeState, 1));
+            if (mySquare == null) {
+                result.put("pairState", 0);
+                result.put("message", "尚未心动对方，无法配对");
+                return result;
+            }
+
+            // BUG-6修复(2): 校验当前用户是否已在本批次与其他人配对 — 唯一键uk_seven_day_couple_pair
+            // 只能防"同一对"重复插入，防不住同一人出现在多对中；多重配对会使getUserInfo的selectOne
+            // 命中多行抛TooManyResultsException，用户信息接口持续500
+            SevenDayCouple myExistingCouple = sevenDayCoupleMapper.selectOne(
+                    new LambdaQueryWrapper<SevenDayCouple>()
+                            .eq(SevenDayCouple::getSchoolId, schoolId)
+                            .eq(SevenDayCouple::getBatchNum, batchNum)
+                            .and(w -> w.eq(SevenDayCouple::getBoyUserId, userId)
+                                    .or().eq(SevenDayCouple::getGirlUserId, userId)));
+            if (myExistingCouple != null
+                    && !java.util.Objects.equals(myExistingCouple.getBoyUserId(), targetUserId)
+                    && !java.util.Objects.equals(myExistingCouple.getGirlUserId(), targetUserId)) {
+                result.put("pairState", 2);
+                result.put("message", "你已和其他人配对");
+                return result;
+            }
+
             // Bug#81修复: 检查目标用户是否已经和其他人配对
             SevenDayCouple targetExistingCouple = sevenDayCoupleMapper.selectOne(
                     new LambdaQueryWrapper<SevenDayCouple>()
@@ -375,12 +407,25 @@ public class SocialFeatureServiceImpl implements SocialFeatureService {
         sevenDayPersonMapper.updateById(person);
 
         // 取消所有心动记录
+        // BUG-13修复: 先统计有效心动(likeState=1)记录数，置0后同步递减square_like_num
+        // (sevenDayLikePerson心动/取消心动均同步维护该计数，退出广场一次性置0却不递减会导致计数永久虚高)
+        long activeLikeCount = sevenDaySquareMapper.selectCount(
+                new LambdaQueryWrapper<SevenDaySquare>()
+                        .eq(SevenDaySquare::getUserId, userId)
+                        .eq(SevenDaySquare::getBatchNum, batchNum)
+                        .eq(SevenDaySquare::getLikeState, 1));
         sevenDaySquareMapper.update(null,
                 new LambdaUpdateWrapper<SevenDaySquare>()
                         .eq(SevenDaySquare::getUserId, userId)
                         .eq(SevenDaySquare::getBatchNum, batchNum)
                         .set(SevenDaySquare::getLikeState, 0));
-        log.info("退出心动广场: userId={}", userId);
+        if (activeLikeCount > 0) {
+            sevenDayPersonMapper.update(null,
+                    new LambdaUpdateWrapper<SevenDayPerson>()
+                            .eq(SevenDayPerson::getId, person.getId())
+                            .setSql("square_like_num = GREATEST(0, square_like_num - " + activeLikeCount + ")"));
+        }
+        log.info("退出心动广场: userId={}, cancelledLikes={}", userId, activeLikeCount);
     }
 
     @Override
@@ -519,13 +564,22 @@ public class SocialFeatureServiceImpl implements SocialFeatureService {
         }
 
         // 双方各获得1个额外抽奖码(原子操作)
-        inviteCodeParticipantMapper.update(null,
+        // BUG-7修复: 更新加CAS守卫 eq(haveInvited,0) 并检查影响行数 — 原check-then-act非原子，
+        // 并发携带两个不同有效邀请码可都通过检查，重复+1刷抽奖码(开奖按token_count加权)
+        int affected = inviteCodeParticipantMapper.update(null,
                 new LambdaUpdateWrapper<InviteCodeParticipant>()
                         .eq(InviteCodeParticipant::getId, participant.getId())
+                        .eq(InviteCodeParticipant::getHaveInvited, 0)
                         .set(InviteCodeParticipant::getHaveInvited, 1)
                         .set(InviteCodeParticipant::getInviterUserId, inviter.getUserId())
                         .setSql("token_count = token_count + 1"));
+        if (affected == 0) {
+            result.put("code", 1);
+            result.put("message", "已输入过邀请码");
+            return result;
+        }
 
+        // 仅在自己首次输入成功(CAS影响行数=1)时才给邀请人+1
         inviteCodeParticipantMapper.update(null,
                 new LambdaUpdateWrapper<InviteCodeParticipant>()
                         .eq(InviteCodeParticipant::getId, inviter.getId())

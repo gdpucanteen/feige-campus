@@ -181,4 +181,24 @@ class SchoolEncryptConfigTest {
 
         assertFalse(noKeyConfig.isEncryptionEnabled());
     }
+
+    @Test
+    @DisplayName("不同长度密钥均规范化为可用AES密钥")
+    void keyLengthsAreNormalizedForEncryption() {
+        for (String key : new String[]{"short", "123456789012345678901234", "123456789012345678901234567890123456"}) {
+            SchoolEncryptConfig keyed = new SchoolEncryptConfig();
+            ReflectionTestUtils.setField(keyed, "aesKey", key);
+            keyed.init();
+            String encrypted = keyed.encrypt(TEST_PLAINTEXT);
+            assertTrue(keyed.isEncryptionEnabled());
+            assertEquals(TEST_PLAINTEXT, keyed.decrypt(encrypted));
+        }
+    }
+
+    @Test
+    @DisplayName("短密文兼容旧ECB路径并在失败时返回原值")
+    void shortCiphertextFallsBackToLegacyDecrypt() {
+        String shortCiphertext = "ENC:" + java.util.Base64.getEncoder().encodeToString(new byte[8]);
+        assertEquals(shortCiphertext, config.decrypt(shortCiphertext));
+    }
 }

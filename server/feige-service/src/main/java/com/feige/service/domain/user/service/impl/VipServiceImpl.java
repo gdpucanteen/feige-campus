@@ -80,6 +80,23 @@ public class VipServiceImpl extends ServiceImpl<VipMapper, Vip> implements VipSe
         }
     }
 
+    /**
+     * BUG-2修复: 全量过期扫描 — 将所有已到期但仍为 state=1 的 VIP 记录 CAS 置 2。
+     * 供定时任务兜底调用（expireVipIfNeeded 只处理单用户），
+     * CAS 条件 (state=1 AND expireTime < now) 保证幂等且并发安全。
+     *
+     * @return 过期状态被更新的记录数
+     */
+    @Override
+    public int expireAllExpiredVips() {
+        return baseMapper.update(null, new LambdaUpdateWrapper<Vip>()
+                .eq(Vip::getState, 1)
+                .isNotNull(Vip::getExpireTime)
+                .lt(Vip::getExpireTime, LocalDateTime.now())
+                .set(Vip::getState, 2)
+                .set(Vip::getUpdateTime, LocalDateTime.now()));
+    }
+
     @Override
     public boolean isVip(String userId) {
         Vip vip = getMyVip(userId);
@@ -128,6 +145,18 @@ public class VipServiceImpl extends ServiceImpl<VipMapper, Vip> implements VipSe
         payRecord = payRecordService.getByOrderNum(orderNum, userId);
 
         LocalDateTime now = LocalDateTime.now();
+
+        // BUG-2修复: 先把该用户已过期但仍为 state=1 的记录 CAS 置 2。
+        // 过期状态依赖定时任务刷新，若未及时刷新，insertIfNoActiveVip 的
+        // NOT EXISTS(state=1) 条件会失败，导致用户付费后永远无法再次激活。
+        baseMapper.update(null, new LambdaUpdateWrapper<Vip>()
+                .eq(Vip::getUserId, userId)
+                .eq(Vip::getState, 1)
+                .isNotNull(Vip::getExpireTime)
+                .lt(Vip::getExpireTime, now)
+                .set(Vip::getState, 2)
+                .set(Vip::getUpdateTime, now));
+
         LocalDateTime expireTime = switch (vipType) {
             case 1 -> now.plusMonths(1);    // 月卡
             case 2 -> now.plusMonths(3);    // 季卡

@@ -6,6 +6,8 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import com.feige.common.utils.IdUtils;
+import com.feige.service.domain.content.entity.Content;
+import com.feige.service.domain.content.service.ContentService;
 import com.feige.service.domain.social.entity.LotteryActivity;
 import com.feige.service.domain.social.entity.LotteryParticipant;
 import com.feige.service.domain.social.entity.LotteryPrize;
@@ -33,6 +35,8 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
 
     private final LotteryPrizeMapper lotteryPrizeMapper;
     private final LotteryParticipantMapper lotteryParticipantMapper;
+    // BUG-12修复: 注入ContentService用于校验帖子归属
+    private final ContentService contentService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -45,6 +49,23 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
         }
         if (!StringUtils.hasText(contentId) || !StringUtils.hasText(title)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "帖子ID和标题不能为空");
+        }
+
+        // BUG-12修复: 校验帖子存在且归属当前用户 — 原实现接受任意contentId，
+        // 任何用户可对他人帖子创建抽奖(内容注入/误导)
+        Content content = contentService.getContentById(contentId);
+        if (content == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "帖子不存在");
+        }
+        if (!java.util.Objects.equals(content.getUserId(), userId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "只能为自己的帖子创建抽奖");
+        }
+        // BUG-12修复: 查重 — 一帖一抽奖，同一contentId创建第二条记录会使getLotteryByContentId的
+        // getOne命中多行抛TooManyResultsException，查询接口永久500
+        long existingLotteryCount = count(new LambdaQueryWrapper<LotteryActivity>()
+                .eq(LotteryActivity::getContentId, contentId));
+        if (existingLotteryCount > 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该帖子已存在抽奖活动");
         }
 
         LotteryActivity activity = new LotteryActivity();
@@ -76,7 +97,12 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
                 }
             }
         }
-        save(activity);
+        try {
+            save(activity);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // 并发兜底: content_id唯一约束(若已建)冲突时返回友好提示
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该帖子已存在抽奖活动");
+        }
 
         if (prizesData != null) {
             for (Map<String, Object> p : prizesData) {
@@ -260,8 +286,11 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
 
     @Override
     public Map<String, Object> getLotteryByContentId(String contentId) {
+        // BUG-12修复: getOne默认throwEx=true，存量重复数据命中多行时抛TooManyResultsException(接口500)
+        // 改为不抛异常并LIMIT 1兜底
         LotteryActivity activity = getOne(new LambdaQueryWrapper<LotteryActivity>()
-                .eq(LotteryActivity::getContentId, contentId));
+                .eq(LotteryActivity::getContentId, contentId)
+                .last("LIMIT 1"), false);
         if (activity == null) throw new BusinessException(ErrorCode.NOT_FOUND, "抽奖活动不存在");
 
         List<LotteryPrize> prizes = lotteryPrizeMapper.selectList(
@@ -278,7 +307,8 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
     @Override
     public Map<String, Object> getLotteryByContentId(String contentId, Integer schoolId) {
         LotteryActivity activity = getOne(new LambdaQueryWrapper<LotteryActivity>()
-                .eq(LotteryActivity::getContentId, contentId));
+                .eq(LotteryActivity::getContentId, contentId)
+                .last("LIMIT 1"), false);
         ensureTenant(activity, schoolId);
         return getLotteryByContentId(contentId);
     }

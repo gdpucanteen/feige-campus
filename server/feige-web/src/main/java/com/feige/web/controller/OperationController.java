@@ -238,10 +238,13 @@ public class OperationController {
 
     @Operation(summary = "获取操作记录")
     @GetMapping("/record/list")
+    @PreAuthorize("hasRole('ADMIN')")
     public CommonResult<?> getOperationRecords(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
             HttpServletRequest request) {
+        // 收尾16修复: 操作记录为全局审计数据，补齐管理员校验（与其他 /config、/infocard
+        // 管理端点防护等级一致），原实现任意登录用户可翻阅全部操作记录。
         // SEC-REC-01修复: schoolId从JWT获取，不接受客户端传入
         Object jwtSchoolId = request.getAttribute("schoolId");
         int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);

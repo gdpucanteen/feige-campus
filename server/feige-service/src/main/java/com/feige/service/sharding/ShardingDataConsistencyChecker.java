@@ -28,15 +28,59 @@ public class ShardingDataConsistencyChecker {
     private final JdbcTemplate jdbcTemplate;
 
     /**
+     * BUG-17修复: 旧库(bbs_feige)直连数据源 — 非 ShardingSphere。
+     * 分片 profile 下注入的 dataSource 是 ShardingSphere 数据源:
+     * ① 旧表 COUNT 若走它，修正后的分片规则会把 bbs_* 逻辑表路由为分表并集，语义完全错误;
+     * ② 物理表/分表计数与 information_schema 查询也统一走直连，避免被分片解析器改写。
+     */
+    private final JdbcTemplate legacyJdbcTemplate;
+
+    /**
      * BUG-P3-24修复: 表名白名单，防止 SQL 注入
+     * BUG-17修复: 实际旧表名带 bbs_ 前缀（bbs_content/bbs_comment/bbs_chat/
+     * bbs_loginrecord/bbs_errand_order/bbs_pay_record），原白名单为无前缀表名，
+     * 导致 COUNT 查询表不存在，校验任务每次必然失败。
      */
     private static final java.util.Set<String> VALID_TABLE_NAMES = java.util.Set.of(
-        "content", "comment", "chat", "login_record", "errand_order", "pay_record"
+        "bbs_content", "bbs_comment", "bbs_chat", "bbs_loginrecord", "bbs_errand_order", "bbs_pay_record"
     );
 
     @Autowired
-    public ShardingDataConsistencyChecker(@Qualifier("dataSource") DataSource dataSource) {
+    public ShardingDataConsistencyChecker(@Qualifier("dataSource") DataSource dataSource,
+                                          org.springframework.core.env.Environment environment) {
         this.jdbcTemplate = new JdbcTemplate(dataSource);
+        this.legacyJdbcTemplate = buildLegacyJdbcTemplate(environment);
+    }
+
+    /**
+     * BUG-17修复: 构建旧库(bbs_feige)的独立直连数据源（普通 JDBC，不经 ShardingSphere）。
+     * 连接参数复用部署环境变量（DB_HOST/DB_USER/DB_PASSWORD 等），支持用
+     * sharding.consistency-check.legacy-* 属性覆盖（库名/主机/端口/账号）。
+     */
+    private static JdbcTemplate buildLegacyJdbcTemplate(org.springframework.core.env.Environment env) {
+        String host = env.getProperty("sharding.consistency-check.legacy-db-host", env.getProperty("DB_HOST", "mysql"));
+        String port = env.getProperty("sharding.consistency-check.legacy-db-port", "3306");
+        String legacyDb = env.getProperty("sharding.consistency-check.legacy-db", "bbs_feige");
+        String user = env.getProperty("sharding.consistency-check.legacy-db-user", env.getProperty("DB_USER", "feige_app"));
+        String password = env.getProperty("DB_PASSWORD", "");
+        String useSsl = env.getProperty("DB_USE_SSL", "true");
+        String url = "jdbc:mysql://" + host + ":" + port + "/" + legacyDb
+                + "?useUnicode=true&characterEncoding=utf8&useSSL=" + useSsl + "&serverTimezone=Asia/Shanghai";
+        try {
+            // DriverManagerDataSource 经 DriverManager 运行期加载 MySQL 驱动，
+            // 避免 feige-service 对 mysql-connector 的编译期依赖
+            org.springframework.jdbc.datasource.DriverManagerDataSource dataSource =
+                    new org.springframework.jdbc.datasource.DriverManagerDataSource(url, user, password);
+            JdbcTemplate template = new JdbcTemplate(dataSource);
+            template.setQueryTimeout(300);
+            return template;
+        } catch (Exception e) {
+            // 极端情况: 返回空实现让校验任务按既定 catch 记录错误，不影响主流程
+            log.error("BUG-17: 旧库直连数据源创建失败，一致性校验将不可用: {}", e.getMessage(), e);
+            JdbcTemplate template = new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(url, user, password));
+            template.setQueryTimeout(300);
+            return template;
+        }
     }
 
     /**
@@ -47,12 +91,13 @@ public class ShardingDataConsistencyChecker {
     public void checkConsistency() {
         log.info("====== 开始分库分表数据一致性校验 ======");
 
-        checkTableConsistency("content", "feige_content", "content_%", "user_id");
-        checkTableConsistency("comment", "feige_content", "comment_%", "content_id");
-        checkTableConsistency("chat", "feige_social", "chat_%", "senderId");
-        checkTableConsistency("login_record", "feige_user", "login_record_%", "user_id");
-        checkTableConsistency("errand_order", "feige_errand", "errand_order_%", "school_id");
-        checkTableConsistency("pay_record", "feige_payment", "pay_record_%", "user_id");
+        // BUG-17修复: 旧表名补 bbs_ 前缀（物理旧表即 bbs_*）
+        checkTableConsistency("bbs_content", "feige_content", "content_%", "user_id");
+        checkTableConsistency("bbs_comment", "feige_content", "comment_%", "content_id");
+        checkTableConsistency("bbs_chat", "feige_social", "chat_%", "senderId");
+        checkTableConsistency("bbs_loginrecord", "feige_user", "login_record_%", "user_id");
+        checkTableConsistency("bbs_errand_order", "feige_errand", "errand_order_%", "school_id");
+        checkTableConsistency("bbs_pay_record", "feige_payment", "pay_record_%", "user_id");
 
         log.info("====== 分库分表数据一致性校验完成 ======");
     }
@@ -71,15 +116,17 @@ public class ShardingDataConsistencyChecker {
             }
 
             // 旧表数据量 (bbs_feige 库) — 精确 COUNT(*)
+            // BUG-17修复: 旧表 COUNT 走独立的非 ShardingSphere 直连数据源，
+            // 避免分片 profile 下 bbs_* 逻辑表名被分片规则路由为分表并集（计数语义完全错误）
             // SVC-SHARD-02注释: 对于大表 COUNT(*) 可能锁表，但分库分表迁移阶段旧表已按 user_id 范围拆分
             // 迁移完成后可通过 sharding.consistency-check.enabled=false 关闭此任务
-            Long oldCount = jdbcTemplate.queryForObject(
+            Long oldCount = legacyJdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM " + tableName, Long.class);
 
             // BUG-P2-41修复: 不再使用 information_schema.tables.table_rows（InnoDB 估算值误差 10-50%）
             // 改为精确查询每个分表的 COUNT(*) 并汇总
-            // 查询所有分表名
-            java.util.List<String> shardTables = jdbcTemplate.queryForList(
+            // 查询所有分表名 — BUG-17修复: 同样走直连数据源查询物理分表
+            java.util.List<String> shardTables = legacyJdbcTemplate.queryForList(
                 "SELECT table_name FROM information_schema.tables " +
                 "WHERE table_schema = ? AND table_name LIKE ?",
                 String.class, newDbName, shardPattern);
@@ -87,7 +134,7 @@ public class ShardingDataConsistencyChecker {
             long newCount = 0;
             for (String shardTable : shardTables) {
                 // BUG-P3-24修复: 分表名来自 information_schema 查询结果，且已在白名单校验范围内
-                Long shardCount = jdbcTemplate.queryForObject(
+                Long shardCount = legacyJdbcTemplate.queryForObject(
                     "SELECT COUNT(*) FROM " + newDbName + "." + shardTable, Long.class);
                 if (shardCount != null) {
                     newCount += shardCount;

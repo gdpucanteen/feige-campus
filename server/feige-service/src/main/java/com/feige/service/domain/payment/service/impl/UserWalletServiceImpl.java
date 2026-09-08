@@ -190,4 +190,54 @@ public class UserWalletServiceImpl extends ServiceImpl<UserWalletMapper, UserWal
 
         log.info("确认冻结出账(提现成功): userId={}, amount={}", userId, amount);
     }
+
+    /**
+     * BUG-1修复: 原子扣减钱包余额（退款回收已入账资金）。
+     * 单条 CAS UPDATE: balance = balance - amount WHERE user_id=? AND balance >= amount，
+     * 余额不足/钱包不存在时不产生任何写入；扣减成功才写负向流水。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean deductBalance(String userId, BigDecimal amount, int changeType, String relatedId, String description) {
+        if (userId == null || userId.isEmpty()) {
+            return false;
+        }
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "扣减金额必须大于0");
+        }
+        UserWallet wallet = userWalletMapper.selectOne(
+                new LambdaQueryWrapper<UserWallet>()
+                        .eq(UserWallet::getUserId, userId), false);
+        if (wallet == null) {
+            log.warn("钱包扣减失败(钱包不存在): userId={}, amount={}", userId, amount);
+            return false;
+        }
+        int affected = userWalletMapper.update(null,
+                new LambdaUpdateWrapper<UserWallet>()
+                        .eq(UserWallet::getId, wallet.getId())
+                        .ge(UserWallet::getBalance, amount)
+                        .setSql("balance = balance - {0}", amount)
+                        .set(UserWallet::getUpdateTime, LocalDateTime.now()));
+        if (affected == 0) {
+            log.warn("钱包扣减失败(余额不足CAS未命中): userId={}, amount={}, balance={}",
+                    userId, amount, wallet.getBalance());
+            return false;
+        }
+        UserWallet updated = userWalletMapper.selectById(wallet.getId());
+        BigDecimal newBalance = updated != null && updated.getBalance() != null
+                ? updated.getBalance() : BigDecimal.ZERO;
+
+        userWalletRecordMapper.insert(new UserWalletRecord()
+                .setId(IdUtils.generateOrderedId())
+                .setUserId(userId)
+                .setChangeType(changeType) // 7=退款扣回
+                .setAmount(amount.negate())
+                .setBalanceAfter(newBalance)
+                .setRelatedId(relatedId)
+                .setDescription(description)
+                .setCreateTime(LocalDateTime.now())
+                .setUpdateTime(LocalDateTime.now()));
+        log.info("钱包扣减成功: userId={}, amount={}, changeType={}, balance={}", userId, amount, changeType, newBalance);
+        return true;
+    }
 }

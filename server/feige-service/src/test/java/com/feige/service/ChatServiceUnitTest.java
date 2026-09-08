@@ -36,12 +36,16 @@ class ChatServiceUnitTest extends MybatisPlusTestBase {
     @Mock
     private ChatMapper chatMapper;
 
+    @Mock
+    private com.feige.service.domain.content.service.BlockRecordService blockRecordService;
+
     private ChatServiceImpl chatService;
 
     @BeforeEach
     void setUp() {
         org.mockito.Mockito.reset(chatMapper);
-        chatService = new ChatServiceImpl();
+        // 收尾修复: ChatServiceImpl 已有 @RequiredArgsConstructor(blockRecordService)，无参构造不存在
+        chatService = new ChatServiceImpl(blockRecordService);
         ReflectionTestUtils.setField(chatService, "baseMapper", chatMapper);
     }
 
@@ -199,5 +203,55 @@ class ChatServiceUnitTest extends MybatisPlusTestBase {
         assertNotNull(chatService.pageMessages(1, 5, "u1", "u2"));
         chatService.markAsRead("u1", "u2");
         verify(chatMapper).update(any(), any());
+    }
+
+    // ==================== recallMessage / deleteConversation (收尾修复) ====================
+
+    @Test
+    @DisplayName("recallMessage-发送者撤回成功, state置3")
+    void recallMessage_bySender_success() {
+        Chat msg = new Chat().setId("m1").setSenderId("user001").setReceiverId("user002");
+        when(chatMapper.selectById("m1")).thenReturn(msg);
+        when(chatMapper.update(isNull(), any())).thenReturn(1);
+
+        assertTrue(chatService.recallMessage("m1", "user001"));
+        verify(chatMapper).update(isNull(), any());
+    }
+
+    @Test
+    @DisplayName("recallMessage-非发送者撤回被拒绝")
+    void recallMessage_byNonSender_throwsForbidden() {
+        Chat msg = new Chat().setId("m1").setSenderId("user001").setReceiverId("user002");
+        when(chatMapper.selectById("m1")).thenReturn(msg);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> chatService.recallMessage("m1", "user999"));
+        assertTrue(ex.getMessage().contains("只能撤回自己发送的消息"));
+    }
+
+    @Test
+    @DisplayName("recallMessage-消息不存在抛NOT_FOUND, 参数为空抛校验异常")
+    void recallMessage_notFound_andBlankParams() {
+        when(chatMapper.selectById("missing")).thenReturn(null);
+        assertThrows(BusinessException.class, () -> chatService.recallMessage("missing", "user001"));
+        assertThrows(BusinessException.class, () -> chatService.recallMessage(null, "user001"));
+        assertThrows(BusinessException.class, () -> chatService.recallMessage("m1", ""));
+    }
+
+    @Test
+    @DisplayName("deleteConversation-删除当前用户会话副本")
+    void deleteConversation_success() {
+        RequestContextHolder.resetRequestAttributes();
+        when(chatMapper.delete(any())).thenReturn(3);
+
+        assertDoesNotThrow(() -> chatService.deleteConversation("user001", "user002"));
+        verify(chatMapper).delete(any());
+    }
+
+    @Test
+    @DisplayName("deleteConversation-参数为空抛校验异常")
+    void deleteConversation_blankParams_throws() {
+        assertThrows(BusinessException.class, () -> chatService.deleteConversation(null, "user002"));
+        assertThrows(BusinessException.class, () -> chatService.deleteConversation("user001", " "));
     }
 }

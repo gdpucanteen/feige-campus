@@ -36,11 +36,23 @@ public class EduSystemProperties {
     /**
      * 密码加密模式：
      * <ul>
-     *   <li>{@code none} — 明文提交（适用于 CAS 包装登录，如 GDPU 联奕 UAP，默认）</li>
-     *   <li>{@code rsa-zhengfang} — 正方原生 RSA 加密（先取公钥加密密码再以 mm 字段提交）</li>
+     *   <li>{@code none} — 明文提交（适用于 CAS 包装登录，如 GDPU 联奕 UAP，默认）。
+     *       注意: 明文模式必须依赖 HTTPS 传输加密；登录地址非 HTTPS 时服务端将直接拒绝提交（见 {@link #allowInsecure}）</li>
+     *   <li>{@code rsa-zhengfang} — 正方原生 RSA 加密（先取公钥加密密码再以 mm 字段提交），
+     *       推荐在对接正方原生登录页时使用</li>
      * </ul>
+     * R07-BUG-10说明: 报告建议把默认值改为 rsa-zhengfang，但默认对接的 GDPU 为 CAS 包装登录(联奕 UAP)，
+     * 不支持正方原生 RSA 公钥接口，改默认值会破坏该场景；故保留 none 并以"非 HTTPS 强制阻断"作为主防护。
      */
     private String passwordEncryptMode = "none";
+
+    /**
+     * R07-BUG-10修复: 是否允许向非 HTTPS 教务系统以明文模式提交账号密码。
+     * 默认 {@code false} —— CAS 明文模式下检测到非 HTTPS 登录地址将抛出 SERVICE_UNAVAILABLE（fail-fast），
+     * 防止用户教务系统密码在服务端→教务系统链路上明文可截获。
+     * 仅在明确知悉风险（如内网测试环境）时显式配置 {@code edu-system.allow-insecure=true} 放行。
+     */
+    private boolean allowInsecure = false;
 
     /** 正方公钥获取接口路径（rsa-zhengfang 模式使用） */
     private String publicKeyPath = "/xtgl/login_getPublicKey.html";

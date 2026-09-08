@@ -57,7 +57,17 @@ public class PlateController {
             throw new com.feige.common.exception.BusinessException(
                     com.feige.common.result.ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
         }
-        return CommonResult.ok(plateService.getPlateList(schoolId, cateId));
+        List<Plate> plates = plateService.getPlateList(schoolId, cateId);
+        // 收尾修复(r02 BUG-33): 回填当前用户 joined 字段（查 bbs_userplate）
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) {
+            plates.forEach(p -> p.setJoined(false));
+        } else {
+            var joinedIds = plateService.getJoinedPlateIds(userId,
+                    plates.stream().map(Plate::getPlateId).collect(java.util.stream.Collectors.toSet()));
+            plates.forEach(p -> p.setJoined(joinedIds.contains(p.getPlateId())));
+        }
+        return CommonResult.ok(plates);
     }
 
     @Operation(summary = "获取板块详情")
@@ -75,6 +85,11 @@ public class PlateController {
                 throw new com.feige.common.exception.BusinessException(
                         com.feige.common.result.ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
             }
+        }
+        // 收尾修复(r02 BUG-33): 回填当前用户 joined 字段
+        if (plate != null) {
+            String userId = (String) request.getAttribute("userId");
+            plate.setJoined(userId != null && plateService.isJoin(plateId, userId));
         }
         return CommonResult.ok(plate);
     }

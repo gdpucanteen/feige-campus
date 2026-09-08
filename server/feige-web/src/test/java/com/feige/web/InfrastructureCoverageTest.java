@@ -236,7 +236,7 @@ class InfrastructureCoverageTest {
 
     @Test
     void websocketConfigCreatesBoundedContainerSettings() {
-        WebSocketConfig config = new WebSocketConfig(null, null, null);
+        WebSocketConfig config = new WebSocketConfig(null, null, null, null);
         Object container = config.createWebSocketContainer();
         assertNotNull(container);
     }

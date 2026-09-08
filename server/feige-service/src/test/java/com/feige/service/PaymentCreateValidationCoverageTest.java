@@ -33,7 +33,7 @@ class PaymentCreateValidationCoverageTest {
  @Mock PaymentCompensationService compensation; @Mock DomainEventPublisher events; @Mock MessageProducer producer;
  @Mock VirtualPaymentComplianceService compliance; @Mock StringRedisTemplate redis;
  private PaymentServiceImpl service;
- @BeforeEach void setUp(){ service=new PaymentServiceImpl(users,config,errands,secondhand,wallet,userWallet,compensation,events,producer,new ObjectMapper(),compliance,redis); }
+ @BeforeEach void setUp(){ service=new PaymentServiceImpl(users,config,errands,secondhand,wallet,userWallet,compensation,events,producer,new ObjectMapper(),compliance,redis,mock(com.feige.service.domain.user.service.MinorProtectionService.class)); }
  @Test void secondhandPaymentRejectsMissingOrUnavailableItem(){
   assertThrows(BusinessException.class,()->service.createPayment("app","u","SECONDHAND","",BigDecimal.ONE,"d"));
   when(secondhand.getById("i")).thenReturn(null);

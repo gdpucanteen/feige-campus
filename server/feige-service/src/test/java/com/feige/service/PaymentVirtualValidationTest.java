@@ -30,7 +30,8 @@ class PaymentVirtualValidationTest {
         PaymentServiceImpl service = new PaymentServiceImpl(mock(UserService.class), mock(WeChatPayConfig.class),
                 mock(ErrandOrderService.class), mock(SecondhandService.class), mock(WalletService.class),
                 mock(UserWalletService.class), mock(PaymentCompensationService.class), mock(DomainEventPublisher.class),
-                mock(MessageProducer.class), new ObjectMapper(), compliance, mock(StringRedisTemplate.class));
+                mock(MessageProducer.class), new ObjectMapper(), compliance, mock(StringRedisTemplate.class),
+                mock(com.feige.service.domain.user.service.MinorProtectionService.class));
         assertThrows(BusinessException.class, () -> service.createVirtualPayment("app", "u", "", "b", BigDecimal.ONE, "d"));
         when(compliance.isVirtual("normal")).thenReturn(false);
         assertThrows(BusinessException.class, () -> service.createVirtualPayment("app", "u", "normal", "b", BigDecimal.ONE, "d"));
@@ -47,7 +48,8 @@ class PaymentVirtualValidationTest {
         PaymentServiceImpl service = new PaymentServiceImpl(users, config,
                 mock(ErrandOrderService.class), mock(SecondhandService.class), mock(WalletService.class),
                 mock(UserWalletService.class), mock(PaymentCompensationService.class), mock(DomainEventPublisher.class),
-                mock(MessageProducer.class), new ObjectMapper(), compliance, mock(StringRedisTemplate.class));
+                mock(MessageProducer.class), new ObjectMapper(), compliance, mock(StringRedisTemplate.class),
+                mock(com.feige.service.domain.user.service.MinorProtectionService.class));
         when(compliance.isVirtual("coin")).thenReturn(true);
         when(users.getPublicUserInfo("u")).thenReturn(new User().setOpenId("openid"));
         when(config.getSdkConfig()).thenReturn(null);
@@ -67,7 +69,8 @@ class PaymentVirtualValidationTest {
         PaymentServiceImpl service = new PaymentServiceImpl(mock(UserService.class), config,
                 mock(ErrandOrderService.class), mock(SecondhandService.class), mock(WalletService.class),
                 mock(UserWalletService.class), mock(PaymentCompensationService.class), mock(DomainEventPublisher.class),
-                mock(MessageProducer.class), new ObjectMapper(), mock(VirtualPaymentComplianceService.class), redis);
+                mock(MessageProducer.class), new ObjectMapper(), mock(VirtualPaymentComplianceService.class), redis,
+                mock(com.feige.service.domain.user.service.MinorProtectionService.class));
         assertThrows(BusinessException.class,
                 () -> service.createPaymentByTianQue("app", "u", "RECHARGE", "b", BigDecimal.ONE, "d"));
         verify(ops).setIfAbsent(anyString(), eq("1"), any());

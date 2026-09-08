@@ -43,6 +43,7 @@ public class WeChatContentModerationService {
     // 微信API端点
     private static final String MSG_SEC_CHECK_URL = "https://api.weixin.qq.com/wxa/msg_sec_check";
     private static final String IMG_SEC_CHECK_URL = "https://api.weixin.qq.com/wxa/img_sec_check";
+    private static final String MEDIA_CHECK_ASYNC_URL = "https://api.weixin.qq.com/wxa/media_check_async";
     private static final String ACCESS_TOKEN_URL = "https://api.weixin.qq.com/cgi-bin/token";
 
     // INFRA-053修复: cachedAccessToken 加 volatile, 保证多线程可见性
@@ -137,18 +138,28 @@ public class WeChatContentModerationService {
 
                 int errcode = json.path("errcode").asInt();
                 if (errcode == 0) {
-                    // 检查detail中的结果
+                    // BUG-1 修复: msgSecCheck version=2 的 result.suggest / detail[].suggest 是字符串
+                    // ("pass"/"review"/"risky")，原实现对 TextNode 调用 asInt() 恒返回 0，
+                    // 导致违规内容 100% 放行。改为字符串比较，risky/review 均不放行。
+                    // 1) 先校验顶层 result.suggest（整体结论）
+                    JsonNode topResult = json.path("result");
+                    String topSuggest = topResult.path("suggest").asText("");
+                    if ("risky".equals(topSuggest) || "review".equals(topSuggest)) {
+                        log.warn("文本审核不通过(整体结论): suggest={}, label={}",
+                                topSuggest, topResult.path("label").asText(""));
+                        return new ModerationResult(false, "内容包含违规信息", topResult.path("label").asText());
+                    }
+                    // 2) 再校验 detail 各分项结论（任一分项 risky/review 均不放行）
                     JsonNode detail = json.path("detail");
-                    if (detail.isArray() && detail.size() > 0) {
-                        JsonNode firstResult = detail.get(0);
-                        String strategy = firstResult.path("strategy").asText();
-                        int suggest = firstResult.path("suggest").asInt(); // 0=pass, 1=review, 2=block
-
-                        if (suggest == 2) {
-                            String label = firstResult.path("label").asText();
-                            String keyword = firstResult.path("keyword").asText();
-                            log.warn("文本审核不通过: label={}, keyword={}", label, keyword);
-                            return new ModerationResult(false, "内容包含违规信息", label);
+                    if (detail.isArray()) {
+                        for (JsonNode firstResult : detail) {
+                            String suggest = firstResult.path("suggest").asText("");
+                            if ("risky".equals(suggest) || "review".equals(suggest)) {
+                                String label = firstResult.path("label").asText();
+                                String keyword = firstResult.path("keyword").asText();
+                                log.warn("文本审核不通过: suggest={}, label={}, keyword={}", suggest, label, keyword);
+                                return new ModerationResult(false, "内容包含违规信息", label);
+                            }
                         }
                     }
                     return new ModerationResult(true, "pass", null);
@@ -162,6 +173,58 @@ public class WeChatContentModerationService {
             // 修复 S2: 异常时Fail-Closed
             log.error("文本审核异常: {}", e.getMessage());
             return new ModerationResult(false, "内容审核服务异常，请稍后重试", null);
+        }
+    }
+
+    /**
+     * 异步图片/音频审核 (mediaCheckAsync) — P0-5 落地
+     *
+     * 提交后微信通过"消息推送"回调 wxa_media_check 事件返回审核结果（由 /v1/wx/push 接收）。
+     *
+     * @param mediaUrl 可公网访问的图片/音频 URL
+     * @param openid   用户 openid（用于 trace）
+     * @return trace_id（提交成功），失败返回 null
+     */
+    public String submitImageCheckAsync(String mediaUrl, String openid) {
+        String accessToken = getAccessToken();
+        if (accessToken == null) {
+            log.warn("access_token获取失败，图片异步审核未提交");
+            return null;
+        }
+        if (mediaUrl == null || mediaUrl.isBlank()) {
+            return null;
+        }
+        try {
+            String url = MEDIA_CHECK_ASYNC_URL + "?access_token=" + accessToken;
+
+            ObjectNode payload = objectMapper.createObjectNode();
+            payload.put("media_url", mediaUrl);
+            payload.put("media_type", 2); // 2=图片
+            payload.put("version", 2);
+            payload.put("scene", 1); // 1=资料
+            payload.put("openid", openid != null ? openid : "");
+
+            RequestBody requestBody = RequestBody.create(
+                    objectMapper.writeValueAsString(payload),
+                    okhttp3.MediaType.parse("application/json"));
+
+            Request request = new Request.Builder().url(url).post(requestBody).build();
+            try (Response response = httpClient.newCall(request).execute()) {
+                String body = response.body() != null ? response.body().string() : "{}";
+                JsonNode json = objectMapper.readTree(body);
+
+                int errcode = json.path("errcode").asInt();
+                if (errcode == 0 && json.hasNonNull("trace_id")) {
+                    String traceId = json.get("trace_id").asText();
+                    log.info("图片异步审核提交成功: traceId={}", traceId);
+                    return traceId;
+                }
+                log.error("图片异步审核提交失败: errcode={}, errmsg={}", errcode, json.path("errmsg").asText());
+                return null;
+            }
+        } catch (Exception e) {
+            log.error("图片异步审核提交异常: {}", e.getMessage());
+            return null;
         }
     }
 

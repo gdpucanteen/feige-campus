@@ -240,14 +240,18 @@ public class UserController {
         String userId = SecurityUtils.getCurrentUserId();
         Long schoolId = SecurityUtils.getCurrentSchoolId();
 
-        // 修复Bug#165: 防重复提交 — 检查已有认证记录状态，非"未提交"状态拒绝重复提交
+        // 修复Bug#165: 防重复提交 — 检查已有认证记录状态
+        // 收尾12修复: state 语义颠倒 — bbs_userschool.state: 0=待审核 1=已通过 2=已拒绝
+        // （与 UserSchool 实体注释/UserSchoolServiceImpl.reviewVerification 一致）。
+        // 原实现把 1 当"审核中"、2 当"已通过"，导致被拒(2)用户永远无法重新提交。
         UserSchool existing = userSchoolService.getMyVerification(userId);
-        if (existing != null && existing.getState() != null && existing.getState() == 1) {
+        if (existing != null && existing.getState() != null && existing.getState() == 0) {
             return CommonResult.fail(ErrorCode.CONFLICT, "认证申请审核中，请勿重复提交");
         }
-        if (existing != null && existing.getState() != null && existing.getState() == 2) {
+        if (existing != null && existing.getState() != null && existing.getState() == 1) {
             return CommonResult.fail(ErrorCode.CONFLICT, "已通过认证，无需重复提交");
         }
+        // state==2(已拒绝) 允许重新提交
 
         UserSchool result = userSchoolService.submitVerification(
                 userId,
@@ -500,8 +504,11 @@ public class UserController {
         badges.add(new AchievementBadge("active", "活跃用户",
                 "🔥", "积分达到 " + scores, scores >= 1000, "total_scores"));
 
-        // 认证用户
-        if (user != null && user.getUserState() != null && user.getUserState() == 2) {
+        // 认证用户 — 收尾13修复: 徽章判定改查真实校友认证状态
+        // （bbs_userschool.state=1，与 GET /verification/check 同口径）。
+        // 原 userState==2 实为 bbs_user 的"封禁"状态（0正常/1禁言/2封禁/3注销冷静期/4已注销），
+        // 已认证用户拿不到徽章，被封禁用户反而可能展示"已认证"。
+        if (userSchoolService.isVerified(userId)) {
             badges.add(new AchievementBadge("verified", "已认证",
                     "✅", "完成校友认证", true, "verified"));
         }

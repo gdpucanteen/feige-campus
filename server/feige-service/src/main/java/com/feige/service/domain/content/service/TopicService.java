@@ -34,22 +34,43 @@ public class TopicService extends ServiceImpl<TopicMapper, Topic> {
 
     /**
      * 获取或创建话题（按名称）
+     * BUG-17 修复: 增加名称合法性校验（防空名/超长名刷表）；
+     * 并发同名创建时捕获 DuplicateKeyException 幂等回查
+     *（topic.name 唯一索引需 DDL 迁移兜底，见交接清单）
      */
     @Transactional(rollbackFor = Exception.class)
     public Topic getOrCreateByName(String name) {
+        // BUG-17: 基础频控式校验 — 空名/超长名直接拒绝，抬高任意刷表成本
+        if (name == null || name.isBlank()) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.VALIDATION_ERROR, "话题名称不能为空");
+        }
+        String trimmed = name.trim();
+        if (trimmed.length() > 30) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.VALIDATION_ERROR, "话题名称过长");
+        }
         Topic topic = getOne(new LambdaQueryWrapper<Topic>()
-                .eq(Topic::getName, name));
+                .eq(Topic::getName, trimmed));
         if (topic == null) {
             topic = new Topic();
-            topic.setName(name);
+            topic.setName(trimmed);
             topic.setPostCount(0);
             topic.setSubscribeCount(0);
             topic.setIsOfficial(0);
             topic.setState(0);
             topic.setCreateTime(LocalDateTime.now());
             topic.setUpdateTime(LocalDateTime.now());
-            save(topic);
-            log.info("话题自动创建: name={}, id={}", name, topic.getId());
+            try {
+                save(topic);
+                log.info("话题自动创建: name={}, id={}", trimmed, topic.getId());
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                // BUG-17: 并发同名创建 — 唯一键冲突时幂等回查
+                topic = getOne(new LambdaQueryWrapper<Topic>().eq(Topic::getName, trimmed));
+                if (topic == null) {
+                    throw e;
+                }
+            }
         }
         return topic;
     }
@@ -64,15 +85,22 @@ public class TopicService extends ServiceImpl<TopicMapper, Topic> {
         update(new LambdaUpdateWrapper<Topic>()
                 .eq(Topic::getId, topic.getId())
                 .setSql("post_count = post_count + 1"));
-        // 清除热门话题缓存
-        redisTemplate.delete("feige:topic:hot:10");
+        // BUG-17: 失效全部热门话题缓存（此前固定清 hot:10，limit!=10 的缓存最长 10 分钟陈旧）
+        evictHotTopicCache();
     }
 
     /**
      * 订阅/取消订阅话题
+     * BUG-17 修复: 先校验话题存在 — 此前订阅不存在的 topicId 会插入孤儿订阅关系，
+     * 且 subscribe_count+1 的 update 匹配 0 行被忽略，产生错误计数
      */
     @Transactional(rollbackFor = Exception.class)
     public boolean toggleSubscribe(String topicId, String userId) {
+        Topic topic = getById(topicId);
+        if (topic == null) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.NOT_FOUND, "话题不存在");
+        }
         TopicSubscribe existing = topicSubscribeMapper.selectOne(
                 new LambdaQueryWrapper<TopicSubscribe>()
                         .eq(TopicSubscribe::getUserId, userId)
@@ -83,8 +111,8 @@ public class TopicService extends ServiceImpl<TopicMapper, Topic> {
             update(new LambdaUpdateWrapper<Topic>()
                     .eq(Topic::getId, topicId)
                     .setSql("subscribe_count = GREATEST(0, subscribe_count - 1)"));
-            // 清除热门话题缓存
-            redisTemplate.delete("feige:topic:hot:10");
+            // BUG-17: 失效全部热门话题缓存
+            evictHotTopicCache();
             return false;
         } else {
             TopicSubscribe sub = new TopicSubscribe();
@@ -96,8 +124,8 @@ public class TopicService extends ServiceImpl<TopicMapper, Topic> {
             update(new LambdaUpdateWrapper<Topic>()
                     .eq(Topic::getId, topicId)
                     .setSql("subscribe_count = subscribe_count + 1"));
-            // 清除热门话题缓存
-            redisTemplate.delete("feige:topic:hot:10");
+            // BUG-17: 失效全部热门话题缓存
+            evictHotTopicCache();
             return true;
         }
     }
@@ -115,9 +143,12 @@ public class TopicService extends ServiceImpl<TopicMapper, Topic> {
 
     /**
      * 获取热门话题 (Redis 缓存 10 分钟)
+     * BUG-17: limit 夹紧到 [1,50]，防止任意 limit 刷缓存 key/危险 SQL
      */
     @SuppressWarnings("unchecked")
     public List<Topic> getHotTopics(int limit) {
+        if (limit <= 0) limit = 10;
+        if (limit > 50) limit = 50;
         String cacheKey = "feige:topic:hot:" + limit;
         try {
             String cached = redisTemplate.opsForValue().get(cacheKey);
@@ -179,5 +210,36 @@ public class TopicService extends ServiceImpl<TopicMapper, Topic> {
         return list(new LambdaQueryWrapper<Topic>()
                 .in(Topic::getId, topicIds)
                 .eq(Topic::getState, 0));
+    }
+
+    /**
+     * BUG-17 修复: 按前缀失效全部热门话题缓存。
+     * 帖数/订阅数变化此前只清固定的 "feige:topic:hot:10"，
+     * 客户端传 limit=20 等时会拿到最长 10 分钟的陈旧缓存。
+     * 使用 SCAN 匹配 feige:topic:hot:* 逐个删除（非阻塞，不使用 keys 命令）。
+     */
+    private void evictHotTopicCache() {
+        try {
+            java.util.Set<String> keys = new java.util.HashSet<>();
+            org.springframework.data.redis.core.ScanOptions options =
+                    org.springframework.data.redis.core.ScanOptions.scanOptions()
+                            .match("feige:topic:hot:*").count(100).build();
+            try (org.springframework.data.redis.core.Cursor<String> cursor = redisTemplate.scan(options)) {
+                while (cursor.hasNext()) {
+                    keys.add(cursor.next());
+                }
+            }
+            if (!keys.isEmpty()) {
+                redisTemplate.delete(keys);
+            }
+        } catch (Exception e) {
+            // SCAN 失败时降级清理最常用的默认 key，保证基本一致性
+            log.warn("按前缀清除热门话题缓存失败，降级清理默认key: {}", e.getMessage());
+            try {
+                redisTemplate.delete("feige:topic:hot:10");
+            } catch (Exception ignored) {
+                // Redis 不可用时无法清理，依赖 10 分钟 TTL 兜底
+            }
+        }
     }
 }

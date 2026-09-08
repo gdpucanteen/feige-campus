@@ -97,6 +97,17 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
         // 频率限制统一由 CommentController @RateLimit(key="user", limit=10, window=60) 处理
         // 避免 Controller 和 Service 双重限流导致用户体验不一致
 
+        // P0-4: 帖子存在性 + 评论开关校验（noComment=1 已关闭评论）
+        com.feige.service.domain.content.entity.Content post =
+                contentService.getById(comment.getContentId());
+        if (post == null
+                || post.getContentState() != com.feige.common.enums.ContentState.NORMAL.getCode()) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "帖子不存在或已被删除");
+        }
+        if (post.getNoComment() == 1) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该帖子已关闭评论");
+        }
+
         // Bug #143: XSS白名单收紧 — relaxed 允许过多标签(class/id/style等)，改用 basic 只允许基本格式标签
         if (StringUtils.hasText(comment.getCommentText())) {
             comment.setCommentText(
@@ -307,11 +318,18 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
         if (!java.util.Objects.equals(comment.getUserId(), userId)) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权删除他人评论");
         }
-        // SVC-033修复: 使用LambdaUpdateWrapper只更新目标字段，避免updateById覆盖其他字段
-        update(new LambdaUpdateWrapper<Comment>()
+        // BUG-11 修复: CAS 更新（仅 commentState=0 可删除）。
+        // 原实现无状态前置校验，重复/并发删除都会再次通过校验并重复扣减 commentNum/childrenNum。
+        // affected==0 说明已被删除或状态已变更，幂等返回，不重复扣减计数。
+        boolean updated = update(new LambdaUpdateWrapper<Comment>()
                 .eq(Comment::getCommentId, commentId)
+                .eq(Comment::getCommentState, 0) // 仅未删除状态可删除
                 .set(Comment::getCommentState, 3)
                 .set(Comment::getUpdateTime, LocalDateTime.now()));
+        if (!updated) {
+            log.info("评论已删除或状态已变更，幂等返回: commentId={}, userId={}", commentId, userId);
+            return;
+        }
         log.info("评论删除成功: commentId={}, userId={}", commentId, userId);
 
         // BUG-P1-3: 删除评论后递减帖子 commentNum

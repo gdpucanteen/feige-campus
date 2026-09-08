@@ -34,6 +34,12 @@ public interface PlateService extends IService<Plate> {
     boolean isJoin(String plateId, String userId);
 
     /**
+     * 收尾修复(r02 BUG-33配套): 批量查询用户已关注的板块ID集合（供列表回填 joined 字段）。
+     * 查询 bbs_userplate；异常时降级返回空集合，不阻断列表渲染。
+     */
+    java.util.Set<String> getJoinedPlateIds(String userId, java.util.Collection<String> plateIds);
+
+    /**
      * 分页查询板块（管理后台）
      */
     Page<Plate> pagePlates(int pageNum, int pageSize, Integer schoolId, String keyword);

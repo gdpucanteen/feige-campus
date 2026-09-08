@@ -44,6 +44,11 @@ class EduSystemServiceImplHelpersTest {
         assertArrayEquals(new int[]{3, 4}, section);
         assertArrayEquals(new int[]{5, 5}, (int[]) invoke("parseSection", "5"));
         assertArrayEquals(new int[]{1, 1}, (int[]) invoke("parseSection", "bad"));
+        // R07-BUG-5: 正方新版 jcd 两位一组编码 — "0102"=第1-2节、"01020304"=第1-4节、"03"=第3节
+        assertArrayEquals(new int[]{1, 2}, (int[]) invoke("parseSection", "0102"));
+        assertArrayEquals(new int[]{1, 4}, (int[]) invoke("parseSection", "01020304"));
+        assertArrayEquals(new int[]{3, 3}, (int[]) invoke("parseSection", "03"));
+        assertArrayEquals(new int[]{10, 12}, (int[]) invoke("parseSection", "1012")); // 两位一组: 第10-12节
         int[] weeks = invoke("parseWeeks", "1-16周");
         assertArrayEquals(new int[]{1, 16}, weeks);
         assertArrayEquals(new int[]{1, 20}, (int[]) invoke("parseWeeks", ""));

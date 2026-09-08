@@ -61,6 +61,8 @@ public class RagController {
     private final RestClient sharedRestClient;
     // INFRA-021修复: 注入Spring管理的ObjectMapper Bean, 不再new ObjectMapper()
     private final ObjectMapper objectMapper;
+    // BUG-5(P2)修复: RAG聊天为服务器计费的LLM代理，与AI聊天同标准先扣积分
+    private final com.feige.service.domain.ai.service.AITokenService aiTokenService;
 
     // 安全修复: 使用有界线程池替代newCachedThreadPool，防止OOM
     private final ExecutorService executor = new ThreadPoolExecutor(
@@ -218,12 +220,18 @@ public class RagController {
 
     @Operation(summary = "查询dataset列表")
     @GetMapping("/datasets")
+    @PreAuthorize("hasRole('ADMIN')")
     public CommonResult<?> datasets(
             @RequestParam(required = false) String name,
             @RequestParam(required = false) Integer type,
             @RequestParam(required = false) Integer schoolId,
             @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "20") int pageSize) {
+            @RequestParam(defaultValue = "20") int pageSize,
+            HttpServletRequest request) {
+        // BUG-6(P2)修复: 补齐与 uploadKnowledge/cleanupDataset/uploadDocument 一致的
+        // @PreAuthorize + requireAdmin 双重校验 — 原实现任意登录用户可用服务器 Coze
+        // Token 列出知识库元信息（dataset_id 侦察面）。管理性质接口防护等级必须一致。
+        requireAdmin(request);
         schoolId = scopedSchoolId(schoolId);
         log.info("RAG dataset查询: name={}, schoolId={}", name, schoolId);
 
@@ -263,6 +271,7 @@ public class RagController {
 
     @Operation(summary = "RAG聊天流(SSE)")
     @PostMapping("/chat/stream")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "rag-chat")
     public SseEmitter ragChatStream(
             @Valid @RequestBody RagChatRequest req,
             HttpServletRequest request) {
@@ -281,6 +290,10 @@ public class RagController {
         if (message.length() > 2000) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "消息内容过长，请限制在2000字以内");
         }
+        // BUG-5(P2)修复: 与 AIController /ai/chat/stream 对齐 — 先扣2积分再转发。
+        // 原实现既无 @RateLimit 也不扣积分，认证用户可无限触发服务器侧 Coze 计费调用，
+        // 且可占满 SSE 线程池（2-8线程+队列50）造成该功能拒绝服务。
+        aiTokenService.consumeToken(userId, 2);
         // SEC-RAG-01修复: SSE 超时从 120s 调整为 90s（比 Coze API 60s 多 30s 缓冲）
         // 原 120s 超时远大于 Coze API 60s 超时，Coze 恰在 60s 返回但 SSE 传输慢时客户端可能断开
         SseEmitter emitter = new SseEmitter(90_000L);

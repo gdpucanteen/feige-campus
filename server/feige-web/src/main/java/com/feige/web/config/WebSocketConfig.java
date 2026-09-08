@@ -3,10 +3,10 @@ package com.feige.web.config;
 import com.feige.web.security.JwtHandshakeInterceptor;
 import com.feige.web.ws.ChatWebSocketHandler;
 import com.feige.web.ws.RemindWebSocketHandler;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
 import org.springframework.web.socket.config.annotation.EnableWebSocket;
 import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
 import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry;
@@ -37,29 +37,32 @@ public class WebSocketConfig implements WebSocketConfigurer {
     private final RemindWebSocketHandler remindWebSocketHandler;
     private final JwtHandshakeInterceptor jwtHandshakeInterceptor;
 
-    @Value("${spring.profiles.active:dev}")
-    private String activeProfile;
+    // R10-BUG-7修复: 改用 Environment.matchesProfiles("prod") —
+    // 原 "prod".equals(spring.profiles.active) 在 prod,sharding 多 profile 生产部署下失效
+    private final Environment environment;
 
     public WebSocketConfig(ChatWebSocketHandler chatWebSocketHandler,
                            RemindWebSocketHandler remindWebSocketHandler,
-                           JwtHandshakeInterceptor jwtHandshakeInterceptor) {
+                           JwtHandshakeInterceptor jwtHandshakeInterceptor,
+                           Environment environment) {
         this.chatWebSocketHandler = chatWebSocketHandler;
         this.remindWebSocketHandler = remindWebSocketHandler;
         this.jwtHandshakeInterceptor = jwtHandshakeInterceptor;
+        this.environment = environment;
     }
 
     /**
      * BUG-P1-7修复: 根据环境动态生成允许的 Origin 模式列表
      * 生产环境: 仅允许官方域名
      * 开发环境: 追加 localhost / 127.0.0.1
+     * R10-BUG-7修复: matchesProfiles 支持 prod,sharding 等多 profile 生产部署
      */
     private String[] getAllowedOriginPatterns() {
         List<String> origins = new ArrayList<>();
         origins.add("https://*.feige-campus.com");
         origins.add("https://feige-campus.com");
 
-        boolean isProd = "prod".equals(activeProfile);
-        if (!isProd) {
+        if (!environment.matchesProfiles("prod")) {
             origins.add("http://localhost:*");
             origins.add("http://127.0.0.1:*");
         }

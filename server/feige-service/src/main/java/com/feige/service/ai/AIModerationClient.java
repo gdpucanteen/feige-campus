@@ -1,7 +1,6 @@
 package com.feige.service.ai;
 
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.*;
@@ -32,19 +31,32 @@ public class AIModerationClient {
     @Value("${ai.moderation.enabled:false}")
     private boolean enabled;
 
-    // INFRA修复: 注入共享RestTemplate Bean, 不再new RestTemplate()
-    @Autowired(required = false)
-    private RestTemplate restTemplate;
+    // BUG-6 修复: 不再注入共享 RestTemplate（feige-web RabbitMQConfig 中定义、未配置任何超时，
+    // 外部 AI 审核 API 挂起时会永久阻塞 MQ 消费者线程，2 次即耗尽全部并发消费者）。
+    // 改为持有带连接/读取超时的专用实例；不注册为 Bean，避免影响
+    // WeChatSubscribeServiceImpl/WeChatController 等按类型注入共享实例的调用方。
+    // 测试可通过反射向本字段注入 mock。
+    private volatile RestTemplate restTemplate;
 
     /**
-     * 获取RestTemplate实例 — 优先使用共享Bean, 降级为新建实例
+     * 获取RestTemplate实例 — 默认为带超时的专用实例
      */
     private RestTemplate getRestTemplate() {
-        if (restTemplate != null) {
-            return restTemplate;
+        RestTemplate rt = restTemplate;
+        if (rt == null) {
+            // 懒创建: 连接 5s / 读取 10s，确保审核链路不会无限期阻塞
+            rt = buildTimeoutRestTemplate();
+            restTemplate = rt;
         }
-        // 降级: 共享Bean未注入时创建临时实例（测试环境等场景）
-        return new RestTemplate();
+        return rt;
+    }
+
+    private static RestTemplate buildTimeoutRestTemplate() {
+        org.springframework.http.client.SimpleClientHttpRequestFactory factory =
+                new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(5_000);
+        factory.setReadTimeout(10_000);
+        return new RestTemplate(factory);
     }
 
     // 敏感词列表 (降级方案: AI 不可用时使用)

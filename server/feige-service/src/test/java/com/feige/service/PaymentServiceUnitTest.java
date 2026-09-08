@@ -57,6 +57,7 @@ class PaymentServiceUnitTest extends MybatisPlusTestBase {
     @Mock private DomainEventPublisher eventPublisher;
     @Mock private MessageProducer messageProducer;
     @Mock private com.feige.service.domain.trade.service.SecondhandService secondhandService;
+    @Mock private com.feige.service.domain.user.service.MinorProtectionService minorProtectionService;
 
     @InjectMocks
     private PaymentServiceImpl paymentService;

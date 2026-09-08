@@ -116,7 +116,8 @@ class PaymentVirtualHttpCoverageTest extends MybatisPlusTestBase {
         PaymentServiceImpl service = new PaymentServiceImpl(users, config, mock(ErrandOrderService.class),
                 mock(SecondhandService.class), mock(WalletService.class), mock(UserWalletService.class),
                 mock(PaymentCompensationService.class), mock(DomainEventPublisher.class), mock(MessageProducer.class),
-                new ObjectMapper(), compliance, mock(StringRedisTemplate.class));
+                new ObjectMapper(), compliance, mock(StringRedisTemplate.class),
+                mock(com.feige.service.domain.user.service.MinorProtectionService.class));
         ReflectionTestUtils.setField(service, "baseMapper", mapper);
         return service;
     }

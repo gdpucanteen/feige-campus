@@ -4,7 +4,7 @@ import com.feige.web.security.JwtAuthenticationFilter;
 import com.feige.web.security.JwtAuthenticationEntryPoint;
 import com.feige.web.security.PublicApiAuthorizationManager;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -44,8 +44,10 @@ public class SecurityConfig {
     private final JwtAuthenticationEntryPoint jwtAuthenticationEntryPoint;
     private final PublicApiAuthorizationManager publicApiAuthorizationManager;
 
-    @Value("${spring.profiles.active:dev}")
-    private String activeProfile;
+    // R10-BUG-7修复: 改用 Environment.matchesProfiles("prod") 判断 —
+    // 原 "prod".equals(spring.profiles.active) 在生产推荐的多 profile 模式
+    // SPRING_PROFILES_ACTIVE=prod,sharding 下判为 false，导致 CORS 静默放开 localhost
+    private final Environment environment;
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
@@ -67,13 +69,19 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 // ============ 非Controller公开路径（无法用@PublicApi标记） ============
                 // API文档
+                // R10-BUG-11修复: 放行 /actuator/prometheus 供 Prometheus 抓取 —
+                // 抓取器无法携带业务 JWT，原先除 health 外的端点恒 401，监控静默缺失。
+                // 仅放行 prometheus 一项；metrics/info/scheduledtasks 仍需认证。
+                // 注意: docker/nginx.conf 目前未隔离 /actuator 路径，
+                // 生产建议在网络层(Nginx/安全组)限制 /actuator/** 仅内网可达。
                 .requestMatchers(
                     "/doc.html",
                     "/swagger-ui/**",
                     "/v3/api-docs/**",
                     "/webjars/**",
                     "/favicon.ico",
-                    "/actuator/health"
+                    "/actuator/health",
+                    "/actuator/prometheus"
                 ).permitAll()
                 // INFRA-020修复: WebSocket从permitAll()改为authenticated()
                 // 认证由JwtHandshakeInterceptor在握手阶段完成，Token通过Authorization头或Sec-WebSocket-Protocol传递
@@ -137,7 +145,9 @@ public class SecurityConfig {
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration config = new CorsConfiguration();
         // 安全修复: 生产环境不允许 localhost，仅允许已配置域名
-        boolean isProd = "prod".equals(activeProfile);
+        // R10-BUG-7修复: 使用 matchesProfiles 支持 prod,sharding 等多 profile 生产部署
+        // （与 ProductionSecurityValidator / PaymentCallbackIpFilter 的判定方式一致）
+        boolean isProd = environment.matchesProfiles("prod");
         if (isProd) {
             config.setAllowedOriginPatterns(List.of(
                 "https://*.feige-campus.com",

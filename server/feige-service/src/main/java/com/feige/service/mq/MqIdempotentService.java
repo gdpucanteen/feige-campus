@@ -39,6 +39,20 @@ public class MqIdempotentService {
     /** 幂等标记TTL: 24小时 */
     private static final Duration IDEMPOTENT_TTL = Duration.ofHours(24);
 
+    /**
+     * BUG-11修复: 幂等检查结果三态。
+     * 原布尔返回值把"消息重复"与"Redis 故障降级拒绝(fail-close)"混为一谈，
+     * 导致关键消息在 Redis 故障期间被消费者当作重复消息直接 ACK 丢弃（不进 DLQ、无人知晓）。
+     */
+    public enum CheckResult {
+        /** 首次处理（含非关键消息 fail-open 降级放行），允许消费 */
+        FIRST,
+        /** 重复消息，应跳过并 ACK */
+        DUPLICATE,
+        /** 关键消息在 Redis 故障时被 fail-close 拒绝，应 NACK 送死信队列并告警 */
+        DEGRADED_REJECT
+    }
+
     public MqIdempotentService(StringRedisTemplate redisTemplate) {
         this.redisTemplate = redisTemplate;
     }
@@ -54,7 +68,7 @@ public class MqIdempotentService {
      * @return true=首次处理（允许消费）, false=已处理过（应跳过）
      */
     public boolean checkAndMark(String messageId) {
-        return checkAndMark(messageId, false);
+        return checkAndMarkStatus(messageId, false) == CheckResult.FIRST;
     }
 
     /**
@@ -66,9 +80,28 @@ public class MqIdempotentService {
      *                 false: Redis故障时允许消费（fail-open），仅用于通知/推送等非关键消息
      */
     public boolean checkAndMark(String messageId, boolean critical) {
+        return checkAndMarkStatus(messageId, critical) == CheckResult.FIRST;
+    }
+
+    /**
+     * BUG-11修复: 三态幂等检查 — 区分"重复消息"与"Redis 故障降级拒绝"。
+     * <p>
+     * 消费者必须依据 {@link CheckResult} 区分处理:
+     * <ul>
+     *   <li>{@code FIRST}: 继续消费;</li>
+     *   <li>{@code DUPLICATE}: 视为重复消息，直接 ACK 跳过;</li>
+     *   <li>{@code DEGRADED_REJECT}: 关键消息在 Redis 故障期间被 fail-close 拒绝，
+     *       必须 basicNack(requeue=false) 送入死信队列并告警，绝不能当重复消息 ACK 丢弃。</li>
+     * </ul>
+     *
+     * @param messageId 消息唯一ID
+     * @param critical 是否为关键消息（fail-close / fail-open 降级策略）
+     * @return 三态检查结果，绝不为 null
+     */
+    public CheckResult checkAndMarkStatus(String messageId, boolean critical) {
         if (messageId == null || messageId.isEmpty()) {
             // 没有messageId的消息不做幂等检查（兼容旧消息格式）
-            return true;
+            return CheckResult.FIRST;
         }
         String key = IDEMPOTENT_KEY_PREFIX + messageId;
         try {
@@ -76,10 +109,10 @@ public class MqIdempotentService {
             Boolean result = redisTemplate.opsForValue().setIfAbsent(key, "1", IDEMPOTENT_TTL);
             if (Boolean.TRUE.equals(result)) {
                 log.debug("消息幂等检查通过（首次处理）: messageId={}", messageId);
-                return true;
+                return CheckResult.FIRST;
             } else {
                 log.info("消息幂等检查拦截（重复消费）: messageId={}", messageId);
-                return false;
+                return CheckResult.DUPLICATE;
             }
         } catch (Exception e) {
             // BUG-P2-42修复: 区分关键消息和非关键消息的降级策略
@@ -87,18 +120,17 @@ public class MqIdempotentService {
             // - 连接超时/网络异常 (RedisConnectionFailureException): 临时故障，可重试
             // - 数据访问异常 (RedisDataAccessException): 可能是 Redis 内部错误
             // 当前实现: 关键消息 fail-close 防止重复履约，非关键消息 fail-open 允许消费
-            // fail-close 的消息会进入死信队列，需人工干预或等待 Redis 恢复后重试
             boolean isConnectionError = e instanceof org.springframework.data.redis.RedisConnectionFailureException
                     || e instanceof java.net.ConnectException
                     || e instanceof java.net.SocketTimeoutException;
             if (critical) {
-                log.error("消息幂等检查异常，关键消息拒绝消费(fail-close): messageId={}, isConnErr={}, err={}",
+                log.error("消息幂等检查异常，关键消息拒绝消费(fail-close，应送死信队列): messageId={}, isConnErr={}, err={}",
                         messageId, isConnectionError, e.getMessage());
-                return false;
+                return CheckResult.DEGRADED_REJECT;
             } else {
                 log.warn("消息幂等检查异常，非关键消息降级为允许消费(fail-open): messageId={}, isConnErr={}, err={}",
                         messageId, isConnectionError, e.getMessage());
-                return true;
+                return CheckResult.FIRST;
             }
         }
     }

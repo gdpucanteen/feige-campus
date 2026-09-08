@@ -70,7 +70,8 @@ class PaymentServiceDeepCoverageTest extends MybatisPlusTestBase {
     void setUp() {
         service = new PaymentServiceImpl(userService, payConfig, errandService, secondhandService,
                 walletService, userWalletService, compensationService, eventPublisher, messageProducer,
-                new ObjectMapper(), complianceService, redis);
+                new ObjectMapper(), complianceService, redis,
+                mock(com.feige.service.domain.user.service.MinorProtectionService.class));
         ReflectionTestUtils.setField(service, "baseMapper", mapper);
         when(redis.opsForValue()).thenReturn(values);
     }
@@ -213,7 +214,8 @@ class PaymentServiceDeepCoverageTest extends MybatisPlusTestBase {
         startServer(200, "{\"code\":\"0\"}");
         ReflectionTestUtils.setField(service, "tianqueRefundUrl", url());
         assertEquals(1, service.refundByTianQue(BigDecimal.ONE, "refund"));
-        verify(mapper).updateById(argThat((PayRecord r) -> r.getPayState().equals(PayState.REFUNDING.getCode())));
+        // BUG-1配套: 状态回写改用定向 UPDATE（refundState 置 REFUNDING，不再 updateById 全量覆盖）
+        verify(mapper, atLeastOnce()).update(isNull(), any());
     }
 
     @Test
@@ -253,12 +255,26 @@ class PaymentServiceDeepCoverageTest extends MybatisPlusTestBase {
         PayRecord result = service.paySearchStatus("recharge_status");
 
         assertSame(record, result);
-        verify(mapper).updateById((PayRecord) any());
+        // BUG-4修复: 状态回写改为 CAS(PENDING→PAID)，CAS 命中才履约
+        verify(mapper).update(isNull(), any());
         verify(walletService).addBalanceInternal(eq("u"), eq(new BigDecimal("4.20")), anyString(), eq("SYSTEM_PAY_CALLBACK"));
 
         when(jsapi.queryOrderByOutTradeNo(any()))
                 .thenThrow(new org.springframework.web.client.ResourceAccessException("offline"));
         assertSame(record, service.paySearchStatus("recharge_status"));
+    }
+
+    @Test
+    void failedRetryFulfillmentDoesNotQueueAnotherRetry() {
+        PayRecord record = new PayRecord().setOrderNum("errand-retry").setOrderType("ORDER")
+                .setUserId("buyer").setAmount(BigDecimal.ONE);
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(record);
+        doThrow(new IllegalStateException("errand storage unavailable")).when(errandService)
+                .getOne(any(), eq(false));
+
+        assertDoesNotThrow(() -> service.retryFulfillOrder("errand-retry"));
+
+        verify(messageProducer, never()).sendPaymentCallbackMessage("errand-retry", "FULFILL_RETRY");
     }
 
     @Test

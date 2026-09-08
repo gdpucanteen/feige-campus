@@ -146,7 +146,8 @@ public class EsSearchServiceImpl implements EsSearchService {
             Map<String, Object> doc = new LinkedHashMap<>();
             doc.put("contentId", content.getContentId());
             doc.put("title", content.getTitle());
-            doc.put("contentText", content.getContentText());
+            // BUG-10 修复: 与 batchIndex 统一清洗策略，contentText 做 Jsoup 清洗
+            doc.put("contentText", cleanContentText(content.getContentText()));
             doc.put("userId", content.getUserId());
             doc.put("plateId", content.getPlateId());
             doc.put("schoolId", content.getSchoolId());
@@ -174,6 +175,16 @@ public class EsSearchServiceImpl implements EsSearchService {
         }
     }
 
+    /**
+     * BUG-10 修复: 统一的正文清洗策略（剥离全部 HTML 标签，仅保留文本），
+     * 供 indexContentInternal 与 batchIndex 两条索引路径共用
+     */
+    private String cleanContentText(String contentText) {
+        return contentText != null
+                ? org.jsoup.Jsoup.clean(contentText, org.jsoup.safety.Safelist.none())
+                : "";
+    }
+
     @Override
     public void batchIndex(List<Content> contents) {
         // 修复性能: 只检查一次ES可用性，避免循环中每次indexContent都发HTTP健康检查
@@ -196,11 +207,14 @@ public class EsSearchServiceImpl implements EsSearchService {
                 Map<String, Object> doc = new java.util.HashMap<>();
                 doc.put("contentId", content.getContentId());
                 doc.put("title", content.getTitle() != null ? content.getTitle() : "");
-                doc.put("contentText", content.getContentText() != null ?
-                    org.jsoup.Jsoup.clean(content.getContentText(), org.jsoup.safety.Safelist.none()) : "");
+                doc.put("contentText", cleanContentText(content.getContentText()));
                 doc.put("userId", content.getUserId());
                 doc.put("schoolId", content.getSchoolId());
                 doc.put("plateId", content.getPlateId());
+                // BUG-10 修复: bulk 文档补齐 contentState/upNum —
+                // search() 按 term contentState=0 过滤，缺失字段的文档永远不会被命中
+                doc.put("contentState", content.getContentState());
+                doc.put("upNum", content.getUpNum());
                 doc.put("createTime", content.getCreateTime() != null ? content.getCreateTime().toString() : "");
                 if (content.getTitle() != null && !content.getTitle().isEmpty()) {
                     doc.put("titleSuggest", Map.of("input", List.of(content.getTitle())));
@@ -250,6 +264,7 @@ public class EsSearchServiceImpl implements EsSearchService {
     public List<Content> search(String keyword, int schoolId, int from, int size, Integer searchDuration) {
         if (!isAvailable()) return Collections.emptyList();
         // SVC-AI-07修复: 校验 schoolId 有效性，0 或负数可能导致查询不到结果
+        // BUG-5 修复: schoolId 无效时真正跳过学校过滤（原实现只打日志，filter 仍被拼接）
         if (schoolId <= 0) {
             log.warn("ES搜索 schoolId 无效: schoolId={}, 跳过学校过滤", schoolId);
         }
@@ -267,9 +282,11 @@ public class EsSearchServiceImpl implements EsSearchService {
             }
             bool.put("must", must);
 
-            // filter: schoolId + contentState
+            // filter: contentState（schoolId>0 时才加学校过滤 — BUG-5 修复）
             List<Map<String, Object>> filter = new ArrayList<>();
-            filter.add(Map.of("term", Map.of("schoolId", schoolId)));
+            if (schoolId > 0) {
+                filter.add(Map.of("term", Map.of("schoolId", schoolId)));
+            }
             filter.add(Map.of("term", Map.of("contentState", 0)));
             if (searchDuration != null && searchDuration > 0) {
                 LocalDateTime since = LocalDateTime.now().minusDays(searchDuration);
@@ -458,8 +475,16 @@ public class EsSearchServiceImpl implements EsSearchService {
 
             bool.put("must", must);
             query.put("query", Map.of("bool", bool));
-            query.put("from", from);
-            query.put("size", size);
+            int safeFrom = Math.max(0, from);
+            // BUG-11 修复: 与 search() 的 MAX_SEARCH_SIZE 保护保持一致，防止恶意大 size 压垮 ES
+            int safeSize = Math.min(Math.max(size, 1), MAX_SEARCH_SIZE);
+            // BUG-11 修复: ES 默认 max_result_window=10000，超出必然报错（会被 catch 成空结果）
+            if (safeFrom + safeSize > 10_000) {
+                log.warn("ES搜索二手商品深翻页超出上限被拒绝: from={}, size={}", safeFrom, safeSize);
+                return Collections.emptyList();
+            }
+            query.put("from", safeFrom);
+            query.put("size", safeSize);
             query.put("sort", List.of(Map.of("_score", "desc"), Map.of("createTime", "desc")));
 
             String json = objectMapper.writeValueAsString(query);

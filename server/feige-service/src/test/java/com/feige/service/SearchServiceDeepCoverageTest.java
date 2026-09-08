@@ -58,7 +58,8 @@ class SearchServiceDeepCoverageTest {
 
     @BeforeEach
     void setUp() {
-        service = new SearchServiceImpl(contentService, esSearchService, redisTemplate, plateService);
+        service = new SearchServiceImpl(contentService, esSearchService, redisTemplate, plateService,
+                org.mockito.Mockito.mock(com.feige.service.domain.user.mapper.UserMapper.class));
     }
 
     @Test
@@ -80,6 +81,9 @@ class SearchServiceDeepCoverageTest {
         when(esSearchService.isAvailable()).thenReturn(true);
         List<Content> hits = List.of(new Content(), new Content());
         when(esSearchService.search("  campus  ", 7, 2, 2, null)).thenReturn(hits);
+        // BUG-3/BUG-4: ES 结果需回查 DB 做权威可见性过滤（结果为 DB 权威版本）
+        List<Content> visible = List.of(new Content(), new Content());
+        when(contentService.filterVisible(hits, null)).thenReturn(visible);
         Page<Content> countPage = new Page<>(1, 1);
         countPage.setTotal(19);
         when(contentService.page(any(Page.class), any(Wrapper.class))).thenReturn(countPage);
@@ -88,7 +92,7 @@ class SearchServiceDeepCoverageTest {
 
         assertEquals("elasticsearch", result.get("source"));
         assertEquals(19L, result.get("total"));
-        assertEquals(hits, result.get("list"));
+        assertEquals(visible, result.get("list"));
         verify(zSetOperations).incrementScore("search:keywords:7", "campus", 1);
         verify(redisTemplate).expire("search:keywords:7", 24, TimeUnit.HOURS);
     }

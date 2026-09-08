@@ -49,14 +49,14 @@ class PaymentCallbackConsumerIdempotencyTest {
 
     @BeforeEach
     void setUp() {
-        when(idempotentService.checkAndMark(anyString(), anyBoolean())).thenReturn(true);
+        when(idempotentService.checkAndMarkStatus(anyString(), anyBoolean())).thenReturn(MqIdempotentService.CheckResult.FIRST);
     }
 
     @Test
     @DisplayName("PAY_SUCCESS重复消息只处理一次并ACK")
     void paySuccess_duplicate_skipsAndAcks() throws Exception {
         MessageProducer.PaymentCallbackMessage msg = new MessageProducer.PaymentCallbackMessage("order-001", "PAY_SUCCESS");
-        when(idempotentService.checkAndMark(anyString(), anyBoolean())).thenReturn(false);
+        when(idempotentService.checkAndMarkStatus(anyString(), anyBoolean())).thenReturn(MqIdempotentService.CheckResult.DUPLICATE);
 
         paymentCallbackConsumer.handlePaymentCallback(msg, channel, 1L);
 
@@ -70,7 +70,7 @@ class PaymentCallbackConsumerIdempotencyTest {
     @DisplayName("REFUND_SUCCESS重复消息只处理一次并ACK")
     void refundSuccess_duplicate_skipsAndAcks() throws Exception {
         MessageProducer.PaymentCallbackMessage msg = new MessageProducer.PaymentCallbackMessage("order-002", "REFUND_SUCCESS");
-        when(idempotentService.checkAndMark(anyString(), anyBoolean())).thenReturn(false);
+        when(idempotentService.checkAndMarkStatus(anyString(), anyBoolean())).thenReturn(MqIdempotentService.CheckResult.DUPLICATE);
 
         paymentCallbackConsumer.handlePaymentCallback(msg, channel, 2L);
 
@@ -83,7 +83,7 @@ class PaymentCallbackConsumerIdempotencyTest {
     @DisplayName("TRANSFER_SUCCESS重复消息只处理一次并ACK")
     void transferSuccess_duplicate_skipsAndAcks() throws Exception {
         MessageProducer.PaymentCallbackMessage msg = new MessageProducer.PaymentCallbackMessage("order-003", "TRANSFER_SUCCESS");
-        when(idempotentService.checkAndMark(anyString(), anyBoolean())).thenReturn(false);
+        when(idempotentService.checkAndMarkStatus(anyString(), anyBoolean())).thenReturn(MqIdempotentService.CheckResult.DUPLICATE);
 
         paymentCallbackConsumer.handlePaymentCallback(msg, channel, 3L);
 

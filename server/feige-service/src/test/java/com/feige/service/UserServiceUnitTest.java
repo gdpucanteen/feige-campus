@@ -387,8 +387,9 @@ class UserServiceUnitTest extends MybatisPlusTestBase {
         @DisplayName("同一手机号60秒内重复发送时抛出CODE_SEND_TOO_FREQUENTLY")
         void phoneRateLimit_throwsException() {
             when(rsaUtils.decrypt("encrypted_phone")).thenReturn("13800138000");
-            when(valueOperations.get(contains("verify:code:"))).thenReturn("123456"); // 已有验证码
-            when(redisTemplate.getExpire(contains("verify:code:"))).thenReturn(280L); // 剩余>240秒
+            // BUG-8修复: 手机号60秒限频改为 SET NX EX 原子占位，占位失败即拒绝
+            when(valueOperations.setIfAbsent(contains("sms:phone:"), anyString(), any(Duration.class)))
+                    .thenReturn(false);
 
             BusinessException ex = assertThrows(BusinessException.class,
                     () -> userService.sendSmsCode("encrypted_phone", "192.168.1.1"));
@@ -399,8 +400,10 @@ class UserServiceUnitTest extends MybatisPlusTestBase {
         @DisplayName("同一IP每小时超过10次时抛出CODE_SEND_TOO_FREQUENTLY")
         void ipRateLimit_throwsException() {
             when(rsaUtils.decrypt("encrypted_phone")).thenReturn("13800138000");
-            when(valueOperations.get(contains("verify:code:"))).thenReturn(null); // 无验证码（不限频）
-            when(valueOperations.get(contains("sms:ip:"))).thenReturn("10"); // IP已达上限
+            when(valueOperations.setIfAbsent(contains("sms:phone:"), anyString(), any(Duration.class)))
+                    .thenReturn(true);
+            // BUG-8修复: IP限频改为先 INCR 后比较，超过 10 次拒绝
+            when(valueOperations.increment(contains("sms:ip:"))).thenReturn(11L);
 
             BusinessException ex = assertThrows(BusinessException.class,
                     () -> userService.sendSmsCode("encrypted_phone", "192.168.1.1"));
@@ -411,8 +414,10 @@ class UserServiceUnitTest extends MybatisPlusTestBase {
         @DisplayName("正常发送: 生成6位验证码并存入Redis，IP计数+1")
         void normalSend_success() {
             when(rsaUtils.decrypt("encrypted_phone")).thenReturn("13800138000");
-            when(valueOperations.get(contains("verify:code:"))).thenReturn(null); // 无验证码
-            when(valueOperations.get(contains("sms:ip:"))).thenReturn("3"); // IP计数3
+            when(valueOperations.increment(contains("sms:ip:"))).thenReturn(2L); // 非首次，不超限
+            // BUG-8修复: 手机号60秒限频改为 SET NX EX 原子占位，需桩化为占位成功
+            when(valueOperations.setIfAbsent(contains("sms:phone:"), anyString(), any(Duration.class)))
+                    .thenReturn(true);
 
             assertDoesNotThrow(() -> userService.sendSmsCode("encrypted_phone", "192.168.1.1"));
 
@@ -426,8 +431,10 @@ class UserServiceUnitTest extends MybatisPlusTestBase {
         @DisplayName("首次IP请求时设置1小时过期时间")
         void firstIpRequest_setsExpire() {
             when(rsaUtils.decrypt("encrypted_phone")).thenReturn("13800138000");
-            when(valueOperations.get(contains("verify:code:"))).thenReturn(null);
-            when(valueOperations.get(contains("sms:ip:"))).thenReturn("0"); // 首次
+            when(valueOperations.increment(contains("sms:ip:"))).thenReturn(1L); // 首次
+            // BUG-8修复: 手机号60秒限频改为 SET NX EX 原子占位，需桩化为占位成功
+            when(valueOperations.setIfAbsent(contains("sms:phone:"), anyString(), any(Duration.class)))
+                    .thenReturn(true);
 
             assertDoesNotThrow(() -> userService.sendSmsCode("encrypted_phone", "192.168.1.1"));
 
@@ -439,9 +446,9 @@ class UserServiceUnitTest extends MybatisPlusTestBase {
         @DisplayName("IP计数为null时安全解析为0不NPE")
         void ipCountNull_safeParsedAsZero() {
             when(rsaUtils.decrypt("encrypted_phone")).thenReturn("13800138000");
-            when(valueOperations.get(contains("verify:code:"))).thenReturn(null);
-            when(valueOperations.get(contains("sms:ip:"))).thenReturn(null); // IP计数为null
-
+            when(valueOperations.setIfAbsent(contains("sms:phone:"), anyString(), any(Duration.class)))
+                    .thenReturn(true);
+            // increment 返回 null（Redis 异常等场景）→ 不限流，继续发送
             assertDoesNotThrow(() -> userService.sendSmsCode("encrypted_phone", "192.168.1.1"));
             verify(valueOperations).increment(contains("sms:ip:"));
         }
@@ -514,17 +521,17 @@ class UserServiceUnitTest extends MybatisPlusTestBase {
         }
 
         @Test
-        @DisplayName("用户已被删除(getById返回null)时schoolId使用0")
-        void userDeleted_usesZeroSchoolId() {
+        @DisplayName("用户已被删除(getById返回null)时拒绝刷新并吊销refreshToken")
+        void userDeleted_rejectedAndRefreshTokenRevoked() {
+            // BUG-9修复: 刷新时校验用户状态，用户不存在直接拒绝（原实现继续签发新token）
             when(jwtUtils.getUserIdFromRefreshToken("valid-token")).thenReturn("user001");
             when(valueOperations.get(CommonConstants.REFRESH_TOKEN_KEY + "user001"))
                     .thenReturn("valid-token");
             when(userMapper.selectById("user001")).thenReturn(null); // 用户已删除
-            when(jwtUtils.generateAccessToken("user001", "user", 0L)).thenReturn("new-token");
 
-            String newToken = userService.refreshToken("valid-token").accessToken();
-            assertEquals("new-token", newToken);
-            verify(jwtUtils).generateAccessToken("user001", "user", 0L);
+            assertThrows(BusinessException.class, () -> userService.refreshToken("valid-token"));
+            verify(redisTemplate).delete(CommonConstants.REFRESH_TOKEN_KEY + "user001");
+            verify(jwtUtils, never()).generateAccessToken(anyString(), anyString(), anyLong());
         }
     }
 
@@ -673,8 +680,10 @@ class UserServiceUnitTest extends MybatisPlusTestBase {
     void sendSmsCode_prodProviderFailure_throwsSystemError() {
         ReflectionTestUtils.setField(userService, "activeProfile", "prod");
         when(rsaUtils.decrypt("encrypted_phone")).thenReturn("13800138000");
-        when(valueOperations.get(contains("verify:code:"))).thenReturn(null);
-        when(valueOperations.get(contains("sms:ip:"))).thenReturn("0");
+        // BUG-8修复: 限频原语改为 INCR + SET NX EX，替换旧的 GET 桩
+        when(valueOperations.increment(contains("sms:ip:"))).thenReturn(1L);
+        when(valueOperations.setIfAbsent(contains("sms:phone:"), anyString(), any(Duration.class)))
+                .thenReturn(true);
         when(smsService.sendVerifyCode(eq("13800138000"), matches("\\d{6}"))).thenReturn(false);
 
         BusinessException ex = assertThrows(BusinessException.class,
@@ -730,7 +739,8 @@ class UserServiceUnitTest extends MybatisPlusTestBase {
     class DeleteAccountTests {
 
         @Test
-        @DisplayName("注销成功: PII字段全部匿名化，状态置为3(冷静期)")
+        @DisplayName("注销成功: PII字段全部经 LambdaUpdateWrapper 显式置空，状态置为3(冷静期)")
+        @SuppressWarnings("unchecked")
         void deleteAccount_success_piiAnonymized() {
             User user = new User();
             user.setUserId("user001");
@@ -750,26 +760,27 @@ class UserServiceUnitTest extends MybatisPlusTestBase {
             user.setUserState(0);
 
             when(userMapper.selectById("user001")).thenReturn(user);
-            when(userMapper.updateById(any(User.class))).thenReturn(1);
+            // BUG-1修复: 匿名化改用 LambdaUpdateWrapper 显式置空（updateById 跳过 null 字段导致假注销）
+            when(userMapper.update(isNull(), any(com.baomidou.mybatisplus.core.conditions.Wrapper.class))).thenReturn(1);
 
             userService.deleteAccount("user001");
 
-            // 验证PII字段已匿名化
-            assertEquals("已注销用户", user.getNickName());
-            assertNull(user.getPhone());
-            assertNull(user.getPhoneHash());
-            assertNull(user.getPassword());
-            assertNull(user.getEmail());
-            assertNull(user.getIdCardUrl());
-            assertNull(user.getStuNum());
-            assertNull(user.getOpenId());
-            assertNull(user.getUnionId());
-            assertNull(user.getCity());
-            assertNull(user.getIntroduction());
-            assertNull(user.getLastIp());
-            assertNull(user.getInviter());
-            // 状态置为3 = 注销冷静期
-            assertEquals(3, user.getUserState());
+            // 捕获 wrapper，验证全部 PII 列都在 SET 子句中被显式置空
+            org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.Wrapper<User>> captor =
+                    org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+            verify(userMapper).update(isNull(), captor.capture());
+            assertTrue(captor.getValue() instanceof com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper);
+            String sqlSet = ((com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>) captor.getValue())
+                    .getSqlSet().toLowerCase();
+            for (String col : new String[]{"nickname", "headimgurl", "phone", "phonehash", "password",
+                    "email", "idcardurl", "stunum", "openid", "unionid", "city", "introduction",
+                    "lastip", "inviter", "userstate", "updatetime"}) {
+                assertTrue(sqlSet.contains(col), "SET 子句缺少列: " + col + " in " + sqlSet);
+            }
+            // BUG-7修复: openId 在置空前被读出，注销后应清理其 wechat:session 缓存
+            verify(redisTemplate).delete("wechat:session:wx_open_id_123");
+            verify(redisTemplate).delete("user:public:user001");
+            verify(redisTemplate).delete(CommonConstants.REFRESH_TOKEN_KEY + "user001");
         }
 
         @Test

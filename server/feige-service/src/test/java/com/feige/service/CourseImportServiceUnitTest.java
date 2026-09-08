@@ -240,7 +240,9 @@ class CourseImportServiceUnitTest {
         endRow.invoke(handler, 2);
         startRow.invoke(handler, 3);
         cell.invoke(handler, "A4", "坏数据", null);
-        cell.invoke(handler, "F4", "x,1", null);
+        // R07修复: 不规则离散周次 "1,2,5"（既非连续也非单双周）→ NumberFormatException → skipped
+        // （旧的 "x,1" 清洗后为 "1"，新解析容错为单值，不再抛错）
+        cell.invoke(handler, "F4", "1,2,5", null);
         cell.invoke(handler, "H4", "x-y", null);
         endRow.invoke(handler, 3);
 
@@ -302,14 +304,38 @@ class CourseImportServiceUnitTest {
         assertDoesNotThrow(() -> invoke("parseWeekRange", "1,3,5周", course));
         assertEquals(1, course.getStartWeek());
         assertEquals(5, course.getEndWeek());
+        // R07-BUG-6: 单双周离散列表保留首尾并把标识写入 remark，不再静默拉平
+        assertNotNull(course.getRemark());
+        assertTrue(course.getRemark().contains("单周"));
         invoke("parseWeekRange", "9周", course);
         assertEquals(9, course.getStartWeek());
         assertEquals(9, course.getEndWeek());
         invoke("parseWeekRange", "bad", course);
         invoke("parseWeekRange", "1-", course);
+        // R07-BUG-6: 双周列表
+        CourseTable even = new CourseTable();
+        assertDoesNotThrow(() -> invoke("parseWeekRange", "2,4,6,8周(双周)", even));
+        assertEquals(2, even.getStartWeek());
+        assertEquals(8, even.getEndWeek());
+        assertTrue(even.getRemark().contains("双周"));
+        // R07-BUG-6: "1-16周(单周)" 括号标识先提取，展开后过滤为奇数周
+        CourseTable oddRange = new CourseTable();
+        assertDoesNotThrow(() -> invoke("parseWeekRange", "1-16周(单周)", oddRange));
+        assertEquals(1, oddRange.getStartWeek());
+        assertEquals(15, oddRange.getEndWeek());
+        assertTrue(oddRange.getRemark().contains("单周"));
         invoke("parseSectionRange", "6", course);
         assertEquals(6, course.getSectionStart());
         assertEquals(6, course.getSectionEnd());
+        // R07-BUG-6: 逗号节次不再拼接 — "5,6节" → 5..6；不规则离散 "1,3,5节" 显式失败标记 skipped
+        CourseTable comma = new CourseTable();
+        assertDoesNotThrow(() -> invoke("parseSectionRange", "5,6节", comma));
+        assertEquals(5, comma.getSectionStart());
+        assertEquals(6, comma.getSectionEnd());
+        CourseTable irregular = new CourseTable();
+        assertThrows(NumberFormatException.class, () -> invoke("parseSectionRange", "1,3,5节", irregular));
+        CourseTable irregularWeeks = new CourseTable();
+        assertThrows(NumberFormatException.class, () -> invoke("parseWeekRange", "1,2,5周", irregularWeeks));
 
         assertNull(invoke("getColDouble", List.of("not-a-number"), 0));
         assertNull(invoke("getColDouble", List.of(), 0));

@@ -15,7 +15,9 @@ RUN mvn clean package -B
 FROM eclipse-temurin:21-jre-alpine
 LABEL maintainer="feige-campus"
 WORKDIR /app
-COPY --from=builder /build/feige-web/target/feige-web-*.jar app.jar
+# BUG-2修复: feige-web/pom.xml 配置 <finalName>feige-campus</finalName>，
+# spring-boot repackage 产物为 feige-campus.jar（目录中不存在 feige-web-*.jar）
+COPY --from=builder /build/feige-web/target/feige-campus.jar app.jar
 EXPOSE 8082
 # AC1: JVM调优 — 更精细的内存和GC参数
 # G-1修复: 与 docker-compose.yml 和 K8s backend-configmap.yaml 一致，统一 -Xms512m -Xmx1g

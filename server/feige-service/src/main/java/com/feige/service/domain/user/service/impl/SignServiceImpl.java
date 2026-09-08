@@ -13,9 +13,13 @@ import com.feige.service.domain.user.service.SignService;
 import com.feige.service.domain.user.service.UserLevelService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.Map;
@@ -31,6 +35,7 @@ public class SignServiceImpl extends ServiceImpl<SignMapper, Sign> implements Si
 
     private final ScoreRecordService scoreRecordService;
     private final UserLevelService userLevelService; // P2-11: 成长值
+    private final StringRedisTemplate redisTemplate; // BUG-6修复: 当日签到原子标记
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -41,6 +46,34 @@ public class SignServiceImpl extends ServiceImpl<SignMapper, Sign> implements Si
         java.time.ZoneId shanghaiZone = java.time.ZoneId.of("Asia/Shanghai");
         java.time.LocalDateTime startOfDay = java.time.LocalDate.now(shanghaiZone).atStartOfDay();
         java.time.LocalDateTime endOfDay = startOfDay.plusDays(1);
+
+        // BUG-6修复第一层: 当日签到原子标记（SET NX EX）。
+        // bbs_sign 唯一键是 (user_id, sign_time) 完整时间戳，两个并发请求的 signTime 必然不同，
+        // DuplicateKeyException 兜底永远不触发；以"用户+自然日(Asia/Shanghai)"为粒度原子占位，
+        // 并发的当日签到请求只有一个能通过，从源头阻止重复签到与重复发放积分。
+        java.time.LocalDate today = startOfDay.toLocalDate();
+        String dayMarkerKey = "feige:sign:day:" + userId + ":" + today;
+        Boolean acquired = redisTemplate.opsForValue().setIfAbsent(dayMarkerKey, "1", Duration.ofHours(25));
+        if (Boolean.FALSE.equals(acquired)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "今日已签到");
+        }
+        // BUG-6修复第三层: 事务回滚时清除当日标记，防止"签到流程失败后当天无法重试"
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status == STATUS_ROLLED_BACK) {
+                        try {
+                            redisTemplate.delete(dayMarkerKey);
+                        } catch (Exception ex) {
+                            log.warn("清除签到当日标记失败: key={}, error={}", dayMarkerKey, ex.getMessage());
+                        }
+                    }
+                }
+            });
+        }
+
+        // BUG-6修复第二层: DB 权威校验（兼容 Redis 标记丢失/被清空的场景）
         Sign todaySign = getOne(new LambdaQueryWrapper<Sign>()
                 .eq(Sign::getUserId, userId)
                 .ge(Sign::getSignTime, startOfDay)
@@ -79,7 +112,7 @@ public class SignServiceImpl extends ServiceImpl<SignMapper, Sign> implements Si
         try {
             save(sign);
         } catch (org.springframework.dao.DuplicateKeyException e) {
-            // 并发签到：唯一约束拦截，返回已签到
+            // BUG-6修复: 唯一约束兜底保留（防御 Redis 标记失效场景）；当日并发由上方 SET NX 标记拦截
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "今日已签到");
         }
 

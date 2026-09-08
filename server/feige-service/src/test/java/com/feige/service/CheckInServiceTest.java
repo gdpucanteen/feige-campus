@@ -43,14 +43,17 @@ class CheckInServiceTest {
 
     @Test
     void checkInReturnsZeroForDuplicateAndAwardsPointsForNewDay() {
-        when(values.getBit(anyString(), anyLong())).thenReturn(true);
-        assertEquals(0, service.checkIn("u1"));
-
-        when(values.getBit(anyString(), anyLong())).thenReturn(false, true, false);
+        // BUG-11修复: SETBIT 原子返回旧位值 — 旧位为 true 表示今天已签过，直接返回 0
         when(values.setBit(anyString(), anyLong(), eq(true))).thenReturn(true);
+        assertEquals(0, service.checkIn("u1"));
+        verify(zsets, org.mockito.Mockito.never()).incrementScore(anyString(), anyString(), anyDouble());
+
+        // 旧位为 false 表示今日首次签到 → 计算连续天数并发分
+        when(values.setBit(anyString(), anyLong(), eq(true))).thenReturn(false);
+        when(values.getBit(anyString(), anyLong())).thenReturn(true);
         when(zsets.incrementScore(anyString(), eq("u1"), anyDouble())).thenReturn(1D);
         assertTrue(service.checkIn("u1") > 0);
-        verify(values).setBit(anyString(), anyLong(), eq(true));
+        verify(values, org.mockito.Mockito.times(2)).setBit(anyString(), anyLong(), eq(true));
         verify(redis, org.mockito.Mockito.times(2)).expire(anyString(), any());
         verify(zsets).add(anyString(), eq("u1"), anyDouble());
     }

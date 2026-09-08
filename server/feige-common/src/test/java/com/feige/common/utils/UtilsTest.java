@@ -51,12 +51,32 @@ class UtilsTest {
         }
 
         @Test
-        @DisplayName("getClientIp-多级代理取第一个IP")
-        void getClientIp_multiProxy_takesFirst() {
+        @DisplayName("getClientIp-多级代理从右往左取第一个非可信IP")
+        void getClientIp_multiProxy_takesRightmostPublicIp() {
             HttpServletRequest mockRequest = mock(HttpServletRequest.class);
             when(mockRequest.getRemoteAddr()).thenReturn("127.0.0.1");
             when(mockRequest.getHeader("X-Forwarded-For")).thenReturn("203.0.113.1, 10.0.0.1, 192.168.1.1");
             assertEquals("203.0.113.1", ClientIpUtils.getClientIp(mockRequest));
+        }
+
+        @Test
+        @DisplayName("getClientIp-伪造XFF头被忽略（nginx追加式，真实IP在最右）")
+        void getClientIp_forgedXff_ignored() {
+            HttpServletRequest mockRequest = mock(HttpServletRequest.class);
+            when(mockRequest.getRemoteAddr()).thenReturn("127.0.0.1");
+            // 客户端自带伪造头: X-Forwarded-For: 6.6.6.6 → nginx 追加后为 "6.6.6.6, <真实IP>"
+            when(mockRequest.getHeader("X-Forwarded-For")).thenReturn("6.6.6.6, 203.0.113.7");
+            assertEquals("203.0.113.7", ClientIpUtils.getClientIp(mockRequest));
+        }
+
+        @Test
+        @DisplayName("getClientIp-X-Real-IP优先（nginx覆盖式设置，不可伪造）")
+        void getClientIp_xRealIpPreferred_overXff() {
+            HttpServletRequest mockRequest = mock(HttpServletRequest.class);
+            when(mockRequest.getRemoteAddr()).thenReturn("127.0.0.1");
+            when(mockRequest.getHeader("X-Real-IP")).thenReturn("203.0.113.9");
+            when(mockRequest.getHeader("X-Forwarded-For")).thenReturn("6.6.6.6, 203.0.113.9");
+            assertEquals("203.0.113.9", ClientIpUtils.getClientIp(mockRequest));
         }
 
         @Test

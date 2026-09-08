@@ -1,5 +1,6 @@
 package com.feige.web.ws;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.feige.service.domain.content.service.BlockRecordService;
@@ -14,10 +15,12 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
-
+import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -67,6 +70,9 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     private final WebSocketPushService webSocketPushService;
     // P1修复: 注入RedisTemplate用于消息频率控制
     private final org.springframework.data.redis.core.RedisTemplate<String, String> redisTemplate;
+    // R10-BUG-5修复: 注入会话注册中心 — 连接建立/关闭时注册/注销，
+    // 使 WebSocketEventListener/WebSocketPushService 的事件实时推送链路生效
+    private final WebSocketSessionRegistry sessionRegistry;
 
     // INFRA-034修复: 使用单一ConcurrentHashMap, 合并sessions和lastActiveTime, 避免Map不一致
     private static final class SessionEntry {
@@ -87,6 +93,13 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     private static final int MAX_CONNECTIONS = 10000;
 
     private static final String HEARTBEAT_MSG = "{\"type\":\"heartbeat\"}";
+
+    // R10-BUG-6修复: 并发发送保护参数 — 发送超时5s、缓冲上限256KB(超限关闭不可靠连接)
+    private static final int SEND_TIME_LIMIT_MS = 5000;
+    private static final int SEND_BUFFER_SIZE_LIMIT = 256 * 1024;
+
+    /** R10-BUG-9修复: bbs_chat.state 语义扩展 — 1=未读 2=已读 3=已撤回 */
+    private static final int CHAT_STATE_RECALLED = 3;
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
@@ -111,13 +124,25 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
             session.close(CloseStatus.POLICY_VIOLATION);
             return;
         }
-        sessionMap.put(userId, new SessionEntry(session, System.currentTimeMillis()));
+        // R10-BUG-6修复: 用 ConcurrentWebSocketSessionDecorator 包装后再入表 —
+        // 心跳定时线程、其他用户发送线程、事件推送线程可能并发写同一 session，
+        // Tomcat 原生 WebSocketSession 非线程安全，并发写会抛 IllegalStateException
+        WebSocketSession concurrentSession =
+                new ConcurrentWebSocketSessionDecorator(session, SEND_TIME_LIMIT_MS, SEND_BUFFER_SIZE_LIMIT);
+        sessionMap.put(userId, new SessionEntry(concurrentSession, System.currentTimeMillis()));
         log.info("WebSocket连接建立: userId={}, sessionId={}, online={}", userId, session.getId(), sessionMap.size());
+
+        // R10-BUG-5修复: 注册到会话注册中心，使事件实时推送(getLocalSession)可用
+        try {
+            sessionRegistry.register(userId, concurrentSession);
+        } catch (Exception e) {
+            log.warn("WebSocket注册中心注册失败(不影响连接): userId={}, err={}", userId, e.getMessage());
+        }
 
         // BUG-P2-11: 用户重连时投递离线消息补偿
         // 使用Handler自己的session投递，避免registry中找不到session导致死循环
         try {
-            int delivered = webSocketPushService.deliverOfflineMessages(userId, session);
+            int delivered = webSocketPushService.deliverOfflineMessages(userId, concurrentSession);
             if (delivered > 0) {
                 log.info("离线消息补偿投递: userId={}, count={}", userId, delivered);
             }
@@ -131,6 +156,11 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
         String userId = extractUserId(session);
         if (userId == null) return;
 
+        // R10-BUG-6修复: 回包统一走注册表中的并发安全包装 session，
+        // 避免读线程直写裸 session 与心跳/推送线程并发写冲突
+        SessionEntry selfEntry = sessionMap.get(userId);
+        WebSocketSession self = (selfEntry != null) ? selfEntry.session : session;
+
         // Bug #191修复: 消息大小限制 — 单条消息最大4KB，防滥用
         final int MAX_MESSAGE_SIZE = 4 * 1024; // 4KB
         if (message.getPayloadLength() > MAX_MESSAGE_SIZE) {
@@ -138,7 +168,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                     "type", "error",
                     "message", "消息内容过大，最大允许 " + MAX_MESSAGE_SIZE + " 字节"
             );
-            session.sendMessage(new TextMessage(objectMapper.writeValueAsString(errorMsg)));
+            self.sendMessage(new TextMessage(objectMapper.writeValueAsString(errorMsg)));
             return;
         }
 
@@ -159,7 +189,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                     "type", "error",
                     "message", "消息缺少type字段或type为空"
             );
-            session.sendMessage(new TextMessage(objectMapper.writeValueAsString(nullTypeMsg)));
+            self.sendMessage(new TextMessage(objectMapper.writeValueAsString(nullTypeMsg)));
             return;
         }
 
@@ -175,7 +205,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                             "type", "error",
                             "message", "消息内容不能超过" + MAX_CONTENT_LENGTH + "字"
                     );
-                    session.sendMessage(new TextMessage(objectMapper.writeValueAsString(errorMsg)));
+                    self.sendMessage(new TextMessage(objectMapper.writeValueAsString(errorMsg)));
                     return;
                 }
 
@@ -195,7 +225,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                             "type", "error",
                             "message", "发送过于频繁，请稍后再试"
                     );
-                    session.sendMessage(new TextMessage(objectMapper.writeValueAsString(rateMsg)));
+                    self.sendMessage(new TextMessage(objectMapper.writeValueAsString(rateMsg)));
                     return;
                 }
 
@@ -206,7 +236,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                             "type", "error",
                             "message", "不能给自己发消息"
                     );
-                    session.sendMessage(new TextMessage(objectMapper.writeValueAsString(errorMsg)));
+                    self.sendMessage(new TextMessage(objectMapper.writeValueAsString(errorMsg)));
                     return;
                 }
 
@@ -217,7 +247,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                             "type", "error",
                             "message", "消息接收者不能为空"
                     );
-                    session.sendMessage(new TextMessage(objectMapper.writeValueAsString(errorMsg)));
+                    self.sendMessage(new TextMessage(objectMapper.writeValueAsString(errorMsg)));
                     return;
                 }
 
@@ -228,7 +258,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                             "type", "blocked",
                             "message", "对方已将你拉黑，消息无法发送"
                     );
-                    session.sendMessage(new TextMessage(objectMapper.writeValueAsString(blockMsg)));
+                    self.sendMessage(new TextMessage(objectMapper.writeValueAsString(blockMsg)));
                     return;
                 }
 
@@ -277,7 +307,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                             "type", "error",
                             "message", "已读标记缺少对话方ID"
                     );
-                    session.sendMessage(new TextMessage(objectMapper.writeValueAsString(errorMsg)));
+                    self.sendMessage(new TextMessage(objectMapper.writeValueAsString(errorMsg)));
                     return;
                 }
                 chatService.markAsRead(userId, chatterId);
@@ -298,9 +328,11 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                 }
             }
             case "ping" -> {
-                session.sendMessage(new TextMessage("{\"type\":\"pong\"}"));
+                self.sendMessage(new TextMessage("{\"type\":\"pong\"}"));
             }
             // AF2: 消息撤回协议
+            // R10-BUG-9修复: 撤回先落库(state=3)再推送 — 防止接收者拉历史时消息"复活"；
+            // 接收者离线时撤回通知缓冲到 Redis；处理完毕给发送者回执，消除 UI 状态不一致。
             case "recall" -> {
                 String messageId = (String) payload.get("messageId");
                 String receiverId = (String) payload.get("receiverId");
@@ -309,7 +341,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                             "type", "error",
                             "message", "撤回请求缺少必要参数"
                     );
-                    session.sendMessage(new TextMessage(objectMapper.writeValueAsString(badReqMsg)));
+                    self.sendMessage(new TextMessage(objectMapper.writeValueAsString(badReqMsg)));
                     return;
                 }
                 // SEC-WS-03修复: 实际校验 messageId 是否由当前用户发送，防止恶意撤回他人消息
@@ -322,7 +354,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                             "type", "error",
                             "message", "只能撤回自己发送的消息"
                     );
-                    session.sendMessage(new TextMessage(objectMapper.writeValueAsString(denyMsg)));
+                    self.sendMessage(new TextMessage(objectMapper.writeValueAsString(denyMsg)));
                     return;
                 }
                 // 校验接收者一致性
@@ -333,24 +365,53 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                             "type", "error",
                             "message", "撤回请求参数错误"
                     );
-                    session.sendMessage(new TextMessage(objectMapper.writeValueAsString(mismatchMsg)));
+                    self.sendMessage(new TextMessage(objectMapper.writeValueAsString(mismatchMsg)));
                     return;
                 }
-                log.info("消息撤回校验通过: sender={}, receiver={}, messageId={}", userId, receiverId, messageId);
-                // 向接收方推送撤回通知
+                // R10-BUG-9修复: 撤回状态持久化 — bbs_chat.state 3=已撤回
+                boolean recalled = chatService.update(new LambdaUpdateWrapper<Chat>()
+                        .eq(Chat::getId, messageId)
+                        .set(Chat::getState, CHAT_STATE_RECALLED));
+                if (!recalled) {
+                    log.warn("消息撤回落库失败: userId={}, messageId={}", userId, messageId);
+                    Map<String, Object> failMsg = Map.of(
+                            "type", "error",
+                            "message", "撤回失败，请稍后重试"
+                    );
+                    self.sendMessage(new TextMessage(objectMapper.writeValueAsString(failMsg)));
+                    return;
+                }
+                log.info("消息撤回成功: sender={}, receiver={}, messageId={}", userId, receiverId, messageId);
+                Map<String, Object> recallMsg = Map.of(
+                        "type", "recall",
+                        "messageId", messageId,
+                        "recallerId", userId,
+                        "timestamp", LocalDateTime.now().toString()
+                );
+                String recallJson = objectMapper.writeValueAsString(recallMsg);
+                // 向接收方推送撤回通知（离线时缓冲，重连后投递）
                 SessionEntry receiverEntry = sessionMap.get(receiverId);
                 if (receiverEntry != null && receiverEntry.session.isOpen()) {
                     try {
-                        Map<String, Object> recallMsg = Map.of(
-                                "type", "recall",
-                                "messageId", messageId,
-                                "recallerId", userId,
-                                "timestamp", LocalDateTime.now().toString()
-                        );
-                        receiverEntry.session.sendMessage(new TextMessage(objectMapper.writeValueAsString(recallMsg)));
+                        receiverEntry.session.sendMessage(new TextMessage(recallJson));
                     } catch (Exception e) {
-                        log.debug("撤回通知推送失败: sender={}, receiver={}, err={}", userId, receiverId, e.getMessage());
+                        log.debug("撤回通知推送失败，转离线缓冲: sender={}, receiver={}, err={}",
+                                userId, receiverId, e.getMessage());
+                        webSocketPushService.bufferOffline(receiverId, recallJson);
                     }
+                } else {
+                    webSocketPushService.bufferOffline(receiverId, recallJson);
+                }
+                // 给发送者回执，客户端可确认撤回成功并更新 UI
+                try {
+                    Map<String, Object> ackMsg = Map.of(
+                            "type", "recall_ack",
+                            "messageId", messageId,
+                            "timestamp", LocalDateTime.now().toString()
+                    );
+                    self.sendMessage(new TextMessage(objectMapper.writeValueAsString(ackMsg)));
+                } catch (Exception e) {
+                    log.debug("撤回回执推送失败: userId={}, messageId={}, err={}", userId, messageId, e.getMessage());
                 }
             }
             default -> {
@@ -359,7 +420,7 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                         "type", "error",
                         "message", "未知的消息类型: " + type
                 );
-                session.sendMessage(new TextMessage(objectMapper.writeValueAsString(unknownMsg)));
+                self.sendMessage(new TextMessage(objectMapper.writeValueAsString(unknownMsg)));
             }
         }
     }
@@ -368,14 +429,21 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) throws Exception {
         String userId = extractUserId(session);
         if (userId != null) {
-            // P1修复: 只有当当前 session 就是 map 中存储的那个时才移除
+            // P1修复/R10-BUG-6: 只有当当前 session 就是 map 中存储的那个时才移除。
+            // map 中存放的是 ConcurrentWebSocketSessionDecorator，按 sessionId 对比
             // 防止重连场景：旧连接关闭时把新连接也踢出 map
             SessionEntry entry = sessionMap.get(userId);
-            if (entry != null && entry.session == session) {
-                sessionMap.remove(userId);
+            if (entry != null && java.util.Objects.equals(entry.session.getId(), session.getId())) {
+                sessionMap.remove(userId, entry);
                 log.info("WebSocket连接关闭: userId={}, status={}", userId, status);
             } else {
                 log.debug("WebSocket旧连接关闭(已有新连接替代): userId={}, status={}", userId, status);
+            }
+            // R10-BUG-5修复: 从注册中心注销（最后一条连接关闭时清理 Redis 在线标记）
+            try {
+                sessionRegistry.unregister(userId, session);
+            } catch (Exception e) {
+                log.warn("WebSocket注册中心注销失败: userId={}, err={}", userId, e.getMessage());
             }
         }
     }
@@ -383,13 +451,15 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     /**
      * T4.3: 服务端30s心跳 — 主动向所有在线连接发送heartbeat保活。
      * 客户端收到后无需响应（但可以回ping）；若连接已断开则从sessionMap移除。
+     * R10-BUG-8修复: 使用 ConcurrentHashMap 两参条件 remove —
+     * 旧实现 "收集key后 sessionMap::remove" 在收集与删除窗口期会把用户重连的新连接误删。
      */
     @Scheduled(fixedRate = 30000)
     public void sendHeartbeat() {
         if (sessionMap.isEmpty()) return;
         TextMessage heartbeat = new TextMessage(HEARTBEAT_MSG);
-        // SEC-WS-01修复: 先收集要移除的 key，迭代结束后统一删除，避免 weakly consistent 迭代器跳过 entry
-        java.util.List<String> toRemove = new java.util.ArrayList<>();
+        // SEC-WS-01修复: 先收集要移除的 entry，迭代结束后统一条件删除，避免 weakly consistent 迭代器跳过 entry
+        List<Map.Entry<String, SessionEntry>> toRemove = new ArrayList<>();
         for (Map.Entry<String, SessionEntry> entry : sessionMap.entrySet()) {
             SessionEntry se = entry.getValue();
             if (se.session.isOpen()) {
@@ -397,25 +467,28 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                     se.session.sendMessage(heartbeat);
                 } catch (Exception e) {
                     log.debug("心跳发送失败，移除连接: userId={}, err={}", entry.getKey(), e.getMessage());
-                    toRemove.add(entry.getKey());
+                    toRemove.add(entry);
                 }
             } else {
-                toRemove.add(entry.getKey());
+                toRemove.add(entry);
             }
         }
-        // 统一删除无效连接
-        toRemove.forEach(sessionMap::remove);
+        // 条件删除无效连接（仅当 key 仍映射到同一 entry 时才移除，保护重连新连接）
+        for (Map.Entry<String, SessionEntry> entry : toRemove) {
+            sessionMap.remove(entry.getKey(), entry.getValue());
+        }
     }
 
     /**
      * M4修复: 定时清理过期WebSocket连接，防止内存泄漏
      * 每60秒执行一次，清理超过5分钟无活动的连接
+     * R10-BUG-8修复: 两参条件 remove，防误删收集期间重连的新连接
      */
     @Scheduled(fixedRate = 60000)
     public void cleanupExpiredSessions() {
         long now = System.currentTimeMillis();
-        // SEC-WS-01修复: 先收集要移除的 key，避免迭代中 remove 跳过 entry
-        java.util.List<String> toRemove = new java.util.ArrayList<>();
+        // SEC-WS-01修复: 先收集要移除的 entry，避免迭代中 remove 跳过 entry
+        List<Map.Entry<String, SessionEntry>> toRemove = new ArrayList<>();
         for (Map.Entry<String, SessionEntry> entry : sessionMap.entrySet()) {
             String userId = entry.getKey();
             SessionEntry sessionEntry = entry.getValue();
@@ -427,11 +500,14 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                         log.warn("清理过期WebSocket连接失败: userId={}, err={}", userId, e.getMessage());
                     }
                 }
-                toRemove.add(userId);
+                toRemove.add(entry);
                 log.info("清理过期WebSocket连接: userId={}", userId);
             }
         }
-        toRemove.forEach(sessionMap::remove);
+        // 条件删除（仅当 key 仍映射到同一 entry 时才移除，保护重连新连接）
+        for (Map.Entry<String, SessionEntry> entry : toRemove) {
+            sessionMap.remove(entry.getKey(), entry.getValue());
+        }
     }
 
     /**

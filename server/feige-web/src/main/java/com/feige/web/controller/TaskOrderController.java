@@ -66,7 +66,17 @@ public class TaskOrderController {
             @RequestParam(required = false) Integer schoolId,
             @RequestParam(required = false) Integer orderKind,
             @RequestParam(required = false) Integer orderState,
-            @RequestParam(required = false) String publisherId) {
+            @RequestParam(required = false) String publisherId,
+            HttpServletRequest request) {
+        // BUG-7(P2)修复: schoolId 以 JWT 为准，防止跨校浏览任务订单（与 ErrandController 对齐）。
+        // 原实现接受客户端任意 schoolId 且不校验，可绕过校区数据隔离策略。
+        Integer jwtSchoolId = RequestAttributes.schoolIdInt(request.getAttribute("schoolId"));
+        if (jwtSchoolId != null) {
+            if (schoolId != null && !schoolId.equals(jwtSchoolId)) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
+            }
+            schoolId = jwtSchoolId;
+        }
         Page<TaskOrder> p = taskOrderService.getOrderList(page, pageSize, schoolId, orderKind, orderState, publisherId);
         return CommonResult.ok(PageResult.from(p));
     }

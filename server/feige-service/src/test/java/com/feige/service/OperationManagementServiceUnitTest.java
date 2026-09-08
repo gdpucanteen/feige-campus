@@ -145,10 +145,35 @@ class OperationManagementServiceUnitTest {
     void getAdvById_normal_returnsAdv() {
         Advertisement adv = new Advertisement();
         adv.setId("adv001");
+        // R07-BUG-12: 仅上线且显示的广告对 C 端可见
+        adv.setAdvState(1);
+        adv.setIsShow(1);
         when(advertisementMapper.selectById("adv001")).thenReturn(adv);
         Advertisement result = operationManagementService.getAdvById("adv001");
         assertNotNull(result);
         assertEquals("adv001", result.getId());
+    }
+
+    @Test
+    @DisplayName("getAdvById-已下架广告对C端不可见")
+    void getAdvById_offShelf_returnsNull() {
+        Advertisement adv = new Advertisement();
+        adv.setId("adv002");
+        adv.setAdvState(0); // 已下架
+        adv.setIsShow(1);
+        when(advertisementMapper.selectById("adv002")).thenReturn(adv);
+        assertNull(operationManagementService.getAdvById("adv002"));
+    }
+
+    @Test
+    @DisplayName("getAdvById-已隐藏(isShow=0)广告对C端不可见")
+    void getAdvById_hidden_returnsNull() {
+        Advertisement adv = new Advertisement();
+        adv.setId("adv003");
+        adv.setAdvState(1);
+        adv.setIsShow(0);
+        when(advertisementMapper.selectById("adv003")).thenReturn(adv);
+        assertNull(operationManagementService.getAdvById("adv003"));
     }
 
     @Test
@@ -195,6 +220,23 @@ class OperationManagementServiceUnitTest {
     void adminDeleteAdv_normal_success() {
         when(advertisementMapper.deleteById("adv001")).thenReturn(1);
         assertDoesNotThrow(() -> operationManagementService.adminDeleteAdv("adv001"));
+    }
+
+    @Test
+    @DisplayName("adminDeleteAdv-删除应置为下架态(adv_state=0)而非上线态")
+    @SuppressWarnings("unchecked")
+    void adminDeleteAdv_setsOffShelfState() {
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.Wrapper<Advertisement>> captor =
+                org.mockito.ArgumentCaptor.forClass(
+                        (Class<com.baomidou.mybatisplus.core.conditions.Wrapper<Advertisement>>) (Class<?>) com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        operationManagementService.adminDeleteAdv("adv001");
+        verify(advertisementMapper).update(isNull(), captor.capture());
+        var wrapper = (com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Advertisement>) captor.getValue();
+        var params = wrapper.getParamNameValuePairs();
+        // R07-BUG-3: 1=正常/上线, 0=下架 — 删除必须置 0，且不得出现 1
+        assertTrue(params.containsValue(0));
+        assertFalse(params.containsValue(1));
+        assertTrue(wrapper.getSqlSet().contains("adv_state"));
     }
 
     @Test

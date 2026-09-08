@@ -24,7 +24,9 @@ public enum ErrorCode {
     TOO_MANY_REQUESTS(429, "请求过于频繁，请稍后再试", "common.too_many_requests"),
     SYSTEM_ERROR(500, "系统内部错误", "common.system_error"),
     SERVICE_UNAVAILABLE(503, "服务暂不可用", "common.service_unavailable"),
-    CONCURRENT_UPDATE_FAILED(409, "操作冲突，数据已被其他请求修改，请刷新后重试", "common.concurrent_update_failed"),
+    // BUG-3修复: 原 code=409 与 CONFLICT 重复，fromCode 线性扫描永远命中先声明的 CONFLICT，
+    // 导致并发冲突文案被"资源冲突"顶替。改为 40901 消除重复码（HTTP 状态仍映射为 409）。
+    CONCURRENT_UPDATE_FAILED(40901, "操作冲突，数据已被其他请求修改，请刷新后重试", "common.concurrent_update_failed"),
 
     // 用户相关 1xxxx
     USER_NOT_FOUND(10001, "用户不存在", "user.not_found"),

@@ -17,6 +17,8 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Duration;
 import java.time.LocalDate;
@@ -117,7 +119,19 @@ public class ScoreRecordServiceImpl extends ServiceImpl<ScoreRecordMapper, Score
             log.info("score: userId={}, action={}, change={}, newScore={}", userId, actionType, actualChangeNum, newScore);
         } finally {
             // SVC-SCORE-01修复: 释放分布式锁
-            redisTemplate.delete(lockKey);
+            // BUG-9修复: 锁的释放移到事务提交/回滚之后执行 — addScore为@Transactional，
+            // 流水save在方法返回后才提交，原finally先删锁，窗口内另一相同事件线程可成功获取锁
+            // 并通过isDuplicateScore检查(首个事务尚未提交查不到流水)导致重复计分
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        redisTemplate.delete(lockKey);
+                    }
+                });
+            } else {
+                redisTemplate.delete(lockKey);
+            }
         }
     }
 
@@ -133,7 +147,9 @@ public class ScoreRecordServiceImpl extends ServiceImpl<ScoreRecordMapper, Score
 
         if (DAILY_IDEMPOTENT_TYPES.contains(actionType)) {
             // 同日幂等
-            LocalDate today = LocalDate.now();
+            // BUG-10修复: 使用Asia/Shanghai时区 — 与ClockInServiceImpl.hasClockedToday保持一致，
+            // 系统默认时区为UTC等非东八区时"同日"边界与业务日错位8小时，边界时段会重复计分或漏计
+            LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"));
             wrapper.ge(ScoreRecord::getCreateTime, today.atStartOfDay())
                    .lt(ScoreRecord::getCreateTime, today.plusDays(1).atStartOfDay());
             return count(wrapper) > 0;

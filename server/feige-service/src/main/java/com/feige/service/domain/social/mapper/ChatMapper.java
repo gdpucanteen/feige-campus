@@ -12,14 +12,17 @@ public interface ChatMapper extends BaseMapper<Chat> {
 
     /**
      * P11修复: 获取每个会话的最新消息（分页）
-     * 使用子查询获取每个chaterId的最大id，再JOIN回主表获取完整消息
      * SVC-029: 增加 schoolId 过滤实现学校隔离
+     * BUG-14修复: 原子查询用MAX(id)取最新行，但bbs_chat.id为VARCHAR(32)，存量UUID主键
+     * (a-f开头)字典序恒大于纯数字雪花ID，含存量UUID消息的会话永远显示旧消息为"最新消息"。
+     * 改用ROW_NUMBER按 createTime DESC(并以id DESC仅作同一时刻的稳定排序)取每个会话最新一行
      */
     @Select("SELECT c.* FROM bbs_chat c " +
-            "INNER JOIN (SELECT MAX(id) AS max_id FROM bbs_chat WHERE userId = #{userId} " +
+            "INNER JOIN (SELECT id, ROW_NUMBER() OVER (PARTITION BY chaterId " +
+            "ORDER BY createTime DESC, id DESC) AS rn " +
+            "FROM bbs_chat WHERE userId = #{userId} " +
             "AND (#{schoolId} IS NULL OR #{schoolId} = 0 OR schoolId = #{schoolId}) " +
-            "GROUP BY chaterId) m " +
-            "ON c.id = m.max_id " +
+            ") m ON c.id = m.id AND m.rn = 1 " +
             "ORDER BY c.createTime DESC")
     IPage<Chat> selectChatListPage(IPage<Chat> page, @Param("userId") String userId, @Param("schoolId") Long schoolId);
 }

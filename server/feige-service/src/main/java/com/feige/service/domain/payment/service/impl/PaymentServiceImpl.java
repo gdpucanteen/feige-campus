@@ -75,6 +75,7 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
     private final ObjectMapper objectMapper;
     private final VirtualPaymentComplianceService virtualPaymentComplianceService;
     private final StringRedisTemplate stringRedisTemplate;
+    private final com.feige.service.domain.user.service.MinorProtectionService minorProtectionService;
 
     public PaymentServiceImpl(UserService userService,
                               WeChatPayConfig weChatPayConfig,
@@ -87,7 +88,8 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                               MessageProducer messageProducer,
                               ObjectMapper objectMapper,
                               VirtualPaymentComplianceService virtualPaymentComplianceService,
-                              StringRedisTemplate stringRedisTemplate) {
+                              StringRedisTemplate stringRedisTemplate,
+                              com.feige.service.domain.user.service.MinorProtectionService minorProtectionService) {
         this.userService = userService;
         this.weChatPayConfig = weChatPayConfig;
         this.errandOrderService = errandOrderService;
@@ -100,7 +102,15 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         this.objectMapper = objectMapper;
         this.virtualPaymentComplianceService = virtualPaymentComplianceService;
         this.stringRedisTemplate = stringRedisTemplate;
+        this.minorProtectionService = minorProtectionService;
     }
+
+    /**
+     * AI积分(资源点)充值履约依赖 — 字段注入避免改动既有构造器签名(多处单测按13参构造)。
+     * AITokenService 不反向依赖支付模块，无循环依赖风险。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.feige.service.domain.ai.service.AITokenService aiTokenService;
 
     @org.springframework.beans.factory.annotation.Value("${server.base-url:}")
     private String serverBaseUrl;
@@ -176,7 +186,7 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                             .eq(PayRecord::getOrderNum, item.getOrderPayNumber()), false);
                     if (existingOrder != null && userId.equals(existingOrder.getUserId())) {
                         if (java.util.Objects.equals(PayState.PAID.getCode(), existingOrder.getPayState())) {
-                            throw new BusinessException(ErrorCode.ORDER_ALREADY_PAID, "璁㈠崟宸叉敮浠樿鍕挎噽澶嶆搷浣?");
+                            throw new BusinessException(ErrorCode.ORDER_ALREADY_PAID, "订单已支付，请勿重复操作");
                         }
                         if (java.util.Objects.equals(PayState.PENDING.getCode(), existingOrder.getPayState())) {
                             orderNum = item.getOrderPayNumber();
@@ -211,6 +221,9 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             }
         }
 
+        // 未成年人支付限制(r04-BUG-5 接线): 青少年模式下校验禁用时段与单笔/单日限额，仅未成年人生效
+        validateMinorPayment(userId, serverAmount);
+
         return executeWeChatPayment(appId, userId, serverAmount, orderNum, description, bizType, relatedId);
     }
 
@@ -223,13 +236,20 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         if (merchantKey == null || merchantKey.isEmpty()) {
             log.warn("天阙支付未配置商户密钥，降级到微信支付: bizType={}", bizType);
             // Bug #84: 降级路径添加Redis幂等Key，防止降级后重复创建订单
-            String idempotentKey = "pay:idempotent:" + bizType + ":" + bizId + ":" + userId;
+            // BUG-14修复: RECHARGE/ADMIRE 等无 bizId 的类型原先共享 "bizType:null:userId" 一个 key，
+            // 且成功后不清理，导致降级期间同用户 24h 内第二次充值被误拒。
+            // 改为: bizId 为空时使用随机串（幂等保护仅对有真实业务ID的类型有意义），成功后删除 key。
+            String idempotentKey = "pay:idempotent:" + bizType + ":"
+                    + (StringUtils.hasText(bizId) ? bizId : java.util.UUID.randomUUID()) + ":" + userId;
             Boolean absent = stringRedisTemplate.opsForValue().setIfAbsent(idempotentKey, "1", Duration.ofHours(24));
             if (Boolean.FALSE.equals(absent)) {
                 throw new BusinessException(ErrorCode.ORDER_ALREADY_PAID, "订单正在处理中，请勿重复提交");
             }
             try {
-                return createPayment(appId, userId, bizType, bizId, clientAmount, description);
+                PaymentResult degradeResult = createPayment(appId, userId, bizType, bizId, clientAmount, description);
+                // BUG-14修复: 成功后清除幂等标记，允许后续正常支付
+                stringRedisTemplate.delete(idempotentKey);
+                return degradeResult;
             } catch (Exception e) {
                 // 降级失败时清除幂等标记，允许重试
                 stringRedisTemplate.delete(idempotentKey);
@@ -294,6 +314,9 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             serverAmount = clientAmount;
         }
 
+        // 未成年人支付限制(r04-BUG-5 接线): 覆盖天阙主路径与其后的微信降级路径
+        validateMinorPayment(userId, serverAmount);
+
         try {
             return executeTianQuePayment(appId, userId, serverAmount, orderNum, description, bizType, relatedId, merchantKey);
         } catch (BusinessException e) {
@@ -314,6 +337,8 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
     @Transactional(rollbackFor = Exception.class)
     public PaymentResult paymentByMiniApp(String appId, String userId, BigDecimal amount,
                                            String orderNum, String description, String orderType) {
+        // 未成年人支付限制(r04-BUG-5 接线): 内部下单入口同样生效（打卡等虚拟商品）
+        validateMinorPayment(userId, amount);
         return executeWeChatPayment(appId, userId, amount, orderNum, description, orderType, null);
     }
 
@@ -324,6 +349,8 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
     @Transactional(rollbackFor = Exception.class)
     public PaymentResult paymentByTianQue(String appId, String userId, BigDecimal amount,
                                            String orderNum, String description, String orderType) {
+        // 未成年人支付限制(r04-BUG-5 接线)
+        validateMinorPayment(userId, amount);
         // Bug #229: 使用@Value注入替代System.getProperty
         String merchantKey = tianqueMerchantKey;
         if (merchantKey == null || merchantKey.isEmpty()) {
@@ -370,6 +397,9 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         if (clientAmount.compareTo(new BigDecimal("10000")) > 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "虚拟支付金额不能超过10000元");
         }
+
+        // 未成年人支付限制(r04-BUG-5 接线): VIP/AI积分/赞赏等虚拟商品是未成年人保护核心场景
+        validateMinorPayment(userId, clientAmount);
 
         User user = userService.getPublicUserInfo(userId);
         if (user == null || !StringUtils.hasText(user.getOpenId())) {
@@ -531,10 +561,12 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         }
 
         // CAS 原子更新支付状态
+        // BUG-5修复: 守卫由 ne(PAID) 改为 eq(PENDING) — 仅允许 PENDING→PAID 唯一合法跃迁，
+        // 防止回调重投把 REFUNDING/REFUNDED 等终态非法回写为 PAID 并重复履约
         int affected = baseMapper.update(null,
                 new LambdaUpdateWrapper<PayRecord>()
                         .eq(PayRecord::getId, record.getId())
-                        .ne(PayRecord::getPayState, PayState.PAID.getCode())
+                        .eq(PayRecord::getPayState, PayState.PENDING.getCode())
                         .set(PayRecord::getPayState, PayState.PAID.getCode())
                         .set(PayRecord::getTransactionId, transactionId)
                         .set(PayRecord::getUpdateTime, LocalDateTime.now()));
@@ -797,6 +829,12 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                 return 0;
             }
 
+            // BUG-1修复(P0): 非二手订单(RECHARGE/ADMIRE/CLOCK_IN)在 refundAmount CAS 命中后、
+            // 发起微信退款前，先回收已入账资金，否则"充值→原路退款、钱包余额保留"可无限套现。
+            // 钱包扣减与 refundAmount CAS、微信退款调用同处一个事务：
+            // 下方微信退款调用失败抛异常时整体回滚，扣减随之撤销；异步退款失败由回调回补。
+            recoverCreditedFundsForRefund(record, amount);
+
             int refundSeq = 0;
             if (StringUtils.hasText(record.getRefundNum())) {
                 refundSeq = extractMaxRefundSeq(record.getRefundNum());
@@ -825,10 +863,14 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             refundService.create(refundRequest);
 
             String refundNumJson = appendRefundEntry(record.getRefundNum(), outRefundNo, amount);
-            record.setRefundNum(refundNumJson);
-            record.setPayState(PayState.REFUNDING.getCode());
-            record.setUpdateTime(LocalDateTime.now());
-            updateById(record);
+            // BUG-1配套修复: 改用定向 UPDATE 只写退款单号/状态/时间，
+            // 避免 updateById(record) 把事务内过期实体上的旧 refundAmount 值回写，
+            // 悄悄覆盖掉上方 CAS 刚累加的可退额度
+            baseMapper.update(null, new LambdaUpdateWrapper<PayRecord>()
+                    .eq(PayRecord::getId, record.getId())
+                    .set(PayRecord::getRefundNum, refundNumJson)
+                    .set(PayRecord::getPayState, PayState.REFUNDING.getCode())
+                    .set(PayRecord::getUpdateTime, LocalDateTime.now()));
 
             // P1-T1.2: 退款成功后事务内联动 — 二手担保交易 escrowState CAS 0→2
             linkRefundToBusiness(record);
@@ -867,6 +909,120 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
     }
 
     /**
+     * BUG-1: 已入账资金回收句柄 — 退款发起失败/降级时按此回补钱包。
+     */
+    private record WalletRecovery(String targetUserId, int changeType, String orderNum, BigDecimal amount) {}
+
+    /**
+     * BUG-1修复(P0): 退款前回收已入账资金。
+     * <ul>
+     *   <li>RECHARGE: 微信付款已在回调时入账到用户通用钱包，退款必须先按退款额 CAS 扣回钱包，
+     *       余额不足则直接拒绝退款（防止"充值→退款"余额保留式套现）。</li>
+     *   <li>ADMIRE: 赞赏款已在履约时结算给作者(relatedId)，退款需从作者钱包 CAS 扣回。</li>
+     *   <li>CLOCK_IN: 打卡奖励已通过事件发放且无法安全回收，直接禁止退款。</li>
+     *   <li>SECONDHAND/ORDER 等: 款项未入任何钱包（担保/跑腿托管），无需回收。</li>
+     * </ul>
+     * 幂等性: 本方法在 refundAmount CAS 命中之后、发起渠道退款之前执行，与退款调用同处一个事务；
+     * 微信退款调用抛异常时整体回滚。天阙渠道的降级/HTTP失败路径用返回的
+     * {@link WalletRecovery} 句柄做定点回补（见 {@link #rollbackWalletRecovery}）；
+     * 异步退款失败由回调经 {@link #restoreWalletForFailedRefund} 回补。
+     *
+     * @return 回收句柄（无钱包回收时为 null）
+     */
+    private WalletRecovery recoverCreditedFundsForRefund(PayRecord record, BigDecimal amount) {
+        String orderType = StringUtils.hasText(record.getOrderType())
+                ? record.getOrderType() : inferOrderType(record.getOrderNum());
+        switch (orderType) {
+            case "RECHARGE" -> {
+                boolean deducted = userWalletService.deductBalance(record.getUserId(), amount, 7,
+                        record.getOrderNum(), "充值退款扣回(订单: " + record.getOrderNum() + ")");
+                if (!deducted) {
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                            "钱包余额不足以退回充值金额，无法退款");
+                }
+                return new WalletRecovery(record.getUserId(), 1, record.getOrderNum(), amount);
+            }
+            case "ADMIRE" -> {
+                String authorId = record.getRelatedId();
+                if (StringUtils.hasText(authorId)) {
+                    boolean deducted = userWalletService.deductBalance(authorId, amount, 7,
+                            record.getOrderNum(), "赞赏退款扣回(订单: " + record.getOrderNum() + ")");
+                    if (!deducted) {
+                        throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                                "赞赏收款方钱包余额不足，无法退款");
+                    }
+                    return new WalletRecovery(authorId, 3, record.getOrderNum(), amount);
+                }
+                return null;
+            }
+            case "CLOCK_IN" -> throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "打卡订单奖励已发放，不支持退款");
+            default -> {
+                // SECONDHAND/ORDER/SIGNUP/VIP/SEVEN_DAY 等: 款项未进入钱包，无需回收
+                return null;
+            }
+        }
+    }
+
+    /**
+     * BUG-1: 回补已从钱包扣回的资金（天阙退款 HTTP 失败/异常降级路径定点回补）。
+     * 回补失败时向上抛出异常触发整体回滚，避免出现"额度已回退但钱包未回补"的中间态。
+     */
+    private void rollbackWalletRecovery(WalletRecovery recovery) {
+        if (recovery == null) {
+            return;
+        }
+        userWalletService.addBalance(recovery.targetUserId(), recovery.amount(), recovery.changeType(),
+                recovery.orderNum(), "退款发起失败回补已扣回资金(订单: " + recovery.orderNum() + ")");
+    }
+
+    /**
+     * BUG-1配套: 微信退款异步失败回调时，退回 BUG-1 已从钱包扣回的入账资金
+     * （充值仍视为有效入账 / 赞赏仍归作者）。退回失败时落补偿表由定时任务重试。
+     */
+    private void restoreWalletForFailedRefund(PayRecord record, BigDecimal amount) {
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            return;
+        }
+        String orderType = StringUtils.hasText(record.getOrderType())
+                ? record.getOrderType() : inferOrderType(record.getOrderNum());
+        String targetUserId;
+        int changeType;
+        switch (orderType) {
+            case "RECHARGE" -> {
+                targetUserId = record.getUserId();
+                changeType = 1; // 充值入账
+            }
+            case "ADMIRE" -> {
+                targetUserId = record.getRelatedId();
+                changeType = 3; // 赞赏结算
+            }
+            default -> {
+                return;
+            }
+        }
+        if (!StringUtils.hasText(targetUserId)) {
+            return;
+        }
+        try {
+            userWalletService.addBalance(targetUserId, amount, changeType, record.getOrderNum(),
+                    "退款失败回补入账(订单: " + record.getOrderNum() + ")");
+            log.info("退款失败钱包回补成功: userId={}, amount={}, orderNum={}", targetUserId, amount, record.getOrderNum());
+        } catch (Exception e) {
+            log.error("退款失败钱包回补异常，落补偿表: userId={}, amount={}, orderNum={}, err={}",
+                    targetUserId, amount, record.getOrderNum(), e.getMessage(), e);
+            try {
+                paymentCompensationService.recordCompensation(record.getOrderNum(), targetUserId, amount,
+                        "RECHARGE".equals(orderType) ? "RECHARGE" : "ADMIRE_SETTLE", null,
+                        "退款失败钱包回补失败: " + e.getMessage());
+            } catch (Exception compEx) {
+                log.error("退款失败钱包回补补偿记录也失败(需人工介入): orderNum={}, err={}",
+                        record.getOrderNum(), compEx.getMessage(), compEx);
+            }
+        }
+    }
+
+    /**
      * P1-T1.2: 退款成功后联动业务状态
      * 二手担保交易: escrowState CAS 0→2(已退款)
      */
@@ -893,31 +1049,35 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             return refundWithOrderNum(amount, orderNum);
         }
 
+        PayRecord record = getOne(new LambdaQueryWrapper<PayRecord>()
+                .eq(PayRecord::getOrderNum, orderNum), false);
+        if (record == null) return 0;
+
+        // P1-T1.2: 天阙退款同样校验业务状态
+        // BUG-8配套: 校验异常直接向上抛出触发整体回滚，不再被 catch 吞掉后绕过校验降级
+        validateBusinessStateForRefund(record);
+
+        BigDecimal alreadyRefunded = record.getRefundAmount() != null ? record.getRefundAmount() : BigDecimal.ZERO;
+        BigDecimal totalAmount = record.getAmount() != null ? record.getAmount() : BigDecimal.ZERO;
+        if (alreadyRefunded.compareTo(totalAmount) >= 0) return 2;
+        if (alreadyRefunded.add(amount).compareTo(totalAmount) > 0) return 0;
+
+        int casAffected = baseMapper.update(null,
+                new LambdaUpdateWrapper<PayRecord>()
+                        .eq(PayRecord::getId, record.getId())
+                        .apply("refundAmount + {0} <= amount", amount)
+                        .setSql("refundAmount = refundAmount + {0}", amount)
+                        .set(PayRecord::getUpdateTime, LocalDateTime.now()));
+        if (casAffected == 0) return 0;
+
+        // BUG-1修复(P0): 天阙渠道退款同样先回收已入账资金（RECHARGE/ADMIRE/CLOCK_IN 与微信渠道一致）
+        WalletRecovery walletRecovery = recoverCreditedFundsForRefund(record, amount);
+
+        // Bug #229: 使用@Value注入替代System.getProperty
+        String merchantId = StringUtils.hasText(tianqueMerchantId) ? tianqueMerchantId : weChatPayConfig.getMerchantId();
+        String outRefundNo = orderNum + "_R" + System.currentTimeMillis();
+
         try {
-            PayRecord record = getOne(new LambdaQueryWrapper<PayRecord>()
-                    .eq(PayRecord::getOrderNum, orderNum), false);
-            if (record == null) return 0;
-
-            // P1-T1.2: 天阙退款同样校验业务状态
-            validateBusinessStateForRefund(record);
-
-            BigDecimal alreadyRefunded = record.getRefundAmount() != null ? record.getRefundAmount() : BigDecimal.ZERO;
-            BigDecimal totalAmount = record.getAmount() != null ? record.getAmount() : BigDecimal.ZERO;
-            if (alreadyRefunded.compareTo(totalAmount) >= 0) return 2;
-            if (alreadyRefunded.add(amount).compareTo(totalAmount) > 0) return 0;
-
-            int casAffected = baseMapper.update(null,
-                    new LambdaUpdateWrapper<PayRecord>()
-                            .eq(PayRecord::getId, record.getId())
-                            .apply("refundAmount + {0} <= amount", amount)
-                            .setSql("refundAmount = refundAmount + {0}", amount)
-                            .set(PayRecord::getUpdateTime, LocalDateTime.now()));
-            if (casAffected == 0) return 0;
-
-            // Bug #229: 使用@Value注入替代System.getProperty
-            String merchantId = StringUtils.hasText(tianqueMerchantId) ? tianqueMerchantId : weChatPayConfig.getMerchantId();
-            String outRefundNo = orderNum + "_R" + System.currentTimeMillis();
-
             java.util.Map<String, String> params = new java.util.TreeMap<>();
             params.put("merchantId", merchantId);
             params.put("outTradeNo", orderNum);
@@ -938,41 +1098,61 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                     java.net.http.HttpResponse.BodyHandlers.ofString());
 
             if (response.statusCode() != 200) {
-                baseMapper.update(null, new LambdaUpdateWrapper<PayRecord>()
-                        .eq(PayRecord::getId, record.getId())
-                        .setSql("refundAmount = refundAmount - {0}", amount));
+                rollbackRefundAmountCas(record.getId(), amount);
+                rollbackWalletRecovery(walletRecovery);
                 return 0;
             }
 
             JsonNode respNode = objectMapper.readTree(response.body());
             String respCode = respNode.path("code").asText("");
             if (!"0".equals(respCode) && !"SUCCESS".equals(respCode)) {
-                baseMapper.update(null, new LambdaUpdateWrapper<PayRecord>()
-                        .eq(PayRecord::getId, record.getId())
-                        .setSql("refundAmount = refundAmount - {0}", amount));
+                rollbackRefundAmountCas(record.getId(), amount);
+                rollbackWalletRecovery(walletRecovery);
                 return 0;
             }
-
-            record.setRefundNum(outRefundNo);
-            record.setPayState(PayState.REFUNDING.getCode());
-            record.setUpdateTime(LocalDateTime.now());
-            updateById(record);
-
-            // P1-T1.2: 天阙退款也联动业务状态
-            linkRefundToBusiness(record);
-
-            log.info("天阙退款已提交: orderNum={}, amount={}", orderNum, amount);
-            return 1;
-
         } catch (Exception e) {
-            log.error("天阙退款异常，降级到微信退款: orderNum={}, err={}", orderNum, e.getMessage(), e);
+            // BUG-8修复: 天阙 HTTP 调用异常时，必须先回退上方 CAS 已累加的 refundAmount 再降级，
+            // 否则同事务内降级重新读取的 alreadyRefunded 已含本次金额:
+            // ① 全额退款场景微信退款不会发起但额度被永久占用（退款被永久阻断）;
+            // ② 部分退款且天阙实际已受理（超时后成功）时会造成天阙+微信双重退款。
+            // BUG-1配套: 同步回补已从钱包扣回的入账资金，降级到微信退款时会重新扣回。
+            rollbackRefundAmountCas(record.getId(), amount);
+            rollbackWalletRecovery(walletRecovery);
+            log.error("天阙退款异常，已回退额度后降级到微信退款: orderNum={}, err={}", orderNum, e.getMessage(), e);
             return refundWithOrderNum(amount, orderNum);
         }
+
+        // BUG-1配套修复: 定向 UPDATE 替代 updateById(record)，
+        // 避免过期实体把 CAS 刚累加的 refundAmount 覆盖回旧值
+        baseMapper.update(null, new LambdaUpdateWrapper<PayRecord>()
+                .eq(PayRecord::getId, record.getId())
+                .set(PayRecord::getRefundNum, outRefundNo)
+                .set(PayRecord::getPayState, PayState.REFUNDING.getCode())
+                .set(PayRecord::getUpdateTime, LocalDateTime.now()));
+
+        // P1-T1.2: 天阙退款也联动业务状态
+        linkRefundToBusiness(record);
+
+        log.info("天阙退款已提交: orderNum={}, amount={}", orderNum, amount);
+        return 1;
+    }
+
+    /**
+     * BUG-8修复: 回退 refundAmount 的 CAS 累加（带下限保护，避免回退出负数）。
+     * 用于天阙退款 HTTP 失败/异常分支，与累加处于同一事务。
+     */
+    private void rollbackRefundAmountCas(Long recordId, BigDecimal amount) {
+        baseMapper.update(null, new LambdaUpdateWrapper<PayRecord>()
+                .eq(PayRecord::getId, recordId)
+                .apply("refundAmount >= {0}", amount)
+                .setSql("refundAmount = refundAmount - {0}", amount)
+                .set(PayRecord::getUpdateTime, LocalDateTime.now()));
     }
 
     // ==================== 支付查询 ====================
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public PayRecord paySearchStatus(String orderNum) {
         PayRecord record = getOne(new LambdaQueryWrapper<PayRecord>()
                 .eq(PayRecord::getOrderNum, orderNum), false);
@@ -990,12 +1170,26 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             Transaction transaction = service.queryOrderByOutTradeNo(queryReq);
 
             if (transaction.getTradeState() == Transaction.TradeStateEnum.SUCCESS) {
-                if (record.getPayState() == null || record.getPayState() != PayState.PAID.getCode()) {
+                // BUG-4修复(P0): 读-判-写(无事务)改为与 handlePaySuccess 相同的
+                // @Transactional + CAS（仅 PENDING→PAID 为合法跃迁），CAS 命中才履约。
+                // 修复两点:
+                // ① 与并发微信回调竞态时不再双重履约（RECHARGE/ADMIRE 钱包双重入账）;
+                // ② 订单处于 REFUNDING/REFUNDED/TRANSFERRED 时状态不再被回写为 PAID、
+                //    不再二次履约并破坏退款终态 CAS。
+                int affected = baseMapper.update(null,
+                        new LambdaUpdateWrapper<PayRecord>()
+                                .eq(PayRecord::getId, record.getId())
+                                .eq(PayRecord::getPayState, PayState.PENDING.getCode())
+                                .set(PayRecord::getPayState, PayState.PAID.getCode())
+                                .set(PayRecord::getTransactionId, transaction.getTransactionId())
+                                .set(PayRecord::getUpdateTime, LocalDateTime.now()));
+                if (affected > 0) {
                     record.setPayState(PayState.PAID.getCode());
                     record.setTransactionId(transaction.getTransactionId());
-                    record.setUpdateTime(LocalDateTime.now());
-                    updateById(record);
                     fulfillBusinessOrder(orderNum, transaction.getTransactionId(), record);
+                } else {
+                    log.info("回查CAS未命中(已被回调处理或非待支付状态)，跳过履约: orderNum={}, currentState={}",
+                            orderNum, record.getPayState());
                 }
             }
         } catch (org.springframework.web.client.ResourceAccessException e) {
@@ -1043,10 +1237,14 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             return;
         }
 
+        // BUG-5修复(P1): 守卫由 ne(PAID) 改为 eq(PENDING) — 仅允许 PENDING→PAID 唯一合法跃迁。
+        // 回调会重投: 若重投回调在退款已发起(REFUNDING)/已退款(REFUNDED)/提现单之后到达，
+        // 原 ne(PAID) 守卫均通过 → 状态回跃 PAID 并重新履约(RECHARGE/ADMIRE 再次入账)，
+        // 且破坏退款/提现流程的终态 CAS。
         int affected = baseMapper.update(null,
                 new LambdaUpdateWrapper<PayRecord>()
                         .eq(PayRecord::getId, record.getId())
-                        .ne(PayRecord::getPayState, PayState.PAID.getCode())
+                        .eq(PayRecord::getPayState, PayState.PENDING.getCode())
                         .set(PayRecord::getPayState, PayState.PAID.getCode())
                         .set(PayRecord::getTransactionId, transactionId)
                         .set(PayRecord::getUpdateTime, LocalDateTime.now()));
@@ -1075,6 +1273,9 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         if (orderNum.startsWith("sevenDay_")) return "SEVEN_DAY";
         if (orderNum.startsWith("clockIn_")) return "CLOCK_IN";
         if (orderNum.startsWith("admire_")) return "ADMIRE";
+        // 收尾修复: AI积分(资源点)充值订单类型推断（此前缺失 → 履约落入 default 分支不入账）
+        String lowerOrderNum = orderNum.toLowerCase();
+        if (lowerOrderNum.startsWith("ai_token") || lowerOrderNum.startsWith("aitoken")) return "AI_TOKEN";
         return "ORDER";
     }
 
@@ -1174,6 +1375,24 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                         }
                     }
                 }
+                case "AI_TOKEN" -> {
+                    // 收尾修复(P0资金): AI积分(资源点)充值履约 — 此前 switch 无该分支，
+                    // 用户购买 AI 积分支付成功后不入账。换算: 1元=100资源点，
+                    // 与小程序充值页套餐基准一致(package_misc/pages/recharge: 100点=1元/500点=5元)。
+                    // rechargeToken 以 orderNum 为幂等键，重复回调不会重复入账。
+                    try {
+                        int tokens = yuanToTokens(record.getAmount());
+                        aiTokenService.rechargeToken(record.getUserId(), tokens, orderNum);
+                        log.info("AI积分充值入账成功: userId={}, amount={}元, tokens={}, orderNum={}",
+                                record.getUserId(), record.getAmount(), tokens, orderNum);
+                    } catch (Exception e) {
+                        log.error("AI积分充值入账失败，已落补偿表: orderNum={}, userId={}, err={}",
+                                orderNum, record.getUserId(), e.getMessage(), e);
+                        paymentCompensationService.recordCompensation(
+                                orderNum, record.getUserId(), record.getAmount(),
+                                "AI_TOKEN", null, e.getMessage());
+                    }
+                }
                 default -> log.info("未知订单类型支付履约: orderNum={}, orderType={}", orderNum, orderType);
             }
         } catch (Exception e) {
@@ -1236,6 +1455,13 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                                 comp.getOrderNum(), "赞赏结算补偿重试(订单: " + comp.getOrderNum() + ")");
                         paymentCompensationService.markCompensated(comp.getId());
                         log.info("赞赏结算补偿重试成功: orderNum={}", comp.getOrderNum());
+                    }
+                    case "AI_TOKEN" -> {
+                        // 收尾修复: AI积分充值补偿重试（与履约分支同 orderNum 幂等键，重放安全）
+                        aiTokenService.rechargeToken(comp.getUserId(), yuanToTokens(comp.getAmount()),
+                                comp.getOrderNum());
+                        paymentCompensationService.markCompensated(comp.getId());
+                        log.info("AI积分补偿重试成功: orderNum={}", comp.getOrderNum());
                     }
                     case "TRANSFER_REFUND" -> {
                         walletService.restoreRiderBalance(comp.getUserId(), comp.getAmount(),
@@ -1313,19 +1539,28 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                 log.info("退款回调处理完成(退款成功): refundNum={}", refundNum);
             }
         } else {
+            // BUG-15修复: 本地 refundNum JSON 缺失/为历史纯单号(降级存储)时 extractRefundAmount 返回 null，
+            // 改用微信回调携带的退款金额兜底回退可退额度，避免额度被永久虚占导致后续退款被阻断。
+            BigDecimal rollbackAmount = refundAmount != null ? refundAmount : notifiedAmount;
+            if (rollbackAmount == null) {
+                log.error("退款失败回调无法确定回退金额(本地JSON缺失且回调未携带金额，需人工核对额度): refundNum={}, orderNum={}",
+                        refundNum, record.getOrderNum());
+            }
             LambdaUpdateWrapper<PayRecord> updateWrapper = new LambdaUpdateWrapper<PayRecord>()
                     .eq(PayRecord::getId, record.getId())
                     .eq(PayRecord::getPayState, PayState.REFUNDING.getCode())
                     .set(PayRecord::getPayState, PayState.PAID.getCode())
                     .set(PayRecord::getUpdateTime, LocalDateTime.now());
-            if (refundAmount != null && refundAmount.compareTo(BigDecimal.ZERO) > 0) {
-                updateWrapper.setSql("refundAmount = refundAmount - {0}", refundAmount);
+            if (rollbackAmount != null && rollbackAmount.compareTo(BigDecimal.ZERO) > 0) {
+                updateWrapper.setSql("refundAmount = refundAmount - {0}", rollbackAmount);
             }
             int affected = baseMapper.update(null, updateWrapper);
             if (affected == 0) {
                 log.info("退款回调CAS失败(已被处理): refundNum={}", refundNum);
             } else {
                 log.warn("退款回调处理完成(退款失败,已恢复): refundNum={}", refundNum);
+                // BUG-1配套: 退款失败时把发起退款前已从钱包扣回的入账资金退回（充值/赞赏仍有效）
+                restoreWalletForFailedRefund(record, rollbackAmount);
             }
         }
     }
@@ -1353,7 +1588,13 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                             .set(PayRecord::getPayState, PayState.TRANSFERRED.getCode())
                             .set(PayRecord::getUpdateTime, LocalDateTime.now()));
             if (affected == 0) {
-                log.info("提现回调CAS失败(已被处理): outDetailNo={}", outDetailNo);
+                log.info("提现回调CAS失败(已被处理): outDetailNo={}, currentState={}", outDetailNo, record.getPayState());
+                // BUG-3配套对账: 提现受理后同步异常回补(记录被置回 PAID、余额已退回)之后，
+                // 微信侧迟到的成功回调命中 CAS 失败 → 用户既收到转账又拿回余额，疑似重复支出
+                if (record.getPayState() != null && record.getPayState() == PayState.PAID.getCode()) {
+                    log.error("提现成功回调命中已回补记录(疑似重复支出，需人工对账): outDetailNo={}, userId={}, amount={}",
+                            outDetailNo, record.getUserId(), record.getAmount());
+                }
             } else {
                 log.info("提现回调处理完成(提现成功): outDetailNo={}", outDetailNo);
             }
@@ -1386,6 +1627,28 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
 
     // ==================== 工具方法 ====================
 
+    /**
+     * 未成年人支付限制（r04-BUG-5 接线，委托 domain/user 的 MinorProtectionService）:
+     * ① validateTimeRestriction — 青少年模式禁用时段(默认22:00-06:00)拦截;
+     * ② validatePayment — 青少年模式单笔/单日累计支付限额(单位: 分)。
+     * 仅当用户被标记为未成年且青少年模式开启时生效，成年人/未开启时零开销直接返回。
+     * 业务异常(限额/时段)必须向上抛出；基础设施异常(Redis/DB)降级放行并告警，避免影响正常支付。
+     */
+    private void validateMinorPayment(String userId, BigDecimal amountYuan) {
+        try {
+            minorProtectionService.validateTimeRestriction(userId);
+            if (amountYuan != null && amountYuan.compareTo(BigDecimal.ZERO) > 0) {
+                long amountCent = yuanToFen(amountYuan);
+                minorProtectionService.validatePayment(userId,
+                        amountCent > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) amountCent);
+            }
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.warn("未成年人支付校验基础设施异常，降级放行: userId={}, err={}", userId, e.getMessage());
+        }
+    }
+
     private long yuanToFen(BigDecimal yuan) {
         if (yuan == null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "金额不能为空");
@@ -1394,6 +1657,18 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "金额必须大于0");
         }
         return yuan.multiply(new BigDecimal("100")).setScale(0, RoundingMode.HALF_UP).longValueExact();
+    }
+
+    /**
+     * AI积分(资源点)换算: 1元 = 100资源点。
+     * 依据: 小程序充值页 rechargeList 基准档 100点=1元 / 500点=5元（10元/25元档的
+     * 额外赠送为前端展示层营销让利，服务端按基准价入账，避免超发）。
+     */
+    private int yuanToTokens(BigDecimal yuan) {
+        if (yuan == null || yuan.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "充值金额异常");
+        }
+        return yuan.multiply(new BigDecimal("100")).setScale(0, RoundingMode.HALF_UP).intValueExact();
     }
 
     private int extractMaxRefundSeq(String refundNumField) {
@@ -1480,13 +1755,15 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         java.time.LocalDateTime monthStart = today.withDayOfMonth(1).atStartOfDay();
 
         // P1修复: 统计金额用 BigDecimal 替代 double，防止浮点精度丢失
+        // BUG-6修复: bbs_pay_record 物理列为 camelCase(payState/createTime/refundAmount/updateTime)，
+        // 原 snake_case 列名不存在，任何统计请求都会抛 Unknown column
         // 今日收入 — SUM聚合
         com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<PayRecord> incomeWrapper =
                 new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<PayRecord>()
                         .select("COALESCE(SUM(amount), 0) as total")
-                        .eq("pay_state", PayState.PAID.getCode())
-                        .ge("create_time", todayStart)
-                        .lt("create_time", todayEnd);
+                        .eq("payState", PayState.PAID.getCode())
+                        .ge("createTime", todayStart)
+                        .lt("createTime", todayEnd);
         java.util.List<java.util.Map<String, Object>> todayIncomeRows = getBaseMapper().selectMaps(incomeWrapper);
         BigDecimal todayIncome = todayIncomeRows.isEmpty() || todayIncomeRows.get(0).get("total") == null
                 ? BigDecimal.ZERO : new BigDecimal(todayIncomeRows.get(0).get("total").toString());
@@ -1496,11 +1773,11 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         // 今日退款 — SUM聚合
         com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<PayRecord> refundWrapper =
                 new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<PayRecord>()
-                        .select("COALESCE(SUM(refund_amount), 0) as total")
-                        .isNotNull("refund_amount")
-                        .gt("refund_amount", 0)
-                        .ge("update_time", todayStart)
-                        .lt("update_time", todayEnd);
+                        .select("COALESCE(SUM(refundAmount), 0) as total")
+                        .isNotNull("refundAmount")
+                        .gt("refundAmount", 0)
+                        .ge("updateTime", todayStart)
+                        .lt("updateTime", todayEnd);
         java.util.List<java.util.Map<String, Object>> todayRefundRows = getBaseMapper().selectMaps(refundWrapper);
         BigDecimal todayExpense = todayRefundRows.isEmpty() || todayRefundRows.get(0).get("total") == null
                 ? BigDecimal.ZERO : new BigDecimal(todayRefundRows.get(0).get("total").toString());
@@ -1516,8 +1793,8 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<PayRecord> monthWrapper =
                 new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<PayRecord>()
                         .select("COALESCE(SUM(amount), 0) as total")
-                        .eq("pay_state", PayState.PAID.getCode())
-                        .ge("create_time", monthStart);
+                        .eq("payState", PayState.PAID.getCode())
+                        .ge("createTime", monthStart);
         java.util.List<java.util.Map<String, Object>> monthRows = getBaseMapper().selectMaps(monthWrapper);
         BigDecimal monthTotal = monthRows.isEmpty() || monthRows.get(0).get("total") == null
                 ? BigDecimal.ZERO : new BigDecimal(monthRows.get(0).get("total").toString());
