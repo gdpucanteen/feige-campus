@@ -59,15 +59,12 @@
 import { ref } from 'vue'
 import Taro, { useLoad, useRouter } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { secondhandApi, paymentApi } from '@/services/api'
+import { secondhandApi, paymentApi, PAY_STATE } from '@/services/api'
 import type { SecondhandOrderResult, WxPayParams } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const router = useRouter()
-
-// BUG-4修复: 后端 PayState 枚举 PAID=1（PENDING=0/REFUNDING=3/REFUNDED=4/TRANSFERRED=5）
-const PAY_STATE_PAID = 1
 
 const orderInfo = ref<SecondhandOrderResult | null>(null)
 const loadingOrder = ref(true)
@@ -140,7 +137,8 @@ const handlePay = async () => {
         try {
           await new Promise(resolve => setTimeout(resolve, 1500))
           const status = await paymentApi.queryStatus(payRes.payNumber) as { payState?: number }
-          if (status?.payState === PAY_STATE_PAID) {
+          // V2-6修复: 使用统一 PAY_STATE 常量替代本地魔法数字（对齐后端 PayState 枚举 PAID=1）
+          if (status?.payState === PAY_STATE.PAID) {
             confirmed = true
             break
           }

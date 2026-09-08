@@ -110,6 +110,10 @@ useLoad((options) => {
 })
 
 usePullDownRefresh(() => {
+  // V2-4修复: 刷新前重置页码（与 topic-detail BUG-39 同型）— 原实现用当前 page.value，
+  // 翻到第 N 页后下拉会把第 N 页数据追加到列表尾部，且永远回不到第 1 页内容
+  page.value = 1
+  hasMore.value = true
   Promise.all([loadPlate(), loadPosts()]).finally(() => Taro.stopPullDownRefresh())
 })
 

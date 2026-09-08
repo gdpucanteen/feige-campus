@@ -86,8 +86,8 @@
 import { ref, reactive, onMounted, watch } from 'vue'
 import Taro from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { scoreApi, paymentApi, aiApi } from '@/services/api'
-import type { UnifiedPayResult } from '@/services/api'
+import { scoreApi, paymentApi, aiApi, isVirtualPayResult, PAY_STATE } from '@/services/api'
+import type { UnifiedPayResult, VirtualPayParams } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
@@ -142,13 +142,13 @@ const getWechatAppId = (): string => {
   } catch { return '' }
 }
 
-/** 轮询支付状态 — 后端 PayRecord.payState: 0=待支付, 1=已支付(PAID) */
+/** 轮询支付状态 — 后端 PayRecord.payState 使用 PAY_STATE 常量（对齐后端 PayState 枚举） */
 const waitPaid = async (orderNum: string, maxTries = 10): Promise<boolean> => {
   for (let i = 0; i < maxTries; i++) {
     try {
       const rec = await paymentApi.queryStatus(orderNum) as unknown as { payState?: number }
-      if (rec?.payState === 1) return true
-      if (rec && (rec.payState === 3 || rec.payState === 4)) return false
+      if (rec?.payState === PAY_STATE.PAID) return true
+      if (rec && (rec.payState === PAY_STATE.REFUNDING || rec.payState === PAY_STATE.REFUNDED)) return false
     } catch (e) { console.warn('查询支付状态失败', e) }
     await new Promise((r) => setTimeout(r, 1500))
   }
@@ -171,18 +171,40 @@ const handleRecharge = async () => {
       description: t('充值') + item.coinNum + t('资源点'),
     }) as UnifiedPayResult
 
-    if (!(payResult?.timeStamp && payResult?.nonceStr && payResult?.paySign && payResult?.pkg)) {
-      Taro.showToast({ title: t('支付参数异常'), icon: 'none' })
-      return
+    // V2-1修复: AI_TOKEN 归一化后命中后端虚拟支付合规通道（VIRTUAL_BIZ_TYPES 含 ai_token），
+    // 返回 VirtualPaymentResult（channel="virtual"），其 paySign 为 /v3/ee/pay 通道签名，
+    // 只能用 wx.requestVirtualPayment 发起 — 仍调 Taro.requestPayment 在真机 100% 校验失败
+    if (isVirtualPayResult(payResult)) {
+      // 虚拟支付合规通道 — Taro 未封装 requestVirtualPayment，通过 wx 原生 API 调用
+      const virtualRes = payResult as VirtualPayParams
+      await new Promise<void>((resolve, reject) => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (Taro as any).requestVirtualPayment({
+          timeStamp: virtualRes.timeStamp,
+          nonceStr: virtualRes.nonceStr,
+          package: virtualRes.pkg,
+          signType: (virtualRes.signType || 'RSA') as 'RSA' | 'HMAC-SHA256' | 'MD5',
+          paySign: virtualRes.paySign,
+          mode: 'short_series',
+          currency: 'CNY',
+          success: () => resolve(),
+          fail: (err: unknown) => reject(err),
+        })
+      })
+    } else {
+      // 普通微信支付（防御分支：后端若将 AI_TOKEN 移出虚拟通道自动兼容）
+      if (!(payResult?.timeStamp && payResult?.nonceStr && payResult?.paySign && payResult?.pkg)) {
+        Taro.showToast({ title: t('支付参数异常'), icon: 'none' })
+        return
+      }
+      await Taro.requestPayment({
+        timeStamp: payResult.timeStamp,
+        nonceStr: payResult.nonceStr,
+        package: payResult.pkg,
+        signType: (payResult.signType || 'RSA') as 'RSA' | 'HMAC-SHA256' | 'MD5',
+        paySign: payResult.paySign,
+      })
     }
-
-    await Taro.requestPayment({
-      timeStamp: payResult.timeStamp,
-      nonceStr: payResult.nonceStr,
-      package: payResult.pkg,
-      signType: (payResult.signType || 'RSA') as 'RSA' | 'HMAC-SHA256' | 'MD5',
-      paySign: payResult.paySign,
-    })
 
     // 以服务端订单状态为准确认到账，避免回调延迟导致假成功
     const paid = await waitPaid(payResult.payNumber)

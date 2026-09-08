@@ -28,6 +28,13 @@ describe('Errand API', () => {
     })
   })
 
+  it('publish 应透传后端订单实体（支付闭环需要 id/orderCost）', async () => {
+    const order = { id: 'e123', orderTitle: '取快递', orderCost: 3.5, orderState: 0 }
+    requestMock.mockResolvedValueOnce(order)
+    const res = await errandApi.publish({ orderTitle: '取快递', orderCost: '3.5' })
+    expect(res).toEqual(order)
+  })
+
   it('list 应携带 params', async () => {
     await errandApi.list({ page: 1, pageSize: 10, schoolId: 1 })
     expect(requestMock).toHaveBeenCalledWith({

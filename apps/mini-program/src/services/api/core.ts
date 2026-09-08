@@ -131,8 +131,12 @@ function dequeue() { activeCount--; const next = requestQueue.shift(); if (next)
 let isRefreshing = false
 // 修复: 并发 401 请求队列，等 refresh 完成后统一重试
 const refreshWaitQueue: Array<(token: string | null) => void> = []
-// BUG-1修复: 排队等待刷新的超时兜底（略大于刷新请求本身的 timeout，双保险防永久挂起）
-const REFRESH_WAIT_TIMEOUT = 15000
+// V2-2修复: 排队等待刷新的超时兜底 = 刷新请求显式 timeout(12s) + 3s 余量。
+// 关键前提: 刷新请求必须显式传 timeout（下方 REFRESH_REQUEST_TIMEOUT），
+// 否则微信 wx.request 默认 60s — 弱网下刷新 15s~60s 返回时，排队者会先被
+// sleep 兜底误判为"登录已过期"（该路径不触发 logout，属假过期误报）。
+const REFRESH_REQUEST_TIMEOUT = 12000
+const REFRESH_WAIT_TIMEOUT = REFRESH_REQUEST_TIMEOUT + 3000
 
 // ============ MP-004: 上传请求单独设置超时 ============
 const DEFAULT_TIMEOUT = 10000
@@ -264,6 +268,8 @@ export async function request<T = unknown>(config: {
               const refreshRes = await Taro.request<{ data: { accessToken: string; refreshToken?: string } }>({
                 url: `${BASE_URL}/v1/auth/refresh`, method: 'POST',
                 data: { refreshToken: auth.getRefreshToken() }, header: { 'Content-Type': 'application/json' },
+                // V2-2修复: 显式 timeout，与 REFRESH_WAIT_TIMEOUT 兜底语义对齐
+                timeout: REFRESH_REQUEST_TIMEOUT,
               })
               if (refreshRes.statusCode === 200 && refreshRes.data?.data?.accessToken) {
                 newToken = refreshRes.data.data.accessToken

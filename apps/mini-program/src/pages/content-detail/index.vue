@@ -206,7 +206,7 @@ import CustomNavBar from '@/components/CustomNavBar.vue'
 import ShareButton from '@/components/ShareButton.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import VotePanel from '@/components/VotePanel.vue'
-import { contentApi, commentApi, ossApi } from '@/services/api'
+import { contentApi, commentApi, ossApi, userApi } from '@/services/api'
 import type { PageResult } from '@/services/api/core'
 import { useShareCenter } from '@/composables/useShareCenter'
 import { useShareCard } from '@/composables/useShareCard'
@@ -447,6 +447,72 @@ usePullDownRefresh(() => {
   Promise.all([loadData(), loadComments()]).finally(() => Taro.stopPullDownRefresh())
 })
 
+// ============ V2-9修复: 作者/评论者资料富化 ============
+// 参照 package_cross/detail 的 loadAuthorInfo：后端 Content/Comment 实体均无
+// nickName/headimgUrl（仅 userId），不富化则作者恒显示"匿名用户"。
+// 设计: 公开资料按 userId 缓存去重；评论批量富化限并发 4；失败静默保持占位，不阻塞主渲染。
+const profileCache = new Map<string, { nickName?: string; headimgUrl?: string }>()
+
+/** 拉取公开资料（兼容新规范 nickName/avatarUrl 与旧字段 nickname/headimgUrl），成功写缓存 */
+const fetchProfile = async (userId: string): Promise<{ nickName?: string; headimgUrl?: string }> => {
+  const cached = profileCache.get(userId)
+  if (cached) return cached
+  const u = await userApi.getProfile(userId) as unknown as {
+    nickName?: string; nickname?: string; avatarUrl?: string | null; headimgUrl?: string | null
+  }
+  const info = {
+    nickName: u?.nickName || u?.nickname || '',
+    headimgUrl: u?.avatarUrl || u?.headimgUrl || '',
+  }
+  profileCache.set(userId, info)
+  return info
+}
+
+/** 帖子作者富化 — 竞态守卫: 快速切换帖子后丢弃过期回填 */
+const enrichAuthor = (userId?: string) => {
+  if (!userId) return
+  fetchProfile(userId)
+    .then((info) => {
+      if (!content.value || content.value.userId !== userId) return
+      content.value.nickName = info.nickName || ''
+      content.value.headimgUrl = info.headimgUrl || ''
+    })
+    .catch(() => { /* 资料加载失败按匿名占位展示 */ })
+}
+
+/** 批量评论者资料富化 — 限并发 4（一页最多 20 条评论，防瞬时打满请求队列） */
+const enrichCommentAuthors = async (list: DetailComment[]) => {
+  const targets = Array.from(new Set(
+    list.filter((c) => c.userId && !profileCache.has(c.userId)).map((c) => c.userId as string),
+  ))
+  if (targets.length === 0) {
+    applyProfiles(list)
+    return
+  }
+  let cursor = 0
+  const worker = async () => {
+    while (cursor < targets.length) {
+      const userId = targets[cursor]
+      cursor += 1
+      try { await fetchProfile(userId) } catch { /* 单个失败不影响其余 */ }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, targets.length) }, () => worker()))
+  applyProfiles(list)
+}
+
+/** 将缓存中的资料回填到列表（list 元素来自响应式代理，赋值即触发视图更新） */
+function applyProfiles(list: DetailComment[]) {
+  for (const c of list) {
+    if (!c.userId) continue
+    const info = profileCache.get(c.userId)
+    if (info && (!c.nickName || !c.headimgUrl)) {
+      c.nickName = c.nickName || info.nickName || ''
+      c.headimgUrl = c.headimgUrl || info.headimgUrl || ''
+    }
+  }
+}
+
 const loadData = async () => {
   if (!contentId.value) return
   // 修复: 竞态条件防护
@@ -456,6 +522,9 @@ const loadData = async () => {
     const res = await contentApi.getDetail(contentId.value) as unknown as DetailContent
     if (currentRequestId !== loadRequestId) return // 已有新请求，放弃当前结果
     content.value = res
+    // V2-9修复: 后端 Content 实体无 nickName/headimgUrl（仅 userId），
+    // 按 userId 二次查询公开资料回填作者栏（异步不阻塞主渲染，失败保持匿名占位）
+    enrichAuthor(typeof res.userId === 'string' ? res.userId : undefined)
     // T7.2: 标题就绪后更新分享插值，生成真实分享标题/路径/分享图
     updateShareInterpolations({ id: contentId.value, title: content.value.title })
     // 修复Bug#57: 页面加载时从服务端获取点赞/收藏状态
@@ -484,6 +553,8 @@ const loadComments = async () => {
     if (currentRequestId !== commentRequestId) return // 已有更新的请求，丢弃过期结果
     comments.value = commentPage.value === 1 ? (res?.list || []) : [...comments.value, ...(res?.list || [])]
     hasMoreComments.value = res?.hasMore
+    // V2-9修复: 评论作者资料富化（异步不阻塞，失败保持占位展示）
+    void enrichCommentAuthors(comments.value)
   } catch (e) {
     if (currentRequestId !== commentRequestId) return
     // P1修复: 加载失败时回退页码，防止跳页丢数据
@@ -625,6 +696,8 @@ const loadChildComments = async (comment: DetailComment) => {
   try {
     const children = await commentApi.getChild(comment.commentId) as unknown as DetailComment[]
     comment.children = children
+    // V2-9修复: 子评论作者资料同样按 userId 富化（异步，失败保持占位）
+    void enrichCommentAuthors(comment.children)
   } catch { /* ignore */ }
 }
 

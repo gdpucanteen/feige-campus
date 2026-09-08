@@ -4,11 +4,14 @@
     <!-- 奖品展示转盘 -->
     <view class="lottery-page__wheel-container">
       <view class="lottery-page__wheel">
-        <view v-for="(prize, idx) in prizes" :key="idx" class="lottery-page__prize"
-          :style="{ transform: `rotate(${(360 / prizes.length) * idx}deg) translateY(-200rpx)` }">
-          <text class="lottery-page__prize-name">{{ prize.name }}</text>
-          <text class="lottery-page__prize-icon">{{ prize.icon || '🎁' }}</text>
-        </view>
+      <view v-for="(prize, idx) in prizes" :key="idx" class="lottery-page__prize"
+        :style="{ transform: `rotate(${(360 / prizes.length) * idx}deg) translateY(-200rpx)` }">
+        <text class="lottery-page__prize-name">{{ prize.name }}</text>
+        <!-- V2-10修复: 后端 LotteryPrize 实体字段为 prizeImage（原误读 prizeImg 恒 undefined），
+             有奖品图时渲染图片，无图才回退 🎁 占位 -->
+        <image v-if="prize.image" class="lottery-page__prize-img" :src="prize.image" mode="aspectFill" />
+        <text v-else class="lottery-page__prize-icon">🎁</text>
+      </view>
       </view>
       <!-- BUG-23修复: 后端 draw 接口是"创建者一次性开奖"（非创建者 403"无权开奖"，返回体也无
            prizeId/prizeName/won），原页面把它当用户即时抽奖用。改为"参与抽奖"交互：
@@ -46,7 +49,8 @@ import { useI18n } from 'vue-i18n'
 
 interface PrizeItem {
   name: string
-  icon?: string
+  /** V2-10修复: 对齐后端 LotteryPrize.prizeImage 字段名 */
+  image?: string
 }
 
 const { t } = useI18n()
@@ -73,10 +77,11 @@ const loadLottery = async () => {
       lotteryApi.checkParticipated(lotteryId.value).catch(() => ({ participated: false })),
     ])
     // BUG-23修复: 奖品来自后端 LotteryPrize（prizeName）
+    // V2-10修复: 图片字段为 prizeImage（原误读 prizeImg 恒 undefined，奖品图永远不展示）
     const raw = Array.isArray(prizeList) ? prizeList : []
     prizes.value = raw.map((p) => {
-      const item = p as { prizeName?: string; prizeImg?: string }
-      return { name: item?.prizeName || t('奖品'), icon: item?.prizeImg ? '' : '🎁' }
+      const item = p as { prizeName?: string; prizeImage?: string }
+      return { name: item?.prizeName || t('奖品'), image: item?.prizeImage || '' }
     })
     participated.value = !!(participatedRes as { participated?: boolean })?.participated
   } catch (e) { console.warn('加载抽奖详情失败', e) }
@@ -112,6 +117,7 @@ const participate = async () => {
   &__prize { position: absolute; top: 50%; left: 50%; width: 0; height: 0; transform-origin: center; display: flex; flex-direction: column; align-items: center; }
   &__prize-name { font-size: 20rpx; color: #333; white-space: nowrap; transform: translate(-50%, -60rpx); }
   &__prize-icon { font-size: 32rpx; transform: translate(-50%, -40rpx); }
+  &__prize-img { width: 48rpx; height: 48rpx; border-radius: 8rpx; transform: translate(-50%, -40rpx); }
   &__pointer { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 120rpx; height: 120rpx; background: #ffd700; border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 4rpx 16rpx rgba(0,0,0,0.3); z-index: 10; }
   &__pointer-text { font-size: 24rpx; color: #ff4d4f; font-weight: 700; text-align: center; white-space: pre-line; }
   &__info { text-align: center; padding: 16rpx; }

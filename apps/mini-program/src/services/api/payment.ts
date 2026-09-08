@@ -44,8 +44,8 @@ export interface VirtualPayParams {
 /** 统一支付返回类型（可能是普通支付或虚拟支付） */
 export type UnifiedPayResult = WxPayParams | VirtualPayParams
 
-/** 支付业务类型 */
-export type PaymentBizType = 'SECONDHAND' | 'RECHARGE' | 'ADMIRE' | 'TASK_ORDER' | 'VIP' | 'AI_TOKEN' | 'SIGNUP'
+/** 支付业务类型（ERRAND: 跑腿订单，bizId=订单id，金额服务端按订单费用取） */
+export type PaymentBizType = 'SECONDHAND' | 'RECHARGE' | 'ADMIRE' | 'TASK_ORDER' | 'VIP' | 'AI_TOKEN' | 'SIGNUP' | 'ERRAND'
 
 /**
  * 收尾B修复: 支付状态常量 — 对齐后端 PayState 枚举

@@ -84,10 +84,21 @@
 import { ref, reactive } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { activityApi, paymentApi, isActivitySignupOpen, type SignUpActivity, type UnifiedPayResult } from '@/services/api'
+import {
+  activityApi,
+  paymentApi,
+  isActivitySignupOpen,
+  isVirtualPayResult,
+  PAY_STATE,
+  type SignUpActivity,
+  type UnifiedPayResult,
+  type VirtualPayParams,
+} from '@/services/api'
+import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
+const auth = useAuthStore()
 const loading = ref(true)
 const submitting = ref(false)
 const activity = ref<SignUpActivity | null>(null)
@@ -128,21 +139,63 @@ const getWechatAppId = (): string => {
   } catch { return '' }
 }
 
-/** 轮询支付状态 — 后端 PayRecord.payState: 0=待支付, 1=已支付(PAID) */
+/** 轮询支付状态 — 后端 PayRecord.payState 使用 PAY_STATE 常量（对齐后端 PayState 枚举） */
 const waitPaid = async (orderNum: string, maxTries = 10): Promise<boolean> => {
   for (let i = 0; i < maxTries; i++) {
     try {
       const rec = await paymentApi.queryStatus(orderNum) as unknown as { payState?: number }
-      if (rec?.payState === 1) return true
-      if (rec && (rec.payState === 3 || rec.payState === 4)) return false
+      if (rec?.payState === PAY_STATE.PAID) return true
+      if (rec && (rec.payState === PAY_STATE.REFUNDING || rec.payState === PAY_STATE.REFUNDED)) return false
     } catch (e) { console.warn('查询支付状态失败', e) }
     await new Promise((r) => setTimeout(r, 1500))
   }
   return false
 }
 
-/** BUG-2修复: 付费活动先创建并完成 deposit 支付（bizType=SIGNUP），支付确认后再报名 */
-const payDeposit = async (deposit: number): Promise<boolean> => {
+// ============ V2-3修复: 已支付凭证本地留存（按 userId+activityId 维度） ============
+// 后端 signUp 不校验支付订单，支付成功后 signUp 失败 = 已扣款无报名。
+// 凭证留存后重试可跳过支付直接报名，避免创建新订单造成二次扣款。
+const paidVoucherKey = () => {
+  const uid = auth.user?.id || 'anonymous'
+  return `feige_signup_paid_${uid}_${activityId.value}`
+}
+const getPaidVoucher = (): string => {
+  try { return (Taro.getStorageSync(paidVoucherKey()) as string) || '' } catch { return '' }
+}
+const setPaidVoucher = (orderNum: string) => {
+  try { Taro.setStorageSync(paidVoucherKey(), orderNum) } catch { /* ignore */ }
+}
+const clearPaidVoucher = () => {
+  try { Taro.removeStorageSync(paidVoucherKey()) } catch { /* ignore */ }
+}
+
+/**
+ * V2-3修复: 确保报名费已支付（替代原 payDeposit）
+ * - 本地已有凭证：轮询确认复用（覆盖"支付成功但报名失败"与"回调晚到轮询超时"两种场景），跳过二次支付
+ * - 无凭证：创建新订单发起支付，微信侧支付成功后立即落盘凭证（后续报名失败可安全重试）
+ * 返回 { paid: 已确认支付; pending: 支付处理中（勿发起新订单） }
+ */
+const ensurePaid = async (deposit: number): Promise<{ paid: boolean; pending: boolean }> => {
+  // 1) 复用已支付凭证
+  const voucher = getPaidVoucher()
+  if (voucher) {
+    const confirmed = await waitPaid(voucher, 4)
+    if (confirmed) return { paid: true, pending: false }
+    try {
+      const rec = await paymentApi.queryStatus(voucher) as unknown as { payState?: number }
+      if (rec && (rec.payState === PAY_STATE.REFUNDING || rec.payState === PAY_STATE.REFUNDED)) {
+        // 订单已退款/退款中 — 凭证失效，允许重新走支付
+        clearPaidVoucher()
+      } else {
+        // 待支付或查询不到（回调延迟/弱网）— 保留凭证引导稍后重试，绝不发起新订单
+        return { paid: false, pending: true }
+      }
+    } catch {
+      return { paid: false, pending: true }
+    }
+  }
+
+  // 2) 创建新订单发起支付
   const payResult = await paymentApi.create({
     appId: getWechatAppId(),
     bizType: 'SIGNUP',
@@ -151,17 +204,41 @@ const payDeposit = async (deposit: number): Promise<boolean> => {
     description: (activity.value?.title || t('活动')) + t('报名费'),
   }) as UnifiedPayResult
 
-  if (!(payResult?.timeStamp && payResult?.nonceStr && payResult?.paySign && payResult?.pkg)) {
-    throw new Error(t('支付参数异常'))
+  // V2-1附带修复: 若后端未来将 SIGNUP 归入虚拟支付通道，返回 channel="virtual" 时
+  // 必须用 requestVirtualPayment 发起（当前后端 SIGNUP 走普通通道，此为防御分支）
+  if (isVirtualPayResult(payResult)) {
+    const virtualRes = payResult as VirtualPayParams
+    await new Promise<void>((resolve, reject) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (Taro as any).requestVirtualPayment({
+        timeStamp: virtualRes.timeStamp,
+        nonceStr: virtualRes.nonceStr,
+        package: virtualRes.pkg,
+        signType: (virtualRes.signType || 'RSA') as 'RSA' | 'HMAC-SHA256' | 'MD5',
+        paySign: virtualRes.paySign,
+        mode: 'short_series',
+        currency: 'CNY',
+        success: () => resolve(),
+        fail: (err: unknown) => reject(err),
+      })
+    })
+  } else {
+    if (!(payResult?.timeStamp && payResult?.nonceStr && payResult?.paySign && payResult?.pkg)) {
+      throw new Error(t('支付参数异常'))
+    }
+    await Taro.requestPayment({
+      timeStamp: payResult.timeStamp,
+      nonceStr: payResult.nonceStr,
+      package: payResult.pkg,
+      signType: (payResult.signType || 'RSA') as 'RSA' | 'HMAC-SHA256' | 'MD5',
+      paySign: payResult.paySign,
+    })
   }
-  await Taro.requestPayment({
-    timeStamp: payResult.timeStamp,
-    nonceStr: payResult.nonceStr,
-    package: payResult.pkg,
-    signType: (payResult.signType || 'RSA') as 'RSA' | 'HMAC-SHA256' | 'MD5',
-    paySign: payResult.paySign,
-  })
-  return waitPaid(payResult.payNumber)
+
+  // 微信侧支付已完成 — 立即落盘凭证（此后任何失败都可凭凭证重试，不会二次扣款）
+  setPaidVoucher(payResult.payNumber)
+  const paid = await waitPaid(payResult.payNumber)
+  return { paid, pending: !paid }
 }
 
 const handleSubmit = async () => {
@@ -175,14 +252,23 @@ const handleSubmit = async () => {
   }
   const deposit = activity.value?.deposit || 0
   submitting.value = true
+  let paidDeposit = deposit <= 0
   try {
     if (deposit > 0) {
-      // BUG-2修复: 付费活动必须先完成报名费支付，不再允许无支付环节伪造报名成功
-      const paid = await payDeposit(deposit)
+      // V2-3修复: 先确保报名费已支付（已付凭证自动复用，不会重复扣款）
+      const { paid, pending } = await ensurePaid(deposit)
       if (!paid) {
-        Taro.showToast({ title: t('支付未完成，需完成支付后才能报名成功'), icon: 'none', duration: 2500 })
+        // 轮询超时/回调延迟 — 凭证已留存，稍后重试自动跳过支付，不诱导重复支付
+        Taro.showToast({
+          title: pending
+            ? t('支付处理中，请稍后重试报名（已支付费用不会重复扣除）')
+            : t('支付未完成，需完成支付后才能报名成功'),
+          icon: 'none',
+          duration: 3000,
+        })
         return
       }
+      paidDeposit = true
     }
     await activityApi.signUp(activityId.value, {
       name: form.name,
@@ -195,6 +281,13 @@ const handleSubmit = async () => {
     const err = e as { errMsg?: string; message?: string }
     if (err?.errMsg?.includes('cancel')) {
       Taro.showToast({ title: t('已取消支付，需完成支付后才能报名成功'), icon: 'none', duration: 2500 })
+    } else if (paidDeposit) {
+      // V2-3修复: 已扣款但 signUp 失败 — 明确告知费用已支付、勿重复支付，可安全重试
+      Taro.showToast({
+        title: `${err?.message || t('报名失败')}；${t('报名费已支付，请勿重复支付，稍后重试将自动跳过支付')}`,
+        icon: 'none',
+        duration: 3500,
+      })
     } else {
       Taro.showToast({ title: err?.message || t('报名失败'), icon: 'none' })
     }
@@ -221,6 +314,8 @@ const handleCancel = () => {
         try {
           await activityApi.cancelSignUp(activityId.value)
           hasSignedUp.value = false
+          // V2-3修复: 取消报名后清掉已支付凭证 — 再次报名需重新支付，不能复用旧凭证跳过支付
+          clearPaidVoucher()
           Taro.showToast({ title: t('已取消报名'), icon: 'success' })
         } catch (e: unknown) {
           Taro.showToast({ title: (e as Error)?.message || t('取消失败'), icon: 'none' })
