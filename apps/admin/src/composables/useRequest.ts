@@ -148,31 +148,60 @@ export function usePagination<T = unknown>(
   const hasMore = ref(true)
   const loading = ref(false)
 
+  // BUG-2修复: 请求序号守卫（与 CrudTable 的 requestSeq 同思路）。
+  // refresh 与在途 loadMore 并发时，序号递增使过期响应被丢弃，
+  // 防止清空后的列表被在途第 N 页数据污染、页码错乱。
+  let seq = 0
+
+  /** 统一加载失败提示 */
+  function showLoadError(err: unknown): void {
+    const e = err as Error
+    if (e instanceof ApiError) {
+      ElMessage.error(e.message || '加载失败')
+    } else {
+      ElMessage.error('网络异常，请稍后重试')
+    }
+  }
+
   async function refresh(): Promise<void> {
+    const cur = ++seq // 使在途 loadMore 的结果作废
     page.value = 1
     list.value = []
     hasMore.value = true
-    await loadMore()
+    loading.value = true
+    try {
+      // BUG-2修复: 不再委托 loadMore（其 loading 门禁会导致刷新被在途请求吞掉），直接请求第一页
+      const result = await fn({ page: 1, pageSize: pageSize.value })
+      if (cur !== seq) return // 过期响应，丢弃
+      list.value = result.list
+      total.value = result.total
+      hasMore.value = result.hasMore ?? (list.value.length < result.total)
+      page.value = 2
+    } catch (err) {
+      if (cur !== seq) return
+      showLoadError(err)
+    } finally {
+      if (cur === seq) loading.value = false
+    }
   }
 
   async function loadMore(): Promise<void> {
     if (loading.value || !hasMore.value) return
+    const cur = ++seq
     loading.value = true
     try {
       const result = await fn({ page: page.value, pageSize: pageSize.value })
+      if (cur !== seq) return // 过期响应（期间发生了 refresh），丢弃
       list.value.push(...result.list)
       total.value = result.total
       hasMore.value = result.hasMore ?? (list.value.length < result.total)
       page.value++
     } catch (err) {
-      const e = err as Error
-      if (e instanceof ApiError) {
-        ElMessage.error(e.message || '加载失败')
-      } else {
-        ElMessage.error('网络异常，请稍后重试')
-      }
+      if (cur !== seq) return
+      showLoadError(err)
     } finally {
-      loading.value = false
+      // 仅当仍是最新请求时才复位 loading（否则 loading 归 refresh/后续请求所有）
+      if (cur === seq) loading.value = false
     }
   }
 

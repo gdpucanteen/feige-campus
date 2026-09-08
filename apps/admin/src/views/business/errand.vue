@@ -7,13 +7,13 @@
         :placeholder="t('搜索订单')"
         style="width: 240px"
         clearable
-        @clear="loadData"
-        @keyup.enter="loadData"
+        @clear="handleSearch"
+        @keyup.enter="handleSearch"
       >
         <template #append>
           <el-button
             :icon="Search"
-            @click="loadData"
+            @click="handleSearch"
           />
         </template>
       </el-input>
@@ -91,7 +91,7 @@
         <el-descriptions-item :label="t('费用')">¥{{ Number(detailRow.orderCost || 0).toFixed(2) }}</el-descriptions-item>
         <!-- ADMIN-ERRAND-02修复: 详情中也显示昵称，回退到 ID -->
 <el-descriptions-item :label="t('发布者')">{{ detailRow.publisherName || detailRow.publisherId || '-' }}</el-descriptions-item>
-        <el-descriptions-item :label="t('状态')">{{ detailRow.orderState }}</el-descriptions-item>
+        <el-descriptions-item :label="t('状态')">{{ orderStateText(detailRow.orderState) }}</el-descriptions-item>
         <el-descriptions-item :label="t('创建时间')">{{ detailRow.createTime }}</el-descriptions-item>
       </el-descriptions>
     </el-dialog>
@@ -125,14 +125,35 @@ const keyword = ref('')
 const page = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
-const orderStateText = (s: number) => ({ 0: t('待接单'), 1: t('已接单'), 2: t('进行中'), 3: t('已完成'), 4: t('已取消'), 5: t('申诉中') }[s] || t('未知'))
+// BUG-15修复: 对齐后端 ErrandOrderState 枚举 — 0待支付/1已支付/2已接单/5已完成/7申诉中/10已取消/99异常
+const orderStateText = (s: unknown) => {
+  const n = Number(s)
+  return ({ 0: t('待支付'), 1: t('已支付'), 2: t('已接单'), 5: t('已完成'), 7: t('申诉中'), 10: t('已取消'), 99: t('异常') } as Record<number, string>)[n] || t('未知')
+}
+
+// BUG-28修复: 请求序号守卫，防止慢响应覆盖新响应
+let requestSeq = 0
+
 const loadData = async () => {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
     const res = await adminApi.getErrands({ page: page.value, pageSize: pageSize.value, keyword: keyword.value || undefined })
+    if (currentSeq !== requestSeq) return
     tableData.value = res?.list || []
     total.value = res?.total || 0
-  } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
+  } catch {
+    if (currentSeq !== requestSeq) return
+    ElMessage.error(t('加载失败'))
+  } finally {
+    if (currentSeq === requestSeq) loading.value = false
+  }
+}
+
+// BUG-16修复: 搜索时重置页码，避免停留在旧页码导致结果错位/误判为空
+const handleSearch = () => {
+  page.value = 1
+  loadData()
 }
 onMounted(loadData)
 

@@ -86,8 +86,8 @@
     "stateUnknown": "Unknown",
     "reviewPass": "Pass",
     "reviewReject": "Reject",
-    "reviewPassConfirm": "Approve post",
-    "reviewRejectConfirm": "Reject post",
+    "reviewPassConfirm": "Approve the post \"{title}\" for review?",
+    "reviewRejectConfirm": "Reject the post \"{title}\" for review?",
     "reviewPassed": "Approved",
     "reviewRejected": "Rejected",
     "noReviewContent": "No content pending review",
@@ -996,7 +996,10 @@
       "rollbackFailed": "Rollback failed",
       "noTrialVersion": "No trial version",
       "noOnlineVersion": "No online version"
-    }
+    },
+    "reportHandleConfirm": "Are you sure you want to {action} this report?",
+    "reportActionApprove": "approve",
+    "reportActionReject": "reject"
   },
   "_flat": {}
 }

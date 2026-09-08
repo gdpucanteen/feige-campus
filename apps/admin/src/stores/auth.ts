@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { authApi, setToken } from '@/api'
+// BUG-5修复: 直接从 core.ts 导入缓存清理（避免经由 barrel 引入无关模块）
+import { clearRequestCache } from '@/api/core'
 import JSEncrypt from 'jsencrypt'
 import { authEvents } from '@/utils/auth-events'
 
@@ -130,6 +132,8 @@ export const useAuthStore = defineStore('auth', () => {
     sessionStorage.setItem('admin_user_id', res.userId || '')
     sessionStorage.setItem('admin_school_id', String(res.schoolId || 1))
     // SEC-L01修复: 删除 localStorage.setItem('admin_role') 残留（已改为 sessionStorage 第85行）
+    // BUG-5修复: 防御性清空登录前的任何 GET 缓存残留（缓存键不含用户身份）
+    clearRequestCache()
   }
 
   async function refreshAccessToken(): Promise<string | null> {
@@ -144,6 +148,9 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function logout(): void {
+    // BUG-5修复: 清空 core.ts 模块级 GET 请求缓存（缓存键不含用户身份，
+    // 否则同一标签页换账号登录后 5 秒 TTL 内可读到上一账号的数据快照）
+    clearRequestCache()
     token.value = null
     refreshToken.value = null
     userId.value = null

@@ -66,25 +66,30 @@
           </el-tag>
         </template>
       </el-table-column>
+      <!-- BUG-3修复: 对齐 SignUpActivity 实体字段 currentCount/ownerId/quota/deadline -->
       <el-table-column
-        prop="ownerName"
+        prop="ownerId"
         :label="t('发起人')"
-        width="100"
+        width="140"
+        show-overflow-tooltip
       />
       <el-table-column
-        prop="signupCount"
+        prop="currentCount"
         :label="t('报名人数')"
         width="100"
       />
       <el-table-column
-        prop="startTime"
-        :label="t('开始时间')"
-        width="160"
-      />
+        prop="quota"
+        :label="t('人数上限')"
+        width="100"
+      >
+        <template #default="{ row }">{{ Number(row.quota) > 0 ? row.quota : t('不限') }}</template>
+      </el-table-column>
       <el-table-column
-        prop="endTime"
-        :label="t('结束时间')"
+        prop="deadline"
+        :label="t('报名截止')"
         width="160"
+        show-overflow-tooltip
       />
       <el-table-column
         prop="state"
@@ -165,20 +170,14 @@
             />
           </el-select>
         </el-form-item>
-        <el-form-item :label="t('活动时间')">
+        <!-- BUG-3修复: 后端 ActivityCreateDTO 仅有 deadline（报名截止），无起止时间/地点字段 -->
+        <el-form-item :label="t('报名截止')">
           <el-date-picker
-            v-model="form.dateRange"
-            type="datetimerange"
-            :range-separator="t('至')"
-            :start-placeholder="t('开始时间')"
-            :end-placeholder="t('结束时间')"
+            v-model="form.deadline"
+            type="datetime"
+            value-format="YYYY-MM-DDTHH:mm:ss"
+            :placeholder="t('选择报名截止时间')"
             style="width: 100%"
-          />
-        </el-form-item>
-        <el-form-item :label="t('地点')">
-          <el-input
-            v-model="form.location"
-            :placeholder="t('活动地点')"
           />
         </el-form-item>
         <el-form-item :label="t('人数上限')">
@@ -217,22 +216,23 @@
       :title="t('报名名单')"
       width="600px"
     >
+      <!-- BUG-3修复: 复用 /v1/activity/{id}/participants（管理员可查），返回 SignUpInfoVO -->
       <el-table
         :data="signupList"
         stripe
       >
         <el-table-column
-          prop="nickName"
+          prop="name"
           :label="t('姓名')"
           width="120"
         />
         <el-table-column
-          prop="phone"
+          prop="maskedPhone"
           :label="t('手机号')"
           width="140"
         />
         <el-table-column
-          prop="signupTime"
+          prop="createTime"
           :label="t('报名时间')"
         />
         <el-table-column
@@ -241,12 +241,16 @@
           width="80"
         >
           <template #default="{ row }">
-            <el-tag :type="row.state === 1 ? 'success' : 'info'">
-              {{ row.state === 1 ? t('已确认') : t('待确认') }}
+            <el-tag :type="Number(row.state) === 1 ? 'success' : 'info'">
+              {{ Number(row.state) === 1 ? t('已通过') : t('已报名') }}
             </el-tag>
           </template>
         </el-table-column>
       </el-table>
+      <el-empty
+        v-if="signupList.length === 0"
+        :description="t('暂无报名记录')"
+      />
     </el-dialog>
   </div>
 </template>
@@ -255,7 +259,7 @@
 import { ref, reactive, onMounted } from 'vue'
 import { Plus } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { operationApi } from '@/api'
+import { operationApi, activityApi } from '@/api'
 import type { TableRecord } from '@/api'
 import { useAuthStore } from '@/stores'
 import { useI18n } from 'vue-i18n'
@@ -277,8 +281,7 @@ const creating = ref(false)
 const form = reactive({
   title: '',
   kind: 0,
-  dateRange: [] as string[],
-  location: '',
+  deadline: '',
   maxCount: 0,
   alumniOnly: false,
   content: '',
@@ -287,29 +290,36 @@ const form = reactive({
 // P1修复: 筛选/页大小变化时重置到第一页
 const handleFilter = () => { page.value = 1; loadData() }
 
+// BUG-28修复: 请求序号守卫，防止慢响应覆盖新响应
+let requestSeq = 0
+
 const loadData = async () => {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
+    // BUG-3修复: 后端 @RequestParam 读 page（不是 pageNum）；返回原生 Page（records/total）
     const res = await operationApi.signupList({
       kind: filterKind.value,
       state: filterState.value,
       schoolId: authStore.schoolId,
-      pageNum: page.value,
+      page: page.value,
       pageSize: pageSize.value,
     }) as TableRecord
-    tableData.value = Array.isArray(res?.list) ? res.list : (Array.isArray(res) ? res : [])
-    total.value = res.total || tableData.value.length
-  } catch (e) { ElMessage.error((e as Error)?.message || t('加载失败'))
+    if (currentSeq !== requestSeq) return
+    tableData.value = (res?.list ?? res?.records ?? (Array.isArray(res) ? res : [])) as TableRecord[]
+    total.value = Number(res?.total) || tableData.value.length
+  } catch (e) {
+    if (currentSeq !== requestSeq) return
+    ElMessage.error((e as Error)?.message || t('加载失败'))
   } finally {
-    loading.value = false
+    if (currentSeq === requestSeq) loading.value = false
   }
 }
 
 const openCreateDialog = () => {
   form.title = ''
   form.kind = 0
-  form.dateRange = []
-  form.location = ''
+  form.deadline = ''
   form.maxCount = 0
   form.alumniOnly = false
   form.content = ''
@@ -323,14 +333,14 @@ const handleCreate = async () => {
   }
   creating.value = true
   try {
+    // BUG-3修复: 对齐 ActivityCreateDTO（title/content/image/kind/alumniOnly/link/deposit/quota/deadline），
+    // 人数上限→quota、报名截止→deadline，其余字段（地点/起止时间）后端不存在已移除
     await operationApi.signupCreate({
       title: form.title,
       kind: form.kind,
       schoolId: authStore.schoolId,
-      startTime: form.dateRange?.[0],
-      endTime: form.dateRange?.[1],
-      location: form.location,
-      maxCount: form.maxCount,
+      quota: form.maxCount,
+      deadline: form.deadline || undefined,
       alumniOnly: form.alumniOnly ? 1 : 0,
       content: form.content,
     })
@@ -347,9 +357,10 @@ const viewDetail = (row: TableRecord) => {
 
 const viewSignups = async (row: TableRecord) => {
   try {
-    // 通过活动详情获取报名信息
-    const res = await operationApi.signupDetail(row.id || row.activityId) as TableRecord
-    signupList.value = res.signups || res.signupList || []
+    // BUG-3修复: signupDetail 只返回活动实体本身（无 signups 字段）；
+    // 改调 /v1/activity/{id}/participants（后端放行管理员），返回 SignUpInfoVO 分页
+    const res = await activityApi.getParticipants(row.id, { page: 1, pageSize: 100 }) as TableRecord
+    signupList.value = (res?.list || res?.records || []) as TableRecord[]
     showSignups.value = true
   } catch {
     ElMessage.info(t('暂无报名数据'))
@@ -360,10 +371,11 @@ const handleDelete = async (row: TableRecord) => {
   try {
     await ElMessageBox.confirm(t('确定删除该活动？'), t('提示'), { type: 'warning' })
     // A5修复: 原代码误调 courseDelete（课程删除），改为 signupDelete（报名活动删除）
-    await operationApi.signupDelete(row.id || row.activityId)
+    await operationApi.signupDelete(row.id)
     ElMessage.success(t('删除成功'))
     loadData()
-  } catch { // 用户取消删除操作，静默处理
+  } catch (e) { // 用户取消删除操作，静默处理
+    if (e !== 'cancel') ElMessage.error((e as Error)?.message || t('删除失败'))
   }
 }
 

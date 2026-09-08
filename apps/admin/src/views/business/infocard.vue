@@ -138,10 +138,15 @@ const kindTagType = (k: number) => ({ 0: 'primary', 1: 'warning', 2: 'success' }
 // P1修复: 筛选/页大小变化时重置到第一页
 const handleFilter = () => { page.value = 1; loadData() }
 
+// BUG-28修复: 请求序号守卫，防止慢响应覆盖新响应
+let requestSeq = 0
+
 const loadData = async () => {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
     const res = await infocardApi.list({ schoolId: authStore.schoolId }) as TableRecord[]
+    if (currentSeq !== requestSeq) return
     let list = (res || []) as TableRecord[]
     if (filterKeyword.value) {
       list = list.filter((item: TableRecord) =>
@@ -153,10 +158,11 @@ const loadData = async () => {
     const start = (page.value - 1) * pageSize.value
     tableData.value = list.slice(start, start + pageSize.value)
   } catch {
+    if (currentSeq !== requestSeq) return
     ElMessage.error(t('加载失败'))
     tableData.value = []
   } finally {
-    loading.value = false
+    if (currentSeq === requestSeq) loading.value = false
   }
 }
 

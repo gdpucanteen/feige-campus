@@ -123,12 +123,12 @@ describe('task-order.vue 深度交互测试', () => {
     w.unmount()
   })
 
-  it('stateText 应返回正确的状态文案', async () => {
+  it('stateText 应返回正确的状态文案（BUG-6修复: 对齐 TaskOrderState 0/1/3/10）', async () => {
     const w = await mountTaskOrder()
     expect(w.vm.stateText(0)).toBe('待接单')
     expect(w.vm.stateText(1)).toBe('进行中')
-    expect(w.vm.stateText(2)).toBe('已完成')
-    expect(w.vm.stateText(3)).toBe('已取消')
+    expect(w.vm.stateText(3)).toBe('已完成')
+    expect(w.vm.stateText(10)).toBe('已取消')
     expect(w.vm.stateText(99)).toBe('未知')
     w.unmount()
   })
@@ -137,8 +137,8 @@ describe('task-order.vue 深度交互测试', () => {
     const w = await mountTaskOrder()
     expect(w.vm.stateTagType(0)).toBe('info')
     expect(w.vm.stateTagType(1)).toBe('success')
-    expect(w.vm.stateTagType(2)).toBe('warning')
-    expect(w.vm.stateTagType(3)).toBe('danger')
+    expect(w.vm.stateTagType(3)).toBe('warning')
+    expect(w.vm.stateTagType(10)).toBe('danger')
     expect(w.vm.stateTagType(99)).toBe('info')
     w.unmount()
   })

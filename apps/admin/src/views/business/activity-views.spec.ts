@@ -1,6 +1,8 @@
 /**
  * activity.vue 深度交互测试
- * 覆盖活动加载、详情、参与者、取消、状态标签等
+ * 覆盖活动加载、详情、参与者、删除、状态标签等
+ * BUG-2修复同步: 字段对齐 SignUpActivity（id/title/ownerId/currentCount/quota/deadline）
+ * 与 SignUpInfoVO（name/maskedPhone/createTime/state）；"取消"按钮改为"删除"（后端仅提供 DELETE）
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -34,19 +36,19 @@ describe('activity.vue 深度交互测试', () => {
     vi.clearAllMocks()
     mockActivityApi.adminList.mockResolvedValue({
       list: [
-        { activityId: 'a1', activityName: '活动1', ownerName: '主办方A', kind: 0, joinNum: 10, maxNum: 50, startTime: '2026-01-01', endTime: '2026-01-07', state: 0, location: '操场' },
-        { activityId: 'a2', activityName: '活动2', ownerName: '主办方B', kind: 1, joinNum: 5, maxNum: 20, startTime: '2026-01-03', endTime: '2026-01-05', state: 1, location: '' },
+        { id: 'a1', title: '活动1', ownerId: 'owner-a', kind: 0, currentCount: 10, quota: 50, deadline: '2026-01-07', createTime: '2026-01-01', state: 0 },
+        { id: 'a2', title: '活动2', ownerId: 'owner-b', kind: 1, currentCount: 5, quota: 20, deadline: '2026-01-05', createTime: '2026-01-03', state: 1 },
       ],
       total: 2,
     })
     mockActivityApi.detail.mockImplementation((id: string) => {
-      if (id === 'a1') return Promise.resolve({ activityId: 'a1', activityName: '活动1详情', ownerName: '主办方A', kind: 0, startTime: '2026-01-01', endTime: '2026-01-07', location: '操场', maxNum: 50, joinNum: 10, state: 0, activityDesc: '描述' })
+      if (id === 'a1') return Promise.resolve({ id: 'a1', title: '活动1详情', ownerId: 'owner-a', kind: 0, quota: 50, currentCount: 10, deadline: '2026-01-07', createTime: '2026-01-01', state: 0, content: '描述' })
       return Promise.resolve({})
     })
     mockActivityApi.getParticipants.mockResolvedValue({
       list: [
-        { name: '张三', phone: '13800000001', signupTime: '2026-01-01', checkInState: 1 },
-        { name: '李四', phone: '13800000002', signupTime: '2026-01-02', checkInState: 0 },
+        { name: '张三', maskedPhone: '138****0001', createTime: '2026-01-01', state: 1 },
+        { name: '李四', maskedPhone: '138****0002', createTime: '2026-01-02', state: 0 },
       ],
     })
     mockActivityApi.cancel.mockResolvedValue({})
@@ -77,13 +79,16 @@ describe('activity.vue 深度交互测试', () => {
     w.unmount()
   })
 
-  it('loadData 返回数组格式应正确处理', async () => {
-    mockActivityApi.adminList.mockResolvedValueOnce([
-      { activityId: 'a3', activityName: '数组格式', state: 0 },
-    ])
+  it('loadData 返回 records 字段（原生 Page）应正确处理', async () => {
+    mockActivityApi.adminList.mockResolvedValueOnce({
+      records: [
+        { id: 'a3', title: 'records格式', state: 0 },
+      ],
+      total: 1,
+    })
     const w = await mountActivity()
     expect(w.vm.tableData.length).toBe(1)
-    expect(w.vm.tableData[0].activityName).toBe('数组格式')
+    expect(w.vm.tableData[0].title).toBe('records格式')
     w.unmount()
   })
 
@@ -130,10 +135,10 @@ describe('activity.vue 深度交互测试', () => {
 
   it('viewDetail 成功应打开详情对话框', async () => {
     const w = await mountActivity()
-    await w.vm.viewDetail({ activityId: 'a1', activityName: '活动1' })
+    await w.vm.viewDetail({ id: 'a1', title: '活动1' })
     await flushPromises()
     expect(mockActivityApi.detail).toHaveBeenCalledWith('a1')
-    expect(w.vm.detailData.activityName).toBe('活动1详情')
+    expect(w.vm.detailData.title).toBe('活动1详情')
     expect(w.vm.detailDialog).toBe(true)
     w.unmount()
   })
@@ -141,11 +146,11 @@ describe('activity.vue 深度交互测试', () => {
   it('viewDetail API 失败应使用行数据打开对话框', async () => {
     mockActivityApi.detail.mockRejectedValueOnce(new Error('fail'))
     const w = await mountActivity()
-    const row = { activityId: 'a1', activityName: '活动1' }
+    const row = { id: 'a1', title: '活动1' }
     await w.vm.viewDetail(row)
     await flushPromises()
     expect(w.vm.detailDialog).toBe(true)
-    expect(w.vm.detailData.activityName).toBe('活动1')
+    expect(w.vm.detailData.title).toBe('活动1')
     w.unmount()
   })
 
@@ -153,7 +158,7 @@ describe('activity.vue 深度交互测试', () => {
 
   it('viewParticipants 成功应打开参与者对话框', async () => {
     const w = await mountActivity()
-    await w.vm.viewParticipants({ activityId: 'a1' })
+    await w.vm.viewParticipants({ id: 'a1' })
     await flushPromises()
     expect(mockActivityApi.getParticipants).toHaveBeenCalledWith('a1', { page: 1, pageSize: 100 })
     expect(w.vm.participantList.length).toBe(2)
@@ -164,7 +169,7 @@ describe('activity.vue 深度交互测试', () => {
   it('viewParticipants API 失败应显示提示并打开对话框', async () => {
     mockActivityApi.getParticipants.mockRejectedValueOnce(new Error('fail'))
     const w = await mountActivity()
-    await w.vm.viewParticipants({ activityId: 'a1' })
+    await w.vm.viewParticipants({ id: 'a1' })
     await flushPromises()
     expect(mockElMessage.info).toHaveBeenCalledWith('暂无报名数据')
     expect(w.vm.participantList.length).toBe(0)
@@ -175,9 +180,9 @@ describe('activity.vue 深度交互测试', () => {
   it('参与者分页应正确切片', async () => {
     const w = await mountActivity()
     // 生成 15 个参与者
-    const participants = Array.from({ length: 15 }, (_, i) => ({ name: `用户${i}`, phone: `138000000${i}`, signupTime: '2026-01-01', checkInState: i % 2 }))
+    const participants = Array.from({ length: 15 }, (_, i) => ({ name: `用户${i}`, maskedPhone: `138****000${i}`, createTime: '2026-01-01', state: i % 2 }))
     mockActivityApi.getParticipants.mockResolvedValueOnce({ list: participants })
-    await w.vm.viewParticipants({ activityId: 'a1' })
+    await w.vm.viewParticipants({ id: 'a1' })
     await flushPromises()
     expect(w.vm.participantTotal).toBe(15)
     expect(w.vm.pagedParticipantList.length).toBe(10) // 第一页 10 条
@@ -194,32 +199,29 @@ describe('activity.vue 深度交互测试', () => {
     w.unmount()
   })
 
-  // ============ handleCancel ============
+  // ============ handleDelete（原 handleCancel，BUG-2修复：按钮语义改为删除） ============
 
-  it('handleCancel 确认应调用 activityApi.cancel', async () => {
+  it('handleDelete 确认应调用 activityApi.cancel（后端 DELETE 接口）', async () => {
     const w = await mountActivity()
-    await w.vm.handleCancel('a1')
+    await w.vm.handleDelete('a1')
     await flushPromises()
     expect(mockActivityApi.cancel).toHaveBeenCalledWith('a1')
     expect(mockElMessage.success).toHaveBeenCalled()
-    // 乐观更新：行状态应改为 2
-    const row = w.vm.tableData.find((r: any) => r.activityId === 'a1')
-    expect(row.state).toBe(2)
     w.unmount()
   })
 
-  it('handleCancel 取消不应调用 API', async () => {
+  it('handleDelete 取消不应调用 API', async () => {
     mockElMessageBox.confirm.mockRejectedValueOnce('cancel')
     const w = await mountActivity()
-    await w.vm.handleCancel('a1')
+    await w.vm.handleDelete('a1')
     expect(mockActivityApi.cancel).not.toHaveBeenCalled()
     w.unmount()
   })
 
-  it('handleCancel API 失败应显示错误', async () => {
+  it('handleDelete API 失败应显示错误', async () => {
     mockActivityApi.cancel.mockRejectedValueOnce(new Error('fail'))
     const w = await mountActivity()
-    await w.vm.handleCancel('a1')
+    await w.vm.handleDelete('a1')
     await flushPromises()
     expect(mockElMessage.error).toHaveBeenCalledWith('操作失败')
     w.unmount()

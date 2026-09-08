@@ -236,13 +236,18 @@ const formatBytes = (bytes?: number) => {
 }
 
 // A23修复: 添加 loading 状态
+// BUG-28修复: 请求序号守卫（页面有 30 秒自动刷新 + 手动刷新，防止旧响应覆盖新数据）
+let requestSeq = 0
+
 const loadData = async () => {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
     const [monitorRes, aiRes] = await Promise.all([
       adminApi.getSystemMonitor(),
       adminApi.getAITokenStats(),
     ])
+    if (currentSeq !== requestSeq) return
     // B10修复: 提取告警阈值和告警状态
     if (monitorRes.thresholds) {
       Object.assign(thresholds, monitorRes.thresholds)
@@ -263,7 +268,7 @@ const loadData = async () => {
   } catch (e) {
     console.error('监控数据加载失败', e)
   } finally {
-    loading.value = false
+    if (currentSeq === requestSeq) loading.value = false
   }
 }
 

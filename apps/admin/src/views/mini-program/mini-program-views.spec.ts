@@ -21,14 +21,15 @@ const mockMiniAppApi = {
   getDomain: vi.fn().mockResolvedValue({ requestDomain: 'https://api.test.com', uploadDomain: 'https://upload.test.com' }),
   publishPage: vi.fn().mockResolvedValue({}),
   getPages: vi.fn().mockResolvedValue([
-    { id: 'pg1', pageName: '首页', pageKey: 'home', pageType: 'mini', status: 1, updateTime: '2026-01-01' },
+    // BUG-1修复: 后端 PageTemplate.pageType 为 Integer，2=小程序页面（原 'mini' 字符串永不匹配，已修正为真实口径）
+    { id: 'pg1', pageName: '首页', pageKey: 'home', pageType: 2, status: 1, updateTime: '2026-01-01' },
     { id: 'pg2', pageName: '活动页', pageKey: 'activity', pageType: 2, status: 0, updateTime: '2026-01-02' },
   ]),
 }
 
 const mockPageBuilderApi = {
   list: vi.fn().mockResolvedValue([
-    { id: 'pg1', pageName: '首页', pageKey: 'home', pageType: 'mini', status: 1, updateTime: '2026-01-01' },
+    { id: 'pg1', pageName: '首页', pageKey: 'home', pageType: 2, status: 1, updateTime: '2026-01-01' },
     { id: 'pg2', pageName: '活动页', pageKey: 'activity', pageType: 2, status: 0, updateTime: '2026-01-02' },
   ]),
   detail: vi.fn().mockResolvedValue({ id: 'pg1', pageName: '首页', pageKey: 'home', status: 1, schema: '[{"id":"b1","type":"text","props":{"content":"hello"}}]' }),

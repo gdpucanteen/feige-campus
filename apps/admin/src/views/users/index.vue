@@ -132,9 +132,16 @@ const handleStateChange = async (row: TableRecord) => {
 }
 
 const handleMute = async (row: TableRecord) => {
+  // BUG-10修复: 禁言同属处罚性操作，与 handleStateChange 对齐 — 补充确认框与 try/catch，
+  // 失败时给出错误提示且不刷新列表（原实现失败静默，用户误以为已禁言）
   const newState = row.userState === 1 ? 0 : 1
-  await adminApi.updateUserState(String(row.userId), newState)
-  ElMessage.success(t('操作成功'))
-  crudRef.value?.refresh()
+  try {
+    await ElMessageBox.confirm(`确定要${newState === 1 ? t('禁言') : t('解除禁言')}用户 "${escapeHtml(row.nickName)}" 吗？`, t('提示'), { type: 'warning' })
+    await adminApi.updateUserState(String(row.userId), newState)
+    ElMessage.success(t('操作成功'))
+    crudRef.value?.refresh()
+  } catch (e) {
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(t('操作失败'))
+  }
 }
 </script>

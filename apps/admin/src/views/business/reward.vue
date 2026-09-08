@@ -5,20 +5,19 @@
       <el-button :icon="Refresh" @click="loadData">{{ t('刷新') }}</el-button>
     </div>
     <el-table v-loading="loading" :data="tableData" stripe border>
-      <el-table-column prop="rewardId" :label="t('悬赏ID')" width="120" show-overflow-tooltip />
+      <!-- BUG-8修复: 对齐 Reward 实体字段（id/rewardState），原 rewardId/state 恒空 -->
+      <el-table-column prop="id" :label="t('悬赏ID')" width="120" show-overflow-tooltip />
       <el-table-column prop="contentId" :label="t('关联帖子')" width="120" show-overflow-tooltip />
-      <el-table-column prop="amount" :label="t('悬赏金额')" width="120">
-        <template #default="{ row }"><span style="color:#ff4d4f;font-weight:bold">¥{{ row.amount || 0 }}</span></template>
+      <el-table-column prop="userId" :label="t('发布者')" width="140" show-overflow-tooltip />
+      <el-table-column prop="answerId" :label="t('回答者')" width="140" show-overflow-tooltip />
+      <el-table-column prop="rewardState" :label="t('状态')" width="100">
+        <template #default="{ row }"><el-tag :type="stateTagType(row.rewardState)">{{ stateText(row.rewardState) }}</el-tag></template>
       </el-table-column>
-      <el-table-column prop="publisherName" :label="t('发布者')" width="120" />
-      <el-table-column prop="answerName" :label="t('回答者')" width="120" />
-      <el-table-column prop="state" :label="t('状态')" width="100">
-        <template #default="{ row }"><el-tag :type="stateTagType(row.state)">{{ stateText(row.state) }}</el-tag></template>
-      </el-table-column>
+      <el-table-column prop="endTime" :label="t('结束时间')" width="180" show-overflow-tooltip />
       <el-table-column prop="createTime" :label="t('创建时间')" width="180" />
       <el-table-column :label="t('操作')" width="120" fixed="right">
         <template #default="{ row }">
-          <el-button v-if="row.state === 0" size="small" type="success" @click="handleFinish(row.rewardId)">{{ t('完成') }}</el-button>
+          <el-button v-if="Number(row.rewardState) === 0" size="small" type="success" @click="handleAudit(row.id || row.rewardId)">{{ t('审核通过') }}</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -51,37 +50,51 @@ const page = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
 
-const stateText = (s: number) => ({ 0: t('进行中'), 1: t('已完成'), 2: t('已取消') }[s] || t('未知'))
-const stateTagType = (s: number) => ({ 0: 'success', 1: 'info', 2: 'danger' } as const)[s] || 'info'
+// BUG-8修复: 对齐后端悬赏状态 — 0=进行中(ACTIVE)/1=已领取/2=已完成/3=已取消
+// （AdminRewardController STATE_ACTIVE=0/STATE_CANCELLED=3，RewardServiceImpl finish 1→2）
+const stateText = (s: unknown) => {
+  const n = Number(s)
+  return ({ 0: t('进行中'), 1: t('已领取'), 2: t('已完成'), 3: t('已取消') } as Record<number, string>)[n] || t('未知')
+}
+const stateTagType = (s: unknown) => ({ 0: 'success', 1: 'warning', 2: 'info', 3: 'danger' } as const)[Number(s)] || 'info'
 const handleFilter = () => {
   page.value = 1
   loadData()
 }
 
+// BUG-28修复: 请求序号守卫，防止慢响应覆盖新响应
+let requestSeq = 0
+
 const loadData = async () => {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
     const res = await rewardApi.adminList({ page: page.value, pageSize: pageSize.value })
+    if (currentSeq !== requestSeq) return
     const data = res as unknown as { list?: TableRecord[]; total?: number } | null
     tableData.value = Array.isArray(data?.list) ? data.list : []
     total.value = typeof data?.total === 'number' ? data.total : tableData.value.length
   } catch {
+    if (currentSeq !== requestSeq) return
     ElMessage.error(t('加载失败'))
     tableData.value = []
     total.value = 0
   } finally {
-    loading.value = false
+    if (currentSeq === requestSeq) loading.value = false
   }
 }
 
-const handleFinish = async (rewardId: string) => {
+// BUG-8修复: 原"完成"调用用户端 finish 接口（校验悬赏发布者本人），管理员恒 403。
+// 管理端可用操作为审核: PUT /v1/admin/reward/{id}/audit?approved=true（仅记录审核，不改状态）。
+// 待主控处理: 管理员"直接完成悬赏"无对应后端接口，如需强制结赏须后端补充。
+const handleAudit = async (rewardId: string) => {
   try {
-    await ElMessageBox.confirm(t('确定完成此悬赏吗？'), t('提示'), { type: 'warning' })
-    await rewardApi.finish(rewardId)
-    ElMessage.success(t('已完成'))
+    await ElMessageBox.confirm(t('确定通过此悬赏的审核吗？'), t('提示'), { type: 'success' })
+    await rewardApi.adminAudit(rewardId, true)
+    ElMessage.success(t('审核通过'))
     loadData()
   } catch (e) {
-    if (e !== 'cancel') ElMessage.error(t('操作失败'))
+    if (e !== 'cancel') ElMessage.error((e as Error)?.message || t('操作失败'))
   }
 }
 

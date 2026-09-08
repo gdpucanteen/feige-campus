@@ -107,7 +107,7 @@
               show-password
               :placeholder="t('留空表示不修改当前Key')"
             />
-            <el-text type="info" size="small">{{ t('API Key 将加密传输，不会以明文保存') }}</el-text>
+            <el-text type="info" size="small">{{ t('已存 Key 不会回显；留空保存时保留服务器当前 Key，输入新值后经编码传输保存') }}</el-text>
           </el-form-item>
           <el-form-item :label="t('每日Token限制')">
             <el-input-number
@@ -338,12 +338,19 @@ const getMonitorAlertColor = (level: string): string => {
 
 // A20修复: 从后端加载配置时，敏感字段为空不覆盖本地默认值
 // P1-5修复: 统一配置接口后，后端返回 { configKey, configValue, ... } 格式
+// BUG-5修复: aiApiKey 不回填表单（占位符契约"留空=不修改"），仅记录服务端当前值用于保存合并
+const storedApiKey = ref('')
 const loadConfig = async () => {
   try {
     const data = await configApi.get()
     if (data) {
       const parsed = typeof data.configValue === 'string' ? JSON.parse(data.configValue) : data
       Object.keys(parsed).forEach(key => {
+        if (key === 'aiApiKey') {
+          // BUG-5修复: 不把已存 Key 回填进表单，避免明文展示与并发保存回滚他人轮换的 Key
+          storedApiKey.value = String(parsed[key] ?? '')
+          return
+        }
         if (key in config) {
           ;(config as TableRecord)[key] = parsed[key]
         }
@@ -385,15 +392,21 @@ const handleSave = async () => {
   saving.value = true
   try {
     const submitData: TableRecord = { ...config }
-    // 敏感字段为空字符串时不发送，防止清空后端已有值
-    if (!submitData.aiApiKey) {
-      delete submitData.aiApiKey
-    } else {
-      // API Key 加密传输
+    // BUG-5修复: 后端 bbsConfig 保存是"整体替换 configValue"语义（BbsConfigServiceImpl.saveOrUpdateConfig），
+    // 缺失的键会直接落库缺失。因此 aiApiKey 留空时必须把服务端当前原值合并回载荷（=不修改），
+    // 而不是 delete 掉（原实现会静默清除已存密钥）；仅当服务端本来就没有 Key 时不发送该键。
+    if (String(submitData.aiApiKey ?? '').trim()) {
+      // API Key 加密传输（后端 decodeEncryptedFields 解码后明文落库）
       submitData.aiApiKey = encodeApiKey(String(submitData.aiApiKey))
+    } else if (storedApiKey.value) {
+      submitData.aiApiKey = storedApiKey.value
+    } else {
+      delete submitData.aiApiKey
     }
     if (!submitData.ipWhitelist) delete submitData.ipWhitelist
     await configApi.save(submitData)
+    // BUG-5修复: 保存成功后以提交值作为服务端最新值，避免下次保存把旧值带回
+    storedApiKey.value = typeof submitData.aiApiKey === 'string' ? submitData.aiApiKey : ''
     ElMessage.success(t('配置保存成功'))
   } catch { ElMessage.error(t('保存失败')) } finally { saving.value = false }
 }
@@ -464,7 +477,10 @@ const deleteBbsConfig = async (row: TableRecord) => {
     await bbsConfigApi.delete(String(row.configKey ?? ''), row.schoolId ? { schoolId: Number(row.schoolId) } : undefined)
     ElMessage.success(t('删除成功'))
     loadBbsConfigs()
-  } catch { /* cancelled */ }
+  } catch (e) {
+    // BUG-15修复: 区分用户取消与接口真实失败，删除失败必须暴露错误
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(t('删除失败'))
+  }
 }
 </script>
 <style scoped>.page-header { margin-bottom: 16px; } .page-header h2 { font-size: 20px; font-weight: 600; }</style>

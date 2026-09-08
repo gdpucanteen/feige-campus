@@ -79,10 +79,13 @@ describe('page renderer style computation', () => {
     expect(computeProgressBarStyle({ value: 150, max: 100 }, 'admin')).toMatchObject({ width: '100%', transition: 'width 0.6s ease', background: 'linear-gradient(90deg, #4f46e5, #6366f1)' })
     expect(computeProgressBarStyle({ value: -5, max: 100, striped: true, animated: true, borderRadius: 4 }, 'mini')).toMatchObject({ width: '0%', transition: 'width 0.8s ease', borderRadius: '8rpx' })
     expect(computeProgressBarStyle({ value: 25, max: 50, striped: true }, 'admin').background).toContain('repeating-linear-gradient')
+    expect(computeProgressBarStyle({}, 'admin').width).toBe('60%')
+    expect(computeProgressBarStyle({ value: 0 }, 'admin').width).toBe('0%')
   })
 
   it('renders progress rings and inner cutouts with safe background fallback', () => {
     expect(computeProgressRingStyle({ value: 125, max: 100, size: 50 }, 'mini')).toMatchObject({ width: '100rpx', height: '100rpx', background: 'conic-gradient(#4f46e5 100%, #e8e8e8 100%)' })
+    expect(computeProgressRingStyle({}, 'admin').background).toBe('conic-gradient(#4f46e5 75%, #e8e8e8 75%)')
     expect(computeProgressRingInnerStyle({ size: 50, strokeWidth: 6, bgColor: 'transparent' }, 'admin')).toMatchObject({ width: '38px', height: '38px', background: '#f5f5f5', top: '6px', left: '6px' })
     expect(computeProgressRingInnerStyle({ size: 50, strokeWidth: 6, bgColor: '#fff' }, 'mini').background).toBe('#fff')
   })

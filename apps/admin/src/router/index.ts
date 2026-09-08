@@ -42,6 +42,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '内容审核', i18nKey: 'admin.menu.contentReview', icon: 'CircleCheck' },
       },
       {
+        path: 'hot-posts',
+        name: 'HotPostLibrary',
+        component: () => import('@/views/content/hot-posts.vue'),
+        meta: { title: '热帖库', i18nKey: 'admin.menu.hotPosts', icon: 'Flame' },
+      },
+      {
         path: 'plates',
         name: 'PlateManage',
         component: () => import('@/views/content/plates.vue'),

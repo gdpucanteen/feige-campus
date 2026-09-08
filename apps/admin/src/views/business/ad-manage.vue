@@ -34,21 +34,21 @@
       <el-table-column prop="sort" :label="t('排序')" width="80" />
       <el-table-column prop="state" :label="t('状态')" width="100">
         <template #default="{ row }">
-          <el-tag :type="row.state === 1 ? 'success' : 'danger'">
-            {{ row.state === 1 ? t('启用') : t('禁用') }}
+          <el-tag :type="Number(row.state) === 1 ? 'success' : 'danger'">
+            {{ Number(row.state) === 1 ? t('启用') : t('禁用') }}
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="startTime" :label="t('开始时间')" width="170" show-overflow-tooltip />
-      <el-table-column prop="endTime" :label="t('结束时间')" width="170" show-overflow-tooltip />
+      <el-table-column prop="createTime" :label="t('创建时间')" width="170" show-overflow-tooltip />
+      <!-- BUG-5修复: Advertisement 实体无 startTime/endTime 字段，移除恒空的时间列 -->
       <el-table-column :label="t('操作')" width="180" fixed="right">
         <template #default="{ row }">
           <el-button size="small" @click="handleEdit(row)">{{ t('编辑') }}</el-button>
           <el-button
             size="small"
-            :type="row.state === 1 ? 'warning' : 'success'"
+            :type="Number(row.state) === 1 ? 'warning' : 'success'"
             @click="handleToggleState(row)"
-          >{{ row.state === 1 ? t('禁用') : t('启用') }}</el-button>
+          >{{ Number(row.state) === 1 ? t('禁用') : t('启用') }}</el-button>
           <el-button size="small" type="danger" @click="handleDelete(row)">{{ t('删除') }}</el-button>
         </template>
       </el-table-column>
@@ -95,16 +95,7 @@
         <el-form-item :label="t('排序')">
           <el-input-number v-model="form.sort" :min="0" />
         </el-form-item>
-        <el-form-item :label="t('时间范围')">
-          <el-date-picker
-            v-model="form.dateRange"
-            type="datetimerange"
-            :range-separator="t('至')"
-            :start-placeholder="t('开始时间')"
-            :end-placeholder="t('结束时间')"
-            style="width: 100%"
-          />
-        </el-form-item>
+        <!-- BUG-5修复: Advertisement 实体/AdvDTO 无 startTime/endTime，移除时间范围输入避免"假保存" -->
         <el-form-item :label="t('状态')">
           <el-switch v-model="form.state" :active-value="1" :inactive-value="0" />
         </el-form-item>
@@ -145,14 +136,17 @@ const form = reactive({
   linkUrl: '',
   showPosition: '',
   sort: 0,
-  dateRange: [] as string[],
   state: 1,
 })
 
 // P1修复: 筛选/页大小变化时重置到第一页
 const handleFilter = () => { page.value = 1; loadData() }
 
+// BUG-28修复: 请求序号守卫，防止慢响应覆盖新响应
+let requestSeq = 0
+
 const loadData = async () => {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
     const res = await advertisementApi.list({
@@ -161,6 +155,7 @@ const loadData = async () => {
       page: page.value,
       pageSize: pageSize.value,
     }) as TableRecord
+    if (currentSeq !== requestSeq) return
     const data = res as TableRecord
     tableData.value = data?.list || []
     total.value = data?.total || tableData.value.length
@@ -172,10 +167,11 @@ const loadData = async () => {
       total.value = tableData.value.length
     }
   } catch {
+    if (currentSeq !== requestSeq) return
     ElMessage.error(t('加载失败'))
     tableData.value = []
   } finally {
-    loading.value = false
+    if (currentSeq === requestSeq) loading.value = false
   }
 }
 
@@ -199,12 +195,12 @@ const handleEdit = (row: TableRecord) => {
   editing.value = true
   form.id = row.id || ''
   form.title = row.title || ''
+  // 后端 Advertisement 已补 imageUrl/linkUrl/sort/state 别名字段（读侧），编辑回显直接可用
   form.imageUrl = row.imageUrl || ''
   form.linkUrl = row.linkUrl || ''
   form.showPosition = row.showPosition || ''
   form.sort = row.sort || 0
-  form.dateRange = [row.startTime || '', row.endTime || ''].filter(Boolean)
-  form.state = row.state ?? 1
+  form.state = Number(row.state ?? 1) === 1 ? 1 : 0
   editDialog.value = true
 }
 
@@ -215,15 +211,18 @@ const handleSave = async () => {
   }
   saving.value = true
   try {
+    // BUG-5修复: 同时携带别名字段（imageUrl/linkUrl/sort/state，AdvDTO 同步后生效）
+    // 与规范字段（imageUrls/advOrder/advState，当前 AdvDTO 生效），确保任何一侧先落地都不丢字段
     const payload: TableRecord = {
       title: form.title,
       imageUrl: form.imageUrl,
+      imageUrls: form.imageUrl,
       linkUrl: form.linkUrl,
       showPosition: form.showPosition,
       sort: form.sort,
-      startTime: form.dateRange?.[0],
-      endTime: form.dateRange?.[1],
+      advOrder: form.sort,
       state: form.state,
+      advState: form.state,
       schoolId: authStore.schoolId,
     }
     if (editing.value && form.id) {
@@ -243,9 +242,20 @@ const handleSave = async () => {
 
 const handleToggleState = async (row: TableRecord) => {
   try {
+    // BUG-5修复: state(别名)/advState(规范字段)同步切换；不盲发整行避免旧 advState 覆盖
+    const next = Number(row.state ?? row.advState) === 1 ? 0 : 1
     await advertisementApi.update(String(row.id), {
-      ...row,
-      state: row.state === 1 ? 0 : 1,
+      title: row.title,
+      imageUrl: row.imageUrl,
+      imageUrls: row.imageUrls,
+      linkUrl: row.linkUrl,
+      showPosition: row.showPosition,
+      sort: row.sort,
+      advOrder: row.advOrder,
+      state: next,
+      advState: next,
+      schoolId: row.schoolId,
+      kind: row.kind,
     })
     ElMessage.success(t('操作成功'))
     loadData()

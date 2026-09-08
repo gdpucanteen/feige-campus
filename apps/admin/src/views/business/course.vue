@@ -14,6 +14,7 @@ const page = ref(1)
 const pageSize = ref(20)
 const schoolId = ref(0)
 
+// BUG-18修复: 查询按钮 — 关键词为客户端过滤，重置到第一页即可生效
 const handleFilter = () => { page.value = 1 }
 
 // 客户端关键词过滤
@@ -26,16 +27,31 @@ const filteredData = computed(() => {
   )
 })
 
+// BUG-18修复: 分页器原来只改 page 变量、表格从不切片（纯装饰）；
+// 增加切片实现真分页，并监听页码/条数变化
+const pagedData = computed(() => {
+  const start = (page.value - 1) * pageSize.value
+  return filteredData.value.slice(start, start + pageSize.value)
+})
+const handlePageChange = () => { /* v-model 已更新 page */ }
+const handleSizeChange = () => { page.value = 1 }
+
+// BUG-28修复: 请求序号守卫，防止慢响应覆盖新响应
+let requestSeq = 0
+
 const loadData = async () => {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
     const res = await operationApi.courseAdminList({ schoolId: schoolId.value || undefined, keyword: keyword.value || undefined, page: 1, pageSize: 100 })
+    if (currentSeq !== requestSeq) return
     tableData.value = Array.isArray(res?.list) ? res.list as TableRecord[] : []
   } catch {
+    if (currentSeq !== requestSeq) return
     ElMessage.error(t('加载失败'))
     tableData.value = []
   } finally {
-    loading.value = false
+    if (currentSeq === requestSeq) loading.value = false
   }
 }
 
@@ -122,7 +138,7 @@ onMounted(loadData)
     </div>
 
     <!-- 课程表格 -->
-    <el-table v-loading="loading" :data="filteredData" stripe border>
+    <el-table v-loading="loading" :data="pagedData" stripe border>
       <el-table-column prop="courseName" :label="t('课程名称')" min-width="180" show-overflow-tooltip />
       <el-table-column prop="courseCode" :label="t('课程代码')" width="140" show-overflow-tooltip />
       <el-table-column prop="teacherName" :label="t('教师')" width="120" show-overflow-tooltip />
@@ -154,6 +170,8 @@ onMounted(loadData)
       :page-sizes="[10, 20, 50]"
       layout="total, sizes, prev, pager, next"
       style="margin-top: 16px; justify-content: flex-end"
+      @current-change="handlePageChange"
+      @size-change="handleSizeChange"
     />
     <el-empty v-if="!loading && filteredData.length === 0" :description="t('暂无课程数据')" />
   </div>

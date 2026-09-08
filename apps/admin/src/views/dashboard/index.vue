@@ -109,10 +109,12 @@
           width="120"
         />
         <el-table-column
-          prop="nickName"
           :label="t('admin.dashboard.author')"
           width="120"
-        />
+        >
+          <!-- BUG-27修复: Content 实体无 nickName，回退显示 userId -->
+          <template #default="{ row }">{{ row.nickName || row.userId || '-' }}</template>
+        </el-table-column>
         <el-table-column
           prop="upNum"
           :label="t('admin.dashboard.upvote')"
@@ -302,8 +304,10 @@ const pieOption = computed(() => ({
   }],
 }))
 
-const stateTagType = (state: number) => ({ 0: 'success', 1: 'warning', 2: 'danger', 3: 'info' } as const)[state] || 'info'
-const stateText = (state: number) => ({ 0: t('admin.dashboard.stateNormal'), 1: t('admin.dashboard.stateFolded'), 2: t('admin.dashboard.stateOffline'), 3: t('admin.dashboard.statePending') }[state] || t('admin.dashboard.stateUnknown'))
+// BUG-11修复: 对齐后端 ContentState 枚举 — 0正常/1折叠/2待审核(PENDING_REVIEW)/3已下架(TAKEN_DOWN)
+// 原映射把 2(待审核)显示为红色"下架"、3(已下架)显示为灰色"待审核"，完全颠倒
+const stateTagType = (state: number) => ({ 0: 'success', 1: 'warning', 2: 'warning', 3: 'danger' } as const)[state] || 'info'
+const stateText = (state: number) => ({ 0: t('admin.dashboard.stateNormal'), 1: t('admin.dashboard.stateFolded'), 2: t('admin.dashboard.statePending'), 3: t('admin.dashboard.stateOffline') }[state] || t('admin.dashboard.stateUnknown'))
 
 const handleExport = () => {
   const rows: string[][] = []

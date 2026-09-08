@@ -47,16 +47,17 @@
       </el-col>
     </el-row>
     <el-table v-loading="loading" :data="tableData" stripe border>
+      <!-- BUG-1修复: 后端返回 PayRecord 实体，字段为 orderNum/payState/orderType/payKind -->
       <el-table-column
-        prop="orderNumber"
+        prop="orderNum"
         :label="t('订单号')"
         width="200"
         show-overflow-tooltip
       />
       <el-table-column
-        prop="title"
-        :label="t('商品')"
-        min-width="150"
+        prop="orderType"
+        :label="t('类型')"
+        min-width="120"
         show-overflow-tooltip
       />
       <el-table-column
@@ -65,7 +66,7 @@
         width="100"
       >
         <template #default="{ row }">
-          ¥{{ row.amount?.toFixed(2) }}
+          ¥{{ Number(row.amount || 0).toFixed(2) }}
         </template>
       </el-table-column>
       <el-table-column
@@ -74,13 +75,13 @@
         width="100"
       />
       <el-table-column
-        prop="state"
+        prop="payState"
         :label="t('状态')"
         width="100"
       >
         <template #default="{ row }">
-          <el-tag :type="row.state === 1 ? 'success' : 'warning'">
-            {{ row.state === 1 ? t('已支付') : t('待支付') }}
+          <el-tag :type="payStateTagType(row.payState)">
+            {{ payStateText(row.payState) }}
           </el-tag>
         </template>
       </el-table-column>
@@ -125,13 +126,30 @@ const total = ref(0)
 // P1修复: 筛选/页大小变化时重置到第一页
 const handleFilter = () => { page.value = 1; loadData() }
 
+// BUG-1修复: 对齐后端 PayState 枚举 — 0待支付/1已支付/3退款中/4已退款/5已提现
+const payStateText = (state: unknown): string => {
+  const s = Number(state)
+  const map: Record<number, string> = { 0: t('待支付'), 1: t('已支付'), 3: t('退款中'), 4: t('已退款'), 5: t('已提现') }
+  return map[s] ?? t('未知')
+}
+const payStateTagType = (state: unknown): 'success' | 'warning' | 'info' | 'danger' => {
+  const s = Number(state)
+  const map: Record<number, 'success' | 'warning' | 'info' | 'danger'> = { 0: 'warning', 1: 'success', 3: 'warning', 4: 'info', 5: 'info' }
+  return map[s] ?? 'info'
+}
+
+// BUG-28修复: 请求序号守卫，防止慢响应覆盖新响应
+let requestSeq = 0
+
 const loadData = async () => {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
     const [listResult, statsResult] = await Promise.allSettled([
       adminApi.getPayments({ page: page.value, pageSize: pageSize.value }),
       adminApi.getPaymentStats(),
     ])
+    if (currentSeq !== requestSeq) return
     if (listResult.status === 'fulfilled') {
       tableData.value = Array.isArray(listResult.value.list) ? listResult.value.list : []
       total.value = listResult.value.total || 0
@@ -148,7 +166,9 @@ const loadData = async () => {
         monthTotal: Number(statsResult.value.monthTotal) || 0,
       })
     }
-  } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
+  } catch { ElMessage.error(t('加载失败')) } finally {
+    if (currentSeq === requestSeq) loading.value = false
+  }
 }
 
 const exportCsv = () => {
@@ -156,13 +176,13 @@ const exportCsv = () => {
     ElMessage.warning(t('暂无数据可导出'))
     return
   }
-  const header = ['订单号', '商品', '金额', '支付方式', '状态', '时间']
+  const header = ['订单号', '类型', '金额', '支付方式', '状态', '时间']
   const rows = tableData.value.map(row => [
-    row.orderNumber,
-    row.title,
+    row.orderNum,
+    row.orderType,
     Number(row.amount || 0).toFixed(2),
     row.payType,
-    row.state === 1 ? t('已支付') : t('待支付'),
+    payStateText(row.payState),
     row.createTime,
   ])
   const csv = [header, ...rows]

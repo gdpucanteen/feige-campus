@@ -61,6 +61,23 @@ describe('LruCache', () => {
     cache.clear()
     expect(cache.size).toBe(0)
   })
+
+  it('entries 应按插入顺序迭代全部条目', () => {
+    const cache = new LruCache<string, number>()
+    cache.set('a', 1)
+    cache.set('b', 2)
+    const result: Array<[string, number]> = []
+    for (const [k, v] of cache.entries()) result.push([k, v])
+    expect(result).toEqual([
+      ['a', 1],
+      ['b', 2],
+    ])
+  })
+
+  it('delete 不存在的 key 返回 false', () => {
+    const cache = new LruCache<string, number>()
+    expect(cache.delete('missing')).toBe(false)
+  })
 })
 
 describe('sleep', () => {

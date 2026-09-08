@@ -258,7 +258,11 @@ const auditText = (s: number) => ({ 0: t('待审核'), 1: t('已通过'), 2: t('
 // P1修复: 筛选/页大小变化时重置到第一页
 const handleFilter = () => { page.value = 1; loadData() }
 
+// BUG-28修复: 请求序号守卫，防止慢响应覆盖新响应
+let requestSeq = 0
+
 const loadData = async () => {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
     const res: TableRecord = await riderApi.list({
@@ -268,11 +272,14 @@ const loadData = async () => {
       auditState: filterAudit.value,
       isBanned: filterBanned.value,
     })
+    if (currentSeq !== requestSeq) return
     tableData.value = res.list || []
     total.value = res.total || 0
-  } catch (e) { ElMessage.error((e as Error)?.message || t('加载失败'))
+  } catch (e) {
+    if (currentSeq !== requestSeq) return
+    ElMessage.error((e as Error)?.message || t('加载失败'))
   } finally {
-    loading.value = false
+    if (currentSeq === requestSeq) loading.value = false
   }
 }
 
@@ -291,7 +298,10 @@ const handleBan = async (row: TableRecord) => {
     await riderApi.toggleBan(row.id)
     ElMessage.success(t('操作成功'))
     loadData()
-  } catch { // 用户取消封禁/解封操作，静默处理
+  } catch (e) {
+    // BUG-21修复: 只静默处理用户取消；接口真实失败（网络/权限/后端校验）必须提示，
+    // 否则封禁失败无任何反馈，对风控操作是危险的
+    if (e !== 'cancel') ElMessage.error((e as Error)?.message || t('操作失败'))
   }
 }
 

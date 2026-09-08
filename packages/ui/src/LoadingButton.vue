@@ -5,6 +5,7 @@
     :disabled="loading || disabled"
     @click="handleClick"
   >
+    <span v-if="icon && !loading" class="btn-icon">{{ icon }}</span>
     <span v-if="loading" class="btn-spinner" />
     <slot>{{ text }}</slot>
   </button>
@@ -17,6 +18,7 @@ const props = withDefaults(defineProps<LoadingButtonProps & { loading?: boolean 
   type: 'primary',
   size: 'default',
   text: '',
+  icon: '',
   loading: false,
   disabled: false,
 })

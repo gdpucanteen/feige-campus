@@ -13,6 +13,8 @@ vi.mock('element-plus', () => ({ ElMessage: { error } }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (value: string) => value }) }))
 vi.mock('@element-plus/icons-vue', () => ({ Refresh: { name: 'Refresh' } }))
 
+// BUG-24修复同步: 页面移除了借用 admin users 接口的假用量表格，
+// 仅保留 AI Token 汇总卡片 + 待后端补充按用户用量接口的提示
 describe('AI token page behavior', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -27,50 +29,24 @@ describe('AI token page behavior', () => {
     return wrapper
   }
 
-  it('loads token statistics and user usage rows', async () => {
+  it('loads token statistics without fake user usage table', async () => {
     const wrapper = await mountAi()
 
     expect(stats).toHaveBeenCalledOnce()
-    expect(users).toHaveBeenCalledWith({ page: 1, pageSize: 20 })
+    // BUG-24修复: 不再借用 /v1/admin/users 冒充 AI 用量明细
+    expect(users).not.toHaveBeenCalled()
     expect(wrapper.vm.stats.totalTokens).toBe(100)
-    expect(wrapper.vm.tableData).toHaveLength(1)
-    expect(wrapper.vm.total).toBe(1)
+    expect(wrapper.vm.stats.usedTokens).toBe(25)
+    expect(wrapper.element.childNodes.length).toBeGreaterThan(0)
     wrapper.unmount()
   })
 
-  it('keeps statistics when user list request fails', async () => {
-    users.mockRejectedValueOnce(new Error('users unavailable'))
-    const wrapper = await mountAi()
-
-    expect(wrapper.vm.stats.totalTokens).toBe(100)
-    expect(wrapper.vm.tableData).toEqual([])
-    expect(wrapper.vm.total).toBe(0)
-    expect(error).not.toHaveBeenCalled()
-    wrapper.unmount()
-  })
-
-  it('reports statistics request failure and resets page state', async () => {
+  it('reports statistics request failure and resets loading state', async () => {
     stats.mockRejectedValueOnce(new Error('stats unavailable'))
     const wrapper = await mountAi()
 
     expect(error).toHaveBeenCalledWith('加载失败')
-    expect(wrapper.vm.tableData).toEqual([])
     expect(wrapper.vm.loading).toBe(false)
-    expect(users).not.toHaveBeenCalled()
-    wrapper.unmount()
-  })
-
-  it('resets pagination before reloading', async () => {
-    const wrapper = await mountAi()
-    stats.mockClear()
-    users.mockClear()
-    wrapper.vm.page = 3
-
-    wrapper.vm.handleFilter()
-    await flushPromises()
-
-    expect(wrapper.vm.page).toBe(1)
-    expect(users).toHaveBeenCalledWith({ page: 1, pageSize: 20 })
     wrapper.unmount()
   })
 })

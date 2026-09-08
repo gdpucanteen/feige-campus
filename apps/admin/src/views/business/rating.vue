@@ -2,7 +2,7 @@
 import { ref, onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { ratingApi } from '@/api'
+import { ratingApi, getCurrentSchoolId } from '@/api'
 import type { TableRecord } from '@/api'
 import { useI18n } from 'vue-i18n'
 
@@ -24,31 +24,39 @@ const currentObjectId = ref('')
 
 const handleFilter = () => { page.value = 1; loadData() }
 
+// BUG-28修复: 请求序号守卫，防止慢响应覆盖新响应
+let requestSeq = 0
+
 async function loadData() {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
     // ADMIN-RATING-01修复: 使用服务端分页，不再全量加载
+    // BUG-14修复: 原硬编码 schoolId:0 与 JWT 校验冲突（学校管理员恒 403），改取当前登录学校
     const res = await ratingApi.objectList({
-      schoolId: 0,
+      schoolId: getCurrentSchoolId(),
       categoryId: categoryId.value,
       keyword: keyword.value || undefined,
       page: page.value,
       pageSize: pageSize.value,
     }) as unknown as { list?: TableRecord[]; total?: number } | null
 
+    if (currentSeq !== requestSeq) return
     tableData.value = Array.isArray(res?.list) ? res!.list : []
     total.value = (typeof res?.total === 'number' ? res!.total : tableData.value.length) || 0
   } catch {
+    if (currentSeq !== requestSeq) return
     ElMessage.error(t('加载失败'))
     tableData.value = []
   } finally {
-    loading.value = false
+    if (currentSeq === requestSeq) loading.value = false
   }
 }
 
 const loadCategories = async () => {
   try {
-    const res = await ratingApi.categoryList(0) as unknown
+    // BUG-14修复: 同上，schoolId 与 JWT 对齐
+    const res = await ratingApi.categoryList(getCurrentSchoolId()) as unknown
     categories.value = Array.isArray(res) ? res as TableRecord[] : []
   } catch {
     categories.value = []

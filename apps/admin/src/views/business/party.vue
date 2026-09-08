@@ -29,9 +29,9 @@
         @change="handleFilter"
       >
         <el-option :label="t('全部')" :value="-1" />
-        <el-option :label="t('进行中')" :value="0" />
-        <el-option :label="t('已结束')" :value="1" />
-        <el-option :label="t('已取消')" :value="2" />
+        <el-option :label="t('进行中')" :value="1" />
+        <el-option :label="t('已结束')" :value="2" />
+        <el-option :label="t('已取消')" :value="0" />
       </el-select>
     </div>
     <el-table
@@ -126,8 +126,13 @@ const total = ref(0)
 const keyword = ref('')
 const filterState = ref(-1)
 
-const stateText = (s: number) => ({ 0: t('进行中'), 1: t('已结束'), 2: t('已取消') }[s] || t('未知'))
-const stateTagType = (s: number) => ({ 0: 'success', 1: 'info', 2: 'danger' } as const)[s] || 'info'
+// BUG-7修复: 对齐后端 Party 状态定义 — 1=正常(进行中)/2=已结束/0=已取消
+// （PartyServiceImpl: 创建时 setStatus(1)，status=2 为"已结束"与 autoEndExpiredParties 一致）
+const stateText = (s: unknown) => {
+  const n = Number(s)
+  return ({ 0: t('已取消'), 1: t('进行中'), 2: t('已结束') } as Record<number, string>)[n] || t('未知')
+}
+const stateTagType = (s: unknown) => ({ 0: 'danger', 1: 'success', 2: 'info' } as const)[Number(s)] || 'info'
 
 // FE-PARTY-03修复: 前端过滤搜索关键词和状态
 const filteredData = computed(() => {
@@ -151,23 +156,36 @@ const handleFilter = () => {
   loadData()
 }
 
+// BUG-28修复: 请求序号守卫，防止慢响应覆盖新响应
+let requestSeq = 0
+
 const loadData = async () => {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
     const res: TableRecord = await partyApi.list({ page: page.value, pageSize: pageSize.value })
+    if (currentSeq !== requestSeq) return
     tableData.value = res.list || []
     total.value = res.total || 0
-  } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
+  } catch {
+    if (currentSeq !== requestSeq) return
+    ElMessage.error(t('加载失败'))
+  } finally {
+    if (currentSeq === requestSeq) loading.value = false
+  }
 }
 
+// 注意: 后端 updatePartyStatus 校验"操作者必须是组局创建者"（PartyServiceImpl），
+// 管理员关闭他人组局会 403。待主控处理: 后端增加管理端专用接口或 isAdmin 放行。
+// status=2 对齐后端"已结束"语义（原传 1 会被当作"恢复正常"）。
 const handleCancel = async (id: string) => {
   try {
     await ElMessageBox.confirm(t('确定关闭此组局吗？'), t('提示'), { type: 'warning' })
-    await partyApi.updateStatus(id, 1)
+    await partyApi.updateStatus(id, 2)
     ElMessage.success(t('已关闭'))
     loadData()
   } catch (e) {
-    if (e !== 'cancel') ElMessage.error(t('操作失败'))
+    if (e !== 'cancel') ElMessage.error((e as Error)?.message || t('操作失败'))
   }
 }
 

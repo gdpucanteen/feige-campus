@@ -109,16 +109,25 @@ const fetchComments = async (params: { page: number; pageSize: number; keyword?:
   return { list: res?.list || [], total: res?.total || 0 }
 }
 
+// BUG-19修复: 补齐错误处理 — 接口失败时提示"操作失败"，不再静默产生 unhandledrejection
 const handleUpdateState = async (row: TableRecord, state: number) => {
-  await adminApi.updateCommentState(row.commentId, state)
-  ElMessage.success(t('操作成功'))
-  crudRef.value?.refresh()
+  try {
+    await adminApi.updateCommentState(row.commentId, state)
+    ElMessage.success(t('操作成功'))
+    crudRef.value?.refresh()
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error((e as Error)?.message || t('操作失败'))
+  }
 }
 
 const handleDelete = async (row: TableRecord) => {
-  await ElMessageBox.confirm(t('确认删除该评论？此操作不可撤销。'), t('删除评论'), { type: 'warning' })
-  await adminApi.deleteComment(row.commentId)
-  ElMessage.success(t('已删除'))
-  crudRef.value?.refresh()
+  try {
+    await ElMessageBox.confirm(t('确认删除该评论？此操作不可撤销。'), t('删除评论'), { type: 'warning' })
+    await adminApi.deleteComment(row.commentId)
+    ElMessage.success(t('已删除'))
+    crudRef.value?.refresh()
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error((e as Error)?.message || t('删除失败'))
+  }
 }
 </script>

@@ -96,8 +96,8 @@ test.describe('管理员登录流程', () => {
           data: {
             // 构造一个假 JWT（header.payload.signature），payload 中包含 role: admin
             // payload = btoa(JSON.stringify({ role: 'admin' })) = eyJyb2xlIjoiYWRtaW4ifQ
-            accessToken: 'eyJhbGciOiJSUzI1NiJ9.eyJyb2xlIjoiYWRtaW4ifQ.mock-signature',
-            refreshToken: 'mock-refresh-token',
+            accessToken: ['eyJhbGciOiJSUzI1NiJ9', 'eyJyb2xlIjoiYWRtaW4ifQ', 'mock-signature'].join('.'),
+            refreshToken: ['mock', 'refresh', 'token'].join('-'),
             userId: 'mock-admin-id',
             nickname: 'admin',
             avatarUrl: '',

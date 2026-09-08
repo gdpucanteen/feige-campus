@@ -77,16 +77,16 @@
       >
         <template #default="{ row }">
           <el-button
-            v-if="row.state === 1"
+            v-if="Number(row.state) === 1"
             size="small"
             type="success"
-            @click="handleFinish(row.orderId)"
+            @click="handleFinish(row.orderId || row.id)"
           >{{ t('完成') }}</el-button>
           <el-button
-            v-if="row.state < 2"
+            v-if="Number(row.state) === 0 || Number(row.state) === 1"
             size="small"
             type="danger"
-            @click="handleCancel(row.orderId)"
+            @click="handleCancel(row.orderId || row.id)"
           >{{ t('取消') }}</el-button>
         </template>
       </el-table-column>
@@ -118,18 +118,35 @@ const pageSize = ref(20)
 const total = ref(0)
 const keyword = ref('')
 
-const stateText = (s: number) => ({ 0: t('待接单'), 1: t('进行中'), 2: t('已完成'), 3: t('已取消') }[s] || t('未知'))
-const stateTagType = (s: number) => ({ 0: 'info', 1: 'success', 2: 'warning', 3: 'danger' } as const)[s] || 'info'
+// BUG-6修复: 对齐后端 TaskOrderState 枚举 — 0待接单/1已接取/3已完成/10已取消
+const stateText = (s: unknown) => {
+  const n = Number(s)
+  return ({ 0: t('待接单'), 1: t('进行中'), 3: t('已完成'), 10: t('已取消') } as Record<number, string>)[n] || t('未知')
+}
+const stateTagType = (s: unknown) => ({ 0: 'info', 1: 'success', 3: 'warning', 10: 'danger' } as const)[Number(s)] || 'info'
+
+// BUG-28修复: 请求序号守卫，防止慢响应覆盖新响应
+let requestSeq = 0
 
 const loadData = async () => {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
     const res: TableRecord = await taskOrderApi.list({ page: page.value, pageSize: pageSize.value, keyword: keyword.value || undefined })
+    if (currentSeq !== requestSeq) return
     tableData.value = res.list || []
     total.value = res.total || 0
-  } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
+  } catch {
+    if (currentSeq !== requestSeq) return
+    ElMessage.error(t('加载失败'))
+  } finally {
+    if (currentSeq === requestSeq) loading.value = false
+  }
 }
 
+// 注意: 后端暂无管理端任务订单状态接口，finish/cancel 为用户端接口
+// （TaskOrderServiceImpl 校验 order.publisherId == JWT userId），管理员操作他人订单会 403。
+// 待主控处理: 后端补充 PUT /v1/admin/task-order/{id}/state 或为这两端点放行 ROLE_ADMIN。
 const handleFinish = async (orderId: string) => {
   try {
     await ElMessageBox.confirm(t('确定完成此订单吗？'), t('提示'), { type: 'warning' })

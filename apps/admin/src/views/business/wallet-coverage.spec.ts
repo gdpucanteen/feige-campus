@@ -50,14 +50,21 @@ describe('wallet management behavior', () => {
     wrapper.vm.tableData = [
       { userId: 'n0', changeType: 0 },
       { userId: 'n1', changeType: 1 },
+      { userId: 'n6', changeType: 6 },
+      { userId: 'n2', changeType: 2 },
       { userId: 'localized', changeType: '收入' },
       { userId: 'unknown', changeType: null },
     ]
+    // BUG-12修复: 对齐后端 WalletServiceImpl changeType 语义 —
+    // 1=接单收入/6=提现失败退回 为收入；0/2/3/4/未知 为支出侧
     wrapper.vm.searchChangeType = 'expense'
+    expect(wrapper.vm.filteredData.map((row: { userId: string }) => row.userId)).toEqual(['n0', 'n2', 'unknown'])
 
-    expect(wrapper.vm.filteredData.map((row: { userId: string }) => row.userId)).toEqual(['unknown'])
+    wrapper.vm.searchChangeType = 'income'
+    expect(wrapper.vm.filteredData.map((row: { userId: string }) => row.userId)).toEqual(['n1', 'n6', 'localized'])
+
     wrapper.vm.searchChangeType = ''
-    expect(wrapper.vm.filteredData).toHaveLength(4)
+    expect(wrapper.vm.filteredData).toHaveLength(6)
     wrapper.unmount()
   })
 

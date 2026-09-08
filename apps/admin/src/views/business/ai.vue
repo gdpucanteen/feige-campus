@@ -30,26 +30,16 @@
         </el-card>
       </el-col>
     </el-row>
-    <el-table v-loading="loading" :data="tableData" stripe border>
-      <el-table-column prop="userId" :label="t('用户ID')" width="140" show-overflow-tooltip />
-      <el-table-column prop="nickname" :label="t('昵称')" min-width="140" show-overflow-tooltip />
-      <el-table-column prop="totalTokens" :label="t('总额')" width="100" />
-      <el-table-column prop="usedTokens" :label="t('已用')" width="100" />
-      <el-table-column prop="remainingTokens" :label="t('剩余')" width="100" />
-      <el-table-column prop="callCount" :label="t('调用次数')" width="100" />
-      <el-table-column prop="updateTime" :label="t('更新时间')" width="180" show-overflow-tooltip />
-    </el-table>
-    <el-pagination
-      v-model:current-page="page"
-      v-model:page-size="pageSize"
-      :total="total"
-      :page-sizes="[10, 20, 50]"
-      layout="total, sizes, prev, pager, next"
-      style="margin-top: 16px; justify-content: flex-end"
-      @size-change="handleFilter"
-      @current-change="loadData"
-    />
-    <el-empty v-if="!loading && tableData.length === 0" :description="t('暂无AI使用记录')" />
+    <!-- BUG-24修复: 原表格借用 /v1/admin/users（User 实体）冒充 AI 用量明细，
+         totalTokens/usedTokens 等字段在 User 中不存在，整表恒空且表头误导。
+         后端仅有汇总接口 GET /v1/admin/ai-token/stats，无按用户统计接口，
+         已移除假表格，仅保留汇总卡片。
+         待主控处理: 后端补充按用户 AI 用量分页接口（如 GET /v1/admin/ai-token/usage）。 -->
+    <el-alert type="warning" :closable="false">
+      <template #title>
+        {{ t('按用户的 AI 用量明细需要后端补充统计接口，当前仅展示系统级汇总数据。') }}
+      </template>
+    </el-alert>
   </div>
 </template>
 
@@ -63,36 +53,23 @@ import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const loading = ref(false)
-const tableData = ref<TableRecord[]>([])
 const stats = ref<TableRecord>({})
-const page = ref(1)
-const pageSize = ref(20)
-const total = ref(0)
 
-// P1修复: 筛选/页大小变化时重置到第一页
-const handleFilter = () => { page.value = 1; loadData() }
+// BUG-28修复: 请求序号守卫，防止慢响应覆盖新响应
+let requestSeq = 0
 
 const loadData = async () => {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
-    const [statsRes] = await Promise.all([
-      adminApi.getAITokenStats(),
-    ])
+    const statsRes = await adminApi.getAITokenStats()
+    if (currentSeq !== requestSeq) return
     stats.value = statsRes as TableRecord
-    // AI Token 统计接口返回汇总数据，列表暂用 admin users 接口展示
-    try {
-      const usersRes = await adminApi.getUsers({ page: page.value, pageSize: pageSize.value }) as TableRecord
-      tableData.value = (usersRes as TableRecord)?.list || []
-      total.value = (usersRes as TableRecord)?.total || tableData.value.length
-    } catch {
-      tableData.value = []
-      total.value = 0
-    }
   } catch {
+    if (currentSeq !== requestSeq) return
     ElMessage.error(t('加载失败'))
-    tableData.value = []
   } finally {
-    loading.value = false
+    if (currentSeq === requestSeq) loading.value = false
   }
 }
 

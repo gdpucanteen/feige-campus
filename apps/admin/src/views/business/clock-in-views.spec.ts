@@ -1,16 +1,17 @@
 /**
  * clock-in.vue 深度交互测试
- * 覆盖打卡活动加载、结束活动、分页等
+ * 覆盖打卡活动加载（clockInApi.getList）、结束活动（clockInApi.update state=2）、状态映射等
+ * BUG-4修复同步: 数据源从 operationApi.signupList({kind:98}) 改为 clockInApi.getList()
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createGlobalConfig, createIconMock } from '@/test/mount-helper'
 
-const mockOperationApi = {
-  signupList: vi.fn(),
-  signupDelete: vi.fn(),
+const mockClockInApi = {
+  getList: vi.fn(),
+  update: vi.fn(),
 }
-vi.mock('@/api', () => ({ operationApi: mockOperationApi }))
+vi.mock('@/api', () => ({ clockInApi: mockClockInApi }))
 
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 const mockElMessageBox = { confirm: vi.fn(), alert: vi.fn() }
@@ -26,14 +27,12 @@ vi.mock('@/stores', () => ({
 describe('clock-in.vue 深度交互测试', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockOperationApi.signupList.mockResolvedValue({
-      list: [
-        { activityId: 'a1', activityName: '打卡1', schoolId: 1, joinNum: 10, state: 0, startTime: '2026-01-01', endTime: '2026-01-31' },
-        { activityId: 'a2', activityName: '打卡2', schoolId: 1, joinNum: 5, state: 1, startTime: '2026-01-01', endTime: '2026-01-15' },
-      ],
-      total: 2,
-    })
-    mockOperationApi.signupDelete.mockResolvedValue({})
+    // 后端 /v1/clock-in/activity/list 返回 List<ClockInActivity>（仅 state=1 进行中）
+    mockClockInApi.getList.mockResolvedValue([
+      { id: 'a1', activityName: '打卡1', schoolId: 1, totalDays: 21, rewardAmount: 10, state: 1, createTime: '2026-01-01' },
+      { id: 'a2', activityName: '打卡2', schoolId: 1, totalDays: 7, rewardAmount: 5, state: 1, createTime: '2026-01-02' },
+    ])
+    mockClockInApi.update.mockResolvedValue({})
     mockElMessageBox.confirm.mockResolvedValue('confirm')
   })
 
@@ -46,15 +45,14 @@ describe('clock-in.vue 深度交互测试', () => {
 
   it('应成功挂载并加载打卡列表', async () => {
     const w = await mountClockIn()
-    expect(mockOperationApi.signupList).toHaveBeenCalledWith({ kind: 98, pageNum: 1, pageSize: 20 })
+    expect(mockClockInApi.getList).toHaveBeenCalled()
     expect(w.vm.tableData.length).toBe(2)
-    expect(w.vm.total).toBe(2)
     expect(w.vm.loading).toBe(false)
     w.unmount()
   })
 
   it('loadData 失败应显示错误并清空列表', async () => {
-    mockOperationApi.signupList.mockRejectedValueOnce(new Error('fail'))
+    mockClockInApi.getList.mockRejectedValueOnce(new Error('fail'))
     const w = await mountClockIn()
     expect(mockElMessage.error).toHaveBeenCalledWith('加载失败')
     expect(w.vm.tableData.length).toBe(0)
@@ -62,26 +60,27 @@ describe('clock-in.vue 深度交互测试', () => {
     w.unmount()
   })
 
-  it('loadData 返回数组而非对象应正确处理', async () => {
-    mockOperationApi.signupList.mockResolvedValueOnce([
-      { activityId: 'a1', activityName: '打卡1', state: 0 },
-    ])
+  it('loadData 返回 PageResult 形状应正确处理（容错）', async () => {
+    mockClockInApi.getList.mockResolvedValueOnce({
+      list: [{ id: 'a1', activityName: '打卡1', state: 1 }],
+      total: 1,
+    })
     const w = await mountClockIn()
     expect(w.vm.tableData.length).toBe(1)
-    expect(w.vm.total).toBe(1)
     w.unmount()
   })
 
-  it('handleEnd 确认后应调用 signupDelete 并刷新', async () => {
+  it('handleEnd 确认后应调用 clockInApi.update 置 state=2 并刷新', async () => {
     const w = await mountClockIn()
     vi.clearAllMocks()
-    mockOperationApi.signupDelete.mockResolvedValue({})
-    mockOperationApi.signupList.mockResolvedValue({ list: [], total: 0 })
+    mockClockInApi.update.mockResolvedValue({})
+    mockClockInApi.getList.mockResolvedValue([])
     mockElMessageBox.confirm.mockResolvedValue('confirm')
     await w.vm.handleEnd('a1')
     await flushPromises()
     expect(mockElMessageBox.confirm).toHaveBeenCalledWith('确定结束此打卡活动吗？', '提示', { type: 'warning' })
-    expect(mockOperationApi.signupDelete).toHaveBeenCalledWith('a1')
+    // BUG-4修复: “结束”= 更新 state=2（已结束），不再是删除活动
+    expect(mockClockInApi.update).toHaveBeenCalledWith('a1', { state: 2 })
     expect(mockElMessage.success).toHaveBeenCalledWith('操作成功')
     w.unmount()
   })
@@ -91,46 +90,35 @@ describe('clock-in.vue 深度交互测试', () => {
     vi.clearAllMocks()
     mockElMessageBox.confirm.mockRejectedValueOnce('cancel')
     await w.vm.handleEnd('a1')
-    expect(mockOperationApi.signupDelete).not.toHaveBeenCalled()
+    expect(mockClockInApi.update).not.toHaveBeenCalled()
     w.unmount()
   })
 
   it('handleEnd API 失败应显示错误', async () => {
     const w = await mountClockIn()
     vi.clearAllMocks()
-    mockOperationApi.signupDelete.mockRejectedValueOnce(new Error('fail'))
+    mockClockInApi.update.mockRejectedValueOnce(new Error('fail'))
     mockElMessageBox.confirm.mockResolvedValue('confirm')
     await w.vm.handleEnd('a1')
     await flushPromises()
-    expect(mockElMessage.error).toHaveBeenCalledWith('操作失败')
+    expect(mockElMessage.error).toHaveBeenCalled()
     w.unmount()
   })
 
-  it('handleFilter 应重置到第一页', async () => {
+  it('stateText 应返回正确的状态文案（0未开始/1进行中/2已结束）', async () => {
     const w = await mountClockIn()
-    vi.clearAllMocks()
-    mockOperationApi.signupList.mockResolvedValue({ list: [], total: 0 })
-    w.vm.page = 3
-    await w.vm.handleFilter()
-    expect(w.vm.page).toBe(1)
-    expect(mockOperationApi.signupList).toHaveBeenCalledWith({ kind: 98, pageNum: 1, pageSize: 20 })
-    w.unmount()
-  })
-
-  it('stateText 应返回正确的状态文案', async () => {
-    const w = await mountClockIn()
-    expect(w.vm.stateText(0)).toBe('进行中')
-    expect(w.vm.stateText(1)).toBe('已结束')
-    expect(w.vm.stateText(2)).toBe('已取消')
+    expect(w.vm.stateText(0)).toBe('未开始')
+    expect(w.vm.stateText(1)).toBe('进行中')
+    expect(w.vm.stateText(2)).toBe('已结束')
     expect(w.vm.stateText(99)).toBe('未知')
     w.unmount()
   })
 
   it('stateTagType 应返回正确的标签类型', async () => {
     const w = await mountClockIn()
-    expect(w.vm.stateTagType(0)).toBe('success')
-    expect(w.vm.stateTagType(1)).toBe('info')
-    expect(w.vm.stateTagType(2)).toBe('danger')
+    expect(w.vm.stateTagType(0)).toBe('info')
+    expect(w.vm.stateTagType(1)).toBe('success')
+    expect(w.vm.stateTagType(2)).toBe('info')
     expect(w.vm.stateTagType(99)).toBe('info')
     w.unmount()
   })

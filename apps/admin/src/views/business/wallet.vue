@@ -28,11 +28,14 @@
     </el-form>
     <el-table v-loading="loading" :data="filteredData" stripe border>
       <el-table-column prop="userId" :label="t('用户ID')" width="140" show-overflow-tooltip />
-      <el-table-column prop="nickName" :label="t('昵称')" min-width="140" show-overflow-tooltip />
-      <el-table-column prop="changeType" :label="t('变动类型')" width="100">
+      <!-- BUG-27修复: RiderBalanceRecord 无 nickName 字段，回退显示 userId -->
+      <el-table-column :label="t('昵称')" min-width="140" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.nickName || row.userId || '-' }}</template>
+      </el-table-column>
+      <el-table-column prop="changeType" :label="t('变动类型')" width="120">
         <template #default="{ row }">
-          <el-tag :type="isIncome(row.changeType) ? 'success' : 'warning'">
-            {{ isIncome(row.changeType) ? t('收入') : t('支出') }}
+          <el-tag :type="isIncome(row.changeType) ? 'success' : 'warning'" size="small">
+            {{ changeTypeText(row.changeType) }}
           </el-tag>
         </template>
       </el-table-column>
@@ -86,30 +89,45 @@ const filteredData = computed(() => {
 const handleFilter = () => { page.value = 1; loadData() }
 
 // ADMIN-WALLET-02修复: 安全的变动类型判断，处理数字和字符串两种格式
+// BUG-12修复: 对齐后端 WalletServiceImpl 写死的 changeType 语义（与 rider.vue 保持一致）:
+//   1=接单/充值入账(收入)  2=提现/二手放款(支出为主)  3=退款扣除(支出)
+//   4=管理员调整  6=提现失败退回(收入)
+// 原 `changeType >= 0` 恒为 true，导致所有流水都显示"收入"、支出筛选永远为空
 const isIncome = (changeType: unknown): boolean => {
-  if (typeof changeType === 'number') return changeType >= 0
+  if (typeof changeType === 'number') return changeType === 1 || changeType === 6
   if (typeof changeType === 'string') {
     const lower = changeType.toLowerCase()
-    return lower === 'income' || lower === '收入' || lower === '0'
+    return lower === 'income' || lower === '收入' || lower === '1' || lower === '6'
   }
   return false
 }
+const changeTypeText = (changeType: unknown): string => {
+  const n = Number(changeType)
+  const map: Record<number, string> = { 1: t('接单收入'), 2: t('提现'), 3: t('退款扣除'), 4: t('管理员调整'), 6: t('提现失败退回') }
+  return map[n] ?? (typeof changeType === 'string' ? changeType : t('未知'))
+}
+
+// BUG-28修复: 请求序号守卫，防止慢响应覆盖新响应
+let requestSeq = 0
 
 const loadData = async () => {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
     // ADMIN-WALLET-01修复: 添加类型校验，防止返回 null 或非预期格式
     // P2-9: 搜索时传 targetUserId 到后端
     const targetUserId = searchUserId.value.trim() || undefined
     const res = await walletApi.records(page.value, pageSize.value, targetUserId) as unknown
+    if (currentSeq !== requestSeq) return
     const record = (res && typeof res === 'object' && 'list' in res) ? res as TableRecord : null
     tableData.value = Array.isArray(record?.list) ? record!.list : []
     total.value = (typeof record?.total === 'number' ? record!.total : tableData.value.length) || 0
   } catch {
+    if (currentSeq !== requestSeq) return
     ElMessage.error(t('加载失败'))
     tableData.value = []
   } finally {
-    loading.value = false
+    if (currentSeq === requestSeq) loading.value = false
   }
 }
 

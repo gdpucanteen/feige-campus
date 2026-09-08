@@ -11,7 +11,9 @@ const mockRatingApi = {
   categoryList: vi.fn(),
   scoreList: vi.fn(),
 }
-vi.mock('@/api', () => ({ ratingApi: mockRatingApi }))
+// BUG-14修复同步: 前端改用 getCurrentSchoolId()（JWT 对齐），不再硬编码 schoolId:0
+const mockGetCurrentSchoolId = vi.fn(() => 1)
+vi.mock('@/api', () => ({ ratingApi: mockRatingApi, getCurrentSchoolId: mockGetCurrentSchoolId }))
 
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 const mockElMessageBox = { confirm: vi.fn(), alert: vi.fn() }
@@ -55,9 +57,9 @@ describe('rating.vue 深度交互测试', () => {
 
   it('应成功挂载并加载分类和评分列表', async () => {
     const w = await mountRating()
-    expect(mockRatingApi.categoryList).toHaveBeenCalledWith(0)
+    expect(mockRatingApi.categoryList).toHaveBeenCalledWith(1)
     expect(mockRatingApi.objectList).toHaveBeenCalledWith({
-      schoolId: 0, categoryId: undefined, keyword: undefined, page: 1, pageSize: 20,
+      schoolId: 1, categoryId: undefined, keyword: undefined, page: 1, pageSize: 20,
     })
     expect(w.vm.categories.length).toBe(2)
     expect(w.vm.tableData.length).toBe(2)
@@ -108,7 +110,7 @@ describe('rating.vue 深度交互测试', () => {
     await w.vm.handleFilter()
     expect(w.vm.page).toBe(1)
     expect(mockRatingApi.objectList).toHaveBeenCalledWith({
-      schoolId: 0, categoryId: 2, keyword: '测试', page: 1, pageSize: 20,
+      schoolId: 1, categoryId: 2, keyword: '测试', page: 1, pageSize: 20,
     })
     w.unmount()
   })

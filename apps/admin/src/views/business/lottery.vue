@@ -32,11 +32,14 @@
       @current-change="loadData"
     />
     <el-empty v-if="!loading && tableData.length === 0" :description="t('暂无抽奖活动')" />
-    <el-dialog v-model="prizeDialog" :title="t('中奖名单')" width="560px">
+    <el-dialog v-model="prizeDialog" :title="t('奖项列表')" width="560px">
       <el-table :data="pagedPrizeList" border>
-        <el-table-column prop="prizeName" :label="t('奖项')" width="120" />
-        <el-table-column prop="winnerName" :label="t('中奖者')" min-width="120" />
-        <el-table-column prop="winTime" :label="t('中奖时间')" width="180" />
+        <!-- BUG-26修复: GET /v1/lottery/prizes 返回 LotteryPrize 实体，
+             无 winnerName/winTime 字段，改为奖项维度展示 -->
+        <el-table-column prop="prizeName" :label="t('奖项')" width="140" />
+        <el-table-column prop="prizeLevel" :label="t('奖项等级')" width="100" />
+        <el-table-column prop="currentWinnerCount" :label="t('已中奖人数')" width="110" />
+        <el-table-column prop="winnerCount" :label="t('中奖名额')" width="100" />
       </el-table>
       <el-pagination
         v-if="prizeTotal > prizePageSize"
@@ -81,19 +84,25 @@ const handleFilter = () => {
   loadData()
 }
 
+// BUG-28修复: 请求序号守卫，防止慢响应覆盖新响应
+let requestSeq = 0
+
 const loadData = async () => {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
     const res = await lotteryApi.adminList({ page: page.value, pageSize: pageSize.value })
+    if (currentSeq !== requestSeq) return
     const result = res as unknown as { list?: TableRecord[]; total?: number }
     tableData.value = result?.list || []
     total.value = result?.total || 0
   } catch {
+    if (currentSeq !== requestSeq) return
     ElMessage.error(t('加载失败'))
     tableData.value = []
     total.value = 0
   } finally {
-    loading.value = false
+    if (currentSeq === requestSeq) loading.value = false
   }
 }
 

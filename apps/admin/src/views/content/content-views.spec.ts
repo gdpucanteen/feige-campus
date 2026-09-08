@@ -92,8 +92,8 @@ describe('Content > index.vue 测试', () => {
     const vm = w.vm as unknown as { stateType: (s: number) => string }
     expect(vm.stateType(0)).toBe('success')
     expect(vm.stateType(1)).toBe('warning')
-    expect(vm.stateType(2)).toBe('danger')
-    expect(vm.stateType(3)).toBe('info')
+    expect(vm.stateType(2)).toBe('warning')
+    expect(vm.stateType(3)).toBe('danger')
     w.unmount()
   })
 
@@ -104,8 +104,8 @@ describe('Content > index.vue 测试', () => {
     const vm = w.vm as unknown as { stateText: (s: number) => string }
     expect(vm.stateText(0)).toBe('正常')
     expect(vm.stateText(1)).toBe('折叠')
-    expect(vm.stateText(2)).toBe('下架')
-    expect(vm.stateText(3)).toBe('待审')
+    expect(vm.stateText(2)).toBe('待审核')
+    expect(vm.stateText(3)).toBe('已下架')
     w.unmount()
   })
 

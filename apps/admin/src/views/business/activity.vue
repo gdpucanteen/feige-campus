@@ -52,7 +52,11 @@ const kindTagType = (kind: unknown): 'success' | 'warning' | 'info' => {
 // P1修复: 筛选/页大小变化时重置到第一页
 const handleFilter = () => { page.value = 1; loadData() }
 
+// BUG-28修复: 请求序号守卫，防止慢响应覆盖新响应
+let requestSeq = 0
+
 const loadData = async () => {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
     const res = await activityApi.adminList({
@@ -60,20 +64,23 @@ const loadData = async () => {
       page: page.value,
       pageSize: pageSize.value,
     }) as TableRecord
+    if (currentSeq !== requestSeq) return
     const data = res as TableRecord
-    tableData.value = data?.list || (Array.isArray(res) ? res as TableRecord[] : [])
+    tableData.value = data?.list || data?.records || (Array.isArray(res) ? res as TableRecord[] : [])
     total.value = data?.total || tableData.value.length
   } catch {
+    if (currentSeq !== requestSeq) return
     ElMessage.error(t('加载失败'))
     tableData.value = []
   } finally {
-    loading.value = false
+    if (currentSeq === requestSeq) loading.value = false
   }
 }
 
 const viewDetail = async (row: TableRecord) => {
   try {
-    const res = await activityApi.detail(row.activityId) as TableRecord
+    // BUG-2修复: 主键字段是 id（SignUpActivity 实体），不是 activityId
+    const res = await activityApi.detail(row.id) as TableRecord
     detailData.value = res || row
     detailDialog.value = true
   } catch {
@@ -84,9 +91,10 @@ const viewDetail = async (row: TableRecord) => {
 
 const viewParticipants = async (row: TableRecord) => {
   try {
+    // BUG-2修复: 用 row.id 请求；返回 SignUpInfoVO（name/maskedPhone/state/createTime）
     // ADMIN-ACTIVITY-01修复: 后端可能不支持分页，前端做分页
-    const res = await activityApi.getParticipants(row.activityId, { page: 1, pageSize: 100 }) as TableRecord
-    participantList.value = (res?.list || (Array.isArray(res) ? res : [])) as TableRecord[]
+    const res = await activityApi.getParticipants(row.id, { page: 1, pageSize: 100 }) as TableRecord
+    participantList.value = (res?.list || res?.records || (Array.isArray(res) ? res : [])) as TableRecord[]
     participantPage.value = 1 // ADMIN-ACTIVITY-01修复: 重置到第一页
     participantDialog.value = true
   } catch {
@@ -96,17 +104,14 @@ const viewParticipants = async (row: TableRecord) => {
   }
 }
 
-const handleCancel = async (activityId: string) => {
+const handleDelete = async (activityId: string) => {
   try {
-    await ElMessageBox.confirm(t('确定取消此活动吗？取消后不可恢复。'), t('提示'), { type: 'warning' })
-    // 调用管理端取消活动接口
+    // BUG-2修复: 后端无"取消活动"接口，activityApi.cancel 实际是 DELETE 删除接口，
+    // 按钮语义改为"删除"，避免误导管理员以为只是取消
+    await ElMessageBox.confirm(t('确定删除此活动吗？删除后不可恢复。'), t('提示'), { type: 'warning' })
+    // 调用管理端删除活动接口
     await activityApi.cancel(activityId)
-    ElMessage.success(t('活动已取消'))
-    // ADMIN-ACTIVITY-03修复: 乐观更新，立即将行状态改为已取消(2)，避免等待 loadData 延迟
-    const targetRow = tableData.value.find((r: TableRecord) => r.activityId === activityId)
-    if (targetRow) {
-      targetRow.state = 2
-    }
+    ElMessage.success(t('删除成功'))
     loadData()
   } catch (e) {
     if (e !== 'cancel') ElMessage.error(t('操作失败'))
@@ -138,18 +143,21 @@ onMounted(loadData)
     </div>
 
     <el-table v-loading="loading" :data="tableData" stripe border>
-      <el-table-column prop="activityId" :label="t('活动ID')" width="140" show-overflow-tooltip />
-      <el-table-column prop="activityName" :label="t('活动名称')" min-width="180" show-overflow-tooltip />
-      <el-table-column prop="ownerName" :label="t('主办方')" width="120" show-overflow-tooltip />
+      <!-- BUG-2修复: 列绑定对齐 SignUpActivity 实体（id/title/ownerId/currentCount/quota/deadline） -->
+      <el-table-column prop="id" :label="t('活动ID')" width="140" show-overflow-tooltip />
+      <el-table-column prop="title" :label="t('活动名称')" min-width="180" show-overflow-tooltip />
+      <el-table-column prop="ownerId" :label="t('发起人')" width="140" show-overflow-tooltip />
       <el-table-column prop="kind" :label="t('类型')" width="100">
         <template #default="{ row }">
           <el-tag :type="kindTagType(row.kind)">{{ kindText(row.kind) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="joinNum" :label="t('报名人数')" width="100" />
-      <el-table-column prop="maxNum" :label="t('人数上限')" width="100" />
-      <el-table-column prop="startTime" :label="t('开始时间')" width="170" show-overflow-tooltip />
-      <el-table-column prop="endTime" :label="t('结束时间')" width="170" show-overflow-tooltip />
+      <el-table-column prop="currentCount" :label="t('报名人数')" width="100" />
+      <el-table-column prop="quota" :label="t('人数上限')" width="100">
+        <template #default="{ row }">{{ Number(row.quota) > 0 ? row.quota : t('不限') }}</template>
+      </el-table-column>
+      <el-table-column prop="deadline" :label="t('报名截止')" width="170" show-overflow-tooltip />
+      <el-table-column prop="createTime" :label="t('创建时间')" width="170" show-overflow-tooltip />
       <el-table-column prop="state" :label="t('状态')" width="100">
         <template #default="{ row }">
           <el-tag :type="stateTagType(row.state)">{{ stateText(row.state) }}</el-tag>
@@ -160,11 +168,10 @@ onMounted(loadData)
           <el-button size="small" @click="viewDetail(row)">{{ t('详情') }}</el-button>
           <el-button size="small" type="warning" @click="viewParticipants(row)">{{ t('参与者') }}</el-button>
           <el-button
-            v-if="row.state === 0"
             size="small"
             type="danger"
-            @click="handleCancel(row.activityId)"
-          >{{ t('取消') }}</el-button>
+            @click="handleDelete(row.id)"
+          >{{ t('删除') }}</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -184,30 +191,31 @@ onMounted(loadData)
     <!-- 活动详情对话框 -->
     <el-dialog v-model="detailDialog" :title="t('活动详情')" width="600px">
       <el-descriptions :column="2" border>
-        <el-descriptions-item :label="t('活动ID')">{{ detailData.activityId }}</el-descriptions-item>
-        <el-descriptions-item :label="t('活动名称')">{{ detailData.activityName }}</el-descriptions-item>
-        <el-descriptions-item :label="t('主办方')">{{ detailData.ownerName }}</el-descriptions-item>
+        <el-descriptions-item :label="t('活动ID')">{{ detailData.id }}</el-descriptions-item>
+        <el-descriptions-item :label="t('活动名称')">{{ detailData.title }}</el-descriptions-item>
+        <el-descriptions-item :label="t('发起人')">{{ detailData.ownerId }}</el-descriptions-item>
         <el-descriptions-item :label="t('类型')">{{ kindText(detailData.kind) }}</el-descriptions-item>
-        <el-descriptions-item :label="t('开始时间')">{{ detailData.startTime }}</el-descriptions-item>
-        <el-descriptions-item :label="t('结束时间')">{{ detailData.endTime }}</el-descriptions-item>
-        <el-descriptions-item :label="t('地点')">{{ detailData.location || t('无') }}</el-descriptions-item>
-        <el-descriptions-item :label="t('人数上限')">{{ detailData.maxNum || t('不限') }}</el-descriptions-item>
-        <el-descriptions-item :label="t('已报名')">{{ detailData.joinNum }}</el-descriptions-item>
+        <el-descriptions-item :label="t('报名截止')">{{ detailData.deadline || t('无') }}</el-descriptions-item>
+        <el-descriptions-item :label="t('创建时间')">{{ detailData.createTime }}</el-descriptions-item>
+        <el-descriptions-item :label="t('人数上限')">{{ Number(detailData.quota) > 0 ? detailData.quota : t('不限') }}</el-descriptions-item>
+        <el-descriptions-item :label="t('已报名')">{{ detailData.currentCount }}</el-descriptions-item>
         <el-descriptions-item :label="t('状态')">{{ stateText(detailData.state) }}</el-descriptions-item>
-        <el-descriptions-item :label="t('活动描述')" :span="2">{{ detailData.activityDesc || t('无描述') }}</el-descriptions-item>
+        <el-descriptions-item :label="t('仅校友')">{{ Number(detailData.alumniOnly) === 1 ? t('是') : t('否') }}</el-descriptions-item>
+        <el-descriptions-item :label="t('活动描述')" :span="2">{{ detailData.content || t('无描述') }}</el-descriptions-item>
       </el-descriptions>
     </el-dialog>
 
     <!-- 参与者列表对话框 -->
     <el-dialog v-model="participantDialog" :title="t('参与者列表')" width="600px">
       <el-table :data="pagedParticipantList" stripe border>
+        <!-- BUG-2修复: 对齐 SignUpInfoVO 字段 name/maskedPhone/createTime/state -->
         <el-table-column prop="name" :label="t('姓名')" width="120" />
-        <el-table-column prop="phone" :label="t('手机号')" width="140" show-overflow-tooltip />
-        <el-table-column prop="signupTime" :label="t('报名时间')" min-width="160" />
-        <el-table-column prop="state" :label="t('签到状态')" width="100">
+        <el-table-column prop="maskedPhone" :label="t('手机号')" width="140" show-overflow-tooltip />
+        <el-table-column prop="createTime" :label="t('报名时间')" min-width="160" />
+        <el-table-column prop="state" :label="t('状态')" width="100">
           <template #default="{ row }">
-            <el-tag :type="row.checkInState === 1 ? 'success' : 'info'">
-              {{ row.checkInState === 1 ? t('已签到') : t('未签到') }}
+            <el-tag :type="Number(row.state) === 1 ? 'success' : 'info'">
+              {{ Number(row.state) === 1 ? t('已通过') : t('已报名') }}
             </el-tag>
           </template>
         </el-table-column>
@@ -225,7 +233,7 @@ onMounted(loadData)
       />
     </el-dialog>
   </div>
-</template>
+</template>
 
 <style scoped>
 .page-header {

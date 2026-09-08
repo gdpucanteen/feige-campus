@@ -55,17 +55,23 @@ const handleFilter = () => {
   loadData()
 }
 
+// BUG-28修复: 请求序号守卫，防止慢响应覆盖新响应
+let requestSeq = 0
+
 const loadData = async () => {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
     const res = await blockApi.list({ page: page.value, pageSize: pageSize.value }) as TableRecord
+    if (currentSeq !== requestSeq) return
     tableData.value = res?.list || []
     total.value = res?.total || tableData.value.length
   } catch {
+    if (currentSeq !== requestSeq) return
     ElMessage.error(t('加载失败'))
     tableData.value = []
   } finally {
-    loading.value = false
+    if (currentSeq === requestSeq) loading.value = false
   }
 }
 

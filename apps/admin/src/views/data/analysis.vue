@@ -131,19 +131,25 @@ const trend = reactive<{ dates: string[]; posts: number[]; comments: number[]; n
   dates: [], posts: [], comments: [], newUsers: [],
 })
 
+// BUG-28修复: 请求序号守卫，防止快速切换天数时慢响应覆盖新响应
+let requestSeq = 0
+
 const loadData = async () => {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
     const [statsData, trendData] = await Promise.all([
       adminApi.getDashboardStats(),
       adminApi.getDashboardTrend(days.value),
     ])
+    if (currentSeq !== requestSeq) return
     Object.assign(stats, statsData)
     Object.assign(trend, trendData)
   } catch {
+    if (currentSeq !== requestSeq) return
     ElMessage.error(t('数据加载失败'))
   } finally {
-    loading.value = false
+    if (currentSeq === requestSeq) loading.value = false
   }
 }
 

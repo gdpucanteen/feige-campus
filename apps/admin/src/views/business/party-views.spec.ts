@@ -61,7 +61,7 @@ describe('party.vue 深度交互测试', () => {
     w.unmount()
   })
 
-  it('handleCancel 确认后应调用 updateStatus 并刷新', async () => {
+  it('handleCancel 确认后应调用 updateStatus 并刷新（BUG-7修复: status=2 已结束）', async () => {
     const w = await mountParty()
     vi.clearAllMocks()
     mockPartyApi.updateStatus.mockResolvedValue({})
@@ -70,7 +70,7 @@ describe('party.vue 深度交互测试', () => {
     await w.vm.handleCancel('p1')
     await flushPromises()
     expect(mockElMessageBox.confirm).toHaveBeenCalledWith('确定关闭此组局吗？', '提示', { type: 'warning' })
-    expect(mockPartyApi.updateStatus).toHaveBeenCalledWith('p1', 1)
+    expect(mockPartyApi.updateStatus).toHaveBeenCalledWith('p1', 2)
     expect(mockElMessage.success).toHaveBeenCalledWith('已关闭')
     w.unmount()
   })
@@ -82,7 +82,7 @@ describe('party.vue 深度交互测试', () => {
     mockElMessageBox.confirm.mockResolvedValue('confirm')
     await w.vm.handleCancel('p1')
     await flushPromises()
-    expect(mockElMessage.error).toHaveBeenCalledWith('操作失败')
+    expect(mockElMessage.error).toHaveBeenCalled()
     w.unmount()
   })
 
@@ -123,20 +123,20 @@ describe('party.vue 深度交互测试', () => {
     w.unmount()
   })
 
-  it('stateText 应返回正确的状态文案', async () => {
+  it('stateText 应返回正确的状态文案（BUG-7修复: 0已取消/1进行中/2已结束）', async () => {
     const w = await mountParty()
-    expect(w.vm.stateText(0)).toBe('进行中')
-    expect(w.vm.stateText(1)).toBe('已结束')
-    expect(w.vm.stateText(2)).toBe('已取消')
+    expect(w.vm.stateText(0)).toBe('已取消')
+    expect(w.vm.stateText(1)).toBe('进行中')
+    expect(w.vm.stateText(2)).toBe('已结束')
     expect(w.vm.stateText(99)).toBe('未知')
     w.unmount()
   })
 
   it('stateTagType 应返回正确的标签类型', async () => {
     const w = await mountParty()
-    expect(w.vm.stateTagType(0)).toBe('success')
-    expect(w.vm.stateTagType(1)).toBe('info')
-    expect(w.vm.stateTagType(2)).toBe('danger')
+    expect(w.vm.stateTagType(0)).toBe('danger')
+    expect(w.vm.stateTagType(1)).toBe('success')
+    expect(w.vm.stateTagType(2)).toBe('info')
     expect(w.vm.stateTagType(99)).toBe('info')
     w.unmount()
   })

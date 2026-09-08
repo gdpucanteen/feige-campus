@@ -321,7 +321,10 @@ const handleUpload = async () => {
 }
 
 const handleSubmitAudit = async () => {
-  await ElMessageBox.confirm(t('确认提交审核？提交后代码将由微信团队审核。'), t('提交审核'), { type: 'info' })
+  // BUG-6修复: 用户取消时 confirm 以 'cancel' reject，捕获避免未处理的 Promise 拒绝
+  try {
+    await ElMessageBox.confirm(t('确认提交审核？提交后代码将由微信团队审核。'), t('提交审核'), { type: 'info' })
+  } catch { return }
   auditing.value = true
   try {
     await miniAppApi.submitAudit()
@@ -332,7 +335,9 @@ const handleSubmitAudit = async () => {
 }
 
 const handleRelease = async () => {
-  await ElMessageBox.confirm(t('确认发布上线？发布后所有用户将使用新版本。'), t('发布上线'), { type: 'warning' })
+  try {
+    await ElMessageBox.confirm(t('确认发布上线？发布后所有用户将使用新版本。'), t('发布上线'), { type: 'warning' })
+  } catch { return }
   releasing.value = true
   try {
     await miniAppApi.release()
@@ -343,7 +348,9 @@ const handleRelease = async () => {
 }
 
 const handleRevert = async () => {
-  await ElMessageBox.confirm(t('确认回退到上一个线上版本？'), t('版本回退'), { type: 'warning' })
+  try {
+    await ElMessageBox.confirm(t('确认回退到上一个线上版本？'), t('版本回退'), { type: 'warning' })
+  } catch { return }
   reverting.value = true
   try {
     await miniAppApi.revert()

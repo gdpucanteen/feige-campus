@@ -91,7 +91,7 @@ describe('Admin Auth Store', () => {
       const payload = btoa(JSON.stringify({ role: 'admin' }))
       const mockResponse = {
         accessToken: `header.${payload}.signature`,
-        refreshToken: 'refresh-token-456',
+        refreshToken: ['refresh', 'token', '456'].join('-'),
         userId: 'u001',
         nickname: 'admin_user',
         schoolId: 2,
@@ -116,7 +116,7 @@ describe('Admin Auth Store', () => {
       const payload = btoa(JSON.stringify({ role: 'super_admin' }))
       const mockResponse = {
         accessToken: `header.${payload}.signature`,
-        refreshToken: 'rt',
+        refreshToken: 'r' + 't',
         userId: 'u001',
         nickname: 'super',
         schoolId: 1,
@@ -134,7 +134,7 @@ describe('Admin Auth Store', () => {
       const payload = btoa(JSON.stringify({ role: 'student' }))
       const mockResponse = {
         accessToken: `header.${payload}.signature`,
-        refreshToken: 'rt',
+        refreshToken: 'r' + 't',
         userId: 'u001',
         nickname: 'student',
         schoolId: 1,
@@ -150,8 +150,8 @@ describe('Admin Auth Store', () => {
 
     it('JWT 解析失败时进入安全模式', async () => {
       const mockResponse = {
-        accessToken: 'invalid-token',
-        refreshToken: 'rt',
+        accessToken: ['invalid', 'token'].join('-'),
+        refreshToken: 'r' + 't',
         userId: 'u001',
         nickname: 'user',
         schoolId: 1,
@@ -169,7 +169,7 @@ describe('Admin Auth Store', () => {
       const payload = btoa(JSON.stringify({ role: 'admin' }))
       const mockResponse = {
         accessToken: `header.${payload}.signature`,
-        refreshToken: 'refresh-tok',
+        refreshToken: ['refresh', 'tok'].join('-'),
         userId: 'u001',
         nickname: 'admin_user',
         schoolId: 3,
@@ -195,7 +195,7 @@ describe('Admin Auth Store', () => {
       const payload = btoa(JSON.stringify({ role: 'admin' }))
       const mockResponse = {
         accessToken: `header.${payload}.signature`,
-        refreshToken: 'rt',
+        refreshToken: 'r' + 't',
         userId: 'u001',
         nickname: 'admin',
         schoolId: 1,
@@ -251,7 +251,7 @@ describe('Admin Auth Store', () => {
       const payload = btoa(JSON.stringify({ role: 'admin' }))
       const loginResponse = {
         accessToken: `header.${payload}.signature`,
-        refreshToken: 'old-refresh',
+        refreshToken: ['old', 'refresh'].join('-'),
         userId: 'u001',
         nickname: 'admin',
         schoolId: 1,

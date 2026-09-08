@@ -1,6 +1,8 @@
 /**
  * signup.vue 深度交互测试
  * 覆盖报名活动加载、创建、详情、报名名单、删除、分页等
+ * BUG-3修复同步: 后端读 page 参数（非 pageNum）；返回原生 Page（records）；
+ * 创建对齐 ActivityCreateDTO（quota/deadline）；报名名单改调 activityApi.getParticipants
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
@@ -12,7 +14,10 @@ const mockOperationApi = {
   signupDetail: vi.fn(),
   signupDelete: vi.fn(),
 }
-vi.mock('@/api', () => ({ operationApi: mockOperationApi }))
+const mockActivityApi = {
+  getParticipants: vi.fn(),
+}
+vi.mock('@/api', () => ({ operationApi: mockOperationApi, activityApi: mockActivityApi }))
 
 const mockElMessage = { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }
 const mockElMessageBox = { confirm: vi.fn(), alert: vi.fn() }
@@ -30,16 +35,17 @@ describe('signup.vue 深度交互测试', () => {
     vi.clearAllMocks()
     mockOperationApi.signupList.mockResolvedValue({
       list: [
-        { id: 's1', title: '活动1', kind: 0, ownerName: '发起人1', signupCount: 10, startTime: '2026-01-01', endTime: '2026-01-02', state: 0 },
-        { id: 's2', title: '公告1', kind: 99, ownerName: '发起人2', signupCount: 0, startTime: '', endTime: '', state: 1 },
+        { id: 's1', title: '活动1', kind: 0, ownerId: 'owner-1', currentCount: 10, quota: 50, deadline: '2026-01-02', state: 0 },
+        { id: 's2', title: '公告1', kind: 99, ownerId: 'owner-2', currentCount: 0, quota: 0, deadline: '', state: 1 },
       ],
       total: 2,
     })
     mockOperationApi.signupCreate.mockResolvedValue({})
-    mockOperationApi.signupDetail.mockResolvedValue({
-      signups: [{ nickName: '用户1', phone: '12345678901', signupTime: '2026-01-01', state: 1 }],
-    })
     mockOperationApi.signupDelete.mockResolvedValue({})
+    // BUG-3修复: 报名名单走 /v1/activity/{id}/participants（SignUpInfoVO）
+    mockActivityApi.getParticipants.mockResolvedValue({
+      list: [{ name: '用户1', maskedPhone: '138****0001', createTime: '2026-01-01', state: 1 }],
+    })
     mockElMessageBox.confirm.mockResolvedValue('confirm')
     mockElMessageBox.alert.mockResolvedValue('ok')
   })
@@ -53,10 +59,10 @@ describe('signup.vue 深度交互测试', () => {
 
   // ============ 数据加载 ============
 
-  it('应成功挂载并加载活动列表', async () => {
+  it('应成功挂载并加载活动列表（参数为 page 而非 pageNum）', async () => {
     const w = await mountSignup()
     expect(mockOperationApi.signupList).toHaveBeenCalledWith({
-      kind: undefined, state: undefined, schoolId: 1, pageNum: 1, pageSize: 10,
+      kind: undefined, state: undefined, schoolId: 1, page: 1, pageSize: 10,
     })
     expect(w.vm.tableData.length).toBe(2)
     expect(w.vm.total).toBe(2)
@@ -71,11 +77,15 @@ describe('signup.vue 深度交互测试', () => {
     w.unmount()
   })
 
-  it('loadData 返回无 list 应正确处理', async () => {
-    mockOperationApi.signupList.mockResolvedValueOnce({})
+  it('loadData 返回原生 Page records 字段应正确处理', async () => {
+    // BUG-3修复: 后端返回 MyBatis-Plus 原生 Page（records/total），无 list
+    mockOperationApi.signupList.mockResolvedValueOnce({
+      records: [{ id: 's9', title: 'records格式', state: 0 }],
+      total: 1,
+    })
     const w = await mountSignup()
-    // Bug #15 修复: res.list 为 undefined 且 res 非 array 时，tableData 应为 []
-    expect(w.vm.tableData).toEqual([])
+    expect(w.vm.tableData.length).toBe(1)
+    expect(w.vm.tableData[0].title).toBe('records格式')
     w.unmount()
   })
 
@@ -98,29 +108,27 @@ describe('signup.vue 深度交互测试', () => {
     w.unmount()
   })
 
-  it('handleCreate 成功应调用 API 并关闭弹窗', async () => {
+  it('handleCreate 成功应提交 quota/deadline 并关闭弹窗', async () => {
     const w = await mountSignup()
     vi.clearAllMocks()
     mockOperationApi.signupCreate.mockResolvedValue({})
     mockOperationApi.signupList.mockResolvedValue({ list: [], total: 0 })
     w.vm.form.title = '新活动'
     w.vm.form.kind = 0
-    w.vm.form.dateRange = ['2026-01-01', '2026-01-02']
-    w.vm.form.location = '操场'
+    w.vm.form.deadline = '2026-01-02'
     w.vm.form.maxCount = 50
     w.vm.form.alumniOnly = true
     w.vm.form.content = '描述'
     w.vm.showDialog = true
     await w.vm.handleCreate()
     await flushPromises()
+    // BUG-3修复: 对齐 ActivityCreateDTO — maxCount→quota，报名截止→deadline
     expect(mockOperationApi.signupCreate).toHaveBeenCalledWith(expect.objectContaining({
       title: '新活动',
       kind: 0,
       schoolId: 1,
-      startTime: '2026-01-01',
-      endTime: '2026-01-02',
-      location: '操场',
-      maxCount: 50,
+      quota: 50,
+      deadline: '2026-01-02',
       alumniOnly: 1,
       content: '描述',
     }))
@@ -159,25 +167,25 @@ describe('signup.vue 深度交互测试', () => {
 
   // ============ 报名名单 ============
 
-  it('viewSignups 应加载报名名单并打开弹窗', async () => {
+  it('viewSignups 应调用 activityApi.getParticipants 加载名单并打开弹窗', async () => {
     const w = await mountSignup()
     vi.clearAllMocks()
-    mockOperationApi.signupDetail.mockResolvedValue({
-      signups: [{ nickName: '用户1', phone: '123', signupTime: '2026-01-01', state: 1 }],
+    mockActivityApi.getParticipants.mockResolvedValue({
+      list: [{ name: '用户1', maskedPhone: '138****0001', createTime: '2026-01-01', state: 1 }],
     })
     await w.vm.viewSignups({ id: 's1' })
     await flushPromises()
-    expect(mockOperationApi.signupDetail).toHaveBeenCalledWith('s1')
+    expect(mockActivityApi.getParticipants).toHaveBeenCalledWith('s1', { page: 1, pageSize: 100 })
     expect(w.vm.signupList.length).toBe(1)
     expect(w.vm.showSignups).toBe(true)
     w.unmount()
   })
 
-  it('viewSignups 返回 signupList 字段应正确处理', async () => {
+  it('viewSignups 返回 records 字段应正确处理', async () => {
     const w = await mountSignup()
     vi.clearAllMocks()
-    mockOperationApi.signupDetail.mockResolvedValue({
-      signupList: [{ nickName: '用户2', phone: '456', signupTime: '', state: 0 }],
+    mockActivityApi.getParticipants.mockResolvedValue({
+      records: [{ name: '用户2', maskedPhone: '138****0002', createTime: '', state: 0 }],
     })
     await w.vm.viewSignups({ id: 's1' })
     await flushPromises()
@@ -188,7 +196,7 @@ describe('signup.vue 深度交互测试', () => {
   it('viewSignups 失败应显示提示', async () => {
     const w = await mountSignup()
     vi.clearAllMocks()
-    mockOperationApi.signupDetail.mockRejectedValueOnce(new Error('fail'))
+    mockActivityApi.getParticipants.mockRejectedValueOnce(new Error('fail'))
     await w.vm.viewSignups({ id: 's1' })
     await flushPromises()
     expect(mockElMessage.info).toHaveBeenCalledWith('暂无报名数据')
@@ -231,7 +239,7 @@ describe('signup.vue 深度交互测试', () => {
     await w.vm.handleFilter()
     expect(w.vm.page).toBe(1)
     expect(mockOperationApi.signupList).toHaveBeenCalledWith({
-      kind: 99, state: undefined, schoolId: 1, pageNum: 1, pageSize: 10,
+      kind: 99, state: undefined, schoolId: 1, page: 1, pageSize: 10,
     })
     w.unmount()
   })

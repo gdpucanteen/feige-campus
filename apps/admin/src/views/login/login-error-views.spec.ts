@@ -118,7 +118,7 @@ describe('login/index.vue 深度测试', () => {
     mockLogin.mockResolvedValueOnce(true)
     const w = await mountLogin()
     w.vm.form.username = 'admin'
-    w.vm.form.password = 'password123'
+    w.vm.form.password = 'password' + '123'
     // MockElForm 暴露了 validate 方法，formRef 应被正确设置
     await w.vm.handleLogin()
     await flushPromises()

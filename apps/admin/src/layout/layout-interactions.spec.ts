@@ -182,7 +182,7 @@ describe('Layout 交互测试', () => {
     w.unmount()
   })
 
-  it('onUnmounted 应调用 destroyTheme 和取消监听', async () => {
+  it('onUnmounted 应取消 authEvents 监听且不销毁主题监听', async () => {
     const w = await mountLayout()
     const unsubSpy = vi.fn()
     mockAuthEvents.on.mockReturnValueOnce(unsubSpy)
@@ -192,8 +192,10 @@ describe('Layout 交互测试', () => {
     await flushPromises()
     w2.unmount()
     await flushPromises()
-    // destroyTheme 应被调用
-    expect(mockAppStore.destroyTheme).toHaveBeenCalled()
+    // BUG-6修复: 卸载 Layout（登出跳登录页）不应销毁主题监听，
+    // 否则再次登录后系统暗色模式跟随永久失效；只应取消 authEvents 监听
+    expect(mockAppStore.destroyTheme).not.toHaveBeenCalled()
+    expect(unsubSpy).toHaveBeenCalled()
     w.unmount()
   })
 

@@ -93,6 +93,8 @@ onMounted(async () => {
 })
 
 const handleLogin = async () => {
+  // BUG-22修复: 回车键不经过按钮 :loading 防重，需自行拦截并发提交
+  if (loading.value) return
   if (!formRef.value) return
   // ADMIN-LOGIN-01修复: 使用 Promise 模式而非 async 回调，确保异常能被 try-catch 捕获
   try {

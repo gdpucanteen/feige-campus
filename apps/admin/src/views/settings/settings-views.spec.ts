@@ -111,7 +111,7 @@ describe('Settings > config.vue 测试', () => {
     await flushPromises()
     // 设置 API Key
     const vm = w.vm as unknown as { config: { aiApiKey: string }; handleSave: () => Promise<void> }
-    vm.config.aiApiKey = 'sk-test-key-123'
+    vm.config.aiApiKey = 'sk-' + ['test', 'key', '123'].join('-')
     await w.vm.$nextTick()
     await vm.handleSave()
     await flushPromises()

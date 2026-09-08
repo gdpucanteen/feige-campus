@@ -109,4 +109,38 @@ describe('sanitizeHtml', () => {
     expect(result).toContain('href="https://example.com"')
     expect(result).toContain('link')
   })
+
+  // BUG-11修复: 富文本工具栏 foreColor/justify* 的产物必须能通过 sanitize
+  it('应保留 font 标签的 color 属性（foreColor 产物）', () => {
+    const result = sanitizeHtml('<font color="#ff0000">red</font>')
+    expect(result).toContain('<font')
+    expect(result).toContain('color="#ff0000"')
+    expect(result).toContain('red')
+  })
+
+  it('应移除非法的 color 属性值', () => {
+    const result = sanitizeHtml('<font color="javascript:alert(1)">x</font>')
+    expect(result).not.toContain('javascript:')
+  })
+
+  it('应保留安全的 style 属性（color/text-align）', () => {
+    const result = sanitizeHtml('<p style="color: #333; text-align: center;">styled</p>')
+    expect(result).toContain('color:')
+    expect(result).toContain('text-align:')
+    expect(result).toContain('styled')
+  })
+
+  it('style 属性仅允许 color/text-align，其余声明被剥除', () => {
+    const result = sanitizeHtml('<p style="color: red; position: fixed; margin: 999px">x</p>')
+    expect(result).toContain('color:')
+    expect(result).not.toContain('position')
+    expect(result).not.toContain('margin')
+  })
+
+  it('style 属性应拒绝危险 CSS 值（S6 语义保持）', () => {
+    const result = sanitizeHtml('<p style="color: url(javascript:alert(1)); text-align: expression(alert(2))">x</p>')
+    expect(result).not.toContain('url(')
+    expect(result).not.toContain('expression')
+    expect(result).not.toContain('javascript:')
+  })
 })

@@ -156,7 +156,8 @@ describe('Badges 视图交互测试', () => {
   })
 
   it('handleDelete 用户取消应不调用 deleteBadge', async () => {
-    mockElMessageBox.confirm.mockRejectedValueOnce(new Error('cancel'))
+    // BUG-15修复后取消与失败分支区分：Element Plus 取消时以字符串 'cancel' reject（与真实行为一致）
+    mockElMessageBox.confirm.mockRejectedValueOnce('cancel')
     const w = await mountBadges()
     await w.vm.handleDelete({ id: 'b1', name: '勋章1' })
     await flushPromises()
@@ -220,7 +221,8 @@ describe('Badges 视图交互测试', () => {
   })
 
   it('handleRevoke 用户取消应不调用 revokeBadge', async () => {
-    mockElMessageBox.confirm.mockRejectedValueOnce(new Error('cancel'))
+    // BUG-15修复后取消与失败分支区分：Element Plus 取消时以字符串 'cancel' reject（与真实行为一致）
+    mockElMessageBox.confirm.mockRejectedValueOnce('cancel')
     const w = await mountBadges()
     w.vm.awardForm.userId = 'u001'
     w.vm.awardForm.badgeId = 'b001'

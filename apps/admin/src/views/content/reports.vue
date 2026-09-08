@@ -37,19 +37,31 @@ const informTypeText = (type: unknown): string => {
 // P1修复: 筛选/页大小变化时重置到第一页
 const handleFilter = () => { page.value = 1; loadData() }
 
+// BUG-28修复: 请求序号守卫，防止慢响应覆盖新响应
+let requestSeq = 0
+
 const loadData = async () => {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
     const res = await informApi.page({ page: page.value, pageSize: pageSize.value, state: filters.state })
+    if (currentSeq !== requestSeq) return
     tableData.value = (res?.list || []) as TableRecord[]
     total.value = res?.total || 0
-  } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
+  } catch {
+    if (currentSeq !== requestSeq) return
+    ElMessage.error(t('加载失败'))
+  } finally {
+    if (currentSeq === requestSeq) loading.value = false
+  }
 }
 
 // ADMIN-REPORTS-01修复: 确认框使用完整的 i18n 句子
 const handleProcess = (row: TableRecord, state: number) => {
-  const action = state === 1 ? t('通过') : t('驳回')
-  ElMessageBox.confirm(t('确定要{action}此举报吗？', { action }), t('提示'), { type: 'warning' })
+  const action = state === 1 ? t('admin.reportActionApprove') : t('admin.reportActionReject')
+  // BUG-23修复: 原键"确定要{action}此举报吗？"不存在于语言包，占位符按字面显示；
+  // 改用 admin.reportHandleConfirm（已补入语言包，含 {action} 插值）
+  ElMessageBox.confirm(t('admin.reportHandleConfirm', { action }), t('提示'), { type: 'warning' })
     .then(async () => {
       try {
         await informApi.handle(row.informId, state)
@@ -184,5 +196,5 @@ onMounted(loadData)
       @size-change="handleFilter"
     />
   </div>
-</template>
+</template>
 <style scoped>.page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; } .page-header h2 { font-size: 20px; font-weight: 600; }</style>

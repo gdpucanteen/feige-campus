@@ -14,15 +14,15 @@
     <!-- 商品列表 Tab -->
     <div v-if="activeTab === 'list'">
       <div class="filter-bar">
-        <el-select v-model="filterStatus" :placeholder="t('状态筛选')" style="width: 120px" @change="loadData">
+        <el-select v-model="filterStatus" :placeholder="t('状态筛选')" style="width: 120px" @change="handleFilter">
           <el-option :label="t('全部')" :value="-1" />
           <el-option :label="t('在售')" :value="0" />
           <el-option :label="t('已预订')" :value="1" />
           <el-option :label="t('已售出')" :value="2" />
           <el-option :label="t('已下架')" :value="3" />
         </el-select>
-        <el-input v-model="keyword" :placeholder="t('搜索商品')" style="width: 240px" clearable @clear="loadData" @keyup.enter="loadData">
-          <template #append><el-button :icon="Search" @click="loadData" /></template>
+        <el-input v-model="keyword" :placeholder="t('搜索商品')" style="width: 240px" clearable @clear="handleFilter" @keyup.enter="handleFilter">
+          <template #append><el-button :icon="Search" @click="handleFilter" /></template>
         </el-input>
       </div>
       <el-table v-loading="loading" :data="tableData" stripe border>
@@ -48,8 +48,9 @@
           <template #default="{ row }">
             <el-button size="small" type="warning" @click="handleStatus(row, 3)">{{ t('下架') }}</el-button>
             <el-button size="small" type="success" @click="handleStatus(row, 0)">{{ t('上架') }}</el-button>
-            <!-- FE-SH-02修复: 添加删除按钮，管理员可删除违规商品 -->
-            <el-button size="small" type="danger" @click="handleDelete(row)">{{ t('删除') }}</el-button>
+            <!-- BUG-13修复: 后端 PUT /{id}/status 仅接受 0-3 且无 DELETE 接口，
+                 原删除按钮传 status=4 恒 400，已移除假功能。
+                 待主控处理: 后端扩展 status=4（逻辑删除）或新增 DELETE /v1/admin/secondhand/{id}。 -->
           </template>
         </el-table-column>
       </el-table>
@@ -205,15 +206,28 @@ const stateTagType = (s: number): TagType => ({ 0: 'success', 1: 'warning', 2: '
 const escrowText = (s: number) => ({ 0: t('待确认'), 1: t('已放款'), 2: t('已退款'), 3: t('退款申请中'), 4: t('仲裁中') }[s] || t('未知'))
 const escrowTagType = (s: number): TagType => ({ 0: 'warning', 1: 'success', 2: 'danger', 3: 'warning', 4: 'danger' }[s] as TagType) || 'info'
 
+// BUG-17修复: 筛选/搜索时重置到第一页
+const handleFilter = () => { page.value = 1; loadData() }
+
+// BUG-28修复: 请求序号守卫，防止慢响应覆盖新响应
+let requestSeq = 0
+
 const loadData = async () => {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
     // The admin endpoint names the page-size parameter `size`; sending the
     // frontend-only `pageSize` silently falls back to the backend default.
     const res = await secondhandApi.list({ page: page.value, size: pageSize.value, status: filterStatus.value, keyword: keyword.value || undefined })
+    if (currentSeq !== requestSeq) return
     tableData.value = (res?.list || []) as TableRecord[]
     total.value = res?.total || 0
-  } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
+  } catch {
+    if (currentSeq !== requestSeq) return
+    ElMessage.error(t('加载失败'))
+  } finally {
+    if (currentSeq === requestSeq) loading.value = false
+  }
 }
 
 const handleStatus = async (row: TableRecord, status: number) => {
@@ -230,21 +244,6 @@ const handleStatus = async (row: TableRecord, status: number) => {
     ElMessage.success(t('操作成功'))
     loadData()
   } catch (e) { if (e !== 'cancel') ElMessage.error(t('操作失败')) }
-}
-
-// FE-SH-02修复: 删除违规商品
-const handleDelete = async (row: TableRecord) => {
-  try {
-    await ElMessageBox.confirm(`${t('确定要删除商品')}"${escapeHtml(row.orderTitle)}"${t('吗？此操作不可恢复！')}`, t('删除确认'), { type: 'error' })
-    const orderId = row.orderId || row.id
-    if (!orderId) {
-      ElMessage.error(t('订单ID缺失'))
-      return
-    }
-    await secondhandApi.updateStatus(orderId, 4) // 状态4=已删除
-    ElMessage.success(t('删除成功'))
-    loadData()
-  } catch (e) { if (e !== 'cancel') ElMessage.error(t('删除失败')) }
 }
 
 // === 运营看板 ===
@@ -267,13 +266,24 @@ const arbPage = ref(1)
 const arbPageSize = ref(10)
 const arbTotal = ref(0)
 
+// BUG-28修复: 请求序号守卫（仲裁列表独立计数）
+let arbitrationSeq = 0
+
 const loadArbitration = async () => {
+  const currentSeq = ++arbitrationSeq
   arbitrationLoading.value = true
   try {
-    const res = await secondhandApi.getArbitrationList({ page: arbPage.value, pageSize: arbPageSize.value })
+    // BUG-17修复: 仲裁接口后端读 @RequestParam size（原传 pageSize 被忽略，走默认值）
+    const res = await secondhandApi.getArbitrationList({ page: arbPage.value, size: arbPageSize.value })
+    if (currentSeq !== arbitrationSeq) return
     arbitrationData.value = (res?.list || []) as TableRecord[]
     arbTotal.value = res?.total || 0
-  } catch { ElMessage.error(t('加载失败')) } finally { arbitrationLoading.value = false }
+  } catch {
+    if (currentSeq !== arbitrationSeq) return
+    ElMessage.error(t('加载失败'))
+  } finally {
+    if (currentSeq === arbitrationSeq) arbitrationLoading.value = false
+  }
 }
 
 const handleForceRelease = async (row: TableRecord) => {

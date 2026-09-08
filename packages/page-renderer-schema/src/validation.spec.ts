@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   CURRENT_SCHEMA_VERSION,
   normalizeLegacySchema,
@@ -14,8 +14,20 @@ describe('page renderer schema validation', () => {
     })
 
     expect(result.ok).toBe(true)
+    expect(result.migrated).toBe(false)
     expect(result.schema?.schemaVersion).toBe(CURRENT_SCHEMA_VERSION)
     expect(result.schema?.blocks[0].props._hidden).toBe(false)
+  })
+
+  it('marks only real legacy shapes as migrated', () => {
+    const canonical = { schemaVersion: CURRENT_SCHEMA_VERSION, blocks: [] }
+    expect(normalizeLegacySchema(canonical)).toBe(canonical)
+    expect(parsePageSchema(canonical).migrated).toBe(false)
+    expect(parsePageSchema({ schemaVersion: CURRENT_SCHEMA_VERSION, blocks: [{ id: 'b1', type: 'text', props: {} }] }).migrated).toBe(false)
+
+    expect(parsePageSchema([{ id: 'b1', type: 'text', props: {} }]).migrated).toBe(true)
+    expect(parsePageSchema({ components: [{ id: 'legacy', type: 'text', props: {} }] }).migrated).toBe(true)
+    expect(parsePageSchema({ blocks: [{ id: 'b1', type: 'text', props: {} }] }).migrated).toBe(true)
   })
 
   it('wraps legacy block arrays into the canonical shape', () => {
@@ -96,6 +108,26 @@ describe('page renderer schema validation', () => {
   it('rejects oversized JSON strings before parsing', () => {
     const result = parsePageSchema('x'.repeat(500_001))
     expect(result).toEqual({ ok: false, issues: [{ path: '$', code: 'schema_too_large', message: 'schema exceeds 500KB' }], migrated: false })
+  })
+
+  it('enforces the size limit in UTF-8 bytes rather than UTF-16 units', () => {
+    // 200k CJK chars are only 200k UTF-16 code units but ~600KB of UTF-8.
+    const multibyte = parsePageSchema(`{"blocks":[],"pad":"${'中'.repeat(200_000)}"}`)
+    expect(multibyte.ok).toBe(false)
+    expect(multibyte.issues.some(issue => issue.code === 'schema_too_large')).toBe(true)
+    expect(parsePageSchema(`{"blocks":[],"pad":"${'中'.repeat(100)}"}`).ok).toBe(true)
+  })
+
+  it('counts UTF-8 bytes without TextEncoder via the arithmetic fallback', () => {
+    vi.stubGlobal('TextEncoder', undefined)
+    try {
+      const result = parsePageSchema(`{"blocks":[],"pad":"${'中'.repeat(200_000)}"}`)
+      expect(result.ok).toBe(false)
+      expect(result.issues.some(issue => issue.code === 'schema_too_large')).toBe(true)
+      expect(parsePageSchema('{"blocks":[]}').ok).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('checks nested URL schemes and trusted HTTPS hosts', () => {

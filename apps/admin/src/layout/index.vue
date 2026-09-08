@@ -231,7 +231,10 @@ onMounted(async () => {
 
 onUnmounted(() => {
   if (unsubAuthLogout) unsubAuthLogout()
-  appStore.destroyTheme()
+  // BUG-6修复: 不再调用 appStore.destroyTheme()。
+  // 主题监听由 App.vue（根组件，只挂载一次）在 onMounted 中 initTheme 注册，
+  // 生命周期属于整个应用；而 /login 在 Layout 之外，登出会卸载 Layout，
+  // 若在此销毁监听，再次登录后没有任何代码重新 initTheme，导致暗色跟随永久失效。
 })
 </script>
 

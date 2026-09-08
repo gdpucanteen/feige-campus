@@ -48,6 +48,13 @@ export const adminApi = {
     request<void>({ url: `/v1/admin/contents/${contentId}/top`, method: 'PUT', params: { isTop } }),
   toggleSpecial: (contentId: string, isSpecial: boolean) =>
     request<void>({ url: `/v1/admin/contents/${contentId}/special`, method: 'PUT', params: { isSpecial } }),
+  // P0-9: 热帖库管理（运营干预热榜）
+  getHotPostLibrary: () =>
+    request<Record<string, unknown>[]>({ url: '/v1/content/hot-post/library' }),
+  addHotPost: (contentId: string, weight = 1) =>
+    request<void>({ url: `/v1/content/hot-post/${contentId}`, method: 'POST', params: { schoolId: getCurrentSchoolId(), weight } }),
+  setHotPostActive: (id: string, active: boolean) =>
+    request<void>({ url: `/v1/content/hot-post/${id}/active`, method: 'PUT', params: { active } }),
   // P1-8: 评论管理
   getComments: (params: { page?: number; pageSize?: number; contentId?: string; userId?: string; state?: number; keyword?: string }) =>
     request<PageResult<unknown>>({ url: '/v1/admin/comments', params: params as Record<string, string | number | boolean | undefined> }),
@@ -244,8 +251,11 @@ export const searchApi = {
 export const paymentApi = {
   paymentByMiniApp: (data: { appId: string; amount: number; description?: string }) =>
     request<Record<string, unknown>>({ url: '/v1/payment/create', method: 'POST', data: { appId: data.appId, bizType: 'RECHARGE', amount: data.amount, description: data.description } }),
-  paymentForSecondHand: (data: { appId: string; amount: number; orderNum: string; secondHandId?: string }) =>
-    request<Record<string, unknown>>({ url: '/v1/payment/create', method: 'POST', data: { appId: data.appId, bizType: 'SECONDHAND', bizId: data.secondHandId } }),
+  // BUG-4修复: amount 必须随请求发送（后端 CreatePaymentRequest 契约字段）。
+  // orderNum 不发送：后端 P1-T1.1 明确"订单号服务端生成，客户端不可指定"，
+  // CreatePaymentRequest 无该字段，参数保留仅为兼容旧调用方签名。
+  paymentForSecondHand: (data: { appId: string; amount: number; orderNum?: string; secondHandId?: string }) =>
+    request<Record<string, unknown>>({ url: '/v1/payment/create', method: 'POST', data: { appId: data.appId, bizType: 'SECONDHAND', bizId: data.secondHandId, amount: data.amount } }),
   refund: (data: { amount: number; orderNum: string }) =>
     request<number>({ url: '/v1/payment/refund', method: 'POST', data }),
   queryStatus: (orderNum: string) =>
@@ -345,6 +355,10 @@ export const rewardApi = {
   claim: (rewardId: string, answerId: string) =>
     request<void>({ url: `/v1/reward/${rewardId}/claim`, method: 'POST', params: { answerId } }),
   finish: (rewardId: string) => request<void>({ url: `/v1/reward/${rewardId}/finish`, method: 'POST' }),
+  // BUG-8修复: 管理员审核悬赏（finish 为发布者专属接口，管理员调用恒 403）
+  // 对应后端 AdminRewardController PUT /v1/admin/reward/{id}/audit?approved=
+  adminAudit: (rewardId: string, approved: boolean) =>
+    request<void>({ url: `/v1/admin/reward/${rewardId}/audit`, method: 'PUT', params: { approved } }),
   // 新增：管理员获取悬赏列表
   adminList: (params: { page?: number; pageSize?: number; schoolId?: number }) =>
     request<PageResult<unknown>>({ url: '/v1/admin/reward/list', params: params as Record<string, string | number | boolean | undefined> }),
@@ -398,7 +412,8 @@ export const auxiliaryApi = {
 export const operationApi = {
   signupCreate: (data: Record<string, unknown>) =>
     request<void>({ url: '/v1/operation/signup/create', method: 'POST', data }),
-  signupList: (params: { ownerId?: string; kind?: number; state?: number; schoolId?: number; alumniOnly?: number; pageNum?: number; pageSize?: number }) =>
+  // BUG-3修复: 后端 @RequestParam 读 page（原 pageNum 被忽略导致翻页失效）
+  signupList: (params: { ownerId?: string; kind?: number; state?: number; schoolId?: number; alumniOnly?: number; page?: number; pageSize?: number }) =>
     request<Record<string, unknown>>({ url: '/v1/operation/signup/list', params: params as Record<string, string | number | boolean | undefined> }),
   signupDetail: (activityId: string) =>
     request<Record<string, unknown>>({ url: `/v1/operation/signup/${activityId}` }),
@@ -570,9 +585,38 @@ export const courseImportApi = {
 // ============ 操作日志 API ============
 // B5修复: 删除重复的 getCurrentSchoolId 定义，已从 core.ts 导入
 
+/** BUG-3修复: 后端 /v1/operation/record/list 返回 MyBatis-Plus Page，序列化为 { records, total, ... } 对象 */
+interface OperationRecordPage {
+  records?: unknown[]
+  total?: number
+  size?: number
+  current?: number
+  pages?: number
+}
+
 export const logApi = {
-  list: (params?: { page?: number; pageSize?: number; schoolId?: number }) =>
-    request<unknown[]>({ url: '/v1/operation/record/list', params: { pageNum: params?.page || 1, pageSize: params?.pageSize || 20, schoolId: params?.schoolId || getCurrentSchoolId() } }),
+  /**
+   * BUG-3修复（操作日志页恒为空）:
+   * 1. 分页参数名对齐后端 @RequestParam page/pageSize（原发送 pageNum 被后端忽略，永远第 1 页）
+   * 2. 不再下发 schoolId — 后端 SEC-REC-01 修复后从 JWT 获取（保留入参类型兼容旧调用方，运行时忽略）
+   * 3. 将 Page 对象解包为统一 PageResult 结构（调用方按数组判断导致列表恒为空）
+   */
+  list: async (params?: { page?: number; pageSize?: number; schoolId?: number }): Promise<PageResult<unknown>> => {
+    const page = params?.page || 1
+    const pageSize = params?.pageSize || 20
+    const data = await request<OperationRecordPage>({
+      url: '/v1/operation/record/list',
+      params: { page, pageSize },
+    })
+    const records = Array.isArray(data?.records) ? data.records : []
+    return {
+      list: records,
+      total: typeof data?.total === 'number' ? data.total : records.length,
+      page,
+      pageSize,
+      hasMore: false,
+    }
+  },
 }
 
 // ============ 社交功能 API ============

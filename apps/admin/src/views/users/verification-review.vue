@@ -1,5 +1,5 @@
 ﻿<script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { adminApi } from '@/api'
 import type { TableRecord } from '@/api'
@@ -30,6 +30,18 @@ const getSchoolName = (schoolId: unknown): string => {
   return schoolMap.get(id) ?? '-'
 }
 
+// BUG-13修复: 后端 /v1/admin/certification/list 仅支持 page/pageSize/schoolId/state，
+// 不存在 keyword 参数（原样忽略导致"假搜索"）。改为对当前页已加载数据按姓名/学号客户端过滤并明示。
+const displayData = computed(() => {
+  const kw = filterKeyword.value.trim().toLowerCase()
+  if (!kw) return tableData.value
+  return tableData.value.filter((row) => {
+    const name = String(row.realName ?? '').toLowerCase()
+    const stuNum = String(row.stuNum ?? '').toLowerCase()
+    return name.includes(kw) || stuNum.includes(kw)
+  })
+})
+
 const handleFilter = () => { page.value = 1; loadData() }
 
 async function loadData() {
@@ -39,7 +51,6 @@ async function loadData() {
       page: page.value,
       pageSize: pageSize.value,
       state: filterState.value >= 0 ? filterState.value : undefined,
-      keyword: filterKeyword.value || undefined,
     }) as unknown as { list?: TableRecord[]; total?: number } | null
 
     tableData.value = Array.isArray(res?.list) ? res!.list : []
@@ -138,7 +149,7 @@ onMounted(() => {
         </el-radio-group>
         <el-input
           v-model="filterKeyword"
-          :placeholder="t('搜索姓名/学号')"
+          :placeholder="t('本页筛选姓名/学号')"
           clearable
           style="width: 200px; margin-left: 12px"
           @keyup.enter="handleFilter"
@@ -147,21 +158,33 @@ onMounted(() => {
       </div>
     </div>
 
+    <!-- BUG-13修复: 后端列表接口不支持 keyword 搜索，明确告知用户当前为"本页筛选" -->
+    <el-alert
+      v-if="filterKeyword.trim()"
+      :title="t('搜索为当前页筛选（后端暂不支持关键字搜索），跨页数据请翻页后筛选')"
+      type="info"
+      :closable="false"
+      show-icon
+      class="mb-8"
+    />
+
     <!-- 认证列表 -->
-    <el-table v-loading="loading" :data="tableData" stripe border>
+    <el-table v-loading="loading" :data="displayData" stripe border>
       <el-table-column prop="realName" :label="t('姓名')" width="120" show-overflow-tooltip />
-      <el-table-column prop="studentId" :label="t('学号')" width="140" show-overflow-tooltip />
+      <!-- BUG-2修复: 对齐 UserSchool 实体真实字段名（原 studentId/idCardImage/submitTime 恒为空） -->
+      <el-table-column prop="stuNum" :label="t('学号')" width="140" show-overflow-tooltip />
       <el-table-column prop="schoolName" :label="t('学校')" width="180" show-overflow-tooltip>
         <template #default="{ row }">
           {{ getSchoolName(row.schoolId) }}
         </template>
       </el-table-column>
-      <el-table-column prop="idCardImage" :label="t('证件照')" width="100">
+      <el-table-column prop="idCardUrl" :label="t('证件照')" width="100">
         <template #default="{ row }">
           <el-image
-            v-if="row.idCardImage"
-            :src="row.idCardImage"
-            :preview-src-list="[row.idCardImage]"
+            v-if="row.idCardUrl"
+            :src="row.idCardUrl"
+            :preview-src-list="[row.idCardUrl]"
+            :preview-teleported="true"
             fit="cover"
             style="width: 60px; height: 60px; border-radius: 8px"
           />
@@ -173,7 +196,7 @@ onMounted(() => {
           <el-tag :type="stateTagType(row.state)">{{ stateText(row.state) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column prop="submitTime" :label="t('提交时间')" width="180" show-overflow-tooltip />
+      <el-table-column prop="createTime" :label="t('提交时间')" width="180" show-overflow-tooltip />
       <el-table-column prop="rejectReason" :label="t('驳回原因')" min-width="160" show-overflow-tooltip />
       <el-table-column :label="t('操作')" width="180" fixed="right">
         <template #default="{ row }">
@@ -197,11 +220,12 @@ onMounted(() => {
       @size-change="handleFilter"
       @current-change="loadData"
     />
-    <el-empty v-if="!loading && tableData.length === 0" :description="t('暂无认证申请')" />
+    <el-empty v-if="!loading && displayData.length === 0" :description="t('暂无认证申请')" />
   </div>
 </template>
 
 <style scoped>
+.mb-8 { margin-bottom: 8px; }
 .page-header {
   display: flex;
   justify-content: space-between;

@@ -205,7 +205,9 @@ export function computeWeatherStyle(props: Props, platform: Platform): StyleObje
 export function computeProgressBarStyle(props: Props, platform: Platform): StyleObject {
   const type: BlockType = 'progress-bar'
   const u = (v: number) => toUnit(v, platform)
-  const percent = Math.min(100, Math.max(0, ((Number(props.value) || 0) / (Number(props.max) || 100)) * 100))
+  const value = getProp<number>(props, 'value', type)
+  const max = getProp<number>(props, 'max', type)
+  const percent = Math.min(100, Math.max(0, ((Number(value) || 0) / (Number(max) || 100)) * 100))
   const barColor = getProp<string>(props, 'barColor', type)
   const barColorTo = getProp<string>(props, 'barColorTo', type)
   const striped = getProp<boolean>(props, 'striped', type)
@@ -231,7 +233,9 @@ export function computeProgressBarStyle(props: Props, platform: Platform): Style
 export function computeProgressRingStyle(props: Props, platform: Platform): StyleObject {
   const type: BlockType = 'progress-ring'
   const size = toUnit(getProp<number>(props, 'size', type), platform)
-  const percent = Math.min(100, Math.max(0, ((Number(props.value) || 0) / (Number(props.max) || 100)) * 100))
+  const value = getProp<number>(props, 'value', type)
+  const max = getProp<number>(props, 'max', type)
+  const percent = Math.min(100, Math.max(0, ((Number(value) || 0) / (Number(max) || 100)) * 100))
   const ringColor = getProp<string>(props, 'ringColor', type)
   const trackColor = getProp<string>(props, 'trackColor', type)
   return {

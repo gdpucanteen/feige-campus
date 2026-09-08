@@ -119,6 +119,7 @@ import { Plus, Refresh, Edit, Delete, Upload, View, Document } from '@element-pl
 import { pageBuilderApi, miniAppApi } from '@/api'
 import type { TableRecord } from '@/api'
 import BlockRenderers from '@/views/page-builder/block-renderers.vue'
+import { parsePageSchema } from '@feige/page-renderer-schema'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -145,13 +146,15 @@ const loadPages = async () => {
   loading.value = true
   try {
     const res = await miniAppApi.getPages()
-    // 后端 /v1/page-builder/list 不支持 pageType 参数过滤，前端过滤小程序页面
-    pages.value = ((res || []) as TableRecord[]).filter((p: TableRecord) => p.pageType === 'mini' || p.pageType === 2)
+    // 后端 /v1/page-builder/list 不支持 pageType 参数过滤，前端过滤小程序页面。
+    // BUG-1修复: 统一口径为 pageType===2（后端为 Integer；'mini' 字符串永远不匹配，属死代码），
+    // 编辑器新建页面已按 query 透传 pageType=2 落库
+    pages.value = ((res || []) as TableRecord[]).filter((p: TableRecord) => Number(p.pageType) === 2)
   } catch {
     // 降级: 使用通用 pageBuilder list
     try {
       const res = await pageBuilderApi.list()
-      pages.value = ((res || []) as TableRecord[]).filter((p: TableRecord) => p.pageType === 'mini' || p.pageType === 2)
+      pages.value = ((res || []) as TableRecord[]).filter((p: TableRecord) => Number(p.pageType) === 2)
     } catch { pages.value = [] }
   } finally { loading.value = false }
 }
@@ -178,7 +181,11 @@ const isPageExists = (key: string) => pages.value.some((p: TableRecord) => p.pag
 const handlePreview = async (row: TableRecord) => {
   try {
     const res = await pageBuilderApi.detail(row.id) as TableRecord
-    previewBlocks.value = res.schema ? JSON.parse(res.schema) : []
+    // BUG-14修复: 与编辑器 loadPage 保持同一解析路径（支持 {schemaVersion,blocks} 对象格式与非法 JSON 容错），
+    // 原裸 JSON.parse 在对象格式 schema 下会把非数组对象塞进 v-for 渲染出乱码
+    const parsed = parsePageSchema((res.schema as string) || '[]')
+    previewBlocks.value = parsed.ok ? (parsed.schema!.blocks as unknown as TableRecord[]) : []
+    if (!parsed.ok) ElMessage.warning(t('页面数据格式异常'))
     previewVisible.value = true
   } catch { ElMessage.error(t('加载预览失败')) }
 }

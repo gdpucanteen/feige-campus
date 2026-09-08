@@ -87,8 +87,8 @@
     "stateUnknown": "不明",
     "reviewPass": "承認",
     "reviewReject": "却下",
-    "reviewPassConfirm": "投稿を承認",
-    "reviewRejectConfirm": "投稿を却下",
+    "reviewPassConfirm": "投稿「{title}」の審査を承認しますか？",
+    "reviewRejectConfirm": "投稿「{title}」の審査を却下しますか？",
     "reviewPassed": "承認済み",
     "reviewRejected": "却下済み",
     "noReviewContent": "審査待ちの内容がありません",
@@ -1007,7 +1007,10 @@
       "noTrialVersion": "体験版がありません",
       "noOnlineVersion": "オンライン版がありません"
     },
-    "@review": "needs-native-review"
+    "@review": "needs-native-review",
+    "reportHandleConfirm": "この通報を{action}してもよろしいですか？",
+    "reportActionApprove": "承認",
+    "reportActionReject": "却下"
   },
   "_flat": {}
 }

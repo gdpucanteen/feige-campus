@@ -115,6 +115,10 @@ export function normalizeLegacySchema(input: unknown): unknown {
   }
   if (!isRecord(input)) return input
 
+  // Already canonical: return the same reference so parsePageSchema's
+  // migrated detection (reference inequality) only fires on real migrations.
+  if (input.schemaVersion === CURRENT_SCHEMA_VERSION && Array.isArray(input.blocks)) return input
+
   const blocks = Array.isArray(input.blocks)
     ? input.blocks
     : Array.isArray(input.components)
@@ -137,7 +141,7 @@ export function parsePageSchema(input: unknown): SchemaParseResult {
   let migrated = false
 
   if (typeof input === 'string') {
-    if (input.length > MAX_SCHEMA_BYTES) {
+    if (utf8Length(input) > MAX_SCHEMA_BYTES) {
       return failure([{ path: '$', code: 'schema_too_large', message: 'schema exceeds 500KB' }], false)
     }
     try {
@@ -201,7 +205,7 @@ export function parsePageSchema(input: unknown): SchemaParseResult {
 
   let serializedSize = 0
   try {
-    serializedSize = JSON.stringify({ schemaVersion: CURRENT_SCHEMA_VERSION, blocks }).length
+    serializedSize = utf8Length(JSON.stringify({ schemaVersion: CURRENT_SCHEMA_VERSION, blocks }))
   } catch {
     issues.push({ path: '$', code: 'invalid_schema', message: 'schema cannot be serialized' })
   }
@@ -253,6 +257,33 @@ function inspectValue(value: unknown, path: string, depth: number, issues: Schem
 
 function isRecord(value: unknown): value is JsonRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * Compute the UTF-8 byte length of a string.
+ * MAX_SCHEMA_BYTES is a byte limit, but string.length counts UTF-16 code
+ * units and undercounts CJK/emoji content by 2-3x. TextEncoder is used when
+ * the runtime provides it; the arithmetic fallback covers environments
+ * without it (e.g. WeChat mini-program).
+ */
+function utf8Length(text: string): number {
+  if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(text).length
+  let bytes = 0
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i)
+    if (code < 0x80) bytes += 1
+    else if (code < 0x800) bytes += 2
+    else if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4
+        i += 1
+      } else {
+        bytes += 3
+      }
+    } else bytes += 3
+  }
+  return bytes
 }
 
 function failure(issues: SchemaIssue[], migrated: boolean): SchemaParseResult {

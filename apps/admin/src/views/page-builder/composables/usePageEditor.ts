@@ -69,6 +69,18 @@ export function usePageEditor() {
     draftVersionId: '',
     publishedVersionId: '',
   })
+  // BUG-1修复: 新建页面时消费 route query（decoration.vue 透传 ?pageType=mini&pageKey=xxx）。
+  // 原先 query 被完全忽略，新页面保存时 pageType 恒为 0，导致"前端装修"列表（按 pageType=2 过滤）
+  // 永远看不到刚创建的页面，预设页 isPageExists 判断也随之失真。
+  if (!pageInfo.id) {
+    const q = (route.query ?? {}) as Record<string, unknown>
+    if (typeof q.pageType === 'string' && q.pageType) {
+      pageInfo.pageType = q.pageType === 'mini' ? 2 : Number(q.pageType) || 0
+    }
+    if (typeof q.pageKey === 'string' && q.pageKey) {
+      pageInfo.pageKey = q.pageKey
+    }
+  }
   // Server responses update pageInfo as part of a successful save/publish. The
   // deep watcher must not interpret those bookkeeping changes as user edits.
   let serverPageInfoUpdatePending = false
@@ -77,7 +89,7 @@ export function usePageEditor() {
   const {
     history, historyIndex, isRestoring,
     pushHistory, undo, redo, initHistory, debouncePushHistory, clearPersistedHistory,
-  } = useEditorHistory(blocks, pageInfo.id)
+  } = useEditorHistory(blocks, () => pageInfo.id)
 
   // ============ 计算属性 ============
   const selectedBlock = computed(() => blocks.value.find(b => b.id === selectedBlockId.value) ?? null)
@@ -85,27 +97,45 @@ export function usePageEditor() {
 
   // ============ 自动保存 ============
   let autoSaveTimer: ReturnType<typeof setTimeout> | null = null
+  // BUG-7修复: 保存请求在途标志。手动保存与自动保存携带同一 expectedVersion 并发到达时
+  // 乐观锁必拒绝其一，被拒方误报"页面已被其他管理员修改"。此处串行化所有保存请求。
+  let saveInFlight = false
+
+  /** BUG-7修复: 等待在途保存完成（有界轮询，saveInFlight 在 finally 中必然复位） */
+  const waitForSaveIdle = async () => {
+    for (let i = 0; saveInFlight && i < 200; i++) {
+      await new Promise(resolve => setTimeout(resolve, 50))
+    }
+  }
+
+  /** 自动保存回调：在途时顺延 3s 重试，避免与手动保存并发携带相同 expectedVersion */
+  const autoSaveTick = async () => {
+    if (saveInFlight) {
+      autoSaveTimer = setTimeout(() => { void autoSaveTick() }, 3000)
+      return
+    }
+    try {
+      const result = await saveDraftRequest({
+        id: pageInfo.id,
+        pageName: pageInfo.pageName,
+        pageKey: pageInfo.pageKey,
+        pageType: pageInfo.pageType,
+        schema: JSON.stringify(blocks.value),
+      })
+      applySaveResult(result)
+      autoSaved.value = true
+      hasUnsavedChanges.value = false
+      editorState.value = 'clean'
+      lastError.value = ''
+    } catch (e) { handleSaveError(e, true) }
+  }
+
   watch(blocks, () => {
     if (!pageInfo.id || isRestoring.value) return
     hasUnsavedChanges.value = true
     if (editorState.value !== 'saving' && editorState.value !== 'publishing') editorState.value = 'dirty'
     if (autoSaveTimer) clearTimeout(autoSaveTimer)
-    autoSaveTimer = setTimeout(async () => {
-      try {
-        const result = await saveDraftRequest({
-          id: pageInfo.id,
-          pageName: pageInfo.pageName,
-          pageKey: pageInfo.pageKey,
-          pageType: pageInfo.pageType,
-          schema: JSON.stringify(blocks.value),
-        })
-        applySaveResult(result)
-        autoSaved.value = true
-        hasUnsavedChanges.value = false
-        editorState.value = 'clean'
-        lastError.value = ''
-      } catch (e) { handleSaveError(e, true) }
-    }, 3000)
+    autoSaveTimer = setTimeout(() => { void autoSaveTick() }, 3000)
     debouncePushHistory()
   }, { deep: true })
 
@@ -251,14 +281,17 @@ export function usePageEditor() {
   }
 
   async function handleSave(): Promise<boolean> {
+    // BUG-7修复: 手动保存进行中时忽略重复触发（双击/Ctrl+S 连按）
+    if (saving.value) return false
     if (!pageInfo.pageName) { ElMessage.warning(t('请输入页面名称')); return false }
     if (!pageInfo.pageKey) { ElMessage.warning(t('请输入页面标识')); return false }
     saving.value = true
     editorState.value = 'saving'
     lastError.value = ''
     try {
-      // Bug #14: 手动保存时清除自动保存定时器，避免重复保存
+      // Bug #14/BUG-7修复: 手动保存时清除自动保存定时器，并等待在途保存完成后再发起
       if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null }
+      await waitForSaveIdle()
       const data = await saveDraftRequest({
         id: pageInfo.id || undefined,
         pageName: pageInfo.pageName,
@@ -283,9 +316,10 @@ export function usePageEditor() {
       ElMessage.warning(t('请先填写页面名称和页面标识'))
       return false
     }
-    // Bug #14: 静默保存时也清除自动保存定时器
+    // Bug #14/BUG-7修复: 静默保存时也清除自动保存定时器，并等待在途保存完成
     if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null }
     try {
+      await waitForSaveIdle()
       editorState.value = 'saving'
       const data = await saveDraftRequest({
         id: pageInfo.id || undefined,
@@ -350,7 +384,10 @@ export function usePageEditor() {
   const handlePublish = async () => {
     const saved = await handleSave()
     if (!saved || !pageInfo.id) return
-    await ElMessageBox.confirm(t('发布后小程序将立即生效，确定发布吗？'), t('发布确认'), { type: 'warning' })
+    // BUG-6修复: 用户取消发布时 confirm 以 'cancel' reject，需捕获避免未处理的 Promise 拒绝
+    try {
+      await ElMessageBox.confirm(t('发布后小程序将立即生效，确定发布吗？'), t('发布确认'), { type: 'warning' })
+    } catch { return }
     publishing.value = true
     editorState.value = 'publishing'
     lastError.value = ''
@@ -378,6 +415,10 @@ export function usePageEditor() {
     try {
       const result = await pageBuilderApi.versions(pageInfo.id, { page: 1, pageSize: 50 })
       versions.value = result.list || []
+    } catch {
+      // BUG-9修复: 版本列表加载失败时清空并提示，避免未处理拒绝与"暂无版本记录"假象
+      versions.value = []
+      ElMessage.error(t('加载版本失败'))
     } finally {
       versionsLoading.value = false
     }
@@ -407,9 +448,13 @@ export function usePageEditor() {
   }
 
   async function saveDraftRequest(data: Record<string, unknown>): Promise<unknown> {
-    const versioned = pageBuilderApi.saveDraft
-    if (typeof versioned === 'function') return versioned(data as Parameters<typeof versioned>[0])
-    return pageBuilderApi.save(data)
+    // BUG-7修复: 用在途标志包裹整个请求生命周期，供自动保存/手动保存互斥判断
+    saveInFlight = true
+    try {
+      const versioned = pageBuilderApi.saveDraft
+      if (typeof versioned === 'function') return await versioned(data as Parameters<typeof versioned>[0])
+      return await pageBuilderApi.save(data)
+    } finally { saveInFlight = false }
   }
 
   async function publishRequest(id: string): Promise<unknown> {

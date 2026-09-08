@@ -155,9 +155,18 @@ const loadData = async () => {
   loading.value = true
   try {
     const res = await logApi.list({ page: page.value, pageSize: pageSize.value })
-    const list = Array.isArray(res) ? res : []
-    tableData.value = list as TableRecord[]
-    total.value = list.length
+    // BUG-3修复: 后端返回 MyBatis-Plus Page 对象（{records,total}），已被 logApi 解包为 {list,total}；
+    // 此处兼容数组（旧调用方/mock）与 Page 对象两种形态，total 取服务端总数而非本页条数
+    const pageData = res as unknown as { records?: TableRecord[]; list?: TableRecord[]; total?: number } | TableRecord[] | null
+    const list = Array.isArray(pageData)
+      ? pageData
+      : Array.isArray(pageData?.list)
+        ? pageData.list
+        : Array.isArray(pageData?.records)
+          ? pageData.records
+          : []
+    tableData.value = list
+    total.value = Array.isArray(pageData) ? list.length : (typeof pageData?.total === 'number' ? pageData.total : list.length)
   } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
 }
 

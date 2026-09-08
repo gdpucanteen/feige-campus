@@ -193,44 +193,9 @@ describe('secondhand.vue 深度交互测试', () => {
     w.unmount()
   })
 
-  // ============ handleDelete ============
-
-  it('handleDelete 确认应调用 updateStatus 状态4', async () => {
-    const w = await mountSecondhand()
-    const row = { orderId: 'o1', orderTitle: '商品1' }
-    await w.vm.handleDelete(row)
-    await flushPromises()
-    expect(mockSecondhandApi.updateStatus).toHaveBeenCalledWith('o1', 4)
-    expect(mockElMessage.success).toHaveBeenCalledWith('删除成功')
-    w.unmount()
-  })
-
-  it('handleDelete 取消不应调用 API', async () => {
-    mockElMessageBox.confirm.mockRejectedValueOnce('cancel')
-    const w = await mountSecondhand()
-    const row = { orderId: 'o1', orderTitle: '商品1' }
-    await w.vm.handleDelete(row)
-    expect(mockSecondhandApi.updateStatus).not.toHaveBeenCalled()
-    w.unmount()
-  })
-
-  it('handleDelete API 失败应显示错误', async () => {
-    mockSecondhandApi.updateStatus.mockRejectedValueOnce(new Error('fail'))
-    const w = await mountSecondhand()
-    const row = { orderId: 'o1', orderTitle: '商品1' }
-    await w.vm.handleDelete(row)
-    await flushPromises()
-    expect(mockElMessage.error).toHaveBeenCalledWith('删除失败')
-    w.unmount()
-  })
-
-  it('handleDelete orderId 缺失应显示错误', async () => {
-    const w = await mountSecondhand()
-    const row = { orderTitle: '商品1' } as any
-    await w.vm.handleDelete(row)
-    expect(mockElMessage.error).toHaveBeenCalledWith('订单ID缺失')
-    w.unmount()
-  })
+  // ============ handleDelete（BUG-13修复: 已移除） ============
+  // 后端 PUT /{id}/status 仅接受 0-3 且无 DELETE 接口，原删除按钮传 status=4 恒 400，
+  // 假功能已从页面移除；待后端补充删除接口后恢复对应测试。
 
   // ============ 运营看板 ============
 

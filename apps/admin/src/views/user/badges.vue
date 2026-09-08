@@ -78,8 +78,8 @@
           </el-select>
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" @click="handleAward">{{ t('颁发') }}</el-button>
-          <el-button type="warning" @click="handleRevoke">{{ t('撤销') }}</el-button>
+          <el-button type="primary" :loading="awarding" @click="handleAward">{{ t('颁发') }}</el-button>
+          <el-button type="warning" :loading="revoking" @click="handleRevoke">{{ t('撤销') }}</el-button>
         </el-form-item>
       </el-form>
     </el-card>
@@ -123,7 +123,7 @@
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">{{ t('取消') }}</el-button>
-        <el-button type="primary" @click="handleSave">{{ t('保存') }}</el-button>
+        <el-button type="primary" :loading="saving" @click="handleSave">{{ t('保存') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -191,6 +191,8 @@ const loadAllBadges = async () => {
 
 // 编辑弹窗
 const dialogVisible = ref(false)
+// BUG-12修复: 保存防重复提交标志
+const saving = ref(false)
 const editForm = reactive({
   id: '',
   name: '',
@@ -231,6 +233,9 @@ const handleSave = async () => {
     ElMessage.warning(t('请输入勋章名称'))
     return
   }
+  // BUG-12修复: 防重复提交守卫（创建勋章双击会重复创建）
+  if (saving.value) return
+  saving.value = true
   try {
     if (editForm.id) {
       await adminApi.updateBadge(editForm.id, { ...editForm })
@@ -243,6 +248,8 @@ const handleSave = async () => {
     loadAllBadges()
   } catch {
     ElMessage.error(t('保存失败'))
+  } finally {
+    saving.value = false
   }
 }
 
@@ -263,7 +270,10 @@ const handleDelete = async (row: BadgeRow) => {
     ElMessage.success(t('删除成功'))
     loadList()
     loadAllBadges()
-  } catch { /* cancelled */ }
+  } catch (e) {
+    // BUG-15修复: 区分用户取消与接口真实失败（403/404/网络错误），删除失败必须暴露错误
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(t('删除失败'))
+  }
 }
 
 // 手动颁发/撤销
@@ -272,16 +282,24 @@ const awardForm = reactive({
   badgeId: '',
 })
 
+// BUG-12修复: 颁发/撤销防重复提交（后端 award 未承诺幂等，连点会重复颁发）
+const awarding = ref(false)
+const revoking = ref(false)
+
 const handleAward = async () => {
   if (!awardForm.userId || !awardForm.badgeId) {
     ElMessage.warning(t('请填写用户ID和选择勋章'))
     return
   }
+  if (awarding.value) return
+  awarding.value = true
   try {
     await adminApi.awardBadge(awardForm.userId, awardForm.badgeId)
     ElMessage.success(t('勋章颁发成功'))
   } catch {
     ElMessage.error(t('颁发失败'))
+  } finally {
+    awarding.value = false
   }
 }
 
@@ -290,11 +308,18 @@ const handleRevoke = async () => {
     ElMessage.warning(t('请填写用户ID和选择勋章'))
     return
   }
+  if (revoking.value) return
+  revoking.value = true
   try {
     await ElMessageBox.confirm(t('确定撤销该用户的此勋章吗？'), t('提示'), { type: 'warning' })
     await adminApi.revokeBadge(awardForm.userId, awardForm.badgeId)
     ElMessage.success(t('勋章已撤销'))
-  } catch { /* cancelled */ }
+  } catch (e) {
+    // 同 BUG-15: 用户取消静默返回，真实失败给出提示
+    if (e !== 'cancel' && e !== 'close') ElMessage.error(t('撤销失败'))
+  } finally {
+    revoking.value = false
+  }
 }
 
 onMounted(() => {

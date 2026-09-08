@@ -42,6 +42,15 @@ function invalidateCacheAfterWrite() {
 }
 
 /**
+ * BUG-5修复: 清空模块级 GET 请求缓存并对外暴露。
+ * 缓存键不含用户身份，logout/换账号登录时必须清理，
+ * 否则 5 秒 TTL 内新账号可读到上一账号的数据快照。
+ */
+export function clearRequestCache() {
+  requestCache.clear()
+}
+
+/**
  * 获取当前管理后台选中的 schoolId
  * B5修复: 导出此函数，避免 modules.ts 中重复定义
  * #209修复: 支持从 authStore 获取 userId/schoolId，避免直接读 localStorage
@@ -64,6 +73,16 @@ export function getCurrentSchoolId(): number {
 }
 
 // ============ Token 管理 ============
+
+// BUG-1修复: 与 auth store 一致的 Base64 + UTF-8 编码（auth.ts 无法从这里导入，避免循环依赖，故本地复制）
+function utf8ToBase64(str: string): string {
+  try {
+    const bytes = new TextEncoder().encode(str)
+    let binary = ''
+    bytes.forEach(b => { binary += String.fromCharCode(b) })
+    return btoa(binary)
+  } catch { return str }
+}
 
 // C6修复: accessToken 从 sessionStorage 读取（关闭标签即失效）
 let adminToken: string | null = sessionStorage.getItem('admin_token') || localStorage.getItem('admin_token')
@@ -100,8 +119,13 @@ async function refreshAccessToken(): Promise<string | null> {
       console.warn('refreshToken 解码失败，无法刷新')
       return null
     }
-    const res = await rawRequest<{ accessToken: string }>('/v1/auth/refresh', 'POST', { refreshToken: decodedToken })
+    const res = await rawRequest<{ accessToken: string; refreshToken?: string }>('/v1/auth/refresh', 'POST', { refreshToken: decodedToken })
     setToken(res.accessToken)
+    // BUG-1修复: 后端实现 refreshToken 轮换（UserServiceImpl.refreshToken 生成 newRefreshToken 并作废旧值），
+    // 必须持久化轮换出的新 refreshToken，否则下次刷新必失败（会话超 1 小时后被强制登出）
+    if (res.refreshToken) {
+      localStorage.setItem('admin_refresh_token', utf8ToBase64(res.refreshToken))
+    }
     return res.accessToken
   } catch (err) {
     // 修复 C7: Token刷新失败时给出提示而非静默登出
@@ -134,6 +158,20 @@ async function ensureValidToken(): Promise<string | null> {
 }
 
 // ============ 请求核心 ============
+
+/**
+ * BUG-3修复: 构建请求 body。
+ * string 类型的 body 必须原样发送（如 courseImportApi.importJson 的原始 JSON、
+ * ragApi.uploadDocument 的文档正文，后端均为 @RequestBody String 按 raw body 注入），
+ * 二次 JSON.stringify 会产生带引号的 JSON 字符串字面量，导致后端解析失败/内容损坏。
+ * 语义对齐 axios: 由调用方决定字符串编码，仅对对象做 JSON 序列化。
+ */
+function buildRequestBody(data: Record<string, unknown> | string | FormData | undefined, isFormData: boolean): BodyInit | undefined {
+  if (!data) return undefined
+  if (isFormData) return data as BodyInit
+  if (typeof data === 'string') return data
+  return JSON.stringify(data)
+}
 
 async function rawRequest<T>(url: string, method: string, data?: unknown): Promise<T> {
   const fullUrl = `${BASE_URL}${url}`
@@ -207,7 +245,7 @@ export async function request<T = unknown>(config: {
     return fetch(url, {
       method,
       headers: header,
-      body: config.data ? (isFormData ? config.data as BodyInit : JSON.stringify(config.data)) : undefined,
+      body: buildRequestBody(config.data, isFormData),
       signal: controller.signal,
     }).finally(() => clearTimeout(timeoutId))
   }
@@ -242,7 +280,7 @@ export async function request<T = unknown>(config: {
           const retryRes = await fetch(url, {
             method,
             headers: { ...header, Authorization: `Bearer ${newToken}` },
-            body: config.data ? (isFormData ? config.data as BodyInit : JSON.stringify(config.data)) : undefined,
+            body: buildRequestBody(config.data, isFormData),
             signal: retryController.signal,
           }).finally(() => clearTimeout(retryTimeoutId))
           if (retryRes.status === 401) {

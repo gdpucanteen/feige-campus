@@ -9,7 +9,7 @@ const mockScoreRecords = vi.fn().mockResolvedValue({ list: [{ userId: '1', chang
 const mockGetAITokenStats = vi.fn().mockResolvedValue({ totalTokens: 1000, usedTokens: 500, remainingTokens: 500, callCount: 10 })
 const mockGetUsers = vi.fn().mockResolvedValue({ list: [{ userId: '1', nickname: 'test', totalTokens: 100, usedTokens: 50, remainingTokens: 50, callCount: 5, updateTime: '2024-01-01' }], total: 1 })
 const mockGetErrandList = vi.fn().mockResolvedValue({ list: [{ id: '1', title: 'errand', status: 0 }], total: 1 })
-const mockGetPayments = vi.fn().mockResolvedValue({ list: [{ id: '1', orderNumber: 'ORD001', title: '商品', amount: 100, payType: '微信', state: 1, createTime: '2024-01-01' }], total: 1 })
+const mockGetPayments = vi.fn().mockResolvedValue({ list: [{ id: '1', orderNum: 'ORD001', orderType: 'ORDER', amount: 100, payType: '微信', payState: 1, createTime: '2024-01-01' }], total: 1 })
 const mockGetPaymentStats = vi.fn().mockResolvedValue({ todayIncome: '100.50', todayExpense: '50.00', pendingRefunds: 2, monthTotal: '1500.00' })
 const mockGetSchools = vi.fn().mockResolvedValue({ list: [{ id: 1, name: '测试大学' }], total: 1 })
 const mockActivityGetList = vi.fn().mockResolvedValue({ list: [{ id: '1', title: 'activity', status: 1 }], total: 1 })
@@ -88,7 +88,7 @@ vi.mock('echarts', () => ({
 beforeEach(() => {
   vi.clearAllMocks()
   // 重置默认返回值
-  mockGetPayments.mockResolvedValue({ list: [{ id: '1', orderNumber: 'ORD001', title: '商品', amount: 100, payType: '微信', state: 1, createTime: '2024-01-01' }], total: 1 })
+  mockGetPayments.mockResolvedValue({ list: [{ id: '1', orderNum: 'ORD001', orderType: 'ORDER', amount: 100, payType: '微信', payState: 1, createTime: '2024-01-01' }], total: 1 })
   mockGetPaymentStats.mockResolvedValue({ todayIncome: '100.50', todayExpense: '50.00', pendingRefunds: 2, monthTotal: '1500.00' })
 })
 

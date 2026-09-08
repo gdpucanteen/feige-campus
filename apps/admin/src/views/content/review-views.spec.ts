@@ -31,8 +31,8 @@ describe('review.vue 深度交互测试', () => {
     vi.clearAllMocks()
     mockAdminApi.getContents.mockResolvedValue({
       list: [
-        { contentId: 'c1', title: '帖子1', nickName: '用户1', informNum: 3, contentState: 3, createTime: '2026-01-01' },
-        { contentId: 'c2', title: '帖子2', nickName: '用户2', informNum: 1, contentState: 3, createTime: '2026-01-02' },
+        { contentId: 'c1', title: '帖子1', nickName: '用户1', informNum: 3, contentState: 2, createTime: '2026-01-01' },
+        { contentId: 'c2', title: '帖子2', nickName: '用户2', informNum: 1, contentState: 2, createTime: '2026-01-02' },
       ],
       total: 2,
     })
@@ -49,7 +49,7 @@ describe('review.vue 深度交互测试', () => {
 
   it('应成功挂载并加载待审内容列表', async () => {
     const w = await mountReview()
-    expect(mockAdminApi.getContents).toHaveBeenCalledWith({ page: 1, pageSize: 20, state: 3 })
+    expect(mockAdminApi.getContents).toHaveBeenCalledWith({ page: 1, pageSize: 20, state: 2 })
     expect(w.vm.tableData.length).toBe(2)
     expect(w.vm.total).toBe(2)
     expect(w.vm.loading).toBe(false)
@@ -108,7 +108,7 @@ describe('review.vue 深度交互测试', () => {
     mockElMessageBox.confirm.mockResolvedValue('confirm')
     await w.vm.handleReject({ contentId: 'c2', title: '帖子2' })
     await flushPromises()
-    expect(mockAdminApi.updateContentState).toHaveBeenCalledWith('c2', 2)
+    expect(mockAdminApi.updateContentState).toHaveBeenCalledWith('c2', 3)
     expect(mockElMessage.success).toHaveBeenCalledWith('已驳回')
     w.unmount()
   })
@@ -140,7 +140,7 @@ describe('review.vue 深度交互测试', () => {
     w.vm.page = 3
     await w.vm.handleFilter()
     expect(w.vm.page).toBe(1)
-    expect(mockAdminApi.getContents).toHaveBeenCalledWith({ page: 1, pageSize: 20, state: 3 })
+    expect(mockAdminApi.getContents).toHaveBeenCalledWith({ page: 1, pageSize: 20, state: 2 })
     w.unmount()
   })
 
@@ -150,7 +150,7 @@ describe('review.vue 深度交互测试', () => {
     mockAdminApi.getContents.mockResolvedValue({ list: [], total: 0 })
     w.vm.page = 2
     await w.vm.loadData()
-    expect(mockAdminApi.getContents).toHaveBeenCalledWith({ page: 2, pageSize: 20, state: 3 })
+    expect(mockAdminApi.getContents).toHaveBeenCalledWith({ page: 2, pageSize: 20, state: 2 })
     w.unmount()
   })
 
@@ -172,7 +172,7 @@ describe('review.vue 深度交互测试', () => {
     mockAdminApi.updateContentState.mockResolvedValue({})
     await w.vm.handleReject({ contentId: 'c2', title: undefined })
     await flushPromises()
-    expect(mockAdminApi.updateContentState).toHaveBeenCalledWith('c2', 2)
+    expect(mockAdminApi.updateContentState).toHaveBeenCalledWith('c2', 3)
     w.unmount()
   })
 })
