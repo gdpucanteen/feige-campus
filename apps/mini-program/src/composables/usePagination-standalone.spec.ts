@@ -154,4 +154,28 @@ describe('usePagination (standalone)', () => {
     await loadFirst()
     expect(total.value).toBe(3)
   })
+
+  // BUG-5修复回归: loadFirst 期间 in-flight 的 loadMore 响应必须被丢弃
+  it('loadMore 竞态: loadFirst 期间的旧页响应不得拼进新列表', async () => {
+    let resolvePage2!: (v: { list: number[]; hasMore: boolean; total?: number }) => void
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce({ list: [1], hasMore: true, total: 3 }) // loadFirst#1
+      .mockImplementationOnce(() => new Promise((r) => { resolvePage2 = r })) // loadMore（阻塞）
+      .mockResolvedValueOnce({ list: [1], hasMore: true, total: 3 }) // loadFirst#2（新筛选）
+
+    const { list, page, loadFirst, loadMore } = usePagination({ fetchFn, pageSize: 1 })
+    await loadFirst()
+    expect(list.value).toEqual([1])
+
+    // 第 2 页 in-flight 时触发 loadFirst（如切换筛选条件）
+    const morePromise = loadMore()
+    const firstPromise = loadFirst()
+    // 旧页 2 响应迟到
+    resolvePage2({ list: [99], hasMore: false, total: 3 })
+    await Promise.all([morePromise, firstPromise])
+
+    // 旧页数据不得拼进新列表，页码不得被污染
+    expect(list.value).toEqual([1])
+    expect(page.value).toBe(1)
+  })
 })

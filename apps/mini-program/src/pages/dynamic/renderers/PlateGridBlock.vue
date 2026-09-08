@@ -59,8 +59,9 @@ const toggleJoin = async (item: PlateItem) => {
   const id = item.plateId || item.id
   if (!id) return
   try {
-    await contentApi.toggleJoinPlate(id)
-    item.joined = !item.joined
+    // BUG-30修复: 后端为 toggle 语义并返回 boolean（操作后的真实加入状态），
+    // 此前忽略返回值、本地取反 item.joined（初始恒 undefined），已加入用户点击后显示状态完全相反
+    item.joined = await contentApi.toggleJoinPlate(id)
   } catch {
     Taro.showToast({ title: '操作失败', icon: 'none' })
   }

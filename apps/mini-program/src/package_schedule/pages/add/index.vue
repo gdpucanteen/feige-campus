@@ -1,6 +1,6 @@
 <template>
   <view class="add-course-page">
-    <CustomNavBar :title="isEdit ? t('编辑课程') : t('添加课程')" show-back />
+    <CustomNavBar :title="t('添加课程')" show-back />
     <view class="add-course-page__form">
       <!-- 课程信息 -->
       <view class="add-course-page__section">
@@ -70,14 +70,14 @@
         </view>
       </view>
 
-      <button class="add-course-page__submit" :loading="submitting" @tap="handleSubmit">{{ isEdit ? t('保存') : t('添加') }}</button>
+      <button class="add-course-page__submit" :loading="submitting" @tap="handleSubmit">{{ t('添加') }}</button>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
 import { ref, reactive } from 'vue'
-import Taro, { useLoad } from '@tarojs/taro'
+import Taro from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { operationApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -88,22 +88,10 @@ interface PickerChangeDetail {
   detail: { value: number }
 }
 
-interface CourseRecord {
-  id?: string
-  courseName?: string
-  teacherName?: string
-  location?: string
-  courseColor?: string
-  weekDay?: number
-  sectionStart?: number
-  sectionEnd?: number
-  startWeek?: number
-  endWeek?: number
-}
-
 const auth = useAuthStore()
 const submitting = ref(false)
-const isEdit = ref(false)
+// BUG-27修复: 移除"编辑模式"分支 — 后端无 course/update 端点，原编辑分支复用 courseAdd
+// 只会新建重复课程；且仓库内无任何入口传 id 进入编辑态，属潜伏缺陷，直接移除。
 const courseColors = ['#6C5CE7', '#00B894', '#0984E3', '#E17055', '#D63031', '#FDCB6E', '#A29BFE', '#55EFC4']
 const weekDays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
 const periodOptions = Array.from({ length: 12 }, (_, i) => `第${i + 1}节`)
@@ -119,35 +107,6 @@ const schedules = reactive<Array<{
   dayIndex: number; startPeriod: number; endPeriod: number; startWeek: string; endWeek: string
 }>>([])
 
-useLoad(async (options) => {
-  if (options?.id) {
-    isEdit.value = true
-    // D10修复: 加载已有课程数据
-    try {
-      const courses = await operationApi.courseList(auth.schoolId) as CourseRecord[] | { list?: CourseRecord[] }
-      const list: CourseRecord[] = Array.isArray(courses) ? courses : (courses?.list || [])
-      const found = list.find((c) => String(c.id) === String(options.id))
-      if (found) {
-        form.courseName = found.courseName || ''
-        form.teacherName = found.teacherName || ''
-        form.classroom = found.location || ''
-        form.courseColor = found.courseColor || courseColors[0]
-        // 加载时间安排
-        const scheds: CourseRecord[] = [found]
-        schedules.splice(0, schedules.length, ...scheds.map((s) => ({
-          dayIndex: (s.weekDay || 1) - 1,
-          startPeriod: s.sectionStart || 1,
-          endPeriod: s.sectionEnd || 2,
-          startWeek: String(s.startWeek || 1),
-          endWeek: String(s.endWeek || 16),
-        })))
-      }
-    } catch (e) {
-      console.warn('加载课程数据失败', e)
-    }
-  }
-})
-
 const addSchedule = () => {
   schedules.push({ dayIndex: 0, startPeriod: 1, endPeriod: 2, startWeek: '1', endWeek: '16' })
 }
@@ -162,7 +121,8 @@ const handleSubmit = async () => {
     for (const s of schedules) {
       await operationApi.courseAdd({
         courseName: form.courseName,
-        teacher: form.teacherName,
+        // BUG-4修复: 后端 CourseTableCreateDTO 字段为 teacherName（原先发 teacher 被丢弃，教师名静默丢失）
+        teacherName: form.teacherName,
         location: form.classroom,
         courseColor: form.courseColor,
         weekDay: dayMap[s.dayIndex],

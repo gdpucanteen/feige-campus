@@ -47,7 +47,7 @@
 import { ref, onUnmounted } from 'vue'
 import Taro, { useLoad, useRouter } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { admireApi, paymentApi, userApi } from '@/services/api'
+import { paymentApi, userApi } from '@/services/api'
 import { isVirtualPayResult } from '@/services/api'
 import type { VirtualPayParams } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -79,6 +79,13 @@ const customAmount = ref('')
 const message = ref('')
 const submitting = ref(false)
 
+// BUG-29修复: 定时器句柄提到 setup 顶层，onUnmounted 在同步 setup 期间注册
+// （原先在 await 之后的异步回调里注册 onUnmounted，钩子永不生效）
+let backTimer: ReturnType<typeof setTimeout> | null = null
+onUnmounted(() => {
+  if (backTimer) { clearTimeout(backTimer); backTimer = null }
+})
+
 useLoad(() => {
   if (router.params.userId) loadUserInfo(router.params.userId)
 })
@@ -95,12 +102,14 @@ const handleAdmire = async () => {
   if (!auth.isAuthenticated) { Taro.navigateTo({ url: '/pages/login/index' }); return }
   submitting.value = true
   try {
-    // 先点赞/赞赏
-    await admireApi.like(targetId.value, 1)
+    // BUG-30修复: 赞赏前不再调用 /v1/admire/like（isContent=1）。
+    // 原先 targetId 可能是用户 ID 或内容 ID，统一按"内容点赞"调用会创建脏记录，
+    // 且用户取消支付时点赞已生效、二次赞赏时被 toggle 成取消。
+    // "已赞赏"标记应由后端在支付成功回调后记录。
     // 发起支付 — 对齐后端统一支付入口
     // T2.2: 赞赏是虚拟商品，后端自动路由到虚拟支付合规通道
     const payRes = await paymentApi.create({
-      appId: '',
+      appId: getWechatAppId(),
       bizType: 'ADMIRE',
       bizId: targetId.value,
       amount: amount.value,
@@ -135,13 +144,20 @@ const handleAdmire = async () => {
       })
     }
     Taro.showToast({ title: t('赞赏成功！'), icon: 'success' })
-    const backTimer = setTimeout(() => Taro.navigateBack(), 1500)
-    onUnmounted(() => clearTimeout(backTimer))
+    backTimer = setTimeout(() => Taro.navigateBack(), 1500)
   } catch (e: unknown) {
     const err = e as { errMsg?: string }
     if (err?.errMsg?.includes('cancel')) Taro.showToast({ title: t('已取消支付'), icon: 'none' })
     else Taro.showToast({ title: t('赞赏失败'), icon: 'none' })
   } finally { submitting.value = false }
+}
+
+/** 后端 CreatePaymentRequest.appId 为 @NotBlank，取真实微信 AppID */
+const getWechatAppId = (): string => {
+  try {
+    const info = Taro.getAccountInfoSync?.()
+    return info?.miniProgram?.appId || ''
+  } catch { return '' }
 }
 </script>
 

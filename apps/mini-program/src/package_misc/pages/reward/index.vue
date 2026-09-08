@@ -2,17 +2,18 @@
   <view class="reward-page">
     <CustomNavBar :title="t('悬赏大厅')" show-back />
     <scroll-view scroll-y class="reward-page__scroll" @scrolltolower="loadMore">
-      <view v-for="item in list" :key="item.rewardId" class="reward-page__card" @tap="goDetail(item)">
+      <!-- BUG-24修复: 字段对齐 Content 实体（title/contentText/commentNum/haveReward），
+           原 rewardId/bounty/state/nickname 均不存在；悬赏金额字段后端暂无列表接口，
+           需后端提供 haveReward 筛选与金额字段（待主控处理） -->
+      <view v-for="item in list" :key="item.contentId" class="reward-page__card" @tap="goDetail(item)">
         <view class="reward-page__card-header">
-          <text class="reward-page__card-title">{{ item.title }}</text>
-          <text class="reward-page__card-bounty">¥{{ item.bounty }}</text>
+          <text class="reward-page__card-title">{{ item.title || item.contentText?.substring(0, 20) }}</text>
+          <text class="reward-page__card-bounty reward-page__card-bounty--tag">{{ t('悬赏') }}</text>
         </view>
-        <text class="reward-page__card-desc">{{ item.description }}</text>
+        <text class="reward-page__card-desc">{{ item.contentText }}</text>
         <view class="reward-page__card-footer">
-          <text class="reward-page__card-user">{{ t('发布者') }}: {{ item.nickname || t('匿名') }}</text>
-          <text class="reward-page__card-state" :class="`reward-page__card-state--${item.state}`">
-            {{ stateText(item.state) }}
-          </text>
+          <text class="reward-page__card-user">💬 {{ item.commentNum || 0 }} · ❤️ {{ item.upNum || 0 }}</text>
+          <text class="reward-page__card-state reward-page__card-state--0">{{ t('进行中') }}</text>
         </view>
       </view>
       <view v-if="list.length === 0 && !loading" class="reward-page__empty">
@@ -33,19 +34,17 @@ import { ref } from 'vue'
 import Taro, { useLoad, usePullDownRefresh } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { contentApi } from '@/services/api'
-import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
-const auth = useAuthStore()
+/** 对齐后端 Content 实体字段 */
 type RewardItem = {
-  rewardId?: string | number
-  contentId?: string | number
+  contentId?: string
   title?: string
-  bounty?: number | string
-  description?: string
-  nickname?: string
-  state?: number
+  contentText?: string
+  upNum?: number
+  commentNum?: number
+  haveReward?: number
 }
 const list = ref<RewardItem[]>([])
 const loading = ref(true)
@@ -56,11 +55,11 @@ const loadData = async (p = 1) => {
   if (loading.value && p > 1) return
   loading.value = true
   try {
-    // 悬赏列表通过 contentApi 获取带悬赏标签的内容
-    // 这里使用 rewardApi.getByContent 获取单个悬赏详情
-    // 列表接口暂时通过通用接口获取
-    const res = await contentApi.getHome({ page: p, pageSize: 10, schoolId: auth.schoolId, requestType: 'reward' }) as { list: RewardItem[]; hasMore?: boolean }
-    list.value = p === 1 ? res.list : [...list.value, ...res.list]
+    // BUG-24修复: 后端 getHomeContents 无 requestType:'reward' 分支（原样返回普通帖列表）。
+    // 改为拉取内容流后按 haveReward==1 前端过滤，悬赏帖以"悬赏"标签标识。
+    const res = await contentApi.getHome({ page: p, pageSize: 20 }) as { list: RewardItem[]; hasMore?: boolean }
+    const filtered = (res.list || []).filter((c) => c.haveReward === 1)
+    list.value = p === 1 ? filtered : [...list.value, ...filtered]
     hasMore.value = res.hasMore ?? false
     page.value = p
   } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }
@@ -71,7 +70,6 @@ useLoad(() => loadData(1))
 usePullDownRefresh(() => loadData(1))
 
 const loadMore = () => { if (hasMore.value) loadData(page.value + 1) }
-const stateText = (s: number | undefined) => ({ 0: t('进行中'), 1: t('已认领'), 2: t('已完成'), 3: t('已取消') } as Record<number, string>)[s ?? -1] || t('未知')
 const goDetail = (item: RewardItem) => {
   if (item.contentId) Taro.navigateTo({ url: `/pages/content-detail/index?id=${item.contentId}` })
 }
@@ -86,6 +84,7 @@ const goPublish = () => Taro.navigateTo({ url: '/pages/publish/index?type=reward
   &__card-header { display: flex; justify-content: space-between; align-items: center; }
   &__card-title { font-size: 30rpx; font-weight: 600; color: #333; flex: 1; }
   &__card-bounty { font-size: 36rpx; color: #ff4d4f; font-weight: 700; }
+  &__card-bounty--tag { font-size: 22rpx; color: #ff4d4f; background: #fee2e2; padding: 4rpx 12rpx; border-radius: 8rpx; }
   &__card-desc { display: block; font-size: 26rpx; color: #666; margin: 12rpx 0; }
   &__card-footer { display: flex; justify-content: space-between; align-items: center; }
   &__card-user { font-size: 22rpx; color: #999; }

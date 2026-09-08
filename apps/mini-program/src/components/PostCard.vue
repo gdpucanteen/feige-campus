@@ -25,10 +25,12 @@
     </view>
     <view class="post-card__body">
       <!-- P1-6: 置顶/精华标记 -->
-      <view v-if="content.isTop || content.isSpecial || content.isSolved" class="post-card__badges">
+      <view v-if="content.isTop || content.isSpecial || content.isSolved || isVotePost" class="post-card__badges">
         <text v-if="content.isTop" class="post-card__badge post-card__badge--top">📌 {{ t('置顶') }}</text>
         <text v-if="content.isSpecial" class="post-card__badge post-card__badge--special">⭐ {{ t('精华') }}</text>
         <text v-if="content.isSolved" class="post-card__badge post-card__badge--solved">✅ {{ t('已解决') }}</text>
+        <!-- P0-1: 投票帖标识（contentType=1） -->
+        <text v-if="isVotePost" class="post-card__badge post-card__badge--vote">📊 {{ t('投票') }}</text>
       </view>
       <!-- 标题（最多2行） -->
       <text class="post-card__title">
@@ -137,7 +139,7 @@
             :class="{ 'post-card__stat--collected': isCollected }"
             @tap.stop="handleCollect"
           >
-            {{ isCollected ? '📌' : '🔖' }} {{ formatNum(collectNum) }}
+            {{ isCollected ? '📌' : '🔖' }}
           </text>
           <!-- P3-19: 转发按钮 -->
           <text
@@ -173,7 +175,12 @@ export interface PostCardContent {
   upNum: number
   commentNum: number
   forwardNum?: number
-  isLiked: boolean
+  /** BUG-7修复: 后端 Content 实体字段为 liked/collected */
+  liked?: boolean
+  collected?: boolean
+  /** @deprecated 旧字段名，仅为兼容保留；后端实际返回 liked/collected */
+  isLiked?: boolean
+  /** @deprecated 旧字段名，仅为兼容保留 */
   isCollected?: boolean
   // P1-6: 置顶/精华标记
   isTop?: number
@@ -183,23 +190,29 @@ export interface PostCardContent {
   mediaUrls?: string
   // P3-20: 已解决标记
   isSolved?: number
+  // P0-1: 内容类型（1=投票帖）
+  contentType?: number
 }
 
 const props = defineProps<{ content: PostCardContent }>()
 const emit = defineEmits(['like', 'collect'])
 
+// P0-1: 投票帖标识
+const isVotePost = computed(() => props.content.contentType === 1)
+
 // M2修复: 不直接修改props，使用本地响应式状态做乐观更新
-const isLiked = ref(props.content.isLiked)
+// BUG-7修复: 后端 Content 实体字段为 liked/collected（无 isLiked/isCollected），
+// 此前恒取 undefined 导致已赞帖显示未赞、点击实际执行"取消赞"（toggle 方向反转）
+const isLiked = ref(Boolean(props.content.liked ?? props.content.isLiked))
 const upNum = ref(props.content.upNum || 0)
 // B6修复: 收藏状态本地管理
-const isCollected = ref(props.content.isCollected || false)
-const collectNum = ref(props.content.forwardNum || 0)
+const isCollected = ref(Boolean(props.content.collected ?? props.content.isCollected))
+// BUG-26修复: 后端 Content 无收藏计数字段（此前误用 forwardNum，收藏位显示的是转发数），在后端补齐字段前仅显示图标状态
 
 // O1: props 变化时同步本地状态（列表刷新场景）
-watch(() => props.content.isLiked, (v) => { isLiked.value = v })
+watch(() => (props.content.liked ?? props.content.isLiked), (v) => { isLiked.value = Boolean(v) })
 watch(() => props.content.upNum, (v) => { upNum.value = v || 0 })
-watch(() => props.content.isCollected, (v) => { isCollected.value = v || false })
-watch(() => props.content.forwardNum, (v) => { collectNum.value = v || 0 })
+watch(() => (props.content.collected ?? props.content.isCollected), (v) => { isCollected.value = Boolean(v) })
 
 // O1: 相对时间显示
 const relativeTime = computed(() => {
@@ -266,13 +279,17 @@ const userLevelBadge = computed(() => {
 })
 
 // 图片URL格式化（OSS CDN优化）
+// BUG-27修复: 精确匹配 aliyuncs.com 域名（避免 "cross"/"loss" 等子串误判），
+// 且已带 query 的 URL 用 & 追加，防止覆盖签名参数导致 403
 const formatImageUrl = (url: string): string => {
   if (!url) return ''
-  // 如果是OSS图片，添加缩略图参数
-  if (url.includes('aliyuncs.com') || url.includes('oss')) {
-    return `${url}?x-oss-process=image/resize,w_300,h_300/quality,q_80/format,webp`
-  }
-  return url
+  const hostMatch = url.match(/^https?:\/\/([^/?#]+)/i)
+  if (!hostMatch) return url
+  const host = hostMatch[1].toLowerCase()
+  const isOssHost = host === 'aliyuncs.com' || host.endsWith('.aliyuncs.com')
+  if (!isOssHost) return url
+  const sep = url.includes('?') ? '&' : '?'
+  return `${url}${sep}x-oss-process=image/resize,w_300,h_300/quality,q_80/format,webp`
 }
 
 // 解析帖子中的图片列表
@@ -379,8 +396,7 @@ const handleCollect = async () => {
     Taro.vibrateShort({ type: 'light' })
     await contentApi.collect(props.content.contentId)
     isCollected.value = !isCollected.value
-    collectNum.value = (collectNum.value || 0) + (isCollected.value ? 1 : -1)
-    if (collectNum.value < 0) collectNum.value = 0
+    // BUG-26修复: 后端无收藏计数字段，仅切换图标状态
     emit('collect', props.content.contentId)
     Taro.showToast({ title: isCollected.value ? t('收藏成功') : t('已取消收藏'), icon: 'none', duration: 800 })
   } catch {
@@ -447,6 +463,7 @@ const goUserHome = () => {
   &__badge--top { background: #fee2e2; color: #dc2626; }
   &__badge--special { background: #fef3c7; color: #d97706; }
   &__badge--solved { background: #d1fae5; color: #059669; }
+  &__badge--vote { background: #e0e4ff; color: #4f46e5; }
 
   &__title {
     font-size: 30rpx; font-weight: 600; color: #1a1a1a;

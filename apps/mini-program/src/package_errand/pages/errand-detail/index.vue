@@ -14,8 +14,11 @@
         <text>👤 {{ detail.orderContact }}</text>
         <text>⏰ {{ t('截止') }}: {{ detail.orderDeadline }}</text>
       </view>
-      <button v-if="detail.orderState === 0" class="detail__btn" @tap="handleAccept">{{ t('接单') }}</button>
-      <button v-if="detail.orderState === 1" class="detail__btn" @tap="handleFinish">{{ t('完成') }}</button>
+      <!-- BUG-3修复: 按钮对齐后端状态机
+           - 接单: state=PAID(1)（acceptErrand CAS 要求 PAID→ACCEPTED），发布者不可见（后端禁止接自己的单）
+           - 确认完成: state=ACCEPTED(2)，仅发布者可见（confirmFinish 校验发布者身份） -->
+      <button v-if="detail.orderState === 1 && !isPublisher" class="detail__btn" @tap="handleAccept">{{ t('接单') }}</button>
+      <button v-if="detail.orderState === 2 && isPublisher" class="detail__btn" @tap="handleFinish">{{ t('确认完成') }}</button>
     </view>
     <!-- M8修复: 添加空状态分支，API 返回 null 时显示提示 -->
     <view v-else class="detail-empty">
@@ -27,14 +30,17 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { errandApi } from '@/services/api'
+import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
 interface ErrandDetail {
-  orderId: string
+  // BUG-1修复: 后端 ErrandOrder 主键序列化为 id（非 orderId）
+  id: string
+  publisherId?: string
   orderTitle: string
   orderCost: number
   orderState: number
@@ -46,13 +52,18 @@ interface ErrandDetail {
 }
 
 const { t } = useI18n()
+const auth = useAuthStore()
 const detail = ref<ErrandDetail | null>(null)
 const loading = ref(true)
 const orderId = ref('')
 
+// 发布者身份：用于隐藏"接单"（后端禁止接自己的单）、仅对发布者展示"确认完成"
+const isPublisher = computed(() => !!auth.user?.id && auth.user.id === detail.value?.publisherId)
+
 useLoad((options) => { orderId.value = options?.id || ''; if (orderId.value) loadDetail(); else { Taro.showToast({ title: t('参数错误'), icon: 'none' }); loading.value = false } })
 const loadDetail = async () => { if (!orderId.value) return; try { detail.value = await errandApi.detail(orderId.value) as unknown as ErrandDetail } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) } finally { loading.value = false } }
-const stateText = (s: number) => ({ 0: t('待接单'), 1: t('已接单'), 2: t('进行中'), 3: t('已完成'), 4: t('已取消') }[s] || t('未知'))
+// BUG-3修复: 状态码对齐后端 ErrandOrderState（0/1/2/5/7/10）
+const stateText = (s: number) => ({ 0: t('待接单'), 1: t('已支付'), 2: t('已接单'), 5: t('已完成'), 7: t('申诉中'), 10: t('已取消') }[s] || t('未知'))
 const handleAccept = async () => { try { await errandApi.accept(orderId.value); Taro.showToast({ title: t('接单成功'), icon: 'success' }); loadDetail() } catch { Taro.showToast({ title: t('操作失败'), icon: 'none' }) } }
 const handleFinish = async () => { try { await errandApi.finish(orderId.value); Taro.showToast({ title: t('已完成'), icon: 'success' }); loadDetail() } catch { Taro.showToast({ title: t('操作失败'), icon: 'none' }) } }
 // M8修复: 添加返回函数

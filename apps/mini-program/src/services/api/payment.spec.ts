@@ -58,11 +58,12 @@ describe('Payment API', () => {
     })
   })
 
-  it('queryStatus 应携带 orderNum', async () => {
+  it('queryStatus 应携带 orderNum 并跳过缓存（BUG-2修复：轮询不得命中 GET 缓存）', async () => {
     await paymentApi.queryStatus('ORD001')
     expect(requestMock).toHaveBeenCalledWith({
       url: '/v1/payment/paySearchStatus',
       params: { orderNum: 'ORD001' },
+      skipCache: true,
     })
   })
 })

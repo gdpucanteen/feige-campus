@@ -5,7 +5,7 @@
     <!-- 课程信息 -->
     <view class="review-detail-page__course-card">
       <text class="review-detail-page__course-name">《{{ courseName }}》</text>
-      <text class="review-detail-page__course-teacher">{{ t('任课老师') }}：{{ teacher }}</text>
+      <text v-if="teacher" class="review-detail-page__course-teacher">{{ t('任课老师') }}：{{ teacher }}</text>
     </view>
 
     <!-- 评价列表 -->
@@ -15,27 +15,21 @@
     <view class="review-detail-page__comment-list">
       <view v-for="(comment, i) in commentList" :key="i" class="review-detail-page__comment">
         <view class="review-detail-page__comment-header">
-          <text class="review-detail-page__comment-name">{{ comment.replaceName || comment.nickName || t('匿名用户') }}</text>
+          <!-- BUG-8: UserRating 实体无昵称字段（仅 isAnonymous），统一匿名展示 -->
+          <text class="review-detail-page__comment-name">{{ t('匿名用户') }}</text>
           <text class="review-detail-page__comment-time">{{ comment.createTime }}</text>
         </view>
-        <!-- 旧评论 -->
-        <view v-if="comment.commentText" class="review-detail-page__comment-text">{{ comment.commentText }}</view>
-        <!-- 新评论 -->
-        <view v-if="comment.commentArr && comment.commentArr.length > 0" class="review-detail-page__comment-arr">
-          <view v-for="(item, idx) in comment.commentArr" :key="idx" class="review-detail-page__comment-arr-item">
-            <text v-if="item.text" class="review-detail-page__comment-arr-label">{{ item.name }}：</text>
-            <text v-if="item.text" class="review-detail-page__comment-arr-text">{{ item.text }}</text>
-          </view>
-        </view>
-        <!-- 点赞 -->
+        <view v-if="comment.comment" class="review-detail-page__comment-text">{{ comment.comment }}</view>
+        <view v-if="comment.score != null" class="review-detail-page__comment-score">{{ t('评分') }}：{{ comment.score }}</view>
+        <!-- 点赞/点踩 -->
         <view class="review-detail-page__comment-actions">
           <view class="review-detail-page__action" @tap="toggleLike(comment, 1)">
-            <text>{{ comment.isLike === 1 ? '👍' : '👍' }}</text>
-            <text class="review-detail-page__action-count">{{ comment.upNum || 0 }}</text>
+            <!-- BUG-36修复: 选中态与未选中态区分显示 -->
+            <text>{{ comment.liked ? '👍' : '🤍' }}</text>
+            <text class="review-detail-page__action-count">{{ comment.likeCount || 0 }}</text>
           </view>
           <view class="review-detail-page__action" @tap="toggleLike(comment, 0)">
-            <text>{{ comment.isUnlike === 1 ? '👎' : '👎' }}</text>
-            <text class="review-detail-page__action-count">{{ comment.downNum || 0 }}</text>
+            <text>{{ comment.disliked ? '💥' : '👎' }}</text>
           </view>
         </view>
       </view>
@@ -52,28 +46,23 @@
 import { ref } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { ratingApi } from '@/services/api'
+import { ratingApi, request } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
-interface CommentArrItem {
-  text?: string
-  name?: string
-}
 
+/** 对齐后端 UserRating 实体字段（comment/likeCount/score/createTime） */
 interface CommentItem {
   id?: string | number
-  ratingId?: string | number
-  scoreId?: string | number
-  commentText?: string
-  commentArr?: CommentArrItem[] | null
-  isLike?: number
-  isUnlike?: number
-  upNum: number
-  downNum: number
-  replaceName?: string
-  nickName?: string
+  score?: number
+  comment?: string
+  likeCount?: number
+  isAnonymous?: number
+  image?: string
   createTime?: string
+  /** 本地会话态：后端未返回当前用户点赞/点踩状态 */
+  liked?: boolean
+  disliked?: boolean
 }
 
 const courseName = ref('')
@@ -82,8 +71,8 @@ const objectId = ref('')
 const commentList = ref<CommentItem[]>([])
 
 useLoad(async (options) => {
-courseName.value = options?.name ? (() => { try { return decodeURIComponent(options.name) } catch { return options.name } })() : ''
-teacher.value = options?.teacher ? (() => { try { return decodeURIComponent(options.teacher) } catch { return options.teacher } })() : ''
+  courseName.value = options?.name ? (() => { try { return decodeURIComponent(options.name) } catch { return options.name } })() : ''
+  teacher.value = options?.teacher ? (() => { try { return decodeURIComponent(options.teacher) } catch { return options.teacher } })() : ''
   objectId.value = options?.id || ''
   await loadComments()
 })
@@ -92,38 +81,40 @@ const loadComments = async () => {
   if (!objectId.value) return
   try {
     const res = await ratingApi.scoreList(parseInt(objectId.value)) as CommentItem[] | { list?: CommentItem[] }
-    const list: CommentItem[] = Array.isArray(res) ? res : (res?.list || [])
-    commentList.value = list.map((c) => ({
+    commentList.value = (Array.isArray(res) ? res : (res?.list || [])).map((c) => ({
       ...c,
-      commentArr: c.commentArr || (c.commentText ? null : []),
+      liked: false,
+      disliked: false,
     }))
   } catch (e) { console.warn('加载评价详情失败', e) }
 }
 
+/** 点踩 — 后端已有 /score/{ratingId}/dislike 端点（services 层未封装，此处直接调用） */
+const scoreDislike = (ratingId: number) =>
+  request<void>({ url: `/v1/rating/score/${ratingId}/dislike`, method: 'POST' })
+
 const toggleLike = async (comment: CommentItem, type: number) => {
+  const scoreId = comment.id
+  if (scoreId === null || scoreId === undefined) return
   try {
-    const scoreId = comment.ratingId || comment.id || comment.scoreId
-    if (scoreId !== null && scoreId !== undefined) {
-      await ratingApi.scoreLike(Number(scoreId))
-    }
     if (type === 1) {
-      if (comment.isLike === 1) {
-        comment.isLike = 0
-        comment.upNum--
-      } else {
-        comment.isLike = 1
-        comment.upNum++
-      }
+      // BUG-8修复: 点赞/点踩是不同端点，原实现点踩也调 like 接口导致服务端 likeCount 越点越+1
+      await ratingApi.scoreLike(Number(scoreId))
+      if (comment.disliked) comment.disliked = false
+      comment.liked = !comment.liked
+      comment.likeCount = Math.max(0, (comment.likeCount || 0) + (comment.liked ? 1 : -1))
     } else {
-      if (comment.isUnlike === 1) {
-        comment.isUnlike = 0
-        comment.downNum--
-      } else {
-        comment.isUnlike = 1
-        comment.downNum++
+      await scoreDislike(Number(scoreId))
+      if (comment.liked) {
+        comment.liked = false
+        comment.likeCount = Math.max(0, (comment.likeCount || 1) - 1)
       }
+      comment.disliked = !comment.disliked
     }
-  } catch (e) { console.warn('加载评价详情失败', e) }
+  } catch (e) {
+    const msg = (e as Error)?.message
+    if (msg) Taro.showToast({ title: msg, icon: 'none' })
+  }
 }
 
 const goWrite = () => {
@@ -144,6 +135,7 @@ const goWrite = () => {
 .review-detail-page__comment-name { font-size: 28rpx; font-weight: 600; color: #333; }
 .review-detail-page__comment-time { font-size: 22rpx; color: #999; }
 .review-detail-page__comment-text { font-size: 28rpx; color: #333; line-height: 1.6; }
+.review-detail-page__comment-score { margin-top: 8rpx; font-size: 24rpx; color: #ff9800; }
 .review-detail-page__comment-arr { margin-top: 8rpx; }
 .review-detail-page__comment-arr-item { margin: 8rpx 0; font-size: 26rpx; }
 .review-detail-page__comment-arr-label { font-weight: 600; color: #333; }

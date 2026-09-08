@@ -15,12 +15,23 @@
       </view>
     </view>
 
+    <!-- 评分 -->
+    <view class="review-add-page__section">
+      <view class="review-add-page__section-title">{{ t('评分') }}</view>
+      <view class="review-add-page__form-item">
+        <text class="review-add-page__label"><text class="review-add-page__req">*</text>{{ t('总分（1-10分）') }}</text>
+        <picker mode="selector" :range="scoreOptions" :value="form.score > 0 ? form.score - 1 : 0" @change="(e: PickerEvent) => form.score = scoreOptions[Number(e.detail.value)]">
+          <view class="review-add-page__input review-add-page__picker-value">{{ form.score > 0 ? `${form.score} ${t('分')}` : t('请选择总分') }}</view>
+        </picker>
+      </view>
+    </view>
+
     <!-- 评价 -->
     <view class="review-add-page__section">
       <view class="review-add-page__section-title">{{ t('评价') }}</view>
       <view v-for="(item, index) in commentArr" :key="index" class="review-add-page__form-item">
         <text class="review-add-page__label">
-          <text v-if="item.name === '综合评价'" class="review-add-page__req">*</text>
+          <text v-if="item.key === 'overall'" class="review-add-page__req">*</text>
           {{ item.name }}
         </text>
         <textarea v-model="item.text" class="review-add-page__textarea" :placeholder="t('请输入评价...')" maxlength="1500" :auto-height="true" />
@@ -44,7 +55,10 @@ const auth = useAuthStore()
 const submitting = ref(false)
 const objectId = ref('')
 
-const form = reactive({ name: '', teacher: '' })
+interface PickerEvent { detail: { value: string | number } }
+const scoreOptions = Array.from({ length: 10 }, (_, i) => i + 1)
+
+const form = reactive({ name: '', teacher: '', score: 0 })
 
 const commentArr = reactive([
   { key: 'overall', name: t('综合评价'), text: '' },
@@ -63,13 +77,14 @@ if (options?.teacher) { try { form.teacher = decodeURIComponent(options.teacher)
 const handleSubmit = async () => {
   if (!form.name) { Taro.showToast({ title: t('请输入课程名称'), icon: 'none' }); return }
   if (!form.teacher) { Taro.showToast({ title: t('请输入老师名'), icon: 'none' }); return }
-  const overall = commentArr.find(c => c.name === '综合评价')
+  // BUG-35修复: 按 key 匹配必填项（原先用中文字面量匹配 t() 后的文案，非中文语言下永远校验失败）
+  const overall = commentArr.find(c => c.key === 'overall')
   if (!overall?.text) { Taro.showToast({ title: t('请填写综合评价'), icon: 'none' }); return }
+  if (!form.score || form.score <= 0) { Taro.showToast({ title: t('请选择总分'), icon: 'none' }); return }
 
-  // D13修复: 构造完整的多维评价数据，不再丢弃其他维度
-  const scores = commentArr
-    .filter(c => c.text.trim())
-    .map(c => ({ dimension: c.key, score: 5, comment: c.text.trim() }))
+  // BUG-9修复: 后端 UserRating 实体只有 score(Double)/comment 字段，
+  // 原先只发 scores 数组（被 Jackson 丢弃）触发"分数不能为空"校验，提交必失败。
+  // 各维度文字合并进 comment；总分放入 score。
   const commentParts = commentArr
     .filter(c => c.text.trim())
     .map(c => `【${c.name}】${c.text.trim()}`)
@@ -81,27 +96,32 @@ const handleSubmit = async () => {
       // 已有课程，直接评分
       await ratingApi.score({
         objectId: parseInt(objectId.value),
-        scores,
+        score: form.score,
         comment: combinedComment,
       })
     } else {
       // 新课程，先创建评分对象
+      // 注: RatingObject 实体无 teacher 列，教师名放入 description（/v1/rating/search 会匹配 description，从而支持按老师名搜索）
       const createRes = await ratingApi.objectCreate({
         objectName: form.name,
         schoolId: auth.schoolId,
-        teacher: form.teacher,
+        description: `${t('任课老师')}：${form.teacher}`,
       })
       const newId = createRes?.objectId || createRes?.id
       if (newId) {
         await ratingApi.score({
           objectId: newId,
-          scores,
+          score: form.score,
           comment: combinedComment,
         })
       }
     }
     Taro.showToast({ title: t('评价成功'), icon: 'success' })
-    setTimeout(() => Taro.navigateBack({ delta: 2 }), 1500)
+    // BUG-35修复: 按实际页面栈深度返回，避免 FAB 直入口径下多退一页
+    setTimeout(() => {
+      const depth = Taro.getCurrentPages().length
+      Taro.navigateBack({ delta: Math.min(2, Math.max(1, depth - 1)) })
+    }, 1500)
   } catch (e: unknown) {
     Taro.showToast({ title: (e as Error)?.message || t('提交失败'), icon: 'none' })
   } finally {
@@ -119,5 +139,6 @@ const handleSubmit = async () => {
 .review-add-page__req { color: #ff4d4f; margin-right: 4rpx; }
 .review-add-page__input { width: 100%; height: 72rpx; background: #f5f5f5; border-radius: 12rpx; padding: 0 24rpx; font-size: 28rpx; box-sizing: border-box; }
 .review-add-page__textarea { width: 100%; min-height: 120rpx; background: #f5f5f5; border-radius: 12rpx; padding: 20rpx; font-size: 28rpx; box-sizing: border-box; }
+.review-add-page__picker-value { display: flex; align-items: center; color: #333; }
 .review-add-page__submit { width: calc(100% - 32rpx); height: 88rpx; background: #ff4d4f; color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; margin: 32rpx 16rpx; position: fixed; bottom: 24rpx; left: 16rpx; right: 16rpx; width: calc(100% - 32rpx); }
 </style>

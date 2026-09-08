@@ -106,7 +106,6 @@ const loadCourses = async () => {
   }
 }
 
-useDidShow(() => loadCourses())
 usePullDownRefresh(() => loadCourses())
 
 const getCourse = (day: number, section: number) => {
@@ -123,15 +122,53 @@ const changeWeek = (delta: number) => {
   const w = currentWeek.value + delta
   if (w >= 1 && w <= 20) currentWeek.value = w
 }
-const goToday = () => {
-  // 计算当前是学期第几周（以9月1日为基准）
-  const now = new Date()
-  const sep1 = new Date(now.getFullYear(), 8, 1) // 9月1日
-  const baseDate = now >= sep1 ? sep1 : new Date(now.getFullYear() - 1, 8, 1)
-  const diffDays = Math.floor((now.getTime() - baseDate.getTime()) / 86400000)
-  const week = Math.floor(diffDays / 7) + 1
-  currentWeek.value = Math.max(1, Math.min(20, week))
+
+// ============ BUG-26修复: 周次锚点 ============
+// 原实现以 9/1 为基准 floor(diffDays/7)+1：周界锚定在 9/1 的星期几导致偏移，
+// 春季学期还会用上一年 9/1 推算出 39+ 周被钳到 20；且打开页面不定位当前周。
+// 现按"设置页保存的学期起始周一"计算: week = floor((本周一 - 学期起始周一)/7) + 1
+const mondayOf = (d: Date) => {
+  const day = d.getDay() === 0 ? 7 : d.getDay()
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - (day - 1))
 }
+const defaultSemesterStartMonday = (): Date => {
+  const now = new Date()
+  // 秋季学期(8-12月)取9月1日所在周一，春季学期(1-7月)取3月1日所在周一
+  const anchor = now.getMonth() >= 7 ? new Date(now.getFullYear(), 8, 1) : new Date(now.getFullYear(), 2, 1)
+  return mondayOf(anchor)
+}
+const semesterStartMonday = (): Date => {
+  try {
+    const raw = Taro.getStorageSync(`feige-time-schedule:${auth.user?.id || auth.schoolId || 'anon'}`)
+    if (raw) {
+      const saved = typeof raw === 'string' ? JSON.parse(raw) : raw
+      if (typeof saved?.semesterStartMonday === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(saved.semesterStartMonday)) {
+        const [y, m, d] = saved.semesterStartMonday.split('-').map(Number)
+        return mondayOf(new Date(y, m - 1, d))
+      }
+    }
+  } catch { /* 读取失败走默认 */ }
+  return defaultSemesterStartMonday()
+}
+const computeCurrentWeek = (): number => {
+  const now = new Date()
+  const start = semesterStartMonday()
+  const diffDays = Math.floor(
+    (mondayOf(now).getTime() - start.getTime()) / 86400000
+  )
+  // 学期开始前按第 1 周；超出一学期(20周)钳到 20
+  return Math.max(1, Math.min(20, Math.floor(diffDays / 7) + 1))
+}
+const goToday = () => {
+  currentWeek.value = computeCurrentWeek()
+}
+
+useDidShow(() => {
+  // BUG-26修复: 每次进入页面定位到当前周（原实现 currentWeek 恒为 1）
+  currentWeek.value = computeCurrentWeek()
+  loadCourses()
+})
+usePullDownRefresh(() => loadCourses())
 const goCourseDetail = (day: number, section: number) => {
   const course = getCourse(day, section)
   if (course) {

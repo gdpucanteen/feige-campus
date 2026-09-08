@@ -178,4 +178,29 @@ describe('usePagination (useRequest module)', () => {
     await vi.waitFor(() => expect(pagination.list.value).toEqual(['ready']))
     expect(pagination.hasMore.value).toBe(false)
   })
+
+  // BUG-5修复回归: refresh 必须能打断 in-flight loadMore，旧页响应不得拼进新列表
+  it('refresh during in-flight loadMore discards the stale page response', async () => {
+    let resolvePage2!: (v: { list: number[]; total: number }) => void
+    const fn = vi.fn()
+      .mockResolvedValueOnce({ list: [1], total: 3 }) // refresh#1 → 第 1 页
+      .mockImplementationOnce(() => new Promise((r) => { resolvePage2 = r })) // loadMore 第 2 页（阻塞）
+      .mockResolvedValueOnce({ list: [1], total: 3 }) // refresh#2 → 第 1 页
+
+    const pagination = usePagination(fn, { pageSize: 1, immediate: false })
+    await pagination.refresh()
+    expect(pagination.list.value).toEqual([1])
+    expect(pagination.page.value).toBe(2)
+
+    // 第 2 页 in-flight 时下拉刷新
+    const morePromise = pagination.loadMore()
+    await pagination.refresh()
+    // 旧第 2 页响应迟到
+    resolvePage2({ list: [99], total: 3 })
+    await morePromise
+
+    // 列表不得混入旧页数据，页码不得被污染
+    expect(pagination.list.value).toEqual([1])
+    expect(pagination.page.value).toBe(2)
+  })
 })

@@ -51,6 +51,24 @@
         <text>{{ t('没有更多了') }}</text>
       </view>
     </scroll-view>
+
+    <!-- BUG-13修复: 自定义输入弹窗，替代 showModal editable（部分微信版本 content 恒 undefined 导致流程卡死） -->
+    <view v-if="inputDialog.visible" class="input-dialog" @tap="closeInputDialog">
+      <view class="input-dialog__content" @tap.stop>
+        <view class="input-dialog__title">{{ inputDialog.title }}</view>
+        <textarea
+          v-model="inputDialog.value"
+          class="input-dialog__textarea"
+          :placeholder="inputDialog.placeholder"
+          maxlength="200"
+          :auto-height="true"
+        />
+        <view class="input-dialog__actions">
+          <button class="input-dialog__btn input-dialog__btn--cancel" @tap="closeInputDialog">{{ t('取消') }}</button>
+          <button class="input-dialog__btn input-dialog__btn--confirm" @tap="confirmInputDialog">{{ t('提交') }}</button>
+        </view>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -61,7 +79,7 @@
  * P0-7 修复: 移除评价按钮（commonApi.comment 不存在，运行时必崩）
  * P0-1 修复: 确认收货调用 confirm 端点（非 updateStatus）
  */
-import { ref } from 'vue'
+import { ref, reactive } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { secondhandApi } from '@/services/api'
@@ -194,53 +212,65 @@ const handleConfirm = (order: SecondhandOrderResult) => {
   })
 }
 
-/** P1: 买家申请退款 */
+/** P1: 买家申请退款 — BUG-13修复: 改用页面内自定义输入弹窗（showModal editable 部分微信版本不兼容） */
 const handleRefund = (order: SecondhandOrderResult) => {
-  let reason = ''
-  Taro.showModal({
-    title: t('申请退款'),
-    editable: true,
-    placeholderText: t('请输入退款原因'),
-    success: async (res: { confirm: boolean; content?: string }) => {
-      if (res.confirm) {
-        reason = res.content || ''
-        if (!reason.trim()) {
-          Taro.showToast({ title: t('请输入退款原因'), icon: 'none' })
-          return
-        }
-        try {
-          await secondhandApi.requestRefund(order.id, reason)
-          Taro.showToast({ title: t('退款申请已提交'), icon: 'success' })
-          loadData(1)
-        } catch { Taro.showToast({ title: t('操作失败'), icon: 'none' }) }
-      }
-    }
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  } as any) // Taro showModal editable 不在类型定义中
+  openInputDialog(t('申请退款'), t('请输入退款原因'), true, async (reason) => {
+    try {
+      await secondhandApi.requestRefund(order.id, reason)
+      Taro.showToast({ title: t('退款申请已提交'), icon: 'success' })
+      loadData(1)
+    } catch { Taro.showToast({ title: t('操作失败'), icon: 'none' }) }
+  })
 }
 
-/** P2: 评价订单 */
+/** P2: 评价订单 — BUG-13修复: 评价内容同样改用自定义输入弹窗 */
 const handleReview = (order: SecondhandOrderResult) => {
   Taro.showActionSheet({
     itemList: ['⭐⭐⭐⭐⭐', '⭐⭐⭐⭐', '⭐⭐⭐', '⭐⭐', '⭐'],
     success: (res) => {
       const rating = 5 - res.tapIndex
-      Taro.showModal({
-        title: t('评价'),
-        editable: true,
-        placeholderText: t('写点什么吧...'),
-        success: async (modalRes: { confirm: boolean; content?: string }) => {
-          if (modalRes.confirm) {
-            try {
-              await secondhandApi.submitReview(order.id, 'buyer', rating, modalRes.content || '')
-              Taro.showToast({ title: t('评价成功'), icon: 'success' })
-            } catch { Taro.showToast({ title: t('评价失败'), icon: 'none' }) }
-          }
-        }
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      } as any) // Taro showModal editable 不在类型定义中
+      openInputDialog(t('评价'), t('写点什么吧...'), false, async (comment) => {
+        try {
+          await secondhandApi.submitReview(order.id, 'buyer', rating, comment)
+          Taro.showToast({ title: t('评价成功'), icon: 'success' })
+        } catch { Taro.showToast({ title: t('评价失败'), icon: 'none' }) }
+      })
     }
   })
+}
+
+// ============ BUG-13修复: 自定义输入弹窗状态 ============
+const inputDialog = reactive({
+  visible: false,
+  title: '',
+  placeholder: '',
+  value: '',
+  required: false,
+  onSubmit: null as null | ((value: string) => void),
+})
+
+const openInputDialog = (title: string, placeholder: string, required: boolean, onSubmit: (value: string) => void) => {
+  inputDialog.title = title
+  inputDialog.placeholder = placeholder
+  inputDialog.value = ''
+  inputDialog.required = required
+  inputDialog.onSubmit = onSubmit
+  inputDialog.visible = true
+}
+
+const closeInputDialog = () => {
+  inputDialog.visible = false
+}
+
+const confirmInputDialog = () => {
+  const value = inputDialog.value.trim()
+  if (inputDialog.required && !value) {
+    Taro.showToast({ title: inputDialog.placeholder, icon: 'none' })
+    return
+  }
+  const onSubmit = inputDialog.onSubmit
+  inputDialog.visible = false
+  onSubmit?.(value)
 }
 </script>
 
@@ -274,5 +304,63 @@ const handleReview = (order: SecondhandOrderResult) => {
   &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
   &__loading { text-align: center; padding: 24rpx; font-size: 24rpx; color: #999; }
   &__no-more { text-align: center; padding: 24rpx; font-size: 24rpx; color: #ccc; }
+}
+
+/* BUG-13修复: 自定义输入弹窗样式 */
+.input-dialog {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.5);
+  z-index: 999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  &__content {
+    width: 80%;
+    background: #fff;
+    border-radius: 20rpx;
+    padding: 32rpx;
+  }
+
+  &__title {
+    font-size: 32rpx;
+    font-weight: 600;
+    text-align: center;
+    margin-bottom: 24rpx;
+    color: #333;
+  }
+
+  &__textarea {
+    width: 100%;
+    min-height: 160rpx;
+    background: #f5f5f5;
+    border-radius: 12rpx;
+    padding: 20rpx;
+    font-size: 28rpx;
+    box-sizing: border-box;
+  }
+
+  &__actions {
+    display: flex;
+    gap: 16rpx;
+    margin-top: 24rpx;
+  }
+
+  &__btn {
+    flex: 1;
+    height: 72rpx;
+    line-height: 72rpx;
+    border-radius: 36rpx;
+    font-size: 28rpx;
+    border: none;
+    padding: 0;
+
+    &--cancel { background: #f5f5f5; color: #666; }
+    &--confirm { background: #4f46e5; color: #fff; }
+  }
 }
 </style>

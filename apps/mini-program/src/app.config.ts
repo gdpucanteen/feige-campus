@@ -114,6 +114,8 @@ export default defineAppConfig({
         'pages/maintenance/index',
         // ↓ 第7章遗漏模块补齐 ↓
         'pages/plate-list/index',
+        'pages/plate-detail/index',
+        'pages/topic-detail/index',
         'pages/clock-in/index',
         'pages/clock-in-records/index',
         'pages/exchange-center/index',

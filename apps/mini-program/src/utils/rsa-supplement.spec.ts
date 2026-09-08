@@ -5,20 +5,35 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-const { mockTaro, mockAuthApi } = vi.hoisted(() => ({
-  mockTaro: {
-    getEnv: vi.fn(() => 'WEB'),
-    ENV_TYPE: { WEAPP: 'WEAPP', WEB: 'WEB', ALIPAY: 'ALIPAY', TT: 'TT' },
-    request: vi.fn(),
-    getStorageSync: vi.fn(() => ''),
-  },
-  mockAuthApi: {
-    getPublicKey: vi.fn(),
-  },
-}))
+const { mockTaro, mockAuthApi, mockJSEncryptInstance, MockJSEncrypt } = vi.hoisted(() => {
+  // BUG-3修复: 小程序端走 jsencrypt 真实加密，mock 其实现
+  const mockJSEncryptInstance = {
+    setPublicKey: vi.fn(),
+    encrypt: vi.fn(),
+  }
+  class MockJSEncrypt {
+    constructor() {
+      return mockJSEncryptInstance
+    }
+  }
+  return {
+    mockTaro: {
+      getEnv: vi.fn(() => 'WEB'),
+      ENV_TYPE: { WEAPP: 'WEAPP', WEB: 'WEB', ALIPAY: 'ALIPAY', TT: 'TT' },
+      request: vi.fn(),
+      getStorageSync: vi.fn(() => ''),
+    },
+    mockAuthApi: {
+      getPublicKey: vi.fn(),
+    },
+    mockJSEncryptInstance,
+    MockJSEncrypt,
+  }
+})
 
 vi.mock('@tarojs/taro', () => ({ default: mockTaro }))
 vi.mock('@/services/api', () => ({ authApi: mockAuthApi }))
+vi.mock('jsencrypt', () => ({ JSEncrypt: MockJSEncrypt }))
 
 import { getPublicKey, clearPublicKeyCache, rsaEncrypt } from './rsa'
 
@@ -60,14 +75,16 @@ describe('rsa.ts 降级路径补充', () => {
   })
 
   describe('isH5Env / isWeAppEnv 检测', () => {
-    it('WEAPP 环境 + 无 crypto.subtle → 降级返回 Base64 明文', async () => {
+    it('WEAPP 环境 + 无 crypto.subtle → 走 jsencrypt 真实加密（BUG-3修复，不再降级明文）', async () => {
       mockTaro.getEnv.mockReturnValue('WEAPP')
       const desc = Object.getOwnPropertyDescriptor(crypto, 'subtle')
       Object.defineProperty(crypto, 'subtle', { configurable: true, value: undefined })
+      mockJSEncryptInstance.encrypt.mockReturnValueOnce('weapp-encrypted')
 
       const result = await rsaEncrypt('test123')
-      expect(typeof result).toBe('string')
-      expect(result.length).toBeGreaterThan(0)
+      expect(mockJSEncryptInstance.setPublicKey).toHaveBeenCalledWith('dGVzdC1rZXk=')
+      expect(mockJSEncryptInstance.encrypt).toHaveBeenCalledWith('test123')
+      expect(result).toBe('weapp-encrypted')
 
       // 恢复
       if (desc) Object.defineProperty(crypto, 'subtle', desc)

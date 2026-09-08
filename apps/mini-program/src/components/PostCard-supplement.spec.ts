@@ -53,7 +53,7 @@ describe('PostCard 组件', () => {
 
   const mountCard = (content: Record<string, any>) => {
     return mount(PostCard, {
-      props: { content: { contentId: 'c001', title: '测试', contentText: '正文', upNum: 5, commentNum: 2, isLiked: false, ...content } },
+      props: { content: { contentId: 'c001', title: '测试', contentText: '正文', upNum: 5, commentNum: 2, liked: false, ...content } },
     })
   }
 
@@ -278,7 +278,7 @@ describe('PostCard 组件', () => {
     })
 
     it('handleLike 点赞成功应更新状态并 emit', async () => {
-      const wrapper = mountCard({ isLiked: false, upNum: 5 })
+      const wrapper = mountCard({ liked: false, upNum: 5 })
       const likeStat = wrapper.findAll('.post-card__stat').find(el => el.text().includes('🤍'))
       await likeStat!.trigger('tap')
       await new Promise(r => setTimeout(r, 0))
@@ -288,7 +288,7 @@ describe('PostCard 组件', () => {
 
     it('handleLike API 失败应显示错误提示', async () => {
       contentApiMock.like.mockRejectedValue(new Error('fail'))
-      const wrapper = mountCard({ isLiked: false, upNum: 5 })
+      const wrapper = mountCard({ liked: false, upNum: 5 })
       const likeStat = wrapper.findAll('.post-card__stat').find(el => el.text().includes('🤍'))
       await likeStat!.trigger('tap')
       await new Promise(r => setTimeout(r, 0))
@@ -296,7 +296,7 @@ describe('PostCard 组件', () => {
     })
 
     it('handleCollect 收藏成功应更新状态并 emit', async () => {
-      const wrapper = mountCard({ isCollected: false, forwardNum: 3 })
+      const wrapper = mountCard({ collected: false })
       const collectStat = wrapper.findAll('.post-card__stat').find(el => el.text().includes('🔖'))
       await collectStat!.trigger('tap')
       await new Promise(r => setTimeout(r, 0))
@@ -306,7 +306,7 @@ describe('PostCard 组件', () => {
 
     it('handleCollect API 失败应显示错误提示', async () => {
       contentApiMock.collect.mockRejectedValue(new Error('fail'))
-      const wrapper = mountCard({ isCollected: false, forwardNum: 3 })
+      const wrapper = mountCard({ collected: false })
       const collectStat = wrapper.findAll('.post-card__stat').find(el => el.text().includes('🔖'))
       await collectStat!.trigger('tap')
       await new Promise(r => setTimeout(r, 0))
@@ -391,9 +391,9 @@ describe('PostCard 组件', () => {
   })
 
   describe('props watch', () => {
-    it('isLiked 变化时应同步本地状态', async () => {
-      const wrapper = mountCard({ isLiked: false })
-      await wrapper.setProps({ content: { ...wrapper.props('content'), isLiked: true } })
+    it('liked 变化时应同步本地状态', async () => {
+      const wrapper = mountCard({ liked: false })
+      await wrapper.setProps({ content: { ...wrapper.props('content'), liked: true } })
       await wrapper.vm.$nextTick()
       // 点赞按钮应显示 ❤️
       expect(wrapper.text()).toContain('❤️')

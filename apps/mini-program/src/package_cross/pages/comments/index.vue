@@ -6,26 +6,30 @@
 <view v-if="loading && commentList.length === 0" class="comments-page__loading">{{ t('加载中...') }}</view>
 <view v-if="!loading && commentList.length === 0" class="comments-page__empty">{{ t('暂无评论，快来抢沙发~') }}</view>
 
+      <!-- BUG-15修复: 对齐 Comment 实体（无 nickName/headimgUrl/schoolName，统一匿名展示）；
+           点赞数用 upNum；子回复按 childrenNum 从 /v1/comment/child/{commentId} 拉取 -->
       <view v-for="(comment, i) in commentList" :key="i" class="comments-page__item">
-        <image class="comments-page__avatar" :src="comment.headimgUrl || ''" mode="aspectFill" />
+        <view class="comments-page__avatar comments-page__avatar--fallback">👤</view>
         <view class="comments-page__item-body">
           <view class="comments-page__item-header">
-            <text class="comments-page__item-name">{{ comment.nickName || t('匿名') }}</text>
-            <text class="comments-page__item-school">{{ comment.schoolName }}</text>
+            <text class="comments-page__item-name">{{ t('匿名用户') }}</text>
           </view>
           <text class="comments-page__item-text">{{ comment.commentText }}</text>
           <view class="comments-page__item-meta">
             <text class="comments-page__item-time">{{ comment.createTime }}</text>
             <view class="comments-page__item-actions">
-              <text @tap="toggleCommentLike(comment)">👍 {{ comment.likeNum || 0 }}</text>
+              <text @tap="toggleCommentLike(comment)">👍 {{ comment.upNum || 0 }}</text>
               <text @tap="reply(comment)">{{ t('回复') }}</text>
             </view>
           </view>
           <!-- 子回复 -->
+          <view v-if="(comment.childrenNum || 0) > 0 && !comment.replies" class="comments-page__replies-toggle" @tap="loadReplies(comment)">
+            {{ t('查看') }} {{ comment.childrenNum }} {{ t('条回复') }}
+          </view>
           <view v-if="comment.replies && comment.replies.length > 0" class="comments-page__replies">
             <view v-for="(reply, ri) in comment.replies" :key="ri" class="comments-page__reply">
-              <text class="comments-page__reply-name">{{ reply.nickName }}</text>
-              <text v-if="reply.toNickName" class="comments-page__reply-to">{{ t('回复') }}</text>
+              <text class="comments-page__reply-name">{{ reply.nickName || t('匿名用户') }}</text>
+              <text v-if="reply.toNickName" class="comments-page__reply-to"> {{ t('回复') }} </text>
               <text v-if="reply.toNickName" class="comments-page__reply-name">{{ reply.toNickName }}</text>
               <text class="comments-page__reply-text">：{{ reply.commentText }}</text>
             </view>
@@ -49,7 +53,7 @@
 import { ref, computed } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { contentApi } from '@/services/api'
+import { contentApi, commentApi } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -59,15 +63,17 @@ const hasMore = ref(true)
 const page = ref(1)
 const inputText = ref('')
 type Reply = { nickName?: string; toNickName?: string; commentText?: string }
+/** 对齐后端 Comment 实体字段（commentText/upNum/childrenNum/replyNickName） */
 type Comment = {
-  commentId?: string | number
-  headimgUrl?: string
-  nickName?: string
-  schoolName?: string
+  commentId?: string
   commentText?: string
   createTime?: string
-  likeNum?: number
-  isLike?: boolean
+  upNum?: number
+  childrenNum?: number
+  /** 本地会话点赞态（后端未返回当前用户点赞状态） */
+  liked?: boolean
+  /** 仅本地回复目标使用（回复列表项可能带昵称，后端实体无此字段） */
+  nickName?: string
   replies?: Reply[]
 }
 const replyTo = ref<Comment | null>(null)
@@ -118,13 +124,26 @@ const reply = (comment: Comment) => {
   replyTo.value = comment
 }
 
+/** BUG-15修复: 按后端 CommentPublishDTO 契约发布
+ * （原 parentId 字段不存在被丢弃，"回复"实际发成了 isMain=1 的顶级评论） */
 const sendComment = async () => {
   if (!inputText.value) { Taro.showToast({ title: t('请输入评论'), icon: 'none' }); return }
   try {
-    await contentApi.comment(contentId.value, {
-      commentText: inputText.value,
-      parentId: replyTo.value?.commentId,
-    } as Record<string, string | number | boolean | undefined>)
+    if (replyTo.value) {
+      await commentApi.publish({
+        contentId: contentId.value,
+        commentText: inputText.value,
+        replyCommentId: String(replyTo.value.commentId || ''),
+        isReply: 1,
+        isMain: 0,
+      })
+    } else {
+      await commentApi.publish({
+        contentId: contentId.value,
+        commentText: inputText.value,
+        isMain: 1,
+      })
+    }
     inputText.value = ''
     replyTo.value = null
     Taro.showToast({ title: t('评论成功'), icon: 'success' })
@@ -134,12 +153,31 @@ const sendComment = async () => {
   }
 }
 
-const toggleCommentLike = async (comment: Comment) => {
+/** BUG-15修复: 子评论从后端 /v1/comment/child/{commentId} 拉取（原 comment.replies 字段不存在，永不渲染） */
+const loadReplies = async (comment: Comment) => {
+  if (!comment.commentId || comment.replies) return
   try {
-    await contentApi.likeComment(String(comment.commentId ?? ''))
-    comment.isLike = !comment.isLike
-    comment.likeNum = (comment.likeNum || 0) + (comment.isLike ? 1 : -1)
-  } catch (e) { console.warn('加载评论失败', e) }
+    const res = await commentApi.getChild(String(comment.commentId))
+    const list = (Array.isArray(res) ? res : []) as Array<{ replyNickName?: string; commentText?: string }>
+    comment.replies = list.map((c) => ({
+      nickName: t('匿名用户'),
+      toNickName: c?.replyNickName || '',
+      commentText: c?.commentText || '',
+    }))
+  } catch (e) {
+    Taro.showToast({ title: e instanceof Error ? e.message : t('加载失败'), icon: 'none' })
+  }
+}
+
+const toggleCommentLike = async (comment: Comment) => {
+  if (!comment.commentId) return
+  try {
+    // BUG-15修复: 取消赞需传 isLike=false（原固定 isLike:true，UI 取消但服务端不取消，状态永久漂移）
+    const next = !comment.liked
+    await commentApi.like(String(comment.commentId), next)
+    comment.liked = next
+    comment.upNum = Math.max(0, (comment.upNum || 0) + (next ? 1 : -1))
+  } catch (e) { console.warn('评论点赞失败', e) }
 }
 </script>
 
@@ -150,6 +188,8 @@ const toggleCommentLike = async (comment: Comment) => {
 .comments-page__more, .comments-page__end { text-align: center; padding: 24rpx; color: #ccc; font-size: 24rpx; }
 .comments-page__item { display: flex; background: #fff; padding: 24rpx; margin: 0 16rpx 8rpx; border-radius: 12rpx; }
 .comments-page__avatar { width: 64rpx; height: 64rpx; border-radius: 50%; background: #eee; flex-shrink: 0; }
+.comments-page__avatar--fallback { display: flex; align-items: center; justify-content: center; font-size: 36rpx; }
+.comments-page__replies-toggle { margin-top: 12rpx; font-size: 24rpx; color: #4f46e5; }
 .comments-page__item-body { flex: 1; margin-left: 16rpx; }
 .comments-page__item-header { display: flex; align-items: center; gap: 12rpx; margin-bottom: 8rpx; }
 .comments-page__item-name { font-size: 28rpx; font-weight: 600; color: #333; }

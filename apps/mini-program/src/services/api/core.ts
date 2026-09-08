@@ -78,6 +78,11 @@ function isUserScopedEndpoint(url: string): boolean {
     || /\/(?:activity\/owner\/me|activity\/my|activity\/[^/]+\/(?:signed-up|participants))(?:\/|$)/i.test(url)
     || /\/(?:operation\/course\/list|secondhand\/(?:my|purchased)|secondhand-chat\/unread|errand\/my|party\/my-(?:joins|posts)|clock-in\/my-records|content\/my-(?:collects|likes)|content\/topics\/my-subscriptions|plate\/my-plates|chat\/messages)(?:\/|$)/i.test(url)
     || /\/content\/[^/]+\/(?:check-collect|moderator-check)(?:\/|$)/i.test(url)
+    // BUG-2修复: 支付/互动状态类 GET 是易变查询，缓存 10s 会让轮询与状态检查读到陈旧快照
+    || /\/payment\//i.test(url)
+    || /\/(?:clock-in\/check-today|lottery\/checkParticipated|score\/balance|ai\/token)(?:\/|$)/i.test(url)
+    || /\/(?:auxiliary\/)?block\/check/i.test(url)
+    || /\/secondhand\/[^/]+\/(?:favorite|reviewed)(?:\/|$)/i.test(url)
 }
 
 /**
@@ -126,6 +131,8 @@ function dequeue() { activeCount--; const next = requestQueue.shift(); if (next)
 let isRefreshing = false
 // 修复: 并发 401 请求队列，等 refresh 完成后统一重试
 const refreshWaitQueue: Array<(token: string | null) => void> = []
+// BUG-1修复: 排队等待刷新的超时兜底（略大于刷新请求本身的 timeout，双保险防永久挂起）
+const REFRESH_WAIT_TIMEOUT = 15000
 
 // ============ MP-004: 上传请求单独设置超时 ============
 const DEFAULT_TIMEOUT = 10000
@@ -222,10 +229,14 @@ export async function request<T = unknown>(config: {
             }
             // 修复: 并发 401 请求通过队列等待刷新完成
             if (isRefreshing) {
-              // 已有刷新在进行，加入队列等待
-              const newToken = await new Promise<string | null>((resolve) => {
-                refreshWaitQueue.push(resolve)
-              })
+              // BUG-1修复: 等待侧加超时兜底 — 刷新方若异常退出（不再有人 resolve 队列），
+              // 等待者不能永久挂起（挂起会占用并发槽，MAX_CONCURRENT 耗尽会冻结全部请求）
+              const newToken = await Promise.race([
+                new Promise<string | null>((resolve) => {
+                  refreshWaitQueue.push(resolve)
+                }),
+                sleep(REFRESH_WAIT_TIMEOUT).then(() => null),
+              ])
               if (newToken) {
                 header['Authorization'] = `Bearer ${newToken}`
                 const retryRes = await Taro.request({
@@ -241,46 +252,58 @@ export async function request<T = unknown>(config: {
             }
 
             // 发起刷新
+            // BUG-1修复: 重构为「先落盘结果 → finally 放行队列 → 再做发起者重试」三段式，
+            // 消除两处永久挂起路径:
+            //   1) 刷新请求网络异常时旧实现直接冲出 try，跳过 resolve(null) 清队列逻辑；
+            //   2) 旧实现"先清队列再重试"的窗口内（isRefreshing 仍为 true），新到的 401
+            //      会压入已清空的队列且无人 resolve，永久挂起。
             isRefreshing = true
+            let newToken: string | null = null
+            let refreshError: Error | null = null
             try {
               const refreshRes = await Taro.request<{ data: { accessToken: string; refreshToken?: string } }>({
                 url: `${BASE_URL}/v1/auth/refresh`, method: 'POST',
                 data: { refreshToken: auth.getRefreshToken() }, header: { 'Content-Type': 'application/json' },
               })
               if (refreshRes.statusCode === 200 && refreshRes.data?.data?.accessToken) {
-                const newToken = refreshRes.data.data.accessToken
+                newToken = refreshRes.data.data.accessToken
                 auth.setAccessToken(newToken)
                 // P1修复: 保存轮换后的新 refreshToken，旧 token 已失效
                 if (refreshRes.data.data.refreshToken) {
                   auth.setRefreshToken(refreshRes.data.data.refreshToken)
                 }
-                header['Authorization'] = `Bearer ${newToken}`
-
-                // 通知所有排队请求
-                while (refreshWaitQueue.length > 0) {
-                  const resolve = refreshWaitQueue.shift()!
-                  resolve(newToken)
-                }
-
-                const retryRes = await Taro.request({
-                  url: fullUrl, method,
-                  data: config.data, header, timeout,
-                })
-                const result = retryRes.data as CommonResult<T>
-                if (result.code !== 200) throw new ApiError(result.code, result.message)
-                return result.data
+              } else {
+                refreshError = new ApiError(401, '登录已过期，请重新登录')
               }
-              // P1修复: 细化刷新失败分支 — 刷新失败一律触发 logout
-              while (refreshWaitQueue.length > 0) {
-                const resolve = refreshWaitQueue.shift()!
-                resolve(null)
-              }
-              auth.logout()
-              Taro.reLaunch({ url: '/pages/login/index' })
-              throw new ApiError(401, '登录已过期，请重新登录')
+            } catch (e) {
+              // 网络异常（超时/断网）也落盘，保证 finally 中的队列放行逻辑必然执行
+              refreshError = e instanceof Error ? e : new Error(String(e))
             } finally {
               isRefreshing = false
+              // 无论成败先放行全部等待者（成功给新 token，失败给 null），再执行发起者自己的重试
+              while (refreshWaitQueue.length > 0) {
+                const resolve = refreshWaitQueue.shift()!
+                resolve(newToken)
+              }
             }
+            if (refreshError || !newToken) {
+              // P1修复: 刷新失败一律触发 logout
+              auth.logout()
+              Taro.reLaunch({ url: '/pages/login/index' })
+              throw refreshError ?? new ApiError(401, '登录已过期，请重新登录')
+            }
+            // isRefreshing 已复位且队列已清空，此处重试窗口内新到的 401 会正常发起新一轮刷新
+            header['Authorization'] = `Bearer ${newToken}`
+            // BUG-7修复: 与主路径/排队者分支对齐，重试响应先检查 statusCode 再解包，
+            // 避免网关 502/非 JSON 体时抛出 ApiError(undefined, undefined)
+            const retryRes = await Taro.request({
+              url: fullUrl, method,
+              data: config.data, header, timeout,
+            })
+            if (retryRes.statusCode >= 400) throw new ApiError(retryRes.statusCode, `网络错误: ${retryRes.statusCode}`)
+            const result = retryRes.data as CommonResult<T>
+            if (result.code !== 200) throw new ApiError(result.code, result.message)
+            return result.data
           } else if (res.statusCode === 401) {
             // P1修复: 401 但无 refreshToken — 引导用户重新登录
             auth.logout()

@@ -126,7 +126,7 @@ const loadHistory = async () => {
     const res = await request<FeedbackItem[]>({ url: '/v1/feedback/list' })
     historyList.value = res || []
   } catch {
-    // 静默失败
+    // BUG-20: 后端暂无 /v1/feedback 路由，历史记录不可用（提交同样会失败，见 handleSubmit 错误透出）
   }
 }
 
@@ -148,8 +148,13 @@ const handleSubmit = async () => {
     form.content = ''
     form.contact = ''
     loadHistory()
-  } catch {
-    Taro.showToast({ title: t('提交失败，请稍后重试'), icon: 'none' })
+  } catch (e) {
+    // BUG-20修复: 透出真实失败原因（后端当前未提供 /v1/feedback 端点，需后端补 FeedbackController）
+    Taro.showToast({
+      title: e instanceof Error && e.message ? `${t('提交失败')}: ${e.message}` : t('提交失败，请稍后重试'),
+      icon: 'none',
+      duration: 3000,
+    })
   } finally {
     submitting.value = false
   }

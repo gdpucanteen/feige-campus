@@ -71,7 +71,7 @@
 import { ref, reactive } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { commonApi, scoreApi } from '@/services/api'
+import { commonApi, scoreApi, request } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
@@ -105,11 +105,11 @@ const loadData = async () => {
     const scoreRes: unknown = await scoreApi.balance()
     if (typeof scoreRes === 'number') myScore.value = scoreRes
 
-    const res = await commonApi.getConfig(auth.schoolId, 'welfareList') as { configJson?: string } | null
-    if (res?.configJson) {
-      const config = JSON.parse(res.configJson)
-      welfareList.value = config.data || []
-    }
+    // BUG-21修复: 改调 GET /v1/common/config/{configKey}（返回的 data 即 configValue 字符串）。
+    // 原先调 /v1/common/config 拿到的是全量配置 Map，顶层无 configJson 字段 → 列表永远为空。
+    const res = await request<string>({ url: '/v1/common/config/welfareList', params: { schoolId: auth.schoolId } })
+    const config = typeof res === 'string' ? JSON.parse(res) : res
+    welfareList.value = (config?.data || []) as WelfareItem[]
   } catch (e) {
     Taro.showToast({ title: e instanceof Error ? e.message : t('加载失败'), icon: 'none' })
   } finally {

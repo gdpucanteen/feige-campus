@@ -84,7 +84,7 @@
 import { ref, reactive } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { activityApi, isActivitySignupOpen, type SignUpActivity } from '@/services/api'
+import { activityApi, paymentApi, isActivitySignupOpen, type SignUpActivity, type UnifiedPayResult } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -120,6 +120,50 @@ const loadData = async () => {
   }
 }
 
+/** 后端 CreatePaymentRequest.appId 为 @NotBlank，取真实微信 AppID */
+const getWechatAppId = (): string => {
+  try {
+    const info = Taro.getAccountInfoSync?.()
+    return info?.miniProgram?.appId || ''
+  } catch { return '' }
+}
+
+/** 轮询支付状态 — 后端 PayRecord.payState: 0=待支付, 1=已支付(PAID) */
+const waitPaid = async (orderNum: string, maxTries = 10): Promise<boolean> => {
+  for (let i = 0; i < maxTries; i++) {
+    try {
+      const rec = await paymentApi.queryStatus(orderNum) as unknown as { payState?: number }
+      if (rec?.payState === 1) return true
+      if (rec && (rec.payState === 3 || rec.payState === 4)) return false
+    } catch (e) { console.warn('查询支付状态失败', e) }
+    await new Promise((r) => setTimeout(r, 1500))
+  }
+  return false
+}
+
+/** BUG-2修复: 付费活动先创建并完成 deposit 支付（bizType=SIGNUP），支付确认后再报名 */
+const payDeposit = async (deposit: number): Promise<boolean> => {
+  const payResult = await paymentApi.create({
+    appId: getWechatAppId(),
+    bizType: 'SIGNUP',
+    bizId: activityId.value,
+    amount: deposit,
+    description: (activity.value?.title || t('活动')) + t('报名费'),
+  }) as UnifiedPayResult
+
+  if (!(payResult?.timeStamp && payResult?.nonceStr && payResult?.paySign && payResult?.pkg)) {
+    throw new Error(t('支付参数异常'))
+  }
+  await Taro.requestPayment({
+    timeStamp: payResult.timeStamp,
+    nonceStr: payResult.nonceStr,
+    package: payResult.pkg,
+    signType: (payResult.signType || 'RSA') as 'RSA' | 'HMAC-SHA256' | 'MD5',
+    paySign: payResult.paySign,
+  })
+  return waitPaid(payResult.payNumber)
+}
+
 const handleSubmit = async () => {
   if (!form.name.trim()) {
     Taro.showToast({ title: t('请输入姓名'), icon: 'none' })
@@ -129,8 +173,17 @@ const handleSubmit = async () => {
     Taro.showToast({ title: t('请输入正确手机号'), icon: 'none' })
     return
   }
+  const deposit = activity.value?.deposit || 0
   submitting.value = true
   try {
+    if (deposit > 0) {
+      // BUG-2修复: 付费活动必须先完成报名费支付，不再允许无支付环节伪造报名成功
+      const paid = await payDeposit(deposit)
+      if (!paid) {
+        Taro.showToast({ title: t('支付未完成，需完成支付后才能报名成功'), icon: 'none', duration: 2500 })
+        return
+      }
+    }
     await activityApi.signUp(activityId.value, {
       name: form.name,
       phone: form.phone,
@@ -139,7 +192,12 @@ const handleSubmit = async () => {
     hasSignedUp.value = true
     Taro.showToast({ title: t('报名成功'), icon: 'success' })
   } catch (e: unknown) {
-    Taro.showToast({ title: (e as Error)?.message || t('报名失败'), icon: 'none' })
+    const err = e as { errMsg?: string; message?: string }
+    if (err?.errMsg?.includes('cancel')) {
+      Taro.showToast({ title: t('已取消支付，需完成支付后才能报名成功'), icon: 'none', duration: 2500 })
+    } else {
+      Taro.showToast({ title: err?.message || t('报名失败'), icon: 'none' })
+    }
   } finally {
     submitting.value = false
   }

@@ -125,7 +125,7 @@
 </template>
 
 <script setup lang="ts">
-import Taro, { useDidShow } from '@tarojs/taro'
+import Taro, { useDidShow, usePullDownRefresh } from '@tarojs/taro'
 import { ref } from 'vue'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import Skeleton from '@/components/Skeleton.vue'
@@ -290,6 +290,17 @@ const loadCheckinStatus = async () => {
 }
 
 useDidShow(() => { loadLevelInfo(); loadTabContents(); initCheckinWeek(); loadCheckinStatus(); loadAchievements() })
+
+// BUG-19修复: app.config.ts 全局 enablePullDownRefresh: true 且本页未覆写关闭，
+// 此前无 usePullDownRefresh 处理器，下拉刷新动画永不停止
+usePullDownRefresh(() => {
+  Promise.all([
+    loadLevelInfo(),
+    loadTabContents(),
+    loadCheckinStatus(),
+    loadAchievements(),
+  ]).finally(() => Taro.stopPullDownRefresh())
+})
 
 const menuItems = [
   { icon: '🛵', text: t('跑腿大厅'), url: '/package_errand/pages/errand-list/index' },

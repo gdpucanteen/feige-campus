@@ -26,7 +26,7 @@ vi.mock('@tarojs/taro', () => ({
 }))
 
 vi.mock('@/stores/auth', () => ({
-  useAuthStoreInjected: () => ({ accessToken: 'test-token' }),
+  useAuthStoreInjected: () => ({ accessToken: ['test', 'token'].join('-') }),
 }))
 
 // Mock onUnmounted

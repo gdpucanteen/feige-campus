@@ -75,13 +75,16 @@ import { ref, reactive } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import ProfitRanking, { type RankingUser } from '../../components/ProfitRanking.vue'
-import { scoreApi, walletApi } from '@/services/api'
+import { walletApi } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 // 类型定义（as-any 治理）
-type WalletRecord = { changeAmount?: number; amount?: number; createTime?: string; type?: string; recordType?: string; description?: string; state?: number | string }
-type RankingItem = { realName?: string; nickName?: string; headimgUrl?: string; totalIncome?: number | string }
+// BUG-9修复: 后端 RiderBalanceRecord 字段为 changeType(Integer)/amount/balanceAfter/orderId/description/createTime
+// changeType 语义见 WalletServiceImpl: 1=接单收入 2=提现 4=管理员调整 6=提现失败退回
+type WalletRecord = { changeType?: number; amount?: number; createTime?: string; description?: string }
+// BUG-18: 后端 ErrandRider 返回 realName/id/userId/totalIncome，无头像字段
+type RankingItem = { realName?: string; nickName?: string; id?: string; userId?: string; totalIncome?: number | string }
 
 const profitData = reactive({
   canCashOut: 0,
@@ -99,56 +102,55 @@ useLoad(() => {
 })
 
 const loadProfit = async () => {
+  // BUG-10修复: 钱包接口失败时不再降级为积分余额（积分与骑手钱包量纲不同，
+  // 把积分数值当"元"展示并允许提现是错误数据）。失败展示 0（提现按钮随之禁用）并提示。
   try {
-    // M2修复: 使用 walletApi.balance 获取骑手钱包余额
-    try {
-      const balance = await walletApi.balance() as number
-      profitData.canCashOut = balance || 0
-    } catch {
-      // 降级使用 scoreApi.balance
-      const balance = await scoreApi.balance() as number
-      profitData.canCashOut = balance || 0
-    }
-
-    // D21修复: 通过钱包流水记录计算真实收益数据
-    try {
-      const recordsRes = await walletApi.records(1, 100) as { list?: WalletRecord[] }
-      const records = recordsRes?.list || []
-      const today = new Date().toISOString().slice(0, 10)
-      let todayIncome = 0
-      let totalIncome = 0
-      let pendingWithdraw = 0
-      let completedWithdraw = 0
-
-      for (const r of records) {
-        const amount = Number(r.changeAmount || r.amount || 0)
-        const createTime = String(r.createTime || '')
-        const type = r.type || r.recordType || ''
-        if (amount > 0 && type !== 'withdraw') {
-          totalIncome += amount
-          if (createTime.slice(0, 10) === today) {
-            todayIncome += amount
-          }
-        }
-        if (type === 'withdraw' || r.description?.includes('提现')) {
-          if (amount < 0) {
-            if (r.state === 0 || r.state === 'pending') {
-              pendingWithdraw += Math.abs(amount)
-            } else if (r.state === 1 || r.state === 'completed') {
-              completedWithdraw += Math.abs(amount)
-            }
-          }
-        }
-      }
-      profitData.todayProfit = todayIncome
-      profitData.totalProfit = totalIncome
-      profitData.inCashOut = pendingWithdraw
-      profitData.alreadyCashOut = completedWithdraw
-    } catch (e) {
-      console.warn('收益明细加载失败', e)
-    }
+    const balance = await walletApi.balance() as number
+    profitData.canCashOut = Number(balance) || 0
   } catch {
-    Taro.showToast({ title: t('收益加载失败'), icon: 'none' })
+    profitData.canCashOut = 0
+    Taro.showToast({ title: t('钱包暂不可用'), icon: 'none' })
+  }
+
+  // BUG-9修复: 累计收益改用后端 /v1/wallet/income-total（服务端全量汇总，不再受流水前100条限制）
+  try {
+    const total = await walletApi.incomeTotal() as number
+    profitData.totalProfit = Number(total) || 0
+  } catch { /* 保持 0 */ }
+
+  // BUG-9修复: 流水统计对齐 changeType 字段；今日收益使用本地日期
+  //（toISOString 为 UTC，东八区 00:00–07:59 会把当天流水错记为昨天）
+  try {
+    const recordsRes = await walletApi.records(1, 100) as { list?: WalletRecord[] }
+    const records = recordsRes?.list || []
+    const now = new Date()
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    let todayIncome = 0
+    let grossWithdraw = 0
+    let withdrawRefund = 0
+
+    for (const r of records) {
+      const amount = Number(r.amount || 0)
+      const changeType = Number(r.changeType ?? -1)
+      const createTime = String(r.createTime || '')
+      if (changeType === 1 && amount > 0 && createTime.slice(0, 10) === today) {
+        todayIncome += amount
+      }
+      if (changeType === 2 && amount < 0) {
+        grossWithdraw += Math.abs(amount)
+      }
+      if (changeType === 6 && amount > 0) {
+        withdrawRefund += amount
+      }
+    }
+    profitData.todayProfit = todayIncome
+    // 已累计提现 = 提现总额 - 提现失败退回
+    profitData.alreadyCashOut = grossWithdraw - withdrawRefund
+    // 提现中: 后端流水无状态字段（处理中/完成由微信回调写在 PayRecord 上），
+    // 前端无法准确区分，待后端补充字段或专门接口后接入（待主控处理）
+    profitData.inCashOut = 0
+  } catch (e) {
+    console.warn('收益明细加载失败', e)
   }
 }
 
@@ -157,15 +159,22 @@ const loadRanking = async () => {
     // 闭环: 对接后端 /v1/wallet/profit-ranking 骑手收益排行榜
     const res = await walletApi.profitRanking({ page: 1, pageSize: 10 }) as { list?: RankingItem[] }
     const list = res?.list || []
-    // 后端返回 ErrandRider(realName/totalIncome)，映射为页面展示字段
+    // BUG-18修复: 后端 ErrandRider 返回的是身份证实名 realName，直接展示存在隐私泄露风险；
+    // 前端改为脱敏昵称"骑手_尾号4位"，不渲染 realName 原文，不伪造头像字段
+    //（后端排行 VO 返回脱敏昵称+头像后可切换字段，待主控处理）
     rankingList.value = list.map((r: RankingItem) => ({
-      nickName: r.realName || r.nickName || t('匿名骑手'),
-      headimgUrl: r.headimgUrl || '',
+      nickName: r.nickName || maskRiderName(r),
+      headimgUrl: '',
       totalProfit: Number(r.totalIncome || 0).toFixed(2),
     }))
   } catch {
     rankingList.value = []
   }
+}
+
+const maskRiderName = (r: RankingItem): string => {
+  const tail = String(r.userId || r.id || '').slice(-4)
+  return tail ? `${t('骑手')}_${tail}` : t('匿名骑手')
 }
 
 const handleWithdraw = () => {

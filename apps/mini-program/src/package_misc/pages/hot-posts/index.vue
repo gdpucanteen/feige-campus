@@ -84,10 +84,11 @@ type PostItem = {
 }
 const list = ref<PostItem[]>([])
 
+// BUG-25: "今日榜"维度后端不存在（commonApi.hotContents 与全站榜同数据），移除误导性 tab；
+// 后端如需按日榜单需另行提供（待主控处理）
 const tabs = [
   { name: t('本校热榜'), type: 'school' },
   { name: t('全站热榜'), type: 'global' },
-  { name: t('今日榜'), type: 'daily' },
 ]
 
 const switchTab = (i: number) => {
@@ -115,12 +116,12 @@ const loadData = async () => {
       }
       hasMore.value = false // commonApi 不分页
     } else {
-      // 本校热榜使用 contentApi.getHome + hot 排序
+      // BUG-25修复: 后端 getHomeContents 没有 sort 参数（被丢弃，实际按时间倒序返回），
+      // 热榜必须传 requestType:'hot' 走后端热榜缓存与排序分支
       const res = await contentApi.getHome({
-        schoolId: auth.schoolId,
         page: page.value,
         pageSize: 20,
-        sort: 'hot',
+        requestType: 'hot',
       }) as { list?: PostItem[]; hasMore?: boolean }
       const items = res?.list || []
       if (page.value === 1) {

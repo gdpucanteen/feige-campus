@@ -11,7 +11,8 @@
     <view class="action-bar">
       <text class="action-text">{{ t('已报名') }} {{ appliedCount }} {{ t('人') }}</text>
       <text class="action-text">{{ t('已确认') }} {{ confirmedCount }} {{ t('人') }}</text>
-      <view class="delete-btn" @tap="handleDeleteParty">{{ t('删除组局') }}</view>
+      <!-- BUG-8修复: 后端 updatePartyStatus 仅做状态 CAS（0=关闭），无删除语义，文案改为"关闭组局" -->
+      <view class="delete-btn" @tap="handleCloseParty">{{ t('关闭组局') }}</view>
     </view>
 
     <!-- 参加人员列表 -->
@@ -43,6 +44,8 @@ import { partyApi } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
+// BUG-17: 后端 GET /{id}/applicants 返回 List<PartyJoin>（仅 id/partyId/userId/schoolId/joinTime/state），
+// 无 nickName/headimgUrl — 恒回退"用户+裸ID"展示。需后端联表返回昵称/头像后此映射才能生效（待主控处理）。
 interface ApplicantItem {
   id?: string | number
   userId: string
@@ -114,15 +117,17 @@ const handleReject = async (item: ApplicantItem) => {
   })
 }
 
-const handleDeleteParty = () => {
+// BUG-8修复: 后端无删除端点，updateStatus(id,0) 实为关闭/下架（大厅只展示 status=1），
+// 文案如实描述，避免"不可恢复删除"的假成功预期
+const handleCloseParty = () => {
   Taro.showModal({
-    title: t('删除组局?'),
-    content: t('删除后不可恢复，确定删除吗?'),
+    title: t('关闭组局?'),
+    content: t('关闭后组局将从大厅下架，报名人员将无法再加入。确定关闭吗?'),
     success: async (res) => {
       if (res.confirm) {
         try {
           await partyApi.updateStatus(id.value, 0)
-          Taro.showToast({ title: t('删除成功'), icon: 'success' })
+          Taro.showToast({ title: t('已关闭'), icon: 'success' })
           setTimeout(() => Taro.navigateBack(), 1000)
         } catch { Taro.showToast({ title: t('操作失败'), icon: 'none' }) }
       }

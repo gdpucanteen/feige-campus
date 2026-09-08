@@ -173,6 +173,23 @@ describe('sanitizeHtml', () => {
     expect(result.toLowerCase()).not.toContain('onerror')
   })
 
+  // BUG-6修复: 引号后无空白的事件属性注入形态（H5 innerHTML 路径可执行）
+  it('引号闭合后紧跟无空白的事件属性也被移除', () => {
+    const result = sanitizeHtml('<img src="x"onerror=alert(1)>')
+    expect(result.toLowerCase()).not.toContain('onerror')
+    expect(result).not.toContain('alert(1)')
+  })
+
+  it('单引号闭合后紧跟无空白的事件属性也被移除', () => {
+    const result = sanitizeHtml("<img src='x'onerror=alert(1)>")
+    expect(result.toLowerCase()).not.toContain('onerror')
+  })
+
+  it('斜杠分隔（无空白）的事件属性也被移除', () => {
+    const result = sanitizeHtml('<img src="x"/onerror=alert(1)>')
+    expect(result.toLowerCase()).not.toContain('onerror')
+  })
+
   // ============ 组合攻击 ============
   it('嵌套攻击: script + onclick + javascript:', () => {
     const html = '<div onclick="alert(1)"><script>document.cookie</script><a href="javascript:alert(2)">x</a></div>'

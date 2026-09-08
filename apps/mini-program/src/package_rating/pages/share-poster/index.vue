@@ -26,7 +26,7 @@
             <text class="poster-page__score-number">{{ ratingObject.averageScore || '0.0' }}</text>
             <text class="poster-page__score-label">{{ ratingObject.ratingCount || 0 }}{{ t('人评分') }}</text>
           </view>
-          <view class="poster-page__score-right">
+          <view v-if="scoreDistribution.length > 0" class="poster-page__score-right">
             <view v-for="(row, i) in scoreDistribution" :key="i" class="poster-page__dist-row">
               <text class="poster-page__star-icon">{{ row.stars }}</text>
               <view class="poster-page__bar-bg">
@@ -98,13 +98,30 @@ const ratingObject = reactive({
   ratingCount: 0,
 })
 
-const scoreDistribution = ref([
-  { stars: '★★★★★', percentage: 60 },
-  { stars: '★★★★', percentage: 20 },
-  { stars: '★★★', percentage: 10 },
-  { stars: '★★', percentage: 5 },
-  { stars: '★', percentage: 5 },
-])
+// BUG-38修复: 后端 RatingObject 从不返回 scoreDistribution/topComment（原 if 永假，
+// 海报永远渲染写死的 60/20/10/5/5 伪造分布）。改为空数组起步，
+// 由评价列表（scoreList）的真实分数统计分布；无数据则整块隐藏，绝不再展示不实数据。
+const scoreDistribution = ref<Array<{ stars: string; percentage: number }>>([])
+
+/** 将 0-10 分制折算为五星分布（>=9→5星, >=7→4星, >=5→3星, >=3→2星, 其余1星） */
+const buildDistribution = (scores: Array<{ score?: number }>) => {
+  const total = scores.length
+  if (total === 0) return []
+  const buckets = [0, 0, 0, 0, 0] // [5星,4星,3星,2星,1星]
+  for (const s of scores) {
+    const v = Number(s?.score) || 0
+    if (v >= 9) buckets[0]++
+    else if (v >= 7) buckets[1]++
+    else if (v >= 5) buckets[2]++
+    else if (v >= 3) buckets[3]++
+    else buckets[4]++
+  }
+  const starsList = ['★★★★★', '★★★★', '★★★', '★★', '★']
+  return buckets.map((count, i) => ({
+    stars: starsList[i],
+    percentage: Math.round((count / total) * 100),
+  }))
+}
 
 // T7.3修复: 海报画布尺寸（750x1200，接近 5:8 竖版海报）
 const POSTER_W = 750
@@ -163,12 +180,19 @@ const loadDetail = async () => {
       ratingObject.objectImage = (res.objectImage as string) || ''
       ratingObject.averageScore = (res.averageScore as number) || 0
       ratingObject.ratingCount = (res.ratingCount as number) || 0
-      if (res.scoreDistribution) {
-        scoreDistribution.value = res.scoreDistribution as typeof scoreDistribution.value
+    }
+    // BUG-38修复: 从真实评价列表统计分布与热门评价（后端无 scoreDistribution/topComment 字段）
+    try {
+      const scores = await ratingApi.scoreList(ratingObject.objectId) as unknown as Array<{ score?: number; comment?: string; likeCount?: number }>
+      if (Array.isArray(scores)) {
+        scoreDistribution.value = buildDistribution(scores)
+        const commented = scores
+          .filter((s) => s?.comment && String(s.comment).trim())
+          .sort((a, b) => (Number(b?.likeCount) || 0) - (Number(a?.likeCount) || 0))
+        topComment.value = commented[0]?.comment ? String(commented[0].comment).trim() : ''
       }
-      if (res.topComment) {
-        topComment.value = res.topComment as string
-      }
+    } catch (e) {
+      console.warn('加载评价列表失败', e)
     }
     // 加载详情后下载小程序码
     await downloadWxacode()

@@ -43,11 +43,9 @@ import { ref, reactive } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { contentApi, ossApi } from '@/services/api'
-import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
-const auth = useAuthStore()
 const plateName = ref('')
 const schoolName = ref('')
 const submitting = ref(false)
@@ -89,9 +87,9 @@ const onSubmit = async () => {
     await contentApi.publish({
       plateId: String(form.plateId),
       contentText: form.contentText,
-      imageUrls: imgUrls,
-      isCrossSchool: true,
-      schoolId: auth.schoolId,
+      // BUG-16修复: ContentPublishDTO 只有 mediaUrls(JSON数组字符串)/mediaType 字段，
+      // 原先发 imageUrls/isCrossSchool 均被 Jackson 丢弃，已上传图片成为孤儿文件
+      ...(imgUrls.length > 0 ? { mediaUrls: JSON.stringify(imgUrls), mediaType: 1 } : {}),
     })
 
     Taro.showToast({ title: t('发布成功'), icon: 'success' })

@@ -2,7 +2,7 @@
   <view class="errand-list-page">
     <CustomNavBar :title="t('跑腿大厅')" show-back />
     <scroll-view scroll-y class="errand-scroll" @scrolltolower="loadMore">
-      <view v-for="item in list" :key="item.orderId" class="errand-card" @tap="goDetail(item.orderId)">
+      <view v-for="item in list" :key="item.id" class="errand-card" @tap="goDetail(item.id)">
         <view class="errand-card__header">
           <text class="errand-card__title">{{ item.orderTitle }}</text>
           <text class="errand-card__price">¥{{ item.orderCost }}</text>
@@ -22,14 +22,15 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import Taro, { useLoad } from '@tarojs/taro'
+import Taro, { useLoad, usePullDownRefresh } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { errandApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
 interface ErrandListItem {
-  orderId: string
+  // BUG-1修复: 后端 ErrandOrder 实体主键序列化为 id（非 orderId）
+  id: string
   orderTitle: string
   orderCost: number
   orderContent: string
@@ -47,6 +48,8 @@ const hasMore = ref(true)
 const loading = ref(false)
 
 useLoad(() => loadData(1))
+// BUG-15修复: 页面已开启 enablePullDownRefresh，必须注册处理器并停止动画
+usePullDownRefresh(() => { loadData(1).finally(() => Taro.stopPullDownRefresh()) })
 const loadData = async (p: number) => {
   if (loading.value) return
   loading.value = true
@@ -57,7 +60,8 @@ const loadData = async (p: number) => {
   } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) } finally { loading.value = false }
 }
 const loadMore = () => { if (hasMore.value) loadData(page.value + 1) }
-const stateText = (s: number) => ({ 0: t('待接单'), 1: t('已接单'), 2: t('进行中'), 3: t('已完成'), 4: t('已取消') }[s] || t('未知'))
+// BUG-3修复: 状态码对齐后端 ErrandOrderState（0/1/2/5/7/10）
+const stateText = (s: number) => ({ 0: t('待接单'), 1: t('已支付'), 2: t('已接单'), 5: t('已完成'), 7: t('申诉中'), 10: t('已取消') }[s] || t('未知'))
 const goDetail = (id: string) => Taro.navigateTo({ url: `/package_errand/pages/errand-detail/index?id=${id}` })
 const goPublish = () => Taro.navigateTo({ url: '/package_errand/pages/errand-publish/index' })
 </script>

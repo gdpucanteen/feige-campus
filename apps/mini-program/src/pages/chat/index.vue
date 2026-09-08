@@ -330,8 +330,10 @@ const loadMessages = async (isLoadMore = false) => {
 
   loadingHistory.value = true
   try {
+    // BUG-2修复: 后端 ChatController `GET /v1/chat/messages` 的必填参数名为 chatterId（双 t），
+    // 此前传 chaterId 导致 MissingServletRequestParameter 400，历史消息无法加载
     const params: Record<string, string | number | boolean | undefined> = {
-      chaterId: chaterInfo.value.userId,
+      chatterId: chaterInfo.value.userId,
       page: pageNum.value,
       pageSize: pageSize.value,
     }

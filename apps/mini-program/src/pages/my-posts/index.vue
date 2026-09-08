@@ -57,7 +57,9 @@ useLoad(() => {
 })
 
 useReachBottom(() => {
-  if (hasMore.value && !loading.value) {
+  // BUG-23修复: 加载更多使用独立的在途锁（loading 仅在首页加载时置位），
+  // 防止上一次分页请求在途时再次触底并发发出跳页请求
+  if (hasMore.value && !loading.value && !loadMoreLoading.value) {
     page.value++
     loadData(true)
   }
@@ -78,10 +80,14 @@ const mapContent = (raw: Record<string, unknown>): PostCardContent => {
     upNum: Number(raw.upNum ?? 0),
     commentNum: Number(raw.commentNum ?? 0),
     forwardNum: Number(raw.forwardNum ?? 0),
-    isLiked: Boolean(raw.isLiked),
-    isCollected: Boolean(raw.isCollected),
+    // BUG-7修复: 后端 Content 实体字段为 liked/collected（无 isLiked/isCollected）
+    liked: Boolean(raw.liked),
+    collected: Boolean(raw.collected),
   }
 }
+
+// BUG-23修复: 加载更多在途标记
+const loadMoreLoading = ref(false)
 
 const loadData = async (isLoadMore = false) => {
   const userId = authStore.user?.id
@@ -90,7 +96,7 @@ const loadData = async (isLoadMore = false) => {
     loading.value = false
     return
   }
-  if (!isLoadMore) { page.value = 1; loading.value = true }
+  if (!isLoadMore) { page.value = 1; loading.value = true } else { loadMoreLoading.value = true }
   try {
     // T5.4: 使用 /v1/content/user/{userId} 端点替代不存在的 /v1/content/my-posts
     const res = await contentApi.getUserContents(userId, {
@@ -105,10 +111,13 @@ const loadData = async (isLoadMore = false) => {
     }
     hasMore.value = records.length === 10
   } catch {
+    // BUG-23修复: 加载更多失败时回退页码，防止此后永远缺那一页数据
+    if (isLoadMore && page.value > 1) page.value--
     if (!isLoadMore) postList.value = []
     Taro.showToast({ title: t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
+    loadMoreLoading.value = false
   }
 }
 </script>

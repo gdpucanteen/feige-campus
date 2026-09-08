@@ -107,9 +107,11 @@ import CustomNavBar from '@/components/CustomNavBar.vue'
 import { secondhandApi } from '@/services/api'
 import type { SecondhandOrderResult } from '@/services/api'
 import { useI18n } from 'vue-i18n'
+import { useAuthStore } from '@/stores/auth'
 import { useShareCenter } from '@/composables/useShareCenter'
 
 const { t } = useI18n()
+const auth = useAuthStore()
 const detail = ref<SecondhandOrderResult | null>(null)
 const loading = ref(true)
 const buying = ref(false)
@@ -255,12 +257,10 @@ const handleReport = () => {
   })
 }
 
-/** P3: 是否为发布者 */
+/** P3: 是否为发布者 — BUG-16修复: 后端 Secondhand 实体已返回 publisherId，与当前登录用户比对（原硬编码 false 导致"擦亮"永远不可见） */
 const isOwner = computed(() => {
   if (!detail.value) return false
-  // 简化判断：详情页通常不会暴露 publisherId 给前端
-  // 实际通过 API 返回的 currentUserId 对比
-  return false // 安全默认，实际可通过 API 检查
+  return !!auth.user?.id && auth.user.id === detail.value.publisherId
 })
 
 /** P3: 擦亮商品 */

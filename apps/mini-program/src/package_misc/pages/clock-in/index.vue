@@ -121,17 +121,19 @@ const handleClockIn = (activity: ClockInActivity) => {
 const payAndClockIn = async (activity: ClockInActivity) => {
   try {
     Taro.showLoading({ title: t('创建订单...') })
-    type PayParams = { paySign?: string; timeStamp?: string; nonceStr?: string; package?: string; signType?: string }
-    const payRes = await clockInApi.pay(activity.id) as PayParams
+    // BUG-18修复: 后端 /v1/clock-in/pay 返回 { needPay, payInfo: PaymentResult, dayIndex, orderNum }，
+    // 支付参数嵌套在 payInfo 里且包字段名为 pkg（顶层取 paySign 永远走"支付参数异常"分支）
+    type PayResult = { payInfo?: { paySign?: string; timeStamp?: string; nonceStr?: string; pkg?: string; signType?: string; payNumber?: string } }
+    const payRes = await clockInApi.pay(activity.id) as PayResult
     Taro.hideLoading()
-    // Bug修复: 支付参数字段名与已有支付页面保持一致，使用 paySign 而非 sign
-    if (payRes?.paySign) {
+    const info = payRes?.payInfo
+    if (info?.paySign) {
       await Taro.requestPayment({
-        timeStamp: payRes.timeStamp || '',
-        nonceStr: payRes.nonceStr || '',
-        package: payRes['package'] || '',
-        signType: (payRes.signType || 'RSA') as 'RSA',
-        paySign: payRes.paySign,
+        timeStamp: info.timeStamp || '',
+        nonceStr: info.nonceStr || '',
+        package: info.pkg || '',
+        signType: (info.signType || 'RSA') as 'RSA',
+        paySign: info.paySign,
       })
       Taro.showToast({ title: t('支付成功'), icon: 'success' })
       goClockInPost(activity)

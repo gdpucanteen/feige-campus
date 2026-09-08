@@ -87,7 +87,7 @@ const sexIndex = ref(0)
 const sexPicker = ['请选择', '男', '女']
 const imgList = ref<string[]>([])
 const schoolName = ref('')
-type VerifyStatus = { state?: number; reason?: string }
+type VerifyStatus = { state?: number; rejectReason?: string }
 type School = { schoolId?: number; schoolName?: string }
 const verifyStatus = ref<VerifyStatus | null>(null)
 
@@ -105,21 +105,18 @@ onMounted(async () => {
 
 const checkVerifyStatus = async () => {
   try {
-    const res = await userApi.getProfile(auth.user?.id || '') as { userSchoolVO?: VerifyStatus; schoolName?: string } | null
-    if (res?.userSchoolVO) {
-      verifyStatus.value = res.userSchoolVO
+    // BUG-22修复: profile 接口返回公开 User 实体（无 userSchoolVO），
+    // 认证状态改用现成的 GET /v1/user/verification（UserSchool: 0=待审核 1=已通过 2=已拒绝）
+    const res = await userApi.getVerification() as unknown as (VerifyStatus & { schoolId?: number }) | null
+    if (res && res.state !== null && res.state !== undefined) {
+      verifyStatus.value = { state: res.state, rejectReason: res.rejectReason }
     }
-    // 修复: 加载当前学校名称
-    if (res?.schoolName) {
-      schoolName.value = res.schoolName
-    } else {
-      // 降级: 通过学校列表查找
-      try {
-        const schools = await contentApi.getSchools() as School[]
-        const found = Array.isArray(schools) ? schools.find((s) => s.schoolId === auth.schoolId) : null
-        if (found) schoolName.value = found.schoolName || ''
-      } catch (e) { console.warn('加载学校信息失败', e) }
-    }
+  } catch (e) { console.warn('加载认证状态失败', e) }
+  // 当前学校名从学校列表 fallback（profile 无 schoolName）
+  try {
+    const schools = await contentApi.getSchools() as School[]
+    const found = Array.isArray(schools) ? schools.find((s) => s.schoolId === auth.schoolId) : null
+    if (found) schoolName.value = found.schoolName || ''
   } catch (e) { console.warn('加载学校信息失败', e) }
 }
 
@@ -146,7 +143,7 @@ const verifyStatusDesc = computed(() => {
   const state = verifyStatus.value.state
   if (state === 0) return '您的认证申请正在审核中，请耐心等待'
   if (state === 1) return '恭喜！您已通过校友认证'
-  if (state === 2) return `认证未通过：${verifyStatus.value.reason || t('请重新提交')}`
+  if (state === 2) return `认证未通过：${verifyStatus.value.rejectReason || t('请重新提交')}`
   return ''
 })
 

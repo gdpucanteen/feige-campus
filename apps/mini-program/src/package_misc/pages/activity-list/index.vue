@@ -95,6 +95,28 @@ const loadData = async (isLoadMore = false) => {
     hasMore.value = true
   }
   try {
+    // BUG-34修复: 后端 getActivityList 对 state<0 强制按 state=0（报名中）查询，
+    // "全部"tab 不传 state 也只会拿到报名中的活动。改为并行请求 state=0/1/2 后合并
+    // （"全部"下按截止/状态混排；后端如支持 state=-1 不过滤可后续替换，待主控处理）。
+    if (currentTab.value === 'all') {
+      const pages = await Promise.all([0, 1, 2].map((state) =>
+        activityApi.list({ page: page.value, pageSize: 10, state, schoolId: auth.schoolId || 0 })
+          .catch(() => ({ list: [] as SignUpActivity[], total: 0 })),
+      ))
+      const merged = pages.flatMap((r) => r?.list || [])
+      // 去重（同一活动只会命中一个 state，防御性去重）
+      const seen = new Set<string>()
+      const list = merged.filter((item) => {
+        if (seen.has(String(item.id))) return false
+        seen.add(String(item.id))
+        return true
+      })
+      activityList.value = isLoadMore ? [...activityList.value, ...list] : list
+      // 三个并行子查询各取 pageSize 条，视为还有更多时保守关闭分页（全量场景数据量小）
+      hasMore.value = false
+      return
+    }
+
     const params: Record<string, string | number | boolean | undefined> = {
       page: page.value,
       pageSize: 10,

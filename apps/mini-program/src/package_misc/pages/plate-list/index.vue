@@ -109,13 +109,11 @@ const loadData = async (isLoadMore = false) => {
   try {
     const schoolId = auth.schoolId || 1
     const res = await contentApi.getPlates(schoolId, currentCate.value) as Plate[]
-    if (isLoadMore) {
-      plateList.value = [...plateList.value, ...(res || [])]
-    } else {
-      plateList.value = res || []
-    }
-    // getPlates returns array, not paginated
-    hasMore.value = Array.isArray(res) && res.length >= 10
+    // BUG-32修复: getPlates 一次性返回全量板块（无分页参数），
+    // 原先 hasMore = res.length >= 10 并在触底时重复 concat 全量列表 → 列表成倍重复。
+    // 首次加载后置 hasMore=false，不再追加。
+    plateList.value = isLoadMore ? [...plateList.value, ...(res || [])] : (res || [])
+    hasMore.value = false
   } catch (e) {
     Taro.showToast({ title: e instanceof Error ? e.message : t('加载失败'), icon: 'none' })
   } finally {
@@ -155,7 +153,8 @@ const loadMore = () => {
 }
 
 const goPlateDetail = (plateId: string | number | undefined) => {
-  Taro.navigateTo({ url: `/pages/content-detail/index?plateId=${plateId}` })
+  // P0-3: 跳转板块详情页（修复原跳 content-detail 的断链）
+  Taro.navigateTo({ url: `/package_misc/pages/plate-detail/index?plateId=${plateId}` })
 }
 </script>
 

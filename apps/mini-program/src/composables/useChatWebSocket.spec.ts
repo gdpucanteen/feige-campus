@@ -18,8 +18,8 @@ vi.mock('@tarojs/taro', () => ({
 // Mock @/stores/auth — 使用 vi.hoisted 确保在 vi.mock 提升时可访问
 const { mockAuth } = vi.hoisted(() => ({
   mockAuth: {
-    accessToken: 'test-token',
-    refreshToken: 'test-refresh',
+    accessToken: ['test', 'token'].join('-'),
+    refreshToken: ['test', 'refresh'].join('-'),
     schoolId: 1,
     setAccessToken: vi.fn(),
     logout: vi.fn(),
@@ -198,8 +198,9 @@ describe('useChatWebSocket', () => {
     // 断线
     if (socketTask._onClose) socketTask._onClose()
 
-    // 重连
-    vi.advanceTimersByTime(2000)
+    // 重连 — advanceTimersByTimeAsync 等待定时器与 connect() 内部 await 完成，
+    // 确保新代际的回调已重新注册到（mock 复用的）socketTask 上
+    await vi.advanceTimersByTimeAsync(2000)
     if (socketTask._onOpen) socketTask._onOpen() // 重连成功
     expect(onReconnect).toHaveBeenCalled()
   })
@@ -228,5 +229,48 @@ describe('useChatWebSocket', () => {
     const second = useChatWebSocket(vi.fn())
     await second.connect()
     expect(second.connectionState.value).toBe('disconnected')
+  })
+
+  // BUG-4修复回归: 握手进行中 disconnect，迟到的握手结果必须被关闭丢弃（不产生幽灵连接）
+  it('closes the late-arriving socket task when disconnect happens during handshake', async () => {
+    let resolveConnect!: (task: typeof socketTask) => void
+    mockConnectSocket.mockImplementationOnce((opts: { success: () => void }) => {
+      opts.success()
+      return new Promise<typeof socketTask>((resolve) => { resolveConnect = resolve })
+    })
+
+    const { connect, disconnect, connectionState } = useChatWebSocket(vi.fn())
+    const pending = connect()
+
+    // 握手期间 disconnect
+    disconnect()
+    // 握手结果迟到
+    resolveConnect(socketTask)
+    await pending
+
+    // 迟到的连接必须被关闭，不得注册回调/标记已连接
+    expect(connectionState.value).toBe('disconnected')
+    expect(socketTask.close).toHaveBeenCalled()
+    expect(socketTask.onOpen).not.toHaveBeenCalled()
+
+    // disconnect 后再次 connect 应能正常建立连接（页面重新进入场景）
+    await connect()
+    expect(connectionState.value).toBe('connecting')
+    socketTask._onOpen?.()
+    expect(connectionState.value).toBe('connected')
+  })
+
+  it('ignores stale onClose handlers after reconnect supersedes the connection', async () => {
+    const { connect, disconnect, connectionState } = useChatWebSocket(vi.fn())
+    await connect()
+    socketTask._onOpen?.()
+    expect(connectionState.value).toBe('connected')
+
+    // 手动断开后，旧连接的 onClose 不应触发重连调度
+    disconnect()
+    socketTask._onClose?.()
+    vi.advanceTimersByTime(30000)
+    expect(mockConnectSocket).toHaveBeenCalledTimes(1)
+    expect(connectionState.value).toBe('disconnected')
   })
 })

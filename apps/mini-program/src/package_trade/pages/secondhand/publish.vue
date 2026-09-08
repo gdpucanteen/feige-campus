@@ -84,7 +84,7 @@
  * UX修复: 价格校验、防诈骗提示
  */
 import { ref, reactive } from 'vue'
-import Taro from '@tarojs/taro'
+import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { secondhandApi, ossApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -140,6 +140,25 @@ const loadCategories = async () => {
 
 loadCategories()
 
+// BUG-12修复: 读取"一键转卖"通过 URL 传入的预填数据（后端 resell 返回 PublishCommand，
+// 包含 orderTitle/orderContent/orderKind/orderContact/orderCost(8折)/conditionLevel）
+useLoad((options) => {
+  const raw = options?.resellData
+  if (!raw) return
+  try {
+    const data = JSON.parse(decodeURIComponent(raw)) as Record<string, unknown>
+    if (typeof data.orderTitle === 'string') form.orderTitle = data.orderTitle
+    if (typeof data.orderContent === 'string') form.orderContent = data.orderContent
+    if (typeof data.orderKind === 'string') form.orderKind = data.orderKind
+    if (typeof data.orderContact === 'string') form.orderContact = data.orderContact
+    if (data.orderCost !== undefined && data.orderCost !== null) form.orderCost = String(data.orderCost)
+    if (typeof data.conditionLevel === 'number') form.conditionLevel = data.conditionLevel
+    Taro.showToast({ title: t('已载入转卖信息'), icon: 'none' })
+  } catch {
+    // 预填数据解析失败时保持空白表单，不阻断发布
+  }
+})
+
 const onCategoryChange = (e: { detail: { value: number } }) => {
   categoryIndex.value = e.detail.value
   form.orderKind = categoryList.value[e.detail.value]?.name || ''
@@ -189,6 +208,8 @@ const uploadImages = async (): Promise<string> => {
 }
 
 const handleSubmit = async () => {
+  // BUG-7修复: 防重复提交守卫，请求在途时忽略再次点击
+  if (submitting.value) return
   // 前端校验
   if (!form.orderTitle?.trim()) {
     Taro.showToast({ title: t('请输入标题'), icon: 'none' })

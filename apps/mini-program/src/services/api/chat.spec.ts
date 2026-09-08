@@ -32,16 +32,25 @@ describe('Chat API', () => {
     await chatApi.messages({ chaterId: 'c001', page: 1, pageSize: 20 })
     expect(requestMock).toHaveBeenCalledWith({
       url: '/v1/chat/messages',
-      params: { chaterId: 'c001', page: 1, pageSize: 20 },
+      // 收尾A修复: 历史 chaterId 归一化为后端契约的 chatterId
+      params: { chatterId: 'c001', page: 1, pageSize: 20 },
     })
   })
 
-  it('markRead 应发起 POST', async () => {
+  it('messages 传 chatterId 时原样透传', async () => {
+    await chatApi.messages({ chatterId: 'c001', page: 1 })
+    expect(requestMock).toHaveBeenCalledWith({
+      url: '/v1/chat/messages',
+      params: { chatterId: 'c001', page: 1 },
+    })
+  })
+
+  it('markRead 应发起 POST（参数名对齐后端 chatterId）', async () => {
     await chatApi.markRead('c001')
     expect(requestMock).toHaveBeenCalledWith({
       url: '/v1/chat/read',
       method: 'POST',
-      params: { chaterId: 'c001' },
+      params: { chatterId: 'c001' },
     })
   })
 
@@ -56,10 +65,10 @@ describe('Chat API', () => {
     expect(requestMock.mock.calls[0][0].url).toBe('/v1/chat/delete')
   })
 
-  it('delete 携带可选参数', async () => {
+  it('delete 携带可选参数（参数名对齐后端 chatterId）', async () => {
     await chatApi.delete('c001', 'group', 'o001')
     expect(requestMock.mock.calls[0][0].params).toEqual({
-      chaterId: 'c001',
+      chatterId: 'c001',
       chatType: 'group',
       orderId: 'o001',
     })

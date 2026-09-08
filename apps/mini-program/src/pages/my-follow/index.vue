@@ -91,14 +91,18 @@ useLoad(() => {
 })
 
 useReachBottom(() => {
-  if (hasMore.value && !loading.value) {
+  // BUG-23修复: 加载更多使用独立的在途锁，防止并发跳页
+  if (hasMore.value && !loading.value && !loadMoreLoading.value) {
     page.value++
     loadData(true)
   }
 })
 
+// BUG-23修复: 加载更多在途标记
+const loadMoreLoading = ref(false)
+
 const loadData = async (isLoadMore = false) => {
-  if (!isLoadMore) { page.value = 1; loading.value = true }
+  if (!isLoadMore) { page.value = 1; loading.value = true } else { loadMoreLoading.value = true }
   try {
     const res = await userApi.getFollowing(auth.user?.id || '', page.value, 20)
     const records = (res?.list || []) as FollowItem[]
@@ -109,10 +113,13 @@ const loadData = async (isLoadMore = false) => {
     }
     hasMore.value = records.length === 20
   } catch {
+    // BUG-23修复: 加载更多失败时回退页码
+    if (isLoadMore && page.value > 1) page.value--
     if (!isLoadMore) followList.value = []
     Taro.showToast({ title: t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
+    loadMoreLoading.value = false
   }
 }
 

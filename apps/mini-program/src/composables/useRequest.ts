@@ -122,31 +122,49 @@ export function usePagination<T = unknown>(
   const hasMore = ref(true)
   const loading = ref(false)
 
-  async function refresh(): Promise<void> {
-    page.value = 1
-    list.value = []
-    hasMore.value = true
-    await loadMore()
-  }
+  // BUG-5修复: 请求序号守卫 — refresh 与 in-flight loadMore 竞态时，
+  // 过期响应不再污染新列表/页码
+  let requestSeq = 0
 
-  async function loadMore(): Promise<void> {
-    if (loading.value || !hasMore.value) return
+  /** 内部加载：不检查 loading 守卫（refresh 需要能打断 in-flight loadMore），由调用方管理序号 */
+  async function doLoad(nextPage: number, seq: number): Promise<void> {
     loading.value = true
     try {
-      const result = await fn({ page: page.value, pageSize: pageSize.value })
+      const result = await fn({ page: nextPage, pageSize: pageSize.value })
+      // 序号过期：期间发生了新的 refresh/loadMore，丢弃本次响应
+      if (seq !== requestSeq) return
       list.value.push(...result.list)
       total.value = result.total
       hasMore.value = result.hasMore ?? (list.value.length < result.total)
-      page.value++
+      page.value = nextPage + 1
     } catch (err) {
+      if (seq !== requestSeq) return
       const e = err as Error
       Taro.showToast({
         title: e.message || '加载失败',
         icon: 'none',
       })
     } finally {
-      loading.value = false
+      // 仅当前序号持有者可以复位 loading（过期请求不得干扰新请求的状态）
+      if (seq === requestSeq) loading.value = false
     }
+  }
+
+  async function refresh(): Promise<void> {
+    const seq = ++requestSeq
+    page.value = 1
+    list.value = []
+    hasMore.value = true
+    // BUG-5修复: refresh 绕过 loading 守卫直接以 page=1 发起；
+    // 此前 in-flight 的 loadMore 响应到达后因序号过期被丢弃，
+    // 不再出现"列表清空后停留空页/旧页数据拼进新列表/页码污染"
+    await doLoad(1, seq)
+  }
+
+  async function loadMore(): Promise<void> {
+    if (loading.value || !hasMore.value) return
+    const seq = ++requestSeq
+    await doLoad(page.value, seq)
   }
 
   if (immediate) {

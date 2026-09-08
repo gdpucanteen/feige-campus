@@ -296,11 +296,12 @@ describe('API 服务层', () => {
       })
     })
 
-    it('queryStatus 应以 orderNum 作为查询参数', async () => {
+    it('queryStatus 应以 orderNum 作为查询参数并跳过缓存（BUG-2修复）', async () => {
       await paymentApi.queryStatus('ORD001')
       expect(requestMock).toHaveBeenCalledWith({
         url: '/v1/payment/paySearchStatus',
         params: { orderNum: 'ORD001' },
+        skipCache: true,
       })
     })
   })

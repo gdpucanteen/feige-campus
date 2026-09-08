@@ -24,7 +24,7 @@
 import { ref } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { commonApi } from '@/services/api'
+import { request } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
@@ -40,11 +40,10 @@ useLoad(async () => {
 const loadQRCode = async () => {
   loading.value = true
   try {
-    const res = await commonApi.getConfig(auth.schoolId, 'QRCodeConfig') as { configJson?: string }
-    if (res?.configJson) {
-      const config = JSON.parse(res.configJson)
-      qrCodeList.value = config.data || []
-    }
+    // BUG-21修复: 改调 GET /v1/common/config/{configKey}（返回的 data 即 configValue 字符串）
+    const res = await request<string>({ url: '/v1/common/config/QRCodeConfig', params: { schoolId: auth.schoolId } })
+    const config = typeof res === 'string' ? JSON.parse(res) : res
+    qrCodeList.value = (config?.data || []) as Record<string, string>[]
   } catch (e: unknown) {
     Taro.showToast({ title: (e as Error)?.message || t('加载失败'), icon: 'none' })
   } finally {

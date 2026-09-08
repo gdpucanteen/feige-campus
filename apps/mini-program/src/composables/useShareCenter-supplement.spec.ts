@@ -5,18 +5,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const {
   mockGetImageInfo,
-  mockCreateCanvasContext,
+  mockCreateOffscreenCanvas,
   mockCanvasToTempFilePath,
   mockGetConfig,
   mockGetSchoolId,
 } = vi.hoisted(() => ({
   mockGetImageInfo: vi.fn(),
-  mockCreateCanvasContext: vi.fn(() => ({
-    drawImage: vi.fn(),
-    draw: vi.fn((_reserve: boolean, callback?: () => void) => {
-      callback?.()
-    }),
-  })),
+  // BUG-8修复: 裁切实现改为离屏画布
+  mockCreateOffscreenCanvas: vi.fn(),
   mockCanvasToTempFilePath: vi.fn(),
   mockGetConfig: vi.fn(),
   mockGetSchoolId: vi.fn(() => 1),
@@ -25,7 +21,7 @@ const {
 vi.mock('@tarojs/taro', () => ({
   default: {
     getImageInfo: mockGetImageInfo,
-    createCanvasContext: mockCreateCanvasContext,
+    createOffscreenCanvas: mockCreateOffscreenCanvas,
     canvasToTempFilePath: mockCanvasToTempFilePath,
   },
 }))
@@ -51,9 +47,9 @@ describe('useShareCenter 补充路径', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockGetSchoolId.mockReturnValue(1)
-    mockGetImageInfo.mockImplementation(({ src, success }) => {
-      success({ width: 500, height: 400, path: src })
-    })
+    // BUG-8修复后 cropShareImage5x4 以 promise 风格调用 getImageInfo
+    mockGetImageInfo.mockImplementation((opts: { src: string }) =>
+      Promise.resolve({ width: 500, height: 400, path: opts.src }))
   })
 
   it('configValue 为对象时应正确解析配置', async () => {
@@ -141,6 +137,30 @@ describe('useShareCenter 补充路径', () => {
     expect(shareInfo.value.path).toBe('pages/index/index')
   })
 
+  /**
+   * BUG-8修复: mock 离屏画布 — createImage 返回的图片对象在 src 赋值时同步触发 onload，
+   * getContext 返回带 clearRect/drawImage 的 2d 上下文
+   */
+  function mockOffscreenCanvas() {
+    const drawImage = vi.fn()
+    mockCreateOffscreenCanvas.mockImplementation(() => ({
+      width: 500,
+      height: 400,
+      getContext: () => ({
+        clearRect: vi.fn(),
+        drawImage,
+      }),
+      createImage: () => ({
+        onload: null as (() => void) | null,
+        onerror: null as (() => void) | null,
+        set src(_v: string) {
+          this.onload?.()
+        },
+      }),
+    }))
+    return { drawImage }
+  }
+
   it('有 defaultImageUrl 且裁切成功时返回裁切路径', async () => {
     mockGetConfig.mockResolvedValue({
       configValue: JSON.stringify({
@@ -149,18 +169,11 @@ describe('useShareCenter 补充路径', () => {
         defaultImageUrl: 'https://example.com/img.png',
       }),
     })
-    // 模拟裁切：比例不匹配5:4，触发 canvas
-    mockGetImageInfo.mockImplementation(({ src, success }) => {
-      success({ width: 800, height: 400, path: src })
-    })
-    // draw 的回调必须同步触发，否则 canvasToTempFilePath 不会被调用
-    mockCreateCanvasContext.mockReturnValue({
-      drawImage: vi.fn(),
-      draw: vi.fn((_reserve: boolean, cb: () => void) => { cb() }),
-    })
-    mockCanvasToTempFilePath.mockImplementation(({ success }) => {
-      success({ tempFilePath: '/tmp/cropped.png' })
-    })
+    // 模拟裁切：比例不匹配5:4，触发离屏画布
+    mockGetImageInfo.mockImplementation((opts: { src: string }) =>
+      Promise.resolve({ width: 800, height: 400, path: opts.src }))
+    mockOffscreenCanvas()
+    mockCanvasToTempFilePath.mockResolvedValue({ tempFilePath: '/tmp/cropped.png' })
 
     const { useShareCenter } = await loadModule()
     const { shareInfo, ensureShare } = useShareCenter('post', { id: 'c001', title: '测试' })
@@ -169,35 +182,22 @@ describe('useShareCenter 补充路径', () => {
   })
 
   it('图太宽时按高度裁切宽度', async () => {
-    mockGetImageInfo.mockImplementation(({ src, success }) => {
-      success({ width: 1000, height: 400, path: src })
-    })
-    const drawImageMock = vi.fn()
-    mockCreateCanvasContext.mockReturnValue({
-      drawImage: drawImageMock,
-      draw: vi.fn((_reserve: boolean, cb: () => void) => { cb() }),
-    })
-    mockCanvasToTempFilePath.mockImplementation(({ success }) => {
-      success({ tempFilePath: '/tmp/wide.png' })
-    })
+    mockGetImageInfo.mockImplementation((opts: { src: string }) =>
+      Promise.resolve({ width: 1000, height: 400, path: opts.src }))
+    const { drawImage } = mockOffscreenCanvas()
+    mockCanvasToTempFilePath.mockResolvedValue({ tempFilePath: '/tmp/wide.png' })
 
     const { cropShareImage5x4 } = await loadModule()
     const result = await cropShareImage5x4('https://example.com/wide.png')
     expect(result).toBe('/tmp/wide.png')
-    expect(drawImageMock).toHaveBeenCalled()
+    expect(drawImage).toHaveBeenCalled()
   })
 
   it('图太高时按宽度裁切高度', async () => {
-    mockGetImageInfo.mockImplementation(({ src, success }) => {
-      success({ width: 400, height: 1000, path: src })
-    })
-    mockCreateCanvasContext.mockReturnValue({
-      drawImage: vi.fn(),
-      draw: vi.fn((_reserve: boolean, cb: () => void) => { cb() }),
-    })
-    mockCanvasToTempFilePath.mockImplementation(({ success }) => {
-      success({ tempFilePath: '/tmp/tall.png' })
-    })
+    mockGetImageInfo.mockImplementation((opts: { src: string }) =>
+      Promise.resolve({ width: 400, height: 1000, path: opts.src }))
+    mockOffscreenCanvas()
+    mockCanvasToTempFilePath.mockResolvedValue({ tempFilePath: '/tmp/tall.png' })
 
     const { cropShareImage5x4 } = await loadModule()
     const result = await cropShareImage5x4('https://example.com/tall.png')
@@ -205,20 +205,26 @@ describe('useShareCenter 补充路径', () => {
   })
 
   it('canvasToTempFilePath 失败时返回原图', async () => {
-    mockGetImageInfo.mockImplementation(({ src, success }) => {
-      success({ width: 1000, height: 400, path: src })
-    })
-    mockCreateCanvasContext.mockReturnValue({
-      drawImage: vi.fn(),
-      draw: vi.fn((_reserve: boolean, cb: () => void) => { cb() }),
-    })
-    mockCanvasToTempFilePath.mockImplementation(({ fail }) => {
-      fail(new Error('canvas error'))
-    })
+    mockGetImageInfo.mockImplementation((opts: { src: string }) =>
+      Promise.resolve({ width: 1000, height: 400, path: opts.src }))
+    mockOffscreenCanvas()
+    mockCanvasToTempFilePath.mockRejectedValue(new Error('canvas error'))
 
     const { cropShareImage5x4 } = await loadModule()
     const result = await cropShareImage5x4('https://example.com/fail.png')
     expect(result).toBe('https://example.com/fail.png')
+  })
+
+  it('离屏画布不可用（如低版本基础库）时回退原图', async () => {
+    mockGetImageInfo.mockImplementation((opts: { src: string }) =>
+      Promise.resolve({ width: 1000, height: 400, path: opts.src }))
+    // 离屏画布创建失败（返回 undefined）
+    mockCreateOffscreenCanvas.mockImplementation(() => undefined)
+
+    const { cropShareImage5x4 } = await loadModule()
+    const result = await cropShareImage5x4('https://example.com/legacy.png')
+    expect(result).toBe('https://example.com/legacy.png')
+    expect(mockCanvasToTempFilePath).not.toHaveBeenCalled()
   })
 
   it('configValue 为空字符串且 raw 有其他字段时使用最小配置', async () => {

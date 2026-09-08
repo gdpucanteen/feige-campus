@@ -22,7 +22,7 @@
 
     <!-- 私信列表 -->
     <view v-if="activeTab === 'chat'" class="message-page__content">
-      <view v-for="item in chatList" :key="item.chaterId" class="msg-item" @tap="goChat(item)">
+      <view v-for="item in chatList" :key="item.chatterId" class="msg-item" @tap="goChat(item)">
         <image class="msg-item__avatar" :src="item.headimgUrl || ''" mode="aspectFill" />
         <view class="msg-item__body">
           <view class="msg-item__top">
@@ -81,7 +81,7 @@
 
 <script setup lang="ts">
 import { ref, onUnmounted } from 'vue'
-import Taro, { useDidShow, useDidHide } from '@tarojs/taro'
+import Taro, { useDidShow, useDidHide, usePullDownRefresh } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { chatApi, remindApi } from '@/services/api'
 import { useI18n } from 'vue-i18n'
@@ -93,7 +93,8 @@ const activeTab = ref<TabType>('chat')
 
 // === 私信数据 ===
 interface ChatListItem {
-  chaterId: string
+  /** BUG-10: 后端 Chat 实体字段为 chatterId（双 t） */
+  chatterId: string
   userId?: string
   nickName?: string
   headimgUrl?: string
@@ -204,6 +205,16 @@ useDidHide(() => {
 if (unreadTimer) { clearInterval(unreadTimer); unreadTimer = null }
 })
 
+// BUG-19修复: 本页 enablePullDownRefresh: true（页面配置 + app.config.ts 全局），
+// 此前无 usePullDownRefresh 处理器，刷新动画转圈直到离开页面
+usePullDownRefresh(() => {
+  Promise.all([
+    loadChatList().catch(() => { /* ignore */ }),
+    loadNotifyList(1).catch(() => { /* ignore */ }),
+    loadUnreadCount().catch(() => { /* ignore */ }),
+  ]).finally(() => Taro.stopPullDownRefresh())
+})
+
 // 实时未读数轮询
 let unreadTimer: ReturnType<typeof setInterval> | null = null
 
@@ -214,7 +225,7 @@ onUnmounted(() => {
 const switchTab = (tab: TabType) => { activeTab.value = tab }
 
 const goChat = (item: ChatListItem) => {
-  const userId = item.userId || item.chaterId
+  const userId = item.userId || item.chatterId
   if (!userId) return
   if (item.isOpen === 0) {
     Taro.showToast({ title: t('该私信通道已关闭'), icon: 'none' })
@@ -231,16 +242,17 @@ const goChat = (item: ChatListItem) => {
 
 // === 通知相关 ===
 const getNotifyIcon = (type: number): string => {
-  const icons: Record<number, string> = { 0: '👍', 1: '👍', 2: '➕', 3: '💬', 4: '💬', 5: '💬', 6: '🔖', 7: '💰', 8: '🛵', 9: '👍', 10: '💬' }
+  // 与后端 NotificationConsumer.persistAndPush 的 remindType 一致
+  const icons: Record<number, string> = { 1: '💬', 2: '👍', 3: '💬', 4: '➕', 5: '🛵', 6: '💰', 7: '📣', 8: '🛵' }
   return icons[type] || '🔔'
 }
 
 const getNotifyText = (type: number): string => {
+  // 修复文案错位：真实映射 1私信/2点赞/3评论/4关注/5订单/6支付/7系统+@提及/8跑腿
   const texts: Record<number, string> = {
-    0: t('赞了你的帖子'), 1: t('赞了你的评论'), 2: t('关注了你'),
-    3: t('给你发了私信'), 4: t('回复了你的帖子'), 5: t('回复了你的评论'),
-    6: t('收藏了你的帖子'), 7: t('悬赏新进展'), 8: t('跑腿订单更新'),
-    9: t('跨校点赞'), 10: t('跨校评论'),
+    1: t('给你发了私信'), 2: t('赞了你的内容'), 3: t('评论/回复了你'),
+    4: t('关注了你'), 5: t('订单状态更新'), 6: t('支付结果通知'),
+    7: t('@了你或系统通知'), 8: t('跑腿订单更新'),
   }
   return texts[type] || t('新通知')
 }

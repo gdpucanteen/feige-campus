@@ -78,40 +78,36 @@ const reminds = ref<RemindItem[]>([])
 const page = ref(1)
 const hasMore = ref(true)
 const unreadCount = ref(0)
+// -1 = 全部；其余为后端 Remind.type 真实值（1私信/2点赞/3评论/4关注/5订单/6支付/7系统+@提及/8跑腿）
 const activeTab = ref(-1)
 
 const tabs = [
   { label: t('全部'), value: -1 },
-  { label: t('点赞'), value: 0 },
-  { label: t('评论'), value: 4 },
-  { label: t('关注'), value: 2 },
-  { label: t('收藏'), value: 6 },
+  { label: t('点赞'), value: 2 },
+  { label: t('评论'), value: 3 },
+  { label: t('关注'), value: 4 },
+  { label: t('@我'), value: 7 },
 ]
 
-// 前端过滤（API不支持type过滤）
-const displayList = computed(() => {
-  if (activeTab.value === -1) return reminds.value
-  return reminds.value.filter(r => r.type === activeTab.value)
-})
+// P1-4: Tab 切换走服务端过滤
+const displayList = computed(() => reminds.value)
 
 const getTypeIcon = (type: number): string => {
-  const icons: Record<number, string> = { 0: '👍', 1: '👍', 2: '➕', 3: '💬', 4: '💬', 5: '💬', 6: '🔖', 7: '💰', 8: '🛵', 9: '👍', 10: '💬' }
+  const icons: Record<number, string> = { 1: '💬', 2: '👍', 3: '💬', 4: '➕', 5: '🛵', 6: '💰', 7: '📣', 8: '🛵' }
   return icons[type] || '🔔'
 }
 
 const getTypeText = (type: number): string => {
+  // 与后端 NotificationConsumer.persistAndPush 的 remindType 一一对应
   const texts: Record<number, string> = {
-    0: t('赞了你的帖子'),
-    1: t('赞了你的评论'),
-    2: t('关注了你'),
-    3: t('给你发了私信'),
-    4: t('回复了你的帖子'),
-    5: t('回复了你的评论'),
-    6: t('收藏了你的帖子'),
-    7: t('你的悬赏有了新进展'),
+    1: t('给你发了私信'),
+    2: t('赞了你的内容'),
+    3: t('评论/回复了你'),
+    4: t('关注了你'),
+    5: t('你的订单有更新'),
+    6: t('支付结果通知'),
+    7: t('@了你或收到系统通知'),
     8: t('你的跑腿订单有更新'),
-    9: t('跨校赞了你的帖子'),
-    10: t('跨校回复了你的帖子'),
   }
   return texts[type] || t('收到一条新通知')
 }
@@ -130,10 +126,18 @@ const formatTime = (time?: string): string => {
   } catch { return time }
 }
 
+// BUG-25修复: 请求序号守卫 — 快速切换 tab 时旧请求返回会覆盖新 tab 数据
+let loadRequestId = 0
+
 const loadData = async (pageNum = 1) => {
+  const currentRequestId = ++loadRequestId
   if (pageNum === 1) loading.value = true
   try {
-    const res = await remindApi.page(pageNum, 20) as unknown as { list: RemindItem[]; hasMore: boolean }
+    // P1-4: 按类型走服务端过滤接口，全部Tab用分页接口
+    const res = (activeTab.value === -1
+      ? await remindApi.page(pageNum, 20)
+      : await remindApi.pageByType(activeTab.value, pageNum, 20)) as unknown as { list: RemindItem[]; hasMore: boolean }
+    if (currentRequestId !== loadRequestId) return // 已切换到其他 tab，丢弃过期结果
     const list = res.list || []
     reminds.value = pageNum === 1 ? list : [...reminds.value, ...list]
     hasMore.value = res.hasMore
@@ -142,9 +146,9 @@ const loadData = async (pageNum = 1) => {
       try { unreadCount.value = await remindApi.unread() } catch { /* ignore */ }
     }
   } catch {
-    Taro.showToast({ title: t('加载失败'), icon: 'none' })
+    if (currentRequestId === loadRequestId) Taro.showToast({ title: t('加载失败'), icon: 'none' })
   } finally {
-    loading.value = false
+    if (currentRequestId === loadRequestId) loading.value = false
     Taro.stopPullDownRefresh()
   }
 }
@@ -155,8 +159,12 @@ usePullDownRefresh(() => { loadData(1) })
 const loadMore = () => { if (hasMore.value && !loading.value) loadData(page.value + 1) }
 
 const switchTab = (_tab: number) => {
-  // 前端过滤，无需重新请求
+  if (activeTab.value === _tab) return
   activeTab.value = _tab
+  page.value = 1
+  hasMore.value = true
+  reminds.value = []
+  loadData(1)
 }
 
 const handleTapItem = async (item: RemindItem) => {
@@ -168,11 +176,12 @@ const handleTapItem = async (item: RemindItem) => {
     } catch { /* ignore */ }
   }
   if (item.relateId) {
-    if (item.type === 2) {
-      Taro.navigateTo({ url: `/pages/user-home/index?userId=${item.fromUserId}` })
-    } else if (item.type === 3) {
+    // 真实 type 映射：1私信→会话列表、4关注→用户主页、其余→内容详情
+    if (item.type === 1) {
       Taro.navigateTo({ url: '/pages/chat-list/index' })
-    } else {
+    } else if (item.type === 4) {
+      Taro.navigateTo({ url: `/pages/user-home/index?userId=${item.fromUserId}` })
+    } else if (item.type !== 5 && item.type !== 6) {
       Taro.navigateTo({ url: `/pages/content-detail/index?id=${item.relateId}` })
     }
   }
@@ -180,9 +189,10 @@ const handleTapItem = async (item: RemindItem) => {
 
 const markAllRead = async () => {
   try {
-    const unreadItems = reminds.value.filter(r => r.state === 0)
-    await Promise.all(unreadItems.map(r => remindApi.markRead(r.id)))
-    unreadItems.forEach(r => { r.state = 1 })
+    // BUG-25修复: 此前用 Promise.all 逐条标记"当前已加载"的未读项后把角标清零，
+    // 未加载页的未读实际未读；改调专用端点 remindApi.markAllRead()（POST /v1/remind/read-all）
+    await remindApi.markAllRead()
+    reminds.value.forEach(r => { r.state = 1 })
     unreadCount.value = 0
     Taro.showToast({ title: t('已全部标记已读'), icon: 'none', duration: 800 })
   } catch {

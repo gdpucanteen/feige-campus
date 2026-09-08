@@ -2,6 +2,16 @@
 // Bug Fix: userId不再由客户端传入，后端从JWT获取
 import { request } from './core'
 
+/** 投票选项（bbs_vote 每选项一行） */
+export interface VoteOption {
+  voteId: string
+  contentId: string
+  isMultiple: number
+  ticketNum: number
+  optionText: string
+  deadline?: string
+}
+
 export const auxiliaryApi = {
   checkContent: (contentId: string, schoolId: number) =>
     request<boolean>({ url: '/v1/auxiliary/check', method: 'POST', params: { contentId, schoolId } }),
@@ -9,8 +19,8 @@ export const auxiliaryApi = {
     request<boolean>({ url: '/v1/auxiliary/block/toggle', method: 'POST', params: { targetId } }),
   isBlocked: (targetId: string) =>
     request<boolean>({ url: '/v1/auxiliary/block/check', params: { targetId } }),
-  getVotes: (contentId: string) =>
-    request<{ id: string; options: unknown[]; total: number }>({ url: `/v1/auxiliary/vote/${contentId}` }),
+  getVotes: (contentId: string) => request<VoteOption[]>({ url: `/v1/auxiliary/vote/${contentId}` }),
+  getMyVotes: (contentId: string) => request<string[]>({ url: `/v1/auxiliary/vote/mine/${contentId}` }),
   vote: (voteId: string) =>
     request<void>({ url: `/v1/auxiliary/vote/${voteId}`, method: 'POST' }),
   createVote: (contentId: string, isMultiple = 0, optionText: string, deadlineDays = 7) =>

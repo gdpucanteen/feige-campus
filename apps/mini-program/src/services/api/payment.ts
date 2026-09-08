@@ -45,7 +45,25 @@ export interface VirtualPayParams {
 export type UnifiedPayResult = WxPayParams | VirtualPayParams
 
 /** 支付业务类型 */
-export type PaymentBizType = 'SECONDHAND' | 'RECHARGE' | 'ADMIRE' | 'TASK_ORDER' | 'VIP' | 'AI_TOKEN'
+export type PaymentBizType = 'SECONDHAND' | 'RECHARGE' | 'ADMIRE' | 'TASK_ORDER' | 'VIP' | 'AI_TOKEN' | 'SIGNUP'
+
+/**
+ * 收尾B修复: 支付状态常量 — 对齐后端 PayState 枚举
+ * (server/feige-common/src/main/java/com/feige/common/enums/PayState.java)
+ * 注意: 后端无 code=2 的状态，调用方判断"已支付"必须使用 PAY_STATE.PAID (1)
+ */
+export const PAY_STATE = {
+  /** 待支付 */
+  PENDING: 0,
+  /** 已支付 */
+  PAID: 1,
+  /** 退款中 */
+  REFUNDING: 3,
+  /** 已退款 */
+  REFUNDED: 4,
+  /** 已提现 */
+  TRANSFERRED: 5,
+} as const
 
 /** 统一创建支付请求 */
 export interface CreatePaymentParams {
@@ -89,6 +107,8 @@ export const paymentApi = {
 
   refund: (data: { amount: number; orderNum: string }) =>
     request<number>({ url: '/v1/payment/refund', method: 'POST', data }),
+  // BUG-2修复: 轮询查询必须绕过 GET 缓存与请求去重 — 否则 10s TTL 内的轮询
+  // 永远返回首次的"未支付"快照，微信异步回调即时到达也无法感知
   queryStatus: (orderNum: string) =>
-    request<PaymentOrderVO>({ url: '/v1/payment/paySearchStatus', params: { orderNum } }),
+    request<PaymentOrderVO>({ url: '/v1/payment/paySearchStatus', params: { orderNum }, skipCache: true }),
 }

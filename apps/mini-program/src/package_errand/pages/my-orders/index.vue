@@ -19,9 +19,9 @@
     <scroll-view scroll-y class="orders-scroll" @scrolltolower="loadMore">
       <view
         v-for="item in orders"
-        :key="item.orderId"
+        :key="item.id"
         class="order-card"
-        @tap="goDetail(item.orderId)"
+        @tap="goDetail(item.id)"
       >
         <view class="order-card__header">
           <text class="order-card__title">{{ item.orderTitle }}</text>
@@ -39,32 +39,32 @@
         </view>
 
         <!-- 操作按钮 -->
+        <!-- BUG-3修复: 按钮可用状态对齐后端状态机 PENDING(0)/PAID(1)/ACCEPTED(2)/FINISHED(5)/APPEALING(7)/CANCELLED(10)
+             - 取消: 发布者 state=0（canCancel 含 0/1/2/7，这里保留最常见入口）
+             - 确认完成: 仅发布者、state=2（confirmFinish 要求 ACCEPTED 且仅发布者可操作）
+             - 申诉: state=2 或 5（canAppeal） -->
         <view v-if="showActions(item)" class="order-card__actions">
           <button
             v-if="item.orderState === 0 && currentTab === 0"
             class="order-card__btn order-card__btn--cancel"
-            @tap.stop="handleCancel(item.orderId)"
+            @tap.stop="handleCancel(item.id)"
           >{{ t('取消订单') }}</button>
           <button
-            v-if="item.orderState === 1 && currentTab === 0"
+            v-if="item.orderState === 2 && currentTab === 0"
             class="order-card__btn order-card__btn--finish"
-            @tap.stop="handleFinish(item.orderId)"
+            @tap.stop="handleFinish(item.id)"
           >{{ t('确认完成') }}</button>
+          <!-- 接单者无"完成配送"入口: 后端 confirmFinish 仅允许发布者确认完成 -->
           <button
-            v-if="item.orderState === 1 && currentTab === 1"
-            class="order-card__btn order-card__btn--finish"
-            @tap.stop="handleFinish(item.orderId)"
-          >{{ t('完成配送') }}</button>
-          <button
-            v-if="item.orderState === 3"
+            v-if="(item.orderState === 2 || item.orderState === 5)"
             class="order-card__btn order-card__btn--appeal"
-            @tap.stop="handleAppeal(item.orderId)"
+            @tap.stop="handleAppeal(item.id)"
           >{{ t('申诉') }}</button>
           <button
-            v-if="item.orderState === 0 && currentTab === 0"
+            v-if="(currentTab === 0 && item.applicantId) || (currentTab === 1 && item.publisherId)"
             class="order-card__btn order-card__btn--chat"
             @tap.stop="goChat(item)"
-          >{{ t('联系接单人') }}</button>
+          >{{ currentTab === 0 ? t('联系接单人') : t('联系发布者') }}</button>
         </view>
       </view>
 
@@ -118,7 +118,8 @@ const tabs = ['我的发布', '我的接取']
 const currentTab = ref(0)
 
 type Order = {
-  orderId: string
+  // BUG-1修复: 后端 ErrandOrder 主键为 id（非 orderId）
+  id: string
   orderState: number
   orderTitle?: string
   orderContent?: string
@@ -126,9 +127,9 @@ type Order = {
   orderStartPlace?: string
   orderEndPlace?: string
   createTime?: string
-  accepterId?: string
-  riderId?: string
-  accepterName?: string
+  // BUG-11修复: 后端接单人字段为 applicantId（无 accepterId/riderId）
+  applicantId?: string
+  publisherId?: string
 }
 
 const orders = ref<Order[]>([])
@@ -162,7 +163,8 @@ const loadData = async (p: number) => {
     const params: Record<string, string | number | boolean | undefined> = {
       page: p,
       pageSize,
-      role: currentTab.value === 0 ? 'publisher' : 'accepter',
+      // BUG-2修复: 后端 @RequestParam int role（0=发布 1=接单），传字符串会 400
+      role: currentTab.value === 0 ? 0 : 1,
       schoolId: auth.schoolId,
     }
     const res = await errandApi.myOrders(params) as { list?: Order[]; records?: Order[] }
@@ -195,23 +197,26 @@ const loadMore = () => {
   }
 }
 
+// BUG-3修复: 状态码对齐后端 ErrandOrderState: PENDING(0)/PAID(1)/ACCEPTED(2)/FINISHED(5)/APPEALING(7)/CANCELLED(10)
 const stateText = (s: number): string => {
   const map: Record<number, string> = {
     0: t('待接单'),
-    1: t('已接单'),
-    2: t('进行中'),
-    3: t('已完成'),
-    4: t('已取消'),
-    5: t('申诉中'),
+    1: t('已支付'),
+    2: t('已接单'),
+    5: t('已完成'),
+    7: t('申诉中'),
+    10: t('已取消'),
   }
   return map[s] || t('未知')
 }
 
 const showActions = (item: Order): boolean => {
   if (currentTab.value === 0) {
-    return [0, 1, 3].includes(item.orderState)
+    // 发布者: 取消(0) / 确认完成(2) / 申诉(2,5)
+    return [0, 2, 5].includes(item.orderState)
   }
-  return [1, 3].includes(item.orderState)
+  // 接单者: 申诉(2,5)，完成由发布者确认
+  return [2, 5].includes(item.orderState)
 }
 
 const handleCancel = (orderId: string) => {
@@ -223,7 +228,8 @@ const handleCancel = (orderId: string) => {
         try {
           await errandApi.cancel(orderId)
           Taro.showToast({ title: t('已取消'), icon: 'none', duration: 800 })
-          updateOrderState(orderId, 4)
+          // BUG-3修复: 写入真实状态码 CANCELLED(10)
+          updateOrderState(orderId, 10)
         } catch {
           Taro.showToast({ title: t('操作失败'), icon: 'none' })
         }
@@ -241,7 +247,8 @@ const handleFinish = (orderId: string) => {
         try {
           await errandApi.finish(orderId)
           Taro.showToast({ title: t('已完成'), icon: 'success', duration: 800 })
-          updateOrderState(orderId, 3)
+          // BUG-3修复: 写入真实状态码 FINISHED(5)
+          updateOrderState(orderId, 5)
         } catch {
           Taro.showToast({ title: t('操作失败'), icon: 'none' })
         }
@@ -269,7 +276,8 @@ const submitAppeal = async () => {
   try {
     await errandApi.appeal(appealDialog.orderId, appealDialog.reason.trim())
     Taro.showToast({ title: t('申诉已提交'), icon: 'success', duration: 800 })
-    updateOrderState(appealDialog.orderId, 5)
+    // BUG-3修复: 写入真实状态码 APPEALING(7)
+    updateOrderState(appealDialog.orderId, 7)
     appealDialog.visible = false
   } catch {
     Taro.showToast({ title: t('操作失败'), icon: 'none' })
@@ -277,7 +285,8 @@ const submitAppeal = async () => {
 }
 
 const updateOrderState = (orderId: string, state: number) => {
-  const idx = orders.value.findIndex((o) => o.orderId === orderId)
+  // BUG-1修复: 以 id 匹配订单
+  const idx = orders.value.findIndex((o) => o.id === orderId)
   if (idx >= 0) {
     orders.value[idx].orderState = state
   }
@@ -288,12 +297,13 @@ const goDetail = (id: string) => {
 }
 
 const goChat = (item: Order) => {
-  if (!item.accepterId && !item.riderId) {
-    Taro.showToast({ title: t('暂无接单人'), icon: 'none' })
+  // BUG-11修复: 后端接单人字段为 applicantId；接单者视角联系发布者用 publisherId
+  const targetId = currentTab.value === 0 ? item.applicantId : item.publisherId
+  if (!targetId) {
+    Taro.showToast({ title: currentTab.value === 0 ? t('暂无接单人') : t('参数错误'), icon: 'none' })
     return
   }
-  const targetId = item.accepterId || item.riderId
-  const params = `userId=${targetId}&nickName=${encodeURIComponent(item.accepterName || t('接单人'))}&headimgUrl=&orderId=${item.orderId}`
+  const params = `userId=${targetId}&nickName=${encodeURIComponent('')}&headimgUrl=&orderId=${item.id}`
   Taro.navigateTo({ url: `/pages/chat/index?${params}` })
 }
 
@@ -376,9 +386,9 @@ const formatTime = (timeStr?: string): string => {
     &--0 { background: #fff7e6; color: #fa8c16; }
     &--1 { background: #e6f7ff; color: #1890ff; }
     &--2 { background: #f6ffed; color: #52c41a; }
-    &--3 { background: #f0f0f0; color: #999; }
-    &--4 { background: #fff1f0; color: #ff4d4f; }
-    &--5 { background: #fff0f6; color: #eb2f96; }
+    &--5 { background: #f0f0f0; color: #999; }
+    &--7 { background: #fff0f6; color: #eb2f96; }
+    &--10 { background: #fff1f0; color: #ff4d4f; }
   }
 
   &__content {

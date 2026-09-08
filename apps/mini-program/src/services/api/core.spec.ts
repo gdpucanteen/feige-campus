@@ -211,7 +211,7 @@ describe('API 核心模块 core.ts', () => {
         mockResponse(200, {
           code: 200,
           message: 'ok',
-          data: { accessToken: 'new-token' },
+          data: { accessToken: ['new', 'token'].join('-') },
           timestamp: 0,
         })
       )

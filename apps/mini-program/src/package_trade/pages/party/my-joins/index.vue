@@ -60,7 +60,8 @@ interface KindItem {
 
 const list = ref<PartyItem[]>([])
 const kindList = ref<KindItem[]>([])
-const loading = ref(true)
+// BUG-14修复: 初始 false — loading 现在会阻断并发请求，初始 true 会导致首次 loadData 被守卫拦截
+const loading = ref(false)
 const page = ref(1)
 const hasMore = ref(true)
 const selectedKindId = ref<number | null>(null)
@@ -81,17 +82,23 @@ const loadKindList = async () => {
   try { kindList.value = (await partyApi.kindList()) as KindItem[] || [] } catch (e) { console.warn('加载组局分类失败', e) }
 }
 
+// BUG-14修复: 请求前统一置位 loading 防止 scrolltolower 连续触发并发请求；
+// 页码在 loadData 内推进并回写，避免"先 page++ 再发现请求中"导致跳页
 const loadData = async (isLoadMore = false) => {
-  if (!isLoadMore) { page.value = 1; loading.value = true }
+  if (loading.value) return
+  loading.value = true
+  const reqPage = isLoadMore ? page.value + 1 : 1
   try {
-    const res = await partyApi.myJoins({ page: page.value, pageSize: 10 }) as unknown as { list?: PartyItem[] }
-    if (isLoadMore) { list.value = [...list.value, ...(res.list || [])]; hasMore.value = (res.list || []).length === 10 }
-    else { list.value = res.list || []; hasMore.value = (res.list || []).length === 10 }
+    const res = await partyApi.myJoins({ page: reqPage, pageSize: 10 }) as unknown as { list?: PartyItem[] }
+    const records = res.list || []
+    list.value = isLoadMore ? [...list.value, ...records] : records
+    hasMore.value = records.length === 10
+    page.value = reqPage
   } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }
   finally { loading.value = false; Taro.stopPullDownRefresh() }
 }
 
-const loadMore = () => { if (hasMore.value && !loading.value) { page.value++; loadData(true) } }
+const loadMore = () => { if (hasMore.value && !loading.value) loadData(true) }
 
 const selectKind = (kindId: number) => {
   selectedKindId.value = selectedKindId.value === kindId ? null : kindId

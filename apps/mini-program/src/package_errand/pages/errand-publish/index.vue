@@ -30,7 +30,12 @@ const submitting = ref(false)
 const form = reactive({ orderTitle: '', orderContent: '', orderStartPlace: '', orderEndPlace: '', orderContact: '', orderCost: '' as string | number, schoolId: auth.schoolId })
 
 const handleSubmit = async () => {
+  // BUG-7修复: 防重复提交守卫，请求在途时忽略再次点击
+  if (submitting.value) return
   if (!form.orderTitle) { Taro.showToast({ title: t('请输入标题'), icon: 'none' }); return }
+  // BUG-7修复(附带): 前置校验费用，避免空/0/负数到达后端才被拒，用户只见笼统"发布失败"
+  const cost = parseFloat(String(form.orderCost))
+  if (isNaN(cost) || cost <= 0) { Taro.showToast({ title: t('请输入有效费用'), icon: 'none' }); return }
   submitting.value = true
   try { await errandApi.publish(form); Taro.showToast({ title: t('发布成功'), icon: 'success' }); setTimeout(() => Taro.navigateBack(), 1000) }
   catch { Taro.showToast({ title: t('发布失败'), icon: 'none' }) } finally { submitting.value = false }

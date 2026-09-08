@@ -11,10 +11,12 @@
  *   使用 RSA-OAEP + SHA-256（符合 OWASP 推荐）。
  *
  * 兼容性:
- *   - H5 环境: 使用 Web Crypto API (crypto.subtle)
- *   - 微信小程序环境: 不直接调用 RSA 加密 — 微信登录用 Taro.login() code，
- *     不需要前端加密；教务系统登录在小程序环境中降级为明文传输（通过 HTTPS 保护），
- *     或由后端提供专用的加密代理接口
+ *   - H5 环境: 使用 Web Crypto API (crypto.subtle) 进行 RSA-OAEP + SHA-256 加密
+ *   - 微信小程序环境: crypto.subtle 不可用，使用 jsencrypt (JSEncrypt) 进行 RSA PKCS#1 v1.5 真实加密。
+ *     后端 RsaUtils.decrypt 为双格式兼容实现（OAEP-SHA256 优先，PKCS#1 v1.5 回退），
+ *     JSEncrypt 密文可被后端正常解密。
+ *     BUG-3修复: 移除原"降级返回 Base64 明文"路径 — 后端对密码字段无条件 RSA 解密，
+ *     明文/裸 Base64 必然触发"密码解密失败"，降级路径与后端解密契约不兼容。
  *
  * 使用方式:
  *   import { rsaEncrypt } from '@/utils/rsa'
@@ -25,6 +27,7 @@
  */
 
 import Taro from '@tarojs/taro'
+import { JSEncrypt } from 'jsencrypt'
 import { authApi } from '@/services/api'
 
 // 公钥缓存（TTL 1小时，减少网络请求）
@@ -168,34 +171,47 @@ export function clearPublicKeyCache(): void {
 }
 
 /**
- * RSA-OAEP 加密
+ * 微信小程序环境的 RSA 加密（JSEncrypt / PKCS#1 v1.5）
  *
- * 将明文使用 RSA-OAEP + SHA-256 加密，返回 Base64 编码的密文。
+ * BUG-3修复: 替代原"返回 Base64 明文"降级路径。小程序环境无 Web Crypto，
+ * 使用纯 JS 实现的 jsencrypt 做真实 RSA 加密；后端 RsaUtils.decrypt
+ * 按 OAEP-SHA256 优先、PKCS#1 v1.5 回退的双格式解密，JSEncrypt 密文可正常解出。
+ *
+ * @param plainText 待加密明文
+ * @param publicKeyBase64 Base64(SPKI) 格式公钥（后端 /v1/auth/public-key 下发，无 PEM 头也可解析）
+ * @returns Base64 编码的 RSA 密文
+ */
+function encryptWithJSEncrypt(plainText: string, publicKeyBase64: string): string {
+  const encryptor = new JSEncrypt()
+  encryptor.setPublicKey(publicKeyBase64)
+  const encrypted = encryptor.encrypt(plainText)
+  if (!encrypted) {
+    throw new Error('RSA 加密失败')
+  }
+  return encrypted
+}
+
+/**
+ * RSA 加密（按环境自动选择实现）
+ *
+ * 将明文使用 RSA 加密，返回 Base64 编码的密文。
  *
  * 环境兼容:
- *   - H5: 使用 Web Crypto API (crypto.subtle) 进行 RSA-OAEP 加密
- *   - 微信小程序: crypto.subtle 不可用，降级返回明文（依赖 HTTPS 保护传输）
- *     微信小程序登录使用 Taro.login() code，不需要前端 RSA 加密
+ *   - H5: 使用 Web Crypto API (crypto.subtle) 进行 RSA-OAEP + SHA-256 加密
+ *   - 微信小程序: crypto.subtle 不可用，使用 jsencrypt 进行 RSA PKCS#1 v1.5 真实加密
+ *     （后端双格式解密兼容，无明文降级路径）
  *
  * @param plainText 待加密的明文
  * @param publicKeyBase64 可选，Base64 编码的 SPKI 格式公钥。如不提供则从后端获取。
- * @returns Base64 编码的加密结果（H5）或明文（小程序降级）
+ * @returns Base64 编码的加密结果
  */
 export async function rsaEncrypt(plainText: string, publicKeyBase64?: string): Promise<string> {
-  // 微信小程序环境: crypto.subtle 不可用，降级处理
-  // 微信小程序登录使用 Taro.login() code，不经过此函数
-  // 教务系统密码在小程序中通过 HTTPS 传输保护，后端可选择性解密
-  if (isWeAppEnv() && !isH5Env()) {
-    // 小程序环境: 返回 Base64 编码的明文作为降级方案
-    // 后端需检测是否为 Base64 编码的明文（非 RSA 密文长度）来决定是否解密
-    // BUG-C修复: 替换已废弃的 unescape(encodeURIComponent()) 为 TextEncoder
-    const _bytes = new TextEncoder().encode(plainText)
-    let _binary = ''
-    _bytes.forEach(b => { _binary += String.fromCharCode(b) })
-    return _btoa(_binary)
-  }
-
   const publicKey = publicKeyBase64 || await getPublicKey()
+
+  // 微信小程序环境: crypto.subtle 不可用，走 jsencrypt（PKCS#1 v1.5）真实加密
+  if (isWeAppEnv() && !isH5Env()) {
+    return encryptWithJSEncrypt(plainText, publicKey)
+  }
 
   // 将 base64 公钥转为 ArrayBuffer
   const binaryString = _atob(publicKey)

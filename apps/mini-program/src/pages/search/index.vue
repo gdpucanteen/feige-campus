@@ -2,26 +2,89 @@
   <view class="search-page">
     <CustomNavBar :title="t('搜索')" show-back />
 
-    <!-- P0-5: Tab 切换 — 帖子搜索 / 话题广场 -->
+    <!-- P1-3: Tab 切换 — 帖子 / 用户 / 板块 / 话题 -->
     <view class="search-page__tabs">
       <text
-        :class="['search-page__tab', { 'search-page__tab--active': activeTab === 'search' }]"
-        @tap="switchTab('search')"
-      >{{ t('帖子搜索') }}</text>
-      <text
-        :class="['search-page__tab', { 'search-page__tab--active': activeTab === 'topic' }]"
-        @tap="switchTab('topic')"
-      >{{ t('话题广场') }}</text>
+        v-for="tab in pageTabs"
+        :key="tab.value"
+        :class="['search-page__tab', { 'search-page__tab--active': activeTab === tab.value }]"
+        @tap="switchTab(tab.value)"
+      >{{ tab.label }}</text>
+    </view>
+
+    <!-- 用户搜索结果 -->
+    <view v-if="activeTab === 'user'" class="search-page__user-panel">
+      <view class="search-page__bar">
+        <input
+          v-model="keyword"
+          class="search-page__input"
+          :placeholder="t('搜索用户昵称...')"
+          confirm-type="search"
+          @confirm="loadUsers"
+        />
+        <text class="search-page__btn" @tap="loadUsers">{{ t('搜索') }}</text>
+      </view>
+      <view v-if="userSearching" class="search-page__skeleton">
+        <Skeleton :loading="true" type="default" :count="4" />
+      </view>
+      <view v-else-if="userResults.length > 0" class="search-page__topic-list">
+        <view v-for="u in userResults" :key="u.userId" class="search-page__topic-item" @tap="goUserHome(u.userId)">
+          <view class="search-page__user-row">
+            <image class="search-page__user-avatar" :src="u.headimgUrl || ''" mode="aspectFill" />
+            <view class="search-page__topic-info">
+              <text class="search-page__topic-tag">{{ u.nickName }}</text>
+              <text class="search-page__topic-count">{{ levelEmoji(u.scores) }} {{ t('等级积分') }} {{ u.scores ?? 0 }}</text>
+            </view>
+          </view>
+          <text class="search-page__topic-arrow">›</text>
+        </view>
+      </view>
+      <view v-else-if="userSearched" class="search-page__no-result">
+        <text style="font-size: 80rpx">👤</text>
+        <text class="search-page__no-result-text">{{ t('未找到相关用户') }}</text>
+      </view>
+    </view>
+
+    <!-- 板块搜索 -->
+    <view v-else-if="activeTab === 'plate'" class="search-page__user-panel">
+      <view class="search-page__bar">
+        <input
+          v-model="plateKeyword"
+          class="search-page__input"
+          :placeholder="t('搜索板块名称...')"
+          confirm-type="search"
+        />
+        <text class="search-page__btn" @tap="loadPlates">{{ t('刷新') }}</text>
+      </view>
+      <view v-if="plateLoading" class="search-page__skeleton">
+        <Skeleton :loading="true" type="default" :count="4" />
+      </view>
+      <view v-else-if="filteredPlates.length > 0" class="search-page__topic-list">
+        <view v-for="p in filteredPlates" :key="p.plateId" class="search-page__topic-item" @tap="goPlateDetail(String(p.plateId))">
+          <view class="search-page__user-row">
+            <image class="search-page__user-avatar" :src="p.portraitUrl || ''" mode="aspectFill" />
+            <view class="search-page__topic-info">
+              <text class="search-page__topic-tag">{{ p.name }}</text>
+              <text class="search-page__topic-count">{{ p.contentNum || 0 }} {{ t('篇内容') }} · {{ p.userNum || 0 }} {{ t('成员') }}</text>
+            </view>
+          </view>
+          <text class="search-page__topic-arrow">›</text>
+        </view>
+      </view>
+      <view v-else class="search-page__no-result">
+        <text style="font-size: 80rpx">📭</text>
+        <text class="search-page__no-result-text">{{ t('未找到相关板块') }}</text>
+      </view>
     </view>
 
     <!-- 话题广场内容 -->
-    <view v-if="activeTab === 'topic'" class="search-page__topic-square">
+    <view v-else-if="activeTab === 'topic'" class="search-page__topic-square">
       <view v-if="topicLoading" class="search-page__skeleton">
         <Skeleton :loading="true" type="default" :count="4" />
       </view>
       <view v-else>
         <view v-if="topicResults.length > 0" class="search-page__topic-list">
-          <view v-for="topic in topicResults" :key="topic.tag" class="search-page__topic-item" @tap="handleSelectTopicTag(topic.tag)">
+          <view v-for="topic in topicResults" :key="topic.tag" class="search-page__topic-item" @tap="goTopicDetail(topic.tag)">
             <view class="search-page__topic-info">
               <text class="search-page__topic-tag">#{{ topic.tag }}</text>
               <text class="search-page__topic-count">{{ topic.count }} {{ t('篇帖子') }}</text>
@@ -65,14 +128,8 @@
 
     <!-- 搜索结果 -->
     <view v-if="searched" class="search-page__results">
-      <!-- X1: 结果筛选+排序 -->
+      <!-- X1: 排序（前端本地排序，基于已加载结果） -->
       <view v-if="!searching && results.length > 0" class="search-page__filters">
-        <text
-          v-for="filter in filterOptions"
-          :key="filter.value"
-          :class="['search-page__filter', { 'search-page__filter--active': activeFilter === filter.value }]"
-          @tap="setFilter(filter.value)"
-        >{{ filter.label }}</text>
         <view class="search-page__sort">
           <text class="search-page__sort-label" @tap="cycleSort">{{ sortOptions.find(s => s.value === sortBy)?.label }} ▾</text>
         </view>
@@ -158,8 +215,15 @@ const { t } = useI18n()
 const auth = useAuthStore()
 const router = useRouter()
 
-// P0-5: 话题广场入口修复 — 添加 tab 切换
-const activeTab = ref<'search' | 'topic'>(router.params.tab === 'topic' ? 'topic' : 'search')
+// P1-3: 四Tab — 帖子/用户/板块/话题
+type SearchTab = 'search' | 'user' | 'plate' | 'topic'
+const activeTab = ref<SearchTab>(router.params.tab === 'topic' ? 'topic' : 'search')
+const pageTabs = [
+  { label: t('帖子'), value: 'search' as const },
+  { label: t('用户'), value: 'user' as const },
+  { label: t('板块'), value: 'plate' as const },
+  { label: t('话题'), value: 'topic' as const },
+]
 
 interface SearchResultItem {
   contentId: string
@@ -170,7 +234,8 @@ interface SearchResultItem {
   nickName?: string
   upNum: number
   commentNum: number
-  isLiked: boolean
+  /** BUG-7修复: 后端 Content 实体字段为 liked */
+  liked?: boolean
   createTime?: string // MP-SEARCH-01: 添加 createTime 用于时间排序
 }
 
@@ -183,7 +248,6 @@ const hotKeywords = ref<string[]>([])
 const history = ref<string[]>([])
 const hasMore = ref(true)
 const page = ref(1)
-const activeFilter = ref('all')
 const correction = ref('')
 
 // X1: 排序方式
@@ -229,17 +293,9 @@ const cycleSort = () => {
   sortBy.value = next.value
 }
 
-const filterOptions = [
-  { label: '全部', value: 'all' as const },
-  { label: '热门', value: 'hot' as const },
-  { label: '最新', value: 'new' as const },
-  { label: '图文', value: 'image' as const },
-]
-
-const setFilter = (filter: 'all' | 'hot' | 'new' | 'image') => {
-  activeFilter.value = filter
-  handleSearch()
-}
+// BUG-18修复: 后端 SearchController.searchContent 仅接受 keyword/page/pageSize/searchDuration/userId，
+// requestType=hot/new、contentType=1 均被忽略（且本项目 contentType=1 是投票帖语义），
+// "热门/最新/图文"筛选为假功能，已移除；仅保留前端本地排序（综合/最新/最多点赞）
 
 const HISTORY_KEY = 'feige_search_history'
 
@@ -299,6 +355,13 @@ useLoad(async () => {
   if (activeTab.value === 'topic') {
     await loadTopicList()
   }
+  // BUG-28修复: dynamic 页 SearchBarBlock 跳转时会携带 keyword 参数，此前搜索页不读取，
+  // 导致关键词未自动执行搜索
+  const kw = (router.params.keyword || '').trim()
+  if (kw) {
+    keyword.value = kw
+    handleSearch()
+  }
 })
 
 const handleSuggest = () => {
@@ -324,23 +387,23 @@ const handleSearch = async () => {
 const doSearch = async (kw: string, pageNum: number) => {
   // 修复: 竞态条件防护
   const currentRequestId = ++searchRequestId
+  const PAGE_SIZE = 10
   try {
+    // BUG-18修复: 仅传后端识别的参数，不再发送被忽略的 requestType/contentType
     const params: Record<string, string | number | boolean | undefined> = {
       keyword: kw,
       schoolId: auth.schoolId,
       page: pageNum,
-      pageSize: 10,
+      pageSize: PAGE_SIZE,
     }
-    // L2: 筛选条件
-    if (activeFilter.value === 'hot') params.requestType = 'hot'
-    else if (activeFilter.value === 'new') params.requestType = 'new'
-    else if (activeFilter.value === 'image') params.contentType = 1
 
-    const res = await searchApi.content(params) as unknown as { list: SearchResultItem[]; hasMore: boolean }
+    const res = await searchApi.content(params) as unknown as { list: SearchResultItem[]; hasMore?: boolean }
     if (currentRequestId !== searchRequestId) return // 已有新请求，放弃当前结果
     const list = res.list || []
     results.value = pageNum === 1 ? list : [...results.value, ...list]
-    hasMore.value = res.hasMore
+    // BUG-6修复: /v1/search/content 返回裸 Map{list,total,page,pageSize,source}，无 hasMore 键，
+    // 此前 hasMore 恒为 undefined 导致分页失效；改用「本页条数 = pageSize」判断
+    hasMore.value = list.length >= PAGE_SIZE
     page.value = pageNum
     // L2: 无结果时尝试智能纠错
     if (list.length === 0 && pageNum === 1) {
@@ -368,9 +431,11 @@ const topicResults = ref<{ tag: string; count: number }[]>([])
 const loadTopicList = async () => {
   topicLoading.value = true
   try {
-    const tags = await contentApi.getHotTopics(20) as unknown as string[]
-    // 按热度排序，这里简化处理：后端已按热度返回
-    topicResults.value = tags.map(tag => ({ tag, count: 0 }))
+    // P0-10: 改用 topics/hot 端点，返回 Topic 对象（含真实 postCount）
+    const topics = await contentApi.getHotTopicsV2(20) as unknown as Array<{ name?: string; postCount?: number }>
+    topicResults.value = (topics || [])
+      .filter(tp => tp && tp.name)
+      .map(tp => ({ tag: String(tp.name), count: tp.postCount || 0 }))
   } catch {
     topicResults.value = []
   } finally {
@@ -378,19 +443,88 @@ const loadTopicList = async () => {
   }
 }
 
-const switchTab = (tab: 'search' | 'topic') => {
+const switchTab = (tab: SearchTab) => {
   if (activeTab.value === tab) return
   activeTab.value = tab
   if (tab === 'topic' && topicResults.value.length === 0) {
     loadTopicList()
+  } else if (tab === 'plate' && plateList.value.length === 0) {
+    loadPlates()
   }
 }
 
-const handleSelectTopicTag = (tag: string) => {
-  // 选择话题后切换到搜索 tab 并搜索该话题
-  activeTab.value = 'search'
-  keyword.value = tag
-  handleSearch()
+// ============ P1-3: 用户/板块搜索 ============
+const userResults = ref<Array<{ userId: string; nickName?: string; headimgUrl?: string; scores?: number }>>([])
+const userSearching = ref(false)
+const userSearched = ref(false)
+
+const loadUsers = async () => {
+  const kw = keyword.value.trim()
+  if (!kw || userSearching.value) return
+  userSearching.value = true
+  userSearched.value = true
+  try {
+    userResults.value = (await searchApi.user(kw)) || []
+  } catch {
+    userResults.value = []
+  } finally {
+    userSearching.value = false
+  }
+}
+
+const levelEmoji = (scores?: number): string => {
+  const s = scores ?? 0
+  if (s >= 6000) return '🦅'
+  if (s >= 3000) return '💎'
+  if (s >= 1500) return '👑'
+  if (s >= 700) return '🏅'
+  if (s >= 300) return '🌟'
+  if (s >= 100) return '⭐'
+  return '🌱'
+}
+
+interface PlateRow {
+  plateId?: string | number
+  name?: string
+  portraitUrl?: string
+  introduction?: string
+  contentNum?: number
+  userNum?: number
+}
+const plateList = ref<PlateRow[]>([])
+const plateKeyword = ref('')
+const plateLoading = ref(false)
+const filteredPlates = computed(() => {
+  const kw = plateKeyword.value.trim().toLowerCase()
+  if (!kw) return plateList.value
+  return plateList.value.filter(p =>
+    (p.name && p.name.toLowerCase().includes(kw)) ||
+    (p.introduction && p.introduction.toLowerCase().includes(kw)))
+})
+
+const loadPlates = async () => {
+  if (plateLoading.value) return
+  plateLoading.value = true
+  try {
+    plateList.value = (await contentApi.getPlates(auth.schoolId || 1, 0)) as unknown as PlateRow[] || []
+  } catch {
+    plateList.value = []
+  } finally {
+    plateLoading.value = false
+  }
+}
+
+const goUserHome = (userId: string) => {
+  if (userId) Taro.navigateTo({ url: `/pages/user-home/index?userId=${userId}` })
+}
+
+const goPlateDetail = (plateId: string) => {
+  if (plateId) Taro.navigateTo({ url: `/package_misc/pages/plate-detail/index?plateId=${plateId}` })
+}
+
+// P1-11: 话题聚合页
+const goTopicDetail = (tag: string) => {
+  if (tag) Taro.navigateTo({ url: `/package_misc/pages/topic-detail/index?name=${encodeURIComponent(tag)}` })
 }
 
 const handleSelectSuggestion = (sug: string) => {
@@ -417,6 +551,9 @@ onUnmounted(() => {
   &__topic-tag { font-size: 30rpx; font-weight: 600; color: #4f46e5; }
   &__topic-count { font-size: 22rpx; color: #999; }
   &__topic-arrow { font-size: 36rpx; color: #ccc; }
+  &__user-panel { padding: 16rpx; }
+  &__user-row { display: flex; align-items: center; gap: 16rpx; flex: 1; }
+  &__user-avatar { width: 80rpx; height: 80rpx; border-radius: 50%; background: #f0f0f0; flex-shrink: 0; }
   &__bar { display: flex; align-items: center; padding: 16rpx 24rpx; background: #fff; gap: 16rpx; }
   &__input { flex: 1; height: 72rpx; background: #f5f5f5; border-radius: 36rpx; padding: 0 28rpx; font-size: 28rpx; }
   &__btn { font-size: 28rpx; color: #4f46e5; font-weight: 600; padding: 0 8rpx; }

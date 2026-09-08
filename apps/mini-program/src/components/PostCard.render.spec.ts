@@ -57,7 +57,7 @@ describe('PostCard 组件渲染', () => {
     upNum: 10,
     commentNum: 5,
     forwardNum: 3,
-    isLiked: false,
+    liked: false,
   }
 
   it('应正确渲染标题', () => {
@@ -94,7 +94,7 @@ describe('PostCard 组件渲染', () => {
 
   it('未点赞时应显示空心emoji', () => {
     const wrapper = mount(PostCard, {
-      props: { content: { ...mockContent, isLiked: false } },
+      props: { content: { ...mockContent, liked: false } },
       global: { plugins: [i18n] },
     })
     expect(wrapper.text()).toContain('🤍')
@@ -102,7 +102,7 @@ describe('PostCard 组件渲染', () => {
 
   it('已点赞时应显示实心emoji', () => {
     const wrapper = mount(PostCard, {
-      props: { content: { ...mockContent, isLiked: true } },
+      props: { content: { ...mockContent, liked: true } },
       global: { plugins: [i18n] },
     })
     expect(wrapper.text()).toContain('❤️')

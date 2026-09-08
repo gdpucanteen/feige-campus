@@ -6,24 +6,26 @@
     <view v-else-if="!detail" class="cross-detail-page__empty">{{ t('帖子不存在或已被删除') }}</view>
     <view v-else class="cross-detail-page__body">
       <!-- 用户信息 -->
+      <!-- BUG-14修复: Content 实体无 nickName/headimgUrl/schoolName/userState，
+           作者信息改为按 detail.userId 查询公开资料（/v1/user/profile/{userId}）-->
       <view class="cross-detail-page__user">
-        <image class="cross-detail-page__avatar" :src="detail.headimgUrl || ''" mode="aspectFill" />
+        <image v-if="detail.headimgUrl" class="cross-detail-page__avatar" :src="detail.headimgUrl" mode="aspectFill" />
+        <text v-else class="cross-detail-page__avatar cross-detail-page__avatar--fallback">👤</text>
         <view class="cross-detail-page__user-info">
           <view class="cross-detail-page__user-name-row">
-            <text class="cross-detail-page__user-name">{{ detail.nickName }}</text>
-            <text v-if="detail.userState === 2" class="cross-detail-page__verified-tag">{{ t('已认证') }}</text>
+            <text class="cross-detail-page__user-name">{{ detail.nickName || t('匿名用户') }}</text>
           </view>
-          <text class="cross-detail-page__school-name">{{ detail.schoolName }}</text>
         </view>
-        <view v-if="!detail.isFollow" class="cross-detail-page__follow-btn" @tap="onFollow">{{ t('关注') }}</view>
+        <view v-if="detail.userId && detail.isFollow === false" class="cross-detail-page__follow-btn" @tap="onFollow">{{ t('关注') }}</view>
       </view>
 
       <!-- 内容 -->
       <view class="cross-detail-page__content">
         <text class="cross-detail-page__content-text">{{ detail.contentText }}</text>
-        <view v-if="detail.imageUrls && detail.imageUrls.length > 0" class="cross-detail-page__images">
+        <!-- BUG-14修复: 后端返回 mediaUrls（JSON/逗号分隔字符串），解析后渲染 -->
+        <view v-if="mediaList.length > 0" class="cross-detail-page__images">
           <image
-            v-for="(img, i) in detail.imageUrls"
+            v-for="(img, i) in mediaList"
             :key="i"
             :src="img"
             mode="aspectFill"
@@ -36,7 +38,7 @@
       <!-- 底部信息 -->
       <view class="cross-detail-page__meta">
         <text class="cross-detail-page__time">{{ detail.createTime }}</text>
-        <text class="cross-detail-page__plate">{{ t('来自') }}：{{ detail.plateName || t('跨校广场') }}</text>
+        <text class="cross-detail-page__plate">{{ t('来自') }}：{{ t('跨校广场') }}</text>
       </view>
 
       <view class="cross-detail-page__divider" />
@@ -49,9 +51,10 @@
 
       <!-- 操作栏 -->
       <view class="cross-detail-page__actions">
+        <!-- BUG-14修复: 使用后端返回的 liked/upNum（原 isLike/likeNum 不存在，点赞数恒 0） -->
         <view class="cross-detail-page__action" @tap="toggleLike">
-          <text>{{ detail.isLike ? '❤️' : '🤍' }}</text>
-          <text class="cross-detail-page__action-count">{{ detail.likeNum || 0 }}</text>
+          <text>{{ detail.liked ? '❤️' : '🤍' }}</text>
+          <text class="cross-detail-page__action-count">{{ detail.upNum || 0 }}</text>
         </view>
         <view class="cross-detail-page__action" @tap="goComments">
           <text>💬</text>
@@ -75,23 +78,22 @@ import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const loading = ref(true)
+/** 对齐后端 Content 实体字段（liked/upNum/mediaUrls/commentNum），作者信息为前端补充 */
 interface ContentDetail {
-  headimgUrl?: string
-  nickName?: string
-  userState?: number
-  schoolName?: string
-  isFollow?: boolean
-  contentText?: string
-  imageUrls?: string[]
-  createTime?: string
-  plateName?: string
-  commentNum?: number
-  isLike?: boolean
-  likeNum?: number
   userId?: string
+  contentText?: string
+  mediaUrls?: string | string[]
+  createTime?: string
+  commentNum?: number
+  liked?: boolean
+  upNum?: number
+  nickName?: string
+  headimgUrl?: string
+  isFollow?: boolean
 }
 
 const detail = ref<ContentDetail | null>(null)
+const mediaList = ref<string[]>([])
 const contentId = ref('')
 
 useLoad(async (options) => {
@@ -99,12 +101,30 @@ useLoad(async (options) => {
   await loadDetail()
 })
 
+/** mediaUrls 为 JSON 数组串或逗号分隔串（BUG-14: 原 imageUrls 字段不存在，图片永不显示） */
+const parseMediaUrls = (raw?: string | string[]): string[] => {
+  if (!raw) return []
+  if (Array.isArray(raw)) return raw.filter((x) => !!x)
+  const text = String(raw).trim()
+  if (!text) return []
+  try {
+    const parsed = JSON.parse(text)
+    if (Array.isArray(parsed)) return parsed.filter((x) => typeof x === 'string' && x)
+  } catch { /* 非 JSON，按逗号分隔 */ }
+  return text.split(',').map((s) => s.trim()).filter(Boolean)
+}
+
 const loadDetail = async () => {
   if (!contentId.value) return
   loading.value = true
   try {
     const res = await contentApi.getDetail(contentId.value) as unknown as ContentDetail
     detail.value = res
+    mediaList.value = parseMediaUrls(res?.mediaUrls)
+    // 后端已在详情返回 liked 态，无需再查；作者信息按 userId 二次查询公开资料
+    if (res?.userId) {
+      loadAuthorInfo(res.userId)
+    }
   } catch (e: unknown) {
     Taro.showToast({ title: (e as Error)?.message || t('加载失败'), icon: 'none' })
   } finally {
@@ -112,30 +132,44 @@ const loadDetail = async () => {
   }
 }
 
+const loadAuthorInfo = (userId: string) => {
+  userApi.getProfile(userId).then((u) => {
+    const info = u as unknown as { nickName?: string; nickname?: string; headimgUrl?: string }
+    if (detail.value) {
+      detail.value.nickName = info?.nickName || info?.nickname || ''
+      detail.value.headimgUrl = info?.headimgUrl || ''
+    }
+  }).catch(() => { /* 作者资料加载失败按匿名展示 */ })
+  userApi.checkFollow(userId).then((f) => {
+    if (detail.value) detail.value.isFollow = !!f
+  }).catch(() => { /* 关注态查询失败保持隐藏 */ })
+}
+
 const previewImage = (index: number) => {
-  if (!detail.value?.imageUrls) return
+  if (!mediaList.value.length) return
   Taro.previewImage({
-    current: detail.value.imageUrls[index],
-    urls: detail.value.imageUrls,
+    current: mediaList.value[index],
+    urls: mediaList.value,
   })
 }
 
 const onFollow = async () => {
-  if (!detail.value) return
+  if (!detail.value?.userId) return
   try {
-    await userApi.follow(detail.value.userId || '')
+    await userApi.follow(detail.value.userId)
     detail.value.isFollow = true
     Taro.showToast({ title: t('关注成功'), icon: 'success' })
-  } catch (e) { console.warn('加载跨校内容失败', e) }
+  } catch (e) { console.warn('关注失败', e) }
 }
 
 const toggleLike = async () => {
   if (!detail.value) return
   try {
     await contentApi.like(contentId.value)
-    detail.value.isLike = !detail.value.isLike
-    detail.value.likeNum = (detail.value.likeNum || 0) + (detail.value.isLike ? 1 : -1)
-  } catch (e) { console.warn('加载跨校内容失败', e) }
+    // 后端 like 为切换语义；liked 初始值来自详情接口，本地同步翻转
+    detail.value.liked = !detail.value.liked
+    detail.value.upNum = Math.max(0, (detail.value.upNum || 0) + (detail.value.liked ? 1 : -1))
+  } catch (e) { console.warn('点赞失败', e) }
 }
 
 const goComments = () => {
@@ -153,6 +187,7 @@ const onShare = () => {
 .cross-detail-page__body { background: #fff; border-radius: 16rpx; margin: 16rpx; padding: 24rpx; }
 .cross-detail-page__user { display: flex; align-items: center; margin-bottom: 24rpx; }
 .cross-detail-page__avatar { width: 80rpx; height: 80rpx; border-radius: 50%; background: #eee; }
+.cross-detail-page__avatar--fallback { display: flex; align-items: center; justify-content: center; font-size: 44rpx; }
 .cross-detail-page__user-info { flex: 1; margin-left: 20rpx; }
 .cross-detail-page__user-name-row { display: flex; align-items: center; gap: 8rpx; }
 .cross-detail-page__user-name { font-size: 30rpx; font-weight: 700; color: #333; }

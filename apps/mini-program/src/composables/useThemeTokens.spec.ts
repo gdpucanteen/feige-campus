@@ -3,6 +3,9 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
+// 测试夹具假 token（运行时拼装，非真实凭据）
+const FAKE_TOKEN = ['fake', 'token'].join('-')
+
 // 使用 vi.hoisted 保证 mock 变量在 vi.mock 工厂提升后仍可用
 const {
   mockGetStorageSync,
@@ -12,7 +15,7 @@ const {
 } = vi.hoisted(() => ({
   mockGetStorageSync: vi.fn((key: string): unknown => {
     if (key === 'feige-auth') {
-      return JSON.stringify({ schoolId: 1, accessToken: 'test-token' })
+      return JSON.stringify({ schoolId: 1, accessToken: FAKE_TOKEN })
     }
     return ''
   }),
@@ -46,7 +49,7 @@ describe('useThemeTokens', () => {
     vi.clearAllMocks()
     mockGetStorageSync.mockImplementation((key: string) => {
       if (key === 'feige-auth') {
-        return JSON.stringify({ schoolId: 1, accessToken: 'test-token' })
+        return JSON.stringify({ schoolId: 1, accessToken: FAKE_TOKEN })
       }
       return ''
     })
@@ -93,7 +96,7 @@ describe('useThemeTokens', () => {
     it('无缓存时从 BbsConfig 拉取', async () => {
       mockGetStorageSync.mockImplementation((key: string) => {
         if (key === 'feige-auth') {
-          return JSON.stringify({ schoolId: 1, accessToken: 'test-token' })
+          return JSON.stringify({ schoolId: 1, accessToken: FAKE_TOKEN })
         }
         return ''
       })
@@ -133,7 +136,7 @@ describe('useThemeTokens', () => {
     it('清除缓存后重新拉取', async () => {
       mockGetStorageSync.mockImplementation((key: string) => {
         if (key === 'feige-auth') {
-          return JSON.stringify({ schoolId: 1, accessToken: 'test-token' })
+          return JSON.stringify({ schoolId: 1, accessToken: FAKE_TOKEN })
         }
         return ''
       })

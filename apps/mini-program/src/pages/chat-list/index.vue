@@ -5,7 +5,7 @@
     <view class="chat-list">
       <view
         v-for="item in chatList"
-        :key="item.userId || item.chaterId"
+        :key="item.userId || item.chatterId"
         class="chat-item"
         @tap="goChat(item)"
         @longpress="onLongPress(item)"
@@ -60,7 +60,8 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 interface ChatListItem {
   userId: string
-  chaterId?: string
+  /** BUG-10: 后端 Chat 实体字段为 chatterId（双 t） */
+  chatterId?: string
   headimgUrl: string
   nickName: string
   unReadNum: number

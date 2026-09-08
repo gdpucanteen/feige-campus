@@ -5,22 +5,40 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // Mock @tarojs/taro
-const { mockTaro, mockAuthApi } = vi.hoisted(() => ({
-  mockTaro: {
-    getEnv: vi.fn(() => 'WEB'),
-    ENV_TYPE: { WEAPP: 'WEAPP', WEB: 'WEB', ALIPAY: 'ALIPAY', TT: 'TT' },
-    request: vi.fn(),
-    getStorageSync: vi.fn(() => ''),
-  },
-  mockAuthApi: {
-    getPublicKey: vi.fn(),
-  },
-}))
+const { mockTaro, mockAuthApi, mockJSEncryptInstance, MockJSEncrypt } = vi.hoisted(() => {
+  // BUG-3修复: 小程序端走 jsencrypt 真实加密，mock 其实现
+  const mockJSEncryptInstance = {
+    setPublicKey: vi.fn(),
+    encrypt: vi.fn(),
+  }
+  class MockJSEncrypt {
+    constructor() {
+      return mockJSEncryptInstance
+    }
+  }
+  return {
+    mockTaro: {
+      getEnv: vi.fn(() => 'WEB'),
+      ENV_TYPE: { WEAPP: 'WEAPP', WEB: 'WEB', ALIPAY: 'ALIPAY', TT: 'TT' },
+      request: vi.fn(),
+      getStorageSync: vi.fn(() => ''),
+    },
+    mockAuthApi: {
+      getPublicKey: vi.fn(),
+    },
+    mockJSEncryptInstance,
+    MockJSEncrypt,
+  }
+})
 
 vi.mock('@tarojs/taro', () => ({ default: mockTaro }))
 
 vi.mock('@/services/api', () => ({
   authApi: mockAuthApi,
+}))
+
+vi.mock('jsencrypt', () => ({
+  JSEncrypt: MockJSEncrypt,
 }))
 
 import { getPublicKey, clearPublicKeyCache, rsaEncrypt } from './rsa'
@@ -68,15 +86,30 @@ describe('rsa.ts RSA 加密工具', () => {
   })
 
   describe('rsaEncrypt', () => {
-    it('微信小程序环境（无 crypto.subtle）应降级返回 Base64 编码明文', async () => {
+    it('微信小程序环境（无 crypto.subtle）应使用 jsencrypt 真实加密（BUG-3修复，不再降级明文）', async () => {
       mockTaro.getEnv.mockReturnValue('WEAPP')
       // 临时移除 crypto.subtle 模拟非 H5 环境
       const originalSubtle = crypto.subtle
       Object.defineProperty(crypto, 'subtle', { configurable: true, value: undefined })
+      mockJSEncryptInstance.encrypt.mockReturnValueOnce('rsa-ciphertext-base64')
+
       const result = await rsaEncrypt('password123')
-      expect(typeof result).toBe('string')
-      expect(result.length).toBeGreaterThan(0)
+
+      expect(mockJSEncryptInstance.setPublicKey).toHaveBeenCalledWith('test-public-key-base64')
+      expect(mockJSEncryptInstance.encrypt).toHaveBeenCalledWith('password123')
+      expect(result).toBe('rsa-ciphertext-base64')
       // 恢复
+      Object.defineProperty(crypto, 'subtle', { configurable: true, value: originalSubtle })
+    })
+
+    it('微信小程序环境 jsencrypt 加密失败（返回 false）应抛出错误', async () => {
+      mockTaro.getEnv.mockReturnValue('WEAPP')
+      const originalSubtle = crypto.subtle
+      Object.defineProperty(crypto, 'subtle', { configurable: true, value: undefined })
+      mockJSEncryptInstance.encrypt.mockReturnValueOnce(false)
+
+      await expect(rsaEncrypt('password123')).rejects.toThrow('RSA 加密失败')
+
       Object.defineProperty(crypto, 'subtle', { configurable: true, value: originalSubtle })
     })
 

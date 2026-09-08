@@ -27,6 +27,19 @@
       </view>
     </view>
 
+    <!-- 学期起始（供课程表"回到本周"周次换算） -->
+    <view class="settings-page__section">
+      <picker mode="date" :value="semesterStartMonday" @change="(e: PickerEvent) => semesterStartMonday = e.detail.value">
+        <view class="settings-page__item">
+          <text>{{ t('学期开始日期（周一）') }}</text>
+          <view class="settings-page__right">
+            <text>{{ semesterStartMonday || t('请选择') }}</text>
+            <text class="settings-page__arrow">›</text>
+          </view>
+        </view>
+      </picker>
+    </view>
+
     <!-- 各时段课程 -->
     <view v-for="slot in slots" :key="slot.key" class="settings-page__section">
       <view class="settings-page__slot-header">
@@ -78,7 +91,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive } from 'vue'
+import { ref, reactive, onMounted } from 'vue'
 import Taro from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -199,26 +212,78 @@ const setBreakDuration = () => {
 
 const handleSave = async () => {
   if (!form.name) { Taro.showToast({ title: t('请输入名称'), icon: 'none' }); return }
-  // 修复V8: 调用后端API保存时间表设置
+  // BUG-6修复: 后端 /v1/common/admin/config/time_schedule 为 ADMIN 专属且要求 JSON body，
+  // 普通用户保存必 403；且原先编辑的各节课时间(periodsMap)根本不在保存内容里。
+  // 改为用户级本地存储持久化完整配置（含 periods 与学期起始周一），并在进入页面时回读。
   try {
-    await Taro.request({
-      url: `${process.env.TARO_APP_API || ''}/v1/common/admin/config/time_schedule`,
-      method: 'PUT',
-      header: {
-        Authorization: `Bearer ${auth.accessToken || ''}`,
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      data: {
-        configValue: JSON.stringify(form),
-        description: t('时间表设置:') + form.name,
-      },
-    })
+    Taro.setStorageSync(storageKey(), JSON.stringify({
+      ...form,
+      semesterStartMonday: semesterStartMonday.value,
+      periods: JSON.parse(JSON.stringify(periodsMap)),
+    }))
     Taro.showToast({ title: t('保存成功'), icon: 'success' })
     setTimeout(() => Taro.navigateBack(), 1000)
   } catch (e: unknown) {
     Taro.showToast({ title: (e as Error)?.message || t('保存失败'), icon: 'none' })
   }
 }
+
+// ============ 用户级本地持久化 ============
+const STORAGE_PREFIX = 'feige-time-schedule'
+const storageKey = () => `${STORAGE_PREFIX}:${auth.user?.id || auth.schoolId || 'anon'}`
+
+const semesterStartMonday = ref('')
+
+const formatYmd = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+/** 给定日期所在周的周一 */
+const mondayOf = (d: Date) => {
+  const day = d.getDay() === 0 ? 7 : d.getDay()
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - (day - 1))
+}
+
+/** 学期起始周一默认值: 秋季学期(8-12月)取9月1日所在周一，春季学期(1-7月)取3月1日所在周一 */
+const defaultSemesterStartMonday = (): string => {
+  const now = new Date()
+  const anchor = now.getMonth() >= 7 ? new Date(now.getFullYear(), 8, 1) : new Date(now.getFullYear(), 2, 1)
+  return formatYmd(mondayOf(anchor))
+}
+
+onMounted(() => {
+  try {
+    const raw = Taro.getStorageSync(storageKey())
+    if (!raw) {
+      semesterStartMonday.value = defaultSemesterStartMonday()
+      return
+    }
+    const saved = typeof raw === 'string' ? JSON.parse(raw) : raw
+    if (saved?.name) form.name = saved.name
+    if (typeof saved?.lessonDuration === 'number') form.lessonDuration = saved.lessonDuration
+    if (typeof saved?.breakDuration === 'number') form.breakDuration = saved.breakDuration
+    if (typeof saved?.semesterStartMonday === 'string' && saved.semesterStartMonday) {
+      semesterStartMonday.value = saved.semesterStartMonday
+    } else {
+      semesterStartMonday.value = defaultSemesterStartMonday()
+    }
+    if (saved?.periods && typeof saved.periods === 'object') {
+      for (const key of Object.keys(periodsMap)) {
+        const list = saved.periods[key]
+        if (Array.isArray(list) && list.length > 0) {
+          periodsMap[key] = list.map((p: { slot?: string; period?: number; startTime?: string; endTime?: string }, i: number) => ({
+            slot: p?.slot || key,
+            period: typeof p?.period === 'number' ? p.period : i + 1,
+            startTime: p?.startTime || '08:00',
+            endTime: p?.endTime || '08:45',
+          }))
+        }
+      }
+    }
+  } catch (e) {
+    console.warn('读取时间表设置失败', e)
+    semesterStartMonday.value = defaultSemesterStartMonday()
+  }
+})
 </script>
 
 <style lang="scss">

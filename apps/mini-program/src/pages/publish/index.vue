@@ -5,7 +5,8 @@
       <input v-model="form.title" class="form__input" :placeholder="t('请输入标题')" @input="saveDraft" />
       <textarea v-model="form.contentText" class="form__textarea" :placeholder="t('分享你的想法...')" @input="saveDraft" />
       <view class="form__plate" @tap="goChoosePlate">
-        <text>{{ selectedPlate ? selectedPlate.plateName : t('选择板块') }}</text>
+        <!-- BUG-11修复: 后端 Plate 实体字段为 name（无 plateName） -->
+        <text>{{ selectedPlate ? (selectedPlate.name || t('选择板块')) : t('选择板块') }}</text>
         <text>›</text>
       </view>
       <!-- 话题标签输入 -->
@@ -116,6 +117,7 @@ interface DraftData {
   title: string
   contentText: string
   plateId: string
+  /** BUG-11修复: 后端 Plate 实体字段为 name */
   plateName?: string
   savedAt: number
 }
@@ -146,7 +148,8 @@ const flushDraft = () => {
       title: form.title,
       contentText: form.contentText,
       plateId: form.plateId,
-      plateName: selectedPlate.value?.plateName,
+      // BUG-11修复: choose-plate 回传的是 name 字段
+      plateName: selectedPlate.value?.name,
       savedAt: Date.now(),
     }
     Taro.setStorageSync(DRAFT_KEY, draft)
@@ -170,7 +173,7 @@ const restoreDraft = () => {
       form.contentText = draft.contentText || ''
       form.plateId = draft.plateId || ''
       if (draft.plateName) {
-        selectedPlate.value = { plateId: draft.plateId, plateName: draft.plateName }
+        selectedPlate.value = { plateId: draft.plateId, name: draft.plateName }
       }
       hasDraft.value = false
       Taro.showToast({ title: t('草稿已恢复'), icon: 'none', duration: 800 })
@@ -186,9 +189,10 @@ const clearDraft = () => {
 
 // 自动保存定时器
 let draftTimer: ReturnType<typeof setInterval> | null = null
+// BUG-11修复: 后端 Plate 实体字段为 name（无 plateName）
 interface PlateItem {
   plateId: string
-  plateName?: string
+  name?: string
   [key: string]: unknown
 }
 
@@ -235,9 +239,21 @@ const choosePlateCallback = (plate: PlateItem) => {
   form.plateId = plate.plateId
 }
 
-useLoad(() => {
+useLoad((options) => {
   // 接收选板块回调
   Taro.eventCenter.once('choosePlate', choosePlateCallback)
+  // P0-3: 板块详情页"发帖"入口 — 预选板块
+  if (options?.plateId) {
+    selectedPlate.value = { plateId: options.plateId }
+    form.plateId = options.plateId
+    // 拉取板块名用于展示
+    contentApi.getPlateInfo(options.plateId).then((p) => {
+      const name = (p as Record<string, unknown>)?.name
+      if (selectedPlate.value?.plateId === options.plateId && name) {
+        selectedPlate.value = { plateId: options.plateId, name: String(name) }
+      }
+    }).catch(() => { /* ignore */ })
+  }
   // 检查是否有草稿
   checkDraft()
   // 启动自动保存定时器（每30秒兜底落盘）

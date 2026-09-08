@@ -81,6 +81,12 @@ const schoolList = ref<School[]>([])
 const searchResults = ref<School[]>([])
 const currentSchool = ref<School | null>(null)
 
+// BUG-29修复: 定时器句柄提到 setup 顶层
+let navTimer: ReturnType<typeof setTimeout> | null = null
+onUnmounted(() => {
+  if (navTimer) { clearTimeout(navTimer); navTimer = null }
+})
+
 onMounted(async () => {
   await loadSchools()
 })
@@ -130,10 +136,11 @@ const selectSchool = (school: School) => {
         auth.setSchoolId(Number(school.schoolId))
         currentSchool.value = school
         Taro.showToast({ title: t('切换成功'), icon: 'success' })
-        const navTimer = setTimeout(() => {
+        // BUG-29修复: 定时器句柄提到 setup 顶层，onUnmounted 在同步 setup 期间注册
+        // （原先在异步回调里注册 onUnmounted，钩子永不生效，重复确认会多次 reLaunch）
+        navTimer = setTimeout(() => {
           Taro.reLaunch({ url: '/pages/index/index' })
         }, 1000)
-        onUnmounted(() => clearTimeout(navTimer))
       }
     }
   })

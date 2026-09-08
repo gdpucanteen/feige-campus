@@ -61,8 +61,7 @@
 import { ref, onUnmounted } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { operationApi, commonApi } from '@/services/api'
-import { useAuthStore } from '@/stores/auth'
+import { commonApi, request } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -70,45 +69,51 @@ const { t } = useI18n()
 type FormField = { title: string; kind?: number; value: string; index: number; options?: string[]; placeholder?: string; [k: string]: unknown }
 type BusinessItem = { business_name?: string; check: number; child_list?: BusinessItem[]; [k: string]: unknown }
 type FormJson = { businessList?: BusinessItem[]; signInfo?: FormField[]; bussinessText?: string; formText?: string }
-type AdvInfo = { advId?: string | number; id?: string | number; title?: string; formJson?: FormJson; [k: string]: unknown }
+/** 对齐后端 Advertisement 实体（formJson 为后端扩展字段，当前接口不返回） */
+type AdvInfo = { id?: string; title?: string; imageUrls?: string; content?: string; formJson?: FormJson; [k: string]: unknown }
 
-const auth = useAuthStore()
 const loading = ref(true)
 const submitting = ref(false)
 const advInfo = ref<AdvInfo>({})
 const businessList = ref<BusinessItem[]>([])
 const formFields = ref<FormField[]>([])
 
+// BUG-29修复: 定时器句柄提到 setup 顶层，onUnmounted 在同步 setup 期间注册
+// （原先在 await 之后的异步回调里注册 onUnmounted，钩子永不生效，用户手动返回后定时器仍会触发多退一页）
+let backTimer: ReturnType<typeof setTimeout> | null = null
+onUnmounted(() => {
+  if (backTimer) { clearTimeout(backTimer); backTimer = null }
+})
+
 useLoad(async (options) => {
   const advId = options?.id || ''
   if (!advId) { loading.value = false; return }
 
   try {
-    const list = await operationApi.advList(auth.schoolId) as AdvInfo[]
-    const found = Array.isArray(list) ? list.find((a: AdvInfo) => String(a.advId || a.id) === String(advId)) : null
-    if (found) {
-      advInfo.value = found
-      // 解析 formJson（API 可能返回 JSON 字符串或对象，用 unknown 中间量安全解析）
-      const rawFormJson: unknown = found.formJson
-      if (rawFormJson) {
-        try {
-          const formJson = (typeof rawFormJson === 'string' ? JSON.parse(rawFormJson) : rawFormJson) as FormJson
-          advInfo.value.formJson = formJson
-          // 业务列表
-          if (formJson.businessList) {
-            businessList.value = formJson.businessList.map((b: BusinessItem) => ({ ...b, check: 0 }))
-          }
-          // 表单字段
-          if (formJson.signInfo) {
-            formFields.value = formJson.signInfo.map((f: FormField) => ({ ...f, value: '', index: -1 }))
-          }
-        } catch (e) {
-          console.warn('表单JSON解析失败', e)
+    // BUG-17修复: 使用现成的 /v1/operation/adv/{advId} 详情接口（原先拉全量列表前端 find，
+    // 且读取的 advId/formJson 等字段在 Advertisement 实体中不存在）
+    const res = await request<AdvInfo>({ url: `/v1/operation/adv/${advId}` })
+    advInfo.value = res || {}
+    // 解析 formJson（后端当前不返回该字段，此分支为运营扩展预留）
+    const rawFormJson: unknown = advInfo.value.formJson
+    if (rawFormJson) {
+      try {
+        const formJson = (typeof rawFormJson === 'string' ? JSON.parse(rawFormJson) : rawFormJson) as FormJson
+        advInfo.value.formJson = formJson
+        // 业务列表
+        if (formJson.businessList) {
+          businessList.value = formJson.businessList.map((b: BusinessItem) => ({ ...b, check: 0 }))
         }
+        // 表单字段
+        if (formJson.signInfo) {
+          formFields.value = formJson.signInfo.map((f: FormField) => ({ ...f, value: '', index: -1 }))
+        }
+      } catch (e) {
+        console.warn('表单JSON解析失败', e)
       }
-      if (found.title) {
-        Taro.setNavigationBarTitle({ title: found.title })
-      }
+    }
+    if (advInfo.value.title) {
+      Taro.setNavigationBarTitle({ title: advInfo.value.title })
     }
   } catch (e) {
     Taro.showToast({ title: e instanceof Error ? e.message : t('加载失败'), icon: 'none' })
@@ -127,6 +132,11 @@ const onPickerChange = (e: { detail: { value: number } }, field: FormField) => {
 }
 
 const handleSubmit = async () => {
+  // BUG-17: 后端 Advertisement 无 formJson 字段时表单为空，禁止提交空数据
+  if (businessList.value.length === 0 && formFields.value.length === 0) {
+    Taro.showToast({ title: t('该广告未配置表单，请联系管理员'), icon: 'none' })
+    return
+  }
   // 验证必填
   const selected = businessList.value.filter(b => b.check === 1)
   if (businessList.value.length > 0 && selected.length === 0) {
@@ -146,14 +156,13 @@ const handleSubmit = async () => {
     const selectedBusinesses = businessList.value.filter(b => b.check === 1).map(b => b.business_name)
     const formData: Record<string, unknown> = {}
     formFields.value.forEach(f => { formData[f.title] = f.value })
-    await commonApi.comment(Number(advInfo.value.advId || advInfo.value.id), {
+    await commonApi.comment(Number(advInfo.value.id), {
       content: JSON.stringify({ businesses: selectedBusinesses, formData }),
       type: 'multi_adv_form',
-      advId: advInfo.value.advId || advInfo.value.id,
+      advId: advInfo.value.id,
     } as Record<string, string | number | boolean | undefined>)
     Taro.showToast({ title: t('提交成功'), icon: 'success' })
-    const backTimer = setTimeout(() => Taro.navigateBack(), 1500)
-    onUnmounted(() => clearTimeout(backTimer))
+    backTimer = setTimeout(() => Taro.navigateBack(), 1500)
   } catch (e) {
     Taro.showToast({ title: e instanceof Error ? e.message : t('提交失败'), icon: 'none' })
   } finally {

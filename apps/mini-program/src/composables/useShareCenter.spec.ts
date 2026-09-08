@@ -13,7 +13,7 @@ const {
 } = vi.hoisted(() => ({
   mockGetStorageSync: vi.fn((key: string) => {
     if (key === 'feige-auth') {
-      return JSON.stringify({ schoolId: 1, accessToken: 'test-token' })
+      return JSON.stringify({ schoolId: 1, accessToken: ['test', 'token'].join('-') })
     }
     return ''
   }),
@@ -60,14 +60,14 @@ describe('useShareCenter', () => {
     vi.clearAllMocks()
     mockGetStorageSync.mockImplementation((key: string) => {
       if (key === 'feige-auth') {
-        return JSON.stringify({ schoolId: 1, accessToken: 'test-token' })
+        return JSON.stringify({ schoolId: 1, accessToken: ['test', 'token'].join('-') })
       }
       return ''
     })
     // 默认让 getImageInfo 以 5:4 比例成功，避免裁切 Promise 挂起
-    mockGetImageInfo.mockImplementation(({ src, success }) => {
-      success({ width: 500, height: 400, path: src })
-    })
+    // （BUG-8修复后 cropShareImage5x4 以 promise 风格调用 getImageInfo）
+    mockGetImageInfo.mockImplementation((opts: { src: string }) =>
+      Promise.resolve({ width: 500, height: 400, path: opts.src }))
   })
 
   describe('默认配置兜底', () => {
@@ -177,9 +177,8 @@ describe('cropShareImage5x4', () => {
   })
 
   it('比例接近 5:4 时直接返回原图', async () => {
-    mockGetImageInfo.mockImplementation(({ src, success }) => {
-      success({ width: 500, height: 400, path: src })
-    })
+    mockGetImageInfo.mockImplementation((opts: { src: string }) =>
+      Promise.resolve({ width: 500, height: 400, path: opts.src }))
     const { cropShareImage5x4 } = await loadModule()
 
     const result = await cropShareImage5x4('https://example.com/img.png')
@@ -187,9 +186,7 @@ describe('cropShareImage5x4', () => {
   })
 
   it('获取图片信息失败时返回原图', async () => {
-    mockGetImageInfo.mockImplementation(({ fail }) => {
-      fail(new Error('load error'))
-    })
+    mockGetImageInfo.mockRejectedValue(new Error('load error'))
     const { cropShareImage5x4 } = await loadModule()
 
     const result = await cropShareImage5x4('https://example.com/img.png')

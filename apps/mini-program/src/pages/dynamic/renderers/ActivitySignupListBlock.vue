@@ -62,7 +62,9 @@ const handleSignUp = async (item: ActivityItem) => {
   const id = item.activityId || item.id
   if (!id) return
   try {
-    await activityApi.signUp(id, { name: (Taro.getStorageSync('userInfo') as { nickname?: string })?.nickname || '匿名', phone: '' })
+    // BUG-29修复: 此前读取不存在的 storage key 'userInfo'（auth store 持久化 key 是 feige-auth），
+    // 报名姓名恒为"匿名"；改从 auth store 取当前用户昵称
+    await activityApi.signUp(id, { name: auth.user?.nickname || '匿名', phone: '' })
     Taro.showToast({ title: '报名成功', icon: 'success' })
   } catch {
     Taro.showToast({ title: '报名失败', icon: 'none' })

@@ -1,32 +1,37 @@
 <template>
   <view class="lottery-page">
     <CustomNavBar :title="t('幸运抽奖')" show-back />
-    <!-- 奖品转盘 -->
+    <!-- 奖品展示转盘 -->
     <view class="lottery-page__wheel-container">
-      <view class="lottery-page__wheel" :style="{ transform: `rotate(${rotation}deg)`, transition: spinning ? 'transform 3s cubic-bezier(0.17, 0.67, 0.12, 0.99)' : 'none' }">
-        <view v-for="(prize, idx) in prizes" :key="prize.id" class="lottery-page__prize"
+      <view class="lottery-page__wheel">
+        <view v-for="(prize, idx) in prizes" :key="idx" class="lottery-page__prize"
           :style="{ transform: `rotate(${(360 / prizes.length) * idx}deg) translateY(-200rpx)` }">
           <text class="lottery-page__prize-name">{{ prize.name }}</text>
           <text class="lottery-page__prize-icon">{{ prize.icon || '🎁' }}</text>
         </view>
       </view>
-      <view class="lottery-page__pointer" @tap="draw">
-        <text class="lottery-page__pointer-text">{{ spinning ? t('抽奖中') : t('立即\n抽奖') }}</text>
+      <!-- BUG-23修复: 后端 draw 接口是"创建者一次性开奖"（非创建者 403"无权开奖"，返回体也无
+           prizeId/prizeName/won），原页面把它当用户即时抽奖用。改为"参与抽奖"交互：
+           普通用户仅参与（POST /v1/lottery/participate），开奖由创建者完成，开奖结果见中奖名单。 -->
+      <view class="lottery-page__pointer" @tap="participate">
+        <text class="lottery-page__pointer-text">{{ participated ? t('已参与') : t('参与\n抽奖') }}</text>
       </view>
     </view>
-    <!-- 剩余次数 -->
+    <!-- 参与提示 -->
     <view class="lottery-page__info">
-      <text class="lottery-page__chances">{{ t('剩余抽奖次数') }}: {{ chances }}</text>
+      <text class="lottery-page__chances">{{ participated ? t('已参与，等待创建者开奖') : t('点击参与抽奖') }}</text>
     </view>
-    <!-- 中奖记录 -->
+    <!-- 奖品/中奖名单 -->
     <view class="lottery-page__records">
-      <text class="lottery-page__records-title">{{ t('中奖记录') }}</text>
-      <view v-for="record in records" :key="record.id" class="lottery-page__record">
-        <text class="lottery-page__record-prize">{{ record.prizeName }}</text>
-        <text class="lottery-page__record-time">{{ record.createTime }}</text>
+      <text class="lottery-page__records-title">{{ t('奖品列表') }}</text>
+      <view v-for="(prize, i) in prizes" :key="'p' + i" class="lottery-page__record">
+        <text class="lottery-page__record-prize">{{ prize.name }}</text>
       </view>
-      <view v-if="records.length === 0" class="lottery-page__no-records">
-        <text>{{ t('暂无中奖记录') }}</text>
+      <view v-if="prizes.length === 0" class="lottery-page__no-records">
+        <text>{{ t('暂无奖品信息') }}</text>
+      </view>
+      <view class="lottery-page__no-records">
+        <text>{{ t('开奖结果以创建者开奖后公布的中奖名单为准') }}</text>
       </view>
     </view>
   </view>
@@ -40,32 +45,15 @@ import { lotteryApi } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
 interface PrizeItem {
-  id: string
   name: string
   icon?: string
 }
 
-interface LotteryRecord {
-  id: number
-  prizeName: string
-  createTime: string
-}
-
 const { t } = useI18n()
-// 修复V7: useRouter() 在 Taro 中只在 useLoad 回调内可用，顶层调用可能取空值
 const lotteryId = ref('')
-const prizes = ref<PrizeItem[]>([
-  { id: '1', name: t('一等奖'), icon: '🏆' },
-  { id: '2', name: t('二等奖'), icon: '🥈' },
-  { id: '3', name: t('三等奖'), icon: '🥉' },
-  { id: '4', name: t('谢谢参与'), icon: '😅' },
-  { id: '5', name: t('幸运奖'), icon: '🍀' },
-  { id: '6', name: t('再来一次'), icon: '🔄' },
-])
-const chances = ref(3)
-const spinning = ref(false)
-const rotation = ref(0)
-const records = ref<LotteryRecord[]>([])
+const prizes = ref<PrizeItem[]>([])
+const participated = ref(false)
+const joining = ref(false)
 // MP-LOTTERY-02修复: drawTimer 提到组件顶层，onUnmounted 只注册一次
 let drawTimer: ReturnType<typeof setTimeout> | null = null
 onUnmounted(() => {
@@ -80,38 +68,38 @@ useLoad((options) => {
 
 const loadLottery = async () => {
   try {
-    const [prizeList, participated] = await Promise.all([
+    const [prizeList, participatedRes] = await Promise.all([
       lotteryApi.prizes(lotteryId.value),
       lotteryApi.checkParticipated(lotteryId.value).catch(() => ({ participated: false })),
     ])
-    if (prizeList && prizeList.length > 0) prizes.value = prizeList as unknown as PrizeItem[]
-    if (participated.participated) chances.value = 0
+    // BUG-23修复: 奖品来自后端 LotteryPrize（prizeName）
+    const raw = Array.isArray(prizeList) ? prizeList : []
+    prizes.value = raw.map((p) => {
+      const item = p as { prizeName?: string; prizeImg?: string }
+      return { name: item?.prizeName || t('奖品'), icon: item?.prizeImg ? '' : '🎁' }
+    })
+    participated.value = !!(participatedRes as { participated?: boolean })?.participated
   } catch (e) { console.warn('加载抽奖详情失败', e) }
 }
 
-const draw = async () => {
-  if (spinning.value || chances.value <= 0) return
-  spinning.value = true
+const participate = async () => {
+  if (joining.value || participated.value) return
+  joining.value = true
   try {
-    const res = await lotteryApi.draw(lotteryId.value)
-    const winIdx = prizes.value.findIndex(p => p.id === (res?.prizeId as string))
-    const targetAngle = winIdx >= 0 ? (360 / prizes.value.length) * winIdx : 0
-    rotation.value += 360 * 5 + (360 - targetAngle)
-    chances.value--
-
-    // MP-LOTTERY-02修复: 使用顶层 drawTimer 变量，不再每次注册 onUnmounted
-    drawTimer = setTimeout(() => {
-      spinning.value = false
-      if (res?.prizeName) {
-        records.value.unshift({ id: Date.now(), prizeName: res.prizeName as string, createTime: new Date().toLocaleString() })
-        Taro.showModal({ title: t('🎉 恭喜中奖'), content: `${t('你获得了')}「${res.prizeName as string}」`, showCancel: false })
-      } else {
-        Taro.showToast({ title: t('谢谢参与'), icon: 'none' })
-      }
-    }, 3100)
-  } catch {
-    spinning.value = false
-    Taro.showToast({ title: t('抽奖失败'), icon: 'none' })
+    await lotteryApi.participate(lotteryId.value)
+    participated.value = true
+    Taro.showToast({ title: t('参与成功'), icon: 'success' })
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : ''
+    // 幂等: 已参与过按已参与处理
+    if (msg.includes('已参与')) {
+      participated.value = true
+      Taro.showToast({ title: t('你已参与过该抽奖'), icon: 'none' })
+    } else {
+      Taro.showToast({ title: msg || t('参与失败'), icon: 'none' })
+    }
+  } finally {
+    joining.value = false
   }
 }
 </script>

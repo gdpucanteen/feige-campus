@@ -145,8 +145,9 @@ interface HomeContentItem {
   upNum: number
   commentNum: number
   forwardNum?: number
-  isLiked: boolean
-  isCollected?: boolean
+  /** BUG-7修复: 后端 Content 实体字段为 liked/collected（无 isLiked/isCollected） */
+  liked?: boolean
+  collected?: boolean
   isSpecial?: number
 }
 
@@ -157,7 +158,7 @@ const loading = ref(true)
 const refreshing = ref(false)
 const page = ref(1)
 const hasMore = ref(true)
-const sort = ref<'follow' | 'latest' | 'hottest'>('latest')
+const sort = ref<'recommend' | 'follow' | 'latest' | 'hottest'>('recommend')
 const hotTopics = ref<string[]>([])
 const selectedTopic = ref('')
 // P1-6: 置顶帖
@@ -166,6 +167,7 @@ const topContents = ref<HomeContentItem[]>([])
 let loadRequestId = 0
 
 const tabs = [
+  { label: t('推荐'), value: 'recommend' as const },
   { label: t('关注'), value: 'follow' as const },
   { label: t('最新'), value: 'latest' as const },
   { label: t('热门'), value: 'hottest' as const },
@@ -186,7 +188,7 @@ const loadData = async (pageNum = 1, sortType = sort.value) => {
       contents.value = pageNum === 1 ? sorted : [...contents.value, ...sorted]
       hasMore.value = res?.hasMore
     } else {
-      const res = await contentApi.getHome({ page: pageNum, pageSize: 10, schoolId: auth.schoolId, requestType: sortType === 'hottest' ? 'hot' : sortType === 'follow' ? 'follow' : '', userId: sortType === 'follow' ? auth.user?.id : undefined })
+      const res = await contentApi.getHome({ page: pageNum, pageSize: 10, schoolId: auth.schoolId, requestType: sortType === 'hottest' ? 'hot' : sortType === 'follow' ? 'follow' : sortType === 'recommend' ? 'recommend' : '', userId: sortType === 'follow' ? auth.user?.id : undefined })
       if (currentRequestId !== loadRequestId) return // 已有新请求，放弃当前结果
       const list = (res?.list || []) as unknown as HomeContentItem[]
       const sorted = sortType === 'latest' ? recommendSort(list) : list
@@ -230,7 +232,7 @@ useLoad(async () => {
   try {
     topContents.value = (await contentApi.getTopContents()) as unknown as HomeContentItem[] || []
   } catch { /* ignore */ }
-  await loadData(1, 'latest')
+  await loadData(1, 'recommend')
   // 延迟设置观察者，确保 DOM 已渲染
   observerTimer = setTimeout(setupObserver, 500)
   endPageTimer('index')
@@ -253,7 +255,7 @@ loadData(page.value + 1, sort.value).finally(() => {
   loadMoreLock = false
 })
 }
-const handleSort = (s: 'follow' | 'latest' | 'hottest') => { sort.value = s; trackInteraction('sort_change', { sort: s }); loadData(1, s) }
+const handleSort = (s: 'recommend' | 'follow' | 'latest' | 'hottest') => { sort.value = s; trackInteraction('sort_change', { sort: s }); loadData(1, s) }
 const handleSelectTopic = (topic: string) => {
   selectedTopic.value = topic
   loadData(1)
@@ -273,7 +275,8 @@ const handleCollect = (id: string) => {
 const goPublish = () => Taro.navigateTo({ url: '/pages/publish/index' })
 const goSearch = () => Taro.navigateTo({ url: '/pages/search/index' })
 // P1-6: 跳转帖子详情
-const goDetail = (contentId: string) => Taro.navigateTo({ url: `/pages/content-detail/index?contentId=${contentId}` })
+// BUG-1修复: content-detail 页读取的是 `id` 参数（options?.id），参数名必须为 id
+const goDetail = (contentId: string) => Taro.navigateTo({ url: `/pages/content-detail/index?id=${contentId}` })
 
 // AG1: 快捷入口
 const goQuickEntry = (type: string) => {

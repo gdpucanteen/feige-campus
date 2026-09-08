@@ -49,6 +49,10 @@ export function useNetworkStatus() {
   }
 
   // 初始化网络状态
+  // BUG-9修复: 异步注册与 onUnmounted 竞态 — 组件在 getNetworkType await 期间卸载时，
+  // 此前会先执行 no-op 的 off 再注册监听，导致监听器永久泄漏。
+  // 引入卸载标志：注册前已卸载则不再注册。
+  let disposed = false
   const initNetwork = async () => {
     restoreQueue()
     try {
@@ -56,6 +60,7 @@ export function useNetworkStatus() {
       networkType.value = res.networkType
       isOnline.value = res.networkType !== 'none'
     } catch { /* ignore */ }
+    if (disposed) return
     Taro.onNetworkStatusChange(handleNetworkChange)
   }
 
@@ -112,6 +117,8 @@ offlineQueue.value.push(req)
   initNetwork()
 
   onUnmounted(() => {
+    // BUG-9修复: 先置卸载标志，initNetwork 若尚未注册监听则跳过注册，避免泄漏
+    disposed = true
     Taro.offNetworkStatusChange(handleNetworkChange)
   })
 

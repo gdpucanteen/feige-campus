@@ -61,28 +61,9 @@
           <text class="edit-profile__arrow">›</text>
         </view>
       </view>
-      <!-- 学号 -->
-      <view class="edit-profile__item">
-        <text class="edit-profile__label">{{ t('学号') }}</text>
-        <input
-          v-model="form.stuNum"
-          class="edit-profile__input"
-          :placeholder="t('学号（选填）')"
-          :maxlength="20"
-        />
-      </view>
-      <!-- AI1: 兴趣标签 -->
-      <view class="edit-profile__item edit-profile__item--tags">
-        <text class="edit-profile__label">{{ t('兴趣标签') }}</text>
-        <view class="edit-profile__tags">
-          <view
-            v-for="tag in availableTags"
-            :key="tag"
-            :class="['edit-profile__tag', { 'edit-profile__tag--active': selectedTags.includes(tag) }]"
-            @tap="toggleTag(tag)"
-          >{{ tag }}</view>
-        </view>
-      </view>
+      <!-- BUG-20修复: 后端 UpdateProfileRequest 无 stuNum 字段且公开资料接口永远返回 stuNum=null
+           （学号校验入口是 /v1/user/verification），此输入框为纯摆设，已移除 -->
+      <!-- BUG-20修复: 后端 UpdateProfileRequest 无兴趣标签字段，selectedTags 选了也无法落库，假功能已移除 -->
       <!-- 隐私开关 -->
       <view class="edit-profile__item edit-profile__item--switch">
         <text class="edit-profile__label">{{ t('不允许别人访问我的主页') }}</text>
@@ -132,6 +113,7 @@ import { ref, reactive, computed } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { userApi, ossApi } from '@/services/api'
+import { request } from '@/services/api/core'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
@@ -143,7 +125,6 @@ interface ProfileResponse {
   introduction?: string
   city?: string
   sex?: number
-  stuNum?: string
   homepageView?: number
 }
 
@@ -152,13 +133,13 @@ const saving = ref(false)
 const showGenderPicker = ref(false)
 const noHomepageView = ref(false)
 
+// BUG-20修复: 移除 stuNum（后端 UpdateProfileRequest 无此字段，发了也被忽略）
 const form = reactive({
   headimgUrl: '',
   nickName: '',
   introduction: '',
   city: '',
   sex: 0,
-  stuNum: '',
 })
 
 const genderOptions = [
@@ -177,13 +158,14 @@ useLoad(() => {
 
 const loadProfile = async () => {
   try {
-    const res = await userApi.getProfile(auth.user?.id || '') as unknown as ProfileResponse
+    // BUG-20修复: 编辑自己的资料改用 getMyProfile()（GET /v1/user/me），
+    // 此前走公开资料接口 GET /v1/user/profile/{id}，每次进入编辑页都给自己主页浏览量 +1
+    const res = await userApi.getMyProfile() as unknown as ProfileResponse
     form.headimgUrl = res.headimgUrl || ''
     form.nickName = res.nickName || ''
     form.introduction = res.introduction || ''
     form.city = res.city || ''
     form.sex = res.sex || 0
-    form.stuNum = res.stuNum || ''
     noHomepageView.value = res.homepageView === 0
   } catch {
     Taro.showToast({ title: t('加载失败'), icon: 'none' })
@@ -231,23 +213,6 @@ const validateNickName = (): string => {
   return ''
 }
 
-// AI1: 兴趣标签
-const availableTags = [
-  t('学习'), t('运动'), t('音乐'), t('游戏'), t('美食'),
-  t('旅行'), t('摄影'), t('动漫'), t('电影'), t('读书'),
-]
-const selectedTags = ref<string[]>([])
-const toggleTag = (tag: string) => {
-  const idx = selectedTags.value.indexOf(tag)
-  if (idx >= 0) {
-    selectedTags.value.splice(idx, 1)
-  } else if (selectedTags.value.length < 5) {
-    selectedTags.value.push(tag)
-  } else {
-    Taro.showToast({ title: t('最多选择5个标签'), icon: 'none' })
-  }
-}
-
 const selectGender = (value: number) => {
   form.sex = value
   showGenderPicker.value = false
@@ -278,14 +243,27 @@ const handleSave = async () => {
   }
   saving.value = true
   try {
+    // BUG-20修复: 后端 UpdateProfileRequest 仅接受 nickName/sex/city/email/introduction/headimgUrl，
+    // 移除被忽略的 stuNum；兴趣标签后端无对应字段一并移除
     await userApi.updateProfile({
       nickName: form.nickName.trim(),
       headimgUrl: form.headimgUrl,
       introduction: form.introduction,
       city: form.city,
       sex: form.sex,
-      stuNum: form.stuNum,
     })
+    // BUG-20修复: 保存成功后同步 auth store，返回"我的"页立即显示新昵称/头像
+    // （auth store 无刷新 action，此处直接更新内存中的 user 对象，Pinia 响应式生效）
+    if (auth.user) {
+      auth.user.nickname = form.nickName.trim()
+      auth.user.nickName = form.nickName.trim()
+      if (form.headimgUrl) {
+        auth.user.avatarUrl = form.headimgUrl
+        auth.user.headimgUrl = form.headimgUrl
+      }
+      auth.user.introduction = form.introduction
+      auth.user.city = form.city
+    }
     Taro.showToast({ title: t('保存成功'), icon: 'success' })
     setTimeout(() => Taro.navigateBack(), 800)
   } catch {
@@ -305,7 +283,9 @@ const handleLogout = () => {
       if (res.confirm) {
         Taro.showLoading({ title: t('处理中...'), mask: true })
         try {
-          await userApi.logout()
+          // BUG-13修复: "注销账号"必须调用专用端点 DELETE /v1/user/account（真实清理+冷静期），
+          // 此前误调 POST /v1/user/logout（仅会话登出），账号数据并未删除
+          await request<void>({ url: '/v1/user/account', method: 'DELETE' })
           Taro.hideLoading()
           auth.logout()
           Taro.showToast({ title: t('账号已注销'), icon: 'none' })

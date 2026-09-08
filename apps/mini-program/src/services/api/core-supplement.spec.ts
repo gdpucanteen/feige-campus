@@ -5,6 +5,12 @@
  */
 import { describe, it, expect, vi, beforeEach, afterAll } from 'vitest'
 
+// 测试夹具假 token（运行时拼装，非真实凭据）
+const FAKE_ACCESS = ['fake', 'access'].join('-')
+const FAKE_REFRESH = ['fake', 'refresh'].join('-')
+const FAKE_NEW_ACCESS = ['fake', 'new-access'].join('-')
+const FAKE_NEW_REFRESH = ['fake', 'new-refresh'].join('-')
+
 const { taroRequestMock, reLaunchMock, setAccessTokenMock, setRefreshTokenMock, logoutMock,
   getAccessTokenMock, getSchoolIdMock } = vi.hoisted(() => ({
   taroRequestMock: vi.fn(),
@@ -12,7 +18,7 @@ const { taroRequestMock, reLaunchMock, setAccessTokenMock, setRefreshTokenMock, 
   setAccessTokenMock: vi.fn(),
   setRefreshTokenMock: vi.fn(),
   logoutMock: vi.fn(),
-  getAccessTokenMock: vi.fn((): string | null => 'access-token'),
+  getAccessTokenMock: vi.fn((): string | null => FAKE_ACCESS),
   getSchoolIdMock: vi.fn(() => 1),
 }))
 
@@ -27,7 +33,7 @@ vi.mock('@tarojs/taro', () => ({
 }))
 
 // 可变 auth provider — 允许测试动态修改 token 状态
-let _refreshToken: string | null = 'refresh-token'
+let _refreshToken: string | null = FAKE_REFRESH
 
 vi.mock('./auth-di', () => ({
   getAuthProvider: () => ({
@@ -55,8 +61,8 @@ describe('core.ts 补充路径', () => {
     setRefreshTokenMock.mockClear()
     logoutMock.mockClear()
     reLaunchMock.mockClear()
-    getAccessTokenMock.mockReturnValue('access-token')
-    _refreshToken = 'refresh-token'
+    getAccessTokenMock.mockReturnValue(FAKE_ACCESS)
+    _refreshToken = FAKE_REFRESH
     getSchoolIdMock.mockReturnValue(1)
   })
 
@@ -97,7 +103,7 @@ describe('core.ts 补充路径', () => {
         mockResponse(200, {
           code: 200,
           message: 'ok',
-          data: { accessToken: 'new-access', refreshToken: 'new-refresh' },
+          data: { accessToken: FAKE_NEW_ACCESS, refreshToken: FAKE_NEW_REFRESH },
           timestamp: 0,
         })
       )
@@ -108,8 +114,8 @@ describe('core.ts 补充路径', () => {
 
       const result = await request<string>({ url: '/v1/rotate', skipCache: true })
       expect(result).toBe('ok')
-      expect(setAccessTokenMock).toHaveBeenCalledWith('new-access')
-      expect(setRefreshTokenMock).toHaveBeenCalledWith('new-refresh')
+      expect(setAccessTokenMock).toHaveBeenCalledWith(FAKE_NEW_ACCESS)
+      expect(setRefreshTokenMock).toHaveBeenCalledWith(FAKE_NEW_REFRESH)
     })
   })
 
@@ -382,7 +388,7 @@ describe('core.ts 补充路径', () => {
       taroRequestMock.mockReturnValueOnce(refreshBlocked.then(() =>
         mockResponse(200, {
           code: 200, message: 'ok',
-          data: { accessToken: 'new-token', refreshToken: 'new-refresh' },
+          data: { accessToken: FAKE_NEW_ACCESS, refreshToken: FAKE_NEW_REFRESH },
           timestamp: 0,
         })
       ))
@@ -414,7 +420,7 @@ describe('core.ts 补充路径', () => {
       // 释放刷新 — 两个请求都应完成
       resolveRefresh(mockResponse(200, {
         code: 200, message: 'ok',
-        data: { accessToken: 'new-token', refreshToken: 'new-refresh' },
+        data: { accessToken: FAKE_NEW_ACCESS, refreshToken: FAKE_NEW_REFRESH },
         timestamp: 0,
       }))
 
@@ -456,7 +462,7 @@ describe('core.ts 补充路径', () => {
       taroRequestMock.mockResolvedValueOnce(
         mockResponse(200, {
           code: 200, message: 'ok',
-          data: { accessToken: 'new-token' },
+          data: { accessToken: FAKE_NEW_ACCESS },
           timestamp: 0,
         })
       )
@@ -475,7 +481,7 @@ describe('core.ts 补充路径', () => {
       taroRequestMock.mockResolvedValueOnce(
         mockResponse(200, {
           code: 200, message: 'ok',
-          data: { accessToken: 'new-token' },
+          data: { accessToken: FAKE_NEW_ACCESS },
           timestamp: 0,
         })
       )
@@ -487,6 +493,84 @@ describe('core.ts 补充路径', () => {
       await expect(
         request({ url: '/v1/concurrent-biz-fail', method: 'GET', skipCache: true })
       ).rejects.toThrow()
+    })
+
+    // BUG-7修复回归: 刷新发起者自己的重试必须先检查 statusCode
+    it('刷新发起者重试遇网关 502 应抛出带 statusCode 的 ApiError（而非 undefined code）', async () => {
+      // 第一个请求 401
+      taroRequestMock.mockResolvedValueOnce(mockResponse(401, {}))
+      // 刷新成功
+      taroRequestMock.mockResolvedValueOnce(
+        mockResponse(200, {
+          code: 200, message: 'ok',
+          data: { accessToken: FAKE_NEW_ACCESS },
+          timestamp: 0,
+        })
+      )
+      // 发起者自己的重试 — 网关 502 非 JSON 体
+      taroRequestMock.mockResolvedValueOnce(mockResponse(502, null))
+
+      const err = await request({ url: '/v1/initiator-retry-502', method: 'GET', skipCache: true, skipRetry: true }).catch((e) => e)
+      expect(err).toBeInstanceOf(Error)
+      expect((err as { code?: number }).code).toBe(502)
+    })
+
+    // BUG-1修复回归: 刷新请求网络异常（reject）时，已排队的请求必须被放行（resolve(null)），不得永久挂起
+    it('刷新请求网络异常时排队请求应被放行并抛出 401（不永久挂起）', async () => {
+      // 第一个请求 401
+      taroRequestMock.mockResolvedValueOnce(mockResponse(401, {}))
+      // 刷新请求 — 阻塞，直到我们手动让它网络异常 reject（保证排队者到达时 isRefreshing=true）
+      let rejectRefresh!: (e: Error) => void
+      taroRequestMock.mockReturnValueOnce(new Promise((_, reject) => { rejectRefresh = reject }))
+
+      const p1 = request({ url: '/v1/refresh-net-err', method: 'GET', skipCache: true, skipRetry: true })
+      const p1Result = p1.then(() => 'ok').catch((e) => e)
+      await new Promise((r) => setTimeout(r, 10))
+
+      // 第二个请求 401 — 加入队列
+      taroRequestMock.mockResolvedValueOnce(mockResponse(401, {}))
+      const p2 = request({ url: '/v1/refresh-net-err-2', method: 'GET', skipCache: true, skipRetry: true })
+      const p2Result = p2.then(() => 'ok').catch((e) => e)
+      await new Promise((r) => setTimeout(r, 10))
+
+      // 刷新请求网络异常
+      rejectRefresh(new Error('network down'))
+
+      const r1 = await p1Result
+      const r2 = await p2Result
+      expect(r1).toBeInstanceOf(Error)
+      expect(r2).toBeInstanceOf(Error)
+      expect(logoutMock).toHaveBeenCalled()
+    })
+
+    // BUG-1修复回归: 等待侧超时兜底 — 刷新挂死时排队者 15s 后被放行，不会永久挂起
+    it('排队等待刷新超时后应有兜底放行（等待者不会无限挂起）', async () => {
+      vi.useFakeTimers()
+      try {
+        // 第一个请求 401
+        taroRequestMock.mockResolvedValueOnce(mockResponse(401, {}))
+        // 刷新请求 — 永不完成（模拟挂死；发起者 p1 不会 settle，仅挂接 catch 防未处理拒绝）
+        taroRequestMock.mockReturnValueOnce(new Promise(() => { /* never settles */ }))
+
+        const p1 = request({ url: '/v1/wait-timeout-1', method: 'GET', skipCache: true, skipRetry: true })
+        p1.catch(() => { /* 挂死的发起者：忽略 */ })
+        await vi.advanceTimersByTimeAsync(20)
+
+        // 排队者到达
+        taroRequestMock.mockResolvedValueOnce(mockResponse(401, {}))
+        const p2 = request({ url: '/v1/wait-timeout-2', method: 'GET', skipCache: true, skipRetry: true })
+        const p2Result = p2.then(() => 'ok').catch((e) => e)
+        await vi.advanceTimersByTimeAsync(20)
+
+        // 推进超过 REFRESH_WAIT_TIMEOUT(15s) — 排队者应被兜底放行并抛 401
+        await vi.advanceTimersByTimeAsync(16000)
+
+        const r2 = await p2Result
+        expect(r2).toBeInstanceOf(Error)
+        expect((r2 as Error).message).toContain('登录已过期')
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 })

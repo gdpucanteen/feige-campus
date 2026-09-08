@@ -156,7 +156,12 @@ const FALLBACK_SHARE_IMAGE = '' // 空字符串让微信自动截图
 /**
  * 对分享图做 5:4 中心裁切兜底
  * 微信分享卡片推荐比例为 5:4，若原图比例不符则裁切
- * 失败时回退 fallbackImage
+ * 失败时回退原图
+ *
+ * BUG-8修复: 使用离屏画布（wx.createOffscreenCanvas，基础库 2.16.1+）绘制导出，
+ * 不再依赖页面 WXML 中真实存在的 canvas-id（原先动态拼出的 id 无对应 canvas 节点，
+ * canvasToTempFilePath 必然 fail，裁切功能整体为死代码）。
+ * 低版本基础库或非微信端无离屏画布 API 时回退原图。
  *
  * @param imageUrl 原始图片 URL
  * @returns 裁切后的临时文件路径或原始 URL
@@ -164,63 +169,72 @@ const FALLBACK_SHARE_IMAGE = '' // 空字符串让微信自动截图
 export async function cropShareImage5x4(imageUrl: string): Promise<string> {
   if (!imageUrl) return FALLBACK_SHARE_IMAGE
 
-  return new Promise((resolve) => {
-    Taro.getImageInfo({
-      src: imageUrl,
-      success: (imgInfo) => {
-        const { width, height } = imgInfo
-        const targetRatio = 5 / 4
-        const currentRatio = width / height
+  try {
+    const imgInfo = await Taro.getImageInfo({ src: imageUrl })
+    const { width, height } = imgInfo
+    const targetRatio = 5 / 4
+    const currentRatio = width / height
 
-        // 比例接近 5:4 时直接返回原图
-        if (Math.abs(currentRatio - targetRatio) < 0.05) {
-          resolve(imageUrl)
-          return
-        }
+    // 比例接近 5:4 时直接返回原图
+    if (Math.abs(currentRatio - targetRatio) < 0.05) {
+      return imageUrl
+    }
 
-        // 使用 canvas 中心裁切
-        const canvasId = `_share_crop_${Date.now()}`
-        const ctx = Taro.createCanvasContext(canvasId)
+    // 无离屏画布 API（低版本基础库/H5 端）时回退原图，由微信默认居中截切
+    if (typeof Taro.createOffscreenCanvas !== 'function') {
+      return imageUrl
+    }
 
-        let cropW: number
-        let cropH: number
-        let dx = 0
-        let dy = 0
+    const canvasW = 500
+    const canvasH = Math.floor(canvasW / targetRatio)
+    const canvas = Taro.createOffscreenCanvas({ type: '2d', width: canvasW, height: canvasH })
+    // Taro 类型将 getContext('2d') 标为宽泛 RenderingContext，运行时为 2D 上下文
+    const ctx = canvas.getContext('2d') as unknown as CanvasRenderingContext2D
+    if (!ctx || typeof canvas.createImage !== 'function') {
+      return imageUrl
+    }
 
-        if (currentRatio > targetRatio) {
-          // 图太宽，按高度裁切宽度
-          cropH = height
-          cropW = Math.floor(height * targetRatio)
-          dx = Math.floor((width - cropW) / 2)
-        } else {
-          // 图太高，按宽度裁切高度
-          cropW = width
-          cropH = Math.floor(width / targetRatio)
-          dy = Math.floor((height - cropH) / 2)
-        }
+    let cropW: number
+    let cropH: number
+    let dx = 0
+    let dy = 0
 
-        const canvasW = 500
-        const canvasH = Math.floor(canvasW / targetRatio)
+    if (currentRatio > targetRatio) {
+      // 图太宽，按高度裁切宽度
+      cropH = height
+      cropW = Math.floor(height * targetRatio)
+      dx = Math.floor((width - cropW) / 2)
+    } else {
+      // 图太高，按宽度裁切高度
+      cropW = width
+      cropH = Math.floor(width / targetRatio)
+      dy = Math.floor((height - cropH) / 2)
+    }
 
-        ctx.drawImage(imageUrl, dx, dy, cropW, cropH, 0, 0, canvasW, canvasH)
-        ctx.draw(false, () => {
-          Taro.canvasToTempFilePath({
-            canvasId,
-            width: canvasW,
-            height: canvasH,
-            destWidth: 500,
-            destHeight: 400,
-            success: (res) => resolve(res.tempFilePath),
-            fail: () => resolve(imageUrl), // 裁切失败返回原图
-          })
-        })
-      },
-      fail: () => {
-        // 获取图片信息失败，返回原图让微信处理
-        resolve(imageUrl)
-      },
+    const img = canvas.createImage()
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve()
+      img.onerror = () => reject(new Error('share image load failed'))
+      img.src = imageUrl
     })
-  })
+
+    ctx.clearRect(0, 0, canvasW, canvasH)
+    // Taro 离屏画布 Image 非标准 HTMLImageElement，运行时可直接作为 drawImage 源
+    ctx.drawImage(img as unknown as CanvasImageSource, dx, dy, cropW, cropH, 0, 0, canvasW, canvasH)
+
+    const res = await Taro.canvasToTempFilePath({
+      // 离屏画布传 canvas 实例（Taro 类型将 canvas 字段标为组件 Canvas，此处能力等价）
+      canvas: canvas as unknown as Taro.Canvas,
+      width: canvasW,
+      height: canvasH,
+      destWidth: 500,
+      destHeight: 400,
+    })
+    return res.tempFilePath || imageUrl
+  } catch {
+    // 任一环节失败（取图信息/画布/导出）都回退原图让微信处理
+    return imageUrl
+  }
 }
 
 // ============ 主 composable ============

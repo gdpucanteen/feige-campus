@@ -15,9 +15,13 @@
     </view>
     <scroll-view scroll-y class="detail-scroll" @scrolltolower="loadMoreComments" @scroll="handleScroll">
       <view class="author-bar">
-        <image class="author-avatar" :src="content.headimgUrl || ''" mode="aspectFill" />
+        <!-- BUG-8兜底: 后端 Content 实体无 headimgUrl/nickName 字段（仅 userId），缺失时显示占位 -->
+        <image v-if="content.headimgUrl" class="author-avatar" :src="content.headimgUrl" mode="aspectFill" />
+        <view v-else class="author-avatar author-avatar--placeholder">
+          <text>{{ (content.nickName || t('匿'))[0] }}</text>
+        </view>
         <view class="author-info">
-          <text class="author-name">{{ content.nickName }}</text>
+          <text class="author-name">{{ content.nickName || t('匿名用户') }}</text>
           <text class="author-meta">{{ content.plateName }} · {{ content.place || t('未知') }}</text>
         </view>
         <text class="post-time">{{ content.createTime }}</text>
@@ -34,6 +38,8 @@
       </view>
       <text class="detail-title">{{ content.title }}</text>
       <view class="detail-content" :style="{ fontSize: fontSizePx }"><text>{{ content.contentText }}</text></view>
+      <!-- P0-1: 投票帖渲染投票面板（contentType=1 为投票帖） -->
+      <VotePanel v-if="content.contentType === 1" :content-id="contentId" />
       <view v-if="images.length" class="detail-images">
         <view v-for="(url, i) in images" :key="i" class="detail-image-wrap">
           <image class="detail-image" :src="url" mode="widthFix" lazy-load @tap="previewImage(images, url)" @longpress="saveImage(url)" />
@@ -49,28 +55,31 @@
       <view class="comment-section">
         <view class="comment-section__header">
           <text class="section-title">{{ t('评论') }} ({{ content?.commentNum ?? 0 }})</text>
-          <!-- AE1: 评论排序切换 -->
-          <view class="comment-sort">
-            <text
-              :class="['comment-sort__btn', { 'comment-sort__btn--active': commentSort === 'new' }]"
-              @tap="switchCommentSort('new')"
-            >{{ t('最新') }}</text>
-            <text class="comment-sort__sep">|</text>
-            <text
-              :class="['comment-sort__btn', { 'comment-sort__btn--active': commentSort === 'hot' }]"
-              @tap="switchCommentSort('hot')"
-            >{{ t('最热') }}</text>
-          </view>
+          <!-- BUG-17修复: 后端 GET /v1/comment/main/{contentId} 仅支持 page/pageSize，
+               无排序参数，"最新/最热"切换此前只是重复请求同一数据（假功能），在后端支持 sort 前移除该切换 -->
         </view>
         <view v-if="comments.length === 0" class="empty-comments"><text>{{ t('暂无评论，快来发表第一条吧~') }}</text></view>
         <view v-for="comment in comments" :key="comment.commentId" class="comment-item">
-          <image class="comment-avatar" :src="comment.headimgUrl || ''" mode="aspectFill" />
+          <!-- BUG-9兜底: 后端 Comment 实体无 headimgUrl/nickName 字段（仅 userId），缺失时显示占位 -->
+          <image v-if="comment.headimgUrl" class="comment-avatar" :src="comment.headimgUrl" mode="aspectFill" />
+          <view v-else class="comment-avatar comment-avatar--placeholder">
+            <text>{{ (comment.nickName || t('校'))[0] }}</text>
+          </view>
           <view class="comment-body">
             <view class="comment-header">
-              <text class="comment-author">{{ comment.nickName }}</text>
+              <text class="comment-author">{{ comment.nickName || t('校园用户') }}</text>
               <text v-if="getCommentLevel(comment)" class="comment-level">{{ getCommentLevel(comment) }}</text>
             </view>
             <text class="comment-text">{{ comment.commentText }}</text>
+            <!-- P1-1: 评论图片 -->
+            <image
+              v-if="comment.commentUrl"
+              class="comment-image"
+              :src="comment.commentUrl"
+              mode="widthFix"
+              lazy-load
+              @tap="previewCommentImage(comment)"
+            />
             <view class="comment-meta">
               <text class="comment-time">{{ comment.createTime }}</text>
               <text
@@ -119,13 +128,22 @@
         <text>{{ t('回复') }} {{ replyTo.nickName }}</text>
         <text class="bottom-bar__reply-cancel" @tap="cancelReply">×</text>
       </view>
+      <!-- P1-1: 待发送的评论图片预览 -->
+      <view v-if="pendingCommentImage" class="bottom-bar__img-preview">
+        <image :src="pendingCommentImage" class="bottom-bar__img-thumb" mode="aspectFill" />
+        <view class="bottom-bar__img-remove" @tap="pendingCommentImage = ''">×</view>
+      </view>
       <input
+        v-if="content.noComment !== 1"
         v-model="commentText"
         class="bottom-bar__input"
         :placeholder="replyTo ? t('回复') + ' ' + replyTo.nickName + '...' : t('写评论...')"
         :adjust-position="true"
         @confirm="handleSendComment"
       />
+      <view v-else class="bottom-bar__input bottom-bar__closed"><text>{{ t('该帖子已关闭评论') }}</text></view>
+      <!-- P1-1: 评论配图按钮 -->
+      <view v-if="content.noComment !== 1" class="bar-item" @tap="chooseCommentImage"><text>📷</text></view>
       <view class="bar-item" @tap="handleLike"><text>{{ liked ? '❤️' : '🤍' }} {{ content.upNum + likeDelta }}</text></view>
       <view class="bar-item"><text>💬 {{ content.commentNum }}</text></view>
       <view class="bar-item" @tap="handleCollect"><text>{{ collected ? '🔖' : '📑' }}</text></view>
@@ -158,6 +176,21 @@
 <text class="action-sheet__icon">{{ content.isSolved ? '↩️' : '✅' }}</text>
 <text>{{ content.isSolved ? t('取消已解决') : t('标记已解决') }}</text>
 </view>
+<!-- P0-8: 版主版务操作（仅板块版主可见） -->
+<template v-if="isModerator && content">
+  <view class="action-sheet__item" @tap="handleModerateTop">
+    <text class="action-sheet__icon">📌</text>
+    <text>{{ content.isTop ? t('取消置顶(版务)') : t('置顶(版务)') }}</text>
+  </view>
+  <view class="action-sheet__item" @tap="handleModerateSpecial">
+    <text class="action-sheet__icon">⭐</text>
+    <text>{{ content.isSpecial ? t('取消加精(版务)') : t('加精(版务)') }}</text>
+  </view>
+  <view class="action-sheet__item" @tap="handleModerateDelete">
+    <text class="action-sheet__icon">🗑️</text>
+    <text>{{ t('删帖(版务)') }}</text>
+  </view>
+</template>
         <view class="action-sheet__item action-sheet__item--cancel" @tap="showActionSheet = false">
           <text>{{ t('取消') }}</text>
         </view>
@@ -172,7 +205,8 @@ import Taro, { useLoad, usePullDownRefresh, useShareAppMessage, useShareTimeline
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import ShareButton from '@/components/ShareButton.vue'
 import Skeleton from '@/components/Skeleton.vue'
-import { contentApi, commentApi } from '@/services/api'
+import VotePanel from '@/components/VotePanel.vue'
+import { contentApi, commentApi, ossApi } from '@/services/api'
 import type { PageResult } from '@/services/api/core'
 import { useShareCenter } from '@/composables/useShareCenter'
 import { useShareCard } from '@/composables/useShareCard'
@@ -200,11 +234,17 @@ interface DetailContent {
   isLiked?: boolean
   isCollected?: boolean
   isSolved?: number
+  contentType?: number
+  noComment?: number
+  isTop?: number
+  isSpecial?: number
 }
 
 // 评论数据结构
 interface DetailComment {
   commentId: string
+  /** BUG-4修复: 后端 Comment 实体有 userId，回复时作为 replyUserId 上报 */
+  userId?: string
   headimgUrl?: string
   nickName?: string
   commentText: string
@@ -215,6 +255,7 @@ interface DetailComment {
   childCount?: number
   children?: DetailComment[]
   replyToName?: string
+  commentUrl?: string
   _expanded?: boolean
 }
 
@@ -227,24 +268,15 @@ const liked = ref(false)
 const likeDelta = ref(0) // Bug#31修复: 追踪相对于初始状态的点赞变化量，防止已点赞时重复计数
 const collected = ref(false)
 const commentsLoading = ref(false)
+// BUG-24修复: 评论请求序号守卫 — 下拉刷新(page=1)可打断在途的 loadMore(page>1)，
+// 过期响应直接丢弃，防止旧页数据追加导致评论重复
+let commentRequestId = 0
 const commentText = ref('')
 const sendingComment = ref(false)
 const replyTo = ref<DetailComment | null>(null)
 
 // V1: 更多操作弹层
 const showActionSheet = ref(false)
-
-// AE1: 评论排序
-const commentSort = ref<'new' | 'hot'>('new')
-const switchCommentSort = (sort: 'new' | 'hot') => {
-  if (commentSort.value === sort) return
-  commentSort.value = sort
-  // 重新加载评论
-  commentPage.value = 1
-  hasMoreComments.value = true
-  comments.value = []
-  loadComments()
-}
 
 // AE1: 展开/折叠子评论
 const toggleCommentExpand = (comment: DetailComment & { _expanded?: boolean }) => {
@@ -299,6 +331,50 @@ const handleToggleSolved = async () => {
   } catch {
     Taro.showToast({ title: t('操作失败'), icon: 'none' })
   }
+}
+
+// ============ P0-8: 版主版务操作 ============
+const isModerator = ref(false)
+const checkModerator = async () => {
+  if (!auth.isAuthenticated || !contentId.value) return
+  try {
+    isModerator.value = await contentApi.checkModerator(contentId.value)
+  } catch { isModerator.value = false }
+}
+
+const handleModerateTop = async () => {
+  showActionSheet.value = false
+  if (!content.value) return
+  const isTop = !content.value.isTop
+  try {
+    await contentApi.moderateToggleTop(contentId.value, isTop)
+    content.value.isTop = isTop ? 1 : 0
+    Taro.showToast({ title: isTop ? t('已置顶') : t('已取消置顶'), icon: 'none', duration: 800 })
+  } catch { Taro.showToast({ title: t('操作失败'), icon: 'none' }) }
+}
+
+const handleModerateSpecial = async () => {
+  showActionSheet.value = false
+  if (!content.value) return
+  const isSpecial = !content.value.isSpecial
+  try {
+    await contentApi.moderateToggleSpecial(contentId.value, isSpecial)
+    content.value.isSpecial = isSpecial ? 1 : 0
+    Taro.showToast({ title: isSpecial ? t('已加精') : t('已取消加精'), icon: 'none', duration: 800 })
+  } catch { Taro.showToast({ title: t('操作失败'), icon: 'none' }) }
+}
+
+const handleModerateDelete = async () => {
+  showActionSheet.value = false
+  try {
+    // BUG-5修复: showModal 在用户点"取消"时也会 resolve（confirm: false），
+    // 必须检查 confirm，否则点取消仍会删帖
+    const res = await Taro.showModal({ title: t('版主删帖'), content: t('确定删除该帖子吗？') })
+    if (!res.confirm) return
+    await contentApi.moderateDelete(contentId.value)
+    Taro.showToast({ title: t('已删除'), icon: 'success', duration: 800 })
+    setTimeout(() => Taro.navigateBack(), 800)
+  } catch { /* 失败 */ }
 }
 
 // 字体大小调节
@@ -366,6 +442,7 @@ useLoad((options) => {
 
 usePullDownRefresh(() => {
   // 修复: 下拉刷新应同时刷新帖子和评论
+  // BUG-24修复: 重置页码后直接发起评论请求（请求序号守卫会丢弃在途的旧 loadMore 响应）
   commentPage.value = 1
   Promise.all([loadData(), loadComments()]).finally(() => Taro.stopPullDownRefresh())
 })
@@ -386,6 +463,8 @@ const loadData = async () => {
     if (currentRequestId !== loadRequestId) return
     try { collected.value = await contentApi.checkCollect(contentId.value) } catch { collected.value = false }
     if (currentRequestId !== loadRequestId) return
+    // P0-8: 版主身份检查（静默，失败视为非版主）
+    checkModerator()
     await loadComments()
     if (currentRequestId !== loadRequestId) return
     // 加载相关推荐
@@ -396,17 +475,23 @@ const loadData = async () => {
 }
 
 const loadComments = async () => {
-  if (commentsLoading.value) return
+  // BUG-24修复: 不再因 commentsLoading 直接吞掉请求（否则下拉刷新会被在途 loadMore 阻塞），
+  // 改用请求序号：仅最新一次请求的结果生效
+  const currentRequestId = ++commentRequestId
   commentsLoading.value = true
   try {
     const res = await commentApi.getMain(contentId.value, commentPage.value, 20) as unknown as PageResult<DetailComment>
+    if (currentRequestId !== commentRequestId) return // 已有更新的请求，丢弃过期结果
     comments.value = commentPage.value === 1 ? (res?.list || []) : [...comments.value, ...(res?.list || [])]
     hasMoreComments.value = res?.hasMore
   } catch (e) {
+    if (currentRequestId !== commentRequestId) return
     // P1修复: 加载失败时回退页码，防止跳页丢数据
     if (commentPage.value > 1) commentPage.value--
     console.warn('加载评论失败', e)
-  } finally { commentsLoading.value = false }
+  } finally {
+    if (currentRequestId === commentRequestId) commentsLoading.value = false
+  }
 }
 
 const loadMoreComments = () => { if (hasMoreComments.value && !commentsLoading.value) { commentPage.value++; loadComments() } }
@@ -452,8 +537,21 @@ const saveImage = async (url: string) => {
   try {
     const res = await Taro.showActionSheet({ itemList: [t('保存图片')] })
     if (res.tapIndex === 0) {
-      await Taro.downloadFile({ url })
-      Taro.showToast({ title: t('已保存'), icon: 'success' })
+      // BUG-14修复: downloadFile 只下载到临时目录，必须再调用 saveImageToPhotosAlbum 才会写入相册
+      const dl = await Taro.downloadFile({ url })
+      try {
+        await Taro.saveImageToPhotosAlbum({ filePath: dl.tempFilePath })
+        Taro.showToast({ title: t('已保存'), icon: 'success' })
+      } catch (err) {
+        // 相册写入权限被拒时引导用户去设置页开启
+        const errMsg = String((err as { errMsg?: string })?.errMsg || '')
+        if (errMsg.includes('auth') || errMsg.includes('deny')) {
+          const setting = await Taro.showModal({ title: t('提示'), content: t('未授权保存到相册，请在设置中开启权限') })
+          if (setting.confirm) Taro.openSetting({})
+        } else {
+          Taro.showToast({ title: t('保存失败'), icon: 'none' })
+        }
+      }
     }
   } catch { /* 用户取消 */ }
 }
@@ -489,6 +587,37 @@ const handleReplyTo = (comment: DetailComment) => {
   replyTo.value = comment
 }
 
+// ============ P1-1: 评论配图 ============
+const pendingCommentImage = ref('')
+const choosingImage = ref(false)
+
+const chooseCommentImage = () => {
+  if (choosingImage.value) return
+  Taro.chooseImage({
+    count: 1,
+    sizeType: ['compressed'],
+    success: async (res) => {
+      const filePath = res.tempFilePaths?.[0]
+      if (!filePath) return
+      choosingImage.value = true
+      try {
+        pendingCommentImage.value = await ossApi.uploadImage(filePath, 'comment')
+      } catch {
+        Taro.showToast({ title: t('图片上传失败'), icon: 'none' })
+      } finally {
+        choosingImage.value = false
+      }
+    },
+  })
+}
+
+// 评论图片预览
+const previewCommentImage = (comment: DetailComment) => {
+  if (comment.commentUrl) {
+    Taro.previewImage({ urls: [comment.commentUrl], current: comment.commentUrl })
+  }
+}
+
 const cancelReply = () => { replyTo.value = null }
 
 // 加载子评论
@@ -509,11 +638,23 @@ const handleSendComment = async () => {
       contentId: contentId.value,
       commentText: commentText.value.trim(),
     }
+    // P1-1: 附带评论图片
+    if (pendingCommentImage.value) {
+      data.commentUrl = pendingCommentImage.value
+    }
+    // BUG-4修复: 后端 CommentPublishDTO 的字段为 replyCommentId/isReply/isMain/replyNickName/replyUserId，
+    // 此前发的 parentId 是 DTO 上不存在的字段被 Jackson 忽略，回复被当成一级主评论入库，
+    // 导致 /v1/comment/child/{commentId} 查不到、回复功能整体失效
     if (replyTo.value) {
-      data.parentId = replyTo.value.commentId
+      data.replyCommentId = replyTo.value.commentId
+      data.isReply = 1
+      data.isMain = 0
+      data.replyNickName = replyTo.value.nickName || ''
+      data.replyUserId = replyTo.value.userId || ''
     }
     await commentApi.publish(data)
     commentText.value = ''
+    pendingCommentImage.value = ''
     replyTo.value = null
     Taro.showToast({ title: t('评论成功'), icon: 'none', duration: 800 })
     // 刷新评论列表
@@ -567,6 +708,11 @@ useShareTimeline(() => ({
 .detail-scroll { height: calc(100vh - 180rpx); }
 .author-bar { display: flex; align-items: center; padding: 24rpx; }
 .author-avatar { width: 72rpx; height: 72rpx; border-radius: 50%; }
+.author-avatar--placeholder {
+  background: #4f46e5; color: #fff;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 28rpx; font-weight: 600;
+}
 .author-info { flex: 1; margin-left: 16rpx; display: flex; flex-direction: column; }
 .author-name { font-size: 28rpx; font-weight: 600; }
 .author-meta { font-size: 22rpx; color: #999; }
@@ -592,11 +738,25 @@ useShareTimeline(() => ({
 .empty-comments { text-align: center; padding: 48rpx; color: #ccc; font-size: 26rpx; }
 .comment-item { display: flex; padding: 16rpx 0; border-bottom: 1rpx solid #f5f5f5; }
 .comment-avatar { width: 56rpx; height: 56rpx; border-radius: 50%; }
+.comment-avatar--placeholder {
+  background: #4f46e5; color: #fff;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 24rpx; font-weight: 600; flex-shrink: 0;
+}
 .comment-body { flex: 1; margin-left: 16rpx; }
 .comment-header { display: flex; align-items: center; gap: 8rpx; }
 .comment-author { font-size: 24rpx; font-weight: 600; }
 .comment-level { font-size: 20rpx; }
 .comment-text { display: block; font-size: 26rpx; color: #333; margin: 8rpx 0; }
+.comment-image { width: 240rpx; border-radius: 12rpx; margin-top: 8rpx; }
+.bottom-bar__img-preview { position: relative; display: inline-flex; margin-right: 8rpx; }
+.bottom-bar__img-thumb { width: 64rpx; height: 64rpx; border-radius: 8rpx; }
+.bottom-bar__img-remove {
+  position: absolute; top: -10rpx; right: -10rpx;
+  width: 32rpx; height: 32rpx; border-radius: 50%;
+  background: rgba(0,0,0,0.6); color: #fff;
+  display: flex; align-items: center; justify-content: center; font-size: 22rpx;
+}
 .comment-meta { display: flex; gap: 24rpx; font-size: 22rpx; color: #999; }
 .comment-action { padding: 4rpx 8rpx; border-radius: 8rpx; }
 .comment-action--liked { color: #ef4444; }
@@ -611,6 +771,7 @@ useShareTimeline(() => ({
 .bottom-bar__reply-hint { position: absolute; top: -56rpx; left: 0; right: 0; height: 56rpx; background: #f5f5f5; display: flex; align-items: center; justify-content: space-between; padding: 0 24rpx; font-size: 24rpx; color: #666; }
 .bottom-bar__reply-cancel { font-size: 36rpx; color: #999; padding: 0 12rpx; }
 .bottom-bar__input { flex: 1; height: 64rpx; background: #f5f5f5; border-radius: 32rpx; padding: 0 24rpx; font-size: 26rpx; }
+.bottom-bar__closed { display: flex; align-items: center; justify-content: center; color: #999; font-size: 24rpx; }
 .bar-item { display: flex; align-items: center; justify-content: center; font-size: 26rpx; color: #666; min-width: 80rpx; }
 .related-section { padding: 24rpx; background: #f9f9f9; }
 .related-title { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }

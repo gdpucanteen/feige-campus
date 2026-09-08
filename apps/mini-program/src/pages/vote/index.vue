@@ -99,6 +99,9 @@ const removeOption = (index: number) => voteOptions.splice(index, 1)
 const handleSubmit = async () => {
   if (!auth.isAuthenticated) { Taro.showToast({ title: t('请先登录'), icon: 'none' }); return }
   if (!canProceed.value) { Taro.showToast({ title: t('请完善投票信息'), icon: 'none' }); return }
+  // BUG-12修复: 后端 ContentPublishDTO 的 contentText 为 @NotBlank（"内容不能为空"），
+  // 投票补充内容留空提交会被后端 400 拒绝（且此时帖子尚未创建，两步流程第一步即失败）
+  if (!contentText.value.trim()) { Taro.showToast({ title: t('请填写投票补充内容'), icon: 'none' }); return }
 
   submitting.value = true
   try {

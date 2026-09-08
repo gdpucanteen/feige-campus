@@ -8,17 +8,19 @@
     </view>
     <!-- 列表 -->
     <scroll-view scroll-y class="rating-object-page__scroll" @scrolltolower="loadMore">
-      <view v-for="obj in list" :key="obj.objectId" class="rating-object-page__card"
-        @tap="goDetail(obj.objectId)">
+      <!-- BUG-11修复: 字段对齐 RatingObject 实体（id/objectImage/averageScore/ratingCount），
+           原先 objectId/avgScore/scoreCount/avatar 恒 undefined，点击进详情必然失败 -->
+      <view v-for="obj in list" :key="obj.id" class="rating-object-page__card"
+        @tap="goDetail(obj.id)">
         <view class="rating-object-page__avatar">
-          <image v-if="obj.avatar" :src="obj.avatar" mode="aspectFill" class="rating-object-page__avatar-img" />
+          <image v-if="obj.objectImage" :src="obj.objectImage" mode="aspectFill" class="rating-object-page__avatar-img" />
           <text v-else style="font-size: 40rpx">{{ obj.objectName?.[0] || '?' }}</text>
         </view>
         <view class="rating-object-page__info">
           <text class="rating-object-page__name">{{ obj.objectName }}</text>
           <view class="rating-object-page__meta">
-            <text class="rating-object-page__score">⭐ {{ obj.avgScore != null ? Number(obj.avgScore).toFixed(1) : t('暂无') }}</text>
-            <text class="rating-object-page__count">{{ obj.scoreCount || 0 }} 人评分</text>
+            <text class="rating-object-page__score">⭐ {{ obj.averageScore != null ? Number(obj.averageScore).toFixed(1) : t('暂无') }}</text>
+            <text class="rating-object-page__count">{{ obj.ratingCount || 0 }} {{ t('人评分') }}</text>
           </view>
         </view>
         <text class="rating-object-page__arrow">›</text>
@@ -39,12 +41,13 @@ import { ratingApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
+/** 对齐后端 RatingObject 实体字段 */
 interface RatingObjectItem {
-  objectId: number
+  id: number
   objectName: string
-  avatar?: string
-  avgScore?: number
-  scoreCount?: number
+  objectImage?: string
+  averageScore?: number
+  ratingCount?: number
 }
 
 function normalizeObjectList(response: unknown): RatingObjectItem[] {
@@ -85,7 +88,7 @@ const loadData = async () => {
 
 const search = () => loadData()
 const loadMore = () => { /* 数据一次性加载，无需分页 */ }
-const goDetail = (objectId: number) => {
+const goDetail = (objectId: number | string) => {
   Taro.navigateTo({ url: `/package_rating/pages/object-detail/index?objectId=${objectId}` })
 }
 </script>

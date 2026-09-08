@@ -22,9 +22,9 @@
 
       <view v-for="course in courseList" :key="course.id" class="reviews-page__card" @tap="goDetail(course)">
         <view class="reviews-page__card-info">
-          <text class="reviews-page__card-name">《{{ course.name }}》</text>
-          <text class="reviews-page__card-teacher">{{ t('任课老师') }}：{{ course.teacher }}</text>
-          <text v-if="course.commentNum > 0" class="reviews-page__card-count">{{ course.commentNum }}{{ t('条评价') }}</text>
+          <text class="reviews-page__card-name">《{{ course.objectName }}》</text>
+          <text v-if="course.description" class="reviews-page__card-teacher">{{ course.description }}</text>
+          <text v-if="(course.ratingCount || 0) > 0" class="reviews-page__card-count">{{ course.ratingCount }}{{ t('条评价') }}{{ course.averageScore != null ? ' · ' + course.averageScore + t('分') : '' }}</text>
           <text v-else class="reviews-page__card-count-empty">{{ t('暂无评价') }}</text>
         </view>
         <view class="reviews-page__card-btn">{{ t('查看/写评价') }}</view>
@@ -45,7 +45,7 @@
 import { ref } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { ratingApi } from '@/services/api'
+import { ratingApi, request } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
@@ -58,14 +58,19 @@ const searchText = ref('')
 const currentSearchItem = ref(0)
 const courseList = ref<CourseRatingItem[]>([])
 
+/** 对齐后端 RatingObject 实体字段 */
 interface CourseRatingItem {
-  id?: string | number
-  objectId?: string | number
-  name: string
-  teacher?: string
-  avgScore?: number
-  count?: number
-  commentNum: number
+  id: string | number
+  objectName: string
+  description?: string
+  objectImage?: string
+  averageScore?: number
+  ratingCount?: number
+}
+
+interface ObjectListResult {
+  list: CourseRatingItem[]
+  total: number
 }
 
 const searchItems = [
@@ -75,22 +80,35 @@ const searchItems = [
 
 useLoad(() => { loadData() })
 
+const PAGE_SIZE = 20
+
 const loadData = async (isLoadMore = false) => {
   if (loading.value) return
   if (!isLoadMore) { page.value = 1; loading.value = true }
   try {
-    const res = await ratingApi.objectList({
-      schoolId: auth.schoolId,
-      keyword: searchText.value || undefined,
-      searchType: searchItems[currentSearchItem.value]?.value,
-    }) as CourseRatingItem[] | { list?: CourseRatingItem[] }
-    const items: CourseRatingItem[] = Array.isArray(res) ? res : (res?.list || [])
-    if (isLoadMore) {
-      courseList.value = [...courseList.value, ...items]
+    const keyword = searchText.value || undefined
+    // BUG-7修复: 后端 /v1/rating/object/list 仅按 objectName 模糊匹配，
+    // "按老师名"搜索改用 /v1/rating/search（searchByCourseOrTeacher，含 description 匹配）
+    if (keyword && searchItems[currentSearchItem.value]?.value === 'teacher') {
+      const list = await request<CourseRatingItem[]>({
+        url: '/v1/rating/search',
+        params: { keyword, schoolId: auth.schoolId },
+      })
+      const items = Array.isArray(list) ? list : []
+      courseList.value = isLoadMore ? [...courseList.value, ...items] : items
+      hasMore.value = false // 该端点为一次性返回前100条，无分页
     } else {
-      courseList.value = items
+      // BUG-7修复: 传 page/pageSize 走服务端分页（原实现每次追加同一份全量列表）
+      const res = await ratingApi.objectList({
+        schoolId: auth.schoolId,
+        keyword,
+        page: page.value,
+        pageSize: PAGE_SIZE,
+      }) as unknown as ObjectListResult
+      const items: CourseRatingItem[] = res?.list || []
+      courseList.value = isLoadMore ? [...courseList.value, ...items] : items
+      hasMore.value = courseList.value.length < (res?.total ?? 0)
     }
-    hasMore.value = items.length >= 20
   } catch (e: unknown) {
     Taro.showToast({ title: (e as Error)?.message || t('加载失败'), icon: 'none' })
   } finally {
@@ -103,7 +121,7 @@ const onSearchTypeChange = (i: number) => { currentSearchItem.value = i; loadDat
 const loadMore = () => { if (hasMore.value && !loading.value) { page.value++; loadData(true) } }
 
 const goDetail = (course: CourseRatingItem) => {
-  Taro.navigateTo({ url: `/package_schedule/pages/review-detail/index?id=${course.objectId || course.id}&name=${encodeURIComponent(course.name)}&teacher=${encodeURIComponent(course.teacher || '')}` })
+  Taro.navigateTo({ url: `/package_schedule/pages/review-detail/index?id=${course.id}&name=${encodeURIComponent(course.objectName)}` })
 }
 
 const goAdd = () => {

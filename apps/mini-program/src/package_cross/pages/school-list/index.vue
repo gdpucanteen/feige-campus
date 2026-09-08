@@ -67,7 +67,9 @@ const loadSchools = async () => {
 const search = async () => {
   if (!keyword.value) { loadSchools(); return }
   try {
-    const res = await contentApi.searchSchool(auth.schoolId.toString(), keyword.value)
+    // BUG-13修复: 后端 searchSchool(appId, keyword) 的 appId 是微信 AppID 字符串（eq School::getAppId），
+    // 传学校数字 ID 永远匹配不到 → 搜索恒为空；与 change-school 页一致传空串由后端全量检索
+    const res = await contentApi.searchSchool('', keyword.value)
     list.value = (res || []) as SchoolItem[]
   } catch { Taro.showToast({ title: t('搜索失败'), icon: 'none' }) }
 }

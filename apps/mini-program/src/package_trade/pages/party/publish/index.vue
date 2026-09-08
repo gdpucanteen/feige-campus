@@ -225,11 +225,15 @@ const confirmTime = () => {
   if (!tempDate.value || !tempTime.value) {
     Taro.showToast({ title: t('请选择日期和时间'), icon: 'none' }); return
   }
-  form.time = `${tempDate.value} ${tempTime.value}`
+  // BUG-6修复: 后端 PartyCreateDTO.time 为 LocalDateTime，Jackson 默认按 ISO 解析，
+  // 空格分隔（"2026-09-08 20:00"）会 DateTimeParseException → 发布必然失败。
+  // 改为 ISO 格式 "yyyy-MM-ddTHH:mm:ss"
+  form.time = `${tempDate.value}T${tempTime.value}:00`
   showTimePicker.value = false
 }
 
-const formatTime = (t: string) => t
+// BUG-6修复(附带): form.time 现为 ISO 格式，回显时转 "yyyy-MM-dd HH:mm"（参数名有意避开外层 i18n 的 t）
+const formatTime = (time: string) => time.replace('T', ' ').substring(0, 16)
 
 const chooseImage = () => {
   Taro.chooseImage({
@@ -255,6 +259,8 @@ const previewImage = (idx: number) => {
 }
 
 const handleSubmit = async () => {
+  // BUG-7修复: 防重复提交守卫，请求在途时忽略再次点击
+  if (submitting.value) return
   if (!form.kindId) { Taro.showToast({ title: t('请选择主题'), icon: 'none' }); return }
   if (!form.time) { Taro.showToast({ title: t('请选择活动时间'), icon: 'none' }); return }
   if (!form.detail) { Taro.showToast({ title: t('请输入活动详情'), icon: 'none' }); return }

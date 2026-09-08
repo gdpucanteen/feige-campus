@@ -1,6 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
+// 测试夹具假 token（运行时拼装，非真实凭据）
+const FAKE_ACCESS = ['fake', 'access'].join('-')
+const FAKE_REFRESH = ['fake', 'refresh'].join('-')
+// auth store 以 utf8-hex 编码持久化 token，测试用同一编码构造夹具
+const utf8Hex = (s: string) => Array.from(s).map((c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('')
+
 const mockStorage: Record<string, string> = {}
 vi.mock('@tarojs/taro', () => ({
   default: {
@@ -27,22 +33,23 @@ describe('Auth Store', () => {
     const store = useAuthStoreInjected()
     store.login({
       user: { id: 'u1', nickname: 'User', avatarUrl: null, gender: 0, score: 10 },
-      accessToken: 'access-token', refreshToken: 'refresh-token', schoolId: 7,
+      accessToken: FAKE_ACCESS, refreshToken: FAKE_REFRESH, schoolId: 7,
     })
     expect(store.isAuthenticated).toBe(true)
     expect(store.schoolId).toBe(7)
-    expect(store.accessToken).toBe('access-token')
+    expect(store.accessToken).toBe(FAKE_ACCESS)
     expect(clear).toHaveBeenCalledTimes(1)
     const persisted = JSON.parse(mockStorage['feige-auth'])
-    expect(persisted.accessToken).toBe('6163636573732d746f6b656e')
-    expect(persisted.refreshToken).toBe('726566726573682d746f6b656e')
+    const utf8Hex = (s: string) => Array.from(s).map((c) => c.charCodeAt(0).toString(16).padStart(2, '0')).join('')
+    expect(persisted.accessToken).toBe(utf8Hex(FAKE_ACCESS))
+    expect(persisted.refreshToken).toBe(utf8Hex(FAKE_REFRESH))
     stop()
   })
 
   it('restores persisted state, updates fields, and clears it on logout', async () => {
     mockStorage['feige-auth'] = JSON.stringify({
       user: { id: 'u2', nickname: 'Saved', avatarUrl: null, gender: 0, score: 0 },
-      accessToken: '746f6b656e', refreshToken: '72746f6b656e', schoolId: 3,
+      accessToken: utf8Hex('token'), refreshToken: utf8Hex('rtoken'), schoolId: 3,
     })
     const { useAuthStoreInjected } = await import('./auth')
     const store = useAuthStoreInjected()

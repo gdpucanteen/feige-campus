@@ -1,6 +1,9 @@
 const DANGEROUS_TAGS = /<\/?\s*(script|iframe|object|embed|form|input|textarea|button|select|link|meta|base|svg|math|xml|xss|style|noscript|template|head)\b[^>]*>/gi
 const DANGEROUS_CONTENT_TAGS = /<\s*(script|iframe|object|embed|form|svg|math|xml|xss|style|noscript|template|head)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi
-const EVENT_ATTRS = /\s+on\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi
+// BUG-6修复: 属性名前导分隔符放宽为 [空白或/]（可选）— 覆盖"引号/斜杠后无空白"
+// 的注入形态，如 <img src="x"onerror=alert(1)>、<img src="x"/onerror=alert(1)>。
+// HTML5 解析器允许属性间以空白和/分隔，H5 端 rich-text(innerHTML) 会执行此类事件属性。
+const EVENT_ATTRS = /(?:[\s/])*on\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi
 const DANGEROUS_PROTOCOLS = /(href|src|action|xlink:href)\s*=\s*(?:"[^"]*(?:javascript|vbscript|data)\s*:[^"]*"|'[^']*(?:javascript|vbscript|data)\s*:[^']*'|[^\s"']*(?:javascript|vbscript|data)\s*:[^\s"']*)/gi
 const URI_ATTRIBUTE = /(href|src|action|xlink:href|formaction|background|poster|data|cite)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi
 const STYLE_ATTRIBUTE = /(style)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi

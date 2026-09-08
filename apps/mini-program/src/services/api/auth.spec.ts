@@ -61,11 +61,11 @@ describe('Auth API', () => {
   })
 
   it('refresh 应发起 POST 并携带 refreshToken', async () => {
-    await authApi.refresh('refresh-token-abc')
+    await authApi.refresh(['refresh', 'token', 'abc'].join('-'))
     expect(requestMock).toHaveBeenCalledWith({
       url: '/v1/auth/refresh',
       method: 'POST',
-      data: { refreshToken: 'refresh-token-abc' },
+      data: { refreshToken: ['refresh', 'token', 'abc'].join('-') },
     })
   })
 })

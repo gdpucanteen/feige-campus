@@ -87,7 +87,7 @@ import { ref, reactive, onMounted, watch } from 'vue'
 import Taro from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { scoreApi, paymentApi, aiApi } from '@/services/api'
-import type { WxPayParams } from '@/services/api'
+import type { UnifiedPayResult } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
@@ -125,41 +125,73 @@ onMounted(async () => {
 
 const loadBalance = async () => {
   try {
-    const balance = await scoreApi.balance()
-    tokenBalance.value = typeof balance === 'number' ? balance : 0
+    // BUG-1修复: 余额展示用 AI 资源点（/v1/ai/token → { balance }），
+    // 原先用 scoreApi.balance()（积分数）与充值承诺的资源点完全无关
+    const res = await aiApi.getToken()
+    tokenBalance.value = typeof res?.balance === 'number' ? res.balance : 0
   } catch (e) { console.warn('加载余额失败', e) }
 }
 
 const selectItem = (index: number) => { selectedIndex.value = index }
+
+/** 后端 CreatePaymentRequest.appId 为 @NotBlank，取真实微信 AppID */
+const getWechatAppId = (): string => {
+  try {
+    const info = Taro.getAccountInfoSync?.()
+    return info?.miniProgram?.appId || ''
+  } catch { return '' }
+}
+
+/** 轮询支付状态 — 后端 PayRecord.payState: 0=待支付, 1=已支付(PAID) */
+const waitPaid = async (orderNum: string, maxTries = 10): Promise<boolean> => {
+  for (let i = 0; i < maxTries; i++) {
+    try {
+      const rec = await paymentApi.queryStatus(orderNum) as unknown as { payState?: number }
+      if (rec?.payState === 1) return true
+      if (rec && (rec.payState === 3 || rec.payState === 4)) return false
+    } catch (e) { console.warn('查询支付状态失败', e) }
+    await new Promise((r) => setTimeout(r, 1500))
+  }
+  return false
+}
 
 const handleRecharge = async () => {
   if (!auth.isAuthenticated) { Taro.showToast({ title: t('请先登录'), icon: 'none' }); return }
   const item = rechargeList[selectedIndex.value]
   loading.value = true
   try {
+    // BUG-1修复: 资源点充值走 ai_token 业务类型（后端路由到微信虚拟支付合规通道），
+    // 支付成功后资源点由后端支付回调履约入账。
+    // 原 bizType=RECHARGE 的履约是给钱包余额按元入账（与资源点无关），
+    // 且原前端补账接口 aiApi.rechargeToken 为 ADMIN 专属（对普通用户 100% 403），已删除。
     const payResult = await paymentApi.create({
-      appId: '',
-      bizType: 'RECHARGE',
+      appId: getWechatAppId(),
+      bizType: 'AI_TOKEN',
       amount: item.payNum,
       description: t('充值') + item.coinNum + t('资源点'),
-    }) as WxPayParams
+    }) as UnifiedPayResult
 
-    // 调用微信支付
-    if (payResult?.timeStamp && payResult?.nonceStr && payResult?.paySign && payResult?.pkg) {
-      await Taro.requestPayment({
-        timeStamp: payResult.timeStamp,
-        nonceStr: payResult.nonceStr,
-        package: payResult.pkg,
-        signType: (payResult.signType || 'RSA') as 'RSA' | 'HMAC-SHA256' | 'MD5',
-        paySign: payResult.paySign,
-      })
-      // 充值token — 使用后端生成的订单号
-      await aiApi.rechargeToken(item.coinNum, payResult.payNumber)
-      Taro.showToast({ title: t('充值成功'), icon: 'success' })
-      await loadBalance()
-    } else {
+    if (!(payResult?.timeStamp && payResult?.nonceStr && payResult?.paySign && payResult?.pkg)) {
       Taro.showToast({ title: t('支付参数异常'), icon: 'none' })
+      return
     }
+
+    await Taro.requestPayment({
+      timeStamp: payResult.timeStamp,
+      nonceStr: payResult.nonceStr,
+      package: payResult.pkg,
+      signType: (payResult.signType || 'RSA') as 'RSA' | 'HMAC-SHA256' | 'MD5',
+      paySign: payResult.paySign,
+    })
+
+    // 以服务端订单状态为准确认到账，避免回调延迟导致假成功
+    const paid = await waitPaid(payResult.payNumber)
+    if (paid) {
+      Taro.showToast({ title: t('充值成功'), icon: 'success' })
+    } else {
+      Taro.showToast({ title: t('支付处理中，资源点到账可能有延迟'), icon: 'none', duration: 2500 })
+    }
+    await loadBalance()
   } catch (e: unknown) {
     const err = e as { errMsg?: string; message?: string }
     if (err?.errMsg?.includes('cancel')) {

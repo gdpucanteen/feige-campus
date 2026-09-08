@@ -40,7 +40,7 @@ describe('PostCard', () => {
       contentText: '这是帖子正文内容',
       upNum: 10,
       commentNum: 5,
-      isLiked: false,
+      liked: false,
     }
 
     expect(content.title).toBe('测试帖子标题')
@@ -62,17 +62,24 @@ describe('PostCard', () => {
     expect(formatNum(25600)).toBe('2.6w')
   })
 
-  it('图片URL格式化: OSS图片应添加缩略图参数', () => {
+  it('图片URL格式化: OSS图片应添加缩略图参数（BUG-27: 精确域名匹配+已有query用&追加）', () => {
     const formatImageUrl = (url: string): string => {
       if (!url) return ''
-      if (url.includes('aliyuncs.com') || url.includes('oss')) {
-        return `${url}?x-oss-process=image/resize,w_300,h_300/quality,q_80/format,webp`
-      }
-      return url
+      const hostMatch = url.match(/^https?:\/\/([^/?#]+)/i)
+      if (!hostMatch) return url
+      const host = hostMatch[1].toLowerCase()
+      const isOssHost = host === 'aliyuncs.com' || host.endsWith('.aliyuncs.com')
+      if (!isOssHost) return url
+      const sep = url.includes('?') ? '&' : '?'
+      return `${url}${sep}x-oss-process=image/resize,w_300,h_300/quality,q_80/format,webp`
     }
     const ossUrl = 'https://bucket.oss-cn-hangzhou.aliyuncs.com/image.jpg'
     expect(formatImageUrl(ossUrl)).toContain('x-oss-process')
     expect(formatImageUrl('https://example.com/image.jpg')).toBe('https://example.com/image.jpg')
+    // 含 oss 子串但非 aliyuncs 域名不应追加参数
+    expect(formatImageUrl('https://cross.example.com/image.jpg')).toBe('https://cross.example.com/image.jpg')
+    // 已带 query 的 OSS URL 应用 & 追加，不破坏签名参数
+    expect(formatImageUrl('https://bucket.oss-cn-hangzhou.aliyuncs.com/image.jpg?Signature=abc')).toContain('&x-oss-process')
     expect(formatImageUrl('')).toBe('')
   })
 

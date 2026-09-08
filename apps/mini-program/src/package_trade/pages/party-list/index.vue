@@ -3,11 +3,12 @@
     <CustomNavBar :title="t('组局')" show-back />
     <scroll-view scroll-y class="party-scroll" @scrolltolower="loadMore">
       <view v-for="item in list" :key="item.id" class="party-card" @tap="goDetail(item.id)">
-        <text class="party-card__title">{{ item.partyTitle || item.title }}</text>
-        <text class="party-card__content">{{ item.partyContent || item.content }}</text>
+        <!-- BUG-5修复: 字段对齐后端 Party 实体 title/detail/address/numJoin/num -->
+        <text class="party-card__title">{{ item.title }}</text>
+        <text class="party-card__content">{{ item.detail }}</text>
         <view class="party-card__footer">
-          <text>📍 {{ item.partyPlace || item.place || t('未知') }}</text>
-          <text>👥 {{ item.joinNum || 0 }}/{{ item.maxNum || '∞' }}</text>
+          <text>📍 {{ item.address || t('未知') }}</text>
+          <text>👥 {{ item.numJoin || 0 }}/{{ item.num || '∞' }}</text>
         </view>
       </view>
       <view v-if="list.length === 0" class="party-empty"><text>{{ t('暂无组局') }}</text></view>
@@ -26,16 +27,14 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 const auth = useAuthStore()
 
+// BUG-5修复: 本地类型对齐后端 Party 实体字段
 interface PartyItem {
   id: string
-  partyTitle?: string
   title?: string
-  partyContent?: string
-  content?: string
-  partyPlace?: string
-  place?: string
-  joinNum?: number
-  maxNum?: number | string
+  detail?: string
+  address?: string
+  numJoin?: number
+  num?: number
 }
 
 const list = ref<PartyItem[]>([])

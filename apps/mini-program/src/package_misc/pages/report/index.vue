@@ -98,21 +98,29 @@ const removeImage = (idx: number) => { images.value.splice(idx, 1) }
 
 const handleSubmit = async () => {
   if (!description.value.trim()) { Taro.showToast({ title: t('请填写举报描述'), icon: 'none' }); return }
+  if (!targetId.value) { Taro.showToast({ title: t('缺少举报目标'), icon: 'none' }); return }
   submitting.value = true
   try {
-    await informApi.submit({
+    // BUG-19修复: 对齐后端 InformSubmitDTO（contentId/targetId/targetText/informInfo/informUrl/isContent）。
+    // 原先发 type/description/images/schoolId 全部被丢弃，informInfo 缺失触发 @Valid 400 → 举报 100% 失败。
+    // 后端无举报类型枚举字段，类型并入 informInfo 描述。
+    const typeLabel = reportTypes.find((r) => r.value === selectedType.value)?.label
+    // 注: services 层 InformSubmitParams 类型未同步后端 DTO，此处按后端真实字段提交并断言
+    const payload = {
+      contentId: router.params.contentId || undefined,
       targetId: targetId.value,
-      type: selectedType.value,
-      description: description.value,
-      images: images.value.join(','),
-      schoolId: auth.schoolId,
-    })
+      targetText: (router.params.targetText ? (() => { try { return decodeURIComponent(router.params.targetText) } catch { return router.params.targetText } })() : ''),
+      informInfo: typeLabel ? `【${typeLabel}】${description.value.trim()}` : description.value.trim(),
+      informUrl: images.value.join(','),
+      isContent: router.params.contentId ? 1 : 0,
+    }
+    await informApi.submit(payload as unknown as Parameters<typeof informApi.submit>[0])
     Taro.showModal({
       title: t('举报成功'), content: t('我们将在24小时内处理你的举报，感谢你的贡献！'),
       showCancel: false,
       success: () => Taro.navigateBack()
     })
-  } catch { Taro.showToast({ title: t('提交失败'), icon: 'none' }) }
+  } catch (e) { Taro.showToast({ title: e instanceof Error ? e.message : t('提交失败'), icon: 'none' }) }
   finally { submitting.value = false }
 }
 </script>

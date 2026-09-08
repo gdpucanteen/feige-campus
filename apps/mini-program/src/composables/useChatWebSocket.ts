@@ -71,6 +71,9 @@ export function useChatWebSocket(
   let reconnectAttempts = 0
   let manualClose = false
   let hasConnectedOnce = false
+  // BUG-4修复: 连接代际计数 — disconnect 或新一轮 connect 会使进行中的握手过期，
+  // 防止 disconnect 与 await Taro.connectSocket 竞态产生"关闭不了的幽灵连接"
+  let connectGen = 0
 
   /** 发送心跳 */
   const sendHeartbeat = () => {
@@ -132,11 +135,15 @@ export function useChatWebSocket(
       return
     }
 
+    const gen = ++connectGen
+    // BUG-4修复: 主动发起新连接即重置手动关闭标记（如页面重新 show 的 wsConnect），
+    // 避免 disconnect 遗留的 manualClose 误杀新一轮握手
+    manualClose = false
     const wsUrl = httpToWsUrl(BASE_URL, '/ws/chat')
     connectionState.value = 'connecting'
 
     try {
-      socketTask = await Taro.connectSocket({
+      const task = await Taro.connectSocket({
         url: wsUrl,
         header: {
           Authorization: `Bearer ${token}`,
@@ -145,15 +152,28 @@ export function useChatWebSocket(
           // 连接创建成功，等待 onOpen
         },
         fail: () => {
-          handleDisconnect()
+          // BUG-4修复: 过期代际的失败回调不得驱动重连（可能已有新连接在途）
+          if (gen === connectGen && !manualClose) handleDisconnect()
         },
       })
 
-      if (socketTask) {
+      // BUG-4修复: 握手期间若发生 disconnect 或新一轮 connect，本次握手已过期，
+      // 直接关闭丢弃，避免建立页面已不需要的幽灵连接
+      if (gen !== connectGen || manualClose) {
+        try { task?.close({}) } catch { /* 忽略关闭错误 */ }
+        return
+      }
+
+      if (task) {
+        socketTask = task
         socketTask.onOpen(() => {
+          // BUG-4修复: onOpen 异步回调触发时可能已 disconnect / 过期，校验后再接管
+          if (gen !== connectGen || manualClose) {
+            try { socketTask?.close({}) } catch { /* 忽略关闭错误 */ }
+            return
+          }
           connectionState.value = 'connected'
           reconnectAttempts = 0
-          manualClose = false
           startHeartbeat()
 
           // 如果是重连（之前已连过一次），通知拉取离线消息
@@ -177,20 +197,26 @@ export function useChatWebSocket(
         })
 
         socketTask.onClose(() => {
+          // BUG-4修复: 过期连接（已被 disconnect/重连取代）的关闭事件不驱动重连
+          if (gen !== connectGen || manualClose) return
           handleDisconnect()
         })
 
         socketTask.onError(() => {
+          if (gen !== connectGen || manualClose) return
           handleDisconnect()
         })
       }
     } catch {
-      handleDisconnect()
+      // BUG-4修复: 过期代际的握手异常不得触发重连
+      if (gen === connectGen && !manualClose) handleDisconnect()
     }
   }
 
   /** 主动关闭连接 */
   const disconnect = () => {
+    // BUG-4修复: 递增代际使进行中的 connectSocket 握手过期，握手完成后会被主动关闭
+    connectGen++
     manualClose = true
     stopHeartbeat()
     if (reconnectTimer) {

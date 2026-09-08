@@ -64,6 +64,7 @@ import Taro from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { eduSystemApi, type CaptchaResult } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { rsaEncrypt } from '@/utils/rsa'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -106,9 +107,13 @@ const handleLogin = async () => {
   loginLoading.value = true
   Taro.showLoading({ title: t('正在导入课表...'), mask: true })
   try {
+    // BUG-3修复: 后端 /v1/edu-system/login-import 对密码无条件执行 RSA 解密，
+    // 明文提交必然返回"密码解密失败"。先取公钥再 RSA 加密后提交
+    // （小程序端走 jsencrypt PKCS#1 真实加密，后端双格式解密兼容）。
+    const encryptedPassword = await rsaEncrypt(loginForm.password)
     const courses = await eduSystemApi.loginImport({
       username: loginForm.username,
-      password: loginForm.password,
+      password: encryptedPassword,
       captcha: loginForm.captcha || undefined,
       sessionId: captcha.sessionId,
     })

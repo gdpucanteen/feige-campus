@@ -179,7 +179,8 @@
               class="user-home__plate"
               @tap="goPlate(plate.plateId)"
             >
-              <text class="user-home__plate-name">{{ plate.plateName }}</text>
+              <!-- BUG-11修复: 后端 Plate 实体字段为 name/introduction（无 plateName） -->
+              <text class="user-home__plate-name">{{ plate.name }}</text>
               <text class="user-home__plate-desc">{{ plate.introduction || t('暂无描述') }}</text>
             </view>
           </view>
@@ -222,11 +223,13 @@ type UserProfile = {
   createTime?: string
   lastLoginTime?: string
 }
-type Plate = { plateId?: string | number; plateName?: string; introduction?: string }
+type Plate = { plateId?: string | number; name?: string; introduction?: string }
 const userInfo = ref<UserProfile | null>(null)
 const loading = ref(true)
 const currentTab = ref(0)
-const tabs = ['主页', '帖子', '管理', '圈子']
+// BUG-15修复: 后端仅有 /v1/plate/my-plates（当前登录者自己的圈子，且该端点在后端尚未实现），
+// 无"查看指定用户加入的圈子"接口；他人主页不再渲染"圈子"tab，防止把自己加入的圈子展示在被查看者页面上（隐私泄露）
+const tabs = computed(() => (isSelf.value ? ['主页', '帖子', '管理', '圈子'] : ['主页', '帖子', '管理']))
 
 // 帖子列表
 const postList = ref<PostCardContent[]>([])
@@ -270,11 +273,15 @@ usePullDownRefresh(() => {
   loadUserInfo().finally(() => Taro.stopPullDownRefresh())
 })
 
+// BUG-23修复: 触底加载在途锁（postLoading 仅在首页加载时置位，加载更多此前不加锁会并发跳页）
+const postLoadingMore = ref(false)
+const manageLoadingMore = ref(false)
+
 useReachBottom(() => {
-  if (currentTab.value === 1 && postHasMore.value && !postLoading.value) {
+  if (currentTab.value === 1 && postHasMore.value && !postLoading.value && !postLoadingMore.value) {
     postPage.value++
     loadPosts(true)
-  } else if (currentTab.value === 2 && manageHasMore.value && !postLoading.value) {
+  } else if (currentTab.value === 2 && manageHasMore.value && !postLoading.value && !manageLoadingMore.value) {
     managePage.value++
     loadManagePosts(true)
   }
@@ -292,10 +299,10 @@ const loadUserInfo = async () => {
       loading.value = false
       return
     }
-    // 并行加载帖子和圈子
+    // 并行加载帖子和圈子（圈子仅本人可见时加载，见 BUG-15 说明）
     loadPosts()
     loadManagePosts()
-    loadPlates()
+    if (isSelf) loadPlates()
   } catch {
     Taro.showToast({ title: t('加载失败'), icon: 'none' })
   } finally {
@@ -304,7 +311,7 @@ const loadUserInfo = async () => {
 }
 
 const loadPosts = async (isLoadMore = false) => {
-  if (!isLoadMore) { postPage.value = 1; postLoading.value = true }
+  if (!isLoadMore) { postPage.value = 1; postLoading.value = true } else { postLoadingMore.value = true }
   try {
     const res = await contentApi.getUserContents(userId.value, { page: postPage.value, pageSize: 10 })
     const records = (res?.list || []) as PostCardContent[]
@@ -317,14 +324,17 @@ const loadPosts = async (isLoadMore = false) => {
     postHasMore.value = records.length >= 10
   } catch (e) {
     console.warn('帖子列表加载失败', e)
+    // BUG-23修复: 加载更多失败时回退页码，防止此后永远缺那一页
+    if (isLoadMore && postPage.value > 1) postPage.value--
     if (!isLoadMore) postList.value = []
   } finally {
     postLoading.value = false
+    postLoadingMore.value = false
   }
 }
 
 const loadManagePosts = async (isLoadMore = false) => {
-  if (!isLoadMore) { managePage.value = 1 }
+  if (!isLoadMore) { managePage.value = 1 } else { manageLoadingMore.value = true }
   try {
     const res = await contentApi.getUserContents(userId.value, { page: managePage.value, pageSize: 10, type: 'manage' })
     const records = (res?.list || []) as PostCardContent[]
@@ -336,7 +346,11 @@ const loadManagePosts = async (isLoadMore = false) => {
     manageHasMore.value = records.length >= 10
   } catch (e) {
     console.warn('管理帖子列表加载失败', e)
+    // BUG-23修复: 加载更多失败时回退页码
+    if (isLoadMore && managePage.value > 1) managePage.value--
     if (!isLoadMore) manageList.value = []
+  } finally {
+    manageLoadingMore.value = false
   }
 }
 

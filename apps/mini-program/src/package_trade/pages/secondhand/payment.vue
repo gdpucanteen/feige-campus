@@ -66,6 +66,9 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 const router = useRouter()
 
+// BUG-4修复: 后端 PayState 枚举 PAID=1（PENDING=0/REFUNDING=3/REFUNDED=4/TRANSFERRED=5）
+const PAY_STATE_PAID = 1
+
 const orderInfo = ref<SecondhandOrderResult | null>(null)
 const loadingOrder = ref(true)
 const payMethod = ref('wechat')
@@ -137,7 +140,7 @@ const handlePay = async () => {
         try {
           await new Promise(resolve => setTimeout(resolve, 1500))
           const status = await paymentApi.queryStatus(payRes.payNumber) as { payState?: number }
-          if (status?.payState === 2) { // PayState.PAID = 2
+          if (status?.payState === PAY_STATE_PAID) {
             confirmed = true
             break
           }
