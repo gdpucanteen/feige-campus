@@ -55,7 +55,7 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
 @Tag("unit")
-class PaymentRefundRecoveryTest {
+class PaymentRefundRecoveryTest extends MybatisPlusTestBase {
 
     @Mock private PayRecordMapper mapper;
     @Mock private UserService userService;

@@ -61,7 +61,10 @@ public class MybatisPlusConfig {
             "bbs_exchange_record",    // 积分兑换记录（通过 userId 关联，无 school_id 列）
             "bbs_sign",               // 签到记录（通过 userId 关联，无 school_id 列）
             "bbs_hot_post_user",      // 热帖推送记录（通过 userId 关联，无 school_id 列）
-            "bbs_login_record",       // 登录记录（通过 userId 关联，无 school_id 列）
+            // V2复审修复(V2-D2-01): 实际表名为 bbs_loginrecord（LoginRecord @TableName，无下划线分隔），
+            // 原条目误写为 bbs_login_record 导致精确匹配不命中，
+            // 租户拦截器对该表所有 SQL 注入 school_id 条件/列 → recordLogin 的 INSERT 必然失败
+            "bbs_loginrecord",        // 登录记录（通过 userId 关联，无 school_id 列）
             // 修复: 以下表支持全局+学校级数据(school_id=0或NULL)，多租户拦截器会破坏手动过滤逻辑
             "bbs_examine_question",   // 答题题库（支持 school_id=NULL 的全局题 + 学校级题）
             "bbs_bbsconfig",          // 系统配置（支持 school_id=0 的全局配置 + 学校级配置）

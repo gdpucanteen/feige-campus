@@ -54,23 +54,25 @@ class WeChatControllerCoverage2Test {
 
     @Test
     void verifyWxSignature_branches() throws Exception {
+        // V2-5后签名泛化为 varargs verifyWxSignature(String signature, String... params)，
+        // 反射调用需显式传 String[] 定位到 (String, String[]) 形参
         // 成功：正确签名
         String sig = sha1("wx-token", "123", "abc");
-        assertTrue((Boolean) ReflectionTestUtils.invokeMethod(controller, "verifyWxSignature", sig, "123", "abc"));
+        assertTrue((Boolean) ReflectionTestUtils.invokeMethod(controller, "verifyWxSignature", sig, new String[]{"123", "abc"}));
         // timestamp null → 按空串参与
         String sigNullTs = sha1("wx-token", "abc", "");
-        assertTrue((Boolean) ReflectionTestUtils.invokeMethod(controller, "verifyWxSignature", sigNullTs, null, "abc"));
+        assertTrue((Boolean) ReflectionTestUtils.invokeMethod(controller, "verifyWxSignature", sigNullTs, new String[]{null, "abc"}));
         // nonce null
         String sigNullNonce = sha1("wx-token", "123", "");
-        assertTrue((Boolean) ReflectionTestUtils.invokeMethod(controller, "verifyWxSignature", sigNullNonce, "123", null));
+        assertTrue((Boolean) ReflectionTestUtils.invokeMethod(controller, "verifyWxSignature", sigNullNonce, new String[]{"123", null}));
         // 错误签名 → false
-        assertFalse((Boolean) ReflectionTestUtils.invokeMethod(controller, "verifyWxSignature", "wrong", "123", "abc"));
+        assertFalse((Boolean) ReflectionTestUtils.invokeMethod(controller, "verifyWxSignature", "wrong", new String[]{"123", "abc"}));
         // signature null → false
-        assertFalse((Boolean) ReflectionTestUtils.invokeMethod(controller, "verifyWxSignature", null, "123", "abc"));
+        assertFalse((Boolean) ReflectionTestUtils.invokeMethod(controller, "verifyWxSignature", null, new String[]{"123", "abc"}));
         // token 未配置 → false
         properties.getPush().setToken("");
-        assertFalse((Boolean) ReflectionTestUtils.invokeMethod(controller, "verifyWxSignature", sig, "123", "abc"));
+        assertFalse((Boolean) ReflectionTestUtils.invokeMethod(controller, "verifyWxSignature", sig, new String[]{"123", "abc"}));
         properties.getPush().setToken(null);
-        assertFalse((Boolean) ReflectionTestUtils.invokeMethod(controller, "verifyWxSignature", sig, "123", "abc"));
+        assertFalse((Boolean) ReflectionTestUtils.invokeMethod(controller, "verifyWxSignature", sig, new String[]{"123", "abc"}));
     }
 }

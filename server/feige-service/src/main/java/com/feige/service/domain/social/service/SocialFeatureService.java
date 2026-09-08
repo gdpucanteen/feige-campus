@@ -1,5 +1,9 @@
 package com.feige.service.domain.social.service;
 
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.feige.service.domain.social.entity.InviteCodeParticipant;
+import com.feige.service.domain.social.entity.SevenDayCouple;
+
 import java.util.Map;
 
 /**
@@ -41,4 +45,27 @@ public interface SocialFeatureService {
 
     /** 开奖 */
     Map<String, Object> inviteLotteryDraw(String userId, Integer schoolId);
+
+    // ============ 管理端查询 ============
+
+    /**
+     * 管理端: 按抽奖ID分页返回邀请码抽奖参与者名单（含中奖标记）
+     *
+     * @param lotteryId      邀请码抽奖活动ID（不存在时抛 NOT_FOUND）
+     * @param page           页码
+     * @param pageSize       页大小
+     * @param callerSchoolId 调用方学校租户（null=平台超管，跳过租户校验；
+     *                       非空且与活动 schoolId 不一致时抛 FORBIDDEN）
+     */
+    Page<InviteCodeParticipant> pageInviteCodeParticipants(String lotteryId, int page, int pageSize, Integer callerSchoolId);
+
+    /**
+     * 管理端: 分页返回七日情侣已成对名单（含双方 userId/昵称、批次、配对时间）
+     *
+     * @param page      页码
+     * @param pageSize  页大小
+     * @param schoolId  学校租户过滤（null=全部，仅超管使用）
+     * @param batchNum  可选，批次号过滤
+     */
+    Page<SevenDayCouple> pageSevenDayCouples(int page, int pageSize, Integer schoolId, String batchNum);
 }

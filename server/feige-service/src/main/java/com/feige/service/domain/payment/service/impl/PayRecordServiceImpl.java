@@ -44,4 +44,16 @@ public class PayRecordServiceImpl implements PayRecordService {
     public void saveRelatedId(PayRecord payRecord) {
         payRecordMapper.updateById(payRecord);
     }
+
+    @Override
+    public boolean hasPaidRecord(String userId, String orderType, String relatedId) {
+        Long count = payRecordMapper.selectCount(
+                new LambdaQueryWrapper<PayRecord>()
+                        .eq(PayRecord::getUserId, userId)
+                        .eq(PayRecord::getOrderType, orderType)
+                        .eq(PayRecord::getRelatedId, relatedId)
+                        .eq(PayRecord::getPayState,
+                                com.feige.common.enums.PayState.PAID.getCode()));
+        return count != null && count > 0;
+    }
 }

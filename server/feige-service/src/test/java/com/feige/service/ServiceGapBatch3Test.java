@@ -193,12 +193,12 @@ class ServiceGapBatch3Test extends MybatisPlusTestBase {
         Method m = fulfillMethod();
         com.feige.service.domain.payment.entity.PayRecord record = payRecord();
 
-        // ORDER 成功
+        // ORDER 成功 — D3-06修复: 履约改为 CAS 推进（update），不再 updateById
         com.feige.service.domain.errand.entity.ErrandOrder order = new com.feige.service.domain.errand.entity.ErrandOrder();
         when(errandSvc.getOne(any(), anyBoolean())).thenReturn(order);
-        when(errandSvc.updateById(any(com.feige.service.domain.errand.entity.ErrandOrder.class))).thenReturn(true);
+        when(errandSvc.update(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class))).thenReturn(true);
         m.invoke(svc, "ord-3", "tx-3", record, "ORDER", false);
-        verify(errandSvc).updateById(order);
+        verify(errandSvc).update(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
 
         // SIGNUP / VIP / SEVEN_DAY / 未知类型（仅日志）
         m.invoke(svc, "s-1", "tx", record, "SIGNUP", false);

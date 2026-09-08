@@ -59,7 +59,7 @@ class SearchServiceDeepCoverageTest {
     @BeforeEach
     void setUp() {
         service = new SearchServiceImpl(contentService, esSearchService, redisTemplate, plateService,
-                org.mockito.Mockito.mock(com.feige.service.domain.user.mapper.UserMapper.class));
+                org.mockito.Mockito.mock(com.feige.service.domain.user.service.UserService.class));
     }
 
     @Test

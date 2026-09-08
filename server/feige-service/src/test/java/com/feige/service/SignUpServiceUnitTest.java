@@ -49,13 +49,15 @@ class SignUpServiceUnitTest extends MybatisPlusTestBase {
 
     @Mock private SignUpActivityMapper signUpActivityMapper;
     @Mock private SignUpInfoMapper signUpInfoMapper;
+    // 限界修复: SignUpServiceImpl 改经 payment 域 PayRecordService 门面校验已支付记录
+    @Mock private com.feige.service.domain.payment.service.PayRecordService payRecordService;
 
     private SignUpServiceImpl signUpService;
 
     @BeforeEach
     void setUp() {
         // 手动创建实例确保依赖正确注入
-        signUpService = new SignUpServiceImpl(signUpInfoMapper);
+        signUpService = new SignUpServiceImpl(signUpInfoMapper, payRecordService);
         ReflectionTestUtils.setField(signUpService, "baseMapper", signUpActivityMapper);
         // selectOne 和 list 内部调用 selectList (default 方法 fallback)
         lenient().when(signUpActivityMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
@@ -268,6 +270,46 @@ class SignUpServiceUnitTest extends MybatisPlusTestBase {
             when(signUpInfoMapper.insert(any(SignUpInfo.class))).thenReturn(1);
 
             SignUpInfo result = signUpService.signUp("act001", "user001", "张三", "13800138000", null);
+            assertNotNull(result);
+        }
+
+        @Test
+        @DisplayName("付费活动无PAID支付记录时应拒绝报名(V2复审修复)")
+        void paidActivity_unpaid_rejected() {
+            SignUpActivity activity = new SignUpActivity();
+            activity.setId("act-pay");
+            activity.setDeadline(LocalDateTime.now().plusDays(7));
+            activity.setQuota(50);
+            activity.setDeposit(new java.math.BigDecimal("19.90"));
+
+            when(signUpActivityMapper.selectById("act-pay")).thenReturn(activity);
+            when(signUpInfoMapper.selectCount(any(Wrapper.class))).thenReturn(0L);
+            // 无已支付记录
+            when(payRecordService.hasPaidRecord("user001", "SIGNUP", "act-pay")).thenReturn(false);
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> signUpService.signUp("act-pay", "user001", "张三", "13800138000", null));
+            assertTrue(ex.getMessage().contains("先完成支付"));
+            // 未支付直接拒绝，不占用名额
+            verify(signUpInfoMapper, never()).atomicIncrementCount(anyString());
+        }
+
+        @Test
+        @DisplayName("付费活动已有PAID支付记录时可正常报名")
+        void paidActivity_withPaidRecord_success() {
+            SignUpActivity activity = new SignUpActivity();
+            activity.setId("act-pay");
+            activity.setDeadline(LocalDateTime.now().plusDays(7));
+            activity.setQuota(50);
+            activity.setDeposit(new java.math.BigDecimal("19.90"));
+
+            when(signUpActivityMapper.selectById("act-pay")).thenReturn(activity);
+            when(signUpInfoMapper.selectCount(any(Wrapper.class))).thenReturn(0L);
+            when(payRecordService.hasPaidRecord("user001", "SIGNUP", "act-pay")).thenReturn(true); // 存在PAID记录
+            when(signUpInfoMapper.atomicIncrementCount("act-pay")).thenReturn(1);
+            when(signUpInfoMapper.insert(any(SignUpInfo.class))).thenReturn(1);
+
+            SignUpInfo result = signUpService.signUp("act-pay", "user001", "张三", "13800138000", null);
             assertNotNull(result);
         }
     }

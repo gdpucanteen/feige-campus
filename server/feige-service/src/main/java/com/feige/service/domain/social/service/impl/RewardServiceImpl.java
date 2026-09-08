@@ -166,4 +166,36 @@ public class RewardServiceImpl extends ServiceImpl<RewardMapper, Reward> impleme
         }
         log.info("完成悬赏: rewardId={}", rewardId);
     }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void adminSettleReward(String rewardId, String operatorId) {
+        Reward reward = getById(rewardId);
+        if (reward == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "悬赏不存在");
+        }
+        // 幂等: 已完成的悬赏重复结赏直接返回成功
+        if (reward.getRewardState() == 2) {
+            log.info("管理端结赏-幂等返回: rewardId={}, operator={}", rewardId, operatorId);
+            return;
+        }
+        // 状态机校验: 与正常结赏一致，仅"已领取(1)"可结赏为"已完成(2)"
+        if (reward.getRewardState() != 1) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    reward.getRewardState() == 0 ? "悬赏尚未被领取，不能结赏" : "悬赏已取消，不能结赏");
+        }
+        // CAS原子UPDATE，与 finishReward 相同的状态流转(1→2)和 end_time 语义
+        // 说明: 现有结赏流程不涉及资金流转（reward_number 为积分/次数语义），此处仅状态流转
+        int affected = baseMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Reward>()
+                        .eq(Reward::getId, rewardId)
+                        .eq(Reward::getRewardState, 1)
+                        .set(Reward::getRewardState, 2)
+                        .set(Reward::getEndTime, LocalDateTime.now())
+                        .set(Reward::getUpdateTime, LocalDateTime.now()));
+        if (affected == 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "悬赏状态已变更，请刷新后重试");
+        }
+        log.info("管理端结赏悬赏: rewardId={}, operator={}", rewardId, operatorId);
+    }
 }

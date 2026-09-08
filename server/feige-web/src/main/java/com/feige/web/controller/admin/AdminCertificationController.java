@@ -44,7 +44,11 @@ public class AdminCertificationController {
             @RequestParam(defaultValue = "10") int pageSize,
             @RequestParam(required = false) Integer schoolId,
             @RequestParam(required = false) Integer state) {
-        var p = userSchoolService.pageVerifications(page, pageSize, schoolId, state);
+        // V2复审修复(V2-2): 复用用户侧脱敏口径的 pageVerifications 会导致管理端只能看到
+        // 姓名掩码、idCardUrl 恒为 null，管理员无法审核。改用管理端专用查询：
+        // realName/idCardUrl 解密为明文返回（本控制器整体 @PreAuthorize("hasRole('ADMIN')")），
+        // 用户侧接口脱敏行为不受影响。
+        var p = userSchoolService.pageVerificationsForAdmin(page, pageSize, schoolId, state);
         // 收尾修复: 实体 idCardUrl 带 @JsonIgnore(用户侧脱敏)，管理端审核需查验证件照，
         // 改用管理端专用 VO 返回（实体到 VO 映射，含 idCardUrl）
         var voPage = p.convert(com.feige.web.vo.AdminCertificationVO::from);
@@ -55,7 +59,9 @@ public class AdminCertificationController {
     @Operation(summary = "认证申请详情")
     @GetMapping("/{id}")
     public CommonResult<com.feige.web.vo.AdminCertificationVO> detail(@PathVariable String id) {
-        UserSchool record = userSchoolService.getById(id);
+        // V2复审修复(V2-2): getById 直取实体返回的是 AES-GCM 加密密文（realName/idCardUrl
+        // 写入时已加密），管理端渲染为乱码且构成密文泄露面。改走管理端专用解密查询。
+        UserSchool record = userSchoolService.getVerificationDetailForAdmin(id);
         if (record == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "认证记录不存在");
         }

@@ -79,6 +79,15 @@ public class AnnouncementServiceImpl extends ServiceImpl<AnnouncementMapper, Ann
         }
         announcement.setId(null);
         announcement.setState(0); // 默认草稿
+        // V2复审修复(V2-D2-05): 租户归属校验 — 非平台级操作者(JWT 含学校信息)强制 schoolId=自己的学校，
+        // 忽略调用方传入的 schoolId，防止学校管理员伪造全局公告(schoolId=0)草稿或越权创建他校公告。
+        // 平台级操作者(JWT 无学校信息)保持调用方取值（允许创建全局公告）。
+        // 注: 操作者身份来自服务端 JWT 请求属性（非客户端可控输入），与 update/publish 的
+        // assertSchoolAccess 口径一致，补齐"建"这一漏网路径。
+        Long operatorSchoolId = com.feige.common.security.SecurityUtils.getCurrentSchoolId();
+        if (operatorSchoolId != null && operatorSchoolId > 0) {
+            announcement.setSchoolId(operatorSchoolId.intValue());
+        }
         if (announcement.getSortWeight() == null) {
             announcement.setSortWeight(0);
         }
@@ -123,8 +132,13 @@ public class AnnouncementServiceImpl extends ServiceImpl<AnnouncementMapper, Ann
         if (announcement.getSortWeight() != null) {
             wrapper.set(Announcement::getSortWeight, announcement.getSortWeight());
         }
-        // R07-BUG-1补充: imageUrl 为非表字段（DDL 无该列，@TableField(exist=false)），
-        // LambdaUpdateWrapper 对非表字段生成列名会抛异常，且即使映射也无法持久化，故移除该分支。
+        // V2复审修复(V2-D2-04): V32 迁移已幂等添加 bbs_announcement.imageUrl 列
+        //（实体 @TableField("imageUrl") 为真实映射，此前"DDL 无该列/非表字段"的删除理由不成立），
+        // 恢复配图更新分支 — 否则公告配图创建后永不可改（静默丢字段）。
+        // 语义与 title/content/type 一致: 传 null 表示不修改
+        if (announcement.getImageUrl() != null) {
+            wrapper.set(Announcement::getImageUrl, announcement.getImageUrl());
+        }
         // 不允许通过更新改变 state、createBy、createTime，需调用 publish/unpublish
         update(wrapper);
     }

@@ -219,6 +219,34 @@ class ChatServiceUnitTest extends MybatisPlusTestBase {
     }
 
     @Test
+    @DisplayName("recallMessage-V2复审修复: 双副本同时撤回(主副本+对方副本各一次update)")
+    void recallMessage_updatesBothCopies() {
+        // 完整副本特征（senderId/receiverId/messageContent/createTime）才能匹配对方副本
+        Chat msg = new Chat().setId("m1").setSenderId("user001").setReceiverId("user002")
+                .setUserId("user001").setChatterId("user002")
+                .setMessageContent("hello").setCreateTime(java.time.LocalDateTime.now());
+        when(chatMapper.selectById("m1")).thenReturn(msg);
+        when(chatMapper.update(isNull(), any())).thenReturn(1);
+
+        assertTrue(chatService.recallMessage("m1", "user001"));
+        // 两次 update: ① 按主键撤回调用方持有的副本 ② 按 (userId,chaterId,内容,时间窗) 撤回对方副本
+        verify(chatMapper, times(2)).update(isNull(), any());
+    }
+
+    @Test
+    @DisplayName("recallMessage-对方副本未命中不抛异常仍返回true")
+    void recallMessage_counterpartMiss_stillSucceeds() {
+        Chat msg = new Chat().setId("m1").setSenderId("user001").setReceiverId("user002")
+                .setUserId("user001").setChatterId("user002")
+                .setMessageContent("hello").setCreateTime(java.time.LocalDateTime.now());
+        when(chatMapper.selectById("m1")).thenReturn(msg);
+        when(chatMapper.update(isNull(), any())).thenReturn(1).thenReturn(0);
+
+        assertTrue(chatService.recallMessage("m1", "user001"));
+        verify(chatMapper, times(2)).update(isNull(), any());
+    }
+
+    @Test
     @DisplayName("recallMessage-非发送者撤回被拒绝")
     void recallMessage_byNonSender_throwsForbidden() {
         Chat msg = new Chat().setId("m1").setSenderId("user001").setReceiverId("user002");

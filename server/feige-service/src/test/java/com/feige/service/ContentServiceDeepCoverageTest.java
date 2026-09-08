@@ -299,13 +299,13 @@ class ContentServiceDeepCoverageTest extends MybatisPlusTestBase {
         content.setTitle("title");
         content.setContentType(1);
         when(valueOperations.increment(anyString())).thenReturn(1L);
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(1L);
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(Object.class), any(Object.class))).thenReturn(1L);
         doReturn(content).when(service).getById("c1");
         when(contentMapper.update(isNull(), any())).thenReturn(1);
         service.likeContent("c1", "u1");
         verify(messageProducer).sendNotification(any());
 
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(0L);
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(Object.class), any(Object.class))).thenReturn(0L);
         service.likeContent("c1", "u1");
         verify(contentMapper, atLeast(2)).update(isNull(), any());
     }
@@ -314,7 +314,7 @@ class ContentServiceDeepCoverageTest extends MybatisPlusTestBase {
     void toggleLikeCollectAndIsCollectedExposeRedisState() {
         doNothing().when(service).likeContent("c1", "u1");
         when(setOperations.isMember("feige:like:content:c1", "u1")).thenReturn(true);
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(1L);
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(Object.class), any(Object.class))).thenReturn(1L);
         assertTrue(service.toggleLike("c1", "u1"));
         assertTrue(service.toggleCollect("c1", "u1"));
         when(setOperations.isMember("feige:collect:content:c1", "u1")).thenReturn(true);

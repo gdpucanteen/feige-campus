@@ -31,7 +31,7 @@ public class SearchServiceImpl implements SearchService {
     private final EsSearchService esSearchService;
     private final StringRedisTemplate redisTemplate;
     private final PlateService plateService;
-    private final com.feige.service.domain.user.mapper.UserMapper userMapper; // P1-3: 用户搜索
+    private final com.feige.service.domain.user.service.UserService userService; // P1-3: 用户搜索（TECH-DEBT-004: 经 user 域门面，禁止直接依赖 UserMapper）
 
     @Override
     public Map<String, Object> searchContent(String keyword, int schoolId, int pageNum, int pageSize,
@@ -307,26 +307,17 @@ public class SearchServiceImpl implements SearchService {
 
     @Override
     public List<Map<String, Object>> searchUser(String keyword) {
-        // P1-3: 按昵称模糊搜人 — 仅返回公开字段，排除封禁用户
-        if (keyword == null || keyword.trim().isEmpty()) {
-            return List.of();
-        }
-        String kw = keyword.trim();
-        if (kw.length() > 30) {
-            kw = kw.substring(0, 30);
-        }
-        List<com.feige.service.domain.user.entity.User> users = userMapper.selectList(
-                new LambdaQueryWrapper<com.feige.service.domain.user.entity.User>()
-                        .like(com.feige.service.domain.user.entity.User::getNickName, kw)
-                        .eq(com.feige.service.domain.user.entity.User::getUserState, 0)
-                        .last("LIMIT 20"));
+        // P1-3: 按昵称模糊搜人 — TECH-DEBT-004: 改经 UserService 门面查询（修复跨限界上下文依赖），
+        // 门面仅返回公开字段（userId/nickName/headimgUrl/scores），排除封禁用户
+        List<com.feige.service.domain.user.service.UserService.UserBrief> users =
+                userService.searchByNickname(keyword, 20);
         List<Map<String, Object>> result = new ArrayList<>(users.size());
-        for (com.feige.service.domain.user.entity.User u : users) {
+        for (com.feige.service.domain.user.service.UserService.UserBrief u : users) {
             Map<String, Object> row = new HashMap<>();
-            row.put("userId", u.getUserId());
-            row.put("nickName", u.getNickName());
-            row.put("headimgUrl", u.getHeadimgUrl());
-            row.put("scores", u.getScores());
+            row.put("userId", u.userId());
+            row.put("nickName", u.nickName());
+            row.put("headimgUrl", u.headimgUrl());
+            row.put("scores", u.scores());
             result.add(row);
         }
         return result;

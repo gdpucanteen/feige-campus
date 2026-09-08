@@ -13,10 +13,14 @@ import com.feige.common.result.PageResult;
 import com.feige.service.domain.trade.entity.Secondhand;
 import com.feige.service.domain.trade.mapper.SecondhandMapper;
 import com.feige.service.domain.trade.service.SecondhandService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.math.BigDecimal;
 import java.util.HashMap;
@@ -43,6 +47,18 @@ class AdminSecondhandControllerCoverage2Test {
         TableInfoHelper.initTableInfo(new MybatisMapperBuilderAssistant(new MybatisConfiguration(), ""), Secondhand.class);
         controller = new AdminSecondhandController(secondhandService);
         when(secondhandService.getBaseMapper()).thenReturn(secondhandMapper);
+        // adminDelete 经 SecurityUtils.getCurrentUserId() 读取当前请求属性（RequestContextHolder →
+        // request.getAttribute("userId")）。纯 Mockito 单测无请求上下文会得到 null，导致
+        // adminDeleteItem(anyString(), anyString()) 桩不匹配。与 AdminScoreControllerTest 同款方式
+        // 注入 Mock 请求上下文（模拟 JwtAuthenticationFilter 写入的 userId 属性）。
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute("userId", "admin1");
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+    }
+
+    @AfterEach
+    void tearDown() {
+        RequestContextHolder.resetRequestAttributes();
     }
 
     @Test
@@ -114,5 +130,25 @@ class AdminSecondhandControllerCoverage2Test {
         CommonResult<Map<String, Object>> r2 = controller.dashboard(null);
         assertEquals(new BigDecimal("0.00"), r2.getData().get("gmv"));
         assertEquals(0L, r2.getData().get("totalDeals"));
+    }
+
+    @Test
+    void adminDelete_delegatesToService() {
+        doNothing().when(secondhandService).adminDeleteItem(anyString(), anyString());
+
+        CommonResult<Void> result = controller.delete("s1");
+
+        assertEquals(200, result.getCode());
+        assertEquals("已删除", result.getMessage());
+        verify(secondhandService).adminDeleteItem(eq("s1"), anyString());
+    }
+
+    @Test
+    void adminDelete_escrowInProgressPropagates() {
+        doThrow(new BusinessException(ErrorCode.VALIDATION_ERROR, "该商品存在在途担保交易（托管中/退款中/纠纷中），不能删除"))
+                .when(secondhandService).adminDeleteItem(anyString(), anyString());
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> controller.delete("s1"));
+        assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
     }
 }

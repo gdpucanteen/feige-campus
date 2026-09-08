@@ -25,4 +25,16 @@ public interface PayRecordService {
      * 持久化支付记录的关联ID（relatedId）与更新时间
      */
     void saveRelatedId(PayRecord payRecord);
+
+    /**
+     * 是否存在指定用户对某订单类型/关联对象的已支付(PAID)记录。
+     * V2复审修复: 供跨限界上下文（如 social 付费活动报名校验）通过服务门面调用，
+     * 避免直接依赖 PayRecordMapper 破坏 payment 限界。
+     *
+     * @param userId    支付用户
+     * @param orderType 订单类型（如 SIGNUP）
+     * @param relatedId 关联对象ID（如活动id）
+     * @return 存在PAID记录返回 true
+     */
+    boolean hasPaidRecord(String userId, String orderType, String relatedId);
 }

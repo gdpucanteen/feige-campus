@@ -186,6 +186,30 @@ public class AdminMonitorController {
         return CommonResult.ok(aiTokenService.getStats());
     }
 
+    /**
+     * 管理端按用户 AI 用量分页查询
+     * 租户过滤: 非超管强制按 JWT schoolId（bbs_ai_token 无 school_id，由 Service 经 User 表解析）；
+     * 超管可用 schoolId 参数过滤或查看全量。
+     */
+    @Operation(summary = "按用户AI用量(管理)", description = "分页返回各用户AI积分余额/累计充值/累计消费，支持 userId/昵称模糊搜索")
+    @GetMapping("/ai-token/usage")
+    public CommonResult<com.feige.common.result.PageResult<java.util.Map<String, Object>>> getAITokenUsage(
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Integer schoolId) {
+        Integer effectiveSchoolId;
+        if (com.feige.common.security.SecurityUtils.isSuperAdmin()) {
+            effectiveSchoolId = schoolId;
+        } else {
+            Long jwtSchoolId = com.feige.common.security.SecurityUtils.getCurrentSchoolId();
+            // 保持 Integer 类型，避免三元提升为 int 时对 schoolId 拆箱 NPE（JWT 无 schoolId 且未传参）
+            effectiveSchoolId = jwtSchoolId != null ? Integer.valueOf(jwtSchoolId.intValue()) : schoolId;
+        }
+        var p = aiTokenService.pageUserUsage(page, pageSize, keyword, effectiveSchoolId);
+        return CommonResult.ok(com.feige.common.result.PageResult.from(p));
+    }
+
     // ============ 私有辅助方法 ============
 
     private double getCpuUsage() {

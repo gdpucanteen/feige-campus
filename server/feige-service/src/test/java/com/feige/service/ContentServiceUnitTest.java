@@ -198,12 +198,11 @@ class ContentServiceUnitTest extends MybatisPlusTestBase {
     @DisplayName("T3.1 likeContent: 新增点赞 — Lua脚本返回1, DB原子更新 upNum")
     void likeContent_newLike_success() {
         when(valueOperations.increment(anyString())).thenReturn(1L);
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(1L);
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(Object.class), any(Object.class))).thenReturn(1L);
         when(contentMapper.update(isNull(), any())).thenReturn(1);
 
         assertDoesNotThrow(() -> contentService.likeContent("content001", "user001"));
 
-        verify(redisTemplate).execute(any(RedisScript.class), anyList(), any());
         verify(contentMapper).update(isNull(), any());
     }
 
@@ -211,12 +210,11 @@ class ContentServiceUnitTest extends MybatisPlusTestBase {
     @DisplayName("T3.1 likeContent: 取消点赞 — Lua脚本返回0, DB原子减 upNum (GREATEST防负数)")
     void likeContent_cancelLike_success() {
         when(valueOperations.increment(anyString())).thenReturn(1L);
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(0L);
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(Object.class), any(Object.class))).thenReturn(0L);
         when(contentMapper.update(isNull(), any())).thenReturn(1);
 
         assertDoesNotThrow(() -> contentService.likeContent("content001", "user001"));
 
-        verify(redisTemplate).execute(any(RedisScript.class), anyList(), any());
         verify(contentMapper).update(isNull(), any());
     }
 

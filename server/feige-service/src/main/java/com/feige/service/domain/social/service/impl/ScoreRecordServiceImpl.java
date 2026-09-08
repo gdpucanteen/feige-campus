@@ -23,6 +23,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Map;
 import org.springframework.data.redis.core.RedisTemplate;
 
@@ -178,6 +179,33 @@ public class ScoreRecordServiceImpl extends ServiceImpl<ScoreRecordMapper, Score
         LambdaQueryWrapper<ScoreRecord> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(ScoreRecord::getUserId, userId)
                .orderByDesc(ScoreRecord::getCreateTime);
+        return page(new Page<>(page, pageSize), wrapper);
+    }
+
+    @Override
+    public Page<ScoreRecord> pageAllRecords(int page, int pageSize, String userId, Integer actionType, Integer schoolId) {
+        LambdaQueryWrapper<ScoreRecord> wrapper = new LambdaQueryWrapper<>();
+        if (userId != null && !userId.isBlank()) {
+            wrapper.eq(ScoreRecord::getUserId, userId);
+        }
+        if (actionType != null && actionType >= 0) {
+            wrapper.eq(ScoreRecord::getActionType, actionType);
+        }
+        // 租户过滤: bbs_score_record 无 school_id，经 User 表解析该校用户集合
+        if (schoolId != null && schoolId > 0) {
+            List<String> schoolUserIds = userService.list(new LambdaQueryWrapper<User>()
+                            .select(User::getUserId)
+                            .eq(User::getSchoolId, schoolId))
+                    .stream()
+                    .map(User::getUserId)
+                    .toList();
+            if (schoolUserIds.isEmpty()) {
+                // 该校无用户，直接返回空页，避免无租户约束的全量查询
+                return new Page<>(page, pageSize, 0);
+            }
+            wrapper.in(ScoreRecord::getUserId, schoolUserIds);
+        }
+        wrapper.orderByDesc(ScoreRecord::getCreateTime);
         return page(new Page<>(page, pageSize), wrapper);
     }
 

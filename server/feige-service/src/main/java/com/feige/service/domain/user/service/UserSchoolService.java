@@ -23,6 +23,20 @@ public interface UserSchoolService extends IService<UserSchool> {
     /** 分页查询认证申请列表（管理员） */
     Page<UserSchool> pageVerifications(int page, int pageSize, Integer schoolId, Integer state);
 
+    /**
+     * V2复审修复(V2-2): 管理端认证审核专用分页查询 — 解密 realName/idCardUrl 供管理员核对
+     * （pageVerifications 为用户侧口径：姓名脱敏、证件照置空，管理端审核无法使用）。
+     * 仅限 ADMIN 角色路径调用。
+     */
+    Page<UserSchool> pageVerificationsForAdmin(int page, int pageSize, Integer schoolId, Integer state);
+
+    /**
+     * V2复审修复(V2-2): 管理端认证审核详情 — 解密 realName/idCardUrl 后返回
+     * （getById 直取实体返回的是加密密文，管理端无法审核）。
+     * 仅限 ADMIN 角色路径调用。
+     */
+    UserSchool getVerificationDetailForAdmin(String id);
+
     /** 检查用户是否已通过校友认证 */
     boolean isVerified(String userId);
 }

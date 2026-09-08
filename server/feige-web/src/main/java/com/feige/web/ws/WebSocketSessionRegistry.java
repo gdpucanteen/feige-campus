@@ -99,36 +99,59 @@ public class WebSocketSessionRegistry {
      * R10-BUG-5修复: 由两个 WS Handler 在 afterConnectionEstablished 调用。
      * 同一用户可同时持有 chat/remind 多条连接（不再互相关闭——
      * Chat Handler 有自己的旧连接关闭逻辑，Remind 支持多设备）。
+     * <p>
+     * V2复审修复(V2-4): computeIfAbsent 在 key 已存在时会复用同一 Set 实例，而 unregister
+     * 的"isEmpty 判断 + 两参 remove"只比对引用 — 存在竞态：T1 unregister 清空 Set →
+     * T2 register 复用同一 Set 加入新连接 → T1 两参 remove 因引用相同而误删映射与在线标记。
+     * 现对 Set 实例加监视器锁串行化 register/unregister 的临界区，并在锁内校验
+     * "取到的 Set 仍是当前映射值"；若映射已被并发 unregister 移除则重试换新 Set。
      */
     public void register(String userId, WebSocketSession session) {
-        Set<WebSocketSession> sessions =
-                localSessions.computeIfAbsent(userId, k -> ConcurrentHashMap.newKeySet());
-        // 防 RPC 重复注册: 按 sessionId 去重
-        sessions.removeIf(s -> java.util.Objects.equals(s.getId(), session.getId()));
-        sessions.add(session);
-        redisTemplate.opsForSet().add(ONLINE_USERS_KEY, userId);
-        redisTemplate.opsForValue().set(USER_INSTANCE_KEY + userId, getInstanceId(), USER_INSTANCE_TTL);
-        log.debug("WebSocket用户注册: userId={}, sessionId={}, localSessions={}",
-                userId, session.getId(), sessions.size());
+        while (true) {
+            Set<WebSocketSession> sessions =
+                    localSessions.computeIfAbsent(userId, k -> ConcurrentHashMap.newKeySet());
+            synchronized (sessions) {
+                if (localSessions.get(userId) != sessions) {
+                    // 取到的 Set 已脱离映射（并发 unregister 刚移除）— 重试由 computeIfAbsent 换新 Set
+                    continue;
+                }
+                // 防 RPC 重复注册: 按 sessionId 去重
+                sessions.removeIf(s -> java.util.Objects.equals(s.getId(), session.getId()));
+                sessions.add(session);
+            }
+            redisTemplate.opsForSet().add(ONLINE_USERS_KEY, userId);
+            redisTemplate.opsForValue().set(USER_INSTANCE_KEY + userId, getInstanceId(), USER_INSTANCE_TTL);
+            log.debug("WebSocket用户注册: userId={}, sessionId={}, localSessions={}",
+                    userId, session.getId(), sessions.size());
+            break;
+        }
     }
 
     /**
      * 注销用户连接
      * R10-BUG-5修复: 仅当该用户在本实例的最后一条连接关闭时才清理本地条目与 Redis 在线标记，
      * 防止另一端点(chat/remind)仍在线时被误判离线。
+     * <p>
+     * V2复审修复(V2-4): 与 register 共享同一 Set 监视器锁，锁内校验映射关系后再移除 —
+     * 消除"清空 Set 后、条件 remove 前，register 复用同一 Set 加入新连接被连带误删"的窗口。
      */
     public void unregister(String userId, WebSocketSession session) {
         Set<WebSocketSession> sessions = localSessions.get(userId);
         if (sessions == null) {
             return;
         }
-        sessions.removeIf(s -> java.util.Objects.equals(s.getId(), session.getId()));
-        if (sessions.isEmpty()) {
-            // ConcurrentHashMap 两参 remove，防 check-then-act 竞态误删重连后的注册
-            localSessions.remove(userId, sessions);
-            redisTemplate.opsForSet().remove(ONLINE_USERS_KEY, userId);
-            redisTemplate.delete(USER_INSTANCE_KEY + userId);
-            log.debug("WebSocket用户注销: userId={}", userId);
+        synchronized (sessions) {
+            if (localSessions.get(userId) != sessions) {
+                // 映射已被并发 register 重试逻辑替换 — 本条旧连接的 Set 无需（也无法）在此清理
+                return;
+            }
+            sessions.removeIf(s -> java.util.Objects.equals(s.getId(), session.getId()));
+            if (sessions.isEmpty()) {
+                localSessions.remove(userId, sessions);
+                redisTemplate.opsForSet().remove(ONLINE_USERS_KEY, userId);
+                redisTemplate.delete(USER_INSTANCE_KEY + userId);
+                log.debug("WebSocket用户注销: userId={}", userId);
+            }
         }
     }
 

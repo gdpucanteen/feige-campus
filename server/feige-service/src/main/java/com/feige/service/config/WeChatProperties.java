@@ -38,6 +38,12 @@ public class WeChatProperties {
     public static class Push {
         /** 服务器配置校验 Token（WeChat 控制台设置的 Token） */
         private String token;
+
+        /**
+         * V2复审修复(V2-5): 消息加解密 EncodingAESKey（控制台"消息加解密Key"，43位字符）。
+         * 明文/兼容模式可不配置；安全(加密)模式必须配置，否则加密推送无法解密。
+         */
+        private String encodingAesKey;
     }
 
     @Data

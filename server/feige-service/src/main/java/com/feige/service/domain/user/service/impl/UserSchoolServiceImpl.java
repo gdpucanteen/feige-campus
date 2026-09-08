@@ -130,6 +130,54 @@ public class UserSchoolServiceImpl extends ServiceImpl<UserSchoolMapper, UserSch
         return result;
     }
 
+    /**
+     * V2复审修复(V2-2): 管理端认证审核专用分页查询。
+     * pageVerifications 为用户侧脱敏口径（姓名掩码 + idCardUrl 置 null），管理员审核时
+     * 既看不到真实姓名也看不到证件照，无法核对。本方法保留同一过滤/排序条件，
+     * 但将 realName/idCardUrl 解密为明文后返回，供 @PreAuthorize("hasRole('ADMIN')")
+     * 的 AdminCertificationController 专用 — 用户侧接口仍走 pageVerifications 脱敏不变。
+     */
+    @Override
+    public Page<UserSchool> pageVerificationsForAdmin(int page, int pageSize, Integer schoolId, Integer state) {
+        LambdaQueryWrapper<UserSchool> wrapper = new LambdaQueryWrapper<>();
+        if (schoolId != null && schoolId > 0) {
+            wrapper.eq(UserSchool::getSchoolId, schoolId);
+        }
+        if (state != null && state >= 0) {
+            wrapper.eq(UserSchool::getState, state);
+        }
+        wrapper.orderByDesc(UserSchool::getCreateTime);
+        Page<UserSchool> result = page(new Page<>(page, pageSize), wrapper);
+        for (UserSchool record : result.getRecords()) {
+            decryptPiiFieldsForAdmin(record);
+        }
+        return result;
+    }
+
+    /**
+     * V2复审修复(V2-2): 管理端认证审核详情 — getById 直取实体返回的是 AES-GCM 密文
+     * （realName/idCardUrl 写入时经 piiEncryptionService.encrypt），管理端渲染为乱码且构成密文泄露面。
+     * 本方法解密后返回，仅限 ADMIN 角色路径使用。
+     */
+    @Override
+    public UserSchool getVerificationDetailForAdmin(String id) {
+        UserSchool record = getById(id);
+        if (record != null) {
+            decryptPiiFieldsForAdmin(record);
+        }
+        return record;
+    }
+
+    /** V2复审修复(V2-2): 管理端审核口径 — realName/idCardUrl 解密为明文（密钥未配置的开发环境原样返回） */
+    private void decryptPiiFieldsForAdmin(UserSchool record) {
+        if (record.getRealName() != null) {
+            record.setRealName(piiEncryptionService.decrypt(record.getRealName()));
+        }
+        if (record.getIdCardUrl() != null) {
+            record.setIdCardUrl(piiEncryptionService.decrypt(record.getIdCardUrl()));
+        }
+    }
+
     @Override
     public boolean isVerified(String userId) {
         return count(new LambdaQueryWrapper<UserSchool>()

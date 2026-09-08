@@ -36,6 +36,21 @@ class AdminRewardControllerTest extends AdminTestBase {
     @InjectMocks
     private AdminRewardController controller;
 
+    @org.junit.jupiter.api.BeforeEach
+    void setUpRequestContext() {
+        // 管理端新契约: 控制器经 SecurityUtils.getCurrentUserId() 传入操作者，
+        // 模拟 JwtAuthenticationFilter 写入的 userId request attribute
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.setAttribute("userId", "admin-1");
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void tearDownRequestContext() {
+        org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+    }
+
     @Test
     @DisplayName("获取悬赏列表-正常场景应返回分页数据")
     void testGetRewardList_success() {
@@ -161,5 +176,28 @@ class AdminRewardControllerTest extends AdminTestBase {
         CommonResult<Void> result = controller.deleteReward("non-existent");
 
         assertEquals(ErrorCode.NOT_FOUND.getCode(), result.getCode());
+    }
+
+    @Test
+    @DisplayName("结赏悬赏-委托Service层并返回成功")
+    void testSettleReward_success() {
+        doNothing().when(rewardService).adminSettleReward(anyString(), anyString());
+
+        CommonResult<Void> result = controller.settleReward("reward001");
+
+        assertEquals(200, result.getCode());
+        assertEquals("已结赏", result.getMessage());
+        verify(rewardService).adminSettleReward(eq("reward001"), anyString());
+    }
+
+    @Test
+    @DisplayName("结赏悬赏-Service状态机校验异常应向上抛出")
+    void testSettleReward_serviceThrows() {
+        doThrow(new com.feige.common.exception.BusinessException(
+                ErrorCode.VALIDATION_ERROR, "悬赏尚未被领取，不能结赏"))
+                .when(rewardService).adminSettleReward(anyString(), anyString());
+
+        assertThrows(com.feige.common.exception.BusinessException.class,
+                () -> controller.settleReward("reward001"));
     }
 }

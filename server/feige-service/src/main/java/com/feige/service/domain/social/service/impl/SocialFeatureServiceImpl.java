@@ -2,6 +2,7 @@ package com.feige.service.domain.social.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import com.feige.common.utils.IdUtils;
@@ -666,5 +667,41 @@ public class SocialFeatureServiceImpl implements SocialFeatureService {
         }
 
         return result;
+    }
+
+    // ====================== 管理端查询 ======================
+
+    @Override
+    public Page<InviteCodeParticipant> pageInviteCodeParticipants(String lotteryId, int page, int pageSize,
+                                                                  Integer callerSchoolId) {
+        if (!StringUtils.hasText(lotteryId)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "抽奖活动ID不能为空");
+        }
+        InviteCodeLottery lottery = inviteCodeLotteryMapper.selectById(lotteryId);
+        if (lottery == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "邀请码抽奖活动不存在");
+        }
+        // 学校租户校验: 非超管（callerSchoolId 非空）只能查看本校活动
+        if (callerSchoolId != null && !callerSchoolId.equals(lottery.getSchoolId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无权查看其他学校的抽奖活动");
+        }
+        return inviteCodeParticipantMapper.selectPage(
+                new Page<>(page, pageSize),
+                new LambdaQueryWrapper<InviteCodeParticipant>()
+                        .eq(InviteCodeParticipant::getLotteryId, lotteryId)
+                        .orderByDesc(InviteCodeParticipant::getCreateTime));
+    }
+
+    @Override
+    public Page<SevenDayCouple> pageSevenDayCouples(int page, int pageSize, Integer schoolId, String batchNum) {
+        LambdaQueryWrapper<SevenDayCouple> wrapper = new LambdaQueryWrapper<>();
+        if (schoolId != null && schoolId > 0) {
+            wrapper.eq(SevenDayCouple::getSchoolId, schoolId);
+        }
+        if (StringUtils.hasText(batchNum)) {
+            wrapper.eq(SevenDayCouple::getBatchNum, batchNum);
+        }
+        wrapper.orderByDesc(SevenDayCouple::getCreateTime);
+        return sevenDayCoupleMapper.selectPage(new Page<>(page, pageSize), wrapper);
     }
 }

@@ -379,9 +379,11 @@ class PaymentServiceCoverage3Test extends MybatisPlusTestBase {
         when(errandService.getOne(any(), anyBoolean())).thenReturn(errand);
         // BUG-4修复: 回查改为 @Transactional + CAS(PENDING→PAID)，CAS 命中才履约
         when(mapper.update(any(), any(Wrapper.class))).thenReturn(1);
+        // D3-06修复: 跑腿履约改为 CAS 推进（PENDING→PAID + 回写支付单号），不再 updateById 全量覆盖
+        when(errandService.update(any(Wrapper.class))).thenReturn(true);
         assertEquals(orderRec, service.paySearchStatus("o2"));
         verify(mapper).update(any(), any(Wrapper.class));
-        verify(errandService).updateById(errand);
+        verify(errandService).update(any(Wrapper.class));
 
         // 已支付 → CAS 未命中（update 返回 0）→ 跳过状态写入与重复履约
         // BUG-4修复: 回查改为 CAS(PENDING→PAID)，非待支付状态 CAS 必然未命中
@@ -391,7 +393,7 @@ class PaymentServiceCoverage3Test extends MybatisPlusTestBase {
         when(mapper.update(any(), any(Wrapper.class))).thenReturn(0);
         service.paySearchStatus("o3");
         verify(mapper, times(2)).update(any(), any(Wrapper.class)); // o2 CAS 命中1次 + o3 CAS 未命中1次
-        verify(errandService, times(1)).updateById(errand); // 仅 o2 履约一次
+        verify(errandService, times(1)).update(any(Wrapper.class)); // 仅 o2 履约一次
 
         // 通用异常（查询抛运行时异常）
         when(jsapi.queryOrderByOutTradeNo(any())).thenThrow(new IllegalStateException("boom"));
@@ -407,13 +409,14 @@ class PaymentServiceCoverage3Test extends MybatisPlusTestBase {
 
     @Test
     void fulfillBusinessOrder_switchBranches() {
-        // ORDER 且 errand 找到
+        // ORDER 且 errand 找到 — D3-06修复: 履约改为 CAS 推进（update），不再 updateById
         ErrandOrder errand = new ErrandOrder().setId("e1").setOrderPayNumber("o1");
         when(errandService.getOne(any(), anyBoolean())).thenReturn(errand);
+        when(errandService.update(any(Wrapper.class))).thenReturn(true);
         fulfill("ORDER", new PayRecord().setUserId("u1"), false);
-        verify(errandService).updateById(errand);
+        verify(errandService).update(any(Wrapper.class));
 
-        // ORDER 未找到
+        // ORDER 未找到（relatedId 为空仅告警，不入补偿队列）
         when(errandService.getOne(any(), anyBoolean())).thenReturn(null);
         fulfill("ORDER", new PayRecord(), false);
 
@@ -467,9 +470,10 @@ class PaymentServiceCoverage3Test extends MybatisPlusTestBase {
     @Test
     void fulfillBusinessOrder_exceptionRetryAndMq() {
         // 异常 → 注册事务回调 (isRetry=false 发 MQ)
+        // D3-06修复: 履约推进改走 errandService.update(CAS)，DB 异常经该调用抛出
         ErrandOrder errand = new ErrandOrder().setId("e1").setOrderPayNumber("o1");
         when(errandService.getOne(any(), anyBoolean())).thenReturn(errand);
-        doThrow(new IllegalStateException("db down")).when(errandService).updateById(any());
+        doThrow(new IllegalStateException("db down")).when(errandService).update(any(Wrapper.class));
         org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
         fulfill("ORDER", new PayRecord(), false);
         org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()

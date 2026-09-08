@@ -253,9 +253,12 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
                     .eq(PayRecord::getOrderNum, order.getOrderPayNumber()), false);
         }
         if (record == null) {
+            // D3-06修复(c): 兜底反查类型对齐实际落库值 — createPayment 按 bizType 保存 orderType，
+            // 跑腿支付闭环打通后落库为 "ERRAND"（历史链路/兼容路径可能为 "ORDER"），原先 eq("ORDER")
+            // 永远匹配不到 "ERRAND" 支付单，兜底反查形同虚设
             record = paymentService.getOne(new LambdaQueryWrapper<PayRecord>()
                     .eq(PayRecord::getRelatedId, order.getId())
-                    .eq(PayRecord::getOrderType, "ORDER"), false);
+                    .in(PayRecord::getOrderType, "ERRAND", "ORDER"), false);
         }
         boolean paid = record != null
                 && record.getPayState() != null && record.getPayState() == PayState.PAID.getCode()

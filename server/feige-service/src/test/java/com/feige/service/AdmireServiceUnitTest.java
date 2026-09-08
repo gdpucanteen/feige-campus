@@ -126,6 +126,24 @@ class AdmireServiceUnitTest extends MybatisPlusTestBase {
     }
 
     @Test
+    @DisplayName("V2复审修复(V2-D2-03): 统一存储已有赞(经内容路径点赞)时 toggle 走取消分支，不重复新增")
+    void toggleLike_unifiedStoreLiked_goesCancelBranch() {
+        String targetId = "content100";
+        String userId = "user100";
+        // 用户经 /v1/content/{id}/like 点赞: 统一存储 feige:like:content:* 有赞，bbs_admire 无记录
+        when(setOperations.isMember("feige:like:content:" + targetId, userId)).thenReturn(true);
+        when(setOperations.isMember("feige:admire:like:content:" + targetId, userId)).thenReturn(false);
+        when(admireMapper.delete(any())).thenReturn(0);
+
+        admireService.toggleLike(targetId, userId, 1);
+
+        // 判定收敛到统一存储 → 识别为"已点赞"走取消分支: 清理统一存储，且不新增 bbs_admire
+        // （原实现误判为未点赞 → 重复发放奖励/通知，再 toggle 一次会误清统一存储）
+        verify(setOperations).remove("feige:like:content:" + targetId, userId);
+        verify(admireMapper, never()).insert(any(Admire.class));
+    }
+
+    @Test
     @DisplayName("点赞-评论维度(isContent=0)使用正确的Redis Key")
     void toggleLike_commentTarget_usesCommentKey() {
         String targetId = "comment001";

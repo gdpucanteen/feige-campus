@@ -122,14 +122,17 @@ public class AdmireServiceImpl extends ServiceImpl<AdmireMapper, Admire> impleme
         String typePrefix = getTypePrefix(isContent);
         String likeKey = "feige:admire:like:" + typePrefix + targetId;
         String dislikeKey = "feige:admire:dislike:" + typePrefix + targetId;
-        Boolean isMember = redisTemplate.opsForSet().isMember(likeKey, userId);
-        if (!Boolean.TRUE.equals(isMember) && hasDbReaction(targetId, userId, isContent, 1)) {
-            // Redis is a cache and may have expired; the database remains the
-            // source of truth for the toggle decision.
-            isMember = true;
-        }
+        // V2复审修复(V2-D2-03): toggle 状态判定收敛到统一存储 — 复用 isLiked 的同一判定顺序
+        // （统一存储 Redis → bbs_like_record → bbs_admire）。原判定只读 admire 自有存储，
+        // 用户经 /v1/content/{id}/like 点赞（写 feige:like:content:* + bbs_like_record，不写 bbs_admire）后
+        // 调本接口会被误判为"未点赞" → 重复发放奖励/通知；再 toggle 一次又会走取消分支误清统一存储。
+        // newlyLiked 由 save() 是否新落 bbs_admire 决定，与统一判定口径天然对齐（已点赞不会进新增分支）。
+        boolean isMember = (isContent == 1 || isContent == 2)
+                ? isLiked(targetId, userId, isContent)
+                : Boolean.TRUE.equals(redisTemplate.opsForSet().isMember(likeKey, userId))
+                        || hasDbReaction(targetId, userId, isContent, 1);
 
-        if (Boolean.TRUE.equals(isMember)) {
+        if (isMember) {
             // 取消点赞: Redis + DB 同步删除
             redisTemplate.opsForSet().remove(likeKey, userId);
             remove(new LambdaQueryWrapper<Admire>()

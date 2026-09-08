@@ -31,6 +31,12 @@ public class ChatServiceImpl extends ServiceImpl<ChatMapper, Chat> implements Ch
     // BUG-1修复: 注入拉黑服务，REST发送路径与WebSocket路径(ChatWebSocketHandler INFRA-047)保持一致
     private final BlockRecordService blockRecordService;
 
+    // R10-BUG-9修复: bbs_chat.state 语义扩展 — 1=未读 2=已读 3=已撤回
+    private static final int CHAT_STATE_RECALLED = 3;
+
+    // 双副本落库为连续两次 LocalDateTime.now()，间隔毫秒级；取±5秒窗口兜底时钟/调度误差
+    private static final long RECALL_COPY_WINDOW_SECONDS = 5;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Chat sendMessage(Chat chat) {
@@ -136,7 +142,11 @@ public class ChatServiceImpl extends ServiceImpl<ChatMapper, Chat> implements Ch
      * 收尾修复(AF1/AF2配套): 消息撤回（HTTP端点补齐）
      * 语义与 WS ChatWebSocketHandler "recall" 一致:
      * ① 仅消息发送者可撤回（SEC-WS-03 同款归属校验）;
-     * ② 撤回落库 bbs_chat.state = 3(已撤回)，防止接收者拉历史时消息"复活"。
+     * ② 撤回落库 bbs_chat.state = 3(已撤回)。
+     * V2复审修复(V2-1/V2-D2-06): bbs_chat 为"双方各存一份副本"设计（sendMessage 为发送者副本
+     * 与接收者副本分别生成主键，表无 messageId/pair 关联列）。按主键只更新一份副本时，
+     * 接收者副本 state 仍为 1/2，接收者拉 pageMessages 历史（对 state 无过滤）时消息会"复活"。
+     * 故撤回时同时更新收发两份副本；WS 路径（ChatWebSocketHandler）已统一改调本方法。
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -157,12 +167,53 @@ public class ChatServiceImpl extends ServiceImpl<ChatMapper, Chat> implements Ch
         // R10-BUG-9同款落库: state=3 已撤回
         boolean recalled = update(new LambdaUpdateWrapper<Chat>()
                 .eq(Chat::getId, messageId)
-                .set(Chat::getState, 3)
+                .set(Chat::getState, CHAT_STATE_RECALLED)
                 .set(Chat::getUpdateTime, LocalDateTime.now()));
         if (recalled) {
-            log.info("消息撤回成功: sender={}, messageId={}", userId, messageId);
+            // V2复审修复: 同步把对方副本置 state=3，防止接收者拉历史时消息"复活"
+            recallCounterpartCopy(msg);
+            log.info("消息撤回成功(含对方副本): sender={}, messageId={}", userId, messageId);
         }
         return recalled;
+    }
+
+    /**
+     * V2复审修复(V2-1/V2-D2-06): 撤回对方副本。
+     * 双副本共同特征: senderId/receiverId/messageContent 相同、createTime 毫秒级相近
+     * （sendMessage 连续落库），持有方互补 — 发送者副本 (userId=senderId, chaterId=receiverId)、
+     * 接收者副本 (userId=receiverId, chaterId=senderId)。按此特征匹配另一份副本置 state=3。
+     *
+     * @param msg 调用方已撤回的那份副本（可能是发送者副本，也可能是 REST 场景下接收者历史里的副本）
+     */
+    private void recallCounterpartCopy(Chat msg) {
+        // 字段缺失时无法可靠匹配另一份副本（历史脏数据防御），保留主副本撤回结果并告警
+        if (msg.getSenderId() == null || msg.getReceiverId() == null || msg.getMessageContent() == null) {
+            log.warn("消息撤回-副本字段缺失，跳过对方副本撤回: messageId={}, senderId={}, receiverId={}",
+                    msg.getId(), msg.getSenderId(), msg.getReceiverId());
+            return;
+        }
+        boolean heldCopyIsSenderSide = msg.getSenderId().equals(msg.getUserId());
+        String counterUserId = heldCopyIsSenderSide ? msg.getReceiverId() : msg.getSenderId();
+        String counterChaterId = heldCopyIsSenderSide ? msg.getSenderId() : msg.getReceiverId();
+        LambdaUpdateWrapper<Chat> wrapper = new LambdaUpdateWrapper<Chat>()
+                .eq(Chat::getUserId, counterUserId)
+                .eq(Chat::getChatterId, counterChaterId)
+                .eq(Chat::getSenderId, msg.getSenderId())
+                .eq(Chat::getReceiverId, msg.getReceiverId())
+                .eq(Chat::getMessageContent, msg.getMessageContent())
+                .ne(Chat::getState, CHAT_STATE_RECALLED)
+                .set(Chat::getState, CHAT_STATE_RECALLED)
+                .set(Chat::getUpdateTime, LocalDateTime.now());
+        if (msg.getCreateTime() != null) {
+            wrapper.between(Chat::getCreateTime,
+                    msg.getCreateTime().minusSeconds(RECALL_COPY_WINDOW_SECONDS),
+                    msg.getCreateTime().plusSeconds(RECALL_COPY_WINDOW_SECONDS));
+        }
+        boolean counterUpdated = update(wrapper);
+        if (!counterUpdated) {
+            log.warn("消息撤回-对方副本未命中(可能已被删除或已撤回): messageId={}, counterUserId={}",
+                    msg.getId(), counterUserId);
+        }
     }
 
     /**

@@ -613,7 +613,8 @@ class ServiceGapBatch9Test extends MybatisPlusTestBase {
     @Test
     void signUp_getMyActivities_orderedByJoinTime() {
         SignUpInfoMapper signUpInfoMapper = mock(SignUpInfoMapper.class);
-        SignUpServiceImpl svc = new SignUpServiceImpl(signUpInfoMapper);
+        SignUpServiceImpl svc = new SignUpServiceImpl(signUpInfoMapper,
+                mock(com.feige.service.domain.payment.service.PayRecordService.class));
         SignUpActivityMapper baseMapper = mock(SignUpActivityMapper.class);
         ReflectionTestUtils.setField(svc, "baseMapper", baseMapper);
 
@@ -805,7 +806,7 @@ class ServiceGapBatch9Test extends MybatisPlusTestBase {
         EsSearchService es = mock(EsSearchService.class);
         PlateService plateService = mock(PlateService.class);
         SearchServiceImpl svc = new SearchServiceImpl(contentService, es, redis, plateService,
-                org.mockito.Mockito.mock(com.feige.service.domain.user.mapper.UserMapper.class));
+                org.mockito.Mockito.mock(com.feige.service.domain.user.service.UserService.class));
         when(es.isAvailable()).thenReturn(true);
         when(es.search(anyString(), anyInt(), anyInt(), anyInt(), any())).thenThrow(new RuntimeException("es down"));
         when(contentService.page(any(Page.class), any(LambdaQueryWrapper.class)))

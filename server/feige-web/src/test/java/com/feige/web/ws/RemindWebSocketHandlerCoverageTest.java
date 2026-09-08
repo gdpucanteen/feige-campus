@@ -120,6 +120,8 @@ class RemindWebSocketHandlerCoverageTest {
 
     @Test
     void afterConnectionClosed_andTransportError() throws Exception {
+        // V2-4后按 sessionId 精确注销（List.of(sessionId) 不接受 null），需桩 getId
+        when(session.getId()).thenReturn("s-u1");
         handler.afterConnectionEstablished(session);
         handler.afterConnectionClosed(session, CloseStatus.NORMAL);
         assertNull(userSessionsOf("u1"));
@@ -165,8 +167,10 @@ class RemindWebSocketHandlerCoverageTest {
         // 在线 → 直接推送（两个设备）
         WebSocketSession s1 = mock(WebSocketSession.class);
         when(s1.getAttributes()).thenReturn(attrs("u1", null));
+        when(s1.getId()).thenReturn("device-1");
         WebSocketSession s2 = mock(WebSocketSession.class);
         when(s2.getAttributes()).thenReturn(attrs("u1", null));
+        when(s2.getId()).thenReturn("device-2");
         handler.afterConnectionEstablished(s1);
         handler.afterConnectionEstablished(s2);
         when(s1.isOpen()).thenReturn(true);

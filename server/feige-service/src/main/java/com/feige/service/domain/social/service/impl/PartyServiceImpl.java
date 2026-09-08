@@ -339,6 +339,35 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void adminCloseParty(String partyId, String operatorId) {
+        Party party = getById(partyId);
+        if (party == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "组局不存在");
+        }
+        // 幂等: 已结束的组局重复关闭直接返回成功
+        if (party.getStatus() != null && party.getStatus() == 2) {
+            log.info("管理端关闭组局-幂等返回: partyId={}, operator={}", partyId, operatorId);
+            return;
+        }
+        // 状态机校验: 仅进行中(status=1)的组局可被管理端关闭为已结束(2)
+        if (party.getStatus() == null || party.getStatus() != 1) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "当前组局状态不允许关闭");
+        }
+        // CAS原子更新，防止并发状态覆盖
+        int affected = baseMapper.update(null,
+                new LambdaUpdateWrapper<Party>()
+                        .eq(Party::getId, partyId)
+                        .eq(Party::getStatus, 1)
+                        .set(Party::getStatus, 2)
+                        .set(Party::getUpdateTime, LocalDateTime.now()));
+        if (affected == 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "组局状态已变更，请刷新后重试");
+        }
+        log.info("管理端关闭组局: partyId={}, operator={}", partyId, operatorId);
+    }
+
+    @Override
     public Page<Party> myJoins(String userId, int page, int pageSize) {
         // SVC-024修复: 先分页查PartyJoin再批量查Party，避免N+1查询
         Page<PartyJoin> joinPage = new Page<>(page, pageSize);

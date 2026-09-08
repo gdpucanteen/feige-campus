@@ -75,15 +75,24 @@ public final class SecurityUtils {
      * 修复 L4: 检查 ROLE_ADMIN 权限，而非仅检查 userId 是否存在
      */
     public static boolean isAdmin() {
+        if (!hasAuthority("ROLE_ADMIN")) return false;
         HttpServletRequest request = getCurrentRequest();
-        if (request == null) return false;
-        Object userId = request.getAttribute("userId");
-        if (userId == null) return false;
-        // 检查 SecurityContext 中的 ADMIN 角色
+        return request != null && request.getAttribute("userId") != null;
+    }
+
+    /**
+     * 检查当前用户是否为超级管理员（平台级，跨学校租户）
+     * 角色由 JwtAuthenticationFilter 根据 JWT role claim 映射为 ROLE_SUPER_ADMIN
+     */
+    public static boolean isSuperAdmin() {
+        return hasAuthority("ROLE_SUPER_ADMIN");
+    }
+
+    private static boolean hasAuthority(String authority) {
         var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
         if (auth != null && auth.getAuthorities() != null) {
             return auth.getAuthorities().stream()
-                    .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"));
+                    .anyMatch(a -> a.getAuthority().equals(authority));
         }
         return false;
     }

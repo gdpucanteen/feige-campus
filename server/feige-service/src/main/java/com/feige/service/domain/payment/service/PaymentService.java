@@ -114,6 +114,24 @@ public interface PaymentService extends IService<PayRecord> {
     void retryCompensations();
 
     /**
+     * D3-06修复(d): 跑腿履约对账 — 扫描"PayRecord 已 PAID 但跑腿单仍 PENDING"的订单重放履约。
+     * 覆盖: 支付回调后履约 CAS 失败、履约异常且 MQ 补偿丢失、afterCommit 崩溃窗口（D3-08 的
+     * "支付成功但履约未发生"场景）。按 orderPayNumber/relatedId 定位跑腿单后 CAS PENDING→PAID，天然幂等。
+     *
+     * @return 本轮成功推进的跑腿单数量
+     */
+    int reconcileErrandFulfillment();
+
+    /**
+     * P2-12修复: 超时关单 — 扫描创建超过阈值的 PENDING 支付单（仅 WECHAT 渠道且持有预订/认领的业务类型），
+     * 先调微信 closeOrder 确认渠道侧不可能再支付，再 CAS 置 CLOSED 并释放二手预订(orderPayNumber 清空)
+     * 与跑腿认领，防止"仅创建支付不付款"无限期锁死商品/订单。
+     *
+     * @return 本轮关单数量
+     */
+    int closeExpiredPendingPayments();
+
+    /**
      * 支付统计 — 供 Admin 管理后台调用
      * 返回今日收入、今日退款、待处理退款数、本月总收入
      * @return 统计结果Map

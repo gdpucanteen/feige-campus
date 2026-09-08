@@ -140,4 +140,50 @@ public class TaskOrderServiceImpl extends ServiceImpl<TaskOrderMapper, TaskOrder
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "订单状态已变更，请刷新后重试");
         }
     }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void adminUpdateState(String orderId, int targetState, String operatorId) {
+        // 管理端仅允许终态操作: 完成/取消，与用户端状态机保持一致
+        if (targetState != TaskOrderState.FINISHED.getCode()
+                && targetState != TaskOrderState.CANCELLED.getCode()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "管理端仅允许置为已完成(" + TaskOrderState.FINISHED.getCode()
+                            + ")或已取消(" + TaskOrderState.CANCELLED.getCode() + ")");
+        }
+        TaskOrder order = getById(orderId);
+        if (order == null) throw new BusinessException(ErrorCode.NOT_FOUND, "订单不存在");
+
+        // 幂等: 已处于目标状态时直接返回成功
+        if (order.getOrderState() == targetState) {
+            log.info("管理端订单状态修改-幂等返回: orderId={}, state={}, operator={}", orderId, targetState, operatorId);
+            return;
+        }
+
+        // 状态机合法性校验（与用户端一致: 完成需 APPLIED，取消需 PENDING/APPLIED）
+        TaskOrderState current = TaskOrderState.fromCode(order.getOrderState());
+        boolean allowed = targetState == TaskOrderState.FINISHED.getCode()
+                ? current.canFinish()
+                : current.canCancel();
+        if (!allowed) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "当前订单状态(" + current.getDesc() + ")不允许该操作");
+        }
+
+        // CAS原子更新，防止并发状态覆盖
+        LambdaUpdateWrapper<TaskOrder> wrapper = new LambdaUpdateWrapper<TaskOrder>()
+                .eq(TaskOrder::getOrderId, orderId)
+                .eq(TaskOrder::getOrderState, order.getOrderState())
+                .set(TaskOrder::getOrderState, targetState)
+                .set(TaskOrder::getUpdateTime, LocalDateTime.now());
+        if (targetState == TaskOrderState.FINISHED.getCode()) {
+            wrapper.set(TaskOrder::getFinishTime, LocalDateTime.now());
+        }
+        int affected = baseMapper.update(null, wrapper);
+        if (affected == 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "订单状态已变更，请刷新后重试");
+        }
+        log.info("管理端订单状态修改: orderId={}, {} -> {}, operator={}",
+                orderId, current.getDesc(), TaskOrderState.fromCode(targetState).getDesc(), operatorId);
+    }
 }

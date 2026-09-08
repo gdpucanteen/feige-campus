@@ -35,6 +35,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
@@ -141,6 +143,13 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                     .connectTimeout(java.time.Duration.ofSeconds(10))
                     .build();
 
+    /**
+     * D3-03: refundNum 安全长度上限（字符）。
+     * 列宽已由 V33 迁移扩至 VARCHAR(512)，此处留出余量做写入前防御：
+     * 拼接后超过该长度即降级为"仅存最新一笔"格式，避免任何渠道受理后的本地 UPDATE 溢出回滚。
+     */
+    private static final int REFUND_NUM_MAX_LEN = 500;
+
     // ==================== P1-T1.1: 创建支付（金额服务端为准） ====================
 
     @Override
@@ -212,6 +221,56 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                     throw new BusinessException(ErrorCode.VALIDATION_ERROR, "金额不能超过10000元");
                 }
                 serverAmount = clientAmount;
+            }
+            case "ERRAND" -> {
+                // D3-06修复(a): 跑腿支付闭环第一环 — 下单时以 CAS 认领方式回写 ErrandOrder.orderPayNumber，
+                // 支付回调 fulfillBusinessOrder 才能（按 orderPayNumber）定位并推进跑腿单 PENDING→PAID。
+                // 此前全仓只有未接线的 Saga 写过该字段，跑腿单支付后永远停在 PENDING，接单大厅永久为空。
+                if (!StringUtils.hasText(bizId)) {
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR, "跑腿订单ID不能为空");
+                }
+                var errand = errandOrderService.getById(bizId);
+                if (errand == null) {
+                    throw new BusinessException(ErrorCode.NOT_FOUND, "跑腿订单不存在");
+                }
+                if (errand.getOrderCost() == null || errand.getOrderCost().compareTo(BigDecimal.ZERO) <= 0) {
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR, "跑腿订单费用异常");
+                }
+                // 仅待支付(PENDING)订单可发起支付（CAS 同步约束，与超时取消任务互斥）
+                if (errand.getOrderState() == null
+                        || errand.getOrderState() != ErrandOrderState.PENDING.getCode()) {
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR, "跑腿订单状态不允许支付（非待支付状态）");
+                }
+                // 仅发布者本人可为订单支付
+                if (!StringUtils.hasText(errand.getPublisherId()) || !errand.getPublisherId().equals(userId)) {
+                    throw new BusinessException(ErrorCode.FORBIDDEN, "无权为他人订单支付");
+                }
+                serverAmount = errand.getOrderCost();
+                // 幂等: 已有支付单号时复用原订单号（同二手模式），防止重复下单产生多个支付单
+                if (StringUtils.hasText(errand.getOrderPayNumber())) {
+                    PayRecord existingOrder = getOne(new LambdaQueryWrapper<PayRecord>()
+                            .eq(PayRecord::getOrderNum, errand.getOrderPayNumber()), false);
+                    if (existingOrder != null && userId.equals(existingOrder.getUserId())) {
+                        if (java.util.Objects.equals(PayState.PAID.getCode(), existingOrder.getPayState())) {
+                            throw new BusinessException(ErrorCode.ORDER_ALREADY_PAID, "订单已支付，请勿重复操作");
+                        }
+                        if (java.util.Objects.equals(PayState.PENDING.getCode(), existingOrder.getPayState())) {
+                            orderNum = errand.getOrderPayNumber();
+                        }
+                    }
+                }
+                if (!orderNum.equals(errand.getOrderPayNumber())) {
+                    // CAS 认领: 仅 PENDING 且未被认领时写入，防并发重复认领/串单
+                    boolean claimed = errandOrderService.update(new LambdaUpdateWrapper<ErrandOrder>()
+                            .eq(ErrandOrder::getId, bizId)
+                            .eq(ErrandOrder::getOrderState, ErrandOrderState.PENDING.getCode())
+                            .eq(ErrandOrder::getPublisherId, userId)
+                            .isNull(ErrandOrder::getOrderPayNumber)
+                            .set(ErrandOrder::getOrderPayNumber, orderNum));
+                    if (!claimed) {
+                        throw new BusinessException(ErrorCode.CONFLICT, "订单正在支付中，请勿重复提交");
+                    }
+                }
             }
             default -> {
                 if (clientAmount == null || clientAmount.compareTo(BigDecimal.ZERO) <= 0) {
@@ -303,6 +362,50 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                         .eq(com.feige.service.domain.trade.entity.Secondhand::getApplicantId, userId)
                         .isNull(com.feige.service.domain.trade.entity.Secondhand::getOrderPayNumber)
                         .set(com.feige.service.domain.trade.entity.Secondhand::getOrderPayNumber, orderNum));
+                if (!claimed) {
+                    throw new BusinessException(ErrorCode.CONFLICT, "订单正在支付中，请勿重复提交");
+                }
+            }
+        } else if ("ERRAND".equals(bizType)) {
+            // D3-06修复(a): 天阙主路径同样完成跑腿单认领（金额服务端为准 + CAS 回写 orderPayNumber），
+            // 下方降级到微信的路径复用已认领的 orderNum，不再二次认领
+            if (!StringUtils.hasText(bizId)) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "跑腿订单ID不能为空");
+            }
+            var errand = errandOrderService.getById(bizId);
+            if (errand == null) {
+                throw new BusinessException(ErrorCode.NOT_FOUND, "跑腿订单不存在");
+            }
+            if (errand.getOrderCost() == null || errand.getOrderCost().compareTo(BigDecimal.ZERO) <= 0) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "跑腿订单费用异常");
+            }
+            if (errand.getOrderState() == null
+                    || errand.getOrderState() != ErrandOrderState.PENDING.getCode()) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "跑腿订单状态不允许支付（非待支付状态）");
+            }
+            if (!StringUtils.hasText(errand.getPublisherId()) || !errand.getPublisherId().equals(userId)) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "无权为他人订单支付");
+            }
+            serverAmount = errand.getOrderCost();
+            if (StringUtils.hasText(errand.getOrderPayNumber())) {
+                PayRecord existingOrder = getOne(new LambdaQueryWrapper<PayRecord>()
+                        .eq(PayRecord::getOrderNum, errand.getOrderPayNumber()), false);
+                if (existingOrder != null && userId.equals(existingOrder.getUserId())) {
+                    if (java.util.Objects.equals(PayState.PAID.getCode(), existingOrder.getPayState())) {
+                        throw new BusinessException(ErrorCode.ORDER_ALREADY_PAID, "订单已支付，请勿重复操作");
+                    }
+                    if (java.util.Objects.equals(PayState.PENDING.getCode(), existingOrder.getPayState())) {
+                        orderNum = errand.getOrderPayNumber();
+                    }
+                }
+            }
+            if (!orderNum.equals(errand.getOrderPayNumber())) {
+                boolean claimed = errandOrderService.update(new LambdaUpdateWrapper<ErrandOrder>()
+                        .eq(ErrandOrder::getId, bizId)
+                        .eq(ErrandOrder::getOrderState, ErrandOrderState.PENDING.getCode())
+                        .eq(ErrandOrder::getPublisherId, userId)
+                        .isNull(ErrandOrder::getOrderPayNumber)
+                        .set(ErrandOrder::getOrderPayNumber, orderNum));
                 if (!claimed) {
                     throw new BusinessException(ErrorCode.CONFLICT, "订单正在支付中，请勿重复提交");
                 }
@@ -856,18 +959,32 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             refundAmount.setCurrency("CNY");
             refundRequest.setAmount(refundAmount);
 
+            // D3-03修复(代码侧防御): 渠道受理之前预检拼接后的 refundNum 长度。
+            // 此前 refundNum 列宽 VARCHAR(64) 装不下两笔退款 JSON（≈92 字符），
+            // "微信已受理 → 本地 UPDATE 溢出 → 事务回滚"造成钱包扣减/额度回退但渠道照退（套现+双退窗口）。
+            // 列宽已由 V33 迁移扩至 VARCHAR(512)，此处超限（多笔历史退款累积）降级为仅存最新一笔——
+            // 其序号即最大序号，保证下一笔退款单号继续递增；旧条目金额由回调 notifiedAmount 兜底。
+            String refundNumJson = appendRefundEntry(record.getRefundNum(), outRefundNo, amount);
+            if (refundNumJson.length() > REFUND_NUM_MAX_LEN) {
+                log.warn("refundNum 拼接后超长({} > {})，降级为仅存最新一笔: orderNum={}, outRefundNo={}",
+                        refundNumJson.length(), REFUND_NUM_MAX_LEN, orderNum, outRefundNo);
+                refundNumJson = appendRefundEntry(null, outRefundNo, amount);
+            }
+
             com.wechat.pay.java.service.refund.RefundService refundService = weChatPayConfig.getRefundService();
             if (refundService == null) {
                 throw new BusinessException(ErrorCode.PAYMENT_FAILED, "微信支付未配置");
             }
             refundService.create(refundRequest);
 
-            String refundNumJson = appendRefundEntry(record.getRefundNum(), outRefundNo, amount);
             // BUG-1配套修复: 改用定向 UPDATE 只写退款单号/状态/时间，
             // 避免 updateById(record) 把事务内过期实体上的旧 refundAmount 值回写，
             // 悄悄覆盖掉上方 CAS 刚累加的可退额度
+            // D3-02修复(发起侧): 追加 payState in(PAID, REFUNDING) 守卫 — 允许多笔部分退款在途，
+            // 但严禁把 REFUNDED/TRANSFERRED/CLOSED 等终态非法回写为 REFUNDING
             baseMapper.update(null, new LambdaUpdateWrapper<PayRecord>()
                     .eq(PayRecord::getId, record.getId())
+                    .in(PayRecord::getPayState, PayState.PAID.getCode(), PayState.REFUNDING.getCode())
                     .set(PayRecord::getRefundNum, refundNumJson)
                     .set(PayRecord::getPayState, PayState.REFUNDING.getCode())
                     .set(PayRecord::getUpdateTime, LocalDateTime.now()));
@@ -890,7 +1007,14 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
 
     /**
      * P1-T1.2: 校验业务状态是否允许退款
-     * 二手交易: escrowState=0(待确认)才可退，escrowState=1(已放款)走仲裁
+     * <ul>
+     *   <li>二手交易: D3-01修复 — 放行 escrowState in (0, 3)。
+     *       0=托管中可退；3=退款申请中本就是待退款态（requestRefund 将 escrow 置 3 后，
+     *       卖家同意/超时自动/管理员强制三个退款入口都要经过本校验，原先只放行 0 造成
+     *       "买家一申请退款，全链路退款自锁、货款永久滞留"）。1=已放款/2=已退款/4=仲裁中 拒绝。</li>
+     *   <li>跑腿订单(ERRAND/ORDER): D3-05修复 — 订单已进入履约流程（已支付待接单/已接单/已完成/
+     *       申诉中/异常）拒绝退款，防止骑手已入账劳务费后买家原路退回白嫖服务；仅待支付/已取消可退。</li>
+     * </ul>
      */
     private void validateBusinessStateForRefund(PayRecord record) {
         String orderType = record.getOrderType();
@@ -900,9 +1024,29 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             var item = secondhandService.getOne(new LambdaQueryWrapper<com.feige.service.domain.trade.entity.Secondhand>()
                     .eq(com.feige.service.domain.trade.entity.Secondhand::getOrderPayNumber, record.getOrderNum()), false);
             if (item != null && item.getEscrowState() != null) {
-                if (item.getEscrowState() != 0) {
+                if (item.getEscrowState() != 0 && item.getEscrowState() != 3) {
                     throw new BusinessException(ErrorCode.VALIDATION_ERROR,
                             "当前担保交易状态不允许退款(escrowState=" + item.getEscrowState() + ")，已放款请走仲裁");
+                }
+            }
+        } else if ("ERRAND".equals(orderType) || "ORDER".equals(orderType)) {
+            ErrandOrder errand = null;
+            if (StringUtils.hasText(record.getRelatedId())) {
+                errand = errandOrderService.getById(record.getRelatedId());
+            }
+            if (errand == null) {
+                errand = errandOrderService.getOne(new LambdaQueryWrapper<ErrandOrder>()
+                        .eq(ErrandOrder::getOrderPayNumber, record.getOrderNum()), false);
+            }
+            if (errand != null && errand.getOrderState() != null) {
+                int state = errand.getOrderState();
+                boolean refundable = state == ErrandOrderState.PENDING.getCode()
+                        || state == ErrandOrderState.CANCELLED.getCode();
+                if (!refundable) {
+                    // 已支付待接单(PAID)需先取消订单(可退)，已接单/已完成/申诉中属履约中或已交付，拒绝原路退款
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                            "跑腿订单已进入履约流程(orderState=" + state + ")，不支持原路退款"
+                                    + (state == ErrandOrderState.PAID.getCode() ? "，请先取消订单后再申请退款" : "，请走取消/申诉流程"));
                 }
             }
         }
@@ -910,8 +1054,11 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
 
     /**
      * BUG-1: 已入账资金回收句柄 — 退款发起失败/降级时按此回补钱包。
+     * changeType = -1 表示 AI_TOKEN 资源点回收（回补走 aiTokenService 而非用户钱包）。
      */
     private record WalletRecovery(String targetUserId, int changeType, String orderNum, BigDecimal amount) {}
+
+    private static final int CHANGE_TYPE_AI_TOKEN = -1;
 
     /**
      * BUG-1修复(P0): 退款前回收已入账资金。
@@ -920,7 +1067,11 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
      *       余额不足则直接拒绝退款（防止"充值→退款"余额保留式套现）。</li>
      *   <li>ADMIRE: 赞赏款已在履约时结算给作者(relatedId)，退款需从作者钱包 CAS 扣回。</li>
      *   <li>CLOCK_IN: 打卡奖励已通过事件发放且无法安全回收，直接禁止退款。</li>
-     *   <li>SECONDHAND/ORDER 等: 款项未入任何钱包（担保/跑腿托管），无需回收。</li>
+     *   <li>AI_TOKEN: D3-04修复 — 资源点已在履约时入账(1元=100点)，可消耗真实 API 成本。
+     *       退款前按退款额原子扣回资源点（复用 consumeToken 同款 CAS 条件），余额不足直接拒绝退款；
+     *       与 CLOCK_IN 的禁退先例保持同等防御等级，堵住"充值资源点→原路退款→资源点保留"套现。</li>
+     *   <li>SECONDHAND/ERRAND/ORDER 等: 款项未入任何钱包（担保托管/履约状态由
+     *       validateBusinessStateForRefund 把关），无需回收。</li>
      * </ul>
      * 幂等性: 本方法在 refundAmount CAS 命中之后、发起渠道退款之前执行，与退款调用同处一个事务；
      * 微信退款调用抛异常时整体回滚。天阙渠道的降级/HTTP失败路径用返回的
@@ -957,19 +1108,41 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             }
             case "CLOCK_IN" -> throw new BusinessException(ErrorCode.VALIDATION_ERROR,
                     "打卡订单奖励已发放，不支持退款");
+            case "AI_TOKEN" -> {
+                // D3-04修复: 资源点充值退款必须先扣回已入账资源点，余额不足拒绝退款
+                if (aiTokenService == null) {
+                    throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "资源点服务不可用，无法退款");
+                }
+                int tokens = yuanToTokens(amount);
+                boolean deducted = aiTokenService.refundDeductTokens(record.getUserId(), tokens, record.getOrderNum());
+                if (!deducted) {
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                            "资源点余额不足以扣回本次退款(需扣回 " + tokens + " 点)，无法退款");
+                }
+                return new WalletRecovery(record.getUserId(), CHANGE_TYPE_AI_TOKEN, record.getOrderNum(), amount);
+            }
             default -> {
-                // SECONDHAND/ORDER/SIGNUP/VIP/SEVEN_DAY 等: 款项未进入钱包，无需回收
+                // SECONDHAND/ERRAND/ORDER/SIGNUP/VIP/SEVEN_DAY 等: 款项未进入钱包，无需回收
                 return null;
             }
         }
     }
 
     /**
-     * BUG-1: 回补已从钱包扣回的资金（天阙退款 HTTP 失败/异常降级路径定点回补）。
+     * BUG-1: 回补已从钱包/资源点账户扣回的资金（天阙退款 HTTP 失败/异常降级路径定点回补）。
      * 回补失败时向上抛出异常触发整体回滚，避免出现"额度已回退但钱包未回补"的中间态。
      */
     private void rollbackWalletRecovery(WalletRecovery recovery) {
         if (recovery == null) {
+            return;
+        }
+        if (recovery.changeType() == CHANGE_TYPE_AI_TOKEN) {
+            // D3-04配套: AI_TOKEN 资源点回补
+            if (aiTokenService == null) {
+                throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "资源点服务不可用，无法回补资源点");
+            }
+            aiTokenService.refundRestoreTokens(recovery.targetUserId(),
+                    yuanToTokens(recovery.amount()), recovery.orderNum());
             return;
         }
         userWalletService.addBalance(recovery.targetUserId(), recovery.amount(), recovery.changeType(),
@@ -977,10 +1150,16 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
     }
 
     /**
-     * BUG-1配套: 微信退款异步失败回调时，退回 BUG-1 已从钱包扣回的入账资金
-     * （充值仍视为有效入账 / 赞赏仍归作者）。退回失败时落补偿表由定时任务重试。
+     * BUG-1配套: 微信退款异步失败回调时，退回 BUG-1 已从钱包/资源点扣回的入账资金
+     * （充值仍视为有效入账 / 赞赏仍归作者 / 资源点返还）。
+     * <p>
+     * D3-02修复: 回补改为<b>退款流水粒度</b>（幂等键 refund:fail:restore:{outRefundNo}），
+     * 与订单级 REFUNDING→PAID 状态 CAS 解耦 — 同一订单两笔在途部分退款都失败时，
+     * 第二笔的回补不再因状态 CAS 未命中而丢失钱包扣减（原实现"扣了多少补不回"）。
+     * 回补失败落补偿表（REFUND_FAIL_RESTORE / AI_TOKEN_REFUND_RESTORE），
+     * 由 retryCompensations 按记录重放，保证"扣了多少补多少"。
      */
-    private void restoreWalletForFailedRefund(PayRecord record, BigDecimal amount) {
+    private void restoreWalletForFailedRefund(PayRecord record, BigDecimal amount, String refundFlowNo) {
         if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
             return;
         }
@@ -988,6 +1167,7 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                 ? record.getOrderType() : inferOrderType(record.getOrderNum());
         String targetUserId;
         int changeType;
+        boolean aiToken = false;
         switch (orderType) {
             case "RECHARGE" -> {
                 targetUserId = record.getUserId();
@@ -997,6 +1177,12 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                 targetUserId = record.getRelatedId();
                 changeType = 3; // 赞赏结算
             }
+            case "AI_TOKEN" -> {
+                // D3-04配套: 退款失败时回补已扣回的资源点（不推进 totalRecharge）
+                targetUserId = record.getUserId();
+                changeType = CHANGE_TYPE_AI_TOKEN;
+                aiToken = true;
+            }
             default -> {
                 return;
             }
@@ -1004,27 +1190,72 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         if (!StringUtils.hasText(targetUserId)) {
             return;
         }
+        // 流水粒度幂等守卫: 每笔退款失败回调只回补一次（覆盖同一 outRefundNo 的回调重投/并发重放）
+        String guardKey = "refund:fail:restore:" + (StringUtils.hasText(refundFlowNo)
+                ? refundFlowNo : record.getOrderNum() + ":" + amount.toPlainString());
+        boolean guardAcquired = false;
         try {
-            userWalletService.addBalance(targetUserId, amount, changeType, record.getOrderNum(),
-                    "退款失败回补入账(订单: " + record.getOrderNum() + ")");
-            log.info("退款失败钱包回补成功: userId={}, amount={}, orderNum={}", targetUserId, amount, record.getOrderNum());
+            Boolean first = stringRedisTemplate.opsForValue().setIfAbsent(guardKey, "1", Duration.ofDays(7));
+            guardAcquired = Boolean.TRUE.equals(first);
+            if (Boolean.FALSE.equals(first)) {
+                log.info("退款失败钱包回补幂等拦截(该退款流水已处理): refundFlowNo={}, orderNum={}",
+                        refundFlowNo, record.getOrderNum());
+                return;
+            }
+        } catch (Exception redisEx) {
+            // Redis 不可用时降级为直接执行（与修复前行为一致，仅首笔失败被状态 CAS 保护；重投风险接受并告警）
+            log.warn("退款失败钱包回补幂等占位 Redis 不可用，降级为直接执行: key={}, err={}",
+                    guardKey, redisEx.getMessage());
+        }
+        if (guardAcquired && TransactionSynchronizationManager.isSynchronizationActive()) {
+            // 事务回滚时归还守卫键（回补与回调同事务，回滚后需允许下一次回调重试）
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status == TransactionSynchronization.STATUS_ROLLED_BACK) {
+                        try {
+                            stringRedisTemplate.delete(guardKey);
+                        } catch (Exception e) {
+                            log.warn("退款失败回补守卫键回滚清理失败: key={}", guardKey);
+                        }
+                    }
+                }
+            });
+        }
+        try {
+            if (aiToken) {
+                if (aiTokenService == null) {
+                    throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "资源点服务不可用，无法回补资源点");
+                }
+                aiTokenService.refundRestoreTokens(targetUserId, yuanToTokens(amount), record.getOrderNum());
+            } else {
+                userWalletService.addBalance(targetUserId, amount, changeType, record.getOrderNum(),
+                        "退款失败回补入账(订单: " + record.getOrderNum() + ")");
+            }
+            log.info("退款失败钱包回补成功: userId={}, amount={}, orderNum={}, refundFlowNo={}",
+                    targetUserId, amount, record.getOrderNum(), refundFlowNo);
         } catch (Exception e) {
-            log.error("退款失败钱包回补异常，落补偿表: userId={}, amount={}, orderNum={}, err={}",
-                    targetUserId, amount, record.getOrderNum(), e.getMessage(), e);
+            log.error("退款失败钱包回补异常，按流水粒度落补偿表: userId={}, amount={}, orderNum={}, refundFlowNo={}, err={}",
+                    targetUserId, amount, record.getOrderNum(), refundFlowNo, e.getMessage(), e);
             try {
-                paymentCompensationService.recordCompensation(record.getOrderNum(), targetUserId, amount,
-                        "RECHARGE".equals(orderType) ? "RECHARGE" : "ADMIRE_SETTLE", null,
-                        "退款失败钱包回补失败: " + e.getMessage());
+                paymentCompensationService.recordCompensation(
+                        StringUtils.hasText(refundFlowNo) ? refundFlowNo : record.getOrderNum(),
+                        targetUserId, amount,
+                        aiToken ? "AI_TOKEN_REFUND_RESTORE" : "REFUND_FAIL_RESTORE",
+                        aiToken ? null : String.valueOf(changeType),
+                        "退款失败钱包回补失败(退款流水: " + refundFlowNo + "): " + e.getMessage());
             } catch (Exception compEx) {
-                log.error("退款失败钱包回补补偿记录也失败(需人工介入): orderNum={}, err={}",
-                        record.getOrderNum(), compEx.getMessage(), compEx);
+                log.error("退款失败钱包回补补偿记录也失败(需人工介入): orderNum={}, refundFlowNo={}, err={}",
+                        record.getOrderNum(), refundFlowNo, compEx.getMessage(), compEx);
             }
         }
     }
 
     /**
      * P1-T1.2: 退款成功后联动业务状态
-     * 二手担保交易: escrowState CAS 0→2(已退款)
+     * 二手担保交易: escrowState CAS in(0,3)→2(已退款) — D3-01修复:
+     * 3(退款申请中)同为本就是待退款态，linkRefund 由退款主流程统一联动，
+     * 卖家同意/超时自动/管理员强制三个入口语义一致（入口侧 CAS 未命中时按"已是已退款态"幂等放行）。
      */
     private void linkRefundToBusiness(PayRecord record) {
         String orderType = record.getOrderType();
@@ -1033,10 +1264,10 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         if ("SECONDHAND".equals(orderType)) {
             secondhandService.update(new LambdaUpdateWrapper<com.feige.service.domain.trade.entity.Secondhand>()
                     .eq(com.feige.service.domain.trade.entity.Secondhand::getOrderPayNumber, record.getOrderNum())
-                    .eq(com.feige.service.domain.trade.entity.Secondhand::getEscrowState, 0)
+                    .in(com.feige.service.domain.trade.entity.Secondhand::getEscrowState, 0, 3)
                     .set(com.feige.service.domain.trade.entity.Secondhand::getEscrowState, 2)
                     .set(com.feige.service.domain.trade.entity.Secondhand::getUpdateTime, LocalDateTime.now()));
-            log.info("二手担保交易退款联动: escrowState 0→2, orderNum={}", record.getOrderNum());
+            log.info("二手担保交易退款联动: escrowState in(0,3)→2, orderNum={}", record.getOrderNum());
         }
     }
 
@@ -1294,17 +1525,11 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                                        String orderType, boolean isRetry) {
         try {
             switch (orderType) {
-                case "ORDER" -> {
-                    ErrandOrder errandOrder = errandOrderService.getOne(
-                            new LambdaQueryWrapper<ErrandOrder>()
-                                    .eq(ErrandOrder::getOrderPayNumber, orderNum), false);
-                    if (errandOrder != null) {
-                        errandOrder.setOrderState(ErrandOrderState.PAID.getCode());
-                        errandOrder.setIsPublic(1);
-                        errandOrder.setUpdateTime(LocalDateTime.now());
-                        errandOrderService.updateById(errandOrder);
-                        log.info("跑腿订单支付履约: orderNum={}", orderNum);
-                    }
+                case "ORDER", "ERRAND" -> {
+                    // D3-06修复(b): 跑腿订单履约 — 支付成功后按 orderPayNumber（relatedId 兜底）
+                    // CAS 将跑腿单 PENDING→PAID 并写入支付单号，接单大厅(pageErrandList 仅展示 PAID)才能看到。
+                    // 失败落补偿表(ERRAND_FULFILL)由 retryCompensations 重放，配合对账定时任务双兜底。
+                    fulfillErrandOrder(orderNum, record, orderType, isRetry);
                 }
                 case "SIGNUP" -> log.info("报名活动支付履约: orderNum={}", orderNum);
                 case "VIP" -> log.info("VIP支付履约: orderNum={}", orderNum);
@@ -1429,11 +1654,87 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         fulfillBusinessOrder(orderNum, record.getTransactionId(), record, orderType, true);
     }
 
+    /**
+     * D3-06修复(b): 跑腿订单支付履约。
+     * 按 orderPayNumber 定位跑腿单（relatedId 兜底，兼容 createPayment 认领前已建支付单的历史路径），
+     * CAS 将跑腿单 PENDING→PAID 并回写支付单号。找不到跑腿单或推进失败时落 ERRAND_FULFILL 补偿记录，
+     * 由 retryCompensations 与对账定时任务双重兜底，不再静默丢弃（此前 switch 无 ERRAND 分支、
+     * default 仅打日志，支付成功后跑腿单永远停在 PENDING，接单大厅永久为空）。
+     */
+    private void fulfillErrandOrder(String orderNum, PayRecord record, String orderType, boolean isRetry) {
+        ErrandOrder errand = errandOrderService.getOne(new LambdaQueryWrapper<ErrandOrder>()
+                .eq(ErrandOrder::getOrderPayNumber, orderNum), false);
+        if (errand == null && StringUtils.hasText(record.getRelatedId())) {
+            errand = errandOrderService.getById(record.getRelatedId());
+        }
+        if (errand == null) {
+            log.error("跑腿订单履约失败(未找到对应跑腿订单): orderNum={}, relatedId={}, orderType={}, isRetry={}",
+                    orderNum, record.getRelatedId(), orderType, isRetry);
+            // relatedId 为空的泛化 ORDER 支付单（历史/非跑腿用途）仅告警不入补偿队列，避免噪音;
+            // 带关联ID却查不到跑腿单的才落补偿供人工核对
+            if (StringUtils.hasText(record.getRelatedId())) {
+                recordErrandFulfillCompensation(orderNum, record, record.getRelatedId(),
+                        "未找到对应跑腿订单(需人工核对): orderType=" + orderType);
+            }
+            return;
+        }
+        if (tryAdvanceErrandToPaid(orderNum, errand.getId())) {
+            log.info("跑腿订单支付履约成功: orderNum={}, errandId={}", orderNum, errand.getId());
+            return;
+        }
+        // CAS 未命中: 幂等命中（已 PAID 且支付单号一致，重复回调/MQ 重试）视为成功
+        ErrandOrder latest = errandOrderService.getById(errand.getId());
+        if (latest != null && java.util.Objects.equals(ErrandOrderState.PAID.getCode(), latest.getOrderState())
+                && orderNum.equals(latest.getOrderPayNumber())) {
+            log.info("跑腿订单履约幂等命中(已是已支付状态): orderNum={}, errandId={}", orderNum, errand.getId());
+            return;
+        }
+        int currentState = latest == null ? -1 : latest.getOrderState();
+        log.error("跑腿订单履约CAS未命中且非幂等命中，落补偿表: orderNum={}, errandId={}, currentState={}",
+                orderNum, errand.getId(), currentState);
+        recordErrandFulfillCompensation(orderNum, record, errand.getId(),
+                "跑腿订单支付履约推进失败(当前状态: " + currentState + ")");
+    }
+
+    /**
+     * 跑腿履约补偿记录（记录构造失败仅告警，不抛出 — 避免掩盖主流程异常路径）
+     */
+    private void recordErrandFulfillCompensation(String orderNum, PayRecord record,
+                                                 String relatedId, String reason) {
+        if (!StringUtils.hasText(record.getUserId()) || record.getAmount() == null) {
+            log.error("跑腿履约失败且支付单缺少 userId/amount，无法落补偿记录(需人工核对): orderNum={}, relatedId={}",
+                    orderNum, relatedId);
+            return;
+        }
+        try {
+            paymentCompensationService.recordCompensation(orderNum, record.getUserId(), record.getAmount(),
+                    "ERRAND_FULFILL", relatedId, reason);
+        } catch (Exception compEx) {
+            log.error("跑腿履约补偿记录失败(需人工介入): orderNum={}, err={}", orderNum, compEx.getMessage(), compEx);
+        }
+    }
+
+    /**
+     * CAS: 跑腿单 PENDING→PAID 并回写支付单号（仅待支付订单可推进）。
+     * 履约/补偿重放/对账定时任务共用，天然幂等。
+     */
+    private boolean tryAdvanceErrandToPaid(String orderNum, String errandId) {
+        return errandOrderService.update(new LambdaUpdateWrapper<ErrandOrder>()
+                .eq(ErrandOrder::getId, errandId)
+                .eq(ErrandOrder::getOrderState, ErrandOrderState.PENDING.getCode())
+                .set(ErrandOrder::getOrderState, ErrandOrderState.PAID.getCode())
+                .set(ErrandOrder::getOrderPayNumber, orderNum)
+                .set(ErrandOrder::getIsPublic, 1)
+                .set(ErrandOrder::getUpdateTime, LocalDateTime.now()));
+    }
+
     // ==================== P1-T1.3/T1.6: 补偿重试 ====================
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void retryCompensations() {
+        // D3-07修复: findPending 已排除仅人工类型(PAYMENT_DLX/TRANSFER_RECONCILE)，
+        // 死信积压不再占满每批 50 条饿死真实资金补偿重放
         List<PaymentCompensation> pending = paymentCompensationService.findPending(50);
         for (PaymentCompensation comp : pending) {
             try {
@@ -1457,7 +1758,9 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                         log.info("赞赏结算补偿重试成功: orderNum={}", comp.getOrderNum());
                     }
                     case "AI_TOKEN" -> {
-                        // 收尾修复: AI积分充值补偿重试（与履约分支同 orderNum 幂等键，重放安全）
+                        // 收尾修复: AI积分充值补偿重试（与履约分支同 orderNum 幂等键，重放安全）。
+                        // D3-10修复配套: rechargeToken 幂等键在"入账结果不明"时保留，重放会被幂等拦截跳过，
+                        // 不再出现删除幂等键后的补偿重放双倍入账
                         aiTokenService.rechargeToken(comp.getUserId(), yuanToTokens(comp.getAmount()),
                                 comp.getOrderNum());
                         paymentCompensationService.markCompensated(comp.getId());
@@ -1469,11 +1772,243 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                         paymentCompensationService.markCompensated(comp.getId());
                         log.info("提现退回补偿重试成功: orderNum={}", comp.getOrderNum());
                     }
+                    case "ERRAND_FULFILL" -> {
+                        // D3-06修复: 跑腿履约补偿重放 — CAS PENDING→PAID（幂等，与履约/对账共用同一推进方法）
+                        if (StringUtils.hasText(comp.getRelatedId())
+                                && tryAdvanceErrandToPaid(comp.getOrderNum(), comp.getRelatedId())) {
+                            paymentCompensationService.markCompensated(comp.getId());
+                            log.info("跑腿履约补偿重试成功: orderNum={}", comp.getOrderNum());
+                        } else {
+                            ErrandOrder latest = StringUtils.hasText(comp.getRelatedId())
+                                    ? errandOrderService.getById(comp.getRelatedId()) : null;
+                            if (latest != null
+                                    && java.util.Objects.equals(ErrandOrderState.PAID.getCode(), latest.getOrderState())
+                                    && comp.getOrderNum().equals(latest.getOrderPayNumber())) {
+                                paymentCompensationService.markCompensated(comp.getId());
+                                log.info("跑腿履约补偿幂等命中(订单已支付): orderNum={}", comp.getOrderNum());
+                            } else {
+                                log.error("跑腿履约补偿重试失败(订单不可推进，需人工核对): compId={}, orderNum={}, relatedId={}",
+                                        comp.getId(), comp.getOrderNum(), comp.getRelatedId());
+                                paymentCompensationService.incrementRetryCount(comp.getId());
+                            }
+                        }
+                    }
+                    case "REFUND_FAIL_RESTORE" -> {
+                        // D3-02修复: 退款失败钱包回补补偿重放（relatedId 存钱包变更类型）
+                        int changeType = 1;
+                        try {
+                            changeType = Integer.parseInt(comp.getRelatedId());
+                        } catch (Exception parseEx) {
+                            log.warn("退款回补补偿记录变更类型解析失败，按充值入账(1)处理: compId={}, relatedId={}",
+                                    comp.getId(), comp.getRelatedId());
+                        }
+                        userWalletService.addBalance(comp.getUserId(), comp.getAmount(), changeType,
+                                comp.getOrderNum(), "退款失败回补补偿重试(退款流水: " + comp.getOrderNum() + ")");
+                        paymentCompensationService.markCompensated(comp.getId());
+                        log.info("退款失败回补补偿重试成功: refundFlowNo={}, userId={}",
+                                comp.getOrderNum(), comp.getUserId());
+                    }
+                    case "AI_TOKEN_REFUND_RESTORE" -> {
+                        // D3-04配套: 资源点回补补偿重放
+                        if (aiTokenService == null) {
+                            throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "资源点服务不可用");
+                        }
+                        aiTokenService.refundRestoreTokens(comp.getUserId(), yuanToTokens(comp.getAmount()),
+                                comp.getOrderNum());
+                        paymentCompensationService.markCompensated(comp.getId());
+                        log.info("资源点回补补偿重试成功: refundFlowNo={}, userId={}",
+                                comp.getOrderNum(), comp.getUserId());
+                    }
+                    default -> {
+                        // D3-07配套: 未知类型不再无限空转 — 递增重试计数，达上限后封存(status=2)供人工核对
+                        log.warn("补偿重试遇到未知类型，按轮次老化封存: compId={}, compType={}, orderNum={}",
+                                comp.getId(), comp.getCompType(), comp.getOrderNum());
+                        paymentCompensationService.incrementRetryCount(comp.getId());
+                    }
                 }
             } catch (Exception e) {
                 log.error("补偿重试失败: orderNum={}, err={}", comp.getOrderNum(), e.getMessage(), e);
                 paymentCompensationService.incrementRetryCount(comp.getId());
             }
+        }
+        // D3-07修复: 仅人工类型不自动执行资金操作，每轮限量(10条)按 createTime 升序老化 —
+        // 递增重试计数，达上限(10次)后封存为 status=2(已放弃)供管理端人工核对。
+        // 保证死信/对账记录有界流转，同时不阻塞上方自动补偿批次。
+        List<PaymentCompensation> manualPending = paymentCompensationService.findManualPending(10);
+        for (PaymentCompensation comp : manualPending) {
+            log.warn("仅人工补偿记录老化处理(不自动执行，达上限后封存待人工核对): compId={}, compType={}, orderNum={}, retryCount={}",
+                    comp.getId(), comp.getCompType(), comp.getOrderNum(), comp.getRetryCount());
+            paymentCompensationService.incrementRetryCount(comp.getId());
+        }
+    }
+
+    // ==================== D3-06(d)/P2-12: 对账与超时关单 ====================
+
+    /**
+     * D3-06修复(d): 跑腿履约对账 — 扫描"PayRecord 已 PAID 但跑腿单仍 PENDING"的订单重放履约。
+     * <p>
+     * 覆盖范围（对 D3-08 "提交后、执行前崩溃"窗口的说明）:
+     * <ul>
+     *   <li>覆盖: 支付成功(PAID)但跑腿单未推进的全部场景 — 回调履约 CAS 失败、履约异常且 MQ
+     *       补偿消息丢失、进程在事务提交后/履约执行前崩溃（afterCommit 不保证执行）。</li>
+     *   <li>不覆盖（仍为已知缺口，需后续单独对账任务）: 提现转账 afterCommit 崩溃（提现单停留
+     *       REFUNDING 且无微信回调）、骑手入账/担保打款 afterCommit 崩溃（FINISHED/escrow=1 但未入账）—
+     *       这两类是"业务状态已推进但资金动作未发生"，与本任务的"资金已收但履约未发生"方向相反。</li>
+     * </ul>
+     * 幂等: tryAdvanceErrandToPaid 仅允许 PENDING→PAID，重复执行安全。
+     *
+     * @return 本轮成功推进的跑腿单数量
+     */
+    @Override
+    public int reconcileErrandFulfillment() {
+        // 5 分钟宽限期: 给正常回调履约让路，只兜底"迟迟未履约"的订单
+        LocalDateTime graceTime = LocalDateTime.now().minusMinutes(5);
+        List<PayRecord> paidErrandRecords = list(new LambdaQueryWrapper<PayRecord>()
+                .select(PayRecord::getId, PayRecord::getOrderNum, PayRecord::getUserId,
+                        PayRecord::getAmount, PayRecord::getOrderType, PayRecord::getRelatedId)
+                .eq(PayRecord::getPayState, PayState.PAID.getCode())
+                .in(PayRecord::getOrderType, "ERRAND", "ORDER")
+                .lt(PayRecord::getCreateTime, graceTime)
+                .orderByAsc(PayRecord::getCreateTime));
+        if (paidErrandRecords.isEmpty()) {
+            return 0;
+        }
+        int reconciled = 0;
+        for (PayRecord record : paidErrandRecords) {
+            try {
+                ErrandOrder errand = errandOrderService.getOne(new LambdaQueryWrapper<ErrandOrder>()
+                        .eq(ErrandOrder::getOrderPayNumber, record.getOrderNum()), false);
+                if (errand == null && StringUtils.hasText(record.getRelatedId())) {
+                    errand = errandOrderService.getById(record.getRelatedId());
+                }
+                if (errand == null
+                        || !java.util.Objects.equals(ErrandOrderState.PENDING.getCode(), errand.getOrderState())) {
+                    // 无跑腿单或已非待支付（已推进/已取消），无需对账
+                    continue;
+                }
+                if (tryAdvanceErrandToPaid(record.getOrderNum(), errand.getId())) {
+                    reconciled++;
+                    log.warn("跑腿履约对账补偿: 支付已成功但订单停留待支付，已重放履约: orderNum={}, errandId={}",
+                            record.getOrderNum(), errand.getId());
+                }
+            } catch (Exception e) {
+                log.error("跑腿履约对账单笔失败: orderNum={}, err={}", record.getOrderNum(), e.getMessage(), e);
+            }
+        }
+        if (reconciled > 0) {
+            log.warn("跑腿履约对账完成: 本轮重放 {} 笔", reconciled);
+        }
+        return reconciled;
+    }
+
+    /**
+     * P2-12修复: 超时关单 — 关闭创建超过 30 分钟仍 PENDING 的支付单，并释放其持有的预订/认领:
+     * <ul>
+     *   <li>SECONDHAND: 清空 orderPayNumber/applicantId、orderState 1→0（商品回到在售，
+     *       releaseExpiredOrders 的"存在支付单跳过"分支不再被 PENDING 单无限期绕过）；</li>
+     *   <li>ERRAND/ORDER: 清空跑腿单 orderPayNumber（保持 PENDING 待支付，允许重新发起支付认领）。</li>
+     * </ul>
+     * 与回调竞态: ① 先调微信 closeOrder 确认渠道侧不可能再支付（ORDERPAID 则跳过本单交给回调）；
+     * ② 本地 CAS 仅允许 PENDING→CLOSED，回调 handlePaySuccess 的 eq(PENDING) CAS 与之互斥，
+     * 二者必有一个失败，不会出现"关单后又履约"。
+     *
+     * @return 本轮关单数量
+     */
+    @Override
+    public int closeExpiredPendingPayments() {
+        LocalDateTime expireTime = LocalDateTime.now().minusMinutes(30);
+        // 仅处理微信渠道且持有业务预订/认领的类型; 虚拟支付(RECHARGE等)不锁业务、天阙无对应关单接口
+        List<PayRecord> expired = list(new LambdaQueryWrapper<PayRecord>()
+                .eq(PayRecord::getPayState, PayState.PENDING.getCode())
+                .eq(PayRecord::getPayType, "WECHAT")
+                .in(PayRecord::getOrderType, "SECONDHAND", "ERRAND", "ORDER")
+                .lt(PayRecord::getCreateTime, expireTime));
+        if (expired.isEmpty()) {
+            return 0;
+        }
+        int closed = 0;
+        for (PayRecord record : expired) {
+            try {
+                if (!closeWeChatOrderQuietly(record.getOrderNum())) {
+                    // 渠道关单失败或订单在渠道侧已支付（等待回调驱动履约），本轮跳过
+                    continue;
+                }
+                // CAS PENDING→CLOSED（与支付回调竞态互斥）
+                int affected = baseMapper.update(null, new LambdaUpdateWrapper<PayRecord>()
+                        .eq(PayRecord::getId, record.getId())
+                        .eq(PayRecord::getPayState, PayState.PENDING.getCode())
+                        .set(PayRecord::getPayState, PayState.CLOSED.getCode())
+                        .set(PayRecord::getUpdateTime, LocalDateTime.now()));
+                if (affected == 0) {
+                    log.info("超时关单CAS未命中(并发回调已处理): orderNum={}", record.getOrderNum());
+                    continue;
+                }
+                closed++;
+                releaseReservationForClosedPayment(record);
+            } catch (Exception e) {
+                log.error("超时关单单笔失败: orderNum={}, err={}", record.getOrderNum(), e.getMessage(), e);
+            }
+        }
+        if (closed > 0) {
+            log.info("支付单超时关单完成: 本轮关单 {} 笔", closed);
+        }
+        return closed;
+    }
+
+    /**
+     * 调微信关单接口。返回 true=已关单可安全释放; false=渠道侧已支付/关单失败（不释放）。
+     */
+    private boolean closeWeChatOrderQuietly(String orderNum) {
+        try {
+            JsapiService service = weChatPayConfig.getJsapiService();
+            if (service == null) {
+                log.warn("微信支付未配置，跳过渠道关单(保守起见不释放): orderNum={}", orderNum);
+                return false;
+            }
+            CloseOrderRequest request = new CloseOrderRequest();
+            request.setMchid(weChatPayConfig.getMerchantId());
+            request.setOutTradeNo(orderNum);
+            service.closeOrder(request);
+            return true;
+        } catch (com.wechat.pay.java.core.exception.ServiceException e) {
+            // ORDERPAID/ORDER_CLOSED 等业务码: 已支付则保留给回调履约；其余关单失败保守跳过
+            if ("ORDERPAID".equals(e.getErrorCode())) {
+                log.info("超时关单发现订单在渠道侧已支付，等待回调履约: orderNum={}", orderNum);
+            } else {
+                log.warn("微信关单返回业务异常，保守跳过: orderNum={}, code={}", orderNum, e.getErrorCode());
+            }
+            return false;
+        } catch (Exception e) {
+            log.warn("微信关单调用失败，保守跳过: orderNum={}, err={}", orderNum, e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 释放已关单支付单持有的业务预订/认领（CAS 带支付单号快照比对，与重新认领互斥）
+     */
+    private void releaseReservationForClosedPayment(PayRecord record) {
+        String orderType = StringUtils.hasText(record.getOrderType())
+                ? record.getOrderType() : inferOrderType(record.getOrderNum());
+        if ("SECONDHAND".equals(orderType)) {
+            boolean released = secondhandService.update(new LambdaUpdateWrapper<com.feige.service.domain.trade.entity.Secondhand>()
+                    .eq(com.feige.service.domain.trade.entity.Secondhand::getOrderPayNumber, record.getOrderNum())
+                    .eq(com.feige.service.domain.trade.entity.Secondhand::getOrderState, 1)
+                    .isNull(com.feige.service.domain.trade.entity.Secondhand::getEscrowState)
+                    .set(com.feige.service.domain.trade.entity.Secondhand::getOrderState, 0)
+                    .set(com.feige.service.domain.trade.entity.Secondhand::getApplicantId, null)
+                    .set(com.feige.service.domain.trade.entity.Secondhand::getStartTime, null)
+                    .set(com.feige.service.domain.trade.entity.Secondhand::getOrderPayNumber, null)
+                    .set(com.feige.service.domain.trade.entity.Secondhand::getUpdateTime, LocalDateTime.now()));
+            log.info("超时关单释放二手预订: orderNum={}, released={}", record.getOrderNum(), released);
+        } else {
+            // ERRAND/ORDER: 清空跑腿认领的支付单号，保持 PENDING 允许重新发起支付
+            boolean released = errandOrderService.update(new LambdaUpdateWrapper<ErrandOrder>()
+                    .eq(ErrandOrder::getOrderPayNumber, record.getOrderNum())
+                    .eq(ErrandOrder::getOrderState, ErrandOrderState.PENDING.getCode())
+                    .set(ErrandOrder::getOrderPayNumber, null)
+                    .set(ErrandOrder::getUpdateTime, LocalDateTime.now()));
+            log.info("超时关单释放跑腿认领: orderNum={}, released={}", record.getOrderNum(), released);
         }
     }
 
@@ -1556,12 +2091,15 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             }
             int affected = baseMapper.update(null, updateWrapper);
             if (affected == 0) {
-                log.info("退款回调CAS失败(已被处理): refundNum={}", refundNum);
+                // D3-02修复: 状态 CAS 未命中只说明"订单状态已被其他退款流水处理"，
+                // 本笔退款流水的钱包回补仍须按流水粒度执行（幂等键 refund:fail:restore:{outRefundNo}），
+                // 不再像原实现那样直接放弃 → 第二笔在途退款失败时钱包扣减永久丢失
+                log.info("退款回调状态CAS未命中(订单级状态已被其他退款流水处理), 继续按流水粒度回补: refundNum={}", refundNum);
             } else {
                 log.warn("退款回调处理完成(退款失败,已恢复): refundNum={}", refundNum);
-                // BUG-1配套: 退款失败时把发起退款前已从钱包扣回的入账资金退回（充值/赞赏仍有效）
-                restoreWalletForFailedRefund(record, rollbackAmount);
             }
+            // BUG-1配套 + D3-02: 退款失败时按退款流水粒度回补发起退款前已从钱包/资源点扣回的入账资金
+            restoreWalletForFailedRefund(record, rollbackAmount, refundNum);
         }
     }
 
@@ -1594,6 +2132,17 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                 if (record.getPayState() != null && record.getPayState() == PayState.PAID.getCode()) {
                     log.error("提现成功回调命中已回补记录(疑似重复支出，需人工对账): outDetailNo={}, userId={}, amount={}",
                             outDetailNo, record.getUserId(), record.getAmount());
+                    // P2-09修复: 真实双倍支出是全链路最需人工介入的资金事件，仅打日志会随滚动丢失 —
+                    // 落 PAYMENT_DLX 同款"仅人工"补偿记录(compType=TRANSFER_RECONCILE)供管理端/运维可见，
+                    // 该类型不参与自动补偿重放(findPending 已排除)，由 retryCompensations 限量老化封存
+                    try {
+                        paymentCompensationService.recordCompensation(outDetailNo, record.getUserId(),
+                                record.getAmount(), "TRANSFER_RECONCILE", null,
+                                "提现疑似重复支出(同步回补与迟到成功回调并存，需人工对账): batchNo=" + outBatchNo);
+                    } catch (Exception compEx) {
+                        log.error("提现重复支出对账补偿记录失败(需人工介入): outDetailNo={}, err={}",
+                                outDetailNo, compEx.getMessage(), compEx);
+                    }
                 }
             } else {
                 log.info("提现回调处理完成(提现成功): outDetailNo={}", outDetailNo);

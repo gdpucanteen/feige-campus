@@ -41,6 +41,14 @@ public abstract class AdminTestBase {
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.content.entity.SensitiveWord.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.user.entity.Badge.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.user.entity.Vip.class);
+            // 管理端新增接口相关实体 — 任务订单/组局/积分/邀请码抽奖/七日情侣/AI Token
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.errand.entity.TaskOrder.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.Party.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.ScoreRecord.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.InviteCodeLottery.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.InviteCodeParticipant.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.SevenDayCouple.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.ai.entity.AIToken.class);
 
             initialized = true;
         }

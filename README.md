@@ -33,6 +33,26 @@ cp .env.example .env  # 填入密码和密钥
 docker compose up -d
 ```
 
+### 启用 Sharding 分库分表的前置条件（重要）
+`sharding` profile（`SPRING_PROFILES_ACTIVE=prod,sharding`）会把 `bbs_content/bbs_comment/bbs_chat/
+bbs_loginrecord/bbs_errand_order/bbs_pay_record` 的读写路由到分表（`content_0..15` 等）。
+**启用前必须先把存量单表数据迁移到分表，否则历史数据将"全部不可见"（查询只落在空分表上）**：
+
+1. 先执行迁移 DDL `V_sharding_001__create_shard_tables.sql` 创建空分表（按 `LIKE bbs_*` 复制结构）。
+2. 把各单表存量数据按分片算法分发到分表，示例（以 `bbs_loginrecord` 按 `user_id` HASH_MOD 分 8 表为例；
+   HASH_MOD 的哈希实现须与 ShardingSphere 一致，建议用 ShardingSphere 提供的工具类或
+   `SHA(provider=OPENSSL)`/应用侧脚本生成，避免自写取模造成路由错位）：
+   ```sql
+   -- 概念示例；实际执行前请用小表验证路由一致后再全量执行
+   INSERT INTO feige_user.login_record_0 SELECT * FROM feige_user.bbs_loginrecord WHERE <hash(user_id) % 8 = 0>;
+   -- ... 其余 7 张分表同理
+   ```
+   单表与分片的对应关系见 `server/feige-web/src/main/resources/application-sharding.yml` 的
+   `rules.sharding.tables`（分片列：bbs_content→userId、bbs_comment→contentId、bbs_chat→senderId、
+   bbs_loginrecord→user_id、bbs_errand_order→school_id、bbs_pay_record→userId）。
+3. 迁移期间建议停写或开启双写；迁移完成后校验各分表行数之和等于原单表行数，再切换 profile。
+4. 回滚方案：去掉 `sharding` profile 即回到单表模式（切换窗口内的新写入需人工合并）。
+
 ## 项目结构
 ```
 feige-campus/

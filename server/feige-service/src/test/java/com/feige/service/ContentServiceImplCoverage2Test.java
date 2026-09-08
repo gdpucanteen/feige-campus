@@ -237,7 +237,7 @@ class ContentServiceImplCoverage2Test extends MybatisPlusTestBase {
     void likeContent_anonymousSkipsNotification() {
         Content anonymous = new Content().setContentId("c1").setUserId("owner").setContentType(2);
         when(valueOperations.increment(anyString())).thenReturn(1L);
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(1L);
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(Object.class), any(Object.class))).thenReturn(1L);
         doReturn(anonymous).when(service).getById("c1");
         service.likeContent("c1", "u1");
         verify(messageProducer, never()).sendNotification(any());
@@ -247,7 +247,7 @@ class ContentServiceImplCoverage2Test extends MybatisPlusTestBase {
     void likeContent_notificationFailureSwallowed() {
         Content content = new Content().setContentId("c1").setUserId("owner").setContentType(1).setTitle("t");
         when(valueOperations.increment(anyString())).thenReturn(1L);
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(1L);
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(Object.class), any(Object.class))).thenReturn(1L);
         doReturn(content).when(service).getById("c1");
         doThrow(new IllegalStateException("notify down")).when(messageProducer).sendNotification(any());
         service.likeContent("c1", "u1");
@@ -257,7 +257,7 @@ class ContentServiceImplCoverage2Test extends MybatisPlusTestBase {
     @Test
     void likeContent_cancelPathDecrements() {
         when(valueOperations.increment(anyString())).thenReturn(1L);
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any())).thenReturn(0L);
+        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(Object.class), any(Object.class))).thenReturn(0L);
         service.likeContent("c1", "u1");
         verify(contentMapper, atLeastOnce()).update(isNull(), any());
     }

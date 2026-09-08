@@ -64,6 +64,14 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> implements ContentService {
 
+    // V2复审修复(V2-D2-02): 点赞/收藏 Set"合法清空"墓碑键 —
+    // Set 最后一个成员取消后 Redis 自动删键，同步侧凭"键不存在"无法区分"全部取消"与"Redis 数据丢失"。
+    // 取消至空集时写入带 TTL 的墓碑键（Lua 脚本原子完成），重新点赞时删除；同步侧据此区分两种场景。
+    private static final String LIKE_SET_TOMBSTONE_PREFIX = "feige:like:empty:";
+    private static final String COLLECT_SET_TOMBSTONE_PREFIX = "feige:collect:empty:";
+    /** 墓碑 TTL: 覆盖多轮同步周期(5分钟/轮)；过期未同步完成则退化为"跳过DB删除+告警"保护 */
+    private static final long LIKE_SET_TOMBSTONE_TTL_SECONDS = Duration.ofDays(7).toSeconds();
+
     private final StringRedisTemplate redisTemplate;
     private final BlockRecordService blockRecordService; // S3: 拉黑过滤
     private final DomainEventPublisher eventPublisher; // ARCH-009: 领域事件发布
@@ -82,6 +90,9 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
      * Lua脚本: 原子性检查+添加/移除点赞
      * 返回 1 表示新增点赞, 返回 0 表示取消点赞
      * 保证isMember和add/remove操作的原子性, 防止并发导致计数不一致
+     * V2复审修复(V2-D2-02): KEYS[2]=清空墓碑键, ARGV[2]=墓碑TTL(秒) —
+     * Set 移除最后一个成员后 Redis 会自动删键，同步侧无法区分"全部取消"与"Redis 数据丢失"。
+     * 取消至空集时原子写入带 TTL 的墓碑键；重新点赞时删除墓碑。
      */
     private static final DefaultRedisScript<Long> TOGGLE_LIKE_SCRIPT;
 
@@ -89,6 +100,7 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
      * Lua脚本: 原子性收藏切换
      * 返回 1 表示新增收藏, 返回 0 表示取消收藏
      * 修复Bug#14: 防止SADD+SREM之间的竞态条件
+     * V2复审修复(V2-D2-02): 墓碑键语义同 TOGGLE_LIKE_SCRIPT
      */
     private static final DefaultRedisScript<Long> COLLECT_TOGGLE_SCRIPT;
     static {
@@ -96,9 +108,13 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
         TOGGLE_LIKE_SCRIPT.setScriptText(
             "if redis.call('SISMEMBER', KEYS[1], ARGV[1]) == 1 then " +
             "  redis.call('SREM', KEYS[1], ARGV[1]) " +
+            "  if redis.call('SCARD', KEYS[1]) == 0 then " +
+            "    redis.call('SETEX', KEYS[2], ARGV[2], '1') " +
+            "  end " +
             "  return 0 " +
             "else " +
             "  redis.call('SADD', KEYS[1], ARGV[1]) " +
+            "  redis.call('DEL', KEYS[2]) " +
             "  return 1 " +
             "end"
         );
@@ -108,9 +124,13 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
         COLLECT_TOGGLE_SCRIPT.setScriptText(
             "if redis.call('SISMEMBER', KEYS[1], ARGV[1]) == 1 then " +
             "  redis.call('SREM', KEYS[1], ARGV[1]) " +
+            "  if redis.call('SCARD', KEYS[1]) == 0 then " +
+            "    redis.call('SETEX', KEYS[2], ARGV[2], '1') " +
+            "  end " +
             "  return 0 " +
             "else " +
             "  redis.call('SADD', KEYS[1], ARGV[1]) " +
+            "  redis.call('DEL', KEYS[2]) " +
             "  return 1 " +
             "end"
         );
@@ -792,10 +812,11 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
         String likeKey = "feige:like:content:" + contentId;
         // #178修复: 将变更的 contentId 加入脏标记集合，定时同步直接读取，避免 SCAN
         redisTemplate.opsForSet().add("feige:like:dirty", contentId);
+        // V2复审修复(V2-D2-02): 取消至空集时原子写入清空墓碑键（KEYS[2]），供同步侧区分合法清空与数据丢失
         Long result = redisTemplate.execute(
                 TOGGLE_LIKE_SCRIPT,
-                List.of(likeKey),
-                userId
+                List.of(likeKey, LIKE_SET_TOMBSTONE_PREFIX + contentId),
+                userId, String.valueOf(LIKE_SET_TOMBSTONE_TTL_SECONDS)
         );
 
         if (result != null && result == 1) {
@@ -882,10 +903,11 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
     public boolean toggleCollect(String contentId, String userId) {
         // 修复Bug#14: 使用Lua脚本保证SADD+SREM的原子性，防止竞态条件
         String collectKey = "feige:collect:content:" + contentId;
+        // V2复审修复(V2-D2-02): 取消至空集时原子写入清空墓碑键（KEYS[2]），供同步侧区分合法清空与数据丢失
         Long result = redisTemplate.execute(
                 COLLECT_TOGGLE_SCRIPT,
-                List.of(collectKey),
-                userId
+                List.of(collectKey, COLLECT_SET_TOMBSTONE_PREFIX + contentId),
+                userId, String.valueOf(LIKE_SET_TOMBSTONE_TTL_SECONDS)
         );
         return result != null && result == 1;
     }
@@ -964,25 +986,39 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
         }
     }
 
+    /** V2复审修复(V2-D2-02): 清空墓碑键 — recordType: 0=点赞 1=收藏 */
+    private String likeSetTombstoneKey(int recordType, String contentId) {
+        return (recordType == 0 ? LIKE_SET_TOMBSTONE_PREFIX : COLLECT_SET_TOMBSTONE_PREFIX) + contentId;
+    }
+
     /**
      * #178修复: 同步单个 contentId 的点赞/收藏记录到 DB
      * 直接从 Redis Set 获取用户列表，无需 SCAN
      * @param contentId 帖子ID
      * @param recordType 记录类型: 0=点赞, 1=收藏
-     * @return true=同步流程完成（含无需变更），false=异常未完成（保留脏标记待重试）
+     * @return true=同步流程完成（含"键不存在但有墓碑"的空集对账），false=异常或疑似数据丢失（保留脏标记待重试/告警）
      */
     private boolean syncSingleContentLikeRecords(String contentId, int recordType) {
         String keyPrefix = recordType == 0 ? "feige:like:content:" : "feige:collect:content:";
         String key = keyPrefix + contentId;
         try {
-            // BUG-10 修复: 删除 DB 记录前校验 Redis 键确实存在。
-            // 键不存在时无法区分"全部用户已取消"与"Redis 数据丢失"，
-            // 一律跳过 DB 删除并告警，避免 Redis 故障清空导致 bbs_like_record 备份被整批删除
-            //（该表的设计目的正是防止 Redis 重启后点赞数据丢失）。
+            // V2复审修复(V2-D2-02): Redis Set 移除最后一个成员时键会被自动删除 —— 键不存在≠数据丢失。
+            // 原实现对键不存在一律"跳过DB删除+告警"，导致"最后一个点赞/收藏者取消"这一常见操作
+            // 永远无法清理 DB 记录（getLikeList/getCollectList 以 bbs_like_record 为事实源 → 幽灵数据回流）。
+            // 取消路径在"合法清空"时会原子写入墓碑键，据此区分两种场景:
+            //   墓碑存在 → 按空集正常对账（删除 DB 中已取消记录）；
+            //   墓碑不存在 → 才视为疑似 Redis 数据丢失，跳过 DB 删除并保留脏标记持续告警。
             Set<String> redisUserIds;
             if (!Boolean.TRUE.equals(redisTemplate.hasKey(key))) {
-                log.warn("Redis点赞/收藏键不存在，跳过DB删除以保护备份数据(需人工核查): key={}", key);
-                redisUserIds = null;
+                String tombstoneKey = likeSetTombstoneKey(recordType, contentId);
+                if (Boolean.TRUE.equals(redisTemplate.hasKey(tombstoneKey))) {
+                    log.info("Redis点赞/收藏键已清空(存在墓碑，判定为合法取消): key={}, tombstone={}", key, tombstoneKey);
+                    redisUserIds = Collections.emptySet();
+                } else {
+                    // 疑似 Redis 数据丢失（无墓碑佐证）：保留脏标记(return false)持续告警，待人工核查
+                    log.warn("Redis点赞/收藏键不存在且无清空墓碑，疑似Redis数据丢失，跳过DB删除以保护备份数据(需人工核查): key={}", key);
+                    return false;
+                }
             } else {
                 redisUserIds = redisTemplate.opsForSet().members(key);
                 if (redisUserIds == null) {
@@ -994,30 +1030,28 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
                     new LambdaQueryWrapper<LikeRecord>()
                             .eq(LikeRecord::getContentId, contentId)
                             .eq(LikeRecord::getRecordType, recordType));
-            if (redisUserIds != null) {
-                Set<String> dbUserIds = dbRecords.stream()
-                        .map(LikeRecord::getUserId)
-                        .collect(Collectors.toSet());
-                // 新增缺失记录
-                for (String userId : redisUserIds) {
-                    if (!dbUserIds.contains(userId)) {
-                        try {
-                            LikeRecord record = new LikeRecord();
-                            record.setContentId(contentId);
-                            record.setUserId(userId);
-                            record.setRecordType(recordType);
-                            record.setCreateTime(LocalDateTime.now());
-                            likeRecordMapper.insert(record);
-                        } catch (DuplicateKeyException ignored) {
-                            // 并发重复插入，忽略
-                        }
+            Set<String> dbUserIds = dbRecords.stream()
+                    .map(LikeRecord::getUserId)
+                    .collect(Collectors.toSet());
+            // 新增缺失记录
+            for (String userId : redisUserIds) {
+                if (!dbUserIds.contains(userId)) {
+                    try {
+                        LikeRecord record = new LikeRecord();
+                        record.setContentId(contentId);
+                        record.setUserId(userId);
+                        record.setRecordType(recordType);
+                        record.setCreateTime(LocalDateTime.now());
+                        likeRecordMapper.insert(record);
+                    } catch (DuplicateKeyException ignored) {
+                        // 并发重复插入，忽略
                     }
                 }
-                // 删除多余记录（取消点赞/收藏的）
-                for (LikeRecord dbRecord : dbRecords) {
-                    if (!redisUserIds.contains(dbRecord.getUserId())) {
-                        likeRecordMapper.deleteById(dbRecord.getId());
-                    }
+            }
+            // 删除多余记录（取消点赞/收藏的）
+            for (LikeRecord dbRecord : dbRecords) {
+                if (!redisUserIds.contains(dbRecord.getUserId())) {
+                    likeRecordMapper.deleteById(dbRecord.getId());
                 }
             }
             return true;
@@ -1053,13 +1087,17 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
         int syncedCount = 0;
         for (String key : keys) {
             try {
-                // BUG-10 修复: 与脏标记路径一致，键已不存在时跳过（无法区分全部取消与 Redis 数据丢失），
-                // 不做 DB 删除，保护备份记录
-                if (!Boolean.TRUE.equals(redisTemplate.hasKey(key))) {
-                    log.warn("Redis点赞/收藏键不存在，跳过该key同步以保护备份数据: key={}", key);
-                    continue;
-                }
                 String contentId = key.substring(keyPrefix.length());
+                // V2复审修复(V2-D2-02): SCAN 刚枚举到该键 → 现在不存在说明刚被清空(最后成员取消是正常操作)。
+                // 有清空墓碑则按空集正常对账；无墓碑才保持保护性跳过（疑似 Redis 数据丢失）。
+                if (!Boolean.TRUE.equals(redisTemplate.hasKey(key))) {
+                    String tombstoneKey = likeSetTombstoneKey(recordType, contentId);
+                    if (!Boolean.TRUE.equals(redisTemplate.hasKey(tombstoneKey))) {
+                        log.warn("Redis点赞/收藏键不存在且无清空墓碑，跳过该key同步以保护备份数据: key={}", key);
+                        continue;
+                    }
+                    log.info("Redis点赞/收藏键已清空(存在墓碑，判定为合法取消): key={}, tombstone={}", key, tombstoneKey);
+                }
                 Set<String> redisUserIds = redisTemplate.opsForSet().members(key);
                 if (redisUserIds == null) {
                     redisUserIds = Collections.emptySet();

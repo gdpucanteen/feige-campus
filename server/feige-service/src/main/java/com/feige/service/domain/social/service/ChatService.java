@@ -23,7 +23,9 @@ public interface ChatService extends IService<Chat> {
 
     /**
      * 收尾修复(AF1/AF2配套): 撤回消息 — 仅消息发送者可撤回，bbs_chat.state 置 3(已撤回)，
-     * 与 WS ChatWebSocketHandler 撤回落库语义一致
+     * 与 WS ChatWebSocketHandler 撤回落库语义一致。
+     * V2复审修复(V2-1/V2-D2-06): bbs_chat 为双方各存一份副本设计，撤回时同步更新
+     * 发送者/接收者两份副本的 state，防止接收者拉历史时消息"复活"。
      *
      * @return 是否撤回成功
      */

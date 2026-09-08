@@ -43,6 +43,10 @@ void updateJoinState(String partyId, String userId, int state, String operatorId
 /** 更新组局状态 (0=删除/关闭, 1=正常) — 需验证创建者权限 */
 void updatePartyStatus(String partyId, int status, String operatorId);
 
+/** 管理端强制关闭组局 (status→2 已结束)，绕过创建者校验但保留状态机校验。
+ *  幂等: 组局已是已结束(status=2)时直接返回成功。 */
+void adminCloseParty(String partyId, String operatorId);
+
 /** 我加入的组局 */
 Page<Party> myJoins(String userId, int page, int pageSize);
 

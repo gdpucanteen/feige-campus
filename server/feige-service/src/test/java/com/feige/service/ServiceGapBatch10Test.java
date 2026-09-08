@@ -275,7 +275,8 @@ public class ServiceGapBatch10Test {
     @Test
     void signUp_getMyActivities_duplicateActivityIdsMerged() {
         SignUpInfoMapper signUpInfoMapper = mock(SignUpInfoMapper.class);
-        SignUpServiceImpl svc = new SignUpServiceImpl(signUpInfoMapper);
+        SignUpServiceImpl svc = new SignUpServiceImpl(signUpInfoMapper,
+                mock(com.feige.service.domain.payment.service.PayRecordService.class));
         SignUpActivityMapper baseMapper = mock(SignUpActivityMapper.class);
         ReflectionTestUtils.setField(svc, "baseMapper", baseMapper);
         when(signUpInfoMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class))).thenAnswer(inv -> {

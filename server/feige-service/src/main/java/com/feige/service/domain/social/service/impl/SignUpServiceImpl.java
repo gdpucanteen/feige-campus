@@ -25,6 +25,9 @@ import java.time.LocalDateTime;
 public class SignUpServiceImpl extends ServiceImpl<SignUpActivityMapper, SignUpActivity> implements SignUpService {
 
     private final SignUpInfoMapper signUpInfoMapper;
+    // V2复审修复: 付费活动报名校验 — 查询该用户对该活动的已支付记录
+    // (限界修复: 经 payment 域 PayRecordService 门面查询，不再直接依赖 PayRecordMapper)
+    private final com.feige.service.domain.payment.service.PayRecordService payRecordService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -79,6 +82,18 @@ public class SignUpServiceImpl extends ServiceImpl<SignUpActivityMapper, SignUpA
         // 检查是否已报名
         if (hasSignedUp(activityId, userId)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已报名该活动");
+        }
+
+        // V2复审修复: 付费活动报名校验 — deposit>0 的活动必须存在该用户对该活动的
+        // 已支付(PAID, payState=1)支付记录（PayRecord orderType=SIGNUP、relatedId=活动id），
+        // 与小程序"先支付后报名"流程配套，防止绕过支付伪造报名。
+        // 注意放在 atomicIncrementCount 之前: 未支付直接拒绝，不占用名额
+        if (activity.getDeposit() != null && activity.getDeposit().signum() > 0) {
+            if (!payRecordService.hasPaidRecord(userId, "SIGNUP", activityId)) {
+                log.info("付费活动报名被拒绝(无已支付记录): activityId={}, userId={}, deposit={}",
+                        activityId, userId, activity.getDeposit());
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该活动为付费活动，请先完成支付后再报名");
+            }
         }
 
         // S7修复: 原子检查名额并自增计数，防竞态超限

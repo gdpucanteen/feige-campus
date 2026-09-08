@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.IService;
 import com.feige.service.domain.user.entity.User;
 
+import java.util.List;
+
 public interface UserService extends IService<User> {
 
     /**
@@ -35,6 +37,17 @@ public interface UserService extends IService<User> {
      * 获取用户公开信息
      */
     User getPublicUserInfo(String userId);
+
+    /**
+     * TECH-DEBT-004: 按昵称模糊搜索用户摘要（跨限界上下文门面方法）。
+     * <p>供 content 等其他域的搜索场景使用，替代直接注入 UserMapper。
+     * 仅返回未封禁(userState=0)用户，且只含公开字段（userId/nickName/headimgUrl/scores），
+     * 不暴露 phone/password/openId 等敏感信息。
+     *
+     * @param keyword 昵称关键词（自动 trim、截断至30字符；空白时返回空列表）
+     * @param limit   返回上限（&lt;=0 时返回空列表）
+     */
+    List<UserBrief> searchByNickname(String keyword, int limit);
 
     /**
      * 递增用户主页浏览量（原子操作）
@@ -89,4 +102,10 @@ public interface UserService extends IService<User> {
      * P1修复: Token 刷新结果 — 包含新的 accessToken 和轮换后的 refreshToken
      */
     record RefreshResult(String accessToken, String refreshToken) {}
+
+    /**
+     * TECH-DEBT-004: 用户搜索摘要（只读，仅公开字段）。
+     * 跨域搜索场景专用，禁止携带 phone/password/openId/unionId 等敏感字段。
+     */
+    record UserBrief(String userId, String nickName, String headimgUrl, int scores) {}
 }

@@ -202,12 +202,13 @@ class PaymentServiceHelpersTest extends MybatisPlusTestBase {
     @Test
     void fulfillBusinessOrderRoutesOrderAndSimplePaymentTypes() {
         com.feige.service.domain.errand.entity.ErrandOrder order = new com.feige.service.domain.errand.entity.ErrandOrder()
-                .setOrderPayNumber("o1");
+                .setId("e1").setOrderPayNumber("o1");
         when(errandOrderService.getOne(any(), eq(false))).thenReturn(order);
+        // D3-06修复: 跑腿履约改为 CAS 推进（PENDING→PAID + 回写支付单号），不再 updateById 全量覆盖
+        when(errandOrderService.update(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class))).thenReturn(true);
         PayRecord record = new PayRecord().setUserId("u1").setAmount(BigDecimal.ONE);
         invoke("fulfillBusinessOrder", "o1", "tx", record, "ORDER", false);
-        assertEquals(com.feige.common.enums.ErrandOrderState.PAID.getCode(), order.getOrderState());
-        verify(errandOrderService).updateById(order);
+        verify(errandOrderService).update(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
 
         assertDoesNotThrow(() -> invoke("fulfillBusinessOrder", "s1", "tx", record, "SIGNUP", false));
         assertDoesNotThrow(() -> invoke("fulfillBusinessOrder", "v1", "tx", record, "VIP", false));

@@ -182,6 +182,41 @@ class ContentServiceBranchCoverageTest extends MybatisPlusTestBase {
     }
 
     @Test
+    void missingKeyWithTombstoneIsLegitEmptyAndDeletesGhostDbRecords() {
+        // V2复审修复(V2-D2-02): 最后一个点赞者取消 → Redis Set 键自动删除，但有清空墓碑键
+        // → 判定为"合法清空"，按空集对账，DB 中已取消的记录（幽灵数据）应被删除
+        when(sets.members("feige:like:dirty")).thenReturn(Set.of("c1"));
+        when(redis.hasKey("feige:like:content:c1")).thenReturn(false);
+        when(redis.hasKey("feige:like:empty:c1")).thenReturn(true);
+        when(redis.hasKey("feige:collect:content:c1")).thenReturn(true);
+        when(sets.members("feige:collect:content:c1")).thenReturn(Set.of());
+        LikeRecord ghost = new LikeRecord().setId("lr1").setContentId("c1").setUserId("u1").setRecordType(0);
+        when(likes.selectList(any(LambdaQueryWrapper.class))).thenReturn(List.of(ghost), List.of());
+
+        service.syncLikeRecordsToDb();
+
+        // 幽灵记录被清理，脏标记正常移除
+        verify(likes).deleteById("lr1");
+        verify(sets).remove("feige:like:dirty", "c1");
+    }
+
+    @Test
+    void missingKeyWithoutTombstoneKeepsDirtyMarkerAndSkipsDbDeletion() {
+        // V2复审修复(V2-D2-02): 键不存在且无墓碑 → 疑似 Redis 数据丢失，
+        // 跳过 DB 删除且返回 false（脏标记保留，持续告警待人工核查）
+        when(sets.members("feige:like:dirty")).thenReturn(Set.of("c2"));
+        when(redis.hasKey("feige:like:content:c2")).thenReturn(false);
+        when(redis.hasKey("feige:like:empty:c2")).thenReturn(false);
+
+        service.syncLikeRecordsToDb();
+
+        verify(likes, never()).deleteById(any());
+        verify(likes, never()).delete(any(LambdaQueryWrapper.class));
+        // 点赞方向失败 → 脏标记保留（下轮继续告警）
+        verify(sets, never()).remove("feige:like:dirty", "c2");
+    }
+
+    @Test
     void collectAndLikeListsPreserveInteractionOrderAndOmitRemovedContent() {
         // BUG-6/7 修复后 getCollectList/getLikeList 读统一存储 bbs_like_record（LikeRecord）
         Page<com.feige.service.domain.content.entity.LikeRecord> collectPage = new Page<>(1, 10, 3);
@@ -209,7 +244,8 @@ class ContentServiceBranchCoverageTest extends MybatisPlusTestBase {
 
     @Test
     void collectionStatusUsesRedisAndCachedDetailUpdatesViews() throws Exception {
-        when(redis.execute(any(), anyList(), eq("u1"))).thenReturn(1L);
+        // V2复审修复(V2-D2-02): toggle 脚本新增墓碑键参数(KEYS[2]/ARGV[2])，varargs 两个参数
+        when(redis.execute(any(), anyList(), any(), any())).thenReturn(1L);
         assertTrue(service.toggleCollect("c1", "u1"));
         when(sets.isMember("feige:collect:content:c1", "u1")).thenReturn(true);
         assertTrue(service.isCollected("c1", "u1"));

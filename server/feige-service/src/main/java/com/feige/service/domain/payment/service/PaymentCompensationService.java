@@ -13,6 +13,17 @@ import java.util.List;
 public interface PaymentCompensationService extends IService<PaymentCompensation> {
 
     /**
+     * D3-07修复: 仅人工处理的补偿类型 — 不参与自动补偿重放（事件语义各异，自动执行有资金风险）。
+     * <ul>
+     *   <li>PAYMENT_DLX: 支付 MQ 死信落库（事件类型不定，需人工核对后处理）</li>
+     *   <li>TRANSFER_RECONCILE: 提现疑似重复支出（真实双倍支出，必须人工对账）</li>
+     * </ul>
+     * 这类记录由 retryCompensations 每轮限量老化（incrementRetryCount 封存），不自动执行，
+     * 防止积压后占满 findPending 批次饿死真实资金补偿。
+     */
+    java.util.Set<String> MANUAL_ONLY_COMP_TYPES = java.util.Set.of("PAYMENT_DLX", "TRANSFER_RECONCILE");
+
+    /**
      * 记入补偿表
      * @param orderNum 订单号
      * @param userId 用户ID
@@ -25,9 +36,15 @@ public interface PaymentCompensationService extends IService<PaymentCompensation
                             String compType, String relatedId, String failReason);
 
     /**
-     * 查询待补偿记录
+     * 查询待补偿记录（D3-07: 已排除 {@link #MANUAL_ONLY_COMP_TYPES} 仅人工类型，防止其积压饿死自动补偿）
      */
     List<PaymentCompensation> findPending(int limit);
+
+    /**
+     * D3-07: 查询仅人工类型的待处理补偿（按 createTime 升序限量返回），
+     * 供 retryCompensations 每轮限量老化（递增重试计数直至封存），不做任何自动资金操作。
+     */
+    List<PaymentCompensation> findManualPending(int limit);
 
     /**
      * 标记已补偿

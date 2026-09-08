@@ -768,15 +768,17 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
             log.error("卖家同意退款-微信退款失败: id={}, orderNum={}, err={}", id, item.getOrderPayNumber(), e.getMessage(), e);
             throw new BusinessException(ErrorCode.PAYMENT_FAILED, "退款失败: " + e.getMessage());
         }
-        // CAS原子更新: escrowState 3→2(已退款)
+        // D3-01修复: refundWithOrderNum 内的 linkRefundToBusiness 已在本事务内将 escrowState
+        // in(0,3)→2，此处 CAS 可能未命中 — 重读校验，已是已退款态(2)则幂等放行（防止误判回滚
+        // 已受理的渠道退款，造成重试双退）
         int affected = baseMapper.update(null,
                 new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Secondhand>()
                         .eq(Secondhand::getId, id)
-                        .eq(Secondhand::getEscrowState, 3)
+                        .in(Secondhand::getEscrowState, 0, 3)
                         .set(Secondhand::getEscrowState, 2)
                         .set(Secondhand::getConfirmTime, LocalDateTime.now())
                         .set(Secondhand::getUpdateTime, LocalDateTime.now()));
-        if (affected == 0) {
+        if (affected == 0 && !isAlreadyRefunded(id)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "同意退款失败，请刷新后重试");
         }
         log.info("卖家同意退款: id={}, sellerId={}, amount={}", id, userId, item.getOrderCost());
@@ -850,15 +852,15 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
             }
             try {
                 paymentService.refundWithOrderNum(item.getOrderCost(), item.getOrderPayNumber());
-                // CAS: escrowState 3→2
+                // D3-01修复: CAS in(0,3)→2 + 幂等放行（linkRefundToBusiness 在退款事务内可能已联动置 2）
                 int affected = baseMapper.update(null,
                         new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Secondhand>()
                                 .eq(Secondhand::getId, item.getId())
-                                .eq(Secondhand::getEscrowState, 3)
+                                .in(Secondhand::getEscrowState, 0, 3)
                                 .set(Secondhand::getEscrowState, 2)
                                 .set(Secondhand::getConfirmTime, LocalDateTime.now())
                                 .set(Secondhand::getUpdateTime, LocalDateTime.now()));
-                if (affected > 0) {
+                if (affected > 0 || isAlreadyRefunded(item.getId())) {
                     approvedCount++;
                     log.info("二手交易超时自动退款: id={}, appealTime={}", item.getId(), item.getAppealTime());
                 }
@@ -870,6 +872,15 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
             log.info("二手交易超时自动退款任务完成: 退款 {} 笔", approvedCount);
         }
         return approvedCount;
+    }
+
+    /**
+     * D3-01修复配套: 退款联动后判断订单是否已是已退款终态（escrowState=2），
+     * 用于多退款入口（卖家同意/超时自动/管理员强制）的幂等放行，避免误抛异常回滚已受理的渠道退款。
+     */
+    private boolean isAlreadyRefunded(String id) {
+        Secondhand latest = getById(id);
+        return latest != null && latest.getEscrowState() != null && latest.getEscrowState() == 2;
     }
 
     // ==================== P1: 收藏/想要功能 ====================
@@ -1145,9 +1156,26 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         if (affected == 0) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "状态已变更，请刷新重试");
         }
+        // P2-11修复: 强制放款必须真实打款 — 原实现只把 escrowState 置 1(已放款)却不付钱，
+        // escrow=1 后 autoConfirmEscrow 不再扫描，也无补偿记录，卖家货款永久缺失。
+        // 比照 confirmReceipt/autoConfirmEscrow 同一资金流: CAS 命中后事务提交后打款给卖家，
+        // 打款失败落 ESCROW_RELEASE 补偿由 retryCompensations 重放（不制造新资金出口，走既有打款通道）。
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                new org.springframework.transaction.support.TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        executeEscrowPayment(item, id, "ADMIN_FORCE_RELEASE");
+                    }
+                });
+        } else {
+            // 无事务上下文时直接执行（防御性降级）
+            log.warn("adminForceRelease 在非事务上下文中被调用，直接执行打款: id={}", id);
+            executeEscrowPayment(item, id, "ADMIN_FORCE_RELEASE");
+        }
         // BUG-7修复: 交易完成(已售)从 ES 搜索结果移除
         deleteSecondhandQuietly(id);
-        log.info("管理员强制放款: id={}, admin=system", id);
+        log.info("管理员强制放款(含打款): id={}, admin=system", id);
     }
 
     @Override
@@ -1162,26 +1190,55 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
             log.info("管理员强制退款-幂等返回(已是已退款状态): id={}", id);
             return;
         }
-        if (item.getEscrowState() == null || !java.util.Set.of(0, 3, 4).contains(item.getEscrowState())) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "当前状态不允许强制退款");
+        // D3-01修复: 允许集合与 validateBusinessStateForRefund 对齐为 {0, 3} —
+        // escrow=4(仲裁中) 在退款主链路校验中本就被拒绝（原先调用必然抛异常回滚），显式收口避免误导;
+        // 仲裁单需先仲裁定责后按结果走退款或放款
+        if (item.getEscrowState() == null || !java.util.Set.of(0, 3).contains(item.getEscrowState())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "当前状态不允许强制退款(仅托管中/退款申请中，仲裁单请先定责)");
         }
         // 调用微信退款
         if (item.getOrderPayNumber() != null && !item.getOrderPayNumber().isEmpty()) {
             paymentService.refundWithOrderNum(item.getOrderCost(), item.getOrderPayNumber());
         }
-        // CAS 原子更新: escrowState → 2
+        // D3-01修复: CAS in(0,3)→2 + 幂等放行（linkRefundToBusiness 在退款事务内可能已联动置 2，
+        // 原实现此时必抛异常回滚，而渠道退款已受理 → 重试即双退）
         int affected = baseMapper.update(null, new LambdaUpdateWrapper<Secondhand>()
                 .eq(Secondhand::getId, id)
-                .in(Secondhand::getEscrowState, 0, 3, 4)
+                .in(Secondhand::getEscrowState, 0, 3)
                 .set(Secondhand::getEscrowState, 2)
                 .set(Secondhand::getConfirmTime, LocalDateTime.now())
                 .set(Secondhand::getOrderState, item.getStateBeforeRefund() != null ? item.getStateBeforeRefund() : 0));
-        if (affected == 0) {
+        if (affected == 0 && !isAlreadyRefunded(id)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "状态已变更，请刷新重试");
         }
         // BUG-7修复: 退款后若商品回到在售则重建索引，否则移除索引
         indexSecondhandQuietly(getById(id));
         log.info("管理员强制退款: id={}, admin=system", id);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void adminDeleteItem(String id, String operatorId) {
+        Secondhand item = getById(id);
+        // @TableLogic 使 getById 只命中未删除记录，已删除/不存在统一 NOT_FOUND（明确错误，非静默成功）
+        if (item == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "二手商品不存在或已删除");
+        }
+        // 在途担保交易拒绝删除: 托管中(0)/退款申请中(3)/纠纷中(4)
+        // 终态可删除: null(未进入担保)/1(已放款)/2(已退款)
+        if (item.getEscrowState() != null && java.util.Set.of(0, 3, 4).contains(item.getEscrowState())) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "该商品存在在途担保交易（托管中/退款中/纠纷中），不能删除");
+        }
+        // CAS原子逻辑删除（@TableLogic: UPDATE deleted=1）
+        boolean removed = remove(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<Secondhand>()
+                .eq(Secondhand::getId, id));
+        if (!removed) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "删除失败，请刷新后重试");
+        }
+        // 同步清理 ES 索引（失败不影响主流程）
+        deleteSecondhandQuietly(id);
+        log.info("管理端删除二手商品: id={}, operator={}", id, operatorId);
     }
 
     // ==================== P2: ES搜索 ====================

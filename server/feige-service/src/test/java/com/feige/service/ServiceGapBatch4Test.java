@@ -874,15 +874,15 @@ class ServiceGapBatch4Test extends MybatisPlusTestBase {
         var p = svc.pageContents(1, 10, 1, 1, null, "hot");
         assertNotNull(p);
 
-        // toggleCollect：1 → true；0 → false；null → false
-        when(redis.execute(any(org.springframework.data.redis.core.script.RedisScript.class), anyList(), any()))
-                .thenReturn(1L);
+        // toggleCollect：1 → true；0 → false；null → false（Lua 现为双 KEY + 双 ARGV：集合键+清空墓碑键）
+        when(redis.execute(any(org.springframework.data.redis.core.script.RedisScript.class), anyList(),
+                any(Object.class), any(Object.class))).thenReturn(1L);
         assertTrue(svc.toggleCollect("c1", "u1"));
-        when(redis.execute(any(org.springframework.data.redis.core.script.RedisScript.class), anyList(), any()))
-                .thenReturn(0L);
+        when(redis.execute(any(org.springframework.data.redis.core.script.RedisScript.class), anyList(),
+                any(Object.class), any(Object.class))).thenReturn(0L);
         assertFalse(svc.toggleCollect("c1", "u1"));
-        when(redis.execute(any(org.springframework.data.redis.core.script.RedisScript.class), anyList(), any()))
-                .thenReturn(null);
+        when(redis.execute(any(org.springframework.data.redis.core.script.RedisScript.class), anyList(),
+                any(Object.class), any(Object.class))).thenReturn(null);
         assertFalse(svc.toggleCollect("c1", "u1"));
     }
 
@@ -893,9 +893,22 @@ class ServiceGapBatch4Test extends MybatisPlusTestBase {
         Method m = ContentServiceImpl.class.getDeclaredMethod("syncSingleContentLikeRecords", String.class, int.class);
         m.setAccessible(true);
 
-        // BUG-10: hasKey=false（newContentSvc 默认桩）→ 跳过同步保护备份，仍视为处理完成(true)
+        // V2-D2-02: hasKey=false（newContentSvc 默认桩）且无清空墓碑 → 疑似 Redis 数据丢失，保留脏标记返回 false
         when(sets.members(anyString())).thenReturn(null);
+        assertFalse((Boolean) m.invoke(svc, "c1", 0));
+
+        // 合法清空：键不存在但存在清空墓碑 → 按空集对账（删除 DB 已取消记录）→ true
+        when(redis.hasKey(eq("feige:like:content:c1"))).thenReturn(false);
+        when(redis.hasKey(eq("feige:like:empty:c1"))).thenReturn(true);
+        com.feige.service.domain.content.entity.LikeRecord stale =
+                new com.feige.service.domain.content.entity.LikeRecord();
+        stale.setId("r1");
+        stale.setContentId("c1");
+        stale.setUserId("u9");
+        stale.setRecordType(0);
+        when(likeMapper.selectList(any())).thenReturn(java.util.Collections.singletonList(stale));
         assertTrue((Boolean) m.invoke(svc, "c1", 0));
+        verify(likeMapper).deleteById("r1");
 
         // 正常同步：键存在 + members 有值 → selectList 空 → insert → true
         when(redis.hasKey(anyString())).thenReturn(true);

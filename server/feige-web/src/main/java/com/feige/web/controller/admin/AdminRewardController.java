@@ -114,6 +114,16 @@ public class AdminRewardController {
         return CommonResult.ok(null, "已取消");
     }
 
+    @Operation(summary = "结赏悬赏(管理)", description = "直接置已完成并触发结赏语义(状态流转与正常结赏一致: 1→2 记录endTime)；幂等")
+    @PutMapping("/{id}/settle")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-reward-settle")
+    public CommonResult<Void> settleReward(@PathVariable String id) {
+        // 业务逻辑下沉 Service 层: 状态机校验(仅已领取1可结赏) + CAS原子流转 + 幂等
+        // 注: 现有结赏流程不涉及资金流转，此处与 RewardServiceImpl.finishReward 效果一致
+        rewardService.adminSettleReward(id, com.feige.common.security.SecurityUtils.getCurrentUserId());
+        return CommonResult.ok(null, "已结赏");
+    }
+
     @Operation(summary = "删除悬赏(管理)")
     @DeleteMapping("/{id}")
     @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-reward-delete")

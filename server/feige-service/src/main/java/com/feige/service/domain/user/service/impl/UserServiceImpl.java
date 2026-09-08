@@ -39,6 +39,7 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -370,6 +371,31 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
 
         log.info("Token刷新成功(含轮换): userId={}", userId);
         return new UserService.RefreshResult(newAccessToken, newRefreshToken);
+    }
+
+    /**
+     * TECH-DEBT-004: 按昵称模糊搜索用户摘要。
+     * 实现 user 限界上下文的搜索门面：内部使用 UserMapper，对外仅暴露 UserBrief 公开字段。
+     * 行为与原 SearchServiceImpl 内联查询一致：空白关键词返回空、关键词截断30字符、
+     * 排除封禁用户(userState=0)、单条 LIMIT 查询（Page 关闭 count，避免额外 COUNT SQL）。
+     */
+    @Override
+    public List<UserBrief> searchByNickname(String keyword, int limit) {
+        if (keyword == null || keyword.trim().isEmpty() || limit <= 0) {
+            return List.of();
+        }
+        String kw = keyword.trim();
+        if (kw.length() > 30) {
+            kw = kw.substring(0, 30);
+        }
+        Page<User> page = page(new Page<>(1, limit, false), new LambdaQueryWrapper<User>()
+                .like(User::getNickName, kw)
+                .eq(User::getUserState, 0));
+        List<UserBrief> result = new ArrayList<>(page.getRecords().size());
+        for (User u : page.getRecords()) {
+            result.add(new UserBrief(u.getUserId(), u.getNickName(), u.getHeadimgUrl(), u.getScores()));
+        }
+        return result;
     }
 
     @Override

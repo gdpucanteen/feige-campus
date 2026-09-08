@@ -94,4 +94,18 @@ class EsIndexConsumerCoverage2Test {
         consumer.handleEsIndexMessage(msg("c1", "DELETE"), channel, 3L);
         verify(channel, times(3)).basicAck(anyLong(), eq(false));
     }
+
+    @Test
+    void doIndex_privateContent_ackAndSkip_notDeadLetter() throws Exception {
+        // V2复审修复(V2-D2-11): 私有帖(visibleRange!=0)在 getContentDetail 中抛 CONTENT_NOT_FOUND —
+        // 属预期业务结果，应跳过索引并正常 ACK，不再进入死信队列
+        when(idempotentService.checkAndMark(anyString())).thenReturn(true);
+        when(contentService.getContentDetail("c-private"))
+                .thenThrow(new com.feige.common.exception.BusinessException(com.feige.common.result.ErrorCode.CONTENT_NOT_FOUND));
+        consumer.handleEsIndexMessage(msg("c-private", "INDEX"), channel, 1L);
+        verify(channel).basicAck(1L, false);
+        verify(channel, never()).basicNack(anyLong(), anyBoolean(), anyBoolean());
+        verify(esSearchService, never()).indexContent(any(Content.class));
+        verify(idempotentService, never()).clearMark(anyString());
+    }
 }

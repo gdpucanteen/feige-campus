@@ -1,6 +1,7 @@
 package com.feige.web.controller.admin;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.feige.common.result.CommonResult;
 import com.feige.service.domain.ai.service.AITokenService;
 import com.feige.service.domain.user.entity.User;
@@ -44,6 +45,22 @@ class AdminMonitorControllerTest {
         // Mock 仅在 getSystemMonitor() 中使用，使用 lenient 避免其他测试报 UnnecessaryStubbing
         org.mockito.Mockito.lenient().when(userService.count(any())).thenReturn(5L);
         org.mockito.Mockito.lenient().when(aiTokenService.getStats()).thenReturn(Map.of("total", 1000, "used", 500));
+    }
+
+    /**
+     * 管理端新契约: ai-token/usage 按角色解析租户范围 — 以超管身份调用（schoolId 参数透传），
+     * 模拟 SecurityContextHolder 中 ROLE_SUPER_ADMIN 认证（与 AdminScoreControllerTest 同模式）
+     */
+    private void loginAsSuperAdmin() {
+        var auth = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                "admin1", "n/a",
+                java.util.List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_SUPER_ADMIN")));
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(auth);
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void tearDownSecurityContext() {
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
     }
 
     @Test
@@ -169,6 +186,44 @@ class AdminMonitorControllerTest {
         assertEquals(200, result.getCode());
         assertNotNull(result.getData());
         assertEquals(1000, result.getData().get("total"));
+    }
+
+    @Test
+    @DisplayName("按用户AI用量-委托Service层并返回分页数据")
+    void testGetAITokenUsage() {
+        loginAsSuperAdmin();
+        Page<Map<String, Object>> page = new Page<>(1, 10, 1);
+        Map<String, Object> row = new HashMap<>();
+        row.put("userId", "u1");
+        row.put("nickname", "n1");
+        row.put("balance", 50);
+        row.put("totalRecharge", new java.math.BigDecimal("100"));
+        row.put("totalConsume", new java.math.BigDecimal("30"));
+        page.setRecords(List.of(row));
+        when(aiTokenService.pageUserUsage(eq(1), eq(10), eq("kw"), any()))
+                .thenReturn(page);
+
+        CommonResult<com.feige.common.result.PageResult<Map<String, Object>>> result =
+                controller.getAITokenUsage(1, 10, "kw", null);
+
+        assertEquals(200, result.getCode());
+        assertEquals(1, result.getData().getTotal());
+        assertEquals(50, result.getData().getList().get(0).get("balance"));
+    }
+
+    @Test
+    @DisplayName("按用户AI用量-空结果返回空页")
+    void testGetAITokenUsage_empty() {
+        loginAsSuperAdmin();
+        Page<Map<String, Object>> page = new Page<>(1, 10, 0);
+        page.setRecords(List.of());
+        when(aiTokenService.pageUserUsage(anyInt(), anyInt(), isNull(), any())).thenReturn(page);
+
+        CommonResult<com.feige.common.result.PageResult<Map<String, Object>>> result =
+                controller.getAITokenUsage(1, 10, null, null);
+
+        assertEquals(200, result.getCode());
+        assertEquals(0, result.getData().getTotal());
     }
 
     @Test

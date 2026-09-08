@@ -1,5 +1,7 @@
 package com.feige.service.mq;
 
+import com.feige.common.exception.BusinessException;
+import com.feige.common.result.ErrorCode;
 import com.feige.service.mq.MessageProducer.EsIndexMessage;
 import com.feige.service.domain.ai.service.EsSearchService;
 import com.feige.service.domain.content.entity.Content;
@@ -76,7 +78,19 @@ public class EsIndexConsumer {
         }
 
         // 从 DB 查询帖子
-        Content content = contentService.getContentDetail(contentId);
+        Content content;
+        try {
+            content = contentService.getContentDetail(contentId);
+        } catch (BusinessException e) {
+            if (e.getErrorCode() == ErrorCode.CONTENT_NOT_FOUND) {
+                // V2复审修复(V2-D2-11): 仅自己可见帖(visibleRange!=0)/已删除帖在 getContentDetail
+                // 统一按 404 拒绝 — 不可见帖本就不应进索引，属于预期业务结果，跳过即可
+                //（由消费主流程正常 ACK），不再抛异常导致每条私有帖必然进入死信队列污染告警
+                log.info("帖子不可索引(私有或已删除)，跳过ES索引: contentId={}", contentId);
+                return;
+            }
+            throw e;
+        }
         if (content == null) {
             log.warn("帖子不存在, 跳过ES索引: contentId={}", contentId);
             return;

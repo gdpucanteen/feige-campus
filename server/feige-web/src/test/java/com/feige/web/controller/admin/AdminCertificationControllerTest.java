@@ -42,7 +42,7 @@ class AdminCertificationControllerTest {
         Page<UserSchool> page = new Page<>(1, 10);
         page.setRecords(List.of(new UserSchool()));
         page.setTotal(1);
-        when(userSchoolService.pageVerifications(1, 10, null, null)).thenReturn(page);
+        when(userSchoolService.pageVerificationsForAdmin(1, 10, null, null)).thenReturn(page);
 
         CommonResult<PageResult<com.feige.web.vo.AdminCertificationVO>> result = controller.list(1, 10, null, null);
 
@@ -56,7 +56,7 @@ class AdminCertificationControllerTest {
         Page<UserSchool> page = new Page<>(1, 10);
         page.setRecords(List.of(new UserSchool(), new UserSchool()));
         page.setTotal(2);
-        when(userSchoolService.pageVerifications(1, 10, 1, null)).thenReturn(page);
+        when(userSchoolService.pageVerificationsForAdmin(1, 10, 1, null)).thenReturn(page);
 
         CommonResult<PageResult<com.feige.web.vo.AdminCertificationVO>> result = controller.list(1, 10, 1, null);
 
@@ -70,7 +70,7 @@ class AdminCertificationControllerTest {
         Page<UserSchool> page = new Page<>(1, 10);
         page.setRecords(List.of());
         page.setTotal(0);
-        when(userSchoolService.pageVerifications(1, 10, null, 0)).thenReturn(page);
+        when(userSchoolService.pageVerificationsForAdmin(1, 10, null, 0)).thenReturn(page);
 
         CommonResult<PageResult<com.feige.web.vo.AdminCertificationVO>> result = controller.list(1, 10, null, 0);
 
@@ -84,7 +84,7 @@ class AdminCertificationControllerTest {
         Page<UserSchool> page = new Page<>(1, 10);
         page.setRecords(List.of(new UserSchool()));
         page.setTotal(1);
-        when(userSchoolService.pageVerifications(1, 10, 2, 1)).thenReturn(page);
+        when(userSchoolService.pageVerificationsForAdmin(1, 10, 2, 1)).thenReturn(page);
 
         CommonResult<PageResult<com.feige.web.vo.AdminCertificationVO>> result = controller.list(1, 10, 2, 1);
 
@@ -102,7 +102,7 @@ class AdminCertificationControllerTest {
         record.setUserId("user001");
         record.setState(0);
         record.setIdCardUrl("https://oss.example.com/idcard.jpg");
-        when(userSchoolService.getById("cert001")).thenReturn(record);
+        when(userSchoolService.getVerificationDetailForAdmin("cert001")).thenReturn(record);
 
         CommonResult<com.feige.web.vo.AdminCertificationVO> result = controller.detail("cert001");
 
@@ -117,7 +117,7 @@ class AdminCertificationControllerTest {
     @Test
     @DisplayName("认证详情-不存在应抛出NOT_FOUND异常")
     void testDetail_notFound() {
-        when(userSchoolService.getById("nonexistent")).thenReturn(null);
+        when(userSchoolService.getVerificationDetailForAdmin("nonexistent")).thenReturn(null);
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> controller.detail("nonexistent"));

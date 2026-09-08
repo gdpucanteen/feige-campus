@@ -64,9 +64,23 @@ public class PaymentCompensationServiceImpl extends ServiceImpl<PaymentCompensat
     @Override
     public List<PaymentCompensation> findPending(int limit) {
         // S15修复: 用 Page 对象替代 .last("LIMIT " + limit) 防止SQL拼接风险
+        // D3-07修复: 排除仅人工类型(PAYMENT_DLX/TRANSFER_RECONCILE) — 死信记录 status=0 且 switch 不命中，
+        // 按 createTime 升序一批 50 条，积压后每轮补偿重放永远只捞出死信记录，
+        // RECHARGE 入账/ADMIRE 结算等真实资金兜底被整体饿死。人工类型改由 findManualPending 限量老化。
         Page<PaymentCompensation> page = new Page<>(1, limit);
         return page(page, new LambdaQueryWrapper<PaymentCompensation>()
                 .eq(PaymentCompensation::getStatus, 0)
+                .notIn(PaymentCompensation::getCompType, MANUAL_ONLY_COMP_TYPES)
+                .orderByAsc(PaymentCompensation::getCreateTime)).getRecords();
+    }
+
+    @Override
+    public List<PaymentCompensation> findManualPending(int limit) {
+        // D3-07: 仅人工类型的待处理记录，按 createTime 升序限量返回（每轮老化上限由调用方控制）
+        Page<PaymentCompensation> page = new Page<>(1, limit);
+        return page(page, new LambdaQueryWrapper<PaymentCompensation>()
+                .eq(PaymentCompensation::getStatus, 0)
+                .in(PaymentCompensation::getCompType, MANUAL_ONLY_COMP_TYPES)
                 .orderByAsc(PaymentCompensation::getCreateTime)).getRecords();
     }
 

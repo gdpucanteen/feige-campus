@@ -95,6 +95,46 @@ class PaymentServiceImplCoverage2Test extends MybatisPlusTestBase {
     }
 
     @Test
+    void createPayment_errandClaimsOrderPayNumberWithServerAmount() {
+        // D3-06修复(a)回归: 跑腿下单 CAS 认领回写 orderPayNumber，金额以服务端 orderCost 为准
+        com.feige.service.domain.errand.entity.ErrandOrder errand =
+                new com.feige.service.domain.errand.entity.ErrandOrder().setId("e1")
+                        .setOrderState(com.feige.common.enums.ErrandOrderState.PENDING.getCode())
+                        .setPublisherId("u1").setOrderCost(new BigDecimal("9.90"));
+        when(errandService.getById("e1")).thenReturn(errand);
+        when(errandService.update(any(Wrapper.class))).thenReturn(true);
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(null);
+        mockWechat(new User().setOpenId("openid-u1"));
+
+        PaymentServiceImpl.PaymentResult result =
+                service.createPayment("app", "u1", "ERRAND", "e1", BigDecimal.ONE, "errand");
+
+        assertNotNull(result.payNumber());
+        verify(errandService).update(any(Wrapper.class)); // CAS 认领 orderPayNumber
+        verify(mapper).insert(argThat((PayRecord r) -> "ERRAND".equals(r.getOrderType())
+                && r.getAmount().compareTo(new BigDecimal("9.90")) == 0));
+    }
+
+    @Test
+    void createPayment_errandRejectsNonPublisherOrPaidOrder() {
+        com.feige.service.domain.errand.entity.ErrandOrder paid =
+                new com.feige.service.domain.errand.entity.ErrandOrder().setId("e1")
+                        .setOrderState(com.feige.common.enums.ErrandOrderState.PAID.getCode())
+                        .setPublisherId("u1").setOrderCost(new BigDecimal("9.90"));
+        when(errandService.getById("e1")).thenReturn(paid);
+        assertThrows(BusinessException.class,
+                () -> service.createPayment("app", "u1", "ERRAND", "e1", BigDecimal.ONE, "errand"));
+
+        com.feige.service.domain.errand.entity.ErrandOrder foreign =
+                new com.feige.service.domain.errand.entity.ErrandOrder().setId("e2")
+                        .setOrderState(com.feige.common.enums.ErrandOrderState.PENDING.getCode())
+                        .setPublisherId("other").setOrderCost(new BigDecimal("9.90"));
+        when(errandService.getById("e2")).thenReturn(foreign);
+        assertThrows(BusinessException.class,
+                () -> service.createPayment("app", "u1", "ERRAND", "e2", BigDecimal.ONE, "errand"));
+    }
+
+    @Test
     void createPayment_secondhandMissingIdOrItemOrPriceRejects() {
         assertThrows(BusinessException.class,
                 () -> service.createPayment("app", "u", "SECONDHAND", "", BigDecimal.ONE, "item"));
@@ -266,6 +306,94 @@ class PaymentServiceImplCoverage2Test extends MybatisPlusTestBase {
         when(mapper.selectOne(any(), anyBoolean())).thenReturn(record);
         when(secondhandService.getOne(any(), eq(false))).thenReturn(item);
         assertThrows(BusinessException.class, () -> service.refundWithOrderNum(BigDecimal.ONE, "r1"));
+    }
+
+    @Test
+    void refundWithOrderNum_secondhandEscrowRefundRequestedUnlocksRefund() {
+        // D3-01修复回归: requestRefund 置 escrowState=3(退款申请中) 后，
+        // 卖家同意/超时自动/管理员强制三个入口经 refundWithOrderNum 必须放行（原先只放行 0 造成全链路自锁），
+        // 且 linkRefundToBusiness 以 CAS in(0,3)→2 联动
+        PayRecord record = new PayRecord().setId(34L).setOrderNum("r1").setAmount(new BigDecimal("3"))
+                .setRefundAmount(BigDecimal.ZERO).setOrderType("SECONDHAND");
+        Secondhand item = new Secondhand().setId("i1").setOrderPayNumber("r1").setEscrowState(3);
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(record);
+        when(secondhandService.getOne(any(), eq(false))).thenReturn(item);
+        when(mapper.update(isNull(), any())).thenReturn(1);
+        when(payConfig.getRefundService()).thenReturn(mock(com.wechat.pay.java.service.refund.RefundService.class));
+        when(secondhandService.update(any(Wrapper.class))).thenReturn(true);
+
+        assertEquals(1, service.refundWithOrderNum(BigDecimal.ONE, "r1"));
+        verify(secondhandService).update(any(Wrapper.class)); // linkRefundToBusiness in(0,3)→2 联动触发
+    }
+
+    @Test
+    void refundFailureRestoresWalletPerRefundFlowEvenWhenOrderStateCasMisses() {
+        // D3-02修复回归: 两笔在途部分退款都失败时，第二笔失败回调的订单级状态 CAS 未命中，
+        // 钱包回补仍须按退款流水粒度（refund:fail:restore:{outRefundNo} 守卫）执行，不再丢失
+        PayRecord record = new PayRecord().setId(35L).setOrderNum("recharge_o35").setUserId("u1")
+                .setAmount(new BigDecimal("100")).setOrderType("RECHARGE")
+                .setPayState(PayState.PAID.getCode())
+                .setRefundNum("[{\"no\":\"recharge_o35_R1\",\"amount\":\"30\"}]");
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(record);
+        when(mapper.update(isNull(), any())).thenReturn(0); // 订单级 REFUNDING→PAID CAS 未命中
+        when(values.setIfAbsent(anyString(), anyString(), any())).thenReturn(true); // 流水守卫占位成功
+
+        service.handleRefundSuccess("recharge_o35_R1", false, new BigDecimal("30"), "recharge_o35");
+
+        verify(userWalletService).addBalance(eq("u1"), eq(new BigDecimal("30")), eq(1),
+                eq("recharge_o35"), anyString());
+    }
+
+    @Test
+    void refundFailureRestoreIsIdempotentPerRefundFlow() {
+        // D3-02修复回归: 同一退款流水(outRefundNo)的失败回调重投被幂等拦截，钱包只回补一次
+        PayRecord record = new PayRecord().setId(36L).setOrderNum("recharge_o36").setUserId("u1")
+                .setAmount(new BigDecimal("100")).setOrderType("RECHARGE")
+                .setPayState(PayState.REFUNDING.getCode())
+                .setRefundNum("[{\"no\":\"recharge_o36_R1\",\"amount\":\"30\"}]");
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(record);
+        when(mapper.update(isNull(), any())).thenReturn(1);
+        when(values.setIfAbsent(anyString(), anyString(), any())).thenReturn(false); // 守卫已存在(已处理过)
+
+        service.handleRefundSuccess("recharge_o36_R1", false, new BigDecimal("30"), "recharge_o36");
+
+        verify(userWalletService, never()).addBalance(anyString(), any(BigDecimal.class),
+                anyInt(), anyString(), anyString());
+    }
+
+    @Test
+    void refundWithOrderNum_aiTokenDeductsTokensAndRejectsWhenInsufficient() {
+        // D3-04修复回归: AI_TOKEN 退款前原子扣回资源点；余额不足直接拒绝（不发起微信退款）
+        PayRecord record = new PayRecord().setId(37L).setOrderNum("ai_token_o37").setUserId("u1")
+                .setAmount(BigDecimal.ONE).setRefundAmount(BigDecimal.ZERO).setOrderType("AI_TOKEN");
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(record);
+        when(mapper.update(isNull(), any())).thenReturn(1);
+        com.feige.service.domain.ai.service.AITokenService tokenService =
+                mock(com.feige.service.domain.ai.service.AITokenService.class);
+        ReflectionTestUtils.setField(service, "aiTokenService", tokenService);
+        when(tokenService.refundDeductTokens(eq("u1"), eq(100), eq("ai_token_o37"))).thenReturn(false);
+
+        assertThrows(BusinessException.class, () -> service.refundWithOrderNum(BigDecimal.ONE, "ai_token_o37"));
+        verify(tokenService).refundDeductTokens(eq("u1"), eq(100), eq("ai_token_o37"));
+        verify(payConfig, never()).getRefundService();
+    }
+
+    @Test
+    void refundWithOrderNum_aiTokenDeductsTokensBeforeWechatRefund() {
+        // D3-04修复回归: 资源点充足时扣回成功后正常发起微信退款
+        PayRecord record = new PayRecord().setId(38L).setOrderNum("ai_token_o38").setUserId("u1")
+                .setAmount(BigDecimal.ONE).setRefundAmount(BigDecimal.ZERO).setOrderType("AI_TOKEN");
+        when(mapper.selectOne(any(), anyBoolean())).thenReturn(record);
+        when(mapper.update(isNull(), any())).thenReturn(1);
+        com.feige.service.domain.ai.service.AITokenService tokenService =
+                mock(com.feige.service.domain.ai.service.AITokenService.class);
+        ReflectionTestUtils.setField(service, "aiTokenService", tokenService);
+        when(tokenService.refundDeductTokens(eq("u1"), eq(100), eq("ai_token_o38"))).thenReturn(true);
+        when(payConfig.getRefundService()).thenReturn(mock(com.wechat.pay.java.service.refund.RefundService.class));
+
+        assertEquals(1, service.refundWithOrderNum(BigDecimal.ONE, "ai_token_o38"));
+        verify(tokenService).refundDeductTokens(eq("u1"), eq(100), eq("ai_token_o38"));
+        verify(mapper, times(2)).update(isNull(), any()); // 额度 CAS + 定向状态回写
     }
 
     @Test

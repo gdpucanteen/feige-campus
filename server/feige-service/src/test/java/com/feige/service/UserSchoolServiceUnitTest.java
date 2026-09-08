@@ -239,6 +239,51 @@ class UserSchoolServiceUnitTest extends MybatisPlusTestBase {
         assertNotNull(result);
     }
 
+    // ==================== V2复审修复(V2-2): 管理端专用解密查询 ====================
+
+    @Test
+    @DisplayName("pageVerificationsForAdmin: 管理端列表解密realName/idCardUrl(不脱敏)")
+    void pageVerificationsForAdmin_decrypts() {
+        UserSchool record = new UserSchool();
+        record.setId("vs001");
+        record.setRealName("enc-name");
+        record.setIdCardUrl("enc-url");
+        Page<UserSchool> mockPage = new Page<>(1, 10);
+        mockPage.setRecords(Collections.singletonList(record));
+        doReturn(mockPage).when(userSchoolService).page(any(), any(Wrapper.class));
+
+        Page<UserSchool> result = userSchoolService.pageVerificationsForAdmin(1, 10, null, null);
+
+        assertNotNull(result);
+        // decrypt 为直通mock: 解密后原样保留（区别于 pageVerifications 的脱敏+置null）
+        assertEquals("enc-name", result.getRecords().get(0).getRealName());
+        assertEquals("enc-url", result.getRecords().get(0).getIdCardUrl());
+        verify(piiEncryptionService, never()).maskName(anyString());
+    }
+
+    @Test
+    @DisplayName("getVerificationDetailForAdmin: 详情解密realName/idCardUrl")
+    void getVerificationDetailForAdmin_decrypts() {
+        UserSchool record = new UserSchool();
+        record.setId("vs001");
+        record.setRealName("enc-name");
+        record.setIdCardUrl("enc-url");
+        doReturn(record).when(userSchoolService).getById("vs001");
+
+        UserSchool result = userSchoolService.getVerificationDetailForAdmin("vs001");
+
+        assertNotNull(result);
+        assertEquals("enc-name", result.getRealName());
+        assertEquals("enc-url", result.getIdCardUrl());
+    }
+
+    @Test
+    @DisplayName("getVerificationDetailForAdmin: 记录不存在返回null")
+    void getVerificationDetailForAdmin_notFound() {
+        doReturn(null).when(userSchoolService).getById("missing");
+        assertNull(userSchoolService.getVerificationDetailForAdmin("missing"));
+    }
+
     // ==================== isVerified ====================
 
     @Test

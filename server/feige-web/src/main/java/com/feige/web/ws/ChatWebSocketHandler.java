@@ -1,6 +1,5 @@
 package com.feige.web.ws;
 
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.feige.service.domain.content.service.BlockRecordService;
@@ -98,8 +97,8 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     private static final int SEND_TIME_LIMIT_MS = 5000;
     private static final int SEND_BUFFER_SIZE_LIMIT = 256 * 1024;
 
-    /** R10-BUG-9修复: bbs_chat.state 语义扩展 — 1=未读 2=已读 3=已撤回 */
-    private static final int CHAT_STATE_RECALLED = 3;
+    // R10-BUG-9修复: bbs_chat.state 语义扩展 — 1=未读 2=已读 3=已撤回
+    // （撤回落库已统一收敛到 ChatServiceImpl.recallMessage，状态常量随迁）
 
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
@@ -369,9 +368,11 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
                     return;
                 }
                 // R10-BUG-9修复: 撤回状态持久化 — bbs_chat.state 3=已撤回
-                boolean recalled = chatService.update(new LambdaUpdateWrapper<Chat>()
-                        .eq(Chat::getId, messageId)
-                        .set(Chat::getState, CHAT_STATE_RECALLED));
+                // V2复审修复(V2-1/V2-D2-06): bbs_chat 为"双方各存一份副本"设计（主键不同），
+                // 原按主键单条 update 只置发送者副本，接收者副本 state 仍为 1/2，
+                // 接收者拉历史时消息"复活"。统一改调 ChatService.recallMessage 同时撤回双副本
+                // （方法内部含与上方等价的归属校验，双保险）。
+                boolean recalled = chatService.recallMessage(messageId, userId);
                 if (!recalled) {
                     log.warn("消息撤回落库失败: userId={}, messageId={}", userId, messageId);
                     Map<String, Object> failMsg = Map.of(

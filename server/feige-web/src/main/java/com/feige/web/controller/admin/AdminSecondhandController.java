@@ -105,6 +105,18 @@ public class AdminSecondhandController {
         return CommonResult.ok(secondhandService.getSecondhandDetail(id));
     }
 
+    /**
+     * 管理端真删除二手商品（软删 + 清理 ES 索引）
+     * 在途担保交易（escrowState 0/3/4）拒绝删除。
+     */
+    @Operation(summary = "删除商品(管理)", description = "软删并清理ES索引；在途担保交易(托管中/退款中/纠纷中)拒绝删除")
+    @DeleteMapping("/{id}")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-secondhand-delete")
+    public CommonResult<Void> delete(@PathVariable String id) {
+        secondhandService.adminDeleteItem(id, com.feige.common.security.SecurityUtils.getCurrentUserId());
+        return CommonResult.ok(null, "已删除");
+    }
+
     // ==================== P2: 运营看板 ====================
 
     @Operation(summary = "P3: 在途资金监控")

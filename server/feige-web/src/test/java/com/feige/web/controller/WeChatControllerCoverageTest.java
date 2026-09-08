@@ -204,7 +204,8 @@ class WeChatControllerCoverageTest {
         String[] parts = {token, ts, nonce};
         Arrays.sort(parts);
         String sig = sha1Hex(String.join("", parts));
-        return weChatController.onPush(sig, null, ts, nonce, body);
+        // V2-5后 onPush 首参为加密模式 msgSignature，明文模式签名走第2参 signature
+        return weChatController.onPush(null, sig, ts, nonce, body);
     }
 
     @Test
@@ -283,6 +284,82 @@ class WeChatControllerCoverageTest {
         String body = "{\"Event\":\"wxa_media_check\",\"trace_id\":\"t3\"}";
         assertEquals("success", onPushValid(body));
         verify(contentSecurityService).handleImageCallback("content003", "content", true, "");
+    }
+
+    @Test
+    @DisplayName("push suggest=review 应判不通过（V2-D2-09修复: review 不放行）")
+    void push_jsonMediaCheckReviewNotPassed() throws Exception {
+        when(valueOps.get("feige:audit:trace:t-rev")).thenReturn("content004");
+        String body = "{\"Event\":\"wxa_media_check\",\"trace_id\":\"t-rev\","
+                + "\"detail\":[{\"suggest\":\"review\",\"label\":20002}]}";
+        assertEquals("success", onPushValid(body));
+        verify(contentSecurityService).handleImageCallback("content004", "content", false, "review:20002");
+    }
+
+    @Test
+    @DisplayName("push detail 多分项应全量遍历（V2-D2-09修复: 首个pass后续risky判不通过）")
+    void push_jsonMultiDetailTraversed() throws Exception {
+        when(valueOps.get("feige:audit:trace:t-multi")).thenReturn("content006");
+        String body = "{\"Event\":\"wxa_media_check\",\"trace_id\":\"t-multi\","
+                + "\"result\":{\"suggest\":\"review\"},"
+                + "\"detail\":[{\"suggest\":\"pass\",\"label\":100},{\"suggest\":\"risky\",\"label\":20001}]}";
+        assertEquals("success", onPushValid(body));
+        // 顶层 result.suggest=review 与 detail 全部分项聚合取最劣 → risky；label 取首个非0分项
+        verify(contentSecurityService).handleImageCallback("content006", "content", false, "risky:100");
+    }
+
+    @Test
+    @DisplayName("push 加密模式: msg_signature 4参验签 + AES解密后分发（V2-5修复）")
+    void push_encryptedModeDecryptsAndDispatches() throws Exception {
+        String aesKeyB64 = Base64.getEncoder().encodeToString(new byte[32]);
+        WeChatProperties.Push push = new WeChatProperties.Push();
+        push.setToken("pushToken123");
+        push.setEncodingAesKey(aesKeyB64);
+        when(weChatProperties.getPush()).thenReturn(push);
+        WeChatProperties.App app = new WeChatProperties.App();
+        app.setId("wx123");
+        when(weChatProperties.getApp()).thenReturn(app);
+
+        String plain = "{\"Event\":\"wxa_media_check\",\"trace_id\":\"t-enc\","
+                + "\"detail\":[{\"suggest\":\"pass\",\"label\":0}]}";
+        // 官方加密结构: random(16B) + msg_len(4B网络序) + msg + receiveid(appId)，PKCS7(32B)填充
+        byte[] msg = plain.getBytes(StandardCharsets.UTF_8);
+        byte[] receive = "wx123".getBytes(StandardCharsets.UTF_8);
+        int rawLen = 16 + 4 + msg.length + receive.length;
+        int pad = 32 - rawLen % 32;
+        byte[] data = new byte[rawLen + pad];
+        Arrays.fill(data, 0, 16, (byte) 0x11);
+        data[16] = (byte) ((msg.length >>> 24) & 0xFF);
+        data[17] = (byte) ((msg.length >>> 16) & 0xFF);
+        data[18] = (byte) ((msg.length >>> 8) & 0xFF);
+        data[19] = (byte) (msg.length & 0xFF);
+        System.arraycopy(msg, 0, data, 20, msg.length);
+        System.arraycopy(receive, 0, data, 20 + msg.length, receive.length);
+        Arrays.fill(data, rawLen, data.length, (byte) pad);
+        javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/CBC/NoPadding");
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE,
+                new javax.crypto.spec.SecretKeySpec(new byte[32], "AES"),
+                new javax.crypto.spec.IvParameterSpec(new byte[16]));
+        String encrypt = Base64.getEncoder().encodeToString(cipher.doFinal(data));
+
+        String token = "pushToken123", ts = "1700000000", nonce = "abc";
+        String[] parts = {token, ts, nonce, encrypt};
+        Arrays.sort(parts);
+        String sig = sha1Hex(String.join("", parts));
+
+        when(valueOps.get("feige:audit:trace:t-enc")).thenReturn("contentEnc");
+        String body = "<xml><Encrypt><![CDATA[" + encrypt + "]]></Encrypt></xml>";
+        assertEquals("success", weChatController.onPush(sig, null, ts, nonce, body));
+        verify(contentSecurityService).handleImageCallback("contentEnc", "content", true, "pass");
+    }
+
+    @Test
+    @DisplayName("push 加密模式: 4参验签失败应返回 fail")
+    void push_encryptedModeBadSignatureFails() {
+        String encrypt = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+        assertEquals("fail", weChatController.onPush("bad-sig", null, "1700000000", "abc",
+                "<xml><Encrypt><![CDATA[" + encrypt + "]]></Encrypt></xml>"));
+        verify(contentSecurityService, never()).handleImageCallback(any(), any(), anyBoolean(), anyString());
     }
 
     @Test

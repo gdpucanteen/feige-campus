@@ -237,6 +237,16 @@ public interface SecondhandService extends IService<Secondhand> {
      */
     void adminForceRefund(String id);
 
+    /**
+     * 管理端真删除二手商品（软删 + 清理 ES 索引）
+     * 在途担保交易（escrowState in (0,3,4): 托管中/退款申请中/纠纷中）拒绝删除，
+     * escrowState 终态（null/1已放款/2已退款）允许删除。
+     *
+     * @param id         商品ID（不存在或已删除时抛 NOT_FOUND）
+     * @param operatorId 操作管理员ID（审计日志用）
+     */
+    void adminDeleteItem(String id, String operatorId);
+
     // ==================== P3: 智能定价建议 ====================
 
     /**

@@ -101,6 +101,51 @@ public class RemindWebSocketHandler extends TextWebSocketHandler {
         return null;
     }
 
+    /**
+     * V2复审修复(V2-4): 注册 session 到 userSessions。
+     * computeIfAbsent 在 key 已存在时复用同一 Set 实例，而各清理路径的"isEmpty 判断 + 两参 remove"
+     * 只比对引用 — 存在"T1 清空 Set → T2 复用同一 Set 加入新连接 → T1 误删映射"的竞态。
+     * 对 Set 实例加监视器锁并在锁内校验映射关系闭合；映射已被并发移除时重试换新 Set。
+     */
+    private void registerSession(String userId, WebSocketSession managedSession) {
+        while (true) {
+            Set<WebSocketSession> sessions =
+                    userSessions.computeIfAbsent(userId, k -> ConcurrentHashMap.newKeySet());
+            synchronized (sessions) {
+                if (userSessions.get(userId) != sessions) {
+                    continue;
+                }
+                sessions.add(managedSession);
+                return;
+            }
+        }
+    }
+
+    /** V2复审修复(V2-4): 按 sessionId 注销 — 锁内移除，空集时条件移除映射（引用+锁双保险） */
+    private void unregisterSession(String userId, String sessionId) {
+        Set<WebSocketSession> sessions = userSessions.get(userId);
+        if (sessions != null) {
+            removeSessionsAndCleanup(userId, sessions, List.of(sessionId));
+        }
+    }
+
+    /**
+     * V2复审修复(V2-4): 锁内批量移除失效 session 并在空集时条件移除映射。
+     * 映射已被并发 register 重试逻辑替换时跳过（旧集必然已空，新集由 register 维护）。
+     */
+    private void removeSessionsAndCleanup(String userId, Set<WebSocketSession> sessions,
+                                          java.util.Collection<String> sessionIds) {
+        synchronized (sessions) {
+            if (userSessions.get(userId) != sessions) {
+                return;
+            }
+            sessions.removeIf(s -> sessionIds.contains(s.getId()));
+            if (sessions.isEmpty()) {
+                userSessions.remove(userId, sessions);
+            }
+        }
+    }
+
     @Override
     public void afterConnectionEstablished(WebSocketSession session) {
         String userId = (String) session.getAttributes().get("userId");
@@ -110,7 +155,8 @@ public class RemindWebSocketHandler extends TextWebSocketHandler {
         }
         // Bug #189修复: 不再关闭旧连接，而是添加到Set中支持多设备同时在线
         WebSocketSession managedSession = concurrentSafe(session);
-        userSessions.computeIfAbsent(userId, k -> ConcurrentHashMap.newKeySet()).add(managedSession);
+        // V2复审修复(V2-4): 经锁保护的注册，防 Set 复用竞态
+        registerSession(userId, managedSession);
         // Bug #192修复: 记录初始活跃时间
         session.getAttributes().put("lastActiveTime", System.currentTimeMillis());
         log.info("提醒WebSocket连接: userId={}, sessionId={}, deviceCount={}",
@@ -188,17 +234,10 @@ public class RemindWebSocketHandler extends TextWebSocketHandler {
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
         String userId = (String) session.getAttributes().get("userId");
         if (userId != null) {
-            Set<WebSocketSession> sessions = userSessions.get(userId);
-            if (sessions != null) {
-                // R10-BUG-6修复: Set 中存的是并发安全包装 session，按 sessionId 移除
-                sessions.removeIf(s -> java.util.Objects.equals(s.getId(), session.getId()));
-                // R10-BUG-8修复: 两参条件 remove，防 check-then-act 竞态误删重连后的新 Set
-                if (sessions.isEmpty()) {
-                    userSessions.remove(userId, sessions);
-                }
-            }
+            // V2复审修复(V2-4): 锁内按 sessionId 移除 + 空集条件移除映射（原两参 remove 存在 Set 复用竞态）
+            unregisterSession(userId, session.getId());
             log.info("提醒WebSocket断开: userId={}, status={}, remaining={}",
-                    userId, status, sessions != null ? sessions.size() : 0);
+                    userId, status, userSessions.get(userId) != null ? userSessions.get(userId).size() : 0);
             // R10-BUG-5修复: 从注册中心注销（最后一条连接关闭时清理 Redis 在线标记）
             try {
                 sessionRegistry.unregister(userId, session);
@@ -221,15 +260,9 @@ public class RemindWebSocketHandler extends TextWebSocketHandler {
             // 忽略关闭异常
         }
         // 从userSessions中清理失效session，防止内存泄漏
-        // R10-BUG-6/BUG-8修复: 按 sessionId 清理 + 两参条件 remove
+        // V2复审修复(V2-4): 锁内按 sessionId 清理 + 空集条件移除映射（原两参 remove 存在 Set 复用竞态）
         if (userId != null) {
-            Set<WebSocketSession> sessions = userSessions.get(userId);
-            if (sessions != null) {
-                sessions.removeIf(s -> java.util.Objects.equals(s.getId(), session.getId()));
-                if (sessions.isEmpty()) {
-                    userSessions.remove(userId, sessions);
-                }
-            }
+            unregisterSession(userId, session.getId());
             try {
                 sessionRegistry.unregister(userId, session);
             } catch (Exception e) {
@@ -282,14 +315,8 @@ public class RemindWebSocketHandler extends TextWebSocketHandler {
                 }
             }
             // 清理失效session
-            for (WebSocketSession s : toRemove) {
-                sessions.remove(s);
-            }
-            // 如果所有session都已失效，清理Map条目
-            // R10-BUG-8修复: 两参条件 remove，防 check-then-act 竞态误删重连后的新 Set
-            if (sessions.isEmpty()) {
-                userSessions.remove(userId, sessions);
-            }
+            // V2复审修复(V2-4): 锁内批量移除 + 空集条件移除映射（原两参 remove 存在 Set 复用竞态）
+            removeSessionsAndCleanup(userId, sessions, toRemove.stream().map(WebSocketSession::getId).toList());
         }
 
         if (!anySent) {
@@ -359,14 +386,8 @@ public class RemindWebSocketHandler extends TextWebSocketHandler {
                 }
             }
 
-            for (WebSocketSession s : toRemove) {
-                sessions.remove(s);
-            }
-
-            if (sessions.isEmpty()) {
-                // 条件删除: 仅当 key 仍映射到当前 Set 时才移除，保护重连新建的 Set
-                userSessions.remove(userId, sessions);
-            }
+            // V2复审修复(V2-4): 锁内批量移除过期连接 + 空集条件移除映射
+            removeSessionsAndCleanup(userId, sessions, toRemove.stream().map(WebSocketSession::getId).toList());
         }
     }
 }

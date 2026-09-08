@@ -234,15 +234,15 @@ class ChatWebSocketHandlerCoverageTest {
         handler.handleTextMessage(session, new TextMessage("{\"type\":\"recall\",\"messageId\":\"m1\",\"receiverId\":\"u5\"}"));
         verify(session).sendMessage(argThat((TextMessage m) -> m.getPayload().contains("参数错误")));
 
-        // 成功撤回 → 落库后推送接收方
-        when(chatService.update(any())).thenReturn(true);
+        // 成功撤回 → 落库后推送接收方（V2-1: 撤回落库走 ChatService.recallMessage 双副本）
+        when(chatService.recallMessage("m1", "u1")).thenReturn(true);
         Map<String, Object> attrs2 = new HashMap<>();
         attrs2.put("userId", "u2");
         when(otherSession.getAttributes()).thenReturn(attrs2);
         when(otherSession.isOpen()).thenReturn(true);
         handler.afterConnectionEstablished(otherSession);
         handler.handleTextMessage(session, new TextMessage("{\"type\":\"recall\",\"messageId\":\"m1\",\"receiverId\":\"u2\"}"));
-        verify(chatService).update(any());
+        verify(chatService).recallMessage("m1", "u1");
         verify(otherSession).sendMessage(argThat((TextMessage m) -> m.getPayload().contains("\"type\":\"recall\"")));
 
         // 推送异常被吞 → 转离线缓冲

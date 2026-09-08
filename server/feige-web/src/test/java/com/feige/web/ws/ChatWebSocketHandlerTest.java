@@ -253,13 +253,13 @@ class ChatWebSocketHandlerTest {
 
         Chat ownMessage = new Chat().setId("message-3").setSenderId("user-1").setReceiverId("user-2");
         when(chatService.getById("message-3")).thenReturn(ownMessage);
-        // R10-BUG-9: 撤回需先落库成功后才推送
-        when(chatService.update(any())).thenReturn(true);
+        // R10-BUG-9/V2-1: 撤回落库统一走 ChatService.recallMessage（双副本），成功后才推送
+        when(chatService.recallMessage("message-3", "user-1")).thenReturn(true);
         reset(sender);
         when(sender.getAttributes()).thenReturn(senderAttrs);
         handler.handleTextMessage(sender, new TextMessage("{\"type\":\"recall\",\"messageId\":\"message-3\",\"receiverId\":\"user-2\"}"));
         verify(receiver).sendMessage(contains("message-3"));
-        verify(chatService).update(any());
+        verify(chatService).recallMessage("message-3", "user-1");
     }
 
     @Test
@@ -270,20 +270,21 @@ class ChatWebSocketHandlerTest {
 
         Chat ownMessage = new Chat().setId("message-9").setSenderId("user-1").setReceiverId("user-2");
         when(chatService.getById("message-9")).thenReturn(ownMessage);
-        when(chatService.update(any())).thenReturn(true);
+        // V2-1: 撤回落库走 ChatService.recallMessage（双副本撤回）
+        when(chatService.recallMessage("message-9", "user-1")).thenReturn(true);
         // 接收者离线 → 撤回通知缓冲
         handler.handleTextMessage(sender, new TextMessage("{\"type\":\"recall\",\"messageId\":\"message-9\",\"receiverId\":\"user-2\"}"));
-        verify(chatService).update(any());
+        verify(chatService).recallMessage("message-9", "user-1");
         verify(pushService).bufferOffline(eq("user-2"), argThat((String value) -> value.contains("recall")));
         verify(sender).sendMessage(contains("recall_ack"));
 
         // 落库失败 → 返回错误且不缓冲
         reset(sender);
         when(sender.getAttributes()).thenReturn(senderAttrs);
-        when(chatService.update(any())).thenReturn(false);
+        when(chatService.recallMessage("message-9", "user-1")).thenReturn(false);
         handler.handleTextMessage(sender, new TextMessage("{\"type\":\"recall\",\"messageId\":\"message-9\",\"receiverId\":\"user-2\"}"));
         verify(sender).sendMessage(contains("撤回失败"));
-        verify(chatService, times(2)).update(any());
+        verify(chatService, times(2)).recallMessage("message-9", "user-1");
         verify(pushService, times(1)).bufferOffline(anyString(), anyString());
     }
 
