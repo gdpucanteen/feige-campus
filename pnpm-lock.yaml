@@ -184,7 +184,7 @@ importers:
         version: 4.2.1
       '@tarojs/plugin-framework-vue3':
         specifier: 4.2.1
-        version: 4.2.1(@tarojs/helper@4.2.1)(@tarojs/runner-utils@4.2.1)(@tarojs/runtime@4.2.1)(@tarojs/shared@4.2.1)(@vitejs/plugin-vue@5.2.4(vue@3.5.40(typescript@5.8.2)))(vue-loader@17.4.2(vue@3.5.40(typescript@5.8.2))(webpack@5.94.0(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28)))(vue@3.5.40(typescript@5.8.2))(webpack@5.94.0(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28))
+        version: 4.2.1(@tarojs/helper@4.2.1)(@tarojs/runner-utils@4.2.1)(@tarojs/runtime@4.2.1)(@tarojs/shared@4.2.1)(@vitejs/plugin-vue@5.2.4(vite@6.4.3(@types/node@22.20.1)(jiti@2.7.0)(less@4.7.0)(lightningcss@1.32.0)(sass@1.102.0)(stylus@0.64.0)(terser@5.49.0)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2)))(vite@6.4.3(@types/node@22.20.1)(jiti@2.7.0)(less@4.7.0)(lightningcss@1.32.0)(sass@1.102.0)(stylus@0.64.0)(terser@5.49.0)(yaml@2.9.0))(vue-loader@17.4.2(vue@3.5.40(typescript@5.8.2))(webpack@5.94.0(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28)))(vue@3.5.40(typescript@5.8.2))(webpack@5.94.0(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28))
       '@tarojs/plugin-platform-weapp':
         specifier: 4.2.1
         version: 4.2.1(@tarojs/service@4.2.1)(@tarojs/shared@4.2.1)
@@ -206,6 +206,9 @@ importers:
       dayjs:
         specifier: 1.11.21
         version: 1.11.21
+      jsencrypt:
+        specifier: ^3.3.2
+        version: 3.5.4
       pinia:
         specifier: ^4.0.2
         version: 4.0.2(@vue/devtools-api@8.2.1)(typescript@5.8.2)(vue@3.5.40(typescript@5.8.2))
@@ -8606,7 +8609,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@tarojs/plugin-framework-vue3@4.2.1(@tarojs/helper@4.2.1)(@tarojs/runner-utils@4.2.1)(@tarojs/runtime@4.2.1)(@tarojs/shared@4.2.1)(@vitejs/plugin-vue@5.2.4(vue@3.5.40(typescript@5.8.2)))(vue-loader@17.4.2(vue@3.5.40(typescript@5.8.2))(webpack@5.94.0(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28)))(vue@3.5.40(typescript@5.8.2))(webpack@5.94.0(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28))':
+  '@tarojs/plugin-framework-vue3@4.2.1(@tarojs/helper@4.2.1)(@tarojs/runner-utils@4.2.1)(@tarojs/runtime@4.2.1)(@tarojs/shared@4.2.1)(@vitejs/plugin-vue@5.2.4(vite@6.4.3(@types/node@22.20.1)(jiti@2.7.0)(less@4.7.0)(lightningcss@1.32.0)(sass@1.102.0)(stylus@0.64.0)(terser@5.49.0)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2)))(vite@6.4.3(@types/node@22.20.1)(jiti@2.7.0)(less@4.7.0)(lightningcss@1.32.0)(sass@1.102.0)(stylus@0.64.0)(terser@5.49.0)(yaml@2.9.0))(vue-loader@17.4.2(vue@3.5.40(typescript@5.8.2))(webpack@5.94.0(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28)))(vue@3.5.40(typescript@5.8.2))(webpack@5.94.0(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28))':
     dependencies:
       '@tarojs/helper': 4.2.1
       '@tarojs/runner-utils': 4.2.1
@@ -8619,6 +8622,7 @@ snapshots:
       webpack: 5.94.0(@swc/core@1.3.96)(lightningcss@1.32.0)(postcss@8.5.28)
     optionalDependencies:
       '@vitejs/plugin-vue': 5.2.4(vite@6.4.3(@types/node@22.20.1)(jiti@2.7.0)(less@4.7.0)(lightningcss@1.32.0)(sass@1.102.0)(stylus@0.64.0)(terser@5.49.0)(yaml@2.9.0))(vue@3.5.40(typescript@5.8.2))
+      vite: 6.4.3(@types/node@22.20.1)(jiti@2.7.0)(less@4.7.0)(lightningcss@1.32.0)(sass@1.102.0)(stylus@0.64.0)(terser@5.49.0)(yaml@2.9.0)
 
   '@tarojs/plugin-html@4.2.1(@tarojs/helper@4.2.1)(@tarojs/runtime@4.2.1)(@tarojs/shared@4.2.1)':
     dependencies:
