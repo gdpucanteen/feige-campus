@@ -165,9 +165,11 @@ async function ensureValidToken(): Promise<string | null> {
  * ragApi.uploadDocument 的文档正文，后端均为 @RequestBody String 按 raw body 注入），
  * 二次 JSON.stringify 会产生带引号的 JSON 字符串字面量，导致后端解析失败/内容损坏。
  * 语义对齐 axios: 由调用方决定字符串编码，仅对对象做 JSON 序列化。
+ * V2-2修复: 空字符串 body 原样返回（发送空 body），不再因 falsy 判断被静默丢弃——
+ * 丢弃后请求仍带 Content-Type: application/json 而无 body，后端 @RequestBody String 会 400。
  */
-function buildRequestBody(data: Record<string, unknown> | string | FormData | undefined, isFormData: boolean): BodyInit | undefined {
-  if (!data) return undefined
+function buildRequestBody(data: unknown, isFormData: boolean): BodyInit | undefined {
+  if (data === undefined || data === null) return undefined
   if (isFormData) return data as BodyInit
   if (typeof data === 'string') return data
   return JSON.stringify(data)
@@ -188,7 +190,8 @@ async function rawRequest<T>(url: string, method: string, data?: unknown): Promi
   const res = await fetch(fullUrl, {
     method,
     headers: header,
-    body: data ? (isFormData ? data : JSON.stringify(data)) : undefined,
+    // V2-2修复: rawRequest 统一复用 buildRequestBody，与 request() 保持同一套 body 构建语义
+    body: buildRequestBody(data, isFormData),
     signal: controller.signal,
   }).finally(() => clearTimeout(timeoutId))
 

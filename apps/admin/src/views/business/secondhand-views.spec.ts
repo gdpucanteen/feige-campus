@@ -10,6 +10,7 @@ import { createGlobalConfig, createIconMock } from '@/test/mount-helper'
 const mockSecondhandApi = {
   list: vi.fn(),
   updateStatus: vi.fn(),
+  adminDelete: vi.fn(),
   dashboard: vi.fn(),
   escrowFund: vi.fn(),
   getArbitrationList: vi.fn(),
@@ -58,6 +59,7 @@ describe('secondhand.vue 深度交互测试', () => {
       total: 1,
     })
     mockSecondhandApi.updateStatus.mockResolvedValue({})
+    mockSecondhandApi.adminDelete.mockResolvedValue({})
     mockSecondhandApi.forceRelease.mockResolvedValue({})
     mockSecondhandApi.forceRefund.mockResolvedValue({})
     mockElMessageBox.confirm.mockResolvedValue('confirm')
@@ -193,9 +195,62 @@ describe('secondhand.vue 深度交互测试', () => {
     w.unmount()
   })
 
-  // ============ handleDelete（BUG-13修复: 已移除） ============
-  // 后端 PUT /{id}/status 仅接受 0-3 且无 DELETE 接口，原删除按钮传 status=4 恒 400，
-  // 假功能已从页面移除；待后端补充删除接口后恢复对应测试。
+  // ============ handleDelete（接线: DELETE /v1/admin/secondhand/{id}） ============
+
+  it('handleDelete 确认后应调用 adminDelete 并刷新', async () => {
+    const w = await mountSecondhand()
+    vi.clearAllMocks()
+    mockSecondhandApi.adminDelete.mockResolvedValue({})
+    mockSecondhandApi.list.mockResolvedValue({ list: [], total: 0 })
+    mockElMessageBox.confirm.mockResolvedValue('confirm')
+    await w.vm.handleDelete({ orderId: 'o1', orderTitle: '商品1' })
+    await flushPromises()
+    expect(mockElMessageBox.confirm).toHaveBeenCalled()
+    expect(mockSecondhandApi.adminDelete).toHaveBeenCalledWith('o1')
+    expect(mockElMessage.success).toHaveBeenCalledWith('已删除')
+    w.unmount()
+  })
+
+  it('handleDelete 取消操作不应调用 API', async () => {
+    const w = await mountSecondhand()
+    vi.clearAllMocks()
+    mockElMessageBox.confirm.mockRejectedValueOnce('cancel')
+    await w.vm.handleDelete({ orderId: 'o1', orderTitle: '商品1' })
+    expect(mockSecondhandApi.adminDelete).not.toHaveBeenCalled()
+    expect(mockElMessage.error).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('handleDelete 在途担保失败应展示后端 message（80001）', async () => {
+    const w = await mountSecondhand()
+    vi.clearAllMocks()
+    mockSecondhandApi.adminDelete.mockRejectedValueOnce(new Error('该商品担保交易进行中，无法删除'))
+    mockElMessageBox.confirm.mockResolvedValue('confirm')
+    await w.vm.handleDelete({ orderId: 'o2', orderTitle: '商品2' })
+    await flushPromises()
+    expect(mockElMessage.error).toHaveBeenCalledWith('该商品担保交易进行中，无法删除')
+    w.unmount()
+  })
+
+  it('handleDelete orderId 缺失应显示错误', async () => {
+    const w = await mountSecondhand()
+    const row = { orderTitle: '商品1' } as any
+    await w.vm.handleDelete(row)
+    expect(mockElMessage.error).toHaveBeenCalledWith('订单ID缺失')
+    expect(mockSecondhandApi.adminDelete).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('handleDelete 使用 row.id 作为 orderId 回退', async () => {
+    const w = await mountSecondhand()
+    vi.clearAllMocks()
+    mockSecondhandApi.adminDelete.mockResolvedValue({})
+    const row = { id: 'fallback-id', orderTitle: '商品1' } as any
+    await w.vm.handleDelete(row)
+    await flushPromises()
+    expect(mockSecondhandApi.adminDelete).toHaveBeenCalledWith('fallback-id')
+    w.unmount()
+  })
 
   // ============ 运营看板 ============
 

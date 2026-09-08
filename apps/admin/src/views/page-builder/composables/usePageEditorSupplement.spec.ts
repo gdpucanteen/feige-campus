@@ -166,4 +166,38 @@ describe('usePageEditor 覆盖补齐', () => {
     expect(editor.editorState.value).toBe('save_failed')
     expect(mocks.message.error).toHaveBeenCalledWith('保存失败，请重试')
   })
+
+  it('waitForSaveIdle 应等待在途保存完成，且轮询上限(20s)覆盖请求超时(15s)', async () => {
+    vi.useFakeTimers()
+    const editor = await createEditor()
+    editor.addBlock('text')
+    await nextTick()
+
+    // 第一个保存：挂起 saveDraft，占住 saveInFlight（模拟保存请求悬挂）
+    let releaseFirstSave!: (value: unknown) => void
+    mocks.pageBuilderApi.saveDraft.mockImplementationOnce(
+      () => new Promise(resolve => { releaseFirstSave = resolve })
+    )
+
+    const firstSave = editor.handleSave()
+    await vi.advanceTimersByTimeAsync(0) // 让 handleSave 进入 saveDraftRequest
+    expect(mocks.pageBuilderApi.saveDraft).toHaveBeenCalledTimes(1)
+
+    // 第二个保存（handleApplyMini → ensureSaved → waitForSaveIdle）：在在途保存悬挂期间应轮询等待而非并发发起
+    let secondSettled = false
+    void editor.handleApplyMini().then(() => { secondSettled = true })
+
+    // V2-4修复: 上限 400×50ms=20s ≥ REQUEST_TIMEOUT 15s — 前 19950ms（399 次轮询）内保持等待
+    await vi.advanceTimersByTimeAsync(19950)
+    expect(secondSettled).toBe(false)
+    expect(mocks.pageBuilderApi.saveDraft).toHaveBeenCalledTimes(1)
+
+    // 达到 20s 有界上限后放行，不再无限等待（saveInFlight 由请求超时兜底复位）
+    await vi.advanceTimersByTimeAsync(50)
+    expect(secondSettled).toBe(true)
+    expect(mocks.pageBuilderApi.saveDraft).toHaveBeenCalledTimes(2)
+
+    releaseFirstSave({ template: { id: 'p1', version: 3 }, revision: { id: 'd9' } })
+    await firstSave
+  })
 })

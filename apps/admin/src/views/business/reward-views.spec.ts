@@ -15,6 +15,7 @@ const mockRewardApi = {
   getByContent: vi.fn(),
   finish: vi.fn(),
   adminAudit: vi.fn(),
+  adminSettle: vi.fn(),
 }
 vi.mock('@/api', () => ({
   rewardApi: mockRewardApi,
@@ -44,6 +45,7 @@ describe('reward.vue 深度交互测试', () => {
       total: 2,
     })
     mockRewardApi.adminAudit.mockResolvedValue({})
+    mockRewardApi.adminSettle.mockResolvedValue({})
     mockElMessageBox.confirm.mockResolvedValue('confirm')
   })
 
@@ -129,6 +131,43 @@ describe('reward.vue 深度交互测试', () => {
     await w.vm.handleAudit('r1')
     await flushPromises()
     expect(mockElMessage.error).toHaveBeenCalled()
+    w.unmount()
+  })
+
+  // ============ handleSettle（接线: 管理端结赏 PUT /v1/admin/reward/{id}/settle） ============
+
+  it('handleSettle 确认应调用 rewardApi.adminSettle 并刷新', async () => {
+    const w = await mountReward()
+    vi.clearAllMocks()
+    mockRewardApi.adminSettle.mockResolvedValue({})
+    mockRewardApi.adminList.mockResolvedValue({ list: [], total: 0 })
+    mockElMessageBox.confirm.mockResolvedValue('confirm')
+    await w.vm.handleSettle('r2')
+    await flushPromises()
+    expect(mockElMessageBox.confirm).toHaveBeenCalledWith('确定为此悬赏结赏吗？', '提示', { type: 'warning' })
+    expect(mockRewardApi.adminSettle).toHaveBeenCalledWith('r2')
+    expect(mockElMessage.success).toHaveBeenCalledWith('已结赏')
+    w.unmount()
+  })
+
+  it('handleSettle 取消不应调用 API', async () => {
+    const w = await mountReward()
+    vi.clearAllMocks()
+    mockElMessageBox.confirm.mockRejectedValueOnce('cancel')
+    await w.vm.handleSettle('r2')
+    expect(mockRewardApi.adminSettle).not.toHaveBeenCalled()
+    expect(mockElMessage.error).not.toHaveBeenCalled()
+    w.unmount()
+  })
+
+  it('handleSettle API 失败应展示后端 message', async () => {
+    const w = await mountReward()
+    vi.clearAllMocks()
+    mockRewardApi.adminSettle.mockRejectedValueOnce(new Error('仅已领取的悬赏可结赏'))
+    mockElMessageBox.confirm.mockResolvedValue('confirm')
+    await w.vm.handleSettle('r2')
+    await flushPromises()
+    expect(mockElMessage.error).toHaveBeenCalledWith('仅已领取的悬赏可结赏')
     w.unmount()
   })
 

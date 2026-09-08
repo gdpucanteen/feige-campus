@@ -308,3 +308,68 @@ export interface BlockData {
   type: string
   props: TableRecord
 }
+
+// ============ 管理端新增接口 VO 类型（对齐后端实体/Map 字段） ============
+
+/** 管理端积分流水行 — 对齐后端 ScoreRecord 实体（AdminScoreController GET /v1/admin/score/records） */
+export interface AdminScoreRecord {
+  id: number
+  userId: string
+  /** 事件类型，对齐后端 SCORE_RULES（1发帖/2评论/3被赞/4每日活跃/5被关注/6签到/8支付返积分/9邀请新用户） */
+  actionType: number
+  relatedId?: string
+  /** 积分变动值（正为加分为扣） */
+  changeNum: number
+  /** 变动后积分 */
+  newScore?: number
+  createTime?: string
+  updateTime?: string
+}
+
+/** 邀请码抽奖参与者 — 对齐后端 InviteCodeParticipant 实体（AdminInviteCodeController GET /v1/admin/invite-code/{lotteryId}/participants） */
+export interface InviteCodeParticipant {
+  id: string
+  lotteryId: string
+  userId: string
+  /** 用户专属邀请码 */
+  invitationCode?: string
+  /** 是否已输入过邀请码: 0=否, 1=是 */
+  haveInvited?: number
+  inviterUserId?: string
+  /** 拥有的抽奖码数量 */
+  tokenCount?: number
+  /** 0=未中奖, 1=中奖 */
+  isWinner?: number
+  createTime?: string
+  updateTime?: string
+}
+
+/** 七日情侣配对 — 对齐后端 SevenDayCouple 实体（AdminSevenDayController GET /v1/admin/seven-day/couples） */
+export interface SevenDayCouple {
+  id: string
+  schoolId?: number
+  batchNum?: string
+  boyUserId?: string
+  boyNickname?: string
+  girlUserId?: string
+  girlNickname?: string
+  /** 空或 1（提前配对标记） */
+  coupleName?: string
+  /** 1=心动广场配对, null=系统配对 */
+  squarePair?: number
+  createTime?: string
+  updateTime?: string
+}
+
+/** AI Token 按用户用量行 — AdminMonitorController GET /v1/admin/ai-token/usage 返回的 Map 字段 */
+export interface AITokenUsageRow {
+  userId: string
+  nickname?: string
+  /** 当前余额（后端 tokenNum） */
+  balance?: number
+  /** 累计充值（BigDecimal 序列化后可能为字符串） */
+  totalRecharge?: number | string
+  /** 累计消费 */
+  totalConsume?: number | string
+  updateTime?: string
+}

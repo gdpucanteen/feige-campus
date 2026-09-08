@@ -8,7 +8,7 @@ import { createGlobalConfig, createIconMock } from '@/test/mount-helper'
 
 const mockPartyApi = {
   list: vi.fn(),
-  updateStatus: vi.fn(),
+  adminClose: vi.fn(),
 }
 vi.mock('@/api', () => ({ partyApi: mockPartyApi }))
 
@@ -33,7 +33,7 @@ describe('party.vue 深度交互测试', () => {
       ],
       total: 2,
     })
-    mockPartyApi.updateStatus.mockResolvedValue({})
+    mockPartyApi.adminClose.mockResolvedValue({})
     mockElMessageBox.confirm.mockResolvedValue('confirm')
   })
 
@@ -61,28 +61,28 @@ describe('party.vue 深度交互测试', () => {
     w.unmount()
   })
 
-  it('handleCancel 确认后应调用 updateStatus 并刷新（BUG-7修复: status=2 已结束）', async () => {
+  it('handleCancel 确认后应调用管理端 adminClose 并刷新（接线: PUT /v1/admin/party/{id}/close）', async () => {
     const w = await mountParty()
     vi.clearAllMocks()
-    mockPartyApi.updateStatus.mockResolvedValue({})
+    mockPartyApi.adminClose.mockResolvedValue({})
     mockPartyApi.list.mockResolvedValue({ list: [], total: 0 })
     mockElMessageBox.confirm.mockResolvedValue('confirm')
     await w.vm.handleCancel('p1')
     await flushPromises()
     expect(mockElMessageBox.confirm).toHaveBeenCalledWith('确定关闭此组局吗？', '提示', { type: 'warning' })
-    expect(mockPartyApi.updateStatus).toHaveBeenCalledWith('p1', 2)
+    expect(mockPartyApi.adminClose).toHaveBeenCalledWith('p1')
     expect(mockElMessage.success).toHaveBeenCalledWith('已关闭')
     w.unmount()
   })
 
-  it('handleCancel API 失败应显示错误', async () => {
+  it('handleCancel API 失败应显示后端 message', async () => {
     const w = await mountParty()
     vi.clearAllMocks()
-    mockPartyApi.updateStatus.mockRejectedValueOnce(new Error('fail'))
+    mockPartyApi.adminClose.mockRejectedValueOnce(new Error('组局不存在'))
     mockElMessageBox.confirm.mockResolvedValue('confirm')
     await w.vm.handleCancel('p1')
     await flushPromises()
-    expect(mockElMessage.error).toHaveBeenCalled()
+    expect(mockElMessage.error).toHaveBeenCalledWith('组局不存在')
     w.unmount()
   })
 

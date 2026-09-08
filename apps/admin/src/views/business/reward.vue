@@ -15,9 +15,11 @@
       </el-table-column>
       <el-table-column prop="endTime" :label="t('结束时间')" width="180" show-overflow-tooltip />
       <el-table-column prop="createTime" :label="t('创建时间')" width="180" />
-      <el-table-column :label="t('操作')" width="120" fixed="right">
+      <el-table-column :label="t('操作')" width="180" fixed="right">
         <template #default="{ row }">
           <el-button v-if="Number(row.rewardState) === 0" size="small" type="success" @click="handleAudit(row.id || row.rewardId)">{{ t('审核通过') }}</el-button>
+          <!-- 结赏: 管理端专用接口 PUT /v1/admin/reward/{id}/settle（仅已领取1可结赏） -->
+          <el-button v-if="Number(row.rewardState) === 1" size="small" type="warning" @click="handleSettle(row.id || row.rewardId)">{{ t('结赏') }}</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -86,12 +88,24 @@ const loadData = async () => {
 
 // BUG-8修复: 原"完成"调用用户端 finish 接口（校验悬赏发布者本人），管理员恒 403。
 // 管理端可用操作为审核: PUT /v1/admin/reward/{id}/audit?approved=true（仅记录审核，不改状态）。
-// 待主控处理: 管理员"直接完成悬赏"无对应后端接口，如需强制结赏须后端补充。
 const handleAudit = async (rewardId: string) => {
   try {
     await ElMessageBox.confirm(t('确定通过此悬赏的审核吗？'), t('提示'), { type: 'success' })
     await rewardApi.adminAudit(rewardId, true)
     ElMessage.success(t('审核通过'))
+    loadData()
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error((e as Error)?.message || t('操作失败'))
+  }
+}
+
+// 管理端结赏: PUT /v1/admin/reward/{id}/settle（状态流转与正常结赏一致: 1→2 记录endTime，幂等）。
+// 仅已领取(1)的悬赏可结赏，非法流转由后端状态机校验并返回错误信息。
+const handleSettle = async (rewardId: string) => {
+  try {
+    await ElMessageBox.confirm(t('确定为此悬赏结赏吗？'), t('提示'), { type: 'warning' })
+    await rewardApi.adminSettle(rewardId)
+    ElMessage.success(t('已结赏'))
     loadData()
   } catch (e) {
     if (e !== 'cancel') ElMessage.error((e as Error)?.message || t('操作失败'))

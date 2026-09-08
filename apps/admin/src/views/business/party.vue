@@ -175,13 +175,12 @@ const loadData = async () => {
   }
 }
 
-// 注意: 后端 updatePartyStatus 校验"操作者必须是组局创建者"（PartyServiceImpl），
-// 管理员关闭他人组局会 403。待主控处理: 后端增加管理端专用接口或 isAdmin 放行。
-// status=2 对齐后端"已结束"语义（原传 1 会被当作"恢复正常"）。
+// 管理端强制关闭走专用接口 PUT /v1/admin/party/{id}/close（AdminPartyController），
+// 绕过用户端 updatePartyStatus 的"组局创建者"校验，后端将 status 置 2（已结束），幂等。
 const handleCancel = async (id: string) => {
   try {
     await ElMessageBox.confirm(t('确定关闭此组局吗？'), t('提示'), { type: 'warning' })
-    await partyApi.updateStatus(id, 2)
+    await partyApi.adminClose(id)
     ElMessage.success(t('已关闭'))
     loadData()
   } catch (e) {

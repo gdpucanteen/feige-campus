@@ -55,13 +55,13 @@
         </template>
       </el-table-column>
       <el-table-column
-        prop="state"
+        prop="orderState"
         :label="t('状态')"
         width="100"
       >
         <template #default="{ row }">
-          <el-tag :type="stateTagType(row.state)">
-            {{ stateText(row.state) }}
+          <el-tag :type="stateTagType(row.orderState)">
+            {{ stateText(row.orderState) }}
           </el-tag>
         </template>
       </el-table-column>
@@ -77,13 +77,13 @@
       >
         <template #default="{ row }">
           <el-button
-            v-if="Number(row.state) === 1"
+            v-if="Number(row.orderState) === 1"
             size="small"
             type="success"
             @click="handleFinish(row.orderId || row.id)"
           >{{ t('完成') }}</el-button>
           <el-button
-            v-if="Number(row.state) === 0 || Number(row.state) === 1"
+            v-if="Number(row.orderState) === 0 || Number(row.orderState) === 1"
             size="small"
             type="danger"
             @click="handleCancel(row.orderId || row.id)"
@@ -144,28 +144,28 @@ const loadData = async () => {
   }
 }
 
-// 注意: 后端暂无管理端任务订单状态接口，finish/cancel 为用户端接口
-// （TaskOrderServiceImpl 校验 order.publisherId == JWT userId），管理员操作他人订单会 403。
-// 待主控处理: 后端补充 PUT /v1/admin/task-order/{id}/state 或为这两端点放行 ROLE_ADMIN。
+// 管理端状态操作走专用接口 PUT /v1/admin/task-order/{id}/state（AdminTaskOrderController），
+// 绕过用户端 finish/cancel 的"发布者本人"校验，但保留状态机合法性校验（非法流转 80001）。
+// 3=已完成（仅已接取1可完成，幂等）；10=已取消（待接单0/已接取1可取消，幂等）。
 const handleFinish = async (orderId: string) => {
   try {
     await ElMessageBox.confirm(t('确定完成此订单吗？'), t('提示'), { type: 'warning' })
-    await taskOrderApi.finish(orderId)
+    await taskOrderApi.adminUpdateState(orderId, 3)
     ElMessage.success(t('已完成'))
     loadData()
   } catch (e) {
-    if (e !== 'cancel') ElMessage.error(t('操作失败'))
+    if (e !== 'cancel') ElMessage.error((e as Error)?.message || t('操作失败'))
   }
 }
 
 const handleCancel = async (orderId: string) => {
   try {
     await ElMessageBox.confirm(t('确定取消此订单吗？'), t('提示'), { type: 'warning' })
-    await taskOrderApi.cancel(orderId)
+    await taskOrderApi.adminUpdateState(orderId, 10)
     ElMessage.success(t('已取消'))
     loadData()
   } catch (e) {
-    if (e !== 'cancel') ElMessage.error(t('操作失败'))
+    if (e !== 'cancel') ElMessage.error((e as Error)?.message || t('操作失败'))
   }
 }
 

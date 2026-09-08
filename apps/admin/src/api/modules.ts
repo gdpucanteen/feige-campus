@@ -6,6 +6,7 @@ import { request, getCurrentSchoolId, type PageResult } from './core'
 import type {
   User, Content, ErrandOrder, PayRecord, PageTemplate, PageTemplateDraftResult,
   PageTemplateReleaseResult, PageTemplateRevision,
+  AdminScoreRecord, InviteCodeParticipant, SevenDayCouple, AITokenUsageRow,
 } from './types'
 
 // ============ Auth API ============
@@ -95,6 +96,10 @@ export const adminApi = {
   getPaymentStats: () => request<Record<string, number>>({ url: '/v1/admin/payments/stats' }),
   getSystemMonitor: () => request<Record<string, unknown>>({ url: '/v1/admin/monitor' }),
   getAITokenStats: () => request<Record<string, number>>({ url: '/v1/admin/ai-token/stats' }),
+  // 管理端按用户 AI 用量分页查询 — AdminMonitorController GET /v1/admin/ai-token/usage
+  // （每行: userId/nickname/balance/totalRecharge/totalConsume/updateTime，支持 userId/昵称模糊搜索）
+  getAITokenUsage: (params: { page?: number; pageSize?: number; keyword?: string; schoolId?: number }) =>
+    request<PageResult<AITokenUsageRow>>({ url: '/v1/admin/ai-token/usage', params: params as Record<string, string | number | boolean | undefined> }),
   // B10修复: 告警阈值配置
   getAlertThresholds: () => request<Record<string, number>>({ url: '/v1/admin/monitor/thresholds' }),
   updateAlertThresholds: (data: Record<string, number>) =>
@@ -188,6 +193,9 @@ export const partyApi = {
   leave: (id: string) => request<void>({ url: `/v1/party/${id}/leave`, method: 'POST' }),
   // 新增：更新组局状态（用于关闭/取消组局）
   updateStatus: (id: string, status: number) => request<void>({ url: `/v1/party/${id}/status`, method: 'PUT', params: { status } }),
+  // 管理端强制关闭组局 — AdminPartyController PUT /v1/admin/party/{id}/close
+  // （绕过"操作者必须是组局创建者"校验，status→2 已结束，幂等）
+  adminClose: (id: string) => request<void>({ url: `/v1/admin/party/${id}/close`, method: 'PUT' }),
 }
 
 // ============ Chat API ============
@@ -228,6 +236,9 @@ export const secondhandApi = {
   forceRefund: (id: string) => request<void>({ url: `/v1/admin/secondhand/arbitration/${id}/refund`, method: 'PUT' }),
   // P3: 在途资金监控
   escrowFund: () => request<Record<string, number>>({ url: '/v1/admin/secondhand/escrow-fund' }),
+  // 管理端删除商品 — AdminSecondhandController DELETE /v1/admin/secondhand/{id}
+  // （在途担保中的订单返回 80001/404，ApiError.message 为后端原始提示）
+  adminDelete: (id: string) => request<void>({ url: `/v1/admin/secondhand/${id}`, method: 'DELETE' }),
 }
 
 // ============ SecondHand Chat API ============
@@ -313,6 +324,11 @@ export const ragApi = {
 export const scoreApi = {
   records: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/score/records', params: params as Record<string, string | number | boolean | undefined> }),
   balance: () => request<number>({ url: '/v1/score/balance' }),
+  // 管理端跨用户积分流水 — AdminScoreController GET /v1/admin/score/records
+  // （返回 ScoreRecord 实体分页；userId 精确过滤，actionType 按事件类型过滤，
+  //   schoolId 仅超管可指定，非超管后端强制按 JWT 租户过滤）
+  adminRecords: (params: { page?: number; pageSize?: number; userId?: string; actionType?: number; schoolId?: number }) =>
+    request<PageResult<AdminScoreRecord>>({ url: '/v1/admin/score/records', params: params as Record<string, string | number | boolean | undefined> }),
 }
 
 // ============ Lottery API ============
@@ -331,6 +347,13 @@ export const lotteryApi = {
   adminDraw: (id: string) => request<void>({ url: `/v1/admin/lottery/${id}/draw`, method: 'POST' }),
   // 管理员取消抽奖
   adminCancel: (id: string) => request<void>({ url: `/v1/admin/lottery/${id}/cancel`, method: 'PUT' }),
+  // 邀请码抽奖参与名单（管理）— AdminInviteCodeController GET /v1/admin/invite-code/{lotteryId}/participants
+  // （按 lotteryId 分页返回全部参与者，含中奖标记 isWinner）
+  adminInviteParticipants: (lotteryId: string, params?: { page?: number; pageSize?: number }) =>
+    request<PageResult<InviteCodeParticipant>>({
+      url: `/v1/admin/invite-code/${lotteryId}/participants`,
+      params: params as Record<string, string | number | boolean | undefined> | undefined,
+    }),
 }
 
 // ============ Rating API ============
@@ -362,6 +385,10 @@ export const rewardApi = {
   // 新增：管理员获取悬赏列表
   adminList: (params: { page?: number; pageSize?: number; schoolId?: number }) =>
     request<PageResult<unknown>>({ url: '/v1/admin/reward/list', params: params as Record<string, string | number | boolean | undefined> }),
+  // 管理端结赏 — AdminRewardController PUT /v1/admin/reward/{id}/settle
+  // （状态流转与正常结赏一致: 1→2 记录 endTime；仅已领取(1)可结赏，幂等）
+  adminSettle: (rewardId: string) =>
+    request<void>({ url: `/v1/admin/reward/${rewardId}/settle`, method: 'PUT' }),
 }
 
 // ============ TaskOrder API ============
@@ -372,6 +399,10 @@ export const taskOrderApi = {
   apply: (orderId: string) => request<void>({ url: `/v1/task-order/${orderId}/apply`, method: 'POST' }),
   finish: (orderId: string) => request<void>({ url: `/v1/task-order/${orderId}/finish`, method: 'POST' }),
   cancel: (orderId: string) => request<void>({ url: `/v1/task-order/${orderId}/cancel`, method: 'POST' }),
+  // 管理端修改任务订单状态 — AdminTaskOrderController PUT /v1/admin/task-order/{id}/state?state=
+  // （绕过发布者限制但保留状态机校验: 仅 3=已完成 / 10=已取消，非法流转 80001，幂等）
+  adminUpdateState: (orderId: string, state: 3 | 10) =>
+    request<void>({ url: `/v1/admin/task-order/${orderId}/state`, method: 'PUT', params: { state } }),
 }
 
 // ============ Admire API ============
@@ -637,6 +668,10 @@ export const socialFeatureApi = {
     request<unknown[]>({ url: '/v1/social/seven-day/my-likes', params: { batchNum } }),
   sevenDayWhoLikesMe: (batchNum: string) =>
     request<unknown[]>({ url: '/v1/social/seven-day/who-likes-me', params: { batchNum } }),
+  // 七日情侣配对名单（管理）— AdminSevenDayController GET /v1/admin/seven-day/couples
+  // （分页返回已成对 couple；batchNum 过滤批次；schoolId 仅超管可指定）
+  adminSevenDayCouples: (params: { page?: number; pageSize?: number; batchNum?: string; schoolId?: number }) =>
+    request<PageResult<SevenDayCouple>>({ url: '/v1/admin/seven-day/couples', params: params as Record<string, string | number | boolean | undefined> }),
   // 邀请码抽奖
   inviteCodeInfo: () => request<Record<string, unknown>>({ url: '/v1/social/invite-code/info' }),
   inviteCodeEnter: (code: string) =>

@@ -130,6 +130,48 @@ describe('API 核心模块 core.ts', () => {
     })
   })
 
+  // ============ 请求 body 构建（V2-2 修复） ============
+  describe('请求 body 构建（V2-2）', () => {
+    it('POST 空字符串 body 应原样发送（不再被 falsy 判断丢弃）', async () => {
+      fetchMock.mockResolvedValueOnce(
+        mockResponse(true, 200, { code: 200, message: 'ok', data: null, timestamp: 0 })
+      )
+      await request({ url: '/v1/empty-body', method: 'POST', data: '', skipCache: true, skipRetry: true })
+      const [, fetchOptions] = fetchMock.mock.calls[0]
+      expect(fetchOptions.body).toBe('')
+    })
+
+    it('data 为 undefined 时 body 应为 undefined', async () => {
+      fetchMock.mockResolvedValueOnce(
+        mockResponse(true, 200, { code: 200, message: 'ok', data: null, timestamp: 0 })
+      )
+      await request({ url: '/v1/no-body', method: 'POST', skipCache: true, skipRetry: true })
+      const [, fetchOptions] = fetchMock.mock.calls[0]
+      expect(fetchOptions.body).toBeUndefined()
+    })
+
+    it('401 刷新请求（rawRequest 路径）应复用 buildRequestBody 序列化对象载荷', async () => {
+      localStorage.setItem('admin_refresh_token', btoa('test-refresh-token'))
+      setToken('expired-token')
+
+      // 原请求 401 → rawRequest 发起刷新 → 携带新 token 重试原请求
+      fetchMock.mockResolvedValueOnce(mockResponse(false, 401, {}))
+      fetchMock.mockResolvedValueOnce(
+        mockResponse(true, 200, { code: 200, message: 'ok', data: { accessToken: 'new-token' }, timestamp: 0 })
+      )
+      fetchMock.mockResolvedValueOnce(
+        mockResponse(true, 200, { code: 200, message: 'ok', data: 'retried', timestamp: 0 })
+      )
+
+      await request<string>({ url: '/v1/protected-body', skipCache: true, skipRetry: true })
+
+      // 第 2 次调用是 rawRequest 发起的刷新请求，body 应与 request() 的对象序列化语义一致
+      const [, refreshOptions] = fetchMock.mock.calls[1]
+      expect(refreshOptions.body).toBe(JSON.stringify({ refreshToken: 'test-refresh-token' }))
+      expect(getToken()).toBe('new-token')
+    })
+  })
+
   // ============ 错误路径 ============
   describe('错误路径', () => {
     it('HTTP 状态码 >= 400 应抛出 ApiError', async () => {

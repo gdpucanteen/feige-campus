@@ -44,13 +44,12 @@
           </template>
         </el-table-column>
         <el-table-column prop="createTime" :label="t('发布时间')" width="180" />
-        <el-table-column :label="t('操作')" width="220" fixed="right">
+        <el-table-column :label="t('操作')" width="300" fixed="right">
           <template #default="{ row }">
             <el-button size="small" type="warning" @click="handleStatus(row, 3)">{{ t('下架') }}</el-button>
             <el-button size="small" type="success" @click="handleStatus(row, 0)">{{ t('上架') }}</el-button>
-            <!-- BUG-13修复: 后端 PUT /{id}/status 仅接受 0-3 且无 DELETE 接口，
-                 原删除按钮传 status=4 恒 400，已移除假功能。
-                 待主控处理: 后端扩展 status=4（逻辑删除）或新增 DELETE /v1/admin/secondhand/{id}。 -->
+            <!-- 管理端删除: DELETE /v1/admin/secondhand/{id}（在途担保订单返回 80001/404 并展示后端 message） -->
+            <el-button size="small" type="danger" @click="handleDelete(row)">{{ t('删除') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -244,6 +243,24 @@ const handleStatus = async (row: TableRecord, status: number) => {
     ElMessage.success(t('操作成功'))
     loadData()
   } catch (e) { if (e !== 'cancel') ElMessage.error(t('操作失败')) }
+}
+
+// 管理端删除商品: DELETE /v1/admin/secondhand/{id}。
+// 在途担保中的订单后端返回 80001/404（ApiError.message 即后端原始提示），需展示给管理员。
+const handleDelete = async (row: TableRecord) => {
+  try {
+    await ElMessageBox.confirm(`${t('确定删除商品')}"${escapeHtml(row.orderTitle)}"${t('吗？删除后不可恢复')}`, t('删除确认'), { type: 'warning' })
+    const orderId = row.orderId || row.id
+    if (!orderId) {
+      ElMessage.error(t('订单ID缺失'))
+      return
+    }
+    await secondhandApi.adminDelete(orderId)
+    ElMessage.success(t('已删除'))
+    loadData()
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error((e as Error)?.message || t('操作失败'))
+  }
 }
 
 // === 运营看板 ===

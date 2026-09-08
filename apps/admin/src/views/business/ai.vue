@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <div>
     <div class="page-header">
       <h2>{{ t('AI管理') }}</h2>
@@ -30,22 +30,53 @@
         </el-card>
       </el-col>
     </el-row>
-    <!-- BUG-24修复: 原表格借用 /v1/admin/users（User 实体）冒充 AI 用量明细，
-         totalTokens/usedTokens 等字段在 User 中不存在，整表恒空且表头误导。
-         后端仅有汇总接口 GET /v1/admin/ai-token/stats，无按用户统计接口，
-         已移除假表格，仅保留汇总卡片。
-         待主控处理: 后端补充按用户 AI 用量分页接口（如 GET /v1/admin/ai-token/usage）。 -->
-    <el-alert type="warning" :closable="false">
-      <template #title>
-        {{ t('按用户的 AI 用量明细需要后端补充统计接口，当前仅展示系统级汇总数据。') }}
+    <!-- 管理端按用户用量: GET /v1/admin/ai-token/usage（userId/昵称模糊搜索，字段对齐后端 usage Map） -->
+    <el-card shadow="never">
+      <template #header>
+        <div style="display: flex; justify-content: space-between; align-items: center">
+          <span>{{ t('按用户用量明细') }}</span>
+          <el-input
+            v-model="keyword"
+            clearable
+            :placeholder="t('搜索用户ID/昵称')"
+            style="width: 220px"
+            @clear="handleFilter"
+            @keyup.enter="handleFilter"
+          >
+            <template #append>
+              <el-button :icon="Search" @click="handleFilter" />
+            </template>
+          </el-input>
+        </div>
       </template>
-    </el-alert>
+      <el-table v-loading="usageLoading" :data="usageData" stripe border>
+        <el-table-column prop="userId" :label="t('用户ID')" width="180" show-overflow-tooltip />
+        <el-table-column prop="nickname" :label="t('昵称')" min-width="140" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.nickname || '-' }}</template>
+        </el-table-column>
+        <el-table-column prop="balance" :label="t('余额')" width="120" />
+        <el-table-column prop="totalRecharge" :label="t('累计充值')" width="120" />
+        <el-table-column prop="totalConsume" :label="t('累计消费')" width="120" />
+        <el-table-column prop="updateTime" :label="t('更新时间')" width="180" show-overflow-tooltip />
+      </el-table>
+      <el-empty v-if="!usageLoading && usageData.length === 0" :description="t('暂无用量数据')" />
+      <el-pagination
+        v-model:current-page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        :page-sizes="[10, 20, 50]"
+        layout="total, sizes, prev, pager, next"
+        style="margin-top: 16px; justify-content: flex-end"
+        @size-change="handleFilter"
+        @current-change="loadUsage"
+      />
+    </el-card>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { Refresh } from '@element-plus/icons-vue'
+import { Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { adminApi } from '@/api'
 import type { TableRecord } from '@/api'
@@ -55,8 +86,41 @@ const { t } = useI18n()
 const loading = ref(false)
 const stats = ref<TableRecord>({})
 
+// 管理端按用户用量分页（AITokenUsageRow）
+const usageLoading = ref(false)
+const usageData = ref<TableRecord[]>([])
+const keyword = ref('')
+const page = ref(1)
+const pageSize = ref(20)
+const total = ref(0)
+
 // BUG-28修复: 请求序号守卫，防止慢响应覆盖新响应
 let requestSeq = 0
+let usageSeq = 0
+
+const loadUsage = async () => {
+  const currentSeq = ++usageSeq
+  usageLoading.value = true
+  try {
+    const res = await adminApi.getAITokenUsage({ page: page.value, pageSize: pageSize.value, keyword: keyword.value.trim() || undefined })
+    if (currentSeq !== usageSeq) return
+    usageData.value = (res?.list || []) as TableRecord[]
+    total.value = Number(res?.total) || 0
+  } catch {
+    if (currentSeq !== usageSeq) return
+    ElMessage.error(t('加载失败'))
+    usageData.value = []
+    total.value = 0
+  } finally {
+    if (currentSeq === usageSeq) usageLoading.value = false
+  }
+}
+
+// 搜索/页大小变化时重置到第一页
+const handleFilter = () => {
+  page.value = 1
+  loadUsage()
+}
 
 const loadData = async () => {
   const currentSeq = ++requestSeq
@@ -71,6 +135,7 @@ const loadData = async () => {
   } finally {
     if (currentSeq === requestSeq) loading.value = false
   }
+  await loadUsage()
 }
 
 onMounted(loadData)

@@ -5,8 +5,11 @@ import { createGlobalConfig, createIconMock } from '@/test/mount-helper'
 const viewModules = import.meta.glob('./*.vue')
 
 // ============ 全局 Mock — 使用真实结构化的测试数据 ============
-const mockScoreRecords = vi.fn().mockResolvedValue({ list: [{ userId: '1', changeType: 1, score: 10, balance: 100, description: 'test', createTime: '2024-01-01', nickName: 'user1' }], total: 1 })
+// 接线同步: score/ai/invite-lottery/seven-day/party/task-order/secondhand 已改调管理端新接口，
+// mock 方法名与数据结构对齐后端 VO（ScoreRecord/AITokenUsageRow/InviteCodeParticipant/SevenDayCouple 等）
+const mockScoreRecords = vi.fn().mockResolvedValue({ list: [{ id: 1, userId: '1', actionType: 1, relatedId: 'c1', changeNum: 10, newScore: 100, createTime: '2024-01-01' }], total: 1 })
 const mockGetAITokenStats = vi.fn().mockResolvedValue({ totalTokens: 1000, usedTokens: 500, remainingTokens: 500, callCount: 10 })
+const mockGetAITokenUsage = vi.fn().mockResolvedValue({ list: [{ userId: '1', nickname: 'test', balance: 100, totalRecharge: 200, totalConsume: 100, updateTime: '2024-01-01' }], total: 1 })
 const mockGetUsers = vi.fn().mockResolvedValue({ list: [{ userId: '1', nickname: 'test', totalTokens: 100, usedTokens: 50, remainingTokens: 50, callCount: 5, updateTime: '2024-01-01' }], total: 1 })
 const mockGetErrandList = vi.fn().mockResolvedValue({ list: [{ id: '1', title: 'errand', status: 0 }], total: 1 })
 const mockGetPayments = vi.fn().mockResolvedValue({ list: [{ id: '1', orderNum: 'ORD001', orderType: 'ORDER', amount: 100, payType: '微信', payState: 1, createTime: '2024-01-01' }], total: 1 })
@@ -20,22 +23,24 @@ const mockGetCourseList = vi.fn().mockResolvedValue({ list: [{ id: '1', name: 'c
 const mockGetSignupList = vi.fn().mockResolvedValue({ list: [{ id: '1', title: 'signup', status: 1 }], total: 1 })
 const mockExamineGetList = vi.fn().mockResolvedValue({ list: [{ id: '1', title: 'exam', questions: 10 }], total: 1 })
 const mockInfocardGetList = vi.fn().mockResolvedValue({ list: [{ id: '1', title: 'card', content: 'desc' }], total: 1 })
-const mockInviteLotteryGetList = vi.fn().mockResolvedValue({ list: [{ id: '1', title: 'lottery' }], total: 1 })
-const mockSevenDayGetList = vi.fn().mockResolvedValue({ list: [{ id: '1', userId: '1', matchState: 1 }], total: 1 })
+const mockInviteCodeInfo = vi.fn().mockResolvedValue({ hasLottery: true, lottery: { id: 'lot-1', title: '邀请码抽奖', state: 1 } })
+const mockInviteParticipants = vi.fn().mockResolvedValue({ list: [{ id: 'p1', lotteryId: 'lot-1', userId: '1', invitationCode: 'ABC123', tokenCount: 3, isWinner: 0 }], total: 1 })
+const mockSevenDayCouples = vi.fn().mockResolvedValue({ list: [{ id: 'c1', batchNum: '20260101', boyUserId: 'b1', boyNickname: '男1', girlUserId: 'g1', girlNickname: '女1', squarePair: 0 }], total: 1 })
 const mockLotteryGetList = vi.fn().mockResolvedValue({ list: [{ id: '1', title: 'lottery', winnerCount: 5 }], total: 1 })
 const mockPartyGetList = vi.fn().mockResolvedValue({ list: [{ id: '1', title: 'party', joinNum: 10 }], total: 1 })
 const mockRatingGetList = vi.fn().mockResolvedValue({ list: [{ id: '1', title: 'rating', score: 4.5 }], total: 1 })
 const mockRewardGetList = vi.fn().mockResolvedValue({ list: [{ id: '1', title: 'reward', amount: 100 }], total: 1 })
 const mockRiderGetList = vi.fn().mockResolvedValue({ list: [{ id: '1', name: 'rider', income: 500 }], total: 1 })
 const mockWalletGetList = vi.fn().mockResolvedValue({ list: [{ id: '1', userId: '1', balance: 100 }], total: 1 })
-const mockSecondhandGetList = vi.fn().mockResolvedValue({ list: [{ id: '1', title: 'item', price: 50 }], total: 1 })
-const mockTaskOrderGetList = vi.fn().mockResolvedValue({ list: [{ id: '1', title: 'task', status: 0 }], total: 1 })
+const mockSecondhandGetList = vi.fn().mockResolvedValue({ list: [{ id: '1', orderTitle: 'item', orderCost: 50, orderState: 0 }], total: 1 })
+const mockTaskOrderGetList = vi.fn().mockResolvedValue({ list: [{ orderId: '1', title: 'task', orderState: 0 }], total: 1 })
 const mockVipGetList = vi.fn().mockResolvedValue({ list: [{ id: '1', userId: '1', level: 2 }], total: 1 })
 
 vi.mock('@/api', () => ({
-  scoreApi: { records: mockScoreRecords },
+  scoreApi: { records: mockScoreRecords, adminRecords: mockScoreRecords },
   adminApi: {
     getAITokenStats: mockGetAITokenStats,
+    getAITokenUsage: mockGetAITokenUsage,
     getUsers: mockGetUsers,
     getErrandList: mockGetErrandList,
     getPayments: mockGetPayments,
@@ -53,17 +58,20 @@ vi.mock('@/api', () => ({
   examineApi: { getList: mockExamineGetList },
   infocardApi: { getList: mockInfocardGetList },
   socialFeatureApi: {
-    getInviteLotteryList: mockInviteLotteryGetList,
-    getSevenDayList: mockSevenDayGetList,
+    getInviteLotteryList: mockInviteParticipants,
+    inviteCodeInfo: mockInviteCodeInfo,
+    adminInviteParticipants: mockInviteParticipants,
+    getSevenDayList: mockSevenDayCouples,
+    adminSevenDayCouples: mockSevenDayCouples,
   },
   lotteryApi: { getList: mockLotteryGetList },
-  partyApi: { getList: mockPartyGetList },
+  partyApi: { getList: mockPartyGetList, list: mockPartyGetList },
   ratingApi: { getList: mockRatingGetList },
-  rewardApi: { getList: mockRewardGetList },
+  rewardApi: { getList: mockRewardGetList, adminList: mockRewardGetList },
   riderApi: { getList: mockRiderGetList },
   walletApi: { getList: mockWalletGetList },
-  secondhandApi: { getList: mockSecondhandGetList },
-  taskOrderApi: { getList: mockTaskOrderGetList },
+  secondhandApi: { getList: mockSecondhandGetList, list: mockSecondhandGetList },
+  taskOrderApi: { getList: mockTaskOrderGetList, list: mockTaskOrderGetList },
   vipApi: { getList: mockVipGetList },
   ossApi: { uploadImage: vi.fn().mockResolvedValue('https://cdn.test/img.png') },
 }))
@@ -103,14 +111,14 @@ describe('Business 视图组件挂载测试', () => {
     { name: 'errand', mock: mockGetErrandList },
     { name: 'exam', mock: mockExamineGetList },
     { name: 'infocard', mock: mockInfocardGetList },
-    { name: 'invite-lottery', mock: mockInviteLotteryGetList },
+    { name: 'invite-lottery', mock: mockInviteParticipants },
     { name: 'lottery', mock: mockLotteryGetList },
     { name: 'party', mock: mockPartyGetList },
     { name: 'rating', mock: mockRatingGetList },
     { name: 'reward', mock: mockRewardGetList },
     { name: 'rider', mock: mockRiderGetList },
     { name: 'secondhand', mock: mockSecondhandGetList },
-    { name: 'seven-day', mock: mockSevenDayGetList },
+    { name: 'seven-day', mock: mockSevenDayCouples },
     { name: 'signup', mock: mockGetSignupList },
     { name: 'task-order', mock: mockTaskOrderGetList },
     { name: 'vip', mock: mockVipGetList },

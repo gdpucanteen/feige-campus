@@ -101,9 +101,14 @@ export function usePageEditor() {
   // 乐观锁必拒绝其一，被拒方误报"页面已被其他管理员修改"。此处串行化所有保存请求。
   let saveInFlight = false
 
-  /** BUG-7修复: 等待在途保存完成（有界轮询，saveInFlight 在 finally 中必然复位） */
+  /**
+   * BUG-7修复: 等待在途保存完成（有界轮询，saveInFlight 在 finally 中必然复位）。
+   * V2-4修复: 上限 400×50ms=20s，必须覆盖 request() 的 AbortController 超时
+   * REQUEST_TIMEOUT(15s)——原 10s 上限短于请求超时，保存请求悬挂 10~15s 期间
+   * 手动保存仍会与在途请求并发携带同一 expectedVersion，触发乐观锁互拒误报。
+   */
   const waitForSaveIdle = async () => {
-    for (let i = 0; saveInFlight && i < 200; i++) {
+    for (let i = 0; saveInFlight && i < 400; i++) {
       await new Promise(resolve => setTimeout(resolve, 50))
     }
   }
