@@ -41,6 +41,12 @@ const NON_CONTROLLER_PERMIT_ALL = new Set([
   '/webjars/**',
   '/favicon.ico',
   '/actuator/health',
+  // /actuator/prometheus 豁免（V3-R5/R14 门禁误报项，R10-BUG-11 有意设计）:
+  // Prometheus 抓取器无法携带业务 JWT，必须 permitAll（metrics/info 等其余端点仍需认证）。
+  // 公网入口已被 nginx 双 server 的 `location ^~ /actuator { return 404; }` 拒绝，
+  // 实际仅监控容器内网（feige-net）按服务名直连可达——非 Controller 路径，无法标 @PublicApi。
+  // 详见 docs/operations/KNOWN-ISSUES-AND-OPS.md §9 与 SecurityConfig 同名注释。
+  '/actuator/prometheus',
   '/api/internal/**',  // denyAll，不是 permitAll，但出现在 requestMatchers 中
 ])
 

@@ -24,7 +24,7 @@
         v-else
         style="padding:12px;color:#ccc;text-align:center;font-size:13px"
       >
-        未知组件: {{ type }}
+        {{ t('未知组件') }}: {{ type }}
       </div>
     </ErrorBoundary>
   </div>

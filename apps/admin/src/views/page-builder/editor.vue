@@ -325,6 +325,7 @@ const {
   onDragStart, onDragOver, onDragStartCanvas, onDragEnd, onDrop,
   addBlock, deleteBlock, moveUp, moveDown, duplicateBlock, toggleBlockVisibility,
   applyTemplate, getCompName, getBlockRenderer, pushHistory, openVersionHistory, rollbackToVersion,
+  checkBlockCapacity,
   reloadFromServer, resumeEditing,
 } = usePageEditor()
 
@@ -349,6 +350,8 @@ const applyUserTemplate = async (tpl: UserPageTemplate) => {
     ElMessage.error(t('模板数据校验失败，已取消应用'))
     return
   }
+  // V3-R3-4: 整页替换前预检 100 块上限（与 addBlock/保存校验同口径）
+  if (!checkBlockCapacity(result.blocks.length, true)) return
   result.blocks.forEach((b) => { b.props._hidden = false })
   blocks.value = result.blocks
   pageSettings.value = result.settings
@@ -366,6 +369,8 @@ const handleImportJson = (text: string) => {
   if (!text) { ElMessage.error(t('导入失败：无法读取文件')); return }
   const result = importSchemaText(text)
   if (!result.ok) return
+  // V3-R3-4: 整页替换前预检 100 块上限，超限提示与模板应用/addBlock 同一口径
+  if (!checkBlockCapacity(result.blocks.length, true)) return
   blocks.value = result.blocks
   pageSettings.value = result.settings
   selectedBlockId.value = null

@@ -91,7 +91,7 @@ feige-campus/
 ## 技术栈
 | 层 | 技术 |
 |----|------|
-| 后端 | Java 21, Spring Boot 3.5, MyBatis-Plus 3.5, Spring Security 6, Flyway (V1~V34), ShardingSphere (可选 sharding profile) |
+| 后端 | Java 21, Spring Boot 3.5, MyBatis-Plus 3.5, Spring Security 6, Flyway (V1~V35), ShardingSphere (可选 sharding profile) |
 | 前端-小程序 | Taro 4.2, Vue3, TypeScript |
 | 前端-管理后台 | Vue3, Element Plus 2.9, Vite 6, UnoCSS, ECharts |
 | 前端-共享包 | @feige/api-core, @feige/i18n, @feige/shared-types, @feige/ui, @feige/page-renderer-schema |
@@ -107,7 +107,7 @@ feige-campus/
 | 文档 | 内容 |
 |---|---|
 | [docs/operations/RELEASE-AND-ROLLBACK.md](docs/operations/RELEASE-AND-ROLLBACK.md) | 发布与回滚手册：Compose 蓝绿（`scripts/blue-green-deploy.sh` / `blue-green-rollback.sh`）、K8s 双轨道、健康检查、RabbitMQ 队列重建窗口、破坏性默认值披露 |
-| [docs/operations/DATABASE-MIGRATIONS.md](docs/operations/DATABASE-MIGRATIONS.md) | 数据库迁移说明：V1~V34 清单、动态 DDL 幂等模式、`rollback/U*` 约定、`docker/mysql/init` 与 Flyway 双路径、Sharding 迁移四步 |
+| [docs/operations/DATABASE-MIGRATIONS.md](docs/operations/DATABASE-MIGRATIONS.md) | 数据库迁移说明：V1~V35 清单、动态 DDL 幂等模式、`rollback/U*` 约定、`docker/mysql/init` 与 Flyway 双路径、Sharding 迁移四步 |
 | [docs/operations/KNOWN-ISSUES-AND-OPS.md](docs/operations/KNOWN-ISSUES-AND-OPS.md) | 已知问题与运维事项：密钥轮换、PAYMENT_DLX / TRANSFER_RECONCILE 人工补偿 SOP、对账缺口、ES 索引重建、教务 HTTPS 强制默认、AI 资源点换算、未修问题登记簿 |
 | [docs/admin-api.md](docs/admin-api.md) | 管理端接口清单：23 个 `controller/admin` Controller 全量表格（方法/路径/权限/参数/说明）+ 权限模型现状 |
 | [.env.example](.env.example) | 环境变量模板（生产必填项见文件注释） |

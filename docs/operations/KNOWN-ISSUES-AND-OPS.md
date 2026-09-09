@@ -146,7 +146,7 @@ WHERE orderType = 'WITHDRAW' AND payState = 3 AND createTime < NOW() - INTERVAL 
 
 默认**不启用**。启用前置四步、`WORKER_ID`、`SHARDING_CONSISTENCY_CHECK_ENABLED` 观察期与回滚见 [DATABASE-MIGRATIONS.md 第 6 节](./DATABASE-MIGRATIONS.md#6-sharding-迁移专节)。
 
-补充：`.env.example` 头部仍把 `WORKER_ID` 列为"幽灵变量"，这与 `application-sharding.yml`（feige-web:260 / feige-service:244）读取 `${WORKER_ID:1}` 的事实不符——**sharding + 多实例时必须配置**，否则雪花 ID 冲突。修正 `.env.example` 注释属于配置文件改动，另行处理。
+补充（A-06 已修，2026-09-09）：`.env.example` 幽灵变量清单已移除 `WORKER_ID`，并在"分片一致性校验"节补充注释——`application-sharding.yml`（feige-web:260 / feige-service:244）读取 `${WORKER_ID:1}`，**sharding + 多实例时必须显式配置**（各实例取不同值），否则雪花 ID 冲突。
 
 ---
 
@@ -214,9 +214,13 @@ WHERE orderType = 'WITHDRAW' AND payState = 3 AND createTime < NOW() - INTERVAL 
 | V2-7 | v2-d1 | sharding 启用后存量数据不可见 | **待决策（运维）** | 默认不启用；启用须按四步迁移 |
 | r06-BUG-7 | r06 | 二手 ES 零写入 | 部分 | 增量写入已修；**全量重建无工具**，见第 5 节 |
 | r09-BUG-1 | r09 | 配置接口泄露密钥 | 已修 + **需轮换** | 见第 1 节 |
-| A-06 | docs-audit | `.env.example` 把 `WORKER_ID` 列为幽灵变量 | **未修（文档/配置）** | 见第 6 节 |
+| A-06 | docs-audit | `.env.example` 把 `WORKER_ID` 列为幽灵变量 | 已修 | `.env.example` 幽灵清单已移除 `WORKER_ID`，并在"分片一致性校验"节补充注释（sharding 多实例必配，读 `${WORKER_ID:1}`） |
 | — | r19 | K8s 中间件 StatefulSet 若干配置项（MySQL 建用户、Redis 命令展开、NetworkPolicy ingress 选择器、canary 标签） | 需逐项核对 | K8s 轨道上线前按 `r19-infra.md` BUG-3/4/5/11 逐条对照 `k8s/` 现状验证 |
-| — | pm-secondhand / pm-editor / pm-social-errand / pm-ai-schedule-misc | 产品级 P0/P1/P2 差距清单 | 按报告内状态 | V34 已落地二手 P0-6/P0-8/P0-9；其余以各报告为排期输入，不在本文重复 |
+| — | pm-secondhand / pm-editor / pm-social-errand / pm-ai-schedule-misc | 产品级 P0/P1/P2 差距清单 | 按报告内状态 | V34 已落地二手 P0-6/P0-8/P0-9；20ce366 已落地跨校广场/AI 会话/评分制式三项（见下）；其余以各报告为排期输入，不在本文重复 |
+| PM-CROSS-01 | pm-social-errand | 跨校广场切校后内容不可见（广场恒回 JWT 本校） | 已修 | `ContentController` `requestType=cross` 分支按目标学校查询 + `getCrossContents`（commit 20ce366） |
+| PM-AI-P0 | pm-ai-schedule-misc | AI 聊天无会话持久化、无多轮上下文（退出页面即丢） | 已修 | V35 迁移（`bbs_ai_chat_session`/`bbs_ai_chat_message`）+ `AIChatSessionService`；Coze 请求组装最近 10 条历史（commit 20ce366） |
+| PM-RATING-05 | pm-rating | 评分双制式（5 星 vs 10 分）系统性拉低均值 | 已修 | `package_rating/pages/object-detail` 统一 1-10 分 picker，后端 `rate()` 校验 0-10、均值 AVG(score)（commit 20ce366） |
+| V3-R1-6 | v3-r1-trade-money | `isSuperAdmin` 以 `schoolId=0` 哨兵推断平台超管：`users.school_id IS NULL` 的白名单管理员登录后（`AuthController` 以 NULL→0 兜底签发 JWT）被动获得跨校超管数据视野（AdminMonitor/AdminScore/AdminInviteCode/AdminSevenDay 等按 `isSuperAdmin` 放开校域过滤） | **未修/接受风险（需知晓）** | 签发门槛足够：ROLE_ADMIN 仅来自 `feige.admin.user-ids` 白名单 + userType>=3（adminLogin）或 userType==9（resolveRole），JWT 签名不可伪造 schoolId；风险来自数据缺失而非显式授予、不可审计。运维要求：建管理员账号必须配 `school_id`；定期巡检存量 `userType>=3 AND school_id IS NULL` 账号。长期方案：平台超管改显式标记（userType==9 专用或独立布尔列），`schoolId=0` 仅作展示兜底 |
 
 ---
 
@@ -225,3 +229,5 @@ WHERE orderType = 'WITHDRAW' AND payState = 3 AND createTime < NOW() - INTERVAL 
 | 日期 | 内容 |
 |---|---|
 | 2026-09-09 | 首版：密钥轮换、资金人工 SOP、对账缺口、队列/ES/Sharding 运维、教务 HTTPS、AI_TOKEN 换算、监控事项、未修登记簿 |
+| 2026-09-09 | 20ce366 批次补记：跨校广场切校（PM-CROSS-01）、AI 会话持久化+多轮上下文（PM-AI-P0，V35 迁移）、评分制式统一 1-10 分（PM-RATING-05）三项由产品报告差距转为已修；`.env.example` 补 `FEIGE_ADMIN_USER_IDS`/`EDU_SYSTEM_ALLOW_INSECURE` 并纠正 `WORKER_ID` 幽灵标注（A-06 勾销） |
+| 2026-09-09 | v3-r1 交易/资金专项修复：仲裁单(escrow=4)管理侧强退打通（支付层按通道放行）、议价接受改价加金额/在售 CAS/出价消息三重校验、申诉中(APPEALING)禁止用户取消、retryCancelledRefunds 补 ShedLock 且窗口 7→30 天、退款未受理落 ESCROW_REFUND 人工补偿；登记 V3-R1-6 isSuperAdmin 哨兵推断残留 |

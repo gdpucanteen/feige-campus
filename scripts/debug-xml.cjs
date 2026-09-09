@@ -1,0 +1,11 @@
+const fs = require('fs');
+const xml = fs.readFileSync(process.argv[2], 'utf8');
+console.log('total length', xml.length);
+const blocks = [...xml.matchAll(/<class name="([^"]+)"[^>]*>([\s\S]*?)<\/class>/g)];
+console.log('blocks', blocks.length);
+const names = blocks.map(b => b[1]);
+const hits = names.filter(n => n.includes('DynamicPay') || n.includes('SchoolEncrypt'));
+console.log('hits', hits.length, hits);
+const idx = xml.indexOf('DynamicPay');
+console.log('xml idx of DynamicPay', idx);
+if (idx > 0) console.log('context:', xml.substring(idx - 100, idx + 120));

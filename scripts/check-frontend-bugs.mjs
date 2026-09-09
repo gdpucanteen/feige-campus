@@ -173,28 +173,30 @@ function checkCssTFunction() {
 
 function checkHardcodedChinese() {
   console.log('\n🔍 BUG-4: 检查模板中硬编码中文文本...')
-  
+
   const vueFiles = walkDir(join(projectRoot, 'apps/admin/src'), '.vue')
   const chineseRegex = /[\u4e00-\u9fff]{2,}/g  // 匹配 2 个及以上连续中文字符
-  
+  // 分段计数快照：打印本检查新增的提示数，而不是累计总数
+  const before = warnings.length
+
   for (const file of vueFiles) {
     const content = readFile(file)
-    
+
     // 提取 <template> 块
     const templateMatch = content.match(/<template>([\s\S]*?)<\/template>/)
     if (!templateMatch) continue
-    
+
     const templateContent = templateMatch[1]
-    
+
     // 按行检查
     const lines = templateContent.split('\n')
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i]
-      
+
       // 跳过注释行
       if (line.trim().startsWith('<!--')) continue
-      // 跳过包含 t('...') 的行
-      if (line.includes("t('") || line.includes('t("')) continue
+      // 跳过包含 t('...') / t("...") / t(`...`) 的行（反引号模板串同样算已包 t()）
+      if (line.includes("t('") || line.includes('t("') || line.includes('t(`')) continue
       // 跳过 JS 表达式中的中文（在 {{ }} 内被 t() 包裹的）
       
       const chineseMatches = [...line.matchAll(chineseRegex)]
@@ -212,24 +214,26 @@ function checkHardcodedChinese() {
     }
   }
   
-  console.log(`  ✓ 检查 ${vueFiles.length} 个 .vue 文件, ${warnings.length} 个提示`)
+  console.log(`  ✓ 检查 ${vueFiles.length} 个 .vue 文件, ${warnings.length - before} 个提示`)
 }
 
 // ============ BUG-5: 缺少 Number() 转换检查 ============
 
 function checkNumberConversion() {
   console.log('\n🔍 BUG-5: 检查 CSSProperties 中缺少 Number() 转换...')
-  
+
   const vueFiles = walkDir(join(projectRoot, 'apps/admin/src/views/page-builder'), '.vue')
-  
+  // 分段计数快照（修复: 此前打印 warnings.length 累计值，把 BUG-4 的提示误记在 BUG-5 头上）
+  const before = warnings.length
+
   for (const file of vueFiles) {
     const content = readFile(file)
-    
+
     // 检查 data.xxx + 'px' 模式（缺少 Number() 包装）
     // 匹配: data.xxx || 0) + 'px' 或 data.xxx) + 'px' 但前面没有 Number(
     const pattern = /(?:Number\s*\(\s*)?data\.(\w+)(?:\s*\|\|\s*\d+)?\s*\)\s*\+\s*'px'/g
     const matches = [...content.matchAll(pattern)]
-    
+
     for (const match of matches) {
       const fullMatch = match[0]
       // 检查是否已有 Number() 包装
@@ -238,8 +242,8 @@ function checkNumberConversion() {
       }
     }
   }
-  
-  console.log(`  ✓ 检查 ${vueFiles.length} 个 .vue 文件, ${warnings.length} 个提示`)
+
+  console.log(`  ✓ 检查 ${vueFiles.length} 个 .vue 文件, ${warnings.length - before} 个提示`)
 }
 
 // ============ 执行检查 ============

@@ -45,8 +45,19 @@ const loadStoredTemplates = (): UserPageTemplate[] => {
   }
 }
 
-const persistTemplates = (templates: UserPageTemplate[]) => {
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(templates)) } catch { /* 存储不可用时仅内存态 */ }
+/**
+ * 持久化模板列表到 localStorage。
+ * @returns true=写入成功；false=写入失败（QuotaExceededError 配额超限 / 隐私模式存储被禁用）。
+ * 失败时模板只存在于内存态，刷新即丢——调用方必须把失败明确告知用户，不得假装成功
+ * （V3-R3-6修复：此前 catch 吞掉异常仍提示「已保存为模板」）。
+ */
+const persistTemplates = (templates: UserPageTemplate[]): boolean => {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(templates))
+    return true
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -99,14 +110,22 @@ export function usePageTemplates() {
       schema: raw,
       createdAt: Date.now(),
     })
-    persistTemplates(userTemplates.value)
+    if (!persistTemplates(userTemplates.value)) {
+      // V3-R3-6修复: 写入失败（配额超限/存储禁用）时回滚内存态并明确报错，不再假成功
+      userTemplates.value.shift()
+      ElMessage.error(t('本地存储空间不足，模板保存失败。请先导出 JSON 备份当前页面，再清理浏览器站点数据后重试'))
+      return false
+    }
     ElMessage.success(t('已保存为模板'))
     return true
   }
 
   const removeTemplate = (id: string) => {
     userTemplates.value = userTemplates.value.filter(tpl => tpl.id !== id)
-    persistTemplates(userTemplates.value)
+    if (!persistTemplates(userTemplates.value)) {
+      // 删除本身已在内存生效；仅提示持久化失败（刷新后该模板会重新出现）
+      ElMessage.warning(t('本地存储不可用，删除仅本次会话生效'))
+    }
   }
 
   /** JSON 导入：读取文本并校验，返回归一后的 blocks/settings */

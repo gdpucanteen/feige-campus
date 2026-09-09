@@ -90,18 +90,21 @@ fi
 # ----------------------------------------------------------
 # 规则 5: int/long/boolean 与 null 比较
 # 编译遗留 — Java基本类型不能与null比较
+# V3-R5修复: 原 bash 正则按 getter 名启发式匹配（getType()/getStatus() 等），
+# 但实体字段按 MyBatis-Plus 惯例为包装类型（Integer/Long），
+# `entity.getType() != null` 是有意义的判空（防 Mass Assignment 清空列），
+# 曾把 AnnouncementServiceImpl 等 13 处合法代码全部误报。改为类型感知检查：
+# 解析 receiver 声明类型 → 实体字段 → 仅基本类型判空才报错（解析失败跳过，
+# 真·基本类型判空是编译错误，规则 10 的 mvn compile 兜底必拦）。
 # ----------------------------------------------------------
 echo -n "🔢 [5/10] 扫描基本类型与null比较... "
-# 检查 getInt() != null, getScores() != null 等基本类型与null的比较
-if grep -rn 'get[A-Z].*!= null\|get[A-Z].*== null' \
-  --include="*.java" --exclude-dir=target \
-  "$SERVER_DIR" 2>/dev/null | \
-  grep -iE 'get(ContentState|ContentType|Scores|Status|Type|Num|Count|Score|Level)\(\)\s*(==|!=)\s*null'; then
-  echo -e "${RED}❌ FAIL${NC}"
-  echo "   发现基本类型(int)与null比较！Java基本类型不能为null。"
-  ERRORS=$((ERRORS + 1))
-else
+if node "$SCRIPT_DIR/check-primitive-null.mjs" 2>/dev/null; then
   echo -e "${GREEN}✅ PASS${NC}"
+else
+  echo -e "${RED}❌ FAIL${NC}"
+  echo "   发现基本类型与 null 比较！Java基本类型不能为null。"
+  echo "   运行 'node scripts/check-primitive-null.mjs' 查看详细违规。"
+  ERRORS=$((ERRORS + 1))
 fi
 
 # ----------------------------------------------------------
@@ -111,7 +114,9 @@ fi
 echo -n "📋 [6/10] 检查 SecurityConfig 白名单数量... "
 SECURITY_CONFIG="$SERVER_DIR/feige-web/src/main/java/com/feige/web/config/SecurityConfig.java"
 if [ -f "$SECURITY_CONFIG" ]; then
-  PERMITALL_COUNT=$(grep -c 'permitAll()' "$SECURITY_CONFIG" 2>/dev/null || echo 0)
+  # 注: `grep -c` 无匹配时输出 "0" 且退出码为 1，若再 `|| echo 0` 会拼出 "0\n0"，
+  # 导致后续 [ 整数比较报 "integer expected"（V3-R5顺带修复），改用 `|| true` 保留其自带的 0 输出。
+  PERMITALL_COUNT=$(grep -c 'permitAll()' "$SECURITY_CONFIG" 2>/dev/null || true)
   if [ "$PERMITALL_COUNT" -gt 10 ]; then
     echo -e "${RED}❌ FAIL${NC}"
     echo "   白名单 permitAll() 数量=$PERMITALL_COUNT 超过 10 个上限！"
@@ -156,16 +161,35 @@ fi
 # Bug #43 — RefreshToken无Rate Limit
 # ----------------------------------------------------------
 echo -n "⏱️  [9/10] 检查 @PostMapping 端点是否有 @RateLimit... "
-# 找到所有 @PostMapping 方法的文件
+# Bug #43 防御: 无认证的公开写端点必须有 @RateLimit。
+# V3-R5顺带修复: 原实现按"文件级 grep 计数"启发式，且因 `grep -c || echo 0` 拼出
+# "0\n0" 的整数比较错误，FAIL 分支自引入起从未真正生效（形同死规则）。现改为方法块级检查:
+#   同一注解块内 @PublicApi + @PostMapping 且无 @RateLimit → FAIL（公开 POST 是未认证滥用面）。
+# 已认证端点（ADMIN/JWT）按各域策略选择性限流（admin-api.md: "状态变更类接口多带 @RateLimit"），
+# 不在本门禁强制，避免把 65 处既有端点误判为违规。
+# 豁免: PaymentController 支付回调 — 由 PAYMENT_CALLBACK_IP_WHITELIST + 验签保护，
+#       回调不可限流（可能丢失支付结果），见 KNOWN-ISSUES-AND-OPS.md 第 3 节。
 RATE_LIMIT_MISSING=0
-for file in $(grep -rl '@PostMapping' --include="*.java" --exclude-dir=target "$SERVER_DIR" 2>/dev/null); do
-  # 检查文件中 @PostMapping 是否都有对应的 @RateLimit
-  POST_COUNT=$(grep -c '@PostMapping' "$file" 2>/dev/null || echo 0)
-  RATE_COUNT=$(grep -c '@RateLimit' "$file" 2>/dev/null || echo 0)
-  # 允许 PublicApi 的端点不需要 RateLimit，但至少应该大部分都有
-  if [ "$POST_COUNT" -gt 0 ] && [ "$RATE_COUNT" -eq 0 ]; then
+for file in $(grep -rlZ '@PublicApi' --include="*.java" --exclude-dir=target "$SERVER_DIR" 2>/dev/null | tr '\0' '\n'); do
+  case "$file" in
+    */PaymentController.java) continue ;;
+    *) ;;
+  esac
+  HITS=$(awk '
+    /^[[:space:]]*\/\// || /^[[:space:]]*\*/ || /^[[:space:]]*\/\*/ { next }
+    /@PublicApi/ { pub=1; next }
+    /@PostMapping/ { post=1; next }
+    /@(com\.feige\.web\.security\.)?RateLimit/ { rate=1; next }
+    /(public|protected|private)[[:space:]].*\(/ {
+      if (pub && post && !rate) { print FILENAME " (around line " NR ")"; bad=1 }
+      pub=0; post=0; rate=0
+    }
+    END { if (pub && post && !rate) { print FILENAME " (end of file)"; bad=1 } }
+  ' "$file")
+  if [ -n "$HITS" ]; then
     echo -e "${RED}❌ FAIL${NC}"
-    echo "   $file 有 @PostMapping 但无 @RateLimit！"
+    echo "   $file 有 @PublicApi 的 POST 端点未加 @RateLimit！"
+    echo "$HITS" | sed 's/^/     /'
     RATE_LIMIT_MISSING=1
     ERRORS=$((ERRORS + 1))
     break

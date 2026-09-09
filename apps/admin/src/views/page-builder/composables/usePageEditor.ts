@@ -307,11 +307,25 @@ export function usePageEditor() {
     dropIndex.value = null
   }
 
-  function addBlock(type: string, index?: number) {
-    if (blocks.value.length >= MAX_BLOCKS) {
-      ElMessage.warning(t(`组件数量已达上限（${MAX_BLOCKS} 个），无法继续添加`))
-      return
+  /**
+   * V3-R3-4: 统一容量守卫（与 addBlock / parsePageSchema 的 MAX_BLOCKS 同口径：顶层块计数）。
+   * - 追加类入口（duplicate/paste）：count 为新增块数，校验 blocks.length + count；
+   * - 整页替换类入口（preset 模板应用/用户模板/JSON 导入）：replacing=true，count 为新页面块数。
+   * 超限时给出与 addBlock 同风格的提示并返回 false，调用方须中止操作。
+   */
+  const checkBlockCapacity = (count: number, replacing = false): boolean => {
+    const total = replacing ? count : blocks.value.length + count
+    if (total > MAX_BLOCKS) {
+      ElMessage.warning(replacing
+        ? t(`内容包含 ${count} 个组件，超出上限（${MAX_BLOCKS} 个），已取消导入`)
+        : t(`组件数量已达上限（${MAX_BLOCKS} 个），无法继续添加`))
+      return false
     }
+    return true
+  }
+
+  function addBlock(type: string, index?: number) {
+    if (!checkBlockCapacity(1)) return
     const block = createDefaultBlock(type)
     if (block) {
       block.props._hidden = false
@@ -348,6 +362,7 @@ export function usePageEditor() {
 
   const duplicateBlock = () => {
     if (!selectedBlock.value) return
+    if (!checkBlockCapacity(1)) return
     const copy = JSON.parse(JSON.stringify(selectedBlock.value)) as BlockData
     copy.id = genBlockId()
     const index = selectedIndex()
@@ -365,6 +380,8 @@ export function usePageEditor() {
     const doApply = () => {
       const newBlocks = tpl.blocks().filter((b): b is BlockData => b !== null)
       newBlocks.forEach((b) => { b.props._hidden = false })
+      // V3-R3-4: 预置模板整页替换同样受 100 块上限约束（此前不预检，直到保存才被阻断）
+      if (!checkBlockCapacity(newBlocks.length, true)) return
       blocks.value = newBlocks
       selectedBlockId.value = null
       showTemplates.value = false
@@ -403,6 +420,7 @@ export function usePageEditor() {
       if (raw) source = JSON.parse(raw) as BlockData
     } catch { source = null }
     if (!source) return
+    if (!checkBlockCapacity(1)) return
     const copy = JSON.parse(JSON.stringify(source)) as BlockData
     copy.id = genBlockId()
     const index = selectedIndex()
@@ -413,13 +431,14 @@ export function usePageEditor() {
 
   const handleKeydown = (e: KeyboardEvent) => {
     const ctrl = e.ctrlKey || e.metaKey
-    // Esc 任何场景下取消选中
+    // V3-R3-5修复: 输入守卫移到 Esc 分支之前——输入框/textarea/contenteditable（含输入法组合键）
+    // 内按 Esc 不再触发"清除画布选中"，也不与弹层自身的 Esc 关闭语义叠加
+    if (isEditableTarget(e.target)) return
+    // Esc 取消画布选中
     if (e.key === 'Escape') {
       if (selectedBlockId.value) { e.preventDefault(); selectedBlockId.value = null }
       return
     }
-    // 输入类控件聚焦时跳过所有编辑类快捷键
-    if (isEditableTarget(e.target)) return
     if (ctrl) {
       const key = e.key.toLowerCase()
       if (key === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo() }
@@ -788,6 +807,7 @@ export function usePageEditor() {
     addBlock, deleteBlock, moveUp, moveDown, moveToTop, moveToBottom,
     duplicateBlock, toggleBlockVisibility, copyBlock, pasteBlock,
     applyTemplate, getCompName, getBlockRenderer, pushHistory,
+    checkBlockCapacity,
     reloadFromServer, resumeEditing,
   }
 }
