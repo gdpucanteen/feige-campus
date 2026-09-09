@@ -211,7 +211,8 @@ const handleCommand = (cmd: string) => {
 const handleAuthLogout = (detail: AuthEventDetail) => {
   console.warn('认证失效:', detail.reason)
   ElMessage.warning(t('common.loginExpired'))
-  authStore.logout()
+  // E1修复: 认证失效属被动登出，传 revoke=false 避免对已失效 token 再调登出接口（401 循环）
+  authStore.logout(false)
   router.push('/login')
 }
 

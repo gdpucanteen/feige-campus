@@ -34,6 +34,8 @@ class AuthControllerCoverage2Test {
     @Mock private TotpUtils totpUtils;
     @Mock private StringRedisTemplate redisTemplate;
     @Mock private ValueOperations<String, String> valueOps;
+    // E1修复: 新增 JwtBlacklistService 依赖
+    @Mock private com.feige.web.security.JwtBlacklistService jwtBlacklistService;
     @Mock private LoginRecordService loginRecordService;
     @Mock private HttpServletRequest httpRequest;
 
@@ -43,8 +45,8 @@ class AuthControllerCoverage2Test {
     @BeforeEach
     void setUp() {
         MockitoAnnotations.openMocks(this);
-        // 收尾14修复: 构造器新增 loginRecordService 依赖
-        controller = new AuthController(userService, rsaUtils, jwtUtils, passwordEncoder, totpUtils, redisTemplate, loginRecordService);
+        // 收尾14修复: 构造器新增 loginRecordService 依赖；E1修复: 新增 jwtBlacklistService 依赖
+        controller = new AuthController(userService, rsaUtils, jwtUtils, passwordEncoder, totpUtils, redisTemplate, jwtBlacklistService, loginRecordService);
         ReflectionTestUtils.setField(controller, "phoneHmacSecret", "test-secret");
         ReflectionTestUtils.setField(controller, "adminUserIds", "a1,a2");
         when(redisTemplate.opsForValue()).thenReturn(valueOps);

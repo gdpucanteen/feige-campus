@@ -205,7 +205,10 @@ public class CozeServiceImpl implements CozeService {
                                     usageTokens[0] = node.path("usage").path("token_count").asInt(0);
                                 }
                             } catch (Exception e) {
-                                // 忽略解析错误的行
+                                // B3(可观测性审计)修复: 解析错误不再静默 — AI 回复/usage 可能静默丢失且无现场。
+                                // 只记事件名与数据长度，不落 data 原文（对话内容不进日志）
+                                log.warn("Coze SSE行解析失败(已跳过该行): event={}, dataLen={}, err={}",
+                                        currentEvent, data == null ? 0 : data.length(), e.getMessage(), e);
                             }
                         }
                     }

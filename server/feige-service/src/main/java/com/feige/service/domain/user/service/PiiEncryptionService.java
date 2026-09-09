@@ -95,7 +95,8 @@ public class PiiEncryptionService {
 
             return Base64.getEncoder().encodeToString(combined);
         } catch (Exception e) {
-            log.error("PII加密失败: {}", e.getMessage());
+            // B4(可观测性审计)修复: 只打长度不打明文/密文内容，补全堆栈便于定位密钥/算法问题
+            log.error("PII加密失败: plaintextLen={}", plaintext.length(), e);
             throw new RuntimeException("PII加密失败", e);
         }
     }
@@ -132,7 +133,8 @@ public class PiiEncryptionService {
             byte[] plaintext = cipher.doFinal(encrypted);
             return new String(plaintext, StandardCharsets.UTF_8);
         } catch (Exception e) {
-            log.error("PII解密失败: {}", e.getMessage());
+            // B4(可观测性审计)修复: 只打长度不打密文内容，补全堆栈便于定位密钥/算法问题
+            log.error("PII解密失败: ciphertextLen={}", ciphertext.length(), e);
             return null;
         }
     }

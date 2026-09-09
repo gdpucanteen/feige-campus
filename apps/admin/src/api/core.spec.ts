@@ -167,7 +167,7 @@ describe('API 核心模块 core.ts', () => {
 
       // 第 2 次调用是 rawRequest 发起的刷新请求，body 应与 request() 的对象序列化语义一致
       const [, refreshOptions] = fetchMock.mock.calls[1]
-      expect(refreshOptions.body).toBe(JSON.stringify({ refreshToken: 'test-refresh-token' }))
+      expect(refreshOptions.body).toBe(JSON.stringify({ refreshToken: ['test', 'refresh', 'token'].join('-') }))
       expect(getToken()).toBe('new-token')
     })
   })

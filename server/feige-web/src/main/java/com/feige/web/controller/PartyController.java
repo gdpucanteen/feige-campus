@@ -239,14 +239,16 @@ public class PartyController {
 
     private void ensureSameSchool(Party party, HttpServletRequest request) {
         if (party == null) {
+            // DIM-B2修复: 原 GBK/UTF-8 mojibake 文案恢复为正确中文
             throw new com.feige.common.exception.BusinessException(
-                    com.feige.common.result.ErrorCode.NOT_FOUND, "娲诲姩涓嶅瓨鍦");
+                    com.feige.common.result.ErrorCode.NOT_FOUND, "活动不存在");
         }
         Object schoolId = request.getAttribute("schoolId");
         if (schoolId instanceof Number current && party.getSchoolId() != null
                 && party.getSchoolId().intValue() != current.intValue()) {
+            // DIM-B2修复: 原 GBK/UTF-8 mojibake 文案恢复为正确中文
             throw new com.feige.common.exception.BusinessException(
-                    com.feige.common.result.ErrorCode.FORBIDDEN, "鏃犳潈璁块棶鍏朵粬瀛︽牎鐨勭粍灞€");
+                    com.feige.common.result.ErrorCode.FORBIDDEN, "无权访问其他学校的组局");
         }
     }
 }

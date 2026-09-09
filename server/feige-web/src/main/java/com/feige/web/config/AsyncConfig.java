@@ -1,5 +1,6 @@
 package com.feige.web.config;
 
+import com.feige.common.utils.MdcTaskDecorator;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.EnableAsync;
@@ -32,6 +33,8 @@ public class AsyncConfig {
         executor.setQueueCapacity(500);
         executor.setKeepAliveSeconds(60);
         executor.setThreadNamePrefix("feige-async-");
+        // B2(可观测性审计)修复: @Async 任务透传 MDC（traceId/userId/schoolId），日志不再丢失链路 ID
+        executor.setTaskDecorator(new MdcTaskDecorator());
         executor.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(30);
@@ -52,6 +55,8 @@ public class AsyncConfig {
         executor.setQueueCapacity(2000);
         executor.setKeepAliveSeconds(120);
         executor.setThreadNamePrefix("feige-io-");
+        // B2(可观测性审计)修复: ioExecutor 任务同样透传 MDC
+        executor.setTaskDecorator(new MdcTaskDecorator());
         // BUG-P2-45修复: ioExecutor 从 DiscardOldestPolicy 改为自定义 LoggingDiscardOldestPolicy
         // DiscardOldestPolicy 会静默丢弃最旧的任务，关键 IO 操作可能被静默丢弃
         // 修复: 丢弃时记录 WARN 日志，便于监控和排查

@@ -75,30 +75,15 @@ public class SearchServiceImpl implements SearchService {
                     }
                     result.put("list", visibleResults);
                     // Bug修复: ES搜索的total应该从ES响应获取，但当前接口返回List无法获取total
-                    // 临时方案: 如果返回结果等于pageSize，说明可能还有更多数据，使用MySQL获取准确total
+                    // 性能审计 A-P1-3/第6项: ES 命中整页时不再回退 MySQL LIKE count（title+
+                    // contentText TEXT 大列全表扫描）。EsSearchService 接口只返回 List 无 total，
+                    // 改为可估计 total: (pageNum-1)*pageSize + 本页条数 + 1，语义为"至少还有下一页"；
+                    // 若实际无更多页，下一页返回空由前端 hasMore 自然终止。
                     if (visibleResults.size() < pageSize) {
                         // 返回结果少于页面大小，说明是最后一页，total可直接计算
                         result.put("total", (long) (pageNum - 1) * pageSize + visibleResults.size());
                     } else {
-                        // 无法确定是否有更多页，降级为MySQL获取准确total
-                        LambdaQueryWrapper<Content> totalWrapper = new LambdaQueryWrapper<Content>()
-                                .eq(Content::getSchoolId, schoolId)
-                                .eq(Content::getContentState, 0);
-                        // BUG-9 修复: like OR like 必须用 and(...) 分组。
-                        // 原写法生成的 SQL 为 title LIKE ? OR content_text LIKE ? AND school_id=? AND content_state=0，
-                        // AND 优先级高于 OR，等价于 (title命中) OR (正文命中 AND 本校 AND 正常)，
-                        // 标题命中的其他学校/已下架帖子全部被计入 total，分页总数虚高
-                        totalWrapper.and(w -> w.like(Content::getTitle, keyword)
-                                .or().like(Content::getContentText, keyword));
-                        // BUG-4: total 与结果集同口径，按可见范围过滤
-                        if (viewer != null) {
-                            totalWrapper.and(w -> w.eq(Content::getVisibleRange, 0)
-                                    .or().eq(Content::getUserId, viewer));
-                        } else {
-                            totalWrapper.eq(Content::getVisibleRange, 0);
-                        }
-                        Page<Content> mysqlTotal = contentService.page(new Page<>(1, 1), totalWrapper);
-                        result.put("total", mysqlTotal.getTotal());
+                        result.put("total", (long) (pageNum - 1) * pageSize + visibleResults.size() + 1);
                     }
                     result.put("page", pageNum);
                     result.put("pageSize", pageSize);
@@ -276,17 +261,47 @@ public class SearchServiceImpl implements SearchService {
 
     /**
      * MySQL LIKE搜索（降级方案）
+     * 性能审计 A-P1-3/第6项: LIKE 命中 title + contentText(TEXT 大列)，前缀通配必全表扫，
+     * 且 searchCount=true 时每页都要跑一次同样的 COUNT — total 缓存 60s，
+     * 命中时 Page searchCount=false 只取记录不发 COUNT。
      */
     private Page<Content> mysqlSearch(String keyword, int schoolId, int pageNum, int pageSize,
                                        Integer searchDuration) {
         log.info("MySQL搜索(降级): keyword={}, schoolId={}", keyword, schoolId);
 
+        String viewer = com.feige.common.security.SecurityUtils.getCurrentUserId();
+        String totalKey = mysqlSearchTotalCacheKey(keyword, schoolId, searchDuration, viewer);
+        try {
+            String cachedTotal = redisTemplate.opsForValue().get(totalKey);
+            if (cachedTotal != null && !cachedTotal.isEmpty()) {
+                LambdaQueryWrapper<Content> wrapper = buildMysqlSearchWrapper(keyword, schoolId, searchDuration, viewer);
+                Page<Content> cachedResult = contentService.page(new Page<>(pageNum, pageSize, false), wrapper);
+                cachedResult.setTotal(Long.parseLong(cachedTotal));
+                return cachedResult;
+            }
+        } catch (Exception e) {
+            log.warn("读取搜索total缓存失败: {}", e.getMessage());
+        }
+
+        LambdaQueryWrapper<Content> wrapper = buildMysqlSearchWrapper(keyword, schoolId, searchDuration, viewer);
+        Page<Content> mysqlResult = contentService.page(new Page<>(pageNum, pageSize), wrapper);
+        try {
+            redisTemplate.opsForValue().set(totalKey, String.valueOf(mysqlResult.getTotal()),
+                    java.time.Duration.ofSeconds(60));
+        } catch (Exception e) {
+            log.warn("写入搜索total缓存失败: {}", e.getMessage());
+        }
+        return mysqlResult;
+    }
+
+    /** 降级 LIKE 搜索的统一查询条件（BUG-4: 按查看者可见范围过滤） */
+    private LambdaQueryWrapper<Content> buildMysqlSearchWrapper(String keyword, int schoolId, Integer searchDuration,
+                                                                String viewer) {
         LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(Content::getSchoolId, schoolId);
         wrapper.eq(Content::getContentState, 0);
         // BUG-4 修复: 降级查询此前只过滤 schoolId+contentState，从未过滤 visibleRange，
         // "仅自己可见"帖可被检索到。查看者身份以 JWT 为准（客户端 userId 参数形同虚设，忽略之）
-        String viewer = com.feige.common.security.SecurityUtils.getCurrentUserId();
         if (viewer != null) {
             wrapper.and(w -> w.eq(Content::getVisibleRange, 0)
                     .or().eq(Content::getUserId, viewer));
@@ -302,7 +317,15 @@ public class SearchServiceImpl implements SearchService {
             wrapper.ge(Content::getCreateTime, since);
         }
         wrapper.orderByDesc(Content::getUpNum);
-        return contentService.page(new Page<>(pageNum, pageSize), wrapper);
+        return wrapper;
+    }
+
+    /** 降级搜索 total 缓存键（维度: schoolId + viewer 可见范围口径 + duration + 关键词摘要） */
+    private String mysqlSearchTotalCacheKey(String keyword, int schoolId, Integer searchDuration, String viewer) {
+        String kwDigest = org.springframework.util.DigestUtils.md5DigestAsHex(
+                (keyword == null ? "" : keyword).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return "search:mysql:total:" + schoolId + ":" + (viewer != null ? viewer : "anon")
+                + ":" + (searchDuration != null ? searchDuration : 0) + ":" + kwDigest;
     }
 
     @Override

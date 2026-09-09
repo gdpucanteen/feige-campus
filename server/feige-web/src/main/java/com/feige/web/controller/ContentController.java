@@ -124,13 +124,19 @@ public class ContentController {
             userId = jwtUserId;
         }
 
-        // J2/SEC-M04: Redis 缓存 — 首页第一页热门帖子缓存60秒（缓存实际数据而非标记）
-        if (page == 1 && "hot".equals(requestType) && userId == null) {
-            String cacheKey = "content:home:hot:" + schoolId + ":" + pageSize;
+        // J2/SEC-M04/性能审计 A-P1-1: Redis 缓存 — 首页第一页 hot/recommend 缓存 60 秒
+        // （缓存实际数据而非标记）。hot/recommend 为 DB 内表达式排序（全表逐行计算 + filesort，
+        // 无法走任何索引），此前仅 hot 有缓存、recommend（首页默认 tab）无任何缓存；
+        // 现按 (requestType, schoolId, pageSize) 分桶缓存。匿名 recommend 的 RAND(seed=42)
+        // 本就与用户无关，登录用户（userId != null）不缓存以保留按用户打散的语义。
+        boolean homeCacheable = page == 1 && userId == null
+                && ("hot".equals(requestType) || "recommend".equals(requestType));
+        if (homeCacheable) {
+            String cacheKey = homeCacheKey(requestType, schoolId, pageSize);
             try {
                 String cached = redisTemplate.opsForValue().get(cacheKey);
                 if (cached != null && !cached.equals("1")) {
-                    log.debug("命中首页热帖缓存: {}", cacheKey);
+                    log.debug("命中首页列表缓存: {}", cacheKey);
                     // SEC-M04修复: 直接返回缓存的数据，不再查 DB
                     PageResult<Content> cachedResult = com.fasterxml.jackson.databind.json.JsonMapper
                             .builder().build().readValue(cached, new com.fasterxml.jackson.core.type.TypeReference<PageResult<Content>>() {});
@@ -145,9 +151,9 @@ public class ContentController {
         PageResult<Content> result = PageResult.from(p);
 
         // 写入缓存 — SEC-M04修复: 缓存实际数据而非标记 "1"
-        if (page == 1 && "hot".equals(requestType) && userId == null && result.getList() != null && !result.getList().isEmpty()) {
+        if (homeCacheable && result.getList() != null && !result.getList().isEmpty()) {
             try {
-                String cacheKey = "content:home:hot:" + schoolId + ":" + pageSize;
+                String cacheKey = homeCacheKey(requestType, schoolId, pageSize);
                 String json = com.fasterxml.jackson.databind.json.JsonMapper.builder().build()
                         .writeValueAsString(result);
                 redisTemplate.opsForValue().set(cacheKey, json, Duration.ofSeconds(60));
@@ -157,6 +163,11 @@ public class ContentController {
         }
 
         return CommonResult.ok(result);
+    }
+
+    /** 首页 hot/recommend 第一页缓存键（按 requestType/schoolId/pageSize 分桶，TTL 60s） */
+    private String homeCacheKey(String requestType, int schoolId, int pageSize) {
+        return "content:home:" + requestType + ":" + schoolId + ":" + pageSize;
     }
 
     @Operation(summary = "获取帖子详情")

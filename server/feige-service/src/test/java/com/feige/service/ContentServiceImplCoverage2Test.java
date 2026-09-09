@@ -208,12 +208,13 @@ class ContentServiceImplCoverage2Test extends MybatisPlusTestBase {
         Content b = new Content();
         when(esSearchService.isAvailable()).thenReturn(true);
         when(esSearchService.search(eq("key"), eq(1), eq(0), eq(2), isNull())).thenReturn(List.of(a, b));
-        doReturn(11L).when(service).count(any());
         // BUG-3修复: ES 结果需经 filterVisible 以 DB 权威数据做可见性过滤，
         // 本测试聚焦 total 统计口径，桩化为原样透传
         doAnswer(inv -> inv.getArgument(0)).when(service).filterVisible(anyList(), any());
+        // 性能审计 A-P1-3/第6项: ES 命中整页不再回退 MySQL LIKE count（TEXT 大列全表扫），
+        // total 改为估计值 (page-1)*pageSize + 本页条数 + 1 = 3，语义为"至少还有下一页"
         Page<Content> result = service.searchContents(1, 2, 1, "key", -1, null);
-        assertEquals(11L, result.getTotal());
+        assertEquals(3L, result.getTotal());
     }
 
     @Test

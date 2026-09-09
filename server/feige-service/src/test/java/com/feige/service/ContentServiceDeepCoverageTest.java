@@ -244,9 +244,10 @@ class ContentServiceDeepCoverageTest extends MybatisPlusTestBase {
         Content fullTwo = new Content();
         when(esSearchService.search(eq("full"), eq(1), eq(0), eq(2), isNull()))
                 .thenReturn(List.of(fullOne, fullTwo));
-        doReturn(7L).when(service).count(any());
+        // 性能审计 A-P1-3/第6项: ES 命中整页不再回退 MySQL LIKE count（TEXT 大列全表扫），
+        // total 改为估计值 (page-1)*pageSize + 本页条数 + 1 = 3，语义为"至少还有下一页"
         Page<Content> full = service.searchContents(1, 2, 1, "full", -1, null);
-        assertEquals(7L, full.getTotal());
+        assertEquals(3L, full.getTotal());
     }
 
     @Test

@@ -75,7 +75,7 @@ class SearchServiceDeepCoverageTest {
     }
 
     @Test
-    void searchContentRecordsKeywordAndUsesMysqlTotalForFullEsPage() {
+    void searchContentRecordsKeywordAndEstimatesTotalForFullEsPage() {
         when(redisTemplate.opsForZSet()).thenReturn(zSetOperations);
         when(redisTemplate.expire("search:keywords:7", 24, TimeUnit.HOURS)).thenReturn(true);
         when(esSearchService.isAvailable()).thenReturn(true);
@@ -84,14 +84,13 @@ class SearchServiceDeepCoverageTest {
         // BUG-3/BUG-4: ES 结果需回查 DB 做权威可见性过滤（结果为 DB 权威版本）
         List<Content> visible = List.of(new Content(), new Content());
         when(contentService.filterVisible(hits, null)).thenReturn(visible);
-        Page<Content> countPage = new Page<>(1, 1);
-        countPage.setTotal(19);
-        when(contentService.page(any(Page.class), any(Wrapper.class))).thenReturn(countPage);
 
         Map<String, Object> result = service.searchContent("  campus  ", 7, 2, 2, null, "user-1");
 
         assertEquals("elasticsearch", result.get("source"));
-        assertEquals(19L, result.get("total"));
+        // 性能审计 A-P1-3/第6项: ES 命中整页不再回退 MySQL LIKE count（TEXT 大列全表扫），
+        // total 改为估计值 (pageNum-1)*pageSize + 本页条数 + 1 = 5，语义为"至少还有下一页"
+        assertEquals(5L, result.get("total"));
         assertEquals(visible, result.get("list"));
         verify(zSetOperations).incrementScore("search:keywords:7", "campus", 1);
         verify(redisTemplate).expire("search:keywords:7", 24, TimeUnit.HOURS);

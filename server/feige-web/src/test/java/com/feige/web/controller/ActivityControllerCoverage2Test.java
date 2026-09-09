@@ -91,7 +91,8 @@ class ActivityControllerCoverage2Test {
         Page<ActivityOwner> p = new Page<>(1, 20, 1);
         p.setRecords(List.of(owner));
         when(activityOwnerService.pageOwners(1, 20, 1, 2)).thenReturn(p);
-        assertEquals(1, controller.getOwnerList(null, 2, 1, 20).getData().getRecords().size());
+        // DIM-A2: PageResult 单契约，list 解包
+        assertEquals(1, controller.getOwnerList(null, 2, 1, 20).getData().getList().size());
         when(request.getAttribute("schoolId")).thenReturn(null);
         when(activityOwnerService.pageOwners(1, 20, 5, null)).thenReturn(p);
         controller.getOwnerList(5, null, 1, 20);
@@ -142,7 +143,7 @@ class ActivityControllerCoverage2Test {
         p.setRecords(List.of(activity));
         when(request.getAttribute("schoolId")).thenReturn(3);
         when(signUpService.getActivityList("o", 1, 2, 3, 1, 1, 10)).thenReturn(p);
-        assertEquals(1, controller.getActivityList("o", 1, 2, 0, 1, 1, 10).getData().getRecords().size());
+        assertEquals(1, controller.getActivityList("o", 1, 2, 0, 1, 1, 10).getData().getList().size());
         when(request.getAttribute("schoolId")).thenReturn(null);
         // state<0 → 转换为 0
         when(signUpService.getActivityList("o", 1, 0, 9, 1, 1, 10)).thenReturn(p);
@@ -213,10 +214,10 @@ class ActivityControllerCoverage2Test {
         p.setRecords(List.of(info));
         when(signUpService.getSignUpList("a1", 1, 20)).thenReturn(p);
         when(piiEncryptionService.maskPhone("13800138000")).thenReturn("138****8000");
-        // 主办方本人
-        Page<com.feige.web.controller.ActivityController.SignUpInfoVO> vo =
+        // 主办方本人 — DIM-A2: PageResult 单契约，list 解包
+        com.feige.common.result.PageResult<com.feige.web.controller.ActivityController.SignUpInfoVO> vo =
                 controller.getParticipants("a1", 1, 20).getData();
-        assertEquals("138****8000", vo.getRecords().get(0).getMaskedPhone());
+        assertEquals("138****8000", vo.getList().get(0).getMaskedPhone());
         // 非主办方且非管理员 → 拒绝
         when(request.getAttribute("userId")).thenReturn("other");
         assertEquals(ErrorCode.FORBIDDEN.getCode(), controller.getParticipants("a1", 1, 20).getCode());
@@ -224,7 +225,7 @@ class ActivityControllerCoverage2Test {
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken("other", null,
                         List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
-        assertEquals(1, controller.getParticipants("a1", 1, 20).getData().getRecords().size());
+        assertEquals(1, controller.getParticipants("a1", 1, 20).getData().getList().size());
     }
 
     @Test
@@ -232,6 +233,6 @@ class ActivityControllerCoverage2Test {
         Page<SignUpActivity> p = new Page<>(1, 20, 1);
         p.setRecords(List.of(activity));
         when(signUpService.getMyActivities("u1", 1, 20)).thenReturn(p);
-        assertEquals(1, controller.getMyActivities(1, 20).getData().getRecords().size());
+        assertEquals(1, controller.getMyActivities(1, 20).getData().getList().size());
     }
 }

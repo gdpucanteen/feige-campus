@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 /**
- * SecondhandController.approveRefund + PageBuilderController.actorId + CompatPage 全分支
+ * SecondhandController.approveRefund + PageBuilderController.actorId + ActivityController.toPageResult 分支
  */
 class MiscControllerCoverage2Test {
 
@@ -57,26 +57,24 @@ class MiscControllerCoverage2Test {
     }
 
     @Test
-    void compatPage_branches() throws Exception {
-        Class<?> compat = Class.forName("com.feige.web.controller.ActivityController$CompatPage");
-        var ctor = compat.getDeclaredConstructor(long.class, long.class, long.class);
-        ctor.setAccessible(true);
-        Method hasMore = compat.getDeclaredMethod("isHasMore");
-        hasMore.setAccessible(true);
-        Method getList = compat.getDeclaredMethod("getList");
-        getList.setAccessible(true);
-        Method getPage = compat.getDeclaredMethod("getPage");
-        getPage.setAccessible(true);
-        Method getPageSize = compat.getDeclaredMethod("getPageSize");
-        getPageSize.setAccessible(true);
+    void toPageResult_branches() {
+        // DIM-A2: CompatPage 已移除，原双写语义改由 toPageResult → PageResult 承载
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<Object> more =
+                new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(2L, 10L, 100L);
+        more.setRecords(java.util.List.of(new Object()));
+        com.feige.common.result.PageResult<?> moreResult =
+                ReflectionTestUtils.invokeMethod(ActivityController.class, "toPageResult", more);
+        assertNotNull(moreResult);
+        assertNotNull(moreResult.getList());
+        assertEquals(2L, moreResult.getPage());
+        assertEquals(10L, moreResult.getPageSize());
+        assertEquals(100L, moreResult.getTotal());
+        assertEquals(true, moreResult.isHasMore());
 
-        Object more = ctor.newInstance(2L, 10L, 100L);
-        assertEquals(true, hasMore.invoke(more));
-        assertNotNull(getList.invoke(more));
-        assertEquals(2L, getPage.invoke(more));
-        assertEquals(10L, getPageSize.invoke(more));
-
-        Object done = ctor.newInstance(10L, 10L, 100L);
-        assertEquals(false, hasMore.invoke(done));
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<Object> done =
+                new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(10L, 10L, 100L);
+        com.feige.common.result.PageResult<?> doneResult =
+                ReflectionTestUtils.invokeMethod(ActivityController.class, "toPageResult", done);
+        assertEquals(false, doneResult.isHasMore());
     }
 }

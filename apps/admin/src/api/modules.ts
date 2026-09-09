@@ -18,6 +18,8 @@ export const authApi = {
     request<{ accessToken: string; refreshToken: string; userId: string; nickname: string; avatarUrl: string; schoolId: number }>({
       url: '/v1/auth/admin/login', method: 'POST', data: { username, encryptedPassword },
     }),
+  // E1修复: 登出 — 服务端吊销当前 access token + 删除 refresh token（需携带有效 Bearer Token）
+  logout: () => request<void>({ url: '/v1/auth/logout', method: 'POST' }),
 }
 
 // ============ Admin API ============

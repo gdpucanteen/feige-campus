@@ -12,6 +12,8 @@ const { authApiMock, setTokenMock } = vi.hoisted(() => ({
     getPublicKey: vi.fn().mockResolvedValue('mock-public-key'),
     adminLogin: vi.fn(),
     refresh: vi.fn(),
+    // E1修复: 登出接口
+    logout: vi.fn().mockResolvedValue(undefined),
   },
   setTokenMock: vi.fn(),
 }))
@@ -212,6 +214,46 @@ describe('Admin Auth Store', () => {
       expect(store.refreshToken).toBeNull()
       expect(store.userId).toBeNull()
       expect(store.username).toBeNull()
+      expect(store.isLoggedIn).toBe(false)
+      // E1修复: 主动登出应调用服务端吊销接口
+      expect(authApiMock.logout).toHaveBeenCalledOnce()
+    })
+
+    it('logout(revoke=false) 被动登出不应调用服务端吊销接口', async () => {
+      const payload = btoa(JSON.stringify({ role: 'admin' }))
+      authApiMock.adminLogin.mockResolvedValueOnce({
+        accessToken: `header.${payload}.signature`,
+        refreshToken: 'rt',
+        userId: 'u001',
+        nickname: 'admin',
+        schoolId: 1,
+      })
+      const store = useAuthStore()
+      await store.login('admin', 'pass')
+      authApiMock.logout.mockClear()
+
+      store.logout(false)
+
+      expect(store.token).toBeNull()
+      expect(authApiMock.logout).not.toHaveBeenCalled()
+    })
+
+    it('logout 服务端吊销失败不阻塞本地登出', async () => {
+      const payload = btoa(JSON.stringify({ role: 'admin' }))
+      authApiMock.adminLogin.mockResolvedValueOnce({
+        accessToken: `header.${payload}.signature`,
+        refreshToken: 'rt',
+        userId: 'u002',
+        nickname: 'admin',
+        schoolId: 1,
+      })
+      authApiMock.logout.mockRejectedValueOnce(new Error('network'))
+      const store = useAuthStore()
+      await store.login('admin', 'pass')
+
+      store.logout()
+
+      expect(store.token).toBeNull()
       expect(store.isLoggedIn).toBe(false)
     })
 

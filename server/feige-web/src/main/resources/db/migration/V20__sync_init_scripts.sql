@@ -64,9 +64,9 @@ CREATE TABLE IF NOT EXISTS `bbs_announcement` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='公告表 — ARCH-008 独立表';
 
 -- ===== 3. bbs_content.topicTags 列 (幂等) =====
--- Flyway 不支持 DELIMITER 语法，改用 MySQL 8.x 的 ADD COLUMN IF NOT EXISTS
--- MySQL 8.x 支持 ALTER TABLE ... ADD COLUMN IF NOT EXISTS 语法（从 8.0.29 开始）
--- 但为兼容更早版本，使用 prepared statement 检查列是否存在
+-- MySQL 8.4（本项目部署版本）不支持 MariaDB 的 ADD COLUMN IF NOT EXISTS 语法
+-- （V38 前置修复历史：本文件旧注释误称 MySQL 8.0.29+ 支持该语法），故用
+-- prepared statement 检查列是否存在
 
 -- 检查 topicTags 列是否存在
 SET @col_exists = (SELECT COUNT(*) FROM information_schema.COLUMNS 

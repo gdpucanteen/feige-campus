@@ -105,6 +105,10 @@ public class AdminBadgeController {
             @RequestParam String badgeId,
             @RequestParam(defaultValue = "admin") String awardedBy) {
         badgeService.awardBadge(userId, badgeId, awardedBy);
+        // E2-5修复: 权益颁发必须可追溯 — 记录操作者+目标（awardedBy 为客户端传入展示值，operator 以 JWT 为准）
+        log.info("管理员手动颁发勋章: targetUserId={}, badgeId={}, awardedBy={}, operator={}",
+                userId, badgeId, awardedBy,
+                com.feige.common.security.SecurityUtils.getCurrentUserId());
         return CommonResult.ok();
     }
 
@@ -114,6 +118,10 @@ public class AdminBadgeController {
             @RequestParam String userId,
             @RequestParam String badgeId) {
         badgeService.revokeBadge(userId, badgeId);
+        // E2-5修复: 权益撤销必须可追溯 — 记录操作者+目标
+        log.info("管理员撤销用户勋章: targetUserId={}, badgeId={}, operator={}",
+                userId, badgeId,
+                com.feige.common.security.SecurityUtils.getCurrentUserId());
         return CommonResult.ok();
     }
 

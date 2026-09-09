@@ -297,4 +297,33 @@ public class BusinessMetrics {
                 .register(meterRegistry)
                 .increment();
     }
+
+    // ===== Payment 域便捷方法（可观测性审计 C2-1: 支付域最小指标集） =====
+
+    /**
+     * 支付回调处理计数 — feige_payment_callback_total{result=success|failure}。
+     * success 在支付成功回调履约完成后计数；failure 在金额校验拒绝等回调失败分支计数。
+     * 供 business-alerts.yml 的支付回调停滞/失败率告警使用。
+     */
+    public void incrementPaymentCallback(boolean success) {
+        Counter.builder("feige_payment_callback_total")
+                .description("支付回调处理计数")
+                .tag("result", success ? "success" : "failure")
+                .register(meterRegistry)
+                .increment();
+    }
+
+    // ===== 限流域便捷方法（可观测性审计 C2-5） =====
+
+    /**
+     * 限流触发计数 — feige_ratelimit_rejected_total{name}。
+     * 在 RateLimitAspect 拒绝请求处计数，供"限流高频触发"告警与撞库/爆破排查使用。
+     */
+    public void incrementRateLimitRejected(String name) {
+        Counter.builder("feige_ratelimit_rejected_total")
+                .description("分布式限流触发次数")
+                .tag("name", name != null && !name.isBlank() ? name : "unknown")
+                .register(meterRegistry)
+                .increment();
+    }
 }

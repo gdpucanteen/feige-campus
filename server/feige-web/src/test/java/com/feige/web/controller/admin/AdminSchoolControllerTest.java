@@ -116,7 +116,7 @@ assertTrue(data.isEmpty());
     // ==================== create ====================
 
     @Test
-    @DisplayName("创建学校-正常应成功")
+    @DisplayName("创建学校-正常应成功(白名单拷贝)")
     void testCreate_success() {
         School school = new School();
         school.setSchoolName("测试大学");
@@ -127,7 +127,11 @@ assertTrue(data.isEmpty());
 
         assertEquals(200, result.getCode());
         assertEquals("创建成功", result.getMessage());
-        verify(schoolService).save(school);
+        // C表#20修复: 落库对象为字段白名单拷贝（非原始入参引用）
+        org.mockito.ArgumentCaptor<School> captor = org.mockito.ArgumentCaptor.forClass(School.class);
+        verify(schoolService).save(captor.capture());
+        assertEquals("测试大学", captor.getValue().getSchoolName());
+        assertEquals("wx123", captor.getValue().getAppId());
     }
 
     @Test
@@ -140,8 +144,13 @@ assertTrue(data.isEmpty());
 
         controller.create(school);
 
-        assertNull(school.getSchoolId());
-        assertNull(school.getCreateTime());
+        // C表#20修复: 白名单拷贝 — 客户端不可设定主键/审计时间，原入参对象不再被原地修改
+        org.mockito.ArgumentCaptor<School> captor = org.mockito.ArgumentCaptor.forClass(School.class);
+        verify(schoolService).save(captor.capture());
+        School saved = captor.getValue();
+        assertNull(saved.getSchoolId());
+        assertNull(saved.getCreateTime());
+        assertEquals("test school", saved.getSchoolName());
     }
 
     @Test
@@ -172,7 +181,7 @@ assertTrue(data.isEmpty());
     // ==================== update ====================
 
     @Test
-    @DisplayName("更新学校-正常应成功")
+    @DisplayName("更新学校-正常应成功(白名单拷贝，路径拥有主键)")
     void testUpdate_success() {
         School existing = new School();
         existing.setSchoolId(1);
@@ -186,7 +195,11 @@ assertTrue(data.isEmpty());
 
         assertEquals(200, result.getCode());
         assertEquals("更新成功", result.getMessage());
-        assertEquals(1, update.getSchoolId());
+        // C表#20修复: 更新对象为白名单拷贝，主键来自路径而非客户端请求体
+        org.mockito.ArgumentCaptor<School> captor = org.mockito.ArgumentCaptor.forClass(School.class);
+        verify(schoolService).updateById(captor.capture());
+        assertEquals(1, captor.getValue().getSchoolId());
+        assertEquals("新名称", captor.getValue().getSchoolName());
     }
 
     @Test
@@ -203,8 +216,13 @@ assertTrue(data.isEmpty());
 
         controller.update(1, update);
 
-        assertEquals(1, update.getSchoolId());
-        assertNull(update.getCreateTime());
+        // C表#20修复: 白名单拷贝 — 客户端请求体中的主键/审计时间不落库
+        org.mockito.ArgumentCaptor<School> captor = org.mockito.ArgumentCaptor.forClass(School.class);
+        verify(schoolService).updateById(captor.capture());
+        School saved = captor.getValue();
+        assertEquals(1, saved.getSchoolId());
+        assertNull(saved.getCreateTime());
+        assertEquals("new name", saved.getSchoolName());
     }
 
     @Test

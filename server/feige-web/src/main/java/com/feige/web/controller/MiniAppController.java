@@ -83,7 +83,9 @@ public class MiniAppController {
             throw new BusinessException(ErrorCode.SYSTEM_ERROR, "配置序列化失败");
         }
         bbsConfigService.saveOrUpdateConfig(CONFIG_KEY, json, GLOBAL_SCHOOL_ID, "小程序基础配置");
-        log.info("小程序配置已保存: appId={}", request.getAppId());
+        // E2-5修复: 小程序配置/版本/域名变更必须可追溯 — 记录操作者
+        log.info("小程序配置已保存: appId={}, operator={}", request.getAppId(),
+                com.feige.common.security.SecurityUtils.getCurrentUserId());
         return CommonResult.ok();
     }
 
@@ -127,7 +129,9 @@ public class MiniAppController {
     @PostMapping("/upload")
     public CommonResult<Map<String, Object>> uploadCode(@Valid @RequestBody UploadCodeRequest request) {
         // Bug#122修复: 保存版本信息到配置，并返回明确状态
-        log.info("小程序代码上传请求: version={}, description={}", request.getVersion(), request.getDescription());
+        log.info("小程序代码上传请求: version={}, description={}, operator={}",
+                request.getVersion(), request.getDescription(),
+                com.feige.common.security.SecurityUtils.getCurrentUserId());
         Map<String, Object> configMap = bbsConfigService.getConfigAsMap(CONFIG_KEY, GLOBAL_SCHOOL_ID);
         configMap.put("uploadVersion", request.getVersion());
         configMap.put("uploadDescription", request.getDescription());
@@ -169,9 +173,12 @@ public class MiniAppController {
 
     @Operation(summary = "发布上线")
     @PostMapping("/release")
+    // A2修复: 小程序版本变更端点补限流（宽松档 10/60s）
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "mini-app-release")
     public CommonResult<Map<String, Object>> release() {
         // Bug#122修复: 记录发布状态和版本
-        log.info("小程序发布上线请求");
+        log.info("小程序发布上线请求: operator={}",
+                com.feige.common.security.SecurityUtils.getCurrentUserId());
         Map<String, Object> configMap = bbsConfigService.getConfigAsMap(CONFIG_KEY, GLOBAL_SCHOOL_ID);
         String uploadVersion = (String) configMap.getOrDefault("uploadVersion", "");
         configMap.put("releaseVersion", uploadVersion);
@@ -192,9 +199,12 @@ public class MiniAppController {
 
     @Operation(summary = "版本回退")
     @PostMapping("/revert")
+    // A2修复: 小程序版本回退端点补限流（宽松档 10/60s）
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "mini-app-revert")
     public CommonResult<Map<String, Object>> revert() {
         // Bug#122修复: 清除发布状态，回退到上一个版本
-        log.info("小程序版本回退请求");
+        log.info("小程序版本回退请求: operator={}",
+                com.feige.common.security.SecurityUtils.getCurrentUserId());
         Map<String, Object> configMap = bbsConfigService.getConfigAsMap(CONFIG_KEY, GLOBAL_SCHOOL_ID);
         configMap.put("releaseVersion", "");
         configMap.put("auditStatus", 0);
@@ -253,7 +263,9 @@ public class MiniAppController {
             throw new BusinessException(ErrorCode.SYSTEM_ERROR, "域名配置序列化失败");
         }
         bbsConfigService.saveOrUpdateConfig(DOMAIN_KEY, json, GLOBAL_SCHOOL_ID, "小程序服务器域名配置");
-        log.info("小程序域名配置已保存");
+        // E2-5修复: 域名变更必须可追溯 — 记录操作者
+        log.info("小程序域名配置已保存: operator={}",
+                com.feige.common.security.SecurityUtils.getCurrentUserId());
         return CommonResult.ok();
     }
 

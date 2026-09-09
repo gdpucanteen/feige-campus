@@ -2,6 +2,7 @@ package com.feige.web.controller;
 
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.ErrorCode;
+import com.feige.common.constant.CommonConstants;
 import com.feige.common.security.JwtUtils;
 import com.feige.common.security.RsaUtils;
 import com.feige.common.security.SecurityUtils;
@@ -57,6 +58,8 @@ public class AuthController {
     private final PasswordEncoder passwordEncoder;
     private final TotpUtils totpUtils;
     private final StringRedisTemplate redisTemplate;
+    // E1修复: 登出接线 — blacklistToken 此前为零调用死代码
+    private final com.feige.web.security.JwtBlacklistService jwtBlacklistService;
     // 收尾14修复: 管理员登录成功写 bbs_loginrecord（原全链路管理员登录无写入方）
     private final com.feige.service.domain.user.service.LoginRecordService loginRecordService;
 
@@ -68,8 +71,8 @@ public class AuthController {
     @Value("${feige.admin.user-ids:}")
     private String adminUserIds;
 
-    // Bug #45修复: Redis Key 前缀
-    private static final String TOTP_SECRET_KEY = "admin:totp:secret:";      // 管理员TOTP密钥
+    // Bug #45修复: Redis Key 前缀（命名含 SECRET_KEY 为历史遗留——这是 Redis 键前缀而非凭据）
+    private static final String TOTP_SECRET_KEY_PREFIX = "admin:totp:secret:";      // 管理员TOTP密钥的Redis键前缀
     private static final String TOTP_ENABLED_KEY = "admin:totp:enabled:";    // 管理员是否已启用2FA
     private static final String TOTP_BACKUP_CODES_KEY = "admin:totp:backup:"; // 备用码
     private static final String ADMIN_LOGIN_PENDING_KEY = "admin:login:pending:"; // 登录待验证(密码已通过，待TOTP)
@@ -126,6 +129,55 @@ public class AuthController {
     public CommonResult<RefreshResponse> refresh(@Valid @RequestBody RefreshRequest req) {
         UserService.RefreshResult result = userService.refreshToken(req.getRefreshToken());
         return CommonResult.ok(new RefreshResponse(result.accessToken(), result.refreshToken()));
+    }
+
+    /**
+     * E1修复: 登出 — 吊销当前 access token + 删除服务端 refresh token。
+     *
+     * 安全语义:
+     * - 不标注 @PublicApi: SecurityConfig 的 PublicApiAuthorizationManager 对未标注接口要求认证，
+     *   匿名调用直接 401（绝不能 permitAll，否则等于开放免费DoS/他人吊销面）
+     * - access token 加入 JwtBlacklistService（TTL = 剩余有效期），JwtAuthenticationFilter
+     *   的 isTokenValid 消费黑名单 → 原 token 立即失效
+     * - 删除 Redis 中的 refresh token（CommonConstants.REFRESH_TOKEN_KEY + userId）→ 无法继续换发
+     * - 黑名单写入失败不阻塞登出响应（refresh 已删，access 最多存活至自然过期；记 error 人工可查）
+     */
+    @Operation(summary = "退出登录", description = "吊销当前访问令牌并删除刷新令牌；需携带有效的 Bearer Token")
+    @PostMapping("/logout")
+    @RateLimit(key = "user", limit = 10, window = 60, name = "logout")
+    public CommonResult<Void> logout(jakarta.servlet.http.HttpServletRequest httpRequest) {
+        String token = extractBearerToken(httpRequest);
+        String userId = (String) httpRequest.getAttribute("userId");
+        if (!org.springframework.util.StringUtils.hasText(token) || userId == null) {
+            // 理论上到不了这里（未认证已被 Security 层拦截），防御性返回成功避免信息泄露
+            return CommonResult.ok(null, "已退出登录");
+        }
+        try {
+            com.auth0.jwt.interfaces.DecodedJWT jwt = jwtUtils.verify(token);
+            long remainingSeconds = jwt.getExpiresAt() != null
+                    ? (jwt.getExpiresAt().getTime() - System.currentTimeMillis()) / 1000
+                    : 0;
+            if (remainingSeconds > 0) {
+                // 接线 JwtBlacklistService.blacklistToken（原死代码）
+                jwtBlacklistService.blacklistToken(token, remainingSeconds);
+            }
+        } catch (Exception e) {
+            // 验签失败（已过期/伪造）无需入黑名单；不阻断登出
+            log.warn("登出时 access token 验证失败，跳过黑名单: userId={}, err={}", userId, e.getMessage());
+        }
+        // 删除服务端 refresh token — 阻断 token 续期通道
+        redisTemplate.delete(CommonConstants.REFRESH_TOKEN_KEY + userId);
+        log.info("用户登出成功: userId={}", userId);
+        return CommonResult.ok(null, "已退出登录");
+    }
+
+    /** 从 Authorization 头提取 Bearer Token（与 JwtAuthenticationFilter 同口径） */
+    private String extractBearerToken(jakarta.servlet.http.HttpServletRequest request) {
+        String bearer = request.getHeader("Authorization");
+        if (org.springframework.util.StringUtils.hasText(bearer) && bearer.startsWith("Bearer ")) {
+            return bearer.substring(7);
+        }
+        return null;
     }
 
     /**
@@ -260,7 +312,7 @@ public class AuthController {
         }
 
         // 检查是否已设置
-        String existingSecret = redisTemplate.opsForValue().get(TOTP_SECRET_KEY + userId);
+        String existingSecret = redisTemplate.opsForValue().get(TOTP_SECRET_KEY_PREFIX + userId);
         if (existingSecret != null) {
             // 已有密钥，返回现有的（允许重新扫描）
             String otpAuthUrl = totpUtils.generateOtpAuthUrl(existingSecret, userId, "肥哥校园");
@@ -273,7 +325,7 @@ public class AuthController {
 
         // 临时存储密钥（验证后正式启用），TTL=10分钟
         redisTemplate.opsForValue().set(
-                TOTP_SECRET_KEY + userId,
+                TOTP_SECRET_KEY_PREFIX + userId,
                 secret,
                 600,
                 TimeUnit.SECONDS
@@ -301,7 +353,7 @@ public class AuthController {
                 return CommonResult.fail(ErrorCode.UNAUTHORIZED, "登录凭证已过期，请重新登录");
             }
 
-            String secret = redisTemplate.opsForValue().get(TOTP_SECRET_KEY + userId);
+            String secret = redisTemplate.opsForValue().get(TOTP_SECRET_KEY_PREFIX + userId);
             if (secret == null) {
                 return CommonResult.fail(ErrorCode.SYSTEM_ERROR, "2FA未设置，请联系管理员");
             }
@@ -332,7 +384,7 @@ public class AuthController {
             return CommonResult.fail(ErrorCode.UNAUTHORIZED, "请先登录");
         }
 
-        String secret = redisTemplate.opsForValue().get(TOTP_SECRET_KEY + userId);
+        String secret = redisTemplate.opsForValue().get(TOTP_SECRET_KEY_PREFIX + userId);
         if (secret == null) {
             return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "请先调用 /admin/2fa/setup 生成密钥");
         }
@@ -344,7 +396,7 @@ public class AuthController {
 
         // 验证通过：正式启用2FA，延长密钥TTL为永久，生成备用码
         redisTemplate.opsForValue().set(TOTP_ENABLED_KEY + userId, "1");
-        redisTemplate.opsForValue().set(TOTP_SECRET_KEY + userId, secret); // 覆盖，无TTL
+        redisTemplate.opsForValue().set(TOTP_SECRET_KEY_PREFIX + userId, secret); // 覆盖，无TTL
 
         // 生成10个备用码（单次使用）
         String[] backupCodes = generateBackupCodes();

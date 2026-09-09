@@ -286,7 +286,7 @@ class SecondhandServiceP0EnhancementTest extends MybatisPlusTestBase {
         when(mapper.selectById("i1")).thenReturn(arbitrated);
         when(mapper.update(isNull(), any())).thenReturn(1);
         when(payment.refundWithOrderNum(BigDecimal.ONE, "pay", true)).thenReturn(1);
-        service.adminForceRefund("i1");
+        service.adminForceRefund("i1", "admin001");
         verify(payment).refundWithOrderNum(BigDecimal.ONE, "pay", true);
 
         // V3-R1-2配套: 渠道退款未受理(返回0=金额与实付不一致/无可退余额) —
@@ -294,7 +294,7 @@ class SecondhandServiceP0EnhancementTest extends MybatisPlusTestBase {
         reset(payment);
         when(payment.refundWithOrderNum(BigDecimal.ONE, "pay", true)).thenReturn(0);
         when(mapper.update(isNull(), any())).thenReturn(1);
-        assertThrows(BusinessException.class, () -> service.adminForceRefund("i1"));
+        assertThrows(BusinessException.class, () -> service.adminForceRefund("i1", "admin001"));
         verify(payment, never()).refundWithOrderNum(any(BigDecimal.class), anyString());
     }
 
@@ -306,14 +306,14 @@ class SecondhandServiceP0EnhancementTest extends MybatisPlusTestBase {
                 .setOrderCost(BigDecimal.ONE).setStateBeforeRefund(0);
         when(mapper.selectById("i2")).thenReturn(noPayNumber);
 
-        BusinessException ex = assertThrows(BusinessException.class, () -> service.adminForceRefund("i2"));
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.adminForceRefund("i2", "admin001"));
         assertTrue(ex.getMessage().contains("无支付单号"));
         assertTrue(ex.getMessage().contains("人工核对"));
 
         // 托管中(0) 同样拒绝
         Secondhand escrowZero = new Secondhand().setId("i3").setEscrowState(0).setOrderCost(BigDecimal.ONE);
         when(mapper.selectById("i3")).thenReturn(escrowZero);
-        assertThrows(BusinessException.class, () -> service.adminForceRefund("i3"));
+        assertThrows(BusinessException.class, () -> service.adminForceRefund("i3", "admin001"));
 
         // 不落任何状态写入、不发起渠道退款
         verify(mapper, never()).update(isNull(), any());

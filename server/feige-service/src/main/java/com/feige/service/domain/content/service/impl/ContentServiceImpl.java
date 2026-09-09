@@ -683,16 +683,12 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
                     if (esResults.size() < pageSize) {
                         resultPage.setTotal((long) (page - 1) * pageSize + esResults.size());
                     } else {
-                        // 结果数等于 pageSize，可能有更多页，用 MySQL 查准确 total
-                        LambdaQueryWrapper<Content> totalWrapper = new LambdaQueryWrapper<Content>()
-                                .eq(Content::getContentState, ContentState.NORMAL.getCode())
-                                .eq(Content::getSchoolId, schoolId)
-                                .and(w -> w.like(Content::getTitle, keyword)
-                                        .or().like(Content::getContentText, keyword));
-                        // BUG-3: total 统计同样按可见范围过滤，与结果集口径一致
-                        applyVisibilityFilter(totalWrapper, viewerId);
-                        long total = count(totalWrapper);
-                        resultPage.setTotal(total);
+                        // 性能审计 A-P1-3/第6项: ES 命中整页时不再回退 MySQL LIKE count
+                        // （title+contentText TEXT 大列全表扫描，代价高于搜索本身）。
+                        // EsSearchService 接口只返回 List 无 total，改为可估计 total:
+                        // (page-1)*pageSize + 本页条数 + 1，语义为"至少还有下一页"；
+                        // 若实际无更多页，下一页返回空由前端 hasMore 自然终止。
+                        resultPage.setTotal((long) (page - 1) * pageSize + esResults.size() + 1);
                     }
                     log.debug("ES搜索成功: keyword={}, results={}", keyword, esResults.size());
                     businessMetrics.incrementContentSearch("es");
@@ -727,7 +723,38 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
         }
 
         wrapper.orderByDesc(Content::getCreateTime);
-        return page(new Page<>(page, pageSize), wrapper);
+        // 性能审计 A-P1-3/第6项: LIKE 降级的 total COUNT 需扫 contentText TEXT 大列且
+        // 前缀通配必全表扫 — total 缓存 60s；命中时 Page searchCount=false 只取记录不发 COUNT
+        String totalKey = searchTotalCacheKey(schoolId, viewerId, contentType, keyword);
+        try {
+            String cachedTotal = redisTemplate.opsForValue().get(totalKey);
+            if (StringUtils.hasText(cachedTotal)) {
+                Page<Content> cachedResult = page(new Page<>(page, pageSize, false), wrapper);
+                cachedResult.setTotal(Long.parseLong(cachedTotal));
+                return cachedResult;
+            }
+        } catch (Exception e) {
+            log.warn("读取搜索total缓存失败: {}", e.getMessage());
+        }
+        Page<Content> resultPage = page(new Page<>(page, pageSize), wrapper);
+        try {
+            redisTemplate.opsForValue().set(totalKey, String.valueOf(resultPage.getTotal()),
+                    java.time.Duration.ofSeconds(60));
+        } catch (Exception e) {
+            log.warn("写入搜索total缓存失败: {}", e.getMessage());
+        }
+        return resultPage;
+    }
+
+    /**
+     * 搜索 total 缓存键（性能审计 A-P1-3/第6项）。
+     * 维度: schoolId + viewer（可见范围口径）+ contentType + keyword 摘要；TTL 60s 由调用方设置。
+     */
+    private String searchTotalCacheKey(int schoolId, String viewerId, int contentType, String keyword) {
+        String viewer = StringUtils.hasText(viewerId) ? viewerId : "anon";
+        String kwDigest = org.springframework.util.DigestUtils.md5DigestAsHex(
+                (keyword == null ? "" : keyword).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return "search:content:total:" + schoolId + ":" + viewer + ":" + contentType + ":" + kwDigest;
     }
 
     @Override

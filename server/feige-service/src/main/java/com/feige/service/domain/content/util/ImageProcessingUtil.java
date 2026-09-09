@@ -26,6 +26,13 @@ public final class ImageProcessingUtil {
     private static final String WATERMARK = "肥哥校园";
 
     /**
+     * D-3修复: 像素炸弹防护上限 — 解码前通过 ImageReader 预读宽高，
+     * 超过 6400 万像素（≈8000x8000）直接拒绝，防止 ImageIO.read 分配超大位图打爆堆。
+     * 当前链路虽为服务端死代码（仅测试引用），但一旦接入必须先过此防线。
+     */
+    private static final long MAX_PIXELS = 64_000_000L;
+
+    /**
      * 压缩图片并添加水印
      * @param inputStream 原始图片输入流
      * @param maxWidth 目标最大宽度（像素），0表示使用默认值
@@ -33,7 +40,11 @@ public final class ImageProcessingUtil {
      * @return 压缩后的JPEG字节数组
      */
     public static byte[] compressAndWatermark(InputStream inputStream, int maxWidth, boolean addWatermark) throws Exception {
-        BufferedImage original = ImageIO.read(inputStream);
+        // D-3修复: 预检与解码使用两个独立流（ImageReader dispose 会 flush 共享流，复用会抛
+        // "pos < flushedPos"）；输入为内存字节，本工具本身就是内存内处理语义
+        byte[] source = inputStream.readAllBytes();
+        ensureWithinPixelLimit(new java.io.ByteArrayInputStream(source));
+        BufferedImage original = ImageIO.read(new java.io.ByteArrayInputStream(source));
         if (original == null) {
             throw new IllegalArgumentException("无法读取图片");
         }
@@ -69,6 +80,33 @@ public final class ImageProcessingUtil {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         ImageIO.write(compressed, "jpg", baos);
         return baos.toByteArray();
+    }
+
+    /**
+     * D-3修复: 预读图片宽高并校验像素总量上限（不整图解码）。
+     * 超限抛 IllegalArgumentException，调用方应转 400 而非 500。
+     */
+    private static void ensureWithinPixelLimit(java.io.InputStream source) throws Exception {
+        javax.imageio.stream.ImageInputStream imageStream = ImageIO.createImageInputStream(source);
+        if (imageStream == null) {
+            return; // 交给后续 ImageIO.read 抛"无法读取图片"
+        }
+        java.util.Iterator<javax.imageio.ImageReader> readers = ImageIO.getImageReaders(imageStream);
+        if (!readers.hasNext()) {
+            return; // 交给后续 ImageIO.read 抛"无法读取图片"
+        }
+        javax.imageio.ImageReader reader = readers.next();
+        try {
+            reader.setInput(imageStream);
+            int width = reader.getWidth(0);
+            int height = reader.getHeight(0);
+            if (width > 0 && height > 0 && (long) width * height > MAX_PIXELS) {
+                throw new IllegalArgumentException("图片分辨率超过限制: " + width + "x" + height);
+            }
+        } finally {
+            reader.dispose();
+            imageStream.close();
+        }
     }
 
     /**

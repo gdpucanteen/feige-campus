@@ -118,7 +118,12 @@ public class MybatisPlusConfig {
             }
         }));
         // 分页插件
-        interceptor.addInnerInterceptor(new PaginationInnerInterceptor());
+        // 性能审计 A-P1-2: 设置全局 pageSize 上限 — 仅 5/45 个控制器显式夹紧 pageSize，
+        // 公共端点（如首页 @PublicApi）pageSize 直通 DB，pageSize=100000 即可一次拉全表。
+        // maxLimit 由 PaginationInnerInterceptor 在 SQL 改写阶段强制截断（超限取 100）。
+        PaginationInnerInterceptor pagination = new PaginationInnerInterceptor();
+        pagination.setMaxLimit(100L);
+        interceptor.addInnerInterceptor(pagination);
         // 乐观锁插件（支持 @Version 防并发丢更新）
         interceptor.addInnerInterceptor(new OptimisticLockerInnerInterceptor());
         return interceptor;

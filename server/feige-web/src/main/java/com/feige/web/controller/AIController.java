@@ -231,9 +231,11 @@ public class AIController {
             return emitter;
         }
 
-        executor.execute(() -> {
+        // B2(可观测性审计)修复: SSE 转发为异步执行，wrap 透传当前请求 MDC（traceId/userId），
+        // 使 CozeServiceImpl 流式全程日志可按 traceId 追踪
+        executor.execute(com.feige.common.utils.MdcTaskDecorator.wrap(() -> {
             cozeService.chatStream(message, userId, hasSession ? sessionId : null, emitter);
-        });
+        }));
 
         return emitter;
     }

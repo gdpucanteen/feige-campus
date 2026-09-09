@@ -1,6 +1,6 @@
 # 数据库迁移说明
 
-> 适用版本：以当前工作树为准（2026-09-09 编写，2026-09-10 同步，Flyway 迁移为 **V1 ~ V37** + `V_sharding_001`）。本文所有表述均取自 `server/feige-web/src/main/resources/db/migration/` 下迁移脚本本体与 `application.yml` / `application-sharding.yml` / `ShardingFlywayConfig.java`，新增迁移后请同步更新本文清单。
+> 适用版本：以当前工作树为准（2026-09-09 编写，2026-09-10 同步，Flyway 迁移为 **V1 ~ V38** + `V_sharding_001`）。本文所有表述均取自 `server/feige-web/src/main/resources/db/migration/` 下迁移脚本本体与 `application.yml` / `application-sharding.yml` / `ShardingFlywayConfig.java`，新增迁移后请同步更新本文清单。
 >
 > 相关文档：[发布与回滚手册](./RELEASE-AND-ROLLBACK.md) · [已知问题与运维事项](./KNOWN-ISSUES-AND-OPS.md)
 
@@ -22,7 +22,7 @@
 
 ---
 
-## 2. V1 ~ V37 迁移清单
+## 2. V1 ~ V38 迁移清单
 
 "幂等模式"列含义：**静态** = 普通 DDL（依赖 `CREATE ... IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS`）；**动态** = 通过 `information_schema` 探测后用 `PREPARE/EXECUTE` 执行（可重复执行，详见第 3 节）。
 
@@ -46,12 +46,12 @@
 | V16 | 跑腿评价 + 二手担保 | 跑腿评价表、二手担保交易字段；同时解决早期双模块 V2 版本号冲突 | 静态 | （无 U16） |
 | V17 | 课程表补建 + school_id 回填 | `bbs_course_table` 补建表（V1 遗漏）+ school_id 回填 | 静态 | （无 U17） |
 | V18 | 盲盒下线 | `DROP` 盲盒相关表（功能整体下线） | 动态（幂等化 UPDATE） | （无 U18） |
-| V19 | 性能索引 | 高频查询复合索引（内容推荐排序等） | 静态 | （无 U19） |
+| V19 | 性能索引 | 高频查询复合索引（内容推荐排序等）。**2026-09-10 原地修复**：原使用 MySQL 8.4 不支持的 `ADD INDEX IF NOT EXISTS`，且引用不存在的 `bbs_chat.isRead`、`bbs_remind.receiverId/isRead`（实际列 userId/state）、`bbs_collect`（全库无此表）与 `bbs_like_record` 驼峰列名（实际 snake_case）——无效语句已删除，其余改写为动态幂等 | **动态**（2026-09-10 改写） | （无 U19） |
 | V20 | init 脚本对齐 | 补全 `docker/mysql/init` 中的表/列定义，使老库与 init 路径产物一致（G-7） | **动态** | （无 U20） |
 | V21 | 敏感词表 | 运营化管理敏感词库（分类/状态） | 静态 | （无 U21） |
 | V22 | 用户等级 + 勋章 | `bbs_user_level`/`bbs_badge`/`bbs_user_badge` | 静态 | （无 U22） |
 | V23 | 表情回应 + 已解决 + 话题 | `bbs_admire.reaction_type`、`bbs_content.isSolved`、`bbs_topic` 两表 | 静态 | （无 U23） |
-| V24 | P2/P3 性能索引 | 转发帖/排序等补充索引 | 静态 | （无 U24） |
+| V24 | P2/P3 性能索引 | 转发帖/排序等补充索引。**2026-09-10 原地修复**：`ADD INDEX IF NOT EXISTS` → 动态幂等（语义不变） | **动态**（2026-09-10 改写） | （无 U24） |
 | V25 | 统一排序规则 | 存储过程游标把全部 `utf8mb4_unicode_ci` 表转 `utf8mb4_0900_ai_ci`（ROBUST-09） | **动态（存储过程+PREPARE）** | （无 U25） |
 | V26 | 公告字段加宽 | `bbs_announcement.content` TEXT → MEDIUMTEXT | 静态 | （无 U26） |
 | V27 | 页面模板租户域 | `bbs_page_template` 补 `school_id` + 唯一键（存量记录保持全局 school_id=0） | **动态** | （无 U27） |
@@ -65,16 +65,17 @@
 | V35 | AI 会话持久化（pm-ai P0-1/P0-2） | `bbs_ai_chat_session`/`bbs_ai_chat_message` 新表（会话事实源 + 多轮上下文支撑，每会话消息上限 200 条由应用层截断最旧） | **动态**（CREATE TABLE IF NOT EXISTS + PREPARE/EXECUTE 索引兜底） | U35 |
 | V36 | 组局付费代收 + 二手发货单号（PM 报告 P1） | `bbs_second_hand_order` 幂等补 `delivery_no` VARCHAR(64)/`delivered_time` DATETIME 两列（卖家运单号与发货时间，随详情/订单接口透出）；**组局付费真代收无 DDL**——金额沿用 `bbs_party.price`，支付状态以 `bbs_pay_record(orderType='PARTY')` 为事实源（先支付后占名额，对齐 SIGNUP 模式，不引入占位报名行） | **动态**（探测列存在 + PREPARE/EXECUTE） | U36 |
 | V37 | 活动签到核销码（pm-social-errand P0-7，防提前自签） | `bbs_signupinfo` 幂等补 `verify_code` CHAR(6)（报名成功 SecureRandom 生成 6 位数字）与 `checked_in_time` DATETIME 两列 + `idx_signupinfo_activity_code(activityId, verify_code)` 核销查询索引；存量报名不批量回填，由服务层在"查询我的报名"时懒生成回写，未回写前保持原签到行为 | **动态**（探测列/索引存在 + PREPARE/EXECUTE） | U37 |
+| V38 | 性能审计索引补齐（dim-performance.md P0/B 表全量） | `bbs_remind`/`bbs_score_record` 基线快照建表（两表此前无任何迁移 DDL，C-8 灾备盲区）+ 12 条索引：子评论 `idx_comment_reply_state_time`、评论主列表 4 列 `idx_comment_content_main_time`（建后去重删除 V10 的 3 列旧索引）、私信 `idx_chat_user_chater_time`/`idx_chat_user_time`、通知 `idx_remind_user_state`/`idx_remind_user_time`、支付反查 `idx_errand_pay_number`、二手市场 `idx_secondhand_school_state_time`、跑腿大厅/发布/接单 3 条、对账扫描 `idx_pay_state_type_time`、报名 `idx_signupinfo_user_time`、`idx_user_nickName`、点赞对账 `idx_like_content_type`；配套 `PaymentServiceImpl.reconcileErrandFulfillment` 时间窗+分批改造 | **动态**（探测索引存在 + PREPARE/EXECUTE） | U38 |
 
-> 回滚脚本现状（`db/migration/rollback/`）：U1~U13、U28~U32、U34~U37 存在；**U14~U27、U33 缺失**（多为加列/加索引类，可按第 5 节的通用约定手工构造 DROP）。`check-migration-consistency.mjs` 只强制"最新版本"必须有回滚，因此当前能通过门禁；新增迁移时必须随附新 U 脚本。
+> 回滚脚本现状（`db/migration/rollback/`）：U1~U13、U28~U32、U34~U38 存在；**U14~U27、U33 缺失**（多为加列/加索引类，可按第 5 节的通用约定手工构造 DROP）。`check-migration-consistency.mjs` 只强制"最新版本"必须有回滚，因此当前能通过门禁；新增迁移时必须随附新 U 脚本。
 
 ---
 
-## 3. 动态 DDL 幂等模式（V18/V20/V25/V27/V28/V32/V33/V34/V35/V36/V37）
+## 3. 动态 DDL 幂等模式（V18/V20/V25/V27/V28/V32~V38；V3~V16/V19/V24/V29/V31 已于 2026-09-10 原地改写为该模式）
 
 ### 3.1 模式说明
 
-MySQL 的 `ALTER TABLE ADD COLUMN` 没有可移植的 `IF NOT EXISTS`（`ADD COLUMN IF NOT EXISTS` 仅部分版本/分支支持，V4/V13 等早期迁移使用了该语法，存在兼容边界——见 `docs/migration-localization-and-score-2026-09-03.md` 第三节）。因此近期迁移统一改用 **information_schema 探测 + PREPARE/EXECUTE**：
+MySQL 的 `ALTER TABLE ADD COLUMN` 没有可移植的 `IF NOT EXISTS`（`ADD COLUMN/INDEX IF NOT EXISTS` 为 MariaDB 语法，本项目部署的 MySQL 8.4 不支持；V3~V16/V19/V24/V29/V31 等早期迁移曾使用该语法，导致全新安装 Flyway 必失败——**2026-09-10 已全部原地改写为动态幂等，已有环境应用该改动需先 `flyway:repair` 重算 checksum**）。因此迁移统一使用 **information_schema 探测 + PREPARE/EXECUTE**：
 
 ```sql
 -- V32/V33/V34/V36/V37 标准写法
@@ -118,7 +119,7 @@ Compose 部署时，MySQL 容器首次初始化（数据卷为空）会执行 `d
 | `06_topic_tags_migration.sql` | `bbs_content.topicTags` 列（幂等） | 与实体字段对齐 |
 | `07_mysql_monitor_user.sh` | 创建监控账号 `feige_monitor`（密码来自 `MYSQL_MONITOR_PASSWORD` env 注入；原硬编码弱口令 SQL 已删除） | 与 Flyway 无关，监控栈前置 |
 
-**新库走哪条路**：Compose 部署 = init（建用户/分库/种子）→ Flyway V1~V37（权威 schema，`bbs_feige` 主库）；已有库升级 = 仅 Flyway 增量。**判断依据**：`flyway_schema_history` 是否存在及版本号。init 脚本只在 MySQL 数据卷首建时执行一次，重复 `docker compose up` 不会重跑。
+**新库走哪条路**：Compose 部署 = init（建用户/分库/种子）→ Flyway V1~V38（权威 schema，`bbs_feige` 主库）；已有库升级 = 仅 Flyway 增量。**判断依据**：`flyway_schema_history` 是否存在及版本号。init 脚本只在 MySQL 数据卷首建时执行一次，重复 `docker compose up` 不会重跑。
 
 **注意**：init 与 Flyway 曾长期漂移（V20 即为对齐两者而生）。新增表/列时以 Flyway 迁移为唯一权威，仅在"首启即需要"（用户、分库、种子数据）时才动 init 脚本，且必须幂等。
 
@@ -130,7 +131,7 @@ Compose 部署时，MySQL 容器首次初始化（数据卷为空）会执行 `d
 2. 只有当旧版本应用**无法兼容**新结构时才执行 U 脚本；加列/加索引类迁移通常无需回滚数据库。
 3. 执行 U 脚本前：备份相关表（`docker/backup.sh` 或 `mysqldump`）、停止写入（蓝绿两侧都停或进入维护页）。
 4. 执行后核对：`flyway_schema_history` 不需要手工改动（Flyway 不会因结构回退而报错，但下次启动若 V 脚本非幂等会失败——因此 V 脚本必须保持幂等，这也是"数据库历史不可变、只新增迁移"约定的原因）。
-5. 回滚演练纳入上线检查：空库 `V1→V37` 全量 dry-run + 最新 U 脚本在测试库演练一次。
+5. 回滚演练纳入上线检查：空库 `V1→V38` 全量 dry-run + 最新 U 脚本在测试库演练一次。
 
 ---
 
@@ -173,3 +174,4 @@ Compose 部署时，MySQL 容器首次初始化（数据卷为空）会执行 `d
 | 2026-09-09 | 首版：V1~V34 清单、动态 DDL 模式、init/Flyway 双路径、sharding 四步收编 |
 | 2026-09-09 | 补 V35：AI 会话持久化两表 `bbs_ai_chat_session`/`bbs_ai_chat_message`（commit 20ce366，pm-ai P0-1/P0-2），U35 回滚随附；§3 动态模式清单同步 |
 | 2026-09-10 | 补 V36（commit 08313ff，PM 报告 P1）：二手发货单号两列 + 组局付费真代收（无 DDL，`bbs_pay_record` 为支付事实源）；补 V37：活动核销码两列 + 按码核销索引（pm-social-errand P0-7）；U36/U37 回滚随附；回滚脚本现状与 §3 动态模式清单同步 |
+| 2026-09-10 | **性能审计修复（dim-performance.md P0）**：① V3/V4/V5/V7/V8/V9/V10/V11/V13/V14/V16/V19/V24/V29/V31 原地改写为 information_schema+PREPARE 动态幂等（原 MariaDB 专属 `ADD COLUMN/INDEX IF NOT EXISTS` 语法在 MySQL 8.4 全新安装必失败）；V19 删除引用不存在列/表的 4 条语句（`bbs_chat.isRead`/`bbs_remind`/`bbs_collect`/`bbs_like_record` 驼峰列），并与 V10 同列索引去重；V3 回填 UPDATE 修正为真实驼峰列名。**已有环境应用需先 `flyway:repair` 重算 checksum**。② 新增 V38：`bbs_remind`/`bbs_score_record` 基线快照建表（C-8 盲区）+ B 表 12 条索引（子评论/评论列表/私信/通知未读/支付反查/二手与跑腿排序/对账扫描/报名反查/昵称/点赞对账），U38 回滚随附；`check-migration-consistency.mjs` 的 V31 断言同步适配动态写法 |

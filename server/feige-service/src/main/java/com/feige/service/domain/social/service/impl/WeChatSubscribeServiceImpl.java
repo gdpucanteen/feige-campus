@@ -280,10 +280,13 @@ public class WeChatSubscribeServiceImpl implements WeChatSubscribeService {
                 log.info("微信access_token获取成功");
                 return token;
             }
-            log.error("获取微信access_token失败: {}", response);
+            // A4(可观测性审计)修复: 全量响应可能含 access_token，只输出 errcode/errmsg 摘要
+            log.error("获取微信access_token失败: errcode={}, errmsg={}",
+                    response != null ? response.get("errcode") : "empty-response",
+                    response != null ? response.get("errmsg") : null);
             return null;
         } catch (Exception e) {
-            log.error("获取微信access_token异常: {}", e.getMessage());
+            log.error("获取微信access_token异常: {}", e.getMessage(), e);
             return null;
         }
     }

@@ -93,12 +93,14 @@ public class WeChatContentModerationService {
                     log.info("微信access_token获取成功，有效期{}秒", expiresIn);
                     return cachedAccessToken;
                 } else {
-                    log.error("获取微信access_token失败: {}", body);
+                    // A3(可观测性审计)修复: 失败分支严禁打印全量响应体（可能含 access_token），只输出 errcode/errmsg
+                    log.error("获取微信access_token失败: errcode={}, errmsg={}",
+                            json.path("errcode").asInt(), json.path("errmsg").asText());
                     return null;
                 }
             }
         } catch (Exception e) {
-            log.error("获取微信access_token异常: {}", e.getMessage());
+            log.error("获取微信access_token异常: {}", e.getMessage(), e);
             return null;
         }
     }
@@ -171,7 +173,7 @@ public class WeChatContentModerationService {
             }
         } catch (Exception e) {
             // 修复 S2: 异常时Fail-Closed
-            log.error("文本审核异常: {}", e.getMessage());
+            log.error("文本审核异常: {}", e.getMessage(), e);
             return new ModerationResult(false, "内容审核服务异常，请稍后重试", null);
         }
     }
@@ -223,7 +225,7 @@ public class WeChatContentModerationService {
                 return null;
             }
         } catch (Exception e) {
-            log.error("图片异步审核提交异常: {}", e.getMessage());
+            log.error("图片异步审核提交异常: {}", e.getMessage(), e);
             return null;
         }
     }

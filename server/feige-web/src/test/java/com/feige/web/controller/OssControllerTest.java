@@ -35,6 +35,19 @@ class OssControllerTest {
     @Mock
     private OSS ossClient;
 
+    // D-4修复: 每日配额依赖
+    @Mock
+    private org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
+    @Mock
+    private org.springframework.data.redis.core.ValueOperations<String, String> valueOps;
+
+    @BeforeEach
+    void setUpQuotaDefaults() {
+        // 默认放行（未超配额）
+        lenient().when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        lenient().when(valueOps.increment(anyString())).thenReturn(1L);
+    }
+
     @Test
     @DisplayName("正常场景 - 上传图片成功(JPG)")
     void testUploadImage_jpg_success() throws IOException {
@@ -44,7 +57,7 @@ class OssControllerTest {
         when(ossConfig.getOssClient()).thenReturn(ossClient);
         when(ossConfig.getBucketName()).thenReturn("test-bucket");
         when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/image.jpg");
-        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
 
         CommonResult<String> result = ossController.uploadImage(file, null, request);
 
@@ -131,7 +144,7 @@ class OssControllerTest {
         when(ossConfig.getOssClient()).thenReturn(ossClient);
         when(ossConfig.getBucketName()).thenReturn("test-bucket");
         when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/video.mp4");
-        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
 
         CommonResult<String> result = ossController.uploadVideo(file, null, request);
 
@@ -217,7 +230,7 @@ class OssControllerTest {
         when(ossConfig.getOssClient()).thenReturn(ossClient);
         when(ossConfig.getBucketName()).thenReturn("test-bucket");
         when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/image.png");
-        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
 
         CommonResult<String> result = ossController.uploadImage(file, null, request);
 
@@ -233,7 +246,7 @@ class OssControllerTest {
         when(ossConfig.getOssClient()).thenReturn(ossClient);
         when(ossConfig.getBucketName()).thenReturn("test-bucket");
         when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/image.gif");
-        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
 
         CommonResult<String> result = ossController.uploadImage(file, null, request);
 
@@ -249,7 +262,7 @@ class OssControllerTest {
         when(ossConfig.getOssClient()).thenReturn(ossClient);
         when(ossConfig.getBucketName()).thenReturn("test-bucket");
         when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/image.gif");
-        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
 
         CommonResult<String> result = ossController.uploadImage(file, null, request);
 
@@ -265,7 +278,7 @@ class OssControllerTest {
         when(ossConfig.getOssClient()).thenReturn(ossClient);
         when(ossConfig.getBucketName()).thenReturn("test-bucket");
         when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/image.bmp");
-        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
 
         CommonResult<String> result = ossController.uploadImage(file, null, request);
 
@@ -273,19 +286,33 @@ class OssControllerTest {
     }
 
     @Test
-    @DisplayName("正常场景 - 上传WebP图片成功")
+    @DisplayName("正常场景 - 上传WebP图片成功(RIFF+WEBP子标识)")
     void testUploadImage_webp_success() throws IOException {
         when(ossConfig.getMaxImageSize()).thenReturn(5);
-        byte[] webpBytes = new byte[]{0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00};
+        // D-1修复: WebP 需要 RIFF + offset8 "WEBP" 完整12字节头
+        byte[] webpBytes = new byte[]{0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50};
         MockMultipartFile file = new MockMultipartFile("file", "test.webp", "image/webp", webpBytes);
         when(ossConfig.getOssClient()).thenReturn(ossClient);
         when(ossConfig.getBucketName()).thenReturn("test-bucket");
         when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/image.webp");
-        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
 
         CommonResult<String> result = ossController.uploadImage(file, null, request);
 
         assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("D-1修复 - 仅RIFF头无WEBP子标识的伪WebP被拒绝")
+    void testUploadImage_fakeWebp_rejected() {
+        when(ossConfig.getMaxImageSize()).thenReturn(5);
+        // 伪造: 仅 RIFF 头，offset8 缺 "WEBP"（旧校验会放行的"错位通过"样本）
+        byte[] fakeWebp = new byte[]{0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x41, 0x56, 0x49, 0x20};
+        MockMultipartFile file = new MockMultipartFile("file", "test.webp", "image/webp", fakeWebp);
+
+        CommonResult<String> result = ossController.uploadImage(file, null, request);
+
+        assertEquals(60002, result.getCode());
     }
 
     @Test
@@ -297,7 +324,7 @@ class OssControllerTest {
         when(ossConfig.getOssClient()).thenReturn(ossClient);
         when(ossConfig.getBucketName()).thenReturn("test-bucket");
         when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/image.jpg");
-        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
 
         CommonResult<String> result = ossController.uploadImage(file, "avatar", request);
 
@@ -313,7 +340,7 @@ class OssControllerTest {
         when(ossConfig.getOssClient()).thenReturn(ossClient);
         when(ossConfig.getBucketName()).thenReturn("test-bucket");
         when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/image.jpg");
-        doThrow(new RuntimeException("OSS不可用")).when(ossClient).putObject(any(), any(), any(InputStream.class));
+        doThrow(new RuntimeException("OSS不可用")).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
 
         CommonResult<String> result = ossController.uploadImage(file, null, request);
 
@@ -348,7 +375,7 @@ class OssControllerTest {
         when(ossConfig.getOssClient()).thenReturn(ossClient);
         when(ossConfig.getBucketName()).thenReturn("test-bucket");
         when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/video.mp4");
-        doThrow(new RuntimeException("OSS不可用")).when(ossClient).putObject(any(), any(), any(InputStream.class));
+        doThrow(new RuntimeException("OSS不可用")).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
 
         CommonResult<String> result = ossController.uploadVideo(file, null, request);
 
@@ -364,7 +391,7 @@ class OssControllerTest {
         when(ossConfig.getOssClient()).thenReturn(ossClient);
         when(ossConfig.getBucketName()).thenReturn("test-bucket");
         when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/image.jpg");
-        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
 
         CommonResult<String> result = ossController.uploadImage(file, null, request);
 
@@ -380,7 +407,7 @@ class OssControllerTest {
         when(ossConfig.getOssClient()).thenReturn(ossClient);
         when(ossConfig.getBucketName()).thenReturn("test-bucket");
         when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/video.mp4");
-        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
 
         CommonResult<String> result = ossController.uploadVideo(file, null, request);
 
@@ -412,15 +439,16 @@ class OssControllerTest {
     }
 
     @Test
-    @DisplayName("正常场景 - 上传AVI视频成功")
+    @DisplayName("正常场景 - 上传AVI视频成功(RIFF+AVI子标识)")
     void testUploadVideo_avi_success() throws IOException {
         when(ossConfig.getMaxVideoSize()).thenReturn(100);
-        byte[] aviBytes = new byte[]{0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00};
+        // D-1修复: AVI 需要 RIFF + offset8 "AVI " 完整12字节头
+        byte[] aviBytes = new byte[]{0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x41, 0x56, 0x49, 0x20};
         MockMultipartFile file = new MockMultipartFile("file", "test.avi", "video/x-msvideo", aviBytes);
         when(ossConfig.getOssClient()).thenReturn(ossClient);
         when(ossConfig.getBucketName()).thenReturn("test-bucket");
         when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/video.avi");
-        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
 
         CommonResult<String> result = ossController.uploadVideo(file, null, request);
 
@@ -436,7 +464,7 @@ class OssControllerTest {
         when(ossConfig.getOssClient()).thenReturn(ossClient);
         when(ossConfig.getBucketName()).thenReturn("test-bucket");
         when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/video.flv");
-        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
 
         CommonResult<String> result = ossController.uploadVideo(file, null, request);
 
@@ -452,7 +480,7 @@ class OssControllerTest {
         when(ossConfig.getOssClient()).thenReturn(ossClient);
         when(ossConfig.getBucketName()).thenReturn("test-bucket");
         when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/video.mkv");
-        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
 
         CommonResult<String> result = ossController.uploadVideo(file, null, request);
 
@@ -468,7 +496,7 @@ class OssControllerTest {
         when(ossConfig.getOssClient()).thenReturn(ossClient);
         when(ossConfig.getBucketName()).thenReturn("test-bucket");
         when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/video.wmv");
-        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
 
         CommonResult<String> result = ossController.uploadVideo(file, null, request);
 
@@ -484,7 +512,7 @@ class OssControllerTest {
         when(ossConfig.getOssClient()).thenReturn(ossClient);
         when(ossConfig.getBucketName()).thenReturn("test-bucket");
         when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/video.mov");
-        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
 
         CommonResult<String> result = ossController.uploadVideo(file, null, request);
 
@@ -516,7 +544,7 @@ class OssControllerTest {
         when(ossConfig.getOssClient()).thenReturn(ossClient);
         when(ossConfig.getBucketName()).thenReturn("test-bucket");
         when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/image.jpg");
-        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
 
         CommonResult<String> result = ossController.uploadImage(file, null, request);
 
@@ -546,7 +574,7 @@ class OssControllerTest {
         when(ossConfig.getOssClient()).thenReturn(ossClient);
         when(ossConfig.getBucketName()).thenReturn("test-bucket");
         when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/video.mp4");
-        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
 
         CommonResult<String> result = ossController.uploadVideo(file, null, request);
 
@@ -629,7 +657,7 @@ class OssControllerTest {
         when(ossConfig.getOssClient()).thenReturn(ossClient);
         when(ossConfig.getBucketName()).thenReturn("test-bucket");
         when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/video.mp4");
-        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
 
         CommonResult<String> result = ossController.uploadVideo(file, "videos", request);
 
@@ -645,7 +673,7 @@ class OssControllerTest {
         when(ossConfig.getOssClient()).thenReturn(ossClient);
         when(ossConfig.getBucketName()).thenReturn("test-bucket");
         when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/image.jpeg");
-        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
 
         CommonResult<String> result = ossController.uploadImage(file, null, request);
 
@@ -661,7 +689,7 @@ class OssControllerTest {
         when(ossConfig.getOssClient()).thenReturn(ossClient);
         when(ossConfig.getBucketName()).thenReturn("test-bucket");
         when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/video.mp4");
-        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class));
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
 
         CommonResult<String> result = ossController.uploadVideo(file, null, request);
 
@@ -824,5 +852,65 @@ class OssControllerTest {
                 new Object[]{file});
         assertNotNull(result);
         assertEquals(8, result.length);
+    }
+
+    // ==================== D-4修复: 每日上传配额 ====================
+
+    @Test
+    @DisplayName("D-4修复 - 图片超每日配额被拒绝(4xx)")
+    void testUploadImage_dailyQuotaExceeded() {
+        when(ossConfig.getMaxImageSize()).thenReturn(5);
+        when(valueOps.increment(anyString())).thenReturn(201L); // 超过 DAILY_IMAGE_QUOTA=200
+        byte[] jpgBytes = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+        MockMultipartFile file = new MockMultipartFile("file", "test.jpg", "image/jpeg", jpgBytes);
+        when(request.getAttribute("userId")).thenReturn("u1");
+
+        CommonResult<String> result = ossController.uploadImage(file, null, request);
+
+        assertEquals(400, result.getCode());
+        verify(ossClient, never()).putObject(any(), any(), any(InputStream.class),
+                any(com.aliyun.oss.model.ObjectMetadata.class));
+    }
+
+    @Test
+    @DisplayName("D-4修复 - Redis配额检查异常时放行(fail-open)")
+    void testUploadImage_quotaRedisFailure_failOpen() throws IOException {
+        when(ossConfig.getMaxImageSize()).thenReturn(5);
+        when(valueOps.increment(anyString())).thenThrow(new RuntimeException("redis down"));
+        byte[] jpgBytes = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+        MockMultipartFile file = new MockMultipartFile("file", "test.jpg", "image/jpeg", jpgBytes);
+        when(request.getAttribute("userId")).thenReturn("u1");
+        when(ossConfig.getOssClient()).thenReturn(ossClient);
+        when(ossConfig.getBucketName()).thenReturn("test-bucket");
+        when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/image.jpg");
+        doReturn(null).when(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
+
+        CommonResult<String> result = ossController.uploadImage(file, null, request);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("D-2修复 - 视频上传携带Content-Disposition=attachment元数据")
+    void testUploadVideo_setsAttachmentMetadata() throws IOException {
+        when(ossConfig.getMaxVideoSize()).thenReturn(100);
+        byte[] mp4Bytes = new byte[]{0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x00, 0x00, 0x00, 0x00};
+        MockMultipartFile file = new MockMultipartFile("file", "test.mp4", "video/mp4", mp4Bytes);
+        when(request.getAttribute("userId")).thenReturn("u1");
+        when(ossConfig.getOssClient()).thenReturn(ossClient);
+        when(ossConfig.getBucketName()).thenReturn("test-bucket");
+        when(ossConfig.getPublicUrl(any())).thenReturn("http://cdn.test.com/video.mp4");
+        com.aliyun.oss.model.ObjectMetadata[] captured = new com.aliyun.oss.model.ObjectMetadata[1];
+        doAnswer(inv -> {
+            captured[0] = inv.getArgument(3);
+            return null;
+        }).when(ossClient).putObject(any(), any(), any(InputStream.class),
+                any(com.aliyun.oss.model.ObjectMetadata.class));
+
+        ossController.uploadVideo(file, null, request);
+
+        assertNotNull(captured[0]);
+        assertEquals("video/mp4", captured[0].getContentType());
+        assertTrue(captured[0].getContentDisposition().startsWith("attachment"));
     }
 }

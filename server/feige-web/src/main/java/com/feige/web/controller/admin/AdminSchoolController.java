@@ -73,15 +73,16 @@ public class AdminSchoolController {
             return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "学校名称不能为空");
         }
         // 安全修复: 保存前对 appSecret 加密（SchoolServiceImpl.save 已覆写加密逻辑）
-        // Only server-side fields may participate in an INSERT. The client must
-        // not be able to choose the primary key or audit timestamp.
-        school.setSchoolId(null);
-        school.setCreateTime(null);
-        schoolService.save(school);
+        // C表#20修复: 显式字段白名单 — 客户端仅能设置业务字段，
+        // 主键(schoolId)与审计时间(createTime)一律服务端管理
+        School toSave = whitelist(school);
+        schoolService.save(toSave);
         // 返回时脱敏
-        school.setAppSecret(maskAppSecret(school.getAppSecret()));
-        log.info("管理员创建学校: {}", school.getSchoolName());
-        return CommonResult.ok(school, "创建成功");
+        toSave.setAppSecret(maskAppSecret(toSave.getAppSecret()));
+        // E2-5修复: 学校增删必须可追溯 — 记录操作者+目标
+        log.info("管理员创建学校: {}, operator={}", toSave.getSchoolName(),
+                com.feige.common.security.SecurityUtils.getCurrentUserId());
+        return CommonResult.ok(toSave, "创建成功");
     }
 
     @Operation(summary = "更新学校信息")
@@ -92,13 +93,29 @@ public class AdminSchoolController {
         if (existing == null) {
             return CommonResult.fail(ErrorCode.NOT_FOUND, "学校不存在");
         }
-        school.setSchoolId(schoolId);
-        // The path owns identity; audit timestamps are managed by persistence.
-        school.setCreateTime(null);
-        // SchoolServiceImpl.updateById 已覆写加密逻辑
-        schoolService.updateById(school);
-        log.info("管理员更新学校: {} -> {}", schoolId, school.getSchoolName());
+        // C表#20修复: 显式字段白名单 — 路径拥有身份，主键/审计时间不可由客户端设定
+        School toUpdate = whitelist(school);
+        toUpdate.setSchoolId(schoolId);
+        schoolService.updateById(toUpdate);
+        // E2-5修复: 学校变更必须可追溯 — 记录操作者+目标
+        log.info("管理员更新学校: {} -> {}, operator={}", schoolId, school.getSchoolName(),
+                com.feige.common.security.SecurityUtils.getCurrentUserId());
         return CommonResult.ok(null, "更新成功");
+    }
+
+    /**
+     * C表#20修复: Mass Assignment 白名单拷贝 — 仅允许客户端设置以下业务字段:
+     * schoolName / appId / appSecret / schoolLogo / state；
+     * schoolId（主键）与 createTime（审计时间）不在拷贝范围内。
+     */
+    private static School whitelist(School input) {
+        School clean = new School();
+        clean.setSchoolName(input.getSchoolName());
+        clean.setAppId(input.getAppId());
+        clean.setAppSecret(input.getAppSecret());
+        clean.setSchoolLogo(input.getSchoolLogo());
+        clean.setState(input.getState());
+        return clean;
     }
 
     @Operation(summary = "删除学校")
@@ -110,7 +127,9 @@ public class AdminSchoolController {
             return CommonResult.fail(ErrorCode.NOT_FOUND, "学校不存在");
         }
         schoolService.removeById(schoolId);
-        log.info("管理员删除学校: {} ({})", schoolId, existing.getSchoolName());
+        // E2-5修复: 学校删除必须可追溯 — 记录操作者+目标
+        log.info("管理员删除学校: {} ({}), operator={}", schoolId, existing.getSchoolName(),
+                com.feige.common.security.SecurityUtils.getCurrentUserId());
         return CommonResult.ok(null, "删除成功");
     }
 

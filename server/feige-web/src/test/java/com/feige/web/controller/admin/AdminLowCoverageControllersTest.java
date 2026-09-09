@@ -159,8 +159,8 @@ class AdminLowCoverageControllersTest extends AdminTestBase {
         Page<Secondhand> page = new Page<>(1, 10);
         page.setRecords(List.of(new Secondhand().setId("i1"))).setTotal(1);
         when(secondhandService.page(any(Page.class), any())).thenReturn(page);
-        assertEquals(200, secondhandController.list(1, 10, 2, "book", "sell", 1).getCode());
-        assertEquals(200, secondhandController.list(1, 10, -1, "", "", null).getCode());
+        assertEquals(200, secondhandController.list(1, 10, null, 2, "book", "sell", 1).getCode());
+        assertEquals(200, secondhandController.list(1, 10, null, -1, "", "", null).getCode());
 
         when(secondhandService.getBaseMapper()).thenReturn(secondhandMapper);
         when(secondhandMapper.update(isNull(), any())).thenReturn(0, 1);
@@ -184,12 +184,13 @@ class AdminLowCoverageControllersTest extends AdminTestBase {
         assertEquals(2, dashboard.getData().get("escrowCount"));
         assertEquals(1L, dashboard.getData().get("totalDeals"));
 
-        assertEquals(200, secondhandController.arbitrationList(1, 10, 1).getCode());
-        doNothing().when(secondhandService).adminForceRelease("i1");
-        doNothing().when(secondhandService).adminForceRefund("i1");
+        assertEquals(200, secondhandController.arbitrationList(1, 10, null, 1).getCode());
+        // E2-1修复: Controller 透传 SecurityUtils 当前用户（单测无安全上下文 → null）
+        doNothing().when(secondhandService).adminForceRelease("i1", null);
+        doNothing().when(secondhandService).adminForceRefund("i1", null);
         assertEquals(200, secondhandController.forceRelease("i1").getCode());
         assertEquals(200, secondhandController.forceRefund("i1").getCode());
-        verify(secondhandService).adminForceRelease("i1");
-        verify(secondhandService).adminForceRefund("i1");
+        verify(secondhandService).adminForceRelease("i1", null);
+        verify(secondhandService).adminForceRefund("i1", null);
     }
 }

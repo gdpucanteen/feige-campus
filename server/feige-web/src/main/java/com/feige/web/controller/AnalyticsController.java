@@ -41,6 +41,8 @@ public class AnalyticsController {
     private static final int MAX_EVENT_LENGTH = 2048;
     // SEC-ANALYTICS-01修复: 限制批量事件最大数量
     private static final int MAX_EVENTS_PER_BATCH = 50;
+    // C表#18修复: 限制单条事件字段数量 — 任意 key 垃圾注入面收敛（超限整条跳过）
+    private static final int MAX_EVENT_KEYS = 32;
 
     @Operation(summary = "批量上报埋点事件")
     @PostMapping("/track")
@@ -58,6 +60,11 @@ public class AnalyticsController {
                 String timestamp = LocalDateTime.now().format(FORMATTER);
                 for (Object event : events) {
                     if (event instanceof Map<?, ?> eventMap) {
+                        // C表#18修复: 字段数超限直接跳过（垃圾数据注入面收敛）
+                        if (eventMap.size() > MAX_EVENT_KEYS) {
+                            log.warn("埋点事件字段数超限，跳过: keys={}", eventMap.size());
+                            continue;
+                        }
                         // SEC修复: 注入 userId 到事件中，便于按用户分析
                         Map<String, Object> eventPayload = new java.util.HashMap<>();
                         eventMap.forEach((key, value) -> eventPayload.put(String.valueOf(key), value));
@@ -89,6 +96,10 @@ public class AnalyticsController {
     public CommonResult<Void> trackSingle(@RequestBody Map<String, Object> event, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         try {
+            // C表#18修复: 字段数超限直接拒绝（垃圾数据注入面收敛）
+            if (event.size() > MAX_EVENT_KEYS) {
+                return CommonResult.fail(400, "单条事件字段数不能超过 " + MAX_EVENT_KEYS);
+            }
             // SEC修复: 注入 userId 到事件中，便于按用户分析
             Map<String, Object> eventPayload = new java.util.HashMap<>(event);
             eventPayload.put("userId", userId);

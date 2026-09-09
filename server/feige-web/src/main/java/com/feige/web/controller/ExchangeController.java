@@ -6,6 +6,7 @@ import com.feige.common.result.PageResult;
 import com.feige.service.domain.trade.entity.ExchangeItem;
 import com.feige.service.domain.trade.entity.ExchangeRecord;
 import com.feige.service.domain.trade.service.ExchangeService;
+import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -42,6 +43,8 @@ public class ExchangeController {
 
     @Operation(summary = "兑换商品")
     @PostMapping("/{itemId}/redeem")
+    // A2-4修复: 积分支出端点补限流（服务端有库存/上限校验，限流防高频刷积分扣减请求）
+    @RateLimit(key = "user", limit = RateLimit.MODERATE_LIMIT, window = RateLimit.MODERATE_WINDOW, name = "exchange-redeem")
     public CommonResult<ExchangeRecord> redeem(
             @PathVariable Long itemId,
             HttpServletRequest request) {

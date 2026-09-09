@@ -2,6 +2,7 @@ package com.feige.web.controller;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.feige.common.result.CommonResult;
+import com.feige.common.result.PageResult;
 import com.feige.common.security.SecurityUtils;
 import com.feige.service.domain.social.entity.ActivityOwner;
 import com.feige.service.domain.social.entity.SignUpActivity;
@@ -107,9 +108,34 @@ class ActivityControllerTest {
         page.setRecords(List.of(new ActivityOwner()));
         page.setTotal(1);
         when(activityOwnerService.pageOwners(1, 20, null, null)).thenReturn(page);
-        CommonResult<Page<ActivityOwner>> result = controller.getOwnerList(null, null, 1, 20);
+        CommonResult<PageResult<ActivityOwner>> result = controller.getOwnerList(null, null, 1, 20);
         assertEquals(200, result.getCode());
         assertEquals(1, result.getData().getTotal());
+        assertEquals(1, result.getData().getList().size());
+        assertFalse(result.getData().isHasMore());
+    }
+
+    @Test
+    @DisplayName("DIM-A2修复 - 分页响应为PageResult单契约，不再双写records/current/size重复键")
+    void testPagedResponse_pageResultShapeOnly() throws Exception {
+        Page<ActivityOwner> page = new Page<>(1, 20);
+        page.setRecords(List.of(new ActivityOwner()));
+        page.setTotal(1);
+        when(activityOwnerService.pageOwners(1, 20, null, null)).thenReturn(page);
+        CommonResult<PageResult<ActivityOwner>> result = controller.getOwnerList(null, null, 1, 20);
+
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        String json = mapper.writeValueAsString(result.getData());
+        // PageResult 单契约字段齐全
+        assertTrue(json.contains("\"list\""));
+        assertTrue(json.contains("\"total\""));
+        assertTrue(json.contains("\"page\""));
+        assertTrue(json.contains("\"pageSize\""));
+        assertTrue(json.contains("\"hasMore\""));
+        // CompatPage 双写键不再出现（payload 减半）
+        assertFalse(json.contains("\"records\""));
+        assertFalse(json.contains("\"current\""));
+        assertFalse(json.contains("\"pages\""));
     }
 
     @Test
@@ -228,9 +254,11 @@ class ActivityControllerTest {
         page.setRecords(List.of(new SignUpActivity()));
         page.setTotal(1);
         when(signUpService.getActivityList(null, -1, 0, -1, -1, 1, 20)).thenReturn(page);
-        CommonResult<Page<SignUpActivity>> result = controller.getActivityList(null, -1, -1, -1, -1, 1, 20);
+        CommonResult<PageResult<SignUpActivity>> result = controller.getActivityList(null, -1, -1, -1, -1, 1, 20);
         assertEquals(200, result.getCode());
         assertEquals(1, result.getData().getTotal());
+        assertEquals(1, result.getData().getList().size());
+        assertEquals(20, result.getData().getPageSize());
     }
 
     @Test
@@ -343,9 +371,12 @@ class ActivityControllerTest {
             infoPage.setTotal(1);
             when(signUpService.getSignUpList("act001", 1, 20)).thenReturn(infoPage);
             when(piiEncryptionService.maskPhone("13800138000")).thenReturn("138****8000");
-            CommonResult<?> result = controller.getParticipants("act001", 1, 20);
+            CommonResult<PageResult<ActivityController.SignUpInfoVO>> result = controller.getParticipants("act001", 1, 20);
             assertEquals(200, result.getCode());
             assertNotNull(result.getData());
+            // DIM-A2: PageResult 单契约 — 通过 list 解包，脱敏手机号透出
+            assertEquals(1, result.getData().getList().size());
+            assertEquals("138****8000", result.getData().getList().get(0).getMaskedPhone());
         }
     }
 
@@ -358,9 +389,10 @@ class ActivityControllerTest {
             page.setRecords(List.of(new SignUpActivity()));
             page.setTotal(1);
             when(signUpService.getMyActivities("user001", 1, 20)).thenReturn(page);
-            CommonResult<Page<SignUpActivity>> result = controller.getMyActivities(1, 20);
+            CommonResult<PageResult<SignUpActivity>> result = controller.getMyActivities(1, 20);
             assertEquals(200, result.getCode());
             assertEquals(1, result.getData().getTotal());
+            assertEquals(1, result.getData().getList().size());
         }
     }
 
@@ -405,9 +437,10 @@ class ActivityControllerTest {
             infoPage.setTotal(1);
             when(signUpService.getSignUpList("act001", 1, 20)).thenReturn(infoPage);
             when(piiEncryptionService.maskPhone("13800138000")).thenReturn("138****8000");
-            CommonResult<?> result = controller.getParticipants("act001", 1, 20);
+            CommonResult<PageResult<ActivityController.SignUpInfoVO>> result = controller.getParticipants("act001", 1, 20);
             assertEquals(200, result.getCode());
             assertNotNull(result.getData());
+            assertEquals(1, result.getData().getList().size());
         }
     }
 }

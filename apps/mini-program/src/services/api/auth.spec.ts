@@ -60,4 +60,10 @@ describe('Auth API', () => {
     })
   })
 
+  // E1修复: 登出接口接线 — 服务端吊销 token
+  it('logout 应发起 POST /v1/auth/logout', async () => {
+    await authApi.logout()
+    expect(requestMock).toHaveBeenCalledWith({ url: '/v1/auth/logout', method: 'POST' })
+  })
+
 })

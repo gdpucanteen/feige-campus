@@ -41,17 +41,20 @@ public class AdminSecondhandController {
     /**
      * 管理后台二手商品列表 — 全状态分页
      * status: -1=全部, 0=在售, 1=已预订, 2=已售, 3=已下架
+     * DIM-A1: pageSize 为标准分页参数名，size 为历史兼容别名，同时传入时 pageSize 优先
      */
     @Operation(summary = "二手商品列表(管理-全状态)")
     @GetMapping
     public CommonResult<PageResult<Secondhand>> list(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) Integer pageSize,
             @RequestParam(defaultValue = "-1") int status,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String orderKind,
             @RequestParam(required = false) Integer schoolId
     ) {
+        int effectiveSize = pageSize != null ? pageSize : size;
         LambdaQueryWrapper<Secondhand> wrapper = new LambdaQueryWrapper<>();
         // P0-9修复: 不硬编码 orderState=0，管理员可见所有状态
         if (status >= 0) {
@@ -67,7 +70,7 @@ public class AdminSecondhandController {
             wrapper.eq(Secondhand::getOrderKind, orderKind);
         }
         wrapper.orderByDesc(Secondhand::getCreateTime);
-        Page<Secondhand> p = secondhandService.page(new Page<>(page, size), wrapper);
+        Page<Secondhand> p = secondhandService.page(new Page<>(page, effectiveSize), wrapper);
         return CommonResult.ok(PageResult.from(p));
     }
 
@@ -216,29 +219,36 @@ public class AdminSecondhandController {
     public CommonResult<PageResult<Secondhand>> arbitrationList(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) Integer pageSize,
             @RequestParam(required = false) Integer schoolId
     ) {
+        // DIM-A1: pageSize 为标准分页参数名，size 为历史兼容别名，同时传入时 pageSize 优先
+        int effectiveSize = pageSize != null ? pageSize : size;
         LambdaQueryWrapper<Secondhand> wrapper = new LambdaQueryWrapper<>();
         wrapper.in(Secondhand::getEscrowState, 3, 4);
         if (schoolId != null && schoolId > 0) {
             wrapper.eq(Secondhand::getSchoolId, schoolId);
         }
         wrapper.orderByDesc(Secondhand::getAppealTime);
-        Page<Secondhand> p = secondhandService.page(new Page<>(page, size), wrapper);
+        Page<Secondhand> p = secondhandService.page(new Page<>(page, effectiveSize), wrapper);
         return CommonResult.ok(PageResult.from(p));
     }
 
     @Operation(summary = "P2: 强制放款给卖家")
     @PutMapping("/arbitration/{id}/release")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-secondhand-force-release")
     public CommonResult<Void> forceRelease(@PathVariable String id) {
-        secondhandService.adminForceRelease(id);
+        // E2-1修复: 资金级裁决透传操作者 — service 落 operator 定责日志
+        secondhandService.adminForceRelease(id, com.feige.common.security.SecurityUtils.getCurrentUserId());
         return CommonResult.ok(null, "已强制放款给卖家");
     }
 
     @Operation(summary = "P2: 强制退款给买家")
     @PutMapping("/arbitration/{id}/refund")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-secondhand-force-refund")
     public CommonResult<Void> forceRefund(@PathVariable String id) {
-        secondhandService.adminForceRefund(id);
+        // E2-1修复: 资金级裁决透传操作者 — service 落 operator 定责日志
+        secondhandService.adminForceRefund(id, com.feige.common.security.SecurityUtils.getCurrentUserId());
         return CommonResult.ok(null, "已强制退款给买家");
     }
 }

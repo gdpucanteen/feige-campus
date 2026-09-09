@@ -109,14 +109,15 @@ public class AdmireController {
 
     @Data
     public static class TipRequest {
-        @NotBlank(message = "appId不能为空")
+        // DIM-I18N: 高曝光打赏链路校验文案 messageKey 化（ValidationMessages bundle，四语言）
+        @NotBlank(message = "{admire.app_id.not_blank}")
         private String appId;
-        @NotBlank(message = "内容ID不能为空")
+        @NotBlank(message = "{admire.target_id.not_blank}")
         private String targetId;
-        @NotBlank(message = "作者ID不能为空")
+        @NotBlank(message = "{admire.author_id.not_blank}")
         private String authorId;
-        @NotNull(message = "打赏金额不能为空")
-        @DecimalMin(value = "0.01", message = "打赏金额必须大于0")
+        @NotNull(message = "{admire.amount.not_null}")
+        @DecimalMin(value = "0.01", message = "{admire.amount.decimal_min}")
         private BigDecimal amount;
     }
 }

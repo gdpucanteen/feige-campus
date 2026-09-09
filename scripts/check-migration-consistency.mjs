@@ -47,7 +47,10 @@ if (!fs.existsSync(migrationDir)) {
       }
     }
     for (const column of ['boy_user_id', 'girl_user_id', 'batch_num']) {
-      if (!sevenDayMigration.includes(`ADD COLUMN IF NOT EXISTS \`${column}\``)) {
+      // V38 前置修复历史语法: MySQL 8.4 不支持 `ADD COLUMN IF NOT EXISTS`（MariaDB 语法），
+      // V31 已原地改写为 information_schema 探测 + PREPARE/EXECUTE 幂等风格，
+      // 故此处匹配守卫内动态 SQL 的 `ADD COLUMN \`<col>\`` 形态
+      if (!sevenDayMigration.includes(`ADD COLUMN \`${column}\``)) {
         fail(`V31 does not add seven-day couple column ${column}`)
       }
     }

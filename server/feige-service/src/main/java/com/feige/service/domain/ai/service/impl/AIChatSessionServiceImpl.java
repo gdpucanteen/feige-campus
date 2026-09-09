@@ -158,8 +158,10 @@ public class AIChatSessionServiceImpl extends ServiceImpl<AIChatSessionMapper, A
     public void recordExchangeAsync(String sessionId, String userId, String userMessage,
                                     String assistantMessage, Integer tokens) {
         try {
-            persistExecutor.execute(() ->
-                    doRecordExchange(sessionId, userId, userMessage, assistantMessage, tokens));
+            // B2(可观测性审计)修复: 落库任务 wrap 透传当前请求 MDC（traceId/userId），
+            // 守护线程池日志可按 traceId 追踪；执行后恢复防止线程复用串号
+            persistExecutor.execute(com.feige.common.utils.MdcTaskDecorator.wrap(() ->
+                    doRecordExchange(sessionId, userId, userMessage, assistantMessage, tokens)));
         } catch (Exception e) {
             // 落库失败绝不影响聊天响应
             log.warn("AI会话落库任务提交失败: userId={}, sessionId={}, err={}", userId, sessionId, e.getMessage());

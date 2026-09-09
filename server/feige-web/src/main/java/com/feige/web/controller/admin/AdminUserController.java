@@ -64,10 +64,15 @@ public class AdminUserController {
                 .eq(User::getUserId, userId)
                 .set(User::getUserState, state)
                 .set(User::getUpdateTime, java.time.LocalDateTime.now()));
+        // E2-4修复: 封禁/解封必须可定责 — 记录操作者+目标+前后状态
+        log.info("管理员变更用户状态: targetUserId={}, prevState={}, newState={}, operator={}",
+                userId, user.getUserState(), state,
+                com.feige.common.security.SecurityUtils.getCurrentUserId());
         // 修复 Sec-M2: 封禁用户时吊销其JWT Token，防止被封者继续使用30分钟
         if (state == 2) {
             jwtBlacklistService.blacklistUser(userId);
-            log.info("用户已被封禁并吊销Token: userId={}", userId);
+            log.info("用户已被封禁并吊销Token: targetUserId={}, operator={}",
+                    userId, com.feige.common.security.SecurityUtils.getCurrentUserId());
         }
         return CommonResult.ok();
     }

@@ -271,15 +271,21 @@ public interface SecondhandService extends IService<Secondhand> {
      * P2: 管理员强制放款给卖家
      * 前提: escrowState in (0, 3, 4) — 托管中/退款申请中/纠纷中
      * 流程: escrowState → 1(已确认), 打款给卖家
+     *
+     * @param id         商品ID
+     * @param operatorId 操作管理员用户ID（资金定责审计日志用，E2-1修复）
      */
-    void adminForceRelease(String id);
+    void adminForceRelease(String id, String operatorId);
 
     /**
      * P2: 管理员强制退款给买家
      * 前提: escrowState in (0, 3, 4) — 托管中/退款申请中/纠纷中
      * 流程: 调用微信退款, escrowState → 2(已退款)
+     *
+     * @param id         商品ID
+     * @param operatorId 操作管理员用户ID（资金定责审计日志用，E2-1修复）
      */
-    void adminForceRefund(String id);
+    void adminForceRefund(String id, String operatorId);
 
     /**
      * 管理端真删除二手商品（软删 + 清理 ES 索引）

@@ -86,7 +86,8 @@ public class ClockInController {
     public CommonResult<ClockInActivity> getActivityDetail(@PathVariable String activityId) {
         ClockInActivity activity = clockInService.getActivityDetail(activityId);
         if (activity == null) {
-            return CommonResult.fail(com.feige.common.result.ErrorCode.NOT_FOUND, "鎵撳崱娲诲姩涓嶅瓨鍦?");
+            // DIM-B2修复: 原 GBK/UTF-8 mojibake 文案恢复为正确中文（与 deleteActivity 的 NOT_FOUND 文案对齐）
+            return CommonResult.fail(com.feige.common.result.ErrorCode.NOT_FOUND, "打卡活动不存在");
         }
         Long currentSchool = SecurityUtils.getCurrentSchoolId();
         if (currentSchool != null && activity.getSchoolId() != null && activity.getSchoolId().intValue() != currentSchool.intValue()) {

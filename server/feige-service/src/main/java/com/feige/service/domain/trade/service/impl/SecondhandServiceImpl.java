@@ -1433,7 +1433,10 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void adminForceRelease(String id) {
+    public void adminForceRelease(String id, String operatorId) {
+        // E2-1修复: 资金级裁决必须可定责 — 记录操作者+目标（缺省按 unknown 兜底，避免审计盲区）
+        String operator = StringUtils.hasText(operatorId) ? operatorId : "unknown";
+        log.info("管理员强制放款-开始: id={}, operator={}, operatorId={}", id, operator, operator);
         Secondhand item = getById(id);
         if (item == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "商品不存在");
@@ -1470,12 +1473,16 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         }
         // BUG-7修复: 交易完成(已售)从 ES 搜索结果移除
         deleteSecondhandQuietly(id);
-        log.info("管理员强制放款(含打款): id={}, admin=system", id);
+        log.info("管理员强制放款(含打款): id={}, buyerId={}, sellerId={}, amount={}, operator={}",
+                id, item.getApplicantId(), item.getPublisherId(), item.getOrderCost(), operator);
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void adminForceRefund(String id) {
+    public void adminForceRefund(String id, String operatorId) {
+        // E2-1修复: 资金级裁决必须可定责 — 记录操作者+目标（缺省按 unknown 兜底，避免审计盲区）
+        String operator = StringUtils.hasText(operatorId) ? operatorId : "unknown";
+        log.info("管理员强制退款-开始: id={}, operator={}, operatorId={}", id, operator, operator);
         Secondhand item = getById(id);
         if (item == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "商品不存在");
@@ -1524,7 +1531,8 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         }
         // BUG-7修复: 退款后若商品回到在售则重建索引，否则移除索引
         indexSecondhandQuietly(getById(id));
-        log.info("管理员强制退款: id={}, admin=system", id);
+        log.info("管理员强制退款(含渠道退款): id={}, buyerId={}, sellerId={}, amount={}, orderNum={}, operator={}",
+                id, item.getApplicantId(), item.getPublisherId(), item.getOrderCost(), item.getOrderPayNumber(), operator);
     }
 
     @Override

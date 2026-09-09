@@ -149,6 +149,7 @@ import { ref, computed } from 'vue'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import { useAuthStore } from '@/stores/auth'
+import { authApi } from '@/services/api/auth'
 import { userApi, contentApi, userLevelApi, walletApi, scoreApi, aiApi } from '@/services/api'
 import type { LevelInfo as UserLevelInfo, BadgeDetail, BadgeItem } from '@/services/api'
 import { useI18n } from 'vue-i18n'
@@ -368,7 +369,19 @@ const goLogin = () => Taro.navigateTo({ url: '/pages/login/index' })
 const handleLogout = () => {
   Taro.showModal({
     title: t('提示'), content: t('确定退出登录吗？'),
-    success: (res) => { if (res.confirm) { auth.logout(); Taro.showToast({ title: t('已退出'), icon: 'success' }) } },
+    success: (res) => {
+      if (res.confirm) {
+        // E1修复: 主动登出先通知服务端吊销 token（黑名单 access + 删 refresh），
+        // 必须在本地清 token 前发起；失败不阻塞本地登出
+        if (auth.isAuthenticated) {
+          authApi.logout().catch(() => {
+            console.warn('[Auth] 服务端登出失败，已保留本地登出')
+          })
+        }
+        auth.logout()
+        Taro.showToast({ title: t('已退出'), icon: 'success' })
+      }
+    },
   })
 }
 </script>

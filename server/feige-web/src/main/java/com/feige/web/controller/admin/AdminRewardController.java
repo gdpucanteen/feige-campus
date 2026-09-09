@@ -76,7 +76,8 @@ public class AdminRewardController {
             if (reward.getRewardState() != STATE_ACTIVE) {
                 return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "仅进行中的悬赏可审核");
             }
-            log.info("管理员审核通过悬赏: id={}", id);
+            log.info("管理员审核通过悬赏: id={}, operator={}", id,
+                    com.feige.common.security.SecurityUtils.getCurrentUserId());
             return CommonResult.ok(null, "审核通过");
         } else {
             // 审核拒绝: CAS原子更新，将进行中的悬赏设为已取消(3)
@@ -90,7 +91,8 @@ public class AdminRewardController {
             if (!success) {
                 return CommonResult.fail(ErrorCode.NOT_FOUND, "悬赏不存在或已不在进行中状态");
             }
-            log.info("管理员审核拒绝悬赏: id={}", id);
+            log.info("管理员审核拒绝悬赏(含取消): id={}, operator={}", id,
+                    com.feige.common.security.SecurityUtils.getCurrentUserId());
             return CommonResult.ok(null, "已拒绝并取消");
         }
     }
@@ -110,7 +112,8 @@ public class AdminRewardController {
         if (!success) {
             return CommonResult.fail(ErrorCode.NOT_FOUND, "悬赏不存在或已取消");
         }
-        log.info("管理员取消悬赏: id={}", id);
+        log.info("管理员取消悬赏: id={}, operator={}", id,
+                com.feige.common.security.SecurityUtils.getCurrentUserId());
         return CommonResult.ok(null, "已取消");
     }
 
@@ -137,7 +140,8 @@ public class AdminRewardController {
         if (!success) {
             return CommonResult.fail(ErrorCode.NOT_FOUND, "悬赏不存在或状态不允许删除");
         }
-        log.info("管理员删除悬赏: id={}", id);
+        log.info("管理员删除悬赏: id={}, operator={}", id,
+                com.feige.common.security.SecurityUtils.getCurrentUserId());
         return CommonResult.ok(null, "已删除");
     }
 }

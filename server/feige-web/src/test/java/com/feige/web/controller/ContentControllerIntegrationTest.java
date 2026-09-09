@@ -61,7 +61,11 @@ class ContentControllerIntegrationTest {
                         .param("page", "1")
                         .param("pageSize", "10")
                         .param("schoolId", "1"))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                // DIM-B3-6: 200 用例必须验响应体 — code=200 且 PageResult 分页契约（mock 空页 total=0）
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.total").value(0))
+                .andExpect(jsonPath("$.data.list").isEmpty());
     }
 
     @Test
@@ -76,7 +80,10 @@ class ContentControllerIntegrationTest {
     @DisplayName("获取学校列表-公开GET应成功")
     void testGetSchools() throws Exception {
         mockMvc.perform(get("/v1/content/schools"))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                // DIM-B3-6: 校验响应体契约（mock 返回空列表）
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data").isEmpty());
     }
 
     @Test
@@ -84,7 +91,10 @@ class ContentControllerIntegrationTest {
     void testGetPlates() throws Exception {
         mockMvc.perform(get("/v1/content/plates")
                         .param("schoolId", "1"))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                // DIM-B3-6: 校验响应体契约（mock 返回空列表）
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data").isEmpty());
     }
 
     @Test

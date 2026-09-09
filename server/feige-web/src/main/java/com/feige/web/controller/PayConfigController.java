@@ -103,7 +103,10 @@ public class PayConfigController {
         // 三次验证配置是否生效
         Map<String, Object> verifyResult = verifyWechatConfig(config);
 
-        log.info("微信支付配置已保存并刷新: mchId={}, verify={}", config.getMchId(), verifyResult.get("sdkReady"));
+        // E2-2修复: 支付渠道配置变更必须可追溯 — 记录操作者+目标（不落密钥明文）
+        log.info("微信支付配置已保存并刷新: mchId={}, verify={}, operator={}",
+                config.getMchId(), verifyResult.get("sdkReady"),
+                com.feige.common.security.SecurityUtils.getCurrentUserId());
 
         return CommonResult.ok(verifyResult);
     }
@@ -138,7 +141,9 @@ public class PayConfigController {
             config.setPrivateKeyContent(base64Content);
             payConfigService.saveConfig(config);
 
-            log.info("微信支付商户私钥已上传");
+            // E2-2修复: 商户私钥更换必须可追溯 — 记录操作者（不落私钥内容）
+            log.info("微信支付商户私钥已上传: operator={}",
+                    com.feige.common.security.SecurityUtils.getCurrentUserId());
 
             Map<String, Object> result = new HashMap<>();
             result.put("uploaded", true);
@@ -192,6 +197,10 @@ public class PayConfigController {
 
         // 刷新配置
         dynamicPayConfigManager.refresh();
+
+        // E2-2修复: 支付渠道配置变更必须可追溯 — 记录操作者+目标
+        log.info("随行付配置已保存并刷新: enabled={}, operator={}", config.getEnabled(),
+                com.feige.common.security.SecurityUtils.getCurrentUserId());
 
         Map<String, Object> result = new HashMap<>();
         result.put("saved", true);

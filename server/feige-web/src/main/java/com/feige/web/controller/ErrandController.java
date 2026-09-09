@@ -14,7 +14,10 @@ import com.feige.web.util.RequestAttributes;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.Objects;
 
 /**
  * 跑腿订单控制器 — 迁移自原始 ErrandOrderController
@@ -78,13 +81,69 @@ public class ErrandController {
                     com.feige.common.result.ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
         }
         var p = errandOrderService.pageErrandList(page, pageSize, schoolId, orderKind, sort, minCost, maxCost);
+        // F1(P1)修复: 大厅列表同样脱敏 — 非发布者查看时 orderContact 脱敏、orderPayNumber 置空，
+        // 防止接单大厅被脚本批量爬取他人联系方式/支付凭证号（与详情接口同一策略）
+        if (p.getRecords() != null) {
+            String viewerId = (String) request.getAttribute("userId");
+            p.getRecords().forEach(o -> maskSensitiveFields(o, viewerId));
+        }
         return CommonResult.ok(PageResult.from(p));
     }
 
-    @Operation(summary = "获取订单详情")
+    /**
+     * F1(P1)修复: 获取订单详情（归属语义说明）
+     * - orderContact（联系方式）: 仅发布者与已接单骑手可见原文；其他用户返回脱敏形式（如 138****1234）
+     * - orderPayNumber（支付凭证号）: 仅发布者与已接单骑手可见；其他用户恒为 null
+     * 归属判定: 发布者=publisherId，接单骑手=applicantId；二者之外一律脱敏。
+     */
+    @Operation(summary = "获取订单详情",
+            description = "联系方式(orderContact)仅发布者与已接单骑手可见原文，其他查看者收到脱敏形式(如 138****1234)；"
+                    + "支付凭证号(orderPayNumber)仅发布者与已接单骑手可见，其他查看者恒为空")
     @GetMapping("/{id}")
-    public CommonResult<ErrandOrder> detail(@PathVariable String id) {
-        return CommonResult.ok(errandOrderService.getErrandDetail(id));
+    @RateLimit(key = "user", limit = RateLimit.RELAXED_LIMIT, window = RateLimit.RELAXED_WINDOW, name = "errand-detail")
+    public CommonResult<ErrandOrder> detail(@PathVariable String id, HttpServletRequest request) {
+        ErrandOrder order = errandOrderService.getErrandDetail(id);
+        String viewerId = (String) request.getAttribute("userId");
+        maskSensitiveFields(order, viewerId);
+        return CommonResult.ok(order);
+    }
+
+    // ==================== F1(P1): 联系方式/支付凭证号脱敏 ====================
+
+    /**
+     * F1(P1)修复: 按查看者身份脱敏敏感字段 — 对齐二手交易 H-1 修复方案（交易双方之外不可见原文）。
+     * - 发布者(publisherId)与接单骑手(applicantId)本人可见 orderContact 原文与 orderPayNumber
+     * - 其他用户: orderContact 脱敏为 138****1234 形式（保留前3后4，中间****），orderPayNumber 置 null
+     *
+     * @param order    订单实体（原地脱敏）
+     * @param viewerId 当前登录用户ID（未登录/null 按陌生人处理）
+     */
+    static void maskSensitiveFields(ErrandOrder order, String viewerId) {
+        if (order == null) {
+            return;
+        }
+        boolean isPublisher = viewerId != null && Objects.equals(order.getPublisherId(), viewerId);
+        boolean isRider = viewerId != null && StringUtils.hasText(order.getApplicantId())
+                && Objects.equals(order.getApplicantId(), viewerId);
+        if (!isPublisher && !isRider) {
+            order.setOrderContact(maskContact(order.getOrderContact()));
+            order.setOrderPayNumber(null);
+        }
+    }
+
+    /**
+     * 联系方式脱敏 — 保留前3位与后4位，中间以****掩码（138****1234）；
+     * 过短内容（≤8位）仅保留首尾各1位；空值原样返回。
+     */
+    static String maskContact(String contact) {
+        if (contact == null || contact.isEmpty()) {
+            return contact;
+        }
+        int len = contact.length();
+        if (len <= 8) {
+            return contact.charAt(0) + "****" + contact.charAt(len - 1);
+        }
+        return contact.substring(0, 3) + "****" + contact.substring(len - 4);
     }
 
     @Operation(summary = "接单")

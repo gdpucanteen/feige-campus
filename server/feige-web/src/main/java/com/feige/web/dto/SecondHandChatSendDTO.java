@@ -1,5 +1,7 @@
 package com.feige.web.dto;
 
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
@@ -48,11 +50,15 @@ public class SecondHandChatSendDTO implements Serializable {
 
     /**
      * P2: 出价金额（messageType=2 时必填）
+     * C表#1修复: 出价必须大于0且金额格式受控 — 此前可传负数/0/超长小数
      */
+    @DecimalMin(value = "0.01", message = "出价金额必须大于0")
+    @Digits(integer = 8, fraction = 2, message = "出价金额格式不合法(整数最多8位,小数最多2位)")
     private java.math.BigDecimal offerPrice;
 
     /**
      * P2: 关联商品ID（出价时必填）
      */
+    @Size(max = 64, message = "商品ID过长")
     private String itemId;
 }

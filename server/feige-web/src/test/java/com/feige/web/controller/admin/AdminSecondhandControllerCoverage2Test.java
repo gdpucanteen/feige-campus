@@ -71,9 +71,26 @@ class AdminSecondhandControllerCoverage2Test {
             page.setTotal(2);
             return page;
         }).when(secondhandService).page(any(Page.class), any(LambdaQueryWrapper.class));
-        assertEquals(2, controller.list(1, 10, -1, null, null, null).getData().getTotal());
-        controller.list(1, 10, 1, "kw", "buy", 3);
-        controller.list(1, 10, 2, "", "", 0);
+        assertEquals(2, controller.list(1, 10, null, -1, null, null, null).getData().getTotal());
+        controller.list(1, 10, null, 1, "kw", "buy", 3);
+        controller.list(1, 10, null, 2, "", "", 0);
+    }
+
+    @Test
+    void list_pageSizeAlias_precedence() {
+        // DIM-A1: pageSize 为标准参数名，size 为历史兼容别名；同时传入时 pageSize 优先
+        java.util.concurrent.atomic.AtomicReference<Page<Secondhand>> captured = new java.util.concurrent.atomic.AtomicReference<>();
+        doAnswer(inv -> {
+            Page<Secondhand> page = inv.getArgument(0);
+            captured.set(page);
+            page.setTotal(0);
+            return page;
+        }).when(secondhandService).page(any(Page.class), any(LambdaQueryWrapper.class));
+
+        controller.list(1, 10, 25, -1, null, null, null); // pageSize=25 优先
+        assertEquals(25, captured.get().getSize());
+        controller.list(1, 15, null, -1, null, null, null); // 仅传 size=15 → 回退
+        assertEquals(15, captured.get().getSize());
     }
 
     @Test
@@ -102,12 +119,13 @@ class AdminSecondhandControllerCoverage2Test {
             page.setTotal(1);
             return page;
         }).when(secondhandService).page(any(Page.class), any(LambdaQueryWrapper.class));
-        controller.arbitrationList(1, 10, 3);
-        controller.arbitrationList(1, 10, null);
+        controller.arbitrationList(1, 10, null, 3);
+        controller.arbitrationList(1, 10, null, null);
         controller.forceRelease("s1");
-        verify(secondhandService).adminForceRelease("s1");
+        // E2-1修复: Controller 透传 SecurityUtils 当前用户（setUp 已设置 request 属性 userId=admin1）
+        verify(secondhandService).adminForceRelease("s1", "admin1");
         controller.forceRefund("s1");
-        verify(secondhandService).adminForceRefund("s1");
+        verify(secondhandService).adminForceRefund("s1", "admin1");
     }
 
     @Test

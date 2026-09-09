@@ -289,9 +289,10 @@ public class PaymentController {
      */
     @Data
     public static class CreatePaymentRequest {
-        @NotBlank(message = "appId不能为空")
+        // DIM-I18N: 高曝光支付链路校验文案 messageKey 化（ValidationMessages bundle，四语言）
+        @NotBlank(message = "{payment.appid.not_blank}")
         private String appId;
-        @NotBlank(message = "业务类型不能为空")
+        @NotBlank(message = "{payment.biz_type.not_blank}")
         private String bizType;
         /** 业务ID: 二手商品ID/赞赏目标ID等 */
         private String bizId;
@@ -302,10 +303,10 @@ public class PaymentController {
 
     @Data
     public static class RefundRequest {
-        @jakarta.validation.constraints.NotNull(message = "退款金额不能为空")
-        @jakarta.validation.constraints.DecimalMin(value = "0.01", message = "退款金额必须大于0")
+        @jakarta.validation.constraints.NotNull(message = "{payment.refund_amount.not_null}")
+        @jakarta.validation.constraints.DecimalMin(value = "0.01", message = "{payment.refund_amount.decimal_min}")
         private BigDecimal amount;
-        @NotBlank(message = "订单号不能为空")
+        @NotBlank(message = "{payment.refund_order_num.not_blank}")
         private String orderNum;
     }
 

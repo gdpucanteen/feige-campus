@@ -46,14 +46,16 @@ public class PayCallbackHelper {
             return null;
         }
 
+        // B3/B4(可观测性审计)修复: 头部解析提前到 try 外，验签失败时 catch 可记录结构化上下文
+        // （只记 serial/timestamp/bodyLen，不记 signature 等安全头原值）
+        String serialNumber = request.getHeader("Wechatpay-Serial");
+        String nonce = request.getHeader("Wechatpay-Nonce");
+        String timestamp = request.getHeader("Wechatpay-Timestamp");
+        String signature = request.getHeader("Wechatpay-Signature");
+
         try {
             NotificationConfig notificationConfig = (NotificationConfig) sdkConfig;
             NotificationParser parser = new NotificationParser(notificationConfig);
-
-            String serialNumber = request.getHeader("Wechatpay-Serial");
-            String nonce = request.getHeader("Wechatpay-Nonce");
-            String timestamp = request.getHeader("Wechatpay-Timestamp");
-            String signature = request.getHeader("Wechatpay-Signature");
 
             // 解析+验签（SDK 内部完成非对称签名验证 + AES解密）
             com.wechat.pay.java.core.notification.RequestParam requestParam =
@@ -66,7 +68,8 @@ public class PayCallbackHelper {
                             .build();
             return parser.parse(requestParam, type);
         } catch (Exception e) {
-            log.error("微信回调验签/解析失败: {}", e.getMessage());
+            log.error("微信回调验签/解析失败: serial={}, timestamp={}, bodyLen={}, err={}",
+                    serialNumber, timestamp, body == null ? 0 : body.length(), e.getMessage(), e);
             return null;
         }
     }
@@ -81,14 +84,15 @@ public class PayCallbackHelper {
             return false;
         }
 
+        // B3/B4(可观测性审计)修复: 同 verifyAndParseNotification，失败时带结构化上下文与堆栈
+        String serialNumber = request.getHeader("Wechatpay-Serial");
+        String nonce = request.getHeader("Wechatpay-Nonce");
+        String timestamp = request.getHeader("Wechatpay-Timestamp");
+        String signature = request.getHeader("Wechatpay-Signature");
+
         try {
             NotificationConfig notificationConfig = (NotificationConfig) sdkConfig;
             NotificationParser parser = new NotificationParser(notificationConfig);
-
-            String serialNumber = request.getHeader("Wechatpay-Serial");
-            String nonce = request.getHeader("Wechatpay-Nonce");
-            String timestamp = request.getHeader("Wechatpay-Timestamp");
-            String signature = request.getHeader("Wechatpay-Signature");
 
             // 验签: 尝试解析，解析成功即验签通过
             com.wechat.pay.java.core.notification.RequestParam requestParam =
@@ -102,7 +106,8 @@ public class PayCallbackHelper {
             parser.parse(requestParam, Transaction.class);
             return true;
         } catch (Exception e) {
-            log.error("微信回调验签失败: {}", e.getMessage());
+            log.error("微信回调验签失败: serial={}, timestamp={}, bodyLen={}, err={}",
+                    serialNumber, timestamp, body == null ? 0 : body.length(), e.getMessage(), e);
             return false;
         }
     }

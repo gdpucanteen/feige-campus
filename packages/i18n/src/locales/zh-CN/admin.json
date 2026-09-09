@@ -549,6 +549,9 @@
       "rollbackFailed": "回退失败",
       "noTrialVersion": "暂无体验版",
       "noOnlineVersion": "暂无线上版"
-    }
+    },
+    "reportHandleConfirm": "确定要{action}此举报吗？",
+    "reportActionApprove": "通过",
+    "reportActionReject": "驳回"
   }
 }

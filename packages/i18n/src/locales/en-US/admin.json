@@ -85,7 +85,7 @@
       "memoryUsage": "Memory Usage",
       "diskUsage": "Disk Usage",
       "onlineUsers": "Online Users",
-      "person": "",
+      "person": "users",
       "memoryDetail": "Memory Details",
       "maxMemory": "Max Memory",
       "allocated": "Allocated",
@@ -350,7 +350,7 @@
         "sampleContent": "This is a summary of the post, supporting multi-line text...",
         "productCard": "Product Card",
         "rankingList": "Ranking",
-        "rank": "",
+        "rank": "Rank",
         "stepGuide": "Step Guide",
         "dataStats": "Data Stats",
         "image": "Image",
@@ -454,10 +454,10 @@
       "todayPosts": "Today's Posts",
       "todayComments": "Today's Comments",
       "todayRevenue": "Today's Revenue",
-      "unitPerson": "",
-      "unitPost": "",
-      "unitComment": "",
-      "unitYuan": "",
+      "unitPerson": "users",
+      "unitPost": "posts",
+      "unitComment": "comments",
+      "unitYuan": "CNY",
       "postsCount": "Posts",
       "commentsCount": "Comments",
       "newUsers": "New Users",
@@ -549,6 +549,9 @@
       "rollbackFailed": "Rollback failed",
       "noTrialVersion": "No trial version",
       "noOnlineVersion": "No online version"
-    }
+    },
+    "reportHandleConfirm": "Are you sure you want to {action} this report?",
+    "reportActionApprove": "approve",
+    "reportActionReject": "reject"
   }
 }

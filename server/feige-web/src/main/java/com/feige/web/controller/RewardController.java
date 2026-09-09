@@ -4,6 +4,7 @@ import com.feige.common.result.CommonResult;
 import com.feige.service.domain.social.entity.Reward;
 import com.feige.service.domain.social.service.RewardService;
 import com.feige.web.dto.RewardCreateDTO;
+import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -29,6 +30,8 @@ public class RewardController {
 
     @Operation(summary = "创建悬赏")
     @PostMapping("/create")
+    // A2-1修复: 资金托管冻结端点补限流（此前无限流，可被脚本高频触发积分冻结）
+    @RateLimit(key = "user", limit = RateLimit.MODERATE_LIMIT, window = RateLimit.MODERATE_WINDOW, name = "reward-create")
     public CommonResult<Reward> createReward(@Valid @RequestBody RewardCreateDTO dto, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         // BUG-P1-15修复: 从 DTO 构造 Reward 实体，userId / rewardState 由服务端设置
@@ -50,6 +53,8 @@ public class RewardController {
 
     @Operation(summary = "领取悬赏(指定回答者)")
     @PostMapping("/{rewardId}/claim")
+    // A2-2修复: 资金端点补限流
+    @RateLimit(key = "user", limit = RateLimit.MODERATE_LIMIT, window = RateLimit.MODERATE_WINDOW, name = "reward-claim")
     public CommonResult<Void> claimReward(@PathVariable String rewardId,
                                             @RequestParam String answerId,
                                             HttpServletRequest request) {
@@ -60,6 +65,8 @@ public class RewardController {
 
     @Operation(summary = "完成悬赏")
     @PostMapping("/{rewardId}/finish")
+    // A2-3修复: 资金结算触发端点补限流
+    @RateLimit(key = "user", limit = RateLimit.MODERATE_LIMIT, window = RateLimit.MODERATE_WINDOW, name = "reward-finish")
     public CommonResult<Void> finishReward(@PathVariable String rewardId, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         rewardService.finishReward(rewardId, userId);

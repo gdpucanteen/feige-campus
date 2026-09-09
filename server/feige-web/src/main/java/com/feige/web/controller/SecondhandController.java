@@ -38,11 +38,20 @@ public class SecondhandController {
 
     private final SecondhandService secondhandService;
 
+    /**
+     * DIM-A1: 分页参数契约 — pageSize 为标准参数名（与全仓 page/pageSize 惯例对齐），
+     * size 为二手域历史兼容别名（旧客户端仍在传）。两者皆可传；同时传入时 pageSize 优先。
+     */
+    static int resolvePageSize(Integer pageSize, int size) {
+        return pageSize != null ? pageSize : size;
+    }
+
     @Operation(summary = "二手订单列表")
     @GetMapping
     public CommonResult<PageResult<Secondhand>> list(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) Integer pageSize,
             @RequestParam(required = false) Integer schoolId,
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String orderKind,
@@ -51,13 +60,14 @@ public class SecondhandController {
             @RequestParam(required = false) BigDecimal maxPrice,
             HttpServletRequest request
     ) {
+        int effectiveSize = resolvePageSize(pageSize, size);
         // BUG-006/DATA-001: schoolId 从 JWT 获取，防止 NPE 和跨校访问
         Object schoolIdObj = request.getAttribute("schoolId");
         if (schoolIdObj != null) {
             Integer currentSchoolId = RequestAttributes.schoolIdInt(schoolIdObj);
             if (currentSchoolId != null) schoolId = currentSchoolId;
         }
-        var p = secondhandService.pageSecondhandWithPrice(page, size, schoolId, keyword, orderKind, sort, minPrice, maxPrice);
+        var p = secondhandService.pageSecondhandWithPrice(page, effectiveSize, schoolId, keyword, orderKind, sort, minPrice, maxPrice);
         return CommonResult.ok(PageResult.from(p));
     }
 
@@ -92,7 +102,8 @@ public class SecondhandController {
         }
         Integer schoolId = RequestAttributes.schoolIdInt(schoolIdObj);
         if (schoolId == null || schoolId <= 0) {
-            throw new com.feige.common.exception.BusinessException(ErrorCode.VALIDATION_ERROR, "鏃犳硶鑾峰彇瀛︽牎淇℃伅锛岃閲嶆柊鐧诲綍");
+            // DIM-B2修复: 原 GBK/UTF-8 mojibake 文案恢复为正确中文（与上方 schoolId 缺失分支同义）
+            throw new com.feige.common.exception.BusinessException(ErrorCode.VALIDATION_ERROR, "无法获取学校信息，请重新登录");
         }
         var cmd = new SecondhandService.PublishCommand(
                 userId, schoolId, req.getOrderTitle(), req.getOrderContent(),
@@ -203,11 +214,12 @@ public class SecondhandController {
     public CommonResult<PageResult<Secondhand>> mySecondhand(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) Integer pageSize,
             @RequestParam(defaultValue = "-1") int status,
             HttpServletRequest request
     ) {
         String userId = (String) request.getAttribute("userId");
-        var p = secondhandService.pageUserSecondhand(page, size, userId, status);
+        var p = secondhandService.pageUserSecondhand(page, resolvePageSize(pageSize, size), userId, status);
         return CommonResult.ok(PageResult.from(p));
     }
 
@@ -221,12 +233,13 @@ public class SecondhandController {
     public CommonResult<PageResult<Secondhand>> myPurchased(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) Integer pageSize,
             @RequestParam(defaultValue = "-1") int status,
             @RequestParam(required = false) String escrowState,
             HttpServletRequest request
     ) {
         String userId = (String) request.getAttribute("userId");
-        var p = secondhandService.pagePurchasedSecondhand(page, size, userId, status, parseEscrowStates(escrowState));
+        var p = secondhandService.pagePurchasedSecondhand(page, resolvePageSize(pageSize, size), userId, status, parseEscrowStates(escrowState));
         return CommonResult.ok(PageResult.from(p));
     }
 
@@ -371,10 +384,11 @@ public class SecondhandController {
     public CommonResult<PageResult<Secondhand>> myFavorites(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) Integer pageSize,
             HttpServletRequest request
     ) {
         String userId = (String) request.getAttribute("userId");
-        var p = secondhandService.pageUserFavorites(page, size, userId);
+        var p = secondhandService.pageUserFavorites(page, resolvePageSize(pageSize, size), userId);
         return CommonResult.ok(PageResult.from(p));
     }
 
@@ -397,13 +411,14 @@ public class SecondhandController {
     public CommonResult<PageResult<Secondhand>> myViewHistory(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) Integer pageSize,
             HttpServletRequest request
     ) {
         String userId = (String) request.getAttribute("userId");
         if (userId == null) {
             throw new com.feige.common.exception.BusinessException(ErrorCode.UNAUTHORIZED);
         }
-        var p = secondhandService.pageUserViewHistory(page, size, userId);
+        var p = secondhandService.pageUserViewHistory(page, resolvePageSize(pageSize, size), userId);
         return CommonResult.ok(PageResult.from(p));
     }
 
@@ -414,9 +429,10 @@ public class SecondhandController {
     @GetMapping("/{id}/similar")
     public CommonResult<List<Secondhand>> similarItems(
             @PathVariable String id,
-            @RequestParam(defaultValue = "6") int size
+            @RequestParam(defaultValue = "6") int size,
+            @RequestParam(required = false) Integer pageSize
     ) {
-        return CommonResult.ok(secondhandService.getSimilarItems(id, size));
+        return CommonResult.ok(secondhandService.getSimilarItems(id, resolvePageSize(pageSize, size)));
     }
 
     /**
@@ -436,9 +452,10 @@ public class SecondhandController {
     public CommonResult<PageResult<Secondhand>> sellerItems(
             @PathVariable String sellerId,
             @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "10") int size
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) Integer pageSize
     ) {
-        var p = secondhandService.pageSellerItems(sellerId, page, size);
+        var p = secondhandService.pageSellerItems(sellerId, page, resolvePageSize(pageSize, size));
         return CommonResult.ok(PageResult.from(p));
     }
 
@@ -495,9 +512,10 @@ public class SecondhandController {
     public CommonResult<PageResult<Secondhand>> getFishtankItems(
             @PathVariable String fishtankId,
             @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "10") int size
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) Integer pageSize
     ) {
-        Page<Secondhand> p = secondhandService.getFishtankItems(fishtankId, page, size);
+        Page<Secondhand> p = secondhandService.getFishtankItems(fishtankId, page, resolvePageSize(pageSize, size));
         return CommonResult.ok(PageResult.from(p));
     }
 
@@ -564,13 +582,14 @@ public class SecondhandController {
     @GetMapping("/recommend")
     public CommonResult<List<Secondhand>> getRecommendations(
             @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) Integer pageSize,
             HttpServletRequest request
     ) {
         String userId = (String) request.getAttribute("userId");
         // SEC修复: schoolId 从 JWT 获取，防止跨校数据访问
         Object schoolIdObj = request.getAttribute("schoolId");
         int schoolId = RequestAttributes.schoolIdOrZero(schoolIdObj);
-        return CommonResult.ok(secondhandService.getRecommendations(userId, schoolId, size));
+        return CommonResult.ok(secondhandService.getRecommendations(userId, schoolId, resolvePageSize(pageSize, size)));
     }
 
     @Operation(summary = "P3: 卖家收入明细")
@@ -578,10 +597,11 @@ public class SecondhandController {
     public CommonResult<PageResult<Secondhand>> getSellerIncome(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) Integer pageSize,
             HttpServletRequest request
     ) {
         String userId = (String) request.getAttribute("userId");
-        Page<Secondhand> p = secondhandService.getSellerIncome(userId, page, size);
+        Page<Secondhand> p = secondhandService.getSellerIncome(userId, page, resolvePageSize(pageSize, size));
         return CommonResult.ok(PageResult.from(p));
     }
 
@@ -590,10 +610,11 @@ public class SecondhandController {
     public CommonResult<PageResult<Secondhand>> getBuyerSpending(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) Integer pageSize,
             HttpServletRequest request
     ) {
         String userId = (String) request.getAttribute("userId");
-        Page<Secondhand> p = secondhandService.getBuyerSpending(userId, page, size);
+        Page<Secondhand> p = secondhandService.getBuyerSpending(userId, page, resolvePageSize(pageSize, size));
         return CommonResult.ok(PageResult.from(p));
     }
 
@@ -605,12 +626,13 @@ public class SecondhandController {
             @RequestParam String keyword,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) Integer pageSize,
             HttpServletRequest request
     ) {
         // SEC修复: schoolId 从 JWT 获取，防止跨校数据访问
         Object schoolIdObj = request.getAttribute("schoolId");
         int schoolId = RequestAttributes.schoolIdOrZero(schoolIdObj);
-        return CommonResult.ok(secondhandService.esSearch(keyword, schoolId, page, size));
+        return CommonResult.ok(secondhandService.esSearch(keyword, schoolId, page, resolvePageSize(pageSize, size)));
     }
 
     // ==================== P2: 评价体系 ====================
@@ -711,10 +733,15 @@ public class SecondhandController {
      */
     @Data
     public static class ReviewDTO {
+        /** C表#14修复: 角色白名单 — 防止角色伪造影响评价归属逻辑 */
         @NotBlank(message = "角色不能为空")
+        @jakarta.validation.constraints.Pattern(regexp = "buyer|seller", message = "角色仅允许 buyer 或 seller")
         private String role; // buyer / seller
         @NotNull(message = "评分不能为空")
+        @jakarta.validation.constraints.Min(value = 1, message = "评分范围1-5星")
+        @jakarta.validation.constraints.Max(value = 5, message = "评分范围1-5星")
         private Integer rating; // 1-5
+        @jakarta.validation.constraints.Size(max = 500, message = "评价内容不能超过500字")
         private String comment;
     }
 

@@ -115,12 +115,98 @@ class ErrandControllerTest {
     @Test
     @DisplayName("获取订单详情-正常应返回数据")
     void testDetail_success() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
         ErrandOrder order = new ErrandOrder();
         order.setId("order001");
         when(errandOrderService.getErrandDetail("order001")).thenReturn(order);
-        CommonResult<ErrandOrder> result = controller.detail("order001");
+        CommonResult<ErrandOrder> result = controller.detail("order001", request);
         assertEquals(200, result.getCode());
         assertEquals("order001", result.getData().getId());
+    }
+
+    // ========== F1(P1): 联系方式/支付凭证号脱敏 — 三方视角断言 ==========
+
+    /** 构造含敏感字段的订单 */
+    private ErrandOrder sensitiveOrder() {
+        ErrandOrder order = new ErrandOrder();
+        order.setId("order001");
+        order.setPublisherId("publisher001");
+        order.setApplicantId("rider001");
+        order.setOrderContact("13812341234");
+        order.setOrderPayNumber("PAY-20260910-0001");
+        return order;
+    }
+
+    @Test
+    @DisplayName("F1脱敏-发布者本人查看详情可见联系方式与支付凭证号原文")
+    void testDetail_publisherSeesOriginal() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("publisher001");
+        when(errandOrderService.getErrandDetail("order001")).thenReturn(sensitiveOrder());
+        CommonResult<ErrandOrder> result = controller.detail("order001", request);
+        assertEquals("13812341234", result.getData().getOrderContact());
+        assertEquals("PAY-20260910-0001", result.getData().getOrderPayNumber());
+    }
+
+    @Test
+    @DisplayName("F1脱敏-接单骑手本人查看详情可见原文")
+    void testDetail_riderSeesOriginal() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("rider001");
+        when(errandOrderService.getErrandDetail("order001")).thenReturn(sensitiveOrder());
+        CommonResult<ErrandOrder> result = controller.detail("order001", request);
+        assertEquals("13812341234", result.getData().getOrderContact());
+        assertEquals("PAY-20260910-0001", result.getData().getOrderPayNumber());
+    }
+
+    @Test
+    @DisplayName("F1脱敏-陌生用户查看详情联系方式脱敏且支付凭证号置空")
+    void testDetail_strangerGetsMasked() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("stranger001");
+        when(errandOrderService.getErrandDetail("order001")).thenReturn(sensitiveOrder());
+        CommonResult<ErrandOrder> result = controller.detail("order001", request);
+        assertEquals("138****1234", result.getData().getOrderContact());
+        assertNull(result.getData().getOrderPayNumber());
+    }
+
+    @Test
+    @DisplayName("F1脱敏-大厅列表中非本人订单联系方式脱敏且支付凭证号置空")
+    void testList_masksSensitiveFieldsForOthers() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("stranger001");
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        Page<ErrandOrder> page = new Page<>(1, 10);
+        page.setRecords(List.of(sensitiveOrder()));
+        page.setTotal(1);
+        when(errandOrderService.pageErrandList(1, 10, 1, null, null, null, null)).thenReturn(page);
+        CommonResult<PageResult<ErrandOrder>> result = controller.list(1, 10, 1, null, null, null, null, request);
+        assertEquals(200, result.getCode());
+        assertEquals("138****1234", result.getData().getList().get(0).getOrderContact());
+        assertNull(result.getData().getList().get(0).getOrderPayNumber());
+    }
+
+    @Test
+    @DisplayName("F1脱敏-大厅列表中发布者本人的订单保留原文")
+    void testList_publisherKeepsOriginal() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("publisher001");
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        Page<ErrandOrder> page = new Page<>(1, 10);
+        page.setRecords(List.of(sensitiveOrder()));
+        page.setTotal(1);
+        when(errandOrderService.pageErrandList(1, 10, 1, null, null, null, null)).thenReturn(page);
+        CommonResult<PageResult<ErrandOrder>> result = controller.list(1, 10, 1, null, null, null, null, request);
+        assertEquals("13812341234", result.getData().getList().get(0).getOrderContact());
+        assertEquals("PAY-20260910-0001", result.getData().getList().get(0).getOrderPayNumber());
+    }
+
+    @Test
+    @DisplayName("F1脱敏-短联系方式仅保留首尾字符")
+    void testMaskContact_shortValue() {
+        assertEquals("1****4", ErrandController.maskContact("1234"));
+        assertNull(ErrandController.maskContact(null));
+        assertEquals("", ErrandController.maskContact(""));
     }
 
     @Test

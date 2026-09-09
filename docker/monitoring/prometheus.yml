@@ -8,6 +8,9 @@ global:
 # 告警规则文件
 rule_files:
   - /etc/prometheus/rules/alerts.yml
+  # 可观测性审计 C3: 业务告警（服务down/5xx率/补偿表积压/支付回调停滞）
+  # 文件经 docker-compose 的 ./rules 目录挂载进入容器
+  - /etc/prometheus/rules/business-alerts.yml
 
 scrape_configs:
   # 肥哥校园后端应用

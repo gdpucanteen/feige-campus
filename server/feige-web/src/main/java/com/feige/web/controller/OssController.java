@@ -10,12 +10,14 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.Set;
@@ -40,6 +42,14 @@ import java.util.Set;
 public class OssController {
 
     private final OssConfig ossConfig;
+    // D-4修复: 每用户日上传总量配额（Redis INCR）
+    private final StringRedisTemplate redisTemplate;
+
+    /** D-4修复: 单用户每日图片上传上限 */
+    private static final int DAILY_IMAGE_QUOTA = 200;
+    /** D-4修复: 单用户每日视频上传上限 */
+    private static final int DAILY_VIDEO_QUOTA = 50;
+    private static final String UPLOAD_QUOTA_KEY = "feige:upload:quota:";
 
     // 安全修复: 文件扩展名白名单，防止上传恶意文件
     private static final Set<String> ALLOWED_IMAGE_EXTENSIONS = Set.of(
@@ -57,10 +67,14 @@ public class OssController {
     private static final byte[] GIF_MAGIC_2 = {0x47, 0x49, 0x46, 0x38, 0x39, 0x61}; // GIF89a
     private static final byte[] BMP_MAGIC = {0x42, 0x4D}; // BM
     private static final byte[] WEBP_MAGIC = {0x52, 0x49, 0x46, 0x46}; // RIFF (WebP容器)
+    // D-1修复: WebP 需在 RIFF 之后 offset 8 处携带 "WEBP" — 与 AVI(共享 RIFF 头)区分，防"错位通过"
+    private static final byte[] WEBP_SUB = {0x57, 0x45, 0x42, 0x50}; // "WEBP" (bytes 8-11)
     private static final byte[] MP4_MAGIC_1 = {0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70}; // ftyp
     private static final byte[] MP4_MAGIC_2 = {0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70}; // ftyp
     // BUG-P2-50修复: 补充视频格式 Magic Number 校验
     private static final byte[] AVI_MAGIC = {0x52, 0x49, 0x46, 0x46}; // RIFF
+    // D-1修复: AVI 需在 RIFF 之后 offset 8 处携带 "AVI " — 与 WebP(共享 RIFF 头)区分
+    private static final byte[] AVI_SUB = {0x41, 0x56, 0x49, 0x20}; // "AVI " (bytes 8-11)
     private static final byte[] FLV_MAGIC = {0x46, 0x4C, 0x56}; // FLV
     private static final byte[] MKV_MAGIC = {0x1A, 0x45, (byte)0xDF, (byte)0xA3}; // EBML
     private static final byte[] WMV_MAGIC = {0x30, 0x26, (byte)0xB2, 0x75}; // ASF GUID
@@ -85,12 +99,13 @@ public class OssController {
             case ".bmp":
                 return startsWith(fileHeader, BMP_MAGIC);
             case ".webp":
-                return startsWith(fileHeader, WEBP_MAGIC);
+                // D-1修复: RIFF + offset8 "WEBP" 双重校验，杜绝与 AVI 共享 RIFF 头的"错位通过"
+                return startsWith(fileHeader, WEBP_MAGIC) && startsAt(fileHeader, WEBP_SUB, 8);
             case ".mp4":
                 return startsWith(fileHeader, MP4_MAGIC_1) || startsWith(fileHeader, MP4_MAGIC_2);
             case ".avi":
-                // BUG-P2-50修复: AVI 文件以 RIFF 开头
-                return startsWith(fileHeader, AVI_MAGIC);
+                // D-1修复: RIFF + offset8 "AVI " 双重校验
+                return startsWith(fileHeader, AVI_MAGIC) && startsAt(fileHeader, AVI_SUB, 8);
             case ".mov":
                 // BUG-P2-50修复: MOV 文件以 ftyp 开头（偏移4处）
                 return fileHeader.length >= 8 && startsAt(fileHeader, MOV_FTYP, 4);
@@ -129,19 +144,73 @@ public class OssController {
     }
 
     /**
-     * P2修复: 只读文件头8字节做Magic Number校验，避免大文件OOM
+     * D-1修复: 读文件头12字节做Magic Number校验（WebP/AVI 需 offset8 的子格式标识），
+     * 只读头部不加载整个文件，避免大文件OOM
      */
     private byte[] readFileHeader(MultipartFile file) throws IOException {
-        byte[] header = new byte[8];
+        byte[] header = new byte[12];
         try (InputStream is = file.getInputStream()) {
             int read = is.read(header);
-            if (read < 8) {
+            if (read < 12) {
                 byte[] trimmed = new byte[read];
                 System.arraycopy(header, 0, trimmed, 0, read);
                 return trimmed;
             }
         }
         return header;
+    }
+
+    /**
+     * D-4修复: 每用户每日上传配额校验 — Redis INCR 原子计数，键按天滚动(TTL 25h)。
+     * Redis 异常时放行（fail-open，限流注解仍兜底），配额超限返回 false。
+     */
+    private boolean withinDailyQuota(String kind, String userId, int limit) {
+        if (userId == null || userId.isBlank()) {
+            return true;
+        }
+        String day = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyyMMdd"));
+        String key = UPLOAD_QUOTA_KEY + kind + ":" + userId + ":" + day;
+        try {
+            Long count = redisTemplate.opsForValue().increment(key);
+            if (count != null && count == 1) {
+                redisTemplate.expire(key, Duration.ofHours(25));
+            }
+            return count == null || count <= limit;
+        } catch (Exception e) {
+            log.warn("上传配额检查Redis异常，放行: kind={}, userId={}, err={}", kind, userId, e.getMessage());
+            return true;
+        }
+    }
+
+    /**
+     * D-2修复: 构造 OSS ObjectMetadata — 显式设置 Content-Type（按扩展名白名单映射，
+     * 防存储桶将文件按 text/html 渲染）与 Content-Disposition（非图片类强制 attachment，
+     * 即便 bucket 域与主站未隔离也阻断存储型 XSS 渲染面）。
+     */
+    private com.aliyun.oss.model.ObjectMetadata buildMetadata(String ext, boolean inline) {
+        com.aliyun.oss.model.ObjectMetadata metadata = new com.aliyun.oss.model.ObjectMetadata();
+        metadata.setContentType(resolveContentType(ext));
+        metadata.setContentDisposition((inline ? "inline" : "attachment") + "; filename=\"file" + ext + "\"");
+        metadata.setCacheControl("public, max-age=31536000");
+        return metadata;
+    }
+
+    /** 扩展名 → MIME 映射（仅白名单内的扩展名会走到这里） */
+    private String resolveContentType(String ext) {
+        return switch (ext) {
+            case ".jpg", ".jpeg" -> "image/jpeg";
+            case ".png" -> "image/png";
+            case ".gif" -> "image/gif";
+            case ".bmp" -> "image/bmp";
+            case ".webp" -> "image/webp";
+            case ".mp4" -> "video/mp4";
+            case ".mov" -> "video/quicktime";
+            case ".avi" -> "video/x-msvideo";
+            case ".wmv" -> "video/x-ms-wmv";
+            case ".flv" -> "video/x-flv";
+            case ".mkv" -> "video/x-matroska";
+            default -> "application/octet-stream";
+        };
     }
 
     @Operation(summary = "上传图片")
@@ -191,14 +260,22 @@ public class OssController {
             return CommonResult.fail(ErrorCode.BAD_REQUEST, "非法的文件夹路径");
         }
 
+        // D-4修复: 每用户每日图片上传配额
+        String userId = (String) request.getAttribute("userId");
+        if (!withinDailyQuota("image", userId, DAILY_IMAGE_QUOTA)) {
+            log.warn("图片上传超每日配额: userId={}", userId);
+            return CommonResult.fail(ErrorCode.BAD_REQUEST, "今日上传次数已达上限，请明日再试");
+        }
+
         // 生成OSS路径: {folder}/{date}/{uuid}.{ext}
         String datePath = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy/MM/dd"));
         String objectKey = (folder != null ? folder : "images") + "/" + datePath + "/"
                 + IdUtils.generateOrderedId() + ext;
 
         try {
-            // 上传到OSS
-            ossConfig.getOssClient().putObject(ossConfig.getBucketName(), objectKey, file.getInputStream());
+            // 上传到OSS — D-2修复: 携带显式 Content-Type/Content-Disposition 元数据
+            ossConfig.getOssClient().putObject(ossConfig.getBucketName(), objectKey, file.getInputStream(),
+                    buildMetadata(ext, true));
             String url = ossConfig.getPublicUrl(objectKey);
             log.info("图片上传成功: {}", url);
             return CommonResult.ok(url, "上传成功");
@@ -255,12 +332,21 @@ public class OssController {
             return CommonResult.fail(ErrorCode.BAD_REQUEST, "非法的文件夹路径");
         }
 
+        // D-4修复: 每用户每日视频上传配额
+        String userId = (String) request.getAttribute("userId");
+        if (!withinDailyQuota("video", userId, DAILY_VIDEO_QUOTA)) {
+            log.warn("视频上传超每日配额: userId={}", userId);
+            return CommonResult.fail(ErrorCode.BAD_REQUEST, "今日上传次数已达上限，请明日再试");
+        }
+
         String datePath = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy/MM/dd"));
         String objectKey = (folder != null ? folder : "videos") + "/" + datePath + "/"
                 + IdUtils.generateOrderedId() + ext;
 
         try {
-            ossConfig.getOssClient().putObject(ossConfig.getBucketName(), objectKey, file.getInputStream());
+            // D-2修复: 视频为非图片类 — Content-Disposition 强制 attachment
+            ossConfig.getOssClient().putObject(ossConfig.getBucketName(), objectKey, file.getInputStream(),
+                    buildMetadata(ext, false));
             String url = ossConfig.getPublicUrl(objectKey);
             log.info("视频上传成功: {}", url);
             return CommonResult.ok(url, "上传成功");

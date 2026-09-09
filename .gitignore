@@ -7,6 +7,8 @@ target/
 *.ear
 *.nar
 hs_err_pid*
+# E6 卫生修复: 禁止把编译产物写入 src/test 源码目录（历史上曾混入 14 个 .class）
+**/src/test/**/*.class
 
 # === Node.js ===
 node_modules/

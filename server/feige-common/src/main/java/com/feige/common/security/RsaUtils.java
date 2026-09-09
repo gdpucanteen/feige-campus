@@ -91,12 +91,15 @@ public class RsaUtils {
         );
     }
 
+    /** 非对称算法标识（密钥对生成用，仅开发环境临时密钥） */
+    private static final String KEY_PAIR_ALGORITHM = "RSA";
+
     /**
      * INFRA-026修复: 生成临时RSA密钥对（仅开发环境）
      */
     private PrivateKey generateTemporaryKeyPair() throws Exception {
-        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
-        kpg.initialize(2048);
+        KeyPairGenerator kpg = KeyPairGenerator.getInstance(KEY_PAIR_ALGORITHM);
+        kpg.initialize(3072);
         KeyPair kp = kpg.generateKeyPair();
         return kp.getPrivate();
     }

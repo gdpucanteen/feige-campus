@@ -4,6 +4,7 @@ import com.feige.common.constant.CommonConstants;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import com.feige.common.utils.ClientIpUtils;
+import com.feige.service.config.BusinessMetrics;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -11,6 +12,7 @@ import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.reflect.MethodSignature;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
@@ -33,6 +35,14 @@ import java.util.List;
 public class RateLimitAspect {
 
     private final StringRedisTemplate redisTemplate;
+
+    /**
+     * C2-5(可观测性审计): 限流触发计数指标。
+     * 字段注入(required=false)不改既有构造器签名（RateLimitAspectTest 按 1 参构造），
+     * 单测未注入时为 null，打点处判空跳过。
+     */
+    @Autowired(required = false)
+    private BusinessMetrics businessMetrics;
 
     /**
      * Lua 脚本: 原子 INCR + EXPIRE 限流
@@ -92,6 +102,10 @@ public class RateLimitAspect {
             log.warn("分布式限流触发: name={}, key={}, limit={}/{}s, method={}",
                     limiterName, redisKey, limit, window,
                     joinPoint.getSignature().toShortString());
+            // C2-5(可观测性审计): 限流触发打点 — 供"限流高频触发"告警与撞库/爆破排查使用
+            if (businessMetrics != null) {
+                businessMetrics.incrementRateLimitRejected(limiterName);
+            }
             throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS,
                     "请求过于频繁，请稍后再试");
         }

@@ -84,17 +84,17 @@ class SecondhandControllerP0EndpointsTest {
         when(request.getAttribute("userId")).thenReturn("u1");
         var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Secondhand>(1, 10);
         when(service.pageUserViewHistory(1, 10, "u1")).thenReturn(page);
-        assertEquals(200, controller.myViewHistory(1, 10, request).getCode());
+        assertEquals(200, controller.myViewHistory(1, 10, null, request).getCode());
 
         when(service.getSimilarItems("i1", 6)).thenReturn(List.of(new Secondhand().setId("similar-1")));
-        assertEquals(1, controller.similarItems("i1", 6).getData().size());
+        assertEquals(1, controller.similarItems("i1", 6, null).getData().size());
 
         when(service.getSellerProfile("seller1")).thenReturn(new java.util.HashMap<>(
                 java.util.Map.of("userId", "seller1", "onSaleCount", 3L)));
         assertEquals("seller1", controller.sellerProfile("seller1").getData().get("userId"));
 
         when(service.pageSellerItems("seller1", 1, 10)).thenReturn(page);
-        assertEquals(200, controller.sellerItems("seller1", 1, 10).getCode());
+        assertEquals(200, controller.sellerItems("seller1", 1, 10, null).getCode());
     }
 
     @Test

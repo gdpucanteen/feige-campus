@@ -316,13 +316,9 @@ class ExceptionTest {
             when(request.getRequestURI()).thenReturn("/api/test");
 
             assertEquals(HttpStatus.BAD_REQUEST,
-                    handler.handleBusinessException(new BusinessException(10001, "user"), request).getStatusCode());
-            assertEquals(HttpStatus.BAD_REQUEST,
                     handler.handleBusinessException(new BusinessException(20002, "content"), request).getStatusCode());
             assertEquals(HttpStatus.BAD_REQUEST,
                     handler.handleBusinessException(new BusinessException(30002, "comment"), request).getStatusCode());
-            assertEquals(HttpStatus.BAD_REQUEST,
-                    handler.handleBusinessException(new BusinessException(40002, "trade"), request).getStatusCode());
             assertEquals(HttpStatus.BAD_REQUEST,
                     handler.handleBusinessException(new BusinessException(50002, "errand"), request).getStatusCode());
             assertEquals(HttpStatus.SERVICE_UNAVAILABLE,
@@ -331,6 +327,38 @@ class ExceptionTest {
                     handler.handleBusinessException(new BusinessException(80001, "validation"), request).getStatusCode());
             assertEquals(HttpStatus.INTERNAL_SERVER_ERROR,
                     handler.handleBusinessException(new BusinessException(60001, "unknown-prefix"), request).getStatusCode());
+        }
+
+        @Test
+        void handleBusinessException_mapsNotExistCodesToNotFound() {
+            HttpServletRequest request = mock(HttpServletRequest.class);
+            when(request.getRequestURI()).thenReturn("/api/test");
+
+            // DIM-C2修复: 10001 USER_NOT_FOUND 与 CONTENT/ORDER/ERRAND 不存在对齐，映射 404（原前缀降级 400）
+            assertEquals(HttpStatus.NOT_FOUND,
+                    handler.handleBusinessException(new BusinessException(ErrorCode.USER_NOT_FOUND), request).getStatusCode());
+            assertEquals(HttpStatus.NOT_FOUND,
+                    handler.handleBusinessException(new BusinessException(10001, "user"), request).getStatusCode());
+        }
+
+        @Test
+        void handleBusinessException_mapsStatusConflictCodesToConflict() {
+            HttpServletRequest request = mock(HttpServletRequest.class);
+            when(request.getRequestURI()).thenReturn("/api/test");
+
+            // DIM-C2修复: 40002 ORDER_ALREADY_PAID 是状态冲突 → 409（原 400）
+            assertEquals(HttpStatus.CONFLICT,
+                    handler.handleBusinessException(new BusinessException(ErrorCode.ORDER_ALREADY_PAID), request).getStatusCode());
+        }
+
+        @Test
+        void handleBusinessException_insufficientBalance_returns400Not402() {
+            HttpServletRequest request = mock(HttpServletRequest.class);
+            when(request.getRequestURI()).thenReturn("/api/test");
+
+            // DIM-C2修复: 40005 INSUFFICIENT_BALANCE 402 非惯用 → 降级 400（前端 axios 分类器不识别 402）
+            assertEquals(HttpStatus.BAD_REQUEST,
+                    handler.handleBusinessException(new BusinessException(ErrorCode.INSUFFICIENT_BALANCE), request).getStatusCode());
         }
 
         @Test

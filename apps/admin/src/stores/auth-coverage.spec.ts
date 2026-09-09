@@ -6,7 +6,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 
 const { authApiMock } = vi.hoisted(() => ({
-  authApiMock: { getPublicKey: vi.fn().mockResolvedValue('mock-public-key'), adminLogin: vi.fn(), refresh: vi.fn() },
+  authApiMock: {
+    getPublicKey: vi.fn().mockResolvedValue('mock-public-key'),
+    adminLogin: vi.fn(),
+    refresh: vi.fn(),
+    // E1修复: 登出接口
+    logout: vi.fn().mockResolvedValue(undefined),
+  },
   setTokenMock: vi.fn(),
 }))
 

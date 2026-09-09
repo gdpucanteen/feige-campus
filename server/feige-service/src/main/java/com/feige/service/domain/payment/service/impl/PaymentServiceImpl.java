@@ -2,6 +2,7 @@ package com.feige.service.domain.payment.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.feige.common.enums.ErrandOrderState;
 import com.feige.common.enums.PayState;
@@ -121,6 +122,13 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
      */
     @org.springframework.beans.factory.annotation.Autowired
     private com.feige.service.domain.social.service.PartyService partyService;
+
+    /**
+     * 可观测性审计 C2-1: 支付回调计数指标 — 字段注入(required=false)避免改动既有13参构造器。
+     * 单测未注入时保持 null，打点处判空跳过，不影响业务语义。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.config.BusinessMetrics businessMetrics;
 
     @org.springframework.beans.factory.annotation.Value("${server.base-url:}")
     private String serverBaseUrl;
@@ -1547,6 +1555,10 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                 || record.getAmount().compareTo(notifiedAmount) != 0)) {
             log.error("支付回调金额不匹配，拒绝履约: orderNum={}, localAmount={}, notifiedAmount={}",
                     outTradeNo, record.getAmount(), notifiedAmount);
+            // C2-1(可观测性审计): 回调失败打点（金额校验拒绝属回调处理失败）
+            if (businessMetrics != null) {
+                businessMetrics.incrementPaymentCallback(false);
+            }
             throw new BusinessException(ErrorCode.PAYMENT_FAILED, "支付金额校验失败");
         }
 
@@ -1581,6 +1593,10 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         log.info("支付回调处理: orderNum={}, transactionId={}, orderType={}", outTradeNo, transactionId, effectiveOrderType);
         fulfillBusinessOrder(outTradeNo, transactionId, record, effectiveOrderType, false);
         log.info("支付成功回调处理完成: orderNum={}", outTradeNo);
+        // C2-1(可观测性审计): 支付成功回调打点 — 供支付成功率/回调停滞告警使用
+        if (businessMetrics != null) {
+            businessMetrics.incrementPaymentCallback(true);
+        }
     }
 
     /**
@@ -2112,6 +2128,36 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
 
     // ==================== D3-06(d)/P2-12: 对账与超时关单 ====================
 
+    /** 对账时间窗（天）: 只扫描最近 N 天内创建的 PAID 单（性能审计 A-P0-3） */
+    static final int RECONCILE_WINDOW_DAYS = 7;
+    /** 对账分批大小: 每批 LIMIT 条数（性能审计 A-P0-3） */
+    static final long RECONCILE_BATCH_SIZE = 500L;
+
+    /**
+     * 构建履约对账的批次查询（包私有便于单测校验窗口/游标语义）:
+     * <pre>
+     * SELECT ... FROM bbs_pay_record
+     * WHERE payState = 1(PAID)
+     *   AND orderType IN ('ERRAND','ORDER')
+     *   AND createTime &gt;= :windowStart   -- 时间窗收敛（V38 idx_pay_state_type_time）
+     *   AND createTime &lt; :graceTime      -- 5 分钟宽限期
+     *   AND id &gt; :lastId                  -- 游标分批
+     * ORDER BY id ASC
+     * </pre>
+     * LIMIT 由调用方 Page(1, {@link #RECONCILE_BATCH_SIZE}, searchCount=false) 追加。
+     */
+    LambdaQueryWrapper<PayRecord> buildReconcileBatchWrapper(LocalDateTime windowStart, LocalDateTime graceTime, long lastId) {
+        return new LambdaQueryWrapper<PayRecord>()
+                .select(PayRecord::getId, PayRecord::getOrderNum, PayRecord::getUserId,
+                        PayRecord::getAmount, PayRecord::getOrderType, PayRecord::getRelatedId)
+                .eq(PayRecord::getPayState, PayState.PAID.getCode())
+                .in(PayRecord::getOrderType, "ERRAND", "ORDER")
+                .ge(PayRecord::getCreateTime, windowStart)
+                .lt(PayRecord::getCreateTime, graceTime)
+                .gt(PayRecord::getId, lastId)
+                .orderByAsc(PayRecord::getId);
+    }
+
     /**
      * D3-06修复(d): 跑腿履约对账 — 扫描"PayRecord 已 PAID 但跑腿单仍 PENDING"的订单重放履约。
      * <p>
@@ -2124,44 +2170,69 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
      *       这两类是"业务状态已推进但资金动作未发生"，与本任务的"资金已收但履约未发生"方向相反。</li>
      * </ul>
      * 幂等: tryAdvanceErrandToPaid 仅允许 PENDING→PAID，重复执行安全。
+     * <p>
+     * 有界扫描（性能审计 A-P0-3）: 原实现无时间上限、无 LIMIT — 全部历史 PAID 单每 10 分钟
+     * 被整表重扫一遍，且循环内按 order_pay_number 反查（已由 V38 idx_errand_pay_number 覆盖）。
+     * 现改为: ① 时间窗收敛 — 只扫最近 {@link #RECONCILE_WINDOW_DAYS} 天内创建的 PAID 单
+     * （扫描列组合由 V38 idx_pay_state_type_time 覆盖）；② LIMIT 分批 — 按 id 游标每批
+     * {@link #RECONCILE_BATCH_SIZE} 条循环拉取；③ 批完成/跳过/汇总打点日志。
      *
      * @return 本轮成功推进的跑腿单数量
      */
     @Override
     public int reconcileErrandFulfillment() {
+        LocalDateTime now = LocalDateTime.now();
         // 5 分钟宽限期: 给正常回调履约让路，只兜底"迟迟未履约"的订单
-        LocalDateTime graceTime = LocalDateTime.now().minusMinutes(5);
-        List<PayRecord> paidErrandRecords = list(new LambdaQueryWrapper<PayRecord>()
-                .select(PayRecord::getId, PayRecord::getOrderNum, PayRecord::getUserId,
-                        PayRecord::getAmount, PayRecord::getOrderType, PayRecord::getRelatedId)
-                .eq(PayRecord::getPayState, PayState.PAID.getCode())
-                .in(PayRecord::getOrderType, "ERRAND", "ORDER")
-                .lt(PayRecord::getCreateTime, graceTime)
-                .orderByAsc(PayRecord::getCreateTime));
-        if (paidErrandRecords.isEmpty()) {
-            return 0;
-        }
+        LocalDateTime graceTime = now.minusMinutes(5);
+        // 时间窗收敛: 更早的历史单若确未履约，属需人工介入的陈旧差异，不再无限重扫
+        LocalDateTime windowStart = now.minusDays(RECONCILE_WINDOW_DAYS);
         int reconciled = 0;
-        for (PayRecord record : paidErrandRecords) {
-            try {
-                ErrandOrder errand = errandOrderService.getOne(new LambdaQueryWrapper<ErrandOrder>()
-                        .eq(ErrandOrder::getOrderPayNumber, record.getOrderNum()), false);
-                if (errand == null && StringUtils.hasText(record.getRelatedId())) {
-                    errand = errandOrderService.getById(record.getRelatedId());
-                }
-                if (errand == null
-                        || !java.util.Objects.equals(ErrandOrderState.PENDING.getCode(), errand.getOrderState())) {
-                    // 无跑腿单或已非待支付（已推进/已取消），无需对账
-                    continue;
-                }
-                if (tryAdvanceErrandToPaid(record.getOrderNum(), errand.getId())) {
-                    reconciled++;
-                    log.warn("跑腿履约对账补偿: 支付已成功但订单停留待支付，已重放履约: orderNum={}, errandId={}",
-                            record.getOrderNum(), errand.getId());
-                }
-            } catch (Exception e) {
-                log.error("跑腿履约对账单笔失败: orderNum={}, err={}", record.getOrderNum(), e.getMessage(), e);
+        int skipped = 0;
+        long scanned = 0;
+        int batchNo = 0;
+        long lastId = 0L;
+        while (true) {
+            // Page searchCount=false: 仅追加 LIMIT 不发 COUNT；id 游标递进避免深分页 OFFSET
+            List<PayRecord> batch = page(new Page<>(1, RECONCILE_BATCH_SIZE, false),
+                    buildReconcileBatchWrapper(windowStart, graceTime, lastId)).getRecords();
+            if (batch.isEmpty()) {
+                break;
             }
+            batchNo++;
+            lastId = batch.get(batch.size() - 1).getId();
+            for (PayRecord record : batch) {
+                scanned++;
+                try {
+                    ErrandOrder errand = errandOrderService.getOne(new LambdaQueryWrapper<ErrandOrder>()
+                            .eq(ErrandOrder::getOrderPayNumber, record.getOrderNum()), false);
+                    if (errand == null && StringUtils.hasText(record.getRelatedId())) {
+                        errand = errandOrderService.getById(record.getRelatedId());
+                    }
+                    if (errand == null
+                            || !java.util.Objects.equals(ErrandOrderState.PENDING.getCode(), errand.getOrderState())) {
+                        // 无跑腿单或已非待支付（已推进/已取消），无需对账
+                        skipped++;
+                        log.debug("跑腿履约对账跳过: orderNum={}（无对应跑腿单或状态已推进）", record.getOrderNum());
+                        continue;
+                    }
+                    if (tryAdvanceErrandToPaid(record.getOrderNum(), errand.getId())) {
+                        reconciled++;
+                        log.warn("跑腿履约对账补偿: 支付已成功但订单停留待支付，已重放履约: orderNum={}, errandId={}",
+                                record.getOrderNum(), errand.getId());
+                    }
+                } catch (Exception e) {
+                    log.error("跑腿履约对账单笔失败: orderNum={}, err={}", record.getOrderNum(), e.getMessage(), e);
+                }
+            }
+            log.debug("跑腿履约对账批次完成: batchNo={}, batchSize={}, cumulativeScanned={}, cumulativeReconciled={}",
+                    batchNo, batch.size(), scanned, reconciled);
+            if (batch.size() < RECONCILE_BATCH_SIZE) {
+                break;
+            }
+        }
+        if (scanned > 0) {
+            log.info("跑腿履约对账扫描完成: windowDays={}, batches={}, scanned={}, reconciled={}, skipped={}",
+                    RECONCILE_WINDOW_DAYS, batchNo, scanned, reconciled, skipped);
         }
         if (reconciled > 0) {
             log.warn("跑腿履约对账完成: 本轮重放 {} 笔", reconciled);

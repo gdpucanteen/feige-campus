@@ -3,6 +3,7 @@ package com.feige.web.controller;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.ErrorCode;
+import com.feige.common.result.PageResult;
 import com.feige.common.security.SecurityUtils;
 import com.feige.service.domain.social.entity.ActivityOwner;
 import com.feige.service.domain.social.entity.SignUpActivity;
@@ -71,14 +72,14 @@ public class ActivityController {
 
     @Operation(summary = "获取主办方列表(公开)")
     @GetMapping("/owner/list")
-    public CommonResult<Page<ActivityOwner>> getOwnerList(
+    public CommonResult<PageResult<ActivityOwner>> getOwnerList(
             @RequestParam(required = false) Integer schoolId,
             @RequestParam(required = false) Integer state,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize) {
         Integer currentSchool = currentSchoolId();
         if (currentSchool != null) schoolId = currentSchool;
-        return CommonResult.ok(toCompatPage(activityOwnerService.pageOwners(page, pageSize, schoolId, state)));
+        return CommonResult.ok(toPageResult(activityOwnerService.pageOwners(page, pageSize, schoolId, state)));
     }
 
     // ==================== 活动管理 ====================
@@ -127,7 +128,7 @@ public class ActivityController {
 
     @Operation(summary = "获取活动列表(公开)")
     @GetMapping("/list")
-    public CommonResult<Page<SignUpActivity>> getActivityList(
+    public CommonResult<PageResult<SignUpActivity>> getActivityList(
             @RequestParam(required = false) String ownerId,
             @RequestParam(defaultValue = "-1") int kind,
             @RequestParam(defaultValue = "-1") int state,
@@ -139,12 +140,12 @@ public class ActivityController {
         if (currentSchool != null) schoolId = currentSchool;
         // Public endpoint defaults to the service's signup-open state.
         if (state < 0) state = 0;
-        return CommonResult.ok(toCompatPage(signUpService.getActivityList(ownerId, kind, state, schoolId, alumniOnly, page, pageSize)));
+        return CommonResult.ok(toPageResult(signUpService.getActivityList(ownerId, kind, state, schoolId, alumniOnly, page, pageSize)));
     }
 
     @GetMapping("/admin/list")
     @PreAuthorize("hasRole('ADMIN')")
-    public CommonResult<Page<SignUpActivity>> getAdminActivityList(
+    public CommonResult<PageResult<SignUpActivity>> getAdminActivityList(
             @RequestParam(required = false) String ownerId,
             @RequestParam(defaultValue = "-1") int kind,
             @RequestParam(defaultValue = "-1") int state,
@@ -152,7 +153,7 @@ public class ActivityController {
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize) {
         Integer schoolId = currentSchoolId();
-        return CommonResult.ok(toCompatPage(signUpService.getActivityList(ownerId, kind, state,
+        return CommonResult.ok(toPageResult(signUpService.getActivityList(ownerId, kind, state,
                 schoolId == null ? -1 : schoolId, alumniOnly, page, pageSize)));
     }
 
@@ -249,7 +250,7 @@ public class ActivityController {
 
     @Operation(summary = "获取活动报名列表(主办方)")
     @GetMapping("/{activityId}/participants")
-    public CommonResult<Page<SignUpInfoVO>> getParticipants(
+    public CommonResult<PageResult<SignUpInfoVO>> getParticipants(
             @PathVariable String activityId,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize) {
@@ -280,16 +281,16 @@ public class ActivityController {
                 .collect(Collectors.toList());
         Page<SignUpInfoVO> voPage = new Page<>(infoPage.getCurrent(), infoPage.getSize(), infoPage.getTotal());
         voPage.setRecords(voList);
-        return CommonResult.ok(toCompatPage(voPage));
+        return CommonResult.ok(toPageResult(voPage));
     }
 
     @Operation(summary = "获取我报名的活动")
     @GetMapping("/my")
-    public CommonResult<Page<SignUpActivity>> getMyActivities(
+    public CommonResult<PageResult<SignUpActivity>> getMyActivities(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize) {
         String userId = SecurityUtils.getCurrentUserId();
-        return CommonResult.ok(toCompatPage(signUpService.getMyActivities(userId, page, pageSize)));
+        return CommonResult.ok(toPageResult(signUpService.getMyActivities(userId, page, pageSize)));
     }
 
     // ==================== DTO ====================
@@ -363,21 +364,12 @@ public class ActivityController {
         }
     }
 
-    /** Exposes the standard list/page/pageSize/hasMore fields while retaining Page for old callers. */
-    private static <T> CompatPage<T> toCompatPage(Page<T> source) {
-        CompatPage<T> target = new CompatPage<>(source.getCurrent(), source.getSize(), source.getTotal());
-        target.setRecords(source.getRecords());
-        return target;
-    }
-
-    private static final class CompatPage<T> extends Page<T> {
-        private CompatPage(long current, long size, long total) {
-            super(current, size, total);
-        }
-
-        public List<T> getList() { return getRecords(); }
-        public long getPage() { return getCurrent(); }
-        public long getPageSize() { return getSize(); }
-        public boolean isHasMore() { return getCurrent() * getSize() < getTotal(); }
+    /**
+     * DIM-A2修复: 统一分页返回 PageResult（list/total/page/pageSize/hasMore），
+     * 移除 CompatPage 双写（records+list、current+page、size+pageSize、hasMore+pages 同时序列化导致 payload 翻倍）。
+     * 前端评估: mini 仅读 res.list；admin 读 data?.list || data?.records（list 优先）——两端均无需改动。
+     */
+    private static <T> PageResult<T> toPageResult(Page<T> source) {
+        return PageResult.from(source);
     }
 }

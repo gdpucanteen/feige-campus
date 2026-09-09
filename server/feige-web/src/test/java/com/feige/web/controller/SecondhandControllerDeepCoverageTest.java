@@ -71,16 +71,16 @@ class SecondhandControllerDeepCoverageTest {
         when(service.pagePurchasedSecondhand(1, 10, "u", 2, null)).thenReturn(page);
         when(service.pagePurchasedSecondhand(1, 10, "u", 2, List.of(2, 3, 4))).thenReturn(page);
         when(service.pageUserFavorites(1, 10, "u")).thenReturn(page);
-        assertEquals(200, controller.myPurchased(1, 10, 2, null, request).getCode());
-        assertEquals(200, controller.myPurchased(1, 10, 2, "2,3,4", request).getCode());
-        assertEquals(200, controller.myFavorites(1, 10, request).getCode());
+        assertEquals(200, controller.myPurchased(1, 10, null, 2, null, request).getCode());
+        assertEquals(200, controller.myPurchased(1, 10, null, 2, "2,3,4", request).getCode());
+        assertEquals(200, controller.myFavorites(1, 10, null, request).getCode());
         when(request.getAttribute("schoolId")).thenReturn(7, null);
         when(service.getFishtanks("u", 7)).thenReturn(List.of(Map.of("id", "f1")));
         when(service.getFishtanks("u", 0)).thenReturn(List.of());
         assertEquals(1, controller.getFishtanks(request).getData().size());
         assertTrue(controller.getFishtanks(request).getData().isEmpty());
         when(service.getFishtankItems("f1", 1, 10)).thenReturn(page);
-        assertEquals(200, controller.getFishtankItems("f1", 1, 10).getCode());
+        assertEquals(200, controller.getFishtankItems("f1", 1, 10, null).getCode());
         when(service.getPickupPoints(7)).thenReturn(List.of(Map.of("id", "p1")));
         when(request.getAttribute("schoolId")).thenReturn(7);
         assertEquals(1, controller.getPickupPoints(request).getData().size());
@@ -105,12 +105,28 @@ class SecondhandControllerDeepCoverageTest {
         assertFalse(controller.bumpItem("i", request).getData());
         assertTrue(controller.bumpItem("i", request).getData());
         when(service.getRecommendations("u", 3, 5)).thenReturn(List.of(new Secondhand()));
-        assertEquals(1, controller.getRecommendations(5, request).getData().size());
+        assertEquals(1, controller.getRecommendations(5, null, request).getData().size());
         when(service.getSellerIncome("u", 1, 10)).thenReturn(new Page<>(1, 10));
         when(service.getBuyerSpending("u", 1, 10)).thenReturn(new Page<>(1, 10));
-        assertEquals(200, controller.getSellerIncome(1, 10, request).getCode());
-        assertEquals(200, controller.getBuyerSpending(1, 10, request).getCode());
+        assertEquals(200, controller.getSellerIncome(1, 10, null, request).getCode());
+        assertEquals(200, controller.getBuyerSpending(1, 10, null, request).getCode());
         assertEquals(200, controller.setPickupPoint("i", "p1", request).getCode());
+    }
+
+    @Test
+    void pageSizeAlias_precedenceAndFallback() {
+        // DIM-A1: pageSize 为标准参数名，size 为历史兼容别名；同时传入时 pageSize 优先
+        lenient().when(request.getAttribute("userId")).thenReturn("u");
+        lenient().when(request.getAttribute("schoolId")).thenReturn(3);
+        Page<Secondhand> page = new Page<>(1, 10);
+        when(service.pageSecondhandWithPrice(anyInt(), anyInt(), any(), any(), any(), any(), any(), any())).thenReturn(page);
+
+        controller.list(1, 10, 20, null, null, null, "latest", null, null, request); // pageSize=20 优先
+        controller.list(1, 15, null, null, null, null, "latest", null, null, request); // 仅传 size=15 → 回退 size
+
+        org.mockito.ArgumentCaptor<Integer> sizeCaptor = org.mockito.ArgumentCaptor.forClass(Integer.class);
+        verify(service, times(2)).pageSecondhandWithPrice(anyInt(), sizeCaptor.capture(), any(), any(), any(), any(), any(), any());
+        assertEquals(List.of(20, 15), sizeCaptor.getAllValues());
     }
 
     @Test
@@ -118,7 +134,7 @@ class SecondhandControllerDeepCoverageTest {
         when(request.getAttribute("userId")).thenReturn("u");
         when(request.getAttribute("schoolId")).thenReturn(3);
         when(service.esSearch("phone", 3, 0, 10)).thenReturn(List.of(new Secondhand()));
-        assertEquals(1, controller.esSearch("phone", 0, 10, request).getData().size());
+        assertEquals(1, controller.esSearch("phone", 0, 10, null, request).getData().size());
         var review = new SecondhandController.ReviewDTO();
         review.setRole("buyer"); review.setRating(5); review.setComment("good");
         assertEquals(200, controller.submitReview("i", review, request).getCode());

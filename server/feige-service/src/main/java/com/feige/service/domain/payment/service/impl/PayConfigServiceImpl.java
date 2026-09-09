@@ -74,7 +74,13 @@ public class PayConfigServiceImpl extends ServiceImpl<PayConfigMapper, PayConfig
                         prices[i] = node.get(String.valueOf(i)).decimalValue();
                     }
                 }
-                log.debug("从PayConfig表读取VIP价格: {}", config.getPrivateKeyContent());
+                // A1(可观测性审计)修复: private_key_content 列同时被 DynamicPayConfigManager 当作
+                // 微信支付私钥/证书材料解析，原文严禁落日志（dev profile com.feige=DEBUG 必然输出）。
+                // 仅输出字段数/长度与前4位掩码，任何情况下不打印 privateKeyContent 原文。
+                String vipPriceContent = config.getPrivateKeyContent();
+                log.debug("从PayConfig表读取VIP价格成功: fields={}, contentLen={}, preview={}****",
+                        node.size(), vipPriceContent.length(),
+                        vipPriceContent.substring(0, Math.min(4, vipPriceContent.length())));
             }
         } catch (Exception e) {
             log.warn("读取VIP价格配置失败, 使用默认值: {}", e.getMessage());

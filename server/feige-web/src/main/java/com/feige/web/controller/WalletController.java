@@ -131,8 +131,9 @@ public class WalletController {
      */
     @Data
     public static class WithdrawRequest {
-        @NotNull(message = "提现金额不能为空")
-        @DecimalMin(value = "0.01", message = "提现金额必须大于0")
+        // DIM-I18N: 高曝光提现链路校验文案 messageKey 化（ValidationMessages bundle，四语言）
+        @NotNull(message = "{wallet.withdraw_amount.not_null}")
+        @DecimalMin(value = "0.01", message = "{wallet.withdraw_amount.decimal_min}")
         private BigDecimal amount;
         private String description;
     }

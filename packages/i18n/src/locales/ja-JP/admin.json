@@ -550,6 +550,9 @@
       "noTrialVersion": "体験版がありません",
       "noOnlineVersion": "オンライン版がありません"
     },
+    "reportHandleConfirm": "この通報を{action}してもよろしいですか？",
+    "reportActionApprove": "承認",
+    "reportActionReject": "却下",
     "@review": "needs-native-review"
   }
 }

@@ -136,7 +136,24 @@ export const useAuthStore = defineStore('auth', () => {
     clearRequestCache()
   }
 
-  function logout(): void {
+  /**
+   * 登出并清理本地登录态
+   *
+   * E1修复: 主动登出时先调用服务端 /v1/auth/logout 吊销 access token 并删除 refresh token，
+   * 失败不阻塞本地登出（本地清理照常执行）。
+   *
+   * @param revoke 是否调用服务端吊销。主动登出（用户点击/页面调用）保持默认 true；
+   *               认证失效触发的被动登出（authEvents/401）必须传 false —— 此时 token 已失效，
+   *               再调 logout 端点只会得到 401 并再次触发 authEvents 造成循环。
+   */
+  function logout(revoke = true): void {
+    // E1修复: 服务端吊销（必须在清空本地 token 之前发起 —— request() 同步读取模块级 token 构建 Authorization 头）
+    if (revoke && token.value) {
+      authApi.logout().catch(() => {
+        // 服务端登出失败不阻塞本地清理：本地已删除凭据，服务端 token 最多存活至自然过期
+        console.warn('服务端登出失败，已保留本地登出')
+      })
+    }
     // BUG-5修复: 清空 core.ts 模块级 GET 请求缓存（缓存键不含用户身份，
     // 否则同一标签页换账号登录后 5 秒 TTL 内可读到上一账号的数据快照）
     clearRequestCache()
@@ -163,9 +180,10 @@ export const useAuthStore = defineStore('auth', () => {
 
   // P2-11修复: 通过 authEvents 替代 window 事件，实现跨模块状态同步
   // 当 token 刷新失败或 401 请求触发时，api/core.ts 会 emit 事件
+  // E1修复: 被动登出传 revoke=false，避免"401 → 调登出接口 → 再 401"循环
   // BUG-L修复: 保存取消注册函数，HMR 时正确清理监听器，避免多次注册导致 logout 被重复调用
   const _unsubscribeAuthEvents = authEvents.on(() => {
-    logout()
+    logout(false)
   })
 
   // BUG-L修复: HMR 时取消注册旧监听器

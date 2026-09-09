@@ -15,6 +15,7 @@ import com.feige.service.domain.user.service.UserSchoolService;
 import com.feige.service.domain.user.service.UserService;
 import com.feige.service.domain.user.util.UserLevelUtil;
 import com.feige.service.domain.user.service.VipService;
+import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -344,6 +345,8 @@ public class UserController {
 
     @Operation(summary = "激活会员")
     @PostMapping("/vip/activate")
+    // A2-5修复: 资金端点补限流（激活走真实支付订单号校验，限流防脚本高频碰撞订单号）
+    @RateLimit(key = "user", limit = RateLimit.MODERATE_LIMIT, window = RateLimit.MODERATE_WINDOW, name = "vip-activate")
     public CommonResult<Vip> activateVip(@Valid @RequestBody VipActivateRequest req) {
         String userId = SecurityUtils.getCurrentUserId();
         // 修复 Sec-C4: 必须传入支付订单号

@@ -520,7 +520,10 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
                 }
 
                 if (openId == null || openId.isEmpty()) {
-                    log.error("微信code2Session返回空openid: {}", body);
+                    // A2(可观测性审计)修复: 异常响应可能含 session_key/unionid，全量响应体严禁落日志，
+                    // 只输出字段名集合与敏感字段存在性
+                    log.error("微信code2Session返回空openid: keys={}, hasSessionKey={}, hasUnionid={}",
+                            body.keySet(), body.containsKey("session_key"), body.containsKey("unionid"));
                     throw new BusinessException(ErrorCode.WECHAT_API_ERROR, "微信登录返回空openid");
                 }
 

@@ -1,10 +1,49 @@
 -- V29: immutable page revisions and durable release outbox.
 -- The statements are idempotent so this migration is safe on upgraded databases.
+--
+-- 【V38 前置于修复历史语法，已有环境需 flyway:repair 重算 checksum】
+-- 原文件使用 MariaDB 专属的 `ADD COLUMN IF NOT EXISTS` 语法，MySQL 8.4 不支持，
+-- 全新安装 Flyway 必失败。现原地改写为项目 V32~V37 的 information_schema 探测 +
+-- PREPARE/EXECUTE 幂等风格（语义不变）。
+-- bbs_page_template 的 DDL 在 docker/mysql/init/03_page_builder_migration.sql
+-- （docker 首装路径），此处表存在才补列；后续 INSERT/UPDATE 回填依赖该表
+-- （与 V27 同一部署路径假设）。
 
-ALTER TABLE `bbs_page_template`
-    ADD COLUMN IF NOT EXISTS `draft_version_id` BIGINT NULL COMMENT 'current draft revision' AFTER `status`,
-    ADD COLUMN IF NOT EXISTS `published_version_id` BIGINT NULL COMMENT 'current published revision' AFTER `draft_version_id`,
-    ADD COLUMN IF NOT EXISTS `published_at` DATETIME NULL COMMENT 'last publish time' AFTER `published_version_id`;
+-- ===== bbs_page_template 补列（表存在才执行） =====
+SET @tbl_exists = (SELECT COUNT(*) FROM information_schema.TABLES
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bbs_page_template');
+SET @col_exists = (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bbs_page_template' AND COLUMN_NAME = 'draft_version_id');
+SET @sql = IF(@tbl_exists = 0,
+    'SELECT ''bbs_page_template table not found, skipped'' AS info',
+    IF(@col_exists = 0,
+        'ALTER TABLE `bbs_page_template` ADD COLUMN `draft_version_id` BIGINT NULL COMMENT ''current draft revision'' AFTER `status`',
+        'SELECT ''bbs_page_template.draft_version_id already exists'' AS info'));
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @col_exists = (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bbs_page_template' AND COLUMN_NAME = 'published_version_id');
+SET @sql = IF(@tbl_exists = 0,
+    'SELECT ''bbs_page_template table not found, skipped'' AS info',
+    IF(@col_exists = 0,
+        'ALTER TABLE `bbs_page_template` ADD COLUMN `published_version_id` BIGINT NULL COMMENT ''current published revision'' AFTER `draft_version_id`',
+        'SELECT ''bbs_page_template.published_version_id already exists'' AS info'));
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+
+SET @col_exists = (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bbs_page_template' AND COLUMN_NAME = 'published_at');
+SET @sql = IF(@tbl_exists = 0,
+    'SELECT ''bbs_page_template table not found, skipped'' AS info',
+    IF(@col_exists = 0,
+        'ALTER TABLE `bbs_page_template` ADD COLUMN `published_at` DATETIME NULL COMMENT ''last publish time'' AFTER `published_version_id`',
+        'SELECT ''bbs_page_template.published_at already exists'' AS info'));
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
 
 CREATE TABLE IF NOT EXISTS `bbs_page_template_revision` (
     `id` BIGINT NOT NULL COMMENT 'revision id',

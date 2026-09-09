@@ -7,6 +7,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.dao.DuplicateKeyException;
@@ -47,8 +48,9 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(BusinessException.class)
     public ResponseEntity<CommonResult<?>> handleBusinessException(BusinessException e, HttpServletRequest request) {
         HttpStatus httpStatus = resolveHttpStatus(e.getCode());
-        // AM2: 生成 traceId 便于排查
-        String traceId = UUID.randomUUID().toString().substring(0, 8);
+        // B1(可观测性审计)修复: 复用 MdcRequestFilter 写入 MDC 的 traceId（原先自造 UUID 导致
+        // 响应头 X-Trace-Id 与日志 MDC traceId 双轨不一致，前端拿到的 ID 在日志中查不到）
+        String traceId = resolveTraceId();
         log.warn("业务异常 [traceId={}] | code={} | path={} | message={} | httpStatus={}",
                 traceId, e.getCode(), request.getRequestURI(), e.getMessage(), httpStatus.value());
         // i18n: 如果异常携带了 ErrorCode, 则用 messageKey 翻译; 否则用原始 message
@@ -94,15 +96,22 @@ public class GlobalExceptionHandler {
      * <p>
      * P3-6修复 (COMMON-EX-01): 错误码到 HTTP 状态码的映射从 switch-case 改为静态 Map 查表，
      * 新增业务域时只需在 HTTP_STATUS_MAP 中添加条目，无需修改方法逻辑。
+     * <p>
+     * DIM-C2修复: 语义校正（只动本映射表） —
+     *  - USER_NOT_FOUND(10001) → 404：同域 CONTENT/ORDER/ERRAND "不存在"均为 404，用户此前按前缀降级落 400；
+     *  - ORDER_ALREADY_PAID(40002) → 409：状态冲突语义，非参数错误；
+     *  - INSUFFICIENT_BALANCE(40005) 402 → 400：402 非惯用（前端 axios 分类器不识别），降级为惯用 400。
      */
     private static final java.util.Map<Integer, HttpStatus> HTTP_STATUS_MAP = java.util.Map.ofEntries(
+        java.util.Map.entry(10001, HttpStatus.NOT_FOUND),       // USER_NOT_FOUND (DIM-C2: 原400前缀降级)
         java.util.Map.entry(10004, HttpStatus.FORBIDDEN),       // USER_BANNED
         java.util.Map.entry(10007, HttpStatus.UNAUTHORIZED),    // TOKEN_INVALID
         java.util.Map.entry(10009, HttpStatus.UNAUTHORIZED),    // REFRESH_TOKEN_INVALID
         java.util.Map.entry(20001, HttpStatus.NOT_FOUND),       // CONTENT_NOT_FOUND
         java.util.Map.entry(20003, HttpStatus.FORBIDDEN),       // CONTENT_NO_PERMISSION
         java.util.Map.entry(40001, HttpStatus.NOT_FOUND),       // ORDER_NOT_FOUND
-        java.util.Map.entry(40005, HttpStatus.PAYMENT_REQUIRED),// INSUFFICIENT_BALANCE
+        java.util.Map.entry(40002, HttpStatus.CONFLICT),        // ORDER_ALREADY_PAID (DIM-C2: 原400)
+        java.util.Map.entry(40005, HttpStatus.BAD_REQUEST),     // INSUFFICIENT_BALANCE (DIM-C2: 原402非惯用)
         java.util.Map.entry(50001, HttpStatus.NOT_FOUND),       // ERRAND_NOT_FOUND
         java.util.Map.entry(50003, HttpStatus.FORBIDDEN),       // ERRAND_NO_PERMISSION
         java.util.Map.entry(40901, HttpStatus.CONFLICT)         // CONCURRENT_UPDATE_FAILED (BUG-3: 原409去重后保持HTTP 409)
@@ -322,8 +331,8 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public CommonResult<?> handleException(Exception e, HttpServletRequest request) {
-        // AM2: 生成 traceId 便于排查
-        String traceId = UUID.randomUUID().toString().substring(0, 8);
+        // B1(可观测性审计)修复: 复用 MDC 中的 traceId，与响应头/日志保持同一 ID
+        String traceId = resolveTraceId();
         // INFRA-050修复: 可预期异常（网络超时、连接中断等）降级为WARN
         if (isExpectedException(e)) {
             log.warn("可预期异常 [traceId={}] | path={} | error={}", traceId, request.getRequestURI(), e.getMessage());
@@ -331,6 +340,21 @@ public class GlobalExceptionHandler {
             log.error("系统异常 [traceId={}] | path={} | error={}", traceId, request.getRequestURI(), e.getMessage(), e);
         }
         return CommonResult.fail(ErrorCode.SYSTEM_ERROR.getCode(), MessageUtils.get("common.system_error_retry"));
+    }
+
+    /**
+     * B1(可观测性审计)修复: traceId 单一双轨 — 优先复用 MdcRequestFilter 在请求入口写入 MDC 的
+     * traceId（与 X-Trace-Id 响应头同源），保证"前端拿到的 ID = 日志里可检索的 ID"；
+     * 仅当 MDC 无值（如异常发生在过滤器链之前/非 HTTP 上下文）时才兜底自造并回写 MDC，
+     * 使本次异常日志仍可被检索。
+     */
+    private String resolveTraceId() {
+        String traceId = MDC.get("traceId");
+        if (traceId == null || traceId.isBlank()) {
+            traceId = UUID.randomUUID().toString().substring(0, 8);
+            MDC.put("traceId", traceId);
+        }
+        return traceId;
     }
 
     /**

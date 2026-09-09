@@ -60,7 +60,10 @@ public class WeChatWorkServiceImpl implements WeChatWorkService {
                 redisTemplate.opsForValue().set(cacheKey, token, Duration.ofSeconds(expiresIn - 300));
                 return token;
             } else {
-                log.error("获取企微access_token失败: {}", response);
+                // A5(可观测性审计)修复: 全量响应可能含 corp access_token，只输出 errcode/errmsg 摘要
+                log.error("获取企微access_token失败: errcode={}, errmsg={}",
+                        response != null ? response.get("errcode") : "empty-response",
+                        response != null ? response.get("errmsg") : null);
                 return null;
             }
         } catch (Exception e) {

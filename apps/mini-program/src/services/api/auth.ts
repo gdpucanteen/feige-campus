@@ -1,4 +1,4 @@
-/** Auth API (AuthController - 7端点) */
+/** Auth API (AuthController - 8端点) */
 import { request } from './core'
 
 export const authApi = {
@@ -9,4 +9,6 @@ export const authApi = {
     request<void>({ url: '/v1/auth/sms/send', method: 'POST', data: { encryptedPhone } }),
   phoneLogin: (encryptedPhone: string, code: string) =>
     request<{ accessToken?: string; refreshToken?: string }>({ url: '/v1/auth/phone-login', method: 'POST', data: { encryptedPhone, code } }),
+  // E1修复: 登出 — 服务端吊销当前 access token + 删除 refresh token（需携带有效 Bearer Token）
+  logout: () => request<void>({ url: '/v1/auth/logout', method: 'POST' }),
 }

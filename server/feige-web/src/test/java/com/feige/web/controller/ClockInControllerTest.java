@@ -70,6 +70,8 @@ class ClockInControllerTest {
 
         CommonResult<ClockInActivity> result = clockInController.getActivityDetail("missing");
         assertEquals(404, result.getCode());
+        // DIM-B2修复: 原乱码文案恢复为正确中文，断言锁定防止回归
+        assertEquals("打卡活动不存在", result.getMessage());
     }
 
     @Test

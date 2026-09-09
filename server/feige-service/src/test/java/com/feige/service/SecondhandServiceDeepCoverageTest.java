@@ -125,16 +125,16 @@ class SecondhandServiceDeepCoverageTest extends MybatisPlusTestBase {
     void adminAndSearchFlowsValidateStateAndUseEsOrDbFallback() {
         Secondhand invalid = new Secondhand().setId("i").setEscrowState(1);
         when(mapper.selectById("i")).thenReturn(invalid);
-        assertThrows(BusinessException.class, () -> service.adminForceRelease("i"));
-        assertThrows(BusinessException.class, () -> service.adminForceRefund("i"));
+        assertThrows(BusinessException.class, () -> service.adminForceRelease("i", "admin001"));
+        assertThrows(BusinessException.class, () -> service.adminForceRefund("i", "admin001"));
         Secondhand releasable = new Secondhand().setId("i").setEscrowState(0);
         when(mapper.selectById("i")).thenReturn(releasable);
         when(mapper.update(isNull(), any())).thenReturn(1);
-        service.adminForceRelease("i");
+        service.adminForceRelease("i", "admin001");
         releasable.setOrderPayNumber("pay").setStateBeforeRefund(1).setEscrowState(0).setOrderCost(BigDecimal.ONE);
         // V3-R1-1: adminForceRefund 走管理侧仲裁通道(3参重载)，渠道受理(返回1)才置已退款
         when(payment.refundWithOrderNum(BigDecimal.ONE, "pay", true)).thenReturn(1);
-        service.adminForceRefund("i");
+        service.adminForceRefund("i", "admin001");
         verify(payment).refundWithOrderNum(BigDecimal.ONE, "pay", true);
 
         when(search.isAvailable()).thenReturn(true);
@@ -301,8 +301,8 @@ class SecondhandServiceDeepCoverageTest extends MybatisPlusTestBase {
                 .setOrderCost(BigDecimal.ONE);
         when(mapper.selectById("i")).thenReturn(releasable);
         when(mapper.update(isNull(), any())).thenReturn(0);
-        assertThrows(BusinessException.class, () -> service.adminForceRelease("i"));
-        assertThrows(BusinessException.class, () -> service.adminForceRefund("i"));
+        assertThrows(BusinessException.class, () -> service.adminForceRelease("i", "admin001"));
+        assertThrows(BusinessException.class, () -> service.adminForceRefund("i", "admin001"));
 
         when(mapper.selectList(any())).thenReturn(List.of(new Secondhand(), new Secondhand().setOrderCost(null)));
         Map<String, Object> suggestion = service.getPriceSuggestion("book", 1);
@@ -437,8 +437,8 @@ class SecondhandServiceDeepCoverageTest extends MybatisPlusTestBase {
     void reviewAndAdministrativeOperationsRejectMissingOrInvalidOrders() {
         when(mapper.selectById("missing")).thenReturn(null);
         assertThrows(BusinessException.class, () -> service.submitReview("missing", "buyer", "buyer", 5, "good"));
-        assertThrows(BusinessException.class, () -> service.adminForceRelease("missing"));
-        assertThrows(BusinessException.class, () -> service.adminForceRefund("missing"));
+        assertThrows(BusinessException.class, () -> service.adminForceRelease("missing", "admin001"));
+        assertThrows(BusinessException.class, () -> service.adminForceRefund("missing", "admin001"));
         assertThrows(BusinessException.class, () -> service.bumpItem("missing", "seller"));
         assertTrue(service.getItemReviews("missing").isEmpty());
 

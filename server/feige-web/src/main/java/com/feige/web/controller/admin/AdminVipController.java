@@ -11,10 +11,12 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 /** Administrative VIP record management. VIP has no school column, so schoolId filters are rejected by the API contract. */
+@Slf4j
 @RestController
 @RequestMapping("/v1/admin/vip")
 @RequiredArgsConstructor
@@ -42,6 +44,10 @@ public class AdminVipController {
     public CommonResult<Vip> create(@Valid @RequestBody VipRequest request) {
         Vip vip = toEntity(request, null);
         vipService.save(vip);
+        // E2-5修复: 会员权益变更必须可追溯 — 记录操作者+目标
+        log.info("管理员创建VIP记录: targetUserId={}, vipType={}, operator={}",
+                vip.getUserId(), vip.getVipType(),
+                com.feige.common.security.SecurityUtils.getCurrentUserId());
         return CommonResult.ok(vip, "创建成功");
     }
 
@@ -51,6 +57,9 @@ public class AdminVipController {
         if (!vipService.updateById(vip)) {
             return CommonResult.fail(com.feige.common.result.ErrorCode.NOT_FOUND, "VIP记录不存在");
         }
+        log.info("管理员更新VIP记录: id={}, targetUserId={}, vipType={}, operator={}",
+                id, vip.getUserId(), vip.getVipType(),
+                com.feige.common.security.SecurityUtils.getCurrentUserId());
         return CommonResult.ok(null, "更新成功");
     }
 
@@ -59,6 +68,8 @@ public class AdminVipController {
         if (!vipService.removeById(id)) {
             return CommonResult.fail(com.feige.common.result.ErrorCode.NOT_FOUND, "VIP记录不存在");
         }
+        log.info("管理员删除VIP记录: id={}, operator={}", id,
+                com.feige.common.security.SecurityUtils.getCurrentUserId());
         return CommonResult.ok(null, "删除成功");
     }
 

@@ -9,6 +9,7 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.core.MybatisMapperBuilderAssistant;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.handler.TenantLineHandler;
+import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.TenantLineInnerInterceptor;
 import jakarta.servlet.http.HttpServletRequest;
 import org.apache.ibatis.reflection.MetaObject;
@@ -114,5 +115,18 @@ class MybatisPlusConfigCoverageTest {
         FillEntity e2 = new FillEntity();
         handler.updateFill(SystemMetaObject.forObject(e2));
         assertNotNull(e2.getUpdateTime());
+    }
+
+    @Test
+    void paginationInterceptor_globalMaxLimit() {
+        // 性能审计 A-P1-2: 全局 pageSize 上限 — 仅少数控制器显式夹紧 pageSize，
+        // 公共端点（@PublicApi）pageSize 直通 DB，需由分页插件在 SQL 改写阶段兜底截断
+        MybatisPlusInterceptor interceptor = new MybatisPlusConfig().mybatisPlusInterceptor();
+        assertEquals(3, interceptor.getInterceptors().size(), "拦截器顺序: 租户→分页→乐观锁");
+        assertInstanceOf(PaginationInnerInterceptor.class, interceptor.getInterceptors().get(1),
+                "第二个内部拦截器必须是分页插件");
+        PaginationInnerInterceptor pagination = (PaginationInnerInterceptor) interceptor.getInterceptors().get(1);
+        assertEquals(100L, pagination.getMaxLimit(),
+                "全局 pageSize 上限必须为 100（超限请求如 pageSize=100000 被截断为 100）");
     }
 }
