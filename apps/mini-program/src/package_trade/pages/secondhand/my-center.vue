@@ -62,9 +62,14 @@
                 <text class="sh-center__badge" :class="`sh-center__badge--${badgeOf(item).tone}`">
                   {{ t(badgeOf(item).text) }}
                 </text>
-                <text v-if="isShipped(item)" class="sh-center__badge sh-center__badge--accent">{{ t('已发货·线下') }}</text>
+                <!-- PM-二手 P1: 发货状态改为后端 deliveryNo 真数据源（替代 localStorage 临时标记） -->
+                <text v-if="isShipped(item)" class="sh-center__badge sh-center__badge--accent">{{ t('已发货') }}</text>
                 <text v-if="item.appealReason && getSoldState(item) === 'refund_pending'"
                   class="sh-center__appeal">{{ t('退款理由') }}: {{ item.appealReason }}</text>
+                <!-- 买家视角: 展示运单号 + 发货时间（我买到的 tab） -->
+                <text v-if="activeTab === 'bought' && isShipped(item)" class="sh-center__delivery-line">
+                  {{ t('运单号') }}: {{ item.deliveryNo }}<text v-if="item.deliveredTime"> · {{ t('发货') }} {{ formatShortTime(item.deliveredTime) }}</text>
+                </text>
               </view>
             </view>
           </view>
@@ -97,7 +102,7 @@
         <textarea v-if="dialog.mode === 'textarea'" v-model="dialog.value" class="sh-dialog__textarea"
           :placeholder="dialog.placeholder" maxlength="200" :auto-height="true" />
         <input v-else v-model="dialog.value" class="sh-dialog__input" :type="dialog.mode"
-          :placeholder="dialog.placeholder" maxlength="32" />
+          :placeholder="dialog.placeholder" maxlength="64" />
         <view class="sh-dialog__actions">
           <button class="sh-dialog__btn sh-dialog__btn--cancel" @tap="closeDialog">{{ t('取消') }}</button>
           <button class="sh-dialog__btn sh-dialog__btn--confirm" @tap="confirmDialog">{{ t('提交') }}</button>
@@ -111,7 +116,7 @@
 /**
  * P0 升级第二部分: 我的二手中心重构
  * - 五 Tab 管理: 在售 / 已卖出 / 我买到的 / 收藏 / 浏览历史（favorites/history 后端已备）
- * - 卖家履约操作台（P0-4）: 擦亮/降价/下架/标记已发货(线下协调)/同意退款/拒绝退款(理由必填)/评价买家/一键转卖
+ * - 卖家履约操作台（P0-4）: 擦亮/降价/下架/标记已发货(运单号真表单，PUT /{id}/delivery)/同意退款/拒绝退款(理由必填)/评价买家/一键转卖
  * - 退款待处理角标提醒 + 仲裁中(escrowState=4)进度标识（P0-9 衔接）
  * - 订单卡片升级: 首图缩略(parseOrderImgs)/状态色/相对时间/空态/骨架屏
  * - 全部操作确认框 + 结果反馈 + 本地乐观更新；样式全量 theme token
@@ -124,7 +129,6 @@ import EmptyState from '@/components/EmptyState.vue'
 import { secondhandApi, ApiError } from '@/services/api'
 import { secondhandOpsApi } from '@/services/api/secondhand'
 import type { SecondhandOrderResult } from '@/services/api'
-import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 import { firstOrderImg, formatPrice, formatRelativeTime } from './shared'
 import {
@@ -137,17 +141,14 @@ import {
   type BuyerOrderState,
   type SellerAction,
   type SellerSoldState,
-  type FlagStorage,
   deriveBuyerState,
   deriveSellerSoldState,
   sellerItemActions,
-  loadShippedFlags,
-  markShipped,
+  parseDeliveryNo,
   parseLowerPrice,
 } from './order-console.utils'
 
 const { t } = useI18n()
-const auth = useAuthStore()
 
 type TabKey = 'onsale' | 'sold' | 'bought' | 'favorites' | 'history'
 type CenterAction = SellerAction | 'unfavorite'
@@ -162,15 +163,6 @@ const firstLoading = ref(true)
 const stats = reactive({ onSale: 0, sold: 0, bought: 0 })
 /** 已成交订单是否已评价（卖家侧 GET /{id}/reviewed，按需懒加载） */
 const reviewedMap = reactive<Record<string, boolean>>({})
-/** 发货本地标记（后端暂无运单字段，P2-1 前过渡；key 按 userId 隔离 — V3-R2-6） */
-const shippedFlags = ref<string[]>([])
-/** 当前用户ID（shipped-flags 存储隔离前缀） */
-const currentUserId = computed(() => auth.user?.id || '')
-/** Taro 存储适配器（保持 utils 纯函数可测） */
-const taroStorage: FlagStorage = {
-  getStorageSync: (key: string) => Taro.getStorageSync(key),
-  setStorageSync: (key: string, value: unknown) => { Taro.setStorageSync(key, value) },
-}
 
 const tabs = [
   { label: t('在售'), value: 'onsale' as const },
@@ -213,7 +205,6 @@ const EMPTY_CONFIG: Record<TabKey, { type: 'default' | 'post' | 'collect' | 'sea
 }
 
 useLoad(() => {
-  shippedFlags.value = loadShippedFlags(taroStorage, currentUserId.value)
   loadData(1)
   loadStats()
 })
@@ -319,8 +310,13 @@ const badgeOf = (item: SecondhandOrderResult): { text: string; tone: StateTone }
   }
 }
 
+/** PM-二手 P1: 发货状态以后端 deliveryNo 为真数据源（V36 补列后 /my、/purchased 均透出） */
 const isShipped = (item: SecondhandOrderResult): boolean =>
-  activeTab.value === 'sold' && shippedFlags.value.includes(item.id)
+  !!item.deliveryNo
+
+/** 发货时间短格式（yyyy-MM-dd HH:mm，兼容后端 ISO "T" 分隔） */
+const formatShortTime = (time?: string | null): string =>
+  time ? String(time).replace('T', ' ').substring(0, 16) : ''
 
 const cardActions = (item: SecondhandOrderResult): CenterAction[] => {
   switch (activeTab.value) {
@@ -405,15 +401,28 @@ const doOffShelf = (item: SecondhandOrderResult) => {
   })
 }
 
+/** PM-二手 P1: 标记已发货 — 真表单填写运单号（单号必填，≤64字符），落库后买家可见 */
 const doShip = (item: SecondhandOrderResult) => {
-  Taro.showModal({
+  openDialog({
     title: t('标记已发货'),
-    content: t('平台暂不支持运单号填写，请与买家线下协调交付；标记不影响担保流程。'),
-    success: (res) => {
-      if (!res.confirm) return
-      markShipped(item.id, taroStorage, currentUserId.value)
-      shippedFlags.value = loadShippedFlags(taroStorage, currentUserId.value)
-      Taro.showToast({ title: t('已标记发货'), icon: 'success' })
+    hint: t('填写快递运单号，买家可在订单中查看；担保流程不受影响'),
+    placeholder: t('请输入运单号（必填）'),
+    mode: 'text',
+    required: true,
+    onSubmit: async (value) => {
+      const deliveryNo = parseDeliveryNo(value)
+      if (deliveryNo === null) {
+        Taro.showToast({ title: t('运单号不能为空且不超过64字符'), icon: 'none' })
+        return
+      }
+      try {
+        await secondhandOpsApi.markDelivered(item.id, deliveryNo)
+        item.deliveryNo = deliveryNo // 乐观更新: 卡片角标即时显示"已发货"
+        item.deliveredTime = item.deliveredTime || new Date().toISOString()
+        Taro.showToast({ title: t('已标记发货'), icon: 'success' })
+      } catch (e) {
+        Taro.showToast({ title: errText(e, '标记发货失败'), icon: 'none', duration: 2500 })
+      }
     },
   })
 }
@@ -618,6 +627,7 @@ const goEmptyAction = () => {
   &__card-time { font-size: 22rpx; color: var(--text-tertiary); }
   &__card-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); }
   &__appeal { flex-basis: 100%; font-size: 22rpx; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__delivery-line { flex-basis: 100%; font-size: 22rpx; color: var(--text-secondary); word-break: break-all; }
 
   &__badge { font-size: 22rpx; padding: 4rpx 12rpx; border-radius: var(--radius-sm); align-self: flex-start;
     &--success { color: var(--success); background: var(--success-bg); }

@@ -52,6 +52,11 @@ export interface SecondhandOrderResult {
   /** 宿舍区/校区位置 */
   schoolAreaName?: string
   updateTime?: string
+  // ---- PM-二手 P1: 发货单号（V36 已补列 delivery_no/delivered_time，详情与订单列表透出） ----
+  /** 卖家填写的发货/运单号（未发货时为空） */
+  deliveryNo?: string
+  /** 卖家标记发货时间 */
+  deliveredTime?: string
 }
 
 /** 二手商品发布参数 */
@@ -327,4 +332,11 @@ export const secondhandOpsApi = {
    */
   updatePrice: (id: string, orderCost: number) =>
     request<void>({ url: `/v1/secondhand/${id}/price`, method: 'PUT', data: { orderCost } }),
+  /**
+   * PM-二手 P1: 卖家填写发货单号 — PUT /{id}/delivery body { deliveryNo }
+   * 后端校验: 卖家本人 + orderState=2 + escrowState=0（已付款待发货），单号非空 ≤64 字符；
+   * 同单号重复提交幂等成功。写入后买家订单/详情可见 deliveryNo/deliveredTime。
+   */
+  markDelivered: (id: string, deliveryNo: string) =>
+    request<void>({ url: `/v1/secondhand/${id}/delivery`, method: 'PUT', data: { deliveryNo } }),
 }

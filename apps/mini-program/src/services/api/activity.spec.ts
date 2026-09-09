@@ -58,6 +58,29 @@ describe('Activity API', () => {
     })
   })
 
+  it('checkIn 携带核销码时应随 body 提交 verifyCode', async () => {
+    await activityApi.checkIn('a001', '123456')
+    expect(requestMock).toHaveBeenCalledWith({
+      url: '/v1/activity/a001/check-in',
+      method: 'POST',
+      data: { verifyCode: '123456' },
+    })
+  })
+
+  it('mySignUp 应 GET 我的报名记录', async () => {
+    await activityApi.mySignUp('a001')
+    expect(requestMock).toHaveBeenCalledWith({ url: '/v1/activity/a001/my-signup' })
+  })
+
+  it('verify 应发起 POST 并携带 6 位核销码', async () => {
+    await activityApi.verify('a001', '654321')
+    expect(requestMock).toHaveBeenCalledWith({
+      url: '/v1/activity/a001/verify',
+      method: 'POST',
+      data: { code: '654321' },
+    })
+  })
+
   it('hasSignedUp 应发起 GET', async () => {
     await activityApi.hasSignedUp('a001')
     expect(requestMock).toHaveBeenCalledWith({

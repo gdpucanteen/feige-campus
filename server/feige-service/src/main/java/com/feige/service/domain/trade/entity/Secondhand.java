@@ -136,6 +136,18 @@ public class Secondhand implements Serializable {
     @TableField("escrow_state")
     private Integer escrowState;
 
+    /**
+     * PM-二手 P1: 卖家填写的发货/运单号（escrowState=0 已付款待发货态可填写/更正，≤64字符）
+     */
+    @TableField("delivery_no")
+    private String deliveryNo;
+
+    /**
+     * PM-二手 P1: 卖家标记发货时间（首次填写时写入，买家订单/详情透出展示）
+     */
+    @TableField("delivered_time")
+    private LocalDateTime deliveredTime;
+
     @TableField(value = "create_time", fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 

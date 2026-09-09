@@ -140,6 +140,32 @@ public class SecondhandController {
     public record UpdatePriceRequest(BigDecimal orderCost) {}
 
     /**
+     * PM-secondhand P1: 卖家填写发货单号 — 仅卖家本人、escrowState=0(已付款待发货)可操作，
+     * 写入 delivery_no 并置 delivered_time；详情/订单列表透出两字段供买家查看物流单号。
+     */
+    @Operation(summary = "卖家填写发货单号")
+    @PutMapping("/{id}/delivery")
+    @RateLimit(key = "user", limit = RateLimit.MODERATE_LIMIT, window = RateLimit.MODERATE_WINDOW, name = "secondhand-delivery")
+    public CommonResult<Void> markDelivered(
+            @PathVariable String id,
+            @org.springframework.web.bind.annotation.RequestBody DeliveryRequest body,
+            HttpServletRequest request
+    ) {
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) {
+            throw new com.feige.common.exception.BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        if (body == null || body.deliveryNo() == null || body.deliveryNo().isBlank()) {
+            throw new com.feige.common.exception.BusinessException(ErrorCode.VALIDATION_ERROR, "请填写运单号");
+        }
+        secondhandService.markDelivered(id, body.deliveryNo(), userId);
+        return CommonResult.ok(null, "已标记发货");
+    }
+
+    /** 发货单号请求体 */
+    public record DeliveryRequest(String deliveryNo) {}
+
+    /**
      * P0-1修复: 买家确认收货 — 暴露 confirmReceipt 端点
      * 触发担保交易打款给卖家（CAS + 补偿表）
      */

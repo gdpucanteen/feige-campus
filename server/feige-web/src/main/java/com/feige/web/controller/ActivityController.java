@@ -199,14 +199,44 @@ public class ActivityController {
     @Operation(summary = "活动签到")
     @PostMapping("/{activityId}/check-in")
     @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "activity-checkin")
-    public CommonResult<Void> checkIn(@PathVariable String activityId) {
+    public CommonResult<Void> checkIn(@PathVariable String activityId,
+                                      @RequestBody(required = false) CheckInRequest req) {
         String userId = SecurityUtils.getCurrentUserId();
         ensureActivitySchool(activityId);
         // A-4/B12修复: 服务层 atomicCheckIn 使用 CAS 原子条件 UPDATE 防止重复签到
-        // SQL: UPDATE bbs_signupinfo SET state=1 WHERE activityId=? AND userId=? AND state=0
-        // 若已签到(state=1)或已取消(state=2)或记录不存在，affected=0，抛出 BusinessException
-        signUpService.checkIn(activityId, userId);
+        // P0-7改造: 报名记录已签发核销码的活动，必须携带正确 verifyCode 才能签到
+        // （防止用户提前自签）；存量无码记录 verifyCode 传空保持原行为
+        signUpService.checkIn(activityId, userId, req == null ? null : req.getVerifyCode());
         return CommonResult.ok(null, "签到成功");
+    }
+
+    @Operation(summary = "查询我的报名记录(含签到码，仅本人可见)")
+    @GetMapping("/{activityId}/my-signup")
+    public CommonResult<SignUpInfo> getMySignUp(@PathVariable String activityId) {
+        String userId = SecurityUtils.getCurrentUserId();
+        ensureActivitySchool(activityId);
+        // P0-7: 存量报名记录无核销码时服务层懒生成回写；未报名返回 null
+        return CommonResult.ok(signUpService.getMySignUp(activityId, userId));
+    }
+
+    @Operation(summary = "组织者按核销码核销签到")
+    @PostMapping("/{activityId}/verify")
+    @com.feige.web.security.RateLimit(key = "user", limit = 30, window = 60, name = "activity-verify")
+    public CommonResult<VerifyResultVO> verifyByCode(@PathVariable String activityId,
+                                                     @Valid @RequestBody VerifyRequest req) {
+        String userId = SecurityUtils.getCurrentUserId();
+        // P0-7: 鉴权=活动创建者本人或管理员（与 participants 端点同口径）
+        SignUpActivity activity = signUpService.getActivityDetail(activityId);
+        if (!userId.equals(activity.getOwnerId()) && !SecurityUtils.isAdmin()) {
+            return CommonResult.fail(ErrorCode.FORBIDDEN, "仅主办方可核销签到");
+        }
+        SignUpInfo info = signUpService.verifyByCode(activityId, req.getCode());
+        VerifyResultVO vo = new VerifyResultVO();
+        vo.setUserId(info.getUserId());
+        vo.setName(info.getName());
+        vo.setCheckedInTime(info.getCheckedInTime());
+        vo.setCheckedInCount(signUpService.countCheckedIn(activityId));
+        return CommonResult.ok(vo, "核销成功");
     }
 
     @Operation(summary = "检查是否已报名")
@@ -276,6 +306,28 @@ public class ActivityController {
         @NotBlank private String name;
         private String phone;
         private String remark;
+    }
+
+    /** P0-7: 签到请求 — verifyCode 可选（报名记录有核销码时必填，服务层校验） */
+    @Data
+    public static class CheckInRequest {
+        private String verifyCode;
+    }
+
+    /** P0-7: 组织者按码核销请求 */
+    @Data
+    public static class VerifyRequest {
+        @jakarta.validation.constraints.NotBlank
+        private String code;
+    }
+
+    /** P0-7: 核销结果VO — 核销成功后展示被核销人与活动已核销人数 */
+    @Data
+    public static class VerifyResultVO {
+        private String userId;
+        private String name;
+        private LocalDateTime checkedInTime;
+        private Long checkedInCount;
     }
 
     /**

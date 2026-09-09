@@ -58,7 +58,36 @@
       <view v-else-if="hasSignedUp" class="sign-up-page__signed">
         <text style="font-size: 80rpx">✅</text>
         <text class="sign-up-page__signed-text">{{ t('您已成功报名') }}</text>
-        <button class="sign-up-page__checkin-btn" @tap="handleCheckIn">{{ t('活动签到') }}</button>
+
+        <!-- P0-7: 签到码卡片（大字号便于现场出示） -->
+        <view v-if="myInfo && myInfo.verifyCode" class="sign-up-page__code-card">
+          <text class="sign-up-page__code-label">{{ t('签到码') }}</text>
+          <text class="sign-up-page__code-value">{{ myInfo.verifyCode }}</text>
+          <text class="sign-up-page__code-tip">{{ t('请向组织者出示此码完成签到核销') }}</text>
+          <text v-if="myInfo.state === 1" class="sign-up-page__code-done">
+            {{ t('已核销签到') }}{{ myInfo.checkedInTime ? ' · ' + myInfo.checkedInTime.slice(0, 16).replace('T', ' ') : '' }}
+          </text>
+        </view>
+
+        <!-- P0-7: 需核销活动，签到按钮改为引导出示签到码 -->
+        <button
+          v-if="myInfo && myInfo.verifyCode && myInfo.state !== 1"
+          class="sign-up-page__checkin-btn sign-up-page__checkin-btn--guide"
+          @tap="handleCheckIn"
+        >{{ t('活动签到') }}</button>
+        <button
+          v-else-if="!myInfo || !myInfo.verifyCode"
+          class="sign-up-page__checkin-btn"
+          @tap="handleCheckIn"
+        >{{ t('活动签到') }}</button>
+
+        <!-- P0-7: 组织者视角 — 本人创建的活动提供核销入口 -->
+        <button
+          v-if="isOwner"
+          class="sign-up-page__owner-btn"
+          @tap="goVerify"
+        >{{ t('我是组织者 · 核销签到') }}</button>
+
         <button class="sign-up-page__cancel-btn" @tap="handleCancel">{{ t('取消报名') }}</button>
       </view>
 
@@ -81,7 +110,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive } from 'vue'
+import { ref, reactive, computed } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import {
@@ -91,6 +120,7 @@ import {
   isVirtualPayResult,
   PAY_STATE,
   type SignUpActivity,
+  type SignUpInfo,
   type UnifiedPayResult,
   type VirtualPayParams,
 } from '@/services/api'
@@ -103,8 +133,17 @@ const loading = ref(true)
 const submitting = ref(false)
 const activity = ref<SignUpActivity | null>(null)
 const hasSignedUp = ref(false)
+/** P0-7: 本人在该活动的报名记录（含6位签到码，仅本人可见） */
+const myInfo = ref<SignUpInfo | null>(null)
 const activityId = ref('')
 const form = reactive({ name: '', phone: '', remark: '' })
+
+/** P0-7: 组织者视角 — 当前用户是该活动创建者时展示核销入口 */
+const isOwner = computed(() => {
+  const ownerId = activity.value?.ownerId
+  const uid = auth.user?.id
+  return Boolean(ownerId && uid && String(ownerId) === String(uid))
+})
 
 useLoad(async (options) => {
   activityId.value = options?.activityId || options?.id || ''
@@ -124,6 +163,10 @@ const loadData = async () => {
     ])
     activity.value = detail
     hasSignedUp.value = signed
+    // P0-7: 已报名则拉取本人报名记录（含签到码；存量记录由后端懒生成）
+    if (signed) {
+      myInfo.value = await activityApi.mySignUp(activityId.value).catch(() => null)
+    }
   } catch (e: unknown) {
     Taro.showToast({ title: (e as Error)?.message || t('加载失败'), icon: 'none' })
   } finally {
@@ -270,12 +313,14 @@ const handleSubmit = async () => {
       }
       paidDeposit = true
     }
-    await activityApi.signUp(activityId.value, {
+    const info = await activityApi.signUp(activityId.value, {
       name: form.name,
       phone: form.phone,
       remark: form.remark || undefined,
     })
     hasSignedUp.value = true
+    // P0-7: 报名成功即保存签到码，立即展示"签到码：123456"
+    myInfo.value = info || null
     Taro.showToast({ title: t('报名成功'), icon: 'success' })
   } catch (e: unknown) {
     const err = e as { errMsg?: string; message?: string }
@@ -297,12 +342,29 @@ const handleSubmit = async () => {
 }
 
 const handleCheckIn = async () => {
+  // P0-7: 需核销的活动，引导用户向组织者出示签到码（服务端同样会拒绝无码签到）
+  if (myInfo.value?.verifyCode) {
+    Taro.showModal({
+      title: t('需组织者核销'),
+      content: t('本活动签到需组织者核验，请向组织者出示您的签到码 ') + myInfo.value.verifyCode,
+      showCancel: false,
+      confirmText: t('知道了'),
+    })
+    return
+  }
   try {
     await activityApi.checkIn(activityId.value)
     Taro.showToast({ title: t('签到成功'), icon: 'success' })
+    // 签到成功后刷新本人报名记录（展示核销时间）
+    myInfo.value = await activityApi.mySignUp(activityId.value).catch(() => myInfo.value)
   } catch (e: unknown) {
     Taro.showToast({ title: (e as Error)?.message || t('签到失败'), icon: 'none' })
   }
+}
+
+/** P0-7: 组织者跳转核销页 */
+const goVerify = () => {
+  Taro.navigateTo({ url: `/package_misc/pages/activity-verify/index?activityId=${activityId.value}` })
 }
 
 const handleCancel = () => {
@@ -314,6 +376,7 @@ const handleCancel = () => {
         try {
           await activityApi.cancelSignUp(activityId.value)
           hasSignedUp.value = false
+          myInfo.value = null
           // V2-3修复: 取消报名后清掉已支付凭证 — 再次报名需重新支付，不能复用旧凭证跳过支付
           clearPaidVoucher()
           Taro.showToast({ title: t('已取消报名'), icon: 'success' })
@@ -355,7 +418,15 @@ const formatDeadline = (dateStr: string) => {
   &__submit-btn { width: 100%; height: 88rpx; border-radius: 44rpx; background: #4f46e5; color: #fff; font-size: 32rpx; border: none; }
   &__signed { display: flex; flex-direction: column; align-items: center; padding: 80rpx 0; gap: 24rpx; }
   &__signed-text { font-size: 32rpx; color: #2e7d32; font-weight: 600; }
+  // P0-7: 签到码卡片 — 大字号便于现场出示
+  &__code-card { width: 80%; display: flex; flex-direction: column; align-items: center; gap: 12rpx; padding: 32rpx 24rpx; background: #eef2ff; border-radius: 16rpx; box-sizing: border-box; }
+  &__code-label { font-size: 24rpx; color: #6366f1; }
+  &__code-value { font-size: 72rpx; font-weight: 700; color: #4f46e5; letter-spacing: 12rpx; line-height: 1.2; }
+  &__code-tip { font-size: 22rpx; color: #999; }
+  &__code-done { font-size: 24rpx; color: #2e7d32; font-weight: 600; }
   &__checkin-btn { width: 60%; height: 80rpx; border-radius: 40rpx; background: #00b894; color: #fff; font-size: 28rpx; border: none; }
+  &__checkin-btn--guide { background: #4f46e5; }
+  &__owner-btn { width: 60%; height: 80rpx; border-radius: 40rpx; background: #fff; color: #4f46e5; font-size: 28rpx; border: 1rpx solid #4f46e5; }
   &__cancel-btn { width: 60%; height: 80rpx; border-radius: 40rpx; background: #fff; color: #ff4d4f; font-size: 28rpx; border: 1rpx solid #ff4d4f; }
 }
 </style>

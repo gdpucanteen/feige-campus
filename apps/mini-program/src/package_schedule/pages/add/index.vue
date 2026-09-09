@@ -82,6 +82,7 @@ import CustomNavBar from '@/components/CustomNavBar.vue'
 import { operationApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
+import { describeConflict, findConflicts, type ExistingCourse } from './conflict'
 
 const { t } = useI18n()
 interface PickerChangeDetail {
@@ -117,6 +118,28 @@ const handleSubmit = async () => {
 
   submitting.value = true
   try {
+    // P1-6: 提交前冲突检测 — 同一天同节次（且周次重叠）已有课程时弹确认，允许强制添加；
+    // 课程列表拉取失败时降级为跳过检测直接提交（不阻塞添加主流程）。
+    try {
+      const existing = (await operationApi.courseList(auth.schoolId)) as ExistingCourse[]
+      const conflicts = findConflicts(existing || [], schedules)
+      if (conflicts.length > 0) {
+        const detail = conflicts.slice(0, 5).map(describeConflict).join('\n')
+        const more = conflicts.length > 5 ? `\n${t('等共')} ${conflicts.length} ${t('处冲突')}` : ''
+        const confirmed = await new Promise<boolean>((resolve) => {
+          Taro.showModal({
+            title: t('检测到时间冲突'),
+            content: `${detail}${more}`,
+            confirmText: t('仍要添加'),
+            cancelText: t('取消'),
+            success: (res) => resolve(!!res.confirm),
+            fail: () => resolve(false),
+          })
+        })
+        if (!confirmed) return
+      }
+    } catch { /* 冲突检测降级跳过 */ }
+
     const dayMap = [1, 2, 3, 4, 5, 6, 7]
     for (const s of schedules) {
       await operationApi.courseAdd({

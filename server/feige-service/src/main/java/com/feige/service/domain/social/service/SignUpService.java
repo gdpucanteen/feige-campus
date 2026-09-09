@@ -18,8 +18,32 @@ public interface SignUpService extends IService<SignUpActivity> {
     /** 用户取消报名 */
     void cancelSignUp(String activityId, String userId);
 
-    /** 签到 */
-    void checkIn(String activityId, String userId);
+    /**
+     * 签到（P0-7改造: 报名记录已有核销码时必须携带正确 verifyCode 才能签到，
+     * 防用户提前自签；存量无码记录保持原直接签到行为）
+     *
+     * @param verifyCode 用户提交的核销码，可为 null（无码记录直接签到）
+     */
+    void checkIn(String activityId, String userId, String verifyCode);
+
+    /**
+     * P0-7: 查询本人在某活动的报名记录（含核销码，仅本人可调）
+     * 存量记录 verify_code 为 NULL 时懒生成并回写
+     *
+     * @return 报名记录；未报名(或已取消)返回 null
+     */
+    SignUpInfo getMySignUp(String activityId, String userId);
+
+    /**
+     * P0-7: 组织者按核销码核销（输入用户报出的6位码完成签到）
+     * 鉴权（创建者本人/管理员）由 Controller 层校验
+     *
+     * @return 被核销的报名记录（state=1, checkedInTime 已写入）
+     */
+    SignUpInfo verifyByCode(String activityId, String code);
+
+    /** P0-7: 统计活动已签到人数（组织者核销页展示） */
+    long countCheckedIn(String activityId);
 
     /** 获取活动报名列表 */
     Page<SignUpInfo> getSignUpList(String activityId, int page, int pageSize);

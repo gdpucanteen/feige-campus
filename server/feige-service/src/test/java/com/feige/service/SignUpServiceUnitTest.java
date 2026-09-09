@@ -36,9 +36,11 @@ import static org.mockito.Mockito.*;
  * 覆盖核心业务逻辑:
  *  - createActivity: Mass Assignment防护(服务端强制赋值state/count)
  *  - getActivityDetail: 不存在校验
- *  - signUp: 截止时间校验/已报名防重/原子名额抢占/插入失败回退计数
+ *  - signUp: 截止时间校验/已报名防重/原子名额抢占/插入失败回退计数/签发6位核销码
  *  - cancelSignUp: 未找到报名记录/CAS原子取消/计数自减
- *  - checkIn: 原子签到(条件UPDATE防重复签到)
+ *  - checkIn: 原子签到(条件UPDATE防重复签到)/有码活动必须凭码签到(防自签)
+ *  - verifyByCode: 组织者按码核销(格式校验/无效码/重复核销/CAS)
+ *  - getMySignUp: 查询我的报名/存量记录懒生成核销码
  *  - hasSignedUp: 查询是否已报名(state=0或1)
  *  - getMyActivities: 分页查询用户报名活动
  */
@@ -230,6 +232,10 @@ class SignUpServiceUnitTest extends MybatisPlusTestBase {
             assertEquals("13800138000", result.getPhone());
             assertEquals("测试备注", result.getRemark());
             assertEquals(0, result.getState()); // 已报名
+            // P0-7: 报名成功即签发6位数字核销码
+            assertNotNull(result.getVerifyCode());
+            assertTrue(result.getVerifyCode().matches("\\d{6}"),
+                    "核销码应为6位数字, 实际: " + result.getVerifyCode());
             assertNotNull(result.getCreateTime());
         }
 
@@ -387,24 +393,271 @@ class SignUpServiceUnitTest extends MybatisPlusTestBase {
     class CheckInTests {
 
         @Test
-        @DisplayName("正常签到: 原子条件UPDATE(state=0→1)")
-        void normalCheckIn_success() {
-            when(signUpInfoMapper.atomicCheckIn("act001", "user001")).thenReturn(1); // 签到成功
+        @DisplayName("存量无码记录: 直接原子签到(state=0→1), 无需核销码")
+        void legacyRecord_withoutCode_directCheckIn() {
+            SignUpInfo info = new SignUpInfo();
+            info.setId("info001");
+            info.setActivityId("act001");
+            info.setUserId("user001");
+            info.setState(0);
+            info.setVerifyCode(null); // 存量记录未签发核销码
 
-            assertDoesNotThrow(() -> signUpService.checkIn("act001", "user001"));
+            when(signUpInfoMapper.selectOne(any(Wrapper.class))).thenReturn(info);
+            when(signUpInfoMapper.atomicCheckIn("act001", "user001")).thenReturn(1);
+
+            assertDoesNotThrow(() -> signUpService.checkIn("act001", "user001", null));
+            verify(signUpInfoMapper).atomicCheckIn("act001", "user001");
+        }
+
+        @Test
+        @DisplayName("已签发核销码: 未携带verifyCode时拒绝(防用户自签)")
+        void codedRecord_withoutCode_rejected() {
+            SignUpInfo info = new SignUpInfo();
+            info.setState(0);
+            info.setVerifyCode("123456");
+
+            when(signUpInfoMapper.selectOne(any(Wrapper.class))).thenReturn(info);
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> signUpService.checkIn("act001", "user001", null));
+            assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+            assertTrue(ex.getMessage().contains("组织者"));
+            verify(signUpInfoMapper, never()).atomicCheckIn(anyString(), anyString());
+        }
+
+        @Test
+        @DisplayName("已签发核销码: 错误核销码被拒绝")
+        void codedRecord_wrongCode_rejected() {
+            SignUpInfo info = new SignUpInfo();
+            info.setState(0);
+            info.setVerifyCode("123456");
+
+            when(signUpInfoMapper.selectOne(any(Wrapper.class))).thenReturn(info);
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> signUpService.checkIn("act001", "user001", "000000"));
+            assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+            assertTrue(ex.getMessage().contains("不正确"));
+            verify(signUpInfoMapper, never()).atomicCheckIn(anyString(), anyString());
+        }
+
+        @Test
+        @DisplayName("已签发核销码: 携带正确核销码签到成功")
+        void codedRecord_correctCode_success() {
+            SignUpInfo info = new SignUpInfo();
+            info.setState(0);
+            info.setVerifyCode("123456");
+
+            when(signUpInfoMapper.selectOne(any(Wrapper.class))).thenReturn(info);
+            when(signUpInfoMapper.atomicCheckIn("act001", "user001")).thenReturn(1);
+
+            assertDoesNotThrow(() -> signUpService.checkIn("act001", "user001", "123456"));
             verify(signUpInfoMapper).atomicCheckIn("act001", "user001");
         }
 
         @Test
         @DisplayName("未找到有效报名记录或已签到时抛出NOT_FOUND")
         void alreadyCheckedIn_orNotFound_throwsException() {
-            when(signUpInfoMapper.atomicCheckIn("act001", "user001")).thenReturn(0); // 签到失败
+            when(signUpInfoMapper.selectOne(any(Wrapper.class))).thenReturn(null);
 
             BusinessException ex = assertThrows(BusinessException.class,
-                    () -> signUpService.checkIn("act001", "user001"));
+                    () -> signUpService.checkIn("act001", "user001", null));
             assertEquals(ErrorCode.NOT_FOUND.getCode(), ex.getCode());
             assertTrue(ex.getMessage().contains("未找到") || ex.getMessage().contains("已签到"));
         }
+
+        @Test
+        @DisplayName("CAS签到失败(并发已签到)时抛出NOT_FOUND")
+        void casFails_throwsException() {
+            SignUpInfo info = new SignUpInfo();
+            info.setState(0);
+            info.setVerifyCode(null);
+
+            when(signUpInfoMapper.selectOne(any(Wrapper.class))).thenReturn(info);
+            when(signUpInfoMapper.atomicCheckIn("act001", "user001")).thenReturn(0);
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> signUpService.checkIn("act001", "user001", null));
+            assertEquals(ErrorCode.NOT_FOUND.getCode(), ex.getCode());
+        }
+    }
+
+    // ==================== verifyByCode 组织者按码核销 ====================
+
+    @Nested
+    @DisplayName("verifyByCode 组织者按核销码核销")
+    class VerifyByCodeTests {
+
+        @Test
+        @DisplayName("空核销码时抛出VALIDATION_ERROR")
+        void blankCode_throwsException() {
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> signUpService.verifyByCode("act001", "  "));
+            assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+        }
+
+        @Test
+        @DisplayName("非6位数字格式被拒绝")
+        void badFormat_throwsException() {
+            BusinessException ex1 = assertThrows(BusinessException.class,
+                    () -> signUpService.verifyByCode("act001", "12345"));
+            assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex1.getCode());
+            BusinessException ex2 = assertThrows(BusinessException.class,
+                    () -> signUpService.verifyByCode("act001", "12a456"));
+            assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex2.getCode());
+        }
+
+        @Test
+        @DisplayName("核销码无效(无匹配记录)时抛出NOT_FOUND")
+        void notFound_throwsException() {
+            when(signUpInfoMapper.selectList(any(Wrapper.class))).thenReturn(Collections.emptyList());
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> signUpService.verifyByCode("act001", "999999"));
+            assertEquals(ErrorCode.NOT_FOUND.getCode(), ex.getCode());
+            verify(signUpInfoMapper, never()).atomicVerifyById(anyString());
+        }
+
+        @Test
+        @DisplayName("重复核销(记录已是签到态)时抛出CONFLICT")
+        void alreadyVerified_throwsConflict() {
+            SignUpInfo checked = new SignUpInfo();
+            checked.setId("info001");
+            checked.setState(1); // 已签到
+            checked.setVerifyCode("123456");
+
+            when(signUpInfoMapper.selectList(any(Wrapper.class))).thenReturn(List.of(checked));
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> signUpService.verifyByCode("act001", "123456"));
+            assertEquals(ErrorCode.CONFLICT.getCode(), ex.getCode());
+            assertTrue(ex.getMessage().contains("已核销"));
+            verify(signUpInfoMapper, never()).atomicVerifyById(anyString());
+        }
+
+        @Test
+        @DisplayName("正常核销: CAS置state=1并回写核销时间")
+        void normalVerify_success() {
+            SignUpInfo pending = new SignUpInfo();
+            pending.setId("info001");
+            pending.setActivityId("act001");
+            pending.setUserId("user001");
+            pending.setName("张三");
+            pending.setState(0);
+            pending.setVerifyCode("123456");
+
+            when(signUpInfoMapper.selectList(any(Wrapper.class))).thenReturn(List.of(pending));
+            when(signUpInfoMapper.atomicVerifyById("info001")).thenReturn(1);
+
+            SignUpInfo result = signUpService.verifyByCode("act001", " 123456 "); // 带空白应被trim
+
+            assertNotNull(result);
+            assertEquals(1, result.getState());
+            assertNotNull(result.getCheckedInTime());
+            verify(signUpInfoMapper).atomicVerifyById("info001");
+        }
+
+        @Test
+        @DisplayName("CAS失败(并发已核销)时抛出CONFLICT")
+        void casFails_throwsConflict() {
+            SignUpInfo pending = new SignUpInfo();
+            pending.setId("info001");
+            pending.setState(0);
+            pending.setVerifyCode("123456");
+
+            when(signUpInfoMapper.selectList(any(Wrapper.class))).thenReturn(List.of(pending));
+            when(signUpInfoMapper.atomicVerifyById("info001")).thenReturn(0);
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> signUpService.verifyByCode("act001", "123456"));
+            assertEquals(ErrorCode.CONFLICT.getCode(), ex.getCode());
+        }
+    }
+
+    // ==================== getMySignUp 查询我的报名(含懒生成) ====================
+
+    @Nested
+    @DisplayName("getMySignUp 查询我的报名记录")
+    class GetMySignUpTests {
+
+        @Test
+        @DisplayName("未报名时返回null")
+        void notSignedUp_returnsNull() {
+            when(signUpInfoMapper.selectOne(any(Wrapper.class))).thenReturn(null);
+
+            assertNull(signUpService.getMySignUp("act001", "user001"));
+        }
+
+        @Test
+        @DisplayName("存量记录无核销码时懒生成并回写(6位数字)")
+        void legacyRecord_lazyGeneratesCode() {
+            SignUpInfo info = new SignUpInfo();
+            info.setId("info001");
+            info.setActivityId("act001");
+            info.setUserId("user001");
+            info.setState(0);
+            info.setVerifyCode(null);
+
+            when(signUpInfoMapper.selectOne(any(Wrapper.class))).thenReturn(info);
+            when(signUpInfoMapper.selectCount(any(Wrapper.class))).thenReturn(0L); // 活动内码未占用
+            when(signUpInfoMapper.backfillVerifyCode(eq("info001"), anyString())).thenReturn(1);
+
+            SignUpInfo result = signUpService.getMySignUp("act001", "user001");
+
+            assertNotNull(result);
+            assertNotNull(result.getVerifyCode());
+            assertTrue(result.getVerifyCode().matches("\\d{6}"));
+            verify(signUpInfoMapper).backfillVerifyCode(eq("info001"), anyString());
+        }
+
+        @Test
+        @DisplayName("已有核销码时不重复生成")
+        void existingCode_noBackfill() {
+            SignUpInfo info = new SignUpInfo();
+            info.setId("info001");
+            info.setState(0);
+            info.setVerifyCode("654321");
+
+            when(signUpInfoMapper.selectOne(any(Wrapper.class))).thenReturn(info);
+
+            SignUpInfo result = signUpService.getMySignUp("act001", "user001");
+
+            assertEquals("654321", result.getVerifyCode());
+            verify(signUpInfoMapper, never()).backfillVerifyCode(anyString(), anyString());
+        }
+
+        @Test
+        @DisplayName("懒生成CAS失败(并发已写入)时重读最新记录")
+        void backfillRace_rereadsLatest() {
+            SignUpInfo stale = new SignUpInfo();
+            stale.setId("info001");
+            stale.setState(0);
+            stale.setVerifyCode(null);
+
+            SignUpInfo latest = new SignUpInfo();
+            latest.setId("info001");
+            latest.setState(0);
+            latest.setVerifyCode("111222");
+
+            when(signUpInfoMapper.selectOne(any(Wrapper.class))).thenReturn(stale);
+            when(signUpInfoMapper.selectCount(any(Wrapper.class))).thenReturn(0L);
+            when(signUpInfoMapper.backfillVerifyCode(eq("info001"), anyString())).thenReturn(0);
+            when(signUpInfoMapper.selectById("info001")).thenReturn(latest);
+
+            SignUpInfo result = signUpService.getMySignUp("act001", "user001");
+
+            assertEquals("111222", result.getVerifyCode());
+        }
+    }
+
+    // ==================== countCheckedIn ====================
+
+    @Test
+    @DisplayName("countCheckedIn: 统计活动已签到人数")
+    void countCheckedIn_success() {
+        when(signUpInfoMapper.selectCount(any(Wrapper.class))).thenReturn(7L);
+
+        assertEquals(7L, signUpService.countCheckedIn("act001"));
     }
 
     // ==================== hasSignedUp ====================

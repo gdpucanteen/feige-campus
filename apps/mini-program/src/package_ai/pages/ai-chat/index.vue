@@ -2,25 +2,65 @@
   <view class="ai-page">
     <CustomNavBar :title="t('AI助手')" show-back />
 
-    <!-- 会话工具条: 当前标题 + 新对话/历史入口（P0-2 会话持久化） -->
+    <!-- 会话工具条: 当前标题 + 余额 + 新对话/历史入口（P0-2 会话持久化 / P1-2 余额展示） -->
     <view class="ai-session-bar">
       <text class="ai-session-bar__title">{{ sessionTitle || t('新对话') }}</text>
       <view class="ai-session-bar__actions">
-        <button class="ai-session-bar__btn" size="mini" @tap="onNewSession">{{ t('新对话') }}</button>
+        <text class="ai-session-bar__balance" @tap="goRecharge">⚡ {{ balanceText }}</text>
+        <button class="ai-session-bar__btn" size="mini" @tap="onNewSession()">{{ t('新对话') }}</button>
         <button class="ai-session-bar__btn ai-session-bar__btn--ghost" size="mini" @tap="openSessions">{{ t('历史') }}</button>
       </view>
     </view>
 
     <scroll-view scroll-y class="ai-msgs" :scroll-top="scrollTop">
-      <view v-for="(msg, i) in messages" :key="i" :class="['ai-msg', msg.role === 'user' ? 'ai-msg--user' : 'ai-msg--bot']">
-        <text>{{ msg.content }}</text>
+      <view
+        v-for="(msg, i) in messages"
+        :key="i"
+        :class="['ai-msg', msg.role === 'user' ? 'ai-msg--user' : 'ai-msg--bot']"
+        @longpress="msg.role !== 'user' && copyMessage(msg)"
+      >
+        <!-- 用户消息: 纯文本 -->
+        <template v-if="msg.role === 'user'">
+          <text>{{ msg.content }}</text>
+        </template>
+        <!-- P1-3: bot 消息按轻量 Markdown 结构化渲染（无 HTML/v-html，插值自动转义） -->
+        <template v-else>
+          <view v-for="(block, bi) in renderBlocks(msg.content)" :key="bi" :class="['md-block', `md-block--${block.type}`]">
+            <text v-if="block.type === 'heading'" :class="['md-heading', `md-heading--${block.level}`]">
+              <text v-for="(sp, si) in block.spans" :key="si" :class="spanClass(sp)">{{ sp.text }}</text>
+            </text>
+            <!-- 代码块: 横向滚动 -->
+            <scroll-view v-else-if="block.type === 'code'" scroll-x class="md-code-scroll">
+              <text class="md-code">{{ block.code }}</text>
+            </scroll-view>
+            <view v-else-if="block.type === 'list'" class="md-list">
+              <view v-for="(item, li) in block.items" :key="li" class="md-list__row">
+                <text class="md-list__bullet">{{ block.ordered ? `${li + 1}.` : '•' }}</text>
+                <text class="md-list__text"><text v-for="(sp, si) in item" :key="si" :class="spanClass(sp)">{{ sp.text }}</text></text>
+              </view>
+            </view>
+            <view v-else-if="block.type === 'quote'" class="md-quote">
+              <text><text v-for="(sp, si) in block.spans" :key="si" :class="spanClass(sp)">{{ sp.text }}</text></text>
+            </view>
+            <text v-else class="md-para"><text v-for="(sp, si) in block.spans" :key="si" :class="spanClass(sp)">{{ sp.text }}</text></text>
+          </view>
+          <!-- P1-1: 流式输出中的光标 -->
+          <text v-if="thinking && i === messages.length - 1" class="md-cursor">▍</text>
+          <!-- P1-1: bot 消息操作区（复制 / 末条可重新生成） -->
+          <view v-if="canAct(i)" class="ai-msg__actions">
+            <text class="ai-msg__action" @tap="copyMessage(msg)">{{ t('复制') }}</text>
+            <text v-if="canRegenerate(i)" class="ai-msg__action" @tap="regenerate">{{ t('重新生成') }}</text>
+          </view>
+        </template>
       </view>
-      <view v-if="thinking" class="ai-msg ai-msg--bot"><text>思考中...</text></view>
+      <view v-if="thinking && lastBubbleEmpty" class="ai-msg ai-msg--bot"><text>思考中...</text></view>
     </scroll-view>
     <view v-if="aiLabel" class="ai-ai-label">{{ aiLabel }}</view>
     <view class="ai-input">
       <input v-model="input" class="ai-input__field" :placeholder="t('问点什么...')" @confirm="send" />
-      <button class="ai-input__btn" :disabled="thinking" @tap="send">{{ t('发送') }}</button>
+      <!-- P1-1: 生成中"发送"切换为"停止"（微信端 task.abort / H5 端 AbortController） -->
+      <button v-if="thinking" class="ai-input__btn ai-input__btn--stop" @tap="stopGeneration">{{ t('停止') }}</button>
+      <button v-else class="ai-input__btn" @tap="send">{{ t('发送') }}</button>
     </view>
 
     <!-- 历史会话抽屉: 列表 + 切换 + 删除 + 新建 -->
@@ -28,7 +68,7 @@
       <view class="ai-drawer" @tap.stop>
         <view class="ai-drawer__head">
           <text class="ai-drawer__title">{{ t('历史会话') }}</text>
-          <button class="ai-session-bar__btn" size="mini" @tap="onNewSession">{{ t('+ 新对话') }}</button>
+          <button class="ai-session-bar__btn" size="mini" @tap="onNewSession()">{{ t('+ 新对话') }}</button>
         </view>
         <scroll-view scroll-y class="ai-drawer__list">
           <view v-if="sessionsLoading" class="ai-drawer__empty"><text>{{ t('加载中...') }}</text></view>
@@ -52,13 +92,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import Taro from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 // 按需直接引入（barrel 未导出 aiChatApi，见 index.ts 头注释的按需引入建议）
-import { aiChatApi, type AIChatSessionItem } from '@/services/api/ai'
+import { aiApi, aiChatApi, type AIChatSessionItem } from '@/services/api/ai'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
+import { parseMarkdown, type MdBlock, type MdInline } from './markdown'
 
 const { t } = useI18n()
 const auth = useAuthStore()
@@ -68,6 +109,41 @@ const input = ref('')
 const thinking = ref(false)
 const scrollTop = ref(0)
 const aiLabel = ref('')
+
+// ============ P1-2: AI 资源点余额展示 ============
+const tokenBalance = ref<number | null>(null)
+const balanceText = computed(() => (tokenBalance.value === null ? t('余额...') : String(tokenBalance.value)))
+const refreshBalance = async () => {
+  if (!auth.isAuthenticated) return
+  try {
+    const res = await aiApi.getToken()
+    if (res && typeof res.balance === 'number') tokenBalance.value = res.balance
+  } catch { /* 余额拉取失败不影响聊天 */ }
+}
+const goRecharge = () => {
+  if (!auth.isAuthenticated) {
+    Taro.showToast({ title: t('请先登录'), icon: 'none' })
+    return
+  }
+  Taro.navigateTo({ url: '/package_misc/pages/recharge/index' })
+}
+
+// ============ P1-3: Markdown 渲染（结构化节点 + 内容级 memo，流式增量下避免整页重解析） ============
+const blockCache = new Map<string, MdBlock[]>()
+const renderBlocks = (content: string): MdBlock[] => {
+  if (!content) return []
+  const hit = blockCache.get(content)
+  if (hit) return hit
+  const parsed = parseMarkdown(content)
+  if (blockCache.size > 200) blockCache.clear()
+  blockCache.set(content, parsed)
+  return parsed
+}
+const spanClass = (sp: MdInline) => ({ 'md-bold': sp.type === 'bold', 'md-inline-code': sp.type === 'code' })
+const lastBubbleEmpty = computed(() => {
+  const last = messages.value[messages.value.length - 1]
+  return !!last && last.role !== 'user' && !last.content
+})
 
 // ============ 会话持久化状态（P0-2） ============
 const sessionId = ref('')
@@ -85,6 +161,7 @@ const resetToWelcome = () => {
 onMounted(() => {
   if (!auth.isAuthenticated) return
   initSession()
+  refreshBalance()
 })
 
 const initSession = async () => {
@@ -119,6 +196,10 @@ const loadSession = async (s: AIChatSessionItem) => {
 }
 
 const onNewSession = async (silent = false) => {
+  if (thinking.value) {
+    if (!silent) Taro.showToast({ title: t('生成中，请先停止'), icon: 'none' })
+    return
+  }
   try {
     const created = await aiChatApi.createSession()
     if (created?.id) {
@@ -148,6 +229,10 @@ const openSessions = async () => {
 }
 
 const onSelectSession = async (s: AIChatSessionItem) => {
+  if (thinking.value) {
+    Taro.showToast({ title: t('生成中，请先停止'), icon: 'none' })
+    return
+  }
   if (s.id === sessionId.value) {
     showSessions.value = false
     return
@@ -157,6 +242,10 @@ const onSelectSession = async (s: AIChatSessionItem) => {
 }
 
 const onDeleteSession = (s: AIChatSessionItem) => {
+  if (thinking.value) {
+    Taro.showToast({ title: t('生成中，请先停止'), icon: 'none' })
+    return
+  }
   Taro.showModal({
     title: t('删除会话'),
     content: t('确定删除该会话吗？删除后不可恢复'),
@@ -211,6 +300,26 @@ const scrollToBottom = () => {
   })
 }
 
+// ============ P1-1: 消息操作 ============
+/** bot 气泡可用操作: 有内容、非正在流式的末条、且前面存在用户提问（排除欢迎语） */
+const canAct = (i: number) => {
+  const msg = messages.value[i]
+  if (!msg || msg.role === 'user' || !msg.content) return false
+  if (thinking.value && i === messages.value.length - 1) return false
+  return messages.value.slice(0, i).some((m) => m.role === 'user')
+}
+/** 仅最后一条 bot 消息（非生成中）可重新生成 */
+const canRegenerate = (i: number) => !thinking.value && i === messages.value.length - 1 && canAct(i)
+
+/** P1-3: 复制 bot 消息原文（长按气泡或点"复制"） */
+const copyMessage = (msg: { role: string; content: string }) => {
+  if (!msg.content) return
+  Taro.setClipboardData({
+    data: msg.content,
+    success: () => Taro.showToast({ title: t('已复制'), icon: 'none', duration: 800 }),
+  })
+}
+
 // ============ SSE 流式解析（/v1/ai/chat/stream） ============
 // 后端事件: 初始 event:ai-label (AI生成标识)，随后默认 message 事件按 delta 分块推送纯文本
 
@@ -258,6 +367,14 @@ onUnmounted(() => {
   try { streamTask?.abort() } catch { /* ignore */ }
 })
 
+// P1-1: 用户主动停止标记 — 中断后保留已生成部分并追加"已停止"标注
+const userStopped = ref(false)
+const stopGeneration = () => {
+  if (!thinking.value) return
+  userStopped.value = true
+  try { streamTask?.abort() } catch { /* ignore */ }
+}
+
 // V2-5修复: 后端 AI_TOKEN_INSUFFICIENT=70001（扣积分在 SseEmitter 创建之前执行，
 // 余额不足直接抛 BusinessException 返回 JSON 错误体，非 SSE 流）
 const AI_TOKEN_INSUFFICIENT_CODE = 70001
@@ -278,9 +395,33 @@ const send = async () => {
     return
   }
   const text = input.value
-  messages.value.push({ role: 'user', content: text })
   input.value = ''
+  messages.value.push({ role: 'user', content: text })
+  scrollToBottom()
+  await requestReply(text)
+}
+
+/** P1-1: 重新生成 — 移除末条 assistant 气泡，用最后一条 user 消息原样重发（同一 sessionId） */
+const regenerate = async () => {
+  if (thinking.value) return
+  let userIdx = -1
+  for (let i = messages.value.length - 2; i >= 0; i -= 1) {
+    if (messages.value[i].role === 'user') { userIdx = i; break }
+  }
+  if (userIdx < 0) {
+    Taro.showToast({ title: t('没有可重新生成的提问'), icon: 'none' })
+    return
+  }
+  const text = messages.value[userIdx].content
+  messages.value.splice(messages.value.length - 1, 1)
+  await requestReply(text)
+}
+
+/** 发起一次 SSE 流式回答（send 与 regenerate 共用；生成中禁用发送/重新生成/会话切换） */
+const requestReply = async (text: string) => {
+  if (thinking.value) return
   thinking.value = true
+  userStopped.value = false
   scrollToBottom()
 
   // P0-2: 发送时携带 sessionId（无则懒创建；创建失败降级为无会话聊天）
@@ -391,11 +532,19 @@ const send = async () => {
   } catch (e: unknown) {
     const err = e as { errMsg?: string; message?: string; name?: string }
     const aborted = !!err?.errMsg?.includes('abort') || err?.name === 'AbortError'
-    errMsg = aborted ? t('已中断') : err?.message || err?.errMsg || t('网络错误')
+    errMsg = aborted ? t('已停止生成') : err?.message || err?.errMsg || t('网络错误')
   } finally {
     streamTask = null
     thinking.value = false
-    if (!got) {
+    if (got) {
+      // P1-1: 保留已生成部分；用户主动停止时追加标注
+      messages.value[replyIndex].content = userStopped.value
+        ? `${got}\n\n${t('（已停止生成）')}`
+        : got
+    } else if (userStopped.value) {
+      // 一个字都没生成就停止
+      messages.value[replyIndex].content = t('已停止生成')
+    } else {
       // 无任何流式内容 — 透出真实错误（积分扣费等校验在 SSE 建立前抛出，返回 JSON 体）
       const parsed = safeParseErrorBody(rawText)
       let detail = errMsg
@@ -417,10 +566,10 @@ const send = async () => {
         : detail
           ? `${t('AI 服务暂时不可用')}: ${detail}`
           : t('AI 未返回内容，请稍后重试')
-    } else {
-      messages.value[replyIndex].content = got
     }
     scrollToBottom()
+    // P1-2: 每次对话消耗资源点，发送结束后刷新余额
+    refreshBalance()
   }
 }
 </script>
@@ -430,16 +579,39 @@ const send = async () => {
 .ai-session-bar { display: flex; align-items: center; justify-content: space-between; padding: 12rpx 24rpx; background: #fff; border-bottom: 1rpx solid #f0f0f0; }
 .ai-session-bar__title { flex: 1; font-size: 26rpx; color: #333; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-session-bar__actions { display: flex; align-items: center; margin-left: 16rpx; }
+.ai-session-bar__balance { font-size: 22rpx; color: #b45309; background: #fef3c7; border-radius: 24rpx; padding: 6rpx 18rpx; margin-right: 4rpx; white-space: nowrap; }
 .ai-session-bar__btn { margin: 0 0 0 12rpx; background: #4f46e5; color: #fff; border-radius: 28rpx; padding: 0 24rpx; font-size: 22rpx; line-height: 52rpx; height: 52rpx; border: none; }
 .ai-session-bar__btn--ghost { background: #fff; color: #4f46e5; border: 1rpx solid #4f46e5; }
 .ai-msgs { flex: 1; padding: 24rpx; }
 .ai-msg { max-width: 80%; padding: 20rpx 24rpx; border-radius: 16rpx; margin-bottom: 16rpx; font-size: 28rpx; }
 .ai-msg--user { background: #4f46e5; color: #fff; margin-left: auto; }
 .ai-msg--bot { background: #fff; color: #333; }
+.ai-msg__actions { display: flex; gap: 24rpx; margin-top: 12rpx; padding-top: 8rpx; border-top: 1rpx solid #f0f0f0; }
+.ai-msg__action { font-size: 22rpx; color: #4f46e5; }
+
+// 轻量 Markdown 渲染
+.md-block { margin: 4rpx 0; }
+.md-heading { display: block; font-weight: 600; color: #111; }
+.md-heading--1 { font-size: 34rpx; }
+.md-heading--2 { font-size: 32rpx; }
+.md-heading--3 { font-size: 30rpx; }
+.md-para { display: block; line-height: 1.6; }
+.md-bold { font-weight: 600; }
+.md-inline-code { font-family: Menlo, Consolas, monospace; font-size: 24rpx; color: #b45309; background: #fef3c7; border-radius: 6rpx; padding: 2rpx 8rpx; }
+.md-code-scroll { width: 100%; background: #0f172a; border-radius: 12rpx; padding: 16rpx 20rpx; box-sizing: border-box; margin: 8rpx 0; }
+.md-code { display: inline-block; min-width: 100%; color: #e2e8f0; font-family: Menlo, Consolas, monospace; font-size: 24rpx; line-height: 1.5; white-space: pre; }
+.md-list { display: block; }
+.md-list__row { display: flex; margin: 4rpx 0; }
+.md-list__bullet { margin-right: 12rpx; color: #4f46e5; }
+.md-list__text { flex: 1; line-height: 1.6; }
+.md-quote { border-left: 6rpx solid #c7d2fe; background: #f8fafc; border-radius: 0 8rpx 8rpx 0; padding: 12rpx 16rpx; margin: 8rpx 0; color: #555; line-height: 1.6; }
+.md-cursor { color: #4f46e5; animation: md-blink 1s step-end infinite; }
+@keyframes md-blink { 50% { opacity: 0; } }
 .ai-ai-label { padding: 4rpx 24rpx 0; font-size: 20rpx; color: #999; text-align: center; }
 .ai-input { display: flex; padding: 16rpx; background: #fff; border-top: 1rpx solid #f0f0f0; }
 .ai-input__field { flex: 1; height: 72rpx; background: #f5f5f5; border-radius: 36rpx; padding: 0 24rpx; font-size: 28rpx; }
 .ai-input__btn { margin-left: 16rpx; background: #4f46e5; color: #fff; border-radius: 36rpx; padding: 0 32rpx; font-size: 28rpx; border: none; }
+.ai-input__btn--stop { background: #ef4444; }
 
 // 历史会话抽屉
 .ai-drawer-mask { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.4); z-index: 100; display: flex; align-items: flex-start; justify-content: flex-start; }

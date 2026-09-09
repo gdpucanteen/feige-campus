@@ -90,6 +90,16 @@
           <text class="picker-arrow">›</text>
         </view>
       </view>
+
+      <!-- 功能A: 每人费用 — 选"在线收费"后平台真实代收，加入者先支付再占名额 -->
+      <view v-if="form.payType === '在线收费'" class="form-row">
+        <text class="form-label">{{ t('每人费用(元)') }}</text>
+        <input v-model="form.price" class="form-input form-input--price" type="digit"
+          :placeholder="t('如 20.00')" />
+      </view>
+      <view class="fee-hint">
+        <text>{{ t('每人费用说明：选择"在线收费"并填写金额后，加入者需先在线支付该费用（平台代收、支付成功才占名额）；选择其他方式或金额为 0 表示免费/到店线下结算。') }}</text>
+      </view>
     </scroll-view>
 
     <!-- 底部提交 -->
@@ -107,13 +117,14 @@
       </view>
     </view>
 
-    <!-- 支付方式选择 — P0-5: 取消"AA制"假线上收款标签，AA 一律为到店线下结算 -->
+    <!-- 支付方式选择 — P0-5: 取消"AA制"假线上收款标签；功能A: 新增"在线收费"= 平台真实代收每人费用 -->
     <view v-if="showPayPicker" class="mask" @tap="showPayPicker = false">
       <view class="sheet" @tap.stop>
         <view class="sheet__title">{{ t('选择支付方式') }}</view>
         <view class="sheet__item" @tap="pickPay('免费')">{{ t('免费') }}</view>
         <view class="sheet__item" @tap="pickPay('我请客')">{{ t('我请客（发起人承担）') }}</view>
         <view class="sheet__item" @tap="pickPay('到店AA')">{{ t('到店AA（线下各付各的）') }}</view>
+        <view class="sheet__item" @tap="pickPay('在线收费')">{{ t('在线收费（平台代收，按人收取）') }}</view>
         <view class="sheet__cancel" @tap="showPayPicker = false">{{ t('取消') }}</view>
       </view>
     </view>
@@ -173,6 +184,7 @@ const form = reactive({
   sexId: 0,
   sexType: '',
   payType: '',
+  price: '' as string,
   num: 1,
   manNum: 0,
   womanNum: 0,
@@ -225,6 +237,14 @@ const pickPay = (payType: string) => {
       showCancel: false,
     })
   }
+  // 功能A: 在线收费 = 平台真实代收每人费用，加入者先支付再占名额
+  if (payType === '在线收费') {
+    Taro.showModal({
+      title: t('在线收费说明'),
+      content: t('请填写每人费用，加入者需先在线支付（平台代收），支付成功后正式加入并占用名额'),
+      showCancel: false,
+    })
+  }
 }
 
 const onDateChange = (e: PickerEvent) => { tempDate.value = e.detail.value }
@@ -273,6 +293,13 @@ const handleSubmit = async () => {
   if (!form.time) { Taro.showToast({ title: t('请选择活动时间'), icon: 'none' }); return }
   if (!form.detail) { Taro.showToast({ title: t('请输入活动详情'), icon: 'none' }); return }
   if (!form.payType) { Taro.showToast({ title: t('请选择支付方式'), icon: 'none' }); return }
+  // 功能A: 在线收费必须填写每人费用（>0），其余方式强制 price=0（平台不代收）
+  const priceNum = parseFloat(form.price)
+  const perPersonFee = Number.isFinite(priceNum) && priceNum > 0 ? priceNum : 0
+  if (form.payType === '在线收费' && perPersonFee <= 0) {
+    Taro.showToast({ title: t('请填写大于0的每人费用'), icon: 'none' })
+    return
+  }
 
   submitting.value = true
   try {
@@ -285,6 +312,8 @@ const handleSubmit = async () => {
       sexId: form.sexId,
       sexType: form.sexType,
       payType: form.payType,
+      // 功能A: price 语义 = 每人费用；>0 时后端要求加入者先支付（平台代收）
+      price: perPersonFee > 0 ? perPersonFee : 0,
       num: form.num,
       manNum: form.manNum,
       womanNum: form.womanNum,
@@ -354,6 +383,11 @@ const handleSubmit = async () => {
 }
 .form-label { font-size: 28rpx; font-weight: 700; color: #111827; }
 .form-input { flex: 1; text-align: right; font-size: 28rpx; color: #4b5563; }
+.form-input--price { color: #ff4d4f; font-weight: 600; }
+
+/* 功能A: 每人费用说明文案 */
+.fee-hint { margin: -6rpx 32rpx 16rpx; }
+.fee-hint text { font-size: 22rpx; color: #9ca3af; line-height: 1.6; }
 
 .picker-value { display: flex; align-items: center; gap: 8rpx; color: #4b5563; font-size: 28rpx; }
 .picker-arrow { font-size: 36rpx; color: #ccc; }

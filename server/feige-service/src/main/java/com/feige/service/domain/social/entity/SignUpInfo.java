@@ -38,6 +38,17 @@ public class SignUpInfo implements Serializable {
     @TableField("state")
     private Integer state;
 
+    /**
+     * 签到核销码（6位数字，报名成功时生成；仅本人可见，组织者凭用户报出的码核销）
+     * P0-7: 存量记录为 NULL，查询我的报名时懒生成回写；NULL 时保持原签到行为
+     */
+    @TableField("verify_code")
+    private String verifyCode;
+
+    /** 签到/核销时间（state=1 时回写） */
+    @TableField("checked_in_time")
+    private LocalDateTime checkedInTime;
+
     @TableField(value = "create_time", fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 

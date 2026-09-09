@@ -349,6 +349,49 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
     }
 
     /**
+     * PM-二手 P1: 卖家填写发货单号 — 替代前端 localStorage 临时标记的正式实现。
+     * 权限: 仅卖家本人；状态: orderState=2(已售出) 且 escrowState=0(托管中/已付款待发货)。
+     * CAS 单条 UPDATE 防止与确认收货/退款/仲裁并发冲突；同单号重复提交幂等成功；
+     * 托管中允许更正单号（delivered_time 同步刷新，以最后一次发货为准）。
+     */
+    @Override
+    public void markDelivered(String id, String deliveryNo, String userId) {
+        String no = deliveryNo == null ? "" : deliveryNo.trim();
+        if (no.isEmpty()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请填写运单号");
+        }
+        if (no.length() > 64) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "运单号不能超过64个字符");
+        }
+        Secondhand item = getById(id);
+        if (item == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "订单不存在");
+        }
+        if (!java.util.Objects.equals(item.getPublisherId(), userId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "仅卖家本人可填写发货单号");
+        }
+        // 幂等: 同单号重复提交直接成功（回调重试/双击提交场景）
+        if (no.equals(item.getDeliveryNo())) {
+            log.info("二手发货单号幂等命中: id={}, userId={}", id, userId);
+            return;
+        }
+        // CAS: 仅"已售出且托管中(已付款待发货)"可写入/更正；确认收货/退款/仲裁后单号锁定
+        int affected = baseMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Secondhand>()
+                        .eq(Secondhand::getId, id)
+                        .eq(Secondhand::getPublisherId, userId)
+                        .eq(Secondhand::getOrderState, 2)
+                        .eq(Secondhand::getEscrowState, 0)
+                        .set(Secondhand::getDeliveryNo, no)
+                        .set(Secondhand::getDeliveredTime, LocalDateTime.now())
+                        .set(Secondhand::getUpdateTime, LocalDateTime.now()));
+        if (affected == 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "当前订单状态不允许填写发货单号（仅已付款待发货可操作）");
+        }
+        log.info("二手发货单号已写入: id={}, {}->{}, userId={}", id, item.getDeliveryNo(), no, userId);
+    }
+
+    /**
      * 二手交易状态机校验
      * ON_SALE(0) → RESERVED(1), SOLD(2), REMOVED(3)
      * RESERVED(1) → SOLD(2), ON_SALE(0)

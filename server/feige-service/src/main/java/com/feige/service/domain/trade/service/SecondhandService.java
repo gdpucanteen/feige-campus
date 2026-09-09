@@ -45,6 +45,14 @@ public interface SecondhandService extends IService<Secondhand> {
     void updatePrice(String id, java.math.BigDecimal price, String userId);
 
     /**
+     * PM-二手 P1: 卖家填写/更正发货单号。
+     * 前提: 卖家本人 + orderState=2(已售出) + escrowState=0(托管中/已付款待发货)。
+     * 行为: CAS 写入 delivery_no 与 delivered_time；同单号重复提交幂等成功；
+     *       托管中可更正单号（delivered_time 同步刷新）。
+     */
+    void markDelivered(String id, String deliveryNo, String userId);
+
+    /**
      * 增加浏览量
      */
     void incrementViewCount(String id);

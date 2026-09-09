@@ -114,6 +114,14 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
     @org.springframework.beans.factory.annotation.Autowired
     private com.feige.service.domain.ai.service.AITokenService aiTokenService;
 
+    /**
+     * 功能A(组局付费真代收): 组局履约依赖 — 字段注入避免改动既有构造器签名(多处单测按13参构造)。
+     * 无循环依赖: PartyServiceImpl 仅依赖 PayRecordService(经门面查支付记录)，
+     * 不反向依赖 PaymentService。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.feige.service.domain.social.service.PartyService partyService;
+
     @org.springframework.beans.factory.annotation.Value("${server.base-url:}")
     private String serverBaseUrl;
 
@@ -272,6 +280,15 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                     }
                 }
             }
+            case "PARTY" -> {
+                // 功能A(组局付费真代收): 金额服务端取组局每人费用(price 语义=每人费用)，
+                // 同用户同组局已有 PENDING 支付单时复用原订单号（幂等，避免重复下单）
+                PartyPaymentQuote quote = quotePartyPayment(bizId, userId);
+                if (StringUtils.hasText(quote.reusableOrderNum())) {
+                    orderNum = quote.reusableOrderNum();
+                }
+                serverAmount = quote.perPersonAmount();
+            }
             default -> {
                 if (clientAmount == null || clientAmount.compareTo(BigDecimal.ZERO) <= 0) {
                     throw new BusinessException(ErrorCode.VALIDATION_ERROR, "金额必须大于0");
@@ -410,6 +427,14 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                     throw new BusinessException(ErrorCode.CONFLICT, "订单正在支付中，请勿重复提交");
                 }
             }
+        } else if ("PARTY".equals(bizType)) {
+            // 功能A(组局付费真代收): 天阙主路径同样以服务端组局每人费用为准，
+            // 防止落入 default 分支后信任客户端金额（资损口子）；下方微信降级路径复用已报价 orderNum
+            PartyPaymentQuote quote = quotePartyPayment(bizId, userId);
+            if (StringUtils.hasText(quote.reusableOrderNum())) {
+                orderNum = quote.reusableOrderNum();
+            }
+            serverAmount = quote.perPersonAmount();
         } else {
             if (clientAmount == null || clientAmount.compareTo(BigDecimal.ZERO) <= 0) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "金额必须大于0");
@@ -1535,6 +1560,64 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         log.info("支付成功回调处理完成: orderNum={}", outTradeNo);
     }
 
+    /**
+     * 功能A(组局付费真代收) — PARTY 下单报价（金额服务端为准）:
+     * 校验组局存在/进行中/每人费用(price)>0/未满员/非发起人本人/未重复支付；
+     * 幂等: 同用户同组局已有 PENDING 支付单时返回原订单号供复用（Party 表无 orderPayNumber
+     * 认领列，以 PayRecord(userId, orderType='PARTY', relatedId=partyId) 查询为准），
+     * 已有 PAID 记录则拒绝重复支付（引导直接 join，joinParty 侧有 hasPaidRecord 校验放行）。
+     */
+    private PartyPaymentQuote quotePartyPayment(String bizId, String userId) {
+        if (!StringUtils.hasText(bizId)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "组局ID不能为空");
+        }
+        var party = partyService.getById(bizId);
+        if (party == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "组局不存在");
+        }
+        if (party.getStatus() == null || party.getStatus() != 1) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "组局状态不允许支付（已关闭或已结束）");
+        }
+        if (party.getPrice() == null || party.getPrice().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该组局无需在线支付（非付费组局）");
+        }
+        // 满员预检: 付款后回调无法占名额，直接在支付前拒绝（最终以 joinParty 的 CAS 为准）
+        int maxNum = party.getNum() != null ? party.getNum() : 0;
+        int currentJoin = party.getNumJoin() != null ? party.getNumJoin() : 0;
+        if (maxNum > 0 && currentJoin >= maxNum) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该组局人数已满");
+        }
+        if (partyService.hasJoined(bizId, userId)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已加入该组局，无需重复支付");
+        }
+        if (StringUtils.hasText(party.getUserId()) && party.getUserId().equals(userId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "不能为自己的组局支付报名费");
+        }
+        // 支付记录幂等检查: PAID → 拒绝重复支付；PENDING → 复用原订单号
+        List<PayRecord> history = this.list(new LambdaQueryWrapper<PayRecord>()
+                .eq(PayRecord::getUserId, userId)
+                .eq(PayRecord::getOrderType, "PARTY")
+                .eq(PayRecord::getRelatedId, bizId)
+                .orderByDesc(PayRecord::getCreateTime));
+        String reusableOrderNum = null;
+        if (history != null) {
+            for (PayRecord rec : history) {
+                if (java.util.Objects.equals(PayState.PAID.getCode(), rec.getPayState())) {
+                    throw new BusinessException(ErrorCode.ORDER_ALREADY_PAID, "已支付过该组局报名费，请直接加入");
+                }
+                if (reusableOrderNum == null
+                        && java.util.Objects.equals(PayState.PENDING.getCode(), rec.getPayState())
+                        && StringUtils.hasText(rec.getOrderNum())) {
+                    reusableOrderNum = rec.getOrderNum();
+                }
+            }
+        }
+        return new PartyPaymentQuote(party.getPrice(), reusableOrderNum);
+    }
+
+    /** PARTY 下单报价: 服务端每人费用 + 可复用的待支付订单号（无则为 null） */
+    private record PartyPaymentQuote(BigDecimal perPersonAmount, String reusableOrderNum) {}
+
     private String inferOrderType(String orderNum) {
         if (orderNum == null) return "ORDER";
         if (orderNum.startsWith("signup_") || orderNum.contains("_signup_")) return "SIGNUP";
@@ -1571,6 +1654,27 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                     fulfillErrandOrder(orderNum, record, orderType, isRetry);
                 }
                 case "SIGNUP" -> log.info("报名活动支付履约: orderNum={}", orderNum);
+                case "PARTY" -> {
+                    // 功能A(组局付费真代收): 支付成功回调 → 真正占名额加入组局（先支付后占位，与 SIGNUP 对称）。
+                    // joinParty 内部校验 PAID 记录(同事务可见本回调刚写入的 PAID) + CAS 容量 + uk_party_user 唯一键兜底:
+                    //   - 回调/MQ 重投: 用户已加入 → joinParty 抛业务异常（幂等命中，吞掉不重试）
+                    //   - 满员/已关闭等永久性业务拒绝: 仅告警不重试（避免 MQ 无效重投），按人工退款 SOP 核对
+                    //   - 其余异常上抛 → 复用下方通用 catch 的 MQ FULFILL_RETRY 重试管线
+                    String partyId = record.getRelatedId();
+                    if (!StringUtils.hasText(partyId)) {
+                        log.error("组局支付履约失败(支付单缺少relatedId, 需人工核对): orderNum={}, userId={}",
+                                orderNum, record.getUserId());
+                        return;
+                    }
+                    try {
+                        partyService.joinParty(partyId, record.getUserId());
+                        log.info("组局支付履约成功(占名额): orderNum={}, partyId={}, userId={}",
+                                orderNum, partyId, record.getUserId());
+                    } catch (BusinessException e) {
+                        log.warn("组局支付履约被业务拒绝(不重试, 需人工核对是否退款): orderNum={}, partyId={}, userId={}, reason={}",
+                                orderNum, partyId, record.getUserId(), e.getMessage());
+                    }
+                }
                 case "VIP" -> log.info("VIP支付履约: orderNum={}", orderNum);
                 case "RECHARGE" -> {
                     // P1-T1.3: 充值入账，失败落补偿表（不吞异常）

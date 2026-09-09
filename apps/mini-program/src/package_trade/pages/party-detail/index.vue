@@ -10,8 +10,9 @@
         <text>📍 {{ detail.address || t('未知') }}</text>
         <text>👥 {{ detail.numJoin || 0 }}/{{ detail.num || '∞' }}</text>
         <text>⏰ {{ formatTime(detail.time) }}</text>
-        <!-- P0-5: 费用语义透明化 — AA 一律标注"线下结算，平台不代收款"，杜绝"显示AA实际无人收款"的假象 -->
-        <text v-if="detail.payType">💰 {{ payTypeText }}</text>
+        <!-- 功能A: price>0 为平台代收每人费用（真实代收，支付成功才占名额）；否则按 payType 文案展示线下结算语义 -->
+        <text v-if="perPersonFee > 0" class="detail__price">💰 {{ t('每人') }} ¥{{ formatYuan(perPersonFee) }}（{{ t('在线支付后加入，平台代收') }}）</text>
+        <text v-else-if="detail.payType">💰 {{ payTypeText }}</text>
       </view>
 
       <!-- P0-4: 状态机 — 按组局状态/满员态/已加入态显隐操作 -->
@@ -30,7 +31,9 @@
         <text>{{ t('该组局人数已满') }}</text>
       </view>
       <view v-else class="detail__actions">
-        <button class="detail__btn" :disabled="acting" @tap="handleJoin">{{ t('加入组局') }}</button>
+        <button class="detail__btn" :disabled="acting" @tap="handleJoin">
+          {{ perPersonFee > 0 ? `${t('支付')} ¥${formatYuan(perPersonFee)} ${t('加入组局')}` : t('加入组局') }}
+        </button>
       </view>
     </view>
     <!-- 加载失败/不存在：区分网络错误（可重试）与不存在 -->
@@ -47,9 +50,20 @@
 import { ref, computed } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { partyApi, request } from '@/services/api'
+import { partyApi, request, paymentApi, isVirtualPayResult } from '@/services/api'
+import type { UnifiedPayResult, VirtualPayParams, WxPayParams } from '@/services/api'
+import type { PaymentBizType } from '@/services/api/payment'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
+import {
+  PAY_POLL_INTERVAL_MS,
+  PAY_POLL_MAX_TIMES,
+  buildPaymentDescription,
+  formatYuan,
+  isPaidState,
+  isRefundState,
+  parsePerPersonFee,
+} from './party-join.utils'
 
 const { t } = useI18n()
 // BUG-5修复: 本地类型对齐后端 Party 实体字段（services 层 PartyVO 字段名与实体不符，此处不再依赖）
@@ -125,19 +139,113 @@ const payTypeText = computed(() => {
   return pt
 })
 
+// 功能A: 每人费用（price>0 即付费组局，平台代收）
+const perPersonFee = computed(() => parsePerPersonFee(detail.value?.price))
+
 const handleJoin = async () => {
   if (acting.value) return
+  // 付费组局: 先确认金额 → 支付 → 轮询 PAID → joinParty（支付成功回调也会代为占名额，此处幂等兜底）
+  if (perPersonFee.value > 0) {
+    const confirmed = await new Promise<boolean>((resolve) => {
+      Taro.showModal({
+        title: t('付费组局'),
+        content: t(`本组局每人费用 ¥${formatYuan(perPersonFee.value)}，支付成功后正式加入，费用由平台代收。`),
+        success: (res) => resolve(!!res.confirm),
+        fail: () => resolve(false),
+      })
+    })
+    if (!confirmed) return
+  }
   acting.value = true
   try {
+    if (perPersonFee.value > 0) {
+      const paid = await payPartyFeeThenConfirm()
+      if (!paid) {
+        Taro.showToast({ title: t('需完成支付后才能加入组局'), icon: 'none', duration: 2500 })
+        return
+      }
+    }
     await partyApi.join(id.value)
     Taro.showToast({ title: t('加入成功'), icon: 'success' })
     joined.value = true
     loadDetail()
   } catch (e) {
-    Taro.showToast({ title: e instanceof Error && e.message ? e.message : t('操作失败'), icon: 'none' })
+    const err = e as { errMsg?: string; message?: string }
+    if (err?.errMsg?.includes('cancel')) {
+      Taro.showToast({ title: t('已取消支付，需完成支付后才能加入组局'), icon: 'none', duration: 2500 })
+    } else {
+      Taro.showToast({ title: err?.message || (e instanceof Error && e.message ? e.message : t('操作失败')), icon: 'none' })
+    }
   } finally {
     acting.value = false
   }
+}
+
+/**
+ * 功能A: 发起组局报名费支付并轮询确认。
+ * 返回 true=已确认支付（PAID）；false=取消/处理中/退款（不可 join）。
+ * 后端 POST /v1/payment/create (bizType=PARTY) 金额服务端取组局 price，客户端不可篡改；
+ * 支付成功回调 fulfillBusinessOrder(PARTY) 会代为占名额，轮询失败时用户稍后重试 join 仍可凭
+ * PAID 记录放行（hasPaidRecord 兜底），不会重复扣款（同组局已有 PENDING/PAID 支付单时服务端幂等拒绝）。
+ */
+const payPartyFeeThenConfirm = async (): Promise<boolean> => {
+  let appId = ''
+  try {
+    appId = Taro.getAccountInfoSync().miniProgram.appId
+  } catch { /* H5 环境 */ }
+
+  const payResult = await paymentApi.create({
+    appId,
+    bizType: 'PARTY' as PaymentBizType,
+    bizId: id.value,
+    description: buildPaymentDescription(detail.value?.title, t('组局')),
+  }) as UnifiedPayResult
+
+  // 防御分支: 后端未来将 PARTY 归入虚拟支付通道时返回 channel="virtual"，
+  // 必须用 requestVirtualPayment 发起（当前 PARTY 走普通实物通道）
+  if (isVirtualPayResult(payResult)) {
+    const virtualRes = payResult as VirtualPayParams
+    await new Promise<void>((resolve, reject) => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (Taro as any).requestVirtualPayment({
+        timeStamp: virtualRes.timeStamp,
+        nonceStr: virtualRes.nonceStr,
+        package: virtualRes.pkg,
+        signType: (virtualRes.signType || 'RSA') as 'RSA' | 'HMAC-SHA256' | 'MD5',
+        paySign: virtualRes.paySign,
+        mode: 'short_series',
+        currency: 'CNY',
+        success: () => resolve(),
+        fail: (err: unknown) => reject(err),
+      })
+    })
+  } else {
+    const wx = payResult as WxPayParams
+    if (!(wx?.timeStamp && wx?.nonceStr && wx?.paySign && wx?.pkg)) {
+      throw new Error(t('支付参数异常'))
+    }
+    await Taro.requestPayment({
+      timeStamp: wx.timeStamp,
+      nonceStr: wx.nonceStr,
+      package: wx.pkg,
+      signType: (wx.signType || 'RSA') as 'RSA' | 'HMAC-SHA256' | 'MD5',
+      paySign: wx.paySign,
+    })
+  }
+
+  // 轮询确认（skipCache 绕过 GET 缓存，微信回调可能延迟）
+  Taro.showLoading({ title: t('确认中...') })
+  let paid = false
+  for (let i = 0; i < PAY_POLL_MAX_TIMES; i++) {
+    await new Promise((r) => setTimeout(r, PAY_POLL_INTERVAL_MS))
+    try {
+      const status = await paymentApi.queryStatus(payResult.payNumber) as { payState?: number }
+      if (isPaidState(status?.payState)) { paid = true; break }
+      if (isRefundState(status?.payState)) break
+    } catch { /* 重试 */ }
+  }
+  Taro.hideLoading()
+  return paid
 }
 
 const handleLeave = () => {
@@ -179,6 +287,7 @@ const goBack = () => Taro.navigateBack({ delta: 1 })
 .detail__title { font-size: 36rpx; font-weight: 700; }
 .detail__content { display: block; font-size: 28rpx; color: #333; line-height: 1.8; margin: 16rpx 0; }
 .detail__meta { display: flex; flex-direction: column; gap: 12rpx; font-size: 24rpx; color: #999; margin: 24rpx 0; }
+.detail__price { color: #ff4d4f; font-weight: 600; }
 .detail__btn { width: 100%; height: 88rpx; background: #4f46e5; color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none;
   &[disabled] { background: rgba(79, 70, 229, 0.5); color: rgba(255, 255, 255, 0.8); } }
 .detail__btn--leave { background: #fff; color: #ff4d4f; border: 2rpx solid #ff4d4f; }

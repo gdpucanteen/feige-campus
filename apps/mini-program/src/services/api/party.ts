@@ -11,6 +11,8 @@ export interface PartyCreateParams {
   sexId?: number
   sexType?: string
   payType?: string
+  /** 功能A(组局付费真代收): 每人费用；>0 时后端要求加入者先支付（平台代收），0/缺省为免费 */
+  price?: number
   num?: number
   manNum?: number
   womanNum?: number

@@ -17,12 +17,18 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class SignUpServiceImpl extends ServiceImpl<SignUpActivityMapper, SignUpActivity> implements SignUpService {
+
+    /** P0-7: 核销码随机源 — SecureRandom 防可预测（6位数字码，含前导0） */
+    private static final SecureRandom VERIFY_CODE_RANDOM = new SecureRandom();
+    /** P0-7: 活动内撞码重试次数（1M 空间下实际几乎不会触发） */
+    private static final int VERIFY_CODE_GEN_RETRIES = 5;
 
     private final SignUpInfoMapper signUpInfoMapper;
     // V2复审修复: 付费活动报名校验 — 查询该用户对该活动的已支付记录
@@ -113,6 +119,8 @@ public class SignUpServiceImpl extends ServiceImpl<SignUpActivityMapper, SignUpA
         info.setPhone(phone);
         info.setRemark(remark);
         info.setState(0); // 已报名
+        // P0-7: 报名成功即签发6位签到核销码（防用户自签，组织者凭码核销）
+        info.setVerifyCode(generateActivityUniqueCode(activityId));
         info.setCreateTime(LocalDateTime.now());
         info.setUpdateTime(LocalDateTime.now());
         try {
@@ -154,13 +162,116 @@ public class SignUpServiceImpl extends ServiceImpl<SignUpActivityMapper, SignUpA
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void checkIn(String activityId, String userId) {
-        // S13修复: 原子条件UPDATE，防竞态重复签到
+    public void checkIn(String activityId, String userId, String verifyCode) {
+        // P0-7改造: 先取本人有效报名记录，判断该活动是否要求凭码核销
+        SignUpInfo info = signUpInfoMapper.selectOne(new LambdaQueryWrapper<SignUpInfo>()
+                .eq(SignUpInfo::getActivityId, activityId)
+                .eq(SignUpInfo::getUserId, userId)
+                .eq(SignUpInfo::getState, 0));
+        if (info == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "未找到有效报名记录或已签到");
+        }
+        // 防用户自签: 报名记录已签发核销码的活动必须凭码签到；
+        // 存量无码记录(verifyCode为NULL)保持原直接签到行为（未懒生成前不受影响）
+        boolean verifyRequired = StringUtils.hasText(info.getVerifyCode());
+        if (verifyRequired) {
+            if (!StringUtils.hasText(verifyCode)) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                        "本活动需组织者核验签到，请向组织者出示您的签到码");
+            }
+            if (!info.getVerifyCode().equals(verifyCode.trim())) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "签到码不正确");
+            }
+        }
+        // S13修复: 原子条件UPDATE，防竞态重复签到（回写 checked_in_time）
         int affected = signUpInfoMapper.atomicCheckIn(activityId, userId);
         if (affected == 0) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "未找到有效报名记录或已签到");
         }
-        log.info("用户签到成功: activityId={}, userId={}", activityId, userId);
+        log.info("用户签到成功: activityId={}, userId={}, verifyRequired={}", activityId, userId, verifyRequired);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public SignUpInfo getMySignUp(String activityId, String userId) {
+        SignUpInfo info = signUpInfoMapper.selectOne(new LambdaQueryWrapper<SignUpInfo>()
+                .eq(SignUpInfo::getActivityId, activityId)
+                .eq(SignUpInfo::getUserId, userId)
+                .in(SignUpInfo::getState, 0, 1));
+        if (info == null) {
+            return null;
+        }
+        // P0-7存量兜底: 老报名记录无核销码时懒生成并回写（此后该记录需凭码核销）
+        if (!StringUtils.hasText(info.getVerifyCode())) {
+            String code = generateActivityUniqueCode(activityId);
+            if (signUpInfoMapper.backfillVerifyCode(info.getId(), code) > 0) {
+                info.setVerifyCode(code);
+            } else {
+                // 并发下他人已写入 — 重读最新值，避免返回脏 null
+                info = signUpInfoMapper.selectById(info.getId());
+            }
+        }
+        return info;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public SignUpInfo verifyByCode(String activityId, String code) {
+        if (!StringUtils.hasText(code)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "核销码不能为空");
+        }
+        String normalized = code.trim();
+        if (!normalized.matches("\\d{6}")) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "核销码格式错误，应为6位数字");
+        }
+        // 同活动内理论上码已去重，仍按创建序取最早一条，防御极端撞码
+        java.util.List<SignUpInfo> matched = signUpInfoMapper.selectList(new LambdaQueryWrapper<SignUpInfo>()
+                .eq(SignUpInfo::getActivityId, activityId)
+                .eq(SignUpInfo::getVerifyCode, normalized)
+                .in(SignUpInfo::getState, 0, 1)
+                .orderByAsc(SignUpInfo::getCreateTime));
+        if (matched.isEmpty()) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "核销码无效，请确认用户出示的签到码");
+        }
+        SignUpInfo target = matched.stream().filter(i -> i.getState() == 0).findFirst().orElse(null);
+        if (target == null) {
+            throw new BusinessException(ErrorCode.CONFLICT, "该核销码已核销，请勿重复核销");
+        }
+        // CAS 核销: 仅 state=0 可置为 state=1 并回写核销时间，防并发重复核销
+        int affected = signUpInfoMapper.atomicVerifyById(target.getId());
+        if (affected == 0) {
+            throw new BusinessException(ErrorCode.CONFLICT, "该核销码已核销，请勿重复核销");
+        }
+        target.setState(1);
+        target.setCheckedInTime(LocalDateTime.now());
+        log.info("组织者核销成功: activityId={}, userId={}", activityId, target.getUserId());
+        return target;
+    }
+
+    @Override
+    public long countCheckedIn(String activityId) {
+        return signUpInfoMapper.selectCount(new LambdaQueryWrapper<SignUpInfo>()
+                .eq(SignUpInfo::getActivityId, activityId)
+                .eq(SignUpInfo::getState, 1));
+    }
+
+    /**
+     * P0-7: 生成活动内不重复的6位数字核销码（SecureRandom）
+     * 全局唯一性无必要（按 activityId+userId 隔离），仅做活动内去重重试；
+     * 极端并发下仍可能撞码（影响仅为按码核销命中先后），可接受
+     */
+    private String generateActivityUniqueCode(String activityId) {
+        String candidate = null;
+        for (int i = 0; i < VERIFY_CODE_GEN_RETRIES; i++) {
+            candidate = String.format("%06d", VERIFY_CODE_RANDOM.nextInt(1_000_000));
+            if (signUpInfoMapper.selectCount(new LambdaQueryWrapper<SignUpInfo>()
+                    .eq(SignUpInfo::getActivityId, activityId)
+                    .eq(SignUpInfo::getVerifyCode, candidate)) == 0) {
+                return candidate;
+            }
+        }
+        log.warn("核销码活动内去重重试耗尽，使用最后一次候选: activityId={}", activityId);
+        return candidate;
     }
 
     @Override

@@ -124,6 +124,7 @@ export default defineAppConfig({
         'pages/exchange-records/index',
         'pages/activity-list/index',
         'pages/sign-up/index',
+        'pages/activity-verify/index',
         'pages/feedback/index',
         'pages/seven-day/index',
       ],

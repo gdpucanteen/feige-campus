@@ -280,8 +280,8 @@ class ActivityControllerTest {
     void testCheckIn_success() {
         try (MockedStatic<SecurityUtils> ms = mockStatic(SecurityUtils.class)) {
             ms.when(SecurityUtils::getCurrentUserId).thenReturn("user001");
-            doNothing().when(signUpService).checkIn("act001", "user001");
-            CommonResult<Void> result = controller.checkIn("act001");
+            doNothing().when(signUpService).checkIn("act001", "user001", null);
+            CommonResult<Void> result = controller.checkIn("act001", null);
             assertEquals(200, result.getCode());
             assertEquals("签到成功", result.getMessage());
         }

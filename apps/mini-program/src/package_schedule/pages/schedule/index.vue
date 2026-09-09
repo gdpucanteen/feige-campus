@@ -16,21 +16,34 @@
       <Skeleton :loading="true" type="default" :count="6" />
     </view>
     <view v-else class="schedule-page__grid">
-      <!-- 表头 -->
+      <!-- 表头（P1-4: 今日列高亮） -->
       <view class="schedule-page__grid-header">
         <view class="schedule-page__grid-cell schedule-page__grid-cell--time"></view>
-        <view v-for="d in 7" :key="d" class="schedule-page__grid-cell schedule-page__grid-cell--day">
-          <text class="schedule-page__day-name">{{ ['一','二','三','四','五','六','日'][d - 1] }}</text>
+        <view
+          v-for="d in 7"
+          :key="d"
+          :class="['schedule-page__grid-cell', 'schedule-page__grid-cell--day', { 'schedule-page__grid-cell--day-today': isTodayCol(d) }]"
+        >
+          <view class="schedule-page__day-wrap">
+            <text class="schedule-page__day-name">{{ ['一','二','三','四','五','六','日'][d - 1] }}</text>
+            <text v-if="isTodayCol(d)" class="schedule-page__day-today-mark">{{ t('今') }}</text>
+          </view>
         </view>
       </view>
-      <!-- 课程格子 -->
+      <!-- 课程格子（P1-4: 今日列浅色底 + 当前节次时间格高亮） -->
       <scroll-view scroll-y class="schedule-page__grid-body">
         <view v-for="section in 12" :key="section" class="schedule-page__grid-row">
-          <view class="schedule-page__grid-cell schedule-page__grid-cell--time">
-            <text class="schedule-page__section-num">{{ section }}</text>
+          <view
+            :class="['schedule-page__grid-cell', 'schedule-page__grid-cell--time', { 'schedule-page__grid-cell--now': isCurrentPeriod(section) }]"
+          >
+            <text :class="['schedule-page__section-num', { 'schedule-page__section-num--now': isCurrentPeriod(section) }]">{{ section }}</text>
           </view>
-          <view v-for="d in 7" :key="d" class="schedule-page__grid-cell schedule-page__grid-cell--course"
-            @tap="goCourseDetail(d, section)">
+          <view
+            v-for="d in 7"
+            :key="d"
+            :class="['schedule-page__grid-cell', 'schedule-page__grid-cell--course', { 'schedule-page__grid-cell--today': isTodayCol(d) }]"
+            @tap="goCourseDetail(d, section)"
+          >
             <view v-if="getCourse(d, section)" class="schedule-page__course"
               :style="{ background: getCourse(d, section)?.color || '#4f46e5' }">
               <text class="schedule-page__course-name">{{ getCourse(d, section)?.courseName }}</text>
@@ -49,13 +62,14 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import Taro, { useDidShow, usePullDownRefresh } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import { operationApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
+import { findCurrentPeriod, nowMinutesOf, parsePeriods, todayWeekDay, type PeriodTime } from './today-info'
 
 const { t } = useI18n()
 /** 课程数据（对齐后端 CourseTable 实体字段） */
@@ -163,9 +177,47 @@ const goToday = () => {
   currentWeek.value = computeCurrentWeek()
 }
 
+// ============ P1-4: 今日列 + 当前节次高亮 ============
+// 节次时间读设置页（settings）保存的 periods（feige-time-schedule:<uid>，与上方
+// semesterStartMonday 同一存储）；无配置回退默认 8 节。仅当浏览的是本周时高亮。
+const todayWeekDayNum = ref(todayWeekDay())
+const periods = ref<PeriodTime[]>([])
+const currentPeriod = ref<number | null>(null)
+const isCurrentWeekView = computed(() => currentWeek.value === computeCurrentWeek())
+
+const loadPeriodsFromStorage = () => {
+  try {
+    const raw = Taro.getStorageSync(`feige-time-schedule:${auth.user?.id || auth.schoolId || 'anon'}`)
+    periods.value = parsePeriods(raw)
+  } catch {
+    periods.value = parsePeriods(null)
+  }
+}
+const refreshTodayInfo = () => {
+  todayWeekDayNum.value = todayWeekDay()
+  currentPeriod.value = findCurrentPeriod(periods.value, nowMinutesOf())
+}
+const isTodayCol = (d: number) => isCurrentWeekView.value && d === todayWeekDayNum.value
+const isCurrentPeriod = (section: number) =>
+  isCurrentWeekView.value && currentPeriod.value !== null && currentPeriod.value === section
+
+let todayTimer: ReturnType<typeof setInterval> | null = null
+onMounted(() => {
+  loadPeriodsFromStorage()
+  refreshTodayInfo()
+  // 跨节次边界自动刷新高亮
+  todayTimer = setInterval(refreshTodayInfo, 60000)
+})
+onUnmounted(() => {
+  if (todayTimer) clearInterval(todayTimer)
+})
+
 useDidShow(() => {
   // BUG-26修复: 每次进入页面定位到当前周（原实现 currentWeek 恒为 1）
   currentWeek.value = computeCurrentWeek()
+  // P1-4: 回到页面时重读设置（可能刚改过节次时间/学期起始）并刷新今日信息
+  loadPeriodsFromStorage()
+  refreshTodayInfo()
   loadCourses()
 })
 usePullDownRefresh(() => loadCourses())
@@ -226,6 +278,12 @@ const goAddCourse = () => {
   &__grid-cell { flex: 1; min-height: 100rpx; border-right: 1rpx solid #f5f5f5; display: flex; align-items: center; justify-content: center; }
   &__grid-cell--time { flex: 0 0 60rpx; min-height: 100rpx; }
   &__grid-cell--day { min-height: 70rpx; background: #fafafa; }
+  &__grid-cell--day-today { background: #eef2ff; }
+  &__day-wrap { display: flex; flex-direction: column; align-items: center; padding: 8rpx 0; }
+  &__day-today-mark { margin-top: 4rpx; width: 30rpx; height: 30rpx; line-height: 30rpx; text-align: center; font-size: 18rpx; color: #fff; background: #4f46e5; border-radius: 50%; }
+  &__grid-cell--today { background: #fafaff; }
+  &__grid-cell--now { background: #eef2ff; }
+  &__section-num--now { color: #4f46e5; font-weight: 700; }
   &__day-name { font-size: 24rpx; color: #666; font-weight: 600; }
   &__section-num { font-size: 22rpx; color: #999; }
   &__grid-body { max-height: calc(100vh - 280rpx); }

@@ -193,8 +193,8 @@ class ActivityControllerCoverage2Test {
 
         controller.cancelSignUp("a1");
         verify(signUpService).cancelSignUp("a1", "u1");
-        controller.checkIn("a1");
-        verify(signUpService).checkIn("a1", "u1");
+        controller.checkIn("a1", null);
+        verify(signUpService).checkIn("a1", "u1", null);
         when(signUpService.hasSignedUp("a1", "u1")).thenReturn(true);
         assertTrue(controller.hasSignedUp("a1").getData());
     }

@@ -46,6 +46,15 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
     private final UserService userService;
 
     /**
+     * 功能A(组局付费真代收): 付费校验依赖 payment 域 PayRecordService 门面（对齐 SignUpServiceImpl 模式，
+     * 不直接依赖 PayRecordMapper 破坏 payment 限界）。
+     * 字段注入保持既有测试构造方式兼容（PartyServiceCoverageTest 等按 4 参构造 new 本类）；
+     * 单测未注入时对付费组局 fail-closed（拒绝加入），生产环境该 Bean 必然存在。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.domain.payment.service.PayRecordService payRecordService;
+
+    /**
      * P0-3: 通知生产者 — 组局加入/审批/踢出通知。
      * 字段注入保持既有测试构造方式兼容（PartyServiceCoverageTest 按位置参数 new 本类）。
      */
@@ -134,6 +143,19 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
         }
 
         // 写入DB参与记录 — DB唯一约束(party_id, user_id)防止并发重复加入
+        // 功能A(组局付费真代收): price>0 的组局为平台代收每人报名费 — 加入前必须存在该用户对该组局的
+        // 已支付(PAID)记录（PayRecord orderType=PARTY、relatedId=partyId，对齐 SignUpServiceImpl.hasPaidRecord
+        // 的校验写法）。未支付直接拒绝、不占名额；支付成功回调 fulfillBusinessOrder 的 PARTY 分支会代为
+        // 占名额（先支付后占位，与 signUp 支付后报名对称），本处校验同时兜底"回调延迟/失败后手动重试 join"
+        // 的补偿路径。payRecordService 未注入(仅手工 new 的单测场景)时 fail-closed，防止校验被绕过。
+        if (party.getPrice() != null && party.getPrice().signum() > 0) {
+            if (payRecordService == null || !payRecordService.hasPaidRecord(userId, "PARTY", partyId)) {
+                log.info("付费组局加入被拒绝(无已支付记录): partyId={}, userId={}, price={}",
+                        partyId, userId, party.getPrice());
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该组局为付费组局，请先完成支付后再加入");
+            }
+        }
+
         LambdaQueryWrapper<PartyJoin> checkWrapper = new LambdaQueryWrapper<>();
         checkWrapper.eq(PartyJoin::getPartyId, partyId)
                      .eq(PartyJoin::getUserId, userId);

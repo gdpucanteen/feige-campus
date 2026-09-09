@@ -18,6 +18,10 @@ export interface OrderLike {
   finishTime?: string | null
   /** 退款申请时间（3 天自动退款起点） */
   appealTime?: string | null
+  /** PM-二手 P1: 卖家填写的发货/运单号（后端 delivery_no，真数据源替代本地标记） */
+  deliveryNo?: string | null
+  /** PM-二手 P1: 卖家标记发货时间（后端 delivered_time） */
+  deliveredTime?: string | null
 }
 
 // ============ 买家侧状态 ============
@@ -202,7 +206,7 @@ export function orderTimeline(order: OrderLike, now: number = Date.now()): Order
 // ============ 操作组推导 ============
 
 export type SellerAction =
-  | 'ship'            // 标记已发货（后端无运单字段，线下协调，本地标记）
+  | 'ship'            // 标记已发货（PUT /{id}/delivery 填写运单号，单号必填）
   | 'approveRefund'   // 同意退款
   | 'rejectRefund'    // 拒绝退款（理由必填）
   | 'bump'            // 擦亮
@@ -244,41 +248,21 @@ export function buyerOrderActions(state: BuyerOrderState, reviewed: boolean): Bu
   }
 }
 
-// ============ 发货本地标记（后端暂无运单字段，P2-1 前的过渡方案） ============
-
-export interface FlagStorage {
-  getStorageSync(key: string): unknown
-  setStorageSync(key: string, value: unknown): void
-}
+// ============ 发货单号校验（PM-二手 P1: 后端 PUT /{id}/delivery 已落地，替代 localStorage 临时标记） ============
 
 /**
- * V3-R2-6修复: key 追加 userId 前缀隔离 — 原全局 key 使标记集合跨账号共享累积、无清理机制。
- * 注: 由旧全局 key 切换到按用户 key 后，旧标记不会迁移（本地过渡方案，可接受）。
+ * 解析发货单号输入: 去首尾空白后非空且 ≤64 字符返回合法单号，否则 null。
+ * 后端 SecondhandServiceImpl.markDelivered 同规则校验（空拒/超64拒），
+ * 此处提前挡一层减少无效请求（同 parseLowerPrice 模式）。
  */
-export const shippedFlagsKey = (userId: string): string =>
-  `feige:secondhand:shipped-flags:${userId || 'anonymous'}`
-
-/** 单账号标记数量上限，超限按 FIFO 裁剪最旧记录（防止无限累积） */
-export const MAX_SHIPPED_FLAGS = 200
-
-/** 读取当前用户的已发货标记集合（脏数据/异常静默回退空集） */
-export function loadShippedFlags(storage: FlagStorage, userId: string): string[] {
-  try {
-    const raw: unknown = storage.getStorageSync(shippedFlagsKey(userId))
-    if (Array.isArray(raw)) return raw.filter((v): v is string => typeof v === 'string')
-    return []
-  } catch {
-    return []
-  }
+export function parseDeliveryNo(input: string): string | null {
+  const trimmed = (input || '').trim()
+  if (!trimmed || trimmed.length > 64) return null
+  return trimmed
 }
 
-/** 标记订单已发货（幂等；超 MAX_SHIPPED_FLAGS 裁剪最旧标记） */
-export function markShipped(orderId: string, storage: FlagStorage, userId: string): void {
-  const flags = loadShippedFlags(storage, userId)
-  if (flags.includes(orderId)) return
-  const next = [...flags, orderId]
-  storage.setStorageSync(shippedFlagsKey(userId), next.slice(-MAX_SHIPPED_FLAGS))
-}
+/** 发货单号最大长度（对齐后端 delivery_no VARCHAR(64)） */
+export const MAX_DELIVERY_NO_LENGTH = 64
 
 // ============ 降价输入校验 ============
 

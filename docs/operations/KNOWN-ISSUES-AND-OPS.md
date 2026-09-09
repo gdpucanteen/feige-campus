@@ -224,6 +224,7 @@ WHERE orderType = 'WITHDRAW' AND payState = 3 AND createTime < NOW() - INTERVAL 
 | V4-R1-4 | v4-r1-money | 出价接受后无持久化"已处理"标记：`acceptOfferAndUpdatePrice` 四重核验通过后不改写出价消息状态，也无撤回出价入口 | **未修/接受风险（低危残留）** | 商品 `orderState=0` 期间重复 accept 为**等值改价**（CAS 设同一价格，无累计效应），无资金影响；买家下单后二次 accept 被 `updatePrice` 的 `eq(orderState,0)` CAS 拦下，仅重复系统消息噪音。修复方向：accept 成功后置出价消息已处理位，重复 accept 返回幂等成功 |
 | V4-R3-6 | v4-r3-gates-docs | 页面模板库跨标签页 last-writer-wins 丢模板窗口：`usePageTemplates` 每次调用各自挂载 localStorage 快照，无 `storage` 事件同步 | **未修/接受风险（低危残留）** | A 页保存 [T2,T1] 落盘后，B 页（快照仍 [T1]）保存 [T3,T1] 直接覆盖，T2 静默丢失（刷新后消失）；单标签页内保存失败回滚已修，仅跨标签页窗口残留。修复方向：storage 事件同步或写前重读合并 |
 | V4-R3-7 | v4-r3-gates-docs | `scripts/check-primitive-null.mjs` 约 24% 解析盲区（432 处 getter-null 比较跳过 104 处：同文件嵌套 DTO 约 60、`var` 声明 12、继承字段等） | **未修/接受风险（低危残留）** | 宁漏勿误设计：真·基本类型与 null 比较是编译错误，security-gate 规则 10 mvn compile 兜底必拦，二者组合为完整防线；盲区统计已诚实写入脚本头注释，真/假阳性 fixture 固化于 `scripts/__tests__/check-primitive-null.spec.mjs`（仅开发期手动运行） |
+| PM-SOCIAL-P07 | package_misc 核销码批次 | 活动签到核销码防自签为**部分防护**：`POST /{activityId}/check-in` 对已签发核销码的记录仍接受"本人持本人码"自签（UI 已封死该路径，权威核销走组织者 `POST /{activityId}/verify`） | **未修/接受风险（低危残留）** | 彻底封死仅需对已签发核销码的记录禁用 `/check-in` 自签分支（改一行校验），暂保留是兼容存量无码活动与灰度；组织者核销接口有权限校验 + 30 次/60s 限流 |
 
 ---
 
