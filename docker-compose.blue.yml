@@ -87,6 +87,9 @@ services:
       ALERT_DINGTALK_SECRET: ${ALERT_DINGTALK_SECRET:-}
       EDU_SYSTEM_ENABLED: ${EDU_SYSTEM_ENABLED:-true}
       EDU_SYSTEM_LOGIN_URL: ${EDU_SYSTEM_LOGIN_URL:-http://jwsys.gdpu.edu.cn/xtgl/login_slogin.html}
+      # V4-R3-G1修复: 新增配置透传容器环境（与主 docker-compose.yml 保持一致）
+      EDU_SYSTEM_ALLOW_INSECURE: ${EDU_SYSTEM_ALLOW_INSECURE:-false}
+      FEIGE_ADMIN_USER_IDS: ${FEIGE_ADMIN_USER_IDS:-}
       SENTRY_DSN: ${SENTRY_DSN:-}
       SCHOOL_ENCRYPT_AES_KEY: ${SCHOOL_ENCRYPT_AES_KEY:-}
     ports:

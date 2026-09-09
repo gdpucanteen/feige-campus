@@ -298,6 +298,46 @@ class SecondhandServiceP0EnhancementTest extends MybatisPlusTestBase {
         verify(payment, never()).refundWithOrderNum(any(BigDecimal.class), anyString());
     }
 
+    @Test
+    void adminForceRefundRejectsMissingPayNumberWithoutFakeRefundedState() {
+        // V4-R1-3: 无支付单号时与 approveRefund 对齐显式拒绝 —
+        // 原实现跳过渠道退款仍把 escrow 置 2(已退款) 制造假退款态，现抛业务异常转人工核对资金
+        Secondhand noPayNumber = new Secondhand().setId("i2").setEscrowState(4)
+                .setOrderCost(BigDecimal.ONE).setStateBeforeRefund(0);
+        when(mapper.selectById("i2")).thenReturn(noPayNumber);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.adminForceRefund("i2"));
+        assertTrue(ex.getMessage().contains("无支付单号"));
+        assertTrue(ex.getMessage().contains("人工核对"));
+
+        // 托管中(0) 同样拒绝
+        Secondhand escrowZero = new Secondhand().setId("i3").setEscrowState(0).setOrderCost(BigDecimal.ONE);
+        when(mapper.selectById("i3")).thenReturn(escrowZero);
+        assertThrows(BusinessException.class, () -> service.adminForceRefund("i3"));
+
+        // 不落任何状态写入、不发起渠道退款
+        verify(mapper, never()).update(isNull(), any());
+        verify(payment, never()).refundWithOrderNum(any(BigDecimal.class), any(), anyBoolean());
+    }
+
+    @Test
+    void autoApproveRefundHasSchedulerLockWithUniqueName() {
+        // V4-R1-6: 资金链路定时任务必须带 ShedLock（对齐 retryCancelledRefunds/PaymentScheduledTasks 惯例），
+        // 锁名唯一、与全仓既有锁名无冲突
+        java.lang.reflect.Method method;
+        try {
+            method = com.feige.service.domain.trade.service.impl.SecondhandServiceImpl.class
+                    .getMethod("autoApproveRefund");
+        } catch (NoSuchMethodException e) {
+            throw new AssertionError(e);
+        }
+        var lock = method.getAnnotation(net.javacrumbs.shedlock.spring.annotation.SchedulerLock.class);
+        assertNotNull(lock, "autoApproveRefund 缺少 @SchedulerLock");
+        assertEquals("secondhandAutoApproveRefund", lock.name());
+        assertNotNull(lock.lockAtMostFor());
+        assertNotNull(lock.lockAtLeastFor());
+    }
+
     // ==================== 浏览历史 ====================
 
     @Test

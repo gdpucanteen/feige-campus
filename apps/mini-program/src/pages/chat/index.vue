@@ -82,13 +82,16 @@
             </view>
             <!-- V3-R2-1: 二手出价消息（messageType=2）渲染为出价卡片；卖家（接收方）可"接受改价" -->
             <view v-else-if="msg.messageType === 2" class="msg-offer">
-              <text class="msg-offer-text">{{ offerTextOf(msg.messageContent) }}</text>
+              <text class="msg-offer-text" :class="{ 'msg-offer-text--accepted': offerAccepted(index) }">{{ offerTextOf(msg.messageContent) }}</text>
+              <!-- V4-R2-1: 同会话更晚位置存在金额匹配的"已接受"系统消息 → 置为已接受态禁用按钮（纯前端推断） -->
               <button
                 v-if="canAcceptOffer(msg, currentUserId, contextItemId)"
                 class="msg-offer__accept"
                 size="mini"
+                :class="{ 'msg-offer__accept--disabled': offerAccepted(index) }"
+                :disabled="offerAccepted(index)"
                 @tap.stop="acceptOfferMsg(msg)"
-              >{{ t('接受改价') }}</button>
+              >{{ offerAccepted(index) ? t('已接受') : t('接受改价') }}</button>
             </view>
             <template v-else>{{ msg.messageContent }}</template>
           </view>
@@ -205,7 +208,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useChatWebSocket, type WsMessage } from '@/composables/useChatWebSocket'
 import { useI18n } from 'vue-i18n'
 import { firstOrderImg, formatPrice } from '@/package_trade/pages/secondhand/shared'
-import { canAcceptOffer, formatOfferPrice, offerItemId, parseOfferContent } from './offer.utils'
+import { canAcceptOffer, formatOfferPrice, isOfferAccepted, offerItemId, parseOfferContent } from './offer.utils'
 
 const { t } = useI18n()
 
@@ -322,6 +325,13 @@ const offerTextOf = (content: string | undefined): string => {
   const payload = parseOfferContent(content)
   return payload ? `💰 ${t('出价')} ¥${formatOfferPrice(payload.price)}` : `💰 ${content || t('出价消息')}`
 }
+
+/**
+ * V4-R2-1: 该下标处出价是否已被接受 —
+ * 同会话更晚位置存在金额匹配的"卖家已接受出价 ¥x.xx"系统消息（acceptOfferAndUpdatePrice 成功后
+ * 服务端经 sendMessage 双副本下发），纯前端推断，无 schema 变更；命中则出价卡片置已接受态禁用按钮。
+ */
+const offerAccepted = (index: number): boolean => isOfferAccepted(messageList.value, index)
 
 const offerDialog = reactive({ visible: false, price: '', submitting: false })
 
@@ -1071,7 +1081,19 @@ const goOrderDetail = () => {
     background: var(--price, #FF4400);
     border: none;
     border-radius: var(--radius-full, 28rpx);
+
+    /* V4-R2-1: 出价已被接受 — 按钮禁用置灰 */
+    &[disabled],
+    &--disabled {
+      background: #ccc;
+      color: #fff;
+    }
   }
+}
+
+/* V4-R2-1: 已被接受的出价金额文案置灰 */
+.msg-offer-text--accepted {
+  color: #999;
 }
 
 /* V3-R2-1: 出价弹窗 */

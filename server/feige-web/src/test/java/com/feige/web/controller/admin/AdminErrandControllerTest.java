@@ -36,6 +36,10 @@ class AdminErrandControllerTest extends AdminTestBase {
     @Mock
     private ErrandOrderService errandOrderService;
 
+    // V4-R1-1: 取消/仲裁等管理操作需要从 request attribute 取操作者ID
+    @Mock
+    private jakarta.servlet.http.HttpServletRequest request;
+
     @InjectMocks
     private AdminErrandController controller;
 
@@ -117,24 +121,45 @@ class AdminErrandControllerTest extends AdminTestBase {
     }
 
     @Test
-    @DisplayName("取消订单-正常场景应返回成功")
+    @DisplayName("取消订单-正常场景委托 adminCancelErrand 并返回成功(V4-R1-1)")
     void testCancelOrder_success() {
-        doReturn(true).when(errandOrderService).update(any(Wrapper.class));
+        when(request.getAttribute("userId")).thenReturn("admin-1");
+        doNothing().when(errandOrderService).adminCancelErrand("errand001", "admin-1");
 
-        CommonResult<Void> result = controller.cancelOrder("errand001");
+        CommonResult<Void> result = controller.cancelOrder("errand001", request);
 
         assertEquals(200, result.getCode());
         assertEquals("已取消", result.getMessage());
+        // V4-R1-1: 管理端取消收敛到服务层（复用用户取消退款语义），不再裸 UPDATE
+        verify(errandOrderService).adminCancelErrand("errand001", "admin-1");
+        verify(errandOrderService, never()).update(any(Wrapper.class));
     }
 
     @Test
-    @DisplayName("取消订单-订单不存在或已取消应返回404")
+    @DisplayName("取消订单-APPEALING 申诉中被拒绝(V4-R1-1: 唯一出口是仲裁)")
+    void testCancelOrder_appealing_rejected() {
+        when(request.getAttribute("userId")).thenReturn("admin-1");
+        doThrow(new com.feige.common.exception.BusinessException(
+                ErrorCode.VALIDATION_ERROR, "申诉处理中，请先仲裁"))
+                .when(errandOrderService).adminCancelErrand("errand002", "admin-1");
+
+        com.feige.common.exception.BusinessException ex = assertThrows(
+                com.feige.common.exception.BusinessException.class,
+                () -> controller.cancelOrder("errand002", request));
+
+        assertTrue(ex.getMessage().contains("申诉处理中，请先仲裁"));
+        verify(errandOrderService).adminCancelErrand("errand002", "admin-1");
+    }
+
+    @Test
+    @DisplayName("取消订单-订单不存在抛 ERRAND_NOT_FOUND 由全局异常处理(V4-R1-1)")
     void testCancelOrder_notFound() {
-        doReturn(false).when(errandOrderService).update(any(Wrapper.class));
+        when(request.getAttribute("userId")).thenReturn("admin-1");
+        doThrow(new com.feige.common.exception.BusinessException(ErrorCode.ERRAND_NOT_FOUND))
+                .when(errandOrderService).adminCancelErrand("non-existent", "admin-1");
 
-        CommonResult<Void> result = controller.cancelOrder("non-existent");
-
-        assertEquals(ErrorCode.NOT_FOUND.getCode(), result.getCode());
+        assertThrows(com.feige.common.exception.BusinessException.class,
+                () -> controller.cancelOrder("non-existent", request));
     }
 
     @Test

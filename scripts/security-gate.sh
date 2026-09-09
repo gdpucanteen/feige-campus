@@ -96,6 +96,8 @@ fi
 # 曾把 AnnouncementServiceImpl 等 13 处合法代码全部误报。改为类型感知检查：
 # 解析 receiver 声明类型 → 实体字段 → 仅基本类型判空才报错（解析失败跳过，
 # 真·基本类型判空是编译错误，规则 10 的 mvn compile 兜底必拦）。
+# 真阳性/假阴性 fixture 回归测试固化在 scripts/__tests__/（V4-R3 T1.3），
+# 仅开发期手动运行: node scripts/__tests__/check-primitive-null.spec.mjs —— 门禁不执行。
 # ----------------------------------------------------------
 echo -n "🔢 [5/10] 扫描基本类型与null比较... "
 if node "$SCRIPT_DIR/check-primitive-null.mjs" 2>/dev/null; then

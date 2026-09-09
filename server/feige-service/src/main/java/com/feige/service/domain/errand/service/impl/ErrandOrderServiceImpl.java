@@ -327,8 +327,22 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
             throw new BusinessException(ErrorCode.VALIDATION_ERROR,
                     "订单已进入申诉仲裁流程，不能取消，请等待仲裁结果");
         }
+        // V4-R1-1修复: 取消执行体与用户取消共用 doCancelWithRefund（canCancel 白名单 + CAS + 通知骑手 + 已支付单 afterCommit 原路退款）
+        doCancelWithRefund(order, false);
+    }
+
+    /**
+     * V4-R1-1: 用户取消 / 管理端取消共用的取消执行体 —
+     * canCancel 状态白名单（仅 PENDING/PAID/ACCEPTED，APPEALING/FINISHED/EXCEPTION 不经此入口）
+     * + CAS 原子置 CANCELLED + 通知骑手 + 已支付且骑手未结算时 afterCommit 原路退款。
+     * 调用方必须已加载订单并完成各自的入口校验（用户侧校验发布者身份+APPEALING 拦截 /
+     * 管理端显式拒绝 APPEALING 并记录操作者审计）。
+     *
+     * @param byAdmin 是否管理端发起（骑手通知文案区分取消主体）
+     */
+    private void doCancelWithRefund(ErrandOrder order, boolean byAdmin) {
         // 修复: 状态机校验 — 使用枚举方法
-        if (!ErrandOrderState.fromCode(order.getOrderState()).canCancel()) {
+        if (order.getOrderState() == null || !ErrandOrderState.fromCode(order.getOrderState()).canCancel()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "当前状态不允许取消");
         }
         // P0-2: 记录取消前的状态/凭证，用于判定是否需要自动退款
@@ -338,7 +352,7 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
         boolean riderNeverSettled = order.getFinishTime() == null;
         // 修复: 使用CAS原子UPDATE防止并发双重取消
         int affected = baseMapper.update(null, new LambdaUpdateWrapper<ErrandOrder>()
-                .eq(ErrandOrder::getId, id)
+                .eq(ErrandOrder::getId, order.getId())
                 .eq(ErrandOrder::getOrderState, order.getOrderState())
                 .set(ErrandOrder::getOrderState, ErrandOrderState.CANCELLED.getCode())
                 .set(ErrandOrder::getUpdateTime, LocalDateTime.now()));
@@ -350,13 +364,40 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
             String refundHint = wasPaid ? "，已支付费用将原路退回发布者" : "";
             sendErrandNotification(order.getApplicantId(), order.getPublisherId(),
                     "跑腿订单已取消",
-                    "订单「" + safeTitle(order) + "」已被发布者取消" + refundHint,
+                    "订单「" + safeTitle(order) + "」已被" + (byAdmin ? "管理员" : "发布者") + "取消" + refundHint,
                     order.getId());
         }
         // P0-2: 已支付订单取消后自动原路退款（事务提交后执行；退款失败由对账任务重试，不阻断取消）
         if (wasPaid && riderNeverSettled) {
             refundCancelledOrderAfterCommit(order);
         }
+    }
+
+    /**
+     * V4-R1-1: 管理端取消订单 — 与用户取消完全同一退款语义。
+     * 原实现是裸 UPDATE（仅 ne(CANCELLED)），可把 APPEALING(7)/FINISHED(5)/EXCEPTION(99) 无差别打成
+     * CANCELLED 且不退款不通知：APPEALING 单被吞后 arbitrateErrand（仅接受 APPEALING）必抛
+     * "仅申诉中的订单可仲裁"，仲裁案被永久销毁 — 与用户侧 V3-R1-3 的"仲裁唯一出口"不变量对齐。
+     *
+     * @param id         订单ID
+     * @param operatorId 操作管理员用户ID（审计日志用）
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void adminCancelErrand(String id, String operatorId) {
+        ErrandOrder order = getById(id);
+        if (order == null) {
+            throw new BusinessException(ErrorCode.ERRAND_NOT_FOUND);
+        }
+        // a) APPEALING 显式拒绝 — 唯一出口是仲裁裁决（arbitrateErrand 7→5 结算骑手 / 7→10 退款取消）
+        if (order.getOrderState() != null
+                && order.getOrderState() == ErrandOrderState.APPEALING.getCode()) {
+            log.warn("管理员取消被拒绝(申诉仲裁中): id={}, operator={}, operatorId={}", id, operatorId, operatorId);
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "申诉处理中，请先仲裁");
+        }
+        // b) 其余状态复用与用户取消相同的语义: canCancel 白名单 + CAS + 通知骑手 + 已支付单 afterCommit 退款
+        doCancelWithRefund(order, true);
+        log.info("管理员取消跑腿订单(含退款/通知语义): id={}, operator={}, prevState={}", id, operatorId, order.getOrderState());
     }
 
     // ==================== P0-2: 取消/仲裁自动原路退款 ====================
@@ -461,6 +502,12 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
      * V3-R1-8修复: 扫描窗口 7 天 → 30 天 — 渠道长时间故障(>7天)恢复后，更早的未退成功取消单
      * 不再滑出自动化兜底；窗口内扫描量可控（仅 CANCELLED 单 + LIMIT 50，且 PAID/REFUNDING
      * 才进入退款循环，已退全款的单在内存中即跳过）。
+     *
+     * V4-R1-2修复: 排序 updateTime DESC → ASC — 退款只更新 PayRecord、不回写 ErrandOrder.updateTime，
+     * 已退全款的 CANCELLED 单在 30 天窗口内恒留在扫描集；原 DESC 让它们恒排最前，窗口内 CANCELLED
+     * 单超过 50 笔时排名 51+ 的"退款失败待重试"单整窗无人扫描，直到 ge(update_time, since) 边界把它
+     * 永久踢出（补退饿死）。改 ASC 后最旧者先处理：任何待重试单都会随时间推进进入前 50 名被扫描，
+     * 30 天窗口 + LIMIT 50 组合下不存在恒久饿死；已退全款的跳过补 log.debug 可观察。
      */
     @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 1800000) // 30分钟
     @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(
@@ -474,7 +521,8 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
         List<ErrandOrder> cancelledOrders = list(new LambdaQueryWrapper<ErrandOrder>()
                 .eq(ErrandOrder::getOrderState, ErrandOrderState.CANCELLED.getCode())
                 .ge(ErrandOrder::getUpdateTime, since)
-                .orderByDesc(ErrandOrder::getUpdateTime)
+                // V4-R1-2: ASC — 最旧的先处理天然轮转，新取消单不再被已退全款的旧单挤出扫描窗口
+                .orderByAsc(ErrandOrder::getUpdateTime)
                 .last("LIMIT 50"));
         int refunded = 0;
         for (ErrandOrder order : cancelledOrders) {
@@ -493,6 +541,9 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
                 BigDecimal total = record.getAmount() != null ? record.getAmount() : BigDecimal.ZERO;
                 BigDecimal alreadyRefunded = record.getRefundAmount() != null ? record.getRefundAmount() : BigDecimal.ZERO;
                 if (total.compareTo(BigDecimal.ZERO) <= 0 || alreadyRefunded.compareTo(total) >= 0) {
+                    // V4-R1-2: 跳过可观察 — 已退全款的单退款不回写 ErrandOrder.updateTime，窗口内会反复入扫描集
+                    log.debug("跑腿取消退款对账跳过(已全额退款/金额异常): orderId={}, alreadyRefunded={}, total={}",
+                            order.getId(), alreadyRefunded, total);
                     continue;
                 }
                 BigDecimal remain = total.subtract(alreadyRefunded);

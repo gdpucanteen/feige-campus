@@ -247,6 +247,10 @@ services:
       # 教务系统
       EDU_SYSTEM_ENABLED: ${EDU_SYSTEM_ENABLED:-true}
       EDU_SYSTEM_LOGIN_URL: ${EDU_SYSTEM_LOGIN_URL:-http://jwsys.gdpu.edu.cn/xtgl/login_slogin.html}
+      # V4-R3-G1修复: 教务 HTTPS 校验开关透传容器环境（.env.example 已定义；默认 false=fail-closed，生产必须保持 false）
+      EDU_SYSTEM_ALLOW_INSECURE: ${EDU_SYSTEM_ALLOW_INSECURE:-false}
+      # V4-R3-G1修复: 管理端登录白名单透传容器环境（AuthController @Value 注入；留空=仅 userType=9 可登录管理端）
+      FEIGE_ADMIN_USER_IDS: ${FEIGE_ADMIN_USER_IDS:-}
       # Sentry 错误监控
       SENTRY_DSN: ${SENTRY_DSN:-}
       # #179修复: School表加密密钥

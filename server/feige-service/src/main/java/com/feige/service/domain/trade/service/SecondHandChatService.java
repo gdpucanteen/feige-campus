@@ -10,6 +10,12 @@ import java.util.List;
  */
 public interface SecondHandChatService extends IService<SecondHandChat> {
 
+    /**
+     * V4-R1-5: 出价单笔上限（元）— /offer 发送侧与 acceptOfferAndUpdatePrice 接受侧共用同一金额域，
+     * 杜绝"可发送但永不可被接受"的死路出价（与提现单笔限额同量级）
+     */
+    java.math.BigDecimal MAX_OFFER_PRICE = new java.math.BigDecimal("10000");
+
     SecondHandChat sendMessage(SecondHandChat chat, String userId);
 
     List<SecondHandChat> getChatList(String userId, String chatterId);

@@ -36,6 +36,13 @@ public class SecondHandChatSendDTO implements Serializable {
 
     /**
      * P2: 消息类型 (0=普通消息, 2=出价, 3=接受出价)
+     *
+     * ⚠️ V4-R2-3: 该字段是【死字段】，/send 与 /offer 均不参与拷贝 — 这是安全屏障的一部分，请勿接通：
+     * SecondHandChatController 构造实体时从不读取它，实体 SecondHandChat.messageType 为 primitive int
+     * 默认 0，sendMessage 归一化后仅放行 1=文本/2=出价。type=2 出价消息的 content 只能由 /offer
+     * 服务端经 OfferMessageCodec.build 构造（价格/商品ID不信任客户端），type=10 商品卡片走
+     * sendItemCard 专用通道 — 一旦把本字段接通到实体拷贝，用户即可伪造任意类型消息
+     * （伪造 type=2 出价卡/夹带展示文本），破坏 V3-R2-1 的注入面封闭。保留字段仅为兼容历史客户端请求体。
      */
     private Integer messageType;
 

@@ -36,6 +36,9 @@ data:
   # 教务系统
   EDU_SYSTEM_ENABLED: "true"
   EDU_SYSTEM_LOGIN_URL: "http://jwsys.gdpu.edu.cn/xtgl/login_slogin.html"
+  # V4-R3-G1修复: 教务 HTTPS 校验开关（默认 false=fail-closed；生产必须保持 false，
+  # 置 true 会明文提交学生账号密码，见 docs/operations/KNOWN-ISSUES-AND-OPS.md 第 7 节）
+  EDU_SYSTEM_ALLOW_INSECURE: "false"
   # BUG-350修复: 邀请码生成配置
   INVITATION_CODE_LENGTH: "8"
   INVITATION_CODE_CHARS: "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"

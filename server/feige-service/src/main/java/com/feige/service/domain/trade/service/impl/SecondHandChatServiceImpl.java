@@ -29,8 +29,8 @@ import java.util.List;
 @Service
 public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper, SecondHandChat> implements SecondHandChatService {
 
-    /** V3-R1-2修复(a): 出价接受/改价单笔上限（元） */
-    private static final java.math.BigDecimal MAX_ACCEPT_PRICE = new java.math.BigDecimal("10000");
+    /** V3-R1-2修复(a): 出价接受/改价单笔上限（元）— V4-R1-5 起与 /offer 发送侧共用接口常量 MAX_OFFER_PRICE */
+    private static final java.math.BigDecimal MAX_ACCEPT_PRICE = MAX_OFFER_PRICE;
 
     @org.springframework.beans.factory.annotation.Autowired
     private com.feige.service.domain.trade.service.SecondhandService secondhandService;
@@ -224,10 +224,12 @@ public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper,
             throw new BusinessException(ErrorCode.FORBIDDEN, "只有商品发布者可以改价");
         }
         secondhandService.updatePrice(itemId, newPrice, sellerId);
-        // 5. Bug #216修复: 发送系统消息通知买家（带消息类型标记）
+        // 5. Bug #216修复: 发送系统消息通知买家（复用既有 sendMessage 双副本机制，messageType 不设置
+        //    即 0(普通消息)，经 sendMessage 归一化为文本落库；内容含 ¥x.xx 规范金额，供前端
+        //    "出价已接受"纯前端推断匹配 — V4-R2-1）。多次 accept 的通知噪音由前端已接受态收敛。
         SecondHandChat notify = new SecondHandChat();
         notify.setReceiverId(offerMsg.getSenderId());
-        notify.setMessageContent("卖家已接受您的出价 ¥" + newPrice.toPlainString() + "，请尽快下单。");
+        notify.setMessageContent("卖家已接受出价 ¥" + newPrice.setScale(2).toPlainString() + "，请尽快下单。");
         sendMessage(notify, sellerId);
         // Bug #216: 尝试发送实时通知（WebSocket推送）
         try {

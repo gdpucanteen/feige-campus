@@ -144,20 +144,15 @@ public class AdminErrandController {
     @Operation(summary = "取消跑腿订单(管理)")
     @PutMapping("/{id}/cancel")
     @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-errand-cancel")
-    public CommonResult<Void> cancelOrder(@PathVariable String id) {
-        // A-2修复: CAS原子更新，只有非已取消状态才能取消
-        // 修复: 使用 ErrandOrderState.CANCELLED.getCode()=10 替代硬编码的4
-        boolean success = errandOrderService.update(
-                new LambdaUpdateWrapper<ErrandOrder>()
-                        .eq(ErrandOrder::getId, id)
-                        .ne(ErrandOrder::getOrderState, ErrandOrderState.CANCELLED.getCode())
-                        .set(ErrandOrder::getOrderState, ErrandOrderState.CANCELLED.getCode())
-                        .set(ErrandOrder::getUpdateTime, LocalDateTime.now())
-        );
-        if (!success) {
-            return CommonResult.fail(ErrorCode.NOT_FOUND, "订单不存在或已取消");
-        }
-        log.info("管理员取消跑腿订单: id={}", id);
+    public CommonResult<Void> cancelOrder(@PathVariable String id, HttpServletRequest request) {
+        // V4-R1-1修复: 不再做裸 UPDATE（原 ne(CANCELLED) 可把 APPEALING(7)/FINISHED(5)/EXCEPTION(99)
+        // 无差别打成 CANCELLED 且不退款不通知，仲裁案被永久吞掉）— 收敛到 ErrandOrderService.adminCancelErrand:
+        // a) APPEALING 显式拒绝（"申诉处理中，请先仲裁"，唯一出口是 /arbitrate 裁决）；
+        // b) 其余可取消状态(PENDING/PAID/ACCEPTED)复用与用户取消相同的退款语义（通知骑手 + 已支付单 afterCommit 原路退款）。
+        // 状态冲突/不存在以 BusinessException 传播，由 GlobalExceptionHandler 统一映射
+        String operatorId = String.valueOf(request.getAttribute("userId"));
+        errandOrderService.adminCancelErrand(id, operatorId);
+        log.info("管理员取消跑腿订单: id={}, operator={}", id, operatorId);
         return CommonResult.ok(null, "已取消");
     }
 

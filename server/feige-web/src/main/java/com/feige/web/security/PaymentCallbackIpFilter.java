@@ -79,7 +79,11 @@ public class PaymentCallbackIpFilter implements Filter {
         return uri != null && (
             uri.equals("/v1/payment/paySuccess") ||
             uri.equals("/v1/payment/refundSuccess") ||
-            uri.equals("/v1/payment/transferSuccess")
+            uri.equals("/v1/payment/transferSuccess") ||
+            // V4-R3-T2修复: 微信虚拟支付回调（PaymentController.virtualPaySuccessNotify，微信侧调用
+            // + PayCallbackHelper SDK 验签）此前仅验签无 IP 白名单，现与普通支付回调同等纳管。
+            // 白名单按微信支付回调网段配置，虚拟支付回调与普通回调同源微信支付通知通道。
+            uri.equals("/v1/payment/virtual/callback")
         );
     }
 

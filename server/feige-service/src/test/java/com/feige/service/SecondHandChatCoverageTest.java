@@ -132,6 +132,15 @@ class SecondHandChatCoverageTest extends MybatisPlusTestBase {
         // V3-R1-2: 改价委托 updatePrice（内部 CAS eq(orderState,0) 在售守卫 + ES 索引重建）
         verify(secondhandService).updatePrice("item", new java.math.BigDecimal("12.50"), "seller");
         verify(messageProducer).sendNotification(any());
+        // V4-R2-1: 接受成功后经 sendMessage 双副本机制落"卖家已接受出价 ¥x.xx"系统文本消息
+        // （messageType 不设置即 0→归一化文本，金额规范两位小数，供前端已接受态纯前端推断匹配）
+        org.mockito.ArgumentCaptor<SecondHandChat> notifyCaptor =
+                org.mockito.ArgumentCaptor.forClass(SecondHandChat.class);
+        verify(service).sendMessage(notifyCaptor.capture(), eq("seller"));
+        SecondHandChat notify = notifyCaptor.getValue();
+        assertEquals("卖家已接受出价 ¥12.50，请尽快下单。", notify.getMessageContent());
+        assertEquals(0, notify.getMessageType());
+        assertEquals("buyer", notify.getReceiverId());
     }
 
     @Test

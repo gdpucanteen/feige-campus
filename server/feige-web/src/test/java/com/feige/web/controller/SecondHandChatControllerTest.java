@@ -162,10 +162,10 @@ class SecondHandChatControllerTest {
         dto.setOfferPrice(new BigDecimal("88.50"));
         dto.setItemId("item001");
         when(request.getAttribute("userId")).thenReturn("user001");
-        // V3-R1-7: 商品必须存在/在售/可议价
+        // V3-R1-7: 商品必须存在/在售/可议价；V4-R1-5: 收件人必须是商品发布者(receiver=user002)
         when(secondhandService.getById("item001")).thenReturn(
                 new com.feige.service.domain.trade.entity.Secondhand()
-                        .setId("item001").setOrderState(0).setNegotiable(1));
+                        .setId("item001").setOrderState(0).setNegotiable(1).setPublisherId("user002"));
         SecondHandChat sent = new SecondHandChat().setReceiverId("user002").setMessageType(2);
         when(secondHandChatService.sendMessage(any(SecondHandChat.class), eq("user001"))).thenReturn(sent);
 
@@ -195,6 +195,76 @@ class SecondHandChatControllerTest {
 
         assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
         verifyNoInteractions(secondHandChatService);
+    }
+
+    @Test
+    @DisplayName("V4-R1-5 - 出价超过 10000 元上限被拒绝（与 accept 侧金额域对齐）")
+    void testSendOffer_overMaxPrice_rejected() {
+        SecondHandChatSendDTO dto = buildValidDTO();
+        dto.setOfferPrice(new BigDecimal("10000.01"));
+        dto.setItemId("item001");
+        when(request.getAttribute("userId")).thenReturn("user001");
+
+        var ex = assertThrows(com.feige.common.exception.BusinessException.class,
+                () -> secondHandChatController.sendOffer(dto, request));
+
+        assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("10000"));
+        verifyNoInteractions(secondHandChatService);
+    }
+
+    @Test
+    @DisplayName("V4-R1-5 - 出价恰好等于上限 10000 元可发送")
+    void testSendOffer_atMaxPrice_allowed() {
+        SecondHandChatSendDTO dto = buildValidDTO();
+        dto.setOfferPrice(new BigDecimal("10000.00"));
+        dto.setItemId("item001");
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(secondhandService.getById("item001")).thenReturn(
+                new com.feige.service.domain.trade.entity.Secondhand()
+                        .setId("item001").setOrderState(0).setNegotiable(1).setPublisherId("user002"));
+        when(secondHandChatService.sendMessage(any(SecondHandChat.class), eq("user001")))
+                .thenReturn(new SecondHandChat());
+
+        assertEquals(200, secondHandChatController.sendOffer(dto, request).getCode());
+    }
+
+    @Test
+    @DisplayName("V4-R1-5 - 收件人不是商品发布者被拒绝（防定向骚扰面）")
+    void testSendOffer_receiverNotPublisher_rejected() {
+        SecondHandChatSendDTO dto = buildValidDTO();
+        dto.setReceiverId("random-user");
+        dto.setOfferPrice(new BigDecimal("88.50"));
+        dto.setItemId("item001");
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(secondhandService.getById("item001")).thenReturn(
+                new com.feige.service.domain.trade.entity.Secondhand()
+                        .setId("item001").setOrderState(0).setNegotiable(1).setPublisherId("user002"));
+
+        var ex = assertThrows(com.feige.common.exception.BusinessException.class,
+                () -> secondHandChatController.sendOffer(dto, request));
+
+        assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("发布者"));
+        verifyNoInteractions(secondHandChatService);
+    }
+
+    @Test
+    @DisplayName("V4-R1-5 - 三个聊天写入口均带 @RateLimit(key=user) 防刷库")
+    void writeEndpoints_haveRateLimit() throws Exception {
+        assertRateLimit("sendMessage", SecondHandChatSendDTO.class, jakarta.servlet.http.HttpServletRequest.class);
+        assertRateLimit("sendOffer", SecondHandChatSendDTO.class, jakarta.servlet.http.HttpServletRequest.class);
+        assertRateLimit("sendItemCard", String.class, String.class, jakarta.servlet.http.HttpServletRequest.class);
+    }
+
+    private void assertRateLimit(String method, Class<?>... paramTypes) throws Exception {
+        var m = SecondHandChatController.class.getMethod(method, paramTypes);
+        var rl = m.getAnnotation(com.feige.web.security.RateLimit.class);
+        assertNotNull(rl, method + " 缺少 @RateLimit");
+        assertEquals("user", rl.key());
+        // 档位对齐 ChatController 同类写入口的 MODERATE 档
+        assertEquals(com.feige.web.security.RateLimit.MODERATE_LIMIT, rl.limit());
+        assertEquals(com.feige.web.security.RateLimit.MODERATE_WINDOW, rl.window());
     }
 
     @Test

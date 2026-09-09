@@ -1005,9 +1005,16 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
     /**
      * P1: 超时自动同意退款
      * 买家申请退款后3天卖家未处理 → 自动同意退款
+     *
+     * V4-R1-6修复: 补 @SchedulerLock — 对齐 retryCancelledRefunds/PaymentScheduledTasks 既有约定
+     * （ShedLockConfig + Redis LockProvider），多实例部署时同一任务同一时刻只有一个实例执行，
+     * 避免重复扫描 escrow=3 超时单（重复渠道调用/重复订阅消息/日志噪音；资金安全仍由
+     * refundWithOrderNum 内 refundAmount CAS + 渠道幂等兜底）。锁名与全仓 7 个既有锁名无冲突。
      */
     @Override
     @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 3600000) // 1小时
+    @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(
+            name = "secondhandAutoApproveRefund", lockAtMostFor = "PT10M", lockAtLeastFor = "PT1M")
     @Transactional(rollbackFor = Exception.class)
     public int autoApproveRefund() {
         LocalDateTime expireTime = LocalDateTime.now().minusDays(3);
@@ -1441,19 +1448,25 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         if (item.getEscrowState() == null || !java.util.Set.of(0, 3, 4).contains(item.getEscrowState())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "当前状态不允许强制退款(托管中/退款申请中/仲裁中)");
         }
+        // V4-R1-3修复: 与 approveRefund 的显式拒绝语义对齐 — 无支付单号时渠道退款无从发起，
+        // 原实现跳过退款仍把 escrow 置 2(已退款) 制造假退款态，买家货款无从追索；
+        // 现抛业务异常禁止落"已退款"终态，转人工核对资金
+        if (!StringUtils.hasText(item.getOrderPayNumber())) {
+            log.warn("管理员强制退款拒绝(无支付单号，需人工核对资金): id={}, escrowState={}", id, item.getEscrowState());
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "订单无支付单号，无法退款，需人工核对资金后处理");
+        }
         // 调用微信退款 — V3-R1-1修复: 仲裁单(escrowState=4)经管理侧仲裁通道调用支付层
         // （refundWithOrderNum 3 参重载放行 escrow=4；用户侧通道仍拒绝 4，无双退面）
-        if (item.getOrderPayNumber() != null && !item.getOrderPayNumber().isEmpty()) {
-            int refundResult = paymentService.refundWithOrderNum(item.getOrderCost(), item.getOrderPayNumber(), true);
-            // V3-R1-2配套(退款侧防御): 返回 0 = 渠道无可退金额/金额超限(orderCost 与实付不一致等)，
-            // 渠道并未退款 — 严禁把 escrow 置为"已退款"，抛业务异常整体回滚保持仲裁态(4)等待人工处理；
-            // 返回 2 = 渠道侧已全额退款（并发入口幂等），放行走下方 CAS/幂等判定
-            if (refundResult == 0) {
-                log.error("管理员强制退款-渠道退款未受理(金额与实付不一致或无可退余额): id={}, orderNum={}, orderCost={}",
-                        id, item.getOrderPayNumber(), item.getOrderCost());
-                throw new BusinessException(ErrorCode.BAD_REQUEST,
-                        "退款未受理：退款金额与订单实付金额不一致，请人工核对后处理");
-            }
+        int refundResult = paymentService.refundWithOrderNum(item.getOrderCost(), item.getOrderPayNumber(), true);
+        // V3-R1-2配套(退款侧防御): 返回 0 = 渠道无可退金额/金额超限(orderCost 与实付不一致等)，
+        // 渠道并未退款 — 严禁把 escrow 置为"已退款"，抛业务异常整体回滚保持仲裁态(4)等待人工处理；
+        // 返回 2 = 渠道侧已全额退款（并发入口幂等），放行走下方 CAS/幂等判定
+        if (refundResult == 0) {
+            log.error("管理员强制退款-渠道退款未受理(金额与实付不一致或无可退余额): id={}, orderNum={}, orderCost={}",
+                    id, item.getOrderPayNumber(), item.getOrderCost());
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                    "退款未受理：退款金额与订单实付金额不一致，请人工核对后处理");
         }
         // D3-01修复: CAS in(0,3,4)→2 + 幂等放行（linkRefundToBusiness 在退款事务内可能已联动置 2，
         // 原实现此时必抛异常回滚，而渠道退款已受理 → 重试即双退）

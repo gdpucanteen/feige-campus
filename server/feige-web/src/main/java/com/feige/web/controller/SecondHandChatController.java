@@ -6,6 +6,7 @@ import com.feige.common.result.ErrorCode;
 import com.feige.service.domain.trade.entity.SecondHandChat;
 import com.feige.service.domain.trade.service.SecondHandChatService;
 import com.feige.web.dto.SecondHandChatSendDTO;
+import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -15,6 +16,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Objects;
 
 /**
  * 二手交易聊天控制器 — 迁移自旧系统 SecondHandChatController
@@ -35,6 +37,8 @@ public class SecondHandChatController {
 
     @Operation(summary = "发送消息")
     @PostMapping("/send")
+    // V4-R1-5: 三个聊天写入口补 @RateLimit — 对齐 ChatController 同类端点(chat-send)的 MODERATE 档
+    @RateLimit(key = "user", limit = RateLimit.MODERATE_LIMIT, window = RateLimit.MODERATE_WINDOW, name = "secondhand-chat-send")
     public CommonResult<SecondHandChat> sendMessage(@Valid @RequestBody SecondHandChatSendDTO dto, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         // BUG-P1-14修复: 从 DTO 构造 SecondHandChat 实体，senderId 由服务端设置，客户端无法伪造
@@ -73,10 +77,18 @@ public class SecondHandChatController {
 
     @Operation(summary = "P2: 发送出价消息")
     @PostMapping("/offer")
+    // V4-R1-5: 写入口限流（每次落库两行/可被刷库），档位对齐 ChatController MODERATE
+    @RateLimit(key = "user", limit = RateLimit.MODERATE_LIMIT, window = RateLimit.MODERATE_WINDOW, name = "secondhand-chat-offer")
     public CommonResult<SecondHandChat> sendOffer(@Valid @RequestBody SecondHandChatSendDTO dto, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         if (dto.getOfferPrice() == null || dto.getOfferPrice().doubleValue() <= 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "出价金额必须大于0");
+        }
+        // V4-R1-5修复(a): 出价上限与 accept 侧 validateOfferPrice(≤10000) 对齐 —
+        // 防"可发送可展示但永不可被接受"的死路出价（也放大重复通知面）
+        if (dto.getOfferPrice().compareTo(SecondHandChatService.MAX_OFFER_PRICE) > 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "出价金额不能超过" + SecondHandChatService.MAX_OFFER_PRICE.toPlainString() + "元");
         }
         // 接受出价改价需定位商品（PUT /offer/accept/{chatId} 必传 itemId），出价时必须携带
         if (dto.getItemId() == null || dto.getItemId().isBlank()) {
@@ -93,6 +105,11 @@ public class SecondHandChatController {
         }
         if (item.getNegotiable() == null || item.getNegotiable() != 1) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该商品未开启议价");
+        }
+        // V4-R1-5修复(b): 收件人必须是商品发布者 — 防"指向某商品的出价"发给任意用户构成定向骚扰面
+        //（接受侧 receiverId==publisher 强校验兜底，此处发送侧即拒）
+        if (item.getPublisherId() == null || !Objects.equals(dto.getReceiverId(), item.getPublisherId())) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "出价收件人必须是商品发布者");
         }
         SecondHandChat chat = new SecondHandChat();
         chat.setReceiverId(dto.getReceiverId());
@@ -118,6 +135,8 @@ public class SecondHandChatController {
 
     @Operation(summary = "P3: 发送商品卡片消息")
     @PostMapping("/item-card")
+    // V4-R1-5: 写入口限流，档位对齐 ChatController MODERATE
+    @RateLimit(key = "user", limit = RateLimit.MODERATE_LIMIT, window = RateLimit.MODERATE_WINDOW, name = "secondhand-chat-item-card")
     public CommonResult<SecondHandChat> sendItemCard(
             @RequestParam String receiverId,
             @RequestParam String itemId,

@@ -27,6 +27,16 @@ public interface ErrandOrderService extends IService<ErrandOrder> {
     /** 取消订单 */
     void cancelErrand(String id, String userId);
 
+    /**
+     * V4-R1-1: 管理端取消订单 — APPEALING 显式拒绝（唯一出口是仲裁裁决 arbitrateErrand），
+     * 其余可取消状态（PENDING/PAID/ACCEPTED）复用与用户取消相同的退款语义
+     * （CAS 置 CANCELLED + 通知骑手 + 已支付且骑手未结算时 afterCommit 原路退款）。
+     *
+     * @param id         订单ID
+     * @param operatorId 操作管理员用户ID（审计日志）
+     */
+    void adminCancelErrand(String id, String operatorId);
+
     /** 获取我的订单(发布/接单) */
     Page<ErrandOrder> pageMyErrand(int page, int pageSize, String userId, int role);
 

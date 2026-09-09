@@ -79,6 +79,8 @@ REQUIRED_SECRETS=(
     FEIGE_APP_PASSWORD
     SCHOOL_ENCRYPT_AES_KEY
     INTERNAL_API_TOKEN
+    # V4-R3-G1: 管理端登录白名单（访问控制敏感配置，归入 Secret 而非 ConfigMap）
+    FEIGE_ADMIN_USER_IDS
 )
 
 echo "📋 检查 K8s backend-secret.yaml..."

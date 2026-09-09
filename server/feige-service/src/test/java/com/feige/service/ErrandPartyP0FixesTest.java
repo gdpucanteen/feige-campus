@@ -3,6 +3,7 @@ package com.feige.service;
 import com.feige.common.enums.ErrandOrderState;
 import com.feige.common.enums.PayState;
 import com.feige.common.exception.BusinessException;
+import com.feige.common.result.ErrorCode;
 import com.feige.service.domain.errand.entity.ErrandOrder;
 import com.feige.service.domain.errand.entity.ErrandRider;
 import com.feige.service.domain.errand.mapper.ErrandOrderMapper;
@@ -29,6 +30,7 @@ import org.mockito.quality.Strictness;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -168,6 +170,113 @@ class ErrandPartyP0FixesTest extends MybatisPlusTestBase {
         errandOrderService.cancelErrand("o5", "publisher-1");
 
         verify(paymentService).refundWithOrderNum(new BigDecimal("10.00"), "pay-o5");
+    }
+
+    // ==================== V4-R1-1: 管理端取消收敛到用户取消退款语义 ====================
+
+    @Test
+    @DisplayName("V4-R1-1: 管理端取消拒绝 APPEALING — 申诉案唯一出口是仲裁，不再被裸 UPDATE 吞掉")
+    void adminCancelErrand_appealing_rejected() {
+        ErrandOrder appealing = paidOrder("o30").setOrderState(ErrandOrderState.APPEALING.getCode());
+        when(errandOrderMapper.selectById("o30")).thenReturn(appealing);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> errandOrderService.adminCancelErrand("o30", "admin-1"));
+
+        assertTrue(ex.getMessage().contains("申诉处理中，请先仲裁"));
+        verify(errandOrderMapper, never()).update(isNull(), any());
+        verify(paymentService, never()).refundWithOrderNum(any(BigDecimal.class), anyString());
+    }
+
+    @Test
+    @DisplayName("V4-R1-1: 管理端取消已支付订单 — 复用用户取消语义: CAS 置 CANCELLED + 通知骑手 + 原路退款")
+    void adminCancelErrand_paidOrder_refundsAndNotifiesRider() {
+        ErrandOrder order = paidOrder("o31");
+        when(errandOrderMapper.selectById("o31")).thenReturn(order);
+        when(errandOrderMapper.update(isNull(), any())).thenReturn(1);
+        when(paymentService.getOne(any(), anyBoolean())).thenReturn(paidRecord("o31", new BigDecimal("10.00")));
+        when(paymentService.refundWithOrderNum(any(BigDecimal.class), anyString())).thenReturn(1);
+
+        assertDoesNotThrow(() -> errandOrderService.adminCancelErrand("o31", "admin-1"));
+
+        verify(errandOrderMapper).update(isNull(), any());
+        verify(paymentService).refundWithOrderNum(new BigDecimal("10.00"), "pay-o31");
+        // 骑手收到取消通知
+        ArgumentCaptor<NotificationMessage> captor = ArgumentCaptor.forClass(NotificationMessage.class);
+        verify(messageProducer, atLeastOnce()).sendNotification(captor.capture());
+        assertTrue(captor.getAllValues().stream().anyMatch(m -> "rider-1".equals(m.getToUserId())
+                && m.getTitle().contains("取消")));
+        verify(paymentService, never()).refundWithOrderNum(any(BigDecimal.class), anyString(), anyBoolean());
+    }
+
+    @Test
+    @DisplayName("V4-R1-1: 管理端取消拒绝 FINISHED/EXCEPTION — canCancel 白名单与用户侧对齐")
+    void adminCancelErrand_finishedAndException_rejected() {
+        ErrandOrder finished = paidOrder("o32").setOrderState(ErrandOrderState.FINISHED.getCode());
+        when(errandOrderMapper.selectById("o32")).thenReturn(finished);
+        assertThrows(BusinessException.class, () -> errandOrderService.adminCancelErrand("o32", "admin-1"));
+
+        ErrandOrder exception = paidOrder("o33").setOrderState(ErrandOrderState.EXCEPTION.getCode());
+        when(errandOrderMapper.selectById("o33")).thenReturn(exception);
+        assertThrows(BusinessException.class, () -> errandOrderService.adminCancelErrand("o33", "admin-1"));
+
+        verify(errandOrderMapper, never()).update(isNull(), any());
+        verify(paymentService, never()).refundWithOrderNum(any(BigDecimal.class), anyString());
+    }
+
+    @Test
+    @DisplayName("V4-R1-1: 管理端取消不存在的订单抛 ERRAND_NOT_FOUND")
+    void adminCancelErrand_missing_throwsNotFound() {
+        when(errandOrderMapper.selectById("missing")).thenReturn(null);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> errandOrderService.adminCancelErrand("missing", "admin-1"));
+        assertEquals(ErrorCode.ERRAND_NOT_FOUND.getCode(), ex.getCode());
+    }
+
+    // ==================== V4-R1-2: 补退对账任务排序轮转 ====================
+
+    @Test
+    @DisplayName("V4-R1-2: 扫描按 update_time ASC 轮转 — 已退全款旧单排最前也不饿死，新待退单仍被补退")
+    void retryCancelledRefunds_ascendingOrder_refundedFirstStillProcessesNewer() {
+        // 已退全款的旧单（updateTime 更早 → ASC 排最前，恰为原 DESC 饿死场景的镜像）
+        ErrandOrder refundedOld = paidOrder("o20").setOrderState(ErrandOrderState.CANCELLED.getCode())
+                .setUpdateTime(LocalDateTime.now().minusDays(10));
+        ErrandOrder pendingNew = paidOrder("o21").setOrderState(ErrandOrderState.CANCELLED.getCode())
+                .setUpdateTime(LocalDateTime.now().minusHours(1));
+        // 模拟 DB 按 update_time ASC LIMIT 50 返回: 已退全款旧单排第一
+        when(errandOrderMapper.selectList(any()))
+                .thenReturn(List.of(refundedOld, pendingNew));
+        when(paymentService.getOne(any(), anyBoolean()))
+                .thenReturn(paidRecord("o20", new BigDecimal("10.00"))
+                        .setPayState(PayState.REFUNDED.getCode()).setRefundAmount(new BigDecimal("10.00")))
+                .thenReturn(paidRecord("o21", new BigDecimal("10.00")));
+        when(paymentService.refundWithOrderNum(any(BigDecimal.class), anyString())).thenReturn(1);
+
+        int refunded = errandOrderService.retryCancelledRefunds();
+
+        assertEquals(1, refunded);
+        // 新单被补退，旧已退全款单不再重复退款
+        verify(paymentService).refundWithOrderNum(new BigDecimal("10.00"), "pay-o21");
+        verify(paymentService, never()).refundWithOrderNum(new BigDecimal("10.00"), "pay-o20");
+    }
+
+    @Test
+    @DisplayName("V4-R1-2: 查询条件为 30 天窗口 + update_time ASC + LIMIT 50（防饿死的排序固定）")
+    void retryCancelledRefunds_queryWrapperOrderedAscending() {
+        when(errandOrderMapper.selectList(any())).thenReturn(List.of());
+
+        assertEquals(0, errandOrderService.retryCancelledRefunds());
+
+        @SuppressWarnings("unchecked")
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.Wrapper<ErrandOrder>> captor =
+                org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(errandOrderMapper).selectList(captor.capture());
+        String sqlSegment = captor.getValue().getSqlSegment().toUpperCase();
+        org.junit.jupiter.api.Assertions.assertTrue(
+                sqlSegment.contains("ORDER BY UPDATE_TIME ASC"),
+                "扫描必须按 update_time ASC（最旧优先轮转），实际: " + sqlSegment);
+        org.junit.jupiter.api.Assertions.assertTrue(sqlSegment.contains("LIMIT 50"));
+        org.junit.jupiter.api.Assertions.assertTrue(sqlSegment.contains("UPDATE_TIME >="));
     }
 
     // ==================== P0-2: 超时取消兜底退款 ====================

@@ -184,7 +184,7 @@ WHERE orderType = 'WITHDRAW' AND payState = 3 AND createTime < NOW() - INTERVAL 
 | 慢查询日志目录 | `install -d -o 999 -g 999 logs/mysql`，蓝绿脚本会尝试 | 无 root 时手动 |
 | 监控栈采集目标 | 需与主栈同网络（`feige-net`）按服务名抓取，不能用 `host.docker.internal`（r19-BUG-16） | 以 `docker/monitoring/prometheus.yml` 现状为准 |
 | 限流真实性 | `TRUSTED_PROXY_PREFIXES` 必须按 nginx/ingress 网段配置，否则 `ClientIpUtils` 不信任 XFF，限流按代理 IP 计 | 生产必配 |
-| 支付回调 IP 白名单 | `PAYMENT_CALLBACK_IP_WHITELIST` 生产必填，空值在 prod profile 下**阻断启动** | 生产必配 |
+| 支付回调 IP 白名单 | `PAYMENT_CALLBACK_IP_WHITELIST` 生产必填，空值在 prod profile 下**阻断启动** | 生产必配；覆盖 `paySuccess`/`refundSuccess`/`transferSuccess`/`virtual/callback` 四个回调端点（V4-R3 起 virtual/callback 由"仅 SDK 验签"纳入 IP 白名单 + 验签双防护），白名单须按微信支付回调网段配置 |
 | 微信消息推送回调 | `POST /v1/wx/push` 支持明文与加密两种模式验签（V2-5 已修），Token 未配置时 fail-closed | 需在微信后台配置回调 URL/Token/EncodingAESKey，并在应用配置对应 `wechat.push.*` |
 
 ---
@@ -221,6 +221,9 @@ WHERE orderType = 'WITHDRAW' AND payState = 3 AND createTime < NOW() - INTERVAL 
 | PM-AI-P0 | pm-ai-schedule-misc | AI 聊天无会话持久化、无多轮上下文（退出页面即丢） | 已修 | V35 迁移（`bbs_ai_chat_session`/`bbs_ai_chat_message`）+ `AIChatSessionService`；Coze 请求组装最近 10 条历史（commit 20ce366） |
 | PM-RATING-05 | pm-rating | 评分双制式（5 星 vs 10 分）系统性拉低均值 | 已修 | `package_rating/pages/object-detail` 统一 1-10 分 picker，后端 `rate()` 校验 0-10、均值 AVG(score)（commit 20ce366） |
 | V3-R1-6 | v3-r1-trade-money | `isSuperAdmin` 以 `schoolId=0` 哨兵推断平台超管：`users.school_id IS NULL` 的白名单管理员登录后（`AuthController` 以 NULL→0 兜底签发 JWT）被动获得跨校超管数据视野（AdminMonitor/AdminScore/AdminInviteCode/AdminSevenDay 等按 `isSuperAdmin` 放开校域过滤） | **未修/接受风险（需知晓）** | 签发门槛足够：ROLE_ADMIN 仅来自 `feige.admin.user-ids` 白名单 + userType>=3（adminLogin）或 userType==9（resolveRole），JWT 签名不可伪造 schoolId；风险来自数据缺失而非显式授予、不可审计。运维要求：建管理员账号必须配 `school_id`；定期巡检存量 `userType>=3 AND school_id IS NULL` 账号。长期方案：平台超管改显式标记（userType==9 专用或独立布尔列），`schoolId=0` 仅作展示兜底 |
+| V4-R1-4 | v4-r1-money | 出价接受后无持久化"已处理"标记：`acceptOfferAndUpdatePrice` 四重核验通过后不改写出价消息状态，也无撤回出价入口 | **未修/接受风险（低危残留）** | 商品 `orderState=0` 期间重复 accept 为**等值改价**（CAS 设同一价格，无累计效应），无资金影响；买家下单后二次 accept 被 `updatePrice` 的 `eq(orderState,0)` CAS 拦下，仅重复系统消息噪音。修复方向：accept 成功后置出价消息已处理位，重复 accept 返回幂等成功 |
+| V4-R3-6 | v4-r3-gates-docs | 页面模板库跨标签页 last-writer-wins 丢模板窗口：`usePageTemplates` 每次调用各自挂载 localStorage 快照，无 `storage` 事件同步 | **未修/接受风险（低危残留）** | A 页保存 [T2,T1] 落盘后，B 页（快照仍 [T1]）保存 [T3,T1] 直接覆盖，T2 静默丢失（刷新后消失）；单标签页内保存失败回滚已修，仅跨标签页窗口残留。修复方向：storage 事件同步或写前重读合并 |
+| V4-R3-7 | v4-r3-gates-docs | `scripts/check-primitive-null.mjs` 约 24% 解析盲区（432 处 getter-null 比较跳过 104 处：同文件嵌套 DTO 约 60、`var` 声明 12、继承字段等） | **未修/接受风险（低危残留）** | 宁漏勿误设计：真·基本类型与 null 比较是编译错误，security-gate 规则 10 mvn compile 兜底必拦，二者组合为完整防线；盲区统计已诚实写入脚本头注释，真/假阳性 fixture 固化于 `scripts/__tests__/check-primitive-null.spec.mjs`（仅开发期手动运行） |
 
 ---
 
@@ -231,3 +234,4 @@ WHERE orderType = 'WITHDRAW' AND payState = 3 AND createTime < NOW() - INTERVAL 
 | 2026-09-09 | 首版：密钥轮换、资金人工 SOP、对账缺口、队列/ES/Sharding 运维、教务 HTTPS、AI_TOKEN 换算、监控事项、未修登记簿 |
 | 2026-09-09 | 20ce366 批次补记：跨校广场切校（PM-CROSS-01）、AI 会话持久化+多轮上下文（PM-AI-P0，V35 迁移）、评分制式统一 1-10 分（PM-RATING-05）三项由产品报告差距转为已修；`.env.example` 补 `FEIGE_ADMIN_USER_IDS`/`EDU_SYSTEM_ALLOW_INSECURE` 并纠正 `WORKER_ID` 幽灵标注（A-06 勾销） |
 | 2026-09-09 | v3-r1 交易/资金专项修复：仲裁单(escrow=4)管理侧强退打通（支付层按通道放行）、议价接受改价加金额/在售 CAS/出价消息三重校验、申诉中(APPEALING)禁止用户取消、retryCancelledRefunds 补 ShedLock 且窗口 7→30 天、退款未受理落 ESCROW_REFUND 人工补偿；登记 V3-R1-6 isSuperAdmin 哨兵推断残留 |
+| 2026-09-10 | v4-r3 批次：`FEIGE_ADMIN_USER_IDS`/`EDU_SYSTEM_ALLOW_INSECURE` 透传 docker-compose(.blue/.green) 与 k8s ConfigMap/Secret（修复"仅裸跑 JVM 生效"的配置幻觉）；`/v1/payment/virtual/callback` 纳入支付回调 IP 白名单（原仅 SDK 验签，见第 9 节）；check-primitive-null 修增强 for 前瞻 + fixture 回归测试固化（`scripts/__tests__/`，门禁外手动运行）；登记簿补三条低危残留（V4-R1-4 / V4-R3-6 / V4-R3-7） |
