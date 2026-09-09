@@ -27,7 +27,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/api', () => ({ pageBuilderApi: mocks.pageBuilderApi, miniAppApi: mocks.miniAppApi }))
 vi.mock('element-plus', () => ({ ElMessage: mocks.message, ElMessageBox: mocks.messageBox }))
-vi.mock('vue-router', () => ({ useRoute: () => mocks.route, useRouter: () => ({ push: mocks.push }) }))
+vi.mock('vue-router', () => ({ useRoute: () => mocks.route, useRouter: () => ({ push: mocks.push }), onBeforeRouteLeave: () => undefined }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (value: string) => value }) }))
 vi.mock('../registry', () => ({
   getComponentByType: (type: string) => type === 'missing' ? undefined : { name: `name-${type}` },

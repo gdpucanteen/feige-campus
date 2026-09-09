@@ -160,3 +160,41 @@ describe('page renderer schema validation', () => {
     expect(result.issues.some(issue => issue.code === 'invalid_schema' && issue.message.includes('circular'))).toBe(true)
   })
 })
+
+describe('page settings passthrough (E1 / P0-4)', () => {
+  it('preserves settings on canonical schemas', () => {
+    const result = parsePageSchema({
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      settings: { bgColor: '#eef2ff', navTitle: '校园首页' },
+      blocks: [{ id: 'b1', type: 'text', props: {} }],
+    })
+    expect(result.ok).toBe(true)
+    expect(result.schema?.settings).toEqual({ bgColor: '#eef2ff', navTitle: '校园首页' })
+  })
+
+  it('keeps legacy array schemas settings-free for default fallback', () => {
+    const result = parsePageSchema('[{"id":"b1","type":"text","props":{}}]')
+    expect(result.ok).toBe(true)
+    expect(result.schema?.settings).toBeUndefined()
+  })
+
+  it('drops non-object settings and reports an issue', () => {
+    const result = parsePageSchema({
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      settings: 'not-an-object',
+      blocks: [],
+    })
+    expect(result.ok).toBe(false)
+    expect(result.issues.some(issue => issue.path === '$.settings')).toBe(true)
+  })
+
+  it('coerces non-string settings values to undefined instead of failing the page', () => {
+    const result = parsePageSchema({
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      settings: { bgColor: 42, navTitle: null },
+      blocks: [],
+    })
+    expect(result.ok).toBe(true)
+    expect(result.schema?.settings).toEqual({ bgColor: undefined, navTitle: undefined })
+  })
+})

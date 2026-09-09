@@ -136,17 +136,6 @@ export const useAuthStore = defineStore('auth', () => {
     clearRequestCache()
   }
 
-  async function refreshAccessToken(): Promise<string | null> {
-    // Bug #10: 不在 auth store 中独立刷新 token，委托给 api/core.ts 的 ensureValidToken
-    // 避免两套刷新逻辑并发执行导致 token 轮换冲突
-    // 此方法保留用于路由守卫等外部调用，但实际刷新逻辑由 core.ts 处理
-    // 如果 token 已存在，直接返回
-    if (token.value) return token.value
-    // token 不存在时，通过 authEvents 触发 core.ts 的刷新流程
-    authEvents.emit({ reason: 'token_refresh_failed' })
-    return null
-  }
-
   function logout(): void {
     // BUG-5修复: 清空 core.ts 模块级 GET 请求缓存（缓存键不含用户身份，
     // 否则同一标签页换账号登录后 5 秒 TTL 内可读到上一账号的数据快照）
@@ -202,7 +191,6 @@ export const useAuthStore = defineStore('auth', () => {
     // actions
     loadPublicKey,
     login,
-    refreshAccessToken,
     logout,
   }
 })

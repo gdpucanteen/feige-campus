@@ -58,10 +58,10 @@ const interactableStubs = {
   }),
 }
 
-const mountPanel = (selectedBlock: unknown, pageBgColor = '#fff') =>
+const mountPanel = (selectedBlock: unknown, pageSettings: Record<string, string> = {}) =>
   mount(PropsPanel, {
     ...createGlobalConfig({ stubs: interactableStubs }),
-    props: { selectedBlock, pageBgColor },
+    props: { selectedBlock, pageSettings },
   })
 
 const block = (type: string, props: Record<string, unknown> = {}) => ({
@@ -86,7 +86,7 @@ describe('PropsPanel 覆盖补齐', () => {
     expect(w.text()).toContain('标题') // 组件名
     expect(w.text()).toContain('带样式的标题文字') // 描述
     expect(w.text()).toContain('副标题') // 分组内 label
-    expect(w.text()).toContain('间距')
+    expect(w.text()).toContain('高级设置') // advanced 字段消费后归入高级设置组
     w.unmount()
   })
 
@@ -94,8 +94,9 @@ describe('PropsPanel 覆盖补齐', () => {
     const selected = block('title', { content: '旧标题', subTitle: '' })
     const w = mountPanel(selected)
     const inputs = w.findAllComponents({ name: 'ElInput' })
-    await inputs[0].vm.$emit('update:modelValue', '新标题')
-    await inputs[0].vm.$emit('input', '新标题')
+    // inputs[0] 是 P1-5 属性搜索框，组件内容输入框在其后
+    await inputs[1].vm.$emit('update:modelValue', '新标题')
+    await inputs[1].vm.$emit('input', '新标题')
     expect(selected.props.content).toBe('新标题')
     expect(w.emitted('change')).toBeTruthy()
     w.unmount()
@@ -133,12 +134,12 @@ describe('PropsPanel 覆盖补齐', () => {
     w.unmount()
   })
 
-  it('页面背景色 v-model 应触发 update:pageBgColor', async () => {
-    const w = mountPanel(block('title', { content: '标题', subTitle: '' }), '#ffffff')
+  it('页面背景色应触发 update:pageSettings（P0-4 落库）', async () => {
+    const w = mountPanel(block('title', { content: '标题', subTitle: '' }), { bgColor: '#ffffff' })
     // 页面设置分组位于属性分组之后，取其 ElColorPicker
     const pickers = w.findAllComponents({ name: 'ElColorPicker' })
     await pickers[pickers.length - 1].vm.$emit('update:modelValue', '#000000')
-    expect(w.emitted('update:pageBgColor')?.[0]).toEqual(['#000000'])
+    expect(w.emitted('update:pageSettings')?.[0]).toEqual([{ bgColor: '#000000' }])
     w.unmount()
   })
 

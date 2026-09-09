@@ -1,4 +1,4 @@
-import type { BlockData, BlockType, PageSchema } from './types'
+import type { BlockData, BlockType, PageSchema, PageSettings } from './types'
 
 export const CURRENT_SCHEMA_VERSION = 1
 export const MAX_SCHEMA_BYTES = 500_000
@@ -175,6 +175,20 @@ export function parsePageSchema(input: unknown): SchemaParseResult {
     issues.push({ path: '$.blocks', code: 'too_many_blocks', message: `blocks cannot exceed ${MAX_BLOCKS}` })
   }
 
+  // E1/P0-4: 页面级设置节。可选字段，缺省即旧行为；仅接受对象形态，其余形态静默丢弃。
+  const rawSettings = normalized.settings
+  let settings: PageSettings | undefined
+  if (rawSettings !== undefined) {
+    if (isRecord(rawSettings)) {
+      settings = {
+        bgColor: typeof rawSettings.bgColor === 'string' ? rawSettings.bgColor : undefined,
+        navTitle: typeof rawSettings.navTitle === 'string' ? rawSettings.navTitle : undefined,
+      }
+    } else {
+      issues.push({ path: '$.settings', code: 'invalid_schema', message: 'settings must be an object when present' })
+    }
+  }
+
   const blocks: BlockData[] = []
   rawBlocks.forEach((rawBlock, index) => {
     const path = `$.blocks[${index}]`
@@ -205,7 +219,7 @@ export function parsePageSchema(input: unknown): SchemaParseResult {
 
   let serializedSize = 0
   try {
-    serializedSize = utf8Length(JSON.stringify({ schemaVersion: CURRENT_SCHEMA_VERSION, blocks }))
+    serializedSize = utf8Length(JSON.stringify({ schemaVersion: CURRENT_SCHEMA_VERSION, settings, blocks }))
   } catch {
     issues.push({ path: '$', code: 'invalid_schema', message: 'schema cannot be serialized' })
   }
@@ -216,7 +230,7 @@ export function parsePageSchema(input: unknown): SchemaParseResult {
   if (issues.length > 0) return failure(issues, migrated)
   return {
     ok: true,
-    schema: { schemaVersion: CURRENT_SCHEMA_VERSION, blocks },
+    schema: { schemaVersion: CURRENT_SCHEMA_VERSION, ...(settings ? { settings } : {}), blocks },
     issues: [],
     migrated,
   }

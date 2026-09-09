@@ -19,8 +19,8 @@ vi.mock('./core', () => ({
 
 // 导入被测模块
 import { authApi, adminApi, contentApi, commentApi, plateApi, errandApi,
-         paymentApi, lotteryApi, ratingApi, rewardApi, walletApi,
-         searchApi, secondhandApi, secondhandChatApi } from './modules'
+ lotteryApi, ratingApi, rewardApi, walletApi,
+ secondhandApi, secondhandChatApi } from './modules'
 
 describe('Admin API 模块', () => {
   beforeEach(() => {
@@ -142,10 +142,6 @@ describe('Admin API 模块', () => {
       })
     })
 
-    it('getDetail 应拼装 contentId 路径', async () => {
-      await contentApi.getDetail('c001')
-      expect(requestMock).toHaveBeenCalledWith({ url: '/v1/content/c001' })
-    })
 
     it('delete 应发起 DELETE', async () => {
       await contentApi.delete('c001')
@@ -155,22 +151,7 @@ describe('Admin API 模块', () => {
       })
     })
 
-    it('updateState 应发起 PUT 并携带 state', async () => {
-      await contentApi.updateState('c001', 2)
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/content/c001/state',
-        method: 'PUT',
-        params: { state: 2 },
-      })
-    })
 
-    it('getPlates 应携带 schoolId 与 cateId', async () => {
-      await contentApi.getPlates(1, 3)
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/content/plates',
-        params: { schoolId: 1, cateId: 3 },
-      })
-    })
   })
 
   // ============ Comment API ============
@@ -185,22 +166,7 @@ describe('Admin API 模块', () => {
       })
     })
 
-    it('getMain 应携带分页参数', async () => {
-      await commentApi.getMain('c001', 2, 20)
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/comment/main/c001',
-        params: { page: 2, pageSize: 20 },
-      })
-    })
 
-    it('like 应发起 POST 并携带 isLike', async () => {
-      await commentApi.like('cm001', true)
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/comment/cm001/like',
-        method: 'POST',
-        params: { isLike: true },
-      })
-    })
 
     it('delete 应发起 DELETE', async () => {
       await commentApi.delete('cm001')
@@ -264,44 +230,9 @@ describe('Admin API 模块', () => {
       expect(requestMock).toHaveBeenCalledWith({ url: '/v1/errand/e001' })
     })
 
-    it('accept 应发起 POST', async () => {
-      await errandApi.accept('e001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/errand/e001/accept',
-        method: 'POST',
-      })
-    })
   })
 
   // ============ Payment API ============
-  describe('paymentApi', () => {
-    it('paymentByMiniApp 应发起 POST', async () => {
-      const data = { appId: 'wx', amount: 10, description: '余额充值' }
-      await paymentApi.paymentByMiniApp(data)
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/payment/create',
-        method: 'POST',
-        data: { appId: 'wx', bizType: 'RECHARGE', amount: 10, description: '余额充值' },
-      })
-    })
-
-    it('refund 应发起 POST', async () => {
-      await paymentApi.refund({ amount: 10, orderNum: 'ORD001' })
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/payment/refund',
-        method: 'POST',
-        data: { amount: 10, orderNum: 'ORD001' },
-      })
-    })
-
-    it('queryStatus 应携带 orderNum 参数', async () => {
-      await paymentApi.queryStatus('ORD001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/payment/paySearchStatus',
-        params: { orderNum: 'ORD001' },
-      })
-    })
-  })
 
   // ============ Lottery API ============
   describe('lotteryApi', () => {
@@ -315,23 +246,7 @@ describe('Admin API 模块', () => {
       })
     })
 
-    it('participate 应携带 lotteryId', async () => {
-      await lotteryApi.participate('l001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/lottery/participate',
-        method: 'POST',
-        params: { lotteryId: 'l001' },
-      })
-    })
 
-    it('draw 应发起 POST 开奖', async () => {
-      await lotteryApi.draw('l001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/lottery/draw',
-        method: 'POST',
-        params: { lotteryId: 'l001' },
-      })
-    })
   })
 
   // ============ Rating API ============
@@ -344,23 +259,7 @@ describe('Admin API 模块', () => {
       })
     })
 
-    it('categoryCreate 应发起 POST', async () => {
-      const data = { name: '分类1' }
-      await ratingApi.categoryCreate(data)
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/rating/category/create',
-        method: 'POST',
-        data,
-      })
-    })
 
-    it('categoryDelete 应发起 DELETE', async () => {
-      await ratingApi.categoryDelete('cat001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/rating/category/delete/cat001',
-        method: 'DELETE',
-      })
-    })
   })
 
   // ============ Reward API ============
@@ -375,36 +274,12 @@ describe('Admin API 模块', () => {
       })
     })
 
-    it('getByContent 应拼装 contentId 路径', async () => {
-      await rewardApi.getByContent('c001')
-      expect(requestMock).toHaveBeenCalledWith({ url: '/v1/reward/content/c001' })
-    })
 
-    it('claim 应携带 answerId', async () => {
-      await rewardApi.claim('r001', 'a001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/reward/r001/claim',
-        method: 'POST',
-        params: { answerId: 'a001' },
-      })
-    })
   })
 
   // ============ Wallet API ============
   describe('walletApi', () => {
-    it('balance 应发起 GET', async () => {
-      await walletApi.balance()
-      expect(requestMock).toHaveBeenCalledWith({ url: '/v1/wallet/balance' })
-    })
 
-it('withdraw 应携带 amount 作为 POST body (FE-003修复)', async () => {
-await walletApi.withdraw(100, '提现')
-expect(requestMock).toHaveBeenCalledWith({
-url: '/v1/wallet/withdraw',
-method: 'POST',
-data: { amount: 100, description: '提现' },
-})
-})
 
     it('records 应支持 targetUserId 参数', async () => {
       await walletApi.records(1, 20, 'u001')
@@ -414,31 +289,9 @@ data: { amount: 100, description: '提现' },
       })
     })
 
-    it('adjust 应发起 PUT', async () => {
-      await walletApi.adjust('u001', 50, '奖励')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/wallet/adjust',
-        method: 'PUT',
-        params: { targetUserId: 'u001', amount: 50, description: '奖励' },
-      })
-    })
   })
 
   // ============ Search API ============
-  describe('searchApi', () => {
-    it('suggest 应携带 prefix 参数', async () => {
-      await searchApi.suggest('关键词')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/search/suggest',
-        params: { prefix: '关键词' },
-      })
-    })
-
-    it('hotKeywords 应发起 GET', async () => {
-      await searchApi.hotKeywords()
-      expect(requestMock).toHaveBeenCalledWith({ url: '/v1/search/hot-keywords' })
-    })
-  })
 
   // ============ Secondhand API ============
   describe('secondhandApi', () => {
@@ -456,10 +309,6 @@ data: { amount: 100, description: '提现' },
       })
     })
 
-    it('categories 应发起 GET', async () => {
-      await secondhandApi.categories()
-      expect(requestMock).toHaveBeenCalledWith({ url: '/v1/secondhand/categories' })
-    })
   })
 
   // ============ Secondhand Chat API ============

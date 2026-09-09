@@ -1,5 +1,5 @@
 import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   getComponentByType, createDefaultBlock,
@@ -9,7 +9,13 @@ import type { BlockData } from '@/api'
 import BlockRenderers from '../block-renderers.vue'
 import { useEditorHistory } from './useEditorHistory'
 import { useI18n } from 'vue-i18n'
-import { parsePageSchema } from '@feige/page-renderer-schema'
+import {
+  parsePageSchema,
+  CURRENT_SCHEMA_VERSION,
+  MAX_BLOCKS,
+  type SchemaIssue,
+  type PageSettings,
+} from '@feige/page-renderer-schema'
 
 /** 页面装修详情数据 — 对齐后端 PageTemplate 实体 */
 interface PageBuilderDetail {
@@ -26,6 +32,17 @@ interface PageBuilderDetail {
 }
 
 type EditorState = 'clean' | 'dirty' | 'saving' | 'save_failed' | 'conflict' | 'publishing' | 'publish_failed' | 'published'
+
+/** 画布设备基准宽度（P0-1：布局宽度只由外层 viewport 承担，内层 frame 固定宽度做 transform 缩放） */
+export const CANVAS_BASE_WIDTH: Record<'mobile' | 'tablet', number> = { mobile: 375, tablet: 768 }
+export const ZOOM_MIN = 0.5
+export const ZOOM_MAX = 2.0
+
+/** P0-3: 内部块剪贴板（Ctrl+C/V），sessionStorage 持久化跨页粘贴 */
+const CLIPBOARD_STORAGE_KEY = 'pb_block_clipboard'
+
+/** 生成块 id */
+const genBlockId = () => `block_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
 
 /**
  * 页面搭建编辑器核心 composable
@@ -54,7 +71,14 @@ export function usePageEditor() {
   const versions = ref<import('@/api/types').PageTemplateRevision[]>([])
   const versionsLoading = ref(false)
   const versionHistoryVisible = ref(false)
-  const pageBgColor = ref('#f0f2f5')
+  // P0-4: 页面级设置（背景色/导航标题）落库到 schema.settings
+  const pageSettings = ref<PageSettings>({})
+  // P0-2: 校验失败时对应块 id 列表，画布红框高亮
+  const invalidBlockIds = ref<string[]>([])
+  // P0-3: 快捷键帮助浮层
+  const showShortcutsHelp = ref(false)
+  // P0-5: 拖拽落点插入位置（null = 无指示）
+  const dropIndex = ref<number | null>(null)
 
   const deviceType = ref<'mobile' | 'tablet'>('mobile')
   const zoom = ref(1)
@@ -95,6 +119,81 @@ export function usePageEditor() {
   const selectedBlock = computed(() => blocks.value.find(b => b.id === selectedBlockId.value) ?? null)
   const visibleBlocks = computed(() => blocks.value.filter(b => !b.props._hidden))
 
+  // ============ P0-1: 缩放（单次缩放，外层承担布局尺寸） ============
+  const canvasBaseWidth = computed(() => CANVAS_BASE_WIDTH[deviceType.value])
+  /** 外层 viewport 布局宽度 = 基准宽 × zoom（唯一承担布局占位的一层） */
+  const canvasViewportWidth = computed(() => `${Math.round(canvasBaseWidth.value * zoom.value * 100) / 100}px`)
+  /** 内层 frame 固定基准宽，仅做 transform 缩放（修复 width 与 scale 双重缩放 bug） */
+  const canvasFrameStyle = computed(() => ({
+    width: `${canvasBaseWidth.value}px`,
+    transform: `scale(${zoom.value})`,
+    transformOrigin: 'top left',
+  }))
+  const zoomIn = () => { zoom.value = Math.min(ZOOM_MAX, Math.round((zoom.value + 0.1) * 10) / 10) }
+  const zoomOut = () => { zoom.value = Math.max(ZOOM_MIN, Math.round((zoom.value - 0.1) * 10) / 10) }
+  const resetZoom = () => { zoom.value = 1 }
+
+  // ============ 组件名 / 渲染器 ============
+  const getCompName = (type: string) => getComponentByType(type)?.name || type
+  const getBlockRenderer = (_type: string) => BlockRenderers
+  const selectedIndex = () => blocks.value.findIndex(b => b.id === selectedBlockId.value)
+  // ============ P0-2: 保存前 schema 序列化校验闭环 ============
+  /**
+   * 序列化当前页面并走 parsePageSchema 全量校验（版本号/块数/字节上限/未知类型/URL 安全）。
+   * ok=false 时阻断保存，杜绝坏 schema 入库后小程序端整页不可用。
+   */
+  const buildSchemaPayload = (): { ok: true; schema: string } | { ok: false; issues: SchemaIssue[] } => {
+    const settings = (pageSettings.value.bgColor || pageSettings.value.navTitle)
+      ? { ...pageSettings.value }
+      : undefined
+    const raw = JSON.stringify({
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+      settings,
+      blocks: blocks.value,
+    })
+    const parsed = parsePageSchema(raw)
+    if (!parsed.ok) return { ok: false, issues: parsed.issues }
+    return { ok: true, schema: JSON.stringify(parsed.schema) }
+  }
+
+  /** 把 issue 路径映射为画布块红框高亮 */
+  const markInvalidBlocks = (issues: SchemaIssue[]) => {
+    const ids = new Set<string>()
+    issues.forEach((issue) => {
+      const match = issue.path.match(/^\$\.blocks\[(\d+)\]/)
+      if (match) {
+        const block = blocks.value[Number(match[1])]
+        if (block) ids.add(block.id)
+      }
+    })
+    invalidBlockIds.value = [...ids]
+  }
+
+  /** issue 列表 → "第 N 个块「类型」：原因" 文案 */
+  const describeIssues = (issues: SchemaIssue[]): string[] =>
+    issues.map((issue) => {
+      const match = issue.path.match(/^\$\.blocks\[(\d+)\]/)
+      if (match) {
+        const index = Number(match[1])
+        const block = blocks.value[index]
+        const label = block ? `${getCompName(block.type)}(${block.id})` : `#${index + 1}`
+        return `${t('第')} ${index + 1} ${t('个块')}「${label}」：${issue.message}`
+      }
+      return issue.message
+    })
+
+  const showValidationErrors = (issues: SchemaIssue[]) => {
+    markInvalidBlocks(issues)
+    describeIssues(issues).slice(0, 5).forEach(msg => ElMessage.error(msg))
+    if (issues.length > 5) ElMessage.warning(t(`还有 ${issues.length - 5} 个校验问题未展示`))
+  }
+
+  /** 校验不通过时的统一提示头 */
+  const warnValidationBlocked = (issues: SchemaIssue[]) => {
+    ElMessage.warning(t('页面数据未通过校验，已阻止保存以避免发布后页面不可用'))
+    showValidationErrors(issues)
+  }
+
   // ============ 自动保存 ============
   let autoSaveTimer: ReturnType<typeof setTimeout> | null = null
   // BUG-7修复: 保存请求在途标志。手动保存与自动保存携带同一 expectedVersion 并发到达时
@@ -115,22 +214,28 @@ export function usePageEditor() {
 
   /** 自动保存回调：在途时顺延 3s 重试，避免与手动保存并发携带相同 expectedVersion */
   const autoSaveTick = async () => {
+    // P0-7: 冲突态暂停自动保存，等待用户在冲突面板做出选择，不再无限 3s 重试打服务端
+    if (editorState.value === 'conflict') return
     if (saveInFlight) {
       autoSaveTimer = setTimeout(() => { void autoSaveTick() }, 3000)
       return
     }
+    // P0-2: 自动保存前同样走校验；不通过时静默跳过（保持 dirty），避免坏数据入库
+    const payload = buildSchemaPayload()
+    if (!payload.ok) { markInvalidBlocks(payload.issues); return }
     try {
       const result = await saveDraftRequest({
         id: pageInfo.id,
         pageName: pageInfo.pageName,
         pageKey: pageInfo.pageKey,
         pageType: pageInfo.pageType,
-        schema: JSON.stringify(blocks.value),
+        schema: payload.schema,
       })
       applySaveResult(result)
       autoSaved.value = true
       hasUnsavedChanges.value = false
       editorState.value = 'clean'
+      invalidBlockIds.value = []
       lastError.value = ''
     } catch (e) { handleSaveError(e, true) }
   }
@@ -138,6 +243,7 @@ export function usePageEditor() {
   watch(blocks, () => {
     if (!pageInfo.id || isRestoring.value) return
     hasUnsavedChanges.value = true
+    invalidBlockIds.value = []
     if (editorState.value !== 'saving' && editorState.value !== 'publishing') editorState.value = 'dirty'
     if (autoSaveTimer) clearTimeout(autoSaveTimer)
     autoSaveTimer = setTimeout(() => { void autoSaveTick() }, 3000)
@@ -154,45 +260,66 @@ export function usePageEditor() {
     if (editorState.value !== 'saving' && editorState.value !== 'publishing') editorState.value = 'dirty'
   }, { deep: true })
 
-  // ============ 键盘快捷键 ============
-  const handleKeydown = (e: KeyboardEvent) => {
-    const ctrl = e.ctrlKey || e.metaKey
-    if (!ctrl) return
-    if (e.key === 'z' && !e.shiftKey) { e.preventDefault(); undo() }
-    else if ((e.key === 'y') || (e.key === 'z' && e.shiftKey)) { e.preventDefault(); redo() }
-    else if (e.key === 's') { e.preventDefault(); handleSave() }
-  }
-
-  onMounted(() => { window.addEventListener('keydown', handleKeydown) })
-  onUnmounted(() => {
-    window.removeEventListener('keydown', handleKeydown)
-    // 修复: 组件卸载时清除自动保存定时器，防止回调在卸载后操作已销毁的响应式状态
-    if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null }
-  })
-
-  // ============ 缩放控制 ============
-  const zoomIn = () => { zoom.value = Math.min(1.5, zoom.value + 0.1) }
-  const zoomOut = () => { zoom.value = Math.max(0.5, zoom.value - 0.1) }
-
   // ============ 区块操作 ============
-  const getCompName = (type: string) => getComponentByType(type)?.name || type
-  const getBlockRenderer = (_type: string) => BlockRenderers
 
   const onDragStart = (_e: DragEvent, type: string) => { dragType.value = type }
-  const onDragOver = (e: DragEvent) => { e.dataTransfer!.dropEffect = 'copy'; isDragOver.value = true }
+
+  /**
+   * P0-5: 根据指针落点计算插入 index（以各块中点为界）。
+   * 独立成纯函数便于测试；container 为空或无块时回退为 append。
+   */
+  const computeDropIndex = (container: HTMLElement | null | undefined, clientY: number): number => {
+    if (!container) return blocks.value.length
+    const items = Array.from(container.querySelectorAll<HTMLElement>('.canvas-blocks > .canvas-block'))
+    for (let i = 0; i < items.length; i++) {
+      const rect = items[i].getBoundingClientRect()
+      if (clientY < rect.top + rect.height / 2) return i
+    }
+    return items.length
+  }
+
+  const onDragOver = (e: DragEvent) => {
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+    isDragOver.value = true
+    const target = e.currentTarget
+    dropIndex.value = computeDropIndex(
+      target instanceof HTMLElement ? target : null,
+      typeof e.clientY === 'number' ? e.clientY : 0,
+    )
+  }
   const onDragStartCanvas = () => { /* handled by onDragStart */ }
   const onDragEnd = () => { pushHistory() }
 
-  const onDrop = () => {
-    if (dragType.value) { addBlock(dragType.value); dragType.value = '' }
+  const onDrop = (e?: DragEvent) => {
+    if (dragType.value) {
+      let index = dropIndex.value
+      if (e) {
+        const target = e.currentTarget
+        index = computeDropIndex(
+          target instanceof HTMLElement ? target : null,
+          typeof e.clientY === 'number' ? e.clientY : 0,
+        )
+      }
+      addBlock(dragType.value, index ?? blocks.value.length)
+      dragType.value = ''
+    }
     isDragOver.value = false
+    dropIndex.value = null
   }
 
-  function addBlock(type: string) {
+  function addBlock(type: string, index?: number) {
+    if (blocks.value.length >= MAX_BLOCKS) {
+      ElMessage.warning(t(`组件数量已达上限（${MAX_BLOCKS} 个），无法继续添加`))
+      return
+    }
     const block = createDefaultBlock(type)
     if (block) {
       block.props._hidden = false
-      blocks.value.push(block)
+      if (typeof index === 'number' && index >= 0 && index < blocks.value.length) {
+        blocks.value.splice(index, 0, block)
+      } else {
+        blocks.value.push(block)
+      }
       selectedBlockId.value = block.id
       pushHistory()
     }
@@ -204,27 +331,26 @@ export function usePageEditor() {
     pushHistory()
   }
 
-  const moveUp = (index: number) => {
-    if (index === 0) return
-    const tmp = blocks.value[index - 1]
-    blocks.value[index - 1] = blocks.value[index]
-    blocks.value[index] = tmp
+  /** 统一移动实现：把 from 位置的块移动到 to 位置（P0-3 方向键复用） */
+  const moveTo = (from: number, to: number) => {
+    if (from < 0 || from >= blocks.value.length) return
+    const target = Math.max(0, Math.min(blocks.value.length - 1, to))
+    if (from === target) return
+    const [block] = blocks.value.splice(from, 1)
+    blocks.value.splice(target, 0, block)
     pushHistory()
   }
 
-  const moveDown = (index: number) => {
-    if (index === blocks.value.length - 1) return
-    const tmp = blocks.value[index + 1]
-    blocks.value[index + 1] = blocks.value[index]
-    blocks.value[index] = tmp
-    pushHistory()
-  }
+  const moveUp = (index: number) => moveTo(index, index - 1)
+  const moveDown = (index: number) => moveTo(index, index + 1)
+  const moveToTop = (index: number) => moveTo(index, 0)
+  const moveToBottom = (index: number) => moveTo(index, blocks.value.length - 1)
 
   const duplicateBlock = () => {
     if (!selectedBlock.value) return
-    const copy = JSON.parse(JSON.stringify(selectedBlock.value))
-    copy.id = `block_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-    const index = blocks.value.findIndex(b => b.id === selectedBlockId.value)
+    const copy = JSON.parse(JSON.stringify(selectedBlock.value)) as BlockData
+    copy.id = genBlockId()
+    const index = selectedIndex()
     blocks.value.splice(index + 1, 0, copy)
     selectedBlockId.value = copy.id
     pushHistory()
@@ -254,6 +380,110 @@ export function usePageEditor() {
     }
   }
 
+  // ============ P0-3: 键盘快捷键 ============
+  const isEditableTarget = (target: EventTarget | null): boolean => {
+    if (!(target instanceof HTMLElement)) return false
+    const tag = target.tagName
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
+  }
+
+
+  /** P0-3: 内部剪贴板复制（含样式），深拷贝 */
+  const copyBlock = () => {
+    const block = selectedBlock.value
+    if (!block) return
+    try { sessionStorage.setItem(CLIPBOARD_STORAGE_KEY, JSON.stringify(block)) } catch { /* 存储不可用时仅内存态 */ }
+    ElMessage.success(t('已复制组件，Ctrl+V 粘贴'))
+  }
+
+  const pasteBlock = () => {
+    let source: BlockData | null = null
+    try {
+      const raw = sessionStorage.getItem(CLIPBOARD_STORAGE_KEY)
+      if (raw) source = JSON.parse(raw) as BlockData
+    } catch { source = null }
+    if (!source) return
+    const copy = JSON.parse(JSON.stringify(source)) as BlockData
+    copy.id = genBlockId()
+    const index = selectedIndex()
+    blocks.value.splice(index + 1, 0, copy)
+    selectedBlockId.value = copy.id
+    pushHistory()
+  }
+
+  const handleKeydown = (e: KeyboardEvent) => {
+    const ctrl = e.ctrlKey || e.metaKey
+    // Esc 任何场景下取消选中
+    if (e.key === 'Escape') {
+      if (selectedBlockId.value) { e.preventDefault(); selectedBlockId.value = null }
+      return
+    }
+    // 输入类控件聚焦时跳过所有编辑类快捷键
+    if (isEditableTarget(e.target)) return
+    if (ctrl) {
+      const key = e.key.toLowerCase()
+      if (key === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo() }
+      else if (key === 'y') { e.preventDefault(); redo() }
+      else if (key === 's') { e.preventDefault(); void handleSave() }
+      else if (key === 'd') { e.preventDefault(); duplicateBlock() }
+      else if (key === 'c') { copyBlock() }
+      else if (key === 'v') { pasteBlock() }
+      else if (key === '0') { e.preventDefault(); resetZoom() }
+      return
+    }
+    if ((e.key === 'Delete' || e.key === 'Backspace')) {
+      const index = selectedIndex()
+      if (index < 0) return
+      e.preventDefault()
+      deleteBlock(index)
+      return
+    }
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      const index = selectedIndex()
+      if (index < 0) return
+      e.preventDefault()
+      if (e.altKey) moveTo(index, e.key === 'ArrowUp' ? 0 : blocks.value.length - 1)
+      else if (e.key === 'ArrowUp') moveUp(index)
+      else moveDown(index)
+      return
+    }
+    if (e.key === '+' || e.key === '=') { zoomIn(); return }
+    if (e.key === '-') { zoomOut(); return }
+    if (e.key === '?') { showShortcutsHelp.value = !showShortcutsHelp.value }
+  }
+
+  // ============ P0-6: 脏数据离开守卫 ============
+  const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+    if (!hasUnsavedChanges.value) return
+    e.preventDefault()
+    e.returnValue = ''
+  }
+
+  onMounted(() => {
+    window.addEventListener('keydown', handleKeydown)
+    window.addEventListener('beforeunload', handleBeforeUnload)
+  })
+  onUnmounted(() => {
+    window.removeEventListener('keydown', handleKeydown)
+    window.removeEventListener('beforeunload', handleBeforeUnload)
+    // 修复: 组件卸载时清除自动保存定时器，防止回调在卸载后操作已销毁的响应式状态
+    if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null }
+  })
+
+  if (typeof onBeforeRouteLeave === 'function') {
+    onBeforeRouteLeave(async () => {
+      if (!hasUnsavedChanges.value) return true
+      try {
+        await ElMessageBox.confirm(
+          t('当前页面有未保存的更改，离开将丢失这些修改。'),
+          t('未保存更改'),
+          { type: 'warning', confirmButtonText: t('直接离开'), cancelButtonText: t('留在此页') },
+        )
+        return true
+      } catch { return false }
+    })
+  }
+
   // ============ 持久化与发布 ============
   const goBack = () => router.push('/page-builder/list')
 
@@ -272,8 +502,11 @@ export function usePageEditor() {
       // 修复: JSON.parse 加 try-catch，防止 schema 无效 JSON 导致崩溃
       const parsed = parsePageSchema(data.schema || '[]')
       const loaded: BlockData[] = parsed.ok ? parsed.schema!.blocks : []
+      // P0-4: 读取页面级设置；旧数据无 settings 字段 → 空对象 → 渲染端走默认值
+      pageSettings.value = parsed.ok && parsed.schema?.settings ? { ...parsed.schema.settings } : {}
       if (!parsed.ok) ElMessage.warning(t('页面数据格式异常，已重置'))
       blocks.value = loaded
+      invalidBlockIds.value = []
       initHistory(blocks.value)
       nextTick(() => {
         isRestoring.value = false
@@ -283,6 +516,23 @@ export function usePageEditor() {
         lastError.value = ''
       })
     } catch { ElMessage.error(t('加载页面失败')) }
+  }
+
+  /** 统一的校验+保存载荷（手动保存/静默保存共用） */
+  const prepareSavePayload = (): { id?: string; pageName: string; pageKey: string; pageType: number; schema: string; expectedVersion?: number } | null => {
+    const payload = buildSchemaPayload()
+    if (!payload.ok) {
+      warnValidationBlocked(payload.issues)
+      return null
+    }
+    return {
+      id: pageInfo.id || undefined,
+      pageName: pageInfo.pageName,
+      pageKey: pageInfo.pageKey,
+      pageType: pageInfo.pageType,
+      schema: payload.schema,
+      expectedVersion: pageInfo.version,
+    }
   }
 
   async function handleSave(): Promise<boolean> {
@@ -297,18 +547,14 @@ export function usePageEditor() {
       // Bug #14/BUG-7修复: 手动保存时清除自动保存定时器，并等待在途保存完成后再发起
       if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null }
       await waitForSaveIdle()
-      const data = await saveDraftRequest({
-        id: pageInfo.id || undefined,
-        pageName: pageInfo.pageName,
-        pageKey: pageInfo.pageKey,
-        pageType: pageInfo.pageType,
-        schema: JSON.stringify(blocks.value),
-        expectedVersion: pageInfo.version,
-      })
-      applySaveResult(data)
+      const data = prepareSavePayload()
+      if (!data) { editorState.value = 'dirty'; return false }
+      const result = await saveDraftRequest(data)
+      applySaveResult(result)
       ElMessage.success(t('保存成功'))
       autoSaved.value = true
       hasUnsavedChanges.value = false
+      invalidBlockIds.value = []
       editorState.value = 'clean'
       return true
     } catch (error) { handleSaveError(error); return false } finally { saving.value = false }
@@ -325,18 +571,14 @@ export function usePageEditor() {
     if (autoSaveTimer) { clearTimeout(autoSaveTimer); autoSaveTimer = null }
     try {
       await waitForSaveIdle()
+      const data = prepareSavePayload()
+      if (!data) return false
       editorState.value = 'saving'
-      const data = await saveDraftRequest({
-        id: pageInfo.id || undefined,
-        pageName: pageInfo.pageName,
-        pageKey: pageInfo.pageKey,
-        pageType: pageInfo.pageType,
-        schema: JSON.stringify(blocks.value),
-        expectedVersion: pageInfo.version,
-      })
-      applySaveResult(data)
+      const result = await saveDraftRequest(data)
+      applySaveResult(result)
       autoSaved.value = true
       hasUnsavedChanges.value = false
+      invalidBlockIds.value = []
       editorState.value = 'clean'
       return true
     } catch (error) {
@@ -441,6 +683,7 @@ export function usePageEditor() {
       applySaveResult(result)
       const parsed = parsePageSchema(result.revision?.schema || '[]')
       blocks.value = parsed.ok ? parsed.schema!.blocks : []
+      pageSettings.value = parsed.ok && parsed.schema?.settings ? { ...parsed.schema.settings } : {}
       hasUnsavedChanges.value = false
       editorState.value = 'clean'
       await loadVersions()
@@ -450,6 +693,19 @@ export function usePageEditor() {
       handleSaveError(error)
       return false
     }
+  }
+
+  // ============ P0-7: 冲突解决 ============
+  /** 放弃本地修改，重新加载服务端最新版本 */
+  const reloadFromServer = async () => {
+    await loadPage()
+    ElMessage.success(t('已加载服务端最新版本'))
+  }
+
+  /** 以本地版本继续编辑（退出冲突态，恢复自动保存） */
+  const resumeEditing = () => {
+    editorState.value = 'dirty'
+    ElMessage.info(t('已继续编辑，保存时如仍冲突请先加载服务端版本'))
   }
 
   async function saveDraftRequest(data: Record<string, unknown>): Promise<unknown> {
@@ -519,14 +775,19 @@ export function usePageEditor() {
     // 状态
     blocks, selectedBlockId, saving, publishing, applyingMini, applyingH5, hasUnsavedChanges,
     editorState, lastError, versions, versionsLoading, versionHistoryVisible,
-    previewVisible, showTemplates, isDragOver, autoSaved, pageBgColor,
+    previewVisible, showTemplates, isDragOver, autoSaved,
+    pageSettings, invalidBlockIds, dropIndex, showShortcutsHelp,
     deviceType, zoom, pageInfo, history, historyIndex,
     selectedBlock, visibleBlocks,
+    // P0-1 缩放
+    canvasBaseWidth, canvasViewportWidth, canvasFrameStyle, zoomIn, zoomOut, resetZoom,
     // 方法
-    goBack, undo, redo, zoomIn, zoomOut, handlePreview, handleSave, handlePublish,
+    goBack, undo, redo, handlePreview, handleSave, handlePublish,
     handleApplyMini, handleApplyH5, openVersionHistory, rollbackToVersion,
-    onDragStart, onDragOver, onDragStartCanvas, onDragEnd, onDrop,
-    addBlock, deleteBlock, moveUp, moveDown, duplicateBlock, toggleBlockVisibility,
+    onDragStart, onDragOver, onDragStartCanvas, onDragEnd, onDrop, computeDropIndex,
+    addBlock, deleteBlock, moveUp, moveDown, moveToTop, moveToBottom,
+    duplicateBlock, toggleBlockVisibility, copyBlock, pasteBlock,
     applyTemplate, getCompName, getBlockRenderer, pushHistory,
+    reloadFromServer, resumeEditing,
   }
 }

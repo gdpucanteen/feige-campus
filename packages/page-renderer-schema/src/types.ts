@@ -695,11 +695,24 @@ export interface BlockData {
   props: WrapperProps & ActionProps & Record<string, any>
 }
 
+/**
+ * 页面级设置（E1 / P0-4）
+ * 全部字段可选：旧 schema 无 settings 节时渲染端回退默认值，天然向后兼容。
+ */
+export interface PageSettings {
+  /** 页面背景色（小程序 .dynamic-page 背景），缺省回退 '#f5f5f5' */
+  bgColor?: string
+  /** 自定义导航栏标题，缺省使用页面名 */
+  navTitle?: string
+}
+
 /** 页面 Schema 结构 */
 export interface PageSchema {
   /** Schema contract version. This is independent from page revision/version. */
   schemaVersion?: number
   /** @deprecated Use schemaVersion for the schema contract version. */
   version?: number
+  /** 页面级设置（背景色/导航标题），可选字段，缺省即旧行为 */
+  settings?: PageSettings
   blocks: BlockData[]
 }

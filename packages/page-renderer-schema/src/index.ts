@@ -13,6 +13,7 @@ export type {
   BlockType,
   BlockData,
   PageSchema,
+  PageSettings,
   WrapperProps,
   ActionProps,
   TextBlockProps,
@@ -103,6 +104,8 @@ export {
   computeSearchBarStyle,
   computeGridStyle,
   computeImageGroupGridStyle,
+  computeTabsContainerStyle,
+  computeTabItemStyle,
   // Utility 组件样式
   computeWeatherStyle,
   computeProgressBarStyle,

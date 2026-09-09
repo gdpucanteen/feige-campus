@@ -30,8 +30,48 @@
     </div>
 
     <el-scrollbar class="sidebar-scroll">
+      <!-- P1: 收藏的组件置顶展示 -->
       <div
-        v-if="filteredCategories.length === 0"
+        v-if="favoriteComponents.length > 0"
+        class="component-category favorite-category"
+      >
+        <div class="category-header">
+          <div
+            class="category-bar"
+            style="background: #f59e0b"
+          />
+          <span class="category-title">{{ t('收藏') }}</span>
+          <span class="category-count">{{ favoriteComponents.length }}</span>
+        </div>
+        <div class="component-grid">
+          <div
+            v-for="comp in favoriteComponents"
+            :key="`fav-${comp.type}`"
+            class="component-item component-item--fav"
+            draggable="true"
+            @dragstart="$emit('dragStart', $event, comp.type)"
+            @click="$emit('addBlock', comp.type)"
+          >
+            <span
+              class="fav-star"
+              :title="t('取消收藏')"
+              @click.stop="toggleFavorite(comp.type)"
+            >★</span>
+            <div class="component-icon">
+              <el-icon size="20">
+                <component :is="comp.icon" />
+              </el-icon>
+            </div>
+            <span class="component-name">{{ comp.name }}</span>
+            <div class="component-add-badge">
+              +
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div
+        v-if="filteredCategories.length === 0 && favoriteComponents.length === 0"
         class="search-empty"
       >
         <el-icon
@@ -66,6 +106,12 @@
             @dragstart="$emit('dragStart', $event, comp.type)"
             @click="$emit('addBlock', comp.type)"
           >
+            <span
+              class="fav-star fav-star--ghost"
+              :class="{ 'fav-star--active': favoriteTypes.includes(comp.type) }"
+              :title="t('收藏组件')"
+              @click.stop="toggleFavorite(comp.type)"
+            >★</span>
             <div class="component-icon">
               <el-icon size="20">
                 <component :is="comp.icon" />
@@ -90,6 +136,32 @@ import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const searchQuery = ref('')
+
+// ============ P1: 块收藏（localStorage 持久化） ============
+const FAVORITES_KEY = 'pb_favorite_blocks'
+const loadFavorites = (): string[] => {
+  try {
+    const raw = localStorage.getItem(FAVORITES_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []
+  } catch {
+    return []
+  }
+}
+const favoriteTypes = ref<string[]>(loadFavorites())
+const toggleFavorite = (type: string) => {
+  if (favoriteTypes.value.includes(type)) {
+    favoriteTypes.value = favoriteTypes.value.filter(t => t !== type)
+  } else {
+    favoriteTypes.value = [...favoriteTypes.value, type]
+  }
+  try { localStorage.setItem(FAVORITES_KEY, JSON.stringify(favoriteTypes.value)) } catch { /* 仅内存态 */ }
+}
+const favoriteComponents = computed(() =>
+  favoriteTypes.value
+    .map(type => componentRegistry.find(c => c.type === type))
+    .filter((c): c is (typeof componentRegistry)[number] => !!c),
+)
 
 const totalComponentCount = computed(() => componentRegistry.length)
 
@@ -133,6 +205,7 @@ defineEmits<{
 .search-empty p { margin-top: 12px; font-size: 13px; color: #606266; }
 .search-empty span { font-size: 11px; color: #c0c4cc; }
 .component-category { padding: 12px 14px; }
+.favorite-category { background: #fffbeb; margin: 8px 8px 0; border-radius: 8px; }
 .category-header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; padding: 4px 0; }
 .category-bar { width: 4px; height: 14px; border-radius: 2px; }
 .category-title { font-size: 13px; font-weight: 700; color: #1f2937; flex: 1; }
@@ -167,4 +240,13 @@ defineEmits<{
 }
 .component-item:hover .component-add-badge { opacity: 1; animation: pulse 1s infinite; }
 @keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.15); } }
+
+/* P1: 收藏星标 */
+.fav-star {
+  position: absolute; top: 4px; left: 6px; font-size: 13px; line-height: 1;
+  color: #f59e0b; cursor: pointer; z-index: 2; user-select: none;
+}
+.fav-star--ghost { color: #dcdfe6; opacity: 0; transition: opacity 0.15s; }
+.component-item:hover .fav-star--ghost { opacity: 1; }
+.fav-star--ghost:hover, .fav-star--ghost.fav-star--active { color: #f59e0b; opacity: 1; }
 </style>

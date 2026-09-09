@@ -30,6 +30,16 @@
           <span class="props-desc">{{ getCompDesc(selectedBlock.type) }}</span>
         </div>
 
+        <!-- P1-5: 属性搜索 -->
+        <el-input
+          v-model="propSearch"
+          :placeholder="t('搜索属性...')"
+          :prefix-icon="Search"
+          clearable
+          size="small"
+          class="props-search"
+        />
+
         <div class="props-visibility-row">
           <el-switch
             :model-value="!selectedBlock.props._hidden"
@@ -197,6 +207,7 @@
           </el-collapse>
         </template>
 
+        <!-- P0-4: 页面设置落库（schema.settings），小程序端读取生效 -->
         <el-collapse v-model="collapsedGroups">
           <el-collapse-item
             :name="t('页面设置')"
@@ -204,13 +215,25 @@
           >
             <el-form-item :label="t('页面背景色')">
               <div class="color-row">
-                <el-color-picker v-model="pageBgColor" />
+                <el-color-picker
+                  :model-value="pageSettings.bgColor"
+                  @update:model-value="(v) => updatePageSettings('bgColor', v)"
+                />
                 <el-input
-                  v-model="pageBgColor"
+                  :model-value="pageSettings.bgColor"
                   size="small"
                   style="width: 100px"
+                  @update:model-value="(v) => updatePageSettings('bgColor', v)"
                 />
               </div>
+            </el-form-item>
+            <el-form-item :label="t('导航栏标题')">
+              <el-input
+                :model-value="pageSettings.navTitle"
+                :placeholder="t('留空使用页面名称')"
+                size="small"
+                @update:model-value="(v) => updatePageSettings('navTitle', v)"
+              />
             </el-form-item>
           </el-collapse-item>
         </el-collapse>
@@ -242,11 +265,12 @@
 <script setup lang="ts">
 /* eslint-disable vue/no-mutating-props */
 import { ref, computed } from 'vue'
-import { Upload, Setting } from '@element-plus/icons-vue'
+import { Upload, Setting, Search } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { getComponentByType, type ComponentPropConfig, type ListItemField } from '../registry'
 import { ossApi } from '@/api'
 import type { BlockData, TableRecord } from '@/api'
+import type { PageSettings } from '@feige/page-renderer-schema'
 import ListEditor from '../list-editor.vue'
 import IconPicker from '../icon-picker.vue'
 import LinkPicker from '../link-picker.vue'
@@ -256,16 +280,18 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 const props = defineProps<{
   selectedBlock: BlockData | null
-  pageBgColor: string
+  /** P0-4: 页面级设置（schema.settings），保存时随 schema 落库 */
+  pageSettings: PageSettings
 }>()
 
 const emit = defineEmits<{
   close: []
   change: []
-  'update:pageBgColor': [string]
+  'update:pageSettings': [PageSettings]
 }>()
 
 const collapsedGroups = ref<string[]>(['间距'])
+const propSearch = ref('')
 
 const getCompName = (type: string) => getComponentByType(type)?.name || type
 const getCompDesc = (type: string) => getComponentByType(type)?.description || ''
@@ -276,14 +302,24 @@ const selectedBlockPropsConfig = computed(() => {
   return config?.propsConfig || []
 })
 
+/**
+ * 分组计算：按 group 聚合；`advanced: true` 的项归入"高级设置"组（默认收起，消费既有死字段）；
+ * 属性搜索非空时过滤 label/key 命中的项，无命中的组隐藏。
+ */
 const groupedProps = computed(() => {
   if (!selectedBlockPropsConfig.value.length) return []
+  const advancedGroupName = t('高级设置')
+  const query = propSearch.value.trim().toLowerCase()
   const groups: { name: string; items: ComponentPropConfig[] }[] = []
   const groupMap: Record<string, ComponentPropConfig[]> = {}
-  selectedBlockPropsConfig.value.forEach(prop => {
-    const g = prop.group || t('基础')
+  const push = (g: string, prop: ComponentPropConfig) => {
+    if (query && !prop.label.toLowerCase().includes(query) && !prop.key.toLowerCase().includes(query)) return
     if (!groupMap[g]) groupMap[g] = []
     groupMap[g].push(prop)
+  }
+  selectedBlockPropsConfig.value.forEach((prop) => {
+    if (prop.advanced) push(advancedGroupName, prop)
+    else push(prop.group || t('基础'), prop)
   })
   Object.entries(groupMap).forEach(([name, items]) => {
     groups.push({ name, items })
@@ -295,6 +331,11 @@ const updateProp = (key: string, value: unknown) => {
   if (props.selectedBlock) {
     props.selectedBlock.props[key] = value as string | number | boolean | null
   }
+}
+
+/** P0-4: 页面设置变更向父级（编辑器状态）回写，保存时随 schema 持久化 */
+const updatePageSettings = (key: 'bgColor' | 'navTitle', value: string | null) => {
+  emit('update:pageSettings', { ...props.pageSettings, [key]: value || undefined })
 }
 
 const handleImageUpload = async (options: { file: File }, propKey: string) => {
@@ -319,18 +360,13 @@ const getDefaultListItem = (fields?: ListItemField[]) => {
   })
   return obj
 }
-
-// v-model proxy for pageBgColor
-const pageBgColor = computed({
-  get: () => props.pageBgColor,
-  set: (val: string) => emit('update:pageBgColor', val),
-})
 </script>
 
 <style scoped>
 .sidebar-title { padding: 12px 16px; font-weight: 600; font-size: 14px; border-bottom: 1px solid #f0f0f0; display: flex; justify-content: space-between; align-items: center; }
 .sidebar-scroll { flex: 1; }
 .props-header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; padding: 0 4px; }
+.props-search { margin-bottom: 8px; }
 .props-desc { font-size: 12px; color: #909399; }
 .props-visibility-row { padding: 8px 4px 12px; border-bottom: 1px solid #f5f5f5; margin-bottom: 8px; }
 .props-empty { text-align: center; padding: 48px 24px; color: #c0c4cc; display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: center; }

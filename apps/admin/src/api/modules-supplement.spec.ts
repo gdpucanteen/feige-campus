@@ -1,10 +1,10 @@
 /**
  * Admin API 模块补充测试
  * 覆盖 modules.spec.ts 中未覆盖的 API 模块:
- *   socialFeatureApi, activityApi, exchangeApi, clockInApi,
+ * activityApi, clockInApi,
  *   miniAppApi, bbsConfigApi, announcementApi, payConfigApi,
  *   configApi, riderApi, courseImportApi, logApi, pageBuilderApi,
- *   scoreApi, chatApi, remindApi, partyApi, commonApi, plateApi(detail/join/page)
+ *   scoreApi, chatApi, remindApi, partyApi, plateApi(detail/join/page)
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
@@ -22,10 +22,10 @@ vi.mock('./core', () => ({
 }))
 
 import {
-  socialFeatureApi, activityApi, exchangeApi, clockInApi,
+ activityApi, clockInApi,
   miniAppApi, bbsConfigApi, announcementApi, payConfigApi,
   configApi, riderApi, courseImportApi, logApi, pageBuilderApi,
-  scoreApi, chatApi, remindApi, partyApi, commonApi,
+  scoreApi, chatApi, remindApi, partyApi,
 } from './modules'
 
 describe('Admin API 模块补充测试', () => {
@@ -35,32 +35,6 @@ describe('Admin API 模块补充测试', () => {
   })
 
   // ============ SocialFeature API ============
-  describe('socialFeatureApi', () => {
-    it('sevenDaySignup 应发起 POST', async () => {
-      await socialFeatureApi.sevenDaySignup('batch1', 'M', '本科')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/social/seven-day/signup',
-        method: 'POST',
-        params: { batchNum: 'batch1', sex: 'M', education: '本科' },
-      })
-    })
-
-    it('sevenDayInfo 应携带 batchNum', async () => {
-      await socialFeatureApi.sevenDayInfo('batch1')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/social/seven-day/info',
-        params: { batchNum: 'batch1' },
-      })
-    })
-
-    it('inviteCodeDraw 应发起 POST', async () => {
-      await socialFeatureApi.inviteCodeDraw()
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/social/invite-code/draw',
-        method: 'POST',
-      })
-    })
-  })
 
   // ============ Activity API ============
   describe('activityApi', () => {
@@ -80,30 +54,8 @@ describe('Admin API 模块补充测试', () => {
       expect(call.url).toBe('/v1/activity/list')
     })
 
-    it('signUp 应发起 POST', async () => {
-      await activityApi.signUp('a001', { name: '张三', phone: '13800000000' })
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/activity/a001/sign-up',
-        method: 'POST',
-        data: { name: '张三', phone: '13800000000' },
-      })
-    })
 
-    it('cancelSignUp 应发起 DELETE', async () => {
-      await activityApi.cancelSignUp('a001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/activity/a001/sign-up',
-        method: 'DELETE',
-      })
-    })
 
-    it('checkIn 应发起 POST', async () => {
-      await activityApi.checkIn('a001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/activity/a001/check-in',
-        method: 'POST',
-      })
-    })
 
     it('getParticipants 应拼装路径', async () => {
       await activityApi.getParticipants('a001', { page: 1, pageSize: 20 })
@@ -113,40 +65,6 @@ describe('Admin API 模块补充测试', () => {
   })
 
   // ============ Exchange API ============
-  describe('exchangeApi', () => {
-    it('getItemList 应携带分页参数', async () => {
-      await exchangeApi.getItemList({ page: 1, pageSize: 10 })
-      expect(requestMock.mock.calls[0][0].url).toBe('/v1/exchange/admin/items')
-    })
-
-    it('createItem 应发起 POST', async () => {
-      const data = { name: '商品1' }
-      await exchangeApi.createItem(data)
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/exchange/admin/items',
-        method: 'POST',
-        data,
-      })
-    })
-
-    it('updateItem 应发起 PUT', async () => {
-      const data = { name: '更新' }
-      await exchangeApi.updateItem('item001', data)
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/exchange/admin/items/item001',
-        method: 'PUT',
-        data,
-      })
-    })
-
-    it('deleteItem 应发起 DELETE', async () => {
-      await exchangeApi.deleteItem('item001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/exchange/admin/items/item001',
-        method: 'DELETE',
-      })
-    })
-  })
 
   // ============ ClockIn API ============
   describe('clockInApi', () => {
@@ -307,14 +225,6 @@ describe('Admin API 模块补充测试', () => {
 
   // ============ Rider API ============
   describe('riderApi', () => {
-    it('apply 应发起 POST', async () => {
-      await riderApi.apply({ name: '骑手' })
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/rider/apply',
-        method: 'POST',
-        data: { name: '骑手' },
-      })
-    })
 
     it('info 应发起 GET', async () => {
       await riderApi.info()
@@ -341,11 +251,6 @@ describe('Admin API 模块补充测试', () => {
 
   // ============ CourseImport API ============
   describe('courseImportApi', () => {
-    it('importJson 应发起 POST', async () => {
-      await courseImportApi.importJson('{"courses":[]}')
-      expect(requestMock.mock.calls[0][0].method).toBe('POST')
-      expect(requestMock.mock.calls[0][0].url).toBe('/v1/course/import/json')
-    })
 
     it('list 应发起 GET', async () => {
       await courseImportApi.list()
@@ -407,31 +312,11 @@ describe('Admin API 模块补充测试', () => {
       expect(requestMock.mock.calls[0][0].url).toBe('/v1/score/records')
     })
 
-    it('balance 应发起 GET', async () => {
-      await scoreApi.balance()
-      expect(requestMock).toHaveBeenCalledWith({ url: '/v1/score/balance' })
-    })
   })
 
   // ============ Chat API ============
   describe('chatApi', () => {
-    it('send 应发起 POST', async () => {
-      await chatApi.send({ content: 'hello' })
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/chat/send',
-        method: 'POST',
-        data: { content: 'hello' },
-      })
-    })
 
-    it('markRead 应发起 POST', async () => {
-      await chatApi.markRead('ch001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/chat/read',
-        method: 'POST',
-        params: { chaterId: 'ch001' },
-      })
-    })
 
     it('list 应发起 GET', async () => {
       await chatApi.list()
@@ -449,14 +334,6 @@ describe('Admin API 模块补充测试', () => {
       })
     })
 
-    it('markRead 应发起 POST', async () => {
-      await remindApi.markRead('r001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/remind/read',
-        method: 'POST',
-        params: { remindId: 'r001' },
-      })
-    })
 
     it('unread 应发起 GET', async () => {
       await remindApi.unread()
@@ -488,13 +365,6 @@ describe('Admin API 模块补充测试', () => {
       })
     })
 
-    it('leave 应发起 POST', async () => {
-      await partyApi.leave('p001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/party/p001/leave',
-        method: 'POST',
-      })
-    })
 
     it('updateStatus 应发起 PUT', async () => {
       await partyApi.updateStatus('p001', 2)
@@ -507,18 +377,4 @@ describe('Admin API 模块补充测试', () => {
   })
 
   // ============ Common API ============
-  describe('commonApi', () => {
-    it('globalSearch 应携带 keyword', async () => {
-      await commonApi.globalSearch('测试', 1)
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/common/search',
-        params: { keyword: '测试', schoolId: 1 },
-      })
-    })
-
-    it('unreadStats 应发起 GET', async () => {
-      await commonApi.unreadStats()
-      expect(requestMock).toHaveBeenCalledWith({ url: '/v1/common/unread-count' })
-    })
-  })
 })

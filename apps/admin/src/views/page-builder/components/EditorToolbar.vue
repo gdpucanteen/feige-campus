@@ -92,7 +92,7 @@
         <el-button
           text
           size="small"
-          :disabled="zoom >= 1.5"
+          :disabled="zoom >= 2"
           :title="t('放大')"
           @click="$emit('zoomIn')"
         >
@@ -110,7 +110,11 @@
 
       <el-divider direction="vertical" />
 
-      <span class="toolbar-info">{{ t('组件') }}: {{ blockCount }}</span>
+      <span
+        class="toolbar-info"
+        :class="{ 'toolbar-info--warn': blockCount >= BLOCK_WARN, 'toolbar-info--danger': blockCount >= BLOCK_LIMIT }"
+        :title="blockCount >= BLOCK_WARN ? t(`组件数接近上限（${BLOCK_LIMIT} 个），保存时将校验`) : ''"
+      >{{ t('组件') }}: {{ blockCount }}/{{ BLOCK_LIMIT }}</span>
       <el-tag v-if="editorState && editorState !== 'clean'" size="small" :type="editorState === 'conflict' ? 'danger' : 'warning'">
         {{ editorStateText }}
       </el-tag>
@@ -121,6 +125,13 @@
     </div>
 
     <div class="toolbar-right">
+      <el-button
+        :icon="QuestionFilled"
+        size="small"
+        circle
+        :title="t('快捷键（按 ? 查看）')"
+        @click="$emit('showShortcuts')"
+      />
       <el-button
         :icon="Files"
         size="small"
@@ -158,11 +169,16 @@
 <script setup lang="ts">
 import {
   ArrowLeft, RefreshLeft, RefreshRight, Files, View, Check, Promotion,
-  ZoomIn, ZoomOut,
+  ZoomIn, ZoomOut, QuestionFilled,
 } from '@element-plus/icons-vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { MAX_BLOCKS } from '@feige/page-renderer-schema'
 const { t } = useI18n()
+
+/** 组件数预警阈值：>=90 变黄，>=100 变红并拒绝新增 */
+const BLOCK_LIMIT = MAX_BLOCKS
+const BLOCK_WARN = Math.floor(MAX_BLOCKS * 0.9)
 
 interface PageInfo {
   id: string
@@ -207,6 +223,7 @@ defineEmits<{
   publish: []
   showTemplates: []
   versionHistory: []
+  showShortcuts: []
   'update:pageInfo': [PageInfo]
   'update:deviceType': ['mobile' | 'tablet']
 }>()
@@ -228,5 +245,7 @@ const deviceOptions = [
 .zoom-control { display: flex; align-items: center; gap: 2px; }
 .zoom-value { font-size: 11px; color: #666; min-width: 36px; text-align: center; font-family: 'SF Mono', Consolas, monospace; }
 .toolbar-info { font-size: 11px; color: #909399; white-space: nowrap; }
+.toolbar-info--warn { color: #e6a23c; font-weight: 600; }
+.toolbar-info--danger { color: #f56c6c; font-weight: 700; }
 .toolbar-auto-saved { font-size: 10px; color: #67c23a; white-space: nowrap; }
 </style>

@@ -237,41 +237,4 @@ describe('Admin Auth Store', () => {
       expect(localStorage.getItem('admin_role')).toBeNull()
     })
   })
-
-  // ============ refreshAccessToken ============
-  describe('refreshAccessToken', () => {
-    it('无 refreshToken 时应返回 null', async () => {
-      const store = useAuthStore()
-      const result = await store.refreshAccessToken()
-      expect(result).toBeNull()
-    })
-
-    it('刷新成功应返回新 token 并更新状态', async () => {
-      // Bug #10 修复: refreshAccessToken 委托给 authEvents，token 已存在时直接返回
-      const payload = btoa(JSON.stringify({ role: 'admin' }))
-      const loginResponse = {
-        accessToken: `header.${payload}.signature`,
-        refreshToken: ['old', 'refresh'].join('-'),
-        userId: 'u001',
-        nickname: 'admin',
-        schoolId: 1,
-      }
-      authApiMock.adminLogin.mockResolvedValueOnce(loginResponse)
-
-      const store = useAuthStore()
-      await store.login('admin', 'pass')
-
-      // token 已存在，refreshAccessToken 应直接返回
-      const result = await store.refreshAccessToken()
-      expect(result).toBe(store.token)
-    })
-
-    it('刷新失败应返回 null', async () => {
-      // Bug #10 修复: token 不存在时触发 authEvents，不直接调用 authApi.refresh
-      const store = useAuthStore()
-      // 无 token 时 refreshAccessToken 触发 authEvents 并返回 null
-      const result = await store.refreshAccessToken()
-      expect(result).toBeNull()
-    })
-  })
 })

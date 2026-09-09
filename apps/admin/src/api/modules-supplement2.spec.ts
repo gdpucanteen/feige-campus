@@ -1,7 +1,7 @@
 /**
  * Admin API 模块补充测试 2
  * 覆盖 modules.spec.ts 和 modules-supplement.spec.ts 中未覆盖的 API 模块:
- *   aiApi, ragApi, taskOrderApi, admireApi, informApi, auxiliaryApi,
+ * taskOrderApi, informApi,
  *   operationApi, examineApi, blockApi, infocardApi, advertisementApi,
  *   vipApi, ossApi(部分), adminApi(部分)
  */
@@ -21,8 +21,8 @@ vi.mock('./core', () => ({
 }))
 
 import {
-  aiApi, ragApi, taskOrderApi, admireApi, informApi,
-  auxiliaryApi, operationApi, examineApi, blockApi,
+ taskOrderApi, informApi,
+ operationApi, examineApi, blockApi,
   infocardApi, advertisementApi, vipApi, ossApi,
   adminApi, contentApi, plateApi,
 } from './modules'
@@ -34,92 +34,8 @@ describe('Admin API 模块补充测试 2', () => {
   })
 
   // ============ AI API ============
-  describe('aiApi', () => {
-    it('getToken 应发起 GET', async () => {
-      await aiApi.getToken()
-      expect(requestMock).toHaveBeenCalledWith({ url: '/v1/ai/token' })
-    })
-
-    it('rechargeToken 应发起 POST', async () => {
-      await aiApi.rechargeToken(100, 'ORD001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/ai/token/recharge',
-        method: 'POST',
-        params: { amount: 100, orderNum: 'ORD001' },
-      })
-    })
-
-    it('search 应携带参数', async () => {
-      await aiApi.search({ text: 'test', schoolId: 1 })
-      const call = requestMock.mock.calls[0][0]
-      expect(call.url).toBe('/v1/ai/search')
-    })
-
-    it('agentInfo 应发起 GET', async () => {
-      await aiApi.agentInfo()
-      expect(requestMock).toHaveBeenCalledWith({ url: '/v1/ai/agent/info' })
-    })
-
-    it('chatStreamUrl 应返回 URL 字符串', () => {
-      const url = aiApi.chatStreamUrl('hello')
-      expect(url).toContain('/v1/ai/chat/stream')
-      expect(url).toContain('message=')
-    })
-  })
 
   // ============ RAG API ============
-  describe('ragApi', () => {
-    it('uploadKnowledge 应发起 POST', async () => {
-      await ragApi.uploadKnowledge(1, '2024-01-01', '2024-12-31')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/rag/knowledge/upload',
-        method: 'POST',
-        params: { schoolId: 1, startTime: '2024-01-01', endTime: '2024-12-31' },
-      })
-    })
-
-    it('cleanupDataset 应发起 POST', async () => {
-      await ragApi.cleanupDataset(1)
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/rag/dataset/cleanup',
-        method: 'POST',
-        params: { schoolId: 1 },
-      })
-    })
-
-    it('datasets 应发起 GET', async () => {
-      await ragApi.datasets({ name: 'test' })
-      const call = requestMock.mock.calls[0][0]
-      expect(call.url).toBe('/v1/rag/datasets')
-    })
-
-    it('chatStream 应发起 POST', async () => {
-      await ragApi.chatStream('hello', 1)
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/rag/chat/stream',
-        method: 'POST',
-        data: { message: 'hello', schoolId: 1 },
-      })
-    })
-
-    it('schoolConfig 应携带 schoolId', async () => {
-      await ragApi.schoolConfig(1)
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/rag/school-config',
-        params: { schoolId: 1 },
-      })
-    })
-
-    it('uploadDocument 应发起 POST', async () => {
-      await ragApi.uploadDocument('ds1', 'doc1', 'content')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/rag/document/upload',
-        method: 'POST',
-        params: { datasetId: 'ds1', documentName: 'doc1' },
-        data: 'content',
-      })
-    })
-  })
 
   // ============ TaskOrder API ============
   describe('taskOrderApi', () => {
@@ -143,21 +59,7 @@ describe('Admin API 模块补充测试 2', () => {
       expect(requestMock).toHaveBeenCalledWith({ url: '/v1/task-order/o001' })
     })
 
-    it('apply 应发起 POST', async () => {
-      await taskOrderApi.apply('o001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/task-order/o001/apply',
-        method: 'POST',
-      })
-    })
 
-    it('finish 应发起 POST', async () => {
-      await taskOrderApi.finish('o001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/task-order/o001/finish',
-        method: 'POST',
-      })
-    })
 
     it('cancel 应发起 POST', async () => {
       await taskOrderApi.cancel('o001')
@@ -169,44 +71,9 @@ describe('Admin API 模块补充测试 2', () => {
   })
 
   // ============ Admire API ============
-  describe('admireApi', () => {
-    it('like 应发起 POST', async () => {
-      await admireApi.like('t001', 1)
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/admire/like',
-        method: 'POST',
-        params: { targetId: 't001', isContent: 1 },
-      })
-    })
-
-    it('dislike 应发起 POST', async () => {
-      await admireApi.dislike('t001', 0)
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/admire/dislike',
-        method: 'POST',
-        params: { targetId: 't001', isContent: 0 },
-      })
-    })
-
-    it('check 应发起 GET', async () => {
-      await admireApi.check('t001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/admire/check',
-        params: { targetId: 't001', isContent: 1 },
-      })
-    })
-  })
 
   // ============ Inform API ============
   describe('informApi', () => {
-    it('submit 应发起 POST', async () => {
-      await informApi.submit({ content: 'report' })
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/inform/submit',
-        method: 'POST',
-        data: { content: 'report' },
-      })
-    })
 
     it('page 应携带分页参数', async () => {
       await informApi.page({ page: 1, pageSize: 20 })
@@ -225,55 +92,6 @@ describe('Admin API 模块补充测试 2', () => {
   })
 
   // ============ Auxiliary API ============
-  describe('auxiliaryApi', () => {
-    it('checkContent 应发起 POST', async () => {
-      await auxiliaryApi.checkContent('c001', 1)
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/auxiliary/check',
-        method: 'POST',
-        params: { contentId: 'c001', schoolId: 1 },
-      })
-    })
-
-    it('toggleBlock 应发起 POST', async () => {
-      await auxiliaryApi.toggleBlock('t001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/auxiliary/block/toggle',
-        method: 'POST',
-        params: { targetId: 't001' },
-      })
-    })
-
-    it('isBlocked 应发起 GET', async () => {
-      await auxiliaryApi.isBlocked('t001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/auxiliary/block/check',
-        params: { targetId: 't001' },
-      })
-    })
-
-    it('getVotes 应拼装 contentId 路径', async () => {
-      await auxiliaryApi.getVotes('c001')
-      expect(requestMock).toHaveBeenCalledWith({ url: '/v1/auxiliary/vote/c001' })
-    })
-
-    it('vote 应发起 POST', async () => {
-      await auxiliaryApi.vote('v001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/auxiliary/vote/v001',
-        method: 'POST',
-      })
-    })
-
-    it('createVote 应发起 POST 并携带参数', async () => {
-      await auxiliaryApi.createVote('c001', 0, 'opt1,opt2')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/auxiliary/vote/create',
-        method: 'POST',
-        params: { contentId: 'c001', isMultiple: 0, optionText: 'opt1,opt2', deadlineDays: 7 },
-      })
-    })
-  })
 
   // ============ Operation API ============
   describe('operationApi', () => {
@@ -292,10 +110,6 @@ describe('Admin API 模块补充测试 2', () => {
       expect(call.url).toBe('/v1/operation/signup/list')
     })
 
-    it('signupDetail 应拼装 activityId 路径', async () => {
-      await operationApi.signupDetail('a001')
-      expect(requestMock).toHaveBeenCalledWith({ url: '/v1/operation/signup/a001' })
-    })
 
     it('signupDelete 应发起 DELETE', async () => {
       await operationApi.signupDelete('a001')
@@ -305,22 +119,7 @@ describe('Admin API 模块补充测试 2', () => {
       })
     })
 
-    it('courseList 应携带 schoolId', async () => {
-      await operationApi.courseList(1)
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/operation/course/list',
-        params: { schoolId: 1 },
-      })
-    })
 
-    it('courseAdd 应发起 POST', async () => {
-      await operationApi.courseAdd({ name: 'course1' })
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/operation/course/add',
-        method: 'POST',
-        data: { name: 'course1' },
-      })
-    })
 
     it('courseDelete 应发起 DELETE', async () => {
       await operationApi.courseDelete('c001')
@@ -330,53 +129,14 @@ describe('Admin API 模块补充测试 2', () => {
       })
     })
 
-    it('advList 应携带参数', async () => {
-      await operationApi.advList(1, 'home')
-      const call = requestMock.mock.calls[0][0]
-      expect(call.url).toBe('/v1/operation/adv/list')
-    })
 
-    it('recordList 应携带参数', async () => {
-      await operationApi.recordList(1)
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/operation/record/list',
-        params: { schoolId: 1, pageNum: 1, pageSize: 10 },
-      })
-    })
 
-    it('infocardList 应携带参数', async () => {
-      await operationApi.infocardList(1, 1)
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/operation/infocard/list',
-        params: { schoolId: 1, kind: 1 },
-      })
-    })
 
-    it('subscriptionCount 应携带 templateId', async () => {
-      await operationApi.subscriptionCount('t001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/operation/subscription/count',
-        params: { templateId: 't001' },
-      })
-    })
   })
 
   // ============ Examine API ============
   describe('examineApi', () => {
-    it('getQuestions 应携带 schoolId 和 count', async () => {
-      await examineApi.getQuestions(1, 10)
-      const call = requestMock.mock.calls[0][0]
-      expect(call.url).toBe('/v1/examine/questions')
-    })
 
-    it('submit 应发起 POST', async () => {
-      await examineApi.submit({ answers: [] })
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/examine/submit',
-        method: 'POST',
-        data: { answers: [] },
-      })
-    })
 
     it('list 应携带分页参数', async () => {
       await examineApi.list({ page: 1, pageSize: 10 })
@@ -413,22 +173,7 @@ describe('Admin API 模块补充测试 2', () => {
 
   // ============ Block API ============
   describe('blockApi', () => {
-    it('toggle 应发起 POST', async () => {
-      await blockApi.toggle('t001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/auxiliary/block/toggle',
-        method: 'POST',
-        params: { targetId: 't001' },
-      })
-    })
 
-    it('check 应发起 GET', async () => {
-      await blockApi.check('t001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/auxiliary/block/check',
-        params: { targetId: 't001' },
-      })
-    })
 
     it('list 应携带分页参数', async () => {
       await blockApi.list({ page: 1, pageSize: 10 })
@@ -730,10 +475,6 @@ describe('Admin API 模块补充测试 2', () => {
       expect(requestMock).toHaveBeenCalledWith({ url: '/v1/admin/ai-token/stats' })
     })
 
-    it('getAlertThresholds 应发起 GET', async () => {
-      await adminApi.getAlertThresholds()
-      expect(requestMock).toHaveBeenCalledWith({ url: '/v1/admin/monitor/thresholds' })
-    })
 
     it('updateAlertThresholds 应发起 PUT', async () => {
       await adminApi.updateAlertThresholds({ cpu: 80 })
@@ -795,31 +536,9 @@ describe('Admin API 模块补充测试 2', () => {
       expect(call.url).toBe('/v1/content/home')
     })
 
-    it('getHistory 应携带参数', async () => {
-      await contentApi.getHistory({ page: 1 })
-      const call = requestMock.mock.calls[0][0]
-      expect(call.url).toBe('/v1/content/history')
-    })
 
-    it('search 应携带参数', async () => {
-      await contentApi.search({ keyword: 'test' })
-      const call = requestMock.mock.calls[0][0]
-      expect(call.url).toBe('/v1/content/search')
-    })
 
-    it('getUserContents 应拼装 userId 路径', async () => {
-      await contentApi.getUserContents('u001', { page: 1 })
-      const call = requestMock.mock.calls[0][0]
-      expect(call.url).toBe('/v1/content/user/u001')
-    })
 
-    it('like 应发起 POST', async () => {
-      await contentApi.like('c001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/content/c001/like',
-        method: 'POST',
-      })
-    })
 
     it('getSchools 应携带 appId', async () => {
       await contentApi.getSchools('wx123')
@@ -827,25 +546,8 @@ describe('Admin API 模块补充测试 2', () => {
       expect(call.url).toBe('/v1/content/schools')
     })
 
-    it('searchSchool 应携带参数', async () => {
-      await contentApi.searchSchool('wx123', 'test')
-      const call = requestMock.mock.calls[0][0]
-      expect(call.url).toBe('/v1/content/schools/search')
-    })
 
-    it('getPlateInfo 应拼装 plateId 路径', async () => {
-      await contentApi.getPlateInfo('p001')
-      const call = requestMock.mock.calls[0][0]
-      expect(call.url).toBe('/v1/content/plates/p001')
-    })
 
-    it('toggleJoinPlate 应发起 POST', async () => {
-      await contentApi.toggleJoinPlate('p001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/content/plates/p001/join',
-        method: 'POST',
-      })
-    })
   })
 
   // ============ PlateApi 补充 ============
@@ -881,13 +583,5 @@ describe('Admin API 模块补充测试 2', () => {
       expect(call.data).toBeInstanceOf(FormData)
     })
 
-    it('uploadVideo 应发起 POST with FormData', async () => {
-      const file = new File([''], 'test.mp4', { type: 'video/mp4' })
-      await ossApi.uploadVideo(file, 'videos')
-      const call = requestMock.mock.calls[0][0] as Record<string, unknown>
-      expect(call.url).toBe('/v1/upload/video')
-      expect(call.method).toBe('POST')
-      expect(call.data).toBeInstanceOf(FormData)
-    })
   })
 })

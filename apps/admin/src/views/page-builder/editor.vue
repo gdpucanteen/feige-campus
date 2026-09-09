@@ -17,15 +17,37 @@
       @redo="redo"
       @zoom-in="zoomIn"
       @zoom-out="zoomOut"
-      @reset-zoom="zoom = 1"
+      @reset-zoom="resetZoom"
       @preview="handlePreview"
       @save="handleSave"
       @publish="handlePublish"
       @show-templates="showTemplates = true"
+      @show-shortcuts="showShortcutsHelp = true"
       @version-history="openVersionHistory"
       @update:page-info="(v) => Object.assign(pageInfo, v)"
       @update:device-type="(v) => deviceType = v"
     />
+
+    <!-- P0-7: 冲突解决告警条（非模态，用户三选一） -->
+    <el-alert
+      v-if="editorState === 'conflict'"
+      class="conflict-alert"
+      type="error"
+      :title="t('页面已被其他管理员修改，自动保存已暂停')"
+      :closable="false"
+    >
+      <div class="conflict-actions">
+        <el-button
+          size="small"
+          type="primary"
+          @click="reloadFromServer"
+        >{{ t('加载服务端最新版本（丢弃本地修改）') }}</el-button>
+        <el-button
+          size="small"
+          @click="resumeEditing"
+        >{{ t('以我的版本继续编辑') }}</el-button>
+      </div>
+    </el-alert>
 
     <div class="builder-body">
       <!-- ==================== 左侧组件库 ==================== -->
@@ -37,139 +59,145 @@
       <!-- ==================== 中间画布 ==================== -->
       <div
         class="builder-canvas-wrapper"
-        :style="{ background: pageBgColor }"
+        @wheel="onCanvasWheel"
       >
+        <!-- P0-1 修复双重缩放：外层 viewport 承担布局宽度（基准宽×zoom），内层 frame 固定宽度仅做 scale -->
         <div
-          class="canvas-phone-frame"
-          :style="{
-            width: deviceType === 'mobile' ? 375 * zoom + 'px' : 768 * zoom + 'px',
-            transform: `scale(${zoom})`,
-            transformOrigin: 'top center'
-          }"
+          class="canvas-viewport"
+          :style="{ width: canvasViewportWidth }"
         >
-          <div class="phone-statusbar">
-            <span>9:41</span>
-            <span class="phone-statusbar-icons">📶 🔋</span>
-          </div>
-
           <div
-            class="canvas-drop-zone"
-            :class="{ 'drag-over': isDragOver }"
-            @dragover.prevent="onDragOver"
-            @dragleave="isDragOver = false"
-            @drop.prevent="onDrop"
-            @click.self="selectedBlockId = null"
+            class="canvas-phone-frame"
+            :style="canvasFrameStyle"
           >
-            <draggable
-              v-model="blocks"
-              item-key="id"
-              handle=".block-handle"
-              animation="200"
-              ghost-class="block-ghost"
-              chosen-class="block-chosen"
-              drag-class="block-dragging"
-              class="canvas-blocks"
-              @end="onDragEnd"
-              @start="onDragStartCanvas"
-            >
-              <template #item="{ element, index }">
-                <div
-                  class="canvas-block"
-                  :class="{
-                    'canvas-block--active': selectedBlockId === element.id,
-                    'canvas-block--hidden': element.props._hidden
-                  }"
-                  @click.stop="selectedBlockId = element.id"
-                >
-                  <div
-                    v-if="selectedBlockId === element.id"
-                    class="block-toolbar"
-                  >
-                    <span
-                      class="block-handle"
-                      :title="t('拖拽排序')"
-                    >⠿</span>
-                    <span class="block-type">{{ getCompName(element.type) }}</span>
-                    <span class="block-actions">
-                      <el-icon
-                        class="block-action"
-                        :title="element.props._hidden ? t('显示') : t('隐藏')"
-                        @click.stop="toggleBlockVisibility(element)"
-                      >
-                        <View v-if="element.props._hidden" />
-                        <Hide v-else />
-                      </el-icon>
-                      <el-icon
-                        class="block-action"
-                        :title="t('上移')"
-                        @click.stop="moveUp(index)"
-                      ><Top /></el-icon>
-                      <el-icon
-                        class="block-action"
-                        :title="t('下移')"
-                        @click.stop="moveDown(index)"
-                      ><Bottom /></el-icon>
-                      <el-icon
-                        class="block-action"
-                        :title="t('复制')"
-                        @click.stop="duplicateBlock"
-                      ><CopyDocument /></el-icon>
-                      <el-icon
-                        class="block-action block-delete"
-                        :title="t('删除')"
-                        @click.stop="deleteBlock(index)"
-                      ><Close /></el-icon>
-                    </span>
-                  </div>
-
-                  <div
-                    v-else
-                    class="block-mini-handle"
-                  >
-                    <span>⠿</span>
-                  </div>
-
-                  <div
-                    v-if="selectedBlockId === element.id"
-                    class="block-type-badge"
-                  >
-                    {{ element.type }}
-                  </div>
-
-                  <div
-                    v-if="element.props._hidden"
-                    class="block-hidden-badge"
-                  >
-                    <el-icon><Hide /></el-icon>{{ t('已隐藏') }}</div>
-
-                  <component
-                    :is="getBlockRenderer(element.type)"
-                    :type="element.type"
-                    :data="element.props"
-                    :preview="true"
-                  />
-                </div>
-              </template>
-            </draggable>
+            <div class="phone-statusbar">
+              <span>9:41</span>
+              <span class="phone-statusbar-icons">📶 🔋</span>
+            </div>
 
             <div
-              v-if="blocks.length === 0"
-              class="canvas-empty"
+              class="canvas-drop-zone"
+              :class="{ 'drag-over': isDragOver }"
+              :style="{ background: pageSettings.bgColor || '#f5f5f5' }"
+              @dragover.prevent="onDragOver"
+              @dragleave="isDragOver = false; dropIndex = null"
+              @drop.prevent="onDrop($event)"
+              @click.self="selectedBlockId = null"
             >
-              <div class="canvas-empty-icon">
-                <el-icon size="48">
-                  <Plus />
-                </el-icon>
-              </div>
-              <p class="canvas-empty-title">{{ t('从左侧拖拽组件到这里') }}</p>
-              <p class="canvas-empty-desc">{{ t('或点击组件快速添加') }}</p>
-              <el-button
-                type="primary"
-                text
-                @click="showTemplates = true"
+              <draggable
+                v-model="blocks"
+                item-key="id"
+                handle=".block-handle"
+                animation="200"
+                ghost-class="block-ghost"
+                chosen-class="block-chosen"
+                drag-class="block-dragging"
+                class="canvas-blocks"
+                @end="onDragEnd"
+                @start="onDragStartCanvas"
               >
-                选择模板快速开始 →
-              </el-button>
+                <template #item="{ element, index }">
+                  <div
+                    class="canvas-block"
+                    :class="{
+                      'canvas-block--active': selectedBlockId === element.id,
+                      'canvas-block--hidden': element.props._hidden,
+                      'canvas-block--invalid': invalidBlockIds.includes(element.id),
+                      'drop-before': dropIndex === index,
+                      'drop-after': dropIndex === blocks.length && index === blocks.length - 1,
+                    }"
+                    @click.stop="selectedBlockId = element.id"
+                  >
+                    <div
+                      v-if="selectedBlockId === element.id"
+                      class="block-toolbar"
+                    >
+                      <span
+                        class="block-handle"
+                        :title="t('拖拽排序')"
+                      >⠿</span>
+                      <span class="block-type">{{ getCompName(element.type) }}</span>
+                      <span class="block-actions">
+                        <el-icon
+                          class="block-action"
+                          :title="element.props._hidden ? t('显示') : t('隐藏')"
+                          @click.stop="toggleBlockVisibility(element)"
+                        >
+                          <View v-if="element.props._hidden" />
+                          <Hide v-else />
+                        </el-icon>
+                        <el-icon
+                          class="block-action"
+                          :title="t('上移')"
+                          @click.stop="moveUp(index)"
+                        ><Top /></el-icon>
+                        <el-icon
+                          class="block-action"
+                          :title="t('下移')"
+                          @click.stop="moveDown(index)"
+                        ><Bottom /></el-icon>
+                        <el-icon
+                          class="block-action"
+                          :title="t('复制')"
+                          @click.stop="duplicateBlock"
+                        ><CopyDocument /></el-icon>
+                        <el-icon
+                          class="block-action block-delete"
+                          :title="t('删除')"
+                          @click.stop="deleteBlock(index)"
+                        ><Close /></el-icon>
+                      </span>
+                    </div>
+
+                    <div
+                      v-else
+                      class="block-mini-handle"
+                    >
+                      <span>⠿</span>
+                    </div>
+
+                    <div
+                      v-if="selectedBlockId === element.id"
+                      class="block-type-badge"
+                    >
+                      {{ element.type }}
+                    </div>
+
+                    <div
+                      v-if="element.props._hidden"
+                      class="block-hidden-badge"
+                    >
+                      <el-icon><Hide /></el-icon>{{ t('已隐藏') }}</div>
+
+                    <component
+                      :is="getBlockRenderer(element.type)"
+                      :type="element.type"
+                      :data="element.props"
+                      :preview="true"
+                    />
+                  </div>
+                </template>
+              </draggable>
+
+              <div
+                v-if="blocks.length === 0"
+                class="canvas-empty"
+              >
+                <div class="canvas-empty-icon">
+                  <el-icon size="48">
+                    <Plus />
+                  </el-icon>
+                </div>
+                <p class="canvas-empty-title">{{ t('从左侧拖拽组件到这里') }}</p>
+                <p class="canvas-empty-desc">{{ t('或点击组件快速添加') }}</p>
+                <el-button
+                  type="primary"
+                  text
+                  @click="showTemplates = true"
+                >
+                  选择模板快速开始 →
+                </el-button>
+              </div>
             </div>
           </div>
         </div>
@@ -178,10 +206,10 @@
       <!-- ==================== 右侧属性面板 ==================== -->
       <PropsPanel
         :selected-block="selectedBlock"
-        :page-bg-color="pageBgColor"
+        :page-settings="pageSettings"
         @close="selectedBlockId = null"
         @change="pushHistory"
-        @update:page-bg-color="(v) => pageBgColor = v"
+        @update:page-settings="(v) => pageSettings = v"
       />
     </div>
 
@@ -194,7 +222,10 @@
       :close-on-click-modal="true"
     >
       <div class="preview-phone">
-        <div class="preview-phone-screen">
+        <div
+          class="preview-phone-screen"
+          :style="{ background: pageSettings.bgColor || '#f5f5f5' }"
+        >
           <component
             :is="getBlockRenderer(block.type)"
             v-for="block in visibleBlocks"
@@ -207,25 +238,47 @@
       </div>
     </el-dialog>
 
-    <!-- 模板选择弹窗 -->
+    <!-- 模板库弹窗（系统模板 / 我的模板 / 导入导出） -->
+    <TemplateLibraryDialog
+      :visible="showTemplates"
+      :blocks="blocks"
+      :user-templates="userTemplates"
+      @close="showTemplates = false"
+      @apply-system-template="applyTemplate"
+      @apply-user-template="applyUserTemplate"
+      @remove-user-template="removeTemplate"
+      @save-as-template="handleSaveAsTemplate"
+      @export-json="handleExportJson"
+      @import-json="handleImportJson"
+    />
+
+    <!-- P0-3: 快捷键帮助浮层（按 ? 切换） -->
     <el-dialog
-      v-model="showTemplates"
-      :title="t('选择模板')"
-      width="560px"
+      v-model="showShortcutsHelp"
+      :title="t('快捷键')"
+      width="420px"
     >
-      <div class="template-grid">
-        <div
-          v-for="tpl in pageTemplates"
-          :key="tpl.name"
-          class="template-card"
-          @click="applyTemplate(tpl)"
-        >
-          <el-icon size="32">
-            <component :is="tpl.icon" />
-          </el-icon>
-          <span>{{ tpl.name }}</span>
-        </div>
-      </div>
+      <table class="shortcut-table">
+        <thead>
+          <tr>
+            <th>{{ t('按键') }}</th>
+            <th>{{ t('行为') }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>Delete / Backspace</td><td>{{ t('删除选中组件') }}</td></tr>
+          <tr><td>Esc</td><td>{{ t('取消选中') }}</td></tr>
+          <tr><td>Ctrl/Cmd + D</td><td>{{ t('复制选中组件') }}</td></tr>
+          <tr><td>Ctrl/Cmd + C / V</td><td>{{ t('内部剪贴板复制 / 粘贴组件') }}</td></tr>
+          <tr><td>↑ / ↓</td><td>{{ t('选中组件上移 / 下移一位') }}</td></tr>
+          <tr><td>Alt + ↑ / ↓</td><td>{{ t('移到顶部 / 底部') }}</td></tr>
+          <tr><td>Ctrl/Cmd + Z / Shift+Z / Y</td><td>{{ t('撤销 / 重做') }}</td></tr>
+          <tr><td>Ctrl/Cmd + S</td><td>{{ t('保存') }}</td></tr>
+          <tr><td>+ / -</td><td>{{ t('画布缩放') }}</td></tr>
+          <tr><td>Ctrl+0</td><td>{{ t('重置缩放') }}</td></tr>
+          <tr><td>?</td><td>{{ t('显示 / 隐藏本帮助') }}</td></tr>
+        </tbody>
+      </table>
     </el-dialog>
 
     <VersionHistoryDialog
@@ -245,15 +298,15 @@ import draggable from 'vuedraggable'
 import {
   Plus, Close, View, Top, Bottom, CopyDocument, Hide,
 } from '@element-plus/icons-vue'
-import {
-  pageTemplates,
-} from './registry'
 import EditorToolbar from './components/EditorToolbar.vue'
 import ComponentSidebar from './components/ComponentSidebar.vue'
 import PropsPanel from './components/PropsPanel.vue'
 import VersionHistoryDialog from './components/VersionHistoryDialog.vue'
-import { usePageEditor } from './composables/usePageEditor'
+import TemplateLibraryDialog from './components/TemplateLibraryDialog.vue'
+import { usePageEditor, ZOOM_MAX, ZOOM_MIN } from './composables/usePageEditor'
+import { usePageTemplates, validateSchemaText, type UserPageTemplate } from './composables/usePageTemplates'
 import { useI18n } from 'vue-i18n'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 const { t } = useI18n()
 
@@ -261,20 +314,80 @@ const { t } = useI18n()
 const {
   // 状态
   blocks, selectedBlockId, saving, publishing, previewVisible, showTemplates,
-  isDragOver, autoSaved, pageBgColor, deviceType, zoom, pageInfo,
-  history, historyIndex,
+  isDragOver, autoSaved, pageSettings, invalidBlockIds, dropIndex, showShortcutsHelp,
+  deviceType, zoom, pageInfo, history, historyIndex,
   editorState, versions, versionsLoading, versionHistoryVisible,
   selectedBlock, visibleBlocks,
+  // P0-1 缩放
+  canvasViewportWidth, canvasFrameStyle, zoomIn, zoomOut, resetZoom,
   // 方法
-  goBack, undo, redo, zoomIn, zoomOut, handlePreview, handleSave, handlePublish,
+  goBack, undo, redo, handlePreview, handleSave, handlePublish,
   onDragStart, onDragOver, onDragStartCanvas, onDragEnd, onDrop,
   addBlock, deleteBlock, moveUp, moveDown, duplicateBlock, toggleBlockVisibility,
   applyTemplate, getCompName, getBlockRenderer, pushHistory, openVersionHistory, rollbackToVersion,
+  reloadFromServer, resumeEditing,
 } = usePageEditor()
+
+// ============ P1-6: 模板库 / JSON 导入导出 ============
+const { userTemplates, saveAsTemplate, removeTemplate, importSchemaText, exportSchemaJson } = usePageTemplates()
+
+const handleSaveAsTemplate = (name: string) => {
+  saveAsTemplate(name, blocks.value, pageSettings.value)
+}
+
+/** 应用用户模板：先整体确认，再校验 schema 后整页替换 */
+const applyUserTemplate = async (tpl: UserPageTemplate) => {
+  try {
+    await ElMessageBox.confirm(
+      t(`应用模板「${tpl.name}」将替换当前页面内容，确定吗？`),
+      t('应用模板'),
+      { type: 'warning' },
+    )
+  } catch { return }
+  const result = validateSchemaText(tpl.schema)
+  if (!result.ok) {
+    ElMessage.error(t('模板数据校验失败，已取消应用'))
+    return
+  }
+  result.blocks.forEach((b) => { b.props._hidden = false })
+  blocks.value = result.blocks
+  pageSettings.value = result.settings
+  selectedBlockId.value = null
+  showTemplates.value = false
+  pushHistory()
+  ElMessage.success(t('模板已应用'))
+}
+
+const handleExportJson = () => {
+  exportSchemaJson(blocks.value, pageSettings.value, `${pageInfo.pageKey || 'page'}-schema.json`)
+}
+
+const handleImportJson = (text: string) => {
+  if (!text) { ElMessage.error(t('导入失败：无法读取文件')); return }
+  const result = importSchemaText(text)
+  if (!result.ok) return
+  blocks.value = result.blocks
+  pageSettings.value = result.settings
+  selectedBlockId.value = null
+  showTemplates.value = false
+  pushHistory()
+  ElMessage.success(t('导入成功'))
+}
+
+// ============ P0-1: Ctrl+滚轮缩放画布 ============
+const onCanvasWheel = (e: WheelEvent) => {
+  if (!e.ctrlKey && !e.metaKey) return
+  e.preventDefault()
+  const step = e.deltaY < 0 ? 0.1 : -0.1
+  zoom.value = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round((zoom.value + step) * 10) / 10))
+}
 </script>
 
 <style scoped>
 .page-builder { height: 100vh; display: flex; flex-direction: column; background: #f0f2f5; }
+
+.conflict-alert { border-radius: 0; }
+.conflict-actions { display: flex; gap: 8px; margin-top: 8px; }
 
 /* ==================== 主体布局 ==================== */
 .builder-body { flex: 1; display: flex; overflow: hidden; }
@@ -285,10 +398,11 @@ const {
   flex: 1; display: flex; justify-content: center; align-items: flex-start;
   padding: 24px; overflow: auto; transition: background 0.2s;
 }
+/* P0-1: viewport 是唯一承担布局尺寸的层，宽度 = 基准宽 × zoom */
+.canvas-viewport { flex-shrink: 0; }
 .canvas-phone-frame {
   background: #fff; border-radius: 24px;
   box-shadow: 0 8px 40px rgba(0,0,0,0.12); overflow: hidden; min-height: 600px;
-  flex-shrink: 0;
 }
 .phone-statusbar {
   height: 36px; display: flex; align-items: center; justify-content: space-between;
@@ -303,6 +417,26 @@ const {
 .canvas-block:hover { border-color: #c7d2fe; }
 .canvas-block--active { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12); }
 .canvas-block--hidden { opacity: 0.4; }
+/* P0-2: 校验失败块红框高亮 */
+.canvas-block--invalid { border-color: #f56c6c !important; box-shadow: 0 0 0 3px rgba(245, 108, 108, 0.15) !important; }
+
+/* P0-5: 拖拽落点插入指示线 */
+.canvas-block.drop-before::after {
+  content: ''; position: absolute; top: -3px; left: 0; right: 0; height: 3px;
+  background: #4f46e5; border-radius: 2px; z-index: 60; pointer-events: none;
+}
+.canvas-block.drop-before::before {
+  content: ''; position: absolute; top: -6px; left: -2px; width: 9px; height: 9px;
+  border-radius: 50%; background: #4f46e5; z-index: 60; pointer-events: none;
+}
+.canvas-block.drop-after::after {
+  content: ''; position: absolute; bottom: -3px; left: 0; right: 0; height: 3px;
+  background: #4f46e5; border-radius: 2px; z-index: 60; pointer-events: none;
+}
+.canvas-block.drop-after::before {
+  content: ''; position: absolute; bottom: -6px; left: -2px; width: 9px; height: 9px;
+  border-radius: 50%; background: #4f46e5; z-index: 60; pointer-events: none;
+}
 
 .block-ghost { opacity: 0.3; background: #e0e7ff !important; border: 2px dashed #6366f1 !important; border-radius: 8px; }
 .block-chosen { cursor: grabbing; }
@@ -358,20 +492,16 @@ const {
 .canvas-empty-title { font-size: 15px; font-weight: 600; color: #606266; margin-bottom: 4px; }
 .canvas-empty-desc { font-size: 13px; color: #c0c4cc; margin-bottom: 12px; }
 
+/* ==================== 快捷键帮助 ==================== */
+.shortcut-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.shortcut-table th, .shortcut-table td { text-align: left; padding: 6px 10px; border-bottom: 1px solid #f0f0f0; }
+.shortcut-table th { color: #909399; font-weight: 600; font-size: 12px; }
+.shortcut-table td:first-child { font-family: 'SF Mono', Consolas, monospace; color: #4f46e5; white-space: nowrap; }
+
 /* ==================== 预览 ==================== */
 .preview-dialog :deep(.el-dialog__body) { padding: 0; }
 .preview-phone { width: 375px; max-height: 70vh; margin: 0 auto; background: #fff; overflow-y: auto; -webkit-overflow-scrolling: touch; }
 .preview-phone-screen { min-height: 100%; }
-
-/* ==================== 模板 ==================== */
-.template-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
-.template-card {
-  display: flex; flex-direction: column; align-items: center; gap: 8px;
-  padding: 24px 16px; border: 2px solid #ebeef5; border-radius: 12px;
-  cursor: pointer; transition: all 0.2s;
-}
-.template-card:hover { border-color: #4f46e5; background: #f5f3ff; transform: translateY(-2px); box-shadow: 0 4px 12px rgba(79, 70, 229, 0.15); }
-.template-card span { font-size: 14px; font-weight: 500; }
 
 :deep(.el-segmented) { --el-border-radius-base: 6px; }
 </style>

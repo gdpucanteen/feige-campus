@@ -109,7 +109,7 @@ describe('PropsPanel 组件', () => {
     const mod = await import('./PropsPanel.vue')
     const w = mount(mod.default, {
       ...createGlobalConfig(),
-      props: { selectedBlock: null, pageBgColor: '#f0f2f5' },
+      props: { selectedBlock: null, pageSettings: {} },
     })
     await flushPromises()
     expect(w.find('.props-empty').exists()).toBe(true)
@@ -122,7 +122,7 @@ describe('PropsPanel 组件', () => {
     const block = createBlock('text', { content: 'Hello', color: '#333' })
     const w = mount(mod.default, {
       ...createGlobalConfig(),
-      props: { selectedBlock: block, pageBgColor: '#f0f2f5' },
+      props: { selectedBlock: block, pageSettings: {} },
     })
     await flushPromises()
     expect(w.find('.sidebar-scroll').exists()).toBe(true)
@@ -136,7 +136,7 @@ describe('PropsPanel 组件', () => {
     const block = createBlock('text', { content: 'Hello' })
     const w = mount(mod.default, {
       ...createGlobalConfig(),
-      props: { selectedBlock: block, pageBgColor: '#f0f2f5' },
+      props: { selectedBlock: block, pageSettings: {} },
     })
     await flushPromises()
     const closeBtn = w.find('button')
@@ -150,7 +150,7 @@ describe('PropsPanel 组件', () => {
     const block = createBlock('text', { content: 'Hello' })
     const w = mount(mod.default, {
       ...createGlobalConfig(),
-      props: { selectedBlock: block, pageBgColor: '#f0f2f5' },
+      props: { selectedBlock: block, pageSettings: {} },
     })
     await flushPromises()
     expect(w.vm.getCompName('text')).toBe('文本')
@@ -163,7 +163,7 @@ describe('PropsPanel 组件', () => {
     const block = createBlock('text', { content: 'Hello' })
     const w = mount(mod.default, {
       ...createGlobalConfig(),
-      props: { selectedBlock: block, pageBgColor: '#f0f2f5' },
+      props: { selectedBlock: block, pageSettings: {} },
     })
     await flushPromises()
     expect(w.vm.getCompDesc('text')).toBe('文本组件')
@@ -176,7 +176,7 @@ describe('PropsPanel 组件', () => {
     const block = createBlock('text', { content: 'Hello' })
     const w = mount(mod.default, {
       ...createGlobalConfig(),
-      props: { selectedBlock: block, pageBgColor: '#f0f2f5' },
+      props: { selectedBlock: block, pageSettings: {} },
     })
     await flushPromises()
     w.vm.updateProp('content', 'World')
@@ -189,7 +189,7 @@ describe('PropsPanel 组件', () => {
     const block = createBlock('text', { content: 'Hello', color: '#333' })
     const w = mount(mod.default, {
       ...createGlobalConfig(),
-      props: { selectedBlock: block, pageBgColor: '#f0f2f5' },
+      props: { selectedBlock: block, pageSettings: {} },
     })
     await flushPromises()
     const groups = w.vm.groupedProps
@@ -203,7 +203,7 @@ describe('PropsPanel 组件', () => {
     const mod = await import('./PropsPanel.vue')
     const w = mount(mod.default, {
       ...createGlobalConfig(),
-      props: { selectedBlock: null, pageBgColor: '#f0f2f5' },
+      props: { selectedBlock: null, pageSettings: {} },
     })
     await flushPromises()
     expect(w.vm.groupedProps).toEqual([])
@@ -215,7 +215,7 @@ describe('PropsPanel 组件', () => {
     const block = createBlock('image-block', { src: 'https://test.com/img.png', radius: 10 })
     const w = mount(mod.default, {
       ...createGlobalConfig(),
-      props: { selectedBlock: block, pageBgColor: '#f0f2f5' },
+      props: { selectedBlock: block, pageSettings: {} },
     })
     await flushPromises()
     expect(w.find('.image-upload').exists()).toBe(true)
@@ -227,7 +227,7 @@ describe('PropsPanel 组件', () => {
     const block = createBlock('image-block', { src: '', radius: 10 })
     const w = mount(mod.default, {
       ...createGlobalConfig(),
-      props: { selectedBlock: block, pageBgColor: '#f0f2f5' },
+      props: { selectedBlock: block, pageSettings: {} },
     })
     await flushPromises()
     await w.vm.handleImageUpload({ file: new File([''], 'test.png', { type: 'image/png' }) }, 'src')
@@ -244,7 +244,7 @@ describe('PropsPanel 组件', () => {
     const block = createBlock('image-block', { src: '', radius: 10 })
     const w = mount(mod.default, {
       ...createGlobalConfig(),
-      props: { selectedBlock: block, pageBgColor: '#f0f2f5' },
+      props: { selectedBlock: block, pageSettings: {} },
     })
     await flushPromises()
     await w.vm.handleImageUpload({ file: new File([''], 'test.png', { type: 'image/png' }) }, 'src')
@@ -257,7 +257,7 @@ describe('PropsPanel 组件', () => {
     const mod = await import('./PropsPanel.vue')
     const w = mount(mod.default, {
       ...createGlobalConfig(),
-      props: { selectedBlock: null, pageBgColor: '#f0f2f5' },
+      props: { selectedBlock: null, pageSettings: {} },
     })
     await flushPromises()
     const result = w.vm.getDefaultListItem([
@@ -273,7 +273,7 @@ describe('PropsPanel 组件', () => {
     const mod = await import('./PropsPanel.vue')
     const w = mount(mod.default, {
       ...createGlobalConfig(),
-      props: { selectedBlock: null, pageBgColor: '#f0f2f5' },
+      props: { selectedBlock: null, pageSettings: {} },
     })
     await flushPromises()
     expect(w.vm.getDefaultListItem(undefined)).toEqual({})
@@ -285,7 +285,7 @@ describe('PropsPanel 组件', () => {
     const block = createBlock('countdown', { endTime: '2024-12-31 00:00:00' })
     const w = mount(mod.default, {
       ...createGlobalConfig(),
-      props: { selectedBlock: block, pageBgColor: '#f0f2f5' },
+      props: { selectedBlock: block, pageSettings: {} },
     })
     await flushPromises()
     // Should contain date picker elements (input elements from el-date-picker stub)
@@ -298,24 +298,23 @@ describe('PropsPanel 组件', () => {
     const block = createBlock('list', { items: [] })
     const w = mount(mod.default, {
       ...createGlobalConfig(),
-      props: { selectedBlock: block, pageBgColor: '#f0f2f5' },
+      props: { selectedBlock: block, pageSettings: {} },
     })
     await flushPromises()
     expect(w.find('.list-editor').exists()).toBe(true)
     w.unmount()
   })
 
-  it('pageBgColor v-model proxy 应正确工作', async () => {
+  it('updatePageSettings 应触发 update:pageSettings', async () => {
     const mod = await import('./PropsPanel.vue')
     const w = mount(mod.default, {
       ...createGlobalConfig(),
-      props: { selectedBlock: null, pageBgColor: '#f0f2f5' },
+      props: { selectedBlock: null, pageSettings: {} },
     })
     await flushPromises()
-    // Test the computed setter
-    w.vm.pageBgColor = '#ffffff'
-    expect(w.emitted('update:pageBgColor')).toBeTruthy()
-    expect(w.emitted('update:pageBgColor')![0]).toEqual(['#ffffff'])
+    w.vm.updatePageSettings('bgColor', '#ffffff')
+    expect(w.emitted('update:pageSettings')).toBeTruthy()
+    expect(w.emitted('update:pageSettings')![0]).toEqual([{ bgColor: '#ffffff' }])
     w.unmount()
   })
 
@@ -324,7 +323,7 @@ describe('PropsPanel 组件', () => {
     const block = createBlock('text', { content: 'Hello', color: '#333' })
     const w = mount(mod.default, {
       ...createGlobalConfig(),
-      props: { selectedBlock: block, pageBgColor: '#f0f2f5' },
+      props: { selectedBlock: block, pageSettings: {} },
     })
     await flushPromises()
     const config = w.vm.selectedBlockPropsConfig
@@ -336,7 +335,7 @@ describe('PropsPanel 组件', () => {
     const mod = await import('./PropsPanel.vue')
     const w = mount(mod.default, {
       ...createGlobalConfig(),
-      props: { selectedBlock: null, pageBgColor: '#f0f2f5' },
+      props: { selectedBlock: null, pageSettings: {} },
     })
     await flushPromises()
     expect(w.vm.selectedBlockPropsConfig).toEqual([])
@@ -347,7 +346,7 @@ describe('PropsPanel 组件', () => {
     const mod = await import('./PropsPanel.vue')
     const w = mount(mod.default, {
       ...createGlobalConfig(),
-      props: { selectedBlock: null, pageBgColor: '#f0f2f5' },
+      props: { selectedBlock: null, pageSettings: {} },
     })
     await flushPromises()
     expect(() => w.vm.updateProp('key', 'val')).not.toThrow()
@@ -358,7 +357,7 @@ describe('PropsPanel 组件', () => {
     const mod = await import('./PropsPanel.vue')
     const w = mount(mod.default, {
       ...createGlobalConfig(),
-      props: { selectedBlock: null, pageBgColor: '#f0f2f5' },
+      props: { selectedBlock: null, pageSettings: {} },
     })
     await flushPromises()
     await w.vm.handleImageUpload({ file: new File([''], 'test.png', { type: 'image/png' }) }, 'src')

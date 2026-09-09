@@ -17,6 +17,10 @@ import QRCode from 'qrcode'
 const render = (type: string, data: Record<string, unknown> = {}, preview = false) =>
   mount(BlockRenderers, { ...createGlobalConfig(), props: { type, data, preview } })
 
+/** P0-8 拆分后，内部状态在各子渲染器上（defineExpose） */
+const childOf = (wrapper: ReturnType<typeof mount>, name: string) =>
+  wrapper.findComponent({ name }).vm as unknown as Record<string, unknown>
+
 describe('BlockRenderers 覆盖补齐', () => {
   const wrappers: VueWrapper[] = []
 
@@ -39,7 +43,7 @@ describe('BlockRenderers 覆盖补齐', () => {
     vi.useFakeTimers()
     const w = render('carousel', { images: JSON.stringify([{ src: 'a.png' }, { src: 'b.png' }]), height: 120 }, false)
     wrappers.push(w)
-    const vm = w.vm as unknown as { carouselIndex: number }
+    const vm = childOf(w, 'CarouselBlock') as unknown as { carouselIndex: number }
     expect(vm.carouselIndex).toBe(0)
     vi.advanceTimersByTime(3000)
     expect(vm.carouselIndex).toBe(1)
@@ -91,25 +95,25 @@ describe('BlockRenderers 覆盖补齐', () => {
   it('倒计时无/非法/过期/正常 endTime 分别计算', () => {
     const noTime = render('countdown', {})
     wrappers.push(noTime)
-    expect((noTime.vm as unknown as { countdownTime: { days: number } }).countdownTime.days).toBe(0)
+    expect((childOf(noTime, 'CountdownBlock') as unknown as { countdownTime: { days: number } }).countdownTime.days).toBe(0)
 
     const bad = render('countdown', { endTime: 'not-a-date' })
     wrappers.push(bad)
-    expect((bad.vm as unknown as { countdownTime: { days: number } }).countdownTime.days).toBe(0)
+    expect((childOf(bad, 'CountdownBlock') as unknown as { countdownTime: { days: number } }).countdownTime.days).toBe(0)
 
     const expired = render('countdown', { endTime: '2020-01-01T00:00:00' })
     wrappers.push(expired)
-    expect((expired.vm as unknown as { countdownTime: { days: number } }).countdownTime.days).toBe(0)
+    expect((childOf(expired, 'CountdownBlock') as unknown as { countdownTime: { days: number } }).countdownTime.days).toBe(0)
 
     const future = render('countdown', { endTime: '2099-01-01T00:00:00' })
     wrappers.push(future)
-    expect((future.vm as unknown as { countdownTime: { days: number } }).countdownTime.days).toBeGreaterThan(0)
+    expect((childOf(future, 'CountdownBlock') as unknown as { countdownTime: { days: number } }).countdownTime.days).toBeGreaterThan(0)
   })
 
   it('非预览模式下点击标签页应切换 activeTab', async () => {
     const w = render('tabs', { tabs: JSON.stringify([{ title: 'A' }, { title: 'B' }]) }, false)
     wrappers.push(w)
-    const vm = w.vm as unknown as { activeTab: number; handleTabClick: (i: number) => void }
+    const vm = childOf(w, 'TabsBlock') as unknown as { activeTab: number; handleTabClick: (i: number) => void }
     vm.handleTabClick(1)
     expect(vm.activeTab).toBe(1)
   })
@@ -118,7 +122,7 @@ describe('BlockRenderers 覆盖补齐', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const w = render('search-bar', { actionType: 'navigate', actionUrl: '/pages/index' }, false)
     wrappers.push(w)
-    const vm = w.vm as unknown as { handleSearchClick: () => void }
+    const vm = childOf(w, 'SearchBarBlock') as unknown as { handleSearchClick: () => void }
     vm.handleSearchClick()
     expect(warnSpy).toHaveBeenCalledWith('[search-bar] navigate to:', '/pages/index')
   })
@@ -127,7 +131,7 @@ describe('BlockRenderers 覆盖补齐', () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const w = render('search-bar', { actionType: 'navigate', actionUrl: '/pages/index' }, true)
     wrappers.push(w)
-    const vm = w.vm as unknown as { handleSearchClick: () => void }
+    const vm = childOf(w, 'SearchBarBlock') as unknown as { handleSearchClick: () => void }
     vm.handleSearchClick()
     expect(warnSpy).not.toHaveBeenCalled()
   })
@@ -135,11 +139,11 @@ describe('BlockRenderers 覆盖补齐', () => {
   it('轮播图索引越界且图片变化时应重置为 0', async () => {
     const w = render('carousel', { images: JSON.stringify([{ src: 'a.png' }, { src: 'b.png' }]), height: 120 }, false)
     wrappers.push(w)
-    const vm = w.vm as unknown as { carouselIndex: number }
+    const vm = childOf(w, 'CarouselBlock') as unknown as { carouselIndex: number }
     vm.carouselIndex = 5
     // 更新图片触发 parsedImages watch → 越界索引重置
     await w.setProps({ data: { images: JSON.stringify([{ src: 'c.png' }]), height: 120 } })
-    expect((w.vm as unknown as { carouselIndex: number }).carouselIndex).toBe(0)
+    expect((childOf(w, 'CarouselBlock') as unknown as { carouselIndex: number }).carouselIndex).toBe(0)
   })
 
   it('二维码生成失败应清空 dataUrl', async () => {
@@ -148,7 +152,7 @@ describe('BlockRenderers 覆盖补齐', () => {
     wrappers.push(w)
     await Promise.resolve()
     await Promise.resolve()
-    expect((w.vm as unknown as { qrCodeDataUrl: string }).qrCodeDataUrl).toBe('')
+    expect((childOf(w, 'QrcodeDisplayBlock') as unknown as { qrCodeDataUrl: string }).qrCodeDataUrl).toBe('')
   })
 
   it('二维码生成成功应写入 dataUrl', async () => {
@@ -156,6 +160,6 @@ describe('BlockRenderers 覆盖补齐', () => {
     wrappers.push(w)
     await Promise.resolve()
     await Promise.resolve()
-    expect((w.vm as unknown as { qrCodeDataUrl: string }).qrCodeDataUrl).toContain('data:image/png')
+    expect((childOf(w, 'QrcodeDisplayBlock') as unknown as { qrCodeDataUrl: string }).qrCodeDataUrl).toContain('data:image/png')
   })
 })

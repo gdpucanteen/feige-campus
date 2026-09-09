@@ -22,6 +22,8 @@ export const BLOCK_DEFAULTS: Record<BlockType, Record<string, number | string | 
   },
   'button': {
     fontSize: 14,
+    bgColor: '#4f46e5',
+    textColor: '#fff',
     round: false,
     fullWidth: false,
     bold: false,

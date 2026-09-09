@@ -1,7 +1,7 @@
 <template>
   <div>
     <div class="page-header">
-      <h2>{{ t('PC端装修') }}</h2>
+      <h2>{{ t('页面装修') }}</h2>
       <el-button
         type="primary"
         :icon="Plus"
@@ -51,7 +51,7 @@
       />
       <el-table-column
         :label="t('操作')"
-        width="280"
+        width="340"
         fixed="right"
       >
         <template #default="{ row }">
@@ -69,6 +69,13 @@
           >{{ t('发布') }}</el-button>
           <el-button
             size="small"
+            type="warning"
+            plain
+            :icon="CopyDocument"
+            @click="handleDuplicate(row)"
+          >{{ t('复制') }}</el-button>
+          <el-button
+            size="small"
             type="danger"
             :icon="Delete"
             @click="handleDelete(row)"
@@ -82,12 +89,13 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { Plus, Edit, Delete } from '@element-plus/icons-vue'
+import { Plus, Edit, Delete, CopyDocument } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { pageBuilderApi } from '@/api'
 import type { TableRecord } from '@/api'
 import { useI18n } from 'vue-i18n'
 import { escapeHtml } from '@/utils/frontend-helpers'
+import { parsePageSchema } from '@feige/page-renderer-schema'
 
 const { t } = useI18n()
 const router = useRouter()
@@ -130,6 +138,35 @@ const handleDelete = async (row: TableRecord) => {
     loadData()
   } catch (e) {
     if (e !== 'cancel') ElMessage.error(t('删除失败'))
+  }
+}
+
+/**
+ * P1-6: 页面复制 — 读源页 detail 的 schema，走 saveDraft 创建新页。
+ * 仅组合现有接口（draft + detail），无需新后端能力。
+ */
+const handleDuplicate = async (row: TableRecord) => {
+  const sourceId = String(row.id ?? '')
+  if (!sourceId) return
+  try {
+    const source = await pageBuilderApi.detail(sourceId) as TableRecord
+    // schema 校验后再复制，避免把坏数据带进新页面
+    const parsed = parsePageSchema(String(source.schema || '[]'))
+    if (!parsed.ok) {
+      ElMessage.error(t('源页面数据校验失败，无法复制'))
+      return
+    }
+    const suffix = Date.now().toString(36).slice(-4)
+    await pageBuilderApi.saveDraft({
+      pageName: `${source.pageName || t('未命名页面')}${t('副本')}`,
+      pageKey: `${source.pageKey || 'page'}_copy_${suffix}`,
+      pageType: Number(source.pageType ?? 0),
+      schema: JSON.stringify(parsed.schema),
+    })
+    ElMessage.success(t('页面已复制'))
+    loadData()
+  } catch {
+    ElMessage.error(t('复制失败'))
   }
 }
 

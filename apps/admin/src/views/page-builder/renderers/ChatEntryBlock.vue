@@ -1,0 +1,31 @@
+<template>
+  <div :style="frameStyle">
+    <div style="width:44px;height:44px;border-radius:50%;background:linear-gradient(135deg,#4f46e5,#6366f1);display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;flex-shrink:0">
+      💬
+    </div>
+    <div style="flex:1">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <span style="font-size:14px;font-weight:600">私信</span>
+        <el-badge v-if="data.unreadCount" :value="data.unreadCount" type="danger" />
+      </div>
+      <div style="font-size:12px;color:#999;margin-top:2px">{{ data.previewText || '暂无新消息' }}</div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+import type { TableRecord } from '@/api'
+import { toNumber } from './shared'
+
+const props = defineProps<{ data: TableRecord; preview?: boolean }>()
+
+const frameStyle = computed(() => ({
+  background: props.data.bgColor || '#fff',
+  borderRadius: toNumber(props.data.borderRadius, 12) + 'px',
+  padding: '12px',
+  display: 'flex',
+  alignItems: 'center',
+  gap: '12px',
+}))
+</script>

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import { defineComponent, ref } from 'vue'
+import { defineComponent, ref, computed } from 'vue'
 import { createGlobalConfig, createIconMock } from '@/test/mount-helper'
 
 // ── Mock API ──
@@ -35,6 +35,7 @@ vi.mock('element-plus', () => ({ ElMessage: mockElMessage, ElMessageBox: mockElM
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { id: '' }, query: {} }),
   useRouter: () => ({ push: vi.fn() }),
+  onBeforeRouteLeave: () => undefined,
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
 vi.mock('@/stores', () => ({
@@ -91,10 +92,12 @@ vi.mock('./composables/usePageEditor', () => ({
     applyingMini: ref(false), applyingH5: ref(false),
     hasUnsavedChanges: ref(false), previewVisible: ref(false), showTemplates: ref(false),
     isDragOver: ref(false), autoSaved: ref(false),
-    pageBgColor: ref('#f0f2f5'), deviceType: ref('mobile'), zoom: ref(1),
+    pageSettings: ref({}), invalidBlockIds: ref([]), dropIndex: ref(null), showShortcutsHelp: ref(false),
+    deviceType: ref('mobile'), zoom: ref(1),
     pageInfo: { id: '', pageName: '', pageKey: '', pageType: 0, status: 0 },
     history: ref([]), historyIndex: ref(-1), selectedBlock: ref(null), visibleBlocks: ref([]),
-    goBack: vi.fn(), undo: vi.fn(), redo: vi.fn(), zoomIn: vi.fn(), zoomOut: vi.fn(),
+    canvasViewportWidth: computed(() => '375px'), canvasFrameStyle: computed(() => ({})),
+    goBack: vi.fn(), undo: vi.fn(), redo: vi.fn(), zoomIn: vi.fn(), zoomOut: vi.fn(), resetZoom: vi.fn(),
     handlePreview: vi.fn(), handleSave: vi.fn().mockResolvedValue(true), handlePublish: vi.fn(),
     handleApplyMini: vi.fn(), handleApplyH5: vi.fn(),
     onDragStart: vi.fn(), onDragOver: vi.fn(), onDragStartCanvas: vi.fn(), onDragEnd: vi.fn(), onDrop: vi.fn(),

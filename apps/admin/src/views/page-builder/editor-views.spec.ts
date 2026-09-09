@@ -42,6 +42,7 @@ const mockRouterPush = vi.fn()
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { id: '1' }, query: {} }),
   useRouter: () => ({ push: mockRouterPush }),
+  onBeforeRouteLeave: () => undefined,
 }))
 
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (s: string) => s }) }))
