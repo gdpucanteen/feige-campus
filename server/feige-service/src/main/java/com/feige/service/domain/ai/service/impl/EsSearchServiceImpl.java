@@ -417,6 +417,9 @@ public class EsSearchServiceImpl implements EsSearchService {
             doc.put("title", item.getOrderTitle());
             doc.put("content", item.getOrderContent());
             doc.put("price", item.getOrderCost() != null ? item.getOrderCost().doubleValue() : 0);
+            doc.put("originPrice", item.getOriginPrice() != null ? item.getOriginPrice().doubleValue() : null);
+            doc.put("negotiable", item.getNegotiable());
+            doc.put("orderImg", item.getOrderImg());
             doc.put("orderKind", item.getOrderKind());
             doc.put("schoolId", item.getSchoolId());
             doc.put("orderState", item.getOrderState());

@@ -61,6 +61,13 @@ public class ClockInServiceImpl implements ClockInService {
     // BUG-3修复: 事务模板 — 重试补发改为每条记录独立事务，不再与方法级事务共用边界
     private final TransactionTemplate transactionTemplate;
 
+    /**
+     * P0-3: 通知生产者 — 打卡奖励到账通知。
+     * 字段注入保持既有测试构造方式兼容（ClockIn 相关测试按位置参数 new 本类）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.mq.MessageProducer messageProducer;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ClockInActivity createActivity(ClockInActivity activity, String creatorId) {
@@ -341,10 +348,32 @@ public class ClockInServiceImpl implements ClockInService {
             walletService.addBalanceInternal(userId, rewardAmount,
                     "打卡活动奖励: " + activityId, "CLOCK_IN_REWARD");
             log.info("打卡奖励发放: userId={}, amount={}, activityId={}", userId, rewardAmount, activityId);
+            // P0-3: 奖励到账通知（资金类走 PAYMENT 类型 → Remind 落库 + WS 推送；失败不影响主流程）
+            sendRewardArrivalNotification(userId, activityId, rewardAmount);
         } catch (Exception e) {
             log.error("打卡奖励发放失败(已入重试队列): userId={}, activityId={}, amount={}, err={}",
                     userId, activityId, rewardAmount, e.getMessage(), e);
             pushRewardRetryRecord(recordId, userId, activityId, rewardAmount, e.getMessage());
+        }
+    }
+
+    /**
+     * P0-3: 打卡奖励到账通知 — 走既有 MQ 通知管线，失败仅告警
+     */
+    private void sendRewardArrivalNotification(String userId, String activityId, BigDecimal rewardAmount) {
+        if (messageProducer == null || !StringUtils.hasText(userId)) {
+            return;
+        }
+        try {
+            messageProducer.sendNotification(com.feige.service.mq.NotificationMessage.builder()
+                    .type(com.feige.service.mq.NotificationMessage.NotificationType.PAYMENT)
+                    .toUserId(userId)
+                    .title("打卡奖励已到账")
+                    .content("您的打卡奖励 " + rewardAmount.toPlainString() + " 元已到账钱包（活动: " + activityId + "）")
+                    .bizId(activityId)
+                    .build());
+        } catch (Exception e) {
+            log.warn("打卡奖励到账通知发送失败: userId={}, activityId={}, err={}", userId, activityId, e.getMessage());
         }
     }
 

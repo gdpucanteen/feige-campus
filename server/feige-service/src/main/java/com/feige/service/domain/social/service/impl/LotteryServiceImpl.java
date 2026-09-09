@@ -38,6 +38,16 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
     // BUG-12修复: 注入ContentService用于校验帖子归属
     private final ContentService contentService;
 
+    /**
+     * P0-3: 通知生产者 — 中奖通知。
+     * 字段注入保持既有测试构造方式兼容（Lottery 相关测试按位置参数 new 本类）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.mq.MessageProducer messageProducer;
+
+    /** P0-3: 单次开奖最多通知的中奖人数（防大批量开奖刷屏/MQ洪峰，超出部分仅记录日志） */
+    private static final int WINNER_NOTIFY_CAP = 200;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public String createLottery(String userId, String contentId, Integer schoolId,
@@ -270,11 +280,49 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
                 .set(LotteryActivity::getTotalWinnerCount, winners.size())
                 .set(LotteryActivity::getUpdateTime, LocalDateTime.now()));
 
+        // P0-3: 中奖通知 — 开奖在事务内，通知走 MQ 异步消费；单条失败不影响开奖结果
+        notifyWinners(lotteryId, winners);
+
         Map<String, Object> result = new HashMap<>();
         result.put("winners", winners);
         result.put("totalWinners", winners.size());
         log.info("开奖成功: lotteryId={}, winners={}", lotteryId, winners.size());
         return result;
+    }
+
+    /**
+     * P0-3: 逐个通知中奖用户（SYSTEM 类型 → Remind 落库 + WS 推送）。
+     * 上限 WINNER_NOTIFY_CAP 防洪峰；通知失败仅告警。
+     */
+    private void notifyWinners(String lotteryId, List<Map<String, Object>> winners) {
+        if (winners == null || winners.isEmpty() || messageProducer == null) {
+            return;
+        }
+        int notified = 0;
+        for (Map<String, Object> w : winners) {
+            if (notified >= WINNER_NOTIFY_CAP) {
+                log.warn("中奖通知超出单次上限，其余不再发送: lotteryId={}, total={}, sent={}",
+                        lotteryId, winners.size(), notified);
+                break;
+            }
+            Object userIdObj = w.get("userId");
+            Object prizeNameObj = w.get("prizeName");
+            if (!(userIdObj instanceof String winnerUserId)) {
+                continue;
+            }
+            try {
+                messageProducer.sendNotification(com.feige.service.mq.NotificationMessage.builder()
+                        .type(com.feige.service.mq.NotificationMessage.NotificationType.SYSTEM)
+                        .toUserId(winnerUserId)
+                        .title("恭喜你中奖啦")
+                        .content("你在抽奖活动中获得「" + (prizeNameObj != null ? prizeNameObj : "奖品") + "」，请联系发奖方领取")
+                        .bizId(lotteryId)
+                        .build());
+                notified++;
+            } catch (Exception e) {
+                log.warn("中奖通知发送失败: lotteryId={}, to={}, err={}", lotteryId, winnerUserId, e.getMessage());
+            }
+        }
     }
 
     @Override

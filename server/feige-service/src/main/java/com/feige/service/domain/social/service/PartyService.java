@@ -28,6 +28,9 @@ void joinParty(String partyId, String userId);
 /** 退出活动 */
 void leaveParty(String partyId, String userId);
 
+/** P0-4: 查询用户是否已加入组局（state=1 已报名 / state=2 已确认 均视为已加入） */
+boolean hasJoined(String partyId, String userId);
+
 /** 获取组局分类列表 */
 List<PartyKind> getKindList(Integer schoolId);
 

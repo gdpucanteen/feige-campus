@@ -51,6 +51,8 @@ class SecondhandServiceDeepCoverageTest extends MybatisPlusTestBase {
     @Mock InformService inform;
     @Mock BusinessMetrics metrics;
     @Mock EsSearchService search;
+    @Mock com.feige.service.domain.trade.mapper.SecondhandFavoriteMapper favoriteMapper;
+    @Mock com.feige.service.domain.trade.mapper.SecondhandViewHistoryMapper viewHistoryMapper;
 
     private SecondhandServiceImpl service;
 
@@ -59,6 +61,8 @@ class SecondhandServiceDeepCoverageTest extends MybatisPlusTestBase {
         service = spy(new SecondhandServiceImpl(redis, wallet, compensation, payment, subscribe, block, inform, metrics));
         ReflectionTestUtils.setField(service, "baseMapper", mapper);
         ReflectionTestUtils.setField(service, "esSearchService", search);
+        ReflectionTestUtils.setField(service, "favoriteMapper", favoriteMapper);
+        ReflectionTestUtils.setField(service, "viewHistoryMapper", viewHistoryMapper);
         lenient().when(redis.opsForValue()).thenReturn(values);
         lenient().when(mapper.selectPage(any(), any())).thenAnswer(inv -> inv.getArgument(0));
         lenient().when(mapper.selectList(any())).thenReturn(List.of());
@@ -246,17 +250,31 @@ class SecondhandServiceDeepCoverageTest extends MybatisPlusTestBase {
     }
 
     @Test
-    void favoriteScanLoadsIdsAndPageQueriesSellerBuyerIncome() {
-        org.springframework.data.redis.core.Cursor<String> cursor = mock(org.springframework.data.redis.core.Cursor.class);
-        when(redis.scan(any())).thenReturn(cursor);
-        when(cursor.hasNext()).thenReturn(true, true, false);
-        when(cursor.next()).thenReturn("feige:secondhand:fav:u:i1", "feige:secondhand:fav:u:i2");
+    void favoriteDbPagingAndPageQueriesSellerBuyerIncome() {
+        // P0-6: 收藏列表改查 DB(bbs_secondhand_favorite)，按收藏时间序回填商品
+        var favPage = new Page<com.feige.service.domain.trade.entity.SecondhandFavorite>(1, 10);
+        favPage.setRecords(List.of(new com.feige.service.domain.trade.entity.SecondhandFavorite()
+                .setUserId("u").setItemId("i1")));
+        favPage.setTotal(1);
+        when(favoriteMapper.selectPage(any(), any())).thenReturn(favPage);
+        doReturn(List.of(new Secondhand().setId("i1").setOrderState(0))).when(service).list(any(LambdaQueryWrapper.class));
+        Page<Secondhand> favorites = service.pageUserFavorites(1, 10, "u");
+        assertEquals(1, favorites.getTotal());
+        assertEquals("i1", favorites.getRecords().get(0).getId());
+
+        // 空收藏直接返回空页
+        Page<com.feige.service.domain.trade.entity.SecondhandFavorite> emptyFav =
+                new Page<>(1, 10);
+        emptyFav.setRecords(List.of());
+        when(favoriteMapper.selectPage(any(), any())).thenReturn(emptyFav);
+        assertTrue(service.pageUserFavorites(1, 10, "u").getRecords().isEmpty());
+
         Page<Secondhand> page = new Page<>(1, 10);
         page.setRecords(List.of(new Secondhand().setId("i1")));
         when(mapper.selectPage(any(), any())).thenReturn(page);
-        assertEquals(1, service.pageUserFavorites(1, 10, "u").getRecords().size());
         assertSame(page, service.getSellerIncome("seller", 1, 10));
         assertSame(page, service.getBuyerSpending("buyer", 1, 10));
+        assertSame(page, service.pageSellerItems("seller", 1, 10));
     }
 
     @Test

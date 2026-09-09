@@ -24,6 +24,13 @@ import java.time.LocalDateTime;
 @Service
 public class ErrandRiderServiceImpl extends ServiceImpl<ErrandRiderMapper, ErrandRider> implements ErrandRiderService {
 
+    /**
+     * P0-3: 通知生产者 — 骑手审核结果通知。
+     * 字段注入保持与既有测试构造方式兼容（ErrandRiderServiceUnitTest 直接 new 本类）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.mq.MessageProducer messageProducer;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public ErrandRider applyRider(ErrandRider rider, String userId) {
@@ -65,7 +72,31 @@ public class ErrandRiderServiceImpl extends ServiceImpl<ErrandRiderMapper, Erran
                 .eq(ErrandRider::getAuditState, 0)
                 .set(ErrandRider::getAuditState, auditState)
                 .set(ErrandRider::getUpdateTime, LocalDateTime.now()));
+        // P0-3: 审核结果通知骑手（失败不影响审核主流程）
+        sendRiderAuditNotification(rider, auditState);
         log.info("骑手审核: riderId={}, auditState={}, reason={}", riderId, auditState, reason);
+    }
+
+    /**
+     * P0-3: 骑手审核结果通知 — 走既有 MQ 通知管线（Remind 落库 + WS 推送 + 微信订阅消息）
+     */
+    private void sendRiderAuditNotification(ErrandRider rider, int auditState) {
+        if (rider == null || !org.springframework.util.StringUtils.hasText(rider.getUserId()) || messageProducer == null) {
+            return;
+        }
+        try {
+            boolean approved = auditState == 1;
+            messageProducer.sendNotification(com.feige.service.mq.NotificationMessage.builder()
+                    .type(com.feige.service.mq.NotificationMessage.NotificationType.ERRAND)
+                    .toUserId(rider.getUserId())
+                    .title(approved ? "骑手认证审核通过" : "骑手认证审核未通过")
+                    .content(approved ? "恭喜！您的骑手认证已通过审核，现在可以在跑腿大厅接单啦"
+                            : "很遗憾，您的骑手认证审核未通过。如有疑问请联系客服")
+                    .bizId(rider.getId())
+                    .build());
+        } catch (Exception e) {
+            log.warn("骑手审核通知发送失败: riderId={}, err={}", rider.getId(), e.getMessage());
+        }
     }
 
     @Override

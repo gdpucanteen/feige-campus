@@ -40,6 +40,11 @@ public interface SecondhandService extends IService<Secondhand> {
     void updateStatus(String id, int status, String userId);
 
     /**
+     * 卖家降价（仅本人在售商品可改价，CAS 防并发与状态冲突，同步重建 ES 索引）
+     */
+    void updatePrice(String id, java.math.BigDecimal price, String userId);
+
+    /**
      * 增加浏览量
      */
     void incrementViewCount(String id);
@@ -101,6 +106,30 @@ public interface SecondhandService extends IService<Secondhand> {
     void requestRefund(String id, String userId, String reason);
 
     /**
+     * P0(PM-二手): 买家申请退款（带凭证图片）
+     * evidenceUrls 为 OSS 图片 URL 列表（≤6张），序列化为 JSON 存 refund_evidence，
+     * 管理端仲裁列表/详情透传展示。
+     *
+     * @param id           商品/订单ID
+     * @param userId       买家ID
+     * @param reason       退款原因
+     * @param evidenceUrls 凭证图片URL（可空）
+     */
+    void requestRefund(String id, String userId, String reason, java.util.List<String> evidenceUrls);
+
+    /**
+     * P0(PM-二手): 买家/卖家申请客服介入（仲裁）
+     * 前提: 请求方为交易双方之一 且 escrowState=3(退款申请中)
+     * 流程: CAS escrowState 3→4(仲裁中)，追加申请理由到 appealReason，
+     *      刷新 appealTime 暂停 3 天自动退款，订阅消息通知对方。
+     *
+     * @param id     商品/订单ID
+     * @param userId 申请人ID（买家或卖家）
+     * @param reason 申请介入理由
+     */
+    void requestArbitration(String id, String userId, String reason);
+
+    /**
      * P1: 卖家同意退款
      * 前提: escrowState=3(退款申请中)
      * 流程: 调用微信原路退款, escrowState 3→2(已退款)
@@ -143,6 +172,11 @@ public interface SecondhandService extends IService<Secondhand> {
      * P1: 分页查询用户收藏的商品
      */
     Page<Secondhand> pageUserFavorites(int page, int size, String userId);
+
+    /**
+     * P0(PM-二手): 统计商品收藏数（DB 事实源实时 count；Redis favcount 仅缓存）
+     */
+    long countItemFavorites(String itemId);
 
     // ==================== P2: 评价体系 ====================
 
@@ -354,11 +388,61 @@ public interface SecondhandService extends IService<Secondhand> {
      */
     void setOrderPickupPoint(String orderId, String pickupPointId, String userId);
 
+    // ==================== P0(PM-二手): 浏览历史/相似推荐/卖家主页 ====================
+
+    /**
+     * P0(PM-二手): 记录商品浏览历史（异步，失败不影响主流程）
+     * 同一用户重复浏览仅刷新最近浏览时间（UPSERT）。
+     */
+    void recordViewHistory(String itemId, String userId);
+
+    /**
+     * P0(PM-二手): 我的浏览历史（按最近浏览时间倒序，按 user×item 去重）
+     */
+    Page<Secondhand> pageUserViewHistory(int page, int size, String userId);
+
+    /**
+     * P0(PM-二手): 相似推荐 — 同分类+价格带±50% 排除自身 Top N（SQL 实现）
+     * @param itemId 当前商品ID
+     * @param size   返回数量（1-50，越界收敛）
+     */
+    List<Secondhand> getSimilarItems(String itemId, int size);
+
+    /**
+     * P0(PM-二手): 卖家主页数据 — 用户名片(昵称/头像/注册天数) + 信用聚合
+     * （在售数/已售数/好评率/平均评分，复用 getSellerCredit 聚合逻辑）
+     */
+    java.util.Map<String, Object> getSellerProfile(String sellerId);
+
+    /**
+     * P0(PM-二手): 卖家在售商品列表（公开视角，仅 orderState=0）
+     */
+    Page<Secondhand> pageSellerItems(String sellerId, int page, int size);
+
+    /**
+     * 发布命令（P0 扩展: 划线原价 originPrice + 可议价标签 negotiable）
+     */
     record PublishCommand(
             String publisherId, Integer schoolId, String orderTitle, String orderContent,
             String orderStartPlace, String orderEndPlace, String orderCode,
             String orderContact, String orderImg, String orderRemark,
             java.math.BigDecimal orderCost, String orderKind, Integer conditionLevel,
-            java.time.LocalDateTime orderDeadline
-    ) {}
+            java.time.LocalDateTime orderDeadline,
+            java.math.BigDecimal originPrice, Integer negotiable
+    ) {
+        /** 兼容 14 参旧调用（存量测试/转卖等）: 划线价与议价标签置空 */
+        public PublishCommand(
+                String publisherId, Integer schoolId, String orderTitle, String orderContent,
+                String orderStartPlace, String orderEndPlace, String orderCode,
+                String orderContact, String orderImg, String orderRemark,
+                java.math.BigDecimal orderCost, String orderKind, Integer conditionLevel,
+                java.time.LocalDateTime orderDeadline
+        ) {
+            this(publisherId, schoolId, orderTitle, orderContent,
+                    orderStartPlace, orderEndPlace, orderCode,
+                    orderContact, orderImg, orderRemark,
+                    orderCost, orderKind, conditionLevel,
+                    orderDeadline, null, null);
+        }
+    }
 }

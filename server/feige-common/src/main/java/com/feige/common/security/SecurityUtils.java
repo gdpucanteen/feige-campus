@@ -82,10 +82,17 @@ public final class SecurityUtils {
 
     /**
      * 检查当前用户是否为超级管理员（平台级，跨学校租户）
-     * 角色由 JwtAuthenticationFilter 根据 JWT role claim 映射为 ROLE_SUPER_ADMIN
+     * 两条可达路径：
+     * 1. JWT role=SUPER_ADMIN（JwtAuthenticationFilter 映射 ROLE_SUPER_ADMIN，预留）
+     * 2. ROLE_ADMIN 且 JWT schoolId=0 —— 现网 AuthController.adminLogin 仅签发 "admin" 角色，
+     *    而 school_id=0 在本系统约定为"平台全局"（公告/多租户同口径），据此识别平台级管理员，
+     *    否则超管分支（跨校查询放行）永远不可达
      */
     public static boolean isSuperAdmin() {
-        return hasAuthority("ROLE_SUPER_ADMIN");
+        if (hasAuthority("ROLE_SUPER_ADMIN")) {
+            return true;
+        }
+        return hasAuthority("ROLE_ADMIN") && Long.valueOf(0L).equals(getCurrentSchoolId());
     }
 
     private static boolean hasAuthority(String authority) {

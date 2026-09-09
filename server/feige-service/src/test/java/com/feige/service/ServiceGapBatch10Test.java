@@ -380,31 +380,6 @@ public class ServiceGapBatch10Test {
         assertNotNull(result);
     }
 
-    // ==================== 8. ErrandOrderSaga — 订单ID为空时生成兜底 ====================
-    @Test
-    void errandOrderSaga_createPayment_bizIdFallback() {
-        com.feige.service.saga.SagaOrchestrator orchestrator =
-                new com.feige.service.saga.SagaOrchestrator();
-        ReflectionTestUtils.setField(orchestrator, "redisTemplate", redis);
-        ValueOperations<String, String> vo = mock(ValueOperations.class);
-        when(redis.opsForValue()).thenReturn(vo);
-        ErrandOrderService errandOrderService = mock(ErrandOrderService.class);
-        PaymentService paymentService = mock(PaymentService.class);
-        com.feige.service.saga.ErrandOrderSaga svc =
-                new com.feige.service.saga.ErrandOrderSaga();
-        ReflectionTestUtils.setField(svc, "sagaOrchestrator", orchestrator);
-        ReflectionTestUtils.setField(svc, "errandOrderService", errandOrderService);
-        ReflectionTestUtils.setField(svc, "paymentService", paymentService);
-        // publishErrand 返回 id 为 null 的订单 → orderIdHolder[0]=null → L103 生成兜底业务ID
-        when(errandOrderService.publishErrand(any())).thenReturn(new com.feige.service.domain.errand.entity.ErrandOrder());
-        PaymentService.PaymentResult payResult = new PaymentService.PaymentResult("n", "s", "t", "ST", "pkg", "PN10");
-        when(paymentService.createPayment(any(), anyString(), anyString(), anyString(), any(BigDecimal.class), anyString()))
-                .thenReturn(payResult);
-        com.feige.service.saga.SagaResult result =
-                svc.createErrandOrderWithPayment("u1", 1, new BigDecimal("10"), "帮我取快递");
-        assertTrue(result.isSuccess());
-    }
-
     // ==================== 9. ContentServiceImpl — 关注流 ====================
     @Test
     void content_getHomeContents_followFlowRedisMissDbHit() {

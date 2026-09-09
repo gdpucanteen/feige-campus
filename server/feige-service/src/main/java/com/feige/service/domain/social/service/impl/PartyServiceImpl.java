@@ -45,6 +45,25 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
     // BUG-P2-25: 注入UserService用于校验用户性别
     private final UserService userService;
 
+    /**
+     * P0-3: 通知生产者 — 组局加入/审批/踢出通知。
+     * 字段注入保持既有测试构造方式兼容（PartyServiceCoverageTest 按位置参数 new 本类）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.mq.MessageProducer messageProducer;
+
+    @Override
+    public boolean hasJoined(String partyId, String userId) {
+        if (!StringUtils.hasText(userId)) {
+            return false;
+        }
+        PartyJoin join = partyJoinMapper.selectOne(new LambdaQueryWrapper<PartyJoin>()
+                .eq(PartyJoin::getPartyId, partyId)
+                .eq(PartyJoin::getUserId, userId));
+        // state: 0=已退出/被踢出，1=已报名，2=已确认 — 非0即视为已加入
+        return join != null && join.getState() != null && join.getState() != 0;
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void createParty(Party party) {
@@ -177,6 +196,11 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
                 redisTemplate.opsForSet().add(joinKey, userId);
             }
         });
+        // P0-3: 通知组局创建者 — 有新成员加入（自己加入自己的组局不通知）
+        if (party.getUserId() != null && !party.getUserId().equals(userId)) {
+            sendPartyNotification(party.getUserId(), userId, "组局有新成员加入",
+                    "有小伙伴加入了你的组局「" + safePartyTitle(party) + "」，快去看看吧", partyId);
+        }
     }
 
     @Override
@@ -307,7 +331,47 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
                             .eq(Party::getId, partyId)
                             .setSql("num_join = GREATEST(0, num_join - 1)")
                             .set(Party::getUpdateTime, LocalDateTime.now()));
+            // P0-3: 通知被踢出成员
+            sendPartyNotification(userId, operatorId, "你已被移出组局",
+                    "你已被移出组局「" + safePartyTitle(party) + "」", partyId);
+        } else if (state == 2) {
+            // P0-3: 通知成员 — 报名已通过确认
+            sendPartyNotification(userId, operatorId, "组局报名已确认",
+                    "你在组局「" + safePartyTitle(party) + "」的报名已通过确认，记得准时参加", partyId);
         }
+    }
+
+    // ==================== P0-3: 组局通知接线 ====================
+
+    /**
+     * P0-3: 发送组局站内通知（走既有 MQ 通知管线 → Remind 落库 + WS 推送）。
+     * 通知失败仅告警，不影响主流程。
+     */
+    private void sendPartyNotification(String toUserId, String fromUserId, String title, String content, String partyId) {
+        if (!StringUtils.hasText(toUserId) || messageProducer == null) {
+            return;
+        }
+        try {
+            messageProducer.sendNotification(com.feige.service.mq.NotificationMessage.builder()
+                    .type(com.feige.service.mq.NotificationMessage.NotificationType.SYSTEM)
+                    .toUserId(toUserId)
+                    .fromUserId(fromUserId)
+                    .title(title)
+                    .content(content)
+                    .bizId(partyId)
+                    .build());
+        } catch (Exception e) {
+            log.warn("组局通知发送失败: to={}, partyId={}, err={}", toUserId, partyId, e.getMessage());
+        }
+    }
+
+    /** 防空/防超长取组局标题（通知文案用） */
+    private String safePartyTitle(Party party) {
+        String title = party.getTitle();
+        if (!StringUtils.hasText(title)) {
+            return String.valueOf(party.getId());
+        }
+        return title.length() > 30 ? title.substring(0, 30) + "…" : title;
     }
 
     @Override

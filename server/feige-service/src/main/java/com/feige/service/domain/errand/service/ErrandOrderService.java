@@ -33,6 +33,17 @@ public interface ErrandOrderService extends IService<ErrandOrder> {
     /** 申诉 */
     void appealErrand(String id, String userId, String reason);
 
+    /**
+     * P0-6: 申诉仲裁（管理端客服判责）
+     *
+     * @param orderId    订单ID（必须处于 APPEALING=7 状态）
+     * @param refund     true=判取消退款（7→CANCELLED，自动原路退款）；false=判继续履行（7→FINISHED，结算骑手收益）
+     * @param operatorId 操作管理员用户ID
+     * @param remark     仲裁备注（追加到订单申诉原因字段，供两端展示）
+     * @return true=仲裁成功；false=订单不存在或并发状态冲突
+     */
+    boolean arbitrateErrand(String orderId, boolean refund, String operatorId, String remark);
+
     /** 内部API: 更新订单状态 (供 Feign 调用) */
     boolean updateErrandStatus(String orderId, Integer status);
 

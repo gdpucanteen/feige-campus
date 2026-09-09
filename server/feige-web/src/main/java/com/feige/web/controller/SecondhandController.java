@@ -68,6 +68,8 @@ public class SecondhandController {
         String userId = (String) request.getAttribute("userId");
         // H-4修复: 使用用户维度去重的浏览量计数
         secondhandService.incrementViewCount(id, userId);
+        // P0(PM-二手): 浏览历史落库（服务端 @Async 异步 UPSERT，失败不影响主流程）
+        secondhandService.recordViewHistory(id, userId);
         Secondhand item = secondhandService.getSecondhandDetail(id);
         // H-1修复: 联系方式脱敏 — 仅交易相关方（买家/卖家）可见完整联系方式
         boolean isSeller = Objects.equals(item.getPublisherId(), userId);
@@ -96,7 +98,8 @@ public class SecondhandController {
                 userId, schoolId, req.getOrderTitle(), req.getOrderContent(),
                 req.getOrderStartPlace(), req.getOrderEndPlace(), req.getOrderCode(),
                 req.getOrderContact(), req.getOrderImg(), req.getOrderRemark(),
-                req.getOrderCost(), req.getOrderKind(), req.getConditionLevel(), req.getOrderDeadline()
+                req.getOrderCost(), req.getOrderKind(), req.getConditionLevel(), req.getOrderDeadline(),
+                req.getOriginPrice(), req.getNegotiable()
         );
         return CommonResult.ok(secondhandService.publishSecondhand(cmd), "发布成功");
     }
@@ -113,6 +116,28 @@ public class SecondhandController {
         secondhandService.updateStatus(id, status, userId);
         return CommonResult.ok();
     }
+
+    /**
+     * PM-secondhand P0: 卖家降价 — 金额服务端校验（>0、scale≤2），仅本人在售商品可改
+     */
+    @Operation(summary = "卖家降价")
+    @PutMapping("/{id}/price")
+    @RateLimit(key = "user", limit = RateLimit.MODERATE_LIMIT, window = RateLimit.MODERATE_WINDOW, name = "secondhand-update-price")
+    public CommonResult<Void> updatePrice(
+            @PathVariable String id,
+            @org.springframework.web.bind.annotation.RequestBody UpdatePriceRequest body,
+            HttpServletRequest request
+    ) {
+        String userId = (String) request.getAttribute("userId");
+        if (body == null || body.orderCost() == null) {
+            throw new com.feige.common.exception.BusinessException(ErrorCode.VALIDATION_ERROR, "请填写新价格");
+        }
+        secondhandService.updatePrice(id, body.orderCost(), userId);
+        return CommonResult.ok(null, "改价成功");
+    }
+
+    /** 降价请求体 */
+    public record UpdatePriceRequest(BigDecimal orderCost) {}
 
     /**
      * P0-1修复: 买家确认收货 — 暴露 confirmReceipt 端点
@@ -205,7 +230,8 @@ public class SecondhandController {
         if (userId == null) {
             throw new com.feige.common.exception.BusinessException(ErrorCode.UNAUTHORIZED);
         }
-        secondhandService.requestRefund(id, userId, req.getReason());
+        // P0(PM-二手): 凭证图片随退款申请落库（≤6张，服务端校验）
+        secondhandService.requestRefund(id, userId, req.getReason(), req.getEvidenceUrls());
         return CommonResult.ok(null, "退款申请已提交");
     }
 
@@ -240,6 +266,26 @@ public class SecondhandController {
         }
         secondhandService.rejectRefund(id, userId, req.getReason());
         return CommonResult.ok(null, "退款已拒绝");
+    }
+
+    /**
+     * P0(PM-二手) P0-9: 买家/卖家申请客服介入（仲裁）
+     * 前提: 交易双方之一 且 escrowState=3(退款申请中)，CAS 3→4(仲裁中)。
+     * 仲裁期间 3 天自动退款暂停，由管理端仲裁工作台定责（强制放款/强制退款）。
+     */
+    @Operation(summary = "申请客服介入（仲裁）", description = "交易双方在退款申请中(escrowState=3)可申请，CAS 3→4 仲裁中")
+    @PutMapping("/{id}/refund/arbitrate")
+    @RateLimit(key = "user", limit = RateLimit.MODERATE_LIMIT, window = RateLimit.MODERATE_WINDOW, name = "secondhand-arbitrate")
+    public CommonResult<Void> requestArbitration(
+            @PathVariable String id,
+            @Valid @RequestBody ArbitrateRequest req,
+            HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) {
+            throw new com.feige.common.exception.BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        secondhandService.requestArbitration(id, userId, req.getReason());
+        return CommonResult.ok(null, "已提交客服介入申请，平台将尽快仲裁");
     }
 
     // ==================== P1: 收藏/想要 ====================
@@ -287,6 +333,70 @@ public class SecondhandController {
         return CommonResult.ok(PageResult.from(p));
     }
 
+    /**
+     * P0(PM-二手): 商品收藏数（DB 事实源实时 count）
+     */
+    @Operation(summary = "商品收藏数")
+    @GetMapping("/{id}/favorite/count")
+    public CommonResult<Long> favoriteCount(@PathVariable String id) {
+        return CommonResult.ok(secondhandService.countItemFavorites(id));
+    }
+
+    // ==================== P0(PM-二手): 浏览历史/相似推荐/卖家主页 ====================
+
+    /**
+     * P0(PM-二手): 我的浏览历史（按最近浏览时间倒序，user×item 去重）
+     */
+    @Operation(summary = "我的浏览历史")
+    @GetMapping("/history")
+    public CommonResult<PageResult<Secondhand>> myViewHistory(
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size,
+            HttpServletRequest request
+    ) {
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) {
+            throw new com.feige.common.exception.BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        var p = secondhandService.pageUserViewHistory(page, size, userId);
+        return CommonResult.ok(PageResult.from(p));
+    }
+
+    /**
+     * P0(PM-二手): 相似推荐 — 同分类+价格带±50% 排除自身 Top N
+     */
+    @Operation(summary = "相似推荐（看了又看）")
+    @GetMapping("/{id}/similar")
+    public CommonResult<List<Secondhand>> similarItems(
+            @PathVariable String id,
+            @RequestParam(defaultValue = "6") int size
+    ) {
+        return CommonResult.ok(secondhandService.getSimilarItems(id, size));
+    }
+
+    /**
+     * P0(PM-二手): 卖家主页数据 — 用户名片 + 在售/已售计数 + 信用聚合
+     */
+    @Operation(summary = "卖家主页数据")
+    @GetMapping("/seller/{sellerId}/profile")
+    public CommonResult<java.util.Map<String, Object>> sellerProfile(@PathVariable String sellerId) {
+        return CommonResult.ok(secondhandService.getSellerProfile(sellerId));
+    }
+
+    /**
+     * P0(PM-二手): 卖家在售商品列表（公开视角，仅 orderState=0）
+     */
+    @Operation(summary = "卖家在售商品列表")
+    @GetMapping("/seller/{sellerId}/items")
+    public CommonResult<PageResult<Secondhand>> sellerItems(
+            @PathVariable String sellerId,
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size
+    ) {
+        var p = secondhandService.pageSellerItems(sellerId, page, size);
+        return CommonResult.ok(PageResult.from(p));
+    }
+
     // ========== DTO ==========
     @Data
     public static class PublishRequest {
@@ -299,6 +409,10 @@ public class SecondhandController {
         private String orderImg;
         private String orderRemark;
         @NotNull private BigDecimal orderCost;
+        /** P0(PM-二手): 划线原价（可选，展示用） */
+        private BigDecimal originPrice;
+        /** P0(PM-二手): 可议价标签 0=否 1=可小刀（可空视为0） */
+        private Integer negotiable;
         private String orderKind;
         /** P1: 成色 0=全新 1=几乎全新 2=轻微使用痕迹 3=明显使用痕迹 */
         private Integer conditionLevel;
@@ -528,10 +642,22 @@ public class SecondhandController {
 
     /**
      * P1: 退款请求 DTO
+     * P0(PM-二手): 增加 evidenceUrls 凭证图片（≤6张 OSS URL），管理端仲裁列表透传展示
      */
     @Data
     public static class RefundRequestDTO {
         @NotBlank(message = "原因不能为空")
+        private String reason;
+        /** P0(PM-二手): 退款凭证图片URL（≤6张，可空） */
+        private java.util.List<String> evidenceUrls;
+    }
+
+    /**
+     * P0(PM-二手): 申请客服介入 DTO
+     */
+    @Data
+    public static class ArbitrateRequest {
+        @NotBlank(message = "申请理由不能为空")
         private String reason;
     }
 

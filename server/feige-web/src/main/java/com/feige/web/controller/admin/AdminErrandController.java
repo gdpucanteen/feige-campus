@@ -11,6 +11,7 @@ import com.feige.service.domain.errand.entity.ErrandOrder;
 import com.feige.service.domain.errand.service.ErrandOrderService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -113,6 +114,31 @@ public class AdminErrandController {
         }
         log.info("管理员分配骑手: id={}, riderId={}", id, riderId);
         return CommonResult.ok(null, "已分配骑手");
+    }
+
+    @Operation(summary = "申诉仲裁(管理) — 客服判责: finish=继续履行并结算骑手 / refund=取消并原路退款")
+    @PutMapping("/{id}/arbitrate")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-errand-arbitrate")
+    public CommonResult<Void> arbitrate(
+            @PathVariable String id,
+            @RequestParam String result,
+            @RequestParam(required = false) String remark,
+            HttpServletRequest request) {
+        boolean refund;
+        if ("refund".equalsIgnoreCase(result)) {
+            refund = true;
+        } else if ("finish".equalsIgnoreCase(result)) {
+            refund = false;
+        } else {
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "result 仅支持 finish(继续履行) 或 refund(取消退款)");
+        }
+        String operatorId = String.valueOf(request.getAttribute("userId"));
+        boolean success = errandOrderService.arbitrateErrand(id, refund, operatorId, remark);
+        if (!success) {
+            return CommonResult.fail(ErrorCode.NOT_FOUND, "订单不存在或状态已变更，无法仲裁");
+        }
+        log.info("管理员申诉仲裁: id={}, result={}, operator={}, remark={}", id, result, operatorId, remark);
+        return CommonResult.ok(null, refund ? "已判取消退款" : "已判继续履行");
     }
 
     @Operation(summary = "取消跑腿订单(管理)")

@@ -86,6 +86,18 @@ public class Secondhand implements Serializable {
     @TableField("order_cost")
     private BigDecimal orderCost;
 
+    /**
+     * P0(PM-二手): 划线原价（展示用，可空）
+     */
+    @TableField("origin_price")
+    private BigDecimal originPrice;
+
+    /**
+     * P0(PM-二手): 可议价标签（可小刀）0=否 1=可议价
+     */
+    @TableField("negotiable")
+    private Integer negotiable;
+
     @TableField("applicant_id")
     private String applicantId;
 
@@ -100,6 +112,13 @@ public class Secondhand implements Serializable {
 
     @TableField("appeal_time")
     private LocalDateTime appealTime;
+
+    /**
+     * P0(PM-二手): 退款凭证图片URL(JSON数组, ≤6张) — 买家申请退款时上传，
+     * 管理端仲裁列表/详情直接透传展示
+     */
+    @TableField("refund_evidence")
+    private String refundEvidence;
 
     @TableField("start_time")
     private LocalDateTime startTime;

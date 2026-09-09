@@ -82,6 +82,9 @@ public abstract class MybatisPlusTestBase {
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.InviteCodeParticipant.class);
             // P4 补充实体 — T4.2 SecondHandChat
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.trade.entity.SecondHandChat.class);
+            // P0(PM-二手) 补充实体 — 收藏/浏览历史落库
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.trade.entity.SecondhandFavorite.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.trade.entity.SecondhandViewHistory.class);
             // P1 补充实体 — T1.5/T1.3 用户钱包 + 补偿表
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.payment.entity.UserWallet.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.payment.entity.UserWalletRecord.class);

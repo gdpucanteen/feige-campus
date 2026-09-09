@@ -10,6 +10,8 @@ import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import com.feige.common.utils.IdUtils;
 import com.feige.service.domain.trade.entity.Secondhand;
+import com.feige.service.domain.trade.entity.SecondhandFavorite;
+import com.feige.service.domain.trade.entity.SecondhandViewHistory;
 import com.feige.service.domain.payment.entity.PayRecord;
 import com.feige.service.domain.payment.service.WalletService;
 import com.feige.service.domain.payment.service.PaymentCompensationService;
@@ -56,6 +58,18 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
     private com.feige.service.domain.ai.service.EsSearchService esSearchService;
     // P3: 业务指标埋点
     private final com.feige.service.config.BusinessMetrics businessMetrics;
+
+    // P0(PM-二手) P0-6: 收藏落库 Mapper — DB 事实源（字段注入与 esSearchService 同款，
+    // 避免改动 8 参构造器破坏既有测试装配；生产由 MapperScan 提供 bean）
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.feige.service.domain.trade.mapper.SecondhandFavoriteMapper favoriteMapper;
+    // P0(PM-二手): 浏览历史落库 Mapper
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.feige.service.domain.trade.mapper.SecondhandViewHistoryMapper viewHistoryMapper;
+    // P0(PM-二手): 卖家主页用户名片（@Lazy 防跨域初始化顺序问题）
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private com.feige.service.domain.user.service.UserService userService;
 
     public SecondhandServiceImpl(StringRedisTemplate redisTemplate,
                                   WalletService walletService,
@@ -137,12 +151,17 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         if (cmd.orderCost() == null || cmd.orderCost().compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "订单费用必须大于0");
         }
-        // P1: 禁售品拦截 — 校园高频违禁品
-        String violation = detectProhibitedItems(cmd.orderTitle(), cmd.orderContent());
-        if (violation != null) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "商品包含违禁内容: " + violation);
+        // P0(PM-二手): 划线原价可选，填写时必须为正数
+        if (cmd.originPrice() != null && cmd.originPrice().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "划线原价必须大于0");
         }
-        // P1: 敏感词检测 — 站外引流/诈骗话术
+        // P1: 禁售品拦截 — 校园高频违禁品（消息携带具体违禁词，前端可直接展示原因）
+        String prohibitedWord = detectProhibitedItems(cmd.orderTitle(), cmd.orderContent());
+        if (prohibitedWord != null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "发布失败：商品包含违禁品「" + prohibitedWord + "」，请修改后重新发布");
+        }
+        // P1: 敏感词检测 — 站外引流/诈骗话术（消息携带命中词）
         String sensitiveWarning = detectSensitiveContentForPublish(cmd.orderTitle() + " " + cmd.orderContent());
         if (sensitiveWarning != null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, sensitiveWarning);
@@ -163,6 +182,9 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         item.setOrderCost(cmd.orderCost());
         item.setOrderKind(cmd.orderKind());
         item.setConditionLevel(cmd.conditionLevel());
+        // P0(PM-二手): 划线原价 + 可议价标签透传（negotiable 归一化为 0/1）
+        item.setOriginPrice(cmd.originPrice());
+        item.setNegotiable(cmd.negotiable() != null && cmd.negotiable() != 0 ? 1 : 0);
         item.setOrderState(0); // 待接单
         item.setRealReadNum(0);
         item.setReadNum(0);
@@ -211,7 +233,7 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
 
     /**
      * P1: 禁售品检测 — 校园高频违禁品
-     * @return 违禁原因，null表示通过
+     * @return 命中的违禁词（用于错误消息携带具体原因），null 表示通过
      */
     private String detectProhibitedItems(String title, String content) {
         String text = (title + " " + (content != null ? content : "")).toLowerCase();
@@ -224,7 +246,7 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         };
         for (String item : prohibitedItems) {
             if (text.contains(item.toLowerCase())) {
-                return "禁止发布: " + item;
+                return item;
             }
         }
         return null;
@@ -232,7 +254,7 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
 
     /**
      * P1: 发布内容敏感词检测 — 站外引流/诈骗话术
-     * @return 拦截原因，null表示通过
+     * @return 携带命中词的拦截原因（前端可展示），null 表示通过
      */
     private String detectSensitiveContentForPublish(String content) {
         if (content == null) return null;
@@ -244,7 +266,7 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         };
         for (String pattern : patterns) {
             if (lower.contains(pattern.toLowerCase())) {
-                return "商品信息包含敏感内容（禁止站外引流/线下交易），请使用平台担保交易";
+                return "发布失败：商品信息包含敏感内容「" + pattern + "」（禁止站外引流/线下交易），请使用平台担保交易";
             }
         }
         return null;
@@ -292,6 +314,38 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
             deleteSecondhandQuietly(id);
         }
         log.info("二手订单状态更新: id={}, {}->{}, userId={}", id, currentState, status, userId);
+    }
+
+    /**
+     * PM-secondhand P0: 卖家降价 — 仅本人在售(orderState=0)商品可改价，
+     * CAS 防止与购买/下架并发冲突；改价后重建 ES 索引保持搜索价格一致。
+     */
+    @Override
+    public void updatePrice(String id, java.math.BigDecimal price, String userId) {
+        if (price == null || price.compareTo(java.math.BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "价格必须大于0");
+        }
+        if (price.scale() > 2) {
+            price = price.setScale(2, java.math.RoundingMode.DOWN);
+        }
+        Secondhand item = getById(id);
+        if (item == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "商品不存在");
+        }
+        if (!java.util.Objects.equals(item.getPublisherId(), userId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无权修改他人商品价格");
+        }
+        int affected = baseMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Secondhand>()
+                        .eq(Secondhand::getId, id)
+                        .eq(Secondhand::getOrderState, 0)
+                        .set(Secondhand::getOrderCost, price)
+                        .set(Secondhand::getUpdateTime, LocalDateTime.now()));
+        if (affected == 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "商品已售出或已下架，无法改价");
+        }
+        indexSecondhandQuietly(getById(id));
+        log.info("二手商品降价: id={}, {}->{}, userId={}", id, item.getOrderCost(), price, userId);
     }
 
     /**
@@ -691,6 +745,16 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void requestRefund(String id, String userId, String reason) {
+        requestRefund(id, userId, reason, null);
+    }
+
+    /**
+     * P0(PM-二手): 买家申请退款（带凭证图片，≤6张 OSS URL）
+     * escrowState: 0(托管中) → 3(退款申请中)，凭证 JSON 存 refund_evidence 供仲裁列表展示
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void requestRefund(String id, String userId, String reason, java.util.List<String> evidenceUrls) {
         Secondhand item = getById(id);
         if (item == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "二手订单不存在");
@@ -706,8 +770,10 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         if (!StringUtils.hasText(reason)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "退款原因不能为空");
         }
+        // P0(PM-二手): 凭证图片校验与序列化（≤6张，单URL≤512字符）
+        String evidenceJson = serializeRefundEvidence(evidenceUrls);
         // CAS原子更新: escrowState 0→3, 记录退款信息
-        int affected = baseMapper.update(null,
+        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Secondhand> cas =
                 new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Secondhand>()
                         .eq(Secondhand::getId, id)
                         .eq(Secondhand::getEscrowState, 0)
@@ -715,11 +781,16 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
                         .set(Secondhand::getAppealReason, reason)
                         .set(Secondhand::getAppealTime, LocalDateTime.now())
                         .set(Secondhand::getStateBeforeRefund, item.getOrderState())
-                        .set(Secondhand::getUpdateTime, LocalDateTime.now()));
+                        .set(Secondhand::getUpdateTime, LocalDateTime.now());
+        if (evidenceJson != null) {
+            cas.set(Secondhand::getRefundEvidence, evidenceJson);
+        }
+        int affected = baseMapper.update(null, cas);
         if (affected == 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "申请退款失败，请刷新后重试");
         }
-        log.info("买家申请退款: id={}, buyerId={}, reason={}", id, userId, reason);
+        log.info("买家申请退款: id={}, buyerId={}, reason={}, evidenceCount={}",
+                id, userId, reason, evidenceUrls == null ? 0 : evidenceUrls.size());
         // P1: 订阅消息通知卖家 — 买家申请退款
         try {
             subscribeService.sendFinishRemind(
@@ -729,6 +800,93 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
                     LocalDateTime.now().toString());
         } catch (Exception e) {
             log.warn("订阅消息发送失败(退款申请通知): id={}, err={}", id, e.getMessage());
+        }
+    }
+
+    /**
+     * P0(PM-二手): 退款凭证序列化 — ≤6张、单URL≤512字符、总长≤1024（与 DDL refund_evidence 列宽对齐）
+     */
+    private String serializeRefundEvidence(java.util.List<String> evidenceUrls) {
+        if (evidenceUrls == null || evidenceUrls.isEmpty()) {
+            return null;
+        }
+        if (evidenceUrls.size() > 6) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "退款凭证最多上传6张图片");
+        }
+        for (String url : evidenceUrls) {
+            if (url == null || url.isBlank() || url.length() > 512) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "退款凭证图片URL无效或过长");
+            }
+        }
+        try {
+            String json = new com.fasterxml.jackson.databind.ObjectMapper()
+                    .writeValueAsString(evidenceUrls);
+            if (json.length() > 1024) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "退款凭证图片过多，请精简后重试");
+            }
+            return json;
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.warn("退款凭证序列化失败，忽略凭证: id err={}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * P0(PM-二手): 买家/卖家申请客服介入（仲裁）
+     * escrowState: 3(退款申请中) → 4(仲裁中)
+     * 仲裁期间 escrowState=4 不在 autoApproveRefund 扫描范围（其只扫 escrowState=3），
+     * 3 天自动退款暂停，等待管理端仲裁定责（adminForceRelease / adminForceRefund）。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void requestArbitration(String id, String userId, String reason) {
+        if (!StringUtils.hasText(reason)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "申请理由不能为空");
+        }
+        Secondhand item = getById(id);
+        if (item == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "二手订单不存在");
+        }
+        // 仅交易双方（买家/卖家）可申请介入
+        boolean isBuyer = java.util.Objects.equals(item.getApplicantId(), userId);
+        boolean isSeller = java.util.Objects.equals(item.getPublisherId(), userId);
+        if (!isBuyer && !isSeller) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "仅交易双方可申请客服介入");
+        }
+        // 仅退款申请中(escrowState=3)可升级仲裁
+        if (item.getEscrowState() == null || item.getEscrowState() != 3) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "当前状态不允许申请客服介入（仅退款申请中可申请）");
+        }
+        // 追加介入理由，保留原退款原因供仲裁参考
+        String appealReason = StringUtils.hasText(item.getAppealReason())
+                ? item.getAppealReason() + "；客服介入: " + reason
+                : "客服介入: " + reason;
+        // CAS原子更新: escrowState 3→4，刷新 appealTime（该字段同时驱动超时任务，置 4 后不再被扫描）
+        int affected = baseMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Secondhand>()
+                        .eq(Secondhand::getId, id)
+                        .eq(Secondhand::getEscrowState, 3)
+                        .set(Secondhand::getEscrowState, 4)
+                        .set(Secondhand::getAppealReason, appealReason)
+                        .set(Secondhand::getAppealTime, LocalDateTime.now())
+                        .set(Secondhand::getUpdateTime, LocalDateTime.now()));
+        if (affected == 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "申请客服介入失败，请刷新后重试");
+        }
+        log.info("申请客服介入: id={}, userId={}, role={}, reason={}",
+                id, userId, isBuyer ? "buyer" : "seller", reason);
+        // 订阅消息通知对方（申请人对方）
+        String counterpart = isBuyer ? item.getPublisherId() : item.getApplicantId();
+        try {
+            subscribeService.sendFinishRemind(
+                    counterpart,
+                    "二手交易: " + item.getOrderTitle(),
+                    "交易对方申请客服介入，平台将进行仲裁处理",
+                    LocalDateTime.now().toString());
+        } catch (Exception e) {
+            log.warn("订阅消息发送失败(客服介入通知): id={}, err={}", id, e.getMessage());
         }
     }
 
@@ -884,66 +1042,100 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
     }
 
     // ==================== P1: 收藏/想要功能 ====================
+    // P0(PM-二手) P0-6: 收藏事实源从 Redis-only(30天TTL静默丢失) 迁移为 DB(bbs_secondhand_favorite)，
+    // Redis 仅保留 favcount 计数缓存（best-effort，丢失可由 DB count 重建）。
+    // 存量 Redis 收藏不迁移（TTL 30 天，上线时已大量过期，量小；用户重新收藏即落库）。
 
     @Override
     public boolean toggleFavorite(String itemId, String userId) {
-        // 检查是否已收藏
-        String favKey = "feige:secondhand:fav:" + userId + ":" + itemId;
-        Boolean exists = redisTemplate.hasKey(favKey);
-        if (Boolean.TRUE.equals(exists)) {
-            // 已收藏 → 取消收藏
-            redisTemplate.delete(favKey);
-            // 收藏计数 -1 (使用 Redis 计数)
-            String countKey = "feige:secondhand:favcount:" + itemId;
-            redisTemplate.opsForValue().decrement(countKey);
+        Secondhand item = getById(itemId);
+        if (item == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "商品不存在或已删除");
+        }
+        // 以 DELETE 命中与否作为"是否已收藏"的原子判定（唯一键 uk_user_item 兜底并发）
+        int deleted = favoriteMapper.delete(new LambdaQueryWrapper<SecondhandFavorite>()
+                .eq(SecondhandFavorite::getUserId, userId)
+                .eq(SecondhandFavorite::getItemId, itemId));
+        if (deleted > 0) {
+            // 已收藏 → 取消收藏（物理删除，删后可重藏不触发唯一键冲突）
+            adjustFavoriteCountQuietly(itemId, -1L);
             log.info("取消收藏: itemId={}, userId={}", itemId, userId);
             return false;
-        } else {
-            // 未收藏 → 添加收藏
-            redisTemplate.opsForValue().set(favKey, String.valueOf(System.currentTimeMillis()), Duration.ofDays(30));
-            // 收藏计数 +1
-            String countKey = "feige:secondhand:favcount:" + itemId;
-            Long count = redisTemplate.opsForValue().increment(countKey);
-            if (count != null && count == 1) {
-                redisTemplate.expire(countKey, Duration.ofDays(30));
-            }
-            log.info("添加收藏: itemId={}, userId={}", itemId, userId);
+        }
+        try {
+            favoriteMapper.insert(new SecondhandFavorite()
+                    .setUserId(userId)
+                    .setItemId(itemId)
+                    .setCreateTime(LocalDateTime.now()));
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // 并发重复收藏: 唯一键兜底，语义=已收藏（幂等放行）
+            log.info("并发重复收藏幂等返回: itemId={}, userId={}", itemId, userId);
             return true;
+        }
+        adjustFavoriteCountQuietly(itemId, 1L);
+        log.info("添加收藏: itemId={}, userId={}", itemId, userId);
+        return true;
+    }
+
+    /**
+     * P0(PM-二手): Redis favcount 计数缓存增减（best-effort，Redis 故障不影响收藏主流程）
+     */
+    private void adjustFavoriteCountQuietly(String itemId, long delta) {
+        try {
+            String countKey = "feige:secondhand:favcount:" + itemId;
+            if (delta >= 0) {
+                Long count = redisTemplate.opsForValue().increment(countKey, delta);
+                if (count != null && count == delta) {
+                    redisTemplate.expire(countKey, Duration.ofDays(30));
+                }
+            } else {
+                redisTemplate.opsForValue().decrement(countKey, -delta);
+            }
+        } catch (Exception e) {
+            log.warn("收藏计数缓存更新失败(不影响主流程): itemId={}, delta={}, err={}", itemId, delta, e.getMessage());
         }
     }
 
     @Override
     public boolean isFavorited(String itemId, String userId) {
-        String favKey = "feige:secondhand:fav:" + userId + ":" + itemId;
-        return Boolean.TRUE.equals(redisTemplate.hasKey(favKey));
+        Long count = favoriteMapper.selectCount(new LambdaQueryWrapper<SecondhandFavorite>()
+                .eq(SecondhandFavorite::getUserId, userId)
+                .eq(SecondhandFavorite::getItemId, itemId));
+        return count != null && count > 0;
     }
 
     @Override
     public Page<Secondhand> pageUserFavorites(int page, int size, String userId) {
-        // Bug #205: 使用 SCAN 替代 keys()，避免阻塞 Redis
-        java.util.Set<String> keys = new java.util.HashSet<>();
-        String pattern = "feige:secondhand:fav:" + userId + ":*";
-        org.springframework.data.redis.core.ScanOptions options =
-                org.springframework.data.redis.core.ScanOptions.scanOptions().match(pattern).count(100).build();
-        try (org.springframework.data.redis.core.Cursor<String> cursor = redisTemplate.scan(options)) {
-            while (cursor.hasNext()) {
-                keys.add(cursor.next());
-            }
-        } catch (Exception e) {
-            log.warn("SCAN 扫描收藏 keys 失败: userId={}, error={}", userId, e.getMessage());
+        // DB 分页（唯一键保证同商品仅一行，天然去重）
+        Page<SecondhandFavorite> favPage = favoriteMapper.selectPage(new Page<>(page, size),
+                new LambdaQueryWrapper<SecondhandFavorite>()
+                        .eq(SecondhandFavorite::getUserId, userId)
+                        .orderByDesc(SecondhandFavorite::getCreateTime)
+                        .orderByDesc(SecondhandFavorite::getId));
+        Page<Secondhand> result = new Page<>(page, size, favPage.getTotal());
+        if (favPage.getRecords().isEmpty()) {
+            return result;
         }
-        if (keys.isEmpty()) {
-            return new Page<>(page, size);
-        }
-        // 提取商品ID
-        java.util.List<String> itemIds = keys.stream()
-                .map(k -> k.substring(k.lastIndexOf(':') + 1))
+        // 批量取商品（@TableLogic 自动过滤已删除商品），按收藏时间序回填
+        java.util.List<String> itemIds = favPage.getRecords().stream()
+                .map(SecondhandFavorite::getItemId)
                 .collect(java.util.stream.Collectors.toList());
-        // 分页查询（内存分页，收藏量通常不大）
-        LambdaQueryWrapper<Secondhand> wrapper = new LambdaQueryWrapper<>();
-        wrapper.in(Secondhand::getId, itemIds);
-        wrapper.orderByDesc(Secondhand::getCreateTime);
-        return page(new Page<>(page, size), wrapper);
+        java.util.Map<String, Secondhand> itemMap = new java.util.HashMap<>();
+        for (Secondhand si : list(new LambdaQueryWrapper<Secondhand>().in(Secondhand::getId, itemIds))) {
+            itemMap.put(si.getId(), si);
+        }
+        result.setRecords(favPage.getRecords().stream()
+                .map(f -> itemMap.get(f.getItemId()))
+                .filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toList()));
+        return result;
+    }
+
+    @Override
+    public long countItemFavorites(String itemId) {
+        Long count = favoriteMapper.selectCount(new LambdaQueryWrapper<SecondhandFavorite>()
+                .eq(SecondhandFavorite::getItemId, itemId));
+        return count == null ? 0L : count;
     }
 
     // ==================== P2: 评价体系 ====================
@@ -1116,6 +1308,7 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         }
         java.math.BigDecimal newPrice = original.getOrderCost().multiply(new java.math.BigDecimal("0.8"))
                 .setScale(2, java.math.RoundingMode.HALF_UP);
+        // P0(PM-二手): 转卖预填携带划线原价与议价标签
         return new PublishCommand(
                 userId,
                 original.getSchoolId(),
@@ -1130,7 +1323,9 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
                 newPrice,
                 original.getOrderKind(),
                 original.getConditionLevel(),
-                null
+                null,
+                original.getOriginPrice(),
+                original.getNegotiable()
         );
     }
 
@@ -1190,21 +1385,21 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
             log.info("管理员强制退款-幂等返回(已是已退款状态): id={}", id);
             return;
         }
-        // D3-01修复: 允许集合与 validateBusinessStateForRefund 对齐为 {0, 3} —
-        // escrow=4(仲裁中) 在退款主链路校验中本就被拒绝（原先调用必然抛异常回滚），显式收口避免误导;
-        // 仲裁单需先仲裁定责后按结果走退款或放款
-        if (item.getEscrowState() == null || !java.util.Set.of(0, 3).contains(item.getEscrowState())) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "当前状态不允许强制退款(仅托管中/退款申请中，仲裁单请先定责)");
+        // P0(PM-二手) P0-9 衔接: 用户侧 requestArbitration 打通 escrowState 3→4 后，
+        // 仲裁单(4)的两条定责出路均为管理端操作 — 放款走 adminForceRelease(已支持 4)，
+        // 退款走本方法（原 D3-01 收口时用户侧无 3→4 入口故排除 4；现入口已存在，显式放开）。
+        if (item.getEscrowState() == null || !java.util.Set.of(0, 3, 4).contains(item.getEscrowState())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "当前状态不允许强制退款(托管中/退款申请中/仲裁中)");
         }
         // 调用微信退款
         if (item.getOrderPayNumber() != null && !item.getOrderPayNumber().isEmpty()) {
             paymentService.refundWithOrderNum(item.getOrderCost(), item.getOrderPayNumber());
         }
-        // D3-01修复: CAS in(0,3)→2 + 幂等放行（linkRefundToBusiness 在退款事务内可能已联动置 2，
+        // D3-01修复: CAS in(0,3,4)→2 + 幂等放行（linkRefundToBusiness 在退款事务内可能已联动置 2，
         // 原实现此时必抛异常回滚，而渠道退款已受理 → 重试即双退）
         int affected = baseMapper.update(null, new LambdaUpdateWrapper<Secondhand>()
                 .eq(Secondhand::getId, id)
-                .in(Secondhand::getEscrowState, 0, 3)
+                .in(Secondhand::getEscrowState, 0, 3, 4)
                 .set(Secondhand::getEscrowState, 2)
                 .set(Secondhand::getConfirmTime, LocalDateTime.now())
                 .set(Secondhand::getOrderState, item.getStateBeforeRefund() != null ? item.getStateBeforeRefund() : 0));
@@ -1369,6 +1564,133 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         int safeSize = Math.min(Math.max(size, 1), 50);
         wrapper.last(true, "LIMIT " + safeSize);
         return list(wrapper);
+    }
+
+    // ==================== P0(PM-二手): 浏览历史/相似推荐/卖家主页 ====================
+
+    /**
+     * P0(PM-二手): 记录商品浏览历史（异步，UPSERT 保留最近浏览时间）
+     * 任何失败仅记日志，不影响详情主流程。
+     */
+    @Override
+    @org.springframework.scheduling.annotation.Async
+    public void recordViewHistory(String itemId, String userId) {
+        if (itemId == null || itemId.isEmpty() || userId == null || userId.isEmpty()) {
+            return;
+        }
+        try {
+            viewHistoryMapper.upsert(IdUtils.generateOrderedId(), userId, itemId, LocalDateTime.now());
+        } catch (Exception e) {
+            log.warn("记录浏览历史失败(不影响主流程): itemId={}, userId={}, err={}", itemId, userId, e.getMessage());
+        }
+    }
+
+    /**
+     * P0(PM-二手): 我的浏览历史 — 按最近浏览时间倒序，uk(user_id,item_id) 天然去重。
+     * 已删除/不存在商品跳过，总数以历史表为准。
+     */
+    @Override
+    public Page<Secondhand> pageUserViewHistory(int page, int size, String userId) {
+        Page<SecondhandViewHistory> historyPage = viewHistoryMapper.selectPage(new Page<>(page, size),
+                new LambdaQueryWrapper<SecondhandViewHistory>()
+                        .eq(SecondhandViewHistory::getUserId, userId)
+                        .orderByDesc(SecondhandViewHistory::getViewTime)
+                        .orderByDesc(SecondhandViewHistory::getId));
+        Page<Secondhand> result = new Page<>(page, size, historyPage.getTotal());
+        if (historyPage.getRecords().isEmpty()) {
+            return result;
+        }
+        java.util.List<String> itemIds = historyPage.getRecords().stream()
+                .map(SecondhandViewHistory::getItemId)
+                .collect(java.util.stream.Collectors.toList());
+        java.util.Map<String, Secondhand> itemMap = new java.util.HashMap<>();
+        for (Secondhand si : list(new LambdaQueryWrapper<Secondhand>().in(Secondhand::getId, itemIds))) {
+            itemMap.put(si.getId(), si);
+        }
+        result.setRecords(historyPage.getRecords().stream()
+                .map(h -> itemMap.get(h.getItemId()))
+                .filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toList()));
+        return result;
+    }
+
+    /**
+     * P0(PM-二手): 相似推荐 — 同分类 + 价格带±50% 排除自身 Top N（SQL 实现，
+     * 命中 V34 索引 idx_secondhand_kind_state_cost）。原价缺失时退化为同分类热榜。
+     */
+    @Override
+    public List<Secondhand> getSimilarItems(String itemId, int size) {
+        Secondhand item = getById(itemId);
+        if (item == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "商品不存在");
+        }
+        // Bug #204 同款防注入收敛: LIMIT 为 1-50 整数常量
+        int safeSize = Math.min(Math.max(size, 1), 50);
+        LambdaQueryWrapper<Secondhand> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(Secondhand::getOrderState, 0); // 仅在售
+        wrapper.ne(Secondhand::getId, itemId);    // 排除自身
+        if (StringUtils.hasText(item.getOrderKind())) {
+            wrapper.eq(Secondhand::getOrderKind, item.getOrderKind());
+        }
+        if (item.getOrderCost() != null && item.getOrderCost().compareTo(BigDecimal.ZERO) > 0) {
+            // 价格带: [0.5×price, 1.5×price]，BigDecimal 全程运算
+            BigDecimal half = item.getOrderCost().divide(new BigDecimal("2"), 2, java.math.RoundingMode.HALF_UP);
+            wrapper.ge(Secondhand::getOrderCost, half);
+            wrapper.le(Secondhand::getOrderCost, item.getOrderCost().add(half).setScale(2, java.math.RoundingMode.HALF_UP));
+        }
+        wrapper.orderByDesc(Secondhand::getUpdateTime);
+        wrapper.last(true, "LIMIT " + safeSize);
+        return list(wrapper);
+    }
+
+    /**
+     * P0(PM-二手): 卖家主页数据 — 用户名片(昵称/头像/注册天数) + 在售/已售计数 + 信用聚合。
+     * 用户查询失败降级为基础计数（不阻断聚合）。
+     */
+    @Override
+    public java.util.Map<String, Object> getSellerProfile(String sellerId) {
+        java.util.Map<String, Object> profile = new java.util.LinkedHashMap<>();
+        profile.put("userId", sellerId);
+        // 用户名片（跨域只读，失败降级）
+        try {
+            com.feige.service.domain.user.entity.User user = userService.getById(sellerId);
+            if (user != null) {
+                profile.put("nickname", user.getNickName());
+                profile.put("avatar", user.getHeadimgUrl());
+                if (user.getCreateTime() != null) {
+                    long days = java.time.temporal.ChronoUnit.DAYS.between(user.getCreateTime(), LocalDateTime.now());
+                    profile.put("registeredDays", Math.max(1, days));
+                }
+            }
+        } catch (Exception e) {
+            log.warn("卖家主页用户信息查询失败(降级为基础计数): sellerId={}, err={}", sellerId, e.getMessage());
+        }
+        // 在售/已售计数
+        profile.put("onSaleCount", count(new LambdaQueryWrapper<Secondhand>()
+                .eq(Secondhand::getPublisherId, sellerId)
+                .eq(Secondhand::getOrderState, 0)));
+        profile.put("soldCount", count(new LambdaQueryWrapper<Secondhand>()
+                .eq(Secondhand::getPublisherId, sellerId)
+                .eq(Secondhand::getEscrowState, 1)));
+        // 信用聚合（好评率/平均评分/成交单数，复用 getSellerCredit）
+        java.util.Map<String, Object> credit = getSellerCredit(sellerId);
+        profile.put("totalDeals", credit.get("totalDeals"));
+        profile.put("goodRate", credit.get("goodRate"));
+        profile.put("avgRating", credit.get("avgRating"));
+        profile.put("ratedCount", credit.get("ratedCount"));
+        return profile;
+    }
+
+    /**
+     * P0(PM-二手): 卖家在售商品列表（公开视角，仅 orderState=0，隔离逻辑删除）
+     */
+    @Override
+    public Page<Secondhand> pageSellerItems(String sellerId, int page, int size) {
+        LambdaQueryWrapper<Secondhand> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(Secondhand::getPublisherId, sellerId);
+        wrapper.eq(Secondhand::getOrderState, 0);
+        wrapper.orderByDesc(Secondhand::getUpdateTime);
+        return page(new Page<>(page, size), wrapper);
     }
 
     // ==================== P3: 资金可视化 ====================

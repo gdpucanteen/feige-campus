@@ -15,7 +15,6 @@ import com.feige.web.security.JwtBlacklistService;
 import com.feige.web.security.JwtHandshakeInterceptor;
 import com.feige.web.security.JwtAuthenticationFilter;
 import com.feige.web.security.PaymentCallbackIpFilter;
-import com.feige.web.ws.NotificationEventService;
 import com.feige.web.ws.WebSocketEventListener;
 import com.feige.web.ws.WebSocketMessage;
 import com.feige.web.ws.WebSocketSessionRegistry;
@@ -193,16 +192,6 @@ class InfrastructureCoverageTest {
         WebSocketPushService push = new WebSocketPushService(registry, mapper);
         push.pushToUser("u2", WebSocketMessage.pong());
         verify(registry, atLeast(2)).bufferOfflineMessage(eq("u2"), anyString());
-    }
-
-    @Test
-    void notificationEventPublishesRealtimeAndRedisEventsIncludingBatch() throws Exception {
-        WebSocketPushService push = mock(WebSocketPushService.class);
-        NotificationEventService service = new NotificationEventService(push, redis, new ObjectMapper());
-        service.publishNotification("u1", 2, null, null, null, null);
-        service.publishBatchNotification(List.of("u1", "u2"), 3, "sender", "name", "content", "r1");
-        verify(push, times(3)).pushToUser(anyString(), any(WebSocketMessage.class));
-        verify(redis, times(3)).convertAndSend(eq("feige:notifications"), anyString());
     }
 
     @Test

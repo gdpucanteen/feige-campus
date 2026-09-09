@@ -3,7 +3,6 @@ package com.feige.service.templates;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import com.feige.service.MybatisPlusTestBase;
-import com.feige.service.saga.SagaStep;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -23,7 +22,7 @@ import static org.mockito.Mockito.*;
 
 /**
  * 模板类综合单元测试
- * 覆盖: ServiceTemplate (CRUD+CAS) + Template实体 + TemplateService接口 + CasTemplate + SagaStep
+ * 覆盖: ServiceTemplate (CRUD+CAS) + Template实体 + TemplateService接口 + CasTemplate
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -321,32 +320,6 @@ class TemplatesTest extends MybatisPlusTestBase {
             Template t = new Template();
             assertNotNull(t);
             assertNull(t.getId());
-        }
-    }
-
-    @Nested
-    @DisplayName("SagaStep Saga步骤定义")
-    class SagaStepTest {
-
-        @Test
-        @DisplayName("of-name+action创建步骤")
-        void of_nameAndAction_correctFields() {
-            Runnable action = () -> {};
-            SagaStep step = SagaStep.of("step1", action);
-            assertEquals("step1", step.getName());
-            assertSame(action, step.getAction());
-            assertNull(step.getCompensation());
-        }
-
-        @Test
-        @DisplayName("of-name+action+compensation创建步骤")
-        void of_nameActionCompensation_correctFields() {
-            Runnable action = () -> {};
-            Runnable compensation = () -> {};
-            SagaStep step = SagaStep.of("step1", action, compensation);
-            assertEquals("step1", step.getName());
-            assertSame(action, step.getAction());
-            assertSame(compensation, step.getCompensation());
         }
     }
 

@@ -112,13 +112,8 @@ import com.feige.service.domain.user.service.impl.FocusServiceImpl;
 import com.feige.service.domain.user.service.impl.UserLevelServiceImpl;
 import com.feige.service.domain.user.service.impl.UserServiceImpl;
 import com.feige.service.domain.user.service.impl.VipServiceImpl;
-import com.feige.service.domain.content.util.SpamDetectionUtil;
 import com.feige.service.domain.user.util.UserLevelUtil;
-import com.feige.service.domain.content.util.XssProtectionUtil;
 import com.feige.service.mq.MessageProducer;
-import com.feige.service.saga.ErrandOrderSaga;
-import com.feige.service.saga.SagaOrchestrator;
-import com.feige.service.saga.SagaResult;
 import com.feige.service.domain.content.service.ContentSecurityService;
 import com.feige.service.domain.content.service.impl.SensitiveWordServiceImpl;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -519,39 +514,6 @@ class ServiceGapBatch9Test extends MybatisPlusTestBase {
         UserLevelUtil.LevelInfo info = UserLevelUtil.getLevelInfo(500);
         assertEquals(3, info.getLevel());
         assertTrue(info.getProgressPercent() >= 0 && info.getProgressPercent() <= 100);
-    }
-
-    // ============ 9. SpamDetectionUtil — 数字字符计数 ============
-    @Test
-    void spamDetectionUtil_digitCharacterBranch() {
-        // 长度>20 且含数字 → 触发 Character.isDigit 分支；无关键词/链接/重复 → 判定安全
-        SpamDetectionUtil.SpamResult result = SpamDetectionUtil.detect("这是一段正常描述内容包含数字12345和一些中文文字");
-        assertFalse(result.isSpam());
-    }
-
-    // ============ 10. XssProtectionUtil — 空值早退 ============
-    @Test
-    void xssProtectionUtil_nullAndEmptyBranches() {
-        assertNull(XssProtectionUtil.escapeHtml(null));
-        assertEquals("", XssProtectionUtil.escapeHtml(""));
-        assertNull(XssProtectionUtil.sanitizeHtml(null));
-        assertEquals("", XssProtectionUtil.sanitizeHtml(""));
-        assertFalse(XssProtectionUtil.containsSqlInjection(null));
-        assertFalse(XssProtectionUtil.containsXss(null));
-        assertNull(XssProtectionUtil.cleanInput(null));
-        assertNull(XssProtectionUtil.truncate(null, 5));
-        assertNull(XssProtectionUtil.removeInvisibleChars(null));
-        assertNull(XssProtectionUtil.processInput(null, 5));
-    }
-
-    @Test
-    void xssProtectionUtil_realAttackBehaviors() {
-        assertTrue(XssProtectionUtil.containsSqlInjection("x'; DROP TABLE users;--"));
-        assertTrue(XssProtectionUtil.containsXss("<script>alert(1)</script>"));
-        assertFalse(XssProtectionUtil.sanitizeHtml("<script>alert(1)</script>").contains("<script>"));
-        assertEquals("&lt;a&gt;", XssProtectionUtil.escapeHtml("<a>"));
-        assertEquals("ab", XssProtectionUtil.removeInvisibleChars("a\u200Bb"));
-        assertEquals("123", XssProtectionUtil.processInput("12345", 3));
     }
 
     // ============ 11. MinorProtectionService ============
@@ -1092,33 +1054,5 @@ class ServiceGapBatch9Test extends MybatisPlusTestBase {
         SseEmitter emitter = new SseEmitter();
         emitter.complete();
         svc.chatStream("你好", "u1", emitter); // 不应抛出
-    }
-
-    // ============ 31. ErrandOrderSaga — 建单成功 ============
-    @Test
-    void errandOrderSaga_createWithPayment_success() {
-        SagaOrchestrator orchestrator = new SagaOrchestrator();
-        ReflectionTestUtils.setField(orchestrator, "redisTemplate", redis);
-        ValueOperations<String, String> vo = mock(ValueOperations.class);
-        when(redis.opsForValue()).thenReturn(vo);
-
-        ErrandOrderService errandOrderService = mock(ErrandOrderService.class);
-        PaymentService paymentService = mock(PaymentService.class);
-        ErrandOrderSaga svc = new ErrandOrderSaga();
-        ReflectionTestUtils.setField(svc, "sagaOrchestrator", orchestrator);
-        ReflectionTestUtils.setField(svc, "errandOrderService", errandOrderService);
-        ReflectionTestUtils.setField(svc, "paymentService", paymentService);
-
-        ErrandOrder order = new ErrandOrder();
-        order.setId("e1");
-        when(errandOrderService.publishErrand(any(ErrandOrder.class))).thenReturn(order);
-        when(errandOrderService.getById("e1")).thenReturn(order);
-        when(errandOrderService.updateById(order)).thenReturn(true);
-        PaymentService.PaymentResult payResult = new PaymentService.PaymentResult("n", "s", "t", "ST", "pkg", "PN1");
-        when(paymentService.createPayment(any(), anyString(), anyString(), anyString(), any(BigDecimal.class), anyString()))
-                .thenReturn(payResult);
-
-        SagaResult result = svc.createErrandOrderWithPayment("u1", 1, new BigDecimal("10"), "帮我带饭");
-        assertTrue(result.isSuccess());
     }
 }

@@ -31,6 +31,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -155,6 +156,9 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
             }
             throw new BusinessException(ErrorCode.ERRAND_ALREADY_ACCEPTED);
         }
+        // P0-3: 通知发布者 — 订单已被接单
+        sendErrandNotification(existing.getPublisherId(), userId, "跑腿订单已被接单",
+                "您的订单「" + safeTitle(existing) + "」已被骑手接单，请保持联系畅通", id);
         log.info("跑腿订单接单成功: id={}, applicantId={}", id, userId);
     }
 
@@ -232,6 +236,11 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
                 log.warn("confirmFinish 在非事务上下文中被调用，直接执行打款: id={}", id);
                 settleRiderIncome(order, riderSettleable);
             }
+        }
+        // P0-3: 通知骑手 — 发布者已确认完成，收益即将入账
+        if (StringUtils.hasText(order.getApplicantId())) {
+            sendErrandNotification(order.getApplicantId(), userId, "跑腿订单已完成",
+                    "订单「" + safeTitle(order) + "」已确认完成，跑腿收益将入账您的钱包", id);
         }
         log.info("跑腿订单完成: id={}, userId={}", id, userId);
     }
@@ -312,6 +321,11 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
         if (!ErrandOrderState.fromCode(order.getOrderState()).canCancel()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "当前状态不允许取消");
         }
+        // P0-2: 记录取消前的状态/凭证，用于判定是否需要自动退款
+        boolean wasPaid = order.getOrderState() != null
+                && order.getOrderState() != ErrandOrderState.PENDING.getCode();
+        // finishTime 非空说明订单曾完成过（完成后申诉再取消），骑手收益可能已结算，禁止自动退款
+        boolean riderNeverSettled = order.getFinishTime() == null;
         // 修复: 使用CAS原子UPDATE防止并发双重取消
         int affected = baseMapper.update(null, new LambdaUpdateWrapper<ErrandOrder>()
                 .eq(ErrandOrder::getId, id)
@@ -321,6 +335,280 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
         if (affected == 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "订单状态已变更，请刷新后重试");
         }
+        // P0-3: 通知已接单的骑手 — 订单被取消（含退款安排）
+        if (StringUtils.hasText(order.getApplicantId())) {
+            String refundHint = wasPaid ? "，已支付费用将原路退回发布者" : "";
+            sendErrandNotification(order.getApplicantId(), order.getPublisherId(),
+                    "跑腿订单已取消",
+                    "订单「" + safeTitle(order) + "」已被发布者取消" + refundHint,
+                    order.getId());
+        }
+        // P0-2: 已支付订单取消后自动原路退款（事务提交后执行；退款失败由对账任务重试，不阻断取消）
+        if (wasPaid && riderNeverSettled) {
+            refundCancelledOrderAfterCommit(order);
+        }
+    }
+
+    // ==================== P0-2: 取消/仲裁自动原路退款 ====================
+
+    /**
+     * P0-2: 查找订单对应的支付记录 — 优先按 orderPayNumber 反查，
+     * 兜底按 relatedId=orderId 反查（与 verifyOrderPaid 同一兼容策略，取最新一条）。
+     */
+    private PayRecord findOrderPayRecord(ErrandOrder order) {
+        if (paymentService == null) {
+            return null;
+        }
+        PayRecord record = null;
+        if (StringUtils.hasText(order.getOrderPayNumber())) {
+            record = paymentService.getOne(new LambdaQueryWrapper<PayRecord>()
+                    .eq(PayRecord::getOrderNum, order.getOrderPayNumber()), false);
+        }
+        if (record == null) {
+            record = paymentService.getOne(new LambdaQueryWrapper<PayRecord>()
+                    .eq(PayRecord::getRelatedId, order.getId())
+                    .in(PayRecord::getOrderType, "ERRAND", "ORDER")
+                    .orderByDesc(PayRecord::getCreateTime)
+                    .last("LIMIT 1"), false);
+        }
+        return record;
+    }
+
+    /**
+     * P0-2: 事务提交后对已取消订单发起原路退款。
+     * 退款放在 afterCommit：渠道受理成功后即便后续异常也不会回滚"订单已取消"事实；
+     * 退款失败仅告警，由 retryCancelledRefunds 对账任务幂等重试（refundWithOrderNum 内部 CAS 防双退）。
+     */
+    private void refundCancelledOrderAfterCommit(ErrandOrder order) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    doRefundCancelledOrder(order);
+                }
+            });
+        } else {
+            // 无事务上下文时直接执行（防御性降级，与 settleRiderIncome 同策略）
+            doRefundCancelledOrder(order);
+        }
+    }
+
+    /**
+     * P0-2: 实际退款执行 — 幂等：无已支付记录/已全额退款/终态直接跳过；
+     * 金额取 min(orderCost, 渠道剩余可退)，杜绝超额退款尝试。
+     */
+    private void doRefundCancelledOrder(ErrandOrder order) {
+        try {
+            PayRecord record = findOrderPayRecord(order);
+            if (record == null) {
+                log.warn("跑腿取消退款跳过(未找到支付记录): orderId={}", order.getId());
+                return;
+            }
+            int payState = record.getPayState() != null ? record.getPayState() : -1;
+            boolean refundableChannelState = payState == PayState.PAID.getCode()
+                    || payState == PayState.REFUNDING.getCode();
+            if (!refundableChannelState) {
+                // REFUNDED/CLOSED 等终态不重复退款
+                return;
+            }
+            BigDecimal total = record.getAmount() != null ? record.getAmount() : BigDecimal.ZERO;
+            BigDecimal alreadyRefunded = record.getRefundAmount() != null ? record.getRefundAmount() : BigDecimal.ZERO;
+            if (alreadyRefunded.compareTo(total) >= 0) {
+                log.info("跑腿取消退款跳过(已全额退款): orderId={}", order.getId());
+                return;
+            }
+            BigDecimal remain = total.subtract(alreadyRefunded);
+            BigDecimal amount = order.getOrderCost() == null ? remain : order.getOrderCost().min(remain);
+            if (amount.compareTo(BigDecimal.ZERO) <= 0) {
+                return;
+            }
+            int result = paymentService.refundWithOrderNum(amount, record.getOrderNum());
+            if (result == 1) {
+                log.info("跑腿取消退款已受理: orderId={}, orderNum={}, amount={}", order.getId(), record.getOrderNum(), amount);
+                // P0-3: 通知发布者退款已发起
+                sendErrandNotification(order.getPublisherId(), null,
+                        "退款已发起",
+                        "订单「" + safeTitle(order) + "」已取消，退款 " + amount + " 元将原路退回",
+                        order.getId());
+            } else if (result == 2) {
+                log.info("跑腿取消退款-已全额退款幂等返回: orderId={}", order.getId());
+            } else {
+                log.error("跑腿取消退款失败(待对账重试): orderId={}, orderNum={}, result={}", order.getId(), record.getOrderNum(), result);
+            }
+        } catch (Exception e) {
+            // 退款失败不抛出 — afterCommit 内抛异常无意义且可能中断调用方；对账任务会重试
+            log.error("跑腿取消退款异常(待对账重试): orderId={}, err={}", order.getId(), e.getMessage(), e);
+        }
+    }
+
+    /**
+     * P0-2: 取消退款对账任务 — 扫描近7天内已取消但支付记录仍未退全款的订单，幂等重试原路退款。
+     * 覆盖: afterCommit 退款时渠道故障、应用重启丢同步、PENDING 单"已支付但履约回调未达"被超时取消等场景。
+     * 幂等保障: refundWithOrderNum 返回2(已全额退款)/CAS 防双退；finishTime 非空(骑手可能已结算)的订单跳过。
+     */
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 1800000) // 30分钟
+    public int retryCancelledRefunds() {
+        if (paymentService == null) {
+            return 0;
+        }
+        LocalDateTime since = LocalDateTime.now().minusDays(7);
+        List<ErrandOrder> cancelledOrders = list(new LambdaQueryWrapper<ErrandOrder>()
+                .eq(ErrandOrder::getOrderState, ErrandOrderState.CANCELLED.getCode())
+                .ge(ErrandOrder::getUpdateTime, since)
+                .orderByDesc(ErrandOrder::getUpdateTime)
+                .last("LIMIT 50"));
+        int refunded = 0;
+        for (ErrandOrder order : cancelledOrders) {
+            if (order.getFinishTime() != null) {
+                continue; // 曾完成过（骑手收益可能已结算），不自动退款，需人工仲裁
+            }
+            try {
+                PayRecord record = findOrderPayRecord(order);
+                if (record == null) {
+                    continue;
+                }
+                int payState = record.getPayState() != null ? record.getPayState() : -1;
+                if (payState != PayState.PAID.getCode() && payState != PayState.REFUNDING.getCode()) {
+                    continue;
+                }
+                BigDecimal total = record.getAmount() != null ? record.getAmount() : BigDecimal.ZERO;
+                BigDecimal alreadyRefunded = record.getRefundAmount() != null ? record.getRefundAmount() : BigDecimal.ZERO;
+                if (total.compareTo(BigDecimal.ZERO) <= 0 || alreadyRefunded.compareTo(total) >= 0) {
+                    continue;
+                }
+                BigDecimal remain = total.subtract(alreadyRefunded);
+                BigDecimal amount = order.getOrderCost() == null ? remain : order.getOrderCost().min(remain);
+                if (amount.compareTo(BigDecimal.ZERO) <= 0) {
+                    continue;
+                }
+                int result = paymentService.refundWithOrderNum(amount, record.getOrderNum());
+                if (result == 1) {
+                    refunded++;
+                    log.info("跑腿取消退款对账重试成功: orderId={}, amount={}", order.getId(), amount);
+                }
+            } catch (Exception e) {
+                log.error("跑腿取消退款对账重试失败: orderId={}, err={}", order.getId(), e.getMessage(), e);
+            }
+        }
+        if (refunded > 0) {
+            log.info("跑腿取消退款对账任务完成: 本轮补退 {} 笔", refunded);
+        }
+        return refunded;
+    }
+
+    // ==================== P0-6: 申诉仲裁 ====================
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean arbitrateErrand(String orderId, boolean refund, String operatorId, String remark) {
+        ErrandOrder order = getById(orderId);
+        if (order == null) {
+            log.warn("申诉仲裁: 订单不存在 orderId={}", orderId);
+            return false;
+        }
+        if (order.getOrderState() == null || order.getOrderState() != ErrandOrderState.APPEALING.getCode()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "仅申诉中的订单可仲裁");
+        }
+        int targetState = refund ? ErrandOrderState.CANCELLED.getCode() : ErrandOrderState.FINISHED.getCode();
+        // 仲裁备注追加到申诉原因（截断防溢出），供两端详情展示判责结果
+        String appealNote = buildArbitrateNote(order.getAppealReason(), refund, operatorId, remark);
+        int affected = baseMapper.update(null, new LambdaUpdateWrapper<ErrandOrder>()
+                .eq(ErrandOrder::getId, orderId)
+                .eq(ErrandOrder::getOrderState, ErrandOrderState.APPEALING.getCode())
+                .set(ErrandOrder::getOrderState, targetState)
+                .set(ErrandOrder::getAppealReason, appealNote)
+                .set(ErrandOrder::getUpdateTime, LocalDateTime.now()));
+        if (affected == 0) {
+            log.warn("申诉仲裁: 并发状态冲突 orderId={}", orderId);
+            return false;
+        }
+        boolean riderNeverSettled = order.getFinishTime() == null;
+        // P0-3: 仲裁结果通知双方
+        String resultText = refund ? "客服判定：订单取消，已支付费用将原路退回发布者" : "客服判定：订单继续履行，骑手正常结算";
+        sendErrandNotification(order.getPublisherId(), operatorId, "跑腿申诉已裁决",
+                "订单「" + safeTitle(order) + "」" + resultText, orderId);
+        if (StringUtils.hasText(order.getApplicantId())) {
+            sendErrandNotification(order.getApplicantId(), operatorId, "跑腿申诉已裁决",
+                    "订单「" + safeTitle(order) + "」" + resultText, orderId);
+        }
+        if (refund) {
+            if (!riderNeverSettled) {
+                // 完成后申诉再取消：骑手收益可能已结算，禁止自动原路退款（防资金双流），转人工
+                log.error("申诉仲裁退款拦截: 订单曾完成(骑手可能已入账)，不自动退款需人工处理: orderId={}", orderId);
+                return true;
+            }
+            refundCancelledOrderAfterCommit(order);
+        } else {
+            // 继续履行 → 复用 confirmFinish 的结算链路给骑手入账（支付校验失败则仅告警转人工，不回滚仲裁）
+            if (StringUtils.hasText(order.getApplicantId()) && order.getOrderCost() != null) {
+                try {
+                    verifyOrderPaid(order);
+                } catch (BusinessException e) {
+                    log.error("申诉仲裁(继续履行)支付校验失败，跳过自动结算需人工处理: orderId={}, err={}", orderId, e.getMessage());
+                    return true;
+                }
+                boolean riderSettleable = isRiderSettleable(order.getApplicantId());
+                if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                    TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            settleRiderIncome(order, riderSettleable);
+                        }
+                    });
+                } else {
+                    settleRiderIncome(order, riderSettleable);
+                }
+            }
+        }
+        log.info("申诉仲裁完成: orderId={}, refund={}, operator={}", orderId, refund, operatorId);
+        return true;
+    }
+
+    /** P0-6: 拼接仲裁备注（截断 remark 防止 appeal_reason 列溢出） */
+    private String buildArbitrateNote(String originReason, boolean refund, String operatorId, String remark) {
+        String note = "【仲裁:" + (refund ? "取消退款" : "继续履行") + " by " + operatorId + "]";
+        if (StringUtils.hasText(remark)) {
+            String trimmed = remark.length() > 100 ? remark.substring(0, 100) : remark;
+            note += trimmed;
+        }
+        if (!StringUtils.hasText(originReason)) {
+            return note;
+        }
+        String merged = originReason + " " + note;
+        return merged.length() > 500 ? merged.substring(0, 500) : merged;
+    }
+
+    // ==================== P0-3: 通知接线 ====================
+
+    /**
+     * P0-3: 发送跑腿站内通知（走既有 MQ 通知管线 → Remind 落库 + WS 推送 + 微信订阅消息）。
+     * 通知失败仅告警，绝不影响主流程。
+     */
+    private void sendErrandNotification(String toUserId, String fromUserId, String title, String content, String orderId) {
+        if (!StringUtils.hasText(toUserId) || messageProducer == null) {
+            return;
+        }
+        try {
+            messageProducer.sendNotification(com.feige.service.mq.NotificationMessage.builder()
+                    .type(com.feige.service.mq.NotificationMessage.NotificationType.ERRAND)
+                    .toUserId(toUserId)
+                    .fromUserId(fromUserId)
+                    .title(title)
+                    .content(content)
+                    .bizId(orderId)
+                    .build());
+        } catch (Exception e) {
+            log.warn("跑腿通知发送失败: to={}, orderId={}, err={}", toUserId, orderId, e.getMessage());
+        }
+    }
+
+    /** 防空/防超长取订单标题（通知文案用） */
+    private String safeTitle(ErrandOrder order) {
+        String title = order.getOrderTitle();
+        if (!StringUtils.hasText(title)) {
+            return order.getId();
+        }
+        return title.length() > 30 ? title.substring(0, 30) + "…" : title;
     }
 
     @Override
@@ -363,6 +651,15 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
         if (affected == 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "订单状态已变更，请刷新后重试");
         }
+        // P0-3: 通知申诉对方 — 申诉已发起（发布者申诉→通知骑手；骑手申诉→通知发布者）
+        String counterpart = java.util.Objects.equals(order.getPublisherId(), userId)
+                ? order.getApplicantId() : order.getPublisherId();
+        String reasonBrief = StringUtils.hasText(reason)
+                ? (reason.length() > 50 ? reason.substring(0, 50) + "…" : reason) : "";
+        sendErrandNotification(counterpart, userId, "跑腿订单发起申诉",
+                "订单「" + safeTitle(order) + "」发起申诉" + (reasonBrief.isEmpty() ? "" : "：" + reasonBrief)
+                        + "，客服将尽快仲裁",
+                id);
     }
 
     @Override
@@ -462,6 +759,11 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
             if (affected > 0) {
                 cancelledCount++;
                 log.info("跑腿订单超时自动取消: orderId={}, createTime={}", order.getId(), order.getCreateTime());
+                // P0-2: 防御"已支付但履约回调未达"的 PENDING 单被误取消 — 存在已支付记录则自动原路退款
+                //（正常 PENDING 单无支付记录，此处零开销跳过；即便 afterCommit 退款失败也有 retryCancelledRefunds 兜底）
+                if (findOrderPayRecord(order) != null) {
+                    refundCancelledOrderAfterCommit(order);
+                }
             }
         }
         if (cancelledCount > 0) {

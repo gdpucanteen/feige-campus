@@ -56,6 +56,8 @@ class SecondhandServiceEscrowTest extends MybatisPlusTestBase {
     @Mock private BlockRecordService blockRecord;
     @Mock private InformService inform;
     @Mock private BusinessMetrics metrics;
+    @Mock private com.feige.service.domain.trade.mapper.SecondhandFavoriteMapper favoriteMapper;
+    @Mock private com.feige.service.domain.trade.mapper.SecondhandViewHistoryMapper viewHistoryMapper;
 
     private SecondhandServiceImpl service;
 
@@ -64,6 +66,8 @@ class SecondhandServiceEscrowTest extends MybatisPlusTestBase {
         service = org.mockito.Mockito.spy(new SecondhandServiceImpl(redis, wallet, compensation, payment, subscribe,
                 blockRecord, inform, metrics));
         ReflectionTestUtils.setField(service, "baseMapper", mapper);
+        ReflectionTestUtils.setField(service, "favoriteMapper", favoriteMapper);
+        ReflectionTestUtils.setField(service, "viewHistoryMapper", viewHistoryMapper);
         lenient().when(redis.opsForValue()).thenReturn(values);
     }
 
@@ -183,19 +187,45 @@ class SecondhandServiceEscrowTest extends MybatisPlusTestBase {
     }
 
     @Test
-    void favoriteLifecycleUsesRedisKeysAndScanFallback() throws Exception {
-        when(redis.hasKey("feige:secondhand:fav:u1:i1")).thenReturn(false, true, false);
-        when(values.increment("feige:secondhand:favcount:i1")).thenReturn(1L);
+    void favoriteLifecycleUsesDbSourceOfTruthWithRedisCountCache() {
+        // P0-6: 收藏事实源为 DB（bbs_secondhand_favorite），Redis 仅 favcount 计数缓存
+        Secondhand item = new Secondhand().setId("i1").setPublisherId("seller").setOrderState(0);
+        when(mapper.selectById("i1")).thenReturn(item);
+        // 未收藏 → DELETE 未命中 → INSERT 收藏
+        when(favoriteMapper.delete(any(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class))).thenReturn(0, 1);
+        when(favoriteMapper.insert(any(com.feige.service.domain.trade.entity.SecondhandFavorite.class))).thenReturn(1);
         assertTrue(service.toggleFavorite("i1", "u1"));
+        verify(values).increment(org.mockito.ArgumentMatchers.contains("favcount"), eq(1L));
+        // 已收藏 → DELETE 命中 → 取消收藏
         assertFalse(service.toggleFavorite("i1", "u1"));
-        assertFalse(service.isFavorited("i1", "u1"));
-        verify(redis).delete("feige:secondhand:fav:u1:i1");
+        verify(values).decrement(org.mockito.ArgumentMatchers.contains("favcount"), eq(1L));
 
-        Cursor<String> cursor = org.mockito.Mockito.mock(Cursor.class);
-        when(redis.scan(any())).thenReturn(cursor);
-        when(cursor.hasNext()).thenReturn(false);
-        assertEquals(0, service.pageUserFavorites(1, 10, "u1").getRecords().size());
-        doThrow(new RuntimeException("scan down")).when(redis).scan(any());
-        assertEquals(0, service.pageUserFavorites(1, 10, "u1").getRecords().size());
+        // 已收藏状态查询走 DB count
+        when(favoriteMapper.selectCount(any())).thenReturn(1L, 0L);
+        assertTrue(service.isFavorited("i1", "u1"));
+        assertFalse(service.isFavorited("i1", "u1"));
+
+        // 收藏列表: 分页查收藏表 → 批量取商品按收藏序回填
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.feige.service.domain.trade.entity.SecondhandFavorite> favPage =
+                new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 10);
+        favPage.setRecords(List.of(
+                new com.feige.service.domain.trade.entity.SecondhandFavorite().setItemId("i1"),
+                new com.feige.service.domain.trade.entity.SecondhandFavorite().setItemId("i2")));
+        favPage.setTotal(2);
+        when(favoriteMapper.selectPage(any(), any())).thenReturn(favPage);
+        org.mockito.Mockito.doReturn(List.of(new Secondhand().setId("i1")))
+                .when(service).list(any(LambdaQueryWrapper.class));
+        var favorites = service.pageUserFavorites(1, 10, "u1");
+        assertEquals(2, favorites.getTotal());
+        assertEquals(1, favorites.getRecords().size());
+        assertEquals("i1", favorites.getRecords().get(0).getId());
+
+        // 收藏数走 DB count
+        when(favoriteMapper.selectCount(any())).thenReturn(3L);
+        assertEquals(3L, service.countItemFavorites("i1"));
+
+        // 商品不存在 → 拒绝收藏
+        when(mapper.selectById("missing")).thenReturn(null);
+        assertThrows(BusinessException.class, () -> service.toggleFavorite("missing", "u1"));
     }
 }

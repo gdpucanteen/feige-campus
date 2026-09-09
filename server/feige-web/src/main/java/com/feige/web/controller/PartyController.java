@@ -121,6 +121,15 @@ public class PartyController {
         return CommonResult.ok();
     }
 
+    // P0-4: 轻量端点 — 详情页据此显隐"加入/退出"按钮（applicants 仅创建者可见，不适用于普通用户）
+    @Operation(summary = "查询当前用户是否已加入组局")
+    @GetMapping("/{id}/joined")
+    public CommonResult<Boolean> joined(@PathVariable String id, HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        ensureSameSchool(partyService.getById(id), request);
+        return CommonResult.ok(partyService.hasJoined(id, userId));
+    }
+
     // ============ 以下为新增端点 ============
 
     @Operation(summary = "获取组局分类列表")

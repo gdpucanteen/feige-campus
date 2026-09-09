@@ -81,6 +81,10 @@ public class GlobalExceptionHandler {
             // code=500: 保留旧语义 — 优先调用方自定义 message，其次通用重试文案
             return e.getMessage() != null ? e.getMessage() : MessageUtils.get("common.system_error_retry");
         }
+        // 业务异常携带的具体原因（如违禁词/校验详情）优先透出，i18n 文案仅兜底纯 code 异常
+        if (e.getMessage() != null && !e.getMessage().isBlank()) {
+            return e.getMessage();
+        }
         return MessageUtils.get(errorCode.getMessageKey());
     }
 
