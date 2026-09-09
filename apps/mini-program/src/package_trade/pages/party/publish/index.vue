@@ -107,13 +107,13 @@
       </view>
     </view>
 
-    <!-- 支付方式选择 -->
+    <!-- 支付方式选择 — P0-5: 取消"AA制"假线上收款标签，AA 一律为到店线下结算 -->
     <view v-if="showPayPicker" class="mask" @tap="showPayPicker = false">
       <view class="sheet" @tap.stop>
         <view class="sheet__title">{{ t('选择支付方式') }}</view>
-        <view class="sheet__item" @tap="pickPay('AA制')">AA制</view>
-        <view class="sheet__item" @tap="pickPay('发起人')">{{ t('发起人') }}</view>
-        <view class="sheet__item" @tap="pickPay('应邀人')">{{ t('应邀人') }}</view>
+        <view class="sheet__item" @tap="pickPay('免费')">{{ t('免费') }}</view>
+        <view class="sheet__item" @tap="pickPay('我请客')">{{ t('我请客（发起人承担）') }}</view>
+        <view class="sheet__item" @tap="pickPay('到店AA')">{{ t('到店AA（线下各付各的）') }}</view>
         <view class="sheet__cancel" @tap="showPayPicker = false">{{ t('取消') }}</view>
       </view>
     </view>
@@ -217,6 +217,14 @@ const pickSex = (sexId: number, sexType: string) => {
 const pickPay = (payType: string) => {
   form.payType = payType
   showPayPicker.value = false
+  // P0-5: 明确 AA 为线下结算 — 平台不代收款，避免"显示AA实际无人收款"的预期落差
+  if (payType === '到店AA') {
+    Taro.showModal({
+      title: t('到店AA说明'),
+      content: t('到店AA为线下自行结算，平台不代收费用。费用规则请在活动详情中说明清楚'),
+      showCancel: false,
+    })
+  }
 }
 
 const onDateChange = (e: PickerEvent) => { tempDate.value = e.detail.value }

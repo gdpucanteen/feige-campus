@@ -13,12 +13,8 @@ export interface VoteOption {
 }
 
 export const auxiliaryApi = {
-  checkContent: (contentId: string, schoolId: number) =>
-    request<boolean>({ url: '/v1/auxiliary/check', method: 'POST', params: { contentId, schoolId } }),
   toggleBlock: (targetId: string) =>
     request<boolean>({ url: '/v1/auxiliary/block/toggle', method: 'POST', params: { targetId } }),
-  isBlocked: (targetId: string) =>
-    request<boolean>({ url: '/v1/auxiliary/block/check', params: { targetId } }),
   getVotes: (contentId: string) => request<VoteOption[]>({ url: `/v1/auxiliary/vote/${contentId}` }),
   getMyVotes: (contentId: string) => request<string[]>({ url: `/v1/auxiliary/vote/mine/${contentId}` }),
   vote: (voteId: string) =>

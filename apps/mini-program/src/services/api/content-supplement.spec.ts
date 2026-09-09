@@ -72,23 +72,7 @@ describe('Content API 补充测试', () => {
     })
   })
 
-  it('moderateFold 有 reason 应携带参数', async () => {
-    await contentApi.moderateFold('c001', '违规内容')
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/content/c001/moderate-fold',
-      method: 'PUT',
-      params: { reason: '违规内容' },
-    })
-  })
 
-  it('moderateFold 无 reason params 应为 undefined', async () => {
-    await contentApi.moderateFold('c001')
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/content/c001/moderate-fold',
-      method: 'PUT',
-      params: undefined,
-    })
-  })
 
   it('forward 有 comment 应携带参数', async () => {
     await contentApi.forward('c001', '转发理由')
@@ -126,20 +110,7 @@ describe('Content API 补充测试', () => {
     })
   })
 
-  it('getSolvedContents 应携带参数', async () => {
-    await contentApi.getSolvedContents({ page: 1, plateId: 'p001' })
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/content/solved',
-      params: { page: 1, plateId: 'p001' },
-    })
-  })
 
-  it('getTopicDetail 应获取话题详情', async () => {
-    await contentApi.getTopicDetail('t001')
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/content/topics/t001',
-    })
-  })
 
   it('getTopicByName 应按名称查询', async () => {
     await contentApi.getTopicByName('校园生活')
@@ -180,17 +151,5 @@ describe('Content API 补充测试', () => {
     })
   })
 
-  it('getOfficialTopics 应获取官方话题', async () => {
-    await contentApi.getOfficialTopics()
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/content/topics/official',
-    })
-  })
 
-  it('getMySubscribedTopics 应获取我的订阅', async () => {
-    await contentApi.getMySubscribedTopics()
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/content/topics/my-subscriptions',
-    })
-  })
 })

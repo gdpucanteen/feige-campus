@@ -64,6 +64,10 @@
   --star: #FF9500;
   --star-bg: #FFF3E0;
 
+  /* ---- 交易价格色（二手/交易模块专用，区别于 danger 语义红，UI专项 3.1.2）---- */
+  --price: #FF4400;
+  --price-stroke: #bfbfbf;
+
   /* ---- 圆角阶（4档）---- */
   --radius-xs: 4rpx;
   --radius-sm: 8rpx;
@@ -159,6 +163,10 @@
     --star: #FFB84D;
     --star-bg: rgba(255, 184, 77, 0.12);
 
+    /* ---- 交易价格色（暗色）---- */
+    --price: #FF6A33;
+    --price-stroke: #666666;
+
     /* ---- 阴影 ---- */
     --shadow-sm: 0 2rpx 8rpx rgba(0, 0, 0, 0.2);
     --shadow-md: 0 2rpx 12rpx rgba(0, 0, 0, 0.3);
@@ -234,6 +242,10 @@ page {
   /* ---- 评分色 ---- */
   --star: #FFB84D;
   --star-bg: rgba(255, 184, 77, 0.12);
+
+  /* ---- 交易价格色（暗色）---- */
+  --price: #FF6A33;
+  --price-stroke: #666666;
 
   /* ---- 阴影 ---- */
   --shadow-sm: 0 2rpx 8rpx rgba(0, 0, 0, 0.2);

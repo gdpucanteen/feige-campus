@@ -1,6 +1,6 @@
 /**
  * rsa.ts RSA 加密工具测试
- * 覆盖: getPublicKey, clearPublicKeyCache, rsaEncrypt, 环境检测
+ * 覆盖: getPublicKey, rsaEncrypt, 环境检测
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
@@ -41,12 +41,15 @@ vi.mock('jsencrypt', () => ({
   JSEncrypt: MockJSEncrypt,
 }))
 
-import { getPublicKey, clearPublicKeyCache, rsaEncrypt } from './rsa'
-
 describe('rsa.ts RSA 加密工具', () => {
-  beforeEach(() => {
+  let getPublicKey: typeof import('./rsa').getPublicKey
+  let rsaEncrypt: typeof import('./rsa').rsaEncrypt
+
+  beforeEach(async () => {
     vi.clearAllMocks()
-    clearPublicKeyCache()
+    // 通过模块重置获得干净的公钥缓存状态（模块级 _cachedPublicKey 归零）
+    vi.resetModules()
+    ;({ getPublicKey, rsaEncrypt } = await import('./rsa'))
     mockAuthApi.getPublicKey.mockResolvedValue('test-public-key-base64')
     mockTaro.getEnv.mockReturnValue('WEB')
   })
@@ -72,16 +75,6 @@ describe('rsa.ts RSA 加密工具', () => {
     it('公钥为 null 应抛出错误', async () => {
       mockAuthApi.getPublicKey.mockResolvedValueOnce(null)
       await expect(getPublicKey()).rejects.toThrow('获取RSA公钥失败')
-    })
-  })
-
-  describe('clearPublicKeyCache', () => {
-    it('清除缓存后应重新请求公钥', async () => {
-      await getPublicKey()
-      expect(mockAuthApi.getPublicKey).toHaveBeenCalledTimes(1)
-      clearPublicKeyCache()
-      await getPublicKey()
-      expect(mockAuthApi.getPublicKey).toHaveBeenCalledTimes(2)
     })
   })
 

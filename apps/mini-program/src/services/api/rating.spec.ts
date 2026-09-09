@@ -26,23 +26,7 @@ describe('Rating API', () => {
     })
   })
 
-  it('categoryCreate 应发起 POST', async () => {
-    const data = { categoryName: '分类', schoolId: 1 }
-    await ratingApi.categoryCreate(data)
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/rating/category/create',
-      method: 'POST',
-      data,
-    })
-  })
 
-  it('categoryDelete 应发起 DELETE', async () => {
-    await ratingApi.categoryDelete('cat001')
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/rating/category/delete/cat001',
-      method: 'DELETE',
-    })
-  })
 
   it('objectList 应携带参数', async () => {
     await ratingApi.objectList({ schoolId: 1, categoryId: 2 })

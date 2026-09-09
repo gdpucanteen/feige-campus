@@ -63,6 +63,11 @@
         <text style="font-size: 44rpx">➕</text>
         <text class="quick-entry__label">{{ t('发布跑腿') }}</text>
       </view>
+      <!-- P0-1: 骑手申请入口 — 无认证入口则接单校验永远拒绝 -->
+      <view class="quick-entry__item" @tap="goRiderApply">
+        <text style="font-size: 44rpx">🪪</text>
+        <text class="quick-entry__label">{{ t('成为骑手') }}</text>
+      </view>
     </view>
 
     <!-- 收益排行榜（中期6: 拆分为独立组件） -->
@@ -223,6 +228,11 @@ const goErrandList = () => {
 
 const goPublish = () => {
   Taro.navigateTo({ url: '/package_errand/pages/errand-publish/index' })
+}
+
+// P0-1: 骑手申请/状态页（含审核中/通过/驳回展示）
+const goRiderApply = () => {
+  Taro.navigateTo({ url: '/package_errand/pages/rider-apply/index' })
 }
 </script>
 

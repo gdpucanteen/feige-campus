@@ -33,12 +33,4 @@ describe('Inform API', () => {
     expect(requestMock.mock.calls[0][0].url).toBe('/v1/inform/page')
   })
 
-  it('handle 应发起 POST', async () => {
-    await informApi.handle('i001', 1)
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/inform/i001/handle',
-      method: 'POST',
-      params: { state: 1 },
-    })
-  })
 })

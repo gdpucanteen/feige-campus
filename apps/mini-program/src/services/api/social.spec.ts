@@ -54,15 +54,6 @@ describe('Social API', () => {
     })
   })
 
-  it('checks mutual like state for a target', async () => {
-    await socialApi.sevenDayJudgeLike({ batchNum: '202609', targetUserId: 'u-2' })
-
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/social/seven-day/judge-like',
-      method: 'POST',
-      params: { batchNum: '202609', targetUserId: 'u-2' },
-    })
-  })
 
   it('loads both seven-day like lists', async () => {
     await socialApi.sevenDayMyLikes('202609')

@@ -18,6 +18,4 @@ export const informApi = {
     request<void>({ url: '/v1/inform/submit', method: 'POST', data }),
   page: (params: { page?: number; pageSize?: number; schoolId?: number; state?: number }) =>
     request<PageResult<unknown>>({ url: '/v1/inform/page', params: params as Record<string, string | number | boolean | undefined> }),
-  handle: (informId: string, state: number) =>
-    request<void>({ url: `/v1/inform/${informId}/handle`, method: 'POST', params: { state } }),
 }

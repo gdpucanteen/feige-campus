@@ -35,15 +35,19 @@ vi.mock('@tarojs/taro', () => ({ default: mockTaro }))
 vi.mock('@/services/api', () => ({ authApi: mockAuthApi }))
 vi.mock('jsencrypt', () => ({ JSEncrypt: MockJSEncrypt }))
 
-import { getPublicKey, clearPublicKeyCache, rsaEncrypt } from './rsa'
 
 // 保存 crypto.subtle 原始描述符
 let _originalSubtleDesc: PropertyDescriptor | undefined
 
 describe('rsa.ts 降级路径补充', () => {
-  beforeEach(() => {
+  let _getPublicKey: typeof import('./rsa').getPublicKey
+  let _rsaEncrypt: typeof import('./rsa').rsaEncrypt
+
+  beforeEach(async () => {
     vi.clearAllMocks()
-    clearPublicKeyCache()
+    // 通过模块重置获得干净的公钥缓存状态（模块级 _cachedPublicKey 归零）
+    vi.resetModules()
+    ;({ getPublicKey: _getPublicKey, rsaEncrypt: _rsaEncrypt } = await import('./rsa'))
     mockAuthApi.getPublicKey.mockResolvedValue('dGVzdC1rZXk=')
     mockTaro.getEnv.mockReturnValue('WEB')
     // 确保每次测试前 crypto.subtle 存在
@@ -81,7 +85,7 @@ describe('rsa.ts 降级路径补充', () => {
       Object.defineProperty(crypto, 'subtle', { configurable: true, value: undefined })
       mockJSEncryptInstance.encrypt.mockReturnValueOnce('weapp-encrypted')
 
-      const result = await rsaEncrypt('test123')
+      const result = await _rsaEncrypt('test123')
       expect(mockJSEncryptInstance.setPublicKey).toHaveBeenCalledWith('dGVzdC1rZXk=')
       expect(mockJSEncryptInstance.encrypt).toHaveBeenCalledWith('test123')
       expect(result).toBe('weapp-encrypted')
@@ -99,7 +103,7 @@ describe('rsa.ts 降级路径补充', () => {
         value: { importKey: mockImportKey, encrypt: mockEncrypt },
       })
 
-      await rsaEncrypt('hello', 'dGVzdC1rZXk=')
+      await _rsaEncrypt('hello', 'dGVzdC1rZXk=')
       expect(mockImportKey).toHaveBeenCalled()
     })
 
@@ -112,7 +116,7 @@ describe('rsa.ts 降级路径补充', () => {
         value: { importKey: mockImportKey, encrypt: mockEncrypt },
       })
 
-      await rsaEncrypt('hello', 'dGVzdC1rZXk=')
+      await _rsaEncrypt('hello', 'dGVzdC1rZXk=')
       expect(mockImportKey).toHaveBeenCalled()
     })
   })
@@ -122,14 +126,14 @@ describe('rsa.ts 降级路径补充', () => {
       vi.useFakeTimers()
       try {
         mockAuthApi.getPublicKey.mockResolvedValue('key1')
-        await getPublicKey()
+        await _getPublicKey()
         expect(mockAuthApi.getPublicKey).toHaveBeenCalledTimes(1)
 
         // 推进时间超过 TTL (1小时)
         vi.advanceTimersByTime(61 * 60 * 1000)
 
         mockAuthApi.getPublicKey.mockResolvedValue('key2')
-        const key = await getPublicKey()
+        const key = await _getPublicKey()
         expect(key).toBe('key2')
         expect(mockAuthApi.getPublicKey).toHaveBeenCalledTimes(2)
       } finally {
@@ -147,7 +151,7 @@ describe('rsa.ts 降级路径补充', () => {
         value: { importKey: mockImportKey, encrypt: mockEncrypt },
       })
 
-      const result = await rsaEncrypt('secret', 'dGVzdC1rZXk=')
+      const result = await _rsaEncrypt('secret', 'dGVzdC1rZXk=')
       expect(typeof result).toBe('string')
       expect(result).toMatch(/^[A-Za-z0-9+/]*=*$/)
     })
@@ -160,7 +164,7 @@ describe('rsa.ts 降级路径补充', () => {
         value: { importKey: mockImportKey, encrypt: mockEncrypt },
       })
 
-      await expect(rsaEncrypt('data', 'dGVzdC1rZXk=')).rejects.toThrow('encrypt failed')
+      await expect(_rsaEncrypt('data', 'dGVzdC1rZXk=')).rejects.toThrow('encrypt failed')
     })
 
     it('不传 publicKeyBase64 时应从后端获取', async () => {
@@ -172,7 +176,7 @@ describe('rsa.ts 降级路径补充', () => {
         value: { importKey: mockImportKey, encrypt: mockEncrypt },
       })
 
-      await rsaEncrypt('hello')
+      await _rsaEncrypt('hello')
       expect(mockAuthApi.getPublicKey).toHaveBeenCalled()
       expect(mockImportKey).toHaveBeenCalled()
     })
@@ -190,7 +194,7 @@ describe('rsa.ts 降级路径补充', () => {
         value: { importKey: vi.fn().mockResolvedValue({}), encrypt: vi.fn().mockResolvedValue(new ArrayBuffer(1)) },
       })
       try {
-        const result = await rsaEncrypt('hello', 'dGVzdC1rZXk=')
+        const result = await _rsaEncrypt('hello', 'dGVzdC1rZXk=')
         expect(result).toBe('AA==')
         expect(result).toMatch(/^[A-Za-z0-9+/]+=*$/)
       } finally {

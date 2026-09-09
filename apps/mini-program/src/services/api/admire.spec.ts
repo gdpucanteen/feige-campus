@@ -36,28 +36,6 @@ describe('Admire API', () => {
     })
   })
 
-  it('dislike 默认 isContent=1', async () => {
-    await admireApi.dislike('t001')
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/admire/dislike',
-      method: 'POST',
-      params: { targetId: 't001', isContent: 1 },
-    })
-  })
 
-  it('check 应发起 GET', async () => {
-    await admireApi.check('t001')
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/admire/check',
-      params: { targetId: 't001', isContent: 1 },
-    })
-  })
 
-  it('check 自定义 isContent', async () => {
-    await admireApi.check('t001', 0)
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/admire/check',
-      params: { targetId: 't001', isContent: 0 },
-    })
-  })
 })

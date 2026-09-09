@@ -105,8 +105,6 @@ export const paymentApi = {
       data: { appId, bizType: 'SECONDHAND' as PaymentBizType, bizId: secondHandId },
     }),
 
-  refund: (data: { amount: number; orderNum: string }) =>
-    request<number>({ url: '/v1/payment/refund', method: 'POST', data }),
   // BUG-2修复: 轮询查询必须绕过 GET 缓存与请求去重 — 否则 10s TTL 内的轮询
   // 永远返回首次的"未支付"快照，微信异步回调即时到达也无法感知
   queryStatus: (orderNum: string) =>

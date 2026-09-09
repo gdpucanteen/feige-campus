@@ -1,124 +1,193 @@
 <template>
   <view class="sh-detail">
     <CustomNavBar :title="t('商品详情')" show-back />
-    <view v-if="loading" class="detail-loading"><text>{{ t('加载中...') }}</text></view>
-    <scroll-view v-else-if="detail" scroll-y class="detail-scroll">
-      <!-- 商品图片 -->
-      <view class="detail__images">
-        <image v-if="detail.orderImg" class="detail__img" :src="detail.orderImg" mode="aspectFill" @tap="previewImg" />
-        <view v-else class="detail__img detail__img--placeholder"><text style="font-size:80rpx">📦</text></view>
+    <!-- 首屏骨架（对齐 app.scss .skeleton 风格） -->
+    <view v-if="loading" class="detail-skeleton">
+      <view class="skeleton detail-skeleton__gallery" />
+      <view class="detail-skeleton__body">
+        <view class="skeleton detail-skeleton__line" style="width: 40%" />
+        <view class="skeleton detail-skeleton__line" style="width: 90%" />
+        <view class="skeleton detail-skeleton__line" style="width: 60%" />
       </view>
-      <view class="detail__body">
-        <!-- 价格 + 标题 -->
-        <text class="detail__price">¥{{ formatPrice(detail.orderCost) }}</text>
+    </view>
+    <scroll-view v-else-if="detail" scroll-y class="detail-scroll">
+      <!-- P0-2: 多图轮播 + 计数器 -->
+      <view class="detail__gallery">
+        <swiper
+          v-if="gallery.length > 0"
+          class="detail__swiper"
+          :circular="gallery.length > 1"
+          @change="onSwiperChange"
+        >
+          <swiper-item v-for="(img, i) in gallery" :key="i">
+            <image class="detail__swiper-img" :src="img" mode="aspectFill" @tap="previewImg" />
+          </swiper-item>
+        </swiper>
+        <view v-else class="detail__swiper detail__swiper--placeholder"><text class="detail__placeholder-icon">📦</text></view>
+        <view v-if="gallery.length > 1" class="detail__counter">{{ swiperIndex + 1 }}/{{ gallery.length }}</view>
+      </view>
+
+      <!-- 价格卡：现价 + 划线原价 + 可小刀 + 元信息行 -->
+      <view class="detail__price-card">
+        <view class="detail__price-row">
+          <text class="detail__price">¥{{ formatPrice(detail.orderCost) }}</text>
+          <text v-if="detail.originalPrice" class="detail__origin-price">¥{{ formatPrice(detail.originalPrice) }}</text>
+          <text v-if="isNegotiable" class="detail__tag-nego">{{ t('可小刀') }}</text>
+        </view>
+        <view class="detail__meta-line">
+          <text v-if="conditionLevelText">{{ conditionLevelText }}</text>
+          <text v-if="relativeCreateTime">{{ t('发布') }} {{ relativeCreateTime }}</text>
+          <text v-if="detail.readNum != null">{{ t('浏览') }} {{ detail.readNum }}</text>
+          <text v-if="detail.wantCount != null">{{ t('想要') }} {{ detail.wantCount }}</text>
+        </view>
         <text class="detail__title">{{ detail.orderTitle }}</text>
-        <!-- 描述 -->
-        <view v-if="detail.orderContent" class="detail__content-section">
-          <text class="detail__section-title">{{ t('商品描述') }}</text>
-          <text class="detail__content">{{ detail.orderContent }}</text>
+      </view>
+
+      <!-- 描述 -->
+      <view v-if="detail.orderContent" class="detail__content-section">
+        <text class="detail__section-title">{{ t('商品描述') }}</text>
+        <text class="detail__content">{{ detail.orderContent }}</text>
+      </view>
+
+      <!-- P1-4: 卖家名片卡（头像/昵称/信用摘要/在售数，点击进卖家在售列表） -->
+      <view class="detail__seller" @tap="goSellerStore">
+        <image v-if="sellerInfo.avatar" class="detail__seller-avatar" :src="sellerInfo.avatar" mode="aspectFill" />
+        <view v-else class="detail__seller-avatar detail__seller-avatar--placeholder">
+          <text>{{ sellerPlaceholderChar }}</text>
         </view>
-        <!-- 商品信息 -->
-        <view class="detail__meta">
-          <view class="detail__meta-row">
-            <text class="detail__meta-label">{{ t('分类') }}</text>
-            <text class="detail__meta-value">{{ detail.orderKind || t('未分类') }}</text>
-          </view>
-          <view v-if="detail.conditionLevel != null" class="detail__meta-row">
-            <text class="detail__meta-label">{{ t('成色') }}</text>
-            <text class="detail__meta-value">{{ conditionText(detail.conditionLevel) }}</text>
-          </view>
-          <view v-if="detail.orderContact && showContact" class="detail__meta-row">
-            <text class="detail__meta-label">{{ t('联系方式') }}</text>
-            <text class="detail__meta-value">{{ detail.orderContact }}</text>
-          </view>
-          <view v-if="!showContact" class="detail__meta-row">
-            <text class="detail__meta-label">{{ t('联系方式') }}</text>
-            <text class="detail__meta-value detail__meta-value--muted">{{ t('下单后可见') }}</text>
-          </view>
-          <view v-if="detail.readNum != null" class="detail__meta-row">
-            <text class="detail__meta-label">{{ t('浏览量') }}</text>
-            <text class="detail__meta-value">{{ detail.readNum }}</text>
-          </view>
+        <view class="detail__seller-info">
+          <text class="detail__seller-name">{{ sellerInfo.nickname || t('卖家') }}</text>
+          <text v-if="sellerCreditText" class="detail__seller-credit">{{ sellerCreditText }}</text>
         </view>
-        <!-- 防诈骗提示 -->
-        <view class="detail__notice">
-          <text>🔒 {{ t('平台担保交易，请勿线下转账。') }}</text>
+        <view class="detail__seller-right">
+          <text v-if="sellerInfo.onSaleCount != null" class="detail__seller-onsale">{{ t('在售') }} {{ sellerInfo.onSaleCount }} {{ t('件') }}</text>
+          <text class="detail__seller-arrow">{{ t('进店') }} ›</text>
         </view>
-        <!-- P2: 卖家信用分 -->
-        <view v-if="sellerCredit" class="detail__credit">
-          <text class="detail__section-title">{{ t('卖家信用') }}</text>
-          <view class="detail__credit-row">
-            <text class="detail__credit-stat">{{ t('交易') }} {{ sellerCredit.totalDeals }} {{ t('单') }}</text>
-            <text class="detail__credit-stat">{{ t('好评率') }} {{ sellerCredit.goodRate }}%</text>
-            <text class="detail__credit-stat">⭐ {{ sellerCredit.avgRating }}</text>
+      </view>
+
+      <!-- 交易保障条 -->
+      <view class="detail__guarantee">
+        <text>🔒 {{ t('平台担保交易') }} · {{ t('7天自动确认') }} · {{ t('校区见面/自提') }}</text>
+      </view>
+
+      <!-- 商品信息 -->
+      <view class="detail__meta">
+        <view class="detail__meta-row">
+          <text class="detail__meta-label">{{ t('分类') }}</text>
+          <text class="detail__meta-value">{{ detail.orderKind || t('未分类') }}</text>
+        </view>
+        <view v-if="detail.conditionLevel != null" class="detail__meta-row">
+          <text class="detail__meta-label">{{ t('成色') }}</text>
+          <text class="detail__meta-value">{{ conditionText(detail.conditionLevel) }}</text>
+        </view>
+        <view v-if="detail.orderContact && showContact" class="detail__meta-row">
+          <text class="detail__meta-label">{{ t('联系方式') }}</text>
+          <text class="detail__meta-value">{{ detail.orderContact }}</text>
+        </view>
+        <view v-else-if="!isOwner" class="detail__meta-row">
+          <text class="detail__meta-label">{{ t('联系方式') }}</text>
+          <text class="detail__meta-value detail__meta-value--muted">{{ t('下单后可见') }}</text>
+        </view>
+      </view>
+
+      <!-- P2: 评价列表 -->
+      <view v-if="reviews.length > 0" class="detail__reviews">
+        <text class="detail__section-title">{{ t('交易评价') }}</text>
+        <view v-for="(rv, idx) in reviews" :key="idx" class="detail__review-item">
+          <view class="detail__review-header">
+            <text class="detail__review-role">{{ rv.role === 'buyer' ? t('买家') : t('卖家') }}</text>
+            <text class="detail__review-stars">{{ '⭐'.repeat(rv.rating) }}</text>
           </view>
+          <text v-if="rv.comment" class="detail__review-comment">{{ rv.comment }}</text>
         </view>
-        <!-- P2: 评价列表 -->
-        <view v-if="reviews.length > 0" class="detail__reviews">
-          <text class="detail__section-title">{{ t('交易评价') }}</text>
-          <view v-for="(rv, idx) in reviews" :key="idx" class="detail__review-item">
-            <view class="detail__review-header">
-              <text class="detail__review-role">{{ rv.role === 'buyer' ? t('买家') : t('卖家') }}</text>
-              <text class="detail__review-stars">{{ '⭐'.repeat(rv.rating) }}</text>
+      </view>
+
+      <!-- P1-5: 相似推荐（看了又看）— 接口未就绪/无数据时整块隐藏 -->
+      <view v-if="similar.length > 0" class="detail__similar">
+        <text class="detail__section-title">{{ t('看了又看') }}</text>
+        <scroll-view scroll-x class="detail__similar-scroll" :show-scrollbar="false">
+          <view class="detail__similar-row">
+            <view v-for="s in similar" :key="s.id" class="detail__similar-card" @tap="goDetail(s.id)">
+              <image v-if="similarImg(s)" class="detail__similar-img" :src="similarImg(s)" mode="aspectFill" />
+              <view v-else class="detail__similar-img detail__similar-img--placeholder"><text>📦</text></view>
+              <text class="detail__similar-name">{{ s.orderTitle }}</text>
+              <text class="detail__similar-price">¥{{ formatPrice(s.orderCost) }}</text>
             </view>
-            <text v-if="rv.comment" class="detail__review-comment">{{ rv.comment }}</text>
           </view>
-        </view>
+        </scroll-view>
       </view>
     </scroll-view>
+
     <!-- 底部固定操作栏 -->
     <view v-if="detail" class="detail__bar">
-      <!-- P1: 收藏按钮 -->
       <view class="detail__btn detail__btn--fav" @tap="handleFavorite">
-        <text style="font-size: 36rpx">{{ favorited ? '❤️' : '🤍' }}</text>
+        <text class="detail__fav-icon">{{ favorited ? '❤️' : '🤍' }}</text>
+        <text v-if="detail.favCount != null" class="detail__fav-count">{{ detail.favCount }}</text>
       </view>
-      <!-- P3: 擦亮按钮 (仅发布者可见) -->
-      <view v-if="isOwner" class="detail__btn detail__btn--bump" @tap="handleBump">
-        <text style="font-size: 28rpx">✨</text>
-      </view>
-      <!-- P2: 举报按钮 -->
       <view class="detail__btn detail__btn--report" @tap="handleReport">
-        <text style="font-size: 28rpx">⚠️</text>
+        <text class="detail__report-icon">⚠️</text>
       </view>
-      <button class="detail__btn detail__btn--contact" @tap="handleContact">{{ t('联系卖家') }}</button>
-      <button
-        v-if="canBuy"
-        class="detail__btn detail__btn--buy"
-        :disabled="buying"
-        @tap="handleBuy"
-      >{{ buying ? t('处理中...') : t('立即购买') }}</button>
-      <text v-else class="detail__sold-out">{{ soldOutText }}</text>
+      <!-- 卖家视角：擦亮 -->
+      <button v-if="isOwner" class="detail__btn detail__btn--bump" @tap="handleBump">✨ {{ t('擦亮') }}</button>
+      <!-- 买家视角：我想要（私聊带商品卡片） + 立即购买 -->
+      <template v-else>
+        <button class="detail__btn detail__btn--want" :disabled="wanting" @tap="handleWant">{{ wanting ? t('处理中...') : t('我想要') }}</button>
+        <button
+          v-if="canBuy"
+          class="detail__btn detail__btn--buy"
+          :disabled="buying"
+          @tap="handleBuy"
+        >{{ buying ? t('处理中...') : t('立即购买') }}</button>
+        <text v-else class="detail__sold-out">{{ soldOutText }}</text>
+      </template>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
 /**
- * UX修复:
- * - canBuy 改为显式白名单（state===0 才可买，不再把 undefined 视为可买）
- * - 底部操作栏 fixed 定位
- * - 价格千元分位
- * - 防诈骗提示条
- * - H-1: 联系方式仅在交易相关方可见
+ * P0 升级（对标闲鱼详情页）:
+ * - P0-1/P0-2: orderImg 经 parseOrderImgs 解析，swiper 轮播 + 计数器 + 多图预览
+ * - P1-2: 价格区划线原价 + 可小刀标签（后端字段就绪前自动隐藏）
+ * - 展示发布时间（相对化）/浏览量/想要数
+ * - P1-4: 卖家名片卡（头像/昵称/信用摘要/在售数，点击进卖家在售列表）
+ * - P1-5: 相似推荐（接口未就绪时整块隐藏）
+ * - P0-3: "我想要"改走 secondhandChatApi（发送商品卡片 → 跳转聊天页带商品上下文）
+ * - UI: 硬编码颜色替换为 app.scss 设计 token
  */
 import { ref, computed } from 'vue'
 import Taro, { useLoad, useShareAppMessage, useShareTimeline } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { secondhandApi } from '@/services/api'
+import { secondhandApi, secondhandChatApi, userApi } from '@/services/api'
 import type { SecondhandOrderResult } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { useShareCenter } from '@/composables/useShareCenter'
+import { parseOrderImgs, firstOrderImg, formatPrice, formatRelativeTime, conditionLabel } from './shared'
 
 const { t } = useI18n()
 const auth = useAuthStore()
 const detail = ref<SecondhandOrderResult | null>(null)
 const loading = ref(true)
 const buying = ref(false)
+const wanting = ref(false)
 const favorited = ref(false)
 const sellerCredit = ref<{ totalDeals: number; goodRate: number; avgRating: number; ratedCount: number } | null>(null)
 const reviews = ref<Array<{ role: string; rating: number; comment: string; time: string }>>([])
+const similar = ref<SecondhandOrderResult[]>([])
 const id = ref('')
+
+// P1-4: 卖家名片（sellerProfile 契约接口优先，未就绪时回退现有用户资料接口）
+const sellerInfo = ref<{ nickname: string; avatar: string; onSaleCount: number | null }>({
+  nickname: '',
+  avatar: '',
+  onSaleCount: null,
+})
+
+// P0-2: 轮播
+const swiperIndex = ref(0)
+const gallery = computed(() => parseOrderImgs(detail.value?.orderImg))
+const onSwiperChange = (e: { detail: { current: number } }) => { swiperIndex.value = e.detail.current }
 
 useLoad((options) => { id.value = options?.id || ''; loadDetail() })
 
@@ -129,13 +198,13 @@ useShareAppMessage(() => {
   return {
     title: shareInfo.value.title || `「${detail.value?.orderTitle || ''}」¥${formatPrice(detail.value?.orderCost)}`,
     path: shareInfo.value.path || `/package_trade/pages/secondhand/detail?id=${id.value}`,
-    imageUrl: shareInfo.value.imageUrl || detail.value?.orderImg,
+    imageUrl: shareInfo.value.imageUrl || firstOrderImg(detail.value?.orderImg) || undefined,
   }
 })
 useShareTimeline(() => ({
   title: `「${detail.value?.orderTitle || ''}」¥${formatPrice(detail.value?.orderCost)}`,
   query: `id=${id.value}`,
-  imageUrl: detail.value?.orderImg,
+  imageUrl: firstOrderImg(detail.value?.orderImg) || undefined,
 }))
 
 const loadDetail = async () => {
@@ -147,20 +216,88 @@ const loadDetail = async () => {
     } catch { /* ignore */ }
     // P2: 查询卖家信用分
     if (detail.value?.publisherId) {
-      try {
-        sellerCredit.value = await secondhandApi.getSellerCredit(detail.value.publisherId)
-      } catch { /* ignore */ }
+      loadSellerInfo(detail.value.publisherId)
     }
     // P2: 查询评价列表
     try {
       reviews.value = await secondhandApi.getReviews(id.value)
     } catch { /* ignore */ }
+    // P1-5: 相似推荐（404/空数据时整块隐藏）
+    loadSimilar()
   } catch {
     Taro.showToast({ title: t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
 }
+
+/** P1-4: 卖家名片加载 — sellerProfile 契约接口优先，失败回退 userApi.getProfile */
+const loadSellerInfo = async (publisherId: string) => {
+  try {
+    const profile = await secondhandApi.sellerProfile(publisherId)
+    sellerInfo.value = {
+      nickname: profile?.nickname || '',
+      avatar: profile?.avatar || '',
+      onSaleCount: typeof profile?.onSaleCount === 'number' ? profile.onSaleCount : null,
+    }
+    if (profile && typeof profile.goodRate === 'number') {
+      sellerCredit.value = {
+        totalDeals: profile.creditTotal ?? 0,
+        goodRate: profile.goodRate,
+        avgRating: profile.avgRating ?? 0,
+        ratedCount: 0,
+      }
+    }
+  } catch {
+    // 契约接口未就绪：回退到现有用户资料接口（仅头像/昵称）
+    try {
+      const profile = await userApi.getProfile(publisherId) as unknown as { headimgUrl?: string; nickName?: string }
+      sellerInfo.value = { nickname: profile?.nickName || '', avatar: profile?.headimgUrl || '', onSaleCount: null }
+    } catch { /* 卖家卡显示占位 */ }
+  }
+  // 信用摘要：契约接口已带则不再重复请求
+  if (!sellerCredit.value) {
+    try {
+      sellerCredit.value = await secondhandApi.getSellerCredit(publisherId)
+    } catch { /* ignore */ }
+  }
+}
+
+/** P1-5: 相似推荐加载 */
+const loadSimilar = async () => {
+  try {
+    const data = await secondhandApi.similar(id.value, 6)
+    similar.value = (data || []).filter(s => s.id !== id.value)
+  } catch { /* 接口未就绪：整块隐藏 */ }
+}
+
+const similarImg = (item: SecondhandOrderResult) => firstOrderImg(item.orderImg)
+
+const goDetail = (itemId: string) => Taro.navigateTo({ url: `/package_trade/pages/secondhand/detail?id=${itemId}` })
+
+/** P1-4: 进店 — 卖家在售列表 */
+const goSellerStore = () => {
+  if (!detail.value?.publisherId) return
+  const name = sellerInfo.value.nickname ? `&name=${encodeURIComponent(sellerInfo.value.nickname)}` : ''
+  Taro.navigateTo({ url: `/package_trade/pages/secondhand/seller?id=${detail.value.publisherId}${name}` })
+}
+
+// ---- 展示计算 ----
+const conditionLevelText = computed(() => conditionLabel(detail.value?.conditionLevel) || '')
+const conditionText = (level: number): string => {
+  const map: Record<number, string> = { 0: t('全新'), 1: t('几乎全新'), 2: t('轻微使用痕迹'), 3: t('明显使用痕迹') }
+  return map[level] || ''
+}
+const relativeCreateTime = computed(() => formatRelativeTime(detail.value?.createTime, t))
+const isNegotiable = computed(() => detail.value?.negotiable === 1)
+const sellerPlaceholderChar = computed(() => (sellerInfo.value.nickname || t('卖家'))[0])
+const sellerCreditText = computed(() => {
+  if (!sellerCredit.value) return ''
+  const parts: string[] = []
+  if (typeof sellerCredit.value.goodRate === 'number') parts.push(`${t('好评率')} ${sellerCredit.value.goodRate}%`)
+  if (typeof sellerCredit.value.totalDeals === 'number') parts.push(`${t('成交')} ${sellerCredit.value.totalDeals} ${t('单')}`)
+  return parts.join(' · ')
+})
 
 /** 修复: canBuy 改为显式白名单 — 仅 orderState===0(在售) 才可购买 */
 const canBuy = computed(() => {
@@ -182,30 +319,41 @@ const showContact = computed(() => {
   return true
 })
 
-const formatPrice = (price: number | string | undefined): string => {
-  if (price === null || price === undefined) return '0.00'
-  const n = typeof price === 'string' ? parseFloat(price) : price
-  return n.toFixed(2)
-}
-
-const conditionText = (level: number): string => {
-  const map: Record<number, string> = { 0: t('全新'), 1: t('几乎全新'), 2: t('轻微使用痕迹'), 3: t('明显使用痕迹') }
-  return map[level] || ''
-}
-
 const previewImg = () => {
-  if (detail.value?.orderImg) {
-    Taro.previewImage({ urls: [detail.value.orderImg] })
-  }
+  if (gallery.value.length === 0) return
+  Taro.previewImage({ current: gallery.value[swiperIndex.value] || gallery.value[0], urls: gallery.value })
 }
 
-const handleContact = () => {
-  // P0-8修复: 聊天API契约已修复，可接入聊天
-  // 暂时提示用户联系方式
-  if (detail.value?.orderContact && showContact.value) {
-    Taro.showToast({ title: detail.value.orderContact, icon: 'none', duration: 3000 })
-  } else {
-    Taro.showToast({ title: t('下单后可查看联系方式'), icon: 'none' })
+/**
+ * P0-3: 我想要 — 发送商品卡片消息建立二手会话，跳转聊天页（带商品上下文）
+ * want 计数接口（契约 §四.4）未就绪时静默失败，不阻断进入聊天
+ */
+const handleWant = async () => {
+  if (wanting.value) return
+  const publisherId = detail.value?.publisherId
+  if (!publisherId) return
+  if (auth.user?.id === publisherId) {
+    Taro.showToast({ title: t('不能联系自己哦'), icon: 'none' })
+    return
+  }
+  wanting.value = true
+  try {
+    try {
+      await secondhandChatApi.sendItemCard(publisherId, id.value)
+    } catch { /* 商品卡片失败不阻断进入聊天，聊天页仍带商品上下文 */ }
+    try {
+      const res = await secondhandApi.want(id.value)
+      if (detail.value) {
+        detail.value = {
+          ...detail.value,
+          wantCount: typeof res?.wantCount === 'number' ? res.wantCount : (detail.value.wantCount ?? 0) + 1,
+        }
+      }
+    } catch { /* 计数失败忽略 */ }
+    const nick = sellerInfo.value.nickname ? `&nickName=${encodeURIComponent(sellerInfo.value.nickname)}` : ''
+    Taro.navigateTo({ url: `/pages/chat/index?userId=${publisherId}${nick}&source=secondhand&itemId=${id.value}` })
+  } finally {
+    wanting.value = false
   }
 }
 
@@ -214,6 +362,9 @@ const handleFavorite = async () => {
   if (!id.value) return
   try {
     favorited.value = await secondhandApi.toggleFavorite(id.value)
+    if (detail.value && typeof detail.value.favCount === 'number') {
+      detail.value = { ...detail.value, favCount: detail.value.favCount + (favorited.value ? 1 : -1) }
+    }
     Taro.showToast({ title: favorited.value ? t('已收藏') : t('已取消'), icon: 'none' })
   } catch { Taro.showToast({ title: t('操作失败'), icon: 'none' }) }
 }
@@ -257,7 +408,7 @@ const handleReport = () => {
   })
 }
 
-/** P3: 是否为发布者 — BUG-16修复: 后端 Secondhand 实体已返回 publisherId，与当前登录用户比对（原硬编码 false 导致"擦亮"永远不可见） */
+/** P3: 是否为发布者 — 后端 Secondhand 实体返回 publisherId，与当前登录用户比对 */
 const isOwner = computed(() => {
   if (!detail.value) return false
   return !!auth.user?.id && auth.user.id === detail.value.publisherId
@@ -280,40 +431,111 @@ const handleBump = async () => {
 </script>
 
 <style lang="scss">
-.sh-detail { min-height: 100vh; background: #f5f5f5; display: flex; flex-direction: column; }
-.detail-loading { display: flex; align-items: center; justify-content: center; height: 60vh; color: #999; font-size: 28rpx; }
+.sh-detail { min-height: 100vh; background: var(--bg-primary); display: flex; flex-direction: column; }
 .detail-scroll { flex: 1; }
-.detail__images { background: #fff; }
-.detail__img { width: 100%; height: 500rpx; }
-.detail__img--placeholder { display: flex; align-items: center; justify-content: center; background: #f9f9f9; }
-.detail__body { padding: 32rpx; background: #fff; margin-bottom: 12rpx; }
-.detail__price { font-size: 48rpx; color: #ff4d4f; font-weight: 700; }
-.detail__title { display: block; font-size: 34rpx; font-weight: 600; margin: 16rpx 0; }
-.detail__content-section { margin: 24rpx 0; }
-.detail__section-title { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 12rpx; }
-.detail__content { display: block; font-size: 28rpx; color: #666; line-height: 1.8; }
-.detail__meta { display: flex; flex-direction: column; gap: 16rpx; margin: 24rpx 0; padding: 24rpx; background: #f9f9f9; border-radius: 12rpx; }
+
+/* 首屏骨架 */
+.detail-skeleton { padding-bottom: 40rpx; }
+.detail-skeleton__gallery { width: 100%; height: 750rpx; border-radius: 0; }
+.detail-skeleton__body { display: flex; flex-direction: column; gap: var(--space-sm); padding: var(--space-md); background: var(--bg-card); margin-top: var(--space-sm); }
+.detail-skeleton__line { height: 32rpx; }
+
+/* P0-2: 图集轮播 */
+.detail__gallery { position: relative; background: var(--bg-card); }
+.detail__swiper { width: 100%; height: 750rpx; }
+.detail__swiper-img { width: 100%; height: 100%; }
+.detail__swiper--placeholder { display: flex; align-items: center; justify-content: center; background: var(--bg-hover); }
+.detail__placeholder-icon { font-size: 80rpx; }
+.detail__counter {
+  position: absolute; right: var(--space-md); bottom: var(--space-md);
+  padding: 4rpx 20rpx; border-radius: var(--radius-full);
+  background: var(--bg-overlay); color: var(--text-inverse); font-size: var(--font-xs);
+}
+
+/* 价格卡 */
+.detail__price-card { background: var(--bg-card); padding: var(--space-md) var(--space-lg); margin-bottom: var(--space-xs); }
+.detail__price-row { display: flex; align-items: baseline; gap: var(--space-sm); }
+.detail__price { font-size: 56rpx; color: var(--price, #FF4400); font-weight: 700; }
+.detail__origin-price { font-size: var(--font-sm); color: var(--price-stroke, #bfbfbf); text-decoration: line-through; }
+.detail__tag-nego {
+  font-size: var(--font-xs); padding: 2rpx 12rpx; border-radius: var(--radius-xs);
+  background: rgba(255, 214, 2, 0.25); color: #b8860b; font-weight: 500;
+}
+.detail__meta-line { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-top: var(--space-xs); }
+.detail__meta-line text { font-size: var(--font-xs); color: var(--text-tertiary); }
+.detail__title { display: block; font-size: 34rpx; font-weight: 600; color: var(--text-primary); margin-top: var(--space-sm); line-height: 1.5; }
+
+/* 描述 */
+.detail__content-section { background: var(--bg-card); padding: var(--space-md) var(--space-lg); margin-bottom: var(--space-xs); }
+.detail__section-title { font-size: var(--font-md); font-weight: 600; color: var(--text-primary); display: block; margin-bottom: var(--space-sm); }
+.detail__content { display: block; font-size: var(--font-md); color: var(--text-secondary); line-height: 1.8; }
+
+/* P1-4: 卖家名片卡 */
+.detail__seller {
+  display: flex; align-items: center; gap: var(--space-sm);
+  background: var(--bg-card); padding: var(--space-md) var(--space-lg); margin-bottom: var(--space-xs);
+}
+.detail__seller-avatar { width: 80rpx; height: 80rpx; border-radius: 50%; flex-shrink: 0; background: var(--bg-hover); }
+.detail__seller-avatar--placeholder {
+  display: flex; align-items: center; justify-content: center;
+  font-size: var(--font-md); font-weight: 600; color: var(--text-inverse);
+  background: linear-gradient(135deg, var(--accent), var(--secondary));
+}
+.detail__seller-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4rpx; }
+.detail__seller-name { font-size: var(--font-md); font-weight: 600; color: var(--text-primary); }
+.detail__seller-credit { font-size: var(--font-xs); color: var(--text-tertiary); }
+.detail__seller-right { display: flex; flex-direction: column; align-items: flex-end; gap: 4rpx; flex-shrink: 0; }
+.detail__seller-onsale { font-size: var(--font-xs); color: var(--text-tertiary); }
+.detail__seller-arrow { font-size: var(--font-sm); color: var(--accent); font-weight: 500; }
+
+/* 交易保障条 */
+.detail__guarantee {
+  background: var(--info-bg); padding: var(--space-md) var(--space-lg);
+  margin-bottom: var(--space-xs);
+}
+.detail__guarantee text { font-size: var(--font-sm); color: var(--info); }
+
+/* 商品信息 */
+.detail__meta { display: flex; flex-direction: column; gap: var(--space-sm); margin-bottom: var(--space-xs); padding: var(--space-md) var(--space-lg); background: var(--bg-card); }
 .detail__meta-row { display: flex; justify-content: space-between; align-items: center; }
-.detail__meta-label { font-size: 26rpx; color: #999; }
-.detail__meta-value { font-size: 26rpx; color: #333; }
-.detail__meta-value--muted { color: #ccc; }
-.detail__notice { background: #e6f7ff; border-radius: 12rpx; padding: 20rpx; margin: 24rpx 0; }
-.detail__notice text { font-size: 24rpx; color: #1890ff; }
-.detail__bar { display: flex; gap: 20rpx; padding: 16rpx 32rpx; background: #fff; box-shadow: 0 -4rpx 12rpx rgba(0,0,0,0.05); padding-bottom: calc(16rpx + env(safe-area-inset-bottom)); }
-.detail__btn { flex: 1; height: 80rpx; border-radius: 40rpx; font-size: 30rpx; border: none; display: flex; align-items: center; justify-content: center; }
-.detail__btn--contact { background: #f0f0f0; color: #333; }
-.detail__btn--fav { width: 80rpx; flex-shrink: 0; display: flex; align-items: center; justify-content: center; background: #f0f0f0; border-radius: 40rpx; }
-.detail__btn--bump { width: 80rpx; flex-shrink: 0; display: flex; align-items: center; justify-content: center; background: #f0f7ff; border-radius: 40rpx; }
-.detail__btn--buy { background: #4f46e5; color: #fff; font-weight: 600; }
-.detail__btn--report { width: 80rpx; flex-shrink: 0; display: flex; align-items: center; justify-content: center; background: #fff0f0; border-radius: 40rpx; }
-.detail__sold-out { flex: 1; text-align: center; height: 80rpx; line-height: 80rpx; font-size: 30rpx; color: #999; background: #f5f5f5; border-radius: 40rpx; }
-.detail__credit { margin: 24rpx 0; padding: 24rpx; background: #f0f7ff; border-radius: 12rpx; }
-.detail__credit-row { display: flex; gap: 32rpx; margin-top: 12rpx; }
-.detail__credit-stat { font-size: 26rpx; color: #1890ff; font-weight: 500; }
-.detail__reviews { margin: 24rpx 0; }
-.detail__review-item { padding: 20rpx; background: #f9f9f9; border-radius: 12rpx; margin-bottom: 12rpx; }
-.detail__review-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8rpx; }
-.detail__review-role { font-size: 24rpx; color: #1890ff; font-weight: 600; }
-.detail__review-stars { font-size: 24rpx; }
-.detail__review-comment { font-size: 26rpx; color: #666; line-height: 1.6; }
+.detail__meta-label { font-size: var(--font-sm); color: var(--text-tertiary); }
+.detail__meta-value { font-size: var(--font-sm); color: var(--text-primary); }
+.detail__meta-value--muted { color: var(--text-disabled); }
+
+/* 评价 */
+.detail__reviews { background: var(--bg-card); padding: var(--space-md) var(--space-lg); margin-bottom: var(--space-xs); }
+.detail__review-item { padding: var(--space-sm); background: var(--bg-primary); border-radius: var(--radius-md); margin-bottom: var(--space-xs); }
+.detail__review-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--space-xs); }
+.detail__review-role { font-size: var(--font-sm); color: var(--info); font-weight: 600; }
+.detail__review-stars { font-size: var(--font-sm); }
+.detail__review-comment { font-size: var(--font-sm); color: var(--text-secondary); line-height: 1.6; }
+
+/* P1-5: 看了又看 */
+.detail__similar { background: var(--bg-card); padding: var(--space-md) 0 calc(var(--space-md) + var(--safe-bottom)); }
+.detail__similar-scroll { white-space: nowrap; }
+.detail__similar-row { display: inline-flex; gap: var(--space-sm); padding: 0 var(--space-lg); }
+.detail__similar-card { display: inline-flex; flex-direction: column; width: 200rpx; }
+.detail__similar-img { width: 200rpx; height: 200rpx; border-radius: var(--radius-md); background: var(--bg-hover); }
+.detail__similar-img--placeholder { display: flex; align-items: center; justify-content: center; font-size: 60rpx; }
+.detail__similar-name { font-size: var(--font-xs); color: var(--text-primary); margin-top: var(--space-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200rpx; }
+.detail__similar-price { font-size: var(--font-sm); color: var(--price, #FF4400); font-weight: 700; }
+
+/* 底部操作栏 */
+.detail__bar {
+  display: flex; gap: var(--space-sm); padding: var(--space-sm) var(--space-lg);
+  background: var(--bg-card); box-shadow: var(--shadow-md);
+  padding-bottom: calc(var(--space-sm) + var(--safe-bottom));
+}
+.detail__btn { flex: 1; height: 80rpx; border-radius: var(--radius-full); font-size: var(--font-md); border: none; display: flex; align-items: center; justify-content: center; gap: 4rpx; }
+.detail__btn--fav { width: 110rpx; flex-shrink: 0; flex-direction: column; gap: 0; background: var(--bg-hover); }
+.detail__fav-icon { font-size: 32rpx; line-height: 1; }
+.detail__fav-count { font-size: 20rpx; color: var(--text-tertiary); line-height: 1.2; }
+.detail__btn--report { width: 88rpx; flex-shrink: 0; background: var(--bg-hover); }
+.detail__report-icon { font-size: 30rpx; }
+.detail__btn--bump { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+.detail__btn--want { background: var(--bg-card); color: var(--accent); border: 2rpx solid var(--accent); font-weight: 600; }
+.detail__btn--want[disabled] { background: var(--bg-disabled); color: var(--text-disabled); border-color: var(--border-color); }
+.detail__btn--buy { background: var(--accent); color: var(--accent-contrast); font-weight: 600; }
+.detail__btn--buy[disabled] { background: var(--accent-dark); opacity: 0.7; color: var(--accent-contrast); }
+.detail__sold-out { flex: 1; text-align: center; height: 80rpx; line-height: 80rpx; font-size: var(--font-md); color: var(--text-tertiary); background: var(--bg-hover); border-radius: var(--radius-full); }
 </style>

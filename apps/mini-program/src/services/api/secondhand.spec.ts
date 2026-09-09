@@ -96,6 +96,7 @@ describe('Secondhand API', () => {
       expect(requestMock).toHaveBeenCalledWith({
         url: '/v1/secondhand-chat/list',
         params: undefined,
+        skipCache: true, // P0-3: 实时会话禁用 GET 缓存
       })
     })
 
@@ -104,6 +105,7 @@ describe('Secondhand API', () => {
       expect(requestMock).toHaveBeenCalledWith({
         url: '/v1/secondhand-chat/list',
         params: { chaterId: 'u002' },
+        skipCache: true, // P0-3: 实时会话禁用 GET 缓存
       })
     })
 

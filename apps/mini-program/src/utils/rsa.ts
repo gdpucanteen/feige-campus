@@ -163,14 +163,6 @@ export async function getPublicKey(): Promise<string> {
 }
 
 /**
- * 清除公钥缓存（登出时调用）
- */
-export function clearPublicKeyCache(): void {
-  _cachedPublicKey = null
-  _cachedPublicKeyTime = 0
-}
-
-/**
  * 微信小程序环境的 RSA 加密（JSEncrypt / PKCS#1 v1.5）
  *
  * BUG-3修复: 替代原"返回 Base64 明文"降级路径。小程序环境无 Web Crypto，

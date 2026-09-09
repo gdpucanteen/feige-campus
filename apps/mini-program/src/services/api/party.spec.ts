@@ -54,13 +54,6 @@ describe('Party API', () => {
     })
   })
 
-  it('leave 应发起 POST', async () => {
-    await partyApi.leave('p001')
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/party/p001/leave',
-      method: 'POST',
-    })
-  })
 
   it('kindList 默认不传 schoolId', async () => {
     await partyApi.kindList()

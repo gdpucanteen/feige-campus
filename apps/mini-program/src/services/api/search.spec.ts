@@ -27,21 +27,7 @@ describe('Search API', () => {
     })
   })
 
-  it('userContent 应携带用户内容搜索参数', async () => {
-    await searchApi.userContent({ userId: 'u001', keyword: '动态' })
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/search/user-content',
-      params: { userId: 'u001', keyword: '动态' },
-    })
-  })
 
-  it('history 应发起搜索历史查询', async () => {
-    await searchApi.history({ page: 1 })
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/search/history',
-      params: { page: 1 },
-    })
-  })
 
   it('suggest 应将 keyword 映射为 prefix 参数', async () => {
     await searchApi.suggest('关键词')

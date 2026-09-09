@@ -23,7 +23,8 @@ describe('dynamic renderer shared styles', () => {
   it('does not emit NaN styles for migrated wrapper values', () => {
     const style = getWrapperStyle({ marginTop: 'invalid', borderWidth: 'invalid' })
     expect(style.marginTop).toBe('0rpx')
-    expect(style.borderWidth).toBe('0')
+    // P0-8 收敛后 wrapper 边框走 schema 包 border 简写，脏值归一后为 none
+    expect(style.border).toBe('none')
   })
 
   it('keeps button and progress styles numeric when values are strings', () => {

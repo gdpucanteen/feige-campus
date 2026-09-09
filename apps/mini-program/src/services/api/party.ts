@@ -47,8 +47,6 @@ export const partyApi = {
     request<PartyVO>({ url: `/v1/party/${id}` }),
   join: (id: string) =>
     request<void>({ url: `/v1/party/${id}/join`, method: 'POST' }),
-  leave: (id: string) =>
-    request<void>({ url: `/v1/party/${id}/leave`, method: 'POST' }),
   kindList: (schoolId?: number) =>
     request<unknown[]>({ url: '/v1/party/kind-list', params: schoolId ? { schoolId } : undefined }),
   applicants: (id: string) =>

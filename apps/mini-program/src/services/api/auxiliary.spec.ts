@@ -18,14 +18,6 @@ describe('Auxiliary API', () => {
     requestMock.mockResolvedValue(undefined)
   })
 
-  it('checkContent 应发起 POST', async () => {
-    await auxiliaryApi.checkContent('c001', 1)
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/auxiliary/check',
-      method: 'POST',
-      params: { contentId: 'c001', schoolId: 1 },
-    })
-  })
 
   it('toggleBlock 应发起 POST', async () => {
     await auxiliaryApi.toggleBlock('u001')
@@ -36,13 +28,6 @@ describe('Auxiliary API', () => {
     })
   })
 
-  it('isBlocked 应发起 GET', async () => {
-    await auxiliaryApi.isBlocked('u001')
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/auxiliary/block/check',
-      params: { targetId: 'u001' },
-    })
-  })
 
   it('getVotes 应拼装 contentId 路径', async () => {
     await auxiliaryApi.getVotes('c001')

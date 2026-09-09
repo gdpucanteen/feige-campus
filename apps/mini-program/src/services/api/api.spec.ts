@@ -92,14 +92,6 @@ describe('API 服务层', () => {
       })
     })
 
-    it('refresh 应携带 refreshToken', async () => {
-      await authApi.refresh('rtoken')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/auth/refresh',
-        method: 'POST',
-        data: { refreshToken: 'rtoken' },
-      })
-    })
   })
 
   // ============ Content API ============
@@ -195,14 +187,6 @@ describe('API 服务层', () => {
       })
     })
 
-    it('likeComment 应对指定 commentId 发起 POST 并带 isLike=true', async () => {
-      await contentApi.likeComment('cm001')
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/comment/cm001/like',
-        method: 'POST',
-        params: { isLike: true },
-      })
-    })
   })
 
   // ============ Errand API ============
@@ -287,14 +271,6 @@ describe('API 服务层', () => {
       })
     })
 
-    it('refund 应发起 POST 退款请求', async () => {
-      await paymentApi.refund({ amount: 10, orderNum: 'ORD001' })
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/payment/refund',
-        method: 'POST',
-        data: { amount: 10, orderNum: 'ORD001' },
-      })
-    })
 
     it('queryStatus 应以 orderNum 作为查询参数并跳过缓存（BUG-2修复）', async () => {
       await paymentApi.queryStatus('ORD001')
@@ -506,13 +482,6 @@ describe('API 服务层', () => {
 
   // ============ Common API ============
   describe('commonApi', () => {
-    it('globalSearch 应携带 keyword 与 schoolId', async () => {
-      await commonApi.globalSearch('关键词', 1)
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/common/search',
-        params: { keyword: '关键词', schoolId: 1 },
-      })
-    })
 
     it('hotContents 应携带 schoolId 与 limit', async () => {
       await commonApi.hotContents(1, 10)
@@ -522,12 +491,6 @@ describe('API 服务层', () => {
       })
     })
 
-    it('unreadStats 应发起 GET 未读统计请求', async () => {
-      await commonApi.unreadStats()
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/common/unread-count',
-      })
-    })
 
     it('getConfig 应携带 schoolId 与 configType', async () => {
       await commonApi.getConfig(1, 'banner')

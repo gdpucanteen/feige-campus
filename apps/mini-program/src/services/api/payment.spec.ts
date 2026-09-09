@@ -49,14 +49,6 @@ describe('Payment API', () => {
     expect((requestMock.mock.calls[0][0] as { data: { appId: string } }).data.appId).toBe('')
   })
 
-  it('refund 应发起 POST', async () => {
-    await paymentApi.refund({ amount: 50, orderNum: 'ORD001' })
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/payment/refund',
-      method: 'POST',
-      data: { amount: 50, orderNum: 'ORD001' },
-    })
-  })
 
   it('queryStatus 应携带 orderNum 并跳过缓存（BUG-2修复：轮询不得命中 GET 缓存）', async () => {
     await paymentApi.queryStatus('ORD001')

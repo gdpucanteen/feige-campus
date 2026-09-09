@@ -128,126 +128,23 @@ export function goContentDetail(id: string): void {
 }
 
 // ==================== 样式辅助函数 ====================
+// P0-8 渲染树收敛：通用样式全部委托 @feige/page-renderer-schema 的 compute*Style('mini')，
+// 消除 admin/mini/composables 三端各写一份导致的漂移；本文件仅保留入参适配。
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function getTextStyle(props: Record<string, any>): StyleObj {
-  return {
-    fontSize: toNumber(props.fontSize, 14) * 2 + 'rpx',
-    color: props.color || '#333',
-    fontWeight: props.fontWeight || 'normal',
-    textAlign: props.textAlign || 'left',
-    lineHeight: toNumber(props.lineHeight, 1.6),
-    letterSpacing: toNumber(props.letterSpacing, 0) * 2 + 'rpx',
-    padding: toNumber(props.paddingTop, 8) * 2 + 'rpx ' + '24rpx',
-    wordBreak: 'break-word',
-  }
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function getWrapperStyle(props: Record<string, any>): StyleObj {
-  return {
-    marginTop: toNumber(props.marginTop, 0) * 2 + 'rpx',
-    marginBottom: toNumber(props.marginBottom, 0) * 2 + 'rpx',
-    marginLeft: toNumber(props.marginLeft, 0) * 2 + 'rpx',
-    marginRight: toNumber(props.marginRight, 0) * 2 + 'rpx',
-    paddingTop: toNumber(props.paddingTop, 0) * 2 + 'rpx',
-    paddingBottom: toNumber(props.paddingBottom, 0) * 2 + 'rpx',
-    borderRadius: toNumber(props.borderRadius, 0) * 2 + 'rpx',
-    background: props.bgColor && props.bgColor !== 'transparent' ? props.bgColor : 'transparent',
-    borderWidth: toNumber(props.borderWidth, 0) > 0 ? toNumber(props.borderWidth, 0) * 2 + 'rpx' : '0',
-    borderColor: props.borderColor || 'transparent',
-    borderStyle: 'solid',
-    overflow: 'hidden',
-  }
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function getBtnStyle(props: Record<string, any>): StyleObj {
-  return {
-    width: props.fullWidth ? '100%' : 'auto',
-    padding: '16rpx 48rpx',
-    background: props.bgColor,
-    color: props.textColor,
-    border: 'none',
-    borderRadius: props.round ? '48rpx' : '12rpx',
-    fontSize: toNumber(props.fontSize, 14) * 2 + 'rpx',
-    fontWeight: props.bold ? 'bold' : 'normal',
-  }
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function getFloatStyle(props: Record<string, any>): StyleObj {
-  const pos: StyleObj = { position: 'fixed', zIndex: 999 }
-  const offsetBottom = toNumber(props.offsetBottom, 80)
-  const offsetSide = toNumber(props.offsetSide, 24)
-  if (props.position === 'bottom-right') { pos.bottom = offsetBottom * 2 + 'rpx'; pos.right = offsetSide * 2 + 'rpx' }
-  else if (props.position === 'bottom-left') { pos.bottom = offsetBottom * 2 + 'rpx'; pos.left = offsetSide * 2 + 'rpx' }
-  else if (props.position === 'top-right') { pos.top = offsetBottom * 2 + 'rpx'; pos.right = offsetSide * 2 + 'rpx' }
-  else if (props.position === 'top-left') { pos.top = offsetBottom * 2 + 'rpx'; pos.left = offsetSide * 2 + 'rpx' }
-  pos.width = toNumber(props.size, 48) * 2 + 'rpx'
-  pos.height = toNumber(props.size, 48) * 2 + 'rpx'
-  pos.borderRadius = '50%'
-  pos.background = props.bgColor
-  pos.display = 'flex'
-  pos.alignItems = 'center'
-  pos.justifyContent = 'center'
-  pos.boxShadow = '0 8rpx 24rpx rgba(0,0,0,0.2)'
-  return pos
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function getTabsContainerStyle(props: Record<string, any>): StyleObj {
-  const type = props.type || 'line'
-  const base: StyleObj = {
-    display: 'flex',
-    background: props.bgColor || '#fff',
-    position: props.fixed ? 'sticky' : 'relative',
-    top: props.fixed ? '0' : 'auto',
-    zIndex: 10,
-  }
-  if (type === 'line') {
-    base.borderBottom = '1rpx solid #f0f0f0'
-  } else if (type === 'card') {
-    base.padding = '16rpx 24rpx'
-    base.gap = '8rpx'
-  } else if (type === 'pill') {
-    base.padding = '20rpx 24rpx'
-    base.gap = '12rpx'
-    base.justifyContent = 'center'
-  }
-  return base
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function getTabItemStyle(props: Record<string, any>, blockId: string, index: number, activeTabs: Record<string, number>): StyleObj {
-  const type = props.type || 'line'
-  const isActive = activeTabs[blockId] === index
-  const activeColor = props.activeColor || '#4f46e5'
-  const inactiveColor = props.inactiveColor || '#999'
-  const base: StyleObj = {
-    fontSize: '28rpx',
-    whiteSpace: 'nowrap',
-  }
-  if (type === 'line') {
-    base.padding = '20rpx 32rpx'
-    base.fontWeight = isActive ? 'bold' : 'normal'
-    base.color = isActive ? activeColor : inactiveColor
-    base.borderBottom = isActive ? '4rpx solid ' + activeColor : '4rpx solid transparent'
-  } else if (type === 'card') {
-    base.padding = '16rpx 32rpx'
-    base.fontWeight = isActive ? 'bold' : 'normal'
-    base.color = isActive ? '#fff' : inactiveColor
-    base.background = isActive ? activeColor : 'transparent'
-    base.borderRadius = '8rpx'
-  } else if (type === 'pill') {
-    base.padding = '16rpx 40rpx'
-    base.fontWeight = isActive ? 'bold' : 'normal'
-    base.color = isActive ? '#fff' : inactiveColor
-    base.background = isActive ? activeColor : '#f0f0f0'
-    base.borderRadius = '40rpx'
-  }
-  return base
-}
+import {
+  computeWrapperStyle,
+  computeTextStyle,
+  computeButtonStyle,
+  computeFloatButtonStyle,
+  computeWeatherStyle,
+  computeProgressBarStyle,
+  computeProgressRingStyle,
+  computeProgressRingInnerStyle,
+  computeStatCardStyle,
+  computeTagStyle,
+  computeTabsContainerStyle,
+  computeTabItemStyle,
+} from '@feige/page-renderer-schema'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function getPostItemStyle(props: Record<string, any>): StyleObj {
@@ -269,86 +166,67 @@ export function getPostItemStyle(props: Record<string, any>): StyleObj {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function getWeatherStyle(props: Record<string, any>): StyleObj {
-  const isGradient = props.variant === 'glass' || props.variant === 'detailed'
+export function getTextStyle(props: Record<string, any>): StyleObj {
+  return computeTextStyle(props, 'mini')
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function getWrapperStyle(props: Record<string, any>): StyleObj {
+  return computeWrapperStyle(props, 'mini')
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function getBtnStyle(props: Record<string, any>): StyleObj {
+  return computeButtonStyle(props, 'mini')
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function getFloatStyle(props: Record<string, any>): StyleObj {
+  return computeFloatButtonStyle(props, 'mini')
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function getTabsContainerStyle(props: Record<string, any>): StyleObj {
+  const base = computeTabsContainerStyle(props, 'mini')
   return {
-    background: isGradient ? 'transparent' : (props.bgColor || '#fff'),
-    borderRadius: toNumber(props.borderRadius, 12) * 2 + 'rpx',
-    padding: toNumber(props.paddingTop, 16) * 2 + 'rpx ' + '32rpx',
-    boxShadow: props.variant === 'horizontal' ? '0 4rpx 24rpx rgba(0,0,0,0.06)' : 'none',
+    ...base,
+    position: props.fixed ? 'sticky' : 'relative',
+    top: props.fixed ? '0' : 'auto',
+    zIndex: 10,
   }
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function getTabItemStyle(props: Record<string, any>, blockId: string, index: number, activeTabs: Record<string, number>): StyleObj {
+  return computeTabItemStyle(props, activeTabs[blockId] ?? 0, index, 'mini')
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function getWeatherStyle(props: Record<string, any>): StyleObj {
+  return computeWeatherStyle(props, 'mini')
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function getProgressBarStyle(props: Record<string, any>): StyleObj {
-  const percent = getProgressPercent(props.value, props.max)
-  const barColor = props.barColor || '#4f46e5'
-  const barColorTo = props.barColorTo || '#6366f1'
-  let background: string = `linear-gradient(90deg, ${barColor}, ${barColorTo})`
-  if (props.striped) {
-    background = `repeating-linear-gradient(45deg, ${barColor}cc, ${barColor}cc 8rpx, ${barColor}99 8rpx, ${barColor}99 16rpx)`
-  }
-  return {
-    width: percent + '%',
-    height: '100%',
-    borderRadius: toNumber(props.borderRadius, 6) * 2 + 'rpx',
-    background,
-    transition: props.animated ? 'width 0.8s ease' : 'width 0.6s ease',
-  }
+  return computeProgressBarStyle(props, 'mini')
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function getProgressRingStyle(props: Record<string, any>): StyleObj {
-  const size = toNumber(props.size, 120) * 2
-  const percent = getProgressPercent(props.value, props.max)
-  return {
-    width: size + 'rpx',
-    height: size + 'rpx',
-    borderRadius: '50%',
-    background: `conic-gradient(${props.ringColor || '#4f46e5'} ${percent}%, ${props.trackColor || '#e8e8e8'} ${percent}%)`,
-    position: 'absolute',
-    top: '0',
-    left: '0',
-  }
+  return computeProgressRingStyle(props, 'mini')
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function getProgressRingInnerStyle(props: Record<string, any>): StyleObj {
-  const size = toNumber(props.size, 120) * 2
-  const stroke = toNumber(props.strokeWidth, 8) * 2
-  const innerSize = Math.max(0, size - stroke * 2)
-  return {
-    width: innerSize + 'rpx',
-    height: innerSize + 'rpx',
-    borderRadius: '50%',
-    background: props.bgColor && props.bgColor !== 'transparent' ? props.bgColor : '#f5f5f5',
-    position: 'absolute',
-    top: stroke + 'rpx',
-    left: stroke + 'rpx',
-  }
+  return computeProgressRingInnerStyle(props, 'mini')
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function getStatCardStyle(props: Record<string, any>): StyleObj {
-  return {
-    background: `linear-gradient(135deg, ${props.gradientFrom || '#667eea'}, ${props.gradientTo || '#764ba2'})`,
-    borderRadius: toNumber(props.borderRadius, 16) * 2 + 'rpx',
-    padding: toNumber(props.paddingTop, 20) * 2 + 'rpx ' + '40rpx',
-    boxShadow: '0 8rpx 40rpx rgba(0,0,0,0.1)',
-  }
+  return computeStatCardStyle(props, 'mini')
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function getTagStyle(tag: any, props: Record<string, any>): StyleObj {
-  return {
-    display: 'inline-block',
-    padding: '8rpx 24rpx',
-    fontSize: toNumber(props.textSize, 13) * 2 + 'rpx',
-    color: tag.color || '#4f46e5',
-    background: props.tagBg && props.tagBg !== 'transparent' ? props.tagBg : (props.tagBorder ? 'transparent' : (tag.color || '#4f46e5') + '15'),
-    border: props.tagBorder ? `1rpx solid ${tag.color || '#4f46e5'}` : 'none',
-    borderRadius: toNumber(props.tagRadius, 20) * 2 + 'rpx',
-    marginRight: toNumber(props.gap, 8) * 2 + 'rpx',
-    marginBottom: toNumber(props.gap, 8) * 2 + 'rpx',
-  }
+  return computeTagStyle(tag, props, 'mini')
 }

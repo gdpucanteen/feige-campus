@@ -13,6 +13,17 @@
       <text class="chat-page__order-arrow">›</text>
     </view>
 
+    <!-- P0-3: 二手商品上下文条（"我想要"商品卡片会话） -->
+    <view v-if="isSecondhand && itemInfo" class="chat-page__item-bar" @tap="goContextItemDetail">
+      <image v-if="itemInfo.img" class="chat-page__item-img" :src="itemInfo.img" mode="aspectFill" />
+      <view v-else class="chat-page__item-img chat-page__item-img--placeholder"><text>📦</text></view>
+      <view class="chat-page__item-info">
+        <text class="chat-page__item-title">{{ itemInfo.title }}</text>
+        <text class="chat-page__item-price">¥{{ itemInfo.price }}</text>
+      </view>
+      <text class="chat-page__item-arrow">›</text>
+    </view>
+
     <!-- 消息列表 -->
     <scroll-view
       class="chat-page__messages"
@@ -51,7 +62,27 @@
             <text>{{ (chaterInfo.nickName || 'U')[0] }}</text>
           </view>
           <view class="msg-bubble__content msg-bubble__content--left">
-            {{ msg.messageContent }}
+            <!-- P0-3: 二手商品卡片消息（messageType=10，内容为 itemId） -->
+            <view
+              v-if="msg.messageType === 10"
+              class="msg-item-card"
+              @tap.stop="goItemCardDetail(msg.messageContent)"
+            >
+              <image
+                v-if="itemCache[msg.messageContent]?.img"
+                class="msg-item-card__img"
+                :src="itemCache[msg.messageContent].img"
+                mode="aspectFill"
+              />
+              <view v-else class="msg-item-card__img msg-item-card__img--placeholder"><text>📦</text></view>
+              <view class="msg-item-card__info">
+                <text class="msg-item-card__title">{{ itemCache[msg.messageContent]?.title || t('商品卡片') }}</text>
+                <text v-if="itemCache[msg.messageContent]" class="msg-item-card__price">¥{{ itemCache[msg.messageContent].price }}</text>
+              </view>
+            </view>
+            <!-- 二手出价消息（messageType=2）渲染为价格卡样式 -->
+            <text v-else-if="msg.messageType === 2" class="msg-offer-text">💰 {{ msg.messageContent || t('对方发来一个出价') }}</text>
+            <template v-else>{{ msg.messageContent }}</template>
           </view>
         </view>
 
@@ -67,7 +98,26 @@
               <view v-if="msg.replyTo" class="msg-bubble__quote">
                 <text class="msg-bubble__quote-text">{{ msg.replyTo }}</text>
               </view>
-              {{ msg.messageContent }}
+              <!-- P0-3: 自己发送的商品卡片消息同样渲染为商品条 -->
+              <view
+                v-if="msg.messageType === 10"
+                class="msg-item-card"
+                @tap.stop="goItemCardDetail(msg.messageContent)"
+              >
+                <image
+                  v-if="itemCache[msg.messageContent]?.img"
+                  class="msg-item-card__img"
+                  :src="itemCache[msg.messageContent].img"
+                  mode="aspectFill"
+                />
+                <view v-else class="msg-item-card__img msg-item-card__img--placeholder"><text>📦</text></view>
+                <view class="msg-item-card__info">
+                  <text class="msg-item-card__title">{{ itemCache[msg.messageContent]?.title || t('商品卡片') }}</text>
+                  <text v-if="itemCache[msg.messageContent]" class="msg-item-card__price">¥{{ itemCache[msg.messageContent].price }}</text>
+                </view>
+              </view>
+              <text v-else-if="msg.messageType === 2" class="msg-offer-text">💰 {{ msg.messageContent || t('出价消息') }}</text>
+              <template v-else>{{ msg.messageContent }}</template>
             </view>
             <image
               v-if="currentUserAvatar"
@@ -123,10 +173,11 @@
 import { ref, computed, nextTick, onUnmounted } from 'vue'
 import Taro, { useLoad, useDidShow, useDidHide } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { chatApi } from '@/services/api'
+import { chatApi, secondhandApi, secondhandChatApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useChatWebSocket, type WsMessage } from '@/composables/useChatWebSocket'
 import { useI18n } from 'vue-i18n'
+import { firstOrderImg, formatPrice } from '@/package_trade/pages/secondhand/shared'
 
 const { t } = useI18n()
 interface ChatMessage {
@@ -137,6 +188,10 @@ interface ChatMessage {
   createTime: string
   _recalled?: boolean
   replyTo?: string
+  /** P0-3: 二手消息类型 1=文本 2=出价 10=商品卡片（内容为 itemId） */
+  messageType?: number
+  /** P0-3: 二手消息已读态（仅 secondhand 模式使用） */
+  readState?: number
 }
 
 const auth = useAuthStore()
@@ -182,6 +237,57 @@ const chaterInfo = ref({
 })
 const orderId = ref('')
 
+// P0-3: 二手商品会话模式 — 走 secondhandChatApi（社交 WS/消息接口不承载二手聊天）
+const isSecondhand = ref(false)
+const contextItemId = ref('')
+const itemInfo = ref<{ title: string; img: string; price: string } | null>(null)
+// P0-3: 消息中的商品卡片详情缓存（messageContent=itemId → mini 商品条）
+const itemCache = ref<Record<string, { title: string; img: string; price: string }>>({})
+
+/** P0-3: 加载会话上下文商品（顶部商品条） */
+const loadContextItem = async (id: string) => {
+  try {
+    const d = await secondhandApi.detail(id)
+    itemInfo.value = { title: d.orderTitle || '', img: firstOrderImg(d.orderImg), price: formatPrice(d.orderCost) }
+  } catch { /* 商品条隐藏，不阻断聊天 */ }
+}
+
+/** P0-3: 拉取消息中商品卡片的详情（逐个补齐，失败留占位） */
+const ensureItemDetails = async (ids: string[]) => {
+  const missing = ids.filter(id => id && !itemCache.value[id])
+  for (const id of missing.slice(0, 10)) {
+    try {
+      const d = await secondhandApi.detail(id)
+      itemCache.value = {
+        ...itemCache.value,
+        [id]: { title: d.orderTitle || '', img: firstOrderImg(d.orderImg), price: formatPrice(d.orderCost) },
+      }
+    } catch { /* 占位渲染 */ }
+  }
+}
+
+/** P0-3: 跳转商品详情（顶部商品条） */
+const goContextItemDetail = () => {
+  if (!contextItemId.value) return
+  Taro.navigateTo({ url: `/package_trade/pages/secondhand/detail?id=${contextItemId.value}` })
+}
+
+/** P0-3: 跳转商品卡片消息对应的商品详情 */
+const goItemCardDetail = (itemId: string) => {
+  if (!itemId) return
+  Taro.navigateTo({ url: `/package_trade/pages/secondhand/detail?id=${itemId}` })
+}
+
+// P0-3: 二手消息轮询（二手聊天无 WS 通道，轻量轮询兜底）
+let secondhandPollTimer: ReturnType<typeof setInterval> | null = null
+const stopSecondhandPolling = () => {
+  if (secondhandPollTimer) { clearInterval(secondhandPollTimer); secondhandPollTimer = null }
+}
+const startSecondhandPolling = () => {
+  if (!isSecondhand.value || secondhandPollTimer) return
+  secondhandPollTimer = setInterval(() => { loadSecondhandMessages(true) }, 5000)
+}
+
 // 消息列表
 const messageList = ref<ChatMessage[]>([])
 const inputText = ref('')
@@ -201,17 +307,21 @@ const insertEmoji = (emoji: string) => {
 
 // AF1: 长按消息 — 撤回/引用回复
 const handleLongPress = (msg: ChatMessage & { _recalled?: boolean }) => {
+  // P0-3: 二手聊天无撤回接口，仅提供引用/复制
+  const actions = isSecondhand.value
+    ? [t('引用回复'), t('复制')]
+    : [t('撤回'), t('引用回复'), t('复制')]
   Taro.showActionSheet({
-    itemList: [t('撤回'), t('引用回复'), t('复制')],
+    itemList: actions,
     success: (res) => {
-      if (res.tapIndex === 0) {
+      if (!isSecondhand.value && res.tapIndex === 0) {
         // 撤回（仅自己消息 + 2分钟内）
         handleRecall(msg)
-      } else if (res.tapIndex === 1) {
+      } else if (res.tapIndex === actions.length - 2) {
         // 引用回复
         inputText.value = `「${msg.messageContent.substring(0, 30)}」 `
         Taro.showToast({ title: t('已引用'), icon: 'none', duration: 500 })
-      } else if (res.tapIndex === 2) {
+      } else if (res.tapIndex === actions.length - 1) {
         Taro.setClipboardData({ data: msg.messageContent })
       }
     }
@@ -269,6 +379,9 @@ useLoad((options) => {
   chaterInfo.value.nickName = options?.nickName ? safeDecode(options.nickName) : ''
   chaterInfo.value.headimgUrl = options?.headimgUrl ? safeDecode(options.headimgUrl) : ''
   orderId.value = options?.orderId || ''
+  // P0-3: 二手会话参数
+  isSecondhand.value = options?.source === 'secondhand'
+  contextItemId.value = options?.itemId || ''
 
   if (!chaterInfo.value.userId) {
     Taro.showToast({ title: t('参数错误'), icon: 'none' })
@@ -288,32 +401,76 @@ useLoad((options) => {
   const navbarHeight = (sysInfo.statusBarHeight || 44) + 44
   const inputBarHeight = 65
   scrollHeight.value = sysInfo.windowHeight - navbarHeight - inputBarHeight
+  // P0-3: 预留顶部商品条高度（约112rpx）
+  if (isSecondhand.value && contextItemId.value) scrollHeight.value -= 56
 
-  loadMessages()
+  if (isSecondhand.value) {
+    if (contextItemId.value) loadContextItem(contextItemId.value)
+    loadSecondhandMessages()
+  } else {
+    loadMessages()
+  }
 })
 
 useDidShow(() => {
   // 标记已读
-  if (chaterInfo.value.userId) {
+  if (chaterInfo.value.userId && !isSecondhand.value) {
     chatApi.markRead(chaterInfo.value.userId).catch(() => { /* 标记已读失败不影响主流程 */ })
   }
-  // T5.6: 页面显示时连接 WebSocket
-  wsConnect()
+  // T5.6: 页面显示时连接 WebSocket（P0-3: 二手聊天无 WS 通道，改用轮询）
+  if (isSecondhand.value) {
+    startSecondhandPolling()
+  } else {
+    wsConnect()
+  }
 })
 
 useDidHide(() => {
   // 离开时标记已读
-  if (chaterInfo.value.userId) {
+  if (chaterInfo.value.userId && !isSecondhand.value) {
     chatApi.markRead(chaterInfo.value.userId).catch(() => { /* 标记已读失败不影响主流程 */ })
   }
   // T5.6: 页面隐藏时断开 WebSocket
   wsDisconnect()
+  // P0-3: 停止二手轮询
+  stopSecondhandPolling()
 })
 
 // 修复: 组件卸载时清理定时器，防止内存泄漏
 onUnmounted(() => {
   if (scrollToBottomTimer) { clearTimeout(scrollToBottomTimer); scrollToBottomTimer = null }
+  stopSecondhandPolling()
 })
+
+/** P0-3: 加载二手聊天消息（GET /v1/secondhand-chat/list?chatterId= 后端按时间倒序，反转为正序） */
+const loadSecondhandMessages = async (silent = false) => {
+  if (!chaterInfo.value.userId || loadingHistory.value) return
+  if (!silent) loadingHistory.value = true
+  try {
+    const res = await secondhandChatApi.list(chaterInfo.value.userId)
+    const records = Array.isArray(res) ? res : []
+    const ordered = [...records].reverse() as ChatMessage[]
+    // 合并：服务端消息 + 尚未落库的本地乐观消息（temp_ 前缀）
+    const serverIds = new Set(ordered.map(m => m.id).filter(Boolean))
+    const pendingLocals = messageList.value.filter(m => m.id && m.id.startsWith('temp_') && !serverIds.has(m.id))
+    messageList.value = [...ordered, ...pendingLocals]
+    noMoreHistory.value = true // 二手接口一次返回（后端上限200条），无分页
+    // 补齐商品卡片详情
+    const cardIds = ordered.filter(m => m.messageType === 10).map(m => m.messageContent)
+    if (cardIds.length > 0) await ensureItemDetails(cardIds)
+    // 未读消息逐条标记已读（后端为单条接口，限制批量规模）
+    const unread = ordered.filter(m => m.senderId !== currentUserId.value && m.readState === 0 && m.id).slice(0, 30)
+    if (unread.length > 0) {
+      unread.forEach(m => { secondhandChatApi.markRead(m.id as string).catch(() => { /* ignore */ }) })
+    }
+    await nextTick()
+    scrollToBottom()
+  } catch {
+    if (!silent) Taro.showToast({ title: t('加载失败'), icon: 'none' })
+  } finally {
+    if (!silent) loadingHistory.value = false
+  }
+}
 
 /** 加载消息列表 */
 const loadMessages = async (isLoadMore = false) => {
@@ -390,6 +547,11 @@ const loadMessages = async (isLoadMore = false) => {
 const loadMoreHistory = () => {
   if (isRefreshing.value) return
   isRefreshing.value = true
+  // P0-3: 二手接口无分页，下拉即整段刷新
+  if (isSecondhand.value) {
+    loadSecondhandMessages(true).finally(() => { isRefreshing.value = false })
+    return
+  }
   loadMessages(true)
 }
 
@@ -419,6 +581,25 @@ const optimisticMsg: ChatMessage = {
   inputText.value = ''
   await nextTick()
   scrollToBottom()
+
+  // P0-3: 二手会话走 secondhand-chat 接口，成功后用服务端消息替换乐观消息
+  if (isSecondhand.value) {
+    try {
+      const saved = await secondhandChatApi.send({ receiverId: chaterInfo.value.userId, messageContent: text })
+      const idx = messageList.value.findIndex(m => m.id === optimisticMsg.id)
+      if (idx >= 0 && saved && saved.id) messageList.value.splice(idx, 1, saved as ChatMessage)
+    } catch {
+      Taro.showToast({ title: t('发送失败'), icon: 'none' })
+      const idx = messageList.value.findIndex(m => m.id === optimisticMsg.id)
+      if (idx >= 0) {
+        messageList.value.splice(idx, 1)
+        inputText.value = text
+      }
+    } finally {
+      sending.value = false
+    }
+    return
+  }
 
   try {
     const data: Record<string, unknown> = {
@@ -521,6 +702,58 @@ const goOrderDetail = () => {
   &__order-arrow {
     font-size: 32rpx;
     color: #4f46e5;
+  }
+
+  /* P0-3: 二手商品上下文条 */
+  &__item-bar {
+    display: flex;
+    align-items: center;
+    gap: 16rpx;
+    background: var(--bg-card, #fff);
+    padding: 16rpx 24rpx;
+    border-bottom: 1rpx solid var(--border-light, #f0f0f0);
+  }
+
+  &__item-img {
+    width: 80rpx;
+    height: 80rpx;
+    border-radius: var(--radius-md, 12rpx);
+    flex-shrink: 0;
+    background: var(--bg-hover, #f0f0f0);
+
+    &--placeholder {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 40rpx;
+    }
+  }
+
+  &__item-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4rpx;
+  }
+
+  &__item-title {
+    font-size: 26rpx;
+    color: var(--text-primary, #1a1a1a);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__item-price {
+    font-size: 26rpx;
+    font-weight: 700;
+    color: var(--price, #FF4400);
+  }
+
+  &__item-arrow {
+    font-size: 32rpx;
+    color: var(--text-tertiary, #999);
   }
 
   &__ws-status {
@@ -626,6 +859,59 @@ const goOrderDetail = () => {
   padding: 20rpx 0 12rpx;
   font-size: 22rpx;
   color: #aaa;
+}
+
+/* P0-3: 二手商品卡片消息（mini 商品条） */
+.msg-item-card {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  min-width: 320rpx;
+  padding: 8rpx;
+
+  &__img {
+    width: 80rpx;
+    height: 80rpx;
+    border-radius: 8rpx;
+    flex-shrink: 0;
+    background: var(--bg-hover, #f0f0f0);
+
+    &--placeholder {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 40rpx;
+    }
+  }
+
+  &__info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4rpx;
+  }
+
+  &__title {
+    font-size: 24rpx;
+    color: var(--text-primary, #1a1a1a);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__price {
+    font-size: 26rpx;
+    font-weight: 700;
+    color: var(--price, #FF4400);
+  }
+}
+
+/* P0-3: 二手出价消息（价格卡样式） */
+.msg-offer-text {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: var(--price, #FF4400);
 }
 
 /* 消息气泡 */

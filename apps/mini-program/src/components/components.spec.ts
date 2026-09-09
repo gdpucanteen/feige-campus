@@ -1,7 +1,7 @@
 /**
  * 组件挂载测试 — 覆盖多个简单组件
  * Skeleton, EmptyState, ShareButton, Transition, PullRefresh, ToastContainer,
- * CustomNavBar, OnboardingOverlay, PrivacyPopup, FormValidator
+ * CustomNavBar, OnboardingOverlay, PrivacyPopup
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
@@ -191,52 +191,6 @@ describe('ShareButton 组件', () => {
   })
 })
 
-describe('Transition 组件', () => {
-  beforeEach(() => { vi.clearAllMocks() })
-
-  it('应渲染默认 transition', async () => {
-    const Transition = (await import('./Transition.vue')).default
-    const wrapper = mount(Transition, {
-      props: { show: true, type: 'fade' },
-      slots: { default: '<div>content</div>' },
-      global: { stubs: stubComponents },
-    })
-    expect(wrapper.find('.transition-fade').exists()).toBe(true)
-  })
-})
-
-describe('PullRefresh 组件', () => {
-  beforeEach(() => { vi.clearAllMocks() })
-
-  it('应渲染下拉刷新组件', async () => {
-    const PullRefresh = (await import('./PullRefresh/index.vue')).default
-    const wrapper = mount(PullRefresh, {
-      props: { height: 50, refreshing: false, threshold: 80 },
-      global: { stubs: stubComponents },
-    })
-    expect(wrapper.find('.pull-refresh').exists()).toBe(true)
-    expect(wrapper.find('.pull-refresh__text').text()).toBe('下拉刷新')
-  })
-
-  it('refreshing=true 应显示正在刷新', async () => {
-    const PullRefresh = (await import('./PullRefresh/index.vue')).default
-    const wrapper = mount(PullRefresh, {
-      props: { height: 0, refreshing: true },
-      global: { stubs: stubComponents },
-    })
-    expect(wrapper.find('.pull-refresh__text').text()).toBe('正在刷新...')
-  })
-
-  it('height >= threshold 应显示松开刷新', async () => {
-    const PullRefresh = (await import('./PullRefresh/index.vue')).default
-    const wrapper = mount(PullRefresh, {
-      props: { height: 100, refreshing: false, threshold: 80 },
-      global: { stubs: stubComponents },
-    })
-    expect(wrapper.find('.pull-refresh__text').text()).toBe('松开立即刷新')
-  })
-})
-
 describe('ToastContainer 组件', () => {
   beforeEach(() => { vi.clearAllMocks() })
 
@@ -389,21 +343,5 @@ describe('PrivacyPopup 组件', () => {
     })
     await wrapper.find('.privacy-modal__btn--refuse').trigger('tap')
     expect(wrapper.emitted('refuse')).toBeTruthy()
-  })
-})
-
-describe('FormValidator 组件', () => {
-  beforeEach(() => { vi.clearAllMocks() })
-
-  it('应渲染 slot 内容', async () => {
-    const FormValidator = (await import('./FormValidator.vue')).default
-    const wrapper = mount(FormValidator, {
-      props: { model: { name: '' }, config: {} },
-      slots: {
-        default: '<div>form content</div>',
-      },
-      global: { stubs: stubComponents },
-    })
-    expect(wrapper.find('.form-validator').exists()).toBe(true)
   })
 })

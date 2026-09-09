@@ -1,7 +1,7 @@
 <template>
   <view class="sh-orders">
     <CustomNavBar :title="t('我的订单')" show-back />
-    <!-- Tab 切换 — P0-6修复: status 参数对齐后端 -->
+    <!-- Tab 切换: 全部/待付款/待收货/已完成/退款售后 -->
     <view class="sh-orders__tabs">
       <text v-for="tab in tabs" :key="tab.value"
         :class="['sh-orders__tab', { 'sh-orders__tab--active': activeTab === tab.value }]"
@@ -10,41 +10,48 @@
     <!-- 订单列表 -->
     <scroll-view scroll-y class="sh-orders__scroll" refresher-enabled
       :refresher-triggered="refreshing" @scrolltolower="loadMore" @refresherrefresh="onRefresh">
-      <view v-for="order in list" :key="order.id" class="sh-orders__card">
-        <view class="sh-orders__card-header">
-          <text class="sh-orders__order-num">{{ t('订单号') }}: {{ order.orderPayNumber || order.id }}</text>
-          <text class="sh-orders__order-state" :class="`sh-orders__order-state--${buyerState(order)}`">
-            {{ buyerStateText(order) }}
-          </text>
-        </view>
-        <view class="sh-orders__card-body" @tap="goDetail(order.id)">
-          <image v-if="order.orderImg" class="sh-orders__card-img" :src="order.orderImg" mode="aspectFill" />
-          <view class="sh-orders__card-info">
-            <text class="sh-orders__card-title">{{ order.orderTitle }}</text>
-            <text class="sh-orders__card-price">¥{{ formatPrice(order.orderCost) }}</text>
+      <!-- 首屏骨架屏 -->
+      <Skeleton v-if="firstLoading" type="post-list" :count="4" />
+      <template v-else>
+        <view v-for="order in list" :key="order.id" class="sh-orders__card">
+          <view class="sh-orders__card-header">
+            <text class="sh-orders__order-num">{{ t('订单号') }}: {{ order.orderPayNumber || order.id }}</text>
+            <text class="sh-orders__state" :class="`sh-orders__state--${stateOf(order).tone}`">
+              {{ t(stateOf(order).text) }}
+            </text>
+          </view>
+          <view class="sh-orders__card-body" @tap="goDetail(order.id)">
+            <image v-if="thumbOf(order)" class="sh-orders__thumb" :src="thumbOf(order)" mode="aspectFill" />
+            <view v-else class="sh-orders__thumb sh-orders__thumb--empty"><text>📦</text></view>
+            <view class="sh-orders__card-info">
+              <text class="sh-orders__card-title">{{ order.orderTitle }}</text>
+              <text class="sh-orders__card-price">¥{{ formatPrice(order.orderCost) }}</text>
+            </view>
+          </view>
+          <!-- P0-7 担保流程时间线: 进度条 + 提示文案 -->
+          <view v-if="timelineOf(order).text" class="sh-orders__timeline" :class="`sh-orders__timeline--${timelineOf(order).tone}`">
+            <view v-if="timelineOf(order).stepIndex !== null" class="sh-orders__steps">
+              <view v-for="(label, i) in STEP_LABELS" :key="label"
+                :class="['sh-orders__step', { 'sh-orders__step--on': (timelineOf(order).stepIndex ?? 0) >= i }]" />
+            </view>
+            <text class="sh-orders__timeline-text">{{ timelineOf(order).text }}</text>
+          </view>
+          <view class="sh-orders__card-footer">
+            <text class="sh-orders__card-time">{{ formatTime(order.createTime) }}</text>
+            <view class="sh-orders__card-actions">
+              <button v-for="act in actionsOf(order)" :key="act" size="mini"
+                :class="['sh-orders__act', `sh-orders__act--${ACTION_STYLE[act]}`]"
+                @tap.stop="runAction(order, act)">
+                {{ t(ACTION_LABEL[act]) }}
+              </button>
+            </view>
           </view>
         </view>
-        <view class="sh-orders__card-footer">
-          <text class="sh-orders__card-time">{{ formatTime(order.createTime) }}</text>
-          <view class="sh-orders__card-actions">
-            <!-- P0-4修复: 待支付状态显示"去支付" -->
-            <button v-if="getBuyerState(order) === 'unpaid'" size="mini" class="uni-btn-warn" @tap.stop="handlePay(order)">{{ t('去支付') }}</button>
-            <!-- P0-1修复: 待收货状态显示"确认收货" — 调用 confirm 端点 -->
-            <button v-if="getBuyerState(order) === 'receiving'" size="mini" class="uni-btn-primary" @tap.stop="handleConfirm(order)">{{ t('确认收货') }}</button>
-            <!-- P1: 待收货状态显示"申请退款" -->
-            <button v-if="getBuyerState(order) === 'receiving'" size="mini" @tap.stop="handleRefund(order)">{{ t('申请退款') }}</button>
-            <!-- P1: 退款申请中状态显示“退款处理中” -->
-            <text v-if="getBuyerState(order) === 'refund_pending'" class="sh-orders__refund-pending">{{ t('退款处理中') }}</text>
-            <!-- P2: 已完成状态显示“去评价” -->
-            <button v-if="getBuyerState(order) === 'done'" size="mini" @tap.stop="handleReview(order)">{{ t('评价') }}</button>
-          </view>
-        </view>
-      </view>
-      <view v-if="list.length === 0 && !loading" class="sh-orders__empty">
-        <text style="font-size: 80rpx">🛒</text>
-        <text class="sh-orders__empty-text">{{ t('暂无订单') }}</text>
-      </view>
-      <view v-if="loading" class="sh-orders__loading">
+        <EmptyState v-if="list.length === 0 && !loading" :type="emptyOf(activeTab).type"
+          :text="t(emptyOf(activeTab).text)" :hint="t(emptyOf(activeTab).hint)"
+          :action-text="t(emptyOf(activeTab).actionText)" @action="goIndex" />
+      </template>
+      <view v-if="loading && !firstLoading" class="sh-orders__loading">
         <text>{{ t('加载中...') }}</text>
       </view>
       <view v-if="!hasMore && list.length > 0" class="sh-orders__no-more">
@@ -52,20 +59,34 @@
       </view>
     </scroll-view>
 
-    <!-- BUG-13修复: 自定义输入弹窗，替代 showModal editable（部分微信版本 content 恒 undefined 导致流程卡死） -->
-    <view v-if="inputDialog.visible" class="input-dialog" @tap="closeInputDialog">
-      <view class="input-dialog__content" @tap.stop>
-        <view class="input-dialog__title">{{ inputDialog.title }}</view>
-        <textarea
-          v-model="inputDialog.value"
-          class="input-dialog__textarea"
-          :placeholder="inputDialog.placeholder"
-          maxlength="200"
-          :auto-height="true"
-        />
-        <view class="input-dialog__actions">
-          <button class="input-dialog__btn input-dialog__btn--cancel" @tap="closeInputDialog">{{ t('取消') }}</button>
-          <button class="input-dialog__btn input-dialog__btn--confirm" @tap="confirmInputDialog">{{ t('提交') }}</button>
+    <!-- 通用输入弹窗（BUG-13 模式） -->
+    <view v-if="dialog.visible" class="sh-dialog" @tap="closeDialog">
+      <view class="sh-dialog__content" @tap.stop>
+        <view class="sh-dialog__title">{{ dialog.title }}</view>
+        <view v-if="dialog.hint" class="sh-dialog__hint">{{ dialog.hint }}</view>
+        <textarea v-if="dialog.mode === 'textarea'" v-model="dialog.value" class="sh-dialog__textarea"
+          :placeholder="dialog.placeholder" maxlength="200" :auto-height="true" />
+        <input v-else v-model="dialog.value" class="sh-dialog__input" :type="dialog.mode"
+          :placeholder="dialog.placeholder" maxlength="32" />
+        <!-- P0-8: 退款凭证上传（后端 RefundRequestDTO.evidenceUrls ≤6 张） -->
+        <view v-if="dialog.showEvidence" class="sh-dialog__evidence">
+          <view class="sh-dialog__evidence-title">{{ t('凭证图片') }}（{{ t('选填，最多') }} {{ MAX_REFUND_EVIDENCE }} {{ t('张') }}）</view>
+          <view class="sh-dialog__evidence-grid">
+            <view v-for="(url, i) in evidence" :key="url" class="sh-dialog__evidence-item">
+              <image class="sh-dialog__evidence-img" :src="url" mode="aspectFill" @tap="previewEvidence(i)" />
+              <view class="sh-dialog__evidence-remove" @tap.stop="removeEvidence(i)">×</view>
+            </view>
+            <view v-if="evidenceUploading" class="sh-dialog__evidence-item sh-dialog__evidence-item--uploading">
+              <text>{{ t('上传中') }}...</text>
+            </view>
+            <view v-else-if="evidence.length < MAX_REFUND_EVIDENCE" class="sh-dialog__evidence-item sh-dialog__evidence-item--add" @tap="addEvidence">＋</view>
+          </view>
+        </view>
+        <view class="sh-dialog__actions">
+          <button class="sh-dialog__btn sh-dialog__btn--cancel" @tap="closeDialog">{{ t('取消') }}</button>
+          <button class="sh-dialog__btn sh-dialog__btn--confirm" :disabled="dialog.submitting" @tap="confirmDialog">
+            {{ dialog.submitting ? t('提交中...') : t('提交') }}
+          </button>
         </view>
       </view>
     </view>
@@ -74,99 +95,155 @@
 
 <script setup lang="ts">
 /**
- * P0-4 重写: my-orders 从"卖家发布的"改为"买家买到的"订单页
- * P0-6 修复: pageSize→size, state→status
- * P0-7 修复: 移除评价按钮（commonApi.comment 不存在，运行时必崩）
- * P0-1 修复: 确认收货调用 confirm 端点（非 updateStatus）
+ * P0 升级第二部分: 买家订单中心重构
+ * - 状态机对齐后端 CAS（orderState + escrowState 0-4），新增退款售后 tab
+ * - 确认收货确认框 + 乐观更新；评价入口（hasReviewed 懒加载去重）
+ * - 退款进度可视化（P0-7）: escrowState → 担保中/退款待处理/仲裁中/已退款 + 倒计时文案 + 进度条
+ * - 凭证上传（P0-8）: RefundRequestDTO.evidenceUrls ≤6 张 OSS 图
+ * - 申请客服介入入口（P0-9）: escrowState=3 → 4
+ * - 订单卡片: parseOrderImgs 首图/状态色/空态/骨架屏；样式全量 theme token
  */
 import { ref, reactive } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { secondhandApi } from '@/services/api'
+import Skeleton from '@/components/Skeleton.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import { secondhandApi, ossApi, ApiError } from '@/services/api'
+import { secondhandOpsApi } from '@/services/api/secondhand'
 import type { SecondhandOrderResult } from '@/services/api'
 import { useI18n } from 'vue-i18n'
+import { firstOrderImg, formatPrice } from './shared'
+import {
+  BUYER_STATE_TEXT,
+  BUYER_STATE_TONE,
+  MAX_REFUND_EVIDENCE,
+  type BuyerAction,
+  type StateTone,
+  buyerOrderActions,
+  deriveBuyerState,
+  orderTimeline,
+} from './order-console.utils'
 
 const { t } = useI18n()
-const activeTab = ref<'all' | 'unpaid' | 'receiving' | 'done'>('all')
+
+type TabKey = 'all' | 'unpaid' | 'receiving' | 'done' | 'refund'
+
+const activeTab = ref<TabKey>('all')
 const list = ref<SecondhandOrderResult[]>([])
 const page = ref(1)
 const hasMore = ref(true)
 const loading = ref(false)
 const refreshing = ref(false)
+const firstLoading = ref(true)
+/** 已完成订单是否已评价（买家侧 GET /{id}/reviewed，按需懒加载） */
+const reviewedMap = reactive<Record<string, boolean>>({})
 
 const tabs = [
   { label: t('全部'), value: 'all' as const },
   { label: t('待付款'), value: 'unpaid' as const },
   { label: t('待收货'), value: 'receiving' as const },
   { label: t('已完成'), value: 'done' as const },
+  { label: t('退款/售后'), value: 'refund' as const },
 ]
+
+/** 担保正常路径进度条分段（下单 → 担保中 → 已收货 → 放款） */
+const STEP_LABELS = ['下单', '担保中', '已收货', '放款'] as const
+
+const ACTION_LABEL: Record<BuyerAction, string> = {
+  pay: '去支付',
+  confirm: '确认收货',
+  refund: '申请退款',
+  arbitrate: '申请客服介入',
+  review: '评价',
+}
+
+const ACTION_STYLE: Record<BuyerAction, 'primary' | 'outline'> = {
+  pay: 'primary',
+  confirm: 'primary',
+  refund: 'outline',
+  arbitrate: 'outline',
+  review: 'outline',
+}
+
+const EMPTY_CONFIG: Record<TabKey, { type: 'default' | 'search'; text: string; hint: string; actionText: string }> = {
+  all: { type: 'default', text: '暂无订单', hint: '看中的好物就大胆下单，平台担保交易', actionText: '去逛逛' },
+  unpaid: { type: 'default', text: '暂无待付款订单', hint: '下单后请在 30 分钟内完成支付', actionText: '去逛逛' },
+  receiving: { type: 'default', text: '暂无待收货订单', hint: '确认收货后货款才会打给卖家', actionText: '去逛逛' },
+  done: { type: 'default', text: '暂无已完成订单', hint: '交易完成后别忘了评价', actionText: '去逛逛' },
+  refund: { type: 'default', text: '暂无退款/售后订单', hint: '担保交易，退款有保障', actionText: '去逛逛' },
+}
 
 useLoad(() => loadData(1))
 
-const switchTab = (tab: 'all' | 'unpaid' | 'receiving' | 'done') => {
+const emptyOf = (tab: TabKey) => EMPTY_CONFIG[tab]
+
+const switchTab = (tab: TabKey) => {
+  if (activeTab.value === tab) return
   activeTab.value = tab
+  list.value = []
+  firstLoading.value = true
   loadData(1)
 }
 
-/**
- * 买家状态映射:
- * orderState=1 + escrowState=null → 待付款
- * orderState=2 + escrowState=0   → 待收货
- * orderState=2 + escrowState=1   → 已完成(已放款)
- * orderState=2 + escrowState=2   → 已退款
- * orderState=2 + escrowState=3   → 退款申请中
- */
-const getBuyerState = (order: SecondhandOrderResult): string => {
-  if (order.orderState === 1 && (order.escrowState === null || order.escrowState === undefined)) return 'unpaid'
-  if (order.orderState === 2 && order.escrowState === 0) return 'receiving'
-  if (order.orderState === 2 && order.escrowState === 1) return 'done'
-  if (order.orderState === 2 && order.escrowState === 2) return 'refunded'
-  if (order.orderState === 2 && order.escrowState === 3) return 'refund_pending'
-  return 'unknown'
+const stateOf = (order: SecondhandOrderResult): { text: string; tone: StateTone } => {
+  const state = deriveBuyerState(order)
+  return { text: BUYER_STATE_TEXT[state], tone: BUYER_STATE_TONE[state] }
 }
 
-const buyerStateText = (order: SecondhandOrderResult): string => {
-  const state = getBuyerState(order)
-  const map: Record<string, string> = {
-    unpaid: t('待付款'),
-    receiving: t('待收货'),
-    done: t('已完成'),
-    refunded: t('已退款'),
-    refund_pending: t('退款申请中'),
-    unknown: t('未知'),
+const timelineOf = (order: SecondhandOrderResult) => orderTimeline(order)
+
+const actionsOf = (order: SecondhandOrderResult): BuyerAction[] =>
+  buyerOrderActions(deriveBuyerState(order), reviewedMap[order.id] === true)
+
+const thumbOf = (order: SecondhandOrderResult): string => firstOrderImg(order.orderImg)
+
+// ============ 数据加载 ============
+
+const fetchTab = (tab: TabKey, p: number) => {
+  const params = { page: p, size: 10 }
+  const statusMap: Record<TabKey, number | undefined> = {
+    all: undefined,
+    unpaid: 1,    // orderState=1 待支付
+    receiving: 2, // orderState=2，前端按 escrowState 二次筛选
+    done: 2,
+    refund: 2,
   }
-  return map[state] || t('未知')
+  return secondhandApi.purchased({ ...params, status: statusMap[tab] })
 }
-
-const buyerState = (order: SecondhandOrderResult): string => getBuyerState(order)
 
 const loadData = async (p: number) => {
   if (loading.value) return
   loading.value = true
   const requestTab = activeTab.value
   try {
-    // P0-4修复: 使用 purchased 接口（买家视角）
-    // P0-6修复: size/status 参数名对齐后端
-    const statusMap: Record<string, number | undefined> = {
-      all: undefined,
-      unpaid: 1,    // orderState=1
-      receiving: 2, // orderState=2
-      done: 2,      // orderState=2（前端按 escrowState 二次筛选）
-    }
-    const res = await secondhandApi.purchased({ page: p, size: 10, status: statusMap[requestTab] }) as { list: SecondhandOrderResult[]; hasMore: boolean }
+    const res = await fetchTab(requestTab, p)
     if (requestTab !== activeTab.value) return
-    let filtered = res.list || []
-    // 待收货/已完成 tab 需按 escrowState 二次筛选
-    if (requestTab === 'receiving') {
-      filtered = filtered.filter(o => o.escrowState === 0)
-    } else if (requestTab === 'done') {
-      filtered = filtered.filter(o => o.escrowState === 1)
-    }
-    list.value = p === 1 ? filtered : [...list.value, ...filtered]
+    let items = res.list || []
+    // 担保状态二次筛选（后端仅支持 orderState 过滤）
+    if (requestTab === 'receiving') items = items.filter(o => o.escrowState === 0)
+    else if (requestTab === 'done') items = items.filter(o => o.escrowState === 1)
+    else if (requestTab === 'refund') items = items.filter(o => o.escrowState === 2 || o.escrowState === 3 || o.escrowState === 4)
+    list.value = p === 1 ? items : [...list.value, ...items]
     hasMore.value = res.hasMore
     page.value = p
-  } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }
-  finally { loading.value = false }
+    void loadReviewedFlags(items)
+  } catch {
+    if (requestTab === activeTab.value) Taro.showToast({ title: t('加载失败'), icon: 'none' })
+  } finally {
+    if (requestTab === activeTab.value) {
+      loading.value = false
+      firstLoading.value = false
+    }
+  }
+}
+
+/** 已完成订单懒加载评价状态（仅当前页未知订单，控制请求量） */
+const loadReviewedFlags = async (items: SecondhandOrderResult[]) => {
+  const targets = items.filter(o => o.escrowState === 1 && o.id && reviewedMap[o.id] === undefined)
+  await Promise.allSettled(targets.map(async (o) => {
+    const reviewed = await secondhandApi.hasReviewed(o.id)
+    reviewedMap[o.id] = reviewed
+  }))
 }
 
 const onRefresh = async () => {
@@ -177,190 +254,298 @@ const onRefresh = async () => {
 
 const loadMore = () => { if (hasMore.value && !loading.value) loadData(page.value + 1) }
 
-const formatPrice = (price: number | string | undefined): string => {
-  if (price === null || price === undefined) return '0.00'
-  const n = typeof price === 'string' ? parseFloat(price) : price
-  return n.toFixed(2)
-}
-
 const formatTime = (time: string | undefined): string => {
   if (!time) return ''
   return time.replace('T', ' ').substring(0, 16)
 }
 
-const goDetail = (id: string) => Taro.navigateTo({ url: `/package_trade/pages/secondhand/detail?id=${id}` })
+// ============ 操作实现（确认框 + 结果反馈 + 本地乐观更新） ============
 
-const handlePay = (order: SecondhandOrderResult) => {
-  // 跳转支付页，仅传 itemId
+const errText = (e: unknown, fallback: string): string => {
+  if (e instanceof ApiError && e.message) return e.message
+  return t(fallback)
+}
+
+const findOrder = (id: string): SecondhandOrderResult | undefined => list.value.find(o => o.id === id)
+
+const doPay = (order: SecondhandOrderResult) => {
   Taro.navigateTo({ url: `/package_trade/pages/secondhand/payment?itemId=${order.id}` })
 }
 
-/** P0-1修复: 确认收货 — 调用 confirm 端点（非 updateStatus） */
-const handleConfirm = (order: SecondhandOrderResult) => {
+const doConfirm = (order: SecondhandOrderResult) => {
   Taro.showModal({
     title: t('确认收货'),
-    content: t('确认已收到商品？确认后货款将打给卖家。'),
+    content: t('确认已收到商品？确认后托管货款将打给卖家。'),
     success: async (res) => {
-      if (res.confirm) {
-        try {
-          await secondhandApi.confirm(order.id)
-          Taro.showToast({ title: t('已确认'), icon: 'success' })
-          loadData(1)
-        } catch { Taro.showToast({ title: t('操作失败'), icon: 'none' }) }
+      if (!res.confirm) return
+      try {
+        await secondhandApi.confirm(order.id)
+        order.escrowState = 1 // 乐观更新: 担保中 → 已放款
+        Taro.showToast({ title: t('已确认收货'), icon: 'success' })
+      } catch (e) {
+        Taro.showToast({ title: errText(e, '操作失败'), icon: 'none' })
       }
-    }
+    },
   })
 }
 
-/** P1: 买家申请退款 — BUG-13修复: 改用页面内自定义输入弹窗（showModal editable 部分微信版本不兼容） */
-const handleRefund = (order: SecondhandOrderResult) => {
-  openInputDialog(t('申请退款'), t('请输入退款原因'), true, async (reason) => {
-    try {
-      await secondhandApi.requestRefund(order.id, reason)
-      Taro.showToast({ title: t('退款申请已提交'), icon: 'success' })
-      loadData(1)
-    } catch { Taro.showToast({ title: t('操作失败'), icon: 'none' }) }
+const doRefund = (order: SecondhandOrderResult) => {
+  openDialog({
+    title: t('申请退款'),
+    hint: t('提交后卖家 3 天内不处理将自动退款'),
+    placeholder: t('请输入退款原因（必填）'),
+    mode: 'textarea',
+    required: true,
+    showEvidence: true,
+    onSubmit: async (reason) => {
+      await submitRefund(order, reason)
+    },
   })
 }
 
-/** P2: 评价订单 — BUG-13修复: 评价内容同样改用自定义输入弹窗 */
-const handleReview = (order: SecondhandOrderResult) => {
+const submitRefund = async (order: SecondhandOrderResult, reason: string) => {
+  try {
+    await secondhandOpsApi.requestRefund(order.id, reason, evidence.value)
+    order.escrowState = 3 // 乐观更新: 担保中 → 退款申请中
+    Taro.showToast({ title: t('退款申请已提交'), icon: 'success' })
+  } catch (e) {
+    Taro.showToast({ title: errText(e, '提交失败'), icon: 'none' })
+  }
+}
+
+const doArbitrate = (order: SecondhandOrderResult) => {
+  openDialog({
+    title: t('申请客服介入'),
+    hint: t('平台将依据双方凭证仲裁定责，期间暂停自动退款'),
+    placeholder: t('请描述纠纷情况（必填）'),
+    mode: 'textarea',
+    required: true,
+    onSubmit: async (reason) => {
+      try {
+        await secondhandOpsApi.arbitrate(order.id, reason)
+        order.escrowState = 4 // 乐观更新: 退款申请中 → 仲裁中
+        Taro.showToast({ title: t('已提交客服介入申请'), icon: 'success' })
+      } catch (e) {
+        Taro.showToast({ title: errText(e, '提交失败'), icon: 'none' })
+      }
+    },
+  })
+}
+
+const doReview = (order: SecondhandOrderResult) => {
   Taro.showActionSheet({
     itemList: ['⭐⭐⭐⭐⭐', '⭐⭐⭐⭐', '⭐⭐⭐', '⭐⭐', '⭐'],
     success: (res) => {
       const rating = 5 - res.tapIndex
-      openInputDialog(t('评价'), t('写点什么吧...'), false, async (comment) => {
-        try {
-          await secondhandApi.submitReview(order.id, 'buyer', rating, comment)
-          Taro.showToast({ title: t('评价成功'), icon: 'success' })
-        } catch { Taro.showToast({ title: t('评价失败'), icon: 'none' }) }
+      openDialog({
+        title: t('评价本次交易'),
+        placeholder: t('写点什么吧（选填）'),
+        mode: 'textarea',
+        required: false,
+        onSubmit: async (comment) => {
+          try {
+            await secondhandApi.submitReview(order.id, 'buyer', rating, comment)
+            reviewedMap[order.id] = true
+            Taro.showToast({ title: t('评价成功'), icon: 'success' })
+          } catch (e) {
+            Taro.showToast({ title: errText(e, '评价失败'), icon: 'none' })
+          }
+        },
       })
-    }
+    },
   })
 }
 
-// ============ BUG-13修复: 自定义输入弹窗状态 ============
-const inputDialog = reactive({
+const runAction = (order: SecondhandOrderResult, act: BuyerAction) => {
+  const target = findOrder(order.id) || order
+  switch (act) {
+    case 'pay': doPay(target); break
+    case 'confirm': doConfirm(target); break
+    case 'refund': doRefund(target); break
+    case 'arbitrate': doArbitrate(target); break
+    case 'review': doReview(target); break
+  }
+}
+
+// ============ 凭证上传（P0-8 evidenceUrls） ============
+
+const evidence = ref<string[]>([])
+const evidenceUploading = ref(false)
+
+const addEvidence = () => {
+  const remain = MAX_REFUND_EVIDENCE - evidence.value.length
+  if (remain <= 0) return
+  void Taro.chooseImage({
+    count: remain,
+    sizeType: ['compressed'],
+    success: async (res) => {
+      evidenceUploading.value = true
+      try {
+        for (const path of res.tempFilePaths) {
+          const url = await ossApi.uploadImage(path, 'secondhand-refund')
+          if (evidence.value.length < MAX_REFUND_EVIDENCE) evidence.value.push(url)
+        }
+      } catch {
+        Taro.showToast({ title: t('凭证上传失败，请重试'), icon: 'none' })
+      } finally {
+        evidenceUploading.value = false
+      }
+    },
+  })
+}
+
+const removeEvidence = (index: number) => { evidence.value.splice(index, 1) }
+
+const previewEvidence = (index: number) => {
+  void Taro.previewImage({ urls: evidence.value, current: evidence.value[index] })
+}
+
+// ============ 通用输入弹窗（BUG-13 模式） ============
+
+const dialog = reactive({
   visible: false,
   title: '',
+  hint: '',
   placeholder: '',
   value: '',
   required: false,
+  showEvidence: false,
+  submitting: false,
+  mode: 'textarea' as 'textarea' | 'text' | 'digit' | 'number' | 'safe-password' | 'nickname',
   onSubmit: null as null | ((value: string) => void),
 })
 
-const openInputDialog = (title: string, placeholder: string, required: boolean, onSubmit: (value: string) => void) => {
-  inputDialog.title = title
-  inputDialog.placeholder = placeholder
-  inputDialog.value = ''
-  inputDialog.required = required
-  inputDialog.onSubmit = onSubmit
-  inputDialog.visible = true
+interface DialogOptions {
+  title: string
+  placeholder: string
+  hint?: string
+  mode?: 'textarea' | 'text' | 'digit' | 'number' | 'safe-password' | 'nickname'
+  required?: boolean
+  showEvidence?: boolean
+  onSubmit: (value: string) => void
 }
 
-const closeInputDialog = () => {
-  inputDialog.visible = false
+const openDialog = (options: DialogOptions) => {
+  dialog.title = options.title
+  dialog.hint = options.hint || ''
+  dialog.placeholder = options.placeholder
+  dialog.mode = options.mode || 'textarea'
+  dialog.required = options.required || false
+  dialog.showEvidence = options.showEvidence || false
+  dialog.submitting = false
+  dialog.value = ''
+  dialog.onSubmit = options.onSubmit
+  evidence.value = []
+  dialog.visible = true
 }
 
-const confirmInputDialog = () => {
-  const value = inputDialog.value.trim()
-  if (inputDialog.required && !value) {
-    Taro.showToast({ title: inputDialog.placeholder, icon: 'none' })
+const closeDialog = () => { dialog.visible = false }
+
+const confirmDialog = () => {
+  const value = dialog.value.trim()
+  if (dialog.required && !value) {
+    Taro.showToast({ title: dialog.placeholder, icon: 'none' })
     return
   }
-  const onSubmit = inputDialog.onSubmit
-  inputDialog.visible = false
-  onSubmit?.(value)
+  const onSubmit = dialog.onSubmit
+  dialog.submitting = true
+  Promise.resolve(onSubmit?.(value)).finally(() => {
+    dialog.submitting = false
+    dialog.visible = false
+  })
 }
+
+// ============ 导航 ============
+
+const goDetail = (id: string) => Taro.navigateTo({ url: `/package_trade/pages/secondhand/detail?id=${id}` })
+const goIndex = () => Taro.navigateTo({ url: '/package_trade/pages/secondhand/index' })
 </script>
 
 <style lang="scss">
 .sh-orders {
-  min-height: 100vh; background: #f5f5f5;
-  &__tabs { display: flex; background: #fff; border-bottom: 1rpx solid #eee; }
-  &__tab { flex: 1; text-align: center; padding: 20rpx 0; font-size: 28rpx; color: #999; position: relative; }
-  &__tab--active { color: #4f46e5; font-weight: 600; &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 48rpx; height: 4rpx; background: #4f46e5; border-radius: 2rpx; } }
-  &__scroll { height: calc(100vh - 200rpx); }
-  &__card { background: #fff; margin: 12rpx 16rpx; border-radius: 16rpx; padding: 24rpx; }
-  &__card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16rpx; }
-  &__order-num { font-size: 22rpx; color: #999; }
-  &__order-state { font-size: 24rpx; font-weight: 600; }
-  &__order-state--unpaid { color: #ff4d4f; }
-  &__order-state--receiving { color: #f59e0b; }
-  &__order-state--done { color: #10b981; }
-  &__order-state--refunded { color: #6b7280; }
-  &__order-state--refund_pending { color: #f59e0b; }
-  &__order-state--unknown { color: #999; }
-  &__card-body { display: flex; gap: 16rpx; }
-  &__card-img { width: 140rpx; height: 140rpx; border-radius: 12rpx; flex-shrink: 0; }
-  &__card-info { flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
-  &__card-title { font-size: 28rpx; font-weight: 600; color: #333; }
-  &__card-price { font-size: 32rpx; color: #ff4d4f; font-weight: 700; }
-  &__card-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 16rpx; padding-top: 16rpx; border-top: 1rpx solid #f5f5f5; }
-  &__card-time { font-size: 22rpx; color: #ccc; }
-  &__card-actions { display: flex; gap: 12rpx; }
-  &__refund-pending { font-size: 22rpx; color: #f59e0b; }
-  &__empty { display: flex; flex-direction: column; align-items: center; padding: 120rpx 0; }
-  &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
-  &__loading { text-align: center; padding: 24rpx; font-size: 24rpx; color: #999; }
-  &__no-more { text-align: center; padding: 24rpx; font-size: 24rpx; color: #ccc; }
+  min-height: 100vh; background: var(--bg-primary);
+  display: flex; flex-direction: column;
+
+  &__tabs { display: flex; background: var(--bg-card); border-bottom: 1rpx solid var(--bg-primary); }
+  &__tab { flex: 1; text-align: center; padding: var(--space-sm) 0; font-size: 26rpx; color: var(--text-tertiary); position: relative;
+    &--active { color: var(--accent); font-weight: 600;
+      &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 48rpx; height: 4rpx; background: var(--accent); border-radius: var(--radius-xs); }
+    }
+  }
+  &__scroll { flex: 1; height: calc(100vh - 200rpx); }
+
+  &__card { background: var(--bg-card); margin: var(--space-xs) var(--space-sm); border-radius: var(--radius-lg); padding: var(--space-sm); }
+  &__card-header { display: flex; justify-content: space-between; align-items: center; gap: var(--space-xs); margin-bottom: var(--space-sm); }
+  &__order-num { font-size: 22rpx; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__state { font-size: 24rpx; font-weight: 600; flex-shrink: 0;
+    &--danger { color: var(--danger); }
+    &--warning { color: var(--warning); }
+    &--success { color: var(--success); }
+    &--muted { color: var(--text-tertiary); }
+    &--accent { color: var(--accent); }
+  }
+  &__card-body { display: flex; gap: var(--space-sm); }
+  &__thumb { width: 140rpx; height: 140rpx; border-radius: var(--radius-md); flex-shrink: 0; background: var(--bg-primary);
+    &--empty { display: flex; align-items: center; justify-content: center; font-size: 48rpx; }
+  }
+  &__card-info { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; }
+  &__card-title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  &__card-price { font-size: 32rpx; color: var(--price); font-weight: 700; }
+
+  /* P0-7 担保时间线 */
+  &__timeline { margin-top: var(--space-sm); padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-md); background: var(--bg-primary);
+    &--danger { background: var(--danger-bg); }
+    &--warning { background: var(--warning-bg); }
+    &--success { background: var(--success-bg); }
+    &--accent { background: var(--accent-bg); }
+  }
+  &__steps { display: flex; gap: var(--space-xs); margin-bottom: var(--space-xs); }
+  &__step { flex: 1; height: 6rpx; border-radius: var(--radius-full); background: var(--bg-card);
+    &--on { background: var(--accent); }
+  }
+  &__timeline-text { font-size: 22rpx; color: var(--text-secondary); }
+
+  &__card-footer { display: flex; justify-content: space-between; align-items: center; margin-top: var(--space-sm); padding-top: var(--space-sm); border-top: 1rpx solid var(--bg-primary); gap: var(--space-xs); }
+  &__card-time { font-size: 22rpx; color: var(--text-tertiary); }
+  &__card-actions { display: flex; gap: var(--space-xs); flex-shrink: 0; }
+  &__act { font-size: 24rpx; height: 56rpx; line-height: 54rpx; padding: 0 var(--space-md); margin: 0; border-radius: var(--radius-full); border: none;
+    &--primary { background: var(--accent); color: var(--accent-contrast); }
+    &--outline { background: transparent; color: var(--accent); border: 1rpx solid var(--accent); }
+  }
+
+  &__loading { text-align: center; padding: var(--space-sm); font-size: 24rpx; color: var(--text-tertiary); }
+  &__no-more { text-align: center; padding: var(--space-sm); font-size: 24rpx; color: var(--text-tertiary); }
 }
 
-/* BUG-13修复: 自定义输入弹窗样式 */
-.input-dialog {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background: rgba(0, 0, 0, 0.5);
-  z-index: 999;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+/* 通用输入弹窗 */
+.sh-dialog {
+  position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0, 0, 0, 0.5); z-index: 999;
+  display: flex; align-items: center; justify-content: center;
 
-  &__content {
-    width: 80%;
-    background: #fff;
-    border-radius: 20rpx;
-    padding: 32rpx;
+  &__content { width: 84%; max-height: 84vh; overflow-y: auto; background: var(--bg-card); border-radius: var(--radius-xl); padding: var(--space-md); box-sizing: border-box; }
+  &__title { font-size: 32rpx; font-weight: 600; text-align: center; margin-bottom: var(--space-sm); color: var(--text-primary); }
+  &__hint { font-size: 24rpx; color: var(--text-tertiary); text-align: center; margin-bottom: var(--space-sm); }
+  &__textarea { width: 100%; min-height: 160rpx; background: var(--bg-primary); border-radius: var(--radius-md); padding: var(--space-sm); font-size: 28rpx; color: var(--text-primary); box-sizing: border-box; }
+  &__input { width: 100%; height: 80rpx; background: var(--bg-primary); border-radius: var(--radius-md); padding: 0 var(--space-sm); font-size: 28rpx; color: var(--text-primary); box-sizing: border-box; }
+
+  /* 退款凭证 */
+  &__evidence { margin-top: var(--space-sm); }
+  &__evidence-title { font-size: 24rpx; color: var(--text-secondary); margin-bottom: var(--space-xs); }
+  &__evidence-grid { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+  &__evidence-item { position: relative; width: 136rpx; height: 136rpx; border-radius: var(--radius-md); overflow: visible;
+    &--add { display: flex; align-items: center; justify-content: center; font-size: 56rpx; color: var(--text-tertiary); background: var(--bg-primary); }
+    &--uploading { display: flex; align-items: center; justify-content: center; font-size: 22rpx; color: var(--text-tertiary); background: var(--bg-primary); }
   }
+  &__evidence-img { width: 100%; height: 100%; border-radius: var(--radius-md); }
+  &__evidence-remove { position: absolute; top: -12rpx; right: -12rpx; width: 36rpx; height: 36rpx; line-height: 32rpx; text-align: center; font-size: 26rpx; color: #fff; background: rgba(0, 0, 0, 0.6); border-radius: var(--radius-full); }
 
-  &__title {
-    font-size: 32rpx;
-    font-weight: 600;
-    text-align: center;
-    margin-bottom: 24rpx;
-    color: #333;
-  }
-
-  &__textarea {
-    width: 100%;
-    min-height: 160rpx;
-    background: #f5f5f5;
-    border-radius: 12rpx;
-    padding: 20rpx;
-    font-size: 28rpx;
-    box-sizing: border-box;
-  }
-
-  &__actions {
-    display: flex;
-    gap: 16rpx;
-    margin-top: 24rpx;
-  }
-
-  &__btn {
-    flex: 1;
-    height: 72rpx;
-    line-height: 72rpx;
-    border-radius: 36rpx;
-    font-size: 28rpx;
-    border: none;
-    padding: 0;
-
-    &--cancel { background: #f5f5f5; color: #666; }
-    &--confirm { background: #4f46e5; color: #fff; }
+  &__actions { display: flex; gap: var(--space-sm); margin-top: var(--space-sm); }
+  &__btn { flex: 1; height: 72rpx; line-height: 72rpx; border-radius: var(--radius-full); font-size: 28rpx; border: none; padding: 0;
+    &--cancel { background: var(--bg-primary); color: var(--text-secondary); }
+    &--confirm { background: var(--accent); color: var(--accent-contrast);
+      &:disabled { opacity: 0.6; }
+    }
   }
 }
 </style>

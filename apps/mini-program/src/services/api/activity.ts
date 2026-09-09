@@ -92,21 +92,6 @@ export interface SignUpInfoVO {
 export const activityApi = {
   // ==================== 主办方管理 ====================
 
-  /** 申请成为主办方 */
-  applyOwner: (data: { ownerName: string; ownerType?: number; contactInfo?: string }) =>
-    request<ActivityOwner>({ url: '/v1/activity/owner/apply', method: 'POST', data }),
-  /** 获取我的主办方信息 */
-  getMyOwnerInfo: () =>
-    request<ActivityOwner | null>({ url: '/v1/activity/owner/me' }),
-  /** 获取主办方列表(公开) */
-  getOwnerList: (params: { schoolId?: number; state?: number; page?: number; pageSize?: number }) =>
-    request<PageResult<ActivityOwner>>({ url: '/v1/activity/owner/list', params }),
-
-  // ==================== 活动管理 ====================
-
-  /** 创建活动(主办方) */
-  createActivity: (data: ActivityCreatePayload) =>
-    request<SignUpActivity>({ url: '/v1/activity', method: 'POST', data }),
   /** 获取活动列表 */
   list: (params: ActivityListParams) =>
     request<PageResult<SignUpActivity>>({ url: '/v1/activity/list', params }),
@@ -128,10 +113,4 @@ export const activityApi = {
   /** 检查是否已报名 */
   hasSignedUp: (activityId: string) =>
     request<boolean>({ url: `/v1/activity/${activityId}/signed-up` }),
-  /** 获取活动报名列表(主办方) — 手机号已脱敏 */
-  getParticipants: (activityId: string, page = 1, pageSize = 20) =>
-    request<PageResult<SignUpInfoVO>>({ url: `/v1/activity/${activityId}/participants`, params: { page, pageSize } }),
-  /** 获取我报名的活动 */
-  myActivities: (page = 1, pageSize = 20) =>
-    request<PageResult<SignUpActivity>>({ url: '/v1/activity/my', params: { page, pageSize } }),
 }

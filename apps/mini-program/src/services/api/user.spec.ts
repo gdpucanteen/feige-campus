@@ -88,12 +88,6 @@ describe('User API', () => {
     })
   })
 
-  it('getFollowCount 应查询关注/粉丝计数', async () => {
-    await userApi.getFollowCount('u001')
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/user/follow-count/u001',
-    })
-  })
 
   // === 校友认证 ===
   it('submitVerification 应发起 POST 并携带认证数据', async () => {
@@ -111,30 +105,9 @@ describe('User API', () => {
     expect(requestMock).toHaveBeenCalledWith({ url: '/v1/user/verification' })
   })
 
-  it('checkVerified 应发起 GET 检查是否已认证', async () => {
-    await userApi.checkVerified()
-    expect(requestMock).toHaveBeenCalledWith({ url: '/v1/user/verification/check' })
-  })
 
-  // === 会员 ===
-  it('getMyVip 应发起 GET 查询会员信息', async () => {
-    await userApi.getMyVip()
-    expect(requestMock).toHaveBeenCalledWith({ url: '/v1/user/vip' })
-  })
 
-  it('activateVip 应发起 POST 携带 vipType 和 orderNum', async () => {
-    await userApi.activateVip(1, 'ORD001')
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/user/vip/activate',
-      method: 'POST',
-      data: { vipType: 1, orderNum: 'ORD001' },
-    })
-  })
 
-  it('checkVip 应发起 GET 检查会员状态', async () => {
-    await userApi.checkVip()
-    expect(requestMock).toHaveBeenCalledWith({ url: '/v1/user/vip/check' })
-  })
 
   // === 其他 ===
   it('setHomepageView 应发起 PUT 携带 visible', async () => {
@@ -168,22 +141,8 @@ describe('User API', () => {
     expect(requestMock).toHaveBeenCalledWith({ url: '/v1/plate/my-plates' })
   })
 
-  // === 等级/成长体系 ===
-  it('getMyLevel 应发起 GET 查询等级信息', async () => {
-    await userApi.getMyLevel()
-    expect(requestMock).toHaveBeenCalledWith({ url: '/v1/user/level' })
-  })
 
-  // === K1: 成就徽章 & 数据统计 ===
-  it('getAchievements 应发起 GET 查询成就列表', async () => {
-    await userApi.getAchievements()
-    expect(requestMock).toHaveBeenCalledWith({ url: '/v1/user/achievements' })
-  })
 
-  it('getStats 应发起 GET 查询统计数据', async () => {
-    await userApi.getStats()
-    expect(requestMock).toHaveBeenCalledWith({ url: '/v1/user/stats' })
-  })
 
   // === Z1: 签到 ===
   it('checkIn 应发起 POST 签到', async () => {

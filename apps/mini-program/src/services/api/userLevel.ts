@@ -43,14 +43,6 @@ export interface LevelConfig {
 export const userLevelApi = {
   getMyLevelInfo: () =>
     request<LevelInfo>({ url: '/v1/user-level/info' }),
-  getUserLevelInfo: (userId: string) =>
-    request<LevelInfo>({ url: `/v1/user-level/info/${userId}` }),
-  getLevelConfigs: () =>
-    request<LevelConfig[]>({ url: '/v1/user-level/configs' }),
   getMyBadges: () =>
     request<BadgeDetail>({ url: '/v1/user-level/badges' }),
-  getUserBadges: (userId: string) =>
-    request<BadgeDetail>({ url: `/v1/user-level/badges/${userId}` }),
-  getAllBadges: () =>
-    request<BadgeItem[]>({ url: '/v1/user-level/badges/all' }),
 }

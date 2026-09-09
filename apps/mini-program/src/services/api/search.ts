@@ -4,10 +4,6 @@ import { request, type PageResult } from './core'
 export const searchApi = {
   content: (params: Record<string, string | number | boolean | undefined>) =>
     request<PageResult<unknown>>({ url: '/v1/search/content', params }),
-  userContent: (params: Record<string, string | number | boolean | undefined>) =>
-    request<PageResult<unknown>>({ url: '/v1/search/user-content', params }),
-  history: (params: Record<string, string | number | boolean | undefined>) =>
-    request<PageResult<unknown>>({ url: '/v1/search/history', params }),
   suggest: (keyword: string) =>
     request<string[]>({ url: '/v1/search/suggest', params: { prefix: keyword } }),
   hotKeywords: (schoolId?: number) =>

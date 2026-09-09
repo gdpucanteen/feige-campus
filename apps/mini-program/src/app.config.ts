@@ -32,6 +32,7 @@ export default defineAppConfig({
         'pages/errand-publish/index',
         'pages/my-orders/index',
         'pages/my-center/index',
+        'pages/rider-apply/index',
       ],
     },
     {
@@ -44,6 +45,7 @@ export default defineAppConfig({
         'pages/secondhand/my-orders',
         'pages/secondhand/finance-detail',
         'pages/secondhand/payment',
+        'pages/secondhand/seller',
         'pages/party-list/index',
         'pages/party-detail/index',
         'pages/party/publish/index',

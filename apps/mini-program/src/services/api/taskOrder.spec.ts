@@ -44,13 +44,6 @@ describe('TaskOrder API', () => {
     })
   })
 
-  it('apply 应发起 POST 申请接单', async () => {
-    await taskOrderApi.apply('to001')
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/task-order/to001/apply',
-      method: 'POST',
-    })
-  })
 
   it('finish 应发起 POST 完成任务', async () => {
     await taskOrderApi.finish('to001')

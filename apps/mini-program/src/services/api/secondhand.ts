@@ -40,6 +40,18 @@ export interface SecondhandOrderResult {
   /** 托管完成/资金结算时间 */
   confirmTime?: string
   finishTime?: string
+  // ---- 报告契约 §四.11/§四.4：后端扩展中，前端预留（后端未返回时渲染端隐藏对应区块） ----
+  /** P1-2: 原价（划线价） */
+  originalPrice?: number
+  /** P1-2: 可议价 0/1 */
+  negotiable?: number
+  /** 想要人数（P0-3 发送商品卡片时 +1） */
+  wantCount?: number
+  /** 收藏数 */
+  favCount?: number
+  /** 宿舍区/校区位置 */
+  schoolAreaName?: string
+  updateTime?: string
 }
 
 /** 二手商品发布参数 */
@@ -53,6 +65,10 @@ export interface SecondhandPublishParams {
   orderContact?: string
   orderImg?: string
   schoolId?: number
+  /** P1-2: 原价（划线价，选填，契约 §四.11） */
+  originalPrice?: number | string
+  /** P1-2: 可小刀 0/1（契约 §四.11） */
+  negotiable?: number
 }
 
 /** 二手聊天发送参数 — P0-8修复: chaterId → receiverId */
@@ -66,6 +82,24 @@ export interface SecondhandRefundParams {
   reason: string
 }
 
+/** 二手聊天消息 — 对齐后端 SecondHandChat 实体（双副本模式：userId=归属方，chatterId=对方） */
+export interface SecondhandChatMessage {
+  id: string
+  senderId: string
+  receiverId?: string
+  /** 归属用户（消息副本属于谁） */
+  userId?: string
+  /** 会话对方 */
+  chatterId?: string
+  /** 1=文本 2=出价 10=商品卡片（内容为 itemId） */
+  messageType?: number
+  messageContent: string
+  /** 0=未读 1=已读 */
+  readState?: number
+  state?: number
+  createTime?: string
+}
+
 /** 二手列表查询参数 */
 export interface SecondhandListParams {
   page?: number
@@ -77,6 +111,8 @@ export interface SecondhandListParams {
   /** P1: 价格区间 */
   minPrice?: number
   maxPrice?: number
+  /** P1-3: 成色筛选（契约 §四.10，后端就绪前传参被忽略） */
+  conditionLevel?: number
 }
 
 /** 我的订单查询参数 — P0-6修复: state → status */
@@ -204,6 +240,21 @@ export const secondhandApi = {
   /** P3: 个性化推荐 */
   recommend: (schoolId?: number, size?: number) =>
     request<SecondhandOrderResult[]>({ url: '/v1/secondhand/recommend', params: { schoolId: schoolId ?? 0, size: size ?? 10 } as Record<string, string | number | boolean | undefined> }),
+
+  // ==================== P0 升级：相似推荐/想要/卖家名片（契约 §四.1/§四.4/§四.5，后端就绪前 404 由调用方兜底） ====================
+
+  /** 相似推荐（看了又看）：同 orderKind、排除自身 */
+  similar: (id: string, size?: number) =>
+    request<SecondhandOrderResult[]>({ url: `/v1/secondhand/${id}/similar`, params: { size: size ?? 6 } as Record<string, string | number | boolean | undefined> }),
+  /** 我想要（想要人数 +1），返回最新计数 */
+  want: (id: string) =>
+    request<{ wantCount: number }>({ url: `/v1/secondhand/${id}/want`, method: 'POST' }),
+  /** 卖家名片：头像/昵称/信用摘要/在售数 */
+  sellerProfile: (sellerId: string) =>
+    request<{ userId: string; nickname: string; avatar: string; creditTotal: number; goodRate: number; avgRating: number; onSaleCount: number; registeredDays: number }>({ url: `/v1/secondhand/seller/${sellerId}/profile` }),
+  /** 卖家在售商品（仅 orderState=0） */
+  sellerItems: (sellerId: string, page?: number, size?: number) =>
+    request<PageResult<SecondhandOrderResult>>({ url: `/v1/secondhand/seller/${sellerId}/items`, params: { page: page ?? 1, size: size ?? 10 } as Record<string, string | number | boolean | undefined> }),
   /** P3: 卖家收入明细 */
   income: (page?: number, size?: number) =>
     request<PageResult<SecondhandOrderResult>>({ url: '/v1/secondhand/income', params: { page: page ?? 1, size: size ?? 10 } as Record<string, string | number | boolean | undefined> }),
@@ -215,10 +266,10 @@ export const secondhandApi = {
 export const secondhandChatApi = {
   /** P0-8修复: 发送消息 — chaterId → receiverId */
   send: (data: SecondhandChatSendParams) =>
-    request<void>({ url: '/v1/secondhand-chat/send', method: 'POST', data }),
-  /** 获取对话列表 */
+    request<SecondhandChatMessage>({ url: '/v1/secondhand-chat/send', method: 'POST', data }),
+  /** 获取对话列表（带 chatterId 时返回与该对方的完整会话消息，按时间倒序）；实时会话禁用 GET 缓存 */
   list: (chaterId?: string) =>
-    request<unknown[]>({ url: '/v1/secondhand-chat/list', params: chaterId ? { chaterId } : undefined }),
+    request<SecondhandChatMessage[]>({ url: '/v1/secondhand-chat/list', params: chaterId ? { chaterId } : undefined, skipCache: true }),
   /** 标记已读 */
   markRead: (chatId: string) =>
     request<void>({ url: `/v1/secondhand-chat/read/${chatId}`, method: 'PUT' }),
@@ -237,4 +288,38 @@ export const secondhandChatApi = {
   /** P3: 发送商品卡片消息 */
   sendItemCard: (receiverId: string, itemId: string) =>
     request<Record<string, unknown>>({ url: '/v1/secondhand-chat/item-card', method: 'POST', params: { receiverId, itemId } }),
+}
+
+// ==================== P0 升级第二部分：履约操作台/订单中心扩展 API（文件末尾只追加，勿动上方既有契约） ====================
+
+/** 退款请求参数 — P0-8: 后端 RefundRequestDTO 已支持凭证 evidenceUrls（≤6 张 OSS url，可空） */
+export interface SecondhandRefundEvidenceParams {
+  reason: string
+  /** 退款凭证图片 URL（OSS，≤6 张，可空） */
+  evidenceUrls?: string[]
+}
+
+/**
+ * 履约操作台/订单中心扩展 API — 独立对象追加，避免与并行施工冲突
+ * 后端契约: SecondhandController（refund 增强 / arbitrate / history / favorites / price）
+ */
+export const secondhandOpsApi = {
+  /** 买家申请退款（支持凭证图片）— 后端 CAS escrowState 0→3 */
+  requestRefund: (id: string, reason: string, evidenceUrls?: string[]) =>
+    request<void>({ url: `/v1/secondhand/${id}/refund/request`, method: 'PUT', data: { reason, evidenceUrls } }),
+  /** 申请客服介入（交易双方均可，退款申请中 CAS escrowState 3→4，仲裁期间暂停 3 天自动退款） */
+  arbitrate: (id: string, reason: string) =>
+    request<void>({ url: `/v1/secondhand/${id}/refund/arbitrate`, method: 'PUT', data: { reason } }),
+  /** 我的浏览历史（按最近浏览时间倒序，user×item 去重） */
+  viewHistory: (params: SecondhandMyParams) =>
+    request<PageResult<SecondhandOrderResult>>({ url: '/v1/secondhand/history', params: params as Record<string, string | number | boolean | undefined>, skipCache: true }),
+  /** 我的收藏列表（skipCache: 取消收藏后回列表需即时可见） */
+  favorites: (params: SecondhandMyParams) =>
+    request<PageResult<SecondhandOrderResult>>({ url: '/v1/secondhand/favorites', params: params as Record<string, string | number | boolean | undefined>, skipCache: true }),
+  /**
+   * 卖家降价改价 — 契约 §四.3（PUT /{id}/price body { orderCost }）
+   * 注意: 后端该端点尚未落地（audit P1-8 缺失项），404 时由调用方兜底提示
+   */
+  updatePrice: (id: string, orderCost: number) =>
+    request<void>({ url: `/v1/secondhand/${id}/price`, method: 'PUT', data: { orderCost } }),
 }

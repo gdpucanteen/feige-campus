@@ -56,12 +56,6 @@ export const socialApi = {
         likeState: data.likeState,
       },
     }),
-  sevenDayJudgeLike: (data: Pick<SevenDayLikeParams, 'batchNum' | 'targetUserId'>) =>
-    request<SevenDayLikeResult>({
-      url: '/v1/social/seven-day/judge-like',
-      method: 'POST',
-      params: { batchNum: data.batchNum, targetUserId: data.targetUserId },
-    }),
   sevenDayMyLikes: (batchNum: string) =>
     request<SevenDayLikeRecord[]>({ url: '/v1/social/seven-day/my-likes', params: { batchNum } }),
   sevenDayWhoLikesMe: (batchNum: string) =>

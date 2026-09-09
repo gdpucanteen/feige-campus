@@ -1,6 +1,9 @@
 <template>
-  <view class="dynamic-page">
-    <CustomNavBar :title="pageName || t('加载中...')" show-back />
+  <view
+    class="dynamic-page"
+    :style="pageBgColor ? { background: pageBgColor } : undefined"
+  >
+    <CustomNavBar :title="navTitle || pageName || t('加载中...')" show-back />
     <view v-if="loading" class="dynamic-skeleton">
       <Skeleton :loading="true" type="post-list" :count="3" />
     </view>
@@ -53,6 +56,10 @@ const loading = ref(true)
 const loadError = ref(false)
 const blocks = ref<BlockData[]>([])
 const pageName = ref('')
+// P0-4/E1: 页面级设置（schema.settings），旧数据无该字段时全部回退默认行为
+const pageSettings = ref<{ bgColor?: string; navTitle?: string }>({})
+const pageBgColor = computed(() => pageSettings.value.bgColor || '')
+const navTitle = computed(() => pageSettings.value.navTitle || '')
 const activeTabs = reactive<Record<string, number>>({})
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const postListMap = reactive<Record<string, any[]>>({})
@@ -84,6 +91,7 @@ const loadPage = async () => {
   Object.keys(postListMap).forEach(key => delete postListMap[key])
   Object.keys(countdownMap).forEach(key => delete countdownMap[key])
   Object.keys(activeTabs).forEach(key => delete activeTabs[key])
+  pageSettings.value = {}
   // 修复: 获取唯一请求 ID，用于竞态条件防护
   const currentRequestId = ++loadRequestId
   loading.value = true
@@ -100,6 +108,7 @@ const loadPage = async () => {
       return
     }
     blocks.value = parsed.schema!.blocks
+    pageSettings.value = parsed.schema!.settings ? { ...parsed.schema!.settings } : {}
 
     // MP-DYNAMIC-01修复: 将串行加载改为 Promise.all 并行加载，减少白屏时间
     const postListBlocks = blocks.value.filter(b => b.type === 'post-list')

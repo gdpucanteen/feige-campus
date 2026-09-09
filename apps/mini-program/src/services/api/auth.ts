@@ -9,6 +9,4 @@ export const authApi = {
     request<void>({ url: '/v1/auth/sms/send', method: 'POST', data: { encryptedPhone } }),
   phoneLogin: (encryptedPhone: string, code: string) =>
     request<{ accessToken?: string; refreshToken?: string }>({ url: '/v1/auth/phone-login', method: 'POST', data: { encryptedPhone, code } }),
-  refresh: (refreshToken: string) =>
-    request<{ accessToken: string }>({ url: '/v1/auth/refresh', method: 'POST', data: { refreshToken } }),
 }
