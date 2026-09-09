@@ -146,6 +146,7 @@ import {
   sellerItemActions,
   parseDeliveryNo,
   parseLowerPrice,
+  nowLocalDateTimeStr,
 } from './order-console.utils'
 
 const { t } = useI18n()
@@ -418,7 +419,8 @@ const doShip = (item: SecondhandOrderResult) => {
       try {
         await secondhandOpsApi.markDelivered(item.id, deliveryNo)
         item.deliveryNo = deliveryNo // 乐观更新: 卡片角标即时显示"已发货"
-        item.deliveredTime = item.deliveredTime || new Date().toISOString()
+        // V5-R2-F15: 乐观时间戳用本地时间（原 UTC ISO 会让刚发货的卡片时间早 8 小时）
+        item.deliveredTime = item.deliveredTime || nowLocalDateTimeStr()
         Taro.showToast({ title: t('已标记发货'), icon: 'success' })
       } catch (e) {
         Taro.showToast({ title: errText(e, '标记发货失败'), icon: 'none', duration: 2500 })

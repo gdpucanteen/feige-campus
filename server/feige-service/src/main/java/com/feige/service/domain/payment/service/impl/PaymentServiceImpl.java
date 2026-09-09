@@ -281,6 +281,11 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                 }
             }
             case "PARTY" -> {
+                // V5-R1-4修复(P2): PARTY 无业务认领列（Party 表无 orderPayNumber，V36 注释明示），
+                // 查询式幂等对并发双击不设防（两请求都查不到 PENDING 时各生成不同 orderNum、
+                // 各建一笔可支付 PENDING 单）。加 Redis SETNX 互斥（30s TTL 兜底），
+                // 事务结束后（afterCompletion）释放；拿不到锁提示已有进行中的支付。
+                acquirePartyCreateLock(bizId, userId);
                 // 功能A(组局付费真代收): 金额服务端取组局每人费用(price 语义=每人费用)，
                 // 同用户同组局已有 PENDING 支付单时复用原订单号（幂等，避免重复下单）
                 PartyPaymentQuote quote = quotePartyPayment(bizId, userId);
@@ -429,7 +434,9 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             }
         } else if ("PARTY".equals(bizType)) {
             // 功能A(组局付费真代收): 天阙主路径同样以服务端组局每人费用为准，
-            // 防止落入 default 分支后信任客户端金额（资损口子）；下方微信降级路径复用已报价 orderNum
+            // 防止落入 default 分支后信任客户端金额（资损口子）；下方微信降级路径复用已报价 orderNum。
+            // V5-R1-4修复: 与微信主路径同款 Redis SETNX 互斥，防并发双击双单
+            acquirePartyCreateLock(bizId, userId);
             PartyPaymentQuote quote = quotePartyPayment(bizId, userId);
             if (StringUtils.hasText(quote.reusableOrderNum())) {
                 orderNum = quote.reusableOrderNum();
@@ -1113,6 +1120,22 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                                     + (state == ErrandOrderState.PAID.getCode() ? "，请先取消订单后再申请退款" : "，请走取消/申诉流程"));
                 }
             }
+        } else if ("PARTY".equals(orderType)) {
+            // V5-R1-1修复(P1): 组局付费真代收 — 用户自助退款通道防"白嫖席位"。
+            // 已占名额（PartyJoin state≠0，即已加入该组局）的付款人一律拒绝用户通道原路退款：
+            // 否则可"支付→回调占名额→全额原路退款→席位保留"，组织者一分收不到而名额被占；
+            // 已扣款的退出/退款诉求走组织者协商或管理端人工通道（与本用户通道区分）。
+            // 未占名额（支付成功但回调履约前/履约被拒的竞态）允许退 — 钱款尚未换取权益。
+            // 注意: 系统主动通道（fulfillBusinessOrder 满员自动退款）能走到这里时用户必然未加入，
+            // 不受本校验约束。partyService 缺失(仅手工 new 的单测场景)时放行，保持原行为。
+            String partyId = record.getRelatedId();
+            if (StringUtils.hasText(partyId) && partyService != null
+                    && partyService.hasJoined(partyId, record.getUserId())) {
+                log.warn("组局支付退款被业务状态校验拒绝(已加入组局, 席位已占): orderNum={}, partyId={}, userId={}",
+                        record.getOrderNum(), partyId, record.getUserId());
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                        "已加入组局，如需退出请联系组织者或发起退款申诉");
+            }
         }
     }
 
@@ -1562,10 +1585,12 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
 
     /**
      * 功能A(组局付费真代收) — PARTY 下单报价（金额服务端为准）:
-     * 校验组局存在/进行中/每人费用(price)>0/未满员/非发起人本人/未重复支付；
+     * 校验组局存在/进行中/在线收费(payType 为在线收费且 price>0)/未满员/非发起人本人/未重复支付；
      * 幂等: 同用户同组局已有 PENDING 支付单时返回原订单号供复用（Party 表无 orderPayNumber
      * 认领列，以 PayRecord(userId, orderType='PARTY', relatedId=partyId) 查询为准），
      * 已有 PAID 记录则拒绝重复支付（引导直接 join，joinParty 侧有 hasPaidRecord 校验放行）。
+     * V5-R1-6修复(P2): 仅"在线收费"组局可走在线支付 — 存量 price>0 旧数据（旧文案"AA制"/"到店AA"
+     * 等，price 原语义为展示性费用）按线下结算处理，直接拒绝建支付单防止误收款。
      */
     private PartyPaymentQuote quotePartyPayment(String bizId, String userId) {
         if (!StringUtils.hasText(bizId)) {
@@ -1578,7 +1603,7 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         if (party.getStatus() == null || party.getStatus() != 1) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "组局状态不允许支付（已关闭或已结束）");
         }
-        if (party.getPrice() == null || party.getPrice().compareTo(BigDecimal.ZERO) <= 0) {
+        if (!party.isOnlinePaid()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该组局无需在线支付（非付费组局）");
         }
         // 满员预检: 付款后回调无法占名额，直接在支付前拒绝（最终以 joinParty 的 CAS 为准）
@@ -1617,6 +1642,86 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
 
     /** PARTY 下单报价: 服务端每人费用 + 可复用的待支付订单号（无则为 null） */
     private record PartyPaymentQuote(BigDecimal perPersonAmount, String reusableOrderNum) {}
+
+    /**
+     * V5-R1-4修复(P2): PARTY 下单并发互斥锁。
+     * Party 表无 orderPayNumber 认领列，SECONDHAND/ERRAND 同款 CAS 认领不可用，查询式幂等对
+     * 并发双击不设防（两请求都查不到 PENDING → 各建一笔可支付 PENDING 单 → 二次支付成
+     * "已付款无席位"且此前无自动退款）。Redis SETNX（key=pay:create:PARTY:{partyId}:{userId}，
+     * 30s TTL 兜底进程崩溃残留），事务结束后（commit/rollback 均触发 afterCompletion）释放，
+     * 正常"取消支付后立即重试"不受 30s 窗口影响。Redis 异常时降级放行（可用性优先，
+     * 查询式幂等 quotePartyPayment 仍兜底单线程重复下单）。
+     */
+    private void acquirePartyCreateLock(String partyId, String userId) {
+        if (!StringUtils.hasText(partyId)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "组局ID不能为空");
+        }
+        String lockKey = "pay:create:PARTY:" + partyId + ":" + userId;
+        try {
+            Boolean absent = stringRedisTemplate.opsForValue().setIfAbsent(lockKey, "1", Duration.ofSeconds(30));
+            if (Boolean.FALSE.equals(absent)) {
+                log.warn("组局支付下单并发互斥命中(存在进行中的下单请求): key={}", lockKey);
+                throw new BusinessException(ErrorCode.CONFLICT, "已存在进行中的支付");
+            }
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        try {
+                            stringRedisTemplate.delete(lockKey);
+                        } catch (Exception e) {
+                            log.warn("组局支付下单锁释放失败(30s TTL 兜底过期): key={}", lockKey);
+                        }
+                    }
+                });
+            }
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception redisEx) {
+            log.warn("组局支付下单锁获取异常(Redis不可用?), 降级放行: key={}, err={}", lockKey, redisEx.getMessage());
+        }
+    }
+
+    /**
+     * V5-R1-3配套: 组局履约被永久拒绝（满员/已关闭）后的自动原路退款 — 系统主动通道，
+     * 调用既有 2 参用户通道 refundWithOrderNum（此时用户未加入，"已加入拒退"校验天然通过；
+     * PARTY 无钱包入账，recoverCreditedFundsForRefund 走 default 无需回收）。
+     * 退款未受理/异常时落 PARTY_REFUND_MANUAL 补偿记录（findPending 重放范围外的人工类型，
+     * 保证运营台账可见，杜绝"仅一行 warn 无台账"的漏退客诉）。
+     */
+    private void autoRefundPartyPayment(String orderNum, PayRecord record, String partyId) {
+        if (record.getAmount() == null || record.getAmount().signum() <= 0) {
+            log.error("组局自动退款中止(支付单金额缺失, 需人工介入): orderNum={}, partyId={}", orderNum, partyId);
+            recordPartyRefundCompensation(orderNum, record, partyId, "支付单金额缺失，无法自动退款");
+            return;
+        }
+        try {
+            int result = refundWithOrderNum(record.getAmount(), orderNum);
+            if (result == 1) {
+                log.info("组局履约失败自动退款已受理: orderNum={}, partyId={}, amount={}",
+                        orderNum, partyId, record.getAmount());
+            } else if (result != 2) {
+                // 0=额度CAS失败/渠道未受理 — 落台账防漏退；2=已全额退过，幂等无需再退
+                recordPartyRefundCompensation(orderNum, record, partyId,
+                        "自动退款未受理(refundWithOrderNum 返回 " + result + ")");
+            }
+        } catch (Exception refundEx) {
+            log.error("组局自动退款异常, 落补偿表(需人工介入): orderNum={}, partyId={}, err={}",
+                    orderNum, partyId, refundEx.getMessage(), refundEx);
+            recordPartyRefundCompensation(orderNum, record, partyId, "自动退款异常: " + refundEx.getMessage());
+        }
+    }
+
+    /** 组局退款人工台账记录（构造失败仅告警，不抛出 — 避免掩盖主流程异常路径） */
+    private void recordPartyRefundCompensation(String orderNum, PayRecord record, String partyId, String reason) {
+        try {
+            paymentCompensationService.recordCompensation(orderNum, record.getUserId(), record.getAmount(),
+                    "PARTY_REFUND_MANUAL", partyId, "组局履约失败退款未完成(需人工核对是否原路退回): " + reason);
+        } catch (Exception compEx) {
+            log.error("组局退款补偿记录失败(需人工介入): orderNum={}, partyId={}, err={}",
+                    orderNum, partyId, compEx.getMessage(), compEx);
+        }
+    }
 
     private String inferOrderType(String orderNum) {
         if (orderNum == null) return "ORDER";
@@ -1657,8 +1762,8 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                 case "PARTY" -> {
                     // 功能A(组局付费真代收): 支付成功回调 → 真正占名额加入组局（先支付后占位，与 SIGNUP 对称）。
                     // joinParty 内部校验 PAID 记录(同事务可见本回调刚写入的 PAID) + CAS 容量 + uk_party_user 唯一键兜底:
-                    //   - 回调/MQ 重投: 用户已加入 → joinParty 抛业务异常（幂等命中，吞掉不重试）
-                    //   - 满员/已关闭等永久性业务拒绝: 仅告警不重试（避免 MQ 无效重投），按人工退款 SOP 核对
+                    //   - 回调/MQ 重投: 用户已加入 → joinParty 抛业务异常（幂等命中，吞掉不重试、不退款）
+                    //   - 满员/已关闭等永久性业务拒绝: 自动原路退款（V5-R1-3修复），失败落补偿表兜底
                     //   - 其余异常上抛 → 复用下方通用 catch 的 MQ FULFILL_RETRY 重试管线
                     String partyId = record.getRelatedId();
                     if (!StringUtils.hasText(partyId)) {
@@ -1671,8 +1776,28 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                         log.info("组局支付履约成功(占名额): orderNum={}, partyId={}, userId={}",
                                 orderNum, partyId, record.getUserId());
                     } catch (BusinessException e) {
-                        log.warn("组局支付履约被业务拒绝(不重试, 需人工核对是否退款): orderNum={}, partyId={}, userId={}, reason={}",
+                        // V5-R1-3修复(P2): 满员/已关闭等永久拒绝不再仅 log.warn — 付款人已扣款必须可回，
+                        // 自动按用户通道原路退款（refundWithOrderNum 2参重载；退款本校验"已加入拒退"在
+                        // 此场景天然通过——能被拒绝履约说明未占名额）。先做幂等甄别: "已加入"属回调重投命中，
+                        // 若退款则成"席位+退款双得"白嫖，必须保留原吞掉语义。
+                        boolean alreadyJoined = false;
+                        try {
+                            alreadyJoined = partyService.hasJoined(partyId, record.getUserId());
+                        } catch (Exception idemEx) {
+                            log.warn("组局履约幂等甄别失败，保守走人工台账不自动退款: orderNum={}, err={}",
+                                    orderNum, idemEx.getMessage());
+                            recordPartyRefundCompensation(orderNum, record, partyId,
+                                    "履约被拒绝且幂等甄别异常，未自动退款(需人工核对): " + e.getMessage());
+                            return;
+                        }
+                        if (alreadyJoined) {
+                            log.info("组局支付履约幂等命中(用户已加入, 不退款不重试): orderNum={}, partyId={}, userId={}",
+                                    orderNum, partyId, record.getUserId());
+                            return;
+                        }
+                        log.warn("组局支付履约被业务拒绝(满员/已关闭等永久拒绝), 自动原路退款: orderNum={}, partyId={}, userId={}, reason={}",
                                 orderNum, partyId, record.getUserId(), e.getMessage());
+                        autoRefundPartyPayment(orderNum, record, partyId);
                     }
                 }
                 case "VIP" -> log.info("VIP支付履约: orderNum={}", orderNum);

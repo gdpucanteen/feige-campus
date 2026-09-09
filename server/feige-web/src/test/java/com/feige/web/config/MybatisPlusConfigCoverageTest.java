@@ -81,6 +81,20 @@ class MybatisPlusConfigCoverageTest {
         // bbs_ai_chat_session 在 SSE/异步落库线程中无请求上下文会被误注入 school_id=0
         assertTrue(handler.ignoreTable("bbs_ai_chat_session"));
         assertTrue(handler.ignoreTable("bbs_ai_chat_message"));
+        // V5-R1-5修复(P2): V32~V34 新表无 school_id 列且行级安全由归属过滤保证，
+        // 必须忽略租户拦截 — 否则全部 SQL 注入不存在的 school_id 列必然运行期报错
+        assertTrue(handler.ignoreTable("bbs_signupinfo"),
+                "bbs_signupinfo(V32 建表, camelCase 列无 school_id) 必须忽略租户拦截");
+        assertTrue(handler.ignoreTable("bbs_secondhand_favorite"),
+                "bbs_secondhand_favorite(V34 建表, 无 school_id 列) 必须忽略租户拦截");
+        assertTrue(handler.ignoreTable("bbs_secondhand_view_history"),
+                "bbs_secondhand_view_history(V34 建表, 无 school_id 列) 必须忽略租户拦截");
+        // 反向断言: 有 school_id 列的表必须保持租户过滤（防止误加进忽略清单）
+        assertFalse(handler.ignoreTable("bbs_party_join"));
+        assertFalse(handler.ignoreTable("bbs_clock_in_activity"));
+        assertFalse(handler.ignoreTable("bbs_clock_in_record"));
+        assertFalse(handler.ignoreTable("bbs_reward"));
+        assertFalse(handler.ignoreTable("bbs_userplate"));
     }
 
     @Test

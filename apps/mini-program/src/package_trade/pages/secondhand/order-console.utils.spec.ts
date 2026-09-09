@@ -13,6 +13,7 @@ import {
   deriveSellerSoldState,
   elapsedDays,
   itemStateBadge,
+  nowLocalDateTimeStr,
   orderTimeline,
   parseDeliveryNo,
   parseLowerPrice,
@@ -221,5 +222,24 @@ describe('itemStateBadge（收藏/历史商品角标）', () => {
     expect(itemStateBadge(2)).toEqual({ text: '已售出', tone: 'muted' })
     expect(itemStateBadge(3)).toEqual({ text: '已下架', tone: 'muted' })
     expect(itemStateBadge(undefined)).toEqual({ text: '未知', tone: 'muted' })
+  })
+})
+
+describe('nowLocalDateTimeStr（V5-R2-F15 乐观时间戳本地化）', () => {
+  it('输出后端 LocalDateTime 同款格式（yyyy-MM-ddTHH:mm），无 UTC 偏移', () => {
+    const d = new Date(2026, 8, 10, 14, 30, 22) // 本地 2026-09-10 14:30:22
+    expect(nowLocalDateTimeStr(d)).toBe('2026-09-10T14:30')
+  })
+
+  it('月/日/时/分补零', () => {
+    const d = new Date(2026, 0, 5, 3, 7)
+    expect(nowLocalDateTimeStr(d)).toBe('2026-01-05T03:07')
+  })
+
+  it('默认参数取当前时间且可被页内 formatShortTime 直接消费', () => {
+    const s = nowLocalDateTimeStr()
+    expect(s).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/)
+    // 页内展示口径: replace('T',' ').substring(0,16) 不再损失信息
+    expect(s.replace('T', ' ').substring(0, 16)).toHaveLength(16)
   })
 })

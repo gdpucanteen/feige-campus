@@ -11,7 +11,7 @@
       <view class="verify-page__activity">
         <text class="verify-page__activity-title">{{ activityTitle || t('活动签到核销') }}</text>
         <text class="verify-page__activity-count">
-          {{ t('已核销') }} <text class="verify-page__activity-count-num">{{ checkedInCount }}</text> {{ t('人') }}
+          {{ t('已核销') }} <text class="verify-page__activity-count-num">{{ checkedInCount ?? 0 }}</text> {{ t('人') }}
         </text>
       </view>
 
@@ -23,6 +23,7 @@
           class="verify-page__code-input"
           type="number"
           maxlength="6"
+          :focus="codeFocus"
           :placeholder="t('6 位签到码')"
         />
         <button
@@ -54,7 +55,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, nextTick } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { activityApi, type ActivityVerifyResult } from '@/services/api'
@@ -67,6 +68,8 @@ const activityId = ref('')
 const activityTitle = ref('')
 const code = ref('')
 const checkedInCount = ref<number | null>(null)
+// V5-R2-F7: 输入框焦点控制 — 核销成功清空后重新聚焦，连续核销免再点输入框
+const codeFocus = ref(false)
 const lastResult = ref<ActivityVerifyResult | null>(null)
 const lastError = ref('')
 
@@ -99,6 +102,9 @@ const handleVerify = async () => {
     checkedInCount.value = res?.checkedInCount ?? checkedInCount.value
     Taro.showToast({ title: t('核销成功'), icon: 'success' })
     code.value = '' // 清空便于连续核销下一位
+    // V5-R2-F7: 重新聚焦输入框（false→true 翻转触发 focus 属性生效）
+    codeFocus.value = false
+    nextTick(() => { codeFocus.value = true })
   } catch (e: unknown) {
     lastResult.value = null
     lastError.value = (e as Error)?.message || t('核销失败')

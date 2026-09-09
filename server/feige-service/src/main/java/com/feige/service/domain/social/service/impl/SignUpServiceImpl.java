@@ -171,24 +171,22 @@ public class SignUpServiceImpl extends ServiceImpl<SignUpActivityMapper, SignUpA
         if (info == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "未找到有效报名记录或已签到");
         }
-        // 防用户自签: 报名记录已签发核销码的活动必须凭码签到；
-        // 存量无码记录(verifyCode为NULL)保持原直接签到行为（未懒生成前不受影响）
-        boolean verifyRequired = StringUtils.hasText(info.getVerifyCode());
-        if (verifyRequired) {
-            if (!StringUtils.hasText(verifyCode)) {
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR,
-                        "本活动需组织者核验签到，请向组织者出示您的签到码");
-            }
-            if (!info.getVerifyCode().equals(verifyCode.trim())) {
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "签到码不正确");
-            }
+        // V5-R1-2修复(P1) 防自签彻底化: 报名记录已签发核销码的活动直接禁用 /check-in 自签分支
+        // （含原"本人持本人码"比对路径 — 核销码对本人完全可见(/my-signup 回传)，比对自己的码
+        // 等于没防，用户报名后可立即凭码提前自签）。权威核销仅组织者 /verify 一条路；
+        // 存量无码记录（verifyCode 为 NULL 且未触发懒生成）保持原直接签到行为不受影响。
+        if (StringUtils.hasText(info.getVerifyCode())) {
+            log.info("已签发核销码的活动拒绝 /check-in 自签(须组织者核销): activityId={}, userId={}", activityId, userId);
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "本活动需组织者核验签到，请向组织者出示您的签到码");
         }
         // S13修复: 原子条件UPDATE，防竞态重复签到（回写 checked_in_time）
         int affected = signUpInfoMapper.atomicCheckIn(activityId, userId);
         if (affected == 0) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "未找到有效报名记录或已签到");
         }
-        log.info("用户签到成功: activityId={}, userId={}, verifyRequired={}", activityId, userId, verifyRequired);
+        // V5-R1-2: 能走到这里的只剩存量无码记录的自助签到（有码记录已在上方被拒绝）
+        log.info("用户自助签到成功(存量无码记录): activityId={}, userId={}", activityId, userId);
     }
 
     @Override

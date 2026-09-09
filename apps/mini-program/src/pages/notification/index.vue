@@ -20,8 +20,11 @@
 
     <!-- 骨架屏 -->
     <view v-if="loading" class="notification-page__skeleton">
-      <Skeleton :loading="true" type="default" :count="6" />
+      <Skeleton :loading="true" type="user-list" :count="6" />
     </view>
+
+    <!-- P1-15: 错误态（加载失败，可重试） -->
+    <ErrorState v-else-if="loadError" :text="t('通知加载失败')" :hint="t('请检查网络连接后重试')" :retry-text="t('重新加载')" @retry="handleRetry" />
 
     <!-- 通知列表 -->
     <scroll-view v-else-if="displayList.length > 0" scroll-y class="notification-page__scroll" @scrolltolower="loadMore">
@@ -45,10 +48,7 @@
     </scroll-view>
 
     <!-- 空状态 -->
-    <view v-else class="notification-page__empty">
-      <text style="font-size: 80rpx">🔔</text>
-      <text class="notification-page__empty-text">{{ t('暂无通知') }}</text>
-    </view>
+    <EmptyState v-else type="notification" :text="t('暂无通知')" hint="有新的点赞、评论或关注时会在这里提醒你" />
   </view>
 </template>
 
@@ -57,6 +57,8 @@ import { ref, computed } from 'vue'
 import Taro, { useLoad, usePullDownRefresh } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import Skeleton from '@/components/Skeleton.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import ErrorState from '@/components/ErrorState.vue'
 import { remindApi } from '@/services/api'
 import { resolveRemindRoute } from '@/utils/remind-route'
 import { useI18n } from 'vue-i18n'
@@ -75,6 +77,8 @@ interface RemindItem {
 }
 
 const loading = ref(true)
+// P1-15: 首屏加载失败态（内联 ErrorState + 重试，替代纯 toast）
+const loadError = ref(false)
 const reminds = ref<RemindItem[]>([])
 const page = ref(1)
 const hasMore = ref(true)
@@ -132,7 +136,7 @@ let loadRequestId = 0
 
 const loadData = async (pageNum = 1) => {
   const currentRequestId = ++loadRequestId
-  if (pageNum === 1) loading.value = true
+  if (pageNum === 1) { loading.value = true; loadError.value = false }
   try {
     // P1-4: 按类型走服务端过滤接口，全部Tab用分页接口
     const res = (activeTab.value === -1
@@ -147,12 +151,19 @@ const loadData = async (pageNum = 1) => {
       try { unreadCount.value = await remindApi.unread() } catch { /* ignore */ }
     }
   } catch {
-    if (currentRequestId === loadRequestId) Taro.showToast({ title: t('加载失败'), icon: 'none' })
+    if (currentRequestId === loadRequestId) {
+      // P1-15: 首屏失败 → 内联错误态；加载更多失败 → toast
+      if (pageNum === 1) loadError.value = true
+      else Taro.showToast({ title: t('加载失败'), icon: 'none' })
+    }
   } finally {
     if (currentRequestId === loadRequestId) loading.value = false
     Taro.stopPullDownRefresh()
   }
 }
+
+// P1-15: 错误态重试
+const handleRetry = () => { loadData(1) }
 
 useLoad(() => { loadData(1) })
 usePullDownRefresh(() => { loadData(1) })
@@ -196,38 +207,24 @@ const markAllRead = async () => {
 </script>
 
 <style lang="scss">
+/* 颜色全部走 app.scss theme token：prefers-color-scheme 与 .theme-dark 双通道自动适配 */
 .notification-page {
-  min-height: 100vh; background: #f5f5f5;
-  &__tabs { display: flex; padding: 16rpx 24rpx; gap: 24rpx; background: #fff; position: relative; border-bottom: 1rpx solid #f0f0f0; }
-  &__tab { font-size: 28rpx; color: #999; padding: 8rpx 0; position: relative; }
-  &__tab--active { color: #4f46e5; font-weight: 600; &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 40rpx; height: 4rpx; background: #4f46e5; border-radius: 2rpx; } }
-  &__unread-badge { position: absolute; right: 24rpx; top: 50%; transform: translateY(-50%); background: #ff4d4f; color: #fff; font-size: 20rpx; min-width: 32rpx; height: 32rpx; border-radius: 16rpx; display: flex; align-items: center; justify-content: center; padding: 0 8rpx; }
-  &__action-bar { display: flex; justify-content: flex-end; padding: 12rpx 24rpx; background: #fff; }
-  &__read-all { font-size: 24rpx; color: #4f46e5; }
+  min-height: 100vh; background: var(--bg-primary);
+  &__tabs { display: flex; padding: 16rpx 24rpx; gap: 24rpx; background: var(--bg-card); position: relative; border-bottom: 1rpx solid var(--border-light); }
+  &__tab { font-size: 28rpx; color: var(--text-tertiary); padding: 8rpx 0; position: relative; }
+  &__tab--active { color: var(--accent); font-weight: 600; &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 40rpx; height: 4rpx; background: var(--accent); border-radius: 2rpx; } }
+  &__unread-badge { position: absolute; right: 24rpx; top: 50%; transform: translateY(-50%); background: var(--danger); color: var(--accent-contrast); font-size: 20rpx; min-width: 32rpx; height: 32rpx; border-radius: 16rpx; display: flex; align-items: center; justify-content: center; padding: 0 8rpx; }
+  &__action-bar { display: flex; justify-content: flex-end; padding: 12rpx 24rpx; background: var(--bg-card); }
+  &__read-all { font-size: 24rpx; color: var(--accent); }
   &__scroll { height: calc(100vh - 200rpx); }
   &__skeleton { padding: 16rpx; }
-  &__item { display: flex; align-items: center; background: #fff; padding: 24rpx; margin: 0 16rpx 12rpx; border-radius: 12rpx; position: relative; }
-  &__item--unread { background: #f8f8ff; border-left: 6rpx solid #4f46e5; }
-  &__item-icon { width: 72rpx; height: 72rpx; border-radius: 50%; background: #f5f5f5; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  &__item { display: flex; align-items: center; background: var(--bg-card); padding: 24rpx; margin: 0 16rpx 12rpx; border-radius: var(--radius-md); position: relative; }
+  &__item--unread { background: var(--accent-bg); border-left: 6rpx solid var(--accent); }
+  &__item-icon { width: 72rpx; height: 72rpx; border-radius: 50%; background: var(--bg-hover); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
   &__item-body { flex: 1; margin-left: 16rpx; display: flex; flex-direction: column; gap: 4rpx; }
-  &__item-text { font-size: 28rpx; color: #333; }
-  &__item-time { font-size: 22rpx; color: #ccc; }
-  &__item-dot { width: 16rpx; height: 16rpx; border-radius: 50%; background: #ff4d4f; }
-  &__loading, &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: #ccc; }
-  &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; }
-  &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
-}
-
-@media (prefers-color-scheme: dark) {
-  .notification-page {
-    background: #121212;
-    &__tabs { background: #1e1e1e; border-bottom-color: #333; }
-    &__tab { color: #666; }
-    &__action-bar { background: #1e1e1e; }
-    &__item { background: #1e1e1e; }
-    &__item--unread { background: #1a1a2e; }
-    &__item-icon { background: #2a2a2a; }
-    &__item-text { color: #ccc; }
-  }
+  &__item-text { font-size: 28rpx; color: var(--text-primary); }
+  &__item-time { font-size: 22rpx; color: var(--text-disabled); }
+  &__item-dot { width: 16rpx; height: 16rpx; border-radius: 50%; background: var(--danger); }
+  &__loading, &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: var(--text-disabled); }
 }
 </style>

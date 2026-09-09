@@ -5,6 +5,9 @@ import {
   PAY_STATE_PAID,
   buildPaymentDescription,
   formatYuan,
+  isOnlineChargePayType,
+  isOnlinePaidParty,
+  isOrderAlreadyPaidError,
   isPaidState,
   isRefundState,
   parsePerPersonFee,
@@ -68,5 +71,59 @@ describe('buildPaymentDescription（支付描述）', () => {
   it('超长标题截断到 40 字', () => {
     const long = '好'.repeat(50)
     expect(buildPaymentDescription(long, '组局')).toBe('好'.repeat(40))
+  })
+})
+
+describe('isOnlineChargePayType / isOnlinePaidParty（V5-R1-6 存量兼容）', () => {
+  it("新发布页写入 '在线收费' 判定为在线收费", () => {
+    expect(isOnlineChargePayType('在线收费')).toBe(true)
+    expect(isOnlineChargePayType('ONLINE')).toBe(true)
+  })
+
+  it('存量旧文案（AA制/到店AA/发起人请客）与空值均视为线下结算', () => {
+    expect(isOnlineChargePayType('AA制')).toBe(false)
+    expect(isOnlineChargePayType('到店AA')).toBe(false)
+    expect(isOnlineChargePayType('发起人请客')).toBe(false)
+    expect(isOnlineChargePayType('')).toBe(false)
+    expect(isOnlineChargePayType(null)).toBe(false)
+    expect(isOnlineChargePayType(undefined)).toBe(false)
+  })
+
+  it('在线收费组局 = 支付方式在线收费 且 price>0', () => {
+    expect(isOnlinePaidParty('在线收费', 20)).toBe(true)
+    expect(isOnlinePaidParty('ONLINE', '0.01')).toBe(true)
+  })
+
+  it('存量 price>0 但 payType 为旧文案/空 → 不视为在线收费（join 不拦截）', () => {
+    expect(isOnlinePaidParty('AA制', 50)).toBe(false)
+    expect(isOnlinePaidParty('到店AA', 30)).toBe(false)
+    expect(isOnlinePaidParty(undefined, 50)).toBe(false)
+  })
+
+  it('在线收费但 price<=0/缺省 → 不需在线支付', () => {
+    expect(isOnlinePaidParty('在线收费', 0)).toBe(false)
+    expect(isOnlinePaidParty('在线收费', -1)).toBe(false)
+    expect(isOnlinePaidParty('在线收费', null)).toBe(false)
+  })
+})
+
+describe('isOrderAlreadyPaidError（V5-R2-F1 已支付死循环修复）', () => {
+  it('后端错误码 40002(ORDER_ALREADY_PAID) 命中', () => {
+    expect(isOrderAlreadyPaidError({ code: 40002, message: '已支付过该组局报名费，请直接加入' })).toBe(true)
+    expect(isOrderAlreadyPaidError({ code: '40002', message: '' })).toBe(true)
+  })
+
+  it('无错误码时按文案兜底识别', () => {
+    expect(isOrderAlreadyPaidError({ message: '订单已支付，请勿重复支付' })).toBe(true)
+    expect(isOrderAlreadyPaidError({ message: '已支付过该组局报名费，请直接加入' })).toBe(true)
+  })
+
+  it('非已支付类错误不命中', () => {
+    expect(isOrderAlreadyPaidError({ code: 500, message: '组局人数已满' })).toBe(false)
+    expect(isOrderAlreadyPaidError({ message: '该组局为付费组局，请先完成支付后再加入' })).toBe(false)
+    expect(isOrderAlreadyPaidError(new Error('网络错误'))).toBe(false)
+    expect(isOrderAlreadyPaidError(null)).toBe(false)
+    expect(isOrderAlreadyPaidError(undefined)).toBe(false)
+    expect(isOrderAlreadyPaidError('字符串错误')).toBe(false)
   })
 })

@@ -1,5 +1,5 @@
 <template>
-  <!-- 骨架屏组件 — 用于数据加载前的占位 -->
+  <!-- 骨架屏组件 — 用于数据加载前的占位（颜色走 app.scss token，暗色自动适配） -->
   <view v-if="loading" class="skeleton">
     <!-- 帖子列表骨架 -->
     <view v-if="type === 'post-list'" class="skeleton__list">
@@ -17,6 +17,16 @@
         </view>
       </view>
     </view>
+    <!-- 用户/通知列表骨架（头像 + 两行文本，适配粉丝/关注/私信/通知列表） -->
+    <view v-else-if="type === 'user-list'" class="skeleton__list">
+      <view v-for="i in count" :key="i" class="skeleton__user-card">
+        <view class="skeleton__line skeleton__line--avatar" />
+        <view class="skeleton__user-body">
+          <view class="skeleton__line skeleton__line--name" />
+          <view class="skeleton__line skeleton__line--intro" />
+        </view>
+      </view>
+    </view>
     <!-- 通用骨架 -->
     <view v-else class="skeleton__default">
       <view v-for="i in count" :key="i" class="skeleton__line" :style="{ width: widths[i % widths.length] }" />
@@ -27,7 +37,7 @@
 <script setup lang="ts">
 withDefaults(defineProps<{
   loading?: boolean
-  type?: 'post-list' | 'default'
+  type?: 'post-list' | 'user-list' | 'default'
   count?: number
 }>(), {
   loading: true,
@@ -45,17 +55,24 @@ const widths = ['100%', '80%', '60%', '90%', '50%']
 
   &__post-card {
     display: flex; gap: 16rpx; padding: 20rpx;
-    background: #fff; border-radius: 16rpx;
-    box-shadow: 0 2rpx 12rpx rgba(0,0,0,0.04);
+    background: var(--bg-card); border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
   }
 
   &__post-body { flex: 1; display: flex; flex-direction: column; gap: 12rpx; }
 
   &__post-footer { display: flex; gap: 16rpx; margin-top: 8rpx; }
 
+  &__user-card {
+    display: flex; align-items: center; gap: 20rpx; padding: 24rpx 20rpx;
+    background: var(--bg-card); border-radius: var(--radius-lg);
+  }
+
+  &__user-body { flex: 1; display: flex; flex-direction: column; gap: 12rpx; }
+
   &__line {
-    height: 24rpx; border-radius: 8rpx;
-    background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%);
+    height: 24rpx; border-radius: var(--radius-sm);
+    background: linear-gradient(90deg, var(--border-light) 25%, var(--border-color) 50%, var(--border-light) 75%);
     background-size: 200% 100%;
     animation: skeleton-shimmer 1.5s infinite;
   }
@@ -63,7 +80,9 @@ const widths = ['100%', '80%', '60%', '90%', '50%']
   &__line--avatar { width: 72rpx; height: 72rpx; border-radius: 50%; flex-shrink: 0; }
   &__line--title { width: 60%; height: 32rpx; }
   &__line--content { width: 100%; }
-  &__line--tag { width: 80rpx; height: 32rpx; border-radius: 16rpx; }
+  &__line--tag { width: 80rpx; height: 32rpx; border-radius: var(--radius-full); }
+  &__line--name { width: 40%; height: 28rpx; }
+  &__line--intro { width: 75%; height: 22rpx; }
 
   &__default { display: flex; flex-direction: column; gap: 16rpx; padding: 20rpx; }
 }

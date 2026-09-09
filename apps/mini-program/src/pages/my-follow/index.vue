@@ -7,11 +7,11 @@
       <input v-model="searchKey" class="my-follow__search-input" :placeholder="t('搜索关注的人...')" />
     </view>
     <!-- 骨架屏 -->
-    <Skeleton v-if="loading" type="default" :count="6" :loading="true" />
+    <Skeleton v-if="loading" type="user-list" :count="6" :loading="true" />
+    <!-- P1-15: 错误态（加载失败，可重试） -->
+    <ErrorState v-else-if="loadError" :text="t('关注列表加载失败')" :hint="t('请检查网络连接后重试')" :retry-text="t('重新加载')" @retry="handleRetry" />
     <!-- 空状态 -->
-    <view v-else-if="followList.length === 0" class="my-follow__empty">
-      <text>{{ t('暂无关注') }}</text>
-    </view>
+    <EmptyState v-else-if="followList.length === 0" type="follow" :text="t('还没有关注任何人')" :hint="t('去帖子广场看看感兴趣的同学吧')" />
     <!-- 关注列表 -->
     <view v-else class="my-follow__list">
       <view
@@ -56,6 +56,8 @@ import { ref, computed } from 'vue'
 import Taro, { useLoad, useReachBottom } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import Skeleton from '@/components/Skeleton.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import ErrorState from '@/components/ErrorState.vue'
 import { userApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
@@ -72,6 +74,8 @@ interface FollowItem {
 
 const followList = ref<FollowItem[]>([])
 const loading = ref(true)
+// P1-15: 首屏加载失败态（内联 ErrorState + 重试，替代纯 toast）
+const loadError = ref(false)
 const page = ref(1)
 const hasMore = ref(true)
 const searchKey = ref('')
@@ -102,7 +106,7 @@ useReachBottom(() => {
 const loadMoreLoading = ref(false)
 
 const loadData = async (isLoadMore = false) => {
-  if (!isLoadMore) { page.value = 1; loading.value = true } else { loadMoreLoading.value = true }
+  if (!isLoadMore) { page.value = 1; loading.value = true; loadError.value = false } else { loadMoreLoading.value = true }
   try {
     const res = await userApi.getFollowing(auth.user?.id || '', page.value, 20)
     const records = (res?.list || []) as FollowItem[]
@@ -115,13 +119,16 @@ const loadData = async (isLoadMore = false) => {
   } catch {
     // BUG-23修复: 加载更多失败时回退页码
     if (isLoadMore && page.value > 1) page.value--
-    if (!isLoadMore) followList.value = []
-    Taro.showToast({ title: t('加载失败'), icon: 'none' })
+    if (!isLoadMore) { followList.value = []; loadError.value = true }
+    else Taro.showToast({ title: t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
     loadMoreLoading.value = false
   }
 }
+
+// P1-15: 错误态重试
+const handleRetry = () => { loadData() }
 
 const handleUnfollow = (item: FollowItem) => {
   Taro.showModal({
@@ -146,23 +153,24 @@ const goUserHome = (userId: string) => {
 </script>
 
 <style lang="scss">
+/* 颜色全部走 app.scss theme token：prefers-color-scheme 与 .theme-dark 双通道自动适配 */
 .my-follow {
-  min-height: 100vh; background: #f5f5f5;
+  min-height: 100vh; background: var(--bg-primary);
 
   &__list { padding: 16rpx 24rpx; }
 
   /* AL1: 搜索栏 */
-  &__search { display: flex; align-items: center; gap: 8rpx; margin: 16rpx 24rpx; height: 64rpx; background: #fff; border-radius: 32rpx; padding: 0 24rpx; }
+  &__search { display: flex; align-items: center; gap: 8rpx; margin: 16rpx 24rpx; height: 64rpx; background: var(--bg-card); border-radius: var(--radius-full); padding: 0 24rpx; }
   &__search-icon { font-size: 28rpx; }
-  &__search-input { flex: 1; font-size: 26rpx; }
+  &__search-input { flex: 1; font-size: 26rpx; color: var(--text-primary); }
 
   /* AL1: 互关标记 */
   &__name-row { display: flex; align-items: center; gap: 8rpx; }
-  &__mutual { font-size: 18rpx; color: #4f46e5; background: #eef2ff; padding: 2rpx 8rpx; border-radius: 4rpx; }
+  &__mutual { font-size: 18rpx; color: var(--accent); background: var(--accent-bg); padding: 2rpx 8rpx; border-radius: var(--radius-xs); }
 
   &__item {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 24rpx; background: #fff; border-radius: 16rpx; margin-bottom: 12rpx;
+    padding: 24rpx; background: var(--bg-card); border-radius: var(--radius-lg); margin-bottom: 12rpx;
   }
 
   &__user { display: flex; align-items: center; flex: 1; min-width: 0; }
@@ -170,36 +178,22 @@ const goUserHome = (userId: string) => {
   &__avatar {
     width: 80rpx; height: 80rpx; border-radius: 50%; flex-shrink: 0;
     &--placeholder {
-      background: #4f46e5; color: #fff;
+      background: var(--accent); color: var(--accent-contrast);
       display: flex; align-items: center; justify-content: center;
       font-size: 32rpx;
     }
   }
 
   &__info { flex: 1; margin-left: 20rpx; display: flex; flex-direction: column; gap: 8rpx; min-width: 0; }
-  &__name { font-size: 30rpx; font-weight: 500; color: #333; }
-  &__intro { font-size: 24rpx; color: #999; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__name { font-size: 30rpx; font-weight: 500; color: var(--text-primary); }
+  &__intro { font-size: 24rpx; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   &__btn {
-    font-size: 24rpx; padding: 12rpx 24rpx; border-radius: 24rpx;
-    background: #f5f5f5; color: #666; border: none; line-height: 1.5;
+    font-size: 24rpx; padding: 12rpx 24rpx; border-radius: var(--radius-full);
+    background: var(--bg-hover); color: var(--text-secondary); border: none; line-height: 1.5;
     flex-shrink: 0; margin-left: 16rpx;
   }
 
-  &__empty {
-    display: flex; justify-content: center; align-items: center;
-    height: 50vh; color: #999; font-size: 28rpx;
-  }
-
-  &__nomore { text-align: center; padding: 24rpx; color: #ccc; font-size: 24rpx; }
-}
-
-@media (prefers-color-scheme: dark) {
-  .my-follow {
-    background: #121212;
-    &__item { background: #1e1e1e; }
-    &__name { color: #f5f5f5; }
-    &__btn { background: #333; color: #aaa; }
-  }
+  &__nomore { text-align: center; padding: 24rpx; color: var(--text-disabled); font-size: 24rpx; }
 }
 </style>

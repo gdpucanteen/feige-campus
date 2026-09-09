@@ -426,8 +426,9 @@ class SignUpServiceUnitTest extends MybatisPlusTestBase {
         }
 
         @Test
-        @DisplayName("已签发核销码: 错误核销码被拒绝")
+        @DisplayName("已签发核销码: 任意提交码(含错误码)均拒绝 — 自签分支已整体禁用")
         void codedRecord_wrongCode_rejected() {
+            // V5-R1-2: 有码记录不再比对"本人码", 任何 /check-in 请求(无码/错码/对码)统一拒绝
             SignUpInfo info = new SignUpInfo();
             info.setState(0);
             info.setVerifyCode("123456");
@@ -437,22 +438,27 @@ class SignUpServiceUnitTest extends MybatisPlusTestBase {
             BusinessException ex = assertThrows(BusinessException.class,
                     () -> signUpService.checkIn("act001", "user001", "000000"));
             assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
-            assertTrue(ex.getMessage().contains("不正确"));
+            assertTrue(ex.getMessage().contains("组织者核验签到"));
             verify(signUpInfoMapper, never()).atomicCheckIn(anyString(), anyString());
         }
 
         @Test
-        @DisplayName("已签发核销码: 携带正确核销码签到成功")
-        void codedRecord_correctCode_success() {
+        @DisplayName("已签发核销码: 即便携带正确本人码也被拒绝(V5-R1-2 防自签彻底化)")
+        void codedRecord_evenCorrectCode_rejected() {
+            // 核销码对本人可见(/my-signup 回传), "本人持本人码"自签等于没防 —
+            // 有码记录一律拒绝 /check-in, 权威核销仅组织者 /verify
             SignUpInfo info = new SignUpInfo();
             info.setState(0);
             info.setVerifyCode("123456");
 
             when(signUpInfoMapper.selectOne(any(Wrapper.class))).thenReturn(info);
-            when(signUpInfoMapper.atomicCheckIn("act001", "user001")).thenReturn(1);
 
-            assertDoesNotThrow(() -> signUpService.checkIn("act001", "user001", "123456"));
-            verify(signUpInfoMapper).atomicCheckIn("act001", "user001");
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> signUpService.checkIn("act001", "user001", "123456"));
+            assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+            assertTrue(ex.getMessage().contains("组织者核验签到"));
+            assertTrue(ex.getMessage().contains("出示您的签到码"));
+            verify(signUpInfoMapper, never()).atomicCheckIn(anyString(), anyString());
         }
 
         @Test

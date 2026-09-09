@@ -93,4 +93,15 @@ public class Party implements Serializable {
     @TableLogic
     @TableField(value = "deleted")
     private Integer deleted;
+
+    /**
+     * V5-R1-6修复(P2): 是否"在线收费"组局 — price>0 且支付方式为在线收费。
+     * 新发布页写入 payType='在线收费'（此处兼容 'ONLINE' 枚举值）；
+     * 存量旧文案（"AA制"/"到店AA"/发起人请客/空等）一律按线下结算处理：
+     * price 仅保留展示语义，加入不强制在线支付、不校验支付记录。
+     */
+    public boolean isOnlinePaid() {
+        return price != null && price.signum() > 0
+                && ("ONLINE".equals(payType) || (payType != null && payType.contains("在线收费")));
+    }
 }

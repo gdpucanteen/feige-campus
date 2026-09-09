@@ -76,9 +76,11 @@ class PartyPaymentFulfillmentTest {
     }
 
     private Party livePricedParty() {
+        // V5-R1-6: 在线收费组局 = price>0 且 payType 为在线收费
         return new Party().setId(1).setTitle("付费组局").setUserId("owner")
                 .setStatus(1).setNum(5).setNumJoin(0)
-                .setPrice(new BigDecimal("30.50"));
+                .setPrice(new BigDecimal("30.50"))
+                .setPayType("在线收费");
     }
 
     // ============ ① 下单报价（createPayment 的 PARTY case，金额服务端为准） ============
@@ -130,6 +132,21 @@ class PartyPaymentFulfillmentTest {
     }
 
     @Test
+    void partyCreateRejectsLegacyOfflinePricedParty() {
+        // V5-R1-6修复(P2): 存量 price>0 旧数据（payType 非"在线收费"）不开放在线支付通道，
+        // 防止对线下结算组局误收款（joinParty 对其也不校验支付记录）
+        when(partyService.getById("p1")).thenReturn(livePricedParty().setPayType("AA制"));
+        BusinessException exAA = assertThrows(BusinessException.class,
+                () -> service.createPayment("app", "u", "PARTY", "p1", null, "d"));
+        org.junit.jupiter.api.Assertions.assertTrue(exAA.getMessage().contains("无需在线支付"));
+
+        when(partyService.getById("p1")).thenReturn(livePricedParty().setPayType("到店AA"));
+        BusinessException exArrival = assertThrows(BusinessException.class,
+                () -> service.createPayment("app", "u", "PARTY", "p1", null, "d"));
+        org.junit.jupiter.api.Assertions.assertTrue(exArrival.getMessage().contains("无需在线支付"));
+    }
+
+    @Test
     void partyCreateIgnoresClientAmountAndResusesPendingOrderNum() {
         when(partyService.getById("p1")).thenReturn(livePricedParty());
         when(partyService.hasJoined("p1", "u")).thenReturn(false);
@@ -163,7 +180,8 @@ class PartyPaymentFulfillmentTest {
         PayRecord record = new PayRecord().setOrderNum("ord-2").setUserId("u")
                 .setOrderType("PARTY").setRelatedId("p1").setPayState(PayState.PAID.getCode());
         when(mapper.selectOne(any(), anyBoolean())).thenReturn(record);
-        // 满员/已加入等业务拒绝（BusinessException）: 吞掉，不触发 MQ 重试
+        // 满员/已加入等业务拒绝（BusinessException）: 不触发 MQ 重试、不向上抛
+        // （V5-R1-3: 满员场景追加自动原路退款，详见 PartyRefundGuardAndAutoRefundTest）
         doThrow(new BusinessException(com.feige.common.result.ErrorCode.VALIDATION_ERROR, "该组局人数已满"))
                 .when(partyService).joinParty("p1", "u");
         assertDoesNotThrow(() -> service.retryFulfillOrder("ord-2"));

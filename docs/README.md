@@ -9,7 +9,7 @@
 | 文档 | 内容 | 维护约定 |
 |---|---|---|
 | [operations/RELEASE-AND-ROLLBACK.md](./operations/RELEASE-AND-ROLLBACK.md) | 发布与回滚手册：Compose 蓝绿脚本参数、K8s 双轨道、健康检查、RabbitMQ 队列重建窗口、破坏性默认值披露、失败预案 | 改动 `scripts/blue-green-*.sh`、`k8s/`、`RabbitMQConfig` 时同步 |
-| [operations/DATABASE-MIGRATIONS.md](./operations/DATABASE-MIGRATIONS.md) | 数据库迁移说明：V1~V35 清单、动态 DDL 幂等模式、`rollback/U*` 约定、`docker/mysql/init` 与 Flyway 边界、Sharding 迁移四步 | 新增 `V*.sql` 时补一行 |
+| [operations/DATABASE-MIGRATIONS.md](./operations/DATABASE-MIGRATIONS.md) | 数据库迁移说明：V1~V37 清单、动态 DDL 幂等模式、`rollback/U*` 约定、`docker/mysql/init` 与 Flyway 边界、Sharding 迁移四步 | 新增 `V*.sql` 时补一行 |
 | [operations/KNOWN-ISSUES-AND-OPS.md](./operations/KNOWN-ISSUES-AND-OPS.md) | 已知问题与运维事项：密钥轮换、`PAYMENT_DLX`/`TRANSFER_RECONCILE` 人工补偿 SOP、对账缺口、队列/ES/Sharding 运维、教务 HTTPS 强制默认、AI 资源点换算、未修问题登记簿 | 修复/新增已知问题时更新第 10 节 |
 | [admin-api.md](./admin-api.md) | 管理端接口清单：23 个 `controller/admin` Controller 全量表格 + 3 个同前缀根包 Controller + 权限模型现状 | 新增/修改管理端接口时同步，或用 `scripts/export-openapi.sh` 导出比对 |
 

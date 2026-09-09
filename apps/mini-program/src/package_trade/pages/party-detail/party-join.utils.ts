@@ -48,3 +48,31 @@ export function buildPaymentDescription(title: string | undefined, fallback: str
   const base = (title || '').trim() || fallback
   return base.length > 40 ? base.substring(0, 40) : base
 }
+
+/**
+ * V5-R1-6: 在线收费支付方式判定 — 新发布页写入 '在线收费'，后端兼容 'ONLINE' 枚举值。
+ * 存量旧文案（'AA制'/'到店AA'/'发起人请客'/空等）一律视为线下结算：
+ * price 仅保留展示语义，不引导在线支付。
+ */
+export function isOnlineChargePayType(payType?: string | null): boolean {
+  if (!payType) return false
+  const pt = String(payType)
+  return pt === 'ONLINE' || pt.includes('在线收费')
+}
+
+/** 是否"在线收费"组局（需先支付后加入）: 支付方式为在线收费 且 每人费用>0 */
+export function isOnlinePaidParty(payType?: string | null, price?: number | string | null): boolean {
+  return isOnlineChargePayType(payType) && parsePerPersonFee(price) > 0
+}
+
+/**
+ * V5-R2-F1: 后端 ORDER_ALREADY_PAID(40002) 错误识别。
+ * 已支付用户重试时 create 被服务端拒绝（"已支付过该组局报名费，请直接加入"/"订单已支付"），
+ * 前端据此跳过 create 直接调 joinParty（后端 hasPaidRecord 兜底放行），打破 UI 死循环。
+ */
+export function isOrderAlreadyPaidError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  const e = err as { code?: number | string; message?: string }
+  if (e.code !== undefined && Number(e.code) === 40002) return true
+  return !!e.message && e.message.includes('已支付')
+}

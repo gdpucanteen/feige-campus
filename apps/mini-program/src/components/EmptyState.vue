@@ -44,6 +44,7 @@ const defaultIcon = computed(() => defaultIcons[props.type] || '📭')
 </script>
 
 <style lang="scss">
+/* 颜色全部走 app.scss theme token：prefers-color-scheme 与 .theme-dark 双通道自动适配 */
 .empty-state {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   padding: 120rpx 0;
@@ -51,11 +52,11 @@ const defaultIcon = computed(() => defaultIcons[props.type] || '📭')
   &--small { padding: 60rpx 0; }
 
   &__icon { font-size: 80rpx; }
-  &__text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
-  &__hint { font-size: 24rpx; color: #ccc; margin-top: 8rpx; }
+  &__text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
+  &__hint { font-size: 24rpx; color: var(--text-disabled); margin-top: 8rpx; }
   &__action {
     margin-top: 24rpx; padding: 16rpx 48rpx;
-    background: #4f46e5; color: #fff; border-radius: 32rpx; font-size: 26rpx;
+    background: var(--accent); color: var(--accent-contrast); border-radius: var(--radius-full); font-size: 26rpx;
   }
 }
 

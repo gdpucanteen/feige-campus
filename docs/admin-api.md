@@ -1,6 +1,6 @@
 # 管理端接口清单
 
-> 适用版本：以当前工作树为准（2026-09-09 编写，HEAD `d012df4`）。清单由 grep `server/feige-web/src/main/java/com/feige/web/controller/admin/` 下全部 23 个 Controller 的 `@RequestMapping` / `@GetMapping` 等注解生成，参数摘要取自方法签名。新增/修改管理端接口时请同步本文，或按第 5 节用 `scripts/export-openapi.sh` 导出 OpenAPI 后比对。
+> 适用版本：以当前工作树为准（2026-09-09 编写，2026-09-10 同步 P1 功能批次，HEAD `463e832`）。清单由 grep `server/feige-web/src/main/java/com/feige/web/controller/admin/` 下全部 23 个 Controller 的 `@RequestMapping` / `@GetMapping` 等注解生成，参数摘要取自方法签名。新增/修改管理端接口时请同步本文，或按第 6 节用 `scripts/export-openapi.sh` 导出 OpenAPI 后比对。
 >
 > 相关文档：[发布与回滚手册](./operations/RELEASE-AND-ROLLBACK.md) · [已知问题与运维事项](./operations/KNOWN-ISSUES-AND-OPS.md) · [审计报告索引](./README.md)
 
@@ -258,7 +258,56 @@ commit 信息："二轮交叉复审修复 + 8 个管理端接口"。实际改动
 
 ---
 
-## 4. 前端接线对照
+## 4. 2026-09-10 P1 功能批次新增用户端接口（commit `08313ff` / `463e832`）
+
+本批新接口均为**用户端（小程序）接口**，位于 `controller/` 根包，JWT 登录态鉴权（`userId`/`schoolId` 取自 JWT）；`controller/admin/` 管理端 Controller 本批**无新增**。以下清单逐条对照 Controller 注解与 Service 层权限/状态校验生成。
+
+**SecondhandController** — `/v1/secondhand`（担保交易补链：改价/发货/退款凭证/仲裁）
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| PUT | `/v1/secondhand/{id}/price` | 登录用户 + 限流 | body `{orderCost}` | 卖家降价（仅本人、在售商品；金额服务端校验 >0、scale≤2，orderState=0 CAS） |
+| PUT | `/v1/secondhand/{id}/delivery` | 登录用户 + 限流 | body `{deliveryNo}` | 卖家填写发货/运单号（仅卖家本人、escrowState=0 已付款待发货；写 `delivery_no` 并置 `delivered_time`——V36 补列，详情/订单接口透出供买家查看物流） |
+| PUT | `/v1/secondhand/{id}/refund/request` | 登录用户 + 限流 | body `RefundRequestDTO`（`reason` + `evidenceUrls` ≤6 张，服务端校验） | 买家申请退款，凭证图片随申请落库（pm-secondhand P0-8） |
+| PUT | `/v1/secondhand/{id}/refund/arbitrate` | 登录用户 + 限流 | body `{reason}` | 交易双方申请客服介入仲裁（退款申请中 escrowState=3→4 CAS，仲裁期暂停 3 天自动退款；定责走管理端 `arbitration/{id}/release|refund`，pm-secondhand P0-9） |
+
+**PartyController** — `/v1/party`（组局付费真代收）
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/party/{id}/joined` | 登录用户 | — | 当前用户是否已加入该组局（详情页按钮态） |
+
+> 付费组局本身**无新端点**：前端走既有 `POST /v1/payment/create`（`bizType=PARTY`、`bizId=partyId`），金额服务端取 `bbs_party.price`；支付回调 `fulfillBusinessOrder` 的 PARTY 分支调用 `joinParty` 真正占名额（先支付后占位，对齐 SIGNUP 模式），`joinParty` 以 `hasPaidRecord(userId,'PARTY',partyId)` 校验支付事实（`bbs_pay_record` 为事实源，V36 迁移注释，无 DDL）。
+
+**ActivityController** — `/v1/activity`（签到核销码，V37 补列）
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| POST | `/v1/activity/{activityId}/check-in` | 登录用户 + 限流(10/60s) | body `{verifyCode?}`（已签发核销码的报名必填，存量无码传空保持原行为） | 活动签到（服务层 CAS 防重复；报名记录已有核销码时须持正确码，防活动开始前提前自签） |
+| GET | `/v1/activity/{activityId}/my-signup` | 登录用户 | — | 我的报名记录（含 6 位核销码，仅本人可见；存量无码记录服务层懒生成回写；未报名返回 null） |
+| POST | `/v1/activity/{activityId}/verify` | 活动主办方本人或 ADMIN + 限流(30/60s) | body `{code}` | 组织者按核销码核销签到，返回核销人 userId/姓名/签到时间/活动已签到人数 |
+
+**ErrandController** — `/v1/errand`（双向评价暴露 + 大厅排序）
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| POST | `/v1/errand/{id}/rate` | 登录用户 + 限流(10/60s) | body `ErrandRateDTO`（`score` 1-5、`tags?`、`content?`） | 发布者评价已完成（FINISHED）订单的骑手；Redis SETNX + DB 查重幂等，重复评价报"已评价过此订单" |
+| GET | `/v1/errand/{id}/ratings` | 登录用户 | — | 订单评价列表（按评价时间倒序） |
+| GET | `/v1/errand/list`（参数扩展） | 登录用户（`schoolId` 须与 JWT 一致） | 新增 `sort?`（`latest`/`price_desc`/`price_asc` 白名单，非法值回退最新）、`minCost?`/`maxCost?` | 跑腿大厅按排序白名单 + 金额区间过滤（参数化查询防注入） |
+
+**AIController** — `/v1/ai`（AI 会话 CRUD，V35 两表的接口面）
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/ai/chat/sessions` | 登录用户 + 限流 | `page=1, pageSize=20` | 会话列表（按最近活跃倒序，仅本人） |
+| POST | `/v1/ai/chat/sessions` | 登录用户 + 限流 | body `{title?}`（默认"新对话"；`schoolId` 取 JWT，不接受客户端传入） | 新建会话 |
+| GET | `/v1/ai/chat/sessions/{id}/messages` | 登录用户 + 限流 | — | 会话消息列表（时间正序，仅本人；每会话 200 条上限由服务层截断最旧） |
+| DELETE | `/v1/ai/chat/sessions/{id}` | 登录用户 + 限流 | — | 删除会话（软删，仅本人） |
+| GET | `/v1/ai/chat/stream`（参数扩展） | 登录用户 + 限流(10/60s) | 新增可选 `sessionId` | AI 聊天 SSE；传 `sessionId` 启用多轮上下文（Coze 请求组装最近 10 条历史）与会话持久化；会话归属校验先于扣积分（403/404 不扣费） |
+
+---
+
+## 5. 前端接线对照
 
 `apps/admin/src/api/modules.ts` 中出现的 `/v1/admin/*` 前缀（按引用次数）：`mini-app`(20)、`pay-config`(13)、`badges`(11)、`sensitive-words`(8)、`secondhand`(8)、`schools`(8)、`vip`(6)、`examine`(6)、`dashboard`(6)、`contents`(6)、`adv`(6)、`payments`(4)、`monitor`(4)、`comments`(4)、`certification`(4)、`ai-token`(4)、`users`(3)、`score`(3)、`reward`(3)、`block`(3)、`task-order`(2)、`seven-day`(2)、`lottery`(2)、`errands`(2)、`party`(1)、`invite-code`(1)。
 
@@ -303,7 +352,7 @@ commit 信息："二轮交叉复审修复 + 8 个管理端接口"。实际改动
 
 ---
 
-## 5. OpenAPI 导出与维护
+## 6. OpenAPI 导出与维护
 
 ```bash
 # 前提：后端以 dev profile 运行在 localhost:8082，且 SPRINGDOC_ENABLED 未关闭
@@ -313,12 +362,13 @@ SPRING_PROFILES_ACTIVE=dev mvn -f server/pom.xml spring-boot:run -pl feige-web -
 
 - 生产环境必须 `SPRINGDOC_ENABLED=false`（`.env.example` 已说明），因此导出只能在 dev 环境进行。
 - 导出产物可用于与本文比对：`jq '.paths | keys[] | select(startswith("/v1/admin"))' docs/api/openapi.json`。
-- 本文只覆盖管理端；用户端接口以 OpenAPI 与 `apps/mini-program/src/services/api/` 为准。
+- 本文第 1~3、5~6 节只覆盖管理端；用户端接口以 OpenAPI 与 `apps/mini-program/src/services/api/` 为准，第 4 节为本批新增用户端接口的快照。
 
 ---
 
-## 6. 变更记录
+## 7. 变更记录
 
 | 日期 | 内容 |
 |---|---|
 | 2026-09-09 | 首版：23 个 admin 包 Controller 全量清单 + 3 个同前缀根包 Controller + e59da45 批次说明 + 权限模型现状（SUPER_ADMIN 未签发） |
+| 2026-09-10 | 新增第 4 节：P1 功能批次用户端接口（commit `08313ff`/`463e832`）——二手改价/发货单号/退款凭证/仲裁四端点、组局 `joined`、活动核销码三端点（check-in 带 verifyCode / my-signup / verify）、跑腿双向评价与 `list` 的 sort/minCost/maxCost 参数、AI 会话 CRUD 四端点及 `chat/stream` 的 sessionId 扩展；原 4~6 节顺延为 5~7 节 |

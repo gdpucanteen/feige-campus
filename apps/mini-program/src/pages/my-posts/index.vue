@@ -3,10 +3,10 @@
     <CustomNavBar :title="t('我的帖子')" show-back />
     <!-- 骨架屏 -->
     <Skeleton v-if="loading" type="post-list" :count="5" :loading="true" />
+    <!-- P1-15: 错误态（加载失败，可重试） -->
+    <ErrorState v-else-if="loadError" :text="t('帖子加载失败')" :hint="t('请检查网络连接后重试')" :retry-text="t('重新加载')" @retry="handleRetry" />
     <!-- 空状态 -->
-    <view v-else-if="postList.length === 0" class="my-posts__empty">
-      <text>{{ t('暂无帖子') }}</text>
-    </view>
+    <EmptyState v-else-if="postList.length === 0" type="post" :text="t('还没有发布过帖子')" :hint="t('去首页发布第一帖吧')" :action-text="t('去发帖')" @action="goPublish" />
     <!-- 帖子列表 -->
     <view v-else class="my-posts__list">
       <PostCard
@@ -40,6 +40,8 @@ import { ref } from 'vue'
 import Taro, { useLoad, useReachBottom } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import Skeleton from '@/components/Skeleton.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import ErrorState from '@/components/ErrorState.vue'
 import PostCard, { type PostCardContent } from '@/components/PostCard.vue'
 import { contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -49,6 +51,8 @@ const { t } = useI18n()
 const authStore = useAuthStore()
 const postList = ref<PostCardContent[]>([])
 const loading = ref(true)
+// P1-15: 首屏加载失败态（内联 ErrorState + 重试，替代纯 toast）
+const loadError = ref(false)
 const page = ref(1)
 const hasMore = ref(true)
 
@@ -96,7 +100,7 @@ const loadData = async (isLoadMore = false) => {
     loading.value = false
     return
   }
-  if (!isLoadMore) { page.value = 1; loading.value = true } else { loadMoreLoading.value = true }
+  if (!isLoadMore) { page.value = 1; loading.value = true; loadError.value = false } else { loadMoreLoading.value = true }
   try {
     // T5.4: 使用 /v1/content/user/{userId} 端点替代不存在的 /v1/content/my-posts
     const res = await contentApi.getUserContents(userId, {
@@ -113,23 +117,26 @@ const loadData = async (isLoadMore = false) => {
   } catch {
     // BUG-23修复: 加载更多失败时回退页码，防止此后永远缺那一页数据
     if (isLoadMore && page.value > 1) page.value--
-    if (!isLoadMore) postList.value = []
-    Taro.showToast({ title: t('加载失败'), icon: 'none' })
+    if (!isLoadMore) { postList.value = []; loadError.value = true }
+    else Taro.showToast({ title: t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
     loadMoreLoading.value = false
   }
 }
+
+// P1-15: 错误态重试
+const handleRetry = () => { loadData() }
+
+// P1-15: 空态引导
+const goPublish = () => Taro.navigateTo({ url: '/pages/publish/index' })
 </script>
 
 <style lang="scss">
+/* 颜色全部走 app.scss theme token：prefers-color-scheme 与 .theme-dark 双通道自动适配 */
 .my-posts {
-  min-height: 100vh; background: #f5f5f5;
+  min-height: 100vh; background: var(--bg-primary);
   &__list { padding: 24rpx; }
-  &__empty {
-    display: flex; justify-content: center; align-items: center;
-    height: 60vh; color: #999; font-size: 28rpx;
-  }
-  &__nomore { text-align: center; padding: 24rpx; color: #ccc; font-size: 24rpx; }
+  &__nomore { text-align: center; padding: 24rpx; color: var(--text-disabled); font-size: 24rpx; }
 }
 </style>

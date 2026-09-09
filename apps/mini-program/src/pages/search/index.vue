@@ -25,8 +25,10 @@
         <text class="search-page__btn" @tap="loadUsers">{{ t('搜索') }}</text>
       </view>
       <view v-if="userSearching" class="search-page__skeleton">
-        <Skeleton :loading="true" type="default" :count="4" />
+        <Skeleton :loading="true" type="user-list" :count="4" />
       </view>
+      <!-- P1-15: 错误态 -->
+      <ErrorState v-else-if="userError" size="small" :text="t('用户搜索失败')" :retry-text="t('重新搜索')" @retry="loadUsers" />
       <view v-else-if="userResults.length > 0" class="search-page__topic-list">
         <view v-for="u in userResults" :key="u.userId" class="search-page__topic-item" @tap="goUserHome(u.userId)">
           <view class="search-page__user-row">
@@ -39,10 +41,7 @@
           <text class="search-page__topic-arrow">›</text>
         </view>
       </view>
-      <view v-else-if="userSearched" class="search-page__no-result">
-        <text style="font-size: 80rpx">👤</text>
-        <text class="search-page__no-result-text">{{ t('未找到相关用户') }}</text>
-      </view>
+      <EmptyState v-else-if="userSearched" icon="👤" :text="t('未找到相关用户')" :hint="t('换个昵称试试吧')" />
     </view>
 
     <!-- 板块搜索 -->
@@ -57,8 +56,10 @@
         <text class="search-page__btn" @tap="loadPlates">{{ t('刷新') }}</text>
       </view>
       <view v-if="plateLoading" class="search-page__skeleton">
-        <Skeleton :loading="true" type="default" :count="4" />
+        <Skeleton :loading="true" type="user-list" :count="4" />
       </view>
+      <!-- P1-15: 错误态 -->
+      <ErrorState v-else-if="plateError" size="small" :text="t('板块加载失败')" :retry-text="t('重新加载')" @retry="loadPlates" />
       <view v-else-if="filteredPlates.length > 0" class="search-page__topic-list">
         <view v-for="p in filteredPlates" :key="p.plateId" class="search-page__topic-item" @tap="goPlateDetail(String(p.plateId))">
           <view class="search-page__user-row">
@@ -71,10 +72,7 @@
           <text class="search-page__topic-arrow">›</text>
         </view>
       </view>
-      <view v-else class="search-page__no-result">
-        <text style="font-size: 80rpx">📭</text>
-        <text class="search-page__no-result-text">{{ t('未找到相关板块') }}</text>
-      </view>
+      <EmptyState v-else icon="📭" :text="t('未找到相关板块')" />
     </view>
 
     <!-- 话题广场内容 -->
@@ -82,6 +80,8 @@
       <view v-if="topicLoading" class="search-page__skeleton">
         <Skeleton :loading="true" type="default" :count="4" />
       </view>
+      <!-- P1-15: 错误态 -->
+      <ErrorState v-else-if="topicError" size="small" :text="t('话题加载失败')" :retry-text="t('重新加载')" @retry="loadTopicList" />
       <view v-else>
         <view v-if="topicResults.length > 0" class="search-page__topic-list">
           <view v-for="topic in topicResults" :key="topic.tag" class="search-page__topic-item" @tap="goTopicDetail(topic.tag)">
@@ -92,10 +92,7 @@
             <text class="search-page__topic-arrow">›</text>
           </view>
         </view>
-        <view v-else class="search-page__no-result">
-          <text style="font-size: 80rpx">🏷️</text>
-          <text class="search-page__no-result-text">{{ t('暂无话题') }}</text>
-        </view>
+        <EmptyState v-else icon="🏷️" :text="t('暂无话题')" />
       </view>
     </view>
 
@@ -139,6 +136,9 @@
         <Skeleton :loading="true" type="post-list" :count="4" />
       </view>
 
+      <!-- P1-15: 错误态（搜索失败，可重试） -->
+      <ErrorState v-else-if="searchError" :text="t('搜索失败')" :hint="t('请检查网络连接后重试')" :retry-text="t('重新搜索')" @retry="handleSearch" />
+
       <!-- 结果列表 -->
       <scroll-view v-else-if="results.length > 0" scroll-y class="search-page__scroll" @scrolltolower="loadMore">
         <view class="search-page__waterfall">
@@ -150,9 +150,7 @@
 
       <!-- 无结果 -->
       <view v-else class="search-page__no-result">
-        <text style="font-size: 80rpx">🔍</text>
-        <text class="search-page__no-result-text">{{ t('未找到相关内容') }}</text>
-        <text class="search-page__no-result-hint">{{ t('换个关键词试试吧') }}</text>
+        <EmptyState type="search" :text="t('未找到相关内容')" :hint="t('换个关键词试试吧')" />
         <!-- L2: 智能纠错 -->
         <view v-if="correction" class="search-page__correction">
           <text>{{ t('您是不是想找') }}: </text>
@@ -207,6 +205,8 @@ import Taro, { useLoad, useRouter } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import PostCard from '@/components/PostCard.vue'
 import Skeleton from '@/components/Skeleton.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import ErrorState from '@/components/ErrorState.vue'
 import { searchApi, contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
@@ -242,6 +242,11 @@ interface SearchResultItem {
 const keyword = ref('')
 const searched = ref(false)
 const searching = ref(false)
+// P1-15: 四个 tab 各自的错误态（内联 ErrorState + 重试，替代纯 toast）
+const searchError = ref(false)
+const userError = ref(false)
+const plateError = ref(false)
+const topicError = ref(false)
 const results = ref<SearchResultItem[]>([])
 const suggestions = ref<string[]>([])
 const hotKeywords = ref<string[]>([])
@@ -379,6 +384,7 @@ const handleSearch = async () => {
   suggestions.value = []
   searched.value = true
   searching.value = true
+  searchError.value = false
   page.value = 1
   saveHistory(kw)
   await doSearch(kw, 1)
@@ -412,7 +418,11 @@ const doSearch = async (kw: string, pageNum: number) => {
       correction.value = ''
     }
   } catch {
-    if (currentRequestId === searchRequestId) Taro.showToast({ title: t('搜索失败'), icon: 'none' })
+    if (currentRequestId === searchRequestId) {
+      // P1-15: 首页失败 → 内联错误态；加载更多失败 → toast
+      if (pageNum === 1) searchError.value = true
+      else Taro.showToast({ title: t('搜索失败'), icon: 'none' })
+    }
   } finally {
     if (currentRequestId === searchRequestId) searching.value = false
   }
@@ -430,6 +440,7 @@ const topicResults = ref<{ tag: string; count: number }[]>([])
 
 const loadTopicList = async () => {
   topicLoading.value = true
+  topicError.value = false
   try {
     // P0-10: 改用 topics/hot 端点，返回 Topic 对象（含真实 postCount）
     const topics = await contentApi.getHotTopicsV2(20) as unknown as Array<{ name?: string; postCount?: number }>
@@ -438,6 +449,7 @@ const loadTopicList = async () => {
       .map(tp => ({ tag: String(tp.name), count: tp.postCount || 0 }))
   } catch {
     topicResults.value = []
+    topicError.value = true
   } finally {
     topicLoading.value = false
   }
@@ -463,10 +475,12 @@ const loadUsers = async () => {
   if (!kw || userSearching.value) return
   userSearching.value = true
   userSearched.value = true
+  userError.value = false
   try {
     userResults.value = (await searchApi.user(kw)) || []
   } catch {
     userResults.value = []
+    userError.value = true
   } finally {
     userSearching.value = false
   }
@@ -505,10 +519,12 @@ const filteredPlates = computed(() => {
 const loadPlates = async () => {
   if (plateLoading.value) return
   plateLoading.value = true
+  plateError.value = false
   try {
     plateList.value = (await contentApi.getPlates(auth.schoolId || 1, 0)) as unknown as PlateRow[] || []
   } catch {
     plateList.value = []
+    plateError.value = true
   } finally {
     plateLoading.value = false
   }
@@ -539,78 +555,48 @@ onUnmounted(() => {
 </script>
 
 <style lang="scss">
+/* 颜色全部走 app.scss theme token：prefers-color-scheme 与 .theme-dark 双通道自动适配 */
 .search-page {
-  min-height: 100vh; background: #f5f5f5;
-  &__tabs { display: flex; background: #fff; border-bottom: 1rpx solid #f0f0f0; }
-  &__tab { flex: 1; text-align: center; padding: 20rpx 0; font-size: 28rpx; color: #999; position: relative; }
-  &__tab--active { color: #4f46e5; font-weight: 600; &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 48rpx; height: 6rpx; background: #4f46e5; border-radius: 3rpx; } }
+  min-height: 100vh; background: var(--bg-primary);
+  &__tabs { display: flex; background: var(--bg-card); border-bottom: 1rpx solid var(--border-light); }
+  &__tab { flex: 1; text-align: center; padding: 20rpx 0; font-size: 28rpx; color: var(--text-tertiary); position: relative; }
+  &__tab--active { color: var(--accent); font-weight: 600; &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 48rpx; height: 6rpx; background: var(--accent); border-radius: 3rpx; } }
   &__topic-square { padding: 16rpx; }
-  &__topic-list { background: #fff; border-radius: 16rpx; overflow: hidden; }
-  &__topic-item { display: flex; align-items: center; justify-content: space-between; padding: 24rpx; border-bottom: 1rpx solid #f5f5f5; }
+  &__topic-list { background: var(--bg-card); border-radius: var(--radius-lg); overflow: hidden; }
+  &__topic-item { display: flex; align-items: center; justify-content: space-between; padding: 24rpx; border-bottom: 1rpx solid var(--border-light); }
   &__topic-info { display: flex; flex-direction: column; gap: 8rpx; }
-  &__topic-tag { font-size: 30rpx; font-weight: 600; color: #4f46e5; }
-  &__topic-count { font-size: 22rpx; color: #999; }
-  &__topic-arrow { font-size: 36rpx; color: #ccc; }
+  &__topic-tag { font-size: 30rpx; font-weight: 600; color: var(--accent); }
+  &__topic-count { font-size: 22rpx; color: var(--text-tertiary); }
+  &__topic-arrow { font-size: 36rpx; color: var(--text-disabled); }
   &__user-panel { padding: 16rpx; }
   &__user-row { display: flex; align-items: center; gap: 16rpx; flex: 1; }
-  &__user-avatar { width: 80rpx; height: 80rpx; border-radius: 50%; background: #f0f0f0; flex-shrink: 0; }
-  &__bar { display: flex; align-items: center; padding: 16rpx 24rpx; background: #fff; gap: 16rpx; }
-  &__input { flex: 1; height: 72rpx; background: #f5f5f5; border-radius: 36rpx; padding: 0 28rpx; font-size: 28rpx; }
-  &__btn { font-size: 28rpx; color: #4f46e5; font-weight: 600; padding: 0 8rpx; }
-  &__suggestions { background: #fff; padding: 8rpx 24rpx; }
-  &__suggestion-item { display: block; padding: 20rpx 0; font-size: 28rpx; color: #333; border-bottom: 1rpx solid #f5f5f5; }
+  &__user-avatar { width: 80rpx; height: 80rpx; border-radius: 50%; background: var(--bg-hover); flex-shrink: 0; }
+  &__bar { display: flex; align-items: center; padding: 16rpx 24rpx; background: var(--bg-card); gap: 16rpx; }
+  &__input { flex: 1; height: 72rpx; background: var(--bg-hover); border-radius: 36rpx; padding: 0 28rpx; font-size: 28rpx; color: var(--text-primary); }
+  &__btn { font-size: 28rpx; color: var(--accent); font-weight: 600; padding: 0 8rpx; }
+  &__suggestions { background: var(--bg-card); padding: 8rpx 24rpx; }
+  &__suggestion-item { display: block; padding: 20rpx 0; font-size: 28rpx; color: var(--text-primary); border-bottom: 1rpx solid var(--border-light); }
   &__results { margin-top: 8rpx; }
   &__skeleton { padding: 16rpx; }
   &__scroll { height: calc(100vh - 160rpx); }
   &__waterfall { column-count: 2; column-gap: 16rpx; padding: 16rpx; }
   &__waterfall > :deep(.post-card) { break-inside: avoid; margin-bottom: 16rpx; display: inline-block; width: 100%; }
-  &__loading, &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: #ccc; }
-  &__no-result { display: flex; flex-direction: column; align-items: center; padding: 120rpx 0; }
-  &__no-result-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
-  &__no-result-hint { font-size: 24rpx; color: #ccc; margin-top: 8rpx; }
-  &__correction { margin-top: 16rpx; font-size: 26rpx; color: #999; }
-  &__correction-link { color: #4f46e5; font-weight: 600; }
-  &__filters { display: flex; gap: 16rpx; padding: 16rpx 24rpx; background: #fff; overflow-x: auto; }
-  &__filter { flex-shrink: 0; padding: 8rpx 24rpx; font-size: 24rpx; color: #666; background: #f5f5f5; border-radius: 20rpx; }
-  &__filter--active { color: #fff; background: #4f46e5; font-weight: 600; }
+  &__loading, &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: var(--text-disabled); }
+  &__no-result { display: flex; flex-direction: column; align-items: center; padding: 40rpx 0; }
+  &__correction { margin-top: 16rpx; font-size: 26rpx; color: var(--text-tertiary); padding-bottom: 60rpx; }
+  &__correction-link { color: var(--accent); font-weight: 600; }
+  &__filters { display: flex; gap: 16rpx; padding: 16rpx 24rpx; background: var(--bg-card); overflow-x: auto; }
+  &__filter { flex-shrink: 0; padding: 8rpx 24rpx; font-size: 24rpx; color: var(--text-secondary); background: var(--bg-hover); border-radius: 20rpx; }
+  &__filter--active { color: var(--accent-contrast); background: var(--accent); font-weight: 600; }
   &__tag-wrap { position: relative; }
-  &__tag-delete { position: absolute; top: -8rpx; right: -8rpx; width: 32rpx; height: 32rpx; background: #ccc; color: #fff; border-radius: 50%; font-size: 20rpx; display: flex; align-items: center; justify-content: center; }
+  &__tag-delete { position: absolute; top: -8rpx; right: -8rpx; width: 32rpx; height: 32rpx; background: var(--border-dark); color: var(--accent-contrast); border-radius: 50%; font-size: 20rpx; display: flex; align-items: center; justify-content: center; }
   &__discover { padding: 24rpx; }
   &__section { margin-bottom: 32rpx; }
   &__section-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16rpx; }
-  &__section-title { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
-  &__clear-history { font-size: 24rpx; color: #999; }
+  &__section-title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
+  &__clear-history { font-size: 24rpx; color: var(--text-tertiary); }
   &__tags { display: flex; flex-wrap: wrap; gap: 16rpx; }
-  &__tag { display: inline-block; padding: 12rpx 28rpx; font-size: 26rpx; color: #4f46e5; background: #f3f4ff; border-radius: 24rpx; }
-  &__tag--history { color: #666; background: #f5f5f5; }
-}
-
-@media (prefers-color-scheme: dark) {
-  .search-page {
-    background: #121212;
-    &__bar { background: #1e1e1e; }
-    &__tabs { background: #1e1e1e; border-bottom-color: #333; }
-  &__tab { color: #888; }
-  &__tab--active { color: #818cf8; &::after { background: #818cf8; } }
-  &__topic-list { background: #1e1e1e; }
-  &__topic-item { border-bottom-color: #333; }
-  &__topic-tag { color: #818cf8; }
-  &__topic-count { color: #666; }
-  &__topic-arrow { color: #444; }
-  &__input { background: #2a2a2a; color: #ccc; }
-    &__btn { color: #818cf8; }
-    &__suggestions { background: #1e1e1e; }
-    &__suggestion-item { color: #ccc; border-bottom-color: #333; }
-    &__no-result-text { color: #888; }
-    &__section-title { color: #f5f5f5; }
-    &__clear-history { color: #666; }
-    &__tag { color: #818cf8; background: #312e81; }
-    &__tag--history { color: #aaa; background: #2a2a2a; }
-    &__filters { background: #1e1e1e; }
-    &__filter { color: #aaa; background: #2a2a2a; }
-    &__filter--active { color: #fff; background: #4f46e5; }
-    &__correction { color: #888; }
-    &__correction-link { color: #818cf8; }
-  }
+  &__tag { display: inline-block; padding: 12rpx 28rpx; font-size: 26rpx; color: var(--accent); background: var(--accent-bg); border-radius: 24rpx; }
+  &__tag--history { color: var(--text-secondary); background: var(--bg-hover); }
 }
 </style>

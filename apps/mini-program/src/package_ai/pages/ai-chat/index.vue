@@ -311,12 +311,13 @@ const canAct = (i: number) => {
 /** 仅最后一条 bot 消息（非生成中）可重新生成 */
 const canRegenerate = (i: number) => !thinking.value && i === messages.value.length - 1 && canAct(i)
 
-/** P1-3: 复制 bot 消息原文（长按气泡或点"复制"） */
+/** P1-3: 复制 bot 消息原文（长按气泡或点"复制"）— V5-R2-F10: 失败不再静默 */
 const copyMessage = (msg: { role: string; content: string }) => {
   if (!msg.content) return
   Taro.setClipboardData({
     data: msg.content,
     success: () => Taro.showToast({ title: t('已复制'), icon: 'none', duration: 800 }),
+    fail: () => Taro.showToast({ title: t('复制失败，内容可能过长'), icon: 'none' }),
   })
 }
 

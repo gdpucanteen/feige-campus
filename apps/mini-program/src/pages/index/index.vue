@@ -86,6 +86,9 @@
       <Skeleton :loading="true" type="post-list" :count="4" />
     </view>
 
+    <!-- 错误态（首屏加载失败，提供重试） -->
+    <ErrorState v-else-if="loadError" :text="t('内容加载失败')" :hint="t('请检查网络连接后重试')" :retry-text="t('重新加载')" @retry="handleRetry" />
+
     <!-- 帖子瀑布流（CSS columns 自动分栏，避免 JS 分栏高度不均衡） -->
     <scroll-view v-else-if="contents.length > 0" scroll-y class="index-page__scroll" :lower-threshold="300" @scrolltolower="handleLoadMore">
       <view class="index-page__waterfall">
@@ -118,6 +121,7 @@ import CustomNavBar from '@/components/CustomNavBar.vue'
 import PostCard from '@/components/PostCard.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import ErrorState from '@/components/ErrorState.vue'
 import OnboardingOverlay from '@/components/OnboardingOverlay.vue'
 import { contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -155,6 +159,8 @@ const auth = useAuthStore()
 
 const contents = ref<HomeContentItem[]>([])
 const loading = ref(true)
+// P1-15: 首屏加载失败态（内联 ErrorState + 重试，替代纯 toast）
+const loadError = ref(false)
 const refreshing = ref(false)
 const page = ref(1)
 const hasMore = ref(true)
@@ -174,7 +180,7 @@ const tabs = [
 ]
 
 const loadData = async (pageNum = 1, sortType = sort.value) => {
-  if (pageNum === 1) loading.value = true
+  if (pageNum === 1) { loading.value = true; loadError.value = false }
   // 修复: 竞态条件防护
   const currentRequestId = ++loadRequestId
   try {
@@ -197,12 +203,19 @@ const loadData = async (pageNum = 1, sortType = sort.value) => {
     }
     page.value = pageNum
   } catch {
-    if (currentRequestId === loadRequestId) Taro.showToast({ title: t('加载失败'), icon: 'none' })
+    if (currentRequestId === loadRequestId) {
+      // P1-15: 首屏失败 → 内联错误态；加载更多失败 → toast
+      if (pageNum === 1) loadError.value = true
+      else Taro.showToast({ title: t('加载失败'), icon: 'none' })
+    }
   } finally {
     if (currentRequestId === loadRequestId) loading.value = false
     Taro.stopPullDownRefresh()
   }
 }
+
+// P1-15: 错误态重试
+const handleRetry = () => { loadData(1, sort.value) }
 
 usePullDownRefresh(() => {
   Taro.vibrateShort({ type: 'light' })
@@ -311,75 +324,56 @@ const onOnboardingFinish = () => { Taro.showToast({ title: t('欢迎来到肥哥
 </script>
 
 <style lang="scss">
+/* 颜色全部走 app.scss theme token：prefers-color-scheme 与 .theme-dark 双通道自动适配 */
 .index-page {
-  min-height: 100vh; background: #f5f5f5;
+  min-height: 100vh; background: var(--bg-primary);
   /* P1-6: 置顶帖区域 */
-  &__top-section { background: #fff; margin-top: 12rpx; padding: 16rpx 0; }
+  &__top-section { background: var(--bg-card); margin-top: 12rpx; padding: 16rpx 0; }
   &__top-header { padding: 0 24rpx 12rpx; }
-  &__top-title { font-size: 28rpx; font-weight: 600; color: #333; }
+  &__top-title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); }
   &__top-scroll { white-space: nowrap; }
   &__top-list { display: inline-flex; gap: 12rpx; padding: 0 24rpx; }
-  &__top-item { display: inline-flex; align-items: center; gap: 12rpx; min-width: 400rpx; padding: 16rpx 24rpx; background: #f5f5f5; border-radius: 16rpx; }
+  &__top-item { display: inline-flex; align-items: center; gap: 12rpx; min-width: 400rpx; padding: 16rpx 24rpx; background: var(--bg-hover); border-radius: var(--radius-lg); }
   &__top-item-content { flex: 1; }
-  &__top-item-title { display: block; font-size: 26rpx; color: #333; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 300rpx; }
-  &__top-item-meta { display: block; font-size: 22rpx; color: #999; margin-top: 4rpx; }
+  &__top-item-title { display: block; font-size: 26rpx; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 300rpx; }
+  &__top-item-meta { display: block; font-size: 22rpx; color: var(--text-tertiary); margin-top: 4rpx; }
   &__top-item-special { font-size: 28rpx; }
-  &__tabs { display: flex; padding: 16rpx 24rpx; gap: 32rpx; background: #fff; }
-  &__search { display: flex; align-items: center; gap: 8rpx; margin: 16rpx 24rpx 0; height: 64rpx; background: #fff; border-radius: 32rpx; padding: 0 24rpx; }
+  &__tabs { display: flex; padding: 16rpx 24rpx; gap: 32rpx; background: var(--bg-card); }
+  &__search { display: flex; align-items: center; gap: 8rpx; margin: 16rpx 24rpx 0; height: 64rpx; background: var(--bg-card); border-radius: var(--radius-full); padding: 0 24rpx; }
   &__search-icon { font-size: 28rpx; }
-  &__search-placeholder { font-size: 26rpx; color: #ccc; }
+  &__search-placeholder { font-size: 26rpx; color: var(--text-disabled); }
   /* AG1: 快捷入口 */
-  &__quick-entry { display: flex; justify-content: space-around; padding: 20rpx 24rpx; background: #fff; margin-top: 12rpx; }
+  &__quick-entry { display: flex; justify-content: space-around; padding: 20rpx 24rpx; background: var(--bg-card); margin-top: 12rpx; }
   &__quick-item { display: flex; flex-direction: column; align-items: center; gap: 8rpx; }
   &__quick-icon { font-size: 44rpx; }
-  &__quick-label { font-size: 22rpx; color: #666; }
-  &__tab { font-size: 28rpx; color: #999; padding: 8rpx 0; position: relative; }
-  &__tab--active { color: #4f46e5; font-weight: 600; &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 40rpx; height: 4rpx; background: #4f46e5; border-radius: 2rpx; } }
-  &__topics { white-space: nowrap; background: #fff; padding: 12rpx 0; border-bottom: 1rpx solid #f0f0f0; }
+  &__quick-label { font-size: 22rpx; color: var(--text-secondary); }
+  &__tab { font-size: 28rpx; color: var(--text-tertiary); padding: 8rpx 0; position: relative; }
+  &__tab--active { color: var(--accent); font-weight: 600; &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 40rpx; height: 4rpx; background: var(--accent); border-radius: 2rpx; } }
+  &__topics { white-space: nowrap; background: var(--bg-card); padding: 12rpx 0; border-bottom: 1rpx solid var(--border-light); }
   &__topics-inner { display: inline-flex; gap: 12rpx; padding: 0 24rpx; }
-  &__topic-square { display: flex; align-items: center; padding: 16rpx 24rpx; background: #fff; border-bottom: 1rpx solid #f0f0f0; }
+  &__topic-square { display: flex; align-items: center; padding: 16rpx 24rpx; background: var(--bg-card); border-bottom: 1rpx solid var(--border-light); }
   &__topic-square-icon { font-size: 32rpx; margin-right: 12rpx; }
-  &__topic-square-text { flex: 1; font-size: 26rpx; color: #4f46e5; font-weight: 500; }
-  &__topic-square-arrow { font-size: 32rpx; color: #ccc; }
-  &__topic-chip { display: inline-block; padding: 8rpx 24rpx; font-size: 24rpx; color: #666; background: #f5f5f5; border-radius: 20rpx; white-space: nowrap; }
-  &__topic-chip--active { color: #fff; background: #4f46e5; font-weight: 600; }
+  &__topic-square-text { flex: 1; font-size: 26rpx; color: var(--accent); font-weight: 500; }
+  &__topic-square-arrow { font-size: 32rpx; color: var(--text-disabled); }
+  &__topic-chip { display: inline-block; padding: 8rpx 24rpx; font-size: 24rpx; color: var(--text-secondary); background: var(--bg-hover); border-radius: 20rpx; white-space: nowrap; }
+  &__topic-chip--active { color: var(--accent-contrast); background: var(--accent); font-weight: 600; }
   &__scroll { height: calc(100vh - 180rpx); }
   &__skeleton { padding: 16rpx; }
   &__waterfall { column-count: 2; column-gap: 16rpx; padding: 16rpx; }
   /* PostCard 在瀑布流中避免被分栏截断 */
   &__waterfall > :deep(.post-card) { break-inside: avoid; margin-bottom: 16rpx; display: inline-block; width: 100%; }
-  &__loading, &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: #ccc; }
+  &__loading, &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: var(--text-disabled); }
   &__sentinel { height: 1rpx; }
-  &__refreshing { display: flex; align-items: center; justify-content: center; gap: 12rpx; padding: 16rpx; background: #fff; }
-  &__refreshing-icon { font-size: 32rpx; color: #4f46e5; animation: index-refresh-spin 0.6s linear infinite; display: inline-block; }
-  &__refreshing-text { font-size: 24rpx; color: #999; }
+  &__refreshing { display: flex; align-items: center; justify-content: center; gap: 12rpx; padding: 16rpx; background: var(--bg-card); }
+  &__refreshing-icon { font-size: 32rpx; color: var(--accent); animation: index-refresh-spin 0.6s linear infinite; display: inline-block; }
+  &__refreshing-text { font-size: 24rpx; color: var(--text-tertiary); }
   &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; }
-  &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
-  &__fab { position: fixed; right: 32rpx; bottom: 120rpx; width: 100rpx; height: 100rpx; background: #4f46e5; border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 8rpx 24rpx rgba(79,70,229,0.4); z-index: 100; }
+  &__empty-text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
+  &__fab { position: fixed; right: 32rpx; bottom: 120rpx; width: 100rpx; height: 100rpx; background: var(--accent); border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 8rpx 24rpx rgba(79,70,229,0.4); z-index: 100; }
 }
 
 @keyframes index-refresh-spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
-}
-
-@media (prefers-color-scheme: dark) {
-  .index-page {
-    background: #121212;
-    &__tabs { background: #1e1e1e; }
-    &__search { background: #1e1e1e; }
-    &__search-placeholder { color: #555; }
-    &__tab { color: #666; }
-    &__topics { background: #1e1e1e; border-bottom-color: #333; }
-    &__topic-chip { color: #aaa; background: #2a2a2a; }
-    &__top-section { background: #1e1e1e; }
-    &__top-title { color: #ccc; }
-    &__top-item { background: #2a2a2a; }
-    &__top-item-title { color: #ddd; }
-    &__top-item-meta { color: #666; }
-    &__refreshing { background: #1e1e1e; }
-    &__refreshing-icon { color: #818cf8; }
-    &__refreshing-text { color: #888; }
-  }
 }
 </style>

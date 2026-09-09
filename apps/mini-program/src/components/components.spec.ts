@@ -1,6 +1,6 @@
 /**
  * 组件挂载测试 — 覆盖多个简单组件
- * Skeleton, EmptyState, ShareButton, Transition, PullRefresh, ToastContainer,
+ * Skeleton, EmptyState, ErrorState, ShareButton, Transition, PullRefresh, ToastContainer,
  * CustomNavBar, OnboardingOverlay, PrivacyPopup
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -93,6 +93,61 @@ describe('Skeleton 组件', () => {
     })
     expect(wrapper.findAll('.skeleton__post-card')).toHaveLength(2)
     expect(wrapper.find('.skeleton__line--avatar').exists()).toBe(true)
+  })
+
+  it('type=user-list 应渲染用户列表骨架（头像 + 两行文本）', async () => {
+    const Skeleton = (await import('./Skeleton.vue')).default
+    const wrapper = mount(Skeleton, {
+      props: { loading: true, type: 'user-list', count: 4 },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.findAll('.skeleton__user-card')).toHaveLength(4)
+    expect(wrapper.find('.skeleton__line--name').exists()).toBe(true)
+    expect(wrapper.find('.skeleton__line--intro').exists()).toBe(true)
+  })
+})
+
+describe('ErrorState 组件', () => {
+  beforeEach(() => { vi.clearAllMocks() })
+
+  it('应渲染默认错误态与默认重试按钮', async () => {
+    const ErrorState = (await import('./ErrorState.vue')).default
+    const wrapper = mount(ErrorState, {
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.error-state').exists()).toBe(true)
+    expect(wrapper.find('.error-state__icon').text()).toBe('⚠️')
+    expect(wrapper.find('.error-state__retry').exists()).toBe(true)
+    expect(wrapper.find('.error-state__retry-text').text()).toBe('重试')
+  })
+
+  it('应显示自定义错误文案、提示与重试文案', async () => {
+    const ErrorState = (await import('./ErrorState.vue')).default
+    const wrapper = mount(ErrorState, {
+      props: { text: '通知加载失败', hint: '请检查网络', retryText: '重新加载' },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.error-state__text').text()).toBe('通知加载失败')
+    expect(wrapper.find('.error-state__hint').text()).toBe('请检查网络')
+    expect(wrapper.find('.error-state__retry-text').text()).toBe('重新加载')
+  })
+
+  it('点击重试按钮应触发 retry 事件', async () => {
+    const ErrorState = (await import('./ErrorState.vue')).default
+    const wrapper = mount(ErrorState, {
+      global: { stubs: stubComponents },
+    })
+    await wrapper.find('.error-state__retry').trigger('tap')
+    expect(wrapper.emitted('retry')).toBeTruthy()
+  })
+
+  it('size=small 应添加 small 样式', async () => {
+    const ErrorState = (await import('./ErrorState.vue')).default
+    const wrapper = mount(ErrorState, {
+      props: { size: 'small' },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.error-state--small').exists()).toBe(true)
   })
 })
 

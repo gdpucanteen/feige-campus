@@ -115,6 +115,16 @@ const addSchedule = () => {
 const handleSubmit = async () => {
   if (!form.courseName) { Taro.showToast({ title: t('请输入课程名称'), icon: 'none' }); return }
   if (schedules.length === 0) { Taro.showToast({ title: t('请添加至少一个时间段'), icon: 'none' }); return }
+  // V5-R2-F14修复: 提交前校验周次区间 — startWeek>endWeek 直接拒绝（与 conflict.ts 判定口径
+  // 一致，不再让倒置区间脏数据入库；缺省/非法输入按默认周次处理不在此拦截）
+  for (const s of schedules) {
+    const sw = parseInt(s.startWeek)
+    const ew = parseInt(s.endWeek)
+    if (Number.isFinite(sw) && Number.isFinite(ew) && sw > ew) {
+      Taro.showToast({ title: t('开始周不能晚于结束周'), icon: 'none' })
+      return
+    }
+  }
 
   submitting.value = true
   try {

@@ -10,8 +10,9 @@
         <text>📍 {{ detail.address || t('未知') }}</text>
         <text>👥 {{ detail.numJoin || 0 }}/{{ detail.num || '∞' }}</text>
         <text>⏰ {{ formatTime(detail.time) }}</text>
-        <!-- 功能A: price>0 为平台代收每人费用（真实代收，支付成功才占名额）；否则按 payType 文案展示线下结算语义 -->
-        <text v-if="perPersonFee > 0" class="detail__price">💰 {{ t('每人') }} ¥{{ formatYuan(perPersonFee) }}（{{ t('在线支付后加入，平台代收') }}）</text>
+        <!-- 功能A: 在线收费组局（payType 在线收费 且 price>0）为平台代收每人费用，支付成功才占名额；
+             V5-R1-6: 存量旧文案（AA制/到店AA等）按线下结算展示，不引导在线支付 -->
+        <text v-if="requiresOnlinePay" class="detail__price">💰 {{ t('每人') }} ¥{{ formatYuan(perPersonFee) }}（{{ t('在线支付后加入，平台代收') }}）</text>
         <text v-else-if="detail.payType">💰 {{ payTypeText }}</text>
       </view>
 
@@ -32,7 +33,7 @@
       </view>
       <view v-else class="detail__actions">
         <button class="detail__btn" :disabled="acting" @tap="handleJoin">
-          {{ perPersonFee > 0 ? `${t('支付')} ¥${formatYuan(perPersonFee)} ${t('加入组局')}` : t('加入组局') }}
+          {{ requiresOnlinePay ? `${t('支付')} ¥${formatYuan(perPersonFee)} ${t('加入组局')}` : t('加入组局') }}
         </button>
       </view>
     </view>
@@ -60,6 +61,8 @@ import {
   PAY_POLL_MAX_TIMES,
   buildPaymentDescription,
   formatYuan,
+  isOnlinePaidParty,
+  isOrderAlreadyPaidError,
   isPaidState,
   isRefundState,
   parsePerPersonFee,
@@ -139,13 +142,16 @@ const payTypeText = computed(() => {
   return pt
 })
 
-// 功能A: 每人费用（price>0 即付费组局，平台代收）
+// 功能A: 每人费用（price>0 即展示费用）
 const perPersonFee = computed(() => parsePerPersonFee(detail.value?.price))
+// V5-R1-6: 仅"在线收费"组局（payType 在线收费 且 price>0）引导先支付后加入；
+// 存量旧文案（AA制/到店AA等）按线下结算处理，加入不拦截
+const requiresOnlinePay = computed(() => isOnlinePaidParty(detail.value?.payType, detail.value?.price))
 
 const handleJoin = async () => {
   if (acting.value) return
-  // 付费组局: 先确认金额 → 支付 → 轮询 PAID → joinParty（支付成功回调也会代为占名额，此处幂等兜底）
-  if (perPersonFee.value > 0) {
+  // 在线收费组局: 先确认金额 → 支付 → 轮询 PAID → joinParty（支付成功回调也会代为占名额，此处幂等兜底）
+  if (requiresOnlinePay.value) {
     const confirmed = await new Promise<boolean>((resolve) => {
       Taro.showModal({
         title: t('付费组局'),
@@ -158,21 +164,34 @@ const handleJoin = async () => {
   }
   acting.value = true
   try {
-    if (perPersonFee.value > 0) {
+    if (requiresOnlinePay.value) {
       const paid = await payPartyFeeThenConfirm()
       if (!paid) {
-        Taro.showToast({ title: t('需完成支付后才能加入组局'), icon: 'none', duration: 2500 })
-        return
+        // V5-R2-F3/F1: 轮询超时≠未支付 — 微信侧可能已扣款仅回调未达。不再提示"需完成支付"
+        // （对已扣款用户误导），直接尝试 joinParty: 已扣款用户由后端 hasPaidRecord 放行，
+        // 真未支付用户得到后端明确拒绝文案，不再陷入"重试→create 被拒"死循环
+        Taro.showToast({ title: t('支付已完成，正在确认名额…'), icon: 'none', duration: 2000 })
       }
     }
-    await partyApi.join(id.value)
-    Taro.showToast({ title: t('加入成功'), icon: 'success' })
-    joined.value = true
-    loadDetail()
+    await joinPartyDirectly()
   } catch (e) {
-    const err = e as { errMsg?: string; message?: string }
+    const err = e as { errMsg?: string; code?: number; message?: string }
     if (err?.errMsg?.includes('cancel')) {
       Taro.showToast({ title: t('已取消支付，需完成支付后才能加入组局'), icon: 'none', duration: 2500 })
+    } else if (isOrderAlreadyPaidError(err)) {
+      // V5-R2-F1: create 被后端 ORDER_ALREADY_PAID 拒绝 → 用户已扣款，跳过 create 直接 joinParty 兜底
+      try {
+        Taro.showLoading({ title: t('支付已完成，正在确认名额…') })
+        await joinPartyDirectly()
+        Taro.hideLoading()
+      } catch (joinErr) {
+        Taro.hideLoading()
+        Taro.showToast({
+          title: (joinErr as { message?: string })?.message || t('名额确认失败，请稍后在"已加入"状态查看'),
+          icon: 'none',
+          duration: 2500,
+        })
+      }
     } else {
       Taro.showToast({ title: err?.message || (e instanceof Error && e.message ? e.message : t('操作失败')), icon: 'none' })
     }
@@ -181,12 +200,20 @@ const handleJoin = async () => {
   }
 }
 
+/** joinParty 成功后的统一收尾（直调与兜底路径共用） */
+const joinPartyDirectly = async () => {
+  await partyApi.join(id.value)
+  Taro.showToast({ title: t('加入成功'), icon: 'success' })
+  joined.value = true
+  loadDetail()
+}
+
 /**
  * 功能A: 发起组局报名费支付并轮询确认。
- * 返回 true=已确认支付（PAID）；false=取消/处理中/退款（不可 join）。
+ * 返回 true=已确认支付（PAID）；false=取消/处理中/退款（V5-R2-F1: 超时后由调用方直调 joinParty 兜底，
+ * 已扣款用户凭后端 hasPaidRecord 放行，不再重试 create——后端对 PAID 记录会抛 ORDER_ALREADY_PAID）。
  * 后端 POST /v1/payment/create (bizType=PARTY) 金额服务端取组局 price，客户端不可篡改；
- * 支付成功回调 fulfillBusinessOrder(PARTY) 会代为占名额，轮询失败时用户稍后重试 join 仍可凭
- * PAID 记录放行（hasPaidRecord 兜底），不会重复扣款（同组局已有 PENDING/PAID 支付单时服务端幂等拒绝）。
+ * 支付成功回调 fulfillBusinessOrder(PARTY) 会代为占名额。
  */
 const payPartyFeeThenConfirm = async (): Promise<boolean> => {
   let appId = ''

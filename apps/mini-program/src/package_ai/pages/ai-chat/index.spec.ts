@@ -224,6 +224,29 @@ describe('package_ai/ai-chat P1 交互', () => {
     expect(mockTaro.setClipboardData.mock.calls[0][0]?.data).toBe('第一答')
   })
 
+  it('V5-R2-F10: 复制失败不再静默 — fail 回调给出 toast 提示', async () => {
+    // 本用例临时让剪贴板写入走 fail 分支（部分平台超长内容会失败）
+    const successOnly = (opts: { data?: string; success?: () => void }) => opts?.success?.()
+    mockTaro.setClipboardData.mockImplementation(
+      (opts: { data?: string; success?: () => void; fail?: () => void }) => opts?.fail?.(),
+    )
+    try {
+      const task = makeSseTask()
+      mockTaro.request.mockImplementation(() => task)
+      const wrapper = await mountPage()
+      await flushPromises()
+
+      const bubbles = wrapper.findAll('.ai-msg')
+      mockTaro.showToast.mockClear()
+      await bubbles[bubbles.length - 1].find('.ai-msg__action').trigger('tap')
+
+      expect(mockTaro.showToast).toHaveBeenCalledTimes(1)
+      expect((mockTaro.showToast.mock.calls[0][0] as { title: string }).title).toBe('复制失败，内容可能过长')
+    } finally {
+      mockTaro.setClipboardData.mockImplementation(successOnly)
+    }
+  })
+
   it('P1-3: 欢迎语（无前置提问）不显示重新生成/复制', async () => {
     mockListSessions.mockResolvedValue({ records: [], total: 0 })
     mockListMessages.mockResolvedValue([])

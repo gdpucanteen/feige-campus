@@ -110,4 +110,23 @@ describe('package_schedule/add 冲突检测', () => {
     expect(mockTaro.showModal).not.toHaveBeenCalled()
     expect(mockCourseAdd).toHaveBeenCalledTimes(1)
   })
+
+  it('V5-R2-F14: startWeek>endWeek 直接拒绝提交（toast 提示，不弹冲突、不调接口）', async () => {
+    mockCourseList.mockResolvedValue([existingCourse])
+    const wrapper = await mountPage()
+    await wrapper.findAll('input')[0].setValue('大学英语')
+    await wrapper.find('.add-course-page__add-btn').trigger('tap')
+    // 倒置周次: 起=16 止=1（页面上 input-mini 依次为 起始周/结束周）
+    const miniInputs = wrapper.findAll('.add-course-page__input-mini')
+    expect(miniInputs.length).toBeGreaterThanOrEqual(2)
+    await miniInputs[miniInputs.length - 2].setValue('16')
+    await miniInputs[miniInputs.length - 1].setValue('1')
+    await wrapper.find('.add-course-page__submit').trigger('tap')
+    await flushPromises()
+
+    expect(mockTaro.showToast).toHaveBeenCalledTimes(1)
+    expect((mockTaro.showToast.mock.calls[0][0] as { title: string }).title).toBe('开始周不能晚于结束周')
+    expect(mockTaro.showModal).not.toHaveBeenCalled()
+    expect(mockCourseAdd).not.toHaveBeenCalled()
+  })
 })

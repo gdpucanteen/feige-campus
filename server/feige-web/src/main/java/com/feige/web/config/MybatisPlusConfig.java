@@ -83,6 +83,12 @@ public class MybatisPlusConfig {
             // 消息表本身无 school_id 列更会被注入不存在的列直接 SQL 报错。两表统一忽略租户拦截。
             "bbs_ai_chat_session",   // AI 会话（通过 userId 归属校验；异步线程无请求上下文）
             "bbs_ai_chat_message",   // AI 消息（无 school_id 列；通过 sessionId+user_id 关联）
+            // V5-R1-5修复(P2): 以下 V32~V34 新表均无 school_id 列且此前未忽略 —
+            // TenantLineInnerInterceptor 对其全部 SQL 注入不存在的 school_id 列，
+            // 真实 MySQL 下必然 Unknown column 报错。行级安全由 user/activity 归属过滤保证：
+            "bbs_signupinfo",            // 活动报名信息（归属由 SignUpActivity.schoolId+ownerId 及 userId 保证）
+            "bbs_secondhand_favorite",   // 二手收藏（user_id+item_id 归属，商品行已有租户隔离）
+            "bbs_secondhand_view_history", // 二手浏览历史（user_id+item_id 归属，同上）
             "flyway_schema_history"      // Flyway 迁移表
     );
 

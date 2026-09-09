@@ -36,6 +36,21 @@
         </view>
       </template>
     </view>
+    <!-- P1-16: 资产聚合条 — 钱包余额 / 积分 / AI 资源点（接口失败显示 —） -->
+    <view v-if="auth.isAuthenticated" class="mine-page__assets">
+      <view class="mine-page__asset-card" @tap="goAsset(ASSET_ROUTES.wallet)">
+        <text class="mine-page__asset-value">{{ walletDisplay }}</text>
+        <text class="mine-page__asset-label">{{ t('钱包余额') }}</text>
+      </view>
+      <view class="mine-page__asset-card" @tap="goAsset(ASSET_ROUTES.score)">
+        <text class="mine-page__asset-value">{{ scoreDisplay }}</text>
+        <text class="mine-page__asset-label">{{ t('积分') }}</text>
+      </view>
+      <view class="mine-page__asset-card" @tap="goAsset(ASSET_ROUTES.ai)">
+        <text class="mine-page__asset-value">{{ aiDisplay }}</text>
+        <text class="mine-page__asset-label">{{ t('AI资源点') }}</text>
+      </view>
+    </view>
     <!-- K1: 成就徽章 -->
     <view v-if="auth.isAuthenticated && achievements.length > 0" class="mine-page__achievements">
       <text class="mine-page__achievements-title">🏆 {{ t('成就徽章') }}</text>
@@ -76,12 +91,16 @@
       >{{ checkinDone ? t('已签到') : t('签到') }}</button>
     </view>
 
-    <!-- 功能列表 -->
-    <view class="mine-page__menu">
-      <view v-for="item in menuItems" :key="item.text" class="mine-page__menu-item" @tap="() => item.url && Taro.navigateTo({ url: item.url })">
-        <text style="font-size: 40rpx">{{ item.icon }}</text>
-        <text class="mine-page__menu-text">{{ item.text }}</text>
-        <text class="mine-page__menu-arrow">›</text>
+    <!-- P1-16: 功能分组菜单（内容管理/交易订单/社区互动/设置支持，路由与原 22 项一致） -->
+    <view v-for="group in menuGroups" :key="group.title" class="mine-page__menu-group">
+      <view class="mine-page__menu-group-title">
+        <text>{{ t(group.title) }}</text>
+      </view>
+      <view class="mine-page__menu-grid">
+        <view v-for="item in group.items" :key="item.text" class="mine-page__menu-item" @tap="() => item.url && Taro.navigateTo({ url: item.url })">
+          <text class="mine-page__menu-icon">{{ item.icon }}</text>
+          <text class="mine-page__menu-text">{{ t(item.text) }}</text>
+        </view>
       </view>
     </view>
 
@@ -126,16 +145,51 @@
 
 <script setup lang="ts">
 import Taro, { useDidShow, usePullDownRefresh } from '@tarojs/taro'
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import { useAuthStore } from '@/stores/auth'
-import { userApi, contentApi, userLevelApi } from '@/services/api'
+import { userApi, contentApi, userLevelApi, walletApi, scoreApi, aiApi } from '@/services/api'
 import type { LevelInfo as UserLevelInfo, BadgeDetail, BadgeItem } from '@/services/api'
 import { useI18n } from 'vue-i18n'
+import { MENU_GROUPS, ASSET_ROUTES, formatAssetValue } from './mine-menu'
 
 const { t } = useI18n()
 const auth = useAuthStore()
+
+// P1-16: 四组菜单（深链路径与原平铺 22 项完全一致）
+const menuGroups = MENU_GROUPS
+
+// ==================== P1-16: 资产聚合条 ====================
+/** null = 接口失败/未加载，展示 "—" */
+const walletBalance = ref<number | null>(null)
+const scoreBalance = ref<number | null>(null)
+const aiBalance = ref<number | null>(null)
+
+const walletDisplay = computed(() => formatAssetValue(walletBalance.value, (v) => v.toFixed(2)))
+const scoreDisplay = computed(() => formatAssetValue(scoreBalance.value))
+const aiDisplay = computed(() => formatAssetValue(aiBalance.value))
+
+const loadAssets = () => {
+  if (!auth.isAuthenticated) return
+  // 三个接口彼此独立，任一失败该卡显示 "—"，不互相阻塞
+  walletApi.balance().then((v) => {
+    const n = Number(v)
+    walletBalance.value = Number.isFinite(n) ? n : null
+  }).catch(() => { walletBalance.value = null })
+  scoreApi.balance().then((v) => {
+    const n = Number(v)
+    scoreBalance.value = Number.isFinite(n) ? n : null
+  }).catch(() => { scoreBalance.value = null })
+  aiApi.getToken().then((v) => {
+    const n = Number(v?.balance)
+    aiBalance.value = Number.isFinite(n) ? n : null
+  }).catch(() => { aiBalance.value = null })
+}
+
+const goAsset = (url: string) => {
+  Taro.navigateTo({ url })
+}
 
 // 内容 Tab
 interface TabContent {
@@ -289,7 +343,14 @@ const loadCheckinStatus = async () => {
   } catch { /* ignore */ }
 }
 
-useDidShow(() => { loadLevelInfo(); loadTabContents(); initCheckinWeek(); loadCheckinStatus(); loadAchievements() })
+useDidShow(() => {
+  loadLevelInfo()
+  loadTabContents()
+  initCheckinWeek()
+  loadCheckinStatus()
+  loadAchievements()
+  loadAssets()
+})
 
 // BUG-19修复: app.config.ts 全局 enablePullDownRefresh: true 且本页未覆写关闭，
 // 此前无 usePullDownRefresh 处理器，下拉刷新动画永不停止
@@ -299,33 +360,9 @@ usePullDownRefresh(() => {
     loadTabContents(),
     loadCheckinStatus(),
     loadAchievements(),
+    Promise.resolve().then(loadAssets),
   ]).finally(() => Taro.stopPullDownRefresh())
 })
-
-const menuItems = [
-  { icon: '🛵', text: t('跑腿大厅'), url: '/package_errand/pages/errand-list/index' },
-  { icon: '🛍️', text: t('二手交易'), url: '/package_trade/pages/secondhand/index' },
-  { icon: '📦', text: t('交易中心'), url: '/package_trade/pages/secondhand/my-center' },
-  { icon: '🎉', text: t('组局'), url: '/package_trade/pages/party-list/index' },
-  { icon: '🤖', text: t('AI助手'), url: '/package_ai/pages/ai-chat/index' },
-  { icon: '📅', text: t('课程表'), url: '/package_schedule/pages/schedule/index' },
-  { icon: '📊', text: t('评分系统'), url: '/package_rating/pages/category-list/index' },
-  { icon: '🌐', text: t('跨校广场'), url: '/package_cross/pages/square/index' },
-  { icon: '💰', text: t('悬赏大厅'), url: '/package_misc/pages/reward/index' },
-  { icon: '🔥', text: t('热帖榜'), url: '/package_misc/pages/hot-posts/index' },
-  { icon: '🏷️', text: t('板块广场'), url: '/package_misc/pages/plate-list/index' },
-  { icon: '⏰', text: t('打卡活动'), url: '/package_misc/pages/clock-in/index' },
-  { icon: '🎁', text: t('积分兑换'), url: '/package_misc/pages/exchange-center/index' },
-  { icon: '🎉', text: t('活动中心'), url: '/package_misc/pages/activity-list/index' },
-  { icon: '📋', text: t('我的发布'), url: '/pages/my-posts/index' },
-  { icon: '❤️', text: t('我的关注'), url: '/pages/my-follow/index' },
-  { icon: '👥', text: t('我的粉丝'), url: '/pages/my-fans/index' },
-  { icon: '🎓', text: t('校友认证'), url: '/package_misc/pages/verify/index' },
-  { icon: '💳', text: t('增值服务'), url: '/package_misc/pages/recharge/index' },
-  { icon: '🏫', text: t('切换学校'), url: '/package_misc/pages/change-school/index' },
-  { icon: '⚙️', text: t('设置'), url: '/pages/settings/index' },
-  { icon: 'ℹ️', text: t('关于我们'), url: '/package_misc/pages/about/index' },
-]
 
 const goLogin = () => Taro.navigateTo({ url: '/pages/login/index' })
 const handleLogout = () => {
@@ -337,27 +374,43 @@ const handleLogout = () => {
 </script>
 
 <style lang="scss">
+/*
+ * P1-16: 布局全部走 app.scss 的 theme token（--bg-card / --text 系 / --border 系 / --accent 等），
+ * 暗色模式由 :root media query + app.vue 根节点 .theme-dark class 自动切换，
+ * 本页不再维护独立的 prefers-color-scheme 覆盖块。
+ */
 .mine-page {
-  min-height: 100vh; background: #f5f5f5;
-  &__profile { display: flex; align-items: center; padding: 32rpx 24rpx; background: linear-gradient(135deg, #4f46e5, #7c3aed); }
+  min-height: 100vh; background: var(--bg-primary);
+  &__profile { display: flex; align-items: center; padding: 32rpx 24rpx; background: linear-gradient(135deg, var(--accent), var(--secondary)); }
   &__avatar { width: 100rpx; height: 100rpx; border-radius: 50%; background: rgba(255,255,255,0.3); display: flex; align-items: center; justify-content: center; overflow: hidden; }
   &__avatar-img { width: 100%; height: 100%; }
   &__avatar-default { font-size: 40rpx; color: #fff; font-weight: 600; }
   &__info { margin-left: 24rpx; display: flex; flex-direction: column; gap: 8rpx; flex: 1; }
   &__name-row { display: flex; align-items: center; gap: 12rpx; flex-wrap: wrap; }
-  &__nickname { font-size: 34rpx; font-weight: 600; color: #fff; }
+  &__nickname { font-size: 34rpx; font-weight: 600; color: var(--text-inverse); }
   &__badge { display: inline-flex; align-items: center; gap: 4rpx; background: rgba(255,255,255,0.25); border-radius: 20rpx; padding: 4rpx 16rpx; }
   &__badge-icon { font-size: 24rpx; }
-  &__badge-text { font-size: 22rpx; color: #fff; font-weight: 600; }
+  &__badge-text { font-size: 22rpx; color: var(--text-inverse); font-weight: 600; }
   &__score { font-size: 24rpx; color: rgba(255,255,255,0.8); }
   &__progress { margin-top: 8rpx; }
   &__progress-bar { height: 12rpx; background: rgba(255,255,255,0.2); border-radius: 6rpx; overflow: hidden; }
-  &__progress-fill { height: 100%; background: linear-gradient(90deg, #fbbf24, #f59e0b); border-radius: 6rpx; transition: width 0.6s ease; }
+  &__progress-fill { height: 100%; background: linear-gradient(90deg, var(--warning-light), var(--warning)); border-radius: 6rpx; transition: width 0.6s ease; }
   &__progress-text { font-size: 20rpx; color: rgba(255,255,255,0.7); margin-top: 4rpx; display: block; }
-  &__max-level { margin-top: 8rpx; font-size: 22rpx; color: #fbbf24; }
-  &__login-btn { font-size: 28rpx; color: #fff; background: transparent; border: 1px solid rgba(255,255,255,0.5); border-radius: 30rpx; padding: 8rpx 32rpx; }
+  &__max-level { margin-top: 8rpx; font-size: 22rpx; color: var(--warning-light); }
+  &__login-btn { font-size: 28rpx; color: var(--text-inverse); background: transparent; border: 1px solid rgba(255,255,255,0.5); border-radius: 30rpx; padding: 8rpx 32rpx; }
+
+  /* P1-16: 资产聚合条 — 钱包余额/积分/AI 资源点三卡 */
+  &__assets { display: flex; gap: 16rpx; margin: 24rpx 24rpx 0; }
+  &__asset-card {
+    flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8rpx;
+    background: var(--bg-card); border-radius: 16rpx; padding: 24rpx 12rpx;
+    box-shadow: var(--shadow-sm);
+  }
+  &__asset-value { font-size: 34rpx; font-weight: 700; color: var(--accent); }
+  &__asset-label { font-size: 22rpx; color: var(--text-tertiary); }
+
   &__checkin {
-    margin: 24rpx; background: linear-gradient(135deg, #667eea, #764ba2);
+    margin: 24rpx; background: linear-gradient(135deg, var(--accent-light), var(--secondary));
     border-radius: 16rpx; padding: 24rpx; display: flex; align-items: center; justify-content: space-between;
   }
   &__checkin-info { display: flex; align-items: center; gap: 32rpx; }
@@ -375,59 +428,42 @@ const handleLogout = () => {
   &__checkin-day-icon { font-size: 22rpx; color: #fff; font-weight: 600; }
   &__checkin-btn {
     font-size: 26rpx; padding: 16rpx 40rpx; border-radius: 32rpx; border: none;
-    background: #fff; color: #764ba2; font-weight: 600; line-height: 1.5;
+    background: #fff; color: var(--secondary); font-weight: 600; line-height: 1.5;
     &--done { background: rgba(255,255,255,0.3); color: rgba(255,255,255,0.6); }
   }
 
-  &__menu { margin: 24rpx; background: #fff; border-radius: 16rpx; overflow: hidden; }
-  &__menu-item { display: flex; align-items: center; padding: 24rpx; border-bottom: 1rpx solid #f5f5f5; }
-  &__menu-text { flex: 1; margin-left: 16rpx; font-size: 28rpx; color: #333; }
-  &__menu-arrow { font-size: 32rpx; color: #ccc; }
+  /* P1-16: 分组菜单 — 每组一张卡 + 4 列网格 */
+  &__menu-group { margin: 24rpx; background: var(--bg-card); border-radius: 16rpx; overflow: hidden; }
+  &__menu-group-title { padding: 24rpx 24rpx 8rpx; font-size: 26rpx; font-weight: 600; color: var(--text-secondary); }
+  &__menu-grid { display: grid; grid-template-columns: repeat(4, 1fr); padding: 8rpx 12rpx 20rpx; }
+  &__menu-item {
+    display: flex; flex-direction: column; align-items: center; gap: 10rpx;
+    padding: 20rpx 4rpx; border-radius: 12rpx;
+    &:active { background: var(--bg-hover); }
+  }
+  &__menu-icon { font-size: 40rpx; line-height: 1; }
+  &__menu-text { font-size: 24rpx; color: var(--text-primary); text-align: center; }
   &__logout { margin: 32rpx 24rpx; }
-  &__logout-btn { width: 100%; height: 88rpx; border-radius: 44rpx; background: #fff; color: #ff4d4f; font-size: 30rpx; border: none; }
-  &__content { margin: 24rpx; background: #fff; border-radius: 16rpx; overflow: hidden; }
-  &__content-tabs { display: flex; border-bottom: 1rpx solid #f0f0f0; }
-  &__content-tab { flex: 1; text-align: center; padding: 24rpx 0; font-size: 28rpx; color: #999; position: relative; }
-  &__content-tab--active { color: #4f46e5; font-weight: 600; &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 48rpx; height: 4rpx; background: #4f46e5; border-radius: 2rpx; } }
+  &__logout-btn { width: 100%; height: 88rpx; border-radius: 44rpx; background: var(--bg-card); color: var(--danger); font-size: 30rpx; border: none; }
+  &__content { margin: 24rpx; background: var(--bg-card); border-radius: 16rpx; overflow: hidden; }
+  &__content-tabs { display: flex; border-bottom: 1rpx solid var(--border-light); }
+  &__content-tab { flex: 1; text-align: center; padding: 24rpx 0; font-size: 28rpx; color: var(--text-tertiary); position: relative; }
+  &__content-tab--active { color: var(--accent); font-weight: 600; &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 48rpx; height: 4rpx; background: var(--accent); border-radius: 2rpx; } }
   &__tab-loading { padding: 16rpx; }
   &__tab-list { padding: 0 24rpx; }
-  &__tab-item { padding: 24rpx 0; border-bottom: 1rpx solid #f5f5f5; }
-  &__tab-item-title { font-size: 28rpx; color: #333; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  &__tab-item-meta { display: flex; gap: 24rpx; margin-top: 8rpx; font-size: 22rpx; color: #999; }
-  &__tab-item-plate { color: #4f46e5; }
+  &__tab-item { padding: 24rpx 0; border-bottom: 1rpx solid var(--border-light); }
+  &__tab-item-title { font-size: 28rpx; color: var(--text-primary); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__tab-item-meta { display: flex; gap: 24rpx; margin-top: 8rpx; font-size: 22rpx; color: var(--text-tertiary); }
+  &__tab-item-plate { color: var(--accent); }
   &__tab-empty { display: flex; flex-direction: column; align-items: center; padding: 80rpx 0; }
-  &__tab-empty-text { font-size: 26rpx; color: #999; margin-top: 16rpx; }
-  &__achievements { margin: 24rpx; background: #fff; border-radius: 16rpx; padding: 24rpx; }
-  &__achievements-title { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
+  &__tab-empty-text { font-size: 26rpx; color: var(--text-tertiary); margin-top: 16rpx; }
+  &__achievements { margin: 24rpx; background: var(--bg-card); border-radius: 16rpx; padding: 24rpx; }
+  &__achievements-title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
   &__achievements-scroll { white-space: nowrap; }
-  &__badge { display: inline-flex; flex-direction: column; align-items: center; width: 160rpx; margin-right: 16rpx; padding: 20rpx 8rpx; background: #f9f9ff; border-radius: 12rpx; vertical-align: top; }
+  &__badge { display: inline-flex; flex-direction: column; align-items: center; width: 160rpx; margin-right: 16rpx; padding: 20rpx 8rpx; background: var(--accent-bg); border-radius: 12rpx; vertical-align: top; }
   &__badge--locked { opacity: 0.4; filter: grayscale(1); }
   &__badge-icon { font-size: 48rpx; }
-  &__badge-name { font-size: 22rpx; font-weight: 600; color: #333; margin-top: 8rpx; text-align: center; }
-  &__badge-desc { font-size: 18rpx; color: #999; margin-top: 4rpx; text-align: center; white-space: normal; }
-}
-
-@media (prefers-color-scheme: dark) {
-  .mine-page {
-    background: #121212;
-    &__menu { background: #1e1e1e; }
-    &__menu-item { border-bottom-color: #333; }
-    &__menu-text { color: #ccc; }
-    &__logout-btn { background: #1e1e1e; }
-    &__content { background: #1e1e1e; }
-    &__content-tabs { border-bottom-color: #333; }
-    &__content-tab { color: #666; }
-    &__content-tab--active { color: #818cf8; &::after { background: #818cf8; } }
-    &__tab-item { border-bottom-color: #333; }
-    &__tab-item-title { color: #ccc; }
-    &__tab-item-meta { color: #888; }
-    &__tab-item-plate { color: #818cf8; }
-    &__tab-empty-text { color: #888; }
-    &__achievements { background: #1e1e1e; }
-    &__achievements-title { color: #f5f5f5; }
-    &__badge { background: #2a2a2a; }
-    &__badge-name { color: #ccc; }
-    &__badge-desc { color: #666; }
-  }
+  &__badge-name { font-size: 22rpx; font-weight: 600; color: var(--text-primary); margin-top: 8rpx; text-align: center; }
+  &__badge-desc { font-size: 18rpx; color: var(--text-tertiary); margin-top: 4rpx; text-align: center; white-space: normal; }
 }
 </style>

@@ -70,9 +70,11 @@ class PartyPaidJoinTest extends MybatisPlusTestBase {
     }
 
     private Party paidParty() {
+        // V5-R1-6: 在线收费组局 = price>0 且 payType 为在线收费（新发布页写入值）
         return new Party().setId(1).setTitle("收费组局").setUserId("owner")
                 .setStatus(1).setNum(5).setNumJoin(0)
-                .setPrice(new BigDecimal("20.00"));
+                .setPrice(new BigDecimal("20.00"))
+                .setPayType("在线收费");
     }
 
     @Test
@@ -160,5 +162,49 @@ class PartyPaidJoinTest extends MybatisPlusTestBase {
         service.joinParty("1", "u");
         verify(payRecordService, org.mockito.Mockito.never())
                 .hasPaidRecord(any(), any(), any());
+    }
+
+    @Test
+    void legacyPricePositiveWithOldAaTextIsNotBlocked() {
+        // V5-R1-6修复(P2): 存量 price>0 旧数据（旧文案"AA制"/"到店AA"等）price 原语义为
+        // 展示性"每人费用"，按线下结算处理 — join 不强制在线支付、不校验支付记录
+        Party legacyAA = new Party().setId(1).setStatus(1).setNum(5).setNumJoin(0)
+                .setPrice(new BigDecimal("50.00")).setPayType("AA制");
+        when(mapper.selectById("1")).thenReturn(legacyAA);
+        when(joinMapper.selectOne(any())).thenReturn(null);
+        when(joinMapper.insert(any(PartyJoin.class))).thenReturn(1);
+        when(mapper.update(isNull(), any())).thenReturn(1);
+
+        service.joinParty("1", "u");
+        verify(joinMapper).insert(any(PartyJoin.class));
+        verify(payRecordService, org.mockito.Mockito.never())
+                .hasPaidRecord(any(), any(), any());
+    }
+
+    @Test
+    void legacyPricePositiveWithArrivalAaTextIsNotBlocked() {
+        // 同上: 新文案"到店AA"（线下结算语义）即使 price>0 也不拦截
+        Party arrivalAA = new Party().setId(1).setStatus(1).setNum(5).setNumJoin(0)
+                .setPrice(new BigDecimal("30.00")).setPayType("到店AA");
+        when(mapper.selectById("1")).thenReturn(arrivalAA);
+        when(joinMapper.selectOne(any())).thenReturn(null);
+        when(joinMapper.insert(any(PartyJoin.class))).thenReturn(1);
+        when(mapper.update(isNull(), any())).thenReturn(1);
+
+        service.joinParty("1", "u");
+        verify(payRecordService, org.mockito.Mockito.never())
+                .hasPaidRecord(any(), any(), any());
+    }
+
+    @Test
+    void onlineEnumPayTypeWithPriceIsBlocked() {
+        // 'ONLINE' 枚举值（后端兼容口径）同样视为在线收费 — 无支付记录仍拒绝
+        Party online = new Party().setId(1).setStatus(1).setNum(5).setNumJoin(0)
+                .setPrice(new BigDecimal("20.00")).setPayType("ONLINE");
+        when(mapper.selectById("1")).thenReturn(online);
+        when(payRecordService.hasPaidRecord("u", "PARTY", "1")).thenReturn(false);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.joinParty("1", "u"));
+        assertTrue(ex.getMessage().contains("付费"));
     }
 }

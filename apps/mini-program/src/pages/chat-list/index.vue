@@ -1,50 +1,52 @@
 <template>
   <view class="chat-list-page">
     <CustomNavBar :title="t('私信')" show-back />
-    <!-- 会话列表 -->
+    <!-- 三态：加载骨架 / 错误态 / 空态 / 会话列表 -->
     <view class="chat-list">
-      <view
-        v-for="item in chatList"
-        :key="item.userId || item.chatterId"
-        class="chat-item"
-        @tap="goChat(item)"
-        @longpress="onLongPress(item)"
-      >
-        <view class="chat-item__avatar-wrap">
-          <image
-            v-if="item.headimgUrl"
-            class="chat-item__avatar"
-            :src="item.headimgUrl"
-            mode="aspectFill"
-          />
-          <view v-else class="chat-item__avatar chat-item__avatar--placeholder">
-            <text>{{ (item.nickName || 'U')[0] }}</text>
-          </view>
-          <view v-if="item.unReadNum > 0" class="chat-item__badge">
-            {{ item.unReadNum > 99 ? '99+' : item.unReadNum }}
-          </view>
-        </view>
-        <view class="chat-item__body">
-          <view class="chat-item__top">
-            <view class="chat-item__name-row">
-              <text class="chat-item__name">{{ item.nickName || t('校园用户') }}</text>
-              <text v-if="item.userState === 2" class="chat-item__verified">✓</text>
-            </view>
-            <text class="chat-item__time">{{ formatTime(item.createTime) }}</text>
-          </view>
-          <text class="chat-item__last">{{ item.messageContent || t('暂无消息') }}</text>
-        </view>
-      </view>
+      <!-- 加载骨架 -->
+      <Skeleton v-if="loading" type="user-list" :count="5" />
+
+      <!-- P1-15: 错误态（加载失败，可重试） -->
+      <ErrorState v-else-if="loadError" :text="t('会话列表加载失败')" :hint="t('请检查网络连接后重试')" :retry-text="t('重新加载')" @retry="handleRetry" />
 
       <!-- 空状态 -->
-      <view v-if="!loading && chatList.length === 0" class="chat-empty">
-        <text style="font-size: 80rpx">💬</text>
-        <text class="chat-empty__text">{{ t('暂无私信') }}</text>
-        <text class="chat-empty__hint">{{ t('去帖子评论区找同学聊聊吧') }}</text>
-      </view>
+      <EmptyState v-else-if="chatList.length === 0" icon="💬" :text="t('暂无私信')" :hint="t('去帖子评论区找同学聊聊吧')" />
 
-      <!-- 加载骨架 -->
-      <Skeleton v-if="loading" type="default" :count="5" />
+      <!-- 会话列表 -->
+      <template v-else>
+        <view
+          v-for="item in chatList"
+          :key="item.userId || item.chatterId"
+          class="chat-item"
+          @tap="goChat(item)"
+          @longpress="onLongPress(item)"
+        >
+          <view class="chat-item__avatar-wrap">
+            <image
+              v-if="item.headimgUrl"
+              class="chat-item__avatar"
+              :src="item.headimgUrl"
+              mode="aspectFill"
+            />
+            <view v-else class="chat-item__avatar chat-item__avatar--placeholder">
+              <text>{{ (item.nickName || 'U')[0] }}</text>
+            </view>
+            <view v-if="item.unReadNum > 0" class="chat-item__badge">
+              {{ item.unReadNum > 99 ? '99+' : item.unReadNum }}
+            </view>
+          </view>
+          <view class="chat-item__body">
+            <view class="chat-item__top">
+              <view class="chat-item__name-row">
+                <text class="chat-item__name">{{ item.nickName || t('校园用户') }}</text>
+                <text v-if="item.userState === 2" class="chat-item__verified">✓</text>
+              </view>
+              <text class="chat-item__time">{{ formatTime(item.createTime) }}</text>
+            </view>
+            <text class="chat-item__last">{{ item.messageContent || t('暂无消息') }}</text>
+          </view>
+        </view>
+      </template>
     </view>
   </view>
 </template>
@@ -54,6 +56,8 @@ import { ref } from 'vue'
 import Taro, { useDidShow } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import Skeleton from '@/components/Skeleton.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import ErrorState from '@/components/ErrorState.vue'
 import { chatApi } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
@@ -74,6 +78,8 @@ interface ChatListItem {
 
 const chatList = ref<ChatListItem[]>([])
 const loading = ref(true)
+// P1-15: 加载失败态（内联 ErrorState + 重试，替代纯 toast）
+const loadError = ref(false)
 
 useDidShow(async () => {
   await loadList()
@@ -81,15 +87,19 @@ useDidShow(async () => {
 
 const loadList = async () => {
   loading.value = true
+  loadError.value = false
   try {
     const res = await chatApi.list()
     chatList.value = Array.isArray(res) ? (res as ChatListItem[]) : ((res as { list?: ChatListItem[] })?.list || [])
   } catch {
-    Taro.showToast({ title: t('加载失败'), icon: 'none' })
+    loadError.value = true
   } finally {
     loading.value = false
   }
 }
+
+// P1-15: 错误态重试
+const handleRetry = () => { loadList() }
 
 const goChat = (item: ChatListItem) => {
   if (item.isOpen === 0) {
@@ -161,9 +171,10 @@ const formatTime = (timeStr: string): string => {
 </script>
 
 <style lang="scss">
+/* 颜色全部走 app.scss theme token：prefers-color-scheme 与 .theme-dark 双通道自动适配 */
 .chat-list-page {
   min-height: 100vh;
-  background: #f5f5f5;
+  background: var(--bg-primary);
 }
 
 .chat-list {
@@ -173,15 +184,15 @@ const formatTime = (timeStr: string): string => {
 .chat-item {
   display: flex;
   align-items: center;
-  background: #fff;
-  border-radius: 16rpx;
+  background: var(--bg-card);
+  border-radius: var(--radius-lg);
   padding: 24rpx;
   margin-bottom: 12rpx;
   position: relative;
   transition: all 0.15s;
 
   &:active {
-    background: #f9f9f9;
+    background: var(--bg-hover);
   }
 
   &__avatar-wrap {
@@ -193,7 +204,7 @@ const formatTime = (timeStr: string): string => {
     width: 88rpx;
     height: 88rpx;
     border-radius: 50%;
-    background: #f0f0f0;
+    background: var(--bg-hover);
 
     &--placeholder {
       display: flex;
@@ -201,8 +212,8 @@ const formatTime = (timeStr: string): string => {
       justify-content: center;
       font-size: 36rpx;
       font-weight: 600;
-      color: #fff;
-      background: linear-gradient(135deg, #4f46e5, #7c3aed);
+      color: var(--accent-contrast);
+      background: linear-gradient(135deg, var(--accent), var(--secondary));
     }
   }
 
@@ -210,8 +221,8 @@ const formatTime = (timeStr: string): string => {
     position: absolute;
     top: -6rpx;
     right: -6rpx;
-    background: #ff4d4f;
-    color: #fff;
+    background: var(--danger);
+    color: var(--accent-contrast);
     font-size: 20rpx;
     min-width: 32rpx;
     height: 32rpx;
@@ -220,7 +231,7 @@ const formatTime = (timeStr: string): string => {
     align-items: center;
     justify-content: center;
     padding: 0 8rpx;
-    border: 2rpx solid #fff;
+    border: 2rpx solid var(--bg-card);
   }
 
   &__body {
@@ -244,7 +255,7 @@ const formatTime = (timeStr: string): string => {
   &__name {
     font-size: 30rpx;
     font-weight: 600;
-    color: #1a1a1a;
+    color: var(--text-primary);
     max-width: 360rpx;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -253,60 +264,23 @@ const formatTime = (timeStr: string): string => {
 
   &__verified {
     font-size: 20rpx;
-    color: #4caf50;
+    color: var(--success);
   }
 
   &__time {
     font-size: 22rpx;
-    color: #ccc;
+    color: var(--text-disabled);
     flex-shrink: 0;
   }
 
   &__last {
     display: block;
     font-size: 24rpx;
-    color: #999;
+    color: var(--text-tertiary);
     margin-top: 8rpx;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-}
-
-.chat-empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 160rpx 0;
-
-  &__text {
-    font-size: 28rpx;
-    color: #999;
-    margin-top: 16rpx;
-  }
-
-  &__hint {
-    font-size: 24rpx;
-    color: #ccc;
-    margin-top: 8rpx;
-  }
-}
-
-@media (prefers-color-scheme: dark) {
-  .chat-list-page {
-    background: #121212;
-  }
-  .chat-item {
-    background: #1e1e1e;
-    &:active {
-      background: #2a2a2a;
-    }
-    &__name {
-      color: #f5f5f5;
-    }
-    &__last {
-      color: #666;
-    }
   }
 }
 </style>

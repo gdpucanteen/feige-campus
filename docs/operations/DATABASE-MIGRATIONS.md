@@ -1,6 +1,6 @@
 # 数据库迁移说明
 
-> 适用版本：以当前工作树为准（2026-09-09 编写，Flyway 迁移为 **V1 ~ V35** + `V_sharding_001`）。本文所有表述均取自 `server/feige-web/src/main/resources/db/migration/` 下迁移脚本本体与 `application.yml` / `application-sharding.yml` / `ShardingFlywayConfig.java`，新增迁移后请同步更新本文清单。
+> 适用版本：以当前工作树为准（2026-09-09 编写，2026-09-10 同步，Flyway 迁移为 **V1 ~ V37** + `V_sharding_001`）。本文所有表述均取自 `server/feige-web/src/main/resources/db/migration/` 下迁移脚本本体与 `application.yml` / `application-sharding.yml` / `ShardingFlywayConfig.java`，新增迁移后请同步更新本文清单。
 >
 > 相关文档：[发布与回滚手册](./RELEASE-AND-ROLLBACK.md) · [已知问题与运维事项](./KNOWN-ISSUES-AND-OPS.md)
 
@@ -22,7 +22,7 @@
 
 ---
 
-## 2. V1 ~ V35 迁移清单
+## 2. V1 ~ V37 迁移清单
 
 "幂等模式"列含义：**静态** = 普通 DDL（依赖 `CREATE ... IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS`）；**动态** = 通过 `information_schema` 探测后用 `PREPARE/EXECUTE` 执行（可重复执行，详见第 3 节）。
 
@@ -63,19 +63,21 @@
 | V33 | 退款单号列加宽（D3-03） | `bbs_pay_record.refundNum` VARCHAR(64) → 512（多笔部分退款 JSON 防超宽回滚套现） | **动态（探测列宽）** | （无 U33） |
 | V34 | 二手 P0 能力补齐 | `bbs_secondhand_favorite`/`bbs_secondhand_view_history` 新表、商品补 `origin_price`/`negotiable`/`refund_evidence` 列、相似推荐索引 | **动态** | U34 |
 | V35 | AI 会话持久化（pm-ai P0-1/P0-2） | `bbs_ai_chat_session`/`bbs_ai_chat_message` 新表（会话事实源 + 多轮上下文支撑，每会话消息上限 200 条由应用层截断最旧） | **动态**（CREATE TABLE IF NOT EXISTS + PREPARE/EXECUTE 索引兜底） | U35 |
+| V36 | 组局付费代收 + 二手发货单号（PM 报告 P1） | `bbs_second_hand_order` 幂等补 `delivery_no` VARCHAR(64)/`delivered_time` DATETIME 两列（卖家运单号与发货时间，随详情/订单接口透出）；**组局付费真代收无 DDL**——金额沿用 `bbs_party.price`，支付状态以 `bbs_pay_record(orderType='PARTY')` 为事实源（先支付后占名额，对齐 SIGNUP 模式，不引入占位报名行） | **动态**（探测列存在 + PREPARE/EXECUTE） | U36 |
+| V37 | 活动签到核销码（pm-social-errand P0-7，防提前自签） | `bbs_signupinfo` 幂等补 `verify_code` CHAR(6)（报名成功 SecureRandom 生成 6 位数字）与 `checked_in_time` DATETIME 两列 + `idx_signupinfo_activity_code(activityId, verify_code)` 核销查询索引；存量报名不批量回填，由服务层在"查询我的报名"时懒生成回写，未回写前保持原签到行为 | **动态**（探测列/索引存在 + PREPARE/EXECUTE） | U37 |
 
-> 回滚脚本现状（`db/migration/rollback/`）：U1~U13、U28~U32、U34、U35 存在；**U14~U27、U33 缺失**（多为加列/加索引类，可按第 5 节的通用约定手工构造 DROP）。`check-migration-consistency.mjs` 只强制"最新版本"必须有回滚，因此当前能通过门禁；新增迁移时必须随附新 U 脚本。
+> 回滚脚本现状（`db/migration/rollback/`）：U1~U13、U28~U32、U34~U37 存在；**U14~U27、U33 缺失**（多为加列/加索引类，可按第 5 节的通用约定手工构造 DROP）。`check-migration-consistency.mjs` 只强制"最新版本"必须有回滚，因此当前能通过门禁；新增迁移时必须随附新 U 脚本。
 
 ---
 
-## 3. 动态 DDL 幂等模式（V18/V20/V25/V27/V28/V32/V33/V34/V35）
+## 3. 动态 DDL 幂等模式（V18/V20/V25/V27/V28/V32/V33/V34/V35/V36/V37）
 
 ### 3.1 模式说明
 
 MySQL 的 `ALTER TABLE ADD COLUMN` 没有可移植的 `IF NOT EXISTS`（`ADD COLUMN IF NOT EXISTS` 仅部分版本/分支支持，V4/V13 等早期迁移使用了该语法，存在兼容边界——见 `docs/migration-localization-and-score-2026-09-03.md` 第三节）。因此近期迁移统一改用 **information_schema 探测 + PREPARE/EXECUTE**：
 
 ```sql
--- V32/V33/V34 标准写法
+-- V32/V33/V34/V36/V37 标准写法
 SET @col_exists = (SELECT COUNT(*) FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bbs_announcement' AND COLUMN_NAME = 'imageUrl');
 SET @sql = IF(@col_exists = 0,
@@ -116,7 +118,7 @@ Compose 部署时，MySQL 容器首次初始化（数据卷为空）会执行 `d
 | `06_topic_tags_migration.sql` | `bbs_content.topicTags` 列（幂等） | 与实体字段对齐 |
 | `07_mysql_monitor_user.sh` | 创建监控账号 `feige_monitor`（密码来自 `MYSQL_MONITOR_PASSWORD` env 注入；原硬编码弱口令 SQL 已删除） | 与 Flyway 无关，监控栈前置 |
 
-**新库走哪条路**：Compose 部署 = init（建用户/分库/种子）→ Flyway V1~V35（权威 schema，`bbs_feige` 主库）；已有库升级 = 仅 Flyway 增量。**判断依据**：`flyway_schema_history` 是否存在及版本号。init 脚本只在 MySQL 数据卷首建时执行一次，重复 `docker compose up` 不会重跑。
+**新库走哪条路**：Compose 部署 = init（建用户/分库/种子）→ Flyway V1~V37（权威 schema，`bbs_feige` 主库）；已有库升级 = 仅 Flyway 增量。**判断依据**：`flyway_schema_history` 是否存在及版本号。init 脚本只在 MySQL 数据卷首建时执行一次，重复 `docker compose up` 不会重跑。
 
 **注意**：init 与 Flyway 曾长期漂移（V20 即为对齐两者而生）。新增表/列时以 Flyway 迁移为唯一权威，仅在"首启即需要"（用户、分库、种子数据）时才动 init 脚本，且必须幂等。
 
@@ -128,7 +130,7 @@ Compose 部署时，MySQL 容器首次初始化（数据卷为空）会执行 `d
 2. 只有当旧版本应用**无法兼容**新结构时才执行 U 脚本；加列/加索引类迁移通常无需回滚数据库。
 3. 执行 U 脚本前：备份相关表（`docker/backup.sh` 或 `mysqldump`）、停止写入（蓝绿两侧都停或进入维护页）。
 4. 执行后核对：`flyway_schema_history` 不需要手工改动（Flyway 不会因结构回退而报错，但下次启动若 V 脚本非幂等会失败——因此 V 脚本必须保持幂等，这也是"数据库历史不可变、只新增迁移"约定的原因）。
-5. 回滚演练纳入上线检查：空库 `V1→V35` 全量 dry-run + 最新 U 脚本在测试库演练一次。
+5. 回滚演练纳入上线检查：空库 `V1→V37` 全量 dry-run + 最新 U 脚本在测试库演练一次。
 
 ---
 
@@ -170,3 +172,4 @@ Compose 部署时，MySQL 容器首次初始化（数据卷为空）会执行 `d
 |---|---|
 | 2026-09-09 | 首版：V1~V34 清单、动态 DDL 模式、init/Flyway 双路径、sharding 四步收编 |
 | 2026-09-09 | 补 V35：AI 会话持久化两表 `bbs_ai_chat_session`/`bbs_ai_chat_message`（commit 20ce366，pm-ai P0-1/P0-2），U35 回滚随附；§3 动态模式清单同步 |
+| 2026-09-10 | 补 V36（commit 08313ff，PM 报告 P1）：二手发货单号两列 + 组局付费真代收（无 DDL，`bbs_pay_record` 为支付事实源）；补 V37：活动核销码两列 + 按码核销索引（pm-social-errand P0-7）；U36/U37 回滚随附；回滚脚本现状与 §3 动态模式清单同步 |

@@ -37,6 +37,13 @@
         </view>
       </view>
 
+      <!-- P0-7/V5-R2-F2: 组织者核销入口 — 本人创建的活动无论是否已报名都在顶部可达
+           （组织者未报名自己的活动是常态，入口不能依赖 hasSignedUp） -->
+      <view v-if="isOwner" class="sign-up-page__owner-entry">
+        <button class="sign-up-page__owner-btn" @tap="goVerify">{{ t('核销签到') }}</button>
+        <text class="sign-up-page__owner-tip">{{ t('您是该活动组织者，点击进入扫码/输码核销') }}</text>
+      </view>
+
       <!-- 报名表单 -->
       <view v-if="!hasSignedUp && isActivitySignupOpen(activity.state)" class="sign-up-page__form">
         <text class="sign-up-page__form-title">{{ t('填写报名信息') }}</text>
@@ -80,13 +87,6 @@
           class="sign-up-page__checkin-btn"
           @tap="handleCheckIn"
         >{{ t('活动签到') }}</button>
-
-        <!-- P0-7: 组织者视角 — 本人创建的活动提供核销入口 -->
-        <button
-          v-if="isOwner"
-          class="sign-up-page__owner-btn"
-          @tap="goVerify"
-        >{{ t('我是组织者 · 核销签到') }}</button>
 
         <button class="sign-up-page__cancel-btn" @tap="handleCancel">{{ t('取消报名') }}</button>
       </view>
@@ -426,6 +426,9 @@ const formatDeadline = (dateStr: string) => {
   &__code-done { font-size: 24rpx; color: #2e7d32; font-weight: 600; }
   &__checkin-btn { width: 60%; height: 80rpx; border-radius: 40rpx; background: #00b894; color: #fff; font-size: 28rpx; border: none; }
   &__checkin-btn--guide { background: #4f46e5; }
+  // P0-7/V5-R2-F2: 组织者核销入口（顶部常驻，不依赖已报名状态）
+  &__owner-entry { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; display: flex; flex-direction: column; align-items: center; gap: 12rpx; }
+  &__owner-tip { font-size: 22rpx; color: #999; }
   &__owner-btn { width: 60%; height: 80rpx; border-radius: 40rpx; background: #fff; color: #4f46e5; font-size: 28rpx; border: 1rpx solid #4f46e5; }
   &__cancel-btn { width: 60%; height: 80rpx; border-radius: 40rpx; background: #fff; color: #ff4d4f; font-size: 28rpx; border: 1rpx solid #ff4d4f; }
 }

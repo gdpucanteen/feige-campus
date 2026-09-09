@@ -288,3 +288,17 @@ export const MAX_REFUND_EVIDENCE = 6
 export function canAddEvidence(currentCount: number): boolean {
   return currentCount < MAX_REFUND_EVIDENCE
 }
+
+// ============ 乐观时间戳（V5-R2-F15） ============
+
+/**
+ * 当前本地时间，格式化为后端 LocalDateTime 同款 ISO 字符串（yyyy-MM-ddTHH:mm）。
+ * 标记发货的乐观更新曾用 `new Date().toISOString()`（UTC）—— 刚发货时卡片时间早 8 小时，
+ * 直到下次拉取才被服务端值纠正。本函数用页内 formatShortTime 同款"replace T + 截 16 位"口径
+ * 直接输出本地时间，乐观值与服务端回读格式一致且无时区偏移。
+ */
+export function nowLocalDateTimeStr(now: Date = new Date()): string {
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}` +
+    `T${pad(now.getHours())}:${pad(now.getMinutes())}`
+}

@@ -43,10 +43,18 @@
           </view>
           <view class="activity-list-page__card-footer">
             <text class="activity-list-page__card-deadline">截止: {{ formatDate(item.deadline) }}</text>
-            <text
-              class="activity-list-page__card-state"
-              :class="`activity-list-page__card-state--${item.state}`"
-            >{{ stateMap[item.state] || t('未知') }}</text>
+            <view class="activity-list-page__card-footer-right">
+              <!-- V5-R2-F2: 组织者视角 — 本人创建的活动在卡片上直接提供核销入口（无需先报名） -->
+              <text
+                v-if="isOwnerOf(item)"
+                class="activity-list-page__card-verify"
+                @tap.stop="goVerify(item.id)"
+              >{{ t('核销签到') }}</text>
+              <text
+                class="activity-list-page__card-state"
+                :class="`activity-list-page__card-state--${item.state}`"
+              >{{ stateMap[item.state] || t('未知') }}</text>
+            </view>
           </view>
         </view>
       </view>
@@ -166,6 +174,17 @@ const formatDate = (dateStr: string) => {
 const goDetail = (activityId: string) => {
   Taro.navigateTo({ url: `/package_misc/pages/sign-up/index?activityId=${activityId}` })
 }
+
+// V5-R2-F2: 组织者判定 — 列表数据带 ownerId（后端 SignUpActivity 透出），纯展示入口，
+// 权限仍由核销页/服务端 verify 端点的 ownerId 判权兜底
+const isOwnerOf = (item: SignUpActivity): boolean => {
+  const uid = auth.user?.id
+  return Boolean(item?.ownerId && uid && String(item.ownerId) === String(uid))
+}
+
+const goVerify = (activityId: string) => {
+  Taro.navigateTo({ url: `/package_misc/pages/activity-verify/index?activityId=${activityId}` })
+}
 </script>
 
 <style lang="scss">
@@ -183,6 +202,8 @@ const goDetail = (activityId: string) => {
   &__card-deposit { font-size: 28rpx; color: #ff6b35; font-weight: 600; }
   &__card-quota { font-size: 24rpx; color: #999; }
   &__card-footer { display: flex; justify-content: space-between; align-items: center; }
+  &__card-footer-right { display: flex; align-items: center; gap: 12rpx; }
+  &__card-verify { font-size: 22rpx; padding: 4rpx 16rpx; border-radius: 16rpx; background: #eef2ff; color: #4f46e5; font-weight: 600; }
   &__card-deadline { font-size: 22rpx; color: #ccc; }
   &__card-state { font-size: 22rpx; padding: 4rpx 16rpx; border-radius: 16rpx; background: #f0f0f0; color: #999; }
   &__card-state--1 { background: #e8f5e9; color: #2e7d32; }
