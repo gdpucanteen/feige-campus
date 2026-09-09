@@ -1,0 +1,324 @@
+# 管理端接口清单
+
+> 适用版本：以当前工作树为准（2026-09-09 编写，HEAD `d012df4`）。清单由 grep `server/feige-web/src/main/java/com/feige/web/controller/admin/` 下全部 23 个 Controller 的 `@RequestMapping` / `@GetMapping` 等注解生成，参数摘要取自方法签名。新增/修改管理端接口时请同步本文，或按第 5 节用 `scripts/export-openapi.sh` 导出 OpenAPI 后比对。
+>
+> 相关文档：[发布与回滚手册](./operations/RELEASE-AND-ROLLBACK.md) · [已知问题与运维事项](./operations/KNOWN-ISSUES-AND-OPS.md) · [审计报告索引](./README.md)
+
+---
+
+## 1. 权限模型
+
+| 项 | 现状 | 依据 |
+|---|---|---|
+| 统一前缀 | `/v1/admin/**`（`AdminMonitorController` 直接挂在 `/v1/admin` 下） | 各 Controller `@RequestMapping` |
+| 类级权限 | 23 个 Controller 均为 `@PreAuthorize("hasRole('ADMIN')")`；仅 `AdminSchoolController` 为 `hasAnyRole('ADMIN','SUPER_ADMIN')` | 类注解 |
+| ROLE_ADMIN 来源 | 管理员登录 `POST /v1/auth/admin/login`（含 2FA）成功后 `jwtUtils.generateAccessToken(userId, "admin", schoolId)`；`JwtAuthenticationFilter` 把 JWT `role` claim 映射为 `ROLE_ADMIN`。登录准入条件：`userType == 9`，或 `userType >= 3` 且 userId 在 `@Value("${feige.admin.user-ids:}")` 白名单内（该键未在 `application.yml`/`.env.example` 声明，只能靠 Spring 宽松绑定从环境变量 `FEIGE_ADMIN_USER_IDS` 或 JVM 参数注入，默认为空） | `AuthController.adminLogin` / `generateAndReturnTokens` |
+| SUPER_ADMIN 现状 | `SecurityUtils.isSuperAdmin()` 检查 `ROLE_SUPER_ADMIN`，四个租户敏感接口（积分记录/七日情侣/邀请码参与者/AI 用量）据此决定是否允许跨校查询。**当前登录链路只签发 `role="admin"`，没有任何代码路径签发 `super_admin`**，因此这些接口在现状下恒按 JWT `schoolId` 过滤，"超管跨校"分支不可达 | `AuthController.generateAndReturnTokens`；grep 全仓无 `"super_admin"` 签发 |
+| 租户范围 | 带 `schoolId` 参数的列表接口：超管（如未来签发）按参数、`null` 为全量；普通管理员强制 JWT `schoolId` | `AdminScoreController.resolveSchoolScope` 等 |
+| 限流 | 状态变更类接口多带 `@RateLimit(key="user", limit=10, window=60)`（帖子/评论/用户/跑腿/任务单/组局/阈值等） | 方法注解 |
+| 返回格式 | `CommonResult<T>`；分页统一 `PageResult<T>`（`page`/`pageSize`，个别为 `size`） | — |
+| 状态码约定 | 帖子状态 `ContentState`：NORMAL / FOLDED / PENDING_REVIEW(2) / TAKEN_DOWN(3)；用户状态仅允许 `0`（正常）/`2`（封禁）；二手 `orderState` 0~3 | 各 Controller 白名单校验 |
+
+---
+
+## 2. 接口总览（按模块）
+
+### 2.1 内容治理
+
+**AdminContentController** — `/v1/admin/contents`
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/contents` | ADMIN | `page=1, pageSize=10, keyword?, state?` | 帖子分页 |
+| PUT | `/v1/admin/contents/{contentId}/state` | ADMIN + 限流 | `state`（仅 NORMAL/FOLDED/PENDING_REVIEW/TAKEN_DOWN） | 更新帖子状态 |
+| POST | `/v1/admin/contents/{contentId}/fold` | ADMIN + 限流 | `reason?` | 折叠帖子（记录操作人） |
+| PUT | `/v1/admin/contents/{contentId}/top` | ADMIN + 限流 | `isTop` | 置顶/取消 |
+| PUT | `/v1/admin/contents/{contentId}/special` | ADMIN + 限流 | `isSpecial` | 加精/取消 |
+| GET | `/v1/admin/contents/top` | ADMIN | `schoolId=0, plateId?` | 置顶帖列表 |
+
+**AdminCommentController** — `/v1/admin/comments`
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/comments` | ADMIN | `page, pageSize, contentId?, userId?, state?, keyword?` | 评论分页 |
+| PUT | `/v1/admin/comments/{commentId}/state` | ADMIN | `state` | 更新评论状态（CAS + 同步 commentNum/childrenNum） |
+| DELETE | `/v1/admin/comments/{commentId}` | ADMIN | — | 删除评论 |
+
+**AdminSensitiveWordController** — `/v1/admin/sensitive-words`
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/sensitive-words` | ADMIN | `page, pageSize=20, category?, state?, keyword?` | 敏感词分页 |
+| POST | `/v1/admin/sensitive-words` | ADMIN | body `SensitiveWordDTO` | 新增 |
+| PUT | `/v1/admin/sensitive-words/{id}` | ADMIN | body `SensitiveWordDTO` | 修改 |
+| DELETE | `/v1/admin/sensitive-words/{id}` | ADMIN | — | 删除 |
+| POST | `/v1/admin/sensitive-words/batch` | ADMIN | body `BatchImportRequest` | 批量导入，返回导入条数 |
+
+### 2.2 用户与认证
+
+**AdminUserController** — `/v1/admin/users`
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/users` | ADMIN | `page, pageSize, keyword?, state?` | 用户分页 |
+| PUT | `/v1/admin/users/{userId}/state` | ADMIN + 限流 | `state`（仅 0/2） | 封禁/解封；用户不存在返回 NOT_FOUND |
+
+**AdminCertificationController** — `/v1/admin/certification`
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/certification/list` | ADMIN | `page, pageSize, schoolId?, state?` | 校友认证申请分页 |
+| GET | `/v1/admin/certification/{id}` | ADMIN | — | 详情（`AdminCertificationVO`，realName/idCardUrl 解密为明文供审核） |
+| POST | `/v1/admin/certification/{id}/approve` | ADMIN | — | 审核通过 |
+| POST | `/v1/admin/certification/{id}/reject` | ADMIN | `reason?` | 审核拒绝 |
+
+**AdminBlockController** — `/v1/admin/block`
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/block/list` | ADMIN | `page, pageSize, userId?, targetId?` | 拉黑记录分页 |
+| DELETE | `/v1/admin/block/{recordId}` | ADMIN | — | 删除拉黑记录 |
+
+**AdminBadgeController** — `/v1/admin/badges`
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/badges` | ADMIN | `page, pageSize=20, category?, state?` | 勋章分页 |
+| POST | `/v1/admin/badges` | ADMIN | body `BadgeDTO` | 新增勋章 |
+| PUT | `/v1/admin/badges/{badgeId}` | ADMIN | body `BadgeDTO` | 修改 |
+| DELETE | `/v1/admin/badges/{badgeId}` | ADMIN | — | 删除 |
+| PUT | `/v1/admin/badges/{badgeId}/state` | ADMIN | `state` | 启用/禁用 |
+| POST | `/v1/admin/badges/award` | ADMIN | `userId, badgeId, awardedBy=admin` | 颁发勋章 |
+| DELETE | `/v1/admin/badges/revoke` | ADMIN | `userId, badgeId` | 撤销勋章 |
+
+**AdminVipController** — `/v1/admin/vip`
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/vip/list` | ADMIN | `page, pageSize=20, state?, vipType?, userId?` | VIP 记录分页 |
+| POST | `/v1/admin/vip` | ADMIN | body `VipRequest` | 新增 |
+| PUT | `/v1/admin/vip/{id}` | ADMIN | body `VipRequest` | 修改 |
+| DELETE | `/v1/admin/vip/{id}` | ADMIN | — | 删除 |
+
+### 2.3 交易与资金
+
+**AdminPaymentController** — `/v1/admin/payments`
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/payments` | ADMIN | `page, pageSize, keyword?, state?` | 支付记录分页 |
+| GET | `/v1/admin/payments/stats` | ADMIN | — | 今日收入/退款、本月收入、待退款（SQL 聚合） |
+
+**AdminSecondhandController** — `/v1/admin/secondhand`
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/secondhand` | ADMIN | `page, size=10, status=-1, keyword?, orderKind?, schoolId?` | 二手商品分页 |
+| PUT | `/v1/admin/secondhand/{id}/status` | ADMIN | `status`（0~3） | CAS 更新 orderState |
+| GET | `/v1/admin/secondhand/{id}` | ADMIN | — | 商品详情 |
+| DELETE | `/v1/admin/secondhand/{id}` | ADMIN | — | 软删并清 ES 索引；在途担保（托管中/退款中/纠纷中）拒绝删除 |
+| GET | `/v1/admin/secondhand/escrow-fund` | ADMIN | — | 在途担保资金监控 |
+| GET | `/v1/admin/secondhand/dashboard` | ADMIN | `schoolId?` | 运营看板数据概览 |
+| GET | `/v1/admin/secondhand/arbitration` | ADMIN | `page, size, schoolId?` | 仲裁单列表（escrowState=4） |
+| PUT | `/v1/admin/secondhand/arbitration/{id}/release` | ADMIN | — | 强制放款给卖家（**含真实打款**，失败落 ESCROW_RELEASE 补偿） |
+| PUT | `/v1/admin/secondhand/arbitration/{id}/refund` | ADMIN | — | 强制退款给买家（escrowState 0/3/4 可退） |
+
+**AdminErrandController** — `/v1/admin/errands`
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/errands` | ADMIN | `page, pageSize, keyword?, state?` | 跑腿订单分页 |
+| PUT | `/v1/admin/errands/{id}/state` | ADMIN + 限流 | `state`（`VALID_STATES` 白名单） | CAS 更新订单状态 |
+| PUT | `/v1/admin/errands/{id}/assign` | ADMIN | `riderId` | 指派骑手 |
+| PUT | `/v1/admin/errands/{id}/arbitrate` | ADMIN | `result, remark?` | 申诉仲裁 |
+| PUT | `/v1/admin/errands/{id}/cancel` | ADMIN | — | 取消订单 |
+| DELETE | `/v1/admin/errands/{id}` | ADMIN | — | 删除订单 |
+
+**AdminRewardController** — `/v1/admin/reward`
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/reward/list` | ADMIN | `page, pageSize, schoolId?` | 悬赏分页 |
+| PUT | `/v1/admin/reward/{id}/audit` | ADMIN | `approved` | 审核 |
+| PUT | `/v1/admin/reward/{id}/cancel` | ADMIN | — | 取消 |
+| PUT | `/v1/admin/reward/{id}/settle` | ADMIN | — | 结算（e59da45 新增） |
+| DELETE | `/v1/admin/reward/{id}` | ADMIN | — | 删除 |
+
+**AdminTaskOrderController** — `/v1/admin/task-order`（e59da45 新增）
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| PUT | `/v1/admin/task-order/{id}/state` | ADMIN + 限流 | `state` | 管理员更新任务单状态 |
+
+**AdminScoreController** — `/v1/admin/score`（e59da45 新增）
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/score/records` | ADMIN（租户范围） | `page, pageSize, userId?, actionType?, schoolId?` | 积分流水分页；普通管理员强制本校 |
+
+### 2.4 社交与活动
+
+**AdminPartyController** — `/v1/admin/party`（e59da45 新增）
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| PUT | `/v1/admin/party/{id}/close` | ADMIN + 限流 | — | 关闭组局 |
+
+**AdminSevenDayController** — `/v1/admin/seven-day`（e59da45 新增）
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/seven-day/couples` | ADMIN（租户范围） | `page, pageSize, batchNum?, schoolId?` | 七日情侣配对分页 |
+
+**AdminLotteryController** — `/v1/admin/lottery`
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/lottery/list` | ADMIN | `page, pageSize, schoolId?` | 抽奖活动分页 |
+| PUT | `/v1/admin/lottery/{id}/cancel` | ADMIN | — | 取消抽奖（CAS） |
+| POST | `/v1/admin/lottery/{id}/draw` | ADMIN | — | 强制开奖 |
+| DELETE | `/v1/admin/lottery/{id}` | ADMIN | — | 删除 |
+
+**AdminInviteCodeController** — `/v1/admin/invite-code`（e59da45 新增）
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/invite-code/{lotteryId}/participants` | ADMIN（租户范围） | `page, pageSize` | 邀请码抽奖参与者分页 |
+
+### 2.5 运营配置
+
+**AdminAdvertisementController** — `/v1/admin/adv`
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/adv/list` | ADMIN | `page, pageSize, schoolId?, state?` | 广告分页 |
+| POST | `/v1/admin/adv` | ADMIN | body `AdvDTO` | 新增（DTO 收口防 Mass Assignment） |
+| PUT | `/v1/admin/adv/{advId}` | ADMIN | body `AdvDTO` | 修改 |
+| DELETE | `/v1/admin/adv/{advId}` | ADMIN | — | 删除 |
+
+**AdminSchoolController** — `/v1/admin/schools`
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/schools` | ADMIN / SUPER_ADMIN | `page, pageSize=20, keyword?` | 学校分页 |
+| GET | `/v1/admin/schools/all` | ADMIN / SUPER_ADMIN | — | 全部学校 |
+| POST | `/v1/admin/schools` | ADMIN / SUPER_ADMIN | body `School`（实体直接绑定） | 创建学校 |
+| PUT | `/v1/admin/schools/{schoolId}` | ADMIN / SUPER_ADMIN | body `School` | 修改 |
+| DELETE | `/v1/admin/schools/{schoolId}` | ADMIN / SUPER_ADMIN | — | 删除 |
+
+> 观察：`AdminSchoolController` 的 POST/PUT 仍以 `School` 实体接收请求体，与项目"DTO 收口"约定不一致（`appSecret` 等敏感字段由服务端 AES 加密存储，但可绑定范围未收口），建议后续改 DTO。
+
+**AdminExamineController** — `/v1/admin/examine`
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/examine/list` | ADMIN | `page, pageSize, schoolId?` | 考试题分页 |
+| POST | `/v1/admin/examine` | ADMIN | body `ExamineQuestionDTO` | 新增题目 |
+| PUT | `/v1/admin/examine/{id}` | ADMIN | body `ExamineQuestionDTO` | 修改 |
+| DELETE | `/v1/admin/examine/{id}` | ADMIN | — | 删除 |
+
+### 2.6 看板与监控
+
+**AdminDashboardController** — `/v1/admin/dashboard`
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/dashboard/stats` | ADMIN | — | 概览统计 |
+| GET | `/v1/admin/dashboard/trend` | ADMIN | `days=7` | 趋势 |
+| GET | `/v1/admin/dashboard/plate-distribution` | ADMIN | — | 板块分布 |
+
+**AdminMonitorController** — `/v1/admin`
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/monitor` | ADMIN | — | CPU/内存/磁盘等系统指标 |
+| GET | `/v1/admin/monitor/thresholds` | ADMIN | — | 告警阈值 |
+| PUT | `/v1/admin/monitor/thresholds` | ADMIN + 限流 | body `Map<String,Double>`（`cpuWarn`/`cpuCritical`…，仅接受 0~100） | 更新阈值（内存态） |
+| GET | `/v1/admin/ai-token/stats` | ADMIN | — | AI 资源点全局统计 |
+| GET | `/v1/admin/ai-token/usage` | ADMIN（租户范围） | `page, pageSize, keyword?, schoolId?` | 按用户 AI 用量分页（e59da45 新增） |
+
+---
+
+## 3. 2026-09 第二批新增接口（commit `e59da45`）
+
+commit 信息："二轮交叉复审修复 + 8 个管理端接口"。实际改动：
+
+| 类型 | Controller | 接口 | 用途 |
+|---|---|---|---|
+| 新增 Controller | `AdminInviteCodeController` | `GET /v1/admin/invite-code/{lotteryId}/participants` | 邀请码抽奖参与者可运营 |
+| 新增 Controller | `AdminPartyController` | `PUT /v1/admin/party/{id}/close` | 管理员关闭组局 |
+| 新增 Controller | `AdminScoreController` | `GET /v1/admin/score/records` | 积分流水审计 |
+| 新增 Controller | `AdminSevenDayController` | `GET /v1/admin/seven-day/couples` | 七日情侣配对可运营 |
+| 新增 Controller | `AdminTaskOrderController` | `PUT /v1/admin/task-order/{id}/state` | 任务单状态管理 |
+| 扩展 | `AdminMonitorController` | `GET /v1/admin/ai-token/usage` | 按用户 AI 用量 |
+| 扩展 | `AdminRewardController` | `PUT /v1/admin/reward/{id}/settle` | 悬赏结算 |
+| 扩展 | `AdminSecondhandController` | `DELETE /v1/admin/secondhand/{id}` | 商品软删 + 清索引 |
+
+同 commit 还调整了 `AdminCertificationController`（detail 解密返回）。管理端前端接线在 commit `a091c12`（`apps/admin/src/api/modules.ts`）。
+
+---
+
+## 4. 前端接线对照
+
+`apps/admin/src/api/modules.ts` 中出现的 `/v1/admin/*` 前缀（按引用次数）：`mini-app`(20)、`pay-config`(13)、`badges`(11)、`sensitive-words`(8)、`secondhand`(8)、`schools`(8)、`vip`(6)、`examine`(6)、`dashboard`(6)、`contents`(6)、`adv`(6)、`payments`(4)、`monitor`(4)、`comments`(4)、`certification`(4)、`ai-token`(4)、`users`(3)、`score`(3)、`reward`(3)、`block`(3)、`task-order`(2)、`seven-day`(2)、`lottery`(2)、`errands`(2)、`party`(1)、`invite-code`(1)。
+
+契约门禁：`node scripts/check-api-route-sync.mjs`（前后端路由断链）与 `apps/admin/src/api/modules-admin-wiring.spec.ts`（管理端接线用例）。
+
+### 同前缀但不在 `controller/admin/` 包内的三个 Controller
+
+以下同样是 `/v1/admin/**` + `hasRole('ADMIN')`，位于 `controller/` 根包，前端引用频次最高，一并列出以免遗漏：
+
+**MiniAppController** — `/v1/admin/mini-app`（小程序发布管理）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET / POST | `/config` | 读取 / 保存小程序配置 |
+| GET | `/account-info` | 账户信息（从已保存配置读取） |
+| GET | `/versions` | 版本列表 |
+| POST | `/upload` | 上传代码生成体验版 |
+| POST | `/submit-audit` | 提交审核 |
+| POST | `/release` | 发布上线 |
+| POST | `/revert` | 版本回退 |
+| GET | `/trial-qrcode` / `/release-qrcode` | 体验版 / 线上版二维码 |
+| GET / POST | `/domain` | 服务器域名配置 |
+| POST | `/publish-page/{pageId}` | 发布 DIY 页面到小程序 |
+
+**PayConfigController** — `/v1/admin/pay-config`（支付渠道配置）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET / POST | `/wechat` | 微信支付配置读取 / 保存 |
+| POST | `/wechat/private-key` | 上传商户私钥文件 |
+| GET / POST | `/tianque` | 随行付（天阙）配置 |
+| POST | `/test` | 测试支付配置是否生效 |
+
+**AdminController** — `/v1/admin`（早期聚合接口，与 Dashboard/Content/User 控制器功能部分重叠）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/dashboard` | 平台概览统计 |
+| PUT | `/content/review` | 批量审核内容 |
+| PUT | `/user/state` | 用户封禁/解禁 |
+| GET | `/content/pending` | 待审核内容列表 |
+
+---
+
+## 5. OpenAPI 导出与维护
+
+```bash
+# 前提：后端以 dev profile 运行在 localhost:8082，且 SPRINGDOC_ENABLED 未关闭
+SPRING_PROFILES_ACTIVE=dev mvn -f server/pom.xml spring-boot:run -pl feige-web -am
+./scripts/export-openapi.sh          # 输出 docs/api/openapi.json
+```
+
+- 生产环境必须 `SPRINGDOC_ENABLED=false`（`.env.example` 已说明），因此导出只能在 dev 环境进行。
+- 导出产物可用于与本文比对：`jq '.paths | keys[] | select(startswith("/v1/admin"))' docs/api/openapi.json`。
+- 本文只覆盖管理端；用户端接口以 OpenAPI 与 `apps/mini-program/src/services/api/` 为准。
+
+---
+
+## 6. 变更记录
+
+| 日期 | 内容 |
+|---|---|
+| 2026-09-09 | 首版：23 个 admin 包 Controller 全量清单 + 3 个同前缀根包 Controller + e59da45 批次说明 + 权限模型现状（SUPER_ADMIN 未签发） |

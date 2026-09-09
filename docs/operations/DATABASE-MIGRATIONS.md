@@ -1,0 +1,170 @@
+# 数据库迁移说明
+
+> 适用版本：以当前工作树为准（2026-09-09 编写，Flyway 迁移为 **V1 ~ V34** + `V_sharding_001`）。本文所有表述均取自 `server/feige-web/src/main/resources/db/migration/` 下迁移脚本本体与 `application.yml` / `application-sharding.yml` / `ShardingFlywayConfig.java`，新增迁移后请同步更新本文清单。
+>
+> 相关文档：[发布与回滚手册](./RELEASE-AND-ROLLBACK.md) · [已知问题与运维事项](./KNOWN-ISSUES-AND-OPS.md)
+
+---
+
+## 1. 迁移机制总览
+
+| 项 | 值 | 出处 |
+|---|---|---|
+| 迁移工具 | Flyway（Spring Boot 自动配置） | `application.yml` `spring.flyway.*` |
+| 开关 | `FLYWAY_ENABLED`（默认 `true`，勿随意关闭） | `application.yml:61` |
+| 扫描位置 | `classpath:db/migration`（仅 feige-web 模块） | `application.yml:67` |
+| 基线 | `baseline-on-migrate: true`，`baseline-version: 0`（保证 V1 建表 DDL 在新库/旧库都会执行，V1 全部为 `CREATE TABLE IF NOT EXISTS` 幂等语句） | `application.yml:62-66` |
+| 历史表 | `flyway_schema_history` | `application.yml:68` |
+| sharding profile | `ShardingFlywayConfig`（`@ConditionalOnExpression` 含 `sharding`）在常规迁移后额外执行 `db/migration/sharding/V_sharding_001__create_shard_tables.sql` | `ShardingFlywayConfig.java` |
+| 一致性门禁 | `node scripts/check-migration-consistency.mjs`：校验 V 版本连续、**最新迁移必须有对应回滚脚本** | `scripts/check-migration-consistency.mjs` |
+
+**约定**：任何 `V*.sql` 提交时必须在 `db/migration/rollback/` 提供同版本 `U*.sql`，否则门禁脚本失败（当前 CI 使用该脚本作为 `config-check` 一部分）。
+
+---
+
+## 2. V1 ~ V34 迁移清单
+
+"幂等模式"列含义：**静态** = 普通 DDL（依赖 `CREATE ... IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS`）；**动态** = 通过 `information_schema` 探测后用 `PREPARE/EXECUTE` 执行（可重复执行，详见第 3 节）。
+
+| 版本 | 文件主题 | 内容一句话 | 幂等模式 | 回滚脚本 |
+|---|---|---|---|---|
+| V1 | baseline | 全部核心表建表 DDL（`bbs_user`/`bbs_content`/`bbs_pay_record` 等，列名 camelCase） | 静态（IF NOT EXISTS） | U1 |
+| V2 | 支付配置与余额表 | 新增支付配置、骑手余额流水、二手骑手余额流水表 | 静态 | U2 |
+| V3 | 逻辑删除 + 评论学校列 | 业务表补 `deleted` 列、`bbs_comment` 补 `school_id` | 静态 | U3 |
+| V4 | 安全修复 + 新业务表 | 骑手余额/评分列、订阅/积分兑换/考试题等新表、phoneHash 相关 | 静态 | U4 |
+| V5 | 竞态修复 | 关注唯一约束、报名名额原子计数相关 DDL | 静态 | U5 |
+| V6 | 课程评价 | `RatingLike` 补 `is_dislike`、弹窗免打扰表索引 | 静态 | U6 |
+| V7 | 支付记录 orderType | `bbs_pay_record` 补 `orderType` 列与索引（支付回调路由依赖） | 静态 | U7 |
+| V8 | 二手表名修复 | 修正 V3 误加列的表名（实际实体为 `bbs_second_hand_order`）并补缺失列 | 静态 | U8 |
+| V9 | 骑手余额 + 报名软删 | 补 `bbs_errand_rider` 余额字段（V2 遗漏）、报名活动 `deleted` 列 | 静态 | U9 |
+| V10 | 核心表索引 | 核心表数据库索引优化（P5-P7） | 静态 | U10 |
+| V11 | 登录记录表修复 | `bbs_loginrecord` 表结构与列名对齐 snake_case | 静态 | U11 |
+| V12 | i18n 翻译表 | 动态内容翻译表（板块名/公告/活动） | 静态 | U12 |
+| V13 | 安全索引 + 新表 + i18n 字段 | `phoneHash` 列与索引、打卡/抽奖/敏感词等新表、i18n 字段（DB-001~003 等） | 静态 | U13 |
+| V14 | 帖子媒体 + 点赞记录 | 帖子媒体字段、点赞记录表（BUG-P2-21/P2-1） | 静态 | （无 U14） |
+| V15 | 用户钱包 + 资金补偿 | `bbs_user_wallet` 通用钱包（替代骑手余额寄生写法）、`bbs_payment_compensation` 补偿表 | 静态 | （无 U15） |
+| V16 | 跑腿评价 + 二手担保 | 跑腿评价表、二手担保交易字段；同时解决早期双模块 V2 版本号冲突 | 静态 | （无 U16） |
+| V17 | 课程表补建 + school_id 回填 | `bbs_course_table` 补建表（V1 遗漏）+ school_id 回填 | 静态 | （无 U17） |
+| V18 | 盲盒下线 | `DROP` 盲盒相关表（功能整体下线） | 动态（幂等化 UPDATE） | （无 U18） |
+| V19 | 性能索引 | 高频查询复合索引（内容推荐排序等） | 静态 | （无 U19） |
+| V20 | init 脚本对齐 | 补全 `docker/mysql/init` 中的表/列定义，使老库与 init 路径产物一致（G-7） | **动态** | （无 U20） |
+| V21 | 敏感词表 | 运营化管理敏感词库（分类/状态） | 静态 | （无 U21） |
+| V22 | 用户等级 + 勋章 | `bbs_user_level`/`bbs_badge`/`bbs_user_badge` | 静态 | （无 U22） |
+| V23 | 表情回应 + 已解决 + 话题 | `bbs_admire.reaction_type`、`bbs_content.isSolved`、`bbs_topic` 两表 | 静态 | （无 U23） |
+| V24 | P2/P3 性能索引 | 转发帖/排序等补充索引 | 静态 | （无 U24） |
+| V25 | 统一排序规则 | 存储过程游标把全部 `utf8mb4_unicode_ci` 表转 `utf8mb4_0900_ai_ci`（ROBUST-09） | **动态（存储过程+PREPARE）** | （无 U25） |
+| V26 | 公告字段加宽 | `bbs_announcement.content` TEXT → MEDIUMTEXT | 静态 | （无 U26） |
+| V27 | 页面模板租户域 | `bbs_page_template` 补 `school_id` + 唯一键（存量记录保持全局 school_id=0） | **动态** | （无 U27） |
+| V28 | 转账批次关联 | `bbs_pay_record` 补 `transferBatchNum` + 联合索引，历史提现行按批次号回填 | **动态** | U28 |
+| V29 | 页面模板修订版 | `bbs_page_template_revision`、`bbs_page_template_release_outbox` 新表 + 模板补列 | 静态（IF NOT EXISTS） | U29 |
+| V30 | 表情回应唯一性 | 先 DELETE 折叠存量重复（保留最新一条）再加 `(userId,targetId,isContent)` 唯一键 | 静态 | U30 |
+| V31 | 七日匹配 schema | 从云函数迁移补齐 `bbs_seven_day_person`/`bbs_seven_day_square` 及情侣表扩展列 | 静态（IF NOT EXISTS） | U31 |
+| V32 | 审计 DDL 收尾（r02/r03/r06/r07） | 公告 imageUrl 列、`bbs_reward`/`bbs_signupinfo` 兜底建表、三个唯一索引（重复数据退化为普通索引）、`bbs_userplate` 板块关注表 | **动态** | U32 |
+| V33 | 退款单号列加宽（D3-03） | `bbs_pay_record.refundNum` VARCHAR(64) → 512（多笔部分退款 JSON 防超宽回滚套现） | **动态（探测列宽）** | （无 U33） |
+| V34 | 二手 P0 能力补齐 | `bbs_secondhand_favorite`/`bbs_secondhand_view_history` 新表、商品补 `origin_price`/`negotiable`/`refund_evidence` 列、相似推荐索引 | **动态** | U34 |
+
+> 回滚脚本现状（`db/migration/rollback/`）：U1~U13、U28~U32、U34 存在；**U14~U27、U33 缺失**（多为加列/加索引类，可按第 5 节的通用约定手工构造 DROP）。`check-migration-consistency.mjs` 只强制"最新版本"必须有回滚，因此当前能通过门禁；新增迁移时必须随附新 U 脚本。
+
+---
+
+## 3. 动态 DDL 幂等模式（V18/V20/V25/V27/V28/V32/V33/V34）
+
+### 3.1 模式说明
+
+MySQL 的 `ALTER TABLE ADD COLUMN` 没有可移植的 `IF NOT EXISTS`（`ADD COLUMN IF NOT EXISTS` 仅部分版本/分支支持，V4/V13 等早期迁移使用了该语法，存在兼容边界——见 `docs/migration-localization-and-score-2026-09-03.md` 第三节）。因此近期迁移统一改用 **information_schema 探测 + PREPARE/EXECUTE**：
+
+```sql
+-- V32/V33/V34 标准写法
+SET @col_exists = (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bbs_announcement' AND COLUMN_NAME = 'imageUrl');
+SET @sql = IF(@col_exists = 0,
+    'ALTER TABLE `bbs_announcement` ADD COLUMN `imageUrl` VARCHAR(512) ...',
+    'SELECT ''already exists'' AS info');
+PREPARE stmt FROM @sql;
+EXECUTE stmt;
+DEALLOCATE PREPARE stmt;
+```
+
+要点：
+
+1. **可重复执行**：`flyway_schema_history` 中该版本已成功则不会重跑；该模式主要防御"迁移外的手工 DDL 已提前打过补丁"的场景（老库与新库结构收敛）。
+2. **唯一索引防重复数据**：V32 先 `GROUP BY ... HAVING COUNT(*) > 1` 检测存量重复，有重复时**退化为普通索引**并在文件尾说明；V30/V29 则先 DELETE/覆盖折叠重复行再加唯一键。两者都保证迁移不因脏数据失败（唯一性由代码层 CAS 兜底）。
+3. **V25 全表 collation 转换**：通过存储过程 + 游标逐表 `ALTER TABLE ... CONVERT TO CHARACTER SET`。`CONVERT TO` 会**锁表重建**，大表耗时与磁盘占用显著；官方建议大表用 `pt-online-schema-change`/`gh-ost`。执行前必须评估窗口（发布轨道见 [RELEASE-AND-ROLLBACK.md 第 2 节](./RELEASE-AND-ROLLBACK.md#2-发布前置检查)）。
+4. **V33 列宽探测**：读 `CHARACTER_MAXIMUM_LENGTH`，小于 512 才执行 MODIFY，天然幂等。
+
+### 3.2 回滚约定（rollback/U*）
+
+- 回滚脚本命名 `U<版本>__rollback_<主题>.sql`，与 `V<版本>` 一一对应，放在 `db/migration/rollback/`。
+- 回滚脚本**不由 Flyway 自动执行**（`locations` 只含 `db/migration`），属于人工运维产物：回滚时由 DBA/运维手工执行并核对。
+- 动态 DDL 的回滚同样应写成幂等形式（先探测列/索引存在再 DROP）。
+- 数据回填类迁移（V17/V28/V30）的回滚无法恢复原始值时，必须在 U 脚本头注释中声明数据影响范围。
+
+---
+
+## 4. docker/mysql/init 与 Flyway 的双路径关系
+
+Compose 部署时，MySQL 容器首次初始化（数据卷为空）会执行 `docker/mysql/init/` 下的脚本；此后应用启动再执行 Flyway。两条路径的职责边界：
+
+| 脚本 | 职责 | 与 Flyway 的关系 |
+|---|---|---|
+| `01_create_app_user.sh` | 创建最小权限应用账号 `feige_app`（密码来自 env，I2 修复） | Flyway 不做用户管理，此脚本是其前置 |
+| `02_security_migration.sql` | 安全相关结构/数据迁移（G-7 幂等化，空库时表尚不存在也不报错） | 与 V4/V13 部分重叠；**全部 IF EXISTS/IF NOT EXISTS 幂等**，Flyway 是权威，init 只为让"首启即有安全结构" |
+| `03_page_builder_migration.sql` | DIY 页面模板表 + 默认模板数据 | 与 V27/V29 页面模板相关迁移互补（init 提供基表与种子数据） |
+| `04_sharding_init.sql` | 创建 8 个分库（`feige_user`/`feige_content`/`feige_social`/`feige_trade`/`feige_errand`/`feige_payment`/`feige_operation`/`feige_course`） | 分表本体由 `V_sharding_001` 创建；此脚本只建库 |
+| `05_announcement_migration.sql` | 独立公告表 `bbs_announcement` | 与公告相关迁移互补 |
+| `06_topic_tags_migration.sql` | `bbs_content.topicTags` 列（幂等） | 与实体字段对齐 |
+| `07_mysql_monitor_user.sh` | 创建监控账号 `feige_monitor`（密码来自 `MYSQL_MONITOR_PASSWORD` env 注入；原硬编码弱口令 SQL 已删除） | 与 Flyway 无关，监控栈前置 |
+
+**新库走哪条路**：Compose 部署 = init（建用户/分库/种子）→ Flyway V1~V34（权威 schema，`bbs_feige` 主库）；已有库升级 = 仅 Flyway 增量。**判断依据**：`flyway_schema_history` 是否存在及版本号。init 脚本只在 MySQL 数据卷首建时执行一次，重复 `docker compose up` 不会重跑。
+
+**注意**：init 与 Flyway 曾长期漂移（V20 即为对齐两者而生）。新增表/列时以 Flyway 迁移为唯一权威，仅在"首启即需要"（用户、分库、种子数据）时才动 init 脚本，且必须幂等。
+
+---
+
+## 5. 回滚约定（应用层操作流程）
+
+1. **先回应用，再回数据库**：应用回滚按 [RELEASE-AND-ROLLBACK.md 第 4 节](./RELEASE-AND-ROLLBACK.md#4-compose-蓝绿回滚流程) 执行。
+2. 只有当旧版本应用**无法兼容**新结构时才执行 U 脚本；加列/加索引类迁移通常无需回滚数据库。
+3. 执行 U 脚本前：备份相关表（`docker/backup.sh` 或 `mysqldump`）、停止写入（蓝绿两侧都停或进入维护页）。
+4. 执行后核对：`flyway_schema_history` 不需要手工改动（Flyway 不会因结构回退而报错，但下次启动若 V 脚本非幂等会失败——因此 V 脚本必须保持幂等，这也是"数据库历史不可变、只新增迁移"约定的原因）。
+5. 回滚演练纳入上线检查：空库 `V1→V34` 全量 dry-run + 最新 U 脚本在测试库演练一次。
+
+---
+
+## 6. Sharding 迁移专节
+
+`sharding` profile（`SPRING_PROFILES_ACTIVE=prod,sharding`）启用后，六张高频表按分片键路由到分表：
+
+| 逻辑表 | 分表 | 分片键 | 算法 |
+|---|---|---|---|
+| `bbs_content` | `content_0..15`（ds_content） | `userId` | HASH_MOD |
+| `bbs_comment` | `comment_0..31`（ds_content） | `contentId` | HASH_MOD |
+| `bbs_chat` | `chat_0..63`（ds_social） | `senderId` | HASH_MOD |
+| `bbs_loginrecord` | `login_record_0..7`（ds_user） | `user_id` | HASH_MOD |
+| `bbs_errand_order` | `errand_order_0..7`（ds_errand） | `school_id` | HASH_MOD |
+| `bbs_pay_record` | `pay_record_0..7`（ds_payment） | `userId` | HASH_MOD |
+
+出处：`server/feige-web/src/main/resources/application-sharding.yml`（feige-service 同名文件需保持一致）与 `db/migration/sharding/V_sharding_001__create_shard_tables.sql`。
+
+### 启用前必须完成的四步（README「启用 Sharding 分库分表的前置条件」小节为权威原文）
+
+1. **建分表**：执行 `V_sharding_001__create_shard_tables.sql` 创建空分表（`LIKE bbs_*` 复制结构）。sharding profile 下 `ShardingFlywayConfig` 会自动执行，无需手工。
+2. **迁存量**：把各单表存量数据按分片算法分发到分表（HASH_MOD 哈希实现须与 ShardingSphere 一致，建议用其工具类或 `SHA(provider=OPENSSL)`，避免自写取模错位）。**未迁移数据在启用后将"全部不可见"**（查询只落在空分表上）。
+3. **停写/双写 + 校验**：迁移期间停写或双写；完成后校验各分表行数之和等于原单表行数。
+4. **切 profile + 观察期**：切换 `SPRING_PROFILES_ACTIVE=prod,sharding`，并设 `SHARDING_CONSISTENCY_CHECK_ENABLED=true` 开启一致性校验观察期；**多实例部署必须配置 `WORKER_ID`**（雪花 workerId，`application-sharding.yml` 读取，缺省 1，多实例重复会导致主键冲突）。
+
+### 回滚
+
+去掉 `sharding` profile 即回到单表模式；切换窗口内写入分表的新数据需人工合并回单表（这也是切换窗口要尽量短的原因）。
+
+### 分库说明
+
+8 个分库由 `docker/mysql/init/04_sharding_init.sql` 在 Compose 首建时创建；K8s 路径无该 init，需要参照其内容手工建库。
+
+---
+
+## 7. 变更记录
+
+| 日期 | 内容 |
+|---|---|
+| 2026-09-09 | 首版：V1~V34 清单、动态 DDL 模式、init/Flyway 双路径、sharding 四步收编 |

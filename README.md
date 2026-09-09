@@ -11,13 +11,18 @@
 - pnpm 10+
 - MySQL 8.4+
 - Redis 7.4+
+- RabbitMQ 3.13+（支付回调 / ES 索引 / 通知 / AI 审核 / 死信五类队列依赖）
 - Elasticsearch 8.17+ (可选)
 
 ### 后端启动
 ```bash
+# server/ 是 Maven 聚合工程（packaging=pom），spring-boot-maven-plugin 只注册在 feige-web 模块，
+# 因此必须指定模块启动：
 cd server
-mvn spring-boot:run
-# 默认端口 8082，开发环境无需配置.env
+mvn spring-boot:run -pl feige-web -am
+# 或
+cd server/feige-web && mvn spring-boot:run
+# 默认端口 8082，dev profile 全默认值可直接起（需本机 MySQL/Redis/RabbitMQ）
 ```
 
 ### 前端启动
@@ -31,7 +36,12 @@ pnpm dev:mini     # 小程序 → 微信开发者工具
 ```bash
 cp .env.example .env  # 填入密码和密钥
 docker compose up -d
+# 启用 Elasticsearch 需同时满足两个条件（只起容器不等于启用搜索）：
+#   docker compose --profile es up -d   且   .env 中 ES_ENABLED=true
+# 自签证书场景另需 HTTP_SSL_INSECURE=true（仅开发），生产应配置 trustStore
 ```
+
+生产发布/回滚、数据库迁移、运维事项见下方「文档地图」。
 
 ### 启用 Sharding 分库分表的前置条件（重要）
 `sharding` profile（`SPRING_PROFILES_ACTIVE=prod,sharding`）会把 `bbs_content/bbs_comment/bbs_chat/
@@ -56,32 +66,68 @@ bbs_loginrecord/bbs_errand_order/bbs_pay_record` 的读写路由到分表（`con
 ## 项目结构
 ```
 feige-campus/
-├── server/              ← 后端 (Spring Boot 3.5 + Java 21)
-│   ├── feige-common/    ← 通用模块 (安全/异常/配置)
-│   ├── feige-service/   ← 业务模块 (Entity/Mapper/Service)
-│   └── feige-web/       ← Web模块 (Controller/Security/Config)
+├── server/              ← 后端 (Spring Boot 3.5 + Java 21，Maven 聚合工程)
+│   ├── feige-common/    ← 通用模块 (安全/异常/配置/内部API共享DTO)
+│   ├── feige-service/   ← 业务模块 (Entity/Mapper/Service/MQ/Saga/Sharding)
+│   └── feige-web/       ← Web模块 (Controller/Security/Config/WebSocket，Flyway 迁移 db/migration)
 ├── apps/
 │   ├── mini-program/    ← 小程序 (Taro 4.2 + Vue3)
 │   └── admin/           ← 管理后台 (Vue3 + Element Plus 2.9)
-├── docker-compose.yml   ← Docker部署
-├── .env.example         ← 环境变量模板
-└── 交接文档.md           ← 详细交接文档
+├── packages/            ← pnpm workspace 共享包
+│   ├── api-core/        ← 两端共享请求层 (缓存隔离/请求去重/401 刷新队列)
+│   ├── i18n/            ← 国际化
+│   ├── page-renderer-schema/ ← 页面渲染 schema
+│   ├── shared-types/    ← 共享类型定义
+│   └── ui/              ← 共享 UI 组件
+├── docker/              ← Nginx / MySQL init / ES 账号脚本 / 监控栈 / 备份脚本
+├── k8s/                 ← Kubernetes 部署 (base + overlays/staging|production + middleware)
+├── scripts/             ← 蓝绿发布/回滚脚本、门禁检查脚本 (check-*.mjs / security-gate.sh 等)
+├── docs/                ← 项目文档 (operations/ 为当前运维事实，其余为历史审计存档)
+├── audit-findings/      ← 两轮全库审计报告 (r01~r19, v2-d1~d5, pm-*, docs-audit)
+├── docker-compose*.yml  ← Compose 部署 (含 blue/green 覆盖文件)
+└── .env.example         ← 环境变量模板
 ```
 
 ## 技术栈
 | 层 | 技术 |
 |----|------|
-| 后端 | Java 21, Spring Boot 3.5, MyBatis-Plus 3.5, Spring Security 6 |
+| 后端 | Java 21, Spring Boot 3.5, MyBatis-Plus 3.5, Spring Security 6, Flyway (V1~V34), ShardingSphere (可选 sharding profile) |
 | 前端-小程序 | Taro 4.2, Vue3, TypeScript |
 | 前端-管理后台 | Vue3, Element Plus 2.9, Vite 6, UnoCSS, ECharts |
-| 数据库 | MySQL 8.4, Redis 7.4, Elasticsearch 8.17 |
-| 部署 | Docker Compose, Nginx (HTTPS) |
+| 前端-共享包 | @feige/api-core, @feige/i18n, @feige/shared-types, @feige/ui, @feige/page-renderer-schema |
+| 数据与中间件 | MySQL 8.4, Redis 7.4, RabbitMQ 3.13, Elasticsearch 8.17 (可选) |
+| 部署 | Docker Compose (蓝绿), Kubernetes (staging/production + canary), Nginx (HTTPS) |
+| 质量门禁 | GitHub Actions (ci/cd/cd-k8s/e2e/zap-scan), SonarQube, SpotBugs, OWASP dependency-check, scripts/check-*.mjs |
 
-## 文档
-- **[交接文档.md](交接文档.md)** — 完整项目交接文档(安全审计/Bug清单/性能优化/部署指南)
-- **[.env.example](.env.example)** — 环境变量配置模板
+## 文档地图
 
-## 深度审计与修复记录
+文档分三层：**当前状态**（以代码为准、持续维护）→ **变更日志**（本文下方五轮修复表）→ **历史审计归档**（时间点快照，不代表现状）。
+
+### 当前状态（上线必读）
+| 文档 | 内容 |
+|---|---|
+| [docs/operations/RELEASE-AND-ROLLBACK.md](docs/operations/RELEASE-AND-ROLLBACK.md) | 发布与回滚手册：Compose 蓝绿（`scripts/blue-green-deploy.sh` / `blue-green-rollback.sh`）、K8s 双轨道、健康检查、RabbitMQ 队列重建窗口、破坏性默认值披露 |
+| [docs/operations/DATABASE-MIGRATIONS.md](docs/operations/DATABASE-MIGRATIONS.md) | 数据库迁移说明：V1~V34 清单、动态 DDL 幂等模式、`rollback/U*` 约定、`docker/mysql/init` 与 Flyway 双路径、Sharding 迁移四步 |
+| [docs/operations/KNOWN-ISSUES-AND-OPS.md](docs/operations/KNOWN-ISSUES-AND-OPS.md) | 已知问题与运维事项：密钥轮换、PAYMENT_DLX / TRANSFER_RECONCILE 人工补偿 SOP、对账缺口、ES 索引重建、教务 HTTPS 强制默认、AI 资源点换算、未修问题登记簿 |
+| [docs/admin-api.md](docs/admin-api.md) | 管理端接口清单：23 个 `controller/admin` Controller 全量表格（方法/路径/权限/参数/说明）+ 权限模型现状 |
+| [.env.example](.env.example) | 环境变量模板（生产必填项见文件注释） |
+| [AGENTS.md](AGENTS.md) | AI 代理 / 新人开发指引（构建命令、模块职责、约定） |
+
+### 审计与设计参考
+| 位置 | 内容 |
+|---|---|
+| [audit-findings/docs-audit.md](audit-findings/docs-audit.md) | 文档审计报告（A 过时 / B 缺失 / C 建议 + 上线检查清单草案） |
+| [audit-findings/](audit-findings/) | 两轮全库审计：`r01~r19`（一轮按模块）、`v2-d1~d5`（二轮修复 diff 复审）、`pm-*`（产品对标）、`dead-code.md` |
+| [docs/README.md](docs/README.md) | `docs/` 目录索引；历史审计报告仅存档，当前事实以代码与 `docs/operations/` 为准 |
+| [docs/开发规范手册.md](docs/开发规范手册.md) | 分层 / CAS / Redis 空值检查等编码规范 |
+
+## 已知问题与运维事项（摘要）
+
+上线前必须处理的运维动作已收编到 [KNOWN-ISSUES-AND-OPS.md](docs/operations/KNOWN-ISSUES-AND-OPS.md)，要点：历史可能泄露的微信 AppSecret / Coze Token 需轮换；`PAYMENT_DLX` / `TRANSFER_RECONCILE` 补偿记录不会自愈，须人工闭环；提现 REFUNDING 超时与骑手入账/担保打款 afterCommit 崩溃窗口暂无自动对账；二手 ES 索引无全量重建工具；教务系统非 HTTPS 地址默认阻断；从旧环境升级须在维护窗口删除并重建 `feige.payment.callback.queue`。
+
+## 深度审计与修复记录（变更日志）
+
+> 以下为历史批次记录（第一轮至第五轮，编号 1~100），按提交时间顺序保留作为变更日志。此后的两轮全库审计（`audit-findings/r01~r19`、`v2-d1~d5`）与对应修复未在本表继续编号，其余量以 [KNOWN-ISSUES-AND-OPS.md 第 10 节「已知未修问题登记簿」](docs/operations/KNOWN-ISSUES-AND-OPS.md#10-已知未修问题登记簿) 为准。
 
 ### 第一轮：功能迁移 + P1安全加固
 - 9大缺失功能模块迁移（七日情侣/邀请码抽奖/打卡支付等云函数本地化）

@@ -1,0 +1,227 @@
+# 已知问题与运维事项
+
+> 适用版本：以当前工作树为准（2026-09-09 编写）。本文把两轮全库审计（`audit-findings/r01~r19`、`v2-d1~d5`）中"需要运维动作 / 人工介入 / 产品决策"的事项收编为一份可执行手册。每条都在编写时用 grep/读码复核了**当前代码状态**，与审计报告原文的行号不一定一致，以本文引用的类名/方法名为准。
+>
+> 相关文档：[发布与回滚手册](./RELEASE-AND-ROLLBACK.md) · [数据库迁移说明](./DATABASE-MIGRATIONS.md) · [管理端接口清单](../admin-api.md) · [审计报告索引](../README.md)
+
+---
+
+## 1. 密钥轮换规程
+
+### 1.1 背景：CommonApi 配置接口曾无白名单整体返回
+
+`GET /v1/common/config` 与 `GET /v1/common/config/{key}` 在 r09-BUG-1（P0）修复前会把 schoolId=0 的全部全局配置 + 本校全部配置整体返回给任意登录用户，而 `BbsConfigServiceImpl.saveOrUpdateConfig` 对 `aiApiKey/apiSecret/secretKey/privateKey` 等字段**明文落库**。因此以下密钥应视为**历史上可能已泄露**：
+
+| 密钥 | 存放位置 | 当前防护 |
+|---|---|---|
+| 微信小程序 AppSecret（`mini_app_config.appSecret` / `WECHAT_APP_SECRET`） | `bbs_config` / `.env` | `CommonApiController.CLIENT_ALLOWED_CONFIG_KEYS` 白名单已落地（非白名单键 403） |
+| AI/第三方 API Key（`aiApiKey`、Coze Token） | `bbs_config` / `.env` | 同上 |
+| `offline_verification_code`（线下校友认证码） | `bbs_config` | 同上；仍建议改独立表仅服务端读 |
+
+### 1.2 轮换 SOP（上线前必做一次，之后按季度或泄露事件触发）
+
+| 步骤 | 动作 | 备注 |
+|---|---|---|
+| 1 | 微信公众平台重置 AppSecret；更新 `.env` `WECHAT_APP_SECRET` 与 `bbs_config` 中 `mini_app_config` | 重置后旧 Secret 立即失效，需与发布同窗口 |
+| 2 | Coze 平台重新生成 Token；更新 `COZE_TOKEN` 与 `bbs_config.aiApiKey` | |
+| 3 | 重新生成 `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET`（`openssl rand -base64 48`） | 会使全部在线用户下线，安排在低峰 |
+| 4 | 重新生成 `PHONE_HMAC_SECRET`？**不要轮换** | 该密钥用于手机号哈希索引（`bbs_user.phoneHash`），轮换会使全部存量哈希失配；仅在确认泄露且能全量重算时才动 |
+| 5 | `SCHOOL_ENCRYPT_AES_KEY`（School 表 appSecret 加密）：轮换需先用旧 key 解密存量再用新 key 加密 | 无自动重加密工具，需写一次性脚本 |
+| 6 | 更换 `offline_verification_code` 各校配置值 | 直接在管理端配置修改 |
+| 7 | 数据库 / Redis / RabbitMQ / ES 密码按 [.env.example](../../.env.example) 逐项更新 | 需同步 `docker/monitoring/.env` 中 `REDIS_PASSWORD`、`MYSQL_MONITOR_PASSWORD` |
+| 8 | 轮换后核对：登录、支付回调验签、AI 对话、搜索四条链路 | |
+
+---
+
+## 2. 资金类人工介入 SOP
+
+### 2.1 "仅人工"补偿记录的来源与流转
+
+资金补偿表 `bbs_payment_compensation`（V15 创建；列：`order_num`、`user_id`、`amount`、`comp_type`、`related_id`、`status`、`fail_reason`、`retry_count`）。`comp_type` 分两类：
+
+| 类别 | comp_type | 自动重放 | 写入点 |
+|---|---|---|---|
+| 自动补偿 | `RECHARGE`、`ESCROW_RELEASE`、`ADMIRE_SETTLE`、`AI_TOKEN`、`TRANSFER_REFUND`、`ERRAND_FULFILL`、`REFUND_FAIL_RESTORE`、`AI_TOKEN_REFUND_RESTORE`（`PaymentServiceImpl.retryCompensations` switch 分支） | `PaymentScheduledTasks.retryCompensations()` 每 5 分钟重放 50 条，失败 10 次后 `status=2` | 各业务履约/打款/退款回补失败分支 |
+| **仅人工** | `PAYMENT_DLX`、`TRANSFER_RECONCILE`（`PaymentCompensationService.MANUAL_ONLY_COMP_TYPES`） | **不会自动执行资金操作**。`findPending` 已排除它们（D3-07 修复），每轮只对 10 条递增 `retry_count`，达 10 次后封存 `status=2` 供人工核对 | `DeadLetterConsumer.persistPaymentDeadLetter`（死信重投 3 次仍失败）；`PaymentServiceImpl.handleTransferSuccess` 迟到成功回调命中已回补记录（疑似重复支出） |
+
+`status` 语义：`0` 待处理，`1` 已补偿，`2` 已放弃/封存。**仅人工类型无论 0 还是 2 都必须有人闭环**，封存只是为了不阻塞自动补偿批次。
+
+### 2.2 巡检 SQL（建议每日）
+
+```sql
+-- 待人工处理的死信与对账记录（含已封存）
+SELECT id, comp_type, order_num, user_id, amount, status, retry_count, fail_reason, create_time
+FROM bbs_payment_compensation
+WHERE comp_type IN ('PAYMENT_DLX', 'TRANSFER_RECONCILE')
+  AND status IN (0, 2)
+ORDER BY create_time;
+
+-- 自动补偿已放弃（10 次失败）的记录，同样需人工
+SELECT id, comp_type, order_num, amount, fail_reason
+FROM bbs_payment_compensation
+WHERE status = 2 AND comp_type NOT IN ('PAYMENT_DLX', 'TRANSFER_RECONCILE');
+```
+
+### 2.3 处理流程
+
+| comp_type | 含义 | 人工动作 |
+|---|---|---|
+| `PAYMENT_DLX` | 支付回调类消息（FULFILL_RETRY / RIDER_INCOME_COMPENSATE 等）进入死信并重投 3 次仍失败 | ① 用 `order_num` 查 `bbs_pay_record` 当前 `payState`；② 到微信商户平台核对该单真实支付状态；③ 若已支付但业务未履约：按 `orderType` 在管理端手工推进（跑腿单改状态 / 二手放款 / 钱包入账走管理员补单接口）；④ 处理完 `UPDATE ... SET status=1, fail_reason=CONCAT(fail_reason,' | 人工闭环 by <who>')` |
+| `TRANSFER_RECONCILE` | 提现转账：本地已按失败回补余额，但微信随后回调成功 → **用户可能既拿到转账又被回补余额（双倍支出）** | ① 用 `order_num`（outDetailNo）在微信商户平台「商家转账」查明细真实状态；② 若确实转账成功：从用户钱包扣回等额余额（管理员钱包调整），或联系用户追回；③ 记录处理结论到 `fail_reason`，`status=1` |
+| 其他 `status=2` | 自动补偿 10 次失败 | 看 `fail_reason` 定位根因（多为钱包记录不存在 / 订单状态异常），修复后可 `UPDATE status=0, retry_count=0` 让定时任务重放，或手工入账后置 1 |
+
+**禁止**：直接删除补偿记录；在未核对微信侧真实状态前手工打款。
+
+### 2.4 对账覆盖现状（D3-08）
+
+| 场景 | 是否有自动兜底 | 依据 |
+|---|---|---|
+| 支付成功但跑腿单仍 PENDING | 有：`PaymentScheduledTasks.reconcileErrandFulfillment()` 每 10 分钟扫创建超 5 分钟的 PAID 支付单重放履约 | `PaymentServiceImpl.reconcileErrandFulfillment` |
+| PENDING 支付单长期锁定二手商品 | 有：`closeExpiredPendingPayments()` 每 10 分钟对创建超 30 分钟的 PENDING 单先微信 closeOrder 再本地关单释放 | 同上 |
+| 各类履约失败落补偿表 | 有：`retryCompensations()` | 同上 |
+| **提现转账 afterCommit 崩溃**：提现单停留 REFUNDING、骑手余额冻结、无微信回调 | **无**（代码注释明确列为已知缺口） | `PaymentServiceImpl.reconcileErrandFulfillment` Javadoc |
+| **骑手入账 / 担保打款 afterCommit 崩溃**：跑腿单 FINISHED 或 escrow=1 但资金未动 | **无**（同上） | 同上 |
+
+对后两类缺口的**人工巡检 SQL**（建议每日，直到补上定时对账任务）：
+
+```sql
+-- 提现单超 30 分钟仍 REFUNDING（payState=3 且 orderType=WITHDRAW）
+SELECT orderNum, userId, amount, createTime FROM bbs_pay_record
+WHERE orderType = 'WITHDRAW' AND payState = 3 AND createTime < NOW() - INTERVAL 30 MINUTE;
+
+-- 跑腿单已完成但无骑手收入流水（按 order id 关联钱包流水表，字段名以实体为准）
+-- 二手 escrow=1（已放款）但卖家钱包无对应入账
+```
+
+发现后按 2.3 的 `TRANSFER_RECONCILE` / `PAYMENT_DLX` 同样流程处理，并手工写入一条补偿记录留痕。
+
+---
+
+## 3. 定时任务清单（ShedLock 保护）
+
+| 类 | 方法 | 周期 | 作用 |
+|---|---|---|---|
+| `PaymentScheduledTasks` | `retryCompensations` | 5 分钟 | 自动补偿重放 + 仅人工类型老化 |
+| | `reconcileErrandFulfillment` | 10 分钟 | 跑腿履约对账 |
+| | `closeExpiredPendingPayments` | 10 分钟 | 超时支付单关单释放商品 |
+| `UserScheduledTasks` | — | 见类内注释 | 账号注销冷静期等 |
+| `ManualReviewQueueWorker` | — | 见类内注释 | 人审队列消费 |
+| `PageTemplateReleaseOutboxWorker` | — | 见类内注释 | 页面模板发布 outbox |
+| `ShardingDataConsistencyChecker` | — | 每小时（`SHARDING_CONSISTENCY_CHECK_ENABLED=true` 时） | 分表/单表行数一致性 |
+| `BusinessGaugeUpdater` | — | 见类内注释 | 业务指标 Gauge 刷新 |
+| `ContentServiceImpl` / `ClockInServiceImpl` / `EduSystemServiceImpl` | 各自 `@Scheduled` | 见类内注释 | 阅读量回写、打卡、教务会话清理等 |
+
+多实例部署依赖 `ShedLockConfig`（Redis LockProvider）；Redis 不可用时任务会**全部跳过**而不是重复执行，属于 fail-safe，但需要监控 Redis 可用性。
+
+---
+
+## 4. 消息队列运维
+
+| 事项 | 现状 | 运维动作 |
+|---|---|---|
+| AI 审核队列 ACK 模式 | `feige.ai.content.moderation.queue` 等 AI 队列使用 `aiListenerContainerFactory`（AUTO ACK，异常自动 nack → DLX）；其余队列手动 ACK | 升级自 r10-BUG-1 修复前版本时，先清理历史积压的未 ACK 消息（重启消费者即可释放） |
+| payment 队列参数变更 | `feige.payment.callback.queue` 已移除 `x-message-ttl` | 从旧环境升级**必须在维护窗口删队列重建**，见 [RELEASE-AND-ROLLBACK.md 第 6.1 节](./RELEASE-AND-ROLLBACK.md#61-rabbitmq-队列参数变更必须删队列重建) |
+| DLX 处理 | `DeadLetterConsumer` 对 payment.callback 类死信按自定义计数重投 3 次回 `feige.topic.exchange`，超限落 `PAYMENT_DLX` 补偿记录；其他类型死信记日志 ACK | 监控 `feige.dlx.queue` 深度；出现 `PAYMENT_DLX` 记录按第 2 节处理 |
+| Publisher confirm | `application.yml` 已配 `publisher-confirm-type: correlated` + `publisher-returns`；未到达 Exchange / 路由失败会通过 `AlertService` 钉钉告警 | 配置 `ALERT_DINGTALK_*` 才能收到告警 |
+| 私有帖 ES 索引死信噪音（V2-D2-11） | `EsIndexConsumer` 读取私有帖可能抛 404 进 DLX | 若 DLQ 中出现大量 `feige.es.index` 类死信且业务正常，属噪音可清理；后续应改消费端跳过私有帖 |
+
+---
+
+## 5. Elasticsearch 运维
+
+| 事项 | 现状 | 运维动作 |
+|---|---|---|
+| 启用条件 | 双条件：`docker compose --profile es up -d` **且** `ES_ENABLED=true`；否则搜索走 MySQL LIKE 降级 | 发布说明写明；只起容器不等于启用 |
+| TLS | ES 容器自签 HTTPS。`HTTP_SSL_INSECURE=true` 可跳过校验（仅开发/自签场景） | **生产禁止长期 `HTTP_SSL_INSECURE=true`**，改为导入 ES CA 到 trustStore |
+| 应用账号 | `docker/elasticsearch/create_es_user.sh` 用 `ES_APP_PASSWORD` 创建 `feige_app`（r19-BUG-22 修复：不再是 JSON 字面量） | 首次启用 ES 后执行一次 |
+| 索引 | `feige_content`（帖子）、`feige_secondhand`（二手）均由 `EsSearchServiceImpl` 在首次写入时自动建索引（含 mapping） | — |
+| 二手索引写入 | r06-BUG-7 修复后 `SecondhandServiceImpl.indexSecondhandQuietly / deleteSecondhandQuietly` 在发布、擦亮、状态变更、删除时同步索引 | — |
+| **二手索引全量重建** | **无内置全量重建任务/接口**（`EsSearchService.batchIndex` 仅面向 Content） | 启用 ES 时若已有存量二手商品：① 写一次性脚本遍历 `bbs_second_hand_order`（`order_state` 在售）逐条调用 `esSearchService.indexSecondhand`；或 ② 临时在管理端加受保护接口；③ 或接受"仅新商品可搜"直至存量自然翻新。**上线前必须决策** |
+| 帖子索引全量重建 | `EsSearchService.batchIndex(List<Content>)` 存在但无调度/接口 | 同上，需脚本或临时接口触发 |
+| 降级压测 | `ES_ENABLED=false` 时 LIKE 查询在大表上无索引 | 不启用 ES 则需确认压测可接受 |
+
+---
+
+## 6. Sharding 运维
+
+默认**不启用**。启用前置四步、`WORKER_ID`、`SHARDING_CONSISTENCY_CHECK_ENABLED` 观察期与回滚见 [DATABASE-MIGRATIONS.md 第 6 节](./DATABASE-MIGRATIONS.md#6-sharding-迁移专节)。
+
+补充：`.env.example` 头部仍把 `WORKER_ID` 列为"幽灵变量"，这与 `application-sharding.yml`（feige-web:260 / feige-service:244）读取 `${WORKER_ID:1}` 的事实不符——**sharding + 多实例时必须配置**，否则雪花 ID 冲突。修正 `.env.example` 注释属于配置文件改动，另行处理。
+
+---
+
+## 7. 教务系统 HTTPS 强制默认（破坏性变更）
+
+| 项 | 说明 |
+|---|---|
+| 变更点 | `EduSystemServiceImpl` 对非 `https://` 的 `EDU_SYSTEM_LOGIN_URL` fail-fast 抛 `SERVICE_UNAVAILABLE`；`EduSystemProperties.allowInsecure` 默认 `false` |
+| 影响 | 以 HTTP 教务地址运行且未配置 `passwordEncryptMode=rsa-zhengfang` 的存量部署，升级后**课表导入/教务绑定全部失败** |
+| 自动兜底 | 仅覆盖正方原生表单（检测 `mm` 字段自动切 rsa），不覆盖纯 HTTP CAS 站点 |
+| 处置选项 | ① 教务地址切 HTTPS（推荐）；② 配置 rsa 加密模式；③ 显式 `edu-system.allow-insecure=true`（明文提交学生账号密码，不推荐） |
+| 发布义务 | 发布说明中醒目标注；`.env.example` 当前示例地址即为 `http://jwsys.gdpu.edu.cn/...`，按默认部署会触发该阻断 |
+
+---
+
+## 8. AI 资源点（AI_TOKEN）充值换算
+
+| 项 | 现状 |
+|---|---|
+| 服务端换算 | `PaymentServiceImpl.yuanToTokens`：**1 元 = 100 资源点**（`HALF_UP` 取整） |
+| 依据 | 小程序充值页 `package_misc/pages/recharge` 基准档 100 点=1 元 / 500 点=5 元；10 元/25 元档的"额外赠送"被视为**前端展示层营销让利**，服务端按基准价入账 |
+| 履约与退款 | 支付回调 `case "AI_TOKEN"` 入账（幂等键 orderNum）；退款经 `aiTokenService.refundRestoreTokens` 反算扣回（V2-D3-04 已修） |
+| 管理员补单 | `POST /v1/ai/token/recharge?targetUserId=&amount=&orderNum=`（`AIController`，ADMIN） |
+| **待产品确认** | 若产品希望 10 元/25 元档真实多发资源点（而非仅展示），需把套餐→点数映射下沉到服务端（按 orderNum 关联套餐 id），并同步修改 `yuanToTokens` 与前端文案；当前实现下用户按高档位付款只会得到基准点数，存在客诉风险 |
+
+---
+
+## 9. 监控与告警事项
+
+| 事项 | 现状 | 备注 |
+|---|---|---|
+| MySQL 监控账号弱口令 | **已移除**：原 `07_mysql_monitor_user.sql` 硬编码 `monitor_pass` 已删除，改为 `07_mysql_monitor_user.sh` 从 `MYSQL_MONITOR_PASSWORD` 注入（r19-BUG-17） | 需与 `docker/monitoring/.env` 及 `mysqld-exporter.my.cnf` 三处一致 |
+| Grafana 弱口令模板 | **已移除**：`docker/monitoring/.env` 所有密码留空，compose 用 `${VAR:?}` 强制填写（r19-BUG-25） | 首次启动监控栈必填 |
+| `/actuator/prometheus` 匿名放行 | 应用侧匿名放行，`docker/nginx/nginx.conf` 两个 server 已 `location ^~ /actuator` 拒绝公网（V2-3 修复）；Prometheus 走容器网络直连 `backend:8082` | K8s 路径需在 Ingress 同样拒绝 `/actuator` |
+| 慢查询日志目录 | `install -d -o 999 -g 999 logs/mysql`，蓝绿脚本会尝试 | 无 root 时手动 |
+| 监控栈采集目标 | 需与主栈同网络（`feige-net`）按服务名抓取，不能用 `host.docker.internal`（r19-BUG-16） | 以 `docker/monitoring/prometheus.yml` 现状为准 |
+| 限流真实性 | `TRUSTED_PROXY_PREFIXES` 必须按 nginx/ingress 网段配置，否则 `ClientIpUtils` 不信任 XFF，限流按代理 IP 计 | 生产必配 |
+| 支付回调 IP 白名单 | `PAYMENT_CALLBACK_IP_WHITELIST` 生产必填，空值在 prod profile 下**阻断启动** | 生产必配 |
+| 微信消息推送回调 | `POST /v1/wx/push` 支持明文与加密两种模式验签（V2-5 已修），Token 未配置时 fail-closed | 需在微信后台配置回调 URL/Token/EncodingAESKey，并在应用配置对应 `wechat.push.*` |
+
+---
+
+## 10. 已知未修问题登记簿
+
+状态说明：**已修** = 当前代码已核实修复；**部分** = 主体修复、有明确残留；**未修/接受风险** = 需排期或明确接受；**待决策** = 需产品/运维决策。
+
+| 编号 | 来源 | 问题 | 状态 | 依据 / 备注 |
+|---|---|---|---|---|
+| D3-08 | v2-d3 | 提现转账 / 骑手入账 / 担保打款的 afterCommit 崩溃窗口无对账任务 | **部分** | 跑腿履约对账已补；提现 REFUNDING 超时、FINISHED/escrow=1 未入账两类仍靠第 2.4 节人工巡检 |
+| D3-01 | v2-d3 | escrowState=3 退款自锁 | 已修 | `validateBusinessStateForRefund` 放行 0/3 |
+| D3-04 | v2-d3 | AI_TOKEN 退款不回收积分 | 已修 | `refundRestoreTokens` |
+| D3-05 | v2-d3 | 跑腿完成后可原路退款 | 已修 | ERRAND/ORDER 分支按 `orderState` 拒退 |
+| D3-06 | v2-d3 | 跑腿支付闭环未打通 | 已修 | d012df4 接线 + `reconcileErrandFulfillment` |
+| D3-07 | v2-d3 | PAYMENT_DLX 饿死自动补偿 | 已修 | `findPending` 排除 + `findManualPending` 老化 |
+| D3-09 | v2-d3 | 重复支出仅日志 | 已修 | 落 `TRANSFER_RECONCILE` 记录（仍需人工闭环，见第 2 节） |
+| D3-11 | v2-d3 | adminForceRelease 不打款 | 已修 | `executeEscrowPayment(..., "ADMIN_FORCE_RELEASE")` + ESCROW_RELEASE 补偿 |
+| D3-12 | v2-d3 | PENDING 支付单永久锁商品 | 已修 | `closeExpiredPendingPayments` 30 分钟 |
+| D2-10 | v2-d2 | 教务系统 HTTPS 破坏性默认 | **待决策（部署侧）** | 见第 7 节，属有意为之，需发布披露 |
+| D2-11 | v2-d2 | 私有帖 ES 索引消息进死信 | **未修/接受风险** | 噪音级，见第 4 节 |
+| V2-1 | v2-d1 | 消息撤回只更新发送者副本 | 已修 | `ChatServiceImpl.recallMessage` 同步对方副本 |
+| V2-2 | v2-d1 | 管理端认证 VO 返回密文 | 已修 | `AdminCertificationController` 解密返回 |
+| V2-3 | v2-d1 | `/actuator/prometheus` 公网可达 | 已修 | nginx 拒绝 `/actuator` |
+| V2-5 | v2-d1 | 微信推送加密模式验签失败 | 已修 | `WeChatController.onPush` 4 参验签 + 解密 |
+| V2-6 | v2-d1 | admin 前端 `rechargeToken` 契约断裂 | 已修（移除） | admin 侧已无 `/v1/ai/token/recharge` 调用 |
+| V2-7 | v2-d1 | sharding 启用后存量数据不可见 | **待决策（运维）** | 默认不启用；启用须按四步迁移 |
+| r06-BUG-7 | r06 | 二手 ES 零写入 | 部分 | 增量写入已修；**全量重建无工具**，见第 5 节 |
+| r09-BUG-1 | r09 | 配置接口泄露密钥 | 已修 + **需轮换** | 见第 1 节 |
+| A-06 | docs-audit | `.env.example` 把 `WORKER_ID` 列为幽灵变量 | **未修（文档/配置）** | 见第 6 节 |
+| — | r19 | K8s 中间件 StatefulSet 若干配置项（MySQL 建用户、Redis 命令展开、NetworkPolicy ingress 选择器、canary 标签） | 需逐项核对 | K8s 轨道上线前按 `r19-infra.md` BUG-3/4/5/11 逐条对照 `k8s/` 现状验证 |
+| — | pm-secondhand / pm-editor / pm-social-errand / pm-ai-schedule-misc | 产品级 P0/P1/P2 差距清单 | 按报告内状态 | V34 已落地二手 P0-6/P0-8/P0-9；其余以各报告为排期输入，不在本文重复 |
+
+---
+
+## 11. 变更记录
+
+| 日期 | 内容 |
+|---|---|
+| 2026-09-09 | 首版：密钥轮换、资金人工 SOP、对账缺口、队列/ES/Sharding 运维、教务 HTTPS、AI_TOKEN 换算、监控事项、未修登记簿 |
