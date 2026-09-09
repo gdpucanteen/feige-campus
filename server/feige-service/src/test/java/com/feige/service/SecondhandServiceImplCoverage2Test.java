@@ -182,7 +182,9 @@ class SecondhandServiceImplCoverage2Test extends MybatisPlusTestBase {
         assertThrows(BusinessException.class, () -> service.approveRefund("x", "seller"));
         doReturn(0).when(paymentService).refundWithOrderNum(any(), anyString());
         when(secondhandMapper.update(isNull(), any())).thenReturn(0);
+        // V3-R1-2配套: 渠道退款未受理(返回0)不得置"已退款" — 提前抛业务异常
         assertThrows(BusinessException.class, () -> service.approveRefund("x", "seller"));
+        doReturn(1).when(paymentService).refundWithOrderNum(any(), anyString());
         when(secondhandMapper.update(isNull(), any())).thenReturn(1);
         doThrow(new RuntimeException("notify down")).when(subscribeService)
                 .sendFinishRemind(anyString(), anyString(), anyString(), anyString());

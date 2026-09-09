@@ -6,6 +6,7 @@ import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import com.feige.service.domain.trade.entity.SecondHandChat;
 import com.feige.service.domain.trade.mapper.SecondHandChatMapper;
+import com.feige.service.domain.trade.service.OfferMessageCodec;
 import com.feige.service.domain.trade.service.SecondHandChatService;
 import com.feige.common.utils.IdUtils;
 import lombok.extern.slf4j.Slf4j;
@@ -28,6 +29,9 @@ import java.util.List;
 @Service
 public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper, SecondHandChat> implements SecondHandChatService {
 
+    /** V3-R1-2修复(a): 出价接受/改价单笔上限（元） */
+    private static final java.math.BigDecimal MAX_ACCEPT_PRICE = new java.math.BigDecimal("10000");
+
     @org.springframework.beans.factory.annotation.Autowired
     private com.feige.service.domain.trade.service.SecondhandService secondhandService;
 
@@ -37,11 +41,65 @@ public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper,
     @Override
     @Transactional(rollbackFor = Exception.class)
     public SecondHandChat sendMessage(SecondHandChat chat, String userId) {
+        // V3-R2-1修复: 出价消息 messageType 原被硬编码覆盖为 1，导致议价链路端到端断裂。
+        // 现按调用方设置透传，且仅放行 1=文本 / 2=出价 两种，其余值一律归一化为文本
+        // （messageType=10 商品卡片走 sendItemCard 专用落库，不经本方法）。
+        int messageType = chat.getMessageType() == OfferMessageCodec.MESSAGE_TYPE_OFFER
+                ? OfferMessageCodec.MESSAGE_TYPE_OFFER
+                : OfferMessageCodec.MESSAGE_TYPE_TEXT;
+
         // 自发自收拦截
         if (userId.equals(chat.getReceiverId())) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "不能给自己发消息");
         }
 
+        if (messageType == OfferMessageCodec.MESSAGE_TYPE_OFFER) {
+            // 出价消息: content 必须是服务端构造的出价 JSON（结构校验，不走自由文本过滤）
+            OfferMessageCodec.parse(chat.getMessageContent());
+        } else {
+            validateTextContent(chat, userId);
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+
+        // 发送者副本: userId=sender, chatterId=receiver, state=2(已读), readState=1
+        SecondHandChat senderCopy = new SecondHandChat();
+        senderCopy.setId(IdUtils.generateOrderedId());
+        senderCopy.setSenderId(userId);
+        senderCopy.setReceiverId(chat.getReceiverId());
+        senderCopy.setUserId(userId);
+        senderCopy.setChatterId(chat.getReceiverId());
+        senderCopy.setMessageType(messageType);
+        senderCopy.setMessageContent(chat.getMessageContent());
+        senderCopy.setState(2);
+        senderCopy.setReadState(1);
+        senderCopy.setCreateTime(now);
+        senderCopy.setUpdateTime(now);
+        save(senderCopy);
+
+        // 接收者副本: userId=receiver, chatterId=sender, state=1(未读), readState=0
+        SecondHandChat receiverCopy = new SecondHandChat();
+        receiverCopy.setId(IdUtils.generateOrderedId());
+        receiverCopy.setSenderId(userId);
+        receiverCopy.setReceiverId(chat.getReceiverId());
+        receiverCopy.setUserId(chat.getReceiverId());
+        receiverCopy.setChatterId(userId);
+        receiverCopy.setMessageType(messageType);
+        receiverCopy.setMessageContent(chat.getMessageContent());
+        receiverCopy.setState(1);
+        receiverCopy.setReadState(0);
+        receiverCopy.setCreateTime(now);
+        receiverCopy.setUpdateTime(now);
+        save(receiverCopy);
+
+        log.info("二手聊天发送成功: sender={}, receiver={}, messageType={}", userId, chat.getReceiverId(), messageType);
+        return senderCopy;
+    }
+
+    /**
+     * 文本消息校验：非空/长度/XSS消毒/敏感词过滤（出价消息走 OfferMessageCodec 结构校验，不经此路径）
+     */
+    private void validateTextContent(SecondHandChat chat, String userId) {
         // 内容校验和XSS过滤
         if (chat.getMessageContent() == null || chat.getMessageContent().trim().isEmpty()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "消息内容不能为空");
@@ -61,41 +119,6 @@ public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper,
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, warning);
         }
         chat.setMessageContent(sanitizedContent);
-
-        LocalDateTime now = LocalDateTime.now();
-
-        // 发送者副本: userId=sender, chatterId=receiver, state=2(已读), readState=1
-        SecondHandChat senderCopy = new SecondHandChat();
-        senderCopy.setId(IdUtils.generateOrderedId());
-        senderCopy.setSenderId(userId);
-        senderCopy.setReceiverId(chat.getReceiverId());
-        senderCopy.setUserId(userId);
-        senderCopy.setChatterId(chat.getReceiverId());
-        senderCopy.setMessageType(1);
-        senderCopy.setMessageContent(chat.getMessageContent());
-        senderCopy.setState(2);
-        senderCopy.setReadState(1);
-        senderCopy.setCreateTime(now);
-        senderCopy.setUpdateTime(now);
-        save(senderCopy);
-
-        // 接收者副本: userId=receiver, chatterId=sender, state=1(未读), readState=0
-        SecondHandChat receiverCopy = new SecondHandChat();
-        receiverCopy.setId(IdUtils.generateOrderedId());
-        receiverCopy.setSenderId(userId);
-        receiverCopy.setReceiverId(chat.getReceiverId());
-        receiverCopy.setUserId(chat.getReceiverId());
-        receiverCopy.setChatterId(userId);
-        receiverCopy.setMessageType(1);
-        receiverCopy.setMessageContent(chat.getMessageContent());
-        receiverCopy.setState(1);
-        receiverCopy.setReadState(0);
-        receiverCopy.setCreateTime(now);
-        receiverCopy.setUpdateTime(now);
-        save(receiverCopy);
-
-        log.info("二手聊天发送成功: sender={}, receiver={}", userId, chat.getReceiverId());
-        return senderCopy;
     }
 
     @Override
@@ -153,10 +176,25 @@ public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper,
 
     /**
      * P2: 卖家接受出价并更新商品价格
+     *
+     * V3-R1-2修复（超付链三件套）:
+     * <ol>
+     *   <li>newPrice 金额校验: >0、最多两位小数、上限 10000 元（与提现单笔限额对齐）；
+     *       且必须与出价消息内金额完全一致 — 接受出价只能"按出价成交"，价格不接受改单；</li>
+     *   <li>改价 CAS 仅在售可改: 委托 SecondhandServiceImpl.updatePrice（其 CAS 带
+     *       eq(orderState,0)，与购买/下架并发互斥），杜绝"已售订单改价放大托管打款"超付链
+     *       （executeEscrowPayment 按 item.getOrderCost() 实时取值）；updatePrice 同时负责
+     *       改价后重建 ES 索引，保持搜索价格一致；</li>
+     *   <li>chatId 必须是本商品的 messageType=2 出价消息: 服务端 parse 出价 JSON，
+     *       校验消息内 itemId 与请求 itemId 一致、消息内 price 与请求 newPrice 一致，
+     *       防止用任意普通文本消息（或指向其他商品的出价）伪造"接受出价"改价。</li>
+     * </ol>
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void acceptOfferAndUpdatePrice(String chatId, String sellerId, java.math.BigDecimal newPrice, String itemId) {
+        // 0. 金额三重校验（>0 / scale≤2 / 上限）
+        validateOfferPrice(newPrice);
         // 1. 查找出价消息
         SecondHandChat offerMsg = getById(chatId);
         if (offerMsg == null) {
@@ -166,7 +204,18 @@ public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper,
         if (!sellerId.equals(offerMsg.getReceiverId())) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "只有卖家可以接受出价");
         }
-        // 3. 更新商品价格
+        // 3. V3-R1-2修复(c): 消息必须是出价消息(type=2)，且解析出的商品/金额与请求一致
+        if (offerMsg.getMessageType() != OfferMessageCodec.MESSAGE_TYPE_OFFER) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该消息不是出价消息，无法接受");
+        }
+        OfferMessageCodec.OfferPayload payload = OfferMessageCodec.parse(offerMsg.getMessageContent());
+        if (payload.itemId() == null || !payload.itemId().equals(itemId)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "出价消息与商品不匹配，无法接受");
+        }
+        if (newPrice.compareTo(payload.price()) != 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "接受金额必须与出价金额一致");
+        }
+        // 4. 商品校验（存在性/发布者）+ 在售 CAS 改价（updatePrice 内部 CAS eq(orderState,0)）
         com.feige.service.domain.trade.entity.Secondhand item = secondhandService.getById(itemId);
         if (item == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "商品不存在");
@@ -174,12 +223,8 @@ public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper,
         if (!sellerId.equals(item.getPublisherId())) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "只有商品发布者可以改价");
         }
-        // CAS 更新价格
-        secondhandService.getBaseMapper().update(null,
-                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<com.feige.service.domain.trade.entity.Secondhand>()
-                        .eq(com.feige.service.domain.trade.entity.Secondhand::getId, itemId)
-                        .set(com.feige.service.domain.trade.entity.Secondhand::getOrderCost, newPrice));
-        // 4. Bug #216修复: 发送系统消息通知买家（带消息类型标记）
+        secondhandService.updatePrice(itemId, newPrice, sellerId);
+        // 5. Bug #216修复: 发送系统消息通知买家（带消息类型标记）
         SecondHandChat notify = new SecondHandChat();
         notify.setReceiverId(offerMsg.getSenderId());
         notify.setMessageContent("卖家已接受您的出价 ¥" + newPrice.toPlainString() + "，请尽快下单。");
@@ -191,6 +236,22 @@ public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper,
             log.warn("发送实时通知失败: userId={}, error={}", offerMsg.getSenderId(), e.getMessage());
         }
         log.info("卖家接受出价: seller={}, buyer={}, itemId={}, newPrice={}", sellerId, offerMsg.getSenderId(), itemId, newPrice);
+    }
+
+    /**
+     * V3-R1-2修复(a): 出价接受金额校验 — 大于0、最多两位小数、单笔上限 10000 元
+     * （与 WalletServiceImpl.withdraw 单笔限额同量级，防超大值落库放大担保打款）
+     */
+    private void validateOfferPrice(java.math.BigDecimal price) {
+        if (price == null || price.signum() <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "价格必须大于0");
+        }
+        if (price.scale() > 2) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "价格最多支持两位小数");
+        }
+        if (price.compareTo(MAX_ACCEPT_PRICE) > 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "价格不能超过" + MAX_ACCEPT_PRICE.toPlainString() + "元");
+        }
     }
 
     /**

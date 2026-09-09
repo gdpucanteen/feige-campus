@@ -120,16 +120,23 @@ class ErrandPartyP0FixesTest extends MybatisPlusTestBase {
     }
 
     @Test
-    @DisplayName("P0-2: 完成后申诉再取消(finishTime非空)不自动退款 — 防骑手已结算双流")
-    void cancelErrand_finishedBeforeAppeal_noRefund() {
-        ErrandOrder order = paidOrder("o3").setOrderState(ErrandOrderState.APPEALING.getCode())
+    @DisplayName("V3-R1-3: 申诉仲裁中(APPEALING)发布者不能直接取消 — 仲裁案只能由 arbitrateErrand 裁决")
+    void cancelErrand_appealing_rejected() {
+        // 场景1: 骑手接单后申诉(finishTime为空)待仲裁 — 原实现可取消并自动退款(骑手白干)
+        ErrandOrder appealing = paidOrder("o3").setOrderState(ErrandOrderState.APPEALING.getCode());
+        when(errandOrderMapper.selectById("o3")).thenReturn(appealing);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> errandOrderService.cancelErrand("o3", "publisher-1"));
+        assertTrue(ex.getMessage().contains("仲裁"));
+        verify(errandOrderMapper, never()).update(isNull(), any());
+        verify(paymentService, never()).refundWithOrderNum(any(BigDecimal.class), anyString());
+
+        // 场景2: 完成后申诉再取消 — 同样被拒绝（原实现靠 finishTime 守卫免退款，但仲裁案仍被吞）
+        ErrandOrder finishedAppeal = paidOrder("o3b").setOrderState(ErrandOrderState.APPEALING.getCode())
                 .setFinishTime(java.time.LocalDateTime.now());
-        when(errandOrderMapper.selectById("o3")).thenReturn(order);
-        when(errandOrderMapper.update(isNull(), any())).thenReturn(1);
-        when(paymentService.getOne(any(), anyBoolean())).thenReturn(paidRecord("o3", new BigDecimal("10.00")));
-
-        assertDoesNotThrow(() -> errandOrderService.cancelErrand("o3", "publisher-1"));
-
+        when(errandOrderMapper.selectById("o3b")).thenReturn(finishedAppeal);
+        assertThrows(BusinessException.class, () -> errandOrderService.cancelErrand("o3b", "publisher-1"));
         verify(paymentService, never()).refundWithOrderNum(any(BigDecimal.class), anyString());
     }
 

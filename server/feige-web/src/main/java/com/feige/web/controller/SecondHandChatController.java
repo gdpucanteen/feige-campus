@@ -30,6 +30,8 @@ import java.util.List;
 public class SecondHandChatController {
 
     private final SecondHandChatService secondHandChatService;
+    // V3-R1-7修复: /offer 出价前置校验需要读商品状态
+    private final com.feige.service.domain.trade.service.SecondhandService secondhandService;
 
     @Operation(summary = "发送消息")
     @PostMapping("/send")
@@ -76,10 +78,28 @@ public class SecondHandChatController {
         if (dto.getOfferPrice() == null || dto.getOfferPrice().doubleValue() <= 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "出价金额必须大于0");
         }
+        // 接受出价改价需定位商品（PUT /offer/accept/{chatId} 必传 itemId），出价时必须携带
+        if (dto.getItemId() == null || dto.getItemId().isBlank()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "出价必须关联商品");
+        }
+        // V3-R1-7修复: 出价前置业务校验 — 商品必须存在、在售(orderState=0)且已开启议价(negotiable=1)，
+        // 防止对不存在/已售/未开启议价的商品出价（接受出价端 updatePrice 的在售 CAS 亦兜底）
+        com.feige.service.domain.trade.entity.Secondhand item = secondhandService.getById(dto.getItemId());
+        if (item == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "商品不存在或已删除");
+        }
+        if (item.getOrderState() == null || item.getOrderState() != 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "商品当前不可出价（仅在售商品支持议价）");
+        }
+        if (item.getNegotiable() == null || item.getNegotiable() != 1) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该商品未开启议价");
+        }
         SecondHandChat chat = new SecondHandChat();
         chat.setReceiverId(dto.getReceiverId());
-        chat.setMessageContent(dto.getMessageContent());
-        chat.setMessageType(2); // 出价消息
+        // V3-R2-1修复: 出价内容由服务端构造为规范出价 JSON（价格/商品ID不信任客户端文本），
+        // messageType=2 经 sendMessage 透传落库，前端按出价卡片渲染
+        chat.setMessageContent(com.feige.service.domain.trade.service.OfferMessageCodec.build(dto.getOfferPrice(), dto.getItemId()));
+        chat.setMessageType(com.feige.service.domain.trade.service.OfferMessageCodec.MESSAGE_TYPE_OFFER);
         SecondHandChat sent = secondHandChatService.sendMessage(chat, userId);
         return CommonResult.ok(sent, "出价已发送");
     }

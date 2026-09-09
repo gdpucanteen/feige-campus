@@ -76,6 +76,11 @@ class MybatisPlusConfigCoverageTest {
         // R07-BUG-2修复: 公告/广告表支持全局(schoolId=0)+学校级数据，必须排除多租户注入
         assertTrue(handler.ignoreTable("bbs_announcement"));
         assertTrue(handler.ignoreTable("bbs_adv"));
+        // V3-R4-01/02修复: AI 会话/消息表必须忽略租户拦截 —
+        // bbs_ai_chat_message 无 school_id 列（注入即 Unknown column），
+        // bbs_ai_chat_session 在 SSE/异步落库线程中无请求上下文会被误注入 school_id=0
+        assertTrue(handler.ignoreTable("bbs_ai_chat_session"));
+        assertTrue(handler.ignoreTable("bbs_ai_chat_message"));
     }
 
     @Test

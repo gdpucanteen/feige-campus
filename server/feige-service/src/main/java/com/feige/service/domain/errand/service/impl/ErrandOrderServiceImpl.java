@@ -317,6 +317,16 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
         if (!java.util.Objects.equals(order.getPublisherId(), userId)) {
             throw new BusinessException(ErrorCode.ERRAND_NO_PERMISSION);
         }
+        // V3-R1-3修复: 申诉仲裁中(APPEALING)禁止发布者直接取消 —
+        // 否则骑手 ACCEPTED 后申诉待仲裁期间，发布者一取消（finishTime==null）即自动原路退款，
+        // 骑手投入的履约分文未得，且订单进 CANCELLED 后 arbitrateErrand(仅接受 APPEALING)
+        // 抛"仅申诉中的订单可仲裁"，该仲裁案被永久吞掉。APPEALING 的唯一出口是仲裁裁决
+        // （arbitrateErrand 7→5 继续履行结算骑手 / 7→10 退款取消）。
+        if (order.getOrderState() != null
+                && order.getOrderState() == ErrandOrderState.APPEALING.getCode()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "订单已进入申诉仲裁流程，不能取消，请等待仲裁结果");
+        }
         // 修复: 状态机校验 — 使用枚举方法
         if (!ErrandOrderState.fromCode(order.getOrderState()).canCancel()) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "当前状态不允许取消");
@@ -442,16 +452,25 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
     }
 
     /**
-     * P0-2: 取消退款对账任务 — 扫描近7天内已取消但支付记录仍未退全款的订单，幂等重试原路退款。
+     * P0-2: 取消退款对账任务 — 扫描近期已取消但支付记录仍未退全款的订单，幂等重试原路退款。
      * 覆盖: afterCommit 退款时渠道故障、应用重启丢同步、PENDING 单"已支付但履约回调未达"被超时取消等场景。
      * 幂等保障: refundWithOrderNum 返回2(已全额退款)/CAS 防双退；finishTime 非空(骑手可能已结算)的订单跳过。
+     *
+     * V3-R1-4修复: 补 @SchedulerLock — 对齐 PaymentScheduledTasks 既有约定（ShedLockConfig，
+     * Redis LockProvider），多实例部署时同一任务同一时刻只有一个实例执行，避免重复扫描/重复渠道查询。
+     * V3-R1-8修复: 扫描窗口 7 天 → 30 天 — 渠道长时间故障(>7天)恢复后，更早的未退成功取消单
+     * 不再滑出自动化兜底；窗口内扫描量可控（仅 CANCELLED 单 + LIMIT 50，且 PAID/REFUNDING
+     * 才进入退款循环，已退全款的单在内存中即跳过）。
      */
     @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 1800000) // 30分钟
+    @net.javacrumbs.shedlock.spring.annotation.SchedulerLock(
+            name = "errandRetryCancelledRefunds", lockAtMostFor = "PT10M", lockAtLeastFor = "PT1M")
     public int retryCancelledRefunds() {
         if (paymentService == null) {
             return 0;
         }
-        LocalDateTime since = LocalDateTime.now().minusDays(7);
+        // V3-R1-8: 30 天窗口（原 7 天），防渠道长故障恢复后边界外的取消单永远无人补退
+        LocalDateTime since = LocalDateTime.now().minusDays(30);
         List<ErrandOrder> cancelledOrders = list(new LambdaQueryWrapper<ErrandOrder>()
                 .eq(ErrandOrder::getOrderState, ErrandOrderState.CANCELLED.getCode())
                 .ge(ErrandOrder::getUpdateTime, since)

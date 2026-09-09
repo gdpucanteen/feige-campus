@@ -130,7 +130,8 @@ public class WeChatController {
                 // 微信返回了错误JSON，不应缓存或作为图片输出
                 String errorJson = imageBytes != null ? new String(imageBytes, java.nio.charset.StandardCharsets.UTF_8) : "unknown error";
                 log.error("微信小程序码API返回错误: scene={}, response={}", scene, errorJson);
-                throw new BusinessException(ErrorCode.WECHAT_API_ERROR, "生成小程序码失败: " + errorJson);
+                // V3-R1-5修复: 微信错误 JSON 原文只进日志，用户文案固定
+                throw new BusinessException(ErrorCode.WECHAT_API_ERROR, "生成小程序码失败，请稍后重试");
             }
 
             if (imageBytes != null && imageBytes.length > 0) {

@@ -454,13 +454,18 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
 
     /**
      * P0-4: 买家视角 — 分页查询用户买到的二手订单
+     * V3-R2-4修复: 支持 escrowState 集合过滤（待收货=0 / 已完成=1 / 退款售后=2,3,4），
+     * 订单中心的 tab 过滤全部下沉服务端，消除客户端二次过滤导致的"首页空态 + 无法续拉"死路
      */
     @Override
-    public Page<Secondhand> pagePurchasedSecondhand(int page, int size, String userId, int status) {
+    public Page<Secondhand> pagePurchasedSecondhand(int page, int size, String userId, int status, java.util.List<Integer> escrowStates) {
         LambdaQueryWrapper<Secondhand> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(Secondhand::getApplicantId, userId);
         if (status >= 0) {
             wrapper.eq(Secondhand::getOrderState, status);
+        }
+        if (escrowStates != null && !escrowStates.isEmpty()) {
+            wrapper.in(Secondhand::getEscrowState, escrowStates);
         }
         wrapper.orderByDesc(Secondhand::getCreateTime);
         return page(new Page<>(page, size), wrapper);
@@ -921,10 +926,22 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         }
         // 调用微信原路退款
         try {
-            paymentService.refundWithOrderNum(item.getOrderCost(), item.getOrderPayNumber());
+            int refundResult = paymentService.refundWithOrderNum(item.getOrderCost(), item.getOrderPayNumber());
+            // V3-R1-2配套(退款侧防御): 返回 0 = 渠道无可退金额/金额超限(orderCost 与实付不一致等)，
+            // 渠道并未退款 — 严禁把 escrow 置为"已退款"制造假退款态，必须抛业务异常整体回滚；
+            // 返回 2 = 渠道侧已全额退款（并发入口幂等），放行走下方 CAS/幂等判定
+            if (refundResult == 0) {
+                log.error("卖家同意退款-渠道退款未受理(金额与实付不一致或无可退余额): id={}, orderNum={}, orderCost={}",
+                        id, item.getOrderPayNumber(), item.getOrderCost());
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                        "退款未受理：退款金额与订单实付金额不一致，请联系客服处理");
+            }
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
             log.error("卖家同意退款-微信退款失败: id={}, orderNum={}, err={}", id, item.getOrderPayNumber(), e.getMessage(), e);
-            throw new BusinessException(ErrorCode.PAYMENT_FAILED, "退款失败: " + e.getMessage());
+            // V3-R1-5修复: 渠道异常原文只进日志，用户文案固定
+            throw new BusinessException(ErrorCode.PAYMENT_FAILED, "退款失败，请稍后重试");
         }
         // D3-01修复: refundWithOrderNum 内的 linkRefundToBusiness 已在本事务内将 escrowState
         // in(0,3)→2，此处 CAS 可能未命中 — 重读校验，已是已退款态(2)则幂等放行（防止误判回滚
@@ -1009,7 +1026,17 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
                 continue;
             }
             try {
-                paymentService.refundWithOrderNum(item.getOrderCost(), item.getOrderPayNumber());
+                int refundResult = paymentService.refundWithOrderNum(item.getOrderCost(), item.getOrderPayNumber());
+                // V3-R1-2配套(退款侧防御): 返回 0 = 渠道无可退金额/金额超限（常见: orderCost 与实付不一致），
+                // 渠道并未退款 — 严禁把 escrow 置为"已退款"，保持 3(退款申请中) 交由下一轮重试，
+                // 并落 ESCROW_REFUND 仅人工补偿记录提示人工核对价差
+                if (refundResult == 0) {
+                    log.error("自动退款未受理(渠道无可退金额/金额超限)，保持escrowState=3待重试并落人工补偿: id={}, orderNum={}, orderCost={}",
+                            item.getId(), item.getOrderPayNumber(), item.getOrderCost());
+                    recordEscrowRefundManualCompensation(item,
+                            "autoApproveRefund: refundWithOrderNum 返回0(金额超限/无可退余额)，需人工核对价差");
+                    continue;
+                }
                 // D3-01修复: CAS in(0,3)→2 + 幂等放行（linkRefundToBusiness 在退款事务内可能已联动置 2）
                 int affected = baseMapper.update(null,
                         new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Secondhand>()
@@ -1039,6 +1066,29 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
     private boolean isAlreadyRefunded(String id) {
         Secondhand latest = getById(id);
         return latest != null && latest.getEscrowState() != null && latest.getEscrowState() == 2;
+    }
+
+    /**
+     * V3-R1-2配套: 渠道退款未受理（refundWithOrderNum 返回 0）时落"仅人工"补偿记录，
+     * 提示人工核对 orderCost 与实付价差；同订单存在同类型待处理记录时不重复落表。
+     * 记录构造失败仅告警，不影响主流程。
+     */
+    private void recordEscrowRefundManualCompensation(Secondhand item, String reason) {
+        try {
+            long pendingDup = paymentCompensationService.count(
+                    new LambdaQueryWrapper<com.feige.service.domain.payment.entity.PaymentCompensation>()
+                            .eq(com.feige.service.domain.payment.entity.PaymentCompensation::getOrderNum, item.getOrderPayNumber())
+                            .eq(com.feige.service.domain.payment.entity.PaymentCompensation::getCompType, "ESCROW_REFUND")
+                            .eq(com.feige.service.domain.payment.entity.PaymentCompensation::getStatus, 0));
+            if (pendingDup > 0) {
+                return;
+            }
+            paymentCompensationService.recordCompensation(item.getOrderPayNumber(), item.getApplicantId(),
+                    item.getOrderCost(), "ESCROW_REFUND", item.getId(), reason);
+        } catch (Exception compEx) {
+            log.error("二手托管退款人工补偿记录失败(需人工核对): id={}, orderNum={}, err={}",
+                    item.getId(), item.getOrderPayNumber(), compEx.getMessage(), compEx);
+        }
     }
 
     // ==================== P1: 收藏/想要功能 ====================
@@ -1391,9 +1441,19 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         if (item.getEscrowState() == null || !java.util.Set.of(0, 3, 4).contains(item.getEscrowState())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "当前状态不允许强制退款(托管中/退款申请中/仲裁中)");
         }
-        // 调用微信退款
+        // 调用微信退款 — V3-R1-1修复: 仲裁单(escrowState=4)经管理侧仲裁通道调用支付层
+        // （refundWithOrderNum 3 参重载放行 escrow=4；用户侧通道仍拒绝 4，无双退面）
         if (item.getOrderPayNumber() != null && !item.getOrderPayNumber().isEmpty()) {
-            paymentService.refundWithOrderNum(item.getOrderCost(), item.getOrderPayNumber());
+            int refundResult = paymentService.refundWithOrderNum(item.getOrderCost(), item.getOrderPayNumber(), true);
+            // V3-R1-2配套(退款侧防御): 返回 0 = 渠道无可退金额/金额超限(orderCost 与实付不一致等)，
+            // 渠道并未退款 — 严禁把 escrow 置为"已退款"，抛业务异常整体回滚保持仲裁态(4)等待人工处理；
+            // 返回 2 = 渠道侧已全额退款（并发入口幂等），放行走下方 CAS/幂等判定
+            if (refundResult == 0) {
+                log.error("管理员强制退款-渠道退款未受理(金额与实付不一致或无可退余额): id={}, orderNum={}, orderCost={}",
+                        id, item.getOrderPayNumber(), item.getOrderCost());
+                throw new BusinessException(ErrorCode.BAD_REQUEST,
+                        "退款未受理：退款金额与订单实付金额不一致，请人工核对后处理");
+            }
         }
         // D3-01修复: CAS in(0,3,4)→2 + 幂等放行（linkRefundToBusiness 在退款事务内可能已联动置 2，
         // 原实现此时必抛异常回滚，而渠道退款已受理 → 重试即双退）

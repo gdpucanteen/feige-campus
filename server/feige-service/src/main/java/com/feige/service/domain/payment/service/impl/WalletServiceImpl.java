@@ -126,15 +126,16 @@ public class WalletServiceImpl implements WalletService {
         // Validate eligibility before reserving daily quota. Rejected requests must
         // never consume a user's withdrawal limit in Redis.
         ErrandRider prevalidatedRider = errandRiderService.getRiderByUserId(userId);
-        if (prevalidatedRider == null) throw new BusinessException(ErrorCode.NOT_FOUND, "rider not found");
+        // V3-R1-5修复: 英文技术文案改为中文用户文案
+        if (prevalidatedRider == null) throw new BusinessException(ErrorCode.NOT_FOUND, "骑手账号不存在");
         if (prevalidatedRider.getAuditState() == null || prevalidatedRider.getAuditState() != 1) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "rider is not approved");
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "骑手账号未通过审核，暂不能提现");
         }
         if (prevalidatedRider.getIsBanned() != null && prevalidatedRider.getIsBanned() == 1) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "rider is banned");
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "骑手账号已被封禁，暂不能提现");
         }
         if (prevalidatedRider.getBalance() == null || prevalidatedRider.getBalance().compareTo(amount) < 0) {
-            throw new BusinessException(ErrorCode.INSUFFICIENT_BALANCE, "insufficient balance");
+            throw new BusinessException(ErrorCode.INSUFFICIENT_BALANCE, "余额不足");
         }
 
         String dailyKey = DAILY_WITHDRAW_KEY_PREFIX + java.time.LocalDate.now() + ":" + userId;

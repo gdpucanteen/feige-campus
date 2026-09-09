@@ -187,6 +187,8 @@ public class SecondhandController {
 
     /**
      * P0-4修复: 买家视角 — 我买到的订单（按 applicantId 查询）
+     * V3-R2-4修复: 补 escrowState 查询参数（逗号分隔，如 "0" / "1" / "2,3,4"），
+     * 订单中心三个担保 tab 的过滤下沉服务端，消除客户端二次过滤与分页的冲突
      */
     @Operation(summary = "我买到的二手订单（买家视角）")
     @GetMapping("/purchased")
@@ -194,11 +196,28 @@ public class SecondhandController {
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int size,
             @RequestParam(defaultValue = "-1") int status,
+            @RequestParam(required = false) String escrowState,
             HttpServletRequest request
     ) {
         String userId = (String) request.getAttribute("userId");
-        var p = secondhandService.pagePurchasedSecondhand(page, size, userId, status);
+        var p = secondhandService.pagePurchasedSecondhand(page, size, userId, status, parseEscrowStates(escrowState));
         return CommonResult.ok(PageResult.from(p));
+    }
+
+    /** 解析逗号分隔的 escrowState（如 "2,3,4"）；空串/缺省返回 null 表示不过滤 */
+    private static java.util.List<Integer> parseEscrowStates(String escrowState) {
+        if (escrowState == null || escrowState.isBlank()) {
+            return null;
+        }
+        try {
+            return java.util.Arrays.stream(escrowState.split(","))
+                    .map(String::trim)
+                    .filter(s -> !s.isEmpty())
+                    .map(Integer::valueOf)
+                    .toList();
+        } catch (NumberFormatException e) {
+            throw new com.feige.common.exception.BusinessException(ErrorCode.VALIDATION_ERROR, "escrowState 参数非法");
+        }
     }
 
     @Operation(summary = "获取订单类型列表")

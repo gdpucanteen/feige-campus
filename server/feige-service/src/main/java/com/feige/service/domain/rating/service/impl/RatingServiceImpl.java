@@ -202,6 +202,17 @@ public class RatingServiceImpl extends ServiceImpl<RatingCategoryMapper, RatingC
     }
 
     /**
+     * V3-R2-3: 查询用户对某对象的已有评分（未评过返回 null）
+     */
+    @Override
+    public UserRating getMyRating(Long objectId, String userId) {
+        if (objectId == null || userId == null) {
+            return null;
+        }
+        return userRatingService.getByObjectAndUser(objectId, userId);
+    }
+
+    /**
      * Bug #227: 分页查询评分列表
      */
     @Override

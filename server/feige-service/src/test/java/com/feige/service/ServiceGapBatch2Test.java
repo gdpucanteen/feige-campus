@@ -473,31 +473,48 @@ class ServiceGapBatch2Test extends MybatisPlusTestBase {
         when(mapper.selectById("chat-2")).thenReturn(offer);
         assertThrows(BusinessException.class, () -> svc.acceptOfferAndUpdatePrice("chat-2", "not-seller", BigDecimal.TEN, "item-1"));
 
-        // 商品不存在
-        when(secondhandService.getById("item-1")).thenReturn(null);
+        // 非出价消息(type≠2)不能被接受 — V3-R1-2(c)
+        offer.setMessageType(1);
+        offer.setMessageContent("10");
         assertThrows(BusinessException.class, () -> svc.acceptOfferAndUpdatePrice("chat-2", "seller", BigDecimal.TEN, "item-1"));
+
+        // 出价消息但 itemId 与请求不一致 — V3-R1-2(c)
+        offer.setMessageType(2);
+        offer.setMessageContent(com.feige.service.domain.trade.service.OfferMessageCodec.build(BigDecimal.TEN, "item-x"));
+        assertThrows(BusinessException.class, () -> svc.acceptOfferAndUpdatePrice("chat-2", "seller", BigDecimal.TEN, "item-1"));
+
+        // 接受金额与出价金额不一致 — V3-R1-2(a)
+        offer.setMessageContent(com.feige.service.domain.trade.service.OfferMessageCodec.build(BigDecimal.TEN, "item-1"));
+        assertThrows(BusinessException.class, () -> svc.acceptOfferAndUpdatePrice("chat-2", "seller", BigDecimal.ONE, "item-1"));
+
+        // 商品不存在
+        offer.setMessageContent(com.feige.service.domain.trade.service.OfferMessageCodec.build(BigDecimal.valueOf(88.50), "item-1"));
+        when(secondhandService.getById("item-1")).thenReturn(null);
+        assertThrows(BusinessException.class, () -> svc.acceptOfferAndUpdatePrice("chat-2", "seller", BigDecimal.valueOf(88.50), "item-1"));
 
         // 商品发布者不符
         Secondhand item = new Secondhand();
         item.setId("item-1");
         item.setPublisherId("other");
         when(secondhandService.getById("item-1")).thenReturn(item);
-        assertThrows(BusinessException.class, () -> svc.acceptOfferAndUpdatePrice("chat-2", "seller", BigDecimal.TEN, "item-1"));
+        assertThrows(BusinessException.class, () -> svc.acceptOfferAndUpdatePrice("chat-2", "seller", BigDecimal.valueOf(88.50), "item-1"));
 
-        // 成功：更新价格 + 发通知 + 实时通知
+        // 成功：委托 updatePrice 在售 CAS 改价 + 发通知 + 实时通知
         item.setPublisherId("seller");
         svc.acceptOfferAndUpdatePrice("chat-2", "seller", BigDecimal.valueOf(88.50), "item-1");
-        verify(shMapper).update(any(), any());
+        verify(secondhandService).updatePrice("item-1", BigDecimal.valueOf(88.50), "seller");
         verify(producer).sendNotification(any(NotificationMessage.class));
         verify(mapper, atLeast(1)).insert(any(SecondHandChat.class));
 
         // 实时通知异常被吞
         doThrow(new RuntimeException("notify down")).when(producer).sendNotification(any(NotificationMessage.class));
+        offer.setMessageContent(com.feige.service.domain.trade.service.OfferMessageCodec.build(BigDecimal.valueOf(99), "item-1"));
         svc.acceptOfferAndUpdatePrice("chat-2", "seller", BigDecimal.valueOf(99), "item-1");
         reset(producer);
 
         // messageProducer == null → notifyUser 跳过
         ReflectionTestUtils.setField(svc, "messageProducer", null);
+        offer.setMessageContent(com.feige.service.domain.trade.service.OfferMessageCodec.build(BigDecimal.valueOf(77), "item-1"));
         svc.acceptOfferAndUpdatePrice("chat-2", "seller", BigDecimal.valueOf(77), "item-1");
     }
 

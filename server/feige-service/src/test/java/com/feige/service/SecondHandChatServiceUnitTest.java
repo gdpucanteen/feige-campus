@@ -3,18 +3,22 @@ package com.feige.service;
 import com.feige.common.exception.BusinessException;
 import com.feige.service.domain.trade.entity.SecondHandChat;
 import com.feige.service.domain.trade.mapper.SecondHandChatMapper;
+import com.feige.service.domain.trade.service.OfferMessageCodec;
 import com.feige.service.domain.trade.service.impl.SecondHandChatServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.math.BigDecimal;
 import java.util.List;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 
@@ -201,5 +205,118 @@ class SecondHandChatServiceUnitTest extends MybatisPlusTestBase {
         SecondHandChat result = secondHandChatService.sendMessage(chat, "userA");
         assertFalse(result.getMessageContent().contains("<b>"));
         assertFalse(result.getMessageContent().contains("</b>"));
+    }
+
+    // ==================== V3-R2-1: messageType 透传（议价端到端修复） ====================
+
+    @Nested
+    @DisplayName("V3-R2-1-sendMessage-messageType透传")
+    class MessageTypePassthroughTest {
+
+        @Test
+        @DisplayName("出价消息(messageType=2): 双副本保留 type=2，content 为出价 JSON 原样落库")
+        void sendMessage_offer_typePreservedOnBothCopies() {
+            SecondHandChat chat = new SecondHandChat();
+            chat.setReceiverId("userB");
+            chat.setMessageType(OfferMessageCodec.MESSAGE_TYPE_OFFER);
+            chat.setMessageContent(OfferMessageCodec.build(new BigDecimal("12.5"), "sh001"));
+
+            when(secondHandChatMapper.insert(any(SecondHandChat.class))).thenReturn(1).thenReturn(1);
+
+            SecondHandChat result = secondHandChatService.sendMessage(chat, "userA");
+
+            assertEquals(OfferMessageCodec.MESSAGE_TYPE_OFFER, result.getMessageType());
+            ArgumentCaptor<SecondHandChat> captor = ArgumentCaptor.forClass(SecondHandChat.class);
+            verify(secondHandChatMapper, times(2)).insert(captor.capture());
+            for (SecondHandChat copy : captor.getAllValues()) {
+                assertEquals(OfferMessageCodec.MESSAGE_TYPE_OFFER, copy.getMessageType(),
+                        "出价消息副本不得被改写为普通文本（V3-R2-1 断点修复）");
+                assertEquals(chat.getMessageContent(), copy.getMessageContent());
+            }
+        }
+
+        @Test
+        @DisplayName("显式文本消息(messageType=1): 双副本 type=1")
+        void sendMessage_explicitText_staysText() {
+            SecondHandChat chat = new SecondHandChat();
+            chat.setReceiverId("userB");
+            chat.setMessageType(OfferMessageCodec.MESSAGE_TYPE_TEXT);
+            chat.setMessageContent("<script>x</script>正常文本");
+
+            when(secondHandChatMapper.insert(any(SecondHandChat.class))).thenReturn(1).thenReturn(1);
+
+            SecondHandChat result = secondHandChatService.sendMessage(chat, "userA");
+
+            assertEquals(OfferMessageCodec.MESSAGE_TYPE_TEXT, result.getMessageType());
+            assertFalse(result.getMessageContent().contains("<script>"));
+        }
+
+        @Test
+        @DisplayName("显式文本消息仍走敏感词过滤（type=1 不绕过检测）")
+        void sendMessage_explicitText_sensitiveStillBlocked() {
+            SecondHandChat chat = new SecondHandChat();
+            chat.setReceiverId("userB");
+            chat.setMessageType(OfferMessageCodec.MESSAGE_TYPE_TEXT);
+            chat.setMessageContent("加微信聊");
+
+            assertThrows(BusinessException.class, () -> secondHandChatService.sendMessage(chat, "userA"));
+        }
+
+        @Test
+        @DisplayName("未知 messageType(=7) 归一化为文本（仅放行 1/2）")
+        void sendMessage_unknownType_normalizedToText() {
+            SecondHandChat chat = new SecondHandChat();
+            chat.setReceiverId("userB");
+            chat.setMessageType(7);
+            chat.setMessageContent("普通消息");
+
+            when(secondHandChatMapper.insert(any(SecondHandChat.class))).thenReturn(1).thenReturn(1);
+
+            SecondHandChat result = secondHandChatService.sendMessage(chat, "userA");
+            assertEquals(OfferMessageCodec.MESSAGE_TYPE_TEXT, result.getMessageType());
+        }
+
+        @Test
+        @DisplayName("出价消息 content 非出价 JSON 被拒绝")
+        void sendMessage_offerWithPlainText_rejected() {
+            SecondHandChat chat = new SecondHandChat();
+            chat.setReceiverId("userB");
+            chat.setMessageType(OfferMessageCodec.MESSAGE_TYPE_OFFER);
+            chat.setMessageContent("这根本不是JSON");
+
+            assertThrows(BusinessException.class, () -> secondHandChatService.sendMessage(chat, "userA"));
+            verify(secondHandChatMapper, never()).insert(any(SecondHandChat.class));
+        }
+
+        @Test
+        @DisplayName("出价消息金额非正数被拒绝")
+        void sendMessage_offerWithNonPositivePrice_rejected() {
+            SecondHandChat chat = new SecondHandChat();
+            chat.setReceiverId("userB");
+            chat.setMessageType(OfferMessageCodec.MESSAGE_TYPE_OFFER);
+            chat.setMessageContent(OfferMessageCodec.build(BigDecimal.ZERO, "sh001"));
+
+            assertThrows(BusinessException.class, () -> secondHandChatService.sendMessage(chat, "userA"));
+        }
+
+        @Test
+        @DisplayName("出价消息 type 字段不为 offer 被拒绝")
+        void sendMessage_offerWithWrongTypeField_rejected() {
+            SecondHandChat chat = new SecondHandChat();
+            chat.setReceiverId("userB");
+            chat.setMessageType(OfferMessageCodec.MESSAGE_TYPE_OFFER);
+            chat.setMessageContent("{\"type\":\"text\",\"price\":5}");
+
+            assertThrows(BusinessException.class, () -> secondHandChatService.sendMessage(chat, "userA"));
+        }
+
+        @Test
+        @DisplayName("OfferMessageCodec: build/parse 往返一致，itemId 正确转义")
+        void codec_roundTrip() {
+            String content = OfferMessageCodec.build(new BigDecimal("88.88"), "item\"quote\"");
+            OfferMessageCodec.OfferPayload payload = OfferMessageCodec.parse(content);
+            assertEquals(new BigDecimal("88.88"), payload.price());
+            assertEquals("item\"quote\"", payload.itemId());
+        }
     }
 }

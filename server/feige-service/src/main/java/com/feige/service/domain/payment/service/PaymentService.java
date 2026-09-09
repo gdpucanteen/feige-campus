@@ -59,6 +59,18 @@ public interface PaymentService extends IService<PayRecord> {
     int refundWithOrderNum(BigDecimal amount, String orderNum);
 
     /**
+     * V3-R1-1修复: 退款重载 — 管理侧仲裁通道。
+     * SECONDHAND 担保交易的业务状态校验白名单:
+     * - 用户通道（2参重载，allowArbitrationEscrow=false）: 仅放行 escrowState in (0,3)；
+     * - 管理侧仲裁通道（allowArbitrationEscrow=true）: 追加放行 escrowState=4(仲裁中)，
+     *   仅供管理端仲裁定责退款（SecondhandServiceImpl.adminForceRefund）使用，
+     *   用户侧入口（含 /v1/payment/refund 直退）在 escrow=4 时仍被拒绝。
+     * @param allowArbitrationEscrow 是否放行 escrowState=4(仲裁中)
+     * @return 0=失败 1=成功 2=已全额退款
+     */
+    int refundWithOrderNum(BigDecimal amount, String orderNum, boolean allowArbitrationEscrow);
+
+    /**
      * 查询订单支付状态
      */
     PayRecord paySearchStatus(String orderNum);

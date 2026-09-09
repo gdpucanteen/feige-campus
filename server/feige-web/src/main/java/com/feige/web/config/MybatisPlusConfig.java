@@ -76,6 +76,13 @@ public class MybatisPlusConfig {
             // 全局/本校过滤由 Service 层手动控制
             "bbs_adv",
             // O1修复: 移除 bbs_lottery_participant — 该实体有 school_id 列，应在 IGNORE_TABLES 外以启用多租户隔离
+            // V3-R4-01/02修复: AI 会话/消息表 — 行归属由 service 层 user_id 归属校验保证（getOwnedSession），
+            // school_id 冗余列仅作审计不参与行级过滤；且 SSE 流式二次校验与 ai-chat-persist 异步落库
+            // 运行在无 RequestContextHolder 的线程中，getCurrentSchoolId() 返回 null → 租户 ID 恒为 0，
+            // 若两表参与租户过滤会导致 school_id≠0 用户的会话校验必然失败（误判 404 → 退费）、
+            // 消息表本身无 school_id 列更会被注入不存在的列直接 SQL 报错。两表统一忽略租户拦截。
+            "bbs_ai_chat_session",   // AI 会话（通过 userId 归属校验；异步线程无请求上下文）
+            "bbs_ai_chat_message",   // AI 消息（无 school_id 列；通过 sessionId+user_id 关联）
             "flyway_schema_history"      // Flyway 迁移表
     );
 

@@ -66,6 +66,9 @@ class PaymentServiceUnitTest extends MybatisPlusTestBase {
     void setUp() {
         ReflectionTestUtils.setField(paymentService, "baseMapper", payRecordMapper);
         ReflectionTestUtils.setField(paymentService, "objectMapper", new ObjectMapper());
+        // V3-R1-1配套: PER_CLASS 测试生命周期下 Mockito 每个用例重建 @Mock 字段，
+        // 构造器注入的引用会指向首轮 mock 实例 — 与 baseMapper 同样手动重接线，保证用例内 stub 生效
+        ReflectionTestUtils.setField(paymentService, "secondhandService", secondhandService);
     }
 
     // ==================== createPayment (P1-T1.1) ====================
@@ -144,6 +147,66 @@ class PaymentServiceUnitTest extends MybatisPlusTestBase {
 
         int result = paymentService.refundWithOrderNum(new BigDecimal("2.00"), "order001");
         assertEquals(0, result);
+    }
+
+    // ==================== V3-R1-1: 二手仲裁单(escrow=4)按通道放行 ====================
+
+    private PayRecord secondhandArbitrationRecord() {
+        return new PayRecord()
+                .setOrderNum("sh-arb-001")
+                .setOrderType("SECONDHAND")
+                .setUserId("buyer")
+                .setAmount(new BigDecimal("50.00"));
+    }
+
+    @Test
+    @DisplayName("V3-R1-1: 用户通道(2参)对 escrow=4 仲裁单拒绝退款 — 防仲裁期自助原路退款")
+    void refund_secondhandArbitration_userChannel_rejected() {
+        PayRecord record = secondhandArbitrationRecord();
+        com.feige.service.domain.trade.entity.Secondhand item =
+                new com.feige.service.domain.trade.entity.Secondhand().setEscrowState(4);
+        when(payRecordMapper.selectOne(any(), anyBoolean())).thenReturn(record);
+        when(secondhandService.getOne(any(), anyBoolean())).thenReturn(item);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> paymentService.refundWithOrderNum(new BigDecimal("50.00"), "sh-arb-001"));
+        assertTrue(ex.getMessage().contains("不允许退款"));
+        // 退款额度 CAS 未发生（校验前置拒绝）
+        verify(payRecordMapper, never()).update(isNull(), any());
+    }
+
+    @Test
+    @DisplayName("V3-R1-1: 管理侧仲裁通道(3参)放行 escrow=4 — adminForceRefund 可用")
+    void refund_secondhandArbitration_adminChannel_allowed() {
+        PayRecord record = secondhandArbitrationRecord();
+        com.feige.service.domain.trade.entity.Secondhand item =
+                new com.feige.service.domain.trade.entity.Secondhand().setEscrowState(4);
+        when(payRecordMapper.selectOne(any(), anyBoolean())).thenReturn(record);
+        when(secondhandService.getOne(any(), anyBoolean())).thenReturn(item);
+        // 退款额度 CAS 命中 → 进入渠道调用；测试环境微信未配置抛 PAYMENT_FAILED(非业务状态校验)
+        when(payRecordMapper.update(isNull(), any())).thenReturn(1);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> paymentService.refundWithOrderNum(new BigDecimal("50.00"), "sh-arb-001", true));
+        assertTrue(ex.getMessage().contains("微信支付未配置"));
+        // 已通过业务状态校验并完成退款额度 CAS（校验未拦）
+        verify(payRecordMapper, atLeastOnce()).update(isNull(), any());
+    }
+
+    @Test
+    @DisplayName("V3-R1-1: 用户通道对 escrow=3 仍放行（退款申请中本就是待退款态）")
+    void refund_secondhandRefundRequested_userChannel_allowed() {
+        PayRecord record = secondhandArbitrationRecord();
+        com.feige.service.domain.trade.entity.Secondhand item =
+                new com.feige.service.domain.trade.entity.Secondhand().setEscrowState(3);
+        when(payRecordMapper.selectOne(any(), anyBoolean())).thenReturn(record);
+        when(secondhandService.getOne(any(), anyBoolean())).thenReturn(item);
+        when(payRecordMapper.update(isNull(), any())).thenReturn(1);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> paymentService.refundWithOrderNum(new BigDecimal("50.00"), "sh-arb-001"));
+        assertTrue(ex.getMessage().contains("微信支付未配置"));
+        verify(payRecordMapper, atLeastOnce()).update(isNull(), any());
     }
 
     // ==================== handlePaySuccess (CAS) ====================

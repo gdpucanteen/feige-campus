@@ -158,7 +158,9 @@ class WeChatControllerCoverageTest {
         when(restTemplate.postForEntity(anyString(), any(), eq(byte[].class))).thenReturn(err);
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> weChatController.getWxacode("s", "pages/index/index", 430, response));
-        assertTrue(ex.getMessage().contains("errcode"));
+        // P2-5 文案泄漏修复：上游 errcode 原文只进日志，用户侧统一友好文案
+        assertTrue(ex.getMessage().contains("生成小程序码失败"));
+        assertTrue(!ex.getMessage().contains("errcode"));
     }
 
     @Test

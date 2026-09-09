@@ -317,7 +317,10 @@ class ServiceGapBatch9Test extends MybatisPlusTestBase {
         offer.setId("msg1");
         offer.setSenderId("buyer1");
         offer.setReceiverId("seller1");
-        offer.setMessageContent("请问可以便宜点吗");
+        // V3-R1-2: 接受出价要求 type=2 出价消息，且金额/商品与消息一致
+        offer.setMessageType(2);
+        offer.setMessageContent(com.feige.service.domain.trade.service.OfferMessageCodec.build(
+                new BigDecimal("10.00"), "item1"));
         when(svc.getById("msg1")).thenReturn(offer);
         Secondhand item = new Secondhand();
         item.setId("item1");
@@ -332,6 +335,7 @@ class ServiceGapBatch9Test extends MybatisPlusTestBase {
 
         svc.acceptOfferAndUpdatePrice("msg1", "seller1", new BigDecimal("10.00"), "item1");
         verify(messageProducer).sendNotification(any());
+        verify(secondhandService).updatePrice("item1", new BigDecimal("10.00"), "seller1");
     }
 
     @Test

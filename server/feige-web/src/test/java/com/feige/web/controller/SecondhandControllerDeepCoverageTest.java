@@ -67,9 +67,12 @@ class SecondhandControllerDeepCoverageTest {
     void buyerPagesAndFishtankOperationsUseJwtSchoolAndUser() {
         Page<Secondhand> page = new Page<>(1, 10);
         when(request.getAttribute("userId")).thenReturn("u");
-        when(service.pagePurchasedSecondhand(1, 10, "u", 2)).thenReturn(page);
+        // V3-R2-4: myPurchased 新增 escrowState 逗号分隔参数（null=不过滤，"2,3,4"=退款售后 tab）
+        when(service.pagePurchasedSecondhand(1, 10, "u", 2, null)).thenReturn(page);
+        when(service.pagePurchasedSecondhand(1, 10, "u", 2, List.of(2, 3, 4))).thenReturn(page);
         when(service.pageUserFavorites(1, 10, "u")).thenReturn(page);
-        assertEquals(200, controller.myPurchased(1, 10, 2, request).getCode());
+        assertEquals(200, controller.myPurchased(1, 10, 2, null, request).getCode());
+        assertEquals(200, controller.myPurchased(1, 10, 2, "2,3,4", request).getCode());
         assertEquals(200, controller.myFavorites(1, 10, request).getCode());
         when(request.getAttribute("schoolId")).thenReturn(7, null);
         when(service.getFishtanks("u", 7)).thenReturn(List.of(Map.of("id", "f1")));

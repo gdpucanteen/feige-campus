@@ -17,11 +17,13 @@ public interface PaymentCompensationService extends IService<PaymentCompensation
      * <ul>
      *   <li>PAYMENT_DLX: 支付 MQ 死信落库（事件类型不定，需人工核对后处理）</li>
      *   <li>TRANSFER_RECONCILE: 提现疑似重复支出（真实双倍支出，必须人工对账）</li>
+     *   <li>ESCROW_REFUND: V3-R1-2配套 — 二手托管退款渠道未受理（orderCost 与实付价差等），
+     *       自动重试只会反复失败，必须人工核对价差后决定退款/放款</li>
      * </ul>
      * 这类记录由 retryCompensations 每轮限量老化（incrementRetryCount 封存），不自动执行，
      * 防止积压后占满 findPending 批次饿死真实资金补偿。
      */
-    java.util.Set<String> MANUAL_ONLY_COMP_TYPES = java.util.Set.of("PAYMENT_DLX", "TRANSFER_RECONCILE");
+    java.util.Set<String> MANUAL_ONLY_COMP_TYPES = java.util.Set.of("PAYMENT_DLX", "TRANSFER_RECONCILE", "ESCROW_REFUND");
 
     /**
      * 记入补偿表

@@ -581,8 +581,10 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             // respNode 已在上面赋值
             String prepayId = respNode.path("prepay_id").asText("");
             if (!StringUtils.hasText(prepayId)) {
-                throw new BusinessException(ErrorCode.PAYMENT_FAILED,
-                        "虚拟支付下单失败: " + respNode.path("message").asText("未知错误"));
+                // V3-R1-5修复: 微信返回的 message 原文只进日志，不透给用户
+                String channelMessage = respNode.path("message").asText("未知错误");
+                log.error("虚拟支付下单被渠道拒绝: orderNum={}, channelMessage={}", orderNum, channelMessage);
+                throw new BusinessException(ErrorCode.PAYMENT_FAILED, "虚拟支付下单失败，请稍后重试");
             }
 
             // 生成虚拟支付签名参数
@@ -617,7 +619,8 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             throw e;
         } catch (Exception e) {
             log.error("T2.2: 虚拟支付下单失败: orderNum={}, userId={}, err={}", orderNum, userId, e.getMessage(), e);
-            throw new BusinessException(ErrorCode.PAYMENT_FAILED, "虚拟支付下单失败: " + e.getMessage());
+            // V3-R1-5修复: 渠道 SDK 异常原文只进日志，用户文案固定
+            throw new BusinessException(ErrorCode.PAYMENT_FAILED, "虚拟支付下单失败，请稍后重试");
         }
     }
 
@@ -897,6 +900,13 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public int refundWithOrderNum(BigDecimal amount, String orderNum) {
+        // 用户通道: SECONDHAND escrow=4(仲裁中) 不放行（含 /v1/payment/refund 直退入口）
+        return refundWithOrderNum(amount, orderNum, false);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int refundWithOrderNum(BigDecimal amount, String orderNum, boolean allowArbitrationEscrow) {
         try {
             PayRecord record = getOne(new LambdaQueryWrapper<PayRecord>()
                     .eq(PayRecord::getOrderNum, orderNum), false);
@@ -907,8 +917,8 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
 
             // P1-T1.2: 退款三重校验
             // ① 调用人 == 订单 payerId（由 PaymentController.validateOrderOwnership 完成）
-            // ② 业务状态允许退款（二手: escrowState=0 待确认才可退）
-            validateBusinessStateForRefund(record);
+            // ② 业务状态允许退款（二手: 用户通道 escrowState in (0,3)；管理侧仲裁通道追加放行 4）
+            validateBusinessStateForRefund(record, allowArbitrationEscrow);
             // ③ 幂等: 累计已退金额校验
             BigDecimal alreadyRefunded = record.getRefundAmount() != null ? record.getRefundAmount() : BigDecimal.ZERO;
             BigDecimal totalAmount = record.getAmount() != null ? record.getAmount() : BigDecimal.ZERO;
@@ -1001,22 +1011,43 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             // P0修复: 微信退款调用失败时必须重抛，触发@Transactional回滚
             // 否则CAS已累加的refundAmount不会回滚，订单进入"假已退"状态
             log.error("退款失败(CAS已回滚): orderNum={}, err={}", orderNum, e.getMessage(), e);
-            throw new BusinessException(ErrorCode.PAYMENT_FAILED, "退款失败: " + e.getMessage());
+            // V3-R1-5修复: 渠道退款异常原文只进日志，用户文案固定
+            throw new BusinessException(ErrorCode.PAYMENT_FAILED, "退款失败，请稍后重试");
         }
+    }
+
+    /**
+     * P1-T1.2: 校验业务状态是否允许退款（用户通道 — 二手 escrow=4(仲裁中) 不放行）
+     */
+    private void validateBusinessStateForRefund(PayRecord record) {
+        validateBusinessStateForRefund(record, false);
     }
 
     /**
      * P1-T1.2: 校验业务状态是否允许退款
      * <ul>
-     *   <li>二手交易: D3-01修复 — 放行 escrowState in (0, 3)。
+     *   <li>二手交易: D3-01修复 — 用户通道放行 escrowState in (0, 3)。
      *       0=托管中可退；3=退款申请中本就是待退款态（requestRefund 将 escrow 置 3 后，
      *       卖家同意/超时自动/管理员强制三个退款入口都要经过本校验，原先只放行 0 造成
-     *       "买家一申请退款，全链路退款自锁、货款永久滞留"）。1=已放款/2=已退款/4=仲裁中 拒绝。</li>
+     *       "买家一申请退款，全链路退款自锁、货款永久滞留"）。1=已放款/2=已退款 拒绝。</li>
      *   <li>跑腿订单(ERRAND/ORDER): D3-05修复 — 订单已进入履约流程（已支付待接单/已接单/已完成/
      *       申诉中/异常）拒绝退款，防止骑手已入账劳务费后买家原路退回白嫖服务；仅待支付/已取消可退。</li>
      * </ul>
+     * V3-R1-1修复: escrowState=4(仲裁中) 仅对管理侧仲裁退款通道放行（allowArbitrationEscrow=true，
+     * 当前唯一调用方 SecondhandServiceImpl.adminForceRefund）。安全性论证（无双退面）:
+     * <ol>
+     *   <li>用户侧三个交易入口均无法把 escrow=4 送进支付层: requestRefund 仅放行 escrowState=0
+     *       （CAS 0→3）、approveRefund 仅放行 escrowState=3（3→2）、autoApproveRefund 定时扫描
+     *       条件为 eq(escrowState,3) —— state=4 被三者天然排除；</li>
+     *   <li>escrowState=4 的唯一写入方是 requestArbitration（CAS 3→4），进入 4 后订单只能由
+     *       管理端 adminForceRelease / adminForceRefund 定责出口，后者以 allowArbitrationEscrow=true
+     *       调用本层，因此放行 4 不会扩大用户侧可退状态集合；</li>
+     *   <li>用户侧 /v1/payment/refund 直退通道（payer 自助退款，调用人=订单 payerId 即买家）
+     *       走 2 参重载（allowArbitrationEscrow=false），escrow=4 时仍被拒绝 —— 否则买家可在
+     *       仲裁期间自助原路退款、管理员仲裁放款后再向卖家打款，形成双份支出。</li>
+     * </ol>
      */
-    private void validateBusinessStateForRefund(PayRecord record) {
+    private void validateBusinessStateForRefund(PayRecord record, boolean allowArbitrationEscrow) {
         String orderType = record.getOrderType();
         if (orderType == null) orderType = inferOrderType(record.getOrderNum());
 
@@ -1024,9 +1055,15 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             var item = secondhandService.getOne(new LambdaQueryWrapper<com.feige.service.domain.trade.entity.Secondhand>()
                     .eq(com.feige.service.domain.trade.entity.Secondhand::getOrderPayNumber, record.getOrderNum()), false);
             if (item != null && item.getEscrowState() != null) {
-                if (item.getEscrowState() != 0 && item.getEscrowState() != 3) {
+                int escrowState = item.getEscrowState();
+                boolean allowed = escrowState == 0 || escrowState == 3
+                        || (allowArbitrationEscrow && escrowState == 4);
+                if (!allowed) {
+                    // V3-R1-5配套: 内部状态码只进日志，用户消息为通用文案
+                    log.warn("二手担保交易退款被业务状态校验拒绝: orderNum={}, escrowState={}, arbitrationChannel={}",
+                            record.getOrderNum(), escrowState, allowArbitrationEscrow);
                     throw new BusinessException(ErrorCode.VALIDATION_ERROR,
-                            "当前担保交易状态不允许退款(escrowState=" + item.getEscrowState() + ")，已放款请走仲裁");
+                            "当前担保交易状态不允许退款，已放款请走仲裁流程");
                 }
             }
         } else if ("ERRAND".equals(orderType) || "ORDER".equals(orderType)) {
@@ -1044,8 +1081,10 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                         || state == ErrandOrderState.CANCELLED.getCode();
                 if (!refundable) {
                     // 已支付待接单(PAID)需先取消订单(可退)，已接单/已完成/申诉中属履约中或已交付，拒绝原路退款
+                    // V3-R1-5配套: 状态码不透出给用户，只进日志
+                    log.warn("跑腿订单退款被业务状态校验拒绝: orderNum={}, orderState={}", record.getOrderNum(), state);
                     throw new BusinessException(ErrorCode.VALIDATION_ERROR,
-                            "跑腿订单已进入履约流程(orderState=" + state + ")，不支持原路退款"
+                            "跑腿订单已进入履约流程，不支持原路退款"
                                     + (state == ErrandOrderState.PAID.getCode() ? "，请先取消订单后再申请退款" : "，请走取消/申诉流程"));
                 }
             }

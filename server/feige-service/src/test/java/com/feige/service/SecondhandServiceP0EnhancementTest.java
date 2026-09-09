@@ -279,13 +279,23 @@ class SecondhandServiceP0EnhancementTest extends MybatisPlusTestBase {
 
     @Test
     void adminForceRefundNowConsumesArbitrationState() {
-        // P0-9 衔接: 仲裁单(escrowState=4)可被管理端定责退款
+        // P0-9 衔接 + V3-R1-1修复: 仲裁单(escrowState=4)可被管理端定责退款 —
+        // 走管理侧仲裁通道（3 参重载放行 escrow=4），用户侧通道仍拒绝 4
         Secondhand arbitrated = new Secondhand().setId("i1").setEscrowState(4)
                 .setOrderPayNumber("pay").setOrderCost(BigDecimal.ONE).setStateBeforeRefund(0);
         when(mapper.selectById("i1")).thenReturn(arbitrated);
         when(mapper.update(isNull(), any())).thenReturn(1);
+        when(payment.refundWithOrderNum(BigDecimal.ONE, "pay", true)).thenReturn(1);
         service.adminForceRefund("i1");
-        verify(payment).refundWithOrderNum(BigDecimal.ONE, "pay");
+        verify(payment).refundWithOrderNum(BigDecimal.ONE, "pay", true);
+
+        // V3-R1-2配套: 渠道退款未受理(返回0=金额与实付不一致/无可退余额) —
+        // 不得把 escrow 置"已退款"，抛业务异常保持仲裁态
+        reset(payment);
+        when(payment.refundWithOrderNum(BigDecimal.ONE, "pay", true)).thenReturn(0);
+        when(mapper.update(isNull(), any())).thenReturn(1);
+        assertThrows(BusinessException.class, () -> service.adminForceRefund("i1"));
+        verify(payment, never()).refundWithOrderNum(any(BigDecimal.class), anyString());
     }
 
     // ==================== 浏览历史 ====================

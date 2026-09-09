@@ -114,20 +114,78 @@ class SecondHandChatCoverageTest extends MybatisPlusTestBase {
     @Test
     void acceptOfferValidatesSellerAndUpdatesPriceThenNotifiesBuyer() {
         assertThrows(BusinessException.class, () -> service.acceptOfferAndUpdatePrice("missing", "seller",
-                new java.math.BigDecimal("12"), "item"));
+                new java.math.BigDecimal("12.50"), "item"));
 
-        SecondHandChat offer = new SecondHandChat().setId("offer").setSenderId("buyer").setReceiverId("seller");
+        // V3-R1-2: 出价消息必须是 type=2 且内容为规范出价 JSON（price/itemId 与请求一致）
+        SecondHandChat offer = new SecondHandChat().setId("offer").setSenderId("buyer").setReceiverId("seller")
+                .setMessageType(2)
+                .setMessageContent(com.feige.service.domain.trade.service.OfferMessageCodec.build(
+                        new java.math.BigDecimal("12.50"), "item"));
         doReturn(offer).when(service).getById("offer");
         assertThrows(BusinessException.class, () -> service.acceptOfferAndUpdatePrice("offer", "other",
-                new java.math.BigDecimal("12"), "item"));
+                new java.math.BigDecimal("12.50"), "item"));
 
         when(secondhandService.getById("item")).thenReturn(new Secondhand().setId("item").setPublisherId("seller"));
-        when(secondhandService.getBaseMapper()).thenReturn(itemMapper);
-        when(itemMapper.update(isNull(), any())).thenReturn(1);
         doReturn(new SecondHandChat()).when(service).sendMessage(any(SecondHandChat.class), eq("seller"));
         assertDoesNotThrow(() -> service.acceptOfferAndUpdatePrice("offer", "seller",
                 new java.math.BigDecimal("12.50"), "item"));
-        verify(itemMapper).update(isNull(), any());
+        // V3-R1-2: 改价委托 updatePrice（内部 CAS eq(orderState,0) 在售守卫 + ES 索引重建）
+        verify(secondhandService).updatePrice("item", new java.math.BigDecimal("12.50"), "seller");
         verify(messageProducer).sendNotification(any());
+    }
+
+    @Test
+    void acceptOfferRejectsNonOfferMessageAndMismatchedPriceOrItem() {
+        // 普通文本消息不能被"接受出价"
+        SecondHandChat text = new SecondHandChat().setId("text").setSenderId("buyer").setReceiverId("seller")
+                .setMessageType(1).setMessageContent("12.50");
+        doReturn(text).when(service).getById("text");
+        assertThrows(BusinessException.class, () -> service.acceptOfferAndUpdatePrice("text", "seller",
+                new java.math.BigDecimal("12.50"), "item"));
+
+        // 出价指向其他商品 — itemId 不匹配拒绝
+        SecondHandChat otherItemOffer = new SecondHandChat().setId("offer2").setSenderId("buyer").setReceiverId("seller")
+                .setMessageType(2)
+                .setMessageContent(com.feige.service.domain.trade.service.OfferMessageCodec.build(
+                        new java.math.BigDecimal("12.50"), "item-b"));
+        doReturn(otherItemOffer).when(service).getById("offer2");
+        assertThrows(BusinessException.class, () -> service.acceptOfferAndUpdatePrice("offer2", "seller",
+                new java.math.BigDecimal("12.50"), "item-a"));
+
+        // 接受金额必须与出价金额一致 — 防"低出价高改价"超付
+        SecondHandChat offer = new SecondHandChat().setId("offer3").setSenderId("buyer").setReceiverId("seller")
+                .setMessageType(2)
+                .setMessageContent(com.feige.service.domain.trade.service.OfferMessageCodec.build(
+                        new java.math.BigDecimal("12.50"), "item"));
+        doReturn(offer).when(service).getById("offer3");
+        assertThrows(BusinessException.class, () -> service.acceptOfferAndUpdatePrice("offer3", "seller",
+                new java.math.BigDecimal("99.00"), "item"));
+
+        // 金额三重校验: 0 / 负数 / 三位小数 / 超上限
+        assertThrows(BusinessException.class, () -> service.acceptOfferAndUpdatePrice("offer3", "seller",
+                java.math.BigDecimal.ZERO, "item"));
+        assertThrows(BusinessException.class, () -> service.acceptOfferAndUpdatePrice("offer3", "seller",
+                new java.math.BigDecimal("-1"), "item"));
+        assertThrows(BusinessException.class, () -> service.acceptOfferAndUpdatePrice("offer3", "seller",
+                new java.math.BigDecimal("12.505"), "item"));
+        assertThrows(BusinessException.class, () -> service.acceptOfferAndUpdatePrice("offer3", "seller",
+                new java.math.BigDecimal("10000.01"), "item"));
+        verify(secondhandService, never()).updatePrice(anyString(), any(), anyString());
+    }
+
+    @Test
+    void acceptOfferRejectsSoldItemViaOnSaleCasOfUpdatePrice() {
+        // V3-R1-2(b): 已售/下架商品改价被 updatePrice 内部 CAS eq(orderState,0) 拦截 —
+        // 服务 mock 抛出业务异常时必须向调用方传播（杜绝改已售订单价格放大托管打款）
+        SecondHandChat offer = new SecondHandChat().setId("offer4").setSenderId("buyer").setReceiverId("seller")
+                .setMessageType(2)
+                .setMessageContent(com.feige.service.domain.trade.service.OfferMessageCodec.build(
+                        new java.math.BigDecimal("12.50"), "item"));
+        doReturn(offer).when(service).getById("offer4");
+        when(secondhandService.getById("item")).thenReturn(new Secondhand().setId("item").setPublisherId("seller"));
+        doThrow(new BusinessException(com.feige.common.result.ErrorCode.VALIDATION_ERROR, "商品已售出或已下架，无法改价"))
+                .when(secondhandService).updatePrice("item", new java.math.BigDecimal("12.50"), "seller");
+        assertThrows(BusinessException.class, () -> service.acceptOfferAndUpdatePrice("offer4", "seller",
+                new java.math.BigDecimal("12.50"), "item"));
     }
 }

@@ -134,6 +134,24 @@ public class RatingController {
         return CommonResult.ok(ratingService.getRatingList(objectId));
     }
 
+    /**
+     * V3-R2-3: 查询当前用户对某评分对象的已有评分 — 已评用户进详情页即展示"我的评分"
+     * 并禁用重复提交，而非提交被拒后才看到通用错误。未评分返回 data=null。
+     */
+    @Operation(summary = "查询我对某对象的评分（未评分返回空）")
+    @GetMapping("/object/{objectId}/my")
+    public CommonResult<Map<String, Object>> getMyRating(@PathVariable Long objectId, HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        UserRating my = ratingService.getMyRating(objectId, userId);
+        if (my == null) {
+            return CommonResult.ok(null);
+        }
+        Map<String, Object> result = new HashMap<>();
+        result.put("score", my.getScore());
+        result.put("comment", my.getComment());
+        return CommonResult.ok(result);
+    }
+
     @Operation(summary = "评分点赞")
     @PostMapping("/score/{ratingId}/like")
     public CommonResult<Void> likeRating(@PathVariable Long ratingId, HttpServletRequest request) {

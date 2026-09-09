@@ -40,6 +40,8 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -159,6 +161,8 @@ class SecondhandServiceEscrowTest extends MybatisPlusTestBase {
         verify(subscribe).sendFinishRemind(eq("seller"), anyString(), anyString(), anyString());
 
         item.setEscrowState(3);
+        // V3-R1-2配套: 渠道退款受理成功(返回1)后才允许置"已退款"
+        when(payment.refundWithOrderNum(eq(BigDecimal.TEN), eq("pay-1"))).thenReturn(1);
         service.approveRefund("i1", "seller");
         verify(payment).refundWithOrderNum(eq(BigDecimal.TEN), eq("pay-1"));
         service.rejectRefund("i1", "seller", "evidence insufficient");
@@ -179,11 +183,36 @@ class SecondhandServiceEscrowTest extends MybatisPlusTestBase {
                 .setOrderCost(BigDecimal.ONE);
         doReturn(List.of(missing, valid)).when(service).list(any(LambdaQueryWrapper.class));
         when(mapper.update(isNull(), any())).thenReturn(1);
+        // V3-R1-2配套: 渠道受理成功(返回1)才置"已退款"
+        when(payment.refundWithOrderNum(any(), anyString())).thenReturn(1);
         assertEquals(1, service.autoApproveRefund());
         verify(payment).refundWithOrderNum(eq(BigDecimal.ONE), eq("pay-2"));
 
         doThrow(new RuntimeException("refund down")).when(payment).refundWithOrderNum(any(), eq("pay-2"));
         assertEquals(0, service.autoApproveRefund());
+    }
+
+    @Test
+    void autoApproveRefundRejectedByChannelKeepsEscrowAndRecordsManualCompensation() {
+        // V3-R1-2配套(退款侧防御): refundWithOrderNum 返回 0 = 渠道无可退金额（常见: orderCost
+        // 与实付不一致）— 严禁置"已退款"，保持 escrowState=3 下一轮重试，并落 ESCROW_REFUND 人工补偿
+        Secondhand rejected = new Secondhand().setId("i9").setEscrowState(3).setOrderPayNumber("pay-9")
+                .setApplicantId("buyer").setOrderCost(new BigDecimal("88.50"));
+        doReturn(List.of(rejected)).when(service).list(any(LambdaQueryWrapper.class));
+        when(payment.refundWithOrderNum(any(), anyString())).thenReturn(0);
+        when(compensation.count(any(LambdaQueryWrapper.class))).thenReturn(0L);
+
+        assertEquals(0, service.autoApproveRefund());
+        verify(payment).refundWithOrderNum(new BigDecimal("88.50"), "pay-9");
+        // CAS 未执行（escrow 保持 3）
+        verify(mapper, never()).update(isNull(), any());
+        verify(compensation).recordCompensation(eq("pay-9"), eq("buyer"), eq(new BigDecimal("88.50")),
+                eq("ESCROW_REFUND"), eq("i9"), anyString());
+
+        // 已存在同单待处理人工补偿时不重复落表
+        when(compensation.count(any(LambdaQueryWrapper.class))).thenReturn(1L);
+        assertEquals(0, service.autoApproveRefund());
+        verify(compensation, times(1)).recordCompensation(any(), any(), any(), any(), any(), any());
     }
 
     @Test

@@ -63,8 +63,10 @@ public interface SecondhandService extends IService<Secondhand> {
     /**
      * P0-4: 分页查询用户买到的二手订单（买家视角，按 applicantId 查询）
      * @param status -1=全部, 0=在售(未使用), 1=待支付, 2=待收货/已售, 3=已下架
+     * @param escrowStates 担保状态过滤（可空）: [0]=待收货, [1]=已完成, [2,3,4]=退款/售后 —
+     *                     V3-R2-4修复: 状态过滤下沉服务端，避免客户端二次过滤与分页冲突
      */
-    Page<Secondhand> pagePurchasedSecondhand(int page, int size, String userId, int status);
+    Page<Secondhand> pagePurchasedSecondhand(int page, int size, String userId, int status, java.util.List<Integer> escrowStates);
 
     /**
      * T3.6: 买家创建二手订单（下单）

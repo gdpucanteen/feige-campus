@@ -286,7 +286,8 @@ public class MiniAppController {
             throw e;
         } catch (Exception e) {
             log.error("发布页面到小程序失败: pageId={}", pageId, e);
-            throw new BusinessException(ErrorCode.SYSTEM_ERROR, "发布页面失败: " + e.getMessage());
+            // V3-R1-5修复: 内部渲染异常原文只进日志，用户文案固定
+            throw new BusinessException(ErrorCode.SYSTEM_ERROR, "发布页面失败，请稍后重试");
         }
     }
 

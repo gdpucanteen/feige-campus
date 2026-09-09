@@ -74,7 +74,9 @@ class SecondhandServiceDeepCoverageTest extends MybatisPlusTestBase {
         assertEquals(1, service.pageSecondhand(1, 10, 1, "book", "book", "price_desc").getCurrent());
         assertEquals(1, service.pageSecondhandWithPrice(1, 10, 0, "", "", "other", BigDecimal.ZERO, new BigDecimal("20")).getCurrent());
         assertEquals(1, service.pageUserSecondhand(1, 10, "seller", -1).getCurrent());
-        assertEquals(1, service.pagePurchasedSecondhand(1, 10, "buyer", 2).getCurrent());
+        // V3-R2-4: pagePurchasedSecondhand 新增 escrowStates 过滤参数（null=不过滤）
+        assertEquals(1, service.pagePurchasedSecondhand(1, 10, "buyer", 2, null).getCurrent());
+        assertEquals(1, service.pagePurchasedSecondhand(1, 10, "buyer", 2, List.of(2, 3, 4)).getCurrent());
         verify(mapper, atLeast(5)).selectPage(any(), any());
     }
 
@@ -130,8 +132,10 @@ class SecondhandServiceDeepCoverageTest extends MybatisPlusTestBase {
         when(mapper.update(isNull(), any())).thenReturn(1);
         service.adminForceRelease("i");
         releasable.setOrderPayNumber("pay").setStateBeforeRefund(1).setEscrowState(0).setOrderCost(BigDecimal.ONE);
+        // V3-R1-1: adminForceRefund 走管理侧仲裁通道(3参重载)，渠道受理(返回1)才置已退款
+        when(payment.refundWithOrderNum(BigDecimal.ONE, "pay", true)).thenReturn(1);
         service.adminForceRefund("i");
-        verify(payment).refundWithOrderNum(BigDecimal.ONE, "pay");
+        verify(payment).refundWithOrderNum(BigDecimal.ONE, "pay", true);
 
         when(search.isAvailable()).thenReturn(true);
         when(search.searchSecondhand("key", 1, 20, 10)).thenReturn(List.of(releasable));

@@ -65,6 +65,12 @@ public interface RatingService extends IService<RatingCategory> {
     List<UserRating> getRatingList(Long objectId);
 
     /**
+     * V3-R2-3: 查询用户对某评分对象的已有评分（未评过返回 null），
+     * 供"我的评分"展示与重复评分前置拦截
+     */
+    UserRating getMyRating(Long objectId, String userId);
+
+    /**
      * Bug #227: 分页获取评分列表
      */
     Page<UserRating> getRatingListPage(Long objectId, int pageNum, int pageSize);

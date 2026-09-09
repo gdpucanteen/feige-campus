@@ -97,14 +97,10 @@ public class GlobalExceptionHandler {
      */
     private static final java.util.Map<Integer, HttpStatus> HTTP_STATUS_MAP = java.util.Map.ofEntries(
         java.util.Map.entry(10004, HttpStatus.FORBIDDEN),       // USER_BANNED
-        java.util.Map.entry(10005, HttpStatus.FORBIDDEN),       // USER_MUTED
         java.util.Map.entry(10007, HttpStatus.UNAUTHORIZED),    // TOKEN_INVALID
-        java.util.Map.entry(10008, HttpStatus.UNAUTHORIZED),    // TOKEN_EXPIRED
         java.util.Map.entry(10009, HttpStatus.UNAUTHORIZED),    // REFRESH_TOKEN_INVALID
         java.util.Map.entry(20001, HttpStatus.NOT_FOUND),       // CONTENT_NOT_FOUND
         java.util.Map.entry(20003, HttpStatus.FORBIDDEN),       // CONTENT_NO_PERMISSION
-        java.util.Map.entry(20006, HttpStatus.NOT_FOUND),       // PLATE_NOT_FOUND
-        java.util.Map.entry(30001, HttpStatus.NOT_FOUND),       // COMMENT_NOT_FOUND
         java.util.Map.entry(40001, HttpStatus.NOT_FOUND),       // ORDER_NOT_FOUND
         java.util.Map.entry(40005, HttpStatus.PAYMENT_REQUIRED),// INSUFFICIENT_BALANCE
         java.util.Map.entry(50001, HttpStatus.NOT_FOUND),       // ERRAND_NOT_FOUND

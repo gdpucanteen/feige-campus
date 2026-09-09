@@ -17,7 +17,8 @@ import lombok.Getter;
  *   PENDING(0)  → CANCELLED(10)  [发布者取消]
  *   PAID(1)    → CANCELLED(10)  [支付后取消]
  *   ACCEPTED(2) → CANCELLED(10)  [接单后取消]
- *   APPEALING(7)→ CANCELLED(10)  [申诉后取消]
+ *   APPEALING(7)→ CANCELLED(10) [仲裁裁决退款（仅 arbitrateErrand，V3-R1-3: 用户不可取消）]
+ *   APPEALING(7)→ FINISHED(5)   [仲裁裁决继续履行（仅 arbitrateErrand）]
  *   PAID(1)    → EXCEPTION(99)  [SEC-M02: 履约补偿异常状态]
  */
 @Getter
@@ -49,10 +50,12 @@ public enum ErrandOrderState implements IEnum<Integer> {
     }
 
     /**
-     * 判断是否可以取消
+     * 判断是否可以取消（用户侧取消）
+     * V3-R1-3修复: APPEALING(申诉中) 不可取消 — 申诉案必须走仲裁裁决
+     * （arbitrateErrand 7→5 结算骑手 / 7→10 退款取消），不允许取消动作绕过/销毁仲裁
      */
     public boolean canCancel() {
-        return this == PENDING || this == PAID || this == ACCEPTED || this == APPEALING;
+        return this == PENDING || this == PAID || this == ACCEPTED;
     }
 
     /**

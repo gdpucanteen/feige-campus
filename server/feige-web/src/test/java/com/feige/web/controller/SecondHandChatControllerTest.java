@@ -27,6 +27,10 @@ class SecondHandChatControllerTest {
     @Mock
     private SecondHandChatService secondHandChatService;
 
+    // V3-R1-7: /offer 出价前置校验需要读商品状态
+    @Mock
+    private com.feige.service.domain.trade.service.SecondhandService secondhandService;
+
     @Mock
     private HttpServletRequest request;
 
@@ -152,11 +156,16 @@ class SecondHandChatControllerTest {
     }
 
     @Test
-    @DisplayName("P2 - 鍑轰环娑堟伅搴斿垱寤烘纭秷鎭苟杩斿洖")
+    @DisplayName("P2 - 鍑轰环娑堟伅搴斿垱寤烘纭秷鎭苟杩斿洖")
     void testSendOffer_success() {
         SecondHandChatSendDTO dto = buildValidDTO();
         dto.setOfferPrice(new BigDecimal("88.50"));
+        dto.setItemId("item001");
         when(request.getAttribute("userId")).thenReturn("user001");
+        // V3-R1-7: 商品必须存在/在售/可议价
+        when(secondhandService.getById("item001")).thenReturn(
+                new com.feige.service.domain.trade.entity.Secondhand()
+                        .setId("item001").setOrderState(0).setNegotiable(1));
         SecondHandChat sent = new SecondHandChat().setReceiverId("user002").setMessageType(2);
         when(secondHandChatService.sendMessage(any(SecondHandChat.class), eq("user001"))).thenReturn(sent);
 
@@ -167,7 +176,58 @@ class SecondHandChatControllerTest {
         ArgumentCaptor<SecondHandChat> captor = ArgumentCaptor.forClass(SecondHandChat.class);
         verify(secondHandChatService).sendMessage(captor.capture(), eq("user001"));
         assertEquals("user002", captor.getValue().getReceiverId());
-        assertEquals(dto.getMessageContent(), captor.getValue().getMessageContent());
+        // V3-R2-1: 出价内容由服务端构造为规范出价 JSON（价格/商品ID服务端写入），不再透传客户端文本
+        var payload = com.feige.service.domain.trade.service.OfferMessageCodec.parse(
+                captor.getValue().getMessageContent());
+        assertEquals(0, payload.price().compareTo(new BigDecimal("88.50")));
+        assertEquals("item001", payload.itemId());
+    }
+
+    @Test
+    @DisplayName("P2 - 出价缺少商品ID被拒绝（接受改价需定位商品）")
+    void testSendOffer_missingItemId_rejected() {
+        SecondHandChatSendDTO dto = buildValidDTO();
+        dto.setOfferPrice(new BigDecimal("88.50"));
+        when(request.getAttribute("userId")).thenReturn("user001");
+
+        var ex = assertThrows(com.feige.common.exception.BusinessException.class,
+                () -> secondHandChatController.sendOffer(dto, request));
+
+        assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+        verifyNoInteractions(secondHandChatService);
+    }
+
+    @Test
+    @DisplayName("V3-R1-7 - 出价商品不存在/非在售/未开启议价被拒绝")
+    void testSendOffer_itemStateValidations() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        SecondHandChatSendDTO dto = buildValidDTO();
+        dto.setOfferPrice(new BigDecimal("88.50"));
+        dto.setItemId("item001");
+
+        // 商品不存在
+        when(secondhandService.getById("item001")).thenReturn(null);
+        var exMissing = assertThrows(com.feige.common.exception.BusinessException.class,
+                () -> secondHandChatController.sendOffer(dto, request));
+        assertEquals(ErrorCode.NOT_FOUND.getCode(), exMissing.getCode());
+
+        // 商品已售(orderState=2)
+        when(secondhandService.getById("item001")).thenReturn(
+                new com.feige.service.domain.trade.entity.Secondhand()
+                        .setId("item001").setOrderState(2).setNegotiable(1));
+        var exSold = assertThrows(com.feige.common.exception.BusinessException.class,
+                () -> secondHandChatController.sendOffer(dto, request));
+        assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), exSold.getCode());
+
+        // 未开启议价(negotiable=0)
+        when(secondhandService.getById("item001")).thenReturn(
+                new com.feige.service.domain.trade.entity.Secondhand()
+                        .setId("item001").setOrderState(0).setNegotiable(0));
+        var exNoBargain = assertThrows(com.feige.common.exception.BusinessException.class,
+                () -> secondHandChatController.sendOffer(dto, request));
+        assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), exNoBargain.getCode());
+
+        verifyNoInteractions(secondHandChatService);
     }
 
     @Test
