@@ -8,6 +8,7 @@ import com.feige.common.result.PageResult;
 import com.feige.service.domain.errand.entity.ErrandOrder;
 import com.feige.service.domain.errand.service.ErrandOrderService;
 import com.feige.web.dto.ErrandPublishDTO;
+import com.feige.web.dto.ErrandRateDTO;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -82,8 +83,8 @@ class ErrandControllerTest {
         Page<ErrandOrder> page = new Page<>(1, 10);
         page.setRecords(List.of(new ErrandOrder()));
         page.setTotal(1);
-        when(errandOrderService.pageErrandList(1, 10, 1, null)).thenReturn(page);
-        CommonResult<PageResult<ErrandOrder>> result = controller.list(1, 10, 1, null, request);
+        when(errandOrderService.pageErrandList(1, 10, 1, null, null, null, null)).thenReturn(page);
+        CommonResult<PageResult<ErrandOrder>> result = controller.list(1, 10, 1, null, null, null, null, request);
         assertEquals(200, result.getCode());
         assertEquals(1, result.getData().getTotal());
     }
@@ -94,7 +95,7 @@ class ErrandControllerTest {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getAttribute("schoolId")).thenReturn(2);
         BusinessException ex = assertThrows(BusinessException.class,
-                () -> controller.list(1, 10, 1, null, request));
+                () -> controller.list(1, 10, 1, null, null, null, null, request));
         assertEquals(ErrorCode.FORBIDDEN.getCode(), ex.getCode());
     }
 
@@ -106,8 +107,8 @@ class ErrandControllerTest {
         Page<ErrandOrder> page = new Page<>(1, 10);
         page.setRecords(List.of());
         page.setTotal(0);
-        when(errandOrderService.pageErrandList(1, 10, 1, null)).thenReturn(page);
-        CommonResult<PageResult<ErrandOrder>> result = controller.list(1, 10, 1, null, request);
+        when(errandOrderService.pageErrandList(1, 10, 1, null, null, null, null)).thenReturn(page);
+        CommonResult<PageResult<ErrandOrder>> result = controller.list(1, 10, 1, null, null, null, null, request);
         assertEquals(200, result.getCode());
     }
 
@@ -213,8 +214,104 @@ class ErrandControllerTest {
         Page<ErrandOrder> page = new Page<>(1, 10);
         page.setRecords(List.of());
         page.setTotal(0);
-        when(errandOrderService.pageErrandList(1, 10, 1, "代取")).thenReturn(page);
-        CommonResult<PageResult<ErrandOrder>> result = controller.list(1, 10, 1, "代取", request);
+        when(errandOrderService.pageErrandList(1, 10, 1, "代取", null, null, null)).thenReturn(page);
+        CommonResult<PageResult<ErrandOrder>> result = controller.list(1, 10, 1, "代取", null, null, null, request);
         assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("获取跑腿大厅列表-排序与金额区间应透传Service")
+    void testList_withSortAndCostRange() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        Page<ErrandOrder> page = new Page<>(1, 10);
+        page.setRecords(List.of());
+        page.setTotal(0);
+        when(errandOrderService.pageErrandList(1, 10, 1, "代取", "price_desc",
+                new java.math.BigDecimal("1.00"), new java.math.BigDecimal("9.99"))).thenReturn(page);
+        CommonResult<PageResult<ErrandOrder>> result = controller.list(1, 10, 1, "代取", "price_desc",
+                new java.math.BigDecimal("1.00"), new java.math.BigDecimal("9.99"), request);
+        assertEquals(200, result.getCode());
+        verify(errandOrderService).pageErrandList(1, 10, 1, "代取", "price_desc",
+                new java.math.BigDecimal("1.00"), new java.math.BigDecimal("9.99"));
+    }
+
+    @Test
+    @DisplayName("评价订单-应透传当前用户与评分参数至Service")
+    void testRate_success() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("publisher001");
+        com.feige.service.domain.errand.entity.ErrandRating rating =
+                new com.feige.service.domain.errand.entity.ErrandRating();
+        rating.setOrderId("order001").setRaterId("publisher001").setScore(5);
+        when(errandOrderService.rateErrand("order001", "publisher001", 5, "快", "好评")).thenReturn(rating);
+        ErrandRateDTO dto = new ErrandRateDTO();
+        dto.setScore(5);
+        dto.setTags("快");
+        dto.setContent("好评");
+        CommonResult<com.feige.service.domain.errand.entity.ErrandRating> result =
+                controller.rate("order001", dto, request);
+        assertEquals(200, result.getCode());
+        assertEquals(5, result.getData().getScore());
+        verify(errandOrderService).rateErrand("order001", "publisher001", 5, "快", "好评");
+    }
+
+    @Test
+    @DisplayName("评价订单-tags/content为null应原样透传")
+    void testRate_optionalFieldsNull() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("publisher001");
+        when(errandOrderService.rateErrand("order001", "publisher001", 3, null, null))
+                .thenReturn(new com.feige.service.domain.errand.entity.ErrandRating());
+        ErrandRateDTO dto = new ErrandRateDTO();
+        dto.setScore(3);
+        CommonResult<com.feige.service.domain.errand.entity.ErrandRating> result =
+                controller.rate("order001", dto, request);
+        assertEquals(200, result.getCode());
+        verify(errandOrderService).rateErrand("order001", "publisher001", 3, null, null);
+    }
+
+    @Test
+    @DisplayName("评价订单-DTO校验应拦截空评分与越界评分")
+    void testRateDto_validation() {
+        ErrandRateDTO missing = new ErrandRateDTO();
+        assertThrows(jakarta.validation.ValidationException.class, () -> validate(missing));
+
+        ErrandRateDTO outOfRange = new ErrandRateDTO();
+        outOfRange.setScore(6);
+        assertThrows(jakarta.validation.ValidationException.class, () -> validate(outOfRange));
+    }
+
+    /** 手工触发 jakarta 校验（单测无 Web 层校验器上下文） */
+    private void validate(ErrandRateDTO dto) {
+        jakarta.validation.Validator validator = jakarta.validation.Validation.buildDefaultValidatorFactory()
+                .getValidator();
+        var violations = validator.validate(dto);
+        if (!violations.isEmpty()) {
+            throw new jakarta.validation.ValidationException(violations.iterator().next().getMessage());
+        }
+    }
+
+    @Test
+    @DisplayName("获取订单评价列表-应返回Service结果")
+    void testRatings_success() {
+        com.feige.service.domain.errand.entity.ErrandRating rating =
+                new com.feige.service.domain.errand.entity.ErrandRating().setOrderId("order001").setScore(4);
+        when(errandOrderService.getRatingsByOrderId("order001")).thenReturn(List.of(rating));
+        CommonResult<java.util.List<com.feige.service.domain.errand.entity.ErrandRating>> result =
+                controller.ratings("order001");
+        assertEquals(200, result.getCode());
+        assertEquals(1, result.getData().size());
+        assertEquals(4, result.getData().get(0).getScore());
+    }
+
+    @Test
+    @DisplayName("获取订单评价列表-空列表应正常返回")
+    void testRatings_empty() {
+        when(errandOrderService.getRatingsByOrderId("order001")).thenReturn(List.of());
+        CommonResult<java.util.List<com.feige.service.domain.errand.entity.ErrandRating>> result =
+                controller.ratings("order001");
+        assertEquals(200, result.getCode());
+        assertTrue(result.getData().isEmpty());
     }
 }

@@ -70,6 +70,15 @@
         <text>🔒 {{ t('平台担保交易') }} · {{ t('7天自动确认') }} · {{ t('校区见面/自提') }}</text>
       </view>
 
+      <!-- PM-二手 P1 收尾: 买家视角已购 — 展示卖家发货运单号 + 发货时间 -->
+      <view v-if="isPurchaser && detail.deliveryNo" class="detail__delivery">
+        <view class="detail__delivery-header">
+          <text class="detail__delivery-title">🚚 {{ t('卖家已发货') }}</text>
+          <text v-if="detail.deliveredTime" class="detail__delivery-time">{{ t('发货') }} {{ formatFullTime(detail.deliveredTime) }}</text>
+        </view>
+        <text class="detail__delivery-no">{{ t('运单号') }}: {{ detail.deliveryNo }}</text>
+      </view>
+
       <!-- 商品信息 -->
       <view class="detail__meta">
         <view class="detail__meta-row">
@@ -153,6 +162,8 @@
  * - P1-4: 卖家名片卡（头像/昵称/信用摘要/在售数，点击进卖家在售列表）
  * - P1-5: 相似推荐（接口未就绪时整块隐藏）
  * - P0-3: "我想要"改走 secondhandChatApi（发送商品卡片 → 跳转聊天页带商品上下文）
+ * - PM-二手 P1 收尾: 买家视角已购 — applicantId 命中本人时展示卖家发货运单号/发货时间，
+ *   底部售罄态对买家显示"已购买"
  * - UI: 硬编码颜色替换为 app.scss 设计 token
  */
 import { ref, computed } from 'vue'
@@ -305,13 +316,23 @@ const canBuy = computed(() => {
   return detail.value.orderState === 0
 })
 
+/** PM-二手 P1 收尾: 当前用户是否为本单买家（applicantId 与登录用户比对，服务端 detail 已回传） */
+const isPurchaser = computed(() => {
+  if (!detail.value?.applicantId || !auth.user?.id) return false
+  return detail.value.applicantId === auth.user.id
+})
+
 const soldOutText = computed(() => {
   if (!detail.value) return ''
   if (detail.value.orderState === 1) return t('已预订')
-  if (detail.value.orderState === 2) return t('已售出')
+  if (detail.value.orderState === 2) return isPurchaser.value ? t('已购买') : t('已售出')
   if (detail.value.orderState === 3) return t('已下架')
   return t('不可购买')
 })
+
+/** 发货时间短格式（yyyy-MM-dd HH:mm，兼容后端 ISO "T" 分隔） */
+const formatFullTime = (time?: string | null): string =>
+  time ? String(time).replace('T', ' ').substring(0, 16) : ''
 
 /** H-1: 是否显示联系方式（仅交易相关方可见，后端已脱敏，前端做兜底） */
 const showContact = computed(() => {
@@ -494,6 +515,16 @@ const handleBump = async () => {
   margin-bottom: var(--space-xs);
 }
 .detail__guarantee text { font-size: var(--font-sm); color: var(--info); }
+
+/* PM-二手 P1 收尾: 买家已购 — 发货信息卡 */
+.detail__delivery {
+  background: var(--bg-card); padding: var(--space-md) var(--space-lg);
+  margin-bottom: var(--space-xs);
+}
+.detail__delivery-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: var(--space-xs); }
+.detail__delivery-title { font-size: var(--font-md); font-weight: 600; color: var(--success); }
+.detail__delivery-time { font-size: var(--font-xs); color: var(--text-tertiary); }
+.detail__delivery-no { font-size: var(--font-sm); color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
 
 /* 商品信息 */
 .detail__meta { display: flex; flex-direction: column; gap: var(--space-sm); margin-bottom: var(--space-xs); padding: var(--space-md) var(--space-lg); background: var(--bg-card); }

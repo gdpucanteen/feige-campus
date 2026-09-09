@@ -291,11 +291,55 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
     }
 
     @Override
-    public List<PartyJoin> getJoinList(String partyId) {
+    public List<PartyApplicantVO> getJoinList(String partyId) {
         LambdaQueryWrapper<PartyJoin> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(PartyJoin::getPartyId, partyId)
                .orderByDesc(PartyJoin::getJoinTime);
-        return partyJoinMapper.selectList(wrapper);
+        List<PartyJoin> joins = partyJoinMapper.selectList(wrapper);
+        if (joins.isEmpty()) {
+            return List.of();
+        }
+        // PM-social P1-6(BUG-17): 联 user 表补齐昵称/头像 — 一次 listByIds 批量查询防 N+1
+        List<String> userIds = joins.stream()
+                .map(PartyJoin::getUserId)
+                .filter(StringUtils::hasText)
+                .distinct()
+                .collect(Collectors.toList());
+        Map<String, User> userMap = userIds.isEmpty()
+                ? Map.of()
+                : userService.listByIds(userIds).stream()
+                        .collect(Collectors.toMap(User::getUserId, u -> u, (a, b) -> a));
+        return joins.stream()
+                .map(j -> toApplicantVO(j, j.getUserId() == null ? null : userMap.get(j.getUserId())))
+                .collect(Collectors.toList());
+    }
+
+    /**
+     * PM-social P1-6: PartyJoin → 报名人 VO。
+     * 注销(3/4)/封禁(2)/用户记录缺失时降级显示（不透出真实昵称头像）：
+     * 注销/缺失 → "已注销用户"，封禁 → "账号已封禁"，头像一律置空。
+     * 注销用户 T2.4 已在库内匿名化昵称，此处为双保险兜底。
+     */
+    private PartyApplicantVO toApplicantVO(PartyJoin join, User user) {
+        String nickName;
+        String headimgUrl = null;
+        Integer sex = null;
+        if (user == null) {
+            nickName = "已注销用户";
+        } else {
+            int userState = user.getUserState() != null ? user.getUserState() : 0;
+            if (userState == 2) {
+                nickName = "账号已封禁";
+            } else if (userState == 3 || userState == 4) {
+                nickName = "已注销用户";
+            } else {
+                nickName = user.getNickName();
+                headimgUrl = user.getHeadimgUrl();
+                sex = user.getSex();
+            }
+        }
+        return new PartyApplicantVO(join.getId(), join.getPartyId(), join.getUserId(),
+                join.getSchoolId(), join.getJoinTime(), join.getState(), nickName, headimgUrl, sex);
     }
 
     @Override

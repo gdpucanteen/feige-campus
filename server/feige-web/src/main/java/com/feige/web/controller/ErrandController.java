@@ -5,6 +5,7 @@ import com.feige.common.result.PageResult;
 import com.feige.service.domain.errand.entity.ErrandOrder;
 import com.feige.service.domain.errand.service.ErrandOrderService;
 import com.feige.web.dto.ErrandPublishDTO;
+import com.feige.web.dto.ErrandRateDTO;
 import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -57,13 +58,16 @@ public class ErrandController {
         return CommonResult.ok(errandOrderService.publishErrand(order), "发布成功");
     }
 
-    @Operation(summary = "获取跑腿大厅列表")
+    @Operation(summary = "获取跑腿大厅列表", description = "P1-2: 支持 sort 排序白名单(latest/price_desc/price_asc，其他值回退最新)与 minCost/maxCost 金额区间过滤")
     @GetMapping("/list")
     public CommonResult<PageResult<ErrandOrder>> list(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
             @RequestParam int schoolId,
             @RequestParam(required = false) String orderKind,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) java.math.BigDecimal minCost,
+            @RequestParam(required = false) java.math.BigDecimal maxCost,
             HttpServletRequest request
     ) {
         // Bug修复: schoolId从JWT校验，防止跨校数据访问
@@ -73,7 +77,7 @@ public class ErrandController {
             throw new com.feige.common.exception.BusinessException(
                     com.feige.common.result.ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
         }
-        var p = errandOrderService.pageErrandList(page, pageSize, schoolId, orderKind);
+        var p = errandOrderService.pageErrandList(page, pageSize, schoolId, orderKind, sort, minCost, maxCost);
         return CommonResult.ok(PageResult.from(p));
     }
 
@@ -130,5 +134,38 @@ public class ErrandController {
         String userId = (String) request.getAttribute("userId");
         errandOrderService.appealErrand(id, userId, reason);
         return CommonResult.ok();
+    }
+
+    // ==================== P1-1: 双向评价暴露（复用既有 rateErrand 服务校验） ====================
+
+    /**
+     * P1-1: 评价跑腿订单 — 暴露 BUG-P2-24 已实现的 rateErrand（此前无 Controller 入口）。
+     * 权限/状态前置均由 Service 层既有校验兜底：
+     * - 仅订单发布者可评价（"仅发布者可评价骑手"）；当前服务语义为发布者评骑手单向
+     * - 订单必须已完成（FINISHED=5）才可评价
+     * - 评分范围 1-5 + Redis SETNX + DB 查重幂等（重复评价报"已评价过此订单"）
+     */
+    @Operation(summary = "评价跑腿订单(发布者评已完成订单的骑手)", description = "score 1-5星；tags/content 可选；仅发布者可评价 FINISHED 订单")
+    @PostMapping("/{id}/rate")
+    @RateLimit(key = "user", limit = 10, window = 60, name = "errand-rate")
+    public CommonResult<com.feige.service.domain.errand.entity.ErrandRating> rate(
+            @PathVariable String id,
+            @Valid @RequestBody ErrandRateDTO dto,
+            HttpServletRequest request
+    ) {
+        String userId = (String) request.getAttribute("userId");
+        return CommonResult.ok(errandOrderService.rateErrand(
+                id, userId, dto.getScore(), dto.getTags(), dto.getContent()));
+    }
+
+    /**
+     * P1-1: 获取订单评价列表（按评价时间倒序）
+     */
+    @Operation(summary = "获取订单评价列表")
+    @GetMapping("/{id}/ratings")
+    public CommonResult<java.util.List<com.feige.service.domain.errand.entity.ErrandRating>> ratings(
+            @PathVariable String id
+    ) {
+        return CommonResult.ok(errandOrderService.getRatingsByOrderId(id));
     }
 }

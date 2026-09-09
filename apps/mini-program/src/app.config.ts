@@ -33,6 +33,8 @@ export default defineAppConfig({
         'pages/my-orders/index',
         'pages/my-center/index',
         'pages/rider-apply/index',
+        // P1-1: 订单评价页（发布者评已完成订单的骑手）
+        'pages/errand-rate/index',
       ],
     },
     {

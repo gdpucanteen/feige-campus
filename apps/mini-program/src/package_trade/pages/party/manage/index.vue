@@ -44,14 +44,17 @@ import { partyApi } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
-// BUG-17: 后端 GET /{id}/applicants 返回 List<PartyJoin>（仅 id/partyId/userId/schoolId/joinTime/state），
-// 无 nickName/headimgUrl — 恒回退"用户+裸ID"展示。需后端联表返回昵称/头像后此映射才能生效（待主控处理）。
+// PM-social P1-6(BUG-17) 收尾: 后端 GET /{id}/applicants 已联 user 表返回 PartyApplicantVO
+// （id/partyId/userId/schoolId/joinTime/state/nickName/headimgUrl/sex），此处字段名与后端 record
+// 组件逐一对应。注销/封禁/缺失用户由后端降级为"已注销用户"/"账号已封禁"（头像置空），
+// 前端仅在字段缺失时兜底"用户+裸ID"。
 interface ApplicantItem {
   id?: string | number
   userId: string
   nickName?: string
-  avatarUrl?: string
   headimgUrl?: string
+  /** 1=男 2=女（降级显示时为空） */
+  sex?: number
   state?: number
   joinTime: string
 }

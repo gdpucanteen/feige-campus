@@ -2,10 +2,12 @@ package com.feige.service.domain.social.service;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.IService;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.feige.common.config.ImageUrlSerializer;
 import com.feige.service.domain.social.entity.Party;
-import com.feige.service.domain.social.entity.PartyJoin;
 import com.feige.service.domain.social.entity.PartyKind;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -34,8 +36,27 @@ boolean hasJoined(String partyId, String userId);
 /** 获取组局分类列表 */
 List<PartyKind> getKindList(Integer schoolId);
 
-/** 获取活动参加人员列表 */
-List<PartyJoin> getJoinList(String partyId);
+/** 获取活动参加人员列表（已联表补齐昵称/头像） */
+List<PartyApplicantVO> getJoinList(String partyId);
+
+/**
+ * PM-social P1-6(BUG-17): 报名人 VO — PartyJoin 联 user 表补齐公开展示字段。
+ * 字段名对齐小程序 party/manage 页既有读取（item.nickName / item.headimgUrl）。
+ * headimgUrl 沿用 User 实体同款 CDN 改写序列化，避免裸 OSS 源站域名外泄。
+ */
+record PartyApplicantVO(
+        String id,
+        String partyId,
+        String userId,
+        Integer schoolId,
+        LocalDateTime joinTime,
+        /** 0=已退出/被踢出 1=已报名 2=已确认 */
+        Integer state,
+        String nickName,
+        @JsonSerialize(using = ImageUrlSerializer.class) String headimgUrl,
+        /** 1=男 2=女（降级显示时为 null） */
+        Integer sex
+) {}
 
 /** SEC-PARTY-CTL-02: 校验用户是否有权查看活动参加人员（仅创建者） */
 void checkCanViewApplicants(String partyId, String currentUserId);

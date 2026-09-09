@@ -3,7 +3,6 @@ package com.feige.web.controller;
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.PageResult;
 import com.feige.service.domain.social.entity.Party;
-import com.feige.service.domain.social.entity.PartyJoin;
 import com.feige.service.domain.social.entity.PartyKind;
 import com.feige.service.domain.social.service.PartyService;
 import com.feige.web.dto.PartyCreateDTO;
@@ -145,12 +144,13 @@ public class PartyController {
 
     @Operation(summary = "获取活动参加人员列表")
     @GetMapping("/{id}/applicants")
-    public CommonResult<List<PartyJoin>> applicants(@PathVariable String id,
+    public CommonResult<List<PartyService.PartyApplicantVO>> applicants(@PathVariable String id,
             HttpServletRequest request) {
         // SEC-PARTY-CTL-02修复: 校验当前用户是否有权查看（活动创建者或管理员）
         String currentUserId = (String) request.getAttribute("userId");
         ensureSameSchool(partyService.getById(id), request);
         partyService.checkCanViewApplicants(id, currentUserId);
+        // PM-social P1-6(BUG-17): 服务层联 user 表返回昵称/头像（注销/封禁降级显示）
         return CommonResult.ok(partyService.getJoinList(id));
     }
 

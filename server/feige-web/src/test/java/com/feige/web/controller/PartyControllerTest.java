@@ -6,7 +6,6 @@ import com.feige.common.result.CommonResult;
 import com.feige.common.result.ErrorCode;
 import com.feige.common.result.PageResult;
 import com.feige.service.domain.social.entity.Party;
-import com.feige.service.domain.social.entity.PartyJoin;
 import com.feige.service.domain.social.entity.PartyKind;
 import com.feige.service.domain.social.service.PartyService;
 import com.feige.web.dto.PartyCreateDTO;
@@ -156,9 +155,12 @@ class PartyControllerTest {
         when(request.getAttribute("userId")).thenReturn("user001");
         when(partyService.getById("1")).thenReturn(new Party());
         doNothing().when(partyService).checkCanViewApplicants("1", "user001");
-        when(partyService.getJoinList("1")).thenReturn(List.of(new PartyJoin()));
-        CommonResult<List<PartyJoin>> result = controller.applicants("1", request);
+        when(partyService.getJoinList("1")).thenReturn(List.of(
+                new PartyService.PartyApplicantVO("j1", "1", "u1", 1,
+                        java.time.LocalDateTime.of(2026, 1, 1, 10, 0), 1, "小明", "http://a.png", 1)));
+        CommonResult<List<PartyService.PartyApplicantVO>> result = controller.applicants("1", request);
         assertEquals(200, result.getCode());
+        assertEquals("小明", result.getData().get(0).nickName());
     }
 
     @Test

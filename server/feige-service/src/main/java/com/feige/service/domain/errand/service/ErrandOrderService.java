@@ -9,11 +9,31 @@ import com.feige.service.domain.errand.entity.ErrandOrder;
  */
 public interface ErrandOrderService extends IService<ErrandOrder> {
 
+    // ===== P1-2: 大厅排序白名单（仅允许以下取值，其他值一律回退最新排序）=====
+    String SORT_LATEST = "latest";
+    String SORT_PRICE_DESC = "price_desc";
+    String SORT_PRICE_ASC = "price_asc";
+
     /** 发布跑腿订单 */
     ErrandOrder publishErrand(ErrandOrder order);
 
-    /** 获取跑腿大厅列表 */
-    Page<ErrandOrder> pageErrandList(int page, int pageSize, int schoolId, String orderKind);
+    /**
+     * 获取跑腿大厅列表（兼容旧签名：默认最新排序，无金额区间）
+     */
+    default Page<ErrandOrder> pageErrandList(int page, int pageSize, int schoolId, String orderKind) {
+        return pageErrandList(page, pageSize, schoolId, orderKind, SORT_LATEST, null, null);
+    }
+
+    /**
+     * P1-2: 获取跑腿大厅列表（支持排序白名单 + 金额区间过滤）
+     *
+     * @param sort    排序白名单取值：SORT_LATEST / SORT_PRICE_DESC / SORT_PRICE_ASC，
+     *                null 或白名单外取值一律回退 SORT_LATEST（禁止把外部字符串拼进 SQL）
+     * @param minCost 金额区间下限（含），null 不过滤
+     * @param maxCost 金额区间上限（含），null 不过滤；min > max 抛 VALIDATION_ERROR
+     */
+    Page<ErrandOrder> pageErrandList(int page, int pageSize, int schoolId, String orderKind,
+                                     String sort, java.math.BigDecimal minCost, java.math.BigDecimal maxCost);
 
     /** 获取订单详情 */
     ErrandOrder getErrandDetail(String id);

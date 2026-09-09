@@ -28,6 +28,11 @@
               <text class="sh-orders__card-price">¥{{ formatPrice(order.orderCost) }}</text>
             </view>
           </view>
+          <!-- PM-二手 P1 收尾: 卖家已填运单号 → 买家卡片展示运单号 + 发货时间 -->
+          <view v-if="order.deliveryNo" class="sh-orders__delivery">
+            <text>🚚</text>
+            <text class="sh-orders__delivery-text">{{ t('运单号') }}: {{ order.deliveryNo }}<template v-if="order.deliveredTime"> · {{ t('发货') }} {{ formatTime(order.deliveredTime) }}</template></text>
+          </view>
           <!-- P0-7 担保流程时间线: 进度条 + 提示文案 -->
           <view v-if="timelineOf(order).text" class="sh-orders__timeline" :class="`sh-orders__timeline--${timelineOf(order).tone}`">
             <view v-if="timelineOf(order).stepIndex !== null" class="sh-orders__steps">
@@ -102,6 +107,7 @@
  * - 凭证上传（P0-8）: RefundRequestDTO.evidenceUrls ≤6 张 OSS 图
  * - 申请客服介入入口（P0-9）: escrowState=3 → 4
  * - 订单卡片: parseOrderImgs 首图/状态色/空态/骨架屏；样式全量 theme token
+ * - PM-二手 P1 收尾: 已填运单号的订单卡片展示运单号 + 发货时间（后端 deliveryNo/deliveredTime）
  */
 import { ref, reactive } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
@@ -504,6 +510,9 @@ const goIndex = () => Taro.navigateTo({ url: '/package_trade/pages/secondhand/in
     &--success { background: var(--success-bg); }
     &--accent { background: var(--accent-bg); }
   }
+  /* PM-二手 P1 收尾: 运单号行 */
+  &__delivery { display: flex; align-items: center; gap: var(--space-xs); margin-top: var(--space-sm); padding: var(--space-xs) var(--space-sm); border-radius: var(--radius-md); background: var(--bg-primary); font-size: 24rpx; }
+  &__delivery-text { font-size: 22rpx; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   &__steps { display: flex; gap: var(--space-xs); margin-bottom: var(--space-xs); }
   &__step { flex: 1; height: 6rpx; border-radius: var(--radius-full); background: var(--bg-card);
     &--on { background: var(--accent); }

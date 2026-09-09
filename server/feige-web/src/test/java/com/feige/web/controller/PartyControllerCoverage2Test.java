@@ -6,7 +6,6 @@ import com.feige.common.result.CommonResult;
 import com.feige.common.result.PageResult;
 import com.feige.web.dto.PartyCreateDTO;
 import com.feige.service.domain.social.entity.Party;
-import com.feige.service.domain.social.entity.PartyJoin;
 import com.feige.service.domain.social.entity.PartyKind;
 import com.feige.service.domain.social.service.PartyService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -139,7 +138,8 @@ class PartyControllerCoverage2Test {
         assertEquals(0, controller.kindList(7, request).getData().size());
 
         when(request.getAttribute("schoolId")).thenReturn(1);
-        when(partyService.getJoinList("5")).thenReturn(List.of(new PartyJoin()));
+        when(partyService.getJoinList("5")).thenReturn(List.of(
+                new PartyService.PartyApplicantVO("j1", "5", "u8", 1, null, 1, "昵称", null, 1)));
         assertEquals(1, controller.applicants("5", request).getData().size());
         verify(partyService).checkCanViewApplicants("5", "u1");
     }

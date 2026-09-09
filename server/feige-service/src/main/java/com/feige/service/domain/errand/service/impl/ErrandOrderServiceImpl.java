@@ -100,8 +100,17 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
         return order;
     }
 
+    /**
+     * P1-2: 大厅列表排序查询小改 — 新增白名单排序（最新/金额最高/金额最低）+ 可选金额区间过滤。
+     * 排序取值只允许接口常量 SORT_LATEST/SORT_PRICE_DESC/SORT_PRICE_ASC，
+     * 白名单外/null 一律回退最新排序，列名由 Lambda 硬编码解析，外部字符串不进 SQL，杜绝注入。
+     */
     @Override
-    public Page<ErrandOrder> pageErrandList(int page, int pageSize, int schoolId, String orderKind) {
+    public Page<ErrandOrder> pageErrandList(int page, int pageSize, int schoolId, String orderKind,
+                                            String sort, BigDecimal minCost, BigDecimal maxCost) {
+        if (minCost != null && maxCost != null && minCost.compareTo(maxCost) > 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "金额区间无效：最低金额不能大于最高金额");
+        }
         LambdaQueryWrapper<ErrandOrder> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(ErrandOrder::getSchoolId, schoolId)
                // BUG-1修复: 接单大厅只展示已支付(PAID)订单 — 未支付订单不允许被接单
@@ -110,7 +119,21 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
         if (StringUtils.hasText(orderKind)) {
             wrapper.eq(ErrandOrder::getOrderKind, orderKind);
         }
-        wrapper.orderByDesc(ErrandOrder::getCreateTime);
+        if (minCost != null) {
+            wrapper.ge(ErrandOrder::getOrderCost, minCost);
+        }
+        if (maxCost != null) {
+            wrapper.le(ErrandOrder::getOrderCost, maxCost);
+        }
+        String sortKey = StringUtils.hasText(sort) ? sort : ErrandOrderService.SORT_LATEST;
+        switch (sortKey) {
+            case ErrandOrderService.SORT_PRICE_DESC ->
+                    wrapper.orderByDesc(ErrandOrder::getOrderCost).orderByDesc(ErrandOrder::getCreateTime);
+            case ErrandOrderService.SORT_PRICE_ASC ->
+                    wrapper.orderByAsc(ErrandOrder::getOrderCost).orderByDesc(ErrandOrder::getCreateTime);
+            // 白名单外取值（含 SORT_LATEST）统一回退最新排序
+            default -> wrapper.orderByDesc(ErrandOrder::getCreateTime);
+        }
         return page(new Page<>(page, pageSize), wrapper);
     }
 
