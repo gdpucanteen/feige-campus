@@ -4,9 +4,9 @@ import {
   BUYER_STATE_TEXT,
   BUYER_STATE_TONE,
   MAX_REFUND_EVIDENCE,
+  MAX_SHIPPED_FLAGS,
   REFUND_AUTO_DAYS,
   SELLER_SOLD_STATE_TEXT,
-  SHIPPED_FLAGS_KEY,
   buyerOrderActions,
   canAddEvidence,
   deriveBuyerState,
@@ -19,6 +19,7 @@ import {
   parseLowerPrice,
   remainingDays,
   sellerItemActions,
+  shippedFlagsKey,
 } from './order-console.utils'
 
 describe('deriveBuyerState（买家订单状态机）', () => {
@@ -169,28 +170,59 @@ describe('buyerOrderActions（买家订单操作组）', () => {
   })
 })
 
-describe('发货本地标记（后端暂无运单字段）', () => {
+describe('发货本地标记（V3-R2-6: key 按 userId 隔离）', () => {
+  const USER = 'user-a'
   const makeStorage = (initial: unknown = '') => {
-    const store = new Map<string, unknown>(initial !== '' ? [[SHIPPED_FLAGS_KEY, initial]] : [])
+    const key = shippedFlagsKey(USER)
+    const store = new Map<string, unknown>(initial !== '' ? [[key, initial]] : [])
     return {
-      getStorageSync: (key: string) => store.get(key),
-      setStorageSync: (key: string, value: unknown) => { store.set(key, value) },
-      dump: () => store.get(SHIPPED_FLAGS_KEY),
+      getStorageSync: (k: string) => store.get(k),
+      setStorageSync: (k: string, v: unknown) => { store.set(k, v) },
+      dump: (k: string = key) => store.get(k),
     }
   }
 
+  it('key 按用户隔离', () => {
+    expect(shippedFlagsKey('u1')).toBe('feige:secondhand:shipped-flags:u1')
+    expect(shippedFlagsKey('u2')).not.toBe(shippedFlagsKey('u1'))
+    expect(shippedFlagsKey('')).toBe('feige:secondhand:shipped-flags:anonymous')
+  })
+
   it('空/脏存储回退空集', () => {
-    expect(loadShippedFlags(makeStorage())).toEqual([])
-    expect(loadShippedFlags(makeStorage('not-an-array'))).toEqual([])
-    expect(loadShippedFlags(makeStorage(['a', 1, null]))).toEqual(['a'])
+    expect(loadShippedFlags(makeStorage(), USER)).toEqual([])
+    expect(loadShippedFlags(makeStorage('not-an-array'), USER)).toEqual([])
+    expect(loadShippedFlags(makeStorage(['a', 1, null]), USER)).toEqual(['a'])
   })
 
   it('markShipped 幂等追加', () => {
     const storage = makeStorage()
-    markShipped('order-1', storage)
-    markShipped('order-1', storage)
-    markShipped('order-2', storage)
-    expect(loadShippedFlags(storage)).toEqual(['order-1', 'order-2'])
+    markShipped('order-1', storage, USER)
+    markShipped('order-1', storage, USER)
+    markShipped('order-2', storage, USER)
+    expect(loadShippedFlags(storage, USER)).toEqual(['order-1', 'order-2'])
+  })
+
+  it('不同账号的标记集合相互隔离', () => {
+    const storage = makeStorage()
+    markShipped('order-1', storage, 'user-a')
+    markShipped('order-1', storage, 'user-b')
+    expect(loadShippedFlags(storage, 'user-a')).toEqual(['order-1'])
+    expect(loadShippedFlags(storage, 'user-b')).toEqual(['order-1'])
+    // user-b 账号看不到 user-a 的键
+    expect(storage.dump(shippedFlagsKey('user-a'))).toEqual(['order-1'])
+    expect(storage.dump(shippedFlagsKey('user-b'))).toEqual(['order-1'])
+  })
+
+  it('超过上限 FIFO 裁剪最旧标记', () => {
+    const storage = makeStorage()
+    const total = MAX_SHIPPED_FLAGS + 5
+    for (let i = 1; i <= total; i++) {
+      markShipped(`order-${i}`, storage, USER)
+    }
+    const flags = loadShippedFlags(storage, USER)
+    expect(flags.length).toBe(MAX_SHIPPED_FLAGS)
+    expect(flags[0]).toBe(`order-${total - MAX_SHIPPED_FLAGS + 1}`) // 最旧的 5 条被裁剪
+    expect(flags[flags.length - 1]).toBe(`order-${total}`)
   })
 })
 

@@ -73,4 +73,9 @@ describe('Rating API', () => {
       method: 'POST',
     })
   })
+
+  it('myRating 应查询我的评分（V3-R2-3）', async () => {
+    await ratingApi.myRating(42)
+    expect(requestMock).toHaveBeenCalledWith({ url: '/v1/rating/object/42/my' })
+  })
 })

@@ -84,12 +84,13 @@ const loadData = async (pageNum = 1) => {
   const seq = ++requestSeq
   if (pageNum === 1) loading.value = true
   try {
-    // P0-3: requestType=cross 走后端跨校分支，schoolId 指定目标学校（未传时后端回落本校）
+    // P0-3/V3-R4-03修复: requestType=cross 走后端跨校分支，后端仅绑定 targetSchoolId 参数
+    // （非 cross 分支的 schoolId 由 JWT 锁定，不读客户端参数），必须传 targetSchoolId 才能切校
     const res = await contentApi.getHome({
       page: pageNum,
       pageSize: 10,
       requestType: 'cross',
-      schoolId: Number(currentSchoolId.value) || undefined,
+      targetSchoolId: Number(currentSchoolId.value) || undefined,
     })
     if (seq !== requestSeq) return // 丢弃过期响应（BUG-31）
     const list = (res.list || []) as unknown as SquareContent[]

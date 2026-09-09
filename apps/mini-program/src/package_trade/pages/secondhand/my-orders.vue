@@ -201,14 +201,23 @@ const thumbOf = (order: SecondhandOrderResult): string => firstOrderImg(order.or
 
 const fetchTab = (tab: TabKey, p: number) => {
   const params = { page: p, size: 10 }
+  // V3-R2-4修复: 状态过滤全部下沉服务端（status=orderState，escrowState=担保状态，逗号分隔），
+  // 移除客户端 escrowState 二次过滤 — 原实现首页 10 条全不符时展示空态且滚动不触发续拉，匹配订单不可达
   const statusMap: Record<TabKey, number | undefined> = {
     all: undefined,
-    unpaid: 1,    // orderState=1 待支付
-    receiving: 2, // orderState=2，前端按 escrowState 二次筛选
+    unpaid: 1, // orderState=1 待支付
+    receiving: 2, // orderState=2 已支付
     done: 2,
     refund: 2,
   }
-  return secondhandApi.purchased({ ...params, status: statusMap[tab] })
+  const escrowMap: Record<TabKey, string | undefined> = {
+    all: undefined,
+    unpaid: undefined, // 待支付订单 escrowState 为空，不过滤
+    receiving: '0',    // 担保中（待收货）
+    done: '1',         // 已放款（已完成）
+    refund: '2,3,4',   // 已退款/退款申请中/仲裁中
+  }
+  return secondhandApi.purchased({ ...params, status: statusMap[tab], escrowState: escrowMap[tab] })
 }
 
 const loadData = async (p: number) => {
@@ -218,11 +227,7 @@ const loadData = async (p: number) => {
   try {
     const res = await fetchTab(requestTab, p)
     if (requestTab !== activeTab.value) return
-    let items = res.list || []
-    // 担保状态二次筛选（后端仅支持 orderState 过滤）
-    if (requestTab === 'receiving') items = items.filter(o => o.escrowState === 0)
-    else if (requestTab === 'done') items = items.filter(o => o.escrowState === 1)
-    else if (requestTab === 'refund') items = items.filter(o => o.escrowState === 2 || o.escrowState === 3 || o.escrowState === 4)
+    const items = res.list || []
     list.value = p === 1 ? items : [...list.value, ...items]
     hasMore.value = res.hasMore
     page.value = p

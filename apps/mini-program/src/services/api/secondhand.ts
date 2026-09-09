@@ -115,11 +115,12 @@ export interface SecondhandListParams {
   conditionLevel?: number
 }
 
-/** 我的订单查询参数 — P0-6修复: state → status */
+/** 我的订单查询参数 — P0-6修复: state → status；V3-R2-4: escrowState 为逗号分隔担保状态（如 "2,3,4"） */
 export interface SecondhandMyParams {
   page?: number
   size?: number
   status?: number
+  escrowState?: string
 }
 
 export const secondhandApi = {
@@ -279,10 +280,14 @@ export const secondhandChatApi = {
 
   // ==================== P2: 议价/砍价 ====================
 
-  /** P2: 发送出价 */
-  sendOffer: (receiverId: string, messageContent: string, offerPrice: number, itemId?: string) =>
-    request<Record<string, unknown>>({ url: '/v1/secondhand-chat/offer', method: 'POST', data: { receiverId, messageContent, offerPrice, itemId } }),
-  /** P2: 卖家接受出价并改价 */
+  /**
+   * P2: 发卖出价（V3-R2-1 接线）
+   * content 由后端构造为出价 JSON（客户端传入的 note 仅作占位被忽略），
+   * 返回落库后的出价消息（messageType=2），聊天页按出价卡片渲染
+   */
+  sendOffer: (receiverId: string, offerPrice: number, itemId: string, note?: string) =>
+    request<SecondhandChatMessage>({ url: '/v1/secondhand-chat/offer', method: 'POST', data: { receiverId, messageContent: note || '', offerPrice, itemId } }),
+  /** P2: 卖家接受出价并改价（走既有 PUT /{id}/price 的服务端校验，成功后后端向买家发送系统通知） */
   acceptOffer: (chatId: string, newPrice: number, itemId: string) =>
     request<void>({ url: `/v1/secondhand-chat/offer/accept/${chatId}`, method: 'PUT', params: { newPrice, itemId } }),
   /** P3: 发送商品卡片消息 */
@@ -317,8 +322,8 @@ export const secondhandOpsApi = {
   favorites: (params: SecondhandMyParams) =>
     request<PageResult<SecondhandOrderResult>>({ url: '/v1/secondhand/favorites', params: params as Record<string, string | number | boolean | undefined>, skipCache: true }),
   /**
-   * 卖家降价改价 — 契约 §四.3（PUT /{id}/price body { orderCost }）
-   * 注意: 后端该端点尚未落地（audit P1-8 缺失项），404 时由调用方兜底提示
+   * 卖家降价改价 — 契约 §四.3（PUT /{id}/price body { orderCost }，后端已落地）
+   * V3-R2-8: 原"端点未落地"注释已过期删除；服务端校验金额（>0、scale≤2、仅本人在售商品）
    */
   updatePrice: (id: string, orderCost: number) =>
     request<void>({ url: `/v1/secondhand/${id}/price`, method: 'PUT', data: { orderCost } }),

@@ -124,6 +124,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import { secondhandApi, ApiError } from '@/services/api'
 import { secondhandOpsApi } from '@/services/api/secondhand'
 import type { SecondhandOrderResult } from '@/services/api'
+import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 import { firstOrderImg, formatPrice, formatRelativeTime } from './shared'
 import {
@@ -146,6 +147,7 @@ import {
 } from './order-console.utils'
 
 const { t } = useI18n()
+const auth = useAuthStore()
 
 type TabKey = 'onsale' | 'sold' | 'bought' | 'favorites' | 'history'
 type CenterAction = SellerAction | 'unfavorite'
@@ -160,8 +162,10 @@ const firstLoading = ref(true)
 const stats = reactive({ onSale: 0, sold: 0, bought: 0 })
 /** 已成交订单是否已评价（卖家侧 GET /{id}/reviewed，按需懒加载） */
 const reviewedMap = reactive<Record<string, boolean>>({})
-/** 发货本地标记（后端暂无运单字段，P2-1 前过渡） */
+/** 发货本地标记（后端暂无运单字段，P2-1 前过渡；key 按 userId 隔离 — V3-R2-6） */
 const shippedFlags = ref<string[]>([])
+/** 当前用户ID（shipped-flags 存储隔离前缀） */
+const currentUserId = computed(() => auth.user?.id || '')
 /** Taro 存储适配器（保持 utils 纯函数可测） */
 const taroStorage: FlagStorage = {
   getStorageSync: (key: string) => Taro.getStorageSync(key),
@@ -209,7 +213,7 @@ const EMPTY_CONFIG: Record<TabKey, { type: 'default' | 'post' | 'collect' | 'sea
 }
 
 useLoad(() => {
-  shippedFlags.value = loadShippedFlags(taroStorage)
+  shippedFlags.value = loadShippedFlags(taroStorage, currentUserId.value)
   loadData(1)
   loadStats()
 })
@@ -376,7 +380,8 @@ const doLowerPrice = (item: SecondhandOrderResult) => {
         item.orderCost = Number(price) // 乐观更新
         Taro.showToast({ title: t('降价成功'), icon: 'success' })
       } catch (e) {
-        Taro.showToast({ title: errText(e, '降价失败，功能可能暂未开放'), icon: 'none', duration: 2500 })
+        // errText 优先透出后端 message（如"新价格需低于当前价"）；兜底仅覆盖网络异常
+        Taro.showToast({ title: errText(e, '降价失败'), icon: 'none', duration: 2500 })
       }
     },
   })
@@ -406,8 +411,8 @@ const doShip = (item: SecondhandOrderResult) => {
     content: t('平台暂不支持运单号填写，请与买家线下协调交付；标记不影响担保流程。'),
     success: (res) => {
       if (!res.confirm) return
-      markShipped(item.id, taroStorage)
-      shippedFlags.value = loadShippedFlags(taroStorage)
+      markShipped(item.id, taroStorage, currentUserId.value)
+      shippedFlags.value = loadShippedFlags(taroStorage, currentUserId.value)
       Taro.showToast({ title: t('已标记发货'), icon: 'success' })
     },
   })

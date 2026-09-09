@@ -79,7 +79,11 @@ const handleAccept = async () => {
     Taro.showToast({ title: t('接单成功'), icon: 'success' })
     loadDetail()
   } catch (e) {
-    // P0-1: 未认证骑手接单 → 引导去申请骑手（后端拒绝文案含"骑手"关键字）
+    // P0-1: 未认证骑手接单 → 引导去申请骑手
+    // V3-R2-11备注（脆弱契约，暂保留文案匹配）: 后端三种骑手拦截（未申请/审核未过/封禁）与其它
+    // 接单校验（接自己的单/未支付等）共用 ErrorCode.VALIDATION_ERROR(80001)，响应体无专用 code
+    // 或标记可供前端分支；新增专用 ErrorCode 需改动 errand 后端（本轮修复范围仅限 trade 域）。
+    // 后端若定义"未认证骑手"专用错误码，应改为按 ApiError.code 分支，勿依赖文案。
     const msg = e instanceof Error && e.message ? e.message : ''
     if (msg.includes('骑手') && !msg.includes('封禁')) {
       Taro.showModal({

@@ -80,8 +80,16 @@
                 <text v-if="itemCache[msg.messageContent]" class="msg-item-card__price">¥{{ itemCache[msg.messageContent].price }}</text>
               </view>
             </view>
-            <!-- 二手出价消息（messageType=2）渲染为价格卡样式 -->
-            <text v-else-if="msg.messageType === 2" class="msg-offer-text">💰 {{ msg.messageContent || t('对方发来一个出价') }}</text>
+            <!-- V3-R2-1: 二手出价消息（messageType=2）渲染为出价卡片；卖家（接收方）可"接受改价" -->
+            <view v-else-if="msg.messageType === 2" class="msg-offer">
+              <text class="msg-offer-text">{{ offerTextOf(msg.messageContent) }}</text>
+              <button
+                v-if="canAcceptOffer(msg, currentUserId, contextItemId)"
+                class="msg-offer__accept"
+                size="mini"
+                @tap.stop="acceptOfferMsg(msg)"
+              >{{ t('接受改价') }}</button>
+            </view>
             <template v-else>{{ msg.messageContent }}</template>
           </view>
         </view>
@@ -116,7 +124,7 @@
                   <text v-if="itemCache[msg.messageContent]" class="msg-item-card__price">¥{{ itemCache[msg.messageContent].price }}</text>
                 </view>
               </view>
-              <text v-else-if="msg.messageType === 2" class="msg-offer-text">💰 {{ msg.messageContent || t('出价消息') }}</text>
+              <text v-else-if="msg.messageType === 2" class="msg-offer-text">{{ offerTextOf(msg.messageContent) }}</text>
               <template v-else>{{ msg.messageContent }}</template>
             </view>
             <image
@@ -140,6 +148,8 @@
 
     <!-- 输入栏 -->
     <view class="chat-page__input-bar">
+      <!-- V3-R2-1: 二手商品会话提供"出价"入口（买家对卖家商品议价） -->
+      <button v-if="canOffer" class="chat-page__offer-btn" :disabled="sending" @tap="showOfferDialog">💰 {{ t('出价') }}</button>
       <text class="chat-page__emoji-btn" @tap="showEmojiPanel = !showEmojiPanel">😊</text>
       <input
         v-model="inputText"
@@ -166,20 +176,44 @@
         @tap="insertEmoji(emoji)"
       >{{ emoji }}</text>
     </view>
+
+    <!-- V3-R2-1: 出价弹窗（BUG-13 模式: showModal editable 部分微信版本不兼容，用自定义弹层） -->
+    <view v-if="offerDialog.visible" class="chat-offer-dialog" @tap="closeOfferDialog">
+      <view class="chat-offer-dialog__content" @tap.stop>
+        <view class="chat-offer-dialog__title">{{ t('向卖家出价') }}</view>
+        <view v-if="itemInfo" class="chat-offer-dialog__item">{{ itemInfo.title }} · ¥{{ itemInfo.price }}</view>
+        <input v-model="offerDialog.price" class="chat-offer-dialog__input" type="digit"
+          :placeholder="t('输入出价金额')" maxlength="10" />
+        <view class="chat-offer-dialog__tip">{{ t('卖家接受后商品将按出价更新，可直接按新价下单') }}</view>
+        <view class="chat-offer-dialog__actions">
+          <button class="chat-offer-dialog__btn chat-offer-dialog__btn--cancel" @tap="closeOfferDialog">{{ t('取消') }}</button>
+          <button class="chat-offer-dialog__btn chat-offer-dialog__btn--confirm" :disabled="offerDialog.submitting" @tap="confirmSendOffer">
+            {{ offerDialog.submitting ? t('发送中...') : t('确认出价') }}
+          </button>
+        </view>
+      </view>
+    </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, nextTick, onUnmounted } from 'vue'
+import { ref, reactive, computed, nextTick, onUnmounted } from 'vue'
 import Taro, { useLoad, useDidShow, useDidHide } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { chatApi, secondhandApi, secondhandChatApi } from '@/services/api'
+import { chatApi, secondhandApi, secondhandChatApi, ApiError } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useChatWebSocket, type WsMessage } from '@/composables/useChatWebSocket'
 import { useI18n } from 'vue-i18n'
 import { firstOrderImg, formatPrice } from '@/package_trade/pages/secondhand/shared'
+import { canAcceptOffer, formatOfferPrice, offerItemId, parseOfferContent } from './offer.utils'
 
 const { t } = useI18n()
+
+/** V3-R2-1/10: 透出后端具体原因（敏感词/诈骗拦截等），无后端消息时回退通用文案 */
+const apiErrorMessage = (e: unknown, fallback: string): string => {
+  if (e instanceof ApiError && e.message) return e.message
+  return t(fallback)
+}
 interface ChatMessage {
   id?: string
   senderId: string
@@ -276,6 +310,90 @@ const goContextItemDetail = () => {
 const goItemCardDetail = (itemId: string) => {
   if (!itemId) return
   Taro.navigateTo({ url: `/package_trade/pages/secondhand/detail?id=${itemId}` })
+}
+
+// ============ V3-R2-1: 议价（出价/接受改价） ============
+
+/** 出价入口: 仅二手商品会话（有上下文商品）展示；自买自卖由后端拦截兜底 */
+const canOffer = computed(() => isSecondhand.value && !!contextItemId.value)
+
+/** 出价消息展示文案：解析出价 JSON → "出价 ¥x.xx"；非 JSON（历史/乐观文本）回退原文本 */
+const offerTextOf = (content: string | undefined): string => {
+  const payload = parseOfferContent(content)
+  return payload ? `💰 ${t('出价')} ¥${formatOfferPrice(payload.price)}` : `💰 ${content || t('出价消息')}`
+}
+
+const offerDialog = reactive({ visible: false, price: '', submitting: false })
+
+const showOfferDialog = () => {
+  if (!contextItemId.value) return
+  offerDialog.price = ''
+  offerDialog.visible = true
+}
+
+const closeOfferDialog = () => { offerDialog.visible = false }
+
+const confirmSendOffer = async () => {
+  const price = Number(offerDialog.price)
+  if (!offerDialog.price.trim() || !Number.isFinite(price) || price <= 0) {
+    Taro.showToast({ title: t('请输入正确的出价金额'), icon: 'none' })
+    return
+  }
+  if (sending.value) return
+  sending.value = true
+  offerDialog.submitting = true
+
+  // 乐观更新: 出价卡片（服务端成功后以落库消息替换，失败移除）
+  const optimisticMsg: ChatMessage = {
+    id: `temp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    senderId: currentUserId.value,
+    messageContent: `出价 ¥${formatOfferPrice(price)}`,
+    messageType: 2,
+    createTime: new Date().toISOString(),
+  }
+  messageList.value.push(optimisticMsg)
+  offerDialog.visible = false
+  await nextTick()
+  scrollToBottom()
+
+  try {
+    const saved = await secondhandChatApi.sendOffer(chaterInfo.value.userId, price, contextItemId.value)
+    const idx = messageList.value.findIndex(m => m.id === optimisticMsg.id)
+    if (idx >= 0 && saved && saved.id) messageList.value.splice(idx, 1, saved as ChatMessage)
+  } catch (e) {
+    Taro.showToast({ title: apiErrorMessage(e, '出价失败'), icon: 'none' })
+    const idx = messageList.value.findIndex(m => m.id === optimisticMsg.id)
+    if (idx >= 0) messageList.value.splice(idx, 1)
+  } finally {
+    offerDialog.submitting = false
+    sending.value = false
+  }
+}
+
+/** 卖家接受出价 → 走既有 acceptOffer 后端（改价 + 通知买家） */
+const acceptOfferMsg = (msg: ChatMessage) => {
+  const payload = parseOfferContent(msg.messageContent)
+  if (!payload || !msg.id) return
+  const itemId = offerItemId(payload, contextItemId.value)
+  if (!itemId) {
+    Taro.showToast({ title: t('缺少商品信息，无法改价'), icon: 'none' })
+    return
+  }
+  Taro.showModal({
+    title: t('接受出价'),
+    content: t(`接受后将把商品价格改为 ¥${formatOfferPrice(payload.price)}，并通知买家尽快下单。`),
+    success: async (res) => {
+      if (!res.confirm) return
+      try {
+        await secondhandChatApi.acceptOffer(msg.id as string, payload.price, itemId)
+        Taro.showToast({ title: t('已接受出价并更新价格'), icon: 'success' })
+        // 刷新消息（后端会向买家发送系统通知消息）
+        loadSecondhandMessages(true)
+      } catch (e) {
+        Taro.showToast({ title: apiErrorMessage(e, '操作失败'), icon: 'none' })
+      }
+    },
+  })
 }
 
 // P0-3: 二手消息轮询（二手聊天无 WS 通道，轻量轮询兜底）
@@ -588,8 +706,9 @@ const optimisticMsg: ChatMessage = {
       const saved = await secondhandChatApi.send({ receiverId: chaterInfo.value.userId, messageContent: text })
       const idx = messageList.value.findIndex(m => m.id === optimisticMsg.id)
       if (idx >= 0 && saved && saved.id) messageList.value.splice(idx, 1, saved as ChatMessage)
-    } catch {
-      Taro.showToast({ title: t('发送失败'), icon: 'none' })
+    } catch (e) {
+      // V3-R2-10修复: 透出后端具体原因（敏感词/诈骗拦截等），不再统一"发送失败"
+      Taro.showToast({ title: apiErrorMessage(e, '发送失败'), icon: 'none' })
       const idx = messageList.value.findIndex(m => m.id === optimisticMsg.id)
       if (idx >= 0) {
         messageList.value.splice(idx, 1)
@@ -610,9 +729,9 @@ const optimisticMsg: ChatMessage = {
 
     await chatApi.send(data)
     // 发送成功后不需要额外操作，乐观更新已经显示了
-  } catch {
-    // 发送失败，标记最后一条消息为失败
-    Taro.showToast({ title: t('发送失败'), icon: 'none' })
+  } catch (e) {
+    // 发送失败 — V3-R2-10修复: 透出后端具体原因
+    Taro.showToast({ title: apiErrorMessage(e, '发送失败'), icon: 'none' })
     // 回退：移除乐观消息（M5修复: 用ID查找代替引用比较）
     const idx = messageList.value.findIndex(m => m.id === optimisticMsg.id)
     if (idx >= 0) {
@@ -827,6 +946,27 @@ const goOrderDetail = () => {
     padding: 0 8rpx;
   }
 
+  /* V3-R2-1: 出价入口 */
+  &__offer-btn {
+    flex-shrink: 0;
+    height: 72rpx;
+    line-height: 70rpx;
+    padding: 0 20rpx;
+    margin: 0;
+    background: rgba(255, 68, 0, 0.08);
+    color: var(--price, #FF4400);
+    font-size: 26rpx;
+    border-radius: 12rpx;
+    border: 1rpx solid var(--price, #FF4400);
+
+    &[disabled] {
+      opacity: 0.6;
+      color: #999;
+      border-color: #ddd;
+      background: #f5f5f5;
+    }
+  }
+
   &__emoji-panel {
     display: flex;
     flex-wrap: wrap;
@@ -912,6 +1052,46 @@ const goOrderDetail = () => {
   font-size: 28rpx;
   font-weight: 600;
   color: var(--price, #FF4400);
+}
+
+/* V3-R2-1: 出价卡片（文本 + 卖家"接受改价"操作） */
+.msg-offer {
+  display: flex;
+  flex-direction: column;
+  gap: 12rpx;
+
+  &__accept {
+    align-self: flex-start;
+    height: 56rpx;
+    line-height: 54rpx;
+    padding: 0 24rpx;
+    margin: 0;
+    font-size: 24rpx;
+    color: #fff;
+    background: var(--price, #FF4400);
+    border: none;
+    border-radius: var(--radius-full, 28rpx);
+  }
+}
+
+/* V3-R2-1: 出价弹窗 */
+.chat-offer-dialog {
+  position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0, 0, 0, 0.5); z-index: 999;
+  display: flex; align-items: center; justify-content: center;
+
+  &__content { width: 80%; background: #fff; border-radius: 24rpx; padding: 32rpx; box-sizing: border-box; }
+  &__title { font-size: 32rpx; font-weight: 600; text-align: center; color: #1a1a1a; margin-bottom: 20rpx; }
+  &__item { font-size: 24rpx; color: #666; text-align: center; margin-bottom: 20rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__input { width: 100%; height: 80rpx; background: #f5f5f5; border-radius: 12rpx; padding: 0 24rpx; font-size: 32rpx; color: #333; box-sizing: border-box; }
+  &__tip { margin-top: 16rpx; font-size: 22rpx; color: #999; text-align: center; }
+  &__actions { display: flex; gap: 20rpx; margin-top: 28rpx; }
+  &__btn { flex: 1; height: 76rpx; line-height: 76rpx; border-radius: 38rpx; font-size: 28rpx; border: none; padding: 0;
+    &--cancel { background: #f5f5f5; color: #666; }
+    &--confirm { background: var(--price, #FF4400); color: #fff;
+      &[disabled] { opacity: 0.6; }
+    }
+  }
 }
 
 /* 消息气泡 */

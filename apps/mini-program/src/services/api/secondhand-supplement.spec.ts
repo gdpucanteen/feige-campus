@@ -267,21 +267,21 @@ describe('Secondhand API 补充测试', () => {
   })
 
   describe('secondhandChatApi 补充方法', () => {
-    it('sendOffer 应发送出价', async () => {
-      await secondhandChatApi.sendOffer('u002', '出价50', 50, 'sh001')
+    it('sendOffer 应发送出价（V3-R2-1: content 由后端构造，客户端仅传金额/商品）', async () => {
+      await secondhandChatApi.sendOffer('u002', 50, 'sh001')
+      expect(requestMock).toHaveBeenCalledWith({
+        url: '/v1/secondhand-chat/offer',
+        method: 'POST',
+        data: { receiverId: 'u002', messageContent: '', offerPrice: 50, itemId: 'sh001' },
+      })
+    })
+
+    it('sendOffer 备注仅作占位透传', async () => {
+      await secondhandChatApi.sendOffer('u002', 50, 'sh001', '出价50')
       expect(requestMock).toHaveBeenCalledWith({
         url: '/v1/secondhand-chat/offer',
         method: 'POST',
         data: { receiverId: 'u002', messageContent: '出价50', offerPrice: 50, itemId: 'sh001' },
-      })
-    })
-
-    it('sendOffer 不传 itemId 也应正常', async () => {
-      await secondhandChatApi.sendOffer('u002', '出价50', 50)
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/secondhand-chat/offer',
-        method: 'POST',
-        data: { receiverId: 'u002', messageContent: '出价50', offerPrice: 50, itemId: undefined },
       })
     })
 

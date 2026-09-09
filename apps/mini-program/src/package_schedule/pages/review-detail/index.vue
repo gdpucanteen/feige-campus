@@ -10,6 +10,8 @@
 
     <!-- 评价列表 -->
     <view class="review-detail-page__section-title">{{ t('课程评价') }}</view>
+    <!-- V3-R2-2: 评分制式历史说明（不改数据，仅避免老评分被按 10 分制误读） -->
+    <view class="review-detail-page__scale-hint">{{ SCALE_HINT }}</view>
     <view v-if="commentList.length === 0" class="review-detail-page__empty">{{ t('暂无课程评价') }}</view>
 
     <view class="review-detail-page__comment-list">
@@ -51,6 +53,9 @@ import { ratingApi, request } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
+
+/** V3-R2-2: 评分制式历史说明（与 object-detail/reviews 同口径；i18n 缺失 key 时回退中文原文） */
+const SCALE_HINT = t('2026-09 前的部分历史评分为 5 分制，其余为 10 分制')
 
 /** 对齐后端 UserRating 实体字段（comment/likeCount/score/createTime） */
 interface CommentItem {
@@ -129,6 +134,8 @@ const goWrite = () => {
 .review-detail-page__course-name { font-size: 32rpx; font-weight: 700; color: #333; display: block; }
 .review-detail-page__course-teacher { font-size: 26rpx; color: #666; display: block; margin-top: 8rpx; }
 .review-detail-page__section-title { font-size: 30rpx; font-weight: 700; padding: 16rpx 24rpx; }
+/* V3-R2-2: 历史评分制式说明 */
+.review-detail-page__scale-hint { padding: 0 24rpx 8rpx; font-size: 20rpx; color: #999; }
 .review-detail-page__empty { text-align: center; padding: 80rpx; color: #999; font-size: 28rpx; }
 .review-detail-page__comment-list { padding: 0 16rpx; }
 .review-detail-page__comment { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }

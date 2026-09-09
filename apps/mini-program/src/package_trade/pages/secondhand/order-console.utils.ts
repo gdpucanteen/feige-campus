@@ -206,7 +206,7 @@ export type SellerAction =
   | 'approveRefund'   // 同意退款
   | 'rejectRefund'    // 拒绝退款（理由必填）
   | 'bump'            // 擦亮
-  | 'lowerPrice'      // 降价（后端端点缺失时页面兜底提示）
+  | 'lowerPrice'      // 降价（PUT /{id}/price，服务端校验金额与本人商品）
   | 'offShelf'        // 下架
   | 'reviewBuyer'     // 评价买家
   | 'resell'          // 一键转卖
@@ -251,12 +251,20 @@ export interface FlagStorage {
   setStorageSync(key: string, value: unknown): void
 }
 
-export const SHIPPED_FLAGS_KEY = 'feige:secondhand:shipped-flags'
+/**
+ * V3-R2-6修复: key 追加 userId 前缀隔离 — 原全局 key 使标记集合跨账号共享累积、无清理机制。
+ * 注: 由旧全局 key 切换到按用户 key 后，旧标记不会迁移（本地过渡方案，可接受）。
+ */
+export const shippedFlagsKey = (userId: string): string =>
+  `feige:secondhand:shipped-flags:${userId || 'anonymous'}`
 
-/** 读取已发货标记集合（脏数据/异常静默回退空集） */
-export function loadShippedFlags(storage: FlagStorage): string[] {
+/** 单账号标记数量上限，超限按 FIFO 裁剪最旧记录（防止无限累积） */
+export const MAX_SHIPPED_FLAGS = 200
+
+/** 读取当前用户的已发货标记集合（脏数据/异常静默回退空集） */
+export function loadShippedFlags(storage: FlagStorage, userId: string): string[] {
   try {
-    const raw: unknown = storage.getStorageSync(SHIPPED_FLAGS_KEY)
+    const raw: unknown = storage.getStorageSync(shippedFlagsKey(userId))
     if (Array.isArray(raw)) return raw.filter((v): v is string => typeof v === 'string')
     return []
   } catch {
@@ -264,19 +272,19 @@ export function loadShippedFlags(storage: FlagStorage): string[] {
   }
 }
 
-/** 标记订单已发货（幂等） */
-export function markShipped(orderId: string, storage: FlagStorage): void {
-  const flags = loadShippedFlags(storage)
-  if (!flags.includes(orderId)) {
-    storage.setStorageSync(SHIPPED_FLAGS_KEY, [...flags, orderId])
-  }
+/** 标记订单已发货（幂等；超 MAX_SHIPPED_FLAGS 裁剪最旧标记） */
+export function markShipped(orderId: string, storage: FlagStorage, userId: string): void {
+  const flags = loadShippedFlags(storage, userId)
+  if (flags.includes(orderId)) return
+  const next = [...flags, orderId]
+  storage.setStorageSync(shippedFlagsKey(userId), next.slice(-MAX_SHIPPED_FLAGS))
 }
 
 // ============ 降价输入校验 ============
 
 /**
  * 解析降价输入：合法金额（>0 且低于当前价）返回两位小数字符串；否则 null
- * 用于卖家"降价"操作台的前置校验（后端 PUT /{id}/price 落地前先挡一层）
+ * 用于卖家"降价"操作台的前置校验（后端 PUT /{id}/price 已落地并复核，此处提前挡一层减少无效请求）
  */
 export function parseLowerPrice(input: string, currentPrice: number | string | undefined | null): string | null {
   const trimmed = input.trim()

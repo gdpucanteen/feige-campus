@@ -15,6 +15,9 @@
       </view>
     </view>
 
+    <!-- V3-R2-2: 评分制式历史说明（列表均分按 10 分制展示，部分老评分为 5 分制） -->
+    <view class="reviews-page__scale-hint">{{ SCALE_HINT }}</view>
+
     <!-- 课程列表 -->
     <scroll-view scroll-y class="reviews-page__list" @scrolltolower="loadMore">
       <view v-if="loading && courseList.length === 0" class="reviews-page__loading">{{ t('加载中...') }}</view>
@@ -51,6 +54,9 @@ import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const auth = useAuthStore()
+
+/** V3-R2-2: 评分制式历史说明（与 object-detail/review-detail 同口径；i18n 缺失 key 时回退中文原文） */
+const SCALE_HINT = t('2026-09 前的部分历史评分为 5 分制，其余为 10 分制')
 const loading = ref(false)
 const hasMore = ref(true)
 const page = ref(1)
@@ -137,6 +143,8 @@ const goAdd = () => {
 .reviews-page__filter { display: flex; gap: 16rpx; padding: 16rpx 24rpx; background: #fff; }
 .reviews-page__filter-item { padding: 12rpx 24rpx; background: #f5f5f5; border-radius: 24rpx; font-size: 24rpx; color: #666; }
 .reviews-page__filter-item.active { background: #4f46e5; color: #fff; }
+/* V3-R2-2: 历史评分制式说明 */
+.reviews-page__scale-hint { padding: 8rpx 24rpx; font-size: 20rpx; color: #999; }
 .reviews-page__list { height: calc(100vh - 300rpx); }
 .reviews-page__loading, .reviews-page__empty { text-align: center; padding: 80rpx; color: #999; font-size: 28rpx; }
 .reviews-page__more, .reviews-page__end { text-align: center; padding: 24rpx; color: #ccc; font-size: 24rpx; }

@@ -44,6 +44,9 @@ export const ratingApi = {
     request<void>({ url: '/v1/rating/score', method: 'POST', data }),
   scoreList: (objectId: number) =>
     request<unknown[]>({ url: '/v1/rating/score/list', params: { objectId } }),
+  /** V3-R2-3: 我对某对象的已有评分（未评分返回 null）— 已评用户禁用重复提交并展示我的评分 */
+  myRating: (objectId: number) =>
+    request<{ score: number; comment?: string } | null>({ url: `/v1/rating/object/${objectId}/my` }),
   scoreLike: (ratingId: number) =>
     request<void>({ url: `/v1/rating/score/${ratingId}/like`, method: 'POST' }),
 }
