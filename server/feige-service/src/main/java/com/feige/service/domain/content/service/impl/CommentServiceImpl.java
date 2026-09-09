@@ -293,7 +293,9 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
                             .fromUserId(userId)
                             .title("你的评论收到了一个赞")
                             .content(comment.getCommentText() != null && comment.getCommentText().length() > 200 ? comment.getCommentText().substring(0, 200) : comment.getCommentText())
-                            .bizId(commentId)
+                            // P0-4: relateId 统一存内容ID（与帖子点赞一致），
+                            // 客户端"赞通知→帖子详情"直达才可靠；评论ID无详情页可跳
+                            .bizId(comment.getContentId())
                             .build());
                 }
             } catch (Exception e) {

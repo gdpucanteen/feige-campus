@@ -1,6 +1,16 @@
 <template>
   <view class="ai-page">
     <CustomNavBar :title="t('AI助手')" show-back />
+
+    <!-- 会话工具条: 当前标题 + 新对话/历史入口（P0-2 会话持久化） -->
+    <view class="ai-session-bar">
+      <text class="ai-session-bar__title">{{ sessionTitle || t('新对话') }}</text>
+      <view class="ai-session-bar__actions">
+        <button class="ai-session-bar__btn" size="mini" @tap="onNewSession">{{ t('新对话') }}</button>
+        <button class="ai-session-bar__btn ai-session-bar__btn--ghost" size="mini" @tap="openSessions">{{ t('历史') }}</button>
+      </view>
+    </view>
+
     <scroll-view scroll-y class="ai-msgs" :scroll-top="scrollTop">
       <view v-for="(msg, i) in messages" :key="i" :class="['ai-msg', msg.role === 'user' ? 'ai-msg--user' : 'ai-msg--bot']">
         <text>{{ msg.content }}</text>
@@ -10,16 +20,43 @@
     <view v-if="aiLabel" class="ai-ai-label">{{ aiLabel }}</view>
     <view class="ai-input">
       <input v-model="input" class="ai-input__field" :placeholder="t('问点什么...')" @confirm="send" />
-      <button class="ai-input__btn" @tap="send">{{ t('发送') }}</button>
+      <button class="ai-input__btn" :disabled="thinking" @tap="send">{{ t('发送') }}</button>
+    </view>
+
+    <!-- 历史会话抽屉: 列表 + 切换 + 删除 + 新建 -->
+    <view v-if="showSessions" class="ai-drawer-mask" @tap="showSessions = false">
+      <view class="ai-drawer" @tap.stop>
+        <view class="ai-drawer__head">
+          <text class="ai-drawer__title">{{ t('历史会话') }}</text>
+          <button class="ai-session-bar__btn" size="mini" @tap="onNewSession">{{ t('+ 新对话') }}</button>
+        </view>
+        <scroll-view scroll-y class="ai-drawer__list">
+          <view v-if="sessionsLoading" class="ai-drawer__empty"><text>{{ t('加载中...') }}</text></view>
+          <view v-else-if="sessions.length === 0" class="ai-drawer__empty"><text>{{ t('暂无历史会话') }}</text></view>
+          <view
+            v-for="s in sessions"
+            :key="s.id"
+            :class="['ai-drawer__item', s.id === sessionId ? 'ai-drawer__item--active' : '']"
+            @tap="onSelectSession(s)"
+          >
+            <view class="ai-drawer__item-main">
+              <text class="ai-drawer__item-title">{{ s.title || t('新对话') }}</text>
+              <text class="ai-drawer__item-time">{{ fmtTime(s.updateTime || s.createTime) }}</text>
+            </view>
+            <text class="ai-drawer__item-del" @tap.stop="onDeleteSession(s)">{{ t('删除') }}</text>
+          </view>
+        </scroll-view>
+      </view>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { ref, nextTick, onUnmounted } from 'vue'
+import { ref, nextTick, onMounted, onUnmounted } from 'vue'
 import Taro from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { aiApi } from '@/services/api'
+// 按需直接引入（barrel 未导出 aiChatApi，见 index.ts 头注释的按需引入建议）
+import { aiChatApi, type AIChatSessionItem } from '@/services/api/ai'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
@@ -31,6 +68,138 @@ const input = ref('')
 const thinking = ref(false)
 const scrollTop = ref(0)
 const aiLabel = ref('')
+
+// ============ 会话持久化状态（P0-2） ============
+const sessionId = ref('')
+const sessionTitle = ref('')
+const sessions = ref<AIChatSessionItem[]>([])
+const showSessions = ref(false)
+const sessionsLoading = ref(false)
+
+const WELCOME = () => t('你好！我是肥哥校园AI助手，有什么可以帮你的？')
+const resetToWelcome = () => {
+  messages.value = [{ role: 'bot', content: WELCOME() }]
+}
+
+/** 进入页面: 默认拉最近会话恢复；无会话/失败时降级为无会话模式（发送时懒创建/不持久化） */
+onMounted(() => {
+  if (!auth.isAuthenticated) return
+  initSession()
+})
+
+const initSession = async () => {
+  try {
+    const res = await aiChatApi.listSessions(1, 20)
+    sessions.value = res?.records || []
+    if (sessions.value.length > 0) {
+      await loadSession(sessions.value[0])
+    } else {
+      await onNewSession(true)
+    }
+  } catch {
+    // 会话服务不可用时降级: 不阻塞聊天（发送时 sessionId 为空走旧无会话链路）
+  }
+}
+
+/** 加载旧会话消息（区分 user/assistant 气泡渲染） */
+const loadSession = async (s: AIChatSessionItem) => {
+  sessionId.value = s.id
+  sessionTitle.value = s.title || t('新对话')
+  try {
+    const list = await aiChatApi.listMessages(s.id)
+    const history = (list || []).map((m) => ({
+      role: m.role === 'user' ? 'user' : 'bot',
+      content: m.content,
+    }))
+    messages.value = history.length > 0 ? history : [{ role: 'bot', content: WELCOME() }]
+    scrollToBottom()
+  } catch {
+    messages.value = [{ role: 'bot', content: WELCOME() }]
+  }
+}
+
+const onNewSession = async (silent = false) => {
+  try {
+    const created = await aiChatApi.createSession()
+    if (created?.id) {
+      sessions.value = [created, ...sessions.value.filter((x) => x.id !== created.id)]
+      sessionId.value = created.id
+      sessionTitle.value = created.title || t('新对话')
+      resetToWelcome()
+    }
+  } catch {
+    if (!silent) Taro.showToast({ title: t('创建会话失败'), icon: 'none' })
+  } finally {
+    showSessions.value = false
+  }
+}
+
+const openSessions = async () => {
+  showSessions.value = true
+  sessionsLoading.value = true
+  try {
+    const res = await aiChatApi.listSessions(1, 20)
+    sessions.value = res?.records || []
+  } catch {
+    sessions.value = []
+  } finally {
+    sessionsLoading.value = false
+  }
+}
+
+const onSelectSession = async (s: AIChatSessionItem) => {
+  if (s.id === sessionId.value) {
+    showSessions.value = false
+    return
+  }
+  await loadSession(s)
+  showSessions.value = false
+}
+
+const onDeleteSession = (s: AIChatSessionItem) => {
+  Taro.showModal({
+    title: t('删除会话'),
+    content: t('确定删除该会话吗？删除后不可恢复'),
+    success: async (res) => {
+      if (!res.confirm) return
+      try {
+        await aiChatApi.deleteSession(s.id)
+        sessions.value = sessions.value.filter((x) => x.id !== s.id)
+        if (s.id === sessionId.value) {
+          // 删除的是当前会话: 优先切到最近一个，否则静默新建
+          if (sessions.value.length > 0) {
+            await loadSession(sessions.value[0])
+          } else {
+            await onNewSession(true)
+          }
+        }
+        Taro.showToast({ title: t('已删除'), icon: 'success' })
+      } catch {
+        Taro.showToast({ title: t('删除失败'), icon: 'none' })
+      }
+    },
+  })
+}
+
+/** 确保存在可用的 sessionId（无则懒创建），失败返回空串（降级无会话聊天） */
+const ensureSession = async (): Promise<string> => {
+  if (sessionId.value) return sessionId.value
+  try {
+    const created = await aiChatApi.createSession()
+    if (created?.id) {
+      sessions.value = [created, ...sessions.value]
+      sessionId.value = created.id
+      sessionTitle.value = created.title || t('新对话')
+      return created.id
+    }
+  } catch { /* 降级为无会话聊天 */ }
+  return ''
+}
+
+const fmtTime = (time?: string) => {
+  if (!time) return ''
+  return time.replace('T', ' ').slice(5, 16)
+}
 
 // BUG-28修复: scroll-top 值不变时 Vue 不会触发 scroll-view 更新（原实现两次固定赋 99999，
 // 仅第一条消息会滚动）。改为单调递增的 bucket，保证每次赋值都与上次不同。
@@ -114,9 +283,11 @@ const send = async () => {
   thinking.value = true
   scrollToBottom()
 
-  // BUG-3修复: 改用真正的 AI 聊天 SSE 接口 /v1/ai/chat/stream（aiApi.chatStreamUrl）。
-  // 原实现误把 /v1/ai/search（帖子语义搜索）当聊天接口用——其返回 {contents,total,...}
-  // 没有 answer/content/message 字段，机器人永远只回复兜底文案，且每次白扣 1 积分。
+  // P0-2: 发送时携带 sessionId（无则懒创建；创建失败降级为无会话聊天）
+  const sid = await ensureSession()
+
+  // BUG-3修复: 改用真正的 AI 聊天 SSE 接口 /v1/ai/chat/stream（aiChatApi.chatStreamUrl）。
+  // P0-1: 后端按 sessionId 读最近10条历史组装多轮上下文，流式完成后异步落库。
   const replyIndex = messages.value.length
   messages.value.push({ role: 'bot', content: '' })
   let got = ''
@@ -175,7 +346,7 @@ const send = async () => {
       // 微信小程序端保持 enableChunked + onChunkReceived 能力。
       const controller = new AbortController()
       streamTask = { abort: () => controller.abort() }
-      const res = await fetch(aiApi.chatStreamUrl(text), {
+      const res = await fetch(aiChatApi.chatStreamUrl(text, sid || undefined), {
         method: 'GET',
         headers: header,
         signal: controller.signal,
@@ -195,7 +366,7 @@ const send = async () => {
       }
     } else {
       const task = Taro.request<string>({
-        url: aiApi.chatStreamUrl(text),
+        url: aiChatApi.chatStreamUrl(text, sid || undefined),
         method: 'GET',
         enableChunked: true,
         timeout: 65000,
@@ -256,6 +427,11 @@ const send = async () => {
 
 <style lang="scss">
 .ai-page { height: 100vh; display: flex; flex-direction: column; background: #f5f5f5; }
+.ai-session-bar { display: flex; align-items: center; justify-content: space-between; padding: 12rpx 24rpx; background: #fff; border-bottom: 1rpx solid #f0f0f0; }
+.ai-session-bar__title { flex: 1; font-size: 26rpx; color: #333; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-session-bar__actions { display: flex; align-items: center; margin-left: 16rpx; }
+.ai-session-bar__btn { margin: 0 0 0 12rpx; background: #4f46e5; color: #fff; border-radius: 28rpx; padding: 0 24rpx; font-size: 22rpx; line-height: 52rpx; height: 52rpx; border: none; }
+.ai-session-bar__btn--ghost { background: #fff; color: #4f46e5; border: 1rpx solid #4f46e5; }
 .ai-msgs { flex: 1; padding: 24rpx; }
 .ai-msg { max-width: 80%; padding: 20rpx 24rpx; border-radius: 16rpx; margin-bottom: 16rpx; font-size: 28rpx; }
 .ai-msg--user { background: #4f46e5; color: #fff; margin-left: auto; }
@@ -264,4 +440,18 @@ const send = async () => {
 .ai-input { display: flex; padding: 16rpx; background: #fff; border-top: 1rpx solid #f0f0f0; }
 .ai-input__field { flex: 1; height: 72rpx; background: #f5f5f5; border-radius: 36rpx; padding: 0 24rpx; font-size: 28rpx; }
 .ai-input__btn { margin-left: 16rpx; background: #4f46e5; color: #fff; border-radius: 36rpx; padding: 0 32rpx; font-size: 28rpx; border: none; }
+
+// 历史会话抽屉
+.ai-drawer-mask { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.4); z-index: 100; display: flex; align-items: flex-start; justify-content: flex-start; }
+.ai-drawer { width: 78%; max-width: 640rpx; height: 100%; background: #fff; padding: 24rpx; box-sizing: border-box; display: flex; flex-direction: column; }
+.ai-drawer__head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 16rpx; border-bottom: 1rpx solid #f0f0f0; }
+.ai-drawer__title { font-size: 30rpx; font-weight: 600; color: #333; }
+.ai-drawer__list { flex: 1; }
+.ai-drawer__empty { padding: 60rpx 0; text-align: center; color: #999; font-size: 26rpx; }
+.ai-drawer__item { display: flex; align-items: center; justify-content: space-between; padding: 20rpx 16rpx; border-radius: 12rpx; border-bottom: 1rpx solid #f5f5f5; }
+.ai-drawer__item--active { background: #eef2ff; }
+.ai-drawer__item-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ai-drawer__item-title { font-size: 26rpx; color: #333; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-drawer__item-time { margin-top: 4rpx; font-size: 20rpx; color: #999; }
+.ai-drawer__item-del { margin-left: 16rpx; font-size: 22rpx; color: #ef4444; padding: 8rpx 12rpx; }
 </style>

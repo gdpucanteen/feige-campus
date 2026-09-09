@@ -372,6 +372,53 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
     }
 
     /**
+     * P0-3 跨校广场: 浏览目标学校的公开帖子。
+     * 与 getHomeContents 的差异:
+     *  1. schoolId 由调用方（Controller）解析：requestType=cross 时允许客户端指定目标学校，
+     *     JWT schoolId 仅作为未传参时的默认值；
+     *  2. 只返回完全公开内容（visibleRange=0）——即使浏览者就是帖主本人，
+     *     跨校/他校语境下也不放行"仅自己可见"帖子，防止私密内容越权泄露；
+     *  3. 拉黑过滤保留（浏览者不应看到自己拉黑的人）；
+     *  4. schoolId<=0 时返回空页（防呆：未登录且未指定学校时不能全库遍历）。
+     */
+    @Override
+    public Page<Content> getCrossContents(int page, int pageSize, int schoolId,
+                                          String plateId, int contentType, String userId) {
+        if (schoolId <= 0) {
+            return new Page<>(page, pageSize, 0);
+        }
+        String viewerId = resolveViewerId(userId);
+        LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(Content::getContentState, ContentState.NORMAL.getCode())
+               .eq(Content::getSchoolId, schoolId)
+               // 跨校只看完全公开内容
+               .eq(Content::getVisibleRange, 0);
+        if (StringUtils.hasText(viewerId)) {
+            List<String> blockedUserIds = getBlockedUserIds(viewerId);
+            if (!blockedUserIds.isEmpty()) {
+                wrapper.notIn(Content::getUserId, blockedUserIds);
+            }
+        }
+        if (StringUtils.hasText(plateId)) {
+            wrapper.eq(Content::getPlateId, plateId);
+        }
+        if (contentType >= 0) {
+            wrapper.eq(Content::getContentType, contentType);
+        }
+        wrapper.orderByDesc(Content::getCreateTime);
+        Page<Content> result = page(new Page<>(page, pageSize), wrapper);
+        // P2-14: 匿名/树洞模式 — 隐藏匿名帖作者身份
+        if (result.getRecords() != null) {
+            for (Content c : result.getRecords()) {
+                if (c.getContentType() == 2) {
+                    c.setUserId("anonymous");
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
      * P1-9: 正文@提及解析 — 匹配 @昵称（2-20个中英文字符），查到用户则发 MENTION 通知
      * 与评论区 parseMentionsAndNotify 保持同一规则
      */

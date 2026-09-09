@@ -53,6 +53,9 @@ class AIControllerTest {
     private EsSearchService esSearchService;
 
     @Mock
+    private com.feige.service.domain.ai.service.AIChatSessionService aiChatSessionService;
+
+    @Mock
     private HttpServletRequest request;
 
     private void setAdminContext() {
@@ -219,9 +222,9 @@ class AIControllerTest {
     void testAiChatStream_success() {
         when(request.getAttribute("userId")).thenReturn("user001");
         doReturn(true).when(aiTokenService).consumeToken("user001", 2);
-        doNothing().when(cozeService).chatStream(any(), any(), any());
+        doNothing().when(cozeService).chatStream(any(), any(), any(), any());
 
-        SseEmitter emitter = aiController.aiChatStream("你好", request);
+        SseEmitter emitter = aiController.aiChatStream("你好", null, request);
 
         assertNotNull(emitter);
         verify(aiTokenService).consumeToken("user001", 2);
@@ -232,7 +235,7 @@ class AIControllerTest {
     void testAiChatStream_emptyMessage_throwsException() {
         when(request.getAttribute("userId")).thenReturn("user001");
 
-        assertThrows(BusinessException.class, () -> aiController.aiChatStream("  ", request));
+        assertThrows(BusinessException.class, () -> aiController.aiChatStream("  ", null, request));
     }
 
     @Test
@@ -241,7 +244,7 @@ class AIControllerTest {
         when(request.getAttribute("userId")).thenReturn("user001");
         String longMessage = "a".repeat(2001);
 
-        assertThrows(BusinessException.class, () -> aiController.aiChatStream(longMessage, request));
+        assertThrows(BusinessException.class, () -> aiController.aiChatStream(longMessage, null, request));
     }
 
     @Test
@@ -268,7 +271,7 @@ class AIControllerTest {
     void testAiChatStream_userIdNull_throwsException() {
         when(request.getAttribute("userId")).thenReturn(null);
 
-        assertThrows(BusinessException.class, () -> aiController.aiChatStream("hello", request));
+        assertThrows(BusinessException.class, () -> aiController.aiChatStream("hello", null, request));
     }
 
     @Test
@@ -311,7 +314,7 @@ class AIControllerTest {
     @DisplayName("参数校验 - AI聊天message为null抛出异常")
     void testAiChatStream_nullMessage_throwsException() {
         when(request.getAttribute("userId")).thenReturn("user001");
-        assertThrows(BusinessException.class, () -> aiController.aiChatStream(null, request));
+        assertThrows(BusinessException.class, () -> aiController.aiChatStream(null, null, request));
     }
 
     @Test
@@ -329,7 +332,7 @@ class AIControllerTest {
                      })) {
             // 由于 cozeService.chatStream 不会被调用（emitter.send 失败后直接 return），
             // 但 executor.execute 不会执行，所以不需要 mock cozeService
-            SseEmitter emitter = aiController.aiChatStream("你好", request);
+            SseEmitter emitter = aiController.aiChatStream("你好", null, request);
             assertNotNull(emitter);
             // 验证 send 被调用过（触发了 IOException）
             // 验证 emitter.complete 被调用

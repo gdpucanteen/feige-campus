@@ -20,7 +20,8 @@
           <text class="review-detail-page__comment-time">{{ comment.createTime }}</text>
         </view>
         <view v-if="comment.comment" class="review-detail-page__comment-text">{{ comment.comment }}</view>
-        <view v-if="comment.score != null" class="review-detail-page__comment-score">{{ t('评分') }}：{{ comment.score }}</view>
+        <!-- P0-5: 统一 10 分制展示（后端 score 校验 0-10），标明量纲避免与 5 星制混淆 -->
+        <view v-if="comment.score != null" class="review-detail-page__comment-score">{{ t('评分') }}：{{ comment.score }} / 10</view>
         <!-- 点赞/点踩 -->
         <view class="review-detail-page__comment-actions">
           <view class="review-detail-page__action" @tap="toggleLike(comment, 1)">

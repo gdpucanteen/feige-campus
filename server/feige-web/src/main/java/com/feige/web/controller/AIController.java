@@ -3,11 +3,13 @@ package com.feige.web.controller;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.ErrorCode;
+import com.feige.service.domain.ai.service.AIChatSessionService;
 import com.feige.service.domain.ai.service.AITokenService;
 import com.feige.service.domain.ai.service.CozeService;
 import com.feige.service.domain.ai.service.EsSearchService;
 import com.feige.service.domain.content.entity.Content;
 import com.feige.service.domain.content.service.ContentService;
+import com.feige.web.dto.AIChatSessionCreateDTO;
 import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -47,6 +49,8 @@ public class AIController {
     private final CozeService cozeService;
     // BUG-P1-5: 注入EsSearchService用于ES语义搜索
     private final EsSearchService esSearchService;
+    // P0-2: AI会话持久化（会话CRUD/归属校验/异步落库）
+    private final AIChatSessionService aiChatSessionService;
 
     // 安全修复: 使用有界线程池替代newCachedThreadPool，防止OOM
     // PERF-002修复: 队列容量从100增至500, 避免高并发时SSE请求被拒绝
@@ -187,11 +191,12 @@ public class AIController {
         return CommonResult.ok(response);
     }
 
-    @Operation(summary = "AI聊天(SSE流式)")
+    @Operation(summary = "AI聊天(SSE流式, 可选sessionId启用多轮上下文+会话持久化)")
     @GetMapping(value = "/chat/stream", produces = "text/event-stream")
     @RateLimit(key = "user", limit = 10, window = 60, name = "ai-chat")
     public SseEmitter aiChatStream(
             @RequestParam String message,
+            @RequestParam(value = "sessionId", required = false) String sessionId,
             HttpServletRequest request) {
         // 安全修复: userId从JWT获取
         String userId = (String) request.getAttribute("userId");
@@ -205,8 +210,13 @@ public class AIController {
         if (message.length() > 2000) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "消息内容不能超过2000字符");
         }
+        // P0-2: 会话归属校验必须在扣积分之前（404/403 时用户不应被扣费）
+        boolean hasSession = sessionId != null && !sessionId.isBlank();
+        if (hasSession) {
+            aiChatSessionService.getOwnedSession(sessionId, userId);
+        }
 
-        // 消耗2积分
+        // 消耗2积分（积分扣减仍按次，与多轮上下文无关）
         aiTokenService.consumeToken(userId, 2);
 
         SseEmitter emitter = new SseEmitter(60_000L);
@@ -222,10 +232,62 @@ public class AIController {
         }
 
         executor.execute(() -> {
-            cozeService.chatStream(message, userId, emitter);
+            cozeService.chatStream(message, userId, hasSession ? sessionId : null, emitter);
         });
 
         return emitter;
+    }
+
+    // ==================== P0-2: AI 会话持久化 ====================
+
+    @Operation(summary = "AI会话列表(分页, 按最近活跃倒序, 仅本人)")
+    @GetMapping("/chat/sessions")
+    @RateLimit(key = "user", limit = RateLimit.RELAXED_LIMIT, window = RateLimit.RELAXED_WINDOW, name = "ai-chat-sessions")
+    public CommonResult<?> listChatSessions(
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "20") int pageSize,
+            HttpServletRequest request) {
+        String userId = requireUserId(request);
+        return CommonResult.ok(aiChatSessionService.pageSessions(userId, page, pageSize));
+    }
+
+    @Operation(summary = "新建AI会话(title可选, 默认'新对话')")
+    @PostMapping("/chat/sessions")
+    @RateLimit(key = "user", limit = RateLimit.MODERATE_LIMIT, window = RateLimit.MODERATE_WINDOW, name = "ai-chat-session-create")
+    public CommonResult<?> createChatSession(
+            @RequestBody(required = false) AIChatSessionCreateDTO body,
+            HttpServletRequest request) {
+        String userId = requireUserId(request);
+        // SEC-AI-01同款: schoolId从JWT获取，不接受客户端传入
+        int schoolId = RequestAttributes.schoolIdOrZero(request.getAttribute("schoolId"));
+        String title = body == null ? null : body.getTitle();
+        return CommonResult.ok(aiChatSessionService.createSession(userId, schoolId, title));
+    }
+
+    @Operation(summary = "AI会话消息列表(时间正序, 仅本人)")
+    @GetMapping("/chat/sessions/{id}/messages")
+    @RateLimit(key = "user", limit = RateLimit.RELAXED_LIMIT, window = RateLimit.RELAXED_WINDOW, name = "ai-chat-messages")
+    public CommonResult<?> listChatMessages(@PathVariable("id") String id, HttpServletRequest request) {
+        String userId = requireUserId(request);
+        return CommonResult.ok(aiChatSessionService.listMessages(id, userId));
+    }
+
+    @Operation(summary = "删除AI会话(软删, 仅本人)")
+    @DeleteMapping("/chat/sessions/{id}")
+    @RateLimit(key = "user", limit = RateLimit.MODERATE_LIMIT, window = RateLimit.MODERATE_WINDOW, name = "ai-chat-session-delete")
+    public CommonResult<?> deleteChatSession(@PathVariable("id") String id, HttpServletRequest request) {
+        String userId = requireUserId(request);
+        aiChatSessionService.deleteSession(id, userId);
+        return CommonResult.ok(Map.of("deleted", true));
+    }
+
+    /** userId 从 JWT 获取（所有会话接口共用），缺失即 401 */
+    private String requireUserId(HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        return userId;
     }
 
     @Operation(summary = "AI Agent (WebSocket端点说明)")

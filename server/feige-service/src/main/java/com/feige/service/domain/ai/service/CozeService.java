@@ -3,20 +3,39 @@ package com.feige.service.domain.ai.service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
-
 /**
  * Coze AI对话Service接口
  */
 public interface CozeService {
 
     /**
-     * 发送消息到Coze API，以SSE流式返回响应
+     * 发送消息到Coze API，以SSE流式返回响应（无会话形态）
      *
      * @param message 用户消息
      * @param userId  用户ID
      * @return SseEmitter
      */
-    void chatStream(String message, String userId, SseEmitter emitter);
+    default void chatStream(String message, String userId, SseEmitter emitter) {
+        chatStream(message, userId, null, emitter);
+    }
+
+    /**
+     * 发送消息到Coze API，以SSE流式返回响应（P0-1 多轮上下文 + P0-2 会话持久化）
+     * <p>
+     * 多轮上下文选型: 不透传 Coze conversation_id（Coze 侧历史有保留期，且与本地
+     * 会话删除/恢复语义难对齐），改为读取本地消息表最近
+     * {@link AIChatSessionService#HISTORY_CONTEXT_MESSAGES} 条组装
+     * additional_messages 上下文，本地库为唯一事实源。
+     * 积分扣减仍按次（由 AIController 在进入本方法前完成，本方法不变）。
+     * <p>
+     * 流式完成后异步落库 user/assistant 两条消息（失败不影响响应）。
+     *
+     * @param message   用户消息
+     * @param userId    用户ID
+     * @param sessionId 会话ID（可空=不落库不带历史；非空时读取最近历史并在完成后落库）
+     * @param emitter   SSE 输出
+     */
+    void chatStream(String message, String userId, String sessionId, SseEmitter emitter);
 
     /**
      * BUG-P1-5: 语义搜索关键词扩展 — 将用户输入的关键词发送给Coze API，

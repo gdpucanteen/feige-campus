@@ -101,11 +101,22 @@ public class ContentController {
             @RequestParam(defaultValue = "") String requestType,
             @RequestParam(defaultValue = "-1") int contentType,
             @RequestParam(required = false) String userId,
+            @RequestParam(required = false) Integer targetSchoolId,
             HttpServletRequest request
     ) {
         // DATA-002/PERF-005: schoolId 从 JWT 获取，移除客户端参数
         Object jwtSchoolId = request.getAttribute("schoolId");
         int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
+
+        // P0-3: 跨校广场 — 登录用户可浏览指定学校的公开内容。
+        // 仅 requestType=cross 时接受客户端 targetSchoolId（目标学校）；其余场景维持 JWT 锁定，防止越权。
+        if ("cross".equals(requestType)) {
+            int resolvedTargetSchoolId = (targetSchoolId != null && targetSchoolId > 0)
+                    ? targetSchoolId : RequestAttributes.schoolIdOrZero(jwtSchoolId);
+            String crossUserId = (String) request.getAttribute("userId");
+            var crossPage = contentService.getCrossContents(page, pageSize, resolvedTargetSchoolId, plateId, contentType, crossUserId);
+            return CommonResult.ok(PageResult.from(crossPage));
+        }
 
         // P1-7: 关注流需要从 JWT 获取 userId
         String jwtUserId = (String) request.getAttribute("userId");

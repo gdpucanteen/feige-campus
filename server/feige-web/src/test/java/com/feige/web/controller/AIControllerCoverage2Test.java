@@ -29,6 +29,7 @@ class AIControllerCoverage2Test {
     @Mock private ContentService contentService;
     @Mock private CozeService cozeService;
     @Mock private EsSearchService esSearchService;
+    @Mock private com.feige.service.domain.ai.service.AIChatSessionService aiChatSessionService;
     @Mock private HttpServletRequest request;
 
     private AIController controller;
@@ -36,7 +37,7 @@ class AIControllerCoverage2Test {
     @BeforeEach
     void setUp() {
         MockitoAnnotations.openMocks(this);
-        controller = new AIController(aiTokenService, contentService, cozeService, esSearchService);
+        controller = new AIController(aiTokenService, contentService, cozeService, esSearchService, aiChatSessionService);
         when(request.getAttribute("userId")).thenReturn("u1");
         when(request.getAttribute("schoolId")).thenReturn(1);
     }

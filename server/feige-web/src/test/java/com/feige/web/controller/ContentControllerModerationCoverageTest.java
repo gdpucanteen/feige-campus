@@ -71,7 +71,7 @@ class ContentControllerModerationCoverageTest {
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         String json = "{\"list\":[],\"total\":0,\"page\":1,\"pageSize\":10,\"hasMore\":false}";
         when(valueOperations.get(anyString())).thenReturn(json);
-        assertNotNull(controller.getHomeContents(1, 10, "", "hot", -1, null, request).getData());
+        assertNotNull(controller.getHomeContents(1, 10, "", "hot", -1, null, null, request).getData());
         verify(contentService, never()).getHomeContents(anyInt(), anyInt(), anyInt(), anyString(), anyString(), anyInt(), any());
 
         when(contentService.getTopContents(7, "p1")).thenReturn(List.of(new Content()));

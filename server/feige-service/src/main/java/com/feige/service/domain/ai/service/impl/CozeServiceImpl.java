@@ -2,6 +2,9 @@ package com.feige.service.domain.ai.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.feige.common.exception.BusinessException;
+import com.feige.service.domain.ai.entity.AIChatMessage;
+import com.feige.service.domain.ai.service.AIChatSessionService;
 import com.feige.service.domain.ai.service.AITokenService;
 import com.feige.service.domain.ai.service.CozeService;
 import lombok.extern.slf4j.Slf4j;
@@ -52,6 +55,10 @@ public class CozeServiceImpl implements CozeService {
     // BUG-4 修复: 退还积分用。金额必须与 AIController.aiChatStream 中的扣费金额(2)保持一致
     private static final int CHAT_CONSUME_AMOUNT = 2;
 
+    // P0-2: 流式完成后异步落库会话消息（失败不影响聊天响应）
+    @Autowired
+    private AIChatSessionService aiChatSessionService;
+
     @Autowired
     private AITokenService aiTokenService;
 
@@ -62,7 +69,7 @@ public class CozeServiceImpl implements CozeService {
     }
 
     @Override
-    public void chatStream(String message, String userId, SseEmitter emitter) {
+    public void chatStream(String message, String userId, String sessionId, SseEmitter emitter) {
         // SVC-AI-03修复: 防御性校验 userId 是否有效
         if (userId == null || userId.isEmpty()) {
             sendFallbackResponse(emitter, "用户身份验证失败，请重新登录");
@@ -98,21 +105,51 @@ public class CozeServiceImpl implements CozeService {
             return;
         }
 
+        // P0-1 多轮上下文: 读取本地会话最近 N 条历史消息组装上下文。
+        // 归属校验失败（越权/会话已删）直接拒绝并退费; 其他读取异常降级为无历史（不阻断聊天）。
+        List<Map<String, Object>> contextMessages = new java.util.ArrayList<>();
+        if (sessionId != null && !sessionId.isBlank()) {
+            try {
+                List<AIChatMessage> history = aiChatSessionService.getRecentMessages(
+                        sessionId, userId, AIChatSessionService.HISTORY_CONTEXT_MESSAGES);
+                for (AIChatMessage msg : history) {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("role", msg.getRole());
+                    m.put("content", msg.getContent());
+                    m.put("content_type", "text");
+                    contextMessages.add(m);
+                }
+            } catch (BusinessException e) {
+                // 越权访问他人会话/会话不存在: 拒绝服务并退费
+                log.warn("AI会话历史读取被拒绝: userId={}, sessionId={}, code={}", userId, sessionId, e.getCode());
+                refundChatFee(userId);
+                sendFallbackResponse(emitter, "会话不存在或无权访问");
+                return;
+            } catch (Exception e) {
+                log.warn("AI会话历史读取失败，降级为无历史: sessionId={}, err={}", sessionId, e.getMessage());
+            }
+        }
+
         // BUG-4 修复: 记录是否已向用户转发过任何AI内容，用于异常时判断是否退费
         boolean contentDelivered = false;
+        // P0-2: 累积完整回复与当轮token数，流式完成后异步落库
+        StringBuilder answerBuilder = new StringBuilder();
+        int[] usageTokens = {0};
         try {
             // 1. 构建Coze对话请求
             Map<String, Object> messageObj = new LinkedHashMap<>();
             messageObj.put("role", "user");
             messageObj.put("content", message);
             messageObj.put("content_type", "text");
+            // 历史在前，当前消息在最后（Coze v3 additional_messages 按时序解释）
+            contextMessages.add(messageObj);
 
             Map<String, Object> requestBody = new LinkedHashMap<>();
             requestBody.put("bot_id", botId);
             requestBody.put("user_id", userId);
             requestBody.put("stream", true);
             requestBody.put("auto_save_history", true);
-            requestBody.put("additional_messages", List.of(messageObj));
+            requestBody.put("additional_messages", contextMessages);
 
             String json = objectMapper.writeValueAsString(requestBody);
 
@@ -160,8 +197,12 @@ public class CozeServiceImpl implements CozeService {
                                     String delta = node.path("content").asText("");
                                     if (!delta.isEmpty()) {
                                         emitter.send(SseEmitter.event().data(delta));
+                                        answerBuilder.append(delta);
                                         contentDelivered = true;
                                     }
+                                } else if ("conversation.chat.completed".equals(currentEvent)) {
+                                    // P0-2: 当轮 token 用量（缺失时按0落库）
+                                    usageTokens[0] = node.path("usage").path("token_count").asInt(0);
                                 }
                             } catch (Exception e) {
                                 // 忽略解析错误的行
@@ -172,7 +213,16 @@ public class CozeServiceImpl implements CozeService {
             }
 
             emitter.complete();
-            log.info("Coze对话完成: userId={}", userId);
+            log.info("Coze对话完成: userId={}, sessionId={}, answerLength={}, tokens={}",
+                    userId, sessionId, answerBuilder.length(), usageTokens[0]);
+
+            // P0-2: 会话持久化 — 异步落库 user/assistant 两条消息 + 标题生成 + 截断。
+            // 仅在 Coze 真正完成服务后落库（降级/异常分支不产生假历史）;
+            // 落库失败仅记日志，不影响已完成的聊天响应。
+            if (sessionId != null && !sessionId.isBlank()) {
+                aiChatSessionService.recordExchangeAsync(
+                        sessionId, userId, message, answerBuilder.toString(), usageTokens[0]);
+            }
 
         } catch (Exception e) {
             log.error("Coze对话异常: userId={}, err={}", userId, e.getMessage(), e);

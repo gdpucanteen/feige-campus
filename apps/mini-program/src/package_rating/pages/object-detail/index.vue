@@ -10,7 +10,7 @@
       <view class="rating-detail-page__info">
         <text class="rating-detail-page__name">{{ obj.objectName }}</text>
         <view class="rating-detail-page__score-bar">
-          <text class="rating-detail-page__avg">⭐ {{ obj.averageScore != null ? Number(obj.averageScore).toFixed(1) : t('暂无') }}</text>
+          <text class="rating-detail-page__avg">⭐ {{ obj.averageScore != null ? Number(obj.averageScore).toFixed(1) + ' / 10' : t('暂无') }}</text>
           <text class="rating-detail-page__count">{{ obj.ratingCount || 0 }} 人评分</text>
         </view>
       </view>
@@ -19,11 +19,14 @@
     <!-- 评分操作 -->
     <view class="rating-detail-page__rate-section">
       <text class="rating-detail-page__rate-label">{{ t('我来评分') }}</text>
-      <view class="rating-detail-page__stars">
-        <text v-for="s in 5" :key="s" class="rating-detail-page__star"
-          :class="{ 'rating-detail-page__star--active': myScore >= s }"
-          @tap="setScore(s)">★</text>
-      </view>
+      <!-- P0-5: 统一 10 分制 — 后端 rate() 校验 score 0-10 且 averageScore=AVG(score)，
+           原 5 星制（提交 1-5 系统性拉低均值）已删除，picker 对齐 review-add -->
+      <picker mode="selector" :range="scoreOptions" :value="myScore > 0 ? myScore - 1 : 0"
+        @change="(e: PickerEvent) => myScore = scoreOptions[Number(e.detail.value)]">
+        <view class="rating-detail-page__picker-value">
+          {{ myScore > 0 ? `${myScore} / 10` : t('请选择总分（1-10分）') }}
+        </view>
+      </picker>
       <textarea class="rating-detail-page__textarea" :placeholder="t('写下你的评价...')" :value="myComment"
         maxlength="200" @input="(e: any) => myComment = e.detail.value" />
       <button class="rating-detail-page__submit-btn" :disabled="submitting" @tap="submitScore">
@@ -37,7 +40,8 @@
       <view v-for="item in scoreList" :key="item.id" class="rating-detail-page__comment">
         <view class="rating-detail-page__comment-header">
           <text class="rating-detail-page__comment-user">{{ item.nickname || t('匿名用户') }}</text>
-          <text class="rating-detail-page__comment-score">{{ '★'.repeat(item.score) }}</text>
+          <!-- P0-5: 10 分制数字展示（原 '★'.repeat(score) 在 score>5 时渲染异常） -->
+          <text class="rating-detail-page__comment-score">{{ item.score }} / 10</text>
         </view>
         <text class="rating-detail-page__comment-text">{{ item.comment || t('该用户未填写评价') }}</text>
         <view class="rating-detail-page__comment-footer">
@@ -92,6 +96,10 @@ const myScore = ref(0)
 const myComment = ref('')
 const submitting = ref(false)
 
+/** P0-5: 10 分制选项，对齐 review-add 与后端 score 0-10 校验 */
+interface PickerEvent { detail: { value: string | number } }
+const scoreOptions = Array.from({ length: 10 }, (_, i) => i + 1)
+
 useLoad(() => {
   const id = Number(router.params.objectId)
   if (id) loadDetail(id)
@@ -107,8 +115,6 @@ const loadDetail = async (objectId: number) => {
     scoreList.value = (scores || []) as ScoreItem[]
   } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }
 }
-
-const setScore = (s: number) => { myScore.value = s }
 
 const submitScore = async () => {
   if (myScore.value === 0) { Taro.showToast({ title: t('请先选择评分'), icon: 'none' }); return }
@@ -159,9 +165,7 @@ const goSharePoster = () => {
   &__count { font-size: 24rpx; color: rgba(255,255,255,0.8); }
   &__rate-section { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
   &__rate-label { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
-  &__stars { display: flex; gap: 16rpx; margin-bottom: 16rpx; }
-  &__star { font-size: 56rpx; color: #ddd; }
-  &__star--active { color: #f59e0b; }
+  &__picker-value { height: 72rpx; background: #f9f9f9; border-radius: 12rpx; padding: 0 16rpx; font-size: 26rpx; color: #333; display: flex; align-items: center; margin-bottom: 16rpx; }
   &__textarea { width: 100%; height: 120rpx; background: #f9f9f9; border-radius: 12rpx; padding: 16rpx; font-size: 26rpx; box-sizing: border-box; }
   &__submit-btn { width: 100%; height: 80rpx; background: #4f46e5; color: #fff; border-radius: 40rpx; font-size: 28rpx; border: none; margin-top: 16rpx; }
   &__list { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }

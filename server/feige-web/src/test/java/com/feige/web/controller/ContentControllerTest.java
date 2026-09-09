@@ -91,7 +91,7 @@ class ContentControllerTest {
         page.setRecords(List.of(new Content()));
         page.setTotal(1);
         when(contentService.getHomeContents(1, 10, 1, "", "hot", -1, null)).thenReturn(page);
-        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "hot", -1, null, request);
+        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "hot", -1, null, null, request);
         assertEquals(200, result.getCode());
     }
 
@@ -104,7 +104,7 @@ class ContentControllerTest {
         page.setRecords(List.of());
         page.setTotal(0);
         when(contentService.getHomeContents(1, 10, 0, "", "new", -1, null)).thenReturn(page);
-        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "new", -1, null, request);
+        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "new", -1, null, null, request);
         assertEquals(200, result.getCode());
     }
 
@@ -438,7 +438,7 @@ class ContentControllerTest {
         page.setTotal(1);
         when(contentService.getHomeContents(1, 10, 1, "", "hot", -1, null)).thenReturn(page);
 
-        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "hot", -1, null, request);
+        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "hot", -1, null, null, request);
 
         assertEquals(200, result.getCode());
     }
@@ -455,7 +455,7 @@ class ContentControllerTest {
         page.setTotal(1);
         when(contentService.getHomeContents(1, 10, 1, "", "hot", -1, null)).thenReturn(page);
 
-        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "hot", -1, null, request);
+        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "hot", -1, null, null, request);
 
         assertEquals(200, result.getCode());
         verify(valueOps).set(anyString(), anyString(), any());
@@ -732,7 +732,7 @@ class ContentControllerTest {
         page.setRecords(List.of(new Content()));
         page.setTotal(1);
         when(contentService.getHomeContents(1, 10, 1, "", "hot", -1, null)).thenReturn(page);
-        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "hot", -1, null, request);
+        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "hot", -1, null, null, request);
         assertEquals(200, result.getCode());
     }
 
@@ -747,7 +747,7 @@ class ContentControllerTest {
         page.setRecords(List.of(new Content()));
         page.setTotal(1);
         when(contentService.getHomeContents(1, 10, 1, "", "hot", -1, null)).thenReturn(page);
-        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "hot", -1, null, request);
+        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "hot", -1, null, null, request);
         assertEquals(200, result.getCode());
     }
 
@@ -762,7 +762,7 @@ class ContentControllerTest {
         page.setRecords(List.of(new Content()));
         page.setTotal(1);
         when(contentService.getHomeContents(1, 10, 1, "", "hot", -1, "user001")).thenReturn(page);
-        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "hot", -1, "user001", request);
+        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "hot", -1, "user001", null, request);
         assertEquals(200, result.getCode());
         verify(redisTemplate, never()).opsForValue();
     }
@@ -776,7 +776,7 @@ class ContentControllerTest {
         page.setRecords(List.of(new Content()));
         page.setTotal(1);
         when(contentService.getHomeContents(2, 10, 1, "", "hot", -1, null)).thenReturn(page);
-        CommonResult<PageResult<Content>> result = controller.getHomeContents(2, 10, "", "hot", -1, null, request);
+        CommonResult<PageResult<Content>> result = controller.getHomeContents(2, 10, "", "hot", -1, null, null, request);
         assertEquals(200, result.getCode());
         verify(redisTemplate, never()).opsForValue();
     }
@@ -790,7 +790,7 @@ class ContentControllerTest {
         page.setRecords(List.of(new Content()));
         page.setTotal(1);
         when(contentService.getHomeContents(1, 10, 1, "", "new", -1, null)).thenReturn(page);
-        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "new", -1, null, request);
+        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "new", -1, null, null, request);
         assertEquals(200, result.getCode());
         verify(redisTemplate, never()).opsForValue();
     }
@@ -806,7 +806,7 @@ class ContentControllerTest {
         page.setRecords(List.of());
         page.setTotal(0);
         when(contentService.getHomeContents(1, 10, 1, "", "hot", -1, null)).thenReturn(page);
-        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "hot", -1, null, request);
+        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "hot", -1, null, null, request);
         assertEquals(200, result.getCode());
         verify(valueOps, never()).set(anyString(), anyString(), any());
     }
@@ -835,7 +835,7 @@ class ContentControllerTest {
         page.setRecords(null);
         page.setTotal(0);
         when(contentService.getHomeContents(1, 10, 1, "", "hot", -1, null)).thenReturn(page);
-        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "hot", -1, null, request);
+        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "hot", -1, null, null, request);
         assertEquals(200, result.getCode());
         verify(valueOps, never()).set(anyString(), anyString(), any());
     }
@@ -851,5 +851,55 @@ class ContentControllerTest {
         when(contentService.getUserContents(1, 10, "user001", 1)).thenReturn(page);
         CommonResult<PageResult<Content>> result = controller.getUserContents("user001", 1, 10, 1, request);
         assertEquals(200, result.getCode());
+    }
+
+    // ===== P0-3 跨校广场: requestType=cross 分支 =====
+
+    @Test
+    @DisplayName("P0-3: cross-传入targetSchoolId时浏览目标学校公开内容（JWT不强制覆盖）")
+    void testGetHomeContents_crossWithTargetSchool() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        Page<Content> page = new Page<>(1, 10);
+        page.setRecords(List.of(new Content()));
+        page.setTotal(1);
+        when(contentService.getCrossContents(1, 10, 2, "", -1, "user001")).thenReturn(page);
+        CommonResult<PageResult<Content>> result =
+                controller.getHomeContents(1, 10, "", "cross", -1, null, 2, request);
+        assertEquals(200, result.getCode());
+        assertEquals(1, result.getData().getTotal());
+        // cross 分支不得落入本校 getHomeContents
+        verify(contentService, never()).getHomeContents(anyInt(), anyInt(), anyInt(), anyString(), anyString(), anyInt(), any());
+    }
+
+    @Test
+    @DisplayName("P0-3: cross-未传targetSchoolId时回落JWT本校")
+    void testGetHomeContents_crossDefaultsToJwtSchool() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        Page<Content> page = new Page<>(1, 10);
+        page.setRecords(List.of());
+        page.setTotal(0);
+        when(contentService.getCrossContents(1, 10, 1, "", -1, "user001")).thenReturn(page);
+        CommonResult<PageResult<Content>> result =
+                controller.getHomeContents(1, 10, "", "cross", -1, null, null, request);
+        assertEquals(200, result.getCode());
+        assertEquals(0, result.getData().getTotal());
+    }
+
+    @Test
+    @DisplayName("P0-3: cross-匿名且targetSchoolId非法(<=0)解析为0，由服务层返回空页防越权")
+    void testGetHomeContents_crossInvalidSchoolResolvesZero() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(null);
+        when(request.getAttribute("userId")).thenReturn(null);
+        Page<Content> page = new Page<>(1, 10, 0);
+        when(contentService.getCrossContents(1, 10, 0, "", -1, null)).thenReturn(page);
+        CommonResult<PageResult<Content>> result =
+                controller.getHomeContents(1, 10, "", "cross", -1, null, -5, request);
+        assertEquals(200, result.getCode());
+        assertEquals(0, result.getData().getTotal());
     }
 }

@@ -58,6 +58,7 @@ import Taro, { useLoad, usePullDownRefresh } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import { remindApi } from '@/services/api'
+import { resolveRemindRoute } from '@/utils/remind-route'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -175,16 +176,9 @@ const handleTapItem = async (item: RemindItem) => {
       unreadCount.value = Math.max(0, unreadCount.value - 1)
     } catch { /* ignore */ }
   }
-  if (item.relateId) {
-    // 真实 type 映射：1私信→会话列表、4关注→用户主页、其余→内容详情
-    if (item.type === 1) {
-      Taro.navigateTo({ url: '/pages/chat-list/index' })
-    } else if (item.type === 4) {
-      Taro.navigateTo({ url: `/pages/user-home/index?userId=${item.fromUserId}` })
-    } else if (item.type !== 5 && item.type !== 6) {
-      Taro.navigateTo({ url: `/pages/content-detail/index?id=${item.relateId}` })
-    }
-  }
+  // P0-4: 跳转映射与 pages/message 统一走 utils/remind-route
+  const target = resolveRemindRoute({ type: item.type, relateId: item.relateId, fromUserId: item.fromUserId })
+  if (target) Taro.navigateTo({ url: target })
 }
 
 const markAllRead = async () => {

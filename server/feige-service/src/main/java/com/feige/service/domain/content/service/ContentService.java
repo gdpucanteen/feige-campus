@@ -22,6 +22,14 @@ public interface ContentService extends IService<Content> {
                                     int contentType, String userId);
 
     /**
+     * P0-3 跨校广场: 浏览目标学校的公开帖子（visibleRange=0 且 contentState 正常）。
+     * 登录用户可浏览任意学校的公开内容；schoolId<=0（无法确定目标学校）返回空页。
+     * 即使目标学校是本人学校，也只返回完全公开的帖子（跨校模式不放行"仅自己可见"内容）。
+     */
+    Page<Content> getCrossContents(int page, int pageSize, int schoolId,
+                                   String plateId, int contentType, String userId);
+
+    /**
      * 获取帖子详情
      */
     Content getContentById(String contentId);

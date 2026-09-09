@@ -24,7 +24,7 @@
         <view class="reviews-page__card-info">
           <text class="reviews-page__card-name">《{{ course.objectName }}》</text>
           <text v-if="course.description" class="reviews-page__card-teacher">{{ course.description }}</text>
-          <text v-if="(course.ratingCount || 0) > 0" class="reviews-page__card-count">{{ course.ratingCount }}{{ t('条评价') }}{{ course.averageScore != null ? ' · ' + course.averageScore + t('分') : '' }}</text>
+          <text v-if="(course.ratingCount || 0) > 0" class="reviews-page__card-count">{{ course.ratingCount }}{{ t('条评价') }}{{ course.averageScore != null ? ' · ' + Number(course.averageScore).toFixed(1) + t('分') : '' }}</text>
           <text v-else class="reviews-page__card-count-empty">{{ t('暂无评价') }}</text>
         </view>
         <view class="reviews-page__card-btn">{{ t('查看/写评价') }}</view>

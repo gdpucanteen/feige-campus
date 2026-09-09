@@ -84,6 +84,7 @@ import { ref, onUnmounted } from 'vue'
 import Taro, { useDidShow, useDidHide, usePullDownRefresh } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { chatApi, remindApi } from '@/services/api'
+import { resolveRemindRoute } from '@/utils/remind-route'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -277,15 +278,10 @@ const handleTapNotify = async (item: NotifyItem) => {
       notifyUnread.value = Math.max(0, notifyUnread.value - 1)
     } catch { /* ignore */ }
   }
-  if (item.relateId) {
-    if (item.type === 2) {
-      Taro.navigateTo({ url: `/pages/user-home/index?userId=${item.fromUserId}` })
-    } else if (item.type === 3) {
-      Taro.navigateTo({ url: '/pages/chat-list/index' })
-    } else {
-      Taro.navigateTo({ url: `/pages/content-detail/index?id=${item.relateId}` })
-    }
-  }
+  // P0-4: 跳转映射与 pages/notification 统一走 utils/remind-route
+  // （修复: 原实现 type2 赞→用户主页、type3 评论→聊天列表，均为错映射）
+  const target = resolveRemindRoute({ type: item.type, relateId: item.relateId, fromUserId: item.fromUserId })
+  if (target) Taro.navigateTo({ url: target })
 }
 
 const loadMoreNotify = () => {

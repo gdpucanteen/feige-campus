@@ -6,11 +6,9 @@
       <text class="cross-square-page__school-name">🏫 {{ currentSchoolName }}</text>
       <text class="cross-square-page__switch">{{ t('切换学校') }} ›</text>
     </view>
-    <!-- BUG-12: 后端 home 接口 schoolId 取自 JWT 且无 cross 分支，跨校浏览暂不可用，避免误导 -->
-    <view class="cross-square-page__hint">{{ t('提示：跨校浏览需后端支持，当前展示本校内容') }}</view>
     <!-- 帖子列表 -->
     <scroll-view v-if="contents.length > 0" scroll-y class="cross-square-page__scroll" @scrolltolower="loadMore">
-      <!-- BUG-12修复: 字段对齐 Content 实体（contentText/upNum/commentNum），无 nickname/schoolName 聚合 -->
+      <!-- 字段对齐 Content 实体（contentText/upNum/commentNum），无 nickname/schoolName 聚合 -->
       <view v-for="item in contents" :key="item.contentId" class="cross-square-page__card"
         @tap="goDetail(item.contentId)">
         <view class="cross-square-page__card-header">
@@ -86,7 +84,13 @@ const loadData = async (pageNum = 1) => {
   const seq = ++requestSeq
   if (pageNum === 1) loading.value = true
   try {
-    const res = await contentApi.getHome({ page: pageNum, pageSize: 10, requestType: 'cross' })
+    // P0-3: requestType=cross 走后端跨校分支，schoolId 指定目标学校（未传时后端回落本校）
+    const res = await contentApi.getHome({
+      page: pageNum,
+      pageSize: 10,
+      requestType: 'cross',
+      schoolId: Number(currentSchoolId.value) || undefined,
+    })
     if (seq !== requestSeq) return // 丢弃过期响应（BUG-31）
     const list = (res.list || []) as unknown as SquareContent[]
     contents.value = pageNum === 1 ? list : [...contents.value, ...list]
@@ -128,8 +132,7 @@ const goSchoolList = () => Taro.navigateTo({ url: '/package_cross/pages/school-l
   &__school-bar { display: flex; align-items: center; justify-content: space-between; padding: 20rpx 24rpx; background: #fff; border-bottom: 1rpx solid #eee; }
   &__school-name { font-size: 28rpx; font-weight: 600; color: #333; }
   &__switch { font-size: 24rpx; color: #4f46e5; }
-  &__hint { padding: 8rpx 24rpx; font-size: 20rpx; color: #b45309; background: #fef3c7; }
-  &__scroll { height: calc(100vh - 220rpx); }
+  &__scroll { height: calc(100vh - 200rpx); }
   &__card { background: #fff; border-radius: 16rpx; padding: 24rpx; margin: 12rpx 16rpx; }
   &__card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12rpx; }
   &__card-user { font-size: 26rpx; color: #666; }
