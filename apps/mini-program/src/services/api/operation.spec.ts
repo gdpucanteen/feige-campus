@@ -47,6 +47,16 @@ describe('Operation API', () => {
     })
   })
 
+  it('P1-7: courseUpdate 应发起 PUT /v1/operation/course/{id}', async () => {
+    const data = { courseName: '课程(改)', schoolId: 1 }
+    await operationApi.courseUpdate('co001', data)
+    expect(requestMock).toHaveBeenCalledWith({
+      url: '/v1/operation/course/co001',
+      method: 'PUT',
+      data,
+    })
+  })
+
 
 
 

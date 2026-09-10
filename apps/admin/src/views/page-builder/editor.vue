@@ -238,16 +238,25 @@
       </div>
     </el-dialog>
 
-    <!-- 模板库弹窗（系统模板 / 我的模板 / 导入导出） -->
+    <!-- 模板库弹窗（系统模板 / 我的模板 / 云端模板 / 导入导出） -->
     <TemplateLibraryDialog
       :visible="showTemplates"
       :blocks="blocks"
       :user-templates="userTemplates"
+      :cloud-templates="cloudTemplates"
+      :cloud-loading="cloudLoading"
+      :cloud-saving="cloudSaving"
+      :is-mine="isMine"
       @close="showTemplates = false"
       @apply-system-template="applyTemplate"
       @apply-user-template="applyUserTemplate"
       @remove-user-template="removeTemplate"
       @save-as-template="handleSaveAsTemplate"
+      @apply-cloud-template="applyCloudTemplate"
+      @remove-cloud-template="handleRemoveCloudTemplate"
+      @save-as-cloud-template="handleSaveAsCloudTemplate"
+      @refresh-cloud-templates="handleRefreshCloudTemplates"
+      @search-cloud-templates="handleRefreshCloudTemplates"
       @export-json="handleExportJson"
       @import-json="handleImportJson"
     />
@@ -305,6 +314,9 @@ import VersionHistoryDialog from './components/VersionHistoryDialog.vue'
 import TemplateLibraryDialog from './components/TemplateLibraryDialog.vue'
 import { usePageEditor, ZOOM_MAX, ZOOM_MIN } from './composables/usePageEditor'
 import { usePageTemplates, validateSchemaText, type UserPageTemplate } from './composables/usePageTemplates'
+import { useCloudTemplates } from './composables/useCloudTemplates'
+import type { PageBuilderTemplate } from '@/api/types'
+import { watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
@@ -331,6 +343,56 @@ const {
 
 // ============ P1-6: 模板库 / JSON 导入导出 ============
 const { userTemplates, saveAsTemplate, removeTemplate, importSchemaText, exportSchemaJson } = usePageTemplates()
+
+// ============ P1-6 云端模板库 ============
+const {
+  cloudTemplates, cloudLoading, cloudLoaded, cloudSaving,
+  loadCloudTemplates, saveAsCloudTemplate, removeCloudTemplate, isMine,
+} = useCloudTemplates()
+
+/** 应用云端模板：与本地模板同一条校验 + 载入链路（确认 → parsePageSchema 校验 → 100 块预检 → 整页替换） */
+const applyCloudTemplate = async (tpl: PageBuilderTemplate) => {
+  try {
+    await ElMessageBox.confirm(
+      t(`应用云端模板「${tpl.name}」将替换当前页面内容，确定吗？`),
+      t('应用模板'),
+      { type: 'warning' },
+    )
+  } catch { return }
+  const result = validateSchemaText(tpl.schema)
+  if (!result.ok) {
+    ElMessage.error(t('模板数据校验失败，已取消应用'))
+    return
+  }
+  if (!checkBlockCapacity(result.blocks.length, true)) return
+  result.blocks.forEach((b) => { b.props._hidden = false })
+  blocks.value = result.blocks
+  pageSettings.value = result.settings
+  selectedBlockId.value = null
+  showTemplates.value = false
+  pushHistory()
+  ElMessage.success(t('模板已应用'))
+}
+
+const handleSaveAsCloudTemplate = async (payload: { name: string; description?: string }) => {
+  await saveAsCloudTemplate(payload.name, blocks.value, pageSettings.value, payload.description)
+}
+
+const handleRemoveCloudTemplate = async (id: string) => {
+  await removeCloudTemplate(id)
+}
+
+const handleRefreshCloudTemplates = (keyword?: string) => {
+  loadCloudTemplates(keyword)
+}
+
+// 首次打开模板库时拉取云端列表（本地模板本就同步可用）
+watch(showTemplates, (visible) => {
+  if (visible && !cloudLoaded.value && !cloudLoading.value) {
+    loadCloudTemplates()
+  }
+})
+
 
 const handleSaveAsTemplate = (name: string) => {
   saveAsTemplate(name, blocks.value, pageSettings.value)

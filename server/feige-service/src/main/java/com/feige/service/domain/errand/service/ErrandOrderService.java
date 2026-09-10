@@ -87,9 +87,28 @@ public interface ErrandOrderService extends IService<ErrandOrder> {
 
     // ===== BUG-P2-24: 跑腿订单评价系统 =====
 
-    /** 订单评价（1-5星 + 评价标签 + 评价内容） */
+    /** 订单评价（1-5星 + 评价标签 + 评价内容；V40 起双向: 发布者评骑手 / 骑手评发布者，方向由评价人身份推断） */
     com.feige.service.domain.errand.entity.ErrandRating rateErrand(String orderId, String raterId, int score, String tags, String content);
 
     /** 获取订单评价列表 */
     java.util.List<com.feige.service.domain.errand.entity.ErrandRating> getRatingsByOrderId(String orderId);
+
+    // ===== V40: 跑腿取送凭证照片 =====
+
+    /** 凭证类型: 取件凭证 */
+    String EVIDENCE_TYPE_PICKUP = "pickup";
+    /** 凭证类型: 送达凭证 */
+    String EVIDENCE_TYPE_DELIVER = "deliver";
+
+    /**
+     * V40: 骑手上传跑腿取送凭证照片（服务端只存 OSS URL）。
+     * 校验: type 白名单(pickup/deliver) / 仅本单骑手(applicantId) / URL 必须 https 且 ≤512 字符 /
+     * 状态白名单（ACCEPTED 或 FINISHED，即接单后至完成后均可补传；CAS 防订单终态后被改写）。
+     *
+     * @param orderId 订单ID
+     * @param userId  当前用户ID（必须是该订单的接单骑手）
+     * @param type    凭证类型: EVIDENCE_TYPE_PICKUP / EVIDENCE_TYPE_DELIVER
+     * @param photoUrl OSS 图片 URL（https，≤512）
+     */
+    void uploadEvidence(String orderId, String userId, String type, String photoUrl);
 }

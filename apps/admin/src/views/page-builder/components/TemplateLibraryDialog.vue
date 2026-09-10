@@ -42,7 +42,7 @@
             size="small"
             :disabled="templateName.trim().length === 0"
             @click="handleSaveAsTemplate"
-          >{{ t('存为模板') }}</el-button>
+          >{{ t('存为本地模板') }}</el-button>
         </div>
         <div
           v-if="userTemplates.length === 0"
@@ -75,6 +75,109 @@
                 type="danger"
                 text
                 @click="$emit('remove-user-template', tpl.id)"
+              >{{ t('删除') }}</el-button>
+            </div>
+          </div>
+        </div>
+      </el-tab-pane>
+
+      <el-tab-pane
+        :label="t('云端模板')"
+        name="cloud"
+        lazy
+      >
+        <div class="cloud-save-row">
+          <el-input
+            v-model="cloudName"
+            :placeholder="t('输入模板名称，保存当前页面到云端模板库')"
+            size="small"
+            maxlength="60"
+            style="flex: 1"
+          />
+          <el-input
+            v-model="cloudDescription"
+            :placeholder="t('描述（可选）')"
+            size="small"
+            maxlength="255"
+            style="flex: 1"
+          />
+          <el-button
+            type="primary"
+            size="small"
+            :loading="cloudSaving"
+            :disabled="cloudName.trim().length === 0"
+            @click="handleSaveAsCloudTemplate"
+          >{{ t('保存到云端') }}</el-button>
+        </div>
+        <div class="cloud-toolbar">
+          <el-input
+            v-model="cloudKeyword"
+            :placeholder="t('搜索模板名称 / 描述')"
+            size="small"
+            clearable
+            style="width: 200px"
+            @change="$emit('search-cloud-templates', cloudKeyword)"
+          />
+          <el-button
+            size="small"
+            text
+            :loading="cloudLoading"
+            @click="$emit('refresh-cloud-templates', cloudKeyword)"
+          >{{ t('刷新') }}</el-button>
+        </div>
+        <div
+          v-if="cloudLoading"
+          class="template-empty"
+        >
+          {{ t('加载中…') }}
+        </div>
+        <div
+          v-else-if="cloudTemplates.length === 0"
+          class="template-empty"
+        >
+          {{ t('暂无云端模板。编辑好页面后，在上方输入名称即可保存到云端，本校与平台共享。') }}
+        </div>
+        <div
+          v-else
+          class="user-template-list"
+        >
+          <div
+            v-for="tpl in cloudTemplates"
+            :key="tpl.id"
+            class="user-template-item"
+          >
+            <div class="user-template-info">
+              <span class="user-template-name">
+                {{ tpl.name }}
+                <el-tag
+                  v-if="tpl.isOfficial === 1"
+                  size="small"
+                  type="warning"
+                >{{ t('官方') }}</el-tag>
+                <el-tag
+                  v-else-if="isMine(tpl)"
+                  size="small"
+                  type="info"
+                >{{ t('我的') }}</el-tag>
+              </span>
+              <span
+                v-if="tpl.description"
+                class="user-template-desc"
+              >{{ tpl.description }}</span>
+            </div>
+            <div class="user-template-actions">
+              <el-button
+                size="small"
+                type="primary"
+                text
+                @click="$emit('apply-cloud-template', tpl)"
+              >{{ t('应用') }}</el-button>
+              <el-button
+                v-if="isMine(tpl)"
+                size="small"
+                type="danger"
+                text
+                @click="$emit('remove-cloud-template', tpl.id)"
               >{{ t('删除') }}</el-button>
             </div>
           </div>
@@ -115,6 +218,7 @@ import { useI18n } from 'vue-i18n'
 import { pageTemplates } from '../registry'
 import type { UserPageTemplate } from '../composables/usePageTemplates'
 import type { BlockData } from '@/api'
+import type { PageBuilderTemplate } from '@/api/types'
 
 const { t } = useI18n()
 
@@ -122,6 +226,13 @@ defineProps<{
   visible: boolean
   blocks: BlockData[]
   userTemplates: UserPageTemplate[]
+  /** 云端模板（官方 + 本校 + 我的） */
+  cloudTemplates: PageBuilderTemplate[]
+  cloudLoading: boolean
+  /** 体验性预判"我的"（权限以后端裁决为准） */
+  isMine: (tpl: PageBuilderTemplate) => boolean
+  /** 保存到云端请求进行中（父级异步锁按钮） */
+  cloudSaving: boolean
 }>()
 
 const emit = defineEmits<{
@@ -130,12 +241,20 @@ const emit = defineEmits<{
   'apply-user-template': [tpl: UserPageTemplate]
   'remove-user-template': [id: string]
   'save-as-template': [name: string]
+  'apply-cloud-template': [tpl: PageBuilderTemplate]
+  'remove-cloud-template': [id: string]
+  'save-as-cloud-template': [payload: { name: string; description?: string }]
+  'refresh-cloud-templates': [keyword?: string]
+  'search-cloud-templates': [keyword?: string]
   'export-json': []
   'import-json': [text: string]
 }>()
 
 const activeTab = ref('system')
 const templateName = ref('')
+const cloudName = ref('')
+const cloudDescription = ref('')
+const cloudKeyword = ref('')
 
 const systemTemplates = pageTemplates
 
@@ -145,6 +264,16 @@ const handleSaveAsTemplate = () => {
   emit('save-as-template', name)
   templateName.value = ''
 }
+
+const handleSaveAsCloudTemplate = () => {
+  const name = cloudName.value.trim()
+  if (!name) return
+  emit('save-as-cloud-template', { name, description: cloudDescription.value.trim() || undefined })
+  cloudName.value = ''
+  cloudDescription.value = ''
+}
+
+/** 打开弹窗即由父级拉取云端列表；表单随保存动作自清空 */
 
 const formatTime = (ts: number) => {
   try {
@@ -177,6 +306,9 @@ const handleFileChange = (file: { raw?: File }) => {
 .template-card:hover { border-color: #4f46e5; background: #f5f3ff; transform: translateY(-2px); box-shadow: 0 4px 12px rgba(79, 70, 229, 0.15); }
 .template-card span { font-size: 14px; font-weight: 500; }
 .save-template-row { display: flex; gap: 8px; margin-bottom: 12px; }
+.cloud-save-row { display: flex; gap: 8px; margin-bottom: 8px; }
+.cloud-toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; justify-content: space-between; }
+.user-template-desc { font-size: 12px; color: #909399; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 360px; }
 .template-empty { text-align: center; color: #c0c4cc; padding: 32px 0; font-size: 13px; }
 .user-template-list { display: flex; flex-direction: column; gap: 8px; }
 .user-template-item {

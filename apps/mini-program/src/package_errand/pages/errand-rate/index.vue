@@ -1,6 +1,6 @@
 <template>
   <view class="rate-page">
-    <CustomNavBar :title="t('评价骑手')" show-back />
+    <CustomNavBar :title="pageTitle" show-back />
     <view v-if="loading" class="rate-loading"><text>{{ t('加载中...') }}</text></view>
     <!-- 已评价态：展示我的评价，不允许重复提交（后端 rateErrand 幂等兜底） -->
     <view v-else-if="mine" class="rate-card">
@@ -12,7 +12,7 @@
       <text v-if="mine.content" class="rate-card__content">{{ mine.content }}</text>
       <button class="rate-submit" @tap="goBack">{{ t('返回') }}</button>
     </view>
-    <!-- 评价表单（仅订单发布者、订单 FINISHED 后端才放行；入口已在详情页收敛） -->
+    <!-- 评价表单（V40 起双向: 发布者评骑手 / 骑手评发布者，后端按评价人身份推断方向并校验 FINISHED + 幂等） -->
     <view v-else class="rate-card">
       <text class="rate-card__hint">{{ t('对本次跑腿服务打分吧（1-5星）') }}</text>
       <view class="rate-stars">
@@ -26,7 +26,7 @@
       </view>
       <view class="rate-tags">
         <text
-          v-for="tag in TAG_OPTIONS"
+          v-for="tag in tagOptions"
           :key="tag"
           :class="['rate-tags__item', { 'rate-tags__item--on': selectedTags.includes(tag) }]"
           @tap="toggleTag(tag)"
@@ -56,8 +56,13 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 const auth = useAuthStore()
 
-/** 评价标签选项（对齐审计建议：准时/礼貌/迅速） */
-const TAG_OPTIONS = ['准时', '礼貌', '迅速', '态度好'] as const
+/**
+ * 评价标签选项 — V40 双向: 按评价方向区分
+ * - 发布者评骑手（默认）: 准时/礼貌/迅速/态度好
+ * - 骑手评发布者（role=rider）: 描述相符/沟通愉快/准时/取件顺利
+ */
+const RIDER_TAG_OPTIONS = ['准时', '礼貌', '迅速', '态度好'] as const
+const PUBLISHER_TAG_OPTIONS = ['描述相符', '沟通愉快', '准时', '取件顺利'] as const
 
 const orderId = ref('')
 const loading = ref(true)
@@ -67,6 +72,13 @@ const selectedTags = ref<string[]>([])
 const content = ref('')
 /** 当前用户对该订单的既有评价（已评价态） */
 const mine = ref<ErrandRatingVO | null>(null)
+/**
+ * V40: 评价方向 — role=publisher 发布者评骑手（默认）/ role=rider 骑手评发布者。
+ * 仅影响文案与标签；方向鉴权由后端按评价人身份与订单 applicantId/publisherId 推断。
+ */
+const role = ref<'publisher' | 'rider'>('publisher')
+const pageTitle = computed(() => (role.value === 'rider' ? t('评价发布者') : t('评价骑手')))
+const tagOptions = computed(() => (role.value === 'rider' ? PUBLISHER_TAG_OPTIONS : RIDER_TAG_OPTIONS))
 
 const parsedMyTags = computed(() => {
   if (!mine.value?.tags) return []
@@ -82,6 +94,10 @@ const starsOf = (n: number) => '★'.repeat(Math.min(Math.max(n, 0), 5)) || '—
 
 useLoad((options) => {
   orderId.value = options?.id || ''
+  // V40: 评价方向 — 详情页骑手入口/我的接取列表带 role=rider；非法取值回退发布者方向
+  if (options?.role === 'rider' || options?.role === 'publisher') {
+    role.value = options.role
+  }
   if (!orderId.value) {
     Taro.showToast({ title: t('参数错误'), icon: 'none' })
     loading.value = false

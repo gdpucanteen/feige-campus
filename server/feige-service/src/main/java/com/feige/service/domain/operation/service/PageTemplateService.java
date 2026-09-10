@@ -48,4 +48,17 @@ public interface PageTemplateService extends IService<PageTemplate> {
     PageTemplateRevision getVersion(long templateId, long revisionId, Integer schoolId);
 
     PageTemplateDraftResult rollback(PageTemplateRollbackCommand command);
+
+    /**
+     * schema 校验与归一（pm-editor P1-6）：云端模板库与页面保存共用同一入口。
+     * 返回 canonical 后的 schema JSON；非法/超限（500KB、100 块、未知类型、不安全 URL 等）抛 VALIDATION_ERROR。
+     * 该方法为前端 packages/page-renderer-schema parsePageSchema 的服务端等价实现。
+     */
+    String validateSchema(String schema);
+
+    /**
+     * 真机预览 schema（pm-editor P1-7）：返回当前草稿修订；
+     * 无任何草稿修订时回退已发布修订，再回退页面 schema 列。页面不存在抛 NOT_FOUND。
+     */
+    PagePreviewSchema getPreviewSchema(long id, Integer schoolId);
 }

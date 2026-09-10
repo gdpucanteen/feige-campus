@@ -1,6 +1,6 @@
 <template>
   <view class="add-course-page">
-    <CustomNavBar :title="t('添加课程')" show-back />
+    <CustomNavBar :title="editId ? t('编辑课程') : t('添加课程')" show-back />
     <view class="add-course-page__form">
       <!-- 课程信息 -->
       <view class="add-course-page__section">
@@ -70,14 +70,14 @@
         </view>
       </view>
 
-      <button class="add-course-page__submit" :loading="submitting" @tap="handleSubmit">{{ t('添加') }}</button>
+      <button class="add-course-page__submit" :loading="submitting" @tap="handleSubmit">{{ editId ? t('保存') : t('添加') }}</button>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
 import { ref, reactive } from 'vue'
-import Taro from '@tarojs/taro'
+import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { operationApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -91,10 +91,12 @@ interface PickerChangeDetail {
 
 const auth = useAuthStore()
 const submitting = ref(false)
-// BUG-27修复: 移除"编辑模式"分支 — 后端无 course/update 端点，原编辑分支复用 courseAdd
-// 只会新建重复课程；且仓库内无任何入口传 id 进入编辑态，属潜伏缺陷，直接移除。
+// P1-7: 编辑模式 — 通过 ?id= 进入，回填表单后走 PUT course/{id}（后端归属校验）。
+// BUG-27 曾移除假编辑分支（复用 add 只会建重复课程）；现后端已有 PUT 端点，编辑为真更新。
+const editId = ref('')
 const courseColors = ['#6C5CE7', '#00B894', '#0984E3', '#E17055', '#D63031', '#FDCB6E', '#A29BFE', '#55EFC4']
 const weekDays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日']
+const dayMap = [1, 2, 3, 4, 5, 6, 7]
 const periodOptions = Array.from({ length: 12 }, (_, i) => `第${i + 1}节`)
 
 const form = reactive({
@@ -112,6 +114,51 @@ const addSchedule = () => {
   schedules.push({ dayIndex: 0, startPeriod: 1, endPeriod: 2, startWeek: '1', endWeek: '16' })
 }
 
+// P1-7: 编辑回填 — 课程列表是数据源（与课表页同接口），按 id 定位后映射回表单结构
+useLoad((options?: Record<string, unknown>) => {
+  const id = typeof options?.id === 'string' ? options.id : ''
+  if (!id) return
+  editId.value = id
+  ;(async () => {
+    try {
+      const list = (await operationApi.courseList(auth.schoolId)) as ExistingCourse[]
+      const course = (list || []).find((c) => (c as { id?: string }).id === id)
+      if (!course) {
+        Taro.showToast({ title: t('课程不存在'), icon: 'none' })
+        return
+      }
+      form.courseName = course.courseName || ''
+      form.teacherName = course.teacherName || ''
+      form.classroom = course.location || ''
+      if (course.courseColor) form.courseColor = course.courseColor
+      schedules.push({
+        dayIndex: Math.max(0, (course.weekDay || 1) - 1),
+        startPeriod: course.sectionStart || 1,
+        endPeriod: course.sectionEnd || course.sectionStart || 1,
+        startWeek: String(course.startWeek ?? 1),
+        endWeek: String(course.endWeek ?? 16),
+      })
+    } catch {
+      Taro.showToast({ title: t('加载失败'), icon: 'none' })
+    }
+  })()
+})
+
+/** 表单+时间段 → 后端契约字段（add/update 共用） */
+const toCourseParams = (s: { dayIndex: number; startPeriod: number; endPeriod: number; startWeek: string; endWeek: string }) => ({
+  courseName: form.courseName,
+  // BUG-4修复: 后端 CourseTableCreateDTO 字段为 teacherName（原先发 teacher 被丢弃，教师名静默丢失）
+  teacherName: form.teacherName,
+  location: form.classroom,
+  courseColor: form.courseColor,
+  weekDay: dayMap[s.dayIndex],
+  sectionStart: s.startPeriod,
+  sectionEnd: s.endPeriod,
+  startWeek: parseInt(s.startWeek) || 1,
+  endWeek: parseInt(s.endWeek) || 16,
+  schoolId: auth.schoolId,
+})
+
 const handleSubmit = async () => {
   if (!form.courseName) { Taro.showToast({ title: t('请输入课程名称'), icon: 'none' }); return }
   if (schedules.length === 0) { Taro.showToast({ title: t('请添加至少一个时间段'), icon: 'none' }); return }
@@ -128,11 +175,12 @@ const handleSubmit = async () => {
 
   submitting.value = true
   try {
-    // P1-6: 提交前冲突检测 — 同一天同节次（且周次重叠）已有课程时弹确认，允许强制添加；
-    // 课程列表拉取失败时降级为跳过检测直接提交（不阻塞添加主流程）。
+    // P1-6: 提交前冲突检测 — 同一天同节次（且周次重叠）已有课程时弹确认，允许强制保存；
+    // 课程列表拉取失败时降级为跳过检测直接提交（不阻塞主流程）。
+    // P1-7: 编辑模式排除自身（excludeCourseId），否则与自己的旧时间段必然"冲突"。
     try {
       const existing = (await operationApi.courseList(auth.schoolId)) as ExistingCourse[]
-      const conflicts = findConflicts(existing || [], schedules)
+      const conflicts = findConflicts(existing || [], schedules, dayMap, editId.value || undefined)
       if (conflicts.length > 0) {
         const detail = conflicts.slice(0, 5).map(describeConflict).join('\n')
         const more = conflicts.length > 5 ? `\n${t('等共')} ${conflicts.length} ${t('处冲突')}` : ''
@@ -140,7 +188,7 @@ const handleSubmit = async () => {
           Taro.showModal({
             title: t('检测到时间冲突'),
             content: `${detail}${more}`,
-            confirmText: t('仍要添加'),
+            confirmText: t('仍要保存'),
             cancelText: t('取消'),
             success: (res) => resolve(!!res.confirm),
             fail: () => resolve(false),
@@ -150,26 +198,22 @@ const handleSubmit = async () => {
       }
     } catch { /* 冲突检测降级跳过 */ }
 
-    const dayMap = [1, 2, 3, 4, 5, 6, 7]
-    for (const s of schedules) {
-      await operationApi.courseAdd({
-        courseName: form.courseName,
-        // BUG-4修复: 后端 CourseTableCreateDTO 字段为 teacherName（原先发 teacher 被丢弃，教师名静默丢失）
-        teacherName: form.teacherName,
-        location: form.classroom,
-        courseColor: form.courseColor,
-        weekDay: dayMap[s.dayIndex],
-        sectionStart: s.startPeriod,
-        sectionEnd: s.endPeriod,
-        startWeek: parseInt(s.startWeek) || 1,
-        endWeek: parseInt(s.endWeek) || 16,
-        schoolId: auth.schoolId,
-      })
+    // P1-7: 编辑模式 — 第一个时间段 PUT 更新本行；多余时间段与添加页同语义落为同课程新行
+    if (editId.value) {
+      const [first, ...rest] = schedules
+      await operationApi.courseUpdate(editId.value, toCourseParams(first))
+      for (const s of rest) {
+        await operationApi.courseAdd(toCourseParams(s))
+      }
+    } else {
+      for (const s of schedules) {
+        await operationApi.courseAdd(toCourseParams(s))
+      }
     }
-    Taro.showToast({ title: t('添加成功'), icon: 'success' })
+    Taro.showToast({ title: editId.value ? t('已保存') : t('添加成功'), icon: 'success' })
     setTimeout(() => Taro.navigateBack(), 1000)
   } catch (e: unknown) {
-    Taro.showToast({ title: (e as Error)?.message || t('添加失败'), icon: 'none' })
+    Taro.showToast({ title: (e as Error)?.message || t('保存失败'), icon: 'none' })
   } finally {
     submitting.value = false
   }

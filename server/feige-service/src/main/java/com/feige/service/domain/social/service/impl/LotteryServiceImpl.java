@@ -48,6 +48,15 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
     /** P0-3: 单次开奖最多通知的中奖人数（防大批量开奖刷屏/MQ洪峰，超出部分仅记录日志） */
     private static final int WINNER_NOTIFY_CAP = 200;
 
+    /** V41: 领奖核销码随机源 — SecureRandom 防可预测（6位数字码，含前导0），对齐 V37 活动核销码 */
+    private static final java.security.SecureRandom VERIFY_CODE_RANDOM = new java.security.SecureRandom();
+
+    /** V41: 核销码抽奖内去重重试次数（耗尽后用最后一次候选，撞码兜底语义见 V41 迁移注释） */
+    private static final int VERIFY_CODE_GEN_RETRIES = 5;
+
+    /** V41: 自动开奖单轮扫描上限（每分钟一轮，LIMIT 防积压首轮全量拉取） */
+    private static final int AUTO_DRAW_BATCH_LIMIT = 100;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public String createLottery(String userId, String contentId, Integer schoolId,
@@ -203,6 +212,20 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
         if (!java.util.Objects.equals(activity.getUserId(), userId)) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "无权开奖");
         }
+        // V41: 开奖核心抽取为 doDrawLottery，手动开奖与定时自动开奖共用
+        return doDrawLottery(activity);
+    }
+
+    /**
+     * V41: 可复用开奖核心（手动开奖/定时自动开奖共用）。调用方需已完成权限校验。
+     * 流程: CAS 原子抢锁(state=0→1, 回写drawTime) → 最低人数校验(不足回退state，既有语义)
+     *   → SecureRandom 摇号 + 批量更新中奖标记 → 逐个中奖者签发领奖核销码(V41)
+     *   → 回写 totalWinnerCount → 中奖通知(既有 remind 管线)。
+     * 注意: 本方法内部自调用不经过事务代理，事务边界由公开入口方法
+     *   （drawLottery / autoDrawDueLotteries）的 @Transactional 提供。
+     */
+    private Map<String, Object> doDrawLottery(LotteryActivity activity) {
+        String lotteryId = activity.getLotteryId();
         // Bug #224修复: 抽奖幂等性已通过CAS原子抢锁(state=0→1)保证，不会重复开奖
         // CAS原子抢锁 — UPDATE SET state=1 WHERE id=? AND state=0
         int locked = baseMapper.update(null,
@@ -216,9 +239,6 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "抽奖活动不存在或已开奖");
         }
 
-        // Bug#17修复: 移除重复的变量声明（原代码重新声明了activity导致编译错误）
-        // 所有权已在CAS之前检查，无需重复检查
-
         List<LotteryPrize> prizes = lotteryPrizeMapper.selectList(
                 new LambdaQueryWrapper<LotteryPrize>()
                         .eq(LotteryPrize::getLotteryId, lotteryId)
@@ -230,7 +250,7 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
                         .eq(LotteryParticipant::getLotteryId, lotteryId));
         int minParticipants = activity.getMinParticipants() != null ? activity.getMinParticipants() : 1;
         if (participants.size() < minParticipants) {
-            // 参与人数不足，回退抽奖状态
+            // 参与人数不足，回退抽奖状态（既有语义: 手动/自动均不开奖，活动回到进行中）
             baseMapper.update(null,
                     new LambdaUpdateWrapper<LotteryActivity>()
                             .eq(LotteryActivity::getLotteryId, lotteryId)
@@ -241,8 +261,7 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
                     "参与人数不足，至少需要" + minParticipants + "人参与才能开奖");
         }
         // Bug #223修复: 使用SecureRandom替代ThreadLocalRandom进行shuffle，防止抽奖结果可预测
-        java.security.SecureRandom secureRandom = new java.security.SecureRandom();
-        Collections.shuffle(participants, secureRandom);
+        Collections.shuffle(participants, VERIFY_CODE_RANDOM);
 
         int idx = 0;
         List<Map<String, Object>> winners = new ArrayList<>();
@@ -257,6 +276,7 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
                 winnerIds.add(p.getId());
 
                 Map<String, Object> w = new HashMap<>();
+                w.put("recordId", p.getId());
                 w.put("userId", p.getUserId());
                 w.put("prizeName", prize.getPrizeName());
                 w.put("prizeLevel", prize.getPrizeLevel());
@@ -274,6 +294,20 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
             }
         }
 
+        // V41: 逐个中奖者签发领奖核销码（开奖时生成；码按抽奖内去重，写入 winners 供通知携带）
+        for (Map<String, Object> w : winners) {
+            Object recordIdObj = w.get("recordId");
+            if (!(recordIdObj instanceof String recordId)) {
+                continue;
+            }
+            String code = generateLotteryUniqueCode(lotteryId);
+            lotteryParticipantMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<LotteryParticipant>()
+                            .eq(LotteryParticipant::getId, recordId)
+                            .set(LotteryParticipant::getVerifyCode, code));
+            w.put("verifyCode", code);
+        }
+
         // 修复: 使用LambdaUpdateWrapper只更新目标字段，避免回写整个实体覆盖CAS锁定的状态
         update(new LambdaUpdateWrapper<LotteryActivity>()
                 .eq(LotteryActivity::getLotteryId, lotteryId)
@@ -288,6 +322,47 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
         result.put("totalWinners", winners.size());
         log.info("开奖成功: lotteryId={}, winners={}", lotteryId, winners.size());
         return result;
+    }
+
+    /**
+     * V41: 自动开奖（定时任务入口）— 扫描"截止时间已到且未开奖"的抽奖逐个执行开奖。
+     * 整批一个事务（LIMIT 100 有界）：单个抽奖业务性失败（人数不足等）按既有语义
+     * 回退 state 并跳过，不影响其余；系统性异常整批回滚待下轮重试（CAS 抢锁保证幂等）。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int autoDrawDueLotteries() {
+        // deadline = 参与截止时间，即自动开奖触发时间（未设置 deadline 的抽奖仅手动开奖）
+        List<LotteryActivity> dueList = list(new LambdaQueryWrapper<LotteryActivity>()
+                .eq(LotteryActivity::getState, 0)
+                .isNotNull(LotteryActivity::getDeadline)
+                .le(LotteryActivity::getDeadline, LocalDateTime.now())
+                .orderByAsc(LotteryActivity::getDeadline)
+                .last("LIMIT " + AUTO_DRAW_BATCH_LIMIT));
+        int drawn = 0;
+        int skipped = 0;
+        for (LotteryActivity activity : dueList) {
+            try {
+                // 重读最新状态，缩小扫描集与实际开奖间的竞态窗口（CAS 兜底幂等）
+                LotteryActivity fresh = getById(activity.getLotteryId());
+                if (fresh == null) {
+                    continue;
+                }
+                doDrawLottery(fresh);
+                drawn++;
+            } catch (BusinessException e) {
+                // 既有语义: 人数不足已回退 state=0，保留创建者手动开奖/取消入口；下轮不再重复告警刷屏
+                skipped++;
+                log.info("自动开奖跳过: lotteryId={}, reason={}", activity.getLotteryId(), e.getMessage());
+            } catch (Exception e) {
+                skipped++;
+                log.error("自动开奖失败: lotteryId={}", activity.getLotteryId(), e);
+            }
+        }
+        if (drawn > 0 || skipped > 0) {
+            log.info("自动开奖定时扫描完成: due={}, drawn={}, skipped={}", dueList.size(), drawn, skipped);
+        }
+        return drawn;
     }
 
     /**
@@ -311,11 +386,16 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
                 continue;
             }
             try {
+                Object codeObj = w.get("verifyCode");
+                String codeSuffix = codeObj instanceof String code && !code.isEmpty()
+                        ? "，领奖核销码 " + code
+                        : "";
                 messageProducer.sendNotification(com.feige.service.mq.NotificationMessage.builder()
                         .type(com.feige.service.mq.NotificationMessage.NotificationType.SYSTEM)
                         .toUserId(winnerUserId)
                         .title("恭喜你中奖啦")
-                        .content("你在抽奖活动中获得「" + (prizeNameObj != null ? prizeNameObj : "奖品") + "」，请联系发奖方领取")
+                        .content("你在抽奖活动中获得「" + (prizeNameObj != null ? prizeNameObj : "奖品") + "」"
+                                + codeSuffix + "，请到抽奖页出示核销码领取奖品")
                         .bizId(lotteryId)
                         .build());
                 notified++;
@@ -416,6 +496,186 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
     public boolean checkParticipated(String lotteryId, String userId, Integer schoolId) {
         ensureTenant(getById(lotteryId), schoolId);
         return checkParticipated(lotteryId, userId);
+    }
+
+    // ==================== V41: 领奖核销 ====================
+
+    @Override
+    public Map<String, Object> getMyResult(String lotteryId, String userId, Integer schoolId) {
+        LotteryActivity activity = getById(lotteryId);
+        ensureTenant(activity, schoolId);
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("lotteryId", lotteryId);
+        result.put("activityState", activity.getState());
+        result.put("drawTime", activity.getDrawTime());
+        result.put("deadline", activity.getDeadline());
+        result.put("totalWinnerCount", activity.getTotalWinnerCount());
+        // V41: 创建者标记 — 前端据此展示核销入口
+        result.put("isCreator", Objects.equals(activity.getUserId(), userId));
+
+        LotteryParticipant record = lotteryParticipantMapper.selectOne(
+                new LambdaQueryWrapper<LotteryParticipant>()
+                        .eq(LotteryParticipant::getLotteryId, lotteryId)
+                        .eq(LotteryParticipant::getUserId, userId)
+                        .last("LIMIT 1"));
+        if (record == null) {
+            result.put("participated", false);
+            result.put("isWinner", false);
+            return result;
+        }
+        result.put("participated", true);
+        boolean winner = record.getIsWinner() != null && record.getIsWinner() == 1;
+        result.put("isWinner", winner);
+        if (!winner) {
+            return result;
+        }
+        result.put("recordId", record.getId());
+        result.put("prizeLevel", record.getPrizeLevel());
+        result.put("prizeClaimed", record.getPrizeClaimed());
+        result.put("claimedTime", record.getClaimedTime());
+        result.put("winTime", record.getWinTime());
+        if (record.getPrizeId() != null) {
+            LotteryPrize prize = lotteryPrizeMapper.selectById(record.getPrizeId());
+            result.put("prizeName", prize != null ? prize.getPrizeName() : null);
+        }
+        // 存量兜底: V41 前开奖的中奖记录无核销码，本人查询时懒生成回写（对齐 V37 getMySignUp 模式）
+        String verifyCode = record.getVerifyCode();
+        if (!StringUtils.hasText(verifyCode)) {
+            String code = generateLotteryUniqueCode(lotteryId);
+            int affected = lotteryParticipantMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<LotteryParticipant>()
+                            .eq(LotteryParticipant::getId, record.getId())
+                            .isNull(LotteryParticipant::getVerifyCode)
+                            .set(LotteryParticipant::getVerifyCode, code));
+            if (affected > 0) {
+                verifyCode = code;
+            } else {
+                // 并发下他人已写入 — 重读最新值，避免返回脏 null
+                record = lotteryParticipantMapper.selectById(record.getId());
+                verifyCode = record != null ? record.getVerifyCode() : null;
+            }
+        }
+        result.put("verifyCode", verifyCode);
+        return result;
+    }
+
+    @Override
+    public List<?> getWinners(String lotteryId, String operatorUserId, Integer schoolId) {
+        LotteryActivity activity = getById(lotteryId);
+        if (activity == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "抽奖活动不存在");
+        }
+        boolean isAdmin = com.feige.common.security.SecurityUtils.isAdmin();
+        if (!Objects.equals(activity.getUserId(), operatorUserId) && !isAdmin) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "仅创建者可查看中奖名单");
+        }
+        if (!isAdmin) {
+            ensureTenant(activity, schoolId);
+        }
+        List<LotteryParticipant> winners = lotteryParticipantMapper.selectList(
+                new LambdaQueryWrapper<LotteryParticipant>()
+                        .eq(LotteryParticipant::getLotteryId, lotteryId)
+                        .eq(LotteryParticipant::getIsWinner, 1)
+                        .orderByAsc(LotteryParticipant::getPrizeLevel)
+                        .orderByAsc(LotteryParticipant::getWinTime));
+        // 奖品名一次性映射，避免 N+1
+        Map<String, String> prizeNames = new HashMap<>();
+        for (LotteryPrize p : lotteryPrizeMapper.selectList(
+                new LambdaQueryWrapper<LotteryPrize>().eq(LotteryPrize::getLotteryId, lotteryId))) {
+            prizeNames.put(p.getPrizeId(), p.getPrizeName());
+        }
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (LotteryParticipant w : winners) {
+            Map<String, Object> item = new HashMap<>();
+            item.put("recordId", w.getId());
+            item.put("userId", w.getUserId());
+            item.put("prizeId", w.getPrizeId());
+            item.put("prizeName", prizeNames.get(w.getPrizeId()));
+            item.put("prizeLevel", w.getPrizeLevel());
+            item.put("prizeClaimed", w.getPrizeClaimed());
+            item.put("claimedTime", w.getClaimedTime());
+            // 核销码不回传名单接口 — 只允许中奖者本人出示，核销时按码比对
+            result.add(item);
+        }
+        return result;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> verifyPrizeByCode(String recordId, String code, String operatorUserId) {
+        if (!StringUtils.hasText(code)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "核销码不能为空");
+        }
+        String normalized = code.trim();
+        if (!normalized.matches("\\d{6}")) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "核销码格式错误，应为6位数字");
+        }
+        LotteryParticipant record = lotteryParticipantMapper.selectById(recordId);
+        if (record == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "中奖记录不存在");
+        }
+        if (record.getIsWinner() == null || record.getIsWinner() != 1) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该记录不是中奖记录，无法核销");
+        }
+        LotteryActivity activity = getById(record.getLotteryId());
+        if (activity == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "抽奖活动不存在");
+        }
+        // 权限 = 抽奖创建者本人或管理员（对齐 V37 活动核销口径）
+        boolean isAdmin = com.feige.common.security.SecurityUtils.isAdmin();
+        if (!Objects.equals(activity.getUserId(), operatorUserId) && !isAdmin) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "仅发奖方可核销奖品");
+        }
+        // 按码核销: 记录已签发核销码时必须精确匹配（存量无码记录需中奖者先在抽奖页查看触发懒生成）
+        if (!StringUtils.hasText(record.getVerifyCode())) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该中奖记录暂无核销码，请中奖者先在抽奖页查看核销码");
+        }
+        if (!normalized.equals(record.getVerifyCode())) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "核销码不正确，请核对中奖者出示的核销码");
+        }
+        // CAS 核销: 仅 is_winner=1 且未领取(NULL/0)可置为已领取并回写核销时间，防并发重复核销
+        // （prize_claimed 兼容存量 NULL 行：语义等价未领取）
+        LocalDateTime claimedTime = LocalDateTime.now();
+        int affected = lotteryParticipantMapper.update(null,
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<LotteryParticipant>()
+                        .eq(LotteryParticipant::getId, recordId)
+                        .eq(LotteryParticipant::getIsWinner, 1)
+                        .and(w -> w.eq(LotteryParticipant::getPrizeClaimed, 0)
+                                .or().isNull(LotteryParticipant::getPrizeClaimed))
+                        .set(LotteryParticipant::getPrizeClaimed, 1)
+                        .set(LotteryParticipant::getClaimedTime, claimedTime));
+        if (affected == 0) {
+            throw new BusinessException(ErrorCode.CONFLICT, "该奖品已核销，请勿重复核销");
+        }
+        log.info("抽奖奖品核销成功: recordId={}, lotteryId={}, operator={}", recordId, activity.getLotteryId(), operatorUserId);
+        Map<String, Object> result = new HashMap<>();
+        result.put("recordId", recordId);
+        result.put("lotteryId", activity.getLotteryId());
+        result.put("lotteryTitle", activity.getTitle());
+        result.put("userId", record.getUserId());
+        result.put("prizeClaimed", 1);
+        result.put("claimedTime", claimedTime);
+        return result;
+    }
+
+    /**
+     * V41: 生成抽奖内不重复的6位数字领奖核销码（SecureRandom）
+     * 全局唯一性无必要（按 lotteryId+userId 隔离），仅做抽奖内去重重试；
+     * 极端并发下仍可能撞码（影响仅为核销时码与记录逐条比对），可接受
+     */
+    private String generateLotteryUniqueCode(String lotteryId) {
+        String candidate = null;
+        for (int i = 0; i < VERIFY_CODE_GEN_RETRIES; i++) {
+            candidate = String.format("%06d", VERIFY_CODE_RANDOM.nextInt(1_000_000));
+            if (lotteryParticipantMapper.selectCount(new LambdaQueryWrapper<LotteryParticipant>()
+                    .eq(LotteryParticipant::getLotteryId, lotteryId)
+                    .eq(LotteryParticipant::getVerifyCode, candidate)) == 0) {
+                return candidate;
+            }
+        }
+        log.warn("领奖核销码抽奖内去重重试耗尽，使用最后一次候选: lotteryId={}", lotteryId);
+        return candidate;
     }
 
     private static void ensureTenant(LotteryActivity activity, Integer schoolId) {

@@ -137,7 +137,8 @@ class LotteryServiceCoverageTest extends MybatisPlusTestBase {
         Map<String, Object> result = service.drawLottery("l1", "owner");
         assertEquals(2, result.get("totalWinners"));
         assertEquals(2, ((List<?>) result.get("winners")).size());
-        verify(participantMapper, times(1)).update(isNull(), any());
+        // V41: 1 次批量标记中奖 + 2 次逐中奖者签发领奖核销码 = 3 次 update
+        verify(participantMapper, times(3)).update(isNull(), any());
         verify(activityMapper, times(2)).update(isNull(), any());
     }
 

@@ -356,6 +356,21 @@ commit 信息："二轮交叉复审修复 + 8 个管理端接口"。实际改动
 | PUT | `/user/state` | 用户封禁/解禁 |
 | GET | `/content/pending` | 待审核内容列表 |
 
+### 页面装修编辑器（`controller/` 根包，`/v1/page-builder` 前缀 + `hasRole('ADMIN')`）
+
+**PageBuilderController** — `/v1/page-builder`（DIY 页面本体，表 `bbs_page_template`）：`GET /list`、`GET /{id}`、`POST /save`、`POST /draft`、`DELETE /{id}`、`POST /{id}/publish`、`POST /{id}/publish-version`、`GET /{id}/versions`、`GET /{id}/versions/{revisionId}`、`POST /{id}/rollback`、`GET /published/{pageKey}`（公开，供小程序），写操作带 `@RateLimit`。
+
+**PageTemplateLibraryController** — `/v1/page-builder/templates`（云端模板库，2026-09-10 新增，表 `bbs_page_builder_template`，V42）
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/page-builder/templates` | ADMIN + 限流 30/60s | `page=1, pageSize=20, keyword?` | 模板分页（官方 + 本校 + 我的；平台级管理员 schoolId=0/空为全量） |
+| POST | `/v1/page-builder/templates` | ADMIN + 限流 10/60s | body `{name≤60, description?≤255, schema≤500KB, thumbUrl?≤500}` | 保存为云端模板；schema 先过 `PageTemplateService.validateSchema`（`canonicalSchema`，与前端 `parsePageSchema` 等价：legacy 归一 / schemaVersion=1 / ≤100 块 / 块类型白名单 / URL 安全）后入库 |
+| GET | `/v1/page-builder/templates/{id}` | ADMIN + 限流 30/60s | — | 模板详情（跨校模板 404，不泄露存在性） |
+| DELETE | `/v1/page-builder/templates/{id}` | ADMIN + 限流 10/60s | — | 删除模板（仅创建者或平台级管理员 `schoolId=0/空`，其余 403） |
+
+**真机预览端点（pm-editor P1-7）**：`GET /v1/page-builder/{id}/preview-schema`（ADMIN + 限流 30/60s）——返回 `PagePreviewSchema { pageId, pageName, pageKey, source: draft|published|legacy, revisionId?, schema }`。取值顺序：当前草稿修订（`draft_version_id`）→ 已发布修订（`published_version_id`）→ 页面 schema 列兜底；跨校页面 403，不存在 404。小程序动态页消费方式（mini 侧实施另行排期）：以 debug 参数打开 `pages/dynamic/index?key=<pageKey>&preview=1` 并改拉本端点，发布链路零改动。
+
 ---
 
 ## 6. OpenAPI 导出与维护
@@ -379,3 +394,4 @@ SPRING_PROFILES_ACTIVE=dev mvn -f server/pom.xml spring-boot:run -pl feige-web -
 | 2026-09-09 | 首版：23 个 admin 包 Controller 全量清单 + 3 个同前缀根包 Controller + e59da45 批次说明 + 权限模型现状（SUPER_ADMIN 未签发） |
 | 2026-09-10 | 新增第 4 节：P1 功能批次用户端接口（commit `08313ff`/`463e832`）——二手改价/发货单号/退款凭证/仲裁四端点、组局 `joined`、活动核销码三端点（check-in 带 verifyCode / my-signup / verify）、跑腿双向评价与 `list` 的 sort/minCost/maxCost 参数、AI 会话 CRUD 四端点及 `chat/stream` 的 sessionId 扩展；原 4~6 节顺延为 5~7 节 |
 | 2026-09-10 | 第 4 节补录 `POST /v1/auth/logout`（commit `9a4a04d`，需认证 + 限流 10/60s；access 黑名单 + refresh 清除语义）；文档头 HEAD 基线 `463e832` → `9a4a04d` |
+| 2026-09-10 | 第 5 节新增「页面装修编辑器」小节：云端模板库四端点（`/v1/page-builder/templates`，表 `bbs_page_builder_template`，V42，pm-editor P1-6）与真机预览端点（`GET /v1/page-builder/{id}/preview-schema`，pm-editor P1-7，mini 侧消费另行实施） |

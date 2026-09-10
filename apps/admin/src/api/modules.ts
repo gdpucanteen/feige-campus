@@ -5,7 +5,7 @@
 import { request, getCurrentSchoolId, type PageResult } from './core'
 import type {
   User, Content, ErrandOrder, PayRecord, PageTemplate, PageTemplateDraftResult,
-  PageTemplateReleaseResult, PageTemplateRevision,
+  PageTemplateReleaseResult, PageTemplateRevision, PageBuilderTemplate, PagePreviewSchema,
   AdminScoreRecord, InviteCodeParticipant, SevenDayCouple, AITokenUsageRow,
 } from './types'
 
@@ -369,6 +369,18 @@ export const pageBuilderApi = {
     }),
   rollback: (id: string, data: { targetRevisionId: string; expectedVersion?: number }) =>
     request<PageTemplateDraftResult>({ url: `/v1/page-builder/${id}/rollback`, method: 'POST', data }),
+  // ============ 云端模板库（pm-editor P1-6） ============
+  templates: (params?: { page?: number; pageSize?: number; keyword?: string }) =>
+    request<PageResult<PageBuilderTemplate>>({ url: '/v1/page-builder/templates', params: params as Record<string, string | number | boolean | undefined> }),
+  templateDetail: (id: string) =>
+    request<PageBuilderTemplate>({ url: `/v1/page-builder/templates/${id}` }),
+  createTemplate: (data: { name: string; description?: string; schema: string; thumbUrl?: string }) =>
+    request<PageBuilderTemplate>({ url: '/v1/page-builder/templates', method: 'POST', data }),
+  deleteTemplate: (id: string) =>
+    request<void>({ url: `/v1/page-builder/templates/${id}`, method: 'DELETE' }),
+  // ============ 真机预览（pm-editor P1-7，mini 侧后续消费） ============
+  previewSchema: (id: string) =>
+    request<PagePreviewSchema>({ url: `/v1/page-builder/${id}/preview-schema` }),
 }
 
 // ============ BbsConfig Admin API ============

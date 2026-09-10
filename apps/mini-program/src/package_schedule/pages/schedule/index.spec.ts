@@ -27,8 +27,9 @@ vi.mock('vue-i18n', () => ({
 }))
 
 const mockCourseList = vi.fn()
+const mockCourseDelete = vi.fn()
 vi.mock('@/services/api', () => ({
-  operationApi: { courseList: mockCourseList, courseAdd: vi.fn(), courseDelete: vi.fn() },
+  operationApi: { courseList: mockCourseList, courseAdd: vi.fn(), courseUpdate: vi.fn(), courseDelete: mockCourseDelete },
 }))
 
 const authState = { schoolId: 1, user: { id: 'u1' } }
@@ -130,5 +131,106 @@ describe('package_schedule 课表今日高亮', () => {
     expect(wrapper.findAll('.schedule-page__grid-cell--now')).toHaveLength(0)
     // 今日列高亮不受节次影响
     expect(wrapper.findAll('.schedule-page__grid-cell--day-today')).toHaveLength(1)
+  })
+})
+
+describe('package_schedule 课程块编辑/删除 — P1-7', () => {
+  /** 本周有课的课程（第 5 周渲染在今日列第 1-2 节） */
+  const todayCourse = () => ({
+    id: 'c1',
+    courseName: '高等数学',
+    teacherName: '张老师',
+    location: 'A101',
+    weekDay: todayWeekDay(),
+    sectionStart: 1,
+    sectionEnd: 2,
+    startWeek: 1,
+    endWeek: 20,
+  })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    hooks.show = []
+    hooks.pull = []
+    mockCourseList.mockResolvedValue([todayCourse()])
+    mockCourseDelete.mockResolvedValue(undefined)
+  })
+
+  const mountWithCourse = async () => {
+    mockTaro.getStorageSync.mockReturnValue(
+      JSON.stringify({
+        semesterStartMonday: mondayFourWeeksAgo(),
+        periods: { morning: [{ slot: 'morning', period: 1, startTime: '00:00', endTime: '23:59' }] },
+      }),
+    )
+    return mountPage()
+  }
+
+  it('点击课程块: 详情弹窗 confirm=编辑（不再是 cancel=删除），确认后跳编辑页回填', async () => {
+    const wrapper = await mountWithCourse()
+    const courseEl = wrapper.find('.schedule-page__course')
+    expect(courseEl.exists()).toBe(true)
+
+    mockTaro.showModal.mockImplementation((opts: { success?: (res: { confirm: boolean }) => void }) => {
+      opts?.success?.({ confirm: true }) // 用户点"编辑"
+    })
+    await courseEl.trigger('tap')
+    await flushPromises()
+
+    const opts = mockTaro.showModal.mock.calls[0][0] as { title: string; confirmText: string; cancelText: string }
+    expect(opts.title).toBe('高等数学')
+    expect(opts.confirmText).toBe('编辑')
+    expect(opts.cancelText).toBe('关闭')
+    expect(mockTaro.navigateTo).toHaveBeenCalledWith({ url: '/package_schedule/pages/add/index?id=c1' })
+    expect(mockCourseDelete).not.toHaveBeenCalled()
+  })
+
+  it('长按课程块: ActionSheet 删除 → 二次确认 → 调 courseDelete 并刷新列表', async () => {
+    const wrapper = await mountWithCourse()
+    const courseEl = wrapper.find('.schedule-page__course')
+
+    mockTaro.showActionSheet.mockImplementation((opts: { success?: (res: { tapIndex: number }) => void }) => {
+      opts?.success?.({ tapIndex: 1 }) // 选"删除课程"
+    })
+    mockTaro.showModal.mockImplementation((opts: { success?: (res: { confirm: boolean }) => void }) => {
+      opts?.success?.({ confirm: true }) // 确认删除
+    })
+    await courseEl.trigger('longpress')
+    await flushPromises()
+
+    expect(mockTaro.showActionSheet).toHaveBeenCalled()
+    expect(mockCourseDelete).toHaveBeenCalledWith('c1')
+    // 删除成功后重新拉取课程列表
+    expect(mockCourseList.mock.calls.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('长按课程块: ActionSheet 编辑 → 直接跳编辑页，无需二次弹窗', async () => {
+    const wrapper = await mountWithCourse()
+    const courseEl = wrapper.find('.schedule-page__course')
+
+    mockTaro.showActionSheet.mockImplementation((opts: { success?: (res: { tapIndex: number }) => void }) => {
+      opts?.success?.({ tapIndex: 0 }) // 选"编辑课程"
+    })
+    await courseEl.trigger('longpress')
+    await flushPromises()
+
+    expect(mockTaro.navigateTo).toHaveBeenCalledWith({ url: '/package_schedule/pages/add/index?id=c1' })
+    expect(mockCourseDelete).not.toHaveBeenCalled()
+  })
+
+  it('删除二次确认取消 → 不调删除接口', async () => {
+    const wrapper = await mountWithCourse()
+    const courseEl = wrapper.find('.schedule-page__course')
+
+    mockTaro.showActionSheet.mockImplementation((opts: { success?: (res: { tapIndex: number }) => void }) => {
+      opts?.success?.({ tapIndex: 1 })
+    })
+    mockTaro.showModal.mockImplementation((opts: { success?: (res: { confirm: boolean }) => void }) => {
+      opts?.success?.({ confirm: false })
+    })
+    await courseEl.trigger('longpress')
+    await flushPromises()
+
+    expect(mockCourseDelete).not.toHaveBeenCalled()
   })
 })

@@ -165,6 +165,29 @@ export interface PageTemplateRevision extends BaseEntity {
   createdAt?: string
 }
 
+/** 云端模板库模板（pm-editor P1-6，bbs_page_builder_template） */
+export interface PageBuilderTemplate extends BaseEntity {
+  id: string
+  name: string
+  description?: string
+  /** 已通过服务端 canonicalSchema 校验的完整 schema JSON */
+  schema: string
+  thumbUrl?: string
+  creatorId?: string
+  schoolId?: number
+  isOfficial?: number
+}
+
+/** 真机预览 schema（pm-editor P1-7） */
+export interface PagePreviewSchema {
+  pageId: string
+  pageName?: string
+  pageKey?: string
+  source: 'draft' | 'published' | 'legacy' | string
+  revisionId?: string
+  schema: string
+}
+
 export interface PageTemplateDraftResult {
   template: PageTemplate
   revision: PageTemplateRevision

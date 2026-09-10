@@ -6,7 +6,12 @@
  */
 
 export interface ExistingCourse {
+  id?: string
   courseName?: string
+  /** P1-7: 编辑回填所需的可选字段（后端 CourseTable 全量行返回） */
+  teacherName?: string
+  location?: string
+  courseColor?: string
   weekDay: number
   sectionStart: number
   sectionEnd: number
@@ -37,11 +42,13 @@ const intervalOverlap = (aStart: number, aEnd: number, bStart: number, bEnd: num
 /**
  * 找出每个新时间段命中的第一个已存课程冲突。
  * 非法周次（end < start）或节次为 0/负 的新时间段跳过判断（由提交校验兜底）。
+ * P1-7: 编辑场景传 excludeCourseId 排除自身（自己与自己必然"冲突"）。
  */
 export function findConflicts(
   existing: ExistingCourse[],
   pending: PendingSlot[],
   dayMap: readonly number[] = [1, 2, 3, 4, 5, 6, 7],
+  excludeCourseId?: string,
 ): ConflictItem[] {
   const conflicts: ConflictItem[] = []
   if (!Array.isArray(existing) || existing.length === 0) return conflicts
@@ -57,6 +64,7 @@ export function findConflicts(
 
     for (const course of existing) {
       if (!course || course.weekDay !== weekDay) continue
+      if (excludeCourseId && course.id && course.id === excludeCourseId) continue
       const cStart = Math.min(course.sectionStart, course.sectionEnd)
       const cEnd = Math.max(course.sectionStart, course.sectionEnd)
       if (!intervalOverlap(sStart, sEnd, cStart, cEnd)) continue

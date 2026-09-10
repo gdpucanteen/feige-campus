@@ -15,15 +15,70 @@
       </view>
       <!-- BUG-23修复: 后端 draw 接口是"创建者一次性开奖"（非创建者 403"无权开奖"，返回体也无
            prizeId/prizeName/won），原页面把它当用户即时抽奖用。改为"参与抽奖"交互：
-           普通用户仅参与（POST /v1/lottery/participate），开奖由创建者完成，开奖结果见中奖名单。 -->
+           普通用户仅参与（POST /v1/lottery/participate），开奖由创建者完成或到点自动开奖(V41)，
+           开奖结果见中奖名单。已开奖/已截止/已取消时禁用参与。 -->
       <view class="lottery-page__pointer" @tap="participate">
-        <text class="lottery-page__pointer-text">{{ participated ? t('已参与') : t('参与\n抽奖') }}</text>
+        <text class="lottery-page__pointer-text">{{ pointerText }}</text>
       </view>
     </view>
     <!-- 参与提示 -->
     <view class="lottery-page__info">
-      <text class="lottery-page__chances">{{ participated ? t('已参与，等待创建者开奖') : t('点击参与抽奖') }}</text>
+      <text class="lottery-page__chances">{{ participateHint }}</text>
     </view>
+
+    <!-- V41: 开奖状态条（未开奖/已开奖/已取消 + 预定开奖时间/实际开奖时间） -->
+    <view v-if="myResult" class="lottery-page__status" :class="`lottery-page__status--${statusKind}`">
+      <text class="lottery-page__status-label">{{ statusText }}</text>
+      <text v-if="statusTimeText" class="lottery-page__status-time">{{ statusTimeText }}</text>
+    </view>
+
+    <!-- V41: 中奖核销码卡片（仅中奖者本人可见，大字展示供发奖方核对） -->
+    <view v-if="myResult?.isWinner && myResult?.verifyCode" class="lottery-page__code-card">
+      <view class="lottery-page__code-head">
+        <text class="lottery-page__code-title">🎉 {{ t('恭喜中奖') }}</text>
+        <text v-if="myResult.prizeName" class="lottery-page__code-prize">{{ myResult.prizeName }}</text>
+      </view>
+      <text class="lottery-page__code-value">{{ myResult.verifyCode }}</text>
+      <text class="lottery-page__code-tip">{{ t('请向发奖方出示此核销码领取奖品') }}</text>
+      <text v-if="isClaimed" class="lottery-page__code-claimed">✅ {{ t('奖品已领取') }}</text>
+    </view>
+
+    <!-- V41: 创建者核销入口 — 查看中奖名单并按码核销 -->
+    <view v-if="myResult?.isCreator" class="lottery-page__creator">
+      <view class="lottery-page__creator-head" @tap="toggleWinners">
+        <text class="lottery-page__creator-title">{{ t('核销领奖') }}</text>
+        <text class="lottery-page__creator-arrow">{{ showWinners ? '▲' : '▼' }}</text>
+      </view>
+      <view v-if="showWinners" class="lottery-page__creator-body">
+        <text class="lottery-page__creator-tip">{{ t('让中奖者出示核销码，输入后核销') }}</text>
+        <view v-for="w in winners" :key="w.recordId" class="lottery-page__winner-row">
+          <view class="lottery-page__winner-info">
+            <text class="lottery-page__winner-name">{{ w.prizeName || t('奖品') }}</text>
+            <text class="lottery-page__winner-user">{{ w.userId }}</text>
+          </view>
+          <text v-if="w.prizeClaimed === 1" class="lottery-page__winner-claimed">{{ t('已核销') }}</text>
+          <text v-else class="lottery-page__winner-verify-btn" @tap="startVerify(w)">{{ t('核销') }}</text>
+        </view>
+        <view v-if="activeRecordId" class="lottery-page__verify-form">
+          <input
+            v-model="verifyCodeInput"
+            class="lottery-page__verify-input"
+            type="number"
+            maxlength="6"
+            :placeholder="t('6 位核销码')"
+          />
+          <button
+            class="lottery-page__verify-btn"
+            :disabled="verifyCodeInput.length !== 6 || verifying"
+            @tap="handleVerify"
+          >{{ t('确认核销') }}</button>
+        </view>
+        <view v-if="winners.length === 0" class="lottery-page__no-records">
+          <text>{{ t('暂无中奖记录') }}</text>
+        </view>
+      </view>
+    </view>
+
     <!-- 奖品/中奖名单 -->
     <view class="lottery-page__records">
       <text class="lottery-page__records-title">{{ t('奖品列表') }}</text>
@@ -41,10 +96,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onUnmounted } from 'vue'
+import { ref, computed, onUnmounted } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { lotteryApi } from '@/services/api'
+import { lotteryApi, type LotteryMyResult, type LotteryWinnerItem } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
 interface PrizeItem {
@@ -58,6 +113,14 @@ const lotteryId = ref('')
 const prizes = ref<PrizeItem[]>([])
 const participated = ref(false)
 const joining = ref(false)
+// V41: 我的抽奖结果（状态/核销码/创建者标记）
+const myResult = ref<LotteryMyResult | null>(null)
+// V41: 创建者核销面板
+const showWinners = ref(false)
+const winners = ref<LotteryWinnerItem[]>([])
+const activeRecordId = ref('')
+const verifyCodeInput = ref('')
+const verifying = ref(false)
 // MP-LOTTERY-02修复: drawTimer 提到组件顶层，onUnmounted 只注册一次
 let drawTimer: ReturnType<typeof setTimeout> | null = null
 onUnmounted(() => {
@@ -70,11 +133,59 @@ useLoad((options) => {
   if (lotteryId.value) loadLottery()
 })
 
+const isDrawn = computed(() => myResult.value?.activityState === 1)
+const isCancelled = computed(() => myResult.value?.activityState === 2)
+const isClaimed = computed(() => myResult.value?.prizeClaimed === 1)
+const canParticipate = computed(() =>
+  !isDrawn.value && !isCancelled.value && !participated.value)
+
+const pointerText = computed(() => {
+  if (participated.value) return t('已参与')
+  if (isDrawn.value) return t('已开奖')
+  if (isCancelled.value) return t('已取消')
+  return t('参与\n抽奖')
+})
+
+const participateHint = computed(() => {
+  if (isDrawn.value) return t('已开奖，结果见中奖名单')
+  if (isCancelled.value) return t('该抽奖已取消')
+  if (participated.value) return t('已参与，等待开奖（到点自动开奖）')
+  return t('点击参与抽奖')
+})
+
+const statusKind = computed(() => {
+  if (isDrawn.value) return 'drawn'
+  if (isCancelled.value) return 'cancelled'
+  return 'pending'
+})
+
+const statusText = computed(() => {
+  if (isDrawn.value) return t('已开奖')
+  if (isCancelled.value) return t('已取消')
+  return t('未开奖')
+})
+
+const statusTimeText = computed(() => {
+  const r = myResult.value
+  if (!r) return ''
+  if (isDrawn.value && r.drawTime) {
+    return `${t('开奖时间')}：${formatTime(r.drawTime)}`
+  }
+  if (r.deadline) {
+    return `${t('预定开奖时间')}：${formatTime(r.deadline)}`
+  }
+  return ''
+})
+
+const formatTime = (value: string) => (value || '').slice(0, 16).replace('T', ' ')
+
 const loadLottery = async () => {
   try {
-    const [prizeList, participatedRes] = await Promise.all([
+    const [prizeList, participatedRes, resultRes] = await Promise.all([
       lotteryApi.prizes(lotteryId.value),
       lotteryApi.checkParticipated(lotteryId.value).catch(() => ({ participated: false })),
+      // V41: 结果接口失败（如路由参数为 contentId）不阻断页面其余内容
+      lotteryApi.myResult(lotteryId.value).catch(() => null),
     ])
     // BUG-23修复: 奖品来自后端 LotteryPrize（prizeName）
     // V2-10修复: 图片字段为 prizeImage（原误读 prizeImg 恒 undefined，奖品图永远不展示）
@@ -84,11 +195,16 @@ const loadLottery = async () => {
       return { name: item?.prizeName || t('奖品'), image: item?.prizeImage || '' }
     })
     participated.value = !!(participatedRes as { participated?: boolean })?.participated
+    myResult.value = resultRes
+    if (participated.value && !myResult.value) {
+      // checkParticipated 命中但 my-result 失败时保底参与态（状态未知按未开奖展示）
+      myResult.value = { lotteryId: lotteryId.value, activityState: 0, participated: true, isWinner: false }
+    }
   } catch (e) { console.warn('加载抽奖详情失败', e) }
 }
 
 const participate = async () => {
-  if (joining.value || participated.value) return
+  if (joining.value || !canParticipate.value) return
   joining.value = true
   try {
     await lotteryApi.participate(lotteryId.value)
@@ -107,6 +223,49 @@ const participate = async () => {
     joining.value = false
   }
 }
+
+// ==================== V41: 创建者核销 ====================
+
+const toggleWinners = async () => {
+  showWinners.value = !showWinners.value
+  if (showWinners.value && winners.value.length === 0) {
+    await loadWinners()
+  }
+}
+
+const loadWinners = async () => {
+  try {
+    const list = await lotteryApi.winners(lotteryId.value)
+    winners.value = Array.isArray(list) ? list : []
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : ''
+    Taro.showToast({ title: msg || t('加载中奖名单失败'), icon: 'none' })
+  }
+}
+
+const startVerify = (w: LotteryWinnerItem) => {
+  activeRecordId.value = w.recordId
+  verifyCodeInput.value = ''
+}
+
+const handleVerify = async () => {
+  const digits = verifyCodeInput.value.replace(/\D/g, '').slice(0, 6)
+  if (digits.length !== 6 || verifying.value || !activeRecordId.value) return
+  verifying.value = true
+  try {
+    await lotteryApi.verifyPrize(activeRecordId.value, digits)
+    Taro.showToast({ title: t('核销成功'), icon: 'success' })
+    verifyCodeInput.value = ''
+    activeRecordId.value = ''
+    // 刷新名单核销状态与本人结果（若创建者本人也中奖）
+    await Promise.all([loadWinners(), lotteryApi.myResult(lotteryId.value).then((r) => { myResult.value = r }).catch(() => null)])
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : ''
+    Taro.showToast({ title: msg || t('核销失败'), icon: 'none' })
+  } finally {
+    verifying.value = false
+  }
+}
 </script>
 
 <style lang="scss">
@@ -122,6 +281,36 @@ const participate = async () => {
   &__pointer-text { font-size: 24rpx; color: #ff4d4f; font-weight: 700; text-align: center; white-space: pre-line; }
   &__info { text-align: center; padding: 16rpx; }
   &__chances { font-size: 28rpx; color: #fff; font-weight: 600; }
+  // V41: 开奖状态条
+  &__status { display: flex; align-items: center; justify-content: space-between; margin: 8rpx 16rpx 16rpx; padding: 20rpx 24rpx; background: rgba(255,255,255,0.92); border-radius: 16rpx; }
+  &__status-label { font-size: 28rpx; font-weight: 700; color: #ff9f43; }
+  &__status--drawn &__status-label { color: #2e7d32; }
+  &__status--cancelled &__status-label { color: #c62828; }
+  &__status-time { font-size: 24rpx; color: #666; }
+  // V41: 中奖核销码卡片
+  &__code-card { margin: 0 16rpx 16rpx; padding: 32rpx; background: #fff; border-radius: 20rpx; display: flex; flex-direction: column; align-items: center; gap: 16rpx; box-shadow: 0 8rpx 24rpx rgba(0,0,0,0.12); }
+  &__code-head { display: flex; flex-direction: column; align-items: center; gap: 8rpx; }
+  &__code-title { font-size: 32rpx; font-weight: 700; color: #ff4d4f; }
+  &__code-prize { font-size: 26rpx; color: #666; }
+  &__code-value { font-size: 72rpx; font-weight: 800; color: #333; letter-spacing: 16rpx; font-family: 'Courier New', monospace; }
+  &__code-tip { font-size: 24rpx; color: #999; }
+  &__code-claimed { font-size: 26rpx; color: #2e7d32; font-weight: 600; }
+  // V41: 创建者核销入口
+  &__creator { margin: 0 16rpx 16rpx; background: #fff; border-radius: 16rpx; overflow: hidden; }
+  &__creator-head { display: flex; align-items: center; justify-content: space-between; padding: 24rpx; }
+  &__creator-title { font-size: 28rpx; font-weight: 700; color: #4f46e5; }
+  &__creator-arrow { font-size: 22rpx; color: #999; }
+  &__creator-body { padding: 0 24rpx 24rpx; display: flex; flex-direction: column; gap: 16rpx; }
+  &__creator-tip { font-size: 24rpx; color: #999; }
+  &__winner-row { display: flex; align-items: center; justify-content: space-between; padding: 16rpx 0; border-bottom: 1rpx solid #f5f5f5; }
+  &__winner-info { display: flex; flex-direction: column; gap: 4rpx; }
+  &__winner-name { font-size: 26rpx; color: #333; font-weight: 600; }
+  &__winner-user { font-size: 22rpx; color: #bbb; }
+  &__winner-claimed { font-size: 24rpx; color: #2e7d32; }
+  &__winner-verify-btn { font-size: 24rpx; color: #fff; background: #ff6b6b; border-radius: 24rpx; padding: 8rpx 28rpx; }
+  &__verify-form { display: flex; align-items: center; gap: 16rpx; padding: 16rpx 0 0; }
+  &__verify-input { flex: 1; height: 80rpx; background: #f5f5f5; border-radius: 12rpx; text-align: center; font-size: 36rpx; font-weight: 700; letter-spacing: 8rpx; color: #333; }
+  &__verify-btn { width: 200rpx; height: 80rpx; line-height: 80rpx; border-radius: 40rpx; background: #4f46e5; color: #fff; font-size: 26rpx; padding: 0; border: none; }
   &__records { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
   &__records-title { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
   &__record { display: flex; justify-content: space-between; padding: 12rpx 0; border-bottom: 1rpx solid #f5f5f5; }

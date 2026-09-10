@@ -194,6 +194,20 @@ public class PageBuilderController {
         return CommonResult.ok(page);
     }
 
+    /**
+     * 真机预览 schema（pm-editor P1-7）：返回当前草稿的 schema（无草稿修订时回退已发布版）。
+     * 供小程序动态页以 debug 参数消费：pages/dynamic/index?key=<pageKey>&preview=1
+     * （mini 侧消费另行实施）；发布链路零改动。
+     */
+    @GetMapping("/{id}/preview-schema")
+    @Operation(summary = "获取真机预览 schema — 当前草稿（未保存则已发布版）")
+    @PreAuthorize("hasRole('ADMIN')")
+    @com.feige.web.security.RateLimit(key = "user", limit = 30, window = 60, name = "page-builder-preview-schema")
+    public CommonResult<com.feige.service.domain.operation.service.PagePreviewSchema> previewSchema(
+            @PathVariable Long id, HttpServletRequest request) {
+        return CommonResult.ok(pageTemplateService.getPreviewSchema(id, schoolId(request)));
+    }
+
     private Integer schoolId(HttpServletRequest request) {
         Object value = request.getAttribute("schoolId");
         return value instanceof Number number ? number.intValue() : null;

@@ -92,6 +92,8 @@ public abstract class MybatisPlusTestBase {
             // P5 补充实体 — 覆盖率提升测试(Announcement + PageTemplate)
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.operation.entity.Announcement.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.operation.entity.PageTemplate.class);
+            // V42 云端模板库（pm-editor P1-6）
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.operation.entity.PageBuilderTemplate.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.operation.entity.PopupNoRemind.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.Reward.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.social.entity.ActivityOwner.class);

@@ -78,4 +78,31 @@ describe('Lottery API', () => {
       params: { contentId: 'c001' },
     })
   })
+
+  // ==================== V41: 自动开奖 + 领奖核销 ====================
+
+  it('myResult 应携带 lotteryId（我的抽奖结果/核销码）', async () => {
+    await lotteryApi.myResult('l001')
+    expect(requestMock).toHaveBeenCalledWith({
+      url: '/v1/lottery/my-result',
+      params: { lotteryId: 'l001' },
+    })
+  })
+
+  it('winners 应携带 lotteryId 路径参数（中奖名单）', async () => {
+    await lotteryApi.winners('l001')
+    expect(requestMock).toHaveBeenCalledWith({
+      url: '/v1/lottery/l001/winners',
+      method: 'GET',
+    })
+  })
+
+  it('verifyPrize 应 POST 核销码到 prize/{recordId}/verify', async () => {
+    await lotteryApi.verifyPrize('r001', '123456')
+    expect(requestMock).toHaveBeenCalledWith({
+      url: '/v1/lottery/prize/r001/verify',
+      method: 'POST',
+      data: { code: '123456' },
+    })
+  })
 })

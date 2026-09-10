@@ -867,7 +867,10 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
 
     /**
      * BUG-P2-24: 跑腿订单评价
-     * 订单完成后，发布者可对骑手进行评价（1-5星 + 评价标签 + 评价内容）
+     * V40 起双向: 订单完成后，发布者可评骑手，骑手也可评发布者 — 方向由评价人身份推断
+     * （raterId==publisherId → 评骑手；raterId==applicantId → 评发布者；其余拒绝）。
+     * 存储复用 bbs_errand_rating 的 rater/ratee 对称设计（uk_order_rater 保证每评价人每单一条），
+     * 无需额外 DDL。
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -876,9 +879,15 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
         if (order == null) {
             throw new BusinessException(ErrorCode.ERRAND_NOT_FOUND);
         }
-        // 仅发布者可评价
-        if (!java.util.Objects.equals(order.getPublisherId(), raterId)) {
-            throw new BusinessException(ErrorCode.ERRAND_NO_PERMISSION, "仅发布者可评价骑手");
+        // V40: 双向评价 — 按评价人身份推断方向（发布者评骑手 / 骑手评发布者），非双方拒绝
+        boolean byRider;
+        if (java.util.Objects.equals(order.getPublisherId(), raterId)) {
+            byRider = false;
+        } else if (StringUtils.hasText(order.getApplicantId())
+                && order.getApplicantId().equals(raterId)) {
+            byRider = true;
+        } else {
+            throw new BusinessException(ErrorCode.ERRAND_NO_PERMISSION, "仅订单发布者或接单骑手可评价");
         }
         // 订单必须已完成
         if (order.getOrderState() == null || order.getOrderState() != ErrandOrderState.FINISHED.getCode()) {
@@ -924,11 +933,13 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已评价过此订单");
         }
 
+        // V40: 被评价人按方向对称 — 骑手评发布者时 ratee=发布者；发布者评骑手时 ratee=骑手
+        String rateeId = byRider ? order.getPublisherId() : order.getApplicantId();
         ErrandRating rating = new ErrandRating();
         rating.setId(IdUtils.generateOrderedId());
         rating.setOrderId(orderId);
         rating.setRaterId(raterId);
-        rating.setRateeId(order.getApplicantId());
+        rating.setRateeId(rateeId);
         rating.setSchoolId(order.getSchoolId());
         rating.setScore(score);
         rating.setTags(tags);
@@ -936,8 +947,9 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
         rating.setCreateTime(LocalDateTime.now());
         rating.setUpdateTime(LocalDateTime.now());
         errandRatingMapper.insert(rating);
-        // BUG-9修复(评价联动): 评价落库后实时更新骑手评分 — 此前 rating 恒为申请时的 5.0，评分体系名存实亡
-        if (StringUtils.hasText(order.getApplicantId()) && errandRiderService != null) {
+        // BUG-9修复(评价联动): 发布者评价落库后实时更新骑手评分 — 此前 rating 恒为申请时的 5.0，评分体系名存实亡
+        // V40: 骑手评发布者方向不联动骑手评分（被评价人是发布者，非 ErrandRider 档案）
+        if (!byRider && StringUtils.hasText(order.getApplicantId()) && errandRiderService != null) {
             try {
                 ErrandRider ratedRider = errandRiderService.getRiderByUserId(order.getApplicantId());
                 if (ratedRider != null) {
@@ -948,7 +960,7 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
                 log.error("骑手评分联动失败: orderId={}, riderId={}, err={}", orderId, order.getApplicantId(), e.getMessage(), e);
             }
         }
-        log.info("跑腿订单评价: orderId={}, raterId={}, rateeId={}, score={}", orderId, raterId, order.getApplicantId(), score);
+        log.info("跑腿订单评价: orderId={}, raterId={}, rateeId={}, byRider={}, score={}", orderId, raterId, rateeId, byRider, score);
         return rating;
     }
 
@@ -961,5 +973,70 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
                 new LambdaQueryWrapper<ErrandRating>()
                         .eq(ErrandRating::getOrderId, orderId)
                         .orderByDesc(ErrandRating::getCreateTime));
+    }
+
+    // ==================== V40: 跑腿取送凭证照片 ====================
+
+    /** V40: 凭证 URL 最大长度（与列宽 VARCHAR(512) 对齐） */
+    private static final int EVIDENCE_URL_MAX_LEN = 512;
+
+    /**
+     * V40: 骑手上传跑腿取送凭证照片 — 服务端只存 OSS URL。
+     * 校验链: type 白名单 → URL 非空/https/≤512 → 订单存在 → 仅本单骑手 → 状态白名单(ACCEPTED/FINISHED)
+     * → CAS 更新（WHERE order_state 校验通过时的状态，防止校验后订单被并发推进/终结后仍被改写）。
+     * 允许重传覆盖（"confirmFinish 前后均可补传"，最后一次上传为准）。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void uploadEvidence(String orderId, String userId, String type, String photoUrl) {
+        // a) type 白名单: 仅 pickup / deliver
+        if (!ErrandOrderService.EVIDENCE_TYPE_PICKUP.equals(type)
+                && !ErrandOrderService.EVIDENCE_TYPE_DELIVER.equals(type)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "凭证类型不合法（仅支持 pickup/deliver）");
+        }
+        // b) URL 校验: 非空、https 白名单、≤512（与列宽对齐）
+        if (!StringUtils.hasText(photoUrl)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "凭证照片地址不能为空");
+        }
+        if (photoUrl.length() > EVIDENCE_URL_MAX_LEN) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "凭证照片地址不能超过512字符");
+        }
+        if (!photoUrl.startsWith("https://")) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "凭证照片地址必须为 https");
+        }
+        if (!StringUtils.hasText(userId)) {
+            throw new BusinessException(ErrorCode.ERRAND_NO_PERMISSION, "未登录，无法上传凭证");
+        }
+        ErrandOrder order = getById(orderId);
+        if (order == null) {
+            throw new BusinessException(ErrorCode.ERRAND_NOT_FOUND);
+        }
+        // c) 仅本单骑手可上传（防发布者/陌生人伪造履约凭证）
+        if (!StringUtils.hasText(order.getApplicantId()) || !order.getApplicantId().equals(userId)) {
+            throw new BusinessException(ErrorCode.ERRAND_NO_PERMISSION, "仅本单骑手可上传凭证");
+        }
+        // d) 状态白名单: 接单后(ACCEPTED)至已完成(FINISHED)可上传/补传；
+        //    接单前(PAID/PENDING)/取消/申诉仲裁中不可传
+        Integer state = order.getOrderState();
+        boolean stateAllowed = state != null
+                && (state == ErrandOrderState.ACCEPTED.getCode() || state == ErrandOrderState.FINISHED.getCode());
+        if (!stateAllowed) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "订单当前状态不允许上传凭证");
+        }
+        // e) CAS 更新: 以校验通过时的状态为条件，防并发状态变更窗口（影响行数=0 即状态已变更）
+        LambdaUpdateWrapper<ErrandOrder> uw = new LambdaUpdateWrapper<ErrandOrder>()
+                .eq(ErrandOrder::getId, orderId)
+                .eq(ErrandOrder::getOrderState, state)
+                .set(ErrandOrder::getUpdateTime, LocalDateTime.now());
+        if (ErrandOrderService.EVIDENCE_TYPE_PICKUP.equals(type)) {
+            uw.set(ErrandOrder::getPickupPhotoUrl, photoUrl);
+        } else {
+            uw.set(ErrandOrder::getDeliverPhotoUrl, photoUrl);
+        }
+        int affected = baseMapper.update(null, uw);
+        if (affected == 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "订单状态已变更，请刷新后重试");
+        }
+        log.info("跑腿凭证照片已上传: orderId={}, type={}, riderId={}", orderId, type, userId);
     }
 }

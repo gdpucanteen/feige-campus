@@ -47,6 +47,14 @@ public class LotteryParticipant implements Serializable {
     @TableField("win_time")
     private LocalDateTime winTime;
 
+    /** V41: 领奖核销码（6位数字，开奖时生成，仅中奖者本人可见；存量无码记录查询时懒生成） */
+    @TableField("verify_code")
+    private String verifyCode;
+
+    /** V41: 领奖核销时间（prize_claimed 0→1 CAS 核销时回写） */
+    @TableField("claimed_time")
+    private LocalDateTime claimedTime;
+
     @TableLogic
     @TableField(value = "deleted")
     private Integer deleted;

@@ -297,6 +297,37 @@ class OperationControllerTest {
     }
 
     @Test
+    @DisplayName("正常场景 - 编辑课程(P1-7): DTO白名单拷贝后交由Service归属校验")
+    void testUpdateCourse_success() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(courseTableService.updateCourse(eq("c1"), eq("user001"), any(CourseTable.class)))
+                .thenReturn(new CourseTable());
+
+        CourseTableCreateDTO dto = new CourseTableCreateDTO();
+        dto.setCourseName("数学(改)");
+
+        CommonResult<?> result = operationController.updateCourse("c1", dto, request);
+
+        assertEquals(200, result.getCode());
+        verify(courseTableService).updateCourse(eq("c1"), eq("user001"), argThat(c ->
+                "数学(改)".equals(c.getCourseName())));
+    }
+
+    @Test
+    @DisplayName("权限校验 - 未登录编辑课程抛出UNAUTHORIZED")
+    void testUpdateCourse_notAuthenticated() {
+        when(request.getAttribute("userId")).thenReturn(null);
+
+        CourseTableCreateDTO dto = new CourseTableCreateDTO();
+        dto.setCourseName("数学(改)");
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> operationController.updateCourse("c1", dto, request));
+        assertEquals(401, ex.getCode());
+        verifyNoInteractions(courseTableService);
+    }
+
+    @Test
     @DisplayName("权限校验 - 未登录删除课程抛出UNAUTHORIZED")
     void testDeleteCourse_notAuthenticated() {
         when(request.getAttribute("userId")).thenReturn(null);

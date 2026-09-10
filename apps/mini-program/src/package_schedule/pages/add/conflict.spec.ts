@@ -70,6 +70,21 @@ describe('findConflicts', () => {
     const inverted: ExistingCourse = { ...math, sectionStart: 6, sectionEnd: 5 }
     expect(findConflicts([inverted], [slot({ startPeriod: 5, endPeriod: 5 })])).toHaveLength(1)
   })
+
+  it('P1-7: excludeCourseId 排除自身 — 编辑时自己不再算冲突，他人冲突仍命中', () => {
+    const self: ExistingCourse = { id: 'c1', courseName: '高等数学', weekDay: 3, sectionStart: 5, sectionEnd: 6, startWeek: 1, endWeek: 16 }
+    const other: ExistingCourse = { id: 'c2', courseName: '英语', weekDay: 3, sectionStart: 5, sectionEnd: 6, startWeek: 1, endWeek: 16 }
+    // 排除自身后仅剩他人课程冲突
+    const conflicts = findConflicts([self, other], [slot()], [1, 2, 3, 4, 5, 6, 7], 'c1')
+    expect(conflicts).toHaveLength(1)
+    expect(conflicts[0].course.courseName).toBe('英语')
+    // 只有自己时 → 无冲突
+    expect(findConflicts([self], [slot()], [1, 2, 3, 4, 5, 6, 7], 'c1')).toHaveLength(0)
+    // 不排除 → 自己也算冲突（旧行为）
+    expect(findConflicts([self], [slot()])).toHaveLength(1)
+    // excludeCourseId 与课程无 id / 不匹配时不误伤
+    expect(findConflicts([math], [slot()], [1, 2, 3, 4, 5, 6, 7], 'c9')).toHaveLength(1)
+  })
 })
 
 describe('describeConflict', () => {

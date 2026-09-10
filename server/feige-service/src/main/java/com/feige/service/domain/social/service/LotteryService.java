@@ -74,4 +74,30 @@ public interface LotteryService extends IService<LotteryActivity> {
     default boolean checkParticipated(String lotteryId, String userId, Integer schoolId) {
         return checkParticipated(lotteryId, userId);
     }
+
+    /**
+     * V41: 自动开奖 — 扫描"截止时间已到且未开奖(state=0)"的抽奖逐个执行开奖。
+     * 复用手动开奖核心逻辑（CAS 抢锁 + SecureRandom 摇号 + 核销码签发 + 中奖通知），
+     * 单个抽奖人数不足等业务性失败按既有语义回退 state 并跳过，不影响其余。
+     * @return 本轮成功开奖的抽奖数量
+     */
+    int autoDrawDueLotteries();
+
+    /**
+     * V41: 查询当前用户在某抽奖中的结果（是否中奖/核销码/领取状态）。
+     * 中奖记录缺核销码时（存量数据）懒生成并回写。
+     */
+    Map<String, Object> getMyResult(String lotteryId, String userId, Integer schoolId);
+
+    /**
+     * V41: 中奖名单（仅创建者或管理员）— 供创建者核对中奖者并逐个按码核销。
+     */
+    List<?> getWinners(String lotteryId, String operatorUserId, Integer schoolId);
+
+    /**
+     * V41: 领奖核销 — 创建者或管理员按中奖者出示的核销码核销（CAS 防重复）。
+     * 对齐 V37 活动核销模式。
+     * @return 核销结果（中奖人/奖品/核销时间/已核销数）
+     */
+    Map<String, Object> verifyPrizeByCode(String recordId, String code, String operatorUserId);
 }

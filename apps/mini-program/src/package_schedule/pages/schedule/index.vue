@@ -43,6 +43,7 @@
             :key="d"
             :class="['schedule-page__grid-cell', 'schedule-page__grid-cell--course', { 'schedule-page__grid-cell--today': isTodayCol(d) }]"
             @tap="goCourseDetail(d, section)"
+            @longpress="onCourseActions(d, section)"
           >
             <view v-if="getCourse(d, section)" class="schedule-page__course"
               :style="{ background: getCourse(d, section)?.color || '#4f46e5' }">
@@ -221,33 +222,54 @@ useDidShow(() => {
   loadCourses()
 })
 usePullDownRefresh(() => loadCourses())
+// ============ P1-7: 课程块点击/长按操作 ============
+// 原实现把"删除"藏在 showModal 的 cancel 按钮（cancelText=删除），交互反直觉且无编辑入口。
+// 现在: 点击 → 详情（confirm=编辑）；长按 → ActionSheet 编辑/删除（删除需二次确认）。
 const goCourseDetail = (day: number, section: number) => {
   const course = getCourse(day, section)
-  if (course) {
-    Taro.showModal({
-      title: course.courseName,
-      content: `教师: ${course.teacherName || t('未知')}\n教室: ${course.location || t('未知')}\n时间: 第${course.sectionStart}-${course.sectionEnd}节`,
-      showCancel: true,
-      cancelText: t('删除'),
-      confirmText: t('关闭'),
-      success: (res) => {
-        if (!res.confirm && course.id) {
-          Taro.showModal({
-            title: t('确认删除'), content: `删除「${course.courseName}」？`,
-            success: async (r) => {
-              if (r.confirm) {
-                try {
-                  await operationApi.courseDelete(course.id)
-                  Taro.showToast({ title: t('已删除'), icon: 'success' })
-                  loadCourses()
-                } catch { Taro.showToast({ title: t('删除失败'), icon: 'none' }) }
-              }
-            }
-          })
-        }
+  if (!course) return
+  Taro.showModal({
+    title: course.courseName,
+    content: `教师: ${course.teacherName || t('未知')}\n教室: ${course.location || t('未知')}\n时间: 第${course.sectionStart}-${course.sectionEnd}节`,
+    showCancel: true,
+    cancelText: t('关闭'),
+    confirmText: t('编辑'),
+    success: (res) => {
+      if (res.confirm && course.id) goEditCourse(course.id)
+    },
+  })
+}
+
+const goEditCourse = (courseId: string) => {
+  Taro.navigateTo({ url: `/package_schedule/pages/add/index?id=${courseId}` })
+}
+
+const deleteCourse = (course: Course) => {
+  Taro.showModal({
+    title: t('确认删除'),
+    content: `删除「${course.courseName}」？`,
+    success: async (r) => {
+      if (r.confirm && course.id) {
+        try {
+          await operationApi.courseDelete(course.id)
+          Taro.showToast({ title: t('已删除'), icon: 'success' })
+          loadCourses()
+        } catch { Taro.showToast({ title: t('删除失败'), icon: 'none' }) }
       }
-    })
-  }
+    },
+  })
+}
+
+const onCourseActions = (day: number, section: number) => {
+  const course = getCourse(day, section)
+  if (!course) return
+  Taro.showActionSheet({
+    itemList: [t('编辑课程'), t('删除课程')],
+    success: (res) => {
+      if (res.tapIndex === 0 && course.id) goEditCourse(course.id)
+      else if (res.tapIndex === 1) deleteCourse(course)
+    },
+  })
 }
 const goAddCourse = () => {
   Taro.showActionSheet({

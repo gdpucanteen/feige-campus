@@ -112,7 +112,56 @@ public class LotteryController {
         return CommonResult.ok(data);
     }
 
+    // ==================== V41: 自动开奖 + 领奖核销 ====================
+
+    @Operation(summary = "查询我的抽奖结果(是否中奖/领奖核销码，仅本人可见)")
+    @GetMapping("/my-result")
+    public CommonResult<Map<String, Object>> getMyResult(@RequestParam String lotteryId,
+                                                          HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        // V41: 中奖者本人查看核销码；存量无码记录服务层懒生成回写
+        return CommonResult.ok(lotteryService.getMyResult(lotteryId, userId, requiredSchoolId(request)));
+    }
+
+    @Operation(summary = "中奖名单(仅创建者/管理员，供核销对账；不含核销码)")
+    @GetMapping("/{lotteryId}/winners")
+    public CommonResult<List<?>> getWinners(@PathVariable String lotteryId,
+                                             HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        // V41: 校验码不回传名单接口；平台管理员(schoolId=0)允许跨校，非管理员走租户校验
+        return CommonResult.ok(lotteryService.getWinners(lotteryId, userId, optionalSchoolId(request)));
+    }
+
+    @Operation(summary = "领奖核销(创建者/管理员按中奖者出示的核销码核销)")
+    @PostMapping("/prize/{recordId}/verify")
+    @RateLimit(key = "user", limit = 30, window = 60, name = "lottery-prize-verify")
+    public CommonResult<Map<String, Object>> verifyPrize(@PathVariable String recordId,
+                                                          @Valid @RequestBody PrizeVerifyRequest req,
+                                                          HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        // V41: 权限=抽奖创建者本人或管理员（对齐 V37 活动核销口径），CAS 防重复核销
+        Map<String, Object> result = lotteryService.verifyPrizeByCode(recordId, req.getCode(), userId);
+        return CommonResult.ok(result, "核销成功");
+    }
+
+    /** V41: 领奖核销请求体 */
+    @Data
+    public static class PrizeVerifyRequest {
+        @NotBlank(message = "核销码不能为空")
+        private String code;
+    }
+
     private static Integer requiredSchoolId(HttpServletRequest request) {
+        Integer schoolId = optionalSchoolId(request);
+        if (schoolId == null || schoolId <= 0) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.VALIDATION_ERROR, "无法获取学校信息，请重新登录");
+        }
+        return schoolId;
+    }
+
+    /** V41: 宽松解析 — 平台管理员 JWT schoolId=0/缺失时返回 null（由服务层按管理员口径放行） */
+    private static Integer optionalSchoolId(HttpServletRequest request) {
         Object value = request.getAttribute("schoolId");
         Integer schoolId = null;
         if (value instanceof Number number) {
@@ -124,9 +173,8 @@ public class LotteryController {
                 // handled by the validation below
             }
         }
-        if (schoolId == null || schoolId <= 0) {
-            throw new com.feige.common.exception.BusinessException(
-                    com.feige.common.result.ErrorCode.VALIDATION_ERROR, "无法获取学校信息，请重新登录");
+        if (schoolId != null && schoolId <= 0) {
+            return null;
         }
         return schoolId;
     }

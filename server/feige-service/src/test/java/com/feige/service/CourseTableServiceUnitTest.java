@@ -184,6 +184,69 @@ class CourseTableServiceUnitTest extends MybatisPlusTestBase {
         }
     }
 
+    // ==================== updateCourse (P1-7) ====================
+
+    @Nested
+    @DisplayName("updateCourse 编辑课程")
+    class UpdateCourseTests {
+
+        @Test
+        @DisplayName("课程不存在时抛出异常")
+        void notFound_throwsException() {
+            when(courseTableMapper.selectById("c1")).thenReturn(null);
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> courseTableService.updateCourse("c1", "user001", new CourseTable()));
+            assertTrue(ex.getMessage().contains("不存在"));
+        }
+
+        @Test
+        @DisplayName("非本人课程(IDOR防护)时抛出FORBIDDEN")
+        void notOwner_throwsException() {
+            CourseTable course = new CourseTable();
+            course.setId("c1");
+            course.setUserId("user002");
+
+            when(courseTableMapper.selectById("c1")).thenReturn(course);
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> courseTableService.updateCourse("c1", "user001", new CourseTable()));
+            assertEquals(ErrorCode.FORBIDDEN.getCode(), ex.getCode());
+            assertTrue(ex.getMessage().contains("无权"));
+        }
+
+        @Test
+        @DisplayName("正常更新: 白名单字段变更, userId/schoolId 不被覆盖, updateTime 刷新")
+        void ownerUpdate_success() {
+            CourseTable course = new CourseTable();
+            course.setId("c1");
+            course.setUserId("user001");
+            course.setSchoolId(3);
+            course.setCourseName("旧课名");
+
+            CourseTable updates = new CourseTable();
+            updates.setCourseName("新课名");
+            updates.setWeekDay(2);
+            updates.setSectionStart(3);
+            updates.setSectionEnd(4);
+            updates.setLocation("新教室");
+
+            when(courseTableMapper.selectById("c1")).thenReturn(course);
+            doReturn(true).when(courseTableService).updateById(any(CourseTable.class));
+
+            CourseTable result = courseTableService.updateCourse("c1", "user001", updates);
+
+            assertEquals("新课名", result.getCourseName());
+            assertEquals(2, result.getWeekDay());
+            assertEquals("新教室", result.getLocation());
+            // 归属与校区维度不可被编辑请求篡改
+            assertEquals("user001", result.getUserId());
+            assertEquals(3, result.getSchoolId());
+            assertNotNull(result.getUpdateTime());
+            verify(courseTableService).updateById(any(CourseTable.class));
+        }
+    }
+
     // ==================== getCoursesByUserId 边界场景 ====================
 
     @Test

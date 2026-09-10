@@ -114,6 +114,7 @@ public class ErrandController {
      * F1(P1)修复: 按查看者身份脱敏敏感字段 — 对齐二手交易 H-1 修复方案（交易双方之外不可见原文）。
      * - 发布者(publisherId)与接单骑手(applicantId)本人可见 orderContact 原文与 orderPayNumber
      * - 其他用户: orderContact 脱敏为 138****1234 形式（保留前3后4，中间****），orderPayNumber 置 null
+     * V40: 凭证照片URL仅交易双方可见 — 非双方查看者置空（凭证属履约隐私，且避免外部拼凑 OSS 链接）。
      *
      * @param order    订单实体（原地脱敏）
      * @param viewerId 当前登录用户ID（未登录/null 按陌生人处理）
@@ -128,6 +129,8 @@ public class ErrandController {
         if (!isPublisher && !isRider) {
             order.setOrderContact(maskContact(order.getOrderContact()));
             order.setOrderPayNumber(null);
+            order.setPickupPhotoUrl(null);
+            order.setDeliverPhotoUrl(null);
         }
     }
 
@@ -200,11 +203,12 @@ public class ErrandController {
     /**
      * P1-1: 评价跑腿订单 — 暴露 BUG-P2-24 已实现的 rateErrand（此前无 Controller 入口）。
      * 权限/状态前置均由 Service 层既有校验兜底：
-     * - 仅订单发布者可评价（"仅发布者可评价骑手"）；当前服务语义为发布者评骑手单向
+     * - V40 双向: 评价人身份推断方向 — 发布者评骑手 / 骑手评发布者；非订单双方拒绝
      * - 订单必须已完成（FINISHED=5）才可评价
-     * - 评分范围 1-5 + Redis SETNX + DB 查重幂等（重复评价报"已评价过此订单"）
+     * - 评分范围 1-5 + Redis SETNX + DB 查重幂等（uk_order_rater 保证每评价人每单一条，重复评价报"已评价过此订单"）
      */
-    @Operation(summary = "评价跑腿订单(发布者评已完成订单的骑手)", description = "score 1-5星；tags/content 可选；仅发布者可评价 FINISHED 订单")
+    @Operation(summary = "评价跑腿订单(双向: 发布者评骑手/骑手评发布者，方向由身份推断)",
+            description = "score 1-5星；tags/content 可选；仅订单双方可评价 FINISHED 订单；每人每单仅一条")
     @PostMapping("/{id}/rate")
     @RateLimit(key = "user", limit = 10, window = 60, name = "errand-rate")
     public CommonResult<com.feige.service.domain.errand.entity.ErrandRating> rate(
@@ -218,7 +222,7 @@ public class ErrandController {
     }
 
     /**
-     * P1-1: 获取订单评价列表（按评价时间倒序）
+     * 获取订单评价列表（按评价时间倒序，含双向评价记录）
      */
     @Operation(summary = "获取订单评价列表")
     @GetMapping("/{id}/ratings")
@@ -226,5 +230,27 @@ public class ErrandController {
             @PathVariable String id
     ) {
         return CommonResult.ok(errandOrderService.getRatingsByOrderId(id));
+    }
+
+    // ==================== V40: 跑腿取送凭证照片 ====================
+
+    /**
+     * V40: 骑手上传跑腿取送凭证照片（服务端只存 OSS URL，文件本体走既有 /v1/upload/image 安全控制）。
+     * 权限/状态前置由 Service 层校验：仅本单骑手(applicantId)；状态 ACCEPTED/FINISHED（送达凭证 confirmFinish 前后均可补传）；
+     * URL 必须 https 且 ≤512 字符；允许重传覆盖。type=pickup 上传取件凭证，type=deliver 上传送达凭证。
+     */
+    @Operation(summary = "上传取送凭证照片(仅本单骑手)",
+            description = "type=pickup 取件凭证 / type=deliver 送达凭证；photoUrl 为 /v1/upload/image 返回的 https URL；"
+                    + "接单后(ACCEPTED)至完成后(FINISHED)均可上传/补传")
+    @PostMapping("/{id}/evidence")
+    @RateLimit(key = "user", limit = 20, window = 60, name = "errand-evidence")
+    public CommonResult<Void> uploadEvidence(
+            @PathVariable String id,
+            @Valid @RequestBody com.feige.web.dto.ErrandEvidenceDTO dto,
+            HttpServletRequest request
+    ) {
+        String userId = (String) request.getAttribute("userId");
+        errandOrderService.uploadEvidence(id, userId, dto.getType(), dto.getPhotoUrl());
+        return CommonResult.ok();
     }
 }

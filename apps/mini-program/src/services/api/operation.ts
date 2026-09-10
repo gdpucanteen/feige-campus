@@ -42,4 +42,7 @@ export const operationApi = {
     request<void>({ url: '/v1/operation/course/add', method: 'POST', data }),
   courseDelete: (courseId: string) =>
     request<void>({ url: `/v1/operation/course/${courseId}`, method: 'DELETE' }),
+  /** P1-7: 编辑本人课程（后端归属校验，字段契约与 courseAdd 一致） */
+  courseUpdate: (courseId: string, data: CourseAddParams) =>
+    request<void>({ url: `/v1/operation/course/${courseId}`, method: 'PUT', data }),
 }

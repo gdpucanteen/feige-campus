@@ -8,7 +8,7 @@ import lombok.Data;
 
 /**
  * 跑腿订单评价DTO — P1-1: 暴露既有 rateErrand 服务能力
- * 权限与状态前置（仅发布者可评价已完成订单的骑手）由 ErrandOrderServiceImpl.rateErrand 校验
+ * V40: 双向评价 — 权限与状态前置（仅订单双方、订单 FINISHED、方向按评价人身份推断、每评价人每单一条）由 ErrandOrderServiceImpl.rateErrand 校验
  */
 @Data
 public class ErrandRateDTO {

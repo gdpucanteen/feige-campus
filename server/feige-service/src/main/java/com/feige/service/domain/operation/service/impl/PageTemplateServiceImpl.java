@@ -19,6 +19,7 @@ import com.feige.service.domain.operation.service.PageTemplatePublishCommand;
 import com.feige.service.domain.operation.service.PageTemplateReleaseResult;
 import com.feige.service.domain.operation.service.PageTemplateRollbackCommand;
 import com.feige.service.domain.operation.service.PageTemplateService;
+import com.feige.service.domain.operation.service.PagePreviewSchema;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -302,6 +303,33 @@ public class PageTemplateServiceImpl extends ServiceImpl<PageTemplateMapper, Pag
         if (!this.update(new UpdateWrapper<PageTemplate>().eq("id", page.getId()).eq("version", expected)
                 .set("schema", schema).set("draft_version_id", revision.getId()).set("version", expected + 1))) throw conflict();
         return new PageTemplateDraftResult(getPageById(page.getId(), command.schoolId()), revision);
+    }
+
+    @Override
+    public String validateSchema(String schema) {
+        return canonicalSchema(schema);
+    }
+
+    @Override
+    public PagePreviewSchema getPreviewSchema(long id, Integer schoolId) {
+        PageTemplate page = getPageById(id, schoolId);
+        if (page == null) throw new BusinessException(ErrorCode.NOT_FOUND, "页面不存在");
+        if (page.getDraftVersionId() != null && revisionMapper != null) {
+            PageTemplateRevision draft = revisionMapper.selectById(page.getDraftVersionId());
+            if (draft != null && Long.valueOf(id).equals(draft.getTemplateId()) && draft.getSchema() != null) {
+                return new PagePreviewSchema(id, page.getPageName(), page.getPageKey(),
+                        PagePreviewSchema.SOURCE_DRAFT, draft.getId(), draft.getSchema());
+            }
+        }
+        if (page.getPublishedVersionId() != null && revisionMapper != null) {
+            PageTemplateRevision published = revisionMapper.selectById(page.getPublishedVersionId());
+            if (published != null && Long.valueOf(id).equals(published.getTemplateId()) && published.getSchema() != null) {
+                return new PagePreviewSchema(id, page.getPageName(), page.getPageKey(),
+                        PagePreviewSchema.SOURCE_PUBLISHED, published.getId(), published.getSchema());
+            }
+        }
+        return new PagePreviewSchema(id, page.getPageName(), page.getPageKey(),
+                PagePreviewSchema.SOURCE_LEGACY, null, page.getSchema());
     }
 
     private PageTemplateRevision createRevision(PageTemplate page, String schema, String source, String actorId) {

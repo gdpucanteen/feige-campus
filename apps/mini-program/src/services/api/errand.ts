@@ -16,13 +16,16 @@ export interface ErrandPublishResult {
   orderPayNumber?: string | null
 }
 
-/** 跑腿订单评价 — 对齐后端 ErrandRating 实体（P1-1: 发布者评骑手） */
+/** 凭证类型 — 对齐后端 ErrandOrderService EVIDENCE_TYPE_* 常量（V40） */
+export type ErrandEvidenceType = 'pickup' | 'deliver'
+
+/** 跑腿订单评价 — 对齐后端 ErrandRating 实体（V40 起双向: rater=发布者→评骑手 / rater=骑手→评发布者） */
 export interface ErrandRatingVO {
   id: string
   orderId: string
-  /** 评价人ID（发布者） */
+  /** 评价人ID（发布者评骑手时=发布者；骑手评发布者时=骑手） */
   raterId: string
-  /** 被评价人ID（骑手） */
+  /** 被评价人ID（发布者评骑手时=骑手；骑手评发布者时=发布者） */
   rateeId: string
   /** 评分 1-5 星 */
   score: number
@@ -52,9 +55,12 @@ export const errandApi = {
     request<PageResult<unknown>>({ url: '/v1/errand/my', params }),
   appeal: (id: string, reason: string) =>
     request<void>({ url: `/v1/errand/${id}/appeal`, method: 'POST', params: { reason } }),
-  // ===== P1-1: 评价（复用既有 rateErrand 服务校验：仅发布者可评 FINISHED 订单的骑手）=====
+  // ===== P1-1: 评价（V40 起双向: 发布者评骑手 / 骑手评发布者，方向由后端按身份推断；每人每单仅一条）=====
   rate: (id: string, data: { score: number; tags?: string; content?: string }) =>
     request<ErrandRatingVO>({ url: `/v1/errand/${id}/rate`, method: 'POST', data }),
   ratings: (id: string) =>
     request<ErrandRatingVO[]>({ url: `/v1/errand/${id}/ratings` }),
+  // ===== V40: 取送凭证照片（仅本单骑手可传；服务端只存 URL，文件本体走 ossApi.uploadImage）=====
+  uploadEvidence: (id: string, type: ErrandEvidenceType, photoUrl: string) =>
+    request<void>({ url: `/v1/errand/${id}/evidence`, method: 'POST', data: { type, photoUrl } }),
 }

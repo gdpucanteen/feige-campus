@@ -65,6 +65,12 @@
             class="order-card__btn order-card__btn--chat"
             @tap.stop="goChat(item)"
           >{{ currentTab === 0 ? t('联系接单人') : t('联系发布者') }}</button>
+          <!-- V40: 骑手侧已完成订单"评价发布者"入口（后端 rateErrand 双向幂等，重复进入展示已评价态） -->
+          <button
+            v-if="currentTab === 1 && item.orderState === 5"
+            class="order-card__btn order-card__btn--rate"
+            @tap.stop="goRatePublisher(item.id)"
+          >{{ t('评价发布者') }}</button>
         </view>
       </view>
 
@@ -307,6 +313,11 @@ const goChat = (item: Order) => {
   Taro.navigateTo({ url: `/pages/chat/index?${params}` })
 }
 
+// V40: 骑手评价发布者入口 — 跳评价页并带 role=rider（方向仅影响文案，鉴权由后端按身份推断）
+const goRatePublisher = (orderId: string) => {
+  Taro.navigateTo({ url: `/package_errand/pages/errand-rate/index?id=${orderId}&role=rider` })
+}
+
 const formatTime = (timeStr?: string): string => {
   if (!timeStr) return ''
   const d = new Date(timeStr)
@@ -530,6 +541,8 @@ const formatTime = (timeStr?: string): string => {
 
     &--cancel { background: #f5f5f5; color: #666; }
     &--confirm { background: #4f46e5; color: #fff; }
+    /* V40: 骑手"评价发布者" */
+    &--rate { background: #4f46e5; color: #fff; }
   }
 }
 

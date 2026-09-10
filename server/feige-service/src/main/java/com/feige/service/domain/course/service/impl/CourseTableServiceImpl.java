@@ -85,6 +85,36 @@ public class CourseTableServiceImpl extends ServiceImpl<CourseTableMapper, Cours
     }
 
     @Override
+    public CourseTable updateCourse(String courseId, String userId, CourseTable updates) {
+        // P1-7: 归属校验与 deleteCourse 同口径（IDOR 防护）
+        CourseTable course = getById(courseId);
+        if (course == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "课程不存在");
+        }
+        if (!java.util.Objects.equals(course.getUserId(), userId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无权修改他人课程");
+        }
+        // 仅白名单业务字段可变更（userId/schoolId/createTime 不在可编辑范围）
+        course.setCourseName(updates.getCourseName());
+        course.setCourseCode(updates.getCourseCode());
+        course.setTeacherName(updates.getTeacherName());
+        course.setCredits(updates.getCredits());
+        course.setCourseType(updates.getCourseType());
+        course.setCourseColor(updates.getCourseColor());
+        course.setRemark(updates.getRemark());
+        course.setWeekDay(updates.getWeekDay());
+        course.setSectionStart(updates.getSectionStart());
+        course.setSectionEnd(updates.getSectionEnd());
+        course.setStartWeek(updates.getStartWeek());
+        course.setEndWeek(updates.getEndWeek());
+        course.setLocation(updates.getLocation());
+        course.setUpdateTime(LocalDateTime.now());
+        updateById(course);
+        log.info("课程更新: id={}, userId={}, schoolId={}", courseId, userId, course.getSchoolId());
+        return course;
+    }
+
+    @Override
     public boolean deleteCourse(String courseId, String userId) {
         // 修复: IDOR — 校验课程归属
         CourseTable course = getById(courseId);

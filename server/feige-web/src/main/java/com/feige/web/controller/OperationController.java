@@ -174,6 +174,31 @@ public class OperationController {
         }
         // BUG-P1-15修复: 从 DTO 构造 CourseTable 实体，userId 由服务端设置
         CourseTable course = new CourseTable();
+        copyDtoToCourse(dto, course);
+        course.setUserId(userId);
+        return CommonResult.ok(courseTableService.addCourse(course));
+    }
+
+    @Operation(summary = "编辑课程")
+    @PutMapping("/course/{courseId}")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "operation-course-update")
+    public CommonResult<?> updateCourse(@PathVariable String courseId,
+                                        @Valid @RequestBody CourseTableCreateDTO dto,
+                                        HttpServletRequest request) {
+        // P1-7: 编辑本人课程 — 字段校验复用 CreateDTO，归属校验在 Service 层（与 deleteCourse 同口径）
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        CourseTable updates = new CourseTable();
+        copyDtoToCourse(dto, updates);
+        return CommonResult.ok(courseTableService.updateCourse(courseId, userId, updates));
+    }
+
+    /**
+     * DTO → 实体白名单拷贝（add/update 共用；userId/schoolId/createTime/updateTime/deleted 均不由客户端设置）
+     */
+    private void copyDtoToCourse(CourseTableCreateDTO dto, CourseTable course) {
         course.setCourseName(dto.getCourseName());
         course.setCourseCode(dto.getCourseCode());
         course.setTeacherName(dto.getTeacherName());
@@ -187,8 +212,6 @@ public class OperationController {
         course.setStartWeek(dto.getStartWeek());
         course.setEndWeek(dto.getEndWeek());
         course.setLocation(dto.getLocation());
-        course.setUserId(userId);
-        return CommonResult.ok(courseTableService.addCourse(course));
     }
 
     @Operation(summary = "删除课程")

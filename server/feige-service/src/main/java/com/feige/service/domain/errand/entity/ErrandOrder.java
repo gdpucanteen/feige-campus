@@ -114,6 +114,14 @@ public class ErrandOrder implements Serializable {
     @TableField("finish_time")
     private LocalDateTime finishTime;
 
+    /** V40: 取件凭证照片URL（仅本单骑手可上传，https，≤512） */
+    @TableField("pickup_photo_url")
+    private String pickupPhotoUrl;
+
+    /** V40: 送达凭证照片URL（仅本单骑手可上传，confirmFinish 前后均可补传，https，≤512） */
+    @TableField("deliver_photo_url")
+    private String deliverPhotoUrl;
+
     @TableField(value = "create_time", fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 
