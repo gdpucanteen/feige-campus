@@ -117,7 +117,7 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import Taro, { useLoad, useShareAppMessage, useShareTimeline } from '@tarojs/taro'
+import Taro, { useLoad, useDidShow, useShareAppMessage, useShareTimeline } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import ShareButton from '@/components/ShareButton.vue'
 import { errandApi, ossApi } from '@/services/api'
@@ -186,6 +186,10 @@ const timeline = computed(() => buildErrandTimeline({
 }))
 
 useLoad((options) => { orderId.value = options?.id || ''; if (orderId.value) loadDetail(); else { Taro.showToast({ title: t('参数错误'), icon: 'none' }); loading.value = false } })
+// M-1 修复（v7-r2）: 双向评价在 errand-rate 页提交后仅 navigateBack，本页此前无 useDidShow
+// → 返回后 hasRated（基于 ratings）与评价区块展示陈旧。每次回到页面重拉详情+评价列表；
+// 首次进入的 show 与 useLoad 的 loadDetail 重叠（此时 loading 仍为 true），用 loading 守卫天然去重。
+useDidShow(() => { if (orderId.value && !loading.value) loadDetail() })
 const loadDetail = async () => { if (!orderId.value) return; try { detail.value = await errandApi.detail(orderId.value) as unknown as ErrandDetail; loadRatings() } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) } finally { loading.value = false } }
 // P1-1: 评价列表加载失败静默（非核心信息，不打断详情展示）
 const loadRatings = async () => {

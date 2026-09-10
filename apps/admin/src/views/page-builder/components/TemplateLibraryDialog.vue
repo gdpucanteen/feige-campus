@@ -213,7 +213,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { pageTemplates } from '../registry'
 import type { UserPageTemplate } from '../composables/usePageTemplates'
@@ -222,7 +222,7 @@ import type { PageBuilderTemplate } from '@/api/types'
 
 const { t } = useI18n()
 
-defineProps<{
+const props = defineProps<{
   visible: boolean
   blocks: BlockData[]
   userTemplates: UserPageTemplate[]
@@ -269,11 +269,29 @@ const handleSaveAsCloudTemplate = () => {
   const name = cloudName.value.trim()
   if (!name) return
   emit('save-as-cloud-template', { name, description: cloudDescription.value.trim() || undefined })
-  cloudName.value = ''
-  cloudDescription.value = ''
+  // L-3 修复（v7-r2）: 父级保存是异步的，此前 emit 后立即清空表单，失败（名称重复/超限/
+  // schema 非法/网络）后用户输入丢失。emit 无法拿到父级异步结果，改为记录挂起态 + 列表快照，
+  // 等 cloudSaving true→false 边沿判定：列表中出现快照外的新模板 = 保存成功才清空，
+  // 否则保留输入（错误文案由 useCloudTemplates 统一 ElMessage 提示）。
+  pendingCloudSave.value = { snapshotIds: new Set(props.cloudTemplates.map((tpl) => tpl.id)) }
 }
 
-/** 打开弹窗即由父级拉取云端列表；表单随保存动作自清空 */
+/** 挂起中的云端保存（emit 时的 cloudTemplates id 快照），null = 无挂起 */
+const pendingCloudSave = ref<{ snapshotIds: Set<string> } | null>(null)
+
+watch(() => props.cloudSaving, (saving, prev) => {
+  if (!pendingCloudSave.value || prev !== true || saving !== false) return
+  const pending = pendingCloudSave.value
+  pendingCloudSave.value = null
+  // 本地校验失败时父级不置 cloudSaving（无 false 边沿），表单同样保留
+  const saved = props.cloudTemplates.some((tpl) => !pending.snapshotIds.has(tpl.id))
+  if (saved) {
+    cloudName.value = ''
+    cloudDescription.value = ''
+  }
+})
+
+/** 打开弹窗即由父级拉取云端列表；云端保存表单在异步保存成功后才清空（L-3） */
 
 const formatTime = (ts: number) => {
   try {

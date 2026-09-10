@@ -109,7 +109,15 @@ public class CourseTableServiceImpl extends ServiceImpl<CourseTableMapper, Cours
         course.setEndWeek(updates.getEndWeek());
         course.setLocation(updates.getLocation());
         course.setUpdateTime(LocalDateTime.now());
-        updateById(course);
+        // V7-R1-8 并发守卫: updateById（逻辑删除过滤后 WHERE id=? AND deleted=0）影响 0 行
+        // 说明期间课程已被并发删除/变更，不得照旧返回成功——重查区分语义
+        if (!updateById(course)) {
+            if (getById(courseId) == null) {
+                throw new BusinessException(ErrorCode.NOT_FOUND, "课程不存在或已被删除");
+            }
+            // 仍可见但更新未生效（极端竞态）: 提示调用方重试，避免假成功
+            throw new BusinessException(ErrorCode.CONFLICT, "课程状态已变化，请重试");
+        }
         log.info("课程更新: id={}, userId={}, schoolId={}", courseId, userId, course.getSchoolId());
         return course;
     }

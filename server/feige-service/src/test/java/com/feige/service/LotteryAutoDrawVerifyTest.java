@@ -39,6 +39,7 @@ import static org.mockito.Mockito.*;
  *
  * 覆盖:
  *  - autoDrawDueLotteries: 到期扫描触发/无到期抽奖空转/人数不足按既有语义跳过/重复开奖幂等(CAS 0)
+ *    /系统性异常上抛整批回滚（V7-R1-3）/核销码撞码唯一索引换码重试（V7-R1-7 加固）
  *  - 开奖核销码签发: 中奖者逐个写入 6 位核销码 + 中奖通知携带核销码（remind 管线生产者）
  *  - verifyPrizeByCode: 码格式/码不匹配/CAS 防重复核销/非中奖记录/权限(创建者/管理员/陌生人)
  *  - getMyResult: 中奖者见码（存量无码懒生成）/未中奖不见码
@@ -180,8 +181,8 @@ class LotteryAutoDrawVerifyTest extends MybatisPlusTestBase {
     }
 
     @Test
-    @DisplayName("autoDraw-单个抽奖系统性异常不中断整轮扫描")
-    void autoDraw_singleFailure_doesNotAbortBatch() {
+    @DisplayName("autoDraw-系统性异常上抛使整批事务回滚（吞掉会让 CAS 半开奖状态被提交而卡死）")
+    void autoDraw_systemicFailure_propagatesToRollBackBatch() {
         LotteryActivity bad = dueActivity();
         bad.setLotteryId("L_bad");
         LotteryActivity good = dueActivity();
@@ -189,19 +190,65 @@ class LotteryAutoDrawVerifyTest extends MybatisPlusTestBase {
         doReturn(List.of(bad, good)).when(service).list(any(Wrapper.class));
         doReturn(bad).when(service).getById("L_bad");
         doReturn(good).when(service).getById("L_good");
-        // 第一个抽奖 CAS 时抛系统性异常
+        // 第一个抽奖 CAS 时抛系统性异常（死锁/连接中断等）
         when(mapper.update(isNull(), any(Wrapper.class)))
-                .thenThrow(new RuntimeException("db glitch"))
-                .thenReturn(1);
+                .thenThrow(new RuntimeException("db deadlock"));
+
+        // 系统性异常必须向上抛出 → 整批 @Transactional 回滚（v7-r1 V7-R1-3:
+        // 逐项吞掉会让 CAS 已置 state=1 的半开奖状态照常提交，抽奖永久卡"已开奖"）
+        RuntimeException ex = assertThrows(RuntimeException.class, () -> service.autoDrawDueLotteries());
+        assertEquals("db deadlock", ex.getMessage());
+        // 整批中止: 后续抽奖不继续，无中奖标记/通知写出
+        verify(participantMapper, never()).update(isNull(), any(Wrapper.class));
+        verify(messageProducer, never()).sendNotification(any(NotificationMessage.class));
+    }
+
+    @Test
+    @DisplayName("autoDraw-核销码并发撞码（uk 唯一索引 DuplicateKey）换码重试后成功签发")
+    void autoDraw_verifyCodeCollision_retriesWithNewCode() {
+        LotteryActivity activity = dueActivity();
+        doReturn(List.of(activity)).when(service).list(any(Wrapper.class));
+        doReturn(activity).when(service).getById("L1");
+        when(mapper.update(isNull(), any(Wrapper.class))).thenReturn(1); // CAS 抢锁成功
         when(prizeMapper.selectList(any(Wrapper.class))).thenReturn(List.of(prize(1)));
-        when(participantMapper.selectList(any(Wrapper.class))).thenReturn(List.of(participant("r1", "u1")));
+        when(participantMapper.selectList(any(Wrapper.class)))
+                .thenReturn(List.of(participant("r1", "u1")));
         when(participantMapper.selectCount(any(Wrapper.class))).thenReturn(0L);
-        when(participantMapper.update(isNull(), any(Wrapper.class))).thenReturn(1);
+        // 第1次=中奖标记批量更新；第2次=核销码写入撞唯一索引；第3次=换码重试成功
+        when(participantMapper.update(isNull(), any(Wrapper.class)))
+                .thenReturn(1)
+                .thenThrow(new org.springframework.dao.DuplicateKeyException("uk_lottery_participant_verify_code"))
+                .thenReturn(1);
 
         int drawn = service.autoDrawDueLotteries();
 
         assertEquals(1, drawn);
-        verify(messageProducer, times(1)).sendNotification(any(NotificationMessage.class));
+        // 中奖标记 + 撞码 1 次 + 换码重试成功 = 3 次 participant update
+        verify(participantMapper, times(3)).update(isNull(), any(Wrapper.class));
+        ArgumentCaptor<NotificationMessage> notice = ArgumentCaptor.forClass(NotificationMessage.class);
+        verify(messageProducer, times(1)).sendNotification(notice.capture());
+        assertTrue(notice.getValue().getContent().matches(".*核销码 \\d{6}.*"),
+                "换码重试后通知应携带最终签发的6位核销码");
+    }
+
+    @Test
+    @DisplayName("autoDraw-核销码撞码重试耗尽（极端并发）上抛系统性异常，不假成功")
+    void autoDraw_verifyCodeCollisionExhausted_propagates() {
+        LotteryActivity activity = dueActivity();
+        doReturn(List.of(activity)).when(service).list(any(Wrapper.class));
+        doReturn(activity).when(service).getById("L1");
+        when(mapper.update(isNull(), any(Wrapper.class))).thenReturn(1); // CAS 抢锁成功
+        when(prizeMapper.selectList(any(Wrapper.class))).thenReturn(List.of(prize(1)));
+        when(participantMapper.selectList(any(Wrapper.class)))
+                .thenReturn(List.of(participant("r1", "u1")));
+        when(participantMapper.selectCount(any(Wrapper.class))).thenReturn(0L);
+        // 第1次=中奖标记；此后核销码写入持续撞码
+        when(participantMapper.update(isNull(), any(Wrapper.class)))
+                .thenReturn(1)
+                .thenThrow(new org.springframework.dao.DuplicateKeyException("uk_lottery_participant_verify_code"));
+
+        assertThrows(IllegalStateException.class, () -> service.autoDrawDueLotteries());
+        verify(messageProducer, never()).sendNotification(any(NotificationMessage.class));
     }
 
     // ==================== 手动开奖（复用核心）核销码签发 ====================

@@ -111,7 +111,7 @@
 
 <script setup lang="ts">
 import { ref, reactive } from 'vue'
-import Taro, { useLoad, usePullDownRefresh } from '@tarojs/taro'
+import Taro, { useLoad, useDidShow, usePullDownRefresh } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { errandApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -160,6 +160,13 @@ useLoad((options) => {
 
 usePullDownRefresh(() => {
   loadData(1).finally(() => Taro.stopPullDownRefresh())
+})
+
+// M-1 修复（v7-r2）: 双向评价在 errand-rate 页提交后仅 navigateBack，本页此前仅下拉刷新可救
+// → 返回列表后订单状态/“评价发布者”入口陈旧。每次回到页面重拉当前 tab 第一页；
+// 首次进入的 show 与 useLoad 的 loadData 重叠（loading 守卫在函数首行），天然去重不重复请求。
+useDidShow(() => {
+  loadData(1)
 })
 
 const loadData = async (p: number) => {

@@ -245,6 +245,43 @@ class CourseTableServiceUnitTest extends MybatisPlusTestBase {
             assertNotNull(result.getUpdateTime());
             verify(courseTableService).updateById(any(CourseTable.class));
         }
+
+        @Test
+        @DisplayName("V7-R1-8 并发删除守卫: updateById 影响 0 行且重查不存在 → NOT_FOUND")
+        void concurrentDeleted_notFound() {
+            CourseTable course = new CourseTable();
+            course.setId("c1");
+            course.setUserId("user001");
+
+            // 第一次=归属校验命中；第二次=updateById 影响 0 行后的重查已被并发删除
+            when(courseTableMapper.selectById("c1")).thenReturn(course).thenReturn(null);
+            doReturn(false).when(courseTableService).updateById(any(CourseTable.class));
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> courseTableService.updateCourse("c1", "user001", new CourseTable()));
+
+            assertEquals(ErrorCode.NOT_FOUND.getCode(), ex.getCode());
+            assertTrue(ex.getMessage().contains("删除") || ex.getMessage().contains("不存在"),
+                    "并发删除场景应返回不存在语义");
+        }
+
+        @Test
+        @DisplayName("V7-R1-8 并发变更守卫: updateById 影响 0 行但仍可见 → CONFLICT 提示重试，不假成功")
+        void concurrentModified_conflictRetryHint() {
+            CourseTable course = new CourseTable();
+            course.setId("c1");
+            course.setUserId("user001");
+
+            // 归属校验与重查均命中（课程仍存在，只是更新未生效的极端竞态）
+            when(courseTableMapper.selectById("c1")).thenReturn(course);
+            doReturn(false).when(courseTableService).updateById(any(CourseTable.class));
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> courseTableService.updateCourse("c1", "user001", new CourseTable()));
+
+            assertEquals(ErrorCode.CONFLICT.getCode(), ex.getCode());
+            assertTrue(ex.getMessage().contains("重试"));
+        }
     }
 
     // ==================== getCoursesByUserId 边界场景 ====================

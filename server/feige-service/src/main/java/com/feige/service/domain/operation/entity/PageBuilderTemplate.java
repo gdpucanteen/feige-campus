@@ -28,6 +28,13 @@ public class PageBuilderTemplate {
     @Schema(description = "模板描述")
     private String description;
 
+    /**
+     * 页面 schema JSON（规范形态）。
+     * 列名 schema_json: SCHEMA 是 MySQL 保留字，MP 不做关键字转义，
+     * 裸 `schema` 列在生成 SQL 中报 1064（V41 迁移同名列，v7-r1 V7-R1-2）。
+     * Java 属性名保持 schema，API/Service 契约不变。
+     */
+    @TableField("schema_json")
     @Schema(description = "页面 schema JSON（规范形态，≤500KB / ≤100 块）")
     private String schema;
 

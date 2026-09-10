@@ -51,7 +51,7 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
     /** V41: 领奖核销码随机源 — SecureRandom 防可预测（6位数字码，含前导0），对齐 V37 活动核销码 */
     private static final java.security.SecureRandom VERIFY_CODE_RANDOM = new java.security.SecureRandom();
 
-    /** V41: 核销码抽奖内去重重试次数（耗尽后用最后一次候选，撞码兜底语义见 V41 迁移注释） */
+    /** V41: 核销码抽奖内查重重试次数；并发撞码由 V39 唯一索引拦截 + 换码重试兜底 */
     private static final int VERIFY_CODE_GEN_RETRIES = 5;
 
     /** V41: 自动开奖单轮扫描上限（每分钟一轮，LIMIT 防积压首轮全量拉取） */
@@ -300,11 +300,7 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
             if (!(recordIdObj instanceof String recordId)) {
                 continue;
             }
-            String code = generateLotteryUniqueCode(lotteryId);
-            lotteryParticipantMapper.update(null,
-                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<LotteryParticipant>()
-                            .eq(LotteryParticipant::getId, recordId)
-                            .set(LotteryParticipant::getVerifyCode, code));
+            String code = writeVerifyCodeWithRetry(lotteryId, recordId, false);
             w.put("verifyCode", code);
         }
 
@@ -326,8 +322,11 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
 
     /**
      * V41: 自动开奖（定时任务入口）— 扫描"截止时间已到且未开奖"的抽奖逐个执行开奖。
-     * 整批一个事务（LIMIT 100 有界）：单个抽奖业务性失败（人数不足等）按既有语义
-     * 回退 state 并跳过，不影响其余；系统性异常整批回滚待下轮重试（CAS 抢锁保证幂等）。
+     * 整批一个事务（LIMIT 100 有界）：单个抽奖业务性失败（人数不足/已被并发开奖等，
+     * doDrawLottery 内要么未抢锁、要么已显式回退 state=0）跳过不影响其余；
+     * 系统性异常（死锁/连接中断等 RuntimeException）不捕获、直接上抛使整批事务
+     * 回滚——否则 CAS 已抢锁的半开奖状态（state=1 无中奖记录/核销码）会被提交，
+     * 活动永久卡死"已开奖"。整批回滚后由下一轮定时任务重试（CAS 抢锁保证幂等）。
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -354,10 +353,10 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
                 // 既有语义: 人数不足已回退 state=0，保留创建者手动开奖/取消入口；下轮不再重复告警刷屏
                 skipped++;
                 log.info("自动开奖跳过: lotteryId={}, reason={}", activity.getLotteryId(), e.getMessage());
-            } catch (Exception e) {
-                skipped++;
-                log.error("自动开奖失败: lotteryId={}", activity.getLotteryId(), e);
             }
+            // 非 BusinessException 的系统性异常不再吞: 直接上抛 → 整批 @Transactional 回滚
+            // （自调用不经过代理也不会置 rollback-only，吞掉后照常提交正是危害所在），
+            // 下一轮扫描重试。
         }
         if (drawn > 0 || skipped > 0) {
             log.info("自动开奖定时扫描完成: due={}, drawn={}, skipped={}", dueList.size(), drawn, skipped);
@@ -542,14 +541,10 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
         // 存量兜底: V41 前开奖的中奖记录无核销码，本人查询时懒生成回写（对齐 V37 getMySignUp 模式）
         String verifyCode = record.getVerifyCode();
         if (!StringUtils.hasText(verifyCode)) {
-            String code = generateLotteryUniqueCode(lotteryId);
-            int affected = lotteryParticipantMapper.update(null,
-                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<LotteryParticipant>()
-                            .eq(LotteryParticipant::getId, record.getId())
-                            .isNull(LotteryParticipant::getVerifyCode)
-                            .set(LotteryParticipant::getVerifyCode, code));
-            if (affected > 0) {
-                verifyCode = code;
+            // onlyWhenAbsent=CAS: 仅对仍无码的行写入，防覆盖并发下他人已写码
+            String written = writeVerifyCodeWithRetry(lotteryId, record.getId(), true);
+            if (written != null) {
+                verifyCode = written;
             } else {
                 // 并发下他人已写入 — 重读最新值，避免返回脏 null
                 record = lotteryParticipantMapper.selectById(record.getId());
@@ -661,8 +656,9 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
 
     /**
      * V41: 生成抽奖内不重复的6位数字领奖核销码（SecureRandom）
-     * 全局唯一性无必要（按 lotteryId+userId 隔离），仅做抽奖内去重重试；
-     * 极端并发下仍可能撞码（影响仅为核销时码与记录逐条比对），可接受
+     * 全局唯一性无必要（按 lotteryId+userId 隔离），仅做抽奖内查重重试；
+     * 极端并发撞码由 uk_lottery_participant_verify_code(lottery_id, verify_code)
+     * 唯一索引（V39 迁移）拦截，写入方 {@link #writeVerifyCodeWithRetry} 换码重试
      */
     private String generateLotteryUniqueCode(String lotteryId) {
         String candidate = null;
@@ -676,6 +672,36 @@ public class LotteryServiceImpl extends ServiceImpl<LotteryActivityMapper, Lotte
         }
         log.warn("领奖核销码抽奖内去重重试耗尽，使用最后一次候选: lotteryId={}", lotteryId);
         return candidate;
+    }
+
+    /**
+     * V39加固: 核销码写入 — 与 uk_lottery_participant_verify_code(lottery_id, verify_code)
+     * 唯一索引协同: 两阶段设计下"查重通过"与"写入提交"之间仍可能被并发抢占，
+     * 唯一索引在 DB 侧兜底拦截（DuplicateKey），此处换码重试（有界）。
+     *
+     * @param onlyWhenAbsent true=仅对存量无码行写入（懒生成 CAS，防覆盖他人已写码）
+     * @return 实际写入的码；update 影响 0 行（如 onlyWhenAbsent 下他人已写入）返回 null
+     * @throws IllegalStateException 有界重试耗尽仍撞码（极端并发）——系统性异常上抛，
+     *               由调用方事务整体回滚（自动开奖整批回滚待下轮重试 / 请求失败重试）
+     */
+    private String writeVerifyCodeWithRetry(String lotteryId, String recordId, boolean onlyWhenAbsent) {
+        for (int i = 0; i < VERIFY_CODE_GEN_RETRIES; i++) {
+            String candidate = generateLotteryUniqueCode(lotteryId);
+            com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<LotteryParticipant> wrapper =
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<LotteryParticipant>()
+                            .eq(LotteryParticipant::getId, recordId)
+                            .set(LotteryParticipant::getVerifyCode, candidate);
+            if (onlyWhenAbsent) {
+                wrapper.isNull(LotteryParticipant::getVerifyCode);
+            }
+            try {
+                return lotteryParticipantMapper.update(null, wrapper) > 0 ? candidate : null;
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                log.info("领奖核销码并发撞码（唯一索引拦截），换码重试: lotteryId={}, recordId={}, attempt={}",
+                        lotteryId, recordId, i + 1);
+            }
+        }
+        throw new IllegalStateException("领奖核销码换码重试耗尽: lotteryId=" + lotteryId + ", recordId=" + recordId);
     }
 
     private static void ensureTenant(LotteryActivity activity, Integer schoolId) {

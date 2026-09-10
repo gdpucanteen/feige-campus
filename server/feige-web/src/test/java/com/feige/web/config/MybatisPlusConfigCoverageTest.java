@@ -12,6 +12,10 @@ import com.baomidou.mybatisplus.extension.plugins.handler.TenantLineHandler;
 import com.baomidou.mybatisplus.extension.plugins.inner.PaginationInnerInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.inner.TenantLineInnerInterceptor;
 import jakarta.servlet.http.HttpServletRequest;
+import net.sf.jsqlparser.expression.Alias;
+import net.sf.jsqlparser.expression.Expression;
+import net.sf.jsqlparser.expression.operators.relational.EqualsTo;
+import net.sf.jsqlparser.schema.Table;
 import org.apache.ibatis.reflection.MetaObject;
 import org.apache.ibatis.reflection.SystemMetaObject;
 import org.junit.jupiter.api.AfterEach;
@@ -90,12 +94,115 @@ class MybatisPlusConfigCoverageTest {
                 "bbs_secondhand_favorite(V34 建表, 无 school_id 列) 必须忽略租户拦截");
         assertTrue(handler.ignoreTable("bbs_secondhand_view_history"),
                 "bbs_secondhand_view_history(V34 建表, 无 school_id 列) 必须忽略租户拦截");
+        // C-8-TENANT修复: 无 school 列的 V42 基线表必须忽略租户拦截
+        assertTrue(handler.ignoreTable("bbs_second_hand_chat"),
+                "bbs_second_hand_chat(V42 基线, 无 school 列, userId 归属过滤) 必须忽略租户拦截");
+        assertTrue(handler.ignoreTable("bbs_subscription_count"),
+                "bbs_subscription_count(V42 基线, 无 school 列) 必须忽略租户拦截");
+        // C-8-TENANT修复: 错误表名 bbs_secondhand_chat 已删除，不再命中忽略清单
+        assertFalse(handler.ignoreTable("bbs_secondhand_chat"),
+                "bbs_secondhand_chat 为从未存在的错误表名，不应再被忽略");
+        // C-8-TENANT修复: camelCase 租户列表不忽略（走按表列名映射 schoolId，保持租户隔离）
+        assertFalse(handler.ignoreTable("bbs_inform"));
+        assertFalse(handler.ignoreTable("bbs_activityowner"));
+        assertFalse(handler.ignoreTable("bbs_userschool"));
         // 反向断言: 有 school_id 列的表必须保持租户过滤（防止误加进忽略清单）
         assertFalse(handler.ignoreTable("bbs_party_join"));
         assertFalse(handler.ignoreTable("bbs_clock_in_activity"));
         assertFalse(handler.ignoreTable("bbs_clock_in_record"));
         assertFalse(handler.ignoreTable("bbs_reward"));
         assertFalse(handler.ignoreTable("bbs_userplate"));
+    }
+
+    /**
+     * C-8-TENANT修复: 租户列名按表解析 —
+     * camelCase 租户列表(bbs_inform/bbs_activityowner/bbs_userschool)注入 schoolId，
+     * 默认表注入 school_id，忽略表不生成租户条件（buildTableExpression 返回 null）
+     */
+    @Test
+    void tenantHandler_perTableTenantColumn() {
+        when(request.getAttribute("schoolId")).thenReturn(5L);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        TenantLineInnerInterceptor tenant =
+                (TenantLineInnerInterceptor) new MybatisPlusConfig().mybatisPlusInterceptor().getInterceptors().get(0);
+
+        // camelCase 租户列表: WHERE 注入列名为 schoolId
+        Expression camel = tenant.buildTableExpression(new Table("bbs_userschool"), null, "");
+        assertInstanceOf(EqualsTo.class, camel);
+        assertEquals("schoolId", ((EqualsTo) camel).getLeftExpression().toString(),
+                "bbs_userschool 物理列为 camelCase(schoolId)，注入列名必须为 schoolId");
+        // 带别名的表: 列名需带别名前缀（与父类 getAliasColumn 一致）
+        Table aliased = new Table("bbs_inform");
+        aliased.setAlias(new Alias("i"));
+        Expression aliasedCamel = tenant.buildTableExpression(aliased, null, "");
+        assertEquals("i.schoolId", ((EqualsTo) aliasedCamel).getLeftExpression().toString());
+        Table aliasedOwner = new Table("bbs_activityowner");
+        aliasedOwner.setAlias(new Alias("ao"));
+        assertEquals("ao.schoolId",
+                ((EqualsTo) tenant.buildTableExpression(aliasedOwner, null, "")).getLeftExpression().toString());
+
+        // 默认表（有 school_id 列）: 保持原生 school_id 列名
+        assertEquals("school_id",
+                ((EqualsTo) tenant.buildTableExpression(new Table("bbs_party_join"), null, "")).getLeftExpression().toString());
+
+        // 忽略表（无 school 列）: 不生成租户条件
+        assertNull(tenant.buildTableExpression(new Table("bbs_second_hand_chat"), null, ""));
+        assertNull(tenant.buildTableExpression(new Table("bbs_subscription_count"), null, ""));
+        assertNull(tenant.buildTableExpression(new Table("bbs_ai_chat_message"), null, ""));
+    }
+
+    /**
+     * C-8-TENANT修复: SQL 改写端到端 — INSERT 列/值追加与 SELECT/UPDATE WHERE 注入按表解析列名
+     */
+    @Test
+    void tenantHandler_sqlRewrite_perTableColumn() {
+        when(request.getAttribute("schoolId")).thenReturn(5L);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        TenantLineInnerInterceptor tenant =
+                (TenantLineInnerInterceptor) new MybatisPlusConfig().mybatisPlusInterceptor().getInterceptors().get(0);
+
+        // INSERT: camel 租户列表追加 schoolId 列 + 租户值
+        String camelInsert = tenant.parserSingle("INSERT INTO bbs_inform (informId, userId) VALUES (?, ?)", null);
+        assertFalse(camelInsert.toLowerCase().contains("school_id"),
+                "camel 租户列表 INSERT 不得注入 school_id 列: " + camelInsert);
+        assertTrue(camelInsert.contains("schoolId"), "camel 租户列表 INSERT 应追加 schoolId 列: " + camelInsert);
+        // INSERT: 已含租户列的 camel 表不重复追加
+        String camelInsertWithCol = tenant.parserSingle(
+                "INSERT INTO bbs_inform (informId, userId, schoolId) VALUES (?, ?, ?)", null);
+        assertEquals(1, countOccurrences(camelInsertWithCol, "schoolId"),
+                "已含 schoolId 列的 INSERT 不应重复追加: " + camelInsertWithCol);
+        // INSERT: 默认表仍追加 school_id
+        String defaultInsert = tenant.parserSingle("INSERT INTO bbs_party_join (id, userId) VALUES (?, ?)", null);
+        assertTrue(defaultInsert.toLowerCase().contains("school_id"),
+                "默认表 INSERT 应追加 school_id 列: " + defaultInsert);
+        // INSERT: 忽略表原样不改写
+        String ignoredInsert = tenant.parserSingle("INSERT INTO bbs_second_hand_chat (id, userId) VALUES (?, ?)", null);
+        assertFalse(ignoredInsert.toLowerCase().contains("school"),
+                "忽略表 INSERT 不应注入任何租户列: " + ignoredInsert);
+
+        // SELECT: camel 租户列表 WHERE 注入 schoolId
+        String camelSelect = tenant.parserSingle("SELECT * FROM bbs_activityowner WHERE state = 0", null);
+        assertFalse(camelSelect.toLowerCase().contains("school_id"),
+                "camel 租户列表 SELECT 不得注入 school_id: " + camelSelect);
+        assertTrue(camelSelect.contains("schoolId = 5"), "camel 租户列表 SELECT 应注入 schoolId = 5: " + camelSelect);
+        // UPDATE: camel 租户列表 WHERE 注入 schoolId
+        String camelUpdate = tenant.parserSingle("UPDATE bbs_userschool SET state = 1 WHERE id = 'x'", null);
+        assertFalse(camelUpdate.toLowerCase().contains("school_id"));
+        assertTrue(camelUpdate.contains("schoolId = 5"), "camel 租户列表 UPDATE 应注入 schoolId = 5: " + camelUpdate);
+        // DELETE: 忽略表不改写
+        String ignoredSelect = tenant.parserSingle("SELECT * FROM bbs_subscription_count WHERE user_id = 'u'", null);
+        assertFalse(ignoredSelect.toLowerCase().contains("school"),
+                "忽略表 SELECT 不应注入任何租户条件: " + ignoredSelect);
+    }
+
+    private static int countOccurrences(String text, String token) {
+        int count = 0;
+        int idx = 0;
+        while ((idx = text.indexOf(token, idx)) >= 0) {
+            count++;
+            idx += token.length();
+        }
+        return count;
     }
 
     @Test

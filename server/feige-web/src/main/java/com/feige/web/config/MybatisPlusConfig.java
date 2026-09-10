@@ -1,6 +1,8 @@
 package com.feige.web.config;
 
 import com.baomidou.mybatisplus.core.handlers.MetaObjectHandler;
+import com.baomidou.mybatisplus.core.toolkit.CollectionUtils;
+import com.baomidou.mybatisplus.core.toolkit.ExceptionUtils;
 import com.baomidou.mybatisplus.extension.plugins.MybatisPlusInterceptor;
 import com.baomidou.mybatisplus.extension.plugins.handler.TenantLineHandler;
 import com.baomidou.mybatisplus.extension.plugins.inner.OptimisticLockerInnerInterceptor;
@@ -9,11 +11,25 @@ import com.baomidou.mybatisplus.extension.plugins.inner.TenantLineInnerIntercept
 import com.feige.common.security.SecurityUtils;
 import net.sf.jsqlparser.expression.Expression;
 import net.sf.jsqlparser.expression.LongValue;
+import net.sf.jsqlparser.expression.operators.relational.ExpressionList;
+import net.sf.jsqlparser.expression.operators.relational.ParenthesedExpressionList;
+import net.sf.jsqlparser.schema.Column;
+import net.sf.jsqlparser.schema.Table;
+import net.sf.jsqlparser.statement.insert.Insert;
+import net.sf.jsqlparser.statement.select.AllColumns;
+import net.sf.jsqlparser.statement.select.FromItem;
+import net.sf.jsqlparser.statement.select.ParenthesedSelect;
+import net.sf.jsqlparser.statement.select.PlainSelect;
+import net.sf.jsqlparser.statement.select.Select;
+import net.sf.jsqlparser.statement.select.SelectItem;
+import net.sf.jsqlparser.statement.select.Values;
+import net.sf.jsqlparser.statement.update.UpdateSet;
 import org.apache.ibatis.reflection.MetaObject;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -23,9 +39,41 @@ import java.util.Set;
  * 修复:
  * - 注册 OptimisticLockerInnerInterceptor 以支持 @Version 乐观锁
  * - 注册 TenantLineInnerInterceptor 实现多租户自动隔离（school_id）
+ * - C-8-TENANT: 租户列名按表解析 — 少数 legacy 命名表物理列为 camelCase(schoolId)，
+ *   见 {@link #CAMEL_CASE_TENANT_TABLES}；其余表仍为默认 school_id
  */
 @Configuration
 public class MybatisPlusConfig {
+
+    /**
+     * 默认租户列名（snake_case 表）
+     */
+    static final String TENANT_COLUMN_DEFAULT = "school_id";
+
+    /**
+     * camelCase 租户列名（legacy 命名表，V42 基线建表对齐实体 @TableField("schoolId")）
+     */
+    static final String TENANT_COLUMN_CAMEL = "schoolId";
+
+    /**
+     * C-8-TENANT修复: 租户列为 camelCase(schoolId) 的表（实体 @TableField("schoolId")，
+     * V42 基线建表物理列即 camelCase）。
+     * 这些表不加入 IGNORE_TABLES——它们与普通 school_id 表一样需要租户行级隔离，
+     * 仅注入的列名不同（schoolId 而非 school_id），由 {@link SchoolTenantLineInterceptor}
+     * 按表名解析列名，否则拦截器注入不存在的 school_id 列必然运行期 Unknown column。
+     */
+    private static final Set<String> CAMEL_CASE_TENANT_TABLES = Set.of(
+            "bbs_inform",        // Inform @TableField("schoolId")
+            "bbs_activityowner", // ActivityOwner @TableField("schoolId")
+            "bbs_userschool"     // UserSchool @TableField("schoolId")
+    );
+
+    /**
+     * 按表名解析租户列名：camelCase 表返回 schoolId，其余返回默认 school_id
+     */
+    static String tenantColumnFor(String tableName) {
+        return CAMEL_CASE_TENANT_TABLES.contains(tableName) ? TENANT_COLUMN_CAMEL : TENANT_COLUMN_DEFAULT;
+    }
 
 /**
  * 不需要多租户隔离的表（全局表/系统表/无 school_id 列的表）
@@ -52,7 +100,13 @@ public class MybatisPlusConfig {
             "bbs_admire",           // 点赞记录（通过 targetId 关联）
             "bbs_remind",           // 提醒消息（通过 userId 关联）
             "bbs_chat",             // 聊天消息（通过 userId 关联）
-            "bbs_secondhand_chat",  // 二手聊天（通过 userId 关联）
+            // C-8-TENANT修复: 原条目误写为 bbs_secondhand_chat（从未命中任何真实表——实体
+            // SecondHandChat @TableName 为 bbs_second_hand_chat，V42 基线亦按该名建表），
+            // 导致该表全部 SQL 被注入不存在的 school_id 列必然 Unknown column。
+            // 表无 school 列（senderId/receiverId/userId/chaterId 维度），行级安全由 service 层
+            // userId 归属过滤保证（SecondHandChatServiceImpl: getChatListPage/markRead/
+            // getUnreadCount 均 eq(userId)，acceptOfferAndUpdatePrice 校验 receiverId=卖家）
+            "bbs_second_hand_chat", // 二手聊天（通过 userId 关联；消息双副本按 userId 读写）
             "bbs_errand_rider",     // 骑手信息（通过 userId 关联）
             "bbs_task_order_applicant", // 任务申请（通过 orderId 关联）
             // 修复: 以下表无 school_id 列，必须加入忽略列表，否则多租户拦截器会注入不存在的列导致SQL错误
@@ -89,6 +143,10 @@ public class MybatisPlusConfig {
             "bbs_signupinfo",            // 活动报名信息（归属由 SignUpActivity.schoolId+ownerId 及 userId 保证）
             "bbs_secondhand_favorite",   // 二手收藏（user_id+item_id 归属，商品行已有租户隔离）
             "bbs_secondhand_view_history", // 二手浏览历史（user_id+item_id 归属，同上）
+            // C-8-TENANT修复: bbs_subscription_count 无 school 列（user_id+template_id 维度，
+            // SubscriptionCount 实体全字段无 schoolId/school_id），且当前零 Mapper/Service 调用方
+            // （仅 SubscriptionCountMapper 接口声明），加入忽略清单防止注入不存在的 school_id 列
+            "bbs_subscription_count",    // 订阅消息计数（user_id 维度，无 school 列）
             "flyway_schema_history"      // Flyway 迁移表
     );
 
@@ -96,7 +154,9 @@ public class MybatisPlusConfig {
     public MybatisPlusInterceptor mybatisPlusInterceptor() {
         MybatisPlusInterceptor interceptor = new MybatisPlusInterceptor();
         // 多租户插件（必须放在分页之前）
-        interceptor.addInnerInterceptor(new TenantLineInnerInterceptor(new TenantLineHandler() {
+        // C-8-TENANT: 使用按表解析租户列名的子类，camelCase 租户列表(bbs_inform等)注入 schoolId，
+        // 其余表行为与 MP 原生 TenantLineInnerInterceptor 完全一致（注入 school_id）
+        interceptor.addInnerInterceptor(new SchoolTenantLineInterceptor(new TenantLineHandler() {
             @Override
             public Expression getTenantId() {
                 Long schoolId = SecurityUtils.getCurrentSchoolId();
@@ -143,5 +203,131 @@ public class MybatisPlusConfig {
                 this.strictUpdateFill(metaObject, "updateTime", LocalDateTime.class, LocalDateTime.now());
             }
         };
+    }
+
+    /**
+     * C-8-TENANT修复: 按表解析租户列名的租户拦截器。
+     * <p>MP 3.5.12 的 {@link TenantLineHandler} 接口只有无参 getTenantIdColumn()
+     * （javap 核实: getTenantId/getTenantIdColumn()/ignoreTable/ignoreInsert 四方法，
+     * 无按表名重载），故通过子类覆写实现按表列名:</p>
+     * <ul>
+     *   <li>{@link #getAliasColumn(Table)} — SELECT/UPDATE/DELETE 的 WHERE 注入路径
+     *       （父类 buildTableExpression 调用本方法构造 EqualsTo）；</li>
+     *   <li>{@link #processInsert} — INSERT 列/值注入路径（父类直接用无参
+     *       getTenantIdColumn() 追加列名），camel 租户列表复刻父类逻辑仅替换列名解析，
+     *       非 camel 表直接委托 super 保持原生行为。</li>
+     * </ul>
+     */
+    static final class SchoolTenantLineInterceptor extends TenantLineInnerInterceptor {
+
+        SchoolTenantLineInterceptor(TenantLineHandler tenantLineHandler) {
+            super(tenantLineHandler);
+        }
+
+        /**
+         * 租户条件列名按表解析（与父类一致: 有别名时需带别名前缀，兼容隐式内连接）
+         */
+        @Override
+        protected Column getAliasColumn(Table table) {
+            StringBuilder column = new StringBuilder();
+            if (table.getAlias() != null) {
+                column.append(table.getAlias().getName()).append('.');
+            }
+            column.append(tenantColumnFor(table.getName()));
+            return new Column(column.toString());
+        }
+
+        @Override
+        protected void processInsert(Insert insert, int index, String sql, Object obj) {
+            if (!CAMEL_CASE_TENANT_TABLES.contains(insert.getTable().getName())) {
+                // 非 camel 租户列表: 与 MP 原生行为一致（列名 school_id）
+                super.processInsert(insert, index, sql, obj);
+                return;
+            }
+            processInsertWithColumn(insert, tenantColumnFor(insert.getTable().getName()), obj);
+        }
+
+        /**
+         * 复刻 TenantLineInnerInterceptor#processInsert（MP 3.5.12），仅租户列名按表解析
+         */
+        private void processInsertWithColumn(Insert insert, String tenantIdColumn, Object obj) {
+            TenantLineHandler handler = getTenantLineHandler();
+            if (handler.ignoreTable(insert.getTable().getName())) {
+                return;
+            }
+            List<Column> columns = insert.getColumns();
+            if (CollectionUtils.isEmpty(columns)) {
+                // 针对不给列名的insert 不处理
+                return;
+            }
+            if (handler.ignoreInsert(columns, tenantIdColumn)) {
+                // 针对已给出租户列的insert 不处理
+                return;
+            }
+            columns.add(new Column(tenantIdColumn));
+            Expression tenantId = handler.getTenantId();
+            // INSERT ... ON DUPLICATE KEY UPDATE 时同步追加租户列赋值
+            List<UpdateSet> duplicateUpdateSets = insert.getDuplicateUpdateSets();
+            if (CollectionUtils.isNotEmpty(duplicateUpdateSets)) {
+                duplicateUpdateSets.add(new UpdateSet(new Column(tenantIdColumn), tenantId));
+            }
+            Select select = insert.getSelect();
+            if (select instanceof PlainSelect) {
+                processInsertSelectWithColumn(select, tenantIdColumn, (String) obj);
+            } else if (insert.getValues() != null) {
+                Values values = insert.getValues();
+                ExpressionList<Expression> expressions = (ExpressionList<Expression>) values.getExpressions();
+                if (expressions instanceof ParenthesedExpressionList) {
+                    expressions.addExpression(tenantId);
+                } else {
+                    if (CollectionUtils.isNotEmpty(expressions)) {
+                        int len = expressions.size();
+                        for (int i = 0; i < len; i++) {
+                            Expression expression = expressions.get(i);
+                            if (expression instanceof ParenthesedExpressionList) {
+                                ((ParenthesedExpressionList<Expression>) expression).addExpression(tenantId);
+                            } else {
+                                expressions.add(tenantId);
+                            }
+                        }
+                    } else {
+                        expressions.add(tenantId);
+                    }
+                }
+            } else {
+                throw ExceptionUtils.mpe("Failed to process multiple-table update, please exclude the tableName or statementId");
+            }
+        }
+
+        /**
+         * 复刻 processInsertSelect/appendSelectItem（INSERT ... SELECT 路径），仅追加的租户列名按表解析
+         */
+        private void processInsertSelectWithColumn(Select selectBody, String tenantIdColumn, String whereSegment) {
+            if (selectBody instanceof PlainSelect plainSelect) {
+                FromItem fromItem = plainSelect.getFromItem();
+                if (fromItem instanceof Table) {
+                    processPlainSelect(plainSelect, whereSegment);
+                    appendSelectItemWithColumn(plainSelect.getSelectItems(), tenantIdColumn);
+                } else if (fromItem instanceof Select subSelect) {
+                    appendSelectItemWithColumn(plainSelect.getSelectItems(), tenantIdColumn);
+                    processInsertSelectWithColumn(subSelect, tenantIdColumn, whereSegment);
+                }
+            } else if (selectBody instanceof ParenthesedSelect parenthesedSelect) {
+                processInsertSelectWithColumn(parenthesedSelect.getSelect(), tenantIdColumn, whereSegment);
+            }
+        }
+
+        private void appendSelectItemWithColumn(List<SelectItem<?>> selectItems, String tenantIdColumn) {
+            if (CollectionUtils.isEmpty(selectItems)) {
+                return;
+            }
+            if (selectItems.size() == 1) {
+                Expression expression = selectItems.get(0).getExpression();
+                if (expression instanceof AllColumns) {
+                    return;
+                }
+            }
+            selectItems.add(new SelectItem<>(new Column(tenantIdColumn)));
+        }
     }
 }

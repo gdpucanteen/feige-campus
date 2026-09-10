@@ -135,14 +135,24 @@ useLoad((options) => {
 
 const isDrawn = computed(() => myResult.value?.activityState === 1)
 const isCancelled = computed(() => myResult.value?.activityState === 2)
+// L-2 修复（v7-r2）: 截止窗口 — deadline 已过、到点自动开奖任务尚未执行的窗口内，
+// 后端 participate 会拒绝（"抽奖已截止"），前端同步禁用参与并给出提示。
+// 兼容 ISO（"2026-01-01T12:00:00"）与空格分隔两种序列化格式；解析失败按未截止（后端兜底校验）。
+const isExpired = computed(() => {
+  const dl = myResult.value?.deadline
+  if (!dl) return false
+  const ts = new Date(dl.includes('T') ? dl : dl.replace(' ', 'T')).getTime()
+  return !Number.isNaN(ts) && ts <= Date.now()
+})
 const isClaimed = computed(() => myResult.value?.prizeClaimed === 1)
 const canParticipate = computed(() =>
-  !isDrawn.value && !isCancelled.value && !participated.value)
+  !isDrawn.value && !isCancelled.value && !isExpired.value && !participated.value)
 
 const pointerText = computed(() => {
   if (participated.value) return t('已参与')
   if (isDrawn.value) return t('已开奖')
   if (isCancelled.value) return t('已取消')
+  if (isExpired.value) return t('已截止')
   return t('参与\n抽奖')
 })
 
@@ -150,6 +160,7 @@ const participateHint = computed(() => {
   if (isDrawn.value) return t('已开奖，结果见中奖名单')
   if (isCancelled.value) return t('该抽奖已取消')
   if (participated.value) return t('已参与，等待开奖（到点自动开奖）')
+  if (isExpired.value) return t('活动已截止，等待开奖')
   return t('点击参与抽奖')
 })
 
@@ -182,7 +193,13 @@ const formatTime = (value: string) => (value || '').slice(0, 16).replace('T', ' 
 const loadLottery = async () => {
   try {
     const [prizeList, participatedRes, resultRes] = await Promise.all([
-      lotteryApi.prizes(lotteryId.value),
+      // L-1 修复（v7-r2）: 奖品接口此前未挂 catch（如以 contentId 进入时同样会失败），
+      // 单项 reject 会拖垮 Promise.all 整体 → 页面奖品/参与态/结果全空。
+      // 改为独立降级：空列表 + 提示，不阻断其余内容加载。
+      lotteryApi.prizes(lotteryId.value).catch(() => {
+        Taro.showToast({ title: t('奖品列表加载失败'), icon: 'none' })
+        return [] as unknown[]
+      }),
       lotteryApi.checkParticipated(lotteryId.value).catch(() => ({ participated: false })),
       // V41: 结果接口失败（如路由参数为 contentId）不阻断页面其余内容
       lotteryApi.myResult(lotteryId.value).catch(() => null),
@@ -204,7 +221,16 @@ const loadLottery = async () => {
 }
 
 const participate = async () => {
-  if (joining.value || !canParticipate.value) return
+  if (joining.value) return
+  // L-2 修复（v7-r2）: 不可参与时不再一律静默 return —
+  // 已截止窗口内点击给出"活动已截止"提示；其余禁用态（已参与/已开奖/已取消）由
+  // 指针文案与提示条表达，不重复打扰。
+  if (!canParticipate.value) {
+    if (isExpired.value && !participated.value && !isDrawn.value && !isCancelled.value) {
+      Taro.showToast({ title: t('活动已截止'), icon: 'none' })
+    }
+    return
+  }
   joining.value = true
   try {
     await lotteryApi.participate(lotteryId.value)
