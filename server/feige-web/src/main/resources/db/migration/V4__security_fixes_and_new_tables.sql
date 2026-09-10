@@ -7,8 +7,10 @@
 -- 语法，MySQL 8.4 不支持，全新安装 Flyway 必失败。现原地改写为项目 V32~V37 的
 -- information_schema 探测 + PREPARE/EXECUTE 幂等风格（语义不变）。
 -- 表存在性说明: bbs_errand_rider/bbs_bbsconfig/bbs_sign 由 V1 基线保证；
--- bbs_lottery_participant 在 V13 才建表（新环境本迁移跳过其唯一索引，
--- 由 V38 兜底补建）；bbs_popupnoremind 为遗留表无迁移 DDL（audit C-8），表存在才补列。
+-- bbs_lottery_participant 在 V13 才建表（新环境本迁移跳过其唯一索引，唯一约束由
+-- V13 建表语句内联的 `UNIQUE KEY uk_lottery_participant` 覆盖；V38 无任何 lottery
+-- 语句，勿等其兜底——v6-r1 V6-R1-3）；bbs_popupnoremind 为遗留表无迁移 DDL
+-- （audit C-8），表存在才补列。
 -- ============================================
 
 -- ============================================
@@ -61,7 +63,7 @@ SET @idx_exists = (SELECT COUNT(DISTINCT INDEX_NAME) FROM information_schema.STA
     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bbs_lottery_participant'
       AND INDEX_NAME = 'uk_lottery_participant');
 SET @sql = IF(@tbl_exists = 0,
-    'SELECT ''bbs_lottery_participant table not found, skipped (V38 backfills)'' AS info',
+    'SELECT ''bbs_lottery_participant table not found, skipped (V13 creates it with inline uk_lottery_participant)'' AS info',
     IF(@idx_exists > 0,
         'SELECT ''uk_lottery_participant already exists'' AS info',
         'ALTER TABLE `bbs_lottery_participant` ADD UNIQUE KEY `uk_lottery_participant` (`lottery_id`, `user_id`)'));

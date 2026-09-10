@@ -1,6 +1,6 @@
 # 管理端接口清单
 
-> 适用版本：以当前工作树为准（2026-09-09 编写，2026-09-10 同步 P1 功能批次，HEAD `463e832`）。清单由 grep `server/feige-web/src/main/java/com/feige/web/controller/admin/` 下全部 23 个 Controller 的 `@RequestMapping` / `@GetMapping` 等注解生成，参数摘要取自方法签名。新增/修改管理端接口时请同步本文，或按第 6 节用 `scripts/export-openapi.sh` 导出 OpenAPI 后比对。
+> 适用版本：以当前工作树为准（2026-09-09 编写，2026-09-10 同步 P1 功能批次与 `9a4a04d` 修复批次，HEAD `9a4a04d`）。清单由 grep `server/feige-web/src/main/java/com/feige/web/controller/admin/` 下全部 23 个 Controller 的 `@RequestMapping` / `@GetMapping` 等注解生成，参数摘要取自方法签名。新增/修改管理端接口时请同步本文，或按第 6 节用 `scripts/export-openapi.sh` 导出 OpenAPI 后比对。
 >
 > 相关文档：[发布与回滚手册](./operations/RELEASE-AND-ROLLBACK.md) · [已知问题与运维事项](./operations/KNOWN-ISSUES-AND-OPS.md) · [审计报告索引](./README.md)
 
@@ -305,6 +305,12 @@ commit 信息："二轮交叉复审修复 + 8 个管理端接口"。实际改动
 | DELETE | `/v1/ai/chat/sessions/{id}` | 登录用户 + 限流 | — | 删除会话（软删，仅本人） |
 | GET | `/v1/ai/chat/stream`（参数扩展） | 登录用户 + 限流(10/60s) | 新增可选 `sessionId` | AI 聊天 SSE；传 `sessionId` 启用多轮上下文（Coze 请求组装最近 10 条历史）与会话持久化；会话归属校验先于扣积分（403/404 不扣费） |
 
+**AuthController** — `/v1/auth`（登出，commit `9a4a04d` 新增 `POST /logout`，admin 与 mini 双端已接线）
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| POST | `/v1/auth/logout` | **需认证**（未标注 `@PublicApi`，匿名调用被 `PublicApiAuthorizationManager` 拦 401）+ 限流(10/60s) | — | 登出：① 当前 access token 验签后写入 JWT 黑名单（TTL = 剩余有效期），`JwtAuthenticationFilter` 消费黑名单使原 token 立即失效；② 删除 Redis refresh token（`REFRESH_TOKEN_KEY + userId`）阻断续期通道。黑名单写入失败不阻塞登出响应（refresh 已删，access 最多存活至自然过期，记 error 供人工排查）；token 验签失败（已过期/伪造）跳过黑名单不阻断。admin 端语义：主动登出传 revoke、被动 401 刷新失败登出不触发循环（`stores/auth.ts`）；mini 端 mine 页 `handleLogout` 接线（`services/api/auth.ts`） |
+
 ---
 
 ## 5. 前端接线对照
@@ -372,3 +378,4 @@ SPRING_PROFILES_ACTIVE=dev mvn -f server/pom.xml spring-boot:run -pl feige-web -
 |---|---|
 | 2026-09-09 | 首版：23 个 admin 包 Controller 全量清单 + 3 个同前缀根包 Controller + e59da45 批次说明 + 权限模型现状（SUPER_ADMIN 未签发） |
 | 2026-09-10 | 新增第 4 节：P1 功能批次用户端接口（commit `08313ff`/`463e832`）——二手改价/发货单号/退款凭证/仲裁四端点、组局 `joined`、活动核销码三端点（check-in 带 verifyCode / my-signup / verify）、跑腿双向评价与 `list` 的 sort/minCost/maxCost 参数、AI 会话 CRUD 四端点及 `chat/stream` 的 sessionId 扩展；原 4~6 节顺延为 5~7 节 |
+| 2026-09-10 | 第 4 节补录 `POST /v1/auth/logout`（commit `9a4a04d`，需认证 + 限流 10/60s；access 黑名单 + refresh 清除语义）；文档头 HEAD 基线 `463e832` → `9a4a04d` |

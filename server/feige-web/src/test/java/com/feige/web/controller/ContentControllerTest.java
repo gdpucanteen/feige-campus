@@ -544,6 +544,60 @@ class ContentControllerTest {
     }
 
     @Test
+    @DisplayName("发布帖子-带图帖 contentUrl JSON 数组(6图)应放行（V6-R2-1）")
+    void testPublish_imageJsonContentUrlAccepted() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        when(contentService.publishContent(any(Content.class))).thenReturn(new Content());
+        ContentPublishDTO dto = createDTO("图文帖", "内容");
+        // 对齐小程序发布页真实载荷: 带图帖发 JSON 图片数组字符串
+        dto.setContentUrl("[\"https://oss.example.com/1.png\",\"https://oss.example.com/2.png\","
+                + "\"https://oss.example.com/3.png\",\"https://oss.example.com/4.png\","
+                + "\"https://oss.example.com/5.png\",\"https://oss.example.com/6.png\"]");
+        CommonResult<Content> result = controller.publish(dto, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("发布帖子-文字帖空串 contentUrl 应放行（V6-R2-1: 原 @Pattern 空串 400 缺陷）")
+    void testPublish_emptyContentUrlAccepted() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        when(contentService.publishContent(any(Content.class))).thenReturn(new Content());
+        ContentPublishDTO dto = createDTO("文字帖", "内容");
+        dto.setContentUrl("");
+        CommonResult<Content> result = controller.publish(dto, request);
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("发布帖子-超 6 图 contentUrl 应拒绝（V6-R2-1）")
+    void testPublish_tooManyImagesRejected() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        ContentPublishDTO dto = createDTO("超图帖", "内容");
+        dto.setContentUrl("[\"https://oss.example.com/1.png\",\"https://oss.example.com/2.png\","
+                + "\"https://oss.example.com/3.png\",\"https://oss.example.com/4.png\","
+                + "\"https://oss.example.com/5.png\",\"https://oss.example.com/6.png\","
+                + "\"https://oss.example.com/7.png\"]");
+        BusinessException ex = assertThrows(BusinessException.class, () -> controller.publish(dto, request));
+        assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+    }
+
+    @Test
+    @DisplayName("发布帖子-contentUrl 含危险协议应拒绝（V6-R2-1）")
+    void testPublish_dangerousUrlRejected() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        ContentPublishDTO dto = createDTO("注入帖", "内容");
+        dto.setContentUrl("[\"javascript:alert(1)\"]");
+        BusinessException ex = assertThrows(BusinessException.class, () -> controller.publish(dto, request));
+        assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+    }
+
+    @Test
     @DisplayName("获取热帖推荐-schoolId为null应默认0")
     void testGetHotPost_schoolIdNull() {
         HttpServletRequest request = mock(HttpServletRequest.class);

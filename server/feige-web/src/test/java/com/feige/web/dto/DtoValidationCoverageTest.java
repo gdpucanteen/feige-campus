@@ -177,19 +177,24 @@ class DtoValidationCoverageTest {
     }
 
     @Test
-    @DisplayName("#9 帖子URL-javascript:协议被拦截，http(s)/相对路径放行")
+    @DisplayName("#8 contentUrl-空串/null 放行(文字帖)，总长 512 与列宽对齐（V6-R2-1: 结构化校验移交 ContentMediaUrlsValidator）")
     void contentPublish_urlValidation() {
         ContentPublishDTO dto = new ContentPublishDTO();
         dto.setTitle("t");
         dto.setContentText("hello");
+        // 文字帖发空串 — 原 @Pattern 对空串整串 matches 导致全量 400 的缺陷点
+        dto.setContentUrl("");
+        assertTrue(validate(dto).isEmpty(), "文字帖空串应放行");
+        dto.setContentUrl(null);
+        assertTrue(validate(dto).isEmpty());
+        // DTO 只保留长度校验，上限与 bbs_content.contentUrl VARCHAR(512) 对齐
+        dto.setContentUrl("a".repeat(513));
+        assertTrue(hasMessage(validate(dto), "内容链接不能超过512字"));
+        dto.setContentUrl("a".repeat(512));
+        assertTrue(validate(dto).isEmpty());
+        // javascript:/data: 的协议拦截由 ContentMediaUrlsValidator 在 Controller 层负责（DTO 不再用 @Pattern）
         dto.setContentUrl("javascript:alert(1)");
-        assertTrue(hasMessage(validate(dto), "链接必须以"));
-        dto.setContentUrl("data:text/html;base64,xxx");
-        assertTrue(hasMessage(validate(dto), "链接必须以"));
-        dto.setContentUrl("https://example.com/a.png");
-        assertTrue(validate(dto).isEmpty());
-        dto.setContentUrl("/static/a.png");
-        assertTrue(validate(dto).isEmpty());
+        assertTrue(validate(dto).isEmpty(), "DTO 层不再做协议校验");
     }
 
     // ==================== #10 errandPublish ====================

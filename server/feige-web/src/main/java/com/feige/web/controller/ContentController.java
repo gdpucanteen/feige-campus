@@ -13,6 +13,7 @@ import com.feige.service.domain.content.service.HotPostService;
 import com.feige.service.domain.content.service.PlateModeratorService;
 import com.feige.service.domain.content.service.PlateService;
 import com.feige.service.domain.user.service.SchoolService;
+import com.feige.web.dto.content.ContentMediaUrlsValidator;
 import com.feige.web.dto.content.ContentPublishDTO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -55,6 +56,12 @@ public class ContentController {
     @RateLimit(key = "user", limit = 3, window = 300, name = "publish")
     public CommonResult<Content> publish(@Valid @RequestBody ContentPublishDTO dto, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
+        // V6-R2-1: contentUrl 是"JSON 图片数组/视频 URL/空串"的复合媒体语义，
+        // 原 @Pattern 无法表达，结构化校验（逐元素 http(s) 白名单、张数/长度上限）在此执行
+        String contentUrlViolation = ContentMediaUrlsValidator.validate(dto.getContentUrl());
+        if (contentUrlViolation != null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, contentUrlViolation);
+        }
         // S5修复: 使用DTO防止Mass Assignment，敏感字段服务端赋值
         Content content = new Content();
         content.setTitle(dto.getTitle());

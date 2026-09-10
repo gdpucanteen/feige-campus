@@ -267,4 +267,51 @@ describe('Badges 视图交互测试', () => {
     expect(mockElMessage.error).toHaveBeenCalledWith('加载勋章列表失败')
     w.unmount()
   })
+
+  // ==================== V6-R2-3: 全量勋章下拉改循环分页拉全 ====================
+  // 后端全局 maxLimit=100 会把 pageSize>100 静默截为 100，原 pageSize=1000 一次拉全是失效语义
+
+  it('loadAllBadges 应按 pageSize=100 循环分页拉全（hasMore 追加）', async () => {
+    const w = await mountBadges()
+    vi.clearAllMocks()
+    const page1 = Array.from({ length: 100 }, (_, i) => ({
+      id: `b${i + 1}`, name: `勋章${i + 1}`, description: null, iconUrl: null,
+      category: 'active', conditionType: 'post_count', conditionValue: 0, state: 0, sortOrder: i,
+    }))
+    const page2 = [{ id: 'b-last', name: '勋章101', description: null, iconUrl: null, category: 'active', conditionType: 'post_count', conditionValue: 0, state: 0, sortOrder: 100 }]
+    mockAdminApi.getBadges
+      .mockResolvedValueOnce({ list: page1, total: 101, hasMore: true })
+      .mockResolvedValueOnce({ list: page2, total: 101, hasMore: false })
+    await w.vm.loadAllBadges()
+    await flushPromises()
+    expect(mockAdminApi.getBadges).toHaveBeenCalledTimes(2)
+    expect(mockAdminApi.getBadges).toHaveBeenNthCalledWith(1, { page: 1, pageSize: 100, state: 0 })
+    expect(mockAdminApi.getBadges).toHaveBeenNthCalledWith(2, { page: 2, pageSize: 100, state: 0 })
+    expect(w.vm.allBadges).toHaveLength(101)
+    expect(w.vm.allBadges[100].id).toBe('b-last')
+    w.unmount()
+  })
+
+  it('loadAllBadges 无更多数据（无 hasMore/空页）应只请求一页', async () => {
+    const w = await mountBadges()
+    vi.clearAllMocks()
+    mockAdminApi.getBadges.mockResolvedValue({ list: [], total: 0 })
+    await w.vm.loadAllBadges()
+    await flushPromises()
+    expect(mockAdminApi.getBadges).toHaveBeenCalledTimes(1)
+    expect(mockAdminApi.getBadges).toHaveBeenCalledWith({ page: 1, pageSize: 100, state: 0 })
+    expect(w.vm.allBadges).toHaveLength(0)
+    w.unmount()
+  })
+
+  it('loadAllBadges 应有 10 页上限防接口异常失控', async () => {
+    const w = await mountBadges()
+    vi.clearAllMocks()
+    // 服务端异常/脏数据导致 hasMore 恒 true — 必须止步于 10 页
+    mockAdminApi.getBadges.mockResolvedValue({ list: [{ id: 'b1', name: '勋章1', description: null, iconUrl: null, category: 'active', conditionType: 'post_count', conditionValue: 0, state: 0, sortOrder: 0 }], total: 99999, hasMore: true })
+    await w.vm.loadAllBadges()
+    await flushPromises()
+    expect(mockAdminApi.getBadges).toHaveBeenCalledTimes(10)
+    w.unmount()
+  })
 })

@@ -182,10 +182,22 @@ const loadList = async () => {
   }
 }
 
+// V6-R2-3: 后端全局 PaginationInnerInterceptor maxLimit=100 会把 pageSize>100 的请求
+// 静默截为 100（HTTP 200 无告警），"pageSize=1000 一次拉全"是失效语义。
+// 改为循环分页拉全：每页 100（≤maxLimit），按 hasMore 翻页追加，上限 10 页防接口异常时失控。
+const BADGE_FETCH_PAGE_SIZE = 100
+const BADGE_FETCH_MAX_PAGES = 10
+
 const loadAllBadges = async () => {
   try {
-    const res = await adminApi.getBadges({ page: 1, pageSize: 1000, state: 0 }) as unknown as { list: BadgeRow[] }
-    allBadges.value = res.list || []
+    const acc: BadgeRow[] = []
+    for (let page = 1; page <= BADGE_FETCH_MAX_PAGES; page++) {
+      const res = await adminApi.getBadges({ page, pageSize: BADGE_FETCH_PAGE_SIZE, state: 0 }) as unknown as { list?: BadgeRow[]; hasMore?: boolean }
+      const list = res.list || []
+      acc.push(...list)
+      if (list.length === 0 || !res.hasMore) break
+    }
+    allBadges.value = acc
   } catch { /* ignore */ }
 }
 

@@ -31,6 +31,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -44,7 +45,9 @@ import static org.mockito.Mockito.*;
  *  1. 批次查询语义 — payState/orderType 过滤 + createTime 时间窗下界（新增收敛条件）
  *     + 5 分钟宽限上界 + id 游标 + id 升序
  *  2. LIMIT 分批循环 — 第一批满 RECONCILE_BATCH_SIZE 条时以最后一条 id 为游标发起第二批
- *  3. 未满批提前终止 — 第一批不足 500 条只查一次
+ *  3. 纯游标推进 — 未满批不提前终止，空批才结束（V6-R2-2: 全局 maxLimit=100 截批后，
+ *     原 "batch.size() < RECONCILE_BATCH_SIZE" 满批判断永远命中，窗口内前 100 条之后
+ *     的未履约单永不被补偿 — 已改为空批终止并补 250 条跨批扫描回归）
  *  4. 批内无主跑腿单的记录全部跳过且不抛异常
  */
 @ExtendWith(MockitoExtension.class)
@@ -141,16 +144,73 @@ class PaymentReconcileBoundedScanTest extends MybatisPlusTestBase {
     }
 
     @Test
-    @DisplayName("第一批不足 500 条 → 只查一次即终止")
-    void reconcile_partialBatch_stopsAfterSingleQuery() {
+    @DisplayName("未满批不提前终止 — 游标继续推进直至空批（V6-R2-2: 满批判断与 maxLimit 互相拆台已移除）")
+    void reconcile_partialBatch_advancesCursorUntilEmpty() {
         Page<PayRecord> batch = new Page<>(1, PaymentServiceImpl.RECONCILE_BATCH_SIZE, false);
         batch.setRecords(List.of(new PayRecord().setId(1L).setOrderNum("ON1")));
-        when(payRecordMapper.selectPage(any(Page.class), any(Wrapper.class))).thenReturn(batch);
+        Page<PayRecord> emptyBatch = new Page<>(1, PaymentServiceImpl.RECONCILE_BATCH_SIZE, false);
+        emptyBatch.setRecords(List.of());
+        when(payRecordMapper.selectPage(any(Page.class), any(Wrapper.class)))
+                .thenReturn(batch)
+                .thenReturn(emptyBatch);
 
         int reconciled = service.reconcileErrandFulfillment();
 
         assertEquals(0, reconciled);
-        verify(payRecordMapper, times(1)).selectPage(any(Page.class), any(Wrapper.class));
+        // 1 条的"未满批"也要再查一次确认窗口内无剩余 — 只有空批才终止
+        verify(payRecordMapper, times(2)).selectPage(any(Page.class), any(Wrapper.class));
+    }
+
+    @Test
+    @DisplayName("250 条窗口内数据全量扫到 — maxLimit 截 100 后分 100/100/50 三批 + 空批终止（V6-R2-2）")
+    void reconcile_250Records_allScannedAcrossBatches() {
+        // 模拟 7 天窗口内 250 条 PAID 单（ASSIGN_ID 雪花 id 按时间单调）
+        List<PayRecord> windowRows = new ArrayList<>();
+        for (long i = 1; i <= 250; i++) {
+            windowRows.add(new PayRecord().setId(i).setOrderNum("ON" + i));
+        }
+        when(payRecordMapper.selectPage(any(Page.class), any(Wrapper.class))).thenAnswer(invocation -> {
+            Page<PayRecord> p = invocation.getArgument(0);
+            @SuppressWarnings("unchecked")
+            Wrapper<PayRecord> w = invocation.getArgument(1);
+            // 模拟 PaginationInnerInterceptor.handlerLimit: size > maxLimit(100) → setSize(100)，
+            // 即服务层请求 RECONCILE_BATCH_SIZE(500) 实际每批最多返回 100 条
+            long effectiveLimit = Math.min(p.getSize(), 100L);
+            // 从 wrapper 参数还原 id 游标（wrapper 中唯一的 Long 参数即 lastId）。
+            // 注意: MP 的条件参数在 getSqlSegment() 时才惰性注册（同 batchWrapper_semantics 的说明），
+            // 必须先渲染 SQL 片段再读参数，否则游标恒取 0 → mock 永远返回同一批 → 死循环。
+            LambdaQueryWrapper<PayRecord> lw = (LambdaQueryWrapper<PayRecord>) w;
+            lw.getSqlSegment();
+            long cursor = lw.getParamNameValuePairs().values().stream()
+                    .filter(v -> v instanceof Long)
+                    .mapToLong(v -> (Long) v)
+                    .findFirst().orElse(0L);
+            List<PayRecord> slice = windowRows.stream()
+                    .filter(r -> r.getId() != null && r.getId() > cursor)
+                    .limit(effectiveLimit)
+                    .collect(Collectors.toList());
+            p.setRecords(slice);
+            return p;
+        });
+
+        int reconciled = service.reconcileErrandFulfillment();
+
+        // errandOrderService 默认返回 null（无主跑腿单）→ 250 条全部被扫到并走跳过分支
+        assertEquals(0, reconciled);
+        verify(errandOrderService, times(250)).getOne(any(Wrapper.class), eq(false));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Page<PayRecord>> pageCaptor = ArgumentCaptor.forClass(Page.class);
+        verify(payRecordMapper, times(4)).selectPage(pageCaptor.capture(), any(Wrapper.class));
+        List<Page<PayRecord>> pages = pageCaptor.getAllValues();
+        // 100 / 100 / 50 三批 + 第 4 次空批确认终止
+        assertEquals(100, pages.get(0).getRecords().size());
+        assertEquals(100, pages.get(1).getRecords().size());
+        assertEquals(50, pages.get(2).getRecords().size());
+        assertEquals(0, pages.get(3).getRecords().size());
+        // 每批游标严格推进到上一批最后一条 id（id > cursor），窗口内不漏扫不重扫
+        assertEquals(101L, pages.get(1).getRecords().get(0).getId());
+        assertEquals(201L, pages.get(2).getRecords().get(0).getId());
     }
 
     @Test

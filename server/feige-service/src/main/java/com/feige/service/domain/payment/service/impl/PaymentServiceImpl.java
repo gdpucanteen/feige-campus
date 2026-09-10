@@ -2130,7 +2130,10 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
 
     /** 对账时间窗（天）: 只扫描最近 N 天内创建的 PAID 单（性能审计 A-P0-3） */
     static final int RECONCILE_WINDOW_DAYS = 7;
-    /** 对账分批大小: 每批 LIMIT 条数（性能审计 A-P0-3） */
+    /** 对账分批大小: 每批 LIMIT 条数（性能审计 A-P0-3）。
+     * 注意: 全局 PaginationInnerInterceptor maxLimit=100（MybatisPlusConfig）会把超过 100 的
+     * LIMIT 静默截为 100，实际每批最多返回 100 条 — 因此循环终止以"空批"为唯一条件，
+     * 不得用 batch.size() 与本常量比较判满批（V6-R2-2: 原实现 100 &lt; 500 第一批后必退出）。 */
     static final long RECONCILE_BATCH_SIZE = 500L;
 
     /**
@@ -2144,7 +2147,8 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
      *   AND id &gt; :lastId                  -- 游标分批
      * ORDER BY id ASC
      * </pre>
-     * LIMIT 由调用方 Page(1, {@link #RECONCILE_BATCH_SIZE}, searchCount=false) 追加。
+     * LIMIT 由调用方 Page(1, {@link #RECONCILE_BATCH_SIZE}, searchCount=false) 追加
+     * （全局 maxLimit=100 截后实际每批 ≤100 条，调用方以空批为唯一终止条件 — V6-R2-2）。
      */
     LambdaQueryWrapper<PayRecord> buildReconcileBatchWrapper(LocalDateTime windowStart, LocalDateTime graceTime, long lastId) {
         return new LambdaQueryWrapper<PayRecord>()
@@ -2174,8 +2178,9 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
      * 有界扫描（性能审计 A-P0-3）: 原实现无时间上限、无 LIMIT — 全部历史 PAID 单每 10 分钟
      * 被整表重扫一遍，且循环内按 order_pay_number 反查（已由 V38 idx_errand_pay_number 覆盖）。
      * 现改为: ① 时间窗收敛 — 只扫最近 {@link #RECONCILE_WINDOW_DAYS} 天内创建的 PAID 单
-     * （扫描列组合由 V38 idx_pay_state_type_time 覆盖）；② LIMIT 分批 — 按 id 游标每批
-     * {@link #RECONCILE_BATCH_SIZE} 条循环拉取；③ 批完成/跳过/汇总打点日志。
+     * （扫描列组合由 V38 idx_pay_state_type_time 覆盖）；② LIMIT 分批 — 按 id 游标循环拉取，
+     * 纯游标推进、空批才终止（全局 maxLimit=100 会把 {@link #RECONCILE_BATCH_SIZE} 截为 100，
+     * 满批判断不可用，见 V6-R2-2）；③ 每批完成/跳过/汇总打点日志。
      *
      * @return 本轮成功推进的跑腿单数量
      */
@@ -2192,7 +2197,10 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         int batchNo = 0;
         long lastId = 0L;
         while (true) {
-            // Page searchCount=false: 仅追加 LIMIT 不发 COUNT；id 游标递进避免深分页 OFFSET
+            // Page searchCount=false: 仅追加 LIMIT 不发 COUNT；id 游标递进避免深分页 OFFSET。
+            // V6-R2-2: 全局 maxLimit=100 会把请求的 LIMIT 500 截为 100 — 终止条件只能是"空批"，
+            // 不能以 batch.size() < RECONCILE_BATCH_SIZE 判满批（那会每轮只扫前 100 条即退出，
+            // 窗口内 id 靠后的未履约单永不被补偿）。
             List<PayRecord> batch = page(new Page<>(1, RECONCILE_BATCH_SIZE, false),
                     buildReconcileBatchWrapper(windowStart, graceTime, lastId)).getRecords();
             if (batch.isEmpty()) {
@@ -2224,11 +2232,9 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                     log.error("跑腿履约对账单笔失败: orderNum={}, err={}", record.getOrderNum(), e.getMessage(), e);
                 }
             }
-            log.debug("跑腿履约对账批次完成: batchNo={}, batchSize={}, cumulativeScanned={}, cumulativeReconciled={}",
-                    batchNo, batch.size(), scanned, reconciled);
-            if (batch.size() < RECONCILE_BATCH_SIZE) {
-                break;
-            }
+            // V6-R2-2: 每批打点（batchNo/批实际条数/游标/扫描/跳过/补偿累计）便于观测扫描进度与覆盖率
+            log.info("跑腿履约对账批次完成: batchNo={}, batchSize={}, cursorId={}, cumulativeScanned={}, cumulativeSkipped={}, cumulativeReconciled={}",
+                    batchNo, batch.size(), lastId, scanned, skipped, reconciled);
         }
         if (scanned > 0) {
             log.info("跑腿履约对账扫描完成: windowDays={}, batches={}, scanned={}, reconciled={}, skipped={}",

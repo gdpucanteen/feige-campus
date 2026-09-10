@@ -3,7 +3,6 @@ package com.feige.web.dto.content;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -25,9 +24,19 @@ public class ContentPublishDTO {
     @Size(max = 10000, message = "内容不能超过10000字")
     private String contentText;
 
-    /** 仅允许 http(s) 与站内相对路径，拦截 javascript:/data: 等危险协议 */
-    @Size(max = 500, message = "内容链接不能超过500字")
-    @Pattern(regexp = "^(https?://|/).*", message = "链接必须以 http(s):// 或 / 开头")
+    /**
+     * 媒体承载字段 — 真实语义并非"单条链接"（V6-R2-1: 原 @Pattern("^(https?://|/).*") 会把
+     * 小程序带图帖的 JSON 数组串（首字符 "["）与文字帖的空串全量拒之门外）:
+     * <ul>
+     *   <li>图文帖: JSON 图片数组字符串，如 ["https://oss/a.png","https://oss/b.png"]；</li>
+     *   <li>视频帖: 单个视频 http(s) URL；</li>
+     *   <li>文字帖: 空串或 null。</li>
+     * </ul>
+     * 长度上限与 bbs_content.contentUrl VARCHAR(512) 对齐；结构化校验（JSON 数组解析、
+     * 逐元素 http(s) 协议白名单、单 URL 长度、图片张数 ≤6）无法用 @Pattern 表达，
+     * 由 {@link ContentMediaUrlsValidator} 在 Controller 层执行 — 拦截 javascript:/data: 等危险协议的意图保留。
+     */
+    @Size(max = 512, message = "内容链接不能超过512字")
     private String contentUrl;
     @Size(max = 100, message = "地点不能超过100字")
     private String place;
