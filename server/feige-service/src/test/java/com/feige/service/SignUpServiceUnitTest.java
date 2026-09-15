@@ -290,8 +290,9 @@ class SignUpServiceUnitTest extends MybatisPlusTestBase {
 
             when(signUpActivityMapper.selectById("act-pay")).thenReturn(activity);
             when(signUpInfoMapper.selectCount(any(Wrapper.class))).thenReturn(0L);
-            // 无已支付记录
-            when(payRecordService.hasPaidRecord("user001", "SIGNUP", "act-pay")).thenReturn(false);
+            // 无已支付记录（F-1修复: 校验收紧为金额匹配，无记录同样拒绝）
+            when(payRecordService.hasPaidRecordWithAmount("user001", "SIGNUP", "act-pay",
+                    new java.math.BigDecimal("19.90"))).thenReturn(false);
 
             BusinessException ex = assertThrows(BusinessException.class,
                     () -> signUpService.signUp("act-pay", "user001", "张三", "13800138000", null));
@@ -301,7 +302,29 @@ class SignUpServiceUnitTest extends MybatisPlusTestBase {
         }
 
         @Test
-        @DisplayName("付费活动已有PAID支付记录时可正常报名")
+        @DisplayName("历史低价单不认可: 有PAID记录但金额与押金不等时拒绝报名(F-1修复)")
+        void paidActivity_amountMismatch_rejected() {
+            SignUpActivity activity = new SignUpActivity();
+            activity.setId("act-pay");
+            activity.setDeadline(LocalDateTime.now().plusDays(7));
+            activity.setQuota(50);
+            activity.setDeposit(new java.math.BigDecimal("500.00"));
+
+            when(signUpActivityMapper.selectById("act-pay")).thenReturn(activity);
+            when(signUpInfoMapper.selectCount(any(Wrapper.class))).thenReturn(0L);
+            // 存在 0.01 元攻击单等低价 PAID 记录: 金额与押金(500)不等 → 不认可
+            when(payRecordService.hasPaidRecordWithAmount("user001", "SIGNUP", "act-pay",
+                    new java.math.BigDecimal("500.00"))).thenReturn(false);
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> signUpService.signUp("act-pay", "user001", "张三", "13800138000", null));
+            assertTrue(ex.getMessage().contains("先完成支付"));
+            // 金额不匹配直接拒绝，不占用名额
+            verify(signUpInfoMapper, never()).atomicIncrementCount(anyString());
+        }
+
+        @Test
+        @DisplayName("付费活动已有等额PAID支付记录时可正常报名")
         void paidActivity_withPaidRecord_success() {
             SignUpActivity activity = new SignUpActivity();
             activity.setId("act-pay");
@@ -311,7 +334,9 @@ class SignUpServiceUnitTest extends MybatisPlusTestBase {
 
             when(signUpActivityMapper.selectById("act-pay")).thenReturn(activity);
             when(signUpInfoMapper.selectCount(any(Wrapper.class))).thenReturn(0L);
-            when(payRecordService.hasPaidRecord("user001", "SIGNUP", "act-pay")).thenReturn(true); // 存在PAID记录
+            // F-1修复: 仅认可 amount == deposit 的 PAID 记录
+            when(payRecordService.hasPaidRecordWithAmount("user001", "SIGNUP", "act-pay",
+                    new java.math.BigDecimal("19.90"))).thenReturn(true);
             when(signUpInfoMapper.atomicIncrementCount("act-pay")).thenReturn(1);
             when(signUpInfoMapper.insert(any(SignUpInfo.class))).thenReturn(1);
 

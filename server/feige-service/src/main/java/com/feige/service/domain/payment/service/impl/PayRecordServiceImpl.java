@@ -56,4 +56,22 @@ public class PayRecordServiceImpl implements PayRecordService {
                                 com.feige.common.enums.PayState.PAID.getCode()));
         return count != null && count > 0;
     }
+
+    @Override
+    public boolean hasPaidRecordWithAmount(String userId, String orderType, String relatedId,
+                                           java.math.BigDecimal expectedAmount) {
+        if (expectedAmount == null) {
+            // 无期望金额时退化为存在性校验，保持与 hasPaidRecord 同口径
+            return hasPaidRecord(userId, orderType, relatedId);
+        }
+        java.util.List<PayRecord> records = payRecordMapper.selectList(
+                new LambdaQueryWrapper<PayRecord>()
+                        .eq(PayRecord::getUserId, userId)
+                        .eq(PayRecord::getOrderType, orderType)
+                        .eq(PayRecord::getRelatedId, relatedId)
+                        .eq(PayRecord::getPayState,
+                                com.feige.common.enums.PayState.PAID.getCode()));
+        return records != null && records.stream().anyMatch(rec -> rec.getAmount() != null
+                && rec.getAmount().compareTo(expectedAmount) == 0);
+    }
 }

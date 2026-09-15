@@ -37,4 +37,19 @@ public interface PayRecordService {
      * @return 存在PAID记录返回 true
      */
     boolean hasPaidRecord(String userId, String orderType, String relatedId);
+
+    /**
+     * 是否存在指定用户对某订单类型/关联对象的已支付(PAID)记录，且金额与 expectedAmount 等额。
+     * F-1修复(dim-consistency): 付费报名活动仅凭"存在 PAID 记录"放行会被历史低价单
+     * （如 0.01 元攻击单）绕过押金校验锁名额，报名侧必须同时匹配金额。
+     * 金额比较使用 BigDecimal.compareTo（等额即可，不要求 scale 一致）。
+     *
+     * @param userId         支付用户
+     * @param orderType      订单类型（如 SIGNUP）
+     * @param relatedId      关联对象ID（如活动id）
+     * @param expectedAmount 期望金额（业务侧服务端定价，如活动押金）
+     * @return 存在PAID且金额等额的记录返回 true
+     */
+    boolean hasPaidRecordWithAmount(String userId, String orderType, String relatedId,
+                                    java.math.BigDecimal expectedAmount);
 }

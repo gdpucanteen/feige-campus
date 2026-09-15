@@ -55,6 +55,9 @@ class RatingServiceUnitTest extends MybatisPlusTestBase {
     @Mock private RatingObjectMapper ratingObjectMapper;
     @Mock private UserRatingService userRatingService;
     @Mock private RatingLikeMapper ratingLikeMapper;
+    // A-4修复(dim-consistency): 点赞/点踩并发防重守卫依赖
+    @Mock private org.springframework.data.redis.core.StringRedisTemplate stringRedisTemplate;
+    @Mock private org.springframework.data.redis.core.ValueOperations<String, String> valueOperations;
 
     private RatingServiceImpl ratingService;
 
@@ -67,10 +70,14 @@ class RatingServiceUnitTest extends MybatisPlusTestBase {
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, RatingCategory.class);
         com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(assistant, RatingObject.class);
         // 手动创建实例确保依赖正确注入
-        ratingService = new RatingServiceImpl(ratingObjectMapper, userRatingService, ratingLikeMapper);
+        ratingService = new RatingServiceImpl(ratingObjectMapper, userRatingService, ratingLikeMapper, stringRedisTemplate);
         ReflectionTestUtils.setField(ratingService, "baseMapper", ratingCategoryMapper);
         // selectOne 和 list 内部调用 selectList (default 方法 fallback)
         lenient().when(ratingCategoryMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
+        // A-4修复: 默认放行并发守卫（守卫专项用例在 LikeGuardTests 单独覆盖）
+        lenient().when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
+        lenient().when(valueOperations.setIfAbsent(anyString(), anyString(), any(java.time.Duration.class)))
+                .thenReturn(true);
     }
 
     // ==================== createCategory ====================
@@ -616,6 +623,81 @@ class RatingServiceUnitTest extends MybatisPlusTestBase {
                     () -> ratingService.dislikeRating(1L, "user001"));
             assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
             assertTrue(ex.getMessage().contains("已点踩"));
+        }
+    }
+
+    // ==================== A-4修复: 点赞/点踩并发守卫 ====================
+
+    @Nested
+    @DisplayName("点赞并发守卫(Redis SETNX, 无唯一索引的代码级缓解)")
+    class LikeGuardTests {
+
+        @Test
+        @DisplayName("并发点赞守卫生效: SETNX失败判定重复点赞, 不插入不计数")
+        void like_guardHeld_rejectsAsDuplicate() {
+            UserRating rating = new UserRating();
+            rating.setId(1L);
+            when(userRatingService.getById(1L)).thenReturn(rating);
+            when(ratingLikeMapper.selectOne(any(Wrapper.class))).thenReturn(null); // 无DB行(并发窗口)
+            when(valueOperations.setIfAbsent(anyString(), anyString(), any(java.time.Duration.class)))
+                    .thenReturn(false); // 他请求持守卫在途
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> ratingService.likeRating(1L, "user001"));
+            assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+            assertTrue(ex.getMessage().contains("已点赞"));
+            // 关键断言: 不落行、不计数（双行插入 + like_count 双计被拦下）
+            verify(ratingLikeMapper, never()).insert(any(RatingLike.class));
+            verify(userRatingService, never()).incrementLikeCount(any());
+        }
+
+        @Test
+        @DisplayName("并发电踩守卫生效: SETNX失败判定重复点踩, 不插入")
+        void dislike_guardHeld_rejectsAsDuplicate() {
+            UserRating rating = new UserRating();
+            rating.setId(1L);
+            when(userRatingService.getById(1L)).thenReturn(rating);
+            when(ratingLikeMapper.selectOne(any(Wrapper.class))).thenReturn(null);
+            when(valueOperations.setIfAbsent(anyString(), anyString(), any(java.time.Duration.class)))
+                    .thenReturn(false);
+
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> ratingService.dislikeRating(1L, "user001"));
+            assertTrue(ex.getMessage().contains("已点踩"));
+            verify(ratingLikeMapper, never()).insert(any(RatingLike.class));
+        }
+
+        @Test
+        @DisplayName("守卫键口径: rating:like:{ratingId}:{userId}, TTL 30天")
+        void guardKey_andTtl_matchConvention() {
+            UserRating rating = new UserRating();
+            rating.setId(1L);
+            when(userRatingService.getById(1L)).thenReturn(rating);
+            when(ratingLikeMapper.selectOne(any(Wrapper.class))).thenReturn(null);
+            doReturn(1).when(ratingLikeMapper).insert((RatingLike) any());
+            doNothing().when(userRatingService).incrementLikeCount(any());
+
+            assertDoesNotThrow(() -> ratingService.likeRating(1L, "user001"));
+
+            verify(valueOperations).setIfAbsent(eq("rating:like:1:user001"), eq("1"),
+                    eq(java.time.Duration.ofDays(30)));
+        }
+
+        @Test
+        @DisplayName("Redis异常时降级放行保持原行为: 照常插入并计数")
+        void redisDown_degradesToOriginalBehavior() {
+            UserRating rating = new UserRating();
+            rating.setId(1L);
+            when(userRatingService.getById(1L)).thenReturn(rating);
+            when(ratingLikeMapper.selectOne(any(Wrapper.class))).thenReturn(null);
+            // Redis 不可用: opsForValue 本身抛异常 → 降级放行（可用性优先）
+            when(stringRedisTemplate.opsForValue()).thenThrow(new RuntimeException("redis down"));
+            doReturn(1).when(ratingLikeMapper).insert((RatingLike) any());
+            doNothing().when(userRatingService).incrementLikeCount(any());
+
+            assertDoesNotThrow(() -> ratingService.likeRating(1L, "user001"));
+            verify(ratingLikeMapper).insert(any(RatingLike.class));
+            verify(userRatingService).incrementLikeCount(any());
         }
     }
 

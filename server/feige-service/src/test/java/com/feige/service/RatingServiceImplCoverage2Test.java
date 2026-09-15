@@ -38,13 +38,19 @@ class RatingServiceImplCoverage2Test extends MybatisPlusTestBase {
     @Mock private UserRatingService userRatingService;
     @Mock private RatingLikeMapper ratingLikeMapper;
     @Mock private RatingCategoryMapper ratingCategoryMapper;
+    @Mock private org.springframework.data.redis.core.StringRedisTemplate stringRedisTemplate;
+    @Mock private org.springframework.data.redis.core.ValueOperations<String, String> valueOperations;
 
     private RatingServiceImpl service;
 
     @BeforeEach
     void setUp() {
-        service = spy(new RatingServiceImpl(ratingObjectMapper, userRatingService, ratingLikeMapper));
+        service = spy(new RatingServiceImpl(ratingObjectMapper, userRatingService, ratingLikeMapper, stringRedisTemplate));
         ReflectionTestUtils.setField(service, "baseMapper", ratingCategoryMapper);
+        // A-4修复: 默认放行点赞并发守卫（本文件不针对守卫做专项断言）
+        lenient().when(stringRedisTemplate.opsForValue()).thenReturn(valueOperations);
+        lenient().when(valueOperations.setIfAbsent(anyString(), anyString(), any(java.time.Duration.class)))
+                .thenReturn(true);
     }
 
     private RatingObject obj(Long id) {

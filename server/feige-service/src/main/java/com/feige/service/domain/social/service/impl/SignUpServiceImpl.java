@@ -93,12 +93,15 @@ public class SignUpServiceImpl extends ServiceImpl<SignUpActivityMapper, SignUpA
         // V2复审修复: 付费活动报名校验 — deposit>0 的活动必须存在该用户对该活动的
         // 已支付(PAID, payState=1)支付记录（PayRecord orderType=SIGNUP、relatedId=活动id），
         // 与小程序"先支付后报名"流程配套，防止绕过支付伪造报名。
+        // F-1修复(dim-consistency): 增加金额匹配 — 仅认可 amount == deposit 的 PAID 记录，
+        // 防"历史低价单(如 0.01 元攻击单)绕过押金锁名额"（配合 createPayment SIGNUP 分支服务端取价）。
         // 注意放在 atomicIncrementCount 之前: 未支付直接拒绝，不占用名额
         if (activity.getDeposit() != null && activity.getDeposit().signum() > 0) {
-            if (!payRecordService.hasPaidRecord(userId, "SIGNUP", activityId)) {
-                log.info("付费活动报名被拒绝(无已支付记录): activityId={}, userId={}, deposit={}",
+            if (!payRecordService.hasPaidRecordWithAmount(userId, "SIGNUP", activityId, activity.getDeposit())) {
+                log.info("付费活动报名被拒绝(无与押金等额的已支付记录): activityId={}, userId={}, deposit={}",
                         activityId, userId, activity.getDeposit());
-                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该活动为付费活动，请先完成支付后再报名");
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                        "该活动为付费活动，请先完成支付后再报名（金额需与活动定价一致）");
             }
         }
 

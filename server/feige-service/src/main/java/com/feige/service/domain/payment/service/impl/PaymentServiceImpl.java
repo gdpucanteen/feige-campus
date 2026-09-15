@@ -124,6 +124,13 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
     private com.feige.service.domain.social.service.PartyService partyService;
 
     /**
+     * F-1修复(dim-consistency): SIGNUP 下单报价依赖 — 字段注入避免改动既有构造器签名(多处单测按13参构造)。
+     * 无循环依赖: SignUpServiceImpl 仅依赖 PayRecordService 门面，不反向依赖 PaymentService。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.feige.service.domain.social.service.SignUpService signUpService;
+
+    /**
      * 可观测性审计 C2-1: 支付回调计数指标 — 字段注入(required=false)避免改动既有13参构造器。
      * 单测未注入时保持 null，打点处判空跳过，不影响业务语义。
      */
@@ -293,7 +300,7 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                 // 查询式幂等对并发双击不设防（两请求都查不到 PENDING 时各生成不同 orderNum、
                 // 各建一笔可支付 PENDING 单）。加 Redis SETNX 互斥（30s TTL 兜底），
                 // 事务结束后（afterCompletion）释放；拿不到锁提示已有进行中的支付。
-                acquirePartyCreateLock(bizId, userId);
+                acquireCreateLock("PARTY", bizId, userId);
                 // 功能A(组局付费真代收): 金额服务端取组局每人费用(price 语义=每人费用)，
                 // 同用户同组局已有 PENDING 支付单时复用原订单号（幂等，避免重复下单）
                 PartyPaymentQuote quote = quotePartyPayment(bizId, userId);
@@ -301,6 +308,18 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                     orderNum = quote.reusableOrderNum();
                 }
                 serverAmount = quote.perPersonAmount();
+            }
+            case "SIGNUP" -> {
+                // F-1修复(dim-consistency): 报名活动押金服务端取价 — 客户端金额一律忽略，
+                // 堵住 default 分支信任 clientAmount 的"0.01 元低价 PAID 单锁名额"资损口子。
+                // 免费活动(deposit<=0)无需支付，直接拒绝建单（报名不走支付单）。
+                // V5-R1-4同款: SIGNUP 无业务认领列，Redis SETNX 互斥防并发双击双单。
+                acquireCreateLock("SIGNUP", bizId, userId);
+                SignUpPaymentQuote quote = quoteSignUpPayment(bizId, userId);
+                if (StringUtils.hasText(quote.reusableOrderNum())) {
+                    orderNum = quote.reusableOrderNum();
+                }
+                serverAmount = quote.deposit();
             }
             default -> {
                 if (clientAmount == null || clientAmount.compareTo(BigDecimal.ZERO) <= 0) {
@@ -444,12 +463,21 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             // 功能A(组局付费真代收): 天阙主路径同样以服务端组局每人费用为准，
             // 防止落入 default 分支后信任客户端金额（资损口子）；下方微信降级路径复用已报价 orderNum。
             // V5-R1-4修复: 与微信主路径同款 Redis SETNX 互斥，防并发双击双单
-            acquirePartyCreateLock(bizId, userId);
+            acquireCreateLock("PARTY", bizId, userId);
             PartyPaymentQuote quote = quotePartyPayment(bizId, userId);
             if (StringUtils.hasText(quote.reusableOrderNum())) {
                 orderNum = quote.reusableOrderNum();
             }
             serverAmount = quote.perPersonAmount();
+        } else if ("SIGNUP".equals(bizType)) {
+            // F-1修复(dim-consistency): 天阙主路径同样以服务端活动押金为准，
+            // 防止落入 default 分支后信任客户端金额（与微信主路径同款互斥锁与报价）
+            acquireCreateLock("SIGNUP", bizId, userId);
+            SignUpPaymentQuote quote = quoteSignUpPayment(bizId, userId);
+            if (StringUtils.hasText(quote.reusableOrderNum())) {
+                orderNum = quote.reusableOrderNum();
+            }
+            serverAmount = quote.deposit();
         } else {
             if (clientAmount == null || clientAmount.compareTo(BigDecimal.ZERO) <= 0) {
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR, "金额必须大于0");
@@ -1660,23 +1688,80 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
     private record PartyPaymentQuote(BigDecimal perPersonAmount, String reusableOrderNum) {}
 
     /**
-     * V5-R1-4修复(P2): PARTY 下单并发互斥锁。
-     * Party 表无 orderPayNumber 认领列，SECONDHAND/ERRAND 同款 CAS 认领不可用，查询式幂等对
-     * 并发双击不设防（两请求都查不到 PENDING → 各建一笔可支付 PENDING 单 → 二次支付成
-     * "已付款无席位"且此前无自动退款）。Redis SETNX（key=pay:create:PARTY:{partyId}:{userId}，
+     * F-1修复(dim-consistency) — SIGNUP 下单报价（金额服务端为准）:
+     * 校验活动存在/报名中(state=0)/未截止/非免费活动(deposit>0)/未重复报名；
+     * 幂等: 同用户同活动已有 PENDING 支付单时返回原订单号供复用（对齐 quotePartyPayment，
+     * SignUpActivity 无认领列，以 PayRecord(userId, orderType='SIGNUP', relatedId=activityId) 为准），
+     * 已有 PAID 记录则拒绝重复支付（金额等额时引导直接报名；金额不等额的历史单不被认可，
+     * 允许重新按当前押金下单 — 与 signUp 侧 hasPaidRecordWithAmount 的等额口径一致）。
+     * 金额一律取服务端 activity.deposit，客户端金额忽略。
+     */
+    private SignUpPaymentQuote quoteSignUpPayment(String bizId, String userId) {
+        if (!StringUtils.hasText(bizId)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "活动ID不能为空");
+        }
+        var activity = signUpService.getById(bizId);
+        if (activity == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "报名活动不存在");
+        }
+        if (activity.getState() != 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "活动状态不允许支付（已关闭或已结束）");
+        }
+        // 截止预检: 截止后付款报名必被拒，避免"付款后无资格"的滞留资金（最终以 signUp 的校验为准）
+        if (activity.getDeadline() != null && activity.getDeadline().isBefore(LocalDateTime.now())) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "报名已截止，无需支付");
+        }
+        // 免费活动无需支付，报名不走支付单 — 直接拒绝建单防误收款
+        if (activity.getDeposit() == null || activity.getDeposit().signum() <= 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该活动为免费活动，无需支付");
+        }
+        if (signUpService.hasSignedUp(bizId, userId)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已报名该活动，无需重复支付");
+        }
+        // 支付记录幂等检查: PAID(等额) → 拒绝重复支付；PENDING → 复用原订单号
+        List<PayRecord> history = this.list(new LambdaQueryWrapper<PayRecord>()
+                .eq(PayRecord::getUserId, userId)
+                .eq(PayRecord::getOrderType, "SIGNUP")
+                .eq(PayRecord::getRelatedId, bizId)
+                .orderByDesc(PayRecord::getCreateTime));
+        String reusableOrderNum = null;
+        if (history != null) {
+            for (PayRecord rec : history) {
+                boolean amountMatches = rec.getAmount() != null
+                        && rec.getAmount().compareTo(activity.getDeposit()) == 0;
+                if (java.util.Objects.equals(PayState.PAID.getCode(), rec.getPayState()) && amountMatches) {
+                    throw new BusinessException(ErrorCode.ORDER_ALREADY_PAID, "已支付过该活动报名费，请直接报名");
+                }
+                if (reusableOrderNum == null
+                        && java.util.Objects.equals(PayState.PENDING.getCode(), rec.getPayState())
+                        && StringUtils.hasText(rec.getOrderNum())) {
+                    reusableOrderNum = rec.getOrderNum();
+                }
+            }
+        }
+        return new SignUpPaymentQuote(activity.getDeposit(), reusableOrderNum);
+    }
+
+    /** SIGNUP 下单报价: 服务端活动押金 + 可复用的待支付订单号（无则为 null） */
+    private record SignUpPaymentQuote(BigDecimal deposit, String reusableOrderNum) {}
+
+    /**
+     * V5-R1-4修复(P2): 下单并发互斥锁（PARTY/SIGNUP 共用 — 两业务均无 orderPayNumber 认领列，
+     * SECONDHAND/ERRAND 同款 CAS 认领不可用，查询式幂等对并发双击不设防（两请求都查不到
+     * PENDING → 各建一笔可支付 PENDING 单）。Redis SETNX（key=pay:create:{bizType}:{bizId}:{userId}，
      * 30s TTL 兜底进程崩溃残留），事务结束后（commit/rollback 均触发 afterCompletion）释放，
      * 正常"取消支付后立即重试"不受 30s 窗口影响。Redis 异常时降级放行（可用性优先，
-     * 查询式幂等 quotePartyPayment 仍兜底单线程重复下单）。
+     * 查询式幂等 quote 仍兜底单线程重复下单）。
      */
-    private void acquirePartyCreateLock(String partyId, String userId) {
-        if (!StringUtils.hasText(partyId)) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "组局ID不能为空");
+    private void acquireCreateLock(String bizType, String bizId, String userId) {
+        if (!StringUtils.hasText(bizId)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "业务ID不能为空");
         }
-        String lockKey = "pay:create:PARTY:" + partyId + ":" + userId;
+        String lockKey = "pay:create:" + bizType + ":" + bizId + ":" + userId;
         try {
             Boolean absent = stringRedisTemplate.opsForValue().setIfAbsent(lockKey, "1", Duration.ofSeconds(30));
             if (Boolean.FALSE.equals(absent)) {
-                log.warn("组局支付下单并发互斥命中(存在进行中的下单请求): key={}", lockKey);
+                log.warn("支付下单并发互斥命中(存在进行中的下单请求): key={}", lockKey);
                 throw new BusinessException(ErrorCode.CONFLICT, "已存在进行中的支付");
             }
             if (TransactionSynchronizationManager.isSynchronizationActive()) {
@@ -1686,7 +1771,7 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                         try {
                             stringRedisTemplate.delete(lockKey);
                         } catch (Exception e) {
-                            log.warn("组局支付下单锁释放失败(30s TTL 兜底过期): key={}", lockKey);
+                            log.warn("支付下单锁释放失败(30s TTL 兜底过期): key={}", lockKey);
                         }
                     }
                 });
@@ -1694,7 +1779,7 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         } catch (BusinessException e) {
             throw e;
         } catch (Exception redisEx) {
-            log.warn("组局支付下单锁获取异常(Redis不可用?), 降级放行: key={}, err={}", lockKey, redisEx.getMessage());
+            log.warn("支付下单锁获取异常(Redis不可用?), 降级放行: key={}, err={}", lockKey, redisEx.getMessage());
         }
     }
 
