@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.*;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -77,6 +78,7 @@ public class AuthController {
     private static final String TOTP_BACKUP_CODES_KEY = "admin:totp:backup:"; // 备用码
     private static final String ADMIN_LOGIN_PENDING_KEY = "admin:login:pending:"; // 登录待验证(密码已通过，待TOTP)
     private static final long LOGIN_PENDING_TTL = 300; // 5分钟内完成TOTP验证
+    private static final SecureRandom BACKUP_CODE_RANDOM = new SecureRandom();
 
     @jakarta.annotation.PostConstruct
     void validateHmacSecret() {
@@ -452,9 +454,8 @@ public class AuthController {
 
     private String[] generateBackupCodes() {
         String[] codes = new String[10];
-        java.security.SecureRandom random = new java.security.SecureRandom();
         for (int i = 0; i < 10; i++) {
-            int code = 100000 + random.nextInt(900000);
+            int code = 100000 + BACKUP_CODE_RANDOM.nextInt(900000);
             codes[i] = String.valueOf(code);
         }
         return codes;
