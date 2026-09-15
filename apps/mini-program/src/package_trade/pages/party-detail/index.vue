@@ -53,7 +53,6 @@ import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { partyApi, request, paymentApi, isVirtualPayResult } from '@/services/api'
 import type { UnifiedPayResult, VirtualPayParams, WxPayParams } from '@/services/api'
-import type { PaymentBizType } from '@/services/api/payment'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 import {
@@ -223,7 +222,7 @@ const payPartyFeeThenConfirm = async (): Promise<boolean> => {
 
   const payResult = await paymentApi.create({
     appId,
-    bizType: 'PARTY' as PaymentBizType,
+    bizType: 'PARTY',
     bizId: id.value,
     description: buildPaymentDescription(detail.value?.title, t('组局')),
   }) as UnifiedPayResult

@@ -50,6 +50,10 @@ vi.mock('@/stores', () => ({
   useAppStore: () => ({ darkMode: false, toggleDarkMode: vi.fn(), initTheme: vi.fn() }),
   useAuthStore: () => ({ isLoggedIn: true, role: 'admin', schoolId: 1 }),
 }))
+// editor.vue 直接从 @/stores/auth 引入（云端模板 currentActor 注入用）
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => ({ isLoggedIn: true, role: 'admin', schoolId: 1, userId: 'admin-1' }),
+}))
 vi.mock('@element-plus/icons-vue', () => createIconMock())
 vi.mock('echarts', () => ({
   default: { init: vi.fn(() => ({ setOption: vi.fn(), resize: vi.fn(), dispose: vi.fn() })) },

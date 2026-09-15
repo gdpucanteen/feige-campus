@@ -315,6 +315,7 @@ import TemplateLibraryDialog from './components/TemplateLibraryDialog.vue'
 import { usePageEditor, ZOOM_MAX, ZOOM_MIN } from './composables/usePageEditor'
 import { usePageTemplates, validateSchemaText, type UserPageTemplate } from './composables/usePageTemplates'
 import { useCloudTemplates } from './composables/useCloudTemplates'
+import { useAuthStore } from '@/stores/auth'
 import type { PageBuilderTemplate } from '@/api/types'
 import { watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -346,9 +347,11 @@ const { userTemplates, saveAsTemplate, removeTemplate, importSchemaText, exportS
 
 // ============ P1-6 云端模板库 ============
 const {
-  cloudTemplates, cloudLoading, cloudLoaded, cloudSaving,
+  cloudTemplates, cloudLoading, cloudLoaded, cloudSaving, currentActor,
   loadCloudTemplates, saveAsCloudTemplate, removeCloudTemplate, isMine,
 } = useCloudTemplates()
+// v8-r2 F-1: 注入当前管理员账号标识——"我的模板"标记与删除按钮的体验性预判（权限以后端为准）
+currentActor.value = useAuthStore().userId || ''
 
 /** 应用云端模板：与本地模板同一条校验 + 载入链路（确认 → parsePageSchema 校验 → 100 块预检 → 整页替换） */
 const applyCloudTemplate = async (tpl: PageBuilderTemplate) => {
