@@ -123,6 +123,7 @@ export default defineAppConfig({
         'pages/task-center/index',
         'pages/collect-folders/index',
         'pages/creator-center/index',
+        'pages/invite/index',
         'pages/clock-in/index',
         'pages/clock-in-records/index',
         'pages/exchange-center/index',

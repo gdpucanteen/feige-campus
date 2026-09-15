@@ -33,11 +33,12 @@ const LEGACY_URLS = [
   '/package_misc/pages/about/index', // 关于我们
 ]
 
-/** P1-5/P1-8/P2-3 新增 */
+/** P1-5/P1-8/P2-3/P2-7 新增 */
 const NEW_URLS = [
   '/package_misc/pages/task-center/index', // 每日任务
   '/package_misc/pages/collect-folders/index', // 收藏夹
   '/package_misc/pages/creator-center/index', // 创作中心
+  '/package_misc/pages/invite/index', // 邀请好友
 ]
 
 describe('MENU_GROUPS 菜单分组', () => {
@@ -47,8 +48,8 @@ describe('MENU_GROUPS 菜单分组', () => {
     expect(MENU_GROUPS.map((g) => g.title)).toEqual(['内容管理', '交易订单', '社区互动', '设置支持'])
   })
 
-  it('25 项菜单：旧 22 项全部保留 + 新增每日任务/收藏夹/创作中心', () => {
-    expect(items).toHaveLength(25)
+  it('26 项菜单：旧 22 项全部保留 + 新增每日任务/收藏夹/创作中心/邀请好友', () => {
+    expect(items).toHaveLength(26)
   })
 
   it('深链零破坏：所有 url 与重构前平铺菜单逐字一致（含新增项）', () => {
