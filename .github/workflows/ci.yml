@@ -38,11 +38,11 @@ jobs:
       - name: Generate JaCoCo coverage report
         working-directory: ./server
         run: mvn jacoco:report -B --file pom.xml
-      # P0-3: 覆盖率门禁检查（初始阶段 continue-on-error，覆盖率达标后改为强制）
+      # P0-3: 覆盖率门禁检查，低于阈值必须阻断发布
       - name: JaCoCo coverage check
         working-directory: ./server
-        run: mvn jacoco:check -B --file pom.xml
-        continue-on-error: true
+        # Invoke the configured execution so the coverage rules are loaded.
+        run: mvn jacoco:check@check -B --file pom.xml
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -137,7 +137,9 @@ jobs:
   sonarqube-scan:
     name: SonarQube Analysis
     runs-on: ubuntu-latest
-    continue-on-error: true
+    # SonarQube is an optional external gate. Enable it explicitly in repository
+    # variables so missing local credentials cannot silently downgrade a release.
+    if: ${{ vars.SONAR_ENABLED == 'true' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -148,6 +150,13 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
           cache: maven
+      - name: Validate SonarQube credentials
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+        run: |
+          test -n "$SONAR_TOKEN" || { echo "SONAR_TOKEN is required when SONAR_ENABLED=true"; exit 1; }
+          test -n "$SONAR_HOST_URL" || { echo "SONAR_HOST_URL is required when SONAR_ENABLED=true"; exit 1; }
       - name: Build for SonarQube
         working-directory: ./server
         run: mvn compile -B --file pom.xml
@@ -166,7 +175,6 @@ jobs:
   security-scan:
     name: Security Scan (Trivy + SCA)
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       # #120修复: Trivy 文件系统扫描（含依赖文件）
@@ -176,7 +184,7 @@ jobs:
           scan-type: 'fs'
           scan-ref: '.'
           format: 'table'
-          exit-code: '0'
+          exit-code: '1'
           severity: 'CRITICAL,HIGH'
           ignore-unfixed: true
       # #120修复: 后端 OWASP Dependency-Check SCA 扫描
@@ -189,7 +197,6 @@ jobs:
       - name: Run OWASP Dependency-Check (Backend)
         working-directory: ./server
         run: mvn dependency-check:check -B --file pom.xml -Pci
-        continue-on-error: true
       # #120修复: 前端 pnpm audit SCA 扫描
       - name: Install pnpm
         uses: pnpm/action-setup@v4
@@ -228,7 +235,7 @@ jobs:
           image-ref: 'feige-backend:ci'
           scan-type: 'image'
           format: 'table'
-          exit-code: '0'
+          exit-code: '1'
           severity: 'CRITICAL,HIGH'
           ignore-unfixed: true
       - name: Scan admin image with Trivy
@@ -237,7 +244,7 @@ jobs:
           image-ref: 'feige-admin:ci'
           scan-type: 'image'
           format: 'table'
-          exit-code: '0'
+          exit-code: '1'
           severity: 'CRITICAL,HIGH'
           ignore-unfixed: true
 
@@ -261,7 +268,7 @@ jobs:
       - name: K8s YAML lint
         run: |
           # 使用 kube-linter 检查 K8s YAML 安全合规性
-          kube-linter lint k8s/ --config k8s/kube-linter.yaml || true
+          kube-linter lint k8s/ --config k8s/kube-linter.yaml
           # 硬性检查: 承载容器的资源（Deployment/CronJob/StatefulSet）必须声明 securityContext
           # BUG-14修复: 原 grep -rL 排除清单与实际文件不符（configmap/secret/ingress/hpa
           # 均无 securityContext 概念也不在排除正则内），检查恒为红色。
