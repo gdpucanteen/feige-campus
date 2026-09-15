@@ -25,12 +25,14 @@
     </view>
     <view class="post-card__body">
       <!-- P1-6: 置顶/精华标记 -->
-      <view v-if="content.isTop || content.isSpecial || content.isSolved || isVotePost" class="post-card__badges">
+      <view v-if="content.isTop || content.isSpecial || content.isSolved || isVotePost || lostFoundLabel" class="post-card__badges">
         <text v-if="content.isTop" class="post-card__badge post-card__badge--top">📌 {{ t('置顶') }}</text>
         <text v-if="content.isSpecial" class="post-card__badge post-card__badge--special">⭐ {{ t('精华') }}</text>
         <text v-if="content.isSolved" class="post-card__badge post-card__badge--solved">✅ {{ t('已解决') }}</text>
         <!-- P0-1: 投票帖标识（contentType=1） -->
         <text v-if="isVotePost" class="post-card__badge post-card__badge--vote">📊 {{ t('投票') }}</text>
+        <!-- P2-4: 失物招领标识（contentType 3=丢失 4=捡到） -->
+        <text v-if="lostFoundLabel" :class="['post-card__badge', content.contentType === 3 ? 'post-card__badge--lost' : 'post-card__badge--found']">{{ lostFoundLabel }}</text>
       </view>
       <!-- 标题（最多2行） -->
       <text class="post-card__title">
@@ -199,6 +201,12 @@ const emit = defineEmits(['like', 'collect'])
 
 // P0-1: 投票帖标识
 const isVotePost = computed(() => props.content.contentType === 1)
+// P2-4: 失物招领标识文案
+const lostFoundLabel = computed(() => {
+  if (props.content.contentType === 3) return `🔍 ${t('丢失')}`
+  if (props.content.contentType === 4) return `🎉 ${t('捡到')}`
+  return ''
+})
 
 // M2修复: 不直接修改props，使用本地响应式状态做乐观更新
 // BUG-7修复: 后端 Content 实体字段为 liked/collected（无 isLiked/isCollected），
@@ -464,6 +472,9 @@ const goUserHome = () => {
   &__badge--special { background: #fef3c7; color: #d97706; }
   &__badge--solved { background: #d1fae5; color: #059669; }
   &__badge--vote { background: #e0e4ff; color: #4f46e5; }
+  /* P2-4: 失物招领 */
+  &__badge--lost { background: #fff1f0; color: #ef4444; }
+  &__badge--found { background: #f0fdf4; color: #059669; }
 
   &__title {
     font-size: 30rpx; font-weight: 600; color: #1a1a1a;

@@ -14,6 +14,25 @@
         <text>📍 {{ form.place || t('添加位置') }}</text>
         <text>{{ form.place ? '×' : '›' }}</text>
       </view>
+      <!-- P2-4: 失物招领结构化模板（板块名含"失物/招领/寻物"时启用） -->
+      <view v-if="lostFoundMode" class="form__lf">
+        <view class="form__lf-types">
+          <text
+            :class="['form__lf-type', { 'form__lf-type--lost': lfType === 3 }]"
+            @tap="lfType = 3"
+          >🔍 {{ t('我丢失了物品') }}</text>
+          <text
+            :class="['form__lf-type', { 'form__lf-type--found': lfType === 4 }]"
+            @tap="lfType = 4"
+          >🎉 {{ t('我捡到了物品') }}</text>
+        </view>
+        <input v-model="lfItem" class="form__lf-input" :placeholder="t('物品名称（如：校园卡/雨伞/耳机）')" :maxlength="30" />
+        <picker mode="date" :value="lfDate" @change="(e: any) => lfDate = e.detail.value">
+          <view class="form__lf-input form__lf-date">
+            <text :style="{ color: lfDate ? '#333' : '#999' }">{{ lfDate || t('发生日期') }}</text>
+          </view>
+        </picker>
+      </view>
       <!-- 话题标签输入 -->
       <view class="form__topics">
         <text class="form__topics-label">{{ t('话题') }}</text>
@@ -326,6 +345,16 @@ interface PlateItem {
 const selectedPlate = ref<PlateItem | null>(null)
 const form = reactive({ title: '', contentText: '', plateId: '', schoolId: auth.schoolId, contentType: 0, visibleRange: 0, topicTags: '', isAnonymous: false, mediaType: 0, place: '' })
 
+// ============ P2-4: 失物招领结构化模板 ============
+// 约定：板块名含"失物/招领/寻物"即启用模板；contentType 3=丢失 4=捡到（复用现有 feed 过滤链路，零 schema 变更）
+const lostFoundMode = computed(() => {
+  const name = (selectedPlate.value?.name as string) || ''
+  return /失物|招领|寻物/.test(name)
+})
+const lfType = ref<3 | 4>(3)
+const lfItem = ref('')
+const lfDate = ref('')
+
 // P1-12b: 选择位置（POI）
 const choosePlace = () => {
   if (form.place) {
@@ -501,12 +530,31 @@ const removeVideo = () => {
 const handleSubmit = async () => {
   if (!auth.isAuthenticated) { Taro.showToast({ title: t('请先登录'), icon: 'none' }); return }
   if (!form.title) { Taro.showToast({ title: t('请输入标题'), icon: 'none' }); return }
-  // 修复Bug#59: 校验内容不能为空，防止发布空内容帖子
-  if (!form.contentText || !form.contentText.trim()) { Taro.showToast({ title: t('请输入内容'), icon: 'none' }); return }
-  if (form.contentText.length > 5000) { Taro.showToast({ title: t('内容不能超过5000字'), icon: 'none' }); return }
-  if (!form.plateId) { Taro.showToast({ title: t('请选择板块'), icon: 'none' }); return }
+  // P2-4: 失物招领模板 — 组装结构化正文 + 类型化 contentType + 自动话题标签
+  let submitForm = { ...form }
+  if (lostFoundMode.value) {
+    if (!lfItem.value.trim()) { Taro.showToast({ title: t('请填写物品名称'), icon: 'none' }); return }
+    const typeLabel = lfType.value === 3 ? t('丢失') : t('捡到')
+    const parts = [
+      `【类型】${typeLabel}`,
+      `【物品】${lfItem.value.trim()}`,
+      lfDate.value ? `【日期】${lfDate.value}` : '',
+      form.place ? `【地点】${form.place}` : '',
+      form.contentText.trim() ? `【描述】${form.contentText.trim()}` : '',
+    ].filter(Boolean)
+    submitForm = {
+      ...submitForm,
+      title: `[${typeLabel}] ${lfItem.value.trim()}`.slice(0, 100),
+      contentText: parts.join('\n'),
+      contentType: lfType.value,
+      topicTags: ['失物招领', typeLabel, ...topicTags.value.filter(t2 => t2 !== '失物招领' && t2 !== typeLabel)].slice(0, 5).join(','),
+    }
+  }
+  if (!submitForm.contentText || !submitForm.contentText.trim()) { Taro.showToast({ title: t('请输入内容'), icon: 'none' }); return }
+  if (submitForm.contentText.length > 5000) { Taro.showToast({ title: t('内容不能超过5000字'), icon: 'none' }); return }
+  if (!submitForm.plateId) { Taro.showToast({ title: t('请选择板块'), icon: 'none' }); return }
   // 内容审核检查（异步版本确保词库已加载）
-  const modResult = await moderatePostAsync(form.title, form.contentText, form.topicTags)
+  const modResult = await moderatePostAsync(submitForm.title, submitForm.contentText, submitForm.topicTags)
   if (!modResult.passed) { Taro.showToast({ title: modResult.warning, icon: 'none', duration: 3000 }); return }
   submitting.value = true
   try {
@@ -578,7 +626,7 @@ const handleSubmit = async () => {
     if (uploadFailCount > 0) {
       Taro.showToast({ title: `${uploadFailCount}张图片上传失败`, icon: 'none' })
     }
-    await contentApi.publish({ ...form, contentUrl: imageUrls.length > 0 ? JSON.stringify(imageUrls) : (videoUrl.value || ''), mediaUrls: videoUrl.value ? JSON.stringify([videoUrl.value]) : (imageUrls.length > 0 ? JSON.stringify(imageUrls) : ''), mediaType: videoFile.value ? 2 : (imageUrls.length > 0 ? 1 : 0) })
+    await contentApi.publish({ ...submitForm, contentUrl: imageUrls.length > 0 ? JSON.stringify(imageUrls) : (videoUrl.value || ''), mediaUrls: videoUrl.value ? JSON.stringify([videoUrl.value]) : (imageUrls.length > 0 ? JSON.stringify(imageUrls) : ''), mediaType: videoFile.value ? 2 : (imageUrls.length > 0 ? 1 : 0) })
     // 发布成功后清除草稿
     try { Taro.removeStorageSync(DRAFT_KEY) } catch { /* ignore */ }
     Taro.showToast({ title: t('发布成功'), icon: 'success' })
@@ -594,6 +642,14 @@ const handleSubmit = async () => {
 .form__input { width: 100%; height: 80rpx; background: #fff; border-radius: 12rpx; padding: 0 24rpx; font-size: 30rpx; margin-bottom: 16rpx; }
 .form__textarea { width: 100%; height: 300rpx; background: #fff; border-radius: 12rpx; padding: 24rpx; font-size: 28rpx; margin-bottom: 16rpx; }
 .form__plate { display: flex; justify-content: space-between; align-items: center; background: #fff; border-radius: 12rpx; padding: 24rpx; font-size: 28rpx; color: #666; margin-bottom: 16rpx; }
+/* P2-4: 失物招领模板 */
+.form__lf { background: #fff; border-radius: 12rpx; padding: 24rpx; margin-bottom: 16rpx; display: flex; flex-direction: column; gap: 16rpx; }
+.form__lf-types { display: flex; gap: 16rpx; }
+.form__lf-type { flex: 1; text-align: center; font-size: 26rpx; padding: 18rpx 0; border-radius: 12rpx; background: #f5f5f5; color: #666; border: 2rpx solid transparent; }
+.form__lf-type--lost { background: #fff1f0; color: #ef4444; border-color: #ef4444; font-weight: 600; }
+.form__lf-type--found { background: #f0fdf4; color: #059669; border-color: #059669; font-weight: 600; }
+.form__lf-input { height: 72rpx; background: #f5f5f5; border-radius: 10rpx; padding: 0 24rpx; font-size: 26rpx; width: 100%; box-sizing: border-box; }
+.form__lf-date { display: flex; align-items: center; color: #999; }
 .form__images { margin-bottom: 16rpx; }
 .form__images-grid { display: flex; flex-wrap: wrap; gap: 16rpx; }
 .form__image-item { position: relative; width: 200rpx; height: 200rpx; }

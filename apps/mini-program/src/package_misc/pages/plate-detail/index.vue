@@ -36,6 +36,15 @@
         @tap="switchSort('hot')"
       >{{ t('热门') }}</text>
     </view>
+    <!-- P2-4: 失物招领板块的分类筛选 -->
+    <view v-if="isLostFound" class="plate-detail__lf-tabs">
+      <text
+        v-for="tab in lfTabs"
+        :key="tab.value"
+        :class="['plate-detail__lf-tab', { 'plate-detail__lf-tab--active': lfFilter === tab.value }]"
+        @tap="switchLfFilter(tab.value)"
+      >{{ tab.label }}</text>
+    </view>
 
     <view v-if="loading && posts.length === 0" class="plate-detail__loading">
       <Skeleton :loading="true" type="post-list" :count="3" />
@@ -61,7 +70,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import Taro, { useLoad, usePullDownRefresh, useShareAppMessage, useShareTimeline } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import PostCard from '@/components/PostCard.vue'
@@ -139,6 +148,8 @@ const loadPosts = async () => {
       pageSize,
       plateId: plateId.value,
       requestType: sort.value,
+      // P2-4: 失物招领分类筛选（-1=全部）
+      contentType: isLostFound.value ? lfFilter.value : undefined,
     }) as unknown as { list?: PostCardContent[]; hasMore?: boolean }
     if (seq !== requestSeq) return
     const list = res?.list || []
@@ -155,6 +166,22 @@ const loadPosts = async () => {
 const switchSort = (s: 'new' | 'hot') => {
   if (sort.value === s) return
   sort.value = s
+  page.value = 1
+  hasMore.value = true
+  loadPosts()
+}
+
+// P2-4: 失物招领分类筛选（约定：板块名含"失物/招领/寻物"）
+const isLostFound = computed(() => /失物|招领|寻物/.test(plate.value.name || ''))
+const lfFilter = ref<-1 | 3 | 4>(-1)
+const lfTabs = [
+  { label: t('全部'), value: -1 as const },
+  { label: t('丢失'), value: 3 as const },
+  { label: t('捡到'), value: 4 as const },
+]
+const switchLfFilter = (v: -1 | 3 | 4) => {
+  if (lfFilter.value === v) return
+  lfFilter.value = v
   page.value = 1
   hasMore.value = true
   loadPosts()
@@ -250,6 +277,10 @@ useShareTimeline(() => ({
 .plate-detail__sort { font-size: 26rpx; color: #999; }
 .plate-detail__sort--active { color: #4f46e5; font-weight: 600; }
 .plate-detail__sort-sep { font-size: 22rpx; color: #ddd; }
+/* P2-4: 失物招领分类筛选 */
+.plate-detail__lf-tabs { display: flex; gap: 14rpx; padding: 8rpx 32rpx 12rpx; }
+.plate-detail__lf-tab { font-size: 24rpx; color: #666; background: #fff; border-radius: 26rpx; padding: 8rpx 26rpx; }
+.plate-detail__lf-tab--active { color: #fff; background: #4f46e5; font-weight: 600; }
 
 .plate-detail__loading, .plate-detail__empty {
   display: flex; flex-direction: column; align-items: center;

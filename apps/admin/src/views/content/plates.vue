@@ -95,6 +95,7 @@
       >
         <el-form-item :label="t('板块名称')">
           <el-input v-model="form.plateName" />
+          <div class="form-item-hint">{{ t('提示：板块名含"失物/招领/寻物"时，小程序端自动启用失物招领结构化发帖模板（丢失/捡到分类）') }}</div>
         </el-form-item>
         <el-form-item :label="t('学校ID')">
           <el-input-number
@@ -217,4 +218,4 @@ const handleDelete = async (row: TableRecord) => {
 
 onMounted(loadSchools)
 </script>
-<style scoped>.page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; } .page-header h2 { font-size: 20px; font-weight: 600; }</style>
+<style scoped>.page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; } .page-header h2 { font-size: 20px; font-weight: 600; } .form-item-hint { font-size: 12px; color: #999; line-height: 1.5; margin-top: 4px; }</style>
