@@ -1,6 +1,6 @@
 # 管理端接口清单
 
-> 适用版本：以当前工作树为准（2026-09-09 编写，2026-09-10 同步 P1 功能批次与 `9a4a04d` 修复批次，HEAD `9a4a04d`）。清单由 grep `server/feige-web/src/main/java/com/feige/web/controller/admin/` 下全部 23 个 Controller 的 `@RequestMapping` / `@GetMapping` 等注解生成，参数摘要取自方法签名。新增/修改管理端接口时请同步本文，或按第 6 节用 `scripts/export-openapi.sh` 导出 OpenAPI 后比对。
+> 适用版本：以当前工作树为准（2026-09-14 编写，2026-09-16 增补：话题运营 AdminTopicController、用户官方标识与信用分相关说明；历史基线为 `9a4a04d`）。清单由 grep `server/feige-web/src/main/java/com/feige/web/controller/admin/` 下全部 24 个 Controller 的 `@RequestMapping` / `@GetMapping` 等注解生成，参数摘要取自方法签名。新增/修改管理端接口时请同步本文，或按第 6 节用 `scripts/export-openapi.sh` 导出 OpenAPI 后比对。
 >
 > 相关文档：[发布与回滚手册](./operations/RELEASE-AND-ROLLBACK.md) · [已知问题与运维事项](./operations/KNOWN-ISSUES-AND-OPS.md) · [审计报告索引](./README.md)
 
@@ -11,7 +11,7 @@
 | 项 | 现状 | 依据 |
 |---|---|---|
 | 统一前缀 | `/v1/admin/**`（`AdminMonitorController` 直接挂在 `/v1/admin` 下） | 各 Controller `@RequestMapping` |
-| 类级权限 | 23 个 Controller 均为 `@PreAuthorize("hasRole('ADMIN')")`；仅 `AdminSchoolController` 为 `hasAnyRole('ADMIN','SUPER_ADMIN')` | 类注解 |
+| 类级权限 | 24 个 Controller 均为 `@PreAuthorize("hasRole('ADMIN')")`；仅 `AdminSchoolController` 为 `hasAnyRole('ADMIN','SUPER_ADMIN')` | 类注解 |
 | ROLE_ADMIN 来源 | 管理员登录 `POST /v1/auth/admin/login`（含 2FA）成功后 `jwtUtils.generateAccessToken(userId, "admin", schoolId)`；`JwtAuthenticationFilter` 把 JWT `role` claim 映射为 `ROLE_ADMIN`。登录准入条件：`userType == 9`，或 `userType >= 3` 且 userId 在 `@Value("${feige.admin.user-ids:}")` 白名单内（该键未在 `application.yml` 透传，经 `.env.example` 声明的 `FEIGE_ADMIN_USER_IDS` 由 Spring 宽松绑定注入，默认为空即仅 `userType=9` 可登录） | `AuthController.adminLogin` / `generateAndReturnTokens` |
 | SUPER_ADMIN 现状 | `SecurityUtils.isSuperAdmin()` 有**两条可达路径**：① JWT role=`SUPER_ADMIN`（预留——当前登录链路只签发 `role="admin"`，grep 全仓无任何代码签发 `super_admin`）；② `ROLE_ADMIN` 且 JWT `schoolId=0`/空——`AuthController.generateAndReturnTokens` 对 `schoolId` 为空的管理员兜底为 `0`，而 `school_id=0` 在本系统约定为"平台全局"，因此**平台级管理员（schoolId 为空或 0 的 admin 账号）登录后即命中跨校分支**，四个租户敏感接口（积分记录/七日情侣/邀请码参与者/AI 用量）的跨校查询对其真实可达；各校管理员（`schoolId≠0`）不受影响，仍按本校过滤 | `SecurityUtils.isSuperAdmin`（两条路径注释）；`AuthController.generateAndReturnTokens`；grep 全仓无 `"super_admin"` 签发 |
 | 租户范围 | 带 `schoolId` 参数的列表接口：超管（`ROLE_SUPER_ADMIN` 或 `ADMIN`+`schoolId=0`）按参数、`null` 为全量；普通管理员（`schoolId≠0`）强制 JWT `schoolId` | `AdminScoreController.resolveSchoolScope` 等 |
@@ -62,6 +62,15 @@
 |---|---|---|---|---|
 | GET | `/v1/admin/users` | ADMIN | `page, pageSize, keyword?, state?` | 用户分页 |
 | PUT | `/v1/admin/users/{userId}/state` | ADMIN + 限流 | `state`（仅 0/2） | 封禁/解封；用户不存在返回 NOT_FOUND |
+| PUT | `/v1/admin/users/{userId}/official` | ADMIN + 限流 | `isOfficial` | 设置/取消官方账号（教务/社团/院系发帖打标，P2 新增） |
+
+**AdminTopicController** — `/v1/admin/topics`（P2 新增：话题运营）
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/topics` | ADMIN | `page, pageSize, keyword?` | 话题分页（含停用，按帖数倒序） |
+| PUT | `/v1/admin/topics/{topicId}/official` | ADMIN + 限流 | `isOfficial` | 设置/取消官方话题（清官方/热门缓存） |
+| PUT | `/v1/admin/topics/{topicId}/state` | ADMIN + 限流 | `state`（0 启用/1 停用） | 启停话题（停用后前端不露出，清缓存） |
 
 **AdminCertificationController** — `/v1/admin/certification`
 
@@ -299,7 +308,7 @@ commit 信息："二轮交叉复审修复 + 8 个管理端接口"。实际改动
 
 | 方法 | 路径 | 权限 | 参数摘要 | 说明 |
 |---|---|---|---|---|
-| GET | `/v1/ai/chat/sessions` | 登录用户 + 限流 | `page=1, pageSize=20` | 会话列表（按最近活跃倒序，仅本人） |
+| GET | `/v1/ai/chat/sessions` | 登录用户 + 限流 | `page=1, pageSize=20` | 会话列表（统一 `PageResult`：`list/total/page/pageSize/hasMore`；按最近活跃倒序，仅本人） |
 | POST | `/v1/ai/chat/sessions` | 登录用户 + 限流 | body `{title?}`（默认"新对话"；`schoolId` 取 JWT，不接受客户端传入） | 新建会话 |
 | GET | `/v1/ai/chat/sessions/{id}/messages` | 登录用户 + 限流 | — | 会话消息列表（时间正序，仅本人；每会话 200 条上限由服务层截断最旧） |
 | DELETE | `/v1/ai/chat/sessions/{id}` | 登录用户 + 限流 | — | 删除会话（软删，仅本人） |
@@ -311,11 +320,29 @@ commit 信息："二轮交叉复审修复 + 8 个管理端接口"。实际改动
 |---|---|---|---|---|
 | POST | `/v1/auth/logout` | **需认证**（未标注 `@PublicApi`，匿名调用被 `PublicApiAuthorizationManager` 拦 401）+ 限流(10/60s) | — | 登出：① 当前 access token 验签后写入 JWT 黑名单（TTL = 剩余有效期），`JwtAuthenticationFilter` 消费黑名单使原 token 立即失效；② 删除 Redis refresh token（`REFRESH_TOKEN_KEY + userId`）阻断续期通道。黑名单写入失败不阻塞登出响应（refresh 已删，access 最多存活至自然过期，记 error 供人工排查）；token 验签失败（已过期/伪造）跳过黑名单不阻断。admin 端语义：主动登出传 revoke、被动 401 刷新失败登出不触发循环（`stores/auth.ts`）；mini 端 mine 页 `handleLogout` 接线（`services/api/auth.ts`） |
 
+**FeedbackController** — `/v1/feedback`（用户反馈闭环，V44；管理端接口位于用户反馈前缀下，权限仍由 `ROLE_ADMIN` 控制）
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/feedback/list` | 登录用户 | `page=1, pageSize=20`（服务端限制 1~100） | 查询当前用户自己的反馈，按提交时间倒序；返回内容、状态、管理员回复和时间，不返回其他用户记录 |
+| POST | `/v1/feedback/submit` | 登录用户 + 限流(5/300s) | body `{type, content, contact?}`；`type`：`bug`/`suggestion`/`complaint`/`other`；`content` ≤500 字；联系方式最多 50 字 | 提交反馈，用户和学校归属从 JWT/请求上下文取得；未知类型归一为 `other`，成功后初始状态为 `pending` |
+| GET | `/v1/feedback/admin/list` | **ROLE_ADMIN** | `page=1, pageSize=20`（服务端限制 1~100），`status?`：`pending`/`processing`/`resolved`/`closed` | 管理员分页处理队列；按管理员 JWT 的 `schoolId` 隔离数据，平台管理员（`schoolId=0`/空）可跨校查询；非法状态不作为过滤条件 |
+| PUT | `/v1/feedback/admin/{id}` | **ROLE_ADMIN** | body `{status, reply?}`；状态为上述四值，回复最多 500 字 | 更新处理状态和回复；按管理员学校范围校验归属，不存在或跨校资源返回 `NOT_FOUND`；重复更新幂等；状态或回复实际变化时，在事务提交后通过 `SYSTEM` 通知用户 |
+
+---
+
+**UserController / CommonApiController** — 用户端个人偏好与消息汇总
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| POST | `/v1/user/locale` | 登录用户 + 限流(10/60s) | body `{locale}`；白名单 `zh-CN`、`zh-TW`、`en-US`、`ja-JP` | 仅更新当前 JWT 用户的语言偏好；空值或非法语言返回 `VALIDATION_ERROR`；数据库未更新返回 `USER_NOT_FOUND`；数据列由 V46 提供，默认 `zh-CN` |
+| GET | `/v1/common/unread-count` | 登录用户 + 限流(30/60s) | 无 | 返回 `{remind, chat, secondhand, offlinePending, total}`；分别统计提醒、私信、二手会话未读和 WebSocket 离线待投递数；`offlinePending` 与提醒同源，不重复计入 `total`；所有查询按当前用户和学校隔离 |
+
 ---
 
 ## 5. 前端接线对照
 
-`apps/admin/src/api/modules.ts` 中出现的 `/v1/admin/*` 前缀（按引用次数）：`mini-app`(20)、`pay-config`(13)、`badges`(11)、`sensitive-words`(8)、`secondhand`(8)、`schools`(8)、`vip`(6)、`examine`(6)、`dashboard`(6)、`contents`(6)、`adv`(6)、`payments`(4)、`monitor`(4)、`comments`(4)、`certification`(4)、`ai-token`(4)、`users`(3)、`score`(3)、`reward`(3)、`block`(3)、`task-order`(2)、`seven-day`(2)、`lottery`(2)、`errands`(2)、`party`(1)、`invite-code`(1)。
+`apps/admin/src/api/modules.ts` 中出现的 `/v1/admin/*` 前缀（按引用次数）：`mini-app`(20)、`pay-config`(13)、`badges`(11)、`sensitive-words`(8)、`secondhand`(8)、`schools`(8)、`vip`(6)、`examine`(6)、`dashboard`(6)、`contents`(6)、`adv`(6)、`payments`(4)、`monitor`(4)、`comments`(4)、`certification`(4)、`ai-token`(4)、`users`(3)、`score`(3)、`reward`(3)、`block`(3)、`task-order`(2)、`seven-day`(2)、`lottery`(2)、`errands`(2)、`party`(1)、`invite-code`(1)。用户反馈管理接口使用 `/v1/feedback/admin/*` 前缀，见第 4 节 `FeedbackController`。
 
 契约门禁：`node scripts/check-api-route-sync.mjs`（前后端路由断链）与 `apps/admin/src/api/modules-admin-wiring.spec.ts`（管理端接线用例）。
 
@@ -392,6 +419,8 @@ SPRING_PROFILES_ACTIVE=dev mvn -f server/pom.xml spring-boot:run -pl feige-web -
 | 日期 | 内容 |
 |---|---|
 | 2026-09-09 | 首版：23 个 admin 包 Controller 全量清单 + 3 个同前缀根包 Controller + e59da45 批次说明 + 权限模型现状（SUPER_ADMIN 未签发） |
-| 2026-09-10 | 新增第 4 节：P1 功能批次用户端接口（commit `08313ff`/`463e832`）——二手改价/发货单号/退款凭证/仲裁四端点、组局 `joined`、活动核销码三端点（check-in 带 verifyCode / my-signup / verify）、跑腿双向评价与 `list` 的 sort/minCost/maxCost 参数、AI 会话 CRUD 四端点及 `chat/stream` 的 sessionId 扩展；原 4~6 节顺延为 5~7 节 |
+| 2026-09-14 | AI 会话列表响应统一为 `PageResult`，字段为 `list/total/page/pageSize/hasMore`；小程序保留旧 `records` 兼容读取 |
 | 2026-09-10 | 第 4 节补录 `POST /v1/auth/logout`（commit `9a4a04d`，需认证 + 限流 10/60s；access 黑名单 + refresh 清除语义）；文档头 HEAD 基线 `463e832` → `9a4a04d` |
 | 2026-09-10 | 第 5 节新增「页面装修编辑器」小节：云端模板库四端点（`/v1/page-builder/templates`，表 `bbs_page_builder_template`，V42，pm-editor P1-6）与真机预览端点（`GET /v1/page-builder/{id}/preview-schema`，pm-editor P1-7，mini 侧消费另行实施） |
+| 2026-09-13 | 第 4 节新增 `FeedbackController`：用户反馈提交/历史查询与管理员按学校、状态分页处理/回复（V44）；状态白名单、分页上限、限流和跨校隔离与当前代码同步 |
+| 2026-09-14 | 补录用户端 `POST /v1/user/locale`（V46）与 `GET /v1/common/unread-count` 契约；同步未登录、非法语言、更新失败、学校隔离和 `offlinePending` 不重复计入 `total` 规则 |

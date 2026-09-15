@@ -151,7 +151,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Download, User, Document, ChatDotRound, Money } from '@element-plus/icons-vue'
+import { Download, User, Document, ChatDotRound, Money, WarningFilled, Warning, Timer } from '@element-plus/icons-vue'
 import VChart from 'vue-echarts'
 import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
@@ -179,6 +179,10 @@ const stats = computed(() => [
   { title: t('admin.dashboard.todayPosts'), value: statsData.value.todayPosts ?? 0, suffix: t('admin.dashboard.unitPost'), color: '#06b6d4', icon: Document },
   { title: t('admin.dashboard.todayComments'), value: statsData.value.todayComments ?? 0, suffix: t('admin.dashboard.unitComment'), color: '#10b981', icon: ChatDotRound },
   { title: t('admin.dashboard.todayRevenue'), value: statsData.value.todayRevenue ?? 0, suffix: t('admin.dashboard.unitYuan'), color: '#f59e0b', icon: Money },
+  // P2: 健康度指标（治理闭环可观测）
+  { title: t('待审核帖子'), value: statsData.value.pendingReviewContents ?? 0, suffix: t('条'), color: '#ef4444', icon: WarningFilled },
+  { title: t('待处理举报'), value: statsData.value.pendingInforms ?? 0, suffix: t('条'), color: '#f97316', icon: Warning },
+  { title: t('人审队列积压'), value: statsData.value.manualReviewQueueDepth ?? 0, suffix: t('条'), color: '#8b5cf6', icon: Timer },
 ])
 
 const trendOption = computed(() => ({

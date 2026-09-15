@@ -43,6 +43,11 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
     private final CommentService commentService;
     private final PlateService plateService;
     private final PaymentService paymentService;
+    // P2: 健康度指标依赖（可缺省，单测无需注入）
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.domain.content.service.InformService informService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
 
     @Override
     public Map<String, Object> getDashboardStats() {
@@ -76,6 +81,25 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
         stats.put("totalUsers", userService.count());
         // 总帖子数
         stats.put("totalPosts", contentService.count());
+
+        // ============ P2: 健康度指标（治理闭环可观测） ============
+        // 待审核帖子数（contentState=2，含低信用先审后发与 AI 转人工）
+        stats.put("pendingReviewContents", contentService.count(new LambdaQueryWrapper<Content>()
+                .eq(Content::getContentState, com.feige.common.enums.ContentState.PENDING_REVIEW.getCode())));
+        // 待处理举报数（state=0）
+        stats.put("pendingInforms", informService != null
+                ? informService.count(new LambdaQueryWrapper<com.feige.service.domain.content.entity.Inform>()
+                        .eq(com.feige.service.domain.content.entity.Inform::getState, 0))
+                : 0L);
+        // 人工审核队列积压（AI 转人工 Redis 队列深度；Redis 异常时降级为 -1）
+        long reviewQueueDepth = -1;
+        try {
+            Long size = redisTemplate.opsForList().size("feige:review:manual:queue");
+            reviewQueueDepth = size != null ? size : 0;
+        } catch (Exception e) {
+            log.warn("读取人工审核队列深度失败: {}", e.getMessage());
+        }
+        stats.put("manualReviewQueueDepth", reviewQueueDepth);
 
         return stats;
     }
