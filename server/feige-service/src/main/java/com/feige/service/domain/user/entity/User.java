@@ -79,6 +79,12 @@ public class User implements Serializable {
     @TableField("creditScore")
     private Integer creditScore;
 
+    /**
+     * P2: 官方账号标识（教务/社团/院系），仅 admin 可切换
+     */
+    @TableField("isOfficial")
+    private Integer isOfficial;
+
     @TableField("schoolId")
     private Integer schoolId;
 

@@ -2,6 +2,7 @@ package com.feige.service.domain.content.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.feige.service.domain.content.entity.Topic;
 import com.feige.service.domain.content.entity.TopicSubscribe;
@@ -210,6 +211,56 @@ public class TopicService extends ServiceImpl<TopicMapper, Topic> {
         return list(new LambdaQueryWrapper<Topic>()
                 .in(Topic::getId, topicIds)
                 .eq(Topic::getState, 0));
+    }
+
+    // ============ P2: 话题运营后台 ============
+
+    /**
+     * 管理端分页查询话题（含停用）
+     */
+    public Page<Topic> pageForAdmin(int page, int pageSize, String keyword) {
+        LambdaQueryWrapper<Topic> wrapper = new LambdaQueryWrapper<>();
+        if (keyword != null && !keyword.isEmpty()) {
+            wrapper.like(Topic::getName, keyword);
+        }
+        wrapper.orderByDesc(Topic::getPostCount);
+        return page(new Page<>(page, pageSize), wrapper);
+    }
+
+    /**
+     * 设置/取消官方话题（清官方与热门缓存）
+     */
+    public void setOfficial(String topicId, boolean official) {
+        Topic topic = getById(topicId);
+        if (topic == null) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.NOT_FOUND, "话题不存在");
+        }
+        Topic update = new Topic();
+        update.setId(topicId);
+        update.setIsOfficial(official ? 1 : 0);
+        update.setUpdateTime(java.time.LocalDateTime.now());
+        updateById(update);
+        redisTemplate.delete("feige:topic:official");
+        redisTemplate.delete("feige:topic:hot:10");
+    }
+
+    /**
+     * 启用/停用话题（state=1 停用后不在前端露出）
+     */
+    public void setState(String topicId, int state) {
+        Topic topic = getById(topicId);
+        if (topic == null) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.NOT_FOUND, "话题不存在");
+        }
+        Topic update = new Topic();
+        update.setId(topicId);
+        update.setState(state == 1 ? 1 : 0);
+        update.setUpdateTime(java.time.LocalDateTime.now());
+        updateById(update);
+        redisTemplate.delete("feige:topic:official");
+        redisTemplate.delete("feige:topic:hot:10");
     }
 
     /**

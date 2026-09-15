@@ -22,6 +22,8 @@
           <view class="user-home__name-row">
             <text class="user-home__name">{{ userInfo.nickName || t('校园用户') }}</text>
             <text v-if="userLevelIcon" class="user-home__level-icon">{{ userLevelIcon }}</text>
+            <!-- P2: 官方账号标识 -->
+            <text v-if="Number(userInfo.isOfficial) === 1" class="user-home__badge user-home__badge--official">🏛 {{ t('官方账号') }}</text>
             <text v-if="userInfo.userState === 2" class="user-home__badge user-home__badge--verified">{{ t('已认证') }}</text>
             <text v-else class="user-home__badge user-home__badge--unverified">{{ t('未认证') }}</text>
           </view>
@@ -153,22 +155,8 @@
             </view>
           </view>
         </view>
-        <!-- 管理帖子 -->
-        <view v-show="currentTab === 2">
-          <Skeleton v-if="postLoading" type="post-list" :count="3" :loading="true" />
-          <view v-else-if="manageList.length === 0" class="user-home__empty">
-            <text>{{ t('暂无帖子') }}</text>
-          </view>
-          <view v-else>
-            <PostCard
-              v-for="item in manageList"
-              :key="item.contentId"
-              :content="item"
-            />
-          </view>
-        </view>
         <!-- 加入的圈子 -->
-        <view v-show="currentTab === 3">
+        <view v-show="currentTab === 2">
           <view v-if="plateList.length === 0" class="user-home__empty">
             <text>{{ t('暂无圈子') }}</text>
           </view>
@@ -203,6 +191,8 @@ import PostCard, { type PostCardContent } from '@/components/PostCard.vue'
 import { userApi, contentApi, auxiliaryApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
+import type { PlateVO } from '@feige/shared-types'
+import { isCurrentRequest } from './request-generation.utils'
 
 const { t } = useI18n()
 const auth = useAuthStore()
@@ -211,6 +201,7 @@ type UserProfile = {
   headimgUrl?: string
   nickName?: string
   userState?: number
+  isOfficial?: number
   focusCount?: number
   fansCount?: number
   isFollowed?: boolean
@@ -223,28 +214,24 @@ type UserProfile = {
   createTime?: string
   lastLoginTime?: string
 }
-type Plate = { plateId?: string | number; name?: string; introduction?: string }
 const userInfo = ref<UserProfile | null>(null)
 const loading = ref(true)
 const currentTab = ref(0)
-// BUG-15修复: 后端仅有 /v1/plate/my-plates（当前登录者自己的圈子，且该端点在后端尚未实现），
-// 无"查看指定用户加入的圈子"接口；他人主页不再渲染"圈子"tab，防止把自己加入的圈子展示在被查看者页面上（隐私泄露）
-const tabs = computed(() => (isSelf.value ? ['主页', '帖子', '管理', '圈子'] : ['主页', '帖子', '管理']))
+// 圈子列表仅属于当前登录用户；管理帖子暂未有后端契约，因此不渲染重复内容。
+const tabs = computed(() => (isSelf.value ? ['主页', '帖子', '圈子'] : ['主页', '帖子']))
 
 // 帖子列表
 const postList = ref<PostCardContent[]>([])
-const manageList = ref<PostCardContent[]>([])
 const postLoading = ref(false)
 const postPage = ref(1)
 const postHasMore = ref(true)
-const managePage = ref(1)
-const manageHasMore = ref(true)
 
 // 圈子
-const plateList = ref<Plate[]>([])
+const plateList = ref<PlateVO[]>([])
 
 // 隐私
 const noHomepageView = ref(false)
+let loadGeneration = 0
 
 const isSelf = computed(() => {
   return auth.user?.id === userId.value
@@ -275,45 +262,53 @@ usePullDownRefresh(() => {
 
 // BUG-23修复: 触底加载在途锁（postLoading 仅在首页加载时置位，加载更多此前不加锁会并发跳页）
 const postLoadingMore = ref(false)
-const manageLoadingMore = ref(false)
 
 useReachBottom(() => {
   if (currentTab.value === 1 && postHasMore.value && !postLoading.value && !postLoadingMore.value) {
     postPage.value++
-    loadPosts(true)
-  } else if (currentTab.value === 2 && manageHasMore.value && !postLoading.value && !manageLoadingMore.value) {
-    managePage.value++
-    loadManagePosts(true)
+    void loadPosts(true, loadGeneration)
   }
 })
 
 const loadUserInfo = async () => {
+  const generation = ++loadGeneration
   loading.value = true
+  // A new profile load invalidates all derived lists and pagination state.
+  userInfo.value = null
+  postList.value = []
+  plateList.value = []
+  postPage.value = 1
+  postHasMore.value = true
+  postLoading.value = false
+  postLoadingMore.value = false
   try {
     const res = await userApi.getProfile(userId.value) as unknown as UserProfile
+    if (!isCurrentRequest(generation, loadGeneration)) return
     userInfo.value = res
     noHomepageView.value = res.homepageView === 0
     // MP-USERHOME-01修复: 隐私保护时，非本人不加载帖子/圈子内容
     const isSelf = String(userId.value) === String(auth.user?.id || '')
     if (noHomepageView.value && !isSelf) {
-      loading.value = false
       return
     }
     // 并行加载帖子和圈子（圈子仅本人可见时加载，见 BUG-15 说明）
-    loadPosts()
-    loadManagePosts()
-    if (isSelf) loadPlates()
+    void loadPosts(false, generation)
+    if (isSelf) void loadPlates(generation)
   } catch {
-    Taro.showToast({ title: t('加载失败'), icon: 'none' })
+    if (isCurrentRequest(generation, loadGeneration)) {
+      Taro.showToast({ title: t('加载失败'), icon: 'none' })
+    }
   } finally {
-    loading.value = false
+    if (isCurrentRequest(generation, loadGeneration)) loading.value = false
   }
 }
 
-const loadPosts = async (isLoadMore = false) => {
-  if (!isLoadMore) { postPage.value = 1; postLoading.value = true } else { postLoadingMore.value = true }
+const loadPosts = async (isLoadMore = false, generation = loadGeneration) => {
+  const requestedPage = isLoadMore ? postPage.value : 1
+  if (!isLoadMore) { postPage.value = requestedPage; postLoading.value = true } else { postLoadingMore.value = true }
   try {
-    const res = await contentApi.getUserContents(userId.value, { page: postPage.value, pageSize: 10 })
+    const res = await contentApi.getUserContents(userId.value, { page: requestedPage, pageSize: 10 })
+    if (!isCurrentRequest(generation, loadGeneration)) return
     const records = (res?.list || []) as PostCardContent[]
     if (isLoadMore) {
       postList.value = [...postList.value, ...records]
@@ -325,42 +320,26 @@ const loadPosts = async (isLoadMore = false) => {
   } catch (e) {
     console.warn('帖子列表加载失败', e)
     // BUG-23修复: 加载更多失败时回退页码，防止此后永远缺那一页
-    if (isLoadMore && postPage.value > 1) postPage.value--
-    if (!isLoadMore) postList.value = []
-  } finally {
-    postLoading.value = false
-    postLoadingMore.value = false
-  }
-}
-
-const loadManagePosts = async (isLoadMore = false) => {
-  if (!isLoadMore) { managePage.value = 1 } else { manageLoadingMore.value = true }
-  try {
-    const res = await contentApi.getUserContents(userId.value, { page: managePage.value, pageSize: 10, type: 'manage' })
-    const records = (res?.list || []) as PostCardContent[]
-    if (isLoadMore) {
-      manageList.value = [...manageList.value, ...records]
-    } else {
-      manageList.value = records
+    if (isCurrentRequest(generation, loadGeneration)) {
+      if (isLoadMore && postPage.value === requestedPage && postPage.value > 1) postPage.value--
+      if (!isLoadMore) postList.value = []
     }
-    manageHasMore.value = records.length >= 10
-  } catch (e) {
-    console.warn('管理帖子列表加载失败', e)
-    // BUG-23修复: 加载更多失败时回退页码
-    if (isLoadMore && managePage.value > 1) managePage.value--
-    if (!isLoadMore) manageList.value = []
   } finally {
-    manageLoadingMore.value = false
+    if (isCurrentRequest(generation, loadGeneration)) {
+      postLoading.value = false
+      postLoadingMore.value = false
+    }
   }
 }
 
-const loadPlates = async () => {
+const loadPlates = async (generation = loadGeneration) => {
   try {
     const res = await userApi.getMyPlates()
-    plateList.value = (Array.isArray(res) ? res : []) as Plate[]
+    if (!isCurrentRequest(generation, loadGeneration)) return
+    plateList.value = Array.isArray(res) ? res : []
   } catch (e) {
     console.warn('圈子列表加载失败', e)
-    plateList.value = []
+    if (isCurrentRequest(generation, loadGeneration)) plateList.value = []
   }
 }
 
@@ -517,6 +496,7 @@ const formatRelativeTime = (dateStr: string): string => {
     font-size: 20rpx; padding: 4rpx 12rpx; border-radius: 8rpx;
     &--verified { background: #e8f5e9; color: #4caf50; }
     &--unverified { background: #f5f5f5; color: #999; }
+    &--official { background: #fff7e6; color: #d48806; }
   }
 
   &__stats {

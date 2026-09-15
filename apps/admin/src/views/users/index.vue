@@ -81,7 +81,7 @@
     />
     <el-table-column
       :label="t('操作')"
-      width="200"
+      width="280"
       fixed="right"
     >
       <template #default="{ row }">
@@ -97,6 +97,15 @@
           @click="handleMute(row)"
         >
           {{ row.userState === 1 ? t('解除禁言') : t('禁言') }}
+        </el-button>
+        <!-- P2: 官方账号开关 -->
+        <el-button
+          size="small"
+          :type="Number(row.isOfficial) === 1 ? 'warning' : 'primary'"
+          plain
+          @click="handleOfficial(row)"
+        >
+          {{ Number(row.isOfficial) === 1 ? t('取消官方') : t('设为官方') }}
         </el-button>
       </template>
     </el-table-column>
@@ -134,6 +143,18 @@ const fetchUsers = async (params: { page: number; pageSize: number; keyword?: st
 // P2-8b: 信用分等级展示（与后端 UserCreditService 阈值一致）
 const creditType = (s?: number) => ((s ?? 80) >= 80 ? 'success' : (s ?? 80) >= 50 ? 'warning' : 'danger')
 const creditText = (s?: number) => ((s ?? 80) >= 80 ? t('良好') : (s ?? 80) >= 50 ? t('观察') : t('受限'))
+
+// P2: 官方账号开关
+const handleOfficial = async (row: TableRecord) => {
+  const official = Number(row.isOfficial) !== 1
+  try {
+    await adminApi.setUserOfficial(String(row.userId), official)
+    ElMessage.success(official ? t('已设为官方账号') : t('已取消官方账号'))
+    crudRef.value?.refresh()
+  } catch {
+    ElMessage.error(t('操作失败'))
+  }
+}
 
 const handleStateChange = async (row: TableRecord) => {
   const newState = row.userState === 2 ? 0 : 2

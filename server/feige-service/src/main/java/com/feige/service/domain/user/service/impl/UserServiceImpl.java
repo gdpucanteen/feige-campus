@@ -430,6 +430,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         publicUser.setHomepageView(user.getHomepageView());
         publicUser.setUserType(user.getUserType());
         publicUser.setUserState(user.getUserState());
+        publicUser.setIsOfficial(user.getIsOfficial()); // P2: 官方账号标识（公开非敏感）
         publicUser.setLastLoginTime(user.getLastLoginTime());
         publicUser.setCreateTime(user.getCreateTime());
         // 敏感字段（password/phone/phoneHash/idCardUrl/openId/unionId/lastIp/email/stuNum/inviter）不复制
@@ -474,7 +475,12 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
      * 接入真实微信API: https://api.weixin.qq.com/sns/jscode2session
      */
     private String wxCode2Session(String code, String schoolAppId) {
-        log.info("wxCode2Session: code={}, appId={}", code, schoolAppId);
+        // V10-5(P2)修复: js_code 是一次性登录凭据，禁止明文落日志（A6 同类残留）。
+        // 只输出长度 + 前4位掩码保留可关联性（与 A1"前4位非敏感"口径一致）。
+        log.info("wxCode2Session: codeLen={}, codePrefix={}, appId={}",
+                code == null ? -1 : code.length(),
+                code == null ? "null" : code.substring(0, Math.min(4, code.length())) + "***",
+                schoolAppId);
 
         // 获取AppID和AppSecret
         String appId = schoolAppId;

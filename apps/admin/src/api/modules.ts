@@ -52,6 +52,16 @@ export const adminApi = {
     request<void>({ url: `/v1/content/hot-post/${contentId}`, method: 'POST', params: { schoolId: getCurrentSchoolId(), weight } }),
   setHotPostActive: (id: string, active: boolean) =>
     request<void>({ url: `/v1/content/hot-post/${id}/active`, method: 'PUT', params: { active } }),
+  // P2: 话题运营
+  getTopics: (params: { page?: number; pageSize?: number; keyword?: string }) =>
+    request<PageResult<Record<string, unknown>>>({ url: '/v1/admin/topics', params: params as Record<string, string | number | boolean | undefined> }),
+  setTopicOfficial: (topicId: string, isOfficial: boolean) =>
+    request<void>({ url: `/v1/admin/topics/${topicId}/official`, method: 'PUT', params: { isOfficial } }),
+  setTopicState: (topicId: string, state: number) =>
+    request<void>({ url: `/v1/admin/topics/${topicId}/state`, method: 'PUT', params: { state } }),
+  // P2: 官方账号标识
+  setUserOfficial: (userId: string, isOfficial: boolean) =>
+    request<void>({ url: `/v1/admin/users/${userId}/official`, method: 'PUT', params: { isOfficial } }),
   // P1-8: 评论管理
   getComments: (params: { page?: number; pageSize?: number; contentId?: string; userId?: string; state?: number; keyword?: string }) =>
     request<PageResult<unknown>>({ url: '/v1/admin/comments', params: params as Record<string, string | number | boolean | undefined> }),

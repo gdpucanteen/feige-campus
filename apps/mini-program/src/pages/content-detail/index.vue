@@ -21,7 +21,11 @@
           <text>{{ (content.nickName || t('匿'))[0] }}</text>
         </view>
         <view class="author-info">
-          <text class="author-name">{{ content.nickName || t('匿名用户') }}</text>
+          <view class="author-name-row">
+            <text class="author-name">{{ content.nickName || t('匿名用户') }}</text>
+            <!-- P2: 官方账号标识 -->
+            <text v-if="authorOfficial" class="author-official">🏛 {{ t('官方') }}</text>
+          </view>
           <text class="author-meta">{{ content.plateName }} · {{ content.place || t('未知') }}</text>
         </view>
         <text class="post-time">{{ content.createTime }}</text>
@@ -364,6 +368,8 @@ const handleToggleSolved = async () => {
 
 // ============ P0-8: 版主版务操作 ============
 const isModerator = ref(false)
+// P2: 作者是否官方账号
+const authorOfficial = ref(false)
 const checkModerator = async () => {
   if (!auth.isAuthenticated || !contentId.value) return
   try {
@@ -635,6 +641,12 @@ const loadData = async () => {  if (!contentId.value) return
     if (currentRequestId !== loadRequestId) return
     // P0-8: 版主身份检查（静默，失败视为非版主）
     checkModerator()
+    // P2: 官方账号标识 — 拉作者公开资料（匿名帖跳过）
+    if (content.value.userId && content.value.userId !== 'anonymous') {
+      userApi.getProfile(content.value.userId).then((p) => {
+        authorOfficial.value = Number((p as unknown as Record<string, unknown>)?.isOfficial) === 1
+      }).catch(() => { /* ignore */ })
+    }
     // P1-10: 加载表情回应
     loadReactions()
     await loadComments()
@@ -891,6 +903,11 @@ useShareTimeline(() => ({
 }
 .author-info { flex: 1; margin-left: 16rpx; display: flex; flex-direction: column; }
 .author-name { font-size: 28rpx; font-weight: 600; }
+.author-name-row { display: flex; align-items: center; gap: 10rpx; }
+.author-official {
+  font-size: 20rpx; color: #d48806; background: #fff7e6;
+  border-radius: 6rpx; padding: 2rpx 10rpx; font-weight: 600;
+}
 .author-meta { font-size: 22rpx; color: #999; }
 .post-time { font-size: 22rpx; color: #ccc; }
 .detail-title { display: block; font-size: 36rpx; font-weight: 700; padding: 0 24rpx; }

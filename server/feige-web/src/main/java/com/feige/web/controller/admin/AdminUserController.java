@@ -76,4 +76,25 @@ public class AdminUserController {
         }
         return CommonResult.ok();
     }
+
+    @Operation(summary = "设置/取消官方账号（教务/社团/院系发帖打标）")
+    @PutMapping("/{userId}/official")
+    @com.feige.web.security.RateLimit(key = "user", limit = 20, window = 60, name = "admin-user-official")
+    public CommonResult<Void> setOfficial(
+            @PathVariable String userId,
+            @RequestParam boolean isOfficial) {
+        // P2: 官方身份体系 — 仅 admin 可切换
+        User user = userService.getById(userId);
+        if (user == null) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.NOT_FOUND, "用户不存在");
+        }
+        userService.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
+                .eq(User::getUserId, userId)
+                .set(User::getIsOfficial, isOfficial ? 1 : 0)
+                .set(User::getUpdateTime, java.time.LocalDateTime.now()));
+        log.info("管理员变更官方账号标识: targetUserId={}, isOfficial={}, operator={}",
+                userId, isOfficial, com.feige.common.security.SecurityUtils.getCurrentUserId());
+        return CommonResult.ok();
+    }
 }
