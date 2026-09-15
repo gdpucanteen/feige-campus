@@ -56,6 +56,9 @@ public class ScoreRecordServiceImpl extends ServiceImpl<ScoreRecordMapper, Score
     /** T4.5: 需要按目标幂等的事件类型（同目标只计一次） */
     private static final java.util.Set<Integer> TARGET_IDEMPOTENT_TYPES = java.util.Set.of(1, 3, 5, 9);
 
+    /** V8-R1修复(A-3): actionType=10 退款积分冲销（与发放侧 8=支付返积分 对偶） */
+    private static final int ACTION_TYPE_REFUND_CLAWBACK = 10;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void addScore(String userId, int actionType, String relatedId, int changeNum) {
@@ -263,4 +266,66 @@ public class ScoreRecordServiceImpl extends ServiceImpl<ScoreRecordMapper, Score
 
     // P1修复: handleScoreRedeemEvent 已删除 — ExchangeServiceImpl 已改为同步事务内直接调用 redeemScore，
     // 不再通过 AFTER_COMMIT 事件异步扣减积分（异步失败无补偿、可能导致双重扣减）。
+
+    /**
+     * V8-R1修复(dim-offensive A-3, P1): 退款积分冲销。
+     * <ul>
+     *   <li>幂等: relatedId=退款流水号，已存在 actionType=10 冲销流水时直接返回 true（回调重投/并发重放安全）；</li>
+     *   <li>CAS: UPDATE user SET scores = scores - points WHERE userId=? AND scores &gt;= points，
+     *       余额不足时 affected=0 → 返回 false，<b>不清零、不记负账</b>，由调用方落人工补偿台账；</li>
+     *   <li>不抛异常策略: 任何基础设施异常仅记日志返回 false，绝不阻断退款回调主流程
+     *       （渠道退款已受理，积分冲销失败属可补偿的次要资金面）。</li>
+     * </ul>
+     */
+    @Override
+    @Transactional(propagation = Propagation.REQUIRED, rollbackFor = Exception.class)
+    public boolean clawbackScore(String userId, int points, String refundFlowNo) {
+        if (points <= 0) {
+            log.warn("退款积分冲销参数无效(跳过): userId={}, points={}, refundFlowNo={}", userId, points, refundFlowNo);
+            return true; // 无可冲销项按成功处理，不让调用方误落补偿
+        }
+        try {
+            // 流水粒度幂等守卫: 同一退款流水只冲销一次
+            long existed = count(new LambdaQueryWrapper<ScoreRecord>()
+                    .eq(ScoreRecord::getUserId, userId)
+                    .eq(ScoreRecord::getActionType, ACTION_TYPE_REFUND_CLAWBACK)
+                    .eq(ScoreRecord::getRelatedId, refundFlowNo));
+            if (existed > 0) {
+                log.info("退款积分冲销幂等命中(该退款流水已冲销): userId={}, refundFlowNo={}", userId, refundFlowNo);
+                return true;
+            }
+
+            // SVC-010同款 CAS: 余额不足不动账（积分不清零、不记负）
+            boolean updated = userService.update(new LambdaUpdateWrapper<User>()
+                    .eq(User::getUserId, userId)
+                    .ge(User::getScores, points)
+                    .setSql("scores = scores - {0}", points));
+            if (!updated) {
+                log.warn("退款积分冲销失败(积分余额不足，积分保留待人工补偿): userId={}, points={}, refundFlowNo={}",
+                        userId, points, refundFlowNo);
+                return false;
+            }
+
+            // Bug #201同款: 冲销后重读权威余额记录流水
+            User updatedUser = userService.getById(userId);
+            int newScore = updatedUser != null ? updatedUser.getScores() : 0;
+            ScoreRecord record = new ScoreRecord();
+            record.setUserId(userId);
+            record.setActionType(ACTION_TYPE_REFUND_CLAWBACK);
+            record.setRelatedId(refundFlowNo);
+            record.setChangeNum(-points);
+            record.setNewScore(newScore);
+            record.setCreateTime(LocalDateTime.now());
+            record.setUpdateTime(LocalDateTime.now());
+            save(record);
+            log.info("退款积分冲销成功: userId={}, points={}, newScore={}, refundFlowNo={}",
+                    userId, points, newScore, refundFlowNo);
+            return true;
+        } catch (Exception e) {
+            // 绝不向退款回调主流程抛异常 — 失败由调用方落人工补偿
+            log.error("退款积分冲销异常(需人工补偿): userId={}, points={}, refundFlowNo={}, err={}",
+                    userId, points, refundFlowNo, e.getMessage(), e);
+            return false;
+        }
+    }
 }

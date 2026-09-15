@@ -19,6 +19,10 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+
 @ExtendWith(MockitoExtension.class)
 class SecondHandChatCoverageTest extends MybatisPlusTestBase {
     @Mock SecondHandChatMapper mapper;
@@ -223,5 +227,35 @@ class SecondHandChatCoverageTest extends MybatisPlusTestBase {
         verify(secondhandService, times(1)).updatePrice("item", new java.math.BigDecimal("12.50"), "seller");
         verify(service, times(1)).sendMessage(any(SecondHandChat.class), eq("seller"));
         verify(messageProducer, times(1)).sendNotification(any());
+    }
+
+    @Test
+    void acceptOfferMirrorsAcceptedStateToBuyerConversationCopy() {
+        LocalDateTime createdAt = LocalDateTime.of(2026, 9, 16, 6, 0);
+        SecondHandChat offer = new SecondHandChat().setId("offer-mirror").setSenderId("buyer")
+                .setReceiverId("seller").setUserId("seller").setChatterId("buyer")
+                .setMessageType(2).setCreateTime(createdAt)
+                .setMessageContent(com.feige.service.domain.trade.service.OfferMessageCodec.build(
+                        new java.math.BigDecimal("12.50"), "item"));
+        doReturn(offer).when(service).getById("offer-mirror");
+        when(secondhandService.getById("item"))
+                .thenReturn(new Secondhand().setId("item").setPublisherId("seller"));
+        doReturn(new SecondHandChat()).when(service).sendMessage(any(SecondHandChat.class), eq("seller"));
+        List<com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SecondHandChat>> updates =
+                new ArrayList<>();
+        when(mapper.update(any(), any())).thenAnswer(invocation -> {
+            updates.add(invocation.getArgument(1));
+            return 1;
+        });
+
+        service.acceptOfferAndUpdatePrice("offer-mirror", "seller",
+                new java.math.BigDecimal("12.50"), "item");
+
+        assertEquals(2, updates.size());
+        String buyerCopySql = updates.get(1).getSqlSegment();
+        assertTrue(buyerCopySql.contains("userId"));
+        assertTrue(buyerCopySql.contains("chaterId"));
+        assertTrue(buyerCopySql.contains("messageContent"));
+        assertTrue(buyerCopySql.contains("createTime"));
     }
 }

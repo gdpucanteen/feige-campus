@@ -501,12 +501,13 @@ public class AuthController {
 
     public record LoginResponse(String accessToken, String refreshToken,
                                  String userId, String nickname, String avatarUrl,
-                                 long schoolId) {
+                                 long schoolId, String locale) {
         static LoginResponse from(UserService.LoginResult r) {
             return new LoginResponse(
                     r.accessToken(), r.refreshToken(),
                     r.user().getUserId(), r.user().getNickName(), r.user().getHeadimgUrl(),
-                    r.user().getSchoolId() != null ? r.user().getSchoolId() : 0
+                    r.user().getSchoolId() != null ? r.user().getSchoolId() : 0,
+                    r.user().getLocale()
             );
         }
     }

@@ -366,7 +366,8 @@ public class UserController {
     @Operation(summary = "激活会员")
     @PostMapping("/vip/activate")
     // A2-5修复: 资金端点补限流（激活走真实支付订单号校验，限流防脚本高频碰撞订单号）
-    @RateLimit(key = "user", limit = RateLimit.MODERATE_LIMIT, window = RateLimit.MODERATE_WINDOW, name = "vip-activate")
+    // V8-R1/C表加固(dim-offensive): 3次/300s 收紧 — 防"付费激活→原路退款→再激活"高频循环滥用
+    @RateLimit(key = "user", limit = 3, window = 300, name = "vip-activate")
     public CommonResult<Vip> activateVip(@Valid @RequestBody VipActivateRequest req) {
         String userId = SecurityUtils.getCurrentUserId();
         // 修复 Sec-C4: 必须传入支付订单号

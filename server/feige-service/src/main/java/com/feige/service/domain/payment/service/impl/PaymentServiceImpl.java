@@ -131,6 +131,22 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
     private com.feige.service.domain.social.service.SignUpService signUpService;
 
     /**
+     * V8-R1修复(dim-offensive A-1, P0): VIP 退款权益回收依赖 — 字段注入避免改动既有构造器签名(多处单测按13参构造)。
+     * VipServiceImpl 构造器反向依赖 PaymentService(超额差额退款)，与 SecondhandService 同款
+     * 循环依赖用 @Lazy 代理打破（同类既有先例: 构造器 @Lazy SecondhandService）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.context.annotation.Lazy
+    private com.feige.service.domain.user.service.VipService vipService;
+
+    /**
+     * V8-R1修复(dim-offensive A-3, P1): 退款积分冲销依赖 — 字段注入避免改动既有构造器签名。
+     * ScoreRecordService 不反向依赖支付模块，无循环依赖。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.feige.service.domain.social.service.ScoreRecordService scoreRecordService;
+
+    /**
      * 可观测性审计 C2-1: 支付回调计数指标 — 字段注入(required=false)避免改动既有13参构造器。
      * 单测未注入时保持 null，打点处判空跳过，不影响业务语义。
      */
@@ -1172,6 +1188,22 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                 throw new BusinessException(ErrorCode.VALIDATION_ERROR,
                         "已加入组局，如需退出请联系组织者或发起退款申诉");
             }
+        } else if ("SIGNUP".equals(orderType)) {
+            // V8-R1修复(dim-offensive A-2, P1): 付费活动押金 — 与 PARTY hasJoined 同款守卫
+            // (F-1/D3-01 修复批次漏网类型)。该用户该活动存在有效报名（SignUpInfo state in(0,1):
+            // 0=已报名/未核销, 1=已核销）时拒绝用户通道原路退款，堵住
+            // "付押金锁名额→原路退款→名额不减/核销码仍有效"的押金机制绕过路径。
+            // state=2(已取消)或从未报名 → 放行：取消报名不自动退款，取消后经本通道退押金是预期动线；
+            // state=1(已核销=已入场消费)与 state=0 同等拒绝。
+            // signUpService 缺失(仅手工 new 的单测场景)时放行，保持原行为(与 PARTY 的 partyService 判空同口径)。
+            String activityId = record.getRelatedId();
+            if (StringUtils.hasText(activityId) && signUpService != null
+                    && signUpService.hasSignedUp(activityId, record.getUserId())) {
+                log.warn("活动押金退款被业务状态校验拒绝(报名有效, 名额已占): orderNum={}, activityId={}, userId={}",
+                        record.getOrderNum(), activityId, record.getUserId());
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                        "已报名该活动，请先取消报名后再申请退款");
+            }
         }
     }
 
@@ -1193,6 +1225,8 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
      *   <li>AI_TOKEN: D3-04修复 — 资源点已在履约时入账(1元=100点)，可消耗真实 API 成本。
      *       退款前按退款额原子扣回资源点（复用 consumeToken 同款 CAS 条件），余额不足直接拒绝退款；
      *       与 CLOCK_IN 的禁退先例保持同等防御等级，堵住"充值资源点→原路退款→资源点保留"套现。</li>
+     *   <li>VIP: V8-R1修复(dim-offensive A-1, P0) — 会员本身是已履约产物，全额退款前 CAS 吊销
+     *       当前有效会员(state 1→3 已退款)；无有效会员拒绝退款。部分退款(激活后多付差额)放行不吊销。</li>
      *   <li>SECONDHAND/ERRAND/ORDER 等: 款项未入任何钱包（担保托管/履约状态由
      *       validateBusinessStateForRefund 把关），无需回收。</li>
      * </ul>
@@ -1244,8 +1278,35 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                 }
                 return new WalletRecovery(record.getUserId(), CHANGE_TYPE_AI_TOKEN, record.getOrderNum(), amount);
             }
+            case "VIP" -> {
+                // V8-R1修复(dim-offensive A-1, P0): VIP 退款必须回收权益本身 — 此前仅回收钱包资金，
+                // "付费激活→原路退款→永久保留VIP"循环是最后一个"支付即资损"通道。
+                // 仅<b>全额退款</b>（本次退款后累计可退额度被退满）触发吊销: SVC-039 超额支付差额退款
+                // 发生在激活之后且必为部分退款，不得误伤刚激活的会员。
+                // a) 有当前有效 VIP(state=1 且未过期) → VipService CAS 吊销(state 1→3 已退款)，退款放行；
+                //    吊销与 refundAmount CAS、微信退款调用同事务，渠道调用失败整体回滚；
+                //    异步退款失败由回调经 restoreWalletForFailedRefund → restoreVipRevokedForRefund 恢复。
+                // b) 无 → 拒绝退款("未找到有效VIP"): 兼防"会员已过期消费完毕→再退款"反向套利，
+                //    与"退款在途并发激活"竞态双取。
+                // 防重: 同一支付单只能退满一次（refundAmount CAS `refundAmount+Δ≤amount` 兜底），
+                // 吊销本身 CAS state 1→3 幂等。
+                // 注意: record.refundAmount 是 refundAmount CAS 累加前的旧值，需加回本次 amount 判断是否退满。
+                BigDecimal alreadyRefunded = record.getRefundAmount() != null ? record.getRefundAmount() : BigDecimal.ZERO;
+                BigDecimal totalAmount = record.getAmount() != null ? record.getAmount() : BigDecimal.ZERO;
+                if (alreadyRefunded.add(amount).compareTo(totalAmount) < 0) {
+                    return null; // 部分退款(激活后多付差额退回)不涉及权益回收
+                }
+                if (vipService == null) {
+                    throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "会员服务不可用，无法退款");
+                }
+                boolean revoked = vipService.revokeVipForRefund(record.getUserId());
+                if (!revoked) {
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR, "未找到有效VIP，无法退款");
+                }
+                return null; // 款项未进入钱包；权益吊销即回收，无 WalletRecovery 句柄
+            }
             default -> {
-                // SECONDHAND/ERRAND/ORDER/SIGNUP/VIP/SEVEN_DAY 等: 款项未进入钱包，无需回收
+                // SECONDHAND/ERRAND/ORDER/SIGNUP/SEVEN_DAY 等: 款项未进入钱包，无需回收
                 return null;
             }
         }
@@ -1291,6 +1352,7 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
         String targetUserId;
         int changeType;
         boolean aiToken = false;
+        boolean vipRestore = false;
         switch (orderType) {
             case "RECHARGE" -> {
                 targetUserId = record.getUserId();
@@ -1305,6 +1367,14 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                 targetUserId = record.getUserId();
                 changeType = CHANGE_TYPE_AI_TOKEN;
                 aiToken = true;
+            }
+            case "VIP" -> {
+                // V8-R1配套(A-1): 全额退款发起时已 CAS 吊销 VIP(state 1→3)，
+                // 渠道异步退款失败则必须恢复该会员，否则"钱没退、会员没了"。
+                // restoreVipRevokedForRefund 仅处理 state=3 记录（幂等；部分退款流水从未来到过吊销，无副作用）。
+                targetUserId = record.getUserId();
+                changeType = 0; // 占位 — VIP 走专门恢复分支，不经 addBalance
+                vipRestore = true;
             }
             default -> {
                 return;
@@ -1346,7 +1416,16 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             });
         }
         try {
-            if (aiToken) {
+            if (vipRestore) {
+                // V8-R1配套: 恢复被退款流程吊销的 VIP（仅 state=3 记录会被 CAS 恢复，重复回调幂等）
+                if (vipService == null) {
+                    throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "会员服务不可用，无法恢复VIP");
+                }
+                if (!vipService.restoreVipRevokedForRefund(record.getRelatedId())) {
+                    throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE,
+                            "VIP恢复未完成(记录被并发变更，需人工核对): vipId=" + record.getRelatedId());
+                }
+            } else if (aiToken) {
                 if (aiTokenService == null) {
                     throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "资源点服务不可用，无法回补资源点");
                 }
@@ -1364,8 +1443,8 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                 paymentCompensationService.recordCompensation(
                         StringUtils.hasText(refundFlowNo) ? refundFlowNo : record.getOrderNum(),
                         targetUserId, amount,
-                        aiToken ? "AI_TOKEN_REFUND_RESTORE" : "REFUND_FAIL_RESTORE",
-                        aiToken ? null : String.valueOf(changeType),
+                        aiToken ? "AI_TOKEN_REFUND_RESTORE" : (vipRestore ? "VIP_REFUND_RESTORE" : "REFUND_FAIL_RESTORE"),
+                        aiToken ? null : (vipRestore ? record.getRelatedId() : String.valueOf(changeType)),
                         "退款失败钱包回补失败(退款流水: " + refundFlowNo + "): " + e.getMessage());
             } catch (Exception compEx) {
                 log.error("退款失败钱包回补补偿记录也失败(需人工介入): orderNum={}, refundFlowNo={}, err={}",
@@ -2503,6 +2582,13 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             } else {
                 log.info("退款回调处理完成(退款成功): refundNum={}", refundNum);
             }
+            // V8-R1修复(dim-offensive A-3, P1): 支付返积分退款冲销 — 不依赖上方状态 CAS 是否命中:
+            // 同订单多笔在途部分退款时，后到账的成功回调会因订单已置 REFUNDED 而 CAS 未命中，
+            // 但渠道侧该笔退款真实成功，积分仍须按该笔退款流水冲销。
+            // 冲销失败(余额不足)不清零积分、不阻断回调，落 REFUND_SCORE_CLAWBACK 人工补偿；
+            // 流水粒度幂等由 clawbackScore 的 actionType=10 + relatedId=退款流水号 保证。
+            clawbackScoreForRefundSuccess(record, refundNum,
+                    refundAmount != null ? refundAmount : notifiedAmount);
         } else {
             // BUG-15修复: 本地 refundNum JSON 缺失/为历史纯单号(降级存储)时 extractRefundAmount 返回 null，
             // 改用微信回调携带的退款金额兜底回退可退额度，避免额度被永久虚占导致后续退款被阻断。
@@ -2530,6 +2616,76 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             }
             // BUG-1配套 + D3-02: 退款失败时按退款流水粒度回补发起退款前已从钱包/资源点扣回的入账资金
             restoreWalletForFailedRefund(record, rollbackAmount, refundNum);
+        }
+    }
+
+    /**
+     * V8-R1修复(dim-offensive A-3, P1): 退款成功流水的支付返积分冲销。
+     * <p>
+     * 发放侧（PaymentCallbackConsumer.handlePaySuccess）对 RECHARGE/VIP 按「订单金额×10」发放
+     * actionType=8 积分（relatedId=订单号）；本侧对每笔<b>退款成功流水</b>按「退款金额×10」
+     * 原子冲回（relatedId=退款流水号）——各流水冲销之和恰为整单发放额，避免
+     * "多笔在途部分退款按整单判断"导致的重复/遗漏冲销。换算与发放侧同源（1元=10积分，DOWN 取整）。
+     * <p>
+     * 防御特性:
+     * <ul>
+     *   <li>幂等: clawbackScore 以 (userId, actionType=10, relatedId=退款流水号) 流水去重，回调重投/并发重放安全；</li>
+     *   <li>余额不足: 积分不清零、不记负账，落 REFUND_SCORE_CLAWBACK（仅人工类型，不参与自动重放）供人工扣回；</li>
+     *   <li>不向回调主流程抛异常: 渠道退款已受理，若因冲销失败令回调 5xx，微信重投时状态 CAS 不再命中，
+     *       冲销将永久丢失 — 故任何异常只落补偿/日志。</li>
+     * </ul>
+     */
+    private void clawbackScoreForRefundSuccess(PayRecord record, String refundFlowNo, BigDecimal refundedAmount) {
+        String flowKey = StringUtils.hasText(refundFlowNo) ? refundFlowNo : record.getOrderNum();
+        try {
+            String orderType = StringUtils.hasText(record.getOrderType())
+                    ? record.getOrderType() : inferOrderType(record.getOrderNum());
+            // 仅 RECHARGE/VIP 两类曾按 actionType=8 发放过支付返积分（与发放侧条件严格对齐）
+            if (!"RECHARGE".equals(orderType) && !"VIP".equals(orderType)) {
+                return;
+            }
+            if (refundedAmount == null || refundedAmount.compareTo(BigDecimal.ZERO) <= 0) {
+                // 本地 refundNum JSON 缺失且回调未携带金额（历史降级存储）— 冲销金额不可定，
+                // 落人工补偿按订单总额人工核对，不静默放行积分
+                log.error("退款积分冲销跳过(无法确定退款金额)，落人工补偿: refundNum={}, orderNum={}",
+                        refundFlowNo, record.getOrderNum());
+                paymentCompensationService.recordCompensation(
+                        flowKey, record.getUserId(),
+                        record.getAmount() != null ? record.getAmount() : BigDecimal.ONE,
+                        "REFUND_SCORE_CLAWBACK", null,
+                        "退款积分冲销失败(本地与回调均无法确定退款金额, 按订单总额人工核对)");
+                return;
+            }
+            if (scoreRecordService == null) {
+                log.error("积分服务不可用，退款积分冲销跳过(需人工补偿): refundNum={}, orderNum={}",
+                        refundFlowNo, record.getOrderNum());
+                return;
+            }
+            // 与发放侧同款换算: 积分 = 金额×10，DOWN 取整防精度虚增
+            int points = refundedAmount.multiply(BigDecimal.TEN)
+                    .setScale(0, RoundingMode.DOWN).intValueExact();
+            boolean deducted = scoreRecordService.clawbackScore(record.getUserId(), points, flowKey);
+            if (!deducted) {
+                log.error("退款积分冲销未完成(积分余额不足, 积分保留)，落人工补偿: userId={}, points={}, refundNum={}, orderNum={}",
+                        record.getUserId(), points, refundFlowNo, record.getOrderNum());
+                paymentCompensationService.recordCompensation(
+                        flowKey, record.getUserId(), refundedAmount, "REFUND_SCORE_CLAWBACK",
+                        String.valueOf(points),
+                        "退款积分冲销失败(积分余额不足, 积分未清零): 需人工扣回 " + points + " 积分");
+            }
+        } catch (Exception e) {
+            log.error("退款积分冲销异常，落人工补偿: refundNum={}, orderNum={}, err={}",
+                    refundFlowNo, record.getOrderNum(), e.getMessage(), e);
+            try {
+                paymentCompensationService.recordCompensation(
+                        flowKey, record.getUserId(),
+                        refundedAmount != null ? refundedAmount : BigDecimal.ONE,
+                        "REFUND_SCORE_CLAWBACK", null,
+                        "退款积分冲销异常: " + e.getMessage());
+            } catch (Exception compEx) {
+                log.error("退款积分冲销补偿记录也失败(需人工介入): refundNum={}, err={}",
+                        refundFlowNo, compEx.getMessage(), compEx);
+            }
         }
     }
 

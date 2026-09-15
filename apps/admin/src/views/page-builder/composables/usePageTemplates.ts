@@ -145,6 +145,7 @@ export function usePageTemplates() {
       ElMessage.error(t('本地存储空间不足，模板保存失败。请先导出 JSON 备份当前页面，再清理浏览器站点数据后重试'))
       return false
     }
+    userTemplates.value = persisted.merged
     ElMessage.success(t('已保存为模板'))
     return true
   }
@@ -156,7 +157,9 @@ export function usePageTemplates() {
     if (!persisted.ok) {
       // 删除本身已在内存生效；仅提示持久化失败（刷新后该模板会重新出现）
       ElMessage.warning(t('本地存储不可用，删除仅本次会话生效'))
+      return
     }
+    userTemplates.value = persisted.merged
   }
 
   /** JSON 导入：读取文本并校验，返回归一后的 blocks/settings */

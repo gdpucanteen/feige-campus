@@ -86,7 +86,8 @@ public class PaymentController {
 
     @Operation(summary = "退款")
     @PostMapping("/refund")
-    @com.feige.web.security.RateLimit(key = "user", limit = 3, window = 60)  // P1修复: 退款接口限流
+    // V8-R1/C表加固(dim-offensive): 3次/300s 收紧 — 防滥用退款通道高频试探（原 3/60）
+    @com.feige.web.security.RateLimit(key = "user", limit = 3, window = 300)  // P1修复: 退款接口限流
     public CommonResult<Integer> refund(
             @Valid @RequestBody RefundRequest req,
             HttpServletRequest request) {

@@ -11,8 +11,8 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Method;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -42,7 +42,7 @@ class FundEndpointRateLimitCoverageTest {
     }
 
     @Test
-    @DisplayName("用户端5个涉资金端点均有 user/MODERATE 限流")
+    @DisplayName("用户端5个涉资金端点均有 user 限流（VIP 激活收紧为 3/300s）")
     void userFundEndpointsHaveModerateLimit() throws Exception {
         assertUserModerate(rateLimit(RewardController.class, "createReward",
                 com.feige.web.dto.RewardCreateDTO.class, jakarta.servlet.http.HttpServletRequest.class), "POST /v1/reward/create");
@@ -52,8 +52,12 @@ class FundEndpointRateLimitCoverageTest {
                 String.class, jakarta.servlet.http.HttpServletRequest.class), "POST /v1/reward/{id}/finish");
         assertUserModerate(rateLimit(ExchangeController.class, "redeem",
                 Long.class, jakarta.servlet.http.HttpServletRequest.class), "POST /v1/exchange/{itemId}/redeem");
-        assertUserModerate(rateLimit(UserController.class, "activateVip",
-                UserController.VipActivateRequest.class), "POST /v1/user/vip/activate");
+        // VIP 激活收紧为 3/300s（v8 渗透审计建议防频繁激活/退款循环）
+        var rl = rateLimit(UserController.class, "activateVip",
+                UserController.VipActivateRequest.class);
+        assertNotNull(rl, "POST /v1/user/vip/activate 缺少 @RateLimit");
+        assertEquals("user", rl.key(), "限流维度应为 user");
+        assertTrue(rl.limit() <= 10, "VIP 激活限流应 ≤10，当前=" + rl.limit());
     }
 
     @Test

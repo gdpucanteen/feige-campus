@@ -235,6 +235,24 @@ public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper,
                     "Offer state changed concurrently; please refresh and retry");
         }
 
+        // sendMessage stores one row per participant. The CAS above claims the seller's
+        // row (the row used to trigger this operation); mirror the state to the buyer's
+        // row so both conversation views expose the same offer lifecycle state.
+        var buyerCopy = new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SecondHandChat>()
+                .eq(SecondHandChat::getSenderId, offerMsg.getSenderId())
+                .eq(SecondHandChat::getReceiverId, offerMsg.getReceiverId())
+                .eq(SecondHandChat::getUserId, offerMsg.getSenderId())
+                .eq(SecondHandChat::getChatterId, offerMsg.getReceiverId())
+                .eq(SecondHandChat::getMessageType, OfferMessageCodec.MESSAGE_TYPE_OFFER)
+                .eq(SecondHandChat::getMessageContent, offerMsg.getMessageContent())
+                .eq(SecondHandChat::getOfferState, SecondHandChat.OFFER_STATE_PENDING);
+        if (offerMsg.getCreateTime() != null) {
+            buyerCopy.eq(SecondHandChat::getCreateTime, offerMsg.getCreateTime());
+        }
+        buyerCopy.set(SecondHandChat::getOfferState, SecondHandChat.OFFER_STATE_ACCEPTED)
+                .set(SecondHandChat::getUpdateTime, LocalDateTime.now());
+        baseMapper.update(null, buyerCopy);
+
         com.feige.service.domain.trade.entity.Secondhand item = secondhandService.getById(itemId);
         if (item == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "商品不存在");

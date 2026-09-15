@@ -221,4 +221,77 @@ public class VipServiceImpl extends ServiceImpl<VipMapper, Vip> implements VipSe
             default -> "未知";
         };
     }
+
+    /**
+     * V8-R1修复(dim-offensive A-1, P0): 退款管线权益回收。
+     * 查询该用户当前有效会员（state=1 且 expireTime 未到 — VIP 到期时间是按天/月的 DATETIME，
+     * 非纯日期，故用 expireTime &gt; now 精确判定），命中即 CAS 吊销 state 1→3(已退款)。
+     * <p>
+     * CAS 条件附 state=1 守卫：与定时任务 expireAllExpiredVips（state 1→2）及管理端操作并发时，
+     * 未命中即返回 false，由调用方拒绝退款 — 宁可拒退不可"钱退了权益还在"。
+     */
+    @Override
+    public boolean revokeVipForRefund(String userId) {
+        if (!StringUtils.hasText(userId)) {
+            return false;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        Vip vip = getOne(new LambdaQueryWrapper<Vip>()
+                .eq(Vip::getUserId, userId)
+                .eq(Vip::getState, STATE_ACTIVE)
+                .gt(Vip::getExpireTime, now)
+                .orderByDesc(Vip::getCreateTime)
+                .last("LIMIT 1"), false);
+        if (vip == null) {
+            log.info("VIP退款吊销: 未找到当前有效会员, userId={}", userId);
+            return false;
+        }
+        boolean revoked = update(new LambdaUpdateWrapper<Vip>()
+                .eq(Vip::getId, vip.getId())
+                .eq(Vip::getState, STATE_ACTIVE)
+                .set(Vip::getState, STATE_REFUNDED)
+                .set(Vip::getUpdateTime, LocalDateTime.now()));
+        if (!revoked) {
+            log.warn("VIP退款吊销CAS未命中(并发变动，按无有效会员处理): userId={}, vipId={}", userId, vip.getId());
+        } else {
+            log.info("VIP退款吊销成功(权益已回收): userId={}, vipId={}, orderNum级联由退款管线记录", userId, vip.getId());
+        }
+        return revoked;
+    }
+
+    /**
+     * V8-R1配套: 退款异步失败时恢复被吊销的会员。仅处理 state=3 的记录（幂等 —
+     * 重复回调/其他流水已恢复时直接返回 true）。恢复目标态：
+     * 存在其他生效会员或已过 expireTime → state=2(已过期)；否则 → state=1(生效中)。
+     */
+    @Override
+    public boolean restoreVipRevokedForRefund(String vipId) {
+        if (!StringUtils.hasText(vipId)) {
+            return false;
+        }
+        Vip vip = getById(vipId);
+        if (vip == null || !Integer.valueOf(STATE_REFUNDED).equals(vip.getState())) {
+            // 记录不存在或不是本退款流程吊销的终态 — 无需恢复，按幂等成功处理
+            return true;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        boolean hasOtherActive = count(new LambdaQueryWrapper<Vip>()
+                .eq(Vip::getUserId, vip.getUserId())
+                .eq(Vip::getState, STATE_ACTIVE)
+                .ne(Vip::getId, vipId)) > 0;
+        boolean expired = hasOtherActive
+                || vip.getExpireTime() == null || !vip.getExpireTime().isAfter(now);
+        boolean restored = update(new LambdaUpdateWrapper<Vip>()
+                .eq(Vip::getId, vipId)
+                .eq(Vip::getState, STATE_REFUNDED)
+                .set(Vip::getState, expired ? STATE_EXPIRED : STATE_ACTIVE)
+                .set(Vip::getUpdateTime, now));
+        if (restored) {
+            log.info("VIP退款失败恢复: vipId={}, userId={}, targetState={}", vipId, vip.getUserId(),
+                    expired ? STATE_EXPIRED : STATE_ACTIVE);
+        } else {
+            log.warn("VIP退款失败恢复CAS未命中(已被其他流水处理): vipId={}", vipId);
+        }
+        return restored;
+    }
 }

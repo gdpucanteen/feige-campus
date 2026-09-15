@@ -435,6 +435,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         publicUser.setUserType(user.getUserType());
         publicUser.setUserState(user.getUserState());
         publicUser.setIsOfficial(user.getIsOfficial()); // P2: 官方账号标识（公开非敏感）
+        publicUser.setLocale(user.getLocale()); // UI language preference is non-sensitive and needed for cross-device restore
         publicUser.setLastLoginTime(user.getLastLoginTime());
         publicUser.setCreateTime(user.getCreateTime());
         // 敏感字段（password/phone/phoneHash/idCardUrl/openId/unionId/lastIp/email/stuNum/inviter）不复制

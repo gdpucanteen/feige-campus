@@ -43,6 +43,8 @@ export interface UserVO {
   isVip: boolean
   vipExpireAt: string | null
   createdAt: string
+  /** Persisted UI language preference, when the account has one. */
+  locale?: 'zh-CN' | 'en-US' | 'zh-TW' | 'ja-JP' | null
   homepageView?: number
   stuNum?: string
 }

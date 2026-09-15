@@ -1,6 +1,6 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import i18n, { initLocaleModules, syncLocaleToBackend, getCurrentLocale } from '@feige/i18n'
+import i18n, { initLocaleModules, syncLocaleToBackend, getCurrentLocale, changeLocale, setStoredLocale } from '@feige/i18n'
 import App from './app.vue'
 import { useAuthStoreInjected } from './stores/auth'
 import { initSensitiveWords } from '@/composables/useContentModeration'
@@ -12,12 +12,38 @@ app.use(i18n)
 
 // P3-12修复: 在 Pinia 安装后立即注入认证状态到 core.ts 依赖注入容器
 // 这样 core.ts 的请求拦截器可以通过 getAuthProvider() 直接读取 token
-useAuthStoreInjected()
+const authStore = useAuthStoreInjected()
 
 export default app
 
 // I18N-002: 应用启动后按需加载当前 locale 的全部模块
-initLocaleModules().catch((err) => {
+const restoreServerLocale = async () => {
+  // A local choice is authoritative. Only a fresh install/new device asks the
+  // account profile for its persisted preference.
+  let hasLocalLocale = false
+  try {
+    hasLocalLocale = typeof localStorage !== 'undefined'
+      ? Boolean(localStorage.getItem('lang'))
+      : Boolean((await import('@tarojs/taro')).default.getStorageSync('lang'))
+  } catch {
+    // Storage can be unavailable in restricted webviews; use server/default locale.
+  }
+  if (!hasLocalLocale && authStore?.isAuthenticated) {
+    try {
+      const { userApi } = await import('./services/api')
+      const profile = await userApi.getMyProfile()
+      const serverLocale = profile.locale
+      if (serverLocale) {
+        setStoredLocale(serverLocale)
+        await changeLocale(serverLocale)
+      }
+    } catch {
+      // Profile loading must not block application startup.
+    }
+  }
+  await initLocaleModules()
+}
+restoreServerLocale().catch((err) => {
   console.warn('[i18n] 初始模块加载失败:', err)
 })
 

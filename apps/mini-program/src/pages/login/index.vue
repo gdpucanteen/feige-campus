@@ -87,6 +87,7 @@ import CustomNavBar from '@/components/CustomNavBar.vue'
 import { authApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
+import { changeLocale, type AppLocale } from '@feige/i18n'
 
 const { t } = useI18n()
 const loading = ref(false)
@@ -131,6 +132,11 @@ interface WxLoginResult {
   accessToken: string
   refreshToken: string
   schoolId?: number
+  locale?: AppLocale | null
+}
+
+const applyLoginLocale = async (locale?: AppLocale | null) => {
+  if (locale) await changeLocale(locale)
 }
 
 /** 小程序微信登录 */
@@ -147,6 +153,7 @@ const handleWxLogin = async () => {
       accessToken: result.accessToken, refreshToken: result.refreshToken,
       schoolId: result.schoolId || 1,
     })
+    await applyLoginLocale(result.locale)
     Taro.showToast({ title: t('登录成功'), icon: 'success' })
     setTimeout(() => Taro.navigateBack(), 1000)
   } catch (err) {
@@ -196,6 +203,7 @@ const handlePhoneLogin = async () => {
       accessToken: result.accessToken, refreshToken: result.refreshToken,
       schoolId: result.schoolId || 1,
     })
+    await applyLoginLocale(result.locale)
     Taro.showToast({ title: t('登录成功'), icon: 'success' })
     setTimeout(() => Taro.navigateBack(), 1000)
   } catch (err) {
@@ -266,6 +274,7 @@ const handleWxOAuthCallback = async (code: string) => {
       accessToken: result.accessToken, refreshToken: result.refreshToken,
       schoolId: result.schoolId || 1,
     })
+    await applyLoginLocale(result.locale)
     Taro.showToast({ title: t('登录成功'), icon: 'success' })
     setTimeout(() => Taro.navigateBack(), 1000)
   } catch (err) {

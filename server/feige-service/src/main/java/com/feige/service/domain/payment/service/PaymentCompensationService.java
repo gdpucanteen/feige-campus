@@ -19,11 +19,16 @@ public interface PaymentCompensationService extends IService<PaymentCompensation
      *   <li>TRANSFER_RECONCILE: 提现疑似重复支出（真实双倍支出，必须人工对账）</li>
      *   <li>ESCROW_REFUND: V3-R1-2配套 — 二手托管退款渠道未受理（orderCost 与实付价差等），
      *       自动重试只会反复失败，必须人工核对价差后决定退款/放款</li>
+     *   <li>VIP_REFUND_RESTORE: V8-R1修复(A-1)配套 — 退款失败回调恢复被吊销 VIP 失败
+     *       （state 已被并发变更），恢复目标态依赖现场数据，必须人工核对后处理</li>
+     *   <li>REFUND_SCORE_CLAWBACK: V8-R1修复(A-3) — 退款积分冲销失败（积分余额不足/异常，
+     *       积分未清零），自动重放会绕过"不清零"语义反复失败，必须人工扣回</li>
      * </ul>
      * 这类记录由 retryCompensations 每轮限量老化（incrementRetryCount 封存），不自动执行，
      * 防止积压后占满 findPending 批次饿死真实资金补偿。
      */
-    java.util.Set<String> MANUAL_ONLY_COMP_TYPES = java.util.Set.of("PAYMENT_DLX", "TRANSFER_RECONCILE", "ESCROW_REFUND");
+    java.util.Set<String> MANUAL_ONLY_COMP_TYPES = java.util.Set.of("PAYMENT_DLX", "TRANSFER_RECONCILE", "ESCROW_REFUND",
+            "VIP_REFUND_RESTORE", "REFUND_SCORE_CLAWBACK");
 
     /**
      * 记入补偿表
