@@ -35,6 +35,9 @@ public class InformController {
     private final ContentService contentService;
     // P2-8: 举报处理结果通知举报人
     private final com.feige.service.mq.MessageProducer messageProducer;
+    // P2-8b: 举报成立扣除被举报人信用分 — 可缺省依赖
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.domain.user.service.UserCreditService userCreditService;
 
     @Operation(summary = "提交举报")
     @PostMapping("/submit")
@@ -130,6 +133,12 @@ public class InformController {
             } catch (Exception e) {
                 log.error("举报联动内容下架失败: informId={}, contentId={}, err={}", informId, inform.getContentId(), e.getMessage());
             }
+        }
+
+        // P2-8b: 举报成立联动被举报人信用分 -10（跨过先审后发/禁发阈值后自动生效）
+        if (state == 1 && userCreditService != null
+                && inform.getInformedUserId() != null && !inform.getInformedUserId().isEmpty()) {
+            userCreditService.adjust(inform.getInformedUserId(), -10, "report_confirmed:" + informId);
         }
 
         // P2-8: 治理透明化 — 处理结果通知举报人（失败不影响处理主流程）

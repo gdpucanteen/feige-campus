@@ -90,11 +90,11 @@
           <!-- BUG-9兜底: 后端 Comment 实体无 headimgUrl/nickName 字段（仅 userId），缺失时显示占位 -->
           <image v-if="comment.headimgUrl" class="comment-avatar" :src="comment.headimgUrl" mode="aspectFill" />
           <view v-else class="comment-avatar comment-avatar--placeholder">
-            <text>{{ (comment.nickName || t('校'))[0] }}</text>
+            <text>{{ commentCommenter(comment)[0] }}</text>
           </view>
           <view class="comment-body">
             <view class="comment-header">
-              <text class="comment-author">{{ comment.nickName || t('校园用户') }}</text>
+              <text class="comment-author">{{ commentCommenter(comment) }}</text>
               <text v-if="getCommentLevel(comment)" class="comment-level">{{ getCommentLevel(comment) }}</text>
             </view>
             <text class="comment-text">{{ comment.commentText }}</text>
@@ -164,7 +164,9 @@
         v-if="content.noComment !== 1"
         v-model="commentText"
         class="bottom-bar__input"
-        :placeholder="replyTo ? t('回复') + ' ' + replyTo.nickName + '...' : t('写评论...')"
+        :placeholder="content.contentType === 2
+          ? t('树洞匿名发言...')
+          : (replyTo ? t('回复') + ' ' + replyTo.nickName + '...' : t('写评论...'))"
         :adjust-position="true"
         @confirm="handleSendComment"
       />
@@ -605,6 +607,12 @@ const handleSummary = async () => {
   } finally {
     summaryLoading.value = false
   }
+}
+
+// P2-2: 树洞匿名 — 匿名帖（contentType=2）下后端已掩码 userId=anonymous，评论者显示"匿名同学"
+const commentCommenter = (comment: DetailComment): string => {
+  if (comment.userId === 'anonymous' || !comment.nickName) return t('匿名同学')
+  return comment.nickName
 }
 
 const loadData = async () => {  if (!contentId.value) return

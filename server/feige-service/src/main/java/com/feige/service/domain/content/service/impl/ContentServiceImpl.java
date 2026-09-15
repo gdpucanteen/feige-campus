@@ -90,6 +90,10 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.feige.service.domain.social.service.TaskProgressService taskProgressService;
 
+    // P2-8b: 信用分发帖策略 — 可缺省依赖（单元测试无需注入）
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.domain.user.service.UserCreditService userCreditService;
+
     /**
      * Lua脚本: 原子性检查+添加/移除点赞
      * 返回 1 表示新增点赞, 返回 0 表示取消点赞
@@ -184,6 +188,17 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
         // 4. 构建实体
         content.setContentId(IdUtils.generateOrderedId());
         content.setContentState(ContentState.NORMAL.getCode());
+        // P2-8b: 信用分发帖策略 — 受限用户先审后发，黑名单用户禁发
+        if (userCreditService != null) {
+            int policy = userCreditService.postPolicy(content.getUserId());
+            if (policy == 2) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "信用分过低，暂时无法发帖，请联系管理员");
+            }
+            if (policy == 1) {
+                content.setContentState(ContentState.PENDING_REVIEW.getCode());
+                log.info("低信用用户发帖进入先审后发: userId={}, contentId={}", content.getUserId(), content.getContentId());
+            }
+        }
         content.setUpNum(0);
         content.setDownNum(0);
         content.setCommentNum(0);

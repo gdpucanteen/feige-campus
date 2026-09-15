@@ -47,6 +47,18 @@
       sortable
     />
     <el-table-column
+      prop="creditScore"
+      :label="t('信用分')"
+      width="110"
+      sortable
+    >
+      <template #default="{ row }">
+        <el-tag :type="creditType(row.creditScore)" size="small">
+          {{ row.creditScore ?? 80 }} · {{ creditText(row.creditScore) }}
+        </el-tag>
+      </template>
+    </el-table-column>
+    <el-table-column
       prop="userState"
       :label="t('状态')"
       width="100"
@@ -118,6 +130,10 @@ const fetchUsers = async (params: { page: number; pageSize: number; keyword?: st
   const res = await adminApi.getUsers(params)
   return { list: res?.list || [], total: res?.total || 0 }
 }
+
+// P2-8b: 信用分等级展示（与后端 UserCreditService 阈值一致）
+const creditType = (s?: number) => ((s ?? 80) >= 80 ? 'success' : (s ?? 80) >= 50 ? 'warning' : 'danger')
+const creditText = (s?: number) => ((s ?? 80) >= 80 ? t('良好') : (s ?? 80) >= 50 ? t('观察') : t('受限'))
 
 const handleStateChange = async (row: TableRecord) => {
   const newState = row.userState === 2 ? 0 : 2

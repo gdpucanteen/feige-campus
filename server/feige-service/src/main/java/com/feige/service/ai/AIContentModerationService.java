@@ -38,6 +38,10 @@ public class AIContentModerationService {
     @Autowired
     private MessageProducer messageProducer;
 
+    // P2-8b: AI 审核驳回扣除信用分 — 可缺省依赖
+    @Autowired(required = false)
+    private com.feige.service.domain.user.service.UserCreditService userCreditService;
+
     private static final String MANUAL_REVIEW_QUEUE_KEY = "feige:review:manual:queue";
     // SVC-AI-MOD-02修复: 限制人工审核队列最大长度，防止无限增长
     private static final int MAX_REVIEW_QUEUE_LENGTH = 10000;
@@ -97,6 +101,10 @@ public class AIContentModerationService {
                         contentService.updateContentState(task.getContentId(), ContentState.TAKEN_DOWN.getCode());
                     } catch (Exception e) {
                         log.error("审核拒绝后更新帖子状态失败: contentId={}", task.getContentId(), e);
+                    }
+                    // P2-8b: AI 审核驳回扣除信用分 -15
+                    if (userCreditService != null && task.getUserId() != null) {
+                        userCreditService.adjust(task.getUserId(), -15, "ai_rejected:" + task.getContentId());
                     }
                     // 通知用户 (通过 Redis pub/sub 或直接写消息表)
                     notifyUser(task.getUserId(), "您的帖子因「" + result.getReason() + "」被拒绝，请修改后重新发布");

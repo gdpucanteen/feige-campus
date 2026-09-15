@@ -164,8 +164,9 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
             String notifyContent = null;
             String bizId = comment.getContentId();
 
-            if (comment.getIsMain() == 0 && StringUtils.hasText(comment.getReplyUserId())) {
-                // 子评论：通知被回复者
+            if (comment.getIsMain() == 0 && StringUtils.hasText(comment.getReplyUserId())
+                    && !"anonymous".equals(comment.getReplyUserId())) {
+                // 子评论：通知被回复者（P2-2: 树洞匿名评论回复不通知，anonymous 为掩码值非真实用户）
                 notifyToUserId = comment.getReplyUserId();
                 notifyTitle = "有人回复了你的评论";
                 notifyContent = comment.getCommentText();
@@ -251,6 +252,9 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
             }
         }
 
+        // P2-2: 树洞深化 — 匿名帖（contentType=2）下评论区强制匿名展示
+        maskAnonymousIfNeeded(result.getRecords(), contentId);
+
         // O2: 缓存评论总数（60秒过期，减少频繁 count 查询）
         try {
             String countKey = "comment:count:" + contentId;
@@ -271,7 +275,37 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
         wrapper.eq(Comment::getReplyCommentId, commentId)
                .eq(Comment::getCommentState, 0)
                .orderByAsc(Comment::getCreateTime);
-        return list(wrapper);
+        List<Comment> children = list(wrapper);
+        // P2-2: 树洞匿名 — 经主评论回溯帖子，匿名帖下子评论同样掩码
+        Comment parent = getById(commentId);
+        if (parent != null) {
+            maskAnonymousIfNeeded(children, parent.getContentId());
+        }
+        return children;
+    }
+
+    /**
+     * P2-2: 树洞深化 — 匿名帖（contentType=2）下评论区强制匿名展示
+     * 楼中楼里所有人（含楼主回复）均以"anonymous"呈现；真实 userId 仅服务端留存，
+     * 通知/点赞归因不受影响。对非匿名帖为空操作。
+     */
+    private void maskAnonymousIfNeeded(List<Comment> comments, String contentId) {
+        if (comments == null || comments.isEmpty() || !StringUtils.hasText(contentId)) {
+            return;
+        }
+        try {
+            Content post = contentService.getById(contentId);
+            if (post == null || post.getContentType() != 2) {
+                return;
+            }
+            for (Comment c : comments) {
+                c.setUserId("anonymous");
+                c.setReplyUserId(null);
+                c.setReplyNickName(null);
+            }
+        } catch (Exception e) {
+            log.warn("匿名评论掩码失败: contentId={}, err={}", contentId, e.getMessage());
+        }
     }
 
     /**

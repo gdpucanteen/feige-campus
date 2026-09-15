@@ -72,6 +72,13 @@ public class User implements Serializable {
     @TableField("scores")
     private int scores;
 
+    /**
+     * P2-8b: 信用分(0-120)，默认80。联动: <50 发帖先审后发、<20 禁止发帖
+     * 举报成立 -10、AI 审核驳回 -15；由 UserCreditService 统一调整
+     */
+    @TableField("creditScore")
+    private Integer creditScore;
+
     @TableField("schoolId")
     private Integer schoolId;
 
@@ -101,6 +108,10 @@ public class User implements Serializable {
 
     @TableField("homepageView")
     private Integer homepageView;
+
+    /** 用户界面语言偏好，允许值由用户控制器白名单校验。 */
+    @TableField("locale")
+    private String locale;
 
     @TableField(value = "createTime", fill = FieldFill.INSERT)
     private LocalDateTime createTime;
