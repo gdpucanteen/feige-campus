@@ -111,7 +111,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed } from 'vue'
-import Taro, { useLoad } from '@tarojs/taro'
+import Taro, { useLoad, useShareAppMessage, useShareTimeline } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import {
   activityApi,
@@ -393,6 +393,24 @@ const formatDeadline = (dateStr: string) => {
   const d = new Date(dateStr)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
+
+// 分享卡片：标题仅含活动名（超长截断 ≤40 字，未加载/空数据回退应用文案），path 带 activityId（落地页 useLoad 已接参）。
+// 隐私红线（对齐 lottery 核销码约束）：签到码 verifyCode 与报名表单（姓名/手机号/备注）绝不进标题与 path。
+const buildActivityShareTitle = (): string => {
+  const title = (activity.value?.content || activity.value?.title || '').trim()
+  if (!title) return t('肥哥校园 · 校园活动')
+  const short = title.length > 20 ? `${title.slice(0, 20)}…` : title
+  return `【活动】${short}`
+}
+
+useShareAppMessage(() => ({
+  title: buildActivityShareTitle(),
+  path: `/package_misc/pages/sign-up/index?activityId=${activityId.value}`,
+}))
+useShareTimeline(() => ({
+  title: buildActivityShareTitle(),
+  query: `activityId=${activityId.value}`,
+}))
 </script>
 
 <style lang="scss">

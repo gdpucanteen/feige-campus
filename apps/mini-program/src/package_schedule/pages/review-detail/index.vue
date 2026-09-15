@@ -47,7 +47,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import Taro, { useLoad } from '@tarojs/taro'
+import Taro, { useLoad, useShareAppMessage, useShareTimeline } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { ratingApi, request } from '@/services/api'
 import { useI18n } from 'vue-i18n'
@@ -126,6 +126,33 @@ const toggleLike = async (comment: CommentItem, type: number) => {
 const goWrite = () => {
   Taro.navigateTo({ url: `/package_schedule/pages/review-add/index?id=${objectId.value}&name=${encodeURIComponent(courseName.value)}&teacher=${encodeURIComponent(teacher.value)}` })
 }
+
+/** 分享脱敏：教师名只保留首字 + 固定「**」（不按真实字数打码，避免泄露姓名长度），空名返回空串 */
+const maskTeacherForShare = (raw: string): string => {
+  const name = (raw || '').trim()
+  if (!name) return ''
+  return name.length === 1 ? '*' : `${name[0]}**`
+}
+
+// 分享卡片：标题=《课程名》+ 脱敏教师名（超长截断 ≤40 字，空数据回退应用文案）。
+// 隐私约束：完整教师名/评价正文不进标题；path 仅带 id + 编码课程名（落地页 useLoad 已接参，
+// teacher 缺省时教师行由模板 v-if 自动隐藏），避免全名随转发链接扩散。
+const buildReviewShareTitle = (): string => {
+  const course = (courseName.value || '').trim()
+  if (!course) return t('肥哥校园 · 课程评价')
+  const short = course.length > 20 ? `${course.slice(0, 20)}…` : course
+  const masked = maskTeacherForShare(teacher.value)
+  return masked ? `《${short}》${masked}老师的课程评价` : `《${short}》的课程评价`
+}
+
+useShareAppMessage(() => ({
+  title: buildReviewShareTitle(),
+  path: `/package_schedule/pages/review-detail/index?id=${objectId.value}&name=${encodeURIComponent(courseName.value)}`,
+}))
+useShareTimeline(() => ({
+  title: buildReviewShareTitle(),
+  query: `id=${objectId.value}&name=${encodeURIComponent(courseName.value)}`,
+}))
 </script>
 
 <style lang="scss">

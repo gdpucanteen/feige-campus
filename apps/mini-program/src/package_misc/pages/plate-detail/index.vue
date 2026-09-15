@@ -62,7 +62,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import Taro, { useLoad, usePullDownRefresh } from '@tarojs/taro'
+import Taro, { useLoad, usePullDownRefresh, useShareAppMessage, useShareTimeline } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import PostCard from '@/components/PostCard.vue'
 import Skeleton from '@/components/Skeleton.vue'
@@ -189,6 +189,23 @@ const goPublish = () => {
 // PostCard 互动事件冒泡：刷新对应帖子的本地计数
 const onLike = () => { /* PostCard 内部已乐观更新 */ }
 const onCollect = () => { /* PostCard 内部已乐观更新 */ }
+
+// 分享卡片：标题=板块名（超长截断 ≤40 字，空数据回退应用文案），path 带 plateId（落地页 useLoad 已接参）
+const buildPlateShareTitle = (): string => {
+  const name = (plate.value.name || '').trim()
+  if (!name) return t('肥哥校园 · 精彩板块')
+  const short = name.length > 20 ? `${name.slice(0, 20)}…` : name
+  return `【板块】${short}`
+}
+
+useShareAppMessage(() => ({
+  title: buildPlateShareTitle(),
+  path: `/package_misc/pages/plate-detail/index?plateId=${plateId.value}`,
+}))
+useShareTimeline(() => ({
+  title: buildPlateShareTitle(),
+  query: `plateId=${plateId.value}`,
+}))
 </script>
 
 <style lang="scss">

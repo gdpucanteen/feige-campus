@@ -65,7 +65,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import Taro, { useLoad } from '@tarojs/taro'
+import Taro, { useLoad, useShareAppMessage, useShareTimeline } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { activityApi, isActivitySignupOpen, type SignUpActivity } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -185,6 +185,15 @@ const isOwnerOf = (item: SignUpActivity): boolean => {
 const goVerify = (activityId: string) => {
   Taro.navigateTo({ url: `/package_misc/pages/activity-verify/index?activityId=${activityId}` })
 }
+
+// 分享卡片：列表为落地页（无单活动参数，useLoad 无需接参），固定推广文案不依赖列表数据（空列表文案不变）
+useShareAppMessage(() => ({
+  title: t('🎉 肥哥校园活动中心，报名组队一起玩'),
+  path: '/package_misc/pages/activity-list/index',
+}))
+useShareTimeline(() => ({
+  title: t('🎉 肥哥校园活动中心，报名组队一起玩'),
+}))
 </script>
 
 <style lang="scss">
