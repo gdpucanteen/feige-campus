@@ -3,6 +3,7 @@ import {
   PAY_POLL_INTERVAL_MS,
   PAY_POLL_MAX_TIMES,
   PAY_STATE_PAID,
+  buildPartyShareTitle,
   buildPaymentDescription,
   formatYuan,
   isOnlineChargePayType,
@@ -71,6 +72,29 @@ describe('buildPaymentDescription（支付描述）', () => {
   it('超长标题截断到 40 字', () => {
     const long = '好'.repeat(50)
     expect(buildPaymentDescription(long, '组局')).toBe('好'.repeat(40))
+  })
+})
+
+describe('buildPartyShareTitle（v8-r3 C 表 P0 分享卡片标题）', () => {
+  it('标题 + 时间摘要（"MM-DD HH:mm"）', () => {
+    expect(buildPartyShareTitle({ title: '周末爬山', time: '2026-01-01T12:00:00' })).toBe('【组局】周末爬山 01-01 12:00')
+    expect(buildPartyShareTitle({ title: '周末爬山', time: '2026-01-01 12:00:00' })).toBe('【组局】周末爬山 01-01 12:00')
+  })
+
+  it('空标题回退兜底文案（带时间摘要）', () => {
+    expect(buildPartyShareTitle({ title: '  ', time: '2026-01-01T12:00:00' })).toBe('肥哥校园 · 组局 01-01 12:00')
+    expect(buildPartyShareTitle(null)).toBe('肥哥校园 · 组局')
+    expect(buildPartyShareTitle(undefined)).toBe('肥哥校园 · 组局')
+  })
+
+  it('无时间不追加摘要；总长恒 ≤40 字（超长在摘要前截断加省略号）', () => {
+    expect(buildPartyShareTitle({ title: '周末爬山' })).toBe('【组局】周末爬山')
+    const long = buildPartyShareTitle({ title: '好'.repeat(60), time: '2026-01-01T12:00:00' })
+    expect(long.length).toBeLessThanOrEqual(40)
+    expect(long.endsWith('… 01-01 12:00')).toBe(true)
+    const longNoTime = buildPartyShareTitle({ title: '好'.repeat(60) })
+    expect(longNoTime.length).toBeLessThanOrEqual(40)
+    expect(longNoTime.endsWith('…')).toBe(true)
   })
 })
 

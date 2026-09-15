@@ -97,7 +97,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onUnmounted } from 'vue'
-import Taro, { useLoad } from '@tarojs/taro'
+import Taro, { useLoad, useShareAppMessage, useShareTimeline } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { lotteryApi, type LotteryMyResult, type LotteryWinnerItem } from '@/services/api'
 import { useI18n } from 'vue-i18n'
@@ -189,6 +189,29 @@ const statusTimeText = computed(() => {
 })
 
 const formatTime = (value: string) => (value || '').slice(0, 16).replace('T', ' ')
+
+// v8-r3 C 表 P0: 分享 — 开奖前"邀请参与"，开奖后仅中奖者分享"我中了xx奖"。
+// 安全约束: 核销码（verifyCode）是领奖凭据，任何分享内容（标题/路径/图片）不得携带，
+// 泄露会导致他人可冒领奖品；未开奖/非中奖者/未加载统一走邀请文案。
+const buildLotteryShareTitle = (): string => {
+  const r = myResult.value
+  if (r?.activityState === 1 && r.isWinner) {
+    const prize = (r.prizeName || '').trim()
+    return prize
+      ? `🎉 我中了「${prize}」，快来肥哥校园抽奖`
+      : t('🎉 我中奖啦，快来肥哥校园抽奖')
+  }
+  return t('🎁 肥哥校园幸运抽奖进行中，点击参与，下一个中奖的就是你')
+}
+
+useShareAppMessage(() => ({
+  title: buildLotteryShareTitle(),
+  path: `/package_misc/pages/lottery/index?lotteryId=${lotteryId.value}`,
+}))
+useShareTimeline(() => ({
+  title: buildLotteryShareTitle(),
+  query: `lotteryId=${lotteryId.value}`,
+}))
 
 const loadLottery = async () => {
   try {

@@ -50,6 +50,22 @@ export function buildPaymentDescription(title: string | undefined, fallback: str
 }
 
 /**
+ * v8-r3 C 表 P0: 组局分享卡片标题 — 组局标题 + 时间摘要（"MM-DD HH:mm"），总长 ≤40 字。
+ * 空标题回退「肥哥校园 · 组局」；超长在摘要前截断并以省略号收尾。
+ */
+export function buildPartyShareTitle(detail?: { title?: string; time?: string } | null): string {
+  const MAX_LEN = 40
+  // 后端 LocalDateTime 以 ISO "T" 分隔（"2026-01-01T12:00:00"）→ 摘要取 "01-01 12:00"
+  const time = detail?.time ? String(detail.time).replace('T', ' ').slice(5, 16) : ''
+  const suffix = time ? ` ${time}` : ''
+  const title = (detail?.title || '').trim()
+  const base = title ? `【组局】${title}` : '肥哥校园 · 组局'
+  if (base.length + suffix.length <= MAX_LEN) return `${base}${suffix}`
+  const keep = Math.max(MAX_LEN - suffix.length - 1, 1)
+  return `${base.slice(0, keep)}…${suffix}`
+}
+
+/**
  * V5-R1-6: 在线收费支付方式判定 — 新发布页写入 '在线收费'，后端兼容 'ONLINE' 枚举值。
  * 存量旧文案（'AA制'/'到店AA'/'发起人请客'/空等）一律视为线下结算：
  * price 仅保留展示语义，不引导在线支付。

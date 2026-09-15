@@ -49,7 +49,7 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import Taro, { useLoad } from '@tarojs/taro'
+import Taro, { useLoad, useShareAppMessage, useShareTimeline } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { partyApi, request, paymentApi, isVirtualPayResult } from '@/services/api'
 import type { UnifiedPayResult, VirtualPayParams, WxPayParams } from '@/services/api'
@@ -65,6 +65,7 @@ import {
   isPaidState,
   isRefundState,
   parsePerPersonFee,
+  buildPartyShareTitle,
 } from './party-join.utils'
 
 const { t } = useI18n()
@@ -304,6 +305,16 @@ const goManage = () => {
 // 后端 LocalDateTime 以 ISO "T" 分隔输出，展示时转空格
 const formatTime = (time?: string) => (time ? String(time).replace('T', ' ').substring(0, 16) : '')
 const goBack = () => Taro.navigateBack({ delta: 1 })
+
+// v8-r3 C 表 P0: 分享 — 组局卡片（标题=组局标题+时间摘要 ≤40 字；落地页 useLoad 已接 id）
+useShareAppMessage(() => ({
+  title: buildPartyShareTitle(detail.value),
+  path: `/package_trade/pages/party-detail/index?id=${id.value}`,
+}))
+useShareTimeline(() => ({
+  title: buildPartyShareTitle(detail.value),
+  query: `id=${id.value}`,
+}))
 </script>
 
 <style lang="scss">

@@ -59,7 +59,7 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
-import Taro, { useLoad } from '@tarojs/taro'
+import Taro, { useLoad, useShareAppMessage, useShareTimeline } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { commonApi, contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
@@ -154,6 +154,24 @@ const goDetail = (item: PostItem) => {
 
 // 初始加载
 useLoad(() => loadData())
+
+// v8-r3 C 表 P1: 分享 — 热榜卡片（标题带当前榜单 scope + 榜首摘要；落地页即本页，无需参数）
+const buildHotShareTitle = (): string => {
+  const scope = currentTab.value === 1 ? t('全站') : t('本校')
+  const top = list.value[0]
+  const head = (top?.title || top?.contentText || '').trim()
+  const digest = head ? (head.length > 18 ? `${head.slice(0, 18)}…` : head) : ''
+  return digest ? `🔥 ${scope}热榜第1：${digest}` : `🔥 ${scope}热榜来了，看看大家在聊什么`
+}
+
+useShareAppMessage(() => ({
+  title: buildHotShareTitle(),
+  path: '/package_misc/pages/hot-posts/index',
+}))
+useShareTimeline(() => ({
+  title: buildHotShareTitle(),
+  query: '',
+}))
 </script>
 
 <style lang="scss">
