@@ -239,6 +239,23 @@ class UserSchoolServiceUnitTest extends MybatisPlusTestBase {
         assertNotNull(result);
     }
 
+    @Test
+    @DisplayName("pageVerifications: 页码和页大小应被限制在安全范围")
+    void pageVerifications_clampsPageArguments() {
+        Page<UserSchool> mockPage = new Page<>(1, 100);
+        mockPage.setRecords(Collections.emptyList());
+        doAnswer(invocation -> {
+            Page<?> requested = invocation.getArgument(0);
+            assertEquals(1L, requested.getCurrent());
+            assertEquals(100L, requested.getSize());
+            return mockPage;
+        }).when(userSchoolService).page(any(), any(Wrapper.class));
+
+        Page<UserSchool> result = userSchoolService.pageVerifications(0, 1000, null, null);
+
+        assertNotNull(result);
+    }
+
     // ==================== V2复审修复(V2-2): 管理端专用解密查询 ====================
 
     @Test

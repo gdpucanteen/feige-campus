@@ -113,7 +113,7 @@ export function usePageEditor() {
   const {
     history, historyIndex, isRestoring,
     pushHistory, undo, redo, initHistory, debouncePushHistory, clearPersistedHistory,
-  } = useEditorHistory(blocks, () => pageInfo.id)
+  } = useEditorHistory(blocks, () => pageInfo.id, pageSettings)
 
   // ============ 计算属性 ============
   const selectedBlock = computed(() => blocks.value.find(b => b.id === selectedBlockId.value) ?? null)
@@ -244,6 +244,18 @@ export function usePageEditor() {
     if (!pageInfo.id || isRestoring.value) return
     hasUnsavedChanges.value = true
     invalidBlockIds.value = []
+    if (editorState.value !== 'saving' && editorState.value !== 'publishing') editorState.value = 'dirty'
+    if (autoSaveTimer) clearTimeout(autoSaveTimer)
+    autoSaveTimer = setTimeout(() => { void autoSaveTick() }, 3000)
+    debouncePushHistory()
+  }, { deep: true })
+
+  // Page-level settings are persisted inside the same schema as blocks. Keep
+  // their edit lifecycle identical so a background/title change cannot bypass
+  // dirty state, autosave, history, or the navigation guard.
+  watch(pageSettings, () => {
+    if (!pageInfo.id || isRestoring.value) return
+    hasUnsavedChanges.value = true
     if (editorState.value !== 'saving' && editorState.value !== 'publishing') editorState.value = 'dirty'
     if (autoSaveTimer) clearTimeout(autoSaveTimer)
     autoSaveTimer = setTimeout(() => { void autoSaveTick() }, 3000)
@@ -701,10 +713,14 @@ export function usePageEditor() {
       const result = await pageBuilderApi.rollback(pageInfo.id, { targetRevisionId: revisionId, expectedVersion: pageInfo.version })
       applySaveResult(result)
       const parsed = parsePageSchema(result.revision?.schema || '[]')
+      isRestoring.value = true
       blocks.value = parsed.ok ? parsed.schema!.blocks : []
       pageSettings.value = parsed.ok && parsed.schema?.settings ? { ...parsed.schema.settings } : {}
+      initHistory(blocks.value, pageSettings.value)
       hasUnsavedChanges.value = false
       editorState.value = 'clean'
+      invalidBlockIds.value = []
+      nextTick(() => { isRestoring.value = false })
       await loadVersions()
       ElMessage.success(t('已回滚为新草稿'))
       return true

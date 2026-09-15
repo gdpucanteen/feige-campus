@@ -86,8 +86,8 @@
         "stateUnknown": "未知",
         "reviewPass": "通过",
         "reviewReject": "驳回",
-        "reviewPassConfirm": "确定通过帖子",
-        "reviewRejectConfirm": "确定驳回帖子",
+        "reviewPassConfirm": "确定通过帖子「{title}」的审核吗？",
+        "reviewRejectConfirm": "确定驳回帖子「{title}」的审核吗？",
         "reviewPassed": "已通过",
         "reviewRejected": "已驳回",
         "noReviewContent": "暂无待审核内容",
@@ -996,7 +996,10 @@
             "rollbackFailed": "回退失败",
             "noTrialVersion": "暂无体验版",
             "noOnlineVersion": "暂无线上版"
-        }
+        },
+        "reportHandleConfirm": "确定要{action}此举报吗？",
+        "reportActionApprove": "通过",
+        "reportActionReject": "驳回"
     },
     "_flat": {}
 }

@@ -1,8 +1,8 @@
 /** User API (用户体系 - 8端点) */
 import { request, type PageResult } from './core'
-import type { UserVO, AuthResult } from '@feige/shared-types'
+import type { UserVO, AuthResult, PlateVO } from '@feige/shared-types'
 
-export type { UserVO, AuthResult }
+export type { UserVO, AuthResult, PlateVO }
 
 export const userApi = {
   // === 资料 ===
@@ -36,7 +36,7 @@ export const userApi = {
   logout: () =>
     request<void>({ url: '/v1/user/logout', method: 'POST' }),
   getMyPlates: () =>
-    request<unknown[]>({ url: '/v1/plate/my-plates' }), // Plate结构待定义PlateVO
+    request<PlateVO[]>({ url: '/v1/plate/my-plates' }),
   // Z1: 签到
   checkIn: () =>
     request<{ points: number; streak: number }>({ url: '/v1/user/checkin', method: 'POST' }),

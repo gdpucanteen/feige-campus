@@ -349,6 +349,21 @@ public class SecondhandController {
     // ==================== P1: 收藏/想要 ====================
 
     /**
+     * 记录“我想要”意向。关系按用户和商品唯一约束幂等，重复点击只返回当前计数。
+     */
+    @Operation(summary = "我想要商品")
+    @PostMapping("/{id}/want")
+    @RateLimit(key = "user", limit = 20, window = 60, name = "secondhand-want")
+    public CommonResult<java.util.Map<String, Long>> want(@PathVariable String id, HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) {
+            throw new com.feige.common.exception.BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        long count = secondhandService.wantItem(id, userId);
+        return CommonResult.ok(java.util.Map.of("wantCount", count));
+    }
+
+    /**
      * P1: 收藏/取消收藏商品
      */
     @Operation(summary = "收藏/取消收藏")

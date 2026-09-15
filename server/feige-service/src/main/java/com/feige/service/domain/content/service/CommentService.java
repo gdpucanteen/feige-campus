@@ -21,6 +21,12 @@ public interface CommentService extends IService<Comment> {
     /** AE2: 分页查询主评论 — 支持排序方式 (new/hot) */
     Page<Comment> pageMainComments(int pageNum, int pageSize, String contentId, String sort);
 
+    /** 按查看者回填评论点赞状态；userId 为空时不回填。 */
+    default Page<Comment> pageMainComments(int pageNum, int pageSize, String contentId,
+                                           String sort, String userId) {
+        return pageMainComments(pageNum, pageSize, contentId, sort);
+    }
+
     /**
      * 获取子评论列表
      */

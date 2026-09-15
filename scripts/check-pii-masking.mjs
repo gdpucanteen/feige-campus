@@ -48,6 +48,18 @@ const PASSWORD_OPERATION = /migrate|change|reset|update|setPassword\s*\(\s*null|
 // 导出操作特征（需要检查 PII 脱敏）
 const EXPORT_INDICATORS = /export|导出|download|report|excel|csv/i
 
+// Passwords are commonly validated or transformed inside a controller before
+// being passed to a service. These statements do not expose the value in an
+// HTTP response and should not be treated as response-field evidence.
+const PASSWORD_INPUT_HANDLING = [
+  /passwordEncoder\.(?:matches|encode)\s*\(/i,
+  /\b(?:req|request|loginRequest)\.(?:get|set)Password\s*\(/i,
+  /\bplainPassword\b.*(?:decrypt|encrypt|isEmpty|length)/i,
+  /\b(?:password|plainPassword)\b.*(?:isEmpty|length\s*[<>]=?|hasText)/i,
+  /(?:hasText|isEmpty|matches)\s*\([^\n)]*getPassword\s*\(\)/i,
+  /\bString\s+plainPassword\b/i,
+]
+
 // ==================== 扫描逻辑 ====================
 
 function scanJavaFiles(dir, results = []) {
@@ -91,6 +103,17 @@ function scanJavaFile(filePath, results) {
     // 检查是否有敏感字段
     for (const pii of PII_PATTERNS) {
       if (!pii.field.test(line)) continue
+
+      // The password branch below checks response exposure. Request-side
+      // validation/decryption is expected and must not be reported as a leak.
+      const looksLikeResponseExposure = /\breturn\b|\b(?:response|result|vo|dto)\b.*(?:password|passwd|pwd)/i.test(line)
+      if (
+        pii.name === '密码' &&
+        !looksLikeResponseExposure &&
+        PASSWORD_INPUT_HANDLING.some((pattern) => pattern.test(line))
+      ) {
+        continue
+      }
 
       // 获取上下文（前后各 15 行，共 30 行）
       const contextStart = Math.max(0, i - 15)

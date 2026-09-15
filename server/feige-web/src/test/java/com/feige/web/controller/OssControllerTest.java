@@ -854,6 +854,44 @@ class OssControllerTest {
         assertEquals(8, result.length);
     }
 
+    @Test
+    @DisplayName("分段返回文件头的合法图片仍应上传成功")
+    void testUploadImage_partialHeaderReads() throws IOException {
+        byte[] data = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+        MockMultipartFile file = new MockMultipartFile("file", "test.jpg", "image/jpeg", data) {
+            @Override
+            public InputStream getInputStream() {
+                return new ByteArrayInputStream(data) {
+                    @Override
+                    public synchronized int read(byte[] target, int offset, int length) {
+                        return super.read(target, offset, Math.min(length, 2));
+                    }
+                };
+            }
+        };
+        when(ossConfig.getMaxImageSize()).thenReturn(5);
+        when(ossConfig.getOssClient()).thenReturn(ossClient);
+        when(ossConfig.getBucketName()).thenReturn("test-bucket");
+        when(ossConfig.getPublicUrl(any())).thenReturn("https://cdn.test/image.jpg");
+
+        CommonResult<String> result = ossController.uploadImage(file, null, request);
+
+        assertEquals(200, result.getCode());
+        verify(ossClient).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
+    }
+
+    @Test
+    @DisplayName("空图片应返回格式错误而非抛出服务端异常")
+    void testUploadImage_emptyFile() {
+        when(ossConfig.getMaxImageSize()).thenReturn(5);
+        MockMultipartFile file = new MockMultipartFile("file", "empty.jpg", "image/jpeg", new byte[0]);
+
+        CommonResult<String> result = assertDoesNotThrow(() -> ossController.uploadImage(file, null, request));
+
+        assertEquals(com.feige.common.result.ErrorCode.FILE_TYPE_NOT_ALLOWED.getCode(), result.getCode());
+        verify(ossClient, never()).putObject(any(), any(), any(InputStream.class), any(com.aliyun.oss.model.ObjectMetadata.class));
+    }
+
     // ==================== D-4修复: 每日上传配额 ====================
 
     @Test

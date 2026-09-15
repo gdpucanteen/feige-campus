@@ -10,6 +10,9 @@ import com.feige.service.domain.content.service.SearchService;
 import com.feige.service.domain.content.entity.BbsConfig;
 import com.feige.web.controller.CommonApiController.ConfigSaveRequest;
 import com.feige.service.domain.social.service.WeChatWorkService;
+import com.feige.service.domain.social.service.ChatService;
+import com.feige.service.domain.trade.service.SecondHandChatService;
+import com.feige.web.ws.WebSocketSessionRegistry;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,6 +36,9 @@ class CommonApiControllerCoverage2Test {
     @Mock private RemindService remindService;
     @Mock private BbsConfigService bbsConfigService;
     @Mock private WeChatWorkService weChatWorkService;
+    @Mock private ChatService chatService;
+    @Mock private SecondHandChatService secondHandChatService;
+    @Mock private WebSocketSessionRegistry webSocketSessionRegistry;
     @Mock private HttpServletRequest request;
 
     private CommonApiController controller;
@@ -40,7 +46,8 @@ class CommonApiControllerCoverage2Test {
     @BeforeEach
     void setUp() {
         MockitoAnnotations.openMocks(this);
-        controller = new CommonApiController(searchService, remindService, bbsConfigService, weChatWorkService);
+        controller = new CommonApiController(searchService, remindService, chatService, secondHandChatService,
+                webSocketSessionRegistry, bbsConfigService, weChatWorkService);
         when(request.getAttribute("userId")).thenReturn("u1");
         when(request.getAttribute("schoolId")).thenReturn(2);
     }

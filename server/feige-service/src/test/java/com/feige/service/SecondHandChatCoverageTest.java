@@ -127,6 +127,7 @@ class SecondHandChatCoverageTest extends MybatisPlusTestBase {
 
         when(secondhandService.getById("item")).thenReturn(new Secondhand().setId("item").setPublisherId("seller"));
         doReturn(new SecondHandChat()).when(service).sendMessage(any(SecondHandChat.class), eq("seller"));
+        when(mapper.update(any(), any())).thenReturn(1);
         assertDoesNotThrow(() -> service.acceptOfferAndUpdatePrice("offer", "seller",
                 new java.math.BigDecimal("12.50"), "item"));
         // V3-R1-2: 改价委托 updatePrice（内部 CAS eq(orderState,0) 在售守卫 + ES 索引重建）
@@ -191,10 +192,36 @@ class SecondHandChatCoverageTest extends MybatisPlusTestBase {
                 .setMessageContent(com.feige.service.domain.trade.service.OfferMessageCodec.build(
                         new java.math.BigDecimal("12.50"), "item"));
         doReturn(offer).when(service).getById("offer4");
+        when(mapper.update(any(), any())).thenReturn(1);
         when(secondhandService.getById("item")).thenReturn(new Secondhand().setId("item").setPublisherId("seller"));
         doThrow(new BusinessException(com.feige.common.result.ErrorCode.VALIDATION_ERROR, "商品已售出或已下架，无法改价"))
                 .when(secondhandService).updatePrice("item", new java.math.BigDecimal("12.50"), "seller");
         assertThrows(BusinessException.class, () -> service.acceptOfferAndUpdatePrice("offer4", "seller",
                 new java.math.BigDecimal("12.50"), "item"));
+    }
+
+    @Test
+    void acceptOfferIsIdempotentAfterTheOfferWasAccepted() {
+        SecondHandChat offer = new SecondHandChat().setId("offer-idempotent").setSenderId("buyer")
+                .setReceiverId("seller").setMessageType(2)
+                .setMessageContent(com.feige.service.domain.trade.service.OfferMessageCodec.build(
+                        new java.math.BigDecimal("12.50"), "item"));
+        doReturn(offer).when(service).getById("offer-idempotent");
+        when(secondhandService.getById("item"))
+                .thenReturn(new Secondhand().setId("item").setPublisherId("seller"));
+        doReturn(new SecondHandChat()).when(service).sendMessage(any(SecondHandChat.class), eq("seller"));
+        when(mapper.update(any(), any())).thenAnswer(invocation -> {
+            offer.setOfferState(1);
+            return 1;
+        }).thenReturn(0);
+
+        service.acceptOfferAndUpdatePrice("offer-idempotent", "seller",
+                new java.math.BigDecimal("12.50"), "item");
+        service.acceptOfferAndUpdatePrice("offer-idempotent", "seller",
+                new java.math.BigDecimal("12.50"), "item");
+
+        verify(secondhandService, times(1)).updatePrice("item", new java.math.BigDecimal("12.50"), "seller");
+        verify(service, times(1)).sendMessage(any(SecondHandChat.class), eq("seller"));
+        verify(messageProducer, times(1)).sendNotification(any());
     }
 }

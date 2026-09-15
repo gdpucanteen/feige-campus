@@ -214,6 +214,9 @@ describe('usePageEditor real state transitions', () => {
     expect(editor.versionsLoading.value).toBe(false)
     expect(await editor.rollbackToVersion('d1')).toBe(true)
     expect(editor.blocks.value[0].id).toBe('rolled')
+    await nextTick()
+    expect(editor.hasUnsavedChanges.value).toBe(false)
+    expect(editor.editorState.value).toBe('clean')
 
     const oldVersions = mocks.pageBuilderApi.versions
     try {

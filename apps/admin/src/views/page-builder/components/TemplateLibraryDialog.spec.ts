@@ -61,7 +61,7 @@ const cloudValues = (w: ReturnType<typeof mount>) => {
 
 const clickSaveCloud = async (w: ReturnType<typeof mount>) => {
   const btn = w.findAll('button').find((b) => b.text().includes('保存到云端'))
-  expect(btn).toBeTruthy()
+  expect(btn).toBeDefined()
   await btn!.trigger('click')
   await flushPromises()
 }

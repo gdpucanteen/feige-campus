@@ -21,6 +21,9 @@ public interface ChatService extends IService<Chat> {
     /** 获取会话列表 (P11修复: 添加分页，避免加载全量消息) */
     Page<Chat> getChatList(String userId, int page, int pageSize);
 
+    /** 获取当前用户未读私信条数（接收者副本，state=1）。 */
+    long getUnreadCount(String userId);
+
     /**
      * 收尾修复(AF1/AF2配套): 撤回消息 — 仅消息发送者可撤回，bbs_chat.state 置 3(已撤回)，
      * 与 WS ChatWebSocketHandler 撤回落库语义一致。

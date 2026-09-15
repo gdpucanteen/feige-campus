@@ -55,14 +55,24 @@ public class CommentController {
         return CommonResult.ok(result, "评论发布成功");
     }
 
+    /** 保留旧的 Java 调用签名，兼容内部调用方。 */
+    public CommonResult<PageResult<Comment>> getMainComments(String contentId, int page, int pageSize) {
+        var p = commentService.pageMainComments(page, pageSize, contentId);
+        return CommonResult.ok(PageResult.from(p));
+    }
+
     @Operation(summary = "获取帖子的主评论列表")
     @GetMapping("/main/{contentId}")
     public CommonResult<PageResult<Comment>> getMainComments(
             @PathVariable String contentId,
             @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "10") int pageSize
+            @RequestParam(defaultValue = "10") int pageSize,
+            jakarta.servlet.http.HttpServletRequest request
     ) {
-        var p = commentService.pageMainComments(page, pageSize, contentId);
+        String userId = (String) request.getAttribute("userId");
+        var p = org.springframework.util.StringUtils.hasText(userId)
+                ? commentService.pageMainComments(page, pageSize, contentId, "new", userId)
+                : commentService.pageMainComments(page, pageSize, contentId);
         return CommonResult.ok(PageResult.from(p));
     }
 

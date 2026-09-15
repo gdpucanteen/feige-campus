@@ -107,4 +107,31 @@ class UserServiceWechatApiCoverageTest extends MybatisPlusTestBase {
         assertEquals("encrypted", ReflectionTestUtils.invokeMethod(service, "getWeChatAppSecret", "wx-app"));
         assertEquals("fallback-secret", ReflectionTestUtils.invokeMethod(service, "getWeChatAppSecret", ""));
     }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("V10-5(P2): wxCode2Session 入口日志不再打印明文 js_code，仅 codeLen+前4位掩码")
+    void wxCode2Session_doesNotLogRawJsCode() {
+        // dev + 空 appId → 走 mock 分支，不触 HTTP；入口 INFO 日志在分支之前已产生
+        String rawCode = "js_code_secret_0123456789";
+        ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger)
+                org.slf4j.LoggerFactory.getLogger(UserServiceImpl.class);
+        ch.qos.logback.classic.Level oldLevel = logger.getLevel();
+        logger.setLevel(ch.qos.logback.classic.Level.INFO);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+                new ch.qos.logback.core.read.ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            ReflectionTestUtils.invokeMethod(service, "wxCode2Session", rawCode, "");
+        } finally {
+            logger.detachAppender(appender);
+            logger.setLevel(oldLevel);
+        }
+        String allLogs = appender.list.stream()
+                .map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage)
+                .reduce("", (a, b) -> a + "\n" + b);
+        assertFalse(allLogs.contains(rawCode), "明文 js_code 不应出现在任何日志行");
+        assertTrue(allLogs.contains("codeLen=" + rawCode.length()), "应输出 codeLen 保留可关联性");
+        assertTrue(allLogs.contains("codePrefix=js_c***"), "应输出前4位掩码 codePrefix");
+    }
 }

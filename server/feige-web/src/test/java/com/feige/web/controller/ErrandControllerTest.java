@@ -134,6 +134,8 @@ class ErrandControllerTest {
         order.setApplicantId("rider001");
         order.setOrderContact("13812341234");
         order.setOrderPayNumber("PAY-20260910-0001");
+        // V10-7(P2): 骑手资质凭证图 — 陌生人视角必须置空
+        order.setApplicantQualification("https://oss.example.com/qualification/rider-cert.jpg");
         return order;
     }
 
@@ -146,6 +148,7 @@ class ErrandControllerTest {
         CommonResult<ErrandOrder> result = controller.detail("order001", request);
         assertEquals("13812341234", result.getData().getOrderContact());
         assertEquals("PAY-20260910-0001", result.getData().getOrderPayNumber());
+        assertEquals("https://oss.example.com/qualification/rider-cert.jpg", result.getData().getApplicantQualification());
     }
 
     @Test
@@ -157,10 +160,11 @@ class ErrandControllerTest {
         CommonResult<ErrandOrder> result = controller.detail("order001", request);
         assertEquals("13812341234", result.getData().getOrderContact());
         assertEquals("PAY-20260910-0001", result.getData().getOrderPayNumber());
+        assertEquals("https://oss.example.com/qualification/rider-cert.jpg", result.getData().getApplicantQualification());
     }
 
     @Test
-    @DisplayName("F1脱敏-陌生用户查看详情联系方式脱敏且支付凭证号置空")
+    @DisplayName("F1脱敏-陌生用户查看详情联系方式脱敏且支付凭证号/骑手资质图置空(V10-7)")
     void testDetail_strangerGetsMasked() {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getAttribute("userId")).thenReturn("stranger001");
@@ -168,10 +172,11 @@ class ErrandControllerTest {
         CommonResult<ErrandOrder> result = controller.detail("order001", request);
         assertEquals("138****1234", result.getData().getOrderContact());
         assertNull(result.getData().getOrderPayNumber());
+        assertNull(result.getData().getApplicantQualification(), "骑手资质凭证图对陌生人必须置空");
     }
 
     @Test
-    @DisplayName("F1脱敏-大厅列表中非本人订单联系方式脱敏且支付凭证号置空")
+    @DisplayName("F1脱敏-大厅列表中非本人订单联系方式脱敏且支付凭证号/骑手资质图置空(V10-7)")
     void testList_masksSensitiveFieldsForOthers() {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getAttribute("userId")).thenReturn("stranger001");
@@ -184,6 +189,7 @@ class ErrandControllerTest {
         assertEquals(200, result.getCode());
         assertEquals("138****1234", result.getData().getList().get(0).getOrderContact());
         assertNull(result.getData().getList().get(0).getOrderPayNumber());
+        assertNull(result.getData().getList().get(0).getApplicantQualification(), "列表视角同样置空资质图");
     }
 
     @Test
@@ -199,14 +205,20 @@ class ErrandControllerTest {
         CommonResult<PageResult<ErrandOrder>> result = controller.list(1, 10, 1, null, null, null, null, request);
         assertEquals("13812341234", result.getData().getList().get(0).getOrderContact());
         assertEquals("PAY-20260910-0001", result.getData().getList().get(0).getOrderPayNumber());
+        assertEquals("https://oss.example.com/qualification/rider-cert.jpg",
+                result.getData().getList().get(0).getApplicantQualification());
     }
 
     @Test
-    @DisplayName("F1脱敏-短联系方式仅保留首尾字符")
+    @DisplayName("F1脱敏-短联系方式仅保留首尾字符；1~3位极短串统一掩为**(V10-8)")
     void testMaskContact_shortValue() {
         assertEquals("1****4", ErrandController.maskContact("1234"));
         assertNull(ErrandController.maskContact(null));
         assertEquals("", ErrandController.maskContact(""));
+        // V10-8: 长度1~3的串首尾式掩码近明文（如 "a" → "a****a" 泄露唯一字符）
+        assertEquals("**", ErrandController.maskContact("a"));
+        assertEquals("**", ErrandController.maskContact("ab"));
+        assertEquals("**", ErrandController.maskContact("abc"));
     }
 
     @Test

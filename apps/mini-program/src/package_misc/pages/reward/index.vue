@@ -57,9 +57,8 @@ const loadData = async (p = 1) => {
   try {
     // BUG-24修复: 后端 getHomeContents 无 requestType:'reward' 分支（原样返回普通帖列表）。
     // 改为拉取内容流后按 haveReward==1 前端过滤，悬赏帖以"悬赏"标签标识。
-    const res = await contentApi.getHome({ page: p, pageSize: 20 }) as { list: RewardItem[]; hasMore?: boolean }
-    const filtered = (res.list || []).filter((c) => c.haveReward === 1)
-    list.value = p === 1 ? filtered : [...list.value, ...filtered]
+    const res = await contentApi.getHome({ page: p, pageSize: 20, requestType: 'reward' }) as { list: RewardItem[]; hasMore?: boolean }
+    list.value = p === 1 ? (res.list || []) : [...list.value, ...(res.list || [])]
     hasMore.value = res.hasMore ?? false
     page.value = p
   } catch { Taro.showToast({ title: t('加载失败'), icon: 'none' }) }

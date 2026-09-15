@@ -143,6 +143,8 @@ public class MybatisPlusConfig {
             "bbs_signupinfo",            // 活动报名信息（归属由 SignUpActivity.schoolId+ownerId 及 userId 保证）
             "bbs_secondhand_favorite",   // 二手收藏（user_id+item_id 归属，商品行已有租户隔离）
             "bbs_secondhand_view_history", // 二手浏览历史（user_id+item_id 归属，同上）
+            "bbs_secondhand_want",      // 二手购买意向（user_id+item_id 归属，同上）
+            "bbs_feedback",             // 用户反馈按 user_id/school_id 在服务层隔离
             // C-8-TENANT修复: bbs_subscription_count 无 school 列（user_id+template_id 维度，
             // SubscriptionCount 实体全字段无 schoolId/school_id），且当前零 Mapper/Service 调用方
             // （仅 SubscriptionCountMapper 接口声明），加入忽略清单防止注入不存在的 school_id 列

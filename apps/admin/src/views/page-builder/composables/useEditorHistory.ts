@@ -1,5 +1,6 @@
 import { ref, computed, nextTick, onUnmounted, type Ref } from 'vue'
 import type { BlockData } from '@/api'
+import type { PageSettings } from '@feige/page-renderer-schema'
 
 /**
  * 编辑器撤销/重做 composable
@@ -14,10 +15,19 @@ import type { BlockData } from '@/api'
 const HISTORY_STORAGE_PREFIX = 'pb-editor-history-'
 const MAX_HISTORY = 50
 
-export function useEditorHistory(blocks: Ref<BlockData[]>, pageId?: string | (() => string | undefined)) {
+export function useEditorHistory(
+  blocks: Ref<BlockData[]>,
+  pageId?: string | (() => string | undefined),
+  pageSettings?: Ref<PageSettings>,
+) {
   const history = ref<BlockData[][]>([[]])
   const historyIndex = ref(0)
   const isRestoring = ref(false)
+  const settingsHistory: Array<PageSettings | undefined> = [cloneSettings(pageSettings?.value)]
+
+  function cloneSettings(settings: PageSettings | undefined): PageSettings | undefined {
+    return settings ? JSON.parse(JSON.stringify(settings)) as PageSettings : undefined
+  }
 
   // BUG-8修复: storageKey 跟随 pageId 变化（传入响应式 getter），不再在 setup 时固化为空串
   const pageIdGetter = typeof pageId === 'function' ? pageId : () => pageId
@@ -33,6 +43,7 @@ export function useEditorHistory(blocks: Ref<BlockData[]>, pageId?: string | (()
       sessionStorage.setItem(storageKey.value, JSON.stringify({
         history: history.value,
         historyIndex: historyIndex.value,
+        settingsHistory,
       }))
     } catch {
       // sessionStorage 可能超出限制，忽略
@@ -48,14 +59,19 @@ export function useEditorHistory(blocks: Ref<BlockData[]>, pageId?: string | (()
   const pushHistory = () => {
     if (isRestoring.value) return
     const snapshot = JSON.stringify(blocks.value)
+    const settingsSnapshot = cloneSettings(pageSettings?.value)
     // BUG-4修复: 与栈顶快照相同则不推入，避免同一状态产生两条历史（撤销一次"无效"）
     const top = history.value[historyIndex.value]
-    if (top && JSON.stringify(top) === snapshot) return
+    const topSettings = settingsHistory[historyIndex.value]
+    if (top && JSON.stringify(top) === snapshot && JSON.stringify(topSettings) === JSON.stringify(settingsSnapshot)) return
     history.value = history.value.slice(0, historyIndex.value + 1)
+    settingsHistory.splice(historyIndex.value + 1)
     history.value.push(JSON.parse(snapshot) as BlockData[])
+    settingsHistory.push(settingsSnapshot)
     historyIndex.value = history.value.length - 1
     if (history.value.length > MAX_HISTORY) {
       history.value.shift()
+      settingsHistory.shift()
       historyIndex.value--
     }
     persistHistory()
@@ -67,6 +83,9 @@ export function useEditorHistory(blocks: Ref<BlockData[]>, pageId?: string | (()
     isRestoring.value = true
     const snapshot = JSON.parse(JSON.stringify(history.value[historyIndex.value]))
     blocks.value.splice(0, blocks.value.length, ...snapshot)
+    if (pageSettings) {
+      pageSettings.value = cloneSettings(settingsHistory[historyIndex.value]) || {}
+    }
     nextTick(() => { isRestoring.value = false })
   }
 
@@ -76,6 +95,9 @@ export function useEditorHistory(blocks: Ref<BlockData[]>, pageId?: string | (()
     isRestoring.value = true
     const snapshot = JSON.parse(JSON.stringify(history.value[historyIndex.value]))
     blocks.value.splice(0, blocks.value.length, ...snapshot)
+    if (pageSettings) {
+      pageSettings.value = cloneSettings(settingsHistory[historyIndex.value]) || {}
+    }
     nextTick(() => { isRestoring.value = false })
   }
 
@@ -84,10 +106,11 @@ export function useEditorHistory(blocks: Ref<BlockData[]>, pageId?: string | (()
    * P0修复: 不从 sessionStorage 恢复历史，防止旧快照覆盖服务端最新数据
    * 每次加载页面都用服务端返回的 blocks 作为初始快照
    */
-  const initHistory = (initialBlocks: BlockData[]) => {
+  const initHistory = (initialBlocks: BlockData[], initialSettings = pageSettings?.value) => {
     // P0修复: 不再从 sessionStorage 恢复历史，避免旧快照覆盖服务端最新数据
     // 用服务端返回的 blocks 初始化历史栈
     history.value = [JSON.parse(JSON.stringify(initialBlocks))]
+    settingsHistory.splice(0, settingsHistory.length, cloneSettings(initialSettings))
     historyIndex.value = 0
     persistHistory()
   }

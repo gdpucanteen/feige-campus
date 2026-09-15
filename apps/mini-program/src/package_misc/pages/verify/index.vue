@@ -79,10 +79,13 @@ import CustomNavBar from '@/components/CustomNavBar.vue'
 import { userApi, ossApi, contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
+import { applyVerificationImage } from './verify-upload.utils'
 
 const { t } = useI18n()
 const auth = useAuthStore()
 const submitting = ref(false)
+const uploadingImage = ref(false)
+let uploadGeneration = 0
 const sexIndex = ref(0)
 const sexPicker = ['请选择', '男', '女']
 const imgList = ref<string[]>([])
@@ -154,28 +157,48 @@ const onSexChange = (e: { detail: { value: number | string | number[] } }) => {
 }
 
 const chooseImg = () => {
-  Taro.chooseImage({
-    count: 1,
-    sizeType: ['compressed'],
-    success: async (res) => {
-      const tempPath = res.tempFilePaths[0]
-      try {
-        Taro.showLoading({ title: t('上传中...') })
-        const url = await ossApi.uploadImage(tempPath, 'verify')
-        imgList.value.push(url)
-        form.idCardUrl = url
-      } catch {
-        Taro.showToast({ title: t('上传失败'), icon: 'none' })
-      } finally {
-        Taro.hideLoading()
+  if (uploadingImage.value) return
+  uploadingImage.value = true
+  try {
+    Taro.chooseImage({
+      count: 1,
+      sizeType: ['compressed'],
+      fail: () => {
+        uploadingImage.value = false
+      },
+      success: async (res) => {
+        const generation = ++uploadGeneration
+        try {
+          const tempPath = res.tempFilePaths?.[0]
+          if (!tempPath) return
+          Taro.showLoading({ title: t('上传中...') })
+          const url = await ossApi.uploadImage(tempPath, 'verify')
+          if (generation === uploadGeneration) {
+            const next = applyVerificationImage(imgList.value, url)
+            imgList.value = next.images
+            form.idCardUrl = next.idCardUrl
+          }
+        } catch {
+          Taro.showToast({ title: t('上传失败'), icon: 'none' })
+        } finally {
+          if (generation === uploadGeneration) {
+            uploadingImage.value = false
+            Taro.hideLoading()
+          }
+        }
       }
-    }
-  })
+    })
+  } catch {
+    uploadingImage.value = false
+  }
 }
 
 const delImg = (index: number) => {
+  uploadGeneration++
+  uploadingImage.value = false
+  Taro.hideLoading()
   imgList.value.splice(index, 1)
-  form.idCardUrl = ''
+  form.idCardUrl = imgList.value[0] || ''
 }
 
 const previewImg = (index: number) => {

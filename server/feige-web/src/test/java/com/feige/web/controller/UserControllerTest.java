@@ -22,6 +22,7 @@ import com.feige.web.controller.UserController.UpdateProfileRequest;
 import com.feige.web.controller.UserController.VerificationRequest;
 import com.feige.web.controller.UserController.VipActivateRequest;
 import com.feige.web.controller.UserController.OfflineVerificationRequest;
+import com.feige.web.controller.UserController.LocaleRequest;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -63,6 +64,68 @@ class UserControllerTest {
             CommonResult<User> result = controller.getMyProfile();
             assertEquals(200, result.getCode());
             assertEquals("user001", result.getData().getUserId());
+        }
+    }
+
+    @Test
+    @DisplayName("保存语言偏好-正常更新当前用户")
+    void testUpdateLocale_success() {
+        try (MockedStatic<SecurityUtils> ms = mockStatic(SecurityUtils.class)) {
+            ms.when(SecurityUtils::getCurrentUserId).thenReturn("user001");
+            when(userService.updateById(any(User.class))).thenReturn(true);
+
+            LocaleRequest req = new LocaleRequest();
+            req.setLocale("en-US");
+            CommonResult<Void> result = controller.updateLocale(req);
+
+            assertEquals(200, result.getCode());
+            verify(userService).updateById(argThat(user ->
+                    "user001".equals(user.getUserId()) && "en-US".equals(user.getLocale())));
+        }
+    }
+
+    @Test
+    @DisplayName("保存语言偏好-未登录应拒绝")
+    void testUpdateLocale_unauthorized() {
+        try (MockedStatic<SecurityUtils> ms = mockStatic(SecurityUtils.class)) {
+            ms.when(SecurityUtils::getCurrentUserId).thenReturn(null);
+
+            LocaleRequest req = new LocaleRequest();
+            req.setLocale("en-US");
+            CommonResult<Void> result = controller.updateLocale(req);
+
+            assertEquals(ErrorCode.UNAUTHORIZED.getCode(), result.getCode());
+            verifyNoInteractions(userService);
+        }
+    }
+
+    @Test
+    @DisplayName("保存语言偏好-非法语言应拒绝")
+    void testUpdateLocale_invalidLocale() {
+        try (MockedStatic<SecurityUtils> ms = mockStatic(SecurityUtils.class)) {
+            ms.when(SecurityUtils::getCurrentUserId).thenReturn("user001");
+
+            LocaleRequest req = new LocaleRequest();
+            req.setLocale("xx-XX");
+            CommonResult<Void> result = controller.updateLocale(req);
+
+            assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), result.getCode());
+            verifyNoInteractions(userService);
+        }
+    }
+
+    @Test
+    @DisplayName("保存语言偏好-用户不存在应返回未找到")
+    void testUpdateLocale_userNotFound() {
+        try (MockedStatic<SecurityUtils> ms = mockStatic(SecurityUtils.class)) {
+            ms.when(SecurityUtils::getCurrentUserId).thenReturn("missing");
+            when(userService.updateById(any(User.class))).thenReturn(false);
+
+            LocaleRequest req = new LocaleRequest();
+            req.setLocale("zh-TW");
+            CommonResult<Void> result = controller.updateLocale(req);
+
+            assertEquals(ErrorCode.USER_NOT_FOUND.getCode(), result.getCode());
         }
     }
 

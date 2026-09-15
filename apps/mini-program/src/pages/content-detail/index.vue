@@ -486,31 +486,33 @@ usePullDownRefresh(() => {
 // 参照 package_cross/detail 的 loadAuthorInfo：后端 Content/Comment 实体均无
 // nickName/headimgUrl（仅 userId），不富化则作者恒显示"匿名用户"。
 // 设计: 公开资料按 userId 缓存去重；评论批量富化限并发 4；失败静默保持占位，不阻塞主渲染。
-const profileCache = new Map<string, { nickName?: string; headimgUrl?: string }>()
+const profileCache = new Map<string, { nickName?: string; headimgUrl?: string; isOfficial?: boolean }>()
 
 /** 拉取公开资料（兼容新规范 nickName/avatarUrl 与旧字段 nickname/headimgUrl），成功写缓存 */
-const fetchProfile = async (userId: string): Promise<{ nickName?: string; headimgUrl?: string }> => {
+const fetchProfile = async (userId: string): Promise<{ nickName?: string; headimgUrl?: string; isOfficial?: boolean }> => {
   const cached = profileCache.get(userId)
   if (cached) return cached
   const u = await userApi.getProfile(userId) as unknown as {
-    nickName?: string; nickname?: string; avatarUrl?: string | null; headimgUrl?: string | null
+    nickName?: string; nickname?: string; avatarUrl?: string | null; headimgUrl?: string | null; isOfficial?: number | boolean | null
   }
   const info = {
     nickName: u?.nickName || u?.nickname || '',
     headimgUrl: u?.avatarUrl || u?.headimgUrl || '',
+    isOfficial: Number(u?.isOfficial) === 1,
   }
   profileCache.set(userId, info)
   return info
 }
 
 /** 帖子作者富化 — 竞态守卫: 快速切换帖子后丢弃过期回填 */
-const enrichAuthor = (userId?: string) => {
+const enrichAuthor = (userId?: string, requestId = loadRequestId) => {
   if (!userId) return
   fetchProfile(userId)
     .then((info) => {
-      if (!content.value || content.value.userId !== userId) return
+      if (requestId !== loadRequestId || !content.value || content.value.userId !== userId) return
       content.value.nickName = info.nickName || ''
       content.value.headimgUrl = info.headimgUrl || ''
+      authorOfficial.value = info.isOfficial === true
     })
     .catch(() => { /* 资料加载失败按匿名占位展示 */ })
 }
@@ -625,13 +627,15 @@ const loadData = async () => {  if (!contentId.value) return
   // 修复: 竞态条件防护
   const currentRequestId = ++loadRequestId
   loading.value = true
+  authorOfficial.value = false
   try {
     const res = await contentApi.getDetail(contentId.value) as unknown as DetailContent
     if (currentRequestId !== loadRequestId) return // 已有新请求，放弃当前结果
     content.value = res
     // V2-9修复: 后端 Content 实体无 nickName/headimgUrl（仅 userId），
     // 按 userId 二次查询公开资料回填作者栏（异步不阻塞主渲染，失败保持匿名占位）
-    enrichAuthor(typeof res.userId === 'string' ? res.userId : undefined)
+    const authorId = typeof res.userId === 'string' ? res.userId : undefined
+    enrichAuthor(authorId, currentRequestId)
     // T7.2: 标题就绪后更新分享插值，生成真实分享标题/路径/分享图
     updateShareInterpolations({ id: contentId.value, title: content.value.title })
     // 修复Bug#57: 页面加载时从服务端获取点赞/收藏状态
@@ -642,11 +646,7 @@ const loadData = async () => {  if (!contentId.value) return
     // P0-8: 版主身份检查（静默，失败视为非版主）
     checkModerator()
     // P2: 官方账号标识 — 拉作者公开资料（匿名帖跳过）
-    if (content.value.userId && content.value.userId !== 'anonymous') {
-      userApi.getProfile(content.value.userId).then((p) => {
-        authorOfficial.value = Number((p as unknown as Record<string, unknown>)?.isOfficial) === 1
-      }).catch(() => { /* ignore */ })
-    }
+    // 作者公开资料（含官方标识）由 enrichAuthor 统一缓存读取，避免重复调用带浏览量副作用的 profile 接口。
     // P1-10: 加载表情回应
     loadReactions()
     await loadComments()

@@ -119,7 +119,10 @@ import { sanitizeHtml } from './renderers/shared'
 
 const { t } = useI18n()
 const { modelValue } = defineProps<{ modelValue: string }>()
-const emit = defineEmits(['update:modelValue'])
+const emit = defineEmits<{
+  'update:modelValue': [value: string]
+  change: []
+}>()
 
 const editorRef = ref<HTMLElement>()
 const htmlValue = ref(sanitizeHtml(modelValue || ''))
@@ -171,6 +174,7 @@ const exec = (cmd: string, val?: string) => {
     }
   }
   onInput()
+  emit('change')
 }
 
 const onInput = () => {

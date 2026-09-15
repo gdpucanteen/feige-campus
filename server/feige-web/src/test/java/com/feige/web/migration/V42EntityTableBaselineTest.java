@@ -47,6 +47,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class V42EntityTableBaselineTest {
 
     private static String v42;
+    private static String v45;
     private static String u42;
     private static Path repoRoot;
 
@@ -104,6 +105,9 @@ class V42EntityTableBaselineTest {
         repoRoot = resolveRepoRoot();
         v42 = Files.readString(repoRoot
                 .resolve("server/feige-web/src/main/resources/db/migration/V42__entity_table_baseline.sql"),
+                StandardCharsets.UTF_8);
+        v45 = Files.readString(repoRoot
+                .resolve("server/feige-web/src/main/resources/db/migration/V45__secondhand_offer_idempotency.sql"),
                 StandardCharsets.UTF_8);
         u42 = Files.readString(repoRoot
                 .resolve("server/feige-web/src/main/resources/db/migration/rollback/U42__rollback_entity_table_baseline.sql"),
@@ -274,11 +278,22 @@ class V42EntityTableBaselineTest {
             List<String> columns = extractEntityColumns(entitySource);
             String block = ddlBlock(v42, table);
             for (String column : columns) {
+                // Fields introduced after the V42 baseline are verified by their own migration.
+                if (table.equals("bbs_second_hand_chat") && column.equals("offerState")) {
+                    continue;
+                }
                 assertTrue(block.contains("`" + column + "`"),
                         table + " DDL 缺少实体声明列 `" + column + "`（实体 " + entityFile.getFileName()
                                 + " 加字段必须同步 V42）");
             }
         }
+    }
+
+    @Test
+    @DisplayName("V45: secondhand offer processing state is declared by the follow-up migration")
+    void v45AddsOfferStateColumn() {
+        assertTrue(v45.contains("ADD COLUMN `offerState`"),
+                "V45 must add the persisted offer processing state column");
     }
 
     // ===== 4. 回滚与头注 =====

@@ -5,7 +5,7 @@
  * 页面级 CRUD，直接把模板存成页面会污染列表页与发布链路）。
  * 所有导入/存为模板的 schema 均先过 parsePageSchema 校验（与 P0-2 保存闭环同一入口）。
  */
-import { ref } from 'vue'
+import { getCurrentInstance, onUnmounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { parsePageSchema, type BlockData, type PageSettings, type SchemaIssue } from '@feige/page-renderer-schema'
 import { useI18n } from 'vue-i18n'
@@ -60,6 +60,17 @@ const persistTemplates = (templates: UserPageTemplate[]): boolean => {
   }
 }
 
+/** Merge with the latest storage snapshot so concurrent tabs do not lose entries. */
+const mergeAndPersistTemplates = (desired: UserPageTemplate[], removedIds: Set<string> = new Set()) => {
+  const latest = loadStoredTemplates()
+  const desiredIds = new Set(desired.map(template => template.id))
+  const merged = [
+    ...desired.filter(template => !removedIds.has(template.id)),
+    ...latest.filter(template => !desiredIds.has(template.id) && !removedIds.has(template.id)),
+  ]
+  return { merged, ok: persistTemplates(merged) }
+}
+
 /**
  * 校验并归一 schema 文本（JSON 导入 / 模板应用共用入口）
  */
@@ -87,6 +98,22 @@ export function usePageTemplates() {
   const { t } = useI18n()
   const userTemplates = ref<UserPageTemplate[]>(loadStoredTemplates())
 
+  const onStorage = (event: StorageEvent) => {
+    if (event.key !== STORAGE_KEY || event.newValue === null) return
+    try {
+      const parsed = JSON.parse(event.newValue) as unknown
+      if (Array.isArray(parsed)) userTemplates.value = parsed as UserPageTemplate[]
+    } catch {
+      // Ignore malformed values written by an unrelated client.
+    }
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', onStorage)
+    if (getCurrentInstance()) {
+      onUnmounted(() => window.removeEventListener('storage', onStorage))
+    }
+  }
+
   /** 把当前页面（blocks + settings）保存为本地模板；schema 先过校验 */
   const saveAsTemplate = (name: string, blocks: PageBlockInput[], settings: PageSettings): boolean => {
     const trimmed = name.trim()
@@ -104,15 +131,17 @@ export function usePageTemplates() {
       ElMessage.error(t('页面数据未通过校验，无法保存为模板'))
       return false
     }
-    userTemplates.value.unshift({
+    const previous = userTemplates.value
+    userTemplates.value = [{
       id: `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       name: trimmed,
       schema: raw,
       createdAt: Date.now(),
-    })
-    if (!persistTemplates(userTemplates.value)) {
+    }, ...previous]
+    const persisted = mergeAndPersistTemplates(userTemplates.value)
+    if (!persisted.ok) {
       // V3-R3-6修复: 写入失败（配额超限/存储禁用）时回滚内存态并明确报错，不再假成功
-      userTemplates.value.shift()
+      userTemplates.value = previous
       ElMessage.error(t('本地存储空间不足，模板保存失败。请先导出 JSON 备份当前页面，再清理浏览器站点数据后重试'))
       return false
     }
@@ -121,8 +150,10 @@ export function usePageTemplates() {
   }
 
   const removeTemplate = (id: string) => {
-    userTemplates.value = userTemplates.value.filter(tpl => tpl.id !== id)
-    if (!persistTemplates(userTemplates.value)) {
+    const previous = userTemplates.value
+    userTemplates.value = previous.filter(tpl => tpl.id !== id)
+    const persisted = mergeAndPersistTemplates(userTemplates.value, new Set([id]))
+    if (!persisted.ok) {
       // 删除本身已在内存生效；仅提示持久化失败（刷新后该模板会重新出现）
       ElMessage.warning(t('本地存储不可用，删除仅本次会话生效'))
     }

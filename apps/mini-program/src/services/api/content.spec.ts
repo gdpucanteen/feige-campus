@@ -22,6 +22,14 @@ describe('Content API', () => {
     requestMock.mockResolvedValue(undefined)
   })
 
+  it('getHome supports reward stream filter', async () => {
+    await contentApi.getHome({ page: 1, pageSize: 20, requestType: 'reward' })
+    expect(requestMock).toHaveBeenCalledWith({
+      url: '/v1/content/home',
+      params: { page: 1, pageSize: 20, requestType: 'reward' },
+    })
+  })
+
   it('getHome 应携带 params', async () => {
     await contentApi.getHome({ page: 1, pageSize: 20, schoolId: 1 })
     expect(requestMock).toHaveBeenCalledWith({

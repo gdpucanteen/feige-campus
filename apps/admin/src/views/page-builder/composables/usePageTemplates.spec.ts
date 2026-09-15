@@ -14,6 +14,34 @@ const VALID = JSON.stringify({
   blocks: [{ id: 'a', type: 'text', props: { content: 'hi' } }],
 })
 
+describe('usePageTemplates cross-tab consistency', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    vi.clearAllMocks()
+  })
+
+  it('other tab updates are reflected in the current instance', () => {
+    const { userTemplates } = usePageTemplates()
+    const remote = [{ id: 'remote', name: 'Remote', schema: VALID, createdAt: 1700000001000 }]
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: 'pb_user_templates',
+      newValue: JSON.stringify(remote),
+    }))
+    expect(userTemplates.value).toEqual(remote)
+  })
+
+  it('saving a template preserves entries written by another tab', () => {
+    localStorage.setItem('pb_user_templates', JSON.stringify([
+      { id: 'remote', name: 'Remote', schema: VALID, createdAt: 1700000001000 },
+    ]))
+    const { saveAsTemplate } = usePageTemplates()
+    expect(saveAsTemplate('Local', [{ id: 'a', type: 'text', props: {} }], {})).toBe(true)
+    const stored = JSON.parse(localStorage.getItem('pb_user_templates') || '[]')
+    expect(stored.map((item: { id: string }) => item.id)).toEqual(expect.arrayContaining(['remote']))
+    expect(stored).toHaveLength(2)
+  })
+})
+
 describe('validateSchemaText', () => {
   it('校验合法 schema 并归一 blocks/settings', () => {
     const result = validateSchemaText(VALID)

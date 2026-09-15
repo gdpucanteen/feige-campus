@@ -28,6 +28,12 @@ public interface OperationManagementService {
      */
     Page<Advertisement> adminPageAdv(int page, int pageSize, Integer schoolId, Integer state);
 
+    /** 管理端按展示位置服务端过滤，保证分页 total 与列表一致。 */
+    default Page<Advertisement> adminPageAdv(int page, int pageSize, Integer schoolId, Integer state,
+                                              String showPosition) {
+        return adminPageAdv(page, pageSize, schoolId, state);
+    }
+
     /**
      * 管理端创建广告
      */
@@ -45,6 +51,12 @@ public interface OperationManagementService {
 
     // 操作记录
     Page<OperationRecord> getOperationRecords(Integer schoolId, int pageNum, int pageSize);
+
+    /** 服务端分页过滤操作人和操作描述，避免管理端仅过滤当前页。 */
+    default Page<OperationRecord> getOperationRecords(Integer schoolId, int pageNum, int pageSize,
+                                                       String operator, String action) {
+        return getOperationRecords(schoolId, pageNum, pageSize);
+    }
 
     // 信息卡
     List<InfoCard> getInfoCards(Integer schoolId, Integer kind);

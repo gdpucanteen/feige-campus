@@ -222,6 +222,20 @@ describe('Users > verification-review.vue 测试', () => {
     w.unmount()
   })
 
+  it('isPending 应兼容字符串状态，避免待审核操作按钮被隐藏', async () => {
+    const mod = await import('./verification-review.vue')
+    const w = mount(mod.default, createGlobalConfig())
+    await flushPromises()
+    const vm = w.vm as unknown as { isPending: (state: unknown) => boolean }
+    expect(vm.isPending(0)).toBe(true)
+    expect(vm.isPending('0')).toBe(true)
+    expect(vm.isPending(1)).toBe(false)
+    expect(vm.isPending(null)).toBe(false)
+    expect(vm.isPending(undefined)).toBe(false)
+    expect(vm.isPending('')).toBe(false)
+    w.unmount()
+  })
+
   it('getSchoolName 应从 Map 中查找学校名称', async () => {
     const mod = await import('./verification-review.vue')
     const w = mount(mod.default, createGlobalConfig())

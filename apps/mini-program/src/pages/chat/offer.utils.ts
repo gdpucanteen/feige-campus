@@ -91,12 +91,15 @@ export function isOfferAccepted(
     senderId?: string
     messageContent?: string
     messageType?: number
+    offerState?: number
     createTime?: string
   }[],
   offerIndex: number,
 ): boolean {
   const offer = messages[offerIndex]
   if (!offer) return false
+  // V45: prefer the persisted state; the notice scan remains for pre-V45 rows.
+  if (offer.offerState === 1) return true
   const payload = parseOfferContent(offer.messageContent)
   if (!payload) return false
   for (let i = offerIndex + 1; i < messages.length; i++) {

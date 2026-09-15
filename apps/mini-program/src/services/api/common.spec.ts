@@ -50,4 +50,9 @@ describe('Common API', () => {
     })
   })
 
+  it('unreadCount returns the unified unread breakdown', async () => {
+    await commonApi.unreadCount()
+    expect(requestMock).toHaveBeenCalledWith({ url: '/v1/common/unread-count' })
+  })
+
 })

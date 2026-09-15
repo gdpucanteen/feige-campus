@@ -11,6 +11,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
+import com.feige.service.domain.operation.service.RemindService;
 
 import java.io.IOException;
 import java.util.HashMap;
@@ -31,6 +32,7 @@ class RemindWebSocketHandlerCoverageTest {
     @Mock private WebSocketPushService webSocketPushService;
     // R10-BUG-5/6: handler 现在依赖会话注册中心
     @Mock private WebSocketSessionRegistry sessionRegistry;
+    @Mock private RemindService remindService;
     @Mock private WebSocketSession session;
     @Mock private SetOperations<String, String> setOps;
 
@@ -48,7 +50,7 @@ class RemindWebSocketHandlerCoverageTest {
     @BeforeEach
     void setUp() {
         MockitoAnnotations.openMocks(this);
-        handler = new RemindWebSocketHandler(redisTemplate, new ObjectMapper(), webSocketPushService, sessionRegistry);
+        handler = new RemindWebSocketHandler(redisTemplate, new ObjectMapper(), webSocketPushService, sessionRegistry, remindService);
         lenient().when(redisTemplate.opsForSet()).thenReturn(setOps);
         when(session.getAttributes()).thenReturn(attrs("u1", System.currentTimeMillis()));
     }
@@ -104,6 +106,7 @@ class RemindWebSocketHandlerCoverageTest {
 
         // markRead 成功
         handler.handleTextMessage(session, new TextMessage("{\"type\":\"markRead\",\"remindId\":\"r1\"}"));
+        verify(remindService).markAsRead("r1", "u1");
         verify(setOps).add("feige:remind:read:u1", "r1");
 
         // markRead remindId 空 → 跳过

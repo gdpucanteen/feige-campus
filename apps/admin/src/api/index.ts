@@ -14,6 +14,7 @@ export type { CommonResult, PageResult } from './core'
 
 // 通用类型（替代 any）
 export type { TableRecord, CrudRow, BlockData, ExamineQuestion, BlockRecord, InfoCard, VipRecord, Activity, AdRecord } from './types'
+export type { AdminFeedback, FeedbackStatus, FeedbackType } from './modules'
 
 // 全部 API 模块
 export {
@@ -62,6 +63,7 @@ export {
   infocardApi,
   advertisementApi,
   vipApi,
+  feedbackApi,
 } from './modules'
 
 // 汇总导出（向后兼容 default import）
@@ -75,7 +77,7 @@ import {
   configApi, bbsConfigApi,
   riderApi, walletApi, courseImportApi, logApi, miniAppApi,
   socialFeatureApi, activityApi, exchangeApi, clockInApi,
-  examineApi, blockApi, infocardApi, advertisementApi, vipApi,
+  examineApi, blockApi, infocardApi, advertisementApi, vipApi, feedbackApi,
 } from './modules'
 
 export const api = {
@@ -124,6 +126,7 @@ export const api = {
   infocard: infocardApi,
   advertisement: advertisementApi,
   vip: vipApi,
+  feedback: feedbackApi,
 }
 
 export default api

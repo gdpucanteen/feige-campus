@@ -108,7 +108,8 @@ public class ContentRecommendationService {
      */
     private String getExperimentGroup(Long userId) {
         if (userId == null) return "A";
-        int hash = Math.abs(userId.hashCode());
+        // Mask the sign bit so Integer.MIN_VALUE cannot remain negative after abs.
+        int hash = userId.hashCode() & Integer.MAX_VALUE;
         return hash % 2 == 0 ? "A" : "B";
     }
 

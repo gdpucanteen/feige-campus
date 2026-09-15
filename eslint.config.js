@@ -33,6 +33,8 @@ export default tseslint.config(
       'test-import.ts',
       'apps/admin/dist/**',
       'apps/mini-program/dist/**',
+      // k6 性能测试脚本运行在 k6 运行时（非 Node/浏览器），使用 __ENV/__VU 等全局变量
+      'scripts/perf/**',
       // vue-tsc emits this runtime config from vite.config.ts; lint the source only.
       'apps/admin/vite.config.js',
     ],

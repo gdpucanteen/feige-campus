@@ -77,8 +77,11 @@ public class PlateController {
             HttpServletRequest request
     ) {
         Plate plate = plateService.getPlateInfo(plateId);
-        // Bug修复: schoolId从JWT校验，防止跨校数据访问
-        if (plate != null && plate.getSchoolId() != null) {
+        if (plate == null) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.NOT_FOUND, "plate not found");
+        }
+        if (plate.getSchoolId() != null) {
             Object jwtSchoolId = request.getAttribute("schoolId");
             Integer currentSchoolId = RequestAttributes.schoolIdInt(jwtSchoolId);
             if (currentSchoolId != null && !plate.getSchoolId().equals(currentSchoolId)) {
@@ -87,11 +90,20 @@ public class PlateController {
             }
         }
         // 收尾修复(r02 BUG-33): 回填当前用户 joined 字段
-        if (plate != null) {
-            String userId = (String) request.getAttribute("userId");
-            plate.setJoined(userId != null && plateService.isJoin(plateId, userId));
-        }
+        String userId = (String) request.getAttribute("userId");
+        plate.setJoined(userId != null && plateService.isJoin(plateId, userId));
         return CommonResult.ok(plate);
+    }
+
+    @Operation(summary = "获取当前用户已加入的板块")
+    @GetMapping("/my-plates")
+    public CommonResult<List<Plate>> getMyPlates(HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null || userId.isBlank()) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.UNAUTHORIZED, "请先登录");
+        }
+        return CommonResult.ok(plateService.getMyPlates(userId));
     }
 
     @Operation(summary = "关注/取消关注板块")

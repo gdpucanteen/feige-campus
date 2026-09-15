@@ -24,7 +24,9 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -82,6 +84,44 @@ public class PlateServiceImpl extends ServiceImpl<PlateMapper, Plate> implements
         // Bug#70修复: 排序方向应为降序(desc)，热门板块排在前面
         wrapper.orderByDesc(Plate::getUpNum);
         return list(wrapper);
+    }
+
+    @Override
+    public List<Plate> getMyPlates(String userId) {
+        if (!StringUtils.hasText(userId)) {
+            return Collections.emptyList();
+        }
+        List<UserPlate> memberships = userPlateMapper.selectList(new LambdaQueryWrapper<UserPlate>()
+                .eq(UserPlate::getUserId, userId)
+                .orderByDesc(UserPlate::getCreateTime));
+        if (memberships == null || memberships.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<String> plateIds = memberships.stream()
+                .map(UserPlate::getPlateId)
+                .filter(StringUtils::hasText)
+                .distinct()
+                .toList();
+        if (plateIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<Plate> activePlates = list(new LambdaQueryWrapper<Plate>()
+                .in(Plate::getPlateId, plateIds)
+                .eq(Plate::getPlateState, 0));
+        if (activePlates == null || activePlates.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        Map<String, Plate> byId = activePlates.stream()
+                .filter(plate -> StringUtils.hasText(plate.getPlateId()))
+                .collect(Collectors.toMap(Plate::getPlateId, plate -> plate,
+                        (first, ignored) -> first, LinkedHashMap::new));
+        return plateIds.stream()
+                .map(byId::get)
+                .filter(java.util.Objects::nonNull)
+                .toList();
     }
 
     @Override

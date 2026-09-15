@@ -128,6 +128,22 @@ export enum VisibleRange {
   FRIENDS_ONLY = 2,
 }
 
+export interface PlateVO {
+  plateId: string
+  schoolId: number | null
+  cateId: number
+  name: string
+  introduction: string | null
+  portraitUrl: string | null
+  backImgUrl: string | null
+  contentNum: number
+  userNum: number
+  upNum: number
+  downNum: number
+  plateState: number
+  joined?: boolean
+}
+
 // ========== 评论相关 ==========
 export interface CommentVO {
   id: string

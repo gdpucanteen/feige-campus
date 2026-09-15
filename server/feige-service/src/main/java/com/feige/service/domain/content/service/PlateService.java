@@ -19,6 +19,11 @@ public interface PlateService extends IService<Plate> {
     List<Plate> getPlateList(int schoolId, int cateId);
 
     /**
+     * 获取指定用户已加入且仍启用的板块（供个人主页使用）。
+     */
+    List<Plate> getMyPlates(String userId);
+
+    /**
      * 获取板块详情
      */
     Plate getPlateInfo(String plateId);

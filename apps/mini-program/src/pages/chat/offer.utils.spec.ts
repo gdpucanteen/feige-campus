@@ -115,6 +115,17 @@ describe('parseOfferAcceptedPrice（"已接受"系统消息金额解析，V4-R2-
 })
 
 describe('isOfferAccepted（出价已接受态纯前端推断，V4-R2-1）', () => {
+  it('V45 server offerState=1 marks an offer accepted without a notice message', () => {
+    const messages = [{
+      id: 'offer-v45',
+      senderId: 'buyer-1',
+      messageType: 2,
+      messageContent: '{"type":"offer","price":12.5,"itemId":"sh001"}',
+      offerState: 1,
+    }]
+    expect(isOfferAccepted(messages, 0)).toBe(true)
+  })
+
   const offer = (price: number, id = 'offer-1') => ({
     id,
     senderId: 'buyer-1',

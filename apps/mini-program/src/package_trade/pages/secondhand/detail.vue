@@ -347,7 +347,7 @@ const previewImg = () => {
 
 /**
  * P0-3: 我想要 — 发送商品卡片消息建立二手会话，跳转聊天页（带商品上下文）
- * want 计数接口（契约 §四.4）未就绪时静默失败，不阻断进入聊天
+ * want 计数请求失败时不阻断进入聊天，但会提示用户计数暂未更新
  */
 const handleWant = async () => {
   if (wanting.value) return
@@ -370,7 +370,7 @@ const handleWant = async () => {
           wantCount: typeof res?.wantCount === 'number' ? res.wantCount : (detail.value.wantCount ?? 0) + 1,
         }
       }
-    } catch { /* 计数失败忽略 */ }
+    } catch { Taro.showToast({ title: t('想要人数暂未更新'), icon: 'none' }) }
     const nick = sellerInfo.value.nickname ? `&nickName=${encodeURIComponent(sellerInfo.value.nickname)}` : ''
     Taro.navigateTo({ url: `/pages/chat/index?userId=${publisherId}${nick}&source=secondhand&itemId=${id.value}` })
   } finally {

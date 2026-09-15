@@ -150,6 +150,19 @@ class ContentServiceImplCoverage2Test extends MybatisPlusTestBase {
     }
 
     @Test
+    void getHomeContents_rewardFiltersAtDatabaseLevel() {
+        Page<Content> page = new Page<>(1, 20);
+        doAnswer(invocation -> {
+            LambdaQueryWrapper<Content> wrapper = invocation.getArgument(1);
+            String sql = wrapper.getSqlSegment();
+            assertTrue(sql.contains("haveReward"), "悬赏流必须在数据库层按 haveReward=1 筛选: " + sql);
+            return page;
+        }).when(service).page(any(Page.class), any(LambdaQueryWrapper.class));
+
+        assertSame(page, service.getHomeContents(1, 20, 1, null, "reward", -1, null));
+    }
+
+    @Test
     void getBlockedUserIds_cacheHitWithMembers() {
         when(redisTemplate.hasKey("feige:block:list:u1")).thenReturn(true);
         when(setOperations.members("feige:block:list:u1")).thenReturn(Set.of("b1", "b2"));

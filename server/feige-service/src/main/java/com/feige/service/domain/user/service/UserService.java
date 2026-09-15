@@ -28,6 +28,13 @@ public interface UserService extends IService<User> {
     LoginResult loginByPhone(String encryptedPhone, String code);
 
     /**
+     * P2-7: 绑定邀请关系 — inviteCode 为邀请人 userId
+     * 幂等：仅当被邀请人 inviter 为空时绑定并给邀请人发奖（+20 分，actionType=9）
+     * 校验：邀请人存在且状态正常、不能邀请自己
+     */
+    void bindInviter(String newUserId, String inviteCode);
+
+    /**
      * 刷新Token
      * P1修复: 返回新的 accessToken + refreshToken（轮换），旧 refreshToken 自动失效
      */

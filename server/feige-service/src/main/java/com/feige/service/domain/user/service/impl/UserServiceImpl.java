@@ -65,6 +65,10 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     private final UserLevelService userLevelService; // P2-11: 用户等级初始化
     private final com.feige.service.config.BusinessMetrics businessMetrics; // P3: 业务指标埋点
 
+    // P2-7: 邀请奖励发放 — 可缺省依赖（单元测试无需注入）
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.domain.social.service.ScoreRecordService scoreRecordService;
+
     // BUG-4修复: 登录记录写入端 — 原全链路无任何 insert，bbs_loginrecord 永远为空，
     // 连续登录奖励(getConsecutiveLoginDays/isFirstLoginToday)永久失效。
     // required=false: 保持可选依赖（避免影响既有构造与测试上下文）
@@ -453,6 +457,51 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         lambdaUpdate().eq(User::getUserId, userId)
                 .setSql("homepageView = COALESCE(homepageView, 0) + 1")
                 .update();
+    }
+
+    @Override
+    public void bindInviter(String newUserId, String inviteCode) {
+        // P2-7: 邀请裂变 — 校验邀请人 + 幂等绑定 + 邀请人奖励(+20分)
+        if (newUserId == null || newUserId.isEmpty() || inviteCode == null || inviteCode.isEmpty()) {
+            return;
+        }
+        if (newUserId.equals(inviteCode)) {
+            log.debug("邀请绑定跳过: 不能邀请自己, userId={}", newUserId);
+            return;
+        }
+        User invitee = getById(newUserId);
+        if (invitee == null) {
+            return;
+        }
+        // 幂等核心：已有邀请人则不重复绑定（老用户误传邀请码也不会刷奖励）
+        if (invitee.getInviter() != null && !invitee.getInviter().isEmpty()) {
+            log.debug("邀请绑定跳过: 已有邀请人, invitee={}, inviter={}", newUserId, invitee.getInviter());
+            return;
+        }
+        User inviter = getById(inviteCode);
+        if (inviter == null || inviter.getUserState() != null && inviter.getUserState() != 0) {
+            log.info("邀请绑定跳过: 邀请人不存在或状态异常, invitee={}, inviteCode={}", newUserId, inviteCode);
+            return;
+        }
+        // 原子条件更新防并发双绑（仅当 inviter 仍为空时写入）
+        boolean updated = update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
+                .eq(User::getUserId, newUserId)
+                .isNull(User::getInviter)
+                .set(User::getInviter, inviter.getUserId())
+                .set(User::getUpdateTime, java.time.LocalDateTime.now()));
+        if (!updated) {
+            log.debug("邀请绑定并发落空: invitee={}", newUserId);
+            return;
+        }
+        // 邀请人奖励 +20 分（actionType=9 规则，relatedId=被邀请人幂等）
+        if (scoreRecordService != null) {
+            try {
+                scoreRecordService.addScore(inviter.getUserId(), 9, newUserId, 20);
+            } catch (Exception e) {
+                log.warn("邀请奖励发放失败: inviter={}, invitee={}, err={}", inviter.getUserId(), newUserId, e.getMessage());
+            }
+        }
+        log.info("邀请绑定成功: inviter={}, invitee={}", inviter.getUserId(), newUserId);
     }
 
     @Override

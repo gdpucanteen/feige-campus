@@ -178,7 +178,7 @@
  * - P1-16: 真瀑布流 — 图片 widthFix 自然高 + onLoad 记录宽高比，双列按累计高度分配
  * - P1-3: 排序/成色/价格区间合并为筛选面板（sort=hot 后端就绪前自动退化为默认排序）
  * - P0-3: 卡片"我想要"快捷入口 — 发送商品卡片 → 跳转二手聊天
- * - 收藏角标/想要数（契约字段，后端就绪前自动隐藏）+ 骨架屏 + EmptyState
+ * - 收藏角标/想要数 + 骨架屏 + EmptyState
  * - UI: 硬编码颜色替换为 app.scss 设计 token
  */
 import { ref, computed } from 'vue'
@@ -406,7 +406,7 @@ const handleWant = async (item: SecondhandItem) => {
     try {
       const res = await secondhandApi.want(item.id)
       item.wantCount = typeof res?.wantCount === 'number' ? res.wantCount : (item.wantCount ?? 0) + 1
-    } catch { /* 计数失败忽略 */ }
+    } catch { Taro.showToast({ title: t('想要人数暂未更新'), icon: 'none' }) }
     Taro.navigateTo({ url: `/pages/chat/index?userId=${item.publisherId}&source=secondhand&itemId=${item.id}` })
   } finally {
     wantingId.value = ''

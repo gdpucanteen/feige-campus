@@ -94,6 +94,10 @@ class MybatisPlusConfigCoverageTest {
                 "bbs_secondhand_favorite(V34 建表, 无 school_id 列) 必须忽略租户拦截");
         assertTrue(handler.ignoreTable("bbs_secondhand_view_history"),
                 "bbs_secondhand_view_history(V34 建表, 无 school_id 列) 必须忽略租户拦截");
+        assertTrue(handler.ignoreTable("bbs_secondhand_want"),
+                "bbs_secondhand_want(V43 建表, 无 school_id 列) 必须忽略租户拦截");
+        assertTrue(handler.ignoreTable("bbs_feedback"),
+                "bbs_feedback 由服务层按用户/学校隔离，必须忽略通用租户条件");
         // C-8-TENANT修复: 无 school 列的 V42 基线表必须忽略租户拦截
         assertTrue(handler.ignoreTable("bbs_second_hand_chat"),
                 "bbs_second_hand_chat(V42 基线, 无 school 列, userId 归属过滤) 必须忽略租户拦截");

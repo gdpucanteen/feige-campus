@@ -7,6 +7,9 @@ import com.feige.service.domain.content.entity.Content;
 import com.feige.service.domain.content.service.BbsConfigService;
 import com.feige.service.domain.operation.service.RemindService;
 import com.feige.service.domain.social.service.WeChatWorkService;
+import com.feige.service.domain.social.service.ChatService;
+import com.feige.service.domain.trade.service.SecondHandChatService;
+import com.feige.web.ws.WebSocketSessionRegistry;
 import com.feige.service.domain.content.service.SearchService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.*;
@@ -39,6 +42,15 @@ class CommonApiControllerTest {
 
     @Mock
     private WeChatWorkService weChatWorkService;
+
+    @Mock
+    private ChatService chatService;
+
+    @Mock
+    private SecondHandChatService secondHandChatService;
+
+    @Mock
+    private WebSocketSessionRegistry webSocketSessionRegistry;
 
     @Mock
     private HttpServletRequest request;
@@ -101,12 +113,18 @@ class CommonApiControllerTest {
     void testGetUnreadCount_success() {
         when(request.getAttribute("userId")).thenReturn("user001");
         when(remindService.getUnreadCount("user001")).thenReturn(3);
+        when(chatService.getUnreadCount("user001")).thenReturn(2L);
+        when(secondHandChatService.getUnreadCount("user001")).thenReturn(1L);
+        when(webSocketSessionRegistry.getUnreadCount("user001")).thenReturn(4L);
 
         CommonResult<Map<String, Long>> result = commonApiController.getUnreadCount(request);
 
         assertEquals(200, result.getCode());
         assertEquals(3L, result.getData().get("remind"));
-        assertEquals(3L, result.getData().get("total"));
+        assertEquals(2L, result.getData().get("chat"));
+        assertEquals(1L, result.getData().get("secondhand"));
+        assertEquals(4L, result.getData().get("offlinePending"));
+        assertEquals(6L, result.getData().get("total"));
     }
 
     @Test

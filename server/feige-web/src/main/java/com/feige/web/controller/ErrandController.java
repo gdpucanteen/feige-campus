@@ -98,7 +98,7 @@ public class ErrandController {
      */
     @Operation(summary = "获取订单详情",
             description = "联系方式(orderContact)仅发布者与已接单骑手可见原文，其他查看者收到脱敏形式(如 138****1234)；"
-                    + "支付凭证号(orderPayNumber)仅发布者与已接单骑手可见，其他查看者恒为空")
+                    + "支付凭证号(orderPayNumber)与骑手资质凭证图(applicantQualification)仅发布者与已接单骑手可见，其他查看者恒为空")
     @GetMapping("/{id}")
     @RateLimit(key = "user", limit = RateLimit.RELAXED_LIMIT, window = RateLimit.RELAXED_WINDOW, name = "errand-detail")
     public CommonResult<ErrandOrder> detail(@PathVariable String id, HttpServletRequest request) {
@@ -115,6 +115,8 @@ public class ErrandController {
      * - 发布者(publisherId)与接单骑手(applicantId)本人可见 orderContact 原文与 orderPayNumber
      * - 其他用户: orderContact 脱敏为 138****1234 形式（保留前3后4，中间****），orderPayNumber 置 null
      * V40: 凭证照片URL仅交易双方可见 — 非双方查看者置空（凭证属履约隐私，且避免外部拼凑 OSS 链接）。
+     * V10-7(P2)修复: applicantQualification（骑手资质凭证图 URL）并入三方视角脱敏 —
+     * 资质图属骑手个人凭证材料，陌生人/爬虫不应可取，非双方查看者置空。
      *
      * @param order    订单实体（原地脱敏）
      * @param viewerId 当前登录用户ID（未登录/null 按陌生人处理）
@@ -131,18 +133,23 @@ public class ErrandController {
             order.setOrderPayNumber(null);
             order.setPickupPhotoUrl(null);
             order.setDeliverPhotoUrl(null);
+            order.setApplicantQualification(null);
         }
     }
 
     /**
      * 联系方式脱敏 — 保留前3位与后4位，中间以****掩码（138****1234）；
-     * 过短内容（≤8位）仅保留首尾各1位；空值原样返回。
+     * 极短内容（≤3位）统一掩为 "**"（V10-8: 首尾式掩码对单/两/三字符串近明文，唯一字符全泄露）；
+     * 过短内容（4~8位）仅保留首尾各1位；空值原样返回。
      */
     static String maskContact(String contact) {
         if (contact == null || contact.isEmpty()) {
             return contact;
         }
         int len = contact.length();
+        if (len <= 3) {
+            return "**";
+        }
         if (len <= 8) {
             return contact.charAt(0) + "****" + contact.charAt(len - 1);
         }

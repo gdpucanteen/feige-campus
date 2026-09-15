@@ -11,7 +11,7 @@ export interface CollectFolderRow {
 export const collectFolderApi = {
   list: () => request<CollectFolderRow[]>({ url: '/v1/collect-folder/list' }),
   create: (name: string) =>
-    request<unknown>({ url: '/v1/collect-folder/create', method: 'POST', params: { name } }),
+    request<CollectFolderRow>({ url: '/v1/collect-folder/create', method: 'POST', params: { name } }),
   rename: (folderId: string, name: string) =>
     request<void>({ url: `/v1/collect-folder/${folderId}/name`, method: 'PUT', params: { name } }),
   delete: (folderId: string) =>

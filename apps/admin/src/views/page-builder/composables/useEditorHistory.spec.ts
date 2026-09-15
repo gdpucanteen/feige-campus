@@ -23,6 +23,7 @@ vi.mock('vue', async (importOriginal) => {
 
 import { useEditorHistory } from './useEditorHistory'
 import type { BlockData } from '@/api'
+import type { PageSettings } from '@feige/page-renderer-schema'
 
 // Mock sessionStorage
 const sessionStorageMock = (() => {
@@ -234,6 +235,24 @@ describe('useEditorHistory', () => {
 
     expect(history.value).toHaveLength(2)
     vi.useRealTimers()
+  })
+
+  it('撤销与重做应同步恢复页面设置', async () => {
+    const blocks = ref<BlockData[]>([createBlock('1', 'initial')])
+    const pageSettings = ref<PageSettings>({ bgColor: '#ffffff', navTitle: '首页' })
+    const { initHistory, pushHistory, undo, redo } = useEditorHistory(blocks, undefined, pageSettings)
+
+    initHistory(blocks.value)
+    pageSettings.value = { bgColor: '#000000', navTitle: '新首页' }
+    pushHistory()
+
+    undo()
+    await nextTick()
+    expect(pageSettings.value).toEqual({ bgColor: '#ffffff', navTitle: '首页' })
+
+    redo()
+    await nextTick()
+    expect(pageSettings.value).toEqual({ bgColor: '#000000', navTitle: '新首页' })
   })
 
   it('卸载时应清除防抖定时器（onUnmounted cleanup）', () => {

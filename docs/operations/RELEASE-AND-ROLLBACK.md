@@ -43,6 +43,10 @@ CI/CD 对应关系：
 
 ---
 
+### CI 外部质量门禁
+
+`.github/workflows/ci.yml` 中 SonarQube 默认不执行，只有仓库变量 `SONAR_ENABLED=true` 时才启用。启用前必须配置 `SONAR_TOKEN`、`SONAR_HOST_URL`（以及项目需要的 `SONAR_ORGANIZATION`）；工作流会先校验凭证，扫描或质量门禁失败会阻断 CI。未启用时 job 显式跳过，不得把跳过状态解释为 Sonar 已通过。Trivy、OWASP Dependency-Check 和 kube-linter 已是强阻断项，发布前应保存其 Linux CI 工件。
+
 ## 3. Compose 蓝绿发布流程
 
 ### 3.1 拓扑与固定参数

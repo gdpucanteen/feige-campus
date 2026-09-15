@@ -52,7 +52,13 @@ const existingCourse = {
 
 const mountPage = async (loadOptions?: Record<string, unknown>) => {
   const mod = await import('./index.vue')
-  const wrapper = mount(mod.default)
+  const wrapper = mount(mod.default, {
+    global: {
+      stubs: {
+        picker: { template: '<div><slot /></div>' },
+      },
+    },
+  })
   if (loadCallback) loadCallback(loadOptions)
   await flushPromises()
   return wrapper
@@ -90,7 +96,12 @@ describe('package_schedule/add 冲突检测（添加模式）', () => {
 
     // modal mock 自动确认 → 强制添加成功
     expect(mockCourseAdd).toHaveBeenCalledTimes(1)
-    expect(mockCourseAdd.mock.calls[0][0]).toMatchObject({ courseName: '大学英语', weekDay: 1, sectionStart: 1, sectionEnd: 2 })
+    expect(mockCourseAdd).toHaveBeenCalledWith(expect.objectContaining({
+      courseName: '大学英语',
+      weekDay: 1,
+      sectionStart: 1,
+      sectionEnd: 2,
+    }))
   })
 
   it('用户取消冲突弹窗则不提交', async () => {

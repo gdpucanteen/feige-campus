@@ -14,6 +14,10 @@ import java.time.LocalDateTime;
 @TableName("bbs_second_hand_chat")
 public class SecondHandChat implements Serializable {
 
+    /** Offer processing state: 0=pending, 1=accepted. Kept separate from read state. */
+    public static final int OFFER_STATE_PENDING = 0;
+    public static final int OFFER_STATE_ACCEPTED = 1;
+
     @TableId(value = "id", type = IdType.ASSIGN_UUID)
     private String id;
 
@@ -40,6 +44,9 @@ public class SecondHandChat implements Serializable {
 
     @TableField("readState")
     private int readState;
+
+    @TableField("offerState")
+    private int offerState;
 
     @TableField(value = "createTime", fill = FieldFill.INSERT)
     private LocalDateTime createTime;

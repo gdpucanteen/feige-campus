@@ -66,6 +66,7 @@ describe('rich-text-editor 覆盖补齐', () => {
     await boldBtn.trigger('click')
     expect(execSpy).toHaveBeenCalledWith('bold', false, undefined)
     expect(w.emitted('update:modelValue')).toBeTruthy()
+    expect(w.emitted('change')).toHaveLength(1)
   })
 
   it('标题按钮应携带 formatBlock 参数', async () => {

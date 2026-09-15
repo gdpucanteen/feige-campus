@@ -16,9 +16,11 @@ import com.feige.service.domain.social.service.WeChatSubscribeService;
 import com.feige.service.domain.trade.entity.Secondhand;
 import com.feige.service.domain.trade.entity.SecondhandFavorite;
 import com.feige.service.domain.trade.entity.SecondhandViewHistory;
+import com.feige.service.domain.trade.entity.SecondhandWant;
 import com.feige.service.domain.trade.mapper.SecondhandFavoriteMapper;
 import com.feige.service.domain.trade.mapper.SecondhandMapper;
 import com.feige.service.domain.trade.mapper.SecondhandViewHistoryMapper;
+import com.feige.service.domain.trade.mapper.SecondhandWantMapper;
 import com.feige.service.domain.trade.service.SecondhandService;
 import com.feige.service.domain.trade.service.impl.SecondhandServiceImpl;
 import com.feige.service.domain.user.entity.User;
@@ -62,6 +64,7 @@ class SecondhandServiceP0EnhancementTest extends MybatisPlusTestBase {
     @Mock SecondhandMapper mapper;
     @Mock SecondhandFavoriteMapper favoriteMapper;
     @Mock SecondhandViewHistoryMapper viewHistoryMapper;
+    @Mock SecondhandWantMapper wantMapper;
     @Mock StringRedisTemplate redis;
     @Mock ValueOperations<String, String> values;
     @Mock WalletService wallet;
@@ -83,6 +86,7 @@ class SecondhandServiceP0EnhancementTest extends MybatisPlusTestBase {
         ReflectionTestUtils.setField(service, "esSearchService", search);
         ReflectionTestUtils.setField(service, "favoriteMapper", favoriteMapper);
         ReflectionTestUtils.setField(service, "viewHistoryMapper", viewHistoryMapper);
+        ReflectionTestUtils.setField(service, "wantMapper", wantMapper);
         ReflectionTestUtils.setField(service, "userService", userService);
         lenient().when(redis.opsForValue()).thenReturn(values);
         lenient().when(mapper.selectPage(any(), any())).thenAnswer(inv -> inv.getArgument(0));
@@ -90,6 +94,30 @@ class SecondhandServiceP0EnhancementTest extends MybatisPlusTestBase {
     }
 
     // ==================== P0-6: 收藏落库 ====================
+
+    @Test
+    void wantItemIsIdempotentAndReturnsLatestCount() {
+        Secondhand item = new Secondhand().setId("i1").setPublisherId("seller").setOrderState(0);
+        when(mapper.selectById("i1")).thenReturn(item);
+        when(wantMapper.selectOne(any())).thenReturn(null, new SecondhandWant().setUserId("buyer").setItemId("i1"));
+        when(wantMapper.insert(any(SecondhandWant.class))).thenReturn(1);
+        when(wantMapper.selectCount(any())).thenReturn(1L);
+
+        assertEquals(1L, service.wantItem("i1", "buyer"));
+        assertEquals(1L, service.wantItem("i1", "buyer"));
+        verify(wantMapper, times(2)).selectOne(any());
+        verify(wantMapper, times(1)).insert(any(SecondhandWant.class));
+        verify(wantMapper, times(2)).selectCount(any());
+    }
+
+    @Test
+    void wantItemRejectsOwnAndUnavailableItems() {
+        when(mapper.selectById("own")).thenReturn(new Secondhand().setId("own").setPublisherId("u1").setOrderState(0));
+        assertThrows(BusinessException.class, () -> service.wantItem("own", "u1"));
+
+        when(mapper.selectById("sold")).thenReturn(new Secondhand().setId("sold").setPublisherId("seller").setOrderState(2));
+        assertThrows(BusinessException.class, () -> service.wantItem("sold", "buyer"));
+    }
 
     @Test
     void toggleFavoriteFallsBackToIdempotentWhenUniqueKeyCollides() {

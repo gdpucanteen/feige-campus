@@ -216,6 +216,25 @@ public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper,
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "接受金额必须与出价金额一致");
         }
         // 4. 商品校验（存在性/发布者）+ 在售 CAS 改价（updatePrice 内部 CAS eq(orderState,0)）
+        // Claim the offer with a database CAS. Repeated or concurrent accepts become no-ops
+        // after the first request, so price updates and notifications happen only once.
+        int claimed = baseMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SecondHandChat>()
+                .eq(SecondHandChat::getId, chatId)
+                .eq(SecondHandChat::getReceiverId, sellerId)
+                .eq(SecondHandChat::getMessageType, OfferMessageCodec.MESSAGE_TYPE_OFFER)
+                .eq(SecondHandChat::getOfferState, SecondHandChat.OFFER_STATE_PENDING)
+                .set(SecondHandChat::getOfferState, SecondHandChat.OFFER_STATE_ACCEPTED)
+                .set(SecondHandChat::getUpdateTime, LocalDateTime.now()));
+        if (claimed == 0) {
+            SecondHandChat current = getById(chatId);
+            if (current != null && current.getOfferState() == SecondHandChat.OFFER_STATE_ACCEPTED) {
+                log.info("Offer already accepted; treating repeated request as idempotent: chatId={}, seller={}", chatId, sellerId);
+                return;
+            }
+            throw new BusinessException(ErrorCode.CONCURRENT_UPDATE_FAILED,
+                    "Offer state changed concurrently; please refresh and retry");
+        }
+
         com.feige.service.domain.trade.entity.Secondhand item = secondhandService.getById(itemId);
         if (item == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "商品不存在");

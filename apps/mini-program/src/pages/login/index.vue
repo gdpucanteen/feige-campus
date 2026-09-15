@@ -38,6 +38,13 @@
             <text>{{ countdown > 0 ? `${countdown}s` : t('发送验证码') }}</text>
           </view>
         </view>
+        <!-- P2-7: 邀请码（选填） -->
+        <input
+          v-model="inviteCode"
+          class="login-page__input"
+          :placeholder="t('邀请码（选填）')"
+          :maxlength="40"
+        />
         <button
           class="login-page__btn login-page__btn--primary"
           :loading="loading"
@@ -106,6 +113,9 @@ const isMiniProgram = env === Taro.ENV_TYPE.WEAPP
 /** H5 手机登录表单状态 */
 const phoneNumber = ref('')
 const smsCode = ref('')
+// P2-7: 邀请码（分享链路参数自动填充，H5 也可手动输入）
+const router = Taro.useRouter()
+const inviteCode = ref(String(router.params?.inviteCode || ''))
 const countdown = ref(0)
 let countdownTimer: ReturnType<typeof setInterval> | null = null
 
@@ -129,7 +139,9 @@ const handleWxLogin = async () => {
   loading.value = true
   try {
     const { code } = await Taro.login()
-    const result = await authApi.wxLogin(code) as WxLoginResult
+    // P2-7: 分享链路携带的邀请码
+    const inviteCode = (router?.params?.inviteCode as string) || ''
+    const result = await authApi.wxLogin(code, undefined, inviteCode || undefined) as WxLoginResult
     auth.login({
       user: { id: result.userId, nickname: result.nickname || t('校园用户'), avatarUrl: result.avatarUrl, gender: 0, score: 0 },
       accessToken: result.accessToken, refreshToken: result.refreshToken,
@@ -178,7 +190,7 @@ const handlePhoneLogin = async () => {
   try {
     const publicKey = await authApi.getPublicKey() as string
     const encryptedPhone = await rsaEncrypt(phoneNumber.value, publicKey)
-    const result = await authApi.phoneLogin(encryptedPhone, smsCode.value) as WxLoginResult
+    const result = await authApi.phoneLogin(encryptedPhone, smsCode.value, inviteCode.value || undefined) as WxLoginResult
     auth.login({
       user: { id: result.userId, nickname: result.nickname || t('校园用户'), avatarUrl: result.avatarUrl, gender: 0, score: 0 },
       accessToken: result.accessToken, refreshToken: result.refreshToken,

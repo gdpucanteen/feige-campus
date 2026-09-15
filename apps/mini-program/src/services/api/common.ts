@@ -2,6 +2,10 @@
 import { request, type PageResult } from './core'
 
 export const commonApi = {
+  unreadCount: () =>
+    request<{ remind: number; chat: number; secondhand: number; offlinePending: number; total: number }>({
+      url: '/v1/common/unread-count',
+    }),
   hotContents: (schoolId?: number, limit?: number) =>
     request<unknown[]>({ url: '/v1/common/hot', params: { schoolId, limit } }),
   getConfig: (schoolId: number, configType: string) =>

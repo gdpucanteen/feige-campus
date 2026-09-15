@@ -150,14 +150,16 @@ public class OssController {
     private byte[] readFileHeader(MultipartFile file) throws IOException {
         byte[] header = new byte[12];
         try (InputStream is = file.getInputStream()) {
-            int read = is.read(header);
-            if (read < 12) {
-                byte[] trimmed = new byte[read];
-                System.arraycopy(header, 0, trimmed, 0, read);
-                return trimmed;
+            // InputStream.read(byte[]) may return fewer bytes than requested even when more data is available.
+            // Accumulate partial reads so valid multipart streams are not rejected by a short first read.
+            int total = 0;
+            while (total < header.length) {
+                int read = is.read(header, total, header.length - total);
+                if (read <= 0) break;
+                total += read;
             }
+            return total == header.length ? header : java.util.Arrays.copyOf(header, total);
         }
-        return header;
     }
 
     /**

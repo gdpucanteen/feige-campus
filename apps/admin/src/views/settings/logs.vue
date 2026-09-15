@@ -136,17 +136,8 @@ const total = ref(0)
 const filterUserId = ref('')
 const filterAction = ref('')
 
-// A18修复: 客户端过滤（后端暂不支持服务端筛选）
-const filteredData = computed(() => {
-  return tableData.value.filter(item => {
-    if (filterUserId.value && item.userId && !String(item.userId).includes(filterUserId.value)) return false
-    if (filterAction.value) {
-      const action = String(item.action || item.operationType || '').toLowerCase()
-      if (!action.includes(filterAction.value.toLowerCase())) return false
-    }
-    return true
-  })
-})
+// FEAT-16: 筛选条件交给后端分页查询，避免只过滤当前页导致漏审计记录。
+const filteredData = computed(() => tableData.value)
 
 // P1修复: 筛选/页大小变化时重置到第一页
 const handleFilter = () => { page.value = 1; loadData() }
@@ -154,7 +145,12 @@ const handleFilter = () => { page.value = 1; loadData() }
 const loadData = async () => {
   loading.value = true
   try {
-    const res = await logApi.list({ page: page.value, pageSize: pageSize.value })
+    const res = await logApi.list({
+      page: page.value,
+      pageSize: pageSize.value,
+      userId: filterUserId.value.trim() || undefined,
+      action: filterAction.value || undefined,
+    })
     // BUG-3修复: 后端返回 MyBatis-Plus Page 对象（{records,total}），已被 logApi 解包为 {list,total}；
     // 此处兼容数组（旧调用方/mock）与 Page 对象两种形态，total 取服务端总数而非本页条数
     const pageData = res as unknown as { records?: TableRecord[]; list?: TableRecord[]; total?: number } | TableRecord[] | null

@@ -99,6 +99,11 @@ public class AuthController {
     @RateLimit(key = "ip", limit = 10, window = 60, name = "wx-login")
     public CommonResult<LoginResponse> wxLogin(@Valid @RequestBody WxLoginRequest req) {
         UserService.LoginResult result = userService.loginByWechat(req.getCode(), req.getSchoolAppId());
+        // P2-7: 邀请绑定 — 失败不影响登录主流程
+        if (req.getInviteCode() != null && !req.getInviteCode().isBlank()) {
+            try { userService.bindInviter(result.userId(), req.getInviteCode().trim()); }
+            catch (Exception e) { log.warn("邀请绑定失败: invitee={}, err={}", result.userId(), e.getMessage()); }
+        }
         return CommonResult.ok(LoginResponse.from(result));
     }
 
@@ -121,6 +126,11 @@ public class AuthController {
     @RateLimit(key = "ip", limit = 10, window = 60, name = "phone-login")
     public CommonResult<LoginResponse> phoneLogin(@Valid @RequestBody PhoneLoginRequest req) {
         UserService.LoginResult result = userService.loginByPhone(req.getEncryptedPhone(), req.getCode());
+        // P2-7: 邀请绑定 — 失败不影响登录主流程
+        if (req.getInviteCode() != null && !req.getInviteCode().isBlank()) {
+            try { userService.bindInviter(result.userId(), req.getInviteCode().trim()); }
+            catch (Exception e) { log.warn("邀请绑定失败: invitee={}, err={}", result.userId(), e.getMessage()); }
+        }
         return CommonResult.ok(LoginResponse.from(result));
     }
 
@@ -467,12 +477,16 @@ public class AuthController {
     public static class WxLoginRequest {
         @NotBlank private String code;
         private String schoolAppId;
+        /** P2-7: 邀请码（选填，= 邀请人 userId），仅新用户首次绑定时生效 */
+        private String inviteCode;
     }
 
     @Data
     public static class PhoneLoginRequest {
         @NotBlank private String encryptedPhone;
         @NotBlank private String code;
+        /** P2-7: 邀请码（选填） */
+        private String inviteCode;
     }
 
     @Data

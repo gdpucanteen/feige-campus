@@ -71,6 +71,10 @@ public class Comment implements Serializable {
     @TableField("commentState")
     private int commentState;
 
+    /** 当前查看者是否已点赞，仅用于接口响应，不落库。 */
+    @TableField(exist = false)
+    private Boolean liked;
+
     @TableField(value = "createTime", fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 

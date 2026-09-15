@@ -5,6 +5,7 @@
       size="small"
       :placeholder="t('输入 emoji 或文字')"
       style="flex: 1"
+      @change="emit('change')"
     >
       <template #prepend>
         <span style="font-size: 18px">{{ iconValue || '?' }}</span>
@@ -42,7 +43,10 @@ import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const { modelValue } = defineProps<{ modelValue: string }>()
-const emit = defineEmits(['update:modelValue'])
+const emit = defineEmits<{
+  'update:modelValue': [value: string]
+  change: []
+}>()
 
 const iconValue = computed({
   get: () => modelValue,
@@ -51,6 +55,7 @@ const iconValue = computed({
 
 const select = (emoji: string) => {
   emit('update:modelValue', emoji)
+  emit('change')
 }
 
 const emojiList = [

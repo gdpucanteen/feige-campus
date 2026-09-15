@@ -462,6 +462,24 @@ class ContentControllerTest {
     }
 
     @Test
+    @DisplayName("获取首页帖子-空结果也写入短期负缓存")
+    void testGetHomeContents_emptyResultWritesNegativeCache() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        when(valueOps.get(anyString())).thenReturn(null);
+        Page<Content> page = new Page<>(1, 10);
+        page.setRecords(List.of());
+        page.setTotal(0);
+        when(contentService.getHomeContents(1, 10, 1, "", "hot", -1, null)).thenReturn(page);
+
+        CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "hot", -1, null, null, request);
+
+        assertEquals(200, result.getCode());
+        verify(valueOps).set(eq("content:home:hot:1:10"), contains("\"total\":0"), any());
+    }
+
+    @Test
     @DisplayName("获取热门话题-缓存命中应返回缓存数据")
     void testGetHotTopics_cacheHit() {
         HttpServletRequest request = mock(HttpServletRequest.class);
@@ -850,8 +868,8 @@ class ContentControllerTest {
     }
 
     @Test
-    @DisplayName("获取首页帖子-空结果列表不写入缓存")
-    void testGetHomeContents_emptyResult_skipCacheWrite() {
+    @DisplayName("获取首页帖子-空结果写入短期负缓存")
+    void testGetHomeContents_emptyResult_writesNegativeCache() {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getAttribute("schoolId")).thenReturn(1);
         when(redisTemplate.opsForValue()).thenReturn(valueOps);
@@ -862,7 +880,7 @@ class ContentControllerTest {
         when(contentService.getHomeContents(1, 10, 1, "", "hot", -1, null)).thenReturn(page);
         CommonResult<PageResult<Content>> result = controller.getHomeContents(1, 10, "", "hot", -1, null, null, request);
         assertEquals(200, result.getCode());
-        verify(valueOps, never()).set(anyString(), anyString(), any());
+        verify(valueOps).set(eq("content:home:hot:1:10"), contains("\"total\":0"), any());
     }
 
     @Test

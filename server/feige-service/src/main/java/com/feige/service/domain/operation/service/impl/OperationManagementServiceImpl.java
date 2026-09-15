@@ -56,6 +56,12 @@ public class OperationManagementServiceImpl implements OperationManagementServic
 
     @Override
     public Page<OperationRecord> getOperationRecords(Integer schoolId, int pageNum, int pageSize) {
+        return getOperationRecords(schoolId, pageNum, pageSize, null, null);
+    }
+
+    @Override
+    public Page<OperationRecord> getOperationRecords(Integer schoolId, int pageNum, int pageSize,
+                                                      String operator, String action) {
         // R07-BUG-8修复: 分页参数夹紧（Service 层兜底，不依赖 Controller）
         pageNum = Math.max(pageNum, 1);
         pageSize = clampPageSize(pageSize);
@@ -63,6 +69,14 @@ public class OperationManagementServiceImpl implements OperationManagementServic
         LambdaQueryWrapper<OperationRecord> wrapper = new LambdaQueryWrapper<OperationRecord>()
                 .eq(OperationRecord::getSchoolId, schoolId)
                 .orderByDesc(OperationRecord::getOperateTime);
+        if (StringUtils.hasText(operator)) {
+            wrapper.eq(OperationRecord::getOperator, operator.trim());
+        }
+        if (StringUtils.hasText(action)) {
+            String keyword = action.trim();
+            wrapper.and(w -> w.like(OperationRecord::getChangeInfo, keyword)
+                    .or().like(OperationRecord::getNote, keyword));
+        }
         return operationRecordMapper.selectPage(page, wrapper);
     }
 
@@ -77,6 +91,12 @@ public class OperationManagementServiceImpl implements OperationManagementServic
 
     @Override
     public Page<Advertisement> adminPageAdv(int page, int pageSize, Integer schoolId, Integer state) {
+        return adminPageAdv(page, pageSize, schoolId, state, null);
+    }
+
+    @Override
+    public Page<Advertisement> adminPageAdv(int page, int pageSize, Integer schoolId, Integer state,
+                                            String showPosition) {
         // R07-BUG-8修复: 管理端分页同样夹紧，防超大 pageSize
         page = Math.max(page, 1);
         pageSize = clampPageSize(pageSize);
@@ -87,6 +107,9 @@ public class OperationManagementServiceImpl implements OperationManagementServic
         }
         if (state != null) {
             wrapper.eq(Advertisement::getAdvState, state);
+        }
+        if (StringUtils.hasText(showPosition)) {
+            wrapper.like(Advertisement::getShowPosition, showPosition.trim());
         }
         wrapper.orderByDesc(Advertisement::getCreateTime);
         return advertisementMapper.selectPage(p, wrapper);

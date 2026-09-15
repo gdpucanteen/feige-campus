@@ -1,6 +1,8 @@
 package com.feige.service;
 
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.feige.service.domain.operation.entity.Advertisement;
 import com.feige.service.domain.operation.mapper.AdvertisementMapper;
 import com.feige.service.domain.operation.mapper.OperationRecordMapper;
@@ -81,6 +83,24 @@ class OperationManagementServiceImplCoverage2Test extends MybatisPlusTestBase {
         // WHERE id = A1
         assertTrue(wrapper.getSqlSegment().contains("id ="), "必须带 id 等值条件: " + wrapper.getSqlSegment());
         assertTrue(wrapper.getParamNameValuePairs().containsValue("A1"), "id 条件值必须为 A1");
+    }
+
+    @Test
+    void adminPageAdv_filtersShowPositionBeforePagination() {
+        when(advertisementMapper.selectPage(any(Page.class), any(LambdaQueryWrapper.class)))
+                .thenReturn(new Page<>(1, 20));
+
+        service.adminPageAdv(1, 20, 1, 1, "home");
+
+        ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.Wrapper<Advertisement>> captor =
+                ArgumentCaptor.forClass((Class) com.baomidou.mybatisplus.core.conditions.Wrapper.class);
+        verify(advertisementMapper).selectPage(any(Page.class), captor.capture());
+        LambdaQueryWrapper<Advertisement> wrapper = (LambdaQueryWrapper<Advertisement>) captor.getValue();
+        assertTrue(wrapper.getSqlSegment().contains("show_position"),
+                "展示位置必须在数据库层过滤: " + wrapper.getSqlSegment());
+        assertTrue(wrapper.getParamNameValuePairs().values().stream()
+                        .anyMatch(value -> String.valueOf(value).contains("home")),
+                "展示位置参数必须包含 home: " + wrapper.getParamNameValuePairs());
     }
 
     @Test

@@ -12,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.util.StringUtils;
 
 /**
  * 管理后台 - 广告管理
@@ -30,14 +31,24 @@ public class AdminAdvertisementController {
 
     private final OperationManagementService operationManagementService;
 
+    /** 保留旧的 Java 调用签名，供内部调用方与既有测试使用。 */
+    public CommonResult<PageResult<Advertisement>> list(int page, int pageSize,
+                                                         Integer schoolId, Integer state) {
+        Page<Advertisement> p = operationManagementService.adminPageAdv(page, pageSize, schoolId, state);
+        return CommonResult.ok(PageResult.from(p));
+    }
+
     @Operation(summary = "广告列表(管理)")
     @GetMapping("/list")
     public CommonResult<PageResult<Advertisement>> list(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
             @RequestParam(required = false) Integer schoolId,
-            @RequestParam(required = false) Integer state) {
-        Page<Advertisement> p = operationManagementService.adminPageAdv(page, pageSize, schoolId, state);
+            @RequestParam(required = false) Integer state,
+            @RequestParam(required = false) String showPosition) {
+        Page<Advertisement> p = StringUtils.hasText(showPosition)
+                ? operationManagementService.adminPageAdv(page, pageSize, schoolId, state, showPosition)
+                : operationManagementService.adminPageAdv(page, pageSize, schoolId, state);
         return CommonResult.ok(PageResult.from(p));
     }
 

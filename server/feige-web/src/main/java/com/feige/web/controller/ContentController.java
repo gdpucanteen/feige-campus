@@ -139,7 +139,13 @@ public class ContentController {
         // 无法走任何索引），此前仅 hot 有缓存、recommend（首页默认 tab）无任何缓存；
         // 现按 (requestType, schoolId, pageSize) 分桶缓存。匿名 recommend 的 RAND(seed=42)
         // 本就与用户无关，登录用户（userId != null）不缓存以保留按用户打散的语义。
-        boolean homeCacheable = page == 1 && userId == null
+        // V10-1(P1)修复: 缓存键 homeCacheKey 只含 (requestType, schoolId, pageSize) 三个维度，
+        // 而 plateId/contentType 也是服务端过滤参数——若带维度请求同样读写该键，公共端点可用
+        // `?contentType=2` / `?plateId=x` 把"过滤子集"结果写进默认首页的键，投毒全校匿名首页 60s。
+        // 处置（收敛键空间而非扩键）: 仅"默认首页形态"（不带 plateId 且 contentType=-1）读写缓存，
+        // 带任一维度的请求一律直查 DB，杜绝投毒面且键数量不随维度膨胀。
+        boolean defaultHomeShape = (plateId == null || plateId.isEmpty()) && contentType == -1;
+        boolean homeCacheable = defaultHomeShape && page == 1 && userId == null
                 && ("hot".equals(requestType) || "recommend".equals(requestType));
         if (homeCacheable) {
             String cacheKey = homeCacheKey(requestType, schoolId, pageSize);
@@ -148,8 +154,8 @@ public class ContentController {
                 if (cached != null && !cached.equals("1")) {
                     log.debug("命中首页列表缓存: {}", cacheKey);
                     // SEC-M04修复: 直接返回缓存的数据，不再查 DB
-                    PageResult<Content> cachedResult = com.fasterxml.jackson.databind.json.JsonMapper
-                            .builder().build().readValue(cached, new com.fasterxml.jackson.core.type.TypeReference<PageResult<Content>>() {});
+                    PageResult<Content> cachedResult = CACHE_MAPPER
+                            .readValue(cached, new com.fasterxml.jackson.core.type.TypeReference<PageResult<Content>>() {});
                     return CommonResult.ok(cachedResult);
                 }
             } catch (Exception e) {
@@ -160,13 +166,13 @@ public class ContentController {
         var p = contentService.getHomeContents(page, pageSize, schoolId, plateId, requestType, contentType, userId);
         PageResult<Content> result = PageResult.from(p);
 
-        // 写入缓存 — 空结果使用短 TTL 作为负缓存，避免冷学校/冷板块被反复打穿主库。
+        // 写入缓存 — 空结果（仅默认形态才会走到这里）写 30s 短 TTL 负缓存，避免无帖新校的匿名首页
+        // 每次都打穿主库全表表达式排序（V10-8 空值穿透小尾巴）。
         if (homeCacheable && result.getList() != null) {
             try {
                 String cacheKey = homeCacheKey(requestType, schoolId, pageSize);
-                String json = com.fasterxml.jackson.databind.json.JsonMapper.builder().build()
-                        .writeValueAsString(result);
-                Duration ttl = result.getList().isEmpty() ? Duration.ofSeconds(15) : Duration.ofSeconds(60);
+                String json = CACHE_MAPPER.writeValueAsString(result);
+                Duration ttl = result.getList().isEmpty() ? Duration.ofSeconds(30) : Duration.ofSeconds(60);
                 redisTemplate.opsForValue().set(cacheKey, json, ttl);
             } catch (Exception e) {
                 log.warn("写入首页缓存失败: {}", e.getMessage());
@@ -180,6 +186,17 @@ public class ContentController {
     private String homeCacheKey(String requestType, int schoolId, int pageSize) {
         return "content:home:" + requestType + ":" + schoolId + ":" + pageSize;
     }
+
+    /**
+     * V10-1 伴随修复: 缓存序列化复用同一 ObjectMapper 并注册 classpath 模块（jsr310 等）。
+     * 此前读写各自 new JsonMapper.builder().build()（无 JavaTimeModule），而 Content 的
+     * createTime/updateTime 是 LocalDateTime——真实 DB 行序列化必抛 InvalidDefinitionException
+     * 且被 catch 吞掉，60s 缓存实际从未写入成功。静态单例避免每请求重建 mapper。
+     */
+    private static final com.fasterxml.jackson.databind.ObjectMapper CACHE_MAPPER =
+            new com.fasterxml.jackson.databind.ObjectMapper()
+                    .findAndRegisterModules()
+                    .disable(com.fasterxml.jackson.databind.SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
     @Operation(summary = "获取帖子详情")
     @GetMapping("/{contentId}")

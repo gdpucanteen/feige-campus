@@ -104,6 +104,16 @@ class SecondhandControllerP0EndpointsTest {
     }
 
     @Test
+    void wantEndpointRequiresLoginAndReturnsLatestCount() {
+        when(request.getAttribute("userId")).thenReturn(null);
+        assertThrows(BusinessException.class, () -> controller.want("i1", request));
+
+        when(request.getAttribute("userId")).thenReturn("buyer");
+        when(service.wantItem("i1", "buyer")).thenReturn(3L);
+        assertEquals(3L, controller.want("i1", request).getData().get("wantCount"));
+    }
+
+    @Test
     void detailAlsoRecordsViewHistory() {
         Secondhand item = new Secondhand().setId("i1").setPublisherId("seller");
         when(request.getAttribute("userId")).thenReturn("viewer");

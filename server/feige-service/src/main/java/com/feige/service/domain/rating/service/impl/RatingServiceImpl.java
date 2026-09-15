@@ -19,10 +19,14 @@ import com.feige.service.domain.social.service.UserRatingService;
 import com.feige.service.domain.rating.service.RatingService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +43,16 @@ public class RatingServiceImpl extends ServiceImpl<RatingCategoryMapper, RatingC
     private final RatingObjectMapper ratingObjectMapper;
     private final UserRatingService userRatingService;
     private final RatingLikeMapper ratingLikeMapper;
+    /** A-4修复(dim-consistency): 点赞/点踩并发防重守卫依赖（无 DDL 唯一索引下的代码级缓解） */
+    private final StringRedisTemplate stringRedisTemplate;
+
+    /**
+     * A-4修复: 守卫键前缀与 TTL。键含 userId，一人一评价一条（赞/踩共用，同 selectOne 口径）；
+     * TTL 30 天对齐项目防重键口径（comment:like / vote 防重同款）。提交后键保留仅覆盖并发窗口，
+     * 长期防重仍以 bbs_ratinglike 行 + existing 查询为准。
+     */
+    private static final String RATING_LIKE_GUARD_PREFIX = "rating:like:";
+    private static final Duration RATING_LIKE_GUARD_TTL = Duration.ofDays(30);
 
     // ========== 分类管理 ==========
 
@@ -253,7 +267,18 @@ if (updated > 0) {
             return;
         }
 
+        // A-4修复(dim-consistency): 并发守卫 — bbs_ratinglike 无 (rating_id,user_id) 唯一索引，
+        // 下方 DuplicateKeyException 兜底是死代码（永不触发）。SETNX 失败说明同用户同评价的
+        // 写请求已在途（DB 行即将落库），当前请求判定为并发重复点赞直接拒绝，
+        // 防双行插入 + like_count 双计（双行还会使后续 selectOne 抛 TooManyResultsException，
+        // 该评价的赞/踩接口永久 500）。
+        if (!tryAcquireRatingLikeGuard(ratingId, userId)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已点赞过");
+        }
+
         // 记录点赞关系 — 修复并发竞态: 捕获唯一约束冲突
+        // 注意: D-1 唯一索引落地前本 catch 实际不会触发（死代码兜底），并发防重由上方 Redis
+        // SETNX 守卫缓解；根治需 DDL（已登记 KNOWN-ISSUES，落地后本 catch 自动生效）
         RatingLike like = new RatingLike();
         like.setId(IdUtils.generateOrderedId());
         like.setRatingId(ratingId);
@@ -306,7 +331,13 @@ if (updated > 0) {
             return;
         }
 
-        // 记录点踩关系 — 修复并发竞态: 捕获唯一约束冲突
+        // A-4修复(dim-consistency): 并发守卫 — 同 likeRating，与点赞共用同一守卫键
+        //（一人一评价仅允许一条记录，赞/踩互斥与 selectOne 口径一致）
+        if (!tryAcquireRatingLikeGuard(ratingId, userId)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已点踩过");
+        }
+
+        // 记录点踩关系 — 修复并发竞态: 捕获唯一约束冲突（唯一索引落地前为死代码兜底，同 likeRating）
         RatingLike dislike = new RatingLike();
         dislike.setId(IdUtils.generateOrderedId());
         dislike.setRatingId(ratingId);
@@ -348,6 +379,59 @@ if (updated > 0) {
         }
         wrapper.orderByDesc(RatingObject::getRatingCount);
         return ratingObjectMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+    }
+
+    /**
+     * A-4修复(dim-consistency): 评分点赞/点踩并发守卫（无 DDL 唯一索引下的代码级缓解）。
+     * bbs_ratinglike 仅普通索引（V42:432-448），likeRating/dislikeRating 的 DuplicateKeyException
+     * 兜底是死代码；并发双击会插入两行 + like_count 双计，且后续 selectOne(ratingId,userId)
+     * 命中多行抛 TooManyResultsException 使该评价的赞/踩接口永久 500。
+     * 以 Redis SETNX（key=rating:like:{ratingId}:{userId}，TTL 30 天对齐项目防重键口径）互斥：
+     * 守卫失败判定为并发重复直接拒绝；守卫成功但事务回滚时在 afterCompletion 释放键允许重试，
+     * 提交后保留键（DB 行已落库，existing 查询接管长期防重）。Redis 异常时降级放行保持原行为
+     * （可用性优先，与 acquireCreateLock 同款权衡）。根治需 UNIQUE(rating_id,user_id) DDL，
+     * 已登记 KNOWN-ISSUES-AND-OPS.md（dim-consistency D-1）。
+     *
+     * @return true=获守卫成功（或 Redis 不可用降级放行）；false=并发重复，调用方直接拒绝
+     */
+    private boolean tryAcquireRatingLikeGuard(Long ratingId, String userId) {
+        String guardKey = RATING_LIKE_GUARD_PREFIX + ratingId + ":" + userId;
+        try {
+            Boolean absent = stringRedisTemplate.opsForValue().setIfAbsent(guardKey, "1", RATING_LIKE_GUARD_TTL);
+            if (Boolean.FALSE.equals(absent)) {
+                // 他请求持守卫在途：判定并发重复。不触碰他人守卫键（误删会给第三个请求开重复窗口）
+                return false;
+            }
+            registerGuardReleaseOnRollback(guardKey);
+            return true;
+        } catch (Exception redisEx) {
+            log.warn("评分点赞并发守卫获取异常(Redis不可用?), 降级放行保持原行为: key={}, err={}",
+                    guardKey, redisEx.getMessage());
+            return true;
+        }
+    }
+
+    /**
+     * 守卫获取成功后注册事务回滚释放：仅 STATUS_ROLLED_BACK 时删键（提交后键保留，
+     * DB 行接管防重；误删会在 commit 与删键间隙给并发请求留重复窗口）。
+     * 无事务上下文（单测等）不注册，30 天 TTL 兜底。
+     */
+    private void registerGuardReleaseOnRollback(String guardKey) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) {
+                    try {
+                        stringRedisTemplate.delete(guardKey);
+                    } catch (Exception e) {
+                        log.warn("评分点赞守卫回滚释放失败(30天TTL兜底): key={}", guardKey);
+                    }
+                }
+            }
+        });
     }
 
     private void enforceSchoolAccess(Integer objectSchoolId) {

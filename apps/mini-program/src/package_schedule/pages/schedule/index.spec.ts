@@ -12,7 +12,10 @@ const mockTaro = {
   stopPullDownRefresh: vi.fn(),
   getStorageSync: vi.fn<(_key?: unknown) => string>(() => ''),
   navigateTo: vi.fn(),
-  showActionSheet: vi.fn(),
+  showActionSheet: vi.fn((opts: { success?: (res: { tapIndex: number }) => void }) => {
+    // Default to cancellation so an unconfigured action sheet cannot mutate state.
+    opts?.success?.({ tapIndex: -1 })
+  }),
   showModal: vi.fn(),
 }
 const hooks: { show: Array<() => void>; pull: Array<() => void> } = { show: [], pull: [] }

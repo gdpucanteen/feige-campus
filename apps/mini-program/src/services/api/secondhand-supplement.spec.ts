@@ -1,7 +1,7 @@
 /**
  * Secondhand API 补充测试
  * 覆盖: confirm, purchased, requestRefund, approveRefund, rejectRefund, toggleFavorite,
- *       checkFavorite, favorites, submitReview, getReviews, hasReviewed, getSellerCredit,
+ *       want, checkFavorite, favorites, submitReview, getReviews, hasReviewed, getSellerCredit,
  *       reportItem, toggleBlock, checkBlocked, resell, search, getFishtanks, getFishtankItems,
  *       createDelivery, getPickupPoints, setPickupPoint, getPriceSuggestion, bump, recommend,
  *       income, spending, sendOffer, acceptOffer, sendItemCard
@@ -70,6 +70,14 @@ describe('Secondhand API 补充测试', () => {
       await secondhandApi.toggleFavorite('sh001')
       expect(requestMock).toHaveBeenCalledWith({
         url: '/v1/secondhand/sh001/favorite',
+        method: 'POST',
+      })
+    })
+
+    it('want 应发起幂等的 POST 想要请求', async () => {
+      await secondhandApi.want('sh001')
+      expect(requestMock).toHaveBeenCalledWith({
+        url: '/v1/secondhand/sh001/want',
         method: 'POST',
       })
     })

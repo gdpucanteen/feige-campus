@@ -128,6 +128,11 @@ export async function loadLocaleModule(locale, moduleName) {
     }
     catch (err) {
         console.warn(`[i18n] 加载模块失败: ${locale}/${moduleName}`, err);
+        // A business chunk may 404 after a deployment or fail on a weak network.
+        // Load the stable Chinese bundle so the UI never falls back to raw message keys.
+        if (locale !== 'zh-CN') {
+            await loadLocaleModule('zh-CN', moduleName);
+        }
     }
 }
 /**

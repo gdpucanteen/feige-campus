@@ -188,6 +188,12 @@ public interface SecondhandService extends IService<Secondhand> {
      */
     long countItemFavorites(String itemId);
 
+    /**
+     * 记录用户对商品的购买意向（幂等），并返回最新想要人数。
+     * 重复请求不会重复计数；本人商品和非在售商品由服务端拒绝。
+     */
+    long wantItem(String itemId, String userId);
+
     // ==================== P2: 评价体系 ====================
 
     /**

@@ -4,7 +4,10 @@ import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const { modelValue } = defineProps<{ modelValue: string }>()
-const emit = defineEmits(['update:modelValue'])
+const emit = defineEmits<{
+  'update:modelValue': [value: string]
+  change: []
+}>()
 
 const linkValue = computed({
   get: () => modelValue,
@@ -81,6 +84,7 @@ const linkGroups = [
 const onPresetChange = (val: string) => {
   linkValue.value = val
   selectedPreset.value = ''
+  emit('change')
 }
 </script>
 
@@ -91,6 +95,7 @@ const onPresetChange = (val: string) => {
       size="small"
       :placeholder="t('选择或输入页面路径')"
       style="flex: 1"
+      @change="emit('change')"
     />
     <el-select
       v-model="selectedPreset"

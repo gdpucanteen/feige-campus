@@ -270,12 +270,17 @@ public class WalletServiceImpl implements WalletService {
                                              String dailyKey, long amountFen, Exception cause) {
         log.error("微信转账失败，事务提交后独立回补余额: riderId={}, amount={}, outDetailNo={}, err={}",
                 rider == null ? null : rider.getId(), amount, outDetailNo, cause.getMessage(), cause);
+        if (rider == null || rider.getId() == null) {
+            log.error("Transfer compensation skipped: missing rider id, outDetailNo={}", outDetailNo);
+            return;
+        }
+        String riderId = rider.getId();
         try {
             Object proxy = org.springframework.aop.framework.AopContext.currentProxy();
-            ((WalletServiceImpl) proxy).rollbackWithdraw(rider.getId(), outDetailNo, amount, dailyKey, amountFen);
+            ((WalletServiceImpl) proxy).rollbackWithdraw(riderId, outDetailNo, amount, dailyKey, amountFen);
         } catch (IllegalStateException noProxy) {
             // 无 AOP 上下文（如单元测试直接 new）: 退化为本地直接回补
-            rollbackWithdraw(rider.getId(), outDetailNo, amount, dailyKey, amountFen);
+            rollbackWithdraw(riderId, outDetailNo, amount, dailyKey, amountFen);
         }
     }
 

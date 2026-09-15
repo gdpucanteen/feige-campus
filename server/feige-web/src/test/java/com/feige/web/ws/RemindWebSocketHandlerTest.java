@@ -12,6 +12,7 @@ import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketMessage;
 import org.springframework.web.socket.WebSocketSession;
+import com.feige.service.domain.operation.service.RemindService;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -28,6 +29,7 @@ class RemindWebSocketHandlerTest {
     @Mock private WebSocketPushService pushService;
     // R10-BUG-5/6: handler 现在依赖会话注册中心，并对 session 做 Concurrent 包装
     @Mock private WebSocketSessionRegistry sessionRegistry;
+    @Mock private RemindService remindService;
     @Mock private WebSocketSession first;
     @Mock private WebSocketSession second;
 
@@ -35,7 +37,7 @@ class RemindWebSocketHandlerTest {
 
     @BeforeEach
     void setUp() {
-        handler = new RemindWebSocketHandler(redisTemplate, new ObjectMapper(), pushService, sessionRegistry);
+        handler = new RemindWebSocketHandler(redisTemplate, new ObjectMapper(), pushService, sessionRegistry, remindService);
         lenient().when(redisTemplate.opsForSet()).thenReturn(setOperations);
         lenient().when(first.isOpen()).thenReturn(true);
         lenient().when(second.isOpen()).thenReturn(true);
@@ -83,6 +85,7 @@ class RemindWebSocketHandlerTest {
         verify(setOperations, never()).add(anyString(), anyString());
 
         handler.handleTextMessage(first, new TextMessage("{\"type\":\"markRead\",\"remindId\":\"r-1\"}"));
+        verify(remindService).markAsRead("r-1", "user-1");
         verify(setOperations).add("feige:remind:read:user-1", "r-1");
     }
 

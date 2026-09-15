@@ -149,23 +149,19 @@ const loadData = async () => {
   const currentSeq = ++requestSeq
   loading.value = true
   try {
-    const res = await advertisementApi.list({
+    const params: { page: number; pageSize: number; schoolId?: number; state?: number; showPosition?: string } = {
       schoolId: authStore.schoolId,
       state: undefined,
       page: page.value,
       pageSize: pageSize.value,
-    }) as TableRecord
+    }
+    const position = filterPosition.value.trim()
+    if (position) params.showPosition = position
+    const res = await advertisementApi.list(params) as TableRecord
     if (currentSeq !== requestSeq) return
     const data = res as TableRecord
     tableData.value = data?.list || []
     total.value = data?.total || tableData.value.length
-    // 前端过滤展示位置（后端未支持 showPosition 筛选）
-    if (filterPosition.value) {
-      tableData.value = tableData.value.filter((item: TableRecord) =>
-        (item.showPosition || '').includes(filterPosition.value)
-      )
-      total.value = tableData.value.length
-    }
   } catch {
     if (currentSeq !== requestSeq) return
     ElMessage.error(t('加载失败'))

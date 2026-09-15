@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.socket.*;
 import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorator;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
+import com.feige.service.domain.operation.service.RemindService;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -63,6 +64,7 @@ public class RemindWebSocketHandler extends TextWebSocketHandler {
     private final WebSocketPushService webSocketPushService;
     // R10-BUG-5修复: 连接建立/关闭时注册/注销到会话注册中心，恢复事件实时推送链路
     private final WebSocketSessionRegistry sessionRegistry;
+    private final RemindService remindService;
 
     /**
      * Bug #189修复: userId → Set<WebSocketSession> 一对多映射
@@ -217,6 +219,9 @@ public class RemindWebSocketHandler extends TextWebSocketHandler {
                     log.warn("提醒已读标记失败: remindId为空, userId={}", userId);
                     return;
                 }
+                // REST and WebSocket must share the database state transition.
+                // Redis remains an accelerator for the live connection path only.
+                remindService.markAsRead(remindId, userId);
                 String readKey = "feige:remind:read:" + userId;
                 redisTemplate.opsForSet().add(readKey, remindId);
                 // R10-BUG-10修复: 已读集合滚动 TTL — 原先每用户永久累积 remindId，内存无界增长

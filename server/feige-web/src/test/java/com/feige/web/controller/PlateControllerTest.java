@@ -133,6 +133,32 @@ class PlateControllerTest {
     }
 
     @Test
+    @DisplayName("鑾峰彇鎴戠殑鏉垮潡-浠庡綋鍓嶇敤鎴峰睘鎬ц姹傛湇鍔?")
+    void testGetMyPlates_success() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(plateService.getMyPlates("user001")).thenReturn(List.of(new Plate().setPlateId("p1")));
+
+        CommonResult<List<Plate>> result = controller.getMyPlates(request);
+
+        assertEquals(200, result.getCode());
+        assertEquals(1, result.getData().size());
+        verify(plateService).getMyPlates("user001");
+    }
+
+    @Test
+    @DisplayName("鑾峰彇鎴戠殑鏉垮潡-鏈櫥褰曟椂鎷掔粷")
+    void testGetMyPlates_requiresLogin() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn(null);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> controller.getMyPlates(request));
+
+        assertEquals(ErrorCode.UNAUTHORIZED.getCode(), ex.getCode());
+        verifyNoInteractions(plateService);
+    }
+
+    @Test
     @DisplayName("获取板块详情-跨校应抛出FORBIDDEN")
     void testGetPlateInfo_crossSchool() {
         HttpServletRequest request = mock(HttpServletRequest.class);
@@ -219,9 +245,9 @@ class PlateControllerTest {
     void testGetPlateInfo_plateNull() {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(plateService.getPlateInfo("plate999")).thenReturn(null);
-        CommonResult<Plate> result = controller.getPlateInfo("plate999", request);
-        assertEquals(200, result.getCode());
-        assertNull(result.getData());
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> controller.getPlateInfo("plate999", request));
+        assertEquals(ErrorCode.NOT_FOUND.getCode(), ex.getCode());
     }
 
     @Test

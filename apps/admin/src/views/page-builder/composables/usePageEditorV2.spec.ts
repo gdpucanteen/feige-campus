@@ -157,6 +157,20 @@ describe('usePageEditor P0 升级补充', () => {
     expect(JSON.parse(payload.schema).settings).toEqual({ bgColor: '#445566' })
   })
 
+  it('页面设置变更应标记 dirty 并排入历史与自动保存', async () => {
+    const editor = await createEditor()
+    mocks.history.debouncePushHistory.mockClear()
+    editor.hasUnsavedChanges.value = false
+    editor.editorState.value = 'clean'
+
+    editor.pageSettings.value = { bgColor: '#778899' }
+    await nextTick()
+
+    expect(editor.hasUnsavedChanges.value).toBe(true)
+    expect(editor.editorState.value).toBe('dirty')
+    expect(mocks.history.debouncePushHistory).toHaveBeenCalledTimes(1)
+  })
+
   it('空 settings 保存时不应写入 settings 字段（旧端兼容）', async () => {
     const editor = await createEditor()
     editor.pageInfo.pageName = 'Home'

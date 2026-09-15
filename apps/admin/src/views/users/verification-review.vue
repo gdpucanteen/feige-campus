@@ -12,8 +12,10 @@ const page = ref(1)
 const pageSize = ref(20)
 const total = ref(0)
 const filterState = ref(-1)
+const filterSchoolId = ref(-1)
 const filterKeyword = ref('')
 const schools = ref<TableRecord[]>([])
+let requestSeq = 0
 
 // ADMIN-VERIFY-02修复: 使用 Map 查找学校名称，替代每次遍历
 const schoolMap = new Map<number, string>()
@@ -45,22 +47,34 @@ const displayData = computed(() => {
 const handleFilter = () => { page.value = 1; loadData() }
 
 async function loadData() {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
     const res = await adminApi.getVerifications({
       page: page.value,
       pageSize: pageSize.value,
       state: filterState.value >= 0 ? filterState.value : undefined,
+      schoolId: filterSchoolId.value > 0 ? filterSchoolId.value : undefined,
     }) as unknown as { list?: TableRecord[]; total?: number } | null
 
+    if (currentSeq !== requestSeq) return
     tableData.value = Array.isArray(res?.list) ? res!.list : []
     total.value = (typeof res?.total === 'number' ? res!.total : tableData.value.length) || 0
   } catch {
+    if (currentSeq !== requestSeq) return
     ElMessage.error(t('加载失败'))
     tableData.value = []
   } finally {
-    loading.value = false
+    if (currentSeq === requestSeq) loading.value = false
   }
+}
+
+/** 证件照使用记录维度的缓存键，避免 CDN/浏览器复用旧用户图片。 */
+const verificationImageUrl = (row: TableRecord): string => {
+  const raw = String(row.idCardUrl || '').trim()
+  if (!raw) return ''
+  const version = encodeURIComponent(String(row.updateTime || row.createTime || row.id || '1'))
+  return `${raw}${raw.includes('?') ? '&' : '?'}verificationVersion=${version}`
 }
 
 const loadSchools = async () => {
@@ -130,6 +144,9 @@ const stateTagType = (state: unknown): 'success' | 'warning' | 'info' | 'danger'
   return map[s] ?? 'info'
 }
 
+/** JSON clients may receive enum values as strings; keep action visibility aligned with stateText. */
+const isPending = (state: unknown): boolean => state === 0 || state === '0'
+
 onMounted(() => {
   loadSchools()
   loadData()
@@ -147,6 +164,21 @@ onMounted(() => {
           <el-radio-button :value="1">{{ t('已通过') }}</el-radio-button>
           <el-radio-button :value="2">{{ t('已拒绝') }}</el-radio-button>
         </el-radio-group>
+        <el-select
+          v-model="filterSchoolId"
+          clearable
+          :placeholder="t('全部学校')"
+          style="width: 180px; margin-left: 12px"
+          @change="handleFilter"
+        >
+          <el-option :label="t('全部学校')" :value="-1" />
+          <el-option
+            v-for="school in schools"
+            :key="school.id ?? school.schoolId"
+            :label="String(school.schoolName ?? school.name ?? school.id ?? school.schoolId)"
+            :value="Number(school.id ?? school.schoolId)"
+          />
+        </el-select>
         <el-input
           v-model="filterKeyword"
           :placeholder="t('本页筛选姓名/学号')"
@@ -182,8 +214,8 @@ onMounted(() => {
         <template #default="{ row }">
           <el-image
             v-if="row.idCardUrl"
-            :src="row.idCardUrl"
-            :preview-src-list="[row.idCardUrl]"
+            :src="verificationImageUrl(row)"
+            :preview-src-list="[verificationImageUrl(row)]"
             :preview-teleported="true"
             fit="cover"
             style="width: 60px; height: 60px; border-radius: 8px"
@@ -200,7 +232,7 @@ onMounted(() => {
       <el-table-column prop="rejectReason" :label="t('驳回原因')" min-width="160" show-overflow-tooltip />
       <el-table-column :label="t('操作')" width="180" fixed="right">
         <template #default="{ row }">
-          <template v-if="row.state === 0">
+          <template v-if="isPending(row.state)">
             <!-- ADMIN-VERIFY-01修复: 添加确认框 -->
             <el-button size="small" type="success" @click="handleApprove(row)">{{ t('通过') }}</el-button>
             <el-button size="small" type="danger" @click="handleReject(row)">{{ t('拒绝') }}</el-button>

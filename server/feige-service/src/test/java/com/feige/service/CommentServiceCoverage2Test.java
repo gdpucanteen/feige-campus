@@ -22,6 +22,7 @@ import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.SetOperations;
 
 import java.time.Duration;
 import java.util.Collections;
@@ -44,6 +45,7 @@ class CommentServiceCoverage2Test extends MybatisPlusTestBase {
     @Mock private UserService userService;
     @Mock private BusinessMetrics businessMetrics;
     @Mock private ValueOperations<String, String> valueOps;
+    @Mock private SetOperations<String, String> setOps;
 
     private CommentServiceImpl service;
 
@@ -53,12 +55,29 @@ class CommentServiceCoverage2Test extends MybatisPlusTestBase {
         service = spy(new CommentServiceImpl(redisTemplate, contentService, messageProducer,
                 contentSecurityService, userLevelService, scoreRecordService, userService, businessMetrics));
         lenient().when(redisTemplate.opsForValue()).thenReturn(valueOps);
+        lenient().when(redisTemplate.opsForSet()).thenReturn(setOps);
         doReturn(true).when(service).save(any(Comment.class));
     }
 
     private Content normalPost(String contentId, String ownerId) {
         return new Content().setContentId(contentId).setContentState(ContentState.NORMAL.getCode())
                 .setNoComment(0).setUserId(ownerId);
+    }
+
+    @Test
+    void pageMainComments_populatesViewerLikeState() {
+        Comment liked = new Comment().setCommentId("cm1");
+        Comment notLiked = new Comment().setCommentId("cm2");
+        Page<Comment> page = new Page<>(1, 20);
+        page.setRecords(java.util.List.of(liked, notLiked));
+        doReturn(page).when(service).page(any(Page.class), any());
+        when(setOps.isMember("feige:comment:like:cm1", "u1")).thenReturn(true);
+        when(setOps.isMember("feige:comment:like:cm2", "u1")).thenReturn(false);
+
+        Page<Comment> result = service.pageMainComments(1, 20, "post", "new", "u1");
+
+        assertEquals(Boolean.TRUE, result.getRecords().get(0).getLiked());
+        assertEquals(Boolean.FALSE, result.getRecords().get(1).getLiked());
     }
 
     @Test
@@ -142,6 +161,9 @@ class CommentServiceCoverage2Test extends MybatisPlusTestBase {
         verify(valueOps, times(2)).set(eq("comment:count:c1"), anyString(), any(Duration.class));
         doReturn(Collections.singletonList(new Comment())).when(service)
                 .list(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+        // getChildComments reads the parent to apply anonymous-post masking.
+        // Keep this pure unit test isolated from MyBatis-Plus' real mapper.
+        doReturn(new Comment().setCommentId("rc1").setContentId("c1")).when(service).getById("rc1");
         assertEquals(1, service.getChildComments("rc1").size());
     }
 

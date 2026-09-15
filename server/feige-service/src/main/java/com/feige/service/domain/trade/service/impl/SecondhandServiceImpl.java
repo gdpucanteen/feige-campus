@@ -12,6 +12,7 @@ import com.feige.common.utils.IdUtils;
 import com.feige.service.domain.trade.entity.Secondhand;
 import com.feige.service.domain.trade.entity.SecondhandFavorite;
 import com.feige.service.domain.trade.entity.SecondhandViewHistory;
+import com.feige.service.domain.trade.entity.SecondhandWant;
 import com.feige.service.domain.payment.entity.PayRecord;
 import com.feige.service.domain.payment.service.WalletService;
 import com.feige.service.domain.payment.service.PaymentCompensationService;
@@ -29,6 +30,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * 二手交易订单服务实现
@@ -63,6 +65,9 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
     // 避免改动 8 参构造器破坏既有测试装配；生产由 MapperScan 提供 bean）
     @org.springframework.beans.factory.annotation.Autowired
     private com.feige.service.domain.trade.mapper.SecondhandFavoriteMapper favoriteMapper;
+    // P1: “我想要”独立事实源，避免与收藏语义和计数混用
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.feige.service.domain.trade.mapper.SecondhandWantMapper wantMapper;
     // P0(PM-二手): 浏览历史落库 Mapper
     @org.springframework.beans.factory.annotation.Autowired
     private com.feige.service.domain.trade.mapper.SecondhandViewHistoryMapper viewHistoryMapper;
@@ -1235,6 +1240,43 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
     public long countItemFavorites(String itemId) {
         Long count = favoriteMapper.selectCount(new LambdaQueryWrapper<SecondhandFavorite>()
                 .eq(SecondhandFavorite::getItemId, itemId));
+        return count == null ? 0L : count;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public long wantItem(String itemId, String userId) {
+        if (!StringUtils.hasText(userId)) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        Secondhand item = getById(itemId);
+        if (item == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "商品不存在或已删除");
+        }
+        if (Objects.equals(item.getPublisherId(), userId)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "不能对自己的商品操作");
+        }
+        if (!Objects.equals(item.getOrderState(), 0)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "商品已下架或不可购买");
+        }
+
+        SecondhandWant existing = wantMapper.selectOne(new LambdaQueryWrapper<SecondhandWant>()
+                .eq(SecondhandWant::getUserId, userId)
+                .eq(SecondhandWant::getItemId, itemId)
+                .last("LIMIT 1"));
+        if (existing == null) {
+            try {
+                wantMapper.insert(new SecondhandWant()
+                        .setUserId(userId)
+                        .setItemId(itemId)
+                        .setCreateTime(LocalDateTime.now()));
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                // 并发请求由唯一键收敛为一次意向记录
+                log.info("并发重复想要幂等返回: itemId={}, userId={}", itemId, userId);
+            }
+        }
+        Long count = wantMapper.selectCount(new LambdaQueryWrapper<SecondhandWant>()
+                .eq(SecondhandWant::getItemId, itemId));
         return count == null ? 0L : count;
     }
 

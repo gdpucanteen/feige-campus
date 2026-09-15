@@ -102,6 +102,8 @@ export interface SecondhandChatMessage {
   /** 0=未读 1=已读 */
   readState?: number
   state?: number
+  /** V45: 议价处理状态，0=待处理，1=已接受 */
+  offerState?: number
   createTime?: string
 }
 
@@ -247,7 +249,7 @@ export const secondhandApi = {
   recommend: (schoolId?: number, size?: number) =>
     request<SecondhandOrderResult[]>({ url: '/v1/secondhand/recommend', params: { schoolId: schoolId ?? 0, size: size ?? 10 } as Record<string, string | number | boolean | undefined> }),
 
-  // ==================== P0 升级：相似推荐/想要/卖家名片（契约 §四.1/§四.4/§四.5，后端就绪前 404 由调用方兜底） ====================
+  // ==================== P0 升级：相似推荐/想要/卖家名片（契约 §四.1/§四.4/§四.5） ====================
 
   /** 相似推荐（看了又看）：同 orderKind、排除自身 */
   similar: (id: string, size?: number) =>

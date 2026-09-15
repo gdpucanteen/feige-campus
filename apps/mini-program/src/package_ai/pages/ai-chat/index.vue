@@ -151,6 +151,9 @@ const sessionTitle = ref('')
 const sessions = ref<AIChatSessionItem[]>([])
 const showSessions = ref(false)
 const sessionsLoading = ref(false)
+type SessionPage = Awaited<ReturnType<typeof aiChatApi.listSessions>>
+const sessionItems = (page: SessionPage | null | undefined): AIChatSessionItem[] =>
+  page?.list ?? page?.records ?? []
 
 const WELCOME = () => t('你好！我是肥哥校园AI助手，有什么可以帮你的？')
 const resetToWelcome = () => {
@@ -167,7 +170,7 @@ onMounted(() => {
 const initSession = async () => {
   try {
     const res = await aiChatApi.listSessions(1, 20)
-    sessions.value = res?.records || []
+    sessions.value = sessionItems(res)
     if (sessions.value.length > 0) {
       await loadSession(sessions.value[0])
     } else {
@@ -220,7 +223,7 @@ const openSessions = async () => {
   sessionsLoading.value = true
   try {
     const res = await aiChatApi.listSessions(1, 20)
-    sessions.value = res?.records || []
+    sessions.value = sessionItems(res)
   } catch {
     sessions.value = []
   } finally {
@@ -463,8 +466,9 @@ const requestReply = async (text: string) => {
   }
   const handleSseText = (chunkText: string) => {
     buffer += chunkText
-    let idx: number
-    while ((idx = buffer.indexOf('\n')) >= 0) {
+    while (true) {
+      const idx = buffer.indexOf('\n')
+      if (idx < 0) break
       const line = buffer.slice(0, idx).replace(/\r$/, '')
       buffer = buffer.slice(idx + 1)
       if (line === '') { flushEvent(); continue }

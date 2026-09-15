@@ -259,12 +259,21 @@ public class OperationController {
 
     // ============ 操作记录 ============
 
+    /** 保留旧的 Java 调用签名，兼容内部调用方。 */
+    public CommonResult<?> getOperationRecords(int page, int pageSize, HttpServletRequest request) {
+        Object jwtSchoolId = request.getAttribute("schoolId");
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
+        return CommonResult.ok(operationManagementService.getOperationRecords(schoolId, page, Math.min(pageSize, 100)));
+    }
+
     @Operation(summary = "获取操作记录")
     @GetMapping("/record/list")
     @PreAuthorize("hasRole('ADMIN')")
     public CommonResult<?> getOperationRecords(
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam(required = false) String userId,
+            @RequestParam(required = false) String action,
             HttpServletRequest request) {
         // 收尾16修复: 操作记录为全局审计数据，补齐管理员校验（与其他 /config、/infocard
         // 管理端点防护等级一致），原实现任意登录用户可翻阅全部操作记录。
@@ -272,6 +281,10 @@ public class OperationController {
         Object jwtSchoolId = request.getAttribute("schoolId");
         int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
         // P1-5修复: 经Service层调用
+        if (org.springframework.util.StringUtils.hasText(userId) || org.springframework.util.StringUtils.hasText(action)) {
+            return CommonResult.ok(operationManagementService.getOperationRecords(
+                    schoolId, page, Math.min(pageSize, 100), userId, action));
+        }
         return CommonResult.ok(operationManagementService.getOperationRecords(schoolId, page, Math.min(pageSize, 100)));
     }
 

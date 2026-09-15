@@ -46,9 +46,11 @@ import Skeleton from '@/components/Skeleton.vue'
 import { pageBuilderApi, contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { parsePageSchema, type BlockData } from '@feige/page-renderer-schema'
+import type { ContentVO } from '@feige/shared-types'
 import { useI18n } from 'vue-i18n'
 import { getWrapperStyle, clearParseCache } from './renderers/composables'
 import LayoutRenderer from './renderers/LayoutRenderer.vue'
+import { createCountdownTicker, type CountdownViewModel } from './countdown-ticker'
 
 const { t } = useI18n()
 const auth = useAuthStore()
@@ -61,18 +63,23 @@ const pageSettings = ref<{ bgColor?: string; navTitle?: string }>({})
 const pageBgColor = computed(() => pageSettings.value.bgColor || '')
 const navTitle = computed(() => pageSettings.value.navTitle || '')
 const activeTabs = reactive<Record<string, number>>({})
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const postListMap = reactive<Record<string, any[]>>({})
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const countdownMap = reactive<Record<string, any>>({})
+const postListMap = reactive<Record<string, ContentVO[]>>({})
+const countdownMap = reactive<Record<string, CountdownViewModel>>({})
 
 const visibleBlocks = computed(() => blocks.value.filter(b => !b.props?._hidden))
 const getPostList = (blockId: string) => postListMap[blockId] || []
 const onTabChange = (blockId: string, tabIndex: number) => { activeTabs[blockId] = tabIndex }
 
-const countdownTimers: ReturnType<typeof setInterval>[] = []
 const pageKey = ref('home')
-const postRequestCache = new Map<string, Promise<unknown[]>>()
+const postRequestCache = new Map<string, Promise<ContentVO[]>>()
+const countdownTicker = createCountdownTicker(
+  () => blocks.value
+    .filter(block => block.type === 'countdown' && Boolean(block.props.endTime))
+    .map(block => ({ id: block.id, endTime: block.props.endTime as string | number })),
+  (id, value) => { countdownMap[id] = value },
+  undefined,
+  t('已结束'),
+)
 
 // 修复: 请求 ID 追踪，防止快速切换页面时旧请求覆盖新数据
 let loadRequestId = 0
@@ -84,8 +91,7 @@ useLoad((options) => {
 
 const loadPage = async () => {
   // 修复P7: loadPage 前先清除旧定时器，防止重复调用时定时器堆积
-  countdownTimers.forEach(timer => clearInterval(timer))
-  countdownTimers.length = 0
+  countdownTicker.stop()
   clearParseCache()
   postRequestCache.clear()
   Object.keys(postListMap).forEach(key => delete postListMap[key])
@@ -145,8 +151,8 @@ const loadPage = async () => {
     // 初始化标签页状态和倒计时
     blocks.value.forEach(block => {
       if (block.type === 'tabs') activeTabs[block.id] = 0
-      if (block.type === 'countdown' && block.props.endTime) startCountdown(block)
     })
+    countdownTicker.start()
   } catch {
     if (currentRequestId !== loadRequestId) return
     loadError.value = true
@@ -158,34 +164,8 @@ const loadPage = async () => {
   }
 }
 
-const startCountdown = (block: BlockData) => {
-  const update = () => {
-    const end = new Date(block.props.endTime).getTime()
-    const now = Date.now()
-    const diff = end - now
-    if (diff <= 0) {
-      countdownMap[block.id] = { days: '00', hours: '00', minutes: '00', seconds: '00', text: t('已结束') }
-      return
-    }
-    const d = Math.floor(diff / 86400000)
-    const h = Math.floor((diff % 86400000) / 3600000)
-    const m = Math.floor((diff % 3600000) / 60000)
-    const s = Math.floor((diff % 60000) / 1000)
-    countdownMap[block.id] = {
-      days: String(d).padStart(2, '0'),
-      hours: String(h).padStart(2, '0'),
-      minutes: String(m).padStart(2, '0'),
-      seconds: String(s).padStart(2, '0'),
-      text: (d > 0 ? d + t('天') + ' ' : '') + String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0'),
-    }
-  }
-  update()
-  const timer = setInterval(update, 1000)
-  countdownTimers.push(timer)
-}
-
 onUnmounted(() => {
-  countdownTimers.forEach(timer => clearInterval(timer))
+  countdownTicker.stop()
 })
 </script>
 

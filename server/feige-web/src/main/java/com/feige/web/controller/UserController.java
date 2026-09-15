@@ -47,6 +47,8 @@ import java.util.List;
 @Tag(name = "用户中心", description = "资料/关注粉丝/校友认证/会员")
 public class UserController {
 
+    private static final java.util.Set<String> SUPPORTED_LOCALES = java.util.Set.of("zh-CN", "zh-TW", "en-US", "ja-JP");
+
     // P0修复: 登录记录逻辑下沉到LoginRecordService，不再直注Mapper
     private final UserService userService;
     private final FocusService focusService;
@@ -75,6 +77,24 @@ public class UserController {
         User user = userService.getPublicUserInfo(userId);
         int scores = user != null ? user.getScores() : 0;
         return CommonResult.ok(UserLevelUtil.getLevelInfo(scores));
+    }
+
+    @Operation(summary = "保存我的语言偏好")
+    @PostMapping("/locale")
+    @RateLimit(key = "user", limit = 10, window = 60, name = "user-locale")
+    public CommonResult<Void> updateLocale(@RequestBody LocaleRequest req) {
+        String userId = SecurityUtils.getCurrentUserId();
+        if (userId == null || userId.isBlank()) {
+            return CommonResult.fail(ErrorCode.UNAUTHORIZED, "请先登录");
+        }
+        if (req == null || req.getLocale() == null || !SUPPORTED_LOCALES.contains(req.getLocale())) {
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "不支持的语言");
+        }
+        User user = new User().setUserId(userId).setLocale(req.getLocale()).setUpdateTime(LocalDateTime.now());
+        if (!userService.updateById(user)) {
+            return CommonResult.fail(ErrorCode.USER_NOT_FOUND, "用户不存在");
+        }
+        return CommonResult.ok();
     }
 
     @Operation(summary = "获取用户公开主页")
@@ -588,6 +608,11 @@ public class UserController {
         private final String desc;
         private final boolean unlocked;
         private final String category;
+    }
+
+    @Data
+    public static class LocaleRequest {
+        private String locale;
     }
 
     @Data

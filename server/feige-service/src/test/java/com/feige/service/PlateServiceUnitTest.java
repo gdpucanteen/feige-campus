@@ -396,6 +396,36 @@ class PlateServiceUnitTest extends MybatisPlusTestBase {
     // ==================== getPlateList ====================
 
     @Nested
+    @DisplayName("getMyPlates 鑾峰彇褰撳墠鐢ㄦ埛宸插姞鍏ョ殑鏉垮潡")
+    class GetMyPlatesTests {
+
+        @Test
+        @DisplayName("鍙繑鍥炲凡鍏虫敞涓旂姸鎬佹甯哥殑鏉垮潡")
+        void returnsJoinedActivePlates() {
+            when(userPlateMapper.selectList(any(Wrapper.class))).thenReturn(List.of(
+                    new com.feige.service.domain.content.entity.UserPlate().setPlateId("p1"),
+                    new com.feige.service.domain.content.entity.UserPlate().setPlateId("p2")
+            ));
+            Plate active = new Plate().setPlateId("p1").setName("鏍″洯鐢熸椿").setPlateState(0);
+            Plate disabled = new Plate().setPlateId("p2").setName("宸插叧闂澘鍧�").setPlateState(1);
+            when(plateMapper.selectList(any(Wrapper.class))).thenReturn(List.of(active));
+
+            List<Plate> result = plateService.getMyPlates("user001");
+
+            assertEquals(List.of(active), result);
+            verify(userPlateMapper).selectList(any(Wrapper.class));
+            verify(plateMapper).selectList(any(Wrapper.class));
+        }
+
+        @Test
+        @DisplayName("鐢ㄦ埛ID涓虹┖鏃惰繑鍥炵┖鍒楄〃涓旀湭鏌ュ簱")
+        void blankUser_returnsEmpty() {
+            assertTrue(plateService.getMyPlates(" ").isEmpty());
+            verifyNoInteractions(userPlateMapper, plateMapper);
+        }
+    }
+
+    @Nested
     @DisplayName("getPlateList 获取板块列表")
     class GetPlateListTests {
 

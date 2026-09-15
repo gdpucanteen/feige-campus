@@ -30,6 +30,7 @@ public class TotpUtils {
     private static final int TOTP_PERIOD = 30;      // 30秒窗口（RFC 6238标准）
     private static final int TOTP_DIGITS = 6;       // 6位数字
     private static final String HMAC_ALGORITHM = "HmacSHA1";
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
     private final StringRedisTemplate redisTemplate;
 
@@ -43,7 +44,7 @@ public class TotpUtils {
      */
     public String generateSecret() {
         byte[] bytes = new byte[20];
-        new SecureRandom().nextBytes(bytes);
+        SECURE_RANDOM.nextBytes(bytes);
         return base32Encode(bytes);
     }
 

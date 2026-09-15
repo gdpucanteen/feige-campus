@@ -118,7 +118,7 @@ public class UserSchoolServiceImpl extends ServiceImpl<UserSchoolMapper, UserSch
             wrapper.eq(UserSchool::getState, state);
         }
         wrapper.orderByDesc(UserSchool::getCreateTime);
-        Page<UserSchool> result = page(new Page<>(page, pageSize), wrapper);
+        Page<UserSchool> result = page(new Page<>(safePage(page), safePageSize(pageSize)), wrapper);
         // T2.5: 管理列表脱敏 — realName 解密后脱敏，idCardUrl 隐藏
         for (UserSchool record : result.getRecords()) {
             if (record.getRealName() != null) {
@@ -147,7 +147,7 @@ public class UserSchoolServiceImpl extends ServiceImpl<UserSchoolMapper, UserSch
             wrapper.eq(UserSchool::getState, state);
         }
         wrapper.orderByDesc(UserSchool::getCreateTime);
-        Page<UserSchool> result = page(new Page<>(page, pageSize), wrapper);
+        Page<UserSchool> result = page(new Page<>(safePage(page), safePageSize(pageSize)), wrapper);
         for (UserSchool record : result.getRecords()) {
             decryptPiiFieldsForAdmin(record);
         }
@@ -176,6 +176,14 @@ public class UserSchoolServiceImpl extends ServiceImpl<UserSchoolMapper, UserSch
         if (record.getIdCardUrl() != null) {
             record.setIdCardUrl(piiEncryptionService.decrypt(record.getIdCardUrl()));
         }
+    }
+
+    private static long safePage(int page) {
+        return Math.max(1L, page);
+    }
+
+    private static long safePageSize(int pageSize) {
+        return Math.min(100L, Math.max(1L, pageSize));
     }
 
     @Override

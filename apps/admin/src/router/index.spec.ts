@@ -129,7 +129,7 @@ describe('router', () => {
   it('应包含 /settings 路由', () => {
     const settings = routes.find(r => r.path === '/settings')
     expect(settings).toBeDefined()
-    expect(settings!.children!.length).toBe(5)
+    expect(settings!.children!.length).toBe(6)
   })
 
   it('应包含 /data 路由', () => {

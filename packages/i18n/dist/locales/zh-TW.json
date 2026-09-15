@@ -86,8 +86,8 @@
         "stateUnknown": "未知",
         "reviewPass": "通過",
         "reviewReject": "駁回",
-        "reviewPassConfirm": "確定通過貼文",
-        "reviewRejectConfirm": "確定駁回貼文",
+        "reviewPassConfirm": "確定通過貼文「{title}」的審核嗎？",
+        "reviewRejectConfirm": "確定駁回貼文「{title}」的審核嗎？",
         "reviewPassed": "已通過",
         "reviewRejected": "已駁回",
         "noReviewContent": "暫無待審核內容",
@@ -996,7 +996,10 @@
             "rollbackFailed": "回退失敗",
             "noTrialVersion": "暫無體驗版",
             "noOnlineVersion": "暫無線上版"
-        }
+        },
+        "reportHandleConfirm": "確定要{action}此舉報嗎？",
+        "reportActionApprove": "通過",
+        "reportActionReject": "駁回"
     },
     "_flat": {}
 }

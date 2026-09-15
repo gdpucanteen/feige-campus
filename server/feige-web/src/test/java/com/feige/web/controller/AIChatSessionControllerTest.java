@@ -3,6 +3,7 @@ package com.feige.web.controller;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.ErrorCode;
+import com.feige.common.result.PageResult;
 import com.feige.service.domain.ai.entity.AIChatSession;
 import com.feige.service.domain.ai.service.AIChatSessionService;
 import com.feige.service.domain.ai.service.AITokenService;
@@ -72,7 +73,11 @@ class AIChatSessionControllerTest {
         CommonResult<?> result = aiController.listChatSessions(1, 20, request);
 
         assertEquals(200, result.getCode());
-        assertSame(page, result.getData());
+        assertTrue(result.getData() instanceof PageResult<?>);
+        PageResult<?> data = (PageResult<?>) result.getData();
+        assertEquals(1, data.getPage());
+        assertEquals(20, data.getPageSize());
+        assertEquals(0, data.getTotal());
     }
 
     @Test

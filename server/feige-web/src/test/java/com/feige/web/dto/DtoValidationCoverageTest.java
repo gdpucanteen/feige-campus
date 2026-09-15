@@ -117,7 +117,7 @@ class DtoValidationCoverageTest {
     // ==================== #5/#6 party ====================
 
     @Test
-    @DisplayName("#5/#6 组局-负价格/负名额/超大名额被拦截，0元(AA)放行")
+    @DisplayName("#5/#6 组局-负价格/负名额/超大名额被拦截，0元(AA)放行；address/lat 限长与列宽对齐")
     void party_validation() {
         PartyCreateDTO dto = new PartyCreateDTO();
         dto.setTitle("剧本杀");
@@ -131,6 +131,16 @@ class DtoValidationCoverageTest {
         dto.setNum(1000);
         assertTrue(hasMessage(validate(dto), "名额超出上限"));
         dto.setNum(6);
+        // V10-3(P2)修复: address @Size 与 bbs_party.address VARCHAR(200) 对齐
+        // （原 255 超出列宽，201~255 字符穿校验后落库 MySQL strict 1406 → 兜底 500）
+        dto.setAddress("路".repeat(201));
+        assertTrue(hasMessage(validate(dto), "地址不能超过200字"));
+        dto.setAddress("路".repeat(200));
+        // V10-3 同波对齐: lat/lng 与 VARCHAR(20) 列宽一致
+        dto.setLat("1".repeat(21));
+        assertTrue(hasMessage(validate(dto), "纬度不能超过20字"));
+        dto.setLat("39.9042");
+        dto.setLng("116.4074");
         assertTrue(validate(dto).isEmpty());
     }
 

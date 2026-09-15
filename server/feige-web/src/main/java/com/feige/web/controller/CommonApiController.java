@@ -6,6 +6,9 @@ import com.feige.service.domain.content.entity.BbsConfig;
 import com.feige.service.domain.content.entity.Content;
 import com.feige.service.domain.content.service.BbsConfigService;
 import com.feige.service.domain.operation.service.RemindService;
+import com.feige.service.domain.social.service.ChatService;
+import com.feige.service.domain.trade.service.SecondHandChatService;
+import com.feige.web.ws.WebSocketSessionRegistry;
 import com.feige.service.domain.content.service.SearchService;
 import com.feige.service.domain.social.service.WeChatWorkService;
 import com.feige.web.security.RateLimit;
@@ -37,6 +40,9 @@ public class CommonApiController {
 
     private final SearchService searchService;
     private final RemindService remindService;
+    private final ChatService chatService;
+    private final SecondHandChatService secondHandChatService;
+    private final WebSocketSessionRegistry webSocketSessionRegistry;
     private final BbsConfigService bbsConfigService;
     private final WeChatWorkService weChatWorkService;
 
@@ -94,12 +100,24 @@ public class CommonApiController {
 
     @Operation(summary = "获取未读消息统计")
     @GetMapping("/unread-count")
+    @RateLimit(key = "user", limit = 30, window = 60, name = "unread-count")
     public CommonResult<Map<String, Long>> getUnreadCount(HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
+        if (userId == null || userId.isBlank()) {
+            return CommonResult.fail(ErrorCode.UNAUTHORIZED, "请先登录");
+        }
         int remindCount = remindService.getUnreadCount(userId);
+        long chatCount = chatService.getUnreadCount(userId);
+        long secondhandCount = secondHandChatService.getUnreadCount(userId);
+        // WebSocket offline count is transport backlog for reminders already persisted in bbs_remind;
+        // expose it for diagnostics but do not add it to total to avoid double counting.
+        long offlinePending = webSocketSessionRegistry.getUnreadCount(userId);
         Map<String, Long> result = new java.util.HashMap<>();
         result.put("remind", (long) remindCount);
-        result.put("total", (long) remindCount);
+        result.put("chat", chatCount);
+        result.put("secondhand", secondhandCount);
+        result.put("offlinePending", offlinePending);
+        result.put("total", (long) remindCount + chatCount + secondhandCount);
         return CommonResult.ok(result);
     }
 

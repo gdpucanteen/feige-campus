@@ -26,8 +26,9 @@ export function parseInline(raw: string): MdInline[] {
   const spans: MdInline[] = []
   const re = /`([^`\n]+)`|\*\*([^*\n]+)\*\*/g
   let last = 0
-  let m: RegExpExecArray | null
-  while ((m = re.exec(raw)) !== null) {
+  while (true) {
+    const m = re.exec(raw)
+    if (m === null) break
     if (m.index > last) spans.push({ type: 'text', text: raw.slice(last, m.index) })
     if (m[1] !== undefined) spans.push({ type: 'code', text: m[1] })
     else spans.push({ type: 'bold', text: m[2] })
