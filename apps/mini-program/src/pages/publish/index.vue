@@ -9,6 +9,11 @@
         <text>{{ selectedPlate ? (selectedPlate.name || t('选择板块')) : t('选择板块') }}</text>
         <text>›</text>
       </view>
+      <!-- P1-12b: 位置（POI） -->
+      <view class="form__plate" @tap="choosePlace">
+        <text>📍 {{ form.place || t('添加位置') }}</text>
+        <text>{{ form.place ? '×' : '›' }}</text>
+      </view>
       <!-- 话题标签输入 -->
       <view class="form__topics">
         <text class="form__topics-label">{{ t('话题') }}</text>
@@ -70,6 +75,21 @@
         <text class="form__draft-clear" @tap.stop="clearDraft">{{ t('清除') }}</text>
       </view>
       <view v-if="draftSaved" class="form__draft-status"><text>✓ {{ t('草稿已自动保存') }}</text></view>
+      <!-- P1-7: 草稿箱 -->
+      <view class="form__draftbox-bar">
+        <text class="form__draftbox-btn" @tap="toggleDraftBox">🗂️ {{ t('草稿箱') }} ({{ draftBox.length }})</text>
+        <text v-if="form.title || form.contentText" class="form__draftbox-save" @tap="saveToDraftBox">{{ t('存入草稿箱') }}</text>
+      </view>
+      <view v-if="showDraftBox" class="form__draftbox">
+        <view v-if="draftBox.length === 0" class="form__draftbox-empty"><text>{{ t('草稿箱为空') }}</text></view>
+        <view v-for="item in draftBox" :key="item.id" class="form__draftbox-item">
+          <view class="form__draftbox-info" @tap="restoreFromDraftBox(item)">
+            <text class="form__draftbox-title">{{ item.title || t('无标题') }}</text>
+            <text class="form__draftbox-meta">{{ formatDraftTime(item.savedAt) }}</text>
+          </view>
+          <text class="form__draftbox-delete" @tap.stop="deleteFromDraftBox(item.id)">🗑️</text>
+        </view>
+      </view>
       <!-- 内容审核提示 -->
       <view v-if="moderationWarning" class="form__moderation-warning">
         <text class="form__moderation-icon">⚠️</text>
@@ -84,6 +104,20 @@
   <text class="form__anon-label">🎭 {{ t('匿名发布') }}</text>
   <switch :checked="form.isAnonymous" color="#4f46e5" @change="(e: any) => form.isAnonymous = e.detail.value" />
 </view>
+      <!-- P1-12: 可见范围（后端 P0-4 已生效：仅自己可见的帖子不进入信息流/搜索） -->
+      <view class="form__visible">
+        <text class="form__visible-label">👁 {{ t('可见范围') }}</text>
+        <view class="form__visible-opts">
+          <text
+            :class="['form__visible-opt', { 'form__visible-opt--active': form.visibleRange === 0 }]"
+            @tap="form.visibleRange = 0"
+          >{{ t('公开') }}</text>
+          <text
+            :class="['form__visible-opt', { 'form__visible-opt--active': form.visibleRange === 1 }]"
+            @tap="form.visibleRange = 1"
+          >{{ t('仅自己可见') }}</text>
+        </view>
+      </view>
 <button class="form__submit" :loading="submitting" :disabled="!!moderationWarning" @tap="handleSubmit">{{ t('发布') }}</button>
     </view>
   </view>
@@ -119,7 +153,91 @@ interface DraftData {
   plateId: string
   /** BUG-11修复: 后端 Plate 实体字段为 name */
   plateName?: string
+  topicTags?: string
+  visibleRange?: number
+  place?: string
   savedAt: number
+}
+
+// P1-7: 草稿箱 — 多草稿列表（手动存入，最多20条）
+const DRAFT_BOX_KEY = 'feige_publish_draft_box'
+const DRAFT_BOX_MAX = 20
+interface DraftBoxItem {
+  id: string
+  title: string
+  contentText: string
+  plateId: string
+  plateName?: string
+  topicTags?: string
+  visibleRange?: number
+  place?: string
+  savedAt: number
+}
+const showDraftBox = ref(false)
+const draftBox = ref<DraftBoxItem[]>([])
+
+const loadDraftBox = () => {
+  try {
+    const raw = Taro.getStorageSync(DRAFT_BOX_KEY)
+    draftBox.value = Array.isArray(raw) ? raw : []
+  } catch { draftBox.value = [] }
+}
+
+const toggleDraftBox = () => {
+  showDraftBox.value = !showDraftBox.value
+  if (showDraftBox.value) loadDraftBox()
+}
+
+const formatDraftTime = (ts: number): string => {
+  try {
+    const d = new Date(ts)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  } catch { return '' }
+}
+
+const saveToDraftBox = () => {
+  if (!form.title && !form.contentText) {
+    Taro.showToast({ title: t('内容为空，无需保存'), icon: 'none' })
+    return
+  }
+  loadDraftBox()
+  const item: DraftBoxItem = {
+    id: `d_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    title: form.title,
+    contentText: form.contentText,
+    plateId: form.plateId,
+    plateName: selectedPlate.value?.name,
+    topicTags: form.topicTags,
+    visibleRange: form.visibleRange,
+    place: form.place,
+    savedAt: Date.now(),
+  }
+  draftBox.value = [item, ...draftBox.value].slice(0, DRAFT_BOX_MAX)
+  try {
+    Taro.setStorageSync(DRAFT_BOX_KEY, draftBox.value)
+    Taro.showToast({ title: t('已存入草稿箱'), icon: 'success', duration: 800 })
+  } catch { Taro.showToast({ title: t('保存失败'), icon: 'none' }) }
+}
+
+const restoreFromDraftBox = (item: DraftBoxItem) => {
+  form.title = item.title || ''
+  form.contentText = item.contentText || ''
+  form.plateId = item.plateId || ''
+  form.visibleRange = item.visibleRange ?? 0
+  if (item.plateName) {
+    selectedPlate.value = { plateId: item.plateId, name: item.plateName }
+  }
+  topicTags.value = item.topicTags ? item.topicTags.split(',').filter(Boolean) : []
+  form.topicTags = item.topicTags || ''
+  form.place = item.place || ''
+  showDraftBox.value = false
+  Taro.showToast({ title: t('草稿已恢复'), icon: 'none', duration: 800 })
+}
+
+const deleteFromDraftBox = (id: string) => {
+  draftBox.value = draftBox.value.filter(d => d.id !== id)
+  try { Taro.setStorageSync(DRAFT_BOX_KEY, draftBox.value) } catch { /* ignore */ }
 }
 
 const checkDraft = () => {
@@ -150,6 +268,9 @@ const flushDraft = () => {
       plateId: form.plateId,
       // BUG-11修复: choose-plate 回传的是 name 字段
       plateName: selectedPlate.value?.name,
+      topicTags: form.topicTags,
+      visibleRange: form.visibleRange,
+      place: form.place,
       savedAt: Date.now(),
     }
     Taro.setStorageSync(DRAFT_KEY, draft)
@@ -172,6 +293,12 @@ const restoreDraft = () => {
       form.title = draft.title || ''
       form.contentText = draft.contentText || ''
       form.plateId = draft.plateId || ''
+      form.visibleRange = draft.visibleRange ?? 0
+      form.place = draft.place || ''
+      if (draft.topicTags) {
+        topicTags.value = draft.topicTags.split(',').filter(Boolean)
+        form.topicTags = draft.topicTags
+      }
       if (draft.plateName) {
         selectedPlate.value = { plateId: draft.plateId, name: draft.plateName }
       }
@@ -197,7 +324,23 @@ interface PlateItem {
 }
 
 const selectedPlate = ref<PlateItem | null>(null)
-const form = reactive({ title: '', contentText: '', plateId: '', schoolId: auth.schoolId, contentType: 0, visibleRange: 0, topicTags: '', isAnonymous: false, mediaType: 0 })
+const form = reactive({ title: '', contentText: '', plateId: '', schoolId: auth.schoolId, contentType: 0, visibleRange: 0, topicTags: '', isAnonymous: false, mediaType: 0, place: '' })
+
+// P1-12b: 选择位置（POI）
+const choosePlace = () => {
+  if (form.place) {
+    // 已有位置时点击为清除
+    form.place = ''
+    return
+  }
+  Taro.chooseLocation({
+    success: (res) => {
+      // 只保留地点名，避免过长
+      form.place = (res.name || res.address || '').slice(0, 50)
+    },
+    fail: () => { /* 用户取消 */ },
+  })
+}
 // P3-17: 视频文件
 const videoFile = ref<string>('')
 const videoUrl = ref<string>('')
@@ -486,6 +629,24 @@ const handleSubmit = async () => {
 .form__moderation-icon { font-size: 28rpx; flex-shrink: 0; }
 .form__moderation-text { font-size: 24rpx; color: #e65100; flex: 1; line-height: 1.5; }
 .form__anon-toggle { display: flex; justify-content: space-between; align-items: center; background: #fff; border-radius: 12rpx; padding: 20rpx 24rpx; margin-bottom: 16rpx; }
+/* P1-12: 可见范围 */
+.form__visible { display: flex; justify-content: space-between; align-items: center; background: #fff; border-radius: 12rpx; padding: 20rpx 24rpx; margin-bottom: 16rpx; }
+.form__visible-label { font-size: 28rpx; color: #333; }
+.form__visible-opts { display: flex; gap: 12rpx; }
+.form__visible-opt { font-size: 24rpx; color: #666; background: #f5f5f5; padding: 8rpx 24rpx; border-radius: 24rpx; }
+.form__visible-opt--active { color: #fff; background: #4f46e5; font-weight: 600; }
+/* P1-7: 草稿箱 */
+.form__draftbox-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16rpx; }
+.form__draftbox-btn { font-size: 26rpx; color: #4f46e5; }
+.form__draftbox-save { font-size: 24rpx; color: #4f46e5; background: #f3f4ff; padding: 8rpx 20rpx; border-radius: 24rpx; }
+.form__draftbox { background: #fff; border-radius: 12rpx; padding: 8rpx 24rpx; margin-bottom: 16rpx; }
+.form__draftbox-empty { padding: 24rpx 0; text-align: center; font-size: 24rpx; color: #bbb; }
+.form__draftbox-item { display: flex; align-items: center; justify-content: space-between; padding: 20rpx 0; border-bottom: 1rpx solid #f5f5f5; }
+.form__draftbox-item:last-child { border-bottom: none; }
+.form__draftbox-info { flex: 1; display: flex; flex-direction: column; gap: 4rpx; }
+.form__draftbox-title { font-size: 26rpx; color: #333; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.form__draftbox-meta { font-size: 20rpx; color: #bbb; }
+.form__draftbox-delete { font-size: 28rpx; padding: 8rpx; }
 .form__anon-label { font-size: 28rpx; color: #333; }
 
 @media (prefers-color-scheme: dark) {
@@ -503,6 +664,15 @@ const handleSubmit = async () => {
   .form__tag-input { background: #2a2a2a; color: #ccc; }
   .form__draft-hint { background: #2a2a1a; color: #faad14; }
   .form__anon-toggle { background: #1e1e1e; }
+  .form__visible { background: #1e1e1e; }
+  .form__visible-label { color: #ccc; }
+  .form__visible-opt { color: #888; background: #2a2a2a; }
+  .form__visible-opt--active { color: #fff; background: #4f46e5; }
+  .form__draftbox { background: #1e1e1e; }
+  .form__draftbox-item { border-bottom-color: #333; }
+  .form__draftbox-title { color: #ccc; }
+  .form__draftbox-meta { color: #666; }
+  .form__draftbox-save { background: #312e81; }
   .form__anon-label { color: #ccc; }
 }
 </style>

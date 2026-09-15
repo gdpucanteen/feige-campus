@@ -50,6 +50,9 @@ public class ContentController {
     private final HotPostService hotPostService;
     private final StringRedisTemplate redisTemplate;
     private final PlateModeratorService plateModeratorService; // P2-16: 版主权限校验
+    // P1-5: 每日任务进度埋点 — 可缺省依赖
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.domain.social.service.TaskProgressService taskProgressService;
 
     @Operation(summary = "发布帖子")
     @PostMapping("/publish")
@@ -157,13 +160,14 @@ public class ContentController {
         var p = contentService.getHomeContents(page, pageSize, schoolId, plateId, requestType, contentType, userId);
         PageResult<Content> result = PageResult.from(p);
 
-        // 写入缓存 — SEC-M04修复: 缓存实际数据而非标记 "1"
-        if (homeCacheable && result.getList() != null && !result.getList().isEmpty()) {
+        // 写入缓存 — 空结果使用短 TTL 作为负缓存，避免冷学校/冷板块被反复打穿主库。
+        if (homeCacheable && result.getList() != null) {
             try {
                 String cacheKey = homeCacheKey(requestType, schoolId, pageSize);
                 String json = com.fasterxml.jackson.databind.json.JsonMapper.builder().build()
                         .writeValueAsString(result);
-                redisTemplate.opsForValue().set(cacheKey, json, Duration.ofSeconds(60));
+                Duration ttl = result.getList().isEmpty() ? Duration.ofSeconds(15) : Duration.ofSeconds(60);
+                redisTemplate.opsForValue().set(cacheKey, json, ttl);
             } catch (Exception e) {
                 log.warn("写入首页缓存失败: {}", e.getMessage());
             }
@@ -629,8 +633,14 @@ public class ContentController {
     @PostMapping("/{contentId}/forward")
     @RateLimit(key = "ip", limit = RateLimit.RELAXED_LIMIT, window = RateLimit.RELAXED_WINDOW, name = "forward")
     public CommonResult<Void> forward(
-            @PathVariable String contentId) {
+            @PathVariable String contentId,
+            jakarta.servlet.http.HttpServletRequest request) {
         contentService.incrementForward(contentId);
+        // P1-5: 每日任务埋点 — 分享任务
+        String taskUserId = (String) request.getAttribute("userId");
+        if (taskUserId != null && taskProgressService != null) {
+            taskProgressService.track(taskUserId, com.feige.service.domain.social.service.TaskProgressService.TASK_SHARE);
+        }
         return CommonResult.ok(null);
     }
 

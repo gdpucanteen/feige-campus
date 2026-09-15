@@ -1,5 +1,5 @@
 /** AI API (AIController - 5端点) + RAG API (RagController - 7端点) */
-import { request, BASE_URL } from './core'
+import { request, BASE_URL, type PageResult } from './core'
 
 export const aiApi = {
   getToken: () => request<{ balance: number; expiresAt?: string }>({ url: '/v1/ai/token' }),
@@ -7,6 +7,9 @@ export const aiApi = {
     request<{ list: unknown[]; total: number }>({ url: '/v1/ai/search', params: params as Record<string, string | number | boolean | undefined> }),
   chatStreamUrl: (message: string) =>
     `${BASE_URL}/v1/ai/chat/stream?message=${encodeURIComponent(message)}`,
+  /** P2-6: 帖子AI摘要（消耗1积分；available=false 表示AI不可用） */
+  summary: (contentId: string) =>
+    request<{ summary: string; available: boolean }>({ url: '/v1/ai/summary', params: { contentId } }),
 }
 
 export const ragApi = {
@@ -43,7 +46,7 @@ export interface AIChatMessageItem {
 export const aiChatApi = {
   /** 分页会话列表（按最近活跃倒序，仅本人） */
   listSessions: (page = 1, pageSize = 20) =>
-    request<{ records: AIChatSessionItem[]; total: number }>({
+    request<PageResult<AIChatSessionItem> & { records?: AIChatSessionItem[] }>({
       url: '/v1/ai/chat/sessions',
       params: { page, pageSize },
     }),

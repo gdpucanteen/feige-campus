@@ -56,6 +56,14 @@ export type { CaptchaResult, EduLoginRequest } from './eduSystem'
 export { sensitiveWordApi } from './sensitiveWord'
 export { userLevelApi } from './userLevel'
 export type { LevelInfo, BadgeItem, BadgeDetail, LevelConfig } from './userLevel'
+export { taskApi } from './task'
+export type { DailyTask } from './task'
+export { reactionApi } from './reaction'
+export type { ReactionSummary } from './reaction'
+export { collectFolderApi } from './collectFolder'
+export type { CollectFolderRow } from './collectFolder'
+export { creatorApi } from './creator'
+export type { CreatorStats } from './creator'
 
 // F1优化: 移除默认导出，避免 bundler 将所有 API 模块打入同一 chunk
 // 所有页面已使用具名导入 (import { xxxApi } from '@/services/api')，无需 default export

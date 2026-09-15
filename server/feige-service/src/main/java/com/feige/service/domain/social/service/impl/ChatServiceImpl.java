@@ -64,7 +64,8 @@ public class ChatServiceImpl extends ServiceImpl<ChatMapper, Chat> implements Ch
         Integer schoolIdValue = (currentSchoolId != null && currentSchoolId > 0) ? currentSchoolId.intValue() : null;
 
         chat.setId(IdUtils.generateOrderedId());
-        chat.setMessageType(1); // 普通消息
+        // P1-2: 类型由Controller白名单决定（1=文本 / 3=图片），服务端兜底非3一律按文本
+        chat.setMessageType(chat.getMessageType() == 3 ? 3 : 1);
         chat.setState(1); // 未读
         chat.setCreateTime(LocalDateTime.now());
         chat.setUpdateTime(LocalDateTime.now());
@@ -77,7 +78,7 @@ public class ChatServiceImpl extends ServiceImpl<ChatMapper, Chat> implements Ch
         senderCopy.setReceiverId(chat.getReceiverId());
         senderCopy.setUserId(chat.getSenderId());
         senderCopy.setChatterId(chat.getReceiverId());
-        senderCopy.setMessageType(1);
+        senderCopy.setMessageType(chat.getMessageType());
         senderCopy.setMessageContent(chat.getMessageContent());
         senderCopy.setState(2); // 发送者已读
         senderCopy.setSchoolId(schoolIdValue); // BUG-17修复: 赋值当前用户schoolId
@@ -136,6 +137,19 @@ public class ChatServiceImpl extends ServiceImpl<ChatMapper, Chat> implements Ch
         Long schoolId = SecurityUtils.getCurrentSchoolId();
         baseMapper.selectChatListPage(p, userId, schoolId);
         return p;
+    }
+
+    @Override
+    public long getUnreadCount(String userId) {
+        if (userId == null || userId.isBlank()) return 0;
+        LambdaQueryWrapper<Chat> wrapper = new LambdaQueryWrapper<Chat>()
+                .eq(Chat::getUserId, userId)
+                .eq(Chat::getState, 1);
+        Long schoolId = SecurityUtils.getCurrentSchoolId();
+        if (schoolId != null && schoolId > 0) {
+            wrapper.eq(Chat::getSchoolId, schoolId.intValue());
+        }
+        return count(wrapper);
     }
 
     /**

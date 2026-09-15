@@ -1,6 +1,7 @@
 /**
  * mine 页菜单分组测试 — P1-16
- * 约束: 四组（内容管理/交易订单/社区互动/设置支持）共 22 项，
+ * 约束: 四组（内容管理/交易订单/社区互动/设置支持）共 23 项
+ * （P1-16 重构时 22 项 + P1-5 新增"每日任务"），
  * 每项的 url 必须与重构前平铺菜单完全一致（深链零破坏），且 url 唯一。
  */
 import { describe, it, expect } from 'vitest'
@@ -32,6 +33,13 @@ const LEGACY_URLS = [
   '/package_misc/pages/about/index', // 关于我们
 ]
 
+/** P1-5/P1-8/P2-3 新增 */
+const NEW_URLS = [
+  '/package_misc/pages/task-center/index', // 每日任务
+  '/package_misc/pages/collect-folders/index', // 收藏夹
+  '/package_misc/pages/creator-center/index', // 创作中心
+]
+
 describe('MENU_GROUPS 菜单分组', () => {
   const items = MENU_GROUPS.flatMap((g) => g.items)
 
@@ -39,13 +47,13 @@ describe('MENU_GROUPS 菜单分组', () => {
     expect(MENU_GROUPS.map((g) => g.title)).toEqual(['内容管理', '交易订单', '社区互动', '设置支持'])
   })
 
-  it('22 项菜单全部保留，无新增无丢失', () => {
-    expect(items).toHaveLength(22)
+  it('25 项菜单：旧 22 项全部保留 + 新增每日任务/收藏夹/创作中心', () => {
+    expect(items).toHaveLength(25)
   })
 
-  it('深链零破坏：所有 url 与重构前平铺菜单逐字一致', () => {
+  it('深链零破坏：所有 url 与重构前平铺菜单逐字一致（含新增项）', () => {
     const urls = items.map((i) => i.url).sort()
-    expect(urls).toEqual([...LEGACY_URLS].sort())
+    expect(urls).toEqual([...LEGACY_URLS, ...NEW_URLS].sort())
   })
 
   it('每项结构完整且 url 唯一、均为站内绝对路径', () => {

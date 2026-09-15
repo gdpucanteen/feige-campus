@@ -119,7 +119,7 @@ class ContentControllerModerationCoverageTest {
         assertTrue(controller.checkModerator("c1", request).getData());
         controller.toggleSolved("c1", true, request);
         controller.toggleSolved("c1", false, request);
-        controller.forward("c1");
+        controller.forward("c1", request);
         verify(contentService).toggleSolved("c1", "moderator", true);
         verify(contentService).incrementForward("c1");
 

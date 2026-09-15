@@ -83,7 +83,7 @@
 import { ref, onUnmounted } from 'vue'
 import Taro, { useDidShow, useDidHide, usePullDownRefresh } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { chatApi, remindApi } from '@/services/api'
+import { chatApi, remindApi, commonApi } from '@/services/api'
 import { resolveRemindRoute } from '@/utils/remind-route'
 import { useI18n } from 'vue-i18n'
 
@@ -189,7 +189,14 @@ const loadNotifyList = async (pageNum = 1) => {
 }
 
 const loadUnreadCount = async () => {
-  try { notifyUnread.value = await remindApi.unread() } catch { /* ignore */ }
+  try {
+    const counts = await commonApi.unreadCount()
+    notifyUnread.value = counts.remind ?? 0
+    chatUnread.value = counts.chat ?? 0
+  } catch {
+    // Keep the page usable when the aggregate endpoint is temporarily unavailable.
+    try { notifyUnread.value = await remindApi.unread() } catch { /* ignore */ }
+  }
 }
 
 useDidShow(() => {

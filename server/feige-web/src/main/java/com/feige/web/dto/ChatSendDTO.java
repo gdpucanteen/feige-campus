@@ -37,4 +37,10 @@ public class ChatSendDTO implements Serializable {
     @NotBlank(message = "消息内容不能为空")
     @Size(max = 2000, message = "消息内容不能超过2000字")
     private String messageContent;
+
+    /**
+     * P1-2: 消息类型（可选，默认1=文本；仅允许 3=图片，内容为图片URL）
+     * 系统消息(2)等其余类型仍由服务端设置，客户端不可伪造
+     */
+    private Integer messageType;
 }

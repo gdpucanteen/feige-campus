@@ -38,6 +38,15 @@ public interface CozeService {
     void chatStream(String message, String userId, String sessionId, SseEmitter emitter);
 
     /**
+     * P2-6: 长帖 AI 摘要（非流式）
+     *
+     * @param title   帖子标题
+     * @param content 帖子正文（内部截断）
+     * @return 摘要文本；Coze 未配置或调用失败时返回 null（调用方降级为不展示）
+     */
+    String summarize(String title, String content);
+
+    /**
      * BUG-P1-5: 语义搜索关键词扩展 — 将用户输入的关键词发送给Coze API，
      * 获取语义相关的扩展关键词，用于ES搜索。
      * <p>

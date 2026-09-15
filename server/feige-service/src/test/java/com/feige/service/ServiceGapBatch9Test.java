@@ -329,6 +329,7 @@ class ServiceGapBatch9Test extends MybatisPlusTestBase {
         SecondhandMapper sm = mock(SecondhandMapper.class);
         when(secondhandService.getBaseMapper()).thenReturn(sm);
         when(sm.update(any(), any())).thenReturn(1);
+        when(baseMapper.update(any(), any())).thenReturn(1);
         when(baseMapper.insert(any(SecondHandChat.class))).thenReturn(1);
         when(baseMapper.selectById(anyString())).thenReturn(null);
         doThrow(new RuntimeException("mq down")).when(messageProducer).sendNotification(any());

@@ -55,6 +55,10 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
     private final UserService userService; // P2-15: @提及用户查询
     private final com.feige.service.config.BusinessMetrics businessMetrics; // P3: 业务指标埋点
 
+    // P1-5: 每日任务进度埋点 — 可缺省依赖（埋点为非关键路径，单元测试无需注入）
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.domain.social.service.TaskProgressService taskProgressService;
+
     /**
      * BUG-P2-2: 评论点赞 Lua 脚本 — 原子性 check + add/remove
      * ARGV[1] = userId, ARGV[2] = "1" 表示想点赞, "0" 表示想取消点赞
@@ -135,6 +139,11 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
         log.info("评论发布成功: commentId={}, contentId={}, userId={}",
                 comment.getCommentId(), comment.getContentId(), comment.getUserId());
 
+        // P1-5: 每日任务埋点 — 评论任务
+        if (taskProgressService != null) {
+            taskProgressService.track(comment.getUserId(), com.feige.service.domain.social.service.TaskProgressService.TASK_COMMENT);
+        }
+
         // P3: 业务指标 — 评论发布计数
         businessMetrics.incrementCommentPublished();
 
@@ -213,6 +222,11 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
      */
     @Override
     public Page<Comment> pageMainComments(int pageNum, int pageSize, String contentId, String sort) {
+        return pageMainComments(pageNum, pageSize, contentId, sort, null);
+    }
+
+    @Override
+    public Page<Comment> pageMainComments(int pageNum, int pageSize, String contentId, String sort, String userId) {
         LambdaQueryWrapper<Comment> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(Comment::getContentId, contentId)
                .eq(Comment::getIsMain, 1)
@@ -225,6 +239,17 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
             wrapper.orderByDesc(Comment::getCreateTime);
         }
         Page<Comment> result = page(new Page<>(pageNum, pageSize), wrapper);
+        if (StringUtils.hasText(userId) && result.getRecords() != null) {
+            for (Comment comment : result.getRecords()) {
+                try {
+                    comment.setLiked(Boolean.TRUE.equals(redisTemplate.opsForSet()
+                            .isMember("feige:comment:like:" + comment.getCommentId(), userId)));
+                } catch (Exception e) {
+                    comment.setLiked(false);
+                    log.debug("读取评论点赞状态失败: commentId={}", comment.getCommentId());
+                }
+            }
+        }
 
         // O2: 缓存评论总数（60秒过期，减少频繁 count 查询）
         try {

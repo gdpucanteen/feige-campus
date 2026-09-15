@@ -356,6 +356,62 @@ public class CozeServiceImpl implements CozeService {
         }
     }
 
+    @Override
+    public String summarize(String title, String content) {
+        // P2-6: 长帖 AI 摘要 — 非流式调用，失败返回 null 由调用方降级
+        if (cozeToken == null || cozeToken.isEmpty() || botId == null || botId.isEmpty()) {
+            log.debug("Coze未配置，AI摘要不可用");
+            return null;
+        }
+        String safeTitle = title == null ? "" : title.trim();
+        String safeContent = content == null ? "" : content.trim();
+        if (safeContent.length() > 3000) {
+            safeContent = safeContent.substring(0, 3000);
+        }
+        if (safeContent.isEmpty()) {
+            return null;
+        }
+        try {
+            Map<String, Object> messageObj = new LinkedHashMap<>();
+            messageObj.put("role", "user");
+            messageObj.put("content", "请用不超过100字总结以下校园帖子，突出关键信息，客观中性，不要评论或建议。\n标题: "
+                    + safeTitle + "\n正文: " + safeContent);
+            messageObj.put("content_type", "text");
+
+            Map<String, Object> requestBody = new LinkedHashMap<>();
+            requestBody.put("bot_id", botId);
+            requestBody.put("user_id", "summary_system");
+            requestBody.put("stream", false);
+            requestBody.put("auto_save_history", false);
+            requestBody.put("additional_messages", List.of(messageObj));
+
+            String json = objectMapper.writeValueAsString(requestBody);
+            Request request = new Request.Builder()
+                    .url(apiUrl)
+                    .header("Authorization", "Bearer " + cozeToken)
+                    .header("Content-Type", "application/json")
+                    .post(RequestBody.create(json, MediaType.parse("application/json")))
+                    .build();
+
+            try (Response response = httpClient.newCall(request).execute()) {
+                if (!response.isSuccessful() || response.body() == null) {
+                    log.warn("Coze摘要API错误: code={}", response.code());
+                    return null;
+                }
+                String responseBody = response.body().string();
+                JsonNode root = objectMapper.readTree(responseBody);
+                String result = extractCozeResponseContent(root);
+                if (result != null && result.length() > 500) {
+                    result = result.substring(0, 500);
+                }
+                return result;
+            }
+        } catch (Exception e) {
+            log.warn("Coze摘要异常: {}", e.getMessage());
+            return null;
+        }
+    }
+
     /**
      * 从Coze API响应中提取AI回复内容（兼容多种响应格式）
      */

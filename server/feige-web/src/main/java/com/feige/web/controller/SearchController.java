@@ -100,6 +100,7 @@ public class SearchController {
 
     @Operation(summary = "热门搜索词")
     @GetMapping("/hot-keywords")
+    @RateLimit(key = "ip", limit = 30, window = 60, name = "search-hot-keywords")
     public CommonResult<List<String>> hotKeywords(jakarta.servlet.http.HttpServletRequest request) {
         // SEC-RISK-005: schoolId 从 JWT 获取
         Object jwtSchoolId = request.getAttribute("schoolId");

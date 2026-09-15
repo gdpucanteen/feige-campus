@@ -21,7 +21,9 @@ export const MENU_GROUPS: MineMenuGroup[] = [
   {
     title: '内容管理',
     items: [
+      { icon: '📊', text: '创作中心', url: '/package_misc/pages/creator-center/index' },
       { icon: '📋', text: '我的发布', url: '/pages/my-posts/index' },
+      { icon: '🗂️', text: '收藏夹', url: '/package_misc/pages/collect-folders/index' },
       { icon: '❤️', text: '我的关注', url: '/pages/my-follow/index' },
       { icon: '👥', text: '我的粉丝', url: '/pages/my-fans/index' },
       { icon: '🌐', text: '跨校广场', url: '/package_cross/pages/square/index' },
@@ -44,6 +46,7 @@ export const MENU_GROUPS: MineMenuGroup[] = [
   {
     title: '社区互动',
     items: [
+      { icon: '🎯', text: '每日任务', url: '/package_misc/pages/task-center/index' },
       { icon: '⏰', text: '打卡活动', url: '/package_misc/pages/clock-in/index' },
       { icon: '🎉', text: '活动中心', url: '/package_misc/pages/activity-list/index' },
       { icon: '🤖', text: 'AI助手', url: '/package_ai/pages/ai-chat/index' },

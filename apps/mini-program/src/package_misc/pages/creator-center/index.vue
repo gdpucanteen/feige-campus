@@ -1,0 +1,147 @@
+<template>
+  <view class="cc-page">
+    <CustomNavBar :title="t('创作中心')" show-back />
+
+    <!-- 数据总览 -->
+    <view class="cc-page__hero">
+      <view class="cc-page__stat">
+        <text class="cc-page__stat-num">{{ formatNum(stats?.postCount ?? 0) }}</text>
+        <text class="cc-page__stat-label">{{ t('作品') }}</text>
+      </view>
+      <view class="cc-page__stat">
+        <text class="cc-page__stat-num">{{ formatNum(stats?.totalRead ?? 0) }}</text>
+        <text class="cc-page__stat-label">{{ t('阅读') }}</text>
+      </view>
+      <view class="cc-page__stat">
+        <text class="cc-page__stat-num">{{ formatNum(stats?.totalUp ?? 0) }}</text>
+        <text class="cc-page__stat-label">{{ t('点赞') }}</text>
+      </view>
+      <view class="cc-page__stat">
+        <text class="cc-page__stat-num">{{ formatNum(stats?.followerCount ?? 0) }}</text>
+        <text class="cc-page__stat-label">{{ t('粉丝') }}</text>
+      </view>
+    </view>
+
+    <!-- 次级数据 -->
+    <view class="cc-page__sub">
+      <text>💬 {{ stats?.totalComment ?? 0 }} {{ t('评论') }}</text>
+      <text>🔄 {{ stats?.totalForward ?? 0 }} {{ t('转发') }}</text>
+    </view>
+
+    <!-- 热门作品 -->
+    <view class="cc-page__section">
+      <text class="cc-page__section-title">🔥 {{ t('热门作品') }}</text>
+      <view v-if="loading" class="cc-page__loading">
+        <Skeleton :loading="true" type="default" :count="3" />
+      </view>
+      <view v-else-if="(stats?.topPosts?.length ?? 0) === 0" class="cc-page__empty">
+        <text style="font-size: 72rpx">📝</text>
+        <text class="cc-page__empty-text">{{ t('还没有作品，去发布第一帖吧') }}</text>
+      </view>
+      <view v-else class="cc-page__list">
+        <view v-for="(post, i) in stats?.topPosts" :key="post.contentId" class="cc-page__item" @tap="goDetail(post.contentId)">
+          <text class="cc-page__item-rank">{{ i + 1 }}</text>
+          <view class="cc-page__item-body">
+            <text class="cc-page__item-title">{{ post.title || t('无标题') }}</text>
+            <text class="cc-page__item-meta">👁 {{ post.readNum ?? 0 }} · 👍 {{ post.upNum ?? 0 }} · 💬 {{ post.commentNum ?? 0 }}<template v-if="post.isSpecial"> · ⭐{{ t('精华') }}</template></text>
+          </view>
+        </view>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { ref } from 'vue'
+import Taro, { useDidShow } from '@tarojs/taro'
+import CustomNavBar from '@/components/CustomNavBar.vue'
+import Skeleton from '@/components/Skeleton.vue'
+import { creatorApi } from '@/services/api'
+import type { CreatorStats } from '@/services/api/creator'
+import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+const auth = useAuthStore()
+const loading = ref(true)
+const stats = ref<CreatorStats | null>(null)
+
+const formatNum = (n: number): string => {
+  if (n >= 10000) return (n / 10000).toFixed(1) + 'w'
+  if (n >= 1000) return (n / 1000).toFixed(1) + 'k'
+  return String(n)
+}
+
+const loadData = async () => {
+  if (!auth.isAuthenticated) {
+    Taro.showToast({ title: t('请先登录'), icon: 'none' })
+    setTimeout(() => Taro.navigateBack(), 800)
+    return
+  }
+  loading.value = true
+  try {
+    stats.value = await creatorApi.stats()
+  } catch {
+    Taro.showToast({ title: t('加载失败'), icon: 'none' })
+  } finally {
+    loading.value = false
+  }
+}
+
+useDidShow(() => { loadData() })
+
+const goDetail = (contentId: string) => {
+  if (contentId) Taro.navigateTo({ url: `/pages/content-detail/index?id=${contentId}` })
+}
+</script>
+
+<style lang="scss">
+.cc-page { min-height: 100vh; background: #f5f5f5; padding-bottom: 40rpx; }
+
+.cc-page__hero {
+  display: flex;
+  margin: 16rpx; padding: 32rpx 16rpx;
+  background: linear-gradient(135deg, #4f46e5, #7c3aed);
+  border-radius: 20rpx;
+}
+.cc-page__stat { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8rpx; }
+.cc-page__stat-num { font-size: 36rpx; font-weight: 700; color: #fff; }
+.cc-page__stat-label { font-size: 22rpx; color: rgba(255,255,255,0.8); }
+
+.cc-page__sub {
+  display: flex; justify-content: center; gap: 48rpx;
+  margin: 0 16rpx 16rpx; padding: 20rpx;
+  background: #fff; border-radius: 16rpx;
+  font-size: 26rpx; color: #666;
+}
+
+.cc-page__section { padding: 16rpx; }
+.cc-page__section-title { font-size: 30rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
+.cc-page__loading { padding: 8rpx; }
+
+.cc-page__item {
+  display: flex; align-items: center; gap: 20rpx;
+  background: #fff; border-radius: 12rpx; padding: 24rpx; margin-bottom: 12rpx;
+}
+.cc-page__item-rank {
+  width: 44rpx; height: 44rpx; border-radius: 8rpx;
+  background: #f3f4ff; color: #4f46e5;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 24rpx; font-weight: 700; flex-shrink: 0;
+}
+.cc-page__item-body { flex: 1; display: flex; flex-direction: column; gap: 6rpx; }
+.cc-page__item-title { font-size: 28rpx; color: #333; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-page__item-meta { font-size: 22rpx; color: #999; }
+
+.cc-page__empty { display: flex; flex-direction: column; align-items: center; padding: 100rpx 0; }
+.cc-page__empty-text { font-size: 26rpx; color: #999; margin-top: 16rpx; }
+
+@media (prefers-color-scheme: dark) {
+  .cc-page { background: #121212; }
+  .cc-page__sub, .cc-page__item { background: #1e1e1e; }
+  .cc-page__sub { color: #aaa; }
+  .cc-page__section-title { color: #f5f5f5; }
+  .cc-page__item-title { color: #ccc; }
+  .cc-page__empty-text { color: #888; }
+}
+</style>

@@ -86,6 +86,10 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
     private final com.feige.service.domain.user.service.UserService userService; // P1-9: 正文@提及解析
     private final com.feige.service.config.BusinessMetrics businessMetrics; // P3: 业务指标埋点
 
+    // P1-5: 每日任务进度埋点 — 可缺省依赖（埋点为非关键路径，单元测试无需注入）
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.domain.social.service.TaskProgressService taskProgressService;
+
     /**
      * Lua脚本: 原子性检查+添加/移除点赞
      * 返回 1 表示新增点赞, 返回 0 表示取消点赞
@@ -196,6 +200,11 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
 
         save(content);
         log.info("帖子发布成功: contentId={}, userId={}", content.getContentId(), content.getUserId());
+
+        // P1-5: 每日任务埋点 — 发帖任务
+        if (taskProgressService != null) {
+            taskProgressService.track(content.getUserId(), com.feige.service.domain.social.service.TaskProgressService.TASK_POST);
+        }
 
         // P1-9: 正文@提及解析 — 与评论区同规则，@昵称查用户并发送 MENTION 通知
         try {
@@ -324,6 +333,11 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
             }
         }
 
+        // FEAT-13: filter reward posts before pagination so total/hasMore stay correct.
+        if ("reward".equals(requestType)) {
+            wrapper.eq(Content::getHaveReward, 1);
+        }
+
         if (StringUtils.hasText(plateId)) {
             wrapper.eq(Content::getPlateId, plateId);
         }
@@ -346,7 +360,7 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
             // P0-7: 服务端推荐流 — 互动加权(赞/评/转/读) + 新鲜度衰减 + 用户维度打散
             // 注: ai.ContentRecommendationService(协同过滤多路召回)依赖的 Redis 召回结构
             //     尚未由写路径维护，数据管道就绪前以此保证服务端推荐体验。
-            int seed = StringUtils.hasText(viewerId) ? Math.abs(viewerId.hashCode()) % 100000 : 42;
+            int seed = StringUtils.hasText(viewerId) ? (viewerId.hashCode() & Integer.MAX_VALUE) % 100000 : 42;
             wrapper.last("ORDER BY (LOG10(GREATEST(COALESCE(upNum,0),0)+1) " +
                     "+ 1.5*LOG10(GREATEST(COALESCE(commentNum,0),0)+1) " +
                     "+ 0.5*LOG10(GREATEST(COALESCE(forwardNum,0),0)+1) " +
@@ -899,6 +913,10 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
             lambdaUpdate().eq(Content::getContentId, contentId)
                     .setSql("upNum = upNum + 1")
                     .update();
+            // P1-5: 每日任务埋点 — 点赞任务（仅新增点赞计数）
+            if (taskProgressService != null) {
+                taskProgressService.track(userId, com.feige.service.domain.social.service.TaskProgressService.TASK_LIKE);
+            }
             // Bug #136: 匿名帖(contentType==2)跳过点赞通知
             try {
                 Content content = getById(contentId);

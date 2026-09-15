@@ -93,6 +93,15 @@
                 @tap.stop="acceptOfferMsg(msg)"
               >{{ offerAccepted(index) ? t('已接受') : t('接受改价') }}</button>
             </view>
+            <!-- P1-2: 图片消息 -->
+            <image
+              v-else-if="msg.messageType === 3"
+              class="msg-image"
+              :src="msg.messageContent"
+              mode="widthFix"
+              lazy-load
+              @tap.stop="previewMsgImage(msg.messageContent)"
+            />
             <template v-else>{{ msg.messageContent }}</template>
           </view>
         </view>
@@ -128,6 +137,15 @@
                 </view>
               </view>
               <text v-else-if="msg.messageType === 2" class="msg-offer-text">{{ offerTextOf(msg.messageContent) }}</text>
+              <!-- P1-2: 自己发送的图片消息 -->
+              <image
+                v-else-if="msg.messageType === 3"
+                class="msg-image"
+                :src="msg.messageContent"
+                mode="widthFix"
+                lazy-load
+                @tap.stop="previewMsgImage(msg.messageContent)"
+              />
               <template v-else>{{ msg.messageContent }}</template>
             </view>
             <image
@@ -153,6 +171,8 @@
     <view class="chat-page__input-bar">
       <!-- V3-R2-1: 二手商品会话提供"出价"入口（买家对卖家商品议价） -->
       <button v-if="canOffer" class="chat-page__offer-btn" :disabled="sending" @tap="showOfferDialog">💰 {{ t('出价') }}</button>
+      <!-- P1-2: 发送图片 -->
+      <text class="chat-page__emoji-btn" @tap="chooseAndSendImage">📷</text>
       <text class="chat-page__emoji-btn" @tap="showEmojiPanel = !showEmojiPanel">😊</text>
       <input
         v-model="inputText"
@@ -203,7 +223,7 @@
 import { ref, reactive, computed, nextTick, onUnmounted } from 'vue'
 import Taro, { useLoad, useDidShow, useDidHide } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { chatApi, secondhandApi, secondhandChatApi, ApiError } from '@/services/api'
+import { chatApi, secondhandApi, secondhandChatApi, ossApi, ApiError } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useChatWebSocket, type WsMessage } from '@/composables/useChatWebSocket'
 import { useI18n } from 'vue-i18n'
@@ -229,6 +249,8 @@ interface ChatMessage {
   messageType?: number
   /** P0-3: 二手消息已读态（仅 secondhand 模式使用） */
   readState?: number
+  /** V45: offer processing state, 0=pending and 1=accepted. */
+  offerState?: number
 }
 
 const auth = useAuthStore()
@@ -683,8 +705,58 @@ const loadMoreHistory = () => {
   loadMessages(true)
 }
 
-/** 发送消息 */
-const sendMessage = async () => {
+/** P1-2: 选图并直接发送图片消息 */
+const chooseAndSendImage = () => {
+  if (sending.value) return
+  if (chaterInfo.value.userId === currentUserId.value) {
+    Taro.showToast({ title: t('不能给自己发消息'), icon: 'none' })
+    return
+  }
+  Taro.chooseImage({
+    count: 1,
+    sizeType: ['compressed'],
+    success: async (res) => {
+      const filePath = res.tempFilePaths?.[0]
+      if (!filePath) return
+      sending.value = true
+      // 乐观显示本地图片
+      const optimisticMsg: ChatMessage = {
+        id: `temp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        senderId: currentUserId.value,
+        messageContent: filePath,
+        messageType: 3,
+        createTime: new Date().toISOString(),
+      }
+      messageList.value.push(optimisticMsg)
+      await nextTick()
+      scrollToBottom()
+      try {
+        const url = await ossApi.uploadImage(filePath, 'chat')
+        await chatApi.send({
+          receiverId: chaterInfo.value.userId,
+          messageContent: url,
+          messageType: 3,
+        })
+        // 用远程 URL 替换本地临时路径
+        const idx = messageList.value.findIndex(m => m.id === optimisticMsg.id)
+        if (idx >= 0) messageList.value[idx] = { ...optimisticMsg, messageContent: url }
+      } catch (e) {
+        Taro.showToast({ title: apiErrorMessage(e, '图片发送失败'), icon: 'none' })
+        const idx = messageList.value.findIndex(m => m.id === optimisticMsg.id)
+        if (idx >= 0) messageList.value.splice(idx, 1)
+      } finally {
+        sending.value = false
+      }
+    },
+  })
+}
+
+/** P1-2: 预览聊天图片 */
+const previewMsgImage = (url: string) => {
+  if (url) Taro.previewImage({ urls: [url], current: url })
+}
+
+/** 发送消息 */const sendMessage = async () => {
   const text = inputText.value.trim()
   if (!text || sending.value) return
 
@@ -1062,6 +1134,13 @@ const goOrderDetail = () => {
   font-size: 28rpx;
   font-weight: 600;
   color: var(--price, #FF4400);
+}
+
+/* P1-2: 图片消息 */
+.msg-image {
+  max-width: 320rpx;
+  border-radius: 12rpx;
+  display: block;
 }
 
 /* V3-R2-1: 出价卡片（文本 + 卖家"接受改价"操作） */

@@ -3,6 +3,7 @@ package com.feige.web.controller;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.ErrorCode;
+import com.feige.common.result.PageResult;
 import com.feige.service.domain.ai.service.AIChatSessionService;
 import com.feige.service.domain.ai.service.AITokenService;
 import com.feige.service.domain.ai.service.CozeService;
@@ -119,10 +120,32 @@ public class AIController {
         return CommonResult.ok(aiTokenService.rechargeToken(targetUserId, amount, orderNum));
     }
 
+    @Operation(summary = "帖子AI摘要(TL;DR)")
+    @GetMapping("/summary")
+    @RateLimit(key = "user", limit = 10, window = 60, name = "ai-summary")
+    public CommonResult<?> summary(
+            @RequestParam String contentId,
+            HttpServletRequest request) {
+        // P2-6: 长帖AI摘要 — Coze未配置/失败时返回空摘要，前端降级不展示
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        var content = contentService.getContentById(contentId, userId);
+        if (content == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "帖子不存在");
+        }
+        // 消耗1积分（比对话便宜）
+        aiTokenService.consumeToken(userId, 1);
+        String summary = cozeService.summarize(content.getTitle(), content.getContentText());
+        return CommonResult.ok(java.util.Map.of(
+                "summary", summary != null ? summary : "",
+                "available", summary != null));
+    }
+
     @Operation(summary = "AI搜索帖子")
     @GetMapping("/search")
-    @RateLimit(key = "user", limit = 10, window = 60, name = "ai-search")
-    public CommonResult<?> aiSearch(
+    @RateLimit(key = "user", limit = 10, window = 60, name = "ai-search")    public CommonResult<?> aiSearch(
             @RequestParam String text,
             @RequestParam(defaultValue = "0") int searchWay,
             HttpServletRequest request) {
@@ -250,7 +273,7 @@ public class AIController {
             @RequestParam(defaultValue = "20") int pageSize,
             HttpServletRequest request) {
         String userId = requireUserId(request);
-        return CommonResult.ok(aiChatSessionService.pageSessions(userId, page, pageSize));
+        return CommonResult.ok(PageResult.from(aiChatSessionService.pageSessions(userId, page, pageSize)));
     }
 
     @Operation(summary = "新建AI会话(title可选, 默认'新对话')")

@@ -75,6 +75,13 @@
       <text class="index-page__topic-square-arrow">›</text>
     </view>
 
+    <!-- P2-1: 跨校广场入口 — 同校流之外的跨校社交距离 -->
+    <view class="index-page__topic-square" @tap="goCrossSquare">
+      <text class="index-page__topic-square-icon">🌐</text>
+      <text class="index-page__topic-square-text">{{ t('跨校广场') }}</text>
+      <text class="index-page__topic-square-arrow">›</text>
+    </view>
+
     <!-- 自定义下拉刷新动画 -->
     <view v-if="refreshing" class="index-page__refreshing">
       <view class="index-page__refreshing-icon">⟳</view>
@@ -319,6 +326,10 @@ const goQuickEntry = (type: string) => {
 // AB1: 话题广场
 const goTopicSquare = () => {
   Taro.navigateTo({ url: '/pages/search/index?tab=topic' })
+}
+// P2-1: 跨校广场
+const goCrossSquare = () => {
+  Taro.navigateTo({ url: '/package_cross/pages/square/index' })
 }
 const onOnboardingFinish = () => { Taro.showToast({ title: t('欢迎来到肥哥校园！'), icon: 'none', duration: 1500 }) }
 </script>

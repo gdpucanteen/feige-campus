@@ -33,6 +33,8 @@ public class InformController {
 
     private final InformService informService;
     private final ContentService contentService;
+    // P2-8: 举报处理结果通知举报人
+    private final com.feige.service.mq.MessageProducer messageProducer;
 
     @Operation(summary = "提交举报")
     @PostMapping("/submit")
@@ -128,6 +130,26 @@ public class InformController {
             } catch (Exception e) {
                 log.error("举报联动内容下架失败: informId={}, contentId={}, err={}", informId, inform.getContentId(), e.getMessage());
             }
+        }
+
+        // P2-8: 治理透明化 — 处理结果通知举报人（失败不影响处理主流程）
+        try {
+            String reporterId = inform.getUserId();
+            if (reporterId != null && !reporterId.isEmpty()) {
+                String title = state == 1 ? "你的举报已处理" : "你的举报已核实完毕";
+                String content = state == 1
+                        ? "感谢你的举报，经核实情况属实，相关内容已处理。"
+                        : "感谢你的举报，经核实暂未发现违规，欢迎继续监督社区。";
+                messageProducer.sendNotification(com.feige.service.mq.NotificationMessage.builder()
+                        .type(com.feige.service.mq.NotificationMessage.NotificationType.SYSTEM)
+                        .toUserId(reporterId)
+                        .title(title)
+                        .content(content)
+                        .bizId(inform.getContentId())
+                        .build());
+            }
+        } catch (Exception e) {
+            log.warn("举报结果通知举报人失败: informId={}, err={}", informId, e.getMessage());
         }
         return CommonResult.ok(null, "处理成功");
     }

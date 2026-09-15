@@ -43,7 +43,7 @@
               </view>
               <text class="chat-item__time">{{ formatTime(item.createTime) }}</text>
             </view>
-            <text class="chat-item__last">{{ item.messageContent || t('暂无消息') }}</text>
+            <text class="chat-item__last">{{ lastMessageText(item) }}</text>
           </view>
         </view>
       </template>
@@ -144,6 +144,13 @@ const onLongPress = (item: ChatListItem) => {
 }
 
 /** 格式化时间显示 */
+/** P1-2: 会话最后一条消息摘要 — 图片消息显示占位文案 */
+const lastMessageText = (item: { messageType?: number; messageContent?: string }): string => {
+  if (item.messageType === 3) return t('[图片]')
+  if (item.messageType === 10) return t('[商品卡片]')
+  return item.messageContent || t('暂无消息')
+}
+
 const formatTime = (timeStr: string): string => {
   if (!timeStr) return ''
   const old = new Date(timeStr)

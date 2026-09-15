@@ -40,6 +40,18 @@
       <view class="detail-content" :style="{ fontSize: fontSizePx }"><text>{{ content.contentText }}</text></view>
       <!-- P0-1: 投票帖渲染投票面板（contentType=1 为投票帖） -->
       <VotePanel v-if="content.contentType === 1" :content-id="contentId" />
+      <!-- P1-10: 表情回应栏 -->
+      <view class="reaction-bar">
+        <view
+          v-for="r in reactions"
+          :key="r.emoji"
+          :class="['reaction-bar__item', { 'reaction-bar__item--mine': r.emoji === myReaction }]"
+          @tap="handleReact(r.emoji)"
+        >
+          <text class="reaction-bar__emoji">{{ r.emoji }}</text>
+          <text v-if="r.count > 0" class="reaction-bar__count">{{ r.count }}</text>
+        </view>
+      </view>
       <view v-if="images.length" class="detail-images">
         <view v-for="(url, i) in images" :key="i" class="detail-image-wrap">
           <image class="detail-image" :src="url" mode="widthFix" lazy-load @tap="previewImage(images, url)" @longpress="saveImage(url)" />
@@ -51,6 +63,21 @@
         <text>{{ t('点赞') }} {{ content.upNum }}</text>
         <text>{{ t('评论') }} {{ content.commentNum }}</text>
         <text v-if="readTime > 0">⏱ {{ readTime }}分钟</text>
+        <!-- P2-6: 长帖AI摘要入口 -->
+        <text
+          v-if="(content.contentText?.length ?? 0) > 300"
+          class="detail-stats__ai"
+          @tap="handleSummary"
+        >✨ {{ t('AI摘要') }}</text>
+      </view>
+      <!-- P2-6: AI摘要卡片 -->
+      <view v-if="summaryLoading || summaryText" class="ai-summary">
+        <view class="ai-summary__head">
+          <text class="ai-summary__label">✨ {{ aiLabel }}</text>
+          <text v-if="summaryText" class="ai-summary__close" @tap="summaryText = ''">×</text>
+        </view>
+        <text v-if="summaryLoading" class="ai-summary__text">{{ t('AI 正在阅读全文...') }}</text>
+        <text v-else class="ai-summary__text">{{ summaryText }}</text>
       </view>
       <view class="comment-section">
         <view class="comment-section__header">
@@ -206,7 +233,7 @@ import CustomNavBar from '@/components/CustomNavBar.vue'
 import ShareButton from '@/components/ShareButton.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import VotePanel from '@/components/VotePanel.vue'
-import { contentApi, commentApi, ossApi, userApi } from '@/services/api'
+import { contentApi, commentApi, ossApi, userApi, reactionApi, aiApi } from '@/services/api'
 import type { PageResult } from '@/services/api/core'
 import { useShareCenter } from '@/composables/useShareCenter'
 import { useShareCard } from '@/composables/useShareCard'
@@ -513,8 +540,74 @@ function applyProfiles(list: DetailComment[]) {
   }
 }
 
-const loadData = async () => {
-  if (!contentId.value) return
+// ============ P1-10: 表情回应 ============
+const EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🔥']
+const reactions = ref(EMOJIS.map(e => ({ emoji: e, count: 0 })))
+const myReaction = ref<string | null>(null)
+const reacting = ref(false)
+
+const loadReactions = async () => {
+  try {
+    const res = await reactionApi.summary(contentId.value)
+    if (!res) return
+    const counts = res.counts || {}
+    reactions.value = EMOJIS.map(e => ({ emoji: e, count: counts[e] || 0 }))
+    myReaction.value = res.mine || null
+  } catch { /* 回应加载失败静默 */ }
+}
+
+const handleReact = async (emoji: string) => {
+  if (!auth.isAuthenticated) { Taro.showToast({ title: t('请先登录'), icon: 'none' }); return }
+  if (reacting.value) return
+  reacting.value = true
+  // 乐观更新
+  const prev = myReaction.value
+  reactions.value = reactions.value.map(r => {
+    if (r.emoji === emoji) return { ...r, count: r.count + (prev === emoji ? -1 : 1) }
+    if (prev && r.emoji === prev) return { ...r, count: Math.max(0, r.count - 1) }
+    return r
+  })
+  myReaction.value = prev === emoji ? null : emoji
+  try {
+    const res = await reactionApi.toggle(contentId.value, emoji)
+    const counts = res?.counts || {}
+    reactions.value = EMOJIS.map(e => ({ emoji: e, count: counts[e] || 0 }))
+    myReaction.value = res?.mine || null
+    Taro.vibrateShort({ type: 'light' })
+  } catch {
+    // 回滚后从服务端恢复
+    loadReactions()
+    Taro.showToast({ title: t('操作失败'), icon: 'none' })
+  } finally {
+    reacting.value = false
+  }
+}
+
+// ============ P2-6: AI 摘要 ============
+const summaryText = ref('')
+const summaryLoading = ref(false)
+const aiLabel = t('内容由 AI 生成')
+
+const handleSummary = async () => {
+  if (summaryLoading.value) return
+  if (summaryText.value) { summaryText.value = ''; return }
+  if (!auth.isAuthenticated) { Taro.showToast({ title: t('请先登录'), icon: 'none' }); return }
+  summaryLoading.value = true
+  try {
+    const res = await aiApi.summary(contentId.value)
+    if (res?.available && res.summary) {
+      summaryText.value = res.summary
+    } else {
+      Taro.showToast({ title: t('AI 暂时不可用，稍后再试'), icon: 'none' })
+    }
+  } catch (e) {
+    Taro.showToast({ title: (e as Error)?.message || t('摘要生成失败'), icon: 'none' })
+  } finally {
+    summaryLoading.value = false
+  }
+}
+
+const loadData = async () => {  if (!contentId.value) return
   // 修复: 竞态条件防护
   const currentRequestId = ++loadRequestId
   loading.value = true
@@ -534,6 +627,8 @@ const loadData = async () => {
     if (currentRequestId !== loadRequestId) return
     // P0-8: 版主身份检查（静默，失败视为非版主）
     checkModerator()
+    // P1-10: 加载表情回应
+    loadReactions()
     await loadComments()
     if (currentRequestId !== loadRequestId) return
     // 加载相关推荐
@@ -801,6 +896,30 @@ useShareTimeline(() => ({
 .detail-image { width: 100%; border-radius: 8rpx; }
 .detail-image-badge { position: absolute; right: 12rpx; bottom: 20rpx; background: rgba(0,0,0,0.6); color: #fff; font-size: 20rpx; padding: 4rpx 12rpx; border-radius: 20rpx; }
 .detail-stats { display: flex; gap: 24rpx; padding: 16rpx 24rpx; font-size: 24rpx; color: #999; }
+.detail-stats__ai { color: #4f46e5; font-weight: 600; margin-left: auto; }
+/* P2-6: AI 摘要卡片 */
+.ai-summary {
+  margin: 0 24rpx 16rpx;
+  background: linear-gradient(135deg, #f3f4ff, #faf5ff);
+  border: 1rpx solid #e0e4ff;
+  border-radius: 16rpx;
+  padding: 24rpx;
+}
+.ai-summary__head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8rpx; }
+.ai-summary__label { font-size: 22rpx; color: #4f46e5; font-weight: 600; }
+.ai-summary__close { font-size: 32rpx; color: #999; padding: 0 8rpx; }
+.ai-summary__text { font-size: 26rpx; color: #444; line-height: 1.7; }
+/* P1-10: 表情回应栏 */
+.reaction-bar { display: flex; flex-wrap: wrap; gap: 12rpx; padding: 8rpx 24rpx 16rpx; }
+.reaction-bar__item {
+  display: flex; align-items: center; gap: 6rpx;
+  background: #f5f5f5; border-radius: 28rpx; padding: 10rpx 22rpx;
+  transition: transform 0.15s ease;
+  &:active { transform: scale(0.92); }
+  &--mine { background: #f3f4ff; box-shadow: inset 0 0 0 2rpx #4f46e5; }
+}
+.reaction-bar__emoji { font-size: 30rpx; }
+.reaction-bar__count { font-size: 24rpx; color: #4f46e5; font-weight: 600; }
 .comment-section { padding: 24rpx; }
 .section-title { font-size: 30rpx; font-weight: 600; margin-bottom: 16rpx; display: block; }
 .comment-section__header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16rpx; }
@@ -870,6 +989,12 @@ useShareTimeline(() => ({
   .detail-toolbar__btn { color: #666; background: #2a2a2a; }
   .detail-toolbar__btn--active { color: #818cf8; background: #312e81; }
   .detail-stats { color: #888; }
+  .detail-stats__ai { color: #818cf8; }
+  .ai-summary { background: #1a1a2e; border-color: #312e81; }
+  .ai-summary__label { color: #818cf8; }
+  .ai-summary__text { color: #bbb; }
+  .reaction-bar__item { background: #2a2a2a; &--mine { background: #312e81; } }
+  .reaction-bar__count { color: #818cf8; }
   .comment-section { background: #121212; }
   .section-title { color: #f5f5f5; }
   .comment-item { border-bottom-color: #333; }

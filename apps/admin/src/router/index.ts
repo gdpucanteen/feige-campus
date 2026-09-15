@@ -341,6 +341,12 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/views/settings/logs.vue'),
         meta: { title: '操作日志', i18nKey: 'admin.menu.logs', icon: 'Notebook' },
       },
+      {
+        path: 'feedback',
+        name: 'FeedbackManage',
+        component: () => import('@/views/settings/feedback.vue'),
+        meta: { title: '用户反馈', i18nKey: 'admin.menu.feedback', icon: 'ChatLineRound', roles: ['admin'] },
+      },
     ],
   },
   {

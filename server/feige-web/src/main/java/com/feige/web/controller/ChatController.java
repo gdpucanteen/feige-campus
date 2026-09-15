@@ -49,6 +49,10 @@ public class ChatController {
         chat.setSenderId(userId);
         chat.setReceiverId(dto.getReceiverId());
         chat.setMessageContent(dto.getMessageContent());
+        // P1-2: 图片消息白名单 — 仅允许客户端声明 3=图片，其余一律按文本处理
+        if (Integer.valueOf(3).equals(dto.getMessageType())) {
+            chat.setMessageType(3);
+        }
 
         return CommonResult.ok(chatService.sendMessage(chat));
     }

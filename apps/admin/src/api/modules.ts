@@ -111,7 +111,7 @@ export const adminApi = {
     request<void>({ url: `/v1/admin/schools/${schoolId}`, method: 'DELETE' }),
   // 学生认证审核 — 对应后端 AdminCertificationController
   // GET /v1/admin/certification/list: 认证列表（state: 0=待审 1=已通过 2=已拒绝）
-  getVerifications: (params: { page?: number; pageSize?: number; state?: number; schoolId?: number; keyword?: string }) =>
+  getVerifications: (params: { page?: number; pageSize?: number; state?: number; schoolId?: number }) =>
     request<PageResult<Record<string, unknown>>>({ url: '/v1/admin/certification/list', params: params as Record<string, string | number | boolean | undefined> }),
   // POST /v1/admin/certification/{id}/approve: 通过认证
   approveVerification: (id: string) =>
@@ -497,12 +497,17 @@ export const logApi = {
    * 2. 不再下发 schoolId — 后端 SEC-REC-01 修复后从 JWT 获取（保留入参类型兼容旧调用方，运行时忽略）
    * 3. 将 Page 对象解包为统一 PageResult 结构（调用方按数组判断导致列表恒为空）
    */
-  list: async (params?: { page?: number; pageSize?: number; schoolId?: number }): Promise<PageResult<unknown>> => {
+  list: async (params?: { page?: number; pageSize?: number; schoolId?: number; userId?: string; action?: string }): Promise<PageResult<unknown>> => {
     const page = params?.page || 1
     const pageSize = params?.pageSize || 20
     const data = await request<OperationRecordPage>({
       url: '/v1/operation/record/list',
-      params: { page, pageSize },
+      params: {
+        page,
+        pageSize,
+        ...(params?.userId ? { userId: params.userId } : {}),
+        ...(params?.action ? { action: params.action } : {}),
+      },
     })
     const records = Array.isArray(data?.records) ? data.records : []
     return {
@@ -513,6 +518,33 @@ export const logApi = {
       hasMore: false,
     }
   },
+}
+
+// ============ 用户反馈 API ============
+export type FeedbackStatus = 'pending' | 'processing' | 'resolved' | 'closed'
+export type FeedbackType = 'bug' | 'suggestion' | 'complaint' | 'other'
+
+export interface AdminFeedback {
+  id: string
+  userId?: string
+  schoolId?: number
+  type: FeedbackType | string
+  content: string
+  contact?: string
+  status: FeedbackStatus | string
+  reply?: string
+  createdAt?: string
+  updatedAt?: string
+}
+
+export const feedbackApi = {
+  list: (params?: { page?: number; pageSize?: number; status?: FeedbackStatus }) =>
+    request<PageResult<AdminFeedback>>({
+      url: '/v1/feedback/admin/list',
+      params: params as Record<string, string | number | boolean | undefined> | undefined,
+    }),
+  update: (id: string, data: { status: FeedbackStatus; reply?: string }) =>
+    request<void>({ url: `/v1/feedback/admin/${id}`, method: 'PUT', data }),
 }
 
 // ============ 社交功能 API ============
@@ -612,7 +644,7 @@ export const infocardApi = {
 // B-8: 对应后端 AdminAdvertisementController /v1/admin/adv/*
 export const advertisementApi = {
   /** [Admin] 广告列表 */
-  list: (params: { page?: number; pageSize?: number; schoolId?: number; state?: number }) =>
+    list: (params: { page?: number; pageSize?: number; schoolId?: number; state?: number; showPosition?: string }) =>
     request<PageResult<unknown>>({ url: '/v1/admin/adv/list', params: params as Record<string, string | number | boolean | undefined> }),
   /** [Admin] 新增广告 */
   create: (data: Record<string, unknown>) =>
