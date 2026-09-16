@@ -35,6 +35,7 @@
 | PUT | `/v1/admin/contents/{contentId}/top` | ADMIN + 限流 | `isTop` | 置顶/取消 |
 | PUT | `/v1/admin/contents/{contentId}/special` | ADMIN + 限流 | `isSpecial` | 加精/取消 |
 | DELETE | `/v1/admin/contents/{contentId}` | ADMIN + 限流 | — | 删除帖子（P2 新增，软删=TAKEN_DOWN + 清缓存/ES） |
+| PUT | `/v1/admin/contents/plates/{plateId}/state` | ADMIN + 限流 | `state`（0=通过上线/3=驳回） | 自建板块审批（P2 新增；用户端创建的板块 plateState=2 待审核） |
 
 **AdminPlateModeratorController** — `/v1/admin/plates/{plateId}/moderators`（P2-16b 新增：版主任免）
 
