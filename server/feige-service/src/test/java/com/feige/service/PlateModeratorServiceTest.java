@@ -16,7 +16,9 @@ import static org.mockito.Mockito.when;
 class PlateModeratorServiceTest {
 
     private final PlateMapper plateMapper = mock(PlateMapper.class);
-    private final PlateModeratorService service = new PlateModeratorService(plateMapper);
+    private final com.feige.service.domain.user.mapper.UserMapper userMapper = mock(com.feige.service.domain.user.mapper.UserMapper.class);
+    // P2-16b: 任命版主 Mapper 不注入（null）→ 降级为仅创建者判定，与旧行为一致
+    private final PlateModeratorService service = new PlateModeratorService(plateMapper, userMapper);
 
     @Test
     void moderatorAccessRequiresMatchingPlateOwner() {

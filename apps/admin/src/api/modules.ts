@@ -62,6 +62,13 @@ export const adminApi = {
   // P2: 官方账号标识
   setUserOfficial: (userId: string, isOfficial: boolean) =>
     request<void>({ url: `/v1/admin/users/${userId}/official`, method: 'PUT', params: { isOfficial } }),
+  // P2-16b: 版主任免
+  getPlateModerators: (plateId: string) =>
+    request<Record<string, unknown>[]>({ url: `/v1/admin/plates/${plateId}/moderators` }),
+  appointPlateModerator: (plateId: string, userId: string) =>
+    request<void>({ url: `/v1/admin/plates/${plateId}/moderators`, method: 'POST', params: { userId } }),
+  removePlateModerator: (plateId: string, userId: string) =>
+    request<void>({ url: `/v1/admin/plates/${plateId}/moderators`, method: 'DELETE', params: { userId } }),
   // P1-8: 评论管理
   getComments: (params: { page?: number; pageSize?: number; contentId?: string; userId?: string; state?: number; keyword?: string }) =>
     request<PageResult<unknown>>({ url: '/v1/admin/comments', params: params as Record<string, string | number | boolean | undefined> }),

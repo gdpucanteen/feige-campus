@@ -59,7 +59,7 @@
       <!-- A19修复: 添加编辑/删除操作列 -->
       <el-table-column
         :label="t('操作')"
-        width="160"
+        width="220"
         fixed="right"
       >
         <template #default="{ row }">
@@ -68,6 +68,10 @@
             type="primary"
             @click="handleEdit(row)"
           >{{ t('编辑') }}</el-button>
+          <el-button
+            size="small"
+            @click="openModerators(row)"
+          >{{ t('版主') }}</el-button>
           <el-button
             size="small"
             type="danger"
@@ -119,13 +123,56 @@
         >{{ t('保存') }}</el-button>
       </template>
     </el-dialog>
+
+    <!-- P2-16b: 版主管理弹窗 -->
+    <el-dialog
+      v-model="showModDialog"
+      :title="t('版主管理') + ' — ' + (modPlate?.plateName || '')"
+      width="520px"
+    >
+      <div class="mod-appoint-row">
+        <el-input
+          v-model="modUserIdInput"
+          :placeholder="t('输入用户ID任命版主')"
+          style="flex: 1; margin-right: 8px"
+        />
+        <el-button
+          type="primary"
+          :loading="modSaving"
+          @click="handleAppoint"
+        >{{ t('任命') }}</el-button>
+      </div>
+      <el-table :data="moderators" size="small" border max-height="320">
+        <el-table-column prop="userId" :label="t('用户ID')" min-width="180" show-overflow-tooltip />
+        <el-table-column prop="nickName" :label="t('昵称')" min-width="120" />
+        <el-table-column :label="t('类型')" width="90">
+          <template #default="{ row }">
+            <el-tag :type="row.isCreator ? 'success' : 'info'" size="small">
+              {{ row.isCreator ? t('创建者') : t('任命') }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column :label="t('操作')" width="80">
+          <template #default="{ row }">
+            <el-button
+              v-if="!row.isCreator"
+              size="small"
+              type="danger"
+              plain
+              @click="handleRemoveMod(row)"
+            >{{ t('移除') }}</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div class="form-item-hint" style="margin-top: 8px">{{ t('创建者天然拥有版主权限；任命版主可在小程序端对本板块帖子执行置顶/加精/折叠/删除') }}</div>
+    </el-dialog>
   </div>
 </template>
 <script setup lang="ts">
 import { ref, reactive, onMounted } from 'vue'
 import { Plus } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { plateApi, contentApi } from '@/api'
+import { plateApi, contentApi, adminApi } from '@/api'
 import type { TableRecord } from '@/api'
 import { useI18n } from 'vue-i18n'
 import { escapeHtml } from '@/utils/frontend-helpers'
@@ -184,6 +231,58 @@ const handleEdit = (row: TableRecord) => {
   editingId.value = row.plateId
   Object.assign(form, { plateName: row.plateName, schoolId: row.schoolId, cateId: row.cateId || 0 })
   showDialog.value = true
+}
+
+// P2-16b: 版主管理
+const showModDialog = ref(false)
+const modPlate = ref<TableRecord | null>(null)
+const moderators = ref<TableRecord[]>([])
+const modUserIdInput = ref('')
+const modSaving = ref(false)
+
+const openModerators = async (row: TableRecord) => {
+  modPlate.value = row
+  modUserIdInput.value = ''
+  showModDialog.value = true
+  await loadModerators()
+}
+
+const loadModerators = async () => {
+  if (!modPlate.value) return
+  try {
+    moderators.value = (await adminApi.getPlateModerators(String(modPlate.value.plateId))) as TableRecord[]
+  } catch (e) {
+    ElMessage.error((e as Error)?.message || t('加载失败'))
+    moderators.value = []
+  }
+}
+
+const handleAppoint = async () => {
+  const uid = modUserIdInput.value.trim()
+  if (!uid || !modPlate.value) { ElMessage.warning(t('请输入用户ID')); return }
+  modSaving.value = true
+  try {
+    await adminApi.appointPlateModerator(String(modPlate.value.plateId), uid)
+    ElMessage.success(t('已任命'))
+    modUserIdInput.value = ''
+    loadModerators()
+  } catch (e) {
+    ElMessage.error((e as Error)?.message || t('操作失败'))
+  } finally {
+    modSaving.value = false
+  }
+}
+
+const handleRemoveMod = async (row: TableRecord) => {
+  if (!modPlate.value) return
+  try {
+    await ElMessageBox.confirm(t('确定移除该版主吗？'), t('移除版主'), { type: 'warning' })
+    await adminApi.removePlateModerator(String(modPlate.value.plateId), String(row.userId))
+    ElMessage.success(t('已移除'))
+    loadModerators()
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error((e as Error)?.message || t('操作失败'))
+  }
 }
 
 // A19修复: 统一保存（新建或编辑）
