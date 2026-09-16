@@ -72,6 +72,10 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
     private final com.feige.service.domain.trade.service.SecondhandService secondhandService;
     private final WalletService walletService;
     private final UserWalletService userWalletService;
+
+    // P2: 二手结算模式（平台代持/微信分账/电商收付通）— 可缺省依赖（单测无需注入，默认平台代持）
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.domain.payment.service.SecondhandSettlementService settlementService;
     private final PaymentCompensationService paymentCompensationService;
     private final DomainEventPublisher eventPublisher;
     private final MessageProducer messageProducer;
@@ -818,6 +822,17 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             Payer payer = new Payer();
             payer.setOpenid(user.getOpenId());
             request.setPayer(payer);
+
+            // P2: 二手闲置微信分账模式 —— 下单时声明 profit_sharing=true，支付后资金冻结待分账
+            if ("SECONDHAND".equals(orderType)
+                    && settlementService != null
+                    && com.feige.service.domain.payment.service.SecondhandSettlementService.MODE_PROFIT_SHARING
+                            .equals(settlementService.getMode())) {
+                SettleInfo settleInfo = new SettleInfo(); // payments.jsapi.model.SettleInfo
+                settleInfo.setProfitSharing(true);
+                request.setSettleInfo(settleInfo);
+                log.info("二手分账模式: JSAPI下单声明profit_sharing=true, orderNum={}", orderNum);
+            }
 
             JsapiService service = weChatPayConfig.getJsapiService();
             if (service == null) {
@@ -2022,8 +2037,13 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                                 .set(com.feige.service.domain.trade.entity.Secondhand::getFinishTime, LocalDateTime.now())
                                 .set(com.feige.service.domain.trade.entity.Secondhand::getUpdateTime, LocalDateTime.now()));
                         if (affected) {
-                            log.info("二手交易担保初始化+状态联动: orderNum={}, itemId={}, orderState 1→2, finishTime已设置", 
+                            log.info("二手交易担保初始化+状态联动: orderNum={}, itemId={}, orderState 1→2, finishTime已设置",
                                     orderNum, secondhandItem.getId());
+                            // P2: 结算模式挂点① —— 微信分账模式下登记分账接收方/待分账状态
+                            if (settlementService != null) {
+                                settlementService.onSecondhandPaid(secondhandItem.getId(),
+                                        secondhandItem.getPublisherId(), transactionId);
+                            }
                         } else {
                             // 可能是 escrowState 已有值（重复回调）或 orderState 不是 1（已被其他流程处理）
                             log.warn("二手交易担保初始化跳过(CAS未命中): orderNum={}, currentOrderState={}, currentEscrowState={}",

@@ -225,6 +225,10 @@ export const secondhandApi = {
   // 管理端删除商品 — AdminSecondhandController DELETE /v1/admin/secondhand/{id}
   // （在途担保中的订单返回 80001/404，ApiError.message 为后端原始提示）
   adminDelete: (id: string) => request<void>({ url: `/v1/admin/secondhand/${id}`, method: 'DELETE' }),
+  // P2: 结算模式切换（平台代持/微信分账/电商收付通）
+  getSettlementMode: () => request<string>({ url: '/v1/admin/secondhand/settlement-mode' }),
+  setSettlementMode: (mode: string) =>
+    request<string>({ url: '/v1/admin/secondhand/settlement-mode', method: 'PUT', params: { mode } }),
 }
 
 // ============ SecondHand Chat API ============

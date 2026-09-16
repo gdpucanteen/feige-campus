@@ -22,7 +22,8 @@ public interface SecondhandService extends IService<Secondhand> {
      */
     Page<Secondhand> pageSecondhandWithPrice(int page, int size, Integer schoolId,
                                               String keyword, String orderKind, String sort,
-                                              java.math.BigDecimal minPrice, java.math.BigDecimal maxPrice);
+                                              java.math.BigDecimal minPrice, java.math.BigDecimal maxPrice,
+                                              Integer conditionLevel);
 
     /**
      * 获取二手订单详情
@@ -176,6 +177,13 @@ public interface SecondhandService extends IService<Secondhand> {
      * @return 自动退款笔数
      */
     int autoApproveRefund();
+
+    /**
+     * P2-9.3: 发货超时自动退款
+     * 买家付款(orderState=2, escrowState=0)后 72h 卖家仍未填运单号 → 自动原路退款 + 卖家信用扣分
+     * @return 自动退款笔数
+     */
+    int autoRefundUnshippedOrders();
 
     /**
      * P1: 收藏/想要商品

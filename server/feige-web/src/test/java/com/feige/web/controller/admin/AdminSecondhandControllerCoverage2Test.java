@@ -45,7 +45,8 @@ class AdminSecondhandControllerCoverage2Test {
     void setUp() {
         MockitoAnnotations.openMocks(this);
         TableInfoHelper.initTableInfo(new MybatisMapperBuilderAssistant(new MybatisConfiguration(), ""), Secondhand.class);
-        controller = new AdminSecondhandController(secondhandService);
+        controller = new AdminSecondhandController(secondhandService,
+                org.mockito.Mockito.mock(com.feige.service.domain.payment.service.SecondhandSettlementService.class));
         when(secondhandService.getBaseMapper()).thenReturn(secondhandMapper);
         // adminDelete 经 SecurityUtils.getCurrentUserId() 读取当前请求属性（RequestContextHolder →
         // request.getAttribute("userId")）。纯 Mockito 单测无请求上下文会得到 null，导致

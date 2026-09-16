@@ -58,6 +58,7 @@ public class SecondhandController {
             @RequestParam(defaultValue = "latest") String sort,
             @RequestParam(required = false) BigDecimal minPrice,
             @RequestParam(required = false) BigDecimal maxPrice,
+            @RequestParam(required = false) Integer conditionLevel,
             HttpServletRequest request
     ) {
         int effectiveSize = resolvePageSize(pageSize, size);
@@ -67,7 +68,7 @@ public class SecondhandController {
             Integer currentSchoolId = RequestAttributes.schoolIdInt(schoolIdObj);
             if (currentSchoolId != null) schoolId = currentSchoolId;
         }
-        var p = secondhandService.pageSecondhandWithPrice(page, effectiveSize, schoolId, keyword, orderKind, sort, minPrice, maxPrice);
+        var p = secondhandService.pageSecondhandWithPrice(page, effectiveSize, schoolId, keyword, orderKind, sort, minPrice, maxPrice, conditionLevel);
         return CommonResult.ok(PageResult.from(p));
     }
 

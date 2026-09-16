@@ -53,9 +53,9 @@ class SecondhandControllerTest {
         var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Secondhand>(1, 10);
         page.setRecords(java.util.Collections.emptyList());
         page.setTotal(0);
-        when(secondhandService.pageSecondhandWithPrice(1, 10, 1, null, null, "latest", null, null)).thenReturn(page);
+        when(secondhandService.pageSecondhandWithPrice(1, 10, 1, null, null, "latest", null, null, null)).thenReturn(page);
 
-        CommonResult<?> result = secondhandController.list(1, 10, null, null, null, null, "latest", null, null, request);
+        CommonResult<?> result = secondhandController.list(1, 10, null, null, null, null, "latest", null, null, null, request);
 
         assertEquals(200, result.getCode());
     }
@@ -154,9 +154,9 @@ class SecondhandControllerTest {
         var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Secondhand>(1, 10);
         page.setRecords(java.util.Collections.emptyList());
         page.setTotal(0);
-        when(secondhandService.pageSecondhandWithPrice(1, 10, 2, "手机", null, "latest", null, null)).thenReturn(page);
+        when(secondhandService.pageSecondhandWithPrice(1, 10, 2, "手机", null, "latest", null, null, null)).thenReturn(page);
 
-        CommonResult<?> result = secondhandController.list(1, 10, null, 1, "手机", null, "latest", null, null, request);
+        CommonResult<?> result = secondhandController.list(1, 10, null, 1, "手机", null, "latest", null, null, null, request);
 
         assertEquals(200, result.getCode());
     }
@@ -170,9 +170,9 @@ class SecondhandControllerTest {
         var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Secondhand>(1, 10);
         page.setRecords(java.util.Collections.emptyList());
         page.setTotal(0);
-        when(secondhandService.pageSecondhandWithPrice(1, 10, 1, null, null, "latest", null, null)).thenReturn(page);
+        when(secondhandService.pageSecondhandWithPrice(1, 10, 1, null, null, "latest", null, null, null)).thenReturn(page);
 
-        CommonResult<?> result = secondhandController.list(1, 10, null, 1, null, null, "latest", null, null, request);
+        CommonResult<?> result = secondhandController.list(1, 10, null, 1, null, null, "latest", null, null, null, request);
 
         assertEquals(200, result.getCode());
     }
@@ -210,17 +210,17 @@ class SecondhandControllerTest {
     void testList_pageSizeAliasPrecedenceAndFallback() {
         when(request.getAttribute("schoolId")).thenReturn(1);
         var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Secondhand>(1, 10);
-        when(secondhandService.pageSecondhandWithPrice(anyInt(), anyInt(), any(), any(), any(), any(), any(), any()))
+        when(secondhandService.pageSecondhandWithPrice(anyInt(), anyInt(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(page);
 
         // pageSize=20 优先于 size=10
-        secondhandController.list(1, 10, 20, null, null, null, "latest", null, null, request);
+        secondhandController.list(1, 10, 20, null, null, null, "latest", null, null, null, request);
         // 仅传 size=15（旧客户端）→ 回退 size
-        secondhandController.list(1, 15, null, null, null, null, "latest", null, null, request);
+        secondhandController.list(1, 15, null, null, null, null, "latest", null, null, null, request);
 
         org.mockito.ArgumentCaptor<Integer> sizeCaptor = org.mockito.ArgumentCaptor.forClass(Integer.class);
         verify(secondhandService, times(2)).pageSecondhandWithPrice(anyInt(), sizeCaptor.capture(),
-                any(), any(), any(), any(), any(), any());
+                any(), any(), any(), any(), any(), any(), any());
         assertEquals(java.util.List.of(20, 15), sizeCaptor.getAllValues());
     }
 
@@ -231,9 +231,9 @@ class SecondhandControllerTest {
         var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Secondhand>(1, 10);
         page.setRecords(java.util.Collections.emptyList());
         page.setTotal(0);
-        when(secondhandService.pageSecondhandWithPrice(1, 10, 1, null, "数码电子", "latest", null, null)).thenReturn(page);
+        when(secondhandService.pageSecondhandWithPrice(1, 10, 1, null, "数码电子", "latest", null, null, null)).thenReturn(page);
 
-        CommonResult<?> result = secondhandController.list(1, 10, null, null, null, "数码电子", "latest", null, null, request);
+        CommonResult<?> result = secondhandController.list(1, 10, null, null, null, "数码电子", "latest", null, null, null, request);
 
         assertEquals(200, result.getCode());
     }

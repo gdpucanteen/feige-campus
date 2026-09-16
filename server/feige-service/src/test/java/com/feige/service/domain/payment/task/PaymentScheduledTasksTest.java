@@ -28,12 +28,13 @@ import static org.mockito.Mockito.*;
 class PaymentScheduledTasksTest {
 
     @Mock private PaymentService paymentService;
+    @Mock private com.feige.service.domain.trade.service.SecondhandService secondhandService;
 
     private PaymentScheduledTasks tasks;
 
     @BeforeEach
     void setUp() {
-        tasks = new PaymentScheduledTasks(paymentService);
+        tasks = new PaymentScheduledTasks(paymentService, secondhandService);
     }
 
     @Test
@@ -144,6 +145,64 @@ class PaymentScheduledTasksTest {
         assertLockAndScheduled("closeExpiredPendingPayments", "paymentCloseExpired");
         assertLockAndScheduled("reconcileStuckWithdrawals", "paymentWithdrawRefundingReconcile");
         assertLockAndScheduled("reconcileEscrowUnsettled", "paymentEscrowUnsettledReconcile");
+    }
+
+    // ==================== P0-1/P2-9.3: 二手资金定时任务挂载 ====================
+
+    @Test
+    @DisplayName("secondhandAutoConfirmEscrow — 委托并接收确认笔数（P0-1a 挂载引信）")
+    void secondhandAutoConfirmEscrow_delegates() {
+        when(secondhandService.autoConfirmEscrow()).thenReturn(2);
+        assertDoesNotThrow(() -> tasks.secondhandAutoConfirmEscrow());
+        verify(secondhandService).autoConfirmEscrow();
+    }
+
+    @Test
+    @DisplayName("secondhandAutoConfirmEscrow — 服务层异常不逃逸")
+    void secondhandAutoConfirmEscrow_swallowsException() {
+        when(secondhandService.autoConfirmEscrow()).thenThrow(new RuntimeException("db down"));
+        assertDoesNotThrow(() -> tasks.secondhandAutoConfirmEscrow());
+        verify(secondhandService).autoConfirmEscrow();
+    }
+
+    @Test
+    @DisplayName("secondhandAutoApproveRefund — 委托并接收退款笔数（P0-1b 挂载引信）")
+    void secondhandAutoApproveRefund_delegates() {
+        when(secondhandService.autoApproveRefund()).thenReturn(1);
+        assertDoesNotThrow(() -> tasks.secondhandAutoApproveRefund());
+        verify(secondhandService).autoApproveRefund();
+    }
+
+    @Test
+    @DisplayName("secondhandAutoApproveRefund — 服务层异常不逃逸")
+    void secondhandAutoApproveRefund_swallowsException() {
+        when(secondhandService.autoApproveRefund()).thenThrow(new RuntimeException("wechat api down"));
+        assertDoesNotThrow(() -> tasks.secondhandAutoApproveRefund());
+        verify(secondhandService).autoApproveRefund();
+    }
+
+    @Test
+    @DisplayName("secondhandAutoRefundUnshipped — 委托并接收退款笔数（P2-9.3 发货超时）")
+    void secondhandAutoRefundUnshipped_delegates() {
+        when(secondhandService.autoRefundUnshippedOrders()).thenReturn(1);
+        assertDoesNotThrow(() -> tasks.secondhandAutoRefundUnshipped());
+        verify(secondhandService).autoRefundUnshippedOrders();
+    }
+
+    @Test
+    @DisplayName("secondhandAutoRefundUnshipped — 服务层异常不逃逸")
+    void secondhandAutoRefundUnshipped_swallowsException() {
+        when(secondhandService.autoRefundUnshippedOrders()).thenThrow(new RuntimeException("db down"));
+        assertDoesNotThrow(() -> tasks.secondhandAutoRefundUnshipped());
+        verify(secondhandService).autoRefundUnshippedOrders();
+    }
+
+    @Test
+    @DisplayName("ShedLock 契约 — 二手三个资金任务锁名注册（多实例互斥）")
+    void secondhandSchedulerLockContract_isStable() throws Exception {
+        assertLockAndScheduled("secondhandAutoConfirmEscrow", "secondhandAutoConfirmEscrow");
+        assertLockAndScheduled("secondhandAutoApproveRefund", "secondhandAutoApproveRefund");
+        assertLockAndScheduled("secondhandAutoRefundUnshipped", "secondhandAutoRefundUnshipped");
     }
 
     private void assertLockAndScheduled(String methodName, String expectedLockName) throws Exception {

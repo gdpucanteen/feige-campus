@@ -72,7 +72,7 @@ class SecondhandServiceDeepCoverageTest extends MybatisPlusTestBase {
     void listQueriesApplyFiltersAndReturnPageForEachSortMode() {
         assertEquals(1, service.pageSecondhand(1, 10, 1, "book", "book", "price_asc").getCurrent());
         assertEquals(1, service.pageSecondhand(1, 10, 1, "book", "book", "price_desc").getCurrent());
-        assertEquals(1, service.pageSecondhandWithPrice(1, 10, 0, "", "", "other", BigDecimal.ZERO, new BigDecimal("20")).getCurrent());
+        assertEquals(1, service.pageSecondhandWithPrice(1, 10, 0, "", "", "other", BigDecimal.ZERO, new BigDecimal("20"), null).getCurrent());
         assertEquals(1, service.pageUserSecondhand(1, 10, "seller", -1).getCurrent());
         // V3-R2-4: pagePurchasedSecondhand 新增 escrowStates 过滤参数（null=不过滤）
         assertEquals(1, service.pagePurchasedSecondhand(1, 10, "buyer", 2, null).getCurrent());

@@ -59,6 +59,29 @@
 
     <!-- 运营看板 Tab -->
     <div v-if="activeTab === 'dashboard'">
+      <!-- P2: 结算模式切换 -->
+      <el-card shadow="hover" style="margin-bottom: 16px">
+        <div class="settlement-card">
+          <div class="settlement-card__info">
+            <div class="settlement-card__title">{{ t('货款结算模式') }}</div>
+            <div class="settlement-card__hint">{{ t('平台代持=货款由平台担保后钱包打款；微信分账=支付即冻结、确认后分账直达卖家（需商户号开通分账并提额至100%）；电商收付通=需卖家完成二级商户进件，未进件自动降级平台代持') }}</div>
+          </div>
+          <div class="settlement-card__ctrl">
+            <el-radio-group v-model="settlementMode">
+              <el-radio-button value="PLATFORM_ESCROW">{{ t('平台代持') }}</el-radio-button>
+              <el-radio-button value="PROFIT_SHARING">{{ t('微信分账') }}</el-radio-button>
+              <el-radio-button value="ECOMMERCE_PAY">{{ t('电商收付通') }}</el-radio-button>
+            </el-radio-group>
+            <el-button
+              type="primary"
+              :loading="settlementSaving"
+              :disabled="settlementMode === settlementModeSaved"
+              style="margin-left: 12px"
+              @click="handleSaveSettlementMode"
+            >{{ t('保存') }}</el-button>
+          </div>
+        </div>
+      </el-card>
       <el-row v-loading="dashboardLoading" :gutter="16">
         <el-col :span="6">
           <el-card shadow="hover">
@@ -269,6 +292,34 @@ const dashboardData = ref<Record<string, number>>({})
 const escrowLoading = ref(false)
 const escrowData = ref<Record<string, number>>({})
 
+// P2: 结算模式切换
+const settlementMode = ref('PLATFORM_ESCROW')
+const settlementModeSaved = ref('PLATFORM_ESCROW')
+const settlementSaving = ref(false)
+
+const loadSettlementMode = async () => {
+  try {
+    const mode = await secondhandApi.getSettlementMode()
+    if (mode) {
+      settlementMode.value = mode
+      settlementModeSaved.value = mode
+    }
+  } catch { /* ignore */ }
+}
+
+const handleSaveSettlementMode = async () => {
+  settlementSaving.value = true
+  try {
+    const saved = await secondhandApi.setSettlementMode(settlementMode.value)
+    settlementModeSaved.value = saved || settlementMode.value
+    ElMessage.success(t('结算模式已切换'))
+  } catch (e) {
+    ElMessage.error((e as Error)?.message || t('操作失败'))
+  } finally {
+    settlementSaving.value = false
+  }
+}
+
 const loadDashboard = async () => {
   dashboardLoading.value = true
   try { dashboardData.value = await secondhandApi.dashboard() || {} } catch { /* ignore */ } finally { dashboardLoading.value = false }
@@ -323,7 +374,7 @@ const handleForceRefund = async (row: TableRecord) => {
 
 // Tab 切换时加载数据
 watch(activeTab, (tab) => {
-  if (tab === 'dashboard') loadDashboard()
+  if (tab === 'dashboard') { loadDashboard(); loadSettlementMode() }
   if (tab === 'arbitration') loadArbitration()
 })
 
@@ -335,6 +386,10 @@ onMounted(loadData)
 .page-header h2 { font-size: 20px; font-weight: 600; }
 .filter-bar { display: flex; gap: 12px; margin-bottom: 16px; }
 .stat-card { text-align: center; padding: 12px 0; }
+.settlement-card { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.settlement-card__title { font-size: 15px; font-weight: 600; margin-bottom: 4px; }
+.settlement-card__hint { font-size: 12px; color: #999; max-width: 520px; line-height: 1.5; }
+.settlement-card__ctrl { display: flex; align-items: center; flex-shrink: 0; }
 .stat-card__num { font-size: 32px; font-weight: 700; color: #409eff; }
 .stat-card__label { font-size: 14px; color: #909399; margin-top: 4px; }
 .stat-card--warning .stat-card__num { color: #e6a23c; }

@@ -21,6 +21,11 @@
         <text class="index-page__quick-icon">🏃</text>
         <text class="index-page__quick-label">{{ t('跑腿') }}</text>
       </view>
+      <!-- P0-5: 二手闲置全站入口（原藏在"我的"二级菜单） -->
+      <view class="index-page__quick-item" @tap="goSecondhand">
+        <text class="index-page__quick-icon">🛍️</text>
+        <text class="index-page__quick-label">{{ t('闲置') }}</text>
+      </view>
       <view class="index-page__quick-item" @tap="goQuickEntry('checkin')">
         <text class="index-page__quick-icon">📅</text>
         <text class="index-page__quick-label">{{ t('签到') }}</text>
@@ -330,6 +335,10 @@ const goTopicSquare = () => {
 // P2-1: 跨校广场
 const goCrossSquare = () => {
   Taro.navigateTo({ url: '/package_cross/pages/square/index' })
+}
+// P0-5: 二手闲置首页入口
+const goSecondhand = () => {
+  Taro.navigateTo({ url: '/package_trade/pages/secondhand/index' })
 }
 const onOnboardingFinish = () => { Taro.showToast({ title: t('欢迎来到肥哥校园！'), icon: 'none', duration: 1500 }) }
 </script>

@@ -72,6 +72,17 @@ public class WeChatPayConfig {
     }
 
     /**
+     * 获取分账服务（优先从动态配置获取）— P2: 二手闲置结算模式（微信分账）
+     */
+    public com.wechat.pay.java.service.profitsharing.ProfitsharingService getProfitsharingService() {
+        Config config = dynamicPayConfigManager.getSdkConfig();
+        if (config == null) {
+            return null;
+        }
+        return new com.wechat.pay.java.service.profitsharing.ProfitsharingService.Builder().config(config).build();
+    }
+
+    /**
      * 获取 SDK Config
      */
     public Config getSdkConfig() {

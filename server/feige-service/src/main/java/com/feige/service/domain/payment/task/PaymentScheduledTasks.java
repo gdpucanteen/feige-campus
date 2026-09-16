@@ -41,6 +41,8 @@ import org.springframework.stereotype.Component;
 public class PaymentScheduledTasks {
 
     private final PaymentService paymentService;
+    // P0-1: 二手资金定时任务依赖
+    private final com.feige.service.domain.trade.service.SecondhandService secondhandService;
 
     /** 每 5 分钟重放一次待补偿记录（status=0, 单批最多 50 条, 超过 10 次失败标记永久失败） */
     @Scheduled(fixedDelay = 300_000, initialDelay = 90_000)
@@ -119,6 +121,52 @@ public class PaymentScheduledTasks {
             }
         } catch (Exception e) {
             log.error("二手担保未入账对账定时任务执行失败", e);
+        }
+    }
+
+    // ==================== P0-1/P2-9.3: 二手资金定时任务正式挂载 ====================
+    // 此前 autoConfirmEscrow/autoApproveRefund 三个 Service 方法写好但无任何调度器调用
+    // （前端 7天/3天倒计时文案在跑，后端不执行）—— 本节补齐引信。 ShedLock 复用项目配置。
+
+    /** P0-1a: 每 30 分钟扫描一次 — 7 天未确认收货的担保订单自动放款给卖家 */
+    @Scheduled(fixedDelay = 1_800_000, initialDelay = 400_000)
+    @SchedulerLock(name = "secondhandAutoConfirmEscrow", lockAtMostFor = "PT15M", lockAtLeastFor = "PT1M")
+    public void secondhandAutoConfirmEscrow() {
+        try {
+            int confirmed = secondhandService.autoConfirmEscrow();
+            if (confirmed > 0) {
+                log.info("二手担保自动放款定时任务: 本轮自动确认 {} 笔", confirmed);
+            }
+        } catch (Exception e) {
+            log.error("二手担保自动放款定时任务执行失败", e);
+        }
+    }
+
+    /** P0-1b: 每 30 分钟扫描一次 — 退款申请 3 天未处理的自动原路退款 */
+    @Scheduled(fixedDelay = 1_800_000, initialDelay = 460_000)
+    @SchedulerLock(name = "secondhandAutoApproveRefund", lockAtMostFor = "PT15M", lockAtLeastFor = "PT1M")
+    public void secondhandAutoApproveRefund() {
+        try {
+            int refunded = secondhandService.autoApproveRefund();
+            if (refunded > 0) {
+                log.info("二手退款超时自动同意定时任务: 本轮自动退款 {} 笔", refunded);
+            }
+        } catch (Exception e) {
+            log.error("二手退款超时自动同意定时任务执行失败", e);
+        }
+    }
+
+    /** P2-9.3: 每 30 分钟扫描一次 — 买家付款 72h 卖家未发货自动原路退款并扣卖家信用分 */
+    @Scheduled(fixedDelay = 1_800_000, initialDelay = 520_000)
+    @SchedulerLock(name = "secondhandAutoRefundUnshipped", lockAtMostFor = "PT15M", lockAtLeastFor = "PT1M")
+    public void secondhandAutoRefundUnshipped() {
+        try {
+            int refunded = secondhandService.autoRefundUnshippedOrders();
+            if (refunded > 0) {
+                log.info("二手发货超时自动退款定时任务: 本轮自动退款 {} 笔", refunded);
+            }
+        } catch (Exception e) {
+            log.error("二手发货超时自动退款定时任务执行失败", e);
         }
     }
 }

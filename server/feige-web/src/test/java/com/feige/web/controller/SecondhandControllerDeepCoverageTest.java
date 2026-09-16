@@ -119,13 +119,13 @@ class SecondhandControllerDeepCoverageTest {
         lenient().when(request.getAttribute("userId")).thenReturn("u");
         lenient().when(request.getAttribute("schoolId")).thenReturn(3);
         Page<Secondhand> page = new Page<>(1, 10);
-        when(service.pageSecondhandWithPrice(anyInt(), anyInt(), any(), any(), any(), any(), any(), any())).thenReturn(page);
+        when(service.pageSecondhandWithPrice(anyInt(), anyInt(), any(), any(), any(), any(), any(), any(), any())).thenReturn(page);
 
-        controller.list(1, 10, 20, null, null, null, "latest", null, null, request); // pageSize=20 优先
-        controller.list(1, 15, null, null, null, null, "latest", null, null, request); // 仅传 size=15 → 回退 size
+        controller.list(1, 10, 20, null, null, null, "latest", null, null, null, request); // pageSize=20 优先
+        controller.list(1, 15, null, null, null, null, "latest", null, null, null, request); // 仅传 size=15 → 回退 size
 
         org.mockito.ArgumentCaptor<Integer> sizeCaptor = org.mockito.ArgumentCaptor.forClass(Integer.class);
-        verify(service, times(2)).pageSecondhandWithPrice(anyInt(), sizeCaptor.capture(), any(), any(), any(), any(), any(), any());
+        verify(service, times(2)).pageSecondhandWithPrice(anyInt(), sizeCaptor.capture(), any(), any(), any(), any(), any(), any(), any());
         assertEquals(List.of(20, 15), sizeCaptor.getAllValues());
     }
 

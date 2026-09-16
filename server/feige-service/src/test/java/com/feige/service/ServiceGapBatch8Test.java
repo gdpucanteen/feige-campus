@@ -838,7 +838,7 @@ class ServiceGapBatch8Test extends MybatisPlusTestBase {
         when(mapper.selectPage(any(), any())).thenReturn(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>());
         when(svc.page(any(com.baomidou.mybatisplus.extension.plugins.pagination.Page.class), any()))
                 .thenAnswer(inv -> inv.getArgument(0));
-        assertNotNull(svc.pageSecondhandWithPrice(1, 10, 1, null, "2", null, new BigDecimal("5"), new BigDecimal("100")));
+        assertNotNull(svc.pageSecondhandWithPrice(1, 10, 1, null, "2", null, new BigDecimal("5"), new BigDecimal("100"), null));
         assertNotNull(svc.pageUserSecondhand(1, 10, "u1", -1));
     }
 

@@ -61,6 +61,14 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
     // P3: 业务指标埋点
     private final com.feige.service.config.BusinessMetrics businessMetrics;
 
+    // P2: 二手结算模式（平台代持/微信分账/电商收付通）— 可缺省依赖（单测无需注入，默认平台代持）
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.domain.payment.service.SecondhandSettlementService settlementService;
+
+    // P2-9.3: 发货超时扣卖家信用分 — 可缺省依赖
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.domain.user.service.UserCreditService userCreditService;
+
     // P0(PM-二手) P0-6: 收藏落库 Mapper — DB 事实源（字段注入与 esSearchService 同款，
     // 避免改动 8 参构造器破坏既有测试装配；生产由 MapperScan 提供 bean）
     @org.springframework.beans.factory.annotation.Autowired
@@ -97,7 +105,7 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
     @Override
     public Page<Secondhand> pageSecondhand(int page, int size, Integer schoolId,
                                             String keyword, String orderKind, String sort) {
-        return pageSecondhandWithPrice(page, size, schoolId, keyword, orderKind, sort, null, null);
+        return pageSecondhandWithPrice(page, size, schoolId, keyword, orderKind, sort, null, null, null);
     }
 
     /**
@@ -105,7 +113,7 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
      */
     public Page<Secondhand> pageSecondhandWithPrice(int page, int size, Integer schoolId,
                                             String keyword, String orderKind, String sort,
-                                            BigDecimal minPrice, BigDecimal maxPrice) {
+                                            BigDecimal minPrice, BigDecimal maxPrice, Integer conditionLevel) {
         LambdaQueryWrapper<Secondhand> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(Secondhand::getOrderState, 0); // 待接单
         // SVC-022/SEC-014修复: schoolId>0时才过滤，schoolId=0不过滤避免跨校泄露
@@ -117,6 +125,10 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         }
         if (StringUtils.hasText(orderKind)) {
             wrapper.eq(Secondhand::getOrderKind, orderKind);
+        }
+        // P0-2: 成色筛选落地 —— 前端筛选面板已传参，此前后端忽略导致筛了没反应
+        if (conditionLevel != null && conditionLevel >= 0) {
+            wrapper.eq(Secondhand::getConditionLevel, conditionLevel);
         }
         // P1: 价格区间筛选
         if (minPrice != null && minPrice.compareTo(BigDecimal.ZERO) > 0) {
@@ -132,6 +144,9 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
             wrapper.orderByAsc(Secondhand::getOrderCost);
         } else if ("price_desc".equals(sort)) {
             wrapper.orderByDesc(Secondhand::getOrderCost);
+        } else if ("hot".equals(sort)) {
+            // P0-3: "最热"排序真实现 —— 真实浏览量降序（防刷用 realReadNum），浏览数并列时按想要数回退
+            wrapper.orderByDesc(Secondhand::getRealReadNum);
         } else {
             wrapper.orderByDesc(Secondhand::getUpdateTime);
         }
@@ -628,6 +643,20 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
      * FIX-BUG-01修复: 提取打款逻辑为独立方法，供事务提交后回调和非事务降级两种路径复用
      */
     private void executeEscrowPayment(Secondhand itemRef, String idRef, String userIdRef) {
+        // P2: 结算模式分支 —— 微信分账模式下不走平台钱包，货款经分账 API 直接给卖家
+        if (settlementService != null
+                && settlementService.releaseEscrow(idRef, itemRef.getPublisherId(), itemRef.getOrderTitle())) {
+            try {
+                subscribeService.sendFinishRemind(
+                        itemRef.getPublisherId(),
+                        "二手交易: " + itemRef.getOrderTitle(),
+                        "买家已确认收货，货款已通过微信分账到账",
+                        LocalDateTime.now().toString());
+            } catch (Exception e) {
+                log.warn("订阅消息发送失败(分账到账通知): id={}, err={}", idRef, e.getMessage());
+            }
+            return;
+        }
         // P1-T1.6: 触发打款给卖家，失败落补偿表（不吞异常）
         if (itemRef.getPublisherId() != null && itemRef.getOrderCost() != null) {
             try {
@@ -1053,6 +1082,14 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "同意退款失败，请刷新后重试");
         }
         log.info("卖家同意退款: id={}, sellerId={}, amount={}", id, userId, item.getOrderCost());
+        // P2: 结算模式挂点③ —— 微信分账模式下已分账需发起分账回退（未分账则 no-op）
+        if (settlementService != null) {
+            try {
+                settlementService.onRefunded(id, item.getOrderPayNumber());
+            } catch (Exception e) {
+                log.warn("退款结算模式钩子失败(不阻塞退款): id={}, err={}", id, e.getMessage());
+            }
+        }
         // P1: 订阅消息通知买家 — 退款已到账
         try {
             subscribeService.sendFinishRemind(
@@ -1150,6 +1187,14 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
                                 .set(Secondhand::getUpdateTime, LocalDateTime.now()));
                 if (affected > 0 || isAlreadyRefunded(item.getId())) {
                     approvedCount++;
+                    // P2: 结算模式挂点③ —— 分账已执行则发起分账回退
+                    if (settlementService != null) {
+                        try {
+                            settlementService.onRefunded(item.getId(), item.getOrderPayNumber());
+                        } catch (Exception ex) {
+                            log.warn("自动退款结算钩子失败: id={}, err={}", item.getId(), ex.getMessage());
+                        }
+                    }
                     log.info("二手交易超时自动退款: id={}, appealTime={}", item.getId(), item.getAppealTime());
                 }
             } catch (Exception e) {
@@ -1160,6 +1205,76 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
             log.info("二手交易超时自动退款任务完成: 退款 {} 笔", approvedCount);
         }
         return approvedCount;
+    }
+
+    /**
+     * P2-9.3: 发货超时自动退款 —— 买家付款 72h 卖家仍未填运单号 → 原路退款 + 卖家信用扣分
+     * 闲鱼同款机制：不发货不能白占买家资金。复用 autoApproveRefund 的退款核心（refundWithOrderNum + CAS）。
+     */
+    @Override
+    public int autoRefundUnshippedOrders() {
+        LocalDateTime deadline = LocalDateTime.now().minusHours(72);
+        List<Secondhand> expired = list(new LambdaQueryWrapper<Secondhand>()
+                .eq(Secondhand::getOrderState, 2)
+                .eq(Secondhand::getEscrowState, 0)
+                .isNull(Secondhand::getDeliveryNo)
+                .lt(Secondhand::getFinishTime, deadline));
+        if (expired.isEmpty()) {
+            return 0;
+        }
+        int refunded = 0;
+        for (Secondhand item : expired) {
+            if (!StringUtils.hasText(item.getOrderPayNumber()) || item.getOrderCost() == null) {
+                continue;
+            }
+            try {
+                int refundResult = paymentService.refundWithOrderNum(item.getOrderCost(), item.getOrderPayNumber());
+                if (refundResult == 0) {
+                    log.error("发货超时自动退款未受理(金额超限/无可退余额): id={}, orderNum={}",
+                            item.getId(), item.getOrderPayNumber());
+                    continue;
+                }
+                int affected = baseMapper.update(null,
+                        new LambdaUpdateWrapper<Secondhand>()
+                                .eq(Secondhand::getId, item.getId())
+                                .eq(Secondhand::getEscrowState, 0)
+                                .set(Secondhand::getEscrowState, 2)
+                                .set(Secondhand::getConfirmTime, LocalDateTime.now())
+                                .set(Secondhand::getUpdateTime, LocalDateTime.now()));
+                if (affected > 0 || isAlreadyRefunded(item.getId())) {
+                    refunded++;
+                    // 卖家超时不发货扣信用分 -5
+                    if (userCreditService != null && item.getPublisherId() != null) {
+                        userCreditService.adjust(item.getPublisherId(), -5,
+                                "unshipped_timeout:" + item.getId());
+                    }
+                    // 结算模式钩子（分账场景的回退/状态清理）
+                    if (settlementService != null) {
+                        try {
+                            settlementService.onRefunded(item.getId(), item.getOrderPayNumber());
+                        } catch (Exception ex) {
+                            log.warn("发货超时退款结算钩子失败: id={}, err={}", item.getId(), ex.getMessage());
+                        }
+                    }
+                    // 通知双方
+                    try {
+                        subscribeService.sendFinishRemind(item.getApplicantId(),
+                                "二手交易: " + item.getOrderTitle(),
+                                "卖家超时未发货，货款已自动原路退回",
+                                LocalDateTime.now().toString());
+                    } catch (Exception ex) {
+                        log.warn("发货超时退款通知失败: id={}", item.getId());
+                    }
+                    log.info("发货超时自动退款完成: id={}, seller={}", item.getId(), item.getPublisherId());
+                }
+            } catch (Exception e) {
+                log.error("发货超时自动退款失败: id={}, err={}", item.getId(), e.getMessage(), e);
+            }
+        }
+        if (refunded > 0) {
+            log.info("发货超时自动退款任务完成: 退款 {} 笔", refunded);
+        }
+        return refunded;
     }
 
     /**

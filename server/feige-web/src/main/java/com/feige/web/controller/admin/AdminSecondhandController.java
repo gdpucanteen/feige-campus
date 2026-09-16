@@ -37,6 +37,22 @@ import java.math.RoundingMode;
 public class AdminSecondhandController {
 
     private final SecondhandService secondhandService;
+    // P2: 结算模式切换（平台代持/微信分账/电商收付通）
+    private final com.feige.service.domain.payment.service.SecondhandSettlementService settlementService;
+
+    @Operation(summary = "当前结算模式")
+    @GetMapping("/settlement-mode")
+    public CommonResult<String> getSettlementMode() {
+        return CommonResult.ok(settlementService.getMode());
+    }
+
+    @Operation(summary = "切换结算模式(PLATFORM_ESCROW/PROFIT_SHARING/ECOMMERCE_PAY)")
+    @PutMapping("/settlement-mode")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-settlement-mode")
+    public CommonResult<String> setSettlementMode(@RequestParam String mode) {
+        settlementService.setMode(mode);
+        return CommonResult.ok(settlementService.getMode(), "结算模式已切换");
+    }
 
     /**
      * 管理后台二手商品列表 — 全状态分页
