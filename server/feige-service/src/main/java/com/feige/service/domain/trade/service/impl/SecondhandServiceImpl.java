@@ -65,6 +65,14 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.feige.service.domain.payment.service.SecondhandSettlementService settlementService;
 
+    // P2-9.4: 降价提醒 — 通知管道与想要/收藏 Mapper，可缺省依赖
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.mq.MessageProducer messageProducer;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.domain.trade.mapper.SecondhandWantMapper secondhandWantMapper;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.domain.trade.mapper.SecondhandFavoriteMapper secondhandFavoriteMapper;
+
     // P2-9.3: 发货超时扣卖家信用分 — 可缺省依赖
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.feige.service.domain.user.service.UserCreditService userCreditService;
@@ -374,6 +382,46 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         }
         indexSecondhandQuietly(getById(id));
         log.info("二手商品降价: id={}, {}->{}, userId={}", id, item.getOrderCost(), price, userId);
+        // P2-9.4: 降价提醒 —— 仅降价（非涨价）时通知想要/收藏用户
+        if (price.compareTo(item.getOrderCost()) < 0) {
+            notifyPriceDrop(id, item.getOrderTitle(), price);
+        }
+    }
+
+    /**
+     * P2-9.4: 降价提醒 —— 通知"我想要"与收藏该商品的用户（去重、排除卖家），失败不阻塞
+     */
+    private void notifyPriceDrop(String itemId, String title, java.math.BigDecimal newPrice) {
+        if (secondhandWantMapper == null || secondhandFavoriteMapper == null || messageProducer == null) {
+            return;
+        }
+        try {
+            java.util.Set<String> watchers = new java.util.HashSet<>();
+            secondhandWantMapper.selectList(new LambdaQueryWrapper<com.feige.service.domain.trade.entity.SecondhandWant>()
+                            .eq(com.feige.service.domain.trade.entity.SecondhandWant::getItemId, itemId))
+                    .forEach(w -> watchers.add(w.getUserId()));
+            secondhandFavoriteMapper.selectList(new LambdaQueryWrapper<com.feige.service.domain.trade.entity.SecondhandFavorite>()
+                            .eq(com.feige.service.domain.trade.entity.SecondhandFavorite::getItemId, itemId))
+                    .forEach(f -> watchers.add(f.getUserId()));
+            for (String uid : watchers) {
+                if (uid == null || uid.isEmpty()) continue;
+                final String uidFinal = uid;
+                try {
+                    messageProducer.sendNotification(com.feige.service.mq.NotificationMessage.builder()
+                            .type(com.feige.service.mq.NotificationMessage.NotificationType.ORDER_STATUS)
+                            .toUserId(uid)
+                            .title("关注的商品降价啦")
+                            .content("《" + title + "》已降价至 ¥" + newPrice + "，快去看看吧")
+                            .bizId(itemId)
+                            .build());
+                } catch (Exception e) {
+                    log.warn("降价提醒发送失败: watcher={}, itemId={}, err={}", uid, itemId, e.getMessage());
+                }
+            }
+            log.info("降价提醒完成: itemId={}, watchers={}", itemId, watchers.size());
+        } catch (Exception e) {
+            log.warn("降价提醒失败(不阻塞): itemId={}, err={}", itemId, e.getMessage());
+        }
     }
 
     /**

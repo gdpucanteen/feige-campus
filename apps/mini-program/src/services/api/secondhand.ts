@@ -80,6 +80,8 @@ export interface SecondhandPublishParams {
 export interface SecondhandChatSendParams {
   receiverId: string
   messageContent: string
+  /** P2-9.4: 3=图片消息（内容为图片 URL） */
+  messageType?: number
 }
 
 /** P1: 退款请求参数 */
@@ -257,9 +259,9 @@ export const secondhandApi = {
   /** 我想要（想要人数 +1），返回最新计数 */
   want: (id: string) =>
     request<{ wantCount: number }>({ url: `/v1/secondhand/${id}/want`, method: 'POST' }),
-  /** 卖家名片：头像/昵称/信用摘要/在售数 */
+  /** 卖家名片：头像/昵称/信用摘要/在售数（P2-9.1 增 creditScore/creditLevel 信用分等级） */
   sellerProfile: (sellerId: string) =>
-    request<{ userId: string; nickname: string; avatar: string; creditTotal: number; goodRate: number; avgRating: number; onSaleCount: number; registeredDays: number }>({ url: `/v1/secondhand/seller/${sellerId}/profile` }),
+    request<{ userId: string; nickname: string; avatar: string; creditTotal: number; goodRate: number; avgRating: number; onSaleCount: number; registeredDays: number; creditScore?: number; creditLevel?: string }>({ url: `/v1/secondhand/seller/${sellerId}/profile` }),
   /** 卖家在售商品（仅 orderState=0） */
   sellerItems: (sellerId: string, page?: number, size?: number) =>
     request<PageResult<SecondhandOrderResult>>({ url: `/v1/secondhand/seller/${sellerId}/items`, params: { page: page ?? 1, size: size ?? 10 } as Record<string, string | number | boolean | undefined> }),

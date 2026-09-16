@@ -58,6 +58,8 @@
         <view class="detail__seller-info">
           <text class="detail__seller-name">{{ sellerInfo.nickname || t('卖家') }}</text>
           <text v-if="sellerCreditText" class="detail__seller-credit">{{ sellerCreditText }}</text>
+          <!-- P2-9.1: 信用分等级标签 -->
+          <text v-if="sellerCreditBadge" class="detail__seller-credit-badge">{{ sellerCreditBadge }}</text>
         </view>
         <view class="detail__seller-right">
           <text v-if="sellerInfo.onSaleCount != null" class="detail__seller-onsale">{{ t('在售') }} {{ sellerInfo.onSaleCount }} {{ t('件') }}</text>
@@ -243,6 +245,7 @@ const loadDetail = async () => {
 }
 
 /** P1-4: 卖家名片加载 — sellerProfile 契约接口优先，失败回退 userApi.getProfile */
+const sellerCreditBadge = ref('')
 const loadSellerInfo = async (publisherId: string) => {
   try {
     const profile = await secondhandApi.sellerProfile(publisherId)
@@ -250,6 +253,11 @@ const loadSellerInfo = async (publisherId: string) => {
       nickname: profile?.nickname || '',
       avatar: profile?.avatar || '',
       onSaleCount: typeof profile?.onSaleCount === 'number' ? profile.onSaleCount : null,
+    }
+    // P2-9.1: 混合卖家信用 —— 信用分等级标签
+    const score = Number(profile?.creditScore)
+    if (!Number.isNaN(score) && score > 0) {
+      sellerCreditBadge.value = score >= 80 ? `信用良好 ${score}` : score >= 50 ? `信用观察 ${score}` : `信用受限 ${score}`
     }
     if (profile && typeof profile.goodRate === 'number') {
       sellerCredit.value = {
@@ -505,6 +513,14 @@ const handleBump = async () => {
 .detail__seller-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4rpx; }
 .detail__seller-name { font-size: var(--font-md); font-weight: 600; color: var(--text-primary); }
 .detail__seller-credit { font-size: var(--font-xs); color: var(--text-tertiary); }
+/* P2-9.1: 信用分等级标签 */
+.detail__seller-credit-badge {
+  font-size: var(--font-xs);
+  color: #d97706;
+  background: #fef3c7;
+  border-radius: 6rpx;
+  padding: 2rpx 10rpx;
+}
 .detail__seller-right { display: flex; flex-direction: column; align-items: flex-end; gap: 4rpx; flex-shrink: 0; }
 .detail__seller-onsale { font-size: var(--font-xs); color: var(--text-tertiary); }
 .detail__seller-arrow { font-size: var(--font-sm); color: var(--accent); font-weight: 500; }

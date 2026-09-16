@@ -173,6 +173,7 @@
       <button v-if="canOffer" class="chat-page__offer-btn" :disabled="sending" @tap="showOfferDialog">💰 {{ t('出价') }}</button>
       <!-- P1-2: 发送图片 -->
       <text class="chat-page__emoji-btn" @tap="chooseAndSendImage">📷</text>
+      <text class="chat-page__emoji-btn" @tap="showQuickPanel = !showQuickPanel">⚡</text>
       <text class="chat-page__emoji-btn" @tap="showEmojiPanel = !showEmojiPanel">😊</text>
       <input
         v-model="inputText"
@@ -198,6 +199,16 @@
         class="chat-page__emoji-item"
         @tap="insertEmoji(emoji)"
       >{{ emoji }}</text>
+    </view>
+
+    <!-- P1-D: 快捷短语面板 -->
+    <view v-if="showQuickPanel" class="chat-page__emoji-panel">
+      <text
+        v-for="phrase in quickPhrases"
+        :key="phrase"
+        class="chat-page__quick-item"
+        @tap="applyQuickPhrase(phrase)"
+      >{{ phrase }}</text>
     </view>
 
     <!-- V3-R2-1: 出价弹窗（BUG-13 模式: showModal editable 部分微信版本不兼容，用自定义弹层） -->
@@ -453,6 +464,14 @@ const emojiList = ['😀', '😂', '😍', '🥰', '😎', '🤔', '😅', '😢
   '🍔', '☕', '🍺', '⚽', '🏀', '🎵', '📚', '✏️', '💡', '🔔']
 const insertEmoji = (emoji: string) => {
   inputText.value += emoji
+}
+
+// P1-D: 快捷短语（交易高频话术，点击填入输入框）
+const showQuickPanel = ref(false)
+const quickPhrases = ['还在吗？', '可以便宜点吗？', '什么时候方便？', '能自提吗？', '成色和描述一致吗？', '谢谢，已收到！']
+const applyQuickPhrase = (phrase: string) => {
+  inputText.value = phrase
+  showQuickPanel.value = false
 }
 
 // AF1: 长按消息 — 撤回/引用回复
@@ -732,11 +751,20 @@ const chooseAndSendImage = () => {
       scrollToBottom()
       try {
         const url = await ossApi.uploadImage(filePath, 'chat')
-        await chatApi.send({
-          receiverId: chaterInfo.value.userId,
-          messageContent: url,
-          messageType: 3,
-        })
+        if (isSecondhand.value) {
+          // P2-9.4: 二手交易会话图片消息（走 secondhand-chat 通道）
+          await secondhandChatApi.send({
+            receiverId: chaterInfo.value.userId,
+            messageContent: url,
+            messageType: 3,
+          })
+        } else {
+          await chatApi.send({
+            receiverId: chaterInfo.value.userId,
+            messageContent: url,
+            messageType: 3,
+          })
+        }
         // 用远程 URL 替换本地临时路径
         const idx = messageList.value.findIndex(m => m.id === optimisticMsg.id)
         if (idx >= 0) messageList.value[idx] = { ...optimisticMsg, messageContent: url }
@@ -1067,6 +1095,16 @@ const goOrderDetail = () => {
     align-items: center;
     justify-content: center;
     font-size: 44rpx;
+  }
+
+  /* P1-D: 快捷短语 */
+  &__quick-item {
+    font-size: 26rpx;
+    color: #333;
+    background: #f5f6fa;
+    border-radius: 28rpx;
+    padding: 14rpx 28rpx;
+    margin: 8rpx;
   }
 }
 
