@@ -77,6 +77,10 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.feige.service.domain.errand.service.ErrandOrderService errandOrderService;
 
+    // P2: 卖家响应率聚合 — 可缺省依赖
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.domain.trade.service.SecondHandChatService secondHandChatService;
+
     // P2-9.3: 发货超时扣卖家信用分 — 可缺省依赖
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.feige.service.domain.user.service.UserCreditService userCreditService;
@@ -2069,6 +2073,14 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
             }
         } catch (Exception e) {
             log.warn("卖家主页用户信息查询失败(降级为基础计数): sellerId={}, err={}", sellerId, e.getMessage());
+        }
+        // P2: 卖家响应率（聊天聚合，失败降级不返回该字段）
+        try {
+            if (secondHandChatService != null) {
+                profile.putAll(secondHandChatService.getSellerResponseRate(sellerId));
+            }
+        } catch (Exception e) {
+            log.warn("卖家响应率聚合失败(降级): sellerId={}, err={}", sellerId, e.getMessage());
         }
         // 在售/已售计数
         profile.put("onSaleCount", count(new LambdaQueryWrapper<Secondhand>()

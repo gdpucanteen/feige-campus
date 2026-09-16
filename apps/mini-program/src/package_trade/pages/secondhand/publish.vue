@@ -67,10 +67,16 @@
         <view class="form__section">
           <view class="form__price-line">
             <text class="form__label">{{ t('价格') }}</text>
+            <!-- P3: 智能定价建议入口 -->
+            <text class="form__price-ai" @tap="fetchPriceSuggestion">✨ {{ priceSuggestionText || t('同款行情') }}</text>
             <view class="form__price-input">
               <text class="form__price-symbol">¥</text>
               <input v-model="form.orderCost" class="form__price" type="digit" placeholder="0.00" />
             </view>
+          </view>
+          <view v-if="priceSuggestionText" class="form__price-suggest">
+            <text>{{ priceSuggestionText }}</text>
+            <text class="form__price-suggest-apply" @tap="applySuggestedPrice">{{ t('采用中位数') }}</text>
           </view>
           <view class="form__price-line">
             <text class="form__label">{{ t('原价') }}（{{ t('选填') }}）</text>
@@ -133,6 +139,38 @@ const form = reactive({
   originalPrice: '' as string | number,
   negotiable: 0 as 0 | 1,
 })
+
+// P3: 智能定价建议 —— 同分类成交价中位数/区间（后端聚合已成交数据）
+const priceSuggestionText = ref('')
+let priceSuggestTimer: ReturnType<typeof setTimeout> | null = null
+
+const fetchPriceSuggestion = async () => {
+  if (!form.orderKind) { Taro.showToast({ title: t('请先选择分类'), icon: 'none' }); return }
+  if (priceSuggestTimer) { clearTimeout(priceSuggestTimer); priceSuggestTimer = null }
+  priceSuggestTimer = setTimeout(async () => {
+    try {
+      const res = await secondhandApi.getPriceSuggestion(form.orderKind, auth.schoolId || 0)
+      if (!res || !res.sampleSize) {
+        priceSuggestionText.value = t('同分类暂无成交数据，可参考相似分类')
+        return
+      }
+      priceSuggestionText.value = `${t('成交中位数')} ¥${res.median} · 区间 ¥${res.min}-${res.max}（${res.sampleSize}件）`
+      if (!form.orderCost) {
+        form.orderCost = String(res.median)
+      }
+    } catch {
+      Taro.showToast({ title: t('行情获取失败'), icon: 'none' })
+    }
+  }, 300)
+}
+
+/** 采用行情中位数作为价格 */
+const applySuggestedPrice = () => {
+  const m = priceSuggestionText.value.match(/¥(\d+(\.\d+)?)/)
+  if (m) {
+    form.orderCost = m[1]
+  }
+}
 
 /** P0-5: 违禁词即时提示（本地词表副本，最终以后端校验为准） */
 const prohibitedHit = computed(() => detectProhibitedWords(form.orderTitle, form.orderContent))
@@ -200,6 +238,7 @@ useLoad((options) => {
 const onCategoryChange = (e: { detail: { value: number } }) => {
   categoryIndex.value = e.detail.value
   form.orderKind = categoryList.value[e.detail.value]?.name || ''
+  priceSuggestionText.value = '' // 分类变化后旧行情失效
 }
 
 /** 选择图片 */

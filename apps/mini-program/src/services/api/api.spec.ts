@@ -389,13 +389,7 @@ describe('API 服务层', () => {
       })
     })
 
-    it('logout 应发起 POST 登出请求', async () => {
-      await userApi.logout()
-      expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/user/logout',
-        method: 'POST',
-      })
-    })
+    // P2 注: userApi.logout 已于 V57 对账清理——登出统一走 authApi.logout（POST /v1/auth/logout）
   })
 
   // ============ Lottery API ============

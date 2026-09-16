@@ -47,4 +47,11 @@ public interface SecondHandChatService extends IService<SecondHandChat> {
      * @return 消息实体
      */
     SecondHandChat sendItemCard(String receiverId, String itemId, String senderId);
+
+    /**
+     * P2: 卖家响应率 —— 以"买家发来首条消息"为样本，统计卖家有回复的会话占比
+     * @param sellerId 卖家ID
+     * @return {rate: 0-100, responded: 已响应会话数, total: 会话样本数}
+     */
+    java.util.Map<String, Object> getSellerResponseRate(String sellerId);
 }

@@ -352,6 +352,56 @@ public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper,
     }
 
     /**
+     * P2: 卖家响应率 —— 以"买家发来首条消息"为样本（每个买家一个样本），
+     * 统计卖家在这些会话中有任意回复的占比。单卖家扫描上限 2000 条，校园规模可控。
+     */
+    @Override
+    public java.util.Map<String, Object> getSellerResponseRate(String sellerId) {
+        java.util.Map<String, Object> result = new java.util.HashMap<>();
+        result.put("rate", 0);
+        result.put("responded", 0);
+        result.put("total", 0);
+        if (sellerId == null || sellerId.isEmpty()) {
+            return result;
+        }
+        try {
+            // 卖家副本（user_id=seller），抽取买家首条消息样本
+            List<SecondHandChat> all = list(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<SecondHandChat>()
+                    .eq(SecondHandChat::getUserId, sellerId)
+                    .orderByAsc(SecondHandChat::getCreateTime)
+                    .last("LIMIT 2000"));
+            if (all.isEmpty()) {
+                return result;
+            }
+            // 每个买家(chatterId)的首条消息时间 & 卖家在其之后的回复
+            java.util.Map<String, java.time.LocalDateTime> firstBuyerMsg = new java.util.LinkedHashMap<>();
+            java.util.Set<String> respondedBuyers = new java.util.HashSet<>();
+            for (SecondHandChat m : all) {
+                boolean fromBuyer = !sellerId.equals(m.getSenderId()) && sellerId.equals(m.getUserId());
+                if (fromBuyer && m.getCreateTime() != null) {
+                    firstBuyerMsg.putIfAbsent(m.getChatterId(), m.getCreateTime());
+                }
+            }
+            // 第二遍：卖家回复时间晚于对应买家首条消息 → 已响应
+            for (SecondHandChat m : all) {
+                if (!sellerId.equals(m.getSenderId()) || m.getCreateTime() == null) continue;
+                java.time.LocalDateTime first = firstBuyerMsg.get(m.getChatterId());
+                if (first != null && !m.getCreateTime().isBefore(first)) {
+                    respondedBuyers.add(m.getChatterId());
+                }
+            }
+            int total = firstBuyerMsg.size();
+            int responded = respondedBuyers.size();
+            result.put("total", total);
+            result.put("responded", responded);
+            result.put("rate", total == 0 ? 0 : Math.round(responded * 100.0 / total));
+        } catch (Exception e) {
+            log.warn("卖家响应率聚合失败: sellerId={}, err={}", sellerId, e.getMessage());
+        }
+        return result;
+    }
+
+    /**
      * H-6修复: 敏感词/诈骗话术检测
      * 检测站外引流（加微信/QQ/电话）和诈骗话术（线下转账/先款后货等）
      * @return 拦截原因，null 表示通过
@@ -409,4 +459,5 @@ public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper,
             log.warn("发送MQ通知失败: userId={}, error={}", userId, e.getMessage());
         }
     }
+
 }

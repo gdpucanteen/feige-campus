@@ -185,7 +185,7 @@ import { ref, computed } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import EmptyState from '@/components/EmptyState.vue'
-import { secondhandApi, secondhandChatApi } from '@/services/api'
+import { secondhandApi, secondhandChatApi, request } from '@/services/api'
 import type { SecondhandOrderResult } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
@@ -281,9 +281,27 @@ useLoad(() => {
   loadRecommendations()
 })
 
-/** P2: 加载运营位Banner（可从BbsConfig配置化） */
+/** P2: 加载运营位Banner —— 已接口化：运营后台广告位 showPosition=secondhand_banner 投放；无广告回退静态文案 */
 const loadBanner = async () => {
   try {
+    const res = await request<unknown[]>({ url: '/v1/operation/adv/list', params: { showPosition: 'secondhand_banner' } })
+    const first = Array.isArray(res) && res.length > 0 ? (res[0] as Record<string, unknown>) : null
+    if (first) {
+      let image = String(first.imageUrl ?? '')
+      if (!image) {
+        try {
+          const imgs = JSON.parse(String(first.imageUrls ?? '[]')) as string[]
+          image = Array.isArray(imgs) && imgs.length > 0 ? imgs[0] : ''
+        } catch { /* ignore */ }
+      }
+      banner.value = {
+        title: String(first.title ?? t('平台担保交易，安心买卖')),
+        subtitle: first.content ? String(first.content) : undefined,
+        image: image || undefined,
+        link: first.linkUrl ? String(first.linkUrl) : undefined,
+      }
+      return
+    }
     banner.value = {
       title: t('🔒 平台担保交易，安心买卖'),
       subtitle: t('立即发布你的闲置物品'),
