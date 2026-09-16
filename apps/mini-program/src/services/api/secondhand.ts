@@ -181,9 +181,9 @@ export const secondhandApi = {
 
   // ==================== P2: 评价体系 ====================
 
-  /** P2: 提交交易评价 */
-  submitReview: (id: string, role: 'buyer' | 'seller', rating: number, comment?: string) =>
-    request<void>({ url: `/v1/secondhand/${id}/review`, method: 'POST', data: { role, rating, comment } }),
+  /** P2: 提交交易评价（P2-9.6 增 tags 交易标签，逗号分隔） */
+  submitReview: (id: string, role: 'buyer' | 'seller', rating: number, comment?: string, tags?: string) =>
+    request<void>({ url: `/v1/secondhand/${id}/review`, method: 'POST', data: { role, rating, comment, tags } }),
   /** P2: 获取商品评价列表 */
   getReviews: (id: string) =>
     request<Array<{ role: string; rating: number; comment: string; time: string }>>({ url: `/v1/secondhand/${id}/reviews` }),
@@ -259,9 +259,9 @@ export const secondhandApi = {
   /** 我想要（想要人数 +1），返回最新计数 */
   want: (id: string) =>
     request<{ wantCount: number }>({ url: `/v1/secondhand/${id}/want`, method: 'POST' }),
-  /** 卖家名片：头像/昵称/信用摘要/在售数（P2-9.1 增 creditScore/creditLevel 信用分等级） */
+  /** 卖家名片：头像/昵称/信用摘要/在售数（P2-9.1 增 creditScore/creditLevel 信用分等级，P2 增响应率） */
   sellerProfile: (sellerId: string) =>
-    request<{ userId: string; nickname: string; avatar: string; creditTotal: number; goodRate: number; avgRating: number; onSaleCount: number; registeredDays: number; creditScore?: number; creditLevel?: string }>({ url: `/v1/secondhand/seller/${sellerId}/profile` }),
+    request<{ userId: string; nickname: string; avatar: string; creditTotal: number; goodRate: number; avgRating: number; onSaleCount: number; registeredDays: number; creditScore?: number; creditLevel?: string; rate?: number; responded?: number; total?: number }>({ url: `/v1/secondhand/seller/${sellerId}/profile` }),
   /** 卖家在售商品（仅 orderState=0） */
   sellerItems: (sellerId: string, page?: number, size?: number) =>
     request<PageResult<SecondhandOrderResult>>({ url: `/v1/secondhand/seller/${sellerId}/items`, params: { page: page ?? 1, size: size ?? 10 } as Record<string, string | number | boolean | undefined> }),

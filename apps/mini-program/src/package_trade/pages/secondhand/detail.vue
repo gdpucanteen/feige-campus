@@ -60,6 +60,8 @@
           <text v-if="sellerCreditText" class="detail__seller-credit">{{ sellerCreditText }}</text>
           <!-- P2-9.1: 信用分等级标签 -->
           <text v-if="sellerCreditBadge" class="detail__seller-credit-badge">{{ sellerCreditBadge }}</text>
+          <!-- P2: 卖家响应率 -->
+          <text v-if="sellerResponseRate != null" class="detail__seller-response">⚡ {{ t('响应率') }} {{ sellerResponseRate }}%</text>
         </view>
         <view class="detail__seller-right">
           <text v-if="sellerInfo.onSaleCount != null" class="detail__seller-onsale">{{ t('在售') }} {{ sellerInfo.onSaleCount }} {{ t('件') }}</text>
@@ -108,6 +110,10 @@
           <view class="detail__review-header">
             <text class="detail__review-role">{{ rv.role === 'buyer' ? t('买家') : t('卖家') }}</text>
             <text class="detail__review-stars">{{ '⭐'.repeat(rv.rating) }}</text>
+          </view>
+          <!-- P2-9.6: 交易标签 -->
+          <view v-if="rv.tags" class="detail__review-tags">
+            <text v-for="tag in rv.tags.split(',')" :key="tag" class="detail__review-tag">{{ tag }}</text>
           </view>
           <text v-if="rv.comment" class="detail__review-comment">{{ rv.comment }}</text>
         </view>
@@ -186,7 +192,7 @@ const buying = ref(false)
 const wanting = ref(false)
 const favorited = ref(false)
 const sellerCredit = ref<{ totalDeals: number; goodRate: number; avgRating: number; ratedCount: number } | null>(null)
-const reviews = ref<Array<{ role: string; rating: number; comment: string; time: string }>>([])
+const reviews = ref<Array<{ role: string; rating: number; comment: string; time: string; tags?: string }>>([])
 const similar = ref<SecondhandOrderResult[]>([])
 const id = ref('')
 
@@ -246,6 +252,7 @@ const loadDetail = async () => {
 
 /** P1-4: 卖家名片加载 — sellerProfile 契约接口优先，失败回退 userApi.getProfile */
 const sellerCreditBadge = ref('')
+const sellerResponseRate = ref<number | null>(null)
 const loadSellerInfo = async (publisherId: string) => {
   try {
     const profile = await secondhandApi.sellerProfile(publisherId)
@@ -258,6 +265,10 @@ const loadSellerInfo = async (publisherId: string) => {
     const score = Number(profile?.creditScore)
     if (!Number.isNaN(score) && score > 0) {
       sellerCreditBadge.value = score >= 80 ? `信用良好 ${score}` : score >= 50 ? `信用观察 ${score}` : `信用受限 ${score}`
+    }
+    // P2: 卖家响应率
+    if (profile && typeof profile.rate === 'number' && Number(profile.total) > 0) {
+      sellerResponseRate.value = Math.round(Number(profile.rate))
     }
     if (profile && typeof profile.goodRate === 'number') {
       sellerCredit.value = {
@@ -556,6 +567,15 @@ const handleBump = async () => {
 .detail__review-role { font-size: var(--font-sm); color: var(--info); font-weight: 600; }
 .detail__review-stars { font-size: var(--font-sm); }
 .detail__review-comment { font-size: var(--font-sm); color: var(--text-secondary); line-height: 1.6; }
+/* P2-9.6: 评价交易标签 */
+.detail__review-tags { display: flex; flex-wrap: wrap; gap: 8rpx; margin: 6rpx 0; }
+.detail__review-tag {
+  font-size: var(--font-xs);
+  color: #4f46e5;
+  background: #eef2ff;
+  border-radius: 6rpx;
+  padding: 2rpx 12rpx;
+}
 
 /* P1-5: 看了又看 */
 .detail__similar { background: var(--bg-card); padding: var(--space-md) 0 calc(var(--space-md) + var(--safe-bottom)); }

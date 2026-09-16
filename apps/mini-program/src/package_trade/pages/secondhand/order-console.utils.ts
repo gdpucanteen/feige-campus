@@ -235,7 +235,7 @@ export function sellerItemActions(item: OrderLike, reviewed: boolean): SellerAct
   return []
 }
 
-export type BuyerAction = 'pay' | 'confirm' | 'refund' | 'arbitrate' | 'review'
+export type BuyerAction = 'pay' | 'confirm' | 'refund' | 'arbitrate' | 'review' | 'errand'
 
 /** 买家订单操作组 */
 export function buyerOrderActions(state: BuyerOrderState, reviewed: boolean): BuyerAction[] {

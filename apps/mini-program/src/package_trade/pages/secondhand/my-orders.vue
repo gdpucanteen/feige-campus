@@ -114,7 +114,7 @@ import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import Skeleton from '@/components/Skeleton.vue'
 import EmptyState from '@/components/EmptyState.vue'
-import { secondhandApi, ossApi, ApiError } from '@/services/api'
+import { secondhandApi, ossApi, addressApi, ApiError } from '@/services/api'
 import { secondhandOpsApi } from '@/services/api/secondhand'
 import type { SecondhandOrderResult } from '@/services/api'
 import { useI18n } from 'vue-i18n'
@@ -161,6 +161,7 @@ const ACTION_LABEL: Record<BuyerAction, string> = {
   refund: '申请退款',
   arbitrate: '申请客服介入',
   review: '评价',
+  errand: '校园闪送',
 }
 
 const ACTION_STYLE: Record<BuyerAction, 'primary' | 'outline'> = {
@@ -169,6 +170,7 @@ const ACTION_STYLE: Record<BuyerAction, 'primary' | 'outline'> = {
   refund: 'outline',
   arbitrate: 'outline',
   review: 'outline',
+  errand: 'primary',
 }
 
 const EMPTY_CONFIG: Record<TabKey, { type: 'default' | 'search'; text: string; hint: string; actionText: string }> = {
@@ -198,8 +200,14 @@ const stateOf = (order: SecondhandOrderResult): { text: string; tone: StateTone 
 
 const timelineOf = (order: SecondhandOrderResult) => orderTimeline(order)
 
-const actionsOf = (order: SecondhandOrderResult): BuyerAction[] =>
-  buyerOrderActions(deriveBuyerState(order), reviewedMap[order.id] === true)
+const actionsOf = (order: SecondhandOrderResult): BuyerAction[] => {
+  const actions = buyerOrderActions(deriveBuyerState(order), reviewedMap[order.id] === true)
+  // P2: 担保中待发货（无运单号）→ 提供校园闪送入口
+  if (deriveBuyerState(order) === 'receiving' && !order.deliveryNo) {
+    actions.unshift('errand')
+  }
+  return actions
+}
 
 const thumbOf = (order: SecondhandOrderResult): string => firstOrderImg(order.orderImg)
 
@@ -344,23 +352,31 @@ const doArbitrate = (order: SecondhandOrderResult) => {
 }
 
 const doReview = (order: SecondhandOrderResult) => {
+  // P2-9.6: 两步式评价 —— 选交易标签 → 填评语（标签逗号拼接随评语提交）
+  const tagOptions = ['出货快', '描述相符', '态度好', '包装仔细']
   Taro.showActionSheet({
-    itemList: ['⭐⭐⭐⭐⭐', '⭐⭐⭐⭐', '⭐⭐⭐', '⭐⭐', '⭐'],
-    success: (res) => {
-      const rating = 5 - res.tapIndex
-      openDialog({
-        title: t('评价本次交易'),
-        placeholder: t('写点什么吧（选填）'),
-        mode: 'textarea',
-        required: false,
-        onSubmit: async (comment) => {
-          try {
-            await secondhandApi.submitReview(order.id, 'buyer', rating, comment)
-            reviewedMap[order.id] = true
-            Taro.showToast({ title: t('评价成功'), icon: 'success' })
-          } catch (e) {
-            Taro.showToast({ title: errText(e, '评价失败'), icon: 'none' })
-          }
+    itemList: tagOptions.slice(0, 4),
+    success: (tagRes) => {
+      const tags = tagOptions[tagRes.tapIndex] || ''
+      Taro.showActionSheet({
+        itemList: ['⭐⭐⭐⭐⭐', '⭐⭐⭐⭐', '⭐⭐⭐', '⭐⭐', '⭐'],
+        success: (res) => {
+          const rating = 5 - res.tapIndex
+          openDialog({
+            title: t('评价本次交易') + (tags ? ` · ${tags}` : ''),
+            placeholder: t('写点什么吧（选填）'),
+            mode: 'textarea',
+            required: false,
+            onSubmit: async (comment) => {
+              try {
+                await secondhandApi.submitReview(order.id, 'buyer', rating, comment, tags)
+                reviewedMap[order.id] = true
+                Taro.showToast({ title: t('评价成功'), icon: 'success' })
+              } catch (e) {
+                Taro.showToast({ title: errText(e, '评价失败'), icon: 'none' })
+              }
+            },
+          })
         },
       })
     },
@@ -375,6 +391,44 @@ const runAction = (order: SecondhandOrderResult, act: BuyerAction) => {
     case 'refund': doRefund(target); break
     case 'arbitrate': doArbitrate(target); break
     case 'review': doReview(target); break
+    case 'errand': doErrand(target); break
+  }
+}
+
+// ============ P2: 校园闪送（errand 域真接入） ============
+
+/** 取买家默认地址（地址簿），无则引导先去添加 */
+const resolveDefaultAddress = async (): Promise<string | null> => {
+  try {
+    const list = await addressApi.list()
+    const def = (list || []).find(a => a.isDefault === 1) || (list || [])[0]
+    if (!def) {
+      Taro.showToast({ title: t('请先在"收货地址"中添加地址'), icon: 'none', duration: 2000 })
+      return null
+    }
+    return `${def.contactName} ${def.contactPhone} ${def.address}`
+  } catch {
+    return null
+  }
+}
+
+const doErrand = async (order: SecondhandOrderResult) => {
+  const address = await resolveDefaultAddress()
+  if (!address) return
+  const fee = 3
+  try {
+    const res = await secondhandApi.createDelivery(order.id, address, fee)
+    const status = (res as Record<string, unknown>)?.status
+    if (status === 'errand_pending') {
+      const errandId = String((res as Record<string, unknown>).errandId || '')
+      Taro.showToast({ title: t('闪送单已创建'), icon: 'success', duration: 1000 })
+      // 跳转跑腿单完成跑腿费支付（bizType=ERRAND 既有支付链路）
+      setTimeout(() => {
+        Taro.navigateTo({ url: `/package_errand/pages/errand-detail/index?id=${errandId}` })
+      }, 1000)
+    }
+  } catch (e) {
+    Taro.showToast({ title: errText(e, '闪送创建失败'), icon: 'none' })
   }
 }
 

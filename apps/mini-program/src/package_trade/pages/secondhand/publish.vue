@@ -315,7 +315,7 @@ const handleSubmit = async () => {
   try {
     // 上传图片
     const orderImg = await uploadImages()
-    await secondhandApi.publish({
+    const created = await secondhandApi.publish({
       orderTitle: form.orderTitle,
       orderContent: form.orderContent,
       orderKind: form.orderKind,
@@ -328,7 +328,12 @@ const handleSubmit = async () => {
       originalPrice: originalPrice,
       negotiable: form.negotiable,
     })
-    Taro.showToast({ title: t('发布成功'), icon: 'success' })
+    // P2-9.1: 低信用先审后发 —— orderState=4 时明确告知审核中
+    if ((created as unknown as Record<string, unknown>)?.orderState === 4) {
+      Taro.showToast({ title: t('已提交，审核通过后上线'), icon: 'none', duration: 2000 })
+    } else {
+      Taro.showToast({ title: t('发布成功'), icon: 'success' })
+    }
     setTimeout(() => Taro.navigateBack(), 1000)
   } catch (err) {
     // P0-5: 透出后端具体原因（违禁品/敏感词拦截等），无 message 时兜底

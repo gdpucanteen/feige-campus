@@ -94,6 +94,8 @@ public class SecondhandController {
         if (item.getOrderState() != null && item.getOrderState() == 4 && !isSeller) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "商品不存在或审核中");
         }
+        // P2: 想要人数（瞬态填充，供详情页"想要 N"展示）
+        item.setWantCount(secondhandService.getWantCount(id));
         return CommonResult.ok(item);
     }
 
@@ -666,10 +668,9 @@ public class SecondhandController {
             @Valid @RequestBody ReviewDTO dto,
             HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
-        secondhandService.submitReview(id, userId, dto.getRole(), dto.getRating(), dto.getComment());
+        secondhandService.submitReview(id, userId, dto.getRole(), dto.getRating(), dto.getComment(), dto.getTags());
         return CommonResult.ok(null);
     }
-
     @Operation(summary = "P2: 获取商品评价列表")
     @GetMapping("/{id}/reviews")
     public CommonResult<List<java.util.Map<String, Object>>> getItemReviews(@PathVariable String id) {
@@ -765,6 +766,9 @@ public class SecondhandController {
         private Integer rating; // 1-5
         @jakarta.validation.constraints.Size(max = 500, message = "评价内容不能超过500字")
         private String comment;
+        /** P2-9.6: 交易标签（选填，逗号分隔，如：出货快,描述相符；最多5个各10字） */
+        @jakarta.validation.constraints.Size(max = 100, message = "标签过长")
+        private String tags;
     }
 
     /**

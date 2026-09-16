@@ -1517,11 +1517,37 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         return count == null ? 0L : count;
     }
 
+    /**
+     * P2: "我想要"人数统计（detail 接口展示用）
+     */
+    @Override
+    public long getWantCount(String itemId) {
+        if (!StringUtils.hasText(itemId)) {
+            return 0;
+        }
+        try {
+            Long count = wantMapper.selectCount(new LambdaQueryWrapper<SecondhandWant>()
+                    .eq(SecondhandWant::getItemId, itemId));
+            return count == null ? 0L : count;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
     // ==================== P2: 评价体系 ====================
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void submitReview(String orderId, String userId, String role, int rating, String comment) {
+        submitReview(orderId, userId, role, rating, comment, null);
+    }
+
+    /**
+     * P2-9.6: 带交易标签的评价
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void submitReview(String orderId, String userId, String role, int rating, String comment, String tags) {
         if (rating < 1 || rating > 5) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "评分必须在1-5之间");
         }
@@ -1545,6 +1571,7 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
                     .isNull(Secondhand::getOrderBuyerRating)
                     .set(Secondhand::getOrderBuyerRating, rating)
                     .set(Secondhand::getOrderBuyerReview, comment)
+                    .set(Secondhand::getOrderBuyerReviewTags, sanitizeTags(tags))
                     .set(Secondhand::getOrderBuyerReviewTime, LocalDateTime.now()));
             if (affected == 0) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "已评价过，不能重复评价");
@@ -1559,6 +1586,7 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
                     .isNull(Secondhand::getOrderSellerRating)
                     .set(Secondhand::getOrderSellerRating, rating)
                     .set(Secondhand::getOrderSellerReview, comment)
+                    .set(Secondhand::getOrderSellerReviewTags, sanitizeTags(tags))
                     .set(Secondhand::getOrderSellerReviewTime, LocalDateTime.now()));
             if (affected == 0) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "已评价过，不能重复评价");
@@ -1566,6 +1594,24 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         } else {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "角色必须为buyer或seller");
         }
+    }
+
+    /**
+     * P2-9.6: 交易标签清洗 —— 每个标签 ≤10 字、最多 5 个，超限截断
+     */
+    private String sanitizeTags(String tags) {
+        if (!StringUtils.hasText(tags)) {
+            return null;
+        }
+        java.util.List<String> cleaned = new java.util.ArrayList<>();
+        for (String tag : tags.split("[,，]")) {
+            String t = tag.trim();
+            if (!t.isEmpty() && t.length() <= 10 && !cleaned.contains(t)) {
+                cleaned.add(t);
+            }
+            if (cleaned.size() >= 5) break;
+        }
+        return cleaned.isEmpty() ? null : String.join(",", cleaned);
     }
 
     @Override
@@ -1580,6 +1626,7 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
             buyerReview.put("role", "buyer");
             buyerReview.put("rating", item.getOrderBuyerRating());
             buyerReview.put("comment", item.getOrderBuyerReview());
+            buyerReview.put("tags", item.getOrderBuyerReviewTags());
             buyerReview.put("time", item.getOrderBuyerReviewTime());
             reviews.add(buyerReview);
         }
@@ -1588,6 +1635,7 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
             sellerReview.put("role", "seller");
             sellerReview.put("rating", item.getOrderSellerRating());
             sellerReview.put("comment", item.getOrderSellerReview());
+            sellerReview.put("tags", item.getOrderSellerReviewTags());
             sellerReview.put("time", item.getOrderSellerReviewTime());
             reviews.add(sellerReview);
         }
