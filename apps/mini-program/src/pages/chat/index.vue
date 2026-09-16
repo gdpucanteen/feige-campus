@@ -1321,6 +1321,13 @@ const goOrderDetail = () => {
   .chat-page {
     background: #121212;
 
+    /* P2-9.4: 防诈警示条暗色 */
+    &__fraud-banner, .chat-page__fraud-banner {
+      background: #451a03;
+      border-bottom-color: #92400e;
+    }
+    .chat-page__fraud-banner text { color: #fbbf24; }
+
     &__order-bar {
       background: #1e1e1e;
       border-bottom-color: #333;

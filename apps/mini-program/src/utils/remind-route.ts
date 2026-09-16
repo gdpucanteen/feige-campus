@@ -20,6 +20,7 @@ export const REMIND_ROUTES = {
   CONTENT_DETAIL: '/pages/content-detail/index',
   USER_HOME: '/pages/user-home/index',
   ERRAND_MY_ORDERS: '/package_errand/pages/my-orders/index',
+  SECONDHAND_DETAIL: '/package_trade/pages/secondhand/detail',
 } as const
 
 export interface RemindRouteInput {
@@ -45,9 +46,8 @@ export const resolveRemindRoute = ({ type, relateId, fromUserId }: RemindRouteIn
       return relateId ? `${REMIND_ROUTES.CONTENT_DETAIL}?id=${relateId}` : null
     case 4: // 关注 → 对方个人主页
       return fromUserId ? `${REMIND_ROUTES.USER_HOME}?userId=${fromUserId}` : null
-    case 5: // 订单状态/支付结果: relateId 为各业务域订单/活动ID，无统一订单详情页 → 不跳转
-    case 6:
-      return null
+    case 5: // 订单状态（P2-9.4 降价提醒等）: relateId 为二手商品ID → 二手详情页
+      return relateId ? `${REMIND_ROUTES.SECONDHAND_DETAIL}?itemId=${relateId}` : null
     case 8: // 跑腿: relateId 可能是骑手ID（不一定是订单ID）→ 回落跑腿"我的订单"列表
       return REMIND_ROUTES.ERRAND_MY_ORDERS
     default:

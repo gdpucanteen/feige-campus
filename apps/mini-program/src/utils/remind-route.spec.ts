@@ -28,8 +28,13 @@ describe('resolveRemindRoute', () => {
     expect(resolveRemindRoute({ type: 4 })).toBeNull()
   })
 
-  it('type=5/6 订单与支付: 无统一订单详情页，不跳转（仅标记已读）', () => {
-    expect(resolveRemindRoute({ type: 5, relateId: 'order1' })).toBeNull()
+  it('type=5 订单状态: relateId(二手商品ID) 直达二手详情页（P2-9.4 降价提醒）', () => {
+    expect(resolveRemindRoute({ type: 5, relateId: 'sh1' }))
+      .toBe(`${REMIND_ROUTES.SECONDHAND_DETAIL}?itemId=sh1`)
+    expect(resolveRemindRoute({ type: 5 })).toBeNull()
+  })
+
+  it('type=6 支付结果: 无统一订单详情页，不跳转（仅标记已读）', () => {
     expect(resolveRemindRoute({ type: 6, relateId: 'order1' })).toBeNull()
   })
 
