@@ -35,6 +35,11 @@ public interface UserService extends IService<User> {
     void bindInviter(String newUserId, String inviteCode);
 
     /**
+     * P2-7: 邀请排行榜 — 按成功邀请人数倒序，返回前 N 名（含昵称/头像/邀请人数）
+     */
+    java.util.List<java.util.Map<String, Object>> inviteRankTop(int limit);
+
+    /**
      * 刷新Token
      * P1修复: 返回新的 accessToken + refreshToken（轮换），旧 refreshToken 自动失效
      */

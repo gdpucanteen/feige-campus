@@ -63,7 +63,7 @@
     />
     <el-table-column
       :label="t('操作')"
-      width="420"
+      width="480"
       fixed="right"
     >
       <template #default="{ row }">
@@ -99,6 +99,12 @@
           type="success"
           @click="handleState(row, 0)"
         >{{ t('恢复') }}</el-button>
+        <el-button
+          size="small"
+          type="danger"
+          plain
+          @click="handleDelete(row)"
+        >{{ t('删除') }}</el-button>
       </template>
     </el-table-column>
   </CrudTable>
@@ -107,7 +113,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { adminApi } from '@/api'
+import { adminApi, contentApi } from '@/api'
 import type { TableRecord } from '@/api'
 import CrudTable, { type PageResult } from '@/components/CrudTable.vue'
 import { useI18n } from 'vue-i18n'
@@ -169,6 +175,22 @@ const handleAddHotPost = async (row: TableRecord) => {
     })
     await adminApi.addHotPost(row.contentId, Number(value) || 1)
     ElMessage.success(t('已加入热帖库'))
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error((e as Error)?.message || t('操作失败'))
+  }
+}
+
+// P2: 删除帖子（走 /v1/admin 前缀，不可逆需确认）
+const handleDelete = async (row: TableRecord) => {
+  try {
+    await ElMessageBox.confirm(
+      t('确定删除帖子「{title}」吗？删除后不可恢复。', { title: String(row.title ?? row.contentId) }),
+      t('删除帖子'),
+      { type: 'error', confirmButtonText: t('删除'), confirmButtonClass: 'el-button--danger' },
+    )
+    await contentApi.delete(String(row.contentId))
+    ElMessage.success(t('已删除'))
+    crudRef.value?.refresh()
   } catch (e) {
     if (e !== 'cancel') ElMessage.error((e as Error)?.message || t('操作失败'))
   }

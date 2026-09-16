@@ -135,7 +135,8 @@ export const adminApi = {
 export const contentApi = {
   publish: (data: Record<string, unknown>) => request<void>({ url: '/v1/content/publish', method: 'POST', data }),
   getHome: (params: Record<string, unknown>) => request<PageResult<unknown>>({ url: '/v1/content/home', params: params as Record<string, string | number | boolean | undefined> }),
-  delete: (contentId: string) => request<void>({ url: `/v1/content/${contentId}`, method: 'DELETE' }),
+  // 修复: 管理端删除走 /v1/admin 前缀（原指向用户端点会因"调用者≠帖主"恒 403）
+  delete: (contentId: string) => request<void>({ url: `/v1/admin/contents/${contentId}`, method: 'DELETE' }),
   getSchools: (appId?: string) => request<unknown[]>({ url: '/v1/content/schools', params: { appId } }),
 }
 

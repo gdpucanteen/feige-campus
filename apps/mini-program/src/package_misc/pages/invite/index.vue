@@ -42,13 +42,27 @@
         <text class="invite-page__rule">4. {{ t('积分可在积分商城兑换好物，邀请人数不限') }}</text>
       </view>
     </view>
+
+    <!-- P2-7: 邀请排行榜 -->
+    <view v-if="rank.length > 0" class="invite-page__card">
+      <text class="invite-page__card-label">🏆 {{ t('邀请排行榜') }}</text>
+      <view class="invite-page__rank">
+        <view v-for="(item, i) in rank" :key="item.userId" class="invite-page__rank-item" @tap="goUserHome(item.userId)">
+          <text :class="['invite-page__rank-no', { 'invite-page__rank-no--top': i < 3 }]">{{ i + 1 }}</text>
+          <image class="invite-page__rank-avatar" :src="item.headimgUrl || ''" mode="aspectFill" />
+          <text class="invite-page__rank-name">{{ item.nickName }}<text v-if="Number(item.isOfficial) === 1"> 🏛</text></text>
+          <text class="invite-page__rank-count">{{ item.inviteCount }} {{ t('人') }}</text>
+        </view>
+      </view>
+    </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
-import Taro, { useShareAppMessage } from '@tarojs/taro'
+import { computed, ref } from 'vue'
+import Taro, { useDidShow, useShareAppMessage } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
+import { authApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
@@ -57,6 +71,19 @@ const auth = useAuthStore()
 
 // 邀请码 = 本人 userId（注册时作为 inviteCode 传入）
 const myInviteCode = computed(() => auth.user?.id || '')
+
+// P2-7: 邀请排行榜
+const rank = ref<Array<{ userId: string; nickName?: string; headimgUrl?: string; isOfficial?: number; inviteCount: number }>>([])
+const loadRank = async () => {
+  try {
+    rank.value = (await authApi.inviteRank(20)) || []
+  } catch { /* 排行榜加载失败静默 */ }
+}
+useDidShow(() => { loadRank() })
+
+const goUserHome = (userId: string) => {
+  if (userId) Taro.navigateTo({ url: `/pages/user-home/index?userId=${userId}` })
+}
 
 const handleCopy = () => {
   if (!myInviteCode.value) { Taro.showToast({ title: t('请先登录'), icon: 'none' }); return }
@@ -122,11 +149,22 @@ useShareAppMessage(() => ({
 .invite-page__rules { display: flex; flex-direction: column; gap: 10rpx; }
 .invite-page__rule { font-size: 24rpx; color: #666; line-height: 1.6; }
 
+/* P2-7: 邀请排行榜 */
+.invite-page__rank { display: flex; flex-direction: column; gap: 4rpx; }
+.invite-page__rank-item { display: flex; align-items: center; gap: 16rpx; padding: 14rpx 0; }
+.invite-page__rank-no { width: 44rpx; text-align: center; font-size: 26rpx; font-weight: 700; color: #999; flex-shrink: 0; }
+.invite-page__rank-no--top { color: #f59e0b; }
+.invite-page__rank-avatar { width: 60rpx; height: 60rpx; border-radius: 50%; background: #f0f0f0; flex-shrink: 0; }
+.invite-page__rank-name { flex: 1; font-size: 26rpx; color: #333; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.invite-page__rank-count { font-size: 24rpx; color: #4f46e5; font-weight: 600; }
+
 @media (prefers-color-scheme: dark) {
   .invite-page { background: #121212; }
   .invite-page__card { background: #1e1e1e; }
   .invite-page__card-label { color: #ccc; }
   .invite-page__code-row { background: #312e81; }
   .invite-page__tip, .invite-page__rule { color: #888; }
+  .invite-page__rank-name { color: #ccc; }
+  .invite-page__way { background: #312e81; }
 }
 </style>

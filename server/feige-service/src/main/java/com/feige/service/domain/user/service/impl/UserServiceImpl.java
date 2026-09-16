@@ -506,6 +506,44 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     }
 
     @Override
+    public java.util.List<java.util.Map<String, Object>> inviteRankTop(int limit) {
+        // P2-7: 邀请排行榜 — GROUP BY inviter 聚合成功邀请数，取前 N 并填充公开资料
+        int safeLimit = Math.max(1, Math.min(limit, 50));
+        java.util.List<java.util.Map<String, Object>> rows = this.listMaps(
+                new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<User>()
+                        .select("inviter", "COUNT(*) AS cnt")
+                        .isNotNull("inviter")
+                        .ne("inviter", "")
+                        .groupBy("inviter")
+                        .orderByDesc("cnt")
+                        .last("LIMIT " + safeLimit));
+        if (rows.isEmpty()) {
+            return java.util.List.of();
+        }
+        // 批量取邀请人公开资料
+        java.util.List<String> inviterIds = rows.stream()
+                .map(r -> String.valueOf(r.get("inviter"))).toList();
+        java.util.Map<String, User> users = new java.util.HashMap<>();
+        for (User u : listByIds(inviterIds)) {
+            users.put(u.getUserId(), u);
+        }
+        java.util.List<java.util.Map<String, Object>> result = new java.util.ArrayList<>(rows.size());
+        for (java.util.Map<String, Object> row : rows) {
+            String inviterId = String.valueOf(row.get("inviter"));
+            long cnt = row.get("cnt") != null ? Long.parseLong(String.valueOf(row.get("cnt"))) : 0;
+            User u = users.get(inviterId);
+            java.util.Map<String, Object> item = new java.util.HashMap<>();
+            item.put("userId", inviterId);
+            item.put("nickName", u != null && u.getNickName() != null ? u.getNickName() : "校园用户");
+            item.put("headimgUrl", u != null ? u.getHeadimgUrl() : null);
+            item.put("isOfficial", u != null ? u.getIsOfficial() : null);
+            item.put("inviteCount", cnt);
+            result.add(item);
+        }
+        return result;
+    }
+
+    @Override
     public Page<User> pageUsers(int page, int size, String keyword, Integer state) {
         // P2-2说明: keyword 搜索使用 LIKE 模糊匹配，当前校园论坛用户量 < 10万性能可接受。
         // 如用户量增长到 10万+，建议迁移到 ES 全文索引或添加 nickname 前缀索引。

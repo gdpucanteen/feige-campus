@@ -90,6 +90,18 @@ public class AdminContentController {
         return CommonResult.ok();
     }
 
+    @Operation(summary = "删除帖子(admin)")
+    @DeleteMapping("/{contentId}")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-delete-content")
+    public CommonResult<Void> deleteContent(
+            @PathVariable String contentId,
+            HttpServletRequest request) {
+        // P2: 管理端删除 — 类级 ADMIN 鉴权已满足 deleteContentByModerator 的信任前提
+        String operatorId = (String) request.getAttribute("userId");
+        contentService.deleteContentByModerator(contentId, operatorId);
+        return CommonResult.ok();
+    }
+
     // P1-6: 获取置顶帖子列表
     @Operation(summary = "获取置顶帖子列表")
     @GetMapping("/top")
