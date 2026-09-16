@@ -92,7 +92,7 @@ class V42EntityTableBaselineTest {
             "bbs_secondhandrider", "bbs_shorturl", "bbs_taskchat", "bbs_token",
             "bbs_useradv", "bbs_usercontent", "bbs_userinfocard", "bbs_userorder",
             "bbs_userphone", "bbs_userrecord", "bbs_usersecondhand", "bbs_usertag",
-            "bbs_voteresult", "secondhand_item");
+            "secondhand_item");
 
     private static final Pattern TABLE_NAME_PATTERN =
             Pattern.compile("@TableName\\(\\s*\"([^\"]+)\"");

@@ -60,7 +60,8 @@ class MentionParseUnitTest extends MybatisPlusTestBase {
     @BeforeEach
     void setUp() {
         commentService = spy(new CommentServiceImpl(redisTemplate, contentService, messageProducer,
-                contentSecurityService, userLevelService, scoreRecordService, userService, businessMetrics));
+                contentSecurityService, userLevelService, scoreRecordService, userService, businessMetrics,
+                org.mockito.Mockito.mock(com.feige.service.domain.content.mapper.CommentLikeMapper.class)));
         ReflectionTestUtils.setField(commentService, "baseMapper", commentMapper);
 
         // 默认通过安全检查

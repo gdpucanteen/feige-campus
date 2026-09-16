@@ -6,13 +6,18 @@ import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import com.feige.common.utils.IdUtils;
 import com.feige.service.domain.content.entity.Vote;
+import com.feige.service.domain.content.entity.VoteResult;
 import com.feige.service.domain.content.mapper.VoteMapper;
+import com.feige.service.domain.content.mapper.VoteResultMapper;
 import com.feige.service.domain.content.service.VoteService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -25,6 +30,7 @@ import java.util.List;
 public class VoteServiceImpl extends ServiceImpl<VoteMapper, Vote> implements VoteService {
 
     private final StringRedisTemplate redisTemplate;
+    private final VoteResultMapper voteResultMapper; // DIMC-04: 投票明细事实源 (bbs_voteresult)
 
     // BUG-14: 帖子归属与状态校验需要 ContentService（字段注入以保持构造器兼容）
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -34,13 +40,15 @@ public class VoteServiceImpl extends ServiceImpl<VoteMapper, Vote> implements Vo
      * BUG-13 修复: 投票原子 Lua 脚本 — 合并"单选已投检查(SISMEMBER contentVoteKey)"
      * 与"SADD voteKey/contentVoteKey"为同一原子操作，消除 check-then-act 竞态
      * （原实现两个并发请求可同时对同一单选帖的不同选项通过校验，导致双投）。
+     * DIMC-04 后本脚本降级为加速层快速路径: 命中已投标记时免 DB 查询；
+     * Redis 键丢失/异常时返回 null/1，由 bbs_voteresult 事实源兜底防重。
      * KEYS[1]=voteKey, KEYS[2]=contentVoteKey
      * ARGV[1]=userId, ARGV[2]=isMultiple('0'单选/'1'多选), ARGV[3]=TTL秒
      * 返回: 1=新投票, 0=已投过该项(幂等), -1=单选已投过其他项(拒绝)
      */
-    private static final org.springframework.data.redis.core.script.DefaultRedisScript<Long> VOTE_SCRIPT;
+    private static final DefaultRedisScript<Long> VOTE_SCRIPT;
     static {
-        VOTE_SCRIPT = new org.springframework.data.redis.core.script.DefaultRedisScript<>();
+        VOTE_SCRIPT = new DefaultRedisScript<>();
         VOTE_SCRIPT.setScriptText(
             "if ARGV[2] == '0' and redis.call('SISMEMBER', KEYS[2], ARGV[1]) == 1 then " +
             "  return -1 " +
@@ -65,19 +73,65 @@ public class VoteServiceImpl extends ServiceImpl<VoteMapper, Vote> implements Vo
                 .orderByAsc(Vote::getCreateTime));
     }
 
+    /**
+     * DIMC-04 修复（audit A-8/C-2）: 已投票项判定 — Redis 加速层优先，
+     * miss 批量回源 bbs_voteresult 并回填缓存。Redis 键过期/丢失后判定不再永久失真。
+     */
     @Override
     public List<String> getVotedVoteIds(String contentId, String userId) {
         List<Vote> votes = getVotesByContentId(contentId);
         List<String> voted = new ArrayList<>(votes.size());
+        List<String> missVoteIds = new ArrayList<>();
         for (Vote vote : votes) {
-            Boolean member = redisTemplate.opsForSet().isMember("feige:vote:" + vote.getVoteId(), userId);
-            if (Boolean.TRUE.equals(member)) {
-                voted.add(vote.getVoteId());
+            try {
+                Boolean member = redisTemplate.opsForSet().isMember("feige:vote:" + vote.getVoteId(), userId);
+                if (Boolean.TRUE.equals(member)) {
+                    voted.add(vote.getVoteId());
+                } else {
+                    missVoteIds.add(vote.getVoteId());
+                }
+            } catch (Exception e) {
+                missVoteIds.add(vote.getVoteId());
+                log.debug("读取投票加速层失败: voteId={}", vote.getVoteId());
             }
+        }
+        if (missVoteIds.isEmpty()) {
+            return voted;
+        }
+        try {
+            List<VoteResult> rows = voteResultMapper.selectList(new LambdaQueryWrapper<VoteResult>()
+                    .eq(VoteResult::getUserId, userId)
+                    .in(VoteResult::getVoteId, missVoteIds));
+            for (VoteResult row : rows) {
+                voted.add(row.getVoteId());
+                // 回填加速层（best-effort，键格式与 TTL 不变）
+                try {
+                    String voteKey = "feige:vote:" + row.getVoteId();
+                    redisTemplate.opsForSet().add(voteKey, userId);
+                    redisTemplate.expire(voteKey, Duration.ofDays(30));
+                } catch (Exception e) {
+                    log.debug("回填投票加速层失败: voteId={}", row.getVoteId());
+                }
+            }
+        } catch (Exception e) {
+            log.warn("投票状态回源失败: contentId={}, userId={}, error={}", contentId, userId, e.getMessage());
         }
         return voted;
     }
 
+    /**
+     * DIMC-04 修复（audit A-8/C-2）: 投票以 DB 表 bbs_voteresult 为事实源，
+     * Redis {@code feige:vote:{voteId}} / {@code feige:vote:content:{contentId}}
+     * （键格式与 30 天 TTL 不变）降级为加速层。
+     * <ul>
+     *   <li>明细落库: INSERT bbs_voteresult，命中 uk(vote_id,user_id) 抛 DuplicateKeyException
+     *       → 幂等返回，ticketNum 不再虚增（Redis 键丢失后可防重复投票）；</li>
+     *   <li>单选 DB 守卫: isMultiple=0 时按 (user_id, content_id) 查明细表，
+     *       feige:vote:content:* 丢失后仍不可投同一帖子的第二个选项；</li>
+     *   <li>Redis 异常/键丢失时降级走 DB（替代 BUG-12 的"拒绝请求"——Redis 仅为加速层，
+     *       不再阻断投票主流程）。</li>
+     * </ul>
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void vote(String voteId, String userId) {
@@ -89,78 +143,122 @@ public class VoteServiceImpl extends ServiceImpl<VoteMapper, Vote> implements Vo
         if (vote.getDeadline() != null && vote.getDeadline().isBefore(LocalDateTime.now())) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "投票已截止");
         }
-        // Redis防重复投票 — BUG-13: 单选防重校验与防重标记合并为 Lua 原子操作
         String voteKey = "feige:vote:" + voteId;
         String contentVoteKey = "feige:vote:content:" + vote.getContentId();
-        Long result;
+
+        // DIMC-04: Redis 加速判定 — 命中已投标记时快速返回；丢失/异常(null)时走 DB 事实源
+        Long result = tryRunVoteScript(voteKey, contentVoteKey, vote.getIsMultiple(), userId);
+        if (result != null) {
+            if (result == -1) {
+                // SVC-025: 单选投票已投过其他选项（Redis 加速判定）
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "单选投票已投过票，不可重复投票");
+            }
+            if (result == 0) {
+                // 幂等: 已投过该项，直接返回
+                return;
+            }
+        }
+        // result == 1（或 Redis 不可用）→ 以 DB 事实源判定
+
+        // DIMC-04: 单选 DB 侧防重 — feige:vote:content:* 丢失后仍不可绕过单选约束
+        if (vote.getIsMultiple() == 0) {
+            Long votedCount = voteResultMapper.selectCount(new LambdaQueryWrapper<VoteResult>()
+                    .eq(VoteResult::getUserId, userId)
+                    .eq(VoteResult::getContentId, vote.getContentId()));
+            if (votedCount != null && votedCount > 0) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "单选投票已投过票，不可重复投票");
+            }
+        }
+
+        // DIMC-04: 投票明细落库 — uk(vote_id,user_id) 幂等兜底
+        VoteResult voteResult = new VoteResult()
+                .setVoteId(voteId)
+                .setUserId(userId)
+                .setContentId(vote.getContentId())
+                .setCreateTime(LocalDateTime.now());
         try {
-            result = redisTemplate.execute(
-                    VOTE_SCRIPT,
-                    List.of(voteKey, contentVoteKey),
-                    userId,
-                    String.valueOf(vote.getIsMultiple()),
-                    String.valueOf(Duration.ofDays(30).toSeconds()));
-        } catch (Exception e) {
-            // BUG-12 修复: Redis 连接异常时拒绝请求，而非静默成功丢弃投票
-            log.warn("投票 Redis 脚本执行异常: voteId={}, userId={}, error={}", voteId, userId, e.getMessage());
-            throw new BusinessException(ErrorCode.SYSTEM_ERROR, "投票服务暂不可用，请稍后重试");
-        }
-        // BUG-12 修复: execute 返回 null（连接异常）时直接拒绝，此前与"已投过票"同等对待，
-        // 防重标记与 ticketNum+1 均未产生，接口却返回成功，用户无法重试
-        if (result == null) {
-            throw new BusinessException(ErrorCode.SYSTEM_ERROR, "投票服务暂不可用，请稍后重试");
-        }
-        if (result == -1) {
-            // SVC-025: 单选投票已投过其他选项
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "单选投票已投过票，不可重复投票");
-        }
-        if (result == 0) {
-            // 幂等: 已投过该项，直接返回
+            voteResultMapper.insert(voteResult);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            log.info("投票幂等命中唯一约束(已投过该项): voteId={}, userId={}", voteId, userId);
             return;
         }
-        // result == 1: 新投票
-        try {
-            lambdaUpdate().eq(Vote::getVoteId, voteId)
-                    .setSql("ticketNum = ticketNum + 1")
-                    .update();
-            log.info("投票成功: voteId={}, userId={}", voteId, userId);
-        } catch (Exception e) {
-            // Bug修复: DB更新失败时回滚Redis，防止用户被永久标记为已投票
-            redisTemplate.opsForSet().remove(voteKey, userId);
-            // SVC-025: 同步回滚内容级投票记录
-            if (vote.getIsMultiple() == 0) {
-                redisTemplate.opsForSet().remove(contentVoteKey, userId);
-            }
-            throw e;
-        }
+
+        // 新投票 → 票数 +1（与明细插入同事务，DB 失败时明细一并回滚）
+        lambdaUpdate().eq(Vote::getVoteId, voteId)
+                .setSql("ticketNum = ticketNum + 1")
+                .update();
+        log.info("投票成功: voteId={}, userId={}", voteId, userId);
+
+        // DIMC-04: Redis 加速层镜像（best-effort，键格式与 TTL 不变）
+        mirrorVoteToRedis(voteKey, contentVoteKey, vote.getIsMultiple(), userId);
+
         // Bug #153修复: 注册事务同步回调，如果事务在提交前回滚则回滚Redis操作
         // 原问题：@Transactional只能回滚DB，Redis操作不在事务管理范围内
         // 如果事务在DB更新后回滚（如上层方法抛异常），Redis中用户已被标记为已投票，导致永久无法投票
-        final String fVoteKey = voteKey;
-        final String fContentVoteKey = vote.getIsMultiple() == 0 ? contentVoteKey : null;
-        final String fUserId = userId;
-        final int fIsMultiple = vote.getIsMultiple();
-        // 直接调用服务（例如异步消费或单元测试）可能没有事务同步上下文；
-        // 此时 DB 失败已在上方即时回滚，不能再调用 registerSynchronization 触发 IllegalStateException。
-        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
-            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
-                    new org.springframework.transaction.support.TransactionSynchronization() {
-                        @Override
-                        public void afterCompletion(int status) {
-                            if (status == STATUS_ROLLED_BACK) {
-                                try {
-                                    redisTemplate.opsForSet().remove(fVoteKey, fUserId);
-                                    if (fIsMultiple == 0 && fContentVoteKey != null) {
-                                        redisTemplate.opsForSet().remove(fContentVoteKey, fUserId);
-                                    }
-                                    log.info("事务回滚，已回滚Redis投票记录: voteId={}, userId={}", voteId, fUserId);
-                                } catch (Exception ex) {
-                                    log.error("回滚Redis投票记录失败: voteId={}, userId={}", voteId, fUserId, ex);
-                                }
-                            }
-                        }
-                    });
+        registerVoteRollbackCompensation(voteKey, contentVoteKey, vote.getIsMultiple(), userId);
+    }
+
+    /**
+     * DIMC-04: Redis 加速判定（BUG-13 的 Lua 原子脚本保留为快速路径）。
+     * 返回 null 表示 Redis 不可用（连接异常/返回 null），调用方回退 DB 事实源，
+     * 不再像 BUG-12 时代那样拒绝请求。
+     */
+    private Long tryRunVoteScript(String voteKey, String contentVoteKey, int isMultiple, String userId) {
+        try {
+            return redisTemplate.execute(
+                    VOTE_SCRIPT,
+                    List.of(voteKey, contentVoteKey),
+                    userId,
+                    String.valueOf(isMultiple),
+                    String.valueOf(Duration.ofDays(30).toSeconds()));
+        } catch (Exception e) {
+            log.warn("投票 Redis 脚本执行异常(降级DB事实源): voteKey={}, userId={}, error={}",
+                    voteKey, userId, e.getMessage());
+            return null;
         }
+    }
+
+    /** DIMC-04: Redis 加速层镜像（best-effort，失败不阻塞 DB 事实写入） */
+    private void mirrorVoteToRedis(String voteKey, String contentVoteKey, int isMultiple, String userId) {
+        try {
+            redisTemplate.opsForSet().add(voteKey, userId);
+            redisTemplate.expire(voteKey, Duration.ofDays(30));
+            if (isMultiple == 0) {
+                redisTemplate.opsForSet().add(contentVoteKey, userId);
+                redisTemplate.expire(contentVoteKey, Duration.ofDays(30));
+            }
+        } catch (Exception e) {
+            log.warn("投票 Redis 镜像失败(加速层可丢失): voteKey={}, userId={}, error={}",
+                    voteKey, userId, e.getMessage());
+        }
+    }
+
+    /**
+     * BUG #153: 事务回滚补偿 — 回滚后撤销本次写入的 Redis 镜像。
+     * 直接调用服务（例如异步消费或单元测试）可能没有事务同步上下文，此时跳过注册
+     * （DB 失败时明细行随事务即时回滚，镜像尚未写入，无需补偿）。
+     */
+    private void registerVoteRollbackCompensation(String voteKey, String contentVoteKey, int isMultiple, String userId) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status != STATUS_ROLLED_BACK) {
+                    return;
+                }
+                try {
+                    redisTemplate.opsForSet().remove(voteKey, userId);
+                    if (isMultiple == 0) {
+                        redisTemplate.opsForSet().remove(contentVoteKey, userId);
+                    }
+                    log.info("事务回滚，已回滚Redis投票记录: voteKey={}, userId={}", voteKey, userId);
+                } catch (Exception ex) {
+                    log.error("回滚Redis投票记录失败: voteKey={}, userId={}", voteKey, userId, ex);
+                }
+            }
+        });
     }
 
     @Override

@@ -55,19 +55,28 @@ class CommentServiceCoverageTest extends MybatisPlusTestBase {
     @Mock private UserService userService;
     @Mock private BusinessMetrics businessMetrics;
     @Mock private CommentMapper commentMapper;
+    @Mock private com.feige.service.domain.content.mapper.CommentLikeMapper commentLikeMapper;
+    @Mock private org.springframework.data.redis.core.SetOperations<String, String> setOperations;
 
     private CommentServiceImpl service;
 
     @BeforeEach
     void setUp() {
         org.mockito.Mockito.reset(redisTemplate, contentService, messageProducer,
-                contentSecurityService, userLevelService, scoreRecordService, userService, businessMetrics);
+                contentSecurityService, userLevelService, scoreRecordService, userService, businessMetrics,
+                commentLikeMapper);
         service = spy(new CommentServiceImpl(redisTemplate, contentService, messageProducer,
-                contentSecurityService, userLevelService, scoreRecordService, userService, businessMetrics));
+                contentSecurityService, userLevelService, scoreRecordService, userService, businessMetrics,
+                commentLikeMapper));
         ReflectionTestUtils.setField(service, "baseMapper", commentMapper);
         doReturn(true).when(service).save(any(Comment.class));
         doReturn(true).when(service).update(any(Wrapper.class));
+        // DIMC-02: 帖子可见性校验走一次 IN 查询(listByIds) — 默认帖子为 NORMAL 可见
+        lenient().when(contentService.listByIds(any())).thenReturn(List.of(new Content()));
         lenient().when(contentSecurityService.checkText(anyString(), anyString())).thenReturn(true);
+        // DIMC-01: Redis 加速层镜像与回源
+        lenient().when(redisTemplate.opsForSet()).thenReturn(setOperations);
+        lenient().when(commentLikeMapper.selectList(any())).thenReturn(java.util.Collections.emptyList());
     }
 
     private Content post(String contentId, String authorId) {
@@ -200,12 +209,14 @@ class CommentServiceCoverageTest extends MybatisPlusTestBase {
     void likeComment_likeSuccess() {
         Comment c = new Comment();
         c.setCommentId("cm1");
+        c.setContentId("c1");
         c.setUserId("authorX");
         doReturn(c).when(service).getById("cm1");
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any())).thenReturn(1L);
+        when(commentLikeMapper.insert(any(com.feige.service.domain.content.entity.CommentLike.class))).thenReturn(1);
 
         service.likeComment("cm1", "u1", true);
         verify(businessMetrics).incrementCommentLiked();
+        verify(commentLikeMapper).insert(any(com.feige.service.domain.content.entity.CommentLike.class));
         verify(redisTemplate).expire(anyString(), any());
         verify(service).update(any(Wrapper.class));
         verify(messageProducer).sendNotification(argThat(m ->
@@ -215,22 +226,23 @@ class CommentServiceCoverageTest extends MybatisPlusTestBase {
     @Test
     @DisplayName("likeComment 取消点赞走 GREATEST 防负")
     void likeComment_unlikeSuccess() {
-        doReturn(new Comment()).when(service).getById("cm1");
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any())).thenReturn(0L);
+        doReturn(new Comment().setContentId("c1")).when(service).getById("cm1");
+        when(commentLikeMapper.delete(any(Wrapper.class))).thenReturn(1);
         service.likeComment("cm1", "u1", false);
         verify(service).update(any(Wrapper.class));
     }
 
     @Test
-    @DisplayName("likeComment 无变化与脚本失败分支")
+    @DisplayName("likeComment 幂等分支: 重复点赞撞唯一约束/取消未点赞均不改计数")
     void likeComment_noopBranches() {
-        doReturn(new Comment()).when(service).getById("cm1");
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any())).thenReturn(2L);
+        doReturn(new Comment().setContentId("c1")).when(service).getById("cm1");
+        when(commentLikeMapper.insert(any(com.feige.service.domain.content.entity.CommentLike.class)))
+                .thenThrow(new org.springframework.dao.DuplicateKeyException("dup"));
         assertDoesNotThrow(() -> service.likeComment("cm1", "u1", true));
         verify(service, never()).update(any(Wrapper.class));
 
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any())).thenReturn(null);
-        assertDoesNotThrow(() -> service.likeComment("cm1", "u1", true));
+        when(commentLikeMapper.delete(any(Wrapper.class))).thenReturn(0);
+        assertDoesNotThrow(() -> service.likeComment("cm1", "u1", false));
         verify(service, never()).update(any(Wrapper.class));
     }
 
@@ -238,9 +250,10 @@ class CommentServiceCoverageTest extends MybatisPlusTestBase {
     @DisplayName("likeComment 自己点赞不通知")
     void likeComment_selfLikeNoNotify() {
         Comment c = new Comment();
+        c.setContentId("c1");
         c.setUserId("u1");
         doReturn(c).when(service).getById("cm1");
-        when(redisTemplate.execute(any(RedisScript.class), anyList(), any(), any())).thenReturn(1L);
+        when(commentLikeMapper.insert(any(com.feige.service.domain.content.entity.CommentLike.class))).thenReturn(1);
         service.likeComment("cm1", "u1", true);
         verify(messageProducer, never()).sendNotification(any(NotificationMessage.class));
     }

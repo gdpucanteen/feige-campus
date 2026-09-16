@@ -173,6 +173,21 @@ public class ActivityController {
         return CommonResult.ok(activity);
     }
 
+    @Operation(summary = "关闭活动(组织者或管理员)")
+    @PostMapping("/{activityId}/close")
+    @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "activity-close")
+    public CommonResult<Void> closeActivity(@PathVariable String activityId) {
+        String userId = SecurityUtils.getCurrentUserId();
+        // DIMC-05: 鉴权=活动创建者本人或管理员（与 verify/participants 端点同口径）；
+        // 关闭动作服务层 CAS（仅报名中 state=0 可置已结束 state=1），并发重复关闭抛 CONFLICT
+        SignUpActivity activity = signUpService.getActivityDetail(activityId);
+        if (!userId.equals(activity.getOwnerId()) && !SecurityUtils.isAdmin()) {
+            return CommonResult.fail(ErrorCode.FORBIDDEN, "仅组织者或管理员可关闭活动");
+        }
+        signUpService.closeActivity(activityId, userId);
+        return CommonResult.ok(null, "活动已关闭");
+    }
+
     // ==================== 报名管理 ====================
 
     @Operation(summary = "报名活动")

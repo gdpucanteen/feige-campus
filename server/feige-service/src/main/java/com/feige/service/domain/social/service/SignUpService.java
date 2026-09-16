@@ -53,4 +53,21 @@ public interface SignUpService extends IService<SignUpActivity> {
 
     /** 检查用户是否已报名 */
     boolean hasSignedUp(String activityId, String userId);
+
+    /**
+     * DIMC-05: 自动关闭报名截止时间已过且仍在报名中(state=0)的活动（定时任务入口）。
+     * 单批有界扫描 + CAS 批量置 state=1（已结束），重复扫描天然幂等。
+     *
+     * @return 本轮实际关闭的活动数
+     */
+    int autoCloseExpiredActivities();
+
+    /**
+     * DIMC-05: 手动关闭活动（组织者或管理员，鉴权由 Controller 层校验）。
+     * CAS: 仅报名中(state=0)可置已结束(state=1)；已被并发关闭/已取消时抛 CONFLICT。
+     *
+     * @param activityId    活动 ID
+     * @param operatorUserId 操作人 ID（审计日志）
+     */
+    void closeActivity(String activityId, String operatorUserId);
 }

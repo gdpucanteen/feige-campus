@@ -44,6 +44,7 @@ class CommentServiceCoverage2Test extends MybatisPlusTestBase {
     @Mock private ScoreRecordService scoreRecordService;
     @Mock private UserService userService;
     @Mock private BusinessMetrics businessMetrics;
+    @Mock private com.feige.service.domain.content.mapper.CommentLikeMapper commentLikeMapper;
     @Mock private ValueOperations<String, String> valueOps;
     @Mock private SetOperations<String, String> setOps;
 
@@ -53,10 +54,15 @@ class CommentServiceCoverage2Test extends MybatisPlusTestBase {
     void setUp() {
         MockitoAnnotations.openMocks(this);
         service = spy(new CommentServiceImpl(redisTemplate, contentService, messageProducer,
-                contentSecurityService, userLevelService, scoreRecordService, userService, businessMetrics));
+                contentSecurityService, userLevelService, scoreRecordService, userService, businessMetrics,
+                commentLikeMapper));
         lenient().when(redisTemplate.opsForValue()).thenReturn(valueOps);
         lenient().when(redisTemplate.opsForSet()).thenReturn(setOps);
         doReturn(true).when(service).save(any(Comment.class));
+        // DIMC-02: 帖子可见性校验走一次 IN 查询(listByIds) — 默认帖子为 NORMAL 可见
+        lenient().when(contentService.listByIds(any())).thenReturn(java.util.List.of(new Content()));
+        // DIMC-01: 点赞展示态回源批量查询默认返回空（未点赞）
+        lenient().when(commentLikeMapper.selectList(any())).thenReturn(Collections.emptyList());
     }
 
     private Content normalPost(String contentId, String ownerId) {
@@ -169,23 +175,26 @@ class CommentServiceCoverage2Test extends MybatisPlusTestBase {
 
     @Test
     void likeComment_branches() {
-        Comment c = new Comment().setCommentId("c1").setUserId("u1").setCommentText("t");
+        // DIMC-01: 点赞事实源为 bbs_comment_like，方向由参数驱动，幂等性由 DB 唯一键保证
+        Comment c = new Comment().setCommentId("c1").setContentId("c1").setUserId("u1").setCommentText("t");
         doReturn(c).when(service).getById("c1");
-        when(redisTemplate.execute(any(), anyList(), any(), any())).thenReturn(null);
-        service.likeComment("c1", "u2", true);
-        // result=1 → 新增点赞
-        when(redisTemplate.execute(any(), anyList(), any(), any())).thenReturn(1L);
         doReturn(true).when(service).update(any());
+        // 他人首次点赞 → 事实行插入 + 通知
+        when(commentLikeMapper.insert(any(com.feige.service.domain.content.entity.CommentLike.class))).thenReturn(1);
         service.likeComment("c1", "u2", true);
         verify(messageProducer).sendNotification(argThat((org.mockito.ArgumentMatcher<NotificationMessage>) m ->
                 m.getType() == NotificationMessage.NotificationType.LIKE));
         // 自己赞自己 → 不通知
         service.likeComment("c1", "u1", true);
-        // result=0 → 取消点赞
-        when(redisTemplate.execute(any(), anyList(), any(), any())).thenReturn(0L);
+        // 重复点赞撞唯一约束 → 幂等返回
+        when(commentLikeMapper.insert(any(com.feige.service.domain.content.entity.CommentLike.class)))
+                .thenThrow(new org.springframework.dao.DuplicateKeyException("dup"));
+        assertDoesNotThrow(() -> service.likeComment("c1", "u2", true));
+        // 取消点赞（有事实行）→ 计数回减
+        when(commentLikeMapper.delete(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class))).thenReturn(1);
         service.likeComment("c1", "u2", false);
-        // result=2 → 无变化
-        when(redisTemplate.execute(any(), anyList(), any(), any())).thenReturn(2L);
+        // 取消未点赞（无事实行）→ 不改计数
+        when(commentLikeMapper.delete(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class))).thenReturn(0);
         service.likeComment("c1", "u2", false);
         // 评论不存在
         doReturn(null).when(service).getById("missing");

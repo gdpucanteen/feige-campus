@@ -163,7 +163,8 @@ class ServiceGapBatch2Test extends MybatisPlusTestBase {
         when(mapper.update(any(), any())).thenReturn(1);
         CommentServiceImpl svc = new CommentServiceImpl(redis, contentSvc, producer, sec, level, score,
                 mock(com.feige.service.domain.user.service.UserService.class),
-                mock(com.feige.service.config.BusinessMetrics.class));
+                mock(com.feige.service.config.BusinessMetrics.class),
+                mock(com.feige.service.domain.content.mapper.CommentLikeMapper.class));
         ReflectionTestUtils.setField(svc, "baseMapper", mapper);
         return svc;
     }

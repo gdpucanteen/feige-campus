@@ -2,7 +2,9 @@ package com.feige.service;
 
 import com.feige.common.exception.BusinessException;
 import com.feige.service.domain.content.entity.Vote;
+import com.feige.service.domain.content.entity.VoteResult;
 import com.feige.service.domain.content.mapper.VoteMapper;
+import com.feige.service.domain.content.mapper.VoteResultMapper;
 import com.feige.service.domain.content.service.impl.VoteServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -14,10 +16,9 @@ import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
-import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.SetOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.ValueOperations;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
@@ -29,8 +30,8 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 /**
- * VoteService 覆盖补齐：已投票列表查询、单选重复投票拒绝、
- * 单选成功写入内容级集合、事务回滚回调、createVote 全参数校验
+ * VoteService 覆盖补齐：已投票列表查询(Redis miss 回源)、单选重复投票拒绝(Redis加速+DB守卫)、
+ * 明细落库幂等(DIMC-04)、事务回滚回调、createVote 全参数校验
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -40,14 +41,20 @@ class VoteServiceCoverageTest extends MybatisPlusTestBase {
     @Mock private StringRedisTemplate redisTemplate;
     @Mock private SetOperations<String, String> setOps;
     @Mock private VoteMapper voteMapper;
+    @Mock private VoteResultMapper voteResultMapper;
 
     private VoteServiceImpl service;
 
     @BeforeEach
     void setUp() {
         when(redisTemplate.opsForSet()).thenReturn(setOps);
-        service = Mockito.spy(new VoteServiceImpl(redisTemplate));
+        service = Mockito.spy(new VoteServiceImpl(redisTemplate, voteResultMapper));
         org.springframework.test.util.ReflectionTestUtils.setField(service, "baseMapper", voteMapper);
+        // DIMC-04: 明细落库默认成功；单选守卫默认无历史投票
+        lenient().when(voteResultMapper.insert(any(VoteResult.class))).thenReturn(1);
+        lenient().when(voteResultMapper.selectCount(any())).thenReturn(0L);
+        lenient().when(voteMapper.update(any(), any())).thenReturn(1);
+        lenient().doReturn(true).when(service).save(any(Vote.class));
     }
 
     private Vote vote(String voteId, String contentId, int isMultiple) {
@@ -60,8 +67,8 @@ class VoteServiceCoverageTest extends MybatisPlusTestBase {
     }
 
     /**
-     * BUG-13 修复后 vote 使用 Lua 原子脚本（返回 1=新投票/0=已投过/-1=单选拒绝），
-     * 统一打桩 redisTemplate.execute
+     * BUG-13 修复后 vote 使用 Lua 原子脚本作 Redis 加速判定（返回 1=新投票/0=已投过/-1=单选拒绝），
+     * DIMC-04 后 Redis 键丢失/异常时降级 DB 事实源，统一打桩 redisTemplate.execute
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     private void stubVoteScript(Long result) {
@@ -70,11 +77,9 @@ class VoteServiceCoverageTest extends MybatisPlusTestBase {
     }
 
     @Test
-    @DisplayName("getVotedVoteIds 应只返回已投票的项")
+    @DisplayName("getVotedVoteIds 应只返回已投票的项(Redis命中)")
     void getVotedIds_filtersMembers() {
-        Vote v1 = vote("v1", "c1", 1);
-        Vote v2 = vote("v2", "c1", 1);
-        doReturn(List.of(v1, v2)).when(service).getVotesByContentId("c1");
+        doReturn(List.of(vote("v1", "c1", 1), vote("v2", "c1", 1))).when(service).getVotesByContentId("c1");
         when(setOps.isMember("feige:vote:v1", "u1")).thenReturn(true);
         when(setOps.isMember("feige:vote:v2", "u1")).thenReturn(false);
 
@@ -83,7 +88,19 @@ class VoteServiceCoverageTest extends MybatisPlusTestBase {
     }
 
     @Test
-    @DisplayName("单选投票已投过该帖子其他选项应拒绝(Lua返回-1)")
+    @DisplayName("DIMC-04: getVotedVoteIds Redis miss 回源 bbs_voteresult 并回填")
+    void getVotedIds_redisMissFallsBackToDb() {
+        doReturn(List.of(vote("v1", "c1", 1), vote("v2", "c1", 1))).when(service).getVotesByContentId("c1");
+        when(setOps.isMember(anyString(), anyString())).thenReturn(false);
+        when(voteResultMapper.selectList(any())).thenReturn(List.of(new VoteResult().setVoteId("v2").setUserId("u1")));
+
+        List<String> voted = service.getVotedVoteIds("c1", "u1");
+        assertEquals(List.of("v2"), voted);
+        verify(setOps).add("feige:vote:v2", "u1");
+    }
+
+    @Test
+    @DisplayName("单选投票已投过该帖子其他选项应拒绝(Redis加速判定返回-1)")
     void vote_singleChoiceAlreadyVotedRejected() {
         doReturn(vote("v2", "c1", 0)).when(service).getById("v2");
         stubVoteScript(-1L);
@@ -94,16 +111,43 @@ class VoteServiceCoverageTest extends MybatisPlusTestBase {
     }
 
     @Test
-    @DisplayName("单选投票成功应由Lua脚本原子写入内容级集合")
+    @DisplayName("DIMC-04: 单选 Redis 键丢失 → DB 明细守卫拒绝(不可投第二选项)")
+    void vote_singleChoice_redisLost_dbGuardRejects() {
+        doReturn(vote("v2", "c1", 0)).when(service).getById("v2");
+        stubVoteScript(null);
+        when(voteResultMapper.selectCount(any())).thenReturn(1L);
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.vote("v2", "u1"));
+        assertTrue(ex.getMessage().contains("不可重复投票"));
+        verify(voteResultMapper, never()).insert(any(VoteResult.class));
+    }
+
+    @Test
+    @DisplayName("DIMC-04: 明细落库撞唯一键应幂等返回且不加票数")
+    void vote_duplicateInsert_idempotent() {
+        doReturn(vote("v1", "c1", 1)).when(service).getById("v1");
+        stubVoteScript(1L);
+        when(voteResultMapper.insert(any(VoteResult.class)))
+                .thenThrow(new DuplicateKeyException("uk_voteresult_vote_user"));
+
+        assertDoesNotThrow(() -> service.vote("v1", "u1"));
+        verify(voteMapper, never()).update(any(), any());
+    }
+
+    @Test
+    @DisplayName("单选投票成功应镜像内容级集合(DIMC-04: 加速层)")
     void vote_singleChoiceSuccessWritesContentSet() {
         doReturn(vote("v1", "c1", 0)).when(service).getById("v1");
         stubVoteScript(1L);
 
         assertDoesNotThrow(() -> service.vote("v1", "u1"));
-        // BUG-13: KEYS=[voteKey, contentVoteKey], ARGV=[userId, isMultiple, ttl] 原子交给 Lua
+        // DIMC-04: KEYS=[voteKey, contentVoteKey] 加速判定 + 事实源明细 + 镜像
         verify(redisTemplate).execute(any(org.springframework.data.redis.core.script.RedisScript.class),
                 eq(List.of("feige:vote:v1", "feige:vote:content:c1")),
                 eq("u1"), eq("0"), anyString());
+        verify(voteResultMapper).insert(any(VoteResult.class));
+        verify(setOps).add("feige:vote:content:c1", "u1");
     }
 
     @Test
@@ -116,22 +160,22 @@ class VoteServiceCoverageTest extends MybatisPlusTestBase {
         verify(redisTemplate).execute(any(org.springframework.data.redis.core.script.RedisScript.class),
                 eq(List.of("feige:vote:v1", "feige:vote:content:c1")),
                 eq("u1"), eq("1"), anyString());
+        verify(setOps, never()).add(eq("feige:vote:content:c1"), anyString());
     }
 
     @Test
-    @DisplayName("DB 更新失败且单选时应同时回滚内容级集合")
-    void vote_dbFailureRollsBackContentSet() {
+    @DisplayName("DIMC-04: DB 更新失败不污染加速层(镜像在 DB 成功后才写)")
+    void vote_dbFailure_noRedisMirror() {
         doReturn(vote("v1", "c1", 0)).when(service).getById("v1");
         stubVoteScript(1L);
         when(voteMapper.update(isNull(), any())).thenThrow(new RuntimeException("db down"));
 
         assertThrows(RuntimeException.class, () -> service.vote("v1", "u1"));
-        verify(setOps).remove("feige:vote:v1", "u1");
-        verify(setOps).remove("feige:vote:content:c1", "u1");
+        verify(setOps, never()).add(anyString(), anyString());
     }
 
     @Test
-    @DisplayName("事务回滚时应调用注册的回滚回调清理 Redis")
+    @DisplayName("事务回滚时应调用注册的回滚回调清理 Redis 镜像")
     void vote_transactionRollbackCallbackInvoked() {
         TransactionSynchronizationManager.initSynchronization();
         try {

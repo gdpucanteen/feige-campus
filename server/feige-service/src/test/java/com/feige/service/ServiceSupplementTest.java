@@ -243,11 +243,12 @@ class ServiceSupplementTest extends MybatisPlusTestBase {
 
         @Mock private VoteMapper voteMapper;
         @Mock private StringRedisTemplate redisTemplate;
+        @Mock private com.feige.service.domain.content.mapper.VoteResultMapper voteResultMapper;
         private VoteServiceImpl voteService;
 
         @BeforeEach
         void setUp() {
-            voteService = new VoteServiceImpl(redisTemplate);
+            voteService = new VoteServiceImpl(redisTemplate, voteResultMapper);
             ReflectionTestUtils.setField(voteService, "baseMapper", voteMapper);
         }
 

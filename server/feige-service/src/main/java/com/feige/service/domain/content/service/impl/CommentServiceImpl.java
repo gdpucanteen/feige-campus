@@ -8,7 +8,9 @@ import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
 import com.feige.common.utils.IdUtils;
 import com.feige.service.domain.content.entity.Comment;
+import com.feige.service.domain.content.entity.CommentLike;
 import com.feige.service.domain.content.entity.Content;
+import com.feige.service.domain.content.mapper.CommentLikeMapper;
 import com.feige.service.domain.content.mapper.CommentMapper;
 import com.feige.service.domain.content.service.CommentService;
 import com.feige.service.domain.content.service.ContentSecurityService;
@@ -22,14 +24,17 @@ import com.feige.service.mq.NotificationMessage;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 
 /**
  * 评论服务实现
@@ -40,6 +45,8 @@ import java.util.List;
  * - BUG-P1-3: 删除评论后递减帖子 commentNum
  * - BUG-P2-2: 评论点赞改用 Lua 脚本保证原子性
  * - BUG-P2-12: 移除 Service 内部频率限制，统一由 Controller @RateLimit 处理
+ * - DIMC-01: 评论点赞事实源由 Redis 迁移到 bbs_comment_like（V52），
+ *   Redis feige:comment:like:* 降级为可丢失的加速层（audit A-2/C-1）
  */
 @Slf4j
 @Service
@@ -54,38 +61,11 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
     private final ScoreRecordService scoreRecordService; // P2-13: 创作激励
     private final UserService userService; // P2-15: @提及用户查询
     private final com.feige.service.config.BusinessMetrics businessMetrics; // P3: 业务指标埋点
+    private final CommentLikeMapper commentLikeMapper; // DIMC-01: 评论点赞事实源 (bbs_comment_like)
 
     // P1-5: 每日任务进度埋点 — 可缺省依赖（埋点为非关键路径，单元测试无需注入）
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.feige.service.domain.social.service.TaskProgressService taskProgressService;
-
-    /**
-     * BUG-P2-2: 评论点赞 Lua 脚本 — 原子性 check + add/remove
-     * ARGV[1] = userId, ARGV[2] = "1" 表示想点赞, "0" 表示想取消点赞
-     * 返回值: 1=新增点赞, 0=取消点赞, 2=无变化(已在目标状态)
-     */
-    private static final DefaultRedisScript<Long> COMMENT_TOGGLE_LIKE_SCRIPT;
-    static {
-        COMMENT_TOGGLE_LIKE_SCRIPT = new DefaultRedisScript<>();
-        COMMENT_TOGGLE_LIKE_SCRIPT.setScriptText(
-            "if ARGV[2] == '1' then " +
-            "  if redis.call('SISMEMBER', KEYS[1], ARGV[1]) == 1 then " +
-            "    return 2 " +
-            "  else " +
-            "    redis.call('SADD', KEYS[1], ARGV[1]) " +
-            "    return 1 " +
-            "  end " +
-            "else " +
-            "  if redis.call('SISMEMBER', KEYS[1], ARGV[1]) == 1 then " +
-            "    redis.call('SREM', KEYS[1], ARGV[1]) " +
-            "    return 0 " +
-            "  else " +
-            "    return 2 " +
-            "  end " +
-            "end"
-        );
-        COMMENT_TOGGLE_LIKE_SCRIPT.setResultType(Long.class);
-    }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -228,6 +208,12 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
 
     @Override
     public Page<Comment> pageMainComments(int pageNum, int pageSize, String contentId, String sort, String userId) {
+        // DIMC-02: 帖子已删除/已下架时评论区整体不可见（孤儿评论治理）— 前置校验帖子状态，
+        // 非正常状态直接返回空页，不触碰评论表/计数缓存
+        if (!isContentVisible(contentId)) {
+            log.info("帖子不存在或已删除/下架，评论分页返回空: contentId={}", contentId);
+            return new Page<>(pageNum, pageSize, 0);
+        }
         LambdaQueryWrapper<Comment> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(Comment::getContentId, contentId)
                .eq(Comment::getIsMain, 1)
@@ -241,15 +227,7 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
         }
         Page<Comment> result = page(new Page<>(pageNum, pageSize), wrapper);
         if (StringUtils.hasText(userId) && result.getRecords() != null) {
-            for (Comment comment : result.getRecords()) {
-                try {
-                    comment.setLiked(Boolean.TRUE.equals(redisTemplate.opsForSet()
-                            .isMember("feige:comment:like:" + comment.getCommentId(), userId)));
-                } catch (Exception e) {
-                    comment.setLiked(false);
-                    log.debug("读取评论点赞状态失败: commentId={}", comment.getCommentId());
-                }
-            }
+            fillViewerLikedState(result.getRecords(), userId);
         }
 
         // P2-2: 树洞深化 — 匿名帖（contentType=2）下评论区强制匿名展示
@@ -269,19 +247,94 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
         return result;
     }
 
+    /**
+     * DIMC-01: 点赞展示态判定 — Redis 加速层优先，miss 批量回源 bbs_comment_like 并回填缓存。
+     * 修复 A-2/C-1 读路径: Redis 键过期/丢失后展示态不再永久失真（原实现只读 Redis）。
+     */
+    private void fillViewerLikedState(List<Comment> records, String userId) {
+        List<String> missIds = new ArrayList<>();
+        for (Comment comment : records) {
+            try {
+                Boolean member = redisTemplate.opsForSet()
+                        .isMember("feige:comment:like:" + comment.getCommentId(), userId);
+                if (Boolean.TRUE.equals(member)) {
+                    comment.setLiked(true);
+                } else {
+                    missIds.add(comment.getCommentId());
+                }
+            } catch (Exception e) {
+                missIds.add(comment.getCommentId());
+                log.debug("读取评论点赞状态失败: commentId={}", comment.getCommentId());
+            }
+        }
+        if (missIds.isEmpty()) {
+            return;
+        }
+        try {
+            List<String> likedIds = commentLikeMapper.selectList(
+                    new LambdaQueryWrapper<CommentLike>()
+                            .eq(CommentLike::getUserId, userId)
+                            .in(CommentLike::getCommentId, missIds))
+                    .stream()
+                    .map(CommentLike::getCommentId)
+                    .collect(Collectors.toList());
+            // 仅回源 miss 集合：Redis 已命中 liked=true 的记录不被覆盖
+            for (Comment comment : records) {
+                if (!missIds.contains(comment.getCommentId())) {
+                    continue;
+                }
+                if (likedIds.contains(comment.getCommentId())) {
+                    comment.setLiked(true);
+                    // 回填加速层（best-effort，键格式与 TTL 不变）
+                    try {
+                        String likeKey = "feige:comment:like:" + comment.getCommentId();
+                        redisTemplate.opsForSet().add(likeKey, userId);
+                        redisTemplate.expire(likeKey, Duration.ofDays(30));
+                    } catch (Exception e) {
+                        log.debug("回填评论点赞缓存失败: commentId={}", comment.getCommentId());
+                    }
+                } else {
+                    comment.setLiked(false);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("评论点赞状态回源失败: userId={}, error={}", userId, e.getMessage());
+        }
+    }
+
     @Override
     public List<Comment> getChildComments(String commentId) {
+        // DIMC-02: 先取主评论定位帖子（匿名掩码本就需要）— 帖子已删除/下架时楼中楼不可见
+        Comment parent = getById(commentId);
+        if (parent != null && !isContentVisible(parent.getContentId())) {
+            return java.util.Collections.emptyList();
+        }
         LambdaQueryWrapper<Comment> wrapper = new LambdaQueryWrapper<>();
         wrapper.eq(Comment::getReplyCommentId, commentId)
                .eq(Comment::getCommentState, 0)
                .orderByAsc(Comment::getCreateTime);
         List<Comment> children = list(wrapper);
         // P2-2: 树洞匿名 — 经主评论回溯帖子，匿名帖下子评论同样掩码
-        Comment parent = getById(commentId);
         if (parent != null) {
             maskAnonymousIfNeeded(children, parent.getContentId());
         }
         return children;
+    }
+
+    /**
+     * DIMC-02: 帖子可见性前置校验（孤儿评论治理）。
+     * 不做联表 — 按 contentId 走一次 IN 批量查询取回帖子状态（单 id 亦走 IN，规避 N+1），
+     * 仅 contentState=NORMAL 的帖子评论区可见；帖子查无/contentId 为空均视为不可见（fail-closed，
+     * 与 publishComment"帖子不存在或已被删除"口径一致）。
+     */
+    private boolean isContentVisible(String contentId) {
+        if (!StringUtils.hasText(contentId)) {
+            return false;
+        }
+        List<Content> posts = contentService.listByIds(java.util.Collections.singletonList(contentId));
+        return posts != null && posts.stream().anyMatch(
+                post -> post != null
+                        && post.getContentState() == com.feige.common.enums.ContentState.NORMAL.getCode());
     }
 
     /**
@@ -309,40 +362,53 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
     }
 
     /**
-     * BUG-P2-2: 评论点赞 — 使用 Lua 脚本保证 SISMEMBER + SADD/SREM 原子性
-     * 消除旧实现中 SADD+SREM 分离导致的竞态条件
+     * DIMC-01 修复（audit A-2/C-1）: 评论点赞以 DB 表 bbs_comment_like 为事实源，
+     * Redis {@code feige:comment:like:{commentId}}（键格式与 30 天 TTL 不变）降级为加速层。
+     * <ul>
+     *   <li>点赞: INSERT bbs_comment_like，命中 uk(comment_id,user_id) 抛 DuplicateKeyException
+     *       → 幂等返回，upNum 不再虚增；</li>
+     *   <li>取消: DELETE bbs_comment_like，affected&gt;0 才回减 upNum（GREATEST 防负）；</li>
+     *   <li>Redis 仅镜像 DB 结果（可丢失，丢失后由读路径回源重建），不再作为防重判定源。</li>
+     * </ul>
+     * 与 BUG-P2-2 的差异: 移除 Lua toggle 脚本 — "只看 Redis 判定方向"正是 A-2 的根因，
+     * 现方向由请求参数驱动，幂等性由 DB 唯一键/删除行数保证。
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void likeComment(String commentId, String userId, boolean isLike) {
-        // P3: 业务指标 — 评论点赞计数
-        if (isLike) {
-            businessMetrics.incrementCommentLiked();
-        }
         Comment comment = getById(commentId);
         if (comment == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "评论不存在");
         }
-
-        // BUG-P2-2: 使用 Lua 脚本原子性地检查+添加/移除点赞
-        String likeKey = "feige:comment:like:" + commentId;
-        Long result = redisTemplate.execute(
-                COMMENT_TOGGLE_LIKE_SCRIPT,
-                List.of(likeKey),
-                userId,
-                isLike ? "1" : "0"
-        );
-
-        if (result == null) {
-            log.warn("评论点赞 Lua 脚本执行失败: commentId={}, userId={}", commentId, userId);
-            return;
+        // DIMC-02: 帖子已删除/已下架后评论不可再点赞（先校验再计数，被拒点赞不进指标）
+        if (!isContentVisible(comment.getContentId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "帖子已删除或已下架");
+        }
+        // P3: 业务指标 — 评论点赞计数
+        if (isLike) {
+            businessMetrics.incrementCommentLiked();
         }
 
-        if (result == 1) {
-            // 新增点赞
-            redisTemplate.expire(likeKey, Duration.ofDays(30));
+        String likeKey = "feige:comment:like:" + commentId;
+        if (isLike) {
+            CommentLike like = new CommentLike()
+                    .setCommentId(commentId)
+                    .setUserId(userId)
+                    .setCreateTime(LocalDateTime.now());
+            try {
+                commentLikeMapper.insert(like);
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                // DIMC-01: uk(comment_id,user_id) 幂等兜底 — 并发/重复点赞不重复计数
+                log.info("评论点赞幂等命中唯一约束(已点过赞): commentId={}, userId={}", commentId, userId);
+                mirrorLikeToRedis(likeKey, userId, true);
+                return;
+            }
+            // 事实行新增成功 → 聚合列 +1
             update(new LambdaUpdateWrapper<Comment>()
                     .eq(Comment::getCommentId, commentId)
                     .setSql("upNum = upNum + 1"));
+            mirrorLikeToRedis(likeKey, userId, true);
+            registerLikeRedisCompensation(likeKey, userId, true);
             // P0-1: 互动通知接线 — 评论被点赞时通知评论作者
             try {
                 if (!comment.getUserId().equals(userId)) {
@@ -360,13 +426,68 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
             } catch (Exception e) {
                 log.warn("评论点赞通知发送失败: commentId={}, userId={}, error={}", commentId, userId, e.getMessage());
             }
-        } else if (result == 0) {
-            // 取消点赞 — 使用 GREATEST 防止负数
-            update(new LambdaUpdateWrapper<Comment>()
-                    .eq(Comment::getCommentId, commentId)
-                    .setSql("upNum = GREATEST(0, upNum - 1)"));
+        } else {
+            int deleted = commentLikeMapper.delete(new LambdaQueryWrapper<CommentLike>()
+                    .eq(CommentLike::getCommentId, commentId)
+                    .eq(CommentLike::getUserId, userId));
+            if (deleted > 0) {
+                // 事实行删除成功 → 聚合列 -1（GREATEST 防止负数）
+                update(new LambdaUpdateWrapper<Comment>()
+                        .eq(Comment::getCommentId, commentId)
+                        .setSql("upNum = GREATEST(0, upNum - 1)"));
+            }
+            mirrorLikeToRedis(likeKey, userId, false);
+            if (deleted > 0) {
+                // 事务回滚会恢复已删行 → 需补偿回缓存，避免"缓存未赞/DB 已赞"漂移
+                registerLikeRedisCompensation(likeKey, userId, false);
+            }
         }
-        // result == 2: 无变化，不更新
+        // 幂等命中（重复点赞/未点赞取消）: 不更新计数，仅镜像 Redis 纠正展示态
+    }
+
+    /** DIMC-01: Redis 加速层镜像（best-effort，失败不阻塞 DB 事实写入） */
+    private void mirrorLikeToRedis(String likeKey, String userId, boolean add) {
+        try {
+            if (add) {
+                redisTemplate.opsForSet().add(likeKey, userId);
+                redisTemplate.expire(likeKey, Duration.ofDays(30));
+            } else {
+                redisTemplate.opsForSet().remove(likeKey, userId);
+            }
+        } catch (Exception e) {
+            log.warn("评论点赞 Redis 镜像失败(加速层可丢失): likeKey={}, userId={}, error={}",
+                    likeKey, userId, e.getMessage());
+        }
+    }
+
+    /**
+     * DIMC-01: 事务回滚补偿 — 对齐 VoteServiceImpl BUG#153 模式。
+     * 仅在"本次调用真实变更了 DB 事实行"后注册：事务回滚时撤销 Redis 镜像，
+     * 使缓存回到与回滚后 DB 一致的状态。
+     */
+    private void registerLikeRedisCompensation(String likeKey, String userId, boolean addedLike) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status != STATUS_ROLLED_BACK) {
+                    return;
+                }
+                try {
+                    if (addedLike) {
+                        redisTemplate.opsForSet().remove(likeKey, userId);
+                    } else {
+                        redisTemplate.opsForSet().add(likeKey, userId);
+                    }
+                    log.info("事务回滚，已补偿评论点赞 Redis 镜像: likeKey={}, userId={}", likeKey, userId);
+                } catch (Exception ex) {
+                    log.warn("补偿评论点赞 Redis 镜像失败: likeKey={}, userId={}, error={}",
+                            likeKey, userId, ex.getMessage());
+                }
+            }
+        });
     }
 
     @Override

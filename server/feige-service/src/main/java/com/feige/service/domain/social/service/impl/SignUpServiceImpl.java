@@ -19,6 +19,7 @@ import org.springframework.util.StringUtils;
 
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Slf4j
 @Service
@@ -29,6 +30,8 @@ public class SignUpServiceImpl extends ServiceImpl<SignUpActivityMapper, SignUpA
     private static final SecureRandom VERIFY_CODE_RANDOM = new SecureRandom();
     /** P0-7: 活动内撞码重试次数（1M 空间下实际几乎不会触发） */
     private static final int VERIFY_CODE_GEN_RETRIES = 5;
+    /** DIMC-05: 自动关闭单批扫描上限（对齐 LotteryServiceImpl.AUTO_DRAW_BATCH_LIMIT 的有界批次口径） */
+    static final int AUTO_CLOSE_BATCH_LIMIT = 100;
 
     private final SignUpInfoMapper signUpInfoMapper;
     // V2复审修复: 付费活动报名校验 — 查询该用户对该活动的已支付记录
@@ -324,5 +327,67 @@ public class SignUpServiceImpl extends ServiceImpl<SignUpActivityMapper, SignUpA
                 .eq(SignUpInfo::getActivityId, activityId)
                 .eq(SignUpInfo::getUserId, userId)
                 .in(SignUpInfo::getState, 0, 1)) > 0;
+    }
+
+    /**
+     * DIMC-05 修复(dim-consistency E-2): 报名活动终态兜底 — 此前 state 仅创建时置 0，
+     * 全系统无任何关闭/结束写点（"开始即永生"）。定时任务每 5 分钟扫描
+     * "报名截止时间(deadline)已过且仍在报名中(state=0)"的活动，CAS 批量置已结束(state=1)。
+     *
+     * 语义边界:
+     *  - deadline 为 NULL 的活动无触发时间，不参与自动关闭（保持既有语义，仅可手动关闭）；
+     *  - CAS 批量 UPDATE（WHERE state=0 AND deadline<=now AND id IN(...)）收窄扫描与执行间
+     *    的竞态窗口：扫描后已被并发关闭/取消(state≠0)或 deadline 被顺延的行 affected 不计入，
+     *    多实例/多轮扫描天然幂等；
+     *  - 单批 LIMIT 100 有界，存量积压分轮消化。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int autoCloseExpiredActivities() {
+        List<SignUpActivity> dueList = list(new LambdaQueryWrapper<SignUpActivity>()
+                .eq(SignUpActivity::getState, 0)
+                .isNotNull(SignUpActivity::getDeadline)
+                .le(SignUpActivity::getDeadline, LocalDateTime.now())
+                .orderByAsc(SignUpActivity::getDeadline)
+                .last("LIMIT " + AUTO_CLOSE_BATCH_LIMIT));
+        if (dueList.isEmpty()) {
+            return 0;
+        }
+        // CAS 批量置终态: 仅 state=0 且 deadline 仍已过期的行会被关闭
+        int closed = baseMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SignUpActivity>()
+                .eq(SignUpActivity::getState, 0)
+                .le(SignUpActivity::getDeadline, LocalDateTime.now())
+                .in(SignUpActivity::getId, dueList.stream().map(SignUpActivity::getId).toList())
+                .set(SignUpActivity::getState, 1)
+                .set(SignUpActivity::getUpdateTime, LocalDateTime.now()));
+        if (closed > 0) {
+            log.info("报名活动批量自动关闭: due={}, closed={}", dueList.size(), closed);
+        }
+        return closed;
+    }
+
+    /**
+     * DIMC-05: 组织者/管理员手动关闭活动（鉴权在 Controller 层，与 verify/participants 同口径）。
+     * CAS: 仅报名中(state=0)可关闭；并发重复关闭/已取消(state=2)/已结束(1) affected=0 → CONFLICT。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void closeActivity(String activityId, String operatorUserId) {
+        if (!StringUtils.hasText(activityId)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "活动ID不能为空");
+        }
+        SignUpActivity activity = getById(activityId);
+        if (activity == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "活动不存在");
+        }
+        int affected = baseMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SignUpActivity>()
+                .eq(SignUpActivity::getId, activityId)
+                .eq(SignUpActivity::getState, 0)
+                .set(SignUpActivity::getState, 1)
+                .set(SignUpActivity::getUpdateTime, LocalDateTime.now()));
+        if (affected == 0) {
+            throw new BusinessException(ErrorCode.CONFLICT, "活动已结束或已取消，请勿重复关闭");
+        }
+        log.info("报名活动手动关闭: activityId={}, operatorId={}", activityId, operatorUserId);
     }
 }

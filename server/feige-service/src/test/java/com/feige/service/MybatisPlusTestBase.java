@@ -119,6 +119,9 @@ public abstract class MybatisPlusTestBase {
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.operation.entity.Advertisement.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.operation.entity.OperationRecord.class);
             TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.operation.entity.Feedback.class);
+            // V52 DIMC-01/DIMC-04 — 评论点赞/投票明细事实源实体
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.content.entity.CommentLike.class);
+            TableInfoHelper.initTableInfo(assistant, com.feige.service.domain.content.entity.VoteResult.class);
 
             initialized = true;
         }

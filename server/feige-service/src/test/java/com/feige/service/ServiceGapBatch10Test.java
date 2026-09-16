@@ -174,7 +174,8 @@ public class ServiceGapBatch10Test {
         UserService userService = mock(UserService.class);
         BusinessMetrics metrics = mock(BusinessMetrics.class);
         CommentServiceImpl svc = new CommentServiceImpl(redis, contentService, messageProducer,
-                contentSecurityService, userLevelService, scoreRecordService, userService, metrics);
+                contentSecurityService, userLevelService, scoreRecordService, userService, metrics,
+                mock(com.feige.service.domain.content.mapper.CommentLikeMapper.class));
         CommentMapper baseMapper = mock(CommentMapper.class);
         ReflectionTestUtils.setField(svc, "baseMapper", baseMapper);
 

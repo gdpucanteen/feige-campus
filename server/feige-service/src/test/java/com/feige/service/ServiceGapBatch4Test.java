@@ -746,11 +746,19 @@ class ServiceGapBatch4Test extends MybatisPlusTestBase {
     private CommentServiceImpl newCommentSvc(com.feige.service.domain.content.service.ContentService contentSvc,
                                              com.feige.service.domain.user.service.UserService userSvc,
                                              MessageProducer producer, ContentSecurityService security) {
+        return newCommentSvc(contentSvc, userSvc, producer, security,
+                mock(com.feige.service.domain.content.mapper.CommentLikeMapper.class));
+    }
+
+    private CommentServiceImpl newCommentSvc(com.feige.service.domain.content.service.ContentService contentSvc,
+                                             com.feige.service.domain.user.service.UserService userSvc,
+                                             MessageProducer producer, ContentSecurityService security,
+                                             com.feige.service.domain.content.mapper.CommentLikeMapper likeMapper) {
         return new CommentServiceImpl(
                 redis, contentSvc, producer, security,
                 mock(com.feige.service.domain.user.service.UserLevelService.class),
                 mock(com.feige.service.domain.social.service.ScoreRecordService.class),
-                userSvc, mock(BusinessMetrics.class));
+                userSvc, mock(BusinessMetrics.class), likeMapper);
     }
 
     @Test
@@ -758,26 +766,32 @@ class ServiceGapBatch4Test extends MybatisPlusTestBase {
         CommentMapper commentMapper = mock(CommentMapper.class);
         MessageProducer producer = mock(MessageProducer.class);
         ContentSecurityService security = mock(ContentSecurityService.class);
+        com.feige.service.domain.content.service.ContentService contentSvc =
+                mock(com.feige.service.domain.content.service.ContentService.class);
+        com.feige.service.domain.content.mapper.CommentLikeMapper likeMapper =
+                mock(com.feige.service.domain.content.mapper.CommentLikeMapper.class);
         when(security.checkText(anyString(), anyString())).thenReturn(true);
-        CommentServiceImpl svc = newCommentSvc(mock(com.feige.service.domain.content.service.ContentService.class),
-                mock(com.feige.service.domain.user.service.UserService.class), producer, security);
+        // DIMC-02: 帖子可见性校验（listByIds）默认可见
+        when(contentSvc.listByIds(any())).thenReturn(java.util.List.of(new Content()));
+        CommentServiceImpl svc = newCommentSvc(contentSvc,
+                mock(com.feige.service.domain.user.service.UserService.class), producer, security, likeMapper);
         ReflectionTestUtils.setField(svc, "baseMapper", commentMapper);
 
-        // 评论文本 > 200 → substring；点赞成功 → 通知
+        // 评论文本 > 200 → substring；点赞成功（DIMC-01: 事实行插入）→ 通知
         Comment c = new Comment();
         c.setCommentId("c1");
+        c.setContentId("c1");
         c.setUserId("author");
         c.setCommentText("x".repeat(201));
         when(commentMapper.selectById("c1")).thenReturn(c);
         when(commentMapper.update(any(), any())).thenReturn(1);
-        when(redis.execute(any(org.springframework.data.redis.core.script.RedisScript.class), anyList(), any(), any())).thenReturn(1L);
+        when(likeMapper.insert(any(com.feige.service.domain.content.entity.CommentLike.class))).thenReturn(1);
         svc.likeComment("c1", "liker", true);
         verify(producer).sendNotification(any());
 
         // 通知发送失败 → 吞掉
         doThrow(new RuntimeException("mq down")).when(producer).sendNotification(any());
         when(commentMapper.selectById("c1")).thenReturn(c);
-        when(redis.execute(any(org.springframework.data.redis.core.script.RedisScript.class), anyList(), any(), any())).thenReturn(1L);
         svc.likeComment("c1", "liker", true);
     }
 
