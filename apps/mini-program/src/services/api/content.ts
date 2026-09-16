@@ -58,6 +58,9 @@ export const contentApi = {
     request<Record<string, unknown>>({ url: `/v1/content/plates/${plateId}`, params: userId ? { userId } : undefined }),
   toggleJoinPlate: (plateId: string) =>
     request<boolean>({ url: `/v1/content/plates/${plateId}/join`, method: 'POST' }),
+  /** P2-16b: 板块版主列表（公开，含创建者标记） */
+  getPlateModerators: (plateId: string) =>
+    request<Array<{ userId: string; nickName?: string; headimgUrl?: string; isCreator?: boolean }>>({ url: `/v1/plate/${plateId}/moderators` }),
   // 兼容别名已移除(F1优化): detail → 请使用 getDetail
   // comments/comment/likeComment 保留，因为部分页面直接通过 contentApi 调用评论功能
   comments: (contentId: string, params?: Record<string, string | number | boolean | undefined>) =>

@@ -14,6 +14,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 板块控制器 — 迁移自原始 PlateController
@@ -27,6 +28,8 @@ import java.util.List;
 public class PlateController {
 
     private final PlateService plateService;
+    // P2-16b: 版主展示
+    private final com.feige.service.domain.content.service.PlateModeratorService plateModeratorService;
 
     @Operation(summary = "创建板块")
     @PostMapping("/create")
@@ -93,6 +96,13 @@ public class PlateController {
         String userId = (String) request.getAttribute("userId");
         plate.setJoined(userId != null && plateService.isJoin(plateId, userId));
         return CommonResult.ok(plate);
+    }
+
+    @Operation(summary = "获取板块版主列表（公开，含创建者标记）")
+    @GetMapping("/{plateId}/moderators")
+    public CommonResult<List<Map<String, Object>>> getPlateModerators(@PathVariable String plateId) {
+        // P2-16b: 板块详情页版主展示 — 仅返回公开字段
+        return CommonResult.ok(plateModeratorService.listModerators(plateId));
     }
 
     @Operation(summary = "获取当前用户已加入的板块")

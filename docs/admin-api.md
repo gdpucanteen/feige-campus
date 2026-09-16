@@ -1,6 +1,6 @@
 # 管理端接口清单
 
-> 适用版本：以当前工作树为准（2026-09-14 编写，2026-09-16 增补：话题运营 AdminTopicController、用户官方标识与信用分相关说明；历史基线为 `9a4a04d`）。清单由 grep `server/feige-web/src/main/java/com/feige/web/controller/admin/` 下全部 24 个 Controller 的 `@RequestMapping` / `@GetMapping` 等注解生成，参数摘要取自方法签名。新增/修改管理端接口时请同步本文，或按第 6 节用 `scripts/export-openapi.sh` 导出 OpenAPI 后比对。
+> 适用版本：以当前工作树为准（2026-09-14 编写，2026-09-16 增补：话题运营 AdminTopicController、版主任免 AdminPlateModeratorController、用户官方标识与信用分相关说明；历史基线为 `9a4a04d`）。清单由 grep `server/feige-web/src/main/java/com/feige/web/controller/admin/` 下全部 25 个 Controller 的 `@RequestMapping` / `@GetMapping` 等注解生成，参数摘要取自方法签名。新增/修改管理端接口时请同步本文，或按第 6 节用 `scripts/export-openapi.sh` 导出 OpenAPI 后比对。
 >
 > 相关文档：[发布与回滚手册](./operations/RELEASE-AND-ROLLBACK.md) · [已知问题与运维事项](./operations/KNOWN-ISSUES-AND-OPS.md) · [审计报告索引](./README.md)
 
@@ -11,7 +11,7 @@
 | 项 | 现状 | 依据 |
 |---|---|---|
 | 统一前缀 | `/v1/admin/**`（`AdminMonitorController` 直接挂在 `/v1/admin` 下） | 各 Controller `@RequestMapping` |
-| 类级权限 | 24 个 Controller 均为 `@PreAuthorize("hasRole('ADMIN')")`；仅 `AdminSchoolController` 为 `hasAnyRole('ADMIN','SUPER_ADMIN')` | 类注解 |
+| 类级权限 | 25 个 Controller 均为 `@PreAuthorize("hasRole('ADMIN')")`；仅 `AdminSchoolController` 为 `hasAnyRole('ADMIN','SUPER_ADMIN')` | 类注解 |
 | ROLE_ADMIN 来源 | 管理员登录 `POST /v1/auth/admin/login`（含 2FA）成功后 `jwtUtils.generateAccessToken(userId, "admin", schoolId)`；`JwtAuthenticationFilter` 把 JWT `role` claim 映射为 `ROLE_ADMIN`。登录准入条件：`userType == 9`，或 `userType >= 3` 且 userId 在 `@Value("${feige.admin.user-ids:}")` 白名单内（该键未在 `application.yml` 透传，经 `.env.example` 声明的 `FEIGE_ADMIN_USER_IDS` 由 Spring 宽松绑定注入，默认为空即仅 `userType=9` 可登录） | `AuthController.adminLogin` / `generateAndReturnTokens` |
 | SUPER_ADMIN 现状 | `SecurityUtils.isSuperAdmin()` 有**两条可达路径**：① JWT role=`SUPER_ADMIN`（预留——当前登录链路只签发 `role="admin"`，grep 全仓无任何代码签发 `super_admin`）；② `ROLE_ADMIN` 且 JWT `schoolId=0`/空——`AuthController.generateAndReturnTokens` 对 `schoolId` 为空的管理员兜底为 `0`，而 `school_id=0` 在本系统约定为"平台全局"，因此**平台级管理员（schoolId 为空或 0 的 admin 账号）登录后即命中跨校分支**，四个租户敏感接口（积分记录/七日情侣/邀请码参与者/AI 用量）的跨校查询对其真实可达；各校管理员（`schoolId≠0`）不受影响，仍按本校过滤 | `SecurityUtils.isSuperAdmin`（两条路径注释）；`AuthController.generateAndReturnTokens`；grep 全仓无 `"super_admin"` 签发 |
 | 租户范围 | 带 `schoolId` 参数的列表接口：超管（`ROLE_SUPER_ADMIN` 或 `ADMIN`+`schoolId=0`）按参数、`null` 为全量；普通管理员（`schoolId≠0`）强制 JWT `schoolId` | `AdminScoreController.resolveSchoolScope` 等 |
@@ -34,6 +34,15 @@
 | POST | `/v1/admin/contents/{contentId}/fold` | ADMIN + 限流 | `reason?` | 折叠帖子（记录操作人） |
 | PUT | `/v1/admin/contents/{contentId}/top` | ADMIN + 限流 | `isTop` | 置顶/取消 |
 | PUT | `/v1/admin/contents/{contentId}/special` | ADMIN + 限流 | `isSpecial` | 加精/取消 |
+| DELETE | `/v1/admin/contents/{contentId}` | ADMIN + 限流 | — | 删除帖子（P2 新增，软删=TAKEN_DOWN + 清缓存/ES） |
+
+**AdminPlateModeratorController** — `/v1/admin/plates/{plateId}/moderators`（P2-16b 新增：版主任免）
+
+| 方法 | 路径 | 权限 | 参数摘要 | 说明 |
+|---|---|---|---|---|
+| GET | `/v1/admin/plates/{plateId}/moderators` | ADMIN | — | 版主列表（含创建者标记与公开资料） |
+| POST | `/v1/admin/plates/{plateId}/moderators` | ADMIN + 限流 | `userId` | 任命版主（校验存在/未封禁/非创建者/去重） |
+| DELETE | `/v1/admin/plates/{plateId}/moderators` | ADMIN + 限流 | `userId` | 移除任命版主 |
 | GET | `/v1/admin/contents/top` | ADMIN | `schoolId=0, plateId?` | 置顶帖列表 |
 
 **AdminCommentController** — `/v1/admin/comments`

@@ -11,11 +11,21 @@
         <view class="plate-detail__info">
           <text class="plate-detail__name">{{ plate.name }}</text>
           <text class="plate-detail__desc">{{ plate.introduction || t('暂无介绍') }}</text>
-          <view class="plate-detail__meta">
-            <text>{{ plate.userNum || 0 }} {{ t('成员') }}</text>
-            <text>{{ plate.contentNum || 0 }} {{ t('内容') }}</text>
-          </view>
+        <view class="plate-detail__meta">
+          <text>{{ plate.userNum || 0 }} {{ t('成员') }}</text>
+          <text>{{ plate.contentNum || 0 }} {{ t('内容') }}</text>
         </view>
+        <!-- P2-16b: 版主展示 -->
+        <view v-if="moderators.length > 0" class="plate-detail__mods">
+          <text class="plate-detail__mods-label">{{ t('版主') }}：</text>
+          <text
+            v-for="m in moderators"
+            :key="m.userId"
+            class="plate-detail__mod"
+            @tap="goUserHome(m.userId)"
+          >{{ m.isCreator ? '👑 ' : '' }}{{ m.nickName }}</text>
+        </view>
+      </view>
         <view
           :class="['plate-detail__join', { 'plate-detail__join--active': joined }]"
           @tap="handleToggleJoin"
@@ -137,6 +147,16 @@ const loadPlate = async () => {
       joined.value = res.joined === true
     }
   } catch { /* 头部加载失败不阻塞内容流 */ }
+  // P2-16b: 版主展示（失败静默）
+  try {
+    moderators.value = (await contentApi.getPlateModerators(plateId.value)) || []
+  } catch { moderators.value = [] }
+}
+
+// P2-16b: 版主列表
+const moderators = ref<Array<{ userId: string; nickName?: string; headimgUrl?: string; isCreator?: boolean }>>([])
+const goUserHome = (userId?: string) => {
+  if (userId) Taro.navigateTo({ url: `/pages/user-home/index?userId=${userId}` })
 }
 
 const loadPosts = async () => {
@@ -262,6 +282,16 @@ useShareTimeline(() => ({
   -webkit-box-orient: vertical; -webkit-line-clamp: 2;
 }
 .plate-detail__meta { display: flex; gap: 24rpx; font-size: 22rpx; color: rgba(255,255,255,0.8); }
+/* P2-16b: 版主展示 */
+.plate-detail__mods {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12rpx;
+  margin-top: 4rpx; font-size: 20rpx; color: rgba(255,255,255,0.75);
+}
+.plate-detail__mods-label { color: rgba(255,255,255,0.6); }
+.plate-detail__mod {
+  background: rgba(255,255,255,0.2); color: #fff;
+  border-radius: 18rpx; padding: 2rpx 14rpx;
+}
 .plate-detail__join {
   flex-shrink: 0;
   padding: 12rpx 32rpx; border-radius: 36rpx;
