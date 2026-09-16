@@ -124,6 +124,7 @@ export default defineAppConfig({
         'pages/collect-folders/index',
         'pages/creator-center/index',
         'pages/invite/index',
+        'pages/address/index',
         'pages/clock-in/index',
         'pages/clock-in-records/index',
         'pages/exchange-center/index',

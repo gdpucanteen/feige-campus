@@ -24,6 +24,7 @@ export const MENU_GROUPS: MineMenuGroup[] = [
       { icon: '📊', text: '创作中心', url: '/package_misc/pages/creator-center/index' },
       { icon: '🎁', text: '邀请好友', url: '/package_misc/pages/invite/index' },
       { icon: '📋', text: '我的发布', url: '/pages/my-posts/index' },
+      { icon: '📮', text: '收货地址', url: '/package_misc/pages/address/index' },
       { icon: '🗂️', text: '收藏夹', url: '/package_misc/pages/collect-folders/index' },
       { icon: '❤️', text: '我的关注', url: '/pages/my-follow/index' },
       { icon: '👥', text: '我的粉丝', url: '/pages/my-fans/index' },

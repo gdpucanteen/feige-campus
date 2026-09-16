@@ -879,7 +879,8 @@ class ServiceGapBatch8Test extends MybatisPlusTestBase {
     @Test
     void secondhand_validateStatusTransition_cases() {
         SecondhandServiceImpl svc = spy(newSecondhand());
-        assertThrows(IllegalArgumentException.class,
+        // P2-9.1: 4 现为待审核状态（低信用先审后发）——待审核→已售出属非法转换，抛业务异常
+        assertThrows(BusinessException.class,
                 () -> ReflectionTestUtils.invokeMethod(svc, "validateStatusTransition", 4, 2));
         assertThrows(BusinessException.class,
                 () -> ReflectionTestUtils.invokeMethod(svc, "validateStatusTransition", 2, 0));

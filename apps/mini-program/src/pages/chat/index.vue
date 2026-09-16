@@ -7,6 +7,11 @@
       <text>{{ wsState === 'connecting' ? t('连接中...') : t('正在重连...') }}</text>
     </view>
 
+    <!-- P2-9.4: 防诈骗警示条 —— 会话命中站外引流/私下交易关键词时显示 -->
+    <view v-if="fraudWarning" class="chat-page__fraud-banner">
+      <text>⚠️ {{ t('请勿脱离平台私下交易或转账，担保外交易不受保护') }}</text>
+    </view>
+
     <!-- 订单跳转条（跑腿订单聊天） -->
     <view v-if="orderId" class="chat-page__order-bar" @tap="goOrderDetail">
       <text>📋 {{ t('点击查看订单详情') }}</text>
@@ -451,6 +456,13 @@ const startSecondhandPolling = () => {
 
 // 消息列表
 const messageList = ref<ChatMessage[]>([])
+
+// P2-9.4: 防诈骗实时预警 —— 扫描会话中的站外引流/私下交易关键词，命中显示黄条
+const FRAUD_KEYWORDS = ['加微信', '加v', '加V', '加vx', '加VX', '私下转', '直接转我', '微信转账', '扫码付', '先付定金', '便宜一半']
+const fraudWarning = computed(() => {
+  return messageList.value.some(m =>
+    FRAUD_KEYWORDS.some(k => (m.messageContent || '').includes(k)))
+})
 const inputText = ref('')
 const sending = ref(false)
 const loadingHistory = ref(false)
@@ -1179,6 +1191,17 @@ const goOrderDetail = () => {
   max-width: 320rpx;
   border-radius: 12rpx;
   display: block;
+}
+
+/* P2-9.4: 防诈骗警示条 */
+.chat-page__fraud-banner {
+  padding: 14rpx 24rpx;
+  background: #fffbeb;
+  border-bottom: 1rpx solid #fde68a;
+}
+.chat-page__fraud-banner text {
+  font-size: 22rpx;
+  color: #b45309;
 }
 
 /* V3-R2-1: 出价卡片（文本 + 卖家"接受改价"操作） */

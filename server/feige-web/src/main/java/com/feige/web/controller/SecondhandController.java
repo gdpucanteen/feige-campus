@@ -1,5 +1,6 @@
 package com.feige.web.controller;
 
+import com.feige.common.exception.BusinessException;
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.ErrorCode;
 import com.feige.common.result.PageResult;
