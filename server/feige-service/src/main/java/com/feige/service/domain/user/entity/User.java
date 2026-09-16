@@ -99,6 +99,15 @@ public class User implements Serializable {
     @TableField("userType")
     private Integer userType;
 
+    /**
+     * V3-R1-6: 平台超管显式标记 — 1=平台级超管(跨校租户), 0=普通/校级
+     * 迁移 V55 补列 + 存量回填；AuthController 管理员登录按
+     * 「isPlatformAdmin 优先、schoolId=0/null 哨兵兜底」解析 JWT role，
+     * 哨兵保留为兜底但不再是唯一判定（SecurityUtils.isSuperAdmin 先查 ROLE_SUPER_ADMIN）
+     */
+    @TableField("isPlatformAdmin")
+    private Boolean isPlatformAdmin;
+
     @TableField("userState")
     private Integer userState;
 

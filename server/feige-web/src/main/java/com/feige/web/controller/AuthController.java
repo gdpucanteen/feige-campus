@@ -427,10 +427,28 @@ public class AuthController {
 
     private CommonResult<AdminLoginResponse> generateAndReturnTokens(User user, HttpServletRequest request) {
         long adminSchoolId = user.getSchoolId() != null ? user.getSchoolId() : 0;
-        String accessToken = jwtUtils.generateAccessToken(user.getUserId(), "admin", adminSchoolId);
+        // V3-R1-6: 平台超管显式标记 — isPlatformAdmin 优先，schoolId=0/null 哨兵兜底。
+        // 仅管理员登录链路可达本方法（adminLogin / 2FA verify），普通用户登录不受影响。
+        boolean platformAdmin = Boolean.TRUE.equals(user.getIsPlatformAdmin())
+                || user.getSchoolId() == null
+                || user.getSchoolId() == 0;
+        String role = platformAdmin ? "super_admin" : "admin";
+        // 哨兵推断命中但显式标记缺失 → 补写 users.isPlatformAdmin=1（自愈回填，与 V55 存量回填同口径）；
+        // 写回失败仅记日志，不阻断登录主流程
+        if (platformAdmin && !Boolean.TRUE.equals(user.getIsPlatformAdmin())) {
+            try {
+                userService.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
+                        .eq(User::getUserId, user.getUserId())
+                        .set(User::getIsPlatformAdmin, true));
+                log.info("平台超管标记补写成功: userId={}", user.getUserId());
+            } catch (Exception e) {
+                log.warn("平台超管标记补写失败(不影响登录): userId={}", user.getUserId(), e);
+            }
+        }
+        String accessToken = jwtUtils.generateAccessToken(user.getUserId(), role, adminSchoolId);
         String refreshToken = jwtUtils.generateRefreshToken(user.getUserId());
 
-        log.info("管理员登录成功: userId={}", user.getUserId());
+        log.info("管理员登录成功: userId={}, role={}, schoolId={}", user.getUserId(), role, adminSchoolId);
 
         // 收尾14修复: 登录成功写登录记录（loginType: 3=管理员，口径与 LoginRecordService 注释一致）
         // recordLogin 内部已自捕获异常，不影响登录主流程

@@ -186,6 +186,14 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         if (sensitiveWarning != null) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, sensitiveWarning);
         }
+        // P2-9.1: 交易信用门槛 —— 信用分 <20 禁止发布二手（交易欺诈风险高于发帖）
+        if (userCreditService != null && cmd.publisherId() != null) {
+            int score = userCreditService.getScore(cmd.publisherId());
+            if (score < com.feige.service.domain.user.service.UserCreditService.THRESHOLD_BANNED) {
+                throw new BusinessException(ErrorCode.FORBIDDEN,
+                        "信用分过低（" + score + "），暂时无法发布闲置商品，请联系管理员");
+            }
+        }
 
         Secondhand item = new Secondhand();
         item.setId(IdUtils.generateOrderedId());
@@ -1986,6 +1994,12 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
             if (user != null) {
                 profile.put("nickname", user.getNickName());
                 profile.put("avatar", user.getHeadimgUrl());
+                // P2-9.1: 混合卖家信用 —— 信用分与等级标签（良好/观察/受限）
+                if (user.getCreditScore() != null) {
+                    profile.put("creditScore", user.getCreditScore());
+                    int s = user.getCreditScore();
+                    profile.put("creditLevel", s >= 80 ? "good" : s >= 50 ? "watch" : "restricted");
+                }
                 if (user.getCreateTime() != null) {
                     long days = java.time.temporal.ChronoUnit.DAYS.between(user.getCreateTime(), LocalDateTime.now());
                     profile.put("registeredDays", Math.max(1, days));

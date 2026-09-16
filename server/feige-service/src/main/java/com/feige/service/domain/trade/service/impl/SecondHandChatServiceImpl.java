@@ -42,10 +42,11 @@ public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper,
     @Transactional(rollbackFor = Exception.class)
     public SecondHandChat sendMessage(SecondHandChat chat, String userId) {
         // V3-R2-1修复: 出价消息 messageType 原被硬编码覆盖为 1，导致议价链路端到端断裂。
-        // 现按调用方设置透传，且仅放行 1=文本 / 2=出价 两种，其余值一律归一化为文本
+        // 现按调用方设置透传，且仅放行 1=文本 / 2=出价 / 3=图片(P2-9.4) 三种，其余值一律归一化为文本
         // （messageType=10 商品卡片走 sendItemCard 专用落库，不经本方法）。
-        int messageType = chat.getMessageType() == OfferMessageCodec.MESSAGE_TYPE_OFFER
-                ? OfferMessageCodec.MESSAGE_TYPE_OFFER
+        int messageType = (chat.getMessageType() == OfferMessageCodec.MESSAGE_TYPE_OFFER
+                || chat.getMessageType() == OfferMessageCodec.MESSAGE_TYPE_IMAGE)
+                ? chat.getMessageType()
                 : OfferMessageCodec.MESSAGE_TYPE_TEXT;
 
         // 自发自收拦截
@@ -56,6 +57,11 @@ public class SecondHandChatServiceImpl extends ServiceImpl<SecondHandChatMapper,
         if (messageType == OfferMessageCodec.MESSAGE_TYPE_OFFER) {
             // 出价消息: content 必须是服务端构造的出价 JSON（结构校验，不走自由文本过滤）
             OfferMessageCodec.parse(chat.getMessageContent());
+        } else if (messageType == OfferMessageCodec.MESSAGE_TYPE_IMAGE) {
+            // P2-9.4: 图片消息 —— content 为图片 URL，仅校验长度，不走文本敏感词
+            if (chat.getMessageContent().length() > 500) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "图片地址无效");
+            }
         } else {
             validateTextContent(chat, userId);
         }

@@ -11,6 +11,7 @@ import com.feige.web.controller.AuthController.RefreshRequest;
 import com.feige.web.controller.AuthController.SmsCodeRequest;
 import com.feige.web.controller.AuthController.WxLoginRequest;
 import jakarta.servlet.http.HttpServletRequest;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -45,6 +46,17 @@ class AuthControllerTest {
         Field f = AuthController.class.getDeclaredField(name);
         f.setAccessible(true);
         f.set(controller, value);
+    }
+
+    @BeforeAll
+    static void initMybatisPlusTableInfo() {
+        // V3-R1-6: 补写标记用 LambdaUpdateWrapper(User::getUserId/...) — 单测环境无 MyBatis 启动流程，
+        // 必须手动注册 TableInfo，否则 lambda 列解析抛 "can not find lambda cache"，
+        // 异常被 AuthController 写回的 try/catch 吞掉导致 update 无法触达 mock
+        com.baomidou.mybatisplus.core.metadata.TableInfoHelper.initTableInfo(
+                new org.apache.ibatis.builder.MapperBuilderAssistant(
+                        new com.baomidou.mybatisplus.core.MybatisConfiguration(), ""),
+                User.class);
     }
 
     @Test
@@ -231,6 +243,9 @@ class AuthControllerTest {
             CommonResult<?> result = controller.adminLogin(req, httpRequest);
             assertEquals(200, result.getCode());
             assertNotNull(result.getData());
+            // V3-R1-6: userType=9 但 schoolId=1 且无显式标记 → 校级管理员保持 admin 角色
+            verify(jwtUtils).generateAccessToken("admin001", "admin", 1L);
+            verify(jwtUtils, never()).generateAccessToken(anyString(), eq("super_admin"), anyLong());
         }
     }
 
@@ -316,10 +331,96 @@ class AuthControllerTest {
             mockRsa.when(() -> RsaUtils.hmacSha256(anyString(), anyString())).thenReturn("hash001");
             when(userService.getOne(any(), eq(false))).thenReturn(user);
             when(passwordEncoder.matches("password123", "hashedPassword")).thenReturn(true);
-            when(jwtUtils.generateAccessToken("admin001", "admin", 0L)).thenReturn("admin-access-token");
+            // V3-R1-6: schoolId=null 命中平台哨兵 → role=super_admin + 补写显式标记
+            when(jwtUtils.generateAccessToken("admin001", "super_admin", 0L)).thenReturn("admin-access-token");
             when(jwtUtils.generateRefreshToken("admin001")).thenReturn("admin-refresh-token");
             CommonResult<?> result = controller.adminLogin(req, httpRequest);
             assertEquals(200, result.getCode());
+            verify(jwtUtils).generateAccessToken("admin001", "super_admin", 0L);
+            verify(userService).update(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+        }
+    }
+
+    @Test
+    @DisplayName("管理员登录-isPlatformAdmin=true应签发super_admin且无需补写(V3-R1-6)")
+    void testAdminLogin_platformAdminFlag_superAdminRole() throws Exception {
+        setField("adminUserIds", "");
+        AdminLoginRequest req = new AdminLoginRequest();
+        req.setUsername("admin001");
+        req.setEncryptedPassword("encryptedPassword");
+        when(rsaUtils.decrypt("encryptedPassword")).thenReturn("password123");
+        User user = createUser();
+        user.setPassword("hashedPassword");
+        user.setUserId("admin001");
+        user.setUserType(9);
+        user.setSchoolId(1); // 校级 schoolId，但显式标记为平台超管 → 标记优先于哨兵
+        user.setIsPlatformAdmin(true);
+        try (MockedStatic<RsaUtils> mockRsa = mockStatic(RsaUtils.class)) {
+            mockRsa.when(() -> RsaUtils.hmacSha256(anyString(), anyString())).thenReturn("hash001");
+            when(userService.getOne(any(), eq(false))).thenReturn(user);
+            when(passwordEncoder.matches("password123", "hashedPassword")).thenReturn(true);
+            when(jwtUtils.generateAccessToken("admin001", "super_admin", 1L)).thenReturn("admin-access-token");
+            when(jwtUtils.generateRefreshToken("admin001")).thenReturn("admin-refresh-token");
+            CommonResult<?> result = controller.adminLogin(req, httpRequest);
+            assertEquals(200, result.getCode());
+            verify(jwtUtils).generateAccessToken("admin001", "super_admin", 1L);
+            // 标记已存在 → 不做补写
+            verify(userService, never()).update(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+        }
+    }
+
+    @Test
+    @DisplayName("管理员登录-schoolId=0哨兵应签发super_admin并补写显式标记(V3-R1-6)")
+    void testAdminLogin_schoolId0Sentinel_superAdminRoleAndBackfill() throws Exception {
+        setField("adminUserIds", "");
+        AdminLoginRequest req = new AdminLoginRequest();
+        req.setUsername("admin001");
+        req.setEncryptedPassword("encryptedPassword");
+        when(rsaUtils.decrypt("encryptedPassword")).thenReturn("password123");
+        User user = createUser();
+        user.setPassword("hashedPassword");
+        user.setUserId("admin001");
+        user.setUserType(9);
+        user.setSchoolId(0);
+        user.setIsPlatformAdmin(null); // 标记缺失（存量老数据）→ 哨兵兜底 + 自愈补写
+        try (MockedStatic<RsaUtils> mockRsa = mockStatic(RsaUtils.class)) {
+            mockRsa.when(() -> RsaUtils.hmacSha256(anyString(), anyString())).thenReturn("hash001");
+            when(userService.getOne(any(), eq(false))).thenReturn(user);
+            when(passwordEncoder.matches("password123", "hashedPassword")).thenReturn(true);
+            when(jwtUtils.generateAccessToken("admin001", "super_admin", 0L)).thenReturn("admin-access-token");
+            when(jwtUtils.generateRefreshToken("admin001")).thenReturn("admin-refresh-token");
+            CommonResult<?> result = controller.adminLogin(req, httpRequest);
+            assertEquals(200, result.getCode());
+            verify(jwtUtils).generateAccessToken("admin001", "super_admin", 0L);
+            verify(userService).update(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+        }
+    }
+
+    @Test
+    @DisplayName("管理员登录-校级管理员应签发admin且不补写(V3-R1-6)")
+    void testAdminLogin_schoolScopedAdmin_roleAdminNoBackfill() throws Exception {
+        setField("adminUserIds", "admin001");
+        AdminLoginRequest req = new AdminLoginRequest();
+        req.setUsername("admin001");
+        req.setEncryptedPassword("encryptedPassword");
+        when(rsaUtils.decrypt("encryptedPassword")).thenReturn("password123");
+        User user = createUser();
+        user.setPassword("hashedPassword");
+        user.setUserId("admin001");
+        user.setUserType(3);
+        user.setSchoolId(1);
+        user.setIsPlatformAdmin(false);
+        try (MockedStatic<RsaUtils> mockRsa = mockStatic(RsaUtils.class)) {
+            mockRsa.when(() -> RsaUtils.hmacSha256(anyString(), anyString())).thenReturn("hash001");
+            when(userService.getOne(any(), eq(false))).thenReturn(user);
+            when(passwordEncoder.matches("password123", "hashedPassword")).thenReturn(true);
+            when(jwtUtils.generateAccessToken("admin001", "admin", 1L)).thenReturn("admin-access-token");
+            when(jwtUtils.generateRefreshToken("admin001")).thenReturn("admin-refresh-token");
+            CommonResult<?> result = controller.adminLogin(req, httpRequest);
+            assertEquals(200, result.getCode());
+            verify(jwtUtils).generateAccessToken("admin001", "admin", 1L);
+            verify(jwtUtils, never()).generateAccessToken(anyString(), eq("super_admin"), anyLong());
+            verify(userService, never()).update(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
         }
     }
 

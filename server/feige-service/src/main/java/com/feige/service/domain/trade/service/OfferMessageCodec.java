@@ -19,9 +19,10 @@ import java.math.BigDecimal;
  */
 public final class OfferMessageCodec {
 
-    /** 消息类型：1=文本 2=出价（sendMessage 仅放行这两种，其余归一化为文本） */
+    /** 消息类型：1=文本 2=出价 3=图片（P2-9.4 新增图片，内容为图片 URL） */
     public static final int MESSAGE_TYPE_TEXT = 1;
     public static final int MESSAGE_TYPE_OFFER = 2;
+    public static final int MESSAGE_TYPE_IMAGE = 3;
 
     private static final String TYPE_OFFER = "offer";
     private static final ObjectMapper MAPPER = new ObjectMapper();
