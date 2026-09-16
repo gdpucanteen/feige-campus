@@ -18,8 +18,8 @@ import static org.mockito.Mockito.*;
 /**
  * PaymentScheduledTasks 定时任务入口直接测试（DIM 测试质量审计 A1-1: 此前零覆盖）
  *
- * 覆盖 3 个 @Scheduled 资金任务的:
- *  1. 服务层委托调用（补偿重放 / 跑腿履约对账 / 超时关单）
+ * 覆盖 5 个 @Scheduled 资金任务的:
+ *  1. 服务层委托调用（补偿重放 / 跑腿履约对账 / 超时关单 / 提现 REFUNDING 超时对账 / 二手担保未入账对账）
  *  2. 异常不逃逸（任务失败不得中断调度线程）
  *  3. ShedLock 锁名注册契约（多实例部署互斥依赖锁名稳定）
  */
@@ -87,11 +87,63 @@ class PaymentScheduledTasksTest {
     }
 
     @Test
-    @DisplayName("ShedLock 契约 — 3 个任务锁名与 @Scheduled 调度配置稳定")
+    @DisplayName("reconcileStuckWithdrawals — 有匹配: 委托并接收告警笔数（D3-08(a)）")
+    void reconcileStuckWithdrawals_withMatches_delegates() {
+        when(paymentService.reconcileStuckRefundingWithdrawals()).thenReturn(2);
+        assertDoesNotThrow(() -> tasks.reconcileStuckWithdrawals());
+        verify(paymentService).reconcileStuckRefundingWithdrawals();
+        verifyNoMoreInteractions(paymentService);
+    }
+
+    @Test
+    @DisplayName("reconcileStuckWithdrawals — 无匹配: 返回 0 不告警、不抛异常")
+    void reconcileStuckWithdrawals_noMatches_delegates() {
+        when(paymentService.reconcileStuckRefundingWithdrawals()).thenReturn(0);
+        assertDoesNotThrow(() -> tasks.reconcileStuckWithdrawals());
+        verify(paymentService).reconcileStuckRefundingWithdrawals();
+    }
+
+    @Test
+    @DisplayName("reconcileStuckWithdrawals — 服务层异常不逃逸（告警型对账不可中断调度线程）")
+    void reconcileStuckWithdrawals_swallowsException() {
+        when(paymentService.reconcileStuckRefundingWithdrawals()).thenThrow(new RuntimeException("db down"));
+        assertDoesNotThrow(() -> tasks.reconcileStuckWithdrawals());
+        verify(paymentService).reconcileStuckRefundingWithdrawals();
+    }
+
+    @Test
+    @DisplayName("reconcileEscrowUnsettled — 有匹配: 委托并接收告警笔数（D3-08(b)）")
+    void reconcileEscrowUnsettled_withMatches_delegates() {
+        when(paymentService.reconcileEscrowUnsettledOrders()).thenReturn(3);
+        assertDoesNotThrow(() -> tasks.reconcileEscrowUnsettled());
+        verify(paymentService).reconcileEscrowUnsettledOrders();
+        verifyNoMoreInteractions(paymentService);
+    }
+
+    @Test
+    @DisplayName("reconcileEscrowUnsettled — 无匹配: 返回 0 不告警、不抛异常")
+    void reconcileEscrowUnsettled_noMatches_delegates() {
+        when(paymentService.reconcileEscrowUnsettledOrders()).thenReturn(0);
+        assertDoesNotThrow(() -> tasks.reconcileEscrowUnsettled());
+        verify(paymentService).reconcileEscrowUnsettledOrders();
+    }
+
+    @Test
+    @DisplayName("reconcileEscrowUnsettled — 服务层异常不逃逸（告警型对账不可中断调度线程）")
+    void reconcileEscrowUnsettled_swallowsException() {
+        when(paymentService.reconcileEscrowUnsettledOrders()).thenThrow(new IllegalStateException("redis down"));
+        assertDoesNotThrow(() -> tasks.reconcileEscrowUnsettled());
+        verify(paymentService).reconcileEscrowUnsettledOrders();
+    }
+
+    @Test
+    @DisplayName("ShedLock 契约 — 5 个任务锁名与 @Scheduled 调度配置稳定")
     void schedulerLockContract_isStable() throws Exception {
         assertLockAndScheduled("retryCompensations", "paymentRetryCompensations");
         assertLockAndScheduled("reconcileErrandFulfillment", "paymentErrandReconcile");
         assertLockAndScheduled("closeExpiredPendingPayments", "paymentCloseExpired");
+        assertLockAndScheduled("reconcileStuckWithdrawals", "paymentWithdrawRefundingReconcile");
+        assertLockAndScheduled("reconcileEscrowUnsettled", "paymentEscrowUnsettledReconcile");
     }
 
     private void assertLockAndScheduled(String methodName, String expectedLockName) throws Exception {

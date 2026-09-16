@@ -144,6 +144,35 @@ public interface PaymentService extends IService<PayRecord> {
     int closeExpiredPendingPayments();
 
     /**
+     * D3-08修复: 提现 REFUNDING 超时对账 — 扫描提现操作超 {@code WITHDRAW_STUCK_THRESHOLD_MINUTES}
+     * 分钟仍停留 REFUNDING(3) 的提现单（orderType=WITHDRAW），逐条 log.error 告警需人工核对。
+     * <p>
+     * 覆盖: 提现转账 afterCommit 崩溃 / 微信商家转账终态回调丢失 — 提现单停留 REFUNDING、
+     * 骑手余额保持冻结、无任何驱动方推进到终态（5=已提现 / 4=已退款回补）。
+     * <p>
+     * <b>保守设计: 仅告警，不自动操作资金</b> — 不回补余额、不改支付单状态、不落补偿表
+     * （补偿表记录会被 {@link #retryCompensations()} 自动重放，等于自动操作资金）。
+     * 人工核对路径见 docs/operations/KNOWN-ISSUES-AND-OPS.md 第 2.3 节 TRANSFER_RECONCILE。
+     *
+     * @return 本轮告警的提现单数量
+     */
+    int reconcileStuckRefundingWithdrawals();
+
+    /**
+     * D3-08修复: 二手担保未入账对账 — 扫描 orderState=2(已成交) 且 escrowState=0(托管中)
+     * 超过 {@code ESCROW_UNSETTLED_THRESHOLD_DAYS} 天的订单，逐条 log.error 告警需人工介入。
+     * <p>
+     * 正常管线中 autoConfirmEscrow（每 30 分钟）会在成交满 7 天时自动推进 escrowState 0→1 并打款，
+     * 打款失败另落 ESCROW_RELEASE 补偿链路；因此"escrow=0 停留超 7 天"意味着自动确认管线本身
+     * 未推进该订单（任务失效/CAS 持续失败/数据异常），属需人工介入的异常。
+     * <p>
+     * <b>保守设计: 仅告警，不自动操作资金</b> — 不自动确认收货、不自动打款、不改订单状态。
+     *
+     * @return 本轮告警的订单数量
+     */
+    int reconcileEscrowUnsettledOrders();
+
+    /**
      * 支付统计 — 供 Admin 管理后台调用
      * 返回今日收入、今日退款、待处理退款数、本月总收入
      * @return 统计结果Map

@@ -21,9 +21,12 @@ import org.springframework.stereotype.Component;
  *  - 覆盖: "支付成功但履约未发生" — 回调履约 CAS 失败、履约异常且 MQ 补偿丢失、
  *    JVM 在事务提交后/履约执行前崩溃（afterCommit 回调不保证执行）。
  *    本任务与 retryCompensations(ERRAND_FULFILL 补偿重放) 双兜底，二者共享同一 CAS 推进方法，天然幂等。
- *  - 不覆盖(已知缺口): 提现转账/骑手入账/担保打款这三类 afterCommit 窗口是"业务状态已推进但
- *    资金动作未发生"（提现单停留 REFUNDING、骑手 FINISHED 未入账、escrow=1 未打款），
- *    方向与本任务相反，需后续按 D3-08 建议补充专门的转账结果查询/入账比对任务。
+ *  - 提现转账 / 担保打款两类"业务状态已推进但资金动作未发生"窗口由 D3-08 批次新增的
+ *    {@link #reconcileStuckWithdrawals()}（提现单停留 REFUNDING 超 30 分钟）与
+ *    {@link #reconcileEscrowUnsettled()}（二手已成交 escrow=0 超 7 天未推进）覆盖 —
+ *    二者为纯告警型对账（log.error 需人工核对），不自动操作资金；
+ *  - 不覆盖(已知缺口): 骑手入账 afterCommit 崩溃（跑腿单 FINISHED 但骑手收入流水未发生）仍无专项
+ *    比对任务，依赖 RIDER_INCOME 补偿/死信链路重放，需后续补充入账比对。
  *
  * P2-12修复: 新增超时关单任务 — 30 分钟仍 PENDING 的支付单经微信 closeOrder 后本地关单，
  * 并释放二手预订/跑腿认领，防止"仅创建支付不付款"零成本锁死在售商品（与回调 CAS 竞态互斥）。
@@ -80,6 +83,42 @@ public class PaymentScheduledTasks {
             }
         } catch (Exception e) {
             log.error("支付单超时关单定时任务执行失败", e);
+        }
+    }
+
+    /**
+     * D3-08(a): 每 15 分钟对账一次提现 REFUNDING 超时 — 提现操作超 30 分钟仍停留 REFUNDING(3)
+     * 的提现单逐条 log.error 告警需人工核对（微信终态回调丢失 / afterCommit 崩溃）。
+     * 保守设计: 纯告警型对账，不回补余额、不改支付单状态、不落补偿表 — 不自动操作资金。
+     */
+    @Scheduled(fixedDelay = 900_000, initialDelay = 270_000)
+    @SchedulerLock(name = "paymentWithdrawRefundingReconcile", lockAtMostFor = "PT15M", lockAtLeastFor = "PT1M")
+    public void reconcileStuckWithdrawals() {
+        try {
+            int alerted = paymentService.reconcileStuckRefundingWithdrawals();
+            if (alerted > 0) {
+                log.warn("提现 REFUNDING 超时对账定时任务: 本轮告警 {} 笔，需人工核对", alerted);
+            }
+        } catch (Exception e) {
+            log.error("提现 REFUNDING 超时对账定时任务执行失败", e);
+        }
+    }
+
+    /**
+     * D3-08(b): 每 15 分钟对账一次二手担保未入账 — orderState=2(已成交) 且 escrowState=0(托管中)
+     * 超 7 天未被推进的订单逐条 log.error 告警需人工介入（autoConfirmEscrow 管线失效信号）。
+     * 保守设计: 纯告警型对账，不自动确认收货、不自动打款 — 不自动操作资金。
+     */
+    @Scheduled(fixedDelay = 900_000, initialDelay = 330_000)
+    @SchedulerLock(name = "paymentEscrowUnsettledReconcile", lockAtMostFor = "PT15M", lockAtLeastFor = "PT1M")
+    public void reconcileEscrowUnsettled() {
+        try {
+            int alerted = paymentService.reconcileEscrowUnsettledOrders();
+            if (alerted > 0) {
+                log.warn("二手担保未入账对账定时任务: 本轮告警 {} 笔，需人工介入", alerted);
+            }
+        } catch (Exception e) {
+            log.error("二手担保未入账对账定时任务执行失败", e);
         }
     }
 }

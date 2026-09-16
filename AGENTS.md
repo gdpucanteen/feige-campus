@@ -139,7 +139,7 @@ docker compose up -d              # 启动所有服务
 - 定时任务：domain/payment/task/PaymentScheduledTasks（补偿重放/跑腿履约对账/超时关单）、domain/user/task/UserScheduledTasks 等，均带 ShedLock
 
 **feige-web (Web 层)**
-- 控制器：controller/ (按业务领域划分)；controller/admin/ 23 个管理端 Controller 清单见 docs/admin-api.md
+- 控制器：controller/ (按业务领域划分)；controller/admin/ 25 个管理端 Controller 清单见 docs/admin-api.md
 - 安全过滤：security/ (JwtAuthenticationFilter, RateLimitAspect, PaymentCallbackIpFilter, PublicApiAuthorizationManager)
 - WebSocket：ws/ (ChatWebSocketHandler, RemindWebSocketHandler, WebSocketSessionRegistry)
 - 配置：config/ (RabbitMQConfig, AIMqConfig, CacheConfig, SecurityConfig, ShardingFlywayConfig, ProductionSecurityValidator)
@@ -266,7 +266,7 @@ docker compose up -d              # 启动所有服务
 - 构建命令：pnpm dev:mini
 
 **Q: 管理端接口有哪些、权限怎么判？**
-- 见 docs/admin-api.md（23 个 `controller/admin` Controller 全量表格 + 权限模型；登录仅签发 `ROLE_ADMIN`、全仓无 `super_admin` 签发，但 `ADMIN + JWT schoolId=0/空` 的平台级管理员同样命中 `SecurityUtils.isSuperAdmin` 的跨校分支——各校管理员 `schoolId≠0` 不受影响）
+- 见 docs/admin-api.md（25 个 `controller/admin` Controller 全量表格 + 权限模型；登录仅签发 `ROLE_ADMIN`、全仓无 `super_admin` 签发，但 `ADMIN + JWT schoolId=0/空` 的平台级管理员同样命中 `SecurityUtils.isSuperAdmin` 的跨校分支——各校管理员 `schoolId≠0` 不受影响）
 
 ## 相关文档
 

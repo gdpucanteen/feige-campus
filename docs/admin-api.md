@@ -428,7 +428,7 @@ SPRING_PROFILES_ACTIVE=dev mvn -f server/pom.xml spring-boot:run -pl feige-web -
 
 | 日期 | 内容 |
 |---|---|
-| 2026-09-09 | 首版：23 个 admin 包 Controller 全量清单 + 3 个同前缀根包 Controller + e59da45 批次说明 + 权限模型现状（SUPER_ADMIN 未签发） |
+| 2026-09-09 | 首版：25 个 admin 包 Controller 全量清单 + 3 个同前缀根包 Controller + e59da45 批次说明 + 权限模型现状（SUPER_ADMIN 未签发） |
 | 2026-09-14 | AI 会话列表响应统一为 `PageResult`，字段为 `list/total/page/pageSize/hasMore`；小程序保留旧 `records` 兼容读取 |
 | 2026-09-10 | 第 4 节补录 `POST /v1/auth/logout`（commit `9a4a04d`，需认证 + 限流 10/60s；access 黑名单 + refresh 清除语义）；文档头 HEAD 基线 `463e832` → `9a4a04d` |
 | 2026-09-10 | 第 5 节新增「页面装修编辑器」小节：云端模板库四端点（`/v1/page-builder/templates`，表 `bbs_page_builder_template`，V42，pm-editor P1-6）与真机预览端点（`GET /v1/page-builder/{id}/preview-schema`，pm-editor P1-7，mini 侧消费另行实施） |

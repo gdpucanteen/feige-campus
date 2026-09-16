@@ -2299,6 +2299,12 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
      * LIMIT 静默截为 100，实际每批最多返回 100 条 — 因此循环终止以"空批"为唯一条件，
      * 不得用 batch.size() 与本常量比较判满批（V6-R2-2: 原实现 100 &lt; 500 第一批后必退出）。 */
     static final long RECONCILE_BATCH_SIZE = 500L;
+    /** D3-08: 提现单 REFUNDING 超时告警阈值（分钟）— 正常路径微信终态回调分钟级驱动状态推进 */
+    static final int WITHDRAW_STUCK_THRESHOLD_MINUTES = 30;
+    /** D3-08: 二手订单 escrow=0(托管中) 未推进告警阈值（天）— 与 autoConfirmEscrow 的 7 天自动确认窗口对齐 */
+    static final int ESCROW_UNSETTLED_THRESHOLD_DAYS = 7;
+    /** D3-08: 告警类对账单轮扫描上限 — 防异常堆积时 log 洪泛，未扫到的记录下一轮继续告警 */
+    static final long RECONCILE_ALERT_BATCH_LIMIT = 50L;
 
     /**
      * 构建履约对账的批次查询（包私有便于单测校验窗口/游标语义）:
@@ -2462,6 +2468,136 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
             log.info("支付单超时关单完成: 本轮关单 {} 笔", closed);
         }
         return closed;
+    }
+
+    /**
+     * D3-08修复(a): 提现 REFUNDING 超时对账 — 扫描提现操作超 {@link #WITHDRAW_STUCK_THRESHOLD_MINUTES}
+     * 分钟仍停留 REFUNDING(3) 的提现单（orderType=WITHDRAW，即 WalletServiceImpl.withdraw 两阶段提现
+     * 建立的转账单），逐条 log.error 告警需人工核对。
+     * <p>
+     * 正常路径: 提现受理后保持 REFUNDING，终态由微信商家转账回调分钟级驱动（成功→TRANSFERRED(5)，
+     * 失败→REFUNDED(4) 并回补冻结余额）。停留超阈值 = 终态回调丢失 / afterCommit 崩溃 /
+     * 转账受理请求未发出，骑手余额将永久冻结，需人工介入。
+     * <p>
+     * <b>保守设计（D3-08 约束）: 仅告警，不自动操作资金</b> — 不回补余额、不改 payState、
+     * 不落补偿表（status=0 补偿记录会被 {@link #retryCompensations()} 自动重放，等于自动操作资金）。
+     * 人工核对路径: KNOWN-ISSUES-AND-OPS.md 第 2.3 节 TRANSFER_RECONCILE。
+     * <p>
+     * 有界扫描: 复用 V38 idx_pay_state_type_time(payState, orderType, createTime) 索引前缀，
+     * 单轮上限 {@link #RECONCILE_ALERT_BATCH_LIMIT} 条（id 升序最旧优先），超出部分下一轮继续。
+     *
+     * @return 本轮告警的提现单数量
+     */
+    @Override
+    public int reconcileStuckRefundingWithdrawals() {
+        LocalDateTime threshold = LocalDateTime.now().minusMinutes(WITHDRAW_STUCK_THRESHOLD_MINUTES);
+        List<PayRecord> stuck = page(new Page<>(1, RECONCILE_ALERT_BATCH_LIMIT, false),
+                buildStuckWithdrawalWrapper(threshold)).getRecords();
+        if (stuck.isEmpty()) {
+            return 0;
+        }
+        for (PayRecord record : stuck) {
+            try {
+                log.error("[D3-08对账][需人工核对] 提现单停留 REFUNDING 超 {} 分钟 — 微信商家转账终态回调疑似丢失"
+                                + "(afterCommit 崩溃或回调未达)，骑手余额仍处冻结；不自动操作资金，"
+                                + "请按 KNOWN-ISSUES 第 2.3 节 TRANSFER_RECONCILE 流程人工核对微信侧转账真实状态后闭环:"
+                                + " id={}, orderNum(outDetailNo)={}, userId={}, amount={}, transferBatchNum={}, createTime={}",
+                        WITHDRAW_STUCK_THRESHOLD_MINUTES, record.getId(), record.getOrderNum(), record.getUserId(),
+                        record.getAmount(), record.getTransferBatchNum(), record.getCreateTime());
+            } catch (Exception e) {
+                log.error("提现 REFUNDING 超时对账单笔告警失败(不中断本轮): id={}", record.getId(), e);
+            }
+        }
+        log.warn("提现 REFUNDING 超时对账完成: 本轮告警 {} 笔(单轮上限 {}，超出部分下一轮继续告警)",
+                stuck.size(), RECONCILE_ALERT_BATCH_LIMIT);
+        return stuck.size();
+    }
+
+    /**
+     * 构建提现 REFUNDING 超时对账查询（包私有便于单测校验语义）:
+     * <pre>
+     * SELECT ... FROM bbs_pay_record
+     * WHERE payState = 3(REFUNDING)
+     *   AND orderType = 'WITHDRAW'
+     *   AND createTime &lt; :threshold      -- V38 idx_pay_state_type_time 覆盖
+     * ORDER BY id ASC                     -- 最旧优先
+     * </pre>
+     */
+    LambdaQueryWrapper<PayRecord> buildStuckWithdrawalWrapper(LocalDateTime threshold) {
+        return new LambdaQueryWrapper<PayRecord>()
+                .select(PayRecord::getId, PayRecord::getOrderNum, PayRecord::getUserId, PayRecord::getAmount,
+                        PayRecord::getTransferBatchNum, PayRecord::getCreateTime, PayRecord::getUpdateTime)
+                .eq(PayRecord::getPayState, PayState.REFUNDING.getCode())
+                .eq(PayRecord::getOrderType, "WITHDRAW")
+                .lt(PayRecord::getCreateTime, threshold)
+                .orderByAsc(PayRecord::getId);
+    }
+
+    /**
+     * D3-08修复(b): 二手担保未入账对账 — 扫描 orderState=2(已成交) 且 escrowState=0(托管中)
+     * 超过 {@link #ESCROW_UNSETTLED_THRESHOLD_DAYS} 天的订单，逐条 log.error 告警需人工介入。
+     * <p>
+     * 正常管线: autoConfirmEscrow（SecondhandServiceImpl，每 30 分钟）在成交满 7 天时 CAS 推进
+     * escrowState 0→1 并打款卖家，打款失败另落 ESCROW_RELEASE 补偿（retryCompensations 重放）。
+     * 因此 escrow=0 停留超 7 天意味着<b>自动确认管线本身未推进该订单</b>（任务失效/CAS 持续失败/
+     * 数据异常），属需人工介入的异常信号。时间基准与 autoConfirmEscrow 对齐:
+     * finish_time 优先，NULL 回退 update_time。
+     * <p>
+     * <b>保守设计（D3-08 约束）: 仅告警，不自动操作资金</b> — 不自动确认收货、不自动打款、
+     * 不改订单状态。有界扫描: 单轮上限 {@link #RECONCILE_ALERT_BATCH_LIMIT} 条（id 升序最旧优先）。
+     *
+     * @return 本轮告警的订单数量
+     */
+    @Override
+    public int reconcileEscrowUnsettledOrders() {
+        LocalDateTime threshold = LocalDateTime.now().minusDays(ESCROW_UNSETTLED_THRESHOLD_DAYS);
+        List<com.feige.service.domain.trade.entity.Secondhand> stuck = secondhandService.page(
+                new Page<>(1, RECONCILE_ALERT_BATCH_LIMIT, false),
+                buildEscrowUnsettledWrapper(threshold)).getRecords();
+        if (stuck.isEmpty()) {
+            return 0;
+        }
+        for (com.feige.service.domain.trade.entity.Secondhand order : stuck) {
+            try {
+                log.error("[D3-08对账][需人工介入] 二手订单已成交但担保托管中超 {} 天未被推进 — "
+                                + "autoConfirmEscrow 自动确认管线疑似失效(任务异常/CAS 持续失败)，"
+                                + "卖家货款仍在托管未入账；不自动操作资金，请人工核对订单后按第 2 节资金 SOP 处理:"
+                                + " id={}, publisherId(卖家)={}, applicantId(买家)={}, orderTitle={}, orderCost={}, finishTime={}",
+                        ESCROW_UNSETTLED_THRESHOLD_DAYS, order.getId(), order.getPublisherId(),
+                        order.getApplicantId(), order.getOrderTitle(), order.getOrderCost(), order.getFinishTime());
+            } catch (Exception e) {
+                log.error("二手担保未入账对账单笔告警失败(不中断本轮): id={}", order.getId(), e);
+            }
+        }
+        log.warn("二手担保未入账对账完成: 本轮告警 {} 笔(单轮上限 {}，超出部分下一轮继续告警)",
+                stuck.size(), RECONCILE_ALERT_BATCH_LIMIT);
+        return stuck.size();
+    }
+
+    /**
+     * 构建二手担保未入账对账查询（包私有便于单测校验语义）:
+     * <pre>
+     * SELECT ... FROM bbs_second_hand_order
+     * WHERE order_state = 2(已成交) AND escrow_state = 0(托管中) AND deleted = 0
+     *   AND (finish_time &lt; :threshold OR (finish_time IS NULL AND update_time &lt; :threshold))
+     * ORDER BY id ASC
+     * </pre>
+     */
+    LambdaQueryWrapper<com.feige.service.domain.trade.entity.Secondhand> buildEscrowUnsettledWrapper(LocalDateTime threshold) {
+        return new LambdaQueryWrapper<com.feige.service.domain.trade.entity.Secondhand>()
+                .select(com.feige.service.domain.trade.entity.Secondhand::getId,
+                        com.feige.service.domain.trade.entity.Secondhand::getPublisherId,
+                        com.feige.service.domain.trade.entity.Secondhand::getApplicantId,
+                        com.feige.service.domain.trade.entity.Secondhand::getOrderTitle,
+                        com.feige.service.domain.trade.entity.Secondhand::getOrderCost,
+                        com.feige.service.domain.trade.entity.Secondhand::getFinishTime,
+                        com.feige.service.domain.trade.entity.Secondhand::getUpdateTime)
+                .eq(com.feige.service.domain.trade.entity.Secondhand::getOrderState, 2)
+                .eq(com.feige.service.domain.trade.entity.Secondhand::getEscrowState, 0)
+                .and(w -> w.lt(com.feige.service.domain.trade.entity.Secondhand::getFinishTime, threshold)
+                        .or().isNull(com.feige.service.domain.trade.entity.Secondhand::getFinishTime)
+                        .lt(com.feige.service.domain.trade.entity.Secondhand::getUpdateTime, threshold))
+                .orderByAsc(com.feige.service.domain.trade.entity.Secondhand::getId);
     }
 
     /**

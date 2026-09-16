@@ -79,8 +79,11 @@
 | V49 | 官方账号标识 | 为 `bbs_user` 增加 `isOfficial` TINYINT DEFAULT 0（教务/社团/院系官方号），admin 可切换，公开资料透出并在主页/帖子详情打"官方"标 | **动态**（探测列存在 + PREPARE/EXECUTE） | U49（守卫式 DROP） |
 | V50 | 评价唯一性与计数收敛 | 清理 `bbs_ratinglike`/`bbs_user_rating` 存量重复行，补齐评价与用户的唯一索引，并按点赞事实源回写 `like_count`，使并发点赞/评分的数据库兜底真正生效 | **动态**（去重 + `information_schema` 守卫 + PREPARE/EXECUTE） | U50（索引结构回滚） |
 | V51 | 版主任免（多版主支持） | 新建 `bbs_plate_moderator`，支持板块创建者之外的指定版主、重复任命防护和按板块查询 | 静态（CREATE TABLE IF NOT EXISTS） | U51 |
+| V52 | 评论点赞与投票 DB 事实源 | 新建 `bbs_comment_like(comment_id,user_id)` + `bbs_voteresult(vote_id,user_id,content_id)`，评论点赞/投票防重从 Redis-only 迁移为 DB 事实源；upNum/ticketNum 改 COUNT 对账 | 动态（CREATE TABLE IF NOT EXISTS + uk 幂等） | U52（守卫式 DROP，数据不可恢复已声明） |
+| V53 | 活动自动关闭索引 | `sign_up_activity` 补 `idx_state_deadline(state,deadline)` 支撑定时扫描 | **动态**（information_schema 守卫 + PREPARE/EXECUTE） | U53（守卫式 DROP 索引） |
+| V54 | bbs_comment 死列清理 + 提现/担保对账任务 | 守卫式 DROP `bbs_comment.school_id` + `idx_comment_school_id`（V3 遗留死列）；守卫 DROP `bbs_user.idx_user_phone_hash`（V13 与 V1 重复）；`bbs_second_hand_order` 补 `delivery_no VARCHAR(64)`/`delivered_time DATETIME`（二手发货单号） | **动态**（information_schema 守卫 + PREPARE/EXECUTE） | U54（守卫式恢复列/索引，历史数据不可恢复已声明） |
 
-> 回滚脚本现状（`db/migration/rollback/`）：U1~U13、U28~U42 存在；**U14~U27、U33 缺失**（多为加列/加索引类，可按第 5 节的通用约定手工构造 DROP）。当前最新迁移 V51 已配套 U51；`check-migration-consistency.mjs` 只强制"最新版本"必须有回滚，因此当前能通过门禁；新增迁移时必须随附新 U 脚本。U3~U9/U13/U28/U29/U31/U32 曾使用 MariaDB 专属的 `DROP COLUMN/INDEX IF EXISTS` 语法（MySQL 8.4 执行必报错），已于 2026-09-10 改写为 information_schema 守卫 + PREPARE/EXECUTE 幂等风格（对齐 U38）；U2/U10/U11/U12/U30 本就是 MySQL 兼容写法，未改动。U39/U40/U41/U42 对齐守卫风格；U42 为纯注释说明（基线建表类回滚不自动 DROP，对齐 U38 先例）。U50 仅回滚索引结构，V50 的存量去重和计数回写不可逆，已在脚本注释中声明；U51 删除版主任免表。U 脚本不经 Flyway 执行，改写无需 repair。
+> 回滚脚本现状（`db/migration/rollback/`）：U1~U13、U28~U42、U44~U54 存在；**U14~U27、U43 缺失**（多为加列/加索引类，可按第 5 节的通用约定手工构造 DROP）。当前最新迁移 V54 已配套 U54；`check-migration-consistency.mjs` 只强制"最新版本"必须有回滚，因此当前能通过门禁；新增迁移时必须随附新 U 脚本。U3~U9/U13/U28/U29/U31/U32 曾使用 MariaDB 专属的 `DROP COLUMN/INDEX IF EXISTS` 语法（MySQL 8.4 执行必报错），已于 2026-09-10 改写为 information_schema 守卫 + PREPARE/EXECUTE 幂等风格（对齐 U38）；U2/U10/U11/U12/U30 本就是 MySQL 兼容写法，未改动。U39/U40/U41/U42 对齐守卫风格；U42 为纯注释说明（基线建表类回滚不自动 DROP，对齐 U38 先例）。U50 仅回滚索引结构，V50 的存量去重和计数回写不可逆，已在脚本注释中声明；U51 删除版主任免表。U 脚本不经 Flyway 执行，改写无需 repair。
 
 ---
 
@@ -132,7 +135,7 @@ Compose 部署时，MySQL 容器首次初始化（数据卷为空）会执行 `d
 | `06_topic_tags_migration.sql` | `bbs_content.topicTags` 列（幂等） | 与实体字段对齐 |
 | `07_mysql_monitor_user.sh` | 创建监控账号 `feige_monitor`（密码来自 `MYSQL_MONITOR_PASSWORD` env 注入；原硬编码弱口令 SQL 已删除） | 与 Flyway 无关，监控栈前置 |
 
-**新库走哪条路**：Compose 部署 = init（建用户/分库/种子）→ Flyway V1~V51（权威 schema，`bbs_feige` 主库）；已有库升级 = 仅 Flyway 增量。**判断依据**：`flyway_schema_history` 是否存在及版本号。init 脚本只在 MySQL 数据卷首建时执行一次，重复 `docker compose up` 不会重跑。
+**新库走哪条路**：Compose 部署 = init（建用户/分库/种子）→ Flyway V1~V54（权威 schema，`bbs_feige` 主库）；已有库升级 = 仅 Flyway 增量。**判断依据**：`flyway_schema_history` 是否存在及版本号。init 脚本只在 MySQL 数据卷首建时执行一次，重复 `docker compose up` 不会重跑。
 
 **注意**：init 与 Flyway 曾长期漂移（V20 即为对齐两者而生）。新增表/列时以 Flyway 迁移为唯一权威，仅在"首启即需要"（用户、分库、种子数据）时才动 init 脚本，且必须幂等。
 
