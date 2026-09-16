@@ -86,6 +86,7 @@ describe('app.ts 应用入口', () => {
 
   it('应调用 syncLocaleToBackend 同步语言偏好', async () => {
     await import('./app')
+    await flushPromises()
     expect(mockSyncLocaleToBackend).toHaveBeenCalledWith('zh-CN')
   })
 

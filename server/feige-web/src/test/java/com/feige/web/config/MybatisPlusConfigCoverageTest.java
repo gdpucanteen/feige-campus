@@ -103,6 +103,23 @@ class MybatisPlusConfigCoverageTest {
                 "bbs_second_hand_chat(V42 基线, 无 school 列, userId 归属过滤) 必须忽略租户拦截");
         assertTrue(handler.ignoreTable("bbs_subscription_count"),
                 "bbs_subscription_count(V42 基线, 无 school 列) 必须忽略租户拦截");
+        // V12-1修复: V47 收藏夹两表 + V39~V51 扫描补齐的无 school 列新表必须忽略租户拦截 —
+        // 否则 SELECT/UPDATE/DELETE 注入 school_id、INSERT 追加租户列，表上无该列
+        // → 运行期 Unknown column，收藏夹等全链路 500（DOA）
+        assertTrue(handler.ignoreTable("bbs_collect_folder"),
+                "bbs_collect_folder(V47 建表, 无 school_id 列, user_id 归属) 必须忽略租户拦截");
+        assertTrue(handler.ignoreTable("bbs_collect_folder_item"),
+                "bbs_collect_folder_item(V47 建表, 无 school_id 列, folder_id+user_id 归属) 必须忽略租户拦截");
+        assertTrue(handler.ignoreTable("bbs_vote"),
+                "bbs_vote(V42 建表, camelCase 列无 school 列, 经 contentId 关联帖子) 必须忽略租户拦截");
+        assertTrue(handler.ignoreTable("bbs_invite_participant"),
+                "bbs_invite_participant(V42 建表, 无 school 列, lottery_id+user_id 归属) 必须忽略租户拦截");
+        assertTrue(handler.ignoreTable("bbs_ratinglike"),
+                "bbs_ratinglike(V42 建表, 无 school 列, rating_id+user_id 归属) 必须忽略租户拦截");
+        assertTrue(handler.ignoreTable("template"),
+                "template(V42 建表, 无 school 列, user_id 归属) 必须忽略租户拦截");
+        assertTrue(handler.ignoreTable("bbs_plate_moderator"),
+                "bbs_plate_moderator(V51 建表, 无 school 列, plate_id+user_id 归属) 必须忽略租户拦截");
         // C-8-TENANT修复: 错误表名 bbs_secondhand_chat 已删除，不再命中忽略清单
         assertFalse(handler.ignoreTable("bbs_secondhand_chat"),
                 "bbs_secondhand_chat 为从未存在的错误表名，不应再被忽略");
@@ -183,6 +200,19 @@ class MybatisPlusConfigCoverageTest {
         String ignoredInsert = tenant.parserSingle("INSERT INTO bbs_second_hand_chat (id, userId) VALUES (?, ?)", null);
         assertFalse(ignoredInsert.toLowerCase().contains("school"),
                 "忽略表 INSERT 不应注入任何租户列: " + ignoredInsert);
+        // V12-1修复: 收藏夹两表 INSERT/SELECT 均不得注入 school 列（V47 建表无该列，注入即 Unknown column）
+        String collectFolderInsert = tenant.parserSingle(
+                "INSERT INTO bbs_collect_folder (id, user_id, name) VALUES (?, ?, ?)", null);
+        assertFalse(collectFolderInsert.toLowerCase().contains("school"),
+                "bbs_collect_folder INSERT 不应注入任何租户列: " + collectFolderInsert);
+        String collectFolderItemInsert = tenant.parserSingle(
+                "INSERT INTO bbs_collect_folder_item (id, folder_id, user_id, content_id) VALUES (?, ?, ?, ?)", null);
+        assertFalse(collectFolderItemInsert.toLowerCase().contains("school"),
+                "bbs_collect_folder_item INSERT 不应注入任何租户列: " + collectFolderItemInsert);
+        String collectFolderSelect = tenant.parserSingle(
+                "SELECT * FROM bbs_collect_folder WHERE user_id = 'u'", null);
+        assertFalse(collectFolderSelect.toLowerCase().contains("school"),
+                "bbs_collect_folder SELECT 不应注入任何租户条件: " + collectFolderSelect);
 
         // SELECT: camel 租户列表 WHERE 注入 schoolId
         String camelSelect = tenant.parserSingle("SELECT * FROM bbs_activityowner WHERE state = 0", null);

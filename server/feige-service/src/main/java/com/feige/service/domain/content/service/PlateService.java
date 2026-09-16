@@ -48,4 +48,12 @@ public interface PlateService extends IService<Plate> {
      * 分页查询板块（管理后台）
      */
     Page<Plate> pagePlates(int pageNum, int pageSize, Integer schoolId, String keyword);
+
+    /**
+     * DIMC-07修复(dim-consistency A-7): 按事实源（bbs_content / bbs_userplate 聚合）
+     * 对账回填 bbs_plate 的 contentNum/upNum/downNum/userNum（历史"死计数"修复）。
+     * 单条原子 UPDATE，幂等可重入；返回实际发生变化的板块行数。
+     * 周期调度见 PlateServiceImpl#reconcilePlateCountersScheduled（ShedLock 互斥）。
+     */
+    int reconcileCountersFromFactSource();
 }

@@ -519,8 +519,8 @@ class RatingServiceUnitTest extends MybatisPlusTestBase {
         }
 
         @Test
-        @DisplayName("并发点赞触发唯一约束时抛出已点赞异常")
-        void concurrentLike_duplicateKey_throwsException() {
+        @DisplayName("并发点赞触发唯一约束(DIMC-06/V50)时幂等成功且不重复计数")
+        void concurrentLike_duplicateKey_idempotentSuccess() {
             UserRating rating = new UserRating();
             rating.setId(1L);
 
@@ -529,10 +529,10 @@ class RatingServiceUnitTest extends MybatisPlusTestBase {
             when(ratingLikeMapper.insert(any(RatingLike.class)))
                     .thenThrow(new org.springframework.dao.DuplicateKeyException("Duplicate"));
 
-            BusinessException ex = assertThrows(BusinessException.class,
-                    () -> ratingService.likeRating(1L, "user001"));
-            assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
-            assertTrue(ex.getMessage().contains("已点赞"));
+            // V50 uk_ratinglike_rating_user 落地后，DuplicateKey 说明并发请求已插入行
+            // 并负责 like_count+1 — 本请求幂等成功返回（不再抛"已点赞过"）
+            assertDoesNotThrow(() -> ratingService.likeRating(1L, "user001"));
+            verify(userRatingService, never()).incrementLikeCount(any());
         }
     }
 
@@ -609,8 +609,8 @@ class RatingServiceUnitTest extends MybatisPlusTestBase {
         }
 
         @Test
-        @DisplayName("并发点踩触发唯一约束时抛出已点踩异常")
-        void concurrentDislike_duplicateKey_throwsException() {
+        @DisplayName("并发点踩触发唯一约束(DIMC-06/V50)时幂等成功")
+        void concurrentDislike_duplicateKey_idempotentSuccess() {
             UserRating rating = new UserRating();
             rating.setId(1L);
 
@@ -619,10 +619,9 @@ class RatingServiceUnitTest extends MybatisPlusTestBase {
             when(ratingLikeMapper.insert(any(RatingLike.class)))
                     .thenThrow(new org.springframework.dao.DuplicateKeyException("Duplicate"));
 
-            BusinessException ex = assertThrows(BusinessException.class,
-                    () -> ratingService.dislikeRating(1L, "user001"));
-            assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
-            assertTrue(ex.getMessage().contains("已点踩"));
+            // V50 唯一索引落地后，并发已插入同键行 → 幂等成功返回（点踩不修改 like_count）
+            assertDoesNotThrow(() -> ratingService.dislikeRating(1L, "user001"));
+            verify(userRatingService, never()).decrementLikeCount(any());
         }
     }
 

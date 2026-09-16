@@ -7,6 +7,7 @@ import com.feige.service.domain.content.entity.PlateModerator;
 import com.feige.service.domain.content.mapper.PlateModeratorMapper;
 import com.feige.service.domain.content.mapper.PlateMapper;
 import com.feige.service.domain.user.entity.User;
+import com.feige.service.domain.user.service.UserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -24,7 +25,7 @@ public class PlateModeratorService {
 
     private final PlateMapper plateMapper;
     // P2-16b: 版主任免依赖
-    private final com.feige.service.domain.user.mapper.UserMapper userMapper;
+    private final UserService userService;
     // P2-16b: 任命版主存储 — 可缺省依赖（迁移前/单测无表时降级为仅创建者判定）
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private PlateModeratorMapper plateModeratorMapper;
@@ -87,7 +88,7 @@ public class PlateModeratorService {
             throw new com.feige.common.exception.BusinessException(
                     com.feige.common.result.ErrorCode.NOT_FOUND, "板块不存在");
         }
-        User mod = userMapper.selectById(userId);
+        User mod = userService.getPublicUserInfo(userId);
         if (mod == null) {
             throw new com.feige.common.exception.BusinessException(
                     com.feige.common.result.ErrorCode.NOT_FOUND, "用户不存在");
@@ -138,7 +139,7 @@ public class PlateModeratorService {
         }
         java.util.List<java.util.Map<String, Object>> result = new java.util.ArrayList<>();
         // 创建者（天然版主）
-        User creator = userMapper.selectById(plate.getUserId());
+        User creator = findPublicUser(plate.getUserId());
         if (creator != null) {
             result.add(moderatorRow(creator, true, null));
         }
@@ -150,13 +151,25 @@ public class PlateModeratorService {
                             .eq(PlateModerator::getPlateId, plateId)
                             .orderByAsc(PlateModerator::getCreateTime));
             for (PlateModerator pm : appointed) {
-                User u = userMapper.selectById(pm.getUserId());
+                User u = findPublicUser(pm.getUserId());
                 if (u != null) {
                     result.add(moderatorRow(u, false, pm.getCreateTime()));
                 }
             }
         }
         return result;
+    }
+
+    private User findPublicUser(String userId) {
+        try {
+            return userService.getPublicUserInfo(userId);
+        } catch (com.feige.common.exception.BusinessException e) {
+            if (e.getErrorCode() == com.feige.common.result.ErrorCode.USER_NOT_FOUND
+                    || e.getErrorCode() == com.feige.common.result.ErrorCode.NOT_FOUND) {
+                return null;
+            }
+            throw e;
+        }
     }
 
     private java.util.Map<String, Object> moderatorRow(User u, boolean isCreator, java.time.LocalDateTime appointedAt) {

@@ -1,5 +1,7 @@
 package com.feige.service;
 
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.feige.service.domain.user.entity.Badge;
 import com.feige.service.domain.user.entity.UserBadge;
 import com.feige.service.domain.user.entity.UserLevel;
@@ -12,6 +14,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -320,5 +323,102 @@ class UserLevelServiceUnitTest extends MybatisPlusTestBase {
         when(objectMapper.writeValueAsString(any())).thenThrow(new IllegalStateException("serializer down"));
         assertEquals(10, userLevelService.getLevelConfigs().size());
         assertEquals(2, userLevelService.getUserLevelInfo("fresh").get("nextLevel"));
+    }
+
+    // ==================== DIMC-08: 负向递减（增删对称） ====================
+
+    /** 执行一次 addGrowth 并捕获 UPDATE 的 SET 子句文本 */
+    @SuppressWarnings("unchecked")
+    private String addGrowthAndCaptureSetSql(String userId, int growthDelta, String statType, int statDelta) {
+        UserLevel level = new UserLevel().setUserId(userId).setGrowthValue(50).setLevel(2)
+                .setTotalPosts(3).setTotalComments(2).setTotalLiked(8).setTotalSigninDays(5);
+        when(userLevelMapper.selectById(userId)).thenReturn(level);
+        when(userLevelMapper.update(isNull(), any(Wrapper.class))).thenReturn(1);
+        when(badgeMapper.selectList(any())).thenReturn(List.of());
+
+        userLevelService.addGrowth(userId, growthDelta, statType, statDelta);
+
+        ArgumentCaptor<Wrapper<UserLevel>> captor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(userLevelMapper, atLeastOnce()).update(isNull(), captor.capture());
+        return ((LambdaUpdateWrapper<UserLevel>) captor.getValue()).getSqlSet();
+    }
+
+    @Test
+    @DisplayName("DIMC-08: 负向增量递减 — 删帖 addGrowth(-5,'post',-1) 生成对称递减SQL且带GREATEST(0,...)地板")
+    void negativeDelta_decrementsSymmetrically() {
+        String setSql = addGrowthAndCaptureSetSql("u-revoke", -5, "post", -1);
+
+        assertTrue(setSql.contains("GREATEST(0, growth_value + -5)"), "成长值负向递减必须带不为负地板");
+        assertTrue(setSql.contains("GREATEST(0, total_posts + -1)"), "删帖必须对称递减 total_posts");
+    }
+
+    @Test
+    @DisplayName("DIMC-08: 取消被赞 addGrowth(0,'liked',-1) — 仅递减 total_liked")
+    void negativeStatDelta_onlyDecrementsTargetStat() {
+        String setSql = addGrowthAndCaptureSetSql("u-unlike", 0, "liked", -1);
+
+        assertTrue(setSql.contains("GREATEST(0, total_liked + -1)"));
+        assertFalse(setSql.contains("growth_value"), "growthDelta=0 时不得触碰成长值");
+        assertFalse(setSql.contains("total_posts"), "不得误伤其他统计列");
+    }
+
+    @Test
+    @DisplayName("DIMC-08: 正向增量保持既有口径且带地板（发帖 addGrowth(5,'post',1)）")
+    void positiveDelta_stillWorksWithFloor() {
+        String setSql = addGrowthAndCaptureSetSql("u-publish", 5, "post", 1);
+
+        assertTrue(setSql.contains("GREATEST(0, growth_value + 5)"));
+        assertTrue(setSql.contains("GREATEST(0, total_posts + 1)"));
+    }
+
+    @Test
+    @DisplayName("DIMC-08: 撤销对称 — 同用户先加后减，SET 子句互为镜像")
+    void addThenRevoke_mirrorSql() {
+        String addSql = addGrowthAndCaptureSetSql("u-sym", 5, "post", 1);
+        String revokeSql = addGrowthAndCaptureSetSql("u-sym", -5, "post", -1);
+
+        assertTrue(addSql.contains("growth_value + 5") && addSql.contains("total_posts + 1"));
+        assertTrue(revokeSql.contains("growth_value + -5") && revokeSql.contains("total_posts + -1"));
+    }
+
+    // ==================== DIMC-08: 成长档案统计对账 ====================
+
+    @Test
+    @DisplayName("DIMC-08: 周期对账 — 单条UPDATE按事实源回填 total_posts/total_comments/total_liked")
+    void reconcile_backfillsTotalsFromFactSource() {
+        when(userLevelMapper.update(isNull(), any(Wrapper.class))).thenReturn(7);
+
+        int changed = userLevelService.reconcileUserTotalsFromFactSource();
+
+        assertEquals(7, changed);
+        ArgumentCaptor<Wrapper<UserLevel>> captor = ArgumentCaptor.forClass(Wrapper.class);
+        verify(userLevelMapper).update(isNull(), captor.capture());
+        String setSql = ((LambdaUpdateWrapper<UserLevel>) captor.getValue()).getSqlSet();
+
+        assertTrue(setSql.contains("total_posts ="), "total_posts 必须回填");
+        assertTrue(setSql.contains("total_comments ="), "total_comments 必须回填");
+        assertTrue(setSql.contains("total_liked ="), "total_liked 必须回填");
+        // 事实源谓词: 删帖(下架3)/逻辑删除的帖子、删评(commentState=3)/逻辑删除的评论不计入
+        assertTrue(setSql.contains("bbs_content"), "帖子事实源必须是 bbs_content");
+        assertTrue(setSql.contains("c.contentState <> 3"), "下架(3)帖子必须被排除 — 删帖后 total_posts 递减");
+        assertTrue(setSql.contains("c.deleted = 0"), "逻辑删除帖子必须被排除");
+        assertTrue(setSql.contains("bbs_comment"), "评论事实源必须是 bbs_comment");
+        assertTrue(setSql.contains("cm.commentState <> 3"), "已删评论(3)必须被排除 — 删评后 total_comments 递减");
+        assertTrue(setSql.contains("cm.deleted = 0"), "逻辑删除评论必须被排除");
+        // total_liked 按帖子+评论 standing 点赞合计（取消被赞后随事实源回退）
+        assertTrue(setSql.contains("SUM(c.upNum)"), "total_liked 需聚合帖子点赞");
+        assertTrue(setSql.contains("SUM(cm.upNum)"), "total_liked 需聚合评论点赞");
+        // 台账语义列不得被对账重写（"level ="带空格，规避 bbs_user_level.user_id 关联引用的误匹配）
+        assertFalse(setSql.contains("total_signin_days"), "签到天数为累计台账语义，不对账");
+        assertFalse(setSql.contains("growth_value"), "成长值为累计台账语义，不对账");
+        assertFalse(setSql.contains("level ="), "等级 CAS 只升不降，对账不得触碰");
+    }
+
+    @Test
+    @DisplayName("DIMC-08: 对账定时任务 — 依赖失败吞异常不外抛")
+    void reconcileScheduled_swallowsExceptions() {
+        when(userLevelMapper.update(isNull(), any(Wrapper.class))).thenThrow(new RuntimeException("db down"));
+        assertDoesNotThrow(() -> userLevelService.reconcileUserTotalsScheduled());
+        verify(userLevelMapper).update(isNull(), any(Wrapper.class));
     }
 }

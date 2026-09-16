@@ -43,13 +43,13 @@ public class RatingServiceImpl extends ServiceImpl<RatingCategoryMapper, RatingC
     private final RatingObjectMapper ratingObjectMapper;
     private final UserRatingService userRatingService;
     private final RatingLikeMapper ratingLikeMapper;
-    /** A-4修复(dim-consistency): 点赞/点踩并发防重守卫依赖（无 DDL 唯一索引下的代码级缓解） */
+    /** A-4修复(dim-consistency): 点赞/点踩并发防重守卫（第一道防线；V50 唯一索引为最终兜底） */
     private final StringRedisTemplate stringRedisTemplate;
 
     /**
      * A-4修复: 守卫键前缀与 TTL。键含 userId，一人一评价一条（赞/踩共用，同 selectOne 口径）；
      * TTL 30 天对齐项目防重键口径（comment:like / vote 防重同款）。提交后键保留仅覆盖并发窗口，
-     * 长期防重仍以 bbs_ratinglike 行 + existing 查询为准。
+     * 长期防重以 bbs_ratinglike 行 + existing 查询 + V50 唯一索引为准。
      */
     private static final String RATING_LIKE_GUARD_PREFIX = "rating:like:";
     private static final Duration RATING_LIKE_GUARD_TTL = Duration.ofDays(30);
@@ -192,7 +192,8 @@ public class RatingServiceImpl extends ServiceImpl<RatingCategoryMapper, RatingC
         try {
             userRatingService.save(rating);
         } catch (org.springframework.dao.DuplicateKeyException e) {
-            // 修复Bug#48: 并发评分时唯一约束兜底
+            // 修复Bug#48: 并发评分时唯一约束兜底 — DIMC-06修复(V50)后
+            // uk_user_rating_object_user(object_id,user_id) 已落地，本兜底真实生效
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已评分过，不能重复评分");
         }
         
@@ -267,18 +268,19 @@ if (updated > 0) {
             return;
         }
 
-        // A-4修复(dim-consistency): 并发守卫 — bbs_ratinglike 无 (rating_id,user_id) 唯一索引，
-        // 下方 DuplicateKeyException 兜底是死代码（永不触发）。SETNX 失败说明同用户同评价的
-        // 写请求已在途（DB 行即将落库），当前请求判定为并发重复点赞直接拒绝，
-        // 防双行插入 + like_count 双计（双行还会使后续 selectOne 抛 TooManyResultsException，
-        // 该评价的赞/踩接口永久 500）。
+        // A-4修复(dim-consistency): 并发守卫（第一道防线）。V50 已落地
+        // uk_ratinglike_rating_user(rating_id,user_id) 唯一索引，双行插入已被 DB 根除；
+        // SETNX 守卫继续保留用于拦截明显重复请求（省一次必然失败的写入与异常开销）。
+        // SETNX 失败说明同用户同评价的写请求已在途（DB 行即将落库），当前请求判定为
+        // 并发重复点赞直接拒绝；Redis 异常时守卫降级放行，由下方唯一索引兜底。
         if (!tryAcquireRatingLikeGuard(ratingId, userId)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已点赞过");
         }
 
-        // 记录点赞关系 — 修复并发竞态: 捕获唯一约束冲突
-        // 注意: D-1 唯一索引落地前本 catch 实际不会触发（死代码兜底），并发防重由上方 Redis
-        // SETNX 守卫缓解；根治需 DDL（已登记 KNOWN-ISSUES，落地后本 catch 自动生效）
+        // 记录点赞关系 — DIMC-06修复(V50): uk_ratinglike_rating_user 唯一索引已落地，
+        // 本 catch 由"死代码兜底"转为真实兜底: 并发窗口下另一请求已插入同 (ratingId,userId)
+        // 行并负责 like_count+1，此处按幂等成功处理（不重复自增），
+        // 与 existing 查询命中后的"已点赞"终态一致。
         RatingLike like = new RatingLike();
         like.setId(IdUtils.generateOrderedId());
         like.setRatingId(ratingId);
@@ -289,7 +291,8 @@ if (updated > 0) {
         try {
             ratingLikeMapper.insert(like);
         } catch (org.springframework.dao.DuplicateKeyException e) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已点赞过");
+            log.info("点赞幂等命中唯一约束(并发已插入): ratingId={}, userId={}", ratingId, userId);
+            return;
         }
 
         // 原子自增点赞数
@@ -331,13 +334,14 @@ if (updated > 0) {
             return;
         }
 
-        // A-4修复(dim-consistency): 并发守卫 — 同 likeRating，与点赞共用同一守卫键
+        // A-4修复(dim-consistency): 并发守卫（第一道防线，V50 唯一索引已落地后保留，同 likeRating）
         //（一人一评价仅允许一条记录，赞/踩互斥与 selectOne 口径一致）
         if (!tryAcquireRatingLikeGuard(ratingId, userId)) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已点踩过");
         }
 
-        // 记录点踩关系 — 修复并发竞态: 捕获唯一约束冲突（唯一索引落地前为死代码兜底，同 likeRating）
+        // 记录点踩关系 — DIMC-06修复(V50): 唯一索引落地后的真实兜底，
+        // 并发已插入同键行时幂等成功返回（点踩本身不修改 like_count）
         RatingLike dislike = new RatingLike();
         dislike.setId(IdUtils.generateOrderedId());
         dislike.setRatingId(ratingId);
@@ -348,7 +352,8 @@ if (updated > 0) {
         try {
             ratingLikeMapper.insert(dislike);
         } catch (org.springframework.dao.DuplicateKeyException e) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已点踩过");
+            log.info("点踩幂等命中唯一约束(并发已插入): ratingId={}, userId={}", ratingId, userId);
+            return;
         }
 
         // 点踩不修改like_count（语义更准确）
@@ -382,15 +387,14 @@ if (updated > 0) {
     }
 
     /**
-     * A-4修复(dim-consistency): 评分点赞/点踩并发守卫（无 DDL 唯一索引下的代码级缓解）。
-     * bbs_ratinglike 仅普通索引（V42:432-448），likeRating/dislikeRating 的 DuplicateKeyException
-     * 兜底是死代码；并发双击会插入两行 + like_count 双计，且后续 selectOne(ratingId,userId)
-     * 命中多行抛 TooManyResultsException 使该评价的赞/踩接口永久 500。
+     * A-4修复(dim-consistency): 评分点赞/点踩并发守卫（第一道防线）。
+     * V50 已落地 uk_ratinglike_rating_user(rating_id,user_id) 唯一索引（DB 级最终兜底），
+     * 守卫在其之前拦截明显重复请求，避免必然失败的写入与异常开销：
      * 以 Redis SETNX（key=rating:like:{ratingId}:{userId}，TTL 30 天对齐项目防重键口径）互斥：
      * 守卫失败判定为并发重复直接拒绝；守卫成功但事务回滚时在 afterCompletion 释放键允许重试，
      * 提交后保留键（DB 行已落库，existing 查询接管长期防重）。Redis 异常时降级放行保持原行为
-     * （可用性优先，与 acquireCreateLock 同款权衡）。根治需 UNIQUE(rating_id,user_id) DDL，
-     * 已登记 KNOWN-ISSUES-AND-OPS.md（dim-consistency D-1）。
+     * （可用性优先，与 acquireCreateLock 同款权衡），此时由 V50 唯一索引 +
+     * DuplicateKeyException 幂等兜底保证不双计。
      *
      * @return true=获守卫成功（或 Redis 不可用降级放行）；false=并发重复，调用方直接拒绝
      */

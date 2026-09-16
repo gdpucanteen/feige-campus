@@ -229,6 +229,8 @@ public class TopicService extends ServiceImpl<TopicMapper, Topic> {
 
     /**
      * 设置/取消官方话题（清官方与热门缓存）
+     * V12-3: 补 operator 定责日志；热点缓存改调 {@link #evictHotTopicCache()}（SCAN 前缀全清）—
+     * 热点列表返回完整 Topic 实体（含 isOfficial），仅清 hot:10 会让 hot:20/50 等键最长 10 分钟陈旧
      */
     public void setOfficial(String topicId, boolean official) {
         Topic topic = getById(topicId);
@@ -236,17 +238,23 @@ public class TopicService extends ServiceImpl<TopicMapper, Topic> {
             throw new com.feige.common.exception.BusinessException(
                     com.feige.common.result.ErrorCode.NOT_FOUND, "话题不存在");
         }
+        int prevIsOfficial = topic.getIsOfficial() == null ? 0 : topic.getIsOfficial();
         Topic update = new Topic();
         update.setId(topicId);
         update.setIsOfficial(official ? 1 : 0);
         update.setUpdateTime(java.time.LocalDateTime.now());
         updateById(update);
         redisTemplate.delete("feige:topic:official");
-        redisTemplate.delete("feige:topic:hot:10");
+        evictHotTopicCache();
+        log.info("管理员变更话题官方标识: topicId={}, name={}, isOfficial {} → {}, operator={}",
+                topicId, topic.getName(), prevIsOfficial, official ? 1 : 0,
+                com.feige.common.security.SecurityUtils.getCurrentUserId());
     }
 
     /**
      * 启用/停用话题（state=1 停用后不在前端露出）
+     * V12-3: 补 operator 定责日志；热点缓存改调 {@link #evictHotTopicCache()}（SCAN 前缀全清）—
+     * 此前仅删固定的 feige:topic:hot:10，停用话题后 hot:20/30/50 等键最长 10 分钟仍展示已停用话题
      */
     public void setState(String topicId, int state) {
         Topic topic = getById(topicId);
@@ -254,13 +262,17 @@ public class TopicService extends ServiceImpl<TopicMapper, Topic> {
             throw new com.feige.common.exception.BusinessException(
                     com.feige.common.result.ErrorCode.NOT_FOUND, "话题不存在");
         }
+        int prevState = topic.getState() == null ? 0 : topic.getState();
         Topic update = new Topic();
         update.setId(topicId);
         update.setState(state == 1 ? 1 : 0);
         update.setUpdateTime(java.time.LocalDateTime.now());
         updateById(update);
         redisTemplate.delete("feige:topic:official");
-        redisTemplate.delete("feige:topic:hot:10");
+        evictHotTopicCache();
+        log.info("管理员变更话题状态: topicId={}, name={}, state {} → {}, operator={}",
+                topicId, topic.getName(), prevState, state == 1 ? 1 : 0,
+                com.feige.common.security.SecurityUtils.getCurrentUserId());
     }
 
     /**

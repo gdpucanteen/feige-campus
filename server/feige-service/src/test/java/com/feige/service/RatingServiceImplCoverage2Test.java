@@ -181,7 +181,10 @@ class RatingServiceImplCoverage2Test extends MybatisPlusTestBase {
         when(ratingLikeMapper.insert(any(RatingLike.class))).thenReturn(1);
         service.likeRating(1L, "u");
         when(ratingLikeMapper.insert(any(RatingLike.class))).thenThrow(new DuplicateKeyException("dup"));
-        assertThrows(BusinessException.class, () -> service.likeRating(1L, "u"));
+        // DIMC-06修复(V50): 唯一索引落地后 DuplicateKey = 并发已插入，幂等成功且不重复计数
+        //（此前点踩切换 +1、首次点赞 +1，共 2 次；幂等命中不追加）
+        assertDoesNotThrow(() -> service.likeRating(1L, "u"));
+        verify(userRatingService, times(2)).incrementLikeCount(1L);
     }
 
     @Test
@@ -204,7 +207,9 @@ class RatingServiceImplCoverage2Test extends MybatisPlusTestBase {
         when(ratingLikeMapper.insert(any(RatingLike.class))).thenReturn(1);
         service.dislikeRating(1L, "u");
         when(ratingLikeMapper.insert(any(RatingLike.class))).thenThrow(new DuplicateKeyException("dup"));
-        assertThrows(BusinessException.class, () -> service.dislikeRating(1L, "u"));
+        // DIMC-06修复(V50): 唯一索引落地后 DuplicateKey = 并发已插入，幂等成功返回
+        assertDoesNotThrow(() -> service.dislikeRating(1L, "u"));
+        verify(userRatingService, times(1)).decrementLikeCount(1L);
     }
 
     @Test

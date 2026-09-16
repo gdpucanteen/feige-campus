@@ -21,14 +21,24 @@ public interface UserLevelService extends IService<UserLevel> {
     UserLevel getOrCreate(String userId);
 
     /**
-     * 增加成长值并自动升级
+     * 增加成长值并自动升级（DIMC-08修复: 支持负增量 — 删除/撤销路径传负值同步递减，
+     * 如删帖 addGrowth(userId, -5, "post", -1)；所有列以 GREATEST(0,...) 为地板，
+     * 等级 CAS 只升不降的设计不变）
      *
      * @param userId       用户ID
-     * @param growthDelta 成长值增量
+     * @param growthDelta 成长值增量（可为负）
      * @param statType    统计字段: post/comment/liked/signin
-     * @param statDelta   统计增量
+     * @param statDelta   统计增量（可为负）
      */
     void addGrowth(String userId, int growthDelta, String statType, int statDelta);
+
+    /**
+     * DIMC-08修复(dim-consistency A-6): 按事实源（bbs_content / bbs_comment 聚合）
+     * 对账回填 bbs_user_level 的 total_posts/total_comments/total_liked（只增不减漂移修复）。
+     * 单条原子 UPDATE，幂等可重入；返回实际发生变化的用户行数。
+     * 周期调度见 UserLevelServiceImpl#reconcileUserTotalsScheduled（ShedLock 互斥）。
+     */
+    int reconcileUserTotalsFromFactSource();
 
     /**
      * 获取用户等级头衔

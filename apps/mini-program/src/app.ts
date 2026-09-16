@@ -43,12 +43,17 @@ const restoreServerLocale = async () => {
   }
   await initLocaleModules()
 }
-restoreServerLocale().catch((err) => {
-  console.warn('[i18n] 初始模块加载失败:', err)
-})
+restoreServerLocale()
+  .catch((err) => {
+    console.warn('[i18n] 初始模块加载失败:', err)
+  })
+  .finally(() => {
+    // Wait until a persisted server preference has been restored so a fresh
+    // device cannot overwrite it with the default locale.
+    void syncLocaleToBackend(getCurrentLocale())
+  })
 
 // I18N-003: 启动时同步当前语言偏好到后端
-syncLocaleToBackend(getCurrentLocale())
 
 // P1-9: 应用启动时异步初始化敏感词库（失败自动回退到内置词库）
 initSensitiveWords().catch((err) => {

@@ -42,9 +42,14 @@ public class ContentPublishDTO {
     private String place;
     @Size(max = 64, message = "版块ID过长")
     private String plateId;
-    /** 内容类型: 0=普通/2=匿名(树洞)/3=转发 */
+    /**
+     * 内容类型: 0=普通/1=投票/2=匿名(树洞)/3=失物招领-丢失/4=失物招领-捡到
+     * V12-2修复: 原 @Max(3) 把失物招领"捡到"(4)全量 400 拒绝（DOA）；
+     * 原注释"3=转发"与失物招领语义撞车（后端无任何 3=转发 分支，PostCard 按 3=丢失渲染），已修正。
+     * 后端分支仅 ==2（匿名）特判 + eq 直通过滤，3/4 天然兼容。
+     */
     @Min(value = 0, message = "内容类型不合法")
-    @Max(value = 3, message = "内容类型不合法")
+    @Max(value = 4, message = "内容类型不合法")
     private Integer contentType;
     /** 可见范围: 0=公开/1=校友/2=仅自己 — 越界值语义未定义，直接拒绝 */
     @Min(value = 0, message = "可见范围不合法")

@@ -1,6 +1,6 @@
 # 数据库迁移说明
 
-> 适用版本：以当前工作树为准（2026-09-09 编写，2026-09-14 同步，2026-09-16 增补 V47~V49，Flyway 迁移为 **V1 ~ V49** + `V_sharding_001`）。本文所有表述均取自 `server/feige-web/src/main/resources/db/migration/` 下迁移脚本本体与 `application.yml` / `application-sharding.yml` / `ShardingFlywayConfig.java`，新增迁移后请同步更新本文清单。
+> 适用版本：以当前工作树为准（2026-09-09 编写，2026-09-16 同步，Flyway 迁移为 **V1 ~ V51** + `V_sharding_001`）。本文所有表述均取自 `server/feige-web/src/main/resources/db/migration/` 下迁移脚本本体与 `application.yml` / `application-sharding.yml` / `ShardingFlywayConfig.java`，新增迁移后请同步更新本文清单。
 >
 > 相关文档：[发布与回滚手册](./RELEASE-AND-ROLLBACK.md) · [已知问题与运维事项](./KNOWN-ISSUES-AND-OPS.md)
 
@@ -22,7 +22,7 @@
 
 ---
 
-## 2. V1 ~ V49 迁移清单
+## 2. V1 ~ V51 迁移清单
 
 "幂等模式"列含义：**静态** = 普通 DDL（依赖 `CREATE ... IF NOT EXISTS` / `ADD COLUMN IF NOT EXISTS`）；**动态** = 通过 `information_schema` 探测后用 `PREPARE/EXECUTE` 执行（可重复执行，详见第 3 节）。
 
@@ -77,8 +77,10 @@
 | V47 | 收藏夹（多文件夹收藏） | 新表 `bbs_collect_folder`（文件夹，逻辑删除）+ `bbs_collect_folder_item`（夹内内容，`(folder_id,content_id)` 唯一键防重复），支持收藏夹 CRUD 与夹内帖子列表 | **静态**（CREATE TABLE IF NOT EXISTS） | U47 |
 | V48 | 用户信用分（治理信任等级） | 为 `bbs_user` 增加 `creditScore` INT NOT NULL DEFAULT 80（区间 0-120）：举报成立 -10、AI 审核驳回 -15；<50 发帖先审后发（`UserCreditService.postPolicy`）、<20 禁止发帖 | **动态**（探测列存在 + PREPARE/EXECUTE） | U48（守卫式 DROP） |
 | V49 | 官方账号标识 | 为 `bbs_user` 增加 `isOfficial` TINYINT DEFAULT 0（教务/社团/院系官方号），admin 可切换，公开资料透出并在主页/帖子详情打"官方"标 | **动态**（探测列存在 + PREPARE/EXECUTE） | U49（守卫式 DROP） |
+| V50 | 评价唯一性与计数收敛 | 清理 `bbs_ratinglike`/`bbs_user_rating` 存量重复行，补齐评价与用户的唯一索引，并按点赞事实源回写 `like_count`，使并发点赞/评分的数据库兜底真正生效 | **动态**（去重 + `information_schema` 守卫 + PREPARE/EXECUTE） | U50（索引结构回滚） |
+| V51 | 版主任免（多版主支持） | 新建 `bbs_plate_moderator`，支持板块创建者之外的指定版主、重复任命防护和按板块查询 | 静态（CREATE TABLE IF NOT EXISTS） | U51 |
 
-> 回滚脚本现状（`db/migration/rollback/`）：U1~U13、U28~U42 存在；**U14~U27、U33 缺失**（多为加列/加索引类，可按第 5 节的通用约定手工构造 DROP）。`check-migration-consistency.mjs` 只强制"最新版本"必须有回滚，因此当前能通过门禁；新增迁移时必须随附新 U 脚本。U3~U9/U13/U28/U29/U31/U32 曾使用 MariaDB 专属的 `DROP COLUMN/INDEX IF EXISTS` 语法（MySQL 8.4 执行必报错），已于 2026-09-10 改写为 information_schema 守卫 + PREPARE/EXECUTE 幂等风格（对齐 U38）；U2/U10/U11/U12/U30 本就是 MySQL 兼容写法，未改动。U39/U40/U41/U42 对齐守卫风格；U42 为纯注释说明（基线建表类回滚不自动 DROP，对齐 U38 先例）。U 脚本不经 Flyway 执行，改写无需 repair。
+> 回滚脚本现状（`db/migration/rollback/`）：U1~U13、U28~U42 存在；**U14~U27、U33 缺失**（多为加列/加索引类，可按第 5 节的通用约定手工构造 DROP）。当前最新迁移 V51 已配套 U51；`check-migration-consistency.mjs` 只强制"最新版本"必须有回滚，因此当前能通过门禁；新增迁移时必须随附新 U 脚本。U3~U9/U13/U28/U29/U31/U32 曾使用 MariaDB 专属的 `DROP COLUMN/INDEX IF EXISTS` 语法（MySQL 8.4 执行必报错），已于 2026-09-10 改写为 information_schema 守卫 + PREPARE/EXECUTE 幂等风格（对齐 U38）；U2/U10/U11/U12/U30 本就是 MySQL 兼容写法，未改动。U39/U40/U41/U42 对齐守卫风格；U42 为纯注释说明（基线建表类回滚不自动 DROP，对齐 U38 先例）。U50 仅回滚索引结构，V50 的存量去重和计数回写不可逆，已在脚本注释中声明；U51 删除版主任免表。U 脚本不经 Flyway 执行，改写无需 repair。
 
 ---
 
@@ -130,7 +132,7 @@ Compose 部署时，MySQL 容器首次初始化（数据卷为空）会执行 `d
 | `06_topic_tags_migration.sql` | `bbs_content.topicTags` 列（幂等） | 与实体字段对齐 |
 | `07_mysql_monitor_user.sh` | 创建监控账号 `feige_monitor`（密码来自 `MYSQL_MONITOR_PASSWORD` env 注入；原硬编码弱口令 SQL 已删除） | 与 Flyway 无关，监控栈前置 |
 
-**新库走哪条路**：Compose 部署 = init（建用户/分库/种子）→ Flyway V1~V49（权威 schema，`bbs_feige` 主库）；已有库升级 = 仅 Flyway 增量。**判断依据**：`flyway_schema_history` 是否存在及版本号。init 脚本只在 MySQL 数据卷首建时执行一次，重复 `docker compose up` 不会重跑。
+**新库走哪条路**：Compose 部署 = init（建用户/分库/种子）→ Flyway V1~V51（权威 schema，`bbs_feige` 主库）；已有库升级 = 仅 Flyway 增量。**判断依据**：`flyway_schema_history` 是否存在及版本号。init 脚本只在 MySQL 数据卷首建时执行一次，重复 `docker compose up` 不会重跑。
 
 **注意**：init 与 Flyway 曾长期漂移（V20 即为对齐两者而生）。新增表/列时以 Flyway 迁移为唯一权威，仅在"首启即需要"（用户、分库、种子数据）时才动 init 脚本，且必须幂等。
 
@@ -142,7 +144,7 @@ Compose 部署时，MySQL 容器首次初始化（数据卷为空）会执行 `d
 2. 只有当旧版本应用**无法兼容**新结构时才执行 U 脚本；加列/加索引类迁移通常无需回滚数据库。
 3. 执行 U 脚本前：备份相关表（`docker/backup.sh` 或 `mysqldump`）、停止写入（蓝绿两侧都停或进入维护页）。
 4. 执行后核对：`flyway_schema_history` 不需要手工改动（Flyway 不会因结构回退而报错，但下次启动若 V 脚本非幂等会失败——因此 V 脚本必须保持幂等，这也是"数据库历史不可变、只新增迁移"约定的原因）。
-5. 回滚演练纳入上线检查：空库 `V1→V49` 全量 dry-run + 最新 U 脚本在测试库演练一次。
+5. 回滚演练纳入上线检查：空库 `V1→V51` 全量 dry-run + 最新 U 脚本在测试库演练一次。
 
 ---
 

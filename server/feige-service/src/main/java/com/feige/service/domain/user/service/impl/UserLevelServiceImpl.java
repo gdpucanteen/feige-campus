@@ -13,7 +13,9 @@ import com.feige.service.domain.user.service.UserLevelService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -102,10 +104,27 @@ public class UserLevelServiceImpl extends ServiceImpl<UserLevelMapper, UserLevel
         return level;
     }
 
+    /**
+     * 成长值/统计变更统一入口（DIMC-08修复 A-6: 已放开负号白名单）。
+     * <p>
+     * 正向: growthDelta>0 / statDelta>0（发帖+5/"post"+1、评论+2/"comment"+1、被赞+1/"liked"+1、签到+3/"signin"+1）。
+     * 负向: 删除/撤销路径传负值同步递减，与正向严格对称 —
+     * <ul>
+     *   <li>删帖: addGrowth(userId, -5, "post", -1)（content 域删帖路径接线）</li>
+     *   <li>删评: addGrowth(userId, -2, "comment", -1)（content 域删评路径接线）</li>
+     *   <li>取消被赞: addGrowth(authorId, -1, "liked", -1)（点赞取消路径接线）</li>
+     * </ul>
+     * 全部列以 GREATEST(0, ...) 为地板，重复撤销/并发撤销不会把计数打成负数；
+     * 等级列本身保持"CAS 只升不降"的显式设计（负向只回退 growth_value 与 total_* 统计，
+     * 不降级头衔）。growth_value/total_signin_days 同时兼具"累计台账"语义，
+     * 长期漂移由 reconcileUserTotalsFromFactSource 周期对账兜底。
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void addGrowth(String userId, int growthDelta, String statType, int statDelta) {
-        if (growthDelta <= 0 && statDelta <= 0) {
+        // DIMC-08修复(A-6): 原守卫 growthDelta<=0 && statDelta<=0 直接 return 阻断了
+        // 全负向调用（删帖/删评/取消点赞的递减通道），现仅拦截零增量
+        if (growthDelta == 0 && statDelta == 0) {
             return;
         }
 
@@ -117,16 +136,17 @@ public class UserLevelServiceImpl extends ServiceImpl<UserLevelMapper, UserLevel
         LambdaUpdateWrapper<UserLevel> wrapper = new LambdaUpdateWrapper<>();
         wrapper.eq(UserLevel::getUserId, userId);
 
-        if (growthDelta > 0) {
-            wrapper.setSql("growth_value = growth_value + " + growthDelta);
+        if (growthDelta != 0) {
+            // DIMC-08修复: GREATEST(0,...) 地板 — 正向对齐既有 CAS 口径，负向递减保底不为负
+            wrapper.setSql("growth_value = GREATEST(0, growth_value + " + growthDelta + ")");
         }
 
         if (statDelta != 0 && statType != null) {
             switch (statType) {
-                case "post" -> wrapper.setSql("total_posts = total_posts + " + statDelta);
-                case "comment" -> wrapper.setSql("total_comments = total_comments + " + statDelta);
-                case "liked" -> wrapper.setSql("total_liked = total_liked + " + statDelta);
-                case "signin" -> wrapper.setSql("total_signin_days = total_signin_days + " + statDelta);
+                case "post" -> wrapper.setSql("total_posts = GREATEST(0, total_posts + " + statDelta + ")");
+                case "comment" -> wrapper.setSql("total_comments = GREATEST(0, total_comments + " + statDelta + ")");
+                case "liked" -> wrapper.setSql("total_liked = GREATEST(0, total_liked + " + statDelta + ")");
+                case "signin" -> wrapper.setSql("total_signin_days = GREATEST(0, total_signin_days + " + statDelta + ")");
                 default -> { /* ignore unknown stat */ }
             }
         }
@@ -314,5 +334,57 @@ public class UserLevelServiceImpl extends ServiceImpl<UserLevelMapper, UserLevel
             }
         }
         return level;
+    }
+
+    // ==================== DIMC-08: 成长档案统计对账 ====================
+
+    /**
+     * DIMC-08修复(dim-consistency A-6): total_posts/total_comments/total_liked 只增不减 —
+     * 删帖/删评/取消被赞不回退，成长档案统计列与事实源单向偏离。
+     * <p>
+     * 本方法按事实源一次性对账回填（bbs_content / bbs_comment 均有 idx_userId 支撑）：
+     * <ul>
+     *   <li>total_posts = 该用户未下架(contentState&lt;&gt;3)且未删除(deleted=0)的帖子数</li>
+     *   <li>total_comments = 该用户未删除(commentState&lt;&gt;3，删评置 3)且未删除(deleted=0)的评论数</li>
+     *   <li>total_liked = 该用户有效帖子与评论的 standing 点赞(upNum)合计</li>
+     * </ul>
+     * growth_value/total_signin_days 属"累计台账"语义（签到/成长值发放无撤销事实源），不对账；
+     * 等级列 CAS 只升不降的设计不变。单条原子 UPDATE，天然幂等；仅统计列变化时 DB 才真正写行
+     * （update_time 由 ON UPDATE CURRENT_TIMESTAMP 随实际变更自动刷新）。
+     * <p>
+     * 与 addGrowth 负向通道（删帖/删评/取消被赞实时递减）互补：实时接线保证即时对称，
+     * 本对账兜底任意遗漏与历史存量漂移。
+     *
+     * @return 实际发生变化的用户行数
+     */
+    @Override
+    public int reconcileUserTotalsFromFactSource() {
+        return baseMapper.update(null,
+                new LambdaUpdateWrapper<UserLevel>()
+                        .setSql("total_posts = (SELECT COUNT(*) FROM bbs_content c " +
+                                "WHERE c.userId = bbs_user_level.user_id AND c.contentState <> 3 AND c.deleted = 0)")
+                        .setSql("total_comments = (SELECT COUNT(*) FROM bbs_comment cm " +
+                                "WHERE cm.userId = bbs_user_level.user_id AND cm.commentState <> 3 AND cm.deleted = 0)")
+                        .setSql("total_liked = (SELECT COALESCE(SUM(c.upNum), 0) FROM bbs_content c " +
+                                "WHERE c.userId = bbs_user_level.user_id AND c.contentState <> 3 AND c.deleted = 0) " +
+                                "+ (SELECT COALESCE(SUM(cm.upNum), 0) FROM bbs_comment cm " +
+                                "WHERE cm.userId = bbs_user_level.user_id AND cm.commentState <> 3 AND cm.deleted = 0)"));
+    }
+
+    /**
+     * DIMC-08修复: 成长档案统计周期对账任务（每小时，ShedLock 多实例互斥）。
+     * 幂等可重入；失败仅记日志，不影响下次调度。
+     */
+    @Scheduled(fixedDelay = 3_600_000, initialDelay = 600_000)
+    @SchedulerLock(name = "reconcileUserLevelTotals", lockAtMostFor = "PT55M", lockAtLeastFor = "PT5M")
+    public void reconcileUserTotalsScheduled() {
+        try {
+            int changed = reconcileUserTotalsFromFactSource();
+            if (changed > 0) {
+                log.info("成长档案统计对账任务: 共回填 {} 个用户的 total_posts/total_comments/total_liked", changed);
+            }
+        } catch (Exception e) {
+            log.error("成长档案统计对账任务执行失败", e);
+        }
     }
 }

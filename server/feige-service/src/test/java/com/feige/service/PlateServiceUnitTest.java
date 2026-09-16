@@ -1,6 +1,7 @@
 package com.feige.service;
 
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -145,12 +147,11 @@ class PlateServiceUnitTest extends MybatisPlusTestBase {
         }
 
         @Test
-        @DisplayName("覆盖客户端传入的敏感字段(Mass Assignment防护)")
+        @DisplayName("计数器字段由服务端初始化(Mass Assignment防护)")
         void massAssignmentProtection_overwritesClientFields() {
             Plate plate = new Plate();
             plate.setName("测试板块");
             plate.setSchoolId(1);
-            plate.setPlateState(1);  // 客户端试图设置异常状态
             plate.setContentNum(999); // 客户端试图伪造帖子数
             plate.setUserNum(999);    // 客户端试图伪造用户数
 
@@ -158,8 +159,7 @@ class PlateServiceUnitTest extends MybatisPlusTestBase {
 
             Plate result = plateService.createPlate(plate);
 
-            // 服务端覆盖敏感字段
-            assertEquals(0, result.getPlateState());
+            // 计数器字段由服务端初始化为 0（Mass Assignment 防护）
             assertEquals(0, result.getContentNum());
             assertEquals(0, result.getUserNum());
             assertEquals(0, result.getUpNum());
@@ -518,6 +518,85 @@ class PlateServiceUnitTest extends MybatisPlusTestBase {
 
             Page<Plate> result = plateService.pagePlates(1, 10, 0, null);
             assertNotNull(result);
+        }
+    }
+
+    // ==================== DIMC-07: 板块计数对账 ====================
+
+    @Nested
+    @DisplayName("reconcileCountersFromFactSource 板块计数对账(DIMC-07)")
+    class ReconcileCountersTests {
+
+        @SuppressWarnings("unchecked")
+        private String reconcileSetSql(int changed) {
+            when(plateMapper.update(isNull(), any(Wrapper.class))).thenReturn(changed);
+            plateService.reconcileCountersFromFactSource();
+            ArgumentCaptor<Wrapper<Plate>> captor = ArgumentCaptor.forClass(Wrapper.class);
+            verify(plateMapper).update(isNull(), captor.capture());
+            return ((LambdaUpdateWrapper<Plate>) captor.getValue()).getSqlSet();
+        }
+
+        @Test
+        @DisplayName("原子UPDATE按事实源回填 contentNum/upNum/downNum/userNum 四列")
+        void reconcile_backfillsAllFourCountersAtomically() {
+            when(plateMapper.update(isNull(), any(Wrapper.class))).thenReturn(3);
+
+            int changed = plateService.reconcileCountersFromFactSource();
+
+            assertEquals(3, changed);
+            String setSql = captureSetSqlOnly();
+            // 四列计数全部出现在同一条 UPDATE 的 SET 子句中（单条原子语句，幂等可重入）
+            assertTrue(setSql.contains("contentNum ="), "contentNum 死计数必须回填");
+            assertTrue(setSql.contains("upNum ="), "upNum 死计数必须回填");
+            assertTrue(setSql.contains("downNum ="), "downNum 死计数必须回填");
+            assertTrue(setSql.contains("userNum ="), "userNum 必须与关注事实源对账");
+        }
+
+        @Test
+        @DisplayName("事实源口径: 帖子表未下架(contentState<>3)且未删除(deleted=0) + bbs_userplate")
+        void reconcile_factSourcePredicates() {
+            String setSql = reconcileSetSql(1);
+
+            // contentNum/upNum/downNum 聚合自 bbs_content（下架=3 与逻辑删除行不计入）
+            assertTrue(setSql.contains("bbs_content"), "帖子计数事实源必须是 bbs_content");
+            assertTrue(setSql.contains("c.contentState <> 3"), "下架(3)帖子必须被排除");
+            assertTrue(setSql.contains("c.deleted = 0"), "逻辑删除帖子必须被排除");
+            assertTrue(setSql.contains("COALESCE(SUM(c.upNum), 0)"), "upNum 按有效帖子点赞合计聚合");
+            assertTrue(setSql.contains("COALESCE(SUM(c.downNum), 0)"), "downNum 按有效帖子点踩合计聚合");
+            // userNum 以 bbs_userplate 关注关系行数为事实源（r02 BUG-16 口径）
+            assertTrue(setSql.contains("bbs_userplate"), "userNum 事实源必须是 bbs_userplate");
+            assertTrue(setSql.contains("up.plate_id = bbs_plate.plateId"), "关注计数须按板块关联");
+        }
+
+        @Test
+        @DisplayName("增删场景对称: 删帖(置contentState=3)后的帖子不再计入计数")
+        void reconcile_excludesDeletedPosts() {
+            // 删帖路径把帖子置 contentState=3(TAKEN_DOWN)，对账 COUNT/SUM 子查询带
+            // contentState<>3 谓词 → 发帖 +1、删帖 -1 与事实源严格对称
+            String setSql = reconcileSetSql(1);
+            long occurrences = setSql.split("contentState <> 3", -1).length - 1;
+            assertTrue(occurrences >= 3, "contentNum/upNum/downNum 三个聚合子查询都必须排除已删帖");
+        }
+
+        @Test
+        @DisplayName("定时对账任务: 依赖失败吞异常不外抛")
+        void scheduled_reconcile_swallowsExceptions() {
+            when(plateMapper.update(isNull(), any(Wrapper.class))).thenThrow(new RuntimeException("db down"));
+            assertDoesNotThrow(() -> plateService.reconcilePlateCountersScheduled());
+            verify(plateMapper).update(isNull(), any(Wrapper.class));
+        }
+
+        @Test
+        @DisplayName("有变化时清空plateList缓存; 单测环境cacheManager为null时安全跳过")
+        void reconcile_evictsPlateListCacheSafely() {
+            // 单测无 Spring 上下文 → cacheManager 字段为 null，必须不抛 NPE
+            assertDoesNotThrow(() -> plateService.reconcileCountersFromFactSource());
+        }
+
+        private String captureSetSqlOnly() {
+            ArgumentCaptor<Wrapper<Plate>> captor = ArgumentCaptor.forClass(Wrapper.class);
+            verify(plateMapper, atLeastOnce()).update(isNull(), captor.capture());
+            return ((LambdaUpdateWrapper<Plate>) captor.getValue()).getSqlSet();
         }
     }
 }

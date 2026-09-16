@@ -145,6 +145,19 @@ public class MybatisPlusConfig {
             "bbs_secondhand_view_history", // 二手浏览历史（user_id+item_id 归属，同上）
             "bbs_secondhand_want",      // 二手购买意向（user_id+item_id 归属，同上）
             "bbs_feedback",             // 用户反馈按 user_id/school_id 在服务层隔离
+            // V12-1修复(P1): V39~V51 新表全量扫描补齐 — 以下表 DDL 均无 school_id/schoolId 列而此前
+            // 遗漏本清单，租户拦截器对其 SELECT/UPDATE/DELETE 注入 `school_id = ?`、INSERT 追加租户列，
+            // 表上无该列 → MySQL Unknown column 必然运行期 SQL 异常（与 V43/V44 合流遗漏同型）。
+            // 行级安全由归属过滤保证（与 bbs_secondhand_favorite 同型）:
+            "bbs_vote",                 // 投票（V42 建表，经 contentId 关联帖子，帖子行已有租户隔离）
+            "bbs_invite_participant",   // 邀请码抽奖参与者（V42 建表，lottery_id+user_id 归属）
+            "bbs_ratinglike",           // 评价点赞（V42 建表，rating_id+user_id 归属）
+            "template",                 // 代码模板示例表（V42 建表，user_id 归属）
+            // V12-1修复(P1): V47 收藏夹两表 — 收藏夹功能全链路（/v1/collect-folder/* 8 端点）
+            // user_id/folder_id 行级归属过滤，表无 school_id 列
+            "bbs_collect_folder",       // 收藏夹文件夹（user_id 归属）
+            "bbs_collect_folder_item",  // 收藏夹内容关联（folder_id+user_id 归属）
+            "bbs_plate_moderator",      // 板块版主任免（V51 建表，plate_id+user_id 归属；V12-1 扫描追加）
             // C-8-TENANT修复: bbs_subscription_count 无 school 列（user_id+template_id 维度，
             // SubscriptionCount 实体全字段无 schoolId/school_id），且当前零 Mapper/Service 调用方
             // （仅 SubscriptionCountMapper 接口声明），加入忽略清单防止注入不存在的 school_id 列

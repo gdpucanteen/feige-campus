@@ -152,7 +152,7 @@ describe('Admin API 模块', () => {
     it('delete 应发起 DELETE', async () => {
       await contentApi.delete('c001')
       expect(requestMock).toHaveBeenCalledWith({
-        url: '/v1/content/c001',
+        url: '/v1/admin/contents/c001',
         method: 'DELETE',
       })
     })
