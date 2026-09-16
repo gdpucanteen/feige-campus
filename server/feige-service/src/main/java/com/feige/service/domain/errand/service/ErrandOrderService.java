@@ -85,6 +85,27 @@ public interface ErrandOrderService extends IService<ErrandOrder> {
     /** 定时取消超时未接单的订单 */
     int cancelExpiredOrders();
 
+    // ===== DIMC-03: 注销用户在途跑腿单清理 =====
+
+    /**
+     * DIMC-03 (dim-consistency B-3): 用户注销时清理其名下在途跑腿单，返回处理单数。
+     * <ul>
+     *   <li>发布者侧 PENDING(0)/PAID(1)：复用 doCancelWithRefund 语义 — CAS 置 CANCELLED
+     *       + 通知骑手 + 已支付单原路退款（afterCommit/同步降级，失败由 retryCancelledRefunds 兜底）；</li>
+     *   <li>发布者侧 ACCEPTED(2)：骑手已接单，直接取消会让骑手履约白干（新纠纷），
+     *       转 APPEALING(7) 平台代管仲裁队列 — APPEALING 是唯一带管理端裁决出口的状态
+     *       （arbitrateErrand: 7→5 结算骑手 / 7→10 退款取消）；不走 EXCEPTION(99)，
+     *       因其无任何代码出口（VALID_TRANSITIONS 无 99 键且 canCancel=false），只会制造新死局；</li>
+     *   <li>骑手侧 ACCEPTED(2)（applicantId=本人）：接单骑手注销，发布者无人履约，
+     *       CAS 置 CANCELLED + 原路退款发布者 + 通知发布者。</li>
+     * </ul>
+     * <p>逐单 try-catch：单笔冲突/异常仅 log.error 留人工兜底，不中断其余订单，绝不向调用方抛出。
+     *
+     * @param userId 注销用户ID
+     * @return 实际处理的在途单数量（取消 + 转仲裁）
+     */
+    int cleanupInFlightOrdersForDeletion(String userId);
+
     // ===== BUG-P2-24: 跑腿订单评价系统 =====
 
     /** 订单评价（1-5星 + 评价标签 + 评价内容；V40 起双向: 发布者评骑手 / 骑手评发布者，方向由评价人身份推断） */

@@ -106,6 +106,18 @@ public interface SecondhandService extends IService<Secondhand> {
     int releaseExpiredOrders();
 
     /**
+     * DIMC-03 (dim-consistency B-4): 卖家注销时回收在售商品 — 批量 CAS 下架（orderState 0→3）
+     * 并删除对应 ES 索引，防止"卖家注销后商品仍可被下单支付，无人发货等 7 天强制放款"的资损争议面。
+     * <p>仅处理在售(orderState=0)：RESERVED(1) 在途预订由 releaseExpiredOrders 超时释放，
+     * 不在此触碰（BUG-5 在途支付保护）；SOLD(2)/托管中订单由 autoConfirmEscrow 兜底放款。
+     * <p>失败仅 log.error 留人工兜底，绝不向调用方抛出。
+     *
+     * @param sellerId 注销卖家用户ID
+     * @return 实际下架商品数量
+     */
+    int delistOnSaleItemsForDeletion(String sellerId);
+
+    /**
      * P1: 买家申请退款
      * 前提: escrowState=0(托管中) 才可申请
      * 流程: 设置 escrowState=3(退款申请中), 记录 appealReason/appealTime

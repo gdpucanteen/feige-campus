@@ -85,4 +85,16 @@ int totalPeople(Integer schoolId);
 
 /** BUG-P2-8: 定时自动结束到期组局 */
 void autoEndExpiredParties();
+
+/**
+ * DIMC-03 (dim-consistency B-5): 组织者注销时结束其名下进行中(status=1)的组局 —
+ * CAS 批量置已结束(status=2)，堵住"组织者注销后付费组局仍可报名收款、无人组织烂尾"。
+ * <p>仅 status=1 的行被置 2（单条 CAS 语义的批量版），已结束/已删除的行天然跳过，幂等可重入；
+ * 已报名成员的席位记录保持，前端按"已结束"展示。
+ * <p>整体 try-catch，失败仅 log.error 留人工兜底，绝不向调用方抛出。
+ *
+ * @param organizerId 注销组织者用户ID
+ * @return 实际结束的组局数量
+ */
+int endOpenPartiesForDeletion(String organizerId);
 }

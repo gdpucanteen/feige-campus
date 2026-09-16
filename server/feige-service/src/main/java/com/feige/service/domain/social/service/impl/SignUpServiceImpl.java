@@ -390,4 +390,38 @@ public class SignUpServiceImpl extends ServiceImpl<SignUpActivityMapper, SignUpA
         }
         log.info("报名活动手动关闭: activityId={}, operatorId={}", activityId, operatorUserId);
     }
+
+    /**
+     * DIMC-03 (dim-consistency B-5): 组织者注销时批量关闭其报名中(state=0)的活动。
+     *
+     * 语义边界:
+     *  - CAS 批量 UPDATE（WHERE owner_id=? AND state=0）与 autoCloseExpiredActivities 同款收窄竞态：
+     *    并发已关闭/已取消(state≠0)的行 affected 不计入，多轮调用天然幂等；
+     *  - 已报名记录保持（不影响他人），核销码随活动关闭自然失效（组织者线下知悉，DIMC-03 豁免项）；
+     *  - 付费活动已付押金的报名者退款走既有用户取消报名/押金通道，不在注销清理范围内重复处理。
+     *
+     * 事务语义: 不加 @Transactional — 调用方（deleteAccount）有事务则天然加入；
+     * 整体 try-catch，绝不向调用方抛出阻断注销主流程。
+     */
+    @Override
+    public int closeOpenActivitiesForDeletion(String ownerId) {
+        if (!StringUtils.hasText(ownerId)) {
+            return 0;
+        }
+        try {
+            int affected = baseMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SignUpActivity>()
+                            .eq(SignUpActivity::getOwnerId, ownerId)
+                            .eq(SignUpActivity::getState, 0)
+                            .set(SignUpActivity::getState, 1)
+                            .set(SignUpActivity::getUpdateTime, LocalDateTime.now()));
+            if (affected > 0) {
+                log.info("注销清理-组织者报名活动批量关闭: ownerId={}, closed={}", ownerId, affected);
+            }
+            return affected;
+        } catch (Exception e) {
+            log.error("注销清理-组织者报名活动关闭失败(留人工兜底): ownerId={}, err={}", ownerId, e.getMessage(), e);
+            return 0;
+        }
+    }
 }

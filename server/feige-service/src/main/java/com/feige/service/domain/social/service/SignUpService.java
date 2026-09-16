@@ -70,4 +70,16 @@ public interface SignUpService extends IService<SignUpActivity> {
      * @param operatorUserId 操作人 ID（审计日志）
      */
     void closeActivity(String activityId, String operatorUserId);
+
+    /**
+     * DIMC-03 (dim-consistency B-5): 组织者注销时关闭其名下报名中(state=0)的活动 —
+     * CAS 批量置已结束(state=1)，堵住"组织者注销后报名入口不死、核销码永远无人扫"。
+     * <p>已报名记录(state in 0,1)保持不动，不影响已报名用户；核销码随活动关闭自然失效
+     * （组织者线下知悉，DIMC-03 设计豁免项）。幂等：重复调用 affected=0。
+     * <p>整体 try-catch，失败仅 log.error 留人工兜底，绝不向调用方抛出。
+     *
+     * @param ownerId 注销组织者用户ID
+     * @return 实际关闭的活动数量
+     */
+    int closeOpenActivitiesForDeletion(String ownerId);
 }

@@ -866,6 +866,114 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
     }
 
     /**
+     * DIMC-03 (dim-consistency B-3): 用户注销时清理在途跑腿单。
+     *
+     * 状态决策（Grep 核实后的最小改动）:
+     *  - 发布者 PENDING(0)/PAID(1)：无骑手履约投入，复用 doCancelWithRefund（CAS 置 CANCELLED
+     *    + 通知骑手 + 已支付单原路退款，afterCommit 语义与取消对账任务兜底均已存在，不新写退款逻辑）；
+     *  - 发布者 ACCEPTED(2)：骑手已接单可能已投入履约，直接取消=骑手白干（新纠纷），
+     *    平台代确认打款=骑手未送货也拿钱（新纠纷）→ 转 APPEALING(7) 进仲裁队列，由管理端
+     *    arbitrateErrand 裁决（7→5 结算骑手 / 7→10 退款取消）。不走 EXCEPTION(99)：
+     *    其在全系统无出口（VALID_TRANSITIONS 无 99 键、canCancel=false、仲裁仅收 APPEALING），
+     *    转 99 只是把死局换个编号；
+     *  - 骑手侧 ACCEPTED(2)：接单骑手注销后发布者无人履约也无人取消，CAS 置 CANCELLED
+     *    （finishTime=null → doCancelWithRefund 自动原路退款发布者）+ 通知发布者。
+     *
+     * 事务语义: 不加 @Transactional — 若调用方（deleteAccount）有事务则天然加入，
+     * 退款走 afterCommit 对齐外层提交；单笔失败 catch 后继续，绝不抛出阻断注销主流程。
+     * 单批各限 200 笔有界（注销用户在途单正常为个位数，200 为防御上限，超出留下一轮人工兜底）。
+     */
+    @Override
+    public int cleanupInFlightOrdersForDeletion(String userId) {
+        if (!StringUtils.hasText(userId)) {
+            return 0;
+        }
+        int handled = 0;
+        // a) 发布者侧在途单: PENDING/PAID 自动取消（含退款），ACCEPTED 转平台代管仲裁
+        List<ErrandOrder> asPublisher = list(new LambdaQueryWrapper<ErrandOrder>()
+                .eq(ErrandOrder::getPublisherId, userId)
+                .in(ErrandOrder::getOrderState,
+                        ErrandOrderState.PENDING.getCode(),
+                        ErrandOrderState.PAID.getCode(),
+                        ErrandOrderState.ACCEPTED.getCode())
+                .last("LIMIT 200"));
+        for (ErrandOrder order : asPublisher) {
+            try {
+                Integer state = order.getOrderState();
+                if (state == null) {
+                    continue;
+                }
+                if (state == ErrandOrderState.ACCEPTED.getCode()) {
+                    handled += transferPublisherDeletedOrderToArbitration(order);
+                } else {
+                    // PENDING/PAID: 与用户取消同一执行体（canCancel 白名单 + CAS + 通知骑手 + 退款）
+                    doCancelWithRefund(order, true);
+                    handled++;
+                    log.info("注销清理-发布者在途单已取消: orderId={}, state={}", order.getId(), state);
+                }
+            } catch (Exception e) {
+                log.error("注销清理-发布者在途单处理失败(留人工兜底): orderId={}, err={}",
+                        order.getId(), e.getMessage(), e);
+            }
+        }
+        // b) 骑手侧在途单: 接单骑手注销，ACCEPTED 单取消并退款发布者
+        List<ErrandOrder> asRider = list(new LambdaQueryWrapper<ErrandOrder>()
+                .eq(ErrandOrder::getApplicantId, userId)
+                .eq(ErrandOrder::getOrderState, ErrandOrderState.ACCEPTED.getCode())
+                .last("LIMIT 200"));
+        for (ErrandOrder order : asRider) {
+            try {
+                doCancelWithRefund(order, true);
+                handled++;
+                // doCancelWithRefund 只通知骑手（注销人本人），发布者需要单独知晓履约人与资金去向
+                sendErrandNotification(order.getPublisherId(), userId,
+                        "跑腿订单已取消",
+                        "订单「" + safeTitle(order) + "」的接单骑手已注销账号，订单已取消，已支付费用将原路退回您",
+                        order.getId());
+                log.info("注销清理-骑手侧在途单已取消并退款发布者: orderId={}", order.getId());
+            } catch (Exception e) {
+                log.error("注销清理-骑手侧在途单处理失败(留人工兜底): orderId={}, err={}",
+                        order.getId(), e.getMessage(), e);
+            }
+        }
+        if (handled > 0) {
+            log.info("注销清理-在途跑腿单处理完成: userId={}, handled={}", userId, handled);
+        }
+        return handled;
+    }
+
+    /**
+     * DIMC-03: 发布者已注销的 ACCEPTED 单转平台代管仲裁 —
+     * CAS(2→7) + 申诉原因追加平台代管标注（供管理端仲裁列表直接识别缘由）+ 通知骑手。
+     *
+     * @return CAS 成功返回 1，并发冲突（订单已被骑手完成/申诉/取消）返回 0
+     */
+    private int transferPublisherDeletedOrderToArbitration(ErrandOrder order) {
+        String note = "【平台代管:发布者已注销，转仲裁裁定继续履行(结算骑手)或取消退款】";
+        String mergedReason = (StringUtils.hasText(order.getAppealReason())
+                ? order.getAppealReason() + " " : "") + note;
+        int affected = baseMapper.update(null, new LambdaUpdateWrapper<ErrandOrder>()
+                .eq(ErrandOrder::getId, order.getId())
+                .eq(ErrandOrder::getOrderState, ErrandOrderState.ACCEPTED.getCode())
+                .set(ErrandOrder::getOrderState, ErrandOrderState.APPEALING.getCode())
+                .set(ErrandOrder::getAppealReason,
+                        mergedReason.length() > 500 ? mergedReason.substring(0, 500) : mergedReason)
+                .set(ErrandOrder::getUpdateTime, LocalDateTime.now()));
+        if (affected == 0) {
+            log.info("注销清理-ACCEPTED单转仲裁并发冲突跳过(骑手已推进状态): orderId={}", order.getId());
+            return 0;
+        }
+        if (StringUtils.hasText(order.getApplicantId())) {
+            sendErrandNotification(order.getApplicantId(), order.getPublisherId(),
+                    "跑腿订单转平台处理",
+                    "订单「" + safeTitle(order) + "」的发布者已注销账号，订单已转平台仲裁处理，履约报酬将由平台裁定结算",
+                    order.getId());
+        }
+        log.info("注销清理-发布者ACCEPTED单已转平台代管仲裁: orderId={}", order.getId());
+        return 1;
+    }
+
+    /**
      * BUG-P2-24: 跑腿订单评价
      * V40 起双向: 订单完成后，发布者可评骑手，骑手也可评发布者 — 方向由评价人身份推断
      * （raterId==publisherId → 评骑手；raterId==applicantId → 评发布者；其余拒绝）。

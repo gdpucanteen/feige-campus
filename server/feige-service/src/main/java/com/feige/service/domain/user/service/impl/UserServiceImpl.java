@@ -75,6 +75,24 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private LoginRecordService loginRecordService;
 
+    // DIMC-03: 注销在途单清理 — 跨域服务按可选依赖注入（对齐 scoreRecordService 模式：
+    // 字段注入不动 Lombok 构造器，既有单测构造签名零影响；@Lazy 防循环依赖）
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.feige.service.domain.errand.service.ErrandOrderService errandOrderService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.feige.service.domain.trade.service.SecondhandService secondhandService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.feige.service.domain.social.service.PartyService partyService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.feige.service.domain.social.service.SignUpService signUpService;
+
     @Value("${phone.hmac-secret}")
     private String phoneHmacSecret;
 
@@ -748,6 +766,12 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         // BUG-7修复: 在置空前先读出 openId，用于注销后清理 wechat:session:{openId} 缓存
         String openId = user.getOpenId();
 
+        // DIMC-03: 注销在途单同步清理 — 在 PII 匿名化之前执行（下游各域按用户ID定位在途单，
+        // 与用户行内容无耦合，先做只为语义上"先清纠纷再匿名"）。每域独立 try-catch：
+        // 任一域失败仅 log.error 留人工兜底（对齐 docs/operations/KNOWN-ISSUES-AND-OPS.md 人工SOP），
+        // 绝不阻塞注销主流程。
+        cleanupInFlightBusinessForDeletion(userId);
+
         // BUG-1修复: MyBatis-Plus updateById 默认 NOT_NULL 更新策略会跳过 null 字段，
         // 原先 setXxx(null) + updateById 对数据库一个都不生效（假注销，PII 全部残留）。
         // 改用 LambdaUpdateWrapper.set(column, null) 显式生成 `col = NULL`，不受字段更新策略影响。
@@ -793,6 +817,56 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
                 redisTemplate.delete("wechat:session:" + openId);
             } catch (Exception e) {
                 log.warn("清除session_key缓存失败: userId={}, error={}", userId, e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * DIMC-03 (dim-consistency B-3/B-4/B-5): 注销在途单清理编排。
+     *
+     * 各域最终行为（最小安全实现 — 只保证"不产生新纠纷"，完整清算 SOP 留产品定义）:
+     *  - 跑腿(errand B-3): 发布者 PENDING/PAID 单自动取消并原路退款，ACCEPTED 单转平台代管仲裁；
+     *    骑手侧 ACCEPTED 单取消并退款发布者（详见 ErrandOrderService#cleanupInFlightOrdersForDeletion）；
+     *  - 二手(trade B-4): 卖家在售商品批量下架(orderState 0→3)并删 ES 索引；
+     *  - 组局(social B-5): 组织者进行中组局批量置已结束(status 1→2)；
+     *  - 报名活动(social B-5): 组织者报名中活动批量置已结束(state 0→1)，
+     *    已报名记录保持、核销码自然失效（组织者线下知悉，设计豁免项）;
+     *  - 抽奖: 豁免不处理 — 自动开奖自愈（DIMC-03 设计豁免项）；中奖人=注销用户则奖品作废由 Casino 自行处理。
+     *
+     * 每域独立 try-catch：失败仅 log.error 留人工兜底，绝不阻塞注销主流程；
+     * 依赖经 @Autowired(required=false) 注入，单测上下文未注入时整段跳过（null 安全）。
+     */
+    private void cleanupInFlightBusinessForDeletion(String userId) {
+        if (errandOrderService != null) {
+            try {
+                int handled = errandOrderService.cleanupInFlightOrdersForDeletion(userId);
+                log.info("注销清理-在途跑腿单: userId={}, handled={}", userId, handled);
+            } catch (Exception e) {
+                log.error("注销清理-在途跑腿单处理异常(留人工兜底): userId={}", userId, e);
+            }
+        }
+        if (secondhandService != null) {
+            try {
+                int delisted = secondhandService.delistOnSaleItemsForDeletion(userId);
+                log.info("注销清理-在售二手商品: userId={}, delisted={}", userId, delisted);
+            } catch (Exception e) {
+                log.error("注销清理-在售二手商品下架异常(留人工兜底): userId={}", userId, e);
+            }
+        }
+        if (partyService != null) {
+            try {
+                int ended = partyService.endOpenPartiesForDeletion(userId);
+                log.info("注销清理-进行中组局: userId={}, ended={}", userId, ended);
+            } catch (Exception e) {
+                log.error("注销清理-组局结束异常(留人工兜底): userId={}", userId, e);
+            }
+        }
+        if (signUpService != null) {
+            try {
+                int closed = signUpService.closeOpenActivitiesForDeletion(userId);
+                log.info("注销清理-报名中活动: userId={}, closed={}", userId, closed);
+            } catch (Exception e) {
+                log.error("注销清理-报名活动关闭异常(留人工兜底): userId={}", userId, e);
             }
         }
     }

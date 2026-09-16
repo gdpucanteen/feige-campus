@@ -612,4 +612,39 @@ public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements
             }
         }
     }
+
+    /**
+     * DIMC-03 (dim-consistency B-5): 组织者注销时批量结束其进行中(status=1)的组局。
+     *
+     * 语义边界:
+     *  - CAS 批量 UPDATE（WHERE user_id=? AND status=1）置已结束(2)，与 autoEndExpiredParties /
+     *    adminCloseParty 同一终态口径；已被并发结束的行 affected 不计入，幂等可重入；
+     *  - 已报名成员席位记录保持，前端按"已结束"展示；付费组局履约回调 joinParty 仅在
+     *    status=1 时占名额收款，置 2 后报名入口自然关闭，不再产生新的代收资金；
+     *  - 存量已代收资金（已报名未消费）由管理端既有退改通道处理，不在本方法重复实现。
+     *
+     * 事务语义: 不加 @Transactional — 调用方（deleteAccount）有事务则天然加入；
+     * 整体 try-catch，绝不向调用方抛出阻断注销主流程。
+     */
+    @Override
+    public int endOpenPartiesForDeletion(String organizerId) {
+        if (!org.springframework.util.StringUtils.hasText(organizerId)) {
+            return 0;
+        }
+        try {
+            int affected = baseMapper.update(null,
+                    new LambdaUpdateWrapper<Party>()
+                            .eq(Party::getUserId, organizerId)
+                            .eq(Party::getStatus, 1)
+                            .set(Party::getStatus, 2)
+                            .set(Party::getUpdateTime, LocalDateTime.now()));
+            if (affected > 0) {
+                log.info("注销清理-组织者进行中组局批量结束: organizerId={}, ended={}", organizerId, affected);
+            }
+            return affected;
+        } catch (Exception e) {
+            log.error("注销清理-组织者组局结束失败(留人工兜底): organizerId={}, err={}", organizerId, e.getMessage(), e);
+            return 0;
+        }
+    }
 }

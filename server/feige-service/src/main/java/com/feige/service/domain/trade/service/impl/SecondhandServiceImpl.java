@@ -789,6 +789,54 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         return releasedCount;
     }
 
+    /**
+     * DIMC-03 (dim-consistency B-4): 卖家注销时批量下架其在售商品。
+     *
+     * 语义边界:
+     *  - 仅 CAS 下架 orderState=0(在售) → 3(已下架)，单条 CAS（eq(orderState,0)）保证与
+     *    买家下单/卖家并发操作的互斥，affected=0 的行（刚被下单/售出）自动跳过不强制覆盖；
+     *  - RESERVED(1) 在途预订不触碰（BUG-5 在途支付保护），由 releaseExpiredOrders 超时释放；
+     *  - 已售出/托管中订单不动，autoConfirmEscrow 7 天兜底放款闭环资金；
+     *  - 下架后逐个删除 ES 索引（deleteSecondhandQuietly 自吞异常），列表/搜索即刻不可见；
+     *  - 单批 LIMIT 500 有界，超额留下一轮人工兜底。
+     *
+     * 事务语义: 不加 @Transactional — 调用方（deleteAccount）有事务则天然加入；
+     * 整体 try-catch，绝不向调用方抛出阻断注销主流程。
+     */
+    @Override
+    public int delistOnSaleItemsForDeletion(String sellerId) {
+        if (!StringUtils.hasText(sellerId)) {
+            return 0;
+        }
+        try {
+            List<Secondhand> onSaleItems = list(new LambdaQueryWrapper<Secondhand>()
+                    .eq(Secondhand::getPublisherId, sellerId)
+                    .eq(Secondhand::getOrderState, 0)
+                    .last("LIMIT 500"));
+            if (onSaleItems.isEmpty()) {
+                return 0;
+            }
+            List<String> itemIds = onSaleItems.stream().map(Secondhand::getId).toList();
+            // 批量 CAS: 仅仍为在售(0)的行会被置已下架(3)，与并发下单/状态变更互斥
+            int affected = baseMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Secondhand>()
+                            .in(Secondhand::getId, itemIds)
+                            .eq(Secondhand::getOrderState, 0)
+                            .set(Secondhand::getOrderState, 3)
+                            .set(Secondhand::getUpdateTime, LocalDateTime.now()));
+            // ES 索引逐个静默删除（幂等；已售出等并发跳过的行删除索引无副作用，下次编辑/重新上架会重建）
+            for (String itemId : itemIds) {
+                deleteSecondhandQuietly(itemId);
+            }
+            log.info("注销清理-卖家在售商品批量下架: sellerId={}, scanned={}, delisted={}",
+                    sellerId, itemIds.size(), affected);
+            return affected;
+        } catch (Exception e) {
+            log.error("注销清理-卖家在售商品下架失败(留人工兜底): sellerId={}, err={}", sellerId, e.getMessage(), e);
+            return 0;
+        }
+    }
+
     // ==================== P1: 退款/取消订单状态机 ====================
 
     /**
