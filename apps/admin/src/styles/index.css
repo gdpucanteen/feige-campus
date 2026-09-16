@@ -556,12 +556,12 @@ html.dark {
   --feige-border-color-strong: rgba(255, 255, 255, 0.12);
   --feige-divider-color: rgba(255, 255, 255, 0.04);
 
-  /* 毛玻璃 — 暗色 */
-  --feige-glass-bg: rgba(20, 20, 32, 0.72);
-  --feige-glass-bg-heavy: rgba(20, 20, 32, 0.85);
-  --feige-glass-bg-light: rgba(20, 20, 32, 0.48);
-  --feige-glass-border: rgba(255, 255, 255, 0.08);
-  --feige-glass-border-subtle: rgba(255, 255, 255, 0.06);
+  /* 毛玻璃 — 暗色（卡片面略亮于底色，保证可辨识边界） */
+  --feige-glass-bg: rgba(30, 30, 50, 0.72);
+  --feige-glass-bg-heavy: rgba(30, 30, 50, 0.85);
+  --feige-glass-bg-light: rgba(30, 30, 50, 0.48);
+  --feige-glass-border: rgba(255, 255, 255, 0.10);
+  --feige-glass-border-subtle: rgba(255, 255, 255, 0.08);
 
   /* 阴影 — 暗色更强 */
   --feige-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.20);
@@ -635,8 +635,8 @@ html.dark .el-input__wrapper.is-focus {
 
 /* 暗色 Card */
 html.dark .el-card {
-  background: rgba(255, 255, 255, 0.04);
-  border-color: rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.09);
 }
 
 html.dark .el-card__header {

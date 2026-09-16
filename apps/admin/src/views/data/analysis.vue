@@ -83,6 +83,7 @@ import { BarChart, LineChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/components'
 import { adminApi } from '@/api'
 import { useI18n } from 'vue-i18n'
+import { useAppStore } from '@/stores'
 import {
   appleTooltip,
   appleLegend,
@@ -93,6 +94,7 @@ import {
 } from '@/utils/chart-theme'
 
 const { t } = useI18n()
+const appStore = useAppStore()
 use([CanvasRenderer, BarChart, LineChart, GridComponent, TooltipComponent, LegendComponent])
 
 const loading = ref(false)
@@ -132,19 +134,19 @@ const statCards = computed(() => [
 ])
 
 const userOption = computed(() => ({
-  tooltip: { ...appleTooltip, trigger: 'axis' },
-  legend: { ...appleLegend, data: [t('新增用户')] },
+  tooltip: { ...appleTooltip(appStore.isDark), trigger: 'axis' },
+  legend: { ...appleLegend(appStore.isDark), data: [t('新增用户')] },
   grid: { left: '3%', right: '4%', bottom: '3%', top: '14%', containLabel: true },
-  xAxis: appleCategoryAxis(trend.dates),
-  yAxis: appleValueAxis,
+  xAxis: appleCategoryAxis(trend.dates, appStore.isDark),
+  yAxis: appleValueAxis(appStore.isDark),
   series: [appleLine(t('新增用户'), trend.newUsers, chartPalette.primary, chartPalette.primaryRgb)],
 }))
 
 const contentOption = computed(() => ({
-  tooltip: { ...appleTooltip, trigger: 'axis' },
+  tooltip: { ...appleTooltip(appStore.isDark), trigger: 'axis' },
   grid: { left: '3%', right: '4%', bottom: '3%', top: '10%', containLabel: true },
-  xAxis: appleCategoryAxis(trend.dates),
-  yAxis: appleValueAxis,
+  xAxis: appleCategoryAxis(trend.dates, appStore.isDark),
+  yAxis: appleValueAxis(appStore.isDark),
   series: [{
     type: 'bar', data: trend.posts,
     itemStyle: { color: chartPalette.green, borderRadius: [6, 6, 0, 0] },
@@ -153,10 +155,10 @@ const contentOption = computed(() => ({
 }))
 
 const commentOption = computed(() => ({
-  tooltip: { ...appleTooltip, trigger: 'axis' },
+  tooltip: { ...appleTooltip(appStore.isDark), trigger: 'axis' },
   grid: { left: '3%', right: '4%', bottom: '3%', top: '10%', containLabel: true },
-  xAxis: appleCategoryAxis(trend.dates),
-  yAxis: appleValueAxis,
+  xAxis: appleCategoryAxis(trend.dates, appStore.isDark),
+  yAxis: appleValueAxis(appStore.isDark),
   series: [{
     ...appleLine('', trend.comments, chartPalette.amber, chartPalette.amberRgb),
     name: undefined,
@@ -164,11 +166,11 @@ const commentOption = computed(() => ({
 }))
 
 const compareOption = computed(() => ({
-  tooltip: { ...appleTooltip, trigger: 'axis' },
-  legend: { ...appleLegend, data: [t('新增用户'), t('新增帖子'), t('新增评论')] },
+  tooltip: { ...appleTooltip(appStore.isDark), trigger: 'axis' },
+  legend: { ...appleLegend(appStore.isDark), data: [t('新增用户'), t('新增帖子'), t('新增评论')] },
   grid: { left: '3%', right: '4%', bottom: '3%', top: '14%', containLabel: true },
-  xAxis: appleCategoryAxis(trend.dates),
-  yAxis: appleValueAxis,
+  xAxis: appleCategoryAxis(trend.dates, appStore.isDark),
+  yAxis: appleValueAxis(appStore.isDark),
   series: [
     { name: t('新增用户'), type: 'bar', data: trend.newUsers, itemStyle: { color: chartPalette.primary, borderRadius: [4, 4, 0, 0] }, barMaxWidth: 14 },
     { name: t('新增帖子'), type: 'bar', data: trend.posts, itemStyle: { color: chartPalette.green, borderRadius: [4, 4, 0, 0] }, barMaxWidth: 14 },

@@ -222,9 +222,9 @@ const page = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
 
-const stateText = (s: number) => ({ 0: t('在售'), 1: t('已预订'), 2: t('已售出'), 3: t('已下架') }[s] || t('未知'))
+const stateText = (s: number) => ({ 0: t('在售'), 1: t('已预订'), 2: t('已售出'), 3: t('已下架'), 4: t('待审核') }[s] || t('未知'))
 type TagType = 'primary' | 'success' | 'warning' | 'info' | 'danger'
-const stateTagType = (s: number): TagType => ({ 0: 'success', 1: 'warning', 2: 'info', 3: 'danger' }[s] as TagType) || 'info'
+const stateTagType = (s: number): TagType => ({ 0: 'success', 1: 'warning', 2: 'info', 3: 'danger', 4: 'warning' }[s] as TagType) || 'info'
 const escrowText = (s: number) => ({ 0: t('待确认'), 1: t('已放款'), 2: t('已退款'), 3: t('退款申请中'), 4: t('仲裁中') }[s] || t('未知'))
 const escrowTagType = (s: number): TagType => ({ 0: 'warning', 1: 'success', 2: 'danger', 3: 'warning', 4: 'danger' }[s] as TagType) || 'info'
 

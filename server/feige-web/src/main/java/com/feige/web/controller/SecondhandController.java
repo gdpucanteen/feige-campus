@@ -88,6 +88,11 @@ public class SecondhandController {
         if (!isSeller && !isBuyer) {
             item.setOrderContact(null);
         }
+        // P2-9.1: 低信用先审后发 —— 待审核(orderState=4)商品仅发布者可见，他人视为不存在
+        // （admin 审核走后台列表，不经本端点）
+        if (item.getOrderState() != null && item.getOrderState() == 4 && !isSeller) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "商品不存在或审核中");
+        }
         return CommonResult.ok(item);
     }
 

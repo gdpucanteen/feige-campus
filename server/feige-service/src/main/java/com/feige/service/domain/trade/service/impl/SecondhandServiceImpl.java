@@ -195,12 +195,15 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, sensitiveWarning);
         }
         // P2-9.1: 交易信用门槛 —— 信用分 <20 禁止发布二手（交易欺诈风险高于发帖）
+        //            20-49 观察期：先审后发（orderState=4 待审核），admin 审核通过后上线
+        boolean pendingReview = false;
         if (userCreditService != null && cmd.publisherId() != null) {
             int score = userCreditService.getScore(cmd.publisherId());
             if (score < com.feige.service.domain.user.service.UserCreditService.THRESHOLD_BANNED) {
                 throw new BusinessException(ErrorCode.FORBIDDEN,
                         "信用分过低（" + score + "），暂时无法发布闲置商品，请联系管理员");
             }
+            pendingReview = score < com.feige.service.domain.user.service.UserCreditService.THRESHOLD_MODERATED;
         }
 
         Secondhand item = new Secondhand();
@@ -221,7 +224,8 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         // P0(PM-二手): 划线原价 + 可议价标签透传（negotiable 归一化为 0/1）
         item.setOriginPrice(cmd.originPrice());
         item.setNegotiable(cmd.negotiable() != null && cmd.negotiable() != 0 ? 1 : 0);
-        item.setOrderState(0); // 待接单
+        // P2-9.1: 低信用用户发布 → 先审后发（orderState=4 待审核，admin 通过后 0 上线）
+        item.setOrderState(pendingReview ? 4 : 0);
         item.setRealReadNum(0);
         item.setReadNum(0);
         item.setOrderDeadline(cmd.orderDeadline());
@@ -229,9 +233,14 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         item.setUpdateTime(LocalDateTime.now());
 
         save(item);
-        log.info("二手订单发布成功: id={}, publisherId={}, title={}", item.getId(), cmd.publisherId(), cmd.orderTitle());
+        if (pendingReview) {
+            log.info("低信用用户二手先审后发: id={}, publisherId={}", item.getId(), cmd.publisherId());
+        }
         // BUG-7修复: 发布后同步 ES 索引（失败不影响主流程）
-        indexSecondhandQuietly(item);
+        // 注意: 待审核商品不应进 ES 搜索（审核通过后由 admin status 0 重建索引）
+        if (!pendingReview) {
+            indexSecondhandQuietly(item);
+        }
         // P3: 业务指标 — 二手发布计数 + 交易金额
         businessMetrics.incrementTradePublished();
         businessMetrics.incrementTradeAmount(item.getOrderCost().multiply(new BigDecimal("100")).longValue());
@@ -491,6 +500,7 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
             case 1 -> to == 0 || to == 2;            // RESERVED → ON_SALE/SOLD
             case 2 -> false;                          // SOLD → 终态
             case 3 -> to == 0;                        // REMOVED → ON_SALE
+            case 4 -> to == 0 || to == 3;             // P2-9.1: PENDING_REVIEW → 上线/驳回
             default -> false;
         };
 
