@@ -81,6 +81,8 @@ describe('app.ts 应用入口', () => {
 
   it('应调用 initLocaleModules 动载国际化模块', async () => {
     await import('./app')
+    // initLocaleModules 包在 restoreServerLocale 异步链内，需 flush 微任务
+    await flushPromises()
     expect(mockInitLocaleModules).toHaveBeenCalled()
   })
 
