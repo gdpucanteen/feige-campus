@@ -184,8 +184,21 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         if (!StringUtils.hasText(cmd.orderTitle())) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "订单标题不能为空");
         }
-        if (cmd.orderCost() == null || cmd.orderCost().compareTo(BigDecimal.ZERO) <= 0) {
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "订单费用必须大于0");
+        // P2-9.7: 免费送 —— orderKind="免费送" 时允许 0 元发布，购买直接成交无需支付
+        boolean isFreeGiveaway = "免费送".equals(cmd.orderKind());
+        if (cmd.orderCost() == null || cmd.orderCost().compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "订单费用不能为负数");
+        }
+        if (!isFreeGiveaway && cmd.orderCost().compareTo(BigDecimal.ZERO) == 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "订单费用必须大于0（免费送请选择「免费送」分类）");
+        }
+        if (isFreeGiveaway) {
+            cmd = new SecondhandService.PublishCommand(
+                    cmd.publisherId(), cmd.schoolId(), cmd.orderTitle(), cmd.orderContent(),
+                    cmd.orderStartPlace(), cmd.orderEndPlace(), cmd.orderCode(),
+                    cmd.orderContact(), cmd.orderImg(), cmd.orderRemark(),
+                    BigDecimal.ZERO, "免费送", cmd.conditionLevel(),
+                    cmd.orderDeadline(), cmd.originPrice(), cmd.negotiable());
         }
         // P0(PM-二手): 划线原价可选，填写时必须为正数
         if (cmd.originPrice() != null && cmd.originPrice().compareTo(BigDecimal.ZERO) <= 0) {
@@ -632,6 +645,28 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         // 商品必须在售(orderState=0)才可下单
         if (item.getOrderState() != 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该商品已被预订或已售出");
+        }
+        // P2-9.7: 免费送 0 元直接成交 —— 跳过支付预订，直接完成交易（双方省去支付/确认流程）
+        if (item.getOrderCost() != null && item.getOrderCost().compareTo(BigDecimal.ZERO) == 0
+                && "免费送".equals(item.getOrderKind())) {
+            int freeAffected = baseMapper.update(null,
+                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Secondhand>()
+                            .eq(Secondhand::getId, itemId)
+                            .eq(Secondhand::getOrderState, 0)
+                            .set(Secondhand::getOrderState, 2)
+                            .set(Secondhand::getApplicantId, buyerId)
+                            .set(Secondhand::getEscrowState, 1)
+                            .set(Secondhand::getConfirmTime, LocalDateTime.now())
+                            .set(Secondhand::getUpdateTime, LocalDateTime.now()));
+            if (freeAffected == 0) {
+                // 并发抢领失败
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "免费送已被其他同学领取");
+            }
+            Secondhand updated = getById(itemId);
+            log.info("免费送领取成功: itemId={}, buyerId={}", itemId, buyerId);
+            deleteSecondhandQuietly(itemId);
+            businessMetrics.incrementTradeOrderCreated(false);
+            return updated;
         }
         // CAS 原子更新: orderState 0→1，设置买家与开始时间
         // BUG-5修复: 重下单时同步清空残留的 orderPayNumber，防止旧支付单回调错挂新预订

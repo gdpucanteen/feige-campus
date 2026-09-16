@@ -30,7 +30,9 @@
       <!-- 价格卡：现价 + 划线原价 + 可小刀 + 元信息行 -->
       <view class="detail__price-card">
         <view class="detail__price-row">
-          <text class="detail__price">¥{{ formatPrice(detail.orderCost) }}</text>
+          <!-- P2-9.7: 免费送显示"免费" -->
+          <text v-if="isFreeGiveaway" class="detail__price detail__price--free">🎁 {{ t('免费送') }}</text>
+          <text v-else class="detail__price">¥{{ formatPrice(detail.orderCost) }}</text>
           <text v-if="detail.originalPrice" class="detail__origin-price">¥{{ formatPrice(detail.originalPrice) }}</text>
           <text v-if="isNegotiable" class="detail__tag-nego">{{ t('可小刀') }}</text>
         </view>
@@ -149,12 +151,13 @@
       <!-- 买家视角：我想要（私聊带商品卡片） + 立即购买 -->
       <template v-else>
         <button class="detail__btn detail__btn--want" :disabled="wanting" @tap="handleWant">{{ wanting ? t('处理中...') : t('我想要') }}</button>
+        <button class="detail__btn detail__btn--want" :disabled="wanting" @tap="handleWant">{{ wanting ? t('处理中...') : t('我想要') }}</button>
         <button
           v-if="canBuy"
           class="detail__btn detail__btn--buy"
           :disabled="buying"
           @tap="handleBuy"
-        >{{ buying ? t('处理中...') : t('立即购买') }}</button>
+        >{{ buying ? t('处理中...') : (isFreeGiveaway ? '🎁 ' + t('免费领取') : t('立即购买')) }}</button>
         <text v-else class="detail__sold-out">{{ soldOutText }}</text>
       </template>
     </view>
@@ -409,8 +412,26 @@ const handleFavorite = async () => {
   } catch { Taro.showToast({ title: t('操作失败'), icon: 'none' }) }
 }
 
+/** P2-9.7: 是否免费送商品（orderCost=0 且分类为免费送） */
+const isFreeGiveaway = computed(() =>
+  Number(detail.value?.orderCost) === 0 && detail.value?.orderKind === '免费送')
+
 const handleBuy = async () => {
   if (buying.value || !id.value) return
+  // P2-9.7: 免费送 0 元商品 —— 免支付直接领取
+  if (isFreeGiveaway.value) {
+    buying.value = true
+    try {
+      await secondhandApi.createOrder(id.value)
+      Taro.showToast({ title: t('领取成功，请联系卖家'), icon: 'success', duration: 1500 })
+      setTimeout(() => Taro.navigateTo({ url: '/package_trade/pages/secondhand/my-orders' }), 1200)
+    } catch (e) {
+      Taro.showToast({ title: (e as Error)?.message || t('领取失败'), icon: 'none' })
+    } finally {
+      buying.value = false
+    }
+    return
+  }
   buying.value = true
   try {
     Taro.navigateTo({
@@ -496,6 +517,7 @@ const handleBump = async () => {
 .detail__price-card { background: var(--bg-card); padding: var(--space-md) var(--space-lg); margin-bottom: var(--space-xs); }
 .detail__price-row { display: flex; align-items: baseline; gap: var(--space-sm); }
 .detail__price { font-size: 56rpx; color: var(--price, #FF4400); font-weight: 700; }
+.detail__price--free { color: #059669; font-size: 44rpx; }
 .detail__origin-price { font-size: var(--font-sm); color: var(--price-stroke, #bfbfbf); text-decoration: line-through; }
 .detail__tag-nego {
   font-size: var(--font-xs); padding: 2rpx 12rpx; border-radius: var(--radius-xs);
