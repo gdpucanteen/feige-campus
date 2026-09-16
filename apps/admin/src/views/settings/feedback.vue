@@ -155,7 +155,7 @@ onMounted(loadData)
 
 <style scoped>
 .page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
-.page-header h2 { font-size: 20px; font-weight: 600; }
+.page-header h2 { font-size: 24px; font-weight: 700; letter-spacing: -0.5px; }
 .filters { margin-bottom: 12px; }
 .pagination { margin-top: 16px; justify-content: flex-end; }
 .detail { margin-bottom: 18px; }

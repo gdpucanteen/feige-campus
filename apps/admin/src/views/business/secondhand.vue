@@ -383,7 +383,7 @@ onMounted(loadData)
 
 <style scoped>
 .page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
-.page-header h2 { font-size: 20px; font-weight: 600; }
+.page-header h2 { font-size: 24px; font-weight: 700; letter-spacing: -0.5px; }
 .filter-bar { display: flex; gap: 12px; margin-bottom: 16px; }
 .stat-card { text-align: center; padding: 12px 0; }
 .settlement-card { display: flex; align-items: center; justify-content: space-between; gap: 16px; }

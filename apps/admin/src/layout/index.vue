@@ -296,6 +296,14 @@ onUnmounted(() => {
   border-right: none;
   background: transparent;
   padding: var(--feige-space-2) var(--feige-space-3);
+  --el-menu-bg-color: transparent;
+  --el-menu-hover-bg-color: transparent;
+  --el-menu-collapse-width: 48px;
+}
+
+/* 折叠态弹出子菜单 — 圆角毛玻璃 */
+:global(.el-menu--popup) {
+  border-radius: var(--feige-radius-lg);
 }
 
 :deep(.el-menu-item) {

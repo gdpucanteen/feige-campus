@@ -267,8 +267,9 @@ onMounted(() => {
   gap: 12px;
 }
 .page-header h2 {
-  font-size: 20px;
-  font-weight: 600;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.5px;
 }
 .header-actions {
   display: flex;

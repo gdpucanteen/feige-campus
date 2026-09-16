@@ -227,7 +227,7 @@ onMounted(() => { void loadData() })
 
 <style scoped>
 .page-header { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 16px; }
-.page-header h2 { margin: 0; font-size: 20px; font-weight: 600; }
+.page-header h2 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.5px; }
 .header-actions { display: flex; align-items: center; gap: 12px; }
 .search-input { width: 260px; }
 .pagination-wrap { display: flex; justify-content: flex-end; padding: 16px 0; }

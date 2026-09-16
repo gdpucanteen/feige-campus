@@ -62,6 +62,6 @@ onMounted(loadData)
 
 <style scoped>
 .page-header { margin-bottom: 16px; display: flex; align-items: baseline; gap: 12px; }
-.page-header h2 { font-size: 20px; font-weight: 600; }
+.page-header h2 { font-size: 24px; font-weight: 700; letter-spacing: -0.5px; }
 .page-header__hint { font-size: 12px; color: #999; }
 </style>

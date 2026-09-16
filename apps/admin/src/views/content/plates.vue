@@ -357,4 +357,4 @@ const handleDelete = async (row: TableRecord) => {
 
 onMounted(loadSchools)
 </script>
-<style scoped>.page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; } .page-header h2 { font-size: 20px; font-weight: 600; } .form-item-hint { font-size: 12px; color: #999; line-height: 1.5; margin-top: 4px; }</style>
+<style scoped>.page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; } .page-header h2 { font-size: 24px; font-weight: 700; letter-spacing: -0.5px; } .form-item-hint { font-size: 12px; color: #999; line-height: 1.5; margin-top: 4px; }</style>
