@@ -69,6 +69,9 @@ export const adminApi = {
     request<void>({ url: `/v1/admin/plates/${plateId}/moderators`, method: 'POST', params: { userId } }),
   removePlateModerator: (plateId: string, userId: string) =>
     request<void>({ url: `/v1/admin/plates/${plateId}/moderators`, method: 'DELETE', params: { userId } }),
+  // P2: 自建板块审批（0=通过上线 / 3=驳回）
+  updatePlateState: (plateId: string, state: number) =>
+    request<void>({ url: `/v1/admin/contents/plates/${plateId}/state`, method: 'PUT', params: { state } }),
   // P1-8: 评论管理
   getComments: (params: { page?: number; pageSize?: number; contentId?: string; userId?: string; state?: number; keyword?: string }) =>
     request<PageResult<unknown>>({ url: '/v1/admin/comments', params: params as Record<string, string | number | boolean | undefined> }),

@@ -52,6 +52,17 @@
         width="80"
       />
       <el-table-column
+        prop="plateState"
+        :label="t('状态')"
+        width="90"
+      >
+        <template #default="{ row }">
+          <el-tag :type="plateStateType(row.plateState)" size="small">
+            {{ plateStateText(row.plateState) }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column
         prop="createTime"
         :label="t('创建时间')"
         width="180"
@@ -59,7 +70,7 @@
       <!-- A19修复: 添加编辑/删除操作列 -->
       <el-table-column
         :label="t('操作')"
-        width="220"
+        width="280"
         fixed="right"
       >
         <template #default="{ row }">
@@ -72,6 +83,18 @@
             size="small"
             @click="openModerators(row)"
           >{{ t('版主') }}</el-button>
+          <el-button
+            v-if="Number(row.plateState) === 2"
+            size="small"
+            type="success"
+            @click="handlePlateState(row, 0)"
+          >{{ t('通过') }}</el-button>
+          <el-button
+            v-if="Number(row.plateState) === 2"
+            size="small"
+            type="warning"
+            @click="handlePlateState(row, 3)"
+          >{{ t('驳回') }}</el-button>
           <el-button
             size="small"
             type="danger"
@@ -239,6 +262,23 @@ const modPlate = ref<TableRecord | null>(null)
 const moderators = ref<TableRecord[]>([])
 const modUserIdInput = ref('')
 const modSaving = ref(false)
+
+// P2: 自建板块审批（plateState: 0正常/2待审核/3已驳回）
+const plateStateType = (s?: number) => ((s ?? 0) === 0 ? 'success' : (s ?? 0) === 2 ? 'warning' : 'danger')
+const plateStateText = (s?: number) => ((s ?? 0) === 0 ? t('正常') : (s ?? 0) === 2 ? t('待审核') : t('已驳回'))
+
+const handlePlateState = async (row: TableRecord, state: number) => {
+  try {
+    if (state === 3) {
+      await ElMessageBox.confirm(t('驳回后该板块将不可见，确定驳回吗？'), t('驳回板块'), { type: 'warning' })
+    }
+    await adminApi.updatePlateState(String(row.plateId), state)
+    ElMessage.success(state === 0 ? t('已通过，板块上线') : t('已驳回'))
+    loadData()
+  } catch (e) {
+    if (e !== 'cancel') ElMessage.error((e as Error)?.message || t('操作失败'))
+  }
+}
 
 const openModerators = async (row: TableRecord) => {
   modPlate.value = row

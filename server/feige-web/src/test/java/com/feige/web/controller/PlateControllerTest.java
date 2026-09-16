@@ -75,7 +75,7 @@ class PlateControllerTest {
     }
 
     @Test
-    @DisplayName("创建板块-正常应成功")
+    @DisplayName("创建板块-普通用户应进入待审核")
     void testCreatePlate_success() {
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getAttribute("userId")).thenReturn("user001");
@@ -83,9 +83,42 @@ class PlateControllerTest {
         Plate plate = new Plate();
         plate.setPlateId("plate001");
         when(plateService.createPlate(any(Plate.class))).thenReturn(plate);
+        // P2: 测试上下文无 ROLE_ADMIN → 走普通用户待审核分支
+        setNullAuthoritiesContext();
+        CommonResult<Plate> result = controller.createPlate(new Plate(), request);
+        assertEquals(200, result.getCode());
+        assertEquals("板块创建成功，审核通过后上线", result.getMessage());
+        // P2: 普通用户创建强制待审核(2)，客户端不可伪造
+        org.mockito.ArgumentCaptor<Plate> captor = org.mockito.ArgumentCaptor.forClass(Plate.class);
+        org.mockito.Mockito.verify(plateService).createPlate(captor.capture());
+        assertEquals(2, captor.getValue().getPlateState());
+        clearContext();
+    }
+
+    @Test
+    @DisplayName("创建板块-管理员直接上线")
+    void testCreatePlate_adminGoesLive() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getAttribute("userId")).thenReturn("admin001");
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        Plate plate = new Plate();
+        plate.setPlateId("plate002");
+        when(plateService.createPlate(any(Plate.class))).thenReturn(plate);
+        // P2: 管理员上下文 → 直接上线(0)
+        SecurityContext ctx = SecurityContextHolder.createEmptyContext();
+        Authentication auth = mock(Authentication.class);
+        org.mockito.Mockito.doReturn(java.util.Collections.singletonList(
+                (org.springframework.security.core.GrantedAuthority) () -> "ROLE_ADMIN"))
+                .when(auth).getAuthorities();
+        ctx.setAuthentication(auth);
+        SecurityContextHolder.setContext(ctx);
         CommonResult<Plate> result = controller.createPlate(new Plate(), request);
         assertEquals(200, result.getCode());
         assertEquals("板块创建成功", result.getMessage());
+        org.mockito.ArgumentCaptor<Plate> captor = org.mockito.ArgumentCaptor.forClass(Plate.class);
+        org.mockito.Mockito.verify(plateService).createPlate(captor.capture());
+        assertEquals(0, captor.getValue().getPlateState());
+        clearContext();
     }
 
     @Test

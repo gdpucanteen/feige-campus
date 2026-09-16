@@ -42,8 +42,22 @@ public class PlateController {
             Integer currentSchoolId = RequestAttributes.schoolIdInt(schoolIdObj);
             if (currentSchoolId != null) plate.setSchoolId(currentSchoolId);
         }
+        // P2: 自建板块审核流 — 管理员创建直接上线(0)，普通用户创建进入待审核(2)
+        // 服务端强制覆盖，客户端不可伪造；save 前设置避免二次 update
+        boolean isAdmin = isRequestAdmin();
+        plate.setPlateState(isAdmin ? 0 : 2);
         Plate result = plateService.createPlate(plate);
+        if (!isAdmin) {
+            return CommonResult.ok(result, "板块创建成功，审核通过后上线");
+        }
         return CommonResult.ok(result, "板块创建成功");
+    }
+
+    /** P2: 判断当前请求者是否管理员 */
+    private boolean isRequestAdmin() {
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.getAuthorities() != null
+                && auth.getAuthorities().stream().anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"));
     }
 
     @Operation(summary = "获取板块列表")
@@ -95,6 +109,12 @@ public class PlateController {
         // 收尾修复(r02 BUG-33): 回填当前用户 joined 字段
         String userId = (String) request.getAttribute("userId");
         plate.setJoined(userId != null && plateService.isJoin(plateId, userId));
+        // P2: 自建板块审核流 — 待审核(2)/已驳回(3)板块仅创建者与管理员可见
+        if (plate.getPlateState() != 0
+                && (userId == null || !userId.equals(plate.getUserId())) && !isRequestAdmin()) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.NOT_FOUND, "板块不存在");
+        }
         return CommonResult.ok(plate);
     }
 

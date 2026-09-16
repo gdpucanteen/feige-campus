@@ -14,10 +14,15 @@ import com.feige.service.domain.content.service.PlateService;
 import com.feige.common.utils.IdUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import net.javacrumbs.shedlock.spring.annotation.SchedulerLock;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.Cache;
+import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -46,6 +51,14 @@ public class PlateServiceImpl extends ServiceImpl<PlateMapper, Plate> implements
     private final StringRedisTemplate redisTemplate;
     private final UserPlateMapper userPlateMapper;
 
+    /**
+     * DIMC-07修复: plateList Spring Cache 管理器（feige-web CacheConfig 提供，RedisCacheManager）。
+     * 计数对账任务绕过了 @CacheEvict 注解链路，需在计数变更后手动清空 plateList 缓存。
+     * 单测环境无 Spring 上下文时为 null（对账方法内判空跳过缓存清理）。
+     */
+    @Autowired(required = false)
+    private CacheManager cacheManager;
+
     @Override
     @CacheEvict(value = "plateList", allEntries = true)
     public Plate createPlate(Plate plate) {
@@ -58,7 +71,11 @@ public class PlateServiceImpl extends ServiceImpl<PlateMapper, Plate> implements
         }
 
         plate.setPlateId(IdUtils.generateOrderedId());
-        plate.setPlateState(0);
+        // P2: plateState 由调用方（Controller 审核流）决定——admin 创建 0 直接上线、
+        // 普通用户创建 2 待审核；此处仅在非法负值时兜底为正常
+        if (plate.getPlateState() < 0) {
+            plate.setPlateState(0);
+        }
         plate.setContentNum(0);
         plate.setUserNum(0);
         plate.setUpNum(0);
@@ -82,7 +99,11 @@ public class PlateServiceImpl extends ServiceImpl<PlateMapper, Plate> implements
             wrapper.eq(Plate::getCateId, cateId);
         }
         // Bug#70修复: 排序方向应为降序(desc)，热门板块排在前面
-        wrapper.orderByDesc(Plate::getUpNum);
+        // DIMC-07修复: upNum 经周期对账任务回填后恢复真实点赞口径；
+        // 追加 contentNum/createTime 降序作为确定性 tiebreaker，避免恒 0 值并列时退化为插入序
+        wrapper.orderByDesc(Plate::getUpNum)
+               .orderByDesc(Plate::getContentNum)
+               .orderByDesc(Plate::getCreateTime);
         return list(wrapper);
     }
 
@@ -298,5 +319,76 @@ public class PlateServiceImpl extends ServiceImpl<PlateMapper, Plate> implements
         }
         wrapper.orderByDesc(Plate::getCreateTime);
         return page(new Page<>(pageNum, pageSize), wrapper);
+    }
+
+    // ==================== DIMC-07: 板块计数对账 ====================
+
+    /**
+     * DIMC-07修复(dim-consistency A-7): bbs_plate.upNum/downNum/contentNum 三列自创建后
+     * 全仓无更新点恒为 0（"死计数"），板块热门排序 orderByDesc(upNum) 退化为插入序；
+     * userNum 虽有 toggleJoin 增量维护，但缓存丢失等场景仍可能与事实源漂移。
+     * <p>
+     * 本方法按事实源一次性对账回填（审计建议方案：周期任务按 bbs_content 聚合回填）：
+     * <ul>
+     *   <li>contentNum = bbs_content 中该板块未下架(contentState<>3)且未删除(deleted=0)的帖子数</li>
+     *   <li>upNum / downNum = 该板块全部有效帖子的点赞/点踩合计（帖子点赞为既有的 CAS+GREATEST
+     *       增量维护口径，此处聚合即事实源）</li>
+     *   <li>userNum = bbs_userplate 中该板块关注关系行数（DB 为关注事实源，r02 BUG-16 口径）</li>
+     * </ul>
+     * 单条原子 UPDATE + 关联子查询，天然幂等；bbs_plate 为小表，逐行相关子查询成本可控。
+     * 帖子发布/删除路径位于 content 域（发帖 +1/删帖 -1 的实时增量接线由该域负责），
+     * 本对账任务保证任意漂移（含历史存量）最终收敛。
+     *
+     * @return 实际发生变化的板块行数（MySQL 无变化行不计入 affected rows）
+     */
+    @Override
+    public int reconcileCountersFromFactSource() {
+        int changed = baseMapper.update(null,
+                new LambdaUpdateWrapper<Plate>()
+                        .setSql("contentNum = (SELECT COUNT(*) FROM bbs_content c " +
+                                "WHERE c.plateId = bbs_plate.plateId AND c.contentState <> 3 AND c.deleted = 0)")
+                        .setSql("upNum = (SELECT COALESCE(SUM(c.upNum), 0) FROM bbs_content c " +
+                                "WHERE c.plateId = bbs_plate.plateId AND c.contentState <> 3 AND c.deleted = 0)")
+                        .setSql("downNum = (SELECT COALESCE(SUM(c.downNum), 0) FROM bbs_content c " +
+                                "WHERE c.plateId = bbs_plate.plateId AND c.contentState <> 3 AND c.deleted = 0)")
+                        .setSql("userNum = (SELECT COUNT(*) FROM bbs_userplate up " +
+                                "WHERE up.plate_id = bbs_plate.plateId)"));
+        if (changed > 0) {
+            // 计数变更后清空 plateList 列表缓存（对账绕过 @CacheEvict 注解链路，手动清理）
+            evictPlateListCache();
+        }
+        return changed;
+    }
+
+    /**
+     * DIMC-07修复: 板块计数周期对账任务（每 30 分钟，ShedLock 多实例互斥）。
+     * 幂等可重入；失败仅记日志，不影响下次调度。
+     */
+    @Scheduled(fixedDelay = 1_800_000, initialDelay = 300_000)
+    @SchedulerLock(name = "reconcilePlateCounters", lockAtMostFor = "PT30M", lockAtLeastFor = "PT2M")
+    public void reconcilePlateCountersScheduled() {
+        try {
+            int changed = reconcileCountersFromFactSource();
+            if (changed > 0) {
+                log.info("板块计数对账任务: 共回填 {} 个板块的 contentNum/upNum/downNum/userNum", changed);
+            }
+        } catch (Exception e) {
+            log.error("板块计数对账任务执行失败", e);
+        }
+    }
+
+    /** 清空 plateList Spring Cache（RedisCacheManager），失败仅记日志不阻断对账 */
+    private void evictPlateListCache() {
+        try {
+            if (cacheManager == null) {
+                return;
+            }
+            Cache cache = cacheManager.getCache("plateList");
+            if (cache != null) {
+                cache.clear();
+            }
+        } catch (Exception e) {
+            log.warn("清空plateList缓存失败(等待1小时TTL自然过期): {}", e.getMessage());
+        }
     }
 }

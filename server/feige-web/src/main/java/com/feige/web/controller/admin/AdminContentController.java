@@ -25,6 +25,9 @@ import org.springframework.web.bind.annotation.*;
 public class AdminContentController {
 
     private final ContentService contentService;
+    // P2: 板块审批 — 可缺省依赖（单元测试无需注入）
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.domain.content.service.PlateService plateService;
 
     @Operation(summary = "帖子列表(管理)")
     @GetMapping
@@ -99,6 +102,28 @@ public class AdminContentController {
         // P2: 管理端删除 — 类级 ADMIN 鉴权已满足 deleteContentByModerator 的信任前提
         String operatorId = (String) request.getAttribute("userId");
         contentService.deleteContentByModerator(contentId, operatorId);
+        return CommonResult.ok();
+    }
+
+    @Operation(summary = "板块审批(通过/驳回自建板块)")
+    @PutMapping("/plates/{plateId}/state")
+    @com.feige.web.security.RateLimit(key = "user", limit = 20, window = 60, name = "admin-plate-state")
+    public CommonResult<Void> updatePlateState(
+            @PathVariable String plateId,
+            @RequestParam int state) {
+        // P2: 自建板块审核流 — state 仅允许 0(通过上线)/3(驳回)；用户端列表仅展示 0
+        if (state != 0 && state != 3) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.VALIDATION_ERROR, "非法的板块审批状态");
+        }
+        if (plateService == null) {
+            throw new com.feige.common.exception.BusinessException(
+                    com.feige.common.result.ErrorCode.SYSTEM_ERROR, "板块服务不可用");
+        }
+        plateService.update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<com.feige.service.domain.content.entity.Plate>()
+                .eq(com.feige.service.domain.content.entity.Plate::getPlateId, plateId)
+                .set(com.feige.service.domain.content.entity.Plate::getPlateState, state)
+                .set(com.feige.service.domain.content.entity.Plate::getUpdateTime, java.time.LocalDateTime.now()));
         return CommonResult.ok();
     }
 
