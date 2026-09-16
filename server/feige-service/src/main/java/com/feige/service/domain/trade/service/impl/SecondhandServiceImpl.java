@@ -73,6 +73,10 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.feige.service.domain.trade.mapper.SecondhandFavoriteMapper secondhandFavoriteMapper;
 
+    // P2: 跑腿闪送真接入 — errand 域服务，可缺省依赖（不可用时降级 Redis 占位）
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.domain.errand.service.ErrandOrderService errandOrderService;
+
     // P2-9.3: 发货超时扣卖家信用分 — 可缺省依赖
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.feige.service.domain.user.service.UserCreditService userCreditService;
@@ -2220,8 +2224,45 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         if (!userId.equals(item.getApplicantId())) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "只有买家可以创建配送订单");
         }
-        // P3 Pilot: 记录配送需求到 Redis，等待骑手接单
-        // 实际实现应调用 errand 域的 TaskOrderService 创建跑腿订单
+
+        // P2: 跑腿闪送真接入 —— errand 域可用时创建真实 PENDING 跑腿单（买家经 errand 支付链路付跑腿费，
+        // 支付后进接单大厅由骑手抢单配送）。errand 不可用时降级为 Redis 占位（原 P3 Pilot 行为）。
+        if (errandOrderService != null) {
+            com.feige.service.domain.errand.entity.ErrandOrder errand =
+                    new com.feige.service.domain.errand.entity.ErrandOrder();
+            errand.setPublisherId(userId);
+            errand.setSchoolId(item.getSchoolId());
+            String shortTitle = item.getOrderTitle() != null && item.getOrderTitle().length() > 20
+                    ? item.getOrderTitle().substring(0, 20) : item.getOrderTitle();
+            errand.setOrderTitle("二手闪送：" + shortTitle);
+            errand.setOrderContent("取件：联系卖家（二手单 " + orderId + "）；送达：" + deliveryAddress);
+            errand.setOrderStartPlace("卖家处");
+            errand.setOrderEndPlace(deliveryAddress);
+            errand.setOrderKind("帮我送");
+            errand.setOrderCost(deliveryFee);
+            com.feige.service.domain.errand.entity.ErrandOrder created =
+                    errandOrderService.publishErrand(errand);
+
+            java.util.Map<String, Object> errandInfo = new java.util.HashMap<>();
+            errandInfo.put("orderId", orderId);
+            errandInfo.put("buyerId", userId);
+            errandInfo.put("sellerId", item.getPublisherId());
+            errandInfo.put("deliveryAddress", deliveryAddress);
+            errandInfo.put("deliveryFee", deliveryFee);
+            errandInfo.put("status", "errand_pending");
+            errandInfo.put("errandId", created.getId());
+            try {
+                // 映射缓存 7 天（覆盖支付+接单+配送全周期）
+                redisTemplate.opsForValue().set("feige:secondhand:delivery:" + orderId,
+                        created.getId(), java.time.Duration.ofDays(7));
+            } catch (Exception e) {
+                log.warn("闪送单映射缓存失败: orderId={}, errandId={}", orderId, created.getId());
+            }
+            log.info("二手闪送跑腿单创建成功: itemId={}, errandId={}, fee={}", orderId, created.getId(), deliveryFee);
+            return errandInfo;
+        }
+
+        // 降级: Redis 占位（errand 域不可用时的兼容路径）
         String deliveryKey = "feige:secondhand:delivery:" + orderId;
         java.util.Map<String, Object> deliveryInfo = new java.util.HashMap<>();
         deliveryInfo.put("orderId", orderId);
