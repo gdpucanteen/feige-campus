@@ -1,0 +1,44 @@
+{
+  "schemaVersion": "mimosa-finding-history/v1",
+  "runId": "20260909T214137305Z-30448-3e942a1c5a3e",
+  "runStatus": "inconclusive",
+  "errors": [
+    "candidate-select:server/feige-service/src/main/java/com/feige/service/domain/social/entity/Party.java: candidate_limit_exceeded: 26 changed reviewable file(s) were not scanned because the limit is 20",
+    "baseline-read:server/feige-web/src/main/java/com/feige/web/dto/ErrandRateDTO.java: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:server/feige-service/src/test/java/com/feige/service/ErrandHallSortTest.java: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:server/feige-service/src/test/java/com/feige/service/PartyApplicantVoTest.java: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:server/feige-service/src/test/java/com/feige/service/PartyRefundGuardAndAutoRefundTest.java: baseline_snapshot_unreadable: file is missing from task baseline"
+  ],
+  "target": ".",
+  "revision": "a6a8da1cb74e286231477c97be897b5205927e94",
+  "diffHash": "b4c0201ea07df70a879671a0a528a4a7bd88b1c751004abfc80722395bed70ff",
+  "rulesVersion": "unavailable",
+  "recordedAt": "2026-09-09T21:41:37.305Z",
+  "timing": {
+    "startedAt": "2026-09-09T21:41:35.076Z",
+    "completedAt": "2026-09-09T21:41:37.305Z",
+    "durationMs": 2229
+  },
+  "tokens": {
+    "input": 0,
+    "output": 0,
+    "total": 0,
+    "modelCalls": 0,
+    "measurement": "known-zero"
+  },
+  "findings": {
+    "total": 0,
+    "bySeverity": {},
+    "byStatus": {}
+  },
+  "coverage": {
+    "status": "partial",
+    "reasonCounts": {
+      "candidate_limit_exceeded": 1,
+      "baseline_snapshot_unreadable": 4,
+      "project_check_failed": 5
+    }
+  },
+  "evidenceBoundary": "static_only",
+  "immutableReport": ".mimosa/reports/task-review-sess_c35c2338-fe45-4024-b65b-bf94fa37dbea-20260909T214137305Z-30448-3e942a1c5a3e.json"
+}

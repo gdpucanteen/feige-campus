@@ -1,0 +1,234 @@
+/**
+ * T5.6: IM 实时通道 WebSocket 封装
+ *
+ * 功能:
+ *  - 基于 Taro.connectSocket 的跨端 WebSocket 客户端
+ *  - 握手阶段携带 JWT token 鉴权
+ *  - 30s 心跳保活（ping/pong）
+ *  - 断线重连指数退避（1s, 2s, 4s, 8s...，上限 30s）
+ *  - 重连后通知调用方拉取离线消息
+ *
+ * 契约参考: docs/superpowers/specs/contracts.md §3 SSE/WebSocket 事件契约
+ *  事件类型: chat_message（新聊天消息推送）
+ */
+
+import { ref, onUnmounted } from 'vue'
+import Taro from '@tarojs/taro'
+import { BASE_URL } from '@/services/api/core'
+import { useAuthStore } from '@/stores/auth'
+
+/** WebSocket 消息事件类型 */
+export type WsEventType = 'chat_message' | 'remind' | 'system_notice' | 'pong'
+
+/** WebSocket 收到的消息结构 */
+export interface WsMessage {
+  type: WsEventType
+  data: Record<string, unknown>
+}
+
+/** 连接状态 */
+export type WsConnectionState = 'disconnected' | 'connecting' | 'connected'
+
+/** 心跳间隔（毫秒） */
+const HEARTBEAT_INTERVAL = 30_000
+/** 最大重连延迟（毫秒） */
+const MAX_RECONNECT_DELAY = 30_000
+/** 初始重连延迟（毫秒） */
+const INITIAL_RECONNECT_DELAY = 1_000
+
+/**
+ * 将 HTTP base URL 转为 WebSocket URL
+ * http:// → ws://, https:// → wss://
+ */
+function httpToWsUrl(httpUrl: string, path: string): string {
+  let wsUrl = httpUrl
+  if (wsUrl.startsWith('https://')) {
+    wsUrl = 'wss://' + wsUrl.slice(8)
+  } else if (wsUrl.startsWith('http://')) {
+    wsUrl = 'ws://' + wsUrl.slice(7)
+  }
+  // 移除末尾斜杠
+  wsUrl = wsUrl.replace(/\/$/, '')
+  return `${wsUrl}${path}`
+}
+
+/**
+ * IM 实时通道 composable
+ *
+ * @param onMessage 收到消息的回调
+ * @param onReconnect 重连成功后的回调（用于拉取离线消息）
+ */
+export function useChatWebSocket(
+  onMessage: (msg: WsMessage) => void,
+  onReconnect?: () => void,
+) {
+  const authStore = useAuthStore()
+  const connectionState = ref<WsConnectionState>('disconnected')
+
+  let socketTask: Taro.SocketTask | null = null
+  let heartbeatTimer: ReturnType<typeof setInterval> | null = null
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  let reconnectAttempts = 0
+  let manualClose = false
+  let hasConnectedOnce = false
+
+  /** 发送心跳 */
+  const sendHeartbeat = () => {
+    if (socketTask && connectionState.value === 'connected') {
+      try {
+        socketTask.send({ data: JSON.stringify({ type: 'ping' }) })
+      } catch {
+        // 心跳发送失败，连接可能已断开
+        handleDisconnect()
+      }
+    }
+  }
+
+  /** 启动心跳定时器 */
+  const startHeartbeat = () => {
+    stopHeartbeat()
+    heartbeatTimer = setInterval(sendHeartbeat, HEARTBEAT_INTERVAL)
+  }
+
+  /** 停止心跳 */
+  const stopHeartbeat = () => {
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer)
+      heartbeatTimer = null
+    }
+  }
+
+  /** 处理断开连接 */
+  const handleDisconnect = () => {
+    stopHeartbeat()
+    connectionState.value = 'disconnected'
+
+    if (manualClose) return
+
+    // F9修复: 指数退避 + 随机抖动，防止大规模断线时雪崩重连
+    const baseDelay = Math.min(
+      INITIAL_RECONNECT_DELAY * Math.pow(2, reconnectAttempts),
+      MAX_RECONNECT_DELAY,
+    )
+    // 添加 ±30% 随机抖动，打散同步重连
+    const jitter = baseDelay * (0.7 + Math.random() * 0.6)
+    reconnectAttempts++
+
+    if (reconnectTimer) clearTimeout(reconnectTimer)
+    reconnectTimer = setTimeout(() => {
+      connect()
+    }, jitter)
+  }
+
+  /** 连接 WebSocket */
+  const connect = async () => {
+    if (connectionState.value === 'connected' || connectionState.value === 'connecting') {
+      return
+    }
+
+    const token = authStore.accessToken
+    if (!token) {
+      console.warn('[WS] 无 token，跳过连接')
+      return
+    }
+
+    const wsUrl = httpToWsUrl(BASE_URL, '/ws/chat')
+    connectionState.value = 'connecting'
+
+    try {
+      socketTask = await Taro.connectSocket({
+        url: wsUrl,
+        header: {
+          Authorization: `Bearer ${token}`,
+        },
+        success: () => {
+          // 连接创建成功，等待 onOpen
+        },
+        fail: () => {
+          handleDisconnect()
+        },
+      })
+
+      if (socketTask) {
+        socketTask.onOpen(() => {
+          connectionState.value = 'connected'
+          reconnectAttempts = 0
+          manualClose = false
+          startHeartbeat()
+
+          // 如果是重连（之前已连过一次），通知拉取离线消息
+          if (hasConnectedOnce && onReconnect) {
+            onReconnect()
+          }
+          hasConnectedOnce = true
+        })
+
+        socketTask.onMessage((res) => {
+          try {
+            const msg = JSON.parse(res.data as string) as WsMessage
+            if (msg.type === 'pong') {
+              // 心跳回应，不做处理
+              return
+            }
+            onMessage(msg)
+          } catch {
+            // 非 JSON 消息，忽略
+          }
+        })
+
+        socketTask.onClose(() => {
+          handleDisconnect()
+        })
+
+        socketTask.onError(() => {
+          handleDisconnect()
+        })
+      }
+    } catch {
+      handleDisconnect()
+    }
+  }
+
+  /** 主动关闭连接 */
+  const disconnect = () => {
+    manualClose = true
+    stopHeartbeat()
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
+    if (socketTask) {
+      try {
+        socketTask.close({})
+      } catch {
+        // 忽略关闭错误
+      }
+      socketTask = null
+    }
+    connectionState.value = 'disconnected'
+  }
+
+  /** 主动发送消息 */
+  const send = (data: Record<string, unknown>): boolean => {
+    if (!socketTask || connectionState.value !== 'connected') {
+      return false
+    }
+    try {
+      socketTask.send({ data: JSON.stringify(data) })
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  onUnmounted(() => {
+    disconnect()
+  })
+
+  return {
+    connectionState,
+    connect,
+    disconnect,
+    send,
+  }
+}

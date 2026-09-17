@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "mimosa-hook-status/v1",
+  "recordedAt": "2026-09-17T19:50:04.391Z",
+  "sessionId": "sess_cba7316f-ec4c-433b-9600-c7dd302622fc",
+  "event": "PostToolUse",
+  "toolName": "Edit",
+  "file": "C:\\Users\\Admin\\Desktop\\feige-campus\\apps\\admin\\src\\views\\page-builder\\registry\\business-components.ts",
+  "outcome": "inconclusive",
+  "coverage": "partial",
+  "findingCount": 0,
+  "durationMs": 5,
+  "hostState": "hook_complete",
+  "reportHint": ".mimosa/reports/"
+}

@@ -33,12 +33,16 @@ class ChatServiceUnitTest extends MybatisPlusTestBase {
     @Mock
     private ChatMapper chatMapper;
 
+    @Mock
+    private org.springframework.data.redis.core.RedisTemplate<String, Object> redisTemplate;
+
     private ChatServiceImpl chatService;
 
     @BeforeEach
     void setUp() {
         org.mockito.Mockito.reset(chatMapper);
-        chatService = new ChatServiceImpl();
+        // 审计P0-4②: sendMessage 落库后经 RedisTemplate 发布实时推送，测试中注入 mock 使其静默
+        chatService = new ChatServiceImpl(redisTemplate);
         ReflectionTestUtils.setField(chatService, "baseMapper", chatMapper);
     }
 

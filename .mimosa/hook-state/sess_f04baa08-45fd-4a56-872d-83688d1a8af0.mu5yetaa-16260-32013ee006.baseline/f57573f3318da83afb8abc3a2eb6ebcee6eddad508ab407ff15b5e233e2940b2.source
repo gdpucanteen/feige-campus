@@ -1,0 +1,281 @@
+package com.feige.service.domain.rating.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.feige.common.exception.BusinessException;
+import com.feige.common.result.ErrorCode;
+import com.feige.common.utils.IdUtils;
+import com.feige.service.domain.rating.entity.RatingCategory;
+import com.feige.service.domain.rating.entity.RatingLike;
+import com.feige.service.domain.rating.entity.RatingObject;
+import com.feige.service.domain.social.entity.UserRating;
+import com.feige.service.domain.rating.mapper.RatingCategoryMapper;
+import com.feige.service.domain.rating.mapper.RatingLikeMapper;
+import com.feige.service.domain.rating.mapper.RatingObjectMapper;
+import com.feige.service.domain.social.service.UserRatingService;
+import com.feige.service.domain.rating.service.RatingService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 评分系统Service实现
+ * 重构: 从 RatingController 迁入全部业务逻辑，Controller 仅做路由
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class RatingServiceImpl extends ServiceImpl<RatingCategoryMapper, RatingCategory> implements RatingService {
+
+    private final RatingObjectMapper ratingObjectMapper;
+    private final UserRatingService userRatingService;
+    private final RatingLikeMapper ratingLikeMapper;
+
+    // ========== 分类管理 ==========
+
+    @Override
+    public List<RatingCategory> getCategoryList(Integer schoolId) {
+        return list(new LambdaQueryWrapper<RatingCategory>()
+                .eq(RatingCategory::getSchoolId, schoolId)
+                .eq(RatingCategory::getStatus, 1)
+                .orderByAsc(RatingCategory::getSortOrder));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public RatingCategory createCategory(RatingCategory category, String userId) {
+        if (category.getSchoolId() == null || !StringUtils.hasText(category.getCategoryName())) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "学校ID和分类名称不能为空");
+        }
+        category.setCreatorId(userId);
+        category.setStatus(1);
+        category.setCreateTime(LocalDateTime.now());
+        category.setUpdateTime(LocalDateTime.now());
+        save(category);
+        return category;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteCategory(Long categoryId, String userId, boolean isAdmin) {
+        RatingCategory cat = getById(categoryId);
+        if (cat == null) throw new BusinessException(ErrorCode.NOT_FOUND, "分类不存在");
+        // 修复: 仅创建者或管理员可删除
+        if (!isAdmin && (cat.getCreatorId() == null || !cat.getCreatorId().equals(userId))) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无权删除此分类");
+        }
+        // 修复: 使用原子UPDATE只更新目标字段
+        update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<RatingCategory>()
+                .eq(RatingCategory::getId, categoryId)
+                .set(RatingCategory::getStatus, 0)
+                .set(RatingCategory::getUpdateTime, LocalDateTime.now()));
+    }
+
+    // ========== 评分对象管理 ==========
+
+    @Override
+    public List<RatingObject> getObjectList(Integer schoolId, Long categoryId, String keyword) {
+        LambdaQueryWrapper<RatingObject> wrapper = new LambdaQueryWrapper<RatingObject>()
+                .eq(RatingObject::getSchoolId, schoolId)
+                .eq(RatingObject::getStatus, 1);
+        if (categoryId != null) wrapper.eq(RatingObject::getCategoryId, categoryId);
+        if (StringUtils.hasText(keyword)) wrapper.like(RatingObject::getObjectName, keyword);
+        wrapper.orderByDesc(RatingObject::getRatingCount);
+        return ratingObjectMapper.selectList(wrapper);
+    }
+
+    @Override
+    // BUG-P2-18修复: 移除 @Transactional，浏览量自增改为独立SQL，避免长事务
+    public RatingObject getObjectDetail(Long objectId) {
+        RatingObject obj = ratingObjectMapper.selectById(objectId);
+        if (obj == null) throw new BusinessException(ErrorCode.NOT_FOUND, "对象不存在");
+        // 修复Bug#47: 使用原子SQL更新浏览量，防止并发Lost Update
+        // BUG-P2-18修复: 浏览量自增直接执行SQL（auto-commit），不开启事务避免长事务
+        // 原实现 getObjectDetail 带 @Transactional 导致 SELECT+UPDATE 在同一事务中，延长事务时间
+        // 现改为: SELECT 不在事务中，UPDATE 单条SQL auto-commit
+        ratingObjectMapper.update(null,
+                new LambdaUpdateWrapper<RatingObject>()
+                        .eq(RatingObject::getId, objectId)
+                        .setSql("view_count = view_count + 1"));
+        obj.setViewCount(obj.getViewCount() != null ? obj.getViewCount() + 1 : 1);
+        return obj;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public RatingObject createObject(RatingObject obj, String userId) {
+        obj.setCreatorId(userId);
+        obj.setStatus(1);
+        obj.setAverageScore(0.0);
+        obj.setRatingCount(0);
+        obj.setViewCount(0);
+        obj.setCreateTime(LocalDateTime.now());
+        obj.setUpdateTime(LocalDateTime.now());
+        ratingObjectMapper.insert(obj);
+        return obj;
+    }
+
+    // ========== 用户评分 ==========
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public UserRating rate(UserRating rating, String userId) {
+        if (rating.getObjectId() == null || rating.getScore() == null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "对象ID和分数不能为空");
+        }
+        if (rating.getScore() < 0 || rating.getScore() > 10) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "分数范围0-10");
+        }
+
+        // 幂等校验（通过 social 上下文服务调用，避免跨上下文访问 Mapper）
+        UserRating exist = userRatingService.getByObjectAndUser(rating.getObjectId(), userId);
+        if (exist != null) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已评分过，不能重复评分");
+        }
+        
+        rating.setUserId(userId);
+        rating.setStatus(1);
+        rating.setLikeCount(0);
+        rating.setCreateTime(LocalDateTime.now());
+        rating.setUpdateTime(LocalDateTime.now());
+        try {
+            userRatingService.save(rating);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // 修复Bug#48: 并发评分时唯一约束兜底
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已评分过，不能重复评分");
+        }
+        
+        // P9修复: 使用SQL聚合查询替代内存计算，避免加载全量评分到内存
+        Map<String, Object> agg = userRatingService.getScoreAggregate(rating.getObjectId());
+        long ratingCount = agg != null && agg.get("cnt") != null ? ((Number) agg.get("cnt")).longValue() : 0;
+        double avgScore = agg != null && agg.get("avg_score") != null ? ((Number) agg.get("avg_score")).doubleValue() : 0.0;
+
+        ratingObjectMapper.update(null,
+                new LambdaUpdateWrapper<RatingObject>()
+                        .eq(RatingObject::getId, rating.getObjectId())
+                        .set(RatingObject::getAverageScore, avgScore)
+                        .set(RatingObject::getRatingCount, (int) ratingCount)
+                        .set(RatingObject::getUpdateTime, LocalDateTime.now()));
+
+        log.info("用户评分: objectId={}, userId={}, score={}", rating.getObjectId(), userId, rating.getScore());
+        return rating;
+    }
+
+    @Override
+    public List<UserRating> getRatingList(Long objectId) {
+        return userRatingService.listByObject(objectId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void likeRating(Long ratingId, String userId) {
+        UserRating rating = userRatingService.getById(ratingId);
+        if (rating == null) throw new BusinessException(ErrorCode.NOT_FOUND, "评分不存在");
+
+        // Bug修复: 检查是否已存在任何记录(赞或踩)
+        RatingLike existing = ratingLikeMapper.selectOne(
+                new LambdaQueryWrapper<RatingLike>()
+                        .eq(RatingLike::getRatingId, ratingId)
+                        .eq(RatingLike::getUserId, userId));
+        if (existing != null) {
+            if (existing.getIsDislike() != null && existing.getIsDislike() == 1) {
+                // 已点踩→切换为点赞
+                existing.setIsDislike(0);
+                existing.setUpdateTime(LocalDateTime.now());
+                ratingLikeMapper.updateById(existing);
+                // 点踩不修改like_count，切换为点赞时才递增
+                userRatingService.incrementLikeCount(ratingId);
+            } else {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已点赞过");
+            }
+            return;
+        }
+
+        // 记录点赞关系 — 修复并发竞态: 捕获唯一约束冲突
+        RatingLike like = new RatingLike();
+        like.setId(IdUtils.generateId());
+        like.setRatingId(ratingId);
+        like.setUserId(userId);
+        like.setIsDislike(0);
+        like.setCreateTime(LocalDateTime.now());
+        like.setUpdateTime(LocalDateTime.now());
+        try {
+            ratingLikeMapper.insert(like);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已点赞过");
+        }
+
+        // 原子自增点赞数
+        userRatingService.incrementLikeCount(ratingId);
+    }
+
+    /**
+     * 课程评价专属特性: 点踩(取消点赞)
+     * 修复: 旧系统支持 up_num/down_num，新系统仅有点赞。增加点踩功能。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void dislikeRating(Long ratingId, String userId) {
+        UserRating rating = userRatingService.getById(ratingId);
+        if (rating == null) throw new BusinessException(ErrorCode.NOT_FOUND, "评分不存在");
+
+        // Bug修复: 检查是否已存在任何记录(赞或踩)
+        RatingLike existing = ratingLikeMapper.selectOne(
+                new LambdaQueryWrapper<RatingLike>()
+                        .eq(RatingLike::getRatingId, ratingId)
+                        .eq(RatingLike::getUserId, userId));
+        if (existing != null) {
+            if (existing.getIsDislike() != null && existing.getIsDislike() == 1) {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已点踩过");
+            } else {
+                // 已点赞→切换为点踩
+                existing.setIsDislike(1);
+                existing.setUpdateTime(LocalDateTime.now());
+                ratingLikeMapper.updateById(existing);
+                // 点赞切换为点踩时递减like_count
+                userRatingService.decrementLikeCount(ratingId);
+            }
+            return;
+        }
+
+        // 记录点踩关系 — 修复并发竞态: 捕获唯一约束冲突
+        RatingLike dislike = new RatingLike();
+        dislike.setId(IdUtils.generateId());
+        dislike.setRatingId(ratingId);
+        dislike.setUserId(userId);
+        dislike.setIsDislike(1);
+        dislike.setCreateTime(LocalDateTime.now());
+        dislike.setUpdateTime(LocalDateTime.now());
+        try {
+            ratingLikeMapper.insert(dislike);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已点踩过");
+        }
+
+        // 点踩不修改like_count（语义更准确）
+        log.info("用户点踩: ratingId={}, userId={}", ratingId, userId);
+    }
+
+    /**
+     * 课程评价专属特性: 按课程名/老师名搜索评分对象
+     */
+    @Override
+    public List<RatingObject> searchByCourseOrTeacher(String keyword, Integer schoolId) {
+        LambdaQueryWrapper<RatingObject> wrapper = new LambdaQueryWrapper<RatingObject>()
+                .eq(RatingObject::getSchoolId, schoolId)
+                .eq(RatingObject::getStatus, 1);
+        if (StringUtils.hasText(keyword)) {
+            wrapper.and(w -> w.like(RatingObject::getObjectName, keyword)
+                    .or().like(RatingObject::getDescription, keyword));
+        }
+        wrapper.orderByDesc(RatingObject::getRatingCount);
+        return ratingObjectMapper.selectList(wrapper);
+    }
+}

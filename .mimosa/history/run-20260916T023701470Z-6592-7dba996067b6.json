@@ -1,0 +1,44 @@
+{
+  "schemaVersion": "mimosa-finding-history/v1",
+  "runId": "20260916T023701470Z-6592-7dba996067b6",
+  "runStatus": "inconclusive",
+  "errors": [
+    "candidate-select:server/feige-service/src/main/java/com/feige/service/domain/content/service/impl/CommentServiceImpl.java: candidate_limit_exceeded: 6 changed reviewable file(s) were not scanned because the limit is 20",
+    "baseline-read:server/feige-web/src/test/java/com/feige/web/controller/ActivityControllerCloseTest.java: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:server/feige-service/src/test/java/com/feige/service/CommentContentStateVisibilityTest.java: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:server/feige-service/src/test/java/com/feige/service/SignUpActivityAutoCloseTest.java: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:server/feige-service/src/main/java/com/feige/service/domain/social/task/SignUpScheduledTasks.java: baseline_snapshot_unreadable: file is missing from task baseline"
+  ],
+  "target": ".",
+  "revision": "33d5f3fc07fa65db09ad3cb3621cd9f35c2d4d32",
+  "diffHash": "ea9e6e2f034f9c51af91009beba552f0a085ebcc289b086bd9085477465e2a56",
+  "rulesVersion": "unavailable",
+  "recordedAt": "2026-09-16T02:37:01.470Z",
+  "timing": {
+    "startedAt": "2026-09-16T02:36:59.451Z",
+    "completedAt": "2026-09-16T02:37:01.470Z",
+    "durationMs": 2019
+  },
+  "tokens": {
+    "input": 0,
+    "output": 0,
+    "total": 0,
+    "modelCalls": 0,
+    "measurement": "known-zero"
+  },
+  "findings": {
+    "total": 0,
+    "bySeverity": {},
+    "byStatus": {}
+  },
+  "coverage": {
+    "status": "partial",
+    "reasonCounts": {
+      "candidate_limit_exceeded": 1,
+      "baseline_snapshot_unreadable": 4,
+      "project_check_failed": 5
+    }
+  },
+  "evidenceBoundary": "static_only",
+  "immutableReport": ".mimosa/reports/task-review-sess_c35c2338-fe45-4024-b65b-bf94fa37dbea-20260916T023701470Z-6592-7dba996067b6.json"
+}

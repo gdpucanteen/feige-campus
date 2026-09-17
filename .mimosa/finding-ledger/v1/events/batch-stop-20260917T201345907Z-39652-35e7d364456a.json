@@ -1,0 +1,168 @@
+{
+  "schemaVersion": "mimosa-finding-ledger-batch/v1",
+  "batchId": "stop-20260917T201345907Z-39652-35e7d364456a",
+  "runId": "20260917T201345907Z-39652-35e7d364456a",
+  "runStatus": "inconclusive",
+  "coverage": {
+    "status": "partial",
+    "reasons": [
+      {
+        "code": "bash_discovery_truncated",
+        "stage": "bash-discovery",
+        "target": "server/feige-web/src/main/java/com/feige/web/dto/CourseTableCreateDTO.java",
+        "detail": "changed-file discovery exceeded 80 files",
+        "affectsCompletion": true
+      },
+      {
+        "code": "changed_file_unreadable",
+        "stage": "candidate-select",
+        "target": "server/feige-service/src/test/java/com/feige/service/SecondhandServiceEscrowTest.java",
+        "detail": "observed changed file no longer exists or cannot be read",
+        "affectsCompletion": true
+      },
+      {
+        "code": "candidate_limit_exceeded",
+        "stage": "candidate-select",
+        "target": "server/feige-web/src/test/java/com/feige/web/ApiIntegrationTest.java",
+        "detail": "71 changed reviewable file(s) were not scanned because the limit is 20",
+        "affectsCompletion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "test-hook.ts",
+        "detail": "file is missing from task baseline",
+        "affectsCompletion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "test-import.ts",
+        "detail": "file is missing from task baseline",
+        "affectsCompletion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "bash-discovery",
+        "target": "server/feige-web/src/main/java/com/feige/web/dto/CourseTableCreateDTO.java",
+        "detail": "bash_discovery_truncated: changed-file discovery exceeded 80 files",
+        "affectsCompletion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "candidate-select",
+        "target": "server/feige-service/src/test/java/com/feige/service/SecondhandServiceEscrowTest.java",
+        "detail": "changed_file_unreadable: observed changed file no longer exists or cannot be read",
+        "affectsCompletion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "candidate-select",
+        "target": "server/feige-web/src/test/java/com/feige/web/ApiIntegrationTest.java",
+        "detail": "candidate_limit_exceeded: 71 changed reviewable file(s) were not scanned because the limit is 20",
+        "affectsCompletion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "test-hook.ts",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affectsCompletion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "test-import.ts",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affectsCompletion": true
+      }
+    ]
+  },
+  "source": {
+    "component": "zcode-hook",
+    "operationId": "Stop"
+  },
+  "revision": "2fc8984b8feaea2aa9d6fac19634a3cc33fe4e38",
+  "diffHash": "2083222d85984da41444ed3de95234a16ff3e24e94470352e576f85e7051355e",
+  "rulesVersion": "unavailable",
+  "sessionHash": "4bf81c00588e93464ce803e6ebc41e2e8a2ed87453334f1bf832407a72ad82e7",
+  "reportRef": ".mimosa/reports/task-review-sess_bc99c671-0620-4d9a-8565-995173a35c80-20260917T201345907Z-39652-35e7d364456a.json",
+  "events": [],
+  "observedFindingIds": [
+    "mimosa-dd7ec4eeea66cdcc8f7db00f",
+    "mimosa-1143e3b70eb55f2b309af092"
+  ],
+  "verifiedFiles": [
+    {
+      "file": "apps/mini-program/src/app.config.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/payment/service/impl/PaymentServiceImpl.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/trade/service/impl/SecondhandServiceImpl.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/errand/service/impl/ErrandOrderServiceImpl.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/payment/service/impl/WalletServiceImpl.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/main/java/com/feige/web/controller/admin/AdminErrandController.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/social/service/impl/ChatServiceImpl.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/main/java/com/feige/web/ws/ChatWebSocketHandler.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/main/java/com/feige/web/ws/WebSocketPushRelayConfig.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "apps/mini-program/src/composables/useChatWebSocket.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/test/java/com/feige/service/ChatServiceUnitTest.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "eslint.config.js",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "test-hook.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "test-import.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    }
+  ],
+  "recordedAt": "2026-09-17T20:13:46.158Z"
+}

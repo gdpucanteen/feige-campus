@@ -2,9 +2,9 @@ package com.feige.service;
 
 import com.feige.service.domain.user.util.UserLevelUtil;
 import com.feige.service.domain.user.util.UserLevelUtil.LevelInfo;
-import main.java.com.feige.service.domain.content.util.SpamDetectionUtil;
-import main.java.com.feige.service.domain.content.util.SpamDetectionUtil.SpamResult;
-import main.java.com.feige.service.domain.content.util.XssProtectionUtil;
+import com.feige.service.domain.content.util.SpamDetectionUtil;
+import com.feige.service.domain.content.util.SpamDetectionUtil.SpamResult;
+import com.feige.service.domain.content.util.XssProtectionUtil;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;

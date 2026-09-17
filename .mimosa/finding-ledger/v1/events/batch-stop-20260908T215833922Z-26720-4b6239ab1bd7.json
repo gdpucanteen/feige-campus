@@ -1,0 +1,684 @@
+{
+  "schemaVersion": "mimosa-finding-ledger-batch/v1",
+  "batchId": "stop-20260908T215833922Z-26720-4b6239ab1bd7",
+  "runId": "20260908T215833922Z-26720-4b6239ab1bd7",
+  "runStatus": "inconclusive",
+  "coverage": {
+    "status": "partial",
+    "reasons": [
+      {
+        "code": "bash_discovery_truncated",
+        "stage": "bash-discovery",
+        "target": "server/feige-service/src/main/java/com/feige/service/domain/content/service/impl/ContentServiceImpl.java",
+        "detail": "changed-file discovery exceeded 80 files",
+        "affectsCompletion": true
+      },
+      {
+        "code": "candidate_limit_exceeded",
+        "stage": "candidate-select",
+        "target": "server/feige-web/src/test/java/com/feige/web/controller/admin/AdminSevenDayControllerTest.java",
+        "detail": "61 changed reviewable file(s) were not scanned because the limit is 20",
+        "affectsCompletion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "server/feige-web/src/test/java/com/feige/web/controller/admin/AdminInviteCodeControllerTest.java",
+        "detail": "file is missing from task baseline",
+        "affectsCompletion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "server/feige-web/src/test/java/com/feige/web/controller/admin/AdminPartyControllerTest.java",
+        "detail": "file is missing from task baseline",
+        "affectsCompletion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "server/feige-web/src/test/java/com/feige/web/controller/admin/AdminScoreControllerTest.java",
+        "detail": "file is missing from task baseline",
+        "affectsCompletion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "bash-discovery",
+        "target": "server/feige-service/src/main/java/com/feige/service/domain/content/service/impl/ContentServiceImpl.java",
+        "detail": "bash_discovery_truncated: changed-file discovery exceeded 80 files",
+        "affectsCompletion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "candidate-select",
+        "target": "server/feige-web/src/test/java/com/feige/web/controller/admin/AdminSevenDayControllerTest.java",
+        "detail": "candidate_limit_exceeded: 61 changed reviewable file(s) were not scanned because the limit is 20",
+        "affectsCompletion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "server/feige-web/src/test/java/com/feige/web/controller/admin/AdminInviteCodeControllerTest.java",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affectsCompletion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "server/feige-web/src/test/java/com/feige/web/controller/admin/AdminPartyControllerTest.java",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affectsCompletion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "server/feige-web/src/test/java/com/feige/web/controller/admin/AdminScoreControllerTest.java",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affectsCompletion": true
+      }
+    ]
+  },
+  "source": {
+    "component": "zcode-hook",
+    "operationId": "Stop"
+  },
+  "revision": "d012df4fd0308e9e934f2f9c313eb9a9d6e86936",
+  "diffHash": "170158b63306c81ba61db0b8e8151203521cf3c07c3c94a576ccce4365a49f91",
+  "rulesVersion": "unavailable",
+  "sessionHash": "a06213dadef17ee2692ea73b5e8b85806bbf373822f5a8a212299cc030b4bc28",
+  "reportRef": ".mimosa/reports/task-review-sess_c35c2338-fe45-4024-b65b-bf94fa37dbea-20260908T215833922Z-26720-4b6239ab1bd7.json",
+  "events": [
+    {
+      "eventId": "hook-cf7c4a4c001eab91c89af86505d218f1",
+      "findingId": "mimosa-c907904b2f95bf416058a312",
+      "type": "finding_blocked",
+      "at": "2026-09-08T21:17:28.456Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceUnitTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "b41f4fd577cbb2cd1cd4a75fca0d9b0099458b3db860e239d1ac56f1a0658490",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 1,
+      "endLine": 1,
+      "reasonCode": "deny",
+      "reportedToAgent": true,
+      "evidence": {
+        "kind": "source",
+        "boundary": "candidate",
+        "producer": "deterministic",
+        "evidenceHash": "b41f4fd577cbb2cd1cd4a75fca0d9b0099458b3db860e239d1ac56f1a0658490"
+      },
+      "sequence": 0
+    },
+    {
+      "eventId": "hook-c69b1caab60a148f894e41259b88927a",
+      "findingId": "mimosa-b37645b44ea8b5ecedf41f90",
+      "type": "finding_blocked",
+      "at": "2026-09-08T21:17:29.166Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceDeepCoverageTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "b41f4fd577cbb2cd1cd4a75fca0d9b0099458b3db860e239d1ac56f1a0658490",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 1,
+      "endLine": 1,
+      "reasonCode": "deny",
+      "reportedToAgent": true,
+      "evidence": {
+        "kind": "source",
+        "boundary": "candidate",
+        "producer": "deterministic",
+        "evidenceHash": "b41f4fd577cbb2cd1cd4a75fca0d9b0099458b3db860e239d1ac56f1a0658490"
+      },
+      "sequence": 1
+    },
+    {
+      "eventId": "hook-55682ad5ae57adde541710acc41082c1",
+      "findingId": "mimosa-80123a6820e03c66e483e7a1",
+      "type": "finding_blocked",
+      "at": "2026-09-08T21:17:29.888Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceImplCoverage2Test.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "b41f4fd577cbb2cd1cd4a75fca0d9b0099458b3db860e239d1ac56f1a0658490",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 1,
+      "endLine": 1,
+      "reasonCode": "deny",
+      "reportedToAgent": true,
+      "evidence": {
+        "kind": "source",
+        "boundary": "candidate",
+        "producer": "deterministic",
+        "evidenceHash": "b41f4fd577cbb2cd1cd4a75fca0d9b0099458b3db860e239d1ac56f1a0658490"
+      },
+      "sequence": 2
+    },
+    {
+      "eventId": "hook-a8d87906444104b61d0204970ce93afc",
+      "findingId": "mimosa-c907904b2f95bf416058a312",
+      "type": "static_fix_verified",
+      "at": "2026-09-08T21:17:50.336Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceUnitTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "b41f4fd577cbb2cd1cd4a75fca0d9b0099458b3db860e239d1ac56f1a0658490",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 1,
+      "endLine": 1,
+      "reasonCode": "static_rescan_passed",
+      "reportedToAgent": false,
+      "evidence": {
+        "kind": "static_scan",
+        "boundary": "observed",
+        "producer": "deterministic",
+        "evidenceHash": "b41f4fd577cbb2cd1cd4a75fca0d9b0099458b3db860e239d1ac56f1a0658490"
+      },
+      "sequence": 3
+    },
+    {
+      "eventId": "hook-5172e05bc38c7f6be32ad368bdba81fe",
+      "findingId": "mimosa-b81c032c0f27098877010106",
+      "type": "finding_blocked",
+      "at": "2026-09-08T21:18:10.168Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceUnitTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "2ba39ae583da825064fa0cb0b93e980d775793c71653e2313e10946a0a052995",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 1,
+      "endLine": 1,
+      "reasonCode": "deny",
+      "reportedToAgent": true,
+      "evidence": {
+        "kind": "source",
+        "boundary": "candidate",
+        "producer": "deterministic",
+        "evidenceHash": "2ba39ae583da825064fa0cb0b93e980d775793c71653e2313e10946a0a052995"
+      },
+      "sequence": 4
+    },
+    {
+      "eventId": "hook-fe0203c5de43514b3802eca9c7771b0f",
+      "findingId": "mimosa-b81c032c0f27098877010106",
+      "type": "static_fix_verified",
+      "at": "2026-09-08T21:18:11.637Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceUnitTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "2ba39ae583da825064fa0cb0b93e980d775793c71653e2313e10946a0a052995",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 1,
+      "endLine": 1,
+      "reasonCode": "static_rescan_passed",
+      "reportedToAgent": false,
+      "evidence": {
+        "kind": "static_scan",
+        "boundary": "observed",
+        "producer": "deterministic",
+        "evidenceHash": "2ba39ae583da825064fa0cb0b93e980d775793c71653e2313e10946a0a052995"
+      },
+      "sequence": 5
+    },
+    {
+      "eventId": "hook-e42436ca97216d979ec8b243e242a215",
+      "findingId": "mimosa-b37645b44ea8b5ecedf41f90",
+      "type": "static_fix_verified",
+      "at": "2026-09-08T21:18:12.734Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceDeepCoverageTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "b41f4fd577cbb2cd1cd4a75fca0d9b0099458b3db860e239d1ac56f1a0658490",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 1,
+      "endLine": 1,
+      "reasonCode": "static_rescan_passed",
+      "reportedToAgent": false,
+      "evidence": {
+        "kind": "static_scan",
+        "boundary": "observed",
+        "producer": "deterministic",
+        "evidenceHash": "b41f4fd577cbb2cd1cd4a75fca0d9b0099458b3db860e239d1ac56f1a0658490"
+      },
+      "sequence": 6
+    },
+    {
+      "eventId": "hook-cb82cdd6d6519f8441ba506223aaf09a",
+      "findingId": "mimosa-80123a6820e03c66e483e7a1",
+      "type": "static_fix_verified",
+      "at": "2026-09-08T21:18:14.498Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceImplCoverage2Test.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "b41f4fd577cbb2cd1cd4a75fca0d9b0099458b3db860e239d1ac56f1a0658490",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 1,
+      "endLine": 1,
+      "reasonCode": "static_rescan_passed",
+      "reportedToAgent": false,
+      "evidence": {
+        "kind": "static_scan",
+        "boundary": "observed",
+        "producer": "deterministic",
+        "evidenceHash": "b41f4fd577cbb2cd1cd4a75fca0d9b0099458b3db860e239d1ac56f1a0658490"
+      },
+      "sequence": 7
+    },
+    {
+      "eventId": "hook-ef6f6b11185c69a0395ff075d0730a6a",
+      "findingId": "mimosa-b81c032c0f27098877010106",
+      "type": "finding_blocked",
+      "at": "2026-09-08T21:18:24.071Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceUnitTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "2ba39ae583da825064fa0cb0b93e980d775793c71653e2313e10946a0a052995",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 1,
+      "endLine": 1,
+      "reasonCode": "deny",
+      "reportedToAgent": true,
+      "evidence": {
+        "kind": "source",
+        "boundary": "candidate",
+        "producer": "deterministic",
+        "evidenceHash": "2ba39ae583da825064fa0cb0b93e980d775793c71653e2313e10946a0a052995"
+      },
+      "sequence": 8
+    },
+    {
+      "eventId": "hook-11448af3900f8e1b543aa18e9680c0e9",
+      "findingId": "mimosa-b81c032c0f27098877010106",
+      "type": "finding_blocked",
+      "at": "2026-09-08T21:18:41.093Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceUnitTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "2ba39ae583da825064fa0cb0b93e980d775793c71653e2313e10946a0a052995",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 3,
+      "endLine": 3,
+      "reasonCode": "deny",
+      "reportedToAgent": true,
+      "evidence": {
+        "kind": "source",
+        "boundary": "candidate",
+        "producer": "deterministic",
+        "evidenceHash": "2ba39ae583da825064fa0cb0b93e980d775793c71653e2313e10946a0a052995"
+      },
+      "sequence": 9
+    },
+    {
+      "eventId": "hook-4c1eafec751ebfd694763c4aa602aa01",
+      "findingId": "mimosa-b81c032c0f27098877010106",
+      "type": "finding_blocked",
+      "at": "2026-09-08T21:18:41.797Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceUnitTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "2ba39ae583da825064fa0cb0b93e980d775793c71653e2313e10946a0a052995",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 3,
+      "endLine": 3,
+      "reasonCode": "deny",
+      "reportedToAgent": true,
+      "evidence": {
+        "kind": "source",
+        "boundary": "candidate",
+        "producer": "deterministic",
+        "evidenceHash": "2ba39ae583da825064fa0cb0b93e980d775793c71653e2313e10946a0a052995"
+      },
+      "sequence": 10
+    },
+    {
+      "eventId": "hook-29d26f2769c7c237bf2ec3a21048a380",
+      "findingId": "mimosa-b81c032c0f27098877010106",
+      "type": "finding_blocked",
+      "at": "2026-09-08T21:18:41.798Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceUnitTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "2ba39ae583da825064fa0cb0b93e980d775793c71653e2313e10946a0a052995",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 3,
+      "endLine": 3,
+      "reasonCode": "deny",
+      "reportedToAgent": true,
+      "evidence": {
+        "kind": "source",
+        "boundary": "candidate",
+        "producer": "deterministic",
+        "evidenceHash": "2ba39ae583da825064fa0cb0b93e980d775793c71653e2313e10946a0a052995"
+      },
+      "sequence": 11
+    },
+    {
+      "eventId": "hook-6a7f71ae6b96460ee666def2147521ed",
+      "findingId": "mimosa-5f8f4285d8318bae72b6ec67",
+      "type": "finding_blocked",
+      "at": "2026-09-08T21:18:58.061Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceUnitTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "14930c47c4498525a321c64138cfd8baa347f4adbf36913a738af0ca8648d225",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 1,
+      "endLine": 1,
+      "reasonCode": "deny",
+      "reportedToAgent": true,
+      "evidence": {
+        "kind": "source",
+        "boundary": "candidate",
+        "producer": "deterministic",
+        "evidenceHash": "14930c47c4498525a321c64138cfd8baa347f4adbf36913a738af0ca8648d225"
+      },
+      "sequence": 12
+    },
+    {
+      "eventId": "hook-d9f92b7ad60632280ed60e694c0d0cca",
+      "findingId": "mimosa-303ef2808570d78c17a3c941",
+      "type": "finding_blocked",
+      "at": "2026-09-08T21:19:13.505Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceUnitTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "f4cadad830bad80829982bae5ffd1ac5284cd3c3ec667bacf85e3c7586c86d4f",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 5,
+      "endLine": 5,
+      "reasonCode": "deny",
+      "reportedToAgent": true,
+      "evidence": {
+        "kind": "source",
+        "boundary": "candidate",
+        "producer": "deterministic",
+        "evidenceHash": "f4cadad830bad80829982bae5ffd1ac5284cd3c3ec667bacf85e3c7586c86d4f"
+      },
+      "sequence": 13
+    },
+    {
+      "eventId": "hook-728ad5642c156770f0267bf580b571e5",
+      "findingId": "mimosa-bd8ec31a3285c3e2f29e89fb",
+      "type": "finding_blocked",
+      "at": "2026-09-08T21:19:31.032Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceUnitTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "707b3fb29b81864594051d4bd6875c5f4da91b8adb6f8c02efef772864d51125",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 3,
+      "endLine": 3,
+      "reasonCode": "deny",
+      "reportedToAgent": true,
+      "evidence": {
+        "kind": "source",
+        "boundary": "candidate",
+        "producer": "deterministic",
+        "evidenceHash": "707b3fb29b81864594051d4bd6875c5f4da91b8adb6f8c02efef772864d51125"
+      },
+      "sequence": 14
+    },
+    {
+      "eventId": "hook-a270336fcb2e654960dac4c10f8b50c1",
+      "findingId": "mimosa-b81c032c0f27098877010106",
+      "type": "static_fix_verified",
+      "at": "2026-09-08T21:19:43.810Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceUnitTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "2ba39ae583da825064fa0cb0b93e980d775793c71653e2313e10946a0a052995",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 3,
+      "endLine": 3,
+      "reasonCode": "static_rescan_passed",
+      "reportedToAgent": false,
+      "evidence": {
+        "kind": "static_scan",
+        "boundary": "observed",
+        "producer": "deterministic",
+        "evidenceHash": "2ba39ae583da825064fa0cb0b93e980d775793c71653e2313e10946a0a052995"
+      },
+      "sequence": 15
+    },
+    {
+      "eventId": "hook-95b62e9b50dbc1018f20a413883b0852",
+      "findingId": "mimosa-5f8f4285d8318bae72b6ec67",
+      "type": "static_fix_verified",
+      "at": "2026-09-08T21:19:43.810Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceUnitTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "14930c47c4498525a321c64138cfd8baa347f4adbf36913a738af0ca8648d225",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 1,
+      "endLine": 1,
+      "reasonCode": "static_rescan_passed",
+      "reportedToAgent": false,
+      "evidence": {
+        "kind": "static_scan",
+        "boundary": "observed",
+        "producer": "deterministic",
+        "evidenceHash": "14930c47c4498525a321c64138cfd8baa347f4adbf36913a738af0ca8648d225"
+      },
+      "sequence": 16
+    },
+    {
+      "eventId": "hook-0bb22433aa0b11186451d75dea2ef415",
+      "findingId": "mimosa-303ef2808570d78c17a3c941",
+      "type": "static_fix_verified",
+      "at": "2026-09-08T21:19:43.810Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceUnitTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "f4cadad830bad80829982bae5ffd1ac5284cd3c3ec667bacf85e3c7586c86d4f",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 5,
+      "endLine": 5,
+      "reasonCode": "static_rescan_passed",
+      "reportedToAgent": false,
+      "evidence": {
+        "kind": "static_scan",
+        "boundary": "observed",
+        "producer": "deterministic",
+        "evidenceHash": "f4cadad830bad80829982bae5ffd1ac5284cd3c3ec667bacf85e3c7586c86d4f"
+      },
+      "sequence": 17
+    },
+    {
+      "eventId": "hook-2f0d1246591eeee253a468845a3495a0",
+      "findingId": "mimosa-bd8ec31a3285c3e2f29e89fb",
+      "type": "static_fix_verified",
+      "at": "2026-09-08T21:19:43.810Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceUnitTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "707b3fb29b81864594051d4bd6875c5f4da91b8adb6f8c02efef772864d51125",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 3,
+      "endLine": 3,
+      "reasonCode": "static_rescan_passed",
+      "reportedToAgent": false,
+      "evidence": {
+        "kind": "static_scan",
+        "boundary": "observed",
+        "producer": "deterministic",
+        "evidenceHash": "707b3fb29b81864594051d4bd6875c5f4da91b8adb6f8c02efef772864d51125"
+      },
+      "sequence": 18
+    },
+    {
+      "eventId": "hook-0730b755d13724dc62b6f6d308c6af11",
+      "findingId": "mimosa-9e48faf817f966c948304336",
+      "type": "finding_observed",
+      "at": "2026-09-08T21:58:33.922Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-web/src/test/java/com/feige/web/controller/WeChatControllerCoverageTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "d4055bbd25d3dfc15babd1666cf063b4d7aa3cc1f0682d0b774820aedf8499c9",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 339,
+      "endLine": 339,
+      "reasonCode": "observe",
+      "reportedToAgent": false,
+      "evidence": {
+        "kind": "source",
+        "boundary": "candidate",
+        "producer": "deterministic",
+        "evidenceHash": "d4055bbd25d3dfc15babd1666cf063b4d7aa3cc1f0682d0b774820aedf8499c9"
+      },
+      "sequence": 19
+    }
+  ],
+  "observedFindingIds": [
+    "mimosa-67f0728e20e587ea21aece4d",
+    "mimosa-48c321bcf4bffce57939db23",
+    "mimosa-21fdc9a5512d8d105a16233e",
+    "mimosa-3c63f2dbd4f9671207568ea5",
+    "mimosa-6ccbf07f0a26694b8bbc64f0",
+    "mimosa-4234f052a410c4b539731842",
+    "mimosa-9e48faf817f966c948304336"
+  ],
+  "verifiedFiles": [
+    {
+      "file": "server/feige-service/src/test/java/com/feige/service/ContentServiceUnitTest.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/test/java/com/feige/service/ContentServiceDeepCoverageTest.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/test/java/com/feige/service/ContentServiceImplCoverage2Test.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "apps/admin/src/views/business/invite-lottery-views.spec.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/test/java/com/feige/service/ServiceGapBatch4Test.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/main/java/com/feige/web/controller/admin/AdminMonitorController.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/main/java/com/feige/web/controller/admin/AdminSevenDayController.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/main/java/com/feige/web/controller/admin/AdminScoreController.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/test/java/com/feige/web/ws/ChatWebSocketHandlerCoverageTest.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/test/java/com/feige/web/ws/ChatWebSocketHandlerTest.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/test/java/com/feige/web/ws/RemindWebSocketHandlerCoverageTest.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/test/java/com/feige/web/controller/WeChatControllerCoverage2Test.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/test/java/com/feige/web/controller/WeChatControllerCoverageTest.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/test/java/com/feige/web/controller/admin/AdminCertificationControllerTest.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/test/java/com/feige/web/controller/admin/AdminInviteCodeControllerTest.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/test/java/com/feige/web/controller/admin/AdminMonitorControllerTest.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/test/java/com/feige/web/controller/admin/AdminPartyControllerTest.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/test/java/com/feige/web/controller/admin/AdminRewardControllerTest.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/test/java/com/feige/web/controller/admin/AdminScoreControllerTest.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/test/java/com/feige/web/controller/admin/AdminSecondhandControllerCoverage2Test.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    }
+  ],
+  "recordedAt": "2026-09-08T21:58:34.171Z"
+}

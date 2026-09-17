@@ -1,0 +1,40 @@
+{
+  "schemaVersion": "mimosa-finding-history/v1",
+  "runId": "20260916T214248436Z-38572-24af34bd3cb6",
+  "runStatus": "inconclusive",
+  "errors": [
+    "baseline-read:apps/admin/src/utils/chart-theme.ts: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:apps/admin/src/router/routes-smoke.spec.ts: baseline_snapshot_unreadable: file is missing from task baseline"
+  ],
+  "target": ".",
+  "revision": "6280eb1a3d770eb2dbd501e342f0f1bb1c3e5801",
+  "diffHash": "50772ff626499221af4bec76d055a62f029e9056b1913ea2420914d4abe4eb41",
+  "rulesVersion": "unavailable",
+  "recordedAt": "2026-09-16T21:42:48.436Z",
+  "timing": {
+    "startedAt": "2026-09-16T21:42:46.507Z",
+    "completedAt": "2026-09-16T21:42:48.436Z",
+    "durationMs": 1929
+  },
+  "tokens": {
+    "input": 0,
+    "output": 0,
+    "total": 0,
+    "modelCalls": 0,
+    "measurement": "known-zero"
+  },
+  "findings": {
+    "total": 0,
+    "bySeverity": {},
+    "byStatus": {}
+  },
+  "coverage": {
+    "status": "partial",
+    "reasonCounts": {
+      "baseline_snapshot_unreadable": 2,
+      "project_check_failed": 2
+    }
+  },
+  "evidenceBoundary": "static_only",
+  "immutableReport": ".mimosa/reports/task-review-sess_fef451af-4f56-47b3-923f-c470ffda3a97-20260916T214248436Z-38572-24af34bd3cb6.json"
+}

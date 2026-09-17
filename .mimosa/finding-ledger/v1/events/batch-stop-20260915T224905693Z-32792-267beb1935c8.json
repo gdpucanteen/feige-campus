@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "mimosa-finding-ledger-batch/v1",
+  "batchId": "stop-20260915T224905693Z-32792-267beb1935c8",
+  "runId": "20260915T224905693Z-32792-267beb1935c8",
+  "runStatus": "completed",
+  "coverage": {
+    "status": "complete",
+    "reasons": []
+  },
+  "source": {
+    "component": "zcode-hook",
+    "operationId": "Stop"
+  },
+  "revision": "50c73e02b5f9d3ab389c658aa95235d26a0d9818",
+  "diffHash": "0dad8163935b3c7566439fdc2ad2325c32a24c8045634ffb4fa6b9335ba1a17c",
+  "rulesVersion": "unavailable",
+  "sessionHash": "a06213dadef17ee2692ea73b5e8b85806bbf373822f5a8a212299cc030b4bc28",
+  "reportRef": ".mimosa/reports/task-review-sess_c35c2338-fe45-4024-b65b-bf94fa37dbea-20260915T224905693Z-32792-267beb1935c8.json",
+  "events": [],
+  "observedFindingIds": [],
+  "verifiedFiles": [
+    {
+      "file": "server/feige-web/src/main/java/com/feige/web/controller/PlateController.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/content/service/PlateService.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "eslint.config.js",
+      "direct": "complete",
+      "projectContext": "partial"
+    }
+  ],
+  "recordedAt": "2026-09-15T22:49:05.945Z"
+}

@@ -1,0 +1,354 @@
+package com.feige.service.domain.trade.service;
+
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.baomidou.mybatisplus.extension.service.IService;
+import com.feige.service.domain.trade.entity.Secondhand;
+import java.util.List;
+
+/**
+ * 二手交易订单服务
+ * 对齐旧系统 SecondHandOrder 的业务逻辑
+ */
+public interface SecondhandService extends IService<Secondhand> {
+
+    /**
+     * 分页查询二手订单列表（待接单的）
+     */
+    Page<Secondhand> pageSecondhand(int page, int size, Integer schoolId,
+                                      String keyword, String orderKind, String sort);
+
+    /**
+     * 分页查询二手订单列表（支持价格区间过滤）
+     */
+    Page<Secondhand> pageSecondhandWithPrice(int page, int size, Integer schoolId,
+                                              String keyword, String orderKind, String sort,
+                                              java.math.BigDecimal minPrice, java.math.BigDecimal maxPrice);
+
+    /**
+     * 获取二手订单详情
+     */
+    Secondhand getSecondhandDetail(String id);
+
+    /**
+     * 发布二手订单
+     */
+    Secondhand publishSecondhand(PublishCommand cmd);
+
+    /**
+     * 更新订单状态
+     */
+    void updateStatus(String id, int status, String userId);
+
+    /**
+     * 增加浏览量
+     */
+    void incrementViewCount(String id);
+
+    /**
+     * H-4: 增加浏览量（带用户ID，用户维度去重）
+     * 同一用户24小时内对同一商品只计一次浏览
+     */
+    void incrementViewCount(String id, String userId);
+
+    /**
+     * 分页查询用户发布的二手订单
+     */
+    Page<Secondhand> pageUserSecondhand(int page, int size, String userId, int status);
+
+    /**
+     * P0-4: 分页查询用户买到的二手订单（买家视角，按 applicantId 查询）
+     * @param status -1=全部, 0=在售(未使用), 1=待支付, 2=待收货/已售, 3=已下架
+     */
+    Page<Secondhand> pagePurchasedSecondhand(int page, int size, String userId, int status);
+
+    /**
+     * T3.6: 买家创建二手订单（下单）
+     * 金额服务端取 Secondhand.orderCost，与 P1-T1.1 支付契约一致。
+     * 订单状态机: 待支付(orderState=1) → 已支付/担保(escrowState=0) → 已放款/已退款
+     * 幂等: 同一商品同一买家未支付订单不可重复下单。
+     *
+     * @param itemId  商品ID
+     * @param buyerId 买家ID（从JWT获取）
+     * @return 创建后的二手商品订单（含服务端金额）
+     */
+    Secondhand createOrder(String itemId, String buyerId);
+
+    /**
+     * BUG-P1-13: 买家确认收货，触发担保交易打款给卖家
+     */
+    void confirmReceipt(String id, String userId);
+
+    /**
+     * BUG-P1-13: 超时自动确认收货（7天未确认自动确认）
+     */
+    int autoConfirmEscrow();
+
+    /**
+     * P0-5: 释放超时未支付订单
+     * 扫描 orderState=1(待支付) 且 escrowState IS NULL 且 startTime < 30分钟前 的订单，
+     * CAS 释放回 orderState=0(在售) 并清空 applicantId。
+     */
+    int releaseExpiredOrders();
+
+    /**
+     * P1: 买家申请退款
+     * 前提: escrowState=0(托管中) 才可申请
+     * 流程: 设置 escrowState=3(退款申请中), 记录 appealReason/appealTime
+     * @param id     商品/订单ID
+     * @param userId 买家ID
+     * @param reason 退款原因
+     */
+    void requestRefund(String id, String userId, String reason);
+
+    /**
+     * P1: 卖家同意退款
+     * 前提: escrowState=3(退款申请中)
+     * 流程: 调用微信原路退款, escrowState 3→2(已退款)
+     * @param id     商品/订单ID
+     * @param userId 卖家ID
+     */
+    void approveRefund(String id, String userId);
+
+    /**
+     * P1: 卖家拒绝退款
+     * 前提: escrowState=3(退款申请中)
+     * 流程: escrowState 3→0(恢复托管中), 清空 appealReason
+     * @param id     商品/订单ID
+     * @param userId 卖家ID
+     * @param reason 拒绝原因
+     */
+    void rejectRefund(String id, String userId, String reason);
+
+    /**
+     * P1: 超时自动同意退款
+     * 买家申请退款后3天卖家未处理 → 自动同意退款
+     * @return 自动退款笔数
+     */
+    int autoApproveRefund();
+
+    /**
+     * P1: 收藏/想要商品
+     * @param itemId 商品ID
+     * @param userId 用户ID
+     * @return true=收藏成功, false=取消收藏
+     */
+    boolean toggleFavorite(String itemId, String userId);
+
+    /**
+     * P1: 查询用户是否已收藏某商品
+     */
+    boolean isFavorited(String itemId, String userId);
+
+    /**
+     * P1: 分页查询用户收藏的商品
+     */
+    Page<Secondhand> pageUserFavorites(int page, int size, String userId);
+
+    // ==================== P2: 评价体系 ====================
+
+    /**
+     * P2: 提交交易评价（订单完成后双向评价）
+     * @param orderId 订单/商品ID
+     * @param userId  评价人ID
+     * @param role    评价角色: "buyer"=买家评卖家, "seller"=卖家评买家
+     * @param rating  评分 1-5
+     * @param comment 评价内容
+     */
+    void submitReview(String orderId, String userId, String role, int rating, String comment);
+
+    /**
+     * P2: 查询商品的评价列表
+     */
+    List<java.util.Map<String, Object>> getItemReviews(String itemId);
+
+    /**
+     * P2: 查询用户是否已评价某订单
+     */
+    boolean hasReviewed(String orderId, String userId);
+
+    // ==================== P2: 卖家信用分 ====================
+
+    /**
+     * P2: 获取卖家信用摘要（交易X单·好评率X%·平均评分X）
+     * @param sellerId 卖家ID
+     * @return 信用摘要 Map
+     */
+    java.util.Map<String, Object> getSellerCredit(String sellerId);
+
+    // ==================== P2: 举报/拉黑 ====================
+
+    /**
+     * P2: 举报二手商品
+     * @param itemId  商品ID
+     * @param userId  举报人ID
+     * @param reason  举报原因
+     * @param description 详细描述
+     */
+    void reportItem(String itemId, String userId, String reason, String description);
+
+    /**
+     * P2: 拉黑/取消拉黑用户（复用 BlockRecordService）
+     * @param targetId 目标用户ID
+     * @param userId   操作人ID
+     * @return true=拉黑, false=取消
+     */
+    boolean toggleBlockUser(String targetId, String userId);
+
+    /**
+     * P2: 检查是否已拉黑某用户
+     */
+    boolean isBlocked(String userId, String targetId);
+
+    // ==================== P2: 一键转卖 ====================
+
+    /**
+     * P2: 一键转卖 — 从已发布历史复制预填
+     * @param itemId 原商品ID
+     * @param userId 操作人ID（必须是原发布者）
+     * @return 预填的发布命令
+     */
+    PublishCommand createResellCommand(String itemId, String userId);
+
+    // ==================== P2: ES搜索 ====================
+
+    /**
+     * P2: ES全文搜索二手商品
+     * @param keyword 搜索关键词
+     * @param schoolId 学校ID (0=全部)
+     * @param page 页码
+     * @param size 每页数量
+     * @return 匹配的商品列表
+     */
+    List<Secondhand> esSearch(String keyword, int schoolId, int page, int size);
+
+    // ==================== P2: 管理员仲裁 ====================
+
+    /**
+     * P2: 管理员强制放款给卖家
+     * 前提: escrowState in (0, 3, 4) — 托管中/退款申请中/纠纷中
+     * 流程: escrowState → 1(已确认), 打款给卖家
+     */
+    void adminForceRelease(String id);
+
+    /**
+     * P2: 管理员强制退款给买家
+     * 前提: escrowState in (0, 3, 4) — 托管中/退款申请中/纠纷中
+     * 流程: 调用微信退款, escrowState → 2(已退款)
+     */
+    void adminForceRefund(String id);
+
+    // ==================== P3: 智能定价建议 ====================
+
+    /**
+     * P3: 智能定价建议 — 同分类历史成交价中位数
+     * @param orderKind 商品分类
+     * @param schoolId 学校ID
+     * @return {median, min, max, sampleSize} 建议售价区间
+     */
+    java.util.Map<String, Object> getPriceSuggestion(String orderKind, int schoolId);
+
+    // ==================== P3: 擦亮/重发 ====================
+
+    /**
+     * P3: 擦亮商品 — 24h冷却，刷新曝光权重
+     * @param itemId 商品ID
+     * @param userId 操作人ID（必须是发布者）
+     * @return true=擦亮成功, false=冷却中
+     */
+    boolean bumpItem(String itemId, String userId);
+
+    // ==================== P3: 个性化推荐 ====================
+
+    /**
+     * P3: 个性化推荐 — 冷启动：同校+同分类+热度
+     * @param userId 用户ID
+     * @param schoolId 学校ID
+     * @param size 返回数量
+     * @return 推荐商品列表
+     */
+    List<Secondhand> getRecommendations(String userId, int schoolId, int size);
+
+    // ==================== P3: 资金可视化 ====================
+
+    /**
+     * P3: 卖家收入明细
+     * @param sellerId 卖家ID
+     * @param page 页码
+     * @param size 每页数量
+     * @return 已放款交易列表
+     */
+    Page<Secondhand> getSellerIncome(String sellerId, int page, int size);
+
+    /**
+     * P3: 买家支出明细
+     * @param buyerId 买家ID
+     * @param page 页码
+     * @param size 每页数量
+     * @return 已完成交易列表
+     */
+    Page<Secondhand> getBuyerSpending(String buyerId, int page, int size);
+
+    /**
+     * P3: Admin 在途资金监控
+     * @return {totalEscrow, escrowCount, totalRefundPending, refundPendingCount}
+     */
+    java.util.Map<String, Object> getEscrowFundSummary();
+
+    // ==================== P3: 校园鱼塘 ====================
+
+    /**
+     * P3: 获取用户所属的鱼塘列表（宿舍楼/学院/社团）
+     * 基于用户 schoolId + schoolAreaName 自动匹配
+     * @param userId 用户ID
+     * @param schoolId 学校ID
+     * @return 鱼塘列表
+     */
+    List<java.util.Map<String, Object>> getFishtanks(String userId, int schoolId);
+
+    /**
+     * P3: 获取鱼塘内商品列表
+     * @param fishtankId 鱼塘ID
+     * @param page 页码
+     * @param size 每页数量
+     * @return 商品列表
+     */
+    Page<Secondhand> getFishtankItems(String fishtankId, int page, int size);
+
+    // ==================== P3: 跑腿联动配送 ====================
+
+    /**
+     * P3: 为二手交易创建跑腿订单
+     * 买家下单后可选"跑腿送达"，复用 errand 域骑手体系
+     * @param orderId 二手交易订单ID
+     * @param userId 买家ID
+     * @param deliveryAddress 配送地址
+     * @param deliveryFee 配送费
+     * @return 跑腿订单信息
+     */
+    java.util.Map<String, Object> createDeliveryOrder(String orderId, String userId, String deliveryAddress, java.math.BigDecimal deliveryFee);
+
+    // ==================== P3: 自提点/验货 ====================
+
+    /**
+     * P3: 获取校园自提点列表
+     * @param schoolId 学校ID
+     * @return 自提点列表
+     */
+    List<java.util.Map<String, Object>> getPickupPoints(int schoolId);
+
+    /**
+     * P3: 设置订单自提点
+     * @param orderId 订单ID
+     * @param pickupPointId 自提点ID
+     * @param userId 操作人ID
+     */
+    void setOrderPickupPoint(String orderId, String pickupPointId, String userId);
+
+    record PublishCommand(
+            String publisherId, Integer schoolId, String orderTitle, String orderContent,
+            String orderStartPlace, String orderEndPlace, String orderCode,
+            String orderContact, String orderImg, String orderRemark,
+            java.math.BigDecimal orderCost, String orderKind, Integer conditionLevel,
+            java.time.LocalDateTime orderDeadline
+    ) {}
+}

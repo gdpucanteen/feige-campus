@@ -1,0 +1,158 @@
+package com.feige.web.controller;
+
+import com.feige.common.exception.BusinessException;
+import com.feige.common.result.CommonResult;
+import com.feige.service.domain.trade.entity.Secondhand;
+import com.feige.service.domain.trade.service.SecondhandService;
+import jakarta.servlet.http.HttpServletRequest;
+import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.*;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.math.BigDecimal;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+@DisplayName("二手交易控制器测试")
+class SecondhandControllerTest {
+
+    @InjectMocks
+    private SecondhandController secondhandController;
+
+    @Mock
+    private SecondhandService secondhandService;
+
+    @Mock
+    private HttpServletRequest request;
+
+    private SecondhandController.PublishRequest buildValidPublishRequest() {
+        SecondhandController.PublishRequest req = new SecondhandController.PublishRequest();
+        req.setOrderTitle("二手自行车");
+        req.setOrderContent("九成新");
+        req.setOrderStartPlace("东门");
+        req.setOrderEndPlace("西门");
+        req.setOrderCode("B001");
+        req.setOrderContact("13800138000");
+        req.setOrderImg("http://img.jpg");
+        req.setOrderRemark("可议价");
+        req.setOrderCost(new BigDecimal("99.9"));
+        req.setOrderKind("数码电子");
+        req.setSchoolId(1);
+        return req;
+    }
+
+    @Test
+    @DisplayName("正常场景 - 获取二手订单列表")
+    void testList_success() {
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Secondhand>(1, 10);
+        when(secondhandService.pageSecondhand(1, 10, 1, null, null, "latest")).thenReturn(page);
+
+        CommonResult<?> result = secondhandController.list(1, 10, null, null, null, "latest", request);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("正常场景 - 获取二手订单详情")
+    void testDetail_success() {
+        Secondhand item = new Secondhand();
+        item.setId("sh001");
+        when(secondhandService.getSecondhandDetail("sh001")).thenReturn(item);
+        doNothing().when(secondhandService).incrementViewCount("sh001");
+
+        CommonResult<Secondhand> result = secondhandController.detail("sh001");
+
+        assertEquals(200, result.getCode());
+        assertEquals("sh001", result.getData().getId());
+    }
+
+    @Test
+    @DisplayName("正常场景 - 发布二手订单")
+    void testPublish_success() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        when(request.getAttribute("schoolId")).thenReturn(1);
+        Secondhand item = new Secondhand();
+        item.setId("sh001");
+        when(secondhandService.publishSecondhand(any())).thenReturn(item);
+
+        CommonResult<Secondhand> result = secondhandController.publish(buildValidPublishRequest(), request);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("正常场景 - 更新订单状态")
+    void testUpdateStatus_success() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        doNothing().when(secondhandService).updateStatus("sh001", 1, "user001");
+
+        CommonResult<Void> result = secondhandController.updateStatus("sh001", 1, request);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("正常场景 - 二手商品下单")
+    void testCreateOrder_success() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        Secondhand order = new Secondhand();
+        order.setId("sh001");
+        when(secondhandService.createOrder("sh001", "user001")).thenReturn(order);
+
+        SecondhandController.CreateOrderRequest req = new SecondhandController.CreateOrderRequest();
+        req.setItemId("sh001");
+
+        CommonResult<Secondhand> result = secondhandController.createOrder(req, request);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("边界条件 - userId为null时下单抛出异常")
+    void testCreateOrder_userIdNull_throwsException() {
+        when(request.getAttribute("userId")).thenReturn(null);
+
+        SecondhandController.CreateOrderRequest req = new SecondhandController.CreateOrderRequest();
+        req.setItemId("sh001");
+
+        assertThrows(BusinessException.class, () -> secondhandController.createOrder(req, request));
+    }
+
+    @Test
+    @DisplayName("正常场景 - 我的二手订单")
+    void testMySecondhand_success() {
+        when(request.getAttribute("userId")).thenReturn("user001");
+        var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Secondhand>(1, 10);
+        when(secondhandService.pageUserSecondhand(1, 10, "user001", -1)).thenReturn(page);
+
+        CommonResult<?> result = secondhandController.mySecondhand(1, 10, -1, request);
+
+        assertEquals(200, result.getCode());
+    }
+
+    @Test
+    @DisplayName("正常场景 - 获取订单类型列表")
+    void testCategories_success() {
+        CommonResult<?> result = secondhandController.categories();
+
+        assertEquals(200, result.getCode());
+        assertNotNull(result.getData());
+    }
+
+    @Test
+    @DisplayName("边界条件 - schoolId从JWT获取覆盖参数")
+    void testList_schoolIdFromJwt() {
+        when(request.getAttribute("schoolId")).thenReturn(2);
+        var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<Secondhand>(1, 10);
+        when(secondhandService.pageSecondhand(1, 10, 2, "手机", null, "latest")).thenReturn(page);
+
+        CommonResult<?> result = secondhandController.list(1, 10, 1, "手机", null, "latest", request);
+
+        assertEquals(200, result.getCode());
+    }
+}

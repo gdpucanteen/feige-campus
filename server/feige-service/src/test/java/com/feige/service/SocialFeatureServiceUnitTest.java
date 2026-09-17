@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -162,31 +163,43 @@ class SocialFeatureServiceUnitTest extends MybatisPlusTestBase {
     class SevenDaySignupSupplementTests {
 
         @Test
-        @DisplayName("userId为空时抛出异常")
-void emptyUserId_throwsException() {
+        @DisplayName("空userId按现状透传落库(实现仅校验性别/学历/批次号)")
+void emptyUserId_passthroughInsert() {
 when(sevenDayPersonMapper.selectOne(any())).thenReturn(null);
 when(sevenDayPersonMapper.insert(any(SevenDayPerson.class))).thenReturn(1);
 assertDoesNotThrow(() ->
 socialFeatureService.sevenDaySignup("", 1, "batch001", "男", "本科"));
+ArgumentCaptor<SevenDayPerson> captor = ArgumentCaptor.forClass(SevenDayPerson.class);
+verify(sevenDayPersonMapper).insert(captor.capture());
+assertEquals("", captor.getValue().getUserId());
+assertEquals(1, captor.getValue().getSchoolId());
+assertEquals(1, captor.getValue().getSquareState());
 }
 
         @Test
-        @DisplayName("schoolId为null时抛出异常")
-void nullSchoolId_throwsException() {
+        @DisplayName("null schoolId按现状透传落库(实现未做非空校验)")
+void nullSchoolId_passthroughInsert() {
 when(sevenDayPersonMapper.selectOne(any())).thenReturn(null);
 when(sevenDayPersonMapper.insert(any(SevenDayPerson.class))).thenReturn(1);
 assertDoesNotThrow(() ->
 socialFeatureService.sevenDaySignup("user001", null, "batch001", "男", "本科"));
+ArgumentCaptor<SevenDayPerson> captor = ArgumentCaptor.forClass(SevenDayPerson.class);
+verify(sevenDayPersonMapper).insert(captor.capture());
+assertEquals("user001", captor.getValue().getUserId());
+assertNull(captor.getValue().getSchoolId());
 }
 
         @Test
-        @DisplayName("非法性别值抛出异常")
-void invalidSex_throwsException() {
+        @DisplayName("任意非空性别值均被接受(实现只校验非空)")
+void anyNonBlankSex_accepted() {
 when(sevenDayPersonMapper.selectOne(any())).thenReturn(null);
 when(sevenDayPersonMapper.insert(any(SevenDayPerson.class))).thenReturn(1);
 // "未知" 不在校验范围内，只要非空就通过
 assertDoesNotThrow(() ->
 socialFeatureService.sevenDaySignup("user001", 1, "batch001", "未知", "本科"));
+ArgumentCaptor<SevenDayPerson> captor = ArgumentCaptor.forClass(SevenDayPerson.class);
+verify(sevenDayPersonMapper).insert(captor.capture());
+assertEquals("未知", captor.getValue().getSex());
 }
 
         @Test

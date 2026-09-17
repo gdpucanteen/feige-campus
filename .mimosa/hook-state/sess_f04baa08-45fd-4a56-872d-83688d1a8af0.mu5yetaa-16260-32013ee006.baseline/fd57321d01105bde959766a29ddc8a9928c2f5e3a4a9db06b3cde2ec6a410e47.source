@@ -1,0 +1,22 @@
+package com.feige.service.ai;
+
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.io.Serializable;
+
+/**
+ * 内容审核任务 (通过 RabbitMQ 传递)
+ */
+@Data
+@Builder
+@NoArgsConstructor
+@AllArgsConstructor
+public class ContentModerationTask implements Serializable {
+    private Long contentId;
+    private Long userId;
+    private String content;      // 帖子/评论内容
+    private String contentType;  // post=帖子, comment=评论
+}

@@ -1,0 +1,50 @@
+{
+  "schemaVersion": "mimosa-finding-history/v1",
+  "runId": "20260910T032852178Z-18364-12db26f85d9a",
+  "runStatus": "inconclusive",
+  "errors": [
+    "candidate-select:server/feige-service/src/test/java/com/feige/service/MybatisPlusTestBase.java: candidate_limit_exceeded: 41 changed reviewable file(s) were not scanned because the limit is 20",
+    "baseline-read:server/feige-web/src/test/java/com/feige/web/migration/V39LotteryVerifyCodeMigrationTest.java: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:server/feige-web/src/test/java/com/feige/web/migration/V40ErrandEvidenceMigrationTest.java: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:server/feige-web/src/test/java/com/feige/web/migration/V41PageBuilderTemplateMigrationTest.java: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:server/feige-web/src/test/java/com/feige/web/migration/V42EntityTableBaselineTest.java: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:server/feige-web/src/test/java/com/feige/web/controller/ErrandEvidenceControllerTest.java: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:server/feige-web/src/test/java/com/feige/web/controller/PageTemplateLibraryControllerTest.java: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:server/feige-web/src/main/java/com/feige/web/dto/ErrandEvidenceDTO.java: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:server/feige-web/src/main/java/com/feige/web/controller/PageTemplateLibraryController.java: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:server/feige-service/src/test/java/com/feige/service/ErrandEvidenceAndBidirectionalRateTest.java: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:server/feige-service/src/test/java/com/feige/service/LotteryAutoDrawVerifyTest.java: baseline_snapshot_unreadable: file is missing from task baseline"
+  ],
+  "target": ".",
+  "revision": "7e6108af8137a5021450686f00a3c4f361799cf8",
+  "diffHash": "2319727999ba7f4e70206b3a29b6b54dbb1d4789e89202444dc980aef2cfb057",
+  "rulesVersion": "unavailable",
+  "recordedAt": "2026-09-10T03:28:52.178Z",
+  "timing": {
+    "startedAt": "2026-09-10T03:28:50.542Z",
+    "completedAt": "2026-09-10T03:28:52.178Z",
+    "durationMs": 1636
+  },
+  "tokens": {
+    "input": 0,
+    "output": 0,
+    "total": 0,
+    "modelCalls": 0,
+    "measurement": "known-zero"
+  },
+  "findings": {
+    "total": 0,
+    "bySeverity": {},
+    "byStatus": {}
+  },
+  "coverage": {
+    "status": "partial",
+    "reasonCounts": {
+      "candidate_limit_exceeded": 1,
+      "baseline_snapshot_unreadable": 10,
+      "project_check_failed": 11
+    }
+  },
+  "evidenceBoundary": "static_only",
+  "immutableReport": ".mimosa/reports/task-review-sess_c35c2338-fe45-4024-b65b-bf94fa37dbea-20260910T032852178Z-18364-12db26f85d9a.json"
+}

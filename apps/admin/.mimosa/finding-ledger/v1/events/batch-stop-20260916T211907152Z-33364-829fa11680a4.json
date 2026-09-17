@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "mimosa-finding-ledger-batch/v1",
+  "batchId": "stop-20260916T211907152Z-33364-829fa11680a4",
+  "runId": "20260916T211907152Z-33364-829fa11680a4",
+  "runStatus": "completed",
+  "coverage": {
+    "status": "complete",
+    "reasons": [
+      {
+        "code": "baseline_partial",
+        "stage": "baseline",
+        "target": ".",
+        "detail": "baseline capture had enumeration or snapshot errors",
+        "affectsCompletion": false
+      }
+    ]
+  },
+  "source": {
+    "component": "zcode-hook",
+    "operationId": "Stop"
+  },
+  "revision": "c975b2657db23362c57d53f823701f34c27e9060",
+  "diffHash": "95bea4fd52df06f52f06e81ae2a378e551e9cc9843fe27ffb7eaa2473fd7045f",
+  "rulesVersion": "unavailable",
+  "sessionHash": "bec7d265cfb186585349a99a0a2f6f71a71980b8f27445e827d151b684832b57",
+  "reportRef": ".mimosa/reports/task-review-sess_cba7316f-ec4c-433b-9600-c7dd302622fc-20260916T211907152Z-33364-829fa11680a4.json",
+  "events": [],
+  "observedFindingIds": [],
+  "verifiedFiles": [
+    {
+      "file": "src/utils/chart-theme.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    }
+  ],
+  "recordedAt": "2026-09-16T21:19:07.418Z"
+}

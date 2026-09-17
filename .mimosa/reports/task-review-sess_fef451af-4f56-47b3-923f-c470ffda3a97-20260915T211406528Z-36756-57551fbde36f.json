@@ -1,0 +1,422 @@
+{
+  "schema_version": "mimosa-task-review/v2",
+  "run_id": "20260915T211406528Z-36756-57551fbde36f",
+  "run_status": "inconclusive",
+  "errors": [
+    {
+      "stage": "candidate-select",
+      "target": "server/feige-service/src/main/java/com/feige/service/domain/content/mapper/CollectFolderMapper.java",
+      "reason": "candidate_limit_exceeded: 33 changed reviewable file(s) were not scanned because the limit is 20"
+    }
+  ],
+  "coverage": {
+    "schema_version": "mimosa-hook-coverage/v1",
+    "status": "partial",
+    "scope": "hook_observed_diff",
+    "baseline": {
+      "complete": true,
+      "captured_files": 1462,
+      "candidate_limit": 5000,
+      "truncated": false,
+      "enumeration_error_count": 0,
+      "snapshot_error_count": 0,
+      "compensated_target_count": 47
+    },
+    "change_tracking": {
+      "touched_observed": 37,
+      "touched_retained": 37,
+      "truncated": false,
+      "bash_mutation": true,
+      "bash_discovered": 53,
+      "bash_discovery_limit": 80,
+      "bash_discovery_truncated": false
+    },
+    "candidates": {
+      "eligible_files": 53,
+      "selected_files": 20,
+      "limit": 20,
+      "truncated": true
+    },
+    "scanning": {
+      "required_files": 20,
+      "scanned_files": 20,
+      "skipped_files": 0,
+      "failed_files": 0,
+      "project_checks_required": 0,
+      "project_checks_completed": 0
+    },
+    "notification": {
+      "eligible_findings": 0,
+      "detailed_findings": 0,
+      "detail_limit": 3,
+      "truncated": false
+    },
+    "reason_counts": {
+      "candidate_limit_exceeded": 1,
+      "project_check_failed": 1
+    },
+    "reasons": [
+      {
+        "code": "candidate_limit_exceeded",
+        "stage": "candidate-select",
+        "target": "server/feige-service/src/main/java/com/feige/service/domain/content/mapper/CollectFolderMapper.java",
+        "detail": "33 changed reviewable file(s) were not scanned because the limit is 20",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "candidate-select",
+        "target": "server/feige-service/src/main/java/com/feige/service/domain/content/mapper/CollectFolderMapper.java",
+        "detail": "candidate_limit_exceeded: 33 changed reviewable file(s) were not scanned because the limit is 20",
+        "affects_completion": true
+      }
+    ],
+    "reasons_truncated": false
+  },
+  "generated_at": "2026-09-15T21:14:06.528Z",
+  "session_id": "sess_fef451af-4f56-47b3-923f-c470ffda3a97",
+  "target": ".",
+  "revision": "23fc682e4ee246a9394c4165fd832aa4808552ef",
+  "rules_version": "unavailable",
+  "diff_hash": "7c0df31b3e6a710b9988ac00c0cc529a506263eeace2d8f2e3ea390f102f9826",
+  "diff": {
+    "algorithm": "sha256",
+    "changed_file_count": 20,
+    "changed_files": [
+      {
+        "file": "apps/mini-program/src/app.config.ts",
+        "ranges": [
+          {
+            "start": 123,
+            "end": 125
+          }
+        ],
+        "before_hash": "87e3a576616c52aacfb3f7983e4c77e6936d3798eb8a9864ade1c37e3fec4b11",
+        "after_hash": "378765fd64d15139133218710ff76726b13bcb1a746c84f6785856d69dd11255"
+      },
+      {
+        "file": "apps/mini-program/src/package_misc/pages/task-center/index.config.ts",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 4
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "57f68ace8f67f1b166d62557d300c2ff0b577870eb9762fc9e2e795a9af86fdb"
+      },
+      {
+        "file": "apps/mini-program/src/pages/mine/mine-menu.spec.ts",
+        "ranges": [
+          {
+            "start": 3,
+            "end": 4
+          },
+          {
+            "start": 36,
+            "end": 42
+          },
+          {
+            "start": 50,
+            "end": 51
+          },
+          {
+            "start": 54,
+            "end": 54
+          },
+          {
+            "start": 56,
+            "end": 56
+          }
+        ],
+        "before_hash": "30037321dfd474cade1cc7a3d32187d6bff36a89bf8175ee9cd9adf7a195e2d1",
+        "after_hash": "a9960fa547c2b3ed3286255cf1a67a890fe4a1d4fe8ce710f3e7fda0a82a163f"
+      },
+      {
+        "file": "apps/mini-program/src/pages/mine/mine-menu.ts",
+        "ranges": [
+          {
+            "start": 24,
+            "end": 24
+          },
+          {
+            "start": 26,
+            "end": 26
+          },
+          {
+            "start": 49,
+            "end": 49
+          }
+        ],
+        "before_hash": "488c21b503a36f2ebc562fc4c45544d1a123707e9ec187712bf1f587e2ef3c68",
+        "after_hash": "7702d6d5b6422fb67ba53d0fabe8628ab9cb02c23f7009a002f026d4b50a86a9"
+      },
+      {
+        "file": "apps/mini-program/src/services/api/index.ts",
+        "ranges": [
+          {
+            "start": 59,
+            "end": 66
+          }
+        ],
+        "before_hash": "fb84b56878034f6d5c7410c2fab3e1532fb2e115352f8d6209ef6d9d64a96198",
+        "after_hash": "d4f6f3949febabec0b1a2a4398d20e30c1a462ec478cfb330d6ce9a358a7ab6e"
+      },
+      {
+        "file": "apps/mini-program/src/services/api/reaction.ts",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 15
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "616658a860fd66826cfaada2e09dd5c9bcb327a18cd89209ad187ae432851ef4"
+      },
+      {
+        "file": "apps/mini-program/src/services/api/task.ts",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 16
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "ac70d35dfcde3da4bdbbf12bb790b0b1c95f2337512e7c97586e02b19faddf02"
+      },
+      {
+        "file": "server/feige-service/src/main/java/com/feige/service/domain/content/entity/CollectFolder.java",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 36
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "d246dd92cc6be22ed8d3de50ad8701289dd6b6b1ddd6d2361676fb14e49e560e"
+      },
+      {
+        "file": "server/feige-service/src/main/java/com/feige/service/domain/content/entity/CollectFolderItem.java",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 32
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "045ef831ad16c8628a42ae5e501eeb61698ce40f7215fd306d05e6182b37f956"
+      },
+      {
+        "file": "server/feige-service/src/main/java/com/feige/service/domain/content/service/impl/CommentServiceImpl.java",
+        "ranges": [
+          {
+            "start": 58,
+            "end": 61
+          },
+          {
+            "start": 142,
+            "end": 146
+          },
+          {
+            "start": 167,
+            "end": 169
+          },
+          {
+            "start": 255,
+            "end": 257
+          },
+          {
+            "start": 278,
+            "end": 308
+          }
+        ],
+        "before_hash": "afbea68cb3d1abe63cab4a5e6f48d6398a02a3a8fe62ceefd9a8562149dbe980",
+        "after_hash": "3a1795a0329c2074c181be7d7cd6ba4b95b33d487897758c41aab937bb39f518"
+      },
+      {
+        "file": "server/feige-service/src/main/java/com/feige/service/domain/content/service/impl/ContentServiceImpl.java",
+        "ranges": [
+          {
+            "start": 89,
+            "end": 96
+          },
+          {
+            "start": 191,
+            "end": 201
+          },
+          {
+            "start": 219,
+            "end": 223
+          },
+          {
+            "start": 931,
+            "end": 934
+          }
+        ],
+        "before_hash": "dd86745eb0f39156dd6667a1cb237fc75c566a3e0b28c5f7a4989161a85d31ca",
+        "after_hash": "511fa0182c7e84f24001fb95d9dd1eda2d4e1568dd6c719498abc978ed5e67f7"
+      },
+      {
+        "file": "server/feige-service/src/main/java/com/feige/service/domain/content/service/ReactionService.java",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 114
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "94ff69c3c4c57151c7535617c8183e0465e1bed6af6785cdbd09891ed4e0ebdd"
+      },
+      {
+        "file": "server/feige-service/src/main/java/com/feige/service/domain/social/service/impl/ChatServiceImpl.java",
+        "ranges": [
+          {
+            "start": 67,
+            "end": 68
+          },
+          {
+            "start": 81,
+            "end": 81
+          }
+        ],
+        "before_hash": "140b5fd017f305212b2be68c865956439a16ccaf8312dcb3c9a0744e6500fce3",
+        "after_hash": "7be4f864a2af5c61078dfd6582ecc89248f3a8bb50ff7d8e1c6f84217faf5623"
+      },
+      {
+        "file": "server/feige-service/src/main/java/com/feige/service/domain/social/service/TaskProgressService.java",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 148
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "d338951f99a315c5b12aa0e8feedff1636b1138bdef0577b8bca690f5b6ba02c"
+      },
+      {
+        "file": "server/feige-web/src/main/java/com/feige/web/controller/ChatController.java",
+        "ranges": [
+          {
+            "start": 52,
+            "end": 55
+          }
+        ],
+        "before_hash": "ad2b3249185925f92337b09e2d7009125848cba208340c3033ff84f90a479b77",
+        "after_hash": "1061430bd9ea88480885dd7d83a4007cd25213d12314d27df54854bb03051e6d"
+      },
+      {
+        "file": "server/feige-web/src/main/java/com/feige/web/controller/ContentController.java",
+        "ranges": [
+          {
+            "start": 53,
+            "end": 55
+          },
+          {
+            "start": 636,
+            "end": 637
+          },
+          {
+            "start": 639,
+            "end": 643
+          }
+        ],
+        "before_hash": "48a45e1026f520c692731c142580ce32f80f8e320884d992bd97a3aeae9bfb40",
+        "after_hash": "8fec8e50ca38a12fd07ac887dfc2339379905fee19d2121464afb4fca41aef81"
+      },
+      {
+        "file": "server/feige-web/src/main/java/com/feige/web/controller/ReactionController.java",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 46
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "af15379861d345eb25eb986658d3648282dba694da651ff144bf9a33408d9eb5"
+      },
+      {
+        "file": "server/feige-web/src/main/java/com/feige/web/controller/TaskCenterController.java",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 48
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "d9fbb0c5b8ce978c9ed9789c254a913b821df229389ef61f3fac93b595367e88"
+      },
+      {
+        "file": "server/feige-web/src/main/java/com/feige/web/dto/ChatSendDTO.java",
+        "ranges": [
+          {
+            "start": 40,
+            "end": 45
+          }
+        ],
+        "before_hash": "2af3ef90d85ba538c83f2eb82ab312ba906fe161bdafcaf09b4528bfc489f614",
+        "after_hash": "f135f3fe8b595d7ac7f58d0ccbc4985f26771d9dd469cfaac97e973f7590834c"
+      },
+      {
+        "file": "server/feige-web/src/test/java/com/feige/web/controller/ContentControllerModerationCoverageTest.java",
+        "ranges": [
+          {
+            "start": 122,
+            "end": 122
+          }
+        ],
+        "before_hash": "91581054cb731e0deefcf32c0587d727444d49acda1b9bc50624faef565b2f7e",
+        "after_hash": "bcf52fe65a09506267d497978b4edab9567d8cf1a2f24a7ddaaa66dec1d928fe"
+      }
+    ]
+  },
+  "timing": {
+    "started_at": "2026-09-15T21:14:04.711Z",
+    "completed_at": "2026-09-15T21:14:06.528Z",
+    "duration_ms": 1817,
+    "measurement": "hook_wall_clock"
+  },
+  "tokens": {
+    "input": 0,
+    "output": 0,
+    "total": 0,
+    "model_calls": 0,
+    "measurement": "known-zero"
+  },
+  "telemetry": {
+    "schemaVersion": "mimosa-gate-telemetry/v1",
+    "profile": "gate",
+    "operation": "Stop",
+    "outcome": "partial/INCONCLUSIVE",
+    "latencyMs": 1817,
+    "peakMemoryBytes": 171851776,
+    "memoryMeasurement": "max-observed-process-rss",
+    "scannedFiles": 20,
+    "cache": {
+      "hits": 0,
+      "misses": 0,
+      "measurement": "not-applicable"
+    },
+    "denyCount": 0,
+    "tokens": {
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "modelCalls": 0,
+      "measurement": "known-zero"
+    }
+  },
+  "finding_count": 0,
+  "rewake_finding_count": 0,
+  "evidence_boundary": {
+    "scan": "candidate",
+    "static_fix_verification": "observed_static_only",
+    "runtime_verification": "not_performed"
+  },
+  "finding_events": [],
+  "findings": [],
+  "artifacts": {
+    "immutable_report": ".mimosa/reports/task-review-sess_fef451af-4f56-47b3-923f-c470ffda3a97-20260915T211406528Z-36756-57551fbde36f.json",
+    "latest_report": ".mimosa/reports/task-review-sess_fef451af-4f56-47b3-923f-c470ffda3a97.json",
+    "history_summary": ".mimosa/history/run-20260915T211406528Z-36756-57551fbde36f.json"
+  }
+}

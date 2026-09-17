@@ -1,0 +1,127 @@
+package com.feige.service.domain.user.entity;
+
+import com.baomidou.mybatisplus.annotation.*;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.feige.common.config.ImageUrlSerializer;
+import lombok.Data;
+import lombok.experimental.Accessors;
+import java.io.Serializable;
+import java.time.LocalDateTime;
+
+/**
+ * 用户实体 — 对齐原始 bbs_user 表全部字段
+ */
+@Data
+@Accessors(chain = true)
+@TableName("bbs_user")
+public class User implements Serializable {
+
+    @TableId(value = "userId", type = IdType.ASSIGN_UUID)
+    private String userId;
+
+    @TableField("phone")
+    @JsonIgnore  // T2.5: 防止加密手机号在API响应中泄露
+    private String phone;
+
+    /**
+     * 手机号HMAC哈希 — 用于等值查询（不存储明文手机号）
+     * 安全修复: RSA加密是非确定性的，无法用于等值查询
+     * 使用HMAC-SHA256生成确定性哈希，用于手机号登录查询
+     */
+    @TableField("phoneHash")
+    @JsonIgnore  // T2.5: 防止手机号哈希在API响应中泄露
+    private String phoneHash;
+
+    @TableField("password")
+    @JsonIgnore  // 安全修复: 防止密码哈希在API响应中泄露
+    private String password;
+
+    @TableField("inviter")
+    @JsonIgnore  // T2.5: 防止邀请人信息在API响应中泄露
+    private String inviter;
+
+    @TableField("stuNum")
+    @JsonIgnore  // T2.5: 防止学号在API响应中泄露
+    private String stuNum;
+
+    @TableField("sex")
+    private int sex;
+
+    @TableField("city")
+    private String city;
+
+    @TableField("email")
+    @JsonIgnore  // T2.5: 防止邮箱在API响应中泄露
+    private String email;
+
+    @TableField("idCardUrl")
+    @JsonIgnore  // 安全修复: 防止身份证信息在API响应中泄露
+    private String idCardUrl;
+
+    @TableField("nickName")
+    private String nickName;
+
+    @TableField("headimgUrl")
+    @JsonSerialize(using = ImageUrlSerializer.class)
+    private String headimgUrl;
+
+    @TableField("plateNum")
+    private int plateNum;
+
+    @TableField("scores")
+    private int scores;
+
+    /**
+     * P2-8b: 信用分(0-120)，默认80。联动: <50 发帖先审后发、<20 禁止发帖
+     * 举报成立 -10、AI 审核驳回 -15；由 UserCreditService 统一调整
+     */
+    @TableField("creditScore")
+    private Integer creditScore;
+
+    /**
+     * P2: 官方账号标识（教务/社团/院系），仅 admin 可切换
+     */
+    @TableField("isOfficial")
+    private Integer isOfficial;
+
+    @TableField("schoolId")
+    private Integer schoolId;
+
+    @TableField("openId")
+    @JsonIgnore  // T2.5: 防止微信openId在API响应中泄露
+    private String openId;
+
+    @TableField("unionId")
+    @JsonIgnore  // T2.5: 防止微信unionId在API响应中泄露
+    private String unionId;
+
+    @TableField("userType")
+    private Integer userType;
+
+    @TableField("userState")
+    private Integer userState;
+
+    @TableField("lastIp")
+    @JsonIgnore  // T2.5: 防止IP地址在API响应中泄露
+    private String lastIp;
+
+    @TableField("lastLoginTime")
+    private LocalDateTime lastLoginTime;
+
+    @TableField("introduction")
+    private String introduction;
+
+    @TableField("homepageView")
+    private Integer homepageView;
+
+    /** 用户界面语言偏好，允许值由用户控制器白名单校验。 */
+    @TableField("locale")
+    private String locale;
+
+    @TableField(value = "createTime", fill = FieldFill.INSERT)
+    private LocalDateTime createTime;
+
+    @TableField(value = "updateTime", fill = FieldFill.INSERT_UPDATE)
+    private LocalDateTime updateTime;
+}

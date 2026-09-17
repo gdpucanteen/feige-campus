@@ -13,11 +13,16 @@ import com.feige.service.domain.social.mapper.ChatMapper;
 import com.feige.service.domain.social.service.ChatService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 私信服务实现
@@ -26,6 +31,11 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class ChatServiceImpl extends ServiceImpl<ChatMapper, Chat> implements ChatService {
+
+    /** 与 NotificationConsumer.WS_PUSH_CHANNEL 同一前缀: feige-web WebSocketPushRelayConfig 订阅并中继 */
+    private static final String WS_PUSH_CHANNEL_PREFIX = "feige:ws:push:";
+
+    private final RedisTemplate<String, Object> redisTemplate;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -70,8 +80,45 @@ public class ChatServiceImpl extends ServiceImpl<ChatMapper, Chat> implements Ch
         save(chat);
 
         log.info("私信发送成功: sender={}, receiver={}", chat.getSenderId(), chat.getReceiverId());
+        // P0修复(审计V9-R0-4②): REST 落库后经 Redis pub/sub 通知 feige-web 实时推送——此前 REST
+        // 路径只落库不推送，聊天页保持打开也收不到新消息。事务提交后才发布，防止回滚消息被推出。
+        publishRealtimePush(chat);
         // 修复Bug#5: 返回发送者副本而非接收者副本，前端需要显示自己发出的消息
         return senderCopy;
+    }
+
+    /**
+     * 审计V9-R0-4②: 把新私信以与 ChatWebSocketHandler 直投一致的平铺协议
+     * {"type":"message",messageId,senderId,receiverId,content,timestamp} 发布到
+     * feige:ws:push:{receiverId}，由 feige-web 的 WebSocketPushRelayConfig 中继到聊天连接。
+     * 发布失败仅告警——落库是事实源，实时性丢失可由轮询/重连补偿。
+     */
+    private void publishRealtimePush(Chat chat) {
+        try {
+            Map<String, Object> payload = new HashMap<>();
+            payload.put("type", "message");
+            payload.put("messageId", chat.getId());
+            payload.put("senderId", chat.getSenderId());
+            payload.put("receiverId", chat.getReceiverId());
+            payload.put("content", chat.getMessageContent());
+            payload.put("timestamp", chat.getCreateTime() != null ? chat.getCreateTime().toString() : LocalDateTime.now().toString());
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        try {
+                            redisTemplate.convertAndSend(WS_PUSH_CHANNEL_PREFIX + chat.getReceiverId(), payload);
+                        } catch (Exception e) {
+                            log.warn("私信实时推送发布失败(不影响落库): receiver={}, err={}", chat.getReceiverId(), e.getMessage());
+                        }
+                    }
+                });
+            } else {
+                redisTemplate.convertAndSend(WS_PUSH_CHANNEL_PREFIX + chat.getReceiverId(), payload);
+            }
+        } catch (Exception e) {
+            log.warn("私信实时推送构建失败: err={}", e.getMessage());
+        }
     }
 
     @Override

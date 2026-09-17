@@ -1,0 +1,46 @@
+{
+  "schemaVersion": "mimosa-finding-history/v1",
+  "runId": "20260916T000607562Z-23460-7fb9bf9f7433",
+  "runStatus": "inconclusive",
+  "errors": [
+    "scan:server/feige-web/src/main/java/com/feige/web/controller/admin/AdminContentController.java: scanner_failed: spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
+    "scan:apps/admin/src/api/modules.ts: scanner_failed: spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
+    "scan:server/feige-service/src/main/java/com/feige/service/domain/user/service/UserService.java: scanner_failed: spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
+    "scan:server/feige-service/src/main/java/com/feige/service/domain/user/service/impl/UserServiceImpl.java: scanner_failed: spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
+    "scan:server/feige-web/src/main/java/com/feige/web/controller/InviteController.java: scanner_failed: spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
+    "scan:apps/mini-program/src/services/api/auth.ts: scanner_failed: spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
+    "scan:apps/mini-program/src/app.spec.ts: scanner_failed: spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
+    "scan:apps/mini-program/src/app.ts: scanner_failed: spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT"
+  ],
+  "target": ".",
+  "revision": "3128cb0a5fd829e6de662eeaf6db713572d7099d",
+  "diffHash": "00dff1595a77424c06cfb2fcd5764d83e415a8dd7201c22e6addd6d96b407f54",
+  "rulesVersion": "unavailable",
+  "recordedAt": "2026-09-16T00:06:07.562Z",
+  "timing": {
+    "startedAt": "2026-09-16T00:06:04.780Z",
+    "completedAt": "2026-09-16T00:06:07.562Z",
+    "durationMs": 2782
+  },
+  "tokens": {
+    "input": 0,
+    "output": 0,
+    "total": 0,
+    "modelCalls": 0,
+    "measurement": "known-zero"
+  },
+  "findings": {
+    "total": 0,
+    "bySeverity": {},
+    "byStatus": {}
+  },
+  "coverage": {
+    "status": "partial",
+    "reasonCounts": {
+      "scanner_failed": 8,
+      "project_check_failed": 8
+    }
+  },
+  "evidenceBoundary": "static_only",
+  "immutableReport": ".mimosa/reports/task-review-sess_fef451af-4f56-47b3-923f-c470ffda3a97-20260916T000607562Z-23460-7fb9bf9f7433.json"
+}
