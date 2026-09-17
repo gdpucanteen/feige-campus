@@ -413,6 +413,67 @@ public class CozeServiceImpl implements CozeService {
     }
 
     /**
+     * P2-9.8: 二手闲置出售文案生成（非流式，复用摘要调用管线）
+     */
+    @Override
+    public String generateSecondhandCopy(String itemName, String condition, String notes) {
+        if (cozeToken == null || cozeToken.isEmpty() || botId == null || botId.isEmpty()) {
+            log.debug("Coze未配置，AI文案不可用");
+            return null;
+        }
+        String safeName = itemName == null ? "" : itemName.trim();
+        String safeNotes = notes == null ? "" : notes.trim();
+        if (safeNotes.length() > 500) {
+            safeNotes = safeNotes.substring(0, 500);
+        }
+        if (safeName.isEmpty()) {
+            return null;
+        }
+        try {
+            Map<String, Object> messageObj = new LinkedHashMap<>();
+            messageObj.put("role", "user");
+            String prompt = "你是校园二手交易助手。请为以下闲置物品生成一段出售文案（80字以内）：语气亲切真实、"
+                    + "突出物品亮点与适用场景、不要夸大、不要出现价格和联系方式。\n"
+                    + "物品名: " + safeName + "\n成色: " + (condition == null ? "未知" : condition)
+                    + (safeNotes.isEmpty() ? "" : "\n补充: " + safeNotes);
+            messageObj.put("content", prompt);
+            messageObj.put("content_type", "text");
+
+            Map<String, Object> requestBody = new LinkedHashMap<>();
+            requestBody.put("bot_id", botId);
+            requestBody.put("user_id", "secondhand_copy_system");
+            requestBody.put("stream", false);
+            requestBody.put("auto_save_history", false);
+            requestBody.put("additional_messages", List.of(messageObj));
+
+            String json = objectMapper.writeValueAsString(requestBody);
+            Request request = new Request.Builder()
+                    .url(apiUrl)
+                    .header("Authorization", "Bearer " + cozeToken)
+                    .header("Content-Type", "application/json")
+                    .post(RequestBody.create(json, MediaType.parse("application/json")))
+                    .build();
+
+            try (Response response = httpClient.newCall(request).execute()) {
+                if (!response.isSuccessful() || response.body() == null) {
+                    log.warn("二手文案API错误: code={}", response.code());
+                    return null;
+                }
+                String responseBody = response.body().string();
+                JsonNode root = objectMapper.readTree(responseBody);
+                String result = extractCozeResponseContent(root);
+                if (result != null && result.length() > 800) {
+                    result = result.substring(0, 800);
+                }
+                return result;
+            }
+        } catch (Exception e) {
+            log.warn("二手文案生成异常: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /**
      * 从Coze API响应中提取AI回复内容（兼容多种响应格式）
      */
     private String extractCozeResponseContent(JsonNode root) {

@@ -32,6 +32,8 @@
         <view class="detail__price-row">
           <!-- P2-9.7: 免费送显示"免费" -->
           <text v-if="isFreeGiveaway" class="detail__price detail__price--free">🎁 {{ t('免费送') }}</text>
+          <!-- P2: 求购帖显示"求购 预算" -->
+          <text v-else-if="isWantedPost" class="detail__price detail__price--free">🔍 {{ t('求购') }}<template v-if="Number(detail.orderCost) > 0"> · ¥{{ formatPrice(detail.orderCost) }} {{ t('以内') }}</template></text>
           <text v-else class="detail__price">¥{{ formatPrice(detail.orderCost) }}</text>
           <text v-if="detail.originalPrice" class="detail__origin-price">¥{{ formatPrice(detail.originalPrice) }}</text>
           <text v-if="isNegotiable" class="detail__tag-nego">{{ t('可小刀') }}</text>
@@ -53,7 +55,7 @@
 
       <!-- P1-4: 卖家名片卡（头像/昵称/信用摘要/在售数，点击进卖家在售列表） -->
       <view class="detail__seller" @tap="goSellerStore">
-        <image v-if="sellerInfo.avatar" class="detail__seller-avatar" :src="sellerInfo.avatar" mode="aspectFill" />
+        <image v-if="sellerInfo.avatar" class="detail__seller-avatar" :src="ossImage(sellerInfo.avatar, 96, 96)" mode="aspectFill" />
         <view v-else class="detail__seller-avatar detail__seller-avatar--placeholder">
           <text>{{ sellerPlaceholderChar }}</text>
         </view>
@@ -149,16 +151,16 @@
       <!-- 卖家视角：擦亮 -->
       <button v-if="isOwner" class="detail__btn detail__btn--bump" @tap="handleBump">✨ {{ t('擦亮') }}</button>
       <!-- 买家视角：我想要（私聊带商品卡片） + 立即购买 -->
+      <!-- 买家视角：我想要（私聊带商品卡片） + 立即购买 / 求购帖：联系Ta -->
       <template v-else>
-        <button class="detail__btn detail__btn--want" :disabled="wanting" @tap="handleWant">{{ wanting ? t('处理中...') : t('我想要') }}</button>
-        <button class="detail__btn detail__btn--want" :disabled="wanting" @tap="handleWant">{{ wanting ? t('处理中...') : t('我想要') }}</button>
+        <button class="detail__btn detail__btn--want" :disabled="wanting" @tap="handleWant">{{ wanting ? t('处理中...') : (isWantedPost ? '💬 ' + t('联系Ta') : t('我想要')) }}</button>
         <button
-          v-if="canBuy"
+          v-if="canBuy && !isWantedPost"
           class="detail__btn detail__btn--buy"
           :disabled="buying"
           @tap="handleBuy"
         >{{ buying ? t('处理中...') : (isFreeGiveaway ? '🎁 ' + t('免费领取') : t('立即购买')) }}</button>
-        <text v-else class="detail__sold-out">{{ soldOutText }}</text>
+        <text v-else-if="!isWantedPost" class="detail__sold-out">{{ soldOutText }}</text>
       </template>
     </view>
   </view>
@@ -185,6 +187,8 @@ import type { SecondhandOrderResult } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '@/stores/auth'
 import { useShareCenter } from '@/composables/useShareCenter'
+import { useAnalytics } from '@/composables/useAnalytics'
+import { ossImage } from '@/utils/ossImage'
 import { parseOrderImgs, firstOrderImg, formatPrice, formatRelativeTime, conditionLabel } from './shared'
 
 const { t } = useI18n()
@@ -208,10 +212,15 @@ const sellerInfo = ref<{ nickname: string; avatar: string; onSaleCount: number |
 
 // P0-2: 轮播
 const swiperIndex = ref(0)
-const gallery = computed(() => parseOrderImgs(detail.value?.orderImg))
+// V58: 画廊大图走 OSS 压缩（w_750 兼顾清晰度与流量）
+const gallery = computed(() => parseOrderImgs(detail.value?.orderImg).map(u => ossImage(u, 750)))
 const onSwiperChange = (e: { detail: { current: number } }) => { swiperIndex.value = e.detail.current }
 
 useLoad((options) => { id.value = options?.id || ''; loadDetail() })
+
+// P2-9.8: 二手漏斗埋点 —— 详情浏览节点
+const { trackPageView, trackInteraction } = useAnalytics()
+useLoad(() => { trackPageView('secondhand_detail', { itemId: id.value }) })
 
 // P2: 分享商品卡片
 const { shareInfo, ensureShare } = useShareCenter('secondhand', { id: id.value, title: detail.value?.orderTitle || '' })
@@ -381,6 +390,8 @@ const handleWant = async () => {
   }
   wanting.value = true
   try {
+    // P2-9.8: 漏斗埋点 —— 想要节点
+    trackInteraction('secondhand_want', { itemId: id.value })
     try {
       await secondhandChatApi.sendItemCard(publisherId, id.value)
     } catch { /* 商品卡片失败不阻断进入聊天，聊天页仍带商品上下文 */ }
@@ -415,6 +426,9 @@ const handleFavorite = async () => {
 /** P2-9.7: 是否免费送商品（orderCost=0 且分类为免费送） */
 const isFreeGiveaway = computed(() =>
   Number(detail.value?.orderCost) === 0 && detail.value?.orderKind === '免费送')
+
+/** P2: 是否求购帖（发布者征商品，买家联系而非下单） */
+const isWantedPost = computed(() => detail.value?.orderKind === '求购')
 
 const handleBuy = async () => {
   if (buying.value || !id.value) return
@@ -516,9 +530,9 @@ const handleBump = async () => {
 /* 价格卡 */
 .detail__price-card { background: var(--bg-card); padding: var(--space-md) var(--space-lg); margin-bottom: var(--space-xs); }
 .detail__price-row { display: flex; align-items: baseline; gap: var(--space-sm); }
-.detail__price { font-size: 56rpx; color: var(--price, #FF4400); font-weight: 700; }
-.detail__price--free { color: #059669; font-size: 44rpx; }
-.detail__origin-price { font-size: var(--font-sm); color: var(--price-stroke, #bfbfbf); text-decoration: line-through; }
+.detail__price { font-size: 56rpx; color: var(--price, var(--price)); font-weight: 700; }
+.detail__price--free { color: var(--success); font-size: 44rpx; }
+.detail__origin-price { font-size: var(--font-sm); color: var(--price-stroke, var(--price-stroke)); text-decoration: line-through; }
 .detail__tag-nego {
   font-size: var(--font-xs); padding: 2rpx 12rpx; border-radius: var(--radius-xs);
   background: rgba(255, 214, 2, 0.25); color: #b8860b; font-weight: 500;
@@ -549,7 +563,7 @@ const handleBump = async () => {
 /* P2-9.1: 信用分等级标签 */
 .detail__seller-credit-badge {
   font-size: var(--font-xs);
-  color: #d97706;
+  color: var(--warning);
   background: #fef3c7;
   border-radius: 6rpx;
   padding: 2rpx 10rpx;
@@ -593,8 +607,8 @@ const handleBump = async () => {
 .detail__review-tags { display: flex; flex-wrap: wrap; gap: 8rpx; margin: 6rpx 0; }
 .detail__review-tag {
   font-size: var(--font-xs);
-  color: #4f46e5;
-  background: #eef2ff;
+  color: var(--accent);
+  background: rgba(79, 70, 229, 0.08);
   border-radius: 6rpx;
   padding: 2rpx 12rpx;
 }
@@ -607,7 +621,7 @@ const handleBump = async () => {
 .detail__similar-img { width: 200rpx; height: 200rpx; border-radius: var(--radius-md); background: var(--bg-hover); }
 .detail__similar-img--placeholder { display: flex; align-items: center; justify-content: center; font-size: 60rpx; }
 .detail__similar-name { font-size: var(--font-xs); color: var(--text-primary); margin-top: var(--space-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200rpx; }
-.detail__similar-price { font-size: var(--font-sm); color: var(--price, #FF4400); font-weight: 700; }
+.detail__similar-price { font-size: var(--font-sm); color: var(--price, var(--price)); font-weight: 700; }
 
 /* 底部操作栏 */
 .detail__bar {

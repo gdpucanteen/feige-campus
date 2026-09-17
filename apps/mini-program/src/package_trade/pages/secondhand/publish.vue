@@ -30,6 +30,16 @@
 
         <!-- 描述 -->
         <view class="form__section">
+          <view class="form__label-row">
+            <text class="form__label">{{ t('描述') }}</text>
+            <!-- P2-9.8: AI 文案生成（需标题+分类，Coze 未配置时提示） -->
+            <text
+              v-if="form.orderTitle"
+              class="form__label-hint"
+              style="color: #4f46e5"
+              @tap="generateAiCopy"
+            >{{ copyLoading ? t('AI 生成中...') : '✨ AI 生成描述' }}</text>
+          </view>
           <textarea v-model="form.orderContent" class="form__textarea" :placeholder="t('详细描述商品成色、使用情况等')" maxlength="2000" />
         </view>
 
@@ -65,16 +75,27 @@
 
         <!-- 价格卡：现价 + 原价(划线，选填) + 可小刀开关（P1-2） -->
         <view class="form__section">
+          <!-- P2: 求购/免费送 快捷模式 -->
+          <view class="form__mode-row">
+            <text
+              :class="['form__mode-chip', { 'form__mode-chip--active': form.orderKind === '求购' }]"
+              @tap="toggleWantMode"
+            >🔍 {{ t('我是求购') }}</text>
+            <text
+              :class="['form__mode-chip', { 'form__mode-chip--active': isFreeGiveaway }]"
+              @tap="toggleFreeMode"
+            >🎁 {{ t('免费送') }}</text>
+          </view>
           <view class="form__price-line">
-            <text class="form__label">{{ t('价格') }}</text>
+            <text class="form__label">{{ isWantedMode ? t('预算') : t('价格') }}</text>
             <!-- P3: 智能定价建议入口 -->
-            <text class="form__price-ai" @tap="fetchPriceSuggestion">✨ {{ priceSuggestionText || t('同款行情') }}</text>
+            <text v-if="!isWantedMode" class="form__price-ai" @tap="fetchPriceSuggestion">✨ {{ priceSuggestionText || t('同款行情') }}</text>
             <view class="form__price-input">
               <text class="form__price-symbol">¥</text>
               <input v-model="form.orderCost" class="form__price" type="digit" placeholder="0.00" />
             </view>
           </view>
-          <view v-if="priceSuggestionText" class="form__price-suggest">
+          <view v-if="priceSuggestionText && !isWantedMode" class="form__price-suggest">
             <text>{{ priceSuggestionText }}</text>
             <text class="form__price-suggest-apply" @tap="applySuggestedPrice">{{ t('采用中位数') }}</text>
           </view>
@@ -119,7 +140,7 @@
 import { ref, reactive, computed } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { secondhandApi, ossApi, ApiError } from '@/services/api'
+import { secondhandApi, ossApi, aiApi, ApiError } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 import { detectProhibitedWords } from './shared'
@@ -140,9 +161,46 @@ const form = reactive({
   negotiable: 0 as 0 | 1,
 })
 
+// P2: 发布模式 —— 求购（买家发帖征商品）/ 免费送（0元赠送），均以 orderKind 标记
+const isWantedMode = computed(() => form.orderKind === '求购')
+const isFreeGiveaway = computed(() => form.orderKind === '免费送')
+const toggleWantMode = () => {
+  form.orderKind = isWantedMode.value ? '' : '求购'
+}
+const toggleFreeMode = () => {
+  if (isFreeGiveaway.value) {
+    form.orderKind = ''
+  } else {
+    form.orderKind = '免费送'
+    form.orderCost = 0
+  }
+}
+
 // P3: 智能定价建议 —— 同分类成交价中位数/区间（后端聚合已成交数据）
 const priceSuggestionText = ref('')
 let priceSuggestTimer: ReturnType<typeof setTimeout> | null = null
+
+// P2-9.8: AI 出售文案生成
+const copyLoading = ref(false)
+const generateAiCopy = async () => {
+  if (copyLoading.value) return
+  if (!form.orderTitle.trim()) { Taro.showToast({ title: t('请先填写标题'), icon: 'none' }); return }
+  copyLoading.value = true
+  try {
+    const condition = conditionOptions[form.conditionLevel]?.label
+    const res = await aiApi.secondhandCopy(form.orderTitle.trim() + (condition ? `（${t(condition)}）` : ''))
+    if (res?.available && res.copy) {
+      form.orderContent = res.copy
+      Taro.showToast({ title: t('文案已生成'), icon: 'success' })
+    } else {
+      Taro.showToast({ title: t('AI 暂时不可用，请手动填写'), icon: 'none' })
+    }
+  } catch (e) {
+    Taro.showToast({ title: (e as Error)?.message || t('生成失败'), icon: 'none' })
+  } finally {
+    copyLoading.value = false
+  }
+}
 
 const fetchPriceSuggestion = async () => {
   if (!form.orderKind) { Taro.showToast({ title: t('请先选择分类'), icon: 'none' }); return }
@@ -300,9 +358,11 @@ const handleSubmit = async () => {
     Taro.showToast({ title: t('请选择分类'), icon: 'none' })
     return
   }
+  // P2: 求购/免费送模式 —— 0 元合法（求购=预算可面议，免费送=赠送）
+  const specialMode = isWantedMode.value || isFreeGiveaway.value
   const price = typeof form.orderCost === 'string' ? parseFloat(form.orderCost) : form.orderCost
-  if (isNaN(price) || price <= 0) {
-    Taro.showToast({ title: t('请输入有效价格'), icon: 'none' })
+  if ((!specialMode || isWantedMode.value) && (isNaN(price) || price <= 0)) {
+    Taro.showToast({ title: isWantedMode.value ? t('请输入预算') : t('请输入有效价格'), icon: 'none' })
     return
   }
   const originalPrice = form.originalPrice === '' ? undefined : parseFloat(String(form.originalPrice))
@@ -350,6 +410,16 @@ const handleSubmit = async () => {
 .publish-scroll { height: calc(100vh - 100rpx - 140rpx); }
 .form { padding: var(--space-md); }
 .form__section { background: var(--bg-card); border-radius: var(--radius-md); padding: var(--space-md); margin-bottom: var(--space-sm); }
+/* P2: 求购/免费送快捷模式 */
+.form__mode-row { display: flex; gap: 12rpx; margin-bottom: var(--space-sm); }
+.form__mode-chip {
+  font-size: 26rpx; color: var(--text-secondary); background: var(--bg-page);
+  border-radius: 28rpx; padding: 12rpx 28rpx; border: 2rpx solid transparent;
+}
+.form__mode-chip--active {
+  color: #4f46e5; background: #eef2ff;
+  border-color: #4f46e5; font-weight: 600;
+}
 .form__label-row { display: flex; align-items: center; justify-content: space-between; }
 .form__label { font-size: 26rpx; color: var(--text-secondary); display: block; margin-bottom: var(--space-sm); }
 .form__label-hint { font-size: var(--font-xs); color: var(--warning); }
@@ -378,9 +448,9 @@ const handleSubmit = async () => {
 .form__price-line + .form__price-line { margin-top: var(--space-sm); }
 .form__price-line .form__label { margin-bottom: 0; flex-shrink: 0; }
 .form__price-input { display: flex; align-items: center; flex: 1; justify-content: flex-end; }
-.form__price-symbol { font-size: 36rpx; color: var(--price, #FF4400); font-weight: 700; margin-right: var(--space-xs); }
-.form__price { flex: 1; font-size: var(--font-lg); font-weight: 600; color: var(--price, #FF4400); border: none; text-align: right; }
-.form__origin-symbol { font-size: var(--font-md); color: var(--price-stroke, #bfbfbf); margin-right: var(--space-xs); }
+.form__price-symbol { font-size: 36rpx; color: var(--price, var(--price)); font-weight: 700; margin-right: var(--space-xs); }
+.form__price { flex: 1; font-size: var(--font-lg); font-weight: 600; color: var(--price, var(--price)); border: none; text-align: right; }
+.form__origin-symbol { font-size: var(--font-md); color: var(--price-stroke, var(--price-stroke)); margin-right: var(--space-xs); }
 .form__origin-price { flex: 1; font-size: var(--font-md); color: var(--text-secondary); border: none; text-align: right; }
 
 .form__notice { background: var(--warning-bg); border-radius: var(--radius-md); padding: var(--space-md); margin-bottom: var(--space-md); }

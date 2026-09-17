@@ -24,7 +24,7 @@
     </view>
     <!-- P2: 运营位/Banner -->
     <view v-if="banner" class="sh-banner" @tap="onBannerTap">
-      <image v-if="banner.image" class="sh-banner__img" :src="banner.image" mode="aspectFill" />
+      <image v-if="banner.image" class="sh-banner__img" :src="ossImage(banner.image, 750)" mode="aspectFill" lazy-load />
       <view class="sh-banner__content">
         <text class="sh-banner__title">{{ banner.title }}</text>
         <text v-if="banner.subtitle" class="sh-banner__subtitle">{{ banner.subtitle }}</text>
@@ -36,7 +36,7 @@
       <scroll-view scroll-x class="sh-recommend__scroll">
         <view class="sh-recommend__row">
           <view v-for="item in recommendations" :key="item.id" class="sh-recommend__card" @tap="goDetail(item.id)">
-            <image v-if="itemImg(item)" class="sh-recommend__img" :src="itemImg(item)" mode="aspectFill" />
+            <image v-if="itemImg(item)" class="sh-recommend__img" :src="itemImg(item)" mode="aspectFill" lazy-load />
             <view v-else class="sh-recommend__img sh-recommend__img--placeholder"><text>📦</text></view>
             <text class="sh-recommend__name">{{ item.orderTitle }}</text>
             <text class="sh-recommend__price">¥{{ formatPrice(item.orderCost) }}</text>
@@ -68,7 +68,7 @@
         <view class="sh-col">
           <view v-for="item in leftCol" :key="item.id" class="sh-card" @tap="goDetail(item.id)">
             <view class="sh-card__imgwrap">
-              <image v-if="itemImg(item)" class="sh-card__img" :src="itemImg(item)" mode="widthFix" @load="onImgLoad(item.id, $event)" />
+              <image v-if="itemImg(item)" class="sh-card__img" :src="itemImg(item)" mode="widthFix" lazy-load @load="onImgLoad(item.id, $event)" />
               <view v-else class="sh-card__img sh-card__img--placeholder"><text>📦</text></view>
               <!-- 收藏角标（favCount 后端就绪后展示） -->
               <view v-if="item.favCount" class="sh-card__fav">♡ {{ item.favCount }}</view>
@@ -98,7 +98,7 @@
         <view class="sh-col">
           <view v-for="item in rightCol" :key="item.id" class="sh-card" @tap="goDetail(item.id)">
             <view class="sh-card__imgwrap">
-              <image v-if="itemImg(item)" class="sh-card__img" :src="itemImg(item)" mode="widthFix" @load="onImgLoad(item.id, $event)" />
+              <image v-if="itemImg(item)" class="sh-card__img" :src="itemImg(item)" mode="widthFix" lazy-load @load="onImgLoad(item.id, $event)" />
               <view v-else class="sh-card__img sh-card__img--placeholder"><text>📦</text></view>
               <view v-if="item.favCount" class="sh-card__fav">♡ {{ item.favCount }}</view>
               <view v-if="item.orderState !== 0" :class="['sh-card__state', { 'sh-card__state--sold': item.orderState === 2 }]">{{ stateText(item.orderState) }}</view>
@@ -185,7 +185,9 @@ import { ref, computed } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import { ossImage } from '@/utils/ossImage'
 import { secondhandApi, secondhandChatApi, request } from '@/services/api'
+import { useAnalytics } from '@/composables/useAnalytics'
 import type { SecondhandOrderResult } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
@@ -279,6 +281,9 @@ useLoad(() => {
   loadData(1)
   loadBanner()
   loadRecommendations()
+  // P2-9.8: 二手漏斗埋点 —— 曝光节点
+  const { trackPageView } = useAnalytics()
+  trackPageView('secondhand_index')
 })
 
 /** P2: 加载运营位Banner —— 已接口化：运营后台广告位 showPosition=secondhand_banner 投放；无广告回退静态文案 */
@@ -446,7 +451,7 @@ const goPublish = () => Taro.navigateTo({ url: '/package_trade/pages/secondhand/
 .sh-recommend__img { width: 200rpx; height: 200rpx; border-radius: var(--radius-md); background: var(--bg-hover); }
 .sh-recommend__img--placeholder { display: flex; align-items: center; justify-content: center; font-size: 60rpx; }
 .sh-recommend__name { font-size: var(--font-xs); color: var(--text-primary); margin-top: var(--space-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200rpx; }
-.sh-recommend__price { font-size: var(--font-sm); color: var(--price, #FF4400); font-weight: 700; }
+.sh-recommend__price { font-size: var(--font-sm); color: var(--price, var(--price)); font-weight: 700; }
 .sh-banner__img { width: 200rpx; height: 120rpx; flex-shrink: 0; }
 .sh-banner__content { padding: var(--space-md); flex: 1; }
 .sh-banner__title { font-size: var(--font-sm); color: var(--text-inverse); font-weight: 600; display: block; }
@@ -493,8 +498,8 @@ const goPublish = () => Taro.navigateTo({ url: '/package_trade/pages/secondhand/
 .sh-card__body { padding: var(--space-sm); }
 .sh-card__title { font-size: 26rpx; font-weight: 600; color: var(--text-primary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.4; }
 .sh-card__price-row { display: flex; align-items: baseline; gap: var(--space-xs); margin: var(--space-xs) 0; flex-wrap: wrap; }
-.sh-card__price { font-size: 32rpx; color: var(--price, #FF4400); font-weight: 700; }
-.sh-card__origin { font-size: 22rpx; color: var(--price-stroke, #bfbfbf); text-decoration: line-through; }
+.sh-card__price { font-size: 32rpx; color: var(--price, var(--price)); font-weight: 700; }
+.sh-card__origin { font-size: 22rpx; color: var(--price-stroke, var(--price-stroke)); text-decoration: line-through; }
 .sh-card__nego { font-size: 20rpx; padding: 0 8rpx; border-radius: var(--radius-xs); background: rgba(255, 214, 2, 0.25); color: #b8860b; }
 .sh-card__meta { display: flex; align-items: center; gap: var(--space-xs); flex-wrap: wrap; }
 .sh-card__condition { font-size: 20rpx; color: var(--info); background: var(--info-bg); padding: 2rpx 8rpx; border-radius: var(--radius-xs); }
@@ -542,7 +547,7 @@ const goPublish = () => Taro.navigateTo({ url: '/package_trade/pages/secondhand/
   height: 80rpx; padding: 0 32rpx;
   background: var(--accent); border-radius: var(--radius-full);
   display: flex; align-items: center; gap: 4rpx;
-  box-shadow: 0 8rpx 24rpx rgba(79, 70, 229, 0.4);
+  box-shadow: var(--shadow-fab);
   z-index: 90;
 }
 .sh-fab__icon { font-size: 36rpx; color: var(--accent-contrast); line-height: 1; }

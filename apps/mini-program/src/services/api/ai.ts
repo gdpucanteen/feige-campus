@@ -10,6 +10,9 @@ export const aiApi = {
   /** P2-6: 帖子AI摘要（消耗1积分；available=false 表示AI不可用） */
   summary: (contentId: string) =>
     request<{ summary: string; available: boolean }>({ url: '/v1/ai/summary', params: { contentId } }),
+  /** P2-9.8: 二手闲置出售文案生成（消耗1积分） */
+  secondhandCopy: (itemName: string, condition?: string, notes?: string) =>
+    request<{ copy: string; available: boolean }>({ url: '/v1/ai/secondhand-copy', params: { itemName, condition, notes } }),
 }
 
 export const ragApi = {

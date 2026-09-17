@@ -47,6 +47,16 @@ public interface CozeService {
     String summarize(String title, String content);
 
     /**
+     * P2-9.8: 二手闲置出售文案生成（非流式）
+     *
+     * @param itemName  物品名
+     * @param condition 成色描述（全新/几乎全新/轻微使用/明显使用）
+     * @param notes     卖家补充要点（可空）
+     * @return 文案文本；Coze 未配置或失败时返回 null
+     */
+    String generateSecondhandCopy(String itemName, String condition, String notes);
+
+    /**
      * BUG-P1-5: 语义搜索关键词扩展 — 将用户输入的关键词发送给Coze API，
      * 获取语义相关的扩展关键词，用于ES搜索。
      * <p>

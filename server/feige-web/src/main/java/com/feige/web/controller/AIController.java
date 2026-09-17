@@ -143,6 +143,29 @@ public class AIController {
                 "available", summary != null));
     }
 
+    @Operation(summary = "二手闲置出售文案生成")
+    @GetMapping("/secondhand-copy")
+    @RateLimit(key = "user", limit = 10, window = 60, name = "ai-secondhand-copy")
+    public CommonResult<?> secondhandCopy(
+            @RequestParam String itemName,
+            @RequestParam(required = false) String condition,
+            @RequestParam(required = false) String notes,
+            HttpServletRequest request) {
+        // P2-9.8: 发布页 AI 文案 —— Coze 未配置/失败时返回空文案
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        if (itemName == null || itemName.isBlank()) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "物品名不能为空");
+        }
+        aiTokenService.consumeToken(userId, 1);
+        String copy = cozeService.generateSecondhandCopy(itemName, condition, notes);
+        return CommonResult.ok(java.util.Map.of(
+                "copy", copy != null ? copy : "",
+                "available", copy != null));
+    }
+
     @Operation(summary = "AI搜索帖子")
     @GetMapping("/search")
     @RateLimit(key = "user", limit = 10, window = 60, name = "ai-search")    public CommonResult<?> aiSearch(
