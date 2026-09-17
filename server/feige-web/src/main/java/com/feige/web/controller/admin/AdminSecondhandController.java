@@ -10,9 +10,11 @@ import com.feige.common.result.ErrorCode;
 import com.feige.common.result.PageResult;
 import com.feige.service.domain.trade.entity.Secondhand;
 import com.feige.service.domain.trade.service.SecondhandService;
+import com.feige.service.domain.operation.service.AdminAuditRecorder;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -40,6 +42,10 @@ public class AdminSecondhandController {
     // P2: 结算模式切换（平台代持/微信分账/电商收付通）
     private final com.feige.service.domain.payment.service.SecondhandSettlementService settlementService;
 
+    /** 审计P1-18修复: 资金级操作落库审计（required=false 保持既有构造器/单测兼容） */
+    @Autowired(required = false)
+    private AdminAuditRecorder auditRecorder;
+
     @Operation(summary = "当前结算模式")
     @GetMapping("/settlement-mode")
     public CommonResult<String> getSettlementMode() {
@@ -50,7 +56,17 @@ public class AdminSecondhandController {
     @PutMapping("/settlement-mode")
     @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-settlement-mode")
     public CommonResult<String> setSettlementMode(@RequestParam String mode) {
+        // 审计P1修复: 结算模式是全平台资金级开关且切换影响在途担保订单——仅平台管理员可操作并强制落审计
+        if (!com.feige.common.security.SecurityUtils.isSuperAdmin()) {
+            return CommonResult.fail(ErrorCode.FORBIDDEN, "结算模式切换仅平台管理员可操作");
+        }
+        String oldMode = settlementService.getMode();
         settlementService.setMode(mode);
+        if (auditRecorder != null) {
+            auditRecorder.record(com.feige.common.security.SecurityUtils.getCurrentUserId(), 0,
+                    AdminAuditRecorder.KIND_SETTLEMENT_MODE, "global",
+                    "settlementMode: " + oldMode + " -> " + mode, "admin-set-settlement-mode");
+        }
         return CommonResult.ok(settlementService.getMode(), "结算模式已切换");
     }
 
@@ -76,7 +92,11 @@ public class AdminSecondhandController {
         if (status >= 0) {
             wrapper.eq(Secondhand::getOrderState, status);
         }
-        if (schoolId != null && schoolId > 0) {
+        // 审计P1修复(租户隔离): 非平台管理员强制本校——请求参数 schoolId 仅平台管理员可指定
+        if (!com.feige.common.security.SecurityUtils.isSuperAdmin()) {
+            Long jwtSchoolId = com.feige.common.security.SecurityUtils.getCurrentSchoolId();
+            wrapper.eq(Secondhand::getSchoolId, jwtSchoolId == null ? 0 : jwtSchoolId.intValue());
+        } else if (schoolId != null && schoolId > 0) {
             wrapper.eq(Secondhand::getSchoolId, schoolId);
         }
         if (keyword != null && !keyword.isBlank()) {
@@ -103,6 +123,24 @@ public class AdminSecondhandController {
         if (status < 0 || status > 3) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "无效状态码: " + status);
         }
+        // 审计P1修复(租户隔离+审计): 先取单校验本校归属；对在途担保单(escrow=0/3/4)禁止强制改状态
+        // ——此前可直接把托管中订单打回在售，制造"一物双卖+资金错位"（审计P2-3）
+        Secondhand item = secondhandService.getById(id);
+        if (item == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "二手商品不存在");
+        }
+        if (!com.feige.common.security.SecurityUtils.isSuperAdmin()) {
+            Long jwtSchoolId = com.feige.common.security.SecurityUtils.getCurrentSchoolId();
+            if (item.getSchoolId() != null && jwtSchoolId != null
+                    && item.getSchoolId() != jwtSchoolId.intValue()) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "无权操作其他学校的商品");
+            }
+        }
+        Integer escrow = item.getEscrowState();
+        if (status == 0 && escrow != null && (escrow == 0 || escrow == 3 || escrow == 4)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                    "该商品存在在途担保资金，请先完成仲裁放款/退款后再操作上架");
+        }
         // SEC修复: 移除 getById read-modify-write 竞态窗口，直接 CAS 更新
         int affected = secondhandService.getBaseMapper().update(null,
                 new LambdaUpdateWrapper<Secondhand>()
@@ -111,6 +149,12 @@ public class AdminSecondhandController {
                         .set(Secondhand::getUpdateTime, LocalDateTime.now()));
         if (affected == 0) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "二手商品不存在");
+        }
+        if (auditRecorder != null) {
+            auditRecorder.record(com.feige.common.security.SecurityUtils.getCurrentUserId(),
+                    item.getSchoolId() == null ? 0 : item.getSchoolId(),
+                    AdminAuditRecorder.KIND_SECONDHAND, id,
+                    "orderState: " + item.getOrderState() + " -> " + status, "admin-force-status");
         }
         return CommonResult.ok(null, "操作成功");
     }
@@ -254,8 +298,20 @@ public class AdminSecondhandController {
     @PutMapping("/arbitration/{id}/release")
     @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-secondhand-force-release")
     public CommonResult<Void> forceRelease(@PathVariable String id) {
+        // 审计P1修复(租户隔离): 资金级裁决仅本校（平台管理员放行）
+        Secondhand item = secondhandService.getById(id);
+        CommonResult<Void> denied = ensureSameSchool(item);
+        if (denied != null) {
+            return denied;
+        }
         // E2-1修复: 资金级裁决透传操作者 — service 落 operator 定责日志
         secondhandService.adminForceRelease(id, com.feige.common.security.SecurityUtils.getCurrentUserId());
+        if (auditRecorder != null && item != null) {
+            auditRecorder.record(com.feige.common.security.SecurityUtils.getCurrentUserId(),
+                    item.getSchoolId() == null ? 0 : item.getSchoolId(),
+                    AdminAuditRecorder.KIND_SECONDHAND, id,
+                    "escrow force-release to seller, amount=" + item.getOrderCost(), "admin-force-release");
+        }
         return CommonResult.ok(null, "已强制放款给卖家");
     }
 
@@ -263,8 +319,36 @@ public class AdminSecondhandController {
     @PutMapping("/arbitration/{id}/refund")
     @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-secondhand-force-refund")
     public CommonResult<Void> forceRefund(@PathVariable String id) {
+        // 审计P1修复(租户隔离): 资金级裁决仅本校（平台管理员放行）
+        Secondhand item = secondhandService.getById(id);
+        CommonResult<Void> denied = ensureSameSchool(item);
+        if (denied != null) {
+            return denied;
+        }
         // E2-1修复: 资金级裁决透传操作者 — service 落 operator 定责日志
         secondhandService.adminForceRefund(id, com.feige.common.security.SecurityUtils.getCurrentUserId());
+        if (auditRecorder != null && item != null) {
+            auditRecorder.record(com.feige.common.security.SecurityUtils.getCurrentUserId(),
+                    item.getSchoolId() == null ? 0 : item.getSchoolId(),
+                    AdminAuditRecorder.KIND_SECONDHAND, id,
+                    "escrow force-refund to buyer, amount=" + item.getOrderCost(), "admin-force-refund");
+        }
         return CommonResult.ok(null, "已强制退款给买家");
+    }
+
+    /** 审计P1修复: 非平台管理员仅能裁决本校商品（null/0 学校视为平台侧） */
+    private CommonResult<Void> ensureSameSchool(Secondhand item) {
+        if (item == null) {
+            return CommonResult.fail(ErrorCode.NOT_FOUND, "二手商品不存在");
+        }
+        if (com.feige.common.security.SecurityUtils.isSuperAdmin()) {
+            return null;
+        }
+        Long jwtSchoolId = com.feige.common.security.SecurityUtils.getCurrentSchoolId();
+        if (item.getSchoolId() != null && item.getSchoolId() > 0
+                && jwtSchoolId != null && item.getSchoolId() != jwtSchoolId.intValue()) {
+            return CommonResult.fail(ErrorCode.FORBIDDEN, "无权操作其他学校的商品");
+        }
+        return null;
     }
 }

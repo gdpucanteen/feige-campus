@@ -69,37 +69,38 @@
       <el-table-column
         :label="t('操作人')"
         width="120"
-        prop="userId"
+        prop="operator"
       />
       <el-table-column
         :label="t('操作类型')"
         width="120"
       >
         <template #default="{ row }">
-          <el-tag>{{ row.action || row.operationType || t('操作') }}</el-tag>
+          <el-tag>{{ kindLabel(row.targetKind) }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column
         :label="t('操作对象')"
         min-width="200"
         show-overflow-tooltip
-        prop="target"
+        prop="targetId"
       />
       <el-table-column
         :label="t('详情')"
         min-width="200"
         show-overflow-tooltip
-        prop="detail"
+        prop="changeInfo"
       />
       <el-table-column
-        :label="t('IP地址')"
-        width="140"
-        prop="ip"
+        :label="t('备注')"
+        min-width="160"
+        show-overflow-tooltip
+        prop="note"
       />
       <el-table-column
         :label="t('时间')"
         width="180"
-        prop="createTime"
+        prop="operateTime"
       />
     </el-table>
     <el-empty
@@ -135,6 +136,19 @@ const total = ref(0)
 // A18修复: 搜索筛选参数
 const filterUserId = ref('')
 const filterAction = ref('')
+
+// 审计P1-18修复: bbs_operation_record 实体字段为 targetKind(int)，前端此前绑定的
+// userId/target/detail/ip/createTime 均为不存在字段——即便后端有记录页面也全列空白。
+const KIND_LABELS: Record<number, string> = {
+  10: '用户',
+  20: '内容',
+  30: '二手',
+  40: '跑腿',
+  50: '结算模式',
+  90: '反馈',
+}
+const kindLabel = (kind?: number) =>
+  (kind != null && KIND_LABELS[kind]) || t('操作') + (kind != null ? `#${kind}` : '')
 
 // FEAT-16: 筛选条件交给后端分页查询，避免只过滤当前页导致漏审计记录。
 const filteredData = computed(() => tableData.value)

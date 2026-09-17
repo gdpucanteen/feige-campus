@@ -86,9 +86,16 @@ public interface UserService extends IService<User> {
     void incrementHomepageView(String userId);
 
     /**
-     * 分页查询用户(管理后台)
+     * 分页查询用户(管理后台) — 审计P1租户隔离重载: schoolId 非空时仅返回该校用户，null 为平台全量
      */
-    Page<User> pageUsers(int page, int size, String keyword, Integer state);
+    Page<User> pageUsers(int page, int size, String keyword, Integer state, Integer schoolId);
+
+    /**
+     * 旧 4 参签名保留委托语义（既有调用方/单测兼容）
+     */
+    default Page<User> pageUsers(int page, int size, String keyword, Integer state) {
+        return pageUsers(page, size, keyword, state, null);
+    }
 
     /**
      * T2.4: 用户注销 — 真实清理流程，不是假注销。

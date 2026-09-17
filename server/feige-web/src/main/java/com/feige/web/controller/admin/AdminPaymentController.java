@@ -40,6 +40,11 @@ public class AdminPaymentController {
             @RequestParam(required = false) Integer state) {
         LambdaQueryWrapper<PayRecord> wrapper = new LambdaQueryWrapper<PayRecord>()
                 .orderByDesc(PayRecord::getCreateTime);
+        // 审计P1修复(租户隔离): 非平台管理员仅见本校支付流水——此前任何校级管理员可查看全平台资金记录
+        if (!com.feige.common.security.SecurityUtils.isSuperAdmin()) {
+            Long jwtSchoolId = com.feige.common.security.SecurityUtils.getCurrentSchoolId();
+            wrapper.eq(PayRecord::getSchoolId, jwtSchoolId == null ? 0 : jwtSchoolId.intValue());
+        }
         if (state != null) {
             wrapper.eq(PayRecord::getPayState, state);
         }

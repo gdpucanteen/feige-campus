@@ -622,7 +622,7 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     }
 
     @Override
-    public Page<User> pageUsers(int page, int size, String keyword, Integer state) {
+    public Page<User> pageUsers(int page, int size, String keyword, Integer state, Integer schoolId) {
         // P2-2说明: keyword 搜索使用 LIKE 模糊匹配，当前校园论坛用户量 < 10万性能可接受。
         // 如用户量增长到 10万+，建议迁移到 ES 全文索引或添加 nickname 前缀索引。
         LambdaQueryWrapper<User> wrapper = new LambdaQueryWrapper<>();
@@ -631,6 +631,10 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         }
         if (state != null) {
             wrapper.eq(User::getUserState, state);
+        }
+        // 审计P1修复(租户隔离): 管理端用户列表按校过滤——此前校级管理员可枚举全平台用户
+        if (schoolId != null) {
+            wrapper.eq(User::getSchoolId, schoolId);
         }
         wrapper.orderByDesc(User::getCreateTime);
         return page(new Page<>(page, size), wrapper);
