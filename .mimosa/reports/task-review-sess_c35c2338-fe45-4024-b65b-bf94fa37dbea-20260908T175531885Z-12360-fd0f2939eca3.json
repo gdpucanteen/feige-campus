@@ -1,0 +1,387 @@
+{
+  "schema_version": "mimosa-task-review/v2",
+  "run_id": "20260908T175531885Z-12360-fd0f2939eca3",
+  "run_status": "inconclusive",
+  "errors": [
+    {
+      "stage": "candidate-select",
+      "target": "apps/admin/src/views/settings/operation-config-coverage.spec.ts",
+      "reason": "candidate_limit_exceeded: 16 changed reviewable file(s) were not scanned because the limit is 20"
+    }
+  ],
+  "coverage": {
+    "schema_version": "mimosa-hook-coverage/v1",
+    "status": "partial",
+    "scope": "hook_observed_diff",
+    "baseline": {
+      "complete": true,
+      "captured_files": 1334,
+      "candidate_limit": 5000,
+      "truncated": false,
+      "enumeration_error_count": 0,
+      "snapshot_error_count": 0,
+      "compensated_target_count": 36
+    },
+    "change_tracking": {
+      "touched_observed": 4,
+      "touched_retained": 4,
+      "truncated": false,
+      "bash_mutation": true,
+      "bash_discovered": 36,
+      "bash_discovery_limit": 80,
+      "bash_discovery_truncated": false
+    },
+    "candidates": {
+      "eligible_files": 36,
+      "selected_files": 20,
+      "limit": 20,
+      "truncated": true
+    },
+    "scanning": {
+      "required_files": 15,
+      "scanned_files": 15,
+      "skipped_files": 0,
+      "failed_files": 0,
+      "project_checks_required": 0,
+      "project_checks_completed": 0
+    },
+    "notification": {
+      "eligible_findings": 0,
+      "detailed_findings": 0,
+      "detail_limit": 3,
+      "truncated": false
+    },
+    "reason_counts": {
+      "candidate_limit_exceeded": 1,
+      "project_check_failed": 1
+    },
+    "reasons": [
+      {
+        "code": "candidate_limit_exceeded",
+        "stage": "candidate-select",
+        "target": "apps/admin/src/views/settings/operation-config-coverage.spec.ts",
+        "detail": "16 changed reviewable file(s) were not scanned because the limit is 20",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "candidate-select",
+        "target": "apps/admin/src/views/settings/operation-config-coverage.spec.ts",
+        "detail": "candidate_limit_exceeded: 16 changed reviewable file(s) were not scanned because the limit is 20",
+        "affects_completion": true
+      }
+    ],
+    "reasons_truncated": false
+  },
+  "generated_at": "2026-09-08T17:55:31.885Z",
+  "session_id": "sess_c35c2338-fe45-4024-b65b-bf94fa37dbea",
+  "target": ".",
+  "revision": "0c30d9e7264eda5923ef5ea6e20525b73e0a199e",
+  "rules_version": "unavailable",
+  "diff_hash": "b2784b78c8b621e79daf08aa848edabfc0b348ad3aa35f0573ac5d6437d51b14",
+  "diff": {
+    "algorithm": "sha256",
+    "changed_file_count": 15,
+    "changed_files": [
+      {
+        "file": "apps/admin/src/views/page-builder/renderers/shared.ts",
+        "ranges": [
+          {
+            "start": 73,
+            "end": 77
+          }
+        ],
+        "before_hash": "6a0f682264b7a0d44cebff06aaf4ec0eed16e720a664f9c676dd1665c50609da",
+        "after_hash": "de96c9ff91c2ca6546d5baa2b18c9dad4ca0a3b0835e4440dcc0750d5a59c7d3"
+      },
+      {
+        "file": "apps/mini-program/config/index.ts",
+        "ranges": [
+          {
+            "start": 89,
+            "end": 89
+          }
+        ],
+        "before_hash": "6e3968fdc4b8fb92384be2b53f03158d59bba5c2fd654476948fafc39ee224b0",
+        "after_hash": "f490d193fbc9c345ed7d136c2256a3ae8819b1ffbc8508811bdb7823bf2fac4a"
+      },
+      {
+        "file": "apps/mini-program/src/composables/useChatWebSocket.spec.ts",
+        "ranges": [
+          {
+            "start": 21,
+            "end": 22
+          }
+        ],
+        "before_hash": "9938ded848a142ee13f7e9e44fd1eaab269f9b3642fc43b8f61bd5153f1a4442",
+        "after_hash": "cbbd60b9c9d67cb44f54ccd3386f163ab25fac93de3eae30bc2a7e61a67e7733"
+      },
+      {
+        "file": "apps/mini-program/src/composables/useNetworkStatus-supplement.spec.ts",
+        "ranges": [
+          {
+            "start": 29,
+            "end": 29
+          }
+        ],
+        "before_hash": "19e5786594c9d84b1bf2f5426840a823b0ce34a99d01011d4571d329226400b5",
+        "after_hash": "39b1da44fdea62ec1b84427cce8bfc75e0cd1af9268ecd830741fd0bdac22abc"
+      },
+      {
+        "file": "apps/mini-program/src/composables/useNetworkStatus.spec.ts",
+        "ranges": [
+          {
+            "start": 29,
+            "end": 29
+          }
+        ],
+        "before_hash": "a2e94c9fd13aacf3a0a7c232d8f21cd9bfd2e003a80bdd6b73121d1ac05c7c4a",
+        "after_hash": "596768d06af5558034cfa1cdbbb172f56571eda19821d24e83fb2dfd3bc85cc5"
+      },
+      {
+        "file": "apps/mini-program/src/composables/useShareCenter.spec.ts",
+        "ranges": [
+          {
+            "start": 16,
+            "end": 16
+          },
+          {
+            "start": 63,
+            "end": 63
+          }
+        ],
+        "before_hash": "d5758105e3f73e3698a19cd1848ba384782c92e5bbd3f7f72fd882e381027326",
+        "after_hash": "46b612905665f3b59e31b37f73dbf318f77f2f7cb9bede3275279b0c0c5c0cbb"
+      },
+      {
+        "file": "apps/mini-program/src/composables/useShareCenter.ts",
+        "ranges": [
+          {
+            "start": 191,
+            "end": 192
+          },
+          {
+            "start": 222,
+            "end": 223
+          }
+        ],
+        "before_hash": "3d1ef2038c588e6adfee4676e5edc90f71059f66d65f73710a021a6910751d1e",
+        "after_hash": "c734fe4e8e6d17e36dc9695d5a9e311a2025c66fd4bf614bd2f95e90be6a5e5e"
+      },
+      {
+        "file": "apps/mini-program/src/composables/useThemeTokens.spec.ts",
+        "ranges": [
+          {
+            "start": 6,
+            "end": 8
+          },
+          {
+            "start": 18,
+            "end": 18
+          },
+          {
+            "start": 52,
+            "end": 52
+          },
+          {
+            "start": 99,
+            "end": 99
+          },
+          {
+            "start": 139,
+            "end": 139
+          }
+        ],
+        "before_hash": "a9b8faae5c317308d32f95d065d3e6451ba9d2bc165a35ee746c16872d29c6fd",
+        "after_hash": "45ae80cbdec4f523b9490f888a116b69e900ce7f27390c3c362571a2c42e1bfb"
+      },
+      {
+        "file": "apps/mini-program/src/services/api/auth.spec.ts",
+        "ranges": [
+          {
+            "start": 64,
+            "end": 64
+          },
+          {
+            "start": 68,
+            "end": 68
+          }
+        ],
+        "before_hash": "39f7acb4c3493e72e19a15c7ccd056435a0e936565b703c2af84b71f512c8b4b",
+        "after_hash": "db5eec91615e3692d40390c4e0ef551456dd40efcfeb98861e57efcebfc9bf98"
+      },
+      {
+        "file": "apps/mini-program/src/services/api/core-supplement.spec.ts",
+        "ranges": [
+          {
+            "start": 8,
+            "end": 13
+          },
+          {
+            "start": 21,
+            "end": 21
+          },
+          {
+            "start": 36,
+            "end": 36
+          },
+          {
+            "start": 64,
+            "end": 65
+          },
+          {
+            "start": 106,
+            "end": 106
+          },
+          {
+            "start": 117,
+            "end": 118
+          },
+          {
+            "start": 391,
+            "end": 391
+          },
+          {
+            "start": 423,
+            "end": 423
+          },
+          {
+            "start": 465,
+            "end": 465
+          },
+          {
+            "start": 484,
+            "end": 484
+          },
+          {
+            "start": 506,
+            "end": 506
+          }
+        ],
+        "before_hash": "09df7155611f51f105c42d664a00beb252db588b13385c841c5ddb7ff629ab03",
+        "after_hash": "7b4c004061a2fad0aa03180e49365cedf591d17f85e34c0c1da1063f718712ae"
+      },
+      {
+        "file": "apps/mini-program/src/services/api/core.spec.ts",
+        "ranges": [
+          {
+            "start": 214,
+            "end": 214
+          }
+        ],
+        "before_hash": "15c4c63c5c2c693df45c169ba69a7e60bd5aeac720cf5386aa4ea4148c6ea53b",
+        "after_hash": "9dcab0dcdd3623817071375ee74abc7fa2cea030316a10841619eb8fbdb9babd"
+      },
+      {
+        "file": "apps/mini-program/src/services/api/payment.ts",
+        "ranges": [
+          {
+            "start": 48,
+            "end": 48
+          }
+        ],
+        "before_hash": "95eaf6189ed8bea4f9f84031bf6f4a49fb5fcc117fa59f4d59fb956e19b48f84",
+        "after_hash": "9ff6e1717dbd7853eade04affc2b3fea6f34f8e119bd778b20320427aa9cb538"
+      },
+      {
+        "file": "apps/mini-program/src/services/api/rating.ts",
+        "ranges": [
+          {
+            "start": 41,
+            "end": 41
+          }
+        ],
+        "before_hash": "c3d86bbef899bee71cccea10a2677e7ae24e2a8efe83961a37084ca15d7d0c53",
+        "after_hash": "db77a37873820dd2f37075bda54d4b0d07b4fc0368da0d900cf61640fa9de63d"
+      },
+      {
+        "file": "apps/mini-program/src/stores/auth.spec.ts",
+        "ranges": [
+          {
+            "start": 4,
+            "end": 9
+          },
+          {
+            "start": 36,
+            "end": 36
+          },
+          {
+            "start": 40,
+            "end": 40
+          },
+          {
+            "start": 43,
+            "end": 45
+          },
+          {
+            "start": 52,
+            "end": 52
+          }
+        ],
+        "before_hash": "84758ed62c3d66813bc795a362b1385e7f094329fb7feb91f746fbc75c7e5c08",
+        "after_hash": "695fdc4d9d9f32e17fecc4a846fda9cf0cb49eccf2a7c978f6f05a4a2c2e4da9"
+      },
+      {
+        "file": "apps/mini-program/src/stores/theme-supplement.spec.ts",
+        "ranges": [
+          {
+            "start": 103,
+            "end": 103
+          }
+        ],
+        "before_hash": "260db382c33baebd811fde2e7749eac5b2c926a1137959a1a2eda35a5f1373d2",
+        "after_hash": "158a574493ac324644900ee5ab28f556021b2861613b6ad2326d90f7f484e584"
+      }
+    ]
+  },
+  "timing": {
+    "started_at": "2026-09-08T17:55:30.326Z",
+    "completed_at": "2026-09-08T17:55:31.885Z",
+    "duration_ms": 1559,
+    "measurement": "hook_wall_clock"
+  },
+  "tokens": {
+    "input": 0,
+    "output": 0,
+    "total": 0,
+    "model_calls": 0,
+    "measurement": "known-zero"
+  },
+  "telemetry": {
+    "schemaVersion": "mimosa-gate-telemetry/v1",
+    "profile": "gate",
+    "operation": "Stop",
+    "outcome": "partial/INCONCLUSIVE",
+    "latencyMs": 1559,
+    "peakMemoryBytes": 149942272,
+    "memoryMeasurement": "max-observed-process-rss",
+    "scannedFiles": 15,
+    "cache": {
+      "hits": 0,
+      "misses": 0,
+      "measurement": "not-applicable"
+    },
+    "denyCount": 0,
+    "tokens": {
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "modelCalls": 0,
+      "measurement": "known-zero"
+    }
+  },
+  "finding_count": 0,
+  "rewake_finding_count": 0,
+  "evidence_boundary": {
+    "scan": "candidate",
+    "static_fix_verification": "observed_static_only",
+    "runtime_verification": "not_performed"
+  },
+  "finding_events": [],
+  "findings": [],
+  "artifacts": {
+    "immutable_report": ".mimosa/reports/task-review-sess_c35c2338-fe45-4024-b65b-bf94fa37dbea-20260908T175531885Z-12360-fd0f2939eca3.json",
+    "latest_report": ".mimosa/reports/task-review-sess_c35c2338-fe45-4024-b65b-bf94fa37dbea.json",
+    "history_summary": ".mimosa/history/run-20260908T175531885Z-12360-fd0f2939eca3.json"
+  }
+}

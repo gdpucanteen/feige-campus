@@ -3,7 +3,7 @@
     <web-view v-if="url && isAllowed" :src="url" />
     <view v-else class="webview-page__error">
       <text style="font-size: 80rpx">⚠️</text>
-      <text class="webview-page__error-text">不安全的链接，无法打开</text>
+      <text class="webview-page__error-text">{{ t('不安全的链接，无法打开') }}</text>
     </view>
   </view>
 </template>
@@ -11,7 +11,9 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useLoad } from '@tarojs/taro'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const url = ref('')
 const isAllowed = ref(false)
 
@@ -77,7 +79,7 @@ useLoad((options) => {
 
   &__error-text {
     font-size: 28rpx;
-    color: #999;
+    color: var(--text-tertiary);
   }
 }
 </style>

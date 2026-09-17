@@ -1,14 +1,14 @@
-<template>
+﻿<template>
   <view class="clock-in-records-page">
-    <CustomNavBar title="打卡记录" show-back />
+    <CustomNavBar :title="t('打卡记录')" show-back />
 
     <view v-if="loading && records.length === 0" class="clock-in-records-page__loading">
-      <text>加载中...</text>
+      <text>{{ t('加载中...') }}</text>
     </view>
 
     <view v-else-if="!loading && records.length === 0" class="clock-in-records-page__empty">
       <text style="font-size: 80rpx">📅</text>
-      <text class="clock-in-records-page__empty-text">暂无打卡记录</text>
+      <text class="clock-in-records-page__empty-text">{{ t('暂无打卡记录') }}</text>
     </view>
 
     <scroll-view v-else scroll-y class="clock-in-records-page__list">
@@ -19,7 +19,7 @@
         </view>
         <view class="clock-in-records-page__card-content">
           <text class="clock-in-records-page__content-label">第 {{ item.dayIndex || 1 }} 天打卡</text>
-          <text class="clock-in-records-page__content-link" :class="`clock-in-records-page__state--${item.state}`">{{ stateMap[item.state] || '未知' }}</text>
+          <text class="clock-in-records-page__content-link" :class="`clock-in-records-page__state--${item.state}`">{{ stateMap[item.state] || t('未知') }}</text>
         </view>
       </view>
     </scroll-view>
@@ -31,7 +31,9 @@ import { ref } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { clockInApi, type ClockInRecord } from '@/services/api'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const loading = ref(true)
 const records = ref<ClockInRecord[]>([])
 const activityId = ref('')
@@ -43,24 +45,24 @@ useLoad((options) => {
 
 const loadData = async () => {
   if (!activityId.value) {
-    Taro.showToast({ title: '缺少活动ID', icon: 'none' })
+    Taro.showToast({ title: t('缺少活动ID'), icon: 'none' })
     loading.value = false
     return
   }
   try {
     const res = await clockInApi.myRecords(activityId.value)
     records.value = res || []
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } catch (e: unknown) {
+    Taro.showToast({ title: (e as Error)?.message || t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
 }
 
 const stateMap: Record<number, string> = {
-  0: '待支付',
-  1: '已打卡',
-  2: '已完成全部',
+  0: t('待支付'),
+  1: t('已打卡'),
+  2: t('已完成全部'),
 }
 
 const formatDate = (dateStr: string) => {
@@ -78,16 +80,16 @@ const formatTime = (dateStr: string) => {
 
 <style lang="scss">
 .clock-in-records-page {
-  min-height: 100vh; background: #f5f5f5;
-  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: #999; font-size: 28rpx; }
-  &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
+  min-height: 100vh; background: var(--bg-primary);
+  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: var(--text-tertiary); font-size: 28rpx; }
+  &__empty-text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
   &__list { padding: 16rpx; }
   &__card { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
   &__card-date { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8rpx; }
-  &__date-text { font-size: 30rpx; font-weight: 600; color: #333; }
-  &__time-text { font-size: 24rpx; color: #999; }
+  &__date-text { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
+  &__time-text { font-size: 24rpx; color: var(--text-tertiary); }
   &__card-content { display: flex; align-items: center; gap: 8rpx; }
-  &__content-label { font-size: 24rpx; color: #999; }
-  &__content-link { font-size: 24rpx; color: #4f46e5; }
+  &__content-label { font-size: 24rpx; color: var(--text-tertiary); }
+  &__content-link { font-size: 24rpx; color: var(--accent); }
 }
 </style>

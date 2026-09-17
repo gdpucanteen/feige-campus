@@ -1,7 +1,7 @@
 server:
   port: 8082
-  # A28修复: 统一与OSS视频上传限制为500MB（之前50MB导致大视频上传被Tomcat拦截）
-  max-http-form-post-size: 500MB
+  # A28修复: 统一与OSS视频上传限制为50MB
+  max-http-form-post-size: 50MB
   # H3修复: Tomcat 线程池显式配置
   tomcat:
     threads:
@@ -19,6 +19,9 @@ spring:
   profiles:
     # A25修复: 默认profile改为空，强制开发者显式指定 SPRING_PROFILES_ACTIVE=dev 或 prod
     # 防止生产环境误用dev默认密钥（ProductionSecurityValidator仅在prod profile下检查）
+    # P1-11修复: 启用ShardingSphere分库分表时追加sharding profile
+    # 示例: SPRING_PROFILES_ACTIVE=dev,sharding 或 SPRING_PROFILES_ACTIVE=prod,sharding
+    # 激活后Spring Boot自动加载application-sharding.yml（feige-web和feige-service的配置将合并生效）
     active: ${SPRING_PROFILES_ACTIVE:}
 
   # 数据源
@@ -57,15 +60,55 @@ spring:
   flyway:
     enabled: ${FLYWAY_ENABLED:true}
     baseline-on-migrate: true
-    baseline-version: 1
+    # P3-5修复: baseline-version 从 1 改为 0，确保 V1 建表 DDL 总是被执行
+    # 对于已有数据库: baseline 在版本 0，V1 的 CREATE IF NOT EXISTS 为幂等无副作用
+    # 对于新数据库: V1 创建全部核心表，V2+ 增量变更
+    baseline-version: 0
     locations: classpath:db/migration
     table: flyway_schema_history
 
   # Elasticsearch
   elasticsearch:
-    uris: ${ES_URIS:http://localhost:9200}
+    uris: ${ES_URIS:https://localhost:9200}
     username: ${ES_USERNAME:elastic}
     password: ${ES_PASSWORD:}
+
+  # P1新增: RabbitMQ
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:feige}
+    password: ${RABBITMQ_PASSWORD:}
+    virtual-host: /
+    # 连接超时
+    connection-timeout: 10000
+    # R10-BUG-12修复: 启用 publisher confirm/return，
+    # RabbitMQConfig 中 RabbitTemplate 的 ConfirmCallback/ReturnsCallback 随之生效，
+    # broker 侧丢消息(未入 Exchange / 路由失败)不再是静默丢失
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+    # 注意: 下方 listener.simple 为 Boot 自动配置默认值 — 项目在 RabbitMQConfig 中
+    # 自定义了 rabbitListenerContainerFactory(全局 MANUAL ACK) 接管后，
+    # 本节 prefetch/acknowledge-mode/retry/concurrency 对实际容器**不生效**
+    #（自定义工厂未配置重试拦截器，实际语义为"一次失败即进死信、无重试"）。
+    # 保留仅作为文档参考，勿按此节调整行为。
+    listener:
+      simple:
+        prefetch: 10
+        # 历史配置: 曾从 auto 改为 manual，与消费者手动 ACK 代码一致
+        # （现由自定义 rabbitListenerContainerFactory 接管生效）
+        acknowledge-mode: manual
+        # 消费失败重试: 最多 3 次，间隔 1s（自定义工厂接管后此重试配置不生效）
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 1000
+          multiplier: 2
+        # 并发消费者数
+        concurrency: 2
+        max-concurrency: 8
 
   # Jackson
   jackson:
@@ -74,11 +117,18 @@ spring:
     default-property-inclusion: non_null
 
   # 文件上传
-  # A28修复: 统一与OSS视频上传限制为500MB（OssConfig.maxVideoSize=500MB）
+  # SEC-RISK-004修复: 文件上传限制从500MB降为50MB，防止恶意大文件上传
   servlet:
     multipart:
-      max-file-size: 500MB
-      max-request-size: 500MB
+      max-file-size: 50MB
+      max-request-size: 50MB
+
+  # P3-9修复: HTTP 客户端超时配置（影响 RestClient/RestTemplate 全局默认值）
+  # 防止微信API调用等外部HTTP请求无超时导致线程阻塞
+  http:
+    client:
+      connect-timeout: ${HTTP_CONNECT_TIMEOUT:5000}
+      read-timeout: ${HTTP_READ_TIMEOUT:10000}
 
 # MyBatis-Plus
 mybatis-plus:
@@ -120,6 +170,13 @@ knife4j:
   setting:
     language: zh_cn
 
+# 安全配置
+# P3-7: 可信代理 IP 前缀，用于 ClientIpUtils 判断是否信任 X-Forwarded-For 头
+# 默认留空则使用 ClientIpUtils 中的内置默认值（Docker/K8s 内网网段）
+# 自定义示例: "172.16.,172.17.,172.18.,10.,192.168.,127."
+security:
+  trusted-proxy-prefixes: ${TRUSTED_PROXY_PREFIXES:}
+
 # 日志
 logging:
   level:
@@ -132,7 +189,8 @@ management:
     web:
       exposure:
         # Day13: 新增 prometheus 端点供 Prometheus 抓取
-        include: health, info, metrics, prometheus
+        # #176修复: 新增 scheduledtasks 端点供定时任务健康监控
+        include: health, info, metrics, prometheus, scheduledtasks
   endpoint:
     health:
       show-details: when_authorized
@@ -156,6 +214,15 @@ aliyun:
     access-key-secret: ${OSS_ACCESS_KEY_SECRET:}
     bucket-name: ${OSS_BUCKET_NAME:}
     cdn-domain: ${OSS_CDN_DOMAIN:}
+
+# BUG-P2-49修复: 支付回调 IP 白名单（生产环境必须配置，逗号分隔）
+# 参考微信支付文档的回调 IP 段
+# R10-BUG-4修复: 键名与 PaymentCallbackIpFilter 读取的 payment.callback.allowed-ips 对齐 —
+# 原键 ip-whitelist 与代码互不相通，白名单在所有环境静默失效（prod 且为空时甚至无法启动）。
+# 环境变量 PAYMENT_CALLBACK_IP_WHITELIST 保持不变，运维无感。
+payment:
+  callback:
+    allowed-ips: ${PAYMENT_CALLBACK_IP_WHITELIST:}
 
 # 微信小程序配置
 wechat:
@@ -182,10 +249,68 @@ ai:
 # Elasticsearch (自定义属性，供 EsSearchService 使用)
 elasticsearch:
   enabled: ${ES_ENABLED:false}
+  # DEPLOY-007: 默认启用 HTTPS SSL
+  scheme: ${ES_SCHEME:https}
+  host: ${ES_HOST:localhost}
+  port: ${ES_PORT:9200}
+  username: ${ES_USERNAME:elastic}
+  password: ${ES_PASSWORD:}
+
+# Bug #200修复: HTTP 客户端 SSL 配置
+# insecure=true 时信任所有证书（仅限开发/测试环境，用于 ES 自签名证书）
+# 生产环境必须设置为 false，自签名证书应通过 trustStore 系统属性配置
+http:
+  ssl:
+    insecure: ${HTTP_SSL_INSECURE:false}
+
+# INFRA-051: 阿里云短信服务配置
+sms:
+  provider: ${SMS_PROVIDER:aliyun}
+  aliyun:
+    access-key-id: ${SMS_ALIYUN_ACCESS_KEY_ID:}
+    access-key-secret: ${SMS_ALIYUN_ACCESS_KEY_SECRET:}
+    sign-name: ${SMS_ALIYUN_SIGN_NAME:肥哥校园}
+    template-code: ${SMS_ALIYUN_TEMPLATE_CODE:}
+    endpoint: ${SMS_ALIYUN_ENDPOINT:dysmsapi.aliyuncs.com}
+
+# ShardingSphere 一致性校验开关 (INFRA-062)
+sharding:
+  consistency-check:
+    enabled: ${SHARDING_CONSISTENCY_CHECK_ENABLED:false}
+
+# B-7: 钉钉告警配置 — 放在主配置区，所有profile均可用
+alert:
+  dingtalk:
+    enabled: ${ALERT_DINGTALK_ENABLED:false}
+    webhook-url: ${ALERT_DINGTALK_WEBHOOK_URL:}
+    secret: ${ALERT_DINGTALK_SECRET:}
 
 # 天阙支付
 tianque:
   merchant-key: ${TIANQUE_MERCHANT_KEY:}
+
+# #179修复: School表敏感字段(AppSecret)加密密钥
+# 加密算法: AES-256-CBC，密钥从环境变量注入
+school:
+  encrypt:
+    aes-key: ${SCHOOL_ENCRYPT_AES_KEY:}
+
+# BUG-350修复: 邀请码生成配置 — 邀请码由后端生成，禁止前端 Math.random
+invitation:
+  code-length: 8
+  code-chars: "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+  max-retries: 10
+
+# 教务系统导入（正方教务系统，经 WebVPN + CAS 单点登录）
+edu-system:
+  enabled: ${EDU_SYSTEM_ENABLED:true}
+  login-url: ${EDU_SYSTEM_LOGIN_URL:http://jwsys.gdpu.edu.cn/xtgl/login_slogin.html}
+  course-api-path: ${EDU_SYSTEM_COURSE_API_PATH:/kbcx/xskbcx_cxXsKb.html}
+  username-field: ${EDU_SYSTEM_USERNAME_FIELD:username}
+  password-field: ${EDU_SYSTEM_PASSWORD_FIELD:password}
+  captcha-field: ${EDU_SYSTEM_CAPTCHA_FIELD:captcha}
+  timeout-seconds: ${EDU_SYSTEM_TIMEOUT:30}
+  session-ttl-seconds: ${EDU_SYSTEM_SESSION_TTL:300}
 
 # ============================
 # 生产环境配置覆盖
@@ -196,6 +321,8 @@ spring:
   config:
     activate:
       on-profile: prod
+  flyway:
+    baseline-on-migrate: false
 
 # 生产环境日志级别
 # L9修复: warn改为info，避免掩盖问题
@@ -215,10 +342,6 @@ knife4j:
   enable: false
 
 # M7修复: 生产环境关闭 baseline-on-migrate
-spring:
-  flyway:
-    baseline-on-migrate: false
-
 # ============================
 # 开发环境配置覆盖
 # I5修复: dev profile 提供开发用默认密钥（仅本地开发使用，不可用于生产）
@@ -235,3 +358,19 @@ jwt:
 
 phone:
   hmac-secret: dev-hmac-secret-do-not-use-in-production
+
+# P1新增: 开发环境启用 API 文档
+springdoc:
+  api-docs:
+    enabled: true
+    path: /v3/api-docs
+  swagger-ui:
+    enabled: true
+    path: /swagger-ui.html
+
+knife4j:
+  enable: true
+  setting:
+    language: zh_cn
+
+

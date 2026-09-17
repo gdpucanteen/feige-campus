@@ -2,6 +2,7 @@
   "name": "@feige/mini-program",
   "version": "2.0.0",
   "private": true,
+  "type": "commonjs",
   "scripts": {
     "dev": "taro build --type weapp --watch",
     "dev:weapp": "taro build --type weapp --watch",
@@ -10,8 +11,10 @@
     "dev:h5": "taro build --type h5 --watch",
     "build:h5": "taro build --type h5",
     "type-check": "vue-tsc --noEmit",
-    "test": "vitest run",
-    "test:watch": "vitest"
+    "lint": "eslint . --fix",
+    "test": "vitest run --coverage",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@babel/preset-typescript": "7",
@@ -24,23 +27,33 @@
     "@tarojs/taro": "4.2.1",
     "@vue/babel-plugin-jsx": "^1.2.5",
     "babel-preset-taro": "4.2.1",
-    "dayjs": "1.11.13",
-    "pinia": "^2.3.0",
-    "vue": "^3.5.13",
-    "@feige/shared-types": "workspace:*"
+    "dayjs": "1.11.21",
+    "jsencrypt": "^3.3.2",
+    "pinia": "^4.0.2",
+    "vue": "^3.5.40",
+    "@feige/api-core": "workspace:*",
+    "@feige/shared-types": "workspace:*",
+    "@feige/page-renderer-schema": "workspace:*",
+    "@feige/i18n": "workspace:*",
+    "vue-i18n": "^11.4.8"
   },
   "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.1",
     "@tarojs/cli": "4.2.1",
     "@tarojs/plugin-html": "4.2.1",
     "@tarojs/plugin-platform-h5": "^4.2.1",
     "@tarojs/taro-loader": "4.2.1",
     "@tarojs/webpack5-runner": "4.2.1",
+    "less": "^4.4.1",
+    "webpack": "5.94.0",
     "@vue/test-utils": "^2.4.6",
-    "sass": "^1.83.0",
+    "eslint": "^9.18.0",
+    "sass": "^1.102.0",
     "typescript": "5.8.2",
     "unplugin-vue-components": "^0.28.0",
+    "@vitest/coverage-v8": "^3.0.0",
     "vitest": "^3.0.0",
     "vue-loader": "^17.4.2",
-    "vue-tsc": "^2.2.0"
+    "vue-tsc": "^3.3.8"
   }
 }

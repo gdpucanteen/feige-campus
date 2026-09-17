@@ -1,8 +1,8 @@
-<template>
+﻿<template>
   <view class="rules-page">
     <CustomNavBar :title="title" show-back />
 
-    <view v-if="loading" class="rules-page__loading">加载中...</view>
+    <view v-if="loading" class="rules-page__loading">{{ t('加载中...') }}</view>
 
     <view v-else-if="type === 1" class="rules-page__content">
       <rich-text class="rules-page__rich-text" :nodes="content" />
@@ -13,7 +13,7 @@
     </view>
 
     <view v-else class="rules-page__content">
-      <text class="rules-page__default-text">暂无内容</text>
+      <text class="rules-page__default-text">{{ t('暂无内容') }}</text>
     </view>
   </view>
 </template>
@@ -22,9 +22,11 @@
 import { ref } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { commonApi } from '@/services/api'
+import { request } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const loading = ref(true)
 const title = ref('规则说明')
@@ -41,20 +43,20 @@ useLoad(async (options) => {
 const loadTextPage = async (index?: string) => {
   loading.value = true
   try {
-    const res: any = await commonApi.getConfig(auth.schoolId, 'textPageList')
-    if (res?.configJson) {
-      const config = JSON.parse(res.configJson)
-      const textPages = config.data || []
-      const page = index ? textPages.find((p: any) => p.index === Number(index)) : textPages[0]
-      if (page) {
-        content.value = page.content || ''
-        url.value = page.url || ''
-        type.value = page.type || 1
-        title.value = page.contentName || '规则说明'
-      }
+    // BUG-21修复: 改调 GET /v1/common/config/{configKey}（返回的 data 即 configValue 字符串）
+    const res = await request<string>({ url: '/v1/common/config/textPageList', params: { schoolId: auth.schoolId } })
+    const config = typeof res === 'string' ? JSON.parse(res) : res
+    type TextPage = { index?: number; content?: string; url?: string; type?: number; contentName?: string }
+    const textPages: TextPage[] = config?.data || []
+    const page = index ? textPages.find((p) => p.index === Number(index)) : textPages[0]
+    if (page) {
+      content.value = page.content || ''
+      url.value = page.url || ''
+      type.value = page.type || 1
+      title.value = page.contentName || t('规则说明')
     }
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } catch (e) {
+    Taro.showToast({ title: e instanceof Error ? e.message : t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
@@ -63,8 +65,8 @@ const loadTextPage = async (index?: string) => {
 
 <style lang="scss">
 .rules-page { min-height: 100vh; background: #fff; }
-.rules-page__loading { text-align: center; padding: 120rpx; color: #999; font-size: 28rpx; }
+.rules-page__loading { text-align: center; padding: 120rpx; color: var(--text-tertiary); font-size: 28rpx; }
 .rules-page__content { padding: 32rpx; }
-.rules-page__rich-text { font-size: 28rpx; color: #333; line-height: 1.8; }
-.rules-page__default-text { display: block; text-align: center; padding: 120rpx; color: #999; font-size: 28rpx; }
+.rules-page__rich-text { font-size: 28rpx; color: var(--text-primary); line-height: 1.8; }
+.rules-page__default-text { display: block; text-align: center; padding: 120rpx; color: var(--text-tertiary); font-size: 28rpx; }
 </style>

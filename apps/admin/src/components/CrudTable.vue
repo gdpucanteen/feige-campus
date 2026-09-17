@@ -1,17 +1,17 @@
 <template>
-  <div>
+  <div class="crud-table">
     <!-- 页头：标题 + 搜索 + 额外操作按钮 -->
-    <div class="page-header">
-      <div class="page-header__left">
+    <div class="crud-header">
+      <div class="crud-header__left">
         <h2>{{ title }}</h2>
       </div>
-      <div class="page-header__right">
+      <div class="crud-header__right">
         <slot name="header-extra" />
         <el-input
           v-if="searchable"
           v-model="keyword"
           :placeholder="searchPlaceholder"
-          style="width: 240px"
+          class="crud-search"
           clearable
           @clear="handleSearch"
           @keyup.enter="handleSearch"
@@ -26,28 +26,32 @@
       </div>
     </div>
 
-    <!-- 表格：列由父组件通过默认插槽定义 -->
-    <el-table
-      v-loading="loading"
-      :data="tableData"
-      stripe
-      border
-    >
-      <slot />
-    </el-table>
+    <!-- 表格：圆角容器 -->
+    <div class="crud-table-wrapper">
+      <el-table
+        v-loading="loading"
+        :data="tableData"
+        class="crud-el-table"
+      >
+        <slot />
+      </el-table>
+    </div>
 
     <!-- 分页 -->
-    <el-pagination
+    <div
       v-if="showPagination"
-      v-model:current-page="page"
-      v-model:page-size="pageSize"
-      :total="total"
-      :layout="paginationLayout"
-      :page-sizes="pageSizes"
-      style="margin-top: 16px; justify-content: flex-end"
-      @current-change="loadData"
-      @size-change="loadData"
-    />
+      class="crud-pagination"
+    >
+      <el-pagination
+        v-model:current-page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        :layout="paginationLayout"
+        :page-sizes="pageSizes"
+        @current-change="loadData"
+        @size-change="handleSizeChange"
+      />
+    </div>
   </div>
 </template>
 
@@ -96,8 +100,12 @@ const page = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
 
+// 请求序号守卫，防止慢旧响应覆盖新响应
+let requestSeq = 0
+
 /** 加载数据 */
 const loadData = async () => {
+  const currentSeq = ++requestSeq
   loading.value = true
   try {
     const res = await props.fetchFn({
@@ -105,13 +113,21 @@ const loadData = async () => {
       pageSize: pageSize.value,
       keyword: keyword.value || undefined,
     })
+    if (currentSeq !== requestSeq) return
     tableData.value = res.list
     total.value = res.total
   } catch {
+    if (currentSeq !== requestSeq) return
     ElMessage.error(props.errorMsg)
   } finally {
-    loading.value = false
+    if (currentSeq === requestSeq) loading.value = false
   }
+}
+
+/** size-change 时重置到第一页 */
+const handleSizeChange = () => {
+  page.value = 1
+  loadData()
 }
 
 /** 搜索（重置到第一页） */
@@ -136,24 +152,87 @@ defineExpose({ refresh, reset, loadData })
 </script>
 
 <style scoped>
-.page-header {
+/* ─── 页头 ──────────────────────────────────────────── */
+.crud-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 16px;
+  margin-bottom: var(--feige-space-5);
 }
-.page-header__left {
+
+.crud-header__left {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--feige-space-3);
 }
-.page-header__right {
+
+.crud-header__right {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--feige-space-3);
 }
-.page-header h2 {
-  font-size: 20px;
-  font-weight: 600;
+
+.crud-header h2 {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--feige-text-primary);
+  letter-spacing: -0.5px;
+}
+
+/* ─── 搜索框 ────────────────────────────────────────── */
+.crud-search {
+  width: 280px;
+}
+
+.crud-search :deep(.el-input__wrapper) {
+  border-radius: var(--feige-radius-lg) !important;
+  height: 40px;
+}
+
+.crud-search :deep(.el-input-group__append) {
+  background: transparent;
+  border-radius: 0 var(--feige-radius-lg) var(--feige-radius-lg) 0 !important;
+  box-shadow: none !important;
+}
+
+.crud-search :deep(.el-input-group__append .el-button) {
+  border-radius: 0 var(--feige-radius-lg) var(--feige-radius-lg) 0;
+}
+
+/* ─── 表格容器 ──────────────────────────────────────── */
+.crud-table-wrapper {
+  border-radius: var(--feige-radius-lg);
+  overflow: hidden;
+  border: 1px solid var(--feige-border-color);
+  background: #fff;
+}
+
+.crud-el-table {
+  --el-table-border: none;
+}
+
+.crud-el-table :deep(.el-table__header-wrapper th.el-table__cell) {
+  background: rgba(16, 24, 40, 0.02);
+}
+
+/* ─── 分页 ──────────────────────────────────────────── */
+.crud-pagination {
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--feige-space-4) var(--feige-space-2) 0;
+}
+
+/* ─── 暗色适配 ───────────────────────────────────────── */
+html.dark .crud-header h2 {
+  color: #f0f1f3;
+}
+
+html.dark .crud-table-wrapper {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(255, 255, 255, 0.06);
+}
+
+html.dark .crud-el-table :deep(.el-table__header-wrapper th.el-table__cell) {
+  background: rgba(255, 255, 255, 0.03);
 }
 </style>

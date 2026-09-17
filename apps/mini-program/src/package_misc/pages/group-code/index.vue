@@ -1,12 +1,12 @@
-<template>
+﻿<template>
   <view class="group-code-page">
-    <CustomNavBar title="社群二维码" show-back />
+    <CustomNavBar :title="t('社群二维码')" show-back />
 
-    <view v-if="loading" class="group-code-page__loading">加载中...</view>
-    <view v-else-if="qrCodeList.length === 0" class="group-code-page__empty">暂无社群二维码</view>
+    <view v-if="loading" class="group-code-page__loading">{{ t('加载中...') }}</view>
+    <view v-else-if="qrCodeList.length === 0" class="group-code-page__empty">{{ t('暂无社群二维码') }}</view>
     <view v-else class="group-code-page__content">
       <view v-for="(item, i) in qrCodeList" :key="i" class="group-code-page__card">
-        <text class="group-code-page__title">{{ item.name || '社群二维码' }}</text>
+        <text class="group-code-page__title">{{ item.name || t('社群二维码') }}</text>
         <image
           class="group-code-page__img"
           :src="item.url"
@@ -14,7 +14,7 @@
           :show-menu-by-longpress="true"
           @tap="previewImage(item.url)"
         />
-        <text class="group-code-page__tip">长按图片可保存到相册</text>
+        <text class="group-code-page__tip">{{ t('长按图片可保存到相册') }}</text>
       </view>
     </view>
   </view>
@@ -24,12 +24,14 @@
 import { ref } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { commonApi } from '@/services/api'
+import { request } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const loading = ref(true)
-const qrCodeList = ref<any[]>([])
+const qrCodeList = ref<Record<string, string>[]>([])
 
 useLoad(async () => {
   await loadQRCode()
@@ -38,13 +40,12 @@ useLoad(async () => {
 const loadQRCode = async () => {
   loading.value = true
   try {
-    const res: any = await commonApi.getConfig(auth.schoolId, 'QRCodeConfig')
-    if (res?.configJson) {
-      const config = JSON.parse(res.configJson)
-      qrCodeList.value = config.data || []
-    }
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+    // BUG-21修复: 改调 GET /v1/common/config/{configKey}（返回的 data 即 configValue 字符串）
+    const res = await request<string>({ url: '/v1/common/config/QRCodeConfig', params: { schoolId: auth.schoolId } })
+    const config = typeof res === 'string' ? JSON.parse(res) : res
+    qrCodeList.value = (config?.data || []) as Record<string, string>[]
+  } catch (e: unknown) {
+    Taro.showToast({ title: (e as Error)?.message || t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
@@ -56,11 +57,11 @@ const previewImage = (url: string) => {
 </script>
 
 <style lang="scss">
-.group-code-page { min-height: 100vh; background: #f5f5f5; }
-.group-code-page__loading, .group-code-page__empty { text-align: center; padding: 120rpx; color: #999; font-size: 28rpx; }
+.group-code-page { min-height: 100vh; background: var(--bg-primary); }
+.group-code-page__loading, .group-code-page__empty { text-align: center; padding: 120rpx; color: var(--text-tertiary); font-size: 28rpx; }
 .group-code-page__content { padding: 24rpx; }
 .group-code-page__card { background: #fff; border-radius: 24rpx; padding: 32rpx; margin-bottom: 24rpx; text-align: center; }
-.group-code-page__title { font-size: 32rpx; font-weight: 700; color: #333; display: block; margin-bottom: 24rpx; }
+.group-code-page__title { font-size: 32rpx; font-weight: 700; color: var(--text-primary); display: block; margin-bottom: 24rpx; }
 .group-code-page__img { width: 80%; border-radius: 16rpx; }
-.group-code-page__tip { font-size: 24rpx; color: #999; display: block; margin-top: 16rpx; }
+.group-code-page__tip { font-size: 24rpx; color: var(--text-tertiary); display: block; margin-top: 16rpx; }
 </style>

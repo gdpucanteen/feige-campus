@@ -1,0 +1,752 @@
+package com.feige.service.domain.content.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.feige.common.constant.CommonConstants;
+import com.feige.common.enums.ContentState;
+import com.feige.common.event.ContentPublishedEvent;
+import com.feige.common.event.DomainEventPublisher;
+import com.feige.common.exception.BusinessException;
+import com.feige.common.result.ErrorCode;
+import com.feige.common.utils.IdUtils;
+import com.feige.service.domain.ai.service.EsSearchService;
+import com.feige.service.domain.content.entity.BlockRecord;
+import com.feige.service.domain.content.entity.Content;
+import com.feige.service.domain.content.entity.LikeRecord;
+import com.feige.service.domain.content.mapper.ContentMapper;
+import com.feige.service.domain.content.mapper.LikeRecordMapper;
+import com.feige.service.domain.content.service.BlockRecordService;
+import com.feige.service.domain.content.service.ContentService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.ScanOptions;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+/**
+ * 帖子服务实现 — 对齐原始 ContentService 的核心逻辑
+ * 迁移变更：
+ * 1. Date → LocalDateTime
+ * 2. FastJSON → Jackson (不在此层直接使用)
+ * 3. 字段名对齐原始 bbs_content 表 (contentState/contentText/contentUrl等)
+ *
+ * 工程师A 修复:
+ * - BUG-P1-4: searchContents 启用 ES 搜索 + MySQL 降级
+ * - BUG-P2-1: 点赞/收藏 Redis→DB 定时同步
+ * - BUG-P2-3: 阅读量同步改进 + AOF 持久化建议
+ * - BUG-P2-4: 拉黑列表 Redis 缓存（消除 N+1 查询）
+ * - BUG-P2-13: 帖子详情返回点赞/收藏状态
+ * - BUG-P2-21: 帖子发布时设置 mediaType 默认值
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> implements ContentService {
+
+    private final StringRedisTemplate redisTemplate;
+    private final BlockRecordService blockRecordService; // S3: 拉黑过滤
+    private final DomainEventPublisher eventPublisher; // ARCH-009: 领域事件发布
+    private final EsSearchService esSearchService; // BUG-P1-4: ES 搜索
+    private final LikeRecordMapper likeRecordMapper; // BUG-P2-1: 点赞记录持久化
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper; // V2: 内容缓存序列化
+
+    /**
+     * Lua脚本: 原子性检查+添加/移除点赞
+     * 返回 1 表示新增点赞, 返回 0 表示取消点赞
+     * 保证isMember和add/remove操作的原子性, 防止并发导致计数不一致
+     */
+    private static final DefaultRedisScript<Long> TOGGLE_LIKE_SCRIPT;
+
+    /**
+     * Lua脚本: 原子性收藏切换
+     * 返回 1 表示新增收藏, 返回 0 表示取消收藏
+     * 修复Bug#14: 防止SADD+SREM之间的竞态条件
+     */
+    private static final DefaultRedisScript<Long> COLLECT_TOGGLE_SCRIPT;
+    static {
+        TOGGLE_LIKE_SCRIPT = new DefaultRedisScript<>();
+        TOGGLE_LIKE_SCRIPT.setScriptText(
+            "if redis.call('SISMEMBER', KEYS[1], ARGV[1]) == 1 then " +
+            "  redis.call('SREM', KEYS[1], ARGV[1]) " +
+            "  return 0 " +
+            "else " +
+            "  redis.call('SADD', KEYS[1], ARGV[1]) " +
+            "  return 1 " +
+            "end"
+        );
+        TOGGLE_LIKE_SCRIPT.setResultType(Long.class);
+
+        COLLECT_TOGGLE_SCRIPT = new DefaultRedisScript<>();
+        COLLECT_TOGGLE_SCRIPT.setScriptText(
+            "if redis.call('SISMEMBER', KEYS[1], ARGV[1]) == 1 then " +
+            "  redis.call('SREM', KEYS[1], ARGV[1]) " +
+            "  return 0 " +
+            "else " +
+            "  redis.call('SADD', KEYS[1], ARGV[1]) " +
+            "  return 1 " +
+            "end"
+        );
+        COLLECT_TOGGLE_SCRIPT.setResultType(Long.class);
+    }
+
+    // ============ 新接口实现 ============
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Content publishContent(Content content) {
+        // 1. 频率限制: 5分钟内最多3条
+        // 修复Bug#12: Redis返回null时(连接异常)应拒绝请求而非绕过限流
+        String rateKey = CommonConstants.RATE_LIMIT_KEY + "post:" + content.getUserId();
+        Long count = redisTemplate.opsForValue().increment(rateKey);
+        if (count == null) {
+            throw new BusinessException(ErrorCode.SYSTEM_ERROR, "限流服务暂时不可用，请稍后重试");
+        }
+        if (count == 1) {
+            redisTemplate.expire(rateKey, Duration.ofSeconds(CommonConstants.POST_RATE_WINDOW));
+        }
+        if (count > CommonConstants.POST_RATE_LIMIT) {
+            throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "发帖过于频繁，请5分钟后再试");
+        }
+
+        // 2. 内容校验
+        if (!StringUtils.hasText(content.getTitle()) || content.getTitle().length() > CommonConstants.MAX_TITLE_LENGTH) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "标题长度不合法");
+        }
+        if (!StringUtils.hasText(content.getContentText()) || content.getContentText().length() > CommonConstants.MAX_CONTENT_LENGTH) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "内容长度不合法");
+        }
+
+        // 3. XSS过滤
+        content.setTitle(cleanXss(content.getTitle()));
+        content.setContentText(cleanXss(content.getContentText()));
+
+        // 4. 构建实体
+        content.setContentId(IdUtils.generateId());
+        content.setContentState(ContentState.NORMAL.getCode());
+        content.setUpNum(0);
+        content.setDownNum(0);
+        content.setCommentNum(0);
+        content.setForwardNum(0);
+        content.setRealReadNum(0);
+        content.setReadNum(0);
+        content.setInformNum(0);
+        // BUG-P2-21: 媒体类型默认值
+        if (content.getMediaType() == null) {
+            content.setMediaType(0);
+        }
+        content.setCreateTime(LocalDateTime.now());
+        content.setUpdateTime(LocalDateTime.now());
+
+        save(content);
+        log.info("帖子发布成功: contentId={}, userId={}", content.getContentId(), content.getUserId());
+        // ARCH-009: 发布内容发布事件，供 ES 索引同步、通知关注者等消费
+        eventPublisher.publish(new ContentPublishedEvent(
+                content.getContentId(), content.getUserId(),
+                content.getSchoolId(), content.getTitle()));
+        return content;
+    }
+
+    @Override
+    public Page<Content> getHomeContents(int page, int pageSize, int schoolId,
+                                          String plateId, String requestType,
+                                          int contentType, String userId) {
+        LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(Content::getContentState, ContentState.NORMAL.getCode())
+               .eq(Content::getSchoolId, schoolId);
+
+        // BUG-P2-4: 拉黑列表缓存到 Redis，消除每次首页查询的 N+1 DB 查询
+        // 缓存 key: feige:block:list:{userId}，TTL 5 分钟
+        // 拉黑/取消拉黑时由 BlockRecordService 主动删除缓存（或依赖 TTL 自动过期）
+        if (StringUtils.hasText(userId)) {
+            List<String> blockedUserIds = getBlockedUserIds(userId);
+            if (!blockedUserIds.isEmpty()) {
+                wrapper.notIn(Content::getUserId, blockedUserIds);
+            }
+        }
+
+        if (StringUtils.hasText(plateId)) {
+            wrapper.eq(Content::getPlateId, plateId);
+        }
+        if (contentType >= 0) {
+            wrapper.eq(Content::getContentType, contentType);
+        }
+
+        // 排序策略
+        if ("hot".equals(requestType)) {
+            wrapper.orderByDesc(Content::getUpNum);
+        } else if ("essence".equals(requestType)) {
+            wrapper.orderByDesc(Content::getRealReadNum);
+        } else {
+            wrapper.orderByDesc(Content::getCreateTime); // 默认最新
+        }
+
+        return page(new Page<>(page, pageSize), wrapper);
+    }
+
+    /**
+     * BUG-P2-4: 获取被拉黑用户列表（Redis 缓存，TTL 5 分钟）
+     * 缓存 miss 时查询 DB 并写入缓存；缓存 hit 时直接返回 Redis Set
+     */
+    private List<String> getBlockedUserIds(String userId) {
+        String blockCacheKey = "feige:block:list:" + userId;
+        try {
+            // 检查缓存是否存在
+            Boolean hasKey = redisTemplate.hasKey(blockCacheKey);
+            if (Boolean.TRUE.equals(hasKey)) {
+                // 缓存命中，直接返回 Redis Set 成员
+                Set<String> cached = redisTemplate.opsForSet().members(blockCacheKey);
+                if (cached != null) {
+                    return cached.stream().filter(StringUtils::hasText).toList();
+                }
+            }
+            // 缓存未命中，查询 DB
+            List<String> blockedUserIds = blockRecordService.list(
+                    new LambdaQueryWrapper<BlockRecord>()
+                            .eq(BlockRecord::getUserId, userId)
+                            .select(BlockRecord::getTargetId))
+                    .stream()
+                    .map(BlockRecord::getTargetId)
+                    .filter(StringUtils::hasText)
+                    .toList();
+            // 写入缓存
+            if (!blockedUserIds.isEmpty()) {
+                redisTemplate.opsForSet().add(blockCacheKey,
+                        blockedUserIds.toArray(new String[0]));
+            } else {
+                // 空列表也写入一个标记，防止缓存穿透
+                redisTemplate.opsForSet().add(blockCacheKey, "__empty_marker__");
+            }
+            redisTemplate.expire(blockCacheKey, Duration.ofMinutes(5));
+            return blockedUserIds;
+        } catch (Exception e) {
+            log.warn("拉黑列表缓存读取失败，降级为 DB 查询: userId={}, error={}", userId, e.getMessage());
+            // 降级: 直接查询 DB
+            return blockRecordService.list(
+                    new LambdaQueryWrapper<BlockRecord>()
+                            .eq(BlockRecord::getUserId, userId)
+                            .select(BlockRecord::getTargetId))
+                    .stream()
+                    .map(BlockRecord::getTargetId)
+                    .filter(StringUtils::hasText)
+                    .toList();
+        }
+    }
+
+    @Override
+    public Content getContentById(String contentId) {
+        // 兼容旧接口: 不查询点赞/收藏状态
+        return getContentById(contentId, null);
+    }
+
+    @Override
+    public Content getContentById(String contentId, String userId) {
+        // V2: 尝试从 Redis 缓存读取基础内容（不含用户点赞/收藏状态）
+        String detailCacheKey = "content:detail:base:" + contentId;
+        Content content = null;
+        try {
+            String cached = redisTemplate.opsForValue().get(detailCacheKey);
+            if (cached != null) {
+                content = objectMapper.readValue(cached, Content.class);
+            }
+        } catch (Exception e) {
+            log.warn("读取内容缓存失败: {}", e.getMessage());
+        }
+
+        if (content == null) {
+            // 安全修复(13.5.2): 过滤已下架帖子，仅返回正常状态的帖子
+            content = getOne(new LambdaQueryWrapper<Content>()
+                    .eq(Content::getContentId, contentId)
+                    .eq(Content::getContentState, ContentState.NORMAL.getCode()));
+            if (content == null) {
+                throw new BusinessException(ErrorCode.CONTENT_NOT_FOUND);
+            }
+
+            // V2: 写入缓存（5分钟过期）
+            try {
+                redisTemplate.opsForValue().set(detailCacheKey,
+                    objectMapper.writeValueAsString(content),
+                    Duration.ofMinutes(5));
+            } catch (Exception e) {
+                log.warn("写入内容缓存失败: {}", e.getMessage());
+            }
+        }
+
+        // BUG-P2-13: 查询当前用户的点赞/收藏状态
+        if (StringUtils.hasText(userId)) {
+            String likeKey = "feige:like:content:" + contentId;
+            String collectKey = "feige:collect:content:" + contentId;
+            content.setLiked(Boolean.TRUE.equals(redisTemplate.opsForSet().isMember(likeKey, userId)));
+            content.setCollected(Boolean.TRUE.equals(redisTemplate.opsForSet().isMember(collectKey, userId)));
+        } else {
+            content.setLiked(false);
+            content.setCollected(false);
+        }
+
+        // 增加阅读量 (Redis缓存，定时同步)
+        // BUG-P2-3: 使用 Redis INCR + 每 10 次同步 DB（已有实现）
+        // 建议: Redis 配置 AOF appendfsync everysec，确保 1 秒内数据不丢失
+        //       在 redis.conf 中设置: appendonly yes, appendfsync everysec
+        String viewKey = "feige:content:views:" + contentId;
+        Long viewCount = redisTemplate.opsForValue().increment(viewKey);
+        if (viewCount != null && viewCount == 1) {
+            redisTemplate.expire(viewKey, Duration.ofDays(7));
+        }
+        // 每10次阅读同步一次到DB，减少DB压力
+        // Bug修复: 使用COALESCE防止NULL+10=NULL（旧记录read_num可能为NULL）
+        if (viewCount != null && viewCount % 10 == 0) {
+            lambdaUpdate().eq(Content::getContentId, contentId)
+                    .setSql("readNum = COALESCE(readNum, 0) + 10")
+                    .update();
+        }
+        return content;
+    }
+
+    @Override
+    public Page<Content> getHistoryContents(int page, int pageSize, int schoolId,
+                                             String requestType, int contentType,
+                                             int duration, String userId) {
+        // SEC-014/SVC-021修复: schoolId<=0时返回空结果，防止跨校泄露
+        if (schoolId <= 0) {
+            return new Page<>(page, pageSize, 0);
+        }
+        LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(Content::getContentState, ContentState.NORMAL.getCode());
+        wrapper.eq(Content::getSchoolId, schoolId);
+        if (contentType >= 0) {
+            wrapper.eq(Content::getContentType, contentType);
+        }
+        if (duration > 0) {
+            wrapper.ge(Content::getCreateTime, LocalDateTime.now().minusDays(duration));
+        }
+
+        // 热帖按点赞数排序
+        wrapper.orderByDesc(Content::getUpNum);
+
+        return page(new Page<>(page, pageSize), wrapper);
+    }
+
+    /**
+     * BUG-P1-4: 搜索帖子 — ES 优先，MySQL LIKE 降级
+     * ES 可用时使用 ES 全文搜索（支持分词、相关度排序），
+     * ES 不可用或查询失败时降级为 MySQL LIKE 搜索。
+     */
+    @Override
+    public Page<Content> searchContents(int page, int pageSize, int schoolId,
+                                        String keyword, int contentType, String userId) {
+        // 尝试 ES 搜索
+        if (StringUtils.hasText(keyword) && esSearchService.isAvailable()) {
+            try {
+                List<Content> esResults = esSearchService.search(
+                        keyword, schoolId, (page - 1) * pageSize, pageSize, null);
+                if (esResults != null && !esResults.isEmpty()) {
+                    // ES 返回结果，转换为 Page 对象
+                    Page<Content> resultPage = new Page<>(page, pageSize);
+                    resultPage.setRecords(esResults);
+                    // 如果结果数小于 pageSize，说明是最后一页
+                    if (esResults.size() < pageSize) {
+                        resultPage.setTotal((long) (page - 1) * pageSize + esResults.size());
+                    } else {
+                        // 结果数等于 pageSize，可能有更多页，用 MySQL 查准确 total
+                        long total = count(new LambdaQueryWrapper<Content>()
+                                .eq(Content::getContentState, ContentState.NORMAL.getCode())
+                                .eq(Content::getSchoolId, schoolId)
+                                .and(w -> w.like(Content::getTitle, keyword)
+                                        .or().like(Content::getContentText, keyword)));
+                        resultPage.setTotal(total);
+                    }
+                    log.debug("ES搜索成功: keyword={}, results={}", keyword, esResults.size());
+                    return resultPage;
+                }
+                // ES 返回空结果，说明确实没有匹配，直接返回空页
+                if (esResults != null) {
+                    Page<Content> emptyPage = new Page<>(page, pageSize);
+                    emptyPage.setTotal(0);
+                    return emptyPage;
+                }
+            } catch (Exception e) {
+                log.warn("ES搜索失败，降级为MySQL LIKE搜索: keyword={}, error={}", keyword, e.getMessage());
+            }
+        }
+
+        // 降级: MySQL LIKE 搜索
+        log.debug("MySQL LIKE搜索(降级): keyword={}, schoolId={}", keyword, schoolId);
+        LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(Content::getContentState, ContentState.NORMAL.getCode())
+               .eq(Content::getSchoolId, schoolId);
+
+        if (StringUtils.hasText(keyword)) {
+            wrapper.and(w -> w.like(Content::getTitle, keyword)
+                    .or().like(Content::getContentText, keyword));
+        }
+        if (contentType >= 0) {
+            wrapper.eq(Content::getContentType, contentType);
+        }
+
+        wrapper.orderByDesc(Content::getCreateTime);
+        return page(new Page<>(page, pageSize), wrapper);
+    }
+
+    @Override
+    public Page<Content> getUserContents(int page, int pageSize, String userId, int schoolId) {
+        LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(Content::getUserId, userId)
+               .ne(Content::getContentState, ContentState.TAKEN_DOWN.getCode());
+
+        // SVC-021/SEC-014修复: 统一 schoolId > 0 时才过滤，schoolId<=0不过滤（查自己的帖子允许跨校）
+        if (schoolId > 0) {
+            wrapper.eq(Content::getSchoolId, schoolId);
+        }
+        wrapper.orderByDesc(Content::getCreateTime);
+        return page(new Page<>(page, pageSize), wrapper);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteContent(String contentId, String userId) {
+        Content content = getById(contentId);
+        if (content == null) {
+            throw new BusinessException(ErrorCode.CONTENT_NOT_FOUND);
+        }
+        if (!java.util.Objects.equals(content.getUserId(), userId)) {
+            throw new BusinessException(ErrorCode.CONTENT_NO_PERMISSION, "无权删除他人帖子");
+        }
+        content.setContentState(ContentState.TAKEN_DOWN.getCode());
+        content.setUpdateTime(LocalDateTime.now());
+        updateById(content);
+        log.info("帖子删除成功: contentId={}, userId={}", contentId, userId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateContentState(String contentId, int state) {
+        Content content = getById(contentId);
+        if (content == null) {
+            throw new BusinessException(ErrorCode.CONTENT_NOT_FOUND);
+        }
+        // 修复: 使用原子UPDATE只更新目标字段
+        update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Content>()
+                .eq(Content::getContentId, contentId)
+                .set(Content::getContentState, state)
+                .set(Content::getUpdateTime, LocalDateTime.now()));
+        log.info("帖子状态更新: contentId={}, state={}", contentId, state);
+    }
+
+    @Override
+    public void likeContent(String contentId, String userId) {
+        // 频率限制
+        // 修复Bug#13: Redis返回null时(连接异常)应拒绝请求而非绕过限流
+        String rateKey = CommonConstants.RATE_LIMIT_KEY + "like:" + userId;
+        Long count = redisTemplate.opsForValue().increment(rateKey);
+        if (count == null) {
+            throw new BusinessException(ErrorCode.SYSTEM_ERROR, "限流服务暂时不可用，请稍后重试");
+        }
+        if (count == 1) {
+            redisTemplate.expire(rateKey, Duration.ofSeconds(60));
+        }
+        if (count > CommonConstants.LIKE_RATE_LIMIT) {
+            // SVC-016修复: 限流触发时拋出友好提示而非硬异常
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "操作太频繁了，请稍后再试");
+        }
+
+        // 安全修复: 使用Lua脚本保证原子性 — isMember+add/remove 不可分割
+        String likeKey = "feige:like:content:" + contentId;
+        Long result = redisTemplate.execute(
+                TOGGLE_LIKE_SCRIPT,
+                List.of(likeKey),
+                userId
+        );
+
+        if (result != null && result == 1) {
+            // 新增点赞
+            lambdaUpdate().eq(Content::getContentId, contentId)
+                    .setSql("upNum = upNum + 1")
+                    .update();
+        } else {
+            // 取消点赞 — 修复 Bug-H6: 使用 GREATEST 防止点赞数为负数
+            lambdaUpdate().eq(Content::getContentId, contentId)
+                    .setSql("upNum = GREATEST(0, upNum - 1)")
+                    .update();
+        }
+    }
+
+    // ============ 兼容旧接口 ============
+
+    @Override
+    public Page<Content> pageContents(int page, int size, Integer plateId, Integer schoolId,
+                                       String keyword, String sort) {
+        return getHomeContents(page, size, schoolId != null ? schoolId : 0,
+                plateId != null ? String.valueOf(plateId) : "", sort, -1, null);
+    }
+
+    @Override
+    public Content getContentDetail(String id) {
+        return getContentById(id);
+    }
+
+    @Override
+    public boolean toggleLike(String contentId, String userId) {
+        // 修复: toggleLike 内部已通过Lua原子脚本处理 isMember+add/remove
+        // 此方法直接委托给 likeContent，其返回值 result=1 表示新增点赞，result=0 表示取消
+        likeContent(contentId, userId);
+        // 重新查询当前状态（Lua脚本已保证原子性）
+        return Boolean.TRUE.equals(redisTemplate.opsForSet().isMember("feige:like:content:" + contentId, userId));
+    }
+
+    @Override
+    public boolean toggleCollect(String contentId, String userId) {
+        // 修复Bug#14: 使用Lua脚本保证SADD+SREM的原子性，防止竞态条件
+        String collectKey = "feige:collect:content:" + contentId;
+        Long result = redisTemplate.execute(
+                COLLECT_TOGGLE_SCRIPT,
+                List.of(collectKey),
+                userId
+        );
+        return result != null && result == 1;
+    }
+
+    @Override
+    public boolean isCollected(String contentId, String userId) {
+        // B2修复: 检查收藏状态，使用与 toggleCollect 相同的 Redis key
+        String collectKey = "feige:collect:content:" + contentId;
+        return Boolean.TRUE.equals(redisTemplate.opsForSet().isMember(collectKey, userId));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void foldContent(String contentId, String operatorId, String reason) {
+        Content content = getById(contentId);
+        if (content == null) {
+            throw new BusinessException(ErrorCode.CONTENT_NOT_FOUND);
+        }
+        // 修复: 使用原子UPDATE只更新目标字段
+        update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Content>()
+                .eq(Content::getContentId, contentId)
+                .set(Content::getContentState, ContentState.FOLDED.getCode())
+                .set(Content::getUpdateTime, LocalDateTime.now()));
+        log.info("帖子折叠: contentId={}, operator={}, reason={}", contentId, operatorId, reason);
+    }
+
+    // ============ BUG-P2-1: 点赞/收藏 Redis→DB 定时同步 ============
+
+    /**
+     * BUG-P2-1: 每 5 分钟将 Redis Set 中的点赞/收藏数据批量同步到 DB 表 bbs_like_record
+     * 防止 Redis 重启后点赞/收藏数据丢失（用户可重复点赞/收藏）
+     *
+     * 同步逻辑:
+     * 1. 扫描 Redis 中所有 feige:like:content:* 和 feige:collect:content:* 的 key
+     * 2. 对每个 key，获取 Redis Set 成员（当前点赞/收藏用户列表）
+     * 3. 与 DB 记录对比: 新增缺失记录，删除多余记录（取消点赞/收藏的）
+     */
+    @Scheduled(fixedDelay = 300000) // 5 分钟
+    public void syncLikeRecordsToDb() {
+        try {
+            int likeSynced = syncRedisSetToDb("feige:like:content:", 0);
+            int collectSynced = syncRedisSetToDb("feige:collect:content:", 1);
+            if (likeSynced > 0 || collectSynced > 0) {
+                log.info("点赞/收藏记录同步完成: 点赞 {} 条, 收藏 {} 条", likeSynced, collectSynced);
+            }
+        } catch (Exception e) {
+            log.error("同步点赞/收藏记录到DB失败", e);
+        }
+    }
+
+    /**
+     * 将 Redis Set 数据同步到 DB LikeRecord 表
+     * @param keyPrefix Redis key 前缀 (如 "feige:like:content:")
+     * @param recordType 记录类型: 0=点赞, 1=收藏
+     * @return 同步的记录数
+     */
+    private int syncRedisSetToDb(String keyPrefix, int recordType) {
+        // 性能优化: 使用 SCAN 替代 keys()，避免阻塞 Redis
+        // SCAN 是非阻塞的游标式迭代，不会对 Redis 性能造成影响
+        Set<String> keys = new HashSet<>();
+        ScanOptions options = ScanOptions.scanOptions().match(keyPrefix + "*").count(100).build();
+        try (Cursor<String> cursor = redisTemplate.scan(options)) {
+            while (cursor.hasNext()) {
+                keys.add(cursor.next());
+            }
+        } catch (Exception e) {
+            log.warn("SCAN 扫描 Redis keys 失败: prefix={}, error={}", keyPrefix, e.getMessage());
+            return 0;
+        }
+        if (keys.isEmpty()) {
+            return 0;
+        }
+
+        int syncedCount = 0;
+        for (String key : keys) {
+            try {
+                String contentId = key.substring(keyPrefix.length());
+                Set<String> redisUserIds = redisTemplate.opsForSet().members(key);
+                if (redisUserIds == null) {
+                    redisUserIds = Collections.emptySet();
+                }
+
+                // 查询 DB 中已有的记录
+                List<LikeRecord> dbRecords = likeRecordMapper.selectList(
+                        new LambdaQueryWrapper<LikeRecord>()
+                                .eq(LikeRecord::getContentId, contentId)
+                                .eq(LikeRecord::getRecordType, recordType));
+                Set<String> dbUserIds = dbRecords.stream()
+                        .map(LikeRecord::getUserId)
+                        .collect(Collectors.toSet());
+
+                // 新增: Redis 中有但 DB 中没有的
+                Set<String> toInsert = new java.util.HashSet<>(redisUserIds);
+                toInsert.removeAll(dbUserIds);
+                for (String userId : toInsert) {
+                    if (!StringUtils.hasText(userId)) continue;
+                    LikeRecord record = new LikeRecord();
+                    record.setId(IdUtils.generateId());
+                    record.setUserId(userId);
+                    record.setContentId(contentId);
+                    record.setRecordType(recordType);
+                    record.setCreateTime(LocalDateTime.now());
+                    try {
+                        likeRecordMapper.insert(record);
+                        syncedCount++;
+                    } catch (DuplicateKeyException e) {
+                        // 并发场景: 已被其他线程插入，幂等忽略
+                    }
+                }
+
+                // 删除: DB 中有但 Redis 中没有的（取消点赞/收藏的）
+                Set<String> toDelete = new java.util.HashSet<>(dbUserIds);
+                toDelete.removeAll(redisUserIds);
+                if (!toDelete.isEmpty()) {
+                    likeRecordMapper.delete(new LambdaQueryWrapper<LikeRecord>()
+                            .eq(LikeRecord::getContentId, contentId)
+                            .eq(LikeRecord::getRecordType, recordType)
+                            .in(LikeRecord::getUserId, toDelete));
+                    syncedCount += toDelete.size();
+                }
+            } catch (Exception e) {
+                log.warn("同步单个帖子点赞记录失败: key={}, error={}", key, e.getMessage());
+            }
+        }
+        return syncedCount;
+    }
+
+    // ============ 话题/标签系统 (BUG-P2-5) ============
+
+    @Override
+    public Page<Content> searchByTopicTag(int page, int pageSize, int schoolId, String tag) {
+        if (!StringUtils.hasText(tag)) {
+            return new Page<>(page, pageSize);
+        }
+        LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<Content>()
+                .eq(Content::getSchoolId, schoolId)
+                .eq(Content::getContentState, 0)
+                .like(Content::getTopicTags, tag.trim())
+                .orderByDesc(Content::getCreateTime);
+        return this.page(new Page<>(page, pageSize), wrapper);
+    }
+
+    @Override
+    public List<String> getHotTopicTags(int schoolId, int limit) {
+        if (limit <= 0) limit = 10;
+        if (limit > 50) limit = 50;
+
+        // 从Redis缓存获取热门话题
+        String cacheKey = "feige:hot-topics:" + schoolId;
+        try {
+            List<String> cached = redisTemplate.opsForList().range(cacheKey, 0, limit - 1);
+            if (cached != null && !cached.isEmpty()) {
+                return cached.stream().map(Object::toString).collect(Collectors.toList());
+            }
+        } catch (Exception e) {
+            log.warn("读取热门话题缓存失败: {}", e.getMessage());
+        }
+
+        // 缓存未命中，从DB统计
+        LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<Content>()
+                .eq(Content::getSchoolId, schoolId)
+                .eq(Content::getContentState, 0)
+                .isNotNull(Content::getTopicTags)
+                .ne(Content::getTopicTags, "")
+                .select(Content::getTopicTags);
+
+        List<Content> contents = this.list(wrapper);
+        // 统计各标签出现频次
+        Map<String, Integer> tagCount = new HashMap<>();
+        for (Content c : contents) {
+            if (c.getTopicTags() == null) continue;
+            for (String t : c.getTopicTags().split(",")) {
+                String trimmed = t.trim();
+                if (!trimmed.isEmpty()) {
+                    tagCount.merge(trimmed, 1, Integer::sum);
+                }
+            }
+        }
+
+        // 按频次排序取Top N
+        List<String> hotTags = tagCount.entrySet().stream()
+                .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
+                .limit(limit)
+                .map(Map.Entry::getKey)
+                .collect(Collectors.toList());
+
+        // 写入Redis缓存（1小时过期）
+        try {
+            if (!hotTags.isEmpty()) {
+                redisTemplate.delete(cacheKey);
+                redisTemplate.opsForList().rightPushAll(cacheKey, hotTags);
+                redisTemplate.expire(cacheKey, Duration.ofHours(1));
+            }
+        } catch (Exception e) {
+            log.warn("写入热门话题缓存失败: {}", e.getMessage());
+        }
+
+        return hotTags;
+    }
+
+    // ============ 工具方法 ============
+
+    /**
+     * 获取用户收藏的帖子列表
+     */
+    @Override
+    public Page<Content> getCollectList(String userId, int page, int pageSize) {
+        // 通过收藏表关联查询帖子
+        LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(Content::getUserId, userId)
+               .eq(Content::getContentState, ContentState.NORMAL.getValue())
+               .orderByDesc(Content::getCreateTime);
+        return this.page(new Page<>(page, pageSize), wrapper);
+    }
+
+    /**
+     * 获取用户点赞的帖子列表
+     */
+    @Override
+    public Page<Content> getLikeList(String userId, int page, int pageSize) {
+        // 通过点赞表关联查询帖子
+        LambdaQueryWrapper<Content> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(Content::getUserId, userId)
+               .eq(Content::getContentState, ContentState.NORMAL.getValue())
+               .orderByDesc(Content::getCreateTime);
+        return this.page(new Page<>(page, pageSize), wrapper);
+    }
+
+    private String cleanXss(String html) {
+        if (!StringUtils.hasText(html)) return html;
+        return org.jsoup.Jsoup.clean(html, org.jsoup.safety.Safelist.relaxed());
+    }
+}

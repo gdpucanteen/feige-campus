@@ -3,15 +3,29 @@
     v-loading="dashboardLoading"
     class="dashboard"
   >
+    <el-result
+      v-if="dashboardError"
+      icon="warning"
+      :title="t('admin.dashboard.loadFailed')"
+      :sub-title="dashboardError"
+    >
+      <template #extra>
+        <el-button
+          type="primary"
+          @click="loadDashboard"
+        >{{ t('admin.dashboard.retry') }}</el-button>
+      </template>
+    </el-result>
+    <template v-else>
     <div class="dashboard-header">
-      <h2>数据看板</h2>
-      <el-space>
+      <h2>{{ t('admin.dashboard.title') }}</h2>
+      <div class="dashboard-header__actions">
         <el-date-picker
           v-model="dateRange"
           type="daterange"
-          range-separator="至"
-          start-placeholder="开始日期"
-          end-placeholder="结束日期"
+          :range-separator="t('admin.dashboard.to')"
+          :start-placeholder="t('admin.dashboard.startDate')"
+          :end-placeholder="t('admin.dashboard.endDate')"
           value-format="YYYY-MM-DD"
           @change="handleDateChange"
         />
@@ -19,133 +33,102 @@
           type="primary"
           :icon="Download"
           @click="handleExport"
-        >
-          导出报表
-        </el-button>
-      </el-space>
+        >{{ t('admin.dashboard.exportReport') }}</el-button>
+      </div>
     </div>
 
     <!-- 统计卡片 -->
-    <el-row
-      :gutter="16"
-      class="stats-row"
-    >
-      <el-col
+    <div class="stats-grid">
+      <div
         v-for="stat in stats"
         :key="stat.title"
-        :xs="24"
-        :sm="12"
-        :lg="6"
+        class="stat-card feige-hover-lift feige-glass-card"
       >
-        <el-card
-          shadow="hover"
-          class="stat-card"
-        >
-          <div class="stat-content">
-            <div
-              class="stat-icon"
-              :style="{ background: stat.color + '20', color: stat.color }"
-            >
-              <el-icon size="24">
-                <component :is="stat.icon" />
-              </el-icon>
+        <div class="stat-card__indicator" />
+        <div class="stat-content">
+          <div
+            class="stat-icon"
+            :style="{ background: `linear-gradient(135deg, ${stat.color}18, ${stat.color}30)` }"
+          >
+            <el-icon size="26">
+              <component :is="stat.icon" />
+            </el-icon>
+          </div>
+          <div class="stat-info">
+            <div class="stat-title">
+              {{ stat.title }}
             </div>
-            <div class="stat-info">
-              <div class="stat-title">
-                {{ stat.title }}
-              </div>
-              <div
-                class="stat-value"
-                :style="{ color: stat.color }"
-              >
-                {{ stat.value }}{{ stat.suffix }}
-              </div>
+            <div
+              class="stat-value"
+              :style="{ color: stat.color }"
+            >
+              {{ stat.value }}<span class="stat-suffix">{{ stat.suffix }}</span>
             </div>
           </div>
-        </el-card>
-      </el-col>
-    </el-row>
+        </div>
+      </div>
+    </div>
 
     <!-- 图表区 -->
-    <el-row
-      :gutter="16"
-      style="margin-top: 16px"
-    >
-      <el-col
-        :xs="24"
-        :lg="16"
-      >
-        <el-card shadow="hover">
-          <template #header>
-            近7天趋势
-          </template>
-          <v-chart
-            :option="trendOption"
-            style="height: 320px"
-            autoresize
-          />
-        </el-card>
-      </el-col>
-      <el-col
-        :xs="24"
-        :lg="8"
-      >
-        <el-card shadow="hover">
-          <template #header>
-            板块分布
-          </template>
-          <v-chart
-            :option="pieOption"
-            style="height: 320px"
-            autoresize
-          />
-        </el-card>
-      </el-col>
-    </el-row>
+    <div class="charts-grid">
+      <el-card class="chart-card">
+        <template #header>{{ t('admin.dashboard.trend7days') }}</template>
+        <v-chart
+          :option="trendOption"
+          style="height: 340px"
+          autoresize
+        />
+      </el-card>
+      <el-card class="chart-card">
+        <template #header>{{ t('admin.dashboard.plateDist') }}</template>
+        <v-chart
+          :option="pieOption"
+          style="height: 340px"
+          autoresize
+        />
+      </el-card>
+    </div>
 
     <!-- 最新帖子 -->
-    <el-card
-      shadow="hover"
-      style="margin-top: 16px"
-    >
-      <template #header>
-        最新帖子
-      </template>
+    <el-card class="table-card">
+      <template #header>{{ t('admin.dashboard.latestPosts') }}</template>
       <el-table
         :data="latestContents"
         size="default"
-        stripe
+        class="dashboard-table"
       >
         <el-table-column
           prop="title"
-          label="标题"
+          :label="t('admin.dashboard.title_')"
           min-width="200"
           show-overflow-tooltip
         />
         <el-table-column
           prop="plateName"
-          label="板块"
+          :label="t('admin.dashboard.plate')"
           width="120"
         />
         <el-table-column
-          prop="nickName"
-          label="作者"
+          :label="t('admin.dashboard.author')"
           width="120"
-        />
+        >
+          <!-- BUG-27修复: Content 实体无 nickName，回退显示 userId -->
+          <template #default="{ row }">{{ row.nickName || row.userId || '-' }}</template>
+        </el-table-column>
         <el-table-column
           prop="upNum"
-          label="点赞"
+          :label="t('admin.dashboard.upvote')"
           width="80"
           sortable
         />
         <el-table-column
           prop="commentNum"
-          label="评论"
+          :label="t('admin.dashboard.comment')"
           width="80"
           sortable
         />
         <el-table-column
-          label="状态"
+          :label="t('admin.dashboard.status')"
           width="100"
         >
           <template #default="{ row }">
@@ -156,18 +139,19 @@
         </el-table-column>
         <el-table-column
           prop="createTime"
-          label="发布时间"
+          :label="t('admin.dashboard.publishTime')"
           width="180"
         />
       </el-table>
     </el-card>
+    </template>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Download, User, Document, ChatDotRound, Money } from '@element-plus/icons-vue'
+import { Download, User, Document, ChatDotRound, Money, WarningFilled, Warning, Timer } from '@element-plus/icons-vue'
 import VChart from 'vue-echarts'
 import { use } from 'echarts/core'
 import { CanvasRenderer } from 'echarts/renderers'
@@ -175,12 +159,26 @@ import { LineChart, PieChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/components'
 import { adminApi } from '@/api'
 import type { TableRecord } from '@/api'
+import { useI18n } from 'vue-i18n'
+import { useAppStore } from '@/stores'
+import {
+  appleTooltip,
+  appleLegend,
+  appleCategoryAxis,
+  appleValueAxis,
+  appleLine,
+  chartPalette,
+  chartPaletteDark,
+} from '@/utils/chart-theme'
 
+const { t } = useI18n()
+const appStore = useAppStore()
 use([CanvasRenderer, LineChart, PieChart, GridComponent, TooltipComponent, LegendComponent])
 
 const dateRange = ref<[string, string] | null>(null)
 const dashboardLoading = ref(false)
-const statsData = ref<Record<string, number>>({})
+const dashboardError = ref<string | null>(null)
+const statsData = ref<Record<string, number | string>>({})
 const trendData = ref<{ dates: string[]; posts: number[]; comments: number[]; newUsers: number[] }>({
   dates: [], posts: [], comments: [], newUsers: [],
 })
@@ -188,57 +186,85 @@ const latestContents = ref<TableRecord[]>([])
 const plateDist = ref<{ plateId: string; plateName: string; count: number }[]>([])
 
 const stats = computed(() => [
-  { title: '日活用户', value: statsData.value.dau ?? 0, suffix: '人', color: '#4f46e5', icon: User },
-  { title: '今日发帖', value: statsData.value.todayPosts ?? 0, suffix: '帖', color: '#06b6d4', icon: Document },
-  { title: '今日评论', value: statsData.value.todayComments ?? 0, suffix: '条', color: '#10b981', icon: ChatDotRound },
-  { title: '今日交易', value: statsData.value.todayRevenue ?? 0, suffix: '元', color: '#f59e0b', icon: Money },
+  { title: t('admin.dashboard.dau'), value: statsData.value.dau ?? 0, suffix: t('admin.dashboard.unitPerson'), color: '#4f46e5', icon: User },
+  { title: t('admin.dashboard.todayPosts'), value: statsData.value.todayPosts ?? 0, suffix: t('admin.dashboard.unitPost'), color: '#06b6d4', icon: Document },
+  { title: t('admin.dashboard.todayComments'), value: statsData.value.todayComments ?? 0, suffix: t('admin.dashboard.unitComment'), color: '#10b981', icon: ChatDotRound },
+  { title: t('admin.dashboard.todayRevenue'), value: statsData.value.todayRevenue ?? 0, suffix: t('admin.dashboard.unitYuan'), color: '#f59e0b', icon: Money },
+  // P2: 健康度指标（治理闭环可观测）
+  { title: t('待审核帖子'), value: statsData.value.pendingReviewContents ?? 0, suffix: t('条'), color: '#ef4444', icon: WarningFilled },
+  { title: t('待处理举报'), value: statsData.value.pendingInforms ?? 0, suffix: t('条'), color: '#f97316', icon: Warning },
+  { title: t('人审队列积压'), value: statsData.value.manualReviewQueueDepth ?? 0, suffix: t('条'), color: '#8b5cf6', icon: Timer },
 ])
 
-const trendOption = computed(() => ({
-  tooltip: { trigger: 'axis' },
-  legend: { data: ['发帖数', '评论数', '新用户'] },
-  grid: { left: '3%', right: '4%', bottom: '3%', containLabel: true },
-  xAxis: { type: 'category', boundaryGap: false, data: trendData.value.dates.length ? trendData.value.dates : ['周一','周二','周三','周四','周五','周六','周日'] },
-  yAxis: { type: 'value' },
-  series: [
-    { name: '发帖数', type: 'line', smooth: true, data: trendData.value.posts.length ? trendData.value.posts : [0,0,0,0,0,0,0], areaStyle: { opacity: 0.3 }, itemStyle: { color: '#4f46e5' } },
-    { name: '评论数', type: 'line', smooth: true, data: trendData.value.comments.length ? trendData.value.comments : [0,0,0,0,0,0,0], areaStyle: { opacity: 0.3 }, itemStyle: { color: '#06b6d4' } },
-    { name: '新用户', type: 'line', smooth: true, data: trendData.value.newUsers.length ? trendData.value.newUsers : [0,0,0,0,0,0,0], areaStyle: { opacity: 0.3 }, itemStyle: { color: '#10b981' } },
-  ],
-}))
+const trendOption = computed(() => {
+  const dark = appStore.isDark
+  const palette = dark ? chartPaletteDark : chartPalette
+  return {
+    tooltip: { ...appleTooltip(dark), trigger: 'axis' },
+    legend: { ...appleLegend(dark), data: [t('admin.dashboard.postsCount'), t('admin.dashboard.commentsCount'), t('admin.dashboard.newUsers')] },
+    grid: { left: '3%', right: '4%', bottom: '3%', top: '12%', containLabel: true },
+    xAxis: appleCategoryAxis(
+      trendData.value.dates.length ? trendData.value.dates : [t('admin.dashboard.mon'),t('admin.dashboard.tue'),t('admin.dashboard.wed'),t('admin.dashboard.thu'),t('admin.dashboard.fri'),t('admin.dashboard.sat'),t('admin.dashboard.sun')],
+      dark,
+    ),
+    yAxis: appleValueAxis(dark),
+    series: [
+      appleLine(t('admin.dashboard.postsCount'), trendData.value.posts.length ? trendData.value.posts : [0,0,0,0,0,0,0], palette.primary, chartPalette.primaryRgb),
+      appleLine(t('admin.dashboard.commentsCount'), trendData.value.comments.length ? trendData.value.comments : [0,0,0,0,0,0,0], palette.cyan, chartPalette.cyanRgb),
+      appleLine(t('admin.dashboard.newUsers'), trendData.value.newUsers.length ? trendData.value.newUsers : [0,0,0,0,0,0,0], palette.green, chartPalette.greenRgb),
+    ],
+  }
+})
 
 const pieColors = ['#4f46e5', '#06b6d4', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6', '#f97316', '#6366f1']
 
-const pieOption = computed(() => ({
-  tooltip: { trigger: 'item' },
-  legend: { bottom: '5%', left: 'center' },
-  series: [{
-    type: 'pie', radius: ['40%', '70%'], avoidLabelOverlap: false,
-    itemStyle: { borderRadius: 10, borderColor: '#fff', borderWidth: 2 },
-    label: { show: false, position: 'center' },
-    emphasis: { label: { show: true, fontSize: 18, fontWeight: 'bold' } },
-    data: plateDist.value.length > 0
-      ? plateDist.value.map((item, i) => ({ value: item.count, name: item.plateName, itemStyle: { color: pieColors[i % pieColors.length] } }))
-      : [{ value: 0, name: '暂无数据' }],
-  }],
-}))
+const pieOption = computed(() => {
+  const dark = appStore.isDark
+  return {
+    tooltip: { ...appleTooltip(dark), trigger: 'item' },
+    legend: {
+      bottom: '5%',
+      left: 'center',
+      textStyle: { color: dark ? '#8b95a5' : '#98a2b3', fontSize: 12 },
+      icon: 'circle',
+      itemWidth: 8,
+      itemHeight: 8,
+      itemGap: 16,
+    },
+    series: [{
+      type: 'pie', radius: ['42%', '72%'], avoidLabelOverlap: false,
+      itemStyle: { borderRadius: 12, borderColor: dark ? '#141423' : '#ffffff', borderWidth: 3 },
+      label: { show: false, position: 'center' },
+      emphasis: {
+        label: { show: true, fontSize: 17, fontWeight: 'bold', color: dark ? '#f0f1f3' : '#1d2939' },
+        itemStyle: { shadowBlur: 12, shadowColor: 'rgba(0,0,0,0.10)' },
+      },
+      data: plateDist.value.length > 0
+        ? plateDist.value.map((item, i) => ({ value: item.count, name: item.plateName, itemStyle: { color: pieColors[i % pieColors.length] } }))
+        : [{ value: 0, name: t('admin.dashboard.noData') }],
+      animationType: 'scale',
+      animationEasing: 'cubicBezier(0.34, 1.56, 0.64, 1)',
+    }],
+  }
+})
 
-const stateTagType = (state: number) => ({ 0: 'success', 1: 'warning', 2: 'danger', 3: 'info' } as const)[state] || 'info'
-const stateText = (state: number) => ({ 0: '正常', 1: '折叠', 2: '下架', 3: '待审' }[state] || '未知')
+// BUG-11修复: 对齐后端 ContentState 枚举 — 0正常/1折叠/2待审核(PENDING_REVIEW)/3已下架(TAKEN_DOWN)
+// 原映射把 2(待审核)显示为红色"下架"、3(已下架)显示为灰色"待审核"，完全颠倒
+const stateTagType = (state: number) => ({ 0: 'success', 1: 'warning', 2: 'warning', 3: 'danger' } as const)[state] || 'info'
+const stateText = (state: number) => ({ 0: t('admin.dashboard.stateNormal'), 1: t('admin.dashboard.stateFolded'), 2: t('admin.dashboard.statePending'), 3: t('admin.dashboard.stateOffline') }[state] || t('admin.dashboard.stateUnknown'))
 
-// A22修复: 实现CSV导出功能
 const handleExport = () => {
   const rows: string[][] = []
-  rows.push(['指标', '值'])
+  rows.push([t('admin.dashboard.indicator'), t('admin.dashboard.value')])
   stats.value.forEach(s => rows.push([s.title, String(s.value)]))
   rows.push([])
-  rows.push(['日期', '发帖数', '评论数', '新用户'])
+  rows.push([t('admin.dashboard.date'), t('admin.dashboard.postsCount'), t('admin.dashboard.commentsCount'), t('admin.dashboard.newUsers')])
   const dates = trendData.value.dates
   for (let i = 0; i < dates.length; i++) {
     rows.push([dates[i], String(trendData.value.posts[i] || 0), String(trendData.value.comments[i] || 0), String(trendData.value.newUsers[i] || 0)])
   }
   rows.push([])
-  rows.push(['板块', '帖子数'])
+  rows.push([t('admin.dashboard.plate'), t('admin.dashboard.postCount')])
   plateDist.value.forEach(p => rows.push([p.plateName, String(p.count)]))
 
   const csv = '\uFEFF' + rows.map(r => r.map(c => `"${c.replace(/"/g, '""')}"`).join(',')).join('\n')
@@ -247,53 +273,234 @@ const handleExport = () => {
   link.href = URL.createObjectURL(blob)
   link.download = `dashboard_${new Date().toISOString().slice(0, 10)}.csv`
   link.click()
-  URL.revokeObjectURL(link.href)
-  ElMessage.success('导出成功')
+  // ADMIN-DASHBOARD-01修复 + Bug #18: 延迟释放 URL 10秒，确保大文件下载完成
+  const href = link.href
+  setTimeout(() => URL.revokeObjectURL(href), 10000)
+  ElMessage.success(t('admin.dashboard.exportSuccess'))
 }
 
-// A7修复: 日期范围变化时重新加载统计数据
 const handleDateChange = async (val: [string, string] | null) => {
   if (!val) return
   try {
     const res = await adminApi.getDashboardStats({ startDate: val[0], endDate: val[1] })
-    if (res) statsData.value = res
+    // ADMIN-DASHBOARD-02修复: 校验返回值类型，避免 null/空对象导致属性访问异常
+    if (res && typeof res === 'object' && Object.keys(res).length > 0) {
+      statsData.value = res
+    } else {
+      ElMessage.warning(t('admin.dashboard.noData') || '暂无数据')
+    }
   } catch (e) {
-    console.warn('按日期加载统计失败', e)
+    ElMessage.error(t('admin.dashboard.loadByDateFailed'))
+    console.error('按日期加载统计失败:', e)
   }
 }
 
-onMounted(async () => {
+const loadDashboard = async () => {
   dashboardLoading.value = true
-  // H1修复: 使用 Promise.allSettled 替代 Promise.all，单个接口失败不影响其他数据加载
+  dashboardError.value = null
   const [statsRes, trendRes, distRes] = await Promise.allSettled([
     adminApi.getDashboardStats(),
     adminApi.getDashboardTrend(7),
     adminApi.getPlateDistribution(),
   ])
 
-  if (statsRes.status === 'fulfilled') statsData.value = statsRes.value
-  if (trendRes.status === 'fulfilled') trendData.value = trendRes.value
-  if (distRes.status === 'fulfilled') plateDist.value = distRes.value || []
+  let failedCount = 0
+  if (statsRes.status === 'fulfilled') {
+    statsData.value = statsRes.value
+  } else {
+    failedCount++
+  }
+  if (trendRes.status === 'fulfilled') {
+    // 容错: 后端返回缺字段时以空数组兜底，防止 computed 读 length 抛错白屏
+    const trend = trendRes.value as Partial<typeof trendData.value>
+    trendData.value = {
+      dates: trend.dates ?? [],
+      posts: trend.posts ?? [],
+      comments: trend.comments ?? [],
+      newUsers: trend.newUsers ?? [],
+    }
+  } else {
+    failedCount++
+  }
+  if (distRes.status === 'fulfilled') {
+    plateDist.value = distRes.value || []
+  } else {
+    failedCount++
+  }
 
-  // 加载最新帖子（独立 try-catch，不阻塞仪表盘渲染）
+  if (failedCount === 3) {
+    dashboardError.value = t('admin.dashboard.networkError')
+    dashboardLoading.value = false
+    return
+  }
+
   try {
     const contentsRes = await adminApi.getContents({ page: 1, pageSize: 5 })
     latestContents.value = contentsRes.list
   } catch (e) {
-    console.warn('最新帖子加载失败', e)
+    console.error('最新帖子加载失败:', e)
   } finally {
     dashboardLoading.value = false
   }
-})
+}
+
+onMounted(loadDashboard)
 </script>
 
 <style scoped>
-.dashboard-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
-.dashboard-header h2 { font-size: 20px; font-weight: 600; }
-.stat-card { border-radius: 12px; }
-.stat-content { display: flex; align-items: center; gap: 16px; }
-.stat-icon { width: 56px; height: 56px; border-radius: 12px; display: flex; align-items: center; justify-content: center; }
-.stat-info { flex: 1; }
-.stat-title { font-size: 13px; color: #999; }
-.stat-value { font-size: 24px; font-weight: 700; margin: 4px 0; }
+/* ─── 页头 ──────────────────────────────────────────── */
+.dashboard-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: var(--feige-space-6);
+}
+
+.dashboard-header h2 {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--feige-text-primary);
+  letter-spacing: -0.5px;
+}
+
+.dashboard-header__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--feige-space-3);
+}
+
+/* ─── 统计卡片网格 ──────────────────────────────────── */
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: var(--feige-space-5);
+  margin-bottom: var(--feige-space-6);
+}
+
+@media (max-width: 1200px) {
+  .stats-grid { grid-template-columns: repeat(2, 1fr); }
+}
+
+@media (max-width: 640px) {
+  .stats-grid { grid-template-columns: 1fr; }
+}
+
+/* ─── 统计卡片 ──────────────────────────────────────── */
+.stat-card {
+  position: relative;
+  overflow: hidden;
+  padding: var(--feige-space-6);
+}
+
+.stat-card__indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: linear-gradient(90deg, var(--feige-primary), var(--feige-primary-light));
+  opacity: 0;
+  transition: opacity var(--feige-duration-normal) var(--feige-ease-default);
+}
+
+.stat-card:hover .stat-card__indicator {
+  opacity: 1;
+}
+
+.stat-content {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--feige-space-5);
+}
+
+.stat-icon {
+  width: 60px;
+  height: 60px;
+  border-radius: var(--feige-radius-lg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.stat-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.stat-title {
+  font-size: 13px;
+  color: var(--feige-text-secondary);
+  font-weight: 500;
+  margin-bottom: var(--feige-space-1);
+}
+
+.stat-value {
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.stat-suffix {
+  font-size: 14px;
+  font-weight: 500;
+  margin-left: 2px;
+  opacity: 0.7;
+}
+
+/* ─── 图表区 ──────────────────────────────────────────── */
+.charts-grid {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: var(--feige-space-5);
+  margin-bottom: var(--feige-space-5);
+}
+
+@media (max-width: 1024px) {
+  .charts-grid { grid-template-columns: 1fr; }
+}
+
+.chart-card {
+  border-radius: var(--feige-radius-xl);
+  overflow: hidden;
+}
+
+.chart-card :deep(.el-card__header) {
+  font-size: 15px;
+  font-weight: 600;
+  padding: var(--feige-space-5) var(--feige-space-6);
+}
+
+.chart-card :deep(.el-card__body) {
+  padding: var(--feige-space-4) var(--feige-space-6) var(--feige-space-6);
+}
+
+/* ─── 帖子表格 ──────────────────────────────────────── */
+.table-card {
+  border-radius: var(--feige-radius-xl);
+  overflow: hidden;
+}
+
+.dashboard-table {
+  --el-table-border: none;
+}
+
+.dashboard-table :deep(.el-table__header-wrapper th.el-table__cell) {
+  background: rgba(16, 24, 40, 0.02);
+}
+
+/* ─── 暗色适配 ───────────────────────────────────────── */
+html.dark .dashboard-header h2 {
+  color: #f0f1f3;
+}
+
+html.dark .stat-title {
+  color: #8b95a5;
+}
+
+html.dark .dashboard-table :deep(.el-table__header-wrapper th.el-table__cell) {
+  background: rgba(255, 255, 255, 0.03);
+}
 </style>

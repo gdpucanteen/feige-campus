@@ -1,28 +1,28 @@
 <template>
   <view class="my-center-page">
-    <CustomNavBar title="跑腿中心" show-back />
+    <CustomNavBar :title="t('跑腿中心')" show-back />
 
     <!-- 收益概览卡片 -->
     <view class="profit-card">
       <view class="profit-card__top">
         <view class="profit-card__label-row">
-          <text class="profit-card__label">可提现金额</text>
+          <text class="profit-card__label">{{ t('可提现金额') }}</text>
           <text class="profit-card__help" @tap="showExplain">?</text>
         </view>
         <view class="profit-card__amount-row">
           <view class="profit-card__amount-wrap">
             <text class="profit-card__amount">{{ profitData.canCashOut }}</text>
-            <text class="profit-card__unit">元</text>
+            <text class="profit-card__unit">{{ t('元') }}</text>
           </view>
           <button
             class="profit-card__withdraw-btn"
             :disabled="profitData.canCashOut <= 0"
             @tap="handleWithdraw"
-          >提现</button>
+          >{{ t('提现') }}</button>
         </view>
         <view class="profit-card__sub-row">
-          <text class="profit-card__sub">提现中：{{ profitData.inCashOut }} 元</text>
-          <text class="profit-card__sub">已累计提现：{{ profitData.alreadyCashOut }} 元</text>
+          <text class="profit-card__sub">{{ t('提现中') }}：{{ profitData.inCashOut }} {{ t('元') }}</text>
+          <text class="profit-card__sub">{{ t('已累计提现') }}：{{ profitData.alreadyCashOut }} {{ t('元') }}</text>
         </view>
       </view>
     </view>
@@ -30,17 +30,17 @@
     <!-- 今日/累计收益 -->
     <view class="stats-row">
       <view class="stats-card">
-        <text class="stats-card__label">今日收益</text>
+        <text class="stats-card__label">{{ t('今日收益') }}</text>
         <view class="stats-card__value-row">
           <text class="stats-card__value">{{ profitData.todayProfit }}</text>
-          <text class="stats-card__unit">元</text>
+          <text class="stats-card__unit">{{ t('元') }}</text>
         </view>
       </view>
       <view class="stats-card">
-        <text class="stats-card__label">累计收益</text>
+        <text class="stats-card__label">{{ t('累计收益') }}</text>
         <view class="stats-card__value-row">
           <text class="stats-card__value">{{ profitData.totalProfit }}</text>
-          <text class="stats-card__unit">元</text>
+          <text class="stats-card__unit">{{ t('元') }}</text>
         </view>
       </view>
     </view>
@@ -49,62 +49,29 @@
     <view class="quick-entry">
       <view class="quick-entry__item" @tap="goMyOrders(0)">
         <text style="font-size: 44rpx">📦</text>
-        <text class="quick-entry__label">我的发布</text>
+        <text class="quick-entry__label">{{ t('我的发布') }}</text>
       </view>
       <view class="quick-entry__item" @tap="goMyOrders(1)">
         <text style="font-size: 44rpx">🛵</text>
-        <text class="quick-entry__label">我的接取</text>
+        <text class="quick-entry__label">{{ t('我的接取') }}</text>
       </view>
       <view class="quick-entry__item" @tap="goErrandList">
         <text style="font-size: 44rpx">🏠</text>
-        <text class="quick-entry__label">跑腿大厅</text>
+        <text class="quick-entry__label">{{ t('跑腿大厅') }}</text>
       </view>
       <view class="quick-entry__item" @tap="goPublish">
         <text style="font-size: 44rpx">➕</text>
-        <text class="quick-entry__label">发布跑腿</text>
+        <text class="quick-entry__label">{{ t('发布跑腿') }}</text>
+      </view>
+      <!-- P0-1: 骑手申请入口 — 无认证入口则接单校验永远拒绝 -->
+      <view class="quick-entry__item" @tap="goRiderApply">
+        <text style="font-size: 44rpx">🪪</text>
+        <text class="quick-entry__label">{{ t('成为骑手') }}</text>
       </view>
     </view>
 
-    <!-- 收益排行榜 -->
-    <view class="ranking-card">
-      <view class="ranking-card__title">
-        <text>收益排行榜</text>
-        <text class="ranking-card__subtitle">近30天</text>
-      </view>
-      <view class="ranking-card__header">
-        <text class="ranking-card__col ranking-card__col--rank">排名</text>
-        <text class="ranking-card__col ranking-card__col--user">用户</text>
-        <text class="ranking-card__col ranking-card__col--amount">累计收益</text>
-      </view>
-      <view
-        v-for="(user, index) in rankingList"
-        :key="index"
-        class="ranking-card__row"
-      >
-        <view class="ranking-card__col ranking-card__col--rank">
-          <text v-if="index < 3" class="ranking-card__medal">{{ ['🥇', '🥈', '🥉'][index] }}</text>
-          <text v-else class="ranking-card__rank-num">{{ index + 1 }}</text>
-        </view>
-        <view class="ranking-card__col ranking-card__col--user">
-          <image
-            v-if="user.headimgUrl"
-            class="ranking-card__avatar"
-            :src="user.headimgUrl"
-            mode="aspectFill"
-          />
-          <view v-else class="ranking-card__avatar ranking-card__avatar--placeholder">
-            <text>{{ (user.nickName || 'U')[0] }}</text>
-          </view>
-          <text class="ranking-card__name">{{ user.nickName || '匿名用户' }}</text>
-        </view>
-        <text class="ranking-card__col ranking-card__col--amount ranking-card__amount">
-          {{ user.totalProfit }} 元
-        </text>
-      </view>
-      <view v-if="rankingList.length === 0" class="ranking-card__empty">
-        <text>暂无排行数据</text>
-      </view>
-    </view>
+    <!-- 收益排行榜（中期6: 拆分为独立组件） -->
+    <ProfitRanking :ranking-list="rankingList" />
   </view>
 </template>
 
@@ -112,10 +79,17 @@
 import { ref, reactive } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { errandApi, scoreApi, walletApi } from '@/services/api'
-import { useAuthStore } from '@/stores/auth'
+import ProfitRanking, { type RankingUser } from '../../components/ProfitRanking.vue'
+import { walletApi } from '@/services/api'
+import { useI18n } from 'vue-i18n'
 
-const auth = useAuthStore()
+const { t } = useI18n()
+// 类型定义（as-any 治理）
+// BUG-9修复: 后端 RiderBalanceRecord 字段为 changeType(Integer)/amount/balanceAfter/orderId/description/createTime
+// changeType 语义见 WalletServiceImpl: 1=接单收入 2=提现 4=管理员调整 6=提现失败退回
+type WalletRecord = { changeType?: number; amount?: number; createTime?: string; description?: string }
+// BUG-18: 后端 ErrandRider 返回 realName/id/userId/totalIncome，无头像字段
+type RankingItem = { realName?: string; nickName?: string; id?: string; userId?: string; totalIncome?: number | string }
 
 const profitData = reactive({
   canCashOut: 0,
@@ -125,7 +99,7 @@ const profitData = reactive({
   totalProfit: 0,
 })
 
-const rankingList = ref<any[]>(([]))
+const rankingList = ref<RankingUser[]>([])
 
 useLoad(() => {
   loadProfit()
@@ -133,91 +107,103 @@ useLoad(() => {
 })
 
 const loadProfit = async () => {
+  // BUG-10修复: 钱包接口失败时不再降级为积分余额（积分与骑手钱包量纲不同，
+  // 把积分数值当"元"展示并允许提现是错误数据）。失败展示 0（提现按钮随之禁用）并提示。
   try {
-    // M2修复: 使用 walletApi.balance 获取骑手钱包余额
-    try {
-      const balance = await walletApi.balance() as number
-      profitData.canCashOut = balance || 0
-    } catch {
-      // 降级使用 scoreApi.balance
-      const balance = await scoreApi.balance() as number
-      profitData.canCashOut = balance || 0
-    }
-
-    // D21修复: 通过钱包流水记录计算真实收益数据
-    try {
-      const recordsRes: any = await walletApi.records(1, 100)
-      const records = recordsRes?.list || recordsRes || []
-      const today = new Date().toISOString().slice(0, 10)
-      let todayIncome = 0
-      let totalIncome = 0
-      let pendingWithdraw = 0
-      let completedWithdraw = 0
-
-      for (const r of records) {
-        const amount = Number(r.changeAmount || r.amount || 0)
-        const createTime = String(r.createTime || '')
-        const type = r.type || r.recordType || ''
-        if (amount > 0 && type !== 'withdraw') {
-          totalIncome += amount
-          if (createTime.slice(0, 10) === today) {
-            todayIncome += amount
-          }
-        }
-        if (type === 'withdraw' || r.description?.includes('提现')) {
-          if (amount < 0) {
-            if (r.state === 0 || r.state === 'pending') {
-              pendingWithdraw += Math.abs(amount)
-            } else if (r.state === 1 || r.state === 'completed') {
-              completedWithdraw += Math.abs(amount)
-            }
-          }
-        }
-      }
-      profitData.todayProfit = todayIncome
-      profitData.totalProfit = totalIncome
-      profitData.inCashOut = pendingWithdraw
-      profitData.alreadyCashOut = completedWithdraw
-    } catch (e) {
-      console.warn('收益明细加载失败', e)
-    }
+    const balance = await walletApi.balance() as number
+    profitData.canCashOut = Number(balance) || 0
   } catch {
-    Taro.showToast({ title: '收益加载失败', icon: 'none' })
+    profitData.canCashOut = 0
+    Taro.showToast({ title: t('钱包暂不可用'), icon: 'none' })
+  }
+
+  // BUG-9修复: 累计收益改用后端 /v1/wallet/income-total（服务端全量汇总，不再受流水前100条限制）
+  try {
+    const total = await walletApi.incomeTotal() as number
+    profitData.totalProfit = Number(total) || 0
+  } catch { /* 保持 0 */ }
+
+  // BUG-9修复: 流水统计对齐 changeType 字段；今日收益使用本地日期
+  //（toISOString 为 UTC，东八区 00:00–07:59 会把当天流水错记为昨天）
+  try {
+    const recordsRes = await walletApi.records(1, 100) as { list?: WalletRecord[] }
+    const records = recordsRes?.list || []
+    const now = new Date()
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+    let todayIncome = 0
+    let grossWithdraw = 0
+    let withdrawRefund = 0
+
+    for (const r of records) {
+      const amount = Number(r.amount || 0)
+      const changeType = Number(r.changeType ?? -1)
+      const createTime = String(r.createTime || '')
+      if (changeType === 1 && amount > 0 && createTime.slice(0, 10) === today) {
+        todayIncome += amount
+      }
+      if (changeType === 2 && amount < 0) {
+        grossWithdraw += Math.abs(amount)
+      }
+      if (changeType === 6 && amount > 0) {
+        withdrawRefund += amount
+      }
+    }
+    profitData.todayProfit = todayIncome
+    // 已累计提现 = 提现总额 - 提现失败退回
+    profitData.alreadyCashOut = grossWithdraw - withdrawRefund
+    // 提现中: 后端流水无状态字段（处理中/完成由微信回调写在 PayRecord 上），
+    // 前端无法准确区分，待后端补充字段或专门接口后接入（待主控处理）
+    profitData.inCashOut = 0
+  } catch (e) {
+    console.warn('收益明细加载失败', e)
   }
 }
 
 const loadRanking = async () => {
   try {
-    // 尝试通过 errandApi 获取排行数据
-    // 如果后端没有专门的排行接口，使用空列表作为占位
-    rankingList.value = []
+    // 闭环: 对接后端 /v1/wallet/profit-ranking 骑手收益排行榜
+    const res = await walletApi.profitRanking({ page: 1, pageSize: 10 }) as { list?: RankingItem[] }
+    const list = res?.list || []
+    // BUG-18修复: 后端 ErrandRider 返回的是身份证实名 realName，直接展示存在隐私泄露风险；
+    // 前端改为脱敏昵称"骑手_尾号4位"，不渲染 realName 原文，不伪造头像字段
+    //（后端排行 VO 返回脱敏昵称+头像后可切换字段，待主控处理）
+    rankingList.value = list.map((r: RankingItem) => ({
+      nickName: r.nickName || maskRiderName(r),
+      headimgUrl: '',
+      totalProfit: Number(r.totalIncome || 0).toFixed(2),
+    }))
   } catch {
     rankingList.value = []
   }
 }
 
+const maskRiderName = (r: RankingItem): string => {
+  const tail = String(r.userId || r.id || '').slice(-4)
+  return tail ? `${t('骑手')}_${tail}` : t('匿名骑手')
+}
+
 const handleWithdraw = () => {
   if (profitData.canCashOut <= 0) {
-    Taro.showToast({ title: '暂无可提现金额', icon: 'none' })
+    Taro.showToast({ title: t('暂无可提现金额'), icon: 'none' })
     return
   }
   if (profitData.inCashOut > 0) {
-    Taro.showToast({ title: '已在提现流程中，请等待', icon: 'none' })
+    Taro.showToast({ title: t('已在提现流程中，请等待'), icon: 'none' })
     return
   }
   Taro.showModal({
-    title: '提现确认',
+    title: t('提现确认'),
     content: `可提现金额：${profitData.canCashOut} 元\n（微信抽取1%手续费，实际到账${(profitData.canCashOut * 0.99).toFixed(2)}元）`,
     success: async (res) => {
       if (res.confirm) {
         try {
           // M2修复: 实际调用后端提现接口
           await walletApi.withdraw(profitData.canCashOut, '跑腿收益提现')
-          Taro.showToast({ title: '提现请求已提交', icon: 'success', duration: 1500 })
+          Taro.showToast({ title: t('提现请求已提交'), icon: 'success', duration: 1500 })
           profitData.inCashOut = profitData.canCashOut
           profitData.canCashOut = 0
-        } catch (e: any) {
-          Taro.showToast({ title: e?.message || '提现失败', icon: 'none' })
+        } catch (e) {
+          Taro.showToast({ title: e instanceof Error ? e.message : t('提现失败'), icon: 'none' })
         }
       }
     },
@@ -226,8 +212,8 @@ const handleWithdraw = () => {
 
 const showExplain = () => {
   Taro.showModal({
-    title: '提现说明',
-    content: '由于微信抽取1%手续费，实际到账金额为显示金额的99%。提现申请提交后，将在1-3个工作日内到账。',
+    title: t('提现说明'),
+    content: t('由于微信抽取1%手续费，实际到账金额为显示金额的99%。提现申请提交后，将在1-3个工作日内到账。'),
     showCancel: false,
   })
 }
@@ -243,12 +229,17 @@ const goErrandList = () => {
 const goPublish = () => {
   Taro.navigateTo({ url: '/package_errand/pages/errand-publish/index' })
 }
+
+// P0-1: 骑手申请/状态页（含审核中/通过/驳回展示）
+const goRiderApply = () => {
+  Taro.navigateTo({ url: '/package_errand/pages/rider-apply/index' })
+}
 </script>
 
 <style lang="scss">
 .my-center-page {
   min-height: 100vh;
-  background: #f5f5f5;
+  background: var(--bg-primary);
   padding-bottom: calc(40rpx + env(safe-area-inset-bottom));
 }
 
@@ -354,7 +345,7 @@ const goPublish = () => {
 
   &__label {
     font-size: 24rpx;
-    color: #999;
+    color: var(--text-tertiary);
   }
 
   &__value-row {
@@ -366,12 +357,12 @@ const goPublish = () => {
   &__value {
     font-size: 48rpx;
     font-weight: 700;
-    color: #1a1a1a;
+    color: var(--text-primary);
   }
 
   &__unit {
     font-size: 24rpx;
-    color: #999;
+    color: var(--text-tertiary);
   }
 }
 
@@ -397,99 +388,7 @@ const goPublish = () => {
 
   &__label {
     font-size: 24rpx;
-    color: #666;
-  }
-}
-
-/* 排行榜 */
-.ranking-card {
-  background: #fff;
-  margin: 16rpx;
-  border-radius: 16rpx;
-  padding: 24rpx;
-
-  &__title {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 20rpx;
-  }
-
-  &__subtitle {
-    font-size: 22rpx;
-    color: #ccc;
-  }
-
-  &__header {
-    display: flex;
-    padding: 12rpx 0;
-    border-bottom: 1rpx solid #f5f5f5;
-    font-size: 22rpx;
-    color: #999;
-  }
-
-  &__row {
-    display: flex;
-    align-items: center;
-    padding: 16rpx 0;
-    border-bottom: 1rpx solid #f8f8f8;
-  }
-
-  &__col {
-    display: flex;
-    align-items: center;
-
-    &--rank { width: 20%; justify-content: center; }
-    &--user { width: 50%; gap: 12rpx; }
-    &--amount { width: 30%; justify-content: flex-end; }
-  }
-
-  &__medal {
-    font-size: 36rpx;
-  }
-
-  &__rank-num {
-    font-size: 32rpx;
-    font-weight: 600;
-    color: #999;
-  }
-
-  &__avatar {
-    width: 56rpx;
-    height: 56rpx;
-    border-radius: 50%;
-    background: #f0f0f0;
-
-    &--placeholder {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 24rpx;
-      font-weight: 600;
-      color: #fff;
-      background: linear-gradient(135deg, #4f46e5, #7c3aed);
-    }
-  }
-
-  &__name {
-    font-size: 26rpx;
-    color: #333;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  &__amount {
-    font-size: 26rpx;
-    font-weight: 600;
-    color: #ff8c00;
-  }
-
-  &__empty {
-    text-align: center;
-    padding: 48rpx;
-    font-size: 26rpx;
-    color: #ccc;
+    color: var(--text-secondary);
   }
 }
 
@@ -499,9 +398,5 @@ const goPublish = () => {
   .stats-card__value { color: #f5f5f5; }
   .quick-entry { background: #1e1e1e; }
   .quick-entry__label { color: #aaa; }
-  .ranking-card { background: #1e1e1e; }
-  .ranking-card__header { border-bottom-color: #333; }
-  .ranking-card__row { border-bottom-color: #2a2a2a; }
-  .ranking-card__name { color: #f5f5f5; }
 }
 </style>

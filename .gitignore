@@ -7,6 +7,8 @@ target/
 *.ear
 *.nar
 hs_err_pid*
+# E6 卫生修复: 禁止把编译产物写入 src/test 源码目录（历史上曾混入 14 个 .class）
+**/src/test/**/*.class
 
 # === Node.js ===
 node_modules/
@@ -14,12 +16,15 @@ node_modules/
 .pnpm-store/
 dist/
 **/dist/
+# 例外: workspace packages 的预编译产物需要提交
+!packages/*/dist/
 .npm
 .pnp.*
 
 # === IDE ===
 .idea/
 .vscode/
+.qoder/
 *.iml
 *.ipr
 *.iws
@@ -41,6 +46,11 @@ Desktop.ini
 .env.*.local
 application-local.yml
 application-prod.yml
+# G-3修复: 排除 SSL 证书文件（自签名和 Let's Encrypt 证书均不应提交到 Git）
+*.pem
+*.key
+*.crt
+*.csr
 
 # === Logs ===
 logs/
@@ -67,3 +77,41 @@ tmp/
 coverage/
 **/coverage/
 .nyc_output
+.turbo/
+*.txt.bak
+admin-test-results.txt
+build-results.txt
+compile-error*.txt
+server-test-results*.txt
+server-test-final.txt
+mini-program-test-results*.txt
+server/final-verify.txt
+server/full-test-output.txt
+server/install-output.txt
+server/lottery-test.txt
+server/service-test*.txt
+server/test-output*.txt
+
+# === MIG-003: 旧系统归档 ===
+# bbs-all-master 为旧系统目录，已归档移除，禁止重新引入
+bbs-all-master/
+bbs_all_master/
+
+# === BUG-7修复: mysqld-exporter 真实 my.cnf 含密码，禁止入库（模板为 .example） ===
+docker/monitoring/mysqld-exporter.my.cnf
+
+# 本地工具状态（勿提交）
+.mimosa/
+.superpowers/
+.m2/
+controller-map.txt
+i18n-check.cjs
+
+# 本地环境文件（.env 模板与 .example 除外；本地 env 只放环境特定值）
+.env.development
+.env.production
+.mvn-settings-local.xml
+
+# 审计灾备/推送修复: 本地Maven仓库与备份产物不入库(606MB odc.mv.db曾致GH001推送拒绝)
+.m2/
+backups/

@@ -1,16 +1,16 @@
 <template>
   <view class="plate-list-page">
-    <CustomNavBar title="板块广场" show-back />
+    <CustomNavBar :title="t('板块广场')" show-back />
     <!-- 搜索框 -->
     <view class="plate-list-page__search">
       <input
         v-model="keyword"
         class="plate-list-page__search-input"
-        placeholder="搜索板块名称"
+        :placeholder="t('搜索板块名称')"
         confirm-type="search"
         @confirm="handleSearch"
       />
-      <text class="plate-list-page__search-btn" @tap="handleSearch">搜索</text>
+      <text class="plate-list-page__search-btn" @tap="handleSearch">{{ t('搜索') }}</text>
     </view>
 
     <!-- 分类切换 -->
@@ -27,12 +27,12 @@
 
     <!-- 板块列表 -->
     <view v-if="loading && plateList.length === 0" class="plate-list-page__loading">
-      <text>加载中...</text>
+      <text>{{ t('加载中...') }}</text>
     </view>
 
     <view v-else-if="!loading && filteredPlateList.length === 0" class="plate-list-page__empty">
       <text style="font-size: 80rpx">📭</text>
-      <text class="plate-list-page__empty-text">暂无板块</text>
+      <text class="plate-list-page__empty-text">{{ t('暂无板块') }}</text>
     </view>
 
     <scroll-view v-else scroll-y class="plate-list-page__list" @scrolltolower="loadMore">
@@ -49,14 +49,14 @@
         />
         <view class="plate-list-page__card-info">
           <text class="plate-list-page__card-name">{{ item.name }}</text>
-          <text class="plate-list-page__card-desc">{{ item.introduction || '暂无介绍' }}</text>
+          <text class="plate-list-page__card-desc">{{ item.introduction || t('暂无介绍') }}</text>
           <view class="plate-list-page__card-meta">
             <text>{{ item.upNum || 0 }}人已加入</text>
             <text>{{ item.contentNum || 0 }}篇内容</text>
           </view>
         </view>
       </view>
-      <view v-if="!hasMore" class="plate-list-page__end"><text>没有更多了~</text></view>
+      <view v-if="!hasMore" class="plate-list-page__end"><text>{{ t('没有更多了') }}</text></view>
     </scroll-view>
   </view>
 </template>
@@ -67,11 +67,21 @@ import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const loading = ref(true)
 const keyword = ref('')
-const plateList = ref<any[]>([])
+type Plate = {
+  plateId?: string | number
+  portraitUrl?: string
+  name?: string
+  introduction?: string
+  upNum?: number
+  contentNum?: number
+}
+const plateList = ref<Plate[]>([])
 const currentCate = ref(0)
 const page = ref(1)
 const hasMore = ref(true)
@@ -79,11 +89,11 @@ const hasMore = ref(true)
 const defaultIcon = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="20" fill="%234f46e5"/><text x="50" y="65" font-size="40" text-anchor="middle" fill="white">BBS</text></svg>'
 
 const categories = [
-  { cateId: 0, cateName: '全部' },
-  { cateId: 1, cateName: '推荐' },
-  { cateId: 2, cateName: '热门' },
-  { cateId: 3, cateName: '自建' },
-  { cateId: 4, cateName: '自由区' },
+  { cateId: 0, cateName: t('全部') },
+  { cateId: 1, cateName: t('推荐') },
+  { cateId: 2, cateName: t('热门') },
+  { cateId: 3, cateName: t('自建') },
+  { cateId: 4, cateName: t('自由区') },
 ]
 
 useLoad(() => {
@@ -98,16 +108,14 @@ const loadData = async (isLoadMore = false) => {
   }
   try {
     const schoolId = auth.schoolId || 1
-    const res: any = await contentApi.getPlates(schoolId, currentCate.value)
-    if (isLoadMore) {
-      plateList.value = [...plateList.value, ...(res || [])]
-    } else {
-      plateList.value = res || []
-    }
-    // getPlates returns array, not paginated
-    hasMore.value = Array.isArray(res) && res.length >= 10
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+    const res = await contentApi.getPlates(schoolId, currentCate.value) as Plate[]
+    // BUG-32修复: getPlates 一次性返回全量板块（无分页参数），
+    // 原先 hasMore = res.length >= 10 并在触底时重复 concat 全量列表 → 列表成倍重复。
+    // 首次加载后置 hasMore=false，不再追加。
+    plateList.value = isLoadMore ? [...plateList.value, ...(res || [])] : (res || [])
+    hasMore.value = false
+  } catch (e) {
+    Taro.showToast({ title: e instanceof Error ? e.message : t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
@@ -124,7 +132,7 @@ const filteredPlateList = computed(() => {
   if (!keyword.value.trim()) return plateList.value
   const kw = keyword.value.trim().toLowerCase()
   return plateList.value.filter(
-    (item: any) =>
+    (item) =>
       (item.name && item.name.toLowerCase().includes(kw)) ||
       (item.introduction && item.introduction.toLowerCase().includes(kw))
   )
@@ -144,29 +152,30 @@ const loadMore = () => {
   }
 }
 
-const goPlateDetail = (plateId: string) => {
-  Taro.navigateTo({ url: `/pages/content-detail/index?plateId=${plateId}` })
+const goPlateDetail = (plateId: string | number | undefined) => {
+  // P0-3: 跳转板块详情页（修复原跳 content-detail 的断链）
+  Taro.navigateTo({ url: `/package_misc/pages/plate-detail/index?plateId=${plateId}` })
 }
 </script>
 
 <style lang="scss">
 .plate-list-page {
-  min-height: 100vh; background: #f5f5f5;
+  min-height: 100vh; background: var(--bg-primary);
   &__search { display: flex; align-items: center; padding: 16rpx 24rpx; background: #fff; gap: 16rpx; }
-  &__search-input { flex: 1; height: 64rpx; background: #f5f5f5; border-radius: 32rpx; padding: 0 24rpx; font-size: 28rpx; }
-  &__search-btn { color: #4f46e5; font-size: 28rpx; padding: 8rpx 16rpx; }
-  &__cate { display: flex; white-space: nowrap; background: #fff; padding: 0 16rpx 16rpx; border-bottom: 1rpx solid #f0f0f0; }
-  &__cate-item { display: inline-block; padding: 12rpx 24rpx; margin-right: 8rpx; border-radius: 24rpx; font-size: 26rpx; color: #666; background: #f5f5f5; }
-  &__cate-item--active { color: #fff; background: #4f46e5; font-weight: 600; }
+  &__search-input { flex: 1; height: 64rpx; background: var(--bg-primary); border-radius: 32rpx; padding: 0 24rpx; font-size: 28rpx; }
+  &__search-btn { color: var(--accent); font-size: 28rpx; padding: 8rpx 16rpx; }
+  &__cate { display: flex; white-space: nowrap; background: #fff; padding: 0 16rpx 16rpx; border-bottom: 1rpx solid var(--border-light); }
+  &__cate-item { display: inline-block; padding: 12rpx 24rpx; margin-right: 8rpx; border-radius: 24rpx; font-size: 26rpx; color: var(--text-secondary); background: var(--bg-primary); }
+  &__cate-item--active { color: #fff; background: var(--accent); font-weight: 600; }
   &__list { height: calc(100vh - 280rpx); padding: 16rpx; }
   &__card { display: flex; align-items: center; background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
-  &__card-img { width: 100rpx; height: 100rpx; border-radius: 16rpx; flex-shrink: 0; background: #f0f0f0; }
+  &__card-img { width: 100rpx; height: 100rpx; border-radius: 16rpx; flex-shrink: 0; background: var(--border-light); }
   &__card-info { flex: 1; margin-left: 24rpx; display: flex; flex-direction: column; gap: 8rpx; }
-  &__card-name { font-size: 30rpx; font-weight: 600; color: #333; }
-  &__card-desc { font-size: 24rpx; color: #999; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
+  &__card-name { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
+  &__card-desc { font-size: 24rpx; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
   &__card-meta { display: flex; gap: 24rpx; font-size: 22rpx; color: #bbb; }
-  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: #999; font-size: 28rpx; }
-  &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
-  &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: #ccc; }
+  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: var(--text-tertiary); font-size: 28rpx; }
+  &__empty-text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
+  &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: var(--text-disabled); }
 }
 </style>

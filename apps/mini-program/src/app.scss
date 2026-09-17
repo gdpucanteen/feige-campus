@@ -1,39 +1,200 @@
-/* 全局样式 — CSS变量 + 暗色模式 + 动画 */
+/*
+ * T7.4: 全局样式 — CSS变量 + 暗色模式 + 动画
+ * P1-4: 增加 .theme-dark/.theme-light class 级别覆盖 + --font-scale 字号缩放
+ * Token 体系扩充: 主色/辅助色/状态色/圆角/字号/间距/阴影
+ * Light/Dark 双份完整覆盖，消除硬编码颜色
+ */
 :root {
+  /* ---- P1-4: 字号缩放比例（由 themeStore 动态设置） ---- */
+  --font-scale: 1;
+  /* ---- 背景色 ---- */
   --bg-primary: #f5f5f5;
   --bg-card: #ffffff;
   --bg-tab: #ffffff;
+  --bg-hover: #f0f0f0;
+  --bg-disabled: #f5f5f5;
+  --bg-overlay: rgba(0, 0, 0, 0.5);
+
+  /* ---- 文字色 ---- */
   --text-primary: #1a1a1a;
   --text-secondary: #666666;
   --text-tertiary: #999999;
+  --text-disabled: #cccccc;
+  --text-inverse: #ffffff;
+  --text-link: #4F46E5;
+
+  /* ---- 边框色 ---- */
   --border-color: #e5e5e5;
+  --border-light: #f0f0f0;
+  --border-dark: #d0d0d0;
+
+  /* ---- 主色（Accent）---- */
   --accent: #4F46E5;
   --accent-light: #6366F1;
+  --accent-dark: #4338CA;
   --accent-bg: rgba(79, 70, 229, 0.08);
+  --accent-contrast: #ffffff;
+
+  /* ---- 辅助色（紫色系）---- */
+  --secondary: #7C3AED;
+  --secondary-light: #9333EA;
+  --secondary-bg: rgba(124, 58, 237, 0.08);
+
+  /* ---- 状态色: 成功 ---- */
   --success: #10B981;
+  --success-light: #34D399;
+  --success-bg: rgba(16, 185, 129, 0.08);
+
+  /* ---- 状态色: 警告 ---- */
   --warning: #F59E0B;
+  --warning-light: #FBBF24;
+  --warning-bg: rgba(245, 158, 11, 0.08);
+
+  /* ---- 状态色: 危险 ---- */
   --danger: #EF4444;
-  --shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.06);
+  --danger-light: #F87171;
+  --danger-bg: rgba(239, 68, 68, 0.08);
+
+  /* ---- 状态色: 信息 ---- */
+  --info: #3B82F6;
+  --info-light: #60A5FA;
+  --info-bg: rgba(59, 130, 246, 0.08);
+
+  /* ---- 评分色（评分场景专用）---- */
+  --star: #FF9500;
+  --star-bg: #FFF3E0;
+
+  /* ---- 交易价格色（二手/交易模块专用，区别于 danger 语义红，UI专项 3.1.2）---- */
+  --price: #FF4400;
+  --price-stroke: #bfbfbf;
+
+  /* ---- 圆角阶（4档）---- */
+  --radius-xs: 4rpx;
   --radius-sm: 8rpx;
   --radius-md: 12rpx;
   --radius-lg: 16rpx;
+  --radius-xl: 24rpx;
+  --radius-full: 9999rpx;
+
+  /* ---- 字号阶（7档，P1-4: 乘以 --font-scale 实现全局缩放） ---- */
+  --font-xs: calc(20rpx * var(--font-scale));
+  --font-sm: calc(24rpx * var(--font-scale));
+  --font-md: calc(28rpx * var(--font-scale));
+  --font-lg: calc(32rpx * var(--font-scale));
+  --font-xl: calc(36rpx * var(--font-scale));
+  --font-2xl: calc(48rpx * var(--font-scale));
+  --font-3xl: calc(72rpx * var(--font-scale));
+
+  /* ---- 间距阶（7档）---- */
+  --space-xs: 8rpx;
+  --space-sm: 16rpx;
+  --space-md: 24rpx;
+  --space-lg: 32rpx;
+  --space-xl: 48rpx;
+  --space-2xl: 64rpx;
+  --space-3xl: 96rpx;
+
+  /* ---- 阴影阶（3档）---- */
+  --shadow-sm: 0 2rpx 4rpx rgba(16, 24, 40, 0.04), 0 2rpx 8rpx rgba(16, 24, 40, 0.04);
+  --shadow-md: 0 4rpx 12rpx rgba(16, 24, 40, 0.05), 0 2rpx 4rpx rgba(16, 24, 40, 0.04);
+  --shadow-lg: 0 12rpx 32rpx rgba(16, 24, 40, 0.08), 0 4rpx 8rpx rgba(16, 24, 40, 0.04);
+
+  /* ---- Apple 风格扩充 token（UI 升级 2026-09）---- */
+  /* 主色 RGB 通道（供 rgba(var(--accent-rgb), x) 组合透明度） */
+  --accent-rgb: 79, 70, 229;
+  /* 多层阴影 + 品牌光晕（FAB/主按钮） */
+  --shadow-xl: 0 24rpx 48rpx rgba(16, 24, 40, 0.12), 0 8rpx 16rpx rgba(16, 24, 40, 0.06);
+  --shadow-fab: 0 8rpx 24rpx rgba(var(--accent-rgb), 0.35), 0 2rpx 8rpx rgba(var(--accent-rgb), 0.25);
+  /* 缓动曲线（Apple 标准 + 弹簧） */
+  --ease-default: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --dur-fast: 160ms;
+  --dur-normal: 280ms;
+  /* 玻璃面（Skyline/WebView 均降级可用：半透明底 + 细边框） */
+  --bg-glass: rgba(255, 255, 255, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.5);
+  --bg-accent-soft: rgba(var(--accent-rgb), 0.08);
+
+  /* ---- 兼容别名（旧代码迁移期）---- */
+  --shadow: var(--shadow-md);
+
+  /* ---- 安全区域 ---- */
   --safe-top: env(safe-area-inset-top);
   --safe-bottom: env(safe-area-inset-bottom);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
+    /* ---- 背景色 ---- */
     --bg-primary: #0d0d0d;
     --bg-card: #1a1a1a;
     --bg-tab: #1a1a1a;
+    --bg-hover: #2a2a2a;
+    --bg-disabled: #1a1a1a;
+    --bg-overlay: rgba(0, 0, 0, 0.7);
+
+    /* ---- Apple 扩充 token（暗色）---- */
+    --accent-rgb: 99, 102, 241;
+    --shadow-xl: 0 24rpx 48rpx rgba(0, 0, 0, 0.5), 0 8rpx 16rpx rgba(0, 0, 0, 0.3);
+    --shadow-fab: 0 8rpx 24rpx rgba(var(--accent-rgb), 0.45), 0 2rpx 8rpx rgba(var(--accent-rgb), 0.3);
+    --bg-glass: rgba(30, 30, 50, 0.72);
+    --glass-border: rgba(255, 255, 255, 0.08);
+    --bg-accent-soft: rgba(var(--accent-rgb), 0.14);
+
+    /* ---- 文字色 ---- */
     --text-primary: #f5f5f5;
     --text-secondary: #999999;
     --text-tertiary: #666666;
+    --text-disabled: #444444;
+    --text-inverse: #1a1a1a;
+    --text-link: #818CF8;
+
+    /* ---- 边框色 ---- */
     --border-color: #333333;
+    --border-light: #222222;
+    --border-dark: #444444;
+
+    /* ---- 主色 ---- */
     --accent: #6366F1;
     --accent-light: #818CF8;
+    --accent-dark: #4F46E5;
     --accent-bg: rgba(99, 102, 241, 0.12);
-    --shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.3);
+    --accent-contrast: #ffffff;
+
+    /* ---- 辅助色 ---- */
+    --secondary: #9333EA;
+    --secondary-light: #A855F7;
+    --secondary-bg: rgba(147, 51, 234, 0.12);
+
+    /* ---- 状态色 ---- */
+    --success: #34D399;
+    --success-light: #6EE7B7;
+    --success-bg: rgba(52, 211, 153, 0.12);
+
+    --warning: #FBBF24;
+    --warning-light: #FCD34D;
+    --warning-bg: rgba(251, 191, 36, 0.12);
+
+    --danger: #F87171;
+    --danger-light: #FCA5A5;
+    --danger-bg: rgba(248, 113, 113, 0.12);
+
+    --info: #60A5FA;
+    --info-light: #93C5FD;
+    --info-bg: rgba(96, 165, 250, 0.12);
+
+    /* ---- 评分色 ---- */
+    --star: #FFB84D;
+    --star-bg: rgba(255, 184, 77, 0.12);
+
+    /* ---- 交易价格色（暗色）---- */
+    --price: #FF6A33;
+    --price-stroke: #666666;
+
+    /* ---- 阴影 ---- */
+    --shadow-sm: 0 2rpx 4rpx rgba(0, 0, 0, 0.3), 0 2rpx 8rpx rgba(0, 0, 0, 0.2);
+    --shadow-md: 0 4rpx 12rpx rgba(0, 0, 0, 0.3), 0 2rpx 4rpx rgba(0, 0, 0, 0.2);
+    --shadow-lg: 0 12rpx 32rpx rgba(0, 0, 0, 0.45), 0 4rpx 8rpx rgba(0, 0, 0, 0.25);
   }
 }
 
@@ -41,8 +202,87 @@ page {
   background-color: var(--bg-primary);
   color: var(--text-primary);
   font-family: -apple-system, 'PingFang SC', 'Noto Sans SC', sans-serif;
-  font-size: 28rpx;
+  font-size: calc(28rpx * var(--font-scale));
   line-height: 1.5;
+}
+
+/*
+ * P1-4: .theme-dark class 级别暗色覆盖
+ * 当用户手动选择「暗色」或 auto 模式下系统为暗色时生效
+ * 与 @media (prefers-color-scheme: dark) 互补：media query 覆盖 auto 模式，
+ * class 覆盖手动选择模式
+ */
+.theme-dark {
+  /* ---- 背景色 ---- */
+  --bg-primary: #0d0d0d;
+  --bg-card: #1a1a1a;
+  --bg-tab: #1a1a1a;
+  --bg-hover: #2a2a2a;
+  --bg-disabled: #1a1a1a;
+  --bg-overlay: rgba(0, 0, 0, 0.7);
+
+  /* ---- Apple 扩充 token（暗色 .theme-dark 通道）---- */
+  --accent-rgb: 99, 102, 241;
+  --shadow-xl: 0 24rpx 48rpx rgba(0, 0, 0, 0.5), 0 8rpx 16rpx rgba(0, 0, 0, 0.3);
+  --shadow-fab: 0 8rpx 24rpx rgba(var(--accent-rgb), 0.45), 0 2rpx 8rpx rgba(var(--accent-rgb), 0.3);
+  --bg-glass: rgba(30, 30, 50, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.08);
+  --bg-accent-soft: rgba(var(--accent-rgb), 0.14);
+
+  /* ---- 文字色 ---- */
+  --text-primary: #f5f5f5;
+  --text-secondary: #999999;
+  --text-tertiary: #666666;
+  --text-disabled: #444444;
+  --text-inverse: #1a1a1a;
+  --text-link: #818CF8;
+
+  /* ---- 边框色 ---- */
+  --border-color: #333333;
+  --border-light: #222222;
+  --border-dark: #444444;
+
+  /* ---- 主色 ---- */
+  --accent: #6366F1;
+  --accent-light: #818CF8;
+  --accent-dark: #4F46E5;
+  --accent-bg: rgba(99, 102, 241, 0.12);
+  --accent-contrast: #ffffff;
+
+  /* ---- 辅助色 ---- */
+  --secondary: #9333EA;
+  --secondary-light: #A855F7;
+  --secondary-bg: rgba(147, 51, 234, 0.12);
+
+  /* ---- 状态色 ---- */
+  --success: #34D399;
+  --success-light: #6EE7B7;
+  --success-bg: rgba(52, 211, 153, 0.12);
+
+  --warning: #FBBF24;
+  --warning-light: #FCD34D;
+  --warning-bg: rgba(251, 191, 36, 0.12);
+
+  --danger: #F87171;
+  --danger-light: #FCA5A5;
+  --danger-bg: rgba(248, 113, 113, 0.12);
+
+  --info: #60A5FA;
+  --info-light: #93C5FD;
+  --info-bg: rgba(96, 165, 250, 0.12);
+
+  /* ---- 评分色 ---- */
+  --star: #FFB84D;
+  --star-bg: rgba(255, 184, 77, 0.12);
+
+  /* ---- 交易价格色（暗色）---- */
+  --price: #FF6A33;
+  --price-stroke: #666666;
+
+  /* ---- 阴影 ---- */
+  --shadow-sm: 0 2rpx 4rpx rgba(0, 0, 0, 0.3), 0 2rpx 8rpx rgba(0, 0, 0, 0.2);
+  --shadow-md: 0 4rpx 12rpx rgba(0, 0, 0, 0.3), 0 2rpx 4rpx rgba(0, 0, 0, 0.2);
+  --shadow-lg: 0 12rpx 32rpx rgba(0, 0, 0, 0.45), 0 4rpx 8rpx rgba(0, 0, 0, 0.25);
 }
 
 /* 动画 */
@@ -72,9 +312,9 @@ page {
 .animate-scale-in { animation: scaleIn 200ms cubic-bezier(0.34, 1.56, 0.64, 1) both; }
 .animate-bounce { animation: bounce 300ms ease-out; }
 
-/* 骨架屏 */
+/* 骨架屏（T7.4: 硬编码色替换为 token）*/
 .skeleton {
-  background: linear-gradient(90deg, #e0e0e0 25%, #f0f0f0 50%, #e0e0e0 75%);
+  background: linear-gradient(90deg, var(--border-light) 25%, var(--border-color) 50%, var(--border-light) 75%);
   background-size: 200% 100%;
   animation: shimmer 1.5s infinite;
 }
@@ -101,3 +341,53 @@ page {
 /* 安全区域 */
 .safe-top { padding-top: var(--safe-top); }
 .safe-bottom { padding-bottom: calc(var(--safe-bottom) + 20rpx); }
+
+/* ═══════════ Apple 风格交互工具类（UI 升级 2026-09）═══════════
+   全部基于 token，暗色自动适配；在不支持 :active 的渲染器下静默降级 */
+
+/* 按压回弹 — 用于卡片/按钮/可点击行 */
+.press-scale {
+  transition: transform var(--dur-fast) var(--ease-spring);
+}
+.press-scale:active {
+  transform: scale(0.97);
+}
+
+/* 轻按加深 — 用于列表行/次级按钮（低刺激，不缩放） */
+.press-dim {
+  transition: opacity var(--dur-fast) var(--ease-default);
+}
+.press-dim:active {
+  opacity: 0.7;
+}
+
+/* 悬浮抬升 — 用于醒目卡片（WebView 渲染器下 hover 生效，触屏无副作用） */
+.lift-on-active {
+  transition: transform var(--dur-normal) var(--ease-default),
+              box-shadow var(--dur-normal) var(--ease-default);
+}
+.lift-on-active:active {
+  transform: translateY(-2rpx);
+  box-shadow: var(--shadow-lg);
+}
+
+/* 玻璃卡片 — 半透明底 + 细描边；backdrop-filter 在支持的渲染器上生效，其余降级为半透明底 */
+.glass-card {
+  background: var(--bg-glass);
+  border: 1rpx solid var(--glass-border);
+  border-radius: var(--radius-xl);
+}
+@supports (backdrop-filter: blur(1px)) {
+  .glass-card {
+    backdrop-filter: blur(40rpx) saturate(180%);
+    -webkit-backdrop-filter: blur(40rpx) saturate(180%);
+  }
+}
+
+/* 品牌渐变面 — 主按钮/头部横幅统一语言 */
+.accent-gradient {
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-light) 100%);
+}
+.accent-gradient-soft {
+  background: linear-gradient(135deg, var(--accent) 0%, var(--secondary) 100%);
+}

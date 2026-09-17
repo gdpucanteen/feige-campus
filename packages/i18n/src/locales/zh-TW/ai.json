@@ -1,0 +1,9 @@
+{
+  "ai": {
+    "chat": "AI 對話",
+    "search": "AI 搜尋",
+    "examine": "AI 答題",
+    "tokenInsufficient": "AI 積分不足",
+    "serviceUnavailable": "AI 服務暫不可用"
+  }
+}

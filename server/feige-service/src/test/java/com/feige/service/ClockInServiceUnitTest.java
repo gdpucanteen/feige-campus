@@ -1,18 +1,19 @@
 package com.feige.service;
 
 import com.feige.common.exception.BusinessException;
-import com.feige.service.entity.ClockInActivity;
-import com.feige.service.entity.ClockInRecord;
-import com.feige.service.mapper.ClockInActivityMapper;
-import com.feige.service.mapper.ClockInRecordMapper;
-import com.feige.service.service.PaymentService;
-import com.feige.service.service.WalletService;
-import com.feige.service.service.impl.ClockInServiceImpl;
+import com.feige.service.domain.social.entity.ClockInActivity;
+import com.feige.service.domain.social.entity.ClockInRecord;
+import com.feige.service.domain.social.mapper.ClockInActivityMapper;
+import com.feige.service.domain.social.mapper.ClockInRecordMapper;
+import com.feige.service.domain.payment.service.PaymentService;
+import com.feige.service.domain.payment.service.WalletService;
+import com.feige.service.domain.social.service.impl.ClockInServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -21,6 +22,7 @@ import org.mockito.quality.Strictness;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -43,6 +45,10 @@ class ClockInServiceUnitTest extends MybatisPlusTestBase {
     @Mock private ClockInRecordMapper clockInRecordMapper;
     @Mock private PaymentService paymentService;
     @Mock private WalletService walletService;
+    // BUG-15/BUG-3修复: ClockInServiceImpl 新增 StringRedisTemplate(分布式锁)与 TransactionTemplate(重试事务)构造参数
+    @Mock private org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
+    @Mock private org.springframework.data.redis.core.ValueOperations<String, String> valueOperations;
+    @Mock private org.springframework.transaction.support.TransactionTemplate transactionTemplate;
 
     @InjectMocks
     private ClockInServiceImpl clockInService;
@@ -53,6 +59,9 @@ class ClockInServiceUnitTest extends MybatisPlusTestBase {
         ReflectionTestUtils.setField(clockInService, "clockInRecordMapper", clockInRecordMapper);
         ReflectionTestUtils.setField(clockInService, "paymentService", paymentService);
         ReflectionTestUtils.setField(clockInService, "walletService", walletService);
+        // BUG-15修复: payClockIn 使用 SET NX EX 分布式锁，占位需桩化为成功
+        lenient().when(redisTemplate.opsForValue()).thenReturn(valueOperations);
+        lenient().when(valueOperations.setIfAbsent(any(), any(), any(java.time.Duration.class))).thenReturn(true);
     }
 
     // ==================== createActivity ====================
@@ -140,25 +149,118 @@ class ClockInServiceUnitTest extends MybatisPlusTestBase {
     }
 
     @Test
-    @DisplayName("payClockIn-dayIndex正确计算: 已打卡2天→第3天")
+    @DisplayName("payClockIn-dayIndex正确计算: 已打卡2天→第3天(免费活动直接确认)")
     void payClockIn_dayIndexCalculation_correct() {
         ClockInActivity activity = new ClockInActivity();
         activity.setId("act001");
-        activity.setFee(BigDecimal.ZERO);
+        activity.setActivityName("21天打卡");
+        activity.setFee(BigDecimal.ZERO); // 免费活动: payClockIn内部直接confirmClockIn
         when(clockInActivityMapper.selectById("act001")).thenReturn(activity);
-        when(clockInRecordMapper.selectCount(any())).thenReturn(0L); // 今日未打卡
+        // BUG-15修复后doPayClockIn的selectCount调用顺序:
+        // 1)hasClockedToday→0(今日未打卡) 2)activeDays(state=0/1)→2 3)插入后当日有效数→1(不>1通过)
+        when(clockInRecordMapper.selectCount(any())).thenReturn(0L, 2L, 1L);
+        when(clockInRecordMapper.insert(any(ClockInRecord.class))).thenReturn(1);
 
-        // 第一次打卡：0条记录 → dayIndex=1
-        when(clockInRecordMapper.selectCount(any())).thenReturn(0L); // 已打卡0天(排除今日)
+        ClockInRecord pendingRecord = new ClockInRecord();
+        pendingRecord.setId("rec001");
+        pendingRecord.setUserId("user001");
+        pendingRecord.setActivityId("act001");
+        pendingRecord.setState(0); // 待支付
+        // selectOne顺序: 1)getMaxDayIndex→null(无历史记录,maxUsedDay=0) 2)confirmClockIn按payOrderNum查→待支付记录
+        when(clockInRecordMapper.selectOne(any())).thenReturn(null, pendingRecord);
+        when(clockInRecordMapper.update(any(), any())).thenReturn(1); // CAS成功
 
-        // 由于payClockIn调用paymentService，需要mock返回
-        // 这里仅验证不抛异常
-        try {
-            clockInService.payClockIn("user001", "act001", "appId");
-        } catch (Exception e) {
-            // paymentService未配置会抛异常，但dayIndex计算应在调用paymentService之前
-        }
-        // 验证clockInRecordMapper.selectCount被调用（dayIndex计算逻辑被触发）
-        verify(clockInRecordMapper, atLeastOnce()).selectCount(any());
+        Map<String, Object> result = clockInService.payClockIn("user001", "act001", "appId");
+
+        // 免费活动: 不需要支付, dayIndex=已打卡2天+1=3
+        assertEquals(false, result.get("needPay"));
+        assertEquals(3, result.get("dayIndex"));
+        assertEquals("免费打卡成功", result.get("message"));
+
+        // 落库的打卡记录dayIndex必须为3
+        ArgumentCaptor<ClockInRecord> recordCaptor = ArgumentCaptor.forClass(ClockInRecord.class);
+        verify(clockInRecordMapper).insert(recordCaptor.capture());
+        assertEquals(3, recordCaptor.getValue().getDayIndex());
+        // 免费路径应已完成CAS确认 state 0→1
+        verify(clockInRecordMapper).update(any(), any());
+    }
+
+    // ==================== getActivityList ====================
+
+    @Test
+    @DisplayName("getActivityList-按学校查询活动列表")
+    void getActivityList_success() {
+        ClockInActivity act = new ClockInActivity();
+        act.setId("act001");
+        act.setActivityName("21天打卡");
+        act.setSchoolId(1);
+        when(clockInActivityMapper.selectList(any())).thenReturn(java.util.List.of(act));
+
+        java.util.List<ClockInActivity> result = clockInService.getActivityList(1);
+        assertNotNull(result);
+        assertEquals(1, result.size());
+        assertEquals("act001", result.get(0).getId());
+    }
+
+    // ==================== confirmClockIn ====================
+
+    @Test
+    @DisplayName("confirmClockIn-记录不存在时安全返回(不抛异常)")
+    void confirmClockIn_recordNotFound_safeReturn() {
+        when(clockInRecordMapper.selectOne(any())).thenReturn(null);
+        assertDoesNotThrow(() -> clockInService.confirmClockIn("user001", "act001", "order001"));
+    }
+
+    @Test
+    @DisplayName("confirmClockIn-已确认记录幂等跳过")
+    void confirmClockIn_alreadyConfirmed_idempotent() {
+        ClockInRecord record = new ClockInRecord();
+        record.setId("record001");
+        record.setUserId("user001");
+        record.setActivityId("act001");
+        record.setPayOrderNum("order001");
+        record.setState(1); // 已确认
+        when(clockInRecordMapper.selectOne(any())).thenReturn(record);
+
+        assertDoesNotThrow(() -> clockInService.confirmClockIn("user001", "act001", "order001"));
+        // 不应执行CAS更新
+        verify(clockInRecordMapper, never()).update(any(), any());
+    }
+
+    @Test
+    @DisplayName("confirmClockIn-支付记录归属人与活动不一致时拒绝确认")
+    void confirmClockIn_mismatchedOwnership_rejected() {
+        ClockInRecord record = new ClockInRecord();
+        record.setId("record001");
+        record.setUserId("owner");
+        record.setActivityId("activity-owner");
+        record.setState(0);
+        when(clockInRecordMapper.selectOne(any())).thenReturn(record);
+
+        assertThrows(BusinessException.class,
+                () -> clockInService.confirmClockIn("attacker", "activity-attacker", "order001"));
+        verify(clockInRecordMapper, never()).update(any(), any());
+    }
+
+    // ==================== createActivity 边界场景 ====================
+
+    @Test
+    @DisplayName("createActivity-null名称时抛出异常")
+    void createActivity_nullName_throwsException() {
+        ClockInActivity activity = new ClockInActivity();
+        activity.setActivityName(null);
+        activity.setFee(BigDecimal.ZERO);
+        assertThrows(BusinessException.class,
+                () -> clockInService.createActivity(activity, "user001"));
+    }
+
+    @Test
+    @DisplayName("createActivity-null费用时抛出异常")
+    void createActivity_nullFee_throwsException() {
+        ClockInActivity activity = new ClockInActivity();
+        activity.setActivityName("21天打卡");
+        activity.setFee(null);
+        assertThrows(BusinessException.class,
+                () -> clockInService.createActivity(activity, "user001"));
     }
 }

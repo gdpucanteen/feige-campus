@@ -1,0 +1,43 @@
+{
+  "schemaVersion": "mimosa-finding-history/v1",
+  "runId": "20260915T235051995Z-34452-eb086326c3d2",
+  "runStatus": "inconclusive",
+  "errors": [
+    "candidate-select:apps/mini-program/src/services/api/auth.ts: candidate_limit_exceeded: 4 changed reviewable file(s) were not scanned because the limit is 20",
+    "baseline-read:server/feige-service/src/test/java/com/feige/service/PaymentRefundEntitlementClawbackTest.java: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:server/feige-service/src/test/java/com/feige/service/ScoreRecordRefundClawbackTest.java: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:server/feige-service/src/test/java/com/feige/service/VipServiceRefundLifecycleTest.java: baseline_snapshot_unreadable: file is missing from task baseline"
+  ],
+  "target": ".",
+  "revision": "985b7ed94b6a1e3aa20c9762fd7958ba42a3a942",
+  "diffHash": "792418c8213ceea56b40ebf43ecad7532c4b46a397c227d6eb72a66f5ae60cd8",
+  "rulesVersion": "unavailable",
+  "recordedAt": "2026-09-15T23:50:51.995Z",
+  "timing": {
+    "startedAt": "2026-09-15T23:50:49.855Z",
+    "completedAt": "2026-09-15T23:50:51.995Z",
+    "durationMs": 2140
+  },
+  "tokens": {
+    "input": 0,
+    "output": 0,
+    "total": 0,
+    "modelCalls": 0,
+    "measurement": "known-zero"
+  },
+  "findings": {
+    "total": 0,
+    "bySeverity": {},
+    "byStatus": {}
+  },
+  "coverage": {
+    "status": "partial",
+    "reasonCounts": {
+      "candidate_limit_exceeded": 1,
+      "baseline_snapshot_unreadable": 3,
+      "project_check_failed": 4
+    }
+  },
+  "evidenceBoundary": "static_only",
+  "immutableReport": ".mimosa/reports/task-review-sess_c35c2338-fe45-4024-b65b-bf94fa37dbea-20260915T235051995Z-34452-eb086326c3d2.json"
+}

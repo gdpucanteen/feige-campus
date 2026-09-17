@@ -1,10 +1,10 @@
 <template>
   <view class="edit-profile">
-    <CustomNavBar title="编辑资料" show-back />
+    <CustomNavBar :title="t('编辑资料')" show-back />
     <view class="edit-profile__form">
       <!-- 头像 -->
       <view class="edit-profile__item" @tap="chooseAvatar">
-        <text class="edit-profile__label">头像</text>
+        <text class="edit-profile__label">{{ t('头像') }}</text>
         <view class="edit-profile__avatar-wrap">
           <image
             v-if="form.headimgUrl"
@@ -13,62 +13,60 @@
             mode="aspectFill"
           />
           <view v-else class="edit-profile__avatar edit-profile__avatar--placeholder">
-            <text>{{ (form.nickName || '肥')[0] }}</text>
+            <text>{{ (form.nickName || t('肥'))[0] }}</text>
           </view>
           <text class="edit-profile__arrow">›</text>
         </view>
       </view>
-      <!-- 昵称 -->
+      <!-- AI1: 昵称字数提示 -->
       <view class="edit-profile__item">
-        <text class="edit-profile__label">昵称</text>
-        <input
-          class="edit-profile__input"
-          v-model="form.nickName"
-          placeholder="请输入昵称"
-          :maxlength="20"
-        />
+        <text class="edit-profile__label">{{ t('昵称') }}</text>
+        <view class="edit-profile__input-wrap">
+          <input
+            v-model="form.nickName"
+            class="edit-profile__input"
+            :placeholder="t('请输入昵称')"
+            :maxlength="20"
+            @blur="validateNickName"
+          />
+          <text class="edit-profile__count">{{ form.nickName.length }}/20</text>
+        </view>
+        <text v-if="nickNameError" class="edit-profile__error">{{ nickNameError }}</text>
       </view>
       <!-- 简介 -->
       <view class="edit-profile__item">
-        <text class="edit-profile__label">简介</text>
+        <text class="edit-profile__label">{{ t('简介') }}</text>
         <input
-          class="edit-profile__input"
           v-model="form.introduction"
-          placeholder="一句话介绍自己"
+          class="edit-profile__input"
+          :placeholder="t('一句话介绍自己')"
           :maxlength="50"
         />
       </view>
       <!-- 城市 -->
       <view class="edit-profile__item">
-        <text class="edit-profile__label">城市</text>
+        <text class="edit-profile__label">{{ t('城市') }}</text>
         <input
-          class="edit-profile__input"
           v-model="form.city"
-          placeholder="所在城市"
+          class="edit-profile__input"
+          :placeholder="t('所在城市')"
           :maxlength="20"
         />
       </view>
       <!-- 性别 -->
       <view class="edit-profile__item" @tap="showGenderPicker = true">
-        <text class="edit-profile__label">性别</text>
+        <text class="edit-profile__label">{{ t('性别') }}</text>
         <view class="edit-profile__value-wrap">
           <text class="edit-profile__value">{{ genderText }}</text>
           <text class="edit-profile__arrow">›</text>
         </view>
       </view>
-      <!-- 学号 -->
-      <view class="edit-profile__item">
-        <text class="edit-profile__label">学号</text>
-        <input
-          class="edit-profile__input"
-          v-model="form.stuNum"
-          placeholder="学号（选填）"
-          :maxlength="20"
-        />
-      </view>
+      <!-- BUG-20修复: 后端 UpdateProfileRequest 无 stuNum 字段且公开资料接口永远返回 stuNum=null
+           （学号校验入口是 /v1/user/verification），此输入框为纯摆设，已移除 -->
+      <!-- BUG-20修复: 后端 UpdateProfileRequest 无兴趣标签字段，selectedTags 选了也无法落库，假功能已移除 -->
       <!-- 隐私开关 -->
       <view class="edit-profile__item edit-profile__item--switch">
-        <text class="edit-profile__label">不允许别人访问我的主页</text>
+        <text class="edit-profile__label">{{ t('不允许别人访问我的主页') }}</text>
         <switch
           :checked="noHomepageView"
           color="#4F46E5"
@@ -79,21 +77,21 @@
 
     <!-- 保存按钮 -->
     <view class="edit-profile__save-wrap">
-      <button class="edit-profile__save-btn" @tap="handleSave" :disabled="saving">
-        {{ saving ? '保存中...' : '保存' }}
+      <button class="edit-profile__save-btn" :disabled="saving" @tap="handleSave">
+        {{ saving ? t('保存中...') : t('保存') }}
       </button>
     </view>
 
     <!-- 注销账号 -->
     <view class="edit-profile__logout">
-      <button class="edit-profile__logout-btn" @tap="handleLogout">注销账号</button>
+      <button class="edit-profile__logout-btn" @tap="handleLogout">{{ t('注销账号') }}</button>
     </view>
 
     <!-- 性别选择弹窗 -->
     <view v-if="showGenderPicker" class="edit-profile__mask" @tap="showGenderPicker = false">
       <view class="edit-profile__picker" @tap.stop>
         <view class="edit-profile__picker-header">
-          <text class="edit-profile__picker-title">选择性别</text>
+          <text class="edit-profile__picker-title">{{ t('选择性别') }}</text>
           <text class="edit-profile__picker-close" @tap="showGenderPicker = false">✕</text>
         </view>
         <view
@@ -115,30 +113,47 @@ import { ref, reactive, computed } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { userApi, ossApi } from '@/services/api'
+import { request } from '@/services/api/core'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+/** 后端实际返回的用户资料字段（与 UserVO 命名不同） */
+interface ProfileResponse {
+  headimgUrl?: string
+  nickName?: string
+  introduction?: string
+  city?: string
+  sex?: number
+  homepageView?: number
+  /** V57: 主页隐藏开关（0=公开, 1=隐藏），与 homepageView 访问计数器无关 */
+  noHomepageView?: number
+  /** V57: 禁止被关注开关（0=允许, 1=禁止） */
+  banFollow?: number
+}
 
 const auth = useAuthStore()
 const saving = ref(false)
 const showGenderPicker = ref(false)
 const noHomepageView = ref(false)
 
+// BUG-20修复: 移除 stuNum（后端 UpdateProfileRequest 无此字段，发了也被忽略）
 const form = reactive({
   headimgUrl: '',
   nickName: '',
   introduction: '',
   city: '',
   sex: 0,
-  stuNum: '',
 })
 
 const genderOptions = [
-  { label: '未知', value: 0 },
-  { label: '男', value: 1 },
-  { label: '女', value: 2 },
+  { label: t('未知'), value: 0 },
+  { label: t('男'), value: 1 },
+  { label: t('女'), value: 2 },
 ]
 
 const genderText = computed(() => {
-  return genderOptions.find(g => g.value === form.sex)?.label || '未知'
+  return genderOptions.find(g => g.value === form.sex)?.label || t('未知')
 })
 
 useLoad(() => {
@@ -147,16 +162,18 @@ useLoad(() => {
 
 const loadProfile = async () => {
   try {
-    const res: any = await userApi.getProfile(auth.user?.id || '')
+    // BUG-20修复: 编辑自己的资料改用 getMyProfile()（GET /v1/user/me），
+    // 此前走公开资料接口 GET /v1/user/profile/{id}，每次进入编辑页都给自己主页浏览量 +1
+    const res = await userApi.getMyProfile() as unknown as ProfileResponse
     form.headimgUrl = res.headimgUrl || ''
     form.nickName = res.nickName || ''
     form.introduction = res.introduction || ''
     form.city = res.city || ''
     form.sex = res.sex || 0
-    form.stuNum = res.stuNum || ''
-    noHomepageView.value = res.homepageView === 0
+    // V57修复: 改读专用隐私字段，原 homepageView===0 是把访问计数器误当开关
+    noHomepageView.value = res.noHomepageView === 1
   } catch {
-    Taro.showToast({ title: '加载失败', icon: 'none' })
+    Taro.showToast({ title: t('加载失败'), icon: 'none' })
   }
 }
 
@@ -167,17 +184,38 @@ const chooseAvatar = () => {
     sourceType: ['album', 'camera'],
     success: async (res) => {
       const tempPath = res.tempFilePaths[0]
-      Taro.showLoading({ title: '上传中...', mask: true })
+      Taro.showLoading({ title: t('上传中...'), mask: true })
       try {
         const url = await ossApi.uploadImage(tempPath, 'user/headImg')
         form.headimgUrl = url
         Taro.hideLoading()
       } catch {
         Taro.hideLoading()
-        Taro.showToast({ title: '上传失败', icon: 'none' })
+        Taro.showToast({ title: t('上传失败'), icon: 'none' })
       }
     }
   })
+}
+
+// AI1: 昵称校验
+const nickNameError = ref('')
+const validateNickName = (): string => {
+  const name = form.nickName.trim()
+  if (!name) {
+    nickNameError.value = t('请输入昵称')
+    return nickNameError.value
+  }
+  if (name.length < 2) {
+    nickNameError.value = t('昵称至少2个字符')
+    return nickNameError.value
+  }
+  // 检查特殊字符
+  if (/[<>{}\\|`~]/.test(name)) {
+    nickNameError.value = t('昵称不能包含特殊字符')
+    return nickNameError.value
+  }
+  nickNameError.value = ''
+  return ''
 }
 
 const selectGender = (value: number) => {
@@ -185,36 +223,56 @@ const selectGender = (value: number) => {
   showGenderPicker.value = false
 }
 
-const handleHomepageViewChange = async (e: any) => {
-  const visible = e.detail.value ? 0 : 1
+const handleHomepageViewChange = async (e: Event) => {
+  const detail = (e as unknown as { detail: { value: boolean } }).detail
+  const visible = detail.value ? 0 : 1
   try {
     await userApi.setHomepageView(visible)
-    noHomepageView.value = e.detail.value
-    Taro.showToast({ title: '设置成功', icon: 'none', duration: 800 })
+    noHomepageView.value = detail.value
+    Taro.showToast({ title: t('设置成功'), icon: 'none', duration: 800 })
   } catch {
-    Taro.showToast({ title: '设置失败', icon: 'none' })
+    Taro.showToast({ title: t('设置失败'), icon: 'none' })
   }
 }
 
 const handleSave = async () => {
+  // AI1: 昵称校验
+  const nickError = validateNickName()
+  if (nickError) {
+    Taro.showToast({ title: nickError, icon: 'none' })
+    return
+  }
   if (!form.nickName.trim()) {
-    Taro.showToast({ title: '请输入昵称', icon: 'none' })
+    Taro.showToast({ title: t('请输入昵称'), icon: 'none' })
     return
   }
   saving.value = true
   try {
+    // BUG-20修复: 后端 UpdateProfileRequest 仅接受 nickName/sex/city/email/introduction/headimgUrl，
+    // 移除被忽略的 stuNum；兴趣标签后端无对应字段一并移除
     await userApi.updateProfile({
       nickName: form.nickName.trim(),
       headimgUrl: form.headimgUrl,
       introduction: form.introduction,
       city: form.city,
       sex: form.sex,
-      stuNum: form.stuNum,
     })
-    Taro.showToast({ title: '保存成功', icon: 'success' })
+    // BUG-20修复: 保存成功后同步 auth store，返回"我的"页立即显示新昵称/头像
+    // （auth store 无刷新 action，此处直接更新内存中的 user 对象，Pinia 响应式生效）
+    if (auth.user) {
+      auth.user.nickname = form.nickName.trim()
+      auth.user.nickName = form.nickName.trim()
+      if (form.headimgUrl) {
+        auth.user.avatarUrl = form.headimgUrl
+        auth.user.headimgUrl = form.headimgUrl
+      }
+      auth.user.introduction = form.introduction
+      auth.user.city = form.city
+    }
+    Taro.showToast({ title: t('保存成功'), icon: 'success' })
     setTimeout(() => Taro.navigateBack(), 800)
   } catch {
-    Taro.showToast({ title: '保存失败', icon: 'none' })
+    Taro.showToast({ title: t('保存失败'), icon: 'none' })
   } finally {
     saving.value = false
   }
@@ -222,22 +280,27 @@ const handleSave = async () => {
 
 const handleLogout = () => {
   Taro.showModal({
-    title: '账号注销',
-    content: '注销将永久删除所有数据且不可恢复，确定继续吗？',
-    confirmText: '确定注销',
+    title: t('账号注销'),
+    content: t('注销将永久删除所有数据且不可恢复，确定继续吗？'),
+    confirmText: t('确定注销'),
     confirmColor: '#ff4d4f',
     success: async (res) => {
       if (res.confirm) {
-        Taro.showLoading({ title: '处理中...', mask: true })
+        Taro.showLoading({ title: t('处理中...'), mask: true })
         try {
-          await userApi.logout()
+          // BUG-13修复: "注销账号"必须调用专用端点 DELETE /v1/user/account（真实清理+冷静期），
+          // 此前误调 POST /v1/user/logout（仅会话登出），账号数据并未删除
+          await request<void>({ url: '/v1/user/account', method: 'DELETE' })
           Taro.hideLoading()
           auth.logout()
-          Taro.showToast({ title: '账号已注销', icon: 'none' })
+          Taro.showToast({ title: t('账号已注销'), icon: 'none' })
           setTimeout(() => Taro.reLaunch({ url: '/pages/login/index' }), 1000)
         } catch {
           Taro.hideLoading()
-          Taro.showToast({ title: '注销失败，请联系客服', icon: 'none' })
+          // MP-EDITPROFILE-01修复: API 失败时（如 401 token 已过期），仍然清除本地状态并跳转登录页
+          auth.logout()
+          Taro.showToast({ title: t('注销失败，已退出登录'), icon: 'none' })
+          setTimeout(() => Taro.reLaunch({ url: '/pages/login/index' }), 1000)
         }
       }
     }
@@ -247,7 +310,7 @@ const handleLogout = () => {
 
 <style lang="scss">
 .edit-profile {
-  min-height: 100vh; background: #f5f5f5;
+  min-height: 100vh; background: var(--bg-primary);
 
   &__form {
     margin: 24rpx; background: #fff; border-radius: 16rpx; overflow: hidden;
@@ -259,19 +322,19 @@ const handleLogout = () => {
     &--switch { justify-content: space-between; }
   }
 
-  &__label { font-size: 28rpx; color: #333; width: 200rpx; flex-shrink: 0; }
+  &__label { font-size: 28rpx; color: var(--text-primary); width: 200rpx; flex-shrink: 0; }
 
-  &__input { flex: 1; font-size: 28rpx; color: #333; text-align: right; }
+  &__input { flex: 1; font-size: 28rpx; color: var(--text-primary); text-align: right; }
 
   &__value-wrap { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 8rpx; }
-  &__value { font-size: 28rpx; color: #999; }
-  &__arrow { font-size: 36rpx; color: #ccc; }
+  &__value { font-size: 28rpx; color: var(--text-tertiary); }
+  &__arrow { font-size: 36rpx; color: var(--text-disabled); }
 
   &__avatar-wrap { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 8rpx; }
   &__avatar {
     width: 80rpx; height: 80rpx; border-radius: 50%;
     &--placeholder {
-      background: #4f46e5; color: #fff;
+      background: var(--accent); color: #fff;
       display: flex; align-items: center; justify-content: center;
       font-size: 32rpx;
     }
@@ -280,7 +343,7 @@ const handleLogout = () => {
   &__save-wrap { padding: 32rpx 24rpx 16rpx; }
   &__save-btn {
     width: 100%; height: 88rpx; border-radius: 44rpx;
-    background: #4f46e5; color: #fff; font-size: 30rpx;
+    background: var(--accent); color: #fff; font-size: 30rpx;
     border: none; line-height: 88rpx;
     &[disabled] { opacity: 0.6; }
   }
@@ -288,8 +351,8 @@ const handleLogout = () => {
   &__logout { padding: 16rpx 24rpx; }
   &__logout-btn {
     width: 100%; height: 80rpx; border-radius: 40rpx;
-    background: #fff; color: #ff4d4f; font-size: 28rpx;
-    border: 1px solid #ff4d4f; line-height: 80rpx;
+    background: #fff; color: var(--danger); font-size: 28rpx;
+    border: 1px solid var(--danger); line-height: 80rpx;
   }
 
   &__mask {
@@ -307,13 +370,13 @@ const handleLogout = () => {
     display: flex; justify-content: space-between; align-items: center;
     margin-bottom: 16rpx;
   }
-  &__picker-title { font-size: 30rpx; font-weight: 600; color: #333; }
-  &__picker-close { font-size: 36rpx; color: #999; }
+  &__picker-title { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
+  &__picker-close { font-size: 36rpx; color: var(--text-tertiary); }
 
   &__picker-item {
     padding: 28rpx 24rpx; text-align: center; font-size: 30rpx;
-    border-bottom: 1px solid #f5f5f5; color: #333;
-    &--active { color: #4f46e5; font-weight: 600; }
+    border-bottom: 1px solid #f5f5f5; color: var(--text-primary);
+    &--active { color: var(--accent); font-weight: 600; }
   }
 }
 

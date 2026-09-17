@@ -1,15 +1,15 @@
 <template>
   <view class="clock-in-page">
-    <CustomNavBar title="打卡活动" show-back />
+    <CustomNavBar :title="t('打卡活动')" show-back />
 
     <!-- 活动列表 -->
     <view v-if="loading && activityList.length === 0" class="clock-in-page__loading">
-      <text>加载中...</text>
+      <text>{{ t('加载中...') }}</text>
     </view>
 
     <view v-else-if="!loading && activityList.length === 0" class="clock-in-page__empty">
       <text style="font-size: 80rpx">📋</text>
-      <text class="clock-in-page__empty-text">暂无打卡活动</text>
+      <text class="clock-in-page__empty-text">{{ t('暂无打卡活动') }}</text>
     </view>
 
     <scroll-view v-else scroll-y class="clock-in-page__list">
@@ -23,8 +23,8 @@
           <text
             v-if="item.state === 1"
             class="clock-in-page__card-badge clock-in-page__card-badge--active"
-          >进行中</text>
-          <text v-else class="clock-in-page__card-badge">已结束</text>
+          >{{ t('进行中') }}</text>
+          <text v-else class="clock-in-page__card-badge">{{ t('已结束') }}</text>
         </view>
 
         <!-- Bug修复: 后端 ClockInActivity 无 description/rules 字段，显示 totalDays 和 rewardAmount -->
@@ -42,16 +42,16 @@
             v-if="item.state === 1 && !clockedToday[item.id]"
             class="clock-in-page__btn clock-in-page__btn--primary"
             @tap="handleClockIn(item)"
-          >前往打卡</button>
+          >{{ t('前往打卡') }}</button>
           <button
             v-else-if="item.state === 1 && clockedToday[item.id]"
             class="clock-in-page__btn clock-in-page__btn--done"
             disabled
-          >今日已打卡</button>
+          >{{ t('今日已打卡') }}</button>
           <button
             class="clock-in-page__btn clock-in-page__btn--secondary"
             @tap="goRecords(item.id)"
-          >打卡记录</button>
+          >{{ t('打卡记录') }}</button>
         </view>
       </view>
     </scroll-view>
@@ -64,7 +64,9 @@ import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { clockInApi, type ClockInActivity } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const loading = ref(true)
 const activityList = ref<ClockInActivity[]>([])
@@ -80,19 +82,18 @@ const loadData = async () => {
     const schoolId = auth.schoolId || 1
     const res = await clockInApi.activityList(schoolId)
     activityList.value = res || []
-    // 检查每个活动的今日打卡状态
-    for (const activity of activityList.value) {
-      if (activity.state === 1) {
-        try {
-          const checkRes = await clockInApi.checkToday(activity.id)
-          clockedToday[activity.id] = checkRes.hasClocked
-        } catch {
-          // 忽略单个活动检查失败
-        }
+    // MP-CLOCKIN-01修复: 串行改并行，使用 Promise.all 同时检查所有活动打卡状态
+    const activeActivities = activityList.value.filter(a => a.state === 1)
+    await Promise.all(activeActivities.map(async (activity) => {
+      try {
+        const checkRes = await clockInApi.checkToday(activity.id)
+        clockedToday[activity.id] = checkRes.hasClocked
+      } catch {
+        // 忽略单个活动检查失败
       }
-    }
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+    }))
+  } catch (e) {
+    Taro.showToast({ title: e instanceof Error ? e.message : t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
@@ -103,7 +104,7 @@ const handleClockIn = (activity: ClockInActivity) => {
   if (activity.fee && activity.fee > 0) {
     // 需要支付报名费
     Taro.showModal({
-      title: '打卡报名',
+      title: t('打卡报名'),
       content: `该活动需支付 ¥${activity.fee} 报名费，是否继续？`,
       success: async (res) => {
         if (res.confirm) {
@@ -119,29 +120,32 @@ const handleClockIn = (activity: ClockInActivity) => {
 
 const payAndClockIn = async (activity: ClockInActivity) => {
   try {
-    Taro.showLoading({ title: '创建订单...' })
-    const payRes: any = await clockInApi.pay(activity.id)
+    Taro.showLoading({ title: t('创建订单...') })
+    // BUG-18修复: 后端 /v1/clock-in/pay 返回 { needPay, payInfo: PaymentResult, dayIndex, orderNum }，
+    // 支付参数嵌套在 payInfo 里且包字段名为 pkg（顶层取 paySign 永远走"支付参数异常"分支）
+    type PayResult = { payInfo?: { paySign?: string; timeStamp?: string; nonceStr?: string; pkg?: string; signType?: string; payNumber?: string } }
+    const payRes = await clockInApi.pay(activity.id) as PayResult
     Taro.hideLoading()
-    // Bug修复: 支付参数字段名与已有支付页面保持一致，使用 paySign 而非 sign
-    if (payRes?.paySign) {
+    const info = payRes?.payInfo
+    if (info?.paySign) {
       await Taro.requestPayment({
-        timeStamp: payRes.timeStamp,
-        nonceStr: payRes.nonceStr,
-        package: payRes['package'],
-        signType: payRes.signType || 'RSA',
-        paySign: payRes.paySign,
+        timeStamp: info.timeStamp || '',
+        nonceStr: info.nonceStr || '',
+        package: info.pkg || '',
+        signType: (info.signType || 'RSA') as 'RSA',
+        paySign: info.paySign,
       })
-      Taro.showToast({ title: '支付成功', icon: 'success' })
+      Taro.showToast({ title: t('支付成功'), icon: 'success' })
       goClockInPost(activity)
     } else {
-      Taro.showToast({ title: '支付参数异常', icon: 'none' })
+      Taro.showToast({ title: t('支付参数异常'), icon: 'none' })
     }
-  } catch (e: any) {
+  } catch (e) {
     Taro.hideLoading()
-    if (e?.errMsg?.includes('cancel')) {
-      Taro.showToast({ title: '已取消支付', icon: 'none' })
+    if ((e as { errMsg?: string })?.errMsg?.includes('cancel')) {
+      Taro.showToast({ title: t('已取消支付'), icon: 'none' })
     } else {
-      Taro.showToast({ title: e?.message || '支付失败', icon: 'none' })
+      Taro.showToast({ title: e instanceof Error ? e.message : t('支付失败'), icon: 'none' })
     }
   }
 }
@@ -161,25 +165,25 @@ const goRecords = (activityId: string) => {
 
 <style lang="scss">
 .clock-in-page {
-  min-height: 100vh; background: #f5f5f5;
-  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: #999; font-size: 28rpx; }
-  &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
+  min-height: 100vh; background: var(--bg-primary);
+  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: var(--text-tertiary); font-size: 28rpx; }
+  &__empty-text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
   &__list { padding: 16rpx; }
   &__card { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; }
   &__card-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16rpx; }
-  &__card-title { font-size: 32rpx; font-weight: 700; color: #333; flex: 1; }
-  &__card-badge { font-size: 22rpx; padding: 4rpx 16rpx; border-radius: 20rpx; background: #f0f0f0; color: #999; }
-  &__card-badge--active { background: #e8f5e9; color: #2e7d32; }
+  &__card-title { font-size: 32rpx; font-weight: 700; color: var(--text-primary); flex: 1; }
+  &__card-badge { font-size: 22rpx; padding: 4rpx 16rpx; border-radius: 20rpx; background: var(--border-light); color: var(--text-tertiary); }
+  &__card-badge--active { background: rgba(16, 185, 129, 0.10); color: var(--success); }
   &__card-desc { margin-bottom: 12rpx; }
-  &__card-desc text { font-size: 26rpx; color: #666; }
+  &__card-desc text { font-size: 26rpx; color: var(--text-secondary); }
   &__card-rules { margin-bottom: 12rpx; }
-  &__card-rule { display: block; font-size: 24rpx; color: #999; margin-bottom: 4rpx; }
+  &__card-rule { display: block; font-size: 24rpx; color: var(--text-tertiary); margin-bottom: 4rpx; }
   &__card-deposit { margin-bottom: 16rpx; }
-  &__card-deposit text { font-size: 26rpx; color: #ff6b35; font-weight: 600; }
+  &__card-deposit text { font-size: 26rpx; color: var(--price); font-weight: 600; }
   &__card-actions { display: flex; gap: 16rpx; }
   &__btn { flex: 1; height: 72rpx; border-radius: 36rpx; font-size: 28rpx; border: none; display: flex; align-items: center; justify-content: center; }
-  &__btn--primary { background: #4f46e5; color: #fff; }
-  &__btn--secondary { background: #f0f0f0; color: #666; }
-  &__btn--done { background: #e8f5e9; color: #81c784; }
+  &__btn--primary { background: var(--accent); color: #fff; }
+  &__btn--secondary { background: var(--border-light); color: var(--text-secondary); }
+  &__btn--done { background: rgba(16, 185, 129, 0.10); color: #81c784; }
 }
 </style>

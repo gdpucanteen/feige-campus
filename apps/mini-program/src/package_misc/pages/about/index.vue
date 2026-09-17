@@ -1,19 +1,19 @@
 <template>
   <view class="about-page">
-    <CustomNavBar title="关于我们" show-back />
+    <CustomNavBar :title="t('关于我们')" show-back />
     <!-- LOGO 与名称 -->
     <view class="about-page__hero">
       <view class="about-page__logo">
         <text style="font-size: 80rpx">🏫</text>
       </view>
-      <text class="about-page__name">肥哥校园</text>
+      <text class="about-page__name">{{ t('肥哥校园') }}</text>
       <text class="about-page__version">v2.0.0</text>
-      <text class="about-page__slogan">让校园生活更美好</text>
+      <text class="about-page__slogan">{{ t('让校园生活更美好') }}</text>
     </view>
     <!-- 功能介绍 -->
     <view class="about-page__section">
-      <text class="about-page__section-title">核心功能</text>
-      <view class="about-page__feature" v-for="feat in features" :key="feat.icon">
+      <text class="about-page__section-title">{{ t('核心功能') }}</text>
+      <view v-for="feat in features" :key="feat.icon" class="about-page__feature">
         <text class="about-page__feature-icon">{{ feat.icon }}</text>
         <view class="about-page__feature-info">
           <text class="about-page__feature-name">{{ feat.name }}</text>
@@ -23,16 +23,16 @@
     </view>
     <!-- 技术栈 -->
     <view class="about-page__section">
-      <text class="about-page__section-title">技术栈</text>
+      <text class="about-page__section-title">{{ t('技术栈') }}</text>
       <view class="about-page__tags">
         <text v-for="tech in techStack" :key="tech" class="about-page__tag">{{ tech }}</text>
       </view>
     </view>
     <!-- 联系方式 -->
     <view class="about-page__section">
-      <text class="about-page__section-title">联系我们</text>
+      <text class="about-page__section-title">{{ t('联系我们') }}</text>
       <view class="about-page__contact" @tap="copyEmail">
-        <text class="about-page__contact-label">邮箱</text>
+        <text class="about-page__contact-label">{{ t('邮箱') }}</text>
         <text class="about-page__contact-value">support@feige-campus.com</text>
       </view>
       <view class="about-page__contact" @tap="copyQQ">
@@ -42,13 +42,13 @@
     </view>
     <!-- 免责声明 -->
     <view class="about-page__section">
-      <text class="about-page__section-title">免责声明</text>
-      <text class="about-page__disclaimer">本平台仅提供信息服务，不对用户发布的内容负责。用户应遵守相关法律法规，文明使用平台。如有违规内容，请及时举报。</text>
+      <text class="about-page__section-title">{{ t('免责声明') }}</text>
+      <text class="about-page__disclaimer">{{ t('本平台仅提供信息服务，不对用户发布的内容负责。用户应遵守相关法律法规，文明使用平台。如有违规内容，请及时举报。') }}</text>
     </view>
     <!-- 版权 -->
     <view class="about-page__footer">
       <text class="about-page__copyright">© 2024-2026 肥哥校园</text>
-      <text class="about-page__icp">保留所有权利</text>
+      <text class="about-page__icp">{{ t('保留所有权利') }}</text>
     </view>
   </view>
 </template>
@@ -56,49 +56,51 @@
 <script setup lang="ts">
 import Taro from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const features = [
-  { icon: '📋', name: '校园社区', desc: '发帖、评论、点赞、收藏，打造校园交流圈' },
-  { icon: '🛵', name: '跑腿服务', desc: '代取快递、代买物品，互帮互助' },
-  { icon: '🛍️', name: '二手交易', desc: '闲置物品买卖，安全可靠' },
-  { icon: '🎉', name: '组局活动', desc: '聚会、运动、学习，找到志同道合的小伙伴' },
-  { icon: '📊', name: '评分系统', desc: '课程、教师评分，选课参考' },
-  { icon: '🤖', name: 'AI助手', desc: '智能问答，校园百科' },
+  { icon: '📋', name: t('校园社区'), desc: t('发帖、评论、点赞、收藏，打造校园交流圈') },
+  { icon: '🛵', name: t('跑腿服务'), desc: t('代取快递、代买物品，互帮互助') },
+  { icon: '🛍️', name: t('二手交易'), desc: t('闲置物品买卖，安全可靠') },
+  { icon: '🎉', name: t('组局活动'), desc: t('聚会、运动、学习，找到志同道合的小伙伴') },
+  { icon: '📊', name: t('评分系统'), desc: t('课程、教师评分，选课参考') },
+  { icon: '🤖', name: t('AI助手'), desc: t('智能问答，校园百科') },
 ]
 
 const techStack = ['Taro 4.2', 'Vue 3', 'TypeScript', 'SpringBoot 3.5', 'Java 21', 'Pinia', 'SCSS']
 
 const copyEmail = () => {
-  Taro.setClipboardData({ data: 'support@feige-campus.com', success: () => Taro.showToast({ title: '邮箱已复制', icon: 'none', duration: 800 }) })
+  Taro.setClipboardData({ data: 'support@feige-campus.com', success: () => Taro.showToast({ title: t('邮箱已复制'), icon: 'none', duration: 800 }) })
 }
 const copyQQ = () => {
-  Taro.setClipboardData({ data: '123456789', success: () => Taro.showToast({ title: 'QQ已复制', icon: 'none', duration: 800 }) })
+  Taro.setClipboardData({ data: '123456789', success: () => Taro.showToast({ title: t('QQ已复制'), icon: 'none', duration: 800 }) })
 }
 </script>
 
 <style lang="scss">
 .about-page {
-  min-height: 100vh; background: #f5f5f5; padding-bottom: env(safe-area-inset-bottom);
-  &__hero { display: flex; flex-direction: column; align-items: center; padding: 60rpx 24rpx; background: linear-gradient(135deg, #4f46e5, #7c3aed); }
+  min-height: 100vh; background: var(--bg-primary); padding-bottom: env(safe-area-inset-bottom);
+  &__hero { display: flex; flex-direction: column; align-items: center; padding: 60rpx 24rpx; background: linear-gradient(135deg, var(--accent), var(--secondary)); }
   &__logo { width: 140rpx; height: 140rpx; border-radius: 28rpx; background: rgba(255,255,255,0.2); display: flex; align-items: center; justify-content: center; }
   &__name { font-size: 40rpx; font-weight: 700; color: #fff; margin-top: 20rpx; }
   &__version { font-size: 24rpx; color: rgba(255,255,255,0.6); margin-top: 4rpx; }
   &__slogan { font-size: 26rpx; color: rgba(255,255,255,0.8); margin-top: 12rpx; }
   &__section { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
-  &__section-title { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
+  &__section-title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
   &__feature { display: flex; align-items: flex-start; padding: 16rpx 0; border-bottom: 1rpx solid #f5f5f5; }
   &__feature-icon { font-size: 40rpx; flex-shrink: 0; }
   &__feature-info { margin-left: 20rpx; flex: 1; }
-  &__feature-name { font-size: 28rpx; font-weight: 600; color: #333; display: block; }
-  &__feature-desc { font-size: 24rpx; color: #999; margin-top: 4rpx; display: block; }
+  &__feature-name { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; }
+  &__feature-desc { font-size: 24rpx; color: var(--text-tertiary); margin-top: 4rpx; display: block; }
   &__tags { display: flex; flex-wrap: wrap; gap: 12rpx; }
-  &__tag { padding: 8rpx 20rpx; background: #eef2ff; color: #4f46e5; border-radius: 20rpx; font-size: 24rpx; }
+  &__tag { padding: 8rpx 20rpx; background: rgba(79, 70, 229, 0.08); color: var(--accent); border-radius: 20rpx; font-size: 24rpx; }
   &__contact { display: flex; justify-content: space-between; align-items: center; padding: 16rpx 0; border-bottom: 1rpx solid #f5f5f5; }
-  &__contact-label { font-size: 26rpx; color: #666; }
-  &__contact-value { font-size: 26rpx; color: #4f46e5; }
-  &__disclaimer { font-size: 24rpx; color: #999; line-height: 1.6; }
+  &__contact-label { font-size: 26rpx; color: var(--text-secondary); }
+  &__contact-value { font-size: 26rpx; color: var(--accent); }
+  &__disclaimer { font-size: 24rpx; color: var(--text-tertiary); line-height: 1.6; }
   &__footer { display: flex; flex-direction: column; align-items: center; padding: 32rpx; }
-  &__copyright { font-size: 24rpx; color: #ccc; }
+  &__copyright { font-size: 24rpx; color: var(--text-disabled); }
   &__icp { font-size: 22rpx; color: #ddd; margin-top: 4rpx; }
 }
 </style>

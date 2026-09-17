@@ -1,55 +1,53 @@
-<template>
+﻿<template>
   <div>
     <div class="page-header">
-      <h2>操作日志</h2>
+      <h2>{{ t('操作日志') }}</h2>
       <el-button
         :icon="Refresh"
         @click="loadData"
-      >
-        刷新
-      </el-button>
+      >{{ t('刷新') }}</el-button>
     </div>
     <!-- A18修复: 添加搜索筛选 -->
     <el-form
       :inline="true"
       style="margin-bottom: 12px"
     >
-      <el-form-item label="操作人">
+      <el-form-item :label="t('操作人')">
         <el-input
           v-model="filterUserId"
           clearable
-          placeholder="用户ID"
+          :placeholder="t('用户ID')"
           style="width: 160px"
           @clear="loadData"
           @keyup.enter="loadData"
         />
       </el-form-item>
-      <el-form-item label="操作类型">
+      <el-form-item :label="t('操作类型')">
         <el-select
           v-model="filterAction"
           clearable
-          placeholder="全部"
+          :placeholder="t('全部')"
           style="width: 140px"
-          @change="loadData"
+          @change="handleFilter"
         >
           <el-option
-            label="全部"
+            :label="t('全部')"
             value=""
           />
           <el-option
-            label="创建"
+            :label="t('创建')"
             value="create"
           />
           <el-option
-            label="更新"
+            :label="t('更新')"
             value="update"
           />
           <el-option
-            label="删除"
+            :label="t('删除')"
             value="delete"
           />
           <el-option
-            label="登录"
+            :label="t('登录')"
             value="login"
           />
         </el-select>
@@ -59,9 +57,7 @@
           type="primary"
           :icon="Search"
           @click="loadData"
-        >
-          搜索
-        </el-button>
+        >{{ t('搜索') }}</el-button>
       </el-form-item>
     </el-form>
     <el-table
@@ -71,44 +67,45 @@
       border
     >
       <el-table-column
-        label="操作人"
+        :label="t('操作人')"
         width="120"
-        prop="userId"
+        prop="operator"
       />
       <el-table-column
-        label="操作类型"
+        :label="t('操作类型')"
         width="120"
       >
         <template #default="{ row }">
-          <el-tag>{{ row.action || row.operationType || '操作' }}</el-tag>
+          <el-tag>{{ kindLabel(row.targetKind) }}</el-tag>
         </template>
       </el-table-column>
       <el-table-column
-        label="操作对象"
+        :label="t('操作对象')"
         min-width="200"
         show-overflow-tooltip
-        prop="target"
+        prop="targetId"
       />
       <el-table-column
-        label="详情"
+        :label="t('详情')"
         min-width="200"
         show-overflow-tooltip
-        prop="detail"
+        prop="changeInfo"
       />
       <el-table-column
-        label="IP地址"
-        width="140"
-        prop="ip"
+        :label="t('备注')"
+        min-width="160"
+        show-overflow-tooltip
+        prop="note"
       />
       <el-table-column
-        label="时间"
+        :label="t('时间')"
         width="180"
-        prop="createTime"
+        prop="operateTime"
       />
     </el-table>
     <el-empty
       v-if="!loading && filteredData.length === 0"
-      description="暂无操作日志"
+      :description="t('暂无操作日志')"
     />
     <div style="margin-top: 16px; text-align: right">
       <el-pagination
@@ -127,7 +124,9 @@ import { Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { logApi } from '@/api'
 import type { TableRecord } from '@/api'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const loading = ref(false)
 const tableData = ref<TableRecord[]>([])
 const page = ref(1)
@@ -138,27 +137,51 @@ const total = ref(0)
 const filterUserId = ref('')
 const filterAction = ref('')
 
-// A18修复: 客户端过滤（后端暂不支持服务端筛选）
-const filteredData = computed(() => {
-  return tableData.value.filter(item => {
-    if (filterUserId.value && item.userId && !String(item.userId).includes(filterUserId.value)) return false
-    if (filterAction.value) {
-      const action = String(item.action || item.operationType || '').toLowerCase()
-      if (!action.includes(filterAction.value.toLowerCase())) return false
-    }
-    return true
-  })
-})
+// 审计P1-18修复: bbs_operation_record 实体字段为 targetKind(int)，前端此前绑定的
+// userId/target/detail/ip/createTime 均为不存在字段——即便后端有记录页面也全列空白。
+const KIND_LABELS: Record<number, string> = {
+  10: '用户',
+  20: '内容',
+  30: '二手',
+  40: '跑腿',
+  50: '结算模式',
+  90: '反馈',
+}
+const kindLabel = (kind?: number) => {
+  if (kind === undefined || kind === null) return t('操作')
+  return KIND_LABELS[kind] || t('操作') + `#${kind}`
+}
+
+// FEAT-16: 筛选条件交给后端分页查询，避免只过滤当前页导致漏审计记录。
+const filteredData = computed(() => tableData.value)
+
+// P1修复: 筛选/页大小变化时重置到第一页
+const handleFilter = () => { page.value = 1; loadData() }
 
 const loadData = async () => {
   loading.value = true
   try {
-    const res: TableRecord = await logApi.list({ page: page.value, pageSize: pageSize.value })
-    tableData.value = Array.isArray(res) ? res : (res.list || [])
-    total.value = Array.isArray(res) ? res.length : (res.total || 0)
-  } catch { ElMessage.error('加载失败') } finally { loading.value = false }
+    const res = await logApi.list({
+      page: page.value,
+      pageSize: pageSize.value,
+      userId: filterUserId.value.trim() || undefined,
+      action: filterAction.value || undefined,
+    })
+    // BUG-3修复: 后端返回 MyBatis-Plus Page 对象（{records,total}），已被 logApi 解包为 {list,total}；
+    // 此处兼容数组（旧调用方/mock）与 Page 对象两种形态，total 取服务端总数而非本页条数
+    const pageData = res as unknown as { records?: TableRecord[]; list?: TableRecord[]; total?: number } | TableRecord[] | null
+    const list = Array.isArray(pageData)
+      ? pageData
+      : Array.isArray(pageData?.list)
+        ? pageData.list
+        : Array.isArray(pageData?.records)
+          ? pageData.records
+          : []
+    tableData.value = list
+    total.value = Array.isArray(pageData) ? list.length : (typeof pageData?.total === 'number' ? pageData.total : list.length)
+  } catch { ElMessage.error(t('加载失败')) } finally { loading.value = false }
 }
 
 onMounted(loadData)
 </script>
-<style scoped>.page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; } .page-header h2 { font-size: 20px; font-weight: 600; }</style>
+<style scoped>.page-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; } .page-header h2 { font-size: 24px; font-weight: 700; letter-spacing: -0.5px; }</style>

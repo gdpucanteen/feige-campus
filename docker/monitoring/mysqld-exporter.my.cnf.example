@@ -1,0 +1,12 @@
+# BUG-7修复: mysqld-exporter v0.16.0 只支持 --config.my-cnf（DATA_SOURCE_NAME 已移除）
+# 用法:
+#   1. cp mysqld-exporter.my.cnf.example mysqld-exporter.my.cnf
+#   2. 将 password 替换为与主栈 .env 中 MYSQL_MONITOR_PASSWORD 相同的值
+#      （该用户由主栈 MySQL 首次初始化脚本 docker/mysql/init/07_mysql_monitor_user.sh 创建）
+#   3. chmod 600 mysqld-exporter.my.cnf （mysqld-exporter 会对过宽的文件权限告警）
+#   4. 该文件已被 .gitignore 忽略，禁止提交真实密码
+[client]
+host=mysql
+port=3306
+user=feige_monitor
+password=REPLACE_WITH_MYSQL_MONITOR_PASSWORD

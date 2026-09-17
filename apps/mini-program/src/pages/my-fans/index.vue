@@ -1,9 +1,9 @@
 <template>
   <view class="my-fans">
-    <CustomNavBar title="我的粉丝" show-back />
+    <CustomNavBar :title="t('我的粉丝')" show-back />
     <!-- 禁止关注开关 -->
     <view class="my-fans__switch-row">
-      <text class="my-fans__switch-label">禁止其他人关注我</text>
+      <text class="my-fans__switch-label">{{ t('禁止其他人关注我') }}</text>
       <switch
         :checked="banFollow"
         color="#4F46E5"
@@ -11,11 +11,11 @@
       />
     </view>
     <!-- 骨架屏 -->
-    <Skeleton v-if="loading" type="default" :count="6" :loading="true" />
+    <Skeleton v-if="loading" type="user-list" :count="6" :loading="true" />
+    <!-- P1-15: 错误态（加载失败，可重试） -->
+    <ErrorState v-else-if="loadError" :text="t('粉丝列表加载失败')" :hint="t('请检查网络连接后重试')" :retry-text="t('重新加载')" @retry="handleRetry" />
     <!-- 空状态 -->
-    <view v-else-if="fansList.length === 0" class="my-fans__empty">
-      <text>暂无粉丝</text>
-    </view>
+    <EmptyState v-else-if="fansList.length === 0" type="follow" :text="t('还没有粉丝')" :hint="t('多发优质内容，吸引同学关注吧')" />
     <!-- 粉丝列表 -->
     <view v-else class="my-fans__list">
       <view
@@ -32,16 +32,16 @@
           lazy-load
         />
         <view v-else class="my-fans__avatar my-fans__avatar--placeholder">
-          <text>{{ (item.nickName || '肥')[0] }}</text>
+          <text>{{ (item.nickName || t('肥'))[0] }}</text>
         </view>
         <view class="my-fans__info">
-          <text class="my-fans__name">{{ item.nickName || '校园用户' }}</text>
-          <text class="my-fans__intro">{{ item.introduction || '暂无简介' }}</text>
+          <text class="my-fans__name">{{ item.nickName || t('校园用户') }}</text>
+          <text class="my-fans__intro">{{ item.introduction || t('暂无简介') }}</text>
         </view>
         <text class="my-fans__arrow">›</text>
       </view>
       <view v-if="!hasMore && fansList.length > 0" class="my-fans__nomore">
-        <text>没有更多了</text>
+        <text>{{ t('没有更多了') }}</text>
       </view>
     </view>
   </view>
@@ -52,32 +52,60 @@ import { ref } from 'vue'
 import Taro, { useLoad, useReachBottom } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import Skeleton from '@/components/Skeleton.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import ErrorState from '@/components/ErrorState.vue'
 import { userApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
-const fansList = ref<any[]>([])
+interface FanItem {
+  userId: string
+  nickName?: string
+  headimgUrl?: string
+  introduction?: string
+}
+
+const fansList = ref<FanItem[]>([])
 const loading = ref(true)
+// P1-15: 首屏加载失败态（内联 ErrorState + 重试，替代纯 toast）
+const loadError = ref(false)
 const page = ref(1)
 const hasMore = ref(true)
 const banFollow = ref(false)
 
+// V57: 从本人资料恢复"禁止被关注"开关状态（此前固定 false，开关纯摆设）
+const loadBanFollowState = async () => {
+  try {
+    const res = await userApi.getMyProfile() as unknown as { banFollow?: number }
+    banFollow.value = res.banFollow === 1
+  } catch {
+    // 拉取失败保持默认关闭，不阻塞粉丝列表
+  }
+}
+
 useLoad(() => {
+  void loadBanFollowState()
   loadData()
 })
 
 useReachBottom(() => {
-  if (hasMore.value && !loading.value) {
+  // BUG-23修复: 加载更多使用独立的在途锁，防止并发跳页
+  if (hasMore.value && !loading.value && !loadMoreLoading.value) {
     page.value++
     loadData(true)
   }
 })
 
+// BUG-23修复: 加载更多在途标记
+const loadMoreLoading = ref(false)
+
 const loadData = async (isLoadMore = false) => {
-  if (!isLoadMore) { page.value = 1; loading.value = true }
+  if (!isLoadMore) { page.value = 1; loading.value = true; loadError.value = false } else { loadMoreLoading.value = true }
   try {
     const res = await userApi.getFollowers(auth.user?.id || '', page.value, 20)
-    const records = res?.list || []
+    const records = (res?.list || []) as FanItem[]
     if (isLoadMore) {
       fansList.value = [...fansList.value, ...records]
     } else {
@@ -85,23 +113,30 @@ const loadData = async (isLoadMore = false) => {
     }
     hasMore.value = records.length === 20
   } catch {
-    if (!isLoadMore) fansList.value = []
-    Taro.showToast({ title: '加载失败', icon: 'none' })
+    // BUG-23修复: 加载更多失败时回退页码
+    if (isLoadMore && page.value > 1) page.value--
+    if (!isLoadMore) { fansList.value = []; loadError.value = true }
+    else Taro.showToast({ title: t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
+    loadMoreLoading.value = false
   }
 }
 
-const handleBanFollowChange = async (e: any) => {
+// P1-15: 错误态重试
+const handleRetry = () => { loadData() }
+
+const handleBanFollowChange = async (e: Event) => {
+  const detail = (e as unknown as { detail: { value: boolean } }).detail
   try {
-    await userApi.setBanFollow(e.detail.value ? 1 : 0)
-    banFollow.value = e.detail.value
+    await userApi.setBanFollow(detail.value ? 1 : 0)
+    banFollow.value = detail.value
     Taro.showToast({
-      title: e.detail.value ? '已禁止其他用户关注你' : '现在其他用户可以关注你了',
+      title: detail.value ? t('已禁止其他用户关注你') : t('现在其他用户可以关注你了'),
       icon: 'none',
     })
   } catch {
-    Taro.showToast({ title: '设置失败', icon: 'none' })
+    Taro.showToast({ title: t('设置失败'), icon: 'none' })
   }
 }
 
@@ -111,53 +146,39 @@ const goUserHome = (userId: string) => {
 </script>
 
 <style lang="scss">
+/* 颜色全部走 app.scss theme token：prefers-color-scheme 与 .theme-dark 双通道自动适配 */
 .my-fans {
-  min-height: 100vh; background: #f5f5f5;
+  min-height: 100vh; background: var(--bg-primary);
 
   &__switch-row {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 24rpx; background: #fff;
-    border-bottom: 1px solid #f0f0f0;
+    padding: 24rpx; background: var(--bg-card);
+    border-bottom: 1rpx solid var(--border-light);
   }
-  &__switch-label { font-size: 28rpx; color: #333; font-weight: 500; }
+  &__switch-label { font-size: 28rpx; color: var(--text-primary); font-weight: 500; }
 
   &__list { padding: 16rpx 24rpx; }
 
   &__item {
     display: flex; align-items: center; padding: 24rpx;
-    background: #fff; border-radius: 16rpx; margin-bottom: 12rpx;
+    background: var(--bg-card); border-radius: var(--radius-lg); margin-bottom: 12rpx;
   }
 
   &__avatar {
     width: 80rpx; height: 80rpx; border-radius: 50%; flex-shrink: 0;
     &--placeholder {
-      background: #4f46e5; color: #fff;
+      background: var(--accent); color: var(--accent-contrast);
       display: flex; align-items: center; justify-content: center;
       font-size: 32rpx;
     }
   }
 
   &__info { flex: 1; margin-left: 20rpx; display: flex; flex-direction: column; gap: 8rpx; }
-  &__name { font-size: 30rpx; font-weight: 500; color: #333; }
-  &__intro { font-size: 24rpx; color: #999; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__name { font-size: 30rpx; font-weight: 500; color: var(--text-primary); }
+  &__intro { font-size: 24rpx; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  &__arrow { font-size: 36rpx; color: #ccc; }
+  &__arrow { font-size: 36rpx; color: var(--text-disabled); }
 
-  &__empty {
-    display: flex; justify-content: center; align-items: center;
-    height: 50vh; color: #999; font-size: 28rpx;
-  }
-
-  &__nomore { text-align: center; padding: 24rpx; color: #ccc; font-size: 24rpx; }
-}
-
-@media (prefers-color-scheme: dark) {
-  .my-fans {
-    background: #121212;
-    &__switch-row { background: #1e1e1e; border-bottom-color: #333; }
-    &__switch-label { color: #f5f5f5; }
-    &__item { background: #1e1e1e; }
-    &__name { color: #f5f5f5; }
-  }
+  &__nomore { text-align: center; padding: 24rpx; color: var(--text-disabled); font-size: 24rpx; }
 }
 </style>

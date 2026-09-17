@@ -1,0 +1,124 @@
+{
+  "schemaVersion": "mimosa-finding-ledger-batch/v1",
+  "batchId": "stop-20260916T003224128Z-38976-80ccef1b637d",
+  "runId": "20260916T003224128Z-38976-80ccef1b637d",
+  "runStatus": "inconclusive",
+  "coverage": {
+    "status": "partial",
+    "reasons": [
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "server/feige-web/src/test/java/com/feige/web/migration/V50RatingUniquenessMigrationTest.java",
+        "detail": "file is missing from task baseline",
+        "affectsCompletion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "server/feige-web/src/test/java/com/feige/web/migration/V50RatingUniquenessMigrationTest.java",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affectsCompletion": true
+      }
+    ]
+  },
+  "source": {
+    "component": "zcode-hook",
+    "operationId": "Stop"
+  },
+  "revision": "e37c25f2e9471f4d2ac854988f8a5c1c56785209",
+  "diffHash": "0e4ac96fb6beece5fe05dab7c5b3c9e28238d2d5b17a4cad8bedf12ebdaf9196",
+  "rulesVersion": "unavailable",
+  "sessionHash": "340b5ec188945f4f6d985b182db87aa8f8273f77bc2d51feacf93dc22ca9fa6c",
+  "reportRef": ".mimosa/reports/task-review-sess_fef451af-4f56-47b3-923f-c470ffda3a97-20260916T003224128Z-38976-80ccef1b637d.json",
+  "events": [],
+  "observedFindingIds": [],
+  "verifiedFiles": [
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/content/entity/PlateModerator.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/content/mapper/PlateModeratorMapper.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/content/service/PlateModeratorService.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/test/java/com/feige/service/PlateModeratorServiceTest.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/main/java/com/feige/web/controller/admin/AdminPlateModeratorController.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "apps/admin/src/api/modules.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/test/java/com/feige/web/migration/V50RatingUniquenessMigrationTest.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/test/java/com/feige/service/PlateServiceUnitTest.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/test/java/com/feige/service/RatingServiceImplCoverage2Test.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/test/java/com/feige/service/RatingServiceUnitTest.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/test/java/com/feige/service/UserLevelServiceUnitTest.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/user/service/UserLevelService.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/user/service/impl/UserLevelServiceImpl.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/rating/service/impl/RatingServiceImpl.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/content/service/PlateService.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/content/service/impl/PlateServiceImpl.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "apps/admin/src/api/modules.spec.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    }
+  ],
+  "recordedAt": "2026-09-16T00:32:24.396Z"
+}

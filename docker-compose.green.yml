@@ -1,0 +1,135 @@
+# 蓝绿部署 — Green 环境覆盖文件
+# 使用: docker compose -f docker-compose.yml -f docker-compose.blue-green-base.yml -f docker-compose.green.yml up -d backend-green admin-green
+#
+# BUG-12修复: 原文件覆盖的是与生产同一 service 名（backend/admin）。同一 compose project
+# 中每个 service 只有一个容器，切换 Blue→Green 时 `up -d` 会先删除活跃容器再创建新容器，
+# 部署窗口内 Nginx upstream 指向已被删除的容器（全站 502），"回滚"也只是停掉已不存在的环境。
+# 现改为独立 service（backend-green / admin-green），可与 Blue（backend-blue / admin-blue）
+# 同时在线，Nginx 在 backend-blue:8083 / backend-green:8085 之间切换实现真蓝绿。
+# 注意: 启动应用时请显式指定服务名（up -d backend-green admin-green），
+#       不要执行全量 up -d（会连同基础 backend/admin 一起启动）。
+#
+# Green 环境使用 8085 端口，避免与 Blue 环境冲突
+
+services:
+  backend-green:
+    # 环境配置与 docker-compose.yml 中 backend 服务保持一致（独立 service 便于双环境并存）
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: feige-backend-green
+    restart: always
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: '2'
+        reservations:
+          memory: 1G
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SERVER_PORT: "8085"
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_NAME: bbs_feige
+      DB_USER: feige_app
+      DB_PASSWORD: ${FEIGE_APP_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      ES_URIS: https://elasticsearch:9200
+      ES_PASSWORD: ${ES_PASSWORD}
+      ES_ENABLED: 'false'
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-feige}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      WECHAT_APP_ID: ${WECHAT_APP_ID:-}
+      WECHAT_APP_SECRET: ${WECHAT_APP_SECRET:-}
+      WECHAT_MCH_ID: ${WECHAT_MCH_ID:-}
+      WECHAT_API_V3_KEY: ${WECHAT_API_V3_KEY:-}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?必须配置JWT_ACCESS_SECRET环境变量}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?必须配置JWT_REFRESH_SECRET环境变量}
+      PHONE_HMAC_SECRET: ${PHONE_HMAC_SECRET:?必须配置PHONE_HMAC_SECRET环境变量}
+      SPRINGDOC_ENABLED: 'false'
+      SMS_ALIYUN_ACCESS_KEY_ID: ${SMS_ALIYUN_ACCESS_KEY_ID:-}
+      SMS_ALIYUN_ACCESS_KEY_SECRET: ${SMS_ALIYUN_ACCESS_KEY_SECRET:-}
+      SMS_ALIYUN_SIGN_NAME: ${SMS_ALIYUN_SIGN_NAME:-肥哥校园}
+      SMS_ALIYUN_TEMPLATE_CODE: ${SMS_ALIYUN_TEMPLATE_CODE:-}
+      SHARDING_CONSISTENCY_CHECK_ENABLED: ${SHARDING_CONSISTENCY_CHECK_ENABLED:-false}
+      WORKER_ID: ${WORKER_ID:-1}
+      JAVA_OPTS: "-Xms512m -Xmx1g -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp/heapdump.hprof -XX:MaxMetaspaceSize=256m"
+      RSA_PRIVATE_KEY: ${RSA_PRIVATE_KEY:-}
+      COZE_TOKEN: ${COZE_TOKEN:-}
+      COZE_BOT_ID: ${COZE_BOT_ID:-}
+      OSS_ENDPOINT: ${OSS_ENDPOINT:-}
+      OSS_ACCESS_KEY_ID: ${OSS_ACCESS_KEY_ID:-}
+      OSS_ACCESS_KEY_SECRET: ${OSS_ACCESS_KEY_SECRET:-}
+      OSS_BUCKET_NAME: ${OSS_BUCKET_NAME:-}
+      OSS_CDN_DOMAIN: ${OSS_CDN_DOMAIN:-}
+      TIANQUE_MERCHANT_KEY: ${TIANQUE_MERCHANT_KEY:-}
+      WECHAT_CERT_PATH: ${WECHAT_CERT_PATH:-}
+      WECHAT_PRIVATE_KEY_PATH: ${WECHAT_PRIVATE_KEY_PATH:-}
+      WECHAT_MCH_SERIAL_NO: ${WECHAT_MCH_SERIAL_NO:-}
+      WECHAT_NOTIFY_URL: ${WECHAT_NOTIFY_URL:-}
+      WECHAT_REFUND_NOTIFY_URL: ${WECHAT_REFUND_NOTIFY_URL:-}
+      WECHAT_TRANSFER_NOTIFY_URL: ${WECHAT_TRANSFER_NOTIFY_URL:-}
+      WECHAT_PAYWAY: ${WECHAT_PAYWAY:-wechat}
+      ALERT_DINGTALK_ENABLED: ${ALERT_DINGTALK_ENABLED:-false}
+      ALERT_DINGTALK_WEBHOOK_URL: ${ALERT_DINGTALK_WEBHOOK_URL:-}
+      ALERT_DINGTALK_SECRET: ${ALERT_DINGTALK_SECRET:-}
+      EDU_SYSTEM_ENABLED: ${EDU_SYSTEM_ENABLED:-true}
+      EDU_SYSTEM_LOGIN_URL: ${EDU_SYSTEM_LOGIN_URL:-http://jwsys.gdpu.edu.cn/xtgl/login_slogin.html}
+      # V4-R3-G1修复: 新增配置透传容器环境（与主 docker-compose.yml 保持一致）
+      EDU_SYSTEM_ALLOW_INSECURE: ${EDU_SYSTEM_ALLOW_INSECURE:-false}
+      FEIGE_ADMIN_USER_IDS: ${FEIGE_ADMIN_USER_IDS:-}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SCHOOL_ENCRYPT_AES_KEY: ${SCHOOL_ENCRYPT_AES_KEY:-}
+    ports:
+      - "8085:8085"
+    # G-2修复: 补全 healthcheck 参数，与主 docker-compose.yml 一致
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8085/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+    networks:
+      feige-net:
+        aliases:
+          - backend-green
+
+  admin-green:
+    build:
+      # BUG-1修复: 与 docker-compose.yml/CI 一致使用仓库根目录作为构建上下文
+      context: .
+      dockerfile: apps/admin/Dockerfile
+    container_name: feige-admin-green
+    restart: always
+    depends_on:
+      backend-green:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: '0.5'
+    ports:
+      - "8086:80"
+    # BUG-349修复对齐: 只读文件系统 + tmpfs 临时目录
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+      - /var/run
+    networks:
+      feige-net:
+        aliases:
+          - admin-green

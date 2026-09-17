@@ -1,17 +1,32 @@
 # Day13: Prometheus 采集配置
-# 抓取后端 Spring Boot Actuator 暴露的 /actuator/prometheus 端点
+# P0增强: 添加 cAdvisor/node-exporter/redis-exporter 采集
+# P3增强: 添加 MySQL exporter 采集 + 告警规则文件 + Blackbox 黑盒探针
 global:
   scrape_interval: 15s       # 默认采集间隔
   evaluation_interval: 15s   # 告警规则评估间隔
+
+# 告警规则文件
+rule_files:
+  - /etc/prometheus/rules/alerts.yml
+  # 可观测性审计 C3: 业务告警（服务down/5xx率/补偿表积压/支付回调停滞）
+  # 文件经 docker-compose 的 ./rules 目录挂载进入容器
+  - /etc/prometheus/rules/business-alerts.yml
+
+# 审计灾备底线: 告警通知出口 — 此前无 alerting 段，规则只在 Grafana UI 可见(无人看页面则永不通知)
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']
 
 scrape_configs:
   # 肥哥校园后端应用
   - job_name: 'feige-campus'
     metrics_path: '/actuator/prometheus'
     static_configs:
-      # host.docker.internal 指向宿主机（即运行后端的机器）
-      # 8082 为后端服务端口（见 application.yml server.port）
-      - targets: ['host.docker.internal:8082']
+      # BUG-16修复: 监控栈已加入主栈 feige-net 网络，直接经服务名抓取；
+      # 原目标 host.docker.internal:8082 在生产 compose 拓扑下不可达
+      # （backend 仅 expose 8082，端口未发布到宿主机），导致采集永久失败
+      - targets: ['backend:8082']
         labels:
           application: 'feige-campus'
 
@@ -19,3 +34,111 @@ scrape_configs:
   - job_name: 'prometheus'
     static_configs:
       - targets: ['localhost:9090']
+
+  # BUG-16修复: 删除 cadvisor 采集项 — 对应服务已被注释移除，该目标永远为 down
+
+  # P0新增: Node Exporter 主机指标
+  - job_name: 'node-exporter'
+    static_configs:
+      - targets: ['node-exporter:9100']
+        labels:
+          application: 'node-exporter'
+
+  # P0新增: Redis Exporter
+  - job_name: 'redis-exporter'
+    static_configs:
+      - targets: ['redis-exporter:9121']
+        labels:
+          application: 'redis'
+
+  # P3新增: MySQL Exporter — 采集 MySQL 慢查询/连接数/复制状态
+  - job_name: 'mysql-exporter'
+    static_configs:
+      - targets: ['mysql-exporter:9104']
+        labels:
+          application: 'mysql'
+
+  # ============ P3: Blackbox 黑盒探针 ============
+
+  # HTTP API 端点可达性监控 (通过 Blackbox Exporter 代理)
+  - job_name: 'blackbox-http'
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    static_configs:
+      - targets:
+          # BUG-16修复: 经 feige-net 直连容器（端口未发布到宿主机时 host.docker.internal 不可达）
+          # 后端健康检查端点
+          - http://backend:8082/actuator/health
+          # 后端 API 入口
+          - http://backend:8082/
+          # Nginx 反代 API 域名 (内网)
+          - http://api.feige-campus.com/health
+          # Nginx 反代 Admin 域名 (内网)
+          - http://admin.feige-campus.com/
+        labels:
+          application: 'feige-campus'
+          probe_type: 'http'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115
+
+  # HTTPS 证书有效期监控 (通过 Blackbox Exporter)
+  - job_name: 'blackbox-https'
+    metrics_path: /probe
+    params:
+      module: [http_2xx]
+    scrape_interval: 60s  # HTTPS 证书检查频率降低到每分钟
+    static_configs:
+      - targets:
+          # HTTPS API 域名
+          - https://api.feige-campus.com/health
+          # HTTPS Admin 域名
+          - https://admin.feige-campus.com/
+          # 微信 API (外部依赖可达性)
+          - https://api.weixin.qq.com/
+          # 阿里云 OSS (外部依赖可达性)
+          - https://oss-cn.aliyuncs.com/
+        labels:
+          application: 'feige-campus'
+          probe_type: 'https'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115
+
+  # TCP 端口连通性监控
+  - job_name: 'blackbox-tcp'
+    metrics_path: /probe
+    params:
+      module: [tcp_connect]
+    static_configs:
+      - targets:
+          # BUG-16修复: 经 feige-net 直连容器服务名（原 host.docker.internal 生产不可达）
+          # MySQL 端口
+          - mysql:3306
+          # Redis 端口
+          - redis:6379
+          # RabbitMQ AMQP 端口
+          - rabbitmq:5672
+          # Elasticsearch 端口
+          - elasticsearch:9200
+          # 后端服务端口
+          - backend:8082
+        labels:
+          application: 'feige-campus'
+          probe_type: 'tcp'
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115

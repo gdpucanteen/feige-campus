@@ -1,13 +1,14 @@
 package com.feige.service;
 
 import com.feige.common.exception.BusinessException;
-import com.feige.service.entity.LotteryActivity;
-import com.feige.service.entity.LotteryParticipant;
-import com.feige.service.entity.LotteryPrize;
-import com.feige.service.mapper.LotteryActivityMapper;
-import com.feige.service.mapper.LotteryParticipantMapper;
-import com.feige.service.mapper.LotteryPrizeMapper;
-import com.feige.service.service.impl.LotteryServiceImpl;
+import com.feige.common.result.ErrorCode;
+import com.feige.service.domain.social.entity.LotteryActivity;
+import com.feige.service.domain.social.entity.LotteryParticipant;
+import com.feige.service.domain.social.entity.LotteryPrize;
+import com.feige.service.domain.social.mapper.LotteryActivityMapper;
+import com.feige.service.domain.social.mapper.LotteryParticipantMapper;
+import com.feige.service.domain.social.mapper.LotteryPrizeMapper;
+import com.feige.service.domain.social.service.impl.LotteryServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -44,15 +45,22 @@ class LotteryServiceUnitTest extends MybatisPlusTestBase {
     @Mock private LotteryActivityMapper lotteryActivityMapper;
     @Mock private LotteryPrizeMapper lotteryPrizeMapper;
     @Mock private LotteryParticipantMapper lotteryParticipantMapper;
+    // BUG-12修复: LotteryServiceImpl 新增 ContentService 构造参数（校验帖子存在与归属）
+    @Mock private com.feige.service.domain.content.service.ContentService contentService;
 
     @InjectMocks
     private LotteryServiceImpl lotteryService;
 
     @BeforeEach
     void setUp() {
+        // PER_CLASS生命周期下@InjectMocks会缓存旧mock实例, 显式构造保证注入当前@Mock字段
+        lotteryService = new LotteryServiceImpl(lotteryPrizeMapper, lotteryParticipantMapper, contentService);
         ReflectionTestUtils.setField(lotteryService, "baseMapper", lotteryActivityMapper);
-        ReflectionTestUtils.setField(lotteryService, "lotteryPrizeMapper", lotteryPrizeMapper);
-        ReflectionTestUtils.setField(lotteryService, "lotteryParticipantMapper", lotteryParticipantMapper);
+        // BUG-12修复: createLottery 校验帖子存在、归属当前用户，且一帖一抽奖查重需通过
+        lenient().when(contentService.getContentById(anyString())).thenAnswer(inv ->
+                new com.feige.service.domain.content.entity.Content()
+                        .setContentId(inv.getArgument(0)).setUserId("user001"));
+        lenient().when(lotteryActivityMapper.selectCount(any())).thenReturn(0L);
     }
 
     // ==================== createLottery ====================
@@ -163,5 +171,39 @@ class LotteryServiceUnitTest extends MybatisPlusTestBase {
 
         assertThrows(BusinessException.class,
                 () -> lotteryService.participate("lottery001", "user001"));
+    }
+
+    // ==================== 补充用例 ≥12 ====================
+
+    @Test
+    @DisplayName("createLottery-userId/schoolId透传落库+初始状态0")
+    void createLottery_userAndSchoolId_persisted() {
+        // BUG-12归属校验: content009须归属user009
+        when(contentService.getContentById("content009")).thenReturn(
+                new com.feige.service.domain.content.entity.Content()
+                        .setContentId("content009").setUserId("user009"));
+        when(lotteryActivityMapper.selectCount(any())).thenReturn(0L); // 一帖一抽奖查重通过
+        when(lotteryActivityMapper.insert(any(LotteryActivity.class))).thenReturn(1);
+
+        String result = lotteryService.createLottery("user009", "content009", 7,
+                "毕业抽奖", null, null, 5, null, null);
+
+        assertNotNull(result);
+        verify(lotteryActivityMapper).insert(argThat((LotteryActivity a) ->
+                "user009".equals(a.getUserId())
+                        && Integer.valueOf(7).equals(a.getSchoolId())
+                        && Integer.valueOf(0).equals(a.getState())
+                        && Integer.valueOf(5).equals(a.getMinParticipants())));
+    }
+
+    @Test
+    @DisplayName("createLottery-为他人帖子创建抽奖抛FORBIDDEN(BUG-12归属校验)")
+    void createLottery_notOwnedContent_throwsForbidden() {
+        // setUp默认stub: content001归属user001
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> lotteryService.createLottery("attacker002", "content001", 1,
+                        "标题", null, null, null, null, null));
+        assertEquals(ErrorCode.FORBIDDEN.getCode(), ex.getCode());
+        verify(lotteryActivityMapper, never()).insert(any(LotteryActivity.class));
     }
 }

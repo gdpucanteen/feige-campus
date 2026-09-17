@@ -1,7 +1,8 @@
 package com.feige.web.security;
 
-import lombok.RequiredArgsConstructor;
+import com.feige.common.constant.CommonConstants;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -16,18 +17,30 @@ import java.util.concurrent.TimeUnit;
  * - Token在过期前一直有效，黑名单中存在则拒绝
  *
  * Redis Key设计:
- *   jwt:blacklist:{token} → "1"  (TTL = Token剩余有效期)
- *   jwt:user:blacklist:{userId} → 时间戳 (该用户在此时间之前签发的Token全部失效)
+ *   {prefix}token:blacklist:{token} → "1"  (TTL = Token剩余有效期)
+ *   {prefix}token:blacklist:user:{userId} → 时间戳 (该用户在此时间之前签发的Token全部失效)
+ *
+ * INFRA-011修复: 统一使用 CommonConstants.TOKEN_BLACKLIST_KEY 前缀，消除硬编码不一致
+ * INFRA-012修复: 用户黑名单TTL从 @Value("${jwt.refresh-expire}") 动态读取，与Refresh Token有效期一致
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class JwtBlacklistService {
 
     private final StringRedisTemplate redisTemplate;
 
-    private static final String BLACKLIST_KEY_PREFIX = "jwt:blacklist:";
-    private static final String USER_BLACKLIST_KEY_PREFIX = "jwt:user:blacklist:";
+    // INFRA-011修复: 统一使用 CommonConstants.TOKEN_BLACKLIST_KEY
+    private static final String BLACKLIST_KEY_PREFIX = CommonConstants.TOKEN_BLACKLIST_KEY;
+    // 用户级黑名单前缀: 复用统一前缀 + "user:"
+    private static final String USER_BLACKLIST_KEY_PREFIX = CommonConstants.TOKEN_BLACKLIST_KEY + "user:";
+
+    // INFRA-012修复: TTL从配置动态读取，与Refresh Token有效期一致
+    @Value("${jwt.refresh-expire:604800}")
+    private long refreshExpireSeconds;
+
+    public JwtBlacklistService(StringRedisTemplate redisTemplate) {
+        this.redisTemplate = redisTemplate;
+    }
 
     /**
      * 将Token加入黑名单
@@ -57,10 +70,10 @@ public class JwtBlacklistService {
      */
     public void blacklistUser(String userId) {
         String key = USER_BLACKLIST_KEY_PREFIX + userId;
-        // 使用当前时间戳，7天后过期（与Refresh Token最大有效期一致）
+        // INFRA-012修复: TTL使用配置的refresh-expire，不再硬编码7天
         redisTemplate.opsForValue().set(key, String.valueOf(System.currentTimeMillis()),
-                7, TimeUnit.DAYS);
-        log.info("用户Token全部封禁: userId={}", userId);
+                refreshExpireSeconds, TimeUnit.SECONDS);
+        log.info("用户Token全部封禁: userId={}, TTL={}秒", userId, refreshExpireSeconds);
     }
 
     /**

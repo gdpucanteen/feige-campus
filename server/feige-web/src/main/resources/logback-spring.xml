@@ -8,7 +8,7 @@
     <!-- 控制台输出 -->
     <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
         <encoder>
-            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] [%X{requestId:-}] [u:%X{userId:-}] [s:%X{schoolId:-}] %-5level %logger{36} - %msg%n</pattern>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] [%X{traceId:-}] [u:%X{userId:-}] [s:%X{schoolId:-}] %-5level %logger{36} - %msg%n</pattern>
         </encoder>
     </appender>
 
@@ -22,7 +22,7 @@
             <totalSizeCap>5GB</totalSizeCap>
         </rollingPolicy>
         <encoder>
-            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] [%X{requestId:-}] [u:%X{userId:-}] [s:%X{schoolId:-}] %-5level %logger{36} - %msg%n</pattern>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] [%X{traceId:-}] [u:%X{userId:-}] [s:%X{schoolId:-}] %-5level %logger{36} - %msg%n</pattern>
         </encoder>
     </appender>
 
@@ -39,7 +39,7 @@
             <totalSizeCap>2GB</totalSizeCap>
         </rollingPolicy>
         <encoder>
-            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] [%X{requestId:-}] [u:%X{userId:-}] [s:%X{schoolId:-}] %-5level %logger{36} - %msg%n</pattern>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] [%X{traceId:-}] [u:%X{userId:-}] [s:%X{schoolId:-}] %-5level %logger{36} - %msg%n</pattern>
         </encoder>
     </appender>
 
@@ -57,13 +57,16 @@
     <!-- 生产环境：JSON格式 + 异步Appender -->
     <springProfile name="prod">
         <!-- I14修复: 生产环境JSON格式日志 -->
+        <!-- D3(可观测性审计)修复: 主日志保留期 30天 → 180天（支付/管理操作审计要求 ≥180 天，等保）。
+             totalSizeCap 同步等比放大(5GB→30GB)避免容量先于保留期触顶导致旧审计日志被提前清理；
+             磁盘需按 ~30GB/实例 预留，或另行归档到对象存储。 -->
         <appender name="JSON_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
             <file>${LOG_PATH}/${APP_NAME}.json</file>
             <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
                 <fileNamePattern>${LOG_PATH}/${APP_NAME}.%d{yyyy-MM-dd}.%i.json.gz</fileNamePattern>
                 <maxFileSize>100MB</maxFileSize>
-                <maxHistory>30</maxHistory>
-                <totalSizeCap>5GB</totalSizeCap>
+                <maxHistory>180</maxHistory>
+                <totalSizeCap>30GB</totalSizeCap>
             </rollingPolicy>
             <encoder class="net.logstash.logback.encoder.LogstashEncoder">
                 <customFields>{"app":"${APP_NAME}","env":"prod"}</customFields>
@@ -73,16 +76,23 @@
                     <levelValue>[ignore]</levelValue>
                 </fieldNames>
                 <includeMdcKeyName>requestId</includeMdcKeyName>
+                <includeMdcKeyName>traceId</includeMdcKeyName>
                 <includeMdcKeyName>userId</includeMdcKeyName>
                 <includeMdcKeyName>schoolId</includeMdcKeyName>
             </encoder>
         </appender>
 
         <!-- I14修复: 异步Appender包装文件输出，避免IO阻塞主线程 -->
+        <!-- D1(可观测性审计)修复:
+             - neverBlock true→false: 原配置队列满时静默丢弃日志，事故高峰期主 JSON 文件反而丢
+               支付/审计关键日志。现改为宁阻塞不丢日志（磁盘IO慢时上游线程短暂等待）。
+             - queueSize 512→4096: 吸收瞬时高峰，降低触发阻塞的概率。
+             - discardingThreshold=0: 禁止 logback 按 level 主动丢弃队列中的低级别日志，
+               保证 ERROR/WARN 全量落盘（与"宁阻塞不丢审计日志"同一原则）。 -->
         <appender name="ASYNC_FILE" class="ch.qos.logback.classic.AsyncAppender">
-            <queueSize>512</queueSize>
+            <queueSize>4096</queueSize>
             <discardingThreshold>0</discardingThreshold>
-            <neverBlock>true</neverBlock>
+            <neverBlock>false</neverBlock>
             <appender-ref ref="JSON_FILE"/>
         </appender>
 

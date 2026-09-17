@@ -4,22 +4,27 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.ErrorCode;
 import com.feige.common.security.SecurityUtils;
-import com.feige.service.entity.User;
-import com.feige.service.entity.UserSchool;
-import com.feige.service.entity.Vip;
-import com.feige.service.service.BbsConfigService;
-import com.feige.service.service.FocusService;
-import com.feige.service.service.LoginRecordService;
-import com.feige.service.service.UserSchoolService;
-import com.feige.service.service.UserService;
-import com.feige.service.service.VipService;
+import com.feige.service.domain.user.entity.User;
+import com.feige.service.domain.user.entity.UserSchool;
+import com.feige.service.domain.user.entity.Vip;
+import com.feige.service.domain.content.service.BbsConfigService;
+import com.feige.service.domain.content.service.ContentService;
+import com.feige.service.domain.user.service.FocusService;
+import com.feige.service.domain.user.service.LoginRecordService;
+import com.feige.service.domain.user.service.UserSchoolService;
+import com.feige.service.domain.user.service.UserService;
+import com.feige.service.domain.user.util.UserLevelUtil;
+import com.feige.service.domain.user.service.VipService;
+import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.*;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 
@@ -42,6 +47,8 @@ import java.util.List;
 @Tag(name = "用户中心", description = "资料/关注粉丝/校友认证/会员")
 public class UserController {
 
+    private static final java.util.Set<String> SUPPORTED_LOCALES = java.util.Set.of("zh-CN", "zh-TW", "en-US", "ja-JP");
+
     // P0修复: 登录记录逻辑下沉到LoginRecordService，不再直注Mapper
     private final UserService userService;
     private final FocusService focusService;
@@ -49,6 +56,9 @@ public class UserController {
     private final VipService vipService;
     private final LoginRecordService loginRecordService;
     private final BbsConfigService bbsConfigService;
+    private final ContentService contentService;
+    private final com.feige.service.domain.user.service.MinorProtectionService minorProtectionService;
+    private final StringRedisTemplate redisTemplate;
 
     // ==================== 用户资料 ====================
 
@@ -60,6 +70,33 @@ public class UserController {
         return CommonResult.ok(user);
     }
 
+    @Operation(summary = "获取用户等级/成长信息")
+    @GetMapping("/level")
+    public CommonResult<UserLevelUtil.LevelInfo> getMyLevel() {
+        String userId = SecurityUtils.getCurrentUserId();
+        User user = userService.getPublicUserInfo(userId);
+        int scores = user != null ? user.getScores() : 0;
+        return CommonResult.ok(UserLevelUtil.getLevelInfo(scores));
+    }
+
+    @Operation(summary = "保存我的语言偏好")
+    @PostMapping("/locale")
+    @RateLimit(key = "user", limit = 10, window = 60, name = "user-locale")
+    public CommonResult<Void> updateLocale(@RequestBody LocaleRequest req) {
+        String userId = SecurityUtils.getCurrentUserId();
+        if (userId == null || userId.isBlank()) {
+            return CommonResult.fail(ErrorCode.UNAUTHORIZED, "请先登录");
+        }
+        if (req == null || req.getLocale() == null || !SUPPORTED_LOCALES.contains(req.getLocale())) {
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "不支持的语言");
+        }
+        User user = new User().setUserId(userId).setLocale(req.getLocale()).setUpdateTime(LocalDateTime.now());
+        if (!userService.updateById(user)) {
+            return CommonResult.fail(ErrorCode.USER_NOT_FOUND, "用户不存在");
+        }
+        return CommonResult.ok();
+    }
+
     @Operation(summary = "获取用户公开主页")
     @GetMapping("/profile/{userId}")
     public CommonResult<User> getPublicProfile(@PathVariable String userId) {
@@ -67,12 +104,29 @@ public class UserController {
         if (user == null) {
             return CommonResult.fail(ErrorCode.USER_NOT_FOUND, "用户不存在");
         }
+        // SEC-USER-CTL-03修复: 确保全部敏感字段已清空，防止 phone/openId/password 等泄露
+        user.setPhone(null);
+        user.setPhoneHash(null);
+        user.setOpenId(null);
+        user.setUnionId(null);
+        user.setPassword(null);
+        user.setIdCardUrl(null);
+        user.setLastIp(null);
+        user.setStuNum(null);
+        user.setInviter(null);
+        user.setEmail(null);
         // 修复Bug#27: 递增主页浏览量（原子操作）
         userService.incrementHomepageView(userId);
-        if (user.getHomepageView() == null) {
-            user.setHomepageView(0);
+        // 修复Bug#157: 浏览量从DB重新查询，避免返回滞后值
+        User refreshed = userService.getById(userId);
+        if (refreshed != null && refreshed.getHomepageView() != null) {
+            user.setHomepageView(refreshed.getHomepageView());
+        } else {
+            if (user.getHomepageView() == null) {
+                user.setHomepageView(0);
+            }
+            user.setHomepageView(user.getHomepageView() + 1);
         }
-        user.setHomepageView(user.getHomepageView() + 1);
         return CommonResult.ok(user);
     }
 
@@ -87,19 +141,105 @@ public class UserController {
 
         // 仅允许更新非敏感字段
         if (req.getNickName() != null) user.setNickName(req.getNickName());
-        if (req.getSex() != null) user.setSex(req.getSex());
+        if (req.getSex() != null) {
+            // 修复Bug#160: sex字段枚举校验 (0=未知, 1=男, 2=女)
+            if (req.getSex() < 0 || req.getSex() > 2) {
+                return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "性别值不合法");
+            }
+            user.setSex(req.getSex());
+        }
         if (req.getCity() != null) user.setCity(req.getCity());
-        if (req.getEmail() != null) user.setEmail(req.getEmail());
+        // SEC-USER-CTL-02修复: 邮箱格式校验
+        if (req.getEmail() != null) {
+            if (!req.getEmail().isEmpty() && !req.getEmail().matches("^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")) {
+                return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "邮箱格式不正确");
+            }
+            user.setEmail(req.getEmail());
+        }
         if (req.getIntroduction() != null) user.setIntroduction(req.getIntroduction());
-        if (req.getHeadimgUrl() != null) user.setHeadimgUrl(req.getHeadimgUrl());
+        if (req.getHeadimgUrl() != null) {
+            // 修复Bug#159: headimgUrl URL格式校验，防止注入恶意链接
+            if (!req.getHeadimgUrl().isEmpty()
+                    && !req.getHeadimgUrl().matches("^https?://[A-Za-z0-9.-]+\\.[A-Za-z]{2,}.*$")) {
+                return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "头像URL格式不正确");
+            }
+            user.setHeadimgUrl(req.getHeadimgUrl());
+        }
         user.setUpdateTime(LocalDateTime.now());
         userService.updateById(user);
 
-        // 清除敏感字段后返回
+        // 修复Bug#156: 更新后清除Redis缓存，下次查询从DB获取最新数据
+        try {
+            redisTemplate.delete("user:public:" + userId);
+        } catch (Exception e) {
+            log.warn("清除用户缓存失败: userId={}, err={}", userId, e.getMessage());
+        }
+
+        // 清除敏感字段后返回（T2.5: 补全所有敏感字段，而非仅 password/phone/idCardUrl）
         user.setPassword(null);
         user.setPhone(null);
+        user.setPhoneHash(null);
         user.setIdCardUrl(null);
+        user.setOpenId(null);
+        user.setUnionId(null);
+        user.setLastIp(null);
+        user.setStuNum(null);
+        user.setInviter(null);
         return CommonResult.ok(user);
+    }
+
+    // ==================== 隐私开关（V57: Taro↔后台一致性补齐） ====================
+
+    @Operation(summary = "设置主页可见性")
+    @PutMapping("/homepage-view")
+    @RateLimit(key = "user", limit = 10, window = 60, name = "user-homepage-view")
+    public CommonResult<Void> setHomepageView(@RequestBody HomepageViewRequest req) {
+        String userId = SecurityUtils.getCurrentUserId();
+        if (userId == null || userId.isBlank()) {
+            return CommonResult.fail(ErrorCode.UNAUTHORIZED, "请先登录");
+        }
+        if (req == null || req.getVisible() == null || (req.getVisible() != 0 && req.getVisible() != 1)) {
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "visible 仅允许 0 或 1");
+        }
+        // 契约: visible=1 公开 / visible=0 隐藏 → noHomepageView 取反存储
+        User user = new User().setUserId(userId)
+                .setNoHomepageView(req.getVisible() == 1 ? 0 : 1)
+                .setUpdateTime(LocalDateTime.now());
+        if (!userService.updateById(user)) {
+            return CommonResult.fail(ErrorCode.USER_NOT_FOUND, "用户不存在");
+        }
+        clearPublicUserCache(userId);
+        return CommonResult.ok();
+    }
+
+    @Operation(summary = "设置禁止被关注")
+    @PutMapping("/ban-follow")
+    @RateLimit(key = "user", limit = 10, window = 60, name = "user-ban-follow")
+    public CommonResult<Void> setBanFollow(@RequestBody BanFollowRequest req) {
+        String userId = SecurityUtils.getCurrentUserId();
+        if (userId == null || userId.isBlank()) {
+            return CommonResult.fail(ErrorCode.UNAUTHORIZED, "请先登录");
+        }
+        if (req == null || req.getState() == null || (req.getState() != 0 && req.getState() != 1)) {
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "state 仅允许 0 或 1");
+        }
+        User user = new User().setUserId(userId)
+                .setBanFollow(req.getState())
+                .setUpdateTime(LocalDateTime.now());
+        if (!userService.updateById(user)) {
+            return CommonResult.fail(ErrorCode.USER_NOT_FOUND, "用户不存在");
+        }
+        clearPublicUserCache(userId);
+        return CommonResult.ok();
+    }
+
+    /** 清除用户公开信息 Redis 缓存（与 updateProfile 保持同一缓存键） */
+    private void clearPublicUserCache(String userId) {
+        try {
+            redisTemplate.delete("user:public:" + userId);
+        } catch (Exception e) {
+            log.warn("清除用户缓存失败: userId={}, err={}", userId, e.getMessage());
+        }
     }
 
     // ==================== 关注/粉丝 ====================
@@ -108,6 +248,14 @@ public class UserController {
     @PostMapping("/follow/{targetUserId}")
     public CommonResult<Void> follow(@PathVariable String targetUserId) {
         String userId = SecurityUtils.getCurrentUserId();
+        // V57: 目标用户开启"禁止被关注"时服务端强制拒绝
+        User target = userService.getById(targetUserId);
+        if (target == null) {
+            return CommonResult.fail(ErrorCode.USER_NOT_FOUND, "用户不存在");
+        }
+        if (target.getBanFollow() != null && target.getBanFollow() == 1) {
+            return CommonResult.fail(ErrorCode.FORBIDDEN, "对方已禁止被关注");
+        }
         focusService.follow(userId, targetUserId);
         return CommonResult.ok(null, "关注成功");
     }
@@ -128,21 +276,34 @@ public class UserController {
     }
 
     @Operation(summary = "获取关注列表")
+    // SEC-USER-CTL-01注释: 关注/粉丝列表是公开信息（与微博/抖音一致），
+    // 允许查看任意用户的关注列表。如需限制，可添加好友关系校验。
     @GetMapping("/following/{userId}")
     public CommonResult<Page<User>> getFollowingList(
             @PathVariable String userId,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize) {
-        return CommonResult.ok(focusService.getFollowingList(userId, page, pageSize));
+        Page<User> result = focusService.getFollowingList(userId, page, pageSize);
+        // 修复Bug#162: 确保返回列表中所有用户的敏感字段已清空
+        if (result.getRecords() != null) {
+            result.getRecords().forEach(UserController::sanitizeUserFields);
+        }
+        return CommonResult.ok(result);
     }
 
     @Operation(summary = "获取粉丝列表")
+    // SEC-USER-CTL-01注释: 同上，粉丝列表也是公开信息
     @GetMapping("/followers/{userId}")
     public CommonResult<Page<User>> getFollowerList(
             @PathVariable String userId,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "20") int pageSize) {
-        return CommonResult.ok(focusService.getFollowerList(userId, page, pageSize));
+        Page<User> result = focusService.getFollowerList(userId, page, pageSize);
+        // 修复Bug#162: 确保返回列表中所有用户的敏感字段已清空
+        if (result.getRecords() != null) {
+            result.getRecords().forEach(UserController::sanitizeUserFields);
+        }
+        return CommonResult.ok(result);
     }
 
     @Operation(summary = "获取关注和粉丝计数")
@@ -161,6 +322,20 @@ public class UserController {
     public CommonResult<UserSchool> submitVerification(@Valid @RequestBody VerificationRequest req) {
         String userId = SecurityUtils.getCurrentUserId();
         Long schoolId = SecurityUtils.getCurrentSchoolId();
+
+        // 修复Bug#165: 防重复提交 — 检查已有认证记录状态
+        // 收尾12修复: state 语义颠倒 — bbs_userschool.state: 0=待审核 1=已通过 2=已拒绝
+        // （与 UserSchool 实体注释/UserSchoolServiceImpl.reviewVerification 一致）。
+        // 原实现把 1 当"审核中"、2 当"已通过"，导致被拒(2)用户永远无法重新提交。
+        UserSchool existing = userSchoolService.getMyVerification(userId);
+        if (existing != null && existing.getState() != null && existing.getState() == 0) {
+            return CommonResult.fail(ErrorCode.CONFLICT, "认证申请审核中，请勿重复提交");
+        }
+        if (existing != null && existing.getState() != null && existing.getState() == 1) {
+            return CommonResult.fail(ErrorCode.CONFLICT, "已通过认证，无需重复提交");
+        }
+        // state==2(已拒绝) 允许重新提交
+
         UserSchool result = userSchoolService.submitVerification(
                 userId,
                 schoolId != null ? schoolId.intValue() : null,
@@ -201,11 +376,12 @@ public class UserController {
             throw new com.feige.common.exception.BusinessException(com.feige.common.result.ErrorCode.VALIDATION_ERROR, "验证码无效");
         }
 
-        // 验证码匹配，提交认证记录
+        // 修复Bug#164: 验证码不再混入学号字段，使用 null 作为学号
+        // 面对面认证不需要学号，仅凭验证码通过即可
         UserSchool result = userSchoolService.submitVerification(
                 userId,
                 schoolId != null ? schoolId.intValue() : null,
-                req.getCode(), // 验证码作为学号传入
+                null, // 修复Bug#164: 不再将验证码作为学号传入
                 req.getRealName(),
                 null
         );
@@ -251,6 +427,9 @@ public class UserController {
 
     @Operation(summary = "激活会员")
     @PostMapping("/vip/activate")
+    // A2-5修复: 资金端点补限流（激活走真实支付订单号校验，限流防脚本高频碰撞订单号）
+    // V8-R1/C表加固(dim-offensive): 3次/300s 收紧 — 防"付费激活→原路退款→再激活"高频循环滥用
+    @RateLimit(key = "user", limit = 3, window = 300, name = "vip-activate")
     public CommonResult<Vip> activateVip(@Valid @RequestBody VipActivateRequest req) {
         String userId = SecurityUtils.getCurrentUserId();
         // 修复 Sec-C4: 必须传入支付订单号
@@ -265,22 +444,69 @@ public class UserController {
         return CommonResult.ok(vipService.isVip(userId));
     }
 
+    // ==================== T2.4: 账号注销 ====================
+
+    @Operation(summary = "注销账号(真实清理+冷静期)")
+    @DeleteMapping("/account")
+    public CommonResult<Void> deleteAccount() {
+        String userId = SecurityUtils.getCurrentUserId();
+        userService.deleteAccount(userId);
+        return CommonResult.ok(null, "注销申请已提交，进入15天冷静期");
+    }
+
+    // ==================== T2.7: 青少年模式 ====================
+
+    @Operation(summary = "获取青少年模式配置")
+    @GetMapping("/minor-mode/config")
+    public CommonResult<java.util.Map<String, Object>> getMinorModeConfig() {
+        return CommonResult.ok(minorProtectionService.getMinorModeConfig());
+    }
+
+    @Operation(summary = "检查当前用户是否为未成年")
+    @GetMapping("/minor-mode/status")
+    public CommonResult<java.util.Map<String, Object>> getMinorStatus() {
+        String userId = SecurityUtils.getCurrentUserId();
+        return CommonResult.ok(java.util.Map.of(
+                "isMinor", minorProtectionService.isMinor(userId),
+                "contentFilterLevel", minorProtectionService.getContentFilterLevel(userId)
+        ));
+    }
+
+    @Operation(summary = "[Admin] 设置用户未成年标记")
+    @PutMapping("/minor-mode/mark/{targetUserId}")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
+    public CommonResult<Void> setMinorMark(
+            @PathVariable String targetUserId,
+            @RequestParam boolean isMinor) {
+        minorProtectionService.setMinorMark(targetUserId, isMinor);
+        return CommonResult.ok(null, "标记已设置");
+    }
+
     // ==================== DTO ====================
 
     @Data
     public static class UpdateProfileRequest {
+        @Size(max = 30, message = "昵称不能超过30字")
         private String nickName;
+        @Min(value = 0, message = "性别值不合法") @Max(value = 2, message = "性别值不合法")
         private Integer sex;
+        @Size(max = 100, message = "城市不能超过100字")
         private String city;
+        @Size(max = 100, message = "邮箱不能超过100字")
         private String email;
+        @Size(max = 200, message = "简介不能超过200字")
         private String introduction;
+        @Size(max = 500, message = "头像URL不能超过500字")
         private String headimgUrl;
     }
 
     @Data
     public static class VerificationRequest {
-        @NotBlank private String stuNum;
-        @NotBlank private String realName;
+        @NotBlank @Size(max = 50, message = "学号不能超过50字")
+        private String stuNum;
+        @NotBlank @Size(max = 50, message = "姓名不能超过50字")
+        private String realName;
+        @Size(max = 500, message = "身份证URL不能超过500字")
         private String idCardUrl;
     }
 
@@ -305,4 +531,176 @@ public class UserController {
     }
 
     public record FollowCountResponse(long followingCount, long followerCount) {}
+
+    /**
+     * 修复Bug#162: 统一清理用户敏感字段
+     */
+    private static void sanitizeUserFields(User user) {
+        if (user == null) return;
+        user.setPassword(null);
+        user.setPhone(null);
+        user.setPhoneHash(null);
+        user.setOpenId(null);
+        user.setUnionId(null);
+        user.setIdCardUrl(null);
+        user.setLastIp(null);
+        user.setStuNum(null);
+        user.setInviter(null);
+        user.setEmail(null);
+    }
+
+    // ==================== K1: 成就徽章 & 数据统计 ====================
+
+    @Operation(summary = "获取用户成就徽章")
+    @GetMapping("/achievements")
+    public CommonResult<List<AchievementBadge>> getAchievements(jakarta.servlet.http.HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) userId = SecurityUtils.getCurrentUserId();
+        User user = userService.getPublicUserInfo(userId);
+        int scores = user != null ? user.getScores() : 0;
+        var levelInfo = UserLevelUtil.getLevelInfo(scores);
+
+        List<AchievementBadge> badges = new java.util.ArrayList<>();
+
+        // 等级徽章
+        badges.add(new AchievementBadge("level", "等级徽章",
+                levelInfo.getIcon(), "达到 Lv." + levelInfo.getLevel(), true, "level"));
+
+        // 发帖达人（发帖数 >= 10）
+        long postCount = 0;
+        try {
+            var posts = contentService.getUserContents(1, 1, userId, 0);
+            postCount = posts.getTotal();
+        } catch (Exception e) {
+            log.warn("获取用户帖子数失败: userId={}, err={}", userId, e.getMessage());
+        }
+        badges.add(new AchievementBadge("poster", "发帖达人",
+                "📝", "发布 " + Math.max(postCount, 0) + " 篇帖子", postCount >= 10, "post_count"));
+
+        // 社交达人（粉丝 >= 50）
+        long fansCount = focusService.getFollowerCount(userId);
+        badges.add(new AchievementBadge("social", "社交达人",
+                "👥", "拥有 " + fansCount + " 个粉丝", fansCount >= 50, "fans_count"));
+
+        // 点赞收割机（总获赞 >= 100）
+        badges.add(new AchievementBadge("popular", "点赞收割机",
+                "❤️", "收获大量点赞", scores >= 500, "total_likes"));
+
+        // 活跃用户（积分 >= 1000）
+        badges.add(new AchievementBadge("active", "活跃用户",
+                "🔥", "积分达到 " + scores, scores >= 1000, "total_scores"));
+
+        // 认证用户 — 收尾13修复: 徽章判定改查真实校友认证状态
+        // （bbs_userschool.state=1，与 GET /verification/check 同口径）。
+        // 原 userState==2 实为 bbs_user 的"封禁"状态（0正常/1禁言/2封禁/3注销冷静期/4已注销），
+        // 已认证用户拿不到徽章，被封禁用户反而可能展示"已认证"。
+        if (userSchoolService.isVerified(userId)) {
+            badges.add(new AchievementBadge("verified", "已认证",
+                    "✅", "完成校友认证", true, "verified"));
+        }
+
+        return CommonResult.ok(badges);
+    }
+
+    @Operation(summary = "获取用户数据统计")
+    @GetMapping("/stats")
+    public CommonResult<UserStats> getUserStats(jakarta.servlet.http.HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        if (userId == null) userId = SecurityUtils.getCurrentUserId();
+        User user = userService.getPublicUserInfo(userId);
+
+        UserStats stats = new UserStats();
+        if (user != null) {
+            stats.scores = user.getScores();
+            stats.homepageView = user.getHomepageView() != null ? user.getHomepageView() : 0;
+        }
+        stats.followingCount = focusService.getFollowingCount(userId);
+        stats.fansCount = focusService.getFollowerCount(userId);
+
+        try {
+            var posts = contentService.getUserContents(1, 1, userId, 0);
+            stats.postCount = posts.getTotal();
+        } catch (Exception e) {
+            log.warn("获取用户帖子数失败: userId={}, err={}", userId, e.getMessage());
+        }
+
+        var levelInfo = UserLevelUtil.getLevelInfo(stats.scores);
+        stats.level = levelInfo.getLevel();
+        stats.levelTitle = levelInfo.getTitle();
+        stats.levelIcon = levelInfo.getIcon();
+        stats.progressPercent = levelInfo.getProgressPercent();
+        stats.nextLevelNeeded = levelInfo.getNextLevelNeeded();
+
+        return CommonResult.ok(stats);
+    }
+
+    // Z1/Z2: 签到功能
+    private final com.feige.service.domain.user.service.impl.CheckInService checkInService;
+
+    @Operation(summary = "Z2: 用户签到")
+    @PostMapping("/checkin")
+    public CommonResult<java.util.Map<String, Object>> checkIn(HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        int points = checkInService.checkIn(userId);
+        int streak = checkInService.getCheckInStreak(userId);
+        java.util.Map<String, Object> result = new java.util.HashMap<>();
+        result.put("points", points);
+        result.put("streak", streak);
+        return CommonResult.ok(result);
+    }
+
+    @Operation(summary = "Z2: 签到状态")
+    @GetMapping("/checkin/status")
+    public CommonResult<java.util.Map<String, Object>> checkinStatus(HttpServletRequest request) {
+        String userId = (String) request.getAttribute("userId");
+        boolean checkedToday = checkInService.hasCheckedInToday(userId);
+        int streak = checkInService.getCheckInStreak(userId);
+        int monthCount = checkInService.getMonthCheckInCount(userId);
+        java.util.Map<String, Object> result = new java.util.HashMap<>();
+        result.put("checkedToday", checkedToday);
+        result.put("streak", streak);
+        result.put("monthCount", monthCount);
+        return CommonResult.ok(result);
+    }
+
+    @Data
+    public static class AchievementBadge {
+        private final String id;
+        private final String name;
+        private final String icon;
+        private final String desc;
+        private final boolean unlocked;
+        private final String category;
+    }
+
+    @Data
+    public static class LocaleRequest {
+        private String locale;
+    }
+
+    @Data
+    public static class HomepageViewRequest {
+        /** 1=主页公开, 0=主页隐藏 */
+        private Integer visible;
+    }
+
+    @Data
+    public static class BanFollowRequest {
+        /** 1=禁止被关注, 0=允许被关注 */
+        private Integer state;
+    }
+
+    @Data
+    public static class UserStats {
+        private int scores;
+        private int level;
+        private String levelTitle;
+        private String levelIcon;
+        private int progressPercent;
+        private int nextLevelNeeded;
+        private long postCount;
+        private long followingCount;
+        private long fansCount;
+        private int homepageView;
+    }
 }

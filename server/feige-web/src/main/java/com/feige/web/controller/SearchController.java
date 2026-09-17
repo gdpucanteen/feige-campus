@@ -2,9 +2,10 @@ package com.feige.web.controller;
 
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.feige.common.result.CommonResult;
-import com.feige.service.entity.Content;
-import com.feige.service.service.SearchService;
+import com.feige.service.domain.content.entity.Content;
+import com.feige.service.domain.content.service.SearchService;
 import com.feige.web.security.RateLimit;
+import com.feige.web.util.RequestAttributes;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -38,71 +39,82 @@ public class SearchController {
     @RateLimit(key = "ip", limit = 30, window = 60, name = "search-content")
     public CommonResult<?> searchContent(
             @RequestParam String keyword,
-            @RequestParam int schoolId,
-            @RequestParam(defaultValue = "1") int pageNum,
+            @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
             @RequestParam(required = false) Integer searchDuration,
             @RequestParam(required = false) String userId,
             jakarta.servlet.http.HttpServletRequest request) {
 
-        // Bug修复: schoolId从JWT校验，防止跨校数据访问
+        // SEC-RISK-005: schoolId 从 JWT 获取，移除客户端参数
         Object jwtSchoolId = request.getAttribute("schoolId");
-        if (jwtSchoolId != null && schoolId != ((Number) jwtSchoolId).intValue()) {
-            return CommonResult.fail(com.feige.common.result.ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
-        }
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
 
-        Map<String, Object> result = searchService.searchContent(keyword, schoolId, pageNum, pageSize,
+        Map<String, Object> result = searchService.searchContent(keyword, schoolId, page, Math.min(pageSize, 50),
                 searchDuration, userId);
         return CommonResult.ok(result);
     }
 
     @Operation(summary = "用户发帖搜索")
     @GetMapping("/user-content")
+    @RateLimit(key = "ip", limit = 30, window = 60, name = "search-user-content")
     public CommonResult<?> searchUserContent(
             @RequestParam String searchUserId,
-            @RequestParam int schoolId,
-            @RequestParam(defaultValue = "1") int pageNum,
+            @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
             jakarta.servlet.http.HttpServletRequest request) {
-        // Bug修复: schoolId从JWT校验，防止跨校数据访问
+        // SEC-RISK-005: schoolId 从 JWT 获取
         Object jwtSchoolId = request.getAttribute("schoolId");
-        if (jwtSchoolId != null && schoolId != ((Number) jwtSchoolId).intValue()) {
-            return CommonResult.fail(com.feige.common.result.ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
-        }
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
 
-        Page<Content> result = searchService.searchUserContent(searchUserId, schoolId, pageNum, pageSize);
+        Page<Content> result = searchService.searchUserContent(searchUserId, schoolId, page, Math.min(pageSize, 50));
         return CommonResult.ok(result);
     }
 
     @Operation(summary = "时光机搜索")
     @GetMapping("/history")
+    @RateLimit(key = "ip", limit = 30, window = 60, name = "search-history")
     public CommonResult<?> searchHistory(
-            @RequestParam int schoolId,
-            @RequestParam(defaultValue = "1") int pageNum,
+            @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = "10") int pageSize,
             @RequestParam(defaultValue = "0") int duration,
             @RequestParam(required = false) String userId,
             jakarta.servlet.http.HttpServletRequest request) {
-        // Bug修复: schoolId从JWT校验，防止跨校数据访问
+        // SEC-RISK-005: schoolId 从 JWT 获取
         Object jwtSchoolId = request.getAttribute("schoolId");
-        if (jwtSchoolId != null && schoolId != ((Number) jwtSchoolId).intValue()) {
-            return CommonResult.fail(com.feige.common.result.ErrorCode.FORBIDDEN, "无权访问其他学校的数据");
-        }
+        int schoolId = RequestAttributes.schoolIdOrZero(jwtSchoolId);
 
-        Page<Content> result = searchService.searchHistory(schoolId, pageNum, pageSize, duration, userId);
+        Page<Content> result = searchService.searchHistory(schoolId, page, Math.min(pageSize, 50), duration, userId);
         return CommonResult.ok(result);
     }
 
     @Operation(summary = "搜索建议(自动补全)")
     @GetMapping("/suggest")
+    @RateLimit(key = "ip", limit = 30, window = 60, name = "search-suggest")
     public CommonResult<List<String>> suggest(@RequestParam String prefix,
-                                                @RequestParam(required = false) Integer schoolId) {
+                                                jakarta.servlet.http.HttpServletRequest request) {
+        // SEC-RISK-005: schoolId 从 JWT 获取
+        Object jwtSchoolId = request.getAttribute("schoolId");
+        Integer schoolId = RequestAttributes.schoolIdInt(jwtSchoolId);
         return CommonResult.ok(searchService.suggest(prefix, schoolId));
     }
 
     @Operation(summary = "热门搜索词")
     @GetMapping("/hot-keywords")
-    public CommonResult<List<String>> hotKeywords(@RequestParam(required = false) Integer schoolId) {
+    @RateLimit(key = "ip", limit = 30, window = 60, name = "search-hot-keywords")
+    public CommonResult<List<String>> hotKeywords(jakarta.servlet.http.HttpServletRequest request) {
+        // SEC-RISK-005: schoolId 从 JWT 获取
+        Object jwtSchoolId = request.getAttribute("schoolId");
+        Integer schoolId = RequestAttributes.schoolIdInt(jwtSchoolId);
         return CommonResult.ok(searchService.hotKeywords(schoolId));
+    }
+
+    @Operation(summary = "用户搜索(按昵称模糊，脱敏返回)")
+    @GetMapping("/user")
+    @RateLimit(key = "ip", limit = 30, window = 60, name = "search-user")
+    public CommonResult<?> searchUser(
+            @RequestParam String keyword,
+            jakarta.servlet.http.HttpServletRequest request) {
+        // P1-3: 搜索页用户Tab — 仅返回昵称/头像/等级等公开字段
+        return CommonResult.ok(searchService.searchUser(keyword));
     }
 }

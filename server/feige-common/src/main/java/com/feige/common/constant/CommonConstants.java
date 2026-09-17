@@ -12,8 +12,6 @@ public final class CommonConstants {
     public static final String TOKEN_BLACKLIST_KEY = REDIS_PREFIX + "token:blacklist:";
     public static final String REFRESH_TOKEN_KEY = REDIS_PREFIX + "token:refresh:";
     public static final String RATE_LIMIT_KEY = REDIS_PREFIX + "rate:limit:";
-    public static final String CONTENT_HOT_KEY = REDIS_PREFIX + "content:hot:";
-    public static final String USER_ONLINE_KEY = REDIS_PREFIX + "user:online:";
     public static final String VERIFY_CODE_KEY = REDIS_PREFIX + "verify:code:";
 
     // Token 有效期
@@ -23,8 +21,6 @@ public final class CommonConstants {
     // 频率限制
     public static final int POST_RATE_LIMIT = 3;          // 5分钟内最多发帖3条
     public static final int POST_RATE_WINDOW = 5 * 60;    // 5分钟窗口
-    public static final int COMMENT_RATE_LIMIT = 5;        // 1分钟内最多评论5条
-    public static final int COMMENT_RATE_WINDOW = 60;     // 60秒窗口
     public static final int LIKE_RATE_LIMIT = 20;          // 1分钟内最多点赞20次
 
     // 分页默认值
@@ -34,11 +30,8 @@ public final class CommonConstants {
 
     // 文件上传限制
     public static final long MAX_IMAGE_SIZE = 5 * 1024 * 1024;      // 5MB
-    public static final long MAX_VIDEO_SIZE = 100 * 1024 * 1024;   // 100MB
-    public static final int MAX_IMAGE_COUNT = 9;                     // 单帖最多9张图
 
     // 帖子限制
     public static final int MAX_TITLE_LENGTH = 100;
     public static final int MAX_CONTENT_LENGTH = 10000;
-    public static final int MAX_COMMENT_LENGTH = 500;
 }

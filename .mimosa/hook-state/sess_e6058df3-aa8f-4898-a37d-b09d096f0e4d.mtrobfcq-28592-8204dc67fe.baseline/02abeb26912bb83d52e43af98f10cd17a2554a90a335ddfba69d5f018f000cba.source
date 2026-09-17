@@ -1,0 +1,445 @@
+package com.feige.service.domain.social.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.feige.common.exception.BusinessException;
+import com.feige.common.result.ErrorCode;
+import com.feige.service.domain.social.entity.Party;
+import com.feige.service.domain.social.entity.PartyJoin;
+import com.feige.service.domain.social.entity.PartyKind;
+import com.feige.service.domain.social.mapper.PartyJoinMapper;
+import com.feige.service.domain.social.mapper.PartyKindMapper;
+import com.feige.service.domain.social.mapper.PartyMapper;
+import com.feige.service.domain.social.service.PartyService;
+import com.feige.service.domain.user.entity.User;
+import com.feige.service.domain.user.service.UserService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.util.StringUtils;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+/**
+ * 组局服务实现
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class PartyServiceImpl extends ServiceImpl<PartyMapper, Party> implements PartyService {
+
+    private final StringRedisTemplate redisTemplate;
+    private final PartyKindMapper partyKindMapper;
+    private final PartyJoinMapper partyJoinMapper;
+    // BUG-P2-25: 注入UserService用于校验用户性别
+    private final UserService userService;
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void createParty(Party party) {
+        if (!StringUtils.hasText(party.getTitle())) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "活动标题不能为空");
+        }
+        // 修复 Bug-C5: 统一由Service管理状态，Controller不再设置status
+        party.setNumJoin(0);
+        party.setStatus(1); // 1=正常
+        party.setCreateTime(LocalDateTime.now());
+        party.setUpdateTime(LocalDateTime.now());
+        save(party);
+        log.info("组局创建成功: id={}, title={}", party.getId(), party.getTitle());
+    }
+
+    @Override
+    public void pageParties(Page<Party> page, Integer schoolId) {
+        LambdaQueryWrapper<Party> wrapper = new LambdaQueryWrapper<>();
+        if (schoolId != null && schoolId > 0) {
+            wrapper.eq(Party::getSchoolId, schoolId);
+        }
+        wrapper.eq(Party::getStatus, 1)
+               .orderByDesc(Party::getCreateTime);
+        this.page(page, wrapper);
+    }
+
+    @Override
+    public Party getPartyDetail(String id) {
+        // SVC-023修复: 实现getPartyDetail方法，不再为空
+        Party party = this.getById(id);
+        if (party == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "组局不存在");
+        }
+        return party;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void joinParty(String partyId, String userId) {
+        // 修复 Bug-H4: 加入前检查 Party 存在性、状态、容量
+        Party party = getById(partyId);
+        if (party == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "组局不存在");
+        }
+        if (party.getStatus() == null || party.getStatus() != 1) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该组局已关闭或已结束");
+        }
+        int maxNum = party.getNum() != null ? party.getNum() : 0;
+        int currentJoin = party.getNumJoin() != null ? party.getNumJoin() : 0;
+        if (maxNum > 0 && currentJoin >= maxNum) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该组局人数已满");
+        }
+
+        // BUG-P2-25修复: 校验性别限制 — party.sexId: 0=不限, 1=仅限男, 2=仅限女
+        // SVC-PARTY-01确认: getPublicUserInfo(userId) 按 userId 参数查询对应用户的性别，非 JWT 用户
+        if (party.getSexId() != null && party.getSexId() != 0) {
+            User joinUser = userService.getPublicUserInfo(userId);
+            if (joinUser != null) {
+                int userSex = joinUser.getSex();
+                // sexId=1(仅限男)时userSex必须为1(男), sexId=2(仅限女)时userSex必须为2(女)
+                if (party.getSexId() == 1 && userSex != 1) {
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该活动仅限男生参加");
+                }
+                if (party.getSexId() == 2 && userSex != 2) {
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该活动仅限女生参加");
+                }
+            }
+        }
+
+        // 写入DB参与记录 — DB唯一约束(party_id, user_id)防止并发重复加入
+        LambdaQueryWrapper<PartyJoin> checkWrapper = new LambdaQueryWrapper<>();
+        checkWrapper.eq(PartyJoin::getPartyId, partyId)
+                     .eq(PartyJoin::getUserId, userId);
+        PartyJoin existing = partyJoinMapper.selectOne(checkWrapper);
+        if (existing != null) {
+            if (existing.getState() != null && existing.getState() == 0) {
+                // 之前被踢出，重新加入 — CAS更新防止并发状态覆盖
+                int affected = partyJoinMapper.update(null,
+                        new LambdaUpdateWrapper<PartyJoin>()
+                                .eq(PartyJoin::getId, existing.getId())
+                                .eq(PartyJoin::getState, 0)
+                                .set(PartyJoin::getState, 1)
+                                .set(PartyJoin::getJoinTime, LocalDateTime.now()));
+                if (affected == 0) {
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR, "加入失败，请刷新后重试");
+                }
+            } else {
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已加入该活动");
+            }
+        } else {
+            PartyJoin join = new PartyJoin();
+            join.setPartyId(partyId);
+            join.setUserId(userId);
+            join.setState(1);
+            join.setJoinTime(LocalDateTime.now());
+            try {
+                partyJoinMapper.insert(join);
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                // 并发插入，唯一约束兜底
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "已加入该活动");
+            }
+        }
+
+        // BUG修复: 使用原子CAS更新人数，配合 ge 条件防止超额加入
+        if (maxNum > 0) {
+            int affected = baseMapper.update(null,
+                    new LambdaUpdateWrapper<Party>()
+                            .eq(Party::getId, partyId)
+                            .lt(Party::getNumJoin, maxNum)
+                            .setSql("num_join = num_join + 1")
+                            .set(Party::getUpdateTime, LocalDateTime.now()));
+            if (affected == 0) {
+                // 并发导致名额已满，回滚
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该组局人数已满");
+            }
+        } else {
+            // 无人数限制，直接原子+1
+            baseMapper.update(null,
+                    new LambdaUpdateWrapper<Party>()
+                            .eq(Party::getId, partyId)
+                            .setSql("num_join = num_join + 1")
+                            .set(Party::getUpdateTime, LocalDateTime.now()));
+        }
+
+        // ARCH-007修复: Redis操作移到事务提交后执行，避免事务回滚后Redis不一致
+        String joinKey = "feige:party:join:" + partyId;
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                redisTemplate.opsForSet().add(joinKey, userId);
+            }
+        });
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void leaveParty(String partyId, String userId) {
+        // Bug #96: leaveParty校验组局状态是否"进行中"
+        Party party = getById(partyId);
+        if (party == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "组局不存在");
+        }
+        if (party.getStatus() == null || party.getStatus() == 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该组局已关闭，无法退出");
+        }
+        if (party.getStatus() == 2) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "该组局已结束，无法退出");
+        }
+        // SVC-PARTY-02修复: 改为逻辑删除（state=0），保留记录便于审计和回溯
+        LambdaQueryWrapper<PartyJoin> queryWrapper = new LambdaQueryWrapper<>();
+        queryWrapper.eq(PartyJoin::getPartyId, partyId)
+                    .eq(PartyJoin::getUserId, userId);
+        // 先查询是否存在记录
+        PartyJoin existing = partyJoinMapper.selectOne(queryWrapper);
+        int deleted = existing != null ? 1 : 0;
+        if (existing != null) {
+            partyJoinMapper.update(null,
+                new LambdaUpdateWrapper<PartyJoin>()
+                    .eq(PartyJoin::getPartyId, partyId)
+                    .eq(PartyJoin::getUserId, userId)
+                    .set(PartyJoin::getState, 0));
+        }
+
+        // Bug#97修复: 只有实际删除了记录才递减num_join，防止未加入的用户调用导致计数错误
+        if (deleted > 0) {
+            Party partyEntity = getById(partyId);
+            if (partyEntity != null) {
+                // 修复Bug#52: 使用原子CAS更新numJoin，防止并发覆盖
+                baseMapper.update(null,
+                        new LambdaUpdateWrapper<Party>()
+                                .eq(Party::getId, partyId)
+                                .setSql("num_join = GREATEST(0, num_join - 1)")
+                                .set(Party::getUpdateTime, LocalDateTime.now()));
+            }
+            // ARCH-007修复: Redis操作移到事务提交后执行
+            String joinKey = "feige:party:join:" + partyId;
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    redisTemplate.opsForSet().remove(joinKey, userId);
+                }
+            });
+        }
+    }
+
+    @Override
+    public List<PartyKind> getKindList(Integer schoolId) {
+        LambdaQueryWrapper<PartyKind> wrapper = new LambdaQueryWrapper<>();
+        // SVC-040修复: 使用schoolId过滤分类列表
+        if (schoolId != null && schoolId > 0) {
+            wrapper.eq(PartyKind::getSchoolId, schoolId).or().isNull(PartyKind::getSchoolId);
+        }
+        wrapper.orderByAsc(PartyKind::getSortOrder);
+        return partyKindMapper.selectList(wrapper);
+    }
+
+    @Override
+    public List<PartyJoin> getJoinList(String partyId) {
+        LambdaQueryWrapper<PartyJoin> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(PartyJoin::getPartyId, partyId)
+               .orderByDesc(PartyJoin::getJoinTime);
+        return partyJoinMapper.selectList(wrapper);
+    }
+
+    @Override
+    public void checkCanViewApplicants(String partyId, String currentUserId) {
+        // SEC-PARTY-CTL-02修复: 仅活动创建者可查看参加人员列表
+        Party party = getById(partyId);
+        if (party == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "活动不存在");
+        }
+        if (currentUserId == null || !currentUserId.equals(party.getUserId())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "仅活动创建者可查看参加人员列表");
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateJoinState(String partyId, String userId, int state, String operatorId) {
+        // 修复 Bug-C5/H2/H3: 验证操作者是组局创建者
+        Party party = getById(partyId);
+        if (party == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "组局不存在");
+        }
+        if (!java.util.Objects.equals(party.getUserId(), operatorId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无权管理此组局的参与人员");
+        }
+
+        LambdaUpdateWrapper<PartyJoin> wrapper = new LambdaUpdateWrapper<>();
+        wrapper.eq(PartyJoin::getPartyId, partyId)
+               .eq(PartyJoin::getUserId, userId)
+               .set(PartyJoin::getState, state);
+        int rows = partyJoinMapper.update(null, wrapper);
+        if (rows == 0) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "参加记录不存在");
+        }
+
+        // 如果是踢出(state=0)，同时从Redis移除
+        if (state == 0) {
+            // ARCH-007修复: Redis操作移到事务提交后执行
+            String joinKey = "feige:party:join:" + partyId;
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    redisTemplate.opsForSet().remove(joinKey, userId);
+                }
+            });
+
+            // 修复Bug#53: 使用原子CAS更新numJoin，防止并发覆盖
+            baseMapper.update(null,
+                    new LambdaUpdateWrapper<Party>()
+                            .eq(Party::getId, partyId)
+                            .setSql("num_join = GREATEST(0, num_join - 1)")
+                            .set(Party::getUpdateTime, LocalDateTime.now()));
+        }
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updatePartyStatus(String partyId, int status, String operatorId) {
+        Party party = getById(partyId);
+        if (party == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "组局不存在");
+        }
+        // 修复 Bug-C5/H5: 验证操作者是组局创建者
+        if (!java.util.Objects.equals(party.getUserId(), operatorId)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "无权修改此组局状态");
+        }
+        // 验证状态合法性
+        // 历史问题修复: 支持 status=2(已结束)，与 autoEndExpiredParties 一致
+        if (status != 0 && status != 1 && status != 2) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "无效的组局状态");
+        }
+        // 修复Bug#54: 使用CAS原子UPDATE防止并发状态覆盖
+        int affected = baseMapper.update(null,
+                new LambdaUpdateWrapper<Party>()
+                        .eq(Party::getId, partyId)
+                        .eq(Party::getStatus, party.getStatus())
+                        .set(Party::getStatus, status)
+                        .set(Party::getUpdateTime, LocalDateTime.now()));
+        if (affected == 0) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "组局状态已变更，请刷新后重试");
+        }
+    }
+
+    @Override
+    public Page<Party> myJoins(String userId, int page, int pageSize) {
+        // SVC-024修复: 先分页查PartyJoin再批量查Party，避免N+1查询
+        Page<PartyJoin> joinPage = new Page<>(page, pageSize);
+        LambdaQueryWrapper<PartyJoin> joinWrapper = new LambdaQueryWrapper<>();
+        joinWrapper.eq(PartyJoin::getUserId, userId)
+                   .ne(PartyJoin::getState, 0)
+                   .orderByDesc(PartyJoin::getJoinTime);
+        partyJoinMapper.selectPage(joinPage, joinWrapper);
+        
+        if (joinPage.getRecords().isEmpty()) {
+            return new Page<>(page, pageSize, 0);
+        }
+        List<String> partyIds = joinPage.getRecords().stream()
+                .map(PartyJoin::getPartyId)
+                .collect(Collectors.toList());
+        
+        // 批量查询Party信息
+        List<Party> parties = baseMapper.selectByIds(partyIds);
+        java.util.Map<String, Party> partyMap = parties.stream()
+                .collect(Collectors.toMap(p -> String.valueOf(p.getId()), p -> p, (a, b) -> a));
+        
+        // 保持与PartyJoin相同的顺序
+        List<Party> orderedParties = joinPage.getRecords().stream()
+                .map(j -> partyMap.get(j.getPartyId()))
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toList());
+        
+        Page<Party> result = new Page<>(page, pageSize, joinPage.getTotal());
+        result.setRecords(orderedParties);
+        return result;
+    }
+
+    @Override
+    public Page<Party> myPosts(String userId, int page, int pageSize) {
+        Page<Party> result = new Page<>(page, pageSize);
+        LambdaQueryWrapper<Party> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(Party::getUserId, userId)
+               .orderByDesc(Party::getCreateTime);
+        return this.page(result, wrapper);
+    }
+
+    @Override
+    public Page<Party> search(String keyword, Integer kindId, Integer schoolId, int page, int pageSize) {
+        Page<Party> result = new Page<>(page, pageSize);
+        LambdaQueryWrapper<Party> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(Party::getStatus, 1);
+        if (StringUtils.hasText(keyword)) {
+            wrapper.and(w -> w.like(Party::getTitle, keyword)
+                              .or()
+                              .like(Party::getDetail, keyword));
+        }
+        if (kindId != null && kindId > 0) {
+            wrapper.eq(Party::getKindId, kindId);
+        }
+        if (schoolId != null && schoolId > 0) {
+            wrapper.eq(Party::getSchoolId, schoolId);
+        }
+        wrapper.orderByDesc(Party::getCreateTime);
+        return this.page(result, wrapper);
+    }
+
+    @Override
+    public int totalPeople(Integer schoolId) {
+        // P10修复: 使用SQL SUM聚合替代全表加载求和
+        QueryWrapper<Party> wrapper = new QueryWrapper<>();
+        wrapper.select("COALESCE(SUM(num_join), 0) AS total")
+               .eq("status", 1);
+        if (schoolId != null && schoolId > 0) {
+            wrapper.eq("school_id", schoolId);
+        }
+        List<Map<String, Object>> result = baseMapper.selectMaps(wrapper);
+        if (result != null && !result.isEmpty() && result.get(0).get("total") != null) {
+            return ((Number) result.get(0).get("total")).intValue();
+        }
+        return 0;
+    }
+
+    /**
+     * BUG-P2-8修复: 组局自动结束
+     * 定时任务每10分钟执行，将已到期活动状态从1(进行中)改为2(已结束)
+     * 判断依据: Party.time < 当前时间 且 status=1
+     */
+    @org.springframework.scheduling.annotation.Scheduled(fixedDelay = 600000) // 10分钟
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void autoEndExpiredParties() {
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        // 查询已到期但状态仍为1(进行中)的组局
+        List<Party> expiredParties = list(new LambdaQueryWrapper<Party>()
+                .eq(Party::getStatus, 1)
+                .lt(Party::getTime, now)
+                .isNotNull(Party::getTime));
+        if (expiredParties.isEmpty()) {
+            return;
+        }
+        int endedCount = 0;
+        // SVC-PARTY-03修复: 改为批量 UPDATE，避免逐条 CAS 更新
+        if (!expiredParties.isEmpty()) {
+            List<Integer> expiredIds = expiredParties.stream().map(Party::getId).toList();
+            int affected = baseMapper.update(null,
+                    new LambdaUpdateWrapper<Party>()
+                            .in(Party::getId, expiredIds)
+                            .eq(Party::getStatus, 1)
+                            .set(Party::getStatus, 2)
+                            .set(Party::getUpdateTime, LocalDateTime.now()));
+            endedCount = affected;
+            if (affected > 0) {
+                log.info("组局自动结束任务完成: 批量结束 {} 个活动", affected);
+            }
+        }
+    }
+}

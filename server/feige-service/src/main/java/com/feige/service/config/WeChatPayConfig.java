@@ -40,6 +40,13 @@ public class WeChatPayConfig {
     }
 
     /**
+     * 获取 API V3 密钥（优先从动态配置获取）
+     */
+    public String getApiV3Key() {
+        return dynamicPayConfigManager.getApiV3Key();
+    }
+
+    /**
      * 获取 JsapiService（优先从动态配置获取）
      */
     public JsapiService getJsapiService() {
@@ -65,10 +72,29 @@ public class WeChatPayConfig {
     }
 
     /**
+     * 获取分账服务（优先从动态配置获取）— P2: 二手闲置结算模式（微信分账）
+     */
+    public com.wechat.pay.java.service.profitsharing.ProfitsharingService getProfitsharingService() {
+        Config config = dynamicPayConfigManager.getSdkConfig();
+        if (config == null) {
+            return null;
+        }
+        return new com.wechat.pay.java.service.profitsharing.ProfitsharingService.Builder().config(config).build();
+    }
+
+    /**
      * 获取 SDK Config
      */
     public Config getSdkConfig() {
         return dynamicPayConfigManager.getSdkConfig();
+    }
+
+    /**
+     * 获取随行付商户密钥（优先从动态配置获取）
+     * SVC-PAYCFG-02 修复: 使用实例字段而非 System.setProperty
+     */
+    public String getTianqueMerchantKey() {
+        return dynamicPayConfigManager.getTianqueMerchantKey();
     }
 
     /**

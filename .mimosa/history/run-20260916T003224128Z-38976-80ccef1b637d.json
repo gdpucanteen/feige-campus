@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "mimosa-finding-history/v1",
+  "runId": "20260916T003224128Z-38976-80ccef1b637d",
+  "runStatus": "inconclusive",
+  "errors": [
+    "baseline-read:server/feige-web/src/test/java/com/feige/web/migration/V50RatingUniquenessMigrationTest.java: baseline_snapshot_unreadable: file is missing from task baseline"
+  ],
+  "target": ".",
+  "revision": "e37c25f2e9471f4d2ac854988f8a5c1c56785209",
+  "diffHash": "0e4ac96fb6beece5fe05dab7c5b3c9e28238d2d5b17a4cad8bedf12ebdaf9196",
+  "rulesVersion": "unavailable",
+  "recordedAt": "2026-09-16T00:32:24.128Z",
+  "timing": {
+    "startedAt": "2026-09-16T00:32:21.974Z",
+    "completedAt": "2026-09-16T00:32:24.128Z",
+    "durationMs": 2154
+  },
+  "tokens": {
+    "input": 0,
+    "output": 0,
+    "total": 0,
+    "modelCalls": 0,
+    "measurement": "known-zero"
+  },
+  "findings": {
+    "total": 0,
+    "bySeverity": {},
+    "byStatus": {}
+  },
+  "coverage": {
+    "status": "partial",
+    "reasonCounts": {
+      "baseline_snapshot_unreadable": 1,
+      "project_check_failed": 1
+    }
+  },
+  "evidenceBoundary": "static_only",
+  "immutableReport": ".mimosa/reports/task-review-sess_fef451af-4f56-47b3-923f-c470ffda3a97-20260916T003224128Z-38976-80ccef1b637d.json"
+}

@@ -6,7 +6,7 @@
       <text v-if="maintenanceStart && maintenanceEnd" class="maintenance-page__time">
         维护时间：{{ maintenanceStart }} - {{ maintenanceEnd }}
       </text>
-      <text class="maintenance-page__sub-message">给您带来的不便敬请谅解</text>
+      <text class="maintenance-page__sub-message">{{ t('给您带来的不便敬请谅解') }}</text>
     </view>
   </view>
 </template>
@@ -14,7 +14,9 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useLoad } from '@tarojs/taro'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const message = ref('系统维护中，请稍后再试。')
 const maintenanceStart = ref('')
 const maintenanceEnd = ref('')
@@ -33,10 +35,10 @@ useLoad((options) => {
 </script>
 
 <style lang="scss">
-.maintenance-page { min-height: 100vh; background: #f2f2f2; display: flex; align-items: center; justify-content: center; }
+.maintenance-page { min-height: 100vh; background: var(--bg-hover); display: flex; align-items: center; justify-content: center; }
 .maintenance-page__container { display: flex; flex-direction: column; align-items: center; padding: 64rpx; }
 .maintenance-page__icon { font-size: 120rpx; margin-bottom: 32rpx; }
-.maintenance-page__message { font-size: 36rpx; color: #333; text-align: center; margin-bottom: 16rpx; }
-.maintenance-page__time { font-size: 28rpx; color: #666; text-align: center; margin-bottom: 16rpx; }
-.maintenance-page__sub-message { font-size: 26rpx; color: #999; text-align: center; }
+.maintenance-page__message { font-size: 36rpx; color: var(--text-primary); text-align: center; margin-bottom: 16rpx; }
+.maintenance-page__time { font-size: 28rpx; color: var(--text-secondary); text-align: center; margin-bottom: 16rpx; }
+.maintenance-page__sub-message { font-size: 26rpx; color: var(--text-tertiary); text-align: center; }
 </style>

@@ -1,0 +1,9 @@
+# 蓝绿部署 — 基础覆盖文件
+# 切换 Nginx 为蓝绿配置，必须与 docker-compose.blue.yml 或 docker-compose.green.yml 一起使用
+# 用法: docker compose -f docker-compose.yml -f docker-compose.blue-green-base.yml -f docker-compose.blue.yml up -d
+
+services:
+  nginx:
+    volumes:
+      - ./docker/nginx/nginx-blue-green.conf:/etc/nginx/nginx.conf:ro
+      - ./docker/nginx/ssl:/etc/nginx/ssl:ro

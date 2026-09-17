@@ -6,7 +6,7 @@
       class="list-item"
     >
       <div class="list-item-header">
-        <span class="list-item-title">项 {{ index + 1 }}</span>
+        <span class="list-item-title">{{ t('项') }} {{ index + 1 }}</span>
         <div class="list-item-actions">
           <el-button
             size="small"
@@ -41,16 +41,18 @@
           <!-- 文本 -->
           <el-input
             v-if="field.type === 'text'"
-            v-model="item[field.key]"
+            :model-value="item[field.key] as string"
             size="small"
+            @update:model-value="(v: string) => item[field.key] = v"
           />
           <!-- 数字 -->
           <el-input-number
             v-else-if="field.type === 'number'"
-            v-model="item[field.key]"
+            :model-value="item[field.key] as number"
             size="small"
             style="width: 100%"
             :controls="false"
+            @update:model-value="(v: number | undefined) => item[field.key] = v ?? 0"
           />
           <!-- 图片 -->
           <div
@@ -58,9 +60,10 @@
             class="list-image"
           >
             <el-input
-              v-model="item[field.key]"
+              :model-value="item[field.key] as string"
               size="small"
-              placeholder="图片URL"
+              :placeholder="t('图片URL')"
+              @update:model-value="(v: string) => item[field.key] = v"
             />
             <el-upload
               :show-file-list="false"
@@ -70,13 +73,11 @@
               <el-button
                 size="small"
                 :icon="Upload"
-              >
-                上传
-              </el-button>
+              >{{ t('上传') }}</el-button>
             </el-upload>
             <el-image
               v-if="item[field.key]"
-              :src="item[field.key]"
+              :src="item[field.key] as string"
               fit="cover"
               style="width: 60px; height: 60px; border-radius: 4px"
             />
@@ -84,12 +85,14 @@
           <!-- 图标选择器 -->
           <IconPicker
             v-else-if="field.type === 'icon-picker'"
-            v-model="item[field.key]"
+            :model-value="item[field.key] as string"
+            @update:model-value="(v: string) => item[field.key] = v"
           />
           <!-- 链接选择器 -->
           <LinkPicker
             v-else-if="field.type === 'link-picker'"
-            v-model="item[field.key]"
+            :model-value="item[field.key] as string"
+            @update:model-value="(v: string) => item[field.key] = v"
           />
           <!-- 颜色 -->
           <div
@@ -97,30 +100,34 @@
             class="list-color"
           >
             <el-color-picker
-              v-model="item[field.key]"
+              :model-value="item[field.key] as string"
               size="small"
+              @update:model-value="(v: string | null) => item[field.key] = v ?? ''"
             />
             <el-input
-              v-model="item[field.key]"
+              :model-value="item[field.key] as string"
               size="small"
               style="width: 100px"
+              @update:model-value="(v: string) => item[field.key] = v"
             />
           </div>
           <!-- 开关 -->
           <el-switch
             v-else-if="field.type === 'switch'"
-            v-model="item[field.key]"
+            :model-value="item[field.key] as boolean"
+            @update:model-value="(v: string | number | boolean) => item[field.key] = v"
           />
           <!-- 下拉 -->
           <el-select
             v-else-if="field.type === 'select'"
-            v-model="item[field.key]"
+            :model-value="item[field.key]"
             size="small"
             style="width: 100%"
+            @update:model-value="(v: string | number | boolean) => item[field.key] = v"
           >
             <el-option
               v-for="opt in field.options"
-              :key="opt.value"
+              :key="String(opt.value)"
               :label="opt.label"
               :value="opt.value"
             />
@@ -135,9 +142,7 @@
       :icon="Plus"
       style="width: 100%; margin-top: 8px"
       @click="add"
-    >
-      添加
-    </el-button>
+    >{{ t('添加') }}</el-button>
   </div>
 </template>
 
@@ -149,7 +154,9 @@ import LinkPicker from './link-picker.vue'
 import { ossApi } from '@/api'
 import type { TableRecord } from '@/api'
 import type { ListItemField } from './registry'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const { modelValue, fields, defaultItem } = defineProps<{
   modelValue: TableRecord[]
   fields: ListItemField[]
@@ -192,8 +199,8 @@ const handleUpload = async (options: { file: File }, item: TableRecord, key: str
   try {
     const url = await ossApi.uploadImage(options.file)
     item[key] = url
-    ElMessage.success('上传成功')
-  } catch { ElMessage.error('上传失败') }
+    ElMessage.success(t('上传成功'))
+  } catch { ElMessage.error(t('上传失败')) }
 }
 </script>
 

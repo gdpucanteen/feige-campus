@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "mimosa-finding-ledger-batch/v1",
+  "batchId": "posttooluse-5e387476b295d6657bedea079950344b",
+  "runId": null,
+  "runStatus": "completed",
+  "coverage": {
+    "status": "complete",
+    "reasons": []
+  },
+  "source": {
+    "component": "zcode-hook",
+    "operationId": "PostToolUse"
+  },
+  "revision": null,
+  "diffHash": null,
+  "rulesVersion": null,
+  "sessionHash": "a06213dadef17ee2692ea73b5e8b85806bbf373822f5a8a212299cc030b4bc28",
+  "reportRef": null,
+  "events": [
+    {
+      "eventId": "hook-cb82cdd6d6519f8441ba506223aaf09a",
+      "findingId": "mimosa-80123a6820e03c66e483e7a1",
+      "type": "static_fix_verified",
+      "at": "2026-09-08T21:18:14.498Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceImplCoverage2Test.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "b41f4fd577cbb2cd1cd4a75fca0d9b0099458b3db860e239d1ac56f1a0658490",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 1,
+      "endLine": 1,
+      "reasonCode": "static_rescan_passed",
+      "reportedToAgent": false,
+      "evidence": {
+        "kind": "static_scan",
+        "boundary": "observed",
+        "producer": "deterministic",
+        "evidenceHash": "b41f4fd577cbb2cd1cd4a75fca0d9b0099458b3db860e239d1ac56f1a0658490"
+      },
+      "sequence": 0
+    }
+  ],
+  "observedFindingIds": [],
+  "verifiedFiles": [],
+  "recordedAt": "2026-09-08T21:18:14.737Z"
+}

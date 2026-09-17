@@ -1,0 +1,10 @@
+{
+  "course": {
+    "import": "导入课表",
+    "remind": "课程提醒",
+    "today": "今日",
+    "week": "本周",
+    "noCourse": "今天没有课程",
+    "nextCourse": "下节课"
+  }
+}

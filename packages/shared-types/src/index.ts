@@ -18,11 +18,22 @@ export interface PageResult<T> {
 }
 
 // ========== 用户相关 ==========
+// PKG-TYPES-01修复: 统一字段命名为 nickName/avatarUrl/gender，旧字段名作为弃用别名保留兼容。
+// 新代码应使用 nickName/avatarUrl/gender，旧字段 nickname/headimgUrl/sex 将在后端 VO 转换层自动映射。
 export interface UserVO {
   id: string
-  nickname: string
+  /** 规范字段名（原 nickname） */
+  nickName: string
+  /** @deprecated 使用 nickName */
+  nickname?: string
+  /** 规范字段名（原 headimgUrl） */
   avatarUrl: string | null
+  /** @deprecated 使用 avatarUrl */
+  headimgUrl?: string
+  /** 规范字段名（原 sex） */
   gender: 0 | 1 | 2
+  /** @deprecated 使用 gender */
+  sex?: number
   city: string | null
   introduction: string | null
   score: number
@@ -32,6 +43,14 @@ export interface UserVO {
   isVip: boolean
   vipExpireAt: string | null
   createdAt: string
+  /** Persisted UI language preference, when the account has one. */
+  locale?: 'zh-CN' | 'en-US' | 'zh-TW' | 'ja-JP' | null
+  homepageView?: number
+  /** V57: 主页隐藏开关（0=公开, 1=隐藏）。注意与 homepageView（访问计数器）语义无关 */
+  noHomepageView?: number
+  /** V57: 禁止被关注开关（0=允许, 1=禁止；关注创建时服务端强制校验） */
+  banFollow?: number
+  stuNum?: string
 }
 
 export enum UserState {
@@ -99,6 +118,22 @@ export enum VisibleRange {
   ALL = 0,
   SCHOOL_ONLY = 1,
   FRIENDS_ONLY = 2,
+}
+
+export interface PlateVO {
+  plateId: string
+  schoolId: number | null
+  cateId: number
+  name: string
+  introduction: string | null
+  portraitUrl: string | null
+  backImgUrl: string | null
+  contentNum: number
+  userNum: number
+  upNum: number
+  downNum: number
+  plateState: number
+  joined?: boolean
 }
 
 // ========== 评论相关 ==========
@@ -180,6 +215,9 @@ export enum ErrandType {
 }
 
 // ========== 二手交易 ==========
+// PKG-TYPES-02设计注释: SecondhandVO 的字段名（title, description, price, images）
+// 与后端 Secondhand 实体字段名（orderTitle, orderContent, orderCost, orderImg）不一致。
+// 前端 VO 面向用户语义，后端实体复用 ErrandOrder 表结构。后续重构应统一命名。
 export interface SecondhandVO {
   id: string
   userId: string

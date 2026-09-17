@@ -7,13 +7,13 @@ export const layoutComponents: ComponentConfig[] = [
     defaultProps: {
       columns: 4, items: [
         { icon: '🎒', text: '跑腿', url: '/package_errand/pages/errand-list/index' },
-        { icon: '🎉', text: '组局', url: '/package_party/pages/party-list/index' },
+        { icon: '🎉', text: '组局', url: '/package_trade/pages/party-list/index' },
         { icon: '🛍️', text: '二手', url: '/package_trade/pages/secondhand/index' },
         { icon: '📝', text: '发帖', url: '/pages/publish/index' },
         { icon: '🏆', text: '评分', url: '/package_rating/pages/rating-list/index' },
         { icon: '🎰', text: '抽奖', url: '/pages/lottery/index' },
         { icon: '💬', text: '消息', url: '/pages/message/index' },
-        { icon: '👤', text: '我的', url: '/pages/user/index' },
+        { icon: '👤', text: '我的', url: '/pages/mine/index' },
       ],
       bgColor: '#ffffff', textColor: '#333', iconSize: 28, textSize: 12,
       marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0,
@@ -79,11 +79,16 @@ export const layoutComponents: ComponentConfig[] = [
     ],
   },
   {
-    type: 'flex', name: '弹性布局', icon: 'Operation', category: 'layout', description: '横向 / 纵向弹性排列',
-    defaultProps: { direction: 'row', justify: 'space-between', align: 'center', gap: 8, children: [{ text: '左', bgColor: '#e8f0ff' }, { text: '中', bgColor: '#fff0e6' }, { text: '右', bgColor: '#e8fff0' }], marginTop: 0, marginBottom: 0, marginLeft: 12, marginRight: 12, paddingTop: 12, paddingBottom: 12, borderRadius: 0, bgColor: 'transparent', borderColor: 'transparent', borderWidth: 0 },
+    type: 'flex', name: '弹性布局', icon: 'Operation', category: 'layout', description: '横向 / 纵向弹性排列，支持嵌套子组件',
+    defaultProps: { direction: 'row', justify: 'space-between', align: 'center', gap: 8, children: [{ text: '左', bgColor: '#e8f0ff', flex: 1 }, { text: '中', bgColor: '#fff0e6', flex: 1 }, { text: '右', bgColor: '#e8fff0', flex: 1 }], marginTop: 0, marginBottom: 0, marginLeft: 12, marginRight: 12, paddingTop: 12, paddingBottom: 12, borderRadius: 0, bgColor: 'transparent', borderColor: 'transparent', borderWidth: 0 },
     propsConfig: [
       { key: 'children', label: '子元素', type: 'list', default: [], group: '内容', itemFields: [
-        { key: 'text', label: '文字', type: 'text' }, { key: 'bgColor', label: '背景色', type: 'color' },
+        { key: 'text', label: '文字', type: 'text' },
+        { key: 'bgColor', label: '背景色', type: 'color' },
+        { key: 'flex', label: '弹性比例(0=固定宽度)', type: 'number', default: 1 },
+        { key: 'width', label: '固定宽度(flex=0时生效)', type: 'number', default: 0 },
+        { key: 'height', label: '高度', type: 'number', default: 0 },
+        { key: 'align', label: '子元素对齐', type: 'select', options: [{ label: '默认', value: '' }, { label: '起始', value: 'flex-start' }, { label: '居中', value: 'center' }, { label: '末尾', value: 'flex-end' }], default: '' },
       ]},
       { key: 'direction', label: '方向', type: 'select', options: [{ label: '横向', value: 'row' }, { label: '纵向', value: 'column' }], default: 'row', group: '样式' },
       { key: 'justify', label: '主轴对齐', type: 'select', options: [{ label: '起始', value: 'flex-start' }, { label: '居中', value: 'center' }, { label: '末尾', value: 'flex-end' }, { label: '两端', value: 'space-between' }, { label: '均分', value: 'space-around' }], default: 'space-between', group: '样式' },

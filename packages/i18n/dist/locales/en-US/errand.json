@@ -1,0 +1,33 @@
+{
+    "errand": {
+        "create": "Post Errand",
+        "accept": "Accept",
+        "complete": "Complete",
+        "cancel": "Cancel",
+        "title": "Errand Title",
+        "description": "Description",
+        "reward": "Reward",
+        "pickupLocation": "Pickup Location",
+        "deliveryLocation": "Delivery Location",
+        "status": {
+            "pending": "Pending",
+            "accepted": "Accepted",
+            "completed": "Completed",
+            "cancelled": "Cancelled"
+        },
+        "noRider": "No rider available, please wait",
+        "dispatching": "Matching a rider for you...",
+        "manage": "Errand Management",
+        "searchOrder": "Search orders",
+        "cost": "Cost",
+        "statePending": "Pending",
+        "stateAccepted": "Accepted",
+        "stateInProgress": "In Progress",
+        "stateCompleted": "Completed",
+        "stateCancelled": "Cancelled",
+        "stateAppealing": "Appealing",
+        "noData": "No errand orders",
+        "completeConfirm": "Complete this order?",
+        "cancelConfirm": "Cancel this order?"
+    }
+}

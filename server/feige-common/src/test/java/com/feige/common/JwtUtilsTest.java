@@ -30,7 +30,9 @@ class JwtUtilsTest {
                 "test-access-secret-key-1234567890",
                 "test-refresh-secret-key-different-0987654321",
                 1800,   // 30分钟
-                604800  // 7天
+                604800, // 7天
+                "feige-campus",  // issuer
+                "feige-api"      // audience
         );
     }
 
@@ -74,10 +76,10 @@ class JwtUtilsTest {
     }
 
     @Test
-    @DisplayName("verify-非法Token返回null而非抛异常")
-    void verify_invalidToken_returnsNull() {
-        DecodedJWT result = jwtUtils.verify("invalid.token.here");
-        assertNull(result);
+    @DisplayName("verify-非法Token抛异常(COMMON-JWT-02修复)")
+    void verify_invalidToken_throwsException() {
+        // COMMON-JWT-02修复: verify() 现在抛异常而非返回null
+        assertThrows(Exception.class, () -> jwtUtils.verify("invalid.token.here"));
     }
 
     @Test
@@ -89,6 +91,22 @@ class JwtUtilsTest {
         // Refresh Token应能通过refresh验证
         String userId = jwtUtils.getUserIdFromRefreshToken(refreshToken);
         assertEquals("user001", userId);
+    }
+
+    @Test
+    @DisplayName("Bug #102: AccessToken subject=access")
+    void accessToken_hasCorrectSubject() {
+        String token = jwtUtils.generateAccessToken("user001", "user", 1L);
+        DecodedJWT jwt = jwtUtils.verify(token);
+        assertEquals("access", jwt.getSubject());
+    }
+
+    @Test
+    @DisplayName("Bug #102: RefreshToken subject=refresh")
+    void refreshToken_hasCorrectSubject() {
+        String token = jwtUtils.generateRefreshToken("user001");
+        DecodedJWT jwt = jwtUtils.verifyRefreshToken(token);
+        assertEquals("refresh", jwt.getSubject());
     }
 
     @Test
@@ -112,8 +130,11 @@ class JwtUtilsTest {
     @Test
     @DisplayName("getUserId-过期Token返回null")
     void getUserId_expiredToken_returnsNull() {
-        // 创建一个立即过期的Token
-        JwtUtils expiredJwt = new JwtUtils("secret", "refresh-secret", 0, 0);
+        // 创建一个立即过期的Token — 密钥长度必须 >= 32 bytes
+        JwtUtils expiredJwt = new JwtUtils(
+                "expired-access-secret-32bytes-min!",
+                "expired-refresh-secret-32bytes-min!",
+                0, 0, "feige-campus", "feige-api");
         String token = expiredJwt.generateAccessToken("user001", "user", 1L);
 
         assertNull(jwtUtils.getUserId(token));
@@ -125,5 +146,45 @@ class JwtUtilsTest {
     void getUserIdFromRefreshToken_invalidToken_returnsNull() {
         assertNull(jwtUtils.getUserIdFromRefreshToken("invalid.refresh.token"));
         assertNull(jwtUtils.getUserIdFromRefreshToken(null));
+    }
+
+    @Test
+    void verifyRefreshToken_nullOrBlank_throwsVerificationException() {
+        assertThrows(Exception.class, () -> jwtUtils.verifyRefreshToken(null));
+        assertThrows(Exception.class, () -> jwtUtils.verifyRefreshToken("   "));
+    }
+
+    @Test
+    void getRoleAndSchoolId_invalidToken_returnNull() {
+        assertNull(jwtUtils.getRole("bad-token"));
+        assertNull(jwtUtils.getSchoolId("bad-token"));
+    }
+
+    @Test
+    void constructor_rejectsMissingOrShortSecrets() {
+        assertThrows(IllegalStateException.class, () -> new JwtUtils(
+                null, "valid-refresh-secret-12345678901234567890", 10, 10,
+                "issuer", "audience"));
+        assertThrows(IllegalStateException.class, () -> new JwtUtils(
+                "   ", "valid-refresh-secret-12345678901234567890", 10, 10,
+                "issuer", "audience"));
+        assertThrows(IllegalStateException.class, () -> new JwtUtils(
+                "short", "valid-refresh-secret-12345678901234567890", 10, 10,
+                "issuer", "audience"));
+        assertThrows(IllegalStateException.class, () -> new JwtUtils(
+                "valid-access-secret-12345678901234567890", "short", 10, 10,
+                "issuer", "audience"));
+    }
+
+    @Test
+    void tokenVerification_rejectsWrongIssuerAndAudience() {
+        JwtUtils other = new JwtUtils(
+                "test-access-secret-key-1234567890",
+                "test-refresh-secret-key-different-0987654321",
+                1800, 604800, "other-issuer", "other-audience");
+        String token = other.generateAccessToken("user001", "user", 1L);
+
+        assertThrows(Exception.class, () -> jwtUtils.verify(token));
+        assertNull(jwtUtils.getUserId(token));
     }
 }

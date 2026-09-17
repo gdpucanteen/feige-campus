@@ -2,8 +2,8 @@ package com.feige.web.controller;
 
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.PageResult;
-import com.feige.service.entity.ScoreRecord;
-import com.feige.service.service.ScoreRecordService;
+import com.feige.service.domain.social.entity.ScoreRecord;
+import com.feige.service.domain.social.service.ScoreRecordService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;

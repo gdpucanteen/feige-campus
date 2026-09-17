@@ -1,0 +1,71 @@
+# ============================================================================
+# 业务告警规则（可观测性审计 C3 最小集：服务down / 5xx率 / 补偿表积压 / 支付回调停滞）
+#
+# 挂载方式（两步，缺一不可）:
+#   1. docker/monitoring/docker-compose.yml 已将 ./rules 目录整体挂载到 /etc/prometheus/rules，
+#      本文件放入该目录即进入容器；
+#   2. 需在 prometheus.yml 的 rule_files 中列出本文件（已添加），
+#      修改后执行 `curl -X POST http://prometheus:9090/-/reload` 或重启 prometheus 生效。
+#
+# 注意:
+#   - FeigeServiceDown 与 rules/alerts.yml 的 service-availability 组重复，本文件为业务告警
+#     最小自包含集；实际部署建议二选一，避免双份告警通知。
+#   - PaymentCompensationBacklog 依赖 feige_payment_compensation_backlog{type} Gauge
+#     （审计 C2-2，挂 PaymentScheduledTasks 每轮扫描更新，当前尚未接入）。指标上线前
+#     序列不存在 → 规则静默不触发（不会误报），上线后自动生效。
+#   - 当前 Prometheus 未配置 Alertmanager（alerting: 段为空），本文件告警仅在
+#     Prometheus UI /api/v1/alerts 可见；通知出口仍依赖 Grafana Unified Alerting（单点）。
+# ============================================================================
+
+groups:
+  - name: business-alerts
+    rules:
+      # 1. 服务 down（与 rules/alerts.yml 同款表达式）
+      - alert: FeigeServiceDown
+        expr: up{job="feige-campus"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: ops
+        annotations:
+          summary: "后端服务不可用"
+          description: "Prometheus 抓取 /actuator/prometheus 失败 ({{ $labels.instance }})，服务可能已宕机。"
+
+      # 2. HTTP 5xx 错误率（Spring Boot http_server_requests 指标）
+      - alert: Http5xxRateHigh
+        expr: >
+          sum(rate(http_server_requests_seconds_count{application="feige-campus", status=~"5.."}[5m]))
+            / clamp_min(sum(rate(http_server_requests_seconds_total{application="feige-campus"}[5m])), 0.001) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          team: backend
+        annotations:
+          summary: "HTTP 5xx 错误率超过 5%"
+          description: "feige-campus 近5分钟 5xx 占比 {{ $value | humanizePercentage }}，持续5分钟。"
+
+      # 3. 支付补偿表积压（依赖 feige_payment_compensation_backlog Gauge，见文件头说明）
+      - alert: PaymentCompensationBacklog
+        expr: feige_payment_compensation_backlog > 0
+        for: 15m
+        labels:
+          severity: warning
+          team: backend
+        annotations:
+          summary: "支付补偿表积压"
+          description: "补偿类型 {{ $labels.type }} 积压 {{ $value }} 条已持续15分钟，请检查补偿重放任务与人工补偿 SOP。"
+
+      # 4. 支付回调停滞：回调入口有流量但支付成功计数归零 → 履约链路卡死
+      #    （验签失败 / 金额不匹配 / CAS 长期未命中等）。无支付流量的时段第二个条件为假，不误报。
+      #    依赖本次新增的 feige_payment_callback_total{result}（PaymentServiceImpl 打点）。
+      - alert: PaymentCallbackStalled
+        expr: >
+          sum(rate(feige_payment_callback_total{result="success"}[10m])) == 0
+            and sum(increase(http_server_requests_seconds_count{uri="/v1/payment/paySuccess"}[10m])) > 0
+        for: 10m
+        labels:
+          severity: critical
+          team: backend
+        annotations:
+          summary: "支付回调成功计数停滞"
+          description: "近10分钟 /v1/payment/paySuccess 有请求但无支付成功回调入账，请排查验签日志与补偿表。"

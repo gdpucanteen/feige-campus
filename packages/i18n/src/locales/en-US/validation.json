@@ -1,0 +1,10 @@
+{
+  "validation": {
+    "required": "{field} is required",
+    "tooLong": "{field} must not exceed {max} characters",
+    "tooShort": "{field} must be at least {min} characters",
+    "invalid": "Invalid {field} format",
+    "phoneInvalid": "Invalid phone number format",
+    "emailInvalid": "Invalid email format"
+  }
+}

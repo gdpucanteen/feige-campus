@@ -1,0 +1,10 @@
+{
+  "course": {
+    "import": "Import Schedule",
+    "remind": "Course Reminder",
+    "today": "Today",
+    "week": "This Week",
+    "noCourse": "No courses today",
+    "nextCourse": "Next Course"
+  }
+}

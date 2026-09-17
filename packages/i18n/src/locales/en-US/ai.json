@@ -1,0 +1,9 @@
+{
+  "ai": {
+    "chat": "AI Chat",
+    "search": "AI Search",
+    "examine": "AI Quiz",
+    "tokenInsufficient": "Insufficient AI tokens",
+    "serviceUnavailable": "AI service unavailable"
+  }
+}

@@ -1,0 +1,148 @@
+{
+  "schemaVersion": "mimosa-finding-ledger-batch/v1",
+  "batchId": "stop-20260916T214248436Z-38572-24af34bd3cb6",
+  "runId": "20260916T214248436Z-38572-24af34bd3cb6",
+  "runStatus": "inconclusive",
+  "coverage": {
+    "status": "partial",
+    "reasons": [
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "apps/admin/src/utils/chart-theme.ts",
+        "detail": "file is missing from task baseline",
+        "affectsCompletion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "apps/admin/src/router/routes-smoke.spec.ts",
+        "detail": "file is missing from task baseline",
+        "affectsCompletion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "apps/admin/src/utils/chart-theme.ts",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affectsCompletion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "apps/admin/src/router/routes-smoke.spec.ts",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affectsCompletion": true
+      }
+    ]
+  },
+  "source": {
+    "component": "zcode-hook",
+    "operationId": "Stop"
+  },
+  "revision": "6280eb1a3d770eb2dbd501e342f0f1bb1c3e5801",
+  "diffHash": "50772ff626499221af4bec76d055a62f029e9056b1913ea2420914d4abe4eb41",
+  "rulesVersion": "unavailable",
+  "sessionHash": "340b5ec188945f4f6d985b182db87aa8f8273f77bc2d51feacf93dc22ca9fa6c",
+  "reportRef": ".mimosa/reports/task-review-sess_fef451af-4f56-47b3-923f-c470ffda3a97-20260916T214248436Z-38572-24af34bd3cb6.json",
+  "events": [],
+  "observedFindingIds": [],
+  "verifiedFiles": [
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/trade/service/impl/SecondhandServiceImpl.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-common/src/main/java/com/feige/common/enums/SecondhandStatus.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/main/java/com/feige/web/controller/SecondhandController.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/user/entity/UserAddress.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/user/mapper/UserAddressMapper.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/user/service/UserAddressService.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/main/java/com/feige/web/controller/UserAddressController.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "apps/mini-program/src/services/api/address.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "apps/mini-program/src/package_misc/pages/address/index.config.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "apps/mini-program/src/app.config.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "apps/mini-program/src/services/api/index.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "apps/mini-program/src/pages/mine/mine-menu.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "apps/mini-program/src/pages/mine/mine-menu.spec.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/test/java/com/feige/service/ServiceGapBatch8Test.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "apps/admin/vite.config.js",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "apps/admin/vite.config.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "apps/admin/src/utils/chart-theme.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "apps/admin/src/test/mount-helper.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "apps/admin/src/router/routes-smoke.spec.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    }
+  ],
+  "recordedAt": "2026-09-16T21:42:48.680Z"
+}

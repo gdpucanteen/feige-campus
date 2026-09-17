@@ -1,0 +1,11 @@
+{
+    "course": {
+        "import": "時間割をインポート",
+        "remind": "授業リマインダー",
+        "today": "今日",
+        "week": "今週",
+        "noCourse": "今日は授業がありません",
+        "nextCourse": "次の授業",
+        "@review": "needs-native-review"
+    }
+}

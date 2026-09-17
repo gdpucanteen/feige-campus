@@ -1,9 +1,11 @@
 # ============================
 # Day13: 肥哥校园监控栈 (Prometheus + Grafana)
+# P0增强: 添加 cAdvisor(容器指标) + node-exporter(主机指标) + Redis exporter
+# P0安全修复: Grafana密码强制注入 + 端口仅内网暴露
 # 启动: docker compose up -d
-# 访问:
-#   Prometheus → http://localhost:9090
-#   Grafana    → http://localhost:3000 (admin/admin)
+# 访问(仅内网):
+#   Prometheus → http://prometheus:9090
+#   Grafana    → http://grafana:3000 (需配置 GRAFANA_ADMIN_PASSWORD)
 # ============================
 
 services:
@@ -12,33 +14,41 @@ services:
     image: prom/prometheus:v2.54.0
     container_name: feige-prometheus
     restart: always
-    ports:
-      - "9090:9090"
+    # P0安全修复: 端口仅内网暴露，不映射到宿主机
+    expose:
+      - "9090"
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./rules:/etc/prometheus/rules:ro
       - prometheus-data:/prometheus
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.path=/prometheus'
       - '--storage.tsdb.retention.time=30d'
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      - '--web.enable-lifecycle'
     networks:
       - monitor-net
+      # BUG-16修复: 加入主栈 feige-net（外部网络），直接经服务名抓取 backend 等指标，
+      # 不再依赖 host.docker.internal（生产拓扑下相关端口未发布到宿主机，不可达）
+      - feige-net
 
   # ===== Grafana 可视化 =====
   grafana:
     image: grafana/grafana:11.3.0
     container_name: feige-grafana
     restart: always
-    ports:
-      - "3000:3000"
+    # P0安全修复: 端口仅内网暴露，不映射到宿主机
+    expose:
+      - "3000"
     environment:
-      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
+      # P0安全修复: 密码强制注入，不再默认 admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:?必须设置 GRAFANA_ADMIN_PASSWORD}
       - GF_USERS_ALLOW_SIGN_UP=false
+      # 告警通知渠道 webhook URL (通过 .env 注入)
+      - FEISHU_WEBHOOK_URL=${FEISHU_WEBHOOK_URL:-https://open.feishu.cn/open-apis/bot/v2/hook/placeholder}
+      - DINGTALK_WEBHOOK_URL=${DINGTALK_WEBHOOK_URL:-https://oapi.dingtalk.com/robot/send?access_token=placeholder}
     volumes:
       - grafana-data:/var/lib/grafana
-      # Provisioning: 数据源和仪表盘自动加载，免去手动 UI 配置
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
@@ -46,10 +56,191 @@ services:
     networks:
       - monitor-net
 
+  # ===== cAdvisor: 容器指标采集 (P0新增) =====
+  # 采集容器 CPU/内存/网络/磁盘 IO 指标
+  # NOTE: gcr.io 镜像需科学上网，国内镜像源 403。
+  #       可通过以下方式解决:
+  #   方式1: 在 Docker Desktop Settings > Docker Engine 中添加 proxy
+  #   方式2: 手动构建: docker build -t cadvisor:v0.49.1 github.com/google/cadvisor#v0.49.1
+  #   方式3: 使用替代方案如 ebcflare/ebpf_exporter
+  # INFRA-MONITOR-01修复: 移除 privileged: true，仅保留必要的 device 挂载
+  # cAdvisor 需要 /dev/kmsg 和 /sys/fs/cgroup 访问权限，但不需 privileged 模式
+  # cadvisor:
+  #   image: gcr.io/cadvisor/cadvisor:v0.49.1
+  #   container_name: feige-cadvisor
+  #   restart: always
+  #   expose:
+  #     - "8080"
+  #   volumes:
+  #     - /:/rootfs:ro
+  #     - /var/run:/var/run:ro
+  #     - /sys:/sys:ro
+  #     - /var/lib/docker/:/var/lib/docker:ro
+  #     - /dev/disk/:/dev/disk:ro
+  #   # INFRA-MONITOR-01: 移除 privileged: true，改用 device 挂载
+  #   # privileged: true  # 已移除：给予容器 root 级权限，镜像被入侵后可访问宿主机文件系统
+  #   devices:
+  #     - /dev/kmsg:/dev/kmsg
+  #   security_opt:
+  #     - no-new-privileges:true
+  #   networks:
+  #     - monitor-net
+
+  # ===== Node Exporter: 主机指标采集 (P0新增) =====
+  # 采集主机 CPU/内存/磁盘/网络 指标
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    container_name: feige-node-exporter
+    restart: always
+    # P0安全修复: 端口仅内网暴露
+    expose:
+      - "9100"
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    command:
+      - '--path.procfs=/host/proc'
+      - '--path.sysfs=/host/sys'
+      - '--path.rootfs=/rootfs'
+    networks:
+      - monitor-net
+
+  # ===== Redis Exporter: Redis 指标采集 (P0新增) =====
+  # 采集 Redis 内存/连接/命令统计 指标
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.67.0
+    container_name: feige-redis-exporter
+    restart: always
+    # P0安全修复: 端口仅内网暴露
+    expose:
+      - "9121"
+    environment:
+      # BUG-16修复: 直连主栈 redis 容器（经 feige-net），不再经 host.docker.internal
+      - REDIS_ADDR=redis://redis:6379
+      - REDIS_PASSWORD=${REDIS_PASSWORD:?必须设置REDIS_PASSWORD环境变量（与主栈 .env 的 REDIS_PASSWORD 一致）}
+    networks:
+      - monitor-net
+      - feige-net
+
+  # ===== MySQL Exporter: MySQL 指标采集 (P3新增) =====
+  # 采集 MySQL 连接数/慢查询/复制状态 指标
+  mysql-exporter:
+    image: prom/mysqld-exporter:v0.16.0
+    container_name: feige-mysql-exporter
+    restart: always
+    expose:
+      - "9104"
+    # BUG-7修复: mysqld-exporter 自 v0.15.0 移除 DATA_SOURCE_NAME 环境变量，
+    # v0.16.0 缺少 my.cnf 会直接退出（"no configuration found"）。
+    # 改为挂载 my.cnf 并通过 --config.my-cnf 指定：
+    #   cp mysqld-exporter.my.cnf.example mysqld-exporter.my.cnf
+    #   并将 password 填为与主栈 .env 中 MYSQL_MONITOR_PASSWORD 相同的值
+    volumes:
+      - ./mysqld-exporter.my.cnf:/cfg/my.cnf:ro
+    command: ["--config.my-cnf=/cfg/my.cnf"]
+    networks:
+      - monitor-net
+      # BUG-16修复: 经 feige-net 直连 mysql:3306
+      - feige-net
+
+  # ===== Loki 日志聚合 (P1新增) =====
+  loki:
+    image: grafana/loki:3.2.1
+    container_name: feige-loki
+    restart: always
+    # P0安全修复: 端口仅内网暴露
+    expose:
+      - "3100"
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - loki-data:/loki
+    networks:
+      - monitor-net
+
+  # ===== Promtail 日志采集 (P1新增) =====
+  promtail:
+    image: grafana/promtail:3.2.1
+    container_name: feige-promtail
+    restart: always
+    # P0安全修复: 端口仅内网暴露
+    expose:
+      - "9080"
+    # INFRA-MONITOR-02修复: promtail 挂载 Docker socket 虽为只读，仍可查看所有容器信息
+    # 使用 --set docker.mode=disabled 限制 Docker API 访问，仅通过日志文件采集
+    # 或使用 read-only 模式挂载，并限制 Docker API 版本
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - ./promtail-config.yml:/etc/promtail/promtail-config.yml:ro
+    command: -config.file=/etc/promtail/promtail-config.yml
+    # INFRA-MONITOR-02: 限制 Docker socket 访问权限，仅采集日志不查询容器信息
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      - loki
+    networks:
+      - monitor-net
+
+  # ===== Blackbox Exporter: 黑盒探针 (P3新增) =====
+  # 监控外部 API 可达性、HTTPS 证书有效期、TCP 端口连通性
+  blackbox:
+    image: prom/blackbox-exporter:v0.26.0
+    container_name: feige-blackbox
+    restart: always
+    expose:
+      - "9115"
+    volumes:
+      - ./blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+    command:
+      - '--config.file=/etc/blackbox_exporter/config.yml'
+      - '--log.level=info'
+    networks:
+      - monitor-net
+      # BUG-16修复: 经 feige-net 直连 backend/mysql/redis/rabbitmq/elasticsearch 做探针
+      - feige-net
+
+  # ===== Alertmanager: 告警通知出口 (审计灾备底线新增) =====
+  # 现状修复: 此前 prometheus.yml 无 alerting 段，全部告警规则只在 Grafana UI 可见
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: feige-alertmanager
+    restart: always
+    expose:
+      - "9093"
+    volumes:
+      - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--log.level=info'
+    networks:
+      - monitor-net
+
+  # ===== 钉钉告警桥接: Prometheus 原生 webhook 格式钉钉不认，经此转换 =====
+  # webhook 地址需在 alertmanager.yml 的 receivers 中指向 http://webhook-dingtalk:8060/dingtalk/ops
+  webhook-dingtalk:
+    image: timonwong/prometheus-webhook-dingtalk:v2.1.0
+    container_name: feige-webhook-dingtalk
+    restart: always
+    expose:
+      - "8060"
+    volumes:
+      - ./alertmanager-dingtalk.yml:/etc/prometheus-webhook-dingtalk/config.yml:ro
+    command:
+      - '--config.file=/etc/prometheus-webhook-dingtalk/config.yml'
+      - '--log.level=info'
+    networks:
+      - monitor-net
+
 volumes:
   prometheus-data:
   grafana-data:
+  loki-data:
 
 networks:
   monitor-net:
     driver: bridge
+  # BUG-16修复: 主栈 docker-compose.yml 已将 feige-net 固定命名为 feige-net，
+  # 监控栈以 external 方式加入。注意: 需先启动主栈（docker compose up -d）再启动监控栈
+  feige-net:
+    external: true

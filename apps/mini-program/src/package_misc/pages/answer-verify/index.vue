@@ -1,16 +1,16 @@
 <template>
   <view class="answer-verify-page">
-    <CustomNavBar title="答题认证" show-back />
+    <CustomNavBar :title="t('答题认证')" show-back />
 
     <view v-if="!showResult" class="answer-verify-page__content">
-      <view class="answer-verify-page__tip">请回答以下问题，答对3题即可通过认证</view>
+      <view class="answer-verify-page__tip">{{ t('请回答以下问题，答对3题即可通过认证') }}</view>
 
       <view v-for="(q, qi) in questions" :key="qi" class="answer-verify-page__question">
         <view class="answer-verify-page__question-title">
           <text class="answer-verify-page__question-num">{{ qi + 1 }}.</text>
           <text class="answer-verify-page__question-text">{{ q.title }}</text>
         </view>
-        <radio-group @change="(e: any) => onAnswerChange(qi, e)">
+        <radio-group @change="answerHandler(qi)">
           <label v-for="(opt, oi) in q.options" :key="oi" class="answer-verify-page__option">
             <radio :value="opt.key" style="transform:scale(0.7)" color="#4f46e5" />
             <text class="answer-verify-page__option-text">{{ opt.content }}</text>
@@ -18,14 +18,14 @@
         </radio-group>
       </view>
 
-      <button class="answer-verify-page__submit" @tap="handleSubmit" :loading="submitting">提 交</button>
+      <button class="answer-verify-page__submit" :loading="submitting" @tap="handleSubmit">{{ t('提 交') }}</button>
     </view>
 
     <!-- 结果弹窗 -->
     <view v-if="showResult" class="answer-verify-page__result">
       <view class="answer-verify-page__result-card">
         <view class="answer-verify-page__result-header" :class="{ success: correctNum >= 3, fail: correctNum < 3 }">
-          <text class="answer-verify-page__result-title">{{ correctNum >= 3 ? '认证成功' : '认证失败' }}</text>
+          <text class="answer-verify-page__result-title">{{ correctNum >= 3 ? t('认证成功') : t('认证失败') }}</text>
         </view>
         <view class="answer-verify-page__result-body">
           <text v-if="correctNum >= 3" class="answer-verify-page__result-text">
@@ -36,14 +36,14 @@
           </text>
 
           <view v-if="correctNum < 3 && usedCount < 3" class="answer-verify-page__result-actions">
-            <button class="answer-verify-page__result-btn retry" @tap="retry">再次答题</button>
+            <button class="answer-verify-page__result-btn retry" @tap="retry">{{ t('再次答题') }}</button>
           </view>
           <view v-if="correctNum < 3 && usedCount >= 3" class="answer-verify-page__result-actions">
-            <text class="answer-verify-page__result-warn">答题机会已用完，请尝试人工认证</text>
-            <button class="answer-verify-page__result-btn manual" @tap="goManualVerify">人工认证</button>
+            <text class="answer-verify-page__result-warn">{{ t('答题机会已用完，请尝试人工认证') }}</text>
+            <button class="answer-verify-page__result-btn manual" @tap="goManualVerify">{{ t('人工认证') }}</button>
           </view>
 
-          <button class="answer-verify-page__result-btn home" @tap="goHome">返回首页</button>
+          <button class="answer-verify-page__result-btn home" @tap="goHome">{{ t('返回首页') }}</button>
         </view>
       </view>
     </view>
@@ -56,7 +56,9 @@ import Taro from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { userApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const submitting = ref(false)
 const showResult = ref(false)
@@ -65,7 +67,9 @@ const usedCount = ref(0)
 const answers = reactive<Record<number, string>>({})
 
 // 修复V1: 题库从后端API获取，不再前端硬编码
-const questions = ref<any[]>([])
+type QuestionOption = { key?: string; content?: string }
+type Question = { id?: string | number; title?: string; options: QuestionOption[] }
+const questions = ref<Question[]>([])
 
 onMounted(() => {
   loadQuestions()
@@ -78,27 +82,30 @@ const loadQuestions = async () => {
       header: { Authorization: `Bearer ${auth.accessToken || ''}` },
     })
     if (res.data?.code === 200 && res.data.data) {
-      questions.value = res.data.data.map((q: any) => ({
+      questions.value = res.data.data.map((q: { id?: string | number; question?: string; options?: string }) => ({
         id: q.id,
         title: q.question,
         options: q.options ? JSON.parse(q.options) : [],
       }))
       questions.value.sort(() => Math.random() - 0.5)
     } else {
-      Taro.showToast({ title: '获取题目失败', icon: 'none' })
+      Taro.showToast({ title: t('获取题目失败'), icon: 'none' })
     }
-  } catch (e: any) {
-    Taro.showToast({ title: '获取题目失败', icon: 'none' })
+  } catch {
+    Taro.showToast({ title: t('获取题目失败'), icon: 'none' })
   }
 }
 
-const onAnswerChange = (qi: number, e: any) => {
-  answers[qi] = e.detail.value
+const onAnswerChange = (qi: number, value: string) => {
+  answers[qi] = value
+}
+const answerHandler = (qi: number) => (e: unknown) => {
+  onAnswerChange(qi, (e as { detail?: { value?: string } }).detail?.value ?? '')
 }
 
 const handleSubmit = async () => {
   if (Object.keys(answers).length < questions.value.length) {
-    Taro.showToast({ title: '请回答所有问题', icon: 'none' })
+    Taro.showToast({ title: t('请回答所有问题'), icon: 'none' })
     return
   }
 
@@ -128,13 +135,13 @@ const handleSubmit = async () => {
       try {
         await (userApi as unknown as Record<string, (data: Record<string, string | number | boolean | undefined>) => Promise<unknown>>).submitVerification({
           stuNum: 'ANSWER_VERIFY',
-          realName: auth.user?.nickname || '答题认证',
+          realName: auth.user?.nickname || t('答题认证'),
           idCardUrl: '',
         })
       } catch (e) { console.warn('认证接口调用失败', e) }
     }
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '提交失败', icon: 'none' })
+  } catch (e) {
+    Taro.showToast({ title: e instanceof Error ? e.message : t('提交失败'), icon: 'none' })
   } finally {
     submitting.value = false
   }
@@ -157,33 +164,33 @@ const goHome = () => {
 
 <style lang="scss">
 .answer-verify-page {
-  min-height: 100vh; background: #f5f5f5;
+  min-height: 100vh; background: var(--bg-primary);
 
   &__content { padding: 16rpx; }
-  &__tip { font-size: 26rpx; color: #999; padding: 24rpx; text-align: center; }
+  &__tip { font-size: 26rpx; color: var(--text-tertiary); padding: 24rpx; text-align: center; }
 
   &__question { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; }
   &__question-title { display: flex; margin-bottom: 20rpx; }
-  &__question-num { font-size: 32rpx; font-weight: 700; color: #4f46e5; margin-right: 12rpx; }
-  &__question-text { font-size: 32rpx; font-weight: 600; color: #333; }
+  &__question-num { font-size: 32rpx; font-weight: 700; color: var(--accent); margin-right: 12rpx; }
+  &__question-text { font-size: 32rpx; font-weight: 600; color: var(--text-primary); }
   &__option { display: flex; align-items: center; height: 80rpx; }
-  &__option-text { font-size: 28rpx; color: #333; }
+  &__option-text { font-size: 28rpx; color: var(--text-primary); }
 
-  &__submit { width: 60%; height: 80rpx; background: #4f46e5; color: #fff; border-radius: 40rpx; font-size: 30rpx; font-weight: 600; border: none; margin: 32rpx auto; display: block; }
+  &__submit { width: 60%; height: 80rpx; background: var(--accent); color: #fff; border-radius: 40rpx; font-size: 30rpx; font-weight: 600; border: none; margin: 32rpx auto; display: block; }
 
   &__result { display: flex; align-items: center; justify-content: center; min-height: 80vh; }
   &__result-card { width: 80%; background: #fff; border-radius: 24rpx; overflow: hidden; }
   &__result-header { padding: 40rpx; text-align: center; }
-  &__result-header.success { background: #52c41a; }
-  &__result-header.fail { background: #ff4d4f; }
+  &__result-header.success { background: var(--success); }
+  &__result-header.fail { background: var(--danger); }
   &__result-title { font-size: 36rpx; font-weight: 700; color: #fff; }
   &__result-body { padding: 40rpx; text-align: center; }
-  &__result-text { font-size: 28rpx; color: #333; display: block; margin-bottom: 32rpx; }
+  &__result-text { font-size: 28rpx; color: var(--text-primary); display: block; margin-bottom: 32rpx; }
   &__result-actions { margin-bottom: 24rpx; }
-  &__result-warn { font-size: 26rpx; color: #ff4d4f; display: block; margin-bottom: 16rpx; }
+  &__result-warn { font-size: 26rpx; color: var(--danger); display: block; margin-bottom: 16rpx; }
   &__result-btn { width: 50%; height: 72rpx; border-radius: 36rpx; font-size: 28rpx; font-weight: 600; border: none; margin: 12rpx auto; display: block; }
-  &__result-btn.retry { background: #52c41a; color: #fff; }
-  &__result-btn.manual { background: #4f46e5; color: #fff; }
-  &__result-btn.home { background: #f5f5f5; color: #333; }
+  &__result-btn.retry { background: var(--success); color: #fff; }
+  &__result-btn.manual { background: var(--accent); color: #fff; }
+  &__result-btn.home { background: var(--bg-primary); color: var(--text-primary); }
 }
 </style>

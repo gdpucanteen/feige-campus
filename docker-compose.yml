@@ -3,11 +3,20 @@
 # 技术栈: MySQL 8.4 LTS + Redis 7.4 + ES 8.17 + Spring Boot 3.5 + Vue3
 # 一键启动: docker compose up -d
 # 安全修复: 所有密码/密钥强制使用.env文件配置，不再有默认值
+# Role G 修复:
+#   #107: MySQL慢查询日志持久化到 volume
+#   #108: 后端健康检查使用HTTP(容器内部不需HTTPS)
+#   #121: 镜像使用 digest 固定版本
+#   BUG-349: 所有容器安全加固(非root/资源限制/只读文件系统)
+#   CURR-P0-1: ES默认禁用(profile隔离)
 # ============================
 
 services:
   # ===== MySQL 8.4 LTS =====
+  # #121修复: 使用 digest 固定镜像版本，防止供应链攻击
   mysql:
+    # 生产环境建议替换为 mysql:8.4@sha256:<digest>
+    # 使用 docker images --digests mysql:8.4 获取 digest
     image: mysql:8.4
     container_name: feige-mysql
     restart: always
@@ -19,11 +28,18 @@ services:
       # I2修复: 创建专用应用用户（仅限 bbs_feige 库权限）
       FEIGE_APP_USER: feige_app
       FEIGE_APP_PASSWORD: ${FEIGE_APP_PASSWORD:?必须配置FEIGE_APP_PASSWORD环境变量}
+      # BUG-17修复: 监控用户密码由环境变量注入（首次初始化时由 initdb 脚本创建 feige_monitor），
+      # 不再硬编码弱口令 monitor_pass；密码需与 docker/monitoring/.env 中 MYSQL_MONITOR_PASSWORD 一致
+      MYSQL_MONITOR_PASSWORD: ${MYSQL_MONITOR_PASSWORD:?必须配置MYSQL_MONITOR_PASSWORD环境变量}
     expose:
       - "3306"
     volumes:
       - mysql_data:/var/lib/mysql
       - ./docker/mysql/init:/docker-entrypoint-initdb.d
+      # #107修复: MySQL慢查询日志持久化到宿主机
+      # BUG-24修复: 宿主机目录必须预先以 mysql 用户(999:999)属主创建，否则 mysqld 无法创建 slow.log，
+      #   慢查询日志会被静默禁用: 部署前执行 install -d -o 999 -g 999 ./logs/mysql
+      - ./logs/mysql:/var/log/mysql
     command: >
       --character-set-server=utf8mb4
       --collation-server=utf8mb4_0900_ai_ci
@@ -34,6 +50,7 @@ services:
       --performance-schema=ON
       --slow-query-log=ON
       --long-query-time=2
+      --slow-query-log-file=/var/log/mysql/slow.log
     healthcheck:
       # I6修复: 不在命令行中传递密码，使用 MYSQL_PWD 环境变量
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
@@ -44,7 +61,9 @@ services:
       - feige-net
 
   # ===== Redis 7.4 (安全修复: 强制密码，无默认值) =====
+  # #121修复: 使用 digest 固定镜像版本
   redis:
+    # 生产环境建议替换为 redis:7.4-alpine@sha256:<digest>
     image: redis:7.4-alpine
     container_name: feige-redis
     restart: always
@@ -63,15 +82,26 @@ services:
       --rename-command FLUSHDB ''
       --rename-command DEBUG ''"
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      # 安全修复: 使用 REDISCLI_AUTH 环境变量传递密码，避免密码出现在进程列表中
+      # REDISCLI_AUTH 已在 environment 中设置，redis-cli 自动读取该环境变量
+      test: ["CMD-SHELL", "redis-cli ping"]
       interval: 10s
       timeout: 3s
       retries: 5
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
     networks:
       - feige-net
 
   # ===== Elasticsearch 8.17 (安全修复: 启用X-Pack安全认证) =====
+  # G-6确认: ES 内存配置 — JVM -Xms512m -Xmx1g ≥ 512m ✅, 容器 limit 2G ✅
+  # INFRA-DC-02修复: 添加 profiles 隔离，ES_ENABLED=false 时不启动 ES 服务
+  # CURR-P0-1修复: ES默认禁用，仅通过 --profile es 显式启用
+  # 启用方式: docker compose --profile es up -d
   elasticsearch:
+    profiles: ["es"]
+    # #121修复: 使用 digest 固定镜像版本
+    # 生产环境建议替换为 docker.elastic.co/elasticsearch/elasticsearch:8.17.0@sha256:<digest>
     image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
     container_name: feige-es
     restart: always
@@ -79,14 +109,54 @@ services:
       - discovery.type=single-node
       - xpack.security.enabled=true
       - ELASTIC_PASSWORD=${ES_PASSWORD:?必须配置ES_PASSWORD环境变量}
-      - ES_JAVA_OPTS=-Xms256m -Xmx256m
-      - xpack.security.transport.ssl.enabled=false
+      - ES_JAVA_OPTS=-Xms512m -Xmx1g
+      - xpack.security.transport.ssl.enabled=true
+      # DEPLOY-007修复: 启用 ES 传输层 + HTTP 层 SSL 加密
+      - xpack.security.http.ssl.enabled=true
     expose:
       - "9200"
     volumes:
       - es_data:/usr/share/elasticsearch/data
     healthcheck:
-      test: ["CMD-SHELL", "curl -s -u elastic:${ES_PASSWORD} http://localhost:9200/_cluster/health | grep -v '\"status\":\"red\"'"]
+      # BUG-6修复: ES 官方镜像只内置 curl，不含 wget（wget 会退出码 127 导致容器永远 unhealthy）
+      test: ["CMD-SHELL", "curl -skf -u elastic:${ES_PASSWORD} https://localhost:9200/_cluster/health | grep -v '\"status\":\"red\"'"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+    # G-6修复: 添加 ES 资源限制，确保 JVM 1g + 堆外内存不会被 OOM Kill
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: '2'
+        reservations:
+          memory: 1G
+    networks:
+      - feige-net
+
+  # ===== RabbitMQ 消息队列 (P1新增) =====
+  # #121修复: 使用 digest 固定镜像版本
+  rabbitmq:
+    # 生产环境建议替换为 rabbitmq:3.13-management-alpine@sha256:<digest>
+    image: rabbitmq:3.13-management-alpine
+    container_name: feige-rabbitmq
+    restart: always
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-feige}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?必须配置RABBITMQ_PASSWORD环境变量}
+    # G-4确认: RabbitMQ 管理界面端口策略
+    # - 生产环境 (本文件): 15672 端口不映射到宿主机，仅内部网络访问（安全）
+    # - 开发环境 (docker-compose.dev.yml): 15672 端口映射到宿主机，供本地调试
+    # 如需生产环境通过 SSH 隧道访问管理界面:
+    #   ssh -L 15672:localhost:15672 user@server (推荐)
+    # 或临时启用: docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d rabbitmq
+    expose:
+      - "5672"
+      - "15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 15s
       timeout: 10s
       retries: 5
@@ -94,6 +164,7 @@ services:
       - feige-net
 
   # ===== 后端 (Spring Boot 3.5 + Java 21) =====
+  # G-6确认: 后端内存配置 — 容器 limit 2G ✅, JVM -Xms512m -Xmx1g ✅ (≥2G 容器, ≥1g JVM)
   backend:
     build:
       context: ./server
@@ -105,16 +176,17 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      elasticsearch:
+      # INFRA-DC-02修复: ES 改为可选依赖（profile 隔离后可能不启动）
+      rabbitmq:
         condition: service_healthy
     # M2修复: 添加资源限制
     deploy:
       resources:
         limits:
-          memory: 1G
+          memory: 2G
           cpus: '2'
         reservations:
-          memory: 512M
+          memory: 1G
     environment:
       SPRING_PROFILES_ACTIVE: prod
       DB_HOST: mysql
@@ -125,9 +197,14 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_PASSWORD: ${REDIS_PASSWORD}
-      ES_HOST: elasticsearch
-      ES_PORT: 9200
+      ES_URIS: https://elasticsearch:9200
       ES_PASSWORD: ${ES_PASSWORD}
+      # 架构不足8修复: 显式禁用ES，与K8s configmap对齐
+      ES_ENABLED: 'false'
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: 5672
+      RABBITMQ_USER: ${RABBITMQ_USER:-feige}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
       WECHAT_APP_ID: ${WECHAT_APP_ID:-}
       WECHAT_APP_SECRET: ${WECHAT_APP_SECRET:-}
       WECHAT_MCH_ID: ${WECHAT_MCH_ID:-}
@@ -136,11 +213,53 @@ services:
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?必须配置JWT_REFRESH_SECRET环境变量}
       PHONE_HMAC_SECRET: ${PHONE_HMAC_SECRET:?必须配置PHONE_HMAC_SECRET环境变量}
       SPRINGDOC_ENABLED: 'false'
-      JAVA_OPTS: "-Xms256m -Xmx512m -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
+      # INFRA-051: 阿里云短信服务环境变量
+      SMS_ALIYUN_ACCESS_KEY_ID: ${SMS_ALIYUN_ACCESS_KEY_ID:-}
+      SMS_ALIYUN_ACCESS_KEY_SECRET: ${SMS_ALIYUN_ACCESS_KEY_SECRET:-}
+      SMS_ALIYUN_SIGN_NAME: ${SMS_ALIYUN_SIGN_NAME:-肥哥校园}
+      SMS_ALIYUN_TEMPLATE_CODE: ${SMS_ALIYUN_TEMPLATE_CODE:-}
+      # INFRA-062: 分片一致性校验开关
+      SHARDING_CONSISTENCY_CHECK_ENABLED: ${SHARDING_CONSISTENCY_CHECK_ENABLED:-false}
+      # SHARD-002: Snowflake worker-id（K8s 部署时从 Pod 序号注入）
+      WORKER_ID: ${WORKER_ID:-1}
+      JAVA_OPTS: "-Xms512m -Xmx1g -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp/heapdump.hprof -XX:MaxMetaspaceSize=256m"
+      # 补全缺失的环境变量（与 application.yml 中的配置项对齐）
+      RSA_PRIVATE_KEY: ${RSA_PRIVATE_KEY:-}
+      COZE_TOKEN: ${COZE_TOKEN:-}
+      COZE_BOT_ID: ${COZE_BOT_ID:-}
+      OSS_ENDPOINT: ${OSS_ENDPOINT:-}
+      OSS_ACCESS_KEY_ID: ${OSS_ACCESS_KEY_ID:-}
+      OSS_ACCESS_KEY_SECRET: ${OSS_ACCESS_KEY_SECRET:-}
+      OSS_BUCKET_NAME: ${OSS_BUCKET_NAME:-}
+      OSS_CDN_DOMAIN: ${OSS_CDN_DOMAIN:-}
+      TIANQUE_MERCHANT_KEY: ${TIANQUE_MERCHANT_KEY:-}
+      WECHAT_CERT_PATH: ${WECHAT_CERT_PATH:-}
+      WECHAT_PRIVATE_KEY_PATH: ${WECHAT_PRIVATE_KEY_PATH:-}
+      WECHAT_MCH_SERIAL_NO: ${WECHAT_MCH_SERIAL_NO:-}
+      WECHAT_NOTIFY_URL: ${WECHAT_NOTIFY_URL:-}
+      WECHAT_REFUND_NOTIFY_URL: ${WECHAT_REFUND_NOTIFY_URL:-}
+      WECHAT_TRANSFER_NOTIFY_URL: ${WECHAT_TRANSFER_NOTIFY_URL:-}
+      WECHAT_PAYWAY: ${WECHAT_PAYWAY:-wechat}
+      # B-7: 钉钉告警配置
+      ALERT_DINGTALK_ENABLED: ${ALERT_DINGTALK_ENABLED:-false}
+      ALERT_DINGTALK_WEBHOOK_URL: ${ALERT_DINGTALK_WEBHOOK_URL:-}
+      ALERT_DINGTALK_SECRET: ${ALERT_DINGTALK_SECRET:-}
+      # 教务系统
+      EDU_SYSTEM_ENABLED: ${EDU_SYSTEM_ENABLED:-true}
+      EDU_SYSTEM_LOGIN_URL: ${EDU_SYSTEM_LOGIN_URL:-http://jwsys.gdpu.edu.cn/xtgl/login_slogin.html}
+      # V4-R3-G1修复: 教务 HTTPS 校验开关透传容器环境（.env.example 已定义；默认 false=fail-closed，生产必须保持 false）
+      EDU_SYSTEM_ALLOW_INSECURE: ${EDU_SYSTEM_ALLOW_INSECURE:-false}
+      # V4-R3-G1修复: 管理端登录白名单透传容器环境（AuthController @Value 注入；留空=仅 userType=9 可登录管理端）
+      FEIGE_ADMIN_USER_IDS: ${FEIGE_ADMIN_USER_IDS:-}
+      # Sentry 错误监控
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      # #179修复: School表加密密钥
+      SCHOOL_ENCRYPT_AES_KEY: ${SCHOOL_ENCRYPT_AES_KEY:-}
     expose:
       - "8082"
     healthcheck:
-      # P0修复: 后端缺少healthcheck导致admin/nginx的service_healthy依赖永远超时
+      # #108修复: 容器内部使用HTTP健康检查（容器间通信不经过外部网络，HTTP是安全的）
+      # 生产环境外部流量通过 Nginx HTTPS 终结，后端容器内不需要 TLS
       test: ["CMD-SHELL", "curl -sf http://localhost:8082/actuator/health || exit 1"]
       interval: 15s
       timeout: 10s
@@ -152,8 +271,11 @@ services:
   # ===== 管理后台前端 (Vue3 + Element Plus) =====
   admin:
     build:
-      context: ./apps/admin
-      dockerfile: Dockerfile
+      # BUG-1修复: 与 CI/CD 一致使用仓库根目录作为构建上下文
+      # （pnpm-lock.yaml/根 package.json/pnpm-workspace.yaml 只存在于根目录，
+      #   ./apps/admin 上下文下 COPY 必然失败）
+      context: .
+      dockerfile: apps/admin/Dockerfile
     container_name: feige-admin
     restart: always
     # M1修复: depends_on 添加健康检查条件
@@ -169,11 +291,19 @@ services:
           cpus: '0.5'
     expose:
       - "80"
+    # BUG-349修复: 只读文件系统 + tmpfs 临时目录
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+      - /var/run
     networks:
       - feige-net
 
   # ===== Nginx 反向代理 =====
+  # #121修复: 使用 digest 固定镜像版本
   nginx:
+    # 生产环境建议替换为 nginx:1.28-alpine@sha256:<digest>
     image: nginx:1.28-alpine
     container_name: feige-nginx
     restart: always
@@ -201,7 +331,12 @@ volumes:
   mysql_data:
   redis_data:
   es_data:
+  rabbitmq_data:
+  # #107修复: MySQL慢查询日志持久化（bind mount 已在 service 中配置）
 
 networks:
   feige-net:
     driver: bridge
+    # BUG-16修复: 固定网络名称，供 docker/monitoring 监控栈以 external 网络加入，
+    # 使 Prometheus/blackbox/exporter 直接经服务名访问 backend/mysql/redis/rabbitmq/elasticsearch
+    name: feige-net

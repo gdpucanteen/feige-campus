@@ -19,6 +19,9 @@ export default defineAppConfig({
     // ↓ P0-2: 私信聊天 ↓
     'pages/chat/index',
     'pages/chat-list/index',
+    // ↓ P1: 搜索与通知 ↓
+    'pages/search/index',
+    'pages/notification/index',
   ],
   subPackages: [
     {
@@ -29,6 +32,9 @@ export default defineAppConfig({
         'pages/errand-publish/index',
         'pages/my-orders/index',
         'pages/my-center/index',
+        'pages/rider-apply/index',
+        // P1-1: 订单评价页（发布者评已完成订单的骑手）
+        'pages/errand-rate/index',
       ],
     },
     {
@@ -39,7 +45,9 @@ export default defineAppConfig({
         'pages/secondhand/publish',
         'pages/secondhand/my-center',
         'pages/secondhand/my-orders',
+        'pages/secondhand/finance-detail',
         'pages/secondhand/payment',
+        'pages/secondhand/seller',
         'pages/party-list/index',
         'pages/party-detail/index',
         'pages/party/publish/index',
@@ -110,12 +118,22 @@ export default defineAppConfig({
         'pages/maintenance/index',
         // ↓ 第7章遗漏模块补齐 ↓
         'pages/plate-list/index',
+        'pages/plate-detail/index',
+        'pages/topic-detail/index',
+        'pages/task-center/index',
+        'pages/collect-folders/index',
+        'pages/creator-center/index',
+        'pages/invite/index',
+        'pages/address/index',
         'pages/clock-in/index',
         'pages/clock-in-records/index',
         'pages/exchange-center/index',
         'pages/exchange-records/index',
         'pages/activity-list/index',
         'pages/sign-up/index',
+        'pages/activity-verify/index',
+        'pages/feedback/index',
+        'pages/seven-day/index',
       ],
     },
   ],
@@ -142,22 +160,29 @@ export default defineAppConfig({
       { pagePath: 'pages/mine/index', text: '我的', iconPath: 'assets/tab/mine.png', selectedIconPath: 'assets/tab/mine-active.png' },
     ],
   },
-  renderer: 'skyline',
-  componentFramework: 'glass-easel',
+  // skyline 已回退: 55/93 页未做 scroll-view 迁移(webview 渲染下依赖页面级全局滚动),
+  // web-view 页与 4 页分享钩子在 skyline 下不可用——迁移完成前禁止重新开启, 详见 audit-findings/final-full-review-2026-09-18.md 第十三节
+  // renderer: 'skyline',
+  // componentFramework: 'glass-easel',
   lazyCodeLoading: 'requiredComponents',
-  // 性能优化: 分包预加载策略
+  // F6优化: 分包预加载策略优化
+  // 原则: 首页只预加载最核心的分包(all网络)，其他页面按需预加载(wifi)
+  // 避免一次性预加载过多分包导致流量浪费和启动卡顿
   preloadRule: {
+    // 首页: 核心功能跑腿+交易分包用 all 网络预加载
     'pages/index/index': {
       network: 'all',
       packages: ['package_errand', 'package_trade'],
     },
+    // 消息页: AI 聊天分包按 wifi 预加载
     'pages/message/index': {
       network: 'wifi',
       packages: ['package_ai'],
     },
+    // 我的页: 只预加载常用杂项+课表分包，避免一次性下载4个分包导致卡顿
     'pages/mine/index': {
       network: 'wifi',
-      packages: ['package_schedule', 'package_rating', 'package_cross', 'package_misc'],
+      packages: ['package_misc', 'package_schedule', 'package_rating', 'package_cross'],
     },
   },
   permission: {

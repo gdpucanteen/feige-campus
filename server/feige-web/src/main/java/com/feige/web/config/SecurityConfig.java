@@ -2,8 +2,9 @@ package com.feige.web.config;
 
 import com.feige.web.security.JwtAuthenticationFilter;
 import com.feige.web.security.JwtAuthenticationEntryPoint;
+import com.feige.web.security.PublicApiAuthorizationManager;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -26,8 +27,12 @@ import java.util.List;
 /**
  * Spring Security 配置 — JWT无状态认证
  * 替代旧系统的 LoginInterceptor + JWTInterceptor 手动拦截器
- * 
- * 安全原则: GET浏览接口公开，POST/PUT/DELETE写操作全部需要认证
+ *
+ * INFRA-049修复: 使用@PublicApi注解驱动公开接口配置，替代30+硬编码URL。
+ * PublicApiAuthorizationManager在运行时检查请求对应的Controller方法是否标记了@PublicApi，
+ * 标记的接口自动放行，未标记的默认要求认证。
+ *
+ * 安全原则: 默认拒绝，仅显式标记的接口公开
  */
 @Configuration
 @EnableWebSecurity
@@ -37,12 +42,14 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
     private final JwtAuthenticationEntryPoint jwtAuthenticationEntryPoint;
+    private final PublicApiAuthorizationManager publicApiAuthorizationManager;
 
-    @Value("${spring.profiles.active:dev}")
-    private String activeProfile;
+    // R10-BUG-7修复: 改用 Environment.matchesProfiles("prod") 判断 —
+    // 原 "prod".equals(spring.profiles.active) 在生产推荐的多 profile 模式
+    // SPRING_PROFILES_ACTIVE=prod,sharding 下判为 false，导致 CORS 静默放开 localhost
+    private final Environment environment;
 
     @Bean
-    @SuppressWarnings("java:S4502") // JWT无状态API不需要CSRF保护，认证通过Authorization Header
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
         http
             .csrf(csrf -> csrf.disable())
@@ -56,92 +63,69 @@ public class SecurityConfig {
                     .includeSubDomains(true)
                     .maxAgeInSeconds(31536000)
                 )
-                .xssProtection(xss -> xss.headerValue( org.springframework.security.web.header.writers.XXssProtectionHeaderWriter.HeaderValue.ENABLED_MODE_BLOCK))
-            )
+        // SEC-CFG-02修复: 移除已废弃的 X-XSS-Protection 头，现代浏览器已不支持此头，
+        // 反而可能引入安全风险。XSS 防护依赖 CSP (Content-Security-Policy) 头。
+        )
             .authorizeHttpRequests(auth -> auth
-                // ============ 认证相关 ============
-                .requestMatchers("/v1/auth/**").permitAll()
-                // ============ 需认证的用户专属GET端点（必须在通配符之前） ============
-                // Bug Fix: /v1/errand/* 和 /v1/secondhand/* 通配符会匹配到 /my 等用户专属端点
-                .requestMatchers(HttpMethod.GET,
-                    "/v1/errand/my",
-                    "/v1/secondhand/my",
-                    // 用户中心需认证的GET端点
-                    "/v1/user/me",
-                    "/v1/user/verification",
-                    "/v1/user/verification/check",
-                    "/v1/user/vip",
-                    "/v1/user/vip/check",
-                    "/v1/user/follow/check/**",
-                    // 活动需认证的GET端点
-                    "/v1/activity/my",
-                    "/v1/activity/owner/me",
-                    "/v1/activity/*/signed-up",
-                    "/v1/activity/*/participants"
-                ).authenticated()
-                // ============ 公开浏览接口 (仅GET) ============
-                .requestMatchers(HttpMethod.GET,
-                    "/v1/schools",
-                    "/v1/plates",
-                    "/v1/secondhand",
-                    "/v1/secondhand/categories",
-                    "/v1/secondhand/*",
-                    "/v1/content",
-                    "/v1/content/*",
-                    "/v1/content/home",
-                    "/v1/content/history",
-                    "/v1/content/search",
-                    "/v1/content/schools",
-                    "/v1/content/schools/**",
-                    "/v1/content/plates",
-                    "/v1/content/plates/**",
-                    "/v1/comment/main/**",
-                    "/v1/comment/child/**",
-                    "/v1/errand/list",
-                    "/v1/errand/*",
-                    "/v1/party/list",
-                    "/v1/party/*",
-                    // Bug Fix: 搜索接口应公开访问
-                    "/v1/search/content",
-                    "/v1/search/user-content",
-                    "/v1/search/history",
-                    "/v1/search/suggest",
-                    "/v1/search/hot-keywords",
-                    // 公共API
-                    "/v1/common/search",
-                    "/v1/common/hot",
-                    // 二手聊天公开列表
-                    "/v1/secondhand/categories",
-                    // 用户中心公开GET端点
-                    "/v1/user/profile/*",
-                    "/v1/user/following/*",
-                    "/v1/user/followers/*",
-                    "/v1/user/follow-count/*",
-                    // 活动公开GET端点
-                    "/v1/activity/list",
-                    "/v1/activity/owner/list",
-                    "/v1/activity/*"
-                ).permitAll()
-                // ============ API文档 ============
+                // ============ 非Controller公开路径（无法用@PublicApi标记） ============
+                // API文档
+                // R10-BUG-11修复: 放行 /actuator/prometheus 供 Prometheus 抓取 —
+                // 抓取器无法携带业务 JWT，原先除 health 外的端点恒 401，监控静默缺失。
+                // 仅放行 prometheus 一项；metrics/info/scheduledtasks 仍需认证。
+                // 注意: docker/nginx.conf 目前未隔离 /actuator 路径，
+                // 生产建议在网络层(Nginx/安全组)限制 /actuator/** 仅内网可达。
                 .requestMatchers(
                     "/doc.html",
                     "/swagger-ui/**",
                     "/v3/api-docs/**",
                     "/webjars/**",
                     "/favicon.ico",
-                    "/actuator/health"
+                    "/actuator/health",
+                    "/actuator/prometheus"
                 ).permitAll()
-                // ============ WebSocket ============
-                .requestMatchers("/ws/**").permitAll()
-                // ============ 管理后台接口 ============
+                // INFRA-020修复: WebSocket从permitAll()改为authenticated()
+                // 认证由JwtHandshakeInterceptor在握手阶段完成，Token通过Authorization头或Sec-WebSocket-Protocol传递
+                .requestMatchers("/ws/**").authenticated()
+                // 管理后台登录接口（无需认证即可登录）
+                // BUG-J修复: 已在 AuthController.adminLogin() 标注 @PublicApi
                 .requestMatchers("/v1/auth/admin/login").permitAll()
+                // Public read/login endpoints must be decided before the dynamic
+                // authorization manager runs in the servlet filter chain.
+                .requestMatchers(
+                    "/v1/auth/public-key",
+                    "/v1/auth/wx-login",
+                    "/v1/auth/sms/send",
+                    "/v1/auth/phone-login",
+                    "/v1/auth/refresh",
+                    "/v1/auth/admin/2fa/verify",
+                    // V58: 管理员图形验证码 + 忘记密码（未登录可访问，@PublicApi + 独立限流兜底）
+                    "/v1/auth/admin/captcha",
+                    "/v1/auth/admin/forgot-password/send-code",
+                    "/v1/auth/admin/forgot-password/reset"
+                ).permitAll()
+                .requestMatchers(HttpMethod.GET,
+                    "/v1/content/home",
+                    "/v1/content/schools",
+                    "/v1/content/plates",
+                    "/v1/announcement/list",
+                    "/v1/sensitive-words/list"
+                ).permitAll()
+                // 管理后台接口需要ADMIN角色
                 .requestMatchers("/v1/admin/**").hasRole("ADMIN")
-                // ============ 支付回调 (微信回调不带Token) ============
-                .requestMatchers("/v1/payment/paySuccess").permitAll()
-                .requestMatchers("/v1/payment/refundSuccess").permitAll()
-                .requestMatchers("/v1/payment/transferSuccess").permitAll()
-                // ============ 其他所有请求需要认证 ============
-                .anyRequest().authenticated()
+                // 支付回调（微信回调不带Token，但需其他验签方式）
+                // Bug #195修复: 合并4个支付回调路径为1个通配符模式，减少白名单条数
+                // BUG-J修复: 已在 PaymentController 的4个回调方法标注 @PublicApi
+                .requestMatchers(
+                    "/v1/payment/paySuccess",
+                    "/v1/payment/refundSuccess",
+                    "/v1/payment/transferSuccess",
+                    "/v1/payment/virtual/callback"
+                ).permitAll()
+                // 内部API（仅限集群内Feign调用，外部不可达）
+                .requestMatchers("/api/internal/**").denyAll()
+                // ============ 其余所有请求通过@PublicApi注解判断 ============
+                // INFRA-049修复: 标记了@PublicApi的Controller方法自动放行，其余要求认证
+                .anyRequest().access(publicApiAuthorizationManager)
             )
             .exceptionHandling(ex -> ex
                 .authenticationEntryPoint(jwtAuthenticationEntryPoint)
@@ -165,7 +149,9 @@ public class SecurityConfig {
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration config = new CorsConfiguration();
         // 安全修复: 生产环境不允许 localhost，仅允许已配置域名
-        boolean isProd = "prod".equals(activeProfile);
+        // R10-BUG-7修复: 使用 matchesProfiles 支持 prod,sharding 等多 profile 生产部署
+        // （与 ProductionSecurityValidator / PaymentCallbackIpFilter 的判定方式一致）
+        boolean isProd = environment.matchesProfiles("prod");
         if (isProd) {
             config.setAllowedOriginPatterns(List.of(
                 "https://*.feige-campus.com",
@@ -180,7 +166,11 @@ public class SecurityConfig {
             ));
         }
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"));
-        config.setAllowedHeaders(List.of("*"));
+        // SEC-CFG-01修复: 限制允许的请求头为业务需要的头，而非通配符 "*"
+        config.setAllowedHeaders(List.of(
+            "Authorization", "Content-Type", "Accept", "X-Requested-With",
+            "X-CSRF-TOKEN", "Sec-WebSocket-Protocol"
+        ));
         config.setAllowCredentials(true);
         config.setMaxAge(3600L);
 

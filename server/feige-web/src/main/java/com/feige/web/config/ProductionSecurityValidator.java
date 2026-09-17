@@ -2,7 +2,7 @@ package com.feige.web.config;
 
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.ContextRefreshedEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
@@ -15,6 +15,9 @@ import org.springframework.stereotype.Component;
  * 
  * I3/I4/I5 修复: 防止生产环境误用开发默认密钥
  * S7 修复: CRITICAL 级别安全问题应 throw 阻止启动
+ * INFRA-045修复: 改为监听 ContextRefreshedEvent，在所有Bean初始化后、应用完全就绪前进行安全校验，
+ * 比原来的ApplicationReadyEvent更早发现问题，减少误用不安全配置的时间窗口。
+ * 注: 不使用ApplicationPreparedEvent是因为@Component Bean在该事件时尚未创建。
  */
 @Slf4j
 @Component
@@ -48,7 +51,7 @@ public class ProductionSecurityValidator {
         this.env = env;
     }
 
-    @EventListener(ApplicationReadyEvent.class)
+    @EventListener(ContextRefreshedEvent.class)
     public void validateProductionSecurity() {
         boolean isProd = env.matchesProfiles("prod");
         if (!isProd) {

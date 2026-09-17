@@ -1,5 +1,6 @@
 package com.feige.web.controller;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.feige.service.config.DynamicPayConfigManager;
 import com.wechat.pay.java.core.Config;
 import com.wechat.pay.java.core.notification.NotificationConfig;
@@ -30,6 +31,7 @@ import java.util.Map;
 public class PayCallbackHelper {
 
     private final DynamicPayConfigManager dynamicPayConfigManager;
+    private final ObjectMapper objectMapper;
 
     /**
      * S1修复: 使用 wechatpay-java SDK NotificationParser 做平台证书真实验签
@@ -44,14 +46,16 @@ public class PayCallbackHelper {
             return null;
         }
 
+        // B3/B4(可观测性审计)修复: 头部解析提前到 try 外，验签失败时 catch 可记录结构化上下文
+        // （只记 serial/timestamp/bodyLen，不记 signature 等安全头原值）
+        String serialNumber = request.getHeader("Wechatpay-Serial");
+        String nonce = request.getHeader("Wechatpay-Nonce");
+        String timestamp = request.getHeader("Wechatpay-Timestamp");
+        String signature = request.getHeader("Wechatpay-Signature");
+
         try {
             NotificationConfig notificationConfig = (NotificationConfig) sdkConfig;
             NotificationParser parser = new NotificationParser(notificationConfig);
-
-            String serialNumber = request.getHeader("Wechatpay-Serial");
-            String nonce = request.getHeader("Wechatpay-Nonce");
-            String timestamp = request.getHeader("Wechatpay-Timestamp");
-            String signature = request.getHeader("Wechatpay-Signature");
 
             // 解析+验签（SDK 内部完成非对称签名验证 + AES解密）
             com.wechat.pay.java.core.notification.RequestParam requestParam =
@@ -64,7 +68,8 @@ public class PayCallbackHelper {
                             .build();
             return parser.parse(requestParam, type);
         } catch (Exception e) {
-            log.error("微信回调验签/解析失败: {}", e.getMessage());
+            log.error("微信回调验签/解析失败: serial={}, timestamp={}, bodyLen={}, err={}",
+                    serialNumber, timestamp, body == null ? 0 : body.length(), e.getMessage(), e);
             return null;
         }
     }
@@ -79,14 +84,15 @@ public class PayCallbackHelper {
             return false;
         }
 
+        // B3/B4(可观测性审计)修复: 同 verifyAndParseNotification，失败时带结构化上下文与堆栈
+        String serialNumber = request.getHeader("Wechatpay-Serial");
+        String nonce = request.getHeader("Wechatpay-Nonce");
+        String timestamp = request.getHeader("Wechatpay-Timestamp");
+        String signature = request.getHeader("Wechatpay-Signature");
+
         try {
             NotificationConfig notificationConfig = (NotificationConfig) sdkConfig;
             NotificationParser parser = new NotificationParser(notificationConfig);
-
-            String serialNumber = request.getHeader("Wechatpay-Serial");
-            String nonce = request.getHeader("Wechatpay-Nonce");
-            String timestamp = request.getHeader("Wechatpay-Timestamp");
-            String signature = request.getHeader("Wechatpay-Signature");
 
             // 验签: 尝试解析，解析成功即验签通过
             com.wechat.pay.java.core.notification.RequestParam requestParam =
@@ -100,21 +106,33 @@ public class PayCallbackHelper {
             parser.parse(requestParam, Transaction.class);
             return true;
         } catch (Exception e) {
-            log.error("微信回调验签失败: {}", e.getMessage());
+            log.error("微信回调验签失败: serial={}, timestamp={}, bodyLen={}, err={}",
+                    serialNumber, timestamp, body == null ? 0 : body.length(), e.getMessage(), e);
             return false;
         }
     }
 
     /**
      * 读取请求体
+     * SEC-PAY-01修复: 添加 Content-Length 上限校验，防止恶意大 body 攻击
      */
     public String readBody(HttpServletRequest request) throws Exception {
+        // SEC-PAY-01: 校验 Content-Length，防止超大请求体
+        int contentLength = request.getContentLength();
+        final int MAX_BODY_LENGTH = 1024 * 1024; // 1MB 上限
+        if (contentLength > MAX_BODY_LENGTH) {
+            throw new IllegalArgumentException("请求体过大，最大允许 " + MAX_BODY_LENGTH + " 字节");
+        }
         BufferedReader reader = request.getReader();
         StringBuilder sb = new StringBuilder();
         String line;
         while ((line = reader.readLine()) != null) {
             if (sb.length() > 0) sb.append("\n");
             sb.append(line);
+            // SEC-PAY-01: 额外防护：即使 Content-Length 被伪造，实际读取时也限制
+            if (sb.length() > MAX_BODY_LENGTH) {
+                throw new IllegalArgumentException("请求体超过最大允许长度");
+            }
         }
         return sb.toString();
     }
@@ -128,7 +146,7 @@ public class PayCallbackHelper {
         Map<String, String> map = new HashMap<>();
         map.put("code", "SUCCESS");
         map.put("message", "SUCCESS");
-        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        com.fasterxml.jackson.databind.ObjectMapper mapper = objectMapper;
         response.getOutputStream().write(mapper.writeValueAsBytes(map));
         response.flushBuffer();
     }

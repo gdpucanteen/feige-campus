@@ -3,28 +3,28 @@
     <div class="rte-toolbar">
       <button
         type="button"
-        title="加粗"
+        :title="t('加粗')"
         @click="exec('bold')"
       >
         <b>B</b>
       </button>
       <button
         type="button"
-        title="斜体"
+        :title="t('斜体')"
         @click="exec('italic')"
       >
         <i>I</i>
       </button>
       <button
         type="button"
-        title="下划线"
+        :title="t('下划线')"
         @click="exec('underline')"
       >
         <u>U</u>
       </button>
       <button
         type="button"
-        title="删除线"
+        :title="t('删除线')"
         @click="exec('strikeThrough')"
       >
         <s>S</s>
@@ -32,21 +32,21 @@
       <span class="rte-divider" />
       <button
         type="button"
-        title="左对齐"
+        :title="t('左对齐')"
         @click="exec('justifyLeft')"
       >
         ⬅
       </button>
       <button
         type="button"
-        title="居中"
+        :title="t('居中')"
         @click="exec('justifyCenter')"
       >
         ⬌
       </button>
       <button
         type="button"
-        title="右对齐"
+        :title="t('右对齐')"
         @click="exec('justifyRight')"
       >
         ➡
@@ -54,14 +54,14 @@
       <span class="rte-divider" />
       <button
         type="button"
-        title="无序列表"
+        :title="t('无序列表')"
         @click="exec('insertUnorderedList')"
       >
         •
       </button>
       <button
         type="button"
-        title="有序列表"
+        :title="t('有序列表')"
         @click="exec('insertOrderedList')"
       >
         1.
@@ -69,14 +69,14 @@
       <span class="rte-divider" />
       <button
         type="button"
-        title="标题"
+        :title="t('标题')"
         @click="exec('formatBlock', '<h3>')"
       >
         H
       </button>
       <button
         type="button"
-        title="引用"
+        :title="t('引用')"
         @click="exec('formatBlock', '<blockquote>')"
       >
         ❝
@@ -84,7 +84,7 @@
       <span class="rte-divider" />
       <label
         class="rte-color-btn"
-        title="文字颜色"
+        :title="t('文字颜色')"
       >
         🎨<input
           type="color"
@@ -96,6 +96,7 @@
       ref="editorRef"
       class="rte-content"
       contenteditable="true"
+      :data-placeholder="t('在此输入内容...')"
       @input="onInput"
       @blur="onInput"
     />
@@ -104,7 +105,7 @@
       type="textarea"
       :rows="3"
       size="small"
-      placeholder="或直接编辑HTML"
+      :placeholder="t('或直接编辑HTML')"
       style="margin-top: 8px"
       @input="syncFromHtml"
     />
@@ -113,23 +114,30 @@
 
 <script setup lang="ts">
 import { ref, onMounted, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { sanitizeHtml } from './renderers/shared'
 
+const { t } = useI18n()
 const { modelValue } = defineProps<{ modelValue: string }>()
-const emit = defineEmits(['update:modelValue'])
+const emit = defineEmits<{
+  'update:modelValue': [value: string]
+  change: []
+}>()
 
 const editorRef = ref<HTMLElement>()
-const htmlValue = ref(modelValue || '')
+const htmlValue = ref(sanitizeHtml(modelValue || ''))
 
 onMounted(() => {
   if (editorRef.value) {
-    editorRef.value.innerHTML = modelValue || ''
+    editorRef.value.innerHTML = htmlValue.value
   }
 })
 
 watch(() => modelValue, (val) => {
-  if (editorRef.value && editorRef.value.innerHTML !== val) {
-    editorRef.value.innerHTML = val || ''
-    htmlValue.value = val || ''
+  const sanitized = sanitizeHtml(val || '')
+  if (editorRef.value && editorRef.value.innerHTML !== sanitized) {
+    editorRef.value.innerHTML = sanitized
+    htmlValue.value = sanitized
   }
 })
 
@@ -166,20 +174,24 @@ const exec = (cmd: string, val?: string) => {
     }
   }
   onInput()
+  emit('change')
 }
 
 const onInput = () => {
   if (editorRef.value) {
-    const html = editorRef.value.innerHTML
-    htmlValue.value = html
-    emit('update:modelValue', html)
+    const sanitized = sanitizeHtml(editorRef.value.innerHTML)
+    if (editorRef.value.innerHTML !== sanitized) editorRef.value.innerHTML = sanitized
+    htmlValue.value = sanitized
+    emit('update:modelValue', sanitized)
   }
 }
 
 const syncFromHtml = () => {
   if (editorRef.value) {
-    editorRef.value.innerHTML = htmlValue.value
-    emit('update:modelValue', htmlValue.value)
+    const sanitized = sanitizeHtml(htmlValue.value)
+    htmlValue.value = sanitized
+    editorRef.value.innerHTML = sanitized
+    emit('update:modelValue', sanitized)
   }
 }
 </script>
@@ -194,5 +206,5 @@ const syncFromHtml = () => {
 .rte-color-btn input { position: absolute; top: 0; left: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .rte-content { min-height: 80px; padding: 8px 12px; font-size: 14px; line-height: 1.6; outline: none; }
 .rte-content:focus { background: #fff; }
-.rte-content:empty::before { content: '在此输入内容...'; color: #ccc; }
+.rte-content:empty::before { content: attr(data-placeholder); color: #ccc; }
 </style>

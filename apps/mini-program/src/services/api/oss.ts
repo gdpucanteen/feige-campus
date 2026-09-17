@@ -1,17 +1,17 @@
 /** OSS API (OssController - 2端点) */
 import Taro from '@tarojs/taro'
 import { BASE_URL, type CommonResult, ApiError } from './core'
+import { getAuthProvider } from './auth-di'
 
 export const ossApi = {
   uploadImage: async (filePath: string, folder?: string) => {
-    const { useAuthStore } = await import('@/stores/auth')
-    const auth = useAuthStore()
+    const auth = getAuthProvider()
     const qs = folder ? `?folder=${encodeURIComponent(folder)}` : ''
     return new Promise<string>((resolve, reject) => {
       Taro.uploadFile({
         url: `${BASE_URL}/v1/upload/image${qs}`,
         filePath, name: 'file',
-        header: { Authorization: `Bearer ${auth.accessToken || ''}` },
+        header: { Authorization: `Bearer ${auth.getAccessToken() || ''}` },
         success: (res) => {
           // 修复 C18: JSON.parse 加try/catch，防止非JSON响应崩溃
           try {
@@ -28,14 +28,13 @@ export const ossApi = {
     })
   },
   uploadVideo: async (filePath: string, folder?: string) => {
-    const { useAuthStore } = await import('@/stores/auth')
-    const auth = useAuthStore()
+    const auth = getAuthProvider()
     const qs = folder ? `?folder=${encodeURIComponent(folder)}` : ''
     return new Promise<string>((resolve, reject) => {
       Taro.uploadFile({
         url: `${BASE_URL}/v1/upload/video${qs}`,
         filePath, name: 'file',
-        header: { Authorization: `Bearer ${auth.accessToken || ''}` },
+        header: { Authorization: `Bearer ${auth.getAccessToken() || ''}` },
         success: (res) => {
           // 修复 C18: JSON.parse 加try/catch
           try {

@@ -18,6 +18,9 @@ spring:
       port: 6379
       password: ""
 
+websocket:
+  enabled: false
+
 # 测试环境JWT密钥
 jwt:
   access-secret: test-access-secret-do-not-use-in-production-32chars
@@ -25,6 +28,14 @@ jwt:
 
 phone:
   hmac-secret: test-hmac-secret
+
+aliyun:
+  oss:
+    endpoint: https://oss-cn-test.aliyuncs.com
+    access-key-id: test-access-key
+    access-key-secret: test-access-secret
+    bucket-name: feige-test
+    cdn-domain: https://cdn.test.example/
 
 # ES禁用
 elasticsearch:

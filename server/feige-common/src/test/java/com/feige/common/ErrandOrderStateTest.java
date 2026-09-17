@@ -61,9 +61,9 @@ class ErrandOrderStateTest {
     }
 
     @Test
-    @DisplayName("canCancel-申诉中可取消")
-    void canCancel_appealing_true() {
-        assertTrue(ErrandOrderState.APPEALING.canCancel());
+    @DisplayName("canCancel-申诉中不可取消(V3-R1-3: 仲裁案必须走仲裁裁决)")
+    void canCancel_appealing_false() {
+        assertFalse(ErrandOrderState.APPEALING.canCancel());
     }
 
     @Test

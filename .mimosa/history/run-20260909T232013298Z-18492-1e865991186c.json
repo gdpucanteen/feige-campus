@@ -1,0 +1,51 @@
+{
+  "schemaVersion": "mimosa-finding-history/v1",
+  "runId": "20260909T232013298Z-18492-1e865991186c",
+  "runStatus": "inconclusive",
+  "errors": [
+    "bash-discovery:server/feige-service/src/main/java/com/feige/service/domain/content/service/WeChatContentModerationService.java: bash_discovery_truncated: changed-file discovery exceeded 80 files",
+    "candidate-select:server/feige-web/src/test/java/com/feige/web/controller/admin/AdminSchoolControllerTest.java: candidate_limit_exceeded: 61 changed reviewable file(s) were not scanned because the limit is 20",
+    "baseline-read:server/feige-web/src/test/java/com/feige/web/validation/PaymentFlowValidationMessageTest.java: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:server/feige-web/src/test/java/com/feige/web/security/FundEndpointRateLimitCoverageTest.java: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:server/feige-web/src/test/java/com/feige/web/dto/DtoValidationCoverageTest.java: baseline_snapshot_unreadable: file is missing from task baseline",
+    "baseline-read:server/feige-web/src/test/java/com/feige/web/controller/AuthControllerLogoutTest.java: baseline_snapshot_unreadable: file is missing from task baseline"
+  ],
+  "target": ".",
+  "revision": "9a4a04d02bd243f83e103f98753bfc8d3bcc4469",
+  "diffHash": "5de64ec38a03a4ee27f9f3816ccf1fdbaf3caf750add34c734acca1c032fd50b",
+  "rulesVersion": "unavailable",
+  "recordedAt": "2026-09-09T23:20:13.298Z",
+  "timing": {
+    "startedAt": "2026-09-09T23:20:11.258Z",
+    "completedAt": "2026-09-09T23:20:13.298Z",
+    "durationMs": 2040
+  },
+  "tokens": {
+    "input": 0,
+    "output": 0,
+    "total": 0,
+    "modelCalls": 0,
+    "measurement": "known-zero"
+  },
+  "findings": {
+    "total": 2,
+    "bySeverity": {
+      "high": 2
+    },
+    "byStatus": {
+      "static_verified": 1,
+      "candidate": 1
+    }
+  },
+  "coverage": {
+    "status": "partial",
+    "reasonCounts": {
+      "bash_discovery_truncated": 1,
+      "candidate_limit_exceeded": 1,
+      "baseline_snapshot_unreadable": 4,
+      "project_check_failed": 6
+    }
+  },
+  "evidenceBoundary": "static_only",
+  "immutableReport": ".mimosa/reports/task-review-sess_c35c2338-fe45-4024-b65b-bf94fa37dbea-20260909T232013298Z-18492-1e865991186c.json"
+}

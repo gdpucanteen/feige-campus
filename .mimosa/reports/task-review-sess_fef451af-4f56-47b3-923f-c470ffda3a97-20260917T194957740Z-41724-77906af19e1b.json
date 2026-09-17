@@ -1,0 +1,243 @@
+{
+  "schema_version": "mimosa-task-review/v2",
+  "run_id": "20260917T194957740Z-41724-77906af19e1b",
+  "run_status": "completed",
+  "errors": [],
+  "coverage": {
+    "schema_version": "mimosa-hook-coverage/v1",
+    "status": "complete",
+    "scope": "hook_observed_diff",
+    "baseline": {
+      "complete": true,
+      "captured_files": 1505,
+      "candidate_limit": 5000,
+      "truncated": false,
+      "enumeration_error_count": 0,
+      "snapshot_error_count": 0,
+      "compensated_target_count": 11
+    },
+    "change_tracking": {
+      "touched_observed": 5,
+      "touched_retained": 5,
+      "truncated": false,
+      "bash_mutation": true,
+      "bash_discovered": 11,
+      "bash_discovery_limit": 80,
+      "bash_discovery_truncated": false
+    },
+    "candidates": {
+      "eligible_files": 11,
+      "selected_files": 11,
+      "limit": 20,
+      "truncated": false
+    },
+    "scanning": {
+      "required_files": 11,
+      "scanned_files": 11,
+      "skipped_files": 0,
+      "failed_files": 0,
+      "project_checks_required": 0,
+      "project_checks_completed": 0
+    },
+    "notification": {
+      "eligible_findings": 0,
+      "detailed_findings": 0,
+      "detail_limit": 3,
+      "truncated": false
+    },
+    "reason_counts": {},
+    "reasons": [],
+    "reasons_truncated": false
+  },
+  "generated_at": "2026-09-17T19:49:57.740Z",
+  "session_id": "sess_fef451af-4f56-47b3-923f-c470ffda3a97",
+  "target": ".",
+  "revision": "d5bfab551bae194bc6a49f553afd4efc64054da2",
+  "rules_version": "unavailable",
+  "diff_hash": "b92f230874ee6b7f8730b024eda448044a0800ffa31a721412c7223df09057e4",
+  "diff": {
+    "algorithm": "sha256",
+    "changed_file_count": 11,
+    "changed_files": [
+      {
+        "file": "apps/admin/src/router/index.ts",
+        "ranges": [
+          {
+            "start": 286,
+            "end": 292
+          }
+        ],
+        "before_hash": "044e5f4f421201e6fcd784b715adabaa425ecd247a5335f4bbefd8f6f4206085",
+        "after_hash": "97821412b461e23e49b108f9252fe8469ebce3cb739bf30ad7f07e6b7eeea51b"
+      },
+      {
+        "file": "apps/admin/src/views/page-builder/composables/usePageEditor.ts",
+        "ranges": [
+          {
+            "start": 146,
+            "end": 146
+          }
+        ],
+        "before_hash": "8e6abd5e2cbafffcb4744d8252a620e73b41ff9c7d87520df0600b71245d0bc3",
+        "after_hash": "6fc8b2b135e8a0a0a8514419f0cced914046a736aca98303817b17a3b6d41670"
+      },
+      {
+        "file": "apps/admin/src/views/page-builder/props-panel-coverage.spec.ts",
+        "ranges": [
+          {
+            "start": 141,
+            "end": 141
+          }
+        ],
+        "before_hash": "cf91857ef9b70af5b5076af59c2e9050d2ead0aaacedb59b9bfae1b7b67bc9d0",
+        "after_hash": "821aff5b362b15bce6033a0bb250e9fd3c930623a7702936cab7f1f36fb92e22"
+      },
+      {
+        "file": "apps/mini-program/src/app.config.ts",
+        "ranges": [
+          {
+            "start": 163,
+            "end": 166
+          }
+        ],
+        "before_hash": "4530adf4079d93bdabe5e3156589d23ce159c65f0a74e3c6f6a767cdf38f4cec",
+        "after_hash": "fb6838b15f327c727508416a512fb0eb98fba89f3e4c12a6c01ac8543b9bbf95"
+      },
+      {
+        "file": "apps/mini-program/src/services/api/ai.ts",
+        "ranges": [
+          {
+            "start": 13,
+            "end": 15
+          }
+        ],
+        "before_hash": "6d7879a42d64fec6f4f8d4d24a362fa8f4b7e57dcc10d9c62c71e7f32771cffd",
+        "after_hash": "30a126347f2b80ea236ac3b824ce3b8a953025e3a6da17c5b71dbf9bee8c5dd1"
+      },
+      {
+        "file": "packages/page-renderer-schema/src/types.ts",
+        "ranges": [
+          {
+            "start": 707,
+            "end": 708
+          }
+        ],
+        "before_hash": "fcc41500f06215cbddf2c9c2ec756b9d14f1992ac48ce5af888068378d167edc",
+        "after_hash": "1ee90f7d35dc6f5ae00dda400b490ae9424cfc9b2e49f26154159ba9fc217b6b"
+      },
+      {
+        "file": "packages/page-renderer-schema/src/validation.ts",
+        "ranges": [
+          {
+            "start": 186,
+            "end": 186
+          }
+        ],
+        "before_hash": "481cf7efa5b27976de0f8c5634bcf46f58c9dcf3ef10383a53638dcffc53c1ec",
+        "after_hash": "a11bd57871e3ad310da8463ed423916af08fac7c45e9bcd776826c7b4f4d0088"
+      },
+      {
+        "file": "server/feige-service/src/main/java/com/feige/service/domain/ai/service/CozeService.java",
+        "ranges": [
+          {
+            "start": 49,
+            "end": 58
+          }
+        ],
+        "before_hash": "437450879417dd60ddba558b64b572e0a3279da091e4cd4d86d0adfbce93851e",
+        "after_hash": "f5f56dd07b1d2eda56d4b3731243c563b57555a23f7d4a543bfac73abf728c95"
+      },
+      {
+        "file": "server/feige-service/src/main/java/com/feige/service/domain/ai/service/impl/CozeServiceImpl.java",
+        "ranges": [
+          {
+            "start": 415,
+            "end": 475
+          }
+        ],
+        "before_hash": "3f569deaefefc952e45481f8d52f2745f7b2593a5497d8d1d36faf5c3f42dd9b",
+        "after_hash": "14912dd4a5d8d672543a4bb31d59c462bfde74833b3368a3e920f9a891f5866e"
+      },
+      {
+        "file": "server/feige-service/src/main/java/com/feige/service/domain/trade/service/impl/SecondhandServiceImpl.java",
+        "ranges": [
+          {
+            "start": 188,
+            "end": 188
+          },
+          {
+            "start": 190,
+            "end": 190
+          },
+          {
+            "start": 194,
+            "end": 194
+          }
+        ],
+        "before_hash": "4bfba94aa4b5bca7b5fddb59083aa14443ba0c5b07627b2d8eb3ef1edb13e49b",
+        "after_hash": "04eccaa0ed176f95a705548dc3a2cc44a1a034c2435808abf5825302f8c8e3a2"
+      },
+      {
+        "file": "server/feige-web/src/main/java/com/feige/web/controller/AIController.java",
+        "ranges": [
+          {
+            "start": 146,
+            "end": 168
+          }
+        ],
+        "before_hash": "e0c554c5a87b03d7489716cf11406fe80ae349175e8db5145583e3dd5c1b00ec",
+        "after_hash": "9f18593830c20fbe0b1b70185b841143bbd0025083180b792e3ca01139f9af30"
+      }
+    ]
+  },
+  "timing": {
+    "started_at": "2026-09-17T19:49:55.690Z",
+    "completed_at": "2026-09-17T19:49:57.740Z",
+    "duration_ms": 2050,
+    "measurement": "hook_wall_clock"
+  },
+  "tokens": {
+    "input": 0,
+    "output": 0,
+    "total": 0,
+    "model_calls": 0,
+    "measurement": "known-zero"
+  },
+  "telemetry": {
+    "schemaVersion": "mimosa-gate-telemetry/v1",
+    "profile": "gate",
+    "operation": "Stop",
+    "outcome": "complete",
+    "latencyMs": 2050,
+    "peakMemoryBytes": 163299328,
+    "memoryMeasurement": "max-observed-process-rss",
+    "scannedFiles": 11,
+    "cache": {
+      "hits": 0,
+      "misses": 0,
+      "measurement": "not-applicable"
+    },
+    "denyCount": 0,
+    "tokens": {
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "modelCalls": 0,
+      "measurement": "known-zero"
+    }
+  },
+  "finding_count": 0,
+  "rewake_finding_count": 0,
+  "evidence_boundary": {
+    "scan": "candidate",
+    "static_fix_verification": "observed_static_only",
+    "runtime_verification": "not_performed"
+  },
+  "finding_events": [],
+  "findings": [],
+  "artifacts": {
+    "immutable_report": ".mimosa/reports/task-review-sess_fef451af-4f56-47b3-923f-c470ffda3a97-20260917T194957740Z-41724-77906af19e1b.json",
+    "latest_report": ".mimosa/reports/task-review-sess_fef451af-4f56-47b3-923f-c470ffda3a97.json",
+    "history_summary": ".mimosa/history/run-20260917T194957740Z-41724-77906af19e1b.json"
+  }
+}

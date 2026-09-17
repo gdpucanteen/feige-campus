@@ -1,0 +1,31 @@
+# ============================
+# 开发环境覆盖配置
+# 使用方式: docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+# 功能: 暴露 RabbitMQ 管理界面、MySQL、Redis 等端口供本地调试
+# ============================
+
+services:
+  # 开发环境暴露 RabbitMQ 管理界面 (生产环境不暴露)
+  rabbitmq:
+    ports:
+      - "15672:15672"
+
+  # 开发环境暴露 MySQL 端口
+  mysql:
+    ports:
+      - "3306:3306"
+
+  # 开发环境暴露 Redis 端口
+  redis:
+    ports:
+      - "6379:6379"
+
+  # 开发环境暴露 ES 端口
+  elasticsearch:
+    ports:
+      - "9200:9200"
+
+  # 开发环境暴露后端端口
+  backend:
+    ports:
+      - "8082:8082"

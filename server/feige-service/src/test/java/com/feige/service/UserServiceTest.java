@@ -1,12 +1,13 @@
 package com.feige.service;
 
 import com.feige.common.security.JwtUtils;
-import com.feige.service.entity.User;
-import com.feige.service.service.UserService;
+import com.feige.service.domain.user.entity.User;
+import com.feige.service.domain.user.service.UserService;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -17,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.*;
 @ActiveProfiles("test")
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @Tag("integration")
+@EnabledIfEnvironmentVariable(named = "INTEGRATION_TEST", matches = "true")
 class UserServiceTest {
 
     @Autowired
@@ -58,7 +60,7 @@ class UserServiceTest {
     void testRefreshToken() {
         if (testUserId == null) testUserId = userService.loginByWechat("test_code_001", "test_app_id").user().getUserId();
         UserService.LoginResult loginResult = userService.loginByWechat("test_code_002", "test_app_id");
-        String newAccessToken = userService.refreshToken(loginResult.refreshToken());
+        String newAccessToken = userService.refreshToken(loginResult.refreshToken()).accessToken();
         assertNotNull(newAccessToken);
         assertTrue(jwtUtils.isValid(newAccessToken));
     }
@@ -70,5 +72,56 @@ class UserServiceTest {
         var page = userService.pageUsers(1, 10, null, null);
         assertNotNull(page);
         assertTrue(page.getRecords().size() <= 10);
+    }
+
+    @Test
+    @Order(5)
+    @DisplayName("增加主页浏览量")
+    void testIncrementHomepageView() {
+        if (testUserId == null) testUserId = userService.loginByWechat("test_code_001", "test_app_id").user().getUserId();
+        userService.incrementHomepageView(testUserId);
+        User user = userService.getPublicUserInfo(testUserId);
+        assertNotNull(user);
+    }
+
+    @Test
+    @Order(6)
+    @DisplayName("重复登录返回相同用户ID")
+    void testDuplicateLogin() {
+        UserService.LoginResult r1 = userService.loginByWechat("test_code_dup", "test_app_id");
+        UserService.LoginResult r2 = userService.loginByWechat("test_code_dup", "test_app_id");
+        assertEquals(r1.user().getUserId(), r2.user().getUserId());
+    }
+
+    @Test
+    @Order(7)
+    @DisplayName("获取用户信息-不存在用户返回null或抛异常")
+    void testGetPublicUserInfo_notExist() {
+        assertThrows(com.feige.common.exception.BusinessException.class,
+                () -> userService.getPublicUserInfo("non_existent_user_999"));
+    }
+
+    @Test
+    @Order(8)
+    @DisplayName("分页查询-第二页")
+    void testPageUsers_secondPage() {
+        var page = userService.pageUsers(2, 5, null, null);
+        assertNotNull(page);
+        assertTrue(page.getRecords().size() <= 5);
+    }
+
+    @Test
+    @Order(9)
+    @DisplayName("刷新Token-无效refreshToken抛异常")
+    void testRefreshToken_invalid() {
+        assertThrows(Exception.class, () -> userService.refreshToken("invalid_refresh_token"));
+    }
+
+    @Test
+    @Order(10)
+    @DisplayName("分页查询-按关键词搜索")
+    void testPageUsers_withKeyword() {
+        var page = userService.pageUsers(1, 10, "测试", null);
+        assertNotNull(page);
     }
 }

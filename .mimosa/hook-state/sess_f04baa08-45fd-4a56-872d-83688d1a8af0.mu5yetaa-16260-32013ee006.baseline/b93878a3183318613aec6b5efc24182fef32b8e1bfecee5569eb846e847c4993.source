@@ -1,0 +1,62 @@
+package com.feige.web;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+/**
+ * API集成测试
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@Tag("integration")
+class ApiIntegrationTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Test
+    @DisplayName("获取RSA公钥-无认证")
+    void testGetPublicKey() throws Exception {
+        mockMvc.perform(get("/v1/auth/public-key"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200));
+    }
+
+    @Test
+    @DisplayName("获取学校列表-公开GET")
+    void testGetSchools() throws Exception {
+        mockMvc.perform(get("/v1/content/schools"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("获取板块列表-公开GET")
+    void testGetPlates() throws Exception {
+        mockMvc.perform(get("/v1/content/plates")
+                        .param("schoolId", "1"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("发帖-未认证应拒绝")
+    void testPublishWithoutAuth() throws Exception {
+        mockMvc.perform(post("/v1/content/publish"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("管理后台接口-无ADMIN角色应拒绝")
+    void testAdminWithoutRole() throws Exception {
+        mockMvc.perform(get("/v1/admin/dashboard/stats"))
+                .andExpect(status().isForbidden());
+    }
+}

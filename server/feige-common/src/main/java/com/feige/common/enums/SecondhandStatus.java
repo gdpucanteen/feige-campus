@@ -14,7 +14,9 @@ public enum SecondhandStatus implements IEnum<Integer> {
     ON_SALE(0, "在售"),
     RESERVED(1, "已预定"),
     SOLD(2, "已售出"),
-    REMOVED(3, "已下架");
+    REMOVED(3, "已下架"),
+    /** P2-9.1: 低信用用户发布先审后发（admin 通过后置 0 上线） */
+    PENDING_REVIEW(4, "待审核");
 
     @JsonValue
     private final int code;

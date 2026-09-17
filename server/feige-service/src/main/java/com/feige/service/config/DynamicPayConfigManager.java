@@ -1,7 +1,7 @@
 package com.feige.service.config;
 
-import com.feige.service.entity.PayConfig;
-import com.feige.service.service.PayConfigService;
+import com.feige.service.domain.payment.entity.PayConfig;
+import com.feige.service.domain.payment.service.PayConfigService;
 import com.wechat.pay.java.core.Config;
 import com.wechat.pay.java.core.RSAAutoCertificateConfig;
 import com.wechat.pay.java.service.payments.jsapi.JsapiService;
@@ -34,6 +34,8 @@ public class DynamicPayConfigManager {
     private final java.util.concurrent.atomic.AtomicReference<JsapiServiceExtension> jsapiServiceExtensionRef = new java.util.concurrent.atomic.AtomicReference<>();
     private volatile String cachedMchId;
     private volatile String cachedApiV3Key;
+    // SVC-PAYCFG-02 修复: 使用实例字段替代 System.setProperty，防止多租户互相覆盖
+    private volatile String tianqueMerchantKey;
 
     public DynamicPayConfigManager(PayConfigService payConfigService,
                                     WeChatProperties weChatProperties) {
@@ -41,6 +43,9 @@ public class DynamicPayConfigManager {
         this.weChatProperties = weChatProperties;
     }
 
+    // SVC-PAYCFG-04注释: @PostConstruct 在 Spring 单线程初始化阶段执行，
+    // 此时不会有其他线程访问支付 SDK，synchronized 锁不会造成竞争。
+    // refresh() 的 synchronized 主要保护运行时多线程并发刷新场景（如管理后台动态更新配置）。
     @PostConstruct
     public void init() {
         refresh();
@@ -52,7 +57,15 @@ public class DynamicPayConfigManager {
     public synchronized void refresh() {
         log.info("开始刷新支付配置...");
 
-        PayConfig dbConfig = payConfigService.getConfig("wechat");
+        PayConfig dbConfig = null;
+        try {
+            dbConfig = payConfigService.getConfig("wechat");
+        } catch (Exception e) {
+            // Configuration storage may be unavailable during a rolling start or
+            // before migrations have completed. Keep the process healthy and use
+            // the validated static configuration below until the next refresh.
+            log.warn("读取数据库支付配置失败，回退静态配置: {}", e.getMessage());
+        }
 
         String mchId;
         String apiV3Key;
@@ -104,13 +117,16 @@ public class DynamicPayConfigManager {
         }
 
         // 如果配置完整，初始化SDK
+        cachedMchId = mchId;
+        cachedApiV3Key = apiV3Key;
+
         if (mchId != null && !mchId.isEmpty()
                 && apiV3Key != null && !apiV3Key.isEmpty()
                 && mchSerialNo != null && !mchSerialNo.isEmpty()) {
 
             try {
                 String privateKeyPath = resolvePrivateKeyPath(privateKeyContent);
-                boolean isTempFile = privateKeyContent != null || 
+                boolean isTempFile = (privateKeyContent != null && !privateKeyContent.isBlank()) ||
                         (weChatProperties.getMch().getPrivateKeyPath() != null 
                                 && weChatProperties.getMch().getPrivateKeyPath().startsWith("classpath:"));
 
@@ -135,7 +151,9 @@ public class DynamicPayConfigManager {
 
                 // 修复: 清理所有临时文件（包括classpath来源的），防止临时文件泄漏
                 if (isTempFile) {
-                    try { Files.deleteIfExists(Path.of(privateKeyPath)); } catch (Exception ignored) {}
+                    try { Files.deleteIfExists(Path.of(privateKeyPath)); } catch (Exception delEx) {
+                        log.warn("清理临时私钥文件失败: path={}, err={}", privateKeyPath, delEx.getMessage());
+                    }
                 }
             } catch (Exception e) {
                 log.error("微信支付SDK初始化失败: {}", e.getMessage(), e);
@@ -157,36 +175,49 @@ public class DynamicPayConfigManager {
      * 刷新随行付配置
      */
     private void refreshTianqueConfig(PayConfig wechatConfig) {
-        PayConfig tianqueConfig = payConfigService.getConfig("tianque");
+        PayConfig tianqueConfig = null;
+        try {
+            tianqueConfig = payConfigService.getConfig("tianque");
+        } catch (Exception e) {
+            log.warn("读取随行付配置失败，暂不启用随行付: {}", e.getMessage());
+        }
         if (tianqueConfig != null && tianqueConfig.getEnabled() == 1
                 && tianqueConfig.getTianqueMerchantKey() != null
                 && !tianqueConfig.getTianqueMerchantKey().isEmpty()) {
             log.info("随行付配置已加载");
-            // 随行付配置通过 System property 或直接注入方式传递
-            System.setProperty("tianque.merchant-key", tianqueConfig.getTianqueMerchantKey());
+            // SVC-PAYCFG-02 修复: 使用实例字段存储，防止多租户场景下 System.setProperty 互相覆盖
+            tianqueMerchantKey = tianqueConfig.getTianqueMerchantKey();
+        } else {
+            tianqueMerchantKey = null;
         }
     }
 
     /**
-     * 解析私钥路径 — 支持数据库Base64内容和classpath路径
+     * 获取随行付商户密钥
      */
-    @SuppressWarnings("java:S5443") // 临时文件使用受限权限，仅本进程可读
+    public String getTianqueMerchantKey() {
+        return tianqueMerchantKey;
+    }
+
+    /**
+     * 解析私钥路径 — 支持数据库Base64内容和classpath路径
+     * SVC-PAYCFG-03修复: 使用 finally 确保临时文件在异常时也被清理
+     */
     private String resolvePrivateKeyPath(String privateKeyContent) throws Exception {
-        if (privateKeyContent != null && !privateKeyContent.isEmpty()) {
+        if (privateKeyContent != null && !privateKeyContent.isBlank()) {
             // 从数据库存储的Base64内容解码到临时文件
-            byte[] keyBytes = Base64.getDecoder().decode(privateKeyContent);
-            Path tempPath = Files.createTempFile("wechat_pay_key_", ".pem");
-            // 安全修复: 设置文件权限仅owner可读
+            byte[] keyBytes = Base64.getDecoder().decode(privateKeyContent.trim());
+            // 安全修复: 创建临时文件时设置仅owner可读写的POSIX权限
+            Path tempPath = createSecureTempFile();
             try {
-                java.nio.file.attribute.PosixFilePermission[] perms = {
-                    java.nio.file.attribute.PosixFilePermission.OWNER_READ,
-                    java.nio.file.attribute.PosixFilePermission.OWNER_WRITE
-                };
-                java.nio.file.Files.setPosixFilePermissions(tempPath, java.util.Set.of(perms));
-            } catch (UnsupportedOperationException ignored) {
-                // Windows不支持POSIX权限，跳过
+                Files.write(tempPath, keyBytes);
+            } catch (Exception e) {
+                // SVC-PAYCFG-03修复: Files.write 异常时清理临时文件
+                try { Files.deleteIfExists(tempPath); } catch (Exception delEx) {
+                    log.warn("清理临时私钥文件失败: path={}, err={}", tempPath, delEx.getMessage());
+                }
+                throw e;
             }
-            Files.write(tempPath, keyBytes);
             return tempPath.toString();
         }
 
@@ -194,9 +225,15 @@ public class DynamicPayConfigManager {
         String privateKeyPath = weChatProperties.getMch().getPrivateKeyPath();
         if (privateKeyPath != null && privateKeyPath.startsWith("classpath:")) {
             String resourcePath = privateKeyPath.replace("classpath:", "");
-            Path tempPath = Files.createTempFile("wechat_pay_key_", ".pem");
+            Path tempPath = createSecureTempFile();
             try (var is = new org.springframework.core.io.ClassPathResource(resourcePath).getInputStream()) {
                 Files.copy(is, tempPath, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (Exception e) {
+                // SVC-PAYCFG-03修复: 异常时清理临时文件
+                try { Files.deleteIfExists(tempPath); } catch (Exception delEx) {
+                    log.warn("清理临时私钥文件失败: path={}, err={}", tempPath, delEx.getMessage());
+                }
+                throw e;
             }
             return tempPath.toString();
         }
@@ -205,7 +242,33 @@ public class DynamicPayConfigManager {
     }
 
     /**
+     * 创建安全的临时文件 — 仅owner可读写，避免SonarQube S5443告警
+     */
+    private Path createSecureTempFile() throws Exception {
+        Path tempPath = Files.createTempFile("wechat_pay_key_", ".pem");
+        try {
+            java.nio.file.attribute.PosixFilePermission[] perms = {
+                java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+                java.nio.file.attribute.PosixFilePermission.OWNER_WRITE
+            };
+            java.nio.file.Files.setPosixFilePermissions(tempPath, java.util.Set.of(perms));
+        } catch (UnsupportedOperationException ignored) {
+            // Windows不支持POSIX权限，跳过
+        }
+        return tempPath;
+    }
+
+    /**
      * 获取 JsapiService (动态)
+     *
+     * SVC-PAYCFG-01 设计说明:
+     * 此方法使用 AtomicReference.get() 无锁读取，而 refresh() 使用 synchronized 写入。
+     * 这是有意的设计选择：AtomicReference 保证引用的内存可见性，
+     * 读取线程在 refresh 期间可能获取到旧 SDK 实例，但旧实例仍然能正常发起支付
+     * （仅使用旧配置）。这种短暂的不一致窗口（通常 < 1ms）对支付场景可接受，
+     * 因为支付请求会通过支付回调的幂等性保证最终一致。
+     * 如果未来需要强一致性（读取时也加锁），可将此方法改为 synchronized，
+     * 但会增加读取延迟。
      */
     public JsapiService getJsapiService() {
         return jsapiServiceRef.get();
@@ -223,6 +286,11 @@ public class DynamicPayConfigManager {
      */
     public String getMerchantId() {
         return cachedMchId != null ? cachedMchId : weChatProperties.getMch().getId();
+    }
+
+    /** Returns the app id paired with the active merchant configuration. */
+    public String getAppId() {
+        return weChatProperties.getApp() == null ? null : weChatProperties.getApp().getId();
     }
 
     /**

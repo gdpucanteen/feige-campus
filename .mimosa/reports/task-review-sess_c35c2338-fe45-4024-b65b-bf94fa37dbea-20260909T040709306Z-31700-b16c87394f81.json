@@ -1,0 +1,478 @@
+{
+  "schema_version": "mimosa-task-review/v2",
+  "run_id": "20260909T040709306Z-31700-b16c87394f81",
+  "run_status": "inconclusive",
+  "errors": [
+    {
+      "stage": "candidate-select",
+      "target": "server/feige-service/src/test/java/com/feige/service/ServiceGapBatch2Test.java",
+      "reason": "candidate_limit_exceeded: 29 changed reviewable file(s) were not scanned because the limit is 20"
+    }
+  ],
+  "coverage": {
+    "schema_version": "mimosa-hook-coverage/v1",
+    "status": "partial",
+    "scope": "hook_observed_diff",
+    "baseline": {
+      "complete": true,
+      "captured_files": 1351,
+      "candidate_limit": 5000,
+      "truncated": false,
+      "enumeration_error_count": 0,
+      "snapshot_error_count": 0,
+      "compensated_target_count": 45
+    },
+    "change_tracking": {
+      "touched_observed": 1,
+      "touched_retained": 1,
+      "truncated": false,
+      "bash_mutation": true,
+      "bash_discovered": 49,
+      "bash_discovery_limit": 80,
+      "bash_discovery_truncated": false
+    },
+    "candidates": {
+      "eligible_files": 49,
+      "selected_files": 20,
+      "limit": 20,
+      "truncated": true
+    },
+    "scanning": {
+      "required_files": 19,
+      "scanned_files": 19,
+      "skipped_files": 0,
+      "failed_files": 0,
+      "project_checks_required": 1,
+      "project_checks_completed": 1
+    },
+    "notification": {
+      "eligible_findings": 0,
+      "detailed_findings": 0,
+      "detail_limit": 3,
+      "truncated": false
+    },
+    "reason_counts": {
+      "candidate_limit_exceeded": 1,
+      "project_check_failed": 1
+    },
+    "reasons": [
+      {
+        "code": "candidate_limit_exceeded",
+        "stage": "candidate-select",
+        "target": "server/feige-service/src/test/java/com/feige/service/ServiceGapBatch2Test.java",
+        "detail": "29 changed reviewable file(s) were not scanned because the limit is 20",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "candidate-select",
+        "target": "server/feige-service/src/test/java/com/feige/service/ServiceGapBatch2Test.java",
+        "detail": "candidate_limit_exceeded: 29 changed reviewable file(s) were not scanned because the limit is 20",
+        "affects_completion": true
+      }
+    ],
+    "reasons_truncated": false
+  },
+  "generated_at": "2026-09-09T04:07:09.306Z",
+  "session_id": "sess_c35c2338-fe45-4024-b65b-bf94fa37dbea",
+  "target": ".",
+  "revision": "0da9d3976818cf8681d671c36db5b4ba7914db04",
+  "rules_version": "unavailable",
+  "diff_hash": "4a59f69325c11d2216cff42db39f07b87c553da15b2298b169e18d068641601f",
+  "diff": {
+    "algorithm": "sha256",
+    "changed_file_count": 20,
+    "changed_files": [
+      {
+        "file": "AGENTS.md",
+        "ranges": [
+          {
+            "start": 8,
+            "end": 8
+          },
+          {
+            "start": 269,
+            "end": 269
+          },
+          {
+            "start": 275,
+            "end": 275
+          }
+        ],
+        "before_hash": "1cb22322ea8e51cb15a44e0b3e9763e5287bdaab10ea9f09451f8f9a2f5f9126",
+        "after_hash": "b3c77ff3f0a33d3509158c16996de75623bc8aba395d662cf46db8ebab1bd85a"
+      },
+      {
+        "file": "server/feige-service/src/test/java/com/feige/service/ErrandPartyP0FixesTest.java",
+        "ranges": [
+          {
+            "start": 123,
+            "end": 133
+          },
+          {
+            "start": 135,
+            "end": 139
+          }
+        ],
+        "before_hash": "e08fa951f10e1b7ef3a7938ea1dab4c4cc98808cc3c250739a3898c7beb9b55c",
+        "after_hash": "53a1c4da8b885e1bb586eed5044596e2304c1f469422abe195f52e5779e0da49"
+      },
+      {
+        "file": "server/feige-service/src/test/java/com/feige/service/PaymentServiceUnitTest.java",
+        "ranges": [
+          {
+            "start": 69,
+            "end": 71
+          },
+          {
+            "start": 152,
+            "end": 211
+          }
+        ],
+        "before_hash": "72eb786a739d9133c67bd19e95a3960b2f2839ab8dae5bf34214c2b3219da2ce",
+        "after_hash": "a351f0727d68005988c870185661ccaa06810d0ff6c7562bb48511ffa648b674"
+      },
+      {
+        "file": "server/feige-service/src/test/java/com/feige/service/SecondHandChatCoverageTest.java",
+        "ranges": [
+          {
+            "start": 117,
+            "end": 117
+          },
+          {
+            "start": 119,
+            "end": 123
+          },
+          {
+            "start": 126,
+            "end": 126
+          },
+          {
+            "start": 132,
+            "end": 133
+          },
+          {
+            "start": 136,
+            "end": 190
+          }
+        ],
+        "before_hash": "25b20e955fa6ed6979906bc01552dc444b073ed2e13c8c35ea67010cb35e1d37",
+        "after_hash": "0c3d28357e4be84f48606c2efa863dea10baf6aede31e601aebba5fa971821bd"
+      },
+      {
+        "file": "server/feige-service/src/test/java/com/feige/service/SecondHandChatServiceUnitTest.java",
+        "ranges": [
+          {
+            "start": 6,
+            "end": 6
+          },
+          {
+            "start": 10,
+            "end": 10
+          },
+          {
+            "start": 14,
+            "end": 14
+          },
+          {
+            "start": 21,
+            "end": 21
+          },
+          {
+            "start": 209,
+            "end": 321
+          }
+        ],
+        "before_hash": "140f1417fe2c9419999d5fee0a26dbc5f8e5b099b604c966e7d0d463ebae0c06",
+        "after_hash": "8804387c66afb6d1da410d3c71430a8a1a9d22d460aa60e3d154c1cfd0658cc8"
+      },
+      {
+        "file": "server/feige-service/src/test/java/com/feige/service/SecondhandServiceDeepCoverageTest.java",
+        "ranges": [
+          {
+            "start": 77,
+            "end": 79
+          },
+          {
+            "start": 135,
+            "end": 136
+          },
+          {
+            "start": 138,
+            "end": 138
+          }
+        ],
+        "before_hash": "0fd1f55665079ef236c73501459f612abe86d54f56c2f9686d8c1bc5c8a59d93",
+        "after_hash": "b488ec945cb77444151ec5dcee14959d8de18f283dcf1c1e593f5bc680eab445"
+      },
+      {
+        "file": "server/feige-service/src/test/java/com/feige/service/SecondhandServiceEscrowTest.java",
+        "ranges": [
+          {
+            "start": 43,
+            "end": 44
+          },
+          {
+            "start": 164,
+            "end": 165
+          },
+          {
+            "start": 186,
+            "end": 187
+          },
+          {
+            "start": 195,
+            "end": 217
+          }
+        ],
+        "before_hash": "4fe938bcd32ebb56ad7637ac3c52d9801718e01481f63830c9b9aed1992e0eac",
+        "after_hash": "d776c58b3ecb78fb9ea07a1c72744a86294d757f0a88164fef3da540f8c77976"
+      },
+      {
+        "file": "server/feige-service/src/test/java/com/feige/service/SecondhandServiceImplCoverage2Test.java",
+        "ranges": [
+          {
+            "start": 185,
+            "end": 185
+          },
+          {
+            "start": 187,
+            "end": 187
+          }
+        ],
+        "before_hash": "23de364e3c42056d6ff21023828a6cf98882e650bfec74e7912ffc2b4e6d6a7d",
+        "after_hash": "2088600af33c4d88b21ab11a45700c295083bc728d99cd41ec62ab8a0688dc81"
+      },
+      {
+        "file": "server/feige-service/src/test/java/com/feige/service/SecondhandServiceP0EnhancementTest.java",
+        "ranges": [
+          {
+            "start": 282,
+            "end": 283
+          },
+          {
+            "start": 288,
+            "end": 288
+          },
+          {
+            "start": 290,
+            "end": 298
+          }
+        ],
+        "before_hash": "2a79c6174a37514fd4585424ad39f46c352ef157e5f80dfd75965eb91cb9b564",
+        "after_hash": "f0f94e53f9e74862e18f57e31cb22cc7ab1903cb22181566c43bce8b1391980c"
+      },
+      {
+        "file": "server/feige-web/src/main/java/com/feige/web/config/MybatisPlusConfig.java",
+        "ranges": [
+          {
+            "start": 79,
+            "end": 85
+          }
+        ],
+        "before_hash": "b20b37bac5d643208beef3b7eea09ec4a4cbd0a4cb7565e213af558bec993714",
+        "after_hash": "4665bbe0eae934ee8d8adb0253f1f6eaaa79bfbc0da4b338031afc80cc9a4f3a"
+      },
+      {
+        "file": "server/feige-web/src/main/java/com/feige/web/controller/MiniAppController.java",
+        "ranges": [
+          {
+            "start": 289,
+            "end": 290
+          }
+        ],
+        "before_hash": "2429c3f0b5a82d393c18497cf2b358ba7c3dcd17f9a6d3b64f18222853d1017f",
+        "after_hash": "7a2349ef6fa6d5b3a65f0b84fda87bee8fa035468d88b1e046464e006cc2bdcc"
+      },
+      {
+        "file": "server/feige-web/src/main/java/com/feige/web/controller/RatingController.java",
+        "ranges": [
+          {
+            "start": 137,
+            "end": 154
+          }
+        ],
+        "before_hash": "a503d78f4e341058a102f78ff97c906d869b02c048cd5916b6dd96fad852391c",
+        "after_hash": "b70cb9109d4fa694ccd481a210cc567062b01e2326bca1ae5350609c2f17b79f"
+      },
+      {
+        "file": "server/feige-web/src/main/java/com/feige/web/controller/SecondHandChatController.java",
+        "ranges": [
+          {
+            "start": 33,
+            "end": 34
+          },
+          {
+            "start": 81,
+            "end": 96
+          },
+          {
+            "start": 99,
+            "end": 102
+          }
+        ],
+        "before_hash": "347518e333f11d682dcc6fd8af9bfa6db0a7b2621adf6492fe2d1727a865aee8",
+        "after_hash": "cd0faae33f1cfa512d1025c445915d886280b35dc76f24a46405d04278a65f23"
+      },
+      {
+        "file": "server/feige-web/src/main/java/com/feige/web/controller/SecondhandController.java",
+        "ranges": [
+          {
+            "start": 190,
+            "end": 191
+          },
+          {
+            "start": 199,
+            "end": 199
+          },
+          {
+            "start": 203,
+            "end": 203
+          },
+          {
+            "start": 207,
+            "end": 222
+          }
+        ],
+        "before_hash": "e200d7b1d0c555c796ff854f1e079e76cf31b0edee5d0c050a511744353a8fd4",
+        "after_hash": "895b03f89a017c7be5a8bfe80442c643ab519d70230caff3ab24b0e819316619"
+      },
+      {
+        "file": "server/feige-web/src/main/java/com/feige/web/controller/WeChatController.java",
+        "ranges": [
+          {
+            "start": 133,
+            "end": 134
+          }
+        ],
+        "before_hash": "3e48681be871735b077443c12c269885f0f309e3369d5d3961086213b67ab66a",
+        "after_hash": "e002d25471bf97c11cd19fb051dafaaf49e0835ff1122478eca7243d7d6de127"
+      },
+      {
+        "file": "server/feige-web/src/main/java/com/feige/web/dto/SecondHandChatSendDTO.java",
+        "ranges": [
+          {
+            "start": 30,
+            "end": 32
+          }
+        ],
+        "before_hash": "eeb7c502325735fe4618751c413779143d325560c4f2b6866b4206bbc92098c0",
+        "after_hash": "b0bfc30237a81b0058b442fde83ff1c6ab146bc2708acb42e810b745af997390"
+      },
+      {
+        "file": "server/feige-web/src/test/java/com/feige/web/config/MybatisPlusConfigCoverageTest.java",
+        "ranges": [
+          {
+            "start": 79,
+            "end": 83
+          }
+        ],
+        "before_hash": "2ad34ed0581a596ce11d2fde9f6bf3a23d5244741d4771eb289c7519786b2fcc",
+        "after_hash": "ab719b9a16ff5b3dc7b3edf1b70243a8b83e76f308e1b1c825eb71435714a5d5"
+      },
+      {
+        "file": "server/feige-web/src/test/java/com/feige/web/controller/SecondHandChatControllerTest.java",
+        "ranges": [
+          {
+            "start": 30,
+            "end": 33
+          },
+          {
+            "start": 159,
+            "end": 159
+          },
+          {
+            "start": 163,
+            "end": 163
+          },
+          {
+            "start": 165,
+            "end": 168
+          },
+          {
+            "start": 179,
+            "end": 230
+          }
+        ],
+        "before_hash": "9149d3a61f6a141e870967b61bd038ecdb540d9b5cfa51dc0d2c3847eea21b83",
+        "after_hash": "006e08f827d616ef7fdf709be8858c0204c3e90343c99cc0a0fe707de7d6b7d0"
+      },
+      {
+        "file": "server/feige-web/src/test/java/com/feige/web/controller/SecondhandControllerDeepCoverageTest.java",
+        "ranges": [
+          {
+            "start": 70,
+            "end": 72
+          },
+          {
+            "start": 74,
+            "end": 75
+          }
+        ],
+        "before_hash": "3be213f7a7a222cf15cfd79dcf4582c27cb3364d38e02b6f149d1e0892ac026f",
+        "after_hash": "1770707c5b8ee28a01fa2ddc7f40e80e216d03c54a9d547563b0a755e68a58ba"
+      },
+      {
+        "file": "server/feige-web/src/test/java/com/feige/web/controller/WeChatControllerCoverageTest.java",
+        "ranges": [
+          {
+            "start": 161,
+            "end": 163
+          }
+        ],
+        "before_hash": "ff94b825e5c764d725e20eb2e0ad066c914426cdb7c226dca36bb9aa4e6e7891",
+        "after_hash": "622a3162b42814c6a11344c71f0460ca0f0cfcde097a7645703f716fa3bfd30b"
+      }
+    ]
+  },
+  "timing": {
+    "started_at": "2026-09-09T04:07:07.091Z",
+    "completed_at": "2026-09-09T04:07:09.306Z",
+    "duration_ms": 2215,
+    "measurement": "hook_wall_clock"
+  },
+  "tokens": {
+    "input": 0,
+    "output": 0,
+    "total": 0,
+    "model_calls": 0,
+    "measurement": "known-zero"
+  },
+  "telemetry": {
+    "schemaVersion": "mimosa-gate-telemetry/v1",
+    "profile": "gate",
+    "operation": "Stop",
+    "outcome": "partial/INCONCLUSIVE",
+    "latencyMs": 2215,
+    "peakMemoryBytes": 160497664,
+    "memoryMeasurement": "max-observed-process-rss",
+    "scannedFiles": 19,
+    "cache": {
+      "hits": 0,
+      "misses": 0,
+      "measurement": "not-applicable"
+    },
+    "denyCount": 0,
+    "tokens": {
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "modelCalls": 0,
+      "measurement": "known-zero"
+    }
+  },
+  "finding_count": 0,
+  "rewake_finding_count": 0,
+  "evidence_boundary": {
+    "scan": "candidate",
+    "static_fix_verification": "observed_static_only",
+    "runtime_verification": "not_performed"
+  },
+  "finding_events": [],
+  "findings": [],
+  "artifacts": {
+    "immutable_report": ".mimosa/reports/task-review-sess_c35c2338-fe45-4024-b65b-bf94fa37dbea-20260909T040709306Z-31700-b16c87394f81.json",
+    "latest_report": ".mimosa/reports/task-review-sess_c35c2338-fe45-4024-b65b-bf94fa37dbea.json",
+    "history_summary": ".mimosa/history/run-20260909T040709306Z-31700-b16c87394f81.json"
+  }
+}

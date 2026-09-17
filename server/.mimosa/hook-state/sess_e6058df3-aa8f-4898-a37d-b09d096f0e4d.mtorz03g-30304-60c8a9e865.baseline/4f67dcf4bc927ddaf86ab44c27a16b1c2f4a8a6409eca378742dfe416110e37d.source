@@ -1,0 +1,232 @@
+package com.feige.web.controller.admin;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.feige.common.exception.BusinessException;
+import com.feige.common.result.CommonResult;
+import com.feige.common.result.ErrorCode;
+import com.feige.common.result.PageResult;
+import com.feige.service.domain.trade.entity.Secondhand;
+import com.feige.service.domain.trade.service.SecondhandService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.LocalDateTime;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+
+/**
+ * P0-9修复: 管理后台 - 二手交易管理
+ * 路径: /v1/admin/secondhand/**
+ *
+ * 修复内容:
+ * 1. 全状态分页查询（不硬编码 orderState=0，管理员可见所有状态）
+ * 2. 强制下架/上架（不校验 publisherId，管理员可操作任意商品）
+ * 3. 表格列使用正确字段名 readNum（非 viewCount）
+ */
+@RestController
+@RequestMapping("/v1/admin/secondhand")
+@RequiredArgsConstructor
+@PreAuthorize("hasRole('ADMIN')")
+@Tag(name = "管理后台-二手交易管理", description = "二手商品全状态管理接口")
+public class AdminSecondhandController {
+
+    private final SecondhandService secondhandService;
+
+    /**
+     * 管理后台二手商品列表 — 全状态分页
+     * status: -1=全部, 0=在售, 1=已预订, 2=已售, 3=已下架
+     */
+    @Operation(summary = "二手商品列表(管理-全状态)")
+    @GetMapping
+    public CommonResult<PageResult<Secondhand>> list(
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(defaultValue = "-1") int status,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String orderKind,
+            @RequestParam(required = false) Integer schoolId
+    ) {
+        LambdaQueryWrapper<Secondhand> wrapper = new LambdaQueryWrapper<>();
+        // P0-9修复: 不硬编码 orderState=0，管理员可见所有状态
+        if (status >= 0) {
+            wrapper.eq(Secondhand::getOrderState, status);
+        }
+        if (schoolId != null && schoolId > 0) {
+            wrapper.eq(Secondhand::getSchoolId, schoolId);
+        }
+        if (keyword != null && !keyword.isBlank()) {
+            wrapper.like(Secondhand::getOrderTitle, keyword);
+        }
+        if (orderKind != null && !orderKind.isBlank()) {
+            wrapper.eq(Secondhand::getOrderKind, orderKind);
+        }
+        wrapper.orderByDesc(Secondhand::getCreateTime);
+        Page<Secondhand> p = secondhandService.page(new Page<>(page, size), wrapper);
+        return CommonResult.ok(PageResult.from(p));
+    }
+
+    /**
+     * P0-9修复: 管理员强制下架/上架 — 不校验 publisherId
+     */
+    @Operation(summary = "强制下架/上架商品")
+    @PutMapping("/{id}/status")
+    public CommonResult<Void> updateStatus(
+            @PathVariable String id,
+            @RequestParam int status
+    ) {
+        // 合法状态校验
+        if (status < 0 || status > 3) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "无效状态码: " + status);
+        }
+        // SEC修复: 移除 getById read-modify-write 竞态窗口，直接 CAS 更新
+        int affected = secondhandService.getBaseMapper().update(null,
+                new LambdaUpdateWrapper<Secondhand>()
+                        .eq(Secondhand::getId, id)
+                        .set(Secondhand::getOrderState, status)
+                        .set(Secondhand::getUpdateTime, LocalDateTime.now()));
+        if (affected == 0) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "二手商品不存在");
+        }
+        return CommonResult.ok(null, "操作成功");
+    }
+
+    /**
+     * 管理员查看商品详情 — 含买卖双方与资金状态
+     */
+    @Operation(summary = "商品详情(管理)")
+    @GetMapping("/{id}")
+    public CommonResult<Secondhand> detail(@PathVariable String id) {
+        return CommonResult.ok(secondhandService.getSecondhandDetail(id));
+    }
+
+    // ==================== P2: 运营看板 ====================
+
+    @Operation(summary = "P3: 在途资金监控")
+    @GetMapping("/escrow-fund")
+    public CommonResult<java.util.Map<String, Object>> escrowFundSummary() {
+        return CommonResult.ok(secondhandService.getEscrowFundSummary());
+    }
+
+    @Operation(summary = "P2: 运营看板-数据概览")
+    @GetMapping("/dashboard")
+    public CommonResult<java.util.Map<String, Object>> dashboard(
+            @RequestParam(required = false) Integer schoolId
+    ) {
+        LocalDateTime todayStart = LocalDateTime.now().toLocalDate().atStartOfDay();
+        LocalDateTime weekStart = todayStart.minusDays(7);
+
+        LambdaQueryWrapper<Secondhand> todayWrapper = new LambdaQueryWrapper<>();
+        if (schoolId != null && schoolId > 0) todayWrapper.eq(Secondhand::getSchoolId, schoolId);
+        todayWrapper.ge(Secondhand::getCreateTime, todayStart);
+        long todayPublished = secondhandService.count(todayWrapper);
+
+        LambdaQueryWrapper<Secondhand> weekWrapper = new LambdaQueryWrapper<>();
+        if (schoolId != null && schoolId > 0) weekWrapper.eq(Secondhand::getSchoolId, schoolId);
+        weekWrapper.ge(Secondhand::getCreateTime, weekStart);
+        long weekPublished = secondhandService.count(weekWrapper);
+
+        // Aggregate monetary metrics in SQL. Loading every transaction into the
+        // application made the dashboard O(n) in heap and converted currency
+        // through double, which is both slow and lossy at scale.
+        QueryWrapper<Secondhand> summaryWrapper = new QueryWrapper<>();
+        if (schoolId != null && schoolId > 0) summaryWrapper.eq("school_id", schoolId);
+        summaryWrapper.select(
+                "COALESCE(SUM(CASE WHEN escrow_state = 1 THEN order_cost ELSE 0 END), 0) AS gmv",
+                "SUM(CASE WHEN escrow_state = 1 THEN 1 ELSE 0 END) AS total_deals",
+                "COALESCE(SUM(CASE WHEN escrow_state = 0 THEN order_cost ELSE 0 END), 0) AS escrow_amount",
+                "SUM(CASE WHEN escrow_state = 0 THEN 1 ELSE 0 END) AS escrow_count",
+                "SUM(CASE WHEN escrow_state = 3 THEN 1 ELSE 0 END) AS refund_pending");
+        java.util.Map<String, Object> summary = secondhandService.getBaseMapper().selectMaps(summaryWrapper)
+                .stream().findFirst().orElse(java.util.Collections.emptyMap());
+
+        BigDecimal gmv = decimalMetric(metric(summary, "gmv"));
+        BigDecimal escrowAmount = decimalMetric(metric(summary, "escrow_amount"));
+        long totalDeals = longMetric(metric(summary, "total_deals"));
+        long escrowCount = longMetric(metric(summary, "escrow_count"));
+        long refundPending = longMetric(metric(summary, "refund_pending"));
+        BigDecimal disputeRate = totalDeals > 0
+                ? BigDecimal.valueOf(refundPending).multiply(BigDecimal.valueOf(100))
+                .divide(BigDecimal.valueOf(totalDeals), 2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO;
+
+        java.util.Map<String, Object> stats = new java.util.LinkedHashMap<>();
+        stats.put("todayPublished", todayPublished);
+        stats.put("weekPublished", weekPublished);
+        stats.put("totalDeals", totalDeals);
+        stats.put("gmv", gmv.setScale(2, RoundingMode.HALF_UP));
+        stats.put("escrowAmount", escrowAmount.setScale(2, RoundingMode.HALF_UP));
+        // Preserve the historical JSON shape (an integer count) while keeping
+        // the internal aggregate type wide enough for database results.
+        stats.put("escrowCount", Math.toIntExact(escrowCount));
+        stats.put("refundPending", refundPending);
+        stats.put("disputeRate", disputeRate);
+        return CommonResult.ok(stats);
+    }
+
+    private static BigDecimal decimalMetric(Object value) {
+        if (value instanceof BigDecimal decimal) return decimal;
+        if (value instanceof Number number) {
+            try { return new BigDecimal(number.toString()); } catch (NumberFormatException ignored) { }
+        }
+        if (value != null) {
+            try { return new BigDecimal(value.toString()); } catch (NumberFormatException ignored) { }
+        }
+        return BigDecimal.ZERO;
+    }
+
+    private static Object metric(java.util.Map<String, Object> summary, String name) {
+        Object direct = summary.get(name);
+        if (direct != null) return direct;
+        return summary.entrySet().stream()
+                .filter(entry -> name.equalsIgnoreCase(entry.getKey()))
+                .map(java.util.Map.Entry::getValue)
+                .findFirst().orElse(null);
+    }
+
+    private static long longMetric(Object value) {
+        if (value instanceof Number number) return number.longValue();
+        if (value != null) {
+            try { return Long.parseLong(value.toString()); } catch (NumberFormatException ignored) { }
+        }
+        return 0L;
+    }
+
+    // ==================== P2: 纠纷仲裁工作台 ====================
+
+    @Operation(summary = "P2: 仲裁列表-退款申请中商品")
+    @GetMapping("/arbitration")
+    public CommonResult<PageResult<Secondhand>> arbitrationList(
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) Integer schoolId
+    ) {
+        LambdaQueryWrapper<Secondhand> wrapper = new LambdaQueryWrapper<>();
+        wrapper.in(Secondhand::getEscrowState, 3, 4);
+        if (schoolId != null && schoolId > 0) {
+            wrapper.eq(Secondhand::getSchoolId, schoolId);
+        }
+        wrapper.orderByDesc(Secondhand::getAppealTime);
+        Page<Secondhand> p = secondhandService.page(new Page<>(page, size), wrapper);
+        return CommonResult.ok(PageResult.from(p));
+    }
+
+    @Operation(summary = "P2: 强制放款给卖家")
+    @PutMapping("/arbitration/{id}/release")
+    public CommonResult<Void> forceRelease(@PathVariable String id) {
+        secondhandService.adminForceRelease(id);
+        return CommonResult.ok(null, "已强制放款给卖家");
+    }
+
+    @Operation(summary = "P2: 强制退款给买家")
+    @PutMapping("/arbitration/{id}/refund")
+    public CommonResult<Void> forceRefund(@PathVariable String id) {
+        secondhandService.adminForceRefund(id);
+        return CommonResult.ok(null, "已强制退款给买家");
+    }
+}

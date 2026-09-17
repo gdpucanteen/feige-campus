@@ -1,0 +1,248 @@
+# ============================================================
+# ⚠⚠⚠ 启用前必读：存量数据迁移是强制前置条件（V2复审修复 V2-7）⚠⚠⚠
+# 本 profile 生效后，bbs_content/bbs_comment/bbs_chat/bbs_loginrecord/
+# bbs_errand_order/bbs_pay_record 的读写将路由到分表(content_0..15 等)。
+# 而历史(未启用 sharding 的)环境中这些单表名恰是本规则的"逻辑表名"——
+# 存量数据全部写在物理单表中，切换 profile 后查询只会落在空分表上，
+# 历史数据将"全部不可见"。启用前必须先执行存量数据迁移到分表：
+#   ① 执行 V_sharding_001__create_shard_tables.sql 创建空分表；
+#   ② 按分片算法(HASH_MOD/INLINE，见本文件 shardingAlgorithms)把单表
+#      存量分发到各分表，并校验行数一致；
+#   ③ 迁移步骤与回滚方案见根目录 README.md「启用 Sharding 分库分表的前置条件」。
+# ============================================================
+# ============================================================
+# 肥哥校园 — ShardingSphere 分库分表配置
+# ============================================================
+# 启用方式: spring.profiles.active=prod,sharding
+# 本配置为分库分表的完整配置, 在双写迁移阶段使用
+# 迁移完成后此配置将成为生产默认配置
+# ============================================================
+
+spring:
+  shardingsphere:
+    # ===== 数据源配置: 按限界上下文分库 =====
+    datasource:
+      names: ds_user,ds_content,ds_social,ds_trade,ds_errand,ds_payment,ds_operation,ds_course
+      ds_user:
+        type: com.zaxxer.hikari.HikariDataSource
+        driver-class-name: com.mysql.cj.jdbc.Driver
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_user?useUnicode=true&characterEncoding=utf8mb4&useSSL=${DB_USE_SSL:true}&requireSSL=true&serverTimezone=Asia/Shanghai
+        username: ${DB_USER:feige_app}
+        password: ${DB_PASSWORD}
+        connection-timeout: 30000
+        idle-timeout: 600000
+        max-lifetime: 1800000
+        maximum-pool-size: 20
+      ds_content:
+        type: com.zaxxer.hikari.HikariDataSource
+        driver-class-name: com.mysql.cj.jdbc.Driver
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_content?useUnicode=true&characterEncoding=utf8mb4&useSSL=${DB_USE_SSL:true}&requireSSL=true&serverTimezone=Asia/Shanghai
+        username: ${DB_USER:feige_app}
+        password: ${DB_PASSWORD}
+        connection-timeout: 30000
+        idle-timeout: 600000
+        max-lifetime: 1800000
+        maximum-pool-size: 20
+      ds_social:
+        type: com.zaxxer.hikari.HikariDataSource
+        driver-class-name: com.mysql.cj.jdbc.Driver
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_social?useUnicode=true&characterEncoding=utf8mb4&useSSL=${DB_USE_SSL:true}&requireSSL=true&serverTimezone=Asia/Shanghai
+        username: ${DB_USER:feige_app}
+        password: ${DB_PASSWORD}
+        connection-timeout: 30000
+        idle-timeout: 600000
+        max-lifetime: 1800000
+        maximum-pool-size: 20
+      ds_trade:
+        type: com.zaxxer.hikari.HikariDataSource
+        driver-class-name: com.mysql.cj.jdbc.Driver
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_trade?useUnicode=true&characterEncoding=utf8mb4&useSSL=${DB_USE_SSL:true}&requireSSL=true&serverTimezone=Asia/Shanghai
+        username: ${DB_USER:feige_app}
+        password: ${DB_PASSWORD}
+        connection-timeout: 30000
+        idle-timeout: 600000
+        max-lifetime: 1800000
+        maximum-pool-size: 10
+      ds_errand:
+        type: com.zaxxer.hikari.HikariDataSource
+        driver-class-name: com.mysql.cj.jdbc.Driver
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_errand?useUnicode=true&characterEncoding=utf8mb4&useSSL=${DB_USE_SSL:true}&requireSSL=true&serverTimezone=Asia/Shanghai
+        username: ${DB_USER:feige_app}
+        password: ${DB_PASSWORD}
+        connection-timeout: 30000
+        idle-timeout: 600000
+        max-lifetime: 1800000
+        maximum-pool-size: 15
+      ds_payment:
+        type: com.zaxxer.hikari.HikariDataSource
+        driver-class-name: com.mysql.cj.jdbc.Driver
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_payment?useUnicode=true&characterEncoding=utf8mb4&useSSL=${DB_USE_SSL:true}&requireSSL=true&serverTimezone=Asia/Shanghai
+        username: ${DB_USER:feige_app}
+        password: ${DB_PASSWORD}
+        connection-timeout: 30000
+        idle-timeout: 600000
+        max-lifetime: 1800000
+        maximum-pool-size: 10
+      ds_operation:
+        type: com.zaxxer.hikari.HikariDataSource
+        driver-class-name: com.mysql.cj.jdbc.Driver
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_operation?useUnicode=true&characterEncoding=utf8mb4&useSSL=${DB_USE_SSL:true}&requireSSL=true&serverTimezone=Asia/Shanghai
+        username: ${DB_USER:feige_app}
+        password: ${DB_PASSWORD}
+        connection-timeout: 30000
+        idle-timeout: 600000
+        max-lifetime: 1800000
+        maximum-pool-size: 10
+      ds_course:
+        type: com.zaxxer.hikari.HikariDataSource
+        driver-class-name: com.mysql.cj.jdbc.Driver
+        jdbc-url: jdbc:mysql://${DB_HOST:mysql}:3306/feige_course?useUnicode=true&characterEncoding=utf8mb4&useSSL=${DB_USE_SSL:true}&requireSSL=true&serverTimezone=Asia/Shanghai
+        username: ${DB_USER:feige_app}
+        password: ${DB_PASSWORD}
+        connection-timeout: 30000
+        idle-timeout: 600000
+        max-lifetime: 1800000
+        maximum-pool-size: 10
+
+    # ===== 分表规则 =====
+    # BUG-10修复(三重错位):
+    #   ① 逻辑表名与实体 @TableName 对齐——全部业务实体表带 bbs_ 前缀
+    #      (bbs_content/bbs_comment/bbs_chat/bbs_loginrecord/bbs_errand_order/bbs_pay_record)，
+    #      原规则逻辑表均无前缀，任何 SQL 都不会命中分片规则，分片形同虚设；
+    #      actualDataNodes 仍指向迁移 DDL(V_sharding_001) 创建的物理分表名(xxx_${0..N})。
+    #   ② 分片列与物理列名对齐——bbs_pay_record/bbs_content/bbs_comment/bbs_chat 的列是
+    #      camelCase(userId/contentId/senderId，分表经 LIKE bbs_* 复制而来)，
+    #      bbs_loginrecord/bbs_errand_order 的列是 snake_case(user_id/school_id)。
+    #   ③ 分片算法——userId/contentId/senderId/user_id 均为字符串列(雪花数字串)，
+    #      INLINE 的 Groovy `${str % N}` 对 String 无法取模，统一改为 HASH_MOD(对字符串哈希取模)；
+    #      school_id 为 INT 列，保留 INLINE 取模。
+    # 注: 未纳入规则的 bbs_* 单表由 ShardingSphere 5.x 单表元数据自动加载路由
+    #     （各表在各限界上下文库中唯一，无需也不能设置单一 default-data-source）。
+    rules:
+      sharding:
+        tables:
+          # bbs_content 表: 按 userId 分 16 表, 存储在 ds_content
+          bbs_content:
+            actualDataNodes: ds_content.content_${0..15}
+            databaseStrategy:
+              none: {}
+            tableStrategy:
+              standard:
+                shardingColumn: userId
+                shardingAlgorithm:
+                  name: content_table_inline
+            keyGenerateStrategy:
+              column: id
+              keyGeneratorName: snowflake
+
+          # bbs_comment 表: 按 contentId 分 32 表, 存储在 ds_content
+          bbs_comment:
+            actualDataNodes: ds_content.comment_${0..31}
+            databaseStrategy:
+              none: {}
+            tableStrategy:
+              standard:
+                shardingColumn: contentId
+                shardingAlgorithm:
+                  name: comment_table_inline
+            keyGenerateStrategy:
+              column: id
+              keyGeneratorName: snowflake
+
+          # bbs_chat 表: 按 senderId 分 64 表, 存储在 ds_social
+          # SHARD-004修复: 分片列从 from_uid 改为 senderId（与 Java 实体 @TableField 对齐）
+          bbs_chat:
+            actualDataNodes: ds_social.chat_${0..63}
+            databaseStrategy:
+              none: {}
+            tableStrategy:
+              standard:
+                shardingColumn: senderId
+                shardingAlgorithm:
+                  name: chat_table_inline
+            keyGenerateStrategy:
+              column: id
+              keyGeneratorName: snowflake
+
+          # bbs_loginrecord 表: 按 user_id 分 8 表, 存储在 ds_user（实体列名 snake_case）
+          bbs_loginrecord:
+            actualDataNodes: ds_user.login_record_${0..7}
+            databaseStrategy:
+              none: {}
+            tableStrategy:
+              standard:
+                shardingColumn: user_id
+                shardingAlgorithm:
+                  name: login_record_table_inline
+            keyGenerateStrategy:
+              column: id
+              keyGeneratorName: snowflake
+
+          # bbs_errand_order 表: 按 school_id 分 8 表, 存储在 ds_errand（实体列名 snake_case, INT）
+          bbs_errand_order:
+            actualDataNodes: ds_errand.errand_order_${0..7}
+            databaseStrategy:
+              none: {}
+            tableStrategy:
+              standard:
+                shardingColumn: school_id
+                shardingAlgorithm:
+                  name: errand_order_table_inline
+            keyGenerateStrategy:
+              column: id
+              keyGeneratorName: snowflake
+
+          # bbs_pay_record 表: 按 userId 分 8 表, 存储在 ds_payment（实体列名 camelCase String）
+          bbs_pay_record:
+            actualDataNodes: ds_payment.pay_record_${0..7}
+            databaseStrategy:
+              none: {}
+            tableStrategy:
+              standard:
+                shardingColumn: userId
+                shardingAlgorithm:
+                  name: pay_record_table_inline
+            keyGenerateStrategy:
+              column: id
+              keyGeneratorName: snowflake
+
+        # ===== 分表算法 =====
+        shardingAlgorithms:
+          content_table_inline:
+            # BUG-10修复: userId 为字符串列，INLINE 表达式无法取模，改为 HASH_MOD
+            type: HASH_MOD
+            props:
+              sharding-count: 16
+          comment_table_inline:
+            type: HASH_MOD
+            props:
+              sharding-count: 32
+          chat_table_inline:
+            type: HASH_MOD
+            props:
+              sharding-count: 64
+          login_record_table_inline:
+            type: HASH_MOD
+            props:
+              sharding-count: 8
+          errand_order_table_inline:
+            # school_id 为 INT 列，保留 INLINE 取模
+            type: INLINE
+            props:
+              algorithm-expression: errand_order_${school_id % 8}
+          pay_record_table_inline:
+            # BUG-10修复: userId 为字符串列(雪花数字串)，INLINE `user_id % 8` 无法计算，改为 HASH_MOD
+            type: HASH_MOD
+            props:
+              sharding-count: 8
+
+        # ===== 分布式 ID 生成器 (Snowflake) =====
+        keyGenerators:
+          snowflake:
+            type: SNOWFLAKE
+            props:
+              worker-id: ${WORKER_ID:1}
+
+    props:
+      sql-show: false
+      sql-simple: false

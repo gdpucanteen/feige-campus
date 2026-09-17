@@ -6,7 +6,11 @@ export const walletApi = {
   balance: () =>
     request<number>({ url: '/v1/wallet/balance' }),
   withdraw: (amount: number, description?: string) =>
-    request<unknown>({ url: '/v1/wallet/withdraw', method: 'POST', params: { amount, description } }),
+    request<{ id: string; amount: number; state: number }>({ url: '/v1/wallet/withdraw', method: 'POST', data: { amount, description } }),
   records: (page = 1, pageSize = 10) =>
     request<PageResult<unknown>>({ url: '/v1/wallet/records', params: { page, pageSize } }),
+  incomeTotal: () =>
+    request<number>({ url: '/v1/wallet/income-total' }),
+  profitRanking: (params?: { schoolId?: number; page?: number; pageSize?: number }) =>
+    request<PageResult<unknown>>({ url: '/v1/wallet/profit-ranking', params: params as Record<string, string | number | boolean | undefined> | undefined }),
 }

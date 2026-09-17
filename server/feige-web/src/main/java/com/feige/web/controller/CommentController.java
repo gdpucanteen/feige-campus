@@ -2,9 +2,9 @@ package com.feige.web.controller;
 
 import com.feige.common.result.CommonResult;
 import com.feige.common.result.PageResult;
-import com.feige.service.entity.Comment;
-import com.feige.service.service.CommentService;
-import com.feige.web.dto.CommentPublishDTO;
+import com.feige.service.domain.content.entity.Comment;
+import com.feige.service.domain.content.service.CommentService;
+import com.feige.web.dto.content.CommentPublishDTO;
 import com.feige.web.security.RateLimit;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -31,7 +31,7 @@ public class CommentController {
 
     @Operation(summary = "发布评论")
     @PostMapping("/publish")
-    @RateLimit(key = "user", limit = 20, window = 60, name = "comment-publish")
+    @RateLimit(key = "user", limit = 10, window = 60, name = "comment-publish")
     public CommonResult<Comment> publishComment(@Valid @RequestBody CommentPublishDTO dto, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
         // S5修复: 使用DTO防止Mass Assignment，敏感字段服务端赋值
@@ -55,14 +55,24 @@ public class CommentController {
         return CommonResult.ok(result, "评论发布成功");
     }
 
+    /** 保留旧的 Java 调用签名，兼容内部调用方。 */
+    public CommonResult<PageResult<Comment>> getMainComments(String contentId, int page, int pageSize) {
+        var p = commentService.pageMainComments(page, pageSize, contentId);
+        return CommonResult.ok(PageResult.from(p));
+    }
+
     @Operation(summary = "获取帖子的主评论列表")
     @GetMapping("/main/{contentId}")
     public CommonResult<PageResult<Comment>> getMainComments(
             @PathVariable String contentId,
             @RequestParam(defaultValue = "1") int page,
-            @RequestParam(defaultValue = "10") int pageSize
+            @RequestParam(defaultValue = "10") int pageSize,
+            jakarta.servlet.http.HttpServletRequest request
     ) {
-        var p = commentService.pageMainComments(page, pageSize, contentId);
+        String userId = (String) request.getAttribute("userId");
+        var p = org.springframework.util.StringUtils.hasText(userId)
+                ? commentService.pageMainComments(page, pageSize, contentId, "new", userId)
+                : commentService.pageMainComments(page, pageSize, contentId);
         return CommonResult.ok(PageResult.from(p));
     }
 
@@ -74,6 +84,7 @@ public class CommentController {
 
     @Operation(summary = "点赞/取消点赞评论")
     @PostMapping("/{commentId}/like")
+    @com.feige.web.security.RateLimit(key = "user", limit = 30, window = 60, name = "like-comment")
     public CommonResult<Void> likeComment(
             @PathVariable String commentId,
             @RequestParam(defaultValue = "true") boolean isLike,

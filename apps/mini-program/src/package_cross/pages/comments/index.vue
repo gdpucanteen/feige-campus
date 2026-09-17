@@ -1,31 +1,35 @@
 <template>
   <view class="comments-page">
-    <CustomNavBar title="评论" show-back />
+    <CustomNavBar :title="t('评论')" show-back />
 
     <scroll-view scroll-y class="comments-page__list" @scrolltolower="loadMore">
-      <view v-if="loading && commentList.length === 0" class="comments-page__loading">加载中...</view>
-      <view v-if="!loading && commentList.length === 0" class="comments-page__empty">暂无评论，快来抢沙发~</view>
+<view v-if="loading && commentList.length === 0" class="comments-page__loading">{{ t('加载中...') }}</view>
+<view v-if="!loading && commentList.length === 0" class="comments-page__empty">{{ t('暂无评论，快来抢沙发~') }}</view>
 
+      <!-- BUG-15修复: 对齐 Comment 实体（无 nickName/headimgUrl/schoolName，统一匿名展示）；
+           点赞数用 upNum；子回复按 childrenNum 从 /v1/comment/child/{commentId} 拉取 -->
       <view v-for="(comment, i) in commentList" :key="i" class="comments-page__item">
-        <image class="comments-page__avatar" :src="comment.headimgUrl || ''" mode="aspectFill" />
+        <view class="comments-page__avatar comments-page__avatar--fallback">👤</view>
         <view class="comments-page__item-body">
           <view class="comments-page__item-header">
-            <text class="comments-page__item-name">{{ comment.nickName || '匿名' }}</text>
-            <text class="comments-page__item-school">{{ comment.schoolName }}</text>
+            <text class="comments-page__item-name">{{ t('匿名用户') }}</text>
           </view>
           <text class="comments-page__item-text">{{ comment.commentText }}</text>
           <view class="comments-page__item-meta">
             <text class="comments-page__item-time">{{ comment.createTime }}</text>
             <view class="comments-page__item-actions">
-              <text @tap="toggleCommentLike(comment)">👍 {{ comment.likeNum || 0 }}</text>
-              <text @tap="reply(comment)">回复</text>
+              <text @tap="toggleCommentLike(comment)">👍 {{ comment.upNum || 0 }}</text>
+              <text @tap="reply(comment)">{{ t('回复') }}</text>
             </view>
           </view>
           <!-- 子回复 -->
+          <view v-if="(comment.childrenNum || 0) > 0 && !comment.replies" class="comments-page__replies-toggle" @tap="loadReplies(comment)">
+            {{ t('查看') }} {{ comment.childrenNum }} {{ t('条回复') }}
+          </view>
           <view v-if="comment.replies && comment.replies.length > 0" class="comments-page__replies">
             <view v-for="(reply, ri) in comment.replies" :key="ri" class="comments-page__reply">
-              <text class="comments-page__reply-name">{{ reply.nickName }}</text>
-              <text v-if="reply.toNickName" class="comments-page__reply-to"> 回复 </text>
+              <text class="comments-page__reply-name">{{ reply.nickName || t('匿名用户') }}</text>
+              <text v-if="reply.toNickName" class="comments-page__reply-to"> {{ t('回复') }} </text>
               <text v-if="reply.toNickName" class="comments-page__reply-name">{{ reply.toNickName }}</text>
               <text class="comments-page__reply-text">：{{ reply.commentText }}</text>
             </view>
@@ -33,14 +37,14 @@
         </view>
       </view>
 
-      <view v-if="loading && commentList.length > 0" class="comments-page__more">加载中...</view>
-      <view v-if="!loading && !hasMore && commentList.length > 0" class="comments-page__end">没有更多了</view>
+      <view v-if="loading && commentList.length > 0" class="comments-page__more">{{ t('加载中...') }}</view>
+      <view v-if="!loading && !hasMore && commentList.length > 0" class="comments-page__end">{{ t('没有更多了') }}</view>
     </scroll-view>
 
     <!-- 底部输入 -->
     <view class="comments-page__input-bar">
-      <input class="comments-page__input" v-model="inputText" :placeholder="placeholder" confirm-type="send" @confirm="sendComment" />
-      <view class="comments-page__send-btn" @tap="sendComment">发送</view>
+      <input v-model="inputText" class="comments-page__input" :placeholder="placeholder" confirm-type="send" @confirm="sendComment" />
+      <view class="comments-page__send-btn" @tap="sendComment">{{ t('发送') }}</view>
     </view>
   </view>
 </template>
@@ -49,22 +53,38 @@
 import { ref, computed } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { contentApi } from '@/services/api'
+import { contentApi, commentApi } from '@/services/api'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const contentId = ref('')
 const loading = ref(false)
 const hasMore = ref(true)
 const page = ref(1)
 const inputText = ref('')
-const replyTo = ref<any>(null)
-const commentList = ref<any[]>([])
+type Reply = { nickName?: string; toNickName?: string; commentText?: string }
+/** 对齐后端 Comment 实体字段（commentText/upNum/childrenNum/replyNickName） */
+type Comment = {
+  commentId?: string
+  commentText?: string
+  createTime?: string
+  upNum?: number
+  childrenNum?: number
+  /** 本地会话点赞态（后端未返回当前用户点赞状态） */
+  liked?: boolean
+  /** 仅本地回复目标使用（回复列表项可能带昵称，后端实体无此字段） */
+  nickName?: string
+  replies?: Reply[]
+}
+const replyTo = ref<Comment | null>(null)
+const commentList = ref<Comment[]>([])
 
-const placeholder = computed(() => replyTo.value ? `回复 ${replyTo.value.nickName}` : '写评论...')
+const placeholder = computed(() => replyTo.value ? `回复 ${replyTo.value.nickName}` : t('写评论...'))
 
 useLoad((options) => {
   contentId.value = options?.id || ''
   if (!contentId.value) {
-    Taro.showToast({ title: '参数错误', icon: 'none' })
+    Taro.showToast({ title: t('参数错误'), icon: 'none' })
     setTimeout(() => Taro.navigateBack(), 1000)
     return
   }
@@ -76,7 +96,7 @@ const loadComments = async (isLoadMore = false) => {
   if (!isLoadMore) { page.value = 1 }
   loading.value = true
   try {
-    const res = await contentApi.comments(Number(contentId.value), { page: page.value, pageSize: 20 } as Record<string, string | number | boolean | undefined>)
+    const res = await contentApi.comments(contentId.value, { page: page.value, pageSize: 20 } as Record<string, string | number | boolean | undefined>) as unknown as { list?: Comment[] } | Comment[]
     const items = Array.isArray(res) ? res : (res?.list || [])
     if (isLoadMore) {
       commentList.value = [...commentList.value, ...items]
@@ -84,8 +104,10 @@ const loadComments = async (isLoadMore = false) => {
       commentList.value = items
     }
     hasMore.value = items.length >= 20
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+  } catch (e) {
+    // P1修复: 加载更多失败时回退页码，防止跳页丢数据
+    if (isLoadMore && page.value > 1) page.value--
+    Taro.showToast({ title: e instanceof Error ? e.message : t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
@@ -98,56 +120,90 @@ const loadMore = () => {
   }
 }
 
-const reply = (comment: any) => {
+const reply = (comment: Comment) => {
   replyTo.value = comment
 }
 
+/** BUG-15修复: 按后端 CommentPublishDTO 契约发布
+ * （原 parentId 字段不存在被丢弃，"回复"实际发成了 isMain=1 的顶级评论） */
 const sendComment = async () => {
-  if (!inputText.value) { Taro.showToast({ title: '请输入评论', icon: 'none' }); return }
+  if (!inputText.value) { Taro.showToast({ title: t('请输入评论'), icon: 'none' }); return }
   try {
-    await contentApi.comment(Number(contentId.value), {
-      commentText: inputText.value,
-      parentId: replyTo.value?.commentId,
-    } as Record<string, string | number | boolean | undefined>)
+    if (replyTo.value) {
+      await commentApi.publish({
+        contentId: contentId.value,
+        commentText: inputText.value,
+        replyCommentId: String(replyTo.value.commentId || ''),
+        isReply: 1,
+        isMain: 0,
+      })
+    } else {
+      await commentApi.publish({
+        contentId: contentId.value,
+        commentText: inputText.value,
+        isMain: 1,
+      })
+    }
     inputText.value = ''
     replyTo.value = null
-    Taro.showToast({ title: '评论成功', icon: 'success' })
+    Taro.showToast({ title: t('评论成功'), icon: 'success' })
     loadComments()
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '评论失败', icon: 'none' })
+  } catch (e) {
+    Taro.showToast({ title: e instanceof Error ? e.message : t('评论失败'), icon: 'none' })
   }
 }
 
-const toggleCommentLike = async (comment: any) => {
+/** BUG-15修复: 子评论从后端 /v1/comment/child/{commentId} 拉取（原 comment.replies 字段不存在，永不渲染） */
+const loadReplies = async (comment: Comment) => {
+  if (!comment.commentId || comment.replies) return
   try {
-    await contentApi.likeComment(comment.commentId)
-    comment.isLike = !comment.isLike
-    comment.likeNum = (comment.likeNum || 0) + (comment.isLike ? 1 : -1)
-  } catch (e) { console.warn('加载评论失败', e) }
+    const res = await commentApi.getChild(String(comment.commentId))
+    const list = (Array.isArray(res) ? res : []) as Array<{ replyNickName?: string; commentText?: string }>
+    comment.replies = list.map((c) => ({
+      nickName: t('匿名用户'),
+      toNickName: c?.replyNickName || '',
+      commentText: c?.commentText || '',
+    }))
+  } catch (e) {
+    Taro.showToast({ title: e instanceof Error ? e.message : t('加载失败'), icon: 'none' })
+  }
+}
+
+const toggleCommentLike = async (comment: Comment) => {
+  if (!comment.commentId) return
+  try {
+    // BUG-15修复: 取消赞需传 isLike=false（原固定 isLike:true，UI 取消但服务端不取消，状态永久漂移）
+    const next = !comment.liked
+    await commentApi.like(String(comment.commentId), next)
+    comment.liked = next
+    comment.upNum = Math.max(0, (comment.upNum || 0) + (next ? 1 : -1))
+  } catch (e) { console.warn('评论点赞失败', e) }
 }
 </script>
 
 <style lang="scss">
-.comments-page { min-height: 100vh; background: #f5f5f5; }
+.comments-page { min-height: 100vh; background: var(--bg-primary); }
 .comments-page__list { height: calc(100vh - 120rpx); }
-.comments-page__loading, .comments-page__empty { text-align: center; padding: 80rpx; color: #999; font-size: 28rpx; }
-.comments-page__more, .comments-page__end { text-align: center; padding: 24rpx; color: #ccc; font-size: 24rpx; }
+.comments-page__loading, .comments-page__empty { text-align: center; padding: 80rpx; color: var(--text-tertiary); font-size: 28rpx; }
+.comments-page__more, .comments-page__end { text-align: center; padding: 24rpx; color: var(--text-disabled); font-size: 24rpx; }
 .comments-page__item { display: flex; background: #fff; padding: 24rpx; margin: 0 16rpx 8rpx; border-radius: 12rpx; }
 .comments-page__avatar { width: 64rpx; height: 64rpx; border-radius: 50%; background: #eee; flex-shrink: 0; }
+.comments-page__avatar--fallback { display: flex; align-items: center; justify-content: center; font-size: 36rpx; }
+.comments-page__replies-toggle { margin-top: 12rpx; font-size: 24rpx; color: var(--accent); }
 .comments-page__item-body { flex: 1; margin-left: 16rpx; }
 .comments-page__item-header { display: flex; align-items: center; gap: 12rpx; margin-bottom: 8rpx; }
-.comments-page__item-name { font-size: 28rpx; font-weight: 600; color: #333; }
-.comments-page__item-school { font-size: 22rpx; color: #4f46e5; background: #eef2ff; padding: 2rpx 8rpx; border-radius: 6rpx; }
-.comments-page__item-text { font-size: 28rpx; color: #333; line-height: 1.6; display: block; }
+.comments-page__item-name { font-size: 28rpx; font-weight: 600; color: var(--text-primary); }
+.comments-page__item-school { font-size: 22rpx; color: var(--accent); background: rgba(79, 70, 229, 0.08); padding: 2rpx 8rpx; border-radius: 6rpx; }
+.comments-page__item-text { font-size: 28rpx; color: var(--text-primary); line-height: 1.6; display: block; }
 .comments-page__item-meta { display: flex; justify-content: space-between; align-items: center; margin-top: 12rpx; }
-.comments-page__item-time { font-size: 22rpx; color: #999; }
-.comments-page__item-actions { display: flex; gap: 24rpx; font-size: 24rpx; color: #666; }
-.comments-page__replies { background: #f9f9f9; border-radius: 12rpx; padding: 16rpx; margin-top: 12rpx; }
-.comments-page__reply { font-size: 26rpx; color: #666; margin-bottom: 8rpx; }
-.comments-page__reply-name { color: #4f46e5; font-weight: 500; }
-.comments-page__reply-to { color: #999; }
-.comments-page__reply-text { color: #333; }
+.comments-page__item-time { font-size: 22rpx; color: var(--text-tertiary); }
+.comments-page__item-actions { display: flex; gap: 24rpx; font-size: 24rpx; color: var(--text-secondary); }
+.comments-page__replies { background: var(--bg-primary); border-radius: 12rpx; padding: 16rpx; margin-top: 12rpx; }
+.comments-page__reply { font-size: 26rpx; color: var(--text-secondary); margin-bottom: 8rpx; }
+.comments-page__reply-name { color: var(--accent); font-weight: 500; }
+.comments-page__reply-to { color: var(--text-tertiary); }
+.comments-page__reply-text { color: var(--text-primary); }
 .comments-page__input-bar { position: fixed; bottom: 0; left: 0; right: 0; display: flex; align-items: center; gap: 16rpx; padding: 16rpx 24rpx; background: #fff; box-shadow: 0 -4rpx 16rpx rgba(0,0,0,0.06); }
-.comments-page__input { flex: 1; height: 72rpx; background: #f5f5f5; border-radius: 36rpx; padding: 0 32rpx; font-size: 28rpx; }
-.comments-page__send-btn { background: #4f46e5; color: #fff; padding: 16rpx 32rpx; border-radius: 36rpx; font-size: 28rpx; font-weight: 600; }
+.comments-page__input { flex: 1; height: 72rpx; background: var(--bg-primary); border-radius: 36rpx; padding: 0 32rpx; font-size: 28rpx; }
+.comments-page__send-btn { background: var(--accent); color: #fff; padding: 16rpx 32rpx; border-radius: 36rpx; font-size: 28rpx; font-weight: 600; }
 </style>

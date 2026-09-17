@@ -26,7 +26,7 @@ export async function safeCall<T>(
       import('element-plus').then(({ ElMessage }) => {
         const msg = err instanceof Error ? err.message : (options.errorMsg || '操作失败')
         ElMessage.error(msg)
-      })
+      }).catch(() => { /* element-plus 加载失败，忽略 */ })
     }
     return options.fallback
   }
@@ -135,6 +135,23 @@ export function validateVideoFile(file: File): { valid: boolean; error?: string 
   return { valid: true }
 }
 
+// ============ RISK-003: XSS 防护 ============
+
+/**
+ * HTML 转义工具函数 — 将用户输入安全地嵌入纯文本上下文
+ * 修复 RISK-003: 管理后台多处 ElMessageBox.confirm 拼接用户输入（如昵称、标题），
+ * 虽然默认不渲染 HTML，但作为深度防御措施，统一对用户输入进行转义。
+ */
+export function escapeHtml(str: unknown): string {
+  if (str === null || str === undefined) return ''
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
 // ============ M11: 表单预处理 ============
 
 /**
@@ -161,12 +178,12 @@ export function setupNetworkMonitor() {
   window.addEventListener('offline', () => {
     import('element-plus').then(({ ElMessage }) => {
       ElMessage.warning('网络已断开，请检查网络连接')
-    })
+    }).catch(() => { /* element-plus 加载失败，忽略 */ })
   })
   window.addEventListener('online', () => {
     import('element-plus').then(({ ElMessage }) => {
       ElMessage.success('网络已恢复')
-    })
+    }).catch(() => { /* element-plus 加载失败，忽略 */ })
   })
 }
 

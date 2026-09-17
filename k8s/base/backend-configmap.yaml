@@ -1,0 +1,45 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-config
+  namespace: feige-prod
+  labels:
+    app: backend
+data:
+  SPRING_PROFILES_ACTIVE: "prod"
+  DB_HOST: "mysql.feige-middleware.svc.cluster.local"
+  DB_PORT: "3306"
+  DB_NAME: "bbs_feige"
+  DB_USER: "feige_app"
+  REDIS_HOST: "redis.feige-middleware.svc.cluster.local"
+  REDIS_PORT: "6379"
+  ES_URIS: "https://elasticsearch.feige-middleware.svc.cluster.local:9200"
+  ES_SCHEME: "https"
+  # 架构不足8修复: 显式禁用ES，与application.yml默认值对齐
+  ES_ENABLED: "false"
+  RABBITMQ_HOST: "rabbitmq.feige-middleware.svc.cluster.local"
+  RABBITMQ_PORT: "5672"
+  # DEPLOY-002修复: RABBITMQ_USER 移入 backend-secret.yaml，不在 ConfigMap 中硬编码
+  # G-1修复: 与 docker-compose.yml 一致，-Xmx1g
+  # BUG-349修复: HeapDumpPath 改为 /tmp，兼容 readOnlyRootFilesystem
+  JAVA_OPTS: "-Xms512m -Xmx1g -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp/heapdump.hprof -XX:MaxMetaspaceSize=256m"
+  SPRINGDOC_ENABLED: "false"
+  # INFRA-051: 阿里云短信服务配置
+  SMS_ALIYUN_SIGN_NAME: "肥哥校园"
+  SMS_ALIYUN_ENDPOINT: "dysmsapi.aliyuncs.com"
+  # INFRA-062: 分片一致性校验开关
+  SHARDING_CONSISTENCY_CHECK_ENABLED: "false"
+  # B-7: 钉钉告警配置
+  ALERT_DINGTALK_ENABLED: "false"
+  ALERT_DINGTALK_WEBHOOK_URL: ""
+  ALERT_DINGTALK_SECRET: ""
+  # 教务系统
+  EDU_SYSTEM_ENABLED: "true"
+  EDU_SYSTEM_LOGIN_URL: "http://jwsys.gdpu.edu.cn/xtgl/login_slogin.html"
+  # V4-R3-G1修复: 教务 HTTPS 校验开关（默认 false=fail-closed；生产必须保持 false，
+  # 置 true 会明文提交学生账号密码，见 docs/operations/KNOWN-ISSUES-AND-OPS.md 第 7 节）
+  EDU_SYSTEM_ALLOW_INSECURE: "false"
+  # BUG-350修复: 邀请码生成配置
+  INVITATION_CODE_LENGTH: "8"
+  INVITATION_CODE_CHARS: "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+  INVITATION_MAX_RETRIES: "10"

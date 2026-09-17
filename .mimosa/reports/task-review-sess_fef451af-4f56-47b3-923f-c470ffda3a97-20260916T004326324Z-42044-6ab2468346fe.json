@@ -1,0 +1,144 @@
+{
+  "schema_version": "mimosa-task-review/v2",
+  "run_id": "20260916T004326324Z-42044-6ab2468346fe",
+  "run_status": "completed",
+  "errors": [],
+  "coverage": {
+    "schema_version": "mimosa-hook-coverage/v1",
+    "status": "complete",
+    "scope": "hook_observed_diff",
+    "baseline": {
+      "complete": true,
+      "captured_files": 1482,
+      "candidate_limit": 5000,
+      "truncated": false,
+      "enumeration_error_count": 0,
+      "snapshot_error_count": 0,
+      "compensated_target_count": 2
+    },
+    "change_tracking": {
+      "touched_observed": 2,
+      "touched_retained": 2,
+      "truncated": false,
+      "bash_mutation": true,
+      "bash_discovered": 2,
+      "bash_discovery_limit": 80,
+      "bash_discovery_truncated": false
+    },
+    "candidates": {
+      "eligible_files": 2,
+      "selected_files": 2,
+      "limit": 20,
+      "truncated": false
+    },
+    "scanning": {
+      "required_files": 2,
+      "scanned_files": 2,
+      "skipped_files": 0,
+      "failed_files": 0,
+      "project_checks_required": 0,
+      "project_checks_completed": 0
+    },
+    "notification": {
+      "eligible_findings": 0,
+      "detailed_findings": 0,
+      "detail_limit": 3,
+      "truncated": false
+    },
+    "reason_counts": {},
+    "reasons": [],
+    "reasons_truncated": false
+  },
+  "generated_at": "2026-09-16T00:43:26.324Z",
+  "session_id": "sess_fef451af-4f56-47b3-923f-c470ffda3a97",
+  "target": ".",
+  "revision": "3c3138a3f6e60085516d1dace2db08ec41031929",
+  "rules_version": "unavailable",
+  "diff_hash": "3bab40b8cd835e010b2e273e229aa78ff3116b1bc785806c9acb3f71c53206cc",
+  "diff": {
+    "algorithm": "sha256",
+    "changed_file_count": 2,
+    "changed_files": [
+      {
+        "file": "apps/mini-program/src/services/api/content.ts",
+        "ranges": [
+          {
+            "start": 61,
+            "end": 63
+          }
+        ],
+        "before_hash": "a6ae860479eb4fe023e38e39186bd222d238830b08bbe03d2ba9f08d77dfbe1c",
+        "after_hash": "b013e1d0641a2622fc7092bca45e090a2d9e567a9d1b9e0f95d1be7cabd42e24"
+      },
+      {
+        "file": "server/feige-web/src/main/java/com/feige/web/controller/PlateController.java",
+        "ranges": [
+          {
+            "start": 17,
+            "end": 17
+          },
+          {
+            "start": 31,
+            "end": 32
+          },
+          {
+            "start": 101,
+            "end": 107
+          }
+        ],
+        "before_hash": "7bd4077ce032dcd071795f2f48257ced44896e8f83ea5f1d2feaa15ed1bb31f6",
+        "after_hash": "8d3344fc2f4b6af608ef7322b124e644140bd4e4e6e5a4e537d4e130a0c7bf7d"
+      }
+    ]
+  },
+  "timing": {
+    "started_at": "2026-09-16T00:43:25.109Z",
+    "completed_at": "2026-09-16T00:43:26.324Z",
+    "duration_ms": 1215,
+    "measurement": "hook_wall_clock"
+  },
+  "tokens": {
+    "input": 0,
+    "output": 0,
+    "total": 0,
+    "model_calls": 0,
+    "measurement": "known-zero"
+  },
+  "telemetry": {
+    "schemaVersion": "mimosa-gate-telemetry/v1",
+    "profile": "gate",
+    "operation": "Stop",
+    "outcome": "complete",
+    "latencyMs": 1215,
+    "peakMemoryBytes": 167014400,
+    "memoryMeasurement": "max-observed-process-rss",
+    "scannedFiles": 2,
+    "cache": {
+      "hits": 0,
+      "misses": 0,
+      "measurement": "not-applicable"
+    },
+    "denyCount": 0,
+    "tokens": {
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "modelCalls": 0,
+      "measurement": "known-zero"
+    }
+  },
+  "finding_count": 0,
+  "rewake_finding_count": 0,
+  "evidence_boundary": {
+    "scan": "candidate",
+    "static_fix_verification": "observed_static_only",
+    "runtime_verification": "not_performed"
+  },
+  "finding_events": [],
+  "findings": [],
+  "artifacts": {
+    "immutable_report": ".mimosa/reports/task-review-sess_fef451af-4f56-47b3-923f-c470ffda3a97-20260916T004326324Z-42044-6ab2468346fe.json",
+    "latest_report": ".mimosa/reports/task-review-sess_fef451af-4f56-47b3-923f-c470ffda3a97.json",
+    "history_summary": ".mimosa/history/run-20260916T004326324Z-42044-6ab2468346fe.json"
+  }
+}

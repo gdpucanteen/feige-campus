@@ -1,9 +1,6 @@
 # Day14: Grafana 告警规则 (Unified Alerting Provisioning)
-# 启动 Grafana 时自动加载，无需手动在 UI 配置
-# 文档要求的三条告警规则：
-#   1. HTTP 5xx 错误率 > 5%  (持续 2min)
-#   2. HTTP P99 响应时间 > 2s (持续 5min)
-#   3. JVM 堆内存使用率 > 85% (持续 5min)
+# P0增强: 从 3 条扩展到 10 条告警规则
+# 覆盖: HTTP错误率/延迟/JVM堆内存/容器重启/DB连接池/Redis/CPU/磁盘/支付失败率/限流
 
 apiVersion: 1
 
@@ -127,5 +124,707 @@ groups:
           description: "当前堆内存使用率: {{ $values.A }}，阈值 85%。可能需要扩容或排查内存泄漏。"
         labels:
           severity: warning
+          team: backend
+        isPaused: false
+
+      # ===== 告警 4: 容器频繁重启 (P0新增) =====
+      - title: "容器频繁重启"
+        uid: alert-container-restart
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'increase(container_restart_total{container_label_com_docker_compose_service=~"feige.*"}[10m])'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 3
+        noDataState: NoData
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: "容器在 10 分钟内重启超过 3 次"
+          description: "容器 {{ $labels.container_label_com_docker_compose_service }} 频繁重启，可能存在 OOM 或启动失败。"
+        labels:
+          severity: critical
+          team: ops
+        isPaused: false
+
+      # ===== 告警 5: 数据库连接池使用率高 (P0新增) =====
+      - title: "数据库连接池使用率高"
+        uid: alert-db-pool
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'hikaricp_connections_active / hikaricp_connections_max'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0.8
+        noDataState: NoData
+        execErrState: Error
+        for: 3m
+        annotations:
+          summary: "HikariCP 数据库连接池使用率超过 80%"
+          description: "当前连接池使用率: {{ $values.A }}，阈值 80%。可能存在慢查询或连接泄漏。"
+        labels:
+          severity: warning
+          team: backend
+        isPaused: false
+
+      # ===== 告警 6: 主机 CPU 使用率高 (P0新增) =====
+      - title: "主机 CPU 使用率高"
+        uid: alert-cpu-high
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: '100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 80
+        noDataState: NoData
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "主机 CPU 使用率超过 80%"
+          description: "当前 CPU 使用率: {{ $values.A }}%，阈值 80%。可能需要扩容或排查高 CPU 进程。"
+        labels:
+          severity: warning
+          team: ops
+        isPaused: false
+
+      # ===== 告警 7: 主机磁盘空间不足 (P0新增) =====
+      - title: "主机磁盘空间不足"
+        uid: alert-disk-space
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: '100 - (node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} * 100)'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 85
+        noDataState: NoData
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "主机磁盘使用率超过 85%"
+          description: "当前磁盘使用率: {{ $values.A }}%，阈值 85%。请清理日志/临时文件或扩容。"
+        labels:
+          severity: warning
+          team: ops
+        isPaused: false
+
+      # ===== 告警 8: 服务不可用 (P0新增) =====
+      - title: "后端服务不可用"
+        uid: alert-service-down
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'up{job="feige-campus"}'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params:
+                      - 1
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 1m
+        annotations:
+          summary: "后端服务不可用"
+          description: "Prometheus 无法抓取后端指标，服务可能已宕机。请立即检查！"
+        labels:
+          severity: critical
+          team: ops
+        isPaused: false
+
+      # ===== 告警 9: JVM 线程数过高 (P0新增) =====
+      - title: "JVM 线程数过高"
+        uid: alert-jvm-threads
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'jvm_threads_states_threads{state="runnable"}'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 200
+        noDataState: NoData
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "JVM runnable 线程数超过 200"
+          description: "当前 runnable 线程数: {{ $values.A }}，阈值 200。可能存在线程泄漏或死锁。"
+        labels:
+          severity: warning
+          team: backend
+        isPaused: false
+
+      # ===== 告警 10: Redis 连接失败 (P0新增) =====
+      - title: "Redis 连接异常"
+        uid: alert-redis-down
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'redis_up'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params:
+                      - 1
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 1m
+        annotations:
+          summary: "Redis 连接异常"
+          description: "Redis 不可用，缓存和限流功能将受影响。请检查 Redis 容器状态。"
+        labels:
+          severity: critical
+          team: backend
+        isPaused: false
+
+      # ===== 告警 11: MySQL 连接数使用率高 (P3新增) =====
+      - title: "MySQL 连接数使用率高"
+        uid: alert-mysql-conn
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'mysql_global_status_threads_connected / mysql_global_variables_max_connections'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0.8
+        noDataState: NoData
+        execErrState: Error
+        for: 3m
+        annotations:
+          summary: "MySQL 连接使用率超过 80%"
+          description: "当前连接使用率: {{ $values.A }}，阈值 80%。可能需要增加 max_connections。"
+        labels:
+          severity: warning
+          team: backend
+        isPaused: false
+
+      # ===== 告警 12: MySQL 慢查询率过高 (P3新增) =====
+      - title: "MySQL 慢查询率过高"
+        uid: alert-mysql-slow
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'rate(mysql_global_status_slow_queries[5m])'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 1
+        noDataState: NoData
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "MySQL 慢查询率过高"
+          description: "慢查询速率: {{ $values.A }}/s，阈值 1/s。建议检查慢查询日志。"
+        labels:
+          severity: warning
+          team: backend
+        isPaused: false
+
+      # ===== 告警 13: Redis 内存使用率高 (P3新增) =====
+      - title: "Redis 内存使用率高"
+        uid: alert-redis-mem
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'redis_memory_used_bytes / redis_memory_max_bytes'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0.8
+        noDataState: NoData
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "Redis 内存使用率超过 80%"
+          description: "当前内存使用率: {{ $values.A }}，阈值 80%。建议扩容或清理过期 key。"
+        labels:
+          severity: warning
+          team: backend
+        isPaused: false
+
+      # ===== 告警 14: JVM GC 停顿时间过长 (P3新增) =====
+      - title: "JVM GC 停顿时间过长"
+        uid: alert-jvm-gc
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'rate(jvm_gc_pause_seconds_sum[5m])'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0.5
+        noDataState: NoData
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "JVM GC 每秒停顿超过 0.5s"
+          description: "GC 速率: {{ $values.A }}s/s，可能影响吞吐量。建议检查 GC 日志。"
+        labels:
+          severity: warning
+          team: backend
+        isPaused: false
+
+      # ===== 告警 15: 黑盒探针失败 (P3新增) =====
+      - title: "端点不可达"
+        uid: alert-blackbox-down
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'probe_success'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params:
+                      - 1
+        noDataState: Alerting
+        execErrState: Alerting
+        for: 2m
+        annotations:
+          summary: "端点不可达: {{ $labels.instance }}"
+          description: "目标 {{ $labels.instance }} ({{ $labels.probe_type }}) 连续 2 分钟不可达。"
+        labels:
+          severity: critical
+          team: ops
+        isPaused: false
+
+      # ===== 告警 16: SSL 证书即将过期 (P3新增) =====
+      - title: "SSL 证书即将过期"
+        uid: alert-ssl-expiring
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: prometheus
+            model:
+              expr: 'probe_ssl_earliest_cert_expiry - time()'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 3600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: lt
+                    params:
+                      - 1209600
+        noDataState: NoData
+        execErrState: Error
+        for: 1h
+        annotations:
+          summary: "SSL 证书即将过期: {{ $labels.instance }}"
+          description: "证书将在 {{ $values.A | humanizeDuration }} 后过期，请及时续期。"
+        labels:
+          severity: warning
+          team: ops
+        isPaused: false
+
+      # ===== 告警 17: ERROR 日志突增 (P3新增, Loki) =====
+      - title: "ERROR 日志突增"
+        uid: alert-loki-error-spike
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: loki
+            model:
+              expr: 'sum(count_over_time({app="feige-campus", level="ERROR"}[5m]))'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 10
+        noDataState: NoData
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "ERROR 日志在 5 分钟内超过 10 条"
+          description: "近5分钟 ERROR 日志数: {{ $values.A }}，阈值 10。请检查日志排查问题。"
+        labels:
+          severity: critical
+          team: backend
+        isPaused: false
+
+      # ===== 告警 18: WARN 日志大量堆积 (P3新增, Loki) =====
+      - title: "WARN 日志大量堆积"
+        uid: alert-loki-warn-flood
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: loki
+            model:
+              expr: 'sum(count_over_time({app="feige-campus", level="WARN"}[10m]))'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 600
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 100
+        noDataState: NoData
+        execErrState: Error
+        for: 5m
+        annotations:
+          summary: "WARN 日志在 10 分钟内超过 100 条"
+          description: "近10分钟 WARN 日志数: {{ $values.A }}，阈值 100。可能存在潜在问题。"
+        labels:
+          severity: warning
+          team: backend
+        isPaused: false
+
+      # ===== 告警 19: 异常退出/Stacktrace (P3新增, Loki) =====
+      - title: "检测到异常 StackTrace"
+        uid: alert-loki-stacktrace
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: loki
+            model:
+              expr: 'sum(count_over_time({app="feige-campus"} |= "Exception" | regexp "(?i)(NullPointer|OutOfMemory|StackOverflow|ClassNotFound|IllegalState|ConcurrentModification)"[5m]))'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0
+        noDataState: NoData
+        execErrState: Error
+        for: 1m
+        annotations:
+          summary: "检测到 Java 异常 StackTrace"
+          description: "近5分钟检测到 {{ $values.A }} 条包含严重异常类型的日志 (NPE/OOM/SOF/CNF/ISE/CME)。"
+        labels:
+          severity: critical
+          team: backend
+        isPaused: false
+
+      # ===== 告警 20: 数据库连接异常 (P3新增, Loki) =====
+      - title: "数据库连接异常日志"
+        uid: alert-loki-db-error
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: loki
+            model:
+              expr: 'sum(count_over_time({app="feige-campus"} |= "HikariPool" |~ "(?i)(Connection.*not available|timeout|deadlock|too many connections)"[5m]))'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 3
+        noDataState: NoData
+        execErrState: Error
+        for: 2m
+        annotations:
+          summary: "HikariCP 数据库连接池异常"
+          description: "近5分钟检测到 {{ $values.A }} 条数据库连接相关错误日志。"
+        labels:
+          severity: warning
+          team: backend
+        isPaused: false
+
+      # ===== 告警 21: OOM 内存溢出风险 (P3新增, Loki) =====
+      - title: "OOM 内存溢出风险"
+        uid: alert-loki-oom
+        condition: B
+        data:
+          - refId: A
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: loki
+            model:
+              expr: 'sum(count_over_time({app="feige-campus"} |~ "(?i)(OutOfMemoryError|heap space|GC overhead|Direct buffer memory)"[5m]))'
+              instant: true
+              refId: A
+          - refId: B
+            relativeTimeRange:
+              from: 300
+              to: 0
+            datasourceUid: __expr__
+            model:
+              type: threshold
+              expression: A
+              refId: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params:
+                      - 0
+        noDataState: NoData
+        execErrState: Error
+        for: 0s
+        annotations:
+          summary: "检测到 OOM 内存溢出错误"
+          description: "近5分钟检测到 {{ $values.A }} 条 OOM 相关日志，可能需要扩容或排查内存泄漏。"
+        labels:
+          severity: critical
           team: backend
         isPaused: false

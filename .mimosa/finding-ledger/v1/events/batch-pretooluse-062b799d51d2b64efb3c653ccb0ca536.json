@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "mimosa-finding-ledger-batch/v1",
+  "batchId": "pretooluse-062b799d51d2b64efb3c653ccb0ca536",
+  "runId": null,
+  "runStatus": "completed",
+  "coverage": {
+    "status": "complete",
+    "reasons": []
+  },
+  "source": {
+    "component": "zcode-hook",
+    "operationId": "PreToolUse"
+  },
+  "revision": null,
+  "diffHash": null,
+  "rulesVersion": null,
+  "sessionHash": "a06213dadef17ee2692ea73b5e8b85806bbf373822f5a8a212299cc030b4bc28",
+  "reportRef": null,
+  "events": [
+    {
+      "eventId": "hook-ef6f6b11185c69a0395ff075d0730a6a",
+      "findingId": "mimosa-b81c032c0f27098877010106",
+      "type": "finding_blocked",
+      "at": "2026-09-08T21:18:24.071Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceUnitTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "2ba39ae583da825064fa0cb0b93e980d775793c71653e2313e10946a0a052995",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 1,
+      "endLine": 1,
+      "reasonCode": "deny",
+      "reportedToAgent": true,
+      "evidence": {
+        "kind": "source",
+        "boundary": "candidate",
+        "producer": "deterministic",
+        "evidenceHash": "2ba39ae583da825064fa0cb0b93e980d775793c71653e2313e10946a0a052995"
+      },
+      "sequence": 0
+    }
+  ],
+  "observedFindingIds": [],
+  "verifiedFiles": [],
+  "recordedAt": "2026-09-08T21:18:24.317Z"
+}

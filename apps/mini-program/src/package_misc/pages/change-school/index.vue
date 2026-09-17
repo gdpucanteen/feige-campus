@@ -1,22 +1,22 @@
 <template>
   <view class="change-school-page">
-    <CustomNavBar title="选择学校" show-back />
+    <CustomNavBar :title="t('选择学校')" show-back />
 
     <!-- 搜索栏 -->
     <view class="change-school-page__search">
       <input
-        class="change-school-page__search-input"
         v-model="searchText"
-        placeholder="搜索我日常浏览的学校"
+        class="change-school-page__search-input"
+        :placeholder="t('搜索我日常浏览的学校')"
         @confirm="handleSearch"
       />
-      <view class="change-school-page__search-btn" @tap="handleSearch">搜索</view>
+      <view class="change-school-page__search-btn" @tap="handleSearch">{{ t('搜索') }}</view>
     </view>
 
     <!-- 搜索结果 -->
     <view v-if="showSearchResult" class="change-school-page__section">
-      <view class="change-school-page__section-title">搜索结果</view>
-      <view v-if="searchResults.length === 0" class="change-school-page__empty">未找到相关学校</view>
+      <view class="change-school-page__section-title">{{ t('搜索结果') }}</view>
+      <view v-if="searchResults.length === 0" class="change-school-page__empty">{{ t('未找到相关学校') }}</view>
       <view
         v-for="school in searchResults"
         :key="school.schoolId"
@@ -32,21 +32,21 @@
     <!-- 当前选择 -->
     <view v-else>
       <view v-if="currentSchool" class="change-school-page__section">
-        <view class="change-school-page__section-title">当前选择</view>
+        <view class="change-school-page__section-title">{{ t('当前选择') }}</view>
         <view class="change-school-page__school" @tap="selectSchool(currentSchool)">
           <image v-if="currentSchool.schoolAddress" class="change-school-page__school-avatar" :src="currentSchool.schoolAddress" mode="aspectFill" />
           <view v-else class="change-school-page__school-avatar-placeholder">{{ currentSchool.schoolName?.[0] || '?' }}</view>
           <view>
             <text class="change-school-page__school-name">{{ currentSchool.schoolName }}</text>
-            <text class="change-school-page__school-tag">当前</text>
+            <text class="change-school-page__school-tag">{{ t('当前') }}</text>
           </view>
         </view>
       </view>
 
       <!-- 已开通院校 -->
       <view class="change-school-page__section">
-        <view class="change-school-page__section-title">已开通院校</view>
-        <view v-if="loading" class="change-school-page__loading">加载中...</view>
+        <view class="change-school-page__section-title">{{ t('已开通院校') }}</view>
+        <view v-if="loading" class="change-school-page__loading">{{ t('加载中...') }}</view>
         <template v-for="school in schoolList" :key="school.schoolId">
           <view
             v-if="!currentSchool || school.schoolId !== currentSchool.schoolId"
@@ -64,19 +64,28 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import Taro from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { contentApi } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
+import { useI18n } from 'vue-i18n'
 
+const { t } = useI18n()
 const auth = useAuthStore()
 const loading = ref(false)
 const searchText = ref('')
 const showSearchResult = ref(false)
-const schoolList = ref<any[]>([])
-const searchResults = ref<any[]>([])
-const currentSchool = ref<any>(null)
+type School = { schoolId?: number; schoolName?: string; schoolAddress?: string }
+const schoolList = ref<School[]>([])
+const searchResults = ref<School[]>([])
+const currentSchool = ref<School | null>(null)
+
+// BUG-29修复: 定时器句柄提到 setup 顶层
+let navTimer: ReturnType<typeof setTimeout> | null = null
+onUnmounted(() => {
+  if (navTimer) { clearTimeout(navTimer); navTimer = null }
+})
 
 onMounted(async () => {
   await loadSchools()
@@ -85,13 +94,13 @@ onMounted(async () => {
 const loadSchools = async () => {
   loading.value = true
   try {
-    const res: any = await contentApi.getSchools()
+    const res = await contentApi.getSchools() as School[]
     const list = Array.isArray(res) ? res : []
     schoolList.value = list
     // 找到当前学校
-    currentSchool.value = list.find((s: any) => s.schoolId === auth.schoolId) || null
-  } catch (e: any) {
-    Taro.showToast({ title: e?.message || '加载失败', icon: 'none' })
+    currentSchool.value = list.find((s) => s.schoolId === auth.schoolId) || null
+  } catch (e) {
+    Taro.showToast({ title: e instanceof Error ? e.message : t('加载失败'), icon: 'none' })
   } finally {
     loading.value = false
   }
@@ -104,7 +113,7 @@ const handleSearch = async () => {
   }
 
   try {
-    const res: any = await contentApi.searchSchool('', searchText.value)
+    const res = await contentApi.searchSchool('', searchText.value) as School[]
     searchResults.value = Array.isArray(res) ? res : []
     showSearchResult.value = true
   } catch {
@@ -116,18 +125,20 @@ const handleSearch = async () => {
   }
 }
 
-const selectSchool = (school: any) => {
+const selectSchool = (school: School) => {
   if (!school?.schoolId) return
 
   Taro.showModal({
-    title: '切换学校',
-    content: `确定切换到「${school.schoolName}」吗？`,
+    title: t('切换学校'),
+    content: `${t('确定切换到')}「${school.schoolName}」${t('吗？')}`,
     success: (res) => {
       if (res.confirm) {
-        auth.setSchoolId(school.schoolId)
+        auth.setSchoolId(Number(school.schoolId))
         currentSchool.value = school
-        Taro.showToast({ title: '切换成功', icon: 'success' })
-        setTimeout(() => {
+        Taro.showToast({ title: t('切换成功'), icon: 'success' })
+        // BUG-29修复: 定时器句柄提到 setup 顶层，onUnmounted 在同步 setup 期间注册
+        // （原先在异步回调里注册 onUnmounted，钩子永不生效，重复确认会多次 reLaunch）
+        navTimer = setTimeout(() => {
           Taro.reLaunch({ url: '/pages/index/index' })
         }, 1000)
       }
@@ -138,26 +149,26 @@ const selectSchool = (school: any) => {
 
 <style lang="scss">
 .change-school-page {
-  min-height: 100vh; background: #f5f5f5;
+  min-height: 100vh; background: var(--bg-primary);
 
   &__search {
     display: flex; align-items: center; padding: 16rpx 24rpx; background: #fff; gap: 16rpx;
   }
-  &__search-input { flex: 1; height: 72rpx; background: #f5f5f5; border-radius: 36rpx; padding: 0 32rpx; font-size: 28rpx; }
-  &__search-btn { color: #4f46e5; font-size: 28rpx; font-weight: 600; }
+  &__search-input { flex: 1; height: 72rpx; background: var(--bg-primary); border-radius: 36rpx; padding: 0 32rpx; font-size: 28rpx; }
+  &__search-btn { color: var(--accent); font-size: 28rpx; font-weight: 600; }
 
   &__section { background: #fff; margin-top: 16rpx; padding: 0 24rpx; }
   &__section-title { font-size: 24rpx; color: gray; font-weight: 700; padding: 24rpx 0 12rpx; }
-  &__loading { text-align: center; padding: 60rpx; color: #999; font-size: 28rpx; }
-  &__empty { text-align: center; padding: 60rpx; color: #999; font-size: 28rpx; }
+  &__loading { text-align: center; padding: 60rpx; color: var(--text-tertiary); font-size: 28rpx; }
+  &__empty { text-align: center; padding: 60rpx; color: var(--text-tertiary); font-size: 28rpx; }
 
   &__school {
     display: flex; align-items: center; padding: 24rpx 0; border-bottom: 1rpx solid #f5f5f5;
   }
   &__school:last-child { border: none; }
-  &__school-avatar { width: 80rpx; height: 80rpx; border-radius: 50%; margin-right: 24rpx; background: #f0f0f0; }
+  &__school-avatar { width: 80rpx; height: 80rpx; border-radius: 50%; margin-right: 24rpx; background: var(--border-light); }
   &__school-avatar-placeholder { width: 80rpx; height: 80rpx; border-radius: 50%; margin-right: 24rpx; background: #8072f3; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 36rpx; font-weight: 700; }
-  &__school-name { font-size: 30rpx; font-weight: 700; color: #333; }
-  &__school-tag { font-size: 22rpx; color: #4f46e5; background: #f5f3ff; padding: 4rpx 12rpx; border-radius: 6rpx; margin-left: 12rpx; }
+  &__school-name { font-size: 30rpx; font-weight: 700; color: var(--text-primary); }
+  &__school-tag { font-size: 22rpx; color: var(--accent); background: rgba(124, 58, 237, 0.08); padding: 4rpx 12rpx; border-radius: 6rpx; margin-left: 12rpx; }
 }
 </style>

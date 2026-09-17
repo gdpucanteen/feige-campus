@@ -1,0 +1,26 @@
+{
+  "trade": {
+    "publish": "发布商品",
+    "buy": "购买",
+    "sold": "已售出",
+    "price": "价格",
+    "condition": "成色",
+    "description": "商品描述",
+    "contactSeller": "联系卖家",
+    "new": "全新",
+    "likeNew": "几乎全新",
+    "used": "有使用痕迹",
+    "manage": "二手交易",
+    "searchProduct": "搜索商品",
+    "browse": "浏览",
+    "stateOnSale": "在售",
+    "stateReserved": "已预订",
+    "stateSold": "已售出",
+    "stateOffline": "已下架",
+    "noData": "暂无二手交易记录",
+    "takeDown": "下架",
+    "putUp": "上架",
+    "stateChangeConfirm": "确定要{action}商品",
+    "actionConfirm": "确认"
+  }
+}

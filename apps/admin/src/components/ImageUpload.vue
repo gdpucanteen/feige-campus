@@ -2,7 +2,7 @@
   <div class="image-upload">
     <el-input
       v-model="imageUrl"
-      placeholder="图片URL"
+      :placeholder="t('图片URL')"
       style="flex: 1"
     />
     <el-upload
@@ -14,7 +14,7 @@
         :icon="Upload"
         :loading="uploading"
       >
-        上传
+        {{ t('上传') }}
       </el-button>
     </el-upload>
     <el-image
@@ -32,6 +32,10 @@ import { Upload } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { ossApi } from '@/api'
 import type { TableRecord } from '@/api'
+import { validateImageFile } from '@/utils/frontend-helpers'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 const { modelValue } = defineProps<{ modelValue: string }>()
 const emit = defineEmits(['update:modelValue'])
@@ -44,13 +48,20 @@ const imageUrl = computed({
 })
 
 const handleUpload = async (options: TableRecord) => {
+  // Bug #12: 上传前校验文件类型和大小
+  const file = options.file as File
+  const check = validateImageFile(file)
+  if (!check.valid) {
+    ElMessage.error(check.error!)
+    return
+  }
   uploading.value = true
   try {
     const url = await ossApi.uploadImage(options.file)
     imageUrl.value = url
-    ElMessage.success('上传成功')
+    ElMessage.success(t('上传成功'))
   } catch {
-    ElMessage.error('上传失败')
+    ElMessage.error(t('上传失败'))
   } finally {
     uploading.value = false
   }

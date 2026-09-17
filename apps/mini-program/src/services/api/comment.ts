@@ -3,7 +3,7 @@ import { request, type PageResult } from './core'
 
 export const commentApi = {
   publish: (data: Record<string, unknown>) =>
-    request({ url: '/v1/comment/publish', method: 'POST', data }),
+    request<void>({ url: '/v1/comment/publish', method: 'POST', data }),
   getMain: (contentId: string, page = 1, pageSize = 10) =>
     request<PageResult<unknown>>({ url: `/v1/comment/main/${contentId}`, params: { page, pageSize } }),
   getChild: (commentId: string) =>

@@ -1,0 +1,55 @@
+# P1新增: Promtail 配置 — 采集容器日志发送到 Loki
+# 采集 feige-backend / feige-admin / feige-nginx 容器日志
+
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  # 采集 Docker 容器日志
+  - job_name: docker
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 5s
+        filters:
+          # BUG-8修复: com.docker.compose.service 标签的值是 compose 中的 service 名
+          # （backend/admin/nginx），不是 container_name（feige-backend 等），
+          # 原过滤值永远匹配不到任何容器，导致 Loki 收不到日志
+          - name: label
+            values: ["com.docker.compose.service=backend", "com.docker.compose.service=admin", "com.docker.compose.service=nginx"]
+    relabel_configs:
+      # 提取服务名作为标签
+      - source_labels: ['__meta_docker_container_label_com_docker_compose_service']
+        target_label: 'service'
+      # 提取容器名
+      - source_labels: ['__meta_docker_container_name']
+        target_label: 'container'
+        regex: '/(.*)'
+      # 添加应用标签
+      - target_label: 'app'
+        replacement: 'feige-campus'
+    pipeline_stages:
+      # 解析 JSON 格式日志 (后端使用 logstash-logback-encoder 输出 JSON)
+      - json:
+          expressions:
+            level: level
+            timestamp: timestamp
+            logger: logger_name
+            thread: thread_name
+            message: message
+            traceId: mdc.traceId
+            userId: mdc.userId
+      # 设置日志级别为标签
+      - labels:
+          level:
+          logger:
+      # 设置时间戳
+      - timestamp:
+          source: timestamp
+          format: RFC3339Nano
