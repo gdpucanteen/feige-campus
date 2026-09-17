@@ -41,6 +41,10 @@ public class ChatServiceImpl extends ServiceImpl<ChatMapper, Chat> implements Ch
 
     private final RedisTemplate<String, Object> redisTemplate;
 
+    /** 审计合规修复: 私信接入统一内容审核(接口设计覆盖聊天入口但此前漏接线) */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.domain.content.service.ContentSecurityService contentSecurityService;
+
     // R10-BUG-9修复: bbs_chat.state 语义扩展 — 1=未读 2=已读 3=已撤回
     private static final int CHAT_STATE_RECALLED = 3;
 
@@ -61,6 +65,13 @@ public class ChatServiceImpl extends ServiceImpl<ChatMapper, Chat> implements Ch
         chat.setMessageContent(
             org.jsoup.Jsoup.clean(chat.getMessageContent(), org.jsoup.safety.Safelist.relaxed())
         );
+
+        // 审计合规修复: 私信发送前过统一内容审核(本地敏感词+微信msgSecCheck)——原实现零审核，
+        // 私信成为内容安全义务的盲区。checkText fail-closed(审核不可用即拒发，防绕过)。
+        if (contentSecurityService != null
+                && !contentSecurityService.checkText(chat.getMessageContent(), chat.getSenderId())) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "消息内容违反社区规范，无法发送");
+        }
 
         // BUG-1修复: 保存前校验拉黑状态 — isBlocked(receiverId, senderId) 语义为"接收方已拉黑发送方"
         // 原REST路径缺失该校验，被拉黑后可改走HTTP接口绕过拉黑继续骚扰
