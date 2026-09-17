@@ -17,6 +17,9 @@ import { fileURLToPath } from 'node:url'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createGlobalConfig } from '@/test/mount-helper'
 
+// 逐个真实挂载 60+ 路由视图, 大视图(如 login)首次编译在 CI/低配机易超默认 5s
+vi.setConfig({ testTimeout: 30_000 })
+
 const dir = dirname(fileURLToPath(import.meta.url))
 const routerSrc = readFileSync(resolve(dir, './index.ts'), 'utf8')
 
