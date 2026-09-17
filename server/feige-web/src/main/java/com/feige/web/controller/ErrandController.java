@@ -32,11 +32,20 @@ public class ErrandController {
 
     private final ErrandOrderService errandOrderService;
 
+    /** 审计合规修复(实名制): 跑腿发布要求已绑定手机号(required=false 保持既有构造器兼容) */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.domain.user.service.UserService userService;
+
     @Operation(summary = "发布跑腿订单")
     @PostMapping("/publish")
     @RateLimit(key = "user", limit = 10, window = 60, name = "errand-publish")
     public CommonResult<ErrandOrder> publish(@Valid @RequestBody ErrandPublishDTO dto, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
+        // 审计合规修复(实名制): 跑腿发布前要求已绑定手机号(网络实名"后台实名"底线)
+        if (userService != null && !userService.hasBoundPhone(userId)) {
+            throw new com.feige.common.exception.BusinessException(com.feige.common.result.ErrorCode.FORBIDDEN,
+                    "发布跑腿前请先绑定手机号");
+        }
         // S5修复: 使用DTO防止Mass Assignment，敏感字段服务端赋值
         ErrandOrder order = new ErrandOrder();
         order.setOrderTitle(dto.getOrderTitle());

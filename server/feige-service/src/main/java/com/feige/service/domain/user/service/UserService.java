@@ -86,6 +86,11 @@ public interface UserService extends IService<User> {
     void incrementHomepageView(String userId);
 
     /**
+     * 审计合规修复(实名制): 用户是否已绑定手机号(以 phoneHash 非空为准)——交易发布类入口的实名门槛判据
+     */
+    boolean hasBoundPhone(String userId);
+
+    /**
      * 分页查询用户(管理后台) — 审计P1租户隔离重载: schoolId 非空时仅返回该校用户，null 为平台全量
      */
     Page<User> pageUsers(int page, int size, String keyword, Integer state, Integer schoolId);

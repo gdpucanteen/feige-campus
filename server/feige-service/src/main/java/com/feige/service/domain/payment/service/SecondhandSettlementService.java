@@ -239,9 +239,9 @@ public class SecondhandSettlementService {
             AddReceiverRequest request = new AddReceiverRequest();
             request.setType(ReceiverType.PERSONAL_OPENID);
             request.setAccount(sellerOpenId);
-            if (u != null && org.springframework.util.StringUtils.hasText(u.getNickName())) {
-                request.setName(u.getNickName());
-            }
+            // 审计合规修复: 不传 name——微信分账的 name 用于实名强校验，传昵称必然校验失败
+            // 导致分账受理被拒而回退平台代持(二清形态)。省略 name 时不做实名核对，可正常受理；
+            // 如平台需要强实名分账，应改为采集卖家实名姓名后在此传入。
             // 新 SDK ReceiverRelationType 无 PLATFORM 枚举，平台角色对应 SERVICE_PROVIDER
             request.setRelationType(ReceiverRelationType.SERVICE_PROVIDER);
             ps.addReceiver(request);

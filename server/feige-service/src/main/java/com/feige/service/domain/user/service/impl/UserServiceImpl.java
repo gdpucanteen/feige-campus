@@ -622,6 +622,13 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
     }
 
     @Override
+    public boolean hasBoundPhone(String userId) {
+        if (!StringUtils.hasText(userId)) return false;
+        User u = getById(userId);
+        return u != null && StringUtils.hasText(u.getPhoneHash());
+    }
+
+    @Override
     public Page<User> pageUsers(int page, int size, String keyword, Integer state, Integer schoolId) {
         // P2-2说明: keyword 搜索使用 LIKE 模糊匹配，当前校园论坛用户量 < 10万性能可接受。
         // 如用户量增长到 10万+，建议迁移到 ES 全文索引或添加 nickname 前缀索引。

@@ -99,11 +99,20 @@ public class SecondhandController {
         return CommonResult.ok(item);
     }
 
+    /** 审计合规修复(实名制): 交易发布要求已绑定手机号(required=false 保持既有构造器兼容) */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.domain.user.service.UserService userService;
+
     @Operation(summary = "发布二手订单")
     @PostMapping
     @RateLimit(key = "user", limit = 10, window = 60, name = "secondhand-publish")
     public CommonResult<Secondhand> publish(@Valid @RequestBody PublishRequest req, HttpServletRequest request) {
         String userId = (String) request.getAttribute("userId");
+        // 审计合规修复(实名制): 交易发布前要求已绑定手机号(网络实名"后台实名"底线)
+        if (userService != null && !userService.hasBoundPhone(userId)) {
+            throw new com.feige.common.exception.BusinessException(com.feige.common.result.ErrorCode.FORBIDDEN,
+                    "发布闲置前请先绑定手机号");
+        }
         // H-2修复: schoolId 必须从 JWT 获取，JWT 无 schoolId 时直接拒绝（不回退到客户端值）
         Object schoolIdObj = request.getAttribute("schoolId");
         if (schoolIdObj == null) {
