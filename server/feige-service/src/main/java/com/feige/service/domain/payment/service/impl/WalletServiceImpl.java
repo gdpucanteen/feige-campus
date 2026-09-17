@@ -74,6 +74,18 @@ public class WalletServiceImpl implements WalletService {
         if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "收入金额必须大于0");
         }
+        // P0修复(审计V9-R0-3): 同一订单只允许结算一次——"确认完成→申诉→仲裁继续履行"与
+        // "管理端状态回退后再次确认完成"等路径会二次调用本方法，无幂等标记时骑手同单重复入账。
+        // 按 orderId 查历史收入流水，已结算则幂等跳过（与 V59 唯一索引 uk_rider_income_order
+        // 构成双防线：本查询挡常规重放，唯一索引挡并发竞态——并发下后落库方收到
+        // DuplicateKeyException 整体回滚，balance 自增随事务撤销，不会双记）。
+        if (StringUtils.hasText(orderId)) {
+            boolean alreadySettled = riderBalanceRecordService.existsIncomeByOrderId(orderId);
+            if (alreadySettled) {
+                log.warn("骑手收入幂等跳过(该订单已结算过): userId={}, orderId={}, amount={}", userId, orderId, amount);
+                return;
+            }
+        }
         ErrandRider rider = errandRiderService.getRiderByUserId(userId);
         if (rider == null) throw new BusinessException(ErrorCode.NOT_FOUND, "骑手信息不存在");
 

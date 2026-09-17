@@ -1155,6 +1155,18 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                     .eq(com.feige.service.domain.trade.entity.Secondhand::getOrderPayNumber, record.getOrderNum()), false);
             if (item != null && item.getEscrowState() != null) {
                 int escrowState = item.getEscrowState();
+                // P0修复(审计V9-R0-1): escrow=0(托管中)且卖家已发货时，用户直退通道必须关闭——
+                // 否则买家可在"发货后、确认收货前"直退：货已发出、货款原路退回，且 linkRefundToBusiness
+                // 会把 escrow 置终态(2)，卖家再无任何追索入口（adminForceRelease 只受理 0/3/4）。
+                // 已发货的退款诉求只能走售后动线 requestRefund(0→3)→卖家同意/3天超时自动/仲裁。
+                // 本校验点 escrow=0 只可能来自用户直退通道（approveRefund/autoApproveRefund 均在
+                // escrow=3 进入、adminForceRefund 在 escrow=4 进入），故不影响其他退款入口。
+                if (escrowState == 0 && StringUtils.hasText(item.getDeliveryNo())) {
+                    log.warn("二手担保交易直退被拒绝(卖家已发货): orderNum={}, escrowState=0, deliveryNo={}",
+                            record.getOrderNum(), item.getDeliveryNo());
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                            "卖家已发货，请先申请售后（卖家同意或平台仲裁后退款）");
+                }
                 boolean allowed = escrowState == 0 || escrowState == 3
                         || (allowArbitrationEscrow && escrowState == 4);
                 if (!allowed) {

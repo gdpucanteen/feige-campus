@@ -160,8 +160,10 @@ export default defineAppConfig({
       { pagePath: 'pages/mine/index', text: '我的', iconPath: 'assets/tab/mine.png', selectedIconPath: 'assets/tab/mine-active.png' },
     ],
   },
-  renderer: 'skyline',
-  componentFramework: 'glass-easel',
+  // skyline 已回退: 55/93 页未做 scroll-view 迁移(webview 渲染下依赖页面级全局滚动),
+  // web-view 页与 4 页分享钩子在 skyline 下不可用——迁移完成前禁止重新开启, 详见 audit-findings/final-full-review-2026-09-18.md 第十三节
+  // renderer: 'skyline',
+  // componentFramework: 'glass-easel',
   lazyCodeLoading: 'requiredComponents',
   // F6优化: 分包预加载策略优化
   // 原则: 首页只预加载最核心的分包(all网络)，其他页面按需预加载(wifi)

@@ -113,6 +113,11 @@ export const businessComponents: ComponentConfig[] = [
       { key: 'startTime', label: '开始时间', type: 'text', default: '', group: '内容' },
       { key: 'location', label: '活动地点', type: 'text', default: '', group: '内容' },
       { key: 'joinCount', label: '已报名人数', type: 'number', default: 0, group: '内容' },
+      { key: 'actionType', label: '点击行为', type: 'select', options: [
+        { label: '跳转页面', value: 'navigate' }, { label: '切换Tab', value: 'switchTab' },
+        { label: '打开网页', value: 'webview' }, { label: '无', value: 'none' },
+      ], default: 'none', group: '跳转' },
+      { key: 'actionUrl', label: '跳转地址', type: 'link-picker', default: '', group: '跳转' },
       ...commonAdvancedProps,
     ],
   },

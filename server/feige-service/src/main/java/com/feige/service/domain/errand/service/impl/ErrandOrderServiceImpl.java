@@ -605,12 +605,20 @@ public class ErrandOrderServiceImpl extends ServiceImpl<ErrandOrderMapper, Erran
         int targetState = refund ? ErrandOrderState.CANCELLED.getCode() : ErrandOrderState.FINISHED.getCode();
         // 仲裁备注追加到申诉原因（截断防溢出），供两端详情展示判责结果
         String appealNote = buildArbitrateNote(order.getAppealReason(), refund, operatorId, remark);
-        int affected = baseMapper.update(null, new LambdaUpdateWrapper<ErrandOrder>()
+        LambdaUpdateWrapper<ErrandOrder> arbitrateUpdate = new LambdaUpdateWrapper<ErrandOrder>()
                 .eq(ErrandOrder::getId, orderId)
                 .eq(ErrandOrder::getOrderState, ErrandOrderState.APPEALING.getCode())
                 .set(ErrandOrder::getOrderState, targetState)
                 .set(ErrandOrder::getAppealReason, appealNote)
-                .set(ErrandOrder::getUpdateTime, LocalDateTime.now()));
+                .set(ErrandOrder::getUpdateTime, LocalDateTime.now());
+        if (!refund) {
+            // P0修复(审计V9-R0-2): "继续履行"必须回写 finish_time，维持"finish_time 非空=骑手可能
+            // 已结算"不变量——否则该单再次进入申诉并被裁"取消退款"时，会因 finishTime==null 被判
+            // "骑手从未结算"而自动全额退款给发布者，而骑手收入未追回（平台双向流出 orderCost）。
+            // COALESCE 保留先前的真实完成时间，仅补齐为 null 的场景。
+            arbitrateUpdate.setSql("finish_time = COALESCE(finish_time, {0})", LocalDateTime.now());
+        }
+        int affected = baseMapper.update(null, arbitrateUpdate);
         if (affected == 0) {
             log.warn("申诉仲裁: 并发状态冲突 orderId={}", orderId);
             return false;

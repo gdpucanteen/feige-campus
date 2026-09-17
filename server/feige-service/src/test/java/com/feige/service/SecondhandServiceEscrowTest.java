@@ -77,7 +77,7 @@ class SecondhandServiceEscrowTest extends MybatisPlusTestBase {
     void confirmReceiptValidatesBuyerEscrowAndReleasesFunds() {
         Secondhand item = new Secondhand().setId("i1").setApplicantId("buyer")
                 .setPublisherId("seller").setOrderTitle("book").setOrderCost(new BigDecimal("12.50"))
-                .setEscrowState(0);
+                .setEscrowState(0).setDeliveryNo("SF0001");
         when(mapper.selectById("i1")).thenReturn(item);
         when(mapper.update(isNull(), any())).thenReturn(1);
 
@@ -95,7 +95,7 @@ class SecondhandServiceEscrowTest extends MybatisPlusTestBase {
     @Test
     void confirmReceiptRecordsCompensationWhenWalletFails() {
         Secondhand item = new Secondhand().setId("i1").setApplicantId("buyer")
-                .setPublisherId("seller").setOrderCost(BigDecimal.ONE).setEscrowState(0);
+                .setPublisherId("seller").setOrderCost(BigDecimal.ONE).setEscrowState(0).setDeliveryNo("SF0002");
         when(mapper.selectById("i1")).thenReturn(item);
         when(mapper.update(isNull(), any())).thenReturn(1);
         doThrow(new RuntimeException("wallet down")).when(wallet)
@@ -108,12 +108,24 @@ class SecondhandServiceEscrowTest extends MybatisPlusTestBase {
     @Test
     void confirmReceiptDoesNotReleaseFundsWhenEscrowCasLosesTheRace() {
         Secondhand item = new Secondhand().setId("i1").setApplicantId("buyer")
-                .setPublisherId("seller").setOrderCost(BigDecimal.ONE).setEscrowState(0);
+                .setPublisherId("seller").setOrderCost(BigDecimal.ONE).setEscrowState(0).setDeliveryNo("SF0003");
         when(mapper.selectById("i1")).thenReturn(item);
         when(mapper.update(isNull(), any())).thenReturn(0);
 
         assertThrows(BusinessException.class, () -> service.confirmReceipt("i1", "buyer"));
 
+        org.mockito.Mockito.verifyNoInteractions(wallet, compensation, subscribe);
+    }
+
+    @Test
+    void confirmReceiptRejectsUndeliveredOrder() {
+        // 审计V9-R0-1b: 担保必须"发货→收货→放款"有序，未发货确认收货直接拒绝且不触发任何打款
+        Secondhand item = new Secondhand().setId("i1").setApplicantId("buyer")
+                .setPublisherId("seller").setOrderCost(BigDecimal.ONE).setEscrowState(0);
+        when(mapper.selectById("i1")).thenReturn(item);
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> service.confirmReceipt("i1", "buyer"));
+        assertTrue(ex.getMessage() != null && ex.getMessage().contains("尚未发货"));
         org.mockito.Mockito.verifyNoInteractions(wallet, compensation, subscribe);
     }
 

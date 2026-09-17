@@ -78,15 +78,18 @@ public class AdminErrandController {
             return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "订单状态不合法: " + state);
         }
         // A-2修复: CAS原子更新，不允许修改已取消的订单
+        // P0配套修复(审计V9-R0-4): FINISHED 为终态禁止回退——回退(如 5→2)会重开"再次确认完成→
+        // 骑手再次入账"路径；骑手收入已按订单幂等，但履约事实不应被管理端改写，完成后争议一律走申诉仲裁
         boolean success = errandOrderService.update(
                 new LambdaUpdateWrapper<ErrandOrder>()
                         .eq(ErrandOrder::getId, id)
                         .ne(ErrandOrder::getOrderState, ErrandOrderState.CANCELLED.getCode())
+                        .ne(ErrandOrder::getOrderState, ErrandOrderState.FINISHED.getCode())
                         .set(ErrandOrder::getOrderState, state)
                         .set(ErrandOrder::getUpdateTime, LocalDateTime.now())
         );
         if (!success) {
-            return CommonResult.fail(ErrorCode.NOT_FOUND, "订单不存在或已取消，无法修改状态");
+            return CommonResult.fail(ErrorCode.NOT_FOUND, "订单不存在或已取消/已完成，无法修改状态");
         }
         log.info("管理员修改跑腿订单状态: id={}, state={}", id, state);
         return CommonResult.ok(null, "状态已更新");

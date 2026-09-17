@@ -714,6 +714,11 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
         if (item.getEscrowState() == null || item.getEscrowState() != 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "当前担保交易状态不允许确认收货");
         }
+        // P0配套修复(审计V9-R0-1b): 未发货不允许确认收货——担保流程必须"发货→收货→放款"有序，
+        // 否则买家可在卖家发货前放款，担保顺序失守（与直退通道修复配套闭合信任链）
+        if (!StringUtils.hasText(item.getDeliveryNo())) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "卖家尚未发货，暂不能确认收货");
+        }
         // CAS原子更新: escrowState 0→1
         int affected = baseMapper.update(null,
                 new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Secondhand>()

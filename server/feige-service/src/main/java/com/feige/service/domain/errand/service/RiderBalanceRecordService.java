@@ -22,4 +22,10 @@ public interface RiderBalanceRecordService {
 
     /** Sum of positive ledger entries for the user, independent of page size. */
     java.math.BigDecimal sumIncomeByUser(String userId);
+
+    /**
+     * 该订单是否已有接单收入流水（change_type=1）——骑手收入结算幂等判据（P0 修复），
+     * 与 uk_rider_income_order(order_id, change_type) 唯一索引构成双防线。
+     */
+    boolean existsIncomeByOrderId(String orderId);
 }

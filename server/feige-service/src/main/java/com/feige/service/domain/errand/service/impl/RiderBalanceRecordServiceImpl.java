@@ -42,4 +42,12 @@ public class RiderBalanceRecordServiceImpl implements RiderBalanceRecordService 
         if (value instanceof java.math.BigDecimal decimal) return decimal;
         return value == null ? java.math.BigDecimal.ZERO : new java.math.BigDecimal(value.toString());
     }
+
+    @Override
+    public boolean existsIncomeByOrderId(String orderId) {
+        return riderBalanceRecordMapper.selectCount(
+                new LambdaQueryWrapper<RiderBalanceRecord>()
+                        .eq(RiderBalanceRecord::getOrderId, orderId)
+                        .eq(RiderBalanceRecord::getChangeType, 1)) > 0;
+    }
 }

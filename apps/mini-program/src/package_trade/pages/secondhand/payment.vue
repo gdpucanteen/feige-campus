@@ -60,6 +60,7 @@ import { ref } from 'vue'
 import Taro, { useLoad, useRouter } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
 import { secondhandApi, paymentApi, PAY_STATE } from '@/services/api'
+import { useAnalytics } from '@/composables/useAnalytics'
 import type { SecondhandOrderResult, WxPayParams } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
@@ -145,6 +146,10 @@ const handlePay = async () => {
         } catch { /* 重试 */ }
       }
       Taro.hideLoading()
+
+      // P2-9.8: 漏斗埋点 —— 支付节点
+      const { trackInteraction } = useAnalytics()
+      trackInteraction('secondhand_paid', { itemId: itemId.value, confirmed })
 
       Taro.showToast({
         title: confirmed ? t('支付成功') : t('支付处理中，请稍后查看订单'),
