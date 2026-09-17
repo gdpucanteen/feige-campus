@@ -9,6 +9,7 @@ import com.feige.common.security.SecurityUtils;
 import com.feige.common.security.TotpUtils;
 import com.feige.service.domain.user.entity.User;
 import com.feige.service.domain.user.service.UserService;
+import com.feige.web.security.CaptchaService;
 import com.feige.web.security.PublicApi;
 import com.feige.web.security.RateLimit;
 // BUG-J修复: adminLogin 需要标注 @PublicApi，与 SecurityConfig permitAll 保持一致
@@ -63,6 +64,8 @@ public class AuthController {
     private final com.feige.web.security.JwtBlacklistService jwtBlacklistService;
     // 收尾14修复: 管理员登录成功写 bbs_loginrecord（原全链路管理员登录无写入方）
     private final com.feige.service.domain.user.service.LoginRecordService loginRecordService;
+    // V58: 管理员登录图形验证码 + 忘记密码
+    private final CaptchaService captchaService;
 
     @Value("${phone.hmac-secret}")
     private String phoneHmacSecret;
@@ -199,12 +202,135 @@ public class AuthController {
      * 客户端需用 pendingToken + TOTP验证码调用 /admin/2fa/verify 完成登录。
      * 如果未启用2FA，直接返回Token（兼容原有流程）。
      */
-@Operation(summary = "管理员登录(第一步:密码验证)")
 @PublicApi  // BUG-J修复: 与 SecurityConfig permitAll("/v1/auth/admin/login") 保持一致
-@PostMapping("/admin/login")
+@GetMapping("/admin/captcha")
+@RateLimit(key = "ip", limit = 20, window = 60, name = "admin-captcha")
+@Operation(summary = "获取管理员登录图形验证码", description = "返回 captchaKey 与 SVG 图片(data URI)，3分钟有效，一次性消费")
+public CommonResult<CaptchaService.CaptchaIssue> getAdminCaptcha() {
+    return CommonResult.ok(captchaService.issue());
+}
+
+    @PublicApi
+    @PostMapping("/admin/forgot-password/send-code")
+    @RateLimit(key = "ip", limit = 3, window = 300, name = "admin-forgot-send")
+    @Operation(summary = "忘记密码-发送重置验证码", description = "向账号绑定手机号发送重置验证码；无论账号是否存在均返回成功（防枚举）")
+    public CommonResult<Void> sendForgotPasswordCode(@Valid @RequestBody ForgotPasswordSendRequest req) {
+        String maskedUsername = maskUsername(req.getUsername());
+        // 1. 图形验证码一次性校验（错误不细分原因，防探测）
+        if (!captchaService.verifyAndConsume(req.getCaptchaKey(), req.getCaptchaCode())) {
+            log.warn("忘记密码发码失败: 图形验证码错误 username={}", maskedUsername);
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "图形验证码错误或已过期，请刷新后重试");
+        }
+        // 2. 定位账号 + 管理员资格校验（均不通过时静默返回成功，不泄露账号存在性）
+        User user = findAdminLoginUser(req.getUsername());
+        if (user != null && isEligibleAdmin(user) && StringUtils.hasText(user.getPhone())) {
+            try {
+                userService.sendAdminPasswordResetCode(user.getPhone());
+                log.info("忘记密码重置验证码已发送: username={}", maskedUsername);
+            } catch (Exception e) {
+                // 发送失败不向前端泄露细节（静默降级，用户以是否收到短信为准）
+                log.warn("忘记密码发码异常: username={}, err={}", maskedUsername, e.getMessage());
+            }
+        } else {
+            log.warn("忘记密码发码: 账号不存在/非管理员/无绑定手机 username={}", maskedUsername);
+        }
+        return CommonResult.ok();
+    }
+
+    @PublicApi
+    @PostMapping("/admin/forgot-password/reset")
+    @RateLimit(key = "ip", limit = 5, window = 300, name = "admin-forgot-reset")
+    @Operation(summary = "忘记密码-重置密码", description = "校验短信验证码后重置密码；新密码需 RSA 加密传输")
+    public CommonResult<Void> resetForgotPassword(@Valid @RequestBody ForgotPasswordResetRequest req) {
+        String maskedUsername = maskUsername(req.getUsername());
+        // 1. 定位账号 + 管理员资格校验（重置步骤可给出明确失败原因，此时不存在枚举问题）
+        User user = findAdminLoginUser(req.getUsername());
+        if (user == null) {
+            return CommonResult.fail(ErrorCode.UNAUTHORIZED, "用户名或密码错误");
+        }
+        if (!isEligibleAdmin(user)) {
+            log.warn("忘记密码重置拒绝: 非管理员账号 username={}", maskedUsername);
+            return CommonResult.fail(ErrorCode.FORBIDDEN, "该账号无管理员权限");
+        }
+        if (!StringUtils.hasText(user.getPhone())) {
+            return CommonResult.fail(ErrorCode.FORBIDDEN, "该账号未绑定手机号，请联系超级管理员重置密码");
+        }
+        // 2. 短信验证码校验（防爆破 + 常量时间比较 + 一次性消费，见服务端实现）
+        // 3. RSA解密新密码 + 强度校验（8~64位）+ BCrypt 编码落库
+        String newPassword;
+        try {
+            newPassword = rsaUtils.decrypt(req.getEncryptedNewPassword());
+        } catch (Exception e) {
+            log.warn("忘记密码重置失败: 新密码RSA解密错误 username={}", maskedUsername);
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "密码解密失败，请重新操作");
+        }
+        if (newPassword.length() < 8 || newPassword.length() > 64) {
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "新密码长度需在8~64位之间");
+        }
+        String encoded = passwordEncoder.encode(newPassword);
+        try {
+            userService.verifySmsCodeAndUpdatePassword(user, req.getSmsCode(), encoded);
+        } catch (com.feige.common.exception.BusinessException e) {
+            return CommonResult.fail(e.getErrorCode(), e.getMessage());
+        }
+        // 4. 清除该账号可能存在的登录中间态（TOTP 待验证）
+        redisTemplate.delete(ADMIN_LOGIN_PENDING_KEY + user.getUserId());
+        log.info("忘记密码重置成功: username={}", maskedUsername);
+        return CommonResult.ok();
+    }
+
+    /** 用户名脱敏（忘记密码日志用） */
+    private String maskUsername(String username) {
+        if (username == null) return "****";
+        return username.length() > 4
+                ? username.substring(0, 3) + "****" + username.substring(username.length() - 1)
+                : "****";
+    }
+
+    /**
+     * 按用户名定位登录账号 — 与 adminLogin 同一查询口径：
+     * 11位纯数字按手机号 HMAC 哈希查询（回退 userId），其余按 userId 查询
+     */
+    private User findAdminLoginUser(String username) {
+        boolean isPhoneFormat = username.matches("\\d{11}");
+        if (isPhoneFormat) {
+            String phoneHash = RsaUtils.hmacSha256(username, phoneHmacSecret);
+            User user = userService.getOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<User>()
+                    .eq(User::getPhoneHash, phoneHash), false);
+            if (user == null) {
+                user = userService.getOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<User>()
+                        .eq(User::getUserId, username), false);
+            }
+            return user;
+        }
+        return userService.getOne(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<User>()
+                .eq(User::getUserId, username), false);
+    }
+
+    /** 管理员资格: userType == 9（系统内置）或 (userType >= 3 且 在管理员白名单中) */
+    private boolean isEligibleAdmin(User user) {
+        int userType = user.getUserType() != null ? user.getUserType() : 0;
+        boolean isSuperAdmin = StringUtils.hasText(adminUserIds)
+                && Arrays.stream(adminUserIds.split(","))
+                    .map(String::trim)
+                    .filter(s -> !s.isEmpty())
+                    .toList()
+                    .contains(user.getUserId());
+        return userType == 9 || (userType >= 3 && isSuperAdmin);
+    }
+
+    @Operation(summary = "管理员登录(第一步:密码验证)")
+    @PublicApi  // BUG-J修复: 与 SecurityConfig permitAll("/v1/auth/admin/login") 保持一致
+    @PostMapping("/admin/login")
     @RateLimit(key = "ip", limit = 5, window = 60, name = "admin-login")
     public CommonResult<?> adminLogin(@Valid @RequestBody AdminLoginRequest req,
                                       HttpServletRequest httpRequest) {
+        // V58: 图形验证码一次性校验 — 前置于密码解密/账号查询（廉价检查先走，抬高爆破成本）
+        if (!captchaService.verifyAndConsume(req.getCaptchaKey(), req.getCaptchaCode())) {
+            log.warn("管理员登录失败: 图形验证码错误或已过期");
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "图形验证码错误或已过期，请刷新后重试");
+        }
+
         // 安全修复: 日志脱敏，不记录完整用户名（可能含手机号）
         String maskedUsername = req.getUsername().length() > 4
                 ? req.getUsername().substring(0, 3) + "****" + req.getUsername().substring(req.getUsername().length() - 1)
@@ -536,6 +662,32 @@ public class AuthController {
     public static class AdminLoginRequest {
         @NotBlank private String username;
         @NotBlank private String encryptedPassword;
+        /** V58: 图形验证码 key（GET /admin/captcha 签发） */
+        @NotBlank(message = "图形验证码缺失")
+        private String captchaKey;
+        /** V58: 图形验证码用户输入 */
+        @NotBlank(message = "图形验证码缺失")
+        private String captchaCode;
+    }
+
+    @Data
+    public static class ForgotPasswordSendRequest {
+        @NotBlank private String username;
+        /** V58: 图形验证码 key */
+        @NotBlank(message = "图形验证码缺失")
+        private String captchaKey;
+        /** V58: 图形验证码用户输入 */
+        @NotBlank(message = "图形验证码缺失")
+        private String captchaCode;
+    }
+
+    @Data
+    public static class ForgotPasswordResetRequest {
+        @NotBlank private String username;
+        /** 短信重置验证码（6位） */
+        @NotBlank private String smsCode;
+        /** RSA 加密后的新密码 */
+        @NotBlank private String encryptedNewPassword;
     }
 
     /**

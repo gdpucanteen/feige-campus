@@ -64,7 +64,7 @@ defineProps<{ rankingList: RankingUser[] }>()
 
   &__subtitle {
     font-size: 22rpx;
-    color: #ccc;
+    color: var(--text-disabled);
   }
 
   &__header {
@@ -72,7 +72,7 @@ defineProps<{ rankingList: RankingUser[] }>()
     padding: 12rpx 0;
     border-bottom: 1rpx solid #f5f5f5;
     font-size: 22rpx;
-    color: #999;
+    color: var(--text-tertiary);
   }
 
   &__row {
@@ -98,14 +98,14 @@ defineProps<{ rankingList: RankingUser[] }>()
   &__rank-num {
     font-size: 32rpx;
     font-weight: 600;
-    color: #999;
+    color: var(--text-tertiary);
   }
 
   &__avatar {
     width: 56rpx;
     height: 56rpx;
     border-radius: 50%;
-    background: #f0f0f0;
+    background: var(--border-light);
 
     &--placeholder {
       display: flex;
@@ -114,13 +114,13 @@ defineProps<{ rankingList: RankingUser[] }>()
       font-size: 24rpx;
       font-weight: 600;
       color: #fff;
-      background: linear-gradient(135deg, #4f46e5, #7c3aed);
+      background: linear-gradient(135deg, var(--accent), var(--secondary));
     }
   }
 
   &__name {
     font-size: 26rpx;
-    color: #333;
+    color: var(--text-primary);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -136,7 +136,7 @@ defineProps<{ rankingList: RankingUser[] }>()
     text-align: center;
     padding: 48rpx;
     font-size: 26rpx;
-    color: #ccc;
+    color: var(--text-disabled);
   }
 }
 

@@ -110,11 +110,11 @@ useShareAppMessage(() => ({
 </script>
 
 <style lang="scss">
-.invite-page { min-height: 100vh; background: #f5f5f5; padding-bottom: 40rpx; }
+.invite-page { min-height: 100vh; background: var(--bg-primary); padding-bottom: 40rpx; }
 
 .invite-page__hero {
   margin: 16rpx; padding: 40rpx 32rpx;
-  background: linear-gradient(135deg, #4f46e5, #7c3aed);
+  background: linear-gradient(135deg, var(--accent), var(--secondary));
   border-radius: 20rpx;
   display: flex; flex-direction: column; gap: 12rpx;
 }
@@ -126,37 +126,37 @@ useShareAppMessage(() => ({
   background: #fff; border-radius: 16rpx;
   display: flex; flex-direction: column; gap: 16rpx;
 }
-.invite-page__card-label { font-size: 28rpx; font-weight: 600; color: #333; }
+.invite-page__card-label { font-size: 28rpx; font-weight: 600; color: var(--text-primary); }
 
 .invite-page__code-row {
   display: flex; align-items: center; justify-content: space-between;
-  background: #f3f4ff; border-radius: 12rpx; padding: 24rpx;
+  background: rgba(79, 70, 229, 0.08); border-radius: 12rpx; padding: 24rpx;
 }
-.invite-page__code { font-size: 32rpx; font-weight: 700; color: #4f46e5; letter-spacing: 2rpx; word-break: break-all; }
-.invite-page__copy { color: #4f46e5; font-size: 26rpx; font-weight: 600; padding: 8rpx 16rpx; }
-.invite-page__tip { font-size: 22rpx; color: #999; }
+.invite-page__code { font-size: 32rpx; font-weight: 700; color: var(--accent); letter-spacing: 2rpx; word-break: break-all; }
+.invite-page__copy { color: var(--accent); font-size: 26rpx; font-weight: 600; padding: 8rpx 16rpx; }
+.invite-page__tip { font-size: 22rpx; color: var(--text-tertiary); }
 
 .invite-page__ways { display: flex; gap: 16rpx; }
 .invite-page__way {
   flex: 1;
   display: flex; flex-direction: column; align-items: center; gap: 10rpx;
-  background: #f8f9ff; border-radius: 12rpx; padding: 28rpx 0;
+  background: rgba(79, 70, 229, 0.06); border-radius: 12rpx; padding: 28rpx 0;
   border: none; line-height: 1.4;
   &::after { border: none; }
 }
-.invite-page__way-text { font-size: 24rpx; color: #333; }
+.invite-page__way-text { font-size: 24rpx; color: var(--text-primary); }
 
 .invite-page__rules { display: flex; flex-direction: column; gap: 10rpx; }
-.invite-page__rule { font-size: 24rpx; color: #666; line-height: 1.6; }
+.invite-page__rule { font-size: 24rpx; color: var(--text-secondary); line-height: 1.6; }
 
 /* P2-7: 邀请排行榜 */
 .invite-page__rank { display: flex; flex-direction: column; gap: 4rpx; }
 .invite-page__rank-item { display: flex; align-items: center; gap: 16rpx; padding: 14rpx 0; }
-.invite-page__rank-no { width: 44rpx; text-align: center; font-size: 26rpx; font-weight: 700; color: #999; flex-shrink: 0; }
-.invite-page__rank-no--top { color: #f59e0b; }
-.invite-page__rank-avatar { width: 60rpx; height: 60rpx; border-radius: 50%; background: #f0f0f0; flex-shrink: 0; }
-.invite-page__rank-name { flex: 1; font-size: 26rpx; color: #333; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.invite-page__rank-count { font-size: 24rpx; color: #4f46e5; font-weight: 600; }
+.invite-page__rank-no { width: 44rpx; text-align: center; font-size: 26rpx; font-weight: 700; color: var(--text-tertiary); flex-shrink: 0; }
+.invite-page__rank-no--top { color: var(--warning); }
+.invite-page__rank-avatar { width: 60rpx; height: 60rpx; border-radius: 50%; background: var(--border-light); flex-shrink: 0; }
+.invite-page__rank-name { flex: 1; font-size: 26rpx; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.invite-page__rank-count { font-size: 24rpx; color: var(--accent); font-weight: 600; }
 
 @media (prefers-color-scheme: dark) {
   .invite-page { background: #121212; }

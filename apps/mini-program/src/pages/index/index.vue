@@ -389,7 +389,7 @@ const onOnboardingFinish = () => { Taro.showToast({ title: t('欢迎来到肥哥
   &__refreshing-text { font-size: 24rpx; color: var(--text-tertiary); }
   &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; }
   &__empty-text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
-  &__fab { position: fixed; right: 32rpx; bottom: 120rpx; width: 100rpx; height: 100rpx; background: var(--accent); border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 8rpx 24rpx rgba(79,70,229,0.4); z-index: 100; }
+  &__fab { position: fixed; right: 32rpx; bottom: 120rpx; width: 100rpx; height: 100rpx; background: var(--accent); border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: var(--shadow-fab); z-index: 100; }
 }
 
 @keyframes index-refresh-spin {

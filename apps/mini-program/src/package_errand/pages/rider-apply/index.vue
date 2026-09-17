@@ -190,7 +190,7 @@ const goErrandHall = () => {
 <style lang="scss">
 .rider-apply-page {
   min-height: 100vh;
-  background: #f5f5f5;
+  background: var(--bg-primary);
   padding-bottom: calc(40rpx + env(safe-area-inset-bottom));
 }
 .ra-loading {
@@ -198,7 +198,7 @@ const goErrandHall = () => {
   align-items: center;
   justify-content: center;
   height: 60vh;
-  color: #999;
+  color: var(--text-tertiary);
   font-size: 28rpx;
 }
 .ra-card {
@@ -218,11 +218,11 @@ const goErrandHall = () => {
 .ra-status__title {
   font-size: 36rpx;
   font-weight: 700;
-  color: #1a1a1a;
+  color: var(--text-primary);
 }
 .ra-status__desc {
   font-size: 26rpx;
-  color: #999;
+  color: var(--text-tertiary);
   text-align: center;
   line-height: 1.6;
 }
@@ -240,11 +240,11 @@ const goErrandHall = () => {
   &__num {
     font-size: 36rpx;
     font-weight: 700;
-    color: #4f46e5;
+    color: var(--accent);
   }
   &__label {
     font-size: 22rpx;
-    color: #999;
+    color: var(--text-tertiary);
   }
 }
 .ra-field {
@@ -254,11 +254,11 @@ const goErrandHall = () => {
   margin-top: 28rpx;
   &__label {
     font-size: 26rpx;
-    color: #333;
+    color: var(--text-primary);
     font-weight: 600;
   }
   &__req {
-    color: #ff4d4f;
+    color: var(--danger);
     margin-left: 4rpx;
   }
   &__input {
@@ -277,9 +277,9 @@ const goErrandHall = () => {
   &__add {
     width: 200rpx;
     height: 200rpx;
-    border: 2rpx dashed #4f46e5;
+    border: 2rpx dashed var(--accent);
     border-radius: 12rpx;
-    background: #f8fbff;
+    background: rgba(59, 130, 246, 0.06);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -288,11 +288,11 @@ const goErrandHall = () => {
   }
   &__icon {
     font-size: 56rpx;
-    color: #4f46e5;
+    color: var(--accent);
   }
   &__text {
     font-size: 22rpx;
-    color: #666;
+    color: var(--text-secondary);
   }
   &__img {
     width: 200rpx;
@@ -304,7 +304,7 @@ const goErrandHall = () => {
   margin-top: 40rpx;
   width: 100%;
   height: 88rpx;
-  background: #4f46e5;
+  background: var(--accent);
   color: #fff;
   border-radius: 44rpx;
   font-size: 32rpx;

@@ -46,7 +46,14 @@ class AuthControllerCoverage2Test {
     void setUp() {
         MockitoAnnotations.openMocks(this);
         // 收尾14修复: 构造器新增 loginRecordService 依赖；E1修复: 新增 jwtBlacklistService 依赖
-        controller = new AuthController(userService, rsaUtils, jwtUtils, passwordEncoder, totpUtils, redisTemplate, jwtBlacklistService, loginRecordService);
+        // P2: AuthController 构造器新增 CaptchaService —— 测试注入 mock
+        com.feige.web.security.CaptchaService captchaService =
+                org.mockito.Mockito.mock(com.feige.web.security.CaptchaService.class);
+        // V58: 默认放行图形验证码，既有用例专注各自被测分支
+        when(captchaService.verifyAndConsume(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(true);
+        controller = new AuthController(userService, rsaUtils, jwtUtils, passwordEncoder, totpUtils, redisTemplate, jwtBlacklistService, loginRecordService,
+                captchaService);
         ReflectionTestUtils.setField(controller, "phoneHmacSecret", "test-secret");
         ReflectionTestUtils.setField(controller, "adminUserIds", "a1,a2");
         when(redisTemplate.opsForValue()).thenReturn(valueOps);

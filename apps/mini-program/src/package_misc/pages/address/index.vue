@@ -152,33 +152,33 @@ const handleDelete = (item: UserAddressItem) => {
 </script>
 
 <style lang="scss">
-.addr-page { min-height: 100vh; background: #f5f5f5; padding-bottom: 140rpx; }
+.addr-page { min-height: 100vh; background: var(--bg-primary); padding-bottom: 140rpx; }
 
 .addr-page__form { padding: 16rpx 24rpx; }
 .addr-page__form-input { width: 100%; height: 80rpx; background: #fff; border-radius: 12rpx; padding: 0 24rpx; font-size: 28rpx; margin-bottom: 16rpx; box-sizing: border-box; }
-.addr-page__form-default { padding: 8rpx 4rpx 16rpx; font-size: 26rpx; color: #4f46e5; }
+.addr-page__form-default { padding: 8rpx 4rpx 16rpx; font-size: 26rpx; color: var(--accent); }
 .addr-page__form-actions { display: flex; gap: 16rpx; }
-.addr-page__save { flex: 1; height: 80rpx; line-height: 80rpx; background: #4f46e5; color: #fff; border-radius: 40rpx; font-size: 28rpx; border: none; }
-.addr-page__cancel { flex: 1; height: 80rpx; line-height: 80rpx; background: #fff; color: #666; border-radius: 40rpx; font-size: 28rpx; border: none; }
+.addr-page__save { flex: 1; height: 80rpx; line-height: 80rpx; background: var(--accent); color: #fff; border-radius: 40rpx; font-size: 28rpx; border: none; }
+.addr-page__cancel { flex: 1; height: 80rpx; line-height: 80rpx; background: #fff; color: var(--text-secondary); border-radius: 40rpx; font-size: 28rpx; border: none; }
 
 .addr-page__list { padding: 8rpx 24rpx; }
 .addr-page__card { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
 .addr-page__card-body { display: flex; flex-direction: column; gap: 8rpx; }
 .addr-page__card-top { display: flex; align-items: center; gap: 16rpx; }
-.addr-page__card-name { font-size: 30rpx; font-weight: 600; color: #333; }
-.addr-page__card-phone { font-size: 26rpx; color: #666; }
-.addr-page__card-def { font-size: 20rpx; color: #4f46e5; background: #f3f4ff; border-radius: 6rpx; padding: 2rpx 12rpx; }
-.addr-page__card-addr { font-size: 24rpx; color: #666; }
+.addr-page__card-name { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
+.addr-page__card-phone { font-size: 26rpx; color: var(--text-secondary); }
+.addr-page__card-def { font-size: 20rpx; color: var(--accent); background: rgba(79, 70, 229, 0.08); border-radius: 6rpx; padding: 2rpx 12rpx; }
+.addr-page__card-addr { font-size: 24rpx; color: var(--text-secondary); }
 .addr-page__card-actions { display: flex; justify-content: flex-end; gap: 24rpx; margin-top: 12rpx; }
-.addr-page__card-action { font-size: 24rpx; color: #4f46e5; }
-.addr-page__card-action--danger { color: #ef4444; }
+.addr-page__card-action { font-size: 24rpx; color: var(--accent); }
+.addr-page__card-action--danger { color: var(--danger); }
 
 .addr-page__add-wrap { padding: 16rpx 24rpx; }
-.addr-page__add { width: 100%; height: 88rpx; line-height: 88rpx; background: #4f46e5; color: #fff; border-radius: 44rpx; font-size: 30rpx; border: none; }
+.addr-page__add { width: 100%; height: 88rpx; line-height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: 30rpx; border: none; }
 
 .addr-page__loading { padding: 16rpx; }
 .addr-page__empty { display: flex; flex-direction: column; align-items: center; padding: 120rpx 0; }
-.addr-page__empty-text { font-size: 26rpx; color: #999; margin-top: 16rpx; }
+.addr-page__empty-text { font-size: 26rpx; color: var(--text-tertiary); margin-top: 16rpx; }
 
 @media (prefers-color-scheme: dark) {
   .addr-page { background: #121212; }

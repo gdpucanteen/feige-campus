@@ -704,6 +704,8 @@ export interface PageSettings {
   bgColor?: string
   /** 自定义导航栏标题，缺省使用页面名 */
   navTitle?: string
+  /** 页面主题色（V58 DIY）— 渲染端覆盖 --accent 变量，token 化渲染器全局跟随 */
+  accentColor?: string
 }
 
 /** 页面 Schema 结构 */

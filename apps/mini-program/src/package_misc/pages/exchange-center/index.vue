@@ -138,25 +138,25 @@ const goRecords = () => {
 
 <style lang="scss">
 .exchange-page {
-  min-height: 100vh; background: #f5f5f5;
-  &__score { display: flex; align-items: center; justify-content: space-between; padding: 32rpx 24rpx; background: linear-gradient(135deg, #4f46e5, #7c3aed); }
+  min-height: 100vh; background: var(--bg-primary);
+  &__score { display: flex; align-items: center; justify-content: space-between; padding: 32rpx 24rpx; background: linear-gradient(135deg, var(--accent), var(--secondary)); }
   &__score-info { display: flex; flex-direction: column; gap: 8rpx; }
   &__score-label { font-size: 24rpx; color: rgba(255,255,255,0.8); }
   &__score-value { font-size: 48rpx; font-weight: 700; color: #fff; }
   &__records-btn { background: rgba(255,255,255,0.2); color: #fff; border: none; font-size: 24rpx; padding: 8rpx 24rpx; border-radius: 24rpx; }
   &__list { height: calc(100vh - 200rpx); padding: 16rpx; }
   &__card { display: flex; background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
-  &__card-img { width: 160rpx; height: 160rpx; border-radius: 12rpx; flex-shrink: 0; background: #f5f5f5; }
+  &__card-img { width: 160rpx; height: 160rpx; border-radius: 12rpx; flex-shrink: 0; background: var(--bg-primary); }
   &__card-info { flex: 1; margin-left: 24rpx; display: flex; flex-direction: column; gap: 8rpx; }
-  &__card-name { font-size: 30rpx; font-weight: 600; color: #333; }
-  &__card-desc { font-size: 24rpx; color: #999; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  &__card-name { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
+  &__card-desc { font-size: 24rpx; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   &__card-meta { display: flex; gap: 16rpx; align-items: center; }
-  &__card-points { font-size: 28rpx; color: #ff6b35; font-weight: 600; }
+  &__card-points { font-size: 28rpx; color: var(--price); font-weight: 600; }
   &__card-stock { font-size: 22rpx; color: #bbb; }
-  &__btn { align-self: flex-start; background: #4f46e5; color: #fff; border: none; font-size: 24rpx; padding: 0 24rpx; height: 56rpx; line-height: 56rpx; border-radius: 28rpx; }
+  &__btn { align-self: flex-start; background: var(--accent); color: #fff; border: none; font-size: 24rpx; padding: 0 24rpx; height: 56rpx; line-height: 56rpx; border-radius: 28rpx; }
   &__btn--disabled { background: #ccc; color: #fff; }
-  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: #999; font-size: 28rpx; }
-  &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
-  &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: #ccc; }
+  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: var(--text-tertiary); font-size: 28rpx; }
+  &__empty-text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
+  &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: var(--text-disabled); }
 }
 </style>

@@ -13,6 +13,8 @@ import { useI18n } from 'vue-i18n'
 import { ErrorBoundary } from '@feige/ui'
 // P2: 使用 Store 统一管理暗色模式状态
 import { useAppStore } from '@/stores'
+// M6: 全局网络断连提示（原 setupNetworkMonitor 为零调用死代码，现接线到根组件）
+import { setupNetworkMonitor } from '@/utils/frontend-helpers'
 // Element Plus 各语言包
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import zhTw from 'element-plus/es/locale/lang/zh-tw'
@@ -45,5 +47,7 @@ const namespace = ref('el')
 onMounted(() => {
   // P2: 通过 Store 初始化暗色模式，不再直接操作 localStorage
   appStore.initTheme()
+  // M6: 全局断网/恢复提示（根组件注册一次，应用生命周期常驻）
+  setupNetworkMonitor()
 })
 </script>

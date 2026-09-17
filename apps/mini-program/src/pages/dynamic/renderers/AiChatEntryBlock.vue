@@ -50,10 +50,10 @@ onMounted(async () => {
 <style scoped>
 .aichat__icon { font-size: 56rpx; }
 .aichat__content { flex: 1; }
-.aichat__title { font-size: 32rpx; font-weight: 700; color: #6366f1; display: block; }
-.aichat__desc { font-size: 24rpx; color: #999; display: block; margin-top: 4rpx; }
+.aichat__title { font-size: 32rpx; font-weight: 700; color: var(--accent-light); display: block; }
+.aichat__desc { font-size: 24rpx; color: var(--text-tertiary); display: block; margin-top: 4rpx; }
 .aichat__token { text-align: right; }
-.aichat__token-num { font-size: 28rpx; font-weight: 700; color: #6366f1; }
-.aichat__token-unit { font-size: 20rpx; color: #999; display: block; }
-.aichat__arrow { font-size: 36rpx; color: #ccc; }
+.aichat__token-num { font-size: 28rpx; font-weight: 700; color: var(--accent-light); }
+.aichat__token-unit { font-size: 20rpx; color: var(--text-tertiary); display: block; }
+.aichat__arrow { font-size: 36rpx; color: var(--text-disabled); }
 </style>

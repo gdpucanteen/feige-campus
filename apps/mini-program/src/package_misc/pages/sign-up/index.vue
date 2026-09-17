@@ -415,39 +415,39 @@ useShareTimeline(() => ({
 
 <style lang="scss">
 .sign-up-page {
-  min-height: 100vh; background: #f5f5f5;
-  &__loading, &__empty, &__ended { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: #999; font-size: 28rpx; }
-  &__empty-text, &__ended-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
+  min-height: 100vh; background: var(--bg-primary);
+  &__loading, &__empty, &__ended { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: var(--text-tertiary); font-size: 28rpx; }
+  &__empty-text, &__ended-text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
   &__content { padding: 16rpx; }
   &__info { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; }
   &__img { width: 100%; height: 240rpx; border-radius: 12rpx; margin-bottom: 16rpx; }
-  &__title { font-size: 32rpx; font-weight: 700; color: #333; display: block; margin-bottom: 16rpx; }
+  &__title { font-size: 32rpx; font-weight: 700; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
   &__meta { display: flex; flex-wrap: wrap; gap: 24rpx; }
   &__meta-item { display: flex; flex-direction: column; gap: 4rpx; }
-  &__meta-label { font-size: 22rpx; color: #999; }
-  &__meta-value { font-size: 28rpx; color: #333; font-weight: 600; }
+  &__meta-label { font-size: 22rpx; color: var(--text-tertiary); }
+  &__meta-value { font-size: 28rpx; color: var(--text-primary); font-weight: 600; }
   &__form { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; }
-  &__form-title { font-size: 30rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
+  &__form-title { font-size: 30rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
   &__form-item { margin-bottom: 20rpx; }
-  &__form-label { font-size: 26rpx; color: #666; display: block; margin-bottom: 8rpx; }
-  &__form-input { width: 100%; height: 72rpx; background: #f5f5f5; border-radius: 12rpx; padding: 0 24rpx; font-size: 28rpx; box-sizing: border-box; }
-  &__form-textarea { width: 100%; height: 120rpx; background: #f5f5f5; border-radius: 12rpx; padding: 16rpx 24rpx; font-size: 28rpx; box-sizing: border-box; }
+  &__form-label { font-size: 26rpx; color: var(--text-secondary); display: block; margin-bottom: 8rpx; }
+  &__form-input { width: 100%; height: 72rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 0 24rpx; font-size: 28rpx; box-sizing: border-box; }
+  &__form-textarea { width: 100%; height: 120rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 16rpx 24rpx; font-size: 28rpx; box-sizing: border-box; }
   &__action { padding: 16rpx 0; }
-  &__submit-btn { width: 100%; height: 88rpx; border-radius: 44rpx; background: #4f46e5; color: #fff; font-size: 32rpx; border: none; }
+  &__submit-btn { width: 100%; height: 88rpx; border-radius: 44rpx; background: var(--accent); color: #fff; font-size: 32rpx; border: none; }
   &__signed { display: flex; flex-direction: column; align-items: center; padding: 80rpx 0; gap: 24rpx; }
-  &__signed-text { font-size: 32rpx; color: #2e7d32; font-weight: 600; }
+  &__signed-text { font-size: 32rpx; color: var(--success); font-weight: 600; }
   // P0-7: 签到码卡片 — 大字号便于现场出示
-  &__code-card { width: 80%; display: flex; flex-direction: column; align-items: center; gap: 12rpx; padding: 32rpx 24rpx; background: #eef2ff; border-radius: 16rpx; box-sizing: border-box; }
-  &__code-label { font-size: 24rpx; color: #6366f1; }
-  &__code-value { font-size: 72rpx; font-weight: 700; color: #4f46e5; letter-spacing: 12rpx; line-height: 1.2; }
-  &__code-tip { font-size: 22rpx; color: #999; }
-  &__code-done { font-size: 24rpx; color: #2e7d32; font-weight: 600; }
+  &__code-card { width: 80%; display: flex; flex-direction: column; align-items: center; gap: 12rpx; padding: 32rpx 24rpx; background: rgba(79, 70, 229, 0.08); border-radius: 16rpx; box-sizing: border-box; }
+  &__code-label { font-size: 24rpx; color: var(--accent-light); }
+  &__code-value { font-size: 72rpx; font-weight: 700; color: var(--accent); letter-spacing: 12rpx; line-height: 1.2; }
+  &__code-tip { font-size: 22rpx; color: var(--text-tertiary); }
+  &__code-done { font-size: 24rpx; color: var(--success); font-weight: 600; }
   &__checkin-btn { width: 60%; height: 80rpx; border-radius: 40rpx; background: #00b894; color: #fff; font-size: 28rpx; border: none; }
-  &__checkin-btn--guide { background: #4f46e5; }
+  &__checkin-btn--guide { background: var(--accent); }
   // P0-7/V5-R2-F2: 组织者核销入口（顶部常驻，不依赖已报名状态）
   &__owner-entry { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; display: flex; flex-direction: column; align-items: center; gap: 12rpx; }
-  &__owner-tip { font-size: 22rpx; color: #999; }
-  &__owner-btn { width: 60%; height: 80rpx; border-radius: 40rpx; background: #fff; color: #4f46e5; font-size: 28rpx; border: 1rpx solid #4f46e5; }
-  &__cancel-btn { width: 60%; height: 80rpx; border-radius: 40rpx; background: #fff; color: #ff4d4f; font-size: 28rpx; border: 1rpx solid #ff4d4f; }
+  &__owner-tip { font-size: 22rpx; color: var(--text-tertiary); }
+  &__owner-btn { width: 60%; height: 80rpx; border-radius: 40rpx; background: #fff; color: var(--accent); font-size: 28rpx; border: 1rpx solid var(--accent); }
+  &__cancel-btn { width: 60%; height: 80rpx; border-radius: 40rpx; background: #fff; color: var(--danger); font-size: 28rpx; border: 1rpx solid var(--danger); }
 }
 </style>

@@ -334,30 +334,30 @@ const handleSubmit = async () => {
   margin: 16rpx; padding: 28rpx; border-radius: 20rpx; background: #fff;
   box-shadow: 0 4rpx 16rpx rgba(0,0,0,0.04);
   &__head { display: flex; justify-content: space-between; align-items: center; }
-  &__title { font-size: 30rpx; font-weight: 700; color: #111827; }
+  &__title { font-size: 30rpx; font-weight: 700; color: var(--text-primary); }
   &__count {
     display: flex; align-items: baseline; padding: 6rpx 16rpx;
-    border-radius: 999rpx; background: #eef6ff;
+    border-radius: 999rpx; background: rgba(59, 130, 246, 0.08);
   }
-  &__count-label { font-size: 22rpx; color: #5f6b7a; }
-  &__count-num { margin: 0 4rpx; font-size: 30rpx; font-weight: 800; color: #4f46e5; }
+  &__count-label { font-size: 22rpx; color: var(--text-secondary); }
+  &__count-num { margin: 0 4rpx; font-size: 30rpx; font-weight: 800; color: var(--accent); }
   &--detail { padding: 0; overflow: hidden; }
 }
 
-.section-title { display: block; margin: 24rpx 20rpx 14rpx; font-size: 30rpx; font-weight: 700; color: #111827; }
+.section-title { display: block; margin: 24rpx 20rpx 14rpx; font-size: 30rpx; font-weight: 700; color: var(--text-primary); }
 
 .topic-list { display: flex; flex-wrap: wrap; gap: 14rpx; margin-top: 18rpx; }
 .topic {
   height: 60rpx; padding: 0 18rpx; border-radius: 999rpx;
-  background: #f3f6fb; color: #5f6b7a;
+  background: #f3f6fb; color: var(--text-secondary);
   display: flex; align-items: center; justify-content: center;
   font-size: 24rpx; font-weight: 600;
 }
-.topic--active { background: rgba(79,70,229,0.1); border-color: rgba(79,70,229,0.16); color: #4f46e5; }
+.topic--active { background: rgba(79,70,229,0.1); border-color: rgba(79,70,229,0.16); color: var(--accent); }
 
 .textarea {
   width: 100%; min-height: 190rpx; padding: 28rpx;
-  font-size: 28rpx; line-height: 42rpx; color: #111827; box-sizing: border-box;
+  font-size: 28rpx; line-height: 42rpx; color: var(--text-primary); box-sizing: border-box;
 }
 
 .upload-area { display: flex; flex-wrap: wrap; gap: 12rpx; padding: 4rpx 28rpx 28rpx; }
@@ -369,34 +369,34 @@ const handleSubmit = async () => {
   display: flex; align-items: center; justify-content: center; font-size: 20rpx;
 }
 .upload-add {
-  width: 132rpx; height: 132rpx; border: 2rpx dashed #4f46e5; border-radius: 12rpx;
+  width: 132rpx; height: 132rpx; border: 2rpx dashed var(--accent); border-radius: 12rpx;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  background: #f8fbff;
+  background: rgba(59, 130, 246, 0.06);
 }
-.upload-add-icon { font-size: 48rpx; color: #4f46e5; }
-.upload-add-text { font-size: 20rpx; color: #5f6b7a; margin-top: 4rpx; }
+.upload-add-icon { font-size: 48rpx; color: var(--accent); }
+.upload-add-text { font-size: 20rpx; color: var(--text-secondary); margin-top: 4rpx; }
 
 .form-row {
   display: flex; align-items: center; justify-content: space-between;
   margin: 0 16rpx 16rpx; padding: 24rpx 28rpx; border-radius: 20rpx;
   background: #fff; box-shadow: 0 4rpx 16rpx rgba(0,0,0,0.04);
 }
-.form-label { font-size: 28rpx; font-weight: 700; color: #111827; }
-.form-input { flex: 1; text-align: right; font-size: 28rpx; color: #4b5563; }
-.form-input--price { color: #ff4d4f; font-weight: 600; }
+.form-label { font-size: 28rpx; font-weight: 700; color: var(--text-primary); }
+.form-input { flex: 1; text-align: right; font-size: 28rpx; color: var(--text-secondary); }
+.form-input--price { color: var(--danger); font-weight: 600; }
 
 /* 功能A: 每人费用说明文案 */
 .fee-hint { margin: -6rpx 32rpx 16rpx; }
-.fee-hint text { font-size: 22rpx; color: #9ca3af; line-height: 1.6; }
+.fee-hint text { font-size: 22rpx; color: var(--text-tertiary); line-height: 1.6; }
 
-.picker-value { display: flex; align-items: center; gap: 8rpx; color: #4b5563; font-size: 28rpx; }
-.picker-arrow { font-size: 36rpx; color: #ccc; }
+.picker-value { display: flex; align-items: center; gap: 8rpx; color: var(--text-secondary); font-size: 28rpx; }
+.picker-arrow { font-size: 36rpx; color: var(--text-disabled); }
 
 .num-control { display: flex; align-items: center; gap: 24rpx; }
 .num-btn {
-  width: 56rpx; height: 56rpx; border-radius: 50%; background: #eef6ff;
+  width: 56rpx; height: 56rpx; border-radius: 50%; background: rgba(59, 130, 246, 0.08);
   display: flex; align-items: center; justify-content: center;
-  font-size: 36rpx; color: #4f46e5; font-weight: 700;
+  font-size: 36rpx; color: var(--accent); font-weight: 700;
 }
 .num-val { font-size: 32rpx; font-weight: 600; min-width: 40rpx; text-align: center; }
 
@@ -406,7 +406,7 @@ const handleSubmit = async () => {
   box-shadow: 0 -4rpx 18rpx rgba(0,0,0,0.05); z-index: 100;
 }
 .submit-btn {
-  width: 100%; height: 88rpx; background: #4f46e5; color: #fff;
+  width: 100%; height: 88rpx; background: var(--accent); color: #fff;
   border-radius: 44rpx; font-size: 32rpx; font-weight: 700; border: none;
 }
 
@@ -418,12 +418,12 @@ const handleSubmit = async () => {
 .sheet {
   width: 100%; background: #fff; border-radius: 24rpx 24rpx 0 0;
   padding: 16rpx 0 calc(16rpx + env(safe-area-inset-bottom));
-  &__title { text-align: center; font-size: 28rpx; color: #999; padding: 20rpx 0; }
-  &__item { text-align: center; font-size: 32rpx; color: #333; padding: 28rpx 0; border-top: 1rpx solid #f0f0f0;
-    &--confirm { color: #4f46e5; font-weight: 600; }
+  &__title { text-align: center; font-size: 28rpx; color: var(--text-tertiary); padding: 20rpx 0; }
+  &__item { text-align: center; font-size: 32rpx; color: var(--text-primary); padding: 28rpx 0; border-top: 1rpx solid var(--border-light);
+    &--confirm { color: var(--accent); font-weight: 600; }
   }
-  &__cancel { text-align: center; font-size: 32rpx; color: #999; padding: 28rpx 0; border-top: 1rpx solid #f0f0f0; }
+  &__cancel { text-align: center; font-size: 32rpx; color: var(--text-tertiary); padding: 28rpx 0; border-top: 1rpx solid var(--border-light); }
 }
 .full-picker { width: 100%; }
-.picker-row { text-align: center; font-size: 30rpx; padding: 24rpx; border-top: 1rpx solid #f0f0f0; }
+.picker-row { text-align: center; font-size: 30rpx; padding: 24rpx; border-top: 1rpx solid var(--border-light); }
 </style>

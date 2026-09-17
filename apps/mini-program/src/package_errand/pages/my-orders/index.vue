@@ -342,7 +342,7 @@ const formatTime = (timeStr?: string): string => {
 <style lang="scss">
 .my-orders-page {
   min-height: 100vh;
-  background: #f5f5f5;
+  background: var(--bg-primary);
   display: flex;
   flex-direction: column;
 }
@@ -350,20 +350,20 @@ const formatTime = (timeStr?: string): string => {
 .orders-tabs {
   display: flex;
   background: #fff;
-  border-bottom: 1rpx solid #f0f0f0;
+  border-bottom: 1rpx solid var(--border-light);
 
   &__item {
     flex: 1;
     text-align: center;
     padding: 24rpx 0;
     font-size: 28rpx;
-    color: #999;
+    color: var(--text-tertiary);
     transition: all 0.2s;
 
     &--active {
-      color: #4f46e5;
+      color: var(--accent);
       font-weight: 600;
-      border-bottom: 4rpx solid #4f46e5;
+      border-bottom: 4rpx solid var(--accent);
     }
   }
 }
@@ -388,7 +388,7 @@ const formatTime = (timeStr?: string): string => {
   &__title {
     font-size: 30rpx;
     font-weight: 600;
-    color: #1a1a1a;
+    color: var(--text-primary);
     flex: 1;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -401,18 +401,18 @@ const formatTime = (timeStr?: string): string => {
     border-radius: 8rpx;
     flex-shrink: 0;
 
-    &--0 { background: #fff7e6; color: #fa8c16; }
-    &--1 { background: #e6f7ff; color: #1890ff; }
-    &--2 { background: #f6ffed; color: #52c41a; }
-    &--5 { background: #f0f0f0; color: #999; }
-    &--7 { background: #fff0f6; color: #eb2f96; }
-    &--10 { background: #fff1f0; color: #ff4d4f; }
+    &--0 { background: rgba(245, 158, 11, 0.10); color: var(--warning); }
+    &--1 { background: rgba(59, 130, 246, 0.10); color: var(--info); }
+    &--2 { background: rgba(16, 185, 129, 0.10); color: var(--success); }
+    &--5 { background: var(--border-light); color: var(--text-tertiary); }
+    &--7 { background: rgba(236, 72, 153, 0.08); color: #eb2f96; }
+    &--10 { background: rgba(239, 68, 68, 0.08); color: var(--danger); }
   }
 
   &__content {
     display: block;
     font-size: 26rpx;
-    color: #666;
+    color: var(--text-secondary);
     margin: 12rpx 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -435,18 +435,18 @@ const formatTime = (timeStr?: string): string => {
 
   &__price {
     font-size: 36rpx;
-    color: #ff4d4f;
+    color: var(--danger);
     font-weight: 700;
   }
 
   &__route {
     font-size: 22rpx;
-    color: #999;
+    color: var(--text-tertiary);
   }
 
   &__time {
     font-size: 22rpx;
-    color: #ccc;
+    color: var(--text-disabled);
   }
 
   &__actions {
@@ -466,10 +466,10 @@ const formatTime = (timeStr?: string): string => {
     border: none;
     padding: 0;
 
-    &--cancel { background: #f5f5f5; color: #666; }
-    &--finish { background: #4f46e5; color: #fff; }
-    &--appeal { background: #fff0f0; color: #ff4d4f; }
-    &--chat { background: #e6f7ff; color: #1890ff; }
+    &--cancel { background: var(--bg-primary); color: var(--text-secondary); }
+    &--finish { background: var(--accent); color: #fff; }
+    &--appeal { background: rgba(239, 68, 68, 0.08); color: var(--danger); }
+    &--chat { background: rgba(59, 130, 246, 0.10); color: var(--info); }
   }
 }
 
@@ -481,7 +481,7 @@ const formatTime = (timeStr?: string): string => {
 
   &__text {
     font-size: 28rpx;
-    color: #999;
+    color: var(--text-tertiary);
     margin-top: 16rpx;
   }
 }
@@ -490,7 +490,7 @@ const formatTime = (timeStr?: string): string => {
   text-align: center;
   padding: 24rpx;
   font-size: 22rpx;
-  color: #ccc;
+  color: var(--text-disabled);
 }
 
 /* D15修复: 申诉弹窗样式 */
@@ -518,13 +518,13 @@ const formatTime = (timeStr?: string): string => {
     font-weight: 600;
     text-align: center;
     margin-bottom: 24rpx;
-    color: #333;
+    color: var(--text-primary);
   }
 
   &__textarea {
     width: 100%;
     min-height: 160rpx;
-    background: #f5f5f5;
+    background: var(--bg-primary);
     border-radius: 12rpx;
     padding: 20rpx;
     font-size: 28rpx;
@@ -546,10 +546,10 @@ const formatTime = (timeStr?: string): string => {
     border: none;
     padding: 0;
 
-    &--cancel { background: #f5f5f5; color: #666; }
-    &--confirm { background: #4f46e5; color: #fff; }
+    &--cancel { background: var(--bg-primary); color: var(--text-secondary); }
+    &--confirm { background: var(--accent); color: #fff; }
     /* V40: 骑手"评价发布者" */
-    &--rate { background: #4f46e5; color: #fff; }
+    &--rate { background: var(--accent); color: #fff; }
   }
 }
 

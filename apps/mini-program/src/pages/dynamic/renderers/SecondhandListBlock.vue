@@ -7,7 +7,7 @@
         class="secondhand-item"
         @tap="goDetail(item.id || item.secondHandId)"
       >
-        <image v-if="item.image || item.coverUrl" class="secondhand-item__img" :src="item.image || item.coverUrl" mode="aspectFill" />
+        <image v-if="item.image || item.coverUrl" class="secondhand-item__img" :src="ossImage(item.image || item.coverUrl, 300)" mode="aspectFill" />
         <view v-else class="secondhand-item__placeholder">
           <text>📦</text>
         </view>
@@ -27,6 +27,7 @@
 </template>
 
 <script setup lang="ts">
+import { ossImage } from '@/utils/ossImage'
 import { ref, onMounted, computed } from 'vue'
 import Taro from '@tarojs/taro'
 import { secondhandApi } from '@/services/api'
@@ -68,11 +69,11 @@ onMounted(async () => {
 .secondhand-list { display: grid; gap: 16rpx; }
 .secondhand-item { background: #fff; border-radius: 16rpx; overflow: hidden; }
 .secondhand-item__img { width: 100%; height: 240rpx; }
-.secondhand-item__placeholder { width: 100%; height: 240rpx; background: #f5f5f5; display: flex; align-items: center; justify-content: center; font-size: 60rpx; }
+.secondhand-item__placeholder { width: 100%; height: 240rpx; background: var(--bg-primary); display: flex; align-items: center; justify-content: center; font-size: 60rpx; }
 .secondhand-item__info { padding: 16rpx; }
-.secondhand-item__title { font-size: 26rpx; color: #333; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.secondhand-item__title { font-size: 26rpx; color: var(--text-primary); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .secondhand-item__bottom { display: flex; justify-content: space-between; align-items: center; margin-top: 8rpx; }
-.secondhand-item__price { font-size: 32rpx; font-weight: 700; color: #ff4d4f; }
-.secondhand-item__seller { font-size: 22rpx; color: #999; }
-.secondhand-empty { text-align: center; padding: 40rpx; color: #ccc; font-size: 26rpx; }
+.secondhand-item__price { font-size: 32rpx; font-weight: 700; color: var(--danger); }
+.secondhand-item__seller { font-size: 22rpx; color: var(--text-tertiary); }
+.secondhand-empty { text-align: center; padding: 40rpx; color: var(--text-disabled); font-size: 26rpx; }
 </style>

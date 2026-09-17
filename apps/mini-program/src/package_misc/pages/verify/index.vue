@@ -245,37 +245,37 @@ const handleSubmit = async () => {
 
 <style lang="scss">
 .verify-page {
-  min-height: 100vh; background: #f5f5f5; padding-bottom: 60rpx;
+  min-height: 100vh; background: var(--bg-primary); padding-bottom: 60rpx;
 
   &__form { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 0 24rpx; }
   &__item { display: flex; align-items: center; padding: 28rpx 0; border-bottom: 1rpx solid #f5f5f5; }
   &__item:last-child { border: none; }
-  &__item-label { width: 200rpx; font-size: 28rpx; color: #333; font-weight: 500; flex-shrink: 0; }
-  &__item-value { flex: 1; font-size: 28rpx; color: #666; }
+  &__item-label { width: 200rpx; font-size: 28rpx; color: var(--text-primary); font-weight: 500; flex-shrink: 0; }
+  &__item-value { flex: 1; font-size: 28rpx; color: var(--text-secondary); }
   &__item-input { flex: 1; font-size: 28rpx; }
-  &__item-picker { flex: 1; font-size: 28rpx; color: #333; }
+  &__item-picker { flex: 1; font-size: 28rpx; color: var(--text-primary); }
 
-  &__upload-title { display: flex; justify-content: space-between; padding: 24rpx 0; font-size: 26rpx; color: #666; }
+  &__upload-title { display: flex; justify-content: space-between; padding: 24rpx 0; font-size: 26rpx; color: var(--text-secondary); }
   &__upload-area { display: flex; flex-wrap: wrap; padding-bottom: 24rpx; gap: 16rpx; }
   &__upload-img { position: relative; width: 200rpx; height: 200rpx; }
   &__upload-img image { width: 100%; height: 100%; border-radius: 12rpx; }
-  &__upload-del { position: absolute; top: -10rpx; right: -10rpx; width: 40rpx; height: 40rpx; background: #ff4d4f; color: #fff; border-radius: 50%; text-align: center; line-height: 40rpx; font-size: 24rpx; }
-  &__upload-add { width: 200rpx; height: 200rpx; border: 2rpx dashed #d9d9d9; border-radius: 12rpx; display: flex; align-items: center; justify-content: center; font-size: 64rpx; color: #ccc; }
+  &__upload-del { position: absolute; top: -10rpx; right: -10rpx; width: 40rpx; height: 40rpx; background: var(--danger); color: #fff; border-radius: 50%; text-align: center; line-height: 40rpx; font-size: 24rpx; }
+  &__upload-add { width: 200rpx; height: 200rpx; border: 2rpx dashed var(--border-color); border-radius: 12rpx; display: flex; align-items: center; justify-content: center; font-size: 64rpx; color: var(--text-disabled); }
 
   &__privacy { margin: 16rpx; padding: 24rpx; background: #fff; border-radius: 16rpx; }
-  &__privacy-title { font-size: 24rpx; font-weight: 700; color: #757575; display: block; margin-bottom: 12rpx; }
-  &__privacy-text { font-size: 24rpx; color: #757575; line-height: 1.8; display: block; margin-bottom: 12rpx; text-indent: 2em; }
-  &__privacy-tip { font-size: 24rpx; color: #757575; display: block; text-indent: 2em; }
+  &__privacy-title { font-size: 24rpx; font-weight: 700; color: var(--text-secondary); display: block; margin-bottom: 12rpx; }
+  &__privacy-text { font-size: 24rpx; color: var(--text-secondary); line-height: 1.8; display: block; margin-bottom: 12rpx; text-indent: 2em; }
+  &__privacy-tip { font-size: 24rpx; color: var(--text-secondary); display: block; text-indent: 2em; }
 
   &__status { margin: 16rpx; padding: 32rpx; background: #fff; border-radius: 16rpx; text-align: center; }
   &__status-icon { font-size: 32rpx; font-weight: 700; padding: 16rpx 32rpx; border-radius: 12rpx; display: inline-block; }
-  &__status-icon.pending { background: #fff7e6; color: #fa8c16; }
-  &__status-icon.success { background: #f6ffed; color: #52c41a; }
-  &__status-icon.fail { background: #fff2f0; color: #ff4d4f; }
-  &__status-desc { font-size: 26rpx; color: #999; display: block; margin-top: 16rpx; }
+  &__status-icon.pending { background: rgba(245, 158, 11, 0.10); color: var(--warning); }
+  &__status-icon.success { background: rgba(16, 185, 129, 0.10); color: var(--success); }
+  &__status-icon.fail { background: #fff2f0; color: var(--danger); }
+  &__status-desc { font-size: 26rpx; color: var(--text-tertiary); display: block; margin-top: 16rpx; }
 
   &__submit-wrap { padding: 24rpx; }
-  &__submit { width: 100%; height: 88rpx; background: #4f46e5; color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; }
+  &__submit { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; }
   &__submit[disabled] { background: #ccc; }
 }
 </style>

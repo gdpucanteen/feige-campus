@@ -198,27 +198,27 @@ useShareTimeline(() => ({
 
 <style lang="scss">
 .activity-list-page {
-  min-height: 100vh; background: #f5f5f5;
+  min-height: 100vh; background: var(--bg-primary);
   &__tabs { display: flex; padding: 16rpx 24rpx; gap: 32rpx; background: #fff; }
-  &__tab { font-size: 28rpx; color: #999; padding: 8rpx 0; position: relative; }
-  &__tab--active { color: #4f46e5; font-weight: 600; &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 40rpx; height: 4rpx; background: #4f46e5; border-radius: 2rpx; } }
+  &__tab { font-size: 28rpx; color: var(--text-tertiary); padding: 8rpx 0; position: relative; }
+  &__tab--active { color: var(--accent); font-weight: 600; &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 40rpx; height: 4rpx; background: var(--accent); border-radius: 2rpx; } }
   &__list { height: calc(100vh - 180rpx); padding: 16rpx; }
   &__card { background: #fff; border-radius: 16rpx; overflow: hidden; margin-bottom: 16rpx; }
   &__card-img { width: 100%; height: 240rpx; }
   &__card-info { padding: 24rpx; }
-  &__card-title { font-size: 30rpx; font-weight: 600; color: #333; display: block; margin-bottom: 12rpx; }
+  &__card-title { font-size: 30rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 12rpx; }
   &__card-meta { display: flex; gap: 24rpx; margin-bottom: 8rpx; }
-  &__card-deposit { font-size: 28rpx; color: #ff6b35; font-weight: 600; }
-  &__card-quota { font-size: 24rpx; color: #999; }
+  &__card-deposit { font-size: 28rpx; color: var(--price); font-weight: 600; }
+  &__card-quota { font-size: 24rpx; color: var(--text-tertiary); }
   &__card-footer { display: flex; justify-content: space-between; align-items: center; }
   &__card-footer-right { display: flex; align-items: center; gap: 12rpx; }
-  &__card-verify { font-size: 22rpx; padding: 4rpx 16rpx; border-radius: 16rpx; background: #eef2ff; color: #4f46e5; font-weight: 600; }
-  &__card-deadline { font-size: 22rpx; color: #ccc; }
-  &__card-state { font-size: 22rpx; padding: 4rpx 16rpx; border-radius: 16rpx; background: #f0f0f0; color: #999; }
-  &__card-state--1 { background: #e8f5e9; color: #2e7d32; }
-  &__card-state--3 { background: #ffebee; color: #c62828; }
-  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: #999; font-size: 28rpx; }
-  &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
-  &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: #ccc; }
+  &__card-verify { font-size: 22rpx; padding: 4rpx 16rpx; border-radius: 16rpx; background: rgba(79, 70, 229, 0.08); color: var(--accent); font-weight: 600; }
+  &__card-deadline { font-size: 22rpx; color: var(--text-disabled); }
+  &__card-state { font-size: 22rpx; padding: 4rpx 16rpx; border-radius: 16rpx; background: var(--border-light); color: var(--text-tertiary); }
+  &__card-state--1 { background: rgba(16, 185, 129, 0.10); color: var(--success); }
+  &__card-state--3 { background: rgba(239, 68, 68, 0.08); color: var(--danger); }
+  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: var(--text-tertiary); font-size: 28rpx; }
+  &__empty-text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
+  &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: var(--text-disabled); }
 }
 </style>

@@ -95,7 +95,7 @@ function formatTime(value: string | undefined): string {
 <style lang="scss">
 .finance-detail {
   min-height: 100vh;
-  background: #f5f5f5;
+  background: var(--bg-primary);
 
   &__summary {
     display: flex;
@@ -105,8 +105,8 @@ function formatTime(value: string | undefined): string {
     background: #fff;
   }
 
-  &__summary-label { color: #666; font-size: 24rpx; }
-  &__summary-amount { color: #111827; font-size: 48rpx; font-weight: 700; }
+  &__summary-label { color: var(--text-secondary); font-size: 24rpx; }
+  &__summary-amount { color: var(--text-primary); font-size: 48rpx; font-weight: 700; }
   &__scroll { height: calc(100vh - 230rpx); }
 
   &__item {
@@ -121,13 +121,13 @@ function formatTime(value: string | undefined): string {
   }
 
   &__item-main { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 8rpx; }
-  &__item-title { overflow: hidden; color: #1f2937; font-size: 28rpx; text-overflow: ellipsis; white-space: nowrap; }
-  &__item-time { color: #9ca3af; font-size: 22rpx; }
-  &__item-amount { flex-shrink: 0; color: #059669; font-size: 30rpx; font-weight: 700; }
-  &__item-amount--expense { color: #dc2626; }
+  &__item-title { overflow: hidden; color: var(--text-primary); font-size: 28rpx; text-overflow: ellipsis; white-space: nowrap; }
+  &__item-time { color: var(--text-tertiary); font-size: 22rpx; }
+  &__item-amount { flex-shrink: 0; color: var(--success); font-size: 30rpx; font-weight: 700; }
+  &__item-amount--expense { color: var(--danger); }
   &__empty { display: flex; flex-direction: column; align-items: center; gap: 12rpx; padding: 160rpx 24rpx; }
-  &__empty-title { color: #6b7280; font-size: 28rpx; }
-  &__empty-hint { color: #9ca3af; font-size: 24rpx; text-align: center; }
-  &__status { padding: 24rpx; color: #9ca3af; font-size: 24rpx; text-align: center; }
+  &__empty-title { color: var(--text-secondary); font-size: 28rpx; }
+  &__empty-hint { color: var(--text-tertiary); font-size: 24rpx; text-align: center; }
+  &__status { padding: 24rpx; color: var(--text-tertiary); font-size: 24rpx; text-align: center; }
 }
 </style>

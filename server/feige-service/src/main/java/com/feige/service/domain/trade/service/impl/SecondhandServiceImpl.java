@@ -185,11 +185,13 @@ public class SecondhandServiceImpl extends ServiceImpl<SecondhandMapper, Secondh
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "订单标题不能为空");
         }
         // P2-9.7: 免费送 —— orderKind="免费送" 时允许 0 元发布，购买直接成交无需支付
+        // P2: 求购 —— orderKind="求购" 时 orderCost 为预算上限，允许 0（面议）
         boolean isFreeGiveaway = "免费送".equals(cmd.orderKind());
+        boolean isWantedOrder = "求购".equals(cmd.orderKind());
         if (cmd.orderCost() == null || cmd.orderCost().compareTo(BigDecimal.ZERO) < 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "订单费用不能为负数");
         }
-        if (!isFreeGiveaway && cmd.orderCost().compareTo(BigDecimal.ZERO) == 0) {
+        if (!isFreeGiveaway && !isWantedOrder && cmd.orderCost().compareTo(BigDecimal.ZERO) == 0) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "订单费用必须大于0（免费送请选择「免费送」分类）");
         }
         if (isFreeGiveaway) {

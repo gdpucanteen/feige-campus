@@ -143,7 +143,7 @@ export function usePageEditor() {
    * ok=false 时阻断保存，杜绝坏 schema 入库后小程序端整页不可用。
    */
   const buildSchemaPayload = (): { ok: true; schema: string } | { ok: false; issues: SchemaIssue[] } => {
-    const settings = (pageSettings.value.bgColor || pageSettings.value.navTitle)
+    const settings = (pageSettings.value.bgColor || pageSettings.value.navTitle || pageSettings.value.accentColor)
       ? { ...pageSettings.value }
       : undefined
     const raw = JSON.stringify({

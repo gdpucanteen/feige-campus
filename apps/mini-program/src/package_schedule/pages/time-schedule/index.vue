@@ -79,18 +79,18 @@ const onCreate = () => {
 </script>
 
 <style lang="scss">
-.time-schedule-page { min-height: 100vh; background: #f5f5f5; padding-bottom: 160rpx; }
-.time-schedule-page__term-pill { display: flex; align-items: center; padding: 24rpx; font-size: 26rpx; color: #666; }
+.time-schedule-page { min-height: 100vh; background: var(--bg-primary); padding-bottom: 160rpx; }
+.time-schedule-page__term-pill { display: flex; align-items: center; padding: 24rpx; font-size: 26rpx; color: var(--text-secondary); }
 .time-schedule-page__list { padding: 0 16rpx; }
 .time-schedule-page__card { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; }
-.time-schedule-page__card.active { border: 2rpx solid #4f46e5; }
+.time-schedule-page__card.active { border: 2rpx solid var(--accent); }
 .time-schedule-page__card-top { display: flex; justify-content: space-between; align-items: center; }
-.time-schedule-page__card-title { font-size: 30rpx; font-weight: 700; color: #333; }
-.time-schedule-page__card-action { display: flex; align-items: center; gap: 8rpx; font-size: 26rpx; color: #4f46e5; }
+.time-schedule-page__card-title { font-size: 30rpx; font-weight: 700; color: var(--text-primary); }
+.time-schedule-page__card-action { display: flex; align-items: center; gap: 8rpx; font-size: 26rpx; color: var(--accent); }
 .time-schedule-page__arrow { font-size: 32rpx; }
-.time-schedule-page__divider { height: 1rpx; background: #f0f0f0; margin: 16rpx 0; }
-.time-schedule-page__use-btn { display: inline-block; padding: 12rpx 32rpx; background: #4f46e5; color: #fff; border-radius: 24rpx; font-size: 26rpx; }
-.time-schedule-page__used-text { display: inline-block; padding: 12rpx 32rpx; background: #f5f5f5; color: #999; border-radius: 24rpx; font-size: 26rpx; }
+.time-schedule-page__divider { height: 1rpx; background: var(--border-light); margin: 16rpx 0; }
+.time-schedule-page__use-btn { display: inline-block; padding: 12rpx 32rpx; background: var(--accent); color: #fff; border-radius: 24rpx; font-size: 26rpx; }
+.time-schedule-page__used-text { display: inline-block; padding: 12rpx 32rpx; background: var(--bg-primary); color: var(--text-tertiary); border-radius: 24rpx; font-size: 26rpx; }
 .time-schedule-page__bottom { position: fixed; bottom: 0; left: 0; right: 0; padding: 24rpx; background: #fff; box-shadow: 0 -4rpx 16rpx rgba(0,0,0,0.06); }
-.time-schedule-page__create-btn { width: 100%; height: 88rpx; background: #4f46e5; color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; }
+.time-schedule-page__create-btn { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; }
 </style>

@@ -81,9 +81,9 @@ onMounted(async () => {
 .plate-grid { display: grid; gap: 16rpx; }
 .plate-grid__item { background: #fff; border-radius: 16rpx; padding: 24rpx 16rpx; text-align: center; }
 .plate-grid__icon { width: 80rpx; height: 80rpx; border-radius: 50%; display: flex; align-items: center; justify-content: center; margin: 0 auto 12rpx; font-size: 40rpx; }
-.plate-grid__name { font-size: 26rpx; color: #333; display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.plate-grid__count { font-size: 22rpx; color: #999; display: block; margin-top: 4rpx; }
-.plate-grid__join { font-size: 22rpx; color: #4f46e5; border: 2rpx solid #4f46e5; border-radius: 20rpx; padding: 4rpx 16rpx; display: inline-block; margin-top: 8rpx; }
-.plate-grid__join--joined { color: #999; border-color: #ddd; }
-.plate-empty { text-align: center; padding: 40rpx; color: #ccc; font-size: 26rpx; }
+.plate-grid__name { font-size: 26rpx; color: var(--text-primary); display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plate-grid__count { font-size: 22rpx; color: var(--text-tertiary); display: block; margin-top: 4rpx; }
+.plate-grid__join { font-size: 22rpx; color: var(--accent); border: 2rpx solid var(--accent); border-radius: 20rpx; padding: 4rpx 16rpx; display: inline-block; margin-top: 8rpx; }
+.plate-grid__join--joined { color: var(--text-tertiary); border-color: #ddd; }
+.plate-empty { text-align: center; padding: 40rpx; color: var(--text-disabled); font-size: 26rpx; }
 </style>

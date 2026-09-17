@@ -239,7 +239,7 @@ const goRiderApply = () => {
 <style lang="scss">
 .my-center-page {
   min-height: 100vh;
-  background: #f5f5f5;
+  background: var(--bg-primary);
   padding-bottom: calc(40rpx + env(safe-area-inset-bottom));
 }
 
@@ -345,7 +345,7 @@ const goRiderApply = () => {
 
   &__label {
     font-size: 24rpx;
-    color: #999;
+    color: var(--text-tertiary);
   }
 
   &__value-row {
@@ -357,12 +357,12 @@ const goRiderApply = () => {
   &__value {
     font-size: 48rpx;
     font-weight: 700;
-    color: #1a1a1a;
+    color: var(--text-primary);
   }
 
   &__unit {
     font-size: 24rpx;
-    color: #999;
+    color: var(--text-tertiary);
   }
 }
 
@@ -388,7 +388,7 @@ const goRiderApply = () => {
 
   &__label {
     font-size: 24rpx;
-    color: #666;
+    color: var(--text-secondary);
   }
 }
 

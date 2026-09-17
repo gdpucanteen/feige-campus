@@ -146,12 +146,12 @@ const handleToggleSubscribe = async () => {
 </script>
 
 <style lang="scss">
-.topic-detail { min-height: 100vh; background: #f5f5f5; padding-bottom: 40rpx; }
+.topic-detail { min-height: 100vh; background: var(--bg-primary); padding-bottom: 40rpx; }
 
 .topic-detail__header {
   display: flex; align-items: center;
   padding: 48rpx 32rpx 36rpx;
-  background: linear-gradient(135deg, #4f46e5, #7c3aed);
+  background: linear-gradient(135deg, var(--accent), var(--secondary));
 }
 .topic-detail__info { flex: 1; display: flex; flex-direction: column; gap: 10rpx; }
 .topic-detail__name { font-size: 38rpx; font-weight: 700; color: #fff; }
@@ -164,21 +164,21 @@ const handleToggleSubscribe = async () => {
 .topic-detail__subscribe {
   flex-shrink: 0;
   padding: 12rpx 32rpx; border-radius: 36rpx;
-  background: #fff; color: #4f46e5; font-size: 26rpx; font-weight: 600;
+  background: #fff; color: var(--accent); font-size: 26rpx; font-weight: 600;
   &--active { background: rgba(255,255,255,0.25); color: #fff; }
 }
 
 .topic-detail__feed-head { padding: 24rpx 32rpx 8rpx; }
-.topic-detail__feed-title { font-size: 30rpx; font-weight: 600; color: #333; }
+.topic-detail__feed-title { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
 
 .topic-detail__loading, .topic-detail__empty {
   display: flex; flex-direction: column; align-items: center;
   padding: 120rpx 0;
 }
-.topic-detail__empty-text { font-size: 26rpx; color: #999; margin-top: 16rpx; }
+.topic-detail__empty-text { font-size: 26rpx; color: var(--text-tertiary); margin-top: 16rpx; }
 .topic-detail__list { padding: 16rpx; }
-.topic-detail__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: #ccc; }
-.topic-detail__load-more { text-align: center; padding: 24rpx; font-size: 26rpx; color: #4f46e5; }
+.topic-detail__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: var(--text-disabled); }
+.topic-detail__load-more { text-align: center; padding: 24rpx; font-size: 26rpx; color: var(--accent); }
 
 @media (prefers-color-scheme: dark) {
   .topic-detail { background: #121212; }

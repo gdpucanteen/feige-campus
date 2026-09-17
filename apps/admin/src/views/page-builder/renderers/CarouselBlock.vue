@@ -12,7 +12,7 @@
         <span
           v-for="(_, i) in parsedImages"
           :key="i"
-          :style="{ width:'6px', height:'6px', borderRadius:'50%', background: i===carouselIndex ? '#4f46e5' : 'rgba(255,255,255,0.6)', cursor: isInteractive ? 'pointer' : 'default' }"
+          :style="{ width:'6px', height:'6px', borderRadius:'50%', background: i===carouselIndex ? 'var(--accent, var(--feige-primary))' : 'rgba(255,255,255,0.6)', cursor: isInteractive ? 'pointer' : 'default' }"
           @click="handleCarouselIndicator(i)"
         />
       </div>

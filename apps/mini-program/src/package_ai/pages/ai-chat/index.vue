@@ -580,19 +580,19 @@ const requestReply = async (text: string) => {
 </script>
 
 <style lang="scss">
-.ai-page { height: 100vh; display: flex; flex-direction: column; background: #f5f5f5; }
-.ai-session-bar { display: flex; align-items: center; justify-content: space-between; padding: 12rpx 24rpx; background: #fff; border-bottom: 1rpx solid #f0f0f0; }
-.ai-session-bar__title { flex: 1; font-size: 26rpx; color: #333; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-page { height: 100vh; display: flex; flex-direction: column; background: var(--bg-primary); }
+.ai-session-bar { display: flex; align-items: center; justify-content: space-between; padding: 12rpx 24rpx; background: #fff; border-bottom: 1rpx solid var(--border-light); }
+.ai-session-bar__title { flex: 1; font-size: 26rpx; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-session-bar__actions { display: flex; align-items: center; margin-left: 16rpx; }
 .ai-session-bar__balance { font-size: 22rpx; color: #b45309; background: #fef3c7; border-radius: 24rpx; padding: 6rpx 18rpx; margin-right: 4rpx; white-space: nowrap; }
-.ai-session-bar__btn { margin: 0 0 0 12rpx; background: #4f46e5; color: #fff; border-radius: 28rpx; padding: 0 24rpx; font-size: 22rpx; line-height: 52rpx; height: 52rpx; border: none; }
-.ai-session-bar__btn--ghost { background: #fff; color: #4f46e5; border: 1rpx solid #4f46e5; }
+.ai-session-bar__btn { margin: 0 0 0 12rpx; background: var(--accent); color: #fff; border-radius: 28rpx; padding: 0 24rpx; font-size: 22rpx; line-height: 52rpx; height: 52rpx; border: none; }
+.ai-session-bar__btn--ghost { background: #fff; color: var(--accent); border: 1rpx solid var(--accent); }
 .ai-msgs { flex: 1; padding: 24rpx; }
 .ai-msg { max-width: 80%; padding: 20rpx 24rpx; border-radius: 16rpx; margin-bottom: 16rpx; font-size: 28rpx; }
-.ai-msg--user { background: #4f46e5; color: #fff; margin-left: auto; }
-.ai-msg--bot { background: #fff; color: #333; }
-.ai-msg__actions { display: flex; gap: 24rpx; margin-top: 12rpx; padding-top: 8rpx; border-top: 1rpx solid #f0f0f0; }
-.ai-msg__action { font-size: 22rpx; color: #4f46e5; }
+.ai-msg--user { background: var(--accent); color: #fff; margin-left: auto; }
+.ai-msg--bot { background: #fff; color: var(--text-primary); }
+.ai-msg__actions { display: flex; gap: 24rpx; margin-top: 12rpx; padding-top: 8rpx; border-top: 1rpx solid var(--border-light); }
+.ai-msg__action { font-size: 22rpx; color: var(--accent); }
 
 // 轻量 Markdown 渲染
 .md-block { margin: 4rpx 0; }
@@ -607,28 +607,28 @@ const requestReply = async (text: string) => {
 .md-code { display: inline-block; min-width: 100%; color: #e2e8f0; font-family: Menlo, Consolas, monospace; font-size: 24rpx; line-height: 1.5; white-space: pre; }
 .md-list { display: block; }
 .md-list__row { display: flex; margin: 4rpx 0; }
-.md-list__bullet { margin-right: 12rpx; color: #4f46e5; }
+.md-list__bullet { margin-right: 12rpx; color: var(--accent); }
 .md-list__text { flex: 1; line-height: 1.6; }
 .md-quote { border-left: 6rpx solid #c7d2fe; background: #f8fafc; border-radius: 0 8rpx 8rpx 0; padding: 12rpx 16rpx; margin: 8rpx 0; color: #555; line-height: 1.6; }
-.md-cursor { color: #4f46e5; animation: md-blink 1s step-end infinite; }
+.md-cursor { color: var(--accent); animation: md-blink 1s step-end infinite; }
 @keyframes md-blink { 50% { opacity: 0; } }
-.ai-ai-label { padding: 4rpx 24rpx 0; font-size: 20rpx; color: #999; text-align: center; }
-.ai-input { display: flex; padding: 16rpx; background: #fff; border-top: 1rpx solid #f0f0f0; }
-.ai-input__field { flex: 1; height: 72rpx; background: #f5f5f5; border-radius: 36rpx; padding: 0 24rpx; font-size: 28rpx; }
-.ai-input__btn { margin-left: 16rpx; background: #4f46e5; color: #fff; border-radius: 36rpx; padding: 0 32rpx; font-size: 28rpx; border: none; }
-.ai-input__btn--stop { background: #ef4444; }
+.ai-ai-label { padding: 4rpx 24rpx 0; font-size: 20rpx; color: var(--text-tertiary); text-align: center; }
+.ai-input { display: flex; padding: 16rpx; background: #fff; border-top: 1rpx solid var(--border-light); }
+.ai-input__field { flex: 1; height: 72rpx; background: var(--bg-primary); border-radius: 36rpx; padding: 0 24rpx; font-size: 28rpx; }
+.ai-input__btn { margin-left: 16rpx; background: var(--accent); color: #fff; border-radius: 36rpx; padding: 0 32rpx; font-size: 28rpx; border: none; }
+.ai-input__btn--stop { background: var(--danger); }
 
 // 历史会话抽屉
 .ai-drawer-mask { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.4); z-index: 100; display: flex; align-items: flex-start; justify-content: flex-start; }
 .ai-drawer { width: 78%; max-width: 640rpx; height: 100%; background: #fff; padding: 24rpx; box-sizing: border-box; display: flex; flex-direction: column; }
-.ai-drawer__head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 16rpx; border-bottom: 1rpx solid #f0f0f0; }
-.ai-drawer__title { font-size: 30rpx; font-weight: 600; color: #333; }
+.ai-drawer__head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 16rpx; border-bottom: 1rpx solid var(--border-light); }
+.ai-drawer__title { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
 .ai-drawer__list { flex: 1; }
-.ai-drawer__empty { padding: 60rpx 0; text-align: center; color: #999; font-size: 26rpx; }
+.ai-drawer__empty { padding: 60rpx 0; text-align: center; color: var(--text-tertiary); font-size: 26rpx; }
 .ai-drawer__item { display: flex; align-items: center; justify-content: space-between; padding: 20rpx 16rpx; border-radius: 12rpx; border-bottom: 1rpx solid #f5f5f5; }
-.ai-drawer__item--active { background: #eef2ff; }
+.ai-drawer__item--active { background: rgba(79, 70, 229, 0.08); }
 .ai-drawer__item-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.ai-drawer__item-title { font-size: 26rpx; color: #333; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ai-drawer__item-time { margin-top: 4rpx; font-size: 20rpx; color: #999; }
-.ai-drawer__item-del { margin-left: 16rpx; font-size: 22rpx; color: #ef4444; padding: 8rpx 12rpx; }
+.ai-drawer__item-title { font-size: 26rpx; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-drawer__item-time { margin-top: 4rpx; font-size: 20rpx; color: var(--text-tertiary); }
+.ai-drawer__item-del { margin-left: 16rpx; font-size: 22rpx; color: var(--danger); padding: 8rpx 12rpx; }
 </style>

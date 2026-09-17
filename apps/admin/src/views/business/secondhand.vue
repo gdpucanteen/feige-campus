@@ -20,6 +20,7 @@
           <el-option :label="t('已预订')" :value="1" />
           <el-option :label="t('已售出')" :value="2" />
           <el-option :label="t('已下架')" :value="3" />
+          <el-option :label="t('待审核')" :value="4" />
         </el-select>
         <el-input v-model="keyword" :placeholder="t('搜索商品')" style="width: 240px" clearable @clear="handleFilter" @keyup.enter="handleFilter">
           <template #append><el-button :icon="Search" @click="handleFilter" /></template>

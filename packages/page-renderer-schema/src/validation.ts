@@ -183,6 +183,7 @@ export function parsePageSchema(input: unknown): SchemaParseResult {
       settings = {
         bgColor: typeof rawSettings.bgColor === 'string' ? rawSettings.bgColor : undefined,
         navTitle: typeof rawSettings.navTitle === 'string' ? rawSettings.navTitle : undefined,
+        accentColor: typeof rawSettings.accentColor === 'string' ? rawSettings.accentColor : undefined,
       }
     } else {
       issues.push({ path: '$.settings', code: 'invalid_schema', message: 'settings must be an object when present' })

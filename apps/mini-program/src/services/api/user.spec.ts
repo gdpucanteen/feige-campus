@@ -128,13 +128,8 @@ describe('User API', () => {
     })
   })
 
-  it('logout 应发起 POST 登出请求', async () => {
-    await userApi.logout()
-    expect(requestMock).toHaveBeenCalledWith({
-      url: '/v1/user/logout',
-      method: 'POST',
-    })
-  })
+  // V40 对账清理: userApi.logout 曾指向不存在的 POST /v1/user/logout 端点，
+  // 登出统一走 authApi.logout（POST /v1/auth/logout），该用例随死代码一并移除。
 
   it('getMyPlates 应发起 GET 查询我的板块', async () => {
     await userApi.getMyPlates()

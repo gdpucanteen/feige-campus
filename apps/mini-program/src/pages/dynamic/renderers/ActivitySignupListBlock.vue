@@ -90,17 +90,17 @@ onMounted(async () => {
 <style scoped>
 .activity-item { display: flex; gap: 16rpx; background: #fff; padding: 24rpx; border-bottom: 1rpx solid #f5f5f5; }
 .activity-item__img { width: 160rpx; height: 160rpx; border-radius: 12rpx; flex-shrink: 0; }
-.activity-item__placeholder { width: 160rpx; height: 160rpx; border-radius: 12rpx; background: #f5f5f5; display: flex; align-items: center; justify-content: center; font-size: 56rpx; flex-shrink: 0; }
+.activity-item__placeholder { width: 160rpx; height: 160rpx; border-radius: 12rpx; background: var(--bg-primary); display: flex; align-items: center; justify-content: center; font-size: 56rpx; flex-shrink: 0; }
 .activity-item__info { flex: 1; }
-.activity-item__title { font-size: 28rpx; font-weight: 600; color: #333; display: block; }
+.activity-item__title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; }
 .activity-item__meta { display: flex; gap: 16rpx; margin-top: 8rpx; }
-.activity-item__time { font-size: 24rpx; color: #999; }
+.activity-item__time { font-size: 24rpx; color: var(--text-tertiary); }
 .activity-item__state { font-size: 22rpx; padding: 2rpx 12rpx; border-radius: 16rpx; }
-.activity-item__state--0 { background: #f6ffed; color: #52c41a; }
-.activity-item__state--1 { background: #e6f7ff; color: #1890ff; }
-.activity-item__state--2 { background: #f5f5f5; color: #999; }
-.activity-item__state--3 { background: #fff1f0; color: #ff4d4f; }
+.activity-item__state--0 { background: rgba(16, 185, 129, 0.10); color: var(--success); }
+.activity-item__state--1 { background: rgba(59, 130, 246, 0.10); color: var(--info); }
+.activity-item__state--2 { background: var(--bg-primary); color: var(--text-tertiary); }
+.activity-item__state--3 { background: rgba(239, 68, 68, 0.08); color: var(--danger); }
 .activity-item__action { margin-top: 12rpx; }
-.activity-item__btn { display: inline-block; padding: 8rpx 32rpx; background: #4f46e5; color: #fff; font-size: 24rpx; border-radius: 24rpx; }
-.activity-empty { text-align: center; padding: 40rpx; color: #ccc; font-size: 26rpx; }
+.activity-item__btn { display: inline-block; padding: 8rpx 32rpx; background: var(--accent); color: #fff; font-size: 24rpx; border-radius: 24rpx; }
+.activity-empty { text-align: center; padding: 40rpx; color: var(--text-disabled); font-size: 26rpx; }
 </style>

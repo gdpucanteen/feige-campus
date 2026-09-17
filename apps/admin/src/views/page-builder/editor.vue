@@ -19,6 +19,7 @@
       @zoom-out="zoomOut"
       @reset-zoom="resetZoom"
       @preview="handlePreview"
+      @pc-preview="handlePcPreview"
       @save="handleSave"
       @publish="handlePublish"
       @show-templates="showTemplates = true"
@@ -353,6 +354,15 @@ const {
 // v8-r2 F-1: 注入当前管理员账号标识——"我的模板"标记与删除按钮的体验性预判（权限以后端为准）
 currentActor.value = useAuthStore().userId || ''
 
+/** V58 工程三: PC 端全屏渲染 — 打开 /page-builder/preview/:id（需先保存） */
+const handlePcPreview = () => {
+  if (!pageInfo.id) {
+    ElMessage.warning(t('admin.pageBuilder.saveFirst'))
+    return
+  }
+  window.open(`/page-builder/preview/${pageInfo.id}`, '_blank')
+}
+
 /** 应用云端模板：与本地模板同一条校验 + 载入链路（确认 → parsePageSchema 校验 → 100 块预检 → 整页替换） */
 const applyCloudTemplate = async (tpl: PageBuilderTemplate) => {
   try {
@@ -454,14 +464,14 @@ const onCanvasWheel = (e: WheelEvent) => {
 </script>
 
 <style scoped>
-.page-builder { height: 100vh; display: flex; flex-direction: column; background: #f0f2f5; }
+.page-builder { height: 100vh; display: flex; flex-direction: column; background: var(--feige-main-bg); }
 
 .conflict-alert { border-radius: 0; }
 .conflict-actions { display: flex; gap: 8px; margin-top: 8px; }
 
 /* ==================== 主体布局 ==================== */
 .builder-body { flex: 1; display: flex; overflow: hidden; }
-.builder-sidebar--right { width: 260px; background: #fff; border-right: none; border-left: 1px solid #e8e8e8; display: flex; flex-direction: column; flex-shrink: 0; }
+.builder-sidebar--right { width: 260px; background: var(--feige-header-bg); border-right: none; border-left: 1px solid var(--feige-border-color); display: flex; flex-direction: column; flex-shrink: 0; }
 
 /* ==================== 画布 ==================== */
 .builder-canvas-wrapper {
@@ -471,19 +481,19 @@ const onCanvasWheel = (e: WheelEvent) => {
 /* P0-1: viewport 是唯一承担布局尺寸的层，宽度 = 基准宽 × zoom */
 .canvas-viewport { flex-shrink: 0; }
 .canvas-phone-frame {
-  background: #fff; border-radius: 24px;
-  box-shadow: 0 8px 40px rgba(0,0,0,0.12); overflow: hidden; min-height: 600px;
+  background: var(--feige-header-bg); border-radius: 24px;
+  box-shadow: var(--feige-shadow-xl); overflow: hidden; min-height: 600px;
 }
 .phone-statusbar {
   height: 36px; display: flex; align-items: center; justify-content: space-between;
-  padding: 0 16px; font-size: 12px; background: #fff; border-bottom: 1px solid #f5f5f5;
+  padding: 0 16px; font-size: 12px; background: var(--feige-header-bg); border-bottom: 1px solid #f5f5f5;
 }
 .phone-statusbar-icons { font-size: 10px; }
 .canvas-drop-zone { min-height: 560px; padding: 0; transition: background 0.15s; }
 .canvas-drop-zone.drag-over { background: rgba(79, 70, 229, 0.04); outline: 2px dashed #4f46e5; outline-offset: -4px; }
 .canvas-blocks { min-height: 560px; }
 
-.canvas-block { position: relative; border: 2px solid transparent; transition: all 0.15s; }
+.canvas-block { position: relative; border: 2px solid transparent; transition: all 0.15s var(--feige-ease-default), box-shadow 0.15s var(--feige-ease-default); }
 .canvas-block:hover { border-color: #c7d2fe; }
 .canvas-block--active { border-color: #4f46e5; box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.12); }
 .canvas-block--hidden { opacity: 0.4; }
@@ -510,7 +520,7 @@ const onCanvasWheel = (e: WheelEvent) => {
 
 .block-ghost { opacity: 0.3; background: #e0e7ff !important; border: 2px dashed #6366f1 !important; border-radius: 8px; }
 .block-chosen { cursor: grabbing; }
-.block-dragging { opacity: 0.8; box-shadow: 0 8px 24px rgba(79, 70, 229, 0.2); }
+.block-dragging { opacity: 0.85; box-shadow: var(--feige-shadow-lg); transform: scale(0.99); }
 
 .block-toolbar {
   position: absolute; top: -28px; left: 0; right: 0;
@@ -564,13 +574,13 @@ const onCanvasWheel = (e: WheelEvent) => {
 
 /* ==================== 快捷键帮助 ==================== */
 .shortcut-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.shortcut-table th, .shortcut-table td { text-align: left; padding: 6px 10px; border-bottom: 1px solid #f0f0f0; }
-.shortcut-table th { color: #909399; font-weight: 600; font-size: 12px; }
+.shortcut-table th, .shortcut-table td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--feige-divider-color); }
+.shortcut-table th { color: var(--feige-text-secondary); font-weight: 600; font-size: 12px; }
 .shortcut-table td:first-child { font-family: 'SF Mono', Consolas, monospace; color: #4f46e5; white-space: nowrap; }
 
 /* ==================== 预览 ==================== */
 .preview-dialog :deep(.el-dialog__body) { padding: 0; }
-.preview-phone { width: 375px; max-height: 70vh; margin: 0 auto; background: #fff; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.preview-phone { width: 375px; max-height: 70vh; margin: 0 auto; background: var(--feige-header-bg); overflow-y: auto; -webkit-overflow-scrolling: touch; }
 .preview-phone-screen { min-height: 100%; }
 
 :deep(.el-segmented) { --el-border-radius-base: 6px; }

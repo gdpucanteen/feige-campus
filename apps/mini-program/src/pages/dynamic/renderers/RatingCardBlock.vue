@@ -79,10 +79,10 @@ onMounted(async () => {
 <style scoped>
 .rating-card { display: flex; justify-content: space-between; align-items: center; background: #fff; padding: 24rpx; border-bottom: 1rpx solid #f5f5f5; }
 .rating-card__main { flex: 1; }
-.rating-card__name { font-size: 28rpx; font-weight: 600; color: #333; }
-.rating-card__count { font-size: 24rpx; color: #999; display: block; margin-top: 8rpx; }
+.rating-card__name { font-size: 28rpx; font-weight: 600; color: var(--text-primary); }
+.rating-card__count { font-size: 24rpx; color: var(--text-tertiary); display: block; margin-top: 8rpx; }
 .rating-card__score { display: flex; align-items: baseline; gap: 4rpx; }
-.rating-card__score-num { font-size: 36rpx; font-weight: 700; color: #f59e0b; }
-.rating-card__score-unit { font-size: 22rpx; color: #f59e0b; }
-.rating-empty { text-align: center; padding: 40rpx; color: #ccc; font-size: 26rpx; }
+.rating-card__score-num { font-size: 36rpx; font-weight: 700; color: var(--warning); }
+.rating-card__score-unit { font-size: 22rpx; color: var(--warning); }
+.rating-empty { text-align: center; padding: 40rpx; color: var(--text-disabled); font-size: 26rpx; }
 </style>

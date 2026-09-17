@@ -214,6 +214,11 @@ public interface SecondhandService extends IService<Secondhand> {
      */
     long wantItem(String itemId, String userId);
 
+    /**
+     * P2: "我想要"人数统计（detail 接口展示用）
+     */
+    long getWantCount(String itemId);
+
     // ==================== P2: 评价体系 ====================
 
     /**
@@ -225,6 +230,11 @@ public interface SecondhandService extends IService<Secondhand> {
      * @param comment 评价内容
      */
     void submitReview(String orderId, String userId, String role, int rating, String comment);
+
+    /**
+     * P2-9.6: 带交易标签的评价（tags 逗号分隔，最多5个各10字）
+     */
+    void submitReview(String orderId, String userId, String role, int rating, String comment, String tags);
 
     /**
      * P2: 查询商品的评价列表

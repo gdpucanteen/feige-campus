@@ -126,6 +126,10 @@ interface ProfileResponse {
   city?: string
   sex?: number
   homepageView?: number
+  /** V57: 主页隐藏开关（0=公开, 1=隐藏），与 homepageView 访问计数器无关 */
+  noHomepageView?: number
+  /** V57: 禁止被关注开关（0=允许, 1=禁止） */
+  banFollow?: number
 }
 
 const auth = useAuthStore()
@@ -166,7 +170,8 @@ const loadProfile = async () => {
     form.introduction = res.introduction || ''
     form.city = res.city || ''
     form.sex = res.sex || 0
-    noHomepageView.value = res.homepageView === 0
+    // V57修复: 改读专用隐私字段，原 homepageView===0 是把访问计数器误当开关
+    noHomepageView.value = res.noHomepageView === 1
   } catch {
     Taro.showToast({ title: t('加载失败'), icon: 'none' })
   }
@@ -305,7 +310,7 @@ const handleLogout = () => {
 
 <style lang="scss">
 .edit-profile {
-  min-height: 100vh; background: #f5f5f5;
+  min-height: 100vh; background: var(--bg-primary);
 
   &__form {
     margin: 24rpx; background: #fff; border-radius: 16rpx; overflow: hidden;
@@ -317,19 +322,19 @@ const handleLogout = () => {
     &--switch { justify-content: space-between; }
   }
 
-  &__label { font-size: 28rpx; color: #333; width: 200rpx; flex-shrink: 0; }
+  &__label { font-size: 28rpx; color: var(--text-primary); width: 200rpx; flex-shrink: 0; }
 
-  &__input { flex: 1; font-size: 28rpx; color: #333; text-align: right; }
+  &__input { flex: 1; font-size: 28rpx; color: var(--text-primary); text-align: right; }
 
   &__value-wrap { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 8rpx; }
-  &__value { font-size: 28rpx; color: #999; }
-  &__arrow { font-size: 36rpx; color: #ccc; }
+  &__value { font-size: 28rpx; color: var(--text-tertiary); }
+  &__arrow { font-size: 36rpx; color: var(--text-disabled); }
 
   &__avatar-wrap { flex: 1; display: flex; align-items: center; justify-content: flex-end; gap: 8rpx; }
   &__avatar {
     width: 80rpx; height: 80rpx; border-radius: 50%;
     &--placeholder {
-      background: #4f46e5; color: #fff;
+      background: var(--accent); color: #fff;
       display: flex; align-items: center; justify-content: center;
       font-size: 32rpx;
     }
@@ -338,7 +343,7 @@ const handleLogout = () => {
   &__save-wrap { padding: 32rpx 24rpx 16rpx; }
   &__save-btn {
     width: 100%; height: 88rpx; border-radius: 44rpx;
-    background: #4f46e5; color: #fff; font-size: 30rpx;
+    background: var(--accent); color: #fff; font-size: 30rpx;
     border: none; line-height: 88rpx;
     &[disabled] { opacity: 0.6; }
   }
@@ -346,8 +351,8 @@ const handleLogout = () => {
   &__logout { padding: 16rpx 24rpx; }
   &__logout-btn {
     width: 100%; height: 80rpx; border-radius: 40rpx;
-    background: #fff; color: #ff4d4f; font-size: 28rpx;
-    border: 1px solid #ff4d4f; line-height: 80rpx;
+    background: #fff; color: var(--danger); font-size: 28rpx;
+    border: 1px solid var(--danger); line-height: 80rpx;
   }
 
   &__mask {
@@ -365,13 +370,13 @@ const handleLogout = () => {
     display: flex; justify-content: space-between; align-items: center;
     margin-bottom: 16rpx;
   }
-  &__picker-title { font-size: 30rpx; font-weight: 600; color: #333; }
-  &__picker-close { font-size: 36rpx; color: #999; }
+  &__picker-title { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
+  &__picker-close { font-size: 36rpx; color: var(--text-tertiary); }
 
   &__picker-item {
     padding: 28rpx 24rpx; text-align: center; font-size: 30rpx;
-    border-bottom: 1px solid #f5f5f5; color: #333;
-    &--active { color: #4f46e5; font-weight: 600; }
+    border-bottom: 1px solid #f5f5f5; color: var(--text-primary);
+    &--active { color: var(--accent); font-weight: 600; }
   }
 }
 

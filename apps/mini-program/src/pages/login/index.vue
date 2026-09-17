@@ -294,31 +294,31 @@ onUnmounted(() => {
 .login-page {
   min-height: 100vh; background: #fff;
   &__hero { display: flex; flex-direction: column; align-items: center; padding: 120rpx 0 80rpx; }
-  &__title { font-size: 48rpx; font-weight: 700; color: #1a1a1a; margin-top: 24rpx; }
-  &__subtitle { font-size: 28rpx; color: #999; margin-top: 8rpx; }
+  &__title { font-size: 48rpx; font-weight: 700; color: var(--text-primary); margin-top: 24rpx; }
+  &__subtitle { font-size: 28rpx; color: var(--text-tertiary); margin-top: 8rpx; }
   &__actions { padding: 0 48rpx; }
   &__form { display: flex; flex-direction: column; gap: 24rpx; }
   &__input {
     width: 100%; height: 88rpx; padding: 0 24rpx;
-    border: 2rpx solid #e5e5e5; border-radius: 12rpx; font-size: 30rpx;
+    border: 2rpx solid var(--border-color); border-radius: 12rpx; font-size: 30rpx;
     box-sizing: border-box;
     &--code { flex: 1; }
   }
   &__code-row { display: flex; gap: 16rpx; align-items: center; }
   &__send-btn {
     height: 88rpx; padding: 0 24rpx; display: flex; align-items: center; justify-content: center;
-    background: #4f46e5; color: #fff; border-radius: 12rpx; font-size: 26rpx; white-space: nowrap;
+    background: var(--accent); color: #fff; border-radius: 12rpx; font-size: 26rpx; white-space: nowrap;
     &--disabled { background: #ccc; }
   }
   &__btn { width: 100%; height: 88rpx; border-radius: 44rpx; font-size: 32rpx; display: flex; align-items: center; justify-content: center; border: none; }
-  &__btn--primary { background: #4f46e5; color: #fff; }
+  &__btn--primary { background: var(--accent); color: #fff; }
   &__footer { padding: 48rpx; text-align: center; }
-  &__agreement { font-size: 24rpx; color: #ccc; }
+  &__agreement { font-size: 24rpx; color: var(--text-disabled); }
   &__agreement-row { display: flex; align-items: center; padding: 0 48rpx 24rpx; flex-wrap: wrap; gap: 4rpx; }
   &__checkbox { width: 32rpx; height: 32rpx; border: 2rpx solid #ccc; border-radius: 6rpx; display: flex; align-items: center; justify-content: center; font-size: 24rpx; color: #fff; margin-right: 8rpx; flex-shrink: 0; }
-  &__checkbox--checked { background: #4f46e5; border-color: #4f46e5; }
-  &__agreement-text { font-size: 24rpx; color: #999; }
-  &__agreement-link { font-size: 24rpx; color: #4f46e5; }
+  &__checkbox--checked { background: var(--accent); border-color: var(--accent); }
+  &__agreement-text { font-size: 24rpx; color: var(--text-tertiary); }
+  &__agreement-link { font-size: 24rpx; color: var(--accent); }
 }
 
 @media (prefers-color-scheme: dark) {

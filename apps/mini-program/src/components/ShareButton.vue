@@ -89,7 +89,7 @@ withDefaults(defineProps<ShareButtonProps>(), {
 
   // ---- default 类型 ----
   &--default {
-    background: var(--accent, #4F46E5);
+    background: var(--accent, var(--accent));
     color: #fff;
     border-radius: var(--radius-md, 12rpx);
     gap: 8rpx;
@@ -165,11 +165,11 @@ withDefaults(defineProps<ShareButtonProps>(), {
     }
     .share-btn__card-icon {
       font-size: 28rpx;
-      color: var(--accent, #4F46E5);
+      color: var(--accent, var(--accent));
     }
     .share-btn__card-text {
       font-size: 26rpx;
-      color: var(--accent, #4F46E5);
+      color: var(--accent, var(--accent));
     }
   }
 

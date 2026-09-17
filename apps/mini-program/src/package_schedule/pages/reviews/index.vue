@@ -136,24 +136,24 @@ const goAdd = () => {
 </script>
 
 <style lang="scss">
-.reviews-page { min-height: 100vh; background: #f5f5f5; }
+.reviews-page { min-height: 100vh; background: var(--bg-primary); }
 .reviews-page__search { display: flex; align-items: center; padding: 16rpx 24rpx; background: #fff; gap: 16rpx; }
-.reviews-page__search-input { flex: 1; height: 72rpx; background: #f5f5f5; border-radius: 36rpx; padding: 0 32rpx; font-size: 28rpx; }
-.reviews-page__search-btn { color: #4f46e5; font-size: 28rpx; font-weight: 600; }
+.reviews-page__search-input { flex: 1; height: 72rpx; background: var(--bg-primary); border-radius: 36rpx; padding: 0 32rpx; font-size: 28rpx; }
+.reviews-page__search-btn { color: var(--accent); font-size: 28rpx; font-weight: 600; }
 .reviews-page__filter { display: flex; gap: 16rpx; padding: 16rpx 24rpx; background: #fff; }
-.reviews-page__filter-item { padding: 12rpx 24rpx; background: #f5f5f5; border-radius: 24rpx; font-size: 24rpx; color: #666; }
-.reviews-page__filter-item.active { background: #4f46e5; color: #fff; }
+.reviews-page__filter-item { padding: 12rpx 24rpx; background: var(--bg-primary); border-radius: 24rpx; font-size: 24rpx; color: var(--text-secondary); }
+.reviews-page__filter-item.active { background: var(--accent); color: #fff; }
 /* V3-R2-2: 历史评分制式说明 */
-.reviews-page__scale-hint { padding: 8rpx 24rpx; font-size: 20rpx; color: #999; }
+.reviews-page__scale-hint { padding: 8rpx 24rpx; font-size: 20rpx; color: var(--text-tertiary); }
 .reviews-page__list { height: calc(100vh - 300rpx); }
-.reviews-page__loading, .reviews-page__empty { text-align: center; padding: 80rpx; color: #999; font-size: 28rpx; }
-.reviews-page__more, .reviews-page__end { text-align: center; padding: 24rpx; color: #ccc; font-size: 24rpx; }
+.reviews-page__loading, .reviews-page__empty { text-align: center; padding: 80rpx; color: var(--text-tertiary); font-size: 28rpx; }
+.reviews-page__more, .reviews-page__end { text-align: center; padding: 24rpx; color: var(--text-disabled); font-size: 24rpx; }
 .reviews-page__card { display: flex; align-items: center; justify-content: space-between; background: #fff; border-radius: 16rpx; padding: 24rpx; margin: 0 16rpx 12rpx; }
 .reviews-page__card-info { flex: 1; }
-.reviews-page__card-name { font-size: 30rpx; font-weight: 700; color: #333; display: block; }
-.reviews-page__card-teacher { font-size: 26rpx; color: #4f46e5; display: block; margin-top: 8rpx; }
-.reviews-page__card-count { font-size: 24rpx; color: #ff4d4f; display: block; margin-top: 8rpx; }
-.reviews-page__card-count-empty { font-size: 24rpx; color: #999; display: block; margin-top: 8rpx; }
-.reviews-page__card-btn { background: #ff4d4f; color: #fff; padding: 12rpx 20rpx; border-radius: 12rpx; font-size: 22rpx; white-space: nowrap; }
-.reviews-page__fab { position: fixed; right: 32rpx; bottom: 120rpx; width: 96rpx; height: 96rpx; background: #4f46e5; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 40rpx; box-shadow: 0 8rpx 24rpx rgba(79,70,229,0.4); }
+.reviews-page__card-name { font-size: 30rpx; font-weight: 700; color: var(--text-primary); display: block; }
+.reviews-page__card-teacher { font-size: 26rpx; color: var(--accent); display: block; margin-top: 8rpx; }
+.reviews-page__card-count { font-size: 24rpx; color: var(--danger); display: block; margin-top: 8rpx; }
+.reviews-page__card-count-empty { font-size: 24rpx; color: var(--text-tertiary); display: block; margin-top: 8rpx; }
+.reviews-page__card-btn { background: var(--danger); color: #fff; padding: 12rpx 20rpx; border-radius: 12rpx; font-size: 22rpx; white-space: nowrap; }
+.reviews-page__fab { position: fixed; right: 32rpx; bottom: 120rpx; width: 96rpx; height: 96rpx; background: var(--accent); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 40rpx; box-shadow: var(--shadow-fab); }
 </style>

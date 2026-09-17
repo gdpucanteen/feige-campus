@@ -119,11 +119,11 @@ const handleClaim = async (task: DailyTask) => {
 </script>
 
 <style lang="scss">
-.task-page { min-height: 100vh; background: #f5f5f5; padding-bottom: 40rpx; }
+.task-page { min-height: 100vh; background: var(--bg-primary); padding-bottom: 40rpx; }
 
 .task-page__hero {
   margin: 16rpx; padding: 32rpx;
-  background: linear-gradient(135deg, #4f46e5, #7c3aed);
+  background: linear-gradient(135deg, var(--accent), var(--secondary));
   border-radius: 20rpx;
   display: flex; flex-direction: column; gap: 10rpx;
 }
@@ -140,29 +140,29 @@ const handleClaim = async (task: DailyTask) => {
 }
 .task-page__item-icon {
   width: 80rpx; height: 80rpx; border-radius: 50%;
-  background: #f3f4ff; display: flex; align-items: center; justify-content: center;
+  background: rgba(79, 70, 229, 0.08); display: flex; align-items: center; justify-content: center;
   flex-shrink: 0;
 }
 .task-page__item-body { flex: 1; margin: 0 20rpx; display: flex; flex-direction: column; gap: 8rpx; }
-.task-page__item-title { font-size: 28rpx; font-weight: 600; color: #333; }
-.task-page__progress-bar { height: 10rpx; background: #f0f0f0; border-radius: 5rpx; overflow: hidden; }
-.task-page__progress-fill { height: 100%; background: linear-gradient(90deg, #4f46e5, #7c3aed); border-radius: 5rpx; transition: width 0.3s ease; }
-.task-page__item-progress { font-size: 20rpx; color: #999; }
+.task-page__item-title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); }
+.task-page__progress-bar { height: 10rpx; background: var(--border-light); border-radius: 5rpx; overflow: hidden; }
+.task-page__progress-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--secondary)); border-radius: 5rpx; transition: width 0.3s ease; }
+.task-page__item-progress { font-size: 20rpx; color: var(--text-tertiary); }
 .task-page__item-action { display: flex; flex-direction: column; align-items: center; gap: 8rpx; }
-.task-page__reward { font-size: 22rpx; color: #f59e0b; font-weight: 600; }
+.task-page__reward { font-size: 22rpx; color: var(--warning); font-weight: 600; }
 
 .task-page__claim {
   font-size: 24rpx; padding: 10rpx 28rpx; border-radius: 28rpx;
-  &--ready { background: #4f46e5; color: #fff; font-weight: 600; }
-  &--pending { background: #f0f0f0; color: #999; }
-  &--done { background: #f0fdf4; color: #059669; }
+  &--ready { background: var(--accent); color: #fff; font-weight: 600; }
+  &--pending { background: var(--border-light); color: var(--text-tertiary); }
+  &--done { background: rgba(16, 185, 129, 0.10); color: var(--success); }
 }
 
 .task-page__empty {
   display: flex; flex-direction: column; align-items: center;
   padding: 120rpx 0;
 }
-.task-page__empty-text { font-size: 26rpx; color: #999; margin-top: 16rpx; }
+.task-page__empty-text { font-size: 26rpx; color: var(--text-tertiary); margin-top: 16rpx; }
 
 @media (prefers-color-scheme: dark) {
   .task-page { background: #121212; }

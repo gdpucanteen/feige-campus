@@ -5,7 +5,7 @@
     <view class="mine-page__profile">
       <template v-if="auth.isAuthenticated">
         <view class="mine-page__avatar">
-          <image v-if="auth.user?.avatarUrl" class="mine-page__avatar-img" :src="auth.user.avatarUrl" mode="aspectFill" />
+          <image v-if="auth.user?.avatarUrl" class="mine-page__avatar-img" :src="auth.user.avatarUrl" mode="aspectFill" lazy-load />
           <text v-else class="mine-page__avatar-default">{{ auth.user?.nickname?.[0] || t('肥') }}</text>
         </view>
         <view class="mine-page__info">

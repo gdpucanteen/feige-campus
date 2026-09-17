@@ -1,7 +1,7 @@
 <template>
   <view
     class="dynamic-page"
-    :style="pageBgColor ? { background: pageBgColor } : undefined"
+    :style="pageThemeStyle"
   >
     <CustomNavBar :title="navTitle || pageName || t('加载中...')" show-back />
     <view v-if="loading" class="dynamic-skeleton">
@@ -59,9 +59,36 @@ const loadError = ref(false)
 const blocks = ref<BlockData[]>([])
 const pageName = ref('')
 // P0-4/E1: 页面级设置（schema.settings），旧数据无该字段时全部回退默认行为
-const pageSettings = ref<{ bgColor?: string; navTitle?: string }>({})
+const pageSettings = ref<{ bgColor?: string; navTitle?: string; accentColor?: string }>({})
 const pageBgColor = computed(() => pageSettings.value.bgColor || '')
 const navTitle = computed(() => pageSettings.value.navTitle || '')
+// V58 DIY: 页面主题色 → 覆盖页面根节点 --accent 系列变量，token 化渲染器全局跟随
+const pageAccentColor = computed(() => pageSettings.value.accentColor || '')
+/** hex → "r, g, b" 通道串（用于 rgba 组合），非法输入返回空串 */
+const hexToRgbChannels = (hex: string): string => {
+  const m = /^#?([0-9a-fA-F]{6})$/.exec(hex.trim())
+  if (!m) return ''
+  const n = parseInt(m[1], 16)
+  return `${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}`
+}
+const pageThemeStyle = computed(() => {
+  const style: Record<string, string> = {}
+  if (pageBgColor.value) style.background = pageBgColor.value
+  if (pageAccentColor.value) {
+    const c = pageAccentColor.value
+    style['--accent'] = c
+    // 派生亮/暗变体与透明通道 — 不支持 color-mix 的渲染器忽略，回退全局默认
+    style['--accent-light'] = `color-mix(in srgb, ${c}, white 30%)`
+    style['--accent-dark'] = `color-mix(in srgb, ${c}, black 15%)`
+    const rgb = hexToRgbChannels(c)
+    if (rgb) {
+      style['--accent-rgb'] = rgb
+      style['--accent-bg'] = `rgba(${rgb}, 0.08)`
+      style['--accent-soft'] = `rgba(${rgb}, 0.10)`
+    }
+  }
+  return Object.keys(style).length > 0 ? style : undefined
+})
 const activeTabs = reactive<Record<string, number>>({})
 const postListMap = reactive<Record<string, ContentVO[]>>({})
 const countdownMap = reactive<Record<string, CountdownViewModel>>({})
@@ -170,11 +197,11 @@ onUnmounted(() => {
 </script>
 
 <style lang="scss">
-.dynamic-page { min-height: 100vh; background: #f5f5f5; }
+.dynamic-page { min-height: 100vh; background: var(--bg-primary); }
 .dynamic-skeleton { padding: 16rpx; }
 .dynamic-error { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 60vh; gap: 16rpx; }
-.dynamic-error__text { font-size: 28rpx; color: #999; }
-.dynamic-error__retry { font-size: 28rpx; color: #4f46e5; padding: 16rpx 48rpx; border: 2rpx solid #4f46e5; border-radius: 32rpx; }
+.dynamic-error__text { font-size: 28rpx; color: var(--text-tertiary); }
+.dynamic-error__retry { font-size: 28rpx; color: var(--accent); padding: 16rpx 48rpx; border: 2rpx solid var(--accent); border-radius: 32rpx; }
 .dynamic-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 60vh; }
 .dynamic-block { position: relative; }
 .notice-scroll {

@@ -149,6 +149,12 @@
         @click="$emit('preview')"
       >{{ t('预览') }}</el-button>
       <el-button
+        :icon="Monitor"
+        size="small"
+        :title="t('admin.pageBuilder.pcFullscreen')"
+        @click="$emit('pcPreview')"
+      >{{ t('admin.pageBuilder.pcFullscreen') }}</el-button>
+      <el-button
         type="success"
         :icon="Check"
         :loading="saving"
@@ -169,7 +175,7 @@
 <script setup lang="ts">
 import {
   ArrowLeft, RefreshLeft, RefreshRight, Files, View, Check, Promotion,
-  ZoomIn, ZoomOut, QuestionFilled,
+  ZoomIn, ZoomOut, QuestionFilled, Monitor,
 } from '@element-plus/icons-vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -224,6 +230,7 @@ defineEmits<{
   showTemplates: []
   versionHistory: []
   showShortcuts: []
+  pcPreview: []
   'update:pageInfo': [PageInfo]
   'update:deviceType': ['mobile' | 'tablet']
 }>()
@@ -237,14 +244,14 @@ const deviceOptions = [
 <style scoped>
 .builder-toolbar {
   display: flex; justify-content: space-between; align-items: center;
-  padding: 6px 16px; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+  padding: 6px 16px; background: var(--feige-header-bg); box-shadow: var(--feige-shadow-sm);
   z-index: 10; flex-wrap: nowrap; gap: 8px; min-height: 48px;
 }
 .toolbar-left, .toolbar-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .toolbar-center { display: flex; align-items: center; gap: 8px; flex: 1; justify-content: center; }
 .zoom-control { display: flex; align-items: center; gap: 2px; }
-.zoom-value { font-size: 11px; color: #666; min-width: 36px; text-align: center; font-family: 'SF Mono', Consolas, monospace; }
-.toolbar-info { font-size: 11px; color: #909399; white-space: nowrap; }
+.zoom-value { font-size: 11px; color: var(--feige-text-secondary); min-width: 36px; text-align: center; font-family: 'SF Mono', Consolas, monospace; }
+.toolbar-info { font-size: 11px; color: var(--feige-text-secondary); white-space: nowrap; }
 .toolbar-info--warn { color: #e6a23c; font-weight: 600; }
 .toolbar-info--danger { color: #f56c6c; font-weight: 700; }
 .toolbar-auto-saved { font-size: 10px; color: #67c23a; white-space: nowrap; }

@@ -132,7 +132,10 @@
       </el-header>
 
       <!-- 主内容区 -->
-      <el-main class="layout-main">
+      <el-main
+        ref="mainRef"
+        class="layout-main"
+      >
         <div class="layout-content-wrapper">
           <router-view v-slot="{ Component }">
             <transition
@@ -149,7 +152,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { HomeFilled, Fold, Expand, Bell, ArrowDown, User, SwitchButton } from '@element-plus/icons-vue'
@@ -169,6 +172,12 @@ const appStore = useAppStore()
 
 const isCollapse = computed(() => appStore.sidebarCollapsed)
 const unreadCount = computed(() => appStore.unreadCount)
+
+// UX: 路由切换后主内容区滚动复位（el-main 为滚动容器，window.scrollBehavior 不生效）
+const mainRef = ref<InstanceType<typeof import('element-plus')['ElMain']>>()
+watch(() => route.path, () => {
+  mainRef.value?.$el?.scrollTo?.({ top: 0 })
+})
 
 // RBAC: 按角色过滤菜单
 const menuRoutes = computed(() => {

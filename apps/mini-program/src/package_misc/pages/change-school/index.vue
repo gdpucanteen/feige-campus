@@ -149,26 +149,26 @@ const selectSchool = (school: School) => {
 
 <style lang="scss">
 .change-school-page {
-  min-height: 100vh; background: #f5f5f5;
+  min-height: 100vh; background: var(--bg-primary);
 
   &__search {
     display: flex; align-items: center; padding: 16rpx 24rpx; background: #fff; gap: 16rpx;
   }
-  &__search-input { flex: 1; height: 72rpx; background: #f5f5f5; border-radius: 36rpx; padding: 0 32rpx; font-size: 28rpx; }
-  &__search-btn { color: #4f46e5; font-size: 28rpx; font-weight: 600; }
+  &__search-input { flex: 1; height: 72rpx; background: var(--bg-primary); border-radius: 36rpx; padding: 0 32rpx; font-size: 28rpx; }
+  &__search-btn { color: var(--accent); font-size: 28rpx; font-weight: 600; }
 
   &__section { background: #fff; margin-top: 16rpx; padding: 0 24rpx; }
   &__section-title { font-size: 24rpx; color: gray; font-weight: 700; padding: 24rpx 0 12rpx; }
-  &__loading { text-align: center; padding: 60rpx; color: #999; font-size: 28rpx; }
-  &__empty { text-align: center; padding: 60rpx; color: #999; font-size: 28rpx; }
+  &__loading { text-align: center; padding: 60rpx; color: var(--text-tertiary); font-size: 28rpx; }
+  &__empty { text-align: center; padding: 60rpx; color: var(--text-tertiary); font-size: 28rpx; }
 
   &__school {
     display: flex; align-items: center; padding: 24rpx 0; border-bottom: 1rpx solid #f5f5f5;
   }
   &__school:last-child { border: none; }
-  &__school-avatar { width: 80rpx; height: 80rpx; border-radius: 50%; margin-right: 24rpx; background: #f0f0f0; }
+  &__school-avatar { width: 80rpx; height: 80rpx; border-radius: 50%; margin-right: 24rpx; background: var(--border-light); }
   &__school-avatar-placeholder { width: 80rpx; height: 80rpx; border-radius: 50%; margin-right: 24rpx; background: #8072f3; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 36rpx; font-weight: 700; }
-  &__school-name { font-size: 30rpx; font-weight: 700; color: #333; }
-  &__school-tag { font-size: 22rpx; color: #4f46e5; background: #f5f3ff; padding: 4rpx 12rpx; border-radius: 6rpx; margin-left: 12rpx; }
+  &__school-name { font-size: 30rpx; font-weight: 700; color: var(--text-primary); }
+  &__school-tag { font-size: 22rpx; color: var(--accent); background: rgba(124, 58, 237, 0.08); padding: 4rpx 12rpx; border-radius: 6rpx; margin-left: 12rpx; }
 }
 </style>

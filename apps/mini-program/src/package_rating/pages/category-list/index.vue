@@ -61,15 +61,15 @@ const goObjectList = (categoryId: number | string, name: string) => {
 
 <style lang="scss">
 .rating-category-page {
-  min-height: 100vh; background: #f5f5f5;
+  min-height: 100vh; background: var(--bg-primary);
   &__scroll { height: calc(100vh - 140rpx); }
   &__card { display: flex; align-items: center; background: #fff; margin: 12rpx 16rpx; border-radius: 16rpx; padding: 24rpx; }
   &__icon { width: 80rpx; height: 80rpx; border-radius: 16rpx; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
   &__info { flex: 1; margin-left: 20rpx; display: flex; flex-direction: column; gap: 8rpx; }
-  &__name { font-size: 30rpx; font-weight: 600; color: #333; }
-  &__desc { font-size: 24rpx; color: #999; }
-  &__arrow { font-size: 36rpx; color: #ccc; }
+  &__name { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
+  &__desc { font-size: 24rpx; color: var(--text-tertiary); }
+  &__arrow { font-size: 36rpx; color: var(--text-disabled); }
   &__empty { display: flex; flex-direction: column; align-items: center; padding: 120rpx 0; }
-  &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
+  &__empty-text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
 }
 </style>

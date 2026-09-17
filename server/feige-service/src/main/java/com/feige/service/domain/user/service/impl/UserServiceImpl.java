@@ -208,8 +208,68 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
             log.warn("发送验证码失败: RSA解密失败");
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "手机号解密失败");
         }
+        issueAndSendSmsCode(phone, clientIp);
+    }
 
-        // 2. 限频：同一手机号60秒内只能发一次，同一IP每小时最多10次
+    /**
+     * V58: 管理员忘记密码 — 发送密码重置验证码（手机号为调用方解密后的明文）
+     * 与登录 OTP 同一 Redis 键空间（VERIFY_CODE_KEY + phoneHash），
+     * 复用同一套限频（IP 10次/小时 + 手机号 60s 一次）与阿里云短信发送链路。
+     */
+    @Override
+    public void sendAdminPasswordResetCode(String phone) {
+        issueAndSendSmsCode(phone, "admin-forgot");
+    }
+
+    /**
+     * V58: 管理员忘记密码 — 校验短信验证码并写入新的 BCrypt 密码哈希
+     * 防爆破（5次上限）+ 常量时间比较 + 验证码一次性消费，模式与 loginByPhone 一致。
+     */
+    @Override
+    public void verifySmsCodeAndUpdatePassword(User user, String smsCode, String encodedNewPassword) {
+        String phoneHash = RsaUtils.hmacSha256(user.getPhone(), phoneHmacSecret);
+        String codeKey = CommonConstants.VERIFY_CODE_KEY + phoneHash;
+        String storedCode = redisTemplate.opsForValue().get(codeKey);
+
+        if (storedCode == null) {
+            throw new BusinessException(ErrorCode.CODE_INVALID, "验证码已过期，请重新获取");
+        }
+
+        // 防爆破: 错误次数上限 5 次
+        String attemptKey = CommonConstants.VERIFY_CODE_KEY + "attempt:" + phoneHash;
+        String attemptStr = redisTemplate.opsForValue().get(attemptKey);
+        int attempts = 0;
+        try { attempts = attemptStr == null ? 0 : Integer.parseInt(attemptStr); } catch (NumberFormatException ignored) { }
+        if (attempts >= 5) {
+            redisTemplate.delete(codeKey);
+            redisTemplate.delete(attemptKey);
+            throw new BusinessException(ErrorCode.CODE_INVALID, "验证码错误次数过多，请重新获取");
+        }
+
+        // SVC-036: 常量时间比较，防时序攻击
+        if (!MessageDigest.isEqual(
+                storedCode.getBytes(StandardCharsets.UTF_8),
+                smsCode == null ? new byte[0] : smsCode.trim().getBytes(StandardCharsets.UTF_8))) {
+            redisTemplate.opsForValue().increment(attemptKey);
+            redisTemplate.expire(attemptKey, Duration.ofMinutes(5));
+            throw new BusinessException(ErrorCode.CODE_INVALID, "验证码错误");
+        }
+
+        // 验证码正确: 一次性消费
+        redisTemplate.delete(codeKey);
+        redisTemplate.delete(attemptKey);
+
+        // 写入新密码哈希（BCrypt 哈希由调用方完成 — PasswordEncoder 为 Web 层 Bean）
+        update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
+                .eq(User::getUserId, user.getUserId())
+                .set(User::getPassword, encodedNewPassword)
+                .set(User::getUpdateTime, LocalDateTime.now()));
+        log.info("密码重置完成: userId={}", user.getUserId());
+    }
+
+    /** 限频 → 生成6位码 → Redis(5min) → 阿里云短信发送（sendSmsCode/忘记密码共用） */
+    private void issueAndSendSmsCode(String phone, String clientIp) {
+        // 限频：同一手机号60秒内只能发一次，同一IP每小时最多10次
         // BUG-8修复: 原实现 get→判断→写回 非原子，并发请求可同时通过检查，且每次请求重置IP键TTL。
         // 改为原子原语：手机号60秒限频用 SET NX EX，IP限频用 INCR 返回值判断（仅首个请求设置TTL）。
         String phoneHash = RsaUtils.hmacSha256(phone, phoneHmacSecret);
@@ -232,13 +292,13 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
             throw new BusinessException(ErrorCode.CODE_SEND_TOO_FREQUENTLY, "验证码已发送，请60秒后重试");
         }
 
-        // 3. 生成6位验证码 — SVC-035: 使用 static final SecureRandom 保证安全随机性且避免重复创建
+        // 生成6位验证码 — SVC-035: 使用 static final SecureRandom 保证安全随机性且避免重复创建
         String code = String.format("%06d", SECURE_RANDOM.nextInt(1_000_000));
 
-        // 4. 存入Redis，5分钟过期
+        // 存入Redis，5分钟过期
         redisTemplate.opsForValue().set(codeKey, code, Duration.ofMinutes(5));
 
-        // 6. 发送验证码
+        // 发送验证码
         // INFRA-051: 接入阿里云 SMS 服务，不再仅日志输出
         String maskedPhone = phone.length() >= 11
                 ? phone.substring(0, 3) + "****" + phone.substring(7)

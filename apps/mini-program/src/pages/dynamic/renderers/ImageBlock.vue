@@ -1,10 +1,11 @@
 <template>
   <view :style="getWrapperStyle(p)">
-    <image :src="p.src" mode="aspectFill" :style="{ width: '100%', height: (toNumber(p.height, 200)) * 2 + 'rpx', borderRadius: (toNumber(p.borderRadius, 8)) * 2 + 'rpx' }" @tap="handleAction(p)" />
+    <image :src="ossImage(p.src, 750)" mode="aspectFill" :style="{ width: '100%', height: (toNumber(p.height, 200)) * 2 + 'rpx', borderRadius: (toNumber(p.borderRadius, 8)) * 2 + 'rpx' }" @tap="handleAction(p)" />
   </view>
 </template>
 
 <script setup lang="ts">
+import { ossImage } from '@/utils/ossImage'
 import { getWrapperStyle, handleAction , toNumber } from './composables'
 import { computed } from 'vue'
 

@@ -86,7 +86,7 @@ export default defineConfig(async (merge) => {
         { root: 'package_schedule', pages: ['pages/schedule/index', 'pages/add/index', 'pages/settings/index', 'pages/edu-system/index', 'pages/time-schedule/index', 'pages/reviews/index', 'pages/review-detail/index', 'pages/review-add/index'] },
         { root: 'package_rating', pages: ['pages/category-list/index', 'pages/object-list/index', 'pages/object-detail/index', 'pages/share-poster/index'] },
         { root: 'package_cross', pages: ['pages/square/index', 'pages/school-list/index', 'pages/publish/index', 'pages/detail/index', 'pages/comments/index'] },
-        { root: 'package_misc', pages: ['pages/lottery/index', 'pages/reward/index', 'pages/admire/index', 'pages/report/index', 'pages/about/index', 'pages/recharge/index', 'pages/verify/index', 'pages/answer-verify/index', 'pages/hot-posts/index', 'pages/adv-detail/index', 'pages/multi-adv/index', 'pages/webview/index', 'pages/change-school/index', 'pages/group-code/index', 'pages/welfare/index', 'pages/rules/index', 'pages/maintenance/index', 'pages/plate-list/index', 'pages/plate-detail/index', 'pages/topic-detail/index', 'pages/creator-center/index', 'pages/clock-in/index', 'pages/clock-in-records/index', 'pages/exchange-center/index', 'pages/exchange-records/index', 'pages/activity-list/index', 'pages/sign-up/index', 'pages/activity-verify/index', 'pages/task-center/index', 'pages/collect-folders/index', 'pages/invite/index', 'pages/feedback/index', 'pages/seven-day/index'] },
+        { root: 'package_misc', pages: ['pages/lottery/index', 'pages/reward/index', 'pages/admire/index', 'pages/report/index', 'pages/about/index', 'pages/recharge/index', 'pages/verify/index', 'pages/answer-verify/index', 'pages/hot-posts/index', 'pages/adv-detail/index', 'pages/multi-adv/index', 'pages/webview/index', 'pages/change-school/index', 'pages/group-code/index', 'pages/welfare/index', 'pages/rules/index', 'pages/maintenance/index', 'pages/plate-list/index', 'pages/plate-detail/index', 'pages/topic-detail/index', 'pages/creator-center/index', 'pages/clock-in/index', 'pages/clock-in-records/index', 'pages/exchange-center/index', 'pages/exchange-records/index', 'pages/activity-list/index', 'pages/sign-up/index', 'pages/activity-verify/index', 'pages/task-center/index', 'pages/collect-folders/index', 'pages/invite/index', 'pages/feedback/index', 'pages/seven-day/index', 'pages/address/index'] },
       ],
       preloadRule: {
         // F6优化: 分包预加载策略优化
@@ -94,14 +94,22 @@ export default defineConfig(async (merge) => {
         // 避免一次性预加载过多分包导致流量浪费和启动卡顿
         'pages/index/index': { network: 'all', packages: ['package_errand', 'package_trade'] },
         'pages/message/index': { network: 'wifi', packages: ['package_ai'] },
-        // 我的页: 只预加载常用杂项分包，避免一次性下载4个分包导致卡顿
-        'pages/mine/index': { network: 'wifi', packages: ['package_misc', 'package_schedule'] }
+        // 我的页: 常用杂项+课表+wifi 下补充评分/跨校分包（UI 升级 2026-09: 全分包覆盖）
+        'pages/mine/index': { network: 'wifi', packages: ['package_misc', 'package_schedule', 'package_rating', 'package_cross'] }
       }
     },
     h5: {
       publicPath: '/',
       staticDirectory: 'static',
       router: { mode: 'browser' },
+      // 与 mini.compile.include 对齐: workspace 包以 TS 源码形式被消费，
+      // H5 侧同样需要 Babel 转译（此前缺失导致 build:h5 直接解析 .ts 源码失败）
+      compile: {
+        include: [
+          (filename: string) => /[\\/]packages[\\/][^\\/]+[\\/]src[\\/]/.test(filename)
+            || /[\\/]node_modules[\\/]@feige[\\/][^\\/]+[\\/]src[\\/]/.test(filename),
+        ],
+      },
     },
     alias: {
       '@': path.resolve(__dirname, '..', 'src'),

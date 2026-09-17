@@ -463,7 +463,7 @@ const savePoster = async () => {
 }
 
 .poster-page__header {
-  background: linear-gradient(135deg, var(--accent, #4f46e5), #7c3aed);
+  background: linear-gradient(135deg, var(--accent, var(--accent)), var(--secondary));
   padding: 40rpx 32rpx;
 }
 
@@ -528,7 +528,7 @@ const savePoster = async () => {
 .poster-page__score-number {
   font-size: 72rpx;
   font-weight: 700;
-  color: #FF9500;
+  color: var(--star);
   display: block;
 }
 
@@ -550,27 +550,27 @@ const savePoster = async () => {
 
 .poster-page__star-icon {
   font-size: 20rpx;
-  color: #FF9500;
+  color: var(--star);
   width: 120rpx;
 }
 
 .poster-page__bar-bg {
   flex: 1;
   height: 12rpx;
-  background: #f0f0f0;
+  background: var(--border-light);
   border-radius: 6rpx;
 }
 
 .poster-page__bar-active {
   height: 100%;
-  background: #FF9500;
+  background: var(--star);
   border-radius: 6rpx;
 }
 
 .poster-page__comment-section {
   margin-top: 32rpx;
   padding-top: 24rpx;
-  border-top: 1rpx solid #f0f0f0;
+  border-top: 1rpx solid var(--border-light);
 }
 
 .poster-page__comment-label {
@@ -594,7 +594,7 @@ const savePoster = async () => {
   display: flex;
   align-items: center;
   gap: 20rpx;
-  border-top: 1rpx solid #f0f0f0;
+  border-top: 1rpx solid var(--border-light);
 }
 
 .poster-page__qrcode-box {
@@ -610,7 +610,7 @@ const savePoster = async () => {
 .poster-page__qrcode-placeholder {
   width: 140rpx;
   height: 140rpx;
-  background: #f5f5f5;
+  background: var(--bg-primary);
   border-radius: var(--radius-sm, 8rpx);
   display: flex;
   align-items: center;
@@ -659,7 +659,7 @@ const savePoster = async () => {
 .poster-page__save-btn {
   width: 100%;
   height: 88rpx;
-  background: var(--accent, #4f46e5);
+  background: var(--accent, var(--accent));
   color: #fff;
   border-radius: 44rpx;
   font-size: 32rpx;

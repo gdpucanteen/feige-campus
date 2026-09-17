@@ -926,7 +926,7 @@ const goOrderDetail = () => {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  background: #f5f5f5;
+  background: var(--bg-primary);
 
   &__order-bar {
     display: flex;
@@ -936,13 +936,13 @@ const goOrderDetail = () => {
     background: #fff;
     padding: 16rpx 24rpx;
     font-size: 26rpx;
-    color: #4f46e5;
-    border-bottom: 1rpx solid #f0f0f0;
+    color: var(--accent);
+    border-bottom: 1rpx solid var(--border-light);
   }
 
   &__order-arrow {
     font-size: 32rpx;
-    color: #4f46e5;
+    color: var(--accent);
   }
 
   /* P0-3: 二手商品上下文条 */
@@ -952,7 +952,7 @@ const goOrderDetail = () => {
     gap: 16rpx;
     background: var(--bg-card, #fff);
     padding: 16rpx 24rpx;
-    border-bottom: 1rpx solid var(--border-light, #f0f0f0);
+    border-bottom: 1rpx solid var(--border-light, var(--border-light));
   }
 
   &__item-img {
@@ -960,7 +960,7 @@ const goOrderDetail = () => {
     height: 80rpx;
     border-radius: var(--radius-md, 12rpx);
     flex-shrink: 0;
-    background: var(--bg-hover, #f0f0f0);
+    background: var(--bg-hover, var(--border-light));
 
     &--placeholder {
       display: flex;
@@ -989,7 +989,7 @@ const goOrderDetail = () => {
   &__item-price {
     font-size: 26rpx;
     font-weight: 700;
-    color: var(--price, #FF4400);
+    color: var(--price, var(--price));
   }
 
   &__item-arrow {
@@ -1001,9 +1001,9 @@ const goOrderDetail = () => {
     text-align: center;
     padding: 8rpx 24rpx;
     font-size: 22rpx;
-    color: #999;
-    background: #fffbe6;
-    border-bottom: 1rpx solid #fff1cc;
+    color: var(--text-tertiary);
+    background: rgba(245, 158, 11, 0.10);
+    border-bottom: 1rpx solid rgba(245, 158, 11, 0.12);
   }
 
   &__messages {
@@ -1015,14 +1015,14 @@ const goOrderDetail = () => {
     text-align: center;
     padding: 20rpx 0;
     font-size: 22rpx;
-    color: #ccc;
+    color: var(--text-disabled);
   }
 
   &__loading {
     text-align: center;
     padding: 16rpx;
     font-size: 22rpx;
-    color: #ccc;
+    color: var(--text-disabled);
   }
 
   &__input-bar {
@@ -1038,11 +1038,11 @@ const goOrderDetail = () => {
   &__input {
     flex: 1;
     height: 72rpx;
-    background: #f5f5f5;
+    background: var(--bg-primary);
     border-radius: 12rpx;
     padding: 0 24rpx;
     font-size: 28rpx;
-    color: #333;
+    color: var(--text-primary);
   }
 
   &__send-btn {
@@ -1050,14 +1050,14 @@ const goOrderDetail = () => {
     height: 72rpx;
     line-height: 72rpx;
     padding: 0 36rpx;
-    background: #4f46e5;
+    background: var(--accent);
     color: #fff;
     font-size: 28rpx;
     border-radius: 12rpx;
     border: none;
 
     &[disabled] {
-      background: #d0d0d0;
+      background: var(--border-dark);
       color: #fff;
     }
   }
@@ -1076,16 +1076,16 @@ const goOrderDetail = () => {
     padding: 0 20rpx;
     margin: 0;
     background: rgba(255, 68, 0, 0.08);
-    color: var(--price, #FF4400);
+    color: var(--price, var(--price));
     font-size: 26rpx;
     border-radius: 12rpx;
-    border: 1rpx solid var(--price, #FF4400);
+    border: 1rpx solid var(--price, var(--price));
 
     &[disabled] {
       opacity: 0.6;
-      color: #999;
+      color: var(--text-tertiary);
       border-color: #ddd;
-      background: #f5f5f5;
+      background: var(--bg-primary);
     }
   }
 
@@ -1094,7 +1094,7 @@ const goOrderDetail = () => {
     flex-wrap: wrap;
     padding: 16rpx 20rpx;
     background: #fff;
-    border-top: 1rpx solid #f0f0f0;
+    border-top: 1rpx solid var(--border-light);
     max-height: 400rpx;
     overflow-y: auto;
     padding-bottom: calc(16rpx + env(safe-area-inset-bottom));
@@ -1112,7 +1112,7 @@ const goOrderDetail = () => {
   /* P1-D: 快捷短语 */
   &__quick-item {
     font-size: 26rpx;
-    color: #333;
+    color: var(--text-primary);
     background: #f5f6fa;
     border-radius: 28rpx;
     padding: 14rpx 28rpx;
@@ -1146,7 +1146,7 @@ const goOrderDetail = () => {
     height: 80rpx;
     border-radius: 8rpx;
     flex-shrink: 0;
-    background: var(--bg-hover, #f0f0f0);
+    background: var(--bg-hover, var(--border-light));
 
     &--placeholder {
       display: flex;
@@ -1175,7 +1175,7 @@ const goOrderDetail = () => {
   &__price {
     font-size: 26rpx;
     font-weight: 700;
-    color: var(--price, #FF4400);
+    color: var(--price, var(--price));
   }
 }
 
@@ -1183,7 +1183,7 @@ const goOrderDetail = () => {
 .msg-offer-text {
   font-size: 28rpx;
   font-weight: 600;
-  color: var(--price, #FF4400);
+  color: var(--price, var(--price));
 }
 
 /* P1-2: 图片消息 */
@@ -1218,7 +1218,7 @@ const goOrderDetail = () => {
     margin: 0;
     font-size: 24rpx;
     color: #fff;
-    background: var(--price, #FF4400);
+    background: var(--price, var(--price));
     border: none;
     border-radius: var(--radius-full, 28rpx);
 
@@ -1233,7 +1233,7 @@ const goOrderDetail = () => {
 
 /* V4-R2-1: 已被接受的出价金额文案置灰 */
 .msg-offer-text--accepted {
-  color: #999;
+  color: var(--text-tertiary);
 }
 
 /* V3-R2-1: 出价弹窗 */
@@ -1243,14 +1243,14 @@ const goOrderDetail = () => {
   display: flex; align-items: center; justify-content: center;
 
   &__content { width: 80%; background: #fff; border-radius: 24rpx; padding: 32rpx; box-sizing: border-box; }
-  &__title { font-size: 32rpx; font-weight: 600; text-align: center; color: #1a1a1a; margin-bottom: 20rpx; }
-  &__item { font-size: 24rpx; color: #666; text-align: center; margin-bottom: 20rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  &__input { width: 100%; height: 80rpx; background: #f5f5f5; border-radius: 12rpx; padding: 0 24rpx; font-size: 32rpx; color: #333; box-sizing: border-box; }
-  &__tip { margin-top: 16rpx; font-size: 22rpx; color: #999; text-align: center; }
+  &__title { font-size: 32rpx; font-weight: 600; text-align: center; color: var(--text-primary); margin-bottom: 20rpx; }
+  &__item { font-size: 24rpx; color: var(--text-secondary); text-align: center; margin-bottom: 20rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__input { width: 100%; height: 80rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 0 24rpx; font-size: 32rpx; color: var(--text-primary); box-sizing: border-box; }
+  &__tip { margin-top: 16rpx; font-size: 22rpx; color: var(--text-tertiary); text-align: center; }
   &__actions { display: flex; gap: 20rpx; margin-top: 28rpx; }
   &__btn { flex: 1; height: 76rpx; line-height: 76rpx; border-radius: 38rpx; font-size: 28rpx; border: none; padding: 0;
-    &--cancel { background: #f5f5f5; color: #666; }
-    &--confirm { background: var(--price, #FF4400); color: #fff;
+    &--cancel { background: var(--bg-primary); color: var(--text-secondary); }
+    &--confirm { background: var(--price, var(--price)); color: #fff;
       &[disabled] { opacity: 0.6; }
     }
   }
@@ -1274,7 +1274,7 @@ const goOrderDetail = () => {
     width: 72rpx;
     height: 72rpx;
     border-radius: 50%;
-    background: #f0f0f0;
+    background: var(--border-light);
     flex-shrink: 0;
 
     &--placeholder {
@@ -1284,7 +1284,7 @@ const goOrderDetail = () => {
       font-size: 28rpx;
       font-weight: 600;
       color: #fff;
-      background: linear-gradient(135deg, #4f46e5, #7c3aed);
+      background: linear-gradient(135deg, var(--accent), var(--secondary));
     }
 
     &--self {
@@ -1302,7 +1302,7 @@ const goOrderDetail = () => {
 
     &--left {
       background: #fff;
-      color: #1a1a1a;
+      color: var(--text-primary);
       border-radius: 4rpx 24rpx 24rpx 24rpx;
       margin-left: 16rpx;
       box-shadow: 0 2rpx 8rpx rgba(0, 0, 0, 0.04);
@@ -1310,7 +1310,7 @@ const goOrderDetail = () => {
 
     &--right {
       background: #95ec69;
-      color: #1a1a1a;
+      color: var(--text-primary);
       border-radius: 24rpx 4rpx 24rpx 24rpx;
       margin-right: 16rpx;
     }

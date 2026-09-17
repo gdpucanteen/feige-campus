@@ -65,11 +65,11 @@ onMounted(async () => {
 .exchange-grid { display: grid; gap: 16rpx; }
 .exchange-grid__item { background: #fff; border-radius: 16rpx; overflow: hidden; padding: 16rpx; text-align: center; }
 .exchange-grid__img { width: 100%; height: 200rpx; border-radius: 12rpx; }
-.exchange-grid__placeholder { width: 100%; height: 200rpx; background: #f5f5f5; border-radius: 12rpx; display: flex; align-items: center; justify-content: center; font-size: 60rpx; }
-.exchange-grid__name { font-size: 26rpx; color: #333; display: block; margin-top: 12rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.exchange-grid__placeholder { width: 100%; height: 200rpx; background: var(--bg-primary); border-radius: 12rpx; display: flex; align-items: center; justify-content: center; font-size: 60rpx; }
+.exchange-grid__name { font-size: 26rpx; color: var(--text-primary); display: block; margin-top: 12rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .exchange-grid__price { display: flex; align-items: baseline; justify-content: center; gap: 4rpx; margin-top: 8rpx; }
-.exchange-grid__price-num { font-size: 32rpx; font-weight: 700; color: #ff4d4f; }
-.exchange-grid__price-unit { font-size: 22rpx; color: #ff4d4f; }
-.exchange-grid__stock { font-size: 22rpx; color: #999; display: block; margin-top: 4rpx; }
-.exchange-empty { text-align: center; padding: 40rpx; color: #ccc; font-size: 26rpx; }
+.exchange-grid__price-num { font-size: 32rpx; font-weight: 700; color: var(--danger); }
+.exchange-grid__price-unit { font-size: 22rpx; color: var(--danger); }
+.exchange-grid__stock { font-size: 22rpx; color: var(--text-tertiary); display: block; margin-top: 4rpx; }
+.exchange-empty { text-align: center; padding: 40rpx; color: var(--text-disabled); font-size: 26rpx; }
 </style>

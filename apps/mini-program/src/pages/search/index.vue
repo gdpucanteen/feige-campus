@@ -32,7 +32,7 @@
       <view v-else-if="userResults.length > 0" class="search-page__topic-list">
         <view v-for="u in userResults" :key="u.userId" class="search-page__topic-item" @tap="goUserHome(u.userId)">
           <view class="search-page__user-row">
-            <image class="search-page__user-avatar" :src="u.headimgUrl || ''" mode="aspectFill" />
+            <image class="search-page__user-avatar" :src="ossImage(u.headimgUrl, 96, 96)" mode="aspectFill" />
             <view class="search-page__topic-info">
               <text class="search-page__topic-tag">{{ u.nickName }}</text>
               <text class="search-page__topic-count">{{ levelEmoji(u.scores) }} {{ t('等级积分') }} {{ u.scores ?? 0 }}</text>
@@ -63,7 +63,7 @@
       <view v-else-if="filteredPlates.length > 0" class="search-page__topic-list">
         <view v-for="p in filteredPlates" :key="p.plateId" class="search-page__topic-item" @tap="goPlateDetail(String(p.plateId))">
           <view class="search-page__user-row">
-            <image class="search-page__user-avatar" :src="p.portraitUrl || ''" mode="aspectFill" />
+            <image class="search-page__user-avatar" :src="ossImage(p.portraitUrl, 96, 96)" mode="aspectFill" />
             <view class="search-page__topic-info">
               <text class="search-page__topic-tag">{{ p.name }}</text>
               <text class="search-page__topic-count">{{ p.contentNum || 0 }} {{ t('篇内容') }} · {{ p.userNum || 0 }} {{ t('成员') }}</text>
@@ -200,6 +200,7 @@
 </template>
 
 <script setup lang="ts">
+import { ossImage } from '@/utils/ossImage'
 import { ref, computed, onUnmounted } from 'vue'
 import Taro, { useLoad, useRouter } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'

@@ -20,6 +20,7 @@ const { toasts, typeIcons, typeColors, remove } = useToast()
 </script>
 
 <style lang="scss">
+/* UI 升级 2026-09: token 化 + 玻璃质感 toast；暗色由变量通道自动适配 */
 .toast-container {
   position: fixed;
   top: 120rpx;
@@ -36,13 +37,19 @@ const { toasts, typeIcons, typeColors, remove } = useToast()
   display: flex;
   align-items: center;
   gap: 12rpx;
-  background: #fff;
-  border-left: 6rpx solid #4f46e5;
-  border-radius: 12rpx;
+  background: var(--bg-glass);
+  border: 1rpx solid var(--glass-border);
+  border-left: 6rpx solid var(--accent);
+  border-radius: var(--radius-lg);
   padding: 20rpx 28rpx;
-  box-shadow: 0 4rpx 16rpx rgba(0, 0, 0, 0.12);
+  box-shadow: var(--shadow-lg);
   pointer-events: auto;
-  transition: all 0.3s ease;
+  transition: all 0.3s var(--ease-default);
+
+  @supports (backdrop-filter: blur(1px)) {
+    backdrop-filter: blur(40rpx) saturate(180%);
+    -webkit-backdrop-filter: blur(40rpx) saturate(180%);
+  }
 }
 .toast-item--show {
   opacity: 1;
@@ -59,17 +66,7 @@ const { toasts, typeIcons, typeColors, remove } = useToast()
 }
 .toast-item__msg {
   font-size: 26rpx;
-  color: #333;
+  color: var(--text-primary);
   flex: 1;
-}
-
-@media (prefers-color-scheme: dark) {
-  .toast-item {
-    background: #1e1e1e;
-    box-shadow: 0 4rpx 16rpx rgba(0, 0, 0, 0.4);
-  }
-  .toast-item__msg {
-    color: #ccc;
-  }
 }
 </style>

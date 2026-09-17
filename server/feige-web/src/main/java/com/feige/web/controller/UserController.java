@@ -188,12 +188,74 @@ public class UserController {
         return CommonResult.ok(user);
     }
 
+    // ==================== 隐私开关（V57: Taro↔后台一致性补齐） ====================
+
+    @Operation(summary = "设置主页可见性")
+    @PutMapping("/homepage-view")
+    @RateLimit(key = "user", limit = 10, window = 60, name = "user-homepage-view")
+    public CommonResult<Void> setHomepageView(@RequestBody HomepageViewRequest req) {
+        String userId = SecurityUtils.getCurrentUserId();
+        if (userId == null || userId.isBlank()) {
+            return CommonResult.fail(ErrorCode.UNAUTHORIZED, "请先登录");
+        }
+        if (req == null || req.getVisible() == null || (req.getVisible() != 0 && req.getVisible() != 1)) {
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "visible 仅允许 0 或 1");
+        }
+        // 契约: visible=1 公开 / visible=0 隐藏 → noHomepageView 取反存储
+        User user = new User().setUserId(userId)
+                .setNoHomepageView(req.getVisible() == 1 ? 0 : 1)
+                .setUpdateTime(LocalDateTime.now());
+        if (!userService.updateById(user)) {
+            return CommonResult.fail(ErrorCode.USER_NOT_FOUND, "用户不存在");
+        }
+        clearPublicUserCache(userId);
+        return CommonResult.ok();
+    }
+
+    @Operation(summary = "设置禁止被关注")
+    @PutMapping("/ban-follow")
+    @RateLimit(key = "user", limit = 10, window = 60, name = "user-ban-follow")
+    public CommonResult<Void> setBanFollow(@RequestBody BanFollowRequest req) {
+        String userId = SecurityUtils.getCurrentUserId();
+        if (userId == null || userId.isBlank()) {
+            return CommonResult.fail(ErrorCode.UNAUTHORIZED, "请先登录");
+        }
+        if (req == null || req.getState() == null || (req.getState() != 0 && req.getState() != 1)) {
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "state 仅允许 0 或 1");
+        }
+        User user = new User().setUserId(userId)
+                .setBanFollow(req.getState())
+                .setUpdateTime(LocalDateTime.now());
+        if (!userService.updateById(user)) {
+            return CommonResult.fail(ErrorCode.USER_NOT_FOUND, "用户不存在");
+        }
+        clearPublicUserCache(userId);
+        return CommonResult.ok();
+    }
+
+    /** 清除用户公开信息 Redis 缓存（与 updateProfile 保持同一缓存键） */
+    private void clearPublicUserCache(String userId) {
+        try {
+            redisTemplate.delete("user:public:" + userId);
+        } catch (Exception e) {
+            log.warn("清除用户缓存失败: userId={}, err={}", userId, e.getMessage());
+        }
+    }
+
     // ==================== 关注/粉丝 ====================
 
     @Operation(summary = "关注用户")
     @PostMapping("/follow/{targetUserId}")
     public CommonResult<Void> follow(@PathVariable String targetUserId) {
         String userId = SecurityUtils.getCurrentUserId();
+        // V57: 目标用户开启"禁止被关注"时服务端强制拒绝
+        User target = userService.getById(targetUserId);
+        if (target == null) {
+            return CommonResult.fail(ErrorCode.USER_NOT_FOUND, "用户不存在");
+        }
+        if (target.getBanFollow() != null && target.getBanFollow() == 1) {
+            return CommonResult.fail(ErrorCode.FORBIDDEN, "对方已禁止被关注");
+        }
         focusService.follow(userId, targetUserId);
         return CommonResult.ok(null, "关注成功");
     }
@@ -614,6 +676,18 @@ public class UserController {
     @Data
     public static class LocaleRequest {
         private String locale;
+    }
+
+    @Data
+    public static class HomepageViewRequest {
+        /** 1=主页公开, 0=主页隐藏 */
+        private Integer visible;
+    }
+
+    @Data
+    public static class BanFollowRequest {
+        /** 1=禁止被关注, 0=允许被关注 */
+        private Integer state;
     }
 
     @Data

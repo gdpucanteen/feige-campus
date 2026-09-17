@@ -195,7 +195,7 @@ useLoad((options) => {
   padding-bottom: env(safe-area-inset-bottom);
   background: var(--bg-primary);
 
-  &__hero { padding: 48rpx 32rpx 32rpx; background: #fce7f3; }
+  &__hero { padding: 48rpx 32rpx 32rpx; background: rgba(236, 72, 153, 0.08); }
   &__eyebrow { display: block; color: #9d174d; font-size: 20rpx; }
   &__batch { display: block; margin-top: 8rpx; color: #831843; font-size: 44rpx; font-weight: 700; }
   &__description { display: block; margin-top: 12rpx; color: #9d174d; font-size: 26rpx; }
@@ -218,6 +218,6 @@ useLoad((options) => {
   &__field { margin-top: 20rpx; padding: 24rpx; border: 1rpx solid var(--border-light); color: var(--text-primary); font-size: 28rpx; }
   &__primary, &__secondary { margin-top: 24rpx; font-size: 28rpx; }
   &__primary { color: #fff; background: #db2777; }
-  &__secondary { color: #9d174d; background: #fce7f3; }
+  &__secondary { color: #9d174d; background: rgba(236, 72, 153, 0.08); }
 }
 </style>

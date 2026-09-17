@@ -10,7 +10,7 @@
           v-if="data.showAuthor"
           style="display:flex;align-items:center;gap:8px;margin-bottom:8px"
         >
-          <div style="width:28px;height:28px;border-radius:50%;background:#4f46e5;display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px">
+          <div style="width:28px;height:28px;border-radius:50%;background:var(--accent, var(--feige-primary));display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px">
             U
           </div>
           <span style="font-size:13px;color:#666">{{ t('用户') }}{{ i }}</span>

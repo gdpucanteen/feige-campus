@@ -25,7 +25,7 @@
             <image
               v-if="item.headimgUrl"
               class="chat-item__avatar"
-              :src="item.headimgUrl"
+              :src="ossImage(item.headimgUrl, 96, 96)"
               mode="aspectFill"
             />
             <view v-else class="chat-item__avatar chat-item__avatar--placeholder">
@@ -52,6 +52,7 @@
 </template>
 
 <script setup lang="ts">
+import { ossImage } from '@/utils/ossImage'
 import { ref } from 'vue'
 import Taro, { useDidShow } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'

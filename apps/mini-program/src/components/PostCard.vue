@@ -25,7 +25,7 @@
     </view>
     <view class="post-card__body">
       <!-- P1-6: 置顶/精华标记 -->
-      <view v-if="content.isTop || content.isSpecial || content.isSolved || isVotePost || lostFoundLabel" class="post-card__badges">
+      <view v-if="content.isTop || content.isSpecial || content.isSolved || isVotePost || lostFoundLabel || shKindLabel" class="post-card__badges">
         <text v-if="content.isTop" class="post-card__badge post-card__badge--top">📌 {{ t('置顶') }}</text>
         <text v-if="content.isSpecial" class="post-card__badge post-card__badge--special">⭐ {{ t('精华') }}</text>
         <text v-if="content.isSolved" class="post-card__badge post-card__badge--solved">✅ {{ t('已解决') }}</text>
@@ -33,6 +33,8 @@
         <text v-if="isVotePost" class="post-card__badge post-card__badge--vote">📊 {{ t('投票') }}</text>
         <!-- P2-4: 失物招领标识（contentType 3=丢失 4=捡到） -->
         <text v-if="lostFoundLabel" :class="['post-card__badge', content.contentType === 3 ? 'post-card__badge--lost' : 'post-card__badge--found']">{{ lostFoundLabel }}</text>
+        <!-- P2: 二手求购/免费送标识 -->
+        <text v-if="shKindLabel" class="post-card__badge post-card__badge--sh">{{ shKindLabel }}</text>
       </view>
       <!-- 标题（最多2行） -->
       <text class="post-card__title">
@@ -159,6 +161,7 @@
 <script setup lang="ts">
 import Taro from '@tarojs/taro'
 import { computed, ref, watch } from 'vue'
+import { ossImage } from '@/utils/ossImage'
 import { contentApi } from '@/services/api'
 import { useI18n } from 'vue-i18n'
 
@@ -194,6 +197,8 @@ export interface PostCardContent {
   isSolved?: number
   // P0-1: 内容类型（1=投票帖）
   contentType?: number
+  // P2: 二手订单类型（求购/免费送 徽章）
+  orderKind?: string
 }
 
 const props = defineProps<{ content: PostCardContent }>()
@@ -201,6 +206,12 @@ const emit = defineEmits(['like', 'collect'])
 
 // P0-1: 投票帖标识
 const isVotePost = computed(() => props.content.contentType === 1)
+// P2: 二手求购/免费送标识（orderKind 由 Secondhand 列表透传）
+const shKindLabel = computed(() => {
+  if (props.content.orderKind === '求购') return `🔍 ${t('求购')}`
+  if (props.content.orderKind === '免费送') return `🎁 ${t('免费送')}`
+  return ''
+})
 // P2-4: 失物招领标识文案
 const lostFoundLabel = computed(() => {
   if (props.content.contentType === 3) return `🔍 ${t('丢失')}`
@@ -286,19 +297,9 @@ const userLevelBadge = computed(() => {
   return ''
 })
 
-// 图片URL格式化（OSS CDN优化）
-// BUG-27修复: 精确匹配 aliyuncs.com 域名（避免 "cross"/"loss" 等子串误判），
-// 且已带 query 的 URL 用 & 追加，防止覆盖签名参数导致 403
-const formatImageUrl = (url: string): string => {
-  if (!url) return ''
-  const hostMatch = url.match(/^https?:\/\/([^/?#]+)/i)
-  if (!hostMatch) return url
-  const host = hostMatch[1].toLowerCase()
-  const isOssHost = host === 'aliyuncs.com' || host.endsWith('.aliyuncs.com')
-  if (!isOssHost) return url
-  const sep = url.includes('?') ? '&' : '?'
-  return `${url}${sep}x-oss-process=image/resize,w_300,h_300/quality,q_80/format,webp`
-}
+// 图片URL格式化（OSS CDN优化）— V58: 收敛到公共工具
+// 保留 BUG-27修复语义: 精确匹配 aliyuncs.com 子域、query 用 & 追加不覆盖签名参数
+const formatImageUrl = (url: string): string => ossImage(url, 300, 300)
 
 // 解析帖子中的图片列表
 const imageList = computed<string[]>(() => {
@@ -452,39 +453,51 @@ const goUserHome = () => {
 </script>
 
 <style lang="scss">
+/* UI 升级 2026-09: 全量 token 化（暗色由 :root/.theme-dark 变量自动适配，
+   移除独立的 prefers-color-scheme 块），多层阴影 + 按压回弹反馈 */
 .post-card {
-  background: #fff; border-radius: 16rpx; overflow: hidden;
-  box-shadow: 0 2rpx 12rpx rgba(0,0,0,0.06);
+  background: var(--bg-card);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-md);
   margin-bottom: 12rpx;
+  transition: transform var(--dur-fast) var(--ease-spring),
+              box-shadow var(--dur-normal) var(--ease-default);
+
+  &:active {
+    transform: scale(0.98);
+  }
 
   &__cover-wrap { width: 100%; height: 280rpx; position: relative; overflow: hidden; }
   &__cover { width: 100%; height: 280rpx; opacity: 0; transition: opacity 0.4s ease; }
   &__cover--loaded { opacity: 1; }
-  &__cover-placeholder { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: linear-gradient(135deg, #f0f0f0, #e8e8e8); animation: shimmer 1.5s infinite; }
-  &__cover-fallback { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: #f5f5f5; }
+  &__cover-placeholder { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: linear-gradient(135deg, var(--border-light), var(--border-color)); animation: shimmer 1.5s infinite; }
+  &__cover-fallback { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: var(--bg-hover); }
 
   &__body { padding: 20rpx; }
 
-  /* P1-6: 置顶/精华标记 */
+  /* P1-6: 置顶/精华标记 — 半透明色底 + 语义 token，明暗自动适配 */
   &__badges { display: flex; gap: 8rpx; margin-bottom: 8rpx; }
-  &__badge { font-size: 20rpx; padding: 2rpx 12rpx; border-radius: 8rpx; }
-  &__badge--top { background: #fee2e2; color: #dc2626; }
-  &__badge--special { background: #fef3c7; color: #d97706; }
-  &__badge--solved { background: #d1fae5; color: #059669; }
-  &__badge--vote { background: #e0e4ff; color: #4f46e5; }
+  &__badge { font-size: 20rpx; padding: 2rpx 12rpx; border-radius: var(--radius-sm); font-weight: 500; }
+  &__badge--top { background: rgba(239, 68, 68, 0.12); color: var(--danger); }
+  &__badge--special { background: rgba(245, 158, 11, 0.14); color: var(--warning); }
+  &__badge--solved { background: var(--success-bg); color: var(--success); }
+  &__badge--vote { background: var(--accent-bg); color: var(--accent); }
   /* P2-4: 失物招领 */
-  &__badge--lost { background: #fff1f0; color: #ef4444; }
-  &__badge--found { background: #f0fdf4; color: #059669; }
+  &__badge--lost { background: var(--danger-bg); color: var(--danger); }
+  &__badge--found { background: var(--success-bg); color: var(--success); }
+  /* P2: 二手求购/免费送 */
+  &__badge--sh { background: var(--warning-bg, #fce7f3); color: var(--warning, #be185d); }
 
   &__title {
-    font-size: 30rpx; font-weight: 600; color: #1a1a1a;
+    font-size: 30rpx; font-weight: 600; color: var(--text-primary);
     display: -webkit-box; -webkit-line-clamp: 2;
     -webkit-box-orient: vertical; overflow: hidden;
     line-height: 1.4;
   }
 
   &__content {
-    font-size: 26rpx; color: #666; margin-top: 8rpx;
+    font-size: 26rpx; color: var(--text-secondary); margin-top: 8rpx;
     display: -webkit-box; -webkit-line-clamp: 2;
     -webkit-box-orient: vertical; overflow: hidden;
     line-height: 1.5;
@@ -494,23 +507,23 @@ const goUserHome = () => {
     display: flex; gap: 8rpx; margin-top: 12rpx;
   }
 
-  &__img-wrap { width: 200rpx; height: 200rpx; border-radius: 12rpx; position: relative; overflow: hidden; }
+  &__img-wrap { width: 200rpx; height: 200rpx; border-radius: var(--radius-md); position: relative; overflow: hidden; }
   &__img {
-    width: 200rpx; height: 200rpx; border-radius: 12rpx; opacity: 0; transition: opacity 0.3s ease;
+    width: 200rpx; height: 200rpx; border-radius: var(--radius-md); opacity: 0; transition: opacity 0.3s ease;
   }
   &__img--loaded { opacity: 1; }
-  &__img-placeholder { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #f0f0f0; border-radius: 12rpx; animation: shimmer 1.5s infinite; }
+  &__img-placeholder { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: var(--border-light); border-radius: var(--radius-md); animation: shimmer 1.5s infinite; }
 
   &__img-more {
-    width: 200rpx; height: 200rpx; border-radius: 12rpx;
+    width: 200rpx; height: 200rpx; border-radius: var(--radius-md);
     background: rgba(0,0,0,0.5); color: #fff;
     display: flex; align-items: center; justify-content: center;
     font-size: 28rpx;
   }
 
   /* P3-17: 视频渲染 */
-  &__video { position: relative; margin-top: 12rpx; border-radius: 12rpx; overflow: hidden; }
-  &__video-player { width: 100%; height: 200rpx; border-radius: 12rpx; }
+  &__video { position: relative; margin-top: 12rpx; border-radius: var(--radius-md); overflow: hidden; }
+  &__video-player { width: 100%; height: 200rpx; border-radius: var(--radius-md); }
   &__video-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0.15); }
   &__video-play { font-size: 48rpx; color: #fff; opacity: 0.9; }
 
@@ -524,46 +537,28 @@ const goUserHome = () => {
   &__avatar {
     width: 48rpx; height: 48rpx; border-radius: 50%;
     &--placeholder {
-      background: #4F46E5; color: #fff;
+      background: var(--accent); color: var(--accent-contrast);
       display: flex; align-items: center; justify-content: center;
       font-size: 24rpx;
     }
   }
 
-  &__name { font-size: 24rpx; color: #666; }
+  &__name { font-size: 24rpx; color: var(--text-secondary); }
   &__level { font-size: 20rpx; margin-left: 2rpx; }
-  &__plate { font-size: 22rpx; color: #999; }
+  &__plate { font-size: 22rpx; color: var(--text-tertiary); }
 
-  &__stats { display: flex; gap: 20rpx; font-size: 24rpx; color: #999; }
+  &__stats { display: flex; gap: 20rpx; font-size: 24rpx; color: var(--text-tertiary); }
   &__stat { transition: all 0.2s; }
-  &__stat--time { font-size: 22rpx; color: #ccc; }
-  &__stat--liked { color: #ef4444; }
-  &__stat--collected { color: #f59e0b; }
+  &__stat--time { font-size: 22rpx; color: var(--text-disabled); }
+  &__stat--liked { color: var(--danger); }
+  &__stat--collected { color: var(--warning); }
 
   &__topics { display: flex; flex-wrap: wrap; gap: 8rpx; margin-top: 8rpx; }
-  &__topic { font-size: 22rpx; color: #4f46e5; background: #f3f4ff; border-radius: 8rpx; padding: 2rpx 12rpx; }
+  &__topic { font-size: 22rpx; color: var(--accent); background: var(--accent-bg); border-radius: var(--radius-sm); padding: 2rpx 12rpx; }
 }
 
 @keyframes shimmer {
   0% { background-position: -200rpx 0; }
   100% { background-position: 200rpx 0; }
-}
-
-@media (prefers-color-scheme: dark) {
-  .post-card {
-    background: #1a1a1a; box-shadow: 0 2rpx 12rpx rgba(0,0,0,0.3);
-    &__title { color: #f5f5f5; }
-    &__content { color: #999; }
-    &__name { color: #999; }
-    &__cover-placeholder { background: linear-gradient(135deg, #2a2a2a, #222); }
-    &__cover-fallback { background: #2a2a2a; }
-    &__img-placeholder { background: #2a2a2a; }
-    &__plate { color: #666; }
-    &__stat { color: #888; }
-    &__stat--time { color: #555; }
-    &__stat--liked { color: #ef4444; }
-    &__stat--collected { color: #f59e0b; }
-    &__topic { color: #818cf8; background: #312e81; }
-  }
 }
 </style>

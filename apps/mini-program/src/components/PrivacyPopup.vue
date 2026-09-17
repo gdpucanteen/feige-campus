@@ -79,7 +79,7 @@ const handleRefuse = () => emit('refuse')
     font-weight: 700;
     text-align: center;
     margin-bottom: 24rpx;
-    color: #1a1a1a;
+    color: var(--text-primary);
   }
 
   &__body {
@@ -90,7 +90,7 @@ const handleRefuse = () => emit('refuse')
   &__text {
     display: block;
     font-size: 26rpx;
-    color: #666;
+    color: var(--text-secondary);
     line-height: 1.8;
     margin-bottom: 12rpx;
   }
@@ -111,12 +111,12 @@ const handleRefuse = () => emit('refuse')
     justify-content: center;
 
     &--refuse {
-      background: #f5f5f5;
-      color: #666;
+      background: var(--bg-primary);
+      color: var(--text-secondary);
     }
 
     &--agree {
-      background: #4f46e5;
+      background: var(--accent);
       color: #fff;
       font-weight: 600;
     }

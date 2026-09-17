@@ -319,52 +319,52 @@ const handleVerify = async () => {
 
 <style lang="scss">
 .lottery-page {
-  min-height: 100vh; background: linear-gradient(180deg, #ff6b6b, #ee5a6f); padding-bottom: env(safe-area-inset-bottom);
+  min-height: 100vh; background: linear-gradient(180deg, var(--danger), #ee5a6f); padding-bottom: env(safe-area-inset-bottom);
   &__wheel-container { display: flex; align-items: center; justify-content: center; padding: 60rpx 0; position: relative; }
   &__wheel { width: 500rpx; height: 500rpx; border-radius: 50%; background: #fff; position: relative; box-shadow: 0 8rpx 32rpx rgba(0,0,0,0.2); }
   &__prize { position: absolute; top: 50%; left: 50%; width: 0; height: 0; transform-origin: center; display: flex; flex-direction: column; align-items: center; }
-  &__prize-name { font-size: 20rpx; color: #333; white-space: nowrap; transform: translate(-50%, -60rpx); }
+  &__prize-name { font-size: 20rpx; color: var(--text-primary); white-space: nowrap; transform: translate(-50%, -60rpx); }
   &__prize-icon { font-size: 32rpx; transform: translate(-50%, -40rpx); }
   &__prize-img { width: 48rpx; height: 48rpx; border-radius: 8rpx; transform: translate(-50%, -40rpx); }
   &__pointer { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: 120rpx; height: 120rpx; background: #ffd700; border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 4rpx 16rpx rgba(0,0,0,0.3); z-index: 10; }
-  &__pointer-text { font-size: 24rpx; color: #ff4d4f; font-weight: 700; text-align: center; white-space: pre-line; }
+  &__pointer-text { font-size: 24rpx; color: var(--danger); font-weight: 700; text-align: center; white-space: pre-line; }
   &__info { text-align: center; padding: 16rpx; }
   &__chances { font-size: 28rpx; color: #fff; font-weight: 600; }
   // V41: 开奖状态条
   &__status { display: flex; align-items: center; justify-content: space-between; margin: 8rpx 16rpx 16rpx; padding: 20rpx 24rpx; background: rgba(255,255,255,0.92); border-radius: 16rpx; }
   &__status-label { font-size: 28rpx; font-weight: 700; color: #ff9f43; }
-  &__status--drawn &__status-label { color: #2e7d32; }
-  &__status--cancelled &__status-label { color: #c62828; }
-  &__status-time { font-size: 24rpx; color: #666; }
+  &__status--drawn &__status-label { color: var(--success); }
+  &__status--cancelled &__status-label { color: var(--danger); }
+  &__status-time { font-size: 24rpx; color: var(--text-secondary); }
   // V41: 中奖核销码卡片
   &__code-card { margin: 0 16rpx 16rpx; padding: 32rpx; background: #fff; border-radius: 20rpx; display: flex; flex-direction: column; align-items: center; gap: 16rpx; box-shadow: 0 8rpx 24rpx rgba(0,0,0,0.12); }
   &__code-head { display: flex; flex-direction: column; align-items: center; gap: 8rpx; }
-  &__code-title { font-size: 32rpx; font-weight: 700; color: #ff4d4f; }
-  &__code-prize { font-size: 26rpx; color: #666; }
-  &__code-value { font-size: 72rpx; font-weight: 800; color: #333; letter-spacing: 16rpx; font-family: 'Courier New', monospace; }
-  &__code-tip { font-size: 24rpx; color: #999; }
-  &__code-claimed { font-size: 26rpx; color: #2e7d32; font-weight: 600; }
+  &__code-title { font-size: 32rpx; font-weight: 700; color: var(--danger); }
+  &__code-prize { font-size: 26rpx; color: var(--text-secondary); }
+  &__code-value { font-size: 72rpx; font-weight: 800; color: var(--text-primary); letter-spacing: 16rpx; font-family: 'Courier New', monospace; }
+  &__code-tip { font-size: 24rpx; color: var(--text-tertiary); }
+  &__code-claimed { font-size: 26rpx; color: var(--success); font-weight: 600; }
   // V41: 创建者核销入口
   &__creator { margin: 0 16rpx 16rpx; background: #fff; border-radius: 16rpx; overflow: hidden; }
   &__creator-head { display: flex; align-items: center; justify-content: space-between; padding: 24rpx; }
-  &__creator-title { font-size: 28rpx; font-weight: 700; color: #4f46e5; }
-  &__creator-arrow { font-size: 22rpx; color: #999; }
+  &__creator-title { font-size: 28rpx; font-weight: 700; color: var(--accent); }
+  &__creator-arrow { font-size: 22rpx; color: var(--text-tertiary); }
   &__creator-body { padding: 0 24rpx 24rpx; display: flex; flex-direction: column; gap: 16rpx; }
-  &__creator-tip { font-size: 24rpx; color: #999; }
+  &__creator-tip { font-size: 24rpx; color: var(--text-tertiary); }
   &__winner-row { display: flex; align-items: center; justify-content: space-between; padding: 16rpx 0; border-bottom: 1rpx solid #f5f5f5; }
   &__winner-info { display: flex; flex-direction: column; gap: 4rpx; }
-  &__winner-name { font-size: 26rpx; color: #333; font-weight: 600; }
+  &__winner-name { font-size: 26rpx; color: var(--text-primary); font-weight: 600; }
   &__winner-user { font-size: 22rpx; color: #bbb; }
-  &__winner-claimed { font-size: 24rpx; color: #2e7d32; }
-  &__winner-verify-btn { font-size: 24rpx; color: #fff; background: #ff6b6b; border-radius: 24rpx; padding: 8rpx 28rpx; }
+  &__winner-claimed { font-size: 24rpx; color: var(--success); }
+  &__winner-verify-btn { font-size: 24rpx; color: #fff; background: var(--danger); border-radius: 24rpx; padding: 8rpx 28rpx; }
   &__verify-form { display: flex; align-items: center; gap: 16rpx; padding: 16rpx 0 0; }
-  &__verify-input { flex: 1; height: 80rpx; background: #f5f5f5; border-radius: 12rpx; text-align: center; font-size: 36rpx; font-weight: 700; letter-spacing: 8rpx; color: #333; }
-  &__verify-btn { width: 200rpx; height: 80rpx; line-height: 80rpx; border-radius: 40rpx; background: #4f46e5; color: #fff; font-size: 26rpx; padding: 0; border: none; }
+  &__verify-input { flex: 1; height: 80rpx; background: var(--bg-primary); border-radius: 12rpx; text-align: center; font-size: 36rpx; font-weight: 700; letter-spacing: 8rpx; color: var(--text-primary); }
+  &__verify-btn { width: 200rpx; height: 80rpx; line-height: 80rpx; border-radius: 40rpx; background: var(--accent); color: #fff; font-size: 26rpx; padding: 0; border: none; }
   &__records { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
-  &__records-title { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
+  &__records-title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
   &__record { display: flex; justify-content: space-between; padding: 12rpx 0; border-bottom: 1rpx solid #f5f5f5; }
-  &__record-prize { font-size: 26rpx; color: #4f46e5; font-weight: 600; }
-  &__record-time { font-size: 22rpx; color: #ccc; }
-  &__no-records { text-align: center; padding: 32rpx; font-size: 26rpx; color: #ccc; }
+  &__record-prize { font-size: 26rpx; color: var(--accent); font-weight: 600; }
+  &__record-time { font-size: 22rpx; color: var(--text-disabled); }
+  &__no-records { text-align: center; padding: 32rpx; font-size: 26rpx; color: var(--text-disabled); }
 }
 </style>

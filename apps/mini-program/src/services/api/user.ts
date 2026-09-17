@@ -29,12 +29,12 @@ export const userApi = {
   getVerification: () =>
     request<Record<string, unknown>>({ url: '/v1/user/verification' }),
   // === 其他 ===
+  // 注: 登出统一走 authApi.logout（POST /v1/auth/logout），
+  // 此处曾长期存在指向不存在端点的 userApi.logout，已于 V57 对账清理。
   setHomepageView: (visible: number) =>
     request<void>({ url: '/v1/user/homepage-view', method: 'PUT', data: { visible } }),
   setBanFollow: (state: number) =>
     request<void>({ url: '/v1/user/ban-follow', method: 'PUT', data: { state } }),
-  logout: () =>
-    request<void>({ url: '/v1/user/logout', method: 'POST' }),
   getMyPlates: () =>
     request<PlateVO[]>({ url: '/v1/plate/my-plates' }),
   // Z1: 签到

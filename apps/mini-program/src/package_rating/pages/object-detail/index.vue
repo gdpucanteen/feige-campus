@@ -177,8 +177,8 @@ const goSharePoster = () => {
 
 <style lang="scss">
 .rating-detail-page {
-  min-height: 100vh; background: #f5f5f5; padding-bottom: env(safe-area-inset-bottom);
-  &__header { display: flex; align-items: center; padding: 32rpx 24rpx; background: linear-gradient(135deg, #4f46e5, #7c3aed); }
+  min-height: 100vh; background: var(--bg-primary); padding-bottom: env(safe-area-inset-bottom);
+  &__header { display: flex; align-items: center; padding: 32rpx 24rpx; background: linear-gradient(135deg, var(--accent), var(--secondary)); }
   &__avatar { width: 120rpx; height: 120rpx; border-radius: 50%; background: rgba(255,255,255,0.3); display: flex; align-items: center; justify-content: center; overflow: hidden; }
   &__avatar-img { width: 100%; height: 100%; }
   &__info { margin-left: 24rpx; }
@@ -189,30 +189,30 @@ const goSharePoster = () => {
   /* V3-R2-2: 历史评分制式说明 */
   &__scale-hint { display: block; margin-top: 8rpx; font-size: 20rpx; color: rgba(255,255,255,0.65); }
   &__rate-section { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
-  &__rate-label { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
-  &__picker-value { height: 72rpx; background: #f9f9f9; border-radius: 12rpx; padding: 0 16rpx; font-size: 26rpx; color: #333; display: flex; align-items: center; margin-bottom: 16rpx;
+  &__rate-label { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
+  &__picker-value { height: 72rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 0 16rpx; font-size: 26rpx; color: var(--text-primary); display: flex; align-items: center; margin-bottom: 16rpx;
     /* V3-R2-3: 已评分只读态 */
-    &--readonly { color: #f59e0b; font-weight: 600; }
+    &--readonly { color: var(--warning); font-weight: 600; }
   }
-  &__textarea { width: 100%; height: 120rpx; background: #f9f9f9; border-radius: 12rpx; padding: 16rpx; font-size: 26rpx; box-sizing: border-box; }
-  &__submit-btn { width: 100%; height: 80rpx; background: #4f46e5; color: #fff; border-radius: 40rpx; font-size: 28rpx; border: none; margin-top: 16rpx; }
+  &__textarea { width: 100%; height: 120rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 16rpx; font-size: 26rpx; box-sizing: border-box; }
+  &__submit-btn { width: 100%; height: 80rpx; background: var(--accent); color: #fff; border-radius: 40rpx; font-size: 28rpx; border: none; margin-top: 16rpx; }
   &__list { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
-  &__list-title { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
+  &__list-title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
   &__comment { padding: 16rpx 0; border-bottom: 1rpx solid #f5f5f5; }
   &__comment-header { display: flex; justify-content: space-between; align-items: center; }
-  &__comment-user { font-size: 26rpx; font-weight: 600; color: #333; }
-  &__comment-score { font-size: 24rpx; color: #f59e0b; }
-  &__comment-text { display: block; font-size: 26rpx; color: #666; margin: 8rpx 0; }
+  &__comment-user { font-size: 26rpx; font-weight: 600; color: var(--text-primary); }
+  &__comment-score { font-size: 24rpx; color: var(--warning); }
+  &__comment-text { display: block; font-size: 26rpx; color: var(--text-secondary); margin: 8rpx 0; }
   &__comment-footer { display: flex; justify-content: space-between; }
-  &__comment-date { font-size: 22rpx; color: #ccc; }
-  &__comment-like { font-size: 22rpx; color: #4f46e5; }
-  &__empty { text-align: center; padding: 48rpx; font-size: 26rpx; color: #ccc; }
+  &__comment-date { font-size: 22rpx; color: var(--text-disabled); }
+  &__comment-like { font-size: 22rpx; color: var(--accent); }
+  &__empty { text-align: center; padding: 48rpx; font-size: 26rpx; color: var(--text-disabled); }
   &__share-poster {
     display: flex; align-items: center; justify-content: space-between;
     background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 24rpx;
-    border: 1rpx solid #f0f0f0;
+    border: 1rpx solid var(--border-light);
   }
-  &__share-poster-text { font-size: 28rpx; color: var(--accent, #4f46e5); font-weight: 600; }
-  &__share-poster-arrow { font-size: 32rpx; color: #ccc; }
+  &__share-poster-text { font-size: 28rpx; color: var(--accent, var(--accent)); font-weight: 600; }
+  &__share-poster-arrow { font-size: 32rpx; color: var(--text-disabled); }
 }
 </style>

@@ -1,6 +1,6 @@
 <template>
   <div :style="frameStyle">
-    <div style="width:44px;height:44px;border-radius:50%;background:linear-gradient(135deg,#4f46e5,#6366f1);display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;flex-shrink:0">
+    <div style="width:44px;height:44px;border-radius:50%;background:linear-gradient(135deg,var(--accent, var(--feige-primary)),var(--accent-light, var(--feige-primary-light)));display:flex;align-items:center;justify-content:center;color:#fff;font-size:20px;flex-shrink:0">
       💬
     </div>
     <div style="flex:1">

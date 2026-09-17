@@ -165,25 +165,25 @@ const goRecords = (activityId: string) => {
 
 <style lang="scss">
 .clock-in-page {
-  min-height: 100vh; background: #f5f5f5;
-  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: #999; font-size: 28rpx; }
-  &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
+  min-height: 100vh; background: var(--bg-primary);
+  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: var(--text-tertiary); font-size: 28rpx; }
+  &__empty-text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
   &__list { padding: 16rpx; }
   &__card { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; }
   &__card-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16rpx; }
-  &__card-title { font-size: 32rpx; font-weight: 700; color: #333; flex: 1; }
-  &__card-badge { font-size: 22rpx; padding: 4rpx 16rpx; border-radius: 20rpx; background: #f0f0f0; color: #999; }
-  &__card-badge--active { background: #e8f5e9; color: #2e7d32; }
+  &__card-title { font-size: 32rpx; font-weight: 700; color: var(--text-primary); flex: 1; }
+  &__card-badge { font-size: 22rpx; padding: 4rpx 16rpx; border-radius: 20rpx; background: var(--border-light); color: var(--text-tertiary); }
+  &__card-badge--active { background: rgba(16, 185, 129, 0.10); color: var(--success); }
   &__card-desc { margin-bottom: 12rpx; }
-  &__card-desc text { font-size: 26rpx; color: #666; }
+  &__card-desc text { font-size: 26rpx; color: var(--text-secondary); }
   &__card-rules { margin-bottom: 12rpx; }
-  &__card-rule { display: block; font-size: 24rpx; color: #999; margin-bottom: 4rpx; }
+  &__card-rule { display: block; font-size: 24rpx; color: var(--text-tertiary); margin-bottom: 4rpx; }
   &__card-deposit { margin-bottom: 16rpx; }
-  &__card-deposit text { font-size: 26rpx; color: #ff6b35; font-weight: 600; }
+  &__card-deposit text { font-size: 26rpx; color: var(--price); font-weight: 600; }
   &__card-actions { display: flex; gap: 16rpx; }
   &__btn { flex: 1; height: 72rpx; border-radius: 36rpx; font-size: 28rpx; border: none; display: flex; align-items: center; justify-content: center; }
-  &__btn--primary { background: #4f46e5; color: #fff; }
-  &__btn--secondary { background: #f0f0f0; color: #666; }
-  &__btn--done { background: #e8f5e9; color: #81c784; }
+  &__btn--primary { background: var(--accent); color: #fff; }
+  &__btn--secondary { background: var(--border-light); color: var(--text-secondary); }
+  &__btn--done { background: rgba(16, 185, 129, 0.10); color: #81c784; }
 }
 </style>

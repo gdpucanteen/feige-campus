@@ -80,16 +80,16 @@ const formatTime = (dateStr: string) => {
 
 <style lang="scss">
 .clock-in-records-page {
-  min-height: 100vh; background: #f5f5f5;
-  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: #999; font-size: 28rpx; }
-  &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
+  min-height: 100vh; background: var(--bg-primary);
+  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: var(--text-tertiary); font-size: 28rpx; }
+  &__empty-text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
   &__list { padding: 16rpx; }
   &__card { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
   &__card-date { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8rpx; }
-  &__date-text { font-size: 30rpx; font-weight: 600; color: #333; }
-  &__time-text { font-size: 24rpx; color: #999; }
+  &__date-text { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
+  &__time-text { font-size: 24rpx; color: var(--text-tertiary); }
   &__card-content { display: flex; align-items: center; gap: 8rpx; }
-  &__content-label { font-size: 24rpx; color: #999; }
-  &__content-link { font-size: 24rpx; color: #4f46e5; }
+  &__content-label { font-size: 24rpx; color: var(--text-tertiary); }
+  &__content-link { font-size: 24rpx; color: var(--accent); }
 }
 </style>

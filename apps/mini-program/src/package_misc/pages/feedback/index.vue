@@ -161,50 +161,50 @@ const handleSubmit = async () => {
 
 <style lang="scss">
 .feedback-page {
-  min-height: 100vh; background: #f5f5f5;
+  min-height: 100vh; background: var(--bg-primary);
 
   &__form { padding: 24rpx; }
   &__section { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 24rpx; }
-  &__label { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
+  &__label { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
 
   &__types { display: flex; flex-wrap: wrap; gap: 16rpx; }
   &__type {
-    padding: 12rpx 24rpx; font-size: 26rpx; color: #666;
-    background: #f5f5f5; border-radius: 8rpx;
+    padding: 12rpx 24rpx; font-size: 26rpx; color: var(--text-secondary);
+    background: var(--bg-primary); border-radius: 8rpx;
   }
-  &__type--active { color: #fff; background: #4f46e5; font-weight: 600; }
+  &__type--active { color: #fff; background: var(--accent); font-weight: 600; }
 
   &__textarea {
     width: 100%; min-height: 200rpx; font-size: 28rpx; line-height: 1.6;
-    padding: 16rpx; background: #f9f9f9; border-radius: 12rpx; box-sizing: border-box;
+    padding: 16rpx; background: var(--bg-primary); border-radius: 12rpx; box-sizing: border-box;
   }
-  &__count { font-size: 22rpx; color: #ccc; text-align: right; display: block; margin-top: 8rpx; }
+  &__count { font-size: 22rpx; color: var(--text-disabled); text-align: right; display: block; margin-top: 8rpx; }
 
   &__input {
     width: 100%; height: 80rpx; font-size: 28rpx;
-    padding: 0 16rpx; background: #f9f9f9; border-radius: 12rpx; box-sizing: border-box;
+    padding: 0 16rpx; background: var(--bg-primary); border-radius: 12rpx; box-sizing: border-box;
   }
 
   &__submit {
     width: 100%; height: 88rpx; line-height: 88rpx;
-    background: #4f46e5; color: #fff; font-size: 30rpx; font-weight: 600;
+    background: var(--accent); color: #fff; font-size: 30rpx; font-weight: 600;
     border-radius: 12rpx; border: none; margin-bottom: 32rpx;
     &[disabled] { opacity: 0.5; }
   }
 
   &__history { background: #fff; border-radius: 16rpx; padding: 24rpx; }
-  &__history-title { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
-  &__history-item { padding: 16rpx 0; border-bottom: 1rpx solid #f0f0f0; }
+  &__history-title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
+  &__history-item { padding: 16rpx 0; border-bottom: 1rpx solid var(--border-light); }
   &__history-header { display: flex; justify-content: space-between; margin-bottom: 8rpx; }
-  &__history-type { font-size: 24rpx; color: #999; }
+  &__history-type { font-size: 24rpx; color: var(--text-tertiary); }
   &__history-status { font-size: 22rpx; padding: 2rpx 12rpx; border-radius: 4rpx;
-    &--pending { color: #f59e0b; background: #fef3c7; }
-    &--processing { color: #3b82f6; background: #dbeafe; }
-    &--resolved { color: #10b981; background: #d1fae5; }
-    &--closed { color: #6b7280; background: #f3f4f6; }
+    &--pending { color: var(--warning); background: #fef3c7; }
+    &--processing { color: var(--info); background: rgba(59, 130, 246, 0.12); }
+    &--resolved { color: var(--success); background: #d1fae5; }
+    &--closed { color: var(--text-secondary); background: var(--bg-hover); }
   }
-  &__history-content { font-size: 28rpx; color: #333; display: block; margin-bottom: 8rpx; }
-  &__history-reply { font-size: 24rpx; color: #4f46e5; display: block; margin-bottom: 8rpx; background: #f5f3ff; padding: 8rpx 12rpx; border-radius: 8rpx; }
-  &__history-time { font-size: 22rpx; color: #ccc; }
+  &__history-content { font-size: 28rpx; color: var(--text-primary); display: block; margin-bottom: 8rpx; }
+  &__history-reply { font-size: 24rpx; color: var(--accent); display: block; margin-bottom: 8rpx; background: rgba(124, 58, 237, 0.08); padding: 8rpx 12rpx; border-radius: 8rpx; }
+  &__history-time { font-size: 22rpx; color: var(--text-disabled); }
 }
 </style>

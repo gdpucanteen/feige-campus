@@ -32,11 +32,11 @@ const handleShare = () => {
 <style scoped>
 .invite-poster { text-align: center; }
 .invite-poster__top { margin-bottom: 32rpx; }
-.invite-poster__title { font-size: 32rpx; font-weight: 700; color: #333; display: block; }
-.invite-poster__code { font-size: 40rpx; font-weight: 800; color: #4f46e5; display: block; margin-top: 16rpx; letter-spacing: 8rpx; }
+.invite-poster__title { font-size: 32rpx; font-weight: 700; color: var(--text-primary); display: block; }
+.invite-poster__code { font-size: 40rpx; font-weight: 800; color: var(--accent); display: block; margin-top: 16rpx; letter-spacing: 8rpx; }
 .invite-poster__qrcode { display: flex; flex-direction: column; align-items: center; gap: 8rpx; margin: 32rpx 0; }
 .invite-poster__qrcode-placeholder { font-size: 120rpx; }
-.invite-poster__qrcode-tip { font-size: 24rpx; color: #999; }
+.invite-poster__qrcode-tip { font-size: 24rpx; color: var(--text-tertiary); }
 .invite-poster__action { margin-top: 16rpx; }
-.invite-poster__share-btn { display: inline-block; padding: 16rpx 64rpx; background: #4f46e5; color: #fff; font-size: 28rpx; font-weight: 600; border-radius: 40rpx; }
+.invite-poster__share-btn { display: inline-block; padding: 16rpx 64rpx; background: var(--accent); color: #fff; font-size: 28rpx; font-weight: 600; border-radius: 40rpx; }
 </style>

@@ -2,6 +2,7 @@
  * 测试辅助 — 提供通用的 mount 配置，避免每个测试文件重复 mock
  */
 import { defineComponent, h, type Component } from 'vue'
+import { createPinia } from 'pinia'
 import type { MountingOptions } from '@vue/test-utils'
 
 // 创建一个通用的 i18n 插件
@@ -171,7 +172,8 @@ export function createGlobalConfig(overrides: { stubs?: Record<string, Component
     global: {
       stubs: { ...commonStubs, ...overrides.stubs },
       directives: commonDirectives,
-      plugins: [i18nPlugin],
+      // 每次 mount 独立 Pinia 实例：dashboard/布局等组件在 setup 中调用 useAppStore/useAuthStore
+      plugins: [i18nPlugin, createPinia()],
     },
   }
 }

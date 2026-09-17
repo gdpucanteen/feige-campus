@@ -124,6 +124,14 @@ public class User implements Serializable {
     @TableField("homepageView")
     private Integer homepageView;
 
+    /** 主页隐藏开关: 0=公开, 1=隐藏（V57，小程序"主页隐私设置"） */
+    @TableField("noHomepageView")
+    private Integer noHomepageView;
+
+    /** 禁止被关注开关: 0=允许, 1=禁止（V57，关注创建时由服务端强制校验） */
+    @TableField("banFollow")
+    private Integer banFollow;
+
     /** 用户界面语言偏好，允许值由用户控制器白名单校验。 */
     @TableField("locale")
     private String locale;

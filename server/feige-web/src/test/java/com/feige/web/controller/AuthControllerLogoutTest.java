@@ -59,8 +59,10 @@ class AuthControllerLogoutTest {
 
     @BeforeEach
     void setUp() {
+        // P2: AuthController 构造器新增 CaptchaService —— 测试注入 mock（登录验证码用例内部自行打桩）
         controller = new AuthController(userService, rsaUtils, jwtUtils, passwordEncoder,
-                totpUtils, redisTemplate, jwtBlacklistService, loginRecordService);
+                totpUtils, redisTemplate, jwtBlacklistService, loginRecordService,
+                org.mockito.Mockito.mock(com.feige.web.security.CaptchaService.class));
     }
 
     /** 构造 10 分钟后过期的 access token（供 JwtUtils.verify mock 返回） */

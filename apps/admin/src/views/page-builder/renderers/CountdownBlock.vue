@@ -33,7 +33,7 @@ import { toNumber } from './shared'
 const props = defineProps<{ data: TableRecord; preview?: boolean }>()
 
 const frameStyle = computed(() => ({
-  background: `linear-gradient(135deg, ${props.data.bgColor || '#4f46e5'}, ${props.data.bgColor || '#6366f1'})`,
+  background: `linear-gradient(135deg, ${props.data.bgColor || 'var(--accent, var(--feige-primary))'}, ${props.data.bgColor || 'var(--accent-light, var(--feige-primary-light))'})`,
   color: props.data.textColor || '#fff',
   textAlign: 'center' as const,
   padding: toNumber(props.data.paddingTop, 12) + 'px 16px',

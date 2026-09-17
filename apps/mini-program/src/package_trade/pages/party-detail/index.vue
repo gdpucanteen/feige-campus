@@ -318,24 +318,24 @@ useShareTimeline(() => ({
 </script>
 
 <style lang="scss">
-.party-detail { min-height: 100vh; background: #f5f5f5; }
-.detail-loading { display: flex; align-items: center; justify-content: center; height: 60vh; color: #999; font-size: 28rpx; }
+.party-detail { min-height: 100vh; background: var(--bg-primary); }
+.detail-loading { display: flex; align-items: center; justify-content: center; height: 60vh; color: var(--text-tertiary); font-size: 28rpx; }
 .detail { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 32rpx; }
 .detail__title { font-size: 36rpx; font-weight: 700; }
-.detail__content { display: block; font-size: 28rpx; color: #333; line-height: 1.8; margin: 16rpx 0; }
-.detail__meta { display: flex; flex-direction: column; gap: 12rpx; font-size: 24rpx; color: #999; margin: 24rpx 0; }
-.detail__price { color: #ff4d4f; font-weight: 600; }
-.detail__btn { width: 100%; height: 88rpx; background: #4f46e5; color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none;
+.detail__content { display: block; font-size: 28rpx; color: var(--text-primary); line-height: 1.8; margin: 16rpx 0; }
+.detail__meta { display: flex; flex-direction: column; gap: 12rpx; font-size: 24rpx; color: var(--text-tertiary); margin: 24rpx 0; }
+.detail__price { color: var(--danger); font-weight: 600; }
+.detail__btn { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none;
   &[disabled] { background: rgba(79, 70, 229, 0.5); color: rgba(255, 255, 255, 0.8); } }
-.detail__btn--leave { background: #fff; color: #ff4d4f; border: 2rpx solid #ff4d4f; }
+.detail__btn--leave { background: #fff; color: var(--danger); border: 2rpx solid var(--danger); }
 .detail__state-bar {
   height: 88rpx; border-radius: 44rpx; display: flex; align-items: center; justify-content: center;
   font-size: 28rpx;
-  &--ended, &--full { background: #f5f5f5; color: #999; }
+  &--ended, &--full { background: var(--bg-primary); color: var(--text-tertiary); }
 }
 .detail-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 60vh; gap: 16rpx; }
-.detail-empty__text { font-size: 28rpx; color: #999; }
-.detail-empty__btn { margin-top: 24rpx; width: 240rpx; height: 72rpx; background: #4f46e5; color: #fff; border-radius: 36rpx; font-size: 28rpx; border: none; }
+.detail-empty__text { font-size: 28rpx; color: var(--text-tertiary); }
+.detail-empty__btn { margin-top: 24rpx; width: 240rpx; height: 72rpx; background: var(--accent); color: #fff; border-radius: 36rpx; font-size: 28rpx; border: none; }
 
 @media (prefers-color-scheme: dark) {
   .party-detail { background: #121212; }

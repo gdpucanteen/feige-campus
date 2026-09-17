@@ -45,7 +45,7 @@ const stepIconStyle = computed(() => ({
   width: '32px',
   height: '32px',
   borderRadius: '50%',
-  background: props.data.activeColor || '#4f46e5',
+  background: props.data.activeColor || 'var(--accent, var(--feige-primary))',
   color: '#fff',
   display: 'flex',
   alignItems: 'center',
@@ -60,7 +60,7 @@ const connectorStyle = computed(() => ({
   top: '44px',
   bottom: '-12px',
   width: '2px',
-  background: props.data.activeColor || '#4f46e5',
+  background: props.data.activeColor || 'var(--accent, var(--feige-primary))',
   opacity: 0.2,
 }))
 </script>

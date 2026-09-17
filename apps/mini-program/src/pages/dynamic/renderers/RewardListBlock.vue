@@ -64,13 +64,13 @@ onMounted(async () => {
 <style scoped>
 .reward-item { display: flex; justify-content: space-between; align-items: center; background: #fff; padding: 24rpx; border-bottom: 1rpx solid #f5f5f5; }
 .reward-item__main { flex: 1; }
-.reward-item__title { font-size: 28rpx; font-weight: 600; color: #333; }
+.reward-item__title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); }
 .reward-item__status { margin-top: 8rpx; }
 .reward-status { font-size: 22rpx; padding: 4rpx 16rpx; border-radius: 20rpx; }
-.reward-status--0 { background: #fff7e6; color: #fa8c16; }
-.reward-status--1 { background: #e6f7ff; color: #1890ff; }
-.reward-status--2 { background: #f6ffed; color: #52c41a; }
-.reward-status--3 { background: #fff1f0; color: #ff4d4f; }
-.reward-item__amount { font-size: 32rpx; font-weight: 700; color: #ff4d4f; margin-left: 16rpx; }
-.reward-empty { text-align: center; padding: 40rpx; color: #ccc; font-size: 26rpx; }
+.reward-status--0 { background: rgba(245, 158, 11, 0.10); color: var(--warning); }
+.reward-status--1 { background: rgba(59, 130, 246, 0.10); color: var(--info); }
+.reward-status--2 { background: rgba(16, 185, 129, 0.10); color: var(--success); }
+.reward-status--3 { background: rgba(239, 68, 68, 0.08); color: var(--danger); }
+.reward-item__amount { font-size: 32rpx; font-weight: 700; color: var(--danger); margin-left: 16rpx; }
+.reward-empty { text-align: center; padding: 40rpx; color: var(--text-disabled); font-size: 26rpx; }
 </style>

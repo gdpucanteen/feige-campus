@@ -95,9 +95,25 @@
   --space-3xl: 96rpx;
 
   /* ---- 阴影阶（3档）---- */
-  --shadow-sm: 0 2rpx 8rpx rgba(0, 0, 0, 0.04);
-  --shadow-md: 0 2rpx 12rpx rgba(0, 0, 0, 0.06);
-  --shadow-lg: 0 8rpx 32rpx rgba(0, 0, 0, 0.1);
+  --shadow-sm: 0 2rpx 4rpx rgba(16, 24, 40, 0.04), 0 2rpx 8rpx rgba(16, 24, 40, 0.04);
+  --shadow-md: 0 4rpx 12rpx rgba(16, 24, 40, 0.05), 0 2rpx 4rpx rgba(16, 24, 40, 0.04);
+  --shadow-lg: 0 12rpx 32rpx rgba(16, 24, 40, 0.08), 0 4rpx 8rpx rgba(16, 24, 40, 0.04);
+
+  /* ---- Apple 风格扩充 token（UI 升级 2026-09）---- */
+  /* 主色 RGB 通道（供 rgba(var(--accent-rgb), x) 组合透明度） */
+  --accent-rgb: 79, 70, 229;
+  /* 多层阴影 + 品牌光晕（FAB/主按钮） */
+  --shadow-xl: 0 24rpx 48rpx rgba(16, 24, 40, 0.12), 0 8rpx 16rpx rgba(16, 24, 40, 0.06);
+  --shadow-fab: 0 8rpx 24rpx rgba(var(--accent-rgb), 0.35), 0 2rpx 8rpx rgba(var(--accent-rgb), 0.25);
+  /* 缓动曲线（Apple 标准 + 弹簧） */
+  --ease-default: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --dur-fast: 160ms;
+  --dur-normal: 280ms;
+  /* 玻璃面（Skyline/WebView 均降级可用：半透明底 + 细边框） */
+  --bg-glass: rgba(255, 255, 255, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.5);
+  --bg-accent-soft: rgba(var(--accent-rgb), 0.08);
 
   /* ---- 兼容别名（旧代码迁移期）---- */
   --shadow: var(--shadow-md);
@@ -116,6 +132,14 @@
     --bg-hover: #2a2a2a;
     --bg-disabled: #1a1a1a;
     --bg-overlay: rgba(0, 0, 0, 0.7);
+
+    /* ---- Apple 扩充 token（暗色）---- */
+    --accent-rgb: 99, 102, 241;
+    --shadow-xl: 0 24rpx 48rpx rgba(0, 0, 0, 0.5), 0 8rpx 16rpx rgba(0, 0, 0, 0.3);
+    --shadow-fab: 0 8rpx 24rpx rgba(var(--accent-rgb), 0.45), 0 2rpx 8rpx rgba(var(--accent-rgb), 0.3);
+    --bg-glass: rgba(30, 30, 50, 0.72);
+    --glass-border: rgba(255, 255, 255, 0.08);
+    --bg-accent-soft: rgba(var(--accent-rgb), 0.14);
 
     /* ---- 文字色 ---- */
     --text-primary: #f5f5f5;
@@ -168,9 +192,9 @@
     --price-stroke: #666666;
 
     /* ---- 阴影 ---- */
-    --shadow-sm: 0 2rpx 8rpx rgba(0, 0, 0, 0.2);
-    --shadow-md: 0 2rpx 12rpx rgba(0, 0, 0, 0.3);
-    --shadow-lg: 0 8rpx 32rpx rgba(0, 0, 0, 0.5);
+    --shadow-sm: 0 2rpx 4rpx rgba(0, 0, 0, 0.3), 0 2rpx 8rpx rgba(0, 0, 0, 0.2);
+    --shadow-md: 0 4rpx 12rpx rgba(0, 0, 0, 0.3), 0 2rpx 4rpx rgba(0, 0, 0, 0.2);
+    --shadow-lg: 0 12rpx 32rpx rgba(0, 0, 0, 0.45), 0 4rpx 8rpx rgba(0, 0, 0, 0.25);
   }
 }
 
@@ -196,6 +220,14 @@ page {
   --bg-hover: #2a2a2a;
   --bg-disabled: #1a1a1a;
   --bg-overlay: rgba(0, 0, 0, 0.7);
+
+  /* ---- Apple 扩充 token（暗色 .theme-dark 通道）---- */
+  --accent-rgb: 99, 102, 241;
+  --shadow-xl: 0 24rpx 48rpx rgba(0, 0, 0, 0.5), 0 8rpx 16rpx rgba(0, 0, 0, 0.3);
+  --shadow-fab: 0 8rpx 24rpx rgba(var(--accent-rgb), 0.45), 0 2rpx 8rpx rgba(var(--accent-rgb), 0.3);
+  --bg-glass: rgba(30, 30, 50, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.08);
+  --bg-accent-soft: rgba(var(--accent-rgb), 0.14);
 
   /* ---- 文字色 ---- */
   --text-primary: #f5f5f5;
@@ -248,9 +280,9 @@ page {
   --price-stroke: #666666;
 
   /* ---- 阴影 ---- */
-  --shadow-sm: 0 2rpx 8rpx rgba(0, 0, 0, 0.2);
-  --shadow-md: 0 2rpx 12rpx rgba(0, 0, 0, 0.3);
-  --shadow-lg: 0 8rpx 32rpx rgba(0, 0, 0, 0.5);
+  --shadow-sm: 0 2rpx 4rpx rgba(0, 0, 0, 0.3), 0 2rpx 8rpx rgba(0, 0, 0, 0.2);
+  --shadow-md: 0 4rpx 12rpx rgba(0, 0, 0, 0.3), 0 2rpx 4rpx rgba(0, 0, 0, 0.2);
+  --shadow-lg: 0 12rpx 32rpx rgba(0, 0, 0, 0.45), 0 4rpx 8rpx rgba(0, 0, 0, 0.25);
 }
 
 /* 动画 */
@@ -309,3 +341,53 @@ page {
 /* 安全区域 */
 .safe-top { padding-top: var(--safe-top); }
 .safe-bottom { padding-bottom: calc(var(--safe-bottom) + 20rpx); }
+
+/* ═══════════ Apple 风格交互工具类（UI 升级 2026-09）═══════════
+   全部基于 token，暗色自动适配；在不支持 :active 的渲染器下静默降级 */
+
+/* 按压回弹 — 用于卡片/按钮/可点击行 */
+.press-scale {
+  transition: transform var(--dur-fast) var(--ease-spring);
+}
+.press-scale:active {
+  transform: scale(0.97);
+}
+
+/* 轻按加深 — 用于列表行/次级按钮（低刺激，不缩放） */
+.press-dim {
+  transition: opacity var(--dur-fast) var(--ease-default);
+}
+.press-dim:active {
+  opacity: 0.7;
+}
+
+/* 悬浮抬升 — 用于醒目卡片（WebView 渲染器下 hover 生效，触屏无副作用） */
+.lift-on-active {
+  transition: transform var(--dur-normal) var(--ease-default),
+              box-shadow var(--dur-normal) var(--ease-default);
+}
+.lift-on-active:active {
+  transform: translateY(-2rpx);
+  box-shadow: var(--shadow-lg);
+}
+
+/* 玻璃卡片 — 半透明底 + 细描边；backdrop-filter 在支持的渲染器上生效，其余降级为半透明底 */
+.glass-card {
+  background: var(--bg-glass);
+  border: 1rpx solid var(--glass-border);
+  border-radius: var(--radius-xl);
+}
+@supports (backdrop-filter: blur(1px)) {
+  .glass-card {
+    backdrop-filter: blur(40rpx) saturate(180%);
+    -webkit-backdrop-filter: blur(40rpx) saturate(180%);
+  }
+}
+
+/* 品牌渐变面 — 主按钮/头部横幅统一语言 */
+.accent-gradient {
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-light) 100%);
+}
+.accent-gradient-soft {
+  background: linear-gradient(135deg, var(--accent) 0%, var(--secondary) 100%);
+}

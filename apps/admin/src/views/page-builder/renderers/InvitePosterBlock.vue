@@ -27,7 +27,7 @@ const frameStyle = computed(() => ({
   textAlign: 'center' as const,
 }))
 const codeStyle = computed(() => ({
-  background: props.data.accentColor || '#4f46e5',
+  background: props.data.accentColor || 'var(--accent, var(--feige-primary))',
   color: '#fff',
   borderRadius: '8px',
   padding: '10px 20px',

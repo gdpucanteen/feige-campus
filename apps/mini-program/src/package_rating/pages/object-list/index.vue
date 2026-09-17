@@ -95,20 +95,20 @@ const goDetail = (objectId: number | string) => {
 
 <style lang="scss">
 .rating-object-page {
-  min-height: 100vh; background: #f5f5f5;
+  min-height: 100vh; background: var(--bg-primary);
   &__search { padding: 16rpx 24rpx; background: #fff; }
-  &__search-input { width: 100%; height: 64rpx; background: #f5f5f5; border-radius: 32rpx; padding: 0 24rpx; font-size: 26rpx; }
+  &__search-input { width: 100%; height: 64rpx; background: var(--bg-primary); border-radius: 32rpx; padding: 0 24rpx; font-size: 26rpx; }
   &__scroll { height: calc(100vh - 220rpx); }
   &__card { display: flex; align-items: center; background: #fff; margin: 12rpx 16rpx; border-radius: 16rpx; padding: 24rpx; }
   &__avatar { width: 80rpx; height: 80rpx; border-radius: 50%; background: #eef; display: flex; align-items: center; justify-content: center; flex-shrink: 0; overflow: hidden; }
   &__avatar-img { width: 100%; height: 100%; }
   &__info { flex: 1; margin-left: 20rpx; }
-  &__name { font-size: 30rpx; font-weight: 600; color: #333; }
+  &__name { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
   &__meta { display: flex; gap: 16rpx; margin-top: 8rpx; }
-  &__score { font-size: 26rpx; color: #f59e0b; font-weight: 600; }
-  &__count { font-size: 22rpx; color: #999; }
-  &__arrow { font-size: 36rpx; color: #ccc; }
+  &__score { font-size: 26rpx; color: var(--warning); font-weight: 600; }
+  &__count { font-size: 22rpx; color: var(--text-tertiary); }
+  &__arrow { font-size: 36rpx; color: var(--text-disabled); }
   &__empty { display: flex; flex-direction: column; align-items: center; padding: 120rpx 0; }
-  &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
+  &__empty-text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
 }
 </style>

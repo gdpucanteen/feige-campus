@@ -10,7 +10,7 @@
         <div style="padding:8px">
           <div style="font-size:13px;font-weight:600">兑换商品 {{ i }}</div>
           <div style="display:flex;justify-content:space-between;margin-top:4px">
-            <span style="font-size:14px;color:#4f46e5;font-weight:bold">{{ i * 500 }} 积分</span>
+            <span style="font-size:14px;color:var(--accent, var(--feige-primary));font-weight:bold">{{ i * 500 }} 积分</span>
             <span style="font-size:11px;color:#999">库存 {{ 20 - i * 3 }}</span>
           </div>
         </div>

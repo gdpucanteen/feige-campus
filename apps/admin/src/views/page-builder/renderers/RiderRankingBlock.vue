@@ -9,7 +9,7 @@
       style="display:flex;align-items:center;gap:12px;padding:10px 16px"
     >
       <span :style="{ width:'24px',textAlign:'center',fontSize:'16px',fontWeight:'bold',color: i<=3 ? ['#ff4d4f','#fa8c16','#faad14'][i-1] : '#ccc' }">{{ i }}</span>
-      <div style="width:32px;height:32px;border-radius:50%;background:#4f46e5;display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px">R{{ i }}</div>
+      <div style="width:32px;height:32px;border-radius:50%;background:var(--accent, var(--feige-primary));display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px">R{{ i }}</div>
       <span style="flex:1;font-size:14px">骑手{{ i }}</span>
       <span style="font-size:13px;color:#ff4d4f;font-weight:600">¥{{ 1000 - i * 80 }}</span>
     </div>

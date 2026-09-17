@@ -11,14 +11,14 @@
       <span :style="{ width:'24px', textAlign:'center', fontSize:'16px', fontWeight:'bold', color: i<=3 ? ['#ff4d4f','#fa8c16','#faad14'][i-1] : '#ccc' }">{{ i }}</span>
       <div
         v-if="data.showAvatar"
-        :style="{ width:'32px',height:'32px',borderRadius:'50%',background:'#4f46e5',display:'flex',alignItems:'center',justifyContent:'center',color:'#fff',fontSize:'13px' }"
+        :style="{ width:'32px',height:'32px',borderRadius:'50%',background:'var(--accent, var(--feige-primary))',display:'flex',alignItems:'center',justifyContent:'center',color:'#fff',fontSize:'13px' }"
       >
         U{{ i }}
       </div>
       <span style="flex:1;font-size:14px">{{ t('用户') }}{{ i }}</span>
       <span
         v-if="data.showScore"
-        style="font-size:13px;color:#4f46e5;font-weight:600"
+        style="font-size:13px;color:var(--accent, var(--feige-primary));font-weight:600"
       >{{ 1000 - i * 50 }}分</span>
     </div>
   </div>

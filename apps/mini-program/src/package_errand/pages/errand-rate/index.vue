@@ -150,33 +150,33 @@ const goBack = () => Taro.navigateBack({ delta: 1 })
 </script>
 
 <style lang="scss">
-.rate-page { min-height: 100vh; background: #f5f5f5; }
-.rate-loading { display: flex; align-items: center; justify-content: center; height: 60vh; color: #999; font-size: 28rpx; }
+.rate-page { min-height: 100vh; background: var(--bg-primary); }
+.rate-loading { display: flex; align-items: center; justify-content: center; height: 60vh; color: var(--text-tertiary); font-size: 28rpx; }
 .rate-card {
   background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 40rpx 32rpx;
   display: flex; flex-direction: column; gap: 28rpx;
 }
-.rate-card__title { font-size: 30rpx; font-weight: 600; color: #333; }
-.rate-card__hint { font-size: 26rpx; color: #666; }
+.rate-card__title { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
+.rate-card__hint { font-size: 26rpx; color: var(--text-secondary); }
 .rate-card__content { font-size: 26rpx; color: #555; line-height: 1.6; }
 .rate-stars { display: flex; align-items: center; gap: 8rpx; }
-.rate-stars__star { font-size: 64rpx; color: #e0e0e0; }
+.rate-stars__star { font-size: 64rpx; color: var(--border-color); }
 .rate-stars__star--on { color: #ffb400; }
-.rate-stars__num { margin-left: 16rpx; font-size: 26rpx; color: #999; }
+.rate-stars__num { margin-left: 16rpx; font-size: 26rpx; color: var(--text-tertiary); }
 .rate-stars--readonly { font-size: 40rpx; color: #ffb400; letter-spacing: 6rpx; }
 .rate-tags { display: flex; flex-wrap: wrap; gap: 16rpx; }
 .rate-tags__item {
-  font-size: 24rpx; color: #666; background: #f5f5f5;
+  font-size: 24rpx; color: var(--text-secondary); background: var(--bg-primary);
   padding: 10rpx 28rpx; border-radius: 28rpx; border: 1rpx solid transparent;
 }
-.rate-tags__item--on { color: #4f46e5; background: rgba(79, 70, 229, 0.08); border-color: #4f46e5; }
+.rate-tags__item--on { color: var(--accent); background: rgba(79, 70, 229, 0.08); border-color: var(--accent); }
 .rate-textarea {
-  width: 100%; min-height: 200rpx; background: #fafafa; border-radius: 12rpx;
+  width: 100%; min-height: 200rpx; background: var(--bg-primary); border-radius: 12rpx;
   padding: 20rpx; font-size: 26rpx; box-sizing: border-box;
 }
-.rate-textarea__ph { color: #ccc; }
+.rate-textarea__ph { color: var(--text-disabled); }
 .rate-submit {
-  width: 100%; height: 88rpx; background: #4f46e5; color: #fff;
+  width: 100%; height: 88rpx; background: var(--accent); color: #fff;
   border-radius: 44rpx; font-size: 32rpx; border: none;
 }
 .rate-submit[disabled] { opacity: 0.6; }

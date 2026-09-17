@@ -8,7 +8,7 @@
       <div style="font-size:24px">
         {{ stat.icon }}
       </div>
-      <div style="font-size:20px;font-weight:bold;color:#4f46e5;margin-top:4px">
+      <div style="font-size:20px;font-weight:bold;color:var(--accent, var(--feige-primary));margin-top:4px">
         {{ stat.value }}<span style="font-size:12px;color:#999;font-weight:normal;margin-left:2px">{{ stat.unit }}</span>
       </div>
       <div style="font-size:12px;color:#999;margin-top:2px">

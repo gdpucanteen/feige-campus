@@ -46,6 +46,10 @@ export interface UserVO {
   /** Persisted UI language preference, when the account has one. */
   locale?: 'zh-CN' | 'en-US' | 'zh-TW' | 'ja-JP' | null
   homepageView?: number
+  /** V57: 主页隐藏开关（0=公开, 1=隐藏）。注意与 homepageView（访问计数器）语义无关 */
+  noHomepageView?: number
+  /** V57: 禁止被关注开关（0=允许, 1=禁止；关注创建时服务端强制校验） */
+  banFollow?: number
   stuNum?: string
 }
 

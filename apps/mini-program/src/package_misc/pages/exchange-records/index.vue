@@ -90,20 +90,20 @@ const loadMore = () => {
 
 <style lang="scss">
 .exchange-records-page {
-  min-height: 100vh; background: #f5f5f5;
-  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: #999; font-size: 28rpx; }
-  &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
+  min-height: 100vh; background: var(--bg-primary);
+  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: var(--text-tertiary); font-size: 28rpx; }
+  &__empty-text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
   &__list { padding: 16rpx; }
   &__card { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
   &__card-info { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8rpx; }
-  &__card-item { font-size: 28rpx; color: #333; font-weight: 600; }
-  &__card-points { font-size: 30rpx; color: #ff6b35; font-weight: 700; }
+  &__card-item { font-size: 28rpx; color: var(--text-primary); font-weight: 600; }
+  &__card-points { font-size: 30rpx; color: var(--price); font-weight: 700; }
   &__card-meta { display: flex; align-items: center; justify-content: space-between; }
   &__card-status { font-size: 22rpx; padding: 4rpx 12rpx; border-radius: 16rpx; }
-  &__card-status--completed { background: #e8f5e9; color: #2e7d32; }
-  &__card-status--pending { background: #fff3e0; color: #ef6c00; }
-  &__card-status--failed { background: #ffebee; color: #c62828; }
-  &__card-time { font-size: 22rpx; color: #ccc; }
-  &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: #ccc; }
+  &__card-status--completed { background: rgba(16, 185, 129, 0.10); color: var(--success); }
+  &__card-status--pending { background: rgba(245, 158, 11, 0.10); color: #ef6c00; }
+  &__card-status--failed { background: rgba(239, 68, 68, 0.08); color: var(--danger); }
+  &__card-time { font-size: 22rpx; color: var(--text-disabled); }
+  &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: var(--text-disabled); }
 }
 </style>

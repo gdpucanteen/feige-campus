@@ -121,56 +121,42 @@ const handleVote = async (opt: VoteOption) => {
 </script>
 
 <style lang="scss">
+/* UI 升级 2026-09: 全量 token 化 — 暗色由变量通道自动适配，移除独立 media 块 */
 .vote-panel {
   margin: 16rpx 24rpx 8rpx;
-  background: #f8f9ff;
-  border: 1rpx solid #e0e4ff;
-  border-radius: 16rpx;
+  background: var(--accent-bg);
+  border: 1rpx solid rgba(var(--accent-rgb), 0.18);
+  border-radius: var(--radius-lg);
   padding: 24rpx;
 
   &__header { display: flex; align-items: center; gap: 12rpx; margin-bottom: 16rpx; }
-  &__title { font-size: 28rpx; font-weight: 600; color: #4f46e5; }
-  &__type { font-size: 20rpx; color: #4f46e5; background: #e0e4ff; border-radius: 8rpx; padding: 2rpx 12rpx; }
-  &__expired { font-size: 22rpx; color: #999; margin-left: auto; }
+  &__title { font-size: 28rpx; font-weight: 600; color: var(--accent); }
+  &__type { font-size: 20rpx; color: var(--accent); background: rgba(var(--accent-rgb), 0.16); border-radius: var(--radius-sm); padding: 2rpx 12rpx; }
+  &__expired { font-size: 22rpx; color: var(--text-tertiary); margin-left: auto; }
 
   &__option {
     position: relative;
-    border: 2rpx solid #e0e0e0;
-    border-radius: 12rpx;
+    border: 2rpx solid var(--border-color);
+    border-radius: var(--radius-md);
     padding: 20rpx;
     margin-bottom: 16rpx;
     overflow: hidden;
-    background: #fff;
-    &--voted { border-color: #4f46e5; }
+    background: var(--bg-card);
+    transition: border-color var(--dur-fast) var(--ease-default);
+    &--voted { border-color: var(--accent); }
   }
   &__fill {
     position: absolute;
     left: 0; top: 0; bottom: 0;
-    background: rgba(79, 70, 229, 0.12);
-    transition: width 0.3s ease;
+    background: var(--bg-accent-soft);
+    transition: width 0.3s var(--ease-default);
   }
   &__option-row { position: relative; display: flex; align-items: center; gap: 12rpx; }
-  &__option-check { font-size: 24rpx; color: #4f46e5; }
-  &__option-text { flex: 1; font-size: 28rpx; color: #333; }
-  &__option-num { font-size: 22rpx; color: #4f46e5; font-weight: 600; }
+  &__option-check { font-size: 24rpx; color: var(--accent); }
+  &__option-text { flex: 1; font-size: 28rpx; color: var(--text-primary); }
+  &__option-num { font-size: 22rpx; color: var(--accent); font-weight: 600; }
 
-  &__footer { display: flex; align-items: center; gap: 24rpx; margin-top: 8rpx; font-size: 22rpx; color: #999; }
-  &__hint { color: #4f46e5; }
-}
-
-@media (prefers-color-scheme: dark) {
-  .vote-panel {
-    background: #1a1a2e;
-    border-color: #312e81;
-    &__title { color: #818cf8; }
-    &__type { color: #818cf8; background: #312e81; }
-    &__option { background: #12121f; border-color: #2a2a2a; &--voted { border-color: #818cf8; } }
-    &__fill { background: rgba(129, 140, 248, 0.15); }
-    &__option-text { color: #ccc; }
-    &__option-check { color: #818cf8; }
-    &__option-num { color: #818cf8; }
-    &__footer { color: #888; }
-    &__hint { color: #818cf8; }
-  }
+  &__footer { display: flex; align-items: center; gap: 24rpx; margin-top: 8rpx; font-size: 22rpx; color: var(--text-tertiary); }
+  &__hint { color: var(--accent); }
 }
 </style>

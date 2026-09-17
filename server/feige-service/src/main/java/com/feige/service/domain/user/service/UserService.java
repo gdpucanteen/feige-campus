@@ -21,6 +21,24 @@ public interface UserService extends IService<User> {
     void sendSmsCode(String encryptedPhone, String clientIp);
 
     /**
+     * V58: 管理员忘记密码 — 向绑定手机号发送密码重置验证码
+     * 与 sendSmsCode 同一 Redis 键空间（VERIFY_CODE_KEY + phoneHash），
+     * 60秒手机号限频 + IP限频；由调用方完成管理员资格与账号存在性校验（防枚举）。
+     * @param phone 已解密的明文手机号
+     */
+    void sendAdminPasswordResetCode(String phone);
+
+    /**
+     * V58: 管理员忘记密码 — 校验短信验证码并写入新密码哈希
+     * 验证码一次性消费（防爆破次数上限 + 常量时间比较），
+     * BCrypt 哈希由调用方（Web 层持有 PasswordEncoder）完成后传入。
+     * @param user 已加载的目标账号（调用方完成管理员资格校验）
+     * @param smsCode 用户输入的短信验证码
+     * @param encodedNewPassword BCrypt 编码后的新密码哈希
+     */
+    void verifySmsCodeAndUpdatePassword(User user, String smsCode, String encodedNewPassword);
+
+    /**
      * 手机号+验证码登录（OTP两段式）
      * @param encryptedPhone RSA加密的手机号
      * @param code 用户输入的验证码

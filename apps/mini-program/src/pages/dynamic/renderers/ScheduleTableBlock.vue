@@ -87,12 +87,12 @@ onMounted(async () => {
 <style scoped>
 .schedule-table { overflow-x: auto; }
 .schedule-table__header { display: grid; grid-template-columns: 60rpx repeat(7, 1fr); gap: 4rpx; margin-bottom: 8rpx; }
-.schedule-table__day-label { text-align: center; font-size: 22rpx; color: #999; padding: 8rpx 0; }
+.schedule-table__day-label { text-align: center; font-size: 22rpx; color: var(--text-tertiary); padding: 8rpx 0; }
 .schedule-table__row { display: grid; grid-template-columns: 60rpx repeat(7, 1fr); gap: 4rpx; margin-bottom: 4rpx; }
-.schedule-table__period { text-align: center; font-size: 22rpx; color: #999; line-height: 80rpx; }
-.schedule-table__cell { min-height: 80rpx; background: #f9f9f9; border-radius: 8rpx; display: flex; align-items: center; justify-content: center; padding: 4rpx; }
-.schedule-table__cell--has-course { background: #eef2ff; }
-.schedule-table__course { font-size: 20rpx; color: #4f46e5; text-align: center; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.schedule-table__period { text-align: center; font-size: 22rpx; color: var(--text-tertiary); line-height: 80rpx; }
+.schedule-table__cell { min-height: 80rpx; background: var(--bg-primary); border-radius: 8rpx; display: flex; align-items: center; justify-content: center; padding: 4rpx; }
+.schedule-table__cell--has-course { background: rgba(79, 70, 229, 0.08); }
+.schedule-table__course { font-size: 20rpx; color: var(--accent); text-align: center; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .schedule-table__empty { font-size: 22rpx; color: #ddd; }
-.schedule-empty { text-align: center; padding: 40rpx; color: #ccc; font-size: 26rpx; }
+.schedule-empty { text-align: center; padding: 40rpx; color: var(--text-disabled); font-size: 26rpx; }
 </style>

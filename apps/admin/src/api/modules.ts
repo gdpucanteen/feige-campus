@@ -14,10 +14,20 @@ export const authApi = {
   getPublicKey: () => request<string>({ url: '/v1/auth/public-key' }),
   refresh: (refreshToken: string) =>
     request<{ accessToken: string }>({ url: '/v1/auth/refresh', method: 'POST', data: { refreshToken } }),
-  adminLogin: (username: string, encryptedPassword: string) =>
+  // V58: 管理员登录强制图形验证码
+  adminLogin: (username: string, encryptedPassword: string, captchaKey?: string, captchaCode?: string) =>
     request<{ accessToken: string; refreshToken: string; userId: string; nickname: string; avatarUrl: string; schoolId: number }>({
-      url: '/v1/auth/admin/login', method: 'POST', data: { username, encryptedPassword },
+      url: '/v1/auth/admin/login', method: 'POST', data: { username, encryptedPassword, captchaKey, captchaCode },
     }),
+  /** V58: 获取登录图形验证码（SVG data URI，3分钟有效，一次性消费） */
+  getAdminCaptcha: () =>
+    request<{ captchaKey: string; image: string }>({ url: '/v1/auth/admin/captcha' }),
+  /** V58: 忘记密码 — 发送重置验证码到绑定手机号（防枚举，恒返回成功） */
+  sendForgotPasswordCode: (username: string, captchaKey: string, captchaCode: string) =>
+    request<void>({ url: '/v1/auth/admin/forgot-password/send-code', method: 'POST', data: { username, captchaKey, captchaCode } }),
+  /** V58: 忘记密码 — 短信验证码校验 + RSA 加密的新密码重置 */
+  resetForgotPassword: (username: string, smsCode: string, encryptedNewPassword: string) =>
+    request<void>({ url: '/v1/auth/admin/forgot-password/reset', method: 'POST', data: { username, smsCode, encryptedNewPassword } }),
   // E1修复: 登出 — 服务端吊销当前 access token + 删除 refresh token（需携带有效 Bearer Token）
   logout: () => request<void>({ url: '/v1/auth/logout', method: 'POST' }),
 }

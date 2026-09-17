@@ -171,25 +171,25 @@ const handlePay = async () => {
 
 <style lang="scss">
 .sh-pay {
-  min-height: 100vh; background: #f5f5f5; padding-bottom: env(safe-area-inset-bottom);
+  min-height: 100vh; background: var(--bg-primary); padding-bottom: env(safe-area-inset-bottom);
   &__container { padding: 16rpx; }
-  &__amount-section { background: linear-gradient(135deg, #4f46e5, #7c3aed); border-radius: 16rpx; padding: 48rpx 24rpx; display: flex; flex-direction: column; align-items: center; }
+  &__amount-section { background: linear-gradient(135deg, var(--accent), var(--secondary)); border-radius: 16rpx; padding: 48rpx 24rpx; display: flex; flex-direction: column; align-items: center; }
   &__amount-label { font-size: 26rpx; color: rgba(255,255,255,0.8); }
   &__amount { font-size: 72rpx; font-weight: 700; color: #fff; margin-top: 12rpx; }
   &__info-section { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-top: 16rpx; }
   &__info-row { display: flex; justify-content: space-between; padding: 12rpx 0; border-bottom: 1rpx solid #f5f5f5; }
-  &__info-label { font-size: 26rpx; color: #999; }
-  &__info-value { font-size: 26rpx; color: #333; word-break: break-all; text-align: right; max-width: 60%; }
+  &__info-label { font-size: 26rpx; color: var(--text-tertiary); }
+  &__info-value { font-size: 26rpx; color: var(--text-primary); word-break: break-all; text-align: right; max-width: 60%; }
   &__method-section { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-top: 16rpx; }
-  &__section-title { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
+  &__section-title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
   &__method { display: flex; align-items: center; padding: 20rpx 0; border-bottom: 1rpx solid #f5f5f5; }
-  &__method-name { flex: 1; margin-left: 16rpx; font-size: 28rpx; color: #333; }
+  &__method-name { flex: 1; margin-left: 16rpx; font-size: 28rpx; color: var(--text-primary); }
   &__method-check { width: 40rpx; height: 40rpx; border-radius: 50%; border: 2rpx solid #ddd; text-align: center; line-height: 36rpx; font-size: 24rpx; color: #fff; }
-  &__method-check--active { background: #4f46e5; border-color: #4f46e5; }
-  &__notice { background: #e6f7ff; border-radius: 12rpx; padding: 20rpx; margin-top: 16rpx; }
-  &__notice text { font-size: 24rpx; color: #1890ff; line-height: 1.6; }
+  &__method-check--active { background: var(--accent); border-color: var(--accent); }
+  &__notice { background: rgba(59, 130, 246, 0.10); border-radius: 12rpx; padding: 20rpx; margin-top: 16rpx; }
+  &__notice text { font-size: 24rpx; color: var(--info); line-height: 1.6; }
   &__submit { padding: 32rpx 16rpx; }
-  &__submit-btn { width: 100%; height: 88rpx; background: #4f46e5; color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; font-weight: 600; }
-  &__loading { display: flex; align-items: center; justify-content: center; min-height: 50vh; font-size: 28rpx; color: #ccc; }
+  &__submit-btn { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; font-weight: 600; }
+  &__loading { display: flex; align-items: center; justify-content: center; min-height: 50vh; font-size: 28rpx; color: var(--text-disabled); }
 }
 </style>

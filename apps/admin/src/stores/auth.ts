@@ -92,13 +92,16 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function login(user: string, password: string): Promise<void> {
+  async function login(user: string, password: string, captchaKey?: string, captchaCode?: string): Promise<void> {
     const encrypt = new JSEncrypt()
     encrypt.setPublicKey(publicKey.value)
     const encryptedPassword = encrypt.encrypt(password)
     if (!encryptedPassword) throw new Error('密码加密失败')
 
-    const res = await authApi.adminLogin(user, encryptedPassword)
+    // V58: 图形验证码仅在提供时携带（兼容既有调用方与测试）
+    const res = captchaKey && captchaCode
+      ? await authApi.adminLogin(user, encryptedPassword, captchaKey, captchaCode)
+      : await authApi.adminLogin(user, encryptedPassword)
     
     token.value = res.accessToken
     refreshToken.value = res.refreshToken

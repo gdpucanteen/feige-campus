@@ -195,11 +195,17 @@ defineEmits<{
 </script>
 
 <style scoped>
-.builder-sidebar { width: 260px; background: #fff; border-right: 1px solid #e8e8e8; display: flex; flex-direction: column; flex-shrink: 0; }
-.sidebar-header { padding: 14px 14px 10px; border-bottom: 1px solid #f0f0f0; }
+.builder-sidebar {
+  width: 260px; background: var(--feige-glass-bg);
+  backdrop-filter: var(--feige-glass-blur-light);
+  -webkit-backdrop-filter: var(--feige-glass-blur-light);
+  border-right: 1px solid var(--feige-glass-border-subtle);
+  display: flex; flex-direction: column; flex-shrink: 0;
+}
+.sidebar-header { padding: 14px 14px 10px; border-bottom: 1px solid var(--feige-divider-color); }
 .sidebar-title-row { display: flex; align-items: center; justify-content: space-between; }
 .sidebar-title-left { display: flex; align-items: center; gap: 8px; }
-.sidebar-title-text { font-size: 14px; font-weight: 700; color: #1f2937; }
+.sidebar-title-text { font-size: 14px; font-weight: 700; color: var(--feige-text-primary); }
 .sidebar-scroll { flex: 1; }
 .search-empty { text-align: center; padding: 48px 24px; color: #c0c4cc; }
 .search-empty p { margin-top: 12px; font-size: 13px; color: #606266; }
@@ -208,13 +214,13 @@ defineEmits<{
 .favorite-category { background: #fffbeb; margin: 8px 8px 0; border-radius: 8px; }
 .category-header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; padding: 4px 0; }
 .category-bar { width: 4px; height: 14px; border-radius: 2px; }
-.category-title { font-size: 13px; font-weight: 700; color: #1f2937; flex: 1; }
-.category-count { font-size: 10px; color: #909399; background: #f5f5f5; padding: 2px 8px; border-radius: 999px; }
+.category-title { font-size: 13px; font-weight: 700; color: var(--feige-text-primary); flex: 1; }
+.category-count { font-size: 10px; color: var(--feige-text-secondary); background: var(--feige-bg-hover); padding: 2px 8px; border-radius: 999px; }
 .component-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .component-item {
   display: flex; flex-direction: column; align-items: center; gap: 4px;
   padding: 14px 8px; border: 1px solid #ebeef5; border-radius: 8px;
-  cursor: grab; transition: all 0.15s ease; font-size: 12px;
+  cursor: grab; transition: all 0.15s var(--feige-ease-spring); font-size: 12px;
   position: relative; overflow: hidden;
 }
 .component-item:hover {
@@ -231,7 +237,7 @@ defineEmits<{
   background: linear-gradient(135deg, #4f46e5, #6366f1); color: #fff;
   transform: scale(1.08) rotate(5deg);
 }
-.component-name { font-size: 12px; font-weight: 600; color: #374151; }
+.component-name { font-size: 12px; font-weight: 600; color: var(--feige-text-regular); }
 .component-add-badge {
   position: absolute; bottom: 4px; right: 4px;
   width: 18px; height: 18px; border-radius: 50%; background: #4f46e5; color: #fff;

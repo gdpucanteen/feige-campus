@@ -127,23 +127,23 @@ const handleSubmit = async () => {
 
 <style lang="scss">
 .report-page {
-  min-height: 100vh; background: #f5f5f5; padding-bottom: env(safe-area-inset-bottom);
+  min-height: 100vh; background: var(--bg-primary); padding-bottom: env(safe-area-inset-bottom);
   &__form { padding: 16rpx; }
   &__section { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; }
-  &__label { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
+  &__label { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
   &__types { display: flex; flex-wrap: wrap; gap: 16rpx; }
-  &__type-item { padding: 12rpx 24rpx; background: #f5f5f5; border-radius: 32rpx; font-size: 26rpx; color: #666; border: 2rpx solid transparent; }
-  &__type-item--active { background: #eef2ff; border-color: #4f46e5; color: #4f46e5; font-weight: 600; }
-  &__textarea { width: 100%; height: 200rpx; background: #f9f9f9; border-radius: 12rpx; padding: 16rpx; font-size: 26rpx; box-sizing: border-box; }
-  &__count { display: block; text-align: right; font-size: 22rpx; color: #ccc; margin-top: 8rpx; }
+  &__type-item { padding: 12rpx 24rpx; background: var(--bg-primary); border-radius: 32rpx; font-size: 26rpx; color: var(--text-secondary); border: 2rpx solid transparent; }
+  &__type-item--active { background: rgba(79, 70, 229, 0.08); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  &__textarea { width: 100%; height: 200rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 16rpx; font-size: 26rpx; box-sizing: border-box; }
+  &__count { display: block; text-align: right; font-size: 22rpx; color: var(--text-disabled); margin-top: 8rpx; }
   &__images { display: flex; gap: 16rpx; flex-wrap: wrap; }
   &__image-item { position: relative; width: 160rpx; height: 160rpx; }
   &__image-preview { width: 100%; height: 100%; border-radius: 12rpx; }
-  &__image-remove { position: absolute; top: -10rpx; right: -10rpx; width: 40rpx; height: 40rpx; background: #ff4d4f; color: #fff; border-radius: 50%; text-align: center; line-height: 40rpx; font-size: 22rpx; }
-  &__image-add { width: 160rpx; height: 160rpx; background: #f5f5f5; border: 2rpx dashed #ddd; border-radius: 12rpx; display: flex; align-items: center; justify-content: center; }
+  &__image-remove { position: absolute; top: -10rpx; right: -10rpx; width: 40rpx; height: 40rpx; background: var(--danger); color: #fff; border-radius: 50%; text-align: center; line-height: 40rpx; font-size: 22rpx; }
+  &__image-add { width: 160rpx; height: 160rpx; background: var(--bg-primary); border: 2rpx dashed #ddd; border-radius: 12rpx; display: flex; align-items: center; justify-content: center; }
   &__submit { padding: 16rpx 0; }
-  &__submit-btn { width: 100%; height: 88rpx; background: #4f46e5; color: #fff; border-radius: 44rpx; font-size: 30rpx; border: none; }
+  &__submit-btn { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: 30rpx; border: none; }
   &__notice { padding: 16rpx; }
-  &__notice text { font-size: 24rpx; color: #f59e0b; }
+  &__notice text { font-size: 24rpx; color: var(--warning); }
 }
 </style>

@@ -5,7 +5,7 @@
       <div
         v-for="d in 28"
         :key="d"
-        :style="{ padding:'6px 0', borderRadius:'4px', fontSize:'12px', background: d % 3 === 0 ? (data.accentColor || '#4f46e5') : '#f5f5f5', color: d % 3 === 0 ? '#fff' : '#666', fontWeight: d % 3 === 0 ? 'bold' : 'normal' }"
+        :style="{ padding:'6px 0', borderRadius:'4px', fontSize:'12px', background: d % 3 === 0 ? (data.accentColor || 'var(--accent, var(--feige-primary))') : '#f5f5f5', color: d % 3 === 0 ? '#fff' : '#666', fontWeight: d % 3 === 0 ? 'bold' : 'normal' }"
       >{{ d }}</div>
     </div>
     <div style="margin-top:12px;text-align:center;font-size:13px;color:#666">

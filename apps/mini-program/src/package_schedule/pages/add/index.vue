@@ -221,28 +221,28 @@ const handleSubmit = async () => {
 </script>
 
 <style lang="scss">
-.add-course-page { min-height: 100vh; background: #f5f5f5; }
+.add-course-page { min-height: 100vh; background: var(--bg-primary); }
 .add-course-page__form { padding: 16rpx; }
 .add-course-page__section { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; }
-.add-course-page__section-title { font-size: 30rpx; font-weight: 700; color: #333; margin-bottom: 20rpx; display: flex; justify-content: space-between; align-items: center; }
-.add-course-page__add-btn { font-size: 26rpx; color: #4f46e5; font-weight: 400; }
+.add-course-page__section-title { font-size: 30rpx; font-weight: 700; color: var(--text-primary); margin-bottom: 20rpx; display: flex; justify-content: space-between; align-items: center; }
+.add-course-page__add-btn { font-size: 26rpx; color: var(--accent); font-weight: 400; }
 .add-course-page__item { margin-bottom: 20rpx; }
-.add-course-page__label { font-size: 26rpx; color: #666; display: block; margin-bottom: 8rpx; }
-.add-course-page__req { color: #ff4d4f; }
-.add-course-page__input { width: 100%; height: 72rpx; background: #f5f5f5; border-radius: 12rpx; padding: 0 24rpx; font-size: 28rpx; box-sizing: border-box; }
+.add-course-page__label { font-size: 26rpx; color: var(--text-secondary); display: block; margin-bottom: 8rpx; }
+.add-course-page__req { color: var(--danger); }
+.add-course-page__input { width: 100%; height: 72rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 0 24rpx; font-size: 28rpx; box-sizing: border-box; }
 .add-course-page__colors { display: flex; flex-wrap: wrap; gap: 16rpx; }
 .add-course-page__color { width: 64rpx; height: 64rpx; border-radius: 50%; border: 4rpx solid transparent; }
-.add-course-page__color.selected { border-color: #333; transform: scale(1.1); }
-.add-course-page__empty-schedule { text-align: center; padding: 40rpx; color: #999; font-size: 26rpx; }
-.add-course-page__schedule { background: #f9f9f9; border-radius: 12rpx; padding: 20rpx; margin-bottom: 16rpx; }
+.add-course-page__color.selected { border-color: var(--text-primary); transform: scale(1.1); }
+.add-course-page__empty-schedule { text-align: center; padding: 40rpx; color: var(--text-tertiary); font-size: 26rpx; }
+.add-course-page__schedule { background: var(--bg-primary); border-radius: 12rpx; padding: 20rpx; margin-bottom: 16rpx; }
 .add-course-page__schedule-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16rpx; }
 .add-course-page__schedule-title { font-size: 28rpx; font-weight: 600; }
-.add-course-page__schedule-del { font-size: 24rpx; color: #ff4d4f; }
+.add-course-page__schedule-del { font-size: 24rpx; color: var(--danger); }
 .add-course-page__schedule-row { display: flex; gap: 24rpx; margin-bottom: 12rpx; }
 .add-course-page__schedule-col { flex: 1; }
 .add-course-page__picker { height: 64rpx; line-height: 64rpx; background: #fff; border-radius: 8rpx; padding: 0 16rpx; font-size: 26rpx; }
 .add-course-page__periods { display: flex; align-items: center; gap: 12rpx; }
-.add-course-page__period-sep { font-size: 24rpx; color: #999; }
+.add-course-page__period-sep { font-size: 24rpx; color: var(--text-tertiary); }
 .add-course-page__input-mini { width: 80rpx; height: 64rpx; background: #fff; border-radius: 8rpx; text-align: center; font-size: 26rpx; }
-.add-course-page__submit { width: 100%; height: 88rpx; background: #4f46e5; color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; margin-top: 16rpx; }
+.add-course-page__submit { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; margin-top: 16rpx; }
 </style>

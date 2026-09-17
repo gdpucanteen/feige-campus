@@ -75,7 +75,18 @@ const page = ref(1)
 const hasMore = ref(true)
 const banFollow = ref(false)
 
+// V57: 从本人资料恢复"禁止被关注"开关状态（此前固定 false，开关纯摆设）
+const loadBanFollowState = async () => {
+  try {
+    const res = await userApi.getMyProfile() as unknown as { banFollow?: number }
+    banFollow.value = res.banFollow === 1
+  } catch {
+    // 拉取失败保持默认关闭，不阻塞粉丝列表
+  }
+}
+
 useLoad(() => {
+  void loadBanFollowState()
   loadData()
 })
 

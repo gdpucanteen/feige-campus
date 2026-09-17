@@ -291,17 +291,18 @@ describe('CustomNavBar 组件', () => {
     expect(wrapper.find('.custom-navbar--transparent').exists()).toBe(true)
   })
 
-  it('系统暗色模式应应用 dark 样式', async () => {
-    // 需要在导入和挂载之前设置 mock 返回值
+  it('暗色样式经由全局 token 生效，组件不再维护独立 dark 分支', async () => {
+    // UI 升级 2026-09: 暗色改为 :root/.theme-dark CSS 变量通道自动适配
+    // （同时修复了旧实现不响应手动暗色切换的问题），组件移除 isDark/--dark 分支
     mockTaro.getSystemInfoSync.mockReturnValue({ statusBarHeight: 44, theme: 'dark' })
     const CustomNavBar = (await import('./CustomNavBar.vue')).default
     const wrapper = mount(CustomNavBar, {
       props: { title: '暗色' },
       global: { stubs: stubComponents },
     })
-    // 等待 onMounted 回调执行
-    await wrapper.vm.$nextTick()
-    expect(wrapper.find('.custom-navbar--dark').exists()).toBe(true)
+    const classes = wrapper.find('.custom-navbar').classes()
+    expect(classes).not.toContain('custom-navbar--dark')
+    expect(classes).toContain('custom-navbar')
     // 恢复默认
     mockTaro.getSystemInfoSync.mockReturnValue({ statusBarHeight: 44, theme: 'light' })
   })

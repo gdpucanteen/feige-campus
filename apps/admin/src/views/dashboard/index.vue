@@ -160,8 +160,19 @@ import { GridComponent, TooltipComponent, LegendComponent } from 'echarts/compon
 import { adminApi } from '@/api'
 import type { TableRecord } from '@/api'
 import { useI18n } from 'vue-i18n'
+import { useAppStore } from '@/stores'
+import {
+  appleTooltip,
+  appleLegend,
+  appleCategoryAxis,
+  appleValueAxis,
+  appleLine,
+  chartPalette,
+  chartPaletteDark,
+} from '@/utils/chart-theme'
 
 const { t } = useI18n()
+const appStore = useAppStore()
 use([CanvasRenderer, LineChart, PieChart, GridComponent, TooltipComponent, LegendComponent])
 
 const dateRange = ref<[string, string] | null>(null)
@@ -185,128 +196,57 @@ const stats = computed(() => [
   { title: t('人审队列积压'), value: statsData.value.manualReviewQueueDepth ?? 0, suffix: t('条'), color: '#8b5cf6', icon: Timer },
 ])
 
-const trendOption = computed(() => ({
-  tooltip: {
-    trigger: 'axis',
-    backgroundColor: 'rgba(255, 255, 255, 0.92)',
-    borderColor: 'rgba(0, 0, 0, 0.06)',
-    borderWidth: 1,
-    padding: [12, 16],
-    textStyle: { color: '#1d2939', fontSize: 13 },
-    extraCssText: 'border-radius: 10px; box-shadow: 0 8px 24px -4px rgba(16,24,40,0.12); backdrop-filter: blur(12px);',
-  },
-  legend: {
-    data: [t('admin.dashboard.postsCount'), t('admin.dashboard.commentsCount'), t('admin.dashboard.newUsers')],
-    textStyle: { color: '#98a2b3', fontSize: 13 },
-    icon: 'roundRect',
-    itemWidth: 12,
-    itemHeight: 4,
-    itemGap: 24,
-  },
-  grid: { left: '3%', right: '4%', bottom: '3%', top: '12%', containLabel: true },
-  xAxis: {
-    type: 'category',
-    boundaryGap: false,
-    data: trendData.value.dates.length ? trendData.value.dates : [t('admin.dashboard.mon'),t('admin.dashboard.tue'),t('admin.dashboard.wed'),t('admin.dashboard.thu'),t('admin.dashboard.fri'),t('admin.dashboard.sat'),t('admin.dashboard.sun')],
-    axisLine: { lineStyle: { color: 'rgba(16,24,40,0.06)' } },
-    axisLabel: { color: '#98a2b3', fontSize: 12 },
-    axisTick: { show: false },
-  },
-  yAxis: {
-    type: 'value',
-    splitLine: { lineStyle: { color: 'rgba(16,24,40,0.04)', type: 'dashed' } },
-    axisLabel: { color: '#98a2b3', fontSize: 12 },
-    axisLine: { show: false },
-    axisTick: { show: false },
-  },
-  series: [
-    {
-      name: t('admin.dashboard.postsCount'), type: 'line', smooth: 0.4,
-      data: trendData.value.posts.length ? trendData.value.posts : [0,0,0,0,0,0,0],
-      lineStyle: { width: 2.5, color: '#4f46e5' },
-      areaStyle: {
-        color: {
-          type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
-          colorStops: [
-            { offset: 0, color: 'rgba(79, 70, 229, 0.20)' },
-            { offset: 1, color: 'rgba(79, 70, 229, 0.01)' },
-          ],
-        },
-      },
-      itemStyle: { color: '#4f46e5' },
-      showSymbol: false,
-    },
-    {
-      name: t('admin.dashboard.commentsCount'), type: 'line', smooth: 0.4,
-      data: trendData.value.comments.length ? trendData.value.comments : [0,0,0,0,0,0,0],
-      lineStyle: { width: 2.5, color: '#06b6d4' },
-      areaStyle: {
-        color: {
-          type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
-          colorStops: [
-            { offset: 0, color: 'rgba(6, 182, 212, 0.15)' },
-            { offset: 1, color: 'rgba(6, 182, 212, 0.01)' },
-          ],
-        },
-      },
-      itemStyle: { color: '#06b6d4' },
-      showSymbol: false,
-    },
-    {
-      name: t('admin.dashboard.newUsers'), type: 'line', smooth: 0.4,
-      data: trendData.value.newUsers.length ? trendData.value.newUsers : [0,0,0,0,0,0,0],
-      lineStyle: { width: 2.5, color: '#10b981' },
-      areaStyle: {
-        color: {
-          type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
-          colorStops: [
-            { offset: 0, color: 'rgba(16, 185, 129, 0.15)' },
-            { offset: 1, color: 'rgba(16, 185, 129, 0.01)' },
-          ],
-        },
-      },
-      itemStyle: { color: '#10b981' },
-      showSymbol: false,
-    },
-  ],
-}))
+const trendOption = computed(() => {
+  const dark = appStore.isDark
+  const palette = dark ? chartPaletteDark : chartPalette
+  return {
+    tooltip: { ...appleTooltip(dark), trigger: 'axis' },
+    legend: { ...appleLegend(dark), data: [t('admin.dashboard.postsCount'), t('admin.dashboard.commentsCount'), t('admin.dashboard.newUsers')] },
+    grid: { left: '3%', right: '4%', bottom: '3%', top: '12%', containLabel: true },
+    xAxis: appleCategoryAxis(
+      trendData.value.dates.length ? trendData.value.dates : [t('admin.dashboard.mon'),t('admin.dashboard.tue'),t('admin.dashboard.wed'),t('admin.dashboard.thu'),t('admin.dashboard.fri'),t('admin.dashboard.sat'),t('admin.dashboard.sun')],
+      dark,
+    ),
+    yAxis: appleValueAxis(dark),
+    series: [
+      appleLine(t('admin.dashboard.postsCount'), trendData.value.posts.length ? trendData.value.posts : [0,0,0,0,0,0,0], palette.primary, chartPalette.primaryRgb),
+      appleLine(t('admin.dashboard.commentsCount'), trendData.value.comments.length ? trendData.value.comments : [0,0,0,0,0,0,0], palette.cyan, chartPalette.cyanRgb),
+      appleLine(t('admin.dashboard.newUsers'), trendData.value.newUsers.length ? trendData.value.newUsers : [0,0,0,0,0,0,0], palette.green, chartPalette.greenRgb),
+    ],
+  }
+})
 
 const pieColors = ['#4f46e5', '#06b6d4', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6', '#f97316', '#6366f1']
 
-const pieOption = computed(() => ({
-  tooltip: {
-    trigger: 'item',
-    backgroundColor: 'rgba(255, 255, 255, 0.92)',
-    borderColor: 'rgba(0, 0, 0, 0.06)',
-    borderWidth: 1,
-    padding: [12, 16],
-    textStyle: { color: '#1d2939', fontSize: 13 },
-    extraCssText: 'border-radius: 10px; box-shadow: 0 8px 24px -4px rgba(16,24,40,0.12); backdrop-filter: blur(12px);',
-  },
-  legend: {
-    bottom: '5%',
-    left: 'center',
-    textStyle: { color: '#98a2b3', fontSize: 12 },
-    icon: 'circle',
-    itemWidth: 8,
-    itemHeight: 8,
-    itemGap: 16,
-  },
-  series: [{
-    type: 'pie', radius: ['42%', '72%'], avoidLabelOverlap: false,
-    itemStyle: { borderRadius: 12, borderColor: '#fff', borderWidth: 3 },
-    label: { show: false, position: 'center' },
-    emphasis: {
-      label: { show: true, fontSize: 17, fontWeight: 'bold', color: '#1d2939' },
-      itemStyle: { shadowBlur: 12, shadowColor: 'rgba(0,0,0,0.10)' },
+const pieOption = computed(() => {
+  const dark = appStore.isDark
+  return {
+    tooltip: { ...appleTooltip(dark), trigger: 'item' },
+    legend: {
+      bottom: '5%',
+      left: 'center',
+      textStyle: { color: dark ? '#8b95a5' : '#98a2b3', fontSize: 12 },
+      icon: 'circle',
+      itemWidth: 8,
+      itemHeight: 8,
+      itemGap: 16,
     },
-    data: plateDist.value.length > 0
-      ? plateDist.value.map((item, i) => ({ value: item.count, name: item.plateName, itemStyle: { color: pieColors[i % pieColors.length] } }))
-      : [{ value: 0, name: t('admin.dashboard.noData') }],
-    animationType: 'scale',
-    animationEasing: 'cubicBezier(0.34, 1.56, 0.64, 1)',
-  }],
-}))
+    series: [{
+      type: 'pie', radius: ['42%', '72%'], avoidLabelOverlap: false,
+      itemStyle: { borderRadius: 12, borderColor: dark ? '#141423' : '#ffffff', borderWidth: 3 },
+      label: { show: false, position: 'center' },
+      emphasis: {
+        label: { show: true, fontSize: 17, fontWeight: 'bold', color: dark ? '#f0f1f3' : '#1d2939' },
+        itemStyle: { shadowBlur: 12, shadowColor: 'rgba(0,0,0,0.10)' },
+      },
+      data: plateDist.value.length > 0
+        ? plateDist.value.map((item, i) => ({ value: item.count, name: item.plateName, itemStyle: { color: pieColors[i % pieColors.length] } }))
+        : [{ value: 0, name: t('admin.dashboard.noData') }],
+      animationType: 'scale',
+      animationEasing: 'cubicBezier(0.34, 1.56, 0.64, 1)',
+    }],
+  }
+})
 
 // BUG-11修复: 对齐后端 ContentState 枚举 — 0正常/1折叠/2待审核(PENDING_REVIEW)/3已下架(TAKEN_DOWN)
 // 原映射把 2(待审核)显示为红色"下架"、3(已下架)显示为灰色"待审核"，完全颠倒
@@ -371,7 +311,14 @@ const loadDashboard = async () => {
     failedCount++
   }
   if (trendRes.status === 'fulfilled') {
-    trendData.value = trendRes.value
+    // 容错: 后端返回缺字段时以空数组兜底，防止 computed 读 length 抛错白屏
+    const trend = trendRes.value as Partial<typeof trendData.value>
+    trendData.value = {
+      dates: trend.dates ?? [],
+      posts: trend.posts ?? [],
+      comments: trend.comments ?? [],
+      newUsers: trend.newUsers ?? [],
+    }
   } else {
     failedCount++
   }

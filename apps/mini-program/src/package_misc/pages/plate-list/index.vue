@@ -160,22 +160,22 @@ const goPlateDetail = (plateId: string | number | undefined) => {
 
 <style lang="scss">
 .plate-list-page {
-  min-height: 100vh; background: #f5f5f5;
+  min-height: 100vh; background: var(--bg-primary);
   &__search { display: flex; align-items: center; padding: 16rpx 24rpx; background: #fff; gap: 16rpx; }
-  &__search-input { flex: 1; height: 64rpx; background: #f5f5f5; border-radius: 32rpx; padding: 0 24rpx; font-size: 28rpx; }
-  &__search-btn { color: #4f46e5; font-size: 28rpx; padding: 8rpx 16rpx; }
-  &__cate { display: flex; white-space: nowrap; background: #fff; padding: 0 16rpx 16rpx; border-bottom: 1rpx solid #f0f0f0; }
-  &__cate-item { display: inline-block; padding: 12rpx 24rpx; margin-right: 8rpx; border-radius: 24rpx; font-size: 26rpx; color: #666; background: #f5f5f5; }
-  &__cate-item--active { color: #fff; background: #4f46e5; font-weight: 600; }
+  &__search-input { flex: 1; height: 64rpx; background: var(--bg-primary); border-radius: 32rpx; padding: 0 24rpx; font-size: 28rpx; }
+  &__search-btn { color: var(--accent); font-size: 28rpx; padding: 8rpx 16rpx; }
+  &__cate { display: flex; white-space: nowrap; background: #fff; padding: 0 16rpx 16rpx; border-bottom: 1rpx solid var(--border-light); }
+  &__cate-item { display: inline-block; padding: 12rpx 24rpx; margin-right: 8rpx; border-radius: 24rpx; font-size: 26rpx; color: var(--text-secondary); background: var(--bg-primary); }
+  &__cate-item--active { color: #fff; background: var(--accent); font-weight: 600; }
   &__list { height: calc(100vh - 280rpx); padding: 16rpx; }
   &__card { display: flex; align-items: center; background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
-  &__card-img { width: 100rpx; height: 100rpx; border-radius: 16rpx; flex-shrink: 0; background: #f0f0f0; }
+  &__card-img { width: 100rpx; height: 100rpx; border-radius: 16rpx; flex-shrink: 0; background: var(--border-light); }
   &__card-info { flex: 1; margin-left: 24rpx; display: flex; flex-direction: column; gap: 8rpx; }
-  &__card-name { font-size: 30rpx; font-weight: 600; color: #333; }
-  &__card-desc { font-size: 24rpx; color: #999; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
+  &__card-name { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
+  &__card-desc { font-size: 24rpx; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
   &__card-meta { display: flex; gap: 24rpx; font-size: 22rpx; color: #bbb; }
-  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: #999; font-size: 28rpx; }
-  &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
-  &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: #ccc; }
+  &__loading, &__empty { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 120rpx 0; color: var(--text-tertiary); font-size: 28rpx; }
+  &__empty-text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
+  &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: var(--text-disabled); }
 }
 </style>

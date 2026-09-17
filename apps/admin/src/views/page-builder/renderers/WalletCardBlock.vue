@@ -28,7 +28,7 @@ const { t } = useI18n()
 const props = defineProps<{ data: TableRecord; preview?: boolean }>()
 
 const cardStyle = computed(() => ({
-  background: `linear-gradient(135deg, ${props.data.accentColor || '#4f46e5'}, ${props.data.accentColor || '#6366f1'}99)`,
+  background: `linear-gradient(135deg, ${props.data.accentColor || 'var(--accent, var(--feige-primary))'}, ${props.data.accentColor || 'var(--accent-light, var(--feige-primary-light))'}99)`,
   borderRadius: toNumber(props.data.borderRadius, 12) + 'px',
   padding: '20px',
   color: '#fff',

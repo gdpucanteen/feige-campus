@@ -35,7 +35,7 @@
               <image
                 v-if="item.contentUrls && item.contentUrls.length > 0"
                 class="hot-posts-page__item-img"
-                :src="item.contentUrls[0]"
+                :src="ossImage(item.contentUrls[0], 300)"
                 mode="aspectFill"
               />
             </view>
@@ -58,6 +58,7 @@
 </template>
 
 <script setup lang="ts">
+import { ossImage } from '@/utils/ossImage'
 import { ref } from 'vue'
 import Taro, { useLoad, useShareAppMessage, useShareTimeline } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
@@ -176,29 +177,29 @@ useShareTimeline(() => ({
 
 <style lang="scss">
 .hot-posts-page {
-  min-height: 100vh; background: #f5f5f5; display: flex; flex-direction: column;
+  min-height: 100vh; background: var(--bg-primary); display: flex; flex-direction: column;
 
-  &__tabs { display: flex; background: #fff; padding: 0 16rpx; border-bottom: 1rpx solid #f0f0f0; }
-  &__tab { flex: 1; text-align: center; padding: 24rpx 0; font-size: 28rpx; color: #666; position: relative; }
-  &__tab.active { color: #4f46e5; font-weight: 600; }
-  &__tab.active::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 48rpx; height: 6rpx; background: #4f46e5; border-radius: 3rpx; }
+  &__tabs { display: flex; background: #fff; padding: 0 16rpx; border-bottom: 1rpx solid var(--border-light); }
+  &__tab { flex: 1; text-align: center; padding: 24rpx 0; font-size: 28rpx; color: var(--text-secondary); position: relative; }
+  &__tab.active { color: var(--accent); font-weight: 600; }
+  &__tab.active::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 48rpx; height: 6rpx; background: var(--accent); border-radius: 3rpx; }
 
   &__list { flex: 1; }
   &__list-inner { padding: 16rpx; }
-  &__loading, &__empty { text-align: center; padding: 80rpx; color: #999; font-size: 28rpx; }
-  &__more, &__end { text-align: center; padding: 24rpx; color: #ccc; font-size: 24rpx; }
+  &__loading, &__empty { text-align: center; padding: 80rpx; color: var(--text-tertiary); font-size: 28rpx; }
+  &__more, &__end { text-align: center; padding: 24rpx; color: var(--text-disabled); font-size: 24rpx; }
 
   &__item { display: flex; background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 12rpx; }
-  &__rank { width: 60rpx; font-size: 36rpx; font-weight: 700; color: #999; flex-shrink: 0; }
-  &__rank.top { color: #ff4d4f; }
+  &__rank { width: 60rpx; font-size: 36rpx; font-weight: 700; color: var(--text-tertiary); flex-shrink: 0; }
+  &__rank.top { color: var(--danger); }
   &__item-body { flex: 1; min-width: 0; }
   &__item-header { display: flex; justify-content: space-between; }
   &__item-text { flex: 1; min-width: 0; }
-  &__item-title { font-size: 30rpx; font-weight: 600; color: #333; display: block; margin-bottom: 8rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  &__item-content { font-size: 26rpx; color: #666; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  &__item-title { font-size: 30rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 8rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  &__item-content { font-size: 26rpx; color: var(--text-secondary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   &__item-img { width: 180rpx; height: 120rpx; border-radius: 12rpx; margin-left: 16rpx; flex-shrink: 0; }
   &__item-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 16rpx; }
-  &__item-tag { background: #f3fbf0; color: #68c778; font-size: 22rpx; padding: 6rpx 16rpx; border-radius: 6rpx; }
+  &__item-tag { background: rgba(16, 185, 129, 0.10); color: #68c778; font-size: 22rpx; padding: 6rpx 16rpx; border-radius: 6rpx; }
   &__item-stats { display: flex; gap: 16rpx; }
   &__item-hot { color: #ff9d93; font-weight: 600; font-size: 24rpx; }
   &__item-comment, &__item-like { color: #bababa; font-size: 24rpx; }

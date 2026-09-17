@@ -80,27 +80,27 @@ const copyQQ = () => {
 
 <style lang="scss">
 .about-page {
-  min-height: 100vh; background: #f5f5f5; padding-bottom: env(safe-area-inset-bottom);
-  &__hero { display: flex; flex-direction: column; align-items: center; padding: 60rpx 24rpx; background: linear-gradient(135deg, #4f46e5, #7c3aed); }
+  min-height: 100vh; background: var(--bg-primary); padding-bottom: env(safe-area-inset-bottom);
+  &__hero { display: flex; flex-direction: column; align-items: center; padding: 60rpx 24rpx; background: linear-gradient(135deg, var(--accent), var(--secondary)); }
   &__logo { width: 140rpx; height: 140rpx; border-radius: 28rpx; background: rgba(255,255,255,0.2); display: flex; align-items: center; justify-content: center; }
   &__name { font-size: 40rpx; font-weight: 700; color: #fff; margin-top: 20rpx; }
   &__version { font-size: 24rpx; color: rgba(255,255,255,0.6); margin-top: 4rpx; }
   &__slogan { font-size: 26rpx; color: rgba(255,255,255,0.8); margin-top: 12rpx; }
   &__section { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
-  &__section-title { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
+  &__section-title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
   &__feature { display: flex; align-items: flex-start; padding: 16rpx 0; border-bottom: 1rpx solid #f5f5f5; }
   &__feature-icon { font-size: 40rpx; flex-shrink: 0; }
   &__feature-info { margin-left: 20rpx; flex: 1; }
-  &__feature-name { font-size: 28rpx; font-weight: 600; color: #333; display: block; }
-  &__feature-desc { font-size: 24rpx; color: #999; margin-top: 4rpx; display: block; }
+  &__feature-name { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; }
+  &__feature-desc { font-size: 24rpx; color: var(--text-tertiary); margin-top: 4rpx; display: block; }
   &__tags { display: flex; flex-wrap: wrap; gap: 12rpx; }
-  &__tag { padding: 8rpx 20rpx; background: #eef2ff; color: #4f46e5; border-radius: 20rpx; font-size: 24rpx; }
+  &__tag { padding: 8rpx 20rpx; background: rgba(79, 70, 229, 0.08); color: var(--accent); border-radius: 20rpx; font-size: 24rpx; }
   &__contact { display: flex; justify-content: space-between; align-items: center; padding: 16rpx 0; border-bottom: 1rpx solid #f5f5f5; }
-  &__contact-label { font-size: 26rpx; color: #666; }
-  &__contact-value { font-size: 26rpx; color: #4f46e5; }
-  &__disclaimer { font-size: 24rpx; color: #999; line-height: 1.6; }
+  &__contact-label { font-size: 26rpx; color: var(--text-secondary); }
+  &__contact-value { font-size: 26rpx; color: var(--accent); }
+  &__disclaimer { font-size: 24rpx; color: var(--text-tertiary); line-height: 1.6; }
   &__footer { display: flex; flex-direction: column; align-items: center; padding: 32rpx; }
-  &__copyright { font-size: 24rpx; color: #ccc; }
+  &__copyright { font-size: 24rpx; color: var(--text-disabled); }
   &__icp { font-size: 22rpx; color: #ddd; margin-top: 4rpx; }
 }
 </style>

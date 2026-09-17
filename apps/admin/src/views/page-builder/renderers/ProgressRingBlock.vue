@@ -4,8 +4,8 @@
       <svg :width="toNumber(data.size, 120)" :height="toNumber(data.size, 120)" style="transform:rotate(-90deg)">
         <defs>
           <linearGradient :id="'ring-grad-' + toNumber(data.size, 120)" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" :stop-color="data.ringColor||'#4f46e5'" />
-            <stop offset="100%" :stop-color="data.ringColorTo||'#6366f1'" />
+            <stop offset="0%" :stop-color="data.ringColor||'var(--accent, var(--feige-primary))'" />
+            <stop offset="100%" :stop-color="data.ringColorTo||'var(--accent-light, var(--feige-primary-light))'" />
           </linearGradient>
         </defs>
         <circle

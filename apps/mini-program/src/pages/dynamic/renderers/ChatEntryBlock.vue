@@ -49,11 +49,11 @@ onMounted(async () => {
 <style scoped>
 .chat-entry { display: flex; align-items: center; gap: 16rpx; }
 .chat-entry__left { flex: 1; display: flex; align-items: center; gap: 16rpx; }
-.chat-entry__avatar { width: 72rpx; height: 72rpx; border-radius: 50%; background: #eef2ff; display: flex; align-items: center; justify-content: center; font-size: 36rpx; }
+.chat-entry__avatar { width: 72rpx; height: 72rpx; border-radius: 50%; background: rgba(79, 70, 229, 0.08); display: flex; align-items: center; justify-content: center; font-size: 36rpx; }
 .chat-entry__info { flex: 1; }
-.chat-entry__title { font-size: 28rpx; font-weight: 600; color: #333; display: block; }
-.chat-entry__preview { font-size: 24rpx; color: #999; display: block; margin-top: 4rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-entry__badge { background: #ff4d4f; border-radius: 50%; min-width: 36rpx; height: 36rpx; display: flex; align-items: center; justify-content: center; padding: 0 8rpx; }
+.chat-entry__title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; }
+.chat-entry__preview { font-size: 24rpx; color: var(--text-tertiary); display: block; margin-top: 4rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-entry__badge { background: var(--danger); border-radius: 50%; min-width: 36rpx; height: 36rpx; display: flex; align-items: center; justify-content: center; padding: 0 8rpx; }
 .chat-entry__badge-num { font-size: 20rpx; color: #fff; }
-.chat-entry__arrow { font-size: 36rpx; color: #ccc; }
+.chat-entry__arrow { font-size: 36rpx; color: var(--text-disabled); }
 </style>

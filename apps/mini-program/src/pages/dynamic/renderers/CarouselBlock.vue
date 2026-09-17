@@ -1,12 +1,13 @@
 <template>
   <swiper :style="{ height: (toNumber(p.height, 300)) * 2 + 'rpx', borderRadius: (toNumber(p.borderRadius, 12)) * 2 + 'rpx' }" :autoplay="p.autoplay" :interval="(toNumber(p.interval, 3000))" :circular="true" indicator-dots indicator-color="rgba(255,255,255,0.4)" indicator-active-color="#fff">
     <swiper-item v-for="(item, i) in carouselItems" :key="i">
-      <image :src="item.src" mode="aspectFill" style="width:100%;height:100%" @tap="navigateTo(item.url || '')" />
+      <image :src="ossImage(item.src, 750)" mode="aspectFill" style="width:100%;height:100%" @tap="navigateTo(item.url || '')" />
     </swiper-item>
   </swiper>
 </template>
 
 <script setup lang="ts">
+import { ossImage } from '@/utils/ossImage'
 import { parseList, navigateTo , toNumber } from './composables'
 import { computed } from 'vue'
 

@@ -173,30 +173,30 @@ const handleSubmit = async () => {
 
 <style lang="scss">
 .multi-adv-page {
-  min-height: 100vh; background: #f5f5f5;
+  min-height: 100vh; background: var(--bg-primary);
 
-  &__loading { text-align: center; padding: 120rpx; color: #999; font-size: 28rpx; }
+  &__loading { text-align: center; padding: 120rpx; color: var(--text-tertiary); font-size: 28rpx; }
 
   &__content { padding: 16rpx; }
   &__section { background: #fff; border-radius: 16rpx; padding: 24rpx; margin-bottom: 16rpx; }
-  &__section-title { font-size: 32rpx; font-weight: 700; margin-bottom: 20rpx; color: #333; }
+  &__section-title { font-size: 32rpx; font-weight: 700; margin-bottom: 20rpx; color: var(--text-primary); }
 
   &__business-list { display: flex; flex-wrap: wrap; }
   &__business { width: 50%; padding: 16rpx; box-sizing: border-box; }
-  &__business.selected { .multi-adv-page__business-name { color: #4f46e5; } }
+  &__business.selected { .multi-adv-page__business-name { color: var(--accent); } }
   &__business-header { display: flex; align-items: center; }
   &__business-icon { font-size: 36rpx; margin-right: 12rpx; }
-  &__business-name { font-size: 30rpx; font-weight: 700; color: #333; }
-  &__business-children { display: flex; flex-wrap: wrap; font-size: 24rpx; color: #999; margin-top: 8rpx; }
+  &__business-name { font-size: 30rpx; font-weight: 700; color: var(--text-primary); }
+  &__business-children { display: flex; flex-wrap: wrap; font-size: 24rpx; color: var(--text-tertiary); margin-top: 8rpx; }
   &__business-child { margin-right: 8rpx; }
 
-  &__form-warn { font-size: 22rpx; color: #ff4d4f; margin-bottom: 20rpx; line-height: 1.5; }
+  &__form-warn { font-size: 22rpx; color: var(--danger); margin-bottom: 20rpx; line-height: 1.5; }
   &__form-item { display: flex; align-items: center; padding: 16rpx 0; border-bottom: 1rpx solid #f5f5f5; }
-  &__form-required { color: #ff4d4f; margin-right: 4rpx; }
-  &__form-label { width: 160rpx; font-size: 28rpx; font-weight: 600; color: #333; flex-shrink: 0; }
+  &__form-required { color: var(--danger); margin-right: 4rpx; }
+  &__form-label { width: 160rpx; font-size: 28rpx; font-weight: 600; color: var(--text-primary); flex-shrink: 0; }
   &__form-input { flex: 1; font-size: 28rpx; }
-  &__form-picker { flex: 1; font-size: 28rpx; color: #666; }
+  &__form-picker { flex: 1; font-size: 28rpx; color: var(--text-secondary); }
 
-  &__submit { width: 100%; height: 88rpx; background: #4f46e5; color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; margin-top: 16rpx; }
+  &__submit { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; margin-top: 16rpx; }
 }
 </style>

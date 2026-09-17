@@ -141,23 +141,23 @@ const handleSubmit = async () => {
 </script>
 
 <style lang="scss">
-.vote-page { min-height: 100vh; background: #f5f5f5; }
+.vote-page { min-height: 100vh; background: var(--bg-primary); }
 
 .vote-config {
   &__scroll { max-height: calc(100vh - 132rpx); }
   &__section { background: #fff; margin: 16rpx; border-radius: 16rpx; padding: 24rpx; }
   &__title-input { width: 100%; height: 72rpx; font-size: 32rpx; font-weight: 600; }
   &__option { display: flex; align-items: center; margin-bottom: 16rpx; }
-  &__option-input { flex: 1; height: 72rpx; background: #f5f5f5; border-radius: 12rpx; padding: 0 24rpx; font-size: 28rpx; }
-  &__option-del { margin-left: 16rpx; color: #ff4d4f; font-size: 32rpx; }
-  &__add { display: flex; align-items: center; justify-content: center; border: 2rpx dashed #d9d9d9; border-radius: 12rpx; padding: 20rpx; color: #4f46e5; }
+  &__option-input { flex: 1; height: 72rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 0 24rpx; font-size: 28rpx; }
+  &__option-del { margin-left: 16rpx; color: var(--danger); font-size: 32rpx; }
+  &__add { display: flex; align-items: center; justify-content: center; border: 2rpx dashed var(--border-color); border-radius: 12rpx; padding: 20rpx; color: var(--accent); }
   &__add-icon { font-size: 36rpx; margin-right: 8rpx; }
-  &__label { font-size: 28rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
-  &__expire-hint { font-size: 24rpx; color: #999; margin-top: 12rpx; display: block; }
+  &__label { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
+  &__expire-hint { font-size: 24rpx; color: var(--text-tertiary); margin-top: 12rpx; display: block; }
   &__choices { display: flex; flex-wrap: wrap; gap: 16rpx; }
-  &__choice { padding: 16rpx 32rpx; background: #f5f5f5; border-radius: 12rpx; font-size: 26rpx; color: #666; }
-  &__choice.active { background: #4f46e5; color: #fff; }
-  &__next { width: calc(100% - 32rpx); margin: 32rpx 16rpx; height: 88rpx; background: #4f46e5; color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; }
+  &__choice { padding: 16rpx 32rpx; background: var(--bg-primary); border-radius: 12rpx; font-size: 26rpx; color: var(--text-secondary); }
+  &__choice.active { background: var(--accent); color: #fff; }
+  &__next { width: calc(100% - 32rpx); margin: 32rpx 16rpx; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; }
   &__next.disabled { background: #ccc; }
 }
 
@@ -165,9 +165,9 @@ const handleSubmit = async () => {
   padding: 24rpx;
   &__title { font-size: 36rpx; font-weight: 700; margin-bottom: 16rpx; }
   &__text { width: 100%; min-height: 200rpx; background: #fff; border-radius: 16rpx; padding: 24rpx; font-size: 28rpx; margin-bottom: 16rpx; }
-  &__preview { background: #f5f5f5; border-radius: 16rpx; padding: 24rpx; margin-bottom: 32rpx; }
-  &__preview-type { font-size: 24rpx; color: #999; margin-bottom: 16rpx; }
-  &__preview-option { background: #fff; border: 2rpx solid #e0e0e0; border-radius: 12rpx; text-align: center; padding: 20rpx; margin-bottom: 16rpx; font-size: 28rpx; }
-  &__submit { width: 100%; height: 88rpx; background: #4f46e5; color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; }
+  &__preview { background: var(--bg-primary); border-radius: 16rpx; padding: 24rpx; margin-bottom: 32rpx; }
+  &__preview-type { font-size: 24rpx; color: var(--text-tertiary); margin-bottom: 16rpx; }
+  &__preview-option { background: #fff; border: 2rpx solid var(--border-color); border-radius: 12rpx; text-align: center; padding: 20rpx; margin-bottom: 16rpx; font-size: 28rpx; }
+  &__submit { width: 100%; height: 88rpx; background: var(--accent); color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; }
 }
 </style>

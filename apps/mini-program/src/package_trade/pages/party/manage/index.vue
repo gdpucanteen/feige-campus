@@ -145,24 +145,24 @@ const formatTime = (t: string) => {
 </script>
 
 <style lang="scss">
-.manage-page { min-height: 100vh; background: #f5f5f5; }
+.manage-page { min-height: 100vh; background: var(--bg-primary); }
 .search-bar {
   display: flex; align-items: center; padding: 16rpx 24rpx; background: #fff;
-  border-bottom: 1rpx solid #f0f0f0;
+  border-bottom: 1rpx solid var(--border-light);
 }
 .search-input {
-  flex: 1; height: 64rpx; background: #f5f5f5; border-radius: 32rpx;
+  flex: 1; height: 64rpx; background: var(--bg-primary); border-radius: 32rpx;
   padding: 0 24rpx; font-size: 28rpx;
 }
-.search-btn { margin-left: 16rpx; color: #4f46e5; font-size: 28rpx; padding: 8rpx 16rpx; }
+.search-btn { margin-left: 16rpx; color: var(--accent); font-size: 28rpx; padding: 8rpx 16rpx; }
 
 .action-bar {
   display: flex; align-items: center; justify-content: flex-end; gap: 24rpx;
   padding: 16rpx 24rpx;
 }
-.action-text { font-size: 24rpx; color: #666; }
+.action-text { font-size: 24rpx; color: var(--text-secondary); }
 .delete-btn {
-  background: #fff3e0; color: #ff6b35; font-size: 24rpx;
+  background: rgba(245, 158, 11, 0.10); color: var(--price); font-size: 24rpx;
   padding: 8rpx 20rpx; border-radius: 8rpx;
 }
 
@@ -171,21 +171,21 @@ const formatTime = (t: string) => {
   display: flex; align-items: center; background: #fff; border-radius: 16rpx;
   padding: 24rpx; margin: 12rpx 16rpx;
 }
-.member-avatar { width: 100rpx; height: 100rpx; border-radius: 50%; background: #f0f0f0; }
+.member-avatar { width: 100rpx; height: 100rpx; border-radius: 50%; background: var(--border-light); }
 .member-info { flex: 1; margin-left: 20rpx; }
-.member-name { font-size: 28rpx; font-weight: 600; color: #333; display: block; }
-.member-time { font-size: 24rpx; color: #999; margin-top: 8rpx; display: block; }
+.member-name { font-size: 28rpx; font-weight: 600; color: var(--text-primary); display: block; }
+.member-time { font-size: 24rpx; color: var(--text-tertiary); margin-top: 8rpx; display: block; }
 .member-actions { display: flex; align-items: center; gap: 12rpx; }
 .confirm-btn {
-  background: #4f46e5; color: #fff; font-size: 24rpx;
+  background: var(--accent); color: #fff; font-size: 24rpx;
   padding: 8rpx 20rpx; border-radius: 8rpx;
 }
-.confirmed-text { font-size: 24rpx; color: #4caf50; padding: 8rpx 20rpx; }
+.confirmed-text { font-size: 24rpx; color: var(--success); padding: 8rpx 20rpx; }
 .kick-btn {
-  background: #fff3e0; color: #ff6b35; font-size: 24rpx;
+  background: rgba(245, 158, 11, 0.10); color: var(--price); font-size: 24rpx;
   padding: 8rpx 20rpx; border-radius: 8rpx;
 }
 
-.empty { text-align: center; padding: 120rpx; color: #ccc; font-size: 28rpx; }
-.loading-text { text-align: center; padding: 32rpx; color: #ccc; font-size: 24rpx; }
+.empty { text-align: center; padding: 120rpx; color: var(--text-disabled); font-size: 28rpx; }
+.loading-text { text-align: center; padding: 32rpx; color: var(--text-disabled); font-size: 24rpx; }
 </style>

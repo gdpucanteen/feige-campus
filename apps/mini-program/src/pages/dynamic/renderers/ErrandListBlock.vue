@@ -66,10 +66,10 @@ onMounted(async () => {
 <style scoped>
 .errand-item { background: #fff; padding: 24rpx; border-bottom: 1rpx solid #f5f5f5; }
 .errand-item__header { display: flex; justify-content: space-between; align-items: center; }
-.errand-item__title { font-size: 28rpx; font-weight: 600; color: #333; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.errand-item__cost { font-size: 28rpx; color: #ff4d4f; font-weight: 600; margin-left: 16rpx; }
+.errand-item__title { font-size: 28rpx; font-weight: 600; color: var(--text-primary); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.errand-item__cost { font-size: 28rpx; color: var(--danger); font-weight: 600; margin-left: 16rpx; }
 .errand-item__meta { display: flex; justify-content: space-between; margin-top: 8rpx; }
-.errand-item__publisher { font-size: 24rpx; color: #999; }
-.errand-item__time { font-size: 24rpx; color: #ccc; }
-.errand-empty { text-align: center; padding: 40rpx; color: #ccc; font-size: 26rpx; }
+.errand-item__publisher { font-size: 24rpx; color: var(--text-tertiary); }
+.errand-item__time { font-size: 24rpx; color: var(--text-disabled); }
+.errand-empty { text-align: center; padding: 40rpx; color: var(--text-disabled); font-size: 26rpx; }
 </style>

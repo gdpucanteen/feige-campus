@@ -5,12 +5,12 @@
       <div
         v-for="day in ['一','二','三','四','五']"
         :key="day"
-        :style="{ background: data.accentColor || '#4f46e5', color:'#fff', padding:'6px 0', textAlign:'center', fontWeight:'600' }"
+        :style="{ background: data.accentColor || 'var(--accent, var(--feige-primary))', color:'#fff', padding:'6px 0', textAlign:'center', fontWeight:'600' }"
       >周{{ day }}</div>
       <div
         v-for="n in 15"
         :key="n"
-        :style="{ background: n === 1 ? '#e0e7ff' : '#f9f9f9', padding:'8px 0', textAlign:'center', color: n === 1 ? (data.accentColor || '#4f46e5') : '#999' }"
+        :style="{ background: n === 1 ? 'var(--accent-soft, rgba(79, 70, 229, 0.10))' : '#f9f9f9', padding:'8px 0', textAlign:'center', color: n === 1 ? (data.accentColor || 'var(--accent, var(--feige-primary))') : '#999' }"
       >{{ n % 3 === 0 ? '📚' : n }}</div>
     </div>
   </div>

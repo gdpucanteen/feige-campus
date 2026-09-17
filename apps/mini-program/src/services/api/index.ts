@@ -64,6 +64,8 @@ export { collectFolderApi } from './collectFolder'
 export type { CollectFolderRow } from './collectFolder'
 export { creatorApi } from './creator'
 export type { CreatorStats } from './creator'
+export { addressApi } from './address'
+export type { UserAddressItem } from './address'
 
 // F1优化: 移除默认导出，避免 bundler 将所有 API 模块打入同一 chunk
 // 所有页面已使用具名导入 (import { xxxApi } from '@/services/api')，无需 default export

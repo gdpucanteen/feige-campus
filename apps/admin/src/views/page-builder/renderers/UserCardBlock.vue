@@ -18,7 +18,7 @@
         >积分: 1000</span>
         <span
           v-if="data.showLevel"
-          style="font-size:12px;color:#4f46e5"
+          style="font-size:12px;color:var(--accent, var(--feige-primary))"
         >Lv.{{ data.level || 1 }}</span>
       </div>
     </div>

@@ -96,12 +96,12 @@ const goDetail = (contentId: string) => {
 </script>
 
 <style lang="scss">
-.cc-page { min-height: 100vh; background: #f5f5f5; padding-bottom: 40rpx; }
+.cc-page { min-height: 100vh; background: var(--bg-primary); padding-bottom: 40rpx; }
 
 .cc-page__hero {
   display: flex;
   margin: 16rpx; padding: 32rpx 16rpx;
-  background: linear-gradient(135deg, #4f46e5, #7c3aed);
+  background: linear-gradient(135deg, var(--accent), var(--secondary));
   border-radius: 20rpx;
 }
 .cc-page__stat { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8rpx; }
@@ -112,11 +112,11 @@ const goDetail = (contentId: string) => {
   display: flex; justify-content: center; gap: 48rpx;
   margin: 0 16rpx 16rpx; padding: 20rpx;
   background: #fff; border-radius: 16rpx;
-  font-size: 26rpx; color: #666;
+  font-size: 26rpx; color: var(--text-secondary);
 }
 
 .cc-page__section { padding: 16rpx; }
-.cc-page__section-title { font-size: 30rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
+.cc-page__section-title { font-size: 30rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
 .cc-page__loading { padding: 8rpx; }
 
 .cc-page__item {
@@ -125,16 +125,16 @@ const goDetail = (contentId: string) => {
 }
 .cc-page__item-rank {
   width: 44rpx; height: 44rpx; border-radius: 8rpx;
-  background: #f3f4ff; color: #4f46e5;
+  background: rgba(79, 70, 229, 0.08); color: var(--accent);
   display: flex; align-items: center; justify-content: center;
   font-size: 24rpx; font-weight: 700; flex-shrink: 0;
 }
 .cc-page__item-body { flex: 1; display: flex; flex-direction: column; gap: 6rpx; }
-.cc-page__item-title { font-size: 28rpx; color: #333; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cc-page__item-meta { font-size: 22rpx; color: #999; }
+.cc-page__item-title { font-size: 28rpx; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-page__item-meta { font-size: 22rpx; color: var(--text-tertiary); }
 
 .cc-page__empty { display: flex; flex-direction: column; align-items: center; padding: 100rpx 0; }
-.cc-page__empty-text { font-size: 26rpx; color: #999; margin-top: 16rpx; }
+.cc-page__empty-text { font-size: 26rpx; color: var(--text-tertiary); margin-top: 16rpx; }
 
 @media (prefers-color-scheme: dark) {
   .cc-page { background: #121212; }

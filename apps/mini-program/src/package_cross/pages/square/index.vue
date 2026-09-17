@@ -129,22 +129,22 @@ const goSchoolList = () => Taro.navigateTo({ url: '/package_cross/pages/school-l
 
 <style lang="scss">
 .cross-square-page {
-  min-height: 100vh; background: #f5f5f5;
+  min-height: 100vh; background: var(--bg-primary);
   &__school-bar { display: flex; align-items: center; justify-content: space-between; padding: 20rpx 24rpx; background: #fff; border-bottom: 1rpx solid #eee; }
-  &__school-name { font-size: 28rpx; font-weight: 600; color: #333; }
-  &__switch { font-size: 24rpx; color: #4f46e5; }
+  &__school-name { font-size: 28rpx; font-weight: 600; color: var(--text-primary); }
+  &__switch { font-size: 24rpx; color: var(--accent); }
   &__scroll { height: calc(100vh - 200rpx); }
   &__card { background: #fff; border-radius: 16rpx; padding: 24rpx; margin: 12rpx 16rpx; }
   &__card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12rpx; }
-  &__card-user { font-size: 26rpx; color: #666; }
-  &__card-school { font-size: 22rpx; color: #4f46e5; background: #eef2ff; padding: 4rpx 12rpx; border-radius: 8rpx; }
-  &__card-title { display: block; font-size: 30rpx; font-weight: 600; color: #333; margin-bottom: 8rpx; }
-  &__card-content { display: block; font-size: 26rpx; color: #999; line-height: 1.5; }
+  &__card-user { font-size: 26rpx; color: var(--text-secondary); }
+  &__card-school { font-size: 22rpx; color: var(--accent); background: rgba(79, 70, 229, 0.08); padding: 4rpx 12rpx; border-radius: 8rpx; }
+  &__card-title { display: block; font-size: 30rpx; font-weight: 600; color: var(--text-primary); margin-bottom: 8rpx; }
+  &__card-content { display: block; font-size: 26rpx; color: var(--text-tertiary); line-height: 1.5; }
   &__card-footer { display: flex; gap: 24rpx; margin-top: 12rpx; }
   &__card-stat { font-size: 22rpx; color: #aaa; }
-  &__card-time { font-size: 22rpx; color: #ccc; margin-left: auto; }
-  &__loading, &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: #ccc; }
+  &__card-time { font-size: 22rpx; color: var(--text-disabled); margin-left: auto; }
+  &__loading, &__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: var(--text-disabled); }
   &__empty { display: flex; flex-direction: column; align-items: center; padding: 120rpx 0; }
-  &__empty-text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
+  &__empty-text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
 }
 </style>

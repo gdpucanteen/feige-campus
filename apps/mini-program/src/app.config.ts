@@ -180,7 +180,7 @@ export default defineAppConfig({
     // 我的页: 只预加载常用杂项+课表分包，避免一次性下载4个分包导致卡顿
     'pages/mine/index': {
       network: 'wifi',
-      packages: ['package_misc', 'package_schedule'],
+      packages: ['package_misc', 'package_schedule', 'package_rating', 'package_cross'],
     },
   },
   permission: {

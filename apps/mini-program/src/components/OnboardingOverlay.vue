@@ -156,10 +156,10 @@ init()
   &__steps { display: flex; gap: 12rpx; margin-bottom: 40rpx; }
 
   &__dot {
-    width: 12rpx; height: 12rpx; border-radius: 50%; background: #e0e0e0;
+    width: 12rpx; height: 12rpx; border-radius: 50%; background: var(--border-color);
     transition: all 0.3s;
   }
-  &__dot--active { background: #4f46e5; width: 32rpx; border-radius: 6rpx; }
+  &__dot--active { background: var(--accent); width: 32rpx; border-radius: 6rpx; }
 
   &__feature {
     display: flex; flex-direction: column; align-items: center;
@@ -167,22 +167,22 @@ init()
   }
 
   &__icon { font-size: 96rpx; margin-bottom: 24rpx; }
-  &__title { font-size: 36rpx; font-weight: 700; color: #1a1a1a; margin-bottom: 16rpx; }
-  &__desc { font-size: 26rpx; color: #666; line-height: 1.6; text-align: center; padding: 0 16rpx; }
+  &__title { font-size: 36rpx; font-weight: 700; color: var(--text-primary); margin-bottom: 16rpx; }
+  &__desc { font-size: 26rpx; color: var(--text-secondary); line-height: 1.6; text-align: center; padding: 0 16rpx; }
 
   &__actions {
     display: flex; align-items: center; justify-content: space-between;
     width: 100%; margin-top: 48rpx; gap: 16rpx;
   }
 
-  &__skip { font-size: 28rpx; color: #999; padding: 16rpx 32rpx; }
+  &__skip { font-size: 28rpx; color: var(--text-tertiary); padding: 16rpx 32rpx; }
 
   &__next, &__start {
     flex: 1; height: 80rpx; line-height: 80rpx;
-    background: #4f46e5; color: #fff; border-radius: 40rpx;
+    background: var(--accent); color: #fff; border-radius: 40rpx;
     font-size: 30rpx; border: none; font-weight: 600;
   }
-  &__start { background: linear-gradient(135deg, #4f46e5, #7c3aed); }
+  &__start { background: linear-gradient(135deg, var(--accent), var(--secondary)); }
 }
 
 @media (prefers-color-scheme: dark) {

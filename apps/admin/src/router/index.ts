@@ -283,6 +283,13 @@ export const routes: RouteRecordRaw[] = [
         component: () => import('@/views/page-builder/editor.vue'),
         meta: { title: '编辑页面', i18nKey: 'admin.menu.createPage', icon: 'Edit', hidden: true },
       },
+      {
+        // V58 工程三: PC 端渲染消费者 — 全屏渲染已发布装修页（与小程序动态页同源 schema）
+        path: 'preview/:id',
+        name: 'PageBuilderPreview',
+        component: () => import('@/views/page-builder/preview.vue'),
+        meta: { title: 'PC 全屏预览', hidden: true },
+      },
     ],
   },
   {

@@ -44,7 +44,7 @@ const goSevenDay = () => {
 .sevenday__icon { font-size: 56rpx; }
 .sevenday__content { flex: 1; }
 .sevenday__title { font-size: 32rpx; font-weight: 700; color: #ec4899; display: block; }
-.sevenday__desc { font-size: 24rpx; color: #999; display: block; margin-top: 4rpx; }
+.sevenday__desc { font-size: 24rpx; color: var(--text-tertiary); display: block; margin-top: 4rpx; }
 .sevenday__action { padding: 12rpx 32rpx; background: #ec4899; border-radius: 32rpx; }
 .sevenday__btn { font-size: 26rpx; color: #fff; }
 </style>

@@ -85,18 +85,18 @@ const selectSchool = (school: SchoolItem) => {
 
 <style lang="scss">
 .school-list-page {
-  min-height: 100vh; background: #f5f5f5;
+  min-height: 100vh; background: var(--bg-primary);
   &__search { display: flex; gap: 12rpx; padding: 16rpx 24rpx; background: #fff; }
-  &__search-input { flex: 1; height: 64rpx; background: #f5f5f5; border-radius: 32rpx; padding: 0 24rpx; font-size: 26rpx; }
-  &__search-btn { width: 120rpx; height: 64rpx; background: #4f46e5; color: #fff; border-radius: 32rpx; font-size: 26rpx; border: none; line-height: 64rpx; }
+  &__search-input { flex: 1; height: 64rpx; background: var(--bg-primary); border-radius: 32rpx; padding: 0 24rpx; font-size: 26rpx; }
+  &__search-btn { width: 120rpx; height: 64rpx; background: var(--accent); color: #fff; border-radius: 32rpx; font-size: 26rpx; border: none; line-height: 64rpx; }
   &__scroll { height: calc(100vh - 220rpx); }
   &__card { display: flex; align-items: center; background: #fff; margin: 12rpx 16rpx; border-radius: 16rpx; padding: 24rpx; }
-  &__logo { width: 80rpx; height: 80rpx; border-radius: 16rpx; background: #f0f0f0; display: flex; align-items: center; justify-content: center; flex-shrink: 0; overflow: hidden; }
+  &__logo { width: 80rpx; height: 80rpx; border-radius: 16rpx; background: var(--border-light); display: flex; align-items: center; justify-content: center; flex-shrink: 0; overflow: hidden; }
   &__logo-img { width: 100%; height: 100%; }
   &__info { flex: 1; margin-left: 20rpx; }
-  &__name { font-size: 30rpx; font-weight: 600; color: #333; display: block; }
-  &__desc { font-size: 24rpx; color: #999; }
-  &__check { font-size: 40rpx; color: #4f46e5; }
-  &__empty { text-align: center; padding: 80rpx; font-size: 28rpx; color: #ccc; }
+  &__name { font-size: 30rpx; font-weight: 600; color: var(--text-primary); display: block; }
+  &__desc { font-size: 24rpx; color: var(--text-tertiary); }
+  &__check { font-size: 40rpx; color: var(--accent); }
+  &__empty { text-align: center; padding: 80rpx; font-size: 28rpx; color: var(--text-disabled); }
 }
 </style>

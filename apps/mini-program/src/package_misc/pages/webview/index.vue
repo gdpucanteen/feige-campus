@@ -79,7 +79,7 @@ useLoad((options) => {
 
   &__error-text {
     font-size: 28rpx;
-    color: #999;
+    color: var(--text-tertiary);
   }
 }
 </style>

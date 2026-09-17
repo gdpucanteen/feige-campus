@@ -23,7 +23,7 @@
     <!-- 私信列表 -->
     <view v-if="activeTab === 'chat'" class="message-page__content">
       <view v-for="item in chatList" :key="item.chatterId" class="msg-item" @tap="goChat(item)">
-        <image class="msg-item__avatar" :src="item.headimgUrl || ''" mode="aspectFill" />
+        <image class="msg-item__avatar" :src="ossImage(item.headimgUrl || '', 96, 96)" mode="aspectFill" />
         <view class="msg-item__body">
           <view class="msg-item__top">
             <text class="msg-item__name">{{ item.nickName }}</text>
@@ -80,6 +80,7 @@
 </template>
 
 <script setup lang="ts">
+import { ossImage } from '@/utils/ossImage'
 import { ref, onUnmounted } from 'vue'
 import Taro, { useDidShow, useDidHide, usePullDownRefresh } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
@@ -308,28 +309,28 @@ const markAllRead = async () => {
 </script>
 
 <style lang="scss">
-.message-page { min-height: 100vh; background: #f5f5f5; }
-.message-page__tabs { display: flex; background: #fff; border-bottom: 1rpx solid #f0f0f0; }
-.message-page__tab { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24rpx 0; font-size: 30rpx; color: #999; position: relative; gap: 8rpx; }
-.message-page__tab--active { color: #4f46e5; font-weight: 600; &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 60rpx; height: 4rpx; background: #4f46e5; border-radius: 2rpx; } }
-.message-page__tab-badge { background: #ff4d4f; color: #fff; font-size: 20rpx; min-width: 32rpx; height: 32rpx; border-radius: 16rpx; display: flex; align-items: center; justify-content: center; padding: 0 8rpx; }
+.message-page { min-height: 100vh; background: var(--bg-primary); }
+.message-page__tabs { display: flex; background: #fff; border-bottom: 1rpx solid var(--border-light); }
+.message-page__tab { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24rpx 0; font-size: 30rpx; color: var(--text-tertiary); position: relative; gap: 8rpx; }
+.message-page__tab--active { color: var(--accent); font-weight: 600; &::after { content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%); width: 60rpx; height: 4rpx; background: var(--accent); border-radius: 2rpx; } }
+.message-page__tab-badge { background: var(--danger); color: #fff; font-size: 20rpx; min-width: 32rpx; height: 32rpx; border-radius: 16rpx; display: flex; align-items: center; justify-content: center; padding: 0 8rpx; }
 .message-page__content { padding: 16rpx; }
 .message-page__action-bar { display: flex; justify-content: flex-end; padding: 0 8rpx 16rpx; }
-.message-page__read-all { font-size: 24rpx; color: #4f46e5; }
-.message-page__load-more { text-align: center; padding: 24rpx; font-size: 24rpx; color: #4f46e5; }
+.message-page__read-all { font-size: 24rpx; color: var(--accent); }
+.message-page__load-more { text-align: center; padding: 24rpx; font-size: 24rpx; color: var(--accent); }
 .msg-item { display: flex; align-items: center; background: #fff; border-radius: 12rpx; padding: 24rpx; margin-bottom: 12rpx; position: relative; }
-.msg-item--unread { background: #f8f8ff; border-left: 6rpx solid #4f46e5; }
-.msg-item__avatar { width: 80rpx; height: 80rpx; border-radius: 50%; background: #f0f0f0; flex-shrink: 0; }
-.msg-item__icon { width: 80rpx; height: 80rpx; border-radius: 50%; background: #f5f5f5; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.msg-item--unread { background: #f8f8ff; border-left: 6rpx solid var(--accent); }
+.msg-item__avatar { width: 80rpx; height: 80rpx; border-radius: 50%; background: var(--border-light); flex-shrink: 0; }
+.msg-item__icon { width: 80rpx; height: 80rpx; border-radius: 50%; background: var(--bg-primary); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .msg-item__body { flex: 1; margin-left: 16rpx; }
 .msg-item__top { display: flex; justify-content: space-between; }
 .msg-item__name { font-size: 28rpx; font-weight: 600; }
-.msg-item__time { font-size: 22rpx; color: #ccc; }
-.msg-item__last { display: block; font-size: 24rpx; color: #999; margin-top: 4rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.msg-item__badge { position: absolute; top: 16rpx; right: 16rpx; background: #ff4d4f; color: #fff; font-size: 20rpx; min-width: 32rpx; height: 32rpx; border-radius: 16rpx; display: flex; align-items: center; justify-content: center; padding: 0 8rpx; }
-.msg-item__dot { width: 16rpx; height: 16rpx; border-radius: 50%; background: #ff4d4f; }
+.msg-item__time { font-size: 22rpx; color: var(--text-disabled); }
+.msg-item__last { display: block; font-size: 24rpx; color: var(--text-tertiary); margin-top: 4rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg-item__badge { position: absolute; top: 16rpx; right: 16rpx; background: var(--danger); color: #fff; font-size: 20rpx; min-width: 32rpx; height: 32rpx; border-radius: 16rpx; display: flex; align-items: center; justify-content: center; padding: 0 8rpx; }
+.msg-item__dot { width: 16rpx; height: 16rpx; border-radius: 50%; background: var(--danger); }
 .msg-empty { display: flex; flex-direction: column; align-items: center; padding: 120rpx 0; }
-.msg-empty__text { font-size: 28rpx; color: #999; margin-top: 16rpx; }
+.msg-empty__text { font-size: 28rpx; color: var(--text-tertiary); margin-top: 16rpx; }
 
 @media (prefers-color-scheme: dark) {
   .message-page { background: #121212; }

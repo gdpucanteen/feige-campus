@@ -79,17 +79,17 @@ const handleSelect = (plate: { plateId: string; name?: string }) => {
 </script>
 
 <style lang="scss">
-.plate-page { min-height: 100vh; background: #f5f5f5; }
+.plate-page { min-height: 100vh; background: var(--bg-primary); }
 .plate-page__search { display: flex; align-items: center; gap: 8rpx; margin: 16rpx 24rpx; height: 64rpx; background: #fff; border-radius: 32rpx; padding: 0 24rpx; }
 .plate-page__search-icon { font-size: 28rpx; }
 .plate-page__search-input { flex: 1; font-size: 26rpx; }
-.plate-page__empty { text-align: center; padding: 80rpx 0; color: #ccc; font-size: 26rpx; }
+.plate-page__empty { text-align: center; padding: 80rpx 0; color: var(--text-disabled); font-size: 26rpx; }
 .plate-list { padding: 24rpx; }
 .plate-item { display: flex; align-items: center; background: #fff; border-radius: 12rpx; padding: 24rpx; margin-bottom: 16rpx; }
 .plate-item__icon { font-size: 48rpx; }
 .plate-item__info { flex: 1; margin-left: 16rpx; }
 .plate-item__name { font-size: 30rpx; font-weight: 600; }
-.plate-item__desc { display: block; font-size: 24rpx; color: #999; margin-top: 4rpx; }
+.plate-item__desc { display: block; font-size: 24rpx; color: var(--text-tertiary); margin-top: 4rpx; }
 .plate-item__count { display: block; font-size: 22rpx; color: #bbb; margin-top: 4rpx; }
-.plate-item__arrow { font-size: 32rpx; color: #ccc; }
+.plate-item__arrow { font-size: 32rpx; color: var(--text-disabled); }
 </style>

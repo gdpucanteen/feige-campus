@@ -123,7 +123,7 @@ describe('login/index.vue 深度测试', () => {
     await w.vm.handleLogin()
     await flushPromises()
     expect(mockLogin).toHaveBeenCalledWith('admin', 'password123')
-    expect(mockElMessage.success).toHaveBeenCalledWith('登录成功')
+    expect(mockElMessage.success).toHaveBeenCalledWith('admin.login.loginSuccess')
     expect(mockRouterPush).toHaveBeenCalledWith('/dashboard')
     expect(w.vm.loading).toBe(false)
     w.unmount()

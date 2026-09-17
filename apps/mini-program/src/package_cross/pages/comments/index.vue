@@ -182,28 +182,28 @@ const toggleCommentLike = async (comment: Comment) => {
 </script>
 
 <style lang="scss">
-.comments-page { min-height: 100vh; background: #f5f5f5; }
+.comments-page { min-height: 100vh; background: var(--bg-primary); }
 .comments-page__list { height: calc(100vh - 120rpx); }
-.comments-page__loading, .comments-page__empty { text-align: center; padding: 80rpx; color: #999; font-size: 28rpx; }
-.comments-page__more, .comments-page__end { text-align: center; padding: 24rpx; color: #ccc; font-size: 24rpx; }
+.comments-page__loading, .comments-page__empty { text-align: center; padding: 80rpx; color: var(--text-tertiary); font-size: 28rpx; }
+.comments-page__more, .comments-page__end { text-align: center; padding: 24rpx; color: var(--text-disabled); font-size: 24rpx; }
 .comments-page__item { display: flex; background: #fff; padding: 24rpx; margin: 0 16rpx 8rpx; border-radius: 12rpx; }
 .comments-page__avatar { width: 64rpx; height: 64rpx; border-radius: 50%; background: #eee; flex-shrink: 0; }
 .comments-page__avatar--fallback { display: flex; align-items: center; justify-content: center; font-size: 36rpx; }
-.comments-page__replies-toggle { margin-top: 12rpx; font-size: 24rpx; color: #4f46e5; }
+.comments-page__replies-toggle { margin-top: 12rpx; font-size: 24rpx; color: var(--accent); }
 .comments-page__item-body { flex: 1; margin-left: 16rpx; }
 .comments-page__item-header { display: flex; align-items: center; gap: 12rpx; margin-bottom: 8rpx; }
-.comments-page__item-name { font-size: 28rpx; font-weight: 600; color: #333; }
-.comments-page__item-school { font-size: 22rpx; color: #4f46e5; background: #eef2ff; padding: 2rpx 8rpx; border-radius: 6rpx; }
-.comments-page__item-text { font-size: 28rpx; color: #333; line-height: 1.6; display: block; }
+.comments-page__item-name { font-size: 28rpx; font-weight: 600; color: var(--text-primary); }
+.comments-page__item-school { font-size: 22rpx; color: var(--accent); background: rgba(79, 70, 229, 0.08); padding: 2rpx 8rpx; border-radius: 6rpx; }
+.comments-page__item-text { font-size: 28rpx; color: var(--text-primary); line-height: 1.6; display: block; }
 .comments-page__item-meta { display: flex; justify-content: space-between; align-items: center; margin-top: 12rpx; }
-.comments-page__item-time { font-size: 22rpx; color: #999; }
-.comments-page__item-actions { display: flex; gap: 24rpx; font-size: 24rpx; color: #666; }
-.comments-page__replies { background: #f9f9f9; border-radius: 12rpx; padding: 16rpx; margin-top: 12rpx; }
-.comments-page__reply { font-size: 26rpx; color: #666; margin-bottom: 8rpx; }
-.comments-page__reply-name { color: #4f46e5; font-weight: 500; }
-.comments-page__reply-to { color: #999; }
-.comments-page__reply-text { color: #333; }
+.comments-page__item-time { font-size: 22rpx; color: var(--text-tertiary); }
+.comments-page__item-actions { display: flex; gap: 24rpx; font-size: 24rpx; color: var(--text-secondary); }
+.comments-page__replies { background: var(--bg-primary); border-radius: 12rpx; padding: 16rpx; margin-top: 12rpx; }
+.comments-page__reply { font-size: 26rpx; color: var(--text-secondary); margin-bottom: 8rpx; }
+.comments-page__reply-name { color: var(--accent); font-weight: 500; }
+.comments-page__reply-to { color: var(--text-tertiary); }
+.comments-page__reply-text { color: var(--text-primary); }
 .comments-page__input-bar { position: fixed; bottom: 0; left: 0; right: 0; display: flex; align-items: center; gap: 16rpx; padding: 16rpx 24rpx; background: #fff; box-shadow: 0 -4rpx 16rpx rgba(0,0,0,0.06); }
-.comments-page__input { flex: 1; height: 72rpx; background: #f5f5f5; border-radius: 36rpx; padding: 0 32rpx; font-size: 28rpx; }
-.comments-page__send-btn { background: #4f46e5; color: #fff; padding: 16rpx 32rpx; border-radius: 36rpx; font-size: 28rpx; font-weight: 600; }
+.comments-page__input { flex: 1; height: 72rpx; background: var(--bg-primary); border-radius: 36rpx; padding: 0 32rpx; font-size: 28rpx; }
+.comments-page__send-btn { background: var(--accent); color: #fff; padding: 16rpx 32rpx; border-radius: 36rpx; font-size: 28rpx; font-weight: 600; }
 </style>

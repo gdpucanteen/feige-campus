@@ -138,7 +138,7 @@ describe('PropsPanel 覆盖补齐', () => {
     const w = mountPanel(block('title', { content: '标题', subTitle: '' }), { bgColor: '#ffffff' })
     // 页面设置分组位于属性分组之后，取其 ElColorPicker
     const pickers = w.findAllComponents({ name: 'ElColorPicker' })
-    await pickers[pickers.length - 1].vm.$emit('update:modelValue', '#000000')
+    await pickers[pickers.length - 2].vm.$emit('update:modelValue', '#000000')
     expect(w.emitted('update:pageSettings')?.[0]).toEqual([{ bgColor: '#000000' }])
     w.unmount()
   })

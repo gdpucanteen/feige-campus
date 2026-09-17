@@ -20,7 +20,7 @@
         <span v-if="data.startTime">🕐 {{ data.startTime }}</span>
         <span v-if="data.location">📍 {{ data.location }}</span>
       </div>
-      <div style="margin-top:8px;font-size:12px;color:#4f46e5">
+      <div style="margin-top:8px;font-size:12px;color:var(--accent, var(--feige-primary))">
         已报名 {{ data.joinCount || 0 }} 人
       </div>
     </div>

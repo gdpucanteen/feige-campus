@@ -104,6 +104,8 @@ const loadProfile = async () => {
     const parts: string[] = []
     if (typeof profile?.goodRate === 'number') parts.push(`${t('好评率')} ${profile.goodRate}%`)
     if (typeof profile?.creditTotal === 'number') parts.push(`${t('成交')} ${profile.creditTotal} ${t('单')}`)
+    // P2: 卖家响应率（getSellerResponseRate 聚合，占比%）
+    if (typeof profile?.rate === 'number') parts.push(`${t('响应率')} ${profile.rate}%`)
     seller.value = {
       nickname: profile?.nickname || '',
       avatar: profile?.avatar || '',
@@ -186,7 +188,7 @@ const goDetail = (id: string) => Taro.navigateTo({ url: `/package_trade/pages/se
 .seller-card__img--placeholder { display: flex; align-items: center; justify-content: center; font-size: 60rpx; height: 280rpx; }
 .seller-card__body { padding: var(--space-sm); }
 .seller-card__title { font-size: 26rpx; font-weight: 500; color: var(--text-primary); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.4; }
-.seller-card__price { display: block; font-size: var(--font-md); color: var(--price, #FF4400); font-weight: 700; margin-top: var(--space-xs); }
+.seller-card__price { display: block; font-size: var(--font-md); color: var(--price, var(--price)); font-weight: 700; margin-top: var(--space-xs); }
 .seller-loading { text-align: center; padding: var(--space-md); font-size: var(--font-xs); color: var(--text-tertiary); }
 .seller-no-more { text-align: center; padding: var(--space-md); font-size: var(--font-xs); color: var(--text-disabled); }
 </style>

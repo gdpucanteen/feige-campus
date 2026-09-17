@@ -209,6 +209,8 @@ type UserProfile = {
   introduction?: string
   city?: string
   homepageView?: number
+  /** V57: 主页隐藏开关（0=公开, 1=隐藏），与 homepageView 访问计数器无关 */
+  noHomepageView?: number
   scores?: number
   plateNum?: number
   createTime?: string
@@ -285,7 +287,9 @@ const loadUserInfo = async () => {
     const res = await userApi.getProfile(userId.value) as unknown as UserProfile
     if (!isCurrentRequest(generation, loadGeneration)) return
     userInfo.value = res
-    noHomepageView.value = res.homepageView === 0
+    // V57修复: 改读专用隐私字段。原逻辑把 homepageView（访问计数器）===0 误判为
+    // "主页已隐藏"，导致从未被访问的新用户对访客永远显示"主页已隐藏"。
+    noHomepageView.value = res.noHomepageView === 1
     // MP-USERHOME-01修复: 隐私保护时，非本人不加载帖子/圈子内容
     const isSelf = String(userId.value) === String(auth.user?.id || '')
     if (noHomepageView.value && !isSelf) {
@@ -460,10 +464,10 @@ const formatRelativeTime = (dateStr: string): string => {
 
 <style lang="scss">
 .user-home {
-  min-height: 100vh; background: #f5f5f5;
+  min-height: 100vh; background: var(--bg-primary);
 
   &__header {
-    background: linear-gradient(135deg, #4f46e5, #7c3aed);
+    background: linear-gradient(135deg, var(--accent), var(--secondary));
     padding: 24rpx;
     display: flex; flex-direction: column; align-items: center;
   }
@@ -489,14 +493,14 @@ const formatRelativeTime = (dateStr: string): string => {
 
   &__name-row { display: flex; align-items: center; gap: 12rpx; }
 
-  &__name { font-size: 36rpx; font-weight: 600; color: #1a1a1a; }
+  &__name { font-size: 36rpx; font-weight: 600; color: var(--text-primary); }
   &__level-icon { font-size: 32rpx; }
 
   &__badge {
     font-size: 20rpx; padding: 4rpx 12rpx; border-radius: 8rpx;
-    &--verified { background: #e8f5e9; color: #4caf50; }
-    &--unverified { background: #f5f5f5; color: #999; }
-    &--official { background: #fff7e6; color: #d48806; }
+    &--verified { background: rgba(16, 185, 129, 0.10); color: var(--success); }
+    &--unverified { background: var(--bg-primary); color: var(--text-tertiary); }
+    &--official { background: rgba(245, 158, 11, 0.10); color: #d48806; }
   }
 
   &__stats {
@@ -504,55 +508,55 @@ const formatRelativeTime = (dateStr: string): string => {
   }
 
   &__stat { display: flex; flex-direction: column; align-items: center; }
-  &__stat-num { font-size: 32rpx; font-weight: 600; color: #333; }
-  &__stat-label { font-size: 22rpx; color: #999; margin-top: 4rpx; }
+  &__stat-num { font-size: 32rpx; font-weight: 600; color: var(--text-primary); }
+  &__stat-label { font-size: 22rpx; color: var(--text-tertiary); margin-top: 4rpx; }
 
   &__actions { display: flex; gap: 20rpx; margin-top: 8rpx; }
 
   &__btn {
     font-size: 26rpx; padding: 12rpx 32rpx; border-radius: 32rpx;
     border: none; line-height: 1.5;
-    &--follow { background: #4f46e5; color: #fff; }
-    &--followed { background: #f5f5f5; color: #666; }
-    &--block { background: #fff; color: #ff4d4f; border: 1px solid #ff4d4f; }
-    &--unblock { background: #fff0f0; color: #ff4d4f; }
+    &--follow { background: var(--accent); color: #fff; }
+    &--followed { background: var(--bg-primary); color: var(--text-secondary); }
+    &--block { background: #fff; color: var(--danger); border: 1px solid var(--danger); }
+    &--unblock { background: rgba(239, 68, 68, 0.08); color: var(--danger); }
   }
 
   &__privacy {
     display: flex; align-items: center; justify-content: space-between;
     width: 100%; margin-top: 16rpx; padding: 16rpx 0;
-    border-top: 1px solid #f0f0f0;
+    border-top: 1px solid var(--border-light);
   }
-  &__privacy-label { font-size: 26rpx; color: #666; }
+  &__privacy-label { font-size: 26rpx; color: var(--text-secondary); }
 
-  &__intro { font-size: 24rpx; color: #999; margin-top: 12rpx; text-align: center; }
+  &__intro { font-size: 24rpx; color: var(--text-tertiary); margin-top: 12rpx; text-align: center; }
 
   &__meta-row { display: flex; gap: 20rpx; margin-top: 12rpx; }
   &__meta-item { font-size: 22rpx; color: #bbb; }
 
   &__data-bar {
     display: flex; justify-content: space-around; width: 100%;
-    margin-top: 20rpx; padding-top: 20rpx; border-top: 1px solid #f0f0f0;
+    margin-top: 20rpx; padding-top: 20rpx; border-top: 1px solid var(--border-light);
   }
   &__data-item { display: flex; flex-direction: column; align-items: center; gap: 4rpx; }
   &__data-icon { font-size: 32rpx; }
-  &__data-num { font-size: 28rpx; font-weight: 600; color: #333; }
-  &__data-label { font-size: 20rpx; color: #999; }
+  &__data-num { font-size: 28rpx; font-weight: 600; color: var(--text-primary); }
+  &__data-label { font-size: 20rpx; color: var(--text-tertiary); }
 
   &__blocked {
     display: flex; justify-content: center; align-items: center;
-    height: 400rpx; color: #999; font-size: 30rpx;
+    height: 400rpx; color: var(--text-tertiary); font-size: 30rpx;
   }
 
   &__tabs {
     display: flex; background: #fff; margin-top: 2rpx;
-    border-bottom: 1px solid #f0f0f0;
+    border-bottom: 1px solid var(--border-light);
   }
 
   &__tab {
     flex: 1; text-align: center; padding: 24rpx 0;
-    font-size: 28rpx; color: #999; transition: all 0.2s;
-    &--active { color: #4f46e5; font-weight: 600; border-bottom: 4rpx solid #4f46e5; }
+    font-size: 28rpx; color: var(--text-tertiary); transition: all 0.2s;
+    &--active { color: var(--accent); font-weight: 600; border-bottom: 4rpx solid var(--accent); }
   }
 
   &__content { padding: 24rpx; }
@@ -560,25 +564,25 @@ const formatRelativeTime = (dateStr: string): string => {
   &__basic-card {
     background: #fff; border-radius: 16rpx; padding: 24rpx;
   }
-  &__basic-title { font-size: 30rpx; font-weight: 600; color: #333; display: block; margin-bottom: 16rpx; }
+  &__basic-title { font-size: 30rpx; font-weight: 600; color: var(--text-primary); display: block; margin-bottom: 16rpx; }
   &__basic-row { display: flex; margin-bottom: 12rpx; }
-  &__basic-label { font-size: 26rpx; color: #999; width: 100rpx; flex-shrink: 0; }
-  &__basic-value { font-size: 26rpx; color: #333; flex: 1; }
+  &__basic-label { font-size: 26rpx; color: var(--text-tertiary); width: 100rpx; flex-shrink: 0; }
+  &__basic-value { font-size: 26rpx; color: var(--text-primary); flex: 1; }
 
   &__empty {
     display: flex; justify-content: center; align-items: center;
-    height: 300rpx; color: #999; font-size: 28rpx;
+    height: 300rpx; color: var(--text-tertiary); font-size: 28rpx;
   }
 
-  &__nomore { text-align: center; padding: 24rpx; color: #ccc; font-size: 24rpx; }
+  &__nomore { text-align: center; padding: 24rpx; color: var(--text-disabled); font-size: 24rpx; }
 
   &__plates { display: flex; flex-direction: column; gap: 16rpx; }
   &__plate {
     background: #fff; border-radius: 16rpx; padding: 24rpx;
     display: flex; flex-direction: column; gap: 8rpx;
   }
-  &__plate-name { font-size: 30rpx; font-weight: 600; color: #333; }
-  &__plate-desc { font-size: 24rpx; color: #999; }
+  &__plate-name { font-size: 30rpx; font-weight: 600; color: var(--text-primary); }
+  &__plate-desc { font-size: 24rpx; color: var(--text-tertiary); }
 }
 
 @media (prefers-color-scheme: dark) {

@@ -35,10 +35,10 @@ useLoad((options) => {
 </script>
 
 <style lang="scss">
-.maintenance-page { min-height: 100vh; background: #f2f2f2; display: flex; align-items: center; justify-content: center; }
+.maintenance-page { min-height: 100vh; background: var(--bg-hover); display: flex; align-items: center; justify-content: center; }
 .maintenance-page__container { display: flex; flex-direction: column; align-items: center; padding: 64rpx; }
 .maintenance-page__icon { font-size: 120rpx; margin-bottom: 32rpx; }
-.maintenance-page__message { font-size: 36rpx; color: #333; text-align: center; margin-bottom: 16rpx; }
-.maintenance-page__time { font-size: 28rpx; color: #666; text-align: center; margin-bottom: 16rpx; }
-.maintenance-page__sub-message { font-size: 26rpx; color: #999; text-align: center; }
+.maintenance-page__message { font-size: 36rpx; color: var(--text-primary); text-align: center; margin-bottom: 16rpx; }
+.maintenance-page__time { font-size: 28rpx; color: var(--text-secondary); text-align: center; margin-bottom: 16rpx; }
+.maintenance-page__sub-message { font-size: 26rpx; color: var(--text-tertiary); text-align: center; }
 </style>

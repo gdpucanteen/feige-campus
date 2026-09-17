@@ -139,34 +139,48 @@ useShareTimeline(() => ({
 </script>
 
 <style lang="scss">
-.errand-list-page { min-height: 100vh; background: #f5f5f5; }
+/* UI 升级 2026-09: 全量 token 化（原页面为硬编码色且无暗色适配），暗色由变量通道自动适配 */
+.errand-list-page { min-height: 100vh; background: var(--bg-primary); }
 /* P1-2: 筛选面板 */
-.hall-filters { background: #fff; padding: 12rpx 16rpx 16rpx; }
+.hall-filters { background: var(--bg-card); padding: 12rpx 16rpx 16rpx; }
 .hall-filters__row { white-space: nowrap; }
 .hall-filters__row--fixed { display: flex; align-items: center; justify-content: space-between; margin-top: 12rpx; }
 .hall-filters__chips { display: inline-flex; gap: 12rpx; }
 .hall-chip {
-  display: inline-block; padding: 8rpx 24rpx; border-radius: 24rpx;
-  font-size: 24rpx; color: #666; background: #f5f5f5; margin-right: 4rpx;
+  display: inline-block; padding: 8rpx 24rpx; border-radius: var(--radius-full);
+  font-size: 24rpx; color: var(--text-secondary); background: var(--bg-hover); margin-right: 4rpx;
+  transition: all var(--dur-fast) var(--ease-default);
 }
-.hall-chip--sort { background: #fff; border: 1rpx solid #e5e5e5; }
-.hall-chip--active { background: #4f46e5; color: #fff; border-color: #4f46e5; }
+.hall-chip--sort { background: var(--bg-card); border: 1rpx solid var(--border-color); }
+.hall-chip--active { background: var(--accent); color: var(--accent-contrast); border-color: var(--accent); }
 .hall-cost-range { display: flex; align-items: center; gap: 8rpx; flex-shrink: 0; margin-left: 16rpx; }
-.hall-cost-range__sep { font-size: 24rpx; color: #999; }
+.hall-cost-range__sep { font-size: 24rpx; color: var(--text-tertiary); }
 .hall-cost-input {
-  width: 96rpx; height: 52rpx; border: 1rpx solid #e5e5e5; border-radius: 10rpx;
-  font-size: 22rpx; padding: 0 12rpx; text-align: center;
+  width: 96rpx; height: 52rpx; border: 1rpx solid var(--border-color); border-radius: var(--radius-md);
+  font-size: 22rpx; padding: 0 12rpx; text-align: center; color: var(--text-primary); background: var(--bg-card);
 }
-.hall-cost-input__ph { color: #ccc; }
+.hall-cost-input__ph { color: var(--text-disabled); }
 .errand-scroll { height: calc(100vh - 300rpx); }
-.errand-card { background: #fff; border-radius: 16rpx; padding: 24rpx; margin: 16rpx; }
+.errand-card {
+  background: var(--bg-card); border-radius: var(--radius-lg); padding: 24rpx; margin: 16rpx;
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--dur-fast) var(--ease-spring);
+  &:active { transform: scale(0.98); }
+}
 .errand-card__header { display: flex; justify-content: space-between; align-items: center; }
-.errand-card__title { font-size: 30rpx; font-weight: 600; flex: 1; }
-.errand-card__price { font-size: 36rpx; color: #ff4d4f; font-weight: 700; }
-.errand-card__content { display: block; font-size: 26rpx; color: #666; margin: 12rpx 0; }
+.errand-card__title { font-size: 30rpx; font-weight: 600; flex: 1; color: var(--text-primary); }
+.errand-card__price { font-size: 36rpx; color: var(--price); font-weight: 700; font-variant-numeric: tabular-nums; }
+.errand-card__content { display: block; font-size: 26rpx; color: var(--text-secondary); margin: 12rpx 0; }
 .errand-card__footer { display: flex; justify-content: space-between; align-items: center; }
-.errand-card__route { font-size: 22rpx; color: #999; }
-.errand-card__state { font-size: 22rpx; color: #4f46e5; }
-.errand-empty, .errand-more { text-align: center; padding: 48rpx; color: #ccc; font-size: 26rpx; }
-.errand-fab { position: fixed; right: 32rpx; bottom: 64rpx; width: 100rpx; height: 100rpx; background: #4f46e5; border-radius: 50%; display: flex; align-items: center; justify-content: center; box-shadow: 0 8rpx 24rpx rgba(79,70,229,0.4); }
+.errand-card__route { font-size: 22rpx; color: var(--text-tertiary); }
+.errand-card__state { font-size: 22rpx; color: var(--accent); }
+.errand-empty, .errand-more { text-align: center; padding: 48rpx; color: var(--text-disabled); font-size: 26rpx; }
+.errand-fab {
+  position: fixed; right: 32rpx; bottom: 64rpx; width: 100rpx; height: 100rpx;
+  background: var(--accent); border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: var(--shadow-fab);
+  transition: transform var(--dur-fast) var(--ease-spring);
+  &:active { transform: scale(0.94); }
+}
 </style>

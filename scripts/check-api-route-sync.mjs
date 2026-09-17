@@ -15,7 +15,7 @@
  *   - 增加字面量多重集校验
  */
 
-import { readFileSync, readdirSync, existsSync } from 'fs'
+import { readFileSync, readdirSync, existsSync, statSync } from 'fs'
 import { join } from 'path'
 import { fileURLToPath } from 'url'
 import { dirname } from 'path'
@@ -76,6 +76,59 @@ function extractFrontendEndpoints() {
       endpoints.push({ url, method, api: currentApiBlock, line: i + 1 })
     }
   }
+
+  return endpoints
+}
+
+/**
+ * 小程序端点提取（S-01 扩展: Taro 与后台对账）
+ *
+ * 扫描 apps/mini-program/src/services/api 下所有非 spec 的 .ts 文件，
+ * 复用与 admin 相同的 url/method 行级提取规则（小程序端 method 与 url 同行书写为主）。
+ */
+function extractMiniProgramEndpoints() {
+  const apiDir = join(projectRoot, 'apps/mini-program/src/services/api')
+  if (!existsSync(apiDir)) return []
+
+  const endpoints = []
+
+  function walk(dir) {
+    for (const f of readdirSync(dir)) {
+      const filePath = join(dir, f)
+      if (statSync(filePath).isDirectory()) {
+        walk(filePath)
+        continue
+      }
+      if (!f.endsWith('.ts') || f.endsWith('.spec.ts')) continue
+      const content = readFileSync(filePath, 'utf-8')
+      const lines = content.split('\n')
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]
+        const urlMatch = line.match(/url:\s*['"`](\/v1\/[^'"`]+)['"`]/)
+        if (!urlMatch) continue
+        const url = urlMatch[1].replace(/\$\{[^}]+\}/g, '{param}')
+
+        let method = 'GET'
+        const sameLineMethod = line.match(/method:\s*['"`](GET|POST|PUT|DELETE|PATCH)['"`]/)
+        if (sameLineMethod) {
+          method = sameLineMethod[1]
+        } else {
+          for (let j = i + 1; j < Math.min(i + 5, lines.length); j++) {
+            if (/url:\s*['"`]/.test(lines[j])) break
+            const methodMatch = lines[j].match(/method:\s*['"`](GET|POST|PUT|DELETE|PATCH)['"`]/)
+            if (methodMatch) {
+              method = methodMatch[1]
+              break
+            }
+          }
+        }
+
+        endpoints.push({ url, method, api: `mp:${f}`, line: i + 1 })
+      }
+    }
+  }
+  walk(apiDir)
 
   return endpoints
 }
@@ -222,11 +275,18 @@ function pathMatches(frontendPath, backendPath) {
 // ==================== 主检查逻辑 ====================
 
 function checkApiRouteSync() {
-  const frontendEndpoints = extractFrontendEndpoints()
+  const adminEndpoints = extractFrontendEndpoints()
+  const miniProgramEndpoints = extractMiniProgramEndpoints()
   const backendEndpoints = extractBackendEndpoints()
 
-  console.log(`[S-01] 前端 API 端点: ${frontendEndpoints.length} 个`)
+  console.log(`[S-01] 后台 API 端点: ${adminEndpoints.length} 个`)
+  console.log(`[S-01] 小程序 API 端点: ${miniProgramEndpoints.length} 个`)
   console.log(`[S-01] 后端 Controller 端点: ${backendEndpoints.length} 个`)
+
+  const frontendEndpoints = [
+    ...adminEndpoints.map(e => ({ ...e, source: 'admin' })),
+    ...miniProgramEndpoints.map(e => ({ ...e, source: 'mini-program' })),
+  ]
 
   const brokenChains = []
 
@@ -241,13 +301,13 @@ function checkApiRouteSync() {
   }
 
   if (brokenChains.length === 0) {
-    console.log('[S-01] ✅ API 路由对账通过，无断链')
+    console.log('[S-01] ✅ API 路由对账通过，无断链（后台 + 小程序）')
     return true
   }
 
   console.log(`[S-01] ❌ 发现 ${brokenChains.length} 个断链:`)
   for (const bc of brokenChains) {
-    console.log(`  - ${bc.method} ${bc.url} (来自 ${bc.api}, 行 ${bc.line})`)
+    console.log(`  - [${bc.source}] ${bc.method} ${bc.url} (来自 ${bc.api}, 行 ${bc.line})`)
   }
 
   if (isStrict) {

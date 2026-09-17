@@ -39,8 +39,16 @@ class AuthControllerTest {
     @Mock private PasswordEncoder passwordEncoder;
     @Mock private StringRedisTemplate redisTemplate;
     @Mock private com.feige.service.domain.user.service.LoginRecordService loginRecordService;
+    // V58: 图形验证码 — LENIENT 模式下统一 stub 为通过，既有用例专注各自被测分支
+    @Mock private com.feige.web.security.CaptchaService captchaService;
     @Mock private HttpServletRequest httpRequest;
     @InjectMocks private AuthController controller;
+
+    @org.junit.jupiter.api.BeforeEach
+    void stubCaptchaForLegacyCases() {
+        org.mockito.Mockito.when(captchaService.verifyAndConsume(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(true);
+    }
 
     private void setField(String name, String value) throws Exception {
         Field f = AuthController.class.getDeclaredField(name);

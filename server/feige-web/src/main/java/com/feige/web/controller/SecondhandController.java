@@ -277,7 +277,8 @@ public class SecondhandController {
                 new CategoryVO("服装鞋帽", "👕"),
                 new CategoryVO("生活用品", "🛋️"),
                 new CategoryVO("运动健身", "⚽"),
-                new CategoryVO("其他", "📦")
+                new CategoryVO("其他", "📦"),
+                new CategoryVO("免费送", "🎁")
         ));
     }
 

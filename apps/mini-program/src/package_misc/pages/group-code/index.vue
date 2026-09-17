@@ -57,11 +57,11 @@ const previewImage = (url: string) => {
 </script>
 
 <style lang="scss">
-.group-code-page { min-height: 100vh; background: #f5f5f5; }
-.group-code-page__loading, .group-code-page__empty { text-align: center; padding: 120rpx; color: #999; font-size: 28rpx; }
+.group-code-page { min-height: 100vh; background: var(--bg-primary); }
+.group-code-page__loading, .group-code-page__empty { text-align: center; padding: 120rpx; color: var(--text-tertiary); font-size: 28rpx; }
 .group-code-page__content { padding: 24rpx; }
 .group-code-page__card { background: #fff; border-radius: 24rpx; padding: 32rpx; margin-bottom: 24rpx; text-align: center; }
-.group-code-page__title { font-size: 32rpx; font-weight: 700; color: #333; display: block; margin-bottom: 24rpx; }
+.group-code-page__title { font-size: 32rpx; font-weight: 700; color: var(--text-primary); display: block; margin-bottom: 24rpx; }
 .group-code-page__img { width: 80%; border-radius: 16rpx; }
-.group-code-page__tip { font-size: 24rpx; color: #999; display: block; margin-top: 16rpx; }
+.group-code-page__tip { font-size: 24rpx; color: var(--text-tertiary); display: block; margin-top: 16rpx; }
 </style>

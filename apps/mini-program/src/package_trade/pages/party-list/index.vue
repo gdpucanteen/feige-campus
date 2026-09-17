@@ -49,11 +49,11 @@ const goDetail = (id: string) => Taro.navigateTo({ url: `/package_trade/pages/pa
 </script>
 
 <style lang="scss">
-.party-page { min-height: 100vh; background: #f5f5f5; }
+.party-page { min-height: 100vh; background: var(--bg-primary); }
 .party-scroll { height: calc(100vh - 140rpx); }
 .party-card { background: #fff; border-radius: 16rpx; padding: 24rpx; margin: 16rpx; }
 .party-card__title { font-size: 30rpx; font-weight: 600; }
-.party-card__content { display: block; font-size: 26rpx; color: #666; margin: 12rpx 0; }
-.party-card__footer { display: flex; justify-content: space-between; font-size: 22rpx; color: #999; }
-.party-empty { text-align: center; padding: 48rpx; color: #ccc; }
+.party-card__content { display: block; font-size: 26rpx; color: var(--text-secondary); margin: 12rpx 0; }
+.party-card__footer { display: flex; justify-content: space-between; font-size: 22rpx; color: var(--text-tertiary); }
+.party-empty { text-align: center; padding: 48rpx; color: var(--text-disabled); }
 </style>

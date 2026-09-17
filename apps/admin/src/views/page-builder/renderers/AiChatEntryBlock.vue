@@ -21,7 +21,7 @@ const { t } = useI18n()
 const props = defineProps<{ data: TableRecord; preview?: boolean }>()
 
 const frameStyle = computed(() => ({
-  background: props.data.bgColor || '#eef2ff',
+  background: props.data.bgColor || 'var(--accent-soft, rgba(79, 70, 229, 0.08))',
   borderRadius: toNumber(props.data.borderRadius, 12) + 'px',
   padding: '20px',
   display: 'flex',
@@ -32,7 +32,7 @@ const iconStyle = computed(() => ({
   width: '56px',
   height: '56px',
   borderRadius: '16px',
-  background: props.data.accentColor || '#6366f1',
+  background: props.data.accentColor || 'var(--accent-light, var(--feige-primary-light))',
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
@@ -40,7 +40,7 @@ const iconStyle = computed(() => ({
   flexShrink: 0,
 }))
 const ctaStyle = computed(() => ({
-  background: props.data.accentColor || '#6366f1',
+  background: props.data.accentColor || 'var(--accent-light, var(--feige-primary-light))',
   color: '#fff',
   borderRadius: '20px',
   padding: '8px 20px',

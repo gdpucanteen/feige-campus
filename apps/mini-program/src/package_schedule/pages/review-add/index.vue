@@ -131,14 +131,14 @@ const handleSubmit = async () => {
 </script>
 
 <style lang="scss">
-.review-add-page { min-height: 100vh; background: #f5f5f5; padding-bottom: 160rpx; }
+.review-add-page { min-height: 100vh; background: var(--bg-primary); padding-bottom: 160rpx; }
 .review-add-page__section { background: #fff; border-radius: 16rpx; padding: 24rpx; margin: 16rpx; }
-.review-add-page__section-title { font-size: 30rpx; font-weight: 700; color: #333; margin-bottom: 20rpx; }
+.review-add-page__section-title { font-size: 30rpx; font-weight: 700; color: var(--text-primary); margin-bottom: 20rpx; }
 .review-add-page__form-item { margin-bottom: 20rpx; }
-.review-add-page__label { font-size: 28rpx; color: #333; display: flex; align-items: center; margin-bottom: 8rpx; font-weight: 500; }
-.review-add-page__req { color: #ff4d4f; margin-right: 4rpx; }
-.review-add-page__input { width: 100%; height: 72rpx; background: #f5f5f5; border-radius: 12rpx; padding: 0 24rpx; font-size: 28rpx; box-sizing: border-box; }
-.review-add-page__textarea { width: 100%; min-height: 120rpx; background: #f5f5f5; border-radius: 12rpx; padding: 20rpx; font-size: 28rpx; box-sizing: border-box; }
-.review-add-page__picker-value { display: flex; align-items: center; color: #333; }
-.review-add-page__submit { width: calc(100% - 32rpx); height: 88rpx; background: #ff4d4f; color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; margin: 32rpx 16rpx; position: fixed; bottom: 24rpx; left: 16rpx; right: 16rpx; width: calc(100% - 32rpx); }
+.review-add-page__label { font-size: 28rpx; color: var(--text-primary); display: flex; align-items: center; margin-bottom: 8rpx; font-weight: 500; }
+.review-add-page__req { color: var(--danger); margin-right: 4rpx; }
+.review-add-page__input { width: 100%; height: 72rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 0 24rpx; font-size: 28rpx; box-sizing: border-box; }
+.review-add-page__textarea { width: 100%; min-height: 120rpx; background: var(--bg-primary); border-radius: 12rpx; padding: 20rpx; font-size: 28rpx; box-sizing: border-box; }
+.review-add-page__picker-value { display: flex; align-items: center; color: var(--text-primary); }
+.review-add-page__submit { width: calc(100% - 32rpx); height: 88rpx; background: var(--danger); color: #fff; border-radius: 44rpx; font-size: 32rpx; border: none; margin: 32rpx 16rpx; position: fixed; bottom: 24rpx; left: 16rpx; right: 16rpx; width: calc(100% - 32rpx); }
 </style>

@@ -1,3 +1,5 @@
+import { ossImage } from '@/utils/ossImage'
+
 /**
  * 二手模块共享工具 — P0-1 多图裂图修复 + 通用展示工具
  *
@@ -29,9 +31,10 @@ export function parseOrderImgs(orderImg?: string | null): string[] {
   }
 }
 
-/** 取商品首图（列表卡/推荐卡用），无图返回空串（渲染端显示占位） */
+/** 取商品首图（列表卡/推荐卡用），无图返回空串（渲染端显示占位）。
+ *  V58: 统一追加 OSS 压缩参数（列表卡 300px），降低商品图流量与解码开销 */
 export function firstOrderImg(orderImg?: string | null): string {
-  return parseOrderImgs(orderImg)[0] || ''
+  return ossImage(parseOrderImgs(orderImg)[0] || '', 300, 300)
 }
 
 /** 价格格式化（两位小数），非法输入返回 0.00 */

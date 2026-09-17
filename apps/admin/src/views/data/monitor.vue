@@ -37,7 +37,7 @@
       :gutter="16"
     >
       <el-col :span="6">
-        <el-card shadow="hover">
+        <el-card shadow="hover" class="feige-glass-card feige-hover-lift">
           <el-statistic
             :title="t('CPU使用率')"
             :value="monitor.cpuUsage || 0"
@@ -52,7 +52,7 @@
         </el-card>
       </el-col>
       <el-col :span="6">
-        <el-card shadow="hover">
+        <el-card shadow="hover" class="feige-glass-card feige-hover-lift">
           <el-statistic
             :title="t('内存使用率')"
             :value="monitor.memUsage || 0"
@@ -67,7 +67,7 @@
         </el-card>
       </el-col>
       <el-col :span="6">
-        <el-card shadow="hover">
+        <el-card shadow="hover" class="feige-glass-card feige-hover-lift">
           <el-statistic
             :title="t('磁盘使用率')"
             :value="monitor.diskUsage || 0"
@@ -82,7 +82,7 @@
         </el-card>
       </el-col>
       <el-col :span="6">
-        <el-card shadow="hover">
+        <el-card shadow="hover" class="feige-glass-card feige-hover-lift">
           <el-statistic
             :title="t('在线用户')"
             :value="monitor.onlineUsers || 0"

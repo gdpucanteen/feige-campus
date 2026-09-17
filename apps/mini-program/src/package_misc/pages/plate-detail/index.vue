@@ -256,13 +256,13 @@ useShareTimeline(() => ({
 </script>
 
 <style lang="scss">
-.plate-detail { min-height: 100vh; background: #f5f5f5; padding-bottom: 120rpx; }
+.plate-detail { min-height: 100vh; background: var(--bg-primary); padding-bottom: 120rpx; }
 
 .plate-detail__header { position: relative; }
 .plate-detail__bg {
   position: absolute; left: 0; top: 0; width: 100%; height: 100%;
   object-fit: cover;
-  &--fallback { background: linear-gradient(135deg, #4f46e5, #7c3aed); }
+  &--fallback { background: linear-gradient(135deg, var(--accent), var(--secondary)); }
 }
 .plate-detail__head-content {
   position: relative;
@@ -272,7 +272,7 @@ useShareTimeline(() => ({
 .plate-detail__avatar {
   width: 120rpx; height: 120rpx; border-radius: 24rpx;
   border: 4rpx solid rgba(255,255,255,0.8);
-  background: #f0f0f0; flex-shrink: 0;
+  background: var(--border-light); flex-shrink: 0;
 }
 .plate-detail__info { flex: 1; margin-left: 24rpx; display: flex; flex-direction: column; gap: 8rpx; }
 .plate-detail__name { font-size: 34rpx; font-weight: 700; color: #fff; text-shadow: 0 1rpx 4rpx rgba(0,0,0,0.3); }
@@ -295,7 +295,7 @@ useShareTimeline(() => ({
 .plate-detail__join {
   flex-shrink: 0;
   padding: 12rpx 32rpx; border-radius: 36rpx;
-  background: #fff; color: #4f46e5; font-size: 26rpx; font-weight: 600;
+  background: #fff; color: var(--accent); font-size: 26rpx; font-weight: 600;
   &--active { background: rgba(255,255,255,0.25); color: #fff; }
 }
 
@@ -303,30 +303,30 @@ useShareTimeline(() => ({
   display: flex; align-items: center; gap: 16rpx;
   padding: 24rpx 32rpx 8rpx;
 }
-.plate-detail__feed-title { font-size: 30rpx; font-weight: 600; color: #333; margin-right: auto; }
-.plate-detail__sort { font-size: 26rpx; color: #999; }
-.plate-detail__sort--active { color: #4f46e5; font-weight: 600; }
+.plate-detail__feed-title { font-size: 30rpx; font-weight: 600; color: var(--text-primary); margin-right: auto; }
+.plate-detail__sort { font-size: 26rpx; color: var(--text-tertiary); }
+.plate-detail__sort--active { color: var(--accent); font-weight: 600; }
 .plate-detail__sort-sep { font-size: 22rpx; color: #ddd; }
 /* P2-4: 失物招领分类筛选 */
 .plate-detail__lf-tabs { display: flex; gap: 14rpx; padding: 8rpx 32rpx 12rpx; }
-.plate-detail__lf-tab { font-size: 24rpx; color: #666; background: #fff; border-radius: 26rpx; padding: 8rpx 26rpx; }
-.plate-detail__lf-tab--active { color: #fff; background: #4f46e5; font-weight: 600; }
+.plate-detail__lf-tab { font-size: 24rpx; color: var(--text-secondary); background: #fff; border-radius: 26rpx; padding: 8rpx 26rpx; }
+.plate-detail__lf-tab--active { color: #fff; background: var(--accent); font-weight: 600; }
 
 .plate-detail__loading, .plate-detail__empty {
   display: flex; flex-direction: column; align-items: center;
   padding: 120rpx 0;
 }
-.plate-detail__empty-text { font-size: 26rpx; color: #999; margin-top: 16rpx; }
+.plate-detail__empty-text { font-size: 26rpx; color: var(--text-tertiary); margin-top: 16rpx; }
 .plate-detail__list { padding: 16rpx; }
-.plate-detail__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: #ccc; }
-.plate-detail__load-more { text-align: center; padding: 24rpx; font-size: 26rpx; color: #4f46e5; }
+.plate-detail__end { text-align: center; padding: 24rpx; font-size: 24rpx; color: var(--text-disabled); }
+.plate-detail__load-more { text-align: center; padding: 24rpx; font-size: 26rpx; color: var(--accent); }
 
 .plate-detail__fab {
   position: fixed; right: 32rpx; bottom: 140rpx;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   width: 104rpx; height: 104rpx; border-radius: 50%;
-  background: #4f46e5; color: #fff;
-  box-shadow: 0 8rpx 24rpx rgba(79, 70, 229, 0.4);
+  background: var(--accent); color: #fff;
+  box-shadow: var(--shadow-fab);
   z-index: 100;
 }
 .plate-detail__fab-icon { font-size: 32rpx; line-height: 1.2; }

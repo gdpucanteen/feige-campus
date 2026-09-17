@@ -235,6 +235,37 @@
                 @update:model-value="(v) => updatePageSettings('navTitle', v)"
               />
             </el-form-item>
+            <!-- V58 DIY: 页面主题色 — 覆盖渲染端 --accent，token 化渲染器全局跟随 -->
+            <el-form-item :label="t('admin.pageBuilder.pageAccent')">
+              <div class="color-row">
+                <el-color-picker
+                  :model-value="pageSettings.accentColor"
+                  @update:model-value="(v) => updatePageSettings('accentColor', v)"
+                />
+                <el-input
+                  :model-value="pageSettings.accentColor"
+                  size="small"
+                  style="width: 100px"
+                  :placeholder="t('默认品牌色')"
+                  @update:model-value="(v) => updatePageSettings('accentColor', v)"
+                />
+              </div>
+              <div class="accent-presets">
+                <span
+                  v-for="preset in ACCENT_PRESETS"
+                  :key="preset"
+                  class="accent-presets__dot"
+                  :style="{ background: preset }"
+                  :title="preset"
+                  @click="updatePageSettings('accentColor', preset)"
+                />
+                <el-button
+                  text
+                  size="small"
+                  @click="updatePageSettings('accentColor', null)"
+                >{{ t('admin.pageBuilder.accentReset') }}</el-button>
+              </div>
+            </el-form-item>
           </el-collapse-item>
         </el-collapse>
       </el-form>
@@ -290,6 +321,9 @@ const emit = defineEmits<{
   'update:pageSettings': [PageSettings]
 }>()
 
+/** V58 DIY: 页面主题色预设（点击套用，重置回品牌色） */
+const ACCENT_PRESETS = ['#4f46e5', '#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#8b5cf6', '#111827']
+
 const collapsedGroups = ref<string[]>(['间距'])
 const propSearch = ref('')
 
@@ -333,9 +367,11 @@ const updateProp = (key: string, value: unknown) => {
   }
 }
 
-/** P0-4: 页面设置变更向父级（编辑器状态）回写，保存时随 schema 持久化 */
-const updatePageSettings = (key: 'bgColor' | 'navTitle', value: string | null) => {
+/** P0-4: 页面设置变更向父级（编辑器状态）回写，保存时随 schema 持久化。
+ *  V58 DIY: key 扩展 accentColor（页面主题色） */
+const updatePageSettings = (key: 'bgColor' | 'navTitle' | 'accentColor', value: string | null) => {
   emit('update:pageSettings', { ...props.pageSettings, [key]: value || undefined })
+  emit('change')
 }
 
 const handleImageUpload = async (options: { file: File }, propKey: string) => {
@@ -363,21 +399,29 @@ const getDefaultListItem = (fields?: ListItemField[]) => {
 </script>
 
 <style scoped>
-.sidebar-title { padding: 12px 16px; font-weight: 600; font-size: 14px; border-bottom: 1px solid #f0f0f0; display: flex; justify-content: space-between; align-items: center; }
+.sidebar-title { padding: 12px 16px; font-weight: 600; font-size: 14px; border-bottom: 1px solid var(--feige-divider-color); display: flex; justify-content: space-between; align-items: center; }
 .sidebar-scroll { flex: 1; }
 .props-header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; padding: 0 4px; }
 .props-search { margin-bottom: 8px; }
-.props-desc { font-size: 12px; color: #909399; }
+.props-desc { font-size: 12px; color: var(--feige-text-secondary); }
 .props-visibility-row { padding: 8px 4px 12px; border-bottom: 1px solid #f5f5f5; margin-bottom: 8px; }
 .props-empty { text-align: center; padding: 48px 24px; color: #c0c4cc; display: flex; flex-direction: column; align-items: center; height: 100%; justify-content: center; }
 .props-empty-icon { width: 56px; height: 56px; border-radius: 50%; background: #f5f3ff; display: flex; align-items: center; justify-content: center; margin-bottom: 16px; }
 .props-empty-title { font-size: 14px; font-weight: 600; color: #606266; margin-bottom: 6px; }
 .props-empty-desc { font-size: 12px; color: #c0c4cc; line-height: 1.6; margin: 0; }
-.props-empty-tip { margin-top: 16px; padding: 8px 14px; background: #f5f7fa; border-radius: 8px; font-size: 12px; color: #909399; }
+.props-empty-tip { margin-top: 16px; padding: 8px 14px; background: #f5f7fa; border-radius: 8px; font-size: 12px; color: var(--feige-text-secondary); }
+.accent-presets { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+.accent-presets__dot {
+  width: 18px; height: 18px; border-radius: 50%; cursor: pointer;
+  border: 2px solid var(--feige-header-bg);
+  box-shadow: 0 0 0 1px var(--feige-border-color-strong);
+  transition: transform var(--feige-duration-fast) var(--feige-ease-spring);
+}
+.accent-presets__dot:hover { transform: scale(1.25); }
 .color-row { display: flex; align-items: center; gap: 8px; }
 .image-upload { display: flex; flex-direction: column; gap: 8px; }
 :deep(.el-collapse-item__header) { font-size: 13px; font-weight: 600; }
 :deep(.el-collapse-item__content) { padding-bottom: 0; }
 :deep(.el-form-item--small) { margin-bottom: 12px; }
-:deep(.el-form-item__label) { font-size: 12px; color: #666; padding-bottom: 4px; }
+:deep(.el-form-item__label) { font-size: 12px; color: var(--feige-text-secondary); padding-bottom: 4px; }
 </style>

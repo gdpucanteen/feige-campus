@@ -190,7 +190,25 @@ public class Secondhand implements Serializable {
     @TableField("order_seller_review_time")
     private LocalDateTime orderSellerReviewTime;
 
+    /**
+     * P2-9.6: 买家评价交易标签（逗号分隔，如：出货快,描述相符）
+     */
+    @TableField("order_buyer_review_tags")
+    private String orderBuyerReviewTags;
+
+    /**
+     * P2-9.6: 卖家评价交易标签（逗号分隔）
+     */
+    @TableField("order_seller_review_tags")
+    private String orderSellerReviewTags;
+
     @TableLogic
     @TableField(value = "deleted")
     private Integer deleted;
+
+    /**
+     * P2: "我想要"人数（瞬态，detail 接口按 want 表聚合填充，不落库）
+     */
+    @TableField(exist = false)
+    private Long wantCount;
 }
