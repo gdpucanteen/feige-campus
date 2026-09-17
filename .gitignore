@@ -111,3 +111,7 @@ i18n-check.cjs
 .env.development
 .env.production
 .mvn-settings-local.xml
+
+# 审计灾备/推送修复: 本地Maven仓库与备份产物不入库(606MB odc.mv.db曾致GH001推送拒绝)
+.m2/
+backups/
