@@ -112,17 +112,17 @@ class PaymentRefundEntitlementClawbackTest extends MybatisPlusTestBase {
                 .setOrderType("VIP");
         when(mapper.selectOne(any(), anyBoolean())).thenReturn(record);
         when(mapper.update(isNull(), any())).thenReturn(1);
-        when(vipService.revokeVipForRefund("u1")).thenReturn(true);
+        when(vipService.revokeVipForRefund(eq("u1"), any())).thenReturn(true);
         var refundService = mockRefundService();
 
         int result = service.refundWithOrderNum(new BigDecimal("30"), "vip_o1");
 
         assertEquals(1, result);
-        verify(vipService).revokeVipForRefund("u1");
+        verify(vipService).revokeVipForRefund(eq("u1"), any());
         verify(refundService).create(any());
         // 吊销必须发生在渠道受理之前（钱退出去之前权益先收回来）
         InOrder inOrder = inOrder(vipService, refundService);
-        inOrder.verify(vipService).revokeVipForRefund("u1");
+        inOrder.verify(vipService).revokeVipForRefund(eq("u1"), any());
         inOrder.verify(refundService).create(any());
     }
 
@@ -134,11 +134,11 @@ class PaymentRefundEntitlementClawbackTest extends MybatisPlusTestBase {
                 .setOrderType("VIP");
         when(mapper.selectOne(any(), anyBoolean())).thenReturn(record);
         when(mapper.update(isNull(), any())).thenReturn(1);
-        when(vipService.revokeVipForRefund("u2")).thenReturn(false);
+        when(vipService.revokeVipForRefund(eq("u2"), any())).thenReturn(false);
 
         assertThrows(BusinessException.class,
                 () -> service.refundWithOrderNum(new BigDecimal("30"), "vip_o2"));
-        verify(vipService).revokeVipForRefund("u2");
+        verify(vipService).revokeVipForRefund(eq("u2"), any());
         verify(payConfig, never()).getRefundService();
     }
 
@@ -155,7 +155,7 @@ class PaymentRefundEntitlementClawbackTest extends MybatisPlusTestBase {
         int result = service.refundWithOrderNum(new BigDecimal("20"), "vip_o3");
 
         assertEquals(1, result);
-        verify(vipService, never()).revokeVipForRefund(anyString());
+        verify(vipService, never()).revokeVipForRefund(anyString(), any());
         verify(refundService).create(any());
     }
 
@@ -167,13 +167,13 @@ class PaymentRefundEntitlementClawbackTest extends MybatisPlusTestBase {
                 .setOrderType("VIP");
         when(mapper.selectOne(any(), anyBoolean())).thenReturn(record);
         when(mapper.update(isNull(), any())).thenReturn(1);
-        when(vipService.revokeVipForRefund("u4")).thenReturn(true);
+        when(vipService.revokeVipForRefund(eq("u4"), any())).thenReturn(true);
         var refundService = mockRefundService();
 
         int result = service.refundWithOrderNum(BigDecimal.ONE, "vip_o4");
 
         assertEquals(1, result);
-        verify(vipService).revokeVipForRefund("u4");
+        verify(vipService).revokeVipForRefund(eq("u4"), any());
         verify(refundService).create(any());
     }
 

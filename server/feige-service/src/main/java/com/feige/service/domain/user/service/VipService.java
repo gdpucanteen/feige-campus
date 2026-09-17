@@ -42,9 +42,12 @@ public interface VipService extends IService<Vip> {
      * 无有效会员或 CAS 未命中（并发变动/已被定时任务过期）时返回 false，调用方必须拒绝退款，
      * 防"付费激活→原路退款→永久保留 VIP"无限循环，也防"VIP 已过期消费完→仍退款"反向套利。
      *
-     * @return true=已吊销(退款放行)；false=无有效VIP或并发冲突(调用方拒绝退款)
+     * @param orderVipId 退款订单激活时关联的会员ID（payRecord.relatedId）；空值走原行为。
+     *                    若与当前生效会员不一致（用户已用后续订单续费），跳过吊销并返回 true——
+     *                    退款仅退该笔资金，不回收由其他订单支撑的现有权益。
+     * @return true=已吊销或无需吊销(退款放行)；false=无有效VIP或并发冲突(调用方拒绝退款)
      */
-    boolean revokeVipForRefund(String userId);
+    boolean revokeVipForRefund(String userId, String orderVipId);
 
     /**
      * V8-R1配套: 退款异步失败回调时恢复被 {@link #revokeVipForRefund} 吊销的会员（CAS state 3→1/2）。

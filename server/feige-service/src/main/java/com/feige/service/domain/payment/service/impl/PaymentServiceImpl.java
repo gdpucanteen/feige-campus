@@ -134,6 +134,9 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
     @org.springframework.beans.factory.annotation.Autowired
     private com.feige.service.domain.social.service.SignUpService signUpService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.feige.service.domain.social.service.ClockInService clockInService;
+
     /**
      * V8-R1修复(dim-offensive A-1, P0): VIP 退款权益回收依赖 — 字段注入避免改动既有构造器签名(多处单测按13参构造)。
      * VipServiceImpl 构造器反向依赖 PaymentService(超额差额退款)，与 SecondhandService 同款
@@ -1290,8 +1293,33 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                 }
                 return null;
             }
-            case "CLOCK_IN" -> throw new BusinessException(ErrorCode.VALIDATION_ERROR,
-                    "打卡订单奖励已发放，不支持退款");
+            case "CLOCK_IN" -> {
+                // 审计P1-20修复: 原一刀切禁退形成"钱已收、服务未履约、退款被拒"闭环。
+                // 改为按履约事实判定: 用户在该活动下尚无任何成功打卡(state≥1)→未履约，放行退款；
+                // 已产生真实打卡→奖励无法安全回收，维持禁退。核验异常按已履约拒绝(宁拒误退)。
+                if (clockInService == null) {
+                    throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "打卡服务不可用，无法核验履约状态");
+                }
+                boolean fulfilled = true;
+                if (org.springframework.util.StringUtils.hasText(record.getRelatedId())) {
+                    try {
+                        var records = clockInService.getMyRecords(record.getUserId(), record.getRelatedId());
+                        fulfilled = records != null && records.stream()
+                                .anyMatch(r -> r.getState() != null && r.getState() >= 1);
+                    } catch (Exception verifyEx) {
+                        log.warn("打卡履约核验失败，保守拒绝退款: orderNum={}, err={}",
+                                record.getOrderNum(), verifyEx.getMessage());
+                    }
+                } else {
+                    log.warn("打卡订单缺少关联活动ID，保守拒绝退款: orderNum={}", record.getOrderNum());
+                }
+                if (fulfilled) {
+                    throw new BusinessException(ErrorCode.VALIDATION_ERROR,
+                            "打卡订单已产生打卡记录，奖励无法回收，不支持退款");
+                }
+                log.info("打卡订单退款放行(零履约): orderNum={}, userId={}", record.getOrderNum(), record.getUserId());
+                return null; // 款项未入钱包，无回收句柄
+            }
             case "AI_TOKEN" -> {
                 // D3-04修复: 资源点充值退款必须先扣回已入账资源点，余额不足拒绝退款
                 if (aiTokenService == null) {
@@ -1326,7 +1354,7 @@ public class PaymentServiceImpl extends ServiceImpl<PayRecordMapper, PayRecord> 
                 if (vipService == null) {
                     throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "会员服务不可用，无法退款");
                 }
-                boolean revoked = vipService.revokeVipForRefund(record.getUserId());
+                boolean revoked = vipService.revokeVipForRefund(record.getUserId(), record.getRelatedId());
                 if (!revoked) {
                     throw new BusinessException(ErrorCode.VALIDATION_ERROR, "未找到有效VIP，无法退款");
                 }

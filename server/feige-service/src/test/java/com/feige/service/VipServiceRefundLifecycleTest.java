@@ -67,7 +67,7 @@ class VipServiceRefundLifecycleTest extends MybatisPlusTestBase {
                 .when(service).getOne(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class), anyBoolean());
         doReturn(true).when(service).update(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
 
-        assertTrue(service.revokeVipForRefund("u1"));
+        assertTrue(service.revokeVipForRefund("u1", null));
     }
 
     @Test
@@ -75,7 +75,7 @@ class VipServiceRefundLifecycleTest extends MybatisPlusTestBase {
     void revokeWithoutActiveVipReturnsFalse() {
         doReturn(null).when(service).getOne(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class), anyBoolean());
 
-        assertFalse(service.revokeVipForRefund("u1"));
+        assertFalse(service.revokeVipForRefund("u1", null));
     }
 
     @Test
@@ -84,7 +84,7 @@ class VipServiceRefundLifecycleTest extends MybatisPlusTestBase {
         // 查询条件含 expireTime > now，过期记录查不到 → getOne 返回 null
         doReturn(null).when(service).getOne(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class), anyBoolean());
 
-        assertFalse(service.revokeVipForRefund("u1"));
+        assertFalse(service.revokeVipForRefund("u1", null));
     }
 
     @Test
@@ -94,14 +94,14 @@ class VipServiceRefundLifecycleTest extends MybatisPlusTestBase {
                 .when(service).getOne(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class), anyBoolean());
         doReturn(false).when(service).update(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
 
-        assertFalse(service.revokeVipForRefund("u1"));
+        assertFalse(service.revokeVipForRefund("u1", null));
     }
 
     @Test
     @DisplayName("revoke: userId 为空 → 直接返回 false")
     void revokeBlankUserIdReturnsFalse() {
-        assertFalse(service.revokeVipForRefund(""));
-        assertFalse(service.revokeVipForRefund(null));
+        assertFalse(service.revokeVipForRefund("", null));
+        assertFalse(service.revokeVipForRefund(null, null));
     }
 
     @Test

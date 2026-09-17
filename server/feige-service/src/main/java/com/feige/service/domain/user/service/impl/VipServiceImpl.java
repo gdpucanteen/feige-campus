@@ -177,18 +177,60 @@ public class VipServiceImpl extends ServiceImpl<VipMapper, Vip> implements VipSe
         // SVC-015修复: 使用 CAS insertIfNoActiveVip 原子插入，防止并发重复激活
         // SQL: INSERT ... WHERE NOT EXISTS (SELECT 1 FROM bbs_vip WHERE userId = ? AND state = 1)
         int inserted = baseMapper.insertIfNoActiveVip(vip);
+        Vip resultVip;
         if (inserted == 0) {
-            // 已有生效中的会员，回滚抢占标记
-            payRecord.setRelatedId(null);
+            // 审计P1-16修复(续费顺延): 已有生效会员不再报错——顺延expireTime并关联订单到现有会员。
+            // 原实现付款已发生却激活失败("当前会员尚未过期")，用户必须走客服退款。
+            // 乐观锁防并发续费丢延期: 以读到的 expireTime 为 CAS 条件，失败重读重试（最多3次）。
+            boolean extended = false;
+            Vip active = null;
+            for (int attempt = 0; attempt < 3 && !extended; attempt++) {
+                active = getOne(new LambdaQueryWrapper<Vip>()
+                        .eq(Vip::getUserId, userId)
+                        .eq(Vip::getState, 1)
+                        .orderByDesc(Vip::getExpireTime)
+                        .last("LIMIT 1"), false);
+                if (active == null) {
+                    break; // 并发下会员刚好过期/被吊销 → 放弃顺延，走下方回滚重试路径
+                }
+                LocalDateTime base = active.getExpireTime() != null && active.getExpireTime().isAfter(now)
+                        ? active.getExpireTime() : now;
+                LocalDateTime newExpire = switch (vipType) {
+                    case 1 -> base.plusMonths(1);
+                    case 2 -> base.plusMonths(3);
+                    default -> base.plusYears(1);
+                };
+                extended = baseMapper.update(null, new LambdaUpdateWrapper<Vip>()
+                        .eq(Vip::getId, active.getId())
+                        .eq(Vip::getState, 1)
+                        .eq(Vip::getExpireTime, active.getExpireTime())
+                        .set(Vip::getExpireTime, newExpire)
+                        .set(Vip::getVipType, vipType)
+                        .set(Vip::getUpdateTime, now)) > 0;
+                if (extended) {
+                    active.setExpireTime(newExpire);
+                    active.setVipType(vipType);
+                }
+            }
+            if (!extended || active == null) {
+                // 回滚抢占标记并提示重试（保持原"激活失败回滚关联"语义）
+                payRecord.setRelatedId(null);
+                payRecord.setUpdateTime(LocalDateTime.now());
+                payRecordService.saveRelatedId(payRecord);
+                throw new BusinessException(ErrorCode.VALIDATION_ERROR, "会员状态已变化，续费失败，请重试");
+            }
+            // 关联支付订单到现有会员（退款归属判定依赖该关联）
+            payRecord.setRelatedId(active.getId());
             payRecord.setUpdateTime(LocalDateTime.now());
             payRecordService.saveRelatedId(payRecord);
-            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "当前会员尚未过期");
+            resultVip = active;
+        } else {
+            // 标记支付订单已被使用
+            payRecord.setRelatedId(vip.getId());
+            payRecord.setUpdateTime(LocalDateTime.now());
+            payRecordService.saveRelatedId(payRecord);
+            resultVip = vip;
         }
-
-        // 标记支付订单已被使用
-        payRecord.setRelatedId(vip.getId());
-        payRecord.setUpdateTime(LocalDateTime.now());
-        payRecordService.saveRelatedId(payRecord);
 
         // SVC-039修复: 超额支付退款差额
         if (payRecord.getAmount().compareTo(expectedPrice) > 0) {
@@ -209,8 +251,9 @@ public class VipServiceImpl extends ServiceImpl<VipMapper, Vip> implements VipSe
             }
         }
 
-        log.info("会员激活成功: userId={}, vipType={}, orderNum={}, expireTime={}", userId, vipType, orderNum, expireTime);
-        return vip;
+        log.info("会员激活成功: userId={}, vipType={}, orderNum={}, expireTime={}, renewed={}",
+                userId, vipType, orderNum, resultVip.getExpireTime(), resultVip != vip);
+        return resultVip;
     }
 
     private String getVipTypeName(int vipType) {
@@ -231,7 +274,7 @@ public class VipServiceImpl extends ServiceImpl<VipMapper, Vip> implements VipSe
      * 未命中即返回 false，由调用方拒绝退款 — 宁可拒退不可"钱退了权益还在"。
      */
     @Override
-    public boolean revokeVipForRefund(String userId) {
+    public boolean revokeVipForRefund(String userId, String orderVipId) {
         if (!StringUtils.hasText(userId)) {
             return false;
         }
@@ -245,6 +288,14 @@ public class VipServiceImpl extends ServiceImpl<VipMapper, Vip> implements VipSe
         if (vip == null) {
             log.info("VIP退款吊销: 未找到当前有效会员, userId={}", userId);
             return false;
+        }
+        // 审计P1-16修复(退款归属): 退款订单关联的会员不是当前生效会员——用户已用后续订单续费，
+        // 现有权益由其他订单支撑，退款只退该笔资金、不回收现有权益（原实现按 userId 无差别吊销，
+        // 续费后再退旧单会误伤在期会员）。relatedId 为空的历史单保持原行为。
+        if (StringUtils.hasText(orderVipId) && !orderVipId.equals(vip.getId())) {
+            log.info("VIP退款吊销跳过(退款订单非当前会员来源): userId={}, orderVipId={}, currentVipId={}",
+                    userId, orderVipId, vip.getId());
+            return true;
         }
         boolean revoked = update(new LambdaUpdateWrapper<Vip>()
                 .eq(Vip::getId, vip.getId())
