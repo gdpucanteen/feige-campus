@@ -88,7 +88,7 @@ class AdminErrandControllerTest extends AdminTestBase {
     }
 
     @Test
-    @DisplayName("修改订单状态-非法状态值应返回422")
+    @DisplayName("修改订单状态-非法状态值应返回80001校验错误")
     void testUpdateOrderState_invalidState() {
         CommonResult<Void> result = controller.updateOrderState("errand001", 999);
 

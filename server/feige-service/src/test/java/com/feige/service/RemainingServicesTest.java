@@ -492,7 +492,7 @@ class RemainingServicesTest extends MybatisPlusTestBase {
             order.setPublisherId("user001");
             order.setOrderState(3); // FINISHED
             doReturn(order).when(taskOrderService).getById("o001");
-            assertThrows(Exception.class, () -> taskOrderService.cancelOrder("o001", "user001"));
+            assertThrows(BusinessException.class, () -> taskOrderService.cancelOrder("o001", "user001"));
         }
 
         @Test

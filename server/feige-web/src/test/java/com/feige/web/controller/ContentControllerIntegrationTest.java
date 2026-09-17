@@ -36,11 +36,11 @@ class ContentControllerIntegrationTest {
     }
 
     @Test
-    @DisplayName("获取帖子详情-不存在的ID应返回错误")
+    @DisplayName("获取帖子详情-不存在的ID应返回HTTP 404")
     void testGetContentById_NotFound() throws Exception {
         mockMvc.perform(get("/v1/content/non-existent-id"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.code").exists());
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value(404));
     }
 
     @Test

@@ -355,7 +355,7 @@ class TemplatesTest extends MybatisPlusTestBase {
 
         @Test
         @DisplayName("私有构造-不可实例化(空构造不抛异常)")
-        void privateConstructor_throwsException() throws NoSuchMethodException {
+        void privateConstructor_reflectionInstantiation() throws NoSuchMethodException {
             java.lang.reflect.Constructor<CasTemplate> constructor = CasTemplate.class.getDeclaredConstructor();
             constructor.setAccessible(true);
             // CasTemplate 私有构造为空方法体，不会抛 InvocationTargetException

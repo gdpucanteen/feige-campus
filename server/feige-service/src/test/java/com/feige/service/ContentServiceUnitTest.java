@@ -211,15 +211,15 @@ class ContentServiceUnitTest extends MybatisPlusTestBase {
     // ==================== 补充用例 ≥15 ====================
 
     @Test
-    @DisplayName("publishContent-null内容对象抛出异常")
+    @DisplayName("publishContent-null内容对象触发NPE(实现无显式判空)")
     void publishContent_nullContent_throwsException() {
         when(valueOperations.increment(anyString())).thenReturn(1L);
-        assertThrows(Exception.class, () -> contentService.publishContent(null));
+        assertThrows(NullPointerException.class, () -> contentService.publishContent(null));
     }
 
     @Test
     @DisplayName("publishContent-null userId不抛异常(无校验)")
-    void publishContent_nullUserId_throwsException() {
+    void publishContent_nullUserId_noValidation() {
         Content content = new Content();
         content.setTitle("标题");
         content.setContentText("内容");

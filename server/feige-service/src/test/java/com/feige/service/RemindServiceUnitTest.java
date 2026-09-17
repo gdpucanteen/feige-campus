@@ -1,6 +1,7 @@
 package com.feige.service;
 
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.conditions.AbstractWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.feige.common.exception.BusinessException;
 import com.feige.common.result.ErrorCode;
@@ -13,6 +14,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -20,6 +22,7 @@ import org.mockito.quality.Strictness;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Collections;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -100,11 +103,25 @@ class RemindServiceUnitTest extends MybatisPlusTestBase {
         }
 
         @Test
-        @DisplayName("非本人通知时幂等返回(不抛异常, INFRA-042 CAS设计)")
+        @DisplayName("非本人通知时幂等返回: CAS条件中包含所属userId校验")
         void notOwner_idempotentNoException() {
-            // INFRA-042: CAS 条件中包含 userId 校验，无权操作时 update 返回 false
+            // INFRA-042: CAS 条件中包含 userId 校验，无权操作时 update 返回 false。
+            // 用他人 userId 调用，并验证 CAS wrapper 的参数确实携带该 userId(而非仅依赖 update 返回值)
             doReturn(false).when(remindService).update(any(Wrapper.class));
-            assertDoesNotThrow(() -> remindService.markAsRead("remind001", "user001"));
+
+            ArgumentCaptor<Wrapper<Remind>> captor = ArgumentCaptor.forClass(Wrapper.class);
+            assertDoesNotThrow(() -> remindService.markAsRead("remind001", "attacker002"));
+
+            verify(remindService).update(captor.capture());
+            @SuppressWarnings("unchecked")
+            AbstractWrapper<Remind, ?, ?> casWrapper = (AbstractWrapper<Remind, ?, ?>) captor.getValue();
+            // MyBatis-Plus的eq()参数在getSqlSegment()时才物化, 必须先触发渲染
+            String sqlSegment = casWrapper.getSqlSegment();
+            Map<String, Object> params = casWrapper.getParamNameValuePairs();
+            // CAS条件必须同时绑定 remindId 与 操作者userId(权限校验在SQL层完成)
+            assertTrue(sqlSegment.contains("id") && sqlSegment.contains("userId"));
+            assertTrue(params.containsValue("remind001"), "params=" + params);
+            assertTrue(params.containsValue("attacker002"), "params=" + params);
         }
 
         @Test

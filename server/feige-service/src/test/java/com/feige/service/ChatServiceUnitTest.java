@@ -142,7 +142,7 @@ class ChatServiceUnitTest extends MybatisPlusTestBase {
 
     @Test
     @DisplayName("sendMessage-空senderId不抛异常(仅校验消息内容)")
-    void sendMessage_emptySenderId_throwsException() {
+    void sendMessage_emptySenderId_accepted() {
         Chat chat = new Chat();
         chat.setSenderId("");
         chat.setReceiverId("user002");
@@ -153,7 +153,7 @@ class ChatServiceUnitTest extends MybatisPlusTestBase {
 
     @Test
     @DisplayName("sendMessage-空receiverId不抛异常(仅校验消息内容)")
-    void sendMessage_emptyReceiverId_throwsException() {
+    void sendMessage_emptyReceiverId_accepted() {
         Chat chat = new Chat();
         chat.setSenderId("user001");
         chat.setReceiverId("");

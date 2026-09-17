@@ -92,11 +92,13 @@ class CommonConstantsTest {
     }
 
     @Test
-    @DisplayName("私有构造函数-可创建实例（空构造器）")
-    void privateConstructor_throwsException() throws NoSuchMethodException {
+    @DisplayName("私有构造函数-反射可实例化(实例化后字段保持静态常量语义)")
+    void privateConstructor_reflectionInstantiation() throws NoSuchMethodException {
         Constructor<CommonConstants> constructor = CommonConstants.class.getDeclaredConstructor();
         constructor.setAccessible(true);
         // 私有构造函数不会抛异常，但通过反射可创建实例
         assertDoesNotThrow(() -> constructor.newInstance());
+        // 常量类价值验证: 关键常量在任意实例化路径下保持不变
+        assertEquals(10000, CommonConstants.MAX_CONTENT_LENGTH);
     }
 }

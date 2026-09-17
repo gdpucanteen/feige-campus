@@ -168,16 +168,29 @@ class LotteryServiceUnitTest extends MybatisPlusTestBase {
     // ==================== 补充用例 ≥12 ====================
 
     @Test
-    @DisplayName("createLottery-contentId为空时抛出异常")
-    void createLottery_emptyUserId_throwsException() {
-        assertThrows(BusinessException.class,
-                () -> lotteryService.createLottery("user001", "", 1, "标题", null, null, 1, null, null));
+    @DisplayName("createLottery-userId/schoolId透传落库+初始状态0")
+    void createLottery_userAndSchoolId_persisted() {
+        when(lotteryActivityMapper.insert(any(LotteryActivity.class))).thenReturn(1);
+
+        String result = lotteryService.createLottery("user009", "content009", 7,
+                "毕业抽奖", null, null, 5, null, null);
+
+        assertNotNull(result);
+        verify(lotteryActivityMapper).insert(argThat((LotteryActivity a) ->
+                "user009".equals(a.getUserId())
+                        && Integer.valueOf(7).equals(a.getSchoolId())
+                        && Integer.valueOf(0).equals(a.getState())
+                        && Integer.valueOf(5).equals(a.getMinParticipants())));
     }
 
     @Test
-    @DisplayName("createLottery-title为空时抛出异常")
-    void createLottery_nullSchoolId_throwsException() {
-        assertThrows(BusinessException.class,
-                () -> lotteryService.createLottery("user001", "content001", null, "", null, null, 1, null, null));
+    @DisplayName("createLottery-null userId按现状透传(实现仅校验contentId/title)")
+    void createLottery_nullUserId_passthrough() {
+        when(lotteryActivityMapper.insert(any(LotteryActivity.class))).thenReturn(1);
+
+        assertDoesNotThrow(() -> lotteryService.createLottery(null, "content001", 1,
+                "标题", null, null, null, null, null));
+        verify(lotteryActivityMapper).insert(argThat((LotteryActivity a) ->
+                a.getUserId() == null));
     }
 }
