@@ -301,8 +301,8 @@ class VipServiceUnitTest extends MybatisPlusTestBase {
         }
 
         @Test
-        @DisplayName("已有生效中会员时回滚抢占并抛出异常")
-        void existingActiveVip_rollsBackClaim_throwsException() {
+        @DisplayName("已有生效中会员: 审计P1-16改为续费顺延expireTime并关联订单")
+        void existingActiveVip_extendsExpireTime() {
             PayRecord payRecord = new PayRecord();
             payRecord.setOrderNum("order001");
             payRecord.setUserId("user001");
@@ -310,6 +310,7 @@ class VipServiceUnitTest extends MybatisPlusTestBase {
             payRecord.setAmount(new BigDecimal("9.90"));
 
             Vip existingVip = new Vip();
+            existingVip.setId("vip001");
             existingVip.setState(1); // 已有生效中会员
             existingVip.setExpireTime(LocalDateTime.now().plusDays(30));
 
@@ -318,13 +319,44 @@ class VipServiceUnitTest extends MybatisPlusTestBase {
             // getMyVip内部调用getOne(wrapper, false)，需在spy上stub而非vipMapper.selectOne
             doReturn(existingVip).when(vipService).getOne(any(Wrapper.class), anyBoolean());
             doNothing().when(payRecordService).saveRelatedId(any());
-            // 覆盖 @BeforeEach 中的默认 mock: 已有生效中会员时 insertIfNoActiveVip 返回 0
+            // 覆盖 @BeforeEach 中的默认 mock: 已有生效中会员时 insertIfNoActiveVip 返回 0 → 走续费顺延分支
             when(vipMapper.insertIfNoActiveVip(any(Vip.class))).thenReturn(0);
+            when(vipMapper.update(any(), any())).thenReturn(1); // 顺延CAS成功
+
+            Vip result = vipService.activateVip("user001", 1, "order001");
+
+            assertSame(existingVip, result);
+            // 月卡: expireTime = 原30天基础上顺延1个月
+            assertTrue(result.getExpireTime().isAfter(LocalDateTime.now().plusDays(30)));
+            verify(vipMapper, atLeast(1)).update(any(), any());
+            // 订单关联到现有会员(退款归属判定依赖)
+            verify(payRecordService).saveRelatedId(argThat((PayRecord pr) -> "vip001".equals(pr.getRelatedId())));
+        }
+
+        @Test
+        @DisplayName("已有生效中会员但顺延CAS三次失败: 回滚抢占并提示重试")
+        void existingActiveVip_casExhausted_rollsBackClaim_throwsException() {
+            PayRecord payRecord = new PayRecord();
+            payRecord.setOrderNum("order001");
+            payRecord.setUserId("user001");
+            payRecord.setPayState(PayState.PAID.getCode());
+            payRecord.setAmount(new BigDecimal("9.90"));
+
+            Vip existingVip = new Vip();
+            existingVip.setId("vip001");
+            existingVip.setState(1);
+            existingVip.setExpireTime(LocalDateTime.now().plusDays(30));
+
+            doReturn(payRecord).when(payRecordService).getByOrderNum(any(), any());
+            when(payRecordService.claimIfUnused(any(), any(), any())).thenReturn(true);
+            doReturn(existingVip).when(vipService).getOne(any(Wrapper.class), anyBoolean());
+            when(vipMapper.insertIfNoActiveVip(any(Vip.class))).thenReturn(0);
+            when(vipMapper.update(any(), any())).thenReturn(0); // 顺延CAS三次全失败
 
             BusinessException ex = assertThrows(BusinessException.class,
                     () -> vipService.activateVip("user001", 1, "order001"));
             assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
-            assertTrue(ex.getMessage().contains("尚未过期"));
+            assertTrue(ex.getMessage().contains("续费失败"));
 
             // 验证回滚：relatedId被设为null
             verify(payRecordService).saveRelatedId(argThat((PayRecord pr) -> pr.getRelatedId() == null));
