@@ -259,6 +259,10 @@ docker compose up -d              # 启动所有服务
 - 清除缓存：pnpm store prune
 - 重新安装：rm -rf node_modules && pnpm install
 
+**Q: 单模块跑测试/编译报"找不到符号""程序包不存在""未知的状态码"，但源码明明有？**
+- 本地仓库里的旧构件在作祟：`mvn test -pl feige-service`（不带 `-am`）用的是本地仓库上一次 install 的 feige-common jar，实体/枚举新加的字段、状态码全部"不存在"
+- 处理：`mvn install -pl feige-common,feige-service -DskipTests` 刷新构件后重跑，或直接全 reactor `mvn test`（推荐，发布前也必须全量）
+
 **Q: 小程序无法预览？**
 - 确保使用微信开发者工具
 - 检查 AppID 配置（`apps/mini-program/project.config.json`）
