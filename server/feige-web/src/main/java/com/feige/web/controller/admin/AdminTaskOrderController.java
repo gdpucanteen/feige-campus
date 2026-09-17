@@ -33,6 +33,15 @@ public class AdminTaskOrderController {
     public CommonResult<Void> updateOrderState(
             @PathVariable String id,
             @RequestParam int state) {
+        // 审计P1修复(租户隔离): 非平台管理员仅能操作本校任务订单
+        var order = taskOrderService.getById(id);
+        if (!SecurityUtils.isSuperAdmin() && order != null) {
+            Long jwtSchoolId = SecurityUtils.getCurrentSchoolId();
+            if (order.getSchoolId() > 0 && jwtSchoolId != null
+                    && order.getSchoolId() != jwtSchoolId.intValue()) {
+                return CommonResult.fail(com.feige.common.result.ErrorCode.FORBIDDEN, "无权操作其他学校的任务订单");
+            }
+        }
         taskOrderService.adminUpdateState(id, state, SecurityUtils.getCurrentUserId());
         return CommonResult.ok(null, "状态已更新");
     }

@@ -31,6 +31,15 @@ public class AdminPartyController {
     @PutMapping("/{id}/close")
     @com.feige.web.security.RateLimit(key = "user", limit = 10, window = 60, name = "admin-party-close")
     public CommonResult<Void> closeParty(@PathVariable String id) {
+        // 审计P1修复(租户隔离): 非平台管理员仅能关闭本校组局
+        com.feige.service.domain.social.entity.Party party = partyService.getById(id);
+        if (party != null && !SecurityUtils.isSuperAdmin()) {
+            Long jwtSchoolId = SecurityUtils.getCurrentSchoolId();
+            if (party.getSchoolId() != null && party.getSchoolId() > 0
+                    && jwtSchoolId != null && party.getSchoolId() != jwtSchoolId.intValue()) {
+                return CommonResult.fail(com.feige.common.result.ErrorCode.FORBIDDEN, "无权操作其他学校的组局");
+            }
+        }
         partyService.adminCloseParty(id, SecurityUtils.getCurrentUserId());
         return CommonResult.ok(null, "组局已关闭");
     }
