@@ -28,6 +28,7 @@
           <view class="sh-orders__card-actions">
             <button v-if="order.state === 0" size="mini" @tap.stop="handlePay(order)">{{ t('立即付款') }}</button>
             <button v-if="order.state === 1" size="mini" @tap.stop="handleConfirm(order)">{{ t('确认收货') }}</button>
+            <button v-if="order.state === 1" size="mini" @tap.stop="handleErrand(order)">{{ t('校园闪送') }}</button>
             <button v-if="order.state === 2" size="mini" @tap.stop="handleReview(order)">{{ t('评价') }}</button>
           </view>
         </view>
@@ -56,12 +57,15 @@
 import { ref } from 'vue'
 import Taro, { useLoad } from '@tarojs/taro'
 import CustomNavBar from '@/components/CustomNavBar.vue'
-import { secondhandApi, commonApi } from '@/services/api'
+import { secondhandApi, commonApi, addressApi } from '@/services/api'
+import { useAnalytics } from '@/composables/useAnalytics'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 const auth = useAuthStore()
+// P2-9.8: 二手漏斗埋点（下单/闪送/支付节点）
+const { trackInteraction } = useAnalytics()
 const activeTab = ref<'all' | 'unpaid' | 'done'>('all')
 type Order = {
   id?: string | number
@@ -137,6 +141,30 @@ const handleConfirm = (order: Order) => {
     }
   })
 }
+
+// P2: 校园闪送 —— 为待收货订单创建跑腿闪送单（默认地址，费用3元，跳转跑腿单支付）
+const handleErrand = async (order: Order) => {
+  try {
+    const list = await addressApi.list()
+    const def = (list || []).find(a => a.isDefault === 1) || (list || [])[0]
+    if (!def) {
+      Taro.showModal({
+        title: t('需要收货地址'), content: t('请先添加收货地址再使用校园闪送'),
+        confirmText: t('去添加'),
+        success: (res) => { if (res.confirm) Taro.navigateTo({ url: '/package_misc/pages/address/index' }) },
+      })
+      return
+    }
+    const res = await secondhandApi.createDelivery(String(order.id ?? ''), `${def.contactName} ${def.contactPhone} ${def.address}`, 3)
+    const errandId = String((res as Record<string, unknown>)?.errandId || '')
+    trackInteraction('secondhand_errand_created', { itemId: order.id, errandId })
+    Taro.showToast({ title: t('闪送单已创建，请完成跑腿费支付'), icon: 'none', duration: 2000 })
+    setTimeout(() => { Taro.navigateTo({ url: `/package_errand/pages/my-orders/index` }) }, 1200)
+  } catch (e) {
+    Taro.showToast({ title: e instanceof Error ? e.message : t('创建失败'), icon: 'none' })
+  }
+}
+
 const handleReview = (order: Order) => {
   // D15修复: 不使用 showModal editable（微信不兼容），改为自定义弹窗收集评价
   reviewOrder.value = order
