@@ -138,6 +138,10 @@ public class AIController {
         // 消耗1积分（比对话便宜）
         aiTokenService.consumeToken(userId, 1);
         String summary = cozeService.summarize(content.getTitle(), content.getContentText());
+        // 审计P1修复: summarize 在 Coze 未配置/上游失败时返回 null——不退费则用户白扣积分
+        if (summary == null) {
+            aiTokenService.rechargeToken(userId, 1, "refund:" + java.util.UUID.randomUUID());
+        }
         return CommonResult.ok(java.util.Map.of(
                 "summary", summary != null ? summary : "",
                 "available", summary != null));
@@ -161,6 +165,10 @@ public class AIController {
         }
         aiTokenService.consumeToken(userId, 1);
         String copy = cozeService.generateSecondhandCopy(itemName, condition, notes);
+        // 审计P1修复: 文案生成失败（返回 null）时退回预扣积分
+        if (copy == null) {
+            aiTokenService.rechargeToken(userId, 1, "refund:" + java.util.UUID.randomUUID());
+        }
         return CommonResult.ok(java.util.Map.of(
                 "copy", copy != null ? copy : "",
                 "available", copy != null));

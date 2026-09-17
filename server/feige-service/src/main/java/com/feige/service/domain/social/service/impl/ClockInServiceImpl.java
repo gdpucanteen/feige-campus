@@ -104,6 +104,9 @@ public class ClockInServiceImpl implements ClockInService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean deleteActivity(String activityId) {
+        // 审计P1修复: 实体已加 @TableLogic(deleted, V60 补列)，deleteById 自动转为软删——
+        // 原物理删除使已付费用户打卡记录/pay_record 失去关联主体且 CLOCK_IN 退款被禁，
+        // 形成"钱已收、服务未履约、退款被拒"资损闭环；软删后可恢复可对账
         return clockInActivityMapper.deleteById(activityId) > 0;
     }
 

@@ -44,4 +44,13 @@ public class ClockInActivity implements Serializable {
 
     @TableField(value = "update_time", fill = FieldFill.INSERT_UPDATE)
     private LocalDateTime updateTime;
+
+    /**
+     * 审计P1修复: 软删标记（V60 补列）——此前 deleteActivity 物理删除，已付费用户的
+     * 打卡记录失去关联主体、支付记录(pay_record)悬空，且 CLOCK_IN 退款被规则禁止，
+     * 形成"钱已收、服务未履约、退款被拒"的资损闭环。软删后数据可恢复、可对账。
+     */
+    @TableLogic
+    @TableField("deleted")
+    private Integer deleted;
 }

@@ -298,13 +298,17 @@ public class RagController {
         // 原 120s 超时远大于 Coze API 60s 超时，Coze 恰在 60s 返回但 SSE 传输慢时客户端可能断开
         SseEmitter emitter = new SseEmitter(90_000L);
         AtomicBoolean emitterCompleted = new AtomicBoolean(false);
+        // 审计P1修复: 记录是否真正向客户端投递过 Coze 数据——未投递过任何数据的失败路径
+        // （未配置/上游错误/空响应/异常）必须退回预扣的 2 积分，此前这些路径全部白扣
+        AtomicBoolean deliveredAny = new AtomicBoolean(false);
         log.info("RAG聊天请求: userId={}, schoolId={}", userId, schoolId);
 
-        executor.execute(() -> {
+        Runnable streamTask = () -> {
             try {
                 if (cozeToken == null || cozeToken.isEmpty() || cozeBotId == null || cozeBotId.isEmpty()) {
                     emitter.send(SseEmitter.event().data("Coze API未配置，请联系管理员"));
                     completeEmitter(emitter, emitterCompleted);
+                    refundRagFee(userId);
                     return;
                 }
 
@@ -353,6 +357,7 @@ public class RagController {
                             String data = line.substring(5).trim();
                             if ("[DONE]".equals(data)) break;
                             emitter.send(SseEmitter.event().data(data));
+                            deliveredAny.set(true);
                         } catch (java.io.IOException sendEx) {
                             // 客户端断开连接，停止转发
                             log.debug("RAG SSE客户端断开: userId={}", userId);
@@ -364,9 +369,16 @@ public class RagController {
                     }
                 }
 
+                // 审计P1修复: 正常结束但从未投递过任何数据（空流/[DONE]即断）——退回预扣积分
+                if (!deliveredAny.get()) {
+                    refundRagFee(userId);
+                }
                 completeEmitter(emitter, emitterCompleted);
             } catch (Exception e) {
                 log.error("RAG聊天流异常: userId={}, err={}", userId, e.getMessage(), e);
+                if (!deliveredAny.get()) {
+                    refundRagFee(userId);
+                }
                 try {
                     // E2修复: 不向用户泄露内部异常信息
                     emitter.send(SseEmitter.event().data("RAG服务暂时不可用，请稍后重试"));
@@ -376,9 +388,26 @@ public class RagController {
                     completeEmitter(emitter, emitterCompleted);
                 }
             }
-        });
+        };
+        // 审计P1修复: 线程池拒绝时退回预扣积分（原实现直接抛出，用户已扣分却零服务）
+        try {
+            executor.execute(streamTask);
+        } catch (Exception rejectEx) {
+            refundRagFee(userId);
+            throw rejectEx;
+        }
 
         return emitter;
+    }
+
+    /** 审计P1修复: RAG 聊天失败退费——对齐 CozeServiceImpl.refundChatFee，借 rechargeToken 幂等键独立生效 */
+    private void refundRagFee(String userId) {
+        try {
+            aiTokenService.rechargeToken(userId, 2, "refund:" + java.util.UUID.randomUUID());
+            log.info("RAG聊天退费: userId={}, amount=2", userId);
+        } catch (Exception e) {
+            log.error("RAG聊天退费失败: userId={}", userId, e);
+        }
     }
 
     /** Complete an SSE emitter at most once across normal and error paths. */

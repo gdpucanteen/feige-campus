@@ -689,7 +689,14 @@ const loadMessages = async (isLoadMore = false) => {
 
     const records = ((res as { list?: ChatMessage[]; records?: ChatMessage[] })?.list || (res as { records?: ChatMessage[] })?.records || res || []) as ChatMessage[]
 
-    if (records.length < pageSize.value) {
+    // 审计P1-12: 后端不下发已撤回原文(state=3 且 content 为空)——按 state 恢复撤回气泡渲染
+    const normalized = records.map((r) => {
+      const rec = r as ChatMessage & { state?: number; _recalled?: boolean }
+      if (rec.state === 3) rec._recalled = true
+      return rec
+    })
+
+    if (normalized.length < pageSize.value) {
       noMoreHistory.value = true
     }
 
@@ -700,7 +707,7 @@ const loadMessages = async (isLoadMore = false) => {
       const prevCount = messageList.value.length
       // P1修复: 历史消息去重 — 过滤掉已存在的消息（防止重连后重复拉取）
       const existingIds = new Set(messageList.value.map(m => m.id).filter(Boolean) as string[])
-      const dedupedRecords = records.filter(r => !r.id || !existingIds.has(r.id))
+      const dedupedRecords = normalized.filter(r => !r.id || !existingIds.has(r.id))
       // 历史消息插到前面
       messageList.value = [...dedupedRecords, ...messageList.value]
       // 加载更多后保持滚动位置：计算新增条数，调整 scrollTop 保持视觉锚点不变
@@ -713,7 +720,7 @@ const loadMessages = async (isLoadMore = false) => {
         scrollTop.value = Math.max(0, addedCount * estItemHeightPx)
       }
     } else {
-      messageList.value = records
+      messageList.value = normalized
       // 滚动到底部
       await nextTick()
       scrollToBottom()

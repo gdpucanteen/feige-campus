@@ -154,8 +154,21 @@ public class ChatServiceImpl extends ServiceImpl<ChatMapper, Chat> implements Ch
         if (schoolId != null && schoolId > 0) {
             wrapper.eq(Chat::getSchoolId, schoolId.intValue());
         }
-        wrapper.orderByAsc(Chat::getCreateTime);
-        return page(new Page<>(page, pageSize), wrapper);
+        // 审计P1-11修复: 分页窗口从最新一端取——原升序分页使 page=1 返回最旧 20 条，
+        // 超过一屏的会话永远翻不到最新消息。page=1 即最新一页，翻页向历史走；
+        // 返回前反转为时间正序，前端首屏正序渲染、加载更多时前插（前端已按该模型实现）。
+        wrapper.orderByDesc(Chat::getCreateTime);
+        Page<Chat> p = page(new Page<>(page, pageSize), wrapper);
+        java.util.Collections.reverse(p.getRecords());
+        // 审计P1-12修复: 已撤回消息(state=3)不下发原文——此前撤回后对端重拉历史时原文"复活"，
+        // 撤回仅在持有本地状态的前端实例上生效。置空内容，前端按 state==3 渲染撤回气泡。
+        for (Chat c : p.getRecords()) {
+            // state 为原生 int，无空值可能，直接比对撤回态
+            if (c.getState() == 3) {
+                c.setMessageContent("");
+            }
+        }
+        return p;
     }
 
     @Override
