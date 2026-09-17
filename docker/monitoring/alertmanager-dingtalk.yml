@@ -1,0 +1,8 @@
+# 钉钉告警桥接配置 (prometheus-webhook-dingtalk)
+# 使用前: 把 webhook.url 替换为你的钉钉机器人地址(安全设置选"自定义关键词",
+# 建议关键词: 告警)，无需加签即可最小可用。
+targets:
+  ops:
+    url: https://oapi.dingtalk.com/robot/send?access_token=REPLACE_WITH_YOUR_TOKEN
+    mention:
+      mobiles: []

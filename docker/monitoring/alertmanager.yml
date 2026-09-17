@@ -23,8 +23,8 @@ route:
 receivers:
   - name: 'ops-webhook'
     webhook_configs:
-      # 填入钉钉/飞书机器人地址(自定义机器人需加 & at_all 参数时可配合 alertmanager webhook 转换器)
-      - url: 'http://alertmanager-webhook-bridge:8080/alert/dingtalk'
+      # 经 prometheus-webhook-dingtalk 桥接转钉钉(监控 compose 中已含该服务)
+      - url: 'http://webhook-dingtalk:8060/dingtalk/ops'
         send_resolved: true
 
 # 说明: 钉钉机器人需要特定消息格式，原生 webhook_config 直发会被钉钉拒绝。

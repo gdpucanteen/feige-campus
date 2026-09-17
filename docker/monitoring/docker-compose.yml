@@ -200,6 +200,38 @@ services:
       # BUG-16修复: 经 feige-net 直连 backend/mysql/redis/rabbitmq/elasticsearch 做探针
       - feige-net
 
+  # ===== Alertmanager: 告警通知出口 (审计灾备底线新增) =====
+  # 现状修复: 此前 prometheus.yml 无 alerting 段，全部告警规则只在 Grafana UI 可见
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: feige-alertmanager
+    restart: always
+    expose:
+      - "9093"
+    volumes:
+      - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--log.level=info'
+    networks:
+      - monitor-net
+
+  # ===== 钉钉告警桥接: Prometheus 原生 webhook 格式钉钉不认，经此转换 =====
+  # webhook 地址需在 alertmanager.yml 的 receivers 中指向 http://webhook-dingtalk:8060/dingtalk/ops
+  webhook-dingtalk:
+    image: timonwong/prometheus-webhook-dingtalk:v2.1.0
+    container_name: feige-webhook-dingtalk
+    restart: always
+    expose:
+      - "8060"
+    volumes:
+      - ./alertmanager-dingtalk.yml:/etc/prometheus-webhook-dingtalk/config.yml:ro
+    command:
+      - '--config.file=/etc/prometheus-webhook-dingtalk/config.yml'
+      - '--log.level=info'
+    networks:
+      - monitor-net
+
 volumes:
   prometheus-data:
   grafana-data:
