@@ -132,6 +132,8 @@ class UserControllerCoverage2Test {
     void follow_block() {
         Page<User> p = new Page<>(1, 20, 1);
         p.setRecords(List.of(user));
+        // V57: follow 先查目标用户校验存在与 banFollow 标志
+        when(userService.getById("u9")).thenReturn(user);
         controller.follow("u9");
         verify(focusService).follow("u1", "u9");
         controller.unfollow("u9");

@@ -186,6 +186,8 @@ class AdminLowCoverageControllersTest extends AdminTestBase {
 
         assertEquals(200, secondhandController.arbitrationList(1, 10, null, 1).getCode());
         // E2-1修复: Controller 透传 SecurityUtils 当前用户（单测无安全上下文 → null）
+        // 审计P1(租户隔离): forceRelease/forceRefund 先 getById 校验商品存在与本校
+        when(secondhandService.getById("i1")).thenReturn(new Secondhand());
         doNothing().when(secondhandService).adminForceRelease("i1", null);
         doNothing().when(secondhandService).adminForceRefund("i1", null);
         assertEquals(200, secondhandController.forceRelease("i1").getCode());

@@ -122,6 +122,8 @@ class AdminSecondhandControllerCoverage2Test {
         }).when(secondhandService).page(any(Page.class), any(LambdaQueryWrapper.class));
         controller.arbitrationList(1, 10, null, 3);
         controller.arbitrationList(1, 10, null, null);
+        // 审计P1(租户隔离): forceRelease/forceRefund 先 getById 校验商品存在与本校
+        when(secondhandService.getById("s1")).thenReturn(s);
         controller.forceRelease("s1");
         // E2-1修复: Controller 透传 SecurityUtils 当前用户（setUp 已设置 request 属性 userId=admin1）
         verify(secondhandService).adminForceRelease("s1", "admin1");

@@ -166,10 +166,12 @@ class MqTest {
         }
 
         @Test
-        @DisplayName("clearMark-正常删除标记")
+        @DisplayName("clearMark-正常删除标记: 精确删除对应幂等键(含前缀)")
         void clearMark_normal_deletesKey() {
             when(redisTemplate.delete(anyString())).thenReturn(true);
             assertDoesNotThrow(() -> idempotentService.clearMark("msg-001"));
+            verify(redisTemplate).delete(argThat((String k) ->
+                    k != null && k.startsWith("feige:mq:idempotent:") && k.endsWith("msg-001")));
         }
 
         @Test

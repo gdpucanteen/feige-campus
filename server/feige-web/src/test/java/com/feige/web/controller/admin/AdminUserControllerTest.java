@@ -48,7 +48,7 @@ class AdminUserControllerTest extends AdminTestBase {
         Page<User> page = new Page<>(1, 10);
         page.setRecords(List.of(new User()));
         page.setTotal(1);
-        when(userService.pageUsers(1, 10, null, null)).thenReturn(page);
+        when(userService.pageUsers(1, 10, null, null, 0)).thenReturn(page);
 
         CommonResult<PageResult<User>> result = controller.getUsers(1, 10, null, null);
 
@@ -63,7 +63,7 @@ class AdminUserControllerTest extends AdminTestBase {
         Page<User> page = new Page<>(1, 10);
         page.setRecords(List.of(new User()));
         page.setTotal(1);
-        when(userService.pageUsers(1, 10, "张三", null)).thenReturn(page);
+        when(userService.pageUsers(1, 10, "张三", null, 0)).thenReturn(page);
 
         CommonResult<PageResult<User>> result = controller.getUsers(1, 10, "张三", null);
 
@@ -77,7 +77,7 @@ class AdminUserControllerTest extends AdminTestBase {
         Page<User> page = new Page<>(1, 10);
         page.setRecords(List.of());
         page.setTotal(0);
-        when(userService.pageUsers(1, 10, null, 2)).thenReturn(page);
+        when(userService.pageUsers(1, 10, null, 2, 0)).thenReturn(page);
 
         CommonResult<PageResult<User>> result = controller.getUsers(1, 10, null, 2);
 
@@ -91,7 +91,7 @@ class AdminUserControllerTest extends AdminTestBase {
         Page<User> page = new Page<>(1, 10);
         page.setRecords(List.of());
         page.setTotal(0);
-        when(userService.pageUsers(anyInt(), anyInt(), any(), any())).thenReturn(page);
+        when(userService.pageUsers(anyInt(), anyInt(), any(), any(), any())).thenReturn(page);
 
         CommonResult<PageResult<User>> result = controller.getUsers(1, 10, null, null);
 
