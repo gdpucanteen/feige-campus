@@ -1,0 +1,107 @@
+{
+  "schemaVersion": "mimosa-finding-ledger-batch/v1",
+  "batchId": "stop-20260910T005559935Z-29632-e0a0fc309ad0",
+  "runId": "20260910T005559935Z-29632-e0a0fc309ad0",
+  "runStatus": "inconclusive",
+  "coverage": {
+    "status": "partial",
+    "reasons": [
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "server/feige-web/src/test/java/com/feige/web/dto/content/ContentMediaUrlsValidatorTest.java",
+        "detail": "file is missing from task baseline",
+        "affectsCompletion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "server/feige-web/src/main/java/com/feige/web/dto/content/ContentMediaUrlsValidator.java",
+        "detail": "file is missing from task baseline",
+        "affectsCompletion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "server/feige-web/src/test/java/com/feige/web/dto/content/ContentMediaUrlsValidatorTest.java",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affectsCompletion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "server/feige-web/src/main/java/com/feige/web/dto/content/ContentMediaUrlsValidator.java",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affectsCompletion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "agent-check",
+        "target": ".",
+        "detail": "spawnSync C:\\Program Files\\nodejs\\node.exe ETIMEDOUT",
+        "affectsCompletion": true
+      }
+    ]
+  },
+  "source": {
+    "component": "zcode-hook",
+    "operationId": "Stop"
+  },
+  "revision": "5d08d75f5ca838124745658aa051238382743ced",
+  "diffHash": "91a1e9055c862cd111c02756c431a3bc906dab060d98ea19f60f28e2229a529b",
+  "rulesVersion": "unavailable",
+  "sessionHash": "a06213dadef17ee2692ea73b5e8b85806bbf373822f5a8a212299cc030b4bc28",
+  "reportRef": ".mimosa/reports/task-review-sess_c35c2338-fe45-4024-b65b-bf94fa37dbea-20260910T005559935Z-29632-e0a0fc309ad0.json",
+  "events": [],
+  "observedFindingIds": [
+    "mimosa-dd7ec4eeea66cdcc8f7db00f"
+  ],
+  "verifiedFiles": [
+    {
+      "file": "server/feige-web/src/test/java/com/feige/web/dto/DtoValidationCoverageTest.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/test/java/com/feige/web/dto/content/ContentMediaUrlsValidatorTest.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/test/java/com/feige/web/controller/ContentControllerTest.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/main/java/com/feige/web/dto/content/ContentMediaUrlsValidator.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/main/java/com/feige/web/dto/content/ContentPublishDTO.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/main/java/com/feige/web/controller/ContentController.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/test/java/com/feige/service/domain/payment/service/impl/PaymentReconcileBoundedScanTest.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/payment/service/impl/PaymentServiceImpl.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "apps/admin/src/views/user/badges-interactions.spec.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    }
+  ],
+  "recordedAt": "2026-09-10T00:56:00.180Z"
+}

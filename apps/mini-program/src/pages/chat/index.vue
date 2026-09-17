@@ -273,23 +273,29 @@ const auth = useAuthStore()
 
 // T5.6: IM 实时通道 — WebSocket 接收新消息
 const onWsMessage = (msg: WsMessage) => {
-  if (msg.type === 'chat_message') {
-    const newMsg = msg.data as unknown as ChatMessage
-    // P1修复: 会话过滤 — 仅接收当前聊天对象的消息（senderId 或 receiverId 匹配当前会话）
-    const isFromCurrentChater = newMsg.senderId === chaterInfo.value.userId
-    const isSelfMessage = newMsg.senderId === currentUserId.value
-    const isToCurrentChater = newMsg.receiverId === chaterInfo.value.userId
-    if (!(isFromCurrentChater || (isSelfMessage && isToCurrentChater))) return
-
-    // P1修复: 消息去重 — 如果消息已有相同 id 则跳过，防止重连后离线消息+推送重复
-    if (newMsg.id) {
-      const exists = messageList.value.some(m => m.id && m.id === newMsg.id)
-      if (exists) return
-    }
-
-    messageList.value.push(newMsg)
+  // 审计P0-4①修复: 适配后端真实协议——新消息为平铺 {"type":"message",messageId,senderId,
+  // content,timestamp}（旧代码监听的 chat_message+data 包络后端从未下发，实时消息被静默丢弃）
+  if (msg.type === 'message') {
+    if (!msg.senderId || !msg.content) return
+    // 只追加当前聊天对象的消息（自己发出的已由 REST 响应渲染，避免双份）
+    if (msg.senderId !== chaterInfo.value.userId) return
+    // 按 messageId 去重（离线缓冲重放/多端场景）
+    if (msg.messageId && messageList.value.some((x) => x.id === msg.messageId)) return
+    messageList.value.push({
+      id: msg.messageId,
+      senderId: msg.senderId,
+      messageContent: msg.content,
+      createTime: msg.timestamp || new Date().toISOString(),
+    })
     nextTick(() => scrollToBottom())
+    return
   }
+  if (msg.type === 'recall' && msg.messageId) {
+    // 对端撤回通知: 本地标记撤回态
+    const target = messageList.value.find((x) => x.id === msg.messageId) as (ChatMessage & { _recalled?: boolean }) | undefined
+    if (target) target._recalled = true
+  }
+  // read_receipt/heartbeat/通知类事件由轮询与消息中心覆盖，此处不处理
 }
 
 // T5.6: 重连后拉取离线消息

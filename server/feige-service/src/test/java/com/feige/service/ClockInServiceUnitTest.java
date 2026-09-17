@@ -13,6 +13,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -21,6 +22,7 @@ import org.mockito.quality.Strictness;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -147,26 +149,38 @@ class ClockInServiceUnitTest extends MybatisPlusTestBase {
     }
 
     @Test
-    @DisplayName("payClockIn-dayIndex正确计算: 已打卡2天→第3天")
+    @DisplayName("payClockIn-dayIndex正确计算: 已打卡2天→第3天(免费活动直接确认)")
     void payClockIn_dayIndexCalculation_correct() {
         ClockInActivity activity = new ClockInActivity();
         activity.setId("act001");
-        activity.setFee(BigDecimal.ZERO);
+        activity.setActivityName("21天打卡");
+        activity.setFee(BigDecimal.ZERO); // 免费活动: payClockIn内部直接confirmClockIn
         when(clockInActivityMapper.selectById("act001")).thenReturn(activity);
-        when(clockInRecordMapper.selectCount(any())).thenReturn(0L); // 今日未打卡
+        // 第一次selectCount: hasClockedToday→0(今日未打卡); 第二次: 已打卡2天
+        when(clockInRecordMapper.selectCount(any())).thenReturn(0L, 2L);
+        when(clockInRecordMapper.insert(any(ClockInRecord.class))).thenReturn(1);
 
-        // 第一次打卡：0条记录 → dayIndex=1
-        when(clockInRecordMapper.selectCount(any())).thenReturn(0L); // 已打卡0天(排除今日)
+        ClockInRecord pendingRecord = new ClockInRecord();
+        pendingRecord.setId("rec001");
+        pendingRecord.setUserId("user001");
+        pendingRecord.setActivityId("act001");
+        pendingRecord.setState(0); // 待支付
+        when(clockInRecordMapper.selectOne(any())).thenReturn(pendingRecord);
+        when(clockInRecordMapper.update(any(), any())).thenReturn(1); // CAS成功
 
-        // 由于payClockIn调用paymentService，需要mock返回
-        // 这里仅验证不抛异常
-        try {
-            clockInService.payClockIn("user001", "act001", "appId");
-        } catch (Exception e) {
-            // paymentService未配置会抛异常，但dayIndex计算应在调用paymentService之前
-        }
-        // 验证clockInRecordMapper.selectCount被调用（dayIndex计算逻辑被触发）
-        verify(clockInRecordMapper, atLeastOnce()).selectCount(any());
+        Map<String, Object> result = clockInService.payClockIn("user001", "act001", "appId");
+
+        // 免费活动: 不需要支付, dayIndex=已打卡2天+1=3
+        assertEquals(false, result.get("needPay"));
+        assertEquals(3, result.get("dayIndex"));
+        assertEquals("免费打卡成功", result.get("message"));
+
+        // 落库的打卡记录dayIndex必须为3
+        ArgumentCaptor<ClockInRecord> recordCaptor = ArgumentCaptor.forClass(ClockInRecord.class);
+        verify(clockInRecordMapper).insert(recordCaptor.capture());
+        assertEquals(3, recordCaptor.getValue().getDayIndex());
+        // 免费路径应已完成CAS确认 state 0→1
+        verify(clockInRecordMapper).update(any(), any());
     }
 
     // ==================== getActivityList ====================

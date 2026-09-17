@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "mimosa-hook-status/v1",
+  "recordedAt": "2026-09-17T20:08:16.830Z",
+  "sessionId": "sess_fef451af-4f56-47b3-923f-c470ffda3a97",
+  "event": "PostToolUse",
+  "toolName": "Edit",
+  "file": "apps/mini-program/src/package_trade/pages/secondhand/my-orders.vue",
+  "outcome": "clear",
+  "coverage": "complete",
+  "findingCount": 0,
+  "durationMs": 3,
+  "hostState": "hook_complete",
+  "reportHint": ".mimosa/reports/"
+}

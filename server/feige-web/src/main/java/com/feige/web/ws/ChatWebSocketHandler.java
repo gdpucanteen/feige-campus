@@ -450,6 +450,26 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
     }
 
     /**
+     * 审计P0-4②③修复: 供 WebSocketPushRelayConfig 中继调用——REST 落库的私信
+     * （ChatServiceImpl 经 Redis pub/sub 发布）与通知类事件经此送达聊天连接。
+     * 聊天连接只登记在本 handler 的 sessionMap（不进全局 registry），故中继必须直达本类；
+     * 接收者离线时落入共享 Redis 离线缓冲，重连时由 deliverOfflineMessages 自动投递。
+     */
+    public void pushRawMessage(String userId, String json) {
+        SessionEntry entry = sessionMap.get(userId);
+        if (entry != null && entry.session.isOpen()) {
+            try {
+                entry.session.sendMessage(new TextMessage(json));
+            } catch (Exception e) {
+                log.warn("实时消息直投失败，转离线缓冲: userId={}, err={}", userId, e.getMessage());
+                webSocketPushService.bufferOffline(userId, json);
+            }
+        } else {
+            webSocketPushService.bufferOffline(userId, json);
+        }
+    }
+
+    /**
      * T4.3: 服务端30s心跳 — 主动向所有在线连接发送heartbeat保活。
      * 客户端收到后无需响应（但可以回ping）；若连接已断开则从sessionMap移除。
      * R10-BUG-8修复: 使用 ConcurrentHashMap 两参条件 remove —

@@ -1,0 +1,528 @@
+{
+  "schema_version": "mimosa-task-review/v2",
+  "run_id": "20260909T214137305Z-30448-3e942a1c5a3e",
+  "run_status": "inconclusive",
+  "errors": [
+    {
+      "stage": "candidate-select",
+      "target": "server/feige-service/src/main/java/com/feige/service/domain/social/entity/Party.java",
+      "reason": "candidate_limit_exceeded: 26 changed reviewable file(s) were not scanned because the limit is 20"
+    },
+    {
+      "stage": "baseline-read",
+      "target": "server/feige-web/src/main/java/com/feige/web/dto/ErrandRateDTO.java",
+      "reason": "baseline_snapshot_unreadable: file is missing from task baseline"
+    },
+    {
+      "stage": "baseline-read",
+      "target": "server/feige-service/src/test/java/com/feige/service/ErrandHallSortTest.java",
+      "reason": "baseline_snapshot_unreadable: file is missing from task baseline"
+    },
+    {
+      "stage": "baseline-read",
+      "target": "server/feige-service/src/test/java/com/feige/service/PartyApplicantVoTest.java",
+      "reason": "baseline_snapshot_unreadable: file is missing from task baseline"
+    },
+    {
+      "stage": "baseline-read",
+      "target": "server/feige-service/src/test/java/com/feige/service/PartyRefundGuardAndAutoRefundTest.java",
+      "reason": "baseline_snapshot_unreadable: file is missing from task baseline"
+    }
+  ],
+  "coverage": {
+    "schema_version": "mimosa-hook-coverage/v1",
+    "status": "partial",
+    "scope": "hook_observed_diff",
+    "baseline": {
+      "complete": true,
+      "captured_files": 1372,
+      "candidate_limit": 5000,
+      "truncated": false,
+      "enumeration_error_count": 0,
+      "snapshot_error_count": 0,
+      "compensated_target_count": 32
+    },
+    "change_tracking": {
+      "touched_observed": 1,
+      "touched_retained": 1,
+      "truncated": false,
+      "bash_mutation": true,
+      "bash_discovered": 46,
+      "bash_discovery_limit": 80,
+      "bash_discovery_truncated": false
+    },
+    "candidates": {
+      "eligible_files": 46,
+      "selected_files": 20,
+      "limit": 20,
+      "truncated": true
+    },
+    "scanning": {
+      "required_files": 18,
+      "scanned_files": 18,
+      "skipped_files": 0,
+      "failed_files": 0,
+      "project_checks_required": 1,
+      "project_checks_completed": 1
+    },
+    "notification": {
+      "eligible_findings": 0,
+      "detailed_findings": 0,
+      "detail_limit": 3,
+      "truncated": false
+    },
+    "reason_counts": {
+      "candidate_limit_exceeded": 1,
+      "baseline_snapshot_unreadable": 4,
+      "project_check_failed": 5
+    },
+    "reasons": [
+      {
+        "code": "candidate_limit_exceeded",
+        "stage": "candidate-select",
+        "target": "server/feige-service/src/main/java/com/feige/service/domain/social/entity/Party.java",
+        "detail": "26 changed reviewable file(s) were not scanned because the limit is 20",
+        "affects_completion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "server/feige-web/src/main/java/com/feige/web/dto/ErrandRateDTO.java",
+        "detail": "file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "server/feige-service/src/test/java/com/feige/service/ErrandHallSortTest.java",
+        "detail": "file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "server/feige-service/src/test/java/com/feige/service/PartyApplicantVoTest.java",
+        "detail": "file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "baseline_snapshot_unreadable",
+        "stage": "baseline-read",
+        "target": "server/feige-service/src/test/java/com/feige/service/PartyRefundGuardAndAutoRefundTest.java",
+        "detail": "file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "candidate-select",
+        "target": "server/feige-service/src/main/java/com/feige/service/domain/social/entity/Party.java",
+        "detail": "candidate_limit_exceeded: 26 changed reviewable file(s) were not scanned because the limit is 20",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "server/feige-web/src/main/java/com/feige/web/dto/ErrandRateDTO.java",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "server/feige-service/src/test/java/com/feige/service/ErrandHallSortTest.java",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "server/feige-service/src/test/java/com/feige/service/PartyApplicantVoTest.java",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affects_completion": true
+      },
+      {
+        "code": "project_check_failed",
+        "stage": "baseline-read",
+        "target": "server/feige-service/src/test/java/com/feige/service/PartyRefundGuardAndAutoRefundTest.java",
+        "detail": "baseline_snapshot_unreadable: file is missing from task baseline",
+        "affects_completion": true
+      }
+    ],
+    "reasons_truncated": false
+  },
+  "generated_at": "2026-09-09T21:41:37.305Z",
+  "session_id": "sess_c35c2338-fe45-4024-b65b-bf94fa37dbea",
+  "target": ".",
+  "revision": "a6a8da1cb74e286231477c97be897b5205927e94",
+  "rules_version": "unavailable",
+  "diff_hash": "b4c0201ea07df70a879671a0a528a4a7bd88b1c751004abfc80722395bed70ff",
+  "diff": {
+    "algorithm": "sha256",
+    "changed_file_count": 19,
+    "changed_files": [
+      {
+        "file": "AGENTS.md",
+        "ranges": [
+          {
+            "start": 8,
+            "end": 8
+          },
+          {
+            "start": 275,
+            "end": 275
+          }
+        ],
+        "before_hash": "b3c77ff3f0a33d3509158c16996de75623bc8aba395d662cf46db8ebab1bd85a",
+        "after_hash": "f7be7ec2a4637727323eb825bde4930aa30caad81ba53b66b23473cc83c5de41"
+      },
+      {
+        "file": "apps/mini-program/config/index.ts",
+        "ranges": [
+          {
+            "start": 83,
+            "end": 83
+          }
+        ],
+        "before_hash": "f3a66b18857e93ed81f705c058692ecb70937cf6592cffa4f8e1518c977a45e1",
+        "after_hash": "b31db90d738f8fa5aef81b236ec22d87c71c10362bb48e031df8169ba5883cd7"
+      },
+      {
+        "file": "server/feige-service/src/main/java/com/feige/service/domain/social/service/impl/PartyServiceImpl.java",
+        "ranges": [
+          {
+            "start": 146,
+            "end": 154
+          },
+          {
+            "start": 297,
+            "end": 297
+          },
+          {
+            "start": 301,
+            "end": 345
+          }
+        ],
+        "before_hash": "fc12050fa7e777880e805e76a8c298da345c246ec585120ff7c57336161a4e46",
+        "after_hash": "bb6af49df8d3684de55c2c8a82f44c51746d39997c48c4ef29b6c6cebe3352e9"
+      },
+      {
+        "file": "server/feige-service/src/main/java/com/feige/service/domain/social/service/impl/SignUpServiceImpl.java",
+        "ranges": [
+          {
+            "start": 174,
+            "end": 181
+          },
+          {
+            "start": 188,
+            "end": 189
+          }
+        ],
+        "before_hash": "476f935a5171048fcdd619b59707cbb6fe7c1bd9a12f5f415cef4ea83fcd98ba",
+        "after_hash": "977c779a9f80c3107cb5a5e60e742b6035e81b64ce6dc6d1cb7e29ee963a8f2a"
+      },
+      {
+        "file": "server/feige-service/src/main/java/com/feige/service/domain/social/service/PartyService.java",
+        "ranges": [
+          {
+            "start": 5,
+            "end": 6
+          },
+          {
+            "start": 10,
+            "end": 10
+          },
+          {
+            "start": 39,
+            "end": 59
+          }
+        ],
+        "before_hash": "43eadda1476bb891dba76912d5d332718ac54a96cdc6bc07ca2fd1a0350bab59",
+        "after_hash": "f2406dd54c9a52f4c5b6fb3ddc3817d23671e4f3dda4eb6fb6a6085704200062"
+      },
+      {
+        "file": "server/feige-service/src/test/java/com/feige/service/ErrandHallSortTest.java",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 136
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "0f2ade7cbd3c59dec255a7b56f0c7cedaea2b86b90ed032e1d20bd2186ddaa48"
+      },
+      {
+        "file": "server/feige-service/src/test/java/com/feige/service/PartyApplicantVoTest.java",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 155
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "b4157bbe889fe3b100d6928fc2c4dc057228d491019ff27e73ec0d50af304eea"
+      },
+      {
+        "file": "server/feige-service/src/test/java/com/feige/service/PartyPaidJoinTest.java",
+        "ranges": [
+          {
+            "start": 73,
+            "end": 73
+          },
+          {
+            "start": 76,
+            "end": 77
+          },
+          {
+            "start": 166,
+            "end": 209
+          }
+        ],
+        "before_hash": "6b308afbed102b30c5ab0052a4d7fca66ec267bdbbcef9bf3925c029ec6d538c",
+        "after_hash": "c2a3c7404c449b05c4fae172657651411a8f1c7b9b0294c45ace4aee61c930b7"
+      },
+      {
+        "file": "server/feige-service/src/test/java/com/feige/service/PartyPaymentFulfillmentTest.java",
+        "ranges": [
+          {
+            "start": 79,
+            "end": 79
+          },
+          {
+            "start": 82,
+            "end": 83
+          },
+          {
+            "start": 134,
+            "end": 148
+          },
+          {
+            "start": 183,
+            "end": 184
+          }
+        ],
+        "before_hash": "bef901b8a1bd8132479e5c53cd96de62dc962f8ee085e3da0c4af3abcbf3cfb2",
+        "after_hash": "ec44d04a10ecc3f7b90a1a68ed4f8bdd3ac680bd46e6e2d7ed7f266bfd11430f"
+      },
+      {
+        "file": "server/feige-service/src/test/java/com/feige/service/PartyRefundGuardAndAutoRefundTest.java",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 256
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "80fcd907fb53cbfc12080afe7a3887e3af03601cd554e7c2bba84d1e203bc40e"
+      },
+      {
+        "file": "server/feige-service/src/test/java/com/feige/service/SignUpServiceUnitTest.java",
+        "ranges": [
+          {
+            "start": 429,
+            "end": 429
+          },
+          {
+            "start": 431,
+            "end": 431
+          },
+          {
+            "start": 441,
+            "end": 441
+          },
+          {
+            "start": 446,
+            "end": 449
+          },
+          {
+            "start": 456,
+            "end": 461
+          }
+        ],
+        "before_hash": "10d6e2eea4a1fa6facb76a5c046d481a4f6bd88a187f11867123eaa96587c9fe",
+        "after_hash": "f0defa9e1443cdd0748bbe2b0687857d7bf0a196e54b66f1d7d9b80736888946"
+      },
+      {
+        "file": "server/feige-web/src/main/java/com/feige/web/config/MybatisPlusConfig.java",
+        "ranges": [
+          {
+            "start": 86,
+            "end": 91
+          }
+        ],
+        "before_hash": "4665bbe0eae934ee8d8adb0253f1f6eaaa79bfbc0da4b338031afc80cc9a4f3a",
+        "after_hash": "c95f6e611a4df3285749e6107004fe5b2ca1419334eeff58ab487711870c3e89"
+      },
+      {
+        "file": "server/feige-web/src/main/java/com/feige/web/controller/ErrandController.java",
+        "ranges": [
+          {
+            "start": 8,
+            "end": 8
+          },
+          {
+            "start": 61,
+            "end": 61
+          },
+          {
+            "start": 68,
+            "end": 70
+          },
+          {
+            "start": 80,
+            "end": 80
+          },
+          {
+            "start": 138,
+            "end": 170
+          }
+        ],
+        "before_hash": "d4ea20cdd219b6caa3ab8f8d2ffedc4e8f89132f1a0a2c6bd8107b7069ae24e5",
+        "after_hash": "d5bf940e4edd63b6a13e5ddef1e27ad6654027574a21ca7b87626e883344184b"
+      },
+      {
+        "file": "server/feige-web/src/main/java/com/feige/web/controller/PartyController.java",
+        "ranges": [
+          {
+            "start": 147,
+            "end": 147
+          },
+          {
+            "start": 153,
+            "end": 153
+          }
+        ],
+        "before_hash": "4c2ba0b22406cb0adea0c960fceeeb60794ac2963823646c557f53504f2feae0",
+        "after_hash": "aed9754ed9c1c1ce0d2651b8efff73986744381cda6c847f85369ac7aabf1844"
+      },
+      {
+        "file": "server/feige-web/src/main/java/com/feige/web/dto/ErrandRateDTO.java",
+        "ranges": [
+          {
+            "start": 1,
+            "end": 28
+          }
+        ],
+        "before_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "after_hash": "c6b191e1d0d92e38926e6845055f529468af9102baf95c27959ff9eed9d48adf"
+      },
+      {
+        "file": "server/feige-web/src/test/java/com/feige/web/config/MybatisPlusConfigCoverageTest.java",
+        "ranges": [
+          {
+            "start": 84,
+            "end": 97
+          }
+        ],
+        "before_hash": "ab719b9a16ff5b3dc7b3edf1b70243a8b83e76f308e1b1c825eb71435714a5d5",
+        "after_hash": "b11d1e800d9acea8586ae9b27d6de8af6129f6e42d9338064107dcb72c2f1a6f"
+      },
+      {
+        "file": "server/feige-web/src/test/java/com/feige/web/controller/ErrandControllerTest.java",
+        "ranges": [
+          {
+            "start": 11,
+            "end": 11
+          },
+          {
+            "start": 86,
+            "end": 87
+          },
+          {
+            "start": 98,
+            "end": 98
+          },
+          {
+            "start": 110,
+            "end": 111
+          },
+          {
+            "start": 217,
+            "end": 218
+          },
+          {
+            "start": 221,
+            "end": 316
+          }
+        ],
+        "before_hash": "523f8ca64ac0ee5eac67351624498f09371f65b6064282c738b715cd5a013cb3",
+        "after_hash": "af7fed6e3da9163d2a51797ea7c9c5c054242888636269d8318238117c70a08e"
+      },
+      {
+        "file": "server/feige-web/src/test/java/com/feige/web/controller/PartyControllerCoverage2Test.java",
+        "ranges": [
+          {
+            "start": 141,
+            "end": 142
+          }
+        ],
+        "before_hash": "785f22c89d53c0061bf6dd0c15c7f5118ed96de4bf1f66cc9e7b3f8a6343f7a9",
+        "after_hash": "2a94e5822e2a0005e11f730601f2040568826d89216071b1641c8d343f4b3eaa"
+      },
+      {
+        "file": "server/feige-web/src/test/java/com/feige/web/controller/PartyControllerTest.java",
+        "ranges": [
+          {
+            "start": 158,
+            "end": 161
+          },
+          {
+            "start": 163,
+            "end": 163
+          }
+        ],
+        "before_hash": "22ef300378667486a8c765f9f42922df5ca147eec65cc5f7979ed8d465ec8fdb",
+        "after_hash": "f42f759785e42ee650fd92bb992bc89b6e629f4983b24cc67455c20022173104"
+      }
+    ]
+  },
+  "timing": {
+    "started_at": "2026-09-09T21:41:35.076Z",
+    "completed_at": "2026-09-09T21:41:37.305Z",
+    "duration_ms": 2229,
+    "measurement": "hook_wall_clock"
+  },
+  "tokens": {
+    "input": 0,
+    "output": 0,
+    "total": 0,
+    "model_calls": 0,
+    "measurement": "known-zero"
+  },
+  "telemetry": {
+    "schemaVersion": "mimosa-gate-telemetry/v1",
+    "profile": "gate",
+    "operation": "Stop",
+    "outcome": "partial/INCONCLUSIVE",
+    "latencyMs": 2229,
+    "peakMemoryBytes": 173219840,
+    "memoryMeasurement": "max-observed-process-rss",
+    "scannedFiles": 18,
+    "cache": {
+      "hits": 0,
+      "misses": 0,
+      "measurement": "not-applicable"
+    },
+    "denyCount": 0,
+    "tokens": {
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "modelCalls": 0,
+      "measurement": "known-zero"
+    }
+  },
+  "finding_count": 0,
+  "rewake_finding_count": 0,
+  "evidence_boundary": {
+    "scan": "candidate",
+    "static_fix_verification": "observed_static_only",
+    "runtime_verification": "not_performed"
+  },
+  "finding_events": [],
+  "findings": [],
+  "artifacts": {
+    "immutable_report": ".mimosa/reports/task-review-sess_c35c2338-fe45-4024-b65b-bf94fa37dbea-20260909T214137305Z-30448-3e942a1c5a3e.json",
+    "latest_report": ".mimosa/reports/task-review-sess_c35c2338-fe45-4024-b65b-bf94fa37dbea.json",
+    "history_summary": ".mimosa/history/run-20260909T214137305Z-30448-3e942a1c5a3e.json"
+  }
+}

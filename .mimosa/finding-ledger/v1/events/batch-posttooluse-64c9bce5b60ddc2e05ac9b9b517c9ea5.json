@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "mimosa-finding-ledger-batch/v1",
+  "batchId": "posttooluse-64c9bce5b60ddc2e05ac9b9b517c9ea5",
+  "runId": null,
+  "runStatus": "completed",
+  "coverage": {
+    "status": "complete",
+    "reasons": []
+  },
+  "source": {
+    "component": "zcode-hook",
+    "operationId": "PostToolUse"
+  },
+  "revision": null,
+  "diffHash": null,
+  "rulesVersion": null,
+  "sessionHash": "a06213dadef17ee2692ea73b5e8b85806bbf373822f5a8a212299cc030b4bc28",
+  "reportRef": null,
+  "events": [
+    {
+      "eventId": "hook-fe0203c5de43514b3802eca9c7771b0f",
+      "findingId": "mimosa-b81c032c0f27098877010106",
+      "type": "static_fix_verified",
+      "at": "2026-09-08T21:18:11.637Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceUnitTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "2ba39ae583da825064fa0cb0b93e980d775793c71653e2313e10946a0a052995",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 1,
+      "endLine": 1,
+      "reasonCode": "static_rescan_passed",
+      "reportedToAgent": false,
+      "evidence": {
+        "kind": "static_scan",
+        "boundary": "observed",
+        "producer": "deterministic",
+        "evidenceHash": "2ba39ae583da825064fa0cb0b93e980d775793c71653e2313e10946a0a052995"
+      },
+      "sequence": 0
+    }
+  ],
+  "observedFindingIds": [],
+  "verifiedFiles": [],
+  "recordedAt": "2026-09-08T21:18:11.872Z"
+}

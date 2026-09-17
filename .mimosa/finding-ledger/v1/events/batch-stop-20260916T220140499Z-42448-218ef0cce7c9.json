@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "mimosa-finding-ledger-batch/v1",
+  "batchId": "stop-20260916T220140499Z-42448-218ef0cce7c9",
+  "runId": "20260916T220140499Z-42448-218ef0cce7c9",
+  "runStatus": "completed",
+  "coverage": {
+    "status": "complete",
+    "reasons": []
+  },
+  "source": {
+    "component": "zcode-hook",
+    "operationId": "Stop"
+  },
+  "revision": "d1b39052c8182650a268aab506697254b43912de",
+  "diffHash": "7063264a39701f3dba3016cff203d14ad1583ab796e05abb6a3a9e343732a0d3",
+  "rulesVersion": "unavailable",
+  "sessionHash": "bec7d265cfb186585349a99a0a2f6f71a71980b8f27445e827d151b684832b57",
+  "reportRef": ".mimosa/reports/task-review-sess_cba7316f-ec4c-433b-9600-c7dd302622fc-20260916T220140499Z-42448-218ef0cce7c9.json",
+  "events": [],
+  "observedFindingIds": [],
+  "verifiedFiles": [
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/user/entity/User.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-web/src/main/java/com/feige/web/controller/UserController.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/trade/service/impl/SecondHandChatServiceImpl.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/trade/service/SecondHandChatService.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "server/feige-service/src/main/java/com/feige/service/domain/trade/service/impl/SecondhandServiceImpl.java",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "packages/shared-types/src/index.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "apps/mini-program/src/services/api/api.spec.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "apps/mini-program/src/services/api/user.spec.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "apps/mini-program/src/services/api/user.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    },
+    {
+      "file": "apps/mini-program/config/index.ts",
+      "direct": "complete",
+      "projectContext": "partial"
+    }
+  ],
+  "recordedAt": "2026-09-16T22:01:40.750Z"
+}

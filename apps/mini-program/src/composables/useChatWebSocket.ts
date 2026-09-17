@@ -17,13 +17,35 @@ import Taro from '@tarojs/taro'
 import { BASE_URL } from '@/services/api/core'
 import { useAuthStore } from '@/stores/auth'
 
-/** WebSocket 消息事件类型 */
-export type WsEventType = 'chat_message' | 'remind' | 'system_notice' | 'pong'
+/**
+ * WebSocket 消息事件类型 —— 对齐 ChatWebSocketHandler 实际下发协议:
+ * message(新私信,平铺字段) / read_receipt / recall / pong / heartbeat / error / blocked
+ * 以及 feige:ws:push 中继过来的通知类(remind/order_status/payment/system...)。
+ * (string & {}) 保留未来新增类型的兼容。
+ */
+export type WsEventType =
+  | 'message'
+  | 'read_receipt'
+  | 'recall'
+  | 'pong'
+  | 'heartbeat'
+  | 'error'
+  | 'blocked'
+  | 'remind'
+  | 'system_notice'
+  | (string & {})
 
-/** WebSocket 收到的消息结构 */
+/** WebSocket 收到的消息结构（后端为平铺 JSON，无 data 包络；data 仅作未知类型兜底） */
 export interface WsMessage {
   type: WsEventType
-  data: Record<string, unknown>
+  data?: Record<string, unknown>
+  messageId?: string
+  senderId?: string
+  receiverId?: string
+  content?: string
+  timestamp?: string
+  readerId?: string
+  recallerId?: string
 }
 
 /** 连接状态 */

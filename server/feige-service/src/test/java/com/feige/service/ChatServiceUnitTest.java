@@ -39,13 +39,17 @@ class ChatServiceUnitTest extends MybatisPlusTestBase {
     @Mock
     private com.feige.service.domain.content.service.BlockRecordService blockRecordService;
 
+    @Mock
+    private org.springframework.data.redis.core.RedisTemplate<String, Object> redisTemplate;
+
     private ChatServiceImpl chatService;
 
     @BeforeEach
     void setUp() {
         org.mockito.Mockito.reset(chatMapper);
-        // 收尾修复: ChatServiceImpl 已有 @RequiredArgsConstructor(blockRecordService)，无参构造不存在
-        chatService = new ChatServiceImpl(blockRecordService);
+        // ChatServiceImpl @RequiredArgsConstructor(blockRecordService, redisTemplate):
+        // 拉黑校验(audit BUG-1) 与 Redis WS推送通道(main 审计P0-4②) 两个依赖都注入 mock 使其静默
+        chatService = new ChatServiceImpl(blockRecordService, redisTemplate);
         ReflectionTestUtils.setField(chatService, "baseMapper", chatMapper);
     }
 
@@ -145,7 +149,7 @@ class ChatServiceUnitTest extends MybatisPlusTestBase {
 
     @Test
     @DisplayName("sendMessage-空senderId不抛异常(仅校验消息内容)")
-    void sendMessage_emptySenderId_throwsException() {
+    void sendMessage_emptySenderId_accepted() {
         Chat chat = new Chat();
         chat.setSenderId("");
         chat.setReceiverId("user002");
@@ -156,7 +160,7 @@ class ChatServiceUnitTest extends MybatisPlusTestBase {
 
     @Test
     @DisplayName("sendMessage-空receiverId不抛异常(仅校验消息内容)")
-    void sendMessage_emptyReceiverId_throwsException() {
+    void sendMessage_emptyReceiverId_accepted() {
         Chat chat = new Chat();
         chat.setSenderId("user001");
         chat.setReceiverId("");

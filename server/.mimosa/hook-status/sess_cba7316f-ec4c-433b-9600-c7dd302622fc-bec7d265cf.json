@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "mimosa-hook-status/v1",
+  "recordedAt": "2026-09-16T22:27:14.253Z",
+  "sessionId": "sess_cba7316f-ec4c-433b-9600-c7dd302622fc",
+  "event": "PostToolUse",
+  "toolName": "Edit",
+  "file": "feige-web/src/main/java/com/feige/web/controller/AuthController.java",
+  "outcome": "clear",
+  "coverage": "complete",
+  "findingCount": 0,
+  "durationMs": 8,
+  "hostState": "hook_complete",
+  "reportHint": ".mimosa/reports/"
+}

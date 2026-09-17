@@ -1,0 +1,120 @@
+{
+  "schemaVersion": "mimosa-finding-ledger-batch/v1",
+  "batchId": "posttooluse-d363304f75cfdc5d5b611535ea83b6bb",
+  "runId": null,
+  "runStatus": "completed",
+  "coverage": {
+    "status": "complete",
+    "reasons": []
+  },
+  "source": {
+    "component": "zcode-hook",
+    "operationId": "PostToolUse"
+  },
+  "revision": null,
+  "diffHash": null,
+  "rulesVersion": null,
+  "sessionHash": "a06213dadef17ee2692ea73b5e8b85806bbf373822f5a8a212299cc030b4bc28",
+  "reportRef": null,
+  "events": [
+    {
+      "eventId": "hook-a270336fcb2e654960dac4c10f8b50c1",
+      "findingId": "mimosa-b81c032c0f27098877010106",
+      "type": "static_fix_verified",
+      "at": "2026-09-08T21:19:43.810Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceUnitTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "2ba39ae583da825064fa0cb0b93e980d775793c71653e2313e10946a0a052995",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 3,
+      "endLine": 3,
+      "reasonCode": "static_rescan_passed",
+      "reportedToAgent": false,
+      "evidence": {
+        "kind": "static_scan",
+        "boundary": "observed",
+        "producer": "deterministic",
+        "evidenceHash": "2ba39ae583da825064fa0cb0b93e980d775793c71653e2313e10946a0a052995"
+      },
+      "sequence": 0
+    },
+    {
+      "eventId": "hook-95b62e9b50dbc1018f20a413883b0852",
+      "findingId": "mimosa-5f8f4285d8318bae72b6ec67",
+      "type": "static_fix_verified",
+      "at": "2026-09-08T21:19:43.810Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceUnitTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "14930c47c4498525a321c64138cfd8baa347f4adbf36913a738af0ca8648d225",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 1,
+      "endLine": 1,
+      "reasonCode": "static_rescan_passed",
+      "reportedToAgent": false,
+      "evidence": {
+        "kind": "static_scan",
+        "boundary": "observed",
+        "producer": "deterministic",
+        "evidenceHash": "14930c47c4498525a321c64138cfd8baa347f4adbf36913a738af0ca8648d225"
+      },
+      "sequence": 1
+    },
+    {
+      "eventId": "hook-0bb22433aa0b11186451d75dea2ef415",
+      "findingId": "mimosa-303ef2808570d78c17a3c941",
+      "type": "static_fix_verified",
+      "at": "2026-09-08T21:19:43.810Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceUnitTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "f4cadad830bad80829982bae5ffd1ac5284cd3c3ec667bacf85e3c7586c86d4f",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 5,
+      "endLine": 5,
+      "reasonCode": "static_rescan_passed",
+      "reportedToAgent": false,
+      "evidence": {
+        "kind": "static_scan",
+        "boundary": "observed",
+        "producer": "deterministic",
+        "evidenceHash": "f4cadad830bad80829982bae5ffd1ac5284cd3c3ec667bacf85e3c7586c86d4f"
+      },
+      "sequence": 2
+    },
+    {
+      "eventId": "hook-2f0d1246591eeee253a468845a3495a0",
+      "findingId": "mimosa-bd8ec31a3285c3e2f29e89fb",
+      "type": "static_fix_verified",
+      "at": "2026-09-08T21:19:43.810Z",
+      "identity": {
+        "projectRelativeFile": "server/feige-service/src/test/java/com/feige/service/ContentServiceUnitTest.java",
+        "ruleId": "security",
+        "codeEvidenceHash": "707b3fb29b81864594051d4bd6875c5f4da91b8adb6f8c02efef772864d51125",
+        "confidence": "stable"
+      },
+      "scope": "direct",
+      "line": 3,
+      "endLine": 3,
+      "reasonCode": "static_rescan_passed",
+      "reportedToAgent": false,
+      "evidence": {
+        "kind": "static_scan",
+        "boundary": "observed",
+        "producer": "deterministic",
+        "evidenceHash": "707b3fb29b81864594051d4bd6875c5f4da91b8adb6f8c02efef772864d51125"
+      },
+      "sequence": 3
+    }
+  ],
+  "observedFindingIds": [],
+  "verifiedFiles": [],
+  "recordedAt": "2026-09-08T21:19:44.036Z"
+}

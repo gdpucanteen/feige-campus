@@ -1,0 +1,409 @@
+/**
+ * 组件挂载测试 — 覆盖多个简单组件
+ * Skeleton, EmptyState, ShareButton, Transition, PullRefresh, ToastContainer,
+ * CustomNavBar, OnboardingOverlay, PrivacyPopup, FormValidator
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { mount } from '@vue/test-utils'
+
+// ============ Mock Taro ============
+const mockTaro = {
+  getSystemInfoSync: vi.fn(() => ({
+    statusBarHeight: 44,
+    theme: 'light',
+  })),
+  navigateBack: vi.fn(),
+  getStorageSync: vi.fn(() => ''),
+  setStorageSync: vi.fn(),
+  removeStorageSync: vi.fn(),
+  vibrateShort: vi.fn(),
+  showToast: vi.fn(),
+  navigateTo: vi.fn(),
+  eventCenter: { on: vi.fn(), trigger: vi.fn() },
+}
+vi.mock('@tarojs/taro', () => ({ default: mockTaro }))
+
+// ============ Mock vue-i18n ============
+const mockT = vi.fn((key: string) => key)
+vi.mock('vue-i18n', () => ({
+  useI18n: () => ({ t: mockT }),
+}))
+
+// ============ Mock composables ============
+vi.mock('@/composables/useAnimation', () => ({
+  useAnimation: () => ({
+    state: { value: 'idle' },
+    isVisible: { value: false },
+    enter: vi.fn(),
+    leave: vi.fn(),
+  }),
+}))
+
+vi.mock('@/composables/useToast', () => ({
+  useToast: () => ({
+    toasts: { value: [] },
+    typeIcons: { success: '✓', error: '✗', warning: '⚠', info: 'ℹ' },
+    typeColors: { success: '#52c41a', error: '#ff4d4f', warning: '#faad14', info: '#1890ff' },
+    remove: vi.fn(),
+  }),
+}))
+
+vi.mock('@/composables/useFormValidation', () => ({
+  useFormValidation: () => ({
+    errors: { value: {} },
+    validating: { value: false },
+    validate: vi.fn(() => true),
+  }),
+}))
+
+// ============ Stub for Taro native components ============
+const stubComponents = {
+  'scroll-view': { template: '<div class="scroll-view"><slot /></div>' },
+}
+
+// ============ Tests ============
+
+describe('Skeleton 组件', () => {
+  beforeEach(() => { vi.clearAllMocks() })
+
+  it('loading=true 时应渲染骨架屏', async () => {
+    const Skeleton = (await import('./Skeleton.vue')).default
+    const wrapper = mount(Skeleton, {
+      props: { loading: true, type: 'default', count: 3 },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.skeleton').exists()).toBe(true)
+    expect(wrapper.findAll('.skeleton__line')).toHaveLength(3)
+  })
+
+  it('loading=false 时不应渲染', async () => {
+    const Skeleton = (await import('./Skeleton.vue')).default
+    const wrapper = mount(Skeleton, {
+      props: { loading: false },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.skeleton').exists()).toBe(false)
+  })
+
+  it('type=post-list 应渲染帖子卡片骨架', async () => {
+    const Skeleton = (await import('./Skeleton.vue')).default
+    const wrapper = mount(Skeleton, {
+      props: { loading: true, type: 'post-list', count: 2 },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.findAll('.skeleton__post-card')).toHaveLength(2)
+    expect(wrapper.find('.skeleton__line--avatar').exists()).toBe(true)
+  })
+})
+
+describe('EmptyState 组件', () => {
+  beforeEach(() => { vi.clearAllMocks() })
+
+  it('应渲染默认空状态', async () => {
+    const EmptyState = (await import('./EmptyState.vue')).default
+    const wrapper = mount(EmptyState, {
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.empty-state').exists()).toBe(true)
+    expect(wrapper.find('.empty-state__icon').text()).toBe('📭')
+  })
+
+  it('type=post 应显示 📝', async () => {
+    const EmptyState = (await import('./EmptyState.vue')).default
+    const wrapper = mount(EmptyState, {
+      props: { type: 'post' },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.empty-state__icon').text()).toBe('📝')
+  })
+
+  it('应显示自定义文本和提示', async () => {
+    const EmptyState = (await import('./EmptyState.vue')).default
+    const wrapper = mount(EmptyState, {
+      props: { text: '没有帖子', hint: '试试刷新看看', icon: '🔍' },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.empty-state__text').text()).toBe('没有帖子')
+    expect(wrapper.find('.empty-state__hint').text()).toBe('试试刷新看看')
+    expect(wrapper.find('.empty-state__icon').text()).toBe('🔍')
+  })
+
+  it('actionText 存在时应显示操作按钮并触发 action 事件', async () => {
+    const EmptyState = (await import('./EmptyState.vue')).default
+    const wrapper = mount(EmptyState, {
+      props: { actionText: '刷新' },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.empty-state__action').exists()).toBe(true)
+    await wrapper.find('.empty-state__action').trigger('tap')
+    expect(wrapper.emitted('action')).toBeTruthy()
+  })
+
+  it('size=small 应添加 small 样式', async () => {
+    const EmptyState = (await import('./EmptyState.vue')).default
+    const wrapper = mount(EmptyState, {
+      props: { size: 'small' },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.empty-state--small').exists()).toBe(true)
+  })
+})
+
+describe('ShareButton 组件', () => {
+  beforeEach(() => { vi.clearAllMocks() })
+
+  it('默认类型应渲染按钮带文字', async () => {
+    const ShareButton = (await import('./ShareButton.vue')).default
+    const wrapper = mount(ShareButton, {
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.share-btn--default').exists()).toBe(true)
+    expect(wrapper.find('.share-btn__text').text()).toBe('分享')
+  })
+
+  it('type=icon 应仅渲染图标', async () => {
+    const ShareButton = (await import('./ShareButton.vue')).default
+    const wrapper = mount(ShareButton, {
+      props: { type: 'icon' },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.share-btn--icon').exists()).toBe(true)
+    expect(wrapper.find('.share-btn__text').exists()).toBe(false)
+  })
+
+  it('type=card 应渲染卡片式', async () => {
+    const ShareButton = (await import('./ShareButton.vue')).default
+    const wrapper = mount(ShareButton, {
+      props: { type: 'card', title: '分享标题' },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.share-btn--card').exists()).toBe(true)
+    expect(wrapper.find('.share-btn__card-title').text()).toBe('分享标题')
+  })
+
+  it('disabled 应设置 disabled 属性', async () => {
+    const ShareButton = (await import('./ShareButton.vue')).default
+    const wrapper = mount(ShareButton, {
+      props: { disabled: true },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('button').attributes('disabled')).toBeDefined()
+  })
+})
+
+describe('Transition 组件', () => {
+  beforeEach(() => { vi.clearAllMocks() })
+
+  it('应渲染默认 transition', async () => {
+    const Transition = (await import('./Transition.vue')).default
+    const wrapper = mount(Transition, {
+      props: { show: true, type: 'fade' },
+      slots: { default: '<div>content</div>' },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.transition-fade').exists()).toBe(true)
+  })
+})
+
+describe('PullRefresh 组件', () => {
+  beforeEach(() => { vi.clearAllMocks() })
+
+  it('应渲染下拉刷新组件', async () => {
+    const PullRefresh = (await import('./PullRefresh/index.vue')).default
+    const wrapper = mount(PullRefresh, {
+      props: { height: 50, refreshing: false, threshold: 80 },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.pull-refresh').exists()).toBe(true)
+    expect(wrapper.find('.pull-refresh__text').text()).toBe('下拉刷新')
+  })
+
+  it('refreshing=true 应显示正在刷新', async () => {
+    const PullRefresh = (await import('./PullRefresh/index.vue')).default
+    const wrapper = mount(PullRefresh, {
+      props: { height: 0, refreshing: true },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.pull-refresh__text').text()).toBe('正在刷新...')
+  })
+
+  it('height >= threshold 应显示松开刷新', async () => {
+    const PullRefresh = (await import('./PullRefresh/index.vue')).default
+    const wrapper = mount(PullRefresh, {
+      props: { height: 100, refreshing: false, threshold: 80 },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.pull-refresh__text').text()).toBe('松开立即刷新')
+  })
+})
+
+describe('ToastContainer 组件', () => {
+  beforeEach(() => { vi.clearAllMocks() })
+
+  it('应渲染 toast 容器（空状态）', async () => {
+    const ToastContainer = (await import('./ToastContainer/index.vue')).default
+    const wrapper = mount(ToastContainer, {
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.toast-container').exists()).toBe(true)
+  })
+})
+
+describe('CustomNavBar 组件', () => {
+  beforeEach(() => { vi.clearAllMocks() })
+
+  it('应渲染导航栏标题', async () => {
+    const CustomNavBar = (await import('./CustomNavBar.vue')).default
+    const wrapper = mount(CustomNavBar, {
+      props: { title: '首页' },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.custom-navbar').exists()).toBe(true)
+    expect(wrapper.find('.custom-navbar__title').text()).toBe('首页')
+  })
+
+  it('showBack=true 应显示返回按钮', async () => {
+    const CustomNavBar = (await import('./CustomNavBar.vue')).default
+    const wrapper = mount(CustomNavBar, {
+      props: { title: '页面', showBack: true },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.custom-navbar__back').exists()).toBe(true)
+    await wrapper.find('.custom-navbar__back').trigger('tap')
+    expect(mockTaro.navigateBack).toHaveBeenCalledWith({ delta: 1 })
+  })
+
+  it('transparent=true 应添加透明样式', async () => {
+    const CustomNavBar = (await import('./CustomNavBar.vue')).default
+    const wrapper = mount(CustomNavBar, {
+      props: { title: '透明', transparent: true },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.custom-navbar--transparent').exists()).toBe(true)
+  })
+
+  it('系统暗色模式应应用 dark 样式', async () => {
+    // 需要在导入和挂载之前设置 mock 返回值
+    mockTaro.getSystemInfoSync.mockReturnValue({ statusBarHeight: 44, theme: 'dark' })
+    const CustomNavBar = (await import('./CustomNavBar.vue')).default
+    const wrapper = mount(CustomNavBar, {
+      props: { title: '暗色' },
+      global: { stubs: stubComponents },
+    })
+    // 等待 onMounted 回调执行
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.custom-navbar--dark').exists()).toBe(true)
+    // 恢复默认
+    mockTaro.getSystemInfoSync.mockReturnValue({ statusBarHeight: 44, theme: 'light' })
+  })
+})
+
+describe('OnboardingOverlay 组件', () => {
+  beforeEach(() => { vi.clearAllMocks() })
+
+  it('forceShow=true 应显示引导', async () => {
+    const OnboardingOverlay = (await import('./OnboardingOverlay.vue')).default
+    const wrapper = mount(OnboardingOverlay, {
+      props: { forceShow: true },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.onboarding').exists()).toBe(true)
+  })
+
+  it('点击跳过应隐藏并触发 skip 事件', async () => {
+    const OnboardingOverlay = (await import('./OnboardingOverlay.vue')).default
+    const wrapper = mount(OnboardingOverlay, {
+      props: { forceShow: true },
+      global: { stubs: stubComponents },
+    })
+    await wrapper.find('.onboarding__skip').trigger('tap')
+    expect(wrapper.find('.onboarding').exists()).toBe(false)
+    expect(wrapper.emitted('skip')).toBeTruthy()
+    expect(mockTaro.setStorageSync).toHaveBeenCalled()
+  })
+
+  it('点击下一步应递增步骤', async () => {
+    const OnboardingOverlay = (await import('./OnboardingOverlay.vue')).default
+    const wrapper = mount(OnboardingOverlay, {
+      props: { forceShow: true },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.onboarding__next').exists()).toBe(true)
+    await wrapper.find('.onboarding__next').trigger('tap')
+    expect(mockTaro.vibrateShort).toHaveBeenCalledWith({ type: 'light' })
+  })
+
+  it('最后一步应显示开始体验按钮', async () => {
+    const OnboardingOverlay = (await import('./OnboardingOverlay.vue')).default
+    const wrapper = mount(OnboardingOverlay, {
+      props: { forceShow: true },
+      global: { stubs: stubComponents },
+    })
+    // 点击下一步4次到达最后一步
+    for (let i = 0; i < 4; i++) {
+      await wrapper.find('.onboarding__next').trigger('tap')
+    }
+    expect(wrapper.find('.onboarding__start').exists()).toBe(true)
+    await wrapper.find('.onboarding__start').trigger('tap')
+    expect(wrapper.find('.onboarding').exists()).toBe(false)
+    expect(wrapper.emitted('finish')).toBeTruthy()
+  })
+})
+
+describe('PrivacyPopup 组件', () => {
+  beforeEach(() => { vi.clearAllMocks() })
+
+  it('visible=true 应显示隐私弹窗', async () => {
+    const PrivacyPopup = (await import('./PrivacyPopup.vue')).default
+    const wrapper = mount(PrivacyPopup, {
+      props: { visible: true },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.privacy-overlay').exists()).toBe(true)
+  })
+
+  it('visible=false 不应显示', async () => {
+    const PrivacyPopup = (await import('./PrivacyPopup.vue')).default
+    const wrapper = mount(PrivacyPopup, {
+      props: { visible: false },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.privacy-overlay').exists()).toBe(false)
+  })
+
+  it('点击同意应触发 agree 事件', async () => {
+    const PrivacyPopup = (await import('./PrivacyPopup.vue')).default
+    const wrapper = mount(PrivacyPopup, {
+      props: { visible: true },
+      global: { stubs: stubComponents },
+    })
+    await wrapper.find('.privacy-modal__btn--agree').trigger('tap')
+    expect(wrapper.emitted('agree')).toBeTruthy()
+  })
+
+  it('点击拒绝应触发 refuse 事件', async () => {
+    const PrivacyPopup = (await import('./PrivacyPopup.vue')).default
+    const wrapper = mount(PrivacyPopup, {
+      props: { visible: true },
+      global: { stubs: stubComponents },
+    })
+    await wrapper.find('.privacy-modal__btn--refuse').trigger('tap')
+    expect(wrapper.emitted('refuse')).toBeTruthy()
+  })
+})
+
+describe('FormValidator 组件', () => {
+  beforeEach(() => { vi.clearAllMocks() })
+
+  it('应渲染 slot 内容', async () => {
+    const FormValidator = (await import('./FormValidator.vue')).default
+    const wrapper = mount(FormValidator, {
+      props: { model: { name: '' }, config: {} },
+      slots: {
+        default: '<div>form content</div>',
+      },
+      global: { stubs: stubComponents },
+    })
+    expect(wrapper.find('.form-validator').exists()).toBe(true)
+  })
+})

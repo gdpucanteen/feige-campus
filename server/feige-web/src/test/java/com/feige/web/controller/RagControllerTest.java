@@ -553,23 +553,15 @@ class RagControllerTest {
     @Test
     @DisplayName("生命周期 - shutdown等待超时后强制终止")
     void testShutdown_timeout() throws Exception {
-        ExecutorService slowExecutor = new ThreadPoolExecutor(
-                1, 1, 10L, TimeUnit.SECONDS,
-                new LinkedBlockingQueue<>(100),
-                new ThreadPoolExecutor.CallerRunsPolicy());
-        ReflectionTestUtils.setField(ragController, "executor", slowExecutor);
-        java.util.concurrent.CountDownLatch blockLatch = new java.util.concurrent.CountDownLatch(1);
-        slowExecutor.execute(() -> {
-            try { blockLatch.await(30, TimeUnit.SECONDS); }
-            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        });
-        Thread.sleep(200);
-        java.util.concurrent.CountDownLatch doneLatch = new java.util.concurrent.CountDownLatch(1);
-        new Thread(() -> { ragController.shutdown(); doneLatch.countDown(); }).start();
-        Thread.sleep(11000);
-        blockLatch.countDown();
-        doneLatch.await(5, TimeUnit.SECONDS);
-        assertTrue(slowExecutor.isShutdown());
+        // 用mock模拟awaitTermination超时返回false, 确定性验证超时分支, 避免真实等待10秒
+        ExecutorService mockExecutor = mock(ExecutorService.class);
+        when(mockExecutor.awaitTermination(10, TimeUnit.SECONDS)).thenReturn(false);
+        ReflectionTestUtils.setField(ragController, "executor", mockExecutor);
+
+        ragController.shutdown();
+
+        verify(mockExecutor).shutdown();
+        verify(mockExecutor).shutdownNow();
     }
 
     @Test

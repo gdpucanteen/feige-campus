@@ -231,9 +231,8 @@ class PersonalizedRecommendationServiceUnitTest {
         assertNotNull(page2);
         assertEquals(1, page1.size());
         // 第二页应该有结果且与第一页不同
-        if (!page2.isEmpty()) {
-            assertNotEquals(page1.get(0), page2.get(0));
-        }
+        assertEquals(1, page2.size());
+        assertNotEquals(page1.get(0), page2.get(0));
     }
 
     @Test

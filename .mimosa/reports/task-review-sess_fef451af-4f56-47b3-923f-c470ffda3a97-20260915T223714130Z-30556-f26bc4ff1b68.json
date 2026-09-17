@@ -1,0 +1,196 @@
+{
+  "schema_version": "mimosa-task-review/v2",
+  "run_id": "20260915T223714130Z-30556-f26bc4ff1b68",
+  "run_status": "completed",
+  "errors": [],
+  "coverage": {
+    "schema_version": "mimosa-hook-coverage/v1",
+    "status": "complete",
+    "scope": "hook_observed_diff",
+    "baseline": {
+      "complete": true,
+      "captured_files": 1473,
+      "candidate_limit": 5000,
+      "truncated": false,
+      "enumeration_error_count": 0,
+      "snapshot_error_count": 0,
+      "compensated_target_count": 6
+    },
+    "change_tracking": {
+      "touched_observed": 1,
+      "touched_retained": 1,
+      "truncated": false,
+      "bash_mutation": true,
+      "bash_discovered": 6,
+      "bash_discovery_limit": 80,
+      "bash_discovery_truncated": false
+    },
+    "candidates": {
+      "eligible_files": 6,
+      "selected_files": 6,
+      "limit": 20,
+      "truncated": false
+    },
+    "scanning": {
+      "required_files": 6,
+      "scanned_files": 6,
+      "skipped_files": 0,
+      "failed_files": 0,
+      "project_checks_required": 0,
+      "project_checks_completed": 0
+    },
+    "notification": {
+      "eligible_findings": 0,
+      "detailed_findings": 0,
+      "detail_limit": 3,
+      "truncated": false
+    },
+    "reason_counts": {},
+    "reasons": [],
+    "reasons_truncated": false
+  },
+  "generated_at": "2026-09-15T22:37:14.130Z",
+  "session_id": "sess_fef451af-4f56-47b3-923f-c470ffda3a97",
+  "target": ".",
+  "revision": "131bdb3954afd73de791e90ebf4061c06a9ccd70",
+  "rules_version": "unavailable",
+  "diff_hash": "33b5e4ed358041aa81d59ff4d75d5316b19da60a02f7897e02458c3ef57ff1c5",
+  "diff": {
+    "algorithm": "sha256",
+    "changed_file_count": 6,
+    "changed_files": [
+      {
+        "file": "apps/mini-program/src/pages/dynamic/countdown-ticker.spec.ts",
+        "ranges": [
+          {
+            "start": 2,
+            "end": 2
+          },
+          {
+            "start": 34,
+            "end": 40
+          }
+        ],
+        "before_hash": "8aca7eaf28e92881b21995bf8399212c47c2ef4ac0f97e78e3fb4ca84710458e",
+        "after_hash": "a18acba4e909463811b827d74a795f19dd5c1892db366c1890260c127a3adcdf"
+      },
+      {
+        "file": "server/feige-service/src/main/java/com/feige/service/domain/content/service/PlateService.java",
+        "ranges": [
+          {
+            "start": 22,
+            "end": 22
+          }
+        ],
+        "before_hash": "3a582e196a7a812303e0fff28ed4bf9311879c151e8955c6e2eae3c82b36345f",
+        "after_hash": "572d78797042ffe226b9a8437c20d35476e6bd5805f9ddc0be9b11341095e85e"
+      },
+      {
+        "file": "server/feige-service/src/main/java/com/feige/service/domain/operation/service/impl/FeedbackServiceImpl.java",
+        "ranges": [
+          {
+            "start": 96,
+            "end": 96
+          }
+        ],
+        "before_hash": "ab96ef3acc8b9999a2f31844644f31ed9b298a07ade2a3a8435d3bb3c8dcf6e8",
+        "after_hash": "45a0422003a1dfb9e4fc6608bd3fcf12e3a5a4dc19e7bf4aca40037126889b0e"
+      },
+      {
+        "file": "server/feige-service/src/test/java/com/feige/service/FeedbackServiceImplTest.java",
+        "ranges": [
+          {
+            "start": 6,
+            "end": 6
+          },
+          {
+            "start": 109,
+            "end": 115
+          }
+        ],
+        "before_hash": "96962fe6acd1164a59b441a74c3c69ef239a09dca6a01584d579edfd8b26d321",
+        "after_hash": "41c51c86120954d80555643229c7b7ce16c1161e1c6f68a8fa3cccbe7b14974c"
+      },
+      {
+        "file": "server/feige-web/src/main/java/com/feige/web/controller/PlateController.java",
+        "ranges": [
+          {
+            "start": 98,
+            "end": 98
+          },
+          {
+            "start": 104,
+            "end": 104
+          }
+        ],
+        "before_hash": "39c6156a6e761e41b0a303453d80e48b08ddaa8f524ab609b1616cef05ebf6b4",
+        "after_hash": "7bd4077ce032dcd071795f2f48257ced44896e8f83ea5f1d2feaa15ed1bb31f6"
+      },
+      {
+        "file": "server/feige-web/src/main/java/com/feige/web/service/AdminDashboardServiceImpl.java",
+        "ranges": [
+          {
+            "start": 46,
+            "end": 50
+          },
+          {
+            "start": 85,
+            "end": 103
+          }
+        ],
+        "before_hash": "2eda806dfa91bcd303765ea11ef9b5110420fee18dbde5f7f0eb8fa59a83f132",
+        "after_hash": "4217e9010c8600b5d17590f811f713e2db285aca8d54e238e9374d392ccec28e"
+      }
+    ]
+  },
+  "timing": {
+    "started_at": "2026-09-15T22:37:12.852Z",
+    "completed_at": "2026-09-15T22:37:14.130Z",
+    "duration_ms": 1278,
+    "measurement": "hook_wall_clock"
+  },
+  "tokens": {
+    "input": 0,
+    "output": 0,
+    "total": 0,
+    "model_calls": 0,
+    "measurement": "known-zero"
+  },
+  "telemetry": {
+    "schemaVersion": "mimosa-gate-telemetry/v1",
+    "profile": "gate",
+    "operation": "Stop",
+    "outcome": "complete",
+    "latencyMs": 1278,
+    "peakMemoryBytes": 161357824,
+    "memoryMeasurement": "max-observed-process-rss",
+    "scannedFiles": 6,
+    "cache": {
+      "hits": 0,
+      "misses": 0,
+      "measurement": "not-applicable"
+    },
+    "denyCount": 0,
+    "tokens": {
+      "input": 0,
+      "output": 0,
+      "total": 0,
+      "modelCalls": 0,
+      "measurement": "known-zero"
+    }
+  },
+  "finding_count": 0,
+  "rewake_finding_count": 0,
+  "evidence_boundary": {
+    "scan": "candidate",
+    "static_fix_verification": "observed_static_only",
+    "runtime_verification": "not_performed"
+  },
+  "finding_events": [],
+  "findings": [],
+  "artifacts": {
+    "immutable_report": ".mimosa/reports/task-review-sess_fef451af-4f56-47b3-923f-c470ffda3a97-20260915T223714130Z-30556-f26bc4ff1b68.json",
+    "latest_report": ".mimosa/reports/task-review-sess_fef451af-4f56-47b3-923f-c470ffda3a97.json",
+    "history_summary": ".mimosa/history/run-20260915T223714130Z-30556-f26bc4ff1b68.json"
+  }
+}

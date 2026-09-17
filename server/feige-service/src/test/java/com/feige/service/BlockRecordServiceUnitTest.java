@@ -9,6 +9,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -106,11 +107,16 @@ class BlockRecordServiceUnitTest extends MybatisPlusTestBase {
     // ==================== toggleBlock 边界场景 ====================
 
     @Test
-    @DisplayName("toggleBlock-targetId为null时抛出异常")
-    void toggleBlock_nullTarget_throwsException() {
+    @DisplayName("toggleBlock-null targetId按现状透传落库(实现仅校验不能拉黑自己)")
+    void toggleBlock_nullTarget_passthroughInsert() {
         when(blockRecordMapper.selectOne(any(), anyBoolean())).thenReturn(null);
         doReturn(true).when(blockRecordService).save(any(BlockRecord.class));
         assertDoesNotThrow(() -> blockRecordService.toggleBlock("user001", null));
+        ArgumentCaptor<BlockRecord> captor = ArgumentCaptor.forClass(BlockRecord.class);
+        verify(blockRecordService).save(captor.capture());
+        assertEquals("user001", captor.getValue().getUserId());
+        assertNull(captor.getValue().getTargetId());
+        assertEquals(1, captor.getValue().getTargetState());
     }
 
     @Test

@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "mimosa-hook-status/v1",
+  "recordedAt": "2026-09-17T20:20:34.312Z",
+  "sessionId": "sess_f04baa08-45fd-4a56-872d-83688d1a8af0",
+  "event": "PostToolUse",
+  "toolName": "Edit",
+  "file": "feige-service/src/test/java/com/feige/service/BlockRecordServiceUnitTest.java",
+  "outcome": "clear",
+  "coverage": "complete",
+  "findingCount": 0,
+  "durationMs": 7,
+  "hostState": "hook_complete",
+  "reportHint": ".mimosa/reports/"
+}

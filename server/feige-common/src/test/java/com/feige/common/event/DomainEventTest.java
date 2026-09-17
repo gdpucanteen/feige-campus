@@ -141,7 +141,7 @@ class DomainEventTest {
         }
 
         @Test
-        @DisplayName("publish-null事件不抛出NPE而是交给委托")
+        @DisplayName("publish-null事件触发NPE(读取eventType时)")
         void publish_nullEvent_delegates() {
             ApplicationEventPublisher mockPublisher = mock(ApplicationEventPublisher.class);
             DomainEventPublisher publisher = new DomainEventPublisher(mockPublisher);
