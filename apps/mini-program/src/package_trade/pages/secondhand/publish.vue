@@ -144,9 +144,12 @@ import { secondhandApi, ossApi, aiApi, ApiError } from '@/services/api'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from 'vue-i18n'
 import { detectProhibitedWords } from './shared'
+import { useAnalytics } from '@/composables/useAnalytics'
 
 const { t } = useI18n()
 const auth = useAuthStore()
+// 漏斗埋点: 发布链路
+const { trackInteraction } = useAnalytics()
 const submitting = ref(false)
 const images = ref<string[]>([])
 
@@ -394,6 +397,8 @@ const handleSubmit = async () => {
     } else {
       Taro.showToast({ title: t('发布成功'), icon: 'success' })
     }
+    // 漏斗埋点: 发布成功（区分求购/免费送/普通出售）
+    trackInteraction('secondhand_published', { orderKind: form.orderKind })
     setTimeout(() => Taro.navigateBack(), 1000)
   } catch (err) {
     // P0-5: 透出后端具体原因（违禁品/敏感词拦截等），无 message 时兜底

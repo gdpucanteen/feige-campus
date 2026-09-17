@@ -183,10 +183,6 @@ export interface PostCardContent {
   /** BUG-7修复: 后端 Content 实体字段为 liked/collected */
   liked?: boolean
   collected?: boolean
-  /** @deprecated 旧字段名，仅为兼容保留；后端实际返回 liked/collected */
-  isLiked?: boolean
-  /** @deprecated 旧字段名，仅为兼容保留 */
-  isCollected?: boolean
   // P1-6: 置顶/精华标记
   isTop?: number
   isSpecial?: number
@@ -220,18 +216,17 @@ const lostFoundLabel = computed(() => {
 })
 
 // M2修复: 不直接修改props，使用本地响应式状态做乐观更新
-// BUG-7修复: 后端 Content 实体字段为 liked/collected（无 isLiked/isCollected），
-// 此前恒取 undefined 导致已赞帖显示未赞、点击实际执行"取消赞"（toggle 方向反转）
-const isLiked = ref(Boolean(props.content.liked ?? props.content.isLiked))
+// BUG-7修复: 后端 Content 实体字段为 liked/collected
+const isLiked = ref(Boolean(props.content.liked))
 const upNum = ref(props.content.upNum || 0)
 // B6修复: 收藏状态本地管理
-const isCollected = ref(Boolean(props.content.collected ?? props.content.isCollected))
+const isCollected = ref(Boolean(props.content.collected))
 // BUG-26修复: 后端 Content 无收藏计数字段（此前误用 forwardNum，收藏位显示的是转发数），在后端补齐字段前仅显示图标状态
 
 // O1: props 变化时同步本地状态（列表刷新场景）
-watch(() => (props.content.liked ?? props.content.isLiked), (v) => { isLiked.value = Boolean(v) })
+watch(() => props.content.liked, (v) => { isLiked.value = Boolean(v) })
 watch(() => props.content.upNum, (v) => { upNum.value = v || 0 })
-watch(() => (props.content.collected ?? props.content.isCollected), (v) => { isCollected.value = Boolean(v) })
+watch(() => props.content.collected, (v) => { isCollected.value = Boolean(v) })
 
 // O1: 相对时间显示
 const relativeTime = computed(() => {

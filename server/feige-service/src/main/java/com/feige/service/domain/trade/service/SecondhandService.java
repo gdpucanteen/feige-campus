@@ -482,19 +482,5 @@ public interface SecondhandService extends IService<Secondhand> {
             java.time.LocalDateTime orderDeadline,
             java.math.BigDecimal originPrice, Integer negotiable
     ) {
-        /** 兼容 14 参旧调用（存量测试/转卖等）: 划线价与议价标签置空 */
-        public PublishCommand(
-                String publisherId, Integer schoolId, String orderTitle, String orderContent,
-                String orderStartPlace, String orderEndPlace, String orderCode,
-                String orderContact, String orderImg, String orderRemark,
-                java.math.BigDecimal orderCost, String orderKind, Integer conditionLevel,
-                java.time.LocalDateTime orderDeadline
-        ) {
-            this(publisherId, schoolId, orderTitle, orderContent,
-                    orderStartPlace, orderEndPlace, orderCode,
-                    orderContact, orderImg, orderRemark,
-                    orderCost, orderKind, conditionLevel,
-                    orderDeadline, null, null);
-        }
     }
 }
