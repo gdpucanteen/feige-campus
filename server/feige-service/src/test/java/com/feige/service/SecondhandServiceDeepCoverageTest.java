@@ -84,15 +84,15 @@ class SecondhandServiceDeepCoverageTest extends MybatisPlusTestBase {
     void publicationRejectsProhibitedAndSensitiveContentAndRecordsMetrics() {
         final var command = new com.feige.service.domain.trade.service.SecondhandService.PublishCommand(
                 "seller", 1, "电动车电池", "safe", "a", "b", "code", "contact", null, null,
-                BigDecimal.TEN, "sell", 1, LocalDateTime.now().plusDays(1));
+                BigDecimal.TEN, "sell", 1, LocalDateTime.now().plusDays(1), null, null);
         assertThrows(BusinessException.class, () -> service.publishSecondhand(command));
         var sensitive = new com.feige.service.domain.trade.service.SecondhandService.PublishCommand(
                 "seller", 1, "book", "加微信联系", "a", "b", "code", "contact", null, null,
-                BigDecimal.TEN, "sell", 1, LocalDateTime.now().plusDays(1));
+                BigDecimal.TEN, "sell", 1, LocalDateTime.now().plusDays(1), null, null);
         assertThrows(BusinessException.class, () -> service.publishSecondhand(sensitive));
         var valid = new com.feige.service.domain.trade.service.SecondhandService.PublishCommand(
                 "seller", 1, "book", "safe", "a", "b", "code", "contact", null, null,
-                BigDecimal.TEN, "sell", 1, LocalDateTime.now().plusDays(1));
+                BigDecimal.TEN, "sell", 1, LocalDateTime.now().plusDays(1), null, null);
         when(mapper.insert(any(Secondhand.class))).thenReturn(1);
         Secondhand created = service.publishSecondhand(valid);
         assertEquals(BigDecimal.TEN, created.getOrderCost());
