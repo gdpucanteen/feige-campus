@@ -1,0 +1,36 @@
+# 审计灾备底线: Alertmanager — Prometheus 告警通知出口
+# 现状: prometheus.yml 无 alerting 段，全部告警规则只在 Grafana UI 可见（无通知）。
+# 接线三步(详见文件尾注释): ①本文件填 webhook ②prometheus.yml 加 alerting 段
+# ③监控 compose 增加 alertmanager 服务。
+
+global:
+  resolve_timeout: 5m
+
+route:
+  group_by: ['alertname', 'job']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  receiver: 'ops-webhook'
+  routes:
+    # 资金类告警(支付回调停滞/补偿积压)单独分组、更高频重报
+    - match_re:
+        alertname: '.*(Payment|Compensation|Callback).*'
+      receiver: 'ops-webhook'
+      group_wait: 10s
+      repeat_interval: 1h
+
+receivers:
+  - name: 'ops-webhook'
+    webhook_configs:
+      # 填入钉钉/飞书机器人地址(自定义机器人需加 & at_all 参数时可配合 alertmanager webhook 转换器)
+      - url: 'http://alertmanager-webhook-bridge:8080/alert/dingtalk'
+        send_resolved: true
+
+# 说明: 钉钉机器人需要特定消息格式，原生 webhook_config 直发会被钉钉拒绝。
+# 最小可用方案: 部署 prometheus-webhook-dingtalk (镜像 timonwong/prometheus-webhook-dingtalk)
+# 并把上面的 url 指向它(默认 8060)。桥接容器加到 docker/monitoring 的 compose:
+#   webhook-dingtalk:
+#     image: timonwong/prometheus-webhook-dingtalk:latest
+#     volumes: [ './alertmanager-dingtalk.yml:/etc/prometheus-webhook-dingtalk/config.yml:ro' ]
+#     ports: [ '8060:8060' ]
