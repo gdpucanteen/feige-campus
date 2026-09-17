@@ -5,7 +5,7 @@
 肥哥校园是一个全栈校园社区系统，采用前后端分离架构。
 
 **技术栈：**
-- 后端：Java 21 + Spring Boot 3.5 + MyBatis-Plus 3.5 + Flyway (V1~V38) + ShardingSphere (可选 sharding profile)
+- 后端：Java 21 + Spring Boot 3.5 + MyBatis-Plus 3.5 + Flyway (V1~V60) + ShardingSphere (可选 sharding profile)
 - 前端-小程序：Taro 4.2 + Vue3 + TypeScript
 - 前端-管理后台：Vue3 + Element Plus 2.9 + Vite 6
 - 数据与中间件：MySQL 8.4 + Redis 7.4 + RabbitMQ 3.13 + Elasticsearch 8.17 (可选)
@@ -276,7 +276,7 @@ docker compose up -d              # 启动所有服务
 
 - [README.md](./README.md) — 项目介绍、快速开始、文档地图、五轮修复变更日志
 - [docs/operations/RELEASE-AND-ROLLBACK.md](./docs/operations/RELEASE-AND-ROLLBACK.md) — 发布与回滚手册（Compose 蓝绿 / K8s / 队列重建窗口）
-- [docs/operations/DATABASE-MIGRATIONS.md](./docs/operations/DATABASE-MIGRATIONS.md) — 数据库迁移说明（V1~V38 / 动态 DDL / rollback / init 双路径 / sharding）
+- [docs/operations/DATABASE-MIGRATIONS.md](./docs/operations/DATABASE-MIGRATIONS.md) — 数据库迁移说明（V1~V60 / 动态 DDL / rollback / init 双路径 / sharding）
 - [docs/operations/KNOWN-ISSUES-AND-OPS.md](./docs/operations/KNOWN-ISSUES-AND-OPS.md) — 已知问题与运维事项（密钥轮换 / 人工补偿 SOP / 未修登记簿）
 - [docs/admin-api.md](./docs/admin-api.md) — 管理端接口清单
 - [docs/README.md](./docs/README.md) — docs/ 目录索引（历史审计报告仅存档）
