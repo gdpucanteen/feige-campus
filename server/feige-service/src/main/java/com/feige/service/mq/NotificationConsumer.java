@@ -49,8 +49,12 @@ public class NotificationConsumer {
     public void handleNotification(NotificationMessage message, Channel channel, @Header(AmqpHeaders.DELIVERY_TAG) long tag) {
         // MQ-2修复: 消息幂等性检查 — 防止重复消费
         // 历史问题修复: messageId 提到 try 块外面，以便 catch 中清除幂等标记允许重试
+        // 审计P1修复: 幂等键补入 fromUserId——原键同帖所有互动者共享（bizId+toUserId 相同），
+        // 同一帖子第二个及之后的点赞/评论者通知被整批误判"重复消息"丢弃，作者每帖每天
+        // 最多收到 1 条互动通知；补入 fromUserId 后不同互动者互不去重，同互动者重投仍幂等
         String messageId = message.getBizId() != null
                 ? "notification-" + message.getType() + "-" + message.getBizId() + "-" + message.getToUserId()
+                        + "-" + message.getFromUserId()
                 : MqIdempotentService.generateMessageId(
                     "notification-" + message.getType() + "-" + message.getToUserId() + "-" + System.currentTimeMillis());
         try {

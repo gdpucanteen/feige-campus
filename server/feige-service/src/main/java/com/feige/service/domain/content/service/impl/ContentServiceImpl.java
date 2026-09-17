@@ -586,6 +586,14 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
             throw new BusinessException(ErrorCode.CONTENT_NOT_FOUND);
         }
 
+        // 审计P1修复: 匿名帖详情对非作者掩码作者身份——列表流统一掩码(contentType==2 →
+        // "anonymous")而详情端点漏掩，任何用户打开树洞帖详情即可经 userId→getProfile 拿到
+        // 真实昵称头像，匿名承诺被击穿。作者本人保留真实身份以便管理(编辑/删除)自己的帖子。
+        if (content.getContentType() == 2
+                && !(userId != null && userId.equals(content.getUserId()))) {
+            content.setUserId("anonymous");
+        }
+
         // 增加阅读量 (Redis缓存，定时同步)
         // BUG-P2-3: 使用 Redis INCR + 每 10 次同步 DB（已有实现）
         // 建议: Redis 配置 AOF appendfsync everysec，确保 1 秒内数据不丢失
@@ -1010,6 +1018,10 @@ public class ContentServiceImpl extends ServiceImpl<ContentMapper, Content> impl
     public boolean toggleCollect(String contentId, String userId) {
         // 修复Bug#14: 使用Lua脚本保证SADD+SREM的原子性，防止竞态条件
         String collectKey = "feige:collect:content:" + contentId;
+        // 审计P1修复: 收藏同样写入脏标记集合——syncLikeRecordsToDb 按脏集合遍历（对每个
+        // contentId 同步点赞+收藏两类记录），生产中脏集合几乎恒非空、SCAN 降级永不触发，
+        // 收藏不写脏标记时纯收藏记录将永不落库："我的收藏"查不到、Redis 故障即整体蒸发
+        redisTemplate.opsForSet().add("feige:like:dirty", contentId);
         // V2复审修复(V2-D2-02): 取消至空集时原子写入清空墓碑键（KEYS[2]），供同步侧区分合法清空与数据丢失
         Long result = redisTemplate.execute(
                 COLLECT_TOGGLE_SCRIPT,
