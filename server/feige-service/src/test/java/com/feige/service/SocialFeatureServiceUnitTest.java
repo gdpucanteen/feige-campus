@@ -1,6 +1,7 @@
 package com.feige.service;
 
 import com.feige.common.exception.BusinessException;
+import com.feige.common.result.ErrorCode;
 import com.feige.service.domain.social.entity.InviteCodeLottery;
 import com.feige.service.domain.social.entity.InviteCodeParticipant;
 import com.feige.service.domain.social.entity.SevenDayPerson;
@@ -168,42 +169,30 @@ class SocialFeatureServiceUnitTest extends MybatisPlusTestBase {
     class SevenDaySignupSupplementTests {
 
         @Test
-        @DisplayName("空userId按现状透传落库(实现仅校验性别/学历/批次号)")
-void emptyUserId_passthroughInsert() {
-when(sevenDayPersonMapper.selectOne(any())).thenReturn(null);
-when(sevenDayPersonMapper.insert(any(SevenDayPerson.class))).thenReturn(1);
-assertThrows(BusinessException.class, () ->
+        @DisplayName("userId为空时抛出校验异常(实现已补严格校验)")
+void emptyUserId_throwsException() {
+BusinessException ex = assertThrows(BusinessException.class, () ->
 socialFeatureService.sevenDaySignup("", 1, "batch001", "男", "本科"));
-ArgumentCaptor<SevenDayPerson> captor = ArgumentCaptor.forClass(SevenDayPerson.class);
-verify(sevenDayPersonMapper).insert(captor.capture());
-assertEquals("", captor.getValue().getUserId());
-assertEquals(1, captor.getValue().getSchoolId());
-assertEquals(1, captor.getValue().getSquareState());
+assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+verifyNoInteractions(sevenDayPersonMapper);
 }
 
         @Test
-        @DisplayName("null schoolId按现状透传落库(实现未做非空校验)")
-void nullSchoolId_passthroughInsert() {
-when(sevenDayPersonMapper.selectOne(any())).thenReturn(null);
-when(sevenDayPersonMapper.insert(any(SevenDayPerson.class))).thenReturn(1);
-assertThrows(BusinessException.class, () ->
+        @DisplayName("schoolId为null时抛出校验异常")
+void nullSchoolId_throwsException() {
+BusinessException ex = assertThrows(BusinessException.class, () ->
 socialFeatureService.sevenDaySignup("user001", null, "batch001", "男", "本科"));
-ArgumentCaptor<SevenDayPerson> captor = ArgumentCaptor.forClass(SevenDayPerson.class);
-verify(sevenDayPersonMapper).insert(captor.capture());
-assertEquals("user001", captor.getValue().getUserId());
-assertNull(captor.getValue().getSchoolId());
+assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+verifyNoInteractions(sevenDayPersonMapper);
 }
 
         @Test
-        @DisplayName("任意非空性别值均被接受(实现只校验非空)")
-void anyNonBlankSex_accepted() {
-when(sevenDayPersonMapper.selectOne(any())).thenReturn(null);
-when(sevenDayPersonMapper.insert(any(SevenDayPerson.class))).thenReturn(1);
-assertThrows(BusinessException.class, () ->
+        @DisplayName("非法性别值(未知)抛出校验异常: 仅接受男/女")
+void invalidSex_throwsException() {
+BusinessException ex = assertThrows(BusinessException.class, () ->
 socialFeatureService.sevenDaySignup("user001", 1, "batch001", "未知", "本科"));
-ArgumentCaptor<SevenDayPerson> captor = ArgumentCaptor.forClass(SevenDayPerson.class);
-verify(sevenDayPersonMapper).insert(captor.capture());
-assertEquals("未知", captor.getValue().getSex());
+assertEquals(ErrorCode.VALIDATION_ERROR.getCode(), ex.getCode());
+verifyNoInteractions(sevenDayPersonMapper);
 }
 
         @Test
