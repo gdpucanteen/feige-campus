@@ -331,7 +331,8 @@ class SecondhandServiceDeepCoverageTest extends MybatisPlusTestBase {
     void buyerConfirmationReleasesEscrowToSellerAndNotifiesThem() {
         Secondhand item = new Secondhand().setId("escrow-order").setApplicantId("buyer")
                 .setPublisherId("seller").setOrderTitle("textbook").setOrderCost(new BigDecimal("18.50"))
-                .setEscrowState(0);
+                .setEscrowState(0)
+                .setDeliveryNo("SF1234567890"); // P0配套修复: 未发货不允许确认收货, 须已发货
         when(mapper.selectById("escrow-order")).thenReturn(item);
         when(mapper.update(isNull(), any())).thenReturn(1);
 
@@ -364,7 +365,8 @@ class SecondhandServiceDeepCoverageTest extends MybatisPlusTestBase {
     void confirmationDefersPayoutUntilCommitAndToleratesNotificationFailure() {
         Secondhand item = new Secondhand().setId("committed-escrow").setApplicantId("buyer")
                 .setPublisherId("seller").setOrderTitle("book").setOrderCost(BigDecimal.TEN)
-                .setEscrowState(0);
+                .setEscrowState(0)
+                .setDeliveryNo("SF9876543210"); // P0配套修复: 未发货不允许确认收货, 须已发货
         when(mapper.selectById("committed-escrow")).thenReturn(item);
         when(mapper.update(isNull(), any())).thenReturn(1);
         doThrow(new IllegalStateException("subscribe unavailable")).when(subscribe)

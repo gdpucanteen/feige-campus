@@ -156,8 +156,9 @@ class ClockInServiceUnitTest extends MybatisPlusTestBase {
         activity.setActivityName("21天打卡");
         activity.setFee(BigDecimal.ZERO); // 免费活动: payClockIn内部直接confirmClockIn
         when(clockInActivityMapper.selectById("act001")).thenReturn(activity);
-        // 第一次selectCount: hasClockedToday→0(今日未打卡); 第二次: 已打卡2天
-        when(clockInRecordMapper.selectCount(any())).thenReturn(0L, 2L);
+        // BUG-15修复后doPayClockIn的selectCount调用顺序:
+        // 1)hasClockedToday→0(今日未打卡) 2)activeDays(state=0/1)→2 3)插入后当日有效数→1(不>1通过)
+        when(clockInRecordMapper.selectCount(any())).thenReturn(0L, 2L, 1L);
         when(clockInRecordMapper.insert(any(ClockInRecord.class))).thenReturn(1);
 
         ClockInRecord pendingRecord = new ClockInRecord();
@@ -165,7 +166,8 @@ class ClockInServiceUnitTest extends MybatisPlusTestBase {
         pendingRecord.setUserId("user001");
         pendingRecord.setActivityId("act001");
         pendingRecord.setState(0); // 待支付
-        when(clockInRecordMapper.selectOne(any())).thenReturn(pendingRecord);
+        // selectOne顺序: 1)getMaxDayIndex→null(无历史记录,maxUsedDay=0) 2)confirmClockIn按payOrderNum查→待支付记录
+        when(clockInRecordMapper.selectOne(any())).thenReturn(null, pendingRecord);
         when(clockInRecordMapper.update(any(), any())).thenReturn(1); // CAS成功
 
         Map<String, Object> result = clockInService.payClockIn("user001", "act001", "appId");

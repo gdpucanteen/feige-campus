@@ -1,6 +1,7 @@
 package com.feige.service;
 
 import com.feige.common.exception.BusinessException;
+import com.feige.common.result.ErrorCode;
 import com.feige.service.domain.content.entity.Admire;
 import com.feige.service.domain.content.entity.BlockRecord;
 import com.feige.service.domain.content.entity.HotPostLibrary;
@@ -31,6 +32,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -291,6 +293,7 @@ class ServiceSupplementTest extends MybatisPlusTestBase {
         @Test
         @DisplayName("addHotPost-重复添加抛出异常")
         void addHotPost_duplicate_throwsException() {
+            when(contentService.getById("content001")).thenReturn(existingContent());
             when(hotPostLibraryMapper.selectCount(any())).thenReturn(1L);
             assertThrows(BusinessException.class, () -> hotPostService.addHotPost("content001", 1, 10));
         }
@@ -298,10 +301,41 @@ class ServiceSupplementTest extends MybatisPlusTestBase {
         @Test
         @DisplayName("addHotPost-正常添加成功")
         void addHotPost_normal_success() {
+            when(contentService.getById("content002")).thenReturn(existingContent());
             when(hotPostLibraryMapper.selectCount(any())).thenReturn(0L);
             when(hotPostLibraryMapper.insert(any(HotPostLibrary.class))).thenReturn(1);
             assertDoesNotThrow(() -> hotPostService.addHotPost("content002", 1, 10));
-            verify(hotPostLibraryMapper).insert(any(HotPostLibrary.class));
+            ArgumentCaptor<HotPostLibrary> captor = ArgumentCaptor.forClass(HotPostLibrary.class);
+            verify(hotPostLibraryMapper).insert(captor.capture());
+            assertEquals("content002", captor.getValue().getContentId());
+            assertEquals(1, captor.getValue().getIsActive());
+        }
+
+        @Test
+        @DisplayName("addHotPost-帖子不存在抛出NOT_FOUND")
+        void addHotPost_contentNotFound_throwsNotFound() {
+            when(contentService.getById("ghost")).thenReturn(null);
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> hotPostService.addHotPost("ghost", 1, 10));
+            assertEquals(ErrorCode.NOT_FOUND.getCode(), ex.getCode());
+        }
+
+        @Test
+        @DisplayName("addHotPost-已删除帖子不可加入热帖库")
+        void addHotPost_deletedContent_throwsException() {
+            com.feige.service.domain.content.entity.Content deleted = existingContent();
+            deleted.setContentState(9); // 非正常状态
+            when(contentService.getById("content003")).thenReturn(deleted);
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> hotPostService.addHotPost("content003", 1, 10));
+            assertEquals(ErrorCode.CONTENT_ALREADY_DELETED.getCode(), ex.getCode());
+        }
+
+        private com.feige.service.domain.content.entity.Content existingContent() {
+            com.feige.service.domain.content.entity.Content c = new com.feige.service.domain.content.entity.Content();
+            c.setContentId("content001");
+            c.setContentState(0); // 正常
+            return c;
         }
     }
 
@@ -316,12 +350,13 @@ class ServiceSupplementTest extends MybatisPlusTestBase {
         @Mock private com.feige.service.domain.payment.service.PaymentService paymentService;
         @Mock private com.feige.service.domain.payment.service.WalletService walletService;
         @Mock private StringRedisTemplate redisTemplate;
+        @Mock private org.springframework.transaction.support.TransactionTemplate transactionTemplate;
         private ClockInServiceImpl clockInService;
 
         @BeforeEach
         void setUp() {
             clockInService = new ClockInServiceImpl(clockInActivityMapper, clockInRecordMapper,
-                    paymentService, walletService, redisTemplate);
+                    paymentService, walletService, redisTemplate, transactionTemplate);
         }
 
         @Test
