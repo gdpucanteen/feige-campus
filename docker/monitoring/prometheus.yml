@@ -15,6 +15,12 @@ alerting:
     - static_configs:
         - targets: ['alertmanager:9093']
 
+# 审计灾备底线: 告警通知出口 — 此前无 alerting 段，规则只在 Grafana UI 可见(无人看页面则永不通知)
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['alertmanager:9093']
+
 scrape_configs:
   # 肥哥校园后端应用
   - job_name: 'feige-campus'
