@@ -1,5 +1,5 @@
 /**
- * 路由全量真实有效性冒烟测试（V2-only）
+ * 路由全量真实有效性冒烟测试
  *
  * 三层保障：
  * 1. 静态解析 router/index.ts — 所有 component import 指向的文件必须存在于视图目录
@@ -7,7 +7,7 @@
  * 3. 逐个动态导入并真实挂载每个路由视图 — 捕获 setup 阶段的运行时错误
  *    （如缺 Pinia、缺 store 依赖、setup 抛错等结构性问题）
  *
- * 说明：本 spec 用契约客户端 mock 隔离 V2 API，只验证视图自身的
+ * 说明：本 spec 用万能 Proxy mock 隔离全部 API 分组，只验证视图自身的
  * 可导入性与可挂载性，不验证业务数据流（业务流由各视图专属 spec 覆盖）。
  */
 import { describe, it, expect, vi } from 'vitest'
@@ -17,66 +17,86 @@ import { fileURLToPath } from 'node:url'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createGlobalConfig } from '@/test/mount-helper'
 
-// 逐个真实挂载路由视图, 首次编译在 CI/低配机易超默认 5s
+// 逐个真实挂载 60+ 路由视图, 大视图(如 login)首次编译在 CI/低配机易超默认 5s
 vi.setConfig({ testTimeout: 30_000 })
 
 const dir = dirname(fileURLToPath(import.meta.url))
 const routerSrc = readFileSync(resolve(dir, './index.ts'), 'utf8')
 
-/**
- * routes 数组字面量的范围：从 `export const routes` 到 `const router = createRouter(` 之前。
- * 静态解析只在这个区间里数路由，是因为文件其余部分（守卫、常量）
- * 也会出现 name:/path: 字面量，拿整份文件当路由表会数出假重复。
- */
-const routesSrc = (() => {
-  const start = routerSrc.indexOf('export const routes')
-  const end = routerSrc.indexOf('const router = createRouter(')
-  if (start < 0 || end < 0 || end <= start) {
-    throw new Error('routes-smoke: 找不到 routes 数组边界（router/index.ts 结构变了要同步这里）')
-  }
-  return routerSrc.slice(start, end)
-})()
-
 // ── 1. 静态解析路由表 ──────────────────────────────────────────
 const componentPaths = [
   ...new Set(
-    [...routesSrc.matchAll(/component:\s*\(\)\s*=>\s*import\('(@\/[^']+)'\)/g)].map(m => m[1]),
+    [...routerSrc.matchAll(/component:\s*\(\)\s*=>\s*import\('(@\/[^']+)'\)/g)].map(m => m[1]),
   ),
 ]
-// 只在 routes 数组字面量里数路由名/路径：守卫、redirect 常量
-// 同样写成 name: '...'，拿整份文件当路由表会把它们算进来。
-const routeNames = [...routesSrc.matchAll(/\bname:\s*'([^']+)'/g)].map(m => m[1])
-const routePaths = [...routesSrc.matchAll(/\bpath:\s*'([^']+)'/g)].map(m => m[1])
+const routeNames = [...routerSrc.matchAll(/\bname:\s*'([^']+)'/g)].map(m => m[1])
+const routePaths = [...routerSrc.matchAll(/\bpath:\s*'([^']+)'/g)].map(m => m[1])
 
-// ── 2. V2 契约客户端隔离 ──────────────────────────────────────
-// 视图族走 src/v2/api/*（契约客户端），这里把它们换成"空游标页"桩：
-// 冒烟只验证视图可导入可挂载，不让各页面在测试里各自发一次真 fetch。
-const V2_API_NAMES = vi.hoisted(() => ({
-  admin: [
-    'listAdminContents', 'moderateContent', 'listAdminUsers', 'actOnUser', 'listAdminOrders', 'actOnOrder',
-    'listAdminVerifications', 'approveVerification', 'rejectVerification', 'revokeVerification',
-    'listBoards', 'listAnnouncements', 'createAnnouncement', 'listPages', 'releasePage',
-    'listActivities', 'listCourses', 'importCourses', 'listRatings', 'moderateRating',
-    'listFeedback', 'replyFeedback', 'listAuditLogs', 'createExport', 'statsOverview',
-    'getAccessPolicy', 'updateAccessPolicy',
-    // 跑腿工作台（V4 第二批）：列表/详情/救援队列 + 两个敏感动作
-    'listAdminErrandOrders', 'getAdminErrandOrder', 'resetErrandReceiptCode', 'viewAdminErrandContact',
-    'listErrandRescueQueue',
+// ── 2. 万能 API mock（数组 + 对象双形态返回值） ────────────────
+const { apiGroupNames } = vi.hoisted(() => ({
+  apiGroupNames: [
+    'activityApi', 'adminApi', 'admireApi', 'advertisementApi', 'aiApi',
+    'announcementApi', 'authApi', 'auxiliaryApi', 'bbsConfigApi', 'blockApi',
+    'chatApi', 'clockInApi', 'commentApi', 'commonApi', 'configApi',
+    'contentApi', 'courseImportApi', 'errandApi', 'examineApi', 'exchangeApi',
+    'feedbackApi', 'infocardApi', 'informApi', 'logApi', 'lotteryApi',
+    'miniAppApi', 'operationApi', 'ossApi', 'pageBuilderApi', 'partyApi',
+    'payConfigApi', 'paymentApi', 'plateApi', 'ragApi', 'ratingApi',
+    'remindApi', 'rewardApi', 'riderApi', 'scoreApi', 'searchApi',
+    'secondhandApi', 'secondhandChatApi', 'socialFeatureApi', 'taskOrderApi', 'vipApi',
+    'walletApi',
   ],
-  auth: ['login', 'logout', 'me', 'changePassword', 'enrollMfa', 'verifyMfa', 'listSessions', 'getSession', 'revokeSession'],
 }))
 
-function v2Module(names: string[]) {
+const makeApiProxy = () =>
+  new Proxy({}, {
+    get: () => () => {
+      const resp = [] as unknown as { list: unknown[]; total: number; data: unknown[] }
+      resp.list = []
+      resp.total = 0
+      resp.data = []
+      return Promise.resolve(resp)
+    },
+  })
+
+vi.mock('@/api', async () => {
   const mod: Record<string, unknown> = {}
-  for (const name of names) {
-    mod[name] = () => Promise.resolve({ items: [], nextCursor: null, hasMore: false, accessToken: 'a', refreshToken: 'r', tokenType: 'Bearer', expiresInSeconds: 900 })
-  }
+  for (const n of apiGroupNames) mod[n] = makeApiProxy()
+  mod.request = vi.fn(() => Promise.resolve({}))
+  mod.setToken = vi.fn()
+  mod.getToken = vi.fn(() => null)
+  mod.ApiError = class ApiError extends Error {}
+  mod.getCurrentSchoolId = () => 1
+  mod.setSchoolIdProvider = vi.fn()
+  mod.api = makeApiProxy()
   return mod
-}
+})
 
-vi.mock('@/v2/api/admin', () => v2Module(V2_API_NAMES.admin))
-vi.mock('@/v2/api/auth', () => v2Module(V2_API_NAMES.auth))
+vi.mock('@/api/modules', () => {
+  const mod: Record<string, unknown> = {}
+  for (const n of apiGroupNames) mod[n] = makeApiProxy()
+  return mod
+})
 
+// ── 3. 图表 / i18n / router composables 隔离 ──────────────────
+vi.mock('vue-echarts', () => ({ default: { name: 'VChart', template: '<div class="v-chart-mock" />' } }))
+vi.mock('echarts/core', () => ({ use: vi.fn() }))
+vi.mock('echarts/renderers', () => ({ CanvasRenderer: {}, SVGRenderer: {} }))
+vi.mock('echarts/charts', () => ({
+  LineChart: {},
+  PieChart: {},
+  BarChart: {},
+  ScatterChart: {},
+  GaugeChart: {},
+  RadarChart: {},
+}))
+vi.mock('echarts/components', () => ({
+  GridComponent: {},
+  TooltipComponent: {},
+  LegendComponent: {},
+  TitleComponent: {},
+  DataZoomComponent: {},
+}))
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (key: string) => key, locale: { value: 'zh-CN' } }),
 }))
@@ -92,10 +112,10 @@ vi.mock('vue-router', () => ({
   RouterView: { name: 'RouterView', template: '<div><slot /></div>' },
 }))
 
-// ── 3. 静态断言：路由表完整性 ──────────────────────────────────
+// ── 4. 静态断言：路由表完整性 ──────────────────────────────────
 describe('路由表静态完整性', () => {
-  it('每个路由组件文件都存在（V2 视图族 + 404 兜底）', () => {
-    const viewModules = { ...import.meta.glob('/src/views/**/*.vue'), ...import.meta.glob('/src/v2/views/**/*.vue') }
+  it('每个路由组件文件都存在于视图目录', () => {
+    const viewModules = import.meta.glob('/src/views/**/*.vue')
     const layoutKey = '/src/layout/index.vue'
     const missing: string[] = []
     for (const p of componentPaths) {
@@ -116,27 +136,16 @@ describe('路由表静态完整性', () => {
 
   it('每个路由 meta 都有 title（i18n 回退文案）', () => {
     // 提取所有 meta 行，i18nKey 与 title 必须成对出现
-    const metaBlocks = routesSrc.match(/meta:\s*\{[^}]*\}/g) || []
+    const metaBlocks = routerSrc.match(/meta:\s*\{[^}]*\}/g) || []
     const noTitle = metaBlocks.filter(b => b.includes('i18nKey') && !b.includes('title'))
     expect(noTitle, `i18nKey 缺少 title 回退: ${noTitle.join(' | ')}`).toEqual([])
   })
-
-  it('不得引用已删除的 V1 视图目录', () => {
-    const v1Refs = componentPaths.filter(p => p.startsWith('@/views/') && !p.startsWith('@/views/error/'))
-    expect(v1Refs, `路由仍引用 V1 视图: ${v1Refs.join(', ')}`).toEqual([])
-  })
-
-  it('静态解析的分母不能是空（切片边界失效时先报这个，别让下面的断言空转）', () => {
-    expect(routeNames.length, 'routesSrc 里一个路由名都没解析到 = 边界切错了').toBeGreaterThan(10)
-    expect(routePaths.length).toBeGreaterThan(10)
-  })
 })
 
-// ── 4. 全视图动态导入 + 真实挂载 ───────────────────────────────
+// ── 5. 全视图动态导入 + 真实挂载 ───────────────────────────────
 describe('路由视图挂载冒烟', () => {
-  // 视图目录全部模块（layout 用静态 import 单测）；V2 页面族一起挂，
-  // 否则"写了页面但没有任何一次真挂载"这种状态没人发现。
-  const viewModules = { ...import.meta.glob('/src/views/**/*.vue'), ...import.meta.glob('/src/v2/views/**/index.vue') }
+  // 视图目录全部模块（layout 用静态 import 单测）
+  const viewModules = import.meta.glob('/src/views/**/*.vue')
 
   const toFsKey = (p: string) => p.replace(/^@\//, '/src/')
   const routeViewKeys = componentPaths.map(toFsKey).filter(k => k in viewModules)
@@ -161,9 +170,9 @@ describe('路由视图挂载冒烟', () => {
     wrapper.unmount()
   })
 
-  it('路由引用的视图数量与 V2 页面族规模一致（无孤儿路由）', () => {
-    // /v2 家族 16 个子页面 + 404 兜底 = 17 个视图引用（防止路由表被误删大面积回退）
-    expect(componentPaths.length).toBeGreaterThanOrEqual(14)
+  it('路由引用的视图数量与视图目录实际参与路由的数量一致（无孤儿路由）', () => {
+    // 路由引用数应 ≥ 50（防止路由表被误删大面积回退）
+    expect(componentPaths.length).toBeGreaterThanOrEqual(50)
     // 解析出的每个路由视图都必须能定位到文件（双保险，与静态断言互为冗余）
     for (const key of routeViewKeys) expect(viewModules[key]).toBeTruthy()
   })
