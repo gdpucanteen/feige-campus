@@ -146,38 +146,6 @@ class UtilsTest {
     }
 
     @Nested
-    @DisplayName("IdUtils ID生成工具")
-    class IdUtilsTest {
-
-        @Test
-        @DisplayName("generateId-返回32位无连字符UUID")
-        void generateId_32chars_noDash() {
-            String id = IdUtils.generateId();
-            assertNotNull(id);
-            assertEquals(32, id.length());
-            assertFalse(id.contains("-"));
-        }
-
-        @Test
-        @DisplayName("generateId-多次调用返回不同值")
-        void generateId_multipleCalls_unique() {
-            String id1 = IdUtils.generateId();
-            String id2 = IdUtils.generateId();
-            String id3 = IdUtils.generateId();
-            assertNotEquals(id1, id2);
-            assertNotEquals(id2, id3);
-            assertNotEquals(id1, id3);
-        }
-
-        @Test
-        @DisplayName("generateId-只包含十六进制字符")
-        void generateId_hexOnly() {
-            String id = IdUtils.generateId();
-            assertTrue(id.matches("[0-9a-f]{32}"));
-        }
-    }
-
-    @Nested
     @DisplayName("PageUtil 分页工具")
     class PageUtilTest {
 

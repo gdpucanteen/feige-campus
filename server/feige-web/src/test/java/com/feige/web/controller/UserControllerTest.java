@@ -221,6 +221,8 @@ class UserControllerTest {
     void testFollow_success() {
         try (MockedStatic<SecurityUtils> ms = mockStatic(SecurityUtils.class)) {
             ms.when(SecurityUtils::getCurrentUserId).thenReturn("user001");
+            // V57: follow 端点前置校验目标用户存在且未开启 banFollow
+            when(userService.getById("user002")).thenReturn(new User());
             doNothing().when(focusService).follow("user001", "user002");
             CommonResult<Void> result = controller.follow("user002");
             assertEquals(200, result.getCode());

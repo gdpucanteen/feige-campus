@@ -163,6 +163,8 @@ class AdminLowCoverageControllersTest extends AdminTestBase {
         assertEquals(200, secondhandController.list(1, 10, null, -1, "", "", null).getCode());
 
         when(secondhandService.getBaseMapper()).thenReturn(secondhandMapper);
+        // 审计P1租户隔离加固: updateStatus 先 getById 判存在（缺省 stub 返回正常在售商品）
+        when(secondhandService.getById("i1")).thenReturn(new Secondhand());
         when(secondhandMapper.update(isNull(), any())).thenReturn(0, 1);
         assertThrows(BusinessException.class, () -> secondhandController.updateStatus("i1", 9));
         assertThrows(BusinessException.class, () -> secondhandController.updateStatus("i1", 2));

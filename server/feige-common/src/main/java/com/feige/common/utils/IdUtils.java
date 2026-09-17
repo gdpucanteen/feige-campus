@@ -1,34 +1,16 @@
 package com.feige.common.utils;
 
-import java.util.UUID;
-
 /**
  * ID生成工具类 — 消除多个Service/Controller中重复的 ID 生成方法
  * <p>
- * 提供两种 ID 生成方案:
+ * 统一使用 Snowflake ID（趋势递增）：
  * <ul>
- *   <li>{@link #generateId()} — UUID (兼容旧数据, @deprecated)</li>
- *   <li>{@link #generateOrderedId()} — Snowflake ID (推荐, 趋势递增)</li>
+ *   <li>{@link #generateOrderedId()} — Snowflake ID，有序减少 InnoDB 页分裂</li>
  * </ul>
  */
 public final class IdUtils {
 
     private IdUtils() {}
-
-/**
-     * 生成不带连字符的UUID字符串
-     * <p>
-     * COMMON-ID-01修复: 保留 UUID 生成用于兼容现有数据和需要 32 字符固定长度 ID 的场景。
-     * 新代码应优先使用 {@link #generateOrderedId()} 获取趋势递增的 Snowflake ID，
-     * 以获得更好的 InnoDB B+ 树索引性能。
-     *
-     * @return 32 字符无连字符 UUID 字符串
-     * @deprecated 使用 {@link #generateOrderedId()} 获取有序 ID
-     */
-    @Deprecated(since = "2026.08", forRemoval = false)
-    public static String generateId() {
-        return UUID.randomUUID().toString().replace("-", "");
-    }
 
     /**
      * 生成趋势递增的 Snowflake ID 字符串 — COMMON-ID-01修复

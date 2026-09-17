@@ -59,20 +59,6 @@ export enum UserState {
   BANNED = 2,
 }
 
-// PKG-TYPES-01修复: 统一字段访问工具函数，自动 fallback 到旧字段名
-/** 获取用户昵称（优先 nickName，兼容旧 nickname） */
-export function getUserNickName(user: UserVO): string {
-  return user.nickName || user.nickname || ''
-}
-/** 获取用户头像（优先 avatarUrl，兼容旧 headimgUrl） */
-export function getUserAvatar(user: UserVO): string | null {
-  return user.avatarUrl ?? user.headimgUrl ?? null
-}
-/** 获取用户性别（优先 gender，兼容旧 sex） */
-export function getUserGender(user: UserVO): 0 | 1 | 2 {
-  return user.gender ?? (user.sex as 0 | 1 | 2) ?? 0
-}
-
 export interface AuthResult {
   user: UserVO
   accessToken: string

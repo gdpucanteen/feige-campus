@@ -98,6 +98,8 @@ class AdminSecondhandControllerCoverage2Test {
     void updateStatus_branches() {
         assertThrows(BusinessException.class, () -> controller.updateStatus("s1", -1));
         assertThrows(BusinessException.class, () -> controller.updateStatus("s1", 4));
+        // 审计P1租户隔离加固: updateStatus 先 getById 判存在（缺省 stub 返回正常在售商品）
+        when(secondhandService.getById("s1")).thenReturn(new Secondhand());
         when(secondhandMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenReturn(0);
         assertThrows(BusinessException.class, () -> controller.updateStatus("s1", 1));
         when(secondhandMapper.update(isNull(), any(LambdaUpdateWrapper.class))).thenReturn(1);

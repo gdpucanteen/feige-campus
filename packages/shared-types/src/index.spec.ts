@@ -4,9 +4,6 @@
  */
 import { describe, it, expect } from 'vitest'
 import {
-  getUserNickName,
-  getUserAvatar,
-  getUserGender,
   UserState,
   ContentType,
   ContentState,
@@ -18,7 +15,6 @@ import {
   PaymentType,
   PaymentStatus,
   PaymentChannel,
-  type UserVO,
 } from './index'
 
 describe('shared-types', () => {
@@ -101,67 +97,4 @@ describe('shared-types', () => {
     })
   })
 
-  describe('字段兼容工具函数', () => {
-    const newUser: UserVO = {
-      id: 'u1',
-      nickName: '小明',
-      avatarUrl: 'https://example.com/a.png',
-      gender: 1,
-      city: '广州',
-      introduction: '测试用户',
-      score: 100,
-      state: UserState.NORMAL,
-      schoolId: 1,
-      schoolName: '测试大学',
-      isVip: false,
-      vipExpireAt: null,
-      createdAt: '2024-01-01T00:00:00Z',
-    }
-
-    const legacyUser: UserVO = {
-      ...newUser,
-      nickName: '',
-      nickname: '旧昵称',
-      avatarUrl: null as unknown as string,
-      headimgUrl: 'https://example.com/old.png',
-      gender: undefined as unknown as 0,
-      sex: 2,
-    }
-
-    it('getUserNickName 应优先使用 nickName', () => {
-      expect(getUserNickName(newUser)).toBe('小明')
-    })
-
-    it('getUserNickName 应兼容旧字段 nickname', () => {
-      expect(getUserNickName(legacyUser)).toBe('旧昵称')
-    })
-
-    it('getUserNickName 在两个字段都为空时应返回空字符串', () => {
-      expect(getUserNickName({ ...newUser, nickName: '', nickname: '' })).toBe('')
-    })
-
-    it('getUserAvatar 应优先使用 avatarUrl', () => {
-      expect(getUserAvatar(newUser)).toBe('https://example.com/a.png')
-    })
-
-    it('getUserAvatar 应兼容旧字段 headimgUrl', () => {
-      expect(getUserAvatar(legacyUser)).toBe('https://example.com/old.png')
-    })
-
-    it('getUserAvatar 在两个字段都为空时应返回 null', () => {
-      expect(getUserAvatar({ ...newUser, avatarUrl: null as unknown as string, headimgUrl: undefined })).toBeNull()
-    })
-
-    it('getUserGender 应优先使用 gender', () => {
-      expect(getUserGender(newUser)).toBe(1)
-    })
-
-    it('getUserGender 应兼容旧字段 sex', () => {
-      expect(getUserGender(legacyUser)).toBe(2)
-    })
-
-    it('getUserGender 在字段缺失时应返回 0', () => {
-      expect(getUserGender({ ...newUser, gender: 0, sex: undefined as unknown as number })).toBe(0)
-    })
-  })
 })
