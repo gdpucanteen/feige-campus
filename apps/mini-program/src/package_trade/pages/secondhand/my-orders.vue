@@ -132,6 +132,8 @@ import {
 } from './order-console.utils'
 
 const { t } = useI18n()
+// 漏斗埋点: 闪送链路（errand_created）
+const { trackInteraction } = useAnalytics()
 
 type TabKey = 'all' | 'unpaid' | 'receiving' | 'done' | 'refund'
 
@@ -423,6 +425,8 @@ const doErrand = async (order: SecondhandOrderResult) => {
     if (status === 'errand_pending') {
       const errandId = String((res as Record<string, unknown>).errandId || '')
       Taro.showToast({ title: t('闪送单已创建'), icon: 'success', duration: 1000 })
+      // 漏斗埋点: 担保订单创建闪送单成功（交易→跑腿全域联动节点）
+      trackInteraction('errand_created', { itemId: order.id, errandId, fee })
       // 跳转跑腿单完成跑腿费支付（bizType=ERRAND 既有支付链路）
       setTimeout(() => {
         Taro.navigateTo({ url: `/package_errand/pages/errand-detail/index?id=${errandId}` })

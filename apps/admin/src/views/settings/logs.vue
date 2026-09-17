@@ -147,8 +147,10 @@ const KIND_LABELS: Record<number, string> = {
   50: '结算模式',
   90: '反馈',
 }
-const kindLabel = (kind?: number) =>
-  (kind != null && KIND_LABELS[kind]) || t('操作') + (kind != null ? `#${kind}` : '')
+const kindLabel = (kind?: number) => {
+  if (kind === undefined || kind === null) return t('操作')
+  return KIND_LABELS[kind] || t('操作') + `#${kind}`
+}
 
 // FEAT-16: 筛选条件交给后端分页查询，避免只过滤当前页导致漏审计记录。
 const filteredData = computed(() => tableData.value)
