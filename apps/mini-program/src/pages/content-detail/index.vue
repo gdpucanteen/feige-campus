@@ -131,8 +131,12 @@
               <text v-if="comment.children.length > 2" class="comment-more-children" @tap.stop="toggleCommentExpand(comment)">
                 {{ comment._expanded ? t('收起') : t('展开') }} ({{ comment.children.length }})
               </text>
-              <text v-else-if="(comment.childCount ?? 0) > 3 && (!comment.children || comment.children.length < (comment.childCount ?? 0))" class="comment-more-children" @tap.stop="loadChildComments(comment)">{{ t('查看全部回复') }} ({{ comment.childCount ?? 0 }})</text>
+              <!-- 审计P1修复(楼中楼): childCount>0 即显示加载入口(原>3致1~3条回复永不可见); -->
+              <!-- childCount 由后端 pageMainComments 回填(childrenNum) -->
+              <text v-else-if="(comment.childCount ?? 0) > 0 && (!comment.children || comment.children.length < (comment.childCount ?? 0))" class="comment-more-children" @tap.stop="loadChildComments(comment)">{{ t('查看全部回复') }} ({{ comment.childCount ?? 0 }})</text>
             </view>
+            <!-- 审计P1修复(楼中楼): 尚未加载过子评论且有回复时也显示入口 -->
+            <text v-else-if="(comment.childCount ?? 0) > 0" class="comment-more-children" @tap.stop="loadChildComments(comment)">{{ t('查看全部回复') }} ({{ comment.childCount ?? 0 }})</text>
           </view>
         </view>
         <view v-if="hasMoreComments" class="load-more" @tap="loadMoreComments"><text>{{ t('加载更多...') }}</text></view>

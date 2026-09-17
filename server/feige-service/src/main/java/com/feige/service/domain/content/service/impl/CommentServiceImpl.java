@@ -233,6 +233,14 @@ public class CommentServiceImpl extends ServiceImpl<CommentMapper, Comment> impl
         // P2-2: 树洞深化 — 匿名帖（contentType=2）下评论区强制匿名展示
         maskAnonymousIfNeeded(result.getRecords(), contentId);
 
+        // 审计P1修复(楼中楼): 回填 childCount 瞬态字段——前端"查看全部回复"依赖该字段，
+        // 楼中楼入口此前永不出现（后端仅有实体层 childrenNum，未对外暴露）
+        if (result.getRecords() != null) {
+            for (Comment c : result.getRecords()) {
+                c.setChildCount(c.getChildrenNum());
+            }
+        }
+
         // O2: 缓存评论总数（60秒过期，减少频繁 count 查询）
         try {
             String countKey = "comment:count:" + contentId;

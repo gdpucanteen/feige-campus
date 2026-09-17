@@ -75,6 +75,11 @@ public class Comment implements Serializable {
     @TableField(exist = false)
     private Boolean liked;
 
+    /** 审计P1修复(楼中楼): 子评论数瞬态出口——前端按 childCount 渲染"查看全部回复"，
+     *  此前该字段恒缺导致楼中楼入口永不出现（childrenNum 仅存在于实体层不对外暴露）。 */
+    @TableField(exist = false)
+    private Integer childCount;
+
     @TableField(value = "createTime", fill = FieldFill.INSERT)
     private LocalDateTime createTime;
 
