@@ -151,6 +151,16 @@ public final class InMemoryRepositories {
             byIdentifier.put(next.identifier(), next.credentialId());
             return next;
         }
+
+        /** 与真库同语义：只刷 last_used_at，不递增 version（成功登录不属于凭据变更）。 */
+        @Override
+        public void markUsed(PublicId credentialId, Instant usedAt) {
+            Credential stored = rows.get(credentialId);
+            if (stored == null) {
+                return;
+            }
+            rows.put(credentialId, stored.withLastUsedAt(usedAt));
+        }
     }
 
     /**
@@ -401,47 +411,66 @@ public final class InMemoryRepositories {
         }
     }
 
+    /**
+     * 关系仓储内存版：键是 membershipId，唯一性对齐真库的
+     * {@code uk_membership (tenant_id, account_id, role)}——同校多角色是合法事实，
+     * 生效选择由 {@code MembershipSelection} 的确定性次序负责。
+     */
     public static final class Memberships implements TenantMembershipRepository {
 
-        private final Map<String, TenantMembership> rows = new LinkedHashMap<>();
+        private final Map<PublicId, TenantMembership> rows = new LinkedHashMap<>();
 
         @Override
-        public Optional<TenantMembership> find(PublicId accountId, long schoolId) {
-            return Optional.ofNullable(rows.get(key(accountId, schoolId)));
+        public List<TenantMembership> findAllByAccountAndTenant(PublicId accountId, long schoolId) {
+            return rows.values().stream()
+                    .filter(m -> m.accountId().equals(accountId) && m.schoolId() == schoolId)
+                    .sorted(Comparator.comparing(TenantMembership::membershipId, PublicId::compare))
+                    .toList();
         }
 
         @Override
         public List<TenantMembership> listByAccount(PublicId accountId) {
-            return rows.values().stream().filter(m -> m.accountId().equals(accountId)).toList();
+            return rows.values().stream()
+                    .filter(m -> m.accountId().equals(accountId))
+                    .sorted(Comparator.comparing(TenantMembership::membershipId, PublicId::compare))
+                    .toList();
         }
 
         @Override
         public List<TenantMembership> listBySchool(long schoolId, int limit) {
-            return rows.values().stream().filter(m -> m.schoolId() == schoolId).limit(limit).toList();
+            return rows.values().stream()
+                    .filter(m -> m.schoolId() == schoolId)
+                    .sorted(Comparator.comparing(TenantMembership::membershipId, PublicId::compare))
+                    .limit(limit)
+                    .toList();
         }
 
         @Override
         public TenantMembership insert(TenantMembership membership) {
-            if (rows.putIfAbsent(key(membership.accountId(), membership.schoolId()), membership) != null) {
+            boolean tripleTaken = rows.values().stream().anyMatch(m ->
+                    m.accountId().equals(membership.accountId())
+                            && m.schoolId() == membership.schoolId()
+                            && m.role() == membership.role());
+            if (tripleTaken) {
                 throw ErrorCode.CONFLICT.of("账号-学校关系唯一索引冲突");
+            }
+            if (rows.putIfAbsent(membership.membershipId(), membership) != null) {
+                throw ErrorCode.CONFLICT.of("账号-学校关系已存在");
             }
             return membership;
         }
 
         @Override
         public TenantMembership update(TenantMembership next, long expectedVersion) {
-            TenantMembership stored = rows.get(key(next.accountId(), next.schoolId()));
-            requireCas(stored, stored.version(), next.version(), expectedVersion, "账号-学校关系");
-            rows.put(key(next.accountId(), next.schoolId()), next);
+            TenantMembership stored = rows.get(next.membershipId());
+            requireCas(stored, stored == null ? 0L : stored.version(), next.version(), expectedVersion,
+                    "账号-学校关系");
+            rows.put(next.membershipId(), next);
             return next;
         }
 
         public int size() {
             return rows.size();
-        }
-
-        private static String key(PublicId accountId, long schoolId) {
-            return accountId.value() + '#' + schoolId;
         }
     }
 

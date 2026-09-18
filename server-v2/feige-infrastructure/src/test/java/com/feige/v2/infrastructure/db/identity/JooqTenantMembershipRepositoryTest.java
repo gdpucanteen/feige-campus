@@ -26,8 +26,9 @@ import static org.jooq.impl.DSL.name;
  * {@link JooqTenantMembershipRepository} 的 SQL 与映射断言。
  *
  * <p>重点锁三件事：{@code version}（行锁）与 {@code tenant_version}（业务版本）不得混用、
- * 平台级哨兵关系（tenant_id = 0）能原样往返、以及唯一键落在 {@code (tenant_id, account_id, role)}
- * 这一 V1 事实上（端口要的是 {@code (account_id, school_id)}，见类注释与交付报告）。
+ * 平台级哨兵关系（tenant_id = 0）能原样往返、以及同校多角色时列表读取保持
+ * {@code ORDER BY id ASC} 的确定性次序（唯一键 {@code (tenant_id, account_id, role)} 允许并存，
+ * 生效选择由应用层 MembershipSelection 统一回答，HANDOFF §2.3）。
  */
 class JooqTenantMembershipRepositoryTest {
 
@@ -62,7 +63,8 @@ class JooqTenantMembershipRepositoryTest {
                 UuidBytes.toBytes(accountId.uuid()), "SCHOOL_ADMIN", UuidBytes.toBytes(granter.uuid()), UTC_T0,
                 null, 4L, 9L, "ACTIVE", false, null});
 
-        TenantMembership loaded = repository.find(accountId, 7L).orElseThrow();
+        TenantMembership loaded = repository.findAllByAccountAndTenant(accountId, 7L).stream().findFirst()
+                .orElseThrow();
 
         assertThat(loaded.membershipId()).isEqualTo(membershipId);
         assertThat(loaded.accountId()).isEqualTo(accountId);
@@ -87,7 +89,8 @@ class JooqTenantMembershipRepositoryTest {
                 UuidBytes.toBytes(accountId.uuid()), "PLATFORM_ADMIN", UuidBytes.toBytes(accountId.uuid()), UTC_T0,
                 null, 1L, 1L, "ACTIVE", true, "跨校只读"});
 
-        TenantMembership loaded = repository.find(accountId, 0L).orElseThrow();
+        TenantMembership loaded = repository.findAllByAccountAndTenant(accountId, 0L).stream().findFirst()
+                .orElseThrow();
 
         assertThat(loaded.platformWide()).isTrue();
         assertThat(loaded.schoolId()).isZero();
@@ -102,8 +105,8 @@ class JooqTenantMembershipRepositoryTest {
     }
 
     @Test
-    @DisplayName("唯一键含 role，同校可能并存多条：find 必须按 id 升序取最早一条，而不是随机命中")
-    void findTieBreaksOnEarliestId() {
+    @DisplayName("唯一键含 role，同校可能并存多条：findAll 全量返回且按 id 升序，不替调用方做选择")
+    void findAllReturnsEveryRoleInIdOrder() {
         PublicId accountId = PublicId.random();
         PublicId earliest = PublicId.random();
         PublicId later = PublicId.random();
@@ -112,12 +115,17 @@ class JooqTenantMembershipRepositoryTest {
                 new Object[] {UuidBytes.toBytes(later.uuid()), 8L, UuidBytes.toBytes(accountId.uuid()),
                         "MODERATOR", null, UTC_T0, null, 1L, 1L, "ACTIVE", false, null});
 
-        TenantMembership loaded = repository.find(accountId, 8L).orElseThrow();
+        List<TenantMembership> loaded = repository.findAllByAccountAndTenant(accountId, 8L);
 
-        assertThat(loaded.membershipId()).as("库里若真返回两条，取 id 最小的那条").isEqualTo(earliest);
+        assertThat(loaded).as("同校两条角色关系必须都被返回，丢弃任何一条都会让授权凭空消失").hasSize(2);
+        assertThat(loaded).extracting(TenantMembership::membershipId)
+                .as("读取次序固定为 id 升序，给 MembershipSelection 稳定输入")
+                .containsExactly(earliest, later);
+        assertThat(loaded).extracting(TenantMembership::role).containsExactly(ActorRole.STUDENT,
+                ActorRole.MODERATOR);
         assertThat(db.wherePart()).contains("`account_id` = ?").contains("`tenant_id` = ?");
         assertThat(db.lastSql()).containsIgnoringCase("order by `id` asc");
-        assertThat(db.lastSql()).containsIgnoringCase("limit ?");
+        assertThat(db.lastSql()).as("不再由仓储 tie-break，禁止 limit 1").doesNotContainIgnoringCase("limit");
     }
 
     @Test
@@ -136,15 +144,15 @@ class JooqTenantMembershipRepositoryTest {
     }
 
     @Test
-    @DisplayName("find 的游标谓词同时绑账号与学校，并只取一条")
-    void findBindsBothKeys() {
+    @DisplayName("findAll 的谓词同时绑账号与学校，全量返回不带 limit")
+    void findAllBindsBothKeys() {
         PublicId accountId = PublicId.random();
         db.enqueueRows(ROW);
 
-        repository.find(accountId, 11L);
+        repository.findAllByAccountAndTenant(accountId, 11L);
 
         assertThat(db.wherePart()).contains("`account_id` = ?").contains("`tenant_id` = ?");
-        assertThat(db.lastBindings()).containsExactly(UuidBytes.toBytes(accountId.uuid()), 11L, 1L);
+        assertThat(db.lastBindings()).containsExactly(UuidBytes.toBytes(accountId.uuid()), 11L);
     }
 
     @Test
@@ -216,7 +224,8 @@ class JooqTenantMembershipRepositoryTest {
                 UuidBytes.toBytes(accountId.uuid()), "MODERATOR", UuidBytes.toBytes(accountId.uuid()), UTC_T0,
                 UTC_T0, 3L, 2L, "REVOKED", false, "离岗"});
 
-        TenantMembership loaded = repository.find(accountId, 16L).orElseThrow();
+        TenantMembership loaded = repository.findAllByAccountAndTenant(accountId, 16L).stream().findFirst()
+                .orElseThrow();
 
         assertThat(loaded.status()).isEqualTo(MembershipStatus.REVOKED);
         assertThat(loaded.revokedAt()).isEqualTo(T0);
@@ -232,7 +241,8 @@ class JooqTenantMembershipRepositoryTest {
         db.enqueueRows(ROW, new Object[] {UuidBytes.toBytes(membershipId.uuid()), 17L,
                 UuidBytes.toBytes(accountId.uuid()), "STUDENT", null, UTC_T0, null, 1L, null, "ACTIVE", false, null});
 
-        assertRejected(ErrorCode.INTERNAL_ERROR, "tenant_version", () -> repository.find(accountId, 17L));
+        assertRejected(ErrorCode.INTERNAL_ERROR, "tenant_version",
+                () -> repository.findAllByAccountAndTenant(accountId, 17L));
     }
 
     @Test

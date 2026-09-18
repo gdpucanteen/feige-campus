@@ -64,30 +64,13 @@ public record Credential(
     }
 
     /**
-     * 记录一次失败。
-     *
-     * <p>锁定依据：连续失败达到阈值即锁定 {@code policy.lockDuration()}，计数同时清零，
-     * 这样解锁后攻击者重新获得完整的尝试预算，而不是"解锁即再试一次"；
-     * 阈值与时长属于 {@code LoginLockPolicy}（配置可调），计数落在凭据行上以便多实例共享同一事实。
+     * 记录一次失败与成功清零<b>不再</b>发生在凭据上：锁定是"账号 × 学校"维度的事实，
+     * 计数落在 {@code principal_login_state}（V9 迁移第三条设计选择），由
+     * {@link PrincipalLoginState#afterFailure} 与 {@code port.LoginStateRepository} 的条件更新负责。
+     * 本聚合的 {@code failedAttempts}/{@code lockedUntil} 只是仓储 LEFT JOIN 出来的读模型快照。
      */
-    public Credential registerFailure(Instant now, LoginLockPolicy policy) {
-        Objects.requireNonNull(now, "now");
-        Objects.requireNonNull(policy, "policy");
-        int attempts = failedAttempts + 1;
-        Instant lockedUntil = now;
-        if (attempts >= policy.maxFailedAttempts()) {
-            lockedUntil = now.plus(policy.lockDuration());
-            attempts = 0;
-        } else {
-            lockedUntil = this.lockedUntil;
-        }
-        return new Credential(credentialId, accountId, identifier, passwordDigest, passwordVersion,
-                attempts, lockedUntil, createdAt, now, lastUsedAt, rotatedBy, version + 1);
-    }
-
-    public Credential registerSuccess(Instant now) {
-        return new Credential(credentialId, accountId, identifier, passwordDigest, passwordVersion,
-                0, null, createdAt, now, now, rotatedBy, version + 1);
+    public boolean lockedAt(Instant now) {
+        return lockedUntil != null && now.isBefore(lockedUntil);
     }
 
     /** 密码旋转：只允许账号本人或经二次确认的管理员动作调用。 */
@@ -98,8 +81,14 @@ public record Credential(
                 0, null, createdAt, now, lastUsedAt, Objects.requireNonNull(rotatedBy, "rotatedBy"), version + 1);
     }
 
-    public boolean lockedAt(Instant now) {
-        return lockedUntil != null && now.isBefore(lockedUntil);
+    /**
+     * 成功登录刷新 {@code last_used_at}：这是访问时刻的记录事实，<b>不递增</b> {@code version}——
+     * version 只属于真实凭据变更（改密），否则并发登录会以假乐观锁冲突互踢（HANDOFF §2.1）。
+     */
+    public Credential withLastUsedAt(Instant usedAt) {
+        Objects.requireNonNull(usedAt, "usedAt");
+        return new Credential(credentialId, accountId, identifier, passwordDigest, passwordVersion,
+                failedAttempts, lockedUntil, createdAt, updatedAt, usedAt, rotatedBy, version);
     }
 
     public boolean passwordVersionMatches(long claimedVersion) {

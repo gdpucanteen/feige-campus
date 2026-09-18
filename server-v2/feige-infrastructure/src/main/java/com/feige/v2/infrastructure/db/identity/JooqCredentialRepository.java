@@ -213,6 +213,22 @@ public final class JooqCredentialRepository implements CredentialRepository {
         return next;
     }
 
+    /**
+     * 成功登录只刷新 {@code last_used_at}：无版本谓词的绝对写入——last_used_at 是"最后访问时刻"的
+     * 记录性事实，并发两次成功登录后写覆盖先写是正确语义；version 不动
+     * （version 只属于真实凭据变更，登录递增它会让并发登录以假乐观锁冲突互踢，HANDOFF §2.1）。
+     * 0 行受影响即凭据刚被删除的竞态，对"记录访问时刻"无害，静默返回。
+     */
+    @Override
+    public void markUsed(PublicId credentialId, Instant usedAt) {
+        Objects.requireNonNull(credentialId, "credentialId");
+        Objects.requireNonNull(usedAt, "usedAt");
+        dsl.update(CREDENTIAL)
+                .set(LAST_USED_AT, utc(usedAt))
+                .where(ID.eq(UuidBytes.toBytes(credentialId.uuid())))
+                .execute();
+    }
+
     /** 供单测复核 AAD 绑定：密文与行的对应关系只能由这一处定义。 */
     byte[] sealIdentifier(Credential credential) {
         return requireWidth(cipher.encrypt(credential.identifier(), identifierAad(credential.credentialId())),

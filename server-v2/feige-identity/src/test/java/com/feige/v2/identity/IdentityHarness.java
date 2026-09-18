@@ -10,6 +10,7 @@ import com.feige.v2.identity.application.AdminMfaService;
 import com.feige.v2.identity.application.IdentityApplicationService;
 import com.feige.v2.identity.application.IdentityApplicationService.LoginResult;
 import com.feige.v2.identity.application.IdentityApplicationService.RegistrationResult;
+import com.feige.v2.identity.application.MembershipSelection;
 import com.feige.v2.identity.application.RequestContext;
 import com.feige.v2.identity.application.TenantApplicationService;
 import com.feige.v2.identity.application.TenantApplicationService.AuthenticatedRequest;
@@ -24,6 +25,8 @@ import com.feige.v2.identity.domain.TenantMembership;
 import com.feige.v2.identity.fakes.InMemoryRepositories;
 import com.feige.v2.identity.fakes.RecordingPorts;
 import com.feige.v2.identity.fakes.StubSecurityPorts;
+import com.feige.v2.identity.port.LoginStateRepository;
+import com.feige.v2.identity.port.UnitOfWork;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
@@ -54,6 +57,8 @@ public final class IdentityHarness {
     public final InMemoryRepositories.AccessPolicies policyStore = new InMemoryRepositories.AccessPolicies();
     public final InMemoryRepositories.Memberships membershipStore = new InMemoryRepositories.Memberships();
     public final InMemoryRepositories.IdempotencyLog idempotencyLog = new InMemoryRepositories.IdempotencyLog();
+    /** 登录失败计数与锁定的内存真源：与真库同语义（CAS + 重读重试、锁定期不累计）。 */
+    public final LoginStateRepository loginStateStore = LoginStateRepository.inMemory();
     public final StubSecurityPorts.PasswordHashers hasher = new StubSecurityPorts.PasswordHashers();
     public final StubSecurityPorts.PasswordVerifiers verifier = new StubSecurityPorts.PasswordVerifiers();
     public final StubSecurityPorts.TokenIssuers tokenIssuer = new StubSecurityPorts.TokenIssuers();
@@ -80,7 +85,7 @@ public final class IdentityHarness {
         this.services = configuration.compose(new IdentityConfiguration.PortBundle(
                 accountStore, credentialStore, sessionStore, verificationStore, schoolStore, policyStore,
                 membershipStore, hasher, verifier, tokenIssuer, tokenVerifier, hmacIndexer, evidence, otp,
-                audit, idempotencyLog, events, clock));
+                audit, idempotencyLog, events, clock), loginStateStore, UnitOfWork.passthrough());
     }
 
     public static IdentityHarness create() {
@@ -127,9 +132,17 @@ public final class IdentityHarness {
                 trace("login-claimed"));
     }
 
-    public LoginResult loginWithWrongPassword(String identifier) {
-        return services.identity().login(new IdentityApplicationService.LoginCommand(identifier, "Wrong-Pass-1",
-                device("dev-" + identifier), null), trace("login-bad"));
+    /** 记一次失败的登录尝试：预期被 AUTH_INVALID_CREDENTIALS 拒绝，方法只负责把拒绝"触发"出来。 */
+    public void loginWithWrongPassword(String identifier) {
+        try {
+            services.identity().login(new IdentityApplicationService.LoginCommand(identifier, "Wrong-Pass-1",
+                    device("dev-" + identifier), null), trace("login-bad"));
+        } catch (com.feige.v2.kernel.error.V2Exception expected) {
+            // 只有契约约定的口令错误码可以吞掉；其他异常原样穿透，避免测试台掩盖接线缺陷。
+            if (expected.errorCode() != ErrorCode.AUTH_INVALID_CREDENTIALS) {
+                throw expected;
+            }
+        }
     }
 
     public AuthenticatedRequest authenticate(LoginResult login) {
@@ -158,9 +171,10 @@ public final class IdentityHarness {
         return context(login).tenant();
     }
 
-    /** 提升当前学校的角色（模拟初始化脚本改关系表，仍走 CAS）。 */
+    /** 提升当前学校的角色（模拟初始化脚本改关系表，仍走 CAS）；同校多角色时按确定性策略取生效关系。 */
     public TenantMembership promoteRole(PublicId accountId, long schoolId, ActorRole role) {
-        TenantMembership existing = membershipStore.find(accountId, schoolId)
+        TenantMembership existing = MembershipSelection.select(
+                        membershipStore.findAllByAccountAndTenant(accountId, schoolId))
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("缺少账号-学校关系"));
         TenantMembership promoted = new TenantMembership(existing.membershipId(), existing.accountId(),
                 existing.schoolId(), role, existing.status(), existing.tenantVersion(), existing.platformWide(),

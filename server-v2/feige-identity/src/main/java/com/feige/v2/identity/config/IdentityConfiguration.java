@@ -18,6 +18,7 @@ import com.feige.v2.identity.port.DeviceSessionRepository;
 import com.feige.v2.identity.port.DomainEventPublisher;
 import com.feige.v2.identity.port.HmacIndexer;
 import com.feige.v2.identity.port.IdempotentRequestLog;
+import com.feige.v2.identity.port.LoginStateRepository;
 import com.feige.v2.identity.port.OtpPort;
 import com.feige.v2.identity.port.PasswordHasher;
 import com.feige.v2.identity.port.PasswordVerifier;
@@ -27,6 +28,7 @@ import com.feige.v2.identity.port.StudentVerificationRepository;
 import com.feige.v2.identity.port.TenantMembershipRepository;
 import com.feige.v2.identity.port.TokenIssuer;
 import com.feige.v2.identity.port.TokenVerifier;
+import com.feige.v2.identity.port.UnitOfWork;
 import com.feige.v2.identity.port.VerificationEvidencePort;
 import com.feige.v2.kernel.time.TimeProvider;
 
@@ -64,14 +66,25 @@ public record IdentityConfiguration(IdentityPolicy policy, Duration mfaEnrollmen
     }
 
     public IdentityServices compose(PortBundle ports) {
+        // 迁移期兼容入口：仅供未接新端口的既有装配（真库竖切片 IT / 内存测试台）使用。
+        // 这里的登录失败计数不落库、注册三步写没有事务边界——生产装配必须走三参 compose，
+        // 显式给出 JooqLoginStateRepository 与 JooqUnitOfWork，否则等于把
+        // HANDOFF §2.1/§2.2 的两个缺陷重新接回系统。
+        return compose(ports, LoginStateRepository.inMemory(), UnitOfWork.passthrough());
+    }
+
+    public IdentityServices compose(PortBundle ports, LoginStateRepository loginStates, UnitOfWork unitOfWork) {
         Objects.requireNonNull(ports, "ports");
+        Objects.requireNonNull(loginStates, "loginStates");
+        Objects.requireNonNull(unitOfWork, "unitOfWork");
         DomainEventFactory envelopes = new DomainEventFactory(ports.time());
         SessionTokenIssuer tokenIssuer = new SessionTokenIssuer(ports.deviceSessions(), ports.tokenIssuer(),
                 ports.tokenVerifier(), policy, ports.time(), envelopes);
         AdminMfaService adminMfa = new AdminMfaService(ports.accounts(), ports.otp(), ports.audit(), ports.time(),
                 mfaEnrollmentTtl);
         IdentityApplicationService identity = new IdentityApplicationService(ports.accounts(), ports.credentials(),
-                ports.memberships(), ports.schools(), ports.deviceSessions(), ports.passwordHasher(),
+                ports.memberships(), ports.schools(), ports.deviceSessions(), loginStates, unitOfWork,
+                ports.passwordHasher(),
                 ports.passwordVerifier(), ports.tokenIssuer(), tokenIssuer, ports.audit(), ports.idempotency(),
                 adminMfa, envelopes, policy, ports.time());
         TenantApplicationService tenants = new TenantApplicationService(ports.tokenVerifier(), ports.accounts(),

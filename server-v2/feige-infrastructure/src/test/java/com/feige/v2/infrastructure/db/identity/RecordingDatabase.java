@@ -35,6 +35,13 @@ final class RecordingDatabase {
         String normalised() {
             return sql.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
         }
+
+        /** 语句里 {@code where} 之后的部分：CAS 谓词必须落在这里，而不是先查后改。 */
+        String wherePart() {
+            String normalised = normalised();
+            int where = normalised.lastIndexOf(" where ");
+            return where < 0 ? "" : normalised.substring(where);
+        }
     }
 
     private final List<Executed> executed = new ArrayList<>();
@@ -45,7 +52,10 @@ final class RecordingDatabase {
     RecordingDatabase(SQLDialect dialect) {
         MockDataProvider provider = context -> {
             executed.add(new Executed(context.sql(), normalize(context.bindings())));
-            RuntimeException failure = failures.poll();
+            // 约束类失败（1062/连接断）只可能发生在 DML 上：失败队列对 SELECT 不可见，
+            // 否则"先探测后插入"的仓储里，失败会被首条 SELECT 抢走而永远到不了被测的 INSERT。
+            boolean probing = context.sql().trim().regionMatches(true, 0, "select", 0, 6);
+            RuntimeException failure = probing ? null : failures.poll();
             if (failure != null) {
                 throw failure;
             }
@@ -104,9 +114,7 @@ final class RecordingDatabase {
 
     /** 语句里 {@code where} 之后的部分：CAS 谓词必须落在这里，而不是先查后改。 */
     String wherePart() {
-        String sql = last().normalised();
-        int where = sql.lastIndexOf(" where ");
-        return where < 0 ? "" : sql.substring(where);
+        return last().wherePart();
     }
 
     /** 语句里 {@code set} 与 {@code where} 之间的部分：版本自增必须落在这里。 */
@@ -137,6 +145,11 @@ final class RecordingDatabase {
     /** 预置一条 DML 的影响行数（0 用来驱动 CAS 冲突分支）。 */
     void enqueueUpdateCount(int rows) {
         queue.add(new MockResult(rows));
+    }
+
+    /** 预置一次"空结果集"的 SELECT 响应：表达"先探测（空）→ 写入冲突 → 重读（有行）"的多语句时序。 */
+    void enqueueEmptySelect() {
+        queue.add(new MockResult(0, emptyResult()));
     }
 
     /** 预置一次查询返回的行。 */

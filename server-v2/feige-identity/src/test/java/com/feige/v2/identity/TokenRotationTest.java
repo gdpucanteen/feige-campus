@@ -28,6 +28,7 @@ import com.feige.v2.identity.application.TenantApplicationService.AuthenticatedR
 import com.feige.v2.identity.domain.Credential;
 import com.feige.v2.identity.domain.DeviceSession;
 import com.feige.v2.identity.domain.IssuedTokens;
+import com.feige.v2.identity.domain.PrincipalLoginState;
 import com.feige.v2.identity.domain.RevocationReason;
 import com.feige.v2.identity.domain.SessionStatus;
 import com.feige.v2.kernel.error.ErrorCode;
@@ -183,7 +184,7 @@ class TokenRotationTest {
     }
 
     @Test
-    @DisplayName("连续失败达到阈值即锁定，解锁后密码正确才能登录")
+    @DisplayName("连续失败达到阈值即锁定（落在 principal_login_state），解锁后密码正确才能登录")
     void consecutiveFailuresLockCredential() {
         IdentityHarness locked = IdentityHarness.withLock(3, Duration.ofMinutes(10));
         locked.seedSchool(SCHOOL_A);
@@ -195,17 +196,23 @@ class TokenRotationTest {
                     new LoginCommand("hunted", "Bad-Passw0rd-" + which, locked.device("dev-hunted"), null),
                     locked.trace("bad-login")));
         }
-        Credential credential = locked.credentialStore.findByAccountId(huntedId).orElseThrow();
+        PrincipalLoginState state = locked.loginStateStore.findByAccount(huntedId).orElseThrow();
         // 锁定生效时计数清零：解锁后重新获得完整预算，而不是"解锁只能再试一次"。
-        assertThat(credential.failedAttempts()).isZero();
-        assertThat(credential.lockedAt(locked.clock.now())).isTrue();
-        assertThat(credential.lockedUntil()).isEqualTo(IdentityHarness.T0.plus(Duration.ofMinutes(10)));
+        assertThat(state.failedAttempts()).isZero();
+        assertThat(state.isLockedAt(locked.clock.now())).isTrue();
+        assertThat(state.lockedUntil()).isEqualTo(IdentityHarness.T0.plus(Duration.ofMinutes(10)));
         assertThat(locked.audit.denied()).anySatisfy(fact -> assertThat(String.valueOf(fact)).contains("锁定生效"));
+        // 失败计数不再 bump 凭据行：凭据 version 只属于真实凭据变更（HANDOFF §2.1）。
+        assertThat(locked.credentialStore.findByAccountId(huntedId).orElseThrow().version()).isEqualTo(1L);
 
         // 锁定期内即使密码正确也拒绝，且拒绝文案不区分（否则锁定状态本身成为枚举信号）。
         assertRejected(ErrorCode.AUTH_INVALID_CREDENTIALS, () -> locked.login("hunted"));
         locked.advance(Duration.ofMinutes(10).plusSeconds(1));
         assertThat(locked.login("hunted").accountId()).isEqualTo(huntedId);
+        // 成功登录清零持久化的失败状态。
+        assertThat(locked.loginStateStore.findByAccount(huntedId).orElseThrow().isLockedAt(locked.clock.now()))
+                .isFalse();
+        assertThat(locked.loginStateStore.findByAccount(huntedId).orElseThrow().failedAttempts()).isZero();
     }
 
     @Test

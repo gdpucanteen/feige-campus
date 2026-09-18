@@ -16,7 +16,6 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
-import java.util.Optional;
 
 import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.identity.domain.MembershipStatus;
@@ -44,11 +43,12 @@ import org.jooq.Table;
  * <p>{@code tenant_id} 与 {@code school_id} 是同一件事的两种叫法（V1 用租户列名，聚合用学校语义），
  * 一律 BIGINT 明文——它是索引列，加密就无法做等值收窄；平台级关系用哨兵 0 落同一列。
  *
- * <p><b>与端口契约的偏差（已在 V1 侧成事实，需要 V10 收口）</b>：端口 javadoc 要求
- * {@code (account_id, school_id)} 唯一，实际索引是 {@code uk_membership (tenant_id, account_id, role)}，
- * 角色进了唯一键。后果是同一账号在同一学校可以并存两条不同角色的关系，而
- * {@link #find(PublicId, long)} 只有一条返回。这里按 {@code id} 升序取最早的一条（自注册时授的
- * {@code STUDENT} 关系），并在 javadoc 与单测里把这个选择固定下来，不做"随机命中一条"的暧昧实现。
+ * <p><b>同校多角色（HANDOFF §2.3 的收口）</b>：实际索引是
+ * {@code uk_membership (tenant_id, account_id, role)}，角色进了唯一键，同一账号在同一学校
+ * 可以并存多条不同角色的关系。端口因此只提供<b>列表</b>读取
+ * {@link #findAllByAccountAndTenant(PublicId, long)}；"哪一条生效"由应用层的
+ * {@code MembershipSelection} 确定性次序统一回答（STUDENT 优先、其次最早创建），
+ * 本仓储只保证按 {@code id} 升序返回，不给"随机命中一条"的暧昧实现留任何位置。
  */
 public final class JooqTenantMembershipRepository implements TenantMembershipRepository {
 
@@ -80,17 +80,15 @@ public final class JooqTenantMembershipRepository implements TenantMembershipRep
     }
 
     @Override
-    public Optional<TenantMembership> find(PublicId accountId, long schoolId) {
+    public List<TenantMembership> findAllByAccountAndTenant(PublicId accountId, long schoolId) {
         Objects.requireNonNull(accountId, "accountId");
-        // 唯一键含 role，同校可能并存多条角色关系：按 id 升序取最早一条，保证多次读取结果稳定。
+        // 唯一键含 role，同校可能并存多条角色关系：按 id 升序返回全部，
+        // 生效次序由 MembershipSelection 的确定性策略决定（STUDENT 优先、其次最早创建）。
         return dsl.select(COLUMNS).from(MEMBERSHIP)
                 .where(ACCOUNT_ID.eq(UuidBytes.toBytes(accountId.uuid())))
                 .and(TENANT_ID.eq(schoolId))
                 .orderBy(ID.asc())
-                .limit(1)
-                .fetch(JooqTenantMembershipRepository::map)
-                .stream()
-                .findFirst();
+                .fetch(JooqTenantMembershipRepository::map);
     }
 
     @Override

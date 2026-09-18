@@ -16,6 +16,7 @@ import com.feige.v2.identity.domain.DomainGuard;
 import com.feige.v2.identity.domain.HighRiskAction;
 import com.feige.v2.identity.domain.IdentityPolicy;
 import com.feige.v2.identity.domain.IssuedTokens;
+import com.feige.v2.identity.domain.PrincipalLoginState;
 import com.feige.v2.identity.domain.RevocationReason;
 import com.feige.v2.identity.domain.School;
 import com.feige.v2.identity.domain.SessionStatus;
@@ -25,11 +26,13 @@ import com.feige.v2.identity.port.AuditTrailPort;
 import com.feige.v2.identity.port.CredentialRepository;
 import com.feige.v2.identity.port.DeviceSessionRepository;
 import com.feige.v2.identity.port.IdempotentRequestLog;
+import com.feige.v2.identity.port.LoginStateRepository;
 import com.feige.v2.identity.port.PasswordHasher;
 import com.feige.v2.identity.port.PasswordVerifier;
 import com.feige.v2.identity.port.SchoolRepository;
 import com.feige.v2.identity.port.TenantMembershipRepository;
 import com.feige.v2.identity.port.TokenIssuer;
+import com.feige.v2.identity.port.UnitOfWork;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
@@ -37,12 +40,15 @@ import com.feige.v2.kernel.time.TimeProvider;
 /**
  * 身份用例：注册、登录、令牌签发与轮换、登出、设备会话、封禁与注销。
  *
- * <p>三条贯穿全部方法的规则：
+ * <p>四条贯穿全部方法的规则：
  * <ol>
  *   <li>时刻一律取自 {@link TimeProvider}，本类不读系统时钟；</li>
  *   <li>安全租户/角色只来自服务端事实（{@link TenantMembership}），命令里的 {@code schoolId}
  *       只是"客户端以为自己在哪个学校"，最多用来写一条 DENIED 审计；</li>
- *   <li>撤销一律落到会话族与关系表，而不是只写令牌黑名单——黑名单会过期、会漏，会话是持久事实。</li>
+ *   <li>撤销一律落到会话族与关系表，而不是只写令牌黑名单——黑名单会过期、会漏，会话是持久事实；</li>
+ *   <li>失败计数与锁定落在 {@code principal_login_state}（经 {@link LoginStateRepository} 的
+ *       条件更新），多步写（注册三步）经 {@link UnitOfWork} 同事务提交——凭据的
+ *       {@code version} 只在真实凭据变更（改密）时递增，登录成功只刷 {@code last_used_at}。</li>
  * </ol>
  */
 public class IdentityApplicationService {
@@ -52,6 +58,8 @@ public class IdentityApplicationService {
     private final TenantMembershipRepository memberships;
     private final SchoolRepository schools;
     private final DeviceSessionRepository sessions;
+    private final LoginStateRepository loginStates;
+    private final UnitOfWork unitOfWork;
     private final PasswordHasher hasher;
     private final PasswordVerifier verifier;
     private final TokenIssuer tokens;
@@ -68,6 +76,8 @@ public class IdentityApplicationService {
                                       TenantMembershipRepository memberships,
                                       SchoolRepository schools,
                                       DeviceSessionRepository sessions,
+                                      LoginStateRepository loginStates,
+                                      UnitOfWork unitOfWork,
                                       PasswordHasher hasher,
                                       PasswordVerifier verifier,
                                       TokenIssuer tokens,
@@ -83,6 +93,8 @@ public class IdentityApplicationService {
         this.memberships = Objects.requireNonNull(memberships, "memberships");
         this.schools = Objects.requireNonNull(schools, "schools");
         this.sessions = Objects.requireNonNull(sessions, "sessions");
+        this.loginStates = Objects.requireNonNull(loginStates, "loginStates");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
         this.hasher = Objects.requireNonNull(hasher, "hasher");
         this.verifier = Objects.requireNonNull(verifier, "verifier");
         this.tokens = Objects.requireNonNull(tokens, "tokens");
@@ -126,23 +138,32 @@ public class IdentityApplicationService {
 
         PublicId accountId = ids.nextId();
         PublicId credentialId = ids.nextId();
+        String passwordDigest = hasher.hash(cmd.password());
         // 账号必须先落：credential 有 fk_credential_account 指向 account(id)，
         // 反过来插会在真库上抛外键失败（此前被 INSERT IGNORE 咽掉，伪装成"凭据已存在"）。
         // 两个 id 都在上面预先取号，所以调换插入次序不影响任何聚合不变量。
-        Account account = accounts.insert(Account.register(accountId, credentialId, school.schoolId(), displayName,
-                now));
-        Credential credential = credentials.insert(Credential.issue(credentialId, accountId, identifier,
-                hasher.hash(cmd.password()), now));
-        TenantMembership membership = memberships.insert(TenantMembership.grant(ids.nextId(), accountId,
-                school.schoolId(), ActorRole.STUDENT, accountId, now));
-        if (scopedKey != null) {
-            idempotency.record(scopedKey, cmd.fingerprint(), accountId.value(), now);
-        }
-        audit.record(new AuditTrailPort.AuditFact(accountId, ActorRole.ANONYMOUS, school.schoolId(),
-                "identity.register", "account", accountId.value(), "自注册", now, ctx.traceId(),
-                AuditTrailPort.Outcome.ALLOWED));
-        return new RegistrationResult(account.accountId(), credential.credentialId(), membership.membershipId(),
-                account.tenantId(), account.displayName(), false);
+        //
+        // 三步写（account → credential → membership）与幂等记录必须同一工作单元提交
+        // （HANDOFF §2.2）：中间崩溃留下"有账号没凭据"的死号，会让登录名被
+        // identifierTaken 永久占住；幂等记录若在事务外先落，回滚后的注册会在重放时
+        // 指向一个不存在的账号。异常（含并发注册的 uk_credential_identifier 409）原样穿透，
+        // 由 UnitOfWork 回滚一切——不吞、不补、不 partially 成功。
+        return unitOfWork.inTransaction(() -> {
+            Account account = accounts.insert(Account.register(accountId, credentialId, school.schoolId(),
+                    displayName, now));
+            Credential credential = credentials.insert(Credential.issue(credentialId, accountId, identifier,
+                    passwordDigest, now));
+            TenantMembership membership = memberships.insert(TenantMembership.grant(ids.nextId(), accountId,
+                    school.schoolId(), ActorRole.STUDENT, accountId, now));
+            if (scopedKey != null) {
+                idempotency.record(scopedKey, cmd.fingerprint(), accountId.value(), now);
+            }
+            audit.record(new AuditTrailPort.AuditFact(accountId, ActorRole.ANONYMOUS, school.schoolId(),
+                    "identity.register", "account", accountId.value(), "自注册", now, ctx.traceId(),
+                    AuditTrailPort.Outcome.ALLOWED));
+            return new RegistrationResult(account.accountId(), credential.credentialId(), membership.membershipId(),
+                    account.tenantId(), account.displayName(), false);
+        });
     }
 
     public LoginResult login(LoginCommand cmd, RequestContext ctx) {
@@ -163,15 +184,22 @@ public class IdentityApplicationService {
             auditSystemDenied(identifier, now, ctx.traceId(),
                     "请求体 schoolId=" + cmd.clientClaimedSchoolId() + " 被忽略，安全租户=" + account.tenantId());
         }
-        if (credential.lockedAt(now)) {
+        // 锁定判定基于持久化的登录状态（principal_login_state），而不是凭据行上的读模型快照：
+        // 失败计数由多实例共享，重启不归零（HANDOFF §2.1）。
+        if (loginStates.findByAccount(account.accountId())
+                .map(state -> state.isLockedAt(now))
+                .orElse(false)) {
             verifier.matches(cmd.password(), credential.passwordDigest());
             auditSystemDenied(identifier, now, ctx.traceId(), "凭据处于锁定期");
             throw ErrorCode.AUTH_INVALID_CREDENTIALS.of("账号或密码错误");
         }
         if (!verifier.matches(cmd.password(), credential.passwordDigest())) {
-            Credential punished = credentials.update(credential.registerFailure(now, policy.loginLockPolicy()),
-                    credential.version());
-            if (punished.lockedAt(now)) {
+            // 失败计数走 LoginStateRepository 的条件更新（CAS + 重读重试在适配器内收敛）：
+            // 并发失败共享同一预算，且绝不以 OPTIMISTIC_LOCK_CONFLICT 打断登录失败路径——
+            // 旧实现每次失败 bump credential.version，并发时反而抛出假 409。
+            PrincipalLoginState punished = loginStates.recordFailure(account.accountId(), account.tenantId(),
+                    policy.loginLockPolicy(), now);
+            if (punished.isLockedAt(now)) {
                 auditSystemDenied(identifier, now, ctx.traceId(),
                         "连续失败达到 " + policy.loginLockPolicy().maxFailedAttempts() + " 次，锁定生效");
             }
@@ -183,11 +211,15 @@ public class IdentityApplicationService {
         schools.findBySchoolId(account.tenantId())
                 .orElseThrow(() -> ErrorCode.TENANT_DISABLED.of("账号归属学校不存在"))
                 .requireAcceptsWrites();
-        TenantMembership home = memberships.find(account.accountId(), account.tenantId())
+        TenantMembership home = MembershipSelection.select(
+                        memberships.findAllByAccountAndTenant(account.accountId(), account.tenantId()))
                 .orElseThrow(() -> ErrorCode.ACCESS_DENIED.of("账号未归属任何可登录学校"));
-        Credential used = credentials.update(credential.registerSuccess(now), credential.version());
+        loginStates.resetOnSuccess(account.accountId());
+        // 成功登录只刷 last_used_at：credential.version 只属于真实凭据变更（改密），
+        // 登录递增它会让并发登录互抛假乐观锁冲突。
+        credentials.markUsed(credential.credentialId(), now);
         Account touched = accounts.update(account.recordSuccessfulLogin(now), account.version());
-        IssuedTokens tokens = tokenIssuer.openFamily(touched, used, home, device);
+        IssuedTokens tokens = tokenIssuer.openFamily(touched, credential, home, device);
         audit.record(new AuditTrailPort.AuditFact(touched.accountId(), home.role(), touched.tenantId(),
                 "identity.login", "device_session", tokens.sessionId().value(), "口令校验通过", now, ctx.traceId(),
                 AuditTrailPort.Outcome.ALLOWED));
@@ -239,7 +271,8 @@ public class IdentityApplicationService {
         account.requireActive();
         Credential credential = credentials.findByAccountId(account.accountId())
                 .orElseThrow(() -> ErrorCode.AUTH_TOKEN_REVOKED.of("账号缺少登录凭据"));
-        TenantMembership membership = memberships.find(account.accountId(), presented.tenantId())
+        TenantMembership membership = MembershipSelection.select(
+                        memberships.findAllByAccountAndTenant(account.accountId(), presented.tenantId()))
                 .orElseThrow(() -> ErrorCode.TENANT_SWITCH_NOT_ALLOWED.of("该会话所属学校关系已不存在"));
         if (!membership.versionMatches(presented.tenantVersion())) {
             tokenIssuer.revokeFamily(presented.familyId(), account.accountId(), RevocationReason.STALE_TENANT);
@@ -280,6 +313,25 @@ public class IdentityApplicationService {
     }
 
     /**
+     * 查询单个设备会话：只能看到本人会话，包含已撤销/已过期项（与列表同口径，用户要能
+     * 看到"这台设备上的旧登录态已经被踢掉"）。
+     *
+     * <p>他人会话与不存在的会话同样按 {@code RESOURCE_NOT_FOUND}（404）拒绝：契约里该操作
+     * 只有 401/404 两个分支，返回 403 等于替攻击者确认"这个会话 ID 存在，只是不属于你"。
+     */
+    public DeviceSessionView getDeviceSession(ActiveTenant actor, RequestContext ctx, PublicId sessionId) {
+        DomainGuard.requireNotNull(sessionId, ErrorCode.VALIDATION_FAILED, "设备会话标识");
+        DeviceSession session = sessions.findBySessionId(sessionId)
+                .filter(candidate -> candidate.belongsTo(actor.actorId()))
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("设备会话不存在"));
+        return new DeviceSessionView(session.sessionId(), session.familyId(), session.deviceId(),
+                session.deviceLabel(), session.generation(), session.tenantId(), session.tenantVersion(),
+                Objects.equals(ctx.sessionId(), session.sessionId()), session.isActive(time.now()),
+                session.status() == SessionStatus.REVOKED ? session.revokedReason() : null,
+                session.issuedAt(), session.expiresAt());
+    }
+
+    /**
      * 吊销设备会话：本人免 MFA；代他人吊销属高风险动作（可用来对管理员做拒绝服务，必须留二次因子）。
      *
      * @return 被撤销的会话数（整族）
@@ -311,7 +363,8 @@ public class IdentityApplicationService {
         Credential credential = credentials.findByAccountId(actor.actorId())
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("账号缺少登录凭据"));
         if (!verifier.matches(cmd.currentPassword(), credential.passwordDigest())) {
-            credentials.update(credential.registerFailure(now, policy.loginLockPolicy()), credential.version());
+            // 与登录失败同一条持久化路径：改密时的错口令同样计入失败预算（HANDOFF §2.1）。
+            loginStates.recordFailure(actor.actorId(), actor.tenantId(), policy.loginLockPolicy(), now);
             throw ErrorCode.AUTH_INVALID_CREDENTIALS.of("当前密码不正确");
         }
         requireAcceptablePassword(cmd.newPassword(), credential.identifier());
@@ -342,8 +395,9 @@ public class IdentityApplicationService {
         DomainGuard.requireState(target.status() != AccountStatus.DISABLED, ErrorCode.CONFLICT,
                 "账号已处于封禁状态");
         Account banned = accounts.update(target.disable(admin.actorId(), cmd.reason(), now), target.version());
-        int revoked = tokenIssuer.revokeAllForAccount(banned.accountId(), admin.actorId(),
-                RevocationReason.ACCOUNT_BANNED);
+        // 撤销条数刻意不接：账号本来就可能没有活跃会话，0 不是失败信号；封禁的事实由
+        // token_revocation 清单自己保证，这里再拿计数做判定只会多出一条没有依据的分支。
+        tokenIssuer.revokeAllForAccount(banned.accountId(), admin.actorId(), RevocationReason.ACCOUNT_BANNED);
         audit.allow(admin, "identity.account.ban", "account", banned.accountId().value(), cmd.reason(), now,
                 ctx.traceId());
         return banned;
@@ -431,7 +485,12 @@ public class IdentityApplicationService {
 
     /** 口令边界：BCrypt 只吃前 72 字节，超长的"长口令"实际强度会被截断，因此上限收在 64。 */
     private void requireAcceptablePassword(String raw, String identifier) {
-        DomainGuard.requireState(raw != null && !raw.isBlank(), ErrorCode.VALIDATION_FAILED, "密码不得为空");
+        // 这一条刻意写成裸 if：DomainGuard.requireState 的抛出不被静态分析看见，
+        // 后面每个 raw.length()/raw.chars() 都会被报成可能的空解引用。密码校验正是
+        // 不能被"分析器没看懂"糊过去的地方，所以把非空判定留在原地。
+        if (raw == null || raw.isBlank()) {
+            throw ErrorCode.VALIDATION_FAILED.of("密码不得为空");
+        }
         int length = raw.length();
         DomainGuard.requireState(length >= policy.minPasswordLength(), ErrorCode.VALIDATION_FAILED,
                 "密码长度不得少于 " + policy.minPasswordLength());

@@ -112,11 +112,16 @@ public class TenantApplicationService {
         if (!session.belongsTo(account.accountId()) || !session.isActive(now)) {
             throw ErrorCode.AUTH_TOKEN_REVOKED.of("设备会话已撤销或已过期");
         }
-        TenantMembership membership = memberships.find(account.accountId(), claims.tenantId())
-                .orElseThrow(() -> ErrorCode.AUTH_TOKEN_REVOKED.of("令牌指向的学校关系已不存在"));
-        if (!membership.status().grantsAccess()) {
-            throw ErrorCode.TENANT_SWITCH_NOT_ALLOWED.of("账号与学校 " + claims.tenantId() + " 的关系已停用");
-        }
+        // 同校多角色（uk_membership 含 role）时按 MembershipSelection 的确定性次序取生效关系，
+        // 与登录解析 home 租户、refresh 轮换同一套规则——各选各的会让 token claim 对不上行。
+        // 两个错误分支各自保留既有语义：完全无关系=令牌已失效（AUTH_TOKEN_REVOKED），
+        // 关系还在但已停用=明确告知"已停用"（TENANT_SWITCH_NOT_ALLOWED），供客户端区分处置。
+        List<TenantMembership> candidates =
+                memberships.findAllByAccountAndTenant(account.accountId(), claims.tenantId());
+        TenantMembership membership = MembershipSelection.select(candidates)
+                .orElseThrow(() -> candidates.isEmpty()
+                        ? ErrorCode.AUTH_TOKEN_REVOKED.of("令牌指向的学校关系已不存在")
+                        : ErrorCode.TENANT_SWITCH_NOT_ALLOWED.of("账号与学校 " + claims.tenantId() + " 的关系已停用"));
         if (!membership.versionMatches(claims.tenantVersion())) {
             throw ErrorCode.AUTH_TOKEN_REVOKED.of("租户版本已变更，请在该学校重新登录");
         }
@@ -170,8 +175,10 @@ public class TenantApplicationService {
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("账号不存在"));
         Credential credential = credentials.findByAccountId(account.accountId())
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("账号缺少登录凭据"));
-        TenantMembership target = memberships.find(account.accountId(), cmd.targetSchoolId())
-                .orElse(null);
+        // 切入哪条关系必须与 authenticate/refresh 的选择规则一致，否则切入后令牌 claim
+        // 的 tenantVersion 对不上另一条关系行，下一次校验即被误判为"版本已变更"。
+        TenantMembership target = MembershipSelection.select(
+                memberships.findAllByAccountAndTenant(account.accountId(), cmd.targetSchoolId())).orElse(null);
         if (target == null || !target.canSwitchInto()) {
             // 拒绝而不是忽略：切校是显式动作，静默落到别的学校会让客户端以为看到了目标学校的数据。
             audit.deny(current, "tenant.switch", "school", String.valueOf(cmd.targetSchoolId()),
@@ -244,7 +251,8 @@ public class TenantApplicationService {
                     "跨校回收关系需平台管理员", now, ctx.traceId());
             throw ErrorCode.TENANT_MISMATCH.of("只能回收当前学校的账号-学校关系");
         }
-        TenantMembership target = memberships.find(cmd.accountId(), cmd.schoolId())
+        TenantMembership target = MembershipSelection.select(
+                        memberships.findAllByAccountAndTenant(cmd.accountId(), cmd.schoolId()))
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of(
                         "账号 " + cmd.accountId() + " 与学校 " + cmd.schoolId() + " 无关系记录"));
         DomainGuard.requireState(!target.accountId().equals(actor.actorId()) || actor.isPlatformAdmin(),

@@ -17,6 +17,7 @@ import com.feige.v2.contracts.tenant.ActiveTenant;
 import com.feige.v2.contracts.tenant.ActorRole;
 import com.feige.v2.identity.application.CrossSchoolQuery;
 import com.feige.v2.identity.application.IdentityApplicationService.LoginResult;
+import com.feige.v2.identity.application.MembershipSelection;
 import com.feige.v2.identity.application.TenantApplicationService.AuthenticatedRequest;
 import com.feige.v2.identity.application.TenantApplicationService.GrantMembershipCommand;
 import com.feige.v2.identity.application.TenantApplicationService.RevokeMembershipCommand;
@@ -107,7 +108,8 @@ class TenantIsolationTest {
         assertThat(before.tenant().tenantVersion()).isEqualTo(1L);
 
         // 另一台设备切出又切回本校：关系版本被递增，本设备令牌未进黑名单，只能靠版本比对拦住。
-        TenantMembership live = harness.membershipStore.find(login.accountId(), SCHOOL_A).orElseThrow();
+        TenantMembership live = MembershipSelection.select(
+                harness.membershipStore.findAllByAccountAndTenant(login.accountId(), SCHOOL_A)).orElseThrow();
         harness.membershipStore.update(live.enteredAt(harness.clock.now()), live.version());
 
         assertRejectedWithDetail(ErrorCode.AUTH_TOKEN_REVOKED, "租户版本", () -> harness.authenticate(login));

@@ -11,6 +11,7 @@ import com.feige.v2.identity.port.DeviceSessionRepository;
 import com.feige.v2.identity.port.DomainEventPublisher;
 import com.feige.v2.identity.port.HmacIndexer;
 import com.feige.v2.identity.port.IdempotentRequestLog;
+import com.feige.v2.identity.port.LoginStateRepository;
 import com.feige.v2.identity.port.OtpPort;
 import com.feige.v2.identity.port.PasswordHasher;
 import com.feige.v2.identity.port.PasswordVerifier;
@@ -20,10 +21,12 @@ import com.feige.v2.identity.port.StudentVerificationRepository;
 import com.feige.v2.identity.port.TenantMembershipRepository;
 import com.feige.v2.identity.port.TokenIssuer;
 import com.feige.v2.identity.port.TokenVerifier;
+import com.feige.v2.identity.port.UnitOfWork;
 import com.feige.v2.identity.port.VerificationEvidencePort;
 import com.feige.v2.infrastructure.db.identity.JooqAccountRepository;
 import com.feige.v2.infrastructure.db.identity.JooqCredentialRepository;
 import com.feige.v2.infrastructure.db.identity.JooqDeviceSessionRepository;
+import com.feige.v2.infrastructure.db.identity.JooqLoginStateRepository;
 import com.feige.v2.infrastructure.db.identity.JooqSchoolAccessPolicyRepository;
 import com.feige.v2.infrastructure.db.identity.JooqSchoolRepository;
 import com.feige.v2.infrastructure.db.identity.JooqStudentVerificationRepository;
@@ -53,6 +56,12 @@ public class V2IdentityConfiguration {
     CredentialRepository credentialRepository(DSLContext dsl, AesGcmCipher cipher,
                                              com.feige.v2.infrastructure.security.HmacIndexer identifierIndex) {
         return new JooqCredentialRepository(dsl, cipher, identifierIndex);
+    }
+
+    /** 登录失败计数与锁定的持久化事实表（principal_login_state，V8）：锁定判定只认这里的行。 */
+    @Bean
+    LoginStateRepository loginStateRepository(DSLContext dsl) {
+        return new JooqLoginStateRepository(dsl);
     }
 
     @Bean
@@ -124,8 +133,12 @@ public class V2IdentityConfiguration {
      */
     @Bean
     IdentityConfiguration.IdentityServices identityServices(IdentityConfiguration configuration,
-                                                            IdentityConfiguration.PortBundle ports) {
-        return configuration.compose(ports);
+                                                            IdentityConfiguration.PortBundle ports,
+                                                            LoginStateRepository loginStates,
+                                                            UnitOfWork unitOfWork) {
+        // 三参 compose：登录失败计数落 principal_login_state、注册三步写同事务——
+        // 生产装配绝不走两参退化入口（内存计数 + 无事务）。
+        return configuration.compose(ports, loginStates, unitOfWork);
     }
 
     @Bean

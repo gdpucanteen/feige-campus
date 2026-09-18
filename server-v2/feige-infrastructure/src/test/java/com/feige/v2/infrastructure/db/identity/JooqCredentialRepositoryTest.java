@@ -244,7 +244,7 @@ class JooqCredentialRepositoryTest {
         db.enqueueUpdateCount(0);
 
         assertRejected(ErrorCode.OPTIMISTIC_LOCK_CONFLICT, "凭据 " + credentialId,
-                () -> repository.update(credential.registerSuccess(T0), credential.version()));
+                () -> repository.update(credential.touch(T0), credential.version()));
     }
 
     @Test
