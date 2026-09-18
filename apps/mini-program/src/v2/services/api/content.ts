@@ -1,0 +1,180 @@
+/**
+ * V2 内容与社交接口（小程序端）。
+ * 类型全部来自生成的 OpenAPI schema；列表一律通过 `pager/page/nextPage` 游标封装，
+ * 页面不得自己拼 cursor/limit，也不得下发任何租户字段。
+ */
+import { apiClient, type CursorPage, type CursorPager, type QueryParams, type RequestOptions } from './client'
+import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+
+type Schemas = components['schemas']
+export type Content = Schemas['Content']
+export type Comment = Schemas['Comment']
+export type DmMessage = Schemas['DmMessage']
+export type Notification = Schemas['Notification']
+
+export const CONTENT_PATHS = {
+  collection: '/api/v2/contents',
+  item: (id: string) => `/api/v2/contents/${id}`,
+  repost: (id: string) => `/api/v2/contents/${id}/repost`,
+  reports: (id: string) => `/api/v2/contents/${id}/reports`,
+  comments: (id: string) => `/api/v2/contents/${id}/comments`,
+  replies: (id: string) => `/api/v2/comments/${id}/replies`,
+  feed: '/api/v2/feed',
+  userContents: (id: string) => `/api/v2/users/${id}/contents`,
+  searchContents: '/api/v2/search/contents',
+  reactions: '/api/v2/reactions',
+  reaction: (id: string) => `/api/v2/reactions/${id}`,
+  favoriteFolders: '/api/v2/favorites/folders',
+  favoriteItems: (id: string) => `/api/v2/favorites/folders/${id}/items`,
+  follows: '/api/v2/follows',
+  dmConversations: '/api/v2/dm/conversations',
+  dmMessages: (id: string) => `/api/v2/dm/conversations/${id}/messages`,
+  dmRecall: (id: string) => `/api/v2/dm/messages/${id}/recall`,
+  dmRead: (id: string) => `/api/v2/dm/messages/${id}/read`,
+  notifications: '/api/v2/notifications',
+  notificationRead: (id: string) => `/api/v2/notifications/${id}/read`,
+  media: '/api/v2/media',
+  mediaDownloadUrl: (id: string) => `/api/v2/media/${id}/download-url`,
+} as const
+
+// ---------- 内容 ----------
+
+export function feedPager(query: { cursor?: string; limit?: number; tab?: 'RECOMMEND' | 'FOLLOWING' | 'SCHOOL' } = {}): CursorPager<Content> {
+  return apiClient.pager<Content>(CONTENT_PATHS.feed, query as QueryParams)
+}
+
+export function listFeed(query: { cursor?: string; limit?: number; tab?: 'RECOMMEND' | 'FOLLOWING' | 'SCHOOL' } = {}): Promise<CursorPage<Content>> {
+  return apiClient.page<Content>(CONTENT_PATHS.feed, query as QueryParams)
+}
+
+export function listContents(query: { cursor?: string; limit?: number; boardId?: string; authorId?: string; kind?: string } = {}): Promise<CursorPage<Content>> {
+  return apiClient.page<Content>(CONTENT_PATHS.collection, query as QueryParams)
+}
+
+export function getContent(contentId: string, options?: RequestOptions): Promise<Content> {
+  return apiClient.get<Content>(CONTENT_PATHS.item(contentId), undefined, options)
+}
+
+export function createContent(body: Schemas['ContentCreateRequest'], options?: RequestOptions): Promise<Content> {
+  return apiClient.post<Content>(CONTENT_PATHS.collection, body, options)
+}
+
+export function updateContent(contentId: string, body: Schemas['ContentUpdateRequest'], options?: RequestOptions): Promise<Content> {
+  return apiClient.patch<Content>(CONTENT_PATHS.item(contentId), body, options)
+}
+
+export function deleteContent(contentId: string, options?: RequestOptions): Promise<void> {
+  return apiClient.del<void>(CONTENT_PATHS.item(contentId), options)
+}
+
+export function repostContent(contentId: string, body: Schemas['ContentRepostRequest'], options?: RequestOptions): Promise<Content> {
+  return apiClient.post<Content>(CONTENT_PATHS.repost(contentId), body, options)
+}
+
+export function reportContent(contentId: string, body: Schemas['ReportCreateRequest'], options?: RequestOptions): Promise<Schemas['ReportReceipt']> {
+  return apiClient.post<Schemas['ReportReceipt']>(CONTENT_PATHS.reports(contentId), body, options)
+}
+
+export function userContentsPager(userId: string, query: { cursor?: string; limit?: number } = {}): CursorPager<Content> {
+  return apiClient.pager<Content>(CONTENT_PATHS.userContents(userId), query)
+}
+
+export function searchContents(query: { q: string; cursor?: string; limit?: number; kind?: string }): Promise<CursorPage<Content>> {
+  return apiClient.page<Content>(CONTENT_PATHS.searchContents, query as QueryParams)
+}
+
+// ---------- 评论 ----------
+
+export function listComments(contentId: string, query: { cursor?: string; limit?: number; sort?: 'HOTTEST' | 'NEWEST' } = {}): Promise<CursorPage<Comment>> {
+  return apiClient.page<Comment>(CONTENT_PATHS.comments(contentId), query as QueryParams)
+}
+
+export function createComment(contentId: string, body: Schemas['CommentCreateRequest'], options?: RequestOptions): Promise<Comment> {
+  return apiClient.post<Comment>(CONTENT_PATHS.comments(contentId), body, options)
+}
+
+export function replyToComment(commentId: string, body: Schemas['CommentReplyRequest'], options?: RequestOptions): Promise<Comment> {
+  return apiClient.post<Comment>(CONTENT_PATHS.replies(commentId), body, options)
+}
+
+// ---------- 表态 / 收藏 / 关注 ----------
+
+export function react(body: Schemas['ReactionCreateRequest'], options?: RequestOptions): Promise<Schemas['Reaction']> {
+  return apiClient.post<Schemas['Reaction']>(CONTENT_PATHS.reactions, body, options)
+}
+
+export function removeReaction(reactionId: string, options?: RequestOptions): Promise<void> {
+  return apiClient.del<void>(CONTENT_PATHS.reaction(reactionId), options)
+}
+
+export function listFavoriteFolders(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<Schemas['FavoriteFolder']>> {
+  return apiClient.page<Schemas['FavoriteFolder']>(CONTENT_PATHS.favoriteFolders, query)
+}
+
+export function createFavoriteFolder(body: Schemas['FavoriteFolderCreateRequest'], options?: RequestOptions): Promise<Schemas['FavoriteFolder']> {
+  return apiClient.post<Schemas['FavoriteFolder']>(CONTENT_PATHS.favoriteFolders, body, options)
+}
+
+export function addFavoriteItem(folderId: string, body: Schemas['FavoriteItemCreateRequest'], options?: RequestOptions): Promise<Schemas['FavoriteItem']> {
+  return apiClient.post<Schemas['FavoriteItem']>(CONTENT_PATHS.favoriteItems(folderId), body, options)
+}
+
+export function listFollows(query: { cursor?: string; limit?: number; relation?: 'FOLLOWING' | 'FOLLOWERS'; userId?: string } = {}): Promise<CursorPage<Schemas['Follow']>> {
+  return apiClient.page<Schemas['Follow']>(CONTENT_PATHS.follows, query as QueryParams)
+}
+
+export function setFollow(body: Schemas['FollowRequest'], options?: RequestOptions): Promise<Schemas['FollowState']> {
+  return apiClient.post<Schemas['FollowState']>(CONTENT_PATHS.follows, body, options)
+}
+
+// ---------- 私聊 ----------
+
+export function listDmConversations(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<Schemas['DmConversation']>> {
+  return apiClient.page<Schemas['DmConversation']>(CONTENT_PATHS.dmConversations, query)
+}
+
+export function createDmConversation(body: Schemas['DmConversationCreateRequest'], options?: RequestOptions): Promise<Schemas['DmConversation']> {
+  return apiClient.post<Schemas['DmConversation']>(CONTENT_PATHS.dmConversations, body, options)
+}
+
+export function dmMessagesPager(conversationId: string, query: { cursor?: string; limit?: number } = {}): CursorPager<DmMessage> {
+  return apiClient.pager<DmMessage>(CONTENT_PATHS.dmMessages(conversationId), query)
+}
+
+export function listDmMessages(conversationId: string, query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<DmMessage>> {
+  return apiClient.page<DmMessage>(CONTENT_PATHS.dmMessages(conversationId), query)
+}
+
+/**
+ * 发送消息：弱网重发必须复用同一 Idempotency-Key（页面把 key 存在草稿里，
+ * 失败后原样重试即可，服务端按 key 返回首次结果，不会出现第二条消息事实）。
+ */
+export function sendDmMessage(conversationId: string, body: Schemas['DmMessageSendRequest'], options?: RequestOptions): Promise<DmMessage> {
+  return apiClient.post<DmMessage>(CONTENT_PATHS.dmMessages(conversationId), body, options)
+}
+
+export function recallDmMessage(messageId: string, options?: RequestOptions): Promise<DmMessage> {
+  return apiClient.post<DmMessage>(CONTENT_PATHS.dmRecall(messageId), undefined, options)
+}
+
+export function markDmMessageRead(messageId: string, options?: RequestOptions): Promise<Schemas['DmReadReceipt']> {
+  return apiClient.put<Schemas['DmReadReceipt']>(CONTENT_PATHS.dmRead(messageId), undefined, options)
+}
+
+// ---------- 通知 / 媒体 ----------
+
+export function listNotifications(query: { cursor?: string; limit?: number; unreadOnly?: boolean; category?: string } = {}): Promise<CursorPage<Notification>> {
+  return apiClient.page<Notification>(CONTENT_PATHS.notifications, query as QueryParams)
+}
+
+export function markNotificationRead(notificationId: string, options?: RequestOptions): Promise<Notification> {
+  return apiClient.put<Notification>(CONTENT_PATHS.notificationRead(notificationId), undefined, options)
+}
+
+export function createMedia(body: Schemas['MediaCreateRequest'], options?: RequestOptions): Promise<Schemas['Media']> {
+  return apiClient.post<Schemas['Media']>(CONTENT_PATHS.media, body, { longRunning: true, ...options })
+}
+
+export function getMediaDownloadUrl(mediaId: string, options?: RequestOptions): Promise<Schemas['MediaDownloadUrl']> {
+  return apiClient.get<Schemas['MediaDownloadUrl']>(CONTENT_PATHS.mediaDownloadUrl(mediaId), undefined, options)
+}

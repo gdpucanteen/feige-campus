@@ -1,0 +1,132 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: feige-v2-backend
+  labels:
+    app.kubernetes.io/name: feige-v2-backend
+spec:
+  # 基线副本数；overlay 覆盖（staging=2，production=4），HPA 再在其上做上下界伸缩
+  replicas: 3
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      # 永不为 0：账本写入路径上的 in-flight 请求不能因滚动而中断
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: feige-v2-backend
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: feige-v2-backend
+      annotations:
+        # 每次改 ConfigMap/Secret 后由 CI 注入 checksum 触发滚动（值由部署脚本覆盖）
+        feige.v2/config-source: "backend-configmap.yaml"
+        # ServiceMonitor 走 CRD 抓取（见 service-monitor.yaml）；下面三个注解供
+        # 未装 Prometheus Operator 的集群（自建 prometheus + pod 注解发现）使用
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8082"
+        prometheus.io/path: "/actuator/prometheus"
+    spec:
+      serviceAccountName: feige-v2-backend
+      automountServiceAccountToken: false
+      # outbox publisher 与 WS 会话需要时间摘除：先摘流量再退出
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        podAntiAffinity:
+          # 首选跨节点分布；单节点集群（staging）会退化为集中，不阻断调度
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: feige-v2-backend
+      topologySpreadConstraints:
+        # 生产多 AZ 时避免整副本落在同一故障域（staging 单 AZ 会自然跳过）
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: feige-v2-backend
+      containers:
+        - name: backend
+          image: feige-v2-backend:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8082
+          envFrom:
+            - configMapRef:
+                name: feige-v2-backend-config
+            - secretRef:
+                name: feige-v2-backend-secret
+          # ---- 探针端点约定（与 k8s-v2/README.md 第 4 节一致）----
+          # liveness：进程自身死锁/OOM 前兆，只看 JVM 内部状态，不含外部依赖，
+          #           否则 MySQL 抖动会把全部副本重启掉（放大故障）。
+          startupProbe:
+            httpGet:
+              path: /actuator/health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 30        # 最长 300s 启动窗口（含 Flyway 迁移）
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # readiness：DB/Redis/MQ 连通 + 迁移已到 head，决定该副本是否接流量
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+            successThreshold: 1
+          lifecycle:
+            preStop:
+              exec:
+                # 等 endpoints 摘除传播完成，再退出进程，避免 502/丢单
+                command: ["sh", "-c", "sleep 10"]
+          resources:
+            requests:
+              memory: 1Gi
+              cpu: 500m
+            limits:
+              memory: 2Gi
+              cpu: "2"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: write-gate
+              mountPath: /etc/feige/v2/gate
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        # 写入口闸门：ConfigMap 以文件形式挂载，kubelet 会热更新（不重启 Pod）。
+        # enabled: "false" 时应用侧对 POST/PUT/PATCH/DELETE 返回 503 + 10007 WRITE_FROZEN。
+        - name: write-gate
+          configMap:
+            name: feige-v2-write-gate
+            items:
+              - key: enabled
+                path: enabled

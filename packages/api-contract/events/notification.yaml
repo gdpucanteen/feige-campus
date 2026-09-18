@@ -1,0 +1,155 @@
+title: V2 通知与实时事件（EventKind.Category.NOTIFY）
+description: |
+  面向用户的通知、聊天路由与提醒。规则：
+  1. 通知以稳定 `eventId` 幂等；评论/点赞/关注等**不同操作者不得被错误合并**（聚合必须携带 actorIds 集合）。
+  2. 本类别允许丢弃后由对账任务重建（与资金类别的根本差异），因此可设 TTL。
+  3. 通知载荷不得携带未授权正文：内容类通知必须走 `accessGranted` + `excerpt` 占位，由服务端判定后下发。
+category: NOTIFY
+channel:
+  name: feige.v2.notify.queue
+  type: quorum
+  durability: durable
+  delivery: rebuildable
+  ack: manual
+  ttlMs: 86400000
+  deadLetter:
+    exchange: feige.v2.dlx.exchange
+    routingKey: feige.v2.notify.dlq
+    then: 未读数由对账任务重算
+envelope:
+  $ref: './envelope.yaml'
+events:
+  notification.issued:
+    eventType: notification.issued
+    eventVersion: 1
+    aggregateType: notification
+    producer: platform
+    category: NOTIFY
+    priority: NORMAL
+    consumedBy: [notification-store, push-adapter, badge-cache]
+    payload:
+      type: object
+      required: [notificationId, recipientUserId, category, dedupeKey, issuedAt]
+      additionalProperties: false
+      properties:
+        notificationId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        recipientUserId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        category: { type: string, enum: [COMMENT, REPLY, REACTION, FOLLOW, DM, SYSTEM, TRADE, VERIFICATION, REMINDER] }
+        actorIds:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: string
+            pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+          description: 触发本次通知的全部操作者；聚合窗口只合并 actor 集合，不跨操作者串事件
+        dedupeKey: { type: string, maxLength: 128, description: 与 eventId 一起构成落库唯一键，重复投递只有一条事实 }
+        targetType: { type: string, maxLength: 32 }
+        targetId:
+          type: ['string', 'null']
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        title: { type: string, maxLength: 120 }
+        body: { type: string, maxLength: 500 }
+        accessRequired:
+          type: boolean
+          description: true 表示消费端展示前必须再走一次 ContentAccessPolicy 判定
+        policyVersion: { type: integer, format: int64, minimum: 0 }
+        deepLink: { type: string, maxLength: 200, pattern: '^/api/v2/.*$|^(/[a-zA-Z0-9_\-/])*$' }
+        issuedAt: { type: string, format: date-time }
+  chat.messageRouted:
+    eventType: chat.messageRouted
+    eventVersion: 1
+    aggregateType: chat_message
+    producer: social
+    category: NOTIFY
+    priority: HIGH
+    consumedBy: [chat-websocket, dm-store, badge-cache]
+    description: WS 帧协议载荷；断线重连用 Last-Event-ID / eventId 去重，不重复渲染同一条消息。
+    payload:
+      type: object
+      required: [messageId, conversationId, senderUserId, kind, sentAt]
+      additionalProperties: false
+      properties:
+        messageId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        conversationId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        clientMessageId: { type: string, maxLength: 64 }
+        senderUserId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        recipientUserIds:
+          type: array
+          minItems: 1
+          maxItems: 2
+          items:
+            type: string
+            pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        kind: { type: string, enum: [TEXT, IMAGE, AUDIO, SYSTEM, CARD, RECALL] }
+        body: { type: string, maxLength: 4000 }
+        mediaId:
+          type: ['string', 'null']
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        recalled: { type: boolean }
+        sentAt: { type: string, format: date-time }
+  reminder.due:
+    eventType: reminder.due
+    eventVersion: 1
+    aggregateType: reminder
+    producer: platform
+    category: NOTIFY
+    priority: NORMAL
+    consumedBy: [remind-sse, notification-store]
+    payload:
+      type: object
+      required: [reminderId, recipientUserId, sourceType, dueAt]
+      additionalProperties: false
+      properties:
+        reminderId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        recipientUserId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        sourceType: { type: string, enum: [CLASS_SCHEDULE, ERRAND_DEADLINE, TRADE_DEADLINE, ACTIVITY, CUSTOM] }
+        sourceId:
+          type: ['string', 'null']
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        title: { type: string, maxLength: 120 }
+        body: { type: string, maxLength: 500 }
+        dueAt: { type: string, format: date-time }
+        firedAt: { type: string, format: date-time }
+  announcement.published:
+    eventType: announcement.published
+    eventVersion: 1
+    aggregateType: announcement
+    producer: platform
+    category: NOTIFY
+    priority: NORMAL
+    consumedBy: [notification-store, feed-cache, page-cache]
+    payload:
+      type: object
+      required: [announcementId, tenantId, audience, publishedAt]
+      additionalProperties: false
+      properties:
+        announcementId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        tenantId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        title: { type: string, maxLength: 120 }
+        audience: { type: string, enum: [ALL, VERIFIED_ONLY, BOARD_ONLY] }
+        requiresVerification: { type: boolean, description: audience=VERIFIED_ONLY 时为 true，未认证用户只进占位通知 }
+        boardId:
+          type: ['string', 'null']
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        version: { type: integer, format: int64, minimum: 1 }
+        offlineAt: { type: ['string', 'null'], format: date-time }
+        publishedAt: { type: string, format: date-time }

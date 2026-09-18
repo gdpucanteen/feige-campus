@@ -1,0 +1,11 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: feige-v2
+  labels:
+    app.kubernetes.io/part-of: feige-campus-v2
+    # Pod Security Standards: restricted（本目录所有 Pod 都满足 non-root + drop all + seccomp）
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

@@ -1,0 +1,292 @@
+package com.feige.v2.social.application;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.contracts.access.ViewerAccess;
+import com.feige.v2.contracts.event.DomainEventEnvelope;
+import com.feige.v2.contracts.event.EventKind;
+import com.feige.v2.contracts.identity.AuthorSnapshot;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.social.config.SocialOperationSettings;
+import com.feige.v2.social.domain.Conversation;
+import com.feige.v2.social.domain.ContentSummary;
+import com.feige.v2.social.domain.ContentInteractionVerb;
+import com.feige.v2.social.domain.DirectMessage;
+import com.feige.v2.social.domain.Notification;
+import com.feige.v2.social.domain.RealtimeRouteToken;
+import com.feige.v2.social.port.ContentAccessQueryPort;
+import com.feige.v2.social.port.ContentSummaryQueryPort;
+import com.feige.v2.social.port.ConversationRepository;
+import com.feige.v2.social.port.DirectMessageRepository;
+import com.feige.v2.social.port.DomainEventPublisher;
+import com.feige.v2.social.port.RealtimeDeliveryPort;
+import com.feige.v2.social.port.SocialActorQueryPort;
+
+/**
+ * 私信用例：发送、撤回、已读回执、离线补发与跨实例路由。
+ *
+ * <p>三条不可让的规矩：
+ * <ol>
+ *   <li>双方必须同校，不一致直接 {@code TENANT_MISMATCH}——私信没有合法的跨校通道；</li>
+ *   <li>撤回只改可见性，正文事实保留（争议可核查），双方看到一致的占位文案；</li>
+ *   <li>WS 投递<b>前</b>对收件人重新过一次访问判定：连接建立时的权限不代表此刻的权限。</li>
+ * </ol>
+ */
+public final class DirectMessageApplicationService {
+
+    private final ConversationRepository conversations;
+    private final DirectMessageRepository messages;
+    private final ContentAccessQueryPort contentAccess;
+    private final ContentSummaryQueryPort contentSummaries;
+    private final RealtimeDeliveryPort realtime;
+    private final SocialActorQueryPort actors;
+    private final NotificationApplicationService notifications;
+    private final DomainEventPublisher events;
+    private final SocialOperationSettings settings;
+    private final TimeProvider time;
+
+    public DirectMessageApplicationService(ConversationRepository conversations, DirectMessageRepository messages,
+                                          ContentAccessQueryPort contentAccess,
+                                          ContentSummaryQueryPort contentSummaries, RealtimeDeliveryPort realtime,
+                                          SocialActorQueryPort actors, NotificationApplicationService notifications,
+                                          DomainEventPublisher events, SocialOperationSettings settings,
+                                          TimeProvider time) {
+        this.conversations = Objects.requireNonNull(conversations, "conversations");
+        this.messages = Objects.requireNonNull(messages, "messages");
+        this.contentAccess = Objects.requireNonNull(contentAccess, "contentAccess");
+        this.contentSummaries = Objects.requireNonNull(contentSummaries, "contentSummaries");
+        this.realtime = Objects.requireNonNull(realtime, "realtime");
+        this.actors = Objects.requireNonNull(actors, "actors");
+        this.notifications = Objects.requireNonNull(notifications, "notifications");
+        this.events = Objects.requireNonNull(events, "events");
+        this.settings = Objects.requireNonNull(settings, "settings");
+        this.time = Objects.requireNonNull(time, "time");
+    }
+
+    /** @param quotedText 收件人视角的引用内容摘要：无权时为占位文案，绝不为原文 */
+    public record MessageView(PublicId messageId, PublicId conversationId, PublicId senderId, PublicId recipientId,
+                              String body, boolean revoked, java.time.Instant createdAt,
+                              java.time.Instant revokedAt, PublicId quotedContentId, String quotedText,
+                              boolean quotedDenied) {
+    }
+
+    /**
+     * @param outcome 本次投递结果；{@code null} 表示幂等重放、没有产生任何投递动作
+     * @param replay  幂等重放：同一条消息不会二次投递
+     */
+    public record SendReceipt(PublicId messageId, PublicId conversationId, RealtimeDeliveryPort.Outcome outcome,
+                              boolean replay) {
+    }
+
+    // ------------------------------------------------------------------ 会话
+
+    public Conversation open(SocialCommandContext ctx, PublicId recipientId) {
+        if (ctx.actorId().equals(recipientId)) {
+            throw ErrorCode.VALIDATION_FAILED.of("不能给自己开私信会话");
+        }
+        AuthorSnapshot recipient = actors.findActor(recipientId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("收件人不存在"));
+        // 双方租户一致是建会话的前置条件；只校发送方会让跨校私信静默落到发送方学校。
+        if (recipient.homeSchoolId() == null || recipient.homeSchoolId() != ctx.tenantId()) {
+            throw new V2Exception(ErrorCode.TENANT_MISMATCH,
+                    "收件人不属于当前学校，无法建立私信会话");
+        }
+        return conversations.findBetween(ctx.actorId(), recipientId, ctx.tenantId())
+                .orElseGet(() -> {
+                    Conversation fresh = Conversation.open(PublicId.random(), ctx.tenantId(), ctx.actorId(),
+                            recipientId, time.now());
+                    conversations.insert(fresh);
+                    return fresh;
+                });
+    }
+
+    public CursorPage<Conversation> listConversations(SocialCommandContext ctx, String cursor, int limit) {
+        return conversations.pageOf(ctx.actorId(), ctx.tenantId(), cursor, settings.clamp(limit, 100));
+    }
+
+    // ------------------------------------------------------------------ 发送
+
+    public SendReceipt send(SocialCommandContext ctx, PublicId recipientId, String body,
+                            PublicId quotedContentId) {
+        Conversation conversation = open(ctx, recipientId);
+        if (quotedContentId != null) {
+            AccessDecision senderDecision = contentAccess.decideInteract(ctx.viewerAccess(), quotedContentId,
+                    ContentInteractionVerb.SHARE);
+            if (!senderDecision.allowed()) {
+                // 发送者不能转发自己无权读取的内容，否则私信成为绕过认证闸门的取件口。
+                throw new V2Exception(senderDecision.errorCodeOrDefault(), "无权分享该内容");
+            }
+        }
+        String scope = "dm:" + ctx.scopedKey("dm.send:" + conversation.id().value());
+        DirectMessage candidate = DirectMessage.send(PublicId.random(), conversation.id(), ctx.actorId(),
+                recipientId, conversation.tenantId(), quotedContentId, body, scope, time.now());
+
+        DirectMessage stored = messages.insertIfNew(candidate).orElse(null);
+        if (stored == null) {
+            DirectMessage original = messages.findByScope(scope)
+                    .orElseThrow(() -> ErrorCode.CONFLICT.of("私信幂等状态异常"));
+            // 重放不再投递：outcome 为 null 表示"这次没有产生任何投递动作"。
+            return new SendReceipt(original.id(), conversation.id(), null, true);
+        }
+        long expectedLock = conversation.lockVersion();
+        conversation.recordMessage(time.now());
+        conversations.update(conversation, expectedLock);
+
+        RealtimeDeliveryPort.Outcome outcome = deliverToRecipient(recipientId, conversation, stored);
+        events.publish(DomainEventEnvelope.of(EventKind.CHAT_MESSAGE_ROUTED, eventIdOf(stored),
+                stored.id().value(), conversation.tenantId(), time.now(), ctx.traceId(),
+                new RoutedPayload(conversation.id().value(), stored.id().value(), outcome.name(),
+                        quotedContentId == null)));
+        notifications.issue(new NotificationApplicationService.Issuance(recipientId, ctx.actorId(),
+                Notification.NotificationAction.DIRECT_MESSAGE, Notification.NotificationTargetType.CONVERSATION,
+                conversation.id(), quotedContentId, conversation.tenantId(), "dm:" + stored.id().value(),
+                ctx.actorId()));
+        return new SendReceipt(stored.id(), conversation.id(), outcome, false);
+    }
+
+    // ------------------------------------------------------------------ 撤回 / 已读
+
+    /** 撤回保留事实：正文仍在表里，只是对所有参与者呈现占位。 */
+    public void revoke(SocialCommandContext ctx, PublicId messageId) {
+        DirectMessage message = load(messageId);
+        Conversation conversation = loadConversation(message.conversationId());
+        conversation.requireParticipant(ctx.actorId());
+        long expected = message.lockVersion();
+        message.revoke(ctx.actorId(), time.now(), settings.revokeWindow());
+        messages.update(message, expected);
+        realtime.replaceDelivered(new RealtimeDeliveryPort.Receipt(message.recipientId(), message.conversationId(),
+                message.id(), DirectMessage.REVOKED_PLACEHOLDER, eventIdOf(message)));
+    }
+
+    public int markRead(SocialCommandContext ctx, PublicId conversationId) {
+        Conversation conversation = loadConversation(conversationId);
+        conversation.requireParticipant(ctx.actorId());
+        long expected = conversation.lockVersion();
+        conversation.markRead(ctx.actorId(), time.now());
+        conversations.update(conversation, expected);
+        return messages.markConversationRead(conversationId, ctx.actorId(), time.now());
+    }
+
+    public long unreadCount(SocialCommandContext ctx, PublicId conversationId) {
+        Conversation conversation = loadConversation(conversationId);
+        conversation.requireParticipant(ctx.actorId());
+        return messages.unreadCount(conversationId, ctx.actorId(), conversation.lastReadAt(ctx.actorId()));
+    }
+
+    // ------------------------------------------------------------------ 读取与投递
+
+    /** 会话消息流：只有参与者可读；引用内容按<b>读取者</b>权限呈现。 */
+    public CursorPage<MessageView> thread(SocialCommandContext ctx, PublicId conversationId, String cursor,
+                                          int limit) {
+        Conversation conversation = loadConversation(conversationId);
+        conversation.requireParticipant(ctx.actorId());
+        CursorPage<DirectMessage> page = messages.pageOf(conversationId, conversation.lastReadAt(ctx.actorId()),
+                cursor, settings.clamp(limit, 100));
+        List<MessageView> views = new ArrayList<>(page.items().size());
+        for (DirectMessage message : page.items()) {
+            views.add(toView(ctx.viewerAccess(), message));
+        }
+        return new CursorPage<>(List.copyOf(views), page.nextCursor(), page.hasMore());
+    }
+
+    /**
+     * 注册收件人的跨实例路由令牌。
+     *
+     * <p>令牌只描述"这条连接在哪台实例上"，不携带任何权限：权限在每次投递前重新判定。
+     */
+    public void registerRoute(SocialCommandContext ctx, RealtimeRouteToken token) {
+        if (!token.recipientId().equals(ctx.actorId())) {
+            throw new V2Exception(ErrorCode.ACCESS_DENIED, "只能注册自己的会话路由");
+        }
+        realtime.registerRoute(token);
+    }
+
+    /** 离线补发：逐条重新判定后再推送，撤回或被撤权的内容在补发时也不会泄漏。 */
+    public int flushUndelivered(SocialCommandContext ctx, PublicId conversationId) {
+        Conversation conversation = loadConversation(conversationId);
+        conversation.requireParticipant(ctx.actorId());
+        List<DirectMessage> pending = messages.undeliveredFor(ctx.actorId(), settings.undeliveredFlushBatch());
+        int delivered = 0;
+        for (DirectMessage message : pending) {
+            if (!message.conversationId().equals(conversationId)) {
+                continue;
+            }
+            // 每条都重新判定：等待补发期间内容可能已被删除或换了策略版本。
+            RealtimeDeliveryPort.Outcome outcome = deliverToRecipient(ctx.actorId(), conversation, message);
+            if (outcome == RealtimeDeliveryPort.Outcome.DELIVERED_LOCAL
+                    || outcome == RealtimeDeliveryPort.Outcome.ROUTED_REMOTE) {
+                delivered++;
+            }
+        }
+        conversation.clearUndelivered(ctx.actorId());
+        return delivered;
+    }
+
+    // ------------------------------------------------------------------ 内部
+
+    private RealtimeDeliveryPort.Outcome deliverToRecipient(PublicId recipientId, Conversation conversation,
+                                                            DirectMessage message) {
+        ViewerAccess recipientViewer = viewerOf(recipientId, conversation.tenantId());
+        MessageView view = toView(recipientViewer, message);
+        RealtimeDeliveryPort.Result result = realtime.deliver(new RealtimeDeliveryPort.Receipt(recipientId,
+                conversation.id(), message.id(), view.body() + (view.quotedText() == null ? ""
+                : "\n引用：" + view.quotedText()), eventIdOf(message)));
+        if (result.outcome() == RealtimeDeliveryPort.Outcome.OFFLINE_QUEUED
+                || result.outcome() == RealtimeDeliveryPort.Outcome.NO_SESSION) {
+            conversation.recordUndelivered(recipientId);
+        }
+        return result.outcome();
+    }
+
+    private MessageView toView(ViewerAccess viewer, DirectMessage message) {
+        if (message.carriesContent()) {
+            AccessDecision decision = contentAccess.decideReadSafely(viewer, message.quotedContentId());
+            if (!decision.allowed()) {
+                return new MessageView(message.id(), message.conversationId(), message.senderId(),
+                        message.recipientId(), message.renderedBody(), message.revoked(), message.createdAt(),
+                        message.revokedAt(), message.quotedContentId(), AccessDecision.MASKED_EXCERPT, true);
+            }
+            ContentSummary summary = contentSummaries.summaryFor(viewer, message.quotedContentId());
+            return new MessageView(message.id(), message.conversationId(), message.senderId(), message.recipientId(),
+                    message.renderedBody(), message.revoked(), message.createdAt(), message.revokedAt(),
+                    message.quotedContentId(), summary.gated() ? AccessDecision.MASKED_EXCERPT : summary.text(),
+                    summary.gated());
+        }
+        return new MessageView(message.id(), message.conversationId(), message.senderId(), message.recipientId(),
+                message.renderedBody(), message.revoked(), message.createdAt(), message.revokedAt(), null, null,
+                false);
+    }
+
+    /** 服务端组装收件人读取快照：角色按学生处理，管理员审核走独立治理入口。 */
+    private ViewerAccess viewerOf(PublicId userId, long tenantId) {
+        AuthorSnapshot snapshot = actors.findActor(userId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("用户不存在: " + userId));
+        return new ViewerAccess(userId, ActorRole.STUDENT, tenantId, snapshot.verification(),
+                snapshot.homeSchoolId(), contentAccess.policyVersionOf(tenantId));
+    }
+
+    private DirectMessage load(PublicId messageId) {
+        return messages.findById(messageId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("消息不存在"));
+    }
+
+    private Conversation loadConversation(PublicId conversationId) {
+        return conversations.findById(conversationId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("会话不存在"));
+    }
+
+    private String eventIdOf(DirectMessage message) {
+        return message.id().value();
+    }
+
+    public record RoutedPayload(String conversationId, String messageId, String outcome, boolean textOnly) {
+    }
+}

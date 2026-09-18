@@ -1,0 +1,243 @@
+package com.feige.v2.money.application;
+
+import java.time.Instant;
+import java.util.EnumMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+
+import com.feige.v2.contracts.event.EventKind;
+import com.feige.v2.contracts.money.SettlementCommand;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.money.domain.ledger.AccountNature;
+import com.feige.v2.money.domain.ledger.LedgerAccount;
+import com.feige.v2.money.domain.ledger.LedgerAccountType;
+import com.feige.v2.money.domain.ledger.LedgerBalanceSlot;
+import com.feige.v2.money.domain.ledger.LedgerLeg;
+import com.feige.v2.money.domain.settlement.SettlementLegPlanner;
+import com.feige.v2.money.domain.settlement.SettlementRecord;
+import com.feige.v2.money.port.AuditTrailPort;
+import com.feige.v2.money.port.DomainEventPublisher;
+import com.feige.v2.money.port.SettlementRepository;
+
+/**
+ * 结算用例：把跨上下文的 {@link SettlementCommand} 落成"账本分录 + 业务结算状态 + 事件"。
+ *
+ * <p>放款、骑手收益、VIP、AI 额度、积分兑换、赞赏、提现全部走这一条路：业务域只发命令，不碰余额。
+ * 三条幂等防线：
+ * <ol>
+ *   <li>账本以 {@code businessEventId} 唯一 —— 重复命令不会二次落账；</li>
+ *   <li>结算记录以 {@code (tenantId, orderId, kind)} 唯一 —— 同一订单同一类型只成功一次；</li>
+ *   <li>状态迁移用 version CAS —— 并发命令只有一个能进入 SETTLED。</li>
+ * </ol>
+ */
+public class SettlementApplicationService {
+
+    private static final String RESOURCE_SETTLEMENT = "settlement";
+
+    private final SettlementRepository settlements;
+    private final LedgerApplicationService ledger;
+    private final DomainEventPublisher events;
+    private final AuditTrailPort audit;
+    private final TimeProvider time;
+    private final MoneyIdGenerator ids;
+
+    public SettlementApplicationService(SettlementRepository settlements, LedgerApplicationService ledger,
+                                        DomainEventPublisher events, AuditTrailPort audit, TimeProvider time,
+                                        MoneyIdGenerator ids) {
+        this.settlements = Objects.requireNonNull(settlements, "settlements");
+        this.ledger = Objects.requireNonNull(ledger, "ledger");
+        this.events = Objects.requireNonNull(events, "events");
+        this.audit = Objects.requireNonNull(audit, "audit");
+        this.time = Objects.requireNonNull(time, "time");
+        this.ids = Objects.requireNonNull(ids, "ids");
+    }
+
+    public record SettlementResult(PublicId settlementId, String businessEventId,
+                                   SettlementCommand.SettlementKind kind, PublicId orderId, Money amount,
+                                   SettlementRecord.State state, boolean ledgerReplayed, int entryCount) {
+
+        public boolean fundsMovedNow() {
+            return !ledgerReplayed && state == SettlementRecord.State.SETTLED;
+        }
+    }
+
+    public SettlementResult settle(SettlementCommand command, PublicId operatorId) {
+        return settle(command, operatorId, LedgerBalanceSlot.AVAILABLE);
+    }
+
+    /**
+     * @param customerSlot 客户侧动用哪个槽位。提现在申请时已冻结资金，出款必须走
+     *                     {@link LedgerBalanceSlot#FROZEN}，否则会二次扣减可用余额
+     */
+    public SettlementResult settle(SettlementCommand command, PublicId operatorId, LedgerBalanceSlot customerSlot) {
+        Objects.requireNonNull(command, "command");
+        if (command.tenantId() == null) {
+            throw ErrorCode.TENANT_CONTEXT_MISSING.of("结算命令缺少租户上下文");
+        }
+        long tenantId = command.tenantId();
+        Instant now = time.now();
+
+        Optional<SettlementRecord> existing = settlements.findByBusinessEvent(command.businessEventId());
+        if (existing.isPresent() && existing.get().isSettled()) {
+            // 同一业务事实重投：直接返回首次结果，不再产生第二笔资金事实。
+            SettlementRecord done = existing.get();
+            return new SettlementResult(done.settlementId(), done.businessEventId(), done.kind(), done.orderId(),
+                    done.amount(), done.state(), true, 0);
+        }
+        SettlementRecord inFlight = existing.orElse(null);
+        requireNotAlreadyDone(settlements.findByUniqueKey(tenantId, command.aggregateId(), command.kind()), command);
+
+        PublicId settlementId = inFlight == null ? ids.next() : inFlight.settlementId();
+        List<LedgerLeg> legs = planLegs(command, settlementId, customerSlot);
+        boolean newlyRequested = inFlight == null;
+        SettlementRecord record = newlyRequested
+                ? settlements.insert(SettlementRecord.request(command, settlementId, operatorId, now))
+                : inFlight;
+        if (newlyRequested) {
+            events.publish(EventKind.SETTLEMENT_REQUESTED, ids.next(), record.settlementId(), tenantId, now,
+                    command.traceId(), payload(record, now));
+        } else if (record.state() == SettlementRecord.State.FAILED) {
+            record = settlements.save(record.retried(now), record.expectedVersion());
+        }
+
+        LedgerApplicationService.PostResult posted;
+        try {
+            posted = ledger.post(command.businessEventId(), tenantId, legs, operatorId);
+        } catch (V2Exception ex) {
+            settlements.save(record.failed(ex.detail(), now), record.expectedVersion());
+            auditSystem(tenantId, "SETTLEMENT_POSTING_FAILED", record.settlementId(), "FAILED", ex.detail(),
+                    command.traceId(), now);
+            throw ex;
+        }
+        SettlementRecord settled = settlements.save(record.settled(now), record.expectedVersion());
+        events.publish(EventKind.SETTLEMENT_SUCCEEDED, ids.next(), settled.settlementId(), tenantId, now,
+                command.traceId(), payload(settled, now));
+        auditSystem(tenantId, "SETTLEMENT_SUCCEEDED", settled.settlementId(), "OK",
+                settled.kind() + " " + settled.amount() + " entries=" + posted.posting().entries().size()
+                        + " ledgerReplayed=" + posted.replayed(), command.traceId(), now);
+        return new SettlementResult(settled.settlementId(), settled.businessEventId(), settled.kind(),
+                settled.orderId(), settled.amount(), settled.state(), posted.replayed(),
+                posted.posting().entries().size());
+    }
+
+    /**
+     * 撤销一笔已完成的结算：账本侧追加红冲分录，业务侧状态置 REVERSED。
+     *
+     * <p>红冲幂等键固定为 {@code <原幂等键>:reversal}，因此重复撤销只会落一次反向分录。
+     */
+    public SettlementResult reverseSettlement(PublicId settlementId, String reason, PublicId operatorId) {
+        SettlementRecord record = settlements.requireById(settlementId);
+        if (!record.isSettled()) {
+            throw ErrorCode.SETTLEMENT_NOT_ELIGIBLE
+                    .of("结算 " + settlementId + " 状态 " + record.state() + " 不可撤销");
+        }
+        Instant now = time.now();
+        LedgerApplicationService.PostResult reversed = ledger.reverse(record.businessEventId(),
+                record.businessEventId() + ":reversal", operatorId);
+        SettlementRecord updated = settlements.save(record.reversed(reason, now), record.expectedVersion());
+        auditSystem(updated.tenantId(), "SETTLEMENT_REVERSED", updated.settlementId(), "OK",
+                (reason == null ? "人工撤销" : reason) + " reversalKey=" + reversed.posting().businessEventId(),
+                updated.traceId(), now);
+        return new SettlementResult(updated.settlementId(), updated.businessEventId(), updated.kind(),
+                updated.orderId(), updated.amount(), updated.state(), false, reversed.posting().entries().size());
+    }
+
+    /**
+     * 解析命令涉及的账户并生成记账腿。
+     *
+     * <p>公开是为了让提现这类"先生成结算事实、再自行落账"的用例复用同一套规则，
+     * 避免出现第二种记账口径。
+     */
+    public List<LedgerLeg> planLegs(SettlementCommand command, PublicId settlementId,
+                                    LedgerBalanceSlot customerSlot) {
+        Map<PublicId, LedgerAccount> accounts = new LinkedHashMap<>();
+        if (command.payerAccountId() != null) {
+            accounts.put(command.payerAccountId(), requireUsableAccount(command, command.payerAccountId()));
+        }
+        if (command.payeeAccountId() != null) {
+            accounts.put(command.payeeAccountId(), requireUsableAccount(command, command.payeeAccountId()));
+        }
+        return SettlementLegPlanner.INSTANCE.plan(command, accounts, settlementId,
+                platformAccounts(command.tenantId(), command.amount().currency()), customerSlot);
+    }
+
+    public Optional<SettlementRecord> findByBusinessEvent(String businessEventId) {
+        return settlements.findByBusinessEvent(businessEventId);
+    }
+
+    public SettlementRecord requireById(PublicId settlementId) {
+        return settlements.requireById(settlementId);
+    }
+
+    public List<SettlementRecord> settlementsOfOrder(PublicId orderId) {
+        return settlements.findByOrder(orderId);
+    }
+
+    private void requireNotAlreadyDone(Optional<SettlementRecord> byKey, SettlementCommand command) {
+        if (byKey.isEmpty()) {
+            return;
+        }
+        SettlementRecord existing = byKey.get();
+        if (existing.isSettled()) {
+            throw ErrorCode.SETTLEMENT_ALREADY_DONE
+                    .of("订单 " + command.aggregateId() + " 的 " + command.kind() + " 已完成结算");
+        }
+        if (!existing.businessEventId().equals(command.businessEventId())) {
+            throw ErrorCode.SETTLEMENT_ALREADY_DONE.of("订单 " + command.aggregateId() + " 的 " + command.kind()
+                    + " 已由幂等键 " + existing.businessEventId() + " 在处理，拒绝换键重复结算");
+        }
+    }
+
+    private LedgerAccount requireUsableAccount(SettlementCommand command, PublicId accountId) {
+        LedgerAccount account = ledger.account(accountId);
+        account.requireTenant(command.tenantId());
+        account.requireCurrency(command.amount().currency());
+        return account;
+    }
+
+    /** 平台对手账户按需解析：缺失的科目只有在被某类结算真正用到时才报错。 */
+    private SettlementLegPlanner.PlatformAccounts platformAccounts(long tenantId, String currency) {
+        return new SettlementLegPlanner.PlatformAccounts(
+                findPlatform(tenantId, LedgerAccountType.USER_WALLET, AccountNature.ASSET, currency),
+                findPlatform(tenantId, LedgerAccountType.PLATFORM_ESCROW, AccountNature.LIABILITY, currency),
+                findPlatform(tenantId, LedgerAccountType.PLATFORM_REVENUE, AccountNature.REVENUE, currency),
+                findPlatform(tenantId, LedgerAccountType.VIP_LIABILITY, AccountNature.LIABILITY, currency),
+                quotaPools(tenantId, currency));
+    }
+
+    private Map<LedgerAccountType, LedgerAccount> quotaPools(long tenantId, String currency) {
+        Map<LedgerAccountType, LedgerAccount> pools = new EnumMap<>(LedgerAccountType.class);
+        for (LedgerAccountType type : List.of(LedgerAccountType.AI_TOKEN, LedgerAccountType.SCORE)) {
+            LedgerAccount pool = findPlatform(tenantId, type, AccountNature.LIABILITY, currency);
+            if (pool != null) {
+                pools.put(type, pool);
+            }
+        }
+        return pools;
+    }
+
+    private LedgerAccount findPlatform(long tenantId, LedgerAccountType type, AccountNature nature, String currency) {
+        return ledger.findPlatformAccount(tenantId, type, nature)
+                .filter(account -> account.currency().equals(currency))
+                .orElse(null);
+    }
+
+    private MoneyEventPayloads.SettlementEvent payload(SettlementRecord record, Instant now) {
+        return new MoneyEventPayloads.SettlementEvent(record.settlementId(), record.businessEventId(), record.kind(),
+                record.orderId(), record.aggregateType(), record.payerAccountId(), record.payeeAccountId(),
+                record.amount(), now);
+    }
+
+    private void auditSystem(long tenantId, String action, PublicId resourceId, String outcome, String detail,
+                             String traceId, Instant at) {
+        audit.record(AuditTrailPort.AuditFact.system(ids.next(), tenantId, action, RESOURCE_SETTLEMENT, resourceId,
+                outcome, detail, traceId, at));
+    }
+}

@@ -1,0 +1,51 @@
+# V2 Prometheus 抓取配置（配套 docker-v2/docker-compose.yml）
+# 阈值语义与指标契约见 docs/architecture-v2/OBSERVABILITY.md
+global:
+  scrape_interval: 30s
+  scrape_timeout: 10s
+  external_labels:
+    stack: feige-campus-v2
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  # V2 后端：DNS SD，多副本（--scale backend=N）自动全部纳入，无需改本文件
+  - job_name: feige-v2-backend
+    metrics_path: /actuator/prometheus
+    dns_sd_configs:
+      - names: ["backend"]
+        type: "A"
+        port: 8082
+        refresh_interval: 15s
+
+  # RabbitMQ 自带 prometheus 插件（含 quorum queue 长度、ready/unacked、DLQ）
+  - job_name: feige-v2-rabbitmq
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["rabbitmq:15692"]
+
+  # cAdvisor：容器级 CPU/内存/IO —— 判断副本是否触碰 limit
+  - job_name: feige-v2-cadvisor
+    static_configs:
+      - targets: ["cadvisor:8080"]
+
+  # node-exporter：主机磁盘余量决定备份能否落盘（RPO 的前置条件）
+  - job_name: feige-v2-node
+    static_configs:
+      - targets: ["node-exporter:9100"]
+
+  # Pushgateway：备份脚本 / 恢复演练脚本这类批处理任务的指标出口
+  # （批处理无常驻端口，只能 push；缺失序列由 absent() 规则告警）
+  - job_name: feige-v2-pushgateway
+    static_configs:
+      - targets: ["pushgateway:9091"]
+
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]

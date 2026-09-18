@@ -1,0 +1,820 @@
+/**
+ * 肥哥校园 **V2** 请求核心 — 小程序端（Taro 环境 / Taro.request 传输）
+ *
+ * 与 `apps/admin/src/v2/api/client.ts` 是同一套 V2 协议实现，只有运行环境差异：
+ * baseUrl 来自 `config/{dev,prod}.ts` 的 defineConstants（不读 .env）、令牌存 Taro storage、
+ * 传输走 Taro.request。协议规则一致：
+ *  - 一律 `/api/v2`；无 V1 信封，成功响应即业务体。
+ *  - 写操作自动生成并**复用** `Idempotency-Key`（401 重放与退避重试都保持同一 key ⇒ 重试不会二次提交）。
+ *  - 401 单飞刷新队列：并发 401 只刷新一次，其余排队重放一次。
+ *  - 426 `CLIENT_UPGRADE_REQUIRED` 不重试、不刷新，直接触发强更（小程序走重新进入/升级提示）。
+ *  - 只对 `$Error.retryable === true`（或 5xx/429/网络中断）做指数退避重试。
+ *  - 响应缓存按 `token 指纹 + 服务端签发的租户` 隔离；写后只失效本作用域。
+ *  - GET 并发去重；游标分页用 `pager/page/nextPage/collectPages`。
+ *  - 请求体或查询参数出现 `schoolId` 一律拒绝。
+ *
+ * 只从 `@feige/api-core` 复用公开的 LruCache；刻意不使用 V1 的 `CommonResult`/`ApiError`。
+ */
+import Taro from '@tarojs/taro'
+import { LruCache } from '@feige/api-core'
+import type { components } from '../../../../../../packages/api-contract/generated/typescript/schema'
+
+export type V2ErrorEnvelope = components['schemas']['Error']
+export type ErrorCode = components['schemas']['ErrorCode']
+export type AuthTokens = components['schemas']['AuthTokens']
+export type CursorPage<T> = {
+  items: T[]
+  nextCursor: string | null
+  hasMore: boolean
+}
+
+export const API_V2_PREFIX = '/api/v2'
+/** 单飞刷新使用的路径：客户端内部调用面，也一并登记进契约对账。 */
+export const REFRESH_PATH = '/api/v2/auth/refresh'
+export const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{8,64}$/
+export const CLIENT_UPGRADE_REQUIRED_CODE = 'CLIENT_UPGRADE_REQUIRED'
+export const WRITE_FROZEN_CODE = 'WRITE_FROZEN'
+
+const DEFAULT_CACHE_TTL_MS = 5_000
+const DEFAULT_TIMEOUT_MS = 15_000
+const UPLOAD_TIMEOUT_MS = 60_000
+const DEFAULT_MAX_RETRIES = 2
+const DEFAULT_BASE_BACKOFF_MS = 400
+const MAX_BACKOFF_MS = 8_000
+const NO_CACHE_FRAGMENTS = ['/notifications', '/dm/', '/comments', '/replies', '/wallet/ledger', '/verifications/me']
+
+// MP-001 同源规则：V2 的 API 地址由 defineConstants 注入，生产缺省值直接拒绝启动。
+const injectedBaseUrl = process.env.TARO_APP_API
+if (!injectedBaseUrl && process.env.NODE_ENV === 'production') {
+  throw new Error('[v2/api] 生产环境必须在 config/prod.ts 的 defineConstants 中配置 process.env.TARO_APP_API')
+}
+export const V2_BASE_URL = injectedBaseUrl || 'http://localhost:8082'
+const INJECTED_CLIENT_VERSION = process.env.TARO_APP_CLIENT_VERSION
+
+// ==================== 错误类型 ====================
+
+export class V2ApiError extends Error {
+  readonly code: string
+  readonly number: number
+  readonly httpStatus: number
+  readonly retryable: boolean
+  readonly traceId: string
+  readonly details: Record<string, unknown>
+  readonly envelope: boolean
+
+  constructor(init: {
+    code: string
+    number: number
+    httpStatus: number
+    message: string
+    traceId: string
+    retryable: boolean
+    details: Record<string, unknown>
+    envelope: boolean
+  }) {
+    super(init.message)
+    this.name = 'V2ApiError'
+    this.code = init.code
+    this.number = init.number
+    this.httpStatus = init.httpStatus
+    this.retryable = init.retryable
+    this.traceId = init.traceId
+    this.details = init.details
+    this.envelope = init.envelope
+  }
+}
+
+export class ClientUpgradeRequiredError extends V2ApiError {
+  readonly minimumVersion: string
+
+  constructor(error: V2ApiError) {
+    super({
+      code: error.code,
+      number: error.number,
+      httpStatus: error.httpStatus,
+      message: error.message,
+      traceId: error.traceId,
+      retryable: false,
+      details: error.details,
+      envelope: error.envelope,
+    })
+    this.name = 'ClientUpgradeRequiredError'
+    this.minimumVersion = readStringField(error.details, 'minimumVersion') ?? readStringField(error.details, 'minVersion') ?? ''
+  }
+}
+
+export class NetworkError extends Error {
+  readonly httpStatus = 0
+  readonly retryable = true
+
+  constructor(message: string, readonly cause?: unknown) {
+    super(message)
+    this.name = 'NetworkError'
+  }
+}
+
+// ==================== 类型守卫 ====================
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function readStringField(record: Record<string, unknown>, key: string): string | undefined {
+  const value = record[key]
+  return typeof value === 'string' ? value : undefined
+}
+
+function readNumberField(record: Record<string, unknown>, key: string): number | undefined {
+  const value = record[key]
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+function readBooleanField(record: Record<string, unknown>, key: string): boolean | undefined {
+  const value = record[key]
+  return typeof value === 'boolean' ? value : undefined
+}
+
+export function isErrorEnvelope(value: unknown): value is V2ErrorEnvelope {
+  if (!isRecord(value)) return false
+  return typeof value.code === 'string'
+    && typeof value.number === 'number'
+    && typeof value.httpStatus === 'number'
+    && typeof value.message === 'string'
+    && typeof value.traceId === 'string'
+    && typeof value.retryable === 'boolean'
+}
+
+// ==================== 可注入依赖 ====================
+
+export interface TokenStore {
+  getAccessToken(): string | null
+  getRefreshToken(): string | null
+  saveTokens(tokens: AuthTokens): void
+  clear(): void
+}
+
+export interface TransportRequest {
+  url: string
+  method: V2Method
+  headers: Record<string, string>
+  body?: string
+  timeoutMs: number
+}
+
+export interface TransportResponse {
+  status: number
+  body: string
+  headers: Record<string, string>
+}
+
+export type Transport = (request: TransportRequest) => Promise<TransportResponse>
+export type V2Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+
+export interface V2ClientOptions {
+  baseUrl?: string
+  clientVersion?: string
+  transport?: Transport
+  tokens?: TokenStore
+  cacheTtlMs?: number
+  timeoutMs?: number
+  maxRetries?: number
+  baseBackoffMs?: number
+  sleep?: (ms: number) => Promise<void>
+  idGenerator?: () => string
+  onUnauthorized?: (error: V2ApiError | NetworkError) => void
+  onClientUpgrade?: (error: ClientUpgradeRequiredError) => void
+  onWriteFrozen?: (error: V2ApiError) => void
+}
+
+export interface RequestOptions {
+  idempotencyKey?: string
+  skipCache?: boolean
+  skipRetry?: boolean
+  anonymous?: boolean
+  /** 上传类请求单独放宽超时（MP-004 同源规则）。 */
+  longRunning?: boolean
+  headers?: Record<string, string>
+}
+
+export type QueryParams = Record<string, string | number | boolean | null | undefined>
+
+export interface CursorPager<T> {
+  next(): Promise<CursorPage<T> | null>
+  readonly collected: T[]
+  readonly exhausted: boolean
+  collect(maxPages?: number): Promise<T[]>
+}
+
+export interface V2Client {
+  readonly options: Required<Pick<V2ClientOptions, 'baseUrl' | 'clientVersion' | 'cacheTtlMs' | 'timeoutMs' | 'maxRetries' | 'baseBackoffMs'>>
+  request<T>(method: V2Method, path: string, options?: RequestOptions, query?: QueryParams, body?: unknown): Promise<T>
+  get<T>(path: string, query?: QueryParams, options?: RequestOptions): Promise<T>
+  post<T>(path: string, body?: unknown, options?: RequestOptions, query?: QueryParams): Promise<T>
+  put<T>(path: string, body?: unknown, options?: RequestOptions, query?: QueryParams): Promise<T>
+  patch<T>(path: string, body?: unknown, options?: RequestOptions, query?: QueryParams): Promise<T>
+  del<T>(path: string, options?: RequestOptions, query?: QueryParams): Promise<T>
+  page<T>(path: string, query?: QueryParams, options?: RequestOptions): Promise<CursorPage<T>>
+  nextPage<T>(path: string, current: CursorPage<T>, query?: QueryParams): Promise<CursorPage<T> | null>
+  pager<T>(path: string, query?: QueryParams, options?: RequestOptions): CursorPager<T>
+  collectPages<T>(path: string, query?: QueryParams, maxPages?: number): Promise<T[]>
+  currentIdempotencyKey(): string | undefined
+  clearCache(scope?: string): void
+  cacheScope(): string
+}
+
+// ==================== 工具 ====================
+
+export function fingerprint(token: string | null): string {
+  if (!token) return 'anon'
+  let hash = 0x811c9dc5
+  for (let index = 0; index < token.length; index += 1) {
+    hash ^= token.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash.toString(36)
+}
+
+/** 从 access token 的 JWT 载荷取服务端签发的租户声明，只用于缓存隔离，绝不上送。 */
+export function tenantScope(token: string | null): string {
+  if (!token) return 'anon'
+  const segments = token.split('.')
+  if (segments.length < 2) return fingerprint(token)
+  try {
+    const payload = JSON.parse(base64UrlDecode(segments[1])) as unknown
+    if (!isRecord(payload)) return 'unknown'
+    const tenant = readStringField(payload, 'tenantId') ?? readNumberField(payload, 'tenantId')
+    return tenant === undefined ? 'unknown' : String(tenant)
+  } catch {
+    return 'malformed'
+  }
+}
+
+const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+
+/** 手写 base64url 解码：小程序运行时无 atob，也避免使用已废弃的 escape/unescape。 */
+export function base64UrlDecode(input: string): string {
+  const normalized = input.replace(/-/g, '+').replace(/_/g, '/')
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4)
+  const bytes: number[] = []
+  for (let index = 0; index < padded.length; index += 4) {
+    const chunk = [0, 1, 2, 3].map((offset) => {
+      const char = padded[index + offset]
+      return char === '=' ? 64 : B64_ALPHABET.indexOf(char)
+    })
+    if (chunk.some((value) => value < 0)) throw new Error('非法 base64url 载荷')
+    const [a, b, c, d] = chunk.map((value) => (value === 64 ? 0 : value))
+    bytes.push(((a << 2) | (b >> 4)) & 0xff)
+    bytes.push(((b << 4) | (c >> 2)) & 0xff)
+    bytes.push(((c << 6) | d) & 0xff)
+  }
+  const padding = padded.endsWith('==') ? 2 : padded.endsWith('=') ? 1 : 0
+  const trimmed = padding === 0 ? bytes : bytes.slice(0, Math.max(0, bytes.length - padding))
+  let binary = ''
+  for (const byte of trimmed) binary += String.fromCharCode(byte)
+  if (typeof TextDecoder !== 'undefined') {
+    const view = new Uint8Array(binary.length)
+    for (let index = 0; index < binary.length; index += 1) view[index] = binary.charCodeAt(index) & 0xff
+    return new TextDecoder('utf-8').decode(view)
+  }
+  return binary
+}
+
+const IDEMPOTENCY_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-'
+
+export function generateIdempotencyKey(random?: () => number): string {
+  const length = 32
+  const bytes = new Uint8Array(length)
+  const cryptoObject = (globalThis as { crypto?: { getRandomValues?: (buffer: Uint8Array) => Uint8Array } }).crypto
+  if (cryptoObject && typeof cryptoObject.getRandomValues === 'function') {
+    cryptoObject.getRandomValues(bytes)
+  } else {
+    const generator = random ?? Math.random
+    const seed = Date.now()
+    for (let index = 0; index < length; index += 1) {
+      bytes[index] = (Math.floor(generator() * 256) ^ ((seed >> (index % 8)) & 0xff) ^ ((index * 31) & 0xff)) & 0xff
+    }
+  }
+  let value = ''
+  for (let index = 0; index < length; index += 1) value += IDEMPOTENCY_ALPHABET[bytes[index] % IDEMPOTENCY_ALPHABET.length]
+  return value
+}
+
+function buildQuery(query?: QueryParams): string {
+  if (!query) return ''
+  const pairs: string[] = []
+  for (const [key, value] of Object.entries(query)) {
+    if (value === undefined || value === null) continue
+    pairs.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(value))}`)
+  }
+  return pairs.length > 0 ? `?${pairs.join('&')}` : ''
+}
+
+/** 规则 4 的客户端侧兜底：请求面出现 schoolId 直接失败。 */
+export function assertNoTenantField(query: QueryParams | undefined, body: unknown): void {
+  for (const key of Object.keys(query ?? {})) {
+    if (key.toLowerCase() === 'schoolid') throw new Error(`V2 请求不得携带 schoolId 查询参数（${key}）：租户上下文由 access token 决定`)
+  }
+  const walk = (node: unknown, seen: Set<unknown>, trail: string): void => {
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item, seen, `${trail}[]`)
+      return
+    }
+    if (!isRecord(node) || seen.has(node)) return
+    seen.add(node)
+    for (const [key, value] of Object.entries(node)) {
+      if (key.toLowerCase() === 'schoolid') throw new Error(`V2 请求体不得携带 schoolId（${trail}.${key}）：租户上下文由 access token 决定`)
+      walk(value, seen, `${trail}.${key}`)
+    }
+  }
+  walk(body, new Set<unknown>(), 'body')
+}
+
+// ==================== 令牌存储（Taro storage / 内存） ====================
+
+const ACCESS_KEY = 'v2_access_token'
+const REFRESH_KEY = 'v2_refresh_token'
+
+export function createTaroTokenStore(): TokenStore {
+  return {
+    getAccessToken() {
+      const value = Taro.getStorageSync(ACCESS_KEY)
+      return typeof value === 'string' && value.length > 0 ? value : null
+    },
+    getRefreshToken() {
+      const value = Taro.getStorageSync(REFRESH_KEY)
+      return typeof value === 'string' && value.length > 0 ? value : null
+    },
+    saveTokens(tokens: AuthTokens) {
+      Taro.setStorageSync(ACCESS_KEY, tokens.accessToken)
+      Taro.setStorageSync(REFRESH_KEY, tokens.refreshToken)
+    },
+    clear() {
+      Taro.removeStorageSync(ACCESS_KEY)
+      Taro.removeStorageSync(REFRESH_KEY)
+    },
+  }
+}
+
+export function createMemoryTokenStore(initial?: { access?: string | null; refresh?: string | null }): TokenStore {
+  const store: { access: string | null; refresh: string | null } = {
+    access: initial?.access ?? null,
+    refresh: initial?.refresh ?? null,
+  }
+  return {
+    getAccessToken: () => store.access,
+    getRefreshToken: () => store.refresh,
+    saveTokens(tokens: AuthTokens) {
+      store.access = tokens.accessToken
+      store.refresh = tokens.refreshToken
+    },
+    clear() {
+      store.access = null
+      store.refresh = null
+    },
+  }
+}
+
+// ==================== 默认传输：Taro.request ====================
+
+interface TaroRequestResult {
+  statusCode: number
+  data: unknown
+  header?: Record<string, unknown>
+  headers?: Record<string, unknown>
+}
+
+async function taroTransport(request: TransportRequest): Promise<TransportResponse> {
+  try {
+    const result = (await Taro.request({
+      url: request.url,
+      method: request.method as 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH',
+      header: request.headers,
+      data: request.body,
+      timeout: request.timeoutMs,
+      dataType: 'other',
+      responseType: 'text',
+    } as Parameters<typeof Taro.request>[0])) as TaroRequestResult
+    const rawHeaders = result.header ?? result.headers ?? {}
+    const headers: Record<string, string> = {}
+    for (const [key, value] of Object.entries(rawHeaders)) headers[key.toLowerCase()] = String(value)
+    const body = typeof result.data === 'string' ? result.data : result.data === undefined ? '' : JSON.stringify(result.data)
+    return { status: result.statusCode, body, headers }
+  } catch (cause) {
+    throw new NetworkError('网络中断或请求超时', cause)
+  }
+}
+
+// ==================== 客户端主体 ====================
+
+/** 游标翻页器：首页带缓存，后续页强制 skipCache，避免用同一快照反复前进。 */
+class CursorPagerImpl<T> implements CursorPager<T> {
+  private cursor: string | null = null
+  private started = false
+  private done = false
+  private readonly bucket: T[] = []
+
+  constructor(
+    private readonly client: V2Client,
+    private readonly path: string,
+    private readonly query?: QueryParams,
+    private readonly options?: RequestOptions,
+  ) {}
+
+  get collected(): T[] {
+    return this.bucket
+  }
+
+  get exhausted(): boolean {
+    return this.done
+  }
+
+  async next(): Promise<CursorPage<T> | null> {
+    if (this.done) return null
+    const envelope = await this.client.request<unknown>('GET', this.path, { ...this.options, skipCache: this.started }, withCursor(this.query, this.started ? this.cursor : undefined))
+    const page = normalizePage<T>(envelope)
+    this.started = true
+    this.bucket.push(...page.items)
+    this.cursor = page.nextCursor
+    if (!page.hasMore || !page.nextCursor) this.done = true
+    return page
+  }
+
+  async collect(maxPages = 10): Promise<T[]> {
+    for (let index = 0; index < maxPages; index += 1) {
+      const page = await this.next()
+      if (!page) break
+    }
+    return this.bucket
+  }
+}
+
+export function createV2Client(options: V2ClientOptions = {}): V2Client {
+  const resolved = {
+    baseUrl: options.baseUrl ?? V2_BASE_URL,
+    clientVersion: options.clientVersion ?? INJECTED_CLIENT_VERSION ?? '2.0.0',
+    cacheTtlMs: options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS,
+    timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    maxRetries: options.maxRetries ?? DEFAULT_MAX_RETRIES,
+    baseBackoffMs: options.baseBackoffMs ?? DEFAULT_BASE_BACKOFF_MS,
+  }
+  const tokens = options.tokens ?? createTaroTokenStore()
+  const transport = options.transport ?? taroTransport
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms) }))
+  const idGenerator = options.idGenerator ?? (() => generateIdempotencyKey())
+  const cache = new LruCache<string, { data: unknown; timestamp: number }>()
+  const scopeKeys = new Map<string, Set<string>>()
+  const pending = new Map<string, Promise<unknown>>()
+  let refreshInFlight: Promise<string | null> | null = null
+  let lastIdempotencyKey: string | undefined
+
+  function remember(scope: string, key: string): void {
+    let set = scopeKeys.get(scope)
+    if (!set) {
+      set = new Set<string>()
+      scopeKeys.set(scope, set)
+    }
+    set.add(key)
+    if (set.size > 400) {
+      for (const stale of set) cache.delete(stale)
+      set.clear()
+    }
+  }
+
+  function invalidateScope(scope: string): void {
+    const keys = scopeKeys.get(scope)
+    if (!keys) return
+    for (const key of keys) cache.delete(key)
+    keys.clear()
+  }
+
+  function scope(): string {
+    const access = tokens.getAccessToken()
+    return `${fingerprint(access)}:${tenantScope(access)}`
+  }
+
+  function resolvePath(path: string): string {
+    if (!path.startsWith(API_V2_PREFIX)) {
+      throw new Error(`V2 客户端只允许 ${API_V2_PREFIX} 前缀路径，收到 ${path}`)
+    }
+    if (path.includes('/v1/')) throw new Error(`V2 客户端拒绝 V1 路径：${path}`)
+    return `${resolved.baseUrl}${path}`
+  }
+
+  function headersFor(access: string | null, spec: { anonymous?: boolean; idempotencyKey?: string; extra?: Record<string, string>; json: boolean }): Record<string, string> {
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      'X-Client-Version': resolved.clientVersion,
+      ...(spec.extra ?? {}),
+    }
+    if (spec.json) headers['Content-Type'] = 'application/json'
+    if (!spec.anonymous && access) headers.Authorization = `Bearer ${access}`
+    if (spec.idempotencyKey) headers['Idempotency-Key'] = spec.idempotencyKey
+    return headers
+  }
+
+  function toError(status: number, rawBody: string): V2ApiError {
+    let parsed: unknown = undefined
+    const trimmed = rawBody.trim()
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      try {
+        parsed = JSON.parse(trimmed)
+      } catch {
+        parsed = undefined
+      }
+    }
+    if (isErrorEnvelope(parsed)) {
+      return new V2ApiError({
+        code: parsed.code,
+        number: parsed.number,
+        httpStatus: parsed.httpStatus,
+        message: parsed.message,
+        traceId: parsed.traceId,
+        retryable: parsed.retryable,
+        details: isRecord(parsed.details) ? parsed.details : {},
+        envelope: true,
+      })
+    }
+    return new V2ApiError({
+      code: status === 401 ? 'AUTH_TOKEN_EXPIRED' : 'INTERNAL_ERROR',
+      number: 0,
+      httpStatus: status,
+      message: `网关或旧服务返回了非契约响应体（HTTP ${status}）`,
+      traceId: '',
+      retryable: status === 429 || status >= 500,
+      details: {},
+      envelope: false,
+    })
+  }
+
+  async function rawCall(spec: {
+    method: V2Method
+    path: string
+    query?: QueryParams
+    body?: unknown
+    access: string | null
+    anonymous?: boolean
+    idempotencyKey?: string
+    extra?: Record<string, string>
+    timeoutMs: number
+  }): Promise<{ status: number; json: unknown | undefined; error?: V2ApiError; raw: string }> {
+    const hasBody = spec.body !== undefined && spec.body !== null
+    const response = await transport({
+      url: `${resolvePath(spec.path)}${buildQuery(spec.query)}`,
+      method: spec.method,
+      headers: headersFor(spec.access, { anonymous: spec.anonymous, idempotencyKey: spec.idempotencyKey, extra: spec.extra, json: hasBody }),
+      body: hasBody ? JSON.stringify(spec.body) : undefined,
+      timeoutMs: spec.timeoutMs,
+    })
+    if (response.status >= 400) {
+      return { status: response.status, json: undefined, error: toError(response.status, response.body), raw: response.body }
+    }
+    const trimmed = response.body.trim()
+    if (trimmed === '') return { status: response.status, json: undefined, raw: response.body }
+    try {
+      return { status: response.status, json: JSON.parse(trimmed) as unknown, raw: response.body }
+    } catch (cause) {
+      throw new NetworkError(`响应不是合法 JSON（${spec.method} ${spec.path}）`, cause)
+    }
+  }
+
+  /** 单飞刷新：并发 401 只真正刷新一次。 */
+  function refreshOnce(): Promise<string | null> {
+    if (refreshInFlight) return refreshInFlight
+    refreshInFlight = (async () => {
+      const refreshToken = tokens.getRefreshToken()
+      if (!refreshToken) {
+        tokens.clear()
+        return null
+      }
+      try {
+        const result = await rawCall({
+          method: 'POST',
+          path: REFRESH_PATH,
+          body: { refreshToken },
+          access: null,
+          anonymous: true,
+          idempotencyKey: idGenerator(),
+          timeoutMs: resolved.timeoutMs,
+        })
+        const json = result.json
+        if (!isRecord(json) || typeof json.accessToken !== 'string' || typeof json.refreshToken !== 'string') {
+          tokens.clear()
+          return null
+        }
+        const rotated: AuthTokens = {
+          accessToken: json.accessToken,
+          refreshToken: json.refreshToken,
+          tokenType: readStringField(json, 'tokenType') ?? 'Bearer',
+          expiresInSeconds: readNumberField(json, 'expiresInSeconds') ?? 0,
+          tenantId: readStringField(json, 'tenantId'),
+          tenantVersion: readNumberField(json, 'tenantVersion'),
+        }
+        tokens.saveTokens(rotated)
+        return rotated.accessToken
+      } catch {
+        tokens.clear()
+        return null
+      }
+    })().finally(() => {
+      refreshInFlight = null
+    })
+    return refreshInFlight
+  }
+
+  function backoff(attempt: number): number {
+    const capped = Math.min(resolved.baseBackoffMs * 2 ** attempt, MAX_BACKOFF_MS)
+    return Math.round(capped / 2 + Math.random() * (capped / 2))
+  }
+
+  async function execute<T>(spec: {
+    method: V2Method
+    path: string
+    query?: QueryParams
+    body?: unknown
+    options?: RequestOptions
+  }): Promise<T> {
+    // async 边界内校验，违约以 rejected Promise 呈现
+    assertNoTenantField(spec.query, spec.body)
+    const isWrite = spec.method !== 'GET'
+    const idempotencyKey = isWrite ? (spec.options?.idempotencyKey ?? idGenerator()) : undefined
+    if (isWrite && idempotencyKey && !IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
+      throw new Error(`Idempotency-Key 必须匹配 [A-Za-z0-9_-]{8,64}，收到 "${idempotencyKey}"`)
+    }
+    if (isWrite) lastIdempotencyKey = idempotencyKey
+    const initialAccess = spec.options?.anonymous ? null : tokens.getAccessToken()
+    const cacheable = spec.method === 'GET' && !spec.options?.skipCache
+    const currentScope = scope()
+    const cacheKey = `${currentScope}|${spec.method}|${resolvePath(spec.path)}${buildQuery(spec.query)}`
+    const ttl = NO_CACHE_FRAGMENTS.some((fragment) => spec.path.includes(fragment)) ? 0 : resolved.cacheTtlMs
+
+    if (cacheable && ttl > 0) {
+      const hit = cache.get(cacheKey)
+      if (hit && Date.now() - hit.timestamp < ttl) return hit.data as T
+    }
+    if (cacheable) {
+      const inflight = pending.get(cacheKey)
+      if (inflight) return inflight as Promise<T>
+    }
+
+    const timeoutMs = spec.options?.longRunning ? UPLOAD_TIMEOUT_MS : resolved.timeoutMs
+
+    const run = async (): Promise<T> => {
+      let refreshedOnce = false
+      let access = initialAccess
+      const maxAttempts = resolved.maxRetries + 1
+      let lastError: V2ApiError | NetworkError | undefined
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        let response: { status: number; json: unknown | undefined; error?: V2ApiError; raw: string }
+        try {
+          response = await rawCall({
+            method: spec.method,
+            path: spec.path,
+            query: spec.query,
+            body: spec.body,
+            access,
+            anonymous: spec.options?.anonymous,
+            idempotencyKey,
+            extra: spec.options?.headers,
+            timeoutMs,
+          })
+        } catch (cause) {
+          lastError = cause instanceof NetworkError ? cause : new NetworkError('请求失败', cause)
+          if (spec.options?.skipRetry || attempt === maxAttempts - 1) throw lastError
+          await sleep(backoff(attempt))
+          continue
+        }
+
+        if (response.status === 426) {
+          const upgrade = new ClientUpgradeRequiredError(response.error ?? toError(426, response.raw))
+          options.onClientUpgrade?.(upgrade)
+          throw upgrade
+        }
+
+        if (response.status === 401) {
+          const error = response.error ?? toError(401, response.raw)
+          if (spec.path === REFRESH_PATH || spec.options?.anonymous || refreshedOnce) {
+            tokens.clear()
+            options.onUnauthorized?.(error)
+            throw error
+          }
+          const next = await refreshOnce()
+          if (!next) {
+            options.onUnauthorized?.(error)
+            throw error
+          }
+          refreshedOnce = true
+          access = next
+          attempt -= 1 // 重放不占用退避次数，幂等键保持不变
+          continue
+        }
+
+        if (response.error) {
+          const error = response.error
+          if (error.code === WRITE_FROZEN_CODE) options.onWriteFrozen?.(error)
+          lastError = error
+          const mayRetry = error.retryable && !spec.options?.skipRetry && attempt < maxAttempts - 1
+          if (!mayRetry) throw error
+          await sleep(backoff(attempt))
+          continue
+        }
+
+        const data = response.json as T
+        if (isWrite) invalidateScope(currentScope)
+        if (cacheable && ttl > 0) {
+          cache.set(cacheKey, { data, timestamp: Date.now() })
+          remember(currentScope, cacheKey)
+        }
+        return data
+      }
+      throw lastError ?? new NetworkError('请求未成功')
+    }
+
+    if (!cacheable) return run()
+    const promise = run().finally(() => {
+      pending.delete(cacheKey)
+    })
+    pending.set(cacheKey, promise)
+    return promise as Promise<T>
+  }
+
+  const client: V2Client = {
+    options: resolved,
+    request<T>(method: V2Method, path: string, options?: RequestOptions, query?: QueryParams, body?: unknown) {
+      return execute<T>({ method, path, query, body, options })
+    },
+    get<T>(path: string, query?: QueryParams, options?: RequestOptions) {
+      return execute<T>({ method: 'GET', path, query, options })
+    },
+    post<T>(path: string, body?: unknown, options?: RequestOptions, query?: QueryParams) {
+      return execute<T>({ method: 'POST', path, query, body, options })
+    },
+    put<T>(path: string, body?: unknown, options?: RequestOptions, query?: QueryParams) {
+      return execute<T>({ method: 'PUT', path, query, body, options })
+    },
+    patch<T>(path: string, body?: unknown, options?: RequestOptions, query?: QueryParams) {
+      return execute<T>({ method: 'PATCH', path, query, body, options })
+    },
+    del<T>(path: string, options?: RequestOptions, query?: QueryParams) {
+      return execute<T>({ method: 'DELETE', path, query, options })
+    },
+    page<T>(path: string, query?: QueryParams, options?: RequestOptions): Promise<CursorPage<T>> {
+      return client.request<unknown>('GET', path, options, { ...(query ?? {}) }).then((envelope) => normalizePage<T>(envelope))
+    },
+    nextPage<T>(path: string, current: CursorPage<T>, query?: QueryParams): Promise<CursorPage<T> | null> {
+      if (!current.hasMore || !current.nextCursor) return Promise.resolve(null)
+      return client.request<unknown>('GET', path, { skipCache: true }, withCursor(query, current.nextCursor))
+        .then((envelope) => normalizePage<T>(envelope))
+    },
+    pager<T>(path: string, query?: QueryParams, options?: RequestOptions): CursorPager<T> {
+      return new CursorPagerImpl<T>(client, path, query, options)
+    },
+    collectPages<T>(path: string, query?: QueryParams, maxPages = 10): Promise<T[]> {
+      return client.pager<T>(path, query).collect(maxPages)
+    },
+    currentIdempotencyKey() {
+      return lastIdempotencyKey
+    },
+    clearCache(target?: string) {
+      if (target) invalidateScope(target)
+      else {
+        for (const scopeName of [...scopeKeys.keys()]) invalidateScope(scopeName)
+        cache.clear()
+      }
+    },
+    cacheScope() {
+      return scope()
+    },
+  }
+  return client
+}
+
+function withCursor(query: QueryParams | undefined, cursor: string | null | undefined): QueryParams {
+  const merged: QueryParams = { ...(query ?? {}) }
+  if (cursor) merged.cursor = cursor
+  else delete merged.cursor
+  return merged
+}
+
+export function normalizePage<T>(value: unknown): CursorPage<T> {
+  if (!isRecord(value) || !Array.isArray(value.items)) {
+    throw new V2ApiError({
+      code: 'INTERNAL_ERROR',
+      number: 10_004,
+      httpStatus: 500,
+      message: '列表响应缺少 items，违反游标分页契约',
+      traceId: '',
+      retryable: false,
+      details: isRecord(value) ? value : {},
+      envelope: false,
+    })
+  }
+  const nextCursor = value.nextCursor
+  return {
+    items: value.items as T[],
+    nextCursor: typeof nextCursor === 'string' ? nextCursor : null,
+    hasMore: readBooleanField(value, 'hasMore') ?? false,
+  }
+}
+
+/** 页面直接 import 的默认客户端；测试与特殊环境用 createV2Client 注入依赖。 */
+export const apiClient = createV2Client()

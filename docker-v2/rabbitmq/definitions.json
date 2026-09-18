@@ -1,0 +1,325 @@
+{
+  "exchanges": [
+    {
+      "name": "feige.v2.exchange",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "feige.v2.dlx",
+      "vhost": "/",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "feige.v2.money.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-single-active-consumer": true,
+        "x-max-priority": 10,
+        "x-delivery-limit": 5,
+        "x-dead-letter-exchange": "feige.v2.dlx"
+      }
+    },
+    {
+      "name": "feige.v2.trade.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-single-active-consumer": true,
+        "x-max-priority": 10,
+        "x-delivery-limit": 5,
+        "x-dead-letter-exchange": "feige.v2.dlx"
+      }
+    },
+    {
+      "name": "feige.v2.notify.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-max-priority": 10,
+        "x-delivery-limit": 3,
+        "x-dead-letter-exchange": "feige.v2.dlx"
+      }
+    },
+    {
+      "name": "feige.v2.search.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-max-priority": 10,
+        "x-delivery-limit": 3,
+        "x-dead-letter-exchange": "feige.v2.dlx"
+      }
+    },
+    {
+      "name": "feige.v2.cache.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-max-priority": 10,
+        "x-delivery-limit": 3,
+        "x-dead-letter-exchange": "feige.v2.dlx"
+      }
+    },
+    {
+      "name": "feige.v2.stats.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-max-priority": 10,
+        "x-delivery-limit": 3,
+        "x-dead-letter-exchange": "feige.v2.dlx"
+      }
+    },
+    {
+      "name": "feige.v2.ai.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-max-priority": 10,
+        "x-delivery-limit": 3,
+        "x-dead-letter-exchange": "feige.v2.dlx"
+      }
+    },
+    {
+      "name": "feige.v2.job.queue",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-single-active-consumer": true,
+        "x-max-priority": 10,
+        "x-delivery-limit": 5,
+        "x-dead-letter-exchange": "feige.v2.dlx"
+      }
+    },
+    {
+      "name": "feige.v2.money.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "feige.v2.trade.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "feige.v2.notify.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "feige.v2.search.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "feige.v2.cache.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "feige.v2.stats.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "feige.v2.ai.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "feige.v2.job.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    }
+  ],
+  "bindings": [
+    {
+      "source": "feige.v2.exchange",
+      "vhost": "/",
+      "destination": "feige.v2.money.queue",
+      "destination_type": "queue",
+      "routing_key": "feige.v2.money.#",
+      "arguments": {}
+    },
+    {
+      "source": "feige.v2.exchange",
+      "vhost": "/",
+      "destination": "feige.v2.trade.queue",
+      "destination_type": "queue",
+      "routing_key": "feige.v2.trade.#",
+      "arguments": {}
+    },
+    {
+      "source": "feige.v2.exchange",
+      "vhost": "/",
+      "destination": "feige.v2.notify.queue",
+      "destination_type": "queue",
+      "routing_key": "feige.v2.notify.#",
+      "arguments": {}
+    },
+    {
+      "source": "feige.v2.exchange",
+      "vhost": "/",
+      "destination": "feige.v2.search.queue",
+      "destination_type": "queue",
+      "routing_key": "feige.v2.search.#",
+      "arguments": {}
+    },
+    {
+      "source": "feige.v2.exchange",
+      "vhost": "/",
+      "destination": "feige.v2.cache.queue",
+      "destination_type": "queue",
+      "routing_key": "feige.v2.cache.#",
+      "arguments": {}
+    },
+    {
+      "source": "feige.v2.exchange",
+      "vhost": "/",
+      "destination": "feige.v2.stats.queue",
+      "destination_type": "queue",
+      "routing_key": "feige.v2.stats.#",
+      "arguments": {}
+    },
+    {
+      "source": "feige.v2.exchange",
+      "vhost": "/",
+      "destination": "feige.v2.ai.queue",
+      "destination_type": "queue",
+      "routing_key": "feige.v2.ai.#",
+      "arguments": {}
+    },
+    {
+      "source": "feige.v2.exchange",
+      "vhost": "/",
+      "destination": "feige.v2.job.queue",
+      "destination_type": "queue",
+      "routing_key": "feige.v2.job.#",
+      "arguments": {}
+    },
+    {
+      "source": "feige.v2.dlx",
+      "vhost": "/",
+      "destination": "feige.v2.money.dlq",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "feige.v2.dlx",
+      "vhost": "/",
+      "destination": "feige.v2.trade.dlq",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "feige.v2.dlx",
+      "vhost": "/",
+      "destination": "feige.v2.notify.dlq",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "feige.v2.dlx",
+      "vhost": "/",
+      "destination": "feige.v2.search.dlq",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "feige.v2.dlx",
+      "vhost": "/",
+      "destination": "feige.v2.cache.dlq",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "feige.v2.dlx",
+      "vhost": "/",
+      "destination": "feige.v2.stats.dlq",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "feige.v2.dlx",
+      "vhost": "/",
+      "destination": "feige.v2.ai.dlq",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "feige.v2.dlx",
+      "vhost": "/",
+      "destination": "feige.v2.job.dlq",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    }
+  ]
+}

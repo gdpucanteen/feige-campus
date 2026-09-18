@@ -1,0 +1,65 @@
+package com.feige.v2.platform.port;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.platform.media.MediaObject;
+
+/**
+ * {@code media_object} 仓储端口。
+ *
+ * <p>列对应关系（V1__v2_baseline.sql）：{@code id / tenant_id / owner_id / object_key / mime_type /
+ * byte_size / sha256 / magic_sniffed / moderation_state / quarantine / retention_until /
+ * created_at / deleted_at / version}。{@code object_key} 上有唯一索引，重复登记必须落到
+ * {@link #insert} 返回 {@code false}，而不是抛出不受控异常。
+ */
+public interface MediaObjectRepository {
+
+    /** @return false 表示 {@code object_key} 已存在（同一文件重复登记），调用方复用既有对象 */
+    boolean insert(MediaObject object);
+
+    Optional<MediaObject> findById(PublicId id);
+
+    Optional<MediaObject> findByObjectKey(String objectKey);
+
+    /** 乐观锁 CAS：版本不匹配返回 false，调用方必须重读而不是覆盖。 */
+    boolean update(MediaObject object, long expectedVersion);
+
+    /** 配额统计：只计未被逻辑删除的对象字节数（{@code deleted_at IS NULL}）。 */
+    long usedBytesByOwner(long tenantId, PublicId ownerId);
+
+    long usedBytesByTenant(long tenantId);
+
+    CursorPage<MediaObject> listByOwner(long tenantId, PublicId ownerId, PublicId cursor, int limit);
+
+    /**
+     * 反向查询媒体挂载到哪些内容（{@code content_media} 表）。
+     *
+     * <p>媒体自身的下载授权只看"是不是本人"；一旦挂载到内容，就必须按内容的访问策略判定，
+     * 因此需要这个反查把 {@code contentId} 交给 {@link ContentAccessGateway}，
+     * 而不是在媒体侧自己判断读者身份。
+     */
+    List<PublicId> linkedContentIds(PublicId mediaId);
+
+    /**
+     * 回收站扫描：已进入回收期（{@code deleted_at IS NOT NULL}）且 {@code retention_until} 已过期的对象。
+     * 只有这里返回的对象才允许物理删除。
+     */
+    List<MediaObject> findReclaimable(Instant now, int limit);
+
+    /**
+     * 物理删除行。
+     *
+     * <p>只允许在 {@code retention_until} 已过期后调用（应用层已判定），实现侧必须再带一次
+     * {@code AND deleted_at IS NOT NULL AND retention_until <= NOW(6)} 条件，双保险防止误删在库对象。
+     *
+     * @return 实际删除行数
+     */
+    int purge(PublicId id, Instant notBefore);
+
+    /** 尚未设置 {@code retention_until} 的在库对象（上传后长时间未挂内容），用于清理任务。 */
+    List<MediaObject> findOrphaned(Instant olderThan, int limit);
+}

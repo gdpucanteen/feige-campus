@@ -1,0 +1,28 @@
+package com.feige.v2.social.port;
+
+import java.util.List;
+import java.util.Optional;
+
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.social.domain.ReactionTargetType;
+import com.feige.v2.social.domain.Report;
+
+/**
+ * 举报仓储端口。
+ *
+ * <p>重复举报由 (reporter, targetType, targetId) 唯一索引挡掉，只留一条"重复"痕迹；
+ * 折叠阈值按<b>去重后的举报人数</b>计算，否则一个人可以刷出折叠。
+ */
+public interface ReportRepository {
+
+    /** @return empty 表示该举报人已对同一目标举报过 */
+    Optional<Report> insertIfNew(Report report);
+
+    Optional<Report> findById(PublicId reportId);
+
+    void update(Report report);
+
+    long distinctReporters(PublicId targetId, ReactionTargetType targetType);
+
+    List<Report> pendingFor(PublicId targetId, ReactionTargetType targetType, int limit);
+}

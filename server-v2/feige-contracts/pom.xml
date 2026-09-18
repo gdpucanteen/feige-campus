@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.feige.v2</groupId>
+        <artifactId>feige-campus-v2</artifactId>
+        <version>2.0.0</version>
+    </parent>
+    <artifactId>feige-contracts</artifactId>
+    <name>feige-contracts</name>
+    <description>V2 合约：API 请求/响应记录、事件 envelope、错误协议（只允许 kernel + jakarta 注解）</description>
+    <dependencies>
+        <dependency>
+            <groupId>com.feige.v2</groupId>
+            <artifactId>feige-kernel</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>jakarta.validation</groupId>
+            <artifactId>jakarta.validation-api</artifactId>
+        </dependency>
+    </dependencies>
+</project>

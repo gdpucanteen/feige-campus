@@ -1,0 +1,1033 @@
+package com.feige.v2.social;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.contracts.access.SchoolAccessPolicyMode;
+import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.contracts.access.ViewerAccess;
+import com.feige.v2.contracts.identity.AuthorSnapshot;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.social.application.CommentApplicationService;
+import com.feige.v2.social.application.DirectMessageApplicationService;
+import com.feige.v2.social.application.FavoriteApplicationService;
+import com.feige.v2.social.application.FollowApplicationService;
+import com.feige.v2.social.application.NotificationApplicationService;
+import com.feige.v2.social.application.ReactionApplicationService;
+import com.feige.v2.social.application.ReportApplicationService;
+import com.feige.v2.social.application.SocialCommandContext;
+import com.feige.v2.social.config.SocialOperationSettings;
+import com.feige.v2.social.domain.Comment;
+import com.feige.v2.social.domain.ContentInteractionVerb;
+import com.feige.v2.social.domain.ContentSummary;
+import com.feige.v2.social.domain.Conversation;
+import com.feige.v2.social.domain.DirectMessage;
+import com.feige.v2.social.domain.FavoriteFolder;
+import com.feige.v2.social.domain.FollowFact;
+import com.feige.v2.social.domain.Notification;
+import com.feige.v2.social.domain.RealtimeRouteToken;
+import com.feige.v2.social.domain.Reaction;
+import com.feige.v2.social.domain.ReactionKind;
+import com.feige.v2.social.domain.ReactionTargetType;
+import com.feige.v2.social.domain.Report;
+import com.feige.v2.social.port.CommentRepository;
+import com.feige.v2.social.port.ContentAccessQueryPort;
+import com.feige.v2.social.port.ContentModerationPort;
+import com.feige.v2.social.port.ContentSummaryQueryPort;
+import com.feige.v2.social.port.ConversationRepository;
+import com.feige.v2.social.port.DirectMessageRepository;
+import com.feige.v2.social.port.DomainEventPublisher;
+import com.feige.v2.social.port.FavoriteRepository;
+import com.feige.v2.social.port.FollowRepository;
+import com.feige.v2.social.port.IdempotentCommandRepository;
+import com.feige.v2.social.port.IdempotentNotificationRepository;
+import com.feige.v2.social.port.ProfileAccess;
+import com.feige.v2.social.port.RealtimeDeliveryPort;
+import com.feige.v2.social.port.ReactionRepository;
+import com.feige.v2.social.port.ReportRepository;
+import com.feige.v2.social.port.SocialActorQueryPort;
+import com.feige.v2.social.port.UserProfilePrivacyPort;
+import com.feige.v2.contracts.event.DomainEventEnvelope;
+
+/**
+ * 社交侧内存 fake 与脚手架：无 Docker、无数据库、无 Spring。
+ *
+ * <p>fake 的 {@link FakeContentAccess} 只是内容策略的<b>替身</b>：生产实现由 infrastructure
+ * 把 {@code ContentAccessQueryPort} 适配到 feige-content 的 ContentAccessPolicy（社交模块不依赖它）。
+ * 因此这里的测试覆盖的是"社交各出口是否真的问了端口、拿到拒绝后是否真的脱敏"，
+ * 而矩阵本身在 feige-content 侧验证。
+ */
+public final class SocialFixtures {
+
+    public static final String SECRET_BODY = "受闸门保护的内容正文";
+    public static final String SECRET_COMMENT = "评论正文标记-COMMENT";
+    public static final String SECRET_REPLY = "楼中楼回复标记-REPLY";
+    public static final String SECRET_DM = "私信正文标记-DM";
+    public static final long SCHOOL_A = 100L;
+    public static final long SCHOOL_B = 200L;
+
+    public static final PublicId CONTENT_OWNER = id("a0");
+    public static final PublicId VERIFIED_COMMENTER = id("a3");
+    public static final PublicId UNVERIFIED_READER = id("a4");
+    public static final PublicId OTHER_SCHOOL_READER = id("a5");
+    public static final PublicId DM_SENDER = id("a6");
+    public static final PublicId DM_RECEIVER = id("a7");
+    public static final PublicId OWNER_INSTANCE = id("b0");
+    public static final PublicId OTHER_INSTANCE = id("b1");
+    public static final PublicId GATED_CONTENT = id("c0");
+    public static final PublicId OPEN_CONTENT = id("c1");
+
+    private SocialFixtures() {
+    }
+
+    public static PublicId id(String tail) {
+        return PublicId.parse("01991306-7c39-7000-8000-0000000000" + tail);
+    }
+
+    public static final class World {
+
+        public final TimeProvider time = TimeProvider.fixed(Instant.parse("2026-09-18T10:00:00Z"));
+        public final SocialOperationSettings settings = new SocialOperationSettings(20, 10, 1_000, 3,
+                Duration.ofMinutes(5), Duration.ofDays(90), 50, 5);
+        public final FakeContentAccess contentAccess = new FakeContentAccess();
+        public final FakeContentSummary contentSummaries = new FakeContentSummary(contentAccess);
+        public final InMemoryActorPort actors = new InMemoryActorPort();
+        public final InMemoryCommentRepository comments = new InMemoryCommentRepository();
+        public final InMemoryReactionRepository reactions = new InMemoryReactionRepository();
+        public final InMemoryFavoriteRepository folders = new InMemoryFavoriteRepository();
+        public final InMemoryReportRepository reports = new InMemoryReportRepository();
+        public final InMemoryFollowRepository follows = new InMemoryFollowRepository();
+        public final InMemoryNotificationRepository notifications = new InMemoryNotificationRepository();
+        public final InMemoryConversationRepository conversations = new InMemoryConversationRepository();
+        public final InMemoryDirectMessageRepository messages = new InMemoryDirectMessageRepository();
+        public final InMemoryIdempotency idempotency = new InMemoryIdempotency();
+        public final FakeRealtime realtime = new FakeRealtime();
+        public final FakeModeration moderation = new FakeModeration();
+        public final RecordingEvents events = new RecordingEvents();
+        public final FakePrivacy privacy = new FakePrivacy();
+
+        public final NotificationApplicationService notificationService;
+        public final CommentApplicationService commentService;
+        public final ReactionApplicationService reactionService;
+        public final FavoriteApplicationService favoriteService;
+        public final ReportApplicationService reportService;
+        public final FollowApplicationService followService;
+        public final DirectMessageApplicationService messageService;
+
+        public World() {
+            actors.register(CONTENT_OWNER, "内容作者", SCHOOL_A, VerificationStatus.VERIFIED);
+            actors.register(VERIFIED_COMMENTER, "认证同学", SCHOOL_A, VerificationStatus.VERIFIED);
+            actors.register(UNVERIFIED_READER, "未认证同学", SCHOOL_A, VerificationStatus.UNVERIFIED);
+            actors.register(OTHER_SCHOOL_READER, "外校同学", SCHOOL_B, VerificationStatus.VERIFIED);
+            actors.register(DM_SENDER, "发信人", SCHOOL_A, VerificationStatus.VERIFIED);
+            actors.register(DM_RECEIVER, "收信人", SCHOOL_A, VerificationStatus.UNVERIFIED);
+            this.notificationService = new NotificationApplicationService(notifications, contentAccess,
+                    contentSummaries, realtime, events, settings, time);
+            this.commentService = new CommentApplicationService(comments, contentAccess, actors, idempotency,
+                    notificationService, settings, time);
+            this.reactionService = new ReactionApplicationService(reactions, comments, contentAccess,
+                    notificationService, time);
+            this.favoriteService = new FavoriteApplicationService(folders, reactions, contentAccess, contentSummaries,
+                    reactionService, settings, time);
+            this.reportService = new ReportApplicationService(reports, comments, commentService, contentAccess,
+                    moderation, settings, time);
+            this.followService = new FollowApplicationService(follows, privacy, notificationService, time);
+            this.messageService = new DirectMessageApplicationService(conversations, messages, contentAccess,
+                    contentSummaries, realtime, actors, notificationService, events, settings, time);
+        }
+
+        /** 一条"认证用户发布、学校已开启闸门"的内容。 */
+        public void gatedContent(PublicId contentId, PublicId owner, SchoolAccessPolicyMode mode) {
+            contentAccess.register(contentId, owner, SCHOOL_A, true, mode);
+        }
+
+        public void openContent(PublicId contentId, PublicId owner) {
+            contentAccess.register(contentId, owner, SCHOOL_A, true, SchoolAccessPolicyMode.OFF);
+        }
+
+        public static SocialCommandContext ctx(PublicId actorId, ActorRole role, long tenantId,
+                                               VerificationStatus verification, Long verificationSchool,
+                                               String idempotencyValue) {
+            return new SocialCommandContext(new ActiveTenant(actorId, tenantId, tenantId, role, 1L, Set.of()),
+                    verification, verificationSchool,
+                    com.feige.v2.contracts.idempotency.IdempotencyKey.of(idempotencyValue), 1L, "trace-1");
+        }
+
+        public SocialCommandContext verifiedCommenter(String key) {
+            return ctx(VERIFIED_COMMENTER, ActorRole.STUDENT, SCHOOL_A, VerificationStatus.VERIFIED, SCHOOL_A, key);
+        }
+
+        public SocialCommandContext unverifiedReader(String key) {
+            return ctx(UNVERIFIED_READER, ActorRole.STUDENT, SCHOOL_A, VerificationStatus.UNVERIFIED, null, key);
+        }
+
+        public SocialCommandContext owner(String key) {
+            return ctx(CONTENT_OWNER, ActorRole.STUDENT, SCHOOL_A, VerificationStatus.VERIFIED, SCHOOL_A, key);
+        }
+
+        public SocialCommandContext admin(String key) {
+            return ctx(id("ad"), ActorRole.SCHOOL_ADMIN, SCHOOL_A, VerificationStatus.VERIFIED, SCHOOL_A, key);
+        }
+
+        public ViewerAccess unverifiedViewer() {
+            return new ViewerAccess(UNVERIFIED_READER, ActorRole.STUDENT, SCHOOL_A,
+                    VerificationStatus.UNVERIFIED, null, 1L);
+        }
+
+        public ViewerAccess verifiedViewer() {
+            return new ViewerAccess(VERIFIED_COMMENTER, ActorRole.STUDENT, SCHOOL_A, VerificationStatus.VERIFIED,
+                    SCHOOL_A, 1L);
+        }
+
+        public ViewerAccess ownerViewer() {
+            return new ViewerAccess(CONTENT_OWNER, ActorRole.STUDENT, SCHOOL_A, VerificationStatus.VERIFIED,
+                    SCHOOL_A, 1L);
+        }
+
+        public ViewerAccess newViewer(PublicId actorId, VerificationStatus status, Long verificationSchool) {
+            return new ViewerAccess(actorId, ActorRole.STUDENT, SCHOOL_A, status, verificationSchool, 1L);
+        }
+
+        public SocialCommandContext sender(String key) {
+            return ctx(DM_SENDER, ActorRole.STUDENT, SCHOOL_A, VerificationStatus.VERIFIED, SCHOOL_A, key);
+        }
+
+        public SocialCommandContext receiver(String key) {
+            return ctx(DM_RECEIVER, ActorRole.STUDENT, SCHOOL_A, VerificationStatus.UNVERIFIED, null, key);
+        }
+
+        public List<Comment> rawComments() {
+            return comments.all();
+        }
+    }
+
+    // ------------------------------------------------------------------ 内容端口替身
+
+    /** 内容闸门替身：与 feige-content 的 AccessPolicyEngine 同一判定口径。 */
+    public static final class FakeContentAccess implements ContentAccessQueryPort {
+
+        private record Gate(long tenantId, PublicId owner, boolean authorVerified, SchoolAccessPolicyMode mode,
+                            boolean anonymousAuthor, boolean deleted) {
+        }
+
+        private final Map<String, Gate> gates = new ConcurrentHashMap<>();
+
+        public void register(PublicId contentId, PublicId owner, long tenantId, boolean authorVerified,
+                             SchoolAccessPolicyMode mode) {
+            gates.put(contentId.value(), new Gate(tenantId, owner, authorVerified, mode, false, false));
+        }
+
+        public void markDeleted(PublicId contentId) {
+            Gate gate = gates.get(contentId.value());
+            gates.put(contentId.value(), new Gate(gate.tenantId(), gate.owner(), gate.authorVerified(), gate.mode(),
+                    gate.anonymousAuthor(), true));
+        }
+
+        public SchoolAccessPolicyMode modeOf(PublicId contentId) {
+            Gate gate = gates.get(contentId.value());
+            return gate == null ? SchoolAccessPolicyMode.OFF : gate.mode();
+        }
+
+        @Override
+        public AccessDecision decideRead(ViewerAccess viewer, PublicId contentId) {
+            Gate gate = gates.get(contentId.value());
+            if (gate == null) {
+                throw ErrorCode.RESOURCE_NOT_FOUND.of("内容不存在: " + contentId);
+            }
+            if (gate.deleted()) {
+                return AccessDecision.deny(ErrorCode.CONTENT_DELETED);
+            }
+            if (viewer.actorId() != null && viewer.actorId().equals(gate.owner())) {
+                return AccessDecision.allow();
+            }
+            if (!gate.authorVerified() || gate.mode() == SchoolAccessPolicyMode.OFF) {
+                return AccessDecision.allow();
+            }
+            if (!viewer.verified()) {
+                return AccessDecision.deny(ErrorCode.STUDENT_VERIFICATION_REQUIRED);
+            }
+            if (gate.mode() == SchoolAccessPolicyMode.VERIFIED_SAME_SCHOOL
+                    && !Objects.equals(viewer.verificationSchoolId(), gate.tenantId())) {
+                return AccessDecision.deny(ErrorCode.STUDENT_VERIFICATION_REQUIRED);
+            }
+            return AccessDecision.allow();
+        }
+
+        @Override
+        public AccessDecision decideInteract(ViewerAccess viewer, PublicId contentId, ContentInteractionVerb verb) {
+            return decideRead(viewer, contentId);
+        }
+
+        @Override
+        public Optional<Long> tenantOf(PublicId contentId) {
+            return Optional.ofNullable(gates.get(contentId.value())).map(Gate::tenantId);
+        }
+
+        @Override
+        public boolean deleted(PublicId contentId) {
+            Gate gate = gates.get(contentId.value());
+            return gate != null && gate.deleted();
+        }
+
+        @Override
+        public Optional<PublicId> ownerForNotification(PublicId contentId) {
+            return Optional.ofNullable(gates.get(contentId.value())).map(Gate::owner);
+        }
+
+        @Override
+        public long policyVersionOf(long tenantId) {
+            return 1L;
+        }
+    }
+
+    /** 摘要端口替身：无权时返回占位摘要，有权时返回正文前缀。 */
+    public static final class FakeContentSummary implements ContentSummaryQueryPort {
+
+        private final FakeContentAccess access;
+        public final Map<String, String> bodies = new ConcurrentHashMap<>();
+
+        FakeContentSummary(FakeContentAccess access) {
+            this.access = access;
+        }
+
+        public void seed(PublicId contentId, String body) {
+            bodies.put(contentId.value(), body);
+        }
+
+        @Override
+        public ContentSummary summaryFor(ViewerAccess viewer, PublicId contentId) {
+            AccessDecision decision = access.decideRead(viewer, contentId);
+            PublicId owner = access.ownerForNotification(contentId).orElse(null);
+            if (!decision.allowed()) {
+                return new ContentSummary(contentId, 0L, 1L, AccessDecision.MASKED_EXCERPT, null, false, true,
+                        decision.denial() == ErrorCode.CONTENT_DELETED);
+            }
+            return new ContentSummary(contentId, 0L, 1L, bodies.getOrDefault(contentId.value(), ""), owner, false,
+                    false, false);
+        }
+    }
+
+    // ------------------------------------------------------------------ 账号 / 幂等
+
+    public static final class InMemoryActorPort implements SocialActorQueryPort {
+
+        private final Map<String, AuthorSnapshot> actors = new ConcurrentHashMap<>();
+        private final Map<String, PublicId> pseudonyms = new ConcurrentHashMap<>();
+
+        public void register(PublicId id, String handle, Long homeSchool, VerificationStatus status) {
+            actors.put(id.value(), new AuthorSnapshot(id, handle, homeSchool, status, false));
+        }
+
+        @Override
+        public Optional<AuthorSnapshot> findActor(PublicId actorId) {
+            return Optional.ofNullable(actors.get(actorId.value()));
+        }
+
+        @Override
+        public PublicId pseudonymFor(PublicId actorId, long schoolId) {
+            return pseudonyms.computeIfAbsent(actorId.value() + "@" + schoolId, key -> PublicId.random());
+        }
+    }
+
+    public static final class InMemoryIdempotency implements IdempotentCommandRepository {
+
+        private final Map<String, String> results = new ConcurrentHashMap<>();
+        private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
+
+        @Override
+        public State start(String scopedKey, PublicId actorId, String action) {
+            if (results.containsKey(scopedKey)) {
+                return State.REPLAY;
+            }
+            return inFlight.add(scopedKey) ? State.PROCEED : State.IN_FLIGHT;
+        }
+
+        @Override
+        public Optional<String> existingResult(String scopedKey) {
+            return Optional.ofNullable(results.get(scopedKey));
+        }
+
+        @Override
+        public void complete(String scopedKey, String resultRef) {
+            inFlight.remove(scopedKey);
+            results.put(scopedKey, resultRef);
+        }
+
+        @Override
+        public void abandon(String scopedKey) {
+            inFlight.remove(scopedKey);
+        }
+    }
+
+    // ------------------------------------------------------------------ 仓储 fake
+
+    public static final class InMemoryCommentRepository implements CommentRepository {
+
+        private final Map<String, Comment> rows = new ConcurrentHashMap<>();
+
+        /** 版本戳：内存 fake 也要复刻 {@code UPDATE ... WHERE id = ? AND version = ?}。
+         *  内存里存的是同一个可变聚合引用，聚合在调用 update 前就已自增 lockVersion，
+         *  直接读 stored.lockVersion() 会把一次正常更新误判成并发冲突。 */
+        private final Map<String, Long> versions = new ConcurrentHashMap<>();
+
+        @Override
+        public void insert(Comment comment) {
+            rows.put(comment.id().value(), comment);
+            versions.put(comment.id().value(), comment.lockVersion());
+        }
+
+        @Override
+        public void update(Comment comment, long expectedLockVersion) {
+            Comment stored = rows.get(comment.id().value());
+            if (stored == null) {
+                throw ErrorCode.RESOURCE_NOT_FOUND.of("评论不存在");
+            }
+            Long stamped = versions.get(comment.id().value());
+            if (stamped == null || stamped != expectedLockVersion) {
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("评论并发更新冲突");
+            }
+            versions.put(comment.id().value(), comment.lockVersion());
+            rows.put(comment.id().value(), comment);
+        }
+
+        @Override
+        public Optional<Comment> findById(PublicId commentId) {
+            return Optional.ofNullable(rows.get(commentId.value()));
+        }
+
+        @Override
+        public CursorPage<Comment> topLevelOf(PublicId contentId, String cursor, int limit) {
+            return CursorPage.of(filtered(contentId, true), null);
+        }
+
+        @Override
+        public CursorPage<Comment> repliesOf(PublicId rootCommentId, String cursor, int limit) {
+            List<Comment> replies = rows.values().stream()
+                    .filter(comment -> rootCommentId.equals(comment.rootId()) && !rootCommentId.equals(comment.id()))
+                    .toList();
+            return CursorPage.of(replies, null);
+        }
+
+        @Override
+        public CursorPage<Comment> byAuthor(PublicId authorId, long tenantId, String cursor, int limit) {
+            return CursorPage.of(rows.values().stream().filter(c -> c.authorId().equals(authorId)).toList(), null);
+        }
+
+        @Override
+        public long countOf(PublicId contentId) {
+            return filtered(contentId, false).size();
+        }
+
+        @Override
+        public List<Comment> recentOf(PublicId contentId, int limit) {
+            return filtered(contentId, false);
+        }
+
+        private List<Comment> filtered(PublicId contentId, boolean topLevelOnly) {
+            List<Comment> matched = new ArrayList<>(rows.values().stream()
+                    .filter(comment -> comment.contentId().equals(contentId))
+                    .filter(comment -> !topLevelOnly || comment.isTopLevel())
+                    .toList());
+            matched.sort((left, right) -> PublicId.compare(right.id(), left.id()));
+            return matched;
+        }
+
+        public List<Comment> all() {
+            return List.copyOf(rows.values());
+        }
+    }
+
+    /**
+     * 反应事实 fake。
+     *
+     * <p>唯一键 = (actor, targetType, targetId, kind) 的"生效"槽位，用 {@code putIfAbsent} 实现，
+     * 因此并发重复提交只有一个线程能占到槽位——与生产库的部分唯一索引语义一致，
+     * 幂等测试测的就是这条约束而不是应用层的先查后写。
+     */
+    public static final class InMemoryReactionRepository implements ReactionRepository {
+
+        private final Map<String, Reaction> activeSlots = new ConcurrentHashMap<>();
+        private final Map<String, Reaction> bySlotKey = new ConcurrentHashMap<>();
+        private final List<Reaction> history = new CopyOnWriteArrayList<>();
+        private final Map<String, Reaction> folderSlots = new ConcurrentHashMap<>();
+
+        @Override
+        public Optional<Reaction> insertIfNew(Reaction reaction) {
+            history.add(reaction);
+            bySlotKey.put(reaction.scopedIdempotencyKey(), reaction);
+            Reaction existing = activeSlots.putIfAbsent(slotOf(reaction), reaction);
+            if (existing != null) {
+                return Optional.empty();
+            }
+            // 收藏事实自带 folderId，条目登记与反应写入是同一条事实，不引入第二处真源。
+            if (reaction.folderId() != null) {
+                folderSlots.put(folderKey(reaction.folderId(), reaction.targetId(), reaction.actorId()), reaction);
+            }
+            return Optional.of(reaction);
+        }
+
+        @Override
+        public Optional<Reaction> findByTargetAndActor(PublicId targetId, ReactionTargetType targetType,
+                                                      PublicId actorId, ReactionKind kind) {
+            return Optional.ofNullable(activeSlots.get(slotKey(targetId, targetType, actorId, kind)));
+        }
+
+        @Override
+        public List<Reaction> activeBy(PublicId actorId, long tenantId, ReactionKind kind, int limit) {
+            return activeSlots.values().stream()
+                    .filter(reaction -> reaction.actorId().equals(actorId) && reaction.kind() == kind)
+                    .toList();
+        }
+
+        @Override
+        public long tally(PublicId targetId, ReactionTargetType targetType, ReactionKind kind) {
+            return activeSlots.values().stream()
+                    .filter(reaction -> reaction.active() && reaction.targetId().equals(targetId)
+                            && reaction.targetType() == targetType && reaction.kind() == kind)
+                    .count();
+        }
+
+        @Override
+        public boolean revoke(PublicId targetId, ReactionTargetType targetType, PublicId actorId, ReactionKind kind,
+                             Reaction revoked) {
+            Reaction removed = activeSlots.remove(slotKey(targetId, targetType, actorId, kind));
+            if (removed == null) {
+                return false;
+            }
+            history.add(revoked);
+            folderSlots.values().removeIf(entry -> entry.targetId().equals(targetId)
+                    && entry.actorId().equals(actorId) && entry.kind() == kind);
+            return true;
+        }
+
+        @Override
+        public boolean existsInFolder(PublicId folderId, PublicId targetId, ReactionTargetType targetType,
+                                      PublicId actorId) {
+            return folderSlots.containsKey(folderKey(folderId, targetId, actorId));
+        }
+
+        @Override
+        public CursorPage<Reaction> pageOfFolder(PublicId folderId, PublicId actorId, String cursor, int limit) {
+            Collection<Reaction> entries = new ArrayList<>(folderSlots.values());
+            return CursorPage.of(entries.stream()
+                    .filter(reaction -> reaction.folderId() != null && reaction.folderId().equals(folderId)
+                            && reaction.actorId().equals(actorId))
+                    .toList(), null);
+        }
+
+        private static String slotOf(Reaction reaction) {
+            return slotKey(reaction.targetId(), reaction.targetType(), reaction.actorId(), reaction.kind());
+        }
+
+        private static String slotKey(PublicId targetId, ReactionTargetType targetType, PublicId actorId,
+                                      ReactionKind kind) {
+            return actorId.value() + "|" + targetType + "|" + targetId.value() + "|" + kind;
+        }
+
+        private static String folderKey(PublicId folderId, PublicId targetId, PublicId actorId) {
+            return folderId.value() + "|" + actorId.value() + "|" + targetId.value();
+        }
+
+        public int historySize() {
+            return history.size();
+        }
+
+        public Optional<Reaction> byIdempotencyKey(String key) {
+            return Optional.ofNullable(bySlotKey.get(key));
+        }
+    }
+
+    public static final class InMemoryFavoriteRepository implements FavoriteRepository {
+
+        private final Map<String, FavoriteFolder> rows = new ConcurrentHashMap<>();
+
+        /** 版本戳：内存 fake 也要复刻 {@code UPDATE ... WHERE id = ? AND version = ?}。
+         *  内存里存的是同一个可变聚合引用，聚合在调用 update 前就已自增 lockVersion，
+         *  直接读 stored.lockVersion() 会把一次正常更新误判成并发冲突。 */
+        private final Map<String, Long> versions = new ConcurrentHashMap<>();
+
+        @Override
+        public void insert(FavoriteFolder folder) {
+            rows.put(folder.folderId().value(), folder);
+            versions.put(folder.folderId().value(), folder.lockVersion());
+        }
+
+        @Override
+        public void update(FavoriteFolder folder, long expectedLockVersion) {
+            FavoriteFolder stored = rows.get(folder.folderId().value());
+            if (stored == null) {
+                throw ErrorCode.RESOURCE_NOT_FOUND.of("收藏夹不存在");
+            }
+            Long stamped = versions.get(folder.folderId().value());
+            if (stamped == null || stamped != expectedLockVersion) {
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("收藏夹并发更新冲突");
+            }
+            versions.put(folder.folderId().value(), folder.lockVersion());
+            rows.put(folder.folderId().value(), folder);
+        }
+
+        @Override
+        public Optional<FavoriteFolder> findById(PublicId folderId) {
+            return Optional.ofNullable(rows.get(folderId.value()));
+        }
+
+        @Override
+        public List<FavoriteFolder> ownedBy(PublicId ownerId, long tenantId) {
+            return rows.values().stream().filter(folder -> folder.ownerId().equals(ownerId)).toList();
+        }
+
+        @Override
+        public boolean moveToFolder(PublicId reactionId, PublicId fromFolderId, PublicId toFolderId) {
+            return true;
+        }
+
+        @Override
+        public void delete(PublicId folderId) {
+            rows.remove(folderId.value());
+        }
+
+            }
+
+    public static final class InMemoryReportRepository implements ReportRepository {
+
+        private final Map<String, Report> rows = new ConcurrentHashMap<>();
+        private final Set<String> reporterSlots = ConcurrentHashMap.newKeySet();
+
+        @Override
+        public Optional<Report> insertIfNew(Report report) {
+            history(report);
+            String slot = report.reporterId().value() + "|" + report.targetType() + "|" + report.targetId().value();
+            if (!reporterSlots.add(slot)) {
+                return Optional.empty();
+            }
+            rows.put(report.reportId().value(), report);
+            return Optional.of(report);
+        }
+
+        private void history(Report report) {
+            rows.put(report.reportId().value(), report);
+        }
+
+        @Override
+        public Optional<Report> findById(PublicId reportId) {
+            return Optional.ofNullable(rows.get(reportId.value()));
+        }
+
+        @Override
+        public void update(Report report) {
+            rows.put(report.reportId().value(), report);
+        }
+
+        @Override
+        public long distinctReporters(PublicId targetId, ReactionTargetType targetType) {
+            return reporterSlots.stream()
+                    .filter(slot -> slot.endsWith("|" + targetType + "|" + targetId.value()))
+                    .count();
+        }
+
+        @Override
+        public List<Report> pendingFor(PublicId targetId, ReactionTargetType targetType, int limit) {
+            return rows.values().stream()
+                    .filter(report -> report.targetId().equals(targetId) && report.targetType() == targetType)
+                    .toList();
+        }
+    }
+
+    public static final class InMemoryFollowRepository implements FollowRepository {
+
+        private final Map<String, FollowFact> active = new ConcurrentHashMap<>();
+        private final List<FollowFact> history = new CopyOnWriteArrayList<>();
+
+        @Override
+        public Optional<FollowFact> insertIfNew(FollowFact fact) {
+            history.add(fact);
+            return active.putIfAbsent(key(fact.followerId(), fact.followeeId()), fact) == null
+                    ? Optional.of(fact) : Optional.empty();
+        }
+
+        @Override
+        public Optional<FollowFact> findActive(PublicId followerId, PublicId followeeId) {
+            return Optional.ofNullable(active.get(key(followerId, followeeId)));
+        }
+
+        @Override
+        public void update(PublicId followId, FollowFact updated) {
+            active.values().removeIf(fact -> fact.followId().equals(followId) && !fact.active());
+            history.add(updated);
+        }
+
+        @Override
+        public boolean connected(PublicId left, PublicId right) {
+            return active.containsKey(key(left, right)) || active.containsKey(key(right, left));
+        }
+
+        @Override
+        public CursorPage<FollowFact> followersOf(PublicId targetId, long tenantId, String cursor, int limit) {
+            return CursorPage.of(active.values().stream()
+                    .filter(fact -> fact.followeeId().equals(targetId)).toList(), null);
+        }
+
+        @Override
+        public CursorPage<FollowFact> followingOf(PublicId targetId, long tenantId, String cursor, int limit) {
+            return CursorPage.of(active.values().stream()
+                    .filter(fact -> fact.followerId().equals(targetId)).toList(), null);
+        }
+
+        @Override
+        public List<PublicId> followerIdsOf(PublicId targetId, int limit) {
+            return followersOf(targetId, 0L, null, limit).items().stream().map(FollowFact::followerId).toList();
+        }
+
+        private static String key(PublicId follower, PublicId followee) {
+            return follower.value() + "->" + followee.value();
+        }
+
+        public int historySize() {
+            return history.size();
+        }
+    }
+
+    public static final class InMemoryNotificationRepository implements IdempotentNotificationRepository {
+
+        private final Map<String, Notification> byScope = new ConcurrentHashMap<>();
+        private final Map<String, Notification> byEvent = new ConcurrentHashMap<>();
+        private final Map<String, Notification> byId = new ConcurrentHashMap<>();
+
+        @Override
+        public Optional<Notification> insertIfNew(Notification notification) {
+            Notification existing = byScope.putIfAbsent(notification.scopedIdempotencyKey(), notification);
+            if (existing != null) {
+                return Optional.empty();
+            }
+            byEvent.put(notification.eventId(), notification);
+            byId.put(notification.notificationId().value(), notification);
+            return Optional.of(notification);
+        }
+
+        @Override
+        public Optional<Notification> findByScope(String scopedIdempotencyKey) {
+            return Optional.ofNullable(byScope.get(scopedIdempotencyKey));
+        }
+
+        @Override
+        public Optional<Notification> findByEventId(String eventId) {
+            return Optional.ofNullable(byEvent.get(eventId));
+        }
+
+        @Override
+        public Optional<Notification> findById(PublicId notificationId) {
+            return Optional.ofNullable(byId.get(notificationId.value()));
+        }
+
+        @Override
+        public CursorPage<Notification> pageOf(PublicId recipientId, long tenantId, boolean unreadOnly, String cursor,
+                                               int limit) {
+            return CursorPage.of(byId.values().stream()
+                    .filter(notification -> notification.recipientId().equals(recipientId))
+                    .filter(notification -> !unreadOnly || !notification.read())
+                    .toList(), null);
+        }
+
+        @Override
+        public long unreadCount(PublicId recipientId, long tenantId) {
+            return byId.values().stream().filter(n -> n.recipientId().equals(recipientId) && !n.read()).count();
+        }
+
+        @Override
+        public void markRead(PublicId notificationId, Notification read) {
+            byId.put(notificationId.value(), read);
+            byScope.put(read.scopedIdempotencyKey(), read);
+        }
+
+        @Override
+        public int markAllRead(PublicId recipientId, long tenantId, Instant readAt) {
+            List<Notification> targets = byId.values().stream()
+                    .filter(n -> n.recipientId().equals(recipientId) && !n.read()).toList();
+            targets.forEach(n -> markRead(n.notificationId(), n.markRead(readAt)));
+            return targets.size();
+        }
+
+        public int size() {
+            return byId.size();
+        }
+
+        public List<Notification> all() {
+            return List.copyOf(byId.values());
+        }
+
+        public Optional<Notification> findFirstFor(PublicId recipientId) {
+            return byId.values().stream().filter(n -> n.recipientId().equals(recipientId)).findFirst();
+        }
+    }
+
+    public static final class InMemoryConversationRepository implements ConversationRepository {
+
+        private final Map<String, Conversation> rows = new ConcurrentHashMap<>();
+
+        /** 版本戳：内存 fake 也要复刻 {@code UPDATE ... WHERE id = ? AND version = ?}。
+         *  内存里存的是同一个可变聚合引用，聚合在调用 update 前就已自增 lockVersion，
+         *  直接读 stored.lockVersion() 会把一次正常更新误判成并发冲突。 */
+        private final Map<String, Long> versions = new ConcurrentHashMap<>();
+
+        @Override
+        public void insert(Conversation conversation) {
+            rows.put(conversation.id().value(), conversation);
+            versions.put(conversation.id().value(), conversation.lockVersion());
+        }
+
+        @Override
+        public void update(Conversation conversation, long expectedLockVersion) {
+            Conversation stored = rows.get(conversation.id().value());
+            if (stored == null) {
+                throw ErrorCode.RESOURCE_NOT_FOUND.of("会话不存在");
+            }
+            Long stamped = versions.get(conversation.id().value());
+            if (stamped == null || stamped != expectedLockVersion) {
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("会话并发更新冲突");
+            }
+            versions.put(conversation.id().value(), conversation.lockVersion());
+            rows.put(conversation.id().value(), conversation);
+        }
+
+        @Override
+        public Optional<Conversation> findById(PublicId conversationId) {
+            return Optional.ofNullable(rows.get(conversationId.value()));
+        }
+
+        @Override
+        public Optional<Conversation> findBetween(PublicId first, PublicId second, long tenantId) {
+            return rows.values().stream()
+                    .filter(conversation -> conversation.tenantId() == tenantId)
+                    .filter(conversation -> (conversation.firstParticipant().equals(first)
+                            && conversation.secondParticipant().equals(second))
+                            || (conversation.firstParticipant().equals(second)
+                            && conversation.secondParticipant().equals(first)))
+                    .findFirst();
+        }
+
+        @Override
+        public CursorPage<Conversation> pageOf(PublicId participantId, long tenantId, String cursor, int limit) {
+            return CursorPage.of(rows.values().stream()
+                    .filter(conversation -> conversation.hasParticipant(participantId)).toList(), null);
+        }
+
+        public int size() {
+            return rows.size();
+        }
+    }
+
+    /** 私信 fake：幂等由 {@code scopedIdempotencyKey} 的 putIfAbsent 承担。 */
+    public static final class InMemoryDirectMessageRepository implements DirectMessageRepository {
+
+        private final Map<String, DirectMessage> byId = new ConcurrentHashMap<>();
+
+        /** 版本戳：内存 fake 也要复刻 {@code UPDATE ... WHERE id = ? AND version = ?}。
+         *  内存里存的是同一个可变聚合引用，聚合在调用 update 前就已自增 lockVersion，
+         *  直接读 stored.lockVersion() 会把一次正常更新误判成并发冲突。 */
+        private final Map<String, Long> versions = new ConcurrentHashMap<>();
+        private final Map<String, DirectMessage> byScope = new ConcurrentHashMap<>();
+
+        @Override
+        public Optional<DirectMessage> insertIfNew(DirectMessage message) {
+            byId.put(message.id().value(), message);
+            versions.put(message.id().value(), message.lockVersion());
+            return byScope.putIfAbsent(message.scopedIdempotencyKey(), message) == null
+                    ? Optional.of(message) : Optional.empty();
+        }
+
+        @Override
+        public void update(DirectMessage message, long expectedLockVersion) {
+            DirectMessage stored = byId.get(message.id().value());
+            if (stored == null) {
+                throw ErrorCode.RESOURCE_NOT_FOUND.of("消息不存在");
+            }
+            Long stamped = versions.get(message.id().value());
+            if (stamped == null || stamped != expectedLockVersion) {
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("消息并发更新冲突");
+            }
+            versions.put(message.id().value(), message.lockVersion());
+            byId.put(message.id().value(), message);
+        }
+
+        @Override
+        public Optional<DirectMessage> findById(PublicId messageId) {
+            return Optional.ofNullable(byId.get(messageId.value()));
+        }
+
+        @Override
+        public Optional<DirectMessage> findByScope(String scopedKey) {
+            return Optional.ofNullable(byScope.get(scopedKey));
+        }
+
+        @Override
+        public CursorPage<DirectMessage> pageOf(PublicId conversationId, Instant after, String cursor, int limit) {
+            List<DirectMessage> rows = byId.values().stream()
+                    .filter(message -> message.conversationId().equals(conversationId))
+                    .filter(message -> after == null || message.createdAt().isAfter(after))
+                    .sorted((left, right) -> PublicId.compare(left.id(), right.id()))
+                    .toList();
+            return CursorPage.of(rows, null);
+        }
+
+        @Override
+        public List<DirectMessage> undeliveredFor(PublicId recipientId, int limit) {
+            return byId.values().stream()
+                    .filter(message -> message.recipientId().equals(recipientId) && message.deliveredAt() == null)
+                    .limit(limit)
+                    .toList();
+        }
+
+        @Override
+        public long unreadCount(PublicId conversationId, PublicId participantId, Instant lastReadAt) {
+            return byId.values().stream()
+                    .filter(message -> message.conversationId().equals(conversationId))
+                    .filter(message -> !message.recipientId().equals(participantId)
+                            || message.readAt() == null)
+                    .count();
+        }
+
+        @Override
+        public int markConversationRead(PublicId conversationId, PublicId readerId, Instant readAt) {
+            List<DirectMessage> targets = byId.values().stream()
+                    .filter(message -> message.conversationId().equals(conversationId))
+                    .filter(message -> !message.senderId().equals(readerId))
+                    .filter(message -> message.readAt() == null)
+                    .toList();
+            targets.forEach(message -> {
+                message.markRead(readAt);
+                byId.put(message.id().value(), message);
+            });
+            return targets.size();
+        }
+
+        public int size() {
+            return byId.size();
+        }
+
+        public DirectMessage only() {
+            return byId.values().iterator().next();
+        }
+    }
+
+    // ------------------------------------------------------------------ 实时 / 治理 / 隐私 fake
+
+    public static final class FakeRealtime implements RealtimeDeliveryPort {
+
+        public record Push(Receipt receipt, Outcome outcome) {
+        }
+
+        public final List<Push> pushes = new CopyOnWriteArrayList<>();
+        public final List<Receipt> replacements = new CopyOnWriteArrayList<>();
+        private final Map<String, RealtimeRouteToken> routes = new ConcurrentHashMap<>();
+
+        @Override
+        public Result deliver(Receipt receipt) {
+            RealtimeRouteToken token = routes.get(receipt.recipientId().value());
+            Outcome outcome = token == null ? Outcome.OFFLINE_QUEUED
+                    : token.instanceId().equals(OWNER_INSTANCE) ? Outcome.DELIVERED_LOCAL : Outcome.ROUTED_REMOTE;
+            pushes.add(new Push(receipt, outcome));
+            return new Result(outcome, token == null ? null : token.instanceId(), null);
+        }
+
+        @Override
+        public void registerRoute(RealtimeRouteToken token) {
+            routes.put(token.recipientId().value(), token);
+        }
+
+        @Override
+        public Optional<RealtimeRouteToken> routeOf(PublicId recipientId) {
+            return Optional.ofNullable(routes.get(recipientId.value()));
+        }
+
+        @Override
+        public boolean replaceDelivered(Receipt receipt) {
+            replacements.add(receipt);
+            return true;
+        }
+
+        public List<String> deliveredTexts() {
+            return pushes.stream().map(push -> push.receipt().payloadText()).toList();
+        }
+
+        public void routeTo(PublicId recipientId, PublicId instance, long generation) {
+            Instant now = Instant.parse("2026-09-18T10:00:00Z");
+            registerRoute(new RealtimeRouteToken(recipientId, instance, generation, now, now.plusSeconds(3600)));
+        }
+    }
+
+    public static final class FakeModeration implements ContentModerationPort {
+
+        public record Request(PublicId contentId, PublicId reportId, PublicId actorId, String reason) {
+        }
+
+        public final List<Request> collapsed = new CopyOnWriteArrayList<>();
+        public final List<Request> expanded = new CopyOnWriteArrayList<>();
+        public final List<Request> hidden = new CopyOnWriteArrayList<>();
+
+        @Override
+        public boolean requestCollapse(PublicId contentId, PublicId reportId, PublicId actorId, String reason) {
+            return collapsed.add(new Request(contentId, reportId, actorId, reason));
+        }
+
+        @Override
+        public boolean requestHide(PublicId contentId, PublicId reportId, PublicId actorId, String reason) {
+            return hidden.add(new Request(contentId, reportId, actorId, reason));
+        }
+
+        @Override
+        public boolean requestExpand(PublicId contentId, PublicId reportId, PublicId actorId, String reason) {
+            return expanded.add(new Request(contentId, reportId, actorId, reason));
+        }
+    }
+
+    public static final class FakePrivacy implements UserProfilePrivacyPort {
+
+        private final Map<String, ProfileAccess> overrides = new ConcurrentHashMap<>();
+        public final List<String> visits = new CopyOnWriteArrayList<>();
+        /** 默认全部可见；测试按用户收窄。 */
+        public ProfileAccess defaultAccess = ProfileAccess.full();
+
+        public void restrict(PublicId targetId, ProfileAccess access) {
+            overrides.put(targetId.value(), access);
+        }
+
+        @Override
+        public ProfileAccess accessOf(ViewerAccess viewer, PublicId targetUserId) {
+            return overrides.getOrDefault(targetUserId.value(), defaultAccess);
+        }
+
+        @Override
+        public void recordVisit(ViewerAccess viewer, PublicId targetUserId) {
+            visits.add(viewer.actorId().value() + "->" + targetUserId.value());
+        }
+    }
+
+    public static final class RecordingEvents implements DomainEventPublisher {
+
+        public final List<DomainEventEnvelope<?>> published = new CopyOnWriteArrayList<>();
+
+        @Override
+        public void publish(DomainEventEnvelope<?> envelope) {
+            published.add(envelope);
+        }
+
+        public List<String> eventTypes() {
+            return published.stream().map(DomainEventEnvelope::eventType).toList();
+        }
+    }
+}

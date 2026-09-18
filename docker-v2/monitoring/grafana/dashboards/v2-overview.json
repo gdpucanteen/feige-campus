@@ -1,0 +1,137 @@
+{
+  "uid": "feige-v2-cutover",
+  "title": "V2 切换与账本健康总览",
+  "tags": ["feige-v2", "cutover"],
+  "timezone": "Asia/Shanghai",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Outbox 积压（条）",
+      "datasource": { "type": "prometheus", "uid": "feige-v2-prometheus" },
+      "gridPos": { "h": 6, "w": 6, "x": 0, "y": 0 },
+      "targets": [
+        { "expr": "max(feige_v2_outbox_pending_count)", "refId": "A" }
+      ],
+      "thresholds": {
+        "mode": "absolute",
+        "steps": [
+          { "color": "green", "value": null },
+          { "color": "yellow", "value": 100 },
+          { "color": "red", "value": 500 }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "最老未投递事件（秒，>300 破核心账务 RPO）",
+      "datasource": { "type": "prometheus", "uid": "feige-v2-prometheus" },
+      "gridPos": { "h": 6, "w": 6, "x": 6, "y": 0 },
+      "targets": [
+        { "expr": "max(feige_v2_outbox_oldest_pending_seconds)", "refId": "A" }
+      ],
+      "thresholds": {
+        "mode": "absolute",
+        "steps": [
+          { "color": "green", "value": null },
+          { "color": "red", "value": 300 }
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "账本不平计数（5m 增量，必须为 0）",
+      "datasource": { "type": "prometheus", "uid": "feige-v2-prometheus" },
+      "gridPos": { "h": 6, "w": 6, "x": 12, "y": 0 },
+      "targets": [
+        { "expr": "sum(increase(feige_v2_ledger_imbalance_total[5m]))", "refId": "A" }
+      ],
+      "thresholds": {
+        "mode": "absolute",
+        "steps": [
+          { "color": "green", "value": null },
+          { "color": "red", "value": 1 }
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "写入口闸门（0=开写 1=停写）",
+      "datasource": { "type": "prometheus", "uid": "feige-v2-prometheus" },
+      "gridPos": { "h": 6, "w": 6, "x": 18, "y": 0 },
+      "targets": [
+        { "expr": "max(feige_v2_write_frozen)", "refId": "A" }
+      ],
+      "thresholds": {
+        "mode": "absolute",
+        "steps": [
+          { "color": "green", "value": null },
+          { "color": "orange", "value": 1 }
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "越权与可见性拒绝速率",
+      "datasource": { "type": "prometheus", "uid": "feige-v2-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
+      "targets": [
+        { "expr": "sum(rate(feige_v2_tenant_mismatch_total[5m]))", "legendFormat": "TENANT_MISMATCH/s", "refId": "A" },
+        { "expr": "sum(rate(feige_v2_content_visibility_denied_total[5m]))", "legendFormat": "CONTENT_VISIBILITY_DENIED/s", "refId": "B" },
+        { "expr": "sum(rate(feige_v2_cursor_decode_failure_total[5m]))", "legendFormat": "cursor decode/s", "refId": "C" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "支付回调：接收 / 验签失败",
+      "datasource": { "type": "prometheus", "uid": "feige-v2-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 6 },
+      "targets": [
+        { "expr": "sum(rate(feige_v2_payment_callback_received_total[5m]))", "legendFormat": "received/s", "refId": "A" },
+        { "expr": "sum(rate(feige_v2_payment_callback_signature_failure_total[5m]))", "legendFormat": "signature failure/s", "refId": "B" }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "V2 队列 ready/unacked（quorum）",
+      "datasource": { "type": "prometheus", "uid": "feige-v2-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 14 },
+      "targets": [
+        { "expr": "rabbitmq_queue_messages_ready{queue=~\"feige\\\\.v2\\\\..*\"}", "legendFormat": "ready {{queue}}", "refId": "A" },
+        { "expr": "rabbitmq_queue_messages_unacked{queue=~\"feige\\\\.v2\\\\..*\"}", "legendFormat": "unacked {{queue}}", "refId": "B" }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "WebSocket：在线会话与投递 p99",
+      "datasource": { "type": "prometheus", "uid": "feige-v2-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 14 },
+      "targets": [
+        { "expr": "sum(feige_v2_ws_online_sessions)", "legendFormat": "online sessions", "refId": "A" },
+        { "expr": "max(feige_v2_ws_delivery_p99_seconds)", "legendFormat": "delivery p99 (s)", "refId": "B" }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "备份与恢复演练时效（秒）",
+      "datasource": { "type": "prometheus", "uid": "feige-v2-prometheus" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 22 },
+      "targets": [
+        { "expr": "time() - max(v2_backup_last_success_timestamp_seconds)", "legendFormat": "距上次成功备份", "refId": "A" },
+        { "expr": "time() - max(v2_restore_drill_last_success_timestamp_seconds)", "legendFormat": "距上次恢复演练", "refId": "B" }
+      ]
+    }
+  ]
+}

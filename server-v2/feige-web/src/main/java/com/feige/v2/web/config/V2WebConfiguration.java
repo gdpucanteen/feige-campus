@@ -1,0 +1,67 @@
+package com.feige.v2.web.config;
+
+import java.util.List;
+
+import com.feige.v2.identity.application.TenantApplicationService;
+import com.feige.v2.web.error.TraceIdFilter;
+import com.feige.v2.web.security.V2AuthenticationFilter;
+import com.feige.v2.web.security.V2GatewayGateFilter;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+
+/**
+ * V2 交付层的过滤器编排。
+ *
+ * <p>顺序是硬性的：traceId 最先（否则后面的拒绝响应带不走可查标识）→ 发布闸门 → 认证。
+ * 把版本/停写放在认证之前，是为了让旧客户端在验签开销之外不承担认证成本，
+ * 也让"停写窗口"对未登录流量同样生效。
+ *
+ * <p>Spring Security 在这里只保留"无会话、无 CSRF 表单、全部 permitAll"的骨架，
+ * 授权判定全部下沉到 application service（它们才拿得到租户与角色事实）。
+ */
+@Configuration(proxyBeanMethods = false)
+@EnableWebSecurity
+@EnableConfigurationProperties(V2GatewayProperties.class)
+public class V2WebConfiguration {
+
+    @Bean
+    FilterRegistrationBean<TraceIdFilter> traceIdFilter() {
+        FilterRegistrationBean<TraceIdFilter> registration = new FilterRegistrationBean<>(new TraceIdFilter());
+        registration.setOrder(Ordered.HIGHEST_PRECEDENCE);
+        registration.setUrlPatterns(List.of("/api/v2/*"));
+        return registration;
+    }
+
+    @Bean
+    SecurityFilterChain v2FilterChain(HttpSecurity http,
+                                      V2GatewayProperties gateway,
+                                      TenantApplicationService tenants,
+                                      ObjectMapper mapper) throws Exception {
+        V2GatewayGateFilter gate = new V2GatewayGateFilter(mapper, gateway.minimumClientVersion(),
+                gateway.writeFrozen(), gateway.gateExemptPaths());
+        V2AuthenticationFilter authentication = new V2AuthenticationFilter(tenants, mapper, gateway.publicPaths());
+        return http
+                .csrf(csrf -> csrf.disable())
+                .cors(cors -> cors.disable())
+                .httpBasic(basic -> basic.disable())
+                .formLogin(form -> form.disable())
+                .anonymous(anonymous -> anonymous.disable())
+                .logout(logout -> logout.disable())
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(registry -> registry
+                        // 细粒度授权在 application service 内完成：那里才有租户与认证状态。
+                        .anyRequest().permitAll())
+                .addFilterBefore(gate, UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(authentication, UsernamePasswordAuthenticationFilter.class)
+                .build();
+    }
+}

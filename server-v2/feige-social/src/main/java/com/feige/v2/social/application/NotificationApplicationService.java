@@ -1,0 +1,261 @@
+package com.feige.v2.social.application;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.contracts.access.ViewerAccess;
+import com.feige.v2.contracts.event.DomainEventEnvelope;
+import com.feige.v2.contracts.event.EventKind;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.social.config.SocialOperationSettings;
+import com.feige.v2.social.domain.ContentSummary;
+import com.feige.v2.social.domain.Notification;
+import com.feige.v2.social.port.ContentAccessQueryPort;
+import com.feige.v2.social.port.ContentSummaryQueryPort;
+import com.feige.v2.social.port.DomainEventPublisher;
+import com.feige.v2.social.port.IdempotentNotificationRepository;
+import com.feige.v2.social.port.RealtimeDeliveryPort;
+
+/**
+ * 通知用例。
+ *
+ * <p>两条硬规则：
+ * <ol>
+ *   <li><b>幂等</b>：业务级唯一键 = 收件人 + 操作者 + 动作 + 目标，事件级唯一键 = 稳定 eventId。
+ *       同一事件重放只落一条事实；两个不同的人做同一动作绝不能合并成一条。</li>
+ *   <li><b>正文脱敏</b>：通知存储里<b>不存正文</b>，展示/推送时按收件人的权限重新解析内容访问判定。
+ *       判定被拒时只出现占位文案，操作者身份也一并不披露。</li>
+ * </ol>
+ */
+public final class NotificationApplicationService {
+
+    private final IdempotentNotificationRepository notifications;
+    private final ContentAccessQueryPort contentAccess;
+    private final ContentSummaryQueryPort contentSummaries;
+    private final RealtimeDeliveryPort realtime;
+    private final DomainEventPublisher events;
+    private final SocialOperationSettings settings;
+    private final TimeProvider time;
+
+    public NotificationApplicationService(IdempotentNotificationRepository notifications,
+                                          ContentAccessQueryPort contentAccess,
+                                          ContentSummaryQueryPort contentSummaries,
+                                          RealtimeDeliveryPort realtime, DomainEventPublisher events,
+                                          SocialOperationSettings settings, TimeProvider time) {
+        this.notifications = Objects.requireNonNull(notifications, "notifications");
+        this.contentAccess = Objects.requireNonNull(contentAccess, "contentAccess");
+        this.contentSummaries = Objects.requireNonNull(contentSummaries, "contentSummaries");
+        this.realtime = Objects.requireNonNull(realtime, "realtime");
+        this.events = Objects.requireNonNull(events, "events");
+        this.settings = Objects.requireNonNull(settings, "settings");
+        this.time = Objects.requireNonNull(time, "time");
+    }
+
+    /**
+     * @param eventId 稳定事件 ID（UUIDv7 字符串）：由触发方生成一次，重投时保持不变
+     */
+    public record Issuance(PublicId recipientId, PublicId actorId, Notification.NotificationAction action,
+                           Notification.NotificationTargetType targetType, PublicId targetId, PublicId contentId,
+                           long tenantId, String eventId, PublicId exposedActorId) {
+
+        public Issuance {
+            Objects.requireNonNull(recipientId, "recipientId");
+            Objects.requireNonNull(action, "action");
+            Objects.requireNonNull(targetType, "targetType");
+            Objects.requireNonNull(targetId, "targetId");
+            Objects.requireNonNull(eventId, "eventId");
+            if (action != Notification.NotificationAction.SYSTEM && actorId == null) {
+                throw ErrorCode.VALIDATION_FAILED.of("社交动作通知必须有操作者");
+            }
+        }
+    }
+
+    /** @param outcome CREATED / REPLAY / SELF_SKIPPED */
+    public record Receipt(Outcome outcome, Notification notification, String reason) {
+
+        public enum Outcome {
+            CREATED, REPLAY, SELF_SKIPPED
+        }
+
+        public boolean created() {
+            return outcome == Outcome.CREATED;
+        }
+    }
+
+    /** 收件人视角的通知呈现结果。 */
+    public record NotificationView(PublicId notificationId, Notification.NotificationAction action,
+                                   boolean allowed, ErrorCode denial, String body, PublicId exposedActorId,
+                                   PublicId contentId, boolean read, java.time.Instant createdAt,
+                                   java.time.Instant readAt) {
+
+        public NotificationView {
+            if (!allowed && !AccessDecision.MASKED_EXCERPT.equals(body)) {
+                throw new V2Exception(ErrorCode.CONTENT_VISIBILITY_DENIED, "被拒通知携带了非占位正文，已阻断输出");
+            }
+        }
+
+        public boolean unread() {
+            return !read;
+        }
+    }
+
+    // ------------------------------------------------------------------ 写入
+
+    public Receipt issue(Issuance issuance) {
+        if (issuance.recipientId().equals(issuance.actorId())) {
+            // 自己的动作不通知自己：既省一次扇出，也避免"自己点赞自己也收到"的口径混乱。
+            return new Receipt(Receipt.Outcome.SELF_SKIPPED, null, "收件人即操作者");
+        }
+        Notification candidate = Notification.of(PublicId.random(), issuance.eventId(), issuance.recipientId(),
+                issuance.actorId(), issuance.action(), issuance.targetType(), issuance.targetId(),
+                issuance.contentId(), issuance.tenantId(), issuance.exposedActorId(), time.now());
+        return notifications.insertIfNew(candidate)
+                .map(inserted -> {
+                    publishIssued(inserted);
+                    return new Receipt(Receipt.Outcome.CREATED, inserted, null);
+                })
+                .orElseGet(() -> new Receipt(Receipt.Outcome.REPLAY,
+                        notifications.findByEventId(issuance.eventId())
+                                .orElseGet(() -> notifications.findByScope(candidate.scopedIdempotencyKey())
+                                        .orElseThrow()),
+                        "幂等重放"));
+    }
+
+    /** 批量扇出：每条收件人各自落事实，幂等键互不影响。 */
+    public List<Receipt> issueAll(List<Issuance> issuances) {
+        List<Receipt> receipts = new ArrayList<>(issuances.size());
+        issuances.forEach(issuance -> receipts.add(issue(issuance)));
+        return List.copyOf(receipts);
+    }
+
+    // ------------------------------------------------------------------ 读取（出口）
+
+    public CursorPage<NotificationView> pageOf(ViewerAccess viewer, long tenantId, boolean unreadOnly, String cursor,
+                                               int limit) {
+        CursorPage<Notification> page = notifications.pageOf(viewer.actorId(), tenantId, unreadOnly, cursor,
+                settings.clamp(limit, 100));
+        List<NotificationView> views = new ArrayList<>(page.items().size());
+        for (Notification notification : page.items()) {
+            views.add(render(viewer, notification));
+        }
+        return new CursorPage<>(List.copyOf(views), page.nextCursor(), page.hasMore());
+    }
+
+    public NotificationView viewFor(ViewerAccess viewer, PublicId notificationId) {
+        return render(viewer, load(notificationId));
+    }
+
+    /**
+     * 通知正文渲染：涉及内容的通知必须先按<b>收件人</b>过一次内容访问判定。
+     *
+     * <p>判定被拒时返回占位文案，同时清空操作者标识——通知标题里带"某某评论了 TA"
+     * 已经足够泄露"谁写了什么"。
+     */
+    public NotificationView render(ViewerAccess viewer, Notification notification) {
+        if (!notification.recipientId().equals(viewer.actorId()) && !viewer.administrative()) {
+            throw new V2Exception(ErrorCode.ACCESS_DENIED, "只能查看自己的通知");
+        }
+        if (!notification.bodyBearing()) {
+            return new NotificationView(notification.notificationId(), notification.action(), true, null,
+                    templateOf(notification, null), notification.exposedActorId(), null, notification.read(),
+                    notification.createdAt(), notification.readAt());
+        }
+        AccessDecision decision = contentAccess.decideReadSafely(viewer, notification.contentId());
+        if (!decision.allowed()) {
+            return new NotificationView(notification.notificationId(), notification.action(), false,
+                    decision.errorCodeOrDefault(), AccessDecision.MASKED_EXCERPT, null, notification.contentId(),
+                    notification.read(), notification.createdAt(), notification.readAt());
+        }
+        ContentSummary summary = contentSummaries.summaryFor(viewer, notification.contentId());
+        if (summary.gated() || summary.deleted()) {
+            // 摘要端口自己也判定了一次无权：两条链路的结论必须一致，否则说明有一侧漏判。
+            return new NotificationView(notification.notificationId(), notification.action(), false,
+                    ErrorCode.CONTENT_VISIBILITY_DENIED, AccessDecision.MASKED_EXCERPT, null,
+                    notification.contentId(), notification.read(), notification.createdAt(),
+                    notification.readAt());
+        }
+        return new NotificationView(notification.notificationId(), notification.action(), true, null,
+                templateOf(notification, summary.text()), notification.exposedActorId(), notification.contentId(),
+                notification.read(), notification.createdAt(), notification.readAt());
+    }
+
+    // ------------------------------------------------------------------ 实时推送（WS 出口）
+
+    /**
+     * 推送给收件人：正文在离开本方法前重新过一次判定。
+     *
+     * <p>"连接建立时有权限"不等于"这条消息现在有权限"：策略变更、内容删除、作者掉认证
+     * 都发生在连接之后，因此每次投递都必须现问现答。
+     */
+    public RealtimeDeliveryPort.Outcome pushToRecipient(ViewerAccess recipientViewer, PublicId notificationId) {
+        Notification notification = load(notificationId);
+        NotificationView view = render(recipientViewer, notification);
+        RealtimeDeliveryPort.Receipt receipt = new RealtimeDeliveryPort.Receipt(recipientViewer.actorId(),
+                notification.contentId(), notification.notificationId(), view.body(), notification.eventId());
+        // 投递结果不再另发一条事件：OUTCOME 属于基础设施观测面，落成事件会让"通知已发"出现两个真源。
+        return realtime.deliver(receipt).outcome();
+    }
+
+    public long unreadCount(ViewerAccess viewer, long tenantId) {
+        if (viewer.anonymous()) {
+            throw new V2Exception(ErrorCode.TENANT_CONTEXT_MISSING, "未登录不能查询未读数");
+        }
+        return notifications.unreadCount(viewer.actorId(), tenantId);
+    }
+
+    public void markRead(SocialCommandContext ctx, PublicId notificationId) {
+        Notification notification = load(notificationId);
+        if (!notification.recipientId().equals(ctx.actorId())) {
+            throw new V2Exception(ErrorCode.ACCESS_DENIED, "只能标记自己的通知");
+        }
+        notifications.markRead(notificationId, notification.markRead(time.now()));
+    }
+
+    public int markAllRead(SocialCommandContext ctx, long tenantId) {
+        return notifications.markAllRead(ctx.actorId(), tenantId, time.now());
+    }
+
+    // ------------------------------------------------------------------ 内部
+
+    private Notification load(PublicId notificationId) {
+        return notifications.findById(notificationId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("通知不存在"));
+    }
+
+    /** 模板只使用动作词与公开别名，正文由调用侧按权限拼接后传入（可为 null）。 */
+    private String templateOf(Notification notification, String summaryText) {
+        String actor = notification.exposedActorId() == null ? "系统" : "同学 "
+                + notification.exposedActorId().value().substring(0, 8);
+        String head = switch (notification.action()) {
+            case COMMENT -> actor + " 评论了你发布的内容";
+            case REPLY -> actor + " 回复了你的评论";
+            case LIKE -> actor + " 赞了你的内容";
+            case COLLECT -> actor + " 收藏了你的内容";
+            case REPOST -> actor + " 转发了你的内容";
+            case FOLLOW -> actor + " 关注了你";
+            case REPORT -> "收到新的举报";
+            case MENTION -> actor + " 提到了你";
+            case DIRECT_MESSAGE -> actor + " 给你发来一条私信";
+            case SYSTEM -> "系统通知";
+        };
+        return summaryText == null ? head : head + "：" + summaryText;
+    }
+
+    private void publishIssued(Notification notification) {
+        events.publish(DomainEventEnvelope.of(EventKind.NOTIFICATION_ISSUED, notification.eventId(),
+                notification.notificationId().value(), notification.tenantId(), notification.createdAt(), null,
+                new IssuedPayload(notification.recipientId().value(), notification.action().name(),
+                        notification.targetId().value(), notification.contentId() == null ? null
+                        : notification.contentId().value(), notification.scopedIdempotencyKey())));
+    }
+
+    public record IssuedPayload(String recipientId, String action, String targetId, String contentId,
+                                String scopedIdempotencyKey) {
+    }
+}

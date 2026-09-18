@@ -1,0 +1,221 @@
+package com.feige.v2.platform.operation;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+
+import com.feige.v2.contracts.event.DomainEventEnvelope;
+import com.feige.v2.contracts.event.EventKind;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.platform.port.DomainEventPublisher;
+import com.feige.v2.platform.port.PageTemplateRepository;
+
+/**
+ * 页面发布器：revision 不可变 + release 走 Outbox + 回滚指向旧 revision。
+ *
+ * <p>三条规则（附录B Task 11 "运营配置、公告、广告、动态页面和模板发布全部使用版本和发布 Outbox"）：
+ * <ol>
+ *   <li><b>revision 不可变</b>：只能 {@link #submitRevision} 追加，任何"就地改已发布 schema"的入口都不存在；
+ *       回读时用 {@code schema_checksum} 比对，被篡改立即暴露。</li>
+ *   <li><b>发布走 Outbox</b>：先落 {@code PENDING} release 行，再通过
+ *       {@link DomainEventPublisher} 投递 {@code page.releaseRequested}，
+ *       由渲染 worker 完成后把 release 置 {@code PUBLISHED}。发布动作与事件同事务，
+ *       不会出现"改了指针但没人渲染"。</li>
+ *   <li><b>回滚 = 新增一条指向旧 revision 的 release</b>，把被取代的 release 标为
+ *       {@code ROLLED_BACK}，历史行不覆写。</li>
+ * </ol>
+ */
+public final class PagePublisher {
+
+    private final PageTemplateRepository pages;
+    private final DomainEventPublisher events;
+    private final TimeProvider time;
+
+    public PagePublisher(PageTemplateRepository pages, DomainEventPublisher events, TimeProvider time) {
+        this.pages = Objects.requireNonNull(pages, "pages");
+        this.events = Objects.requireNonNull(events, "events");
+        this.time = Objects.requireNonNull(time, "time");
+    }
+
+    /** 追加一个不可变修订并把模板头前移（CAS）。 */
+    public PageModel.Revision submitRevision(ActiveTenant tenant, PublicId templateId, String schema,
+                                             long expectedTemplateVersion) {
+        Objects.requireNonNull(tenant, "tenant");
+        require(schema != null && !schema.isBlank(), ErrorCode.VALIDATION_FAILED, "页面 schema 不能为空");
+        require(schema.length() <= 512 * 1024, ErrorCode.VALIDATION_FAILED, "页面 schema 超过 512KB");
+        PageModel.Template template = loadTemplate(tenant, templateId);
+        require(template.version() == expectedTemplateVersion, ErrorCode.OPTIMISTIC_LOCK_CONFLICT,
+                "模板已被并发修改，请重读（当前版本 " + template.version() + "）");
+        int next = template.headRevision() + 1;
+        PageModel.Revision revision = new PageModel.Revision(PublicId.random(), template.tenantId(), templateId,
+                next, schema, checksum(schema), tenant.actorId(), time.now());
+        if (!pages.appendRevision(revision)) {
+            throw ErrorCode.CONFLICT.of("修订 " + next + " 已存在，不可覆写");
+        }
+        if (!pages.updateTemplate(template.withHeadRevision(next, time.now()), template.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("模板头推进失败，请重试");
+        }
+        return revision;
+    }
+
+    /**
+     * 发布指定修订：先落 PENDING release，再投递 outbox 事件。
+     *
+     * @return PENDING 状态的 release（终态由渲染 worker 回填）
+     */
+    public PageModel.Release publish(ActiveTenant tenant, PublicId templateId, int revision,
+                                     long expectedTemplateVersion) {
+        Objects.requireNonNull(tenant, "tenant");
+        PageModel.Template template = loadTemplate(tenant, templateId);
+        require(template.version() == expectedTemplateVersion, ErrorCode.OPTIMISTIC_LOCK_CONFLICT,
+                "模板已被并发修改，请重读");
+        PageModel.Revision target = pages.revision(templateId, revision)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("模板 " + templateId + " 不存在修订 " + revision));
+        require(revision <= template.headRevision(), ErrorCode.CONTENT_STATE_TRANSITION_DENIED,
+                "只能发布已提交的修订");
+        PageModel.Release release = PageModel.Release.pending(PublicId.random(), template.tenantId(), templateId,
+                revision, tenant.actorId());
+        if (!pages.appendRelease(release)) {
+            throw ErrorCode.CONFLICT.of("发布记录写入失败，请重试");
+        }
+        events.publish(DomainEventEnvelope.of(EventKind.PAGE_RELEASE_REQUESTED, PublicId.random().value(),
+                templateId.value(), template.tenantId(), time.now(), null,
+                new PageReleaseRequested(release.id().value(), templateId.value(), revision,
+                        target.schemaChecksum(), false)));
+        return release;
+    }
+
+    /**
+     * 回滚到旧 revision：新增一条 release（带 {@code rollback_of}），不覆写任何历史。
+     *
+     * @param toRevision 必须是已存在且校验和一致的修订
+     */
+    public PageModel.Release rollback(ActiveTenant tenant, PublicId templateId, int toRevision,
+                                      long expectedTemplateVersion) {
+        Objects.requireNonNull(tenant, "tenant");
+        PageModel.Template template = loadTemplate(tenant, templateId);
+        require(template.version() == expectedTemplateVersion, ErrorCode.OPTIMISTIC_LOCK_CONFLICT,
+                "模板已被并发修改，请重读");
+        if (template.publishedRevision() == null) {
+            throw ErrorCode.CONFLICT.of("模板尚无线上版本，无需回滚");
+        }
+        PageModel.Revision historical = pages.revision(templateId, toRevision)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("要回滚到的修订 " + toRevision + " 不存在"));
+        if (!checksum(historical.schema()).equalsIgnoreCase(historical.schemaChecksum())) {
+            throw ErrorCode.CONFLICT.of("历史修订校验和不一致，疑似被改写，拒绝回滚到该版本");
+        }
+        if (Objects.equals(template.publishedRevision(), toRevision)) {
+            throw ErrorCode.CONTENT_STATE_TRANSITION_DENIED.of("线上版本已是修订 " + toRevision + "，无需回滚");
+        }
+        PageModel.Release current = pages.publishedRelease(templateId).orElse(null);
+        if (current == null) {
+            throw ErrorCode.CONFLICT.of("模板尚无线上 release，无法回滚");
+        }
+        PageModel.Release rollback = PageModel.Release.rollbackRelease(PublicId.random(), template.tenantId(),
+                templateId, toRevision, tenant.actorId(), current.id());
+        if (!pages.updateRelease(current.rolledBack(), PageModel.Release.PUBLISHED)) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("被回退的 release 正被并发修改，请重读");
+        }
+        if (!pages.appendRelease(rollback)) {
+            throw ErrorCode.CONFLICT.of("回滚记录写入失败");
+        }
+        // 回滚同样走 outbox：让渲染 worker 重建静态产物，禁止直接改线上文件
+        events.publish(DomainEventEnvelope.of(EventKind.PAGE_RELEASE_REQUESTED, PublicId.random().value(),
+                templateId.value(), template.tenantId(), time.now(), null,
+                new PageReleaseRequested(rollback.id().value(), templateId.value(), toRevision,
+                        historical.schemaChecksum(), true)));
+        return rollback;
+    }
+
+    /** 渲染 worker 回调：成功则移动指针，失败则记录原因（release 行状态单向迁移）。 */
+    public PageModel.Release markResult(PublicId releaseId, boolean success, String failureReason) {
+        PageModel.Release release = pages.release(releaseId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("发布记录不存在: " + releaseId));
+        if (!PageModel.Release.PENDING.equals(release.state())
+                && !PageModel.Release.RENDERING.equals(release.state())) {
+            throw ErrorCode.CONTENT_STATE_TRANSITION_DENIED.of("release 已处于终态 " + release.state());
+        }
+        PageModel.Release next = success ? release.published(time.now()) : release.failed(failureReason);
+        if (!pages.updateRelease(next, release.state())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("release " + releaseId + " 并发变更");
+        }
+        if (success) {
+            PageModel.Template template = pages.template(release.templateId())
+                    .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("模板丢失: " + release.templateId()));
+            PageModel.Release previous = pages.publishedRelease(release.templateId())
+                    .filter(other -> !other.id().equals(release.id()))
+                    .orElse(null);
+            // 被取代的 release 只改状态列，revision 指针永不改写
+            if (previous != null) {
+                pages.updateRelease(previous.rolledBack(), PageModel.Release.PUBLISHED);
+            }
+            if (!pages.repointPublished(next, previous == null ? null : previous.id(), template.version())) {
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("模板指针移动失败，请重读");
+            }
+        }
+        return next;
+    }
+
+    /** 校验历史 revision 未被改写（供一致性巡检与回滚前检查）。 */
+    public boolean revisionIntact(PublicId templateId, int revision) {
+        return pages.revision(templateId, revision)
+                .map(item -> checksum(item.schema()).equalsIgnoreCase(item.schemaChecksum()))
+                .orElse(false);
+    }
+
+    public List<PageModel.Release> history(PublicId templateId, int limit) {
+        return pages.releaseHistory(templateId, limit);
+    }
+
+    private PageModel.Template loadTemplate(ActiveTenant tenant, PublicId templateId) {
+        PageModel.Template template = pages.template(templateId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("页面模板不存在: " + templateId));
+        tenant.requireSameTenant(template.tenantId());
+        return template;
+    }
+
+    static String checksum(String schema) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(schema.getBytes(StandardCharsets.UTF_8));
+            StringBuilder builder = new StringBuilder(hash.length * 2);
+            for (byte value : hash) {
+                builder.append(String.format(Locale.ROOT, "%02x", value));
+            }
+            return builder.toString();
+        } catch (NoSuchAlgorithmException ex) {
+            throw ErrorCode.INTERNAL_ERROR.of("SHA-256 不可用", ex);
+        }
+    }
+
+    private static void require(boolean condition, ErrorCode code, String detail) {
+        if (!condition) {
+            throw code.of(detail);
+        }
+    }
+
+    /** {@code page.releaseRequested} 负载。 */
+    public record PageReleaseRequested(String releaseId, String templateId, int revision, String schemaChecksum,
+                                       boolean rollback) {
+
+        public PageReleaseRequested {
+            Objects.requireNonNull(releaseId, "releaseId");
+            Objects.requireNonNull(schemaChecksum, "schemaChecksum");
+            if (revision < 1) {
+                throw new IllegalArgumentException("revision 从 1 开始");
+            }
+        }
+    }
+
+    /** 时间戳来源（便于测试断言发布事件时间）。 */
+    public Instant now() {
+        return time.now();
+    }
+}

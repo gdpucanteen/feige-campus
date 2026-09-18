@@ -1,0 +1,215 @@
+# V2 告警规则 —— 阈值来源与处置动作见 docs/architecture-v2/OBSERVABILITY.md 第 4 节
+# 与 docs/architecture-v2/RPO-RTO.md 的 RPO/RTO 目标逐条对应。
+#
+# 命名约定：feige_v2_* 前缀的指标由 V2 应用侧 Micrometer 暴露（Task 13 Java 部分实现），
+# 名称即契约，改动必须同步 OBSERVABILITY.md 与本文件；infra_* 指标当前即可采集。
+groups:
+  - name: feige-v2-money
+    rules:
+      - alert: V2LedgerImbalance
+        # 借贷不平计数：任何非零都属 P0，不允许自动抹平
+        expr: increase(feige_v2_ledger_imbalance_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          runbook: docs/architecture-v2/OBSERVABILITY.md#41-资金类
+        annotations:
+          summary: "账本出现不平分录（5 分钟内 {{ $value }} 次）"
+          description: "立即关闭 V2 写入口，导出 ledger/outbox 证据；禁止直接改余额。"
+
+      - alert: V2OutboxBacklogHigh
+        # outbox 积压：PENDING/PUBLISHING 且已过 next_retry_at
+        expr: feige_v2_outbox_pending_count > 500
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "outbox 积压 {{ $value }} 条超过 5 分钟"
+          description: "资金履约链路停摆，按 RPO 5 分钟目标评估是否冻结写入。"
+
+      - alert: V2OutboxOldestAgeExceedsRPO
+        expr: feige_v2_outbox_oldest_pending_seconds > 300
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "最老 outbox 事件已 {{ $value }} 秒未投递（> 核心账务 RPO 5 分钟）"
+
+      - alert: V2DeadLetterOpen
+        expr: increase(feige_v2_dead_letter_total[10m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          money: "yes"
+        annotations:
+          summary: "出现新死信（10 分钟内 {{ $value }} 条）"
+          description: "资金/交易类死信重放必须人工授权（event_replay_request.money_event）。"
+
+      - alert: V2InboxPayloadConflict
+        # 同一 eventId 被不同 payload 消费 = 重放被篡改或幂等键误用，属事实完整性 P0
+        expr: increase(feige_v2_inbox_payload_conflict_total[10m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "inbox_event 出现同 eventId 不同 payload_hash（{{ $value }} 次）"
+          description: "立即关闭 V2 写入口并取证；禁止人工补写消费结果。"
+
+      - alert: V2PaymentCallbackSignatureFailure
+        # 验签失败率：>1% 说明渠道密钥轮换或证书不一致
+        expr: |
+          rate(feige_v2_payment_callback_signature_failure_total[5m])
+            / clamp_min(rate(feige_v2_payment_callback_received_total[5m]), 1) > 0.01
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "支付回调验签失败率超过 1%"
+
+  - name: feige-v2-tenant-and-access
+    rules:
+      - alert: V2TenantMismatchRate
+        expr: |
+          rate(feige_v2_tenant_mismatch_total[5m])
+            / clamp_min(rate(feige_v2_http_requests_total[5m]), 1) > 0.02
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "TENANT_MISMATCH 命中率超过 2%（跨校越权或租户上下文丢失）"
+
+      - alert: V2ContentVisibilityDeniedRate
+        expr: |
+          rate(feige_v2_content_visibility_denied_total[5m])
+            / clamp_min(rate(feige_v2_content_reads_total[5m]), 1) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "CONTENT_VISIBILITY_DENIED 命中率超过 5%（策略变更或缓存未失效）"
+
+      - alert: V2CursorDecodeFailure
+        expr: rate(feige_v2_cursor_decode_failure_total[5m]) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "游标解码失败速率 {{ $value }}/s（分页契约漂移或跨租户游标）"
+
+  - name: feige-v2-realtime
+    rules:
+      - alert: V2WsDeliveryLatencyHigh
+        expr: feige_v2_ws_delivery_p99_seconds > 2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "私信投递 p99 超过 2 秒"
+
+      - alert: V2WsOnlineDrop
+        # 在线数 5 分钟环比跌幅 > 60%：可能是路由表或跨实例广播故障
+        expr: |
+          feige_v2_ws_online_sessions <
+            0.4 * (feige_v2_ws_online_sessions offset 10m)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "WebSocket 在线会话数骤降"
+
+  - name: feige-v2-mq-infra
+    rules:
+      - alert: V2QuorumQueueUnacked
+        expr: rabbitmq_queue_messages_unacked{queue=~"feige\\.v2\\..*"} > 1000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.queue }} 未确认消息 {{ $value }} 条"
+
+      - alert: V2DlqNotEmpty
+        expr: rabbitmq_queue_messages_ready{queue=~"feige\\.v2\\..*\\.dlq"} > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.queue }} 有 {{ $value }} 条滞留死信"
+
+      - alert: V2QuorumPartitionOrDown
+        expr: rabbitmq_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "RabbitMQ 不可采集（quorum 队列可能已失去多数派）"
+
+  - name: feige-v2-availability
+    rules:
+      - alert: V2ReplicasNotReady
+        # k8s 侧规则，依赖 kube-state-metrics（生产集群需另行部署）；
+        # compose 形态下该序列不存在，规则不会误报，实际兜底见 V2BackendReadinessFailing。
+        expr: |
+          kube_deployment_status_replicas_available{deployment="feige-v2-backend"}
+            < kube_deployment_spec_replicas{deployment="feige-v2-backend"}
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: "V2 后端可用副本数低于期望值"
+
+      - alert: V2BackendReadinessFailing
+        expr: up{job="feige-v2-backend"} < 1
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "存在不可采集的 V2 后端副本"
+
+      - alert: V2ProcessJvmHeapHigh
+        expr: |
+          sum by (instance) (jvm_memory_used_bytes{area="heap"})
+            / sum by (instance) (jvm_memory_max_bytes{area="heap"}) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }} 堆使用率 >90% 持续 10 分钟"
+
+  - name: feige-v2-backup
+    rules:
+      - alert: V2BackupVolumeAlmostFull
+        expr: |
+          (node_filesystem_avail_bytes{mountpoint="/backup"} / node_filesystem_size_bytes{mountpoint="/backup"}) < 0.15
+        for: 15m
+        labels:
+          severity: critical
+        annotations:
+          summary: "备份挂载点剩余空间 <15%，全量备份即将失败（直接影响 RPO）"
+
+      # 事实源：backup 服务成功后推送到 Pushgateway（job=v2_backup），
+      # 指标 v2_backup_last_success_timestamp_seconds 为成功时刻的 Unix 秒。
+      # 序列缺失 = 备份容器停摆或从未成功，同样按 critical 处理。
+      - alert: V2BackupAgeMetricMissing
+        expr: absent(v2_backup_last_success_timestamp_seconds)
+        for: 30m
+        labels:
+          severity: critical
+        annotations:
+          summary: "未采集到备份时效指标，备份链路可能已停摆"
+
+      - alert: V2BackupStale
+        expr: time() - max(v2_backup_last_success_timestamp_seconds) > 900
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "最近一次成功备份已超过 15 分钟（核心账务 RPO 5 分钟需依赖 binlog PITR）"
+
+      - alert: V2RestoreDrillOverdue
+        # 事实源：scripts/v2/restore-drill.ps1 成功后推送 job=v2_restore_drill
+        expr: time() - max(v2_restore_drill_last_success_timestamp_seconds) > 3888000   # 45 天，覆盖「每月一次」节奏
+        for: 6h
+        labels:
+          severity: warning
+        annotations:
+          summary: "距上次恢复演练已超 45 天，RTO 目标失去证据支撑"

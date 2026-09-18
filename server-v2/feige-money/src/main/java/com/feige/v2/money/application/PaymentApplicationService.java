@@ -1,0 +1,486 @@
+package com.feige.v2.money.application;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+import com.feige.v2.contracts.event.EventKind;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.money.config.MoneyPolicy;
+import com.feige.v2.money.domain.ledger.AccountNature;
+import com.feige.v2.money.domain.ledger.LedgerAccount;
+import com.feige.v2.money.domain.ledger.LedgerAccountType;
+import com.feige.v2.money.domain.ledger.LedgerBalanceSlot;
+import com.feige.v2.money.domain.ledger.LedgerLeg;
+import com.feige.v2.money.domain.ledger.LedgerSourceType;
+import com.feige.v2.money.domain.payment.CallbackInbox;
+import com.feige.v2.money.domain.payment.PaymentChannel;
+import com.feige.v2.money.domain.payment.PaymentOrder;
+import com.feige.v2.money.domain.payment.PaymentState;
+import com.feige.v2.money.domain.reconciliation.CompensationCase;
+import com.feige.v2.money.domain.reconciliation.CompensationKind;
+import com.feige.v2.money.port.AuditTrailPort;
+import com.feige.v2.money.port.CallbackInboxRepository;
+import com.feige.v2.money.port.CompensationCaseRepository;
+import com.feige.v2.money.port.DomainEventPublisher;
+import com.feige.v2.money.port.DurableJobPort;
+import com.feige.v2.money.port.GatewayUnavailableException;
+import com.feige.v2.money.port.IdempotentCommandRepository;
+import com.feige.v2.money.port.PaymentGatewayPort;
+import com.feige.v2.money.port.PaymentOrderRepository;
+
+/**
+ * 支付用例编排：创建支付意图、由 durable worker 触发渠道调用、承接渠道回调事实。
+ *
+ * <p>三条硬规则：
+ * <ol>
+ *   <li><b>HTTP 不在事务提交回调里发生。</b>创建订单只写入订单 + 排队
+ *       {@link DurableJobPort.Kind#CHANNEL_CREATE_PAYMENT}；渠道调用由 worker 重放，
+ *       进程崩溃后同一订单最多再产生一次渠道下单。</li>
+ *   <li><b>回调先入 Inbox。</b>"渠道说过什么"落库之后才做验签/商户号/金额/状态判定，
+ *       已判定的收件直接返回首次结果。</li>
+ *   <li><b>资金事实幂等。</b>capture 分录的幂等键由订单号派生（{@code payment:<id>:capture}），
+ *       与订单状态 CAS 组合，使"重复回调 / 并发回调"只落一次账、只发一次事件。</li>
+ * </ol>
+ */
+public class PaymentApplicationService {
+
+    private static final String RESOURCE_PAYMENT_ORDER = "payment_order";
+    private static final String RESOURCE_PAYMENT_CALLBACK = "payment_callback";
+
+    private final PaymentOrderRepository orders;
+    private final CallbackInboxRepository inbox;
+    private final CompensationCaseRepository cases;
+    private final IdempotentCommandRepository idempotency;
+    private final LedgerApplicationService ledger;
+    private final PaymentGatewayPort gateway;
+    private final DomainEventPublisher events;
+    private final DurableJobPort jobs;
+    private final AuditTrailPort audit;
+    private final MoneyPolicy policy;
+    private final TimeProvider time;
+    private final MoneyIdGenerator ids;
+
+    public PaymentApplicationService(PaymentOrderRepository orders, CallbackInboxRepository inbox,
+                                     CompensationCaseRepository cases, IdempotentCommandRepository idempotency,
+                                     LedgerApplicationService ledger, PaymentGatewayPort gateway,
+                                     DomainEventPublisher events, DurableJobPort jobs, AuditTrailPort audit,
+                                     MoneyPolicy policy, TimeProvider time, MoneyIdGenerator ids) {
+        this.orders = Objects.requireNonNull(orders, "orders");
+        this.inbox = Objects.requireNonNull(inbox, "inbox");
+        this.cases = Objects.requireNonNull(cases, "cases");
+        this.idempotency = Objects.requireNonNull(idempotency, "idempotency");
+        this.ledger = Objects.requireNonNull(ledger, "ledger");
+        this.gateway = Objects.requireNonNull(gateway, "gateway");
+        this.events = Objects.requireNonNull(events, "events");
+        this.jobs = Objects.requireNonNull(jobs, "jobs");
+        this.audit = Objects.requireNonNull(audit, "audit");
+        this.policy = Objects.requireNonNull(policy, "policy");
+        this.time = Objects.requireNonNull(time, "time");
+        this.ids = Objects.requireNonNull(ids, "ids");
+    }
+
+    /** 创建支付订单命令：{@code payeeAccountId} 决定这笔钱最终落在钱包还是担保户。 */
+    public record CreatePaymentCommand(
+            long tenantId,
+            PublicId userId,
+            PublicId walletAccountId,
+            PublicId payeeAccountId,
+            String merchantId,
+            PaymentChannel channel,
+            Money amount,
+            IdempotencyKey idempotencyKey,
+            String traceId) {
+
+        public CreatePaymentCommand {
+            Objects.requireNonNull(userId, "userId");
+            Objects.requireNonNull(walletAccountId, "walletAccountId");
+            Objects.requireNonNull(payeeAccountId, "payeeAccountId");
+            Objects.requireNonNull(channel, "channel");
+            Objects.requireNonNull(amount, "amount");
+            Objects.requireNonNull(idempotencyKey, "idempotencyKey");
+        }
+
+        String requestDigest() {
+            return String.join("|", String.valueOf(tenantId), walletAccountId.value(), payeeAccountId.value(),
+                    String.valueOf(merchantId), channel.name(), amount.currency() + ':' + amount.minor());
+        }
+    }
+
+    public record CreatePaymentResult(PublicId paymentOrderId, PaymentState state, boolean replayed,
+                                      String queuedJobKind) {
+    }
+
+    /** 渠道调用结果：worker 据此决定 ACK、退避重试还是转补偿。 */
+    public record ChannelInvocationResult(PublicId paymentOrderId, PaymentState state, boolean skipped,
+                                          String channelTransactionId, boolean retryable, String failure) {
+
+        public boolean accepted() {
+            return state == PaymentState.AUTHORIZED || state == PaymentState.PAID;
+        }
+    }
+
+    /** 回调/查询处理结论。 */
+    public record CallbackResult(PublicId paymentOrderId, Status status, PaymentState state, PublicId receiptId,
+                                 PublicId compensationCaseId) {
+
+        public enum Status {
+            /** 本次回调首次确认收款，账本已落 capture 分录。 */
+            PAID,
+            /** 重复回调：返回首次结果，未产生任何新的资金事实。 */
+            DUPLICATE,
+            /** 渠道确认失败，订单已置 FAILED。 */
+            FAILED,
+            /** 渠道中间态或结果未知，等待终态回调/主动查询。 */
+            IGNORED,
+            /** 已超时关单，订单进入 CLOSED。 */
+            CLOSED,
+            /** 事实有效但本地无法承接（关单后到达），已转补偿工单。 */
+            COMPENSATED,
+            /** 校验未通过（验签/商户号/金额/订单），未产生任何资金事实。 */
+            REJECTED
+        }
+    }
+
+    public CreatePaymentResult createPayment(CreatePaymentCommand command) {
+        Objects.requireNonNull(command, "command");
+        Instant now = time.now();
+        // 先校验账户：宁可拒绝创建，也不要留下一个"永远无法入账"的支付订单。
+        LedgerAccount wallet = ledger.account(command.walletAccountId());
+        LedgerAccount payee = ledger.account(command.payeeAccountId());
+        wallet.requireTenant(command.tenantId());
+        payee.requireTenant(command.tenantId());
+        wallet.requireCurrency(command.amount().currency());
+        payee.requireCurrency(command.amount().currency());
+
+        String scopedKey = command.idempotencyKey().scopedTo(command.userId(), "create-payment");
+        IdempotentCommandRepository.CommandRecord reserved =
+                idempotency.reserve(scopedKey, command.userId(), command.requestDigest(), now);
+        if (!reserved.createdThisCall()) {
+            reserved.requireSameRequest(command.requestDigest());
+            if (reserved.completed()) {
+                PaymentOrder existing = orders.requireById(PublicId.parse(reserved.resultRef()));
+                return new CreatePaymentResult(existing.orderId(), existing.state(), true, null);
+            }
+            throw ErrorCode.IDEMPOTENT_REPLAY.of("同一幂等键的支付订单正在创建中，请稍后重试");
+        }
+
+        PaymentOrder order = PaymentOrder.create(ids.next(), command.tenantId(), command.userId(),
+                command.walletAccountId(), command.payeeAccountId(), command.merchantId(), command.channel(),
+                command.amount(), policy.paymentOrderTtl(), now, command.traceId());
+        orders.insert(order);
+        jobs.schedule(DurableJobPort.DurableJob.immediate(ids.next(), DurableJobPort.Kind.CHANNEL_CREATE_PAYMENT,
+                order.tenantId(), order.orderId(), now, command.traceId()));
+        idempotency.complete(scopedKey, order.orderId().value(), now);
+        auditSystem(order.tenantId(), "PAYMENT_ORDER_CREATED", RESOURCE_PAYMENT_ORDER, order.orderId(), "OK",
+                "state=" + order.state() + " amount=" + order.amount(), order.traceId(), now);
+        return new CreatePaymentResult(order.orderId(), order.state(), false,
+                DurableJobPort.Kind.CHANNEL_CREATE_PAYMENT.name());
+    }
+
+    /**
+     * durable worker 入口：向渠道下单。
+     *
+     * <p>渠道"可能已受理"（读超时）时改排查询任务而不是重发扣款请求，避免网络抖动造成重复收款。
+     */
+    public ChannelInvocationResult invokeChannelCreate(PublicId paymentOrderId) {
+        PaymentOrder order = orders.requireById(paymentOrderId);
+        Instant now = time.now();
+        if (!order.state().payable()) {
+            return new ChannelInvocationResult(order.orderId(), order.state(), true, order.channelTransactionId(),
+                    false, "订单已终结，跳过渠道调用");
+        }
+        if (order.isExpired(now)) {
+            return new ChannelInvocationResult(order.orderId(), order.state(), true, order.channelTransactionId(),
+                    true, "订单已过期，交由关单任务处理");
+        }
+        try {
+            PaymentGatewayPort.CheckoutTicket ticket = gateway.createPayment(order);
+            PaymentOrder updated = orders.save(order.authorized(ticket.channelTransactionId(), now),
+                    order.expectedVersion());
+            auditSystem(updated.tenantId(), "PAYMENT_CHANNEL_AUTHORIZED", RESOURCE_PAYMENT_ORDER, updated.orderId(),
+                    "OK", "channelTx=" + ticket.channelTransactionId(), updated.traceId(), now);
+            return new ChannelInvocationResult(updated.orderId(), updated.state(), false,
+                    updated.channelTransactionId(), false, null);
+        } catch (GatewayUnavailableException ex) {
+            if (ex.channelMayHaveAccepted()) {
+                schedulePaymentQuery(order, now);
+                auditSystem(order.tenantId(), "PAYMENT_CHANNEL_UNCERTAIN", RESOURCE_PAYMENT_ORDER, order.orderId(),
+                        "RETRY", ex.detail(), order.traceId(), now);
+            }
+            return new ChannelInvocationResult(order.orderId(), order.state(), false, order.channelTransactionId(),
+                    ex.retryable(), ex.detail());
+        } catch (V2Exception ex) {
+            if (ex.errorCode() == ErrorCode.OPTIMISTIC_LOCK_CONFLICT) {
+                PaymentOrder concurrent = orders.requireById(paymentOrderId);
+                return new ChannelInvocationResult(concurrent.orderId(), concurrent.state(), true,
+                        concurrent.channelTransactionId(), false, "并发更新，已按最新状态返回");
+            }
+            throw ex;
+        }
+    }
+
+    /**
+     * 渠道回调入口：Inbox 先落库，再校验，最后落资金事实。
+     *
+     * @throws V2Exception 验签 / 商户号 / 金额 / 订单校验失败，且未产生任何资金事实
+     */
+    public CallbackResult handleCallback(PaymentGatewayPort.ChannelCallback callback) {
+        Objects.requireNonNull(callback, "callback");
+        Instant now = time.now();
+        CallbackInbox pending = CallbackInbox.pending(ids.next(), callback.tenantId(), callback.channel(),
+                callback.channelTransactionId(), callback.paymentOrderId(), callback.merchantId(),
+                callback.paidAmount(), callback.outcome().name(), callback.payloadDigest(), now);
+        CallbackInbox recorded = inbox.recordIfAbsent(pending);
+        if (recorded.alreadyDecided()) {
+            // 已判定过的收件：重复投递只返回首次结果，不再触碰任何资金事实。
+            PublicId knownOrder = recorded.paymentOrderId();
+            PaymentState knownState = knownOrder == null ? null : orders.requireById(knownOrder).state();
+            return new CallbackResult(knownOrder, CallbackResult.Status.DUPLICATE, knownState, recorded.receiptId(),
+                    null);
+        }
+        if (!gateway.verifySignature(callback)) {
+            reject(recorded, "验签失败", now);
+            throw ErrorCode.PAYMENT_CALLBACK_SIGNATURE_INVALID.of("渠道交易号 " + callback.channelTransactionId());
+        }
+        PaymentOrder order = resolveCallbackOrder(callback, recorded, now);
+        if (!Objects.equals(order.merchantId(), callback.merchantId())) {
+            reject(recorded, "商户号不匹配:" + callback.merchantId(), now);
+            throw ErrorCode.PAYMENT_CALLBACK_MERCHANT_MISMATCH
+                    .of("回调 " + callback.merchantId() + " vs 订单 " + order.merchantId());
+        }
+        if (order.channel() != callback.channel()) {
+            reject(recorded, "渠道不匹配:" + callback.channel(), now);
+            throw ErrorCode.PAYMENT_CALLBACK_MERCHANT_MISMATCH
+                    .of("回调渠道 " + callback.channel() + " 与订单渠道 " + order.channel() + " 不一致");
+        }
+        if (callback.paidAmount() == null || !callback.paidAmount().equals(order.amount())) {
+            reject(recorded, "金额不匹配:" + callback.paidAmount(), now);
+            throw ErrorCode.PAYMENT_CALLBACK_AMOUNT_MISMATCH
+                    .of("回调 " + callback.paidAmount() + " vs 订单 " + order.amount());
+        }
+        return switch (callback.outcome()) {
+            case PAID -> applyChannelPaid(order, callback.channelTransactionId(),
+                    callback.channelNotifiedAt() == null ? now : callback.channelNotifiedAt(), recorded, now);
+            case FAILED -> applyChannelFailed(order, "渠道回调确认失败:" + callback.outcome(), recorded, now);
+            case PENDING -> new CallbackResult(order.orderId(), CallbackResult.Status.IGNORED, order.state(),
+                    recorded.receiptId(), null);
+        };
+    }
+
+    /** 回调丢失时的收敛手段：主动查询渠道事实，走与回调完全相同的落账路径。 */
+    public CallbackResult confirmPaymentFromQuery(PublicId paymentOrderId) {
+        PaymentOrder order = orders.requireById(paymentOrderId);
+        Instant now = time.now();
+        PaymentGatewayPort.PaymentStatus status;
+        try {
+            status = gateway.queryPayment(order);
+        } catch (GatewayUnavailableException ex) {
+            schedulePaymentQuery(order, now);
+            return new CallbackResult(order.orderId(), CallbackResult.Status.IGNORED, order.state(), null, null);
+        }
+        if (status.outcome() == null) {
+            return new CallbackResult(order.orderId(), CallbackResult.Status.IGNORED, order.state(), null, null);
+        }
+        if (status.isPaid()) {
+            return applyChannelPaid(order, status.channelTransactionId(),
+                    status.paidAt() == null ? now : status.paidAt(), null, now);
+        }
+        if (status.outcome() == PaymentGatewayPort.ChannelPayOutcome.FAILED) {
+            return applyChannelFailed(order, "渠道查询确认失败", null, now);
+        }
+        return new CallbackResult(order.orderId(), CallbackResult.Status.IGNORED, order.state(), null, null);
+    }
+
+    /** 超时关单：先查询渠道再关单，防止把"渠道已收款"的订单关掉形成差异。 */
+    public CallbackResult closeExpiredPayment(PublicId paymentOrderId) {
+        PaymentOrder order = orders.requireById(paymentOrderId);
+        Instant now = time.now();
+        if (!order.state().payable()) {
+            return new CallbackResult(order.orderId(), CallbackResult.Status.DUPLICATE, order.state(), null, null);
+        }
+        if (!order.isExpired(now)) {
+            throw ErrorCode.PAYMENT_STATE_TRANSITION_DENIED
+                    .of("订单 " + order.orderId() + " 尚未过期，不能关单");
+        }
+        CallbackResult confirmed = confirmPaymentFromQuery(order.orderId());
+        if (confirmed.status() == CallbackResult.Status.PAID || confirmed.status() == CallbackResult.Status.COMPENSATED
+                || confirmed.status() == CallbackResult.Status.DUPLICATE) {
+            return confirmed;
+        }
+        PaymentOrder latest = orders.requireById(order.orderId());
+        if (!latest.state().canTransitionTo(PaymentState.CLOSED)) {
+            return new CallbackResult(latest.orderId(), CallbackResult.Status.IGNORED, latest.state(), null, null);
+        }
+        PaymentOrder closed = orders.save(latest.closed("超时关单", now), latest.expectedVersion());
+        auditSystem(closed.tenantId(), "PAYMENT_ORDER_CLOSED", RESOURCE_PAYMENT_ORDER, closed.orderId(), "OK",
+                "expiresAt=" + order.expiresAt(), closed.traceId(), now);
+        return new CallbackResult(closed.orderId(), CallbackResult.Status.CLOSED, closed.state(), null, null);
+    }
+
+    public PaymentOrder requireOrder(PublicId paymentOrderId) {
+        return orders.requireById(paymentOrderId);
+    }
+
+    private CallbackResult applyChannelPaid(PaymentOrder order, String channelTransactionId, Instant paidAt,
+                                            CallbackInbox receipt, Instant now) {
+        if (order.state().holdsFunds()) {
+            if (!order.matchesChannelTransaction(channelTransactionId)) {
+                throw ErrorCode.CONFLICT.of("订单 " + order.orderId() + " 已绑定其他渠道交易号");
+            }
+            decide(receipt, CallbackInbox.Disposition.REPLAYED, now);
+            return new CallbackResult(order.orderId(), CallbackResult.Status.DUPLICATE, order.state(),
+                    receiptId(receipt), null);
+        }
+        if (!order.state().canTransitionTo(PaymentState.PAID)) {
+            return compensateLatePayment(order, channelTransactionId, receipt, now);
+        }
+        // 1) 状态 CAS：并发回调只有一方进入落账。
+        PaymentOrder paid = orders.save(order.paid(channelTransactionId, paidAt), order.expectedVersion());
+        // 2) 资金事实：幂等键由订单号派生，重放不会二次入账。
+        LedgerApplicationService.PostResult posted = postCaptureFact(paid, now);
+        // 3) 事件只在首次落账时发布，避免下游收到两笔"已支付"。
+        if (posted.appliedNow()) {
+            events.publish(EventKind.PAYMENT_SUCCEEDED, ids.next(), paid.orderId(), paid.tenantId(), paidAt,
+                    paid.traceId(), new MoneyEventPayloads.PaymentSucceeded(paid.orderId(), paid.userId(),
+                            paid.channel(), paid.amount(), paid.payeeAccountId(), channelTransactionId,
+                            paid.captureBusinessEventId(), paidAt));
+        }
+        decide(receipt, CallbackInbox.Disposition.ACCEPTED, now);
+        auditSystem(paid.tenantId(), "PAYMENT_CAPTURED", RESOURCE_PAYMENT_ORDER, paid.orderId(), "OK",
+                "captured=" + posted.posting().grossAmount() + " replayed=" + posted.replayed(), paid.traceId(), now);
+        return new CallbackResult(paid.orderId(), CallbackResult.Status.PAID, paid.state(), receiptId(receipt), null);
+    }
+
+    private CallbackResult applyChannelFailed(PaymentOrder order, String reason, CallbackInbox receipt, Instant now) {
+        if (order.state() == PaymentState.FAILED) {
+            decide(receipt, CallbackInbox.Disposition.REPLAYED, now);
+            return new CallbackResult(order.orderId(), CallbackResult.Status.DUPLICATE, order.state(),
+                    receiptId(receipt), null);
+        }
+        if (!order.state().canTransitionTo(PaymentState.FAILED)) {
+            // 订单已收款/已关单：渠道的"失败"结论与本地事实冲突，只登记工单，不改状态、不退款。
+            decide(receipt, CallbackInbox.Disposition.COMPENSATED, now);
+            return raiseCompensation(order, CompensationKind.GATEWAY_RESULT_UNKNOWN,
+                    "渠道结论 FAILED 与本地状态 " + order.state() + " 冲突", false, "FACT_CONFLICT", receipt, now);
+        }
+        PaymentOrder failed = orders.save(order.failed(reason, now), order.expectedVersion());
+        events.publish(EventKind.PAYMENT_FAILED, ids.next(), failed.orderId(), failed.tenantId(), now,
+                failed.traceId(), new MoneyEventPayloads.PaymentFailed(failed.orderId(), failed.userId(),
+                        failed.channel(), failed.amount(), reason, now));
+        decide(receipt, CallbackInbox.Disposition.ACCEPTED, now);
+        auditSystem(failed.tenantId(), "PAYMENT_FAILED", RESOURCE_PAYMENT_ORDER, failed.orderId(), "FAILED", reason,
+                failed.traceId(), now);
+        return new CallbackResult(failed.orderId(), CallbackResult.Status.FAILED, failed.state(), receiptId(receipt),
+                null);
+    }
+
+    /**
+     * 渠道已收款但本地订单已关单/失败：不改本地状态、不自动入账，
+     * 只登记差异工单 + 排队原路退款任务。
+     */
+    private CallbackResult compensateLatePayment(PaymentOrder order, String channelTransactionId,
+                                                 CallbackInbox receipt, Instant now) {
+        return raiseCompensation(order, CompensationKind.LATE_CALLBACK_AFTER_CLOSE,
+                "渠道 " + channelTransactionId + " 已收款，本地状态 " + order.state(), true,
+                "PAYMENT_LATE_CALLBACK_COMPENSATED", receipt, now);
+    }
+
+    /**
+     * 冲突事实的统一出口：开（或复用）一张补偿工单，必要时排队原路退款任务。
+     *
+     * <p>这里绝不出现"改订单状态"或"改余额"的动作——那是人工裁决后的红冲职责。
+     */
+    private CallbackResult raiseCompensation(PaymentOrder order, CompensationKind kind, String detail,
+                                             boolean queueChannelRefund, String auditAction, CallbackInbox receipt,
+                                             Instant now) {
+        CompensationCase opening = CompensationCase.open(ids.next(), order.tenantId(), kind, RESOURCE_PAYMENT_ORDER,
+                order.orderId(), order.amount(), detail, null, order.traceId(), now);
+        CompensationCaseRepository.OpenResult opened = cases.openIfAbsent(opening);
+        if (queueChannelRefund) {
+            jobs.schedule(DurableJobPort.DurableJob.immediate(ids.next(),
+                    DurableJobPort.Kind.CHANNEL_REFUND_LATE_PAYMENT, order.tenantId(), order.orderId(), now,
+                    order.traceId()));
+        }
+        if (opened.createdThisCall()) {
+            events.publish(EventKind.LEDGER_COMPENSATION_REQUIRED, ids.next(), opened.caseId(), order.tenantId(), now,
+                    order.traceId(),
+                    new MoneyEventPayloads.CompensationRequired(opened.caseId(), kind, RESOURCE_PAYMENT_ORDER,
+                            order.orderId(), order.amount(), detail, now));
+        }
+        decide(receipt, CallbackInbox.Disposition.COMPENSATED, now);
+        auditSystem(order.tenantId(), auditAction, RESOURCE_PAYMENT_ORDER, order.orderId(), "COMPENSATION",
+                "case=" + opened.caseId() + " " + detail, order.traceId(), now);
+        return new CallbackResult(order.orderId(), CallbackResult.Status.COMPENSATED, order.state(),
+                receiptId(receipt), opened.caseId());
+    }
+
+    /** 收款入账：借平台备付金，贷入账账户（钱包或担保户）；两者都是"余额增加"方向的腿。 */
+    private LedgerApplicationService.PostResult postCaptureFact(PaymentOrder order, Instant now) {
+        LedgerAccount payee = ledger.account(order.payeeAccountId());
+        LedgerAccount cash = ledger.platformAccount(order.tenantId(), LedgerAccountType.USER_WALLET,
+                AccountNature.ASSET);
+        payee.requireCurrency(order.amount().currency());
+        cash.requireCurrency(order.amount().currency());
+        List<LedgerLeg> legs = new ArrayList<>(2);
+        legs.add(new LedgerLeg(cash.accountId(), cash.nature().increasesOn(), LedgerBalanceSlot.AVAILABLE,
+                order.amount(), LedgerSourceType.PAYMENT_CAPTURE, order.orderId(), null));
+        LedgerSourceType payeeSource = payee.accountId().equals(order.walletAccountId())
+                ? LedgerSourceType.TOP_UP : LedgerSourceType.PAYMENT_CAPTURE;
+        legs.add(new LedgerLeg(payee.accountId(), payee.nature().increasesOn(), LedgerBalanceSlot.AVAILABLE,
+                order.amount(), payeeSource, order.orderId(), null));
+        return ledger.post(order.captureBusinessEventId(), order.tenantId(), legs, null);
+    }
+
+    private void schedulePaymentQuery(PaymentOrder order, Instant now) {
+        jobs.schedule(new DurableJobPort.DurableJob(ids.next(), DurableJobPort.Kind.CHANNEL_QUERY_PAYMENT,
+                DurableJobPort.Kind.CHANNEL_QUERY_PAYMENT.name() + ":" + order.orderId(), order.tenantId(),
+                order.orderId(), now.plus(policy.gatewayQueryDelay()), 0, order.traceId()));
+    }
+
+    private PaymentOrder resolveCallbackOrder(PaymentGatewayPort.ChannelCallback callback, CallbackInbox receipt,
+                                              Instant now) {
+        if (callback.paymentOrderId() != null) {
+            return orders.findById(callback.paymentOrderId())
+                    .orElseGet(() -> unknownCallbackOrder(callback, receipt, now));
+        }
+        return orders.findByChannelTransaction(callback.channel(), callback.channelTransactionId())
+                .orElseGet(() -> unknownCallbackOrder(callback, receipt, now));
+    }
+
+    private PaymentOrder unknownCallbackOrder(PaymentGatewayPort.ChannelCallback callback, CallbackInbox receipt,
+                                              Instant now) {
+        reject(receipt, "回调订单不存在", now);
+        throw ErrorCode.PAYMENT_CALLBACK_UNKNOWN_ORDER
+                .of("渠道交易号 " + callback.channelTransactionId() + " 无法定位本地订单");
+    }
+
+    private void reject(CallbackInbox receipt, String reason, Instant now) {
+        decide(receipt, CallbackInbox.Disposition.REJECTED, now);
+        auditSystem(receipt.tenantId(), "PAYMENT_CALLBACK_REJECTED", RESOURCE_PAYMENT_CALLBACK, receipt.receiptId(),
+                "REJECTED", reason + " channelTx=" + receipt.channelTransactionId(), null, now);
+    }
+
+    private void decide(CallbackInbox receipt, CallbackInbox.Disposition disposition, Instant now) {
+        if (receipt == null || receipt.disposition() == disposition || receipt.alreadyDecided()) {
+            return;
+        }
+        inbox.decide(receipt.decide(disposition, disposition.name(), now));
+    }
+
+    private static PublicId receiptId(CallbackInbox receipt) {
+        return receipt == null ? null : receipt.receiptId();
+    }
+
+    private void auditSystem(long tenantId, String action, String resourceType, PublicId resourceId, String outcome,
+                             String detail, String traceId, Instant at) {
+        audit.record(AuditTrailPort.AuditFact.system(ids.next(), tenantId, action, resourceType, resourceId, outcome,
+                detail, traceId, at));
+    }
+}

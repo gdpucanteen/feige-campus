@@ -1,0 +1,38 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# V2 唯一应用清单：只部署 server-v2 构建出的后端。
+# 这里不存在"另一套运行环境并列承载"或"按比例分流"的对象；
+# 需要切换编排请使用 scripts/v2/blue-green-deploy.ps1（一次性切换语义）。
+
+namespace: feige-v2
+
+resources:
+  # namespace.yaml 的对象名会被 overlay 的 `namespace:` 字段自动改写
+  # （staging → feige-v2-staging，production → feige-v2-prod），
+  # 因此 overlay 里不要再各自声明 Namespace，否则 kustomize 报 ID conflict。
+  - namespace.yaml
+  - serviceaccount.yaml
+  - backend-configmap.yaml
+  - backend-deployment.yaml
+  - backend-service.yaml
+  - backend-hpa.yaml
+  - backend-pdb.yaml
+  - ingress.yaml
+  - network-policy.yaml
+  - service-monitor.yaml
+
+# 注意：backend-secret.example.yaml **故意不列入 resources**。
+# 一旦列进来，`kubectl apply -k` 会用占位符覆盖集群里由 KMS/ExternalSecret 维护的真实凭据
+# （V1 踩过这个坑）。凭据创建方式见该文件头部与 k8s-v2/README.md 第 3 节。
+
+labels:
+  - includeSelectors: false
+    pairs:
+      app.kubernetes.io/part-of: feige-campus-v2
+      app.kubernetes.io/managed-by: kustomize
+
+# 镜像不在此处钉版本：base 里写的是占位名 feige-v2-backend:latest，
+# 由 overlay 各自覆盖 newName/newTag（staging 用 rc 镜像，production 用签发过的 tag）。
+# 原因：images 变换器按清单里的镜像名匹配，base 一旦改名，overlay 就再也匹配不上。
+#   cd k8s-v2/overlays/production && kustomize edit set image feige-v2-backend=registry/feige-campus-v2-backend:v2.0.0

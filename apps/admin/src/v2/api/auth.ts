@@ -1,0 +1,80 @@
+/**
+ * V2 身份接口（Admin 端）— 全部路径来自 packages/api-contract/openapi.yaml，禁止手写 DTO。
+ *
+ * 注意：登录/刷新/注册都是写操作，客户端自动补 Idempotency-Key；
+ * 切换学校只提交 `targetTenantId`（意图），租户上下文仍由服务端签发的 token 决定。
+ */
+import { apiClient, type RequestOptions } from './client'
+import type { components } from '../../../../../packages/api-contract/generated/typescript/schema'
+
+type Schemas = components['schemas']
+export type AuthTokens = Schemas['AuthTokens']
+export type AuthSession = Schemas['AuthSession']
+export type AuthSessionPage = Schemas['AuthSessionListResponse']
+export type CurrentUser = Schemas['CurrentUser']
+export type MfaEnrollChallenge = Schemas['MfaEnrollChallenge']
+export type MfaVerifyResult = Schemas['MfaVerifyResult']
+export type AuthRegisterInput = Schemas['AuthRegisterRequest']
+export type AuthLoginInput = Schemas['AuthLoginRequest']
+export type AuthLogoutInput = Schemas['AuthLogoutRequest']
+export type MfaEnrollInput = Schemas['MfaEnrollRequest']
+export type MfaVerifyInput = Schemas['MfaVerifyRequest']
+export type SchoolSwitchInput = Schemas['SchoolSwitchRequest']
+
+export const AUTH_PATHS = {
+  register: '/api/v2/auth/register',
+  login: '/api/v2/auth/login',
+  refresh: '/api/v2/auth/refresh',
+  logout: '/api/v2/auth/logout',
+  mfaEnroll: '/api/v2/auth/mfa/enroll',
+  mfaVerify: '/api/v2/auth/mfa/verify',
+  sessions: '/api/v2/auth/sessions',
+  session: (id: string) => `/api/v2/auth/sessions/${id}`,
+  switchSchool: '/api/v2/auth/schools/switch',
+  me: '/api/v2/auth/me',
+} as const
+
+export function register(input: AuthRegisterInput, options?: RequestOptions): Promise<AuthTokens & { session?: AuthSession }> {
+  return apiClient.post<AuthTokens & { session?: AuthSession }>(AUTH_PATHS.register, input, options)
+}
+
+export function login(input: AuthLoginInput, options?: RequestOptions): Promise<AuthTokens & { session?: AuthSession }> {
+  // 登录必须匿名发起，且不做缓存与静默重试（失败要立刻反馈给表单）
+  return apiClient.post<AuthTokens & { session?: AuthSession }>(AUTH_PATHS.login, input, { anonymous: true, skipRetry: true, ...options })
+}
+
+export function logout(input: AuthLogoutInput, options?: RequestOptions): Promise<void> {
+  return apiClient.post<void>(AUTH_PATHS.logout, input, options)
+}
+
+export function enrollMfa(input: MfaEnrollInput, options?: RequestOptions): Promise<MfaEnrollChallenge> {
+  return apiClient.post<MfaEnrollChallenge>(AUTH_PATHS.mfaEnroll, input, options)
+}
+
+export function verifyMfa(input: MfaVerifyInput, options?: RequestOptions): Promise<MfaVerifyResult> {
+  return apiClient.post<MfaVerifyResult>(AUTH_PATHS.mfaVerify, input, options)
+}
+
+export function listSessions(query: { cursor?: string; limit?: number } = {}, options?: RequestOptions): Promise<AuthSessionPage> {
+  return apiClient.get<AuthSessionPage>(AUTH_PATHS.sessions, query, options)
+}
+
+export function getSession(id: string, options?: RequestOptions): Promise<AuthSession> {
+  return apiClient.get<AuthSession>(AUTH_PATHS.session(id), undefined, options)
+}
+
+export function revokeSession(id: string, options?: RequestOptions): Promise<void> {
+  return apiClient.del<void>(AUTH_PATHS.session(id), options)
+}
+
+export function switchSchool(input: SchoolSwitchInput, options?: RequestOptions): Promise<AuthTokens> {
+  return apiClient.post<AuthTokens>(AUTH_PATHS.switchSchool, input, { skipCache: true, ...options }).then((tokens) => {
+    // 切校后 token 已重签，指纹/租户作用域变化，旧租户的读缓存不得继续命中
+    apiClient.clearCache()
+    return tokens
+  })
+}
+
+export function me(options?: RequestOptions): Promise<CurrentUser> {
+  return apiClient.get<CurrentUser>(AUTH_PATHS.me, undefined, options)
+}

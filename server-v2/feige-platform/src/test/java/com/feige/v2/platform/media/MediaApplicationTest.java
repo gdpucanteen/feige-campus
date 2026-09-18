@@ -1,0 +1,472 @@
+package com.feige.v2.platform.media;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+import com.feige.v2.contracts.access.ViewerAccess;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.platform.port.BlobStorageGateway;
+import com.feige.v2.platform.port.MediaObjectRepository;
+import com.feige.v2.platform.port.V2PlatformTestFakes;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.platform.TestDoubles;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Task 10 媒体验收：白名单 / 魔数 / 大小 / 配额 / 扫描 / 审核联动 / 签名 URL / 回收。
+ */
+@DisplayName("媒体受理：不信任客户端声明")
+class MediaApplicationTest {
+
+    private static final Instant T0 = Instant.parse("2026-04-01T08:00:00Z");
+
+    private final PublicId owner = V2PlatformTestFakes.id();
+    private final PublicId otherOwner = V2PlatformTestFakes.id();
+
+    private FakeMediaRepository repository;
+    private FakeBlobStorage storage;
+    private FakeScanner scanner;
+    private TestDoubles.InMemoryJobs jobs;
+    private V2PlatformTestFakes.FakeModerationQueue queue;
+    private V2PlatformTestFakes.FakeAccessGateway access;
+    private TimeProvider.MutableTimeProvider clock;
+    private MediaApplicationService service;
+    private com.feige.v2.contracts.tenant.ActiveTenant tenant;
+
+    @BeforeEach
+    void setUp() {
+        repository = new FakeMediaRepository();
+        storage = new FakeBlobStorage();
+        scanner = new FakeScanner();
+        jobs = new TestDoubles.InMemoryJobs();
+        queue = new V2PlatformTestFakes.FakeModerationQueue();
+        access = new V2PlatformTestFakes.FakeAccessGateway();
+        clock = TimeProvider.mutable(T0);
+        service = new MediaApplicationService(repository, storage, scanner, queue, jobs, access,
+                MediaPolicy.defaults(), clock);
+        tenant = new ActiveTenant(owner, V2PlatformTestFakes.SCHOOL_A, V2PlatformTestFakes.SCHOOL_A,
+                ActorRole.STUDENT, 1L, java.util.Set.of());
+    }
+
+    private static byte[] jpeg(long paddingBytes) {
+        return jpeg(paddingBytes, 0);
+    }
+
+    /** salt 让"看起来同一类型同一大小"的文件内容真正不同，从而绕开内容寻址复用。 */
+    private static byte[] jpeg(long paddingBytes, int salt) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0}, 0, 4);
+        out.write("JFIF".getBytes(StandardCharsets.UTF_8), 0, 4);
+        out.write(salt & 0xFF);
+        for (int i = 0; i < paddingBytes; i++) {
+            out.write('x');
+        }
+        return out.toByteArray();
+    }
+
+    /** 扩展名叫 .jpg，字节其实是 MZ/PE。 */
+    private static byte[] disguisedExecutable() {
+        byte[] payload = new byte[64];
+        payload[0] = 'M';
+        payload[1] = 'Z';
+        payload[2] = (byte) 0x90;
+        payload[3] = 0x03;
+        return payload;
+    }
+
+    private MediaApplicationService.MediaUploadReceipt upload(byte[] payload, String fileName, String mime) {
+        return service.upload(tenant, new MediaApplicationService.MediaUploadCommand(owner, fileName, mime,
+                payload, "trace-1"));
+    }
+
+    @Test
+    @DisplayName("伪装扩展名被魔数拦下：MEDIA_REJECTED")
+    void rejectsDisguisedExecutable() {
+        assertThatThrownBy(() -> upload(disguisedExecutable(), "avatar.jpg", "image/jpeg"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.MEDIA_REJECTED);
+        assertThat(storage.blobs).as("被拒绝的文件不允许落对象存储").isEmpty();
+        assertThat(repository.rows).isEmpty();
+    }
+
+    @Test
+    @DisplayName("声明 MIME 与真实类型不符也拒绝；无扩展名不加分也不减分")
+    void rejectsMismatchedDeclaration() {
+        assertThatThrownBy(() -> upload(jpeg(10), "photo.png", "image/png"))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("不一致");
+        MediaApplicationService.MediaUploadReceipt noExtension = upload(jpeg(10), "photo", null);
+        assertThat(noExtension.mime()).isEqualTo("image/jpeg");
+    }
+
+    @Test
+    @DisplayName("超过类型上限拒绝，且不落字节")
+    void rejectsOversized() {
+        // 单对象硬上限 500 字节：先于类型上限命中，避免把超大文件读进扫描器
+        MediaPolicy policy = new MediaPolicy(java.util.Set.of(MediaType.values()), 500L,
+                50L * 1024 * 1024 * 1024, 2L * 1024 * 1024 * 1024, Duration.ofMinutes(10), Duration.ofDays(7),
+                true, java.util.Set.of(MediaType.values()));
+        MediaApplicationService strict = new MediaApplicationService(repository, storage, scanner, queue, jobs,
+                access, policy, clock);
+        byte[] big = jpeg(1024);
+        assertThatThrownBy(() -> strict.upload(tenant,
+                new MediaApplicationService.MediaUploadCommand(owner, "big.jpg", "image/jpeg", big, "t")))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("上限");
+    }
+
+    @Test
+    @DisplayName("用户配额与学校配额分别触发 MEDIA_QUOTA_EXCEEDED")
+    void enforcesQuotas() {
+        // 用户线：个人 1500 字节，第二次 1000 字节就超
+        MediaPolicy ownerTight = new MediaPolicy(java.util.Set.of(MediaType.values()), 1_000_000L,
+                1_000_000_000L, 1_500L, Duration.ofMinutes(10), Duration.ofDays(7), true, java.util.Set.of());
+        MediaApplicationService perOwner = new MediaApplicationService(repository, storage, scanner, queue, jobs,
+                access, ownerTight, clock);
+        assertThat(perOwner.upload(tenant, new MediaApplicationService.MediaUploadCommand(owner, "a.jpg",
+                "image/jpeg", jpeg(1_000), "t")).mediaId()).isNotNull();
+        assertThatThrownBy(() -> perOwner.upload(tenant, new MediaApplicationService.MediaUploadCommand(owner,
+                "b.jpg", "image/jpeg", jpeg(1_000, 7), "t")))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("用户媒体配额")
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.MEDIA_QUOTA_EXCEEDED);
+
+        // 学校线：换用户也不行，学校总配额 10_000 已被第一次占用 2_000
+        repository.rows.clear();
+        storage.blobs.clear();
+        MediaPolicy tenantTight = new MediaPolicy(java.util.Set.of(MediaType.values()), 1_000_000L,
+                10_000L, 1_000_000L, Duration.ofMinutes(10), Duration.ofDays(7), true, java.util.Set.of());
+        MediaApplicationService perTenant = new MediaApplicationService(repository, storage, scanner, queue, jobs,
+                access, tenantTight, clock);
+        perTenant.upload(tenant, new MediaApplicationService.MediaUploadCommand(owner, "t1.jpg",
+                "image/jpeg", jpeg(4_000), "t"));
+        assertThatThrownBy(() -> perTenant.upload(
+                new ActiveTenant(otherOwner, V2PlatformTestFakes.SCHOOL_A, V2PlatformTestFakes.SCHOOL_A,
+                        ActorRole.STUDENT, 1L, java.util.Set.of()),
+                new MediaApplicationService.MediaUploadCommand(otherOwner, "t2.jpg", "image/jpeg",
+                        jpeg(7_000), "t")))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("学校媒体配额")
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.MEDIA_QUOTA_EXCEEDED);
+    }
+
+    @Test
+    @DisplayName("空内容与非法文件名映射 VALIDATION_FAILED")
+    void rejectsMalformedRequest() {
+        assertThatThrownBy(() -> upload(new byte[0], "a.jpg", "image/jpeg"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThatThrownBy(() -> upload(jpeg(4), "   ", "image/jpeg"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    @DisplayName("病毒扫描：命中即隔离并拒绝；引擎不可用按未完成处理，不放行")
+    void virusScanGate() {
+        scanner.verdict = com.feige.v2.platform.port.VirusScanGateway.Verdict.INFECTED;
+        assertThatThrownBy(() -> upload(jpeg(16), "e.jpg", "image/jpeg"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.MEDIA_REJECTED);
+        assertThat(repository.rows.values().iterator().next().quarantine()).isTrue();
+
+        repository.rows.clear();
+        storage.blobs.clear();
+        scanner.verdict = com.feige.v2.platform.port.VirusScanGateway.Verdict.PENDING;
+        MediaApplicationService.MediaUploadReceipt pending = upload(jpeg(16), "p.jpg", "image/jpeg");
+        assertThat(pending.quarantined()).isTrue();
+        assertThat(pending.distributable()).isFalse();
+        assertThat(jobs.findByBusinessKey(MediaApplicationService.JOB_SCAN_RETRY, pending.mediaId().value()))
+                .as("复检必须任务化，进程重启不丢").isPresent();
+
+        repository.rows.clear();
+        storage.blobs.clear();
+        scanner.unavailable = true;
+        MediaApplicationService.MediaUploadReceipt degraded = upload(jpeg(16), "d.jpg", "image/jpeg");
+        assertThat(degraded.quarantined()).as("扫描器不可用不等于干净").isTrue();
+    }
+
+    @Test
+    @DisplayName("未过审媒体不给签名 URL；审核通过后给出带过期时间与 ACL 版本的 URL")
+    void signedUrlLifecycle() {
+        MediaApplicationService.MediaUploadReceipt receipt = upload(jpeg(32), "ok.jpg", "image/jpeg");
+        assertThat(receipt.requiresReview()).isTrue();
+        assertThat(queue.rows).hasSize(1);
+
+        ViewerAccess viewer = new ViewerAccess(owner, ActorRole.STUDENT, V2PlatformTestFakes.SCHOOL_A,
+                com.feige.v2.contracts.access.VerificationStatus.VERIFIED, V2PlatformTestFakes.SCHOOL_A, 7L);
+        assertThatThrownBy(() -> service.issueDownloadUrl(receipt.mediaId(), viewer))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.CONTENT_REVIEW_REQUIRED);
+
+        service.applyModerationResult(receipt.mediaId(), true);
+        BlobStorageGateway.SignedUrl url = service.issueDownloadUrl(receipt.mediaId(), viewer);
+        assertThat(url.expiresAt()).isEqualTo(T0.plus(Duration.ofMinutes(10)));
+        assertThat(url.expiredAt(T0.plus(Duration.ofMinutes(9)))).isFalse();
+        assertThat(url.expiredAt(T0.plus(Duration.ofMinutes(11)))).isTrue();
+
+        String aclBeforeRetire = service.aclVersion(service.require(receipt.mediaId()));
+        MediaObject afterRetire = service.retire(tenant, receipt.mediaId());
+        assertThat(service.aclVersion(afterRetire)).as("删除后 ACL 版本必须变化")
+                .isNotEqualTo(aclBeforeRetire);
+        assertThatThrownBy(() -> service.issueDownloadUrl(receipt.mediaId(), viewer))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.CONTENT_DELETED);
+    }
+
+    @Test
+    @DisplayName("挂载内容前必须已过审；跨校与挂载可读性只走策略端口")
+    void attachGateAndTenantCheck() {
+        MediaApplicationService.MediaUploadReceipt receipt = upload(jpeg(8), "m.jpg", "image/jpeg");
+        assertThatThrownBy(() -> service.assertAttachable(tenant, receipt.mediaId()))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.CONTENT_REVIEW_REQUIRED);
+        service.applyModerationResult(receipt.mediaId(), true);
+        service.assertAttachable(tenant, receipt.mediaId());
+
+        ActiveTenant other = new ActiveTenant(owner, V2PlatformTestFakes.SCHOOL_B, V2PlatformTestFakes.SCHOOL_B,
+                ActorRole.SCHOOL_ADMIN, 1L, java.util.Set.of());
+        assertThatThrownBy(() -> service.assertAttachable(other, receipt.mediaId()))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
+    }
+
+    @Test
+    @DisplayName("挂载内容的媒体下载授权来自内容策略：非作者且策略拒绝即不可读")
+    void downloadAuthorizationUsesStrategyPort() {
+        MediaApplicationService.MediaUploadReceipt receipt = upload(jpeg(8), "c.jpg", "image/jpeg");
+        service.applyModerationResult(receipt.mediaId(), true);
+        PublicId contentId = V2PlatformTestFakes.id();
+        repository.linkedContents.put(receipt.mediaId(), List.of(contentId));
+        access.register(V2PlatformTestFakes.snapshot(contentId, V2PlatformTestFakes.SCHOOL_A,
+                V2PlatformTestFakes.id(), com.feige.v2.contracts.access.VerificationStatus.VERIFIED,
+                V2PlatformTestFakes.SCHOOL_A, false,
+                com.feige.v2.contracts.access.ContentVisibilitySnapshot.Visibility.PUBLIC));
+        access.withMode(com.feige.v2.contracts.access.SchoolAccessPolicyMode.VERIFIED_ONLY);
+
+        ViewerAccess stranger = ViewerAccess.anonymous(V2PlatformTestFakes.SCHOOL_A, 7L);
+        assertThatThrownBy(() -> service.issueDownloadUrl(receipt.mediaId(), stranger))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.CONTENT_VISIBILITY_DENIED);
+        assertThat(access.decideCalls()).as("判定必须由策略端口给出").isPositive();
+
+        ViewerAccess verified = new ViewerAccess(V2PlatformTestFakes.id(), ActorRole.STUDENT,
+                V2PlatformTestFakes.SCHOOL_A, com.feige.v2.contracts.access.VerificationStatus.VERIFIED,
+                V2PlatformTestFakes.SCHOOL_A, 7L);
+        assertThat(service.issueDownloadUrl(receipt.mediaId(), verified).url()).isNotBlank();
+    }
+
+    @Test
+    @DisplayName("同内容重复上传复用对象、不重复计配额；回收期外才允许 key 复用")
+    void dedupeAndRetentionWindow() {
+        byte[] payload = jpeg(20);
+        MediaApplicationService.MediaUploadReceipt first = upload(payload, "one.jpg", "image/jpeg");
+        service.applyModerationResult(first.mediaId(), true);
+        MediaApplicationService.MediaUploadReceipt again = upload(payload, "two.jpg", "image/jpeg");
+        assertThat(again.reused()).isTrue();
+        assertThat(again.mediaId()).isEqualTo(first.mediaId());
+        assertThat(repository.rows).hasSize(1);
+
+        service.retire(tenant, first.mediaId());
+        assertThatThrownBy(() -> upload(payload, "three.jpg", "image/jpeg"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.CONFLICT);
+
+        assertThat(service.reclaimExpired(10)).as("回收期内物理删除数为 0").isZero();
+
+        clock.advance(Duration.ofDays(8));
+        assertThat(service.reclaimExpired(10)).isEqualTo(1);
+        assertThat(repository.rows).isEmpty();
+        MediaApplicationService.MediaUploadReceipt afterPurge = upload(payload, "four.jpg", "image/jpeg");
+        assertThat(afterPurge.reused()).as("回收期过后可以重新登记").isFalse();
+    }
+
+    @Test
+    @DisplayName("视频/音频投递转码任务，图片不投递")
+    void transcodeJobDispatch() {
+        MediaApplicationService.MediaUploadReceipt image = upload(jpeg(4), "i.jpg", "image/jpeg");
+        assertThat(jobs.findByBusinessKey(MediaApplicationService.JOB_TRANSCODE, image.mediaId().value()))
+                .isEmpty();
+        byte[] mp4 = new byte[64];
+        mp4[4] = 'f';
+        mp4[5] = 't';
+        mp4[6] = 'y';
+        mp4[7] = 'p';
+        MediaApplicationService.MediaUploadReceipt video = upload(mp4, "v.mp4", "video/mp4");
+        assertThat(jobs.findByBusinessKey(MediaApplicationService.JOB_TRANSCODE, video.mediaId().value()))
+                .isPresent();
+    }
+
+    // ------------------------------------------------------------------ 替身
+
+    private static final class FakeMediaRepository implements MediaObjectRepository {
+
+        final Map<PublicId, MediaObject> rows = new LinkedHashMap<>();
+        final Map<PublicId, List<PublicId>> linkedContents = new LinkedHashMap<>();
+
+        @Override
+        public boolean insert(MediaObject object) {
+            boolean duplicate = rows.values().stream()
+                    .anyMatch(row -> row.objectKey().equals(object.objectKey()));
+            if (duplicate) {
+                return false;
+            }
+            rows.put(object.id(), object);
+            return true;
+        }
+
+        @Override
+        public Optional<MediaObject> findById(PublicId id) {
+            return Optional.ofNullable(rows.get(id));
+        }
+
+        @Override
+        public Optional<MediaObject> findByObjectKey(String objectKey) {
+            return rows.values().stream().filter(row -> row.objectKey().equals(objectKey)).findFirst();
+        }
+
+        @Override
+        public boolean update(MediaObject object, long expectedVersion) {
+            MediaObject current = rows.get(object.id());
+            if (current == null || current.version() != expectedVersion) {
+                return false;
+            }
+            rows.put(object.id(), object);
+            return true;
+        }
+
+        @Override
+        public long usedBytesByOwner(long tenantId, PublicId ownerId) {
+            return rows.values().stream().filter(row -> row.tenantId() == tenantId
+                    && row.ownerId().equals(ownerId) && !row.deleted()).mapToLong(MediaObject::byteSize).sum();
+        }
+
+        @Override
+        public long usedBytesByTenant(long tenantId) {
+            return rows.values().stream().filter(row -> row.tenantId() == tenantId && !row.deleted())
+                    .mapToLong(MediaObject::byteSize).sum();
+        }
+
+        @Override
+        public CursorPage<MediaObject> listByOwner(long tenantId, PublicId ownerId, PublicId cursor, int limit) {
+            return new CursorPage<>(List.of(), null, false);
+        }
+
+        @Override
+        public List<PublicId> linkedContentIds(PublicId mediaId) {
+            return linkedContents.getOrDefault(mediaId, List.of());
+        }
+
+        @Override
+        public List<MediaObject> findReclaimable(Instant now, int limit) {
+            return rows.values().stream().filter(row -> row.reclaimableAt(now)).limit(limit).toList();
+        }
+
+        @Override
+        public int purge(PublicId id, Instant notBefore) {
+            MediaObject row = rows.get(id);
+            if (row == null || !row.reclaimableAt(notBefore)) {
+                return 0;
+            }
+            rows.remove(id);
+            return 1;
+        }
+
+        @Override
+        public List<MediaObject> findOrphaned(Instant olderThan, int limit) {
+            return List.of();
+        }
+    }
+
+    private static final class FakeBlobStorage implements BlobStorageGateway {
+
+        final Map<String, byte[]> blobs = new LinkedHashMap<>();
+        final List<SignedUrl> issued = new ArrayList<>();
+
+        @Override
+        public void put(String objectKey, byte[] payload) {
+            if (blobs.putIfAbsent(objectKey, payload.clone()) != null) {
+                throw new StorageConflictException(objectKey);
+            }
+        }
+
+        @Override
+        public byte[] readPrefix(String objectKey, int maxBytes) {
+            byte[] payload = blobs.get(objectKey);
+            if (payload == null) {
+                return new byte[0];
+            }
+            byte[] prefix = new byte[Math.min(maxBytes, payload.length)];
+            System.arraycopy(payload, 0, prefix, 0, prefix.length);
+            return prefix;
+        }
+
+        @Override
+        public boolean exists(String objectKey) {
+            return blobs.containsKey(objectKey);
+        }
+
+        @Override
+        public void delete(String objectKey) {
+            blobs.remove(objectKey);
+        }
+
+        @Override
+        public SignedUrl sign(String objectKey, Instant expiresAt, String aclVersion) {
+            SignedUrl url = new SignedUrl("https://cdn/signed/" + objectKey + "?e="
+                    + expiresAt.getEpochSecond() + "&acl=" + aclVersion, expiresAt, aclVersion, "sig-" + aclVersion);
+            issued.add(url);
+            return url;
+        }
+
+        @Override
+        public Optional<MediaMetadata> stat(String objectKey) {
+            byte[] payload = blobs.get(objectKey);
+            return payload == null ? Optional.empty()
+                    : Optional.of(new MediaMetadata(payload.length, "application/octet-stream", "etag"));
+        }
+    }
+
+    private static final class FakeScanner implements com.feige.v2.platform.port.VirusScanGateway {
+
+        Verdict verdict = Verdict.CLEAN;
+        boolean unavailable;
+
+        @Override
+        public Verdict scan(PublicId mediaId, byte[] payload) {
+            if (unavailable) {
+                throw new ScannerUnavailableException("引擎超时", new IllegalStateException("timeout"));
+            }
+            return verdict;
+        }
+    }
+}

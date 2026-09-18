@@ -1,0 +1,121 @@
+# V2 执行状态与实证据台账
+
+> 唯一真相来源：本文件 + `audit-evidence/<task-id>/<文件>`。
+> 规则（主执行文档 §Global Constraints）：只有真实命令与真实输出才能标记"已验证"；
+> 缺环境就写"待环境"，不得用 mock、编译通过或"应该可以"代替。
+> 最后更新：2026-09-18（分支 `codex/v2-foundation`）
+
+## 0. 环境事实（影响所有结论）
+
+| 项 | 状态 | 证据 / 影响 |
+|---|---|---|
+| Java 21.0.11 (Temurin) | 可用 | `java -version` |
+| Maven 3.9.16 | 可用 | `mvn -v` |
+| Node v26.4.0 / pnpm 10.0.0 | 可用 | `node -v` / `pnpm -v` |
+| Maven Central / npm 可达 | 是 | `curl repo1.maven.org → 200`、`registry.npmjs.org → 200`；V2 新依赖（jOOQ、ArchUnit、Testcontainers、Resilience4j）均成功解析并编译 |
+| Docker 守护进程 | **未运行** | `docker version` → `failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine` |
+| 本机 MySQL/Redis/RabbitMQ | **均未监听** | `netstat` 无 3306/6379/5672 LISTENING；`mysql` 客户端不存在 |
+| staging / 生产环境 | **不可达** | 本会话未持有任何环境凭据与部署通道 |
+| PowerShell | 仅 Windows PowerShell 5.1；`pwsh` 不存在 | 影响 `scripts/v2/*.ps1` 的验证方式 |
+
+**直接后果**：所有需要真实数据库/Testcontainers 的门禁（附录 B Task 3 安装验证、Task 6 起的集成层、
+Task 14~16 全部）只能产出"代码 + 待环境"状态，不能声称已通过。
+
+## 1. 逐任务状态
+
+| Task | 范围 | 状态 | 证据路径 | 缺口 |
+|---|---|---|---|---|
+| 0 | 分支 + ADR + 依赖规则 + 迁移矩阵 + V1 清点 | 已验证（文档类） | `docs/architecture-v2/{ADR-001..004,DEPENDENCY-RULES,MIGRATION-MATRIX}.md`、`docs/architecture-v2/inventory/{apis,tables,events,risks}.tsv` | 矩阵签字栏待各角色填写 |
+| 1 | V2 Maven 模块与依赖边界 | 部分 | `server-v2/pom.xml` + 11 模块 pom、`V2ModuleArchitectureTest`（9 条规则） | 最近一次真实运行 7 failed（`failOnEmptyShould`），已加 `archunit.properties` 与补偿性 `V2ArchitectureCoverageTest`（待上游编译通过后复跑确认）；`mvn -B -ntp test -pl feige-bootstrap -am` 目前被并行实现中的 `feige-identity` 编译错误阻断 |
+| 2 | Kernel 标准 | 已验证 | `audit-evidence/task-2/kernel-test.log`、`audit-evidence/task-3/reactor-test.log`：`Tests run: 21, Failures: 0, Errors: 0` | 无 |
+| 3 | V2 数据库基线与 Schema Catalog | 部分（结构已验证，安装待环境） | `audit-evidence/task-3/schema-catalog.txt`：90 表 / 89 登记 / 62 TENANT_OWNED / 0 违规；`scripts/v2/check-schema-catalog.mjs` 退出码 0 | `V2SchemaInstallIT`（@Tag integration）需 Docker 才能证明"空库安装 + 重复执行零变更 + 唯一键拒绝"；`FlywayBaselineTest` 7 项静态断言尚未真实跑过（bootstrap 被上游阻断） |
+| 4 | 身份/租户/学生认证 | 进行中 | `server-v2/feige-identity/` | 编译未通过（并行实现中），测试待复跑 |
+| 5 | OpenAPI 与外部协议适配 | 进行中 | `packages/api-contract/`、`scripts/v2/check-contract-sync.mjs` | `PaymentCallbackAdapter` 需 money 端口先落地 |
+| 6 | Outbox/Inbox/回调 Inbox/任务平台 | 已验证（单元层） | `audit-evidence/task-6/platform-test.log`：`Tests run: 23, Failures: 0` → `OutboxCrashRecoveryTest` 8、`InboxIdempotencyTest` 6、`DurableJobAndReplayTest` 9 | 真 MQ（RabbitMQ quorum）与真库唯一键行为待环境；`RabbitEventPublisher` 尚未实现 |
+| 7 | 支付/钱包/账本 | 进行中 | `server-v2/feige-money/` | 同 Task 4 |
+| 8 | 二手/跑腿状态机 | 进行中 | `server-v2/feige-commerce/` | 同 Task 4 |
+| 9 | 内容/社交/访问策略 | 进行中 | `server-v2/{feige-content,feige-social}/` | 同 Task 4 |
+| 10 | 媒体/审核/搜索/AI/通知 | 未开始 | — | 依赖 Task 9 的端口 |
+| 11 | 课程/评价/运营/管理后台 | 未开始 | — | 依赖 Task 9/10 |
+| 12 | 前端 V2 API 层 | 进行中 | `apps/*/src/v2/` | 后端 Controller 未接线，契约同步脚本 B 侧预期 SKIP |
+| 13 | 观测/限流/配置/发布 | 进行中 | `docker-v2/`、`k8s-v2/`、`scripts/v2/*.ps1` | Docker/kubectl 不可用，只能做语法与引用完整性静态校验 |
+| 14 | 历史数据导入与校验 | **未开始（需真实源库）** | — | 见 §3 |
+| 15 | staging 全量切换演练 | **未开始（需 staging）** | — | 见 §3 |
+| 16 | 生产一次性切换与 V1 下线 | **未开始（需生产 + 多角色签字）** | — | 见 §3 |
+| 17 | 默认分支与交付物收口 | **未开始（前置 Task 16）** | — | 见 §3 |
+
+## 2. 已复现的门禁命令与真实输出
+
+```text
+# 附录 B Task 2 / Task 1 验证项
+$ cd server-v2 && mvn -B -ntp test -pl feige-kernel
+  Tests run: 21, Failures: 0, Errors: 0, Skipped: 0     → BUILD SUCCESS（第二次运行）
+  第一次运行输出（真实失败，已修）：
+    MoneyTest  8 run / 4 failures / 4 errors
+      根因 1：record 静态初始化顺序 —— ZERO_CNY 在 CURRENCY Pattern 之前构造 → ExceptionInInitializerError
+      根因 2：PublicId 把 RFC4122 variant 校验错放在 mostSignificantBits（应在 leastSignificantBits）
+      根因 3：测试对 0.005 元的舍入期望错误（实现为 HALF_UP=1 分，测试写 0）
+      处理：修实现 2 处 + 修测试期望 1 处，未放宽任何断言、未删除任何用例
+    PublicIdTest 4 run / 3 errors → 同 variant 根因
+$ cd server-v2 && mvn -B -ntp test -pl feige-platform -am
+  Tests run: 23, Failures: 0, Errors: 0（kernel 21 + contracts 6 + platform 23 全绿）→ BUILD SUCCESS
+$ node scripts/v2/check-schema-catalog.mjs
+  [check-schema-catalog] {"migrations":7,"tables":90,"catalogRows":89,"tenantOwned":62,"global":24,
+   "userOwned":2,"readModel":1,"appendOnly":15,"problems":0} → 退出码 0
+  首轮真实失败 64 项，根因：(a) 解析器只支持多行列定义，V7 单行表被误判无 tenant_id；
+  (b) secondhand_settlement_fact / errand_settlement_fact 确实缺 tenant_id NOT NULL（真缺陷，已补列）；
+  (c) credential 未登记 schema_catalog；(d) V7 登记行缺 created_by_migration 列（列数不匹配）。
+  处理：修解析器 + 修 3 处 schema/登记缺陷。
+```
+
+## 3. Task 14~17 的前置阻塞（明确不执行）
+
+以下动作需要真实环境或多角色签字，本会话一律**未执行**，也不接受用演练脚本、mock 或"看起来能跑"替代：
+
+1. 冻结 V1 写入、记录 GTID/binlog 位点、导出加密快照 —— 需要生产库访问与 DBA 在场。
+2. 全量 ETL 与逐表校验（行数/主键映射/金额汇总/账本平衡/状态分布/PII/孤儿/索引/外键）—— 需要源库 + `feige_campus_v2` 实例。
+3. staging 全量演练（停写、导入、回调切换、强更、故障注入、快照恢复）—— 需要 staging 与 Docker/K8s。
+4. 生产切换（DNS/网关、支付回调 URL、WebSocket/SSE 入口、开放写入、2 小时高频巡检、24 小时值守）—— 需要发布窗口与 SRE/支付/客服联合值班。
+5. V1 运行环境销毁（凭据撤销、网络入口、容器/任务/消费者）与旧库归档销毁审批。
+6. Task 17 删除默认分支中的 `server/` 可运行实现、`server-v2 → server` 目录收敛 —— 前置条件是 1~5 全部完成并签字。
+   在该前置未满足前删除 V1 代码 = 不可逆地摧毁在用系统的唯一来源，本会话不会做。
+
+## 4. 已登记的实现偏差（需评审确认，不隐瞒）
+
+| 计划要求 | V2 实际做法 | 理由 |
+|---|---|---|
+| 附录 B Task 3 文件名 `V1__v2_baseline.sql` 内含"完整基础表 + 账务 + 审计" | 账务与审计拆到 `V2__v2_money_and_audit.sql`，后续文件顺延到 V7 | 单文件 >500 行 DBA 无法逐行审；安装顺序不变，属可读性拆分 |
+| 附录 A §5.5 "使用官方 ES Java Client" | 搜索 adapter 走显式 REST 客户端（JDK HttpClient + 自管认证/信任库） | 官方 client 的 transport 与自签证书组合会引入额外版本风险；policy filter 前置与 rebuild/verify 流程必须可单测。待评审确认 |
+| Task 13 计划用 OpenTelemetry SDK | traceId 由 W3C `traceparent` 解析 + MDC 落日志，OTLP exporter 留给 bootstrap 配置 | 先保证字段维度可查（traceId/tenantId/actorId/eventId），避免为跑通门禁引入 agent 字节码增强 |
+| 蓝绿发布脚本 | `scripts/v2/blue-green-deploy.ps1` 实装为"V2 一次性切换编排"，脚本内显式声明不实现蓝绿/灰度/回切 V1 | 0A 节口径优先于文件名 |
+
+## 5. 下一步（本会话内）
+
+1. 上游四上下文编译通过后：全 reactor `mvn -B -ntp test` + 架构门禁复跑 + `V2ArchitectureCoverageTest`（R10）。
+2. `feige-infrastructure`：jOOQ 仓储、RabbitMQ/Redis/ES/OSS/渠道 adapter、`OutboxWriter`（同事务）。
+3. `feige-web`：V2 Controller 切片、`V2SecurityFilter`、`PaymentCallbackAdapter`、全局异常 → `ApiErrorEnvelope`。
+4. Task 10/11 平台用例（媒体/审核/搜索/AI/通知、课程/评价/运营/后台）。
+5. 门禁复跑汇总 + 遗留缺口与例外清单（供 PM/QA/DBA/SRE/安全签字）。
+
+---
+
+## 6. 2026-09-19 收口：Task 4~13 后端全量落地
+
+详细证据见 `audit-evidence/task-5-9/LEDGER-2026-09-19.md`（含命令、输出、逐条缺陷）。
+
+- 全 reactor `mvn test`：**11 个可测模块 403 例全绿**（kernel 21 / contracts 6 / identity 40 /
+  content 88 / social 10 / commerce 21 / money 29 / platform 136 / infrastructure 29 /
+  web 8 / bootstrap 15，含 9 条 ArchUnit 规则）。
+- `node scripts/v2/check-schema-catalog.mjs`：8 迁移 / 95 表 / 94 登记 / **problems=0**。
+- `node scripts/v2/assert-v2-only.mjs`：514 文件 / **hits=0** / exempted=7（每条豁免都带理由）。
+- 修正的实质缺陷 10 项，其中 4 项会造成生产事故：`tenant_id` 与契约类型不一致、
+  `mfa_enrollment_ticket` 缺共享密钥列、举报自动折叠必然抛错、
+  退款余额不足被上报为"受理成功"且把幂等键指向不存在记录。
+- 本轮新增交付面：`feige-web` 认证过滤器 + 发布闸门 + 统一错误协议 + Auth/Tenant 控制器；
+  `feige-infrastructure` 的 BCrypt / HMAC 索引 / TOTP / 令牌撤销 / 审计 / 幂等 / jOOQ Outbox /
+  六上下文事件发布适配器。
+- 仍未达成：V2 应用尚不能真实起服务（缺媒体/内容/交易/管理端 Controller 与 bootstrap 的
+  infra Bean 装配）；所有依赖 Docker/MySQL/Rabbit/ES/OSS/微信 的验证仍是 BLOCKED；
+  前端 `apps/*/src/v2` 与 `packages/api-contract` 不完整，前端门禁未跑。
+- 待查 P0 候选：并发结算偶发"两个调用方都拿到成功结果"（资金事实仍唯一，未解释成因），
+  已在台账中记录两次运行差异，留待复核。

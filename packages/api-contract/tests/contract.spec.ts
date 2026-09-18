@@ -1,0 +1,851 @@
+/**
+ * V2 契约门禁（主执行文档 附录B Task 5 交付物 B）。
+ *
+ * 这些用例不是为了"文档能解析"，而是把 7 条协议规则变成会失败的断言：
+ *  (i)   路径全集与路由表一致（不多不少）
+ *  (ii)  没有任何 path 含 /v1，一律 /api/v2 前缀
+ *  (iii) 所有 2xx 列表响应都是 { items, nextCursor, hasMore }，且不存在 page/size/offset
+ *  (iv)  任何 requestBody（含全部嵌套 schema）都不得出现 schoolId 属性
+ *  (v)   金额字段一律 integer + 同级 currency；时间一律 RFC3339
+ *  (vi)  每个写操作都声明 required 的 Idempotency-Key 头（唯一例外：供应商回调，且例外清单封闭）
+ *  (vii) 所有 4xx/5xx 响应引用 $Error
+ * 另加：错误码目录与 server-v2 ErrorCode 双向对齐、错误信封与 ApiErrorEnvelope 字段对齐、
+ *       事件目录与 EventKind 双向对齐、X-Client-Version/角色/公开面声明齐备、TS 生成物覆盖路由表。
+ */
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, it } from 'vitest'
+import { parse } from 'yaml'
+
+type Json = Record<string, unknown>
+type HttpMethod = 'get' | 'post' | 'put' | 'patch' | 'delete'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const ROOT = join(HERE, '..')
+const REPO = join(ROOT, '..', '..')
+
+const doc = parse(readFileSync(join(ROOT, 'openapi.yaml'), 'utf8')) as Json
+const EVENTS_DIR = join(ROOT, 'events')
+const ERROR_CODE_JAVA = join(REPO, 'server-v2', 'feige-kernel', 'src', 'main', 'java', 'com', 'feige', 'v2', 'kernel', 'error', 'ErrorCode.java')
+const ENVELOPE_JAVA = join(REPO, 'server-v2', 'feige-contracts', 'src', 'main', 'java', 'com', 'feige', 'v2', 'contracts', 'api', 'ApiErrorEnvelope.java')
+const EVENT_KIND_JAVA = join(REPO, 'server-v2', 'feige-contracts', 'src', 'main', 'java', 'com', 'feige', 'v2', 'contracts', 'event', 'EventKind.java')
+
+/** 路由表 = 附录B 交给本契约的唯一权威清单，逐条手抄，不得由 openapi.yaml 反推。 */
+const ROUTE_TABLE: Record<string, HttpMethod[]> = {
+  '/api/v2/auth/register': ['post'],
+  '/api/v2/auth/login': ['post'],
+  '/api/v2/auth/refresh': ['post'],
+  '/api/v2/auth/logout': ['post'],
+  '/api/v2/auth/password': ['post'],
+  '/api/v2/auth/mfa/enroll': ['post'],
+  '/api/v2/auth/mfa/verify': ['post'],
+  '/api/v2/auth/sessions': ['get'],
+  '/api/v2/auth/sessions/{id}': ['get', 'delete'],
+  '/api/v2/auth/schools/switch': ['post'],
+  '/api/v2/auth/me': ['get'],
+  '/api/v2/verifications': ['post', 'get'],
+  '/api/v2/verifications/me': ['get'],
+  '/api/v2/admin/verifications': ['get'],
+  '/api/v2/admin/verifications/{id}/approve': ['post'],
+  '/api/v2/admin/verifications/{id}/reject': ['post'],
+  '/api/v2/admin/verifications/{id}/revoke': ['post'],
+  '/api/v2/admin/schools/{id}/access-policy': ['get', 'put'],
+  '/api/v2/contents': ['post', 'get'],
+  '/api/v2/contents/{id}': ['get', 'patch', 'delete'],
+  '/api/v2/contents/{id}/repost': ['post'],
+  '/api/v2/contents/{id}/reports': ['post'],
+  '/api/v2/feed': ['get'],
+  '/api/v2/users/{id}/contents': ['get'],
+  '/api/v2/contents/{id}/comments': ['post', 'get'],
+  '/api/v2/comments/{id}/replies': ['post'],
+  '/api/v2/reactions': ['post'],
+  '/api/v2/reactions/{id}': ['delete'],
+  '/api/v2/favorites/folders': ['get', 'post'],
+  '/api/v2/favorites/folders/{id}/items': ['post'],
+  '/api/v2/follows': ['get', 'post'],
+  '/api/v2/dm/conversations': ['post', 'get'],
+  '/api/v2/dm/conversations/{id}/messages': ['post', 'get'],
+  '/api/v2/dm/messages/{id}/recall': ['post'],
+  '/api/v2/dm/messages/{id}/read': ['put'],
+  '/api/v2/notifications': ['get'],
+  '/api/v2/notifications/{id}/read': ['put'],
+  '/api/v2/profile-privacy': ['get', 'put'],
+  '/api/v2/secondhand/listings': ['post'],
+  '/api/v2/secondhand/listings/{id}': ['get'],
+  '/api/v2/secondhand/orders': ['post', 'get'],
+  '/api/v2/secondhand/orders/{id}': ['get'],
+  '/api/v2/secondhand/orders/{id}/ship': ['post'],
+  '/api/v2/secondhand/orders/{id}/confirm': ['post'],
+  '/api/v2/secondhand/orders/{id}/refund': ['post'],
+  '/api/v2/secondhand/orders/{id}/complete': ['post'],
+  '/api/v2/secondhand/orders/{id}/arbitration': ['post'],
+  '/api/v2/errand/orders': ['post', 'get'],
+  '/api/v2/errand/orders/{id}/accept': ['post'],
+  '/api/v2/errand/orders/{id}/pickup': ['post'],
+  '/api/v2/errand/orders/{id}/deliver': ['post'],
+  '/api/v2/errand/orders/{id}/complete': ['post'],
+  '/api/v2/errand/orders/{id}/cancel': ['post'],
+  '/api/v2/errand/riders/me': ['get', 'put'],
+  '/api/v2/errand/riders/me/eligibility': ['get', 'put'],
+  '/api/v2/wallet/top-up': ['post'],
+  '/api/v2/wallet': ['get'],
+  '/api/v2/wallet/ledger': ['get'],
+  '/api/v2/payments': ['post', 'get'],
+  '/api/v2/payments/{id}': ['get'],
+  '/api/v2/payments/{id}/refund': ['post'],
+  '/api/v2/refunds/{id}': ['get'],
+  '/api/v2/withdrawals': ['post', 'get'],
+  '/api/v2/withdrawals/{id}': ['get'],
+  '/api/v2/reconciliation/runs/{date}': ['get'],
+  '/api/v2/callbacks/wechat/pay': ['post'],
+  '/api/v2/callbacks/tianque/pay': ['post'],
+  '/api/v2/search/contents': ['get'],
+  '/api/v2/media': ['post'],
+  '/api/v2/media/{id}/download-url': ['get'],
+  '/api/v2/ai/conversations': ['post'],
+  '/api/v2/ai/conversations/{id}/messages': ['post'],
+  '/api/v2/ai/usage': ['get'],
+  '/api/v2/admin/contents': ['get', 'post'],
+  '/api/v2/admin/users': ['get', 'post'],
+  '/api/v2/admin/orders': ['get', 'post'],
+  '/api/v2/admin/boards': ['get', 'post'],
+  '/api/v2/admin/announcements': ['get', 'post'],
+  '/api/v2/admin/pages': ['get', 'post'],
+  '/api/v2/admin/activities': ['get', 'post'],
+  '/api/v2/admin/courses': ['get', 'post'],
+  '/api/v2/admin/ratings': ['get', 'post'],
+  '/api/v2/admin/feedback': ['get', 'post'],
+  '/api/v2/admin/audit-logs': ['get'],
+  '/api/v2/admin/exports': ['post'],
+  '/api/v2/admin/stats/overview': ['get'],
+  '/api/v2/ws/chat': ['get'],
+  '/api/v2/sse/remind': ['get'],
+}
+
+const WRITE_METHODS: HttpMethod[] = ['post', 'put', 'patch', 'delete']
+const HTTP_METHODS: HttpMethod[] = ['get', 'post', 'put', 'patch', 'delete']
+const TABLE_OPERATIONS = Object.entries(ROUTE_TABLE).flatMap(([path, methods]) => methods.map((method) => ({ path, method })))
+const TABLE_WRITE_COUNT = TABLE_OPERATIONS.filter((entry) => WRITE_METHODS.includes(entry.method)).length
+const TABLE_ADMIN_COUNT = TABLE_OPERATIONS.filter((entry) => entry.path.startsWith('/api/v2/admin/')).length
+/** 游标分页集合的数量（附录B 路由表中所有返回集合的读取口）。 */
+const EXPECTED_LIST_OPERATIONS = 30
+/** 幂等键由适配器从供应商通知 ID 派生的封闭例外清单（除此以外一律 required: true）。 */
+const DERIVED_IDEMPOTENCY_OPERATIONS = ['wechatPayCallback', 'tianquePayCallback']
+/** 不需要 bearer token 的封闭例外清单。 */
+const PUBLIC_OPERATIONS = ['authRegister', 'authLogin', 'authRefresh', 'wechatPayCallback', 'tianquePayCallback']
+const FORBIDDEN_PAGINATION_FIELDS = ['page', 'pageNum', 'pageSize', 'size', 'offset', 'total', 'pageToken', 'nextPageToken', 'currentPage']
+const UUID_V7_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+const ERROR_ENVELOPE_FIELDS = ['code', 'details', 'httpStatus', 'message', 'number', 'retryable', 'traceId']
+/** 供应商历史报文豁免 RFC3339 规则（原样接收，适配器负责转换）。 */
+const LEGACY_PROVIDER_SCHEMAS = /CallbackPayload|ProviderCallbackAck/
+
+// ==================== 小工具 ====================
+
+function isObject(value: unknown): value is Json {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function refTarget(ref: string): Json | undefined {
+  if (!ref.startsWith('#/')) return undefined
+  const walked = ref.slice(2).split('/').reduce<unknown>((node, token) => {
+    const key = token.replace(/~1/g, '/').replace(/~0/g, '~')
+    return isObject(node) ? node[key] : undefined
+  }, doc)
+  return isObject(walked) ? walked : undefined
+}
+
+/** 解 $ref 链（本契约无自引用环，深度上限只是保险）。 */
+function deref(node: unknown): unknown {
+  let current = node
+  for (let depth = 0; depth < 8; depth += 1) {
+    if (!isObject(current)) return current
+    const ref = current.$ref
+    if (typeof ref !== 'string') return current
+    const target = refTarget(ref)
+    if (!target) throw new Error(`无法解析的 $ref: ${ref}`)
+    current = target
+  }
+  return current
+}
+
+function schemaType(node: unknown): string[] {
+  const schema = deref(node)
+  if (!isObject(schema)) return []
+  const raw = schema.type
+  if (typeof raw === 'string') return [raw]
+  if (Array.isArray(raw)) return raw.filter((item): item is string => typeof item === 'string')
+  return []
+}
+
+function propertiesOf(schema: Json | undefined): Record<string, unknown> {
+  return isObject(schema) && isObject(schema.properties) ? (schema.properties as Record<string, unknown>) : {}
+}
+
+function isMoneyField(name: string): boolean {
+  return /amount/i.test(name) || /minor$/i.test(name)
+}
+
+interface OperationView {
+  path: string
+  method: HttpMethod
+  operationId: string
+  operation: Json
+  pathItem: Json
+}
+
+function operations(): OperationView[] {
+  const result: OperationView[] = []
+  const paths = doc.paths
+  if (!isObject(paths)) throw new Error('openapi.yaml 缺少 paths')
+  for (const [path, rawPathItem] of Object.entries(paths)) {
+    if (!isObject(rawPathItem)) continue
+    for (const method of HTTP_METHODS) {
+      const operation = rawPathItem[method]
+      if (!isObject(operation)) continue
+      result.push({
+        path,
+        method,
+        operationId: typeof operation.operationId === 'string' ? operation.operationId : `${method}-${path}`,
+        operation,
+        pathItem: rawPathItem,
+      })
+    }
+  }
+  return result
+}
+
+function mergedParameters(view: OperationView): Json[] {
+  const collect = (raw: unknown): Json[] => (Array.isArray(raw) ? raw.filter(isObject) : [])
+  return [...collect(view.pathItem.parameters), ...collect(view.operation.parameters)].map(
+    (parameter) => deref(parameter) as Json,
+  )
+}
+
+function responseEntries(operation: Json): Array<[string, Json]> {
+  if (!isObject(operation.responses)) return []
+  return Object.entries(operation.responses).filter((entry): entry is [string, Json] => isObject(entry[1]))
+}
+
+/** raw=true 返回未解引用的 schema（用于断言"确实写成 $ref"）。 */
+function schemaOfResponse(response: Json, raw = false): Json | undefined {
+  if (!isObject(response.content)) return undefined
+  const media = response.content['application/json'] ?? response.content['text/event-stream']
+  if (!isObject(media) || !isObject(media.schema)) return undefined
+  return raw ? media.schema : (deref(media.schema) as Json)
+}
+
+/** 遍历文档中所有对象 schema（组件 + 请求/响应内联），供全局字段规则使用。 */
+function* allObjectSchemas(): Generator<{ schema: Json; name: string }> {
+  const components = isObject(doc.components) && isObject(doc.components.schemas)
+    ? (doc.components.schemas as Record<string, unknown>)
+    : {}
+  for (const [name, value] of Object.entries(components)) {
+    yield* descend(value, `components/schemas/${name}`, new Set<unknown>())
+  }
+  const paths = isObject(doc.paths) ? (doc.paths as Record<string, unknown>) : {}
+  for (const [path, rawPathItem] of Object.entries(paths)) {
+    if (!isObject(rawPathItem)) continue
+    for (const method of HTTP_METHODS) {
+      const operation = rawPathItem[method]
+      if (!isObject(operation)) continue
+      const body = isObject(operation.requestBody) ? operation.requestBody.content : undefined
+      if (body !== undefined) yield* descend(body, `paths.${path}.${method}.requestBody`, new Set<unknown>())
+      for (const [status, response] of responseEntries(operation)) {
+        if (isObject(response.content)) yield* descend(response.content, `paths.${path}.${method}.${status}`, new Set<unknown>())
+      }
+    }
+  }
+}
+
+function* descend(node: unknown, name: string, seen: Set<unknown>): Generator<{ schema: Json; name: string }> {
+  if (Array.isArray(node)) {
+    for (const item of node) yield* descend(item, name, seen)
+    return
+  }
+  if (!isObject(node) || seen.has(node)) return
+  seen.add(node)
+  if (isObject(node.properties)) yield { schema: node, name }
+  for (const key of ['properties', 'items', 'additionalProperties', 'allOf', 'oneOf', 'anyOf', 'not', 'patternProperties', 'content', 'schema']) {
+    const child = node[key]
+    if (isObject(child) || Array.isArray(child)) yield* descend(child, name, seen)
+  }
+}
+
+/** 收集某个 schema 内的全部属性名（含 $ref 展开与 allOf/oneOf 分支）。 */
+function propertyNamesIn(schema: unknown, out = new Set<string>(), seen = new Set<unknown>()): Set<string> {
+  if (Array.isArray(schema)) {
+    for (const item of schema) propertyNamesIn(item, out, seen)
+    return out
+  }
+  const node = deref(schema)
+  if (!isObject(node) || seen.has(node)) return out
+  seen.add(node)
+  for (const key of Object.keys(propertiesOf(node))) out.add(key)
+  for (const key of ['properties', 'items', 'additionalProperties', 'allOf', 'oneOf', 'anyOf', 'not']) {
+    if (node[key] !== undefined) propertyNamesIn(node[key], out, seen)
+  }
+  return out
+}
+
+// ==================== (i)(ii) 路由面 ====================
+
+describe('V2 路由表', () => {
+  it('路径与 HTTP 方法与路由表完全一致（不多不少）', () => {
+    const actual = new Map<string, string[]>()
+    for (const [path, rawPathItem] of Object.entries(doc.paths as Json)) {
+      if (!isObject(rawPathItem)) continue
+      actual.set(path, HTTP_METHODS.filter((method) => isObject(rawPathItem[method])).sort())
+    }
+    expect([...actual.keys()].sort()).toEqual(Object.keys(ROUTE_TABLE).sort())
+    for (const [path, methods] of Object.entries(ROUTE_TABLE)) {
+      expect(actual.get(path), `${path} 的方法集`).toEqual([...methods].sort())
+    }
+    expect(operations().length).toBe(TABLE_OPERATIONS.length)
+    expect(TABLE_OPERATIONS.length).toBe(116)
+  })
+
+  it('每个操作都有全局唯一且小驼峰的 operationId', () => {
+    const ids = operations().map((view) => view.operationId)
+    expect(new Set(ids).size).toBe(ids.length)
+    for (const id of ids) expect(id).toMatch(/^[a-z][A-Za-z0-9]+$/)
+  })
+
+  it('不存在 /v1 或任何非 /api/v2 前缀的路由', () => {
+    for (const path of Object.keys(doc.paths as Json)) {
+      expect(path, `路径 ${path} 必须以 /api/v2/ 开头`).toMatch(/^\/api\/v2\/[^/]/)
+      expect(path).not.toMatch(/\/v1(\/|$)/)
+    }
+    const raw = readFileSync(join(ROOT, 'openapi.yaml'), 'utf8')
+    expect(raw).not.toMatch(/\/api\/v1\//)
+    expect(raw).not.toMatch(/['"]\/v1\//)
+  })
+
+  it('servers 不指向任何 v1 网关', () => {
+    expect(Array.isArray(doc.servers)).toBe(true)
+    for (const server of doc.servers as Json[]) expect(String(server.url)).not.toMatch(/\/v1\/?$/)
+  })
+
+  it('文档声明了 7 条协议规则（x-protocol-rules 不得丢失）', () => {
+    const rules = doc['x-protocol-rules']
+    expect(isObject(rules)).toBe(true)
+    const typed = rules as Json
+    expect(typed.prefix).toBe('/api/v2')
+    expect(typed.pagination).toBe('cursor')
+    expect(typed.idempotencyHeader).toBe('Idempotency-Key')
+    expect(typed.idempotencyPattern).toBe('^[A-Za-z0-9_-]{8,64}$')
+    expect(typed.clientVersionHeader).toBe('X-Client-Version')
+    expect(typed.forbiddenSecurityFields).toEqual(['schoolId'])
+    expect(typed.moneyEncoding).toBe('amountMinor+currency')
+  })
+})
+
+// ==================== (iii) 游标分页 ====================
+
+describe('游标分页协议', () => {
+  const listOperations = operations().filter((view) => view.operation['x-list'] === true)
+
+  it('列表操作规模与路由表相符', () => {
+    expect(listOperations.length).toBe(EXPECTED_LIST_OPERATIONS)
+  })
+
+  it('每个 2xx 列表响应都含 items/nextCursor/hasMore 且类型正确', () => {
+    for (const view of listOperations) {
+      const label = `${view.method.toUpperCase()} ${view.path}`
+      const entries = responseEntries(view.operation).filter((status) => /^2\d\d$/.test(status[0]))
+      expect(entries.length, `${label} 必须有 2xx`).toBeGreaterThan(0)
+      for (const [status, response] of entries) {
+        const schema = schemaOfResponse(response)
+        expect(schema, `${label} ${status} 必须有 JSON 响应体`).toBeDefined()
+        const props = propertiesOf(schema)
+        expect(Object.keys(props), `${label} ${status} 游标信封不完整`)
+          .toEqual(expect.arrayContaining(['items', 'nextCursor', 'hasMore']))
+        expect(schemaType(props.items), `${label} ${status}.items 必须是数组`).toContain('array')
+        expect(schemaType(props.hasMore), `${label} ${status}.hasMore 必须是 boolean`).toContain('boolean')
+        expect(schemaType(props.nextCursor).length, `${label} ${status}.nextCursor 必须是可空字符串`).toBeGreaterThan(0)
+        expect(schemaType(props.nextCursor)).toContain('string')
+      }
+    }
+  })
+
+  it('列表操作一律声明 cursor + limit，且不出现 page/size/offset', () => {
+    for (const view of listOperations) {
+      const label = `${view.method.toUpperCase()} ${view.path}`
+      const query = mergedParameters(view).filter((parameter) => parameter.in === 'query').map((parameter) => String(parameter.name))
+      expect(query, `${label} 必须带 cursor+limit`).toEqual(expect.arrayContaining(['cursor', 'limit']))
+      for (const name of query) expect(FORBIDDEN_PAGINATION_FIELDS, `${label} 使用了 ${name}`).not.toContain(name)
+    }
+  })
+
+  it('全文档 schema 属性与查询参数都不使用非法分页字段名', () => {
+    for (const { schema, name } of allObjectSchemas()) {
+      for (const key of Object.keys(propertiesOf(schema))) {
+        expect(FORBIDDEN_PAGINATION_FIELDS, `${name} 暴露分页字段 ${key}`).not.toContain(key)
+      }
+    }
+    for (const view of operations()) {
+      for (const parameter of mergedParameters(view)) {
+        expect(FORBIDDEN_PAGINATION_FIELDS, `${view.path} 的查询参数 ${String(parameter.name)}`).not.toContain(String(parameter.name))
+      }
+    }
+  })
+
+  it('任何带 items 属性的 schema 都是游标分页信封', () => {
+    for (const { schema, name } of allObjectSchemas()) {
+      const props = propertiesOf(schema)
+      if (!('items' in props)) continue
+      expect(Object.keys(props), `${name} 是列表信封但缺游标字段`).toEqual(expect.arrayContaining(['items', 'nextCursor', 'hasMore']))
+    }
+  })
+})
+
+// ==================== (iv) 租户字段 ====================
+
+describe('租户上下文只能由服务端从 access token 得出', () => {
+  const requestBodies = operations()
+    .filter((view) => isObject(view.operation.requestBody) && isObject((view.operation.requestBody as Json).content))
+    .map((view) => ({ view, content: ((view.operation.requestBody as Json).content) as Json }))
+
+  it('带请求体的操作规模正确', () => {
+    expect(requestBodies.length).toBe(57)
+  })
+
+  it('任何 requestBody 都不含 schoolId 属性（含嵌套与 allOf）', () => {
+    let inspected = 0
+    for (const { view, content } of requestBodies) {
+      for (const media of Object.values(content)) {
+        if (!isObject(media) || !isObject(media.schema)) continue
+        inspected += 1
+        const names = [...propertyNamesIn(media.schema)]
+        const label = `${view.method.toUpperCase()} ${view.path}`
+        for (const name of names) {
+          expect(name.toLowerCase(), `${label} 请求体出现 ${name}`).not.toBe('schoolid')
+          expect(name, `${label} 请求体出现 ${name}`).not.toMatch(/^(schoolId|school_id|targetSchoolId|currentSchoolId)$/)
+        }
+      }
+    }
+    expect(inspected).toBe(requestBodies.length)
+  })
+
+  it('全文档（响应 schema 与参数名）也不出现 schoolId', () => {
+    for (const { schema, name } of allObjectSchemas()) {
+      for (const key of Object.keys(propertiesOf(schema))) {
+        expect(key.toLowerCase(), `${name} 的属性 ${key} 不得使用 schoolId 命名`).not.toBe('schoolid')
+      }
+    }
+    for (const view of operations()) {
+      for (const parameter of mergedParameters(view)) {
+        expect(String(parameter.name).toLowerCase(), `${view.path} 参数 ${String(parameter.name)}`).not.toBe('schoolid')
+      }
+    }
+  })
+
+    /** TenantId 与资源 ID 的区别是刻意的：数值取值域，但走十进制字符串（见 openapi.yaml 注释）。 */
+  function numericTenantId(raw: unknown) {
+    const schema = raw as Json
+    expect(schemaType(schema)).toContain('string')
+    expect(String(schema.pattern)).toBe('^[0-9]{1,19}$')
+  }
+
+  it('跨校读取用显式命名并把 tenantId 作为响应字段', () => {
+    const overview = (doc.paths as Json)['/api/v2/admin/stats/overview'] as Json
+    const schema = schemaOfResponse((responseEntries(overview.get as Json)[0])[1])
+    const props = propertiesOf(schema)
+    expect(Object.keys(props)).toContain('tenantId')
+    expect(String((props.tenantId as Json).$ref)).toBe('#/components/schemas/TenantId')
+    numericTenantId(deref((props.tenantId as Json) as Json))
+    const tenantStat = propertiesOf(deref({ $ref: '#/components/schemas/TenantStat' }) as Json)
+    expect(String((tenantStat.tenantId as Json).$ref)).toBe('#/components/schemas/TenantId')
+    numericTenantId(deref((tenantStat.tenantId as Json) as Json))
+  })
+
+  it('ID 统一 UUIDv7 字符串', () => {
+    const uuid = deref({ $ref: '#/components/schemas/UuidV7' }) as Json
+    expect(uuid.pattern).toBe(UUID_V7_PATTERN)
+    expect(schemaType(uuid)).toContain('string')
+    const props = propertiesOf(deref({ $ref: '#/components/schemas/Content' }) as Json)
+    expect(String((props.id as Json).$ref)).toBe('#/components/schemas/UuidV7')
+  })
+})
+
+// ==================== (v) 金额与时间编码 ====================
+
+describe('金额一律 amountMinor + currency，时间一律 RFC3339', () => {
+  it('契约内金额视图规模正确', () => {
+    const moneySchemas = Object.entries((doc.components as Json).schemas as Json)
+      .filter(([, schema]) => Object.keys(propertiesOf(schema as Json)).some(isMoneyField))
+    expect(moneySchemas.length).toBeGreaterThanOrEqual(25)
+    expect(moneySchemas.map(([name]) => name)).toEqual(
+      expect.arrayContaining(['WalletAccount', 'PaymentOrder', 'RefundOrder', 'WithdrawalOrder', 'LedgerEntry', 'SecondhandOrder', 'ErrandOrder', 'StatMetrics']))
+  })
+
+  it('每个金额字段都是整数且同级存在 currency', () => {
+    const visited: string[] = []
+    for (const { schema, name } of allObjectSchemas()) {
+      const props = propertiesOf(schema)
+      const moneyKeys = Object.keys(props).filter(isMoneyField)
+      if (moneyKeys.length === 0) continue
+      visited.push(name)
+      for (const key of moneyKeys) {
+        const types = schemaType(props[key])
+        const label = `${name}.${key}`
+        expect(types.length, `${label} 必须是标量`).toBeGreaterThan(0)
+        expect(types, `${label} 金额必须是 integer，实际 ${types.join('|')}`).toContain('integer')
+        expect(types, `${label} 不得是浮点`).not.toContain('number')
+        expect(types, `${label} 不得是字符串小数`).not.toContain('string')
+      }
+      expect(Object.keys(props), `${name} 含金额字段但缺同级 currency`).toContain('currency')
+      expect(schemaType(props.currency), `${name}.currency 必须是字符串`).toContain('string')
+    }
+    expect(visited.length).toBeGreaterThanOrEqual(25)
+  })
+
+  it('时间字段一律 RFC3339 date-time（供应商历史报文除外）', () => {
+    for (const { schema, name } of allObjectSchemas()) {
+      if (LEGACY_PROVIDER_SCHEMAS.test(name)) continue
+      for (const [key, value] of Object.entries(propertiesOf(schema))) {
+        if (!key.endsWith('At') && !/time/i.test(key) && key !== 'date') continue
+        const resolved = deref(value) as Json
+        const types = schemaType(value)
+        if (types.includes('integer') || types.includes('number') || !types.includes('string')) continue
+        const compliant = resolved.format === 'date-time' || resolved.format === 'date'
+          || (typeof resolved.$ref === 'string' && /DateTimeRfc3339|DateOnly/.test(resolved.$ref))
+        expect(compliant, `${name}.${key} 必须是 date-time/date 的 RFC3339 字符串`).toBe(true)
+      }
+    }
+  })
+})
+
+// ==================== (vi) 幂等键 ====================
+
+describe('写操作幂等键', () => {
+  const writes = operations().filter((view) => WRITE_METHODS.includes(view.method))
+
+  it('写操作规模与路由表一致', () => {
+    expect(writes.length).toBe(TABLE_WRITE_COUNT)
+    expect(TABLE_WRITE_COUNT).toBe(67)
+  })
+
+  it('每个写操作都声明格式受约束的 Idempotency-Key 头', () => {
+    for (const view of writes) {
+      const label = `${view.method.toUpperCase()} ${view.path}`
+      const header = mergedParameters(view).find((parameter) => parameter.name === 'Idempotency-Key')
+      expect(header, `${label} 缺少 Idempotency-Key 头`).toBeDefined()
+      const schema = deref((header as Json).schema) as Json
+      expect(schemaType(schema)).toContain('string')
+      expect(String(schema.pattern), `${label} 幂等键格式必须是 [A-Za-z0-9_-]{8,64}`).toBe('^[A-Za-z0-9_-]{8,64}$')
+    }
+  })
+
+  it('除供应商回调外一律 required: true，且例外清单封闭', () => {
+    const derived = writes.filter((view) => typeof view.operation['x-idempotency-source'] === 'string')
+    expect(derived.map((view) => view.operationId).sort()).toEqual([...DERIVED_IDEMPOTENCY_OPERATIONS].sort())
+    for (const view of writes) {
+      const label = `${view.method.toUpperCase()} ${view.path}`
+      const header = mergedParameters(view).find((parameter) => parameter.name === 'Idempotency-Key') as Json
+      if (DERIVED_IDEMPOTENCY_OPERATIONS.includes(view.operationId)) {
+        expect(header.required, `${label} 派生幂等键应为可选`).toBeFalsy()
+        continue
+      }
+      expect(header.required, `${label} 的 Idempotency-Key 必须 required`).toBe(true)
+    }
+  })
+
+  it('供应商回调不要求业务鉴权但必须声明验签方式', () => {
+    const callbacks = writes.filter((view) => view.path.startsWith('/api/v2/callbacks/'))
+    expect(callbacks.length).toBe(2)
+    for (const view of callbacks) {
+      expect(view.operation.security).toEqual([])
+      expect(typeof view.operation['x-provider-verification']).toBe('string')
+    }
+  })
+})
+
+// ==================== (vii) 错误信封 ====================
+
+describe('错误协议', () => {
+  it('$Error 与 ApiErrorEnvelope 字段一比一', () => {
+    const error = deref({ $ref: '#/components/schemas/Error' }) as Json
+    expect(Object.keys(propertiesOf(error)).sort()).toEqual([...ERROR_ENVELOPE_FIELDS].sort())
+    expect((error.required as string[]).sort()).toEqual([...ERROR_ENVELOPE_FIELDS].sort())
+    expect(error.additionalProperties).toBe(false)
+
+    expect(existsSync(ENVELOPE_JAVA), `缺少 ${ENVELOPE_JAVA}`).toBe(true)
+    const java = readFileSync(ENVELOPE_JAVA, 'utf8')
+    const record = /record\s+ApiErrorEnvelope\s*\(([\s\S]*?)\)\s*\{/.exec(java)
+    expect(record, 'ApiErrorEnvelope 记录头解析失败').not.toBeNull()
+    const components = (record as RegExpExecArray)[1]
+      .replace(/<[^>]*>/g, '')
+      .split(',')
+      .map((part) => part.trim().split(/\s+/).pop() ?? '')
+      .filter(Boolean)
+    expect(components.sort()).toEqual([...ERROR_ENVELOPE_FIELDS].sort())
+  })
+
+  it('所有 4xx/5xx 响应都通过 $ref 引用统一错误信封', () => {
+    let checked = 0
+    for (const view of operations()) {
+      for (const [status, response] of responseEntries(view.operation)) {
+        if (!/^[45]\d\d$/.test(status)) continue
+        checked += 1
+        const label = `${view.method.toUpperCase()} ${view.path} ${status}`
+        const resolved = deref(response) as Json
+        expect(typeof resolved.description, `${label} 缺少 description`).toBe('string')
+        const schema = schemaOfResponse(resolved, true)
+        expect(schema, `${label} 必须有 application/json 错误体`).toBeDefined()
+        expect(String((schema as Json).$ref), `${label} 必须引用统一错误信封`).toBe('#/components/schemas/Error')
+      }
+    }
+    expect(checked).toBeGreaterThanOrEqual(300)
+  })
+
+  it('错误码目录与 server-v2 ErrorCode 双向一致', () => {
+    expect(existsSync(ERROR_CODE_JAVA), `缺少 ${ERROR_CODE_JAVA}`).toBe(true)
+    const java = readFileSync(ERROR_CODE_JAVA, 'utf8')
+    const fromJava = [...java.matchAll(/^\s*([A-Z][A-Z0-9_]+)\((\d[\d_]*)\s*,\s*(\d{3})\s*,\s*"([^"]*)"\s*,\s*(true|false)\)/gm)]
+      .map((match) => ({
+        code: match[1],
+        number: Number(match[2].replace(/_/g, '')),
+        httpStatus: Number(match[3]),
+        message: match[4],
+        retryable: match[5] === 'true',
+      }))
+    expect(fromJava.length).toBeGreaterThan(60)
+
+    const catalog = doc['x-error-catalog']
+    expect(Array.isArray(catalog)).toBe(true)
+    const entries = catalog as Json[]
+    expect(entries.length).toBe(fromJava.length)
+    const byCode = new Map(entries.map((entry) => [String(entry.code), entry]))
+    for (const item of fromJava) {
+      const declared = byCode.get(item.code)
+      expect(declared, `openapi 未登记错误码 ${item.code}`).toBeDefined()
+      expect(Number((declared as Json).number), `${item.code}.number`).toBe(item.number)
+      expect(Number((declared as Json).httpStatus), `${item.code}.httpStatus`).toBe(item.httpStatus)
+      expect(Boolean((declared as Json).retryable), `${item.code}.retryable`).toBe(item.retryable)
+      expect(String((declared as Json).message), `${item.code}.message`).toBe(item.message)
+    }
+    const javaCodes = new Set(fromJava.map((item) => item.code))
+    for (const code of byCode.keys()) expect(javaCodes.has(code), `openapi 多登记了 ${code}`).toBe(true)
+
+    const enumSchema = deref({ $ref: '#/components/schemas/ErrorCode' }) as Json
+    expect((enumSchema.enum as string[]).slice().sort()).toEqual([...javaCodes].sort())
+  })
+
+  it('401 刷新 / 426 强更 / 503 冻结写 语义齐备', () => {
+    const byCode = new Map((doc['x-error-catalog'] as Json[]).map((entry) => [String(entry.code), entry]))
+    expect(Number(byCode.get('CLIENT_UPGRADE_REQUIRED')?.httpStatus)).toBe(426)
+    expect(Boolean(byCode.get('CLIENT_UPGRADE_REQUIRED')?.retryable)).toBe(false)
+    expect(Number(byCode.get('WRITE_FROZEN')?.httpStatus)).toBe(503)
+    expect(Boolean(byCode.get('WRITE_FROZEN')?.retryable)).toBe(true)
+    expect(Number(byCode.get('AUTH_TOKEN_EXPIRED')?.httpStatus)).toBe(401)
+    expect(Boolean(byCode.get('AUTH_TOKEN_EXPIRED')?.retryable)).toBe(true)
+    expect(Number(byCode.get('RATE_LIMITED')?.httpStatus)).toBe(429)
+    expect(Boolean(byCode.get('RATE_LIMITED')?.retryable)).toBe(true)
+    const responses = (doc.components as Json).responses as Json
+    for (const key of ['Unauthorized', 'UpgradeRequired', 'ServiceUnavailable', 'RateLimited']) {
+      expect(responses, `缺少横切响应 ${key}`).toHaveProperty(key)
+      const resolved = deref(responses[key]) as Json
+      expect(String((schemaOfResponse(resolved, true) as Json).$ref)).toBe('#/components/schemas/Error')
+    }
+  })
+})
+
+// ==================== 客户端版本头与安全面 ====================
+
+describe('客户端版本与安全面', () => {
+  it('每个操作都要求 X-Client-Version（426 判定依据）', () => {
+    for (const view of operations()) {
+      const header = mergedParameters(view).find((parameter) => parameter.name === 'X-Client-Version')
+      expect(header, `${view.method.toUpperCase()} ${view.path} 缺少 X-Client-Version`).toBeDefined()
+      expect((header as Json).required).toBe(true)
+      const schema = deref((header as Json).schema) as Json
+      expect(schemaType(schema)).toContain('string')
+    }
+  })
+
+  it('除封闭例外清单外一律需要 bearer token', () => {
+    for (const view of operations()) {
+      const label = `${view.method.toUpperCase()} ${view.path}`
+      const security = view.operation.security
+      if (PUBLIC_OPERATIONS.includes(view.operationId)) {
+        expect(security, `${label} 应为公开路由`).toEqual([])
+        continue
+      }
+      expect(security ?? (doc.security as Json[]), `${label} 必须声明鉴权`)
+        .toEqual(expect.arrayContaining([expect.objectContaining({ bearerAuth: [] })]))
+    }
+    const declared = operations().filter((view) => Array.isArray(view.operation.security) && (view.operation.security as unknown[]).length === 0)
+    expect(declared.map((view) => view.operationId).sort()).toEqual([...PUBLIC_OPERATIONS].sort())
+  })
+
+  it('管理端操作必须声明角色，且角色取自 ActorRole 目录', () => {
+    const roleSchema = deref({ $ref: '#/components/schemas/ActorRole' }) as Json
+    const roles = new Set(roleSchema.enum as string[])
+    let adminOps = 0
+    for (const view of operations()) {
+      if (!view.path.startsWith('/api/v2/admin/')) continue
+      adminOps += 1
+      const declared = view.operation['x-roles']
+      expect(Array.isArray(declared), `${view.method.toUpperCase()} ${view.path} 缺少 x-roles`).toBe(true)
+      for (const role of declared as string[]) expect(roles.has(role), `未知角色 ${role}`).toBe(true)
+    }
+    expect(adminOps).toBe(TABLE_ADMIN_COUNT)
+    expect(TABLE_ADMIN_COUNT).toBe(29)
+  })
+})
+
+// ==================== 事件目录 ====================
+
+interface JavaEvent {
+  name: string
+  eventType: string
+  eventVersion: number
+  aggregateType: string
+  producer: string
+  category: string
+  priority: string
+}
+
+function parseJavaEvents(): JavaEvent[] {
+  expect(existsSync(EVENT_KIND_JAVA), `缺少 ${EVENT_KIND_JAVA}`).toBe(true)
+  const java = readFileSync(EVENT_KIND_JAVA, 'utf8')
+  return [...java.matchAll(/^\s*([A-Z][A-Z0-9_]+)\("([a-zA-Z.]+)",\s*(\d+),\s*"([a-z0-9_]+)",\s*"([a-z]+)",\s*Category\.(\w+),\s*Priority\.(\w+)\)/gm)]
+    .map((match) => ({
+      name: match[1],
+      eventType: match[2],
+      eventVersion: Number(match[3]),
+      aggregateType: match[4],
+      producer: match[5],
+      category: match[6],
+      priority: match[7],
+    }))
+}
+
+const EVENT_FILES = ['money.yaml', 'trade.yaml', 'content-access.yaml', 'notification.yaml', 'platform.yaml']
+
+interface DeclaredEvent extends JavaEvent {
+  file: string
+  payload: Json
+  channels: string[]
+  delivery: string
+}
+
+function declaredEvents(): DeclaredEvent[] {
+  const result: DeclaredEvent[] = []
+  for (const file of EVENT_FILES) {
+    const path = join(EVENTS_DIR, file)
+    expect(existsSync(path), `缺少事件文件 ${file}`).toBe(true)
+    const eventDoc = parse(readFileSync(path, 'utf8')) as Json
+    const categories = Array.isArray(eventDoc.categories) ? (eventDoc.categories as string[]) : [String(eventDoc.category)]
+    const channelNodes = Array.isArray(eventDoc.channels) ? (eventDoc.channels as Json[]) : [eventDoc.channel as Json]
+    const channels = channelNodes.map((channel) => String(channel.name))
+    const deliveries = channelNodes.map((channel) => String(channel.delivery))
+    expect(isObject(eventDoc.events), `${file} 必须声明 events`).toBe(true)
+    for (const [key, raw] of Object.entries(eventDoc.events as Json)) {
+      expect(isObject(raw), `${file}#${key} 必须是对象`).toBe(true)
+      const entry = raw as Json
+      const payload = entry.payload
+      expect(isObject(payload), `${file}#${key} 必须有 payload schema`).toBe(true)
+      expect(Array.isArray((payload as Json).required), `${file}#${key} payload 必须声明 required`).toBe(true)
+      expect(isObject((payload as Json).properties), `${file}#${key} payload 必须声明 properties`).toBe(true)
+      expect((payload as Json).additionalProperties, `${file}#${key} payload 必须封闭字段`).toBe(false)
+      result.push({
+        name: key,
+        eventType: String(entry.eventType),
+        eventVersion: Number(entry.eventVersion),
+        aggregateType: String(entry.aggregateType),
+        producer: String(entry.producer),
+        category: String(entry.category ?? categories[0]),
+        priority: String(entry.priority),
+        file,
+        payload: payload as Json,
+        channels,
+        delivery: deliveries[0],
+      })
+    }
+  }
+  return result
+}
+
+describe('事件契约与 EventKind 对齐', () => {
+  it('事件双向一致：不多登记、不漏登记、字段全等', () => {
+    const fromJava = parseJavaEvents()
+    const fromYaml = declaredEvents()
+    expect(fromJava.length).toBe(28)
+    expect(fromYaml.length).toBe(fromJava.length)
+    const index = new Map(fromYaml.map((item) => [`${item.eventType}@${item.eventVersion}`, item]))
+    for (const java of fromJava) {
+      const key = `${java.eventType}@${java.eventVersion}`
+      const declared = index.get(key)
+      expect(declared, `事件 ${key} 未在 events/ 登记`).toBeDefined()
+      const typed = declared as DeclaredEvent
+      expect(typed.aggregateType, `${key}.aggregateType`).toBe(java.aggregateType)
+      expect(typed.producer, `${key}.producer`).toBe(java.producer)
+      expect(typed.priority, `${key}.priority`).toBe(java.priority)
+      expect(typed.category, `${key}.category`).toBe(java.category)
+      const queue = `feige.v2.${java.category.toLowerCase()}.queue`
+      expect(typed.channels, `${key} 未落在 EventKind.queueName() 的队列`).toContain(queue)
+    }
+    for (const declared of fromYaml) {
+      expect(fromJava.some((java) => java.eventType === declared.eventType && java.eventVersion === declared.eventVersion),
+        `events/ 登记了未入 EventKind 的事件 ${declared.eventType}@${declared.eventVersion}`).toBe(true)
+      expect(declared.name).toBe(declared.eventType)
+    }
+  })
+
+  it('资金与交易事件走独立队列且要求可靠投递，通知类可重建', () => {
+    const money = parse(readFileSync(join(EVENTS_DIR, 'money.yaml'), 'utf8')) as Json
+    const trade = parse(readFileSync(join(EVENTS_DIR, 'trade.yaml'), 'utf8')) as Json
+    const notify = parse(readFileSync(join(EVENTS_DIR, 'notification.yaml'), 'utf8')) as Json
+    expect((money.channel as Json).name).toBe('feige.v2.money.queue')
+    expect((trade.channel as Json).name).toBe('feige.v2.trade.queue')
+    expect((money.channel as Json).delivery).toBe('durable-required')
+    expect((trade.channel as Json).delivery).toBe('durable-required')
+    expect((money.channel as Json).ack).toBe('manual')
+    expect((trade.channel as Json).ack).toBe('manual')
+    expect((money.channel as Json).ttlMs, '资金队列不得有 TTL').toBeUndefined()
+    expect((trade.channel as Json).ttlMs, '交易队列不得有 TTL').toBeUndefined()
+    expect((notify.channel as Json).name).toBe('feige.v2.notify.queue')
+    expect(Number((notify.channel as Json).ttlMs)).toBeGreaterThan(0)
+  })
+
+  it('事件信封与 DomainEventEnvelope 字段对齐', () => {
+    const envelope = parse(readFileSync(join(EVENTS_DIR, 'envelope.yaml'), 'utf8')) as Json
+    expect((envelope.required as string[]).sort()).toEqual(
+      ['aggregateId', 'aggregateType', 'eventId', 'eventType', 'eventVersion', 'occurredAt', 'payload', 'producer', 'traceId'].sort())
+    const props = propertiesOf(envelope)
+    expect(String((props.eventId as Json).pattern)).toBe(UUID_V7_PATTERN)
+    expect(props.tenantId).toBeDefined()
+    expect(Object.keys(props)).not.toContain('schoolId')
+    expect(envelope.additionalProperties).toBe(false)
+  })
+
+  it('事件载荷同样不得出现 schoolId 或浮点金额', () => {
+    for (const declared of declaredEvents()) {
+      const names = [...propertyNamesIn(declared.payload)]
+      expect(names.filter((name) => name.toLowerCase() === 'schoolid'), `${declared.file}#${declared.name} 载荷出现 schoolId`).toEqual([])
+      for (const [prop, value] of Object.entries(propertiesOf(declared.payload))) {
+        if (!isMoneyField(prop)) continue
+        expect(schemaType(value), `${declared.file}#${declared.name}.payload.${prop} 金额必须是整数`).toContain('integer')
+      }
+    }
+  })
+})
+
+// ==================== 生成物 ====================
+
+describe('TypeScript 生成物', () => {
+  const generatedPath = join(ROOT, 'generated', 'typescript', 'schema.d.ts')
+
+  it('生成物存在且覆盖本路由表', () => {
+    expect(existsSync(generatedPath), '请先运行 pnpm -C packages/api-contract api:generate').toBe(true)
+    const text = readFileSync(generatedPath, 'utf8')
+    expect(text).toContain('This file was auto-generated by openapi-typescript')
+    for (const path of Object.keys(ROUTE_TABLE)) expect(text, `生成物缺少 ${path}`).toContain(`"${path}"`)
+    for (const operationId of ['authLogin', 'authRefresh', 'listContents', 'createComment', 'createPayment', 'walletTopUp', 'adminStatsOverview', 'wechatPayCallback']) {
+      expect(text, `生成物缺少 operation ${operationId}`).toContain(operationId)
+    }
+    expect(text).not.toMatch(/\bschoolId[?]?:/)
+  })
+})

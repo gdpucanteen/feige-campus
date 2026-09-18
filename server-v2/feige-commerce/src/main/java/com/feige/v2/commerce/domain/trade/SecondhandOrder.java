@@ -1,0 +1,796 @@
+package com.feige.v2.commerce.domain.trade;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+
+import com.feige.v2.commerce.domain.support.ArbitrationCase;
+import com.feige.v2.commerce.domain.support.Invariant;
+import com.feige.v2.commerce.domain.support.OrderTimeoutPolicy;
+import com.feige.v2.commerce.domain.support.PaymentState;
+import com.feige.v2.commerce.domain.support.SettlementState;
+import com.feige.v2.commerce.domain.support.StateAxes;
+import com.feige.v2.commerce.domain.support.Supervision;
+import com.feige.v2.contracts.money.SettlementCommand;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.money.Money;
+
+/**
+ * 二手担保交易聚合（主执行文档 §1.3-1、附录 A「订单/支付/发货/担保/放款分开建模」）。
+ *
+ * <p>V1 用一个 {@code status} 字符串同时表达"付了款、发了货、放了款、退了款"，任何新组合都要造新常量，
+ * 白名单一旦漏配就出现"发货后直接退款""重复放款"。本聚合把这五件事拆成独立状态轴：
+ * {@link TradeOrderState 主流程} / {@link PaymentState 付款} / {@link TradeShippingState 物流} /
+ * {@link TradeEscrowState 担保资金位置} / {@link SettlementState 放款进度}。
+ *
+ * <p>不变量分三层强制执行，任何一层都不可绕过：
+ * <ol>
+ *   <li>{@link #checkInvariants} 在构造期校验状态组合是否自洽——适配器即使写出错误的还原 SQL，
+ *       也得不到一个"已发货却已全额退款"的对象；</li>
+ *   <li>{@link #with} 是唯一能产出新状态的地方，五根轴的迁移合法性全部在此收敛，
+ *       因此不存在"另开一个方法直改状态"的旁路；</li>
+ *   <li>每个迁移方法要求 {@code expectedState + expectVersion}（条件 + version CAS），
+ *       适配器据此拼 {@code WHERE order_state = ? AND version = ?}，影响行数为 0 即并发失败。</li>
+ * </ol>
+ *
+ * <p>对象不可变：迁移产出新实例、{@code version} 递增，因此不存在"读到半个状态"的中间态。
+ */
+public record SecondhandOrder(
+        PublicId orderId,
+        long tenantId,
+        String orderNo,
+        PublicId listingId,
+        PublicId sellerId,
+        PublicId buyerId,
+        String itemTitle,
+        Money price,
+        Money paidAmount,
+        Money refundedAmount,
+        PublicId payerAccountId,
+        PublicId holdingAccountId,
+        TradeOrderState orderState,
+        PaymentState paymentState,
+        TradeShippingState shippingState,
+        TradeEscrowState escrowState,
+        SettlementState settlementState,
+        Instant createdAt,
+        Instant paidAt,
+        Instant shippedAt,
+        Instant receivedAt,
+        Instant completedAt,
+        Instant cancelledAt,
+        Instant closedAt,
+        long version,
+        List<ArbitrationCase> arbitrations) implements StateAxes {
+
+    public static final String AGGREGATE_TYPE = "secondhand_order";
+
+    public SecondhandOrder {
+        orderId = Objects.requireNonNull(orderId, "orderId");
+        orderNo = Invariant.requireText(orderNo, ErrorCode.VALIDATION_FAILED, "订单号不能为空");
+        listingId = Objects.requireNonNull(listingId, "listingId");
+        sellerId = Objects.requireNonNull(sellerId, "sellerId");
+        buyerId = Objects.requireNonNull(buyerId, "buyerId");
+        itemTitle = Invariant.requireText(itemTitle, ErrorCode.VALIDATION_FAILED, "商品标题不能为空");
+        price = Objects.requireNonNull(price, "price");
+        paidAmount = Objects.requireNonNull(paidAmount, "paidAmount");
+        refundedAmount = Objects.requireNonNull(refundedAmount, "refundedAmount");
+        orderState = Objects.requireNonNull(orderState, "orderState");
+        paymentState = Objects.requireNonNull(paymentState, "paymentState");
+        shippingState = Objects.requireNonNull(shippingState, "shippingState");
+        escrowState = Objects.requireNonNull(escrowState, "escrowState");
+        settlementState = Objects.requireNonNull(settlementState, "settlementState");
+        createdAt = Objects.requireNonNull(createdAt, "createdAt");
+        arbitrations = List.copyOf(Objects.requireNonNull(arbitrations, "arbitrations"));
+        checkInvariants(orderId, tenantId, price, paidAmount, refundedAmount, payerAccountId, holdingAccountId,
+                orderState, paymentState, shippingState, escrowState, settlementState, paidAt, shippedAt, receivedAt,
+                completedAt, cancelledAt, closedAt, version, arbitrations);
+    }
+
+    /**
+     * 状态组合不变量。必须在构造期完成，所以只能读参数：记录的紧凑构造器执行完才给字段赋值，
+     * 若在构造器里调用实例方法读字段，看到的永远是 0/null。
+     */
+    private static void checkInvariants(PublicId orderId, long tenantId, Money price, Money paidAmount,
+                                        Money refundedAmount, PublicId payerAccountId, PublicId holdingAccountId,
+                                        TradeOrderState orderState, PaymentState paymentState,
+                                        TradeShippingState shippingState, TradeEscrowState escrowState,
+                                        SettlementState settlementState, Instant paidAt, Instant shippedAt,
+                                        Instant receivedAt, Instant completedAt, Instant cancelledAt, Instant closedAt,
+                                        long version, List<ArbitrationCase> arbitrations) {
+        boolean needsPayment = price.isPositive();
+        Invariant.check(tenantId > 0, ErrorCode.TENANT_CONTEXT_MISSING, "订单缺少租户归属");
+        Invariant.check(version >= 1, ErrorCode.VALIDATION_FAILED, "订单版本必须从 1 起: " + version);
+        Invariant.check(!price.isNegative(), ErrorCode.VALIDATION_FAILED, "订单金额不得为负");
+        Invariant.check(!refundedAmount.isNegative(), ErrorCode.VALIDATION_FAILED, "累计退款不得为负");
+        Invariant.check(!refundedAmount.isGreaterThan(paidAmount), ErrorCode.REFUND_EXCEEDS_PAID,
+                "累计退款 " + refundedAmount + " 超过实付 " + paidAmount);
+        Invariant.check(!paidAmount.isGreaterThan(price), ErrorCode.PAYMENT_CALLBACK_AMOUNT_MISMATCH,
+                "实付 " + paidAmount + " 超过应付 " + price);
+        for (Money money : List.of(price, paidAmount, refundedAmount)) {
+            Invariant.check(Money.CNY.equals(money.currency()), ErrorCode.VALIDATION_FAILED,
+                    "交易域金额币种必须为 CNY: " + money);
+        }
+        if (!needsPayment) {
+            Invariant.check(paymentState == PaymentState.UNPAID, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                    "0 元订单不存在付款进度");
+            Invariant.check(escrowState == TradeEscrowState.NONE, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                    "0 元订单不存在担保持有资金");
+            Invariant.check(settlementState == SettlementState.NOT_SETTLED, ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
+                    "0 元订单不得进入放款流程");
+        }
+        if (paymentState == PaymentState.UNPAID) {
+            Invariant.check(paidAmount.isZero() && payerAccountId == null,
+                    ErrorCode.TRADE_STATE_TRANSITION_DENIED, "未付款态不得携带实付金额或付款账户");
+        }
+        if (paymentState.capturesFunds()) {
+            Invariant.check(paidAmount.isPositive() && payerAccountId != null && holdingAccountId != null,
+                    ErrorCode.TRADE_STATE_TRANSITION_DENIED, "已捕获资金态必须携带实付金额与双方账户");
+        }
+        if (paymentState == PaymentState.AUTHORIZED) {
+            Invariant.check(escrowState == TradeEscrowState.NONE, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                    "预授权未捕获资金，担保态必须为 NONE");
+        }
+        if (orderState.inFulfilment() || orderState == TradeOrderState.COMPLETED) {
+            Invariant.check(paymentState == PaymentState.PAID || paymentState.refunded() || !needsPayment,
+                    ErrorCode.TRADE_STATE_TRANSITION_DENIED, "履约/完成态必须已完成付款");
+        }
+        if (orderState == TradeOrderState.SHIPPED || orderState == TradeOrderState.COMPLETED) {
+            Invariant.check(shippingState.shippedOrLater(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                    "主流程已 " + orderState + " 但物流态仍为 NOT_SHIPPED");
+            Invariant.check(shippedAt != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED, "发货态缺少发货时间事实");
+        }
+        if (shippingState == TradeShippingState.RECEIVED) {
+            Invariant.check(receivedAt != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED, "签收态缺少签收时间");
+            if (needsPayment) {
+                Invariant.check(escrowState != TradeEscrowState.NONE, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                        "已签收的有款订单必须处于担保持有");
+            }
+        }
+        if (orderState == TradeOrderState.COMPLETED) {
+            Invariant.check(completedAt != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED, "完成态缺少完成时间");
+            Invariant.check(shippingState == TradeShippingState.RECEIVED, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                    "完成态必须是已签收");
+        }
+        if (orderState == TradeOrderState.CANCELLED) {
+            Invariant.check(cancelledAt != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED, "取消态缺少取消时间");
+        }
+        if (orderState == TradeOrderState.CLOSED) {
+            Invariant.check(closedAt != null, ErrorCode.TRADE_STATE_TRANSITION_DENIED, "关闭态缺少关闭时间");
+            Invariant.check(!paymentState.capturesFunds(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                    "已实付订单不能以关闭收尾");
+        }
+        if (escrowState == TradeEscrowState.RELEASED) {
+            Invariant.check(settlementState == SettlementState.SETTLED, ErrorCode.TRADE_ESCROW_NOT_RELEASED,
+                    "担保态 RELEASED 必须与结算态 SETTLED 一致");
+            Invariant.check(orderState == TradeOrderState.COMPLETED, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                    "放款后订单必须是完成态");
+        }
+        if (settlementState == SettlementState.SETTLED) {
+            Invariant.check(escrowState == TradeEscrowState.RELEASED, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                    "已放款但担保态未落到 RELEASED 属于不一致状态");
+        }
+        if (escrowState == TradeEscrowState.REFUNDED) {
+            Invariant.check(paymentState == PaymentState.REFUNDED_FULL, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                    "担保态 REFUNDED 必须对应全额退款");
+        }
+        if (escrowState == TradeEscrowState.RELEASE_READY) {
+            Invariant.check(shippingState.received() || hasExecutedReleaseRuling(arbitrations),
+                    ErrorCode.SETTLEMENT_NOT_ELIGIBLE, "未签收且无放款裁决不得进入可放款状态");
+        }
+    }
+
+    private static boolean hasExecutedReleaseRuling(List<ArbitrationCase> arbitrations) {
+        return arbitrations.stream().anyMatch(c -> c.executed() && c.releaseRuled());
+    }
+
+    // ------------------------------------------------------------------ 开单
+
+    /** 新开单：只建立主流程与"无资金、无物流"的事实，其余状态轴由后续迁移推进。 */
+    public static SecondhandOrder open(NewOrder spec) {
+        Invariant.check(!spec.sellerId().equals(spec.buyerId()), ErrorCode.VALIDATION_FAILED, "不能购买自己发布的商品");
+        Invariant.check(Money.CNY.equals(spec.price().currency()), ErrorCode.VALIDATION_FAILED,
+                "V2 交易域当前只支持 CNY 结算，收到币种 " + spec.price().currency());
+        Invariant.check(!spec.price().isNegative(), ErrorCode.VALIDATION_FAILED, "订单金额不得为负: " + spec.price());
+        return new SecondhandOrder(spec.orderId(), spec.tenantId(), spec.orderNo(), spec.listingId(),
+                spec.sellerId(), spec.buyerId(), spec.itemTitle(), spec.price(),
+                Money.ZERO_CNY, Money.ZERO_CNY, null, null,
+                TradeOrderState.CREATED, PaymentState.UNPAID, TradeShippingState.NOT_SHIPPED,
+                TradeEscrowState.NONE, SettlementState.NOT_SETTLED,
+                spec.createdAt(), null, null, null, null, null, null, 1L, List.of());
+    }
+
+    public record NewOrder(
+            PublicId orderId,
+            long tenantId,
+            String orderNo,
+            PublicId listingId,
+            PublicId sellerId,
+            PublicId buyerId,
+            String itemTitle,
+            Money price,
+            Instant createdAt) {
+    }
+
+    /** 渠道到账事实：由支付上下文核对签名与金额后投递，交易域独立复核金额是否与订单一致。 */
+    public record PaymentConfirmation(
+            PublicId paymentId,
+            Money paidAmount,
+            PublicId payerAccountId,
+            PublicId holdingAccountId,
+            Instant at) {
+
+        public PaymentConfirmation {
+            paymentId = Objects.requireNonNull(paymentId, "paymentId");
+            paidAmount = Objects.requireNonNull(paidAmount, "paidAmount");
+            payerAccountId = Objects.requireNonNull(payerAccountId, "payerAccountId");
+            holdingAccountId = Objects.requireNonNull(holdingAccountId, "holdingAccountId");
+            at = Objects.requireNonNull(at, "at");
+        }
+    }
+
+    public record ShipmentProof(String carrierCode, String trackingNo, Instant at) {
+
+        public ShipmentProof {
+            carrierCode = Invariant.requireText(carrierCode, ErrorCode.VALIDATION_FAILED, "发货缺少承运商编码");
+            trackingNo = Invariant.requireText(trackingNo, ErrorCode.VALIDATION_FAILED, "发货缺少运单号");
+            at = Objects.requireNonNull(at, "at");
+        }
+    }
+
+    /** 退款工单：{@code ticketId} 决定退款幂等键粒度，使同一订单的多次部分退款可分别追溯。 */
+    public record RefundTicket(PublicId ticketId, Money amount, String reason) {
+
+        public RefundTicket {
+            ticketId = Objects.requireNonNull(ticketId, "ticketId");
+            amount = Objects.requireNonNull(amount, "amount");
+            reason = Invariant.requireText(reason, ErrorCode.VALIDATION_FAILED, "退款必须写明原因");
+        }
+    }
+
+    public record ArbitrationFiling(PublicId caseId, PublicId applicantId, PublicId respondentId, String claim,
+                                    Instant filedAt) {
+    }
+
+    // ------------------------------------------------------------------ 查询
+
+    public boolean paymentRequired() {
+        return price.isPositive();
+    }
+
+    /** 免费送 / 0 元订单：没有任何资金事实，因此既不放款也不退款，但主流程仍要有终态。 */
+    public boolean freeGift() {
+        return price.isZero();
+    }
+
+    public boolean terminal() {
+        return orderState.terminal();
+    }
+
+    /** 平台当前为该订单持有、可动用的资金。 */
+    public Money heldBalance() {
+        return paidAmount.subtract(refundedAmount);
+    }
+
+    public Money refundable() {
+        return heldBalance();
+    }
+
+    public String escrowReleaseEventId() {
+        return orderId.value() + ":" + SettlementCommand.SettlementKind.ESCROW_RELEASE.idempotencySuffix();
+    }
+
+    public String escrowRefundEventId(PublicId ticketId) {
+        return orderId.value() + ":" + SettlementCommand.SettlementKind.ESCROW_REFUND.idempotencySuffix()
+                + ":" + ticketId.value();
+    }
+
+    public Optional<ArbitrationCase> arbitration(PublicId caseId) {
+        return arbitrations.stream().filter(c -> c.caseId().equals(caseId)).findFirst();
+    }
+
+    public boolean hasOpenArbitration() {
+        return arbitrations.stream().anyMatch(c -> c.state() == ArbitrationCase.State.FILED);
+    }
+
+    public Instant paymentDeadline(OrderTimeoutPolicy timeouts) {
+        return timeouts.paymentDeadline(createdAt);
+    }
+
+    public Instant autoConfirmDeadline(OrderTimeoutPolicy timeouts) {
+        return shippedAt == null ? null : timeouts.autoConfirmDeadline(shippedAt);
+    }
+
+    /**
+     * 生成放款命令。金额上限由聚合把门：调用方（佣金算错、重放脚本）都无法让放款超过在途资金。
+     */
+    public SettlementCommand escrowReleaseCommand(PublicId sellerAccountId, Money payout, Instant at, String traceId) {
+        Invariant.check(settlementState == SettlementState.SETTLEMENT_REQUESTED, ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
+                "订单未进入申请放款态，不生成放款命令");
+        Invariant.check(payout != null && !payout.isNegative(), ErrorCode.VALIDATION_FAILED, "放款金额非法: " + payout);
+        Invariant.check(!payout.isGreaterThan(heldBalance()), ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
+                "放款金额 " + payout + " 超过在途担保资金 " + heldBalance());
+        return new SettlementCommand(escrowReleaseEventId(), SettlementCommand.SettlementKind.ESCROW_RELEASE,
+                orderId, AGGREGATE_TYPE, tenantId,
+                Invariant.requireNonNull(holdingAccountId, ErrorCode.SETTLEMENT_NOT_ELIGIBLE, "订单无担保持有账户"),
+                Invariant.requireNonNull(sellerAccountId, ErrorCode.RESOURCE_NOT_FOUND, "卖家结算账户不存在"),
+                payout, at, traceId);
+    }
+
+    /** 退款命令：原路退回付款账户，幂等键精确到工单（未发货退款用 ticketId，裁决退款用仲裁案号）。 */
+    public SettlementCommand escrowRefundCommand(PublicId ticketId, Money approvedAmount, Instant at,
+                                                 String traceId) {
+        Invariant.check(approvedAmount != null && approvedAmount.isPositive(), ErrorCode.VALIDATION_FAILED,
+                "退款命令金额非法: " + approvedAmount);
+        Invariant.check(!approvedAmount.isGreaterThan(refundable()), ErrorCode.REFUND_EXCEEDS_PAID,
+                "退款命令金额 " + approvedAmount + " 超过可退余额 " + refundable());
+        return new SettlementCommand(escrowRefundEventId(ticketId),
+                SettlementCommand.SettlementKind.ESCROW_REFUND, orderId, AGGREGATE_TYPE, tenantId,
+                Invariant.requireNonNull(holdingAccountId, ErrorCode.SETTLEMENT_NOT_ELIGIBLE, "订单无担保持有账户"),
+                Invariant.requireNonNull(payerAccountId, ErrorCode.SETTLEMENT_NOT_ELIGIBLE, "订单无原付款账户"),
+                approvedAmount, at, traceId);
+    }
+
+    // ------------------------------------------------------------------ 状态迁移
+
+    /** 库存锁定成功后进入待付款：CREATED → RESERVED。 */
+    public SecondhandOrder reserve(TradeOrderState expectedState, long expectVersion, Instant at) {
+        requireConditional(expectedState, expectVersion, TradeOrderState.RESERVED, "锁定库存");
+        return with(TradeOrderState.RESERVED, paymentState, shippingState, escrowState, settlementState,
+                paidAmount, refundedAmount, payerAccountId, holdingAccountId, at, arbitrations);
+    }
+
+    /** 担保预授权（额度冻结）：不捕获资金，因此担保态仍为 NONE。 */
+    public SecondhandOrder authorize(PaymentConfirmation confirmation, TradeOrderState expectedState,
+                                     long expectVersion) {
+        Invariant.check(paymentRequired(), ErrorCode.TRADE_STATE_TRANSITION_DENIED, "0 元订单不存在支付授权");
+        requireConditional(expectedState, expectVersion, orderState, "支付授权");
+        Invariant.check(paymentState == PaymentState.UNPAID, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "支付授权重复或已在流程中：" + paymentState);
+        Invariant.check(confirmation.paidAmount().equals(price), ErrorCode.PAYMENT_CALLBACK_AMOUNT_MISMATCH,
+                "授权金额 " + confirmation.paidAmount() + " 与订单金额 " + price + " 不一致");
+        return with(orderState, PaymentState.AUTHORIZED, shippingState, TradeEscrowState.NONE, settlementState,
+                Money.ZERO_CNY, refundedAmount, confirmation.payerAccountId(), null, confirmation.at(), arbitrations);
+    }
+
+    /** 支付到账（{@code payment.succeeded} 语义）：资金进入平台担保持有。 */
+    public SecondhandOrder confirmPayment(PaymentConfirmation confirmation, Supervision channel,
+                                          TradeOrderState expectedState, long expectVersion) {
+        Objects.requireNonNull(channel, "channel");
+        Invariant.check(paymentRequired(), ErrorCode.TRADE_STATE_TRANSITION_DENIED, "0 元订单不接受支付到账回执");
+        requireConditional(expectedState, expectVersion, TradeOrderState.PAID, "支付到账");
+        Invariant.check(!paymentState.capturesFunds(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "重复支付回执：资金已确认到账");
+        Invariant.check(confirmation.paidAmount().equals(price), ErrorCode.PAYMENT_CALLBACK_AMOUNT_MISMATCH,
+                "渠道实付 " + confirmation.paidAmount() + " 与订单应付 " + price + " 不一致");
+        return with(TradeOrderState.PAID, PaymentState.PAID, TradeShippingState.NOT_SHIPPED, TradeEscrowState.HELD,
+                SettlementState.NOT_SETTLED, confirmation.paidAmount(), refundedAmount,
+                confirmation.payerAccountId(), confirmation.holdingAccountId(), confirmation.at(), arbitrations);
+    }
+
+    /** 卖家发货：未达成付款义务一律拒绝。 */
+    public SecondhandOrder markShipped(ShipmentProof proof, Supervision actor, TradeOrderState expectedState,
+                                       long expectVersion) {
+        Objects.requireNonNull(proof, "proof");
+        requireConditional(expectedState, expectVersion, TradeOrderState.SHIPPED, "发货");
+        authorizePartyOrAdmin(actor, sellerId, "发货");
+        Invariant.check(paymentState == PaymentState.PAID || !paymentRequired(),
+                ErrorCode.TRADE_STATE_TRANSITION_DENIED, "未完成付款义务不得发货（当前 " + paymentState + "）");
+        Invariant.check(shippingState == TradeShippingState.NOT_SHIPPED, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "重复发货被拒绝");
+        return with(TradeOrderState.SHIPPED, paymentState, TradeShippingState.SHIPPED, escrowState, settlementState,
+                paidAmount, refundedAmount, payerAccountId, holdingAccountId, proof.at(), arbitrations);
+    }
+
+    /**
+     * 确认收货：买家主动确认、系统到期自动确认、管理员强制确认都只能走本方法，
+     * 差别只在 {@link Supervision} 的执行者与依据，因此三条路径共享同一套不变量与审计。
+     */
+    public SecondhandOrder confirmReceipt(Supervision actor, TradeOrderState expectedState, long expectVersion) {
+        requireConditional(expectedState, expectVersion, TradeOrderState.COMPLETED, "确认收货");
+        authorizeReceipt(actor);
+        Invariant.check(shippingState == TradeShippingState.SHIPPED, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "当前物流态 " + shippingState + " 不可确认收货");
+        TradeEscrowState nextEscrow = escrowState == TradeEscrowState.HELD
+                ? TradeEscrowState.RELEASE_READY : escrowState;
+        return with(TradeOrderState.COMPLETED, paymentState, TradeShippingState.RECEIVED, nextEscrow,
+                settlementState, paidAmount, refundedAmount, payerAccountId, holdingAccountId, actor.at(),
+                arbitrations);
+    }
+
+    /** 退货登记：裁决全额退款的物理前提（货必须回到卖家手里，拒收退回也算）。 */
+    public SecondhandOrder markReturned(Supervision actor, TradeOrderState expectedState, long expectVersion) {
+        requireConditional(expectedState, expectVersion, orderState, "退货登记");
+        authorizePartyOrAdmin(actor, sellerId, "退货登记");
+        Invariant.check(shippingState == TradeShippingState.SHIPPED || shippingState == TradeShippingState.RECEIVED,
+                ErrorCode.TRADE_STATE_TRANSITION_DENIED, "只有已发出的订单可以登记退货（当前 " + shippingState + "）");
+        return with(orderState, paymentState, TradeShippingState.RETURNED, escrowState, settlementState,
+                paidAmount, refundedAmount, payerAccountId, holdingAccountId, actor.at(), arbitrations);
+    }
+
+    /**
+     * 申请退款：唯一无需裁决的退款入口，前提是一个字都没发出去。
+     * 一旦 {@code shippingState} 越过 NOT_SHIPPED，固定抛 {@link ErrorCode#TRADE_ALREADY_SHIPPED}。
+     */
+    public SecondhandOrder requestRefund(RefundTicket ticket, Supervision actor, TradeOrderState expectedState,
+                                         long expectVersion) {
+        Objects.requireNonNull(ticket, "ticket");
+        requireConditional(expectedState, expectVersion, TradeOrderState.CANCELLED, "申请退款");
+        authorizePartyOrAdmin(actor, buyerId, "申请退款");
+        Invariant.check(shippingState == TradeShippingState.NOT_SHIPPED, ErrorCode.TRADE_ALREADY_SHIPPED,
+                "已发货（" + shippingState + "）不得绕过担保直接退款，请走仲裁/退货退款路径");
+        Invariant.check(paymentState != PaymentState.REFUND_REQUESTED, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "已有待处理的退款申请，不得重复发起");
+        requireRefundable(ticket.amount());
+        return with(TradeOrderState.CANCELLED, PaymentState.REFUND_REQUESTED, shippingState, escrowState,
+                settlementState, paidAmount, refundedAmount, payerAccountId, holdingAccountId, actor.at(),
+                arbitrations);
+    }
+
+    /**
+     * 退款审核通过（未发货路径）：卖家同意或系统按策略自动同意。
+     *
+     * <p>本方法只推进"审核"这一事实，不把付款态改成已退款——退款是否真的完成由资金上下文的回执
+     * （{@link #confirmRefund}）决定。V1 在同一个方法里既改订单又"当作已退款"，于是渠道失败时
+     * 订单显示已退、用户没收到钱。
+     */
+    public SecondhandOrder approveRefund(RefundTicket ticket, Supervision actor, TradeOrderState expectedState,
+                                         long expectVersion) {
+        Objects.requireNonNull(ticket, "ticket");
+        requireConditional(expectedState, expectVersion, orderState, "退款审核");
+        authorizePartyOrAdmin(actor, sellerId, "退款审核");
+        Invariant.check(!shippingState.shippedOrLater(), ErrorCode.TRADE_ALREADY_SHIPPED,
+                "已发货后的退款只能由仲裁裁决驱动（见 executeArbitration）");
+        Invariant.check(paymentState == PaymentState.REFUND_REQUESTED, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "没有待审核的退款申请（当前 " + paymentState + "）");
+        requireRefundable(ticket.amount());
+        return with(orderState, PaymentState.REFUND_REQUESTED, shippingState, escrowState, settlementState,
+                paidAmount, refundedAmount, payerAccountId, holdingAccountId, actor.at(), arbitrations);
+    }
+
+    /** 退款回执：资金上下文实际退出款项后，订单才落到部分/全额退款。金额以回执为准但仍受实付上限约束。 */
+    public SecondhandOrder confirmRefund(RefundTicket ticket, Supervision channel, TradeOrderState expectedState,
+                                         long expectVersion) {
+        Objects.requireNonNull(ticket, "ticket");
+        requireConditional(expectedState, expectVersion, orderState, "退款回执");
+        Invariant.check(paymentState == PaymentState.REFUND_REQUESTED, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "没有等待回执的退款（当前 " + paymentState + "）");
+        Money prospective = refundedAmount.add(ticket.amount());
+        // 全额退款意味着交易不再履行，主流程落到取消；部分退款继续原流程。
+        TradeOrderState target = prospective.equals(paidAmount) ? TradeOrderState.CANCELLED : orderState;
+        return applyRefund(ticket.amount(), channel.at(), arbitrations, target);
+    }
+
+    /** 取消订单：未付款直接终态；已付款同时把资金推进到待退款，绝不留悬空资金。 */
+    public SecondhandOrder cancel(Supervision actor, TradeOrderState expectedState, long expectVersion) {
+        requireConditional(expectedState, expectVersion, TradeOrderState.CANCELLED, "取消订单");
+        Invariant.check(!terminal(), ErrorCode.TRADE_STATE_TRANSITION_DENIED, "订单已在终态 " + orderState);
+        authorizePartyOrAdmin(actor, buyerId, "取消订单");
+        Invariant.check(shippingState == TradeShippingState.NOT_SHIPPED, ErrorCode.TRADE_ALREADY_SHIPPED,
+                "已发货订单不能直接取消，请走仲裁路径");
+        PaymentState nextPayment = paymentState.refundable() ? PaymentState.REFUND_REQUESTED : paymentState;
+        return with(TradeOrderState.CANCELLED, nextPayment, shippingState, escrowState, settlementState,
+                paidAmount, refundedAmount, payerAccountId, holdingAccountId, actor.at(), arbitrations);
+    }
+
+    /** 未成交关闭：只在没有捕获资金时可用，有在途资金必须走退款。 */
+    public SecondhandOrder close(Supervision actor, TradeOrderState expectedState, long expectVersion) {
+        requireConditional(expectedState, expectVersion, TradeOrderState.CLOSED, "关闭订单");
+        Invariant.check(!terminal(), ErrorCode.TRADE_STATE_TRANSITION_DENIED, "订单已在终态 " + orderState);
+        authorizePartyOrAdmin(actor, buyerId, "关闭订单");
+        Invariant.check(!paymentState.capturesFunds(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "已有实付资金（" + paymentState + "），必须走退款而不是关闭");
+        return with(TradeOrderState.CLOSED, paymentState, shippingState, escrowState, settlementState,
+                paidAmount, refundedAmount, payerAccountId, holdingAccountId, actor.at(), arbitrations);
+    }
+
+    /** 卖家降价：只允许在捕获资金之前下调价格。 */
+    public SecondhandOrder reprice(Money newPrice, Supervision actor, TradeOrderState expectedState,
+                                   long expectVersion) {
+        Objects.requireNonNull(newPrice, "newPrice");
+        requireConditional(expectedState, expectVersion, orderState, "改价");
+        authorizePartyOrAdmin(actor, sellerId, "改价");
+        Invariant.check(orderState.awaitingPayment(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "订单已进入 " + orderState + "，不得改价");
+        Invariant.check(paymentState == PaymentState.UNPAID, ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "已有支付进度（" + paymentState + "），不得改价");
+        Invariant.check(!newPrice.isNegative(), ErrorCode.VALIDATION_FAILED, "改价结果不得为负");
+        Invariant.check(Money.CNY.equals(newPrice.currency()), ErrorCode.VALIDATION_FAILED, "改价币种必须是 CNY");
+        Invariant.check(newPrice.isLessThan(price), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "改价只允许下调: " + price + " → " + newPrice);
+        return with(orderState, paymentState, shippingState, escrowState, settlementState, paidAmount,
+                refundedAmount, payerAccountId, holdingAccountId, actor.at(), arbitrations, newPrice);
+    }
+
+    // ------------------------------------------------------------------ 仲裁
+
+    /** 立案仲裁：已发货后唯一的退款/放款通道，案号将作为审批引用被状态机核对。 */
+    public SecondhandOrder openArbitration(ArbitrationFiling filing, Supervision actor, OrderTimeoutPolicy timeouts,
+                                           TradeOrderState expectedState, long expectVersion) {
+        Objects.requireNonNull(filing, "filing");
+        Objects.requireNonNull(timeouts, "timeouts");
+        requireConditional(expectedState, expectVersion, orderState, "立案仲裁");
+        Invariant.check(actor.operatorId().equals(buyerId) || actor.operatorId().equals(sellerId)
+                        || actor.executedByAdmin(),
+                ErrorCode.ACCESS_DENIED, "立案仲裁只能由交易双方或管理员发起");
+        Invariant.check(filing.applicantId().equals(buyerId) || filing.applicantId().equals(sellerId),
+                ErrorCode.ACCESS_DENIED, "只有交易双方可以发起仲裁");
+        Invariant.check(orderState.inFulfilment() || orderState == TradeOrderState.SHIPPED
+                        || orderState == TradeOrderState.CANCELLED,
+                ErrorCode.TRADE_STATE_TRANSITION_DENIED, "订单当前 " + orderState + " 无可争议事实");
+        Invariant.check(!hasOpenArbitration(), ErrorCode.TRADE_STATE_TRANSITION_DENIED, "已有进行中的仲裁案");
+        ArbitrationCase created = ArbitrationCase.file(filing.caseId(), filing.applicantId(), filing.respondentId(),
+                filing.claim(), filing.filedAt(), timeouts);
+        List<ArbitrationCase> appended = new ArrayList<>(arbitrations);
+        appended.add(created);
+        return with(orderState, paymentState, shippingState, escrowState, settlementState, paidAmount,
+                refundedAmount, payerAccountId, holdingAccountId, filing.filedAt(), appended);
+    }
+
+    public SecondhandOrder submitArbitrationEvidence(PublicId caseId, ArbitrationCase.Evidence evidence,
+                                                     Supervision actor, TradeOrderState expectedState,
+                                                     long expectVersion) {
+        requireConditional(expectedState, expectVersion, orderState, "提交仲裁证据");
+        ArbitrationCase updated = requireCase(caseId).submitEvidence(evidence, actor);
+        return with(orderState, paymentState, shippingState, escrowState, settlementState, paidAmount,
+                refundedAmount, payerAccountId, holdingAccountId, evidence.at(), replaceCase(updated));
+    }
+
+    public SecondhandOrder ruleArbitration(PublicId caseId, ArbitrationCase.Ruling ruling, Money refundAmount,
+                                           Supervision arbitrator, TradeOrderState expectedState, long expectVersion) {
+        requireConditional(expectedState, expectVersion, orderState, "仲裁裁决");
+        ArbitrationCase updated = requireCase(caseId).rule(ruling, refundAmount, arbitrator);
+        return with(orderState, paymentState, shippingState, escrowState, settlementState, paidAmount,
+                refundedAmount, payerAccountId, holdingAccountId, arbitrator.at(), replaceCase(updated));
+    }
+
+    /**
+     * 执行仲裁裁决：继续履行、裁决退款、裁决放款三条路径共用同一个强制迁移入口，
+     * 必须携带以案号为审批引用的 {@link Supervision}，且执行一次即封存。
+     */
+    public SecondhandOrder executeArbitration(PublicId caseId, RefundTicket ticket, Supervision executor,
+                                              TradeOrderState expectedState, long expectVersion) {
+        Objects.requireNonNull(ticket, "ticket");
+        requireConditional(expectedState, expectVersion, orderState, "执行仲裁裁决");
+        Invariant.check(executor.executedByAdmin(), ErrorCode.ACCESS_DENIED, "执行仲裁裁决需要管理员身份");
+        ArbitrationCase target = requireCase(caseId);
+        Invariant.check(target.ruled(), ErrorCode.TRADE_STATE_TRANSITION_DENIED, "案件尚未裁决，无裁决可执行");
+        Invariant.check(!target.executed(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "重复执行仲裁裁决被拒绝（案号 " + caseId + "）");
+        Invariant.check(executor.hasApproval(caseId.value()), ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL,
+                "执行仲裁必须以案号 " + caseId.value() + " 作为审批引用");
+        List<ArbitrationCase> nextCases = replaceCase(target.markExecuted());
+        return switch (target.ruling()) {
+            case CONTINUE_PERFORMANCE, DISMISS_CLAIM -> with(orderState,
+                    paymentState == PaymentState.REFUND_REQUESTED ? PaymentState.PAID : paymentState,
+                    shippingState, escrowState, settlementState, paidAmount, refundedAmount, payerAccountId,
+                    holdingAccountId, executor.at(), nextCases);
+            case REFUND_FULL -> {
+                Invariant.check(shippingState == TradeShippingState.RETURNED, ErrorCode.TRADE_ALREADY_SHIPPED,
+                        "裁决全额退款需先完成退货登记（当前 " + shippingState + "）");
+                yield approveRuledRefund(target, TradeOrderState.CANCELLED, executor, nextCases);
+            }
+            case REFUND_PARTIAL -> {
+                Invariant.check(ticket.amount().equals(target.refundAmount()), ErrorCode.VALIDATION_FAILED,
+                        "执行退款金额与裁决金额 " + target.refundAmount() + " 不一致");
+                yield approveRuledRefund(target, orderState, executor, nextCases);
+            }
+            case RELEASE_ESCROW -> {
+                Invariant.check(paymentRequired(), ErrorCode.SETTLEMENT_NOT_ELIGIBLE, "0 元订单无担保资金可放款");
+                Invariant.check(shippingState.shippedOrLater(), ErrorCode.SETTLEMENT_NOT_ELIGIBLE, "未发货不得裁决放款");
+                Invariant.check(!settlementState.alreadyDone(), ErrorCode.SETTLEMENT_ALREADY_DONE,
+                        "担保资金已放款，裁决不得二次放款");
+                yield with(TradeOrderState.COMPLETED, paymentState, TradeShippingState.RECEIVED,
+                        TradeEscrowState.RELEASE_READY, SettlementState.SETTLEMENT_REQUESTED, paidAmount,
+                        refundedAmount, payerAccountId, holdingAccountId, executor.at(), nextCases);
+            }
+        };
+    }
+
+    // ------------------------------------------------------------------ 放款
+
+    /** 申请放款：必须已确认收货（含到期自动确认）且担保资金处于 RELEASE_READY。 */
+    public SecondhandOrder requestEscrowRelease(Supervision actor, TradeOrderState expectedState, long expectVersion) {
+        requireConditional(expectedState, expectVersion, orderState, "申请放款");
+        Invariant.check(paymentRequired(), ErrorCode.SETTLEMENT_NOT_ELIGIBLE, "0 元订单没有担保资金可放款");
+        Invariant.check(!settlementState.alreadyDone(), ErrorCode.SETTLEMENT_ALREADY_DONE, "担保资金已放款，不得重复");
+        Invariant.check(shippingState.received(), ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
+                "未确认收货不得放款（当前 " + shippingState + "）");
+        Invariant.check(escrowState == TradeEscrowState.RELEASE_READY, ErrorCode.SETTLEMENT_NOT_ELIGIBLE,
+                "担保资金未进入可放款状态（当前 " + escrowState + "）");
+        return with(orderState, paymentState, shippingState, TradeEscrowState.RELEASE_READY,
+                SettlementState.SETTLEMENT_REQUESTED, paidAmount, refundedAmount, payerAccountId, holdingAccountId,
+                actor.at(), arbitrations);
+    }
+
+    /** 放款回执：一笔担保资金只能成功放款一次。 */
+    public SecondhandOrder confirmSettlement(String businessEventId, Supervision channel,
+                                             TradeOrderState expectedState, long expectVersion) {
+        requireConditional(expectedState, expectVersion, orderState, "放款回执");
+        requireMatchingEventId(businessEventId);
+        Invariant.check(!settlementState.alreadyDone(), ErrorCode.SETTLEMENT_ALREADY_DONE, "担保资金已放款，回执为重放");
+        return with(orderState, paymentState, shippingState, TradeEscrowState.RELEASED, SettlementState.SETTLED,
+                paidAmount, refundedAmount, payerAccountId, holdingAccountId, channel.at(), arbitrations);
+    }
+
+    public SecondhandOrder failSettlement(String businessEventId, Supervision channel, TradeOrderState expectedState,
+                                          long expectVersion) {
+        requireConditional(expectedState, expectVersion, orderState, "放款失败回执");
+        requireMatchingEventId(businessEventId);
+        Invariant.check(!settlementState.alreadyDone(), ErrorCode.SETTLEMENT_ALREADY_DONE, "担保资金已放款，失败回执过期");
+        return with(orderState, paymentState, shippingState, escrowState, SettlementState.SETTLEMENT_FAILED,
+                paidAmount, refundedAmount, payerAccountId, holdingAccountId, channel.at(), arbitrations);
+    }
+
+    /** 放款失败后重试：幂等键不变，由资金上下文唯一索引保证只成功一次。 */
+    public SecondhandOrder retrySettlement(Supervision actor, TradeOrderState expectedState, long expectVersion) {
+        requireConditional(expectedState, expectVersion, orderState, "重试放款");
+        Invariant.check(!settlementState.alreadyDone(), ErrorCode.SETTLEMENT_ALREADY_DONE, "担保资金已放款，无需重试");
+        Invariant.check(escrowState.holdsFunds(), ErrorCode.TRADE_ESCROW_NOT_RELEASED,
+                "担保资金已离开平台（" + escrowState + "），不得重试放款");
+        return with(orderState, paymentState, shippingState, TradeEscrowState.RELEASE_READY,
+                SettlementState.SETTLEMENT_REQUESTED, paidAmount, refundedAmount, payerAccountId, holdingAccountId,
+                actor.at(), arbitrations);
+    }
+
+    // ------------------------------------------------------------------ 内部
+
+    /**
+     * 裁决退款即为审批：把付款态推进到"退款已申请"并封存裁决案，真正的资金流出由
+     * {@code SettlementCommand(ESCROW_REFUND)} 与后续 {@link #confirmRefund} 回执完成。
+     */
+    private SecondhandOrder approveRuledRefund(ArbitrationCase ruled, TradeOrderState targetOrder,
+                                               Supervision executor, List<ArbitrationCase> cases) {
+        Money amount = Invariant.requireNonNull(ruled.refundAmount(), ErrorCode.VALIDATION_FAILED,
+                "裁决退款金额为空，案号 " + ruled.caseId());
+        Invariant.check(paymentState == PaymentState.PAID || paymentState == PaymentState.REFUNDED_PARTIAL
+                        || paymentState == PaymentState.REFUND_REQUESTED,
+                ErrorCode.TRADE_STATE_TRANSITION_DENIED, "当前付款态 " + paymentState + " 不可执行裁决退款");
+        Invariant.check(amount.isPositive(), ErrorCode.REFUND_EXCEEDS_PAID, "裁决退款金额必须为正");
+        Invariant.check(!amount.isGreaterThan(refundable()), ErrorCode.REFUND_EXCEEDS_PAID,
+                "裁决退款金额 " + amount + " 超过可退余额 " + refundable());
+        return with(targetOrder, PaymentState.REFUND_REQUESTED, shippingState, escrowState, settlementState,
+                paidAmount, refundedAmount, payerAccountId, holdingAccountId, executor.at(), cases);
+    }
+
+    private SecondhandOrder applyRefund(Money amount, Instant at, List<ArbitrationCase> cases,
+                                        TradeOrderState targetOrder) {
+        requireRefundable(amount);
+        Money refunded = refundedAmount.add(amount);
+        Invariant.check(!refunded.isGreaterThan(paidAmount), ErrorCode.REFUND_EXCEEDS_PAID,
+                "累计退款 " + refunded + " 超过实付 " + paidAmount);
+        PaymentState nextPayment = refunded.equals(paidAmount) ? PaymentState.REFUNDED_FULL
+                : PaymentState.REFUNDED_PARTIAL;
+        TradeEscrowState nextEscrow = nextPayment == PaymentState.REFUNDED_FULL
+                ? TradeEscrowState.REFUNDED : escrowState;
+        return with(targetOrder, nextPayment, shippingState, nextEscrow, settlementState, paidAmount, refunded,
+                payerAccountId, holdingAccountId, at, cases);
+    }
+
+    private void requireRefundable(Money amount) {
+        Invariant.check(paymentState.refundable(), ErrorCode.TRADE_STATE_TRANSITION_DENIED,
+                "当前付款态 " + paymentState + " 不可退款");
+        Invariant.check(amount.isPositive(), ErrorCode.REFUND_EXCEEDS_PAID,
+                freeGift() ? "免费送订单不存在可退资金" : "退款金额必须为正");
+        Invariant.check(!amount.isGreaterThan(refundable()), ErrorCode.REFUND_EXCEEDS_PAID,
+                "退款金额 " + amount + " 超过可退余额 " + refundable());
+    }
+
+    private void requireMatchingEventId(String businessEventId) {
+        Invariant.check(escrowReleaseEventId().equals(businessEventId), ErrorCode.VALIDATION_FAILED,
+                "放款回执幂等键与订单不匹配: " + businessEventId);
+    }
+
+    private ArbitrationCase requireCase(PublicId caseId) {
+        return arbitration(caseId).orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND
+                .of("订单 " + orderId + " 不存在仲裁案 " + caseId));
+    }
+
+    private List<ArbitrationCase> replaceCase(ArbitrationCase updated) {
+        List<ArbitrationCase> next = new ArrayList<>(arbitrations.size());
+        for (ArbitrationCase existing : arbitrations) {
+            next.add(existing.caseId().equals(updated.caseId()) ? updated : existing);
+        }
+        return List.copyOf(next);
+    }
+
+    private void authorizePartyOrAdmin(Supervision actor, PublicId party, String action) {
+        Objects.requireNonNull(actor, "actor");
+        Invariant.check(actor.operatorId().equals(party) || actor.executedByAdmin(), ErrorCode.ACCESS_DENIED,
+                action + " 只能由对应当事人或管理员执行");
+    }
+
+    /** 确认收货的授权规则：买家本人；管理员或系统则必须带超时依据/审批引用。 */
+    private void authorizeReceipt(Supervision actor) {
+        Objects.requireNonNull(actor, "actor");
+        if (actor.operatorId().equals(buyerId)) {
+            return;
+        }
+        Invariant.check(actor.role().administrative(), ErrorCode.ACCESS_DENIED,
+                "确认收货只能由买家本人、管理员或系统到期执行");
+        Invariant.check(actor.approvalRef() != null, ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL,
+                "强制/自动确认收货必须携带超时依据或审批引用");
+    }
+
+    private void requireConditional(TradeOrderState expectedState, long expectVersion, TradeOrderState target,
+                                    String action) {
+        if (version != expectVersion) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of(
+                    action + " 版本不匹配：期望 " + expectVersion + "，实际 " + version);
+        }
+        if (orderState != expectedState) {
+            throw ErrorCode.TRADE_STATE_TRANSITION_DENIED.of(
+                    action + " 要求当前主流程态 " + expectedState + "，实际 " + orderState);
+        }
+        if (target != orderState) {
+            orderState.requireCanMoveTo(target, action);
+        }
+    }
+
+    private SecondhandOrder with(TradeOrderState nextOrder, PaymentState nextPayment,
+                                 TradeShippingState nextShipping, TradeEscrowState nextEscrow,
+                                 SettlementState nextSettlement, Money nextPaid, Money nextRefunded,
+                                 PublicId nextPayer, PublicId nextHolding, Instant at, List<ArbitrationCase> cases) {
+        return with(nextOrder, nextPayment, nextShipping, nextEscrow, nextSettlement, nextPaid, nextRefunded,
+                nextPayer, nextHolding, at, cases, price);
+    }
+
+    /**
+     * 五根轴的唯一收敛点：任何轴的非法迁移都在这里被拒，时间戳只在对应状态首次达成时写入且不再覆盖，
+     * 因此"完成时间"这类事实不会被后续仲裁回滚冲掉（V1 双向出账的根因）。
+     */
+    private SecondhandOrder with(TradeOrderState nextOrder, PaymentState nextPayment,
+                                 TradeShippingState nextShipping, TradeEscrowState nextEscrow,
+                                 SettlementState nextSettlement, Money nextPaid, Money nextRefunded,
+                                 PublicId nextPayer, PublicId nextHolding, Instant at, List<ArbitrationCase> cases,
+                                 Money nextPrice) {
+        requireAxis(nextOrder == orderState || orderState.canMoveTo(nextOrder), "主流程", orderState, nextOrder);
+        requireAxis(nextPayment == paymentState || paymentState.canMoveTo(nextPayment), "付款", paymentState,
+                nextPayment);
+        requireAxis(nextShipping == shippingState || shippingState.canMoveTo(nextShipping), "物流", shippingState,
+                nextShipping);
+        requireAxis(nextEscrow == escrowState || escrowState.canMoveTo(nextEscrow), "担保", escrowState, nextEscrow);
+        requireAxis(nextSettlement == settlementState || settlementState.canMoveTo(nextSettlement), "结算",
+                settlementState, nextSettlement);
+        return new SecondhandOrder(orderId, tenantId, orderNo, listingId, sellerId, buyerId, itemTitle,
+                nextPrice, nextPaid, nextRefunded, nextPayer, nextHolding,
+                nextOrder, nextPayment, nextShipping, nextEscrow, nextSettlement,
+                createdAt,
+                paidAt != null ? paidAt : (nextPayment == PaymentState.PAID ? at : null),
+                shippedAt != null ? shippedAt : (nextShipping == TradeShippingState.SHIPPED ? at : null),
+                receivedAt != null ? receivedAt : (nextShipping == TradeShippingState.RECEIVED ? at : null),
+                completedAt != null ? completedAt : (nextOrder == TradeOrderState.COMPLETED ? at : null),
+                cancelledAt != null ? cancelledAt : (nextOrder == TradeOrderState.CANCELLED ? at : null),
+                closedAt != null ? closedAt : (nextOrder == TradeOrderState.CLOSED ? at : null),
+                version + 1, cases);
+    }
+
+    private static void requireAxis(boolean legal, String axisName, Object from, Object to) {
+        if (!legal) {
+            throw ErrorCode.TRADE_STATE_TRANSITION_DENIED.of(axisName + "态迁移非法: " + from + " → " + to);
+        }
+    }
+
+    @Override
+    public String aggregateType() {
+        return AGGREGATE_TYPE;
+    }
+
+    @Override
+    public PublicId aggregateId() {
+        return orderId;
+    }
+
+    @Override
+    public Map<String, String> axes() {
+        return Map.of(StateAxes.AXIS_ORDER, orderState.name(),
+                StateAxes.AXIS_PAYMENT, paymentState.name(),
+                StateAxes.AXIS_SHIPPING, shippingState.name(),
+                StateAxes.AXIS_ESCROW, escrowState.name(),
+                StateAxes.AXIS_SETTLEMENT, settlementState.name());
+    }
+}

@@ -1,0 +1,233 @@
+package com.feige.v2.identity;
+
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
+
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.identity.application.AdminMfaService;
+import com.feige.v2.identity.application.IdentityApplicationService;
+import com.feige.v2.identity.application.IdentityApplicationService.LoginResult;
+import com.feige.v2.identity.application.IdentityApplicationService.RegistrationResult;
+import com.feige.v2.identity.application.RequestContext;
+import com.feige.v2.identity.application.TenantApplicationService;
+import com.feige.v2.identity.application.TenantApplicationService.AuthenticatedRequest;
+import com.feige.v2.identity.config.IdentityConfiguration;
+import com.feige.v2.identity.domain.DeviceDescriptor;
+import com.feige.v2.identity.domain.DeviceSession;
+import com.feige.v2.identity.domain.IdentityPolicy;
+import com.feige.v2.identity.domain.LoginLockPolicy;
+import com.feige.v2.identity.domain.School;
+import com.feige.v2.identity.domain.SchoolStatus;
+import com.feige.v2.identity.domain.TenantMembership;
+import com.feige.v2.identity.fakes.InMemoryRepositories;
+import com.feige.v2.identity.fakes.RecordingPorts;
+import com.feige.v2.identity.fakes.StubSecurityPorts;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.time.TimeProvider;
+
+/**
+ * 身份上下文测试台：全部端口用内存/替身实现，经 {@link IdentityConfiguration} 组装，不依赖 DB/网络/Docker。
+ *
+ * <p>测试台走组装根而不是直接 new 应用服务，是为了让"接线"本身也被覆盖：
+ * 端口漏接或接反会在装配期抛 {@code NullPointerException}，而不是让某个用例莫名通过。
+ */
+public final class IdentityHarness {
+
+    public static final Instant T0 = Instant.parse("2026-03-01T00:00:00Z");
+    public static final String PASSWORD = "Passw0rd-2026";
+    public static final String VALID_OTP = StubSecurityPorts.Otps.VALID_CODE;
+    public static final String WRONG_OTP = "000000";
+    public static final long SCHOOL_A = 101L;
+    public static final long SCHOOL_B = 202L;
+    public static final long SCHOOL_C = 303L;
+
+    public final TimeProvider.MutableTimeProvider clock = TimeProvider.mutable(T0);
+    public final InMemoryRepositories.Accounts accountStore = new InMemoryRepositories.Accounts();
+    public final InMemoryRepositories.Credentials credentialStore = new InMemoryRepositories.Credentials();
+    public final InMemoryRepositories.DeviceSessions sessionStore = new InMemoryRepositories.DeviceSessions();
+    public final InMemoryRepositories.StudentVerifications verificationStore =
+            new InMemoryRepositories.StudentVerifications();
+    public final InMemoryRepositories.Schools schoolStore = new InMemoryRepositories.Schools();
+    public final InMemoryRepositories.AccessPolicies policyStore = new InMemoryRepositories.AccessPolicies();
+    public final InMemoryRepositories.Memberships membershipStore = new InMemoryRepositories.Memberships();
+    public final InMemoryRepositories.IdempotencyLog idempotencyLog = new InMemoryRepositories.IdempotencyLog();
+    public final StubSecurityPorts.PasswordHashers hasher = new StubSecurityPorts.PasswordHashers();
+    public final StubSecurityPorts.PasswordVerifiers verifier = new StubSecurityPorts.PasswordVerifiers();
+    public final StubSecurityPorts.TokenIssuers tokenIssuer = new StubSecurityPorts.TokenIssuers();
+    public final StubSecurityPorts.TokenVerifiers tokenVerifier =
+            new StubSecurityPorts.TokenVerifiers(tokenIssuer.issued());
+    public final StubSecurityPorts.HmacIndexers hmacIndexer = new StubSecurityPorts.HmacIndexers();
+    public final StubSecurityPorts.Otps otp = new StubSecurityPorts.Otps();
+    public final RecordingPorts.Audits audit = new RecordingPorts.Audits();
+    public final RecordingPorts.Events events = new RecordingPorts.Events();
+    public final RecordingPorts.Evidences evidence = new RecordingPorts.Evidences();
+
+    public final IdentityConfiguration configuration;
+    public final IdentityConfiguration.IdentityServices services;
+
+    private final SecureRandom random = new SecureRandom();
+    private int traces;
+
+    public IdentityHarness() {
+        this(IdentityPolicy.standard());
+    }
+
+    public IdentityHarness(IdentityPolicy policy) {
+        this.configuration = new IdentityConfiguration(policy, Duration.ofMinutes(15));
+        this.services = configuration.compose(new IdentityConfiguration.PortBundle(
+                accountStore, credentialStore, sessionStore, verificationStore, schoolStore, policyStore,
+                membershipStore, hasher, verifier, tokenIssuer, tokenVerifier, hmacIndexer, evidence, otp,
+                audit, idempotencyLog, events, clock));
+    }
+
+    public static IdentityHarness create() {
+        return new IdentityHarness();
+    }
+
+    /** 收紧锁定阈值的配置：验证"锁定依据来自策略对象而不是硬编码常量"。 */
+    public static IdentityHarness withLock(int maxAttempts, Duration lockFor) {
+        IdentityPolicy base = IdentityPolicy.standard();
+        return new IdentityHarness(new IdentityPolicy(base.accessTokenTtl(), base.refreshTokenTtl(),
+                base.sessionAbsoluteTtl(), base.evidenceUploadWindow(), base.studentVerificationValidFor(),
+                base.pendingReviewWindow(), base.accountDataRetention(),
+                new LoginLockPolicy(maxAttempts, lockFor), base.minPasswordLength(), base.maxPasswordLength()));
+    }
+
+    public School seedSchool(long schoolId) {
+        return schoolStore.insert(School.open(schoolId, nextId(), "学校-" + schoolId, null, clock.now()));
+    }
+
+    public School seedSchool(long schoolId, SchoolStatus status) {
+        School opened = seedSchool(schoolId);
+        return schoolStore.update(opened.changeStatus(status, nextId(), "测试台预置状态", clock.now()),
+                opened.version());
+    }
+
+    public RegistrationResult register(String identifier, long homeSchoolId) {
+        return services.identity().register(new IdentityApplicationService.RegisterCommand(identifier, PASSWORD,
+                "同学" + identifier, homeSchoolId), trace("register"));
+    }
+
+    public LoginResult login(String identifier) {
+        return login(identifier, "dev-" + identifier, "fp-" + identifier);
+    }
+
+    public LoginResult login(String identifier, String deviceId, String fingerprint) {
+        return services.identity().login(new IdentityApplicationService.LoginCommand(identifier, PASSWORD,
+                new DeviceDescriptor(deviceId, fingerprint, deviceId), null), trace("login"));
+    }
+
+    /** 带伪造 schoolId 的登录：验证"请求体里的学校不参与安全判定"。 */
+    public LoginResult loginClaimingSchool(String identifier, long claimedSchoolId) {
+        return services.identity().login(new IdentityApplicationService.LoginCommand(identifier, PASSWORD,
+                new DeviceDescriptor("dev-" + identifier, "fp-" + identifier, "手机"), claimedSchoolId),
+                trace("login-claimed"));
+    }
+
+    public LoginResult loginWithWrongPassword(String identifier) {
+        return services.identity().login(new IdentityApplicationService.LoginCommand(identifier, "Wrong-Pass-1",
+                device("dev-" + identifier), null), trace("login-bad"));
+    }
+
+    public AuthenticatedRequest authenticate(LoginResult login) {
+        return services.tenants().authenticate(login.tokens().accessToken().value());
+    }
+
+    public AuthenticatedRequest authenticate(String accessTokenValue) {
+        return services.tenants().authenticate(accessTokenValue);
+    }
+
+    public String accessToken(LoginResult login) {
+        return login.tokens().accessToken().value();
+    }
+
+    public String refreshToken(LoginResult login) {
+        return login.tokens().refreshToken().value();
+    }
+
+    /** 一次登录 → 后续调用所需的 (安全租户, 请求上下文) 对。 */
+    public SessionContext context(LoginResult login) {
+        AuthenticatedRequest request = authenticate(login);
+        return new SessionContext(request.tenant(), request.toContext(traceId("ctx")));
+    }
+
+    public ActiveTenant actorOf(LoginResult login) {
+        return context(login).tenant();
+    }
+
+    /** 提升当前学校的角色（模拟初始化脚本改关系表，仍走 CAS）。 */
+    public TenantMembership promoteRole(PublicId accountId, long schoolId, ActorRole role) {
+        TenantMembership existing = membershipStore.find(accountId, schoolId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("缺少账号-学校关系"));
+        TenantMembership promoted = new TenantMembership(existing.membershipId(), existing.accountId(),
+                existing.schoolId(), role, existing.status(), existing.tenantVersion(), existing.platformWide(),
+                accountId, existing.grantedAt(), existing.revokedAt(), "测试台初始化角色", existing.version() + 1);
+        return membershipStore.update(promoted, existing.version());
+    }
+
+    /** 平台级授权：只授予跨校读取范围，不构成可切入的租户。 */
+    public TenantMembership grantPlatformWide(PublicId accountId) {
+        return membershipStore.insert(TenantMembership.grantPlatformWide(nextId(), accountId, accountId,
+                clock.now()));
+    }
+
+    public AdminMfaService.EnrollmentView bindMfa(ActiveTenant actor, RequestContext ctx) {
+        AdminMfaService.EnrollmentView view = services.adminMfa().startEnrollment(actor, ctx);
+        services.adminMfa().confirmEnrollment(actor, ctx,
+                new AdminMfaService.ConfirmCommand(view.secretRef(), VALID_OTP));
+        return view;
+    }
+
+    /** 注册 + 登录 + 提角色 + 绑 MFA：管理端用例的统一前置。 */
+    public ManagedAdmin managedAdmin(String identifier, long schoolId, ActorRole role) {
+        register(identifier, schoolId);
+        LoginResult login = login(identifier);
+        promoteRole(login.accountId(), schoolId, role);
+        SessionContext holder = context(login);
+        AdminMfaService.EnrollmentView enrollment = bindMfa(holder.tenant(), holder.context());
+        return new ManagedAdmin(login, holder.tenant(), holder.context(), enrollment.secretRef());
+    }
+
+    public DeviceDescriptor device(String deviceId) {
+        return new DeviceDescriptor(deviceId, "fp-" + deviceId, deviceId);
+    }
+
+    /** 与 {@link #login(String)} 默认设备一致的描述符。 */
+    public DeviceDescriptor deviceOf(String identifier) {
+        return new DeviceDescriptor("dev-" + identifier, "fp-" + identifier, "dev-" + identifier);
+    }
+
+    public void advance(Duration duration) {
+        clock.advance(duration);
+    }
+
+    public RequestContext trace(String label) {
+        return RequestContext.of(traceId(label));
+    }
+
+    /** 每次调用给出唯一 traceId：断言"某条审计属于这次请求"时才有可匹配的键。 */
+    public String traceId(String label) {
+        return label + '-' + (++traces);
+    }
+
+    public PublicId nextId() {
+        return PublicId.random(clock.now().toEpochMilli(), random);
+    }
+
+    public DeviceSession session(PublicId sessionId) {
+        return sessionStore.findBySessionId(sessionId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("设备会话不存在"));
+    }
+
+    public record SessionContext(ActiveTenant tenant, RequestContext context) {
+    }
+
+    public record ManagedAdmin(LoginResult login,
+                               ActiveTenant tenant,
+                               RequestContext context,
+                               String mfaSecretRef) {
+    }
+}

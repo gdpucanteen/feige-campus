@@ -1,0 +1,404 @@
+package com.feige.v2.content.application;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.Function;
+
+import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.contracts.access.ContentVisibilitySnapshot;
+import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.contracts.access.ViewerAccess;
+import com.feige.v2.contracts.identity.AuthorSnapshot;
+import com.feige.v2.content.application.ContentCacheKeyFactory.ViewerClass;
+import com.feige.v2.content.config.ContentPolicyConfiguration;
+import com.feige.v2.content.domain.AccessPurpose;
+import com.feige.v2.content.domain.Content;
+import com.feige.v2.content.domain.ContentFact;
+import com.feige.v2.content.domain.ContentFactKind;
+import com.feige.v2.content.domain.ContentListQuery;
+import com.feige.v2.content.domain.ContentOutlet;
+import com.feige.v2.content.domain.SearchPolicyFilter;
+import com.feige.v2.content.domain.SearchableContent;
+import com.feige.v2.content.port.AuthorQueryPort;
+import com.feige.v2.content.port.CommentThreadQueryPort;
+import com.feige.v2.content.port.ContentCachePort;
+import com.feige.v2.content.port.ContentFactRepository;
+import com.feige.v2.content.port.ContentRepository;
+import com.feige.v2.content.port.MediaAccessPort;
+import com.feige.v2.content.port.SearchIndexPort;
+import com.feige.v2.content.port.ShareGrantRepository;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.kernel.time.TimeProvider;
+
+/**
+ * 八个正文出口的落地处：详情、列表、搜索摘要、分享、评论列表、通知正文、WS 正文、AI 摘要。
+ *
+ * <p>本类的每个公开方法都以一次 {@link ContentAccessPolicy} 判定开头，并且只能通过
+ * {@link OutletProjection} 输出文本——投影在构造期就会拒绝"被拒却带正文"的结果。
+ * 新增出口时在这里加方法，不要在 Controller / MQ / WS 适配器里就地拼字符串。
+ *
+ * <p>缓存只是<b>判定之后</b>的投影备忘：决策永远先算，缓存只省掉重复的作者查询与脱敏计算，
+ * 因此它不可能是新的授权来源；它的 key 含 policyVersion 与读者类别，策略一变更即整体失效。
+ */
+public final class ContentOutletService {
+
+    private final ContentRepository contents;
+    private final ContentAccessPolicy access;
+    private final ContentCacheKeyFactory keys;
+    private final ContentCachePort cache;
+    private final CommentThreadQueryPort commentThread;
+    private final MediaAccessPort media;
+    private final SearchIndexPort searchIndex;
+    private final ShareGrantRepository shareGrants;
+    private final ContentFactRepository facts;
+    private final AuthorQueryPort authors;
+    private final ContentPolicyConfiguration settings;
+    private final TimeProvider time;
+
+    public ContentOutletService(ContentRepository contents, ContentAccessPolicy access,
+                                ContentCacheKeyFactory keys, ContentCachePort cache,
+                                CommentThreadQueryPort commentThread, MediaAccessPort media,
+                                SearchIndexPort searchIndex, ShareGrantRepository shareGrants,
+                                ContentFactRepository facts, AuthorQueryPort authors,
+                                ContentPolicyConfiguration settings, TimeProvider time) {
+        this.contents = Objects.requireNonNull(contents, "contents");
+        this.access = Objects.requireNonNull(access, "access");
+        this.keys = Objects.requireNonNull(keys, "keys");
+        this.cache = Objects.requireNonNull(cache, "cache");
+        this.commentThread = Objects.requireNonNull(commentThread, "commentThread");
+        this.media = Objects.requireNonNull(media, "media");
+        this.searchIndex = Objects.requireNonNull(searchIndex, "searchIndex");
+        this.shareGrants = Objects.requireNonNull(shareGrants, "shareGrants");
+        this.facts = Objects.requireNonNull(facts, "facts");
+        this.authors = Objects.requireNonNull(authors, "authors");
+        this.settings = Objects.requireNonNull(settings, "settings");
+        this.time = Objects.requireNonNull(time, "time");
+    }
+
+    // ------------------------------------------------------------------ 出口 1：详情
+
+    public ContentDetailView detail(ViewerAccess viewer, PublicId contentId) {
+        return detail(viewer, contentId, AccessPurpose.USER_READ, null);
+    }
+
+    /** 审核视角详情：必须带审计理由，且只有管理员命中；否则退化为普通判定（内容审核台用这一条）。 */
+    public ContentDetailView detail(ViewerAccess viewer, PublicId contentId, AccessPurpose purpose,
+                                    String reviewJustification) {
+        Content content = load(contentId);
+        long tenantId = content.tenantId();
+        long policyVersion = access.policyOf(tenantId).policyVersion();
+        AccessDecision decision = access.canRead(viewer, content, purpose, reviewJustification);
+        ViewerClass viewerClass = keys.classOf(viewer, tenantId);
+        String cacheKey = keys.outlet(ContentOutlet.DETAIL, tenantId, policyVersion, viewer, contentId);
+
+        if (!decision.allowed()) {
+            recordDenial(viewer, content);
+            return assemble(content, decision,
+                    OutletProjection.project(ContentOutlet.DETAIL, decision, null,
+                            AuthorPresentation.undisclosed(), policyVersion),
+                    AuthorPresentation.undisclosed(), CommentPage.EMPTY, List.of(), cacheKey, policyVersion, false);
+        }
+
+        AuthorPresentation author = projectionAuthor(content, decision).orElse(null);
+        Optional<ContentCachePort.CachedProjection> hit = cache.get(cacheKey)
+                .filter(value -> value.consistentWith(policyVersion, viewerClass.name()));
+        if (hit.isPresent() && hit.get().allowed()) {
+            AuthorPresentation cachedAuthor = new AuthorPresentation(hit.get().exposedAuthorId(),
+                    hit.get().authorHandle(), hit.get().authorMasked());
+            OutletProjection body = new OutletProjection(ContentOutlet.DETAIL, true, null, hit.get().projectedText(),
+                    cachedAuthor.exposedAuthorId(), cachedAuthor.handle(), policyVersion);
+            return assemble(content, decision, body, cachedAuthor,
+                    loadComments(content, decision, policyVersion, null),
+                    media.signFor(content.mediaRefs(), decision), cacheKey, policyVersion, true);
+        }
+
+        AuthorPresentation resolvedAuthor = author == null ? realAuthorPresentation(content) : author;
+        OutletProjection body = OutletProjection.project(ContentOutlet.DETAIL, decision,
+                content.redactedBody(decision), resolvedAuthor, policyVersion);
+        cache.put(cacheKey, new ContentCachePort.CachedProjection(content.id(), policyVersion, viewerClass.name(),
+                true, resolvedAuthor.masked(), body.text(), resolvedAuthor.exposedAuthorId(),
+                resolvedAuthor.handle(), time.now()), settings.cacheTtl());
+        return assemble(content, decision, body, resolvedAuthor,
+                loadComments(content, decision, policyVersion, null),
+                media.signFor(content.mediaRefs(), decision), cacheKey, policyVersion, false);
+    }
+
+    // ------------------------------------------------------------------ 出口 2：列表 / 用户主页
+
+    public CursorPage<ContentListItem> list(ViewerAccess viewer, ContentListQuery query) {
+        CursorPage<Content> page = contents.list(query);
+        return toItems(viewer, query, page);
+    }
+
+    /** 供 {@code ContentApplicationService} 复用：候选已经过 canList 过滤，游标仍取存储层结果。 */
+    public CursorPage<ContentListItem> toItems(ViewerAccess viewer, ContentListQuery query, CursorPage<Content> page) {
+        ContentListAccess listAccess = access.canList(viewer, ContentListQueryContext.of(query, page.items()));
+        long policyVersion = access.policyOf(query.tenantId()).policyVersion();
+        List<ContentListItem> items = new ArrayList<>(listAccess.allowed().size());
+        for (Content content : listAccess.allowed()) {
+            AccessDecision decision = listAccess.decisionOf(content.id());
+            AuthorPresentation author = access.presentation(content.visibility(), decision,
+                    realHandleOf(content, decision));
+            items.add(new ContentListItem(content.id(), content.type(), content.status(),
+                    OutletProjection.project(ContentOutlet.LIST, decision,
+                            content.summary(decision, settings.searchExcerptCodePoints()), author, policyVersion),
+                    author, content.boardId(), content.createdAt(), content.publishedAt(), content.pinned(),
+                    policyVersion));
+        }
+        return new CursorPage<>(List.copyOf(items), page.nextCursor(), page.hasMore());
+    }
+
+    // ------------------------------------------------------------------ 出口 3：搜索摘要与索引
+
+    /** 检索链路：先带 policy filter 召回，再逐条判定，最后只输出允许条目的摘要。 */
+    public CursorPage<ContentListItem> search(ViewerAccess viewer, SearchIndexPort.Query query) {
+        SearchPolicyFilter filter = SearchPolicyFilter.forViewer(viewer, access.policyOf(query.tenantId()));
+        List<PublicId> ids = searchIndex.search(query, filter);
+        if (ids.isEmpty()) {
+            return CursorPage.empty();
+        }
+        long policyVersion = access.policyOf(query.tenantId()).policyVersion();
+        List<ContentListItem> items = new ArrayList<>();
+        for (Content content : contents.findByIds(ids)) {
+            AccessDecision decision = access.canRead(viewer, content, AccessPurpose.USER_READ, null);
+            if (!decision.allowed()) {
+                // ES 不可用降级到 SQL 时 filter 可能形同虚设，这里兜住第二条链路。
+                recordDenial(viewer, content);
+                continue;
+            }
+            AuthorPresentation author = access.presentation(content.visibility(), decision,
+                    realHandleOf(content, decision));
+            items.add(new ContentListItem(content.id(), content.type(), content.status(),
+                    OutletProjection.project(ContentOutlet.SEARCH_SUMMARY, decision,
+                            content.summary(decision, settings.searchExcerptCodePoints()), author, policyVersion),
+                    author, content.boardId(), content.createdAt(), content.publishedAt(), content.pinned(),
+                    policyVersion));
+        }
+        return CursorPage.of(List.copyOf(items), null);
+    }
+
+    public OutletProjection searchSummary(ViewerAccess viewer, PublicId contentId) {
+        return project(ContentOutlet.SEARCH_SUMMARY, viewer, contentId,
+                content -> content.summary(access.canRead(viewer, content, AccessPurpose.USER_READ, null),
+                        settings.searchExcerptCodePoints()));
+    }
+
+    /**
+     * 写入索引的文档。
+     *
+     * <p>摘要按"最严格的公开读者"（未登录访客）生成：他能看到的字节就是索引里允许存在的字节。
+     * 闸门生效的内容另附 filter 字段，让 ES 在查询前就把它们排除，而不是召回后再丢。
+     */
+    public SearchableContent indexDocument(PublicId contentId) {
+        Content content = load(contentId);
+        ContentVisibilitySnapshot snapshot = content.visibility();
+        var policy = access.policyOf(content.tenantId());
+        AccessDecision strictest = access.canRead(
+                ViewerAccess.anonymous(content.tenantId(), policy.policyVersion()), content,
+                AccessPurpose.USER_READ, null);
+        boolean gated = !strictest.allowed();
+        String bodyForStorage = content.persistedBodyForStorage();
+        return new SearchableContent(content.id().value(), content.tenantId(), policy.policyVersion(),
+                content.status().name(), snapshot.visibility().name(), snapshot.exposedAuthorId().value(),
+                snapshot.anonymous(), snapshot.authorVerification() == VerificationStatus.VERIFIED,
+                gated, gated ? snapshot.authorVerificationSchoolId() : null,
+                content.summary(strictest, settings.searchExcerptCodePoints()),
+                bodyForStorage.codePointCount(0, bodyForStorage.length()),
+                content.boardId() == null ? null : content.boardId().value(),
+                content.topicIds().stream().map(PublicId::value).toList(), time.now(), content.publishedAt());
+    }
+
+    // ------------------------------------------------------------------ 出口 4：分享视图
+
+    /**
+     * 分享兑换：令牌只回答"指向哪条内容"，能否读仍由策略决定。
+     *
+     * <p>令牌可以跨越策略变更存活，所以判定必须用<b>当前</b>版本，而不是签发时的版本。
+     */
+    public ContentDetailView shareView(ViewerAccess viewer, PublicId token) {
+        var grant = shareGrants.findByToken(token)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("分享链接无效"));
+        if (!grant.validAt(time.now())) {
+            throw new V2Exception(ErrorCode.ACCESS_DENIED, "分享链接已失效");
+        }
+        if (grant.tenantId() != viewer.activeTenantId() && !viewer.administrative()) {
+            throw new V2Exception(ErrorCode.TENANT_MISMATCH, "分享链接所属学校与当前浏览学校不一致");
+        }
+        return detail(viewer, grant.contentId(), AccessPurpose.USER_READ, null);
+    }
+
+    // ------------------------------------------------------------------ 出口 5~8：评论 / 通知 / WS / AI
+
+    public List<ContentDetailView.CommentView> commentThread(ViewerAccess viewer, PublicId contentId, String cursor) {
+        Content content = load(contentId);
+        long tenantId = content.tenantId();
+        long policyVersion = access.policyOf(tenantId).policyVersion();
+        AccessDecision decision = access.canRead(viewer, content, AccessPurpose.USER_READ, null);
+        if (!decision.allowed()) {
+            recordDenial(viewer, content);
+            return List.of();
+        }
+        return loadComments(content, decision, policyVersion, cursor).views();
+    }
+
+    /** 通知正文：与详情同一决策；通知存储里永远不落明文。 */
+    public OutletProjection notificationBody(ViewerAccess viewer, PublicId contentId) {
+        return project(ContentOutlet.NOTIFICATION_BODY, viewer, contentId,
+                content -> content.summary(access.canRead(viewer, content, AccessPurpose.USER_READ, null),
+                        settings.searchExcerptCodePoints()));
+    }
+
+    /** WebSocket / SSE 推送正文：推送前重新判定，连接建立时的判定不得复用。 */
+    public OutletProjection realtimeBody(ViewerAccess viewer, PublicId contentId) {
+        return project(ContentOutlet.REALTIME_BODY, viewer, contentId,
+                content -> content.summary(access.canRead(viewer, content, AccessPurpose.USER_READ, null),
+                        settings.searchExcerptCodePoints()));
+    }
+
+    /** AI 摘要输入：被拒时把占位文案交给模型，绝不把原文塞进 prompt（否则模型侧成为新出口）。 */
+    public OutletProjection aiSummaryInput(ViewerAccess viewer, PublicId contentId) {
+        return project(ContentOutlet.AI_SUMMARY, viewer, contentId,
+                content -> content.summary(access.canRead(viewer, content, AccessPurpose.USER_READ, null),
+                        settings.searchExcerptCodePoints()));
+    }
+
+    /** 转发附言独立出口：源内容无权时，转发视图里也不出现源正文。 */
+    public OutletProjection repostNoteView(ViewerAccess viewer, PublicId contentId) {
+        return project(ContentOutlet.REPOST_NOTE, viewer, contentId,
+                content -> content.redactedRepostNote(access.canRead(viewer, content, AccessPurpose.USER_READ, null)));
+    }
+
+    // ------------------------------------------------------------------ 事实
+
+    /** 放行才累加；被拒读取落 DENIED_READ（不计数），用于发现绕过尝试。 */
+    public void recordView(ViewerAccess viewer, PublicId contentId, AccessDecision decision) {
+        if (viewer.anonymous()) {
+            // 匿名读者没有稳定标识，伪造 actorId 会污染"谁看过"的审计链；PV 由基础设施计数器承担。
+            return;
+        }
+        Content content = load(contentId);
+        ContentFactKind kind = decision.allowed() ? ContentFactKind.VIEW : ContentFactKind.DENIED_READ;
+        String scope = kind.name() + ":" + contentId.value() + ":" + viewer.actorId().value()
+                + ":" + time.nowEpochSecond();
+        facts.insertIfAbsent(decision.allowed()
+                ? new ContentFact(PublicId.random(), contentId, content.tenantId(), viewer.actorId(), kind,
+                scope, true, time.now())
+                : ContentFact.notCounted(PublicId.random(), contentId, content.tenantId(), viewer.actorId(),
+                kind, scope, time.now()));
+    }
+
+    // ------------------------------------------------------------------ 内部
+
+    private OutletProjection project(ContentOutlet outlet, ViewerAccess viewer, PublicId contentId,
+                                      Function<Content, String> textExtractor) {
+        Content content = load(contentId);
+        long tenantId = content.tenantId();
+        long policyVersion = access.policyOf(tenantId).policyVersion();
+        AccessDecision decision = access.canRead(viewer, content, AccessPurpose.USER_READ, null);
+        ViewerClass viewerClass = keys.classOf(viewer, tenantId);
+        String cacheKey = keys.outlet(outlet, tenantId, policyVersion, viewer, contentId);
+        if (!decision.allowed()) {
+            recordDenial(viewer, content);
+            return OutletProjection.project(outlet, decision, null, AuthorPresentation.undisclosed(), policyVersion);
+        }
+        Optional<ContentCachePort.CachedProjection> hit = cache.get(cacheKey)
+                .filter(value -> value.consistentWith(policyVersion, viewerClass.name()) && value.allowed());
+        if (hit.isPresent()) {
+            return new OutletProjection(outlet, true, null, hit.get().projectedText(),
+                    hit.get().exposedAuthorId(), hit.get().authorHandle(), policyVersion);
+        }
+        AuthorPresentation author = projectionAuthor(content, decision).orElse(realAuthorPresentation(content));
+        OutletProjection projection = OutletProjection.project(outlet, decision, textExtractor.apply(content),
+                author, policyVersion);
+        cache.put(cacheKey, new ContentCachePort.CachedProjection(content.id(), policyVersion, viewerClass.name(),
+                true, author.masked(), projection.text(), author.exposedAuthorId(), author.handle(), time.now()),
+                settings.cacheTtl());
+        return projection;
+    }
+
+    private CommentPage loadComments(Content content, AccessDecision decision, long policyVersion, String cursor) {
+        int limit = settings.clampPageSize(settings.commentPageSize());
+        CursorPage<CommentThreadQueryPort.RawComment> page = commentThread.topLevelOf(content.id(), cursor, limit);
+        List<ContentDetailView.CommentView> views = page.items().stream()
+                .map(raw -> new ContentDetailView.CommentView(raw.commentId(),
+                        OutletProjection.project(ContentOutlet.COMMENT_THREAD, decision, raw.body(),
+                                commentAuthor(raw, decision), policyVersion),
+                        commentAuthor(raw, decision), raw.parentId(), raw.createdAt(), raw.replyCount()))
+                .toList();
+        return new CommentPage(views, page.nextCursor());
+    }
+
+    private AuthorPresentation commentAuthor(CommentThreadQueryPort.RawComment raw, AccessDecision decision) {
+        if (!decision.allowed()) {
+            return AuthorPresentation.undisclosed();
+        }
+        return raw.anonymous()
+                ? AuthorPresentation.of(raw.pseudonymId(), ContentAccessPolicy.MASKED_AUTHOR_HANDLE, true)
+                : AuthorPresentation.of(raw.authorId(), raw.authorHandle(), false);
+    }
+
+    /** 匿名/需脱敏时直接用快照别名，不查身份，避免把真实 handle 带进结果。 */
+    private Optional<AuthorPresentation> projectionAuthor(Content content, AccessDecision decision) {
+        ContentVisibilitySnapshot snapshot = content.visibility();
+        if (!decision.allowed()) {
+            return Optional.of(AuthorPresentation.undisclosed());
+        }
+        if (snapshot.anonymous() || decision.maskAuthor()) {
+            return Optional.of(AuthorPresentation.of(snapshot.exposedAuthorId(),
+                    ContentAccessPolicy.MASKED_AUTHOR_HANDLE, true));
+        }
+        return Optional.empty();
+    }
+
+    private AuthorPresentation realAuthorPresentation(Content content) {
+        return AuthorPresentation.of(content.visibility().authorId(), realHandleOf(content, AccessDecision.allow()),
+                false);
+    }
+
+    private String realHandleOf(Content content, AccessDecision decision) {
+        if (!decision.allowed() || content.visibility().anonymous()) {
+            return null;
+        }
+        return authors.findAuthor(content.visibility().authorId()).map(AuthorSnapshot::handle).orElse(null);
+    }
+
+    private ContentDetailView assemble(Content content, AccessDecision decision, OutletProjection body,
+                                       AuthorPresentation author, CommentPage comments,
+                                       List<MediaAccessPort.SignedMedia> signedMedia, String cacheKey,
+                                       long policyVersion, boolean fromCache) {
+        OutletProjection note = content.repostOf() == null ? null
+                : OutletProjection.project(ContentOutlet.REPOST_NOTE, decision,
+                        content.redactedRepostNote(decision), author, policyVersion);
+        return new ContentDetailView(content.id(), content.tenantId(), content.type(), content.status(),
+                content.revision(), policyVersion, body, note, content.repostOf(), author, signedMedia,
+                new ArrayList<>(content.topicIds()), content.boardId(), content.pinned(), content.collapsed(),
+                content.createdAt(), content.publishedAt(), decision.allowed() ? content.lostAndFoundInfo() : null,
+                comments.views(), comments.nextCursor(), cacheKey, fromCache);
+    }
+
+    private Content load(PublicId contentId) {
+        return contents.findById(contentId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("内容不存在: " + contentId));
+    }
+
+    private void recordDenial(ViewerAccess viewer, Content content) {
+        if (viewer.anonymous()) {
+            return;
+        }
+        facts.insertIfAbsent(ContentFact.notCounted(PublicId.random(), content.id(), content.tenantId(),
+                viewer.actorId(), ContentFactKind.DENIED_READ,
+                "denied:" + content.id().value() + ":" + viewer.actorId().value() + ":" + time.nowEpochSecond(),
+                time.now()));
+    }
+
+    /** 评论页中间结果，避免为承载游标再暴露一个公开视图类型。 */
+    private record CommentPage(List<ContentDetailView.CommentView> views, String nextCursor) {
+
+        static final CommentPage EMPTY = new CommentPage(List.of(), null);
+    }
+}

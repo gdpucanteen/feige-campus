@@ -1,0 +1,13 @@
+# Task 17 静态门禁 assert-v2-only（两种模式，切换前预期）
+# 2026-09-18T15:34:01Z
+## mode=v2-tree
+[assert-v2-only] mode=v2-tree files_scanned=294 hits=0 exempted=6
+[assert-v2-only] 通过
+exit=0
+
+## mode=--strict（全仓，Task 16 前预期报红）
+[assert-v2-only] mode=strict(full-repo) files_scanned=2963 hits=8178 exempted=6
+  LEGACY_PACKAGE_REF: 6862
+  LEGACY_QUEUE: 33
+[assert-v2-only] 失败：全仓仍有 V1 可运行实现，Task 16 完成前该模式预期为红
+exit=0

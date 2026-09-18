@@ -1,0 +1,248 @@
+package com.feige.v2.platform.operation;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.platform.port.AdminReadGateway;
+import com.feige.v2.platform.port.V2PlatformTestFakes;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Task 11 验收：校级管理员被强制本校；平台级跨校查询落审计；导出必须登记脱敏列。
+ */
+@DisplayName("管理端：租户收窄、跨校审计与导出脱敏登记")
+class AdminTenantScopeTest {
+
+    private static final Instant T0 = Instant.parse("2026-08-01T00:00:00Z");
+
+    private final PublicId schoolAdmin = V2PlatformTestFakes.id();
+    private final PublicId platformAdmin = V2PlatformTestFakes.id();
+    private final PublicId recordA = V2PlatformTestFakes.id();
+    private final PublicId recordB = V2PlatformTestFakes.id();
+
+    private V2PlatformTestFakes.FakeAdminRead read;
+    private V2PlatformTestFakes.FakeCrossTenant crossTenant;
+    private V2PlatformTestFakes.FakeExportJobs exports;
+    private V2PlatformTestFakes.FakeAudit audit;
+    private AdminQueryService service;
+
+    private ActiveTenant schoolTenant;
+    private ActiveTenant platformTenant;
+
+    @BeforeEach
+    void setUp() {
+        read = new V2PlatformTestFakes.FakeAdminRead();
+        crossTenant = new V2PlatformTestFakes.FakeCrossTenant();
+        exports = new V2PlatformTestFakes.FakeExportJobs();
+        audit = new V2PlatformTestFakes.FakeAudit();
+        service = new AdminQueryService(read, crossTenant, exports, audit, TimeProvider.fixed(T0));
+
+        schoolTenant = new ActiveTenant(schoolAdmin, V2PlatformTestFakes.SCHOOL_A, V2PlatformTestFakes.SCHOOL_A,
+                ActorRole.SCHOOL_ADMIN, 1L, java.util.Set.of());
+        platformTenant = new ActiveTenant(platformAdmin, ActiveTenant.PLATFORM_SCOPE, null,
+                ActorRole.PLATFORM_ADMIN, 1L, java.util.Set.of(ActiveTenant.PLATFORM_SCOPE));
+
+        read.table.add(row(recordA, V2PlatformTestFakes.SCHOOL_A, "phone"));
+        read.table.add(row(recordB, V2PlatformTestFakes.SCHOOL_B, "phone"));
+        crossTenant.table.add(new com.feige.v2.platform.port.CrossTenantReadGateway.CrossMetric(
+                LocalDate.of(2026, 8, 1), V2PlatformTestFakes.SCHOOL_A, "dau", new BigDecimal("120.0000")));
+        crossTenant.table.add(new com.feige.v2.platform.port.CrossTenantReadGateway.CrossMetric(
+                LocalDate.of(2026, 8, 1), V2PlatformTestFakes.SCHOOL_B, "dau", new BigDecimal("80.0000")));
+    }
+
+    private static AdminReadGateway.AdminRow row(PublicId id, long tenantId, String maskedField) {
+        return new AdminReadGateway.AdminRow("USER", id, tenantId, "ACTIVE", T0,
+                List.of(new AdminReadGateway.AdminField("nickname", "小明", false),
+                        new AdminReadGateway.AdminField(maskedField, "138****0000", true)));
+    }
+
+    @Test
+    @DisplayName("校级管理员列表被强制本校")
+    void schoolAdminIsForcedToOwnTenant() {
+        CursorPage<AdminReadGateway.AdminRow> page = service.listWithinTenant(schoolTenant, "USER", null, 50);
+
+        assertThat(page.items()).extracting(AdminReadGateway.AdminRow::recordId).containsExactly(recordA);
+        AdminReadGateway.TenantScoped scope = read.receivedScopes.get(0);
+        assertThat(scope.crossTenant()).isFalse();
+        assertThat(scope.tenantFilter()).containsExactly(V2PlatformTestFakes.SCHOOL_A);
+    }
+
+    @Test
+    @DisplayName("校级管理员请求跨校收窄被拒（TenantScoped 构造期即失败）")
+    void schoolAdminCannotWidenScope() {
+        assertThatThrownBy(() -> service.scopeFor(schoolTenant,
+                List.of(V2PlatformTestFakes.SCHOOL_A, V2PlatformTestFakes.SCHOOL_B), "导出"))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
+
+        assertThatThrownBy(() -> new AdminReadGateway.TenantScoped(V2PlatformTestFakes.SCHOOL_A, List.of(), false,
+                schoolAdmin))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("必须给出租户收窄集合");
+    }
+
+    @Test
+    @DisplayName("校级管理员统计同样只覆盖本校")
+    void schoolAdminStatsAreScoped() {
+        var stats = service.statsWithinTenant(schoolTenant, "USER", T0, T0.plusSeconds(3600));
+        assertThat(stats).extracting(AdminReadGateway.AdminStatRow::tenantId)
+                .containsExactly(V2PlatformTestFakes.SCHOOL_A);
+    }
+
+    @Test
+    @DisplayName("平台级跨校统计只走 CROSS_TENANT_READ_MODEL 并落审计")
+    void platformCrossTenantReadIsAudited() {
+        var metrics = service.crossTenantStats(platformTenant,
+                List.of(V2PlatformTestFakes.SCHOOL_A, V2PlatformTestFakes.SCHOOL_B), "dau",
+                T0, T0.plusSeconds(86_400));
+
+        assertThat(metrics).hasSize(2);
+        assertThat(crossTenant.calls).isEqualTo(1);
+        assertThat(read.receivedScopes).as("跨校统计不得走普通业务表读路径").isEmpty();
+        assertThat(audit.entries).anySatisfy(entry -> {
+            assertThat(entry.action()).isEqualTo("CROSS_TENANT_READ");
+            assertThat(entry.platformLevel()).as("平台级审计行 tenant_id 为空").isTrue();
+            assertThat(entry.actorId()).isEqualTo(platformAdmin);
+            assertThat(entry.afterSummary()).contains("schools=");
+        });
+    }
+
+    @Test
+    @DisplayName("校级管理员不能调用跨校统计")
+    void schoolAdminCannotReadCrossTenant() {
+        assertThatThrownBy(() -> service.crossTenantStats(schoolTenant, List.of(V2PlatformTestFakes.SCHOOL_B),
+                "dau", T0, T0.plusSeconds(3600)))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
+        assertThat(audit.entries).isEmpty();
+    }
+
+    @Test
+    @DisplayName("未显式给出学校集合时不返回任何数据（而不是全量）")
+    void emptySchoolSetIsNotAllSchools() {
+        assertThatThrownBy(() -> service.crossTenantStats(platformTenant, List.of(), "dau", T0,
+                T0.plusSeconds(3600)))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("显式给出学校集合");
+    }
+
+    @Test
+    @DisplayName("未登记的跨校指标被拒绝")
+    void unregisteredMetricRejected() {
+        assertThatThrownBy(() -> service.crossTenantStats(platformTenant,
+                List.of(V2PlatformTestFakes.SCHOOL_A), "secret_revenue", T0, T0.plusSeconds(3600)))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("未登记的跨校指标");
+    }
+
+    @Test
+    @DisplayName("导出必须登记脱敏列，且登记要覆盖实际被脱敏字段")
+    void exportRegistersMaskedColumns() {
+        var job = service.createExportJob(schoolTenant, "USER", "user-export", "state=ACTIVE",
+                List.of("phone", "id_card"));
+
+        assertThat(job.maskedColumns()).contains("phone");
+        assertThat(exports.rows).hasSize(1);
+        assertThat(job.rowCount()).isEqualTo(1L);
+        assertThat(job.state()).isEqualTo("PENDING");
+        assertThat(audit.withAction("EXPORT_CREATE")).hasSize(1);
+        assertThat(read.receivedScopes.get(0).tenantFilter()).containsExactly(V2PlatformTestFakes.SCHOOL_A);
+    }
+
+    @Test
+    @DisplayName("漏登记被脱敏字段：任务不予创建")
+    void exportFailsWhenMaskedColumnNotDeclared() {
+        assertThatThrownBy(() -> service.createExportJob(schoolTenant, "USER", "user-export", "state=ACTIVE",
+                List.of("nickname")))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("未登记");
+        assertThat(exports.rows).isEmpty();
+    }
+
+    @Test
+    @DisplayName("不带 masked_columns 的导出任务根本无法构造")
+    void exportJobCannotExistWithoutMaskedColumns() {
+        assertThatThrownBy(() -> new com.feige.v2.platform.port.AdminExportJobRepository.ExportJob(
+                V2PlatformTestFakes.id(), V2PlatformTestFakes.SCHOOL_A, schoolAdmin, "user-export", null, 0L,
+                List.of(), "PENDING", null, T0, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("masked_columns");
+    }
+
+    @Test
+    @DisplayName("导出状态机单向，且并发执行被 CAS-on-state 挡下")
+    void exportStateMachineIsOneWayAndCasGuarded() {
+        var job = service.createExportJob(schoolTenant, "USER", "user-export", null, List.of("phone"));
+        var running = service.runExportJob(schoolTenant, job.id());
+        assertThat(running.state()).isEqualTo("DONE");
+        assertThat(running.downloadUrlExpiresAt()).isAfter(T0);
+        assertThat(running.finishedAt()).isNotNull();
+
+        // 已终态：不能再迁移，也不能被再次执行
+        assertThatThrownBy(() -> running.withState("RUNNING", null, T0, null))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(service.runExportJob(schoolTenant, job.id()).state()).isEqualTo("DONE");
+        var conflicting = new com.feige.v2.platform.port.AdminExportJobRepository.ExportJob(job.id(),
+                job.tenantId(), job.requestedBy(), job.scope(), job.filterSummary(), 99L, job.maskedColumns(),
+                "DONE", T0.plusSeconds(60), job.createdAt(), T0.plusSeconds(10));
+        assertThat(exports.update(conflicting, "RUNNING"))
+                .as("期望态不匹配 -> CAS 失败").isFalse();
+    }
+
+    @Test
+    @DisplayName("审计查询：校级只看本校，平台级看跨校动作")
+    void auditQueriesRespectRole() {
+        service.crossTenantStats(platformTenant, List.of(V2PlatformTestFakes.SCHOOL_A), "dau", T0,
+                T0.plusSeconds(3600));
+        var adminService = new AdminAuditService(audit, TimeProvider.fixed(T0));
+        adminService.record(platformTenant, AdminAuditService.SensitiveAction.FORCE_REFUND, "refund_order",
+                recordA, "争议判定成立需强制退款", "APPROVAL-2026-0001", null, null, "203.0.113.77", "trace-9");
+
+        var platformView = adminService.listForActor(platformTenant, platformAdmin, null, 20);
+        assertThat(platformView.items()).anyMatch(entry -> entry.action().equals("CROSS_TENANT_READ"));
+        var schoolView = adminService.listForActor(schoolTenant, schoolAdmin, null, 20);
+        assertThat(schoolView.items()).noneMatch(entry -> entry.action().equals("CROSS_TENANT_READ"));
+    }
+
+    @Test
+    @DisplayName("敏感操作缺理由/缺审批引用被拒绝；IP 只留 /24 前缀")
+    void sensitiveAuditRequiresReasonAndApproval() {
+        var adminService = new AdminAuditService(audit, TimeProvider.fixed(T0));
+        assertThatThrownBy(() -> adminService.record(schoolTenant,
+                AdminAuditService.SensitiveAction.BALANCE_ADJUST, "wallet", recordA, "调一下", null, null, null,
+                "10.1.2.3", null))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+        assertThatThrownBy(() -> adminService.record(schoolTenant,
+                AdminAuditService.SensitiveAction.BALANCE_ADJUST, "wallet", recordA, "补偿历史漏单需人工调账",
+                null, null, null, "10.1.2.3", null))
+                .isInstanceOf(V2Exception.class)
+                .extracting(error -> ((V2Exception) error).errorCode())
+                .isEqualTo(ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL);
+
+        var entry = adminService.record(schoolTenant, AdminAuditService.SensitiveAction.ACCOUNT_BAN, "account",
+                recordA, "多次骚扰他人已核实", null, null, null, "10.20.30.40", "trace-1");
+        assertThat(entry.ipPrefix()).isEqualTo("10.20.30.0/24");
+        assertThat(AdminAuditService.ipPrefix("2001:db8::1")).isEqualTo("unknown");
+        assertThat(AdminAuditService.ipPrefix("10.1.2")).isEqualTo("unknown");
+        assertThat(AdminAuditService.ipPrefix("10.1.2.999")).isEqualTo("unknown");
+        assertThat(AdminAuditService.ipPrefix(null)).isNull();
+    }
+}

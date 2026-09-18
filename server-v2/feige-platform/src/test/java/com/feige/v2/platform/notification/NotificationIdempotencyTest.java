@@ -1,0 +1,299 @@
+package com.feige.v2.platform.notification;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Instant;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.util.EnumSet;
+import java.util.List;
+
+import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.contracts.access.ContentVisibilitySnapshot;
+import com.feige.v2.contracts.access.SchoolAccessPolicyMode;
+import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.contracts.access.ViewerAccess;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.platform.TestDoubles;
+import com.feige.v2.platform.port.NotificationChannelGateway;
+import com.feige.v2.platform.port.NotificationPreferenceGateway;
+import com.feige.v2.platform.port.V2PlatformTestFakes;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Task 10 通知验收：稳定幂等键、不同 actor 不合并、渠道失败不阻塞、免打扰延后。
+ */
+@DisplayName("通知：渠道编排与幂等")
+class NotificationIdempotencyTest {
+
+    /** 固定在一个"北京时间 23:30"的时刻，正好落在 23:00~07:00 的免打扰窗口内。 */
+    private static final Instant QUIET_MOMENT = Instant.parse("2026-06-01T15:30:00Z");
+    private static final Instant ACTIVE_MOMENT = Instant.parse("2026-06-01T02:00:00Z");
+    private static final ZoneId BEIJING = ZoneId.of("Asia/Shanghai");
+
+    private final PublicId recipient = V2PlatformTestFakes.id();
+    private final PublicId actorA = V2PlatformTestFakes.id();
+    private final PublicId actorB = V2PlatformTestFakes.id();
+    private final PublicId target = V2PlatformTestFakes.id();
+    private final PublicId contentId = V2PlatformTestFakes.id();
+
+    private V2PlatformTestFakes.FakeNotificationFacts facts;
+    private V2PlatformTestFakes.FakePreferences preferences;
+    private V2PlatformTestFakes.FakeAccessGateway access;
+    private TestDoubles.InMemoryJobs jobs;
+    private V2PlatformTestFakes.FakeChannel websocket;
+    private V2PlatformTestFakes.FakeChannel sms;
+    private TimeProvider.MutableTimeProvider clock;
+    private NotificationApplicationService service;
+
+    @BeforeEach
+    void setUp() {
+        facts = new V2PlatformTestFakes.FakeNotificationFacts();
+        preferences = new V2PlatformTestFakes.FakePreferences();
+        access = new V2PlatformTestFakes.FakeAccessGateway();
+        jobs = new TestDoubles.InMemoryJobs();
+        clock = TimeProvider.mutable(ACTIVE_MOMENT);
+        websocket = new V2PlatformTestFakes.FakeChannel(NotificationDelivery.Channel.WEBSOCKET);
+        sms = new V2PlatformTestFakes.FakeChannel(NotificationDelivery.Channel.SMS);
+        service = new NotificationApplicationService(facts, preferences, access, jobs, clock,
+                List.of(websocket, sms));
+        access.register(V2PlatformTestFakes.snapshot(contentId, V2PlatformTestFakes.SCHOOL_A,
+                V2PlatformTestFakes.id(), VerificationStatus.VERIFIED, V2PlatformTestFakes.SCHOOL_A, false,
+                ContentVisibilitySnapshot.Visibility.PUBLIC));
+    }
+
+    private NotificationApplicationService.NotificationCommand command(PublicId actorId, String action,
+                                                                       String sourceEventId,
+                                                                       EnumSet<NotificationDelivery.Channel> channels,
+                                                                       PublicId notificationId) {
+        ViewerAccess recipientViewer = new ViewerAccess(recipient, ActorRole.STUDENT,
+                V2PlatformTestFakes.SCHOOL_A, VerificationStatus.UNVERIFIED, null,
+                V2PlatformTestFakes.POLICY_VERSION);
+        return new NotificationApplicationService.NotificationCommand(V2PlatformTestFakes.SCHOOL_A, recipient,
+                actorId, action, "COMMENT_REPLY", "CONTENT", target, contentId, sourceEventId,
+                "有人回复了你", "正文：快来看看", notificationId, recipientViewer, channels, "trace-1");
+    }
+
+    private static EnumSet<NotificationDelivery.Channel> allChannels() {
+        return EnumSet.of(NotificationDelivery.Channel.WEBSOCKET, NotificationDelivery.Channel.SMS);
+    }
+
+    @Test
+    @DisplayName("同一事件重复投递只落 1 条事实")
+    void duplicateEventProducesSingleFact() {
+        String eventId = PublicId.random().value();
+        NotificationApplicationService.NotificationOutcome first =
+                service.notifyRecipient(command(actorA, "REPLY", eventId, allChannels(), null));
+        NotificationApplicationService.NotificationOutcome second =
+                service.notifyRecipient(command(actorA, "REPLY", eventId, allChannels(), PublicId.random()));
+        NotificationApplicationService.NotificationOutcome third =
+                service.notifyRecipient(command(actorA, "REPLY", eventId, allChannels(), PublicId.random()));
+
+        assertThat(first.status()).isEqualTo(NotificationApplicationService.OutcomeStatus.SENT);
+        assertThat(second.status()).isEqualTo(NotificationApplicationService.OutcomeStatus.DUPLICATE);
+        assertThat(third.status()).isEqualTo(NotificationApplicationService.OutcomeStatus.DUPLICATE);
+        assertThat(facts.size()).isEqualTo(1);
+        assertThat(facts.duplicates).isEqualTo(2);
+        assertThat(websocket.sent).as("重复事件不得再次触达渠道").hasSize(1);
+        assertThat(sms.sent).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("不同 actor 做同一动作不合并：两条独立事实")
+    void differentActorsAreNotMerged() {
+        service.notifyRecipient(command(actorA, "LIKE", PublicId.random().value(), allChannels(), null));
+        service.notifyRecipient(command(actorB, "LIKE", PublicId.random().value(), allChannels(), null));
+
+        assertThat(facts.size()).isEqualTo(2);
+        assertThat(facts.rows.keySet()).doesNotHaveDuplicates();
+        String keyA = facts.rows.values().iterator().next().dedupeKey();
+        String keyB = new java.util.ArrayList<>(facts.rows.values()).get(1).dedupeKey();
+        assertThat(keyA).startsWith(actorA.value()).endsWith(target.value());
+        assertThat(keyB).startsWith(actorB.value());
+    }
+
+    @Test
+    @DisplayName("同一 actor 的不同动作不合并")
+    void differentActionsAreNotMerged() {
+        service.notifyRecipient(command(actorA, "LIKE", PublicId.random().value(), allChannels(), null));
+        service.notifyRecipient(command(actorA, "REPLY", PublicId.random().value(), allChannels(), null));
+        assertThat(facts.size()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("渠道抛可重试异常：不阻塞、事实已在、重试任务已排")
+    void retryableChannelFailureDoesNotBlock() {
+        sms = new V2PlatformTestFakes.FakeChannel(NotificationDelivery.Channel.SMS,
+                new NotificationChannelGateway.ChannelException("运营商限流", true));
+        service = new NotificationApplicationService(facts, preferences, access, jobs, clock,
+                List.of(websocket, sms));
+
+        NotificationApplicationService.NotificationOutcome outcome =
+                service.notifyRecipient(command(actorA, "REPLY", PublicId.random().value(), allChannels(), null));
+
+        assertThat(outcome.status()).isEqualTo(NotificationApplicationService.OutcomeStatus.SENT);
+        assertThat(outcome.businessSafe()).isTrue();
+        assertThat(outcome.retrying()).containsExactly(NotificationDelivery.Channel.SMS);
+        assertThat(outcome.delivered()).containsExactly(NotificationDelivery.Channel.WEBSOCKET);
+        assertThat(facts.size()).as("站内事实不受渠道失败影响").isEqualTo(1);
+        PublicId notificationId = facts.rows.values().iterator().next().id();
+        assertThat(jobs.findByBusinessKey(NotificationApplicationService.JOB_NOTIFY_RETRY,
+                notificationId.value() + ":SMS")).isPresent();
+    }
+
+    @Test
+    @DisplayName("渠道抛非受检异常也被吞掉（通知链路不得阻断业务）")
+    void runtimeChannelFailureIsSwallowed() {
+        websocket = V2PlatformTestFakes.FakeChannel.withHardFailure(NotificationDelivery.Channel.WEBSOCKET,
+                "连接池炸了");
+        sms = V2PlatformTestFakes.FakeChannel.withHardFailure(NotificationDelivery.Channel.SMS, "SDK NPE");
+        service = new NotificationApplicationService(facts, preferences, access, jobs, clock,
+                List.of(websocket, sms));
+
+        NotificationApplicationService.NotificationOutcome outcome =
+                service.notifyRecipient(command(actorA, "REPLY", PublicId.random().value(), allChannels(), null));
+
+        assertThat(outcome.status()).isEqualTo(NotificationApplicationService.OutcomeStatus.SENT);
+        assertThat(outcome.blockedAnyChannel()).isTrue();
+        assertThat(facts.size()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("不可重试的渠道失败直接丢弃，不无限重投")
+    void nonRetryableFailureDropsChannel() {
+        sms = new V2PlatformTestFakes.FakeChannel(NotificationDelivery.Channel.SMS,
+                new NotificationChannelGateway.ChannelException("号码无效", false));
+        service = new NotificationApplicationService(facts, preferences, access, jobs, clock, List.of(sms));
+
+        NotificationApplicationService.NotificationOutcome outcome = service.notifyRecipient(
+                command(actorA, "REPLY", PublicId.random().value(),
+                        EnumSet.of(NotificationDelivery.Channel.SMS), null));
+
+        assertThat(outcome.dropped()).containsExactly(NotificationDelivery.Channel.SMS);
+        assertThat(jobs.countStalled(clock.now())).isZero();
+        assertThat(facts.size()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("免打扰时段：站内事实照常，外部渠道延后到窗口结束")
+    void quietHoursDefersExternalChannels() {
+        clock.set(QUIET_MOMENT);
+        preferences.put(recipient, new NotificationPreferenceGateway.Preference(recipient, java.util.Set.of(),
+                LocalTime.of(23, 0), LocalTime.of(7, 0), BEIJING, false, false));
+        service = new NotificationApplicationService(facts, preferences, access, jobs, clock,
+                List.of(websocket, sms));
+
+        NotificationApplicationService.NotificationOutcome outcome =
+                service.notifyRecipient(command(actorA, "REPLY", PublicId.random().value(), allChannels(), null));
+
+        assertThat(outcome.deferred()).containsExactly(NotificationDelivery.Channel.SMS);
+        assertThat(outcome.delivered()).containsExactly(NotificationDelivery.Channel.WEBSOCKET);
+        assertThat(sms.sent).as("免打扰时段不得发短信").isEmpty();
+        assertThat(facts.size()).as("站内事实不受免打扰影响").isEqualTo(1);
+        PublicId notificationId = facts.rows.values().iterator().next().id();
+        assertThat(jobs.findByBusinessKey(NotificationApplicationService.JOB_NOTIFY_QUIET,
+                notificationId.value())).isPresent();
+    }
+
+    @Test
+    @DisplayName("免打扰窗口按读者时区判定：同一 UTC 时刻在别处不是深夜")
+    void quietHoursUseReaderZoneNotServerZone() {
+        preferences.put(recipient, new NotificationPreferenceGateway.Preference(recipient, java.util.Set.of(),
+                LocalTime.of(23, 0), LocalTime.of(7, 0), ZoneId.of("UTC"), false, false));
+        service = new NotificationApplicationService(facts, preferences, access, jobs, clock,
+                List.of(websocket, sms));
+        // 同一个 UTC 时刻，读者时区是 UTC 时当地时间为 15:30 -> 不在窗口内
+        clock.set(QUIET_MOMENT);
+        NotificationApplicationService.NotificationOutcome outcome =
+                service.notifyRecipient(command(actorA, "REPLY", PublicId.random().value(), allChannels(), null));
+        assertThat(outcome.deferred()).isEmpty();
+        assertThat(sms.sent).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("退订偏好：完全不产生事实，也不触达渠道")
+    void unsubscribedKindIsSkipped() {
+        preferences.put(recipient, new NotificationPreferenceGateway.Preference(recipient,
+                java.util.Set.of("COMMENT_REPLY"), null, null, BEIJING, false, false));
+        service = new NotificationApplicationService(facts, preferences, access, jobs, clock,
+                List.of(websocket, sms));
+
+        NotificationApplicationService.NotificationOutcome outcome =
+                service.notifyRecipient(command(actorA, "REPLY", PublicId.random().value(), allChannels(), null));
+
+        assertThat(outcome.status()).isEqualTo(NotificationApplicationService.OutcomeStatus.SUPPRESSED);
+        assertThat(facts.size()).isZero();
+        assertThat(websocket.sent).isEmpty();
+        assertThat(sms.sent).isEmpty();
+    }
+
+    @Test
+    @DisplayName("短信/PUSH 总开关与凭据缺失时自动降级为站内")
+    void missingChannelCredentialsDegradeToInApp() {
+        preferences.put(recipient, new NotificationPreferenceGateway.Preference(recipient, java.util.Set.of(),
+                null, null, BEIJING, true, true));
+        service = new NotificationApplicationService(facts, preferences, access, jobs, clock,
+                List.of(websocket, sms));
+
+        NotificationApplicationService.NotificationOutcome outcome = service.notifyRecipient(
+                new NotificationApplicationService.NotificationCommand(V2PlatformTestFakes.SCHOOL_A, recipient,
+                        actorA, "REPLY", "COMMENT_REPLY", "CONTENT", target, contentId,
+                        PublicId.random().value(), "标题", "正文", null,
+                        viewer(VerificationStatus.UNVERIFIED, null),
+                        EnumSet.of(NotificationDelivery.Channel.SMS, NotificationDelivery.Channel.PUSH),
+                        "trace-2"));
+
+        assertThat(outcome.status()).isEqualTo(NotificationApplicationService.OutcomeStatus.IN_APP_ONLY);
+        assertThat(facts.size()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("正文授权走策略端口：被拒通知只落占位，masked=1")
+    void bodyFollowsAccessDecision() {
+        access.withMode(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        ViewerAccess stranger = viewer(VerificationStatus.UNVERIFIED, null);
+        NotificationApplicationService.NotificationOutcome outcome = service.notifyRecipient(
+                new NotificationApplicationService.NotificationCommand(V2PlatformTestFakes.SCHOOL_A, recipient,
+                        actorA, "REPLY", "COMMENT_REPLY", "CONTENT", target, contentId,
+                        PublicId.random().value(), "有人回复了你", "正文：快来看看", null, stranger,
+                        EnumSet.of(NotificationDelivery.Channel.WEBSOCKET), "trace-3"));
+
+        assertThat(outcome.masked()).isTrue();
+        NotificationFact fact = facts.rows.values().iterator().next();
+        assertThat(fact.masked()).isTrue();
+        assertThat(fact.body()).isEqualTo(AccessDecision.MASKED_EXCERPT);
+        assertThat(fact.body()).doesNotContain("快来看看");
+        assertThat(websocket.sent).hasSize(1);
+        assertThat(websocket.sent.get(0).masked()).isTrue();
+    }
+
+    @Test
+    @DisplayName("缺少收件人访问快照时拒绝写正文，避免绕过策略")
+    void requiresViewerSnapshotForContentBoundNotifications() {
+        assertThat(org.assertj.core.api.Assertions.catchThrowableOfType(() -> service.notifyRecipient(
+                new NotificationApplicationService.NotificationCommand(V2PlatformTestFakes.SCHOOL_A, recipient,
+                        actorA, "REPLY", "COMMENT_REPLY", "CONTENT", target, contentId,
+                        PublicId.random().value(), "标题", "正文", null, null,
+                        EnumSet.of(NotificationDelivery.Channel.WEBSOCKET), "trace-4")),
+                com.feige.v2.kernel.error.V2Exception.class))
+                .hasMessageContaining("收件人访问快照");
+    }
+
+    @Test
+    @DisplayName("dedupe_key 单点构造：稳定且包含 actor/action/target")
+    void dedupeKeyIsStable() {
+        String key = NotificationFact.dedupeKeyOf(actorA, "LIKE", "CONTENT", target);
+        assertThat(key).isEqualTo(actorA.value() + ":LIKE:CONTENT:" + target.value());
+        assertThat(NotificationFact.dedupeKeyOf(null, "SYSTEM_BROADCAST", null, null))
+                .startsWith("system:");
+    }
+
+    private ViewerAccess viewer(VerificationStatus status, Long schoolId) {
+        return new ViewerAccess(recipient, ActorRole.STUDENT, V2PlatformTestFakes.SCHOOL_A, status, schoolId,
+                V2PlatformTestFakes.POLICY_VERSION);
+    }
+}

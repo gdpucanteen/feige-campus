@@ -1,0 +1,437 @@
+package com.feige.v2.commerce;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
+
+import com.feige.v2.commerce.application.ErrandApplicationService;
+import com.feige.v2.commerce.application.ErrandApplicationService.AcceptErrand;
+import com.feige.v2.commerce.application.ErrandApplicationService.CompleteErrand;
+import com.feige.v2.commerce.application.ErrandApplicationService.DeclareRiderDefault;
+import com.feige.v2.commerce.application.ErrandApplicationService.PaymentSucceededNotice;
+import com.feige.v2.commerce.application.ErrandApplicationService.PlaceErrandOrder;
+import com.feige.v2.commerce.application.ErrandApplicationService.RecordDelivery;
+import com.feige.v2.commerce.application.ErrandApplicationService.RecordPickup;
+import com.feige.v2.commerce.application.ErrandApplicationService.ScanQuery;
+import com.feige.v2.commerce.application.ErrandApplicationService.SettlementReceipt;
+import com.feige.v2.commerce.application.ErrandApplicationService.TimeoutKind;
+import com.feige.v2.commerce.application.ErrandApplicationService.TimeoutTask;
+import com.feige.v2.commerce.application.SettlementSubmission;
+import com.feige.v2.commerce.config.CommercePolicy;
+import com.feige.v2.commerce.domain.errand.ErrandOrder;
+import com.feige.v2.commerce.domain.errand.ErrandOrderState;
+import com.feige.v2.commerce.domain.errand.RiderEligibility;
+import com.feige.v2.commerce.domain.errand.RiderEligibility.Decision;
+import com.feige.v2.commerce.domain.support.PaymentState;
+import com.feige.v2.commerce.domain.support.SettlementState;
+import com.feige.v2.commerce.domain.support.Supervision;
+import com.feige.v2.commerce.fakes.CommerceFakes;
+import com.feige.v2.commerce.port.SettlementCommandPort.Outcome;
+import com.feige.v2.contracts.event.EventKind;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.contracts.money.SettlementCommand;
+import com.feige.v2.contracts.money.SettlementCommand.SettlementKind;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.kernel.time.TimeProvider;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * 跑腿状态机与骑手收益结算幂等测试（附录 B Task 8 验收：并发完成、重复投递、并发抢单、骑手资质）。
+ *
+ * <p>核心断言只有一个方向：无论重放多少次，同一订单的 {@code RIDER_EARNING} 结算命令只有一条，
+ * 且它的 {@code businessEventId} 稳定为 {@code <orderId>:RIDER_EARNING}；交易域从不表达"骑手余额"。
+ */
+class ErrandSettlementIdempotencyTest {
+
+    private static final long TENANT = 77L;
+    private static final Instant T0 = Instant.parse("2026-09-18T10:00:00Z");
+    private static final Money FEE = Money.ofCnyMinor(2_000L);
+    private static final Duration ACCEPTANCE_WINDOW = Duration.ofHours(2);
+    private static final int FEE_BASIS_POINTS = 300;
+
+    private final TimeProvider.MutableTimeProvider time = TimeProvider.mutable(T0);
+    private final CommerceFakes.ErrandOrders orders = new CommerceFakes.ErrandOrders();
+    private final CommerceFakes.Settlements settlements = new CommerceFakes.Settlements();
+    private final CommerceFakes.Payments payments = new CommerceFakes.Payments();
+    private final CommerceFakes.Riders riders = new CommerceFakes.Riders(5, 5_000);
+    private final CommerceFakes.Notifications notifications = new CommerceFakes.Notifications();
+    private final CommerceFakes.Idempotency idempotency = new CommerceFakes.Idempotency();
+    private final CommerceFakes.Events events = new CommerceFakes.Events();
+    private final CommerceFakes.Audit audit = new CommerceFakes.Audit();
+    private final CommerceFakes.Identifiers identifiers = new CommerceFakes.Identifiers();
+
+    private final PublicId publisherId = PublicId.random();
+    private final PublicId riderId = PublicId.random();
+    private final PublicId campusId = PublicId.random();
+    private final PublicId payerAccount = PublicId.random();
+    private final PublicId holdingAccount = PublicId.random();
+    private final AtomicInteger sequence = new AtomicInteger();
+
+    private final CommercePolicy policy = new CommercePolicy(
+            Duration.ofMinutes(15), Duration.ofMinutes(30), Duration.ofDays(3), ACCEPTANCE_WINDOW,
+            Duration.ofDays(1), Duration.ofDays(2), 200, FEE_BASIS_POINTS, 1_000, Duration.ofHours(6),
+            Duration.ofMinutes(10), PublicId.random());
+
+    private final ErrandApplicationService service = new ErrandApplicationService(orders, settlements, payments,
+            riders, notifications, idempotency, events, audit, identifiers, time, policy);
+
+    private final ActiveTenant publisher = tenant(publisherId, ActorRole.STUDENT);
+    private final ActiveTenant rider = tenant(riderId, ActorRole.STUDENT);
+    private final ActiveTenant admin = tenant(PublicId.random(), ActorRole.SCHOOL_ADMIN);
+
+    @Test
+    @DisplayName("并发完成只有一次状态迁移，且只产生一条 RIDER_EARNING 结算命令")
+    void concurrentCompletionEmitsExactlyOneRiderEarningCommand() throws Exception {
+        ErrandOrder delivered = deliver(accept(paid(placed())));
+        int threads = 16;
+        List<ErrorCode> failures = Collections.synchronizedList(new ArrayList<>());
+        AtomicInteger submissions = new AtomicInteger();
+
+        runConcurrently(threads, index -> {
+            try {
+                service.complete(new CompleteErrand(TENANT, delivered.orderId(), null, "用户确认完成", "t"), publisher);
+                submissions.incrementAndGet();
+            } catch (V2Exception failure) {
+                failures.add(failure.errorCode());
+            }
+        });
+
+        // 状态机只前进一次：完成动作的审计与迁移都只有一条
+        assertThat(audit.withAction("errand.complete")).hasSize(1);
+        assertThat(submissions.get()).isGreaterThanOrEqualTo(1);
+        assertThat(failures).hasSize(threads - submissions.get());
+        assertThat(failures).containsOnly(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+
+        List<SettlementCommand> earnings = settlements.acceptedOf(SettlementKind.RIDER_EARNING);
+        assertThat(earnings).hasSize(1);
+        assertThat(earnings.get(0).businessEventId()).isEqualTo(delivered.orderId().value() + ":RIDER_EARNING");
+        // 20.00 元订单、3% 平台抽成 → 骑手实得 19.40 元；付款账户留空由账本从担保侧记账
+        assertThat(earnings.get(0).amount()).isEqualTo(Money.ofCnyMinor(1_940L));
+        assertThat(earnings.get(0).aggregateType()).isEqualTo("errand_order");
+        assertThat(earnings.get(0).aggregateId()).isEqualTo(delivered.orderId());
+        assertThat(earnings.get(0).payeeAccountId()).isNotNull();
+        assertThat(earnings.get(0).payerAccountId()).isNull();
+        assertThat(events.countOf(EventKind.SETTLEMENT_REQUESTED)).isEqualTo(1);
+        assertThat(orders.findById(delivered.orderId()).orElseThrow().orderState())
+                .isEqualTo(ErrandOrderState.COMPLETED);
+    }
+
+    @Test
+    @DisplayName("重复完成与重复投递都幂等：同一命令、同一幂等键，回执只生效一次")
+    void repeatedCompletionAndRedeliveryStayIdempotent() {
+        ErrandOrder delivered = deliver(accept(paid(placed())));
+
+        SettlementSubmission first = service.complete(new CompleteErrand(TENANT, delivered.orderId(), null, null, "t"),
+                publisher).submission();
+        SettlementSubmission replay = service.complete(new CompleteErrand(TENANT, delivered.orderId(), null, null, "t"),
+                publisher).submission();
+        SettlementSubmission third = service.complete(new CompleteErrand(TENANT, delivered.orderId(), null, null, "t"),
+                publisher).submission();
+
+        assertThat(replay.command().businessEventId()).isEqualTo(first.command().businessEventId());
+        assertThat(third.command().businessEventId()).isEqualTo(first.command().businessEventId());
+        assertThat(third.outcome()).isEqualTo(Outcome.DUPLICATE);
+        assertThat(settlements.acceptedOf(SettlementKind.RIDER_EARNING)).hasSize(1);
+        assertThat(settlements.submissionCount(SettlementKind.RIDER_EARNING)).isEqualTo(3);
+        assertThat(events.countOf(EventKind.SETTLEMENT_REQUESTED)).isEqualTo(1);
+        assertThat(audit.withAction("errand.complete")).hasSize(1);
+
+        ErrandOrder settled = service.recordSettlementResult(new SettlementReceipt(TENANT, delivered.orderId(),
+                first.command().businessEventId(), true, "入账回执", "t"));
+        assertThat(settled.settlementState()).isEqualTo(SettlementState.SETTLED);
+        assertThat(settled.orderState()).isEqualTo(ErrandOrderState.COMPLETED);
+        assertDenied(() -> service.recordSettlementResult(new SettlementReceipt(TENANT, delivered.orderId(),
+                first.command().businessEventId(), true, "重复回执", "t")), ErrorCode.SETTLEMENT_ALREADY_DONE);
+
+        // 已入账后再点完成：只重放同一条命令，绝不产生第二笔
+        SettlementSubmission afterSettlement = service.complete(new CompleteErrand(TENANT, delivered.orderId(), null,
+                null, "t"), publisher).submission();
+        assertThat(afterSettlement.command().businessEventId()).isEqualTo(first.command().businessEventId());
+        assertThat(afterSettlement.outcome()).isEqualTo(Outcome.DUPLICATE);
+        assertThat(settlements.acceptedOf(SettlementKind.RIDER_EARNING)).hasSize(1);
+        assertThat(notifications.sent()).isNotEmpty();
+    }
+
+    @Test
+    @DisplayName("并发抢单只有一名骑手成功，落败方拿到 ERRAND_ALREADY_TAKEN")
+    void onlyOneRiderWinsTheAcceptRace() throws Exception {
+        ErrandOrder paid = paid(placed());
+        List<PublicId> candidates = IntStream.range(0, 8).mapToObj(index -> PublicId.random()).toList();
+        candidates.forEach(candidate -> riders.decide(candidate, Decision.ELIGIBLE));
+        AtomicInteger winners = new AtomicInteger();
+        List<ErrorCode> codes = Collections.synchronizedList(new ArrayList<>());
+
+        runConcurrently(candidates.size(), index -> {
+            PublicId candidate = candidates.get(index);
+            try {
+                service.accept(new AcceptErrand(TENANT, paid.orderId(), 0, "t"), tenant(candidate, ActorRole.STUDENT));
+                winners.incrementAndGet();
+            } catch (V2Exception failure) {
+                codes.add(failure.errorCode());
+            }
+        });
+
+        assertThat(winners.get()).isEqualTo(1);
+        assertThat(codes).hasSize(candidates.size() - 1);
+        assertThat(codes).containsOnly(ErrorCode.ERRAND_ALREADY_TAKEN);
+        ErrandOrder stored = orders.findById(paid.orderId()).orElseThrow();
+        assertThat(stored.orderState()).isEqualTo(ErrandOrderState.ACCEPTED);
+        assertThat(candidates).contains(stored.riderId());
+        assertThat(events.countOf(EventKind.ERRAND_ACCEPTED)).isEqualTo(1);
+        assertThat(audit.withAction("errand.accept")).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("资质不符的骑手接不到单；伪造或陈旧资质凭证也被聚合拒绝")
+    void ineligibleRiderCannotTakeTheOrder() {
+        ErrandOrder highBar = service.placeOrder(new PlaceErrandOrder(TENANT, campusId, 9, 800,
+                T0.minus(Duration.ofHours(1)), T0.plus(Duration.ofHours(6)), "九号宿舍楼", "体育馆", FEE, "t"),
+                publisher, key());
+        riders.decide(riderId, Decision.ELIGIBLE);
+        ErrandOrder paidHighBar = paid(highBar);
+        assertDenied(() -> service.accept(new AcceptErrand(TENANT, paidHighBar.orderId(), 0, "t"), rider),
+                ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE);
+
+        ErrandOrder paid = paid(placed());
+        riders.decide(riderId, Decision.RIDER_BANNED);
+        assertDenied(() -> service.accept(new AcceptErrand(TENANT, paid.orderId(), 0, "t"), rider),
+                ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE);
+        riders.decide(riderId, Decision.DISTANCE_EXCEEDED);
+        assertDenied(() -> service.accept(new AcceptErrand(TENANT, paid.orderId(), 0, "t"), rider),
+                ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE);
+        riders.decide(riderId, Decision.ELIGIBLE);
+
+        // 即使调用方递上"看起来合格"的凭证，聚合也复核归属与时间窗
+        Supervision riderSupervision = Supervision.byParty(riderId, ActorRole.STUDENT, "接单", time.now());
+        assertDenied(() -> paid.accept(new ErrandOrder.RiderAcceptance(riderId, time.now()),
+                        grant(PublicId.random(), riderId, campusId, TENANT, paid.paidAt(), time.now()),
+                        riderSupervision, paid.orderState(), paid.version()), ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE);
+        assertDenied(() -> paid.accept(new ErrandOrder.RiderAcceptance(riderId, time.now()),
+                        grant(paid.orderId(), riderId, campusId, TENANT, paid.paidAt().minus(Duration.ofDays(1)),
+                                time.now()), riderSupervision, paid.orderState(), paid.version()),
+                ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE);
+        assertDenied(() -> paid.accept(new ErrandOrder.RiderAcceptance(riderId, time.now()),
+                        grant(paid.orderId(), riderId, PublicId.random(), TENANT, paid.paidAt(), time.now()),
+                        riderSupervision, paid.orderState(), paid.version()), ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE);
+        assertDenied(() -> paid.accept(new ErrandOrder.RiderAcceptance(riderId, time.now()),
+                        grant(paid.orderId(), PublicId.random(), campusId, TENANT, paid.paidAt(), time.now()),
+                        riderSupervision, paid.orderState(), paid.version()), ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE);
+        assertDenied(() -> paid.accept(new ErrandOrder.RiderAcceptance(riderId, time.now()),
+                        grant(paid.orderId(), riderId, campusId, TENANT + 1, paid.paidAt(), time.now()),
+                        riderSupervision, paid.orderState(), paid.version()), ErrorCode.TENANT_MISMATCH);
+        // 冒名顶替：凭证是别人的
+        assertDenied(() -> paid.accept(new ErrandOrder.RiderAcceptance(riderId, time.now()),
+                        grant(paid.orderId(), riderId, campusId, TENANT, paid.paidAt(), time.now()),
+                        Supervision.byParty(PublicId.random(), ActorRole.STUDENT, "接单", time.now()),
+                        paid.orderState(), paid.version()), ErrorCode.ACCESS_DENIED);
+        assertThat(orders.findById(paid.orderId()).orElseThrow().orderState()).isEqualTo(ErrandOrderState.PAID);
+    }
+
+    @Test
+    @DisplayName("接单后被封禁的骑手无法靠重放或补偿入账，解封后按同一幂等键恢复")
+    void bannedRiderCannotBeSettledByReplayOrCompensation() {
+        ErrandOrder delivered = deliver(accept(paid(placed())));
+        riders.decide(riderId, Decision.RIDER_BANNED);
+
+        assertDenied(() -> service.complete(new CompleteErrand(TENANT, delivered.orderId(), null, null, "t"),
+                publisher), ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE);
+        assertThat(settlements.acceptedOf(SettlementKind.RIDER_EARNING)).isEmpty();
+        assertThat(events.countOf(EventKind.SETTLEMENT_REQUESTED)).isZero();
+
+        ErrandOrder completed = orders.findById(delivered.orderId()).orElseThrow();
+        assertThat(completed.orderState()).isEqualTo(ErrandOrderState.COMPLETED);
+        assertThat(completed.settlementState()).isEqualTo(SettlementState.SETTLEMENT_REQUESTED);
+
+        time.advance(Duration.ofMinutes(30));
+        CursorPage<TimeoutTask> due = service.dueTimeouts(TimeoutKind.SETTLEMENT_SUBMIT, new ScanQuery(null, 20));
+        assertThat(due.items()).hasSize(1);
+        assertDenied(() -> service.applyTimeout(due.items().get(0), "t"), ErrorCode.ERRAND_RIDER_NOT_ELIGIBLE);
+        assertThat(settlements.acceptedOf(SettlementKind.RIDER_EARNING)).isEmpty();
+
+        riders.decide(riderId, Decision.ELIGIBLE);
+        service.applyTimeout(due.items().get(0), "t");
+        List<SettlementCommand> earnings = settlements.acceptedOf(SettlementKind.RIDER_EARNING);
+        assertThat(earnings).hasSize(1);
+        assertThat(earnings.get(0).businessEventId()).isEqualTo(completed.orderId().value() + ":RIDER_EARNING");
+        // 被拒期间一条命令都没投出去；解封后重投一次即成功，事件也只广播一次
+        assertThat(settlements.submissionCount(SettlementKind.RIDER_EARNING)).isEqualTo(1);
+        assertThat(events.countOf(EventKind.SETTLEMENT_REQUESTED)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("骑手违约回退：用户退款 + 一次骑手扣回，重复声明与他人触发被拒绝")
+    void riderDefaultRefundsUserAndDebitsRiderExactlyOnce() {
+        ErrandOrder accepted = accept(paid(placed()));
+        ErrandOrder defaulted = service.declareRiderDefault(new DeclareRiderDefault(TENANT, accepted.orderId(),
+                "TICKET-BREACH-1", "骑手爽约", "t"), admin);
+
+        assertThat(defaulted.orderState()).isEqualTo(ErrandOrderState.EXPIRED);
+        assertThat(defaulted.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
+        assertThat(defaulted.riderDebitAmount()).isEqualTo(Money.ofCnyMinor(200L));
+        assertThat(defaulted.riderEarning()).isNull();
+        assertThat(defaulted.settlementState()).isEqualTo(SettlementState.NOT_SETTLED);
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).hasSize(1);
+        assertThat(settlements.acceptedOf(SettlementKind.RIDER_DEBIT)).hasSize(1);
+        assertThat(settlements.acceptedOf(SettlementKind.RIDER_DEBIT).get(0).businessEventId())
+                .isEqualTo(accepted.orderId().value() + ":RIDER_DEBIT");
+        assertThat(settlements.acceptedOf(SettlementKind.RIDER_EARNING)).isEmpty();
+
+        assertDenied(() -> service.declareRiderDefault(new DeclareRiderDefault(TENANT, accepted.orderId(),
+                "TICKET-BREACH-2", "再扣一次", "t"), admin), ErrorCode.TRADE_STATE_TRANSITION_DENIED);
+
+        ErrandOrder other = accept(paid(placed()));
+        assertDenied(() -> service.declareRiderDefault(new DeclareRiderDefault(TENANT, other.orderId(), null,
+                "没有审批引用", "t"), admin), ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL);
+        assertDenied(() -> service.declareRiderDefault(new DeclareRiderDefault(TENANT, other.orderId(),
+                "TICKET-BREACH-3", "骑手自述", "t"), rider), ErrorCode.ACCESS_DENIED);
+    }
+
+    @Test
+    @DisplayName("未付款与无人接单超时都会过期并退回资金，绝不留在 PAID")
+    void timeoutsExpireOrdersAndReturnFunds() {
+        ErrandOrder unpaid = placed();
+        ErrandOrder paid = paid(placed());
+
+        time.advance(ACCEPTANCE_WINDOW.plus(Duration.ofMinutes(5)));
+        CursorPage<TimeoutTask> unpaidDue = service.dueTimeouts(TimeoutKind.PAYMENT_TIMEOUT, new ScanQuery(null, 10));
+        CursorPage<TimeoutTask> acceptedDue = service.dueTimeouts(TimeoutKind.ACCEPTANCE_TIMEOUT,
+                new ScanQuery(null, 10));
+        assertThat(unpaidDue.items()).extracting(TimeoutTask::orderId).containsExactly(unpaid.orderId());
+        assertThat(acceptedDue.items()).extracting(TimeoutTask::orderId).containsExactly(paid.orderId());
+
+        ErrandOrder expiredUnpaid = service.applyTimeout(unpaidDue.items().get(0), "t").orElseThrow();
+        assertThat(expiredUnpaid.orderState()).isEqualTo(ErrandOrderState.EXPIRED);
+        assertThat(expiredUnpaid.paymentState()).isEqualTo(PaymentState.UNPAID);
+
+        ErrandOrder expiredPaid = service.applyTimeout(acceptedDue.items().get(0), "t").orElseThrow();
+        assertThat(expiredPaid.orderState()).isEqualTo(ErrandOrderState.EXPIRED);
+        assertThat(expiredPaid.paymentState()).isEqualTo(PaymentState.REFUND_REQUESTED);
+        assertThat(settlements.acceptedOf(SettlementKind.ESCROW_REFUND)).hasSize(1);
+        assertDenied(() -> service.accept(new AcceptErrand(TENANT, expiredPaid.orderId(), 0, "t"), rider),
+                ErrorCode.ERRAND_ALREADY_TAKEN);
+        assertThat(service.applyTimeout(acceptedDue.items().get(0), "t")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("送达后到期自动完成并按同一幂等键结算；金额不符的支付通知被拒")
+    void deliveredAutoCompleteAndNoticeValidation() {
+        ErrandOrder waiting = placed();
+        PublicId forged = PublicId.random();
+        payments.recordPayment(forged, waiting.orderId(), TENANT, FEE.add(Money.ofCnyMinor(50L)), payerAccount,
+                holdingAccount, time.now());
+        assertDenied(() -> service.consumePaymentSucceeded(new PaymentSucceededNotice(TENANT, waiting.orderId(),
+                forged, FEE, "payment-forged", "t")), ErrorCode.PAYMENT_CALLBACK_AMOUNT_MISMATCH);
+        assertDenied(() -> service.consumePaymentSucceeded(new PaymentSucceededNotice(TENANT, waiting.orderId(),
+                PublicId.random(), FEE, "payment-unknown", "t")), ErrorCode.PAYMENT_CALLBACK_UNKNOWN_ORDER);
+        assertThat(orders.findById(waiting.orderId()).orElseThrow().paymentState()).isEqualTo(PaymentState.UNPAID);
+
+        ErrandOrder delivered = deliver(accept(paid(waiting)));
+        assertThat(service.dueTimeouts(TimeoutKind.DELIVERED_AUTO_COMPLETE, new ScanQuery(null, 10)).items()).isEmpty();
+
+        time.advance(Duration.ofDays(1).plusMinutes(1));
+        CursorPage<TimeoutTask> due = service.dueTimeouts(TimeoutKind.DELIVERED_AUTO_COMPLETE, new ScanQuery(null, 10));
+        assertThat(due.items()).hasSize(1);
+        ErrandOrder completed = service.applyTimeout(due.items().get(0), "t").orElseThrow();
+        assertThat(completed.orderState()).isEqualTo(ErrandOrderState.COMPLETED);
+        assertThat(completed.settlementState()).isEqualTo(SettlementState.SETTLEMENT_REQUESTED);
+        assertThat(settlements.acceptedOf(SettlementKind.RIDER_EARNING)).hasSize(1);
+        assertThat(audit.withAction("errand.complete")).singleElement().satisfies(move -> {
+            assertThat(move.operatorRole()).isEqualTo(ActorRole.FINANCE_OPERATOR);
+            assertThat(move.approvalRef()).startsWith("DELIVERED_AUTO_COMPLETE:");
+            assertThat(move.orderStateTo()).isEqualTo(ErrandOrderState.COMPLETED.name());
+        });
+        // 到期自动完成后人工再点"完成"：只重放同一条命令，不产生第二笔结算
+        SettlementSubmission replay = service.complete(new CompleteErrand(TENANT, completed.orderId(), "AP",
+                "人工再完成", "t"), admin).submission();
+        assertThat(replay.outcome()).isEqualTo(Outcome.DUPLICATE);
+        assertThat(replay.command().businessEventId()).isEqualTo(completed.orderId().value() + ":RIDER_EARNING");
+        assertThat(audit.withAction("errand.complete")).hasSize(1);
+    }
+
+    // ------------------------------------------------------------------ 夹具
+
+    private void runConcurrently(int threads, java.util.function.IntConsumer body) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch go = new CountDownLatch(1);
+        IntStream.range(0, threads).forEach(index -> pool.submit(() -> {
+            ready.countDown();
+            try {
+                go.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            body.accept(index);
+        }));
+        assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+        go.countDown();
+        pool.shutdown();
+        assertThat(pool.awaitTermination(30, TimeUnit.SECONDS)).isTrue();
+    }
+
+    private ErrandOrder placed() {
+        return service.placeOrder(new PlaceErrandOrder(TENANT, campusId, 1, 800,
+                T0.minus(Duration.ofHours(1)), T0.plus(Duration.ofHours(6)), "一号宿舍楼", "图书馆", FEE, "t"),
+                publisher, key());
+    }
+
+    private ErrandOrder paid(ErrandOrder order) {
+        PublicId paymentId = PublicId.random();
+        payments.recordPayment(paymentId, order.orderId(), TENANT, order.fee(), payerAccount, holdingAccount,
+                time.now());
+        return service.consumePaymentSucceeded(new PaymentSucceededNotice(TENANT, order.orderId(), paymentId,
+                order.fee(), "payment-" + sequence.incrementAndGet(), "t"));
+    }
+
+    private ErrandOrder accept(ErrandOrder paid) {
+        riders.decide(riderId, Decision.ELIGIBLE);
+        return service.accept(new AcceptErrand(TENANT, paid.orderId(), 0, "t"), rider);
+    }
+
+    private ErrandOrder deliver(ErrandOrder accepted) {
+        service.markPickedUp(new RecordPickup(TENANT, accepted.orderId(), "oss://proof/pickup-1", "已取货", "t"), rider);
+        return service.markDelivered(new RecordDelivery(TENANT, accepted.orderId(), "oss://proof/deliver-1", "已送达",
+                "t"), rider);
+    }
+
+    private RiderEligibility grant(PublicId orderId, PublicId candidate, PublicId grantedCampus, long grantedTenant,
+                                   Instant evaluatedAt, Instant serviceAt) {
+        return new RiderEligibility(candidate, orderId, grantedTenant, grantedCampus, 5, 1, 800, 5_000,
+                T0.minus(Duration.ofHours(1)), T0.plus(Duration.ofHours(6)), serviceAt, evaluatedAt,
+                Decision.ELIGIBLE, null);
+    }
+
+    private IdempotencyKey key() {
+        return IdempotencyKey.of(String.format("place-%06d", sequence.incrementAndGet()));
+    }
+
+    private ActiveTenant tenant(PublicId actorId, ActorRole role) {
+        return new ActiveTenant(actorId, TENANT, TENANT, role, 1L, Set.of());
+    }
+
+    private static void assertDenied(ThrowingCallable call, ErrorCode expected) {
+        Throwable thrown = catchThrowable(call);
+        assertThat(thrown).isInstanceOf(V2Exception.class);
+        assertThat(((V2Exception) thrown).errorCode()).as("错误码：%s", thrown.getMessage()).isEqualTo(expected);
+    }
+}

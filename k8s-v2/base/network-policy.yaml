@@ -1,0 +1,88 @@
+# V2 网络边界：默认拒绝入站，只放行 ingress → backend 与 Prometheus → metrics。
+# 出站只放行中间件与外部渠道端口，避免被入侵副本任意向外连接。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: feige-v2-backend-ingress
+  labels:
+    app.kubernetes.io/name: feige-v2-backend
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: feige-v2-backend
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # 业务流量：仅来自 ingress controller 命名空间
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - port: 8082
+          protocol: TCP
+    # 指标抓取：仅 Prometheus Operator / monitoring 命名空间
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - port: 8082
+          protocol: TCP
+  egress:
+    # DNS（Pod 重建与服务发现依赖）
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    # 中间件命名空间：MySQL / Redis / RabbitMQ / ES
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              feige.v2/tier: middleware
+      ports:
+        - port: 3306
+          protocol: TCP
+        - port: 6379
+          protocol: TCP
+        - port: 5672
+          protocol: TCP
+        - port: 9200
+          protocol: TCP
+    # 外部渠道（微信支付/天阙/OSS 等 HTTPS 出口）
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - port: 443
+          protocol: TCP
+    # WebSocket 跨副本路由（同 label 集合内部互访）
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: feige-v2-backend
+      ports:
+        - port: 8082
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: feige-v2-default-deny
+  labels:
+    app.kubernetes.io/name: feige-v2-backend
+spec:
+  # 命名空间兜底：未被上面显式放行的 Pod 一律不可入站
+  podSelector: {}
+  policyTypes:
+    - Ingress

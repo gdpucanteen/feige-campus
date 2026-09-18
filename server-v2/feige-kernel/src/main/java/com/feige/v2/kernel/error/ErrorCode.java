@@ -1,0 +1,145 @@
+package com.feige.v2.kernel.error;
+
+/**
+ * V2 稳定错误协议。
+ *
+ * <p>规则：{@code code} 一经发布即为对外契约，不得改名或复用；{@code number} 是客户端分支判断用的
+ * 稳定数字（同类别连续编号）；{@code retryable} 告诉客户端同一请求可否原样重试（配合幂等键）。
+ * 新增错误码只能追加，删除必须先确认无客户端引用。
+ */
+public enum ErrorCode {
+
+    // ---- 通用 / 请求 (10xxx) ----
+    VALIDATION_FAILED(10_001, 400, "请求参数校验失败", false),
+    RESOURCE_NOT_FOUND(10_002, 404, "资源不存在", false),
+    CONFLICT(10_003, 409, "资源状态冲突", false),
+    INTERNAL_ERROR(10_004, 500, "服务内部错误", true),
+    MAINTENANCE_MODE(10_005, 503, "系统维护中", true),
+    CLIENT_UPGRADE_REQUIRED(10_006, 426, "客户端版本过低，请升级后重试", false),
+    WRITE_FROZEN(10_007, 503, "系统冻结写入中，请稍后重试", true),
+    /**
+     * 能力未配置（如未接入对象存储）时的显式拒绝。
+     *
+     * <p>存在的意义是"宁可拒绝也不静默降级"：证明材料若在没有对象存储的环境里假装受理成功，
+     * 审核员看到的是空材料，而学生以为已经提交——这种错只会在半年后以纠纷形式爆出来。
+     * retryable=false：重试不会让 OSS 凭据凭空出现，必须有人去配。
+     */
+    CAPABILITY_NOT_CONFIGURED(10_008, 503, "该能力未在当前环境配置，请联系管理员", false),
+
+    // ---- 认证与会话 (20xxx) ----
+    AUTH_INVALID_CREDENTIALS(20_001, 401, "账号或密码错误", false),
+    AUTH_TOKEN_EXPIRED(20_002, 401, "登录状态已过期", true),
+    AUTH_TOKEN_REVOKED(20_003, 401, "登录状态已失效，请重新登录", false),
+    AUTH_REFRESH_REPLAY(20_004, 401, "刷新令牌重复使用，会话已全部撤销", false),
+    AUTH_DEVICE_NOT_TRUSTED(20_005, 403, "该设备未被信任", false),
+    AUTH_MFA_REQUIRED(20_006, 403, "需要多因素认证", false),
+    AUTH_MFA_INVALID(20_007, 401, "多因素认证码错误", false),
+    ACCOUNT_DISABLED(20_008, 403, "账号已被封禁", false),
+    ACCOUNT_NOT_ACTIVE(20_009, 403, "账号未激活", false),
+
+    // ---- 授权与租户 (30xxx) ----
+    ACCESS_DENIED(30_001, 403, "没有该操作权限", false),
+    TENANT_MISMATCH(30_002, 403, "目标数据不属于当前学校", false),
+    TENANT_SWITCH_NOT_ALLOWED(30_003, 403, "不允许切换到该学校", false),
+    TENANT_CONTEXT_MISSING(30_004, 401, "缺少服务端签发的租户上下文", false),
+    TENANT_DISABLED(30_005, 403, "该学校已被停用", false),
+    ADMIN_ACTION_REQUIRES_APPROVAL(30_006, 409, "该管理操作需要二次确认", false),
+
+    // ---- 学生认证 (35xxx) ----
+    STUDENT_VERIFICATION_REQUIRED(35_001, 403, "该内容仅对已认证学生可见", false),
+    STUDENT_VERIFICATION_PENDING(35_002, 403, "学生认证审核中", false),
+    STUDENT_VERIFICATION_REJECTED(35_003, 403, "学生认证未通过", false),
+    STUDENT_VERIFICATION_EXPIRED(35_004, 403, "学生认证已过期", false),
+    STUDENT_VERIFICATION_REVOKED(35_005, 403, "学生认证已被撤销", false),
+    STUDENT_VERIFICATION_DUPLICATE(35_006, 409, "已存在有效的学生认证", false),
+    STUDENT_NUMBER_CONFLICT(35_007, 409, "该学号已绑定其他账号", false),
+    STUDENT_VERIFICATION_DISABLED(35_008, 409, "该学校未开启学生认证", false),
+    CONTENT_VISIBILITY_DENIED(35_009, 403, "内容访问策略拒绝读取", false),
+
+    // ---- 幂等与并发 (40xxx) ----
+    IDEMPOTENT_REPLAY(40_001, 409, "请求已处理，返回首次结果", false),
+    IDEMPOTENT_KEY_REUSED(40_002, 409, "幂等键被不同请求体复用", false),
+    OPTIMISTIC_LOCK_CONFLICT(40_003, 409, "数据已被其他操作修改，请重试", true),
+    EVENT_ALREADY_CONSUMED(40_004, 200, "事件已消费", false),
+
+    // ---- 支付与渠道 (50xxx) ----
+    PAYMENT_ORDER_NOT_PAYABLE(50_001, 409, "支付订单当前不可支付", false),
+    PAYMENT_GATEWAY_UNAVAILABLE(50_002, 503, "支付渠道暂不可用", true),
+    PAYMENT_CALLBACK_SIGNATURE_INVALID(50_003, 400, "支付回调验签失败", false),
+    PAYMENT_CALLBACK_AMOUNT_MISMATCH(50_004, 400, "支付回调金额与订单不一致", false),
+    PAYMENT_CALLBACK_MERCHANT_MISMATCH(50_005, 400, "支付回调商户号不匹配", false),
+    PAYMENT_CALLBACK_UNKNOWN_ORDER(50_006, 400, "支付回调订单不存在", false),
+    PAYMENT_STATE_TRANSITION_DENIED(50_007, 409, "支付状态迁移非法", false),
+    REFUND_EXCEEDS_PAID(50_008, 409, "退款金额超过可退余额", false),
+    REFUND_ALREADY_FINAL(50_009, 409, "退款已到达终态", false),
+    WITHDRAW_INSUFFICIENT_BALANCE(50_010, 409, "可提现余额不足", false),
+
+    // ---- 账本与结算 (55xxx) ----
+    LEDGER_IMBALANCE(55_001, 500, "账本借贷不平", false),
+    LEDGER_ENTRY_DUPLICATE(55_002, 409, "账本分录重复提交", false),
+    LEDGER_INSUFFICIENT_BALANCE(55_003, 409, "账户余额不足", false),
+    LEDGER_ACCOUNT_FROZEN(55_004, 409, "账户已冻结", false),
+    SETTLEMENT_ALREADY_DONE(55_005, 409, "结算已完成", false),
+    SETTLEMENT_NOT_ELIGIBLE(55_006, 409, "当前状态不可结算", false),
+    RECONCILIATION_DIFFERENCE(55_007, 500, "对账存在差异，已进入补偿队列", false),
+
+    // ---- 交易状态机 (60xxx) ----
+    TRADE_STATE_TRANSITION_DENIED(60_001, 409, "订单状态迁移非法", false),
+    TRADE_ALREADY_SHIPPED(60_002, 409, "订单已发货，不能直接退款", false),
+    TRADE_ALREADY_COMPLETED(60_003, 409, "订单已完成", false),
+    TRADE_ESCROW_NOT_RELEASED(60_004, 409, "担保资金未放款", false),
+    ERRAND_RIDER_NOT_ELIGIBLE(60_005, 403, "骑手资质不符合该订单", false),
+    ERRAND_ALREADY_TAKEN(60_006, 409, "订单已被接单", false),
+
+    // ---- 内容策略与审核 (65xxx) ----
+    CONTENT_STATE_TRANSITION_DENIED(65_001, 409, "内容状态迁移非法", false),
+    CONTENT_REVIEW_REQUIRED(65_002, 409, "内容需先通过审核", false),
+    CONTENT_DELETED(65_003, 410, "内容已删除", false),
+    MEDIA_REJECTED(65_004, 400, "媒体文件不符合要求", false),
+    MEDIA_QUOTA_EXCEEDED(65_005, 409, "媒体存储配额已满", false),
+
+    // ---- 限流与配额 (70xxx) ----
+    RATE_LIMITED(70_001, 429, "请求过于频繁，请稍后重试", true),
+    QUOTA_EXCEEDED(70_002, 409, "配额已用尽", false),
+    AI_TOKEN_INSUFFICIENT(70_003, 409, "AI 额度不足", false);
+
+    private final int number;
+    private final int httpStatus;
+    private final String message;
+    private final boolean retryable;
+
+    ErrorCode(int number, int httpStatus, String message, boolean retryable) {
+        this.number = number;
+        this.httpStatus = httpStatus;
+        this.message = message;
+        this.retryable = retryable;
+    }
+
+    public String code() {
+        return name();
+    }
+
+    public int number() {
+        return number;
+    }
+
+    public int httpStatus() {
+        return httpStatus;
+    }
+
+    public String message() {
+        return message;
+    }
+
+    public boolean retryable() {
+        return retryable;
+    }
+
+    public V2Exception of(String detail) {
+        return new V2Exception(this, detail);
+    }
+
+    public V2Exception of(String detail, Throwable cause) {
+        return new V2Exception(this, detail, cause);
+    }
+}

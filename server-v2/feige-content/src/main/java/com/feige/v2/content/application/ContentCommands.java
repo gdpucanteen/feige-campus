@@ -1,0 +1,105 @@
+package com.feige.v2.content.application;
+
+import java.util.List;
+import java.util.Objects;
+
+import com.feige.v2.content.domain.ContentType;
+import com.feige.v2.content.domain.LostAndFoundInfo;
+import com.feige.v2.content.domain.MediaRef;
+import com.feige.v2.contracts.access.ContentVisibilitySnapshot.Visibility;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+
+/**
+ * 内容写命令。
+ *
+ * <p>命令里没有 contentId、status、authorId、schoolId、policyVersion：
+ * 这些一律由服务端上下文与状态机推导，客户端可提交的只有"内容本身"和可见性意图。
+ */
+public final class ContentCommands {
+
+    private ContentCommands() {
+    }
+
+    /** 发布/存草稿共用一个命令：草稿态由 {@link ContentType#DRAFT} 表达，而不是一个布尔开关。 */
+    public record Publish(ContentType type, PublicId boardId, List<PublicId> topicIds, String body,
+                          List<MediaRef> media, Visibility visibility, boolean anonymous,
+                          LostAndFoundInfo lostAndFound) {
+
+        public Publish {
+            Objects.requireNonNull(type, "type");
+            Objects.requireNonNull(visibility, "visibility");
+            topicIds = topicIds == null ? List.of() : List.copyOf(topicIds);
+            media = media == null ? List.of() : List.copyOf(media);
+            body = body == null ? "" : body;
+            if (!type.supportsMedia() && !media.isEmpty()) {
+                throw ErrorCode.MEDIA_REJECTED.of("内容类型 " + type + " 不允许携带媒体");
+            }
+            if (type.isDraftWorkspace() && body.isBlank()) {
+                // 允许空草稿：用户可能只建了个标题就退出。
+            } else if (!type.isDraftWorkspace() && body.isBlank()) {
+                throw ErrorCode.VALIDATION_FAILED.of("正文不能为空");
+            }
+            if (body.codePointCount(0, body.length()) > 20_000) {
+                throw ErrorCode.VALIDATION_FAILED.of("正文超过 20000 字");
+            }
+            if (topicIds.size() > 10) {
+                throw ErrorCode.VALIDATION_FAILED.of("话题数量上限 10");
+            }
+        }
+    }
+
+    public record Edit(String body, List<MediaRef> media, List<PublicId> topicIds) {
+
+        public Edit {
+            media = media == null ? null : List.copyOf(media);
+            topicIds = topicIds == null ? null : List.copyOf(topicIds);
+            if (body != null && body.codePointCount(0, body.length()) > 20_000) {
+                throw ErrorCode.VALIDATION_FAILED.of("正文超过 20000 字");
+            }
+        }
+    }
+
+    /** 转发：附言是新的正文字节，必须与源内容分别过一次策略。 */
+    public record Repost(PublicId sourceContentId, String note, PublicId boardId, List<PublicId> topicIds,
+                         List<MediaRef> media, Visibility visibility, boolean anonymous) {
+
+        public Repost {
+            Objects.requireNonNull(sourceContentId, "sourceContentId");
+            visibility = Objects.requireNonNull(visibility, "visibility");
+            note = note == null ? "" : note;
+            topicIds = topicIds == null ? List.of() : List.copyOf(topicIds);
+            media = media == null ? List.of() : List.copyOf(media);
+            if (note.isBlank()) {
+                throw ErrorCode.VALIDATION_FAILED.of("转发必须填写附言");
+            }
+            if (note.codePointCount(0, note.length()) > 2_000) {
+                throw ErrorCode.VALIDATION_FAILED.of("转发附言超过 2000 字");
+            }
+        }
+    }
+
+    /** 审核结论命令：审核人、原因、证据类型缺一不可。 */
+    public record Review(PublicId reviewerId, String reason, boolean approved,
+                         com.feige.v2.content.domain.ReviewRecord.EvidenceType evidenceType) {
+
+        public Review {
+            Objects.requireNonNull(reviewerId, "reviewerId");
+            Objects.requireNonNull(evidenceType, "evidenceType");
+            if (reason == null || reason.isBlank()) {
+                throw ErrorCode.VALIDATION_FAILED.of("审核结论必须记录原因");
+            }
+        }
+    }
+
+    /** 分享令牌签发命令。 */
+    public record ShareIssue(PublicId contentId, java.time.Duration ttl) {
+
+        public ShareIssue {
+            Objects.requireNonNull(contentId, "contentId");
+            if (ttl == null || ttl.isZero() || ttl.isNegative()) {
+                throw ErrorCode.VALIDATION_FAILED.of("分享有效期必须为正");
+            }
+        }
+    }
+}

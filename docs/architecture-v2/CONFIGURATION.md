@@ -1,0 +1,161 @@
+# CONFIGURATION —— V2 环境变量与 profile 说明
+
+本文覆盖 `docker-v2/` 与 `k8s-v2/` 用到的**全部**配置项，以及它们与仓库根 `.env.example`（V1 口径）的差异。
+消费方是 V2 的 Spring Boot 装配（`server-v2/feige-bootstrap`）、边缘（nginx/ingress）、中间件与备份脚本。
+
+## 1. 注入原则
+
+1. 凭据（口令、密钥、DSN、token）只由 Secret/KMS 注入：
+   * compose：`--env-file docker-v2/.env`（`.env` 不进 Git，模板 `docker-v2/.env.example` 只有占位符）；
+   * k8s：`envFrom.secretRef: feige-v2-backend-secret`，模板见 `k8s-v2/base/backend-secret.example.yaml`（**不列入 resources**）。
+2. 禁止出现的位置：镜像层、Git、日志、命令行参数（口令走 `MYSQL_PWD`/`REDISCLI_AUTH` 环境变量）、
+   Pod `env.value`（只允许 `valueFrom`）。
+3. 缺失即拒绝启动：V2 compose 对 `:?` 变量在 `docker compose config` 阶段就会报错（fail-closed），
+   避免"少配一个密钥但服务照常起来、只是鉴权形同虚设"。
+4. `TRUSTED_PROXY_PREFIXES`、`PAYMENT_CALLBACK_IP_WHITELIST` 这类"环境相关但不敏感"的值放 ConfigMap，
+   未替换时保持 fail-closed（回调全拒），而不是放开。
+
+## 2. Profile
+
+V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 Springdoc）与 `prod`。
+
+| 部署环境 | SPRING_PROFILES_ACTIVE | 说明 |
+|---|---|---|
+| docker-v2（本地/staging） | `prod` | 与线上同 profile，避免"profile 静默不生效"造成的环境差异 |
+| k8s staging | `prod` | 差异全部由 ConfigMap 表达（副本、域名、日志级别、Springdoc） |
+| k8s production | `prod` | — |
+
+历史口径里的 `sharding` profile 在 V2 不再使用（V2 数据库为独立库 `feige_campus_v2`，
+分库分表评估属阶段 7，未启动前不要预留变量）。
+
+## 3. 变量清单
+
+「prod 必填」= 缺失时生产形态必须拒绝启动或明确降级；来源列说明值从哪里来。
+
+### 3.1 部署形态
+
+| 变量 | prod 必填 | 来源 | 说明 |
+|---|---|---|---|
+| `SPRING_PROFILES_ACTIVE` | 是 | ConfigMap | 恒 `prod` |
+| `SERVER_PORT` | 否 | ConfigMap | 8082 |
+| `IMAGE_TAG` | 是（compose） | CI | **禁止 `latest`**；`blue-green-deploy.ps1` 会拒绝未钉版本的镜像 |
+| `TZ` | 是 | ConfigMap | `Asia/Shanghai`，与 DB `default-time-zone='+08:00'` 一致 |
+| `JAVA_OPTS` | 否 | ConfigMap | 需与容器 memory limit 匹配（堆 ≤ limit 的 60%） |
+| `LOG_LEVEL` | 是 | ConfigMap | prod `info`；debug 仍受 PII 禁则约束（OBSERVABILITY.md 2.1） |
+| `SPRINGDOC_ENABLED` | 是 | ConfigMap | prod 必须 `false`（契约由 OpenAPI 导出物提供，不靠线上文档端点） |
+
+### 3.2 数据库（V2 独立库）
+
+| 变量 | prod 必填 | 来源 | 说明 |
+|---|---|---|---|
+| `SPRING_DATASOURCE_URL` | 是 | ConfigMap | 库名固定 `feige_campus_v2`；**V2 进程不得连接任何旧库** |
+| `SPRING_DATASOURCE_USERNAME` | 是 | ConfigMap | `feige_v2_app`（最小权限，见 `docker-v2/mysql/primary/init/01_create_v2_users.sh`） |
+| `SPRING_DATASOURCE_PASSWORD` | 是 | **Secret/KMS** | 对应 `.env` 的 `FEIGE_APP_PASSWORD` |
+| `MYSQL_ROOT_PASSWORD` | 是（自建） | Secret | 仅容器 initdb 用；生产托管实例不需要 |
+| `FEIGE_APP_PASSWORD` | 是 | Secret | 应用/只读/备份账号（演练与对账用 `feige_v2_ro`） |
+| `MYSQL_REPLICATION_PASSWORD` | 启用主从时 | Secret | `feige_v2_replicator`；仅 `mysql-ha` profile 需要 |
+| `FLYWAY_*` / `SPRING_FLYWAY_*` | 否 | 默认 | V2 从空库建 full schema（当前 head 由 `server-v2/feige-bootstrap/.../db/migration/V*.sql` 决定，脚本动态读取，不硬编码版本）；迁移失败必须修复后重跑，**禁止跳版本** |
+
+### 3.3 Redis / RabbitMQ
+
+| 变量 | prod 必填 | 说明 |
+|---|---|---|
+| `SPRING_DATA_REDIS_HOST` / `_PORT` | 是 | — |
+| `REDIS_PASSWORD` / `SPRING_DATA_REDIS_PASSWORD` | 是（Secret） | compose 里同一变量既给 `redis-server --requirepass` 也给健康检查的 `REDISCLI_AUTH` |
+| `SPRING_RABBITMQ_HOST` / `_PORT` / `_USERNAME` | 是 | — |
+| `RABBITMQ_USER` / `RABBITMQ_PASSWORD` | 是（Secret） | broker 默认账号；V2 队列/交换机由 `docker-v2/rabbitmq/definitions.json` 声明 |
+| `SPRING_RABBITMQ_LISTENER_SIMPLE_RETRY_STATEFUL_ENABLED` | 是 | 与 outbox 租约 + `x-delivery-limit` 配合；**V2 队列无 TTL**，过期即丢与"资金事件不得丢失"冲突 |
+
+队列名由 `server-v2/feige-contracts/.../event/EventKind.java` 的 `queueName()` 决定：
+`feige.v2.{money,trade,notify,search,cache,stats,ai,job}.queue`。
+`scripts/v2/verify-deploy.ps1` 会把 EventKind 的 `Category` 枚举与 `definitions.json` 对账，防止两侧漂移。
+
+### 3.4 Elasticsearch —— 双条件启用
+
+| 变量 | 说明 |
+|---|---|
+| 条件一 | 基础设施要有 ES：compose 需 `--profile es` 起 `elasticsearch` 容器；k8s 需中间件命名空间里有 ES |
+| 条件二 | `ES_ENABLED=true` |
+| 结果 | 两个条件都满足才走 ES 搜索；**缺任一条件即降级为 DB 读路径**（不报错，容易误判"搜索已生效"） |
+| `ES_URIS` / `ES_USERNAME` / `ES_PASSWORD` | 连接与管理员口令（Secret） |
+| `ES_APP_PASSWORD` | V2 应用账号口令；创建方式同 V1（应用账号 ≠ elastic） |
+| `HTTP_SSL_INSECURE` | 仅自签证书的开发环境可 `true`；**prod 必须 false**，否则 TLS 校验被绕过 |
+
+### 3.5 应用密钥（全部 Secret/KMS）
+
+| 变量 | 用途 | 备注 |
+|---|---|---|
+| `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` | 令牌签发 | ≥32 字节且需**足够熵**（V1 审计指出只校验长度；V2 要求生成用 `openssl rand -base64 48`） |
+| `PHONE_HMAC_SECRET` | 手机号 HMAC 索引 | 轮换必须双版本并存，否则 `phone_hmac_index` 全量失效（恢复演练会校验可定位性） |
+| `RSA_PRIVATE_KEY` | 敏感字段传输解密 | Base64(DER)；不落镜像 |
+| `SCHOOL_ENCRYPT_AES_KEY` | 学校配置等字段加密 | AES-256 |
+
+### 3.6 支付渠道与回调
+
+| 变量 | prod 必填 | 说明 |
+|---|---|---|
+| `WECHAT_APP_ID` / `WECHAT_APP_SECRET` | 是 | Secret |
+| `WECHAT_MCH_ID` / `WECHAT_MCH_SERIAL_NO` | 是 | 商户身份；回调商户号不一致直接拒（`PAYMENT_CALLBACK_MERCHANT_MISMATCH`） |
+| `WECHAT_API_V3_KEY` | 是 | Secret，32 字节 |
+| `WECHAT_CERT_PATH` / `WECHAT_PRIVATE_KEY_PATH` | 是 | 容器内挂载路径（只读挂载，不进镜像层） |
+| `PAYMENT_CALLBACK_URL` | 是 | **必须指向 V2 边缘的 `/api/v2/callbacks/**` 前缀**；切换窗口内渠道侧一次性改到 V2，无双跑 |
+| `PAYMENT_CALLBACK_REFUND_URL` / `PAYMENT_CALLBACK_TRANSFER_URL` | 是 | 同上 |
+| `PAYMENT_CALLBACK_IP_WHITELIST` | **是** | 逗号分隔 CIDR。prod 为空 = 应用侧回调过滤器拒绝启动/拒绝回调（V1 已有同款校验）。**同时必须写进 `docker-v2/nginx/includes/callback-ip.inc`**，两处不一致时以更严的一侧为准 |
+| `TIANQUE_MERCHANT_KEY` | 启用天阙时 | Secret |
+
+### 3.7 边缘与限流
+
+| 变量 | prod 必填 | 说明 |
+|---|---|---|
+| `TRUSTED_PROXY_PREFIXES` | **是** | 逗号分隔 CIDR。不配则 `X-Forwarded-For` 不被采信 → 分层限流按上一跳（nginx/ingress）IP 计数，等于对所有用户同速限流。必须与 `docker-v2/nginx/nginx.conf` 的 `set_real_ip_from` / k8s ingress 的转发头设置同源 |
+| `FEIGE_V2_WRITE_GATE_FILE` | 是（k8s） | 写闸门文件路径 `/etc/feige/v2/gate/enabled`，来源 ConfigMap `feige-v2-write-gate`；compose 形态由 nginx 的 `gate/write-enabled` 文件承担 |
+| `FEIGE_V2_CUTOVER_PROBE_PATH` | 是 | `/api/v2/health/ready`（只读健康检查，开写判据） |
+| `FEIGE_V2_MIGRATION_PROBE_PATH` | 是 | `/api/v2/admin/migrations/status`（只读迁移状态） |
+| `WORKER_ID` | **V2 不需要** | V2 主键走 UUIDv7（见 `server-v2` V5 迁移注释），无雪花 workerId 冲突问题。V1 把它列为"sharding 多实例必填"，V2 若改回雪花 ID 必须重新设计唯一性下发方式 |
+
+### 3.8 观测与告警
+
+| 变量 | 说明 |
+|---|---|
+| `MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE` | `health,info,metrics,prometheus`；**不要**暴露 `env`/`configprops`/`heapdump`（会把密钥打进转储） |
+| `MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED` | `true`，否则 `/actuator/health/liveness|readiness` 不存在，三探针全断 |
+| `MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS` | prod `when_authorized`；staging 可 `always` |
+| `MANAGEMENT_METRICS_TAGS_application` / `_environment` / `_cluster` | 指标维度；**禁止把 tenantId/actorId 作为指标 label**（OBSERVABILITY.md 第 3 节） |
+| `GRAFANA_ADMIN_PASSWORD` | 必填（V1 曾因默认 admin 被记为 P0） |
+| `ALERT_DINGTALK_ENABLED` / `_WEBHOOK_URL` / `_SECRET` | 告警出口；token 只进 alertmanager 桥接容器的挂载配置，不进清单 |
+| `SENTRY_DSN` | 可选；`send-default-pii` 必须保持 false |
+
+### 3.9 备份与灾备
+
+| 变量 | 说明 |
+|---|---|
+| `BACKUP_INTERVAL_SECONDS` | 默认 900s；直接决定全量 RPO 下限（见 RPO-RTO.md 第 3 节） |
+| `BACKUP_RETENTION_DAYS` | 本地保留期；远端生命周期由桶策略管理 |
+| `OBJECT_STORAGE_URI` / `OBJECT_STORAGE_ACCESS_KEY` / `OBJECT_STORAGE_SECRET_KEY` | 跨故障域副本。**为空时 `backup-v2.sh` 以退出码 3 结束**，即"本地产物不计为可用备份" |
+| `PUSH_GATEWAY_URL` | 备份/演练时效指标出口（`v2_backup_last_success_timestamp_seconds` 等） |
+| `V2_DRILL_MYSQL_PWD` | `restore-drill.ps1` 的隔离实例口令（变量名由 `-PasswordEnvVar` 指定，脚本内不含明文） |
+
+## 4. 与 `.env.example`（V1 口径）的差异要点
+
+| V1 变量 | V2 处置 | 原因 |
+|---|---|---|
+| `DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USER` / `DB_PASSWORD` / `DB_USE_SSL` | **不再由应用拼装**，改为直接给 `SPRING_DATASOURCE_URL/USERNAME/PASSWORD` | V1 靠 `application.yml` 把 5 个变量拼成 URL，任一处漏配就会连到旧库；V2 让 URL 只出现在一处，库名固定 `feige_campus_v2` |
+| `DB_NAME=bbs_feige` | 变为 `feige_campus_v2` | V2 独立库（主执行文档 §7.1） |
+| `WECHAT_NOTIFY_URL` / `WECHAT_REFUND_NOTIFY_URL` / `WECHAT_TRANSFER_NOTIFY_URL` | 改名 `PAYMENT_CALLBACK_URL` / `PAYMENT_CALLBACK_REFUND_URL` / `PAYMENT_CALLBACK_TRANSFER_URL`，路径前缀 `/api/v2/callbacks/*` | V2 协议前缀统一；渠道侧在切换窗口一次性改址 |
+| `WORKER_ID` | **V2 清单不再注入**（保留变量位） | V2 用 UUIDv7；V1 的 initContainer 取 Pod IP 算 workerId 的编排不再需要 |
+| `SHARDING_CONSISTENCY_CHECK_ENABLED`、`application-sharding.yml` 相关 | 移除 | 分库分表属阶段 7 评估，未启动前不留"看起来已启用"的开关 |
+| `MYSQL_MONITOR_PASSWORD` + mysqld-exporter | 当前 V2 监控栈**未含** MySQL exporter | 已知缺口：DB 侧指标只能靠 `mysqladmin`/慢日志与 `information_schema` 轮询；RPO-RTO.md 第 3 节把它列为生产必须补项 |
+| `EDU_SYSTEM_*`、`COZE_*`、`SMS_ALIYUN_*`、`OSS_*`、`FEIGE_ADMIN_USER_IDS`、`VITE_API_BASE` | **暂不透传** | 分别属 Task 10/11/12 的上下文实现；本清单只覆盖 Task 13 的部署面，实现时必须回来补进本表与 `.env.example` 对应物，避免"变量存在但无人消费"的 V1 老问题（BUG-20 幽灵变量） |
+| `ES_HOST/ES_PORT/ES_SCHEME` + `ES_URIS` 四份同义变量 | 只保留 `ES_URIS`（+ `ES_ENABLED`） | 减少"改了 host 但 uris 生效"的双写歧义 |
+| `SPRINGDOC_ENABLED` | 语义不变，prod 必须 false | — |
+| `TRUSTED_PROXY_PREFIXES` | 语义不变但**提升为 prod 必填**，并要求与 nginx `set_real_ip_from` 同源 | V1 未配置时限流按代理 IP 计数（AGENTS.md 已记录），V2 在清单里显式化 |
+| `PAYMENT_CALLBACK_IP_WHITELIST` | 语义不变，新增"必须同步到 `docker-v2/nginx/includes/callback-ip.inc`" | 边缘与应用两道闸；两处不一致以更严者为准 |
+
+## 5. 一致性与漂移防护
+
+* `docker-v2/.env.example` 与本表逐条对应；compose 里出现的每个 `${VAR}` 都必须能在本表找到归属。
+* `scripts/v2/verify-deploy.ps1` 目前覆盖：清单结构、探针/副本/资源/PDB、队列契约、Secret 非明文、
+  旧环境残留。**尚未覆盖**「本文变量表 ↔ compose 变量集合」的自动比对 —— 该门禁属待补项
+  （V1 的 `scripts/check-env-consistency.sh` 承担过同一职责，V2 版需要新建，不能沿用其 V1 路径）。
+* 新增配置项的准入：必须同时给出 ① 默认值与 fail-closed 行为 ② prod 是否必填 ③ 消费方类名/文件
+  ④ 本文表格一行 ⑤ 若在 compose 出现则 `docker-v2/.env.example` 同步。缺任一项不予合入。

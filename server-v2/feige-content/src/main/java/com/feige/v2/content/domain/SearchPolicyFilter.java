@@ -1,0 +1,45 @@
+package com.feige.v2.content.domain;
+
+import com.feige.v2.contracts.access.SchoolAccessPolicyMode;
+import com.feige.v2.contracts.access.ViewerAccess;
+
+/**
+ * 检索前置过滤条件：由策略层按读者快照生成，实现方必须把它翻译成索引 filter 子句。
+ *
+ * <p>降级路径（ES 不可用改走 SQL 查询）必须复用同一对象，否则两条检索链路的可见范围会分叉。
+ *
+ * <p>注意这里<b>不给管理员开旁路</b>：搜索框是普通读取路径，审核视角必须走审核队列专用入口，
+ * 否则"以管理员身份搜索"就成了绕过认证闸门的口子。
+ *
+ * @param excludeGated              是否排除"受闸门保护的内容"
+ * @param requiredVerificationSchoolId VERIFIED_SAME_SCHOOL 时要求的认证学校，其余为 null
+ */
+public record SearchPolicyFilter(long tenantId, long policyVersion, boolean excludeGated,
+                                 Long requiredVerificationSchoolId, boolean publicIndexOnly) {
+
+    public static SearchPolicyFilter forViewer(ViewerAccess viewer, SchoolAccessPolicy policy) {
+        SchoolAccessPolicyMode mode = policy.mode();
+        if (!mode.enabled()) {
+            return new SearchPolicyFilter(policy.tenantId(), policy.policyVersion(), false, null, true);
+        }
+        Long requiredSchool = mode == SchoolAccessPolicyMode.VERIFIED_SAME_SCHOOL ? policy.tenantId() : null;
+        return new SearchPolicyFilter(policy.tenantId(), policy.policyVersion(),
+                !satisfiesGate(viewer, mode, policy.tenantId()), requiredSchool, true);
+    }
+
+    /** 被过滤掉的命中数也不得回传：任何"还有 N 条你看不到"都是内容存在性探针。 */
+    public static SearchPolicyFilter denyAll(long tenantId, long policyVersion) {
+        return new SearchPolicyFilter(tenantId, policyVersion, true, null, true);
+    }
+
+    private static boolean satisfiesGate(ViewerAccess viewer, SchoolAccessPolicyMode mode, long tenantId) {
+        if (!viewer.verified()) {
+            return false;
+        }
+        if (mode == SchoolAccessPolicyMode.VERIFIED_ONLY) {
+            return true;
+        }
+        Long viewerSchool = viewer.verificationSchoolId();
+        return viewerSchool != null && viewerSchool == tenantId;
+    }
+}

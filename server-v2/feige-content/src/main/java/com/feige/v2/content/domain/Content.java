@@ -1,0 +1,500 @@
+package com.feige.v2.content.domain;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+
+import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.contracts.access.ContentVisibilitySnapshot;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.time.TimeProvider;
+
+/**
+ * 内容聚合根：正文、媒体、板块、话题、转发引用、状态机与写入时固化的可见性快照。
+ *
+ * <p>安全约束（本轮最重要的一条）：聚合<b>不提供</b>公开的 {@code body()} getter。
+ * 所有读取出口必须经 {@link #redactedBody(AccessDecision)} / {@link #summary(AccessDecision, int)} /
+ * {@link #redactedRepostNote(AccessDecision)} 取得文本，策略拒绝时只返回占位文案，
+ * 正文字节不可能从"忘了判权限"的分支里漏出去。持久化用 {@link #toRecord()}。
+ *
+ * <p>每次状态迁移都递增 {@code lockVersion}，仓储据此做 CAS；不使用"读-改-写"整行覆盖，
+ * 避免并发审核与并发编辑互相吞掉事实。
+ */
+public final class Content {
+
+    private final PublicId id;
+    private final long tenantId;
+    private final PublicId authorId;
+    private final ContentType type;
+    private final PublicId boardId;
+    private final Set<PublicId> topicIds;
+    private final List<MediaRef> media;
+    private final ContentVisibilitySnapshot visibility;
+    private final PublicId repostOf;
+    private final Instant createdAt;
+
+    private String body;
+    private String repostNote;
+    private LostAndFoundInfo lostAndFound;
+    private ContentStatus status;
+    private ReviewRecord review;
+    private long revision;
+    private boolean pinned;
+    private boolean collapsed;
+    private Instant updatedAt;
+    private Instant publishedAt;
+    private Instant deletedAt;
+    private PublicId deletedBy;
+    private long lockVersion;
+
+    private Content(ContentRecord record) {
+        this.id = record.id();
+        this.tenantId = record.tenantId();
+        this.authorId = record.authorId();
+        this.type = record.type();
+        this.boardId = record.boardId();
+        this.topicIds = new LinkedHashSet<>(record.topicIds());
+        this.media = new ArrayList<>(record.media());
+        this.visibility = record.visibility();
+        this.repostOf = record.repostOf();
+        this.createdAt = record.createdAt();
+        this.body = record.body();
+        this.repostNote = record.repostNote();
+        this.lostAndFound = record.lostAndFound();
+        this.status = record.status();
+        this.review = record.review();
+        this.revision = record.revision();
+        this.pinned = record.pinned();
+        this.collapsed = record.collapsed();
+        this.updatedAt = record.updatedAt();
+        this.publishedAt = record.publishedAt();
+        this.deletedAt = record.deletedAt();
+        this.deletedBy = record.deletedBy();
+        this.lockVersion = record.lockVersion();
+    }
+
+    /**
+     * 新内容。初始状态由类型决定（草稿= DRAFT，需审核= UNDER_REVIEW，否则直接 PUBLISHED），
+     * 客户端不能指定状态，否则"跳过审核"只需在请求体里写一个字段。
+     */
+    public static Content create(NewContent spec, ContentVisibilitySnapshot visibility, TimeProvider time) {
+        Objects.requireNonNull(spec, "spec");
+        Objects.requireNonNull(visibility, "visibility");
+        Instant now = Objects.requireNonNull(time, "time").now();
+        ContentStatus initial = spec.type().isDraftWorkspace() ? ContentStatus.DRAFT
+                : spec.type().requiresReview() ? ContentStatus.UNDER_REVIEW : ContentStatus.PUBLISHED;
+        ContentRecord record = new ContentRecord(spec.id(), spec.tenantId(), spec.authorId(), spec.type(),
+                spec.boardId(), spec.topicIds(), spec.media(), spec.body(), spec.repostOf(), spec.repostNote(),
+                spec.lostAndFound(), visibility, initial, null, 1L, false, false,
+                now, now, initial == ContentStatus.PUBLISHED ? now : null, null, null, 1L);
+        return new Content(record);
+    }
+
+    /** 从存储重建：完全信任记录内容，但记录本身已在 {@link ContentRecord} 构造期校验过不变式。 */
+    public static Content restore(ContentRecord record) {
+        return new Content(record);
+    }
+
+    public ContentRecord toRecord() {
+        return new ContentRecord(id, tenantId, authorId, type, boardId, topicIds, media, body, repostOf,
+                repostNote, lostAndFound, visibility, status, review, revision, pinned, collapsed,
+                createdAt, updatedAt, publishedAt, deletedAt, deletedBy, lockVersion);
+    }
+
+    // ---------------------------------------------------------------- 状态机
+
+    public Content submitForReview(TimeProvider time) {
+        status = status.requireCanTransitionTo(ContentStatus.UNDER_REVIEW);
+        review = null;
+        touch(time);
+        return this;
+    }
+
+    /** 审核未过不可发布：这条规则放在聚合内，任何绕过策略的调用者也无法产出"未审核的公开内容"。 */
+    public Content publish(TimeProvider time) {
+        if (type.requiresReview() && (review == null || !review.approved())) {
+            throw ErrorCode.CONTENT_REVIEW_REQUIRED.of("内容 " + id + " 尚未通过审核");
+        }
+        if (type.requiresSourceContent() && repostOf == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("转发内容缺少源内容引用");
+        }
+        if (type.requiresLostAndFoundInfo() && lostAndFound == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("失物招领缺少必填事实");
+        }
+        if (body == null || body.isBlank()) {
+            throw ErrorCode.VALIDATION_FAILED.of("发布正文不能为空");
+        }
+        status = status.requireCanTransitionTo(ContentStatus.PUBLISHED);
+        publishedAt = time.now();
+        touch(time);
+        return this;
+    }
+
+    public Content approve(ReviewRecord approval, TimeProvider time) {
+        requireUnderReview();
+        if (!approval.approved()) {
+            throw ErrorCode.CONFLICT.of("审核结论不是通过");
+        }
+        this.review = approval;
+        status = status.requireCanTransitionTo(ContentStatus.PUBLISHED);
+        publishedAt = time.now();
+        touch(time);
+        return this;
+    }
+
+    /** 驳回回到草稿态：作者仍可编辑并重提，与"下架"（HIDDEN，作者不可见即不可编辑）区分开。 */
+    public Content reject(ReviewRecord rejection, TimeProvider time) {
+        requireUnderReview();
+        if (rejection.approved()) {
+            throw ErrorCode.CONFLICT.of("审核结论不是驳回");
+        }
+        this.review = rejection;
+        status = status.requireCanTransitionTo(ContentStatus.DRAFT);
+        touch(time);
+        return this;
+    }
+
+    public Content hide(TimeProvider time) {
+        status = status.requireCanTransitionTo(ContentStatus.HIDDEN);
+        touch(time);
+        return this;
+    }
+
+    public Content unhide(TimeProvider time) {
+        status = status.requireCanTransitionTo(ContentStatus.PUBLISHED);
+        touch(time);
+        return this;
+    }
+
+    public Content archive(TimeProvider time) {
+        status = status.requireCanTransitionTo(ContentStatus.ARCHIVED);
+        touch(time);
+        return this;
+    }
+
+    /** 软删事实：保留行与审计链（谁在何时删），只把状态推进到终态，正文不再对任何出口输出。 */
+    public Content softDelete(TimeProvider time, PublicId actorId) {
+        status = status.requireCanTransitionTo(ContentStatus.DELETED);
+        deletedAt = time.now();
+        deletedBy = Objects.requireNonNull(actorId, "actorId");
+        touch(time);
+        return this;
+    }
+
+    public Content pin(TimeProvider time) {
+        this.pinned = true;
+        touch(time);
+        return this;
+    }
+
+    public Content unpin(TimeProvider time) {
+        this.pinned = false;
+        touch(time);
+        return this;
+    }
+
+    /** 折叠只影响排序/展示权重，不改状态：举报联动折叠不能把内容移出可审计集合。 */
+    public Content collapse(TimeProvider time) {
+        this.collapsed = true;
+        touch(time);
+        return this;
+    }
+
+    public Content expand(TimeProvider time) {
+        this.collapsed = false;
+        touch(time);
+        return this;
+    }
+
+    /**
+     * 编辑正文/媒体/话题：产生新版本号，由应用层据此发出重索引事件。
+     * 需要审核的类型编辑后回到 UNDER_REVIEW，避免"审核通过的正文被静默替换"。
+     */
+    public Content editContent(String newBody, List<MediaRef> newMedia, List<PublicId> newTopics, TimeProvider time) {
+        if (!status.authorEditable()) {
+            throw ErrorCode.CONTENT_STATE_TRANSITION_DENIED.of("当前状态 " + status + " 不可编辑");
+        }
+        boolean draftSave = type.isDraftWorkspace() && (newBody == null || newBody.isBlank());
+        if (!draftSave) {
+            requireBodyLength(newBody);
+        }
+        this.body = newBody == null ? "" : newBody;
+        if (newMedia != null) {
+            if (!type.supportsMedia()) {
+                throw ErrorCode.MEDIA_REJECTED.of("内容类型 " + type + " 不允许携带媒体");
+            }
+            this.media.clear();
+            this.media.addAll(newMedia);
+        }
+        if (newTopics != null) {
+            this.topicIds.clear();
+            this.topicIds.addAll(newTopics);
+        }
+        this.revision++;
+        if (type.requiresReview() && status == ContentStatus.PUBLISHED) {
+            this.status = ContentStatus.UNDER_REVIEW;
+            this.review = null;
+        }
+        touch(time);
+        return this;
+    }
+
+    public Content editRepostNote(String note, TimeProvider time) {
+        if (!type.requiresSourceContent()) {
+            throw ErrorCode.VALIDATION_FAILED.of("只有转发内容才有附言");
+        }
+        if (note == null || note.isBlank()) {
+            throw ErrorCode.VALIDATION_FAILED.of("转发附言不能为空");
+        }
+        requireBodyLength(note);
+        this.repostNote = note;
+        this.revision++;
+        touch(time);
+        return this;
+    }
+
+    public Content resolveLostAndFound(PublicId resolverId, TimeProvider time) {
+        if (lostAndFound == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("非失物招领内容不能标记归还");
+        }
+        this.lostAndFound = lostAndFound.markResolved(resolverId, time.now());
+        touch(time);
+        return this;
+    }
+
+    // ---------------------------------------------------------------- 脱敏出口
+
+    /** 正文字节只在决策放行时输出；被拒时返回占位文案，绝不返回空串以外的任何真实前缀。 */
+    public String redactedBody(AccessDecision decision) {
+        if (decision == null || !decision.allowed()) {
+            return placeholderOf(decision);
+        }
+        return body == null ? "" : body;
+    }
+
+    public String redactedRepostNote(AccessDecision decision) {
+        if (decision == null || !decision.allowed()) {
+            return placeholderOf(decision);
+        }
+        return repostNote == null ? "" : repostNote;
+    }
+
+    /** 搜索摘要 / 列表摘要 / 通知摘要共用：截断也属于"输出正文字节"，因此同样受决策约束。 */
+    public String summary(AccessDecision decision, int maxLength) {
+        if (maxLength <= 0) {
+            throw new IllegalArgumentException("摘要长度必须为正");
+        }
+        if (decision == null || !decision.allowed()) {
+            return placeholderOf(decision);
+        }
+        return truncate(body, maxLength);
+    }
+
+    /** 媒体引用同样受策略约束：封面图是正文的等价表达。 */
+    public List<MediaRef> redactedMedia(AccessDecision decision) {
+        return decision != null && decision.allowed() ? List.copyOf(media) : List.of();
+    }
+
+    public boolean hasTextFor(AccessDecision decision) {
+        return decision != null && decision.allowed() && body != null && !body.isBlank();
+    }
+
+    // ---------------------------------------------------------------- 校验与工具
+
+    private void requireUnderReview() {
+        if (status != ContentStatus.UNDER_REVIEW) {
+            throw ErrorCode.CONTENT_STATE_TRANSITION_DENIED.of("只有审核中的内容可被审核，当前 " + status);
+        }
+    }
+
+    private static void requireBodyLength(String newBody) {
+        if (newBody == null || newBody.isBlank()) {
+            throw ErrorCode.VALIDATION_FAILED.of("正文不能为空");
+        }
+        if (newBody.codePointCount(0, newBody.length()) > 20_000) {
+            throw ErrorCode.VALIDATION_FAILED.of("正文超过 20000 字");
+        }
+    }
+
+    private void touch(TimeProvider time) {
+        this.updatedAt = Objects.requireNonNull(time, "time").now();
+        this.lockVersion++;
+    }
+
+    private static String placeholderOf(AccessDecision decision) {
+        String excerpt = decision == null ? null : decision.excerpt();
+        return excerpt == null ? AccessDecision.MASKED_EXCERPT : excerpt;
+    }
+
+    /** 按码点截断，避免把 emoji / 生僻字截成半个字符后再被当成可疑字节序列。 */
+    private static String truncate(String text, int maxLength) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+        int count = text.codePointCount(0, text.length());
+        if (count <= maxLength) {
+            return text;
+        }
+        int end = text.offsetByCodePoints(0, maxLength);
+        return text.substring(0, end);
+    }
+
+    // ---------------------------------------------------------------- getters（无正文）
+
+    public PublicId id() {
+        return id;
+    }
+
+    public long tenantId() {
+        return tenantId;
+    }
+
+    public PublicId authorId() {
+        return authorId;
+    }
+
+    public ContentType type() {
+        return type;
+    }
+
+    public PublicId boardId() {
+        return boardId;
+    }
+
+    public Set<PublicId> topicIds() {
+        return Set.copyOf(topicIds);
+    }
+
+    public List<MediaRef> mediaRefs() {
+        return List.copyOf(media);
+    }
+
+    public ContentVisibilitySnapshot visibility() {
+        return visibility;
+    }
+
+    public PublicId repostOf() {
+        return repostOf;
+    }
+
+    public LostAndFoundInfo lostAndFoundInfo() {
+        return lostAndFound;
+    }
+
+    public ContentStatus status() {
+        return status;
+    }
+
+    public ReviewRecord review() {
+        return review;
+    }
+
+    public long revision() {
+        return revision;
+    }
+
+    public boolean pinned() {
+        return pinned;
+    }
+
+    public boolean collapsed() {
+        return collapsed;
+    }
+
+    public Instant createdAt() {
+        return createdAt;
+    }
+
+    public Instant updatedAt() {
+        return updatedAt;
+    }
+
+    public Instant publishedAt() {
+        return publishedAt;
+    }
+
+    public Instant deletedAt() {
+        return deletedAt;
+    }
+
+    public PublicId deletedBy() {
+        return deletedBy;
+    }
+
+    public long lockVersion() {
+        return lockVersion;
+    }
+
+    public boolean isDeleted() {
+        return status.deleted();
+    }
+
+    public boolean authorVisible() {
+        return status != ContentStatus.DELETED;
+    }
+
+    /**
+     * 待持久化的正文。命名刻意区别于 {@code body()}：调用方必须先说明自己是在写存储，
+     * 而不是在给某个读取出口返回文本。
+     */
+    public String persistedBodyForStorage() {
+        return body;
+    }
+
+    public String persistedRepostNoteForStorage() {
+        return repostNote;
+    }
+
+    /** 新建内容时的入参集合：与持久化记录分开，避免调用方伪造 revision/lockVersion。 */
+    public record NewContent(
+            PublicId id,
+            long tenantId,
+            PublicId authorId,
+            ContentType type,
+            PublicId boardId,
+            Set<PublicId> topicIds,
+            List<MediaRef> media,
+            String body,
+            PublicId repostOf,
+            String repostNote,
+            LostAndFoundInfo lostAndFound) {
+
+        public NewContent {
+            Objects.requireNonNull(id, "id");
+            Objects.requireNonNull(type, "type");
+            Objects.requireNonNull(authorId, "authorId");
+            if (tenantId < 0) {
+                throw new V2Exception(ErrorCode.VALIDATION_FAILED, "内容学校非法: " + tenantId);
+            }
+            if (type.adminOnly() && boardId == null) {
+                throw new V2Exception(ErrorCode.VALIDATION_FAILED, "公告必须指定发布板块");
+            }
+            topicIds = topicIds == null ? Set.of() : Set.copyOf(new LinkedHashSet<>(topicIds));
+            media = media == null ? List.of() : List.copyOf(new ArrayList<>(media));
+            if (type.requiresLostAndFoundInfo() && lostAndFound == null) {
+                throw new V2Exception(ErrorCode.VALIDATION_FAILED, "失物招领必须携带物品事实");
+            }
+            if (!type.requiresLostAndFoundInfo() && lostAndFound != null) {
+                throw new V2Exception(ErrorCode.VALIDATION_FAILED, "只有失物招领才能携带物品事实");
+            }
+            if (type.requiresSourceContent() && repostOf == null) {
+                throw new V2Exception(ErrorCode.VALIDATION_FAILED, "转发必须引用源内容");
+            }
+            if (!type.requiresSourceContent() && repostOf != null) {
+                throw new V2Exception(ErrorCode.VALIDATION_FAILED, "非转发内容不得携带源引用");
+            }
+            boolean draftWorkspace = type.isDraftWorkspace();
+            if (!draftWorkspace && (body == null || body.isBlank())) {
+                throw new V2Exception(ErrorCode.VALIDATION_FAILED, "正文不能为空");
+            }
+            if (!draftWorkspace && body != null) {
+                requireBodyLength(body);
+            }
+        }
+    }
+}

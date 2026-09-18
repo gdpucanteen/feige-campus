@@ -1,0 +1,25 @@
+# staging 环境差异化的非敏感配置（凭据一律走 Secret，见 base/backend-secret.example.yaml）
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: feige-v2-backend-config
+data:
+  # profile 仍用 prod：V2 只区分 dev/prod（避免"staging profile 静默不生效"），
+  # 环境差异全部由下面的配置项体现，见 docs/architecture-v2/CONFIGURATION.md 第 4 节
+  SPRING_PROFILES_ACTIVE: "prod"
+  # staging 用脱敏快照库，库名与生产一致以便演练脚本复用
+  SPRING_DATASOURCE_URL: "jdbc:mysql://mysql-primary.feige-v2-middleware-staging.svc.cluster.local:3306/feige_campus_v2?useSSL=true&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true"
+  SPRING_DATA_REDIS_HOST: "redis-master.feige-v2-middleware-staging.svc.cluster.local"
+  SPRING_RABBITMQ_HOST: "rabbitmq.feige-v2-middleware-staging.svc.cluster.local"
+  ES_ENABLED: "true"
+  ES_URIS: "http://elasticsearch-master.feige-v2-middleware-staging.svc.cluster.local:9200"
+  # 自签证书只允许出现在 staging
+  HTTP_SSL_INSECURE: "true"
+  TRUSTED_PROXY_PREFIXES: "10.244.0.0/16"
+  # staging 不接真实渠道回调：白名单留空 = 回调一律拒绝，靠人工投递演练事件驱动
+  PAYMENT_CALLBACK_IP_WHITELIST: ""
+  LOG_LEVEL: "debug"
+  MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: "always"
+  SPRINGDOC_ENABLED: "true"
+  # 观察窗口的采样密度在 staging 调高，便于压测告警阈值
+  MANAGEMENT_METRICS_TAGS_environment: "staging"

@@ -1,0 +1,317 @@
+title: V2 资金与结算事件（EventKind.Category.MONEY）
+description: |
+  资金事实的唯一异步通道。**不得丢失、不得乱序丢弃、失败必须重放**：
+  支付/退款/结算/提现的入账出账全部由本目录事件驱动账本分录，消费端以 `eventId` 做 Inbox 去重，
+  账本再以 `businessEventId` 做第二层唯一键，两层去重保证"回调重放 + 消息重投"都不产生重复资金事实。
+  本队列不得被通知/索引/统计类事件共享或阻塞。
+category: MONEY
+channel:
+  name: feige.v2.money.queue
+  type: quorum
+  durability: durable
+  delivery: durable-required
+  ack: manual
+  maxInFlight: 1
+  retryPolicy:
+    strategy: exponential
+    maxAttempts: 8
+    baseDelayMs: 1000
+    maxDelayMs: 3600000
+  deadLetter:
+    exchange: feige.v2.dlx.exchange
+    routingKey: feige.v2.money.dlq
+    then: 落补偿工单并告警（资金类不允许静默丢弃）
+envelope:
+  $ref: './envelope.yaml'
+events:
+  payment.succeeded:
+    eventType: payment.succeeded
+    eventVersion: 1
+    aggregateType: payment_order
+    producer: money
+    priority: CRITICAL
+    consumedBy: [ledger, trade-escrow, wallet, notification, subscription]
+    payload:
+      type: object
+      required: [paymentId, bizType, bizId, amountMinor, currency, channel, paidAt, idempotencySource]
+      additionalProperties: false
+      properties:
+        paymentId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        bizType:
+          type: string
+          enum: [WALLET_TOP_UP, VIP, AI_TOKEN, SCORE_REDEEM, TIP, ERRAND, SECONDHAND, ACTIVITY]
+        bizId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        amountMinor: { type: integer, format: int64, minimum: 0 }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        channel: { type: string, enum: [WECHAT, TIANQUE, WALLET, OFFLINE] }
+        channelTradeNo: { type: string, maxLength: 128 }
+        payerAccountId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        paidAt: { type: string, format: date-time }
+        idempotencySource:
+          type: string
+          enum: [PROVIDER_NOTIFY_ID, CALLBACK_INBOX_ROW]
+          description: 幂等来源；供应商回调派生的键必须可回溯到回调 Inbox 行
+        callbackInboxId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+  payment.failed:
+    eventType: payment.failed
+    eventVersion: 1
+    aggregateType: payment_order
+    producer: money
+    priority: CRITICAL
+    consumedBy: [trade-escrow, wallet, notification]
+    payload:
+      type: object
+      required: [paymentId, bizType, bizId, amountMinor, currency, failureCode, failedAt]
+      additionalProperties: false
+      properties:
+        paymentId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        bizType:
+          type: string
+          enum: [WALLET_TOP_UP, VIP, AI_TOKEN, SCORE_REDEEM, TIP, ERRAND, SECONDHAND, ACTIVITY]
+        bizId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        amountMinor: { type: integer, format: int64, minimum: 0 }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        channel: { type: string, enum: [WECHAT, TIANQUE, WALLET, OFFLINE] }
+        failureCode:
+          type: string
+          description: 必须是 ErrorCode 目录内的稳定码（如 PAYMENT_GATEWAY_UNAVAILABLE）
+          pattern: '^[A-Z][A-Z0-9_]{2,63}$'
+        failureMessage: { type: string, maxLength: 500 }
+        failedAt: { type: string, format: date-time }
+  refund.requested:
+    eventType: refund.requested
+    eventVersion: 1
+    aggregateType: refund_order
+    producer: money
+    priority: CRITICAL
+    consumedBy: [payment-gateway-adapter, ledger]
+    payload:
+      type: object
+      required: [refundId, paymentId, refundAmountMinor, currency, requestedAt, requestedBy]
+      additionalProperties: false
+      properties:
+        refundId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        paymentId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        refundAmountMinor: { type: integer, format: int64, minimum: 0 }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        reason: { type: string, maxLength: 500 }
+        requestedBy:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        requestedByRole: { type: string, enum: [STUDENT, MODERATOR, SCHOOL_ADMIN, PLATFORM_ADMIN, FINANCE_OPERATOR, SYSTEM] }
+        requestedAt: { type: string, format: date-time }
+  refund.succeeded:
+    eventType: refund.succeeded
+    eventVersion: 1
+    aggregateType: refund_order
+    producer: money
+    priority: CRITICAL
+    consumedBy: [ledger, trade-escrow, notification]
+    payload:
+      type: object
+      required: [refundId, paymentId, refundAmountMinor, currency, settledAt]
+      additionalProperties: false
+      properties:
+        refundId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        paymentId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        refundAmountMinor: { type: integer, format: int64, minimum: 0 }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        channelRefundNo: { type: string, maxLength: 128 }
+        ledgerEntryIds:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: string
+            pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        settledAt: { type: string, format: date-time }
+  settlement.requested:
+    eventType: settlement.requested
+    eventVersion: 1
+    aggregateType: settlement
+    producer: money
+    priority: CRITICAL
+    consumedBy: [ledger]
+    description: 对应 SettlementCommand；交易域只能投递本事件，禁止直接改钱包余额。
+    payload:
+      type: object
+      required: [businessEventId, kind, aggregateId, aggregateType, requestedAt]
+      additionalProperties: false
+      properties:
+        businessEventId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:[A-Z][A-Z0-9_]{1,40}$'
+          description: 幂等键，形如 <aggregateId>:<SettlementKind>
+        kind:
+          type: string
+          enum: [ESCROW_RELEASE, ESCROW_REFUND, RIDER_EARNING, RIDER_DEBIT, TOP_UP, WITHDRAWAL,
+            VIP_PURCHASE, VIP_REFUND, AI_TOKEN_PURCHASE, AI_TOKEN_REFUND, TIP, SCORE_REDEEM,
+            ACTIVITY_FEE, ACTIVITY_REFUND]
+        aggregateId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        aggregateType: { type: string, pattern: '^[a-z][a-z0-9_]*$' }
+        payerAccountId:
+          type: ['string', 'null']
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        payeeAccountId:
+          type: ['string', 'null']
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        amountMinor: { type: integer, format: int64, minimum: 0 }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        requestedAt: { type: string, format: date-time }
+  settlement.succeeded:
+    eventType: settlement.succeeded
+    eventVersion: 1
+    aggregateType: settlement
+    producer: money
+    priority: CRITICAL
+    consumedBy: [trade-escrow, errand, notification, stats]
+    payload:
+      type: object
+      required: [businessEventId, kind, aggregateId, amountMinor, currency, ledgerEntryIds, settledAt]
+      additionalProperties: false
+      properties:
+        businessEventId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:[A-Z][A-Z0-9_]{1,40}$'
+        kind:
+          type: string
+          enum: [ESCROW_RELEASE, ESCROW_REFUND, RIDER_EARNING, RIDER_DEBIT, TOP_UP, WITHDRAWAL,
+            VIP_PURCHASE, VIP_REFUND, AI_TOKEN_PURCHASE, AI_TOKEN_REFUND, TIP, SCORE_REDEEM,
+            ACTIVITY_FEE, ACTIVITY_REFUND]
+        aggregateId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        amountMinor: { type: integer, format: int64, minimum: 0 }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        ledgerEntryIds:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: string
+            pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        settledAt: { type: string, format: date-time }
+  withdrawal.requested:
+    eventType: withdrawal.requested
+    eventVersion: 1
+    aggregateType: withdrawal
+    producer: money
+    priority: HIGH
+    consumedBy: [finance-review, ledger, notification]
+    payload:
+      type: object
+      required: [withdrawalId, amountMinor, currency, requestedAt]
+      additionalProperties: false
+      properties:
+        withdrawalId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        amountMinor: { type: integer, format: int64, minimum: 0 }
+        feeAmountMinor: { type: integer, format: int64, minimum: 0 }
+        netAmountMinor: { type: integer, format: int64, minimum: 0 }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        channel: { type: string, enum: [WECHANGE_BANK, WECHAT_CHANGE, CAMPUS_CARD] }
+        requestedAt: { type: string, format: date-time }
+  ledger.compensationRequired:
+    eventType: ledger.compensationRequired
+    eventVersion: 1
+    aggregateType: money_ledger
+    producer: money
+    priority: CRITICAL
+    consumedBy: [compensation-job, alerting]
+    description: 借贷不平或对账差异进入人工/自动补偿队列；本事件本身不修改任何余额。
+    payload:
+      type: object
+      required: [reasonCode, businessEventId, differenceAmountMinor, currency, detectedAt]
+      additionalProperties: false
+      properties:
+        reasonCode:
+          type: string
+          enum: [LEDGER_IMBALANCE, RECONCILIATION_DIFFERENCE, LEDGER_ENTRY_DUPLICATE, CHANNEL_ONLY, LOCAL_ONLY, STATE_MISMATCH]
+        businessEventId: { type: string, maxLength: 128 }
+        paymentId:
+          type: ['string', 'null']
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        accountId:
+          type: ['string', 'null']
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        differenceAmountMinor: { type: integer, format: int64 }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        businessDate: { type: string, format: date }
+        detectedAt: { type: string, format: date-time }
+  ai.usageCharged:
+    eventType: ai.usageCharged
+    eventVersion: 1
+    aggregateType: ai_usage
+    producer: platform
+    category: MONEY
+    priority: HIGH
+    consumedBy: [ledger, quota]
+    description: Category.MONEY 但 owner 是 platform：AI token 计量与额度扣减按资金同级保护。
+    payload:
+      type: object
+      required: [usageId, conversationId, chargedUnits, occurredAt]
+      additionalProperties: false
+      properties:
+        usageId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        conversationId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        messageId:
+          type: ['string', 'null']
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        scene: { type: string, enum: [SUMMARY, RAG_QA, SEARCH_EXPAND, MODERATION_ASSIST] }
+        model: { type: string, maxLength: 64 }
+        inputUnits: { type: integer, format: int64, minimum: 0 }
+        outputUnits: { type: integer, format: int64, minimum: 0 }
+        chargedUnits: { type: integer, format: int64, minimum: 0 }
+        occurredAt: { type: string, format: date-time }
+  ai.usageRefunded:
+    eventType: ai.usageRefunded
+    eventVersion: 1
+    aggregateType: ai_usage
+    producer: platform
+    category: MONEY
+    priority: HIGH
+    consumedBy: [ledger, quota]
+    description: 生成失败必须回补已计额度，回补以 usageId 为唯一键，重复回补不产生第二笔反向分录。
+    payload:
+      type: object
+      required: [usageId, conversationId, refundedUnits, occurredAt]
+      additionalProperties: false
+      properties:
+        usageId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        conversationId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        refundedUnits: { type: integer, format: int64, minimum: 0 }
+        failureReason:
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]{2,63}$'
+        occurredAt: { type: string, format: date-time }

@@ -1,0 +1,430 @@
+package com.feige.v2.identity;
+
+import static com.feige.v2.identity.IdentityHarness.SCHOOL_A;
+import static com.feige.v2.identity.IdentityHarness.SCHOOL_B;
+import static com.feige.v2.identity.V2Assertions.assertRejected;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.time.Duration;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import com.feige.v2.contracts.access.SchoolAccessPolicyMode;
+import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.contracts.event.DomainEventEnvelope;
+import com.feige.v2.contracts.event.EventKind;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.identity.application.IdentityApplicationService.LoginResult;
+import com.feige.v2.identity.application.RequestContext;
+import com.feige.v2.identity.application.StudentVerificationApplicationService.ApplicationReceipt;
+import com.feige.v2.identity.application.StudentVerificationApplicationService.ApplyCommand;
+import com.feige.v2.identity.application.StudentVerificationApplicationService.ChangePolicyCommand;
+import com.feige.v2.identity.application.StudentVerificationApplicationService.EvidenceQueryCommand;
+import com.feige.v2.identity.application.StudentVerificationApplicationService.ReviewCommand;
+import com.feige.v2.identity.application.StudentVerificationApplicationService.ReviewDecision;
+import com.feige.v2.identity.application.StudentVerificationApplicationService.ReviewQueueQuery;
+import com.feige.v2.identity.application.StudentVerificationApplicationService.RevokeCommand;
+import com.feige.v2.identity.application.StudentVerificationApplicationService.VerificationSnapshot;
+import com.feige.v2.identity.domain.SchoolAccessPolicy;
+import com.feige.v2.identity.domain.StudentNumber;
+import com.feige.v2.identity.domain.StudentVerification;
+import com.feige.v2.identity.domain.VerificationSource;
+import com.feige.v2.identity.domain.VerificationStatusTransitions;
+import com.feige.v2.identity.domain.VerificationType;
+import com.feige.v2.identity.domain.event.AccessPolicyChanged;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+
+/** 学生认证生命周期：状态迁移矩阵、审核审计、到期与撤销、策略开关与事件广播。 */
+@DisplayName("Task4 学生认证生命周期")
+class StudentVerificationLifecycleTest {
+
+    private static final String STUDENT_NUMBER = "202610101234";
+
+    private IdentityHarness harness;
+    private IdentityHarness.ManagedAdmin dean;
+    private LoginResult student;
+    private RequestContext studentCtx;
+
+    @BeforeEach
+    void seed() {
+        harness = IdentityHarness.create();
+        harness.seedSchool(SCHOOL_A);
+        harness.seedSchool(SCHOOL_B);
+        dean = harness.managedAdmin("dean", SCHOOL_A, ActorRole.SCHOOL_ADMIN);
+        harness.register("stu", SCHOOL_A);
+        student = harness.login("stu");
+        studentCtx = harness.context(student).context();
+    }
+
+    @Test
+    @DisplayName("学校开关未打开时不允许提交认证")
+    void applyRejectedWhenSwitchIsOff() {
+        assertRejected(ErrorCode.STUDENT_VERIFICATION_DISABLED, () -> apply(STUDENT_NUMBER));
+        assertThat(harness.verificationStore.size()).isZero();
+    }
+
+    @Test
+    @DisplayName("提交 -> 通过 -> 撤销：每一步都发两个事件并留下审核事实")
+    void fullLifecyclePublishesEventsAndAudit() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_SAME_SCHOOL);
+        ApplicationReceipt receipt = apply(STUDENT_NUMBER);
+        assertThat(receipt.replayed()).isFalse();
+        assertThat(receipt.status()).isEqualTo(VerificationStatus.PENDING);
+        assertThat(receipt.uploadUrl()).isNotBlank();
+        assertThat(harness.evidence.sealedRefs()).hasSize(1);
+
+        StudentVerification approved = review(receipt.verificationId(), ReviewDecision.APPROVE, 1L);
+        assertThat(approved.status()).isEqualTo(VerificationStatus.VERIFIED);
+        assertThat(approved.reviewerId()).isEqualTo(dean.tenant().actorId());
+        assertThat(approved.expiresAt()).isEqualTo(harness.clock.now().plus(Duration.ofDays(365)));
+        assertThat(snapshot().status()).isEqualTo(VerificationStatus.VERIFIED);
+        assertThat(snapshot().verificationSchoolId()).isEqualTo(SCHOOL_A);
+
+        StudentVerification revoked = harness.services.verifications().revoke(dean.tenant(), dean.context(),
+                new RevokeCommand(receipt.verificationId(), "学号重复发放，撤销结论", approved.version(),
+                        IdentityHarness.VALID_OTP));
+        assertThat(revoked.status()).isEqualTo(VerificationStatus.REVOKED);
+        assertThat(revoked.revokeReason()).isEqualTo("学号重复发放，撤销结论");
+        assertThat(revoked.verifiedAt()).isEqualTo(approved.verifiedAt());
+        assertThat(harness.evidence.purgeSchedule()).hasSize(1);
+        assertThat(harness.events.countOf(EventKind.STUDENT_VERIFICATION_CHANGED)).isEqualTo(3);
+        // 多出的那条来自 @BeforeEach 里启用策略本身。
+        assertThat(harness.events.countOf(EventKind.ACCESS_POLICY_CHANGED)).isEqualTo(4);
+        assertThat(harness.audit.withAction("verification.revoke")).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("审核超时后不得被补审为 VERIFIED")
+    void lapsedApplicationCannotBeApproved() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        ApplicationReceipt receipt = apply(STUDENT_NUMBER);
+        harness.advance(Duration.ofDays(14).plusSeconds(1));
+
+        assertRejected(ErrorCode.CONFLICT, () -> review(receipt.verificationId(), ReviewDecision.APPROVE, 1L));
+        assertThat(snapshot().status()).isEqualTo(VerificationStatus.EXPIRED);
+    }
+
+    @Test
+    @DisplayName("已认证记录一过有效期立刻按 EXPIRED 判定，批量任务只负责把事实落库")
+    void expiryIsEffectiveBeforeTheSweepRuns() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        ApplicationReceipt receipt = apply(STUDENT_NUMBER);
+        StudentVerification approved = review(receipt.verificationId(), ReviewDecision.APPROVE, 1L);
+        harness.advance(Duration.ofDays(365).plusSeconds(1));
+
+        VerificationSnapshot stale = snapshot();
+        assertThat(stale.status()).isEqualTo(VerificationStatus.EXPIRED);
+        assertThat(stale.verificationSchoolId()).isNull();
+        assertThat(harness.verificationStore.findById(receipt.verificationId()).orElseThrow().status())
+                .isEqualTo(VerificationStatus.VERIFIED);
+
+        CursorPage<StudentVerification> swept = harness.services.verifications()
+                .expireDueVerifications(harness.trace("sweep"), 50);
+        assertThat(swept.items()).singleElement()
+                .satisfies(v -> assertThat(v.status()).isEqualTo(VerificationStatus.EXPIRED));
+        assertThat(swept.hasMore()).isFalse();
+        assertThat(approved.version()).isEqualTo(2L);
+        assertThat(harness.verificationStore.findById(receipt.verificationId()).orElseThrow().version())
+                .isEqualTo(3L);
+    }
+
+    @Test
+    @DisplayName("已有 PENDING 或有效 VERIFIED 时重复提交被拒")
+    void duplicateActiveApplicationIsRejected() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        apply(STUDENT_NUMBER);
+        assertRejected(ErrorCode.STUDENT_VERIFICATION_DUPLICATE, () -> apply("202610109999"));
+
+        review(snapshotId(), ReviewDecision.APPROVE, 1L);
+        assertRejected(ErrorCode.STUDENT_VERIFICATION_DUPLICATE, () -> apply("202610107777"));
+    }
+
+    @Test
+    @DisplayName("同一学校内同一学号被他人占用时拒绝提交，且不回吐占用方标识")
+    void sameStudentNumberAcrossAccountsConflicts() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        apply(STUDENT_NUMBER);
+        harness.register("other", SCHOOL_A);
+        LoginResult other = harness.login("other");
+        RequestContext otherCtx = harness.context(other).context();
+
+        V2Exception conflict = caught(() -> harness.services.verifications().apply(
+                harness.authenticate(other).tenant(), otherCtx,
+                new ApplyCommand(StudentNumber.of(STUDENT_NUMBER), VerificationType.STUDENT_CARD,
+                        VerificationSource.MANUAL_REVIEW)));
+        assertThat(conflict.errorCode()).isEqualTo(ErrorCode.STUDENT_NUMBER_CONFLICT);
+        // 冲突响应只能说明"被占用"，既不能回吐学号也不能回吐占用方的账号标识。
+        assertThat(conflict.detail()).doesNotContain(other.accountId().value()).doesNotContain(STUDENT_NUMBER);
+        assertThat(harness.events.dump()).doesNotContain(STUDENT_NUMBER);
+    }
+
+    @Test
+    @DisplayName("被驳回后可以重新提交，生成的是新记录而不是改写历史")
+    void rejectedApplicantCanReapplyAsNewRecord() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        ApplicationReceipt first = apply(STUDENT_NUMBER);
+        StudentVerification rejected = review(first.verificationId(), ReviewDecision.REJECT, 1L);
+        assertThat(rejected.status()).isEqualTo(VerificationStatus.REJECTED);
+
+        ApplicationReceipt second = apply("202610105555");
+        assertThat(second.verificationId()).isNotEqualTo(first.verificationId());
+        assertThat(second.status()).isEqualTo(VerificationStatus.PENDING);
+        assertRejected(ErrorCode.CONFLICT, () -> review(first.verificationId(), ReviewDecision.APPROVE, 2L));
+    }
+
+    @Test
+    @DisplayName("EXPIRED / REVOKED 都是终态，任何审核入口都被拒")
+    void terminalStatesRejectEveryReview() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        ApplicationReceipt receipt = apply(STUDENT_NUMBER);
+        StudentVerification approved = review(receipt.verificationId(), ReviewDecision.APPROVE, 1L);
+        harness.services.verifications().revoke(dean.tenant(), dean.context(),
+                new RevokeCommand(receipt.verificationId(), "查实造假", approved.version(),
+                        IdentityHarness.VALID_OTP));
+
+        assertRejected(ErrorCode.CONFLICT, () -> review(receipt.verificationId(), ReviewDecision.APPROVE, 3L));
+        assertRejected(ErrorCode.CONFLICT, () -> review(receipt.verificationId(), ReviewDecision.REJECT, 3L));
+        assertThat(VerificationStatusTransitions.terminal(VerificationStatus.REVOKED)).isTrue();
+        assertThat(VerificationStatusTransitions.terminal(VerificationStatus.EXPIRED)).isTrue();
+    }
+
+    @Test
+    @DisplayName("状态迁移矩阵逐格可枚举：合法与非法都有明确答案")
+    void transitionMatrixIsClosed() {
+        assertThat(VerificationStatusTransitions.allowedTargets(VerificationStatus.PENDING))
+                .containsExactlyInAnyOrder(VerificationStatus.VERIFIED, VerificationStatus.REJECTED,
+                        VerificationStatus.EXPIRED, VerificationStatus.REVOKED);
+        assertThat(VerificationStatusTransitions.allowedTargets(VerificationStatus.VERIFIED))
+                .containsExactlyInAnyOrder(VerificationStatus.EXPIRED, VerificationStatus.REVOKED);
+        assertThat(VerificationStatusTransitions.allowedTargets(VerificationStatus.REJECTED)).isEmpty();
+        assertThat(VerificationStatusTransitions.allowedTargets(VerificationStatus.EXPIRED)).isEmpty();
+        assertThat(VerificationStatusTransitions.allowedTargets(VerificationStatus.REVOKED)).isEmpty();
+        assertThat(VerificationStatusTransitions.allowedTargets(VerificationStatus.UNVERIFIED))
+                .containsExactly(VerificationStatus.PENDING);
+        assertThat(VerificationStatusTransitions.allows(VerificationStatus.REJECTED, VerificationStatus.VERIFIED))
+                .isFalse();
+        assertThat(VerificationStatusTransitions.allows(VerificationStatus.UNVERIFIED, VerificationStatus.VERIFIED))
+                .isFalse();
+    }
+
+    @Test
+    @DisplayName("审核门禁：非管理员、跨校、无 MFA、错码各挡各的")
+    void reviewGatesAreIndividual() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        ApplicationReceipt receipt = apply(STUDENT_NUMBER);
+
+        com.feige.v2.contracts.tenant.ActiveTenant studentActor = harness.authenticate(student).tenant();
+        assertRejected(ErrorCode.ACCESS_DENIED, () -> harness.services.verifications().review(studentActor,
+                studentCtx, new ReviewCommand(receipt.verificationId(), ReviewDecision.APPROVE, "我自己过", 1L,
+                        IdentityHarness.VALID_OTP)));
+
+        IdentityHarness.ManagedAdmin otherSchoolDean = harness.managedAdmin("dean-b", SCHOOL_B,
+                ActorRole.SCHOOL_ADMIN);
+        assertRejected(ErrorCode.TENANT_MISMATCH, () -> harness.services.verifications().review(
+                otherSchoolDean.tenant(), otherSchoolDean.context(),
+                new ReviewCommand(receipt.verificationId(), ReviewDecision.APPROVE, "隔壁校来审", 1L,
+                        IdentityHarness.VALID_OTP)));
+
+        // 未绑定 MFA 的管理员：注册后只提角色，不绑票。
+        harness.register("dean-nomfa", SCHOOL_A);
+        LoginResult nomfa = harness.login("dean-nomfa");
+        harness.promoteRole(nomfa.accountId(), SCHOOL_A, ActorRole.SCHOOL_ADMIN);
+        IdentityHarness.SessionContext nomfaCtx = harness.context(nomfa);
+        assertRejected(ErrorCode.AUTH_MFA_REQUIRED, () -> harness.services.verifications().review(
+                nomfaCtx.tenant(), nomfaCtx.context(),
+                new ReviewCommand(receipt.verificationId(), ReviewDecision.APPROVE, "没绑 MFA", 1L, null)));
+
+        assertRejected(ErrorCode.AUTH_MFA_INVALID, () -> harness.services.verifications().review(
+                dean.tenant(), dean.context(),
+                new ReviewCommand(receipt.verificationId(), ReviewDecision.APPROVE, "码错了", 1L,
+                        IdentityHarness.WRONG_OTP)));
+        assertThat(harness.verificationStore.findById(receipt.verificationId()).orElseThrow().status())
+                .isEqualTo(VerificationStatus.PENDING);
+    }
+
+    @Test
+    @DisplayName("审核必须带前置版本，避免两名管理员互相覆盖")
+    void reviewRequiresExpectedVersion() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        ApplicationReceipt receipt = apply(STUDENT_NUMBER);
+        assertRejected(ErrorCode.OPTIMISTIC_LOCK_CONFLICT,
+                () -> review(receipt.verificationId(), ReviewDecision.APPROVE, 7L));
+    }
+
+    @Test
+    @DisplayName("策略开关关掉后 VERIFIED_ONLY 不再生效，但存储模式不被覆写")
+    void switchOffDemotesEffectiveModeOnly() {
+        SchoolAccessPolicy verbatim = enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        assertThat(verbatim.effectiveMode()).isEqualTo(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        assertThat(snapshot().effectiveMode()).isEqualTo(SchoolAccessPolicyMode.VERIFIED_ONLY);
+
+        SchoolAccessPolicy switchedOff = harness.services.verifications().changePolicy(dean.tenant(), dean.context(),
+                new ChangePolicyCommand(SCHOOL_A, SchoolAccessPolicyMode.VERIFIED_ONLY, false, "认证通道维护",
+                        IdentityHarness.VALID_OTP));
+
+        assertThat(switchedOff.mode()).isEqualTo(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        assertThat(switchedOff.effectiveMode()).isEqualTo(SchoolAccessPolicyMode.OFF);
+        assertThat(switchedOff.policyVersion()).isEqualTo(verbatim.policyVersion() + 1);
+        assertThat(snapshot().effectiveMode()).isEqualTo(SchoolAccessPolicyMode.OFF);
+        DomainEventEnvelope<AccessPolicyChanged> event = harness.events.lastOf(EventKind.ACCESS_POLICY_CHANGED);
+        assertThat(event.payload().effectiveMode()).isEqualTo(SchoolAccessPolicyMode.OFF);
+        assertThat(event.payload().policyVersion()).isEqualTo(switchedOff.policyVersion());
+        assertThat(event.tenantId()).isEqualTo(SCHOOL_A);
+        // 开关关掉时连提交入口都关闭，避免堆出一批无人处理的 PENDING。
+        assertRejected(ErrorCode.STUDENT_VERIFICATION_DISABLED, () -> apply("202610108888"));
+    }
+
+    @Test
+    @DisplayName("策略变更必须递增版本并发事件；缺原因或缺同租户一律拒绝")
+    void policyChangeBumpsVersionAndPublishes() {
+        SchoolAccessPolicy initial = harness.services.verifications().requirePolicy(SCHOOL_A);
+        assertThat(initial.policyVersion()).isEqualTo(1L);
+        assertThat(initial.effectiveMode()).isEqualTo(SchoolAccessPolicyMode.OFF);
+
+        SchoolAccessPolicy changed = enablePolicy(SchoolAccessPolicyMode.VERIFIED_SAME_SCHOOL);
+        assertThat(changed.policyVersion()).isEqualTo(2L);
+        assertThat(harness.events.<AccessPolicyChanged>lastOf(EventKind.ACCESS_POLICY_CHANGED).payload().storedMode())
+                .isEqualTo(SchoolAccessPolicyMode.VERIFIED_SAME_SCHOOL);
+        assertRejected(ErrorCode.VALIDATION_FAILED, () -> harness.services.verifications().changePolicy(
+                dean.tenant(), dean.context(),
+                new ChangePolicyCommand(SCHOOL_A, SchoolAccessPolicyMode.VERIFIED_ONLY, true, "  ",
+                        IdentityHarness.VALID_OTP)));
+        // 非管理员连门禁第一层都过不去（requireSecondFactor 内含管理员判定）。
+        assertRejected(ErrorCode.ACCESS_DENIED, () -> harness.services.verifications().changePolicy(
+                harness.authenticate(student).tenant(), studentCtx,
+                new ChangePolicyCommand(SCHOOL_A, SchoolAccessPolicyMode.VERIFIED_ONLY, true, "学生改策略", null)));
+        assertRejected(ErrorCode.TENANT_MISMATCH, () -> harness.services.verifications().changePolicy(
+                dean.tenant(), dean.context(),
+                new ChangePolicyCommand(SCHOOL_B, SchoolAccessPolicyMode.VERIFIED_ONLY, true, "越校改策略",
+                        IdentityHarness.VALID_OTP)));
+    }
+
+    @Test
+    @DisplayName("学号明文只在 HMAC 端口出现一次，不进事件、审计与认证记录")
+    void studentNumberPlaintextNeverLeaks() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        ApplicationReceipt receipt = apply(STUDENT_NUMBER);
+        StudentVerification stored = harness.verificationStore.findById(receipt.verificationId()).orElseThrow();
+
+        assertThat(harness.hmacIndexer.seenPlaintexts()).contains(STUDENT_NUMBER);
+        assertThat(stored.studentNumber().maskedValue()).isEqualTo("********1234");
+        assertThat(stored.studentNumber().digest()).doesNotContain(STUDENT_NUMBER);
+        assertThat(stored.studentNumber().hmacIndex()).doesNotContain(STUDENT_NUMBER);
+        assertThat(stored.toString()).doesNotContain(STUDENT_NUMBER);
+        assertThat(harness.audit.dump()).doesNotContain(STUDENT_NUMBER);
+        assertThat(harness.events.dump()).doesNotContain(STUDENT_NUMBER);
+        assertThat(String.valueOf(receipt)).doesNotContain(STUDENT_NUMBER);
+    }
+
+    @Test
+    @DisplayName("重复幂等键返回首次结果；同键换学号一律拒绝")
+    void idempotentApplyReplaysFirstResult() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        IdempotencyKey key = IdempotencyKey.of("apply-key-0001");
+        RequestContext ctx = studentCtx.withIdempotencyKey(key);
+
+        ApplicationReceipt first = harness.services.verifications().apply(harness.authenticate(student).tenant(), ctx,
+                command(STUDENT_NUMBER));
+        ApplicationReceipt replay = harness.services.verifications().apply(harness.authenticate(student).tenant(), ctx,
+                command(STUDENT_NUMBER));
+
+        assertThat(replay.replayed()).isTrue();
+        assertThat(replay.verificationId()).isEqualTo(first.verificationId());
+        assertThat(harness.verificationStore.size()).isEqualTo(1);
+        assertThat(harness.events.countOf(EventKind.STUDENT_VERIFICATION_CHANGED)).isEqualTo(1);
+        assertThat(harness.evidence.sealedRefs()).hasSize(1);
+
+        assertRejected(ErrorCode.IDEMPOTENT_KEY_REUSED,
+                () -> harness.services.verifications().apply(harness.authenticate(student).tenant(), ctx,
+                        command("202610102222")));
+    }
+
+    @Test
+    @DisplayName("审核队列按游标翻页")
+    void reviewQueuePaginatesByCursor() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        apply(STUDENT_NUMBER);
+        harness.register("stu-2", SCHOOL_A);
+        harness.register("stu-3", SCHOOL_A);
+        for (String id : new String[] {"stu-2", "stu-3"}) {
+            var ctx = harness.context(harness.login(id));
+            harness.services.verifications().apply(ctx.tenant(), ctx.context(),
+                    new ApplyCommand(StudentNumber.of(id + "1"), VerificationType.STUDENT_CARD,
+                            VerificationSource.MANUAL_REVIEW));
+        }
+
+        CursorPage<StudentVerification> firstPage = harness.services.verifications().reviewQueue(dean.tenant(),
+                dean.context(), new ReviewQueueQuery(VerificationStatus.PENDING, null, null, 2));
+        assertThat(firstPage.items()).hasSize(2);
+        assertThat(firstPage.hasMore()).isTrue();
+        CursorPage<StudentVerification> secondPage = harness.services.verifications().reviewQueue(dean.tenant(),
+                dean.context(), new ReviewQueueQuery(VerificationStatus.PENDING, null,
+                        PublicId.parse(firstPage.nextCursor()), 2));
+        assertThat(secondPage.items()).hasSize(1);
+        assertThat(secondPage.hasMore()).isFalse();
+    }
+
+    @Test
+    @DisplayName("证明材料：本人可读、无关管理员不可读、被拒读者留审计")
+    void evidenceAclAllowsSubjectAndSameSchoolReviewerOnly() {
+        enablePolicy(SchoolAccessPolicyMode.VERIFIED_ONLY);
+        ApplicationReceipt receipt = apply(STUDENT_NUMBER);
+
+        assertThat(harness.services.verifications().openEvidence(harness.authenticate(student).tenant(), studentCtx,
+                new EvidenceQueryCommand(receipt.verificationId(), "确认上传是否清晰"))).isPresent();
+        assertThat(harness.services.verifications().openEvidence(dean.tenant(), dean.context(),
+                new EvidenceQueryCommand(receipt.verificationId(), "人工审核"))).isPresent();
+
+        IdentityHarness.ManagedAdmin finance = harness.managedAdmin("finance-b", SCHOOL_B,
+                ActorRole.FINANCE_OPERATOR);
+        assertThat(harness.services.verifications().openEvidence(finance.tenant(), finance.context(),
+                new EvidenceQueryCommand(receipt.verificationId(), "看看是什么材料"))).isEmpty();
+        assertThat(harness.audit.withAction("verification.evidence.read"))
+                .anySatisfy(fact -> assertThat(fact.outcome())
+                        .isEqualTo(com.feige.v2.identity.port.AuditTrailPort.Outcome.DENIED));
+    }
+
+    private SchoolAccessPolicy enablePolicy(SchoolAccessPolicyMode mode) {
+        return harness.services.verifications().changePolicy(dean.tenant(), dean.context(),
+                new ChangePolicyCommand(SCHOOL_A, mode, true, "开学季启用认证", IdentityHarness.VALID_OTP));
+    }
+
+    private ApplicationReceipt apply(String studentNumber) {
+        return harness.services.verifications().apply(harness.authenticate(student).tenant(), studentCtx,
+                command(studentNumber));
+    }
+
+    private ApplyCommand command(String studentNumber) {
+        return new ApplyCommand(StudentNumber.of(studentNumber), VerificationType.STUDENT_CARD,
+                VerificationSource.MANUAL_REVIEW);
+    }
+
+    private StudentVerification review(PublicId verificationId, ReviewDecision decision, long expectedVersion) {
+        return harness.services.verifications().review(dean.tenant(), dean.context(),
+                new ReviewCommand(verificationId, decision, "测试台审核结论 " + decision, expectedVersion,
+                        IdentityHarness.VALID_OTP));
+    }
+
+    private VerificationSnapshot snapshot() {
+        return harness.services.verifications().snapshotFor(student.accountId(), SCHOOL_A);
+    }
+
+    private PublicId snapshotId() {
+        return snapshot().verificationId();
+    }
+
+    private static V2Exception caught(Runnable call) {
+        try {
+            call.run();
+        } catch (V2Exception error) {
+            return error;
+        }
+        throw new AssertionError("期望被拒绝，但调用成功了");
+    }
+}

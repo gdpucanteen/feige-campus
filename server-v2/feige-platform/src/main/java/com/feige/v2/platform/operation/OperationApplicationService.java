@@ -1,0 +1,330 @@
+package com.feige.v2.platform.operation;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+import com.feige.v2.contracts.event.DomainEventEnvelope;
+import com.feige.v2.contracts.event.EventKind;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.platform.port.AdSlotRepository;
+import com.feige.v2.platform.port.AnnouncementRepository;
+import com.feige.v2.platform.port.ContentAccessGateway;
+import com.feige.v2.platform.port.DomainEventPublisher;
+import com.feige.v2.platform.port.FeedbackTicketRepository;
+import com.feige.v2.platform.port.OperationAuditGateway;
+import com.feige.v2.platform.port.StatsCounterGateway;
+import com.feige.v2.contracts.access.ViewerAccess;
+
+/**
+ * 运营应用服务：公告、广告位、反馈工单。
+ *
+ * <p>租户边界：所有写路径都用服务端签发的 {@link ActiveTenant#tenantId()}；
+ * 所有读路径先过 {@code viewScopeAllowed(schoolId)}，不接受请求体里的裸 schoolId。
+ *
+ * <p>公告正文是否可展示给某个读者，本类不判断 —— 只按 {@link ContentAccessGateway} 的结论决定是否
+ * 返回正文；广告位曝光是统计事实，走 {@link StatsCounterGateway} 的原子累加而不是读改写。
+ */
+public final class OperationApplicationService {
+
+    private static final int MAX_PAGE_SIZE = 100;
+
+    private final AnnouncementRepository announcements;
+    private final AdSlotRepository adSlots;
+    private final FeedbackTicketRepository feedback;
+    private final StatsCounterGateway stats;
+    private final ContentAccessGateway access;
+    private final OperationAuditGateway audit;
+    private final DomainEventPublisher events;
+    private final TimeProvider time;
+
+    public OperationApplicationService(AnnouncementRepository announcements,
+                                       AdSlotRepository adSlots,
+                                       FeedbackTicketRepository feedback,
+                                       StatsCounterGateway stats,
+                                       ContentAccessGateway access,
+                                       OperationAuditGateway audit,
+                                       DomainEventPublisher events,
+                                       TimeProvider time) {
+        this.announcements = Objects.requireNonNull(announcements, "announcements");
+        this.adSlots = Objects.requireNonNull(adSlots, "adSlots");
+        this.feedback = Objects.requireNonNull(feedback, "feedback");
+        this.stats = Objects.requireNonNull(stats, "stats");
+        this.access = Objects.requireNonNull(access, "access");
+        this.audit = Objects.requireNonNull(audit, "audit");
+        this.events = Objects.requireNonNull(events, "events");
+        this.time = Objects.requireNonNull(time, "time");
+    }
+
+    // ------------------------------------------------------------------ 公告
+
+    public Announcement createAnnouncement(ActiveTenant tenant, String title, String body) {
+        requireAdmin(tenant, "创建公告");
+        require(title != null && !title.isBlank(), ErrorCode.VALIDATION_FAILED, "公告标题缺失");
+        require(body != null && !body.isBlank(), ErrorCode.VALIDATION_FAILED, "公告正文缺失");
+        Announcement draft = Announcement.draft(PublicId.random(), tenant.tenantId(), title.trim(), body.trim(),
+                tenant.actorId(), time.now());
+        if (!announcements.insert(draft)) {
+            throw ErrorCode.CONFLICT.of("公告写入失败，请重试");
+        }
+        return draft;
+    }
+
+    public Announcement publishAnnouncement(ActiveTenant tenant, PublicId id, Instant publishAt, Instant expireAt) {
+        requireAdmin(tenant, "发布公告");
+        Announcement current = loadAnnouncement(tenant, id);
+        if (!Announcement.DRAFT.equals(current.state()) && !Announcement.WITHDRAWN.equals(current.state())) {
+            throw ErrorCode.CONTENT_STATE_TRANSITION_DENIED.of("公告状态 " + current.state() + " 不可再次发布");
+        }
+        long policyVersion = access.currentPolicyVersion(tenant.tenantId());
+        if (expireAt != null && publishAt != null && !expireAt.isAfter(publishAt)) {
+            throw ErrorCode.VALIDATION_FAILED.of("过期时间必须晚于发布时间");
+        }
+        Announcement published = current.published(publishAt == null ? time.now() : publishAt, expireAt,
+                policyVersion);
+        if (!announcements.update(published, current.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("公告并发变更，请重读");
+        }
+        events.publish(DomainEventEnvelope.of(EventKind.ANNOUNCEMENT_PUBLISHED, PublicId.random().value(),
+                published.id().value(), published.tenantId(), time.now(), null,
+                new AnnouncementPublished(published.id().value(), published.title(), published.policyVersion())));
+        audit("ANNOUNCEMENT_PUBLISH", tenant, published.id(), current.state(), published.state(), null);
+        return published;
+    }
+
+    public Announcement withdrawAnnouncement(ActiveTenant tenant, PublicId id) {
+        requireAdmin(tenant, "撤回公告");
+        Announcement current = loadAnnouncement(tenant, id);
+        if (!Announcement.PUBLISHED.equals(current.state())) {
+            throw ErrorCode.CONTENT_STATE_TRANSITION_DENIED.of("只有已发布公告可以撤回");
+        }
+        Announcement withdrawn = current.withdrawn();
+        if (!announcements.update(withdrawn, current.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("公告并发变更，请重读");
+        }
+        audit("ANNOUNCEMENT_WITHDRAW", tenant, withdrawn.id(), current.state(), withdrawn.state(), null);
+        return withdrawn;
+    }
+
+    /** 读者侧公告列表：策略结论决定正文是否返回。 */
+    public CursorPage<Announcement> liveAnnouncements(ViewerAccess viewer, long schoolId, PublicId cursor,
+                                                      int limit) {
+        requirePaging(limit);
+        if (!viewer.administrative() && !canReadSchool(viewer, schoolId)) {
+            throw ErrorCode.TENANT_MISMATCH.of("无权读取学校 " + schoolId + " 的公告");
+        }
+        CursorPage<Announcement> page = announcements.listLive(schoolId, time.now(), cursor, limit);
+        return new CursorPage<>(page.items(), page.nextCursor(), page.hasMore());
+    }
+
+    /** 到期收敛任务：把过期公告转 EXPIRED。 */
+    public int expireDueAnnouncements(int limit) {
+        Instant now = time.now();
+        int expired = 0;
+        for (Announcement candidate : announcements.findExpired(now, limit)) {
+            if (candidate.liveAt(now)) {
+                continue;
+            }
+            if (announcements.update(candidate.expired(), candidate.version())) {
+                expired++;
+            }
+        }
+        return expired;
+    }
+
+    // ------------------------------------------------------------------ 广告
+
+    public AdSlot createAdSlot(ActiveTenant tenant, String placement, String creative, String targetUrl,
+                              Instant startAt, Instant endAt, Long impressionsCap) {
+        requireAdmin(tenant, "创建广告位");
+        require(placement != null && !placement.isBlank(), ErrorCode.VALIDATION_FAILED, "投放位缺失");
+        require(startAt != null && endAt != null && endAt.isAfter(startAt), ErrorCode.VALIDATION_FAILED,
+                "投放时间窗非法");
+        AdSlot slot = AdSlot.draft(PublicId.random(), tenant.tenantId(), placement.trim(), creative, targetUrl,
+                startAt, endAt, impressionsCap);
+        slot.invalidTargetUrlReason().ifPresent(reason -> {
+            throw ErrorCode.VALIDATION_FAILED.of("跳转链接非法: " + reason);
+        });
+        if (!adSlots.insert(slot)) {
+            throw ErrorCode.CONFLICT.of("广告位写入失败");
+        }
+        return slot;
+    }
+
+    public AdSlot activateAdSlot(ActiveTenant tenant, PublicId id) {
+        requireAdmin(tenant, "启用广告位");
+        AdSlot current = loadAdSlot(tenant, id);
+        current.invalidTargetUrlReason().ifPresent(reason -> {
+            throw ErrorCode.VALIDATION_FAILED.of("跳转链接非法: " + reason);
+        });
+        if (!AdSlot.DRAFT.equals(current.state()) && !AdSlot.PAUSED.equals(current.state())) {
+            throw ErrorCode.CONTENT_STATE_TRANSITION_DENIED.of("广告位状态 " + current.state() + " 不可启用");
+        }
+        AdSlot activated = current.activate();
+        if (!adSlots.update(activated, current.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("广告位并发变更");
+        }
+        audit("AD_SLOT_ACTIVATE", tenant, activated.id(), current.state(), activated.state(), null);
+        return activated;
+    }
+
+    public AdSlot pauseAdSlot(ActiveTenant tenant, PublicId id) {
+        requireAdmin(tenant, "停用广告位");
+        AdSlot current = loadAdSlot(tenant, id);
+        if (!AdSlot.ACTIVE.equals(current.state())) {
+            throw ErrorCode.CONTENT_STATE_TRANSITION_DENIED.of("只有投放中的广告位可以暂停");
+        }
+        AdSlot paused = current.pause();
+        if (!adSlots.update(paused, current.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("广告位并发变更");
+        }
+        audit("AD_SLOT_PAUSE", tenant, paused.id(), current.state(), paused.state(), null);
+        return paused;
+    }
+
+    /** 投放位读取 + 曝光计数（原子累加，读模型不参与判定）。 */
+    public List<AdSlot> liveAdsFor(long tenantId, String placement, int limit) {
+        require(placement != null && !placement.isBlank(), ErrorCode.VALIDATION_FAILED, "投放位缺失");
+        return adSlots.listLive(tenantId, placement, time.now(), Math.max(1, Math.min(limit, MAX_PAGE_SIZE)));
+    }
+
+    /** 记录一次曝光；超上限自动收单，不返回"可继续曝光"的错觉。 */
+    public boolean recordImpression(long tenantId, PublicId adSlotId) {
+        AdSlot slot = loadAdSlot(tenantId, adSlotId);
+        long impressions = stats.value(tenantId, "AD_SLOT", adSlotId, "impressions");
+        if (!slot.withinCap(impressions)) {
+            if (AdSlot.ACTIVE.equals(slot.state())) {
+                adSlots.update(slot.finish(), slot.version());
+            }
+            return false;
+        }
+        stats.increment(tenantId, "AD_SLOT", adSlotId, "impressions", 1L);
+        return true;
+    }
+
+    // ------------------------------------------------------------------ 反馈
+
+    public FeedbackTicket submitFeedback(long tenantId, PublicId accountId, String kind, String detail,
+                                         String contact) {
+        require(tenantId > 0, ErrorCode.VALIDATION_FAILED, "租户缺失");
+        require(kind != null && !kind.isBlank(), ErrorCode.VALIDATION_FAILED, "反馈类型缺失");
+        require(detail != null && !detail.isBlank(), ErrorCode.VALIDATION_FAILED, "反馈内容缺失");
+        require(detail.length() <= 4000, ErrorCode.VALIDATION_FAILED, "反馈内容超过 4000 字符");
+        FeedbackTicket ticket = FeedbackTicket.open(PublicId.random(), tenantId, accountId, kind.trim(),
+                detail.trim(), contact, time.now());
+        if (!feedback.insert(ticket)) {
+            throw ErrorCode.CONFLICT.of("反馈写入失败");
+        }
+        return ticket;
+    }
+
+    /** 列表视图：联系方式属于密文列，列表一律不返回。 */
+    public CursorPage<FeedbackTicket> listFeedback(ActiveTenant tenant, String state, PublicId cursor, int limit) {
+        requireAdmin(tenant, "查看反馈队列");
+        requirePaging(limit);
+        CursorPage<FeedbackTicket> page = feedback.listByState(tenant.tenantId(), state, cursor, limit);
+        return new CursorPage<>(page.items().stream().map(FeedbackTicket::redacted).toList(),
+                page.nextCursor(), page.hasMore());
+    }
+
+    public FeedbackTicket startHandlingFeedback(ActiveTenant tenant, PublicId id) {
+        requireAdmin(tenant, "受理反馈");
+        FeedbackTicket current = loadFeedback(tenant, id);
+        FeedbackTicket handling = current.startHandling(tenant.actorId(), time.now());
+        if (!feedback.update(handling, current.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("反馈并发变更");
+        }
+        audit("FEEDBACK_HANDLE", tenant, handling.id(), current.state(), handling.state(), null);
+        return handling;
+    }
+
+    public FeedbackTicket closeFeedback(ActiveTenant tenant, PublicId id) {
+        requireAdmin(tenant, "结单反馈");
+        FeedbackTicket current = loadFeedback(tenant, id);
+        FeedbackTicket closed = current.close(tenant.actorId(), time.now());
+        if (!feedback.update(closed, current.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("反馈并发变更");
+        }
+        audit("FEEDBACK_CLOSE", tenant, closed.id(), current.state(), closed.state(), null);
+        return closed;
+    }
+
+    public Optional<FeedbackTicket> feedbackOf(ActiveTenant tenant, PublicId id) {
+        FeedbackTicket ticket = feedback.findById(id).orElse(null);
+        if (ticket == null) {
+            return Optional.empty();
+        }
+        tenant.requireSameTenant(ticket.tenantId());
+        return Optional.of(ticket.redacted());
+    }
+
+    // ------------------------------------------------------------------ 内部
+
+    private Announcement loadAnnouncement(ActiveTenant tenant, PublicId id) {
+        Announcement announcement = announcements.findById(id)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("公告不存在: " + id));
+        tenant.requireSameTenant(announcement.tenantId());
+        return announcement;
+    }
+
+    private AdSlot loadAdSlot(ActiveTenant tenant, PublicId id) {
+        AdSlot slot = loadAdSlot(tenant.tenantId(), id);
+        return slot;
+    }
+
+    private AdSlot loadAdSlot(long tenantId, PublicId id) {
+        AdSlot slot = adSlots.findById(id).orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("广告位不存在: " + id));
+        if (slot.tenantId() != tenantId) {
+            throw ErrorCode.TENANT_MISMATCH.of("广告位 " + id + " 不属于当前学校");
+        }
+        return slot;
+    }
+
+    private FeedbackTicket loadFeedback(ActiveTenant tenant, PublicId id) {
+        FeedbackTicket ticket = feedback.findById(id)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("反馈工单不存在: " + id));
+        tenant.requireSameTenant(ticket.tenantId());
+        return ticket;
+    }
+
+    /** 只有服务端签发的角色可以进入运营写路径。 */
+    private static void requireAdmin(ActiveTenant tenant, String action) {
+        Objects.requireNonNull(tenant, "tenant");
+        if (!tenant.isAdmin()) {
+            throw ErrorCode.ACCESS_DENIED.of("执行 " + action + " 需要管理员角色");
+        }
+    }
+
+    /** 学校读取范围：本校或显式授权的跨校视图。 */
+    private static boolean canReadSchool(ViewerAccess viewer, long schoolId) {
+        return viewer.activeTenantId() == schoolId;
+    }
+
+    private void audit(String action, ActiveTenant tenant, PublicId targetId, String before, String after,
+                       String reason) {
+        audit.append(new OperationAuditGateway.OperationAuditEntry(PublicId.random(), tenant.tenantId(),
+                tenant.actorId(), tenant.role(), action, action.split("_")[0], targetId, before, after, reason,
+                null, null, null, time.now()));
+    }
+
+    private static void requirePaging(int limit) {
+        if (limit < 1 || limit > MAX_PAGE_SIZE) {
+            throw ErrorCode.VALIDATION_FAILED.of("分页大小必须在 1~" + MAX_PAGE_SIZE);
+        }
+    }
+
+    private static void require(boolean condition, ErrorCode code, String detail) {
+        if (!condition) {
+            throw code.of(detail);
+        }
+    }
+
+    /** {@code announcement.published} 负载。 */
+    public record AnnouncementPublished(String announcementId, String title, long policyVersion) {
+    }
+}

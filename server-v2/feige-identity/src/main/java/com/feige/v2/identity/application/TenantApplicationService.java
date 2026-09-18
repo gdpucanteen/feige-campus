@@ -1,0 +1,336 @@
+package com.feige.v2.identity.application;
+
+import java.time.Instant;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.identity.domain.Account;
+import com.feige.v2.identity.domain.Credential;
+import com.feige.v2.identity.domain.DeviceSession;
+import com.feige.v2.identity.domain.DomainGuard;
+import com.feige.v2.identity.domain.HighRiskAction;
+import com.feige.v2.identity.domain.IssuedTokens;
+import com.feige.v2.identity.domain.MembershipStatus;
+import com.feige.v2.identity.domain.School;
+import com.feige.v2.identity.domain.TenantMembership;
+import com.feige.v2.identity.domain.TokenClaims;
+import com.feige.v2.identity.domain.AuthorizedViewScope;
+import com.feige.v2.identity.port.AccountRepository;
+import com.feige.v2.identity.port.AuditTrailPort;
+import com.feige.v2.identity.port.CredentialRepository;
+import com.feige.v2.identity.port.DeviceSessionRepository;
+import com.feige.v2.identity.port.SchoolRepository;
+import com.feige.v2.identity.port.TenantMembershipRepository;
+import com.feige.v2.identity.port.TokenVerifier;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.time.TimeProvider;
+
+/**
+ * 租户上下文组装：V2 里唯一能产出 {@link ActiveTenant} 的地方。
+ *
+ * <p>核心不变量（每一条都有对应用例把住）：
+ * <ul>
+ *   <li>安全租户只能来自服务端签发的 access 令牌声明；请求体里的 {@code schoolId} 不参与判定；</li>
+ *   <li>角色取当前关系表的事实而非令牌 claim，权限降级即时生效；</li>
+ *   <li>跨校读取必须落在显式 {@link AuthorizedViewScope} 内，平台管理员使用哨兵 {@link ActiveTenant#PLATFORM_SCOPE}；</li>
+ *   <li>切校必须先有 {@link TenantMembership} 授权，否则 {@code TENANT_SWITCH_NOT_ALLOWED}；
+ *       切入时递增 {@code tenantVersion}，该学校更早签发的令牌随之失效。</li>
+ * </ul>
+ */
+public class TenantApplicationService {
+
+    private final TokenVerifier tokenVerifier;
+    private final AccountRepository accounts;
+    private final CredentialRepository credentials;
+    private final DeviceSessionRepository sessions;
+    private final TenantMembershipRepository memberships;
+    private final SchoolRepository schools;
+    private final AuditTrailPort audit;
+    private final AdminMfaService adminMfa;
+    private final SessionTokenIssuer tokenIssuer;
+    private final DomainEventFactory ids;
+    private final TimeProvider time;
+
+    public TenantApplicationService(TokenVerifier tokenVerifier,
+                                    AccountRepository accounts,
+                                    CredentialRepository credentials,
+                                    DeviceSessionRepository sessions,
+                                    TenantMembershipRepository memberships,
+                                    SchoolRepository schools,
+                                    AuditTrailPort audit,
+                                    AdminMfaService adminMfa,
+                                    SessionTokenIssuer tokenIssuer,
+                                    DomainEventFactory ids,
+                                    TimeProvider time) {
+        this.tokenVerifier = Objects.requireNonNull(tokenVerifier, "tokenVerifier");
+        this.accounts = Objects.requireNonNull(accounts, "accounts");
+        this.credentials = Objects.requireNonNull(credentials, "credentials");
+        this.sessions = Objects.requireNonNull(sessions, "sessions");
+        this.memberships = Objects.requireNonNull(memberships, "memberships");
+        this.schools = Objects.requireNonNull(schools, "schools");
+        this.audit = Objects.requireNonNull(audit, "audit");
+        this.adminMfa = Objects.requireNonNull(adminMfa, "adminMfa");
+        this.tokenIssuer = Objects.requireNonNull(tokenIssuer, "tokenIssuer");
+        this.ids = Objects.requireNonNull(ids, "ids");
+        this.time = Objects.requireNonNull(time, "time");
+    }
+
+    /**
+     * 由 access 令牌组装安全租户。
+     *
+     * @param accessTokenValue 不含 "Bearer " 前缀的令牌；空值表示缺少上下文
+     */
+    public AuthenticatedRequest authenticate(String accessTokenValue) {
+        Instant now = time.now();
+        if (accessTokenValue == null || accessTokenValue.isBlank()) {
+            throw ErrorCode.TENANT_CONTEXT_MISSING.of("请求未携带服务端签发的访问令牌");
+        }
+        TokenClaims claims = tokenVerifier.verify(accessTokenValue)
+                .orElseThrow(() -> ErrorCode.AUTH_TOKEN_REVOKED.of("访问令牌无法验签，请按未登录处理"));
+        if (claims.expiredAt(now)) {
+            throw ErrorCode.AUTH_TOKEN_EXPIRED.of("访问令牌已过期，请刷新或重新登录");
+        }
+        if (tokenVerifier.isRevoked(claims.tokenId(), now)) {
+            throw ErrorCode.AUTH_TOKEN_REVOKED.of("访问令牌已被撤销（登出或封禁）");
+        }
+        Account account = accounts.findById(claims.accountId())
+                .orElseThrow(() -> ErrorCode.AUTH_TOKEN_REVOKED.of("令牌指向的账号已不存在"));
+        account.requireActive();
+        Credential credential = credentials.findByAccountId(account.accountId())
+                .orElseThrow(() -> ErrorCode.AUTH_TOKEN_REVOKED.of("账号缺少登录凭据"));
+        if (!credential.passwordVersionMatches(claims.passwordVersion())) {
+            // 密码已旋转：旧令牌必须失效，且不依赖撤销清单是否及时同步。
+            throw ErrorCode.AUTH_TOKEN_REVOKED.of("凭据版本已变更，请重新登录");
+        }
+        DeviceSession session = sessions.findBySessionId(claims.sessionId())
+                .orElseThrow(() -> ErrorCode.AUTH_TOKEN_REVOKED.of("设备会话已不存在"));
+        if (!session.belongsTo(account.accountId()) || !session.isActive(now)) {
+            throw ErrorCode.AUTH_TOKEN_REVOKED.of("设备会话已撤销或已过期");
+        }
+        TenantMembership membership = memberships.find(account.accountId(), claims.tenantId())
+                .orElseThrow(() -> ErrorCode.AUTH_TOKEN_REVOKED.of("令牌指向的学校关系已不存在"));
+        if (!membership.status().grantsAccess()) {
+            throw ErrorCode.TENANT_SWITCH_NOT_ALLOWED.of("账号与学校 " + claims.tenantId() + " 的关系已停用");
+        }
+        if (!membership.versionMatches(claims.tenantVersion())) {
+            throw ErrorCode.AUTH_TOKEN_REVOKED.of("租户版本已变更，请在该学校重新登录");
+        }
+        School school = requireSchool(claims.tenantId());
+        ActiveTenant tenant = assemble(account, membership, memberships.listByAccount(account.accountId()),
+                school.schoolId());
+        return new AuthenticatedRequest(tenant, claims);
+    }
+
+    /** 游客态租户：只有学校事实可以给匿名读者，永远不带 viewScope 与角色。 */
+    public ActiveTenant anonymousVisitor(long tenantId) {
+        School school = requireSchool(tenantId);
+        return new ActiveTenant(null, school.schoolId(), null, ActorRole.ANONYMOUS, 0L, Set.of());
+    }
+
+    public ActiveTenant requireAdmin(ActiveTenant actor) {
+        if (!actor.isAdmin()) {
+            throw ErrorCode.ACCESS_DENIED.of("该操作仅管理员可用");
+        }
+        return actor;
+    }
+
+    /**
+     * 跨校读取的唯一入口：请求 DTO 里的学校必须逐个落在显式授权范围内。
+     *
+     * @return 解析后的学校集合（含当前安全租户）
+     */
+    public Set<Long> requireViewScope(ActiveTenant actor, RequestContext ctx, CrossSchoolQuery query) {
+        Set<Long> resolved = AuthorizedViewScope.fromActiveTenant(actor).resolve(query.schoolIds());
+        audit.allow(actor, "tenant.viewScope", "cross_school_query", idList(resolved),
+                query.purpose(), time.now(), ctx.traceId());
+        return resolved;
+    }
+
+    /** 写路径护栏：目标记录必须属于当前安全租户。 */
+    public void requireSameTenant(ActiveTenant actor, long targetTenantId) {
+        actor.requireSameTenant(targetTenantId);
+    }
+
+    public TenantSwitchResult switchTenant(AuthenticatedRequest request, RequestContext ctx,
+                                           SwitchTenantCommand cmd) {
+        Objects.requireNonNull(request, "request");
+        Instant now = time.now();
+        ActiveTenant current = request.tenant();
+        TokenClaims claims = request.claims();
+        DomainGuard.requireState(cmd.targetSchoolId() > 0, ErrorCode.VALIDATION_FAILED, "目标学校 ID");
+        if (cmd.targetSchoolId() == current.tenantId()) {
+            throw ErrorCode.CONFLICT.of("已在目标学校 " + cmd.targetSchoolId() + " 内");
+        }
+        Account account = accounts.findById(current.actorId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("账号不存在"));
+        Credential credential = credentials.findByAccountId(account.accountId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("账号缺少登录凭据"));
+        TenantMembership target = memberships.find(account.accountId(), cmd.targetSchoolId())
+                .orElse(null);
+        if (target == null || !target.canSwitchInto()) {
+            // 拒绝而不是忽略：切校是显式动作，静默落到别的学校会让客户端以为看到了目标学校的数据。
+            audit.deny(current, "tenant.switch", "school", String.valueOf(cmd.targetSchoolId()),
+                    cmd.reason() == null ? "无账号-学校关系授权" : cmd.reason(), now, ctx.traceId());
+            throw ErrorCode.TENANT_SWITCH_NOT_ALLOWED.of("账号未被授权切换到学校 " + cmd.targetSchoolId());
+        }
+        School school = requireSchool(cmd.targetSchoolId());
+        if (!school.active()) {
+            audit.deny(current, "tenant.switch", "school", String.valueOf(cmd.targetSchoolId()),
+                    "目标学校已停用", now, ctx.traceId());
+            throw ErrorCode.TENANT_DISABLED.of("学校 " + school.name() + " 已停用");
+        }
+        DeviceSession session = sessions.findBySessionId(claims.sessionId())
+                .orElseThrow(() -> ErrorCode.AUTH_TOKEN_REVOKED.of("设备会话已不存在"));
+        if (!session.belongsTo(account.accountId()) || !session.isActive(now)) {
+            throw ErrorCode.AUTH_TOKEN_REVOKED.of("设备会话已撤销或已过期");
+        }
+        TenantMembership bumped = memberships.update(target.enteredAt(now), target.version());
+        IssuedTokens tokens = tokenIssuer.rotateForTenant(session, account, credential, bumped,
+                bumped.tenantVersion());
+        // 旧租户令牌立刻进撤销清单：切校后仍拿着旧 access 令牌请求"当前学校"是最常见的越权读路径。
+        tokenIssuer.denyAccessToken(claims.tokenId(), claims.expiresAt());
+        ActiveTenant switched = assemble(account, bumped, memberships.listByAccount(account.accountId()),
+                school.schoolId());
+        audit.allow(switched, "tenant.switch", "school", String.valueOf(cmd.targetSchoolId()),
+                cmd.reason() == null ? "用户主动切校" : cmd.reason(), now, ctx.traceId());
+        return new TenantSwitchResult(switched, tokens, current.tenantId(), bumped.tenantVersion());
+    }
+
+    /**
+     * 授予账号-学校关系。
+     *
+     * <p>校级管理员只能在本校授予 {@link ActorRole#STUDENT}；任何管理角色都必须由平台管理员签发，
+     * 否则一个被拿下的校级账号就能自我提权到 MODERATOR/SCHOOL_ADMIN。
+     */
+    public TenantMembership grantMembership(ActiveTenant actor, RequestContext ctx, GrantMembershipCommand cmd) {
+        Instant now = time.now();
+        requireAdmin(actor);
+        adminMfa.requireSecondFactor(actor, ctx, HighRiskAction.ROLE_GRANT, cmd.otpCode());
+        DomainGuard.requireState(actor.isPlatformAdmin() || cmd.schoolId() == actor.tenantId(),
+                ErrorCode.TENANT_MISMATCH, "只能为当前学校授予关系");
+        if (!actor.isPlatformAdmin()) {
+            DomainGuard.requireState(cmd.role() == ActorRole.STUDENT, ErrorCode.ACCESS_DENIED,
+                    "校级管理员只能授予 STUDENT 角色，管理角色须由平台管理员签发");
+        }
+        requireSchool(cmd.schoolId()).requireAcceptsWrites();
+        DomainGuard.requireState(!cmd.role().platformWide() || actor.isPlatformAdmin(),
+                ErrorCode.ACCESS_DENIED, "平台级角色只能由平台管理员签发");
+        TenantMembership granted = TenantMembership.grant(ids.nextId(), cmd.accountId(), cmd.schoolId(),
+                cmd.role(), actor.actorId(), now);
+        TenantMembership saved = memberships.insert(granted);
+        audit.allow(actor, "tenant.membership.grant", "tenant_membership", saved.membershipId().value(),
+                cmd.reason() + " -> " + cmd.role(), now, ctx.traceId());
+        return saved;
+    }
+
+    /**
+     * 停用账号-学校关系。
+     *
+     * <p>撤销后该学校的 token 与 viewScope 同时失去依据（见 {@link #authenticate} 与
+     * {@link TenantMembership#contributesToViewScope()}），因此不需要额外的"批量拉黑令牌"步骤：
+     * 关系表就是事实源。
+     */
+    public TenantMembership revokeMembership(ActiveTenant actor, RequestContext ctx, RevokeMembershipCommand cmd) {
+        Instant now = time.now();
+        requireAdmin(actor);
+        adminMfa.requireSecondFactor(actor, ctx, HighRiskAction.ROLE_GRANT, cmd.otpCode());
+        if (!actor.isPlatformAdmin() && cmd.schoolId() != actor.tenantId()) {
+            audit.deny(actor, "tenant.membership.revoke", "school", String.valueOf(cmd.schoolId()),
+                    "跨校回收关系需平台管理员", now, ctx.traceId());
+            throw ErrorCode.TENANT_MISMATCH.of("只能回收当前学校的账号-学校关系");
+        }
+        TenantMembership target = memberships.find(cmd.accountId(), cmd.schoolId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of(
+                        "账号 " + cmd.accountId() + " 与学校 " + cmd.schoolId() + " 无关系记录"));
+        DomainGuard.requireState(!target.accountId().equals(actor.actorId()) || actor.isPlatformAdmin(),
+                ErrorCode.ADMIN_ACTION_REQUIRES_APPROVAL, "回收自己的关系需平台管理员确认");
+        TenantMembership revoked = memberships.update(
+                target.changeStatus(MembershipStatus.REVOKED, actor.actorId(), cmd.reason(), now), target.version());
+        audit.allow(actor, "tenant.membership.revoke", "tenant_membership", revoked.membershipId().value(),
+                cmd.reason(), now, ctx.traceId());
+        return revoked;
+    }
+
+    private School requireSchool(long schoolId) {
+        return schools.findBySchoolId(schoolId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("学校 " + schoolId + " 不存在"));
+    }
+
+    private ActiveTenant assemble(Account account, TenantMembership effective, List<TenantMembership> all,
+                                  long tenantId) {
+        Set<Long> viewScope = new LinkedHashSet<>();
+        for (TenantMembership membership : all) {
+            if (membership.platformWide()) {
+                viewScope.add(ActiveTenant.PLATFORM_SCOPE);
+            } else if (membership.contributesToViewScope()) {
+                viewScope.add(membership.schoolId());
+            }
+        }
+        return new ActiveTenant(account.accountId(), tenantId, account.tenantId(), effective.role(),
+                effective.tenantVersion(), viewScope);
+    }
+
+    private static String idList(Set<Long> ids) {
+        return ids.stream().map(String::valueOf).sorted().reduce((a, b) -> a + ',' + b).orElse("");
+    }
+
+    /** 令牌声明与组装出的安全租户成对返回：web 只允许把 {@code tenant} 往下传。 */
+    public record AuthenticatedRequest(ActiveTenant tenant, TokenClaims claims) {
+
+        public AuthenticatedRequest {
+            Objects.requireNonNull(tenant, "tenant");
+            Objects.requireNonNull(claims, "claims");
+        }
+
+        public RequestContext toContext(String traceId) {
+            return RequestContext.authenticated(traceId, claims.tokenId(), claims.sessionId(), claims.expiresAt());
+        }
+    }
+
+    public record SwitchTenantCommand(long targetSchoolId, String reason) {
+    }
+
+    public record GrantMembershipCommand(PublicId accountId,
+                                        long schoolId,
+                                        ActorRole role,
+                                        String reason,
+                                        String otpCode) {
+
+        public GrantMembershipCommand {
+            Objects.requireNonNull(accountId, "accountId");
+            Objects.requireNonNull(role, "role");
+            DomainGuard.requireText(reason, ErrorCode.VALIDATION_FAILED, "授权原因");
+        }
+    }
+
+    /** 回收关系：目标由 (accountId, schoolId) 定位，避免把内部行 ID 当对外标识。 */
+    public record RevokeMembershipCommand(PublicId accountId,
+                                          long schoolId,
+                                          String reason,
+                                          String otpCode) {
+
+        public RevokeMembershipCommand {
+            Objects.requireNonNull(accountId, "accountId");
+            DomainGuard.requireText(reason, ErrorCode.VALIDATION_FAILED, "回收原因");
+        }
+    }
+
+    /**
+     * @param previousTenantId 切换前的安全租户，仅用于审计与客户端提示，不得用于后续判定
+     */
+    public record TenantSwitchResult(ActiveTenant tenant,
+                                     IssuedTokens tokens,
+                                     long previousTenantId,
+                                     long tenantVersion) {
+
+        public TenantSwitchResult {
+            Objects.requireNonNull(tenant, "tenant");
+            Objects.requireNonNull(tokens, "tokens");
+        }
+    }
+}

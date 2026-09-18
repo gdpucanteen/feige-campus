@@ -1,0 +1,151 @@
+package com.feige.v2.social.application;
+
+import java.util.Objects;
+import java.util.Optional;
+
+import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.social.config.SocialOperationSettings;
+import com.feige.v2.social.domain.Comment;
+import com.feige.v2.social.domain.ContentInteractionVerb;
+import com.feige.v2.social.domain.ReactionTargetType;
+import com.feige.v2.social.domain.Report;
+import com.feige.v2.social.port.CommentRepository;
+import com.feige.v2.social.port.ContentAccessQueryPort;
+import com.feige.v2.social.port.ContentModerationPort;
+import com.feige.v2.social.port.ReportRepository;
+
+/**
+ * 举报用例与"举报联动折叠"。
+ *
+ * <p>折叠阈值按<b>去重后的独立举报人数</b>计算，同一人重复举报只留痕不计数；
+ * 折叠本身是可逆的可见性事实（评论留在库里可申诉），内容侧的折叠通过端口请求，
+ * 社交侧不直接改内容状态。
+ */
+public final class ReportApplicationService {
+
+    private final ReportRepository reports;
+    private final CommentRepository comments;
+    private final CommentApplicationService commentService;
+    private final ContentAccessQueryPort contentAccess;
+    private final ContentModerationPort contentModeration;
+    private final SocialOperationSettings settings;
+    private final TimeProvider time;
+
+    public ReportApplicationService(ReportRepository reports, CommentRepository comments,
+                                    CommentApplicationService commentService,
+                                    ContentAccessQueryPort contentAccess,
+                                    ContentModerationPort contentModeration, SocialOperationSettings settings,
+                                    TimeProvider time) {
+        this.reports = Objects.requireNonNull(reports, "reports");
+        this.comments = Objects.requireNonNull(comments, "comments");
+        this.commentService = Objects.requireNonNull(commentService, "commentService");
+        this.contentAccess = Objects.requireNonNull(contentAccess, "contentAccess");
+        this.contentModeration = Objects.requireNonNull(contentModeration, "contentModeration");
+        this.settings = Objects.requireNonNull(settings, "settings");
+        this.time = Objects.requireNonNull(time, "time");
+    }
+
+    /** @param foldedByThreshold 本次举报是否刚好触发自动折叠 */
+    public record Filing(Report report, boolean duplicate, long distinctReporters, boolean foldedByThreshold) {
+    }
+
+    public Filing file(SocialCommandContext ctx, PublicId targetId, ReactionTargetType targetType,
+                       Report.Reason reason, String detail) {
+        requireCanSeeTarget(ctx, targetId, targetType);
+        long tenantId = tenantOf(ctx, targetId, targetType);
+        Report candidate = Report.pending(PublicId.random(), targetId, targetType, tenantId, ctx.actorId(), reason,
+                detail, time.now(), false);
+        Optional<Report> inserted = reports.insertIfNew(candidate);
+        if (inserted.isEmpty()) {
+            // 重复举报只留一条痕迹：按"未折叠"返回，避免举报人通过返回码猜阈值。
+            return new Filing(candidate, true, reports.distinctReporters(targetId, targetType), false);
+        }
+        long reporters = reports.distinctReporters(targetId, targetType);
+        if (reporters < settings.reportFoldThreshold()) {
+            return new Filing(inserted.get(), false, reporters, false);
+        }
+        Report folded = inserted.get().folded(time.now());
+        reports.update(folded);
+        boolean applied = foldTarget(ctx, targetId, targetType, folded.reportId());
+        return new Filing(folded, false, reporters, applied);
+    }
+
+    /** 管理员裁决：成立则维持折叠，驳回则解除折叠。 */
+    public Report decide(SocialCommandContext ctx, PublicId reportId, Report.Status outcome, String reason) {
+        if (!ctx.administrative()) {
+            throw new V2Exception(ErrorCode.ACCESS_DENIED, "只有管理员可裁决举报");
+        }
+        Report report = reports.findById(reportId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("举报不存在"));
+        Report decided = report.decide(ctx.actorId(), outcome, reason, time.now());
+        reports.update(decided);
+        if (outcome == Report.Status.REJECTED) {
+            releaseFold(ctx, decided);
+        }
+        return decided;
+    }
+
+    // ------------------------------------------------------------------ 内部
+
+    /** 举报要求"看得见目标"：否则任何人都能用举报接口枚举受闸门保护的内容。 */
+    private void requireCanSeeTarget(SocialCommandContext ctx, PublicId targetId, ReactionTargetType targetType) {
+        switch (targetType) {
+            case CONTENT -> requireAllowed(contentAccess.decideInteract(ctx.viewerAccess(), targetId,
+                    ContentInteractionVerb.REPORT));
+            case COMMENT -> {
+                Comment comment = comments.findById(targetId)
+                        .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("评论不存在"));
+                requireAllowed(contentAccess.decideInteract(ctx.viewerAccess(), comment.contentId(),
+                        ContentInteractionVerb.REPORT));
+            }
+            case USER -> {
+                // 用户主页举报不设内容闸门，由隐私端口在举报受理前校验。
+            }
+        }
+    }
+
+    private long tenantOf(SocialCommandContext ctx, PublicId targetId, ReactionTargetType targetType) {
+        long tenantId = switch (targetType) {
+            case CONTENT -> contentAccess.tenantOf(targetId)
+                    .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("内容不存在"));
+            case COMMENT -> comments.findById(targetId)
+                    .map(Comment::tenantId)
+                    .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("评论不存在"));
+            case USER -> ctx.tenantId();
+        };
+        ctx.tenant().requireSameTenant(tenantId);
+        return tenantId;
+    }
+
+    private void requireAllowed(AccessDecision decision) {
+        if (decision == null || !decision.allowed()) {
+            throw new V2Exception(decision == null ? ErrorCode.ACCESS_DENIED : decision.errorCodeOrDefault(),
+                    "无权举报该目标");
+        }
+    }
+
+    private boolean foldTarget(SocialCommandContext ctx, PublicId targetId, ReactionTargetType targetType,
+                              PublicId reportId) {
+        return switch (targetType) {
+            case CONTENT -> contentModeration.requestCollapse(targetId, reportId, ctx.actorId(),
+                    "举报达到自动折叠阈值");
+            case COMMENT -> {
+                commentService.foldByReport(targetId);
+                yield true;
+            }
+            case USER -> false;
+        };
+    }
+
+    private void releaseFold(SocialCommandContext ctx, Report report) {
+        if (report.targetType() == ReactionTargetType.COMMENT) {
+            commentService.unfold(report.targetId());
+        } else if (report.targetType() == ReactionTargetType.CONTENT) {
+            contentModeration.requestExpand(report.targetId(), report.reportId(), ctx.actorId(), "举报驳回，解除折叠");
+        }
+    }
+}

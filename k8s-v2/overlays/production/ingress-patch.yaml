@@ -1,0 +1,44 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: feige-v2
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    cert-manager.io/cluster-issuer: "feige-v2-production"
+    # 生产边缘限流：与 docker-v2/nginx/nginx.conf 的分层保持一致口径（应用侧还有第二层）
+    nginx.ingress.kubernetes.io/limit-rps: "30"
+    nginx.ingress.kubernetes.io/limit-burst-multiplier: "3"
+    # 注意：不要用 configuration-snippet 实现闸门 —— 该注解要求集群开启
+    # allow-snippet-annotations，等于给运维一个任意注入 nginx 配置的口子。
+    # V2 的停写闸门在应用侧（ConfigMap feige-v2-write-gate + ErrorCode 10007）。
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - v2-api.feige-campus.com
+      secretName: feige-v2-tls
+  rules:
+    - host: v2-api.feige-campus.com
+      http:
+        paths:
+          - path: /api/v2/health/ready
+            pathType: Exact
+            backend:
+              service:
+                name: feige-v2-backend
+                port:
+                  name: http
+          - path: /ws/v2
+            pathType: Prefix
+            backend:
+              service:
+                name: feige-v2-backend
+                port:
+                  name: http
+          - path: /api/v2
+            pathType: Prefix
+            backend:
+              service:
+                name: feige-v2-backend
+                port:
+                  name: http

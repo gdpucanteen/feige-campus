@@ -1,0 +1,41 @@
+# 生产规模：4 副本起，HPA 上界 12，PDB 抬到 3（保证任一 AZ 失联仍有写入能力）
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: feige-v2-backend
+spec:
+  replicas: 4
+  template:
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          # 生产必须真正跨 AZ：无法满意度过时直接不调度，而不是挤在单节点
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: feige-v2-backend
+      containers:
+        - name: backend
+          resources:
+            requests:
+              memory: 1536Mi
+              cpu: "1"
+            limits:
+              memory: 2Gi
+              cpu: "2"
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: feige-v2-backend
+spec:
+  minReplicas: 4
+  maxReplicas: 12
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: feige-v2-backend
+spec:
+  minAvailable: 3

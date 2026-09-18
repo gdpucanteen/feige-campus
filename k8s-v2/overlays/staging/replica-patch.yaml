@@ -1,0 +1,34 @@
+# staging 规模：2 副本（够验证滚动与 PDB 行为，不追生产容量）
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: feige-v2-backend
+spec:
+  replicas: 2
+  template:
+    spec:
+      containers:
+        - name: backend
+          resources:
+            requests:
+              memory: 768Mi
+              cpu: 300m
+            limits:
+              memory: 1536Mi
+              cpu: "1500m"
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: feige-v2-backend
+spec:
+  minReplicas: 2
+  maxReplicas: 4
+---
+# staging 只有 2 副本，PDB 抬到 2 会让 drain 卡死，这里降到 1
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: feige-v2-backend
+spec:
+  minAvailable: 1

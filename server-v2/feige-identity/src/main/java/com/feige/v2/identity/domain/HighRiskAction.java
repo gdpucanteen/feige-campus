@@ -1,0 +1,29 @@
+package com.feige.v2.identity.domain;
+
+/**
+ * 高风险管理动作：未绑定 MFA 的管理员一律拒绝（{@code AUTH_MFA_REQUIRED}）。
+ *
+ * <p>枚举而不是字符串，是为了让"哪些动作算高风险"成为可穷举审计的契约；
+ * 新增动作时必须显式决定是否纳入 MFA 范围，不能靠配置里的拼写。
+ */
+public enum HighRiskAction {
+
+    /** 变更学校访问策略/认证开关。 */
+    ACCESS_POLICY_CHANGE,
+    /** 学生认证审核（通过与驳回同等高风险，结论直接影响可见性）。 */
+    STUDENT_VERIFICATION_REVIEW,
+    /** 撤销已通过的学生认证。 */
+    STUDENT_VERIFICATION_REVOKE,
+    /** 封禁或解封账号。 */
+    ACCOUNT_BAN,
+    /** 强制退款（由资金上下文在执行前调用本门禁）。 */
+    FORCED_REFUND,
+    /** 吊销他人设备会话。 */
+    SESSION_REVOCATION,
+    /** 授予或回收跨校角色。 */
+    ROLE_GRANT;
+
+    public boolean requiresSecondFactor() {
+        return true;
+    }
+}

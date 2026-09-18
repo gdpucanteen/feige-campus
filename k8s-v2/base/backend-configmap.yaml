@@ -1,0 +1,64 @@
+# V2 后端非敏感配置（明文可进 Git）。
+# 任何凭据都不允许出现在这里 —— 见 backend-secret.example.yaml 与 docs/architecture-v2/CONFIGURATION.md。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: feige-v2-backend-config
+  labels:
+    app.kubernetes.io/name: feige-v2-backend
+data:
+  SPRING_PROFILES_ACTIVE: "prod"
+  SERVER_PORT: "8082"
+  TZ: "Asia/Shanghai"
+
+  # ---- V2 独立库（Flyway 在 server-v2/feige-bootstrap，空库起 full schema）----
+  SPRING_DATASOURCE_URL: "jdbc:mysql://mysql-primary.feige-v2-middleware.svc.cluster.local:3306/feige_campus_v2?useSSL=true&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true"
+  SPRING_DATASOURCE_USERNAME: "feige_v2_app"
+
+  SPRING_DATA_REDIS_HOST: "redis-master.feige-v2-middleware.svc.cluster.local"
+  SPRING_DATA_REDIS_PORT: "6379"
+  SPRING_RABBITMQ_HOST: "rabbitmq.feige-v2-middleware.svc.cluster.local"
+  SPRING_RABBITMQ_PORT: "5672"
+  SPRING_RABBITMQ_USERNAME: "feige_v2"
+
+  # ---- ES 双条件启用：容器/集群侧要有 ES，且这里为 true（缺一即降级到 DB 读路径）----
+  ES_ENABLED: "false"
+  ES_URIS: "http://elasticsearch-master.feige-v2-middleware.svc.cluster.local:9200"
+  ES_USERNAME: "feige_v2_app"
+  HTTP_SSL_INSECURE: "false"
+
+  # ---- 边缘与限流 ----
+  # ingress-nginx 之后必须声明可信网段，否则 X-Forwarded-For 不被采信，
+  # 分层限流会全部按 ingress 节点 IP 计数（等于失效）。overlay 按集群实际 CIDR 覆盖。
+  TRUSTED_PROXY_PREFIXES: "10.244.0.0/16"
+  # 渠道回调源 IP：留空 = 应用侧回调过滤器拒绝所有回调（fail-closed）
+  PAYMENT_CALLBACK_IP_WHITELIST: ""
+
+  # ---- 文档与调试开关：生产恒为 false ----
+  SPRINGDOC_ENABLED: "false"
+  LOG_LEVEL: "info"
+
+  # ---- 观测：Prometheus 抓取与指标标签 ----
+  MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: "health,info,metrics,prometheus"
+  MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+  MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS: "when_authorized"
+  MANAGEMENT_METRICS_TAGS_application: "feige-campus-v2"
+
+  # ---- 写入口闸门（挂载文件为权威源，见 backend-deployment 的 gate 卷）----
+  # 停写 = kubectl patch configmap 把 write-enabled 改成 false（文件同步后应用侧拒绝写方法，
+  # 返回 503 + ErrorCode 10007 WRITE_FROZEN）。读路径不受影响。
+  FEIGE_V2_WRITE_GATE_FILE: "/etc/feige/v2/gate/enabled"
+  FEIGE_V2_CUTOVER_PROBE_PATH: "/api/v2/health/ready"
+  FEIGE_V2_MIGRATION_PROBE_PATH: "/api/v2/admin/migrations/status"
+---
+# 闸门内容的当前期望值由这个 ConfigMap 的 key 决定（mounted as file，kubelet 自动同步）。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: feige-v2-write-gate
+  labels:
+    app.kubernetes.io/name: feige-v2-backend
+    feige.v2/component: write-gate
+data:
+  # "true" = 允许写入；"false" = 冻结写入（切换窗口与故障处置用）
+  enabled: "true"

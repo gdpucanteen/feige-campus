@@ -1,0 +1,275 @@
+package com.feige.v2.content;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Instant;
+import java.util.List;
+
+import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.contracts.access.ContentVisibilitySnapshot;
+import com.feige.v2.contracts.access.SchoolAccessPolicyMode;
+import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.contracts.access.ViewerAccess;
+import com.feige.v2.contracts.event.EventKind;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.content.application.ContentApplicationService.Moderation;
+import com.feige.v2.content.application.ContentCommands;
+import com.feige.v2.content.application.ContentOperationResult;
+import com.feige.v2.content.domain.Content;
+import com.feige.v2.content.domain.ContentListQuery;
+import com.feige.v2.content.domain.ContentStatus;
+import com.feige.v2.content.domain.ContentType;
+import com.feige.v2.content.domain.LostAndFoundInfo;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/** 内容状态机、草稿、失物招领、幂等与并发写的领域规则。 */
+@DisplayName("内容生命周期与状态机")
+class ContentLifecycleTest {
+
+    private static final PublicId AUTHOR = PublicId.parse(ContentFixtures.AUTHOR_ID);
+    private static final PublicId BOARD = PublicId.parse(ContentFixtures.BOARD_ID);
+    private static final ViewerAccess STRANGER = ContentFixtures.viewer(
+            PublicId.parse("01991306-7c39-7000-8000-0000000000c9"), ActorRole.STUDENT,
+            ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A);
+
+    private static ContentFixtures.CommandFixture writer() {
+        return new ContentFixtures.CommandFixture(AUTHOR, ActorRole.STUDENT, ContentFixtures.SCHOOL_A,
+                VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A, "lifecyclekey01");
+    }
+
+    @Test
+    @DisplayName("草稿对任何非作者出口都不可见，但作者自己可继续编辑")
+    void draftNeverLeaks() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        world.authors.register(AUTHOR, "作者", ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
+        PublicId draftId = world.service.publish(writer().context(), new ContentCommands.Publish(
+                ContentType.DRAFT, BOARD, List.of(), "", List.of(),
+                ContentVisibilitySnapshot.Visibility.PUBLIC, false, null)).contentId();
+        assertThat(world.contents.findById(draftId).orElseThrow().status()).isEqualTo(ContentStatus.DRAFT);
+
+        assertThat(world.outlets.detail(STRANGER, draftId).body().allowed()).isFalse();
+        assertThat(world.outlets.detail(STRANGER, draftId).body().denial())
+                .isEqualTo(ErrorCode.CONTENT_VISIBILITY_DENIED);
+        assertThat(world.outlets.notificationBody(STRANGER, draftId).text())
+                .isEqualTo(AccessDecision.MASKED_EXCERPT);
+        assertThat(world.service.feed(STRANGER, ContentFixtures.SCHOOL_A, null, 20).items()).isEmpty();
+        assertThat(world.search.docs).isEmpty();
+
+        ContentOperationResult submitted = world.service.submitForReview(writer().context(), draftId);
+        assertThat(submitted.status()).isEqualTo(ContentStatus.UNDER_REVIEW);
+    }
+
+    @Test
+    @DisplayName("审核未过不可发布：绕过状态机的直跳被领域层拒绝")
+    void unreviewedContentCannotBePublished() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        world.authors.register(AUTHOR, "作者", ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
+        PublicId contentId = world.service.publish(writer().context(), new ContentCommands.Publish(
+                ContentType.POST, BOARD, List.of(), ContentFixtures.SECRET_BODY, List.of(),
+                ContentVisibilitySnapshot.Visibility.PUBLIC, false, null)).contentId();
+        Content content = world.contents.findById(contentId).orElseThrow();
+
+        assertThat(content.status()).isEqualTo(ContentStatus.UNDER_REVIEW);
+        assertThatThrownBy(() -> content.publish(world.time))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.CONTENT_REVIEW_REQUIRED);
+    }
+
+    @Test
+    @DisplayName("非法状态迁移与已删终态一律拒绝")
+    void illegalTransitionsDenied() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        PublicId contentId = world.publishPublished(AUTHOR, VerificationStatus.VERIFIED,
+                ContentFixtures.SCHOOL_A, false, ContentVisibilitySnapshot.Visibility.PUBLIC,
+                ContentFixtures.SECRET_BODY);
+        Content content = world.contents.findById(contentId).orElseThrow();
+
+        content.archive(world.time);
+        assertThatThrownBy(() -> content.unhide(world.time))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.CONTENT_STATE_TRANSITION_DENIED);
+        content.softDelete(world.time, AUTHOR);
+        assertThatThrownBy(() -> content.publish(world.time))
+                .isInstanceOf(V2Exception.class)
+                .hasMessageContaining("DELETED");
+    }
+
+    @Test
+    @DisplayName("删除是软删事实：行还在、索引撤掉、详情按 410 拒绝")
+    void deleteIsSoftFact() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        PublicId contentId = world.publishPublished(AUTHOR, VerificationStatus.VERIFIED,
+                ContentFixtures.SCHOOL_A, false, ContentVisibilitySnapshot.Visibility.PUBLIC,
+                ContentFixtures.SECRET_BODY);
+        assertThat(world.search.docs).containsKey(contentId.value());
+
+        world.service.delete(writer().context(), contentId);
+
+        Content deleted = world.contents.findById(contentId).orElseThrow();
+        assertThat(deleted.status()).isEqualTo(ContentStatus.DELETED);
+        assertThat(deleted.deletedBy()).isEqualTo(AUTHOR);
+        assertThat(deleted.deletedAt()).isEqualTo(Instant.parse("2026-09-18T10:00:00Z"));
+        assertThat(world.search.docs).doesNotContainKey(contentId.value());
+        assertThat(world.outlets.detail(STRANGER, contentId).body().denial()).isEqualTo(ErrorCode.CONTENT_DELETED);
+        assertThat(world.outlets.detail(STRANGER, contentId).body().text())
+                .isEqualTo(AccessDecision.MASKED_EXCERPT);
+        assertThat(world.events.eventTypes()).contains(EventKind.SEARCH_INDEX_DELETE.eventType());
+    }
+
+    @Test
+    @DisplayName("折叠与置顶只改分发权重，不改变可读性")
+    void pinAndCollapseKeepStatus() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        PublicId contentId = world.publishPublished(AUTHOR, VerificationStatus.VERIFIED,
+                ContentFixtures.SCHOOL_A, false, ContentVisibilitySnapshot.Visibility.PUBLIC,
+                ContentFixtures.SECRET_BODY);
+        ContentFixtures.CommandFixture moderator = new ContentFixtures.CommandFixture(
+                PublicId.parse(ContentFixtures.ADMIN_ID), ActorRole.MODERATOR, ContentFixtures.SCHOOL_A,
+                VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_A, "moderatekey01");
+
+        world.service.moderate(moderator.context(), contentId, Moderation.COLLAPSE,
+                "重复内容降权");
+        Content collapsed = world.contents.findById(contentId).orElseThrow();
+        assertThat(collapsed.collapsed()).isTrue();
+        assertThat(collapsed.status()).isEqualTo(ContentStatus.PUBLISHED);
+        assertThat(world.outlets.detail(STRANGER, contentId).body().text()).isEqualTo(ContentFixtures.SECRET_BODY);
+
+        assertThatThrownBy(() -> world.service.moderate(moderator.context(), contentId,
+                Moderation.HIDE, " "))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    @DisplayName("失物招领必须带物品事实，并可标记归还")
+    void lostAndFoundFacts() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        world.authors.register(AUTHOR, "作者", ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
+        assertThatThrownBy(() -> world.service.publish(writer().context(), new ContentCommands.Publish(
+                ContentType.LOST_AND_FOUND, BOARD, List.of(), "丢了一张校园卡", List.of(),
+                ContentVisibilitySnapshot.Visibility.PUBLIC, false, null)))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.VALIDATION_FAILED);
+
+        LostAndFoundInfo info = new LostAndFoundInfo(LostAndFoundInfo.Orientation.LOST, "证件", "校园卡一张",
+                BOARD, Instant.parse("2026-09-17T09:00:00Z"), false, null, null);
+        PublicId contentId = world.service.publish(writer().context(), new ContentCommands.Publish(
+                ContentType.LOST_AND_FOUND, BOARD, List.of(), "丢了一张校园卡", List.of(),
+                ContentVisibilitySnapshot.Visibility.SCHOOL_ONLY, false, info)).contentId();
+        world.approve(contentId);
+        world.service.markLostAndFoundResolved(writer().context(), contentId);
+        assertThat(world.contents.findById(contentId).orElseThrow().lostAndFoundInfo().resolved()).isTrue();
+        assertThat(world.outlets.detail(STRANGER, contentId).lostAndFound().resolved()).isTrue();
+        assertThatThrownBy(() -> world.service.markLostAndFoundResolved(writer().context(), contentId))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.CONFLICT);
+    }
+
+    @Test
+    @DisplayName("编辑产生新版本并触发重索引，需审核的类型回到审核中")
+    void editBumpsRevisionAndReindexes() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        PublicId contentId = world.publishPublished(AUTHOR, VerificationStatus.VERIFIED,
+                ContentFixtures.SCHOOL_A, false, ContentVisibilitySnapshot.Visibility.PUBLIC,
+                ContentFixtures.SECRET_BODY);
+        world.events.published.clear();
+
+        ContentOperationResult edited = world.service.edit(writer().context(), contentId,
+                new ContentCommands.Edit("编辑后的正文", null, null));
+        assertThat(edited.revision()).isEqualTo(2L);
+        assertThat(edited.status()).isEqualTo(ContentStatus.UNDER_REVIEW);
+        assertThat(world.events.eventTypes()).contains(EventKind.SEARCH_INDEX_DELETE.eventType(),
+                EventKind.CONTENT_STATE_CHANGED.eventType());
+        assertThat(world.outlets.detail(STRANGER, contentId).body().allowed()).isFalse();
+
+        world.approve(contentId);
+        assertThat(world.outlets.detail(STRANGER, contentId).body().text()).isEqualTo("编辑后的正文");
+        assertThat(world.search.docs.get(contentId.value()).excerpt()).isEqualTo("编辑后的正文");
+    }
+
+    @Test
+    @DisplayName("同一幂等键重复提交只落一条内容，第二次是重放")
+    void idempotentPublishReplays() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        world.authors.register(AUTHOR, "作者", ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
+        ContentOperationResult first = world.service.publish(writer().context(), new ContentCommands.Publish(
+                ContentType.POST, BOARD, List.of(), ContentFixtures.SECRET_BODY, List.of(),
+                ContentVisibilitySnapshot.Visibility.PUBLIC, false, null));
+        ContentOperationResult second = world.service.publish(writer().context(), new ContentCommands.Publish(
+                ContentType.POST, BOARD, List.of(), ContentFixtures.SECRET_BODY, List.of(),
+                ContentVisibilitySnapshot.Visibility.PUBLIC, false, null));
+
+        assertThat(second.replay()).isTrue();
+        assertThat(second.contentId()).isEqualTo(first.contentId());
+        assertThat(world.contents.list(ContentListQuery.feed(ContentFixtures.SCHOOL_A, null, 20)).items()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("并发写以 lockVersion CAS 兜底，落后的一方收到冲突")
+    void optimisticLockConflict() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        PublicId contentId = world.publishPublished(AUTHOR, VerificationStatus.VERIFIED,
+                ContentFixtures.SCHOOL_A, false, ContentVisibilitySnapshot.Visibility.PUBLIC,
+                ContentFixtures.SECRET_BODY);
+        Content stale = world.contents.findById(contentId).orElseThrow();
+
+        world.service.edit(writer().context(), contentId, new ContentCommands.Edit("新正文", null, null));
+        assertThatThrownBy(() -> world.contents.update(stale, stale.lockVersion()))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.OPTIMISTIC_LOCK_CONFLICT);
+    }
+
+    @Test
+    @DisplayName("跨租户写入被安全租户挡下，不依赖客户端提交的 schoolId")
+    void crossTenantWriteDenied() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.useMode(SchoolAccessPolicyMode.OFF);
+        PublicId contentId = world.publishPublished(AUTHOR, VerificationStatus.VERIFIED,
+                ContentFixtures.SCHOOL_A, false, ContentVisibilitySnapshot.Visibility.PUBLIC,
+                ContentFixtures.SECRET_BODY);
+        ContentFixtures.CommandFixture outsider = new ContentFixtures.CommandFixture(
+                PublicId.parse("01991306-7c39-7000-8000-0000000000ca"), ActorRole.SCHOOL_ADMIN,
+                ContentFixtures.SCHOOL_B, VerificationStatus.VERIFIED, ContentFixtures.SCHOOL_B, "outsiderkey1");
+
+        assertThatThrownBy(() -> world.service.edit(outsider.context(), contentId,
+                new ContentCommands.Edit("篡改", null, null)))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
+    }
+
+    @Test
+    @DisplayName("停用账号不能发布内容")
+    void disabledAuthorCannotPublish() {
+        ContentFixtures.World world = new ContentFixtures.World();
+        world.authors.register(AUTHOR, "作者", ContentFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
+        world.authors.disable(AUTHOR);
+
+        assertThatThrownBy(() -> world.service.publish(writer().context(), new ContentCommands.Publish(
+                ContentType.POST, BOARD, List.of(), ContentFixtures.SECRET_BODY, List.of(),
+                ContentVisibilitySnapshot.Visibility.PUBLIC, false, null)))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.ACCOUNT_DISABLED);
+    }
+}

@@ -1,0 +1,454 @@
+/**
+ * V2 Admin 客户端核心用例：401 单飞、请求去重、幂等键复用、426 强更、
+ * 游标翻页、retryable 退避重试（写操作不重复提交）、缓存按 token 指纹 + 租户隔离、schoolId 拒绝。
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  ClientUpgradeRequiredError,
+  NetworkError,
+  V2ApiError,
+  base64UrlDecode,
+  createMemoryTokenStore,
+  createV2Client,
+  fingerprint,
+  generateIdempotencyKey,
+  isErrorEnvelope,
+  normalizePage,
+  tenantScope,
+  type Transport,
+  type TransportRequest,
+  type TransportResponse,
+} from './client'
+
+const REFRESH_PATH = '/api/v2/auth/refresh'
+
+function json(status: number, body: unknown): TransportResponse {
+  return { status, body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }
+}
+
+function empty(status: number): TransportResponse {
+  return { status, body: '', headers: {} }
+}
+
+function errorEnvelope(overrides: Partial<Record<string, string | number | boolean>> = {}): Record<string, unknown> {
+  return {
+    code: 'INTERNAL_ERROR',
+    number: 10_004,
+    httpStatus: 500,
+    message: '服务内部错误',
+    traceId: 'trace-1',
+    retryable: true,
+    details: {},
+    ...overrides,
+  }
+}
+
+function pageBody(items: unknown[], nextCursor: string | null, hasMore: boolean): Record<string, unknown> {
+  return { items, nextCursor, hasMore }
+}
+
+/** 造一个带租户声明的假 JWT（V2 只把它当缓存作用域线索，绝不上送租户字段）。 */
+function fakeJwt(tenantId: string, secret = 'a'): string {
+  const encode = (value: Record<string, unknown>): string => {
+    const binary = JSON.stringify(value)
+    let raw = ''
+    for (let index = 0; index < binary.length; index += 1) raw += String.fromCharCode(binary.charCodeAt(index) & 0xff)
+    return btoa(raw).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  }
+  return `${encode({ alg: 'RS256' })}.${encode({ sub: `user-${secret}`, tenantId, tenantVersion: 1 })}.sig-${secret}`
+}
+
+interface Harness {
+  requests: TransportRequest[]
+  calls: Map<string, number>
+  transport: Transport
+  sleeps: number[]
+}
+
+function harness(script: (request: TransportRequest, nth: number) => TransportResponse): Harness {
+  const state: Harness = {
+    requests: [],
+    calls: new Map(),
+    sleeps: [],
+    transport: async (request) => {
+      state.requests.push(request)
+      const key = `${request.method} ${request.url}`
+      const nth = (state.calls.get(key) ?? 0) + 1
+      state.calls.set(key, nth)
+      return script(request, nth)
+    },
+  }
+  return state
+}
+
+function clientWith(state: Harness, tokens = createMemoryTokenStore({ access: fakeJwt('tenant-a'), refresh: 'refresh-token-value-123456' })) {
+  return createV2Client({
+    baseUrl: 'http://api.test',
+    clientVersion: '2.1.0',
+    transport: state.transport,
+    tokens,
+    baseBackoffMs: 1,
+    maxRetries: 2,
+    sleep: async (ms) => {
+      state.sleeps.push(ms)
+    },
+  })
+}
+
+function headerOf(request: TransportRequest, name: string): string | undefined {
+  const lower = name.toLowerCase()
+  for (const [key, value] of Object.entries(request.headers)) {
+    if (key.toLowerCase() === lower) return value
+  }
+  return undefined
+}
+
+beforeEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe('请求面与协议头', () => {
+  it('一律 /api/v2 前缀并携带 X-Client-Version + Bearer', async () => {
+    const state = harness(() => json(200, { accountId: 'x', currency: 'CNY', availableAmountMinor: 0, frozenAmountMinor: 0, state: 'ACTIVE', updatedAt: '2026-01-01T00:00:00Z' }))
+    const client = clientWith(state)
+    await client.get('/api/v2/wallet')
+    expect(state.requests).toHaveLength(1)
+    expect(state.requests[0].url).toBe('http://api.test/api/v2/wallet')
+    expect(headerOf(state.requests[0], 'X-Client-Version')).toBe('2.1.0')
+    expect(headerOf(state.requests[0], 'Authorization')).toMatch(/^Bearer /)
+  })
+
+  it('拒绝任何非 /api/v2 路径与 V1 路径', async () => {
+    const state = harness(() => json(200, {}))
+    const client = clientWith(state)
+    await expect(client.get('/v1/wallet')).rejects.toThrow(/只允许/)
+    await expect(client.get('/api/v1/wallet')).rejects.toThrow(/只允许/)
+    expect(state.requests).toHaveLength(0)
+  })
+
+  it('写操作自动补合法 Idempotency-Key，显式非法 key 直接拒绝', async () => {
+    const state = harness(() => empty(204))
+    const client = clientWith(state)
+    await client.del('/api/v2/contents/0198e2a0-0000-7000-8000-000000000000')
+    const key = headerOf(state.requests[0], 'Idempotency-Key')
+    expect(key).toMatch(/^[A-Za-z0-9_-]{8,64}$/)
+    await expect(client.del('/api/v2/contents/x', { idempotencyKey: '短' })).rejects.toThrow(/Idempotency-Key/)
+  })
+
+  it('GET 不携带 Idempotency-Key', async () => {
+    const state = harness(() => json(200, pageBody([], null, false)))
+    const client = clientWith(state)
+    await client.get('/api/v2/notifications', { limit: 5 })
+    expect(headerOf(state.requests[0], 'Idempotency-Key')).toBeUndefined()
+    expect(state.requests[0].url).toContain('limit=5')
+  })
+
+  it('生成器产出的 key 满足契约格式', () => {
+    for (let index = 0; index < 200; index += 1) {
+      expect(generateIdempotencyKey()).toMatch(/^[A-Za-z0-9_-]{8,64}$/)
+    }
+    expect(new Set(Array.from({ length: 500 }, () => generateIdempotencyKey())).size).toBe(500)
+  })
+
+  it('请求体或查询参数出现 schoolId 一律拒绝（租户只能来自 token）', async () => {
+    const state = harness(() => json(200, {}))
+    const client = clientWith(state)
+    await expect(client.post('/api/v2/contents', { body: 'x', schoolId: 7 })).rejects.toThrow(/schoolId/)
+    await expect(client.post('/api/v2/contents', { nested: { SCHOOLID: 1 } })).rejects.toThrow(/schoolId/)
+    await expect(client.get('/api/v2/feed', { schoolId: 7 })).rejects.toThrow(/schoolId/)
+    expect(state.requests).toHaveLength(0)
+  })
+})
+
+describe('错误与重试', () => {
+  it('retryable 错误按指数退避重试，写操作复用同一 Idempotency-Key（不重复提交）', async () => {
+    const state = harness((request, nth) => {
+      if (nth === 1) return json(503, errorEnvelope({ code: 'WRITE_FROZEN', number: 10_007, httpStatus: 503, message: '系统冻结写入中，请稍后重试', retryable: true }))
+      if (nth === 2) return json(429, errorEnvelope({ code: 'RATE_LIMITED', number: 70_001, httpStatus: 429, retryable: true }))
+      return json(201, { id: 'created' })
+    })
+    const onWriteFrozen = vi.fn()
+    const client = createV2Client({
+      baseUrl: 'http://api.test',
+      clientVersion: '2.1.0',
+      transport: state.transport,
+      tokens: createMemoryTokenStore({ access: fakeJwt('tenant-a'), refresh: 'r' }),
+      maxRetries: 2,
+      baseBackoffMs: 100,
+      sleep: async (ms) => { state.sleeps.push(ms) },
+      onWriteFrozen,
+    })
+    const result = await client.post<{ id: string }>('/api/v2/contents', { kind: 'POST', body: 'hi' })
+    expect(result.id).toBe('created')
+    expect(state.requests).toHaveLength(3)
+    const keys = state.requests.map((request) => headerOf(request, 'Idempotency-Key'))
+    expect(new Set(keys).size).toBe(1)
+    expect(keys[0]).toMatch(/^[A-Za-z0-9_-]{8,64}$/)
+    expect(onWriteFrozen).toHaveBeenCalledTimes(1)
+    // 退避递增（带抖动的指数窗口）
+    expect(state.sleeps).toHaveLength(2)
+    expect(state.sleeps[1]).toBeGreaterThanOrEqual(state.sleeps[0])
+  })
+
+  it('非 retryable 错误只发一次', async () => {
+    const state = harness(() => json(409, errorEnvelope({ code: 'CONFLICT', number: 10_003, httpStatus: 409, retryable: false, message: '资源状态冲突' })))
+    const client = clientWith(state)
+    await expect(client.post('/api/v2/payments', { amountMinor: 100 })).rejects.toMatchObject({
+      code: 'CONFLICT',
+      number: 10_003,
+      httpStatus: 409,
+      retryable: false,
+      traceId: 'trace-1',
+    })
+    expect(state.requests).toHaveLength(1)
+    expect(state.sleeps).toHaveLength(0)
+  })
+
+  it('V2ApiError 保留 $Error 全字段并可判定信封合法性', async () => {
+    const state = harness(() => json(403, errorEnvelope({ code: 'STUDENT_VERIFICATION_REQUIRED', number: 35_001, httpStatus: 403, retryable: false, message: '该内容仅对已认证学生可见', details: { contentId: 'c-1' } })))
+    const client = clientWith(state)
+    const error = await client.get('/api/v2/contents/c-1').catch((thrown: unknown) => thrown)
+    expect(error).toBeInstanceOf(V2ApiError)
+    const typed = error as V2ApiError
+    expect(typed.code).toBe('STUDENT_VERIFICATION_REQUIRED')
+    expect(typed.envelope).toBe(true)
+    expect(typed.details.contentId).toBe('c-1')
+    expect(isErrorEnvelope({ code: 'X' })).toBe(false)
+  })
+
+  it('非契约响应体（网关 HTML）保守判为不可重试', async () => {
+    const state = harness(() => ({ status: 502, body: '<html>bad gateway</html>', headers: {} }))
+    const client = clientWith(state)
+    await expect(client.get('/api/v2/wallet')).rejects.toBeInstanceOf(V2ApiError)
+    expect(state.requests.length).toBeGreaterThanOrEqual(1)
+    const error = await client.get('/api/v2/wallet', { skipCache: true }).catch((thrown: unknown) => thrown)
+    expect((error as V2ApiError).envelope).toBe(false)
+  })
+
+  it('网络中断按退避重试并最终抛 NetworkError', async () => {
+    const state = harness(() => { throw new NetworkError('timeout') })
+    const client = clientWith(state)
+    await expect(client.get('/api/v2/wallet')).rejects.toBeInstanceOf(NetworkError)
+    expect(state.requests).toHaveLength(3)
+    expect(state.sleeps).toHaveLength(2)
+  })
+
+  it('426 CLIENT_UPGRADE_REQUIRED 触发强更钩子，不刷新不重试', async () => {
+    const onClientUpgrade = vi.fn()
+    const onUnauthorized = vi.fn()
+    const state = harness(() => json(426, errorEnvelope({ code: 'CLIENT_UPGRADE_REQUIRED', number: 10_006, httpStatus: 426, retryable: false, message: '客户端版本过低，请升级后重试', details: { minimumVersion: '2.5.0' } })))
+    const client = createV2Client({
+      baseUrl: 'http://api.test',
+      clientVersion: '2.1.0',
+      transport: state.transport,
+      tokens: createMemoryTokenStore({ access: fakeJwt('tenant-a'), refresh: 'r' }),
+      onClientUpgrade,
+      onUnauthorized,
+    })
+    const error = await client.post('/api/v2/contents', { kind: 'POST', body: 'x' }).catch((thrown: unknown) => thrown)
+    expect(error).toBeInstanceOf(ClientUpgradeRequiredError)
+    expect((error as ClientUpgradeRequiredError).minimumVersion).toBe('2.5.0')
+    expect(onClientUpgrade).toHaveBeenCalledTimes(1)
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    expect(state.requests).toHaveLength(1)
+  })
+})
+
+describe('401 单飞刷新队列', () => {
+  it('并发 401 只刷新一次，其余排队后用新 token 重放', async () => {
+    let refreshed = false
+    const state = harness((request) => {
+      if (request.url.endsWith(REFRESH_PATH)) {
+        refreshed = true
+        return json(200, { accessToken: fakeJwt('tenant-b', 'b'), refreshToken: 'refresh-2-abcdef', tokenType: 'Bearer', expiresInSeconds: 900, tenantId: 'tenant-b' })
+      }
+      if (!refreshed) return json(401, errorEnvelope({ code: 'AUTH_TOKEN_EXPIRED', number: 20_002, httpStatus: 401, retryable: true, message: '登录状态已过期' }))
+      return json(200, { ok: request.headers.Authorization?.includes('sig-b') })
+    })
+    const tokens = createMemoryTokenStore({ access: fakeJwt('tenant-a'), refresh: 'stale-refresh-token' })
+    const client = createV2Client({
+      baseUrl: 'http://api.test',
+      clientVersion: '2.1.0',
+      transport: state.transport,
+      tokens,
+      sleep: async () => { await Promise.resolve() },
+    })
+    const [a, b, c] = await Promise.all([
+      client.post<{ ok: boolean }>('/api/v2/dm/conversations', { peerUserId: 'u-2' }, { skipCache: true }),
+      client.post<{ ok: boolean }>('/api/v2/contents', { kind: 'POST', body: 'x' }, { skipCache: true }),
+      client.post<{ ok: boolean }>('/api/v2/payments', { amountMinor: 10, currency: 'CNY' }, { skipCache: true }),
+    ])
+    const refreshCalls = state.requests.filter((request) => request.url.endsWith(REFRESH_PATH))
+    expect(refreshCalls).toHaveLength(1)
+    expect(headerOf(refreshCalls[0], 'Idempotency-Key')).toMatch(/^[A-Za-z0-9_-]{8,64}$/)
+    expect([a.ok, b.ok, c.ok]).toEqual([true, true, true])
+    expect(tokens.getAccessToken()).toContain('sig-b')
+    expect(tokens.getRefreshToken()).toBe('refresh-2-abcdef')
+    // 每个写请求：首次 401 + 重放一次 = 2 次传输，且幂等键不变
+    for (const path of ['/api/v2/dm/conversations', '/api/v2/contents', '/api/v2/payments']) {
+      const calls = state.requests.filter((request) => request.url.startsWith(`http://api.test${path}`))
+      expect(calls).toHaveLength(2)
+      expect(new Set(calls.map((request) => headerOf(request, 'Idempotency-Key'))).size).toBe(1)
+    }
+  })
+
+  it('刷新失败：清 token 并回调 onUnauthorized，不无限重放', async () => {
+    const onUnauthorized = vi.fn()
+    const state = harness((request) => (request.url.endsWith(REFRESH_PATH)
+      ? json(401, errorEnvelope({ code: 'AUTH_REFRESH_REPLAY', number: 20_004, httpStatus: 401, retryable: false }))
+      : json(401, errorEnvelope({ code: 'AUTH_TOKEN_EXPIRED', number: 20_002, httpStatus: 401, retryable: true }))))
+    const tokens = createMemoryTokenStore({ access: fakeJwt('tenant-a'), refresh: 'stale-refresh-token' })
+    const client = createV2Client({
+      baseUrl: 'http://api.test',
+      clientVersion: '2.1.0',
+      transport: state.transport,
+      tokens,
+      onUnauthorized,
+    })
+    await expect(client.get('/api/v2/wallet')).rejects.toMatchObject({ code: 'AUTH_TOKEN_EXPIRED' })
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+    expect(tokens.getAccessToken()).toBeNull()
+    expect(state.requests.filter((request) => request.url.endsWith(REFRESH_PATH))).toHaveLength(1)
+    expect(state.requests.filter((request) => request.url.endsWith('/api/v2/wallet'))).toHaveLength(1)
+  })
+
+  it('refresh 端点自身的 401 不再触发刷新（无递归）', async () => {
+    const state = harness(() => json(401, errorEnvelope({ code: 'AUTH_REFRESH_REPLAY', number: 20_004, httpStatus: 401, retryable: false })))
+    const client = clientWith(state)
+    await expect(client.post('/api/v2/auth/schools/switch', { targetTenantId: '0198e2a0-0000-7000-8000-000000000000' })).rejects.toBeInstanceOf(V2ApiError)
+    expect(state.requests.filter((request) => request.url.endsWith(REFRESH_PATH))).toHaveLength(1)
+  })
+})
+
+describe('缓存隔离与请求去重', () => {
+  it('并发相同 GET 只发一次传输（请求合并）', async () => {
+    const state = harness(() => json(200, pageBody([{ id: 'c-1' }], null, false)))
+    const client = clientWith(state)
+    const [first, second] = await Promise.all([
+      client.get('/api/v2/contents', { limit: 10 }),
+      client.get('/api/v2/contents', { limit: 10 }),
+    ])
+    expect(state.requests).toHaveLength(1)
+    expect(first).toBe(second)
+  })
+
+  it('TTL 内命中缓存；skipCache 强制回源；写操作后失效', async () => {
+    const state = harness((request) => (request.method === 'GET' ? json(200, pageBody([{ id: 'c-1' }], null, false)) : empty(204)))
+    const client = clientWith(state)
+    await client.get('/api/v2/contents')
+    await client.get('/api/v2/contents')
+    expect(state.requests.filter((request) => request.method === 'GET')).toHaveLength(1)
+    await client.get('/api/v2/contents', undefined, { skipCache: true })
+    expect(state.requests.filter((request) => request.method === 'GET')).toHaveLength(2)
+    await client.del('/api/v2/contents/c-1')
+    await client.get('/api/v2/contents')
+    expect(state.requests.filter((request) => request.method === 'GET')).toHaveLength(3)
+  })
+
+  it('缓存作用域按 token 指纹 + 租户隔离，写后只失效本作用域', async () => {
+    const state = harness(() => json(200, pageBody([{ id: 'c-1' }], null, false)))
+    const store = createMemoryTokenStore({ access: fakeJwt('tenant-a', 'a'), refresh: 'r' })
+    const client = clientWith(state, store)
+    expect(client.cacheScope()).toContain('tenant-a')
+    await client.get('/api/v2/contents')
+    expect(state.requests).toHaveLength(1)
+    await client.get('/api/v2/contents')
+    expect(state.requests).toHaveLength(1)
+
+    // 换租户（切校后 token 重签）：不得读到上一租户的缓存
+    store.saveTokens({ accessToken: fakeJwt('tenant-b', 'b'), refreshToken: 'r2', tokenType: 'Bearer', expiresInSeconds: 900, tenantId: 'tenant-b' })
+    expect(client.cacheScope()).toContain('tenant-b')
+    await client.get('/api/v2/contents')
+    expect(state.requests).toHaveLength(2)
+
+    // 租户 B 的写操作不得清空租户 A 的缓存
+    await client.post('/api/v2/contents', { kind: 'POST', body: 'x' })
+    store.saveTokens({ accessToken: fakeJwt('tenant-a', 'a'), refreshToken: 'r', tokenType: 'Bearer', expiresInSeconds: 900, tenantId: 'tenant-a' })
+    await client.get('/api/v2/contents')
+    expect(state.requests.filter((request) => request.method === 'GET')).toHaveLength(2)
+    expect(state.requests).toHaveLength(3)
+  })
+
+  it('实时性端点不缓存', async () => {
+    const state = harness(() => json(200, pageBody([{ id: 'n-1' }], null, false)))
+    const client = clientWith(state)
+    await client.get('/api/v2/notifications')
+    await client.get('/api/v2/notifications')
+    expect(state.requests).toHaveLength(2)
+  })
+
+  it('fingerprint/tenantScope 稳定且不抛异常（非 JWT / 空 token）', () => {
+    expect(fingerprint(null)).toBe('anon')
+    expect(tenantScope(null)).toBe('anon')
+    expect(tenantScope('opaque-token')).toBe(fingerprint('opaque-token'))
+    expect(tenantScope('a-not-base64.b')).toBe('malformed')
+    expect(tenantScope(fakeJwt('tenant-x'))).toBe('tenant-x')
+    expect(base64UrlDecode(btoa('{"a":1}').replace(/\+/g, '-').replace(/\//g, '_'))).toBe('{"a":1}')
+  })
+})
+
+describe('游标分页封装', () => {
+  it('pager 逐页翻到终止，并携带上一次 nextCursor 与原 query', async () => {
+    const state = harness((request) => {
+      const cursor = /cursor=([^&]+)/.exec(request.url)?.[1]
+      if (!cursor) return json(200, pageBody([{ id: 'p1' }, { id: 'p2' }], 'CURSOR_2', true))
+      if (cursor === 'CURSOR_2') return json(200, pageBody([{ id: 'p3' }], 'CURSOR_3', true))
+      return json(200, pageBody([{ id: 'p4' }], null, false))
+    })
+    const client = clientWith(state)
+    const pager = client.pager<{ id: string }>('/api/v2/contents', { limit: 2 })
+    const first = await pager.next()
+    expect(first?.items.map((item) => item.id)).toEqual(['p1', 'p2'])
+    expect(state.requests[0].url).not.toContain('cursor=')
+    const second = await pager.next()
+    expect(second?.items.map((item) => item.id)).toEqual(['p3'])
+    expect(state.requests[1].url).toContain('cursor=CURSOR_2')
+    expect(state.requests[1].url).toContain('limit=2')
+    const third = await pager.next()
+    expect(third?.items.map((item) => item.id)).toEqual(['p4'])
+    expect(state.requests[2].url).toContain('cursor=CURSOR_3')
+    const done = await pager.next()
+    expect(done).toBeNull()
+    expect(state.requests).toHaveLength(3)
+    expect(pager.exhausted).toBe(true)
+    expect(pager.collected.map((item) => item.id)).toEqual(['p1', 'p2', 'p3', 'p4'])
+  })
+
+  it('page/nextPage 在无更多数据时返回 null，并把 cursor 接到上一次响应上', async () => {
+    const state = harness((request) => (/cursor=/.test(request.url)
+      ? json(200, pageBody([{ id: 'p2' }], null, false))
+      : json(200, pageBody([{ id: 'p1' }], 'C2', true))))
+    const client = clientWith(state)
+    const first = await client.page<{ id: string }>('/api/v2/contents', { limit: 1 })
+    const second = await client.nextPage('/api/v2/contents', first, { limit: 1 })
+    expect(second?.items.map((item) => item.id)).toEqual(['p2'])
+    expect(await client.nextPage('/api/v2/contents', second as never)).toBeNull()
+    expect(state.requests).toHaveLength(2)
+    expect(state.requests[1].url).toContain('cursor=C2')
+    expect(state.requests[1].url).toContain('limit=1')
+  })
+
+  it('collectPages 受 maxPages 限制，不无限翻页', async () => {
+    const state = harness(() => json(200, pageBody([{ id: 'x' }], 'ALWAYS', true)))
+    const client = clientWith(state)
+    const items = await client.collectPages<{ id: string }>('/api/v2/feed', { limit: 1 }, 3)
+    expect(items).toHaveLength(3)
+    expect(state.requests).toHaveLength(3)
+  })
+
+  it('缺 items 的响应视为契约违约', () => {
+    expect(() => normalizePage({ nextCursor: null, hasMore: false })).toThrow(V2ApiError)
+    expect(normalizePage({ items: [1, 2], nextCursor: undefined, hasMore: false })).toEqual({ items: [1, 2], nextCursor: null, hasMore: false })
+  })
+
+  it('翻页不重复合并：不同 cursor 是不同请求', async () => {
+    const state = harness((request) => json(200, pageBody([{ url: request.url }], /cursor=/.test(request.url) ? null : 'NEXT', !/cursor=/.test(request.url))))
+    const client = clientWith(state)
+    const pages = await Promise.all([
+      client.page<{ url: string }>('/api/v2/contents', { limit: 5 }),
+      client.page<{ url: string }>('/api/v2/contents', { limit: 5, cursor: 'NEXT' }),
+    ])
+    expect(state.requests).toHaveLength(2)
+    expect(pages[0].items[0].url).not.toBe(pages[1].items[0].url)
+  })
+})

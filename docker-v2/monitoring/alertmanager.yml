@@ -1,0 +1,37 @@
+# V2 告警路由
+# 本文件不含任何外部凭据：钉钉/飞书 token 属于出口通道，放在 alertmanager 桥接容器
+# 自己的挂载配置里（不进 Git），Prometheus 只推到集群内地址。
+route:
+  receiver: v2-default
+  group_by: [alertname, severity]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 2h
+  routes:
+    # 资金/账本/租户类：P0，立刻通知并按 OBSERVABILITY.md 的处置动作关写入口
+    - matchers:
+        - severity = "critical"
+      receiver: v2-critical
+      group_wait: 10s
+      repeat_interval: 30m
+    - matchers:
+        - severity = "warning"
+      receiver: v2-default
+      repeat_interval: 4h
+
+inhibit_rules:
+  # 后端整体不可达时抑制派生指标告警，避免淹没资金类真实信号
+  - source_matchers: [alertname = "V2BackendReadinessFailing"]
+    target_matchers: [severity = "warning"]
+    equal: []
+
+receivers:
+  - name: v2-default
+    webhook_configs:
+      # 集群内告警桥接（把 Prometheus 格式转成 IM 机器人格式），默认未部署时静默丢弃
+      - url: "http://alertbridge:8060/dingtalk/default"
+        send_resolved: true
+  - name: v2-critical
+    webhook_configs:
+      - url: "http://alertbridge:8060/dingtalk/critical"
+        send_resolved: true

@@ -1,0 +1,585 @@
+package com.feige.v2.content;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
+
+import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.contracts.access.ContentVisibilitySnapshot;
+import com.feige.v2.contracts.access.SchoolAccessPolicyMode;
+import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.contracts.access.ViewerAccess;
+import com.feige.v2.contracts.event.DomainEventEnvelope;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.contracts.identity.AuthorSnapshot;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.content.application.CommandContext;
+import com.feige.v2.content.application.ContentAccessPolicy;
+import com.feige.v2.content.application.ContentApplicationService;
+import com.feige.v2.content.application.ContentCacheKeyFactory;
+import com.feige.v2.content.application.ContentCommands;
+import com.feige.v2.content.application.ContentOutletService;
+import com.feige.v2.content.config.ContentPolicyConfiguration;
+import com.feige.v2.content.domain.AccessPolicyEngine;
+import com.feige.v2.content.domain.Content;
+import com.feige.v2.content.domain.ContentFact;
+import com.feige.v2.content.domain.ContentFactKind;
+import com.feige.v2.content.domain.ContentListQuery;
+import com.feige.v2.content.domain.ContentRecord;
+import com.feige.v2.content.domain.ReviewRecord;
+import com.feige.v2.content.domain.ContentStatus;
+import com.feige.v2.content.domain.ContentType;
+import com.feige.v2.content.domain.MediaRef;
+import com.feige.v2.content.domain.SearchPolicyFilter;
+import com.feige.v2.content.domain.SearchableContent;
+import com.feige.v2.content.domain.SchoolAccessPolicy;
+import com.feige.v2.content.domain.ShareGrant;
+import com.feige.v2.content.port.AccessPolicyRepository;
+import com.feige.v2.content.port.AuthorQueryPort;
+import com.feige.v2.content.port.CommentThreadQueryPort;
+import com.feige.v2.content.port.ContentCachePort;
+import com.feige.v2.content.port.ContentFactRepository;
+import com.feige.v2.content.port.ContentRepository;
+import com.feige.v2.content.port.DomainEventPublisher;
+import com.feige.v2.content.port.IdempotentCommandRepository;
+import com.feige.v2.content.port.MediaAccessPort;
+import com.feige.v2.content.port.NotificationMirrorPort;
+import com.feige.v2.content.port.SearchIndexPort;
+import com.feige.v2.content.port.ShareGrantRepository;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.kernel.time.TimeProvider;
+
+/**
+ * 内存 fake 与测试脚手架：无 Docker、无数据库、无 Spring。
+ *
+ * <p>fake 只负责"存与取"，判定全部走真实的 {@link ContentAccessPolicy}，
+ * 因此验收矩阵测的是策略与出口接线，而不是 fake 自己的行为。
+ */
+public final class ContentFixtures {
+
+    /** 正文里的唯一标记：任何出口出现它即为泄漏。 */
+    public static final String SECRET_BODY = "只有已认证同学能看到的正文标记";
+    public static final String SECRET_COMMENT = "评论内容标记-COMMENT";
+    public static final String SECRET_NOTE = "转发附言标记-NOTE";
+    public static final long SCHOOL_A = 100L;
+    public static final long SCHOOL_B = 200L;
+
+    private ContentFixtures() {
+    }
+
+    public static final class World {
+
+        public final TimeProvider time = TimeProvider.fixed(Instant.parse("2026-09-18T10:00:00Z"));
+        public final InMemoryContentRepository contents = new InMemoryContentRepository();
+        public final InMemoryPolicyRepository policies = new InMemoryPolicyRepository(time);
+        public final InMemoryAuthorPort authors = new InMemoryAuthorPort();
+        public final InMemoryIdempotency idempotency = new InMemoryIdempotency();
+        public final RecordingEventPublisher events = new RecordingEventPublisher();
+        public final InMemoryCache cache = new InMemoryCache();
+        public final InMemoryShareGrants shares = new InMemoryShareGrants();
+        public final FakeMediaAccess media = new FakeMediaAccess();
+        public final FakeCommentThread comments = new FakeCommentThread();
+        public final FakeSearchIndex search = new FakeSearchIndex(contents);
+        public final FakeNotifications notifications = new FakeNotifications();
+        public final InMemoryFacts facts = new InMemoryFacts();
+        public final ContentPolicyConfiguration settings = ContentPolicyConfiguration.productionDefaults();
+        public final ContentCacheKeyFactory keys = new ContentCacheKeyFactory();
+        public final ContentAccessPolicy accessPolicy;
+        public final ContentOutletService outlets;
+        public final ContentApplicationService service;
+
+        public World() {
+            this.accessPolicy = new ContentAccessPolicy(policies, authors, new AccessPolicyEngine(), time);
+            this.outlets = new ContentOutletService(contents, accessPolicy, keys, cache, comments, media, search,
+                    shares, facts, authors, settings, time);
+            this.service = new ContentApplicationService(contents, authors, media, idempotency, events,
+                    notifications, shares, policies, accessPolicy, keys, cache, outlets, settings, time);
+            this.events.upsertSink = search::upsert;
+            this.events.deleteSink = search::delete;
+        }
+
+        /** 发布一条已过审的公开内容（走真实的 publish + 人工审核通过两步）。 */
+        public PublicId publishPublished(PublicId authorId, VerificationStatus authorVerification,
+                                         Long authorVerificationSchool, boolean anonymous,
+                                         ContentVisibilitySnapshot.Visibility visibility, String body) {
+            authors.registerIfAbsent(authorId, "作者-" + authorId.value().substring(24), SCHOOL_A, authorVerification);
+            CommandFixture writer = new CommandFixture(authorId, ActorRole.STUDENT, SCHOOL_A, authorVerification,
+                    authorVerificationSchool, "publish" + suffix(authorId));
+            PublicId contentId = service.publish(writer.context(), new ContentCommands.Publish(ContentType.POST,
+                    PublicId.parse(BOARD_ID), List.of(), body, List.of(), visibility, anonymous, null)).contentId();
+            approve(contentId);
+            return contentId;
+        }
+
+        /** 以本校管理员身份通过审核。 */
+        public void approve(PublicId contentId) {
+            CommandFixture reviewer = new CommandFixture(PublicId.parse(ADMIN_ID), ActorRole.SCHOOL_ADMIN,
+                    SCHOOL_A, VerificationStatus.VERIFIED, SCHOOL_A, "review" + suffix(contentId));
+            service.review(reviewer.context(), contentId, new ContentCommands.Review(PublicId.parse(ADMIN_ID),
+                    "机审通过转人工确认", true, ReviewRecord.EvidenceType.ADMIN_CONFIRMED));
+        }
+
+        /** 已认证作者发布的公开帖，带一条真实评论（评论正文同样受策略约束）。 */
+        public PublicId publishVerifiedAuthorPost(PublicId authorId, boolean anonymous,
+                                                 ContentVisibilitySnapshot.Visibility visibility) {
+            PublicId contentId = publishPublished(authorId, VerificationStatus.VERIFIED, SCHOOL_A, anonymous,
+                    visibility, SECRET_BODY);
+            comments.seed(contentId, authorId, "张三真实名字", anonymous,
+                    anonymous ? authors.pseudonymFor(authorId, SCHOOL_A) : null, SECRET_COMMENT);
+            return contentId;
+        }
+
+        private static String suffix(PublicId id) {
+            return id.value().replace("-", "").substring(20, 32);
+        }
+
+        public void useMode(SchoolAccessPolicyMode mode) {
+            policies.set(SCHOOL_A, mode);
+        }
+    }
+
+    /** 便捷构造命令上下文（真实系统里由适配器从 JWT 组装）。 */
+    public record CommandFixture(PublicId actorId, ActorRole role, long tenantId, VerificationStatus verification,
+                                 Long verificationSchool, String idempotencyValue) {
+
+        public CommandContext context() {
+            ActiveTenant tenant = new ActiveTenant(actorId, tenantId, tenantId, role, 1L, Set.of());
+            return new CommandContext(tenant, verification, verificationSchool,
+                    IdempotencyKey.of(idempotencyValue), "trace-1");
+        }
+    }
+
+    public static final String AUTHOR_ID = "01991306-7c39-7000-8000-0000000000a1";
+    public static final String ANON_AUTHOR_ID = "01991306-7c39-7000-8000-0000000000a2";
+    public static final String ADMIN_ID = "01991306-7c39-7000-8000-0000000000ad";
+    public static final String PLATFORM_ADMIN_ID = "01991306-7c39-7000-8000-0000000000fe";
+    public static final String BOARD_ID = "01991306-7c39-7000-8000-0000000000b0";
+
+    public static ViewerAccess viewer(PublicId actorId, ActorRole role, long activeTenant,
+                                      VerificationStatus status, Long verificationSchool) {
+        return new ViewerAccess(actorId, role, activeTenant, status, verificationSchool, 0L);
+    }
+
+    // ------------------------------------------------------------------ fakes
+
+    public static final class InMemoryContentRepository implements ContentRepository {
+
+        private final Map<String, ContentRecord> rows = new ConcurrentHashMap<>();
+
+        @Override
+        public void insert(ContentRecord record) {
+            if (rows.putIfAbsent(record.id().value(), record) != null) {
+                throw ErrorCode.CONFLICT.of("内容已存在: " + record.id());
+            }
+        }
+
+        @Override
+        public void update(Content content, long expectedLockVersion) {
+            ContentRecord stored = rows.get(content.id().value());
+            if (stored == null) {
+                throw ErrorCode.RESOURCE_NOT_FOUND.of("内容不存在: " + content.id());
+            }
+            if (stored.lockVersion() != expectedLockVersion) {
+                throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("内容 " + content.id() + " 已被其他操作修改");
+            }
+            rows.put(content.id().value(), content.toRecord());
+        }
+
+        @Override
+        public Optional<Content> findById(PublicId id) {
+            return findRecordById(id).map(Content::restore);
+        }
+
+        @Override
+        public Optional<ContentRecord> findRecordById(PublicId id) {
+            return Optional.ofNullable(rows.get(id.value()));
+        }
+
+        @Override
+        public List<Content> findByIds(List<PublicId> ids) {
+            return ids.stream().flatMap(id -> findById(id).stream()).toList();
+        }
+
+        @Override
+        public CursorPage<Content> list(ContentListQuery query) {
+            List<Content> matched = rows.values().stream()
+                    .map(Content::restore)
+                    .filter(content -> content.tenantId() == query.tenantId())
+                    .filter(content -> query.scope() != ContentListQuery.Scope.REVIEW_QUEUE
+                            || content.status() == ContentStatus.UNDER_REVIEW)
+                    .filter(content -> query.authorId() == null || content.visibility().authorId().equals(query.authorId()))
+                    .filter(content -> query.boardId() == null || query.boardId().equals(content.boardId()))
+                    .filter(content -> query.topicId() == null || content.topicIds().contains(query.topicId()))
+                    .sorted((left, right) -> PublicId.compare(right.id(), left.id()))
+                    .toList();
+            return CursorPage.of(matched, null);
+        }
+
+        @Override
+        public CursorPage<Content> listStalePolicyVersion(long tenantId, long beforePolicyVersion, String cursor,
+                                                         int limit) {
+            List<Content> stale = rows.values().stream()
+                    .map(Content::restore)
+                    .filter(content -> content.tenantId() == tenantId)
+                    .filter(content -> content.visibility().policyVersion() < beforePolicyVersion)
+                    .toList();
+            return CursorPage.of(stale, null);
+        }
+
+        public void replace(Content content) {
+            rows.put(content.id().value(), content.toRecord());
+        }
+    }
+
+    public static final class InMemoryPolicyRepository implements AccessPolicyRepository {
+
+        private final Map<Long, SchoolAccessPolicy> policies = new LinkedHashMap<>();
+        private final TimeProvider time;
+
+        InMemoryPolicyRepository(TimeProvider time) {
+            this.time = time;
+        }
+
+        @Override
+        public Optional<SchoolAccessPolicy> findPolicy(long tenantId) {
+            return Optional.ofNullable(policies.get(tenantId));
+        }
+
+        /** 每次切换模式都递增版本，模拟真实策略写入。 */
+        public void set(long tenantId, SchoolAccessPolicyMode mode) {
+            SchoolAccessPolicy current = policies.get(tenantId);
+            long next = current == null ? 1L : current.policyVersion() + 1;
+            policies.put(tenantId, new SchoolAccessPolicy(tenantId, mode, next, time.now()));
+        }
+
+        public void putExact(SchoolAccessPolicy policy) {
+            policies.put(policy.tenantId(), policy);
+        }
+    }
+
+    public static final class InMemoryAuthorPort implements AuthorQueryPort {
+
+        private final Map<String, AuthorSnapshot> actors = new ConcurrentHashMap<>();
+        private final Map<String, PublicId> pseudonyms = new ConcurrentHashMap<>();
+        private final Set<String> connections = ConcurrentHashMap.newKeySet();
+
+        public void register(PublicId id, String handle, Long homeSchool, VerificationStatus status) {
+            actors.put(id.value(), new AuthorSnapshot(id, handle, homeSchool, status, false));
+        }
+
+        public void registerIfAbsent(PublicId id, String handle, Long homeSchool, VerificationStatus status) {
+            actors.putIfAbsent(id.value(), new AuthorSnapshot(id, handle, homeSchool, status, false));
+        }
+
+        public void disable(PublicId id) {
+            AuthorSnapshot current = actors.get(id.value());
+            actors.put(id.value(), new AuthorSnapshot(current.authorId(), current.handle(), current.homeSchoolId(),
+                    current.verification(), true));
+        }
+
+        public void connect(PublicId left, PublicId right) {
+            connections.add(left.value() + "|" + right.value());
+            connections.add(right.value() + "|" + left.value());
+        }
+
+        @Override
+        public Optional<AuthorSnapshot> findAuthor(PublicId authorId) {
+            return Optional.ofNullable(actors.get(authorId.value()));
+        }
+
+        @Override
+        public PublicId pseudonymFor(PublicId authorId, long schoolId) {
+            return pseudonyms.computeIfAbsent(authorId.value() + "@" + schoolId,
+                    key -> PublicId.random());
+        }
+
+        @Override
+        public boolean connected(PublicId left, PublicId right) {
+            return connections.contains(left.value() + "|" + right.value());
+        }
+    }
+
+    public static final class InMemoryIdempotency implements IdempotentCommandRepository {
+
+        private final Map<String, String> results = new ConcurrentHashMap<>();
+        private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
+
+        @Override
+        public State start(String scopedKey, PublicId actorId, String action) {
+            if (results.containsKey(scopedKey)) {
+                return State.REPLAY;
+            }
+            return inFlight.add(scopedKey) ? State.PROCEED : State.IN_FLIGHT;
+        }
+
+        @Override
+        public Optional<String> existingResult(String scopedKey) {
+            return Optional.ofNullable(results.get(scopedKey));
+        }
+
+        @Override
+        public void complete(String scopedKey, String resultRef) {
+            inFlight.remove(scopedKey);
+            results.put(scopedKey, resultRef);
+        }
+
+        @Override
+        public void abandon(String scopedKey) {
+            inFlight.remove(scopedKey);
+        }
+    }
+
+    /** 记录事件并把索引事件真正落到 fake 索引里，这样搜索出口测的是完整链路。 */
+    public static final class RecordingEventPublisher implements DomainEventPublisher {
+
+        public final List<DomainEventEnvelope<?>> published = new CopyOnWriteArrayList<>();
+        public Consumer<SearchableContent> upsertSink;
+        public Consumer<PublicId> deleteSink;
+
+        @Override
+        public void publish(DomainEventEnvelope<?> envelope) {
+            published.add(envelope);
+            if (upsertSink != null && "search.indexUpsert".equals(envelope.eventType())
+                    && envelope.payload() instanceof SearchableContent document) {
+                upsertSink.accept(document);
+            }
+            if (deleteSink != null && "search.indexDelete".equals(envelope.eventType())) {
+                deleteSink.accept(PublicId.parse(envelope.aggregateId()));
+            }
+        }
+
+        public List<String> eventTypes() {
+            return published.stream().map(DomainEventEnvelope::eventType).toList();
+        }
+    }
+
+    public static final class InMemoryCache implements ContentCachePort {
+
+        public final Map<String, CachedProjection> entries = new ConcurrentHashMap<>();
+        public final List<String> evicted = new CopyOnWriteArrayList<>();
+        public int hits;
+
+        @Override
+        public Optional<CachedProjection> get(String key) {
+            CachedProjection value = entries.get(key);
+            if (value != null) {
+                hits++;
+            }
+            return Optional.ofNullable(value);
+        }
+
+        @Override
+        public void put(String key, CachedProjection value, Duration ttl) {
+            entries.put(key, value);
+        }
+
+        @Override
+        public void evict(Collection<String> keys) {
+            this.evicted.addAll(keys);
+            keys.forEach(entries::remove);
+        }
+    }
+
+    public static final class InMemoryShareGrants implements ShareGrantRepository {
+
+        private final Map<String, ShareGrant> byToken = new ConcurrentHashMap<>();
+
+        @Override
+        public void issue(ShareGrant grant) {
+            byToken.put(grant.token().value(), grant);
+        }
+
+        @Override
+        public Optional<ShareGrant> findByToken(PublicId token) {
+            return Optional.ofNullable(byToken.get(token.value()));
+        }
+
+        /** 测试用：按内容取已签发的令牌。 */
+        public PublicId tokenOf(PublicId contentId) {
+            return byToken.values().stream()
+                    .filter(grant -> grant.contentId().equals(contentId))
+                    .map(ShareGrant::token)
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalStateException("未签发分享令牌: " + contentId));
+        }
+
+        @Override
+        public Optional<ShareGrant> findById(PublicId grantId) {
+            return byToken.values().stream().filter(grant -> grant.grantId().equals(grantId)).findFirst();
+        }
+
+        @Override
+        public void revoke(PublicId grantId, ShareGrant revoked) {
+            byToken.put(revoked.token().value(), revoked);
+        }
+
+        @Override
+        public int revokeAllForContent(PublicId contentId, long beforePolicyVersion) {
+            List<ShareGrant> affected = byToken.values().stream()
+                    .filter(grant -> grant.contentId().equals(contentId)).toList();
+            affected.forEach(grant -> byToken.put(grant.token().value(),
+                    grant.revokeAt(Instant.parse("2026-09-18T10:00:00Z"))));
+            return affected.size();
+        }
+
+        @Override
+        public int revokeAllForTenant(long tenantId, long beforePolicyVersion) {
+            List<ShareGrant> affected = byToken.values().stream()
+                    .filter(grant -> grant.tenantId() == tenantId && grant.policyVersionAtIssue() < beforePolicyVersion)
+                    .toList();
+            affected.forEach(grant -> byToken.put(grant.token().value(),
+                    grant.revokeAt(Instant.parse("2026-09-18T10:00:00Z"))));
+            return affected.size();
+        }
+    }
+
+    public static final class FakeMediaAccess implements MediaAccessPort {
+
+        public final List<String> signedFor = new CopyOnWriteArrayList<>();
+
+        @Override
+        public void requireUsable(long tenantId, PublicId actorId, List<MediaRef> refs) {
+            refs.forEach(ref -> {
+                if (ref.sizeBytes() <= 0) {
+                    throw ErrorCode.MEDIA_REJECTED.of("媒体规格非法");
+                }
+            });
+        }
+
+        @Override
+        public void release(long tenantId, PublicId actorId,
+                            List<MediaRef> refs) {
+            // no-op
+        }
+
+        @Override
+        public List<SignedMedia> signFor(List<MediaRef> refs,
+                                         AccessDecision decision) {
+            signedFor.add(Boolean.toString(decision != null && decision.allowed()));
+            if (decision == null || !decision.allowed()) {
+                return List.of();
+            }
+            return refs.stream()
+                    .map(ref -> new SignedMedia(ref, "https://cdn.invalid/" + ref.mediaId().value(), 60L))
+                    .toList();
+        }
+    }
+
+    public static final class FakeCommentThread implements CommentThreadQueryPort {
+
+        private final Map<String, List<RawComment>> threads = new LinkedHashMap<>();
+
+        public void seed(PublicId contentId, PublicId authorId, String handle, boolean anonymous,
+                         PublicId pseudonym, String body) {
+            threads.computeIfAbsent(contentId.value(), key -> new ArrayList<>())
+                    .add(new RawComment(PublicId.random(), contentId, authorId, handle, anonymous, pseudonym, null,
+                            body, 1, Instant.parse("2026-09-18T10:01:00Z"), false));
+        }
+
+        @Override
+        public CursorPage<RawComment> topLevelOf(PublicId contentId, String cursor, int limit) {
+            return CursorPage.of(List.copyOf(threads.getOrDefault(contentId.value(), List.of())), null);
+        }
+
+        @Override
+        public CursorPage<RawComment> repliesOf(PublicId rootCommentId, String cursor, int limit) {
+            return CursorPage.of(List.of(), null);
+        }
+
+        @Override
+        public long countOf(PublicId contentId) {
+            return threads.getOrDefault(contentId.value(), List.of()).size();
+        }
+    }
+
+    public static final class FakeSearchIndex implements SearchIndexPort {
+
+        public final Map<String, SearchableContent> docs = new ConcurrentHashMap<>();
+        private final InMemoryContentRepository contents;
+
+        FakeSearchIndex(InMemoryContentRepository contents) {
+            this.contents = contents;
+        }
+
+        @Override
+        public void upsert(SearchableContent document) {
+            docs.put(document.contentId(), document);
+        }
+
+        @Override
+        public void delete(PublicId contentId) {
+            docs.remove(contentId.value());
+        }
+
+        /** 打开后模拟 ES 降级/实现方漏写 filter 的最坏情况：应用层必须自己兜住。 */
+        public boolean ignorePolicyFilter;
+
+        @Override
+        public List<PublicId> search(Query query, SearchPolicyFilter filter) {
+            List<PublicId> hits = new ArrayList<>();
+            docs.values().stream()
+                    .filter(doc -> doc.tenantId() == query.tenantId())
+                    .filter(doc -> ignorePolicyFilter || !filter.excludeGated() || !doc.hiddenFromUnverified())
+                    .filter(doc -> query.keyword() == null || doc.excerpt().contains(query.keyword()))
+                    .forEach(doc -> hits.add(PublicId.parse(doc.contentId())));
+            return hits;
+        }
+    }
+
+    public static final class FakeNotifications implements NotificationMirrorPort {
+
+        public final List<MirroredContent> mirrored = new CopyOnWriteArrayList<>();
+        public final List<String> evicted = new CopyOnWriteArrayList<>();
+
+        @Override
+        public void mirror(MirroredContent mirroredContent) {
+            mirrored.add(mirroredContent);
+        }
+
+        @Override
+        public void evict(PublicId contentId, long policyVersion) {
+            evicted.add(contentId.value() + "@" + policyVersion);
+        }
+    }
+
+    public static final class InMemoryFacts implements ContentFactRepository {
+
+        public final Map<String, ContentFact> byKey = new ConcurrentHashMap<>();
+        public final List<ContentFact> all = new CopyOnWriteArrayList<>();
+
+        @Override
+        public boolean insertIfAbsent(ContentFact fact) {
+            ContentFact previous = byKey.putIfAbsent(fact.scopedIdempotencyKey(), fact);
+            if (previous != null) {
+                return false;
+            }
+            all.add(fact);
+            return true;
+        }
+
+        @Override
+        public Optional<ContentFact> findByIdempotencyKey(String scopedIdempotencyKey) {
+            return Optional.ofNullable(byKey.get(scopedIdempotencyKey));
+        }
+
+        @Override
+        public long tally(PublicId contentId, ContentFactKind kind) {
+            return all.stream()
+                    .filter(fact -> fact.counted() && fact.contentId().equals(contentId) && fact.kind() == kind)
+                    .count();
+        }
+    }
+}

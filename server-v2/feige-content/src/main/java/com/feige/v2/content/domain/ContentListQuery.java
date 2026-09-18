@@ -1,0 +1,61 @@
+package com.feige.v2.content.domain;
+
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+
+/**
+ * 列表/信息流查询条件。
+ *
+ * <p>只描述"取哪一批候选"，不含任何权限字段：权限由 {@code ContentAccessPolicy} 逐条判定，
+ * 因此客户端可以自由提交的只有板块、话题、作者与游标。
+ *
+ * @param tenantId 服务端签发的安全租户，跨校候选必须走审核视角的独立入口
+ * @param cursor   不透明游标（由 {@code CursorCodec} 签发），禁止 offset
+ */
+public record ContentListQuery(Scope scope, long tenantId, PublicId authorId, PublicId boardId,
+                               PublicId topicId, String cursor, int limit, boolean includePinned) {
+
+    public enum Scope {
+        /** 学校信息流。 */
+        FEED,
+        /** 用户主页列表：必须按 canList 过滤后再返回。 */
+        AUTHOR_HOME,
+        BOARD,
+        TOPIC,
+        /** 审核队列：仅审核视角可用。 */
+        REVIEW_QUEUE
+    }
+
+    public ContentListQuery {
+        if (scope == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("缺少列表范围");
+        }
+        if (tenantId < 0) {
+            throw ErrorCode.VALIDATION_FAILED.of("租户非法: " + tenantId);
+        }
+        if (limit < 1 || limit > 100) {
+            throw ErrorCode.VALIDATION_FAILED.of("页大小必须在 1~100，实际 " + limit);
+        }
+        if (scope == Scope.AUTHOR_HOME && authorId == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("用户主页列表必须指定作者");
+        }
+        if (scope == Scope.BOARD && boardId == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("板块列表必须指定板块");
+        }
+        if (scope == Scope.TOPIC && topicId == null) {
+            throw ErrorCode.VALIDATION_FAILED.of("话题列表必须指定话题");
+        }
+    }
+
+    public static ContentListQuery authorHome(long tenantId, PublicId authorId, String cursor, int limit) {
+        return new ContentListQuery(Scope.AUTHOR_HOME, tenantId, authorId, null, null, cursor, limit, true);
+    }
+
+    public static ContentListQuery feed(long tenantId, String cursor, int limit) {
+        return new ContentListQuery(Scope.FEED, tenantId, null, null, null, cursor, limit, true);
+    }
+
+    public static ContentListQuery reviewQueue(long tenantId, String cursor, int limit) {
+        return new ContentListQuery(Scope.REVIEW_QUEUE, tenantId, null, null, null, cursor, limit, false);
+    }
+}

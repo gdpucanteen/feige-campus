@@ -1,0 +1,27 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# V2 production：一次性切换后的唯一生产形态。
+# 与 staging 只差规模/域名/镜像 tag/采样密度，清单结构完全一致（避免"生产独有的坑"）。
+# 这里没有任何分流配置：切换完成后，生产只有 V2 一套运行环境。
+
+namespace: feige-v2-prod
+
+resources:
+  # Namespace 对象由 base 提供，对象名被上面的 `namespace:` 自动改写
+  - ../../base
+
+labels:
+  - includeSelectors: false
+    pairs:
+      environment: production
+
+images:
+  - name: feige-v2-backend
+    newName: ghcr.io/feige/feige-campus-v2-backend
+    newTag: v2.0.0
+
+patches:
+  - path: replica-patch.yaml
+  - path: backend-config-patch.yaml
+  - path: ingress-patch.yaml

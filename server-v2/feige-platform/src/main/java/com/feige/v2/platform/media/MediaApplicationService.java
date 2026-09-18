@@ -1,0 +1,447 @@
+package com.feige.v2.platform.media;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+
+import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.contracts.access.ViewerAccess;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.platform.jobs.DurableJob;
+import com.feige.v2.platform.port.BlobStorageGateway;
+import com.feige.v2.platform.port.ContentAccessGateway;
+import com.feige.v2.platform.port.DurableJobRepository;
+import com.feige.v2.platform.port.MediaObjectRepository;
+import com.feige.v2.platform.port.ModerationQueueRepository;
+import com.feige.v2.platform.port.VirusScanGateway;
+import com.feige.v2.platform.moderation.ModerationItem;
+
+/**
+ * 媒体应用服务：受理、校验、配额、扫描、审核联动、签名 URL、回收。
+ *
+ * <p>安全基线（主执行文档 附录B Task 10）：
+ * <ol>
+ *   <li><b>不信任客户端</b>：扩展名与 {@code Content-Type} 只参与交叉验证，类型判定来自
+ *       {@link MediaTypeSniffer} 读到的字节前缀；不一致即 {@code MEDIA_REJECTED}；</li>
+ *   <li><b>配额</b>按"租户 + 用户"两级判定，超出为 {@code MEDIA_QUOTA_EXCEEDED}；</li>
+ *   <li><b>扫描未完成即隔离</b>：扫描器给出 PENDING 或不可用都不等于干净；</li>
+ *   <li><b>签名 URL</b> 带过期时间与 ACL 版本，媒体状态一变旧签名立即失效；</li>
+ *   <li><b>删除是可回收的</b>：先逻辑删除并写 {@code retention_until}，到期才物理删除；
+ *       回收期内同一内容 key 不允许被复用。</li>
+ * </ol>
+ *
+ * <p>内容可见性只通过 {@link ContentAccessGateway} 读取结论，本类不出现任何认证状态判断。
+ */
+public final class MediaApplicationService {
+
+    public static final String TARGET_TYPE_MEDIA = "MEDIA";
+    public static final String JOB_TRANSCODE = "media.transcode";
+    public static final String JOB_SCAN_RETRY = "media.virusScanRetry";
+
+    private final MediaObjectRepository media;
+    private final BlobStorageGateway storage;
+    private final VirusScanGateway virusScanner;
+    private final ModerationQueueRepository moderationQueue;
+    private final DurableJobRepository jobs;
+    private final ContentAccessGateway access;
+    private final MediaPolicy policy;
+    private final TimeProvider time;
+
+    public MediaApplicationService(MediaObjectRepository media,
+                                  BlobStorageGateway storage,
+                                  VirusScanGateway virusScanner,
+                                  ModerationQueueRepository moderationQueue,
+                                  DurableJobRepository jobs,
+                                  ContentAccessGateway access,
+                                  MediaPolicy policy,
+                                  TimeProvider time) {
+        this.media = Objects.requireNonNull(media, "media");
+        this.storage = Objects.requireNonNull(storage, "storage");
+        this.virusScanner = Objects.requireNonNull(virusScanner, "virusScanner");
+        this.moderationQueue = Objects.requireNonNull(moderationQueue, "moderationQueue");
+        this.jobs = Objects.requireNonNull(jobs, "jobs");
+        this.access = Objects.requireNonNull(access, "access");
+        this.policy = Objects.requireNonNull(policy, "policy");
+        this.time = Objects.requireNonNull(time, "time");
+    }
+
+    /** 上传受理。 */
+    public MediaUploadReceipt upload(ActiveTenant tenant, MediaUploadCommand command) {
+        Objects.requireNonNull(tenant, "tenant");
+        require(command != null, ErrorCode.VALIDATION_FAILED, "上传命令缺失");
+        byte[] payload = command.payload();
+        require(payload.length > 0, ErrorCode.VALIDATION_FAILED, "上传内容为空");
+        require(command.ownerId() != null, ErrorCode.VALIDATION_FAILED, "上传者缺失");
+        require(command.declaredFileName() != null && !command.declaredFileName().isBlank()
+                        && command.declaredFileName().length() <= 255,
+                ErrorCode.VALIDATION_FAILED, "文件名缺失或超长");
+        // 写路径一律使用服务端签发的租户上下文，客户端声明的 schoolId 不参与
+        long tenantId = tenant.tenantId();
+
+        if (payload.length > policy.maxObjectBytes()) {
+            throw ErrorCode.MEDIA_REJECTED.of("超出单对象硬上限 " + policy.maxObjectBytes()
+                    + " 字节，实际 " + payload.length);
+        }
+        MediaType sniffed = MediaTypeSniffer.sniff(prefixOf(payload))
+                .orElseThrow(() -> ErrorCode.MEDIA_REJECTED.of(
+                        "无法识别的文件头: " + MediaTypeSniffer.describeKnownDanger(prefixOf(payload))));
+        if (!policy.typeAllowed(sniffed)) {
+            throw ErrorCode.MEDIA_REJECTED.of("类型不在白名单内: " + sniffed.mime());
+        }
+        crossCheckAgainstDeclaration(command, sniffed, payload);
+        if (payload.length > policy.effectiveLimitFor(sniffed)) {
+            throw ErrorCode.MEDIA_REJECTED.of(sniffed.mime() + " 大小上限 "
+                    + policy.effectiveLimitFor(sniffed) + " 字节，实际 " + payload.length);
+        }
+
+        String sha256 = sha256Hex(payload);
+        String objectKey = objectKeyOf(tenantId, sha256, sniffed);
+        Optional<MediaObject> existing = media.findByObjectKey(objectKey);
+        if (existing.isPresent()) {
+            MediaObject hit = existing.get();
+            if (hit.tenantId() != tenantId) {
+                // 内容寻址跨租户命中：既不能把他人 key 暴露出去，也不能计入本校配额
+                throw ErrorCode.MEDIA_REJECTED.of("相同内容已在平台其它租户登记，本次上传不予复用");
+            }
+            if (hit.deleted()) {
+                if (!hit.reclaimableAt(time.now())) {
+                    throw ErrorCode.CONFLICT.of("对象处于回收期内（至 " + hit.retentionUntil()
+                            + "），同一内容暂不可复用");
+                }
+                storage.delete(hit.objectKey());
+                media.purge(hit.id(), time.now());
+            } else {
+                return MediaUploadReceipt.reused(hit);
+            }
+        }
+        enforceQuota(tenantId, command.ownerId(), payload.length);
+
+        PublicId mediaId = PublicId.random();
+        Instant now = time.now();
+        MediaObject object = MediaObject.fresh(mediaId, tenantId, command.ownerId(), objectKey, sniffed,
+                payload.length, sha256, now);
+        VirusScanGateway.Verdict verdict = scanQuietly(mediaId, payload);
+
+        if (verdict == VirusScanGateway.Verdict.INFECTED) {
+            // 命中特征：留证但隔离，永不签发可读 URL
+            storage.put(objectKey, payload);
+            media.insert(object.rejected());
+            throw ErrorCode.MEDIA_REJECTED.of("病毒扫描不通过，对象已隔离: " + objectKey);
+        }
+        if (verdict != VirusScanGateway.Verdict.CLEAN) {
+            // PENDING 或扫描器不可用：隔离 + 复检任务，绝不按干净放行
+            MediaObject quarantined = object.quarantinedForScan();
+            storage.put(objectKey, payload);
+            media.insert(quarantined);
+            schedule(JOB_SCAN_RETRY, mediaId.value(), Duration.ofMinutes(2));
+            return MediaUploadReceipt.pendingScan(quarantined);
+        }
+
+        storage.put(objectKey, payload);
+        if (!media.insert(object)) {
+            return media.findByObjectKey(objectKey)
+                    .map(MediaUploadReceipt::reused)
+                    .orElseThrow(() -> ErrorCode.CONFLICT.of("对象登记失败，请重试: " + objectKey));
+        }
+        boolean requiresReview = policy.needsModeration(sniffed);
+        if (requiresReview) {
+            submitForModeration(object, sniffed, now);
+        }
+        if (sniffed.needsTranscode()) {
+            schedule(JOB_TRANSCODE, mediaId.value(), Duration.ZERO);
+        }
+        return MediaUploadReceipt.accepted(object, requiresReview);
+    }
+
+    /**
+     * 声明与魔数交叉验证：任一方向不符即视为伪装。
+     * 未声明扩展名（无 {@code .}）是允许的——判定本来就只依赖魔数。
+     */
+    private void crossCheckAgainstDeclaration(MediaUploadCommand command, MediaType sniffed, byte[] payload) {
+        String declaredMime = command.declaredMimeType();
+        if (declaredMime != null && !declaredMime.isBlank()) {
+            MediaType declared = MediaType.byMime(declaredMime);
+            if (declared == null) {
+                throw ErrorCode.MEDIA_REJECTED.of("未登记的声明 MIME: " + declaredMime);
+            }
+            if (declared != sniffed) {
+                throw ErrorCode.MEDIA_REJECTED.of("声明 MIME " + declared.mime() + " 与服务端识别 "
+                        + sniffed.mime() + " 不一致");
+            }
+        }
+        String extension = extensionOf(command.declaredFileName());
+        if (!extension.isEmpty() && !sniffed.acceptsExtension(extension)) {
+            // .jpg 实为 exe 的两种结局都在这里拦住：要么魔数根本不在白名单，要么扩展名与真实类型不符
+            throw ErrorCode.MEDIA_REJECTED.of("扩展名 ." + extension + " 与实际内容 " + sniffed.mime() + " 不符");
+        }
+        require(payload.length >= 1, ErrorCode.VALIDATION_FAILED, "上传内容为空");
+    }
+
+    private void submitForModeration(MediaObject object, MediaType sniffed, Instant now) {
+        if (moderationQueue.findOpenByTarget(TARGET_TYPE_MEDIA, object.id()).isPresent()) {
+            return;
+        }
+        moderationQueue.insert(ModerationItem.queued(object.id(), object.tenantId(), TARGET_TYPE_MEDIA,
+                object.id(), "media." + sniffed.name().toLowerCase(Locale.ROOT),
+                ModerationItem.Machine.REVIEW, now));
+    }
+
+    private void enforceQuota(long tenantId, PublicId ownerId, long incoming) {
+        long ownerUsed = media.usedBytesByOwner(tenantId, ownerId);
+        if (ownerUsed + incoming > policy.ownerQuotaBytes()) {
+            throw ErrorCode.MEDIA_QUOTA_EXCEEDED.of("用户媒体配额已满：已用 " + ownerUsed + "，上限 "
+                    + policy.ownerQuotaBytes());
+        }
+        long tenantUsed = media.usedBytesByTenant(tenantId);
+        if (tenantUsed + incoming > policy.tenantQuotaBytes()) {
+            throw ErrorCode.MEDIA_QUOTA_EXCEEDED.of("学校媒体配额已满：已用 " + tenantUsed + "，上限 "
+                    + policy.tenantQuotaBytes());
+        }
+    }
+
+    /** 扫描器故障按"未完成"处理（返回 null），既不放行也不让基础设施抖动变成用户可见失败。 */
+    private VirusScanGateway.Verdict scanQuietly(PublicId mediaId, byte[] payload) {
+        try {
+            return virusScanner.scan(mediaId, payload);
+        } catch (VirusScanGateway.ScannerUnavailableException ex) {
+            return null;
+        }
+    }
+
+    /**
+     * 签发读取 URL。
+     *
+     * <p>顺序：对象状态（删除/隔离/未过审）→ 归属或内容策略结论。
+     * 内容策略只读取 {@link ContentAccessGateway#decideBatch} 的结论，媒体侧不判断读者身份细节。
+     */
+    public BlobStorageGateway.SignedUrl issueDownloadUrl(PublicId mediaId, ViewerAccess viewer) {
+        Objects.requireNonNull(viewer, "viewer");
+        MediaObject object = require(mediaId);
+        if (object.deleted()) {
+            throw ErrorCode.CONTENT_DELETED.of("媒体已进入回收流程: " + mediaId);
+        }
+        if (object.quarantine() || !MediaObject.APPROVED.equals(object.moderationState())) {
+            throw ErrorCode.CONTENT_REVIEW_REQUIRED.of("媒体尚未通过审核，不可分发: " + mediaId);
+        }
+        boolean owner = viewer.actorId() != null && viewer.actorId().equals(object.ownerId());
+        if (!owner && !readableViaLinkedContent(object, viewer)) {
+            throw ErrorCode.CONTENT_VISIBILITY_DENIED.of("读者无权读取该媒体: " + mediaId);
+        }
+        return storage.sign(object.objectKey(), time.now().plus(policy.signedUrlTtl()), aclVersion(object));
+    }
+
+    /** 挂载到内容后按内容策略判定：任一挂载内容对该读者可读即可读。 */
+    private boolean readableViaLinkedContent(MediaObject object, ViewerAccess viewer) {
+        List<PublicId> contentIds = media.linkedContentIds(object.id());
+        if (contentIds.isEmpty()) {
+            return false;
+        }
+        Map<PublicId, AccessDecision> decisions = access.decideBatch(viewer, contentIds);
+        return contentIds.stream()
+                .map(decisions::get)
+                .filter(Objects::nonNull)
+                .anyMatch(AccessDecision::allowed);
+    }
+
+    /** 内容上下文挂载媒体前的强校验：未通过审核的媒体不得出现在已发布内容里。 */
+    public void assertAttachable(ActiveTenant tenant, PublicId mediaId) {
+        Objects.requireNonNull(tenant, "tenant");
+        MediaObject object = require(mediaId);
+        tenant.requireSameTenant(object.tenantId());
+        if (object.deleted()) {
+            throw ErrorCode.CONTENT_DELETED.of("媒体已删除，不能挂载: " + mediaId);
+        }
+        if (MediaObject.REJECTED.equals(object.moderationState()) || object.quarantine()) {
+            throw ErrorCode.MEDIA_REJECTED.of("媒体被拒绝或隔离，不能挂载: " + mediaId);
+        }
+        if (!MediaObject.APPROVED.equals(object.moderationState())) {
+            throw ErrorCode.CONTENT_REVIEW_REQUIRED.of("媒体审核未完成，不能挂载: " + mediaId);
+        }
+    }
+
+    /** 审核联动：审核结论回写媒体状态（CAS，冲突即已被并发改过）。 */
+    public MediaObject applyModerationResult(PublicId mediaId, boolean approved) {
+        MediaObject object = require(mediaId);
+        MediaObject next = approved ? object.approved(time.now()) : object.rejected();
+        if (!media.update(next, object.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("媒体 " + mediaId + " 状态并发变更，请重读");
+        }
+        return next;
+    }
+
+    /** 复检通过回执：解除隔离并重新进入待审。 */
+    public MediaObject applyScanClean(PublicId mediaId) {
+        MediaObject object = require(mediaId);
+        if (!object.quarantine() || !MediaObject.PENDING.equals(object.moderationState())) {
+            return object;
+        }
+        MediaObject released = new MediaObject(object.id(), object.tenantId(), object.ownerId(), object.objectKey(),
+                object.mimeType(), object.byteSize(), object.sha256(), object.magicSniffed(),
+                MediaObject.PENDING, false, object.retentionUntil(), object.createdAt(), object.deletedAt(),
+                object.version() + 1);
+        if (!media.update(released, object.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("媒体 " + mediaId + " 复检并发冲突");
+        }
+        submitForModeration(released, MediaType.byMime(object.magicSniffed()), time.now());
+        return released;
+    }
+
+    /** 逻辑删除：进入回收期，ACL 版本立即变化使既有签名失效。 */
+    public MediaObject retire(ActiveTenant tenant, PublicId mediaId) {
+        Objects.requireNonNull(tenant, "tenant");
+        MediaObject object = require(mediaId);
+        tenant.requireSameTenant(object.tenantId());
+        if (object.deleted()) {
+            return object;
+        }
+        Instant now = time.now();
+        MediaObject deleted = object.markedDeleted(now, now.plus(policy.retentionPeriod()));
+        if (!media.update(deleted, object.version())) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("媒体 " + mediaId + " 并发变更，请重读");
+        }
+        return deleted;
+    }
+
+    /**
+     * 回收任务：物理删除已过回收期的对象（bytes + 行）。
+     *
+     * @return 本轮物理删除数量
+     */
+    public int reclaimExpired(int limit) {
+        Instant now = time.now();
+        int reclaimed = 0;
+        for (MediaObject candidate : media.findReclaimable(now, limit)) {
+            if (!candidate.reclaimableAt(now)) {
+                continue;
+            }
+            if (media.purge(candidate.id(), now) > 0) {
+                storage.delete(candidate.objectKey());
+                reclaimed++;
+            }
+        }
+        return reclaimed;
+    }
+
+    public MediaObject require(PublicId mediaId) {
+        return media.findById(mediaId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("媒体不存在: " + mediaId));
+    }
+
+    /**
+     * ACL 版本：审核状态 + 隔离位 + 删除态 + 行版本的指纹。
+     * 任一变化都会使既有签名 URL 失效，杜绝"删除后旧链接仍可读"。
+     */
+    public String aclVersion(MediaObject object) {
+        String raw = object.moderationState() + "|" + (object.quarantine() ? "q" : "-") + "|"
+                + (object.deletedAt() == null ? "live" : "gone") + "|" + object.version();
+        return sha256Hex(raw.getBytes(StandardCharsets.UTF_8)).substring(0, 16);
+    }
+
+    private void schedule(String jobType, String businessKey, Duration delay) {
+        // businessKey 唯一即任务幂等：同一媒体的同类任务不重复排队
+        jobs.appendIfAbsent(DurableJob.schedule(jobType + "#" + businessKey, jobType, businessKey,
+                time.now().plus(delay)));
+    }
+
+    private static byte[] prefixOf(byte[] payload) {
+        byte[] prefix = new byte[MediaTypeSniffer.MIN_PREFIX_BYTES];
+        for (int i = 0; i < prefix.length; i++) {
+            prefix[i] = i < payload.length ? payload[i] : 0;
+        }
+        return prefix;
+    }
+
+    /** 内容寻址 key：同内容同租户复用同一 key；跨租户不复用（配额与审计不串线）。 */
+    static String objectKeyOf(long tenantId, String sha256, MediaType type) {
+        return "t" + tenantId + "/" + sha256.substring(0, 2) + "/" + sha256.substring(2, 4) + "/"
+                + sha256 + "." + type.canonicalExtension();
+    }
+
+    static String extensionOf(String fileName) {
+        if (fileName == null) {
+            return "";
+        }
+        int dot = fileName.lastIndexOf('.');
+        if (dot < 0 || dot == fileName.length() - 1) {
+            return "";
+        }
+        return fileName.substring(dot + 1).toLowerCase(Locale.ROOT);
+    }
+
+    static String sha256Hex(byte[] payload) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return MediaTypeSniffer.toHex(digest.digest(payload));
+        } catch (NoSuchAlgorithmException ex) {
+            throw ErrorCode.INTERNAL_ERROR.of("SHA-256 不可用", ex);
+        }
+    }
+
+    private static void require(boolean condition, ErrorCode code, String detail) {
+        if (!condition) {
+            throw code.of(detail);
+        }
+    }
+
+    /** 上传命令；{@code declaredFileName} / {@code declaredMimeType} 来自客户端，仅用于交叉验证。 */
+    public record MediaUploadCommand(PublicId ownerId, String declaredFileName, String declaredMimeType,
+                                     byte[] payload, String traceId) {
+
+        public MediaUploadCommand {
+            payload = payload == null ? new byte[0] : payload.clone();
+        }
+
+        @Override
+        public byte[] payload() {
+            return payload.clone();
+        }
+    }
+
+    /**
+     * 受理结果。
+     *
+     * @param quarantined    隔离中：不可分发，等待复检/审核
+     * @param requiresReview 需要人工审核（进了审核队列）
+     */
+    public record MediaUploadReceipt(
+            PublicId mediaId,
+            String objectKey,
+            String mime,
+            long byteSize,
+            String sha256,
+            boolean reused,
+            boolean requiresReview,
+            boolean quarantined,
+            String moderationState) {
+
+        static MediaUploadReceipt accepted(MediaObject object, boolean requiresReview) {
+            return new MediaUploadReceipt(object.id(), object.objectKey(), object.mimeType(), object.byteSize(),
+                    object.sha256(), false, requiresReview, object.quarantine(), object.moderationState());
+        }
+
+        static MediaUploadReceipt pendingScan(MediaObject object) {
+            return new MediaUploadReceipt(object.id(), object.objectKey(), object.mimeType(), object.byteSize(),
+                    object.sha256(), false, true, true, object.moderationState());
+        }
+
+        static MediaUploadReceipt reused(MediaObject object) {
+            return new MediaUploadReceipt(object.id(), object.objectKey(), object.mimeType(), object.byteSize(),
+                    object.sha256(), true, !MediaObject.APPROVED.equals(object.moderationState()),
+                    object.quarantine(), object.moderationState());
+        }
+
+        public boolean distributable() {
+            return !quarantined && MediaObject.APPROVED.equals(moderationState);
+        }
+    }
+}

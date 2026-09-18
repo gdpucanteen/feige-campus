@@ -1,0 +1,310 @@
+package com.feige.v2.money.application;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+import com.feige.v2.contracts.event.EventKind;
+import com.feige.v2.contracts.idempotency.IdempotencyKey;
+import com.feige.v2.contracts.money.SettlementCommand;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.money.Money;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.money.domain.ledger.AccountNature;
+import com.feige.v2.money.domain.ledger.LedgerAccount;
+import com.feige.v2.money.domain.ledger.LedgerAccountType;
+import com.feige.v2.money.domain.ledger.LedgerBalanceSlot;
+import com.feige.v2.money.domain.ledger.LedgerEntry;
+import com.feige.v2.money.domain.ledger.LedgerLeg;
+import com.feige.v2.money.domain.ledger.LedgerSourceType;
+import com.feige.v2.money.domain.settlement.SettlementRecord;
+import com.feige.v2.money.domain.wallet.WalletAccount;
+import com.feige.v2.money.port.AuditTrailPort;
+import com.feige.v2.money.port.DomainEventPublisher;
+import com.feige.v2.money.port.IdempotentCommandRepository;
+import com.feige.v2.money.port.LedgerRepository;
+import com.feige.v2.money.port.SettlementRepository;
+import com.feige.v2.money.port.WalletRepository;
+
+/**
+ * 钱包用例：入账、冻结/解冻、提现申请与出款。
+ *
+ * <p>本服务<b>不直接写余额</b>：每一次变更都是一笔账本分录，钱包读模型由
+ * {@link LedgerApplicationService} 从分录净增量推导。因此"钱包里凭空多出的钱"在结构上不可能出现。
+ *
+ * <p>提现是两阶段的：申请时把资金冻结到 FROZEN 槽位并登记 PENDING 结算记录，
+ * 出款时以 {@link LedgerBalanceSlot#FROZEN} 消费同一笔结算命令，避免"冻结 + 出款"扣两次。
+ */
+public class WalletApplicationService {
+
+    private static final String RESOURCE_WALLET = "wallet_account";
+
+    private final LedgerApplicationService ledger;
+    private final LedgerRepository ledgerStore;
+    private final WalletRepository wallets;
+    private final SettlementRepository settlements;
+    private final SettlementApplicationService settleUseCase;
+    private final IdempotentCommandRepository idempotency;
+    private final DomainEventPublisher events;
+    private final AuditTrailPort audit;
+    private final TimeProvider time;
+    private final MoneyIdGenerator ids;
+
+    public WalletApplicationService(LedgerApplicationService ledger, LedgerRepository ledgerStore,
+                                    WalletRepository wallets, SettlementRepository settlements,
+                                    SettlementApplicationService settleUseCase, IdempotentCommandRepository idempotency,
+                                    DomainEventPublisher events, AuditTrailPort audit, TimeProvider time,
+                                    MoneyIdGenerator ids) {
+        this.ledger = Objects.requireNonNull(ledger, "ledger");
+        this.ledgerStore = Objects.requireNonNull(ledgerStore, "ledgerStore");
+        this.wallets = Objects.requireNonNull(wallets, "wallets");
+        this.settlements = Objects.requireNonNull(settlements, "settlements");
+        this.settleUseCase = Objects.requireNonNull(settleUseCase, "settleUseCase");
+        this.idempotency = Objects.requireNonNull(idempotency, "idempotency");
+        this.events = Objects.requireNonNull(events, "events");
+        this.audit = Objects.requireNonNull(audit, "audit");
+        this.time = Objects.requireNonNull(time, "time");
+        this.ids = Objects.requireNonNull(ids, "ids");
+    }
+
+    public record SlotCommand(long tenantId, PublicId accountId, Money amount, String businessEventId,
+                              PublicId sourceId, String reason, PublicId operatorId, String traceId) {
+
+        public SlotCommand {
+            Objects.requireNonNull(accountId, "accountId");
+            Objects.requireNonNull(amount, "amount");
+            Objects.requireNonNull(businessEventId, "businessEventId");
+            Objects.requireNonNull(sourceId, "sourceId");
+        }
+    }
+
+    public record WalletActionResult(PublicId accountId, Money available, Money frozen, String businessEventId,
+                                     boolean replayed) {
+    }
+
+    public record TopUpResult(PublicId walletAccountId, Money amount, boolean replayed, String businessEventId) {
+    }
+
+    public record WithdrawalResult(PublicId withdrawalId, PublicId walletAccountId, Money amount,
+                                   SettlementRecord.State state, boolean replayed) {
+    }
+
+    /**
+     * 人工/补偿入账（正常充值入账由支付确认路径完成）。
+     *
+     * <p>幂等键由调用方给出（通常是补偿工单号派生的确定性字符串），因此同一次补偿重放不会二次加钱。
+     */
+    public TopUpResult creditTopUp(SlotCommand command) {
+        LedgerAccount wallet = requireWalletAccount(command.tenantId(), command.accountId(), command.amount());
+        LedgerAccount cash = ledger.platformAccount(command.tenantId(), LedgerAccountType.USER_WALLET,
+                AccountNature.ASSET);
+        cash.requireCurrency(command.amount().currency());
+        List<LedgerLeg> legs = new ArrayList<>(2);
+        legs.add(new LedgerLeg(cash.accountId(), cash.nature().increasesOn(), LedgerBalanceSlot.AVAILABLE,
+                command.amount(), LedgerSourceType.TOP_UP, command.sourceId(), null));
+        legs.add(new LedgerLeg(wallet.accountId(), wallet.nature().increasesOn(), LedgerBalanceSlot.AVAILABLE,
+                command.amount(), LedgerSourceType.TOP_UP, command.sourceId(), null));
+        LedgerApplicationService.PostResult posted = ledger.post(command.businessEventId(), command.tenantId(), legs,
+                command.operatorId());
+        audit(RESOURCE_WALLET, command.tenantId(), "WALLET_TOP_UP_POSTED", wallet.accountId(),
+                posted.replayed() ? "REPLAYED" : "OK",
+                "amount=" + command.amount() + " key=" + command.businessEventId(), command.traceId());
+        return new TopUpResult(wallet.accountId(), command.amount(), posted.replayed(), command.businessEventId());
+    }
+
+    /** 冻结：AVAILABLE -> FROZEN 的同账户双式转移，超额冻结会因 FROZEN 链不足而失败。 */
+    public WalletActionResult freeze(SlotCommand command) {
+        return slotTransfer(command, true);
+    }
+
+    /** 解冻：FROZEN -> AVAILABLE。 */
+    public WalletActionResult unfreeze(SlotCommand command) {
+        return slotTransfer(command, false);
+    }
+
+    /**
+     * 提现申请：校验可用余额 -> 冻结资金 -> 登记 PENDING 结算记录。
+     *
+     * <p>此处不产生出款事实；出款只能由 {@link #completeWithdrawal} 消费已冻结的槽位。
+     */
+    public WithdrawalResult requestWithdrawal(long tenantId, PublicId walletAccountId, Money amount,
+                                             IdempotencyKey idempotencyKey, PublicId operatorId, String traceId) {
+        Objects.requireNonNull(idempotencyKey, "idempotencyKey");
+        LedgerAccount wallet = requireWalletAccount(tenantId, walletAccountId, amount);
+        Instant now = time.now();
+        String scopedKey = idempotencyKey.scopedTo(operatorId, "request-withdrawal");
+        String digest = walletAccountId.value() + '|' + amount.currency() + ':' + amount.minor();
+        IdempotentCommandRepository.CommandRecord reserved =
+                idempotency.reserve(scopedKey, operatorId, digest, now);
+        if (!reserved.createdThisCall()) {
+            reserved.requireSameRequest(digest);
+            if (reserved.completed()) {
+                SettlementRecord existing = settlements.requireById(PublicId.parse(reserved.resultRef()));
+                return new WithdrawalResult(existing.settlementId(), walletAccountId, existing.amount(),
+                        existing.state(), true);
+            }
+            throw ErrorCode.IDEMPOTENT_REPLAY.of("同一幂等键的提现申请正在处理中");
+        }
+        WalletAccount view = wallets.find(walletAccountId)
+                .orElseGet(() -> WalletAccount.open(walletAccountId, wallet.tenantId(), wallet.ownerId(),
+                        wallet.currency(), now));
+        if (view.available().isLessThan(amount)) {
+            throw ErrorCode.WITHDRAW_INSUFFICIENT_BALANCE
+                    .of("钱包 " + walletAccountId + " 可提现余额 " + view.available() + " 不足 " + amount);
+        }
+        PublicId withdrawalId = ids.next();
+        SettlementCommand payout = withdrawalCommand(tenantId, withdrawalId, walletAccountId, amount, now, traceId);
+        LedgerApplicationService.PostResult frozen = ledger.post(payout.businessEventId() + ":freeze", tenantId,
+                freezeLegs(wallet, amount, withdrawalId), operatorId);
+        if (frozen.replayed()) {
+            throw ErrorCode.LEDGER_ENTRY_DUPLICATE.of("提现 " + withdrawalId + " 的冻结分录已存在，拒绝重复受理");
+        }
+        SettlementRecord record = settlements.insert(SettlementRecord.request(payout, withdrawalId, operatorId, now));
+        idempotency.complete(scopedKey, withdrawalId.value(), now);
+        events.publish(EventKind.WITHDRAWAL_REQUESTED, ids.next(), withdrawalId, tenantId, now, traceId,
+                new MoneyEventPayloads.WithdrawalRequested(withdrawalId, walletAccountId, amount,
+                        record.businessEventId(), now));
+        audit(RESOURCE_WALLET, tenantId, "WITHDRAWAL_REQUESTED", withdrawalId, "OK",
+                "amount=" + amount + " wallet=" + walletAccountId, traceId);
+        return new WithdrawalResult(withdrawalId, walletAccountId, amount, record.state(), false);
+    }
+
+    /** 提现出款：以冻结槽位为付款来源，落 WITHDRAWAL 结算分录。 */
+    public WithdrawalResult completeWithdrawal(PublicId withdrawalId, PublicId operatorId) {
+        SettlementRecord record = settlements.requireById(withdrawalId);
+        requireWithdrawal(record);
+        SettlementCommand payout = payoutCommand(record);
+        SettlementApplicationService.SettlementResult settled =
+                settleUseCase.settle(payout, operatorId, LedgerBalanceSlot.FROZEN);
+        return new WithdrawalResult(record.settlementId(), record.payerAccountId(), record.amount(),
+                settled.state(), settled.ledgerReplayed());
+    }
+
+    /** 提现被拒：解冻回到 AVAILABLE，并把结算记录置 FAILED（不出款）。 */
+    public WithdrawalResult rejectWithdrawal(PublicId withdrawalId, String reason, PublicId operatorId) {
+        SettlementRecord record = settlements.requireById(withdrawalId);
+        requireWithdrawal(record);
+        Instant now = time.now();
+        LedgerAccount wallet = requireWalletAccount(record.tenantId(), record.payerAccountId(), record.amount());
+        ledger.post(record.businessEventId() + ":unfreeze", record.tenantId(),
+                unfreezeLegs(wallet, record.amount(), withdrawalId), operatorId);
+        SettlementRecord failed = settlements.save(record.failed(reason, now), record.expectedVersion());
+        audit(RESOURCE_WALLET, record.tenantId(), "WITHDRAWAL_REJECTED", withdrawalId, "FAILED",
+                reason == null ? "风控/渠道拒绝" : reason, failed.traceId());
+        return new WithdrawalResult(withdrawalId, wallet.accountId(), record.amount(), failed.state(), false);
+    }
+
+    public WalletAccount requireWallet(PublicId accountId) {
+        return wallets.require(accountId);
+    }
+
+    /**
+     * 风控冻结账户：只改账户配置，不写分录也不改余额；被冻结后任何新记账都会被
+     * {@code LEDGER_ACCOUNT_FROZEN} 拒绝（红冲除外）。
+     */
+    public LedgerAccount riskFreezeAccount(PublicId accountId, PublicId operatorId, String reason, String traceId) {
+        return changeFrozenFlag(accountId, true, operatorId, reason, traceId);
+    }
+
+    public LedgerAccount riskUnfreezeAccount(PublicId accountId, PublicId operatorId, String reason, String traceId) {
+        return changeFrozenFlag(accountId, false, operatorId, reason, traceId);
+    }
+
+    private LedgerAccount changeFrozenFlag(PublicId accountId, boolean frozen, PublicId operatorId, String reason,
+                                           String traceId) {
+        LedgerAccount account = ledger.account(accountId);
+        LedgerAccount updated = ledger.updateAccountConfig(account.withFrozen(frozen, account.version()),
+                account.version());
+        audit(RESOURCE_WALLET, account.tenantId(), frozen ? "ACCOUNT_RISK_FROZEN" : "ACCOUNT_RISK_UNFROZEN",
+                accountId, "OK", "operator=" + operatorId + " reason=" + reason, traceId);
+        return updated;
+    }
+
+    public CursorPage<LedgerEntry> statementOf(PublicId accountId, LedgerBalanceSlot slot, String cursor) {
+        return ledger.entriesOf(accountId, slot, cursor);
+    }
+
+    private WalletActionResult slotTransfer(SlotCommand command, boolean freezing) {
+        LedgerAccount account = requireWalletAccount(command.tenantId(), command.accountId(), command.amount());
+        List<LedgerLeg> legs = freezing ? freezeLegs(account, command.amount(), command.sourceId())
+                : unfreezeLegs(account, command.amount(), command.sourceId());
+        LedgerApplicationService.PostResult posted = ledger.post(command.businessEventId(), command.tenantId(), legs,
+                command.operatorId());
+        audit(RESOURCE_WALLET, command.tenantId(), freezing ? "WALLET_FROZEN" : "WALLET_UNFROZEN", account.accountId(),
+                posted.replayed() ? "REPLAYED" : "OK", "amount=" + command.amount() + " reason=" + command.reason(),
+                command.traceId());
+        WalletAccount view = wallets.find(command.accountId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("钱包读模型不存在: " + command.accountId()));
+        return new WalletActionResult(view.accountId(), view.available(), view.frozen(), command.businessEventId(),
+                posted.replayed());
+    }
+
+    private List<LedgerLeg> freezeLegs(LedgerAccount account, Money amount, PublicId sourceId) {
+        List<LedgerLeg> legs = new ArrayList<>(2);
+        legs.add(new LedgerLeg(account.accountId(), account.nature().decreasesOn(), LedgerBalanceSlot.AVAILABLE,
+                amount, LedgerSourceType.FREEZE, sourceId, null));
+        legs.add(new LedgerLeg(account.accountId(), account.nature().increasesOn(), LedgerBalanceSlot.FROZEN,
+                amount, LedgerSourceType.FREEZE, sourceId, null));
+        return legs;
+    }
+
+    private List<LedgerLeg> unfreezeLegs(LedgerAccount account, Money amount, PublicId sourceId) {
+        List<LedgerLeg> legs = new ArrayList<>(2);
+        legs.add(new LedgerLeg(account.accountId(), account.nature().increasesOn(), LedgerBalanceSlot.AVAILABLE,
+                amount, LedgerSourceType.UNFREEZE, sourceId, null));
+        legs.add(new LedgerLeg(account.accountId(), account.nature().decreasesOn(), LedgerBalanceSlot.FROZEN,
+                amount, LedgerSourceType.UNFREEZE, sourceId, null));
+        return legs;
+    }
+
+    private LedgerAccount requireWalletAccount(long tenantId, PublicId accountId, Money amount) {
+        LedgerAccount account = ledger.account(accountId);
+        account.requireTenant(tenantId);
+        account.requireCurrency(amount.currency());
+        return account;
+    }
+
+    private void requireWithdrawal(SettlementRecord record) {
+        if (record.kind() != SettlementCommand.SettlementKind.WITHDRAWAL) {
+            throw ErrorCode.SETTLEMENT_NOT_ELIGIBLE.of("结算 " + record.settlementId() + " 不是提现记录");
+        }
+    }
+
+    private SettlementCommand withdrawalCommand(long tenantId, PublicId withdrawalId, PublicId walletAccountId,
+                                                Money amount, Instant now, String traceId) {
+        return new SettlementCommand("withdrawal:" + withdrawalId + ":payout",
+                SettlementCommand.SettlementKind.WITHDRAWAL, withdrawalId, "withdrawal", tenantId, walletAccountId,
+                null, amount, now, traceId);
+    }
+
+    /** 从已登记的结算记录还原出款命令，避免调用方各拼一份幂等键。 */
+    private SettlementCommand payoutCommand(SettlementRecord record) {
+        return new SettlementCommand(record.businessEventId(), record.kind(), record.orderId(), record.aggregateType(),
+                record.tenantId(), record.payerAccountId(), record.payeeAccountId(), record.amount(),
+                record.requestedAt(), record.traceId());
+    }
+
+    private void audit(String resourceType, long tenantId, String action, PublicId resourceId, String outcome,
+                       String detail, String traceId) {
+        audit.record(AuditTrailPort.AuditFact.system(ids.next(), tenantId, action, resourceType, resourceId, outcome,
+                detail, traceId, time.now()));
+    }
+
+    public Optional<LedgerAccount> findWalletAccount(long tenantId, PublicId ownerId) {
+        return ledger.findAccountOfOwner(tenantId, LedgerAccountType.USER_WALLET, ownerId);
+    }
+
+    public LedgerAccount openWalletAccount(long tenantId, PublicId ownerId, String currency) {
+        Optional<LedgerAccount> existing = findWalletAccount(tenantId, ownerId);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        return ledgerStore.openAccount(
+                LedgerAccount.open(ids.next(), tenantId, LedgerAccountType.USER_WALLET, ownerId, currency));
+    }
+}

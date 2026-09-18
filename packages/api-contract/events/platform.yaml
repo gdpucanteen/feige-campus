@@ -1,0 +1,91 @@
+title: V2 统计与作业事件（EventKind.Category.STATS / JOB）
+description: |
+  可重建的派生事实与后台作业触发器。规则：
+  1. 允许丢弃：计数缺失由对账任务重算，页面发布失败由 durable job 重放；不得承载任何资金或授权事实。
+  2. 计数器事件必须携带 `dimension` 白名单内的维度，禁止把用户标识当维度（PII 进指标即泄露）。
+  3. `page.releaseRequested` 只触发发布作业，实际生效以 `PageTemplate.version` 与 release Outbox 为准。
+categories: [STATS, JOB]
+channels:
+  - category: STATS
+    name: feige.v2.stats.queue
+    type: quorum
+    durability: durable
+    delivery: rebuildable
+    ack: manual
+    ttlMs: 86400000
+    deadLetter:
+      exchange: feige.v2.dlx.exchange
+      routingKey: feige.v2.stats.dlq
+      then: 计数丢失由夜间对账重算
+  - category: JOB
+    name: feige.v2.job.queue
+    type: quorum
+    durability: durable
+    delivery: rebuildable
+    ack: manual
+    retryPolicy:
+      strategy: exponential
+      maxAttempts: 5
+      baseDelayMs: 5000
+      maxDelayMs: 600000
+    deadLetter:
+      exchange: feige.v2.dlx.exchange
+      routingKey: feige.v2.job.dlq
+      then: 落补偿工单，人工重放
+envelope:
+  $ref: './envelope.yaml'
+events:
+  stats.counterIncremented:
+    eventType: stats.counterIncremented
+    eventVersion: 1
+    aggregateType: stats
+    producer: platform
+    category: STATS
+    priority: LOW
+    consumedBy: [stats-aggregator]
+    payload:
+      type: object
+      required: [metric, dimension, delta, occurredAt]
+      additionalProperties: false
+      properties:
+        metric:
+          type: string
+          enum: [CONTENT_PUBLISHED, CONTENT_VIEWED, COMMENT_CREATED, DM_SENT, ORDER_CREATED,
+            ORDER_COMPLETED, VERIFICATION_SUBMITTED, VERIFICATION_APPROVED, PAYMENT_SUCCEEDED_COUNT,
+            REFUND_COUNT, WITHDRAWAL_COUNT, GMV_MINOR, AI_UNITS_CHARGED]
+        dimension:
+          type: string
+          enum: [TENANT, BOARD, DAY, CHANNEL, SERVICE_TYPE]
+          description: 聚合维度白名单；不允许 USER/PHONE 等个体标识
+        dimensionValue: { type: string, maxLength: 64 }
+        delta: { type: integer, format: int64, description: 计数增量为整数；GMV_MINOR 的 delta 单位是分 }
+        amountMinor: { type: ['integer', 'null'], format: int64, minimum: 0 }
+        currency: { type: ['string', 'null'], pattern: '^[A-Z]{3}$' }
+        occurredAt: { type: string, format: date-time }
+  page.releaseRequested:
+    eventType: page.releaseRequested
+    eventVersion: 1
+    aggregateType: page_template
+    producer: platform
+    category: JOB
+    priority: NORMAL
+    consumedBy: [page-release-job, page-cache]
+    payload:
+      type: object
+      required: [pageId, tenantId, action, targetVersion, requestedAt]
+      additionalProperties: false
+      properties:
+        pageId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        tenantId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        action: { type: string, enum: [PUBLISH, OFFLINE, ROLLBACK] }
+        targetVersion: { type: integer, format: int64, minimum: 1 }
+        expectedVersion: { type: integer, format: int64, minimum: 0 }
+        schemaFingerprint: { type: string, maxLength: 64 }
+        requestedBy:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        requestedAt: { type: string, format: date-time }

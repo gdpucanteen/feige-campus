@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.feige.v2</groupId>
+        <artifactId>feige-campus-v2</artifactId>
+        <version>2.0.0</version>
+    </parent>
+    <artifactId>feige-kernel</artifactId>
+    <name>feige-kernel</name>
+    <description>V2 Kernel：纯 Java 值对象、错误码、时间、游标（禁止任何框架与第三方依赖）</description>
+</project>

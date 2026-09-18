@@ -1,0 +1,35 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: feige-v2-backend
+  labels:
+    app.kubernetes.io/name: feige-v2-backend
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: feige-v2-backend
+  ports:
+    - name: http
+      port: 8082
+      targetPort: http
+      appProtocol: http
+---
+# 指标端口单独成 Service：ServiceMonitor 只抓 /actuator/prometheus，
+# 便于用 NetworkPolicy 把"谁能抓指标"与"谁能打业务流量"分开管。
+apiVersion: v1
+kind: Service
+metadata:
+  name: feige-v2-backend-metrics
+  labels:
+    app.kubernetes.io/name: feige-v2-backend
+    feige.v2/component: metrics
+spec:
+  type: ClusterIP
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: feige-v2-backend
+  ports:
+    - name: metrics
+      port: 8082
+      targetPort: http
+      appProtocol: http

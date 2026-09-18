@@ -1,0 +1,590 @@
+package com.feige.v2.content.application;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.contracts.access.ContentVisibilitySnapshot;
+import com.feige.v2.contracts.access.ViewerAccess;
+import com.feige.v2.contracts.event.DomainEventEnvelope;
+import com.feige.v2.contracts.event.EventKind;
+import com.feige.v2.contracts.identity.AuthorSnapshot;
+import com.feige.v2.content.application.ContentCacheKeyFactory.ViewerClass;
+import com.feige.v2.content.config.ContentPolicyConfiguration;
+import com.feige.v2.content.domain.AccessPurpose;
+import com.feige.v2.content.domain.Content;
+import com.feige.v2.content.domain.ContentInteractionAction;
+import com.feige.v2.content.domain.ContentListQuery;
+import com.feige.v2.content.domain.ContentOutlet;
+import com.feige.v2.content.domain.ContentStatus;
+import com.feige.v2.content.domain.ContentType;
+import com.feige.v2.content.domain.ReviewRecord;
+import com.feige.v2.content.domain.SchoolAccessPolicy;
+import com.feige.v2.content.domain.ShareGrant;
+import com.feige.v2.content.port.AccessPolicyRepository;
+import com.feige.v2.content.port.AuthorQueryPort;
+import com.feige.v2.content.port.ContentCachePort;
+import com.feige.v2.content.port.ContentRepository;
+import com.feige.v2.content.port.DomainEventPublisher;
+import com.feige.v2.content.port.IdempotentCommandRepository;
+import com.feige.v2.content.port.MediaAccessPort;
+import com.feige.v2.content.port.NotificationMirrorPort;
+import com.feige.v2.content.port.ShareGrantRepository;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.kernel.time.TimeProvider;
+
+/**
+ * 内容写侧用例。
+ *
+ * <p>每个用例固定四件事：服务端上下文（租户/角色/认证状态）、幂等键、状态机迁移、事件与缓存失效。
+ * 读取一律委派给 {@link ContentOutletService}，这样"写完自己回读"也不会绕过策略。
+ */
+public final class ContentApplicationService {
+
+    private final ContentRepository contents;
+    private final AuthorQueryPort authors;
+    private final MediaAccessPort media;
+    private final IdempotentCommandRepository idempotency;
+    private final DomainEventPublisher events;
+    private final NotificationMirrorPort notifications;
+    private final ShareGrantRepository shareGrants;
+    private final AccessPolicyRepository policyRepository;
+    private final ContentAccessPolicy access;
+    private final ContentCacheKeyFactory keys;
+    private final ContentCachePort cache;
+    private final ContentOutletService outlets;
+    private final ContentPolicyConfiguration settings;
+    private final TimeProvider time;
+
+    public ContentApplicationService(ContentRepository contents, AuthorQueryPort authors, MediaAccessPort media,
+                                     IdempotentCommandRepository idempotency, DomainEventPublisher events,
+                                     NotificationMirrorPort notifications, ShareGrantRepository shareGrants,
+                                     AccessPolicyRepository policyRepository, ContentAccessPolicy access,
+                                     ContentCacheKeyFactory keys, ContentCachePort cache,
+                                     ContentOutletService outlets, ContentPolicyConfiguration settings,
+                                     TimeProvider time) {
+        this.contents = Objects.requireNonNull(contents, "contents");
+        this.authors = Objects.requireNonNull(authors, "authors");
+        this.media = Objects.requireNonNull(media, "media");
+        this.idempotency = Objects.requireNonNull(idempotency, "idempotency");
+        this.events = Objects.requireNonNull(events, "events");
+        this.notifications = Objects.requireNonNull(notifications, "notifications");
+        this.shareGrants = Objects.requireNonNull(shareGrants, "shareGrants");
+        this.policyRepository = Objects.requireNonNull(policyRepository, "policyRepository");
+        this.access = Objects.requireNonNull(access, "access");
+        this.keys = Objects.requireNonNull(keys, "keys");
+        this.cache = Objects.requireNonNull(cache, "cache");
+        this.outlets = Objects.requireNonNull(outlets, "outlets");
+        this.settings = Objects.requireNonNull(settings, "settings");
+        this.time = Objects.requireNonNull(time, "time");
+    }
+
+    /** 管理动作词表：折叠只影响分发权重，下架会改变可读性，两者不能混成一个开关。 */
+    public enum Moderation {
+        PIN, UNPIN, COLLAPSE, EXPAND, HIDE, UNHIDE, ARCHIVE
+    }
+
+    // ------------------------------------------------------------------ 发布
+
+    public ContentOperationResult publish(CommandContext ctx, ContentCommands.Publish cmd) {
+        String action = "content.publish";
+        String scope = ctx.scopedIdempotencyKey(action);
+        ContentOperationResult replay = replayOf(scope, ctx);
+        if (replay != null) {
+            return replay;
+        }
+        idempotency.requireProceed(idempotency.start(scope, ctx.actorId(), action));
+        try {
+            activeAuthor(ctx);
+            if (cmd.type().adminOnly() && !ctx.administrative()) {
+                throw new V2Exception(ErrorCode.ACCESS_DENIED, "内容类型 " + cmd.type() + " 仅管理端可发布");
+            }
+            SchoolAccessPolicy policy = currentPolicy(ctx.tenantId());
+            PublicId contentId = PublicId.random();
+            media.requireUsable(ctx.tenantId(), ctx.actorId(), cmd.media());
+            ContentVisibilitySnapshot visibility = snapshotFor(contentId, ctx, cmd.anonymous(), cmd.visibility(),
+                    policy);
+            Content content = Content.create(new Content.NewContent(contentId, ctx.tenantId(), ctx.actorId(),
+                    cmd.type(), cmd.boardId(), new LinkedHashSet<>(cmd.topicIds()), cmd.media(), cmd.body(), null, null,
+                    cmd.lostAndFound()), visibility, time);
+            contents.insert(content.toRecord());
+            idempotency.complete(scope, contentId.value());
+            syncAfterWrite(ctx, content, null, "首次提交", false);
+            return resultOf(content, policy.policyVersion(), false);
+        } catch (RuntimeException ex) {
+            idempotency.abandon(scope);
+            throw ex;
+        }
+    }
+
+    /** 转发：先过源内容的策略，再固化转发者自己的可见性快照。 */
+    public ContentOperationResult repost(CommandContext ctx, ContentCommands.Repost cmd) {
+        String action = "content.repost";
+        String scope = ctx.scopedIdempotencyKey(action);
+        ContentOperationResult replay = replayOf(scope, ctx);
+        if (replay != null) {
+            return replay;
+        }
+        idempotency.requireProceed(idempotency.start(scope, ctx.actorId(), action));
+        try {
+            Content source = load(cmd.sourceContentId());
+            if (source.tenantId() != ctx.tenantId() && !ctx.tenant().viewScopeAllowed(source.tenantId())) {
+                throw new V2Exception(ErrorCode.TENANT_MISMATCH, "不允许跨校转发该内容");
+            }
+            AccessDecision decision = access.canInteract(
+                    ctx.viewerAccess(currentPolicy(source.tenantId()).policyVersion()), source,
+                    ContentInteractionAction.REPOST);
+            if (!decision.allowed()) {
+                // 读不到源正文的人不允许转发，否则转发附言会成为绕过认证的旁路。
+                throw new V2Exception(decision.errorCodeOrDefault(), "源内容当前不可转发");
+            }
+            activeAuthor(ctx);
+            SchoolAccessPolicy policy = currentPolicy(ctx.tenantId());
+            PublicId contentId = PublicId.random();
+            media.requireUsable(ctx.tenantId(), ctx.actorId(), cmd.media());
+            ContentVisibilitySnapshot visibility = snapshotFor(contentId, ctx, cmd.anonymous(), cmd.visibility(),
+                    policy);
+            Content content = Content.create(new Content.NewContent(contentId, ctx.tenantId(), ctx.actorId(),
+                    ContentType.REPOST, cmd.boardId(), new LinkedHashSet<>(cmd.topicIds()), cmd.media(), cmd.note(),
+                    cmd.sourceContentId(), cmd.note(), null), visibility, time);
+            contents.insert(content.toRecord());
+            idempotency.complete(scope, contentId.value());
+            syncAfterWrite(ctx, content, null, "转发", false);
+            return resultOf(content, policy.policyVersion(), false);
+        } catch (RuntimeException ex) {
+            idempotency.abandon(scope);
+            throw ex;
+        }
+    }
+
+    /** 草稿提交审核：草稿没有正文出口，因此不产生任何索引动作。 */
+    public ContentOperationResult submitForReview(CommandContext ctx, PublicId contentId) {
+        Content content = load(contentId);
+        ctx.tenant().requireSameTenant(content.tenantId());
+        ViewerAccess viewer = ctx.viewerAccess(currentPolicy(content.tenantId()).policyVersion());
+        requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.EDIT), "只有作者可提交审核");
+        ContentStatus before = content.status();
+        long expectedLock = content.lockVersion();
+        content.submitForReview(time);
+        contents.update(content, expectedLock);
+        syncAfterWrite(ctx, content, before, "作者提交审核", false);
+        return resultOf(content, currentPolicy(content.tenantId()).policyVersion(), false);
+    }
+
+    // ------------------------------------------------------------------ 编辑 / 删除
+
+    public ContentOperationResult edit(CommandContext ctx, PublicId contentId, ContentCommands.Edit cmd) {
+        // 幂等动作名带上内容 ID：同一幂等键改投别的内容必须被识别为键复用。
+        String action = "content.edit:" + contentId.value();
+        String scope = ctx.scopedIdempotencyKey(action);
+        ContentOperationResult replay = replayOf(scope, ctx);
+        if (replay != null) {
+            return replay;
+        }
+        idempotency.requireProceed(idempotency.start(scope, ctx.actorId(), action));
+        try {
+            Content content = load(contentId);
+            ctx.tenant().requireSameTenant(content.tenantId());
+            ViewerAccess viewer = ctx.viewerAccess(currentPolicy(content.tenantId()).policyVersion());
+            requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.EDIT), "只有作者可编辑");
+            if (cmd.media() != null) {
+                media.requireUsable(content.tenantId(), ctx.actorId(), cmd.media());
+            }
+            ContentStatus before = content.status();
+            long expectedLock = content.lockVersion();
+            content.editContent(cmd.body(), cmd.media(), cmd.topicIds(), time);
+            contents.update(content, expectedLock);
+            idempotency.complete(scope, content.id().value());
+            syncAfterWrite(ctx, content, before, "作者编辑", true);
+            return resultOf(content, currentPolicy(content.tenantId()).policyVersion(), false);
+        } catch (RuntimeException ex) {
+            idempotency.abandon(scope);
+            throw ex;
+        }
+    }
+
+    public ContentOperationResult delete(CommandContext ctx, PublicId contentId) {
+        String action = "content.delete:" + contentId.value();
+        String scope = ctx.scopedIdempotencyKey(action);
+        ContentOperationResult replay = replayOf(scope, ctx);
+        if (replay != null) {
+            return replay;
+        }
+        idempotency.requireProceed(idempotency.start(scope, ctx.actorId(), action));
+        try {
+            Content content = load(contentId);
+            ViewerAccess viewer = ctx.viewerAccess(currentPolicy(content.tenantId()).policyVersion());
+            AccessDecision own = access.canInteract(viewer, content, ContentInteractionAction.EDIT);
+            if (!own.allowed()) {
+                requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.MODERATE),
+                        "只有作者或版主可删除");
+            }
+            ContentStatus before = content.status();
+            long expectedLock = content.lockVersion();
+            content.softDelete(time, ctx.actorId());
+            contents.update(content, expectedLock);
+            media.release(content.tenantId(), content.authorId(), content.mediaRefs());
+            idempotency.complete(scope, content.id().value());
+            invalidate(content);
+            notifications.evict(content.id(), currentPolicy(content.tenantId()).policyVersion());
+            emitSearchDelete(content, ctx.traceId());
+            emitStateChanged(content, before, content.status(), ctx.actorId(), ctx.traceId(), "删除");
+            return resultOf(content, currentPolicy(content.tenantId()).policyVersion(), false);
+        } catch (RuntimeException ex) {
+            idempotency.abandon(scope);
+            throw ex;
+        }
+    }
+
+    /**
+     * 失物招领标记归还：作者或版主可执行，归还事实本身是内容状态的一部分，
+     * 因此同样要走状态写路径（CAS + 缓存失效 + 重索引）。
+     */
+    public ContentOperationResult markLostAndFoundResolved(CommandContext ctx, PublicId contentId) {
+        Content content = load(contentId);
+        ctx.tenant().requireSameTenant(content.tenantId());
+        ViewerAccess viewer = ctx.viewerAccess(currentPolicy(content.tenantId()).policyVersion());
+        AccessDecision own = access.canInteract(viewer, content, ContentInteractionAction.EDIT);
+        if (!own.allowed()) {
+            requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.MODERATE),
+                    "只有作者或版主可标记归还");
+        }
+        ContentStatus before = content.status();
+        long expectedLock = content.lockVersion();
+        content.resolveLostAndFound(ctx.actorId(), time);
+        contents.update(content, expectedLock);
+        syncAfterWrite(ctx, content, before, "失物招领标记归还", false);
+        return resultOf(content, currentPolicy(content.tenantId()).policyVersion(), false);
+    }
+
+    // ------------------------------------------------------------------ 管理与审核
+
+    public ContentOperationResult moderate(CommandContext ctx, PublicId contentId, Moderation moderation,
+                                           String reason) {
+        if (reason == null || reason.isBlank()) {
+            throw ErrorCode.VALIDATION_FAILED.of("管理动作必须记录理由，否则事件消费方无法解释状态来源");
+        }
+        Content content = load(contentId);
+        ViewerAccess viewer = ctx.viewerAccess(currentPolicy(content.tenantId()).policyVersion());
+        requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.MODERATE),
+                "该操作需要版主/管理员权限");
+        ContentStatus before = content.status();
+        long expectedLock = content.lockVersion();
+        switch (moderation) {
+            case PIN -> content.pin(time);
+            case UNPIN -> content.unpin(time);
+            case COLLAPSE -> content.collapse(time);
+            case EXPAND -> content.expand(time);
+            case HIDE -> content.hide(time);
+            case UNHIDE -> content.unhide(time);
+            case ARCHIVE -> content.archive(time);
+        }
+        contents.update(content, expectedLock);
+        boolean statusChanged = before != content.status();
+        syncAfterWrite(ctx, content, before, reason, statusChanged);
+        return resultOf(content, currentPolicy(content.tenantId()).policyVersion(), false);
+    }
+
+    /** 审核结论：通过则发布，驳回回到草稿；两种结果都会失效缓存并重算索引。 */
+    public ContentOperationResult review(CommandContext ctx, PublicId contentId, ContentCommands.Review review) {
+        Content content = load(contentId);
+        ViewerAccess viewer = ctx.viewerAccess(currentPolicy(content.tenantId()).policyVersion());
+        requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.MODERATE), "该操作需要审核权限");
+        SchoolAccessPolicy policy = currentPolicy(content.tenantId());
+        ReviewRecord record = review.approved()
+                ? ReviewRecord.approved(review.reviewerId(), time.now(), review.reason(), review.evidenceType(),
+                policy.policyVersion())
+                : ReviewRecord.rejected(review.reviewerId(), time.now(), review.reason(), review.evidenceType(),
+                policy.policyVersion());
+        ContentStatus before = content.status();
+        long expectedLock = content.lockVersion();
+        if (review.approved()) {
+            content.approve(record, time);
+        } else {
+            content.reject(record, time);
+        }
+        contents.update(content, expectedLock);
+        syncAfterWrite(ctx, content, before, review.reason(), true);
+        return resultOf(content, policy.policyVersion(), false);
+    }
+
+    // ------------------------------------------------------------------ 列表（出口 2 的用例入口）
+
+    public CursorPage<ContentListItem> profileFeed(ViewerAccess viewer, long tenantId, PublicId authorId,
+                                                   String cursor, int limit) {
+        return outlets.list(viewer, ContentListQuery.authorHome(tenantId,
+                Objects.requireNonNull(authorId, "authorId"), cursor, settings.clampPageSize(limit)));
+    }
+
+    public CursorPage<ContentListItem> feed(ViewerAccess viewer, long tenantId, String cursor, int limit) {
+        return outlets.list(viewer, ContentListQuery.feed(tenantId, cursor, settings.clampPageSize(limit)));
+    }
+
+    /** 审核队列：必须带审计理由；非管理员拿到空页（候选被 canList 整条丢弃）。 */
+    public CursorPage<ContentListItem> reviewQueue(ViewerAccess viewer, long tenantId, String cursor, int limit,
+                                                   String reviewJustification) {
+        ContentListQuery query = ContentListQuery.reviewQueue(tenantId, cursor, settings.clampPageSize(limit));
+        CursorPage<Content> page = contents.list(query);
+        ContentListAccess listAccess = access.canList(viewer,
+                ContentListQueryContext.forReview(query, page.items(), reviewJustification));
+        long policyVersion = currentPolicy(tenantId).policyVersion();
+        List<ContentListItem> items = new ArrayList<>();
+        for (Content content : listAccess.allowed()) {
+            AccessDecision decision = listAccess.decisionOf(content.id());
+            AuthorPresentation author = access.presentation(content.visibility(), decision, null);
+            items.add(new ContentListItem(content.id(), content.type(), content.status(),
+                    OutletProjection.project(ContentOutlet.DETAIL, decision,
+                            content.summary(decision, settings.searchExcerptCodePoints()), author, policyVersion),
+                    author, content.boardId(), content.createdAt(), content.publishedAt(), content.pinned(),
+                    policyVersion));
+        }
+        return new CursorPage<>(List.copyOf(items), page.nextCursor(), page.hasMore());
+    }
+
+    // ------------------------------------------------------------------ 分享令牌
+
+    /**
+     * 签发分享令牌。
+     *
+     * <p>令牌只承载"指向哪条内容"，不承载权限也不承载正文字节；兑换时必须重新过一次策略。
+     */
+    public ShareGrant issueShare(CommandContext ctx, ContentCommands.ShareIssue cmd) {
+        Content content = load(cmd.contentId());
+        SchoolAccessPolicy policy = currentPolicy(content.tenantId());
+        ViewerAccess viewer = ctx.viewerAccess(policy.policyVersion());
+        requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.SHARE), "当前身份不能分享该内容");
+        Instant now = time.now();
+        Instant expiresAt = now.plus(cmd.ttl() == null ? settings.defaultShareTtl() : cmd.ttl());
+        ShareGrant grant = new ShareGrant(PublicId.random(), PublicId.random(), content.id(), content.tenantId(),
+                ctx.actorId(), policy.policyVersion(), now, expiresAt, null);
+        shareGrants.issue(grant);
+        return grant;
+    }
+
+    public void revokeShare(CommandContext ctx, PublicId grantId) {
+        ShareGrant grant = shareGrants.findById(grantId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("分享令牌不存在"));
+        if (!grant.createdBy().equals(ctx.actorId()) && !ctx.administrative()) {
+            throw new V2Exception(ErrorCode.ACCESS_DENIED, "只能撤销自己签发的分享令牌");
+        }
+        shareGrants.revoke(grant.grantId(), grant.revokeAt(time.now()));
+    }
+
+    // ------------------------------------------------------------------ 策略变更（事件消费侧）
+
+    /**
+     * 学校策略版本变更后的失效与重算（单页；worker 按 nextCursor 驱动）。
+     *
+     * <p>可见性快照<b>不回写</b>：它记录"当时生效的策略版本"，改写历史会让审计无法复现。
+     * 需要重算的是索引文档的 filter 字段与全部缓存投影；分享令牌一并作废——
+     * 一条长有效期的链接不应跨越"学校突然开启认证"继续放行。
+     */
+    public PolicyChange handleAccessPolicyChange(long tenantId, long previousVersion, long newVersion,
+                                                 String cursor, int limit) {
+        if (newVersion <= previousVersion) {
+            throw new V2Exception(ErrorCode.VALIDATION_FAILED, "策略版本必须递增");
+        }
+        CursorPage<Content> stale = contents.listStalePolicyVersion(tenantId, newVersion, cursor,
+                settings.clampPageSize(limit));
+        List<PublicId> contentIds = stale.items().stream().map(Content::id).toList();
+        List<PublicId> exposedAuthorIds = stale.items().stream()
+                .map(content -> content.visibility().exposedAuthorId()).distinct().toList();
+        List<String> evicted = keys.policyChangeKeys(tenantId, previousVersion, contentIds, exposedAuthorIds);
+        cache.evict(evicted);
+        List<PublicId> reindexed = new ArrayList<>();
+        for (Content content : stale.items()) {
+            emitSearchUpsert(content, null);
+            reindexed.add(content.id());
+        }
+        int revokedShares = shareGrants.revokeAllForTenant(tenantId, newVersion);
+        return new PolicyChange(tenantId, previousVersion, newVersion, evicted.size(), reindexed,
+                stale.nextCursor(), stale.hasMore(), revokedShares);
+    }
+
+    /**
+     * 读者认证状态变化后的定向失效（消费 {@code studentVerification.changed}）。
+     *
+     * @param previousClass                变化<b>前</b>的读者类别，决定哪些 key 里可能存着旧的高光投影
+     * @param previouslyReadableContentIds 该读者此前有权读取的内容
+     */
+    public List<String> invalidateForViewer(long tenantId, PublicId viewerId, ViewerClass previousClass,
+                                            List<PublicId> previouslyReadableContentIds) {
+        long policyVersion = currentPolicy(tenantId).policyVersion();
+        List<String> evicted = keys.viewerVerificationChangeKeys(tenantId, policyVersion, viewerId, previousClass,
+                previouslyReadableContentIds);
+        cache.evict(evicted);
+        return evicted;
+    }
+
+    /** @param evictedKeys 已提交的失效 key 数量；nextCursor 供 worker 继续分页 */
+    public record PolicyChange(long tenantId, long previousVersion, long newVersion, int evictedKeys,
+                               List<PublicId> reindexedContentIds, String nextCursor, boolean hasMore,
+                               int revokedShareGrants) {
+
+        public PolicyChange {
+            reindexedContentIds = reindexedContentIds == null ? List.of() : List.copyOf(reindexedContentIds);
+        }
+    }
+
+    // ------------------------------------------------------------------ 内部
+
+    private ContentVisibilitySnapshot snapshotFor(PublicId contentId, CommandContext ctx, boolean anonymous,
+                                                 ContentVisibilitySnapshot.Visibility visibility,
+                                                 SchoolAccessPolicy policy) {
+        // 认证学校取命令上下文（服务端签发）；作者事后掉认证不会改写这里。
+        Long verificationSchool = ctx.verification().verified() ? ctx.verificationSchoolId() : null;
+        // 别名一律预生成：作者之后在编辑里开启匿名时无需重新签发身份，也保证缓存 key 稳定。
+        PublicId pseudonym = authors.pseudonymFor(ctx.actorId(), ctx.tenantId());
+        return new ContentVisibilitySnapshot(contentId, ctx.tenantId(), ctx.actorId(), ctx.verification(),
+                verificationSchool, anonymous, pseudonym, visibility, policy.policyVersion());
+    }
+
+    private void activeAuthor(CommandContext ctx) {
+        AuthorSnapshot author = authors.findAuthor(ctx.actorId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("作者不存在: " + ctx.actorId()));
+        if (!author.active()) {
+            throw new V2Exception(ErrorCode.ACCOUNT_DISABLED, "账号已停用，不能发布内容");
+        }
+        // 写入只允许落在自己学校（平台管理员除外）：内容学校一旦写错，策略就会用错闸门。
+        if (!ctx.administrative() && author.homeSchoolId() != null && author.homeSchoolId() != ctx.tenantId()) {
+            throw new V2Exception(ErrorCode.TENANT_MISMATCH, "账号归属学校与当前安全租户不一致");
+        }
+    }
+
+    private SchoolAccessPolicy currentPolicy(long tenantId) {
+        return policyRepository.currentPolicy(tenantId, time.now());
+    }
+
+    private Content load(PublicId contentId) {
+        return contents.findById(contentId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("内容不存在: " + contentId));
+    }
+
+    private void requireAllowed(AccessDecision decision, String detail) {
+        if (decision == null || !decision.allowed()) {
+            throw new V2Exception(decision == null ? ErrorCode.ACCESS_DENIED : decision.errorCodeOrDefault(), detail);
+        }
+    }
+
+    /**
+     * 写后副作用：失效缓存 → 同步索引 → 发布事件。
+     *
+     * <p>顺序不能颠倒：先失效缓存，"事件消费与读取并发"的窗口里最多是多算一次，不会读到旧投影。
+     *
+     * @param before               迁移前状态，{@code null} 表示首次落库
+     * @param announceIndexRemoval 内容退出索引时是否显式发删除事件（首次提交的内容不需要）
+     */
+    private void syncAfterWrite(CommandContext ctx, Content content, ContentStatus before, String reason,
+                                boolean announceIndexRemoval) {
+        invalidate(content);
+        boolean becamePublished = before == null || !before.published();
+        if (content.status().indexable()) {
+            emitSearchUpsert(content, ctx.traceId());
+            if (becamePublished) {
+                emit(EventKind.CONTENT_PUBLISHED, content, new PublishedPayload(content.id().value(),
+                        content.tenantId(), content.visibility().exposedAuthorId().value(), content.type().name(),
+                        content.revision(), currentPolicy(content.tenantId()).policyVersion(), ctx.traceId()),
+                        ctx.traceId());
+                mirrorNotification(content);
+            }
+        } else if (announceIndexRemoval) {
+            emitSearchDelete(content, ctx.traceId());
+        }
+        emitStateChanged(content, before, content.status(), ctx.actorId(), ctx.traceId(), reason);
+    }
+
+    /**
+     * 通知镜像：预览文本按"最严格的公开读者"（未登录访客）生成。
+     *
+     * <p>通知收件人各自权限不同，正文必须在投递时按收件人重新解析
+     * （{@code ContentOutletService#notificationBody}），镜像里只允许出现所有人都能看到的那份文本。
+     */
+    private void mirrorNotification(Content content) {
+        long policyVersion = currentPolicy(content.tenantId()).policyVersion();
+        AccessDecision strictest = access.canRead(
+                ViewerAccess.anonymous(content.tenantId(), policyVersion), content, AccessPurpose.USER_READ, null);
+        notifications.mirror(new NotificationMirrorPort.MirroredContent(content.id(), content.tenantId(),
+                policyVersion, content.visibility().exposedAuthorId(), content.status().name(),
+                content.summary(strictest, settings.searchExcerptCodePoints()), time.now()));
+    }
+
+    private void invalidate(Content content) {
+        long policyVersion = currentPolicy(content.tenantId()).policyVersion();
+        cache.evict(keys.policyChangeKeys(content.tenantId(), policyVersion, List.of(content.id()),
+                List.of(content.visibility().exposedAuthorId())));
+    }
+
+    private void emitSearchUpsert(Content content, String traceId) {
+        emit(EventKind.SEARCH_INDEX_UPSERT, content, outlets.indexDocument(content.id()), traceId);
+    }
+
+    private void emitSearchDelete(Content content, String traceId) {
+        emit(EventKind.SEARCH_INDEX_DELETE, content, new IndexDeletePayload(content.id().value(), content.tenantId(),
+                currentPolicy(content.tenantId()).policyVersion()), traceId);
+    }
+
+    private void emitStateChanged(Content content, ContentStatus from, ContentStatus to, PublicId actorId,
+                                  String traceId, String reason) {
+        emit(EventKind.CONTENT_STATE_CHANGED, content, new StateChangedPayload(content.id().value(),
+                content.tenantId(), from == null ? "NEW" : from.name(), to.name(), content.revision(),
+                currentPolicy(content.tenantId()).policyVersion(),
+                publicActorFor(content, actorId), reason), traceId);
+    }
+
+    /**
+     * 事件里的操作者标识必须是"公开身份"：匿名作者以自己的账号触发状态变更时，
+     * 真实 userId 一旦进入扇出事件，所有下游读模型与通知都会永久带上它。
+     * 审核人（非作者）的身份不属于同一人，保持原样以便追责。
+     */
+    private static String publicActorFor(Content content, PublicId actorId) {
+        if (actorId == null) {
+            return null;
+        }
+        if (content.visibility().anonymous() && actorId.equals(content.authorId())) {
+            return content.visibility().authorPseudonymId().value();
+        }
+        return actorId.value();
+    }
+
+    private void emit(EventKind kind, Content content, Object payload, String traceId) {
+        events.publish(DomainEventEnvelope.of(kind, PublicId.random().value(), content.id().value(),
+                content.tenantId(), time.now(), traceId, payload));
+    }
+
+    private ContentOperationResult resultOf(Content content, long policyVersion, boolean replay) {
+        return new ContentOperationResult(content.id(), content.status(), content.revision(), policyVersion,
+                content.type().requiresReview() && !content.status().published(), replay,
+                keys.detailKeyPattern(content.tenantId(), policyVersion, content.id()));
+    }
+
+    private ContentOperationResult replayOf(String scope, CommandContext ctx) {
+        Optional<String> existing = idempotency.existingResult(scope);
+        if (existing.isEmpty()) {
+            return null;
+        }
+        Content content = load(PublicId.parse(existing.get()));
+        if (!content.authorId().equals(ctx.actorId())) {
+            // 幂等键作用域已含 actorId，走到这里说明键构造有误，宁可失败也不返回他人内容。
+            throw new V2Exception(ErrorCode.IDEMPOTENT_KEY_REUSED, "幂等键复用于不同资源");
+        }
+        return resultOf(content, currentPolicy(content.tenantId()).policyVersion(), true);
+    }
+
+    public record PublishedPayload(String contentId, long tenantId, String exposedAuthorId, String contentType,
+                                   long revision, long policyVersion, String traceId) {
+    }
+
+    public record StateChangedPayload(String contentId, long tenantId, String fromStatus, String toStatus,
+                                      long revision, long policyVersion, String actorId, String reason) {
+    }
+
+    public record IndexDeletePayload(String contentId, long tenantId, long policyVersion) {
+    }
+}

@@ -1,0 +1,38 @@
+package com.feige.v2.content.port;
+
+import java.util.List;
+import java.util.Optional;
+
+import com.feige.v2.content.domain.Content;
+import com.feige.v2.content.domain.ContentListQuery;
+import com.feige.v2.content.domain.ContentRecord;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+
+/**
+ * 内容仓储端口。实现方（infrastructure）必须按 {@code lockVersion} 做 CAS 更新。
+ *
+ * <p>列表查询返回的是"存储候选"，尚未过访问策略：过滤发生在应用层，
+ * 因此实现方必须按游标稳定排序（创建时间 + ID 倒序）并回填 {@code nextCursor}，
+ * 保证被策略丢弃的条目不会导致翻页漏读。
+ */
+public interface ContentRepository {
+
+    void insert(ContentRecord record);
+
+    /**
+     * @param expectedLockVersion CAS 条件；不匹配时抛 {@code OPTIMISTIC_LOCK_CONFLICT}
+     */
+    void update(Content content, long expectedLockVersion);
+
+    Optional<Content> findById(PublicId id);
+
+    Optional<ContentRecord> findRecordById(PublicId id);
+
+    List<Content> findByIds(List<PublicId> ids);
+
+    CursorPage<Content> list(ContentListQuery query);
+
+    /** 策略版本变更后按学校批量重算/重索引时使用；实现方必须游标化，禁止一次性全表加载。 */
+    CursorPage<Content> listStalePolicyVersion(long tenantId, long beforePolicyVersion, String cursor, int limit);
+}

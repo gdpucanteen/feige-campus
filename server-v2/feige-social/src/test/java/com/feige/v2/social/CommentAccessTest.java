@@ -1,0 +1,323 @@
+package com.feige.v2.social;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import com.feige.v2.contracts.access.AccessDecision;
+import com.feige.v2.contracts.access.SchoolAccessPolicyMode;
+import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.contracts.tenant.ActorRole;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.error.V2Exception;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.social.application.CommentApplicationService;
+import com.feige.v2.social.application.FavoriteApplicationService;
+import com.feige.v2.social.application.NotificationApplicationService;
+import com.feige.v2.social.application.ReactionApplicationService;
+import com.feige.v2.social.application.ReportApplicationService;
+import com.feige.v2.social.application.SocialCommandContext;
+import com.feige.v2.social.domain.Comment;
+import com.feige.v2.social.domain.CommentStatus;
+import com.feige.v2.social.domain.FavoriteFolder;
+import com.feige.v2.social.domain.Notification;
+import com.feige.v2.social.domain.ReactionKind;
+import com.feige.v2.social.domain.ReactionTargetType;
+import com.feige.v2.social.domain.Report;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/** 社交侧访问控制验收：闸门生效时评论/楼中楼不可见、通知与私信正文脱敏、收藏夹可见性、举报联动折叠。 */
+@DisplayName("评论与社交出口的策略一致性")
+class CommentAccessTest {
+
+    private SocialFixtures.World world;
+    private PublicId contentId;
+
+    @BeforeEach
+    void gateContent() {
+        world = new SocialFixtures.World();
+        contentId = SocialFixtures.id("c0");
+        world.gatedContent(contentId, SocialFixtures.CONTENT_OWNER, SchoolAccessPolicyMode.VERIFIED_ONLY);
+        world.contentSummaries.seed(contentId, SocialFixtures.SECRET_BODY);
+    }
+
+    @Test
+    @DisplayName("已认证读者可发言，未认证读者既看不到也发不出评论")
+    void commentThreadHiddenAndUncommentableForUnverifiedReader() {
+        CommentApplicationService.CommentView posted = world.commentService.post(
+                world.verifiedCommenter("commentkey01"), contentId, SocialFixtures.SECRET_COMMENT, false);
+        assertThat(posted.body()).isEqualTo(SocialFixtures.SECRET_COMMENT);
+
+        CursorPage<CommentApplicationService.CommentView> denied = world.commentService.thread(
+                world.unverifiedViewer(), contentId, null, 20);
+        assertThat(denied.items()).isEmpty();
+        assertThat(denied.nextCursor())
+                .as("无权时不返回游标，否则等于告诉调用方下面还有内容")
+                .isNull();
+
+        CursorPage<CommentApplicationService.CommentView> allowed = world.commentService.thread(
+                world.verifiedViewer(), contentId, null, 20);
+        assertThat(allowed.items()).hasSize(1);
+        assertThat(allowed.items().get(0).body()).isEqualTo(SocialFixtures.SECRET_COMMENT);
+
+        assertThatThrownBy(() -> world.commentService.post(world.unverifiedReader("commentkey02"), contentId,
+                "未认证者想发言", false))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.STUDENT_VERIFICATION_REQUIRED);
+        // 存储层仍保留原始事实：脱敏发生在出口，而不是写库时丢弃。
+        assertThat(world.rawComments()).allSatisfy(comment ->
+                assertThat(comment.persistedBodyForStorage()).isEqualTo(SocialFixtures.SECRET_COMMENT));
+    }
+
+    @Test
+    @DisplayName("楼中楼回复对未认证读者不可见，且不允许嵌套第三层")
+    void nestedRepliesFollowSameDecision() {
+        PublicId topLevel = world.commentService.post(world.verifiedCommenter("threadkey001"), contentId,
+                SocialFixtures.SECRET_COMMENT, false).commentId();
+        world.commentService.reply(world.owner("replykey0001"), contentId, topLevel, SocialFixtures.SECRET_REPLY,
+                false);
+
+        assertThat(world.commentService.replies(world.verifiedViewer(), contentId, topLevel, null, 10).items())
+                .hasSize(1);
+        assertThat(world.commentService.replies(world.unverifiedViewer(), contentId, topLevel, null, 10).items())
+                .isEmpty();
+
+        assertThatThrownBy(() -> world.commentService.reply(world.verifiedCommenter("replykey0002"), contentId,
+                SocialFixtures.id("ce"), "回复一条不存在的评论", false))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.RESOURCE_NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("通知出口按观看者重算：非收件人直接拒绝，无权收件人只拿占位文案，事实里从不存正文")
+    void notificationBodyMaskedPerRecipient() {
+        world.commentService.post(world.verifiedCommenter("notifykey001"), contentId, SocialFixtures.SECRET_COMMENT,
+                false);
+
+        // 收件人是未认证读者：内容闸门对他生效，通知只剩占位文案，且不暴露评论者身份。
+        Notification gated = world.notificationService.issue(new NotificationApplicationService.Issuance(
+                SocialFixtures.UNVERIFIED_READER, SocialFixtures.VERIFIED_COMMENTER,
+                Notification.NotificationAction.COMMENT, Notification.NotificationTargetType.CONTENT,
+                contentId, contentId, SocialFixtures.SCHOOL_A, "event-gated-reader",
+                SocialFixtures.VERIFIED_COMMENTER)).notification();
+        NotificationApplicationService.NotificationView forUnverified = world.notificationService.render(
+                world.newViewer(SocialFixtures.UNVERIFIED_READER, VerificationStatus.UNVERIFIED, null), gated);
+        assertThat(forUnverified.allowed()).isFalse();
+        assertThat(forUnverified.body()).isEqualTo(AccessDecision.MASKED_EXCERPT);
+        assertThat(forUnverified.exposedActorId()).isNull();
+
+        // 别人的通知不是读取接口：非收件人（即使已认证）一律拒绝，而不是返回一份脱敏副本。
+        Notification forOwner = world.notifications.findFirstFor(SocialFixtures.CONTENT_OWNER).orElseThrow();
+        assertThatThrownBy(() -> world.notificationService.render(world.verifiedViewer(), forOwner))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
+
+        assertThat(world.notifications.all())
+                .as("通知事实里根本不存正文，任何忘记脱敏的出口都不会泄漏原文")
+                .noneMatch(stored -> stored.toString().contains(SocialFixtures.SECRET_COMMENT));
+    }
+
+    @Test
+    @DisplayName("通知幂等：同一事件重放只落一条事实，不同操作者不合并")
+    void notificationIdempotencyKeepsActorsApart() {
+        PublicId alice = SocialFixtures.id("d1");
+        PublicId bob = SocialFixtures.id("d2");
+        world.actors.register(alice, "甲", SocialFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
+        world.actors.register(bob, "乙", SocialFixtures.SCHOOL_A, VerificationStatus.VERIFIED);
+        PublicId target = SocialFixtures.id("d3");
+
+        NotificationApplicationService.Issuance same = new NotificationApplicationService.Issuance(
+                SocialFixtures.CONTENT_OWNER, alice, com.feige.v2.social.domain.Notification.NotificationAction.LIKE,
+                com.feige.v2.social.domain.Notification.NotificationTargetType.CONTENT, target, contentId,
+                SocialFixtures.SCHOOL_A, "event-1", alice);
+        assertThat(world.notificationService.issue(same).created()).isTrue();
+        assertThat(world.notificationService.issue(same).created()).isFalse();
+        // 事件 ID 换了但业务动作相同：仍然只有一条事实，不会重复打扰收件人。
+        assertThat(world.notificationService.issue(new NotificationApplicationService.Issuance(
+                SocialFixtures.CONTENT_OWNER, alice, same.action(), same.targetType(), target, contentId,
+                SocialFixtures.SCHOOL_A, "event-2", alice)).created()).isFalse();
+
+        assertThat(world.notificationService.issue(new NotificationApplicationService.Issuance(
+                SocialFixtures.CONTENT_OWNER, bob, same.action(), same.targetType(), target, contentId,
+                SocialFixtures.SCHOOL_A, "event-3", bob)).created())
+                .as("不同操作者必须各自一条事实，不能被错误合并")
+                .isTrue();
+        assertThat(world.notifications.size()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("私信：双方不同校直接拒绝，投递前重新判定内容引用")
+    void directMessageTenantAndContentGuards() {
+        SocialCommandContext sender = world.sender("dmkey00001");
+        assertThatThrownBy(() -> world.messageService.open(sender, SocialFixtures.OTHER_SCHOOL_READER))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.TENANT_MISMATCH);
+
+        world.messageService.send(sender, SocialFixtures.DM_RECEIVER, SocialFixtures.SECRET_DM, contentId);
+        List<String> pushed = world.realtime.deliveredTexts();
+        assertThat(pushed).isNotEmpty();
+        assertThat(pushed.get(0))
+                .as("收件人未认证，引用的内容摘要必须是占位文案")
+                .contains(AccessDecision.MASKED_EXCERPT)
+                .doesNotContain(SocialFixtures.SECRET_BODY);
+
+        PublicId foreignContent = SocialFixtures.id("c9");
+        world.gatedContent(foreignContent, SocialFixtures.CONTENT_OWNER, SchoolAccessPolicyMode.VERIFIED_ONLY);
+        world.contentSummaries.seed(foreignContent, SocialFixtures.SECRET_BODY);
+        assertThatThrownBy(() -> world.messageService.send(
+                world.ctx(SocialFixtures.UNVERIFIED_READER, ActorRole.STUDENT, SocialFixtures.SCHOOL_A,
+                        VerificationStatus.UNVERIFIED, null, "dmkey00002"),
+                SocialFixtures.DM_RECEIVER, "想分享", foreignContent))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.STUDENT_VERIFICATION_REQUIRED);
+    }
+
+    @Test
+    @DisplayName("私信撤回保留事实，双方只看到占位；离线消息补发时重新判定")
+    void revokeKeepsFactAndOfflineFlushRechecks() {
+        SocialCommandContext sender = world.sender("dmkey00004");
+        var receipt = world.messageService.send(sender, SocialFixtures.DM_RECEIVER, SocialFixtures.SECRET_DM, null);
+        assertThat(receipt.outcome())
+                .as("收件人没有路由令牌，进入离线队列")
+                .isEqualTo(com.feige.v2.social.port.RealtimeDeliveryPort.Outcome.OFFLINE_QUEUED);
+
+        world.realtime.routeTo(SocialFixtures.DM_RECEIVER, SocialFixtures.OWNER_INSTANCE, 1L);
+        SocialCommandContext receiver = world.ctx(SocialFixtures.DM_RECEIVER, ActorRole.STUDENT,
+                SocialFixtures.SCHOOL_A, VerificationStatus.UNVERIFIED, null, "dmkey00003");
+        assertThat(world.messageService.flushUndelivered(receiver, receipt.conversationId())).isPositive();
+
+        world.messageService.revoke(sender, receipt.messageId());
+        List<com.feige.v2.social.application.DirectMessageApplicationService.MessageView> thread =
+                world.messageService.thread(sender, receipt.conversationId(), null, 10).items();
+        assertThat(thread).hasSize(1);
+        assertThat(thread.get(0).body()).isEqualTo(com.feige.v2.social.domain.DirectMessage.REVOKED_PLACEHOLDER);
+        assertThat(world.messages.only().persistedBodyForStorage())
+                .as("撤回只改可见性，正文事实保留供争议核查")
+                .isEqualTo(SocialFixtures.SECRET_DM);
+    }
+
+    @Test
+    @DisplayName("收藏夹：私有列表不对外，公开列表仍逐条过内容策略")
+    void favoriteFolderVisibility() {
+        SocialCommandContext owner = world.owner("folderkey01");
+        FavoriteFolder folder = world.favoriteService.create(owner, "我的清单");
+        world.favoriteService.favorite(world.owner("favkey0001"), contentId, folder.folderId());
+
+        assertThatThrownBy(() -> world.favoriteService.items(world.unverifiedViewer(), folder.folderId(), null, 20))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
+
+        FavoriteFolder opened = world.favoriteService.changeVisibility(owner, folder.folderId(),
+                FavoriteFolder.Visibility.PUBLIC);
+        assertThat(opened.visibility()).isEqualTo(FavoriteFolder.Visibility.PUBLIC);
+        // 公开收藏夹对未认证读者仍然是空的：每条内容都要单独过闸门。
+        assertThat(world.favoriteService.items(world.unverifiedViewer(), folder.folderId(), null, 20).items())
+                .isEmpty();
+    }
+
+    @Test
+    @DisplayName("举报达到阈值自动折叠评论；内容侧折叠通过端口请求")
+    void reportFoldingThreshold() {
+        PublicId topLevel = world.commentService.post(world.verifiedCommenter("reportkey01"), contentId,
+                SocialFixtures.SECRET_COMMENT, false).commentId();
+        ReportApplicationService.Filing first = world.reportService.file(world.owner("rpt1key0001"), topLevel,
+                ReactionTargetType.COMMENT, Report.Reason.SPAM, "广告");
+        assertThat(first.foldedByThreshold()).isFalse();
+        world.reportService.file(world.verifiedCommenter("rpt2key0001"), topLevel, ReactionTargetType.COMMENT,
+                Report.Reason.SPAM, "广告");
+        ReportApplicationService.Filing third = world.reportService.file(
+                world.ctx(SocialFixtures.OTHER_SCHOOL_READER, ActorRole.STUDENT, SocialFixtures.SCHOOL_A,
+                        VerificationStatus.VERIFIED, SocialFixtures.SCHOOL_B, "rpt3key0001"),
+                topLevel, ReactionTargetType.COMMENT, Report.Reason.SPAM, "广告");
+        assertThat(third.foldedByThreshold()).isTrue();
+        assertThat(world.comments.findById(topLevel).orElseThrow().status())
+                .isEqualTo(CommentStatus.HIDDEN_BY_REPORT);
+        assertThat(world.commentService.thread(world.verifiedViewer(), contentId, null, 20).items())
+                .singleElement()
+                .extracting(CommentApplicationService.CommentView::body)
+                .isEqualTo(Comment.FOLDED_PLACEHOLDER);
+    }
+
+    @Test
+    @DisplayName("重复举报不叠加：一个人刷不出折叠")
+    void duplicateReportsDoNotStack() {
+        PublicId topLevel = world.commentService.post(world.verifiedCommenter("dupkey0001"), contentId,
+                SocialFixtures.SECRET_COMMENT, false).commentId();
+        ReportApplicationService.Filing first = world.reportService.file(world.owner("duprpt00001"), topLevel,
+                ReactionTargetType.COMMENT, Report.Reason.HARASSMENT, "骚扰");
+        ReportApplicationService.Filing again = world.reportService.file(world.owner("duprpt00002"), topLevel,
+                ReactionTargetType.COMMENT, Report.Reason.HARASSMENT, "骚扰");
+        assertThat(first.duplicate()).isFalse();
+        assertThat(again.duplicate()).isTrue();
+        assertThat(again.distinctReporters()).isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("作者删除评论是软删事实，读者看到状态占位而不是原文")
+    void authorDeleteKeepsFact() {
+        PublicId topLevel = world.commentService.post(world.verifiedCommenter("delkey0001"), contentId,
+                SocialFixtures.SECRET_COMMENT, false).commentId();
+        world.commentService.delete(world.verifiedCommenter("delkey0002"), topLevel);
+
+        Comment stored = world.comments.findById(topLevel).orElseThrow();
+        assertThat(stored.status()).isEqualTo(CommentStatus.DELETED);
+        assertThat(stored.persistedBodyForStorage()).isEqualTo(SocialFixtures.SECRET_COMMENT);
+        assertThat(world.commentService.thread(world.verifiedViewer(), contentId, null, 20).items())
+                .singleElement()
+                .extracting(CommentApplicationService.CommentView::body)
+                .isEqualTo(Comment.DELETED_PLACEHOLDER);
+
+        assertThatThrownBy(() -> world.commentService.delete(world.owner("delkey0003"), topLevel))
+                .isInstanceOf(V2Exception.class)
+                .extracting(ex -> ((V2Exception) ex).errorCode())
+                .isEqualTo(ErrorCode.ACCESS_DENIED);
+    }
+
+    // ------------------------------------------------------------------ 并发反应计数
+
+    static final class ConcurrentHarness {
+
+        static int run(int threads, RunnablePerThread body) throws InterruptedException {
+            ExecutorService pool = Executors.newFixedThreadPool(threads);
+            CountDownLatch start = new CountDownLatch(1);
+            AtomicInteger failures = new AtomicInteger();
+            for (int i = 0; i < threads; i++) {
+                final int index = i;
+                pool.submit(() -> {
+                    try {
+                        start.await();
+                        body.run(index);
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        failures.incrementAndGet();
+                    } catch (RuntimeException ex) {
+                        failures.incrementAndGet();
+                    }
+                });
+            }
+            start.countDown();
+            pool.shutdown();
+            assertThat(pool.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+            return failures.get();
+        }
+    }
+
+    interface RunnablePerThread {
+        void run(int index) throws InterruptedException;
+    }
+}

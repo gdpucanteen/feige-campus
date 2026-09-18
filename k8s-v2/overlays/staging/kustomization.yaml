@@ -1,0 +1,27 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# V2 staging：与生产同一份清单语义，只差规模与域名。
+# 这里不含任何"另一套环境并列承载"的配置：staging 的作用是在真实切换前把
+# 停写 → 迁移校验 → 只读健康检查 → 开写 → 观察 整条链路跑一遍（Task 15）。
+
+namespace: feige-v2-staging
+
+resources:
+  # Namespace 对象由 base 提供，对象名被上面的 `namespace:` 自动改写
+  - ../../base
+
+labels:
+  - includeSelectors: false
+    pairs:
+      environment: staging
+
+images:
+  - name: feige-v2-backend
+    newName: ghcr.io/feige/feige-campus-v2-backend
+    newTag: v2.0.0-rc
+
+patches:
+  - path: replica-patch.yaml
+  - path: backend-config-patch.yaml
+  - path: ingress-patch.yaml

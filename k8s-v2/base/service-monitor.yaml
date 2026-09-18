@@ -1,0 +1,80 @@
+# V2 指标采集契约（Prometheus Operator CRD）
+# 前置条件：集群装有 monitoring.coreos.com/v1 CRD，且 Prometheus 的
+# serviceMonitorSelector 能匹配到下面 metadata.labels（feige.v2/scrape: "true"）。
+# 未装 Operator 的集群：本对象 apply 会失败（no matches for kind），
+# 此时改用 Pod 注解发现（backend-deployment.yaml 已带 prometheus.io/* 注解），
+# 或在 docker-v2/monitoring/prometheus.yml 的抓取模型上等价配置。
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: feige-v2-backend
+  labels:
+    app.kubernetes.io/name: feige-v2-backend
+    feige.v2/scrape: "true"
+spec:
+  selector:
+    matchLabels:
+      feige.v2/component: metrics
+  namespaceSelector:
+    ownNamespace: true
+  endpoints:
+    - port: metrics
+      path: /actuator/prometheus
+      interval: 30s
+      scrapeTimeout: 10s
+      # 指标契约：feige_v2_* 前缀的含义与阈值见 docs/architecture-v2/OBSERVABILITY.md
+      relabelings:
+        - targetLabel: application
+          replacement: feige-campus-v2
+        - targetLabel: tier
+          replacement: backend
+---
+# 切换窗口专用告警：把 OBSERVABILITY.md 的门禁阈值固化成集群内规则。
+# 与 docker-v2/monitoring/rules/v2-alerts.yml 内容同源，修改必须两处同步。
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: feige-v2-cutover-gates
+  labels:
+    app.kubernetes.io/name: feige-v2-backend
+    feige.v2/scrape: "true"
+spec:
+  groups:
+    - name: feige-v2-cutover-gates
+      rules:
+        # 开写门禁：账本不平必须为 0
+        - alert: V2GateLedgerImbalance
+          expr: sum(increase(feige_v2_ledger_imbalance_total[5m])) > 0
+          for: 0m
+          labels:
+            severity: critical
+          annotations:
+            summary: "开写门禁失败：账本存在不平分录"
+        # 开写门禁：最老未投递事件不得超过核心账务 RPO（5 分钟）
+        - alert: V2GateOutboxRpo
+          expr: max(feige_v2_outbox_oldest_pending_seconds) > 300
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "开写门禁失败：outbox 最老事件已超 5 分钟未投递"
+        # 关写判据：越权命中率异常
+        - alert: V2GateTenantMismatch
+          expr: |
+            rate(feige_v2_tenant_mismatch_total[5m])
+              / clamp_min(rate(feige_v2_http_requests_total[5m]), 1) > 0.02
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "观察窗口内 TENANT_MISMATCH 命中率超 2%，需关闭 V2 写入口"
+        # 观察窗口：回调验签失败率
+        - alert: V2GateCallbackSignature
+          expr: |
+            rate(feige_v2_payment_callback_signature_failure_total[5m])
+              / clamp_min(rate(feige_v2_payment_callback_received_total[5m]), 1) > 0.01
+          for: 3m
+          labels:
+            severity: critical
+          annotations:
+            summary: "观察窗口内支付回调验签失败率超 1%"

@@ -1,0 +1,75 @@
+package com.feige.v2.money.port;
+
+import java.time.Instant;
+import java.util.Objects;
+
+import com.feige.v2.kernel.id.PublicId;
+
+/**
+ * 可重放任务出口：把"必须调用外部世界"的动作排队成持久化任务，而不是在事务提交回调里发 HTTP。
+ *
+ * <p>每个任务都有 {@code dedupeKey}，同一外部调用只排队一次；worker 崩溃后按同一 key 重放，
+ * 外部副作用的重复由下游幂等键（账本 businessEventId / 渠道请求号）兜住。
+ */
+public interface DurableJobPort {
+
+    /** 幂等排队：{@code job.dedupeKey()} 已存在时不再重复入队。 */
+    boolean schedule(DurableJob job);
+
+    boolean enqueueExists(String dedupeKey);
+
+    /** worker 完成/失败后回填；实现方负责退避重试与死信转补偿工单。 */
+    boolean markFinished(PublicId jobId, Instant finishedAt);
+
+    boolean markFailed(PublicId jobId, String reason, Instant nextRunAt);
+
+    /** 排队任务。 */
+    record DurableJob(PublicId jobId, Kind kind, String dedupeKey, long tenantId, PublicId subjectId,
+                      Instant runAfter, int attempt, String traceId) {
+
+        public DurableJob {
+            Objects.requireNonNull(jobId, "jobId");
+            Objects.requireNonNull(kind, "kind");
+            Objects.requireNonNull(subjectId, "subjectId");
+            Objects.requireNonNull(runAfter, "runAfter");
+            if (dedupeKey == null || dedupeKey.isBlank()) {
+                throw new IllegalArgumentException("任务必须携带去重键");
+            }
+            if (tenantId <= 0) {
+                throw new IllegalArgumentException("任务必须属于具体租户");
+            }
+            if (attempt < 0) {
+                throw new IllegalArgumentException("尝试次数不得为负");
+            }
+        }
+
+        public static DurableJob immediate(PublicId jobId, Kind kind, long tenantId, PublicId subjectId,
+                                          Instant now, String traceId) {
+            return new DurableJob(jobId, kind, kind.name() + ":" + subjectId, tenantId, subjectId, now, 0, traceId);
+        }
+
+        public DurableJob retryAt(Instant newRunAfter) {
+            return new DurableJob(jobId, kind, dedupeKey, tenantId, subjectId, newRunAfter, attempt + 1, traceId);
+        }
+    }
+
+    /** 任务类型即"外部世界的一次副作用"，全部可重放。 */
+    enum Kind {
+        /** 调渠道下单/取预支付参数。 */
+        CHANNEL_CREATE_PAYMENT,
+        /** 主动查询渠道支付结果（回调丢失或状态未知时的唯一收敛手段）。 */
+        CHANNEL_QUERY_PAYMENT,
+        /** 调渠道退款。 */
+        CHANNEL_CREATE_REFUND,
+        /** 查询渠道退款结果。 */
+        CHANNEL_QUERY_REFUND,
+        /** 关单后渠道仍收款：原路退回（补偿，不改本地状态）。 */
+        CHANNEL_REFUND_LATE_PAYMENT,
+        /** 超时关单。 */
+        CLOSE_EXPIRED_PAYMENT,
+        /** 导入渠道账单。 */
+        IMPORT_CHANNEL_STATEMENT,
+        /** 单笔订单四方对账。 */
+        RECONCILE_PAYMENT_ORDER
+    }
+}

@@ -1,0 +1,51 @@
+$schema: 'https://json-schema.org/draft/2020-12/schema'
+title: V2 事件信封（对应 server-v2 DomainEventEnvelope）
+description: |
+  所有 V2 领域事件共用本信封。规则：
+  1. `eventId` 为 UUIDv7 且全局唯一；消费者以 `eventId` 作为 Inbox 唯一键，禁止用业务字段拼接消息 ID。
+  2. `eventVersion` 只递增；字段语义变化必须升版本，不得原地改语义。
+  3. `eventType` + `eventVersion` 必须在 `EventKind` 登记，未登记的事件不允许构造。
+  4. 资金类（MONEY）与交易类（TRADE）事件必须走独立 quorum queue 且失败必须重放，不得被通知/索引/统计类事件阻塞；
+     通知、索引、统计类允许丢弃后由对账任务重建。
+  5. 事件体不得携带可用于安全判定的 `schoolId`；租户只以 `tenantId` 出现在信封头部字段，且消费端不得据此放宽策略。
+  6. 金额一律整数字段 `*Minor` + 同级 `currency`；时间一律 RFC3339 UTC；ID 一律 UUIDv7 字符串。
+type: object
+required: [eventId, eventType, eventVersion, aggregateType, aggregateId, occurredAt, traceId, producer, payload]
+additionalProperties: false
+properties:
+  eventId:
+    type: string
+    pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+    description: UUIDv7，Inbox 唯一键
+  eventType:
+    type: string
+    pattern: '^[a-z][a-zA-Z]*(\.[a-zA-Z][a-zA-Z]*)+$'
+  eventVersion:
+    type: integer
+    minimum: 1
+  aggregateType:
+    type: string
+    pattern: '^[a-z][a-z0-9_]*$'
+  aggregateId:
+    type: string
+    pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+  tenantId:
+    type: ['string', 'null']
+    description: 事件所属租户（服务端签发，非客户端提交）；跨租户全局事实为 null
+    pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+  occurredAt:
+    type: string
+    format: date-time
+  traceId:
+    type: string
+    maxLength: 64
+  producer:
+    type: string
+    pattern: '^[a-z][a-z0-9_]*$'
+  payload:
+    type: object
+    description: 见各事件文件 components.events[*].payload
+  headers:
+    type: object
+    additionalProperties:
+      type: string

@@ -1,0 +1,51 @@
+# V2 ingress：只暴露 /api/v2 与 /ws/v2 两个前缀，其余一律 404。
+# host / TLS secret / ingressClassName 由 overlay 覆盖。
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: feige-v2
+  labels:
+    app.kubernetes.io/name: feige-v2-backend
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: "20m"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    # 真实客户端 IP：与 ConfigMap 的 TRUSTED_PROXY_PREFIXES 必须同源，
+    # 否则应用侧分层限流按 ingress 节点 IP 计数（等于失效）
+    nginx.ingress.kubernetes.io/use-forwarded-headers: "true"
+    # 限流在应用侧与边缘侧双层：这里只做粗颗粒突发保护
+    nginx.ingress.kubernetes.io/limit-rps: "30"
+    nginx.ingress.kubernetes.io/limit-burst-multiplier: "3"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - v2-api.example.invalid
+      secretName: feige-v2-tls
+  rules:
+    - host: v2-api.example.invalid
+      http:
+        paths:
+          # 只读健康检查：切换窗口的开写判据，必须独立成 path 以便限流策略放宽
+          - path: /api/v2/health/ready
+            pathType: Exact
+            backend:
+              service:
+                name: feige-v2-backend
+                port:
+                  name: http
+          - path: /ws/v2
+            pathType: Prefix
+            backend:
+              service:
+                name: feige-v2-backend
+                port:
+                  name: http
+          - path: /api/v2
+            pathType: Prefix
+            backend:
+              service:
+                name: feige-v2-backend
+                port:
+                  name: http

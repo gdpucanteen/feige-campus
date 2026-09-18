@@ -1,0 +1,556 @@
+# ============================
+# 肥哥校园 V2 — Docker Compose 清单（staging 形态）
+# 对应 docs/FEIGE-CAMPUS-V2-MASTER-EXECUTION-PLAN.md 附录 B Task 13
+#
+# 适用范围与真实边界（勿删）：
+#   * 本文件只描述 V2 运行环境：进程镜像由 server-v2/feige-bootstrap 构建，
+#     数据库为独立库 feige_campus_v2，MQ 走 quorum queue（见 docker-v2/rabbitmq/definitions.json）。
+#   * 这里不存在任何“另一套运行环境并列承载”“按比例分流”“切回旧 upstream”的能力；
+#     需要发布编排请使用 scripts/v2/blue-green-deploy.ps1（该脚本只做一次性切换）。
+#   * MySQL/Redis/RabbitMQ 在本清单里是**单副本**，只够 staging 与恢复演练使用。
+#     生产必须替换为托管实例或多副本（HA 目标声明见 README.md「HA 目标」一节）。
+#
+# 启动：
+#   docker compose -f docker-v2/docker-compose.yml --env-file docker-v2/.env up -d --scale backend=2
+#   可选 ES：追加 --profile es    可选 MySQL 主从演练：追加 --profile mysql-ha
+# 校验：
+#   docker compose -f docker-v2/docker-compose.yml config -q
+# ============================
+
+name: feige-v2
+
+x-logging: &default-logging
+  # 日志滚动：容器 stdout 由 json-file 驱动限容，避免磁盘写满连带拖垮账本写入
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+    compress: "true"
+
+services:
+  # ===== MySQL 8.4 —— V2 主库（生产目标：托管主从 / Group Replication）=====
+  mysql:
+    image: mysql:8.4
+    container_name: feige-v2-mysql
+    restart: unless-stopped
+    command:
+      - --default-configs-path=/etc/mysql/conf.d
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?必须配置 MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: feige_campus_v2
+      # 健康检查用 MYSQL_PWD 传密码，避免密码出现在进程列表
+      MYSQL_PWD: ${MYSQL_ROOT_PASSWORD}
+      # 应用账号最小权限：只对 feige_campus_v2 授权，见 mysql/primary/init/01_create_v2_users.sh
+      FEIGE_APP_PASSWORD: ${FEIGE_APP_PASSWORD:?必须配置 FEIGE_APP_PASSWORD}
+      REPLICATION_PASSWORD: ${MYSQL_REPLICATION_PASSWORD:-}
+      TZ: Asia/Shanghai
+    volumes:
+      - v2_mysql_data:/var/lib/mysql
+      - ./mysql/conf.d:/etc/mysql/conf.d:ro
+      - ./mysql/primary/init:/docker-entrypoint-initdb.d:ro
+      # 慢查询日志持久化（宿主机目录需预先以 999:999 属主创建：
+      #   install -d -o 999 -g 999 docker-v2/logs/mysql）
+      - ./logs/mysql:/var/log/mysql
+      # 备份与 binlog 归档到独立卷，backup 服务与宿主机同读
+      - v2_backup:/backup
+    expose:
+      - "3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: '2'
+        reservations:
+          memory: 1G
+    logging: *default-logging
+    networks:
+      - feige-v2-net
+
+  # ===== MySQL 8.4 副本（profile: mysql-ha —— 用于主从与 PITR 演练，非生产 HA 证明）=====
+  mysql-replica:
+    profiles: ["mysql-ha"]
+    image: mysql:8.4
+    container_name: feige-v2-mysql-replica
+    restart: unless-stopped
+    command:
+      - --default-configs-path=/etc/mysql/conf.d
+      - --skip-replica-start
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?必须配置 MYSQL_ROOT_PASSWORD}
+      MYSQL_PWD: ${MYSQL_ROOT_PASSWORD}
+      REPLICATION_PASSWORD: ${MYSQL_REPLICATION_PASSWORD:?启用 mysql-ha profile 必须配置 MYSQL_REPLICATION_PASSWORD}
+      TZ: Asia/Shanghai
+    depends_on:
+      mysql:
+        condition: service_healthy
+    volumes:
+      - v2_mysql_replica_data:/var/lib/mysql
+      - ./mysql/replica/conf.d:/etc/mysql/conf.d:ro
+      - ./mysql/replica/init:/docker-entrypoint-initdb.d:ro
+      - v2_backup:/backup:ro
+    expose:
+      - "3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: '2'
+    logging: *default-logging
+    networks:
+      - feige-v2-net
+
+  # ===== Redis 7.4（仅缓存：丢失可由 DB 与读模型重建，见 docs/architecture-v2/RPO-RTO.md）=====
+  redis:
+    image: redis:7.4-alpine
+    container_name: feige-v2-redis
+    restart: unless-stopped
+    # redis.conf 不支持环境变量展开，密码经命令行覆盖注入
+    command:
+      - sh
+      - -c
+      - exec redis-server /usr/local/etc/redis/redis.conf --requirepass "$$REDIS_PASSWORD_CLI"
+    environment:
+      REDIS_PASSWORD_CLI: ${REDIS_PASSWORD:?必须配置 REDIS_PASSWORD}
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
+    volumes:
+      - v2_redis_data:/data
+      - ./redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+    expose:
+      - "6379"
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: '1'
+    logging: *default-logging
+    networks:
+      - feige-v2-net
+
+  # ===== RabbitMQ 3.13 —— 全部 V2 队列为 quorum queue =====
+  # 队列清单唯一来源：server-v2/feige-contracts/.../event/EventKind.java 的 queueName()
+  #   feige.v2.money/trade/notify/search/cache/stats/ai/job.queue
+  # 队列参数（x-queue-type、x-delivery-limit、DLX 绑定）不可原地变更：
+  #   变更必须走维护窗口「删队列 → 重建 → 重放未消费事件」，步骤见 README.md。
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: feige-v2-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-feige_v2}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?必须配置 RABBITMQ_PASSWORD}
+    volumes:
+      - v2_rabbitmq_data:/var/lib/rabbitmq
+      - ./rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ./rabbitmq/definitions.json:/etc/rabbitmq/definitions.json:ro
+    expose:
+      - "5672"
+      - "15672"
+      - "15692"   # prometheus 插件端点（见 enabled_plugins）
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: '1'
+    logging: *default-logging
+    networks:
+      - feige-v2-net
+
+  # ===== Elasticsearch 8.17（profile: es —— 双条件启用，见 README 与 CONFIGURATION.md）=====
+  elasticsearch:
+    profiles: ["es"]
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
+    container_name: feige-v2-es
+    restart: unless-stopped
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=true
+      - xpack.security.http.ssl.enabled=false
+      - ELASTIC_PASSWORD=${ES_PASSWORD:?启用 es profile 必须配置 ES_PASSWORD}
+      - ES_JAVA_OPTS=-Xms512m -Xmx1g
+    volumes:
+      - v2_es_data:/usr/share/elasticsearch/data
+    expose:
+      - "9200"
+    healthcheck:
+      # ES 官方镜像只带 curl，用 wget 会 127 导致永远 unhealthy
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health | grep -v '\"status\":\"red\"'"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: '2'
+        reservations:
+          memory: 1G
+    logging: *default-logging
+    networks:
+      - feige-v2-net
+
+  # ===== V2 后端（无状态；多副本由 --scale / deploy.replicas 决定）=====
+  backend:
+    build:
+      # 上下文取仓库根，Dockerfile 落在 docker-v2 内，构建产物为
+      # server-v2/feige-bootstrap/target/feige-campus-v2.jar
+      context: ..
+      dockerfile: docker-v2/backend/Dockerfile
+    image: feige-campus-v2-backend:${IMAGE_TAG:-local}
+    restart: unless-stopped
+    # 停止信号：先由 nginx 摘除写入，再给 in-flight 请求留出 drain 时间
+    stop_grace_period: 45s
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    expose:
+      - "8082"
+    environment:
+      # ---- Spring 装配 ----
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      SERVER_PORT: "8082"
+      TZ: Asia/Shanghai
+      # ---- 数据库（V2 独立库）----
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/feige_campus_v2?useSSL=true&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&rewriteBatchedStatements=true
+      SPRING_DATASOURCE_USERNAME: feige_v2_app
+      SPRING_DATASOURCE_PASSWORD: ${FEIGE_APP_PASSWORD}
+      # ---- Redis ----
+      SPRING_DATA_REDIS_HOST: redis
+      SPRING_DATA_REDIS_PORT: "6379"
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD}
+      # ---- RabbitMQ ----
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: "5672"
+      SPRING_RABBITMQ_USERNAME: ${RABBITMQ_USER:-feige_v2}
+      SPRING_RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      SPRING_RABBITMQ_LISTENER_SIMPLE_RETRY_STATEFUL_ENABLED: "true"
+      # ---- Elasticsearch（双条件：容器 profile + 下面的开关）----
+      ES_ENABLED: ${ES_ENABLED:-false}
+      ES_URIS: http://elasticsearch:9200
+      ES_USERNAME: ${ES_USERNAME:-elastic}
+      ES_PASSWORD: ${ES_PASSWORD:-}
+      ES_APP_PASSWORD: ${ES_APP_PASSWORD:-}
+      HTTP_SSL_INSECURE: ${HTTP_SSL_INSECURE:-false}
+      # ---- 密钥（只由 Secret/KMS → 本环境变量注入，禁止写入镜像与 Git）----
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?必须配置 JWT_ACCESS_SECRET}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?必须配置 JWT_REFRESH_SECRET}
+      PHONE_HMAC_SECRET: ${PHONE_HMAC_SECRET:?必须配置 PHONE_HMAC_SECRET}
+      RSA_PRIVATE_KEY: ${RSA_PRIVATE_KEY:?必须配置 RSA_PRIVATE_KEY}
+      SCHOOL_ENCRYPT_AES_KEY: ${SCHOOL_ENCRYPT_AES_KEY:?必须配置 SCHOOL_ENCRYPT_AES_KEY}
+      # ---- 支付渠道与回调 ----
+      WECHAT_APP_ID: ${WECHAT_APP_ID:-}
+      WECHAT_APP_SECRET: ${WECHAT_APP_SECRET:-}
+      WECHAT_MCH_ID: ${WECHAT_MCH_ID:-}
+      WECHAT_API_V3_KEY: ${WECHAT_API_V3_KEY:-}
+      WECHAT_MCH_SERIAL_NO: ${WECHAT_MCH_SERIAL_NO:-}
+      WECHAT_CERT_PATH: ${WECHAT_CERT_PATH:-}
+      WECHAT_PRIVATE_KEY_PATH: ${WECHAT_PRIVATE_KEY_PATH:-}
+      PAYMENT_CALLBACK_URL: ${PAYMENT_CALLBACK_URL:-}
+      PAYMENT_CALLBACK_REFUND_URL: ${PAYMENT_CALLBACK_REFUND_URL:-}
+      PAYMENT_CALLBACK_TRANSFER_URL: ${PAYMENT_CALLBACK_TRANSFER_URL:-}
+      PAYMENT_CALLBACK_IP_WHITELIST: ${PAYMENT_CALLBACK_IP_WHITELIST:-}
+      TIANQUE_MERCHANT_KEY: ${TIANQUE_MERCHANT_KEY:-}
+      # ---- 边缘与身份 ----
+      TRUSTED_PROXY_PREFIXES: ${TRUSTED_PROXY_PREFIXES:?必须配置 TRUSTED_PROXY_PREFIXES（nginx 之后的网段，否则限流按代理 IP 计数）}
+      WORKER_ID: ${WORKER_ID:-}
+      # ---- 观测 ----
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,info,metrics,prometheus
+      MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"
+      MANAGEMENT_METRICS_TAGS_application: feige-campus-v2
+      MANAGEMENT_METRICS_TAGS_environment: ${SPRING_PROFILES_ACTIVE:-prod}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      SPRINGDOC_ENABLED: ${SPRINGDOC_ENABLED:-false}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      ALERT_DINGTALK_ENABLED: ${ALERT_DINGTALK_ENABLED:-false}
+      ALERT_DINGTALK_WEBHOOK_URL: ${ALERT_DINGTALK_WEBHOOK_URL:-}
+      ALERT_DINGTALK_SECRET: ${ALERT_DINGTALK_SECRET:-}
+      JAVA_OPTS: ${JAVA_OPTS:--Xms512m -Xmx1g -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp/heapdump.hprof -XX:MaxMetaspaceSize=256m}
+    volumes:
+      - v2_app_tmp:/tmp
+    healthcheck:
+      # 只读健康检查：readiness 决定该副本能否接流量；不探测写路径
+      test: ["CMD-SHELL", "curl -sf http://localhost:8082/actuator/health/readiness || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 90s
+    deploy:
+      replicas: 2
+      resources:
+        limits:
+          memory: 2G
+          cpus: '2'
+        reservations:
+          memory: 1G
+    logging: *default-logging
+    networks:
+      - feige-v2-net
+
+  # ===== Nginx：V2 唯一入口 + 停写闸门 =====
+  # 写入口开关 = 文件 /etc/nginx/gate/write-enabled 是否存在（docker-v2/nginx/gate/）。
+  # 存在 → 放行 POST/PUT/PATCH/DELETE；不存在 → 返回 503 + 业务码 10007 WRITE_FROZEN。
+  # 读请求（GET/HEAD）在任何闸门状态下都不受影响，切换窗口内仍可查账。
+  nginx:
+    image: nginx:1.28-alpine
+    container_name: feige-v2-nginx
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/includes:/etc/nginx/v2:ro
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      # 闸门目录必须可写：停写/开写由 scripts/v2/blue-green-deploy.ps1 删除或创建文件完成
+      - ./nginx/gate:/etc/nginx/gate
+      - ./nginx/ssl:/etc/nginx/ssl:ro
+    expose:
+      - "80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/nginx-health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: '0.5'
+    logging: *default-logging
+    networks:
+      - feige-v2-net
+
+  # ===== 备份：全量 dump + binlog 归档 + checksum（跨故障域上传由脚本处理）=====
+  backup:
+    image: mysql:8.4
+    container_name: feige-v2-backup
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      pushgateway:
+        condition: service_started
+    entrypoint:
+      - /bin/sh
+      - -c
+      - "while :; do /opt/v2-backup/backup-loop.sh; echo '备份守护退出，60s 后重启'; sleep 60; done"
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: "3306"
+      MYSQL_DATABASE: feige_campus_v2
+      MYSQL_USER: feige_v2_backup
+      # 口令只经环境变量进入容器，不落命令行（mysqldump 读 MYSQL_PWD）
+      MYSQL_PWD: ${FEIGE_APP_PASSWORD:?必须配置 FEIGE_APP_PASSWORD}
+      BACKUP_ROOT: /backup
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      OBJECT_STORAGE_URI: ${OBJECT_STORAGE_URI:-}
+      OBJECT_STORAGE_ACCESS_KEY: ${OBJECT_STORAGE_ACCESS_KEY:-}
+      OBJECT_STORAGE_SECRET_KEY: ${OBJECT_STORAGE_SECRET_KEY:-}
+      PUSH_GATEWAY_URL: http://pushgateway:9091
+    volumes:
+      - v2_backup:/backup
+      - ./backup:/opt/v2-backup:ro
+      - ../scripts/v2:/opt/v2:ro
+    networks:
+      - feige-v2-net
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: '1'
+    logging: *default-logging
+
+  # ===== Pushgateway：备份/恢复演练等批处理任务的指标出口 =====
+  pushgateway:
+    image: prom/pushgateway:v1.10.1
+    container_name: feige-v2-pushgateway
+    restart: unless-stopped
+    command:
+      - '--persistence.file=/data/pushgateway.state'
+      - '--persistence.interval=1m'
+    volumes:
+      - v2_pushgateway_data:/data
+    expose:
+      - "9091"
+    networks:
+      - feige-v2-net
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: '0.25'
+    logging: *default-logging
+
+  # ===== Prometheus =====
+  prometheus:
+    image: prom/prometheus:v2.54.0
+    container_name: feige-v2-prometheus
+    restart: unless-stopped
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--storage.tsdb.retention.time=30d'
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/rules:/etc/prometheus/rules:ro
+      - v2_prometheus_data:/prometheus
+    expose:
+      - "9090"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9090/-/healthy || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: '1'
+    logging: *default-logging
+    networks:
+      - feige-v2-net
+
+  # ===== Alertmanager（阈值定义见 docs/architecture-v2/OBSERVABILITY.md）=====
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: feige-v2-alertmanager
+    restart: unless-stopped
+    command:
+      - '--config.file=/etc/alertmanager/alertmanager.yml'
+      - '--log.level=info'
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    expose:
+      - "9093"
+    depends_on:
+      - prometheus
+    logging: *default-logging
+    networks:
+      - feige-v2-net
+
+  # ===== Grafana =====
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: feige-v2-grafana
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?必须配置 GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - v2_grafana_data:/var/lib/grafana
+    expose:
+      - "3000"
+    depends_on:
+      - prometheus
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: '1'
+    logging: *default-logging
+    networks:
+      - feige-v2-net
+
+  # ===== cAdvisor：容器级 CPU/内存/IO（V2 后端多副本容量基线）=====
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    container_name: feige-v2-cadvisor
+    restart: unless-stopped
+    command:
+      - '--housekeeping_interval=30s'
+      - '--store_container_labels=false'
+    devices:
+      - /dev/kmsg:/dev/kmsg
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    expose:
+      - "8080"
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: '0.5'
+    logging: *default-logging
+    networks:
+      - feige-v2-net
+
+  # ===== node-exporter：主机级指标（磁盘余量决定备份能否落盘）=====
+  node-exporter:
+    image: prom/node-exporter:v1.8.2
+    container_name: feige-v2-node-exporter
+    restart: unless-stopped
+    command:
+      - '--path.procfs=/host/proc'
+      - '--path.sysfs=/host/sys'
+      - '--path.rootfs=/rootfs'
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    expose:
+      - "9100"
+    logging: *default-logging
+    networks:
+      - feige-v2-net
+
+volumes:
+  v2_mysql_data:
+  v2_mysql_replica_data:
+  v2_redis_data:
+  v2_rabbitmq_data:
+  v2_es_data:
+  v2_backup:
+  v2_app_tmp:
+  v2_prometheus_data:
+  v2_grafana_data:
+  v2_pushgateway_data:
+
+networks:
+  feige-v2-net:
+    driver: bridge
+    name: feige-v2-net

@@ -1,0 +1,567 @@
+package com.feige.v2.identity.application;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+
+import com.feige.v2.contracts.access.SchoolAccessPolicyMode;
+import com.feige.v2.contracts.access.VerificationStatus;
+import com.feige.v2.contracts.event.EventKind;
+import com.feige.v2.contracts.tenant.ActiveTenant;
+import com.feige.v2.identity.domain.Account;
+import com.feige.v2.identity.domain.DomainGuard;
+import com.feige.v2.identity.domain.EvidenceAccessRule;
+import com.feige.v2.identity.domain.EvidenceDescriptor;
+import com.feige.v2.identity.domain.EvidenceReader;
+import com.feige.v2.identity.domain.HighRiskAction;
+import com.feige.v2.identity.domain.IdentityPolicy;
+import com.feige.v2.identity.domain.School;
+import com.feige.v2.identity.domain.SchoolAccessPolicy;
+import com.feige.v2.identity.domain.StudentNumber;
+import com.feige.v2.identity.domain.StudentNumberFingerprint;
+import com.feige.v2.identity.domain.StudentVerification;
+import com.feige.v2.identity.domain.VerificationSource;
+import com.feige.v2.identity.domain.VerificationType;
+import com.feige.v2.identity.domain.event.AccessPolicyChanged;
+import com.feige.v2.identity.domain.event.StudentVerificationChanged;
+import com.feige.v2.identity.port.AccountRepository;
+import com.feige.v2.identity.port.AuditTrailPort;
+import com.feige.v2.identity.port.DomainEventPublisher;
+import com.feige.v2.identity.port.HmacIndexer;
+import com.feige.v2.identity.port.IdempotentRequestLog;
+import com.feige.v2.identity.port.SchoolAccessPolicyRepository;
+import com.feige.v2.identity.port.SchoolRepository;
+import com.feige.v2.identity.port.StudentVerificationRepository;
+import com.feige.v2.identity.port.VerificationEvidencePort;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.id.PublicId;
+import com.feige.v2.kernel.pagination.CursorPage;
+import com.feige.v2.kernel.time.TimeProvider;
+
+/**
+ * 学生认证与学校访问策略用例。
+ *
+ * <p>三组不变量：
+ * <ol>
+ *   <li>认证归属学校永远取 {@link ActiveTenant#tenantId()}，不接受命令里的学校参数；</li>
+ *   <li>任何状态迁移都过 {@link com.feige.v2.identity.domain.VerificationStatusTransitions} 并写审核审计，
+ *       已过期/已撤销的记录不得被"补审"成 VERIFIED；</li>
+ *   <li>状态或策略一旦变化就发 {@code STUDENT_VERIFICATION_CHANGED} + {@code ACCESS_POLICY_CHANGED}，
+ *       缓存与索引失效由事件驱动——写路径顺手删缓存会在多实例下漏。</li>
+ * </ol>
+ */
+public class StudentVerificationApplicationService {
+
+    private static final String EXPIRY_JOB_ACTOR = "job:student-verification-expiry";
+
+    private final StudentVerificationRepository verifications;
+    private final AccountRepository accounts;
+    private final SchoolRepository schools;
+    private final SchoolAccessPolicyRepository policies;
+    private final HmacIndexer hmacIndexer;
+    private final VerificationEvidencePort evidence;
+    private final AuditTrailPort audit;
+    private final IdempotentRequestLog idempotency;
+    private final DomainEventPublisher events;
+    private final DomainEventFactory envelopes;
+    private final AdminMfaService adminMfa;
+    private final IdentityPolicy policy;
+    private final TimeProvider time;
+
+    public StudentVerificationApplicationService(StudentVerificationRepository verifications,
+                                                 AccountRepository accounts,
+                                                 SchoolRepository schools,
+                                                 SchoolAccessPolicyRepository policies,
+                                                 HmacIndexer hmacIndexer,
+                                                 VerificationEvidencePort evidence,
+                                                 AuditTrailPort audit,
+                                                 IdempotentRequestLog idempotency,
+                                                 DomainEventPublisher events,
+                                                 DomainEventFactory envelopes,
+                                                 AdminMfaService adminMfa,
+                                                 IdentityPolicy policy,
+                                                 TimeProvider time) {
+        this.verifications = Objects.requireNonNull(verifications, "verifications");
+        this.accounts = Objects.requireNonNull(accounts, "accounts");
+        this.schools = Objects.requireNonNull(schools, "schools");
+        this.policies = Objects.requireNonNull(policies, "policies");
+        this.hmacIndexer = Objects.requireNonNull(hmacIndexer, "hmacIndexer");
+        this.evidence = Objects.requireNonNull(evidence, "evidence");
+        this.audit = Objects.requireNonNull(audit, "audit");
+        this.idempotency = Objects.requireNonNull(idempotency, "idempotency");
+        this.events = Objects.requireNonNull(events, "events");
+        this.envelopes = Objects.requireNonNull(envelopes, "envelopes");
+        this.adminMfa = Objects.requireNonNull(adminMfa, "adminMfa");
+        this.policy = Objects.requireNonNull(policy, "policy");
+        this.time = Objects.requireNonNull(time, "time");
+    }
+
+    /**
+     * 提交认证申请。
+     *
+     * <p>开关未开时直接 {@code STUDENT_VERIFICATION_DISABLED}：让未启用学生认证的学校积累 PENDING 队列，
+     * 会在开关打开的瞬间凭空出现一批"待审核"记录。
+     */
+    public ApplicationReceipt apply(ActiveTenant actor, RequestContext ctx, ApplyCommand cmd) {
+        Objects.requireNonNull(cmd, "cmd");
+        Instant now = time.now();
+        long schoolId = actor.tenantId();
+        Account account = requireAccount(actor.actorId());
+        SchoolAccessPolicy currentPolicy = requirePolicy(schoolId);
+        if (!currentPolicy.studentVerificationEnabled()) {
+            throw ErrorCode.STUDENT_VERIFICATION_DISABLED.of("学校 " + schoolId + " 未开启学生认证");
+        }
+        requireStudentStatus(account);
+        StudentNumberFingerprint fingerprint = fingerprint(cmd.studentNumber());
+        // 幂等指纹带上 HMAC 索引：只比类型与来源的话，"换个学号重提"会被当成同一次请求而返回首次结果。
+        String requestFingerprint = cmd.fingerprint() + "|student=" + fingerprint.hmacIndex();
+
+        String scopedKey = ctx.hasIdempotencyKey()
+                ? ctx.scopedIdempotencyKey(actor.actorId(), "verification.apply") : null;
+        if (scopedKey != null) {
+            IdempotentRequestLog.RecordedResult recorded = idempotency.find(scopedKey).orElse(null);
+            if (recorded != null) {
+                if (!recorded.requestFingerprint().equals(requestFingerprint)) {
+                    throw ErrorCode.IDEMPOTENT_KEY_REUSED.of("幂等键已被不同的认证请求体使用");
+                }
+                StudentVerification replayed = requireVerification(PublicId.parse(recorded.resultRef()));
+                return new ApplicationReceipt(replayed.verificationId(), replayed.effectiveStatus(now),
+                        replayed.reviewDeadlineAt(), null, null, true);
+            }
+        }
+
+        verifications.findOccupyingSlot(account.accountId(), schoolId, now).ifPresent(existing -> {
+            throw ErrorCode.STUDENT_VERIFICATION_DUPLICATE.of("账号在该校已有 " + existing.effectiveStatus(now) + " 的认证记录");
+        });
+        verifications.findOccupyingHmacIndex(fingerprint.hmacIndex(), schoolId, account.accountId(), now)
+                .ifPresent(conflict -> {
+                    // 只说明"被占用"，不回吐占用方的任何标识：否则可以拿学号反查账号。
+                    throw ErrorCode.STUDENT_NUMBER_CONFLICT.of("该学号已被其他账号在该校绑定");
+                });
+
+        VerificationEvidencePort.StagedEvidence staged = cmd.verificationType().requiresUploadedEvidence()
+                ? evidence.stage(account.accountId(), schoolId, cmd.verificationType(), now,
+                        policy.evidenceUploadWindow())
+                : null;
+        StudentVerification verification = StudentVerification.submit(envelopes.nextId(), account.accountId(),
+                schoolId, cmd.verificationType(), cmd.verificationSource(), fingerprint,
+                staged == null ? null : staged.evidenceRef(), currentPolicy.policyVersion(), now, policy);
+        StudentVerification saved = verifications.insert(verification);
+        if (staged != null) {
+            // 落库即封存：之后对象不可覆盖，杜绝"过审后换图"。
+            evidence.seal(staged.evidenceRef(), account.accountId(), now);
+        }
+        if (scopedKey != null) {
+            idempotency.record(scopedKey, requestFingerprint, saved.verificationId().value(), now);
+        }
+        audit.allow(actor, "verification.apply", "student_verification", saved.verificationId().value(),
+                cmd.verificationType().name() + " / " + saved.maskedStudentNumber(), now, ctx.traceId());
+        publishChange(VerificationStatus.UNVERIFIED, saved, currentPolicy, ctx.traceId());
+        return new ApplicationReceipt(saved.verificationId(), saved.effectiveStatus(now), saved.reviewDeadlineAt(),
+                staged == null ? null : staged.uploadUrl(),
+                staged == null ? null : staged.uploadExpiresAt(), false);
+    }
+
+    /**
+     * 审核（通过或驳回）。
+     *
+     * <p>门禁顺序：管理员 → 二次因子 → 同校（平台管理员可跨校）→ 版本前置检查 → 状态迁移。
+     * 版本参数 {@code expectedVersion} 让"两个人同时点通过"里后提交者收到冲突而不是静默覆盖。
+     */
+    public StudentVerification review(ActiveTenant reviewer, RequestContext ctx, ReviewCommand cmd) {
+        Objects.requireNonNull(cmd, "cmd");
+        Instant now = time.now();
+        DomainGuard.requireState(reviewer.role().canReviewVerification(), ErrorCode.ACCESS_DENIED,
+                "当前角色无审核权限");
+        adminMfa.requireSecondFactor(reviewer, ctx, HighRiskAction.STUDENT_VERIFICATION_REVIEW, cmd.otpCode());
+        StudentVerification target = requireVerification(cmd.verificationId());
+        requireReviewScope(reviewer, target, "审核");
+        SchoolAccessPolicy currentPolicy = requirePolicy(target.schoolId());
+        requireExpectedVersion(target.version(), cmd.expectedVersion());
+        StudentVerification decided = cmd.decision() == ReviewDecision.APPROVE
+                ? target.approve(reviewer.actorId(), cmd.reason(), now, policy)
+                : target.reject(reviewer.actorId(), cmd.reason(), now);
+        StudentVerification saved = finish(target, decided, reviewer, currentPolicy, ctx,
+                cmd.decision() == ReviewDecision.APPROVE ? "verification.approve" : "verification.reject",
+                cmd.reason());
+        if (cmd.decision() == ReviewDecision.REJECT) {
+            // 驳回材料按保留期排程清除；立即物理删除会断掉申诉与申诉期复核的证据链。
+            scheduleEvidencePurge(saved, now.plus(policy.accountDataRetention()), "认证被驳回");
+        }
+        return saved;
+    }
+
+    /** 撤销已生效的认证：影响面比驳回更大（内容可能已按认证身份发布），因此单独的高风险动作。 */
+    public StudentVerification revoke(ActiveTenant admin, RequestContext ctx, RevokeCommand cmd) {
+        Objects.requireNonNull(cmd, "cmd");
+        Instant now = time.now();
+        adminMfa.requireSecondFactor(admin, ctx, HighRiskAction.STUDENT_VERIFICATION_REVOKE, cmd.otpCode());
+        StudentVerification target = requireVerification(cmd.verificationId());
+        requireReviewScope(admin, target, "撤销认证");
+        SchoolAccessPolicy currentPolicy = requirePolicy(target.schoolId());
+        requireExpectedVersion(target.version(), cmd.expectedVersion());
+        StudentVerification revoked = target.revoke(admin.actorId(), cmd.reason(), now);
+        StudentVerification saved = finish(target, revoked, admin, currentPolicy, ctx, "verification.revoke",
+                cmd.reason());
+        scheduleEvidencePurge(saved, now.plus(policy.accountDataRetention()), "认证被撤销");
+        return saved;
+    }
+
+    /**
+     * 到期批处理：把"库里还写着 VERIFIED/PENDING 但其实已过期"的记录落成 EXPIRED。
+     *
+     * <p>读路径始终用 {@link StudentVerification#effectiveStatus(Instant)}，所以任务延迟只影响审计外观，
+     * 不会放行已过期的认证。并发实例已处理过的记录按 CAS 冲突跳过，留给下一轮。
+     */
+    public CursorPage<StudentVerification> expireDueVerifications(RequestContext ctx, int limit) {
+        Instant now = time.now();
+        DomainGuard.requireState(limit > 0 && limit <= 500, ErrorCode.VALIDATION_FAILED, "批量到期条数");
+        List<StudentVerification> due = verifications.findDueForExpiry(now, null, limit);
+        List<StudentVerification> expired = new ArrayList<>();
+        int skipped = 0;
+        for (StudentVerification candidate : due) {
+            try {
+                StudentVerification next = verifications.update(candidate.expire(now), candidate.version());
+                expired.add(next);
+                publishChange(candidate.status(), next, requirePolicy(next.schoolId()), ctx.traceId());
+            } catch (com.feige.v2.kernel.error.V2Exception conflict) {
+                if (conflict.errorCode() != ErrorCode.OPTIMISTIC_LOCK_CONFLICT) {
+                    throw conflict;
+                }
+                skipped++;
+            }
+        }
+        audit.recordSystem(EXPIRY_JOB_ACTOR, 0L, "verification.expire", "student_verification",
+                String.valueOf(expired.size()), "到期 " + expired.size() + " 条，跳过并发处理 " + skipped + " 条",
+                now, ctx.traceId(), AuditTrailPort.Outcome.ALLOWED);
+        String nextCursor = due.size() < limit ? null : due.get(due.size() - 1).verificationId().value();
+        return CursorPage.of(expired, nextCursor);
+    }
+
+    /**
+     * 变更学校访问策略：每次变更递增 {@code policyVersion} 并发事件。
+     *
+     * <p>{@code studentVerificationEnabled=false} 只关总开关，不覆写已存的 {@code mode}
+     * （见 {@link SchoolAccessPolicy#effectiveMode()}）：临时停用不该丢掉运营选的原始策略。
+     */
+    public SchoolAccessPolicy changePolicy(ActiveTenant admin, RequestContext ctx, ChangePolicyCommand cmd) {
+        Objects.requireNonNull(cmd, "cmd");
+        Instant now = time.now();
+        DomainGuard.requireText(cmd.reason(), ErrorCode.VALIDATION_FAILED, "策略变更原因");
+        adminMfa.requireSecondFactor(admin, ctx, HighRiskAction.ACCESS_POLICY_CHANGE, cmd.otpCode());
+        if (!admin.isPlatformAdmin()) {
+            admin.requireSameTenant(cmd.schoolId());
+        }
+        School school = requireSchool(cmd.schoolId());
+        school.requireAcceptsWrites();
+        SchoolAccessPolicy before = requirePolicy(cmd.schoolId());
+        SchoolAccessPolicy after = policies.update(
+                before.change(admin.actorId(), cmd.mode(), cmd.studentVerificationEnabled(), cmd.reason(), now),
+                before.policyVersion());
+        audit.allow(admin, "policy.change", "school_access_policy", String.valueOf(after.schoolId()),
+                before.effectiveMode() + " -> " + after.effectiveMode() + " v" + before.policyVersion() + "->v"
+                        + after.policyVersion() + "：" + cmd.reason(), now, ctx.traceId());
+        publishPolicyChange(after, admin.actorId(), ctx.traceId());
+        return after;
+    }
+
+    /** 管理端审核队列（游标翻页）。 */
+    public CursorPage<StudentVerification> reviewQueue(ActiveTenant reviewer, RequestContext ctx,
+                                                       ReviewQueueQuery query) {
+        Instant now = time.now();
+        DomainGuard.requireState(reviewer.role().canReviewVerification(), ErrorCode.ACCESS_DENIED,
+                "当前角色无审核权限");
+        long schoolId = reviewer.isPlatformAdmin() && query.schoolId() != null ? query.schoolId()
+                : reviewer.tenantId();
+        CursorPage<StudentVerification> page = verifications.listForReview(schoolId, query.status(),
+                query.cursor(), query.limit());
+        audit.allow(reviewer, "verification.queue", "school", String.valueOf(schoolId),
+                "读取 " + query.status() + " 队列 " + page.size() + " 条（" + now + "）", now, ctx.traceId());
+        return page;
+    }
+
+    /**
+     * 读取证明材料：ACL 判定在 domain，端口只负责签名 URL。
+     *
+     * <p>拒绝也落审计（含被拒读者的角色），这是发现"审核员互相翻别人材料"的唯一线索。
+     */
+    public Optional<VerificationEvidencePort.SignedEvidenceUrl> openEvidence(ActiveTenant reader, RequestContext ctx,
+                                                                             EvidenceQueryCommand cmd) {
+        Instant now = time.now();
+        StudentVerification target = requireVerification(cmd.verificationId());
+        if (target.evidenceRef() == null) {
+            throw ErrorCode.RESOURCE_NOT_FOUND.of("该认证记录不含上传材料");
+        }
+        EvidenceDescriptor descriptor = new EvidenceDescriptor(target.evidenceRef(), target.accountId(),
+                target.schoolId(), target.effectiveStatus(now), true);
+        EvidenceReader evidenceReader = EvidenceReader.of(reader, cmd.purpose());
+        if (!EvidenceAccessRule.mayRead(evidenceReader, descriptor)) {
+            audit.deny(reader, "verification.evidence.read", "student_verification", target.verificationId().value(),
+                    "证据 ACL 拒绝", now, ctx.traceId());
+            return Optional.empty();
+        }
+        audit.allow(reader, "verification.evidence.read", "student_verification", target.verificationId().value(),
+                cmd.purpose(), now, ctx.traceId());
+        return Optional.of(evidence.signForRead(target.evidenceRef(), now, policy.accessTokenTtl()));
+    }
+
+    /** 认证状态快照：内容/搜索上下文按此组装 {@code ViewerAccess}，不读认证记录本身。 */
+    public VerificationSnapshot snapshotFor(PublicId accountId, long schoolId) {
+        Instant now = time.now();
+        SchoolAccessPolicy currentPolicy = requirePolicy(schoolId);
+        StudentVerification latest = verifications.findLatestForAccount(accountId, schoolId, now).orElse(null);
+        VerificationStatus status = latest == null ? VerificationStatus.UNVERIFIED : latest.effectiveStatus(now);
+        Long verificationSchoolId = status.verified() ? schoolId : null;
+        return new VerificationSnapshot(accountId, schoolId, status, verificationSchoolId,
+                currentPolicy.effectiveMode(), currentPolicy.policyVersion(),
+                latest == null ? null : latest.verificationId());
+    }
+
+    /**
+     * 本人视角的档案读，是契约 {@code GET /api/v2/auth/me} 的唯一实现处。
+     *
+     * <p>为什么放在本服务：{@code IdentityApplicationService} 要凑齐"学校名 + 认证状态"就得新增
+     * StudentVerificationRepository 依赖，而本服务已经握着 accounts/schools/policies/verifications。
+     *
+     * <p>角色与跨校只读标记一律取自 {@link ActiveTenant}（令牌里已判定的事实），这里绝不回头再查
+     * membership——否则同一请求里会出现"令牌说 A、库里说 B"两个真源。
+     */
+    public CurrentProfile currentProfile(ActiveTenant actor) {
+        Objects.requireNonNull(actor, "actor");
+        Account account = accounts.findById(actor.actorId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("账号不存在"));
+        account.requireActive();
+        School school = schools.findBySchoolId(actor.tenantId())
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("学校 " + actor.tenantId() + " 不存在"));
+        VerificationSnapshot snapshot = snapshotFor(actor.actorId(), actor.tenantId());
+        return new CurrentProfile(actor.actorId().value(), account.displayName(), actor.role().name(),
+                snapshot.status().name(), String.valueOf(actor.tenantId()), school.name(),
+                actor.tenantVersion(),
+                actor.isPlatformAdmin() && actor.viewScope().contains(ActiveTenant.PLATFORM_SCOPE),
+                account.createdAt());
+    }
+
+    /**
+     * 响应体字段与契约 {@code CurrentUser} 一一对应；不含手机号与头像，
+     * 因为账号聚合并不持有它们——与其在出口处编一个字段，不如等真正的资料域落地。
+     */
+    public record CurrentProfile(String userId,
+                                 String nickname,
+                                 String role,
+                                 String verification,
+                                 String tenantId,
+                                 String tenantName,
+                                 long tenantVersion,
+                                 boolean crossTenantReadOnly,
+                                 java.time.Instant memberSince) {
+
+        @Override
+        public String toString() {
+            return "CurrentProfile{" + userId + ", tenant=" + tenantId + ", role=" + role
+                    + ", verification=" + verification + '}';
+        }
+    }
+
+    public SchoolAccessPolicy requirePolicy(long schoolId) {
+        Instant now = time.now();
+        return policies.findBySchoolId(schoolId).orElseGet(() -> {
+            // 缺策略时落一条 OFF：让"没配过"与"配成 OFF"在数据上等价，避免两条不同的默认路径。
+            SchoolAccessPolicy initial = SchoolAccessPolicy.initial(schoolId, now);
+            try {
+                return policies.insert(initial);
+            } catch (RuntimeException concurrent) {
+                return policies.findBySchoolId(schoolId).orElseThrow(() -> concurrent);
+            }
+        });
+    }
+
+    private StudentVerification finish(StudentVerification before, StudentVerification after, ActiveTenant actor,
+                                       SchoolAccessPolicy currentPolicy, RequestContext ctx,
+                                       String action, String reason) {
+        StudentVerification saved = verifications.update(after, before.version());
+        audit.allow(actor, action, "student_verification", saved.verificationId().value(),
+                reason + "（学号 " + saved.maskedStudentNumber() + "）", time.now(), ctx.traceId());
+        publishChange(before.effectiveStatus(time.now()), saved, currentPolicy, ctx.traceId());
+        return saved;
+    }
+
+    private void publishChange(VerificationStatus previous, StudentVerification after, SchoolAccessPolicy currentPolicy,
+                               String traceId) {
+        StudentVerificationChanged payload = new StudentVerificationChanged(after.verificationId(), after.accountId(),
+                after.schoolId(), previous, after.status(), time.now(), currentPolicy.policyVersion());
+        events.publish(envelopes.create(EventKind.STUDENT_VERIFICATION_CHANGED, after.verificationId().value(),
+                after.schoolId(), traceId, payload));
+        // 复用 ACCESS_POLICY_CHANGED 广播：下游缓存 key 含 viewerVerificationClass 且只监听这一事件，
+        // 单个读者认证状态变化必须触发按学校前缀的失效，policyVersion 保持原值即为"策略未变、读者类别已变"。
+        publishPolicyChange(currentPolicy, after.accountId(), traceId);
+    }
+
+    private void publishPolicyChange(SchoolAccessPolicy currentPolicy, PublicId changedBy, String traceId) {
+        AccessPolicyChanged payload = new AccessPolicyChanged(currentPolicy.schoolId(), currentPolicy.mode(),
+                currentPolicy.effectiveMode(), currentPolicy.studentVerificationEnabled(),
+                currentPolicy.policyVersion(), time.now(), changedBy);
+        events.publish(envelopes.create(EventKind.ACCESS_POLICY_CHANGED,
+                String.valueOf(currentPolicy.schoolId()), currentPolicy.schoolId(), traceId, payload));
+    }
+
+    private void scheduleEvidencePurge(StudentVerification saved, Instant purgeAt, String reason) {
+        if (saved.evidenceRef() != null) {
+            evidence.schedulePurge(saved.evidenceRef(), purgeAt, reason);
+        }
+    }
+
+    private void requireReviewScope(ActiveTenant reviewer, StudentVerification target, String action) {
+        if (!reviewer.isPlatformAdmin() && target.schoolId() != reviewer.tenantId()) {
+            throw ErrorCode.TENANT_MISMATCH.of("跨校" + action + "需平台管理员");
+        }
+    }
+
+    private static void requireExpectedVersion(long actual, long expected) {
+        if (actual != expected) {
+            throw ErrorCode.OPTIMISTIC_LOCK_CONFLICT.of("认证记录版本 " + expected + " 已过期，当前为 " + actual);
+        }
+    }
+
+    private static void requireStudentStatus(Account account) {
+        account.requireActive();
+    }
+
+    private Account requireAccount(PublicId accountId) {
+        return accounts.findById(accountId).orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("账号不存在"));
+    }
+
+    private StudentVerification requireVerification(PublicId verificationId) {
+        Objects.requireNonNull(verificationId, "verificationId");
+        return verifications.findById(verificationId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("学生认证记录不存在"));
+    }
+
+    private School requireSchool(long schoolId) {
+        return schools.findBySchoolId(schoolId)
+                .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("学校 " + schoolId + " 不存在"));
+    }
+
+    /** 学号只在这一跳变成摘要 + HMAC 索引；明文不进入任何记录字段。 */
+    private StudentNumberFingerprint fingerprint(StudentNumber number) {
+        Objects.requireNonNull(number, "number");
+        String plaintext = number.plaintext();
+        return StudentNumberFingerprint.of(hmacIndexer.digest(plaintext), hmacIndexer.index(plaintext), number);
+    }
+
+    public enum ReviewDecision { APPROVE, REJECT }
+
+    public record ApplyCommand(StudentNumber studentNumber,
+                               VerificationType verificationType,
+                               VerificationSource verificationSource) {
+
+        public ApplyCommand {
+            Objects.requireNonNull(studentNumber, "studentNumber");
+            Objects.requireNonNull(verificationType, "verificationType");
+            Objects.requireNonNull(verificationSource, "verificationSource");
+            DomainGuard.requireState(verificationSource.acceptableForNewSubmission(),
+                    ErrorCode.VALIDATION_FAILED, "历史导入来源不能作为 V2 新提交");
+            DomainGuard.requireState(verificationSource != VerificationSource.MANUAL_REVIEW
+                    || verificationType.requiresUploadedEvidence(), ErrorCode.VALIDATION_FAILED,
+                    "人工审核必须附上传材料");
+        }
+
+        /** 指纹用 HMAC 索引而非学号：幂等日志是另一张表，不该复制明文或可还原的形态。 */
+        public String fingerprint() {
+            return "type=" + verificationType + ";source=" + verificationSource;
+        }
+    }
+
+    public record ReviewCommand(PublicId verificationId,
+                                 ReviewDecision decision,
+                                 String reason,
+                                 long expectedVersion,
+                                 String otpCode) {
+
+        public ReviewCommand {
+            Objects.requireNonNull(verificationId, "verificationId");
+            Objects.requireNonNull(decision, "decision");
+            DomainGuard.requireText(reason, ErrorCode.VALIDATION_FAILED, "审核原因");
+        }
+    }
+
+    public record RevokeCommand(PublicId verificationId, String reason, long expectedVersion, String otpCode) {
+
+        public RevokeCommand {
+            Objects.requireNonNull(verificationId, "verificationId");
+            DomainGuard.requireText(reason, ErrorCode.VALIDATION_FAILED, "撤销原因");
+        }
+    }
+
+    public record ChangePolicyCommand(long schoolId,
+                                      SchoolAccessPolicyMode mode,
+                                      boolean studentVerificationEnabled,
+                                      String reason,
+                                      String otpCode) {
+
+        public ChangePolicyCommand {
+            Objects.requireNonNull(mode, "mode");
+        }
+    }
+
+    public record ReviewQueueQuery(VerificationStatus status, Long schoolId, PublicId cursor, int limit) {
+
+        public ReviewQueueQuery {
+            Objects.requireNonNull(status, "status");
+            DomainGuard.requireState(limit > 0 && limit <= 200, ErrorCode.VALIDATION_FAILED, "队列条数");
+        }
+    }
+
+    public record EvidenceQueryCommand(PublicId verificationId, String purpose) {
+
+        public EvidenceQueryCommand {
+            Objects.requireNonNull(verificationId, "verificationId");
+            DomainGuard.requireText(purpose, ErrorCode.VALIDATION_FAILED, "读取用途");
+        }
+    }
+
+    /**
+     * @param uploadUrl 上传用签名 URL，只在本次响应出现；日志与幂等记录都不得复制
+     * @param replayed  幂等重放：返回首次结果，不重复建记录、不重复发事件
+     */
+    public record ApplicationReceipt(PublicId verificationId,
+                                     VerificationStatus status,
+                                     Instant reviewDeadlineAt,
+                                     String uploadUrl,
+                                     Instant uploadExpiresAt,
+                                     boolean replayed) {
+
+        public ApplicationReceipt {
+            Objects.requireNonNull(verificationId, "verificationId");
+            Objects.requireNonNull(status, "status");
+        }
+
+        @Override
+        public String toString() {
+            return "ApplicationReceipt{" + verificationId + ", status=" + status + ", uploadUrl=***}";
+        }
+    }
+
+    /**
+     * @param verificationSchoolId 仅当已认证时给出，供同校判定；未认证为 {@code null}
+     */
+    public record VerificationSnapshot(PublicId accountId,
+                                       long schoolId,
+                                       VerificationStatus status,
+                                       Long verificationSchoolId,
+                                       SchoolAccessPolicyMode effectiveMode,
+                                       long policyVersion,
+                                       PublicId verificationId) {
+
+        public VerificationSnapshot {
+            Objects.requireNonNull(accountId, "accountId");
+            Objects.requireNonNull(status, "status");
+            Objects.requireNonNull(effectiveMode, "effectiveMode");
+        }
+
+        public boolean verified() {
+            return status.verified();
+        }
+    }
+}

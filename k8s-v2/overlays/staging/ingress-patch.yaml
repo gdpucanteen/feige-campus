@@ -1,0 +1,39 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: feige-v2
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "false"   # staging 用自签证书，便于真机联调
+    cert-manager.io/cluster-issuer: "feige-v2-selfsigned"
+    nginx.ingress.kubernetes.io/limit-rps: "60"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - v2-api.staging.feige-campus.internal
+      secretName: feige-v2-tls
+  rules:
+    - host: v2-api.staging.feige-campus.internal
+      http:
+        paths:
+          - path: /api/v2/health/ready
+            pathType: Exact
+            backend:
+              service:
+                name: feige-v2-backend
+                port:
+                  name: http
+          - path: /ws/v2
+            pathType: Prefix
+            backend:
+              service:
+                name: feige-v2-backend
+                port:
+                  name: http
+          - path: /api/v2
+            pathType: Prefix
+            backend:
+              service:
+                name: feige-v2-backend
+                port:
+                  name: http

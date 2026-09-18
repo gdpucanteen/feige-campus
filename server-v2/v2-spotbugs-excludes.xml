@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  V2 SpotBugs 排除清单。原则：只允许排除"有明确理由且已在证据台账登记"的模式，
+  任何资金/租户/访问策略相关告警一律不得排除。
+-->
+<FindBugsFilter>
+    <Match>
+        <!-- JDK 17+ record 的合成方法不产生可读告警 -->
+        <Or>
+            <Class name="~com\.feige\.v2\..*\$.*Builder"/>
+        </Or>
+        <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- 值对象故意共享不可变集合/数组引用，且构造侧已做防御性拷贝 -->
+        <Class name="~com\.feige\.v2\.kernel\..*"/>
+        <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
+    </Match>
+</FindBugsFilter>

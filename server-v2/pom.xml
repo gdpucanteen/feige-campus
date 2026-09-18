@@ -1,0 +1,209 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.5.16</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.feige.v2</groupId>
+    <artifactId>feige-campus-v2</artifactId>
+    <version>2.0.0</version>
+    <packaging>pom</packaging>
+    <name>feige-campus-v2</name>
+    <description>肥哥校园 V2 —— 模块化单体全量重写（独立代码树，禁止依赖 server/ 旧产物）</description>
+
+    <modules>
+        <module>feige-kernel</module>
+        <module>feige-contracts</module>
+        <module>feige-identity</module>
+        <module>feige-content</module>
+        <module>feige-social</module>
+        <module>feige-commerce</module>
+        <module>feige-money</module>
+        <module>feige-platform</module>
+        <module>feige-infrastructure</module>
+        <module>feige-web</module>
+        <module>feige-bootstrap</module>
+    </modules>
+
+    <properties>
+        <java.version>21</java.version>
+        <!-- 默认跳过需要 Docker/MySQL 的集成测试；-Pintegration 把它清空并只跑该组 -->
+        <v2.default.excludedGroups>integration</v2.default.excludedGroups>
+        <maven.compiler.source>21</maven.compiler.source>
+        <maven.compiler.target>21</maven.compiler.target>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <maven.compiler.encoding>UTF-8</maven.compiler.encoding>
+        <!-- V2 版本锁定：任何工程师不得通过升级主框架绕过测试失败（主执行文档 §Tech Stack） -->
+        <java-jwt.version>4.5.2</java-jwt.version>
+        <resilience4j.version>2.3.0</resilience4j.version>
+        <archunit.version>1.4.1</archunit.version>
+        <spotbugs.excludeFilterFile>${maven.multiModuleProjectDirectory}/v2-spotbugs-excludes.xml</spotbugs.excludeFilterFile>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>com.feige.v2</groupId>
+                <artifactId>feige-kernel</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.feige.v2</groupId>
+                <artifactId>feige-contracts</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.feige.v2</groupId>
+                <artifactId>feige-identity</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.feige.v2</groupId>
+                <artifactId>feige-content</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.feige.v2</groupId>
+                <artifactId>feige-social</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.feige.v2</groupId>
+                <artifactId>feige-commerce</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.feige.v2</groupId>
+                <artifactId>feige-money</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.feige.v2</groupId>
+                <artifactId>feige-platform</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.feige.v2</groupId>
+                <artifactId>feige-infrastructure</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.feige.v2</groupId>
+                <artifactId>feige-web</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.auth0</groupId>
+                <artifactId>java-jwt</artifactId>
+                <version>${java-jwt.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.resilience4j</groupId>
+                <artifactId>resilience4j-circuitbreaker</artifactId>
+                <version>${resilience4j.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.resilience4j</groupId>
+                <artifactId>resilience4j-retry</artifactId>
+                <version>${resilience4j.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.tngtech.archunit</groupId>
+                <artifactId>archunit-junit5</artifactId>
+                <version>${archunit.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <groupId>com.github.spotbugs</groupId>
+                    <artifactId>spotbugs-maven-plugin</artifactId>
+                    <version>4.9.8.2</version>
+                    <configuration>
+                        <excludeFilterFile>${spotbugs.excludeFilterFile}</excludeFilterFile>
+                        <effort>Max</effort>
+                        <threshold>Medium</threshold>
+                    </configuration>
+                </plugin>
+            </plugins>
+        </pluginManagement>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <!-- 集成测试需要真实 Docker/MySQL。默认排除，用 -Dintegration.tests=true 打开。
+                         注意：这里必须走属性而不是写死 <excludedGroups>，写死后 CLI 的
+                         -Dgroups=integration 会被静默覆盖，集成测试在结构上就永远跑不到。 -->
+                    <excludedGroups>${v2.default.excludedGroups}</excludedGroups>
+                    <argLine>-Dfile.encoding=UTF-8</argLine>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+
+    <profiles>
+        <profile>
+            <!-- 真实 Docker/MySQL 下执行集成测试：mvn -Pintegration test -->
+            <id>integration</id>
+            <properties>
+                <v2.default.excludedGroups/>
+                <groups>integration</groups>
+            </properties>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <configuration>
+                            <!-- *IT 不在 surefire 默认 includes 里（*Test/*Tests/*TestCase/Test*），
+                                 不显式加进来就会 0 选中还报 BUILD SUCCESS。 -->
+                            <includes>
+                                <include>**/*Test.java</include>
+                                <include>**/*IT.java</include>
+                            </includes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <profile>
+            <id>ci</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>com.github.spotbugs</groupId>
+                        <artifactId>spotbugs-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>spotbugs-check</id>
+                                <phase>verify</phase>
+                                <goals>
+                                    <goal>check</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
+</project>

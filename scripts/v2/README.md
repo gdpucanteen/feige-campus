@@ -1,0 +1,83 @@
+# scripts/v2 —— V2 发布与灾备脚本（Task 13）
+
+本目录只放 **Task 13 范围**（观测、限流、配置、发布平台）的脚本。
+Task 14/15 的 `export-historical-snapshot.ps1`、`transform-historical-snapshot.ps1`、
+`import-v2.ps1`、`verify-import.ps1`、`compare-read-results.mjs` 不在本次交付内。
+
+## 编码约束（先读，否则脚本会"语法正常但全是乱码报错"）
+
+所有 `.ps1` 必须以 **UTF-8 with BOM** 保存。Windows PowerShell 5.1 读取无 BOM 的
+UTF-8 脚本时按系统 ANSI 代码页解码，中文注释里的字节会被吞成引号/括号，
+表现为"莫名其妙缺 `)`"的解析错误。改完脚本请执行：
+
+```powershell
+$bom = New-Object System.Text.UTF8Encoding($true)
+$no  = New-Object System.Text.UTF8Encoding($false)
+$p   = "C:\path\to\scripts\v2\verify-deploy.ps1"
+[System.IO.File]::WriteAllText($p, [System.IO.File]::ReadAllText($p, $no), $bom)
+```
+
+## 脚本
+
+| 脚本 | 作用 | 会不会改环境 |
+|---|---|---|
+| `verify-deploy.ps1` | 清单门禁：compose 渲染 + kustomize 渲染 + 关键配置项断言 + 队列契约 + 旧环境残留扫描 | 否（纯读） |
+| `blue-green-deploy.ps1` | **V2 一次性切换编排**：镜像校验 → 停写 → 迁移校验 → 只读健康检查 → 开写 → 观察窗口 → 失败关写入口 | 是（切换窗口内） |
+| `restore-drill.ps1` | 恢复演练：取快照 → 校验 sha256 → 导入**隔离库** → 账本/租户/内容只读对账 → 出报告 | 只写隔离库 |
+| `backup-v2.sh` | 全量备份 + binlog/GTID 位点 + sha256 + manifest + 跨故障域上传 + Pushgateway 时效指标 | 只读业务库，写备份卷/对象存储 |
+| `check-schema-catalog.mjs` | （Task 3 交付）解析迁移 SQL 校验 schema_catalog 登记完整性 | 否 |
+
+### blue-green-deploy.ps1 的真实语义
+
+文件名沿用执行计划里的 `blue-green-deploy.ps1`，但脚本第一行就会声明并执行：
+**不实现蓝绿、不实现灰度、不实现影子流量、不实现回切旧运行环境。**
+唯一失败处置是「保持/恢复关闭 V2 写入口」+「按经账本校验的 V2 快照恢复」（转 `restore-drill.ps1`）。
+
+停写/开写的落点随拓扑不同：
+
+* `-Topology compose`：删/建 `docker-v2/nginx/gate/write-enabled` + `nginx -s reload`（边缘闸门，读路径不受影响）。
+* `-Topology k8s`：`kubectl patch configmap feige-v2-write-gate` → 应用侧读挂载文件后拒绝写方法（503 + 10007）。
+  这条路径依赖 Java 侧闸门实现，未实现前 k8s 形态不能停写（见 `k8s-v2/README.md` 第 6 节）。
+
+停写是否真的生效，用**写探测**判定（`POST /api/v2/__cutover_write_probe`：503=已冻结，404/405=已开放），
+不靠"我改了配置所以应该生效了"。
+
+观察窗口默认 120 分钟，按 `docs/architecture-v2/OBSERVABILITY.md` 第 4 节的 6 条 PromQL 轮询：
+账本不平、outbox 最老未投递、TENANT_MISMATCH 命中率、回调验签失败率、死信新增、游标解码失败速率；
+任一越界立即关写入口并以退出码 17 结束。
+
+```powershell
+# 只做计划与门禁，不碰环境
+powershell -File scripts/v2/blue-green-deploy.ps1 -Environment staging -DryRun `
+    -Image feige-campus-v2-backend:v2.0.0 -EvidenceRoot "$env:TEMP\v2-cutover"
+```
+
+### restore-drill.ps1 的安全属性
+
+* 目标库强制 `feige_campus_v2_drill*` 前缀，否则退出码 1；production 还需 `-AllowProduction` + 隔离主机名。
+* 15 条对账 SQL 全部在执行前过 `Assert-ReadOnlySql`；该护栏本身有反向自检：
+
+```powershell
+powershell -File scripts/v2/restore-drill.ps1 -SelfTest   # 4/4 条写语句必须被拒绝
+```
+
+* 差异不自动抹平，报告只列事实与后续人工动作（反向分录、`event_replay_request` 授权重放）。
+
+## 已执行过的验证（2026-09-19，本机 Windows PowerShell 5.1）
+
+| 命令 | 结果 |
+|---|---|
+| `powershell -NoProfile -Command "[PSParser]::Tokenize(...verify-deploy.ps1...)"` | errors=0 |
+| `powershell -NoProfile -Command "[PSParser]::Tokenize(...blue-green-deploy.ps1...)"` | errors=0 |
+| `powershell -NoProfile -Command "[PSParser]::Tokenize(...restore-drill.ps1...)"` | errors=0 |
+| `Language.Parser::ParseFile` 三个脚本 | ParserErrors=0（比 Tokenize 更严） |
+| `powershell -File scripts/v2/verify-deploy.ps1 -Environment staging` | **PASS**，52 项通过，退出码 0 |
+| `powershell -File scripts/v2/verify-deploy.ps1 -Environment production` | **PASS**，51 通过 + 1 SKIP（REPLACE_ME 占位待替换），退出码 0 |
+| `powershell -File scripts/v2/blue-green-deploy.ps1 -Environment staging -DryRun` | 8 步全打印，退出码 0 |
+| `powershell -File scripts/v2/restore-drill.ps1 -Environment staging -DryRun` | 15 条对账 SQL 只读自检通过，退出码 0 |
+| `powershell -File scripts/v2/restore-drill.ps1 -SelfTest` | 4/4 写语句被拒绝，退出码 0 |
+| `bash -n scripts/v2/backup-v2.sh` | 语法通过（见下节：未运行时验证） |
+
+**未验证项（不得当作已交付事实）**：`blue-green-deploy.ps1` 与 `restore-drill.ps1` 的**真实切换/恢复路径**
+需要可用环境（nginx/后端端点/隔离 MySQL 实例/对象存储凭据）。本机 Docker 守护进程未运行、
+无 MySQL 演练实例、V2 健康检查端点尚未实现，因此三条链路必须在 Task 15 的 staging 全量演练中补齐证据。

@@ -1,0 +1,414 @@
+/**
+ * V2 小程序客户端核心用例：401 单飞刷新、请求去重、幂等键复用、426 强更、
+ * 游标翻页、retryable 退避重试不重复提交写操作，以及 Taro 存储/传输适配。
+ */
+import { describe, expect, it, vi } from 'vitest'
+import {
+  ClientUpgradeRequiredError,
+  V2ApiError,
+  createMemoryTokenStore,
+  createTaroTokenStore,
+  createV2Client,
+  generateIdempotencyKey,
+  normalizePage,
+  tenantScope,
+  type Transport,
+  type TransportRequest,
+  type TransportResponse,
+} from './client'
+import { CONTENT_PATHS, listFeed, sendDmMessage } from './content'
+import { MONEY_PATHS, refundPayment } from './money'
+
+const { taro } = vi.hoisted(() => ({
+  taro: {
+    request: vi.fn(),
+    getStorageSync: vi.fn(),
+    setStorageSync: vi.fn(),
+    removeStorageSync: vi.fn(),
+  },
+}))
+
+vi.mock('@tarojs/taro', () => ({ default: taro }))
+
+const REFRESH_URL = 'http://api.test/api/v2/auth/refresh'
+
+function json(status: number, body: unknown): TransportResponse {
+  return { status, body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }
+}
+
+function envelope(overrides: Record<string, string | number | boolean> = {}): Record<string, unknown> {
+  return {
+    code: 'INTERNAL_ERROR',
+    number: 10_004,
+    httpStatus: 500,
+    message: '服务内部错误',
+    traceId: 'trace-mini-1',
+    retryable: true,
+    details: {},
+    ...overrides,
+  }
+}
+
+function page(items: unknown[], nextCursor: string | null, hasMore: boolean): Record<string, unknown> {
+  return { items, nextCursor, hasMore }
+}
+
+function jwt(tenantId: string, mark = 'a'): string {
+  const encode = (value: Record<string, unknown>): string => {
+    const binary = JSON.stringify(value)
+    let raw = ''
+    for (let index = 0; index < binary.length; index += 1) raw += String.fromCharCode(binary.charCodeAt(index) & 0xff)
+    return btoa(raw).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  }
+  return `${encode({ alg: 'RS256' })}.${encode({ sub: `user-${mark}`, tenantId })}.sig-${mark}`
+}
+
+interface Harness {
+  requests: TransportRequest[]
+  sleeps: number[]
+  transport: Transport
+}
+
+function harness(script: (request: TransportRequest, nth: number) => TransportResponse): Harness {
+  const calls = new Map<string, number>()
+  const state: Harness = {
+    requests: [],
+    sleeps: [],
+    transport: async (request) => {
+      state.requests.push(request)
+      const key = `${request.method} ${request.url}`
+      const nth = (calls.get(key) ?? 0) + 1
+      calls.set(key, nth)
+      return script(request, nth)
+    },
+  }
+  return state
+}
+
+function makeClient(state: Harness, access = jwt('tenant-a')) {
+  const tokens = createMemoryTokenStore({ access, refresh: 'refresh-token-value-123456' })
+  const client = createV2Client({
+    baseUrl: 'http://api.test',
+    clientVersion: '2.0.1',
+    transport: state.transport,
+    tokens,
+    maxRetries: 2,
+    baseBackoffMs: 50,
+    sleep: async (ms) => { state.sleeps.push(ms) },
+  })
+  return { client, tokens }
+}
+
+function header(request: TransportRequest, name: string): string | undefined {
+  const lower = name.toLowerCase()
+  for (const [key, value] of Object.entries(request.headers)) {
+    if (key.toLowerCase() === lower) return value
+  }
+  return undefined
+}
+
+describe('协议头与请求面', () => {
+  it('V2 路径前缀、X-Client-Version 与 Bearer 头齐备', async () => {
+    const state = harness(() => json(200, { accountId: 'w-1', currency: 'CNY', availableAmountMinor: 0, frozenAmountMinor: 0, state: 'ACTIVE', updatedAt: '2026-01-01T00:00:00Z' }))
+    const { client } = makeClient(state)
+    await client.get('/api/v2/wallet')
+    expect(state.requests).toHaveLength(1)
+    expect(state.requests[0].url).toBe('http://api.test/api/v2/wallet')
+    expect(header(state.requests[0], 'X-Client-Version')).toBe('2.0.1')
+    expect(header(state.requests[0], 'Authorization')).toMatch(/^Bearer /)
+    expect(header(state.requests[0], 'Idempotency-Key')).toBeUndefined()
+  })
+
+  it('拒绝 V1 与相对旧路由', async () => {
+    const state = harness(() => json(200, {}))
+    const { client } = makeClient(state)
+    await expect(client.get('/v1/content/list')).rejects.toThrow(/只允许/)
+    expect(state.requests).toHaveLength(0)
+  })
+
+  it('请求体或参数带 schoolId 直接拒绝', async () => {
+    const state = harness(() => json(200, {}))
+    const { client } = makeClient(state)
+    await expect(client.post('/api/v2/errand/orders', { rewardAmountMinor: 100, currency: 'CNY', schoolId: 3 }))
+      .rejects.toThrow(/schoolId/)
+    await expect(client.get('/api/v2/feed', { schoolId: 3 })).rejects.toThrow(/schoolId/)
+    expect(state.requests).toHaveLength(0)
+  })
+
+  it('幂等键格式合规且写操作必带', async () => {
+    const state = harness(() => json(201, { id: 'c-1' }))
+    const { client } = makeClient(state)
+    await client.post('/api/v2/contents', { kind: 'POST', body: 'hi' })
+    expect(header(state.requests[0], 'Idempotency-Key')).toMatch(/^[A-Za-z0-9_-]{8,64}$/)
+    expect(generateIdempotencyKey().length).toBe(32)
+  })
+})
+
+describe('写操作重试与幂等键复用', () => {
+  it('retryable=true 的 503 WRITE_FROZEN 按同一幂等键重试，不产生二次提交', async () => {
+    const onWriteFrozen = vi.fn()
+    const state = harness((request, nth) => (nth === 1
+      ? json(503, envelope({ code: 'WRITE_FROZEN', number: 10_007, httpStatus: 503, retryable: true, message: '系统冻结写入中，请稍后重试' }))
+      : json(201, { id: 'order-1' })))
+    const tokens = createMemoryTokenStore({ access: jwt('tenant-a'), refresh: 'r' })
+    const client = createV2Client({
+      baseUrl: 'http://api.test',
+      clientVersion: '2.0.1',
+      transport: state.transport,
+      tokens,
+      maxRetries: 2,
+      baseBackoffMs: 50,
+      sleep: async (ms) => { state.sleeps.push(ms) },
+      onWriteFrozen,
+    })
+    await client.post('/api/v2/errand/orders', { rewardAmountMinor: 500, currency: 'CNY' })
+    expect(state.requests).toHaveLength(2)
+    expect(new Set(state.requests.map((request) => header(request, 'Idempotency-Key'))).size).toBe(1)
+    expect(onWriteFrozen).toHaveBeenCalledTimes(1)
+    expect(state.sleeps).toHaveLength(1)
+  })
+
+  it('非 retryable 的 409 只发一次', async () => {
+    const state = harness(() => json(409, envelope({ code: 'ERRAND_ALREADY_TAKEN', number: 60_006, httpStatus: 409, retryable: false })))
+    const { client } = makeClient(state)
+    await expect(client.post('/api/v2/errand/orders/o-1/accept', undefined)).rejects.toBeInstanceOf(V2ApiError)
+    expect(state.requests).toHaveLength(1)
+    expect(state.sleeps).toHaveLength(0)
+  })
+
+  it('退款写操作传 skipRetry：一次失败即反馈', async () => {
+    const state = harness(() => json(500, envelope({ code: 'INTERNAL_ERROR', httpStatus: 500, retryable: true })))
+    const { client } = makeClient(state)
+    await expect(client.post('/api/v2/payments/p-1/refund', { refundAmountMinor: 1, currency: 'CNY' }, { skipRetry: true }))
+      .rejects.toMatchObject({ code: 'INTERNAL_ERROR' })
+    expect(state.requests).toHaveLength(1)
+  })
+})
+
+describe('401 单飞刷新队列', () => {
+  it('并发 401 只刷新一次，全部请求用新 token 重放且幂等键不变', async () => {
+    let refreshed = false
+    const state = harness((request) => {
+      if (request.url === REFRESH_URL) {
+        refreshed = true
+        return json(200, { accessToken: jwt('tenant-a', 'b'), refreshToken: 'refresh-2-xyz', tokenType: 'Bearer', expiresInSeconds: 900, tenantId: 'tenant-a' })
+      }
+      if (!refreshed) return json(401, envelope({ code: 'AUTH_TOKEN_EXPIRED', number: 20_002, httpStatus: 401, retryable: true }))
+      return json(200, { ok: (request.headers.Authorization ?? '').includes('sig-b') })
+    })
+    const tokens = createMemoryTokenStore({ access: jwt('tenant-a'), refresh: 'stale-refresh-token' })
+    const client = createV2Client({
+      baseUrl: 'http://api.test',
+      clientVersion: '2.0.1',
+      transport: state.transport,
+      tokens,
+      sleep: async () => { await Promise.resolve() },
+    })
+    const results = await Promise.all([
+      client.post('/api/v2/contents', { kind: 'POST', body: 'a' }),
+      client.post('/api/v2/contents/c-1/comments', { body: 'b' }),
+      client.post('/api/v2/dm/conversations/dm-1/messages', { clientMessageId: '0198e2a0-0000-7000-8000-000000000000', kind: 'TEXT', body: 'c' }),
+    ])
+    expect(results.every((item) => (item as { ok: boolean }).ok)).toBe(true)
+    expect(state.requests.filter((request) => request.url === REFRESH_URL)).toHaveLength(1)
+    for (const path of ['/api/v2/contents', '/api/v2/contents/c-1/comments', '/api/v2/dm/conversations/dm-1/messages']) {
+      const calls = state.requests.filter((request) => request.url === `http://api.test${path}`)
+      expect(calls).toHaveLength(2)
+      expect(new Set(calls.map((request) => header(request, 'Idempotency-Key'))).size).toBe(1)
+    }
+    expect(tokens.getRefreshToken()).toBe('refresh-2-xyz')
+  })
+
+  it('刷新失败时清理令牌并回调 onUnauthorized，只重放一次', async () => {
+    const onUnauthorized = vi.fn()
+    const state = harness((request) => (request.url === REFRESH_URL
+      ? json(401, envelope({ code: 'AUTH_REFRESH_REPLAY', number: 20_004, httpStatus: 401, retryable: false }))
+      : json(401, envelope({ code: 'AUTH_TOKEN_EXPIRED', number: 20_002, httpStatus: 401, retryable: true }))))
+    const tokens = createMemoryTokenStore({ access: jwt('tenant-a'), refresh: 'stale-refresh-token' })
+    const client = createV2Client({
+      baseUrl: 'http://api.test',
+      clientVersion: '2.0.1',
+      transport: state.transport,
+      tokens,
+      onUnauthorized,
+    })
+    await expect(client.get('/api/v2/wallet')).rejects.toMatchObject({ code: 'AUTH_TOKEN_EXPIRED' })
+    expect(tokens.getAccessToken()).toBeNull()
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+    expect(state.requests.filter((request) => request.url.endsWith('/api/v2/wallet'))).toHaveLength(1)
+  })
+})
+
+describe('426 强更', () => {
+  it('CLIENT_UPGRADE_REQUIRED 不刷新不重试，抛出强更错误', async () => {
+    const onClientUpgrade = vi.fn()
+    const state = harness(() => json(426, envelope({ code: 'CLIENT_UPGRADE_REQUIRED', number: 10_006, httpStatus: 426, retryable: false, message: '客户端版本过低，请升级后重试', details: { minimumVersion: '2.4.0' } })))
+    const tokens = createMemoryTokenStore({ access: jwt('tenant-a'), refresh: 'r' })
+    const client = createV2Client({
+      baseUrl: 'http://api.test',
+      clientVersion: '2.0.1',
+      transport: state.transport,
+      tokens,
+      onClientUpgrade,
+    })
+    const error = await client.get('/api/v2/feed').catch((thrown: unknown) => thrown)
+    expect(error).toBeInstanceOf(ClientUpgradeRequiredError)
+    expect((error as ClientUpgradeRequiredError).minimumVersion).toBe('2.4.0')
+    expect(onClientUpgrade).toHaveBeenCalledTimes(1)
+    expect(state.requests).toHaveLength(1)
+    expect(tokens.getAccessToken()).toBe(jwt('tenant-a'))
+  })
+})
+
+describe('缓存隔离与请求去重', () => {
+  it('并发相同 GET 合并为一次传输', async () => {
+    const state = harness(() => json(200, page([{ id: 'c-1' }], null, false)))
+    const { client } = makeClient(state)
+    const [first, second] = await Promise.all([client.get('/api/v2/contents'), client.get('/api/v2/contents')])
+    expect(state.requests).toHaveLength(1)
+    expect(first).toBe(second)
+  })
+
+  it('缓存按 token 指纹 + 租户隔离，切租户后不得命中旧数据', async () => {
+    const state = harness(() => json(200, page([{ id: 'c-1' }], null, false)))
+    const store = createMemoryTokenStore({ access: jwt('tenant-a'), refresh: 'r' })
+    const client = createV2Client({
+      baseUrl: 'http://api.test',
+      clientVersion: '2.0.1',
+      transport: state.transport,
+      tokens: store,
+      sleep: async () => undefined,
+    })
+    await client.get('/api/v2/feed')
+    await client.get('/api/v2/feed')
+    expect(state.requests).toHaveLength(1)
+    store.saveTokens({ accessToken: jwt('tenant-b', 'b'), refreshToken: 'r2', tokenType: 'Bearer', expiresInSeconds: 900, tenantId: 'tenant-b' })
+    await client.get('/api/v2/feed')
+    expect(state.requests).toHaveLength(2)
+    expect(state.requests[1].url).toContain('/api/v2/feed')
+  })
+
+  it('实时端点不缓存：通知与评论每次回源', async () => {
+    const state = harness(() => json(200, page([], null, false)))
+    const { client } = makeClient(state)
+    await client.get('/api/v2/notifications')
+    await client.get('/api/v2/notifications')
+    expect(state.requests).toHaveLength(2)
+  })
+
+  it('tenantScope 只读服务端签发的租户声明', () => {
+    expect(tenantScope(null)).toBe('anon')
+    expect(tenantScope(jwt('tenant-z'))).toBe('tenant-z')
+    expect(tenantScope('opaque')).not.toBe('anon')
+  })
+})
+
+describe('游标分页', () => {
+  it('pager 保留 limit 并沿 nextCursor 翻页到终止', async () => {
+    const state = harness((request) => {
+      const cursor = /cursor=([^&]+)/.exec(request.url)?.[1]
+      if (!cursor) return json(200, page([{ id: 'f1' }], 'C2', true))
+      if (cursor === 'C2') return json(200, page([{ id: 'f2' }], 'C3', true))
+      return json(200, page([{ id: 'f3' }], null, false))
+    })
+    const { client } = makeClient(state)
+    const pager = client.pager<{ id: string }>('/api/v2/feed', { limit: 1 })
+    const items: string[] = []
+    for (;;) {
+      const next = await pager.next()
+      if (!next) break
+      items.push(...next.items.map((item) => item.id))
+    }
+    expect(items).toEqual(['f1', 'f2', 'f3'])
+    expect(state.requests).toHaveLength(3)
+    expect(state.requests[1].url).toContain('limit=1')
+    expect(state.requests[1].url).toContain('cursor=C2')
+    expect(pager.exhausted).toBe(true)
+  })
+
+  it('collectPages 有上限保护', async () => {
+    const state = harness(() => json(200, page([{ id: 'x' }], 'ALWAYS', true)))
+    const { client } = makeClient(state)
+    const items = await client.collectPages<{ id: string }>('/api/v2/contents', { limit: 1 }, 2)
+    expect(items).toHaveLength(2)
+    expect(state.requests).toHaveLength(2)
+  })
+
+  it('缺 items 的响应判为契约违约', () => {
+    expect(() => normalizePage({ hasMore: true })).toThrow(V2ApiError)
+  })
+
+  it('listFeed 走游标接口且不出现 page/pageNum/size', async () => {
+    const calls: Array<{ url: string }> = []
+    taro.request.mockImplementation((options: { url: string }) => {
+      calls.push({ url: options.url })
+      return Promise.resolve({ statusCode: 200, data: page([{ id: 'c' }], 'NEXT', true), header: {} })
+    })
+    const first = await listFeed({ limit: 10 })
+    expect(first.items).toHaveLength(1)
+    expect(calls[0].url).toContain('/api/v2/feed?limit=10')
+    expect(calls[0].url).not.toMatch(/page|offset|size=/i)
+  })
+})
+
+describe('Taro 存储与传输适配', () => {
+  it('createTaroTokenStore 读写 Taro storage', () => {
+    const values = new Map<string, string>()
+    taro.getStorageSync.mockImplementation((key: string) => values.get(key) ?? '')
+    taro.setStorageSync.mockImplementation((key: string, value: string) => { values.set(key, value) })
+    taro.removeStorageSync.mockImplementation((key: string) => { values.delete(key) })
+    const store = createTaroTokenStore()
+    expect(store.getAccessToken()).toBeNull()
+    store.saveTokens({ accessToken: 'access-1', refreshToken: 'refresh-1', tokenType: 'Bearer', expiresInSeconds: 900 })
+    expect(store.getAccessToken()).toBe('access-1')
+    expect(store.getRefreshToken()).toBe('refresh-1')
+    store.clear()
+    expect(store.getAccessToken()).toBeNull()
+  })
+
+  it('默认 transport 走 Taro.request 并归一化 statusCode/data/header', async () => {
+    taro.request.mockResolvedValue({ statusCode: 200, data: { items: [], nextCursor: null, hasMore: false }, header: { 'content-type': 'application/json' } })
+    const client = createV2Client({
+      baseUrl: 'http://api.test',
+      clientVersion: '2.0.1',
+      tokens: createMemoryTokenStore({ access: jwt('tenant-a'), refresh: 'r' }),
+    })
+    const result = await client.get<typeof page>('/api/v2/contents')
+    expect(result).toEqual({ items: [], nextCursor: null, hasMore: false })
+    const call = taro.request.mock.calls[0][0] as { url: string; method: string; header: Record<string, string>; timeout: number }
+    expect(call.url).toBe('http://api.test/api/v2/contents')
+    expect(call.method).toBe('GET')
+    expect(call.header['X-Client-Version']).toBe('2.0.1')
+    expect(call.timeout).toBe(15_000)
+  })
+
+  it('Taro 网络失败转成可重试的 NetworkError', async () => {
+    taro.request.mockRejectedValue(new Error('request:fail timeout'))
+    const client = createV2Client({
+      baseUrl: 'http://api.test',
+      clientVersion: '2.0.1',
+      tokens: createMemoryTokenStore({ access: jwt('tenant-a'), refresh: 'r' }),
+      maxRetries: 1,
+      baseBackoffMs: 1,
+    })
+    await expect(client.get('/api/v2/wallet')).rejects.toThrow(/网络中断/)
+    expect(taro.request).toHaveBeenCalledTimes(2)
+  })
+
+  it('sendDmMessage / refundPayment 复用调用方给定的幂等键', async () => {
+    const seen: Array<{ url: string; headers: Record<string, string> }> = []
+    taro.request.mockImplementation((options: { url: string; header: Record<string, string> }) => {
+      seen.push({ url: options.url, headers: options.header })
+      return Promise.resolve({ statusCode: 201, data: { id: 'm-1' }, header: {} })
+    })
+    expect(CONTENT_PATHS.dmMessages('dm-1')).toBe('/api/v2/dm/conversations/dm-1/messages')
+    await sendDmMessage('dm-1', { clientMessageId: '0198e2a0-0000-7000-8000-000000000000', kind: 'TEXT', body: 'hi' }, { idempotencyKey: 'fixed-key-123456' })
+    expect(seen[0].url).toContain('/api/v2/dm/conversations/dm-1/messages')
+    expect(seen[0].headers['Idempotency-Key']).toBe('fixed-key-123456')
+
+    expect(MONEY_PATHS.refund('p-1')).toBe('/api/v2/payments/p-1/refund')
+    await refundPayment('p-1', { refundAmountMinor: 10, currency: 'CNY' }, { idempotencyKey: 'another-fixed-key' })
+    expect(seen[1].url).toContain('/api/v2/payments/p-1/refund')
+    expect(seen[1].headers['Idempotency-Key']).toBe('another-fixed-key')
+  })
+})

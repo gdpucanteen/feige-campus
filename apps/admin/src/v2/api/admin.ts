@@ -1,0 +1,194 @@
+/**
+ * V2 管理端与平台接口（Admin 端）。
+ *
+ * 管理端一律走 `/api/v2/admin/**`：跨校可见性由服务端 viewScope 决定，
+ * 本模块不接受任何租户入参（`schoolId` 会被客户端直接拒绝），跨校明细只以响应的 `tenantId` 呈现。
+ */
+import { apiClient, type CursorPage, type QueryParams, type RequestOptions } from './client'
+import type { components } from '../../../../../packages/api-contract/generated/typescript/schema'
+
+type Schemas = components['schemas']
+export type AuditLog = Schemas['AuditLog']
+export type AdminStatsOverview = Schemas['AdminStatsOverview']
+export type StudentVerification = Schemas['StudentVerification']
+export type SchoolAccessPolicy = Schemas['SchoolAccessPolicy']
+
+export const ADMIN_PATHS = {
+  contents: '/api/v2/admin/contents',
+  users: '/api/v2/admin/users',
+  orders: '/api/v2/admin/orders',
+  boards: '/api/v2/admin/boards',
+  announcements: '/api/v2/admin/announcements',
+  pages: '/api/v2/admin/pages',
+  activities: '/api/v2/admin/activities',
+  courses: '/api/v2/admin/courses',
+  ratings: '/api/v2/admin/ratings',
+  feedback: '/api/v2/admin/feedback',
+  auditLogs: '/api/v2/admin/audit-logs',
+  exports: '/api/v2/admin/exports',
+  statsOverview: '/api/v2/admin/stats/overview',
+  verifications: '/api/v2/admin/verifications',
+  verificationApprove: (id: string) => `/api/v2/admin/verifications/${id}/approve`,
+  verificationReject: (id: string) => `/api/v2/admin/verifications/${id}/reject`,
+  verificationRevoke: (id: string) => `/api/v2/admin/verifications/${id}/revoke`,
+  accessPolicy: (tenantId: string) => `/api/v2/admin/schools/${tenantId}/access-policy`,
+  media: '/api/v2/media',
+  mediaDownloadUrl: (id: string) => `/api/v2/media/${id}/download-url`,
+  aiConversations: '/api/v2/ai/conversations',
+  aiMessages: (id: string) => `/api/v2/ai/conversations/${id}/messages`,
+  aiUsage: '/api/v2/ai/usage',
+  myVerifications: '/api/v2/verifications',
+} as const
+
+// ---------- 队列读取（游标分页） ----------
+
+export function listAdminContents(query: { cursor?: string; limit?: number; state?: string; reviewOnly?: boolean } = {}): Promise<CursorPage<Schemas['AdminContentRecord']>> {
+  return apiClient.page<Schemas['AdminContentRecord']>(ADMIN_PATHS.contents, query as QueryParams)
+}
+
+export function listAdminUsers(query: { cursor?: string; limit?: number; verification?: string; keyword?: string } = {}): Promise<CursorPage<Schemas['AdminUserRecord']>> {
+  return apiClient.page<Schemas['AdminUserRecord']>(ADMIN_PATHS.users, query as QueryParams)
+}
+
+export function listAdminOrders(query: { cursor?: string; limit?: number; bizType?: 'SECONDHAND' | 'ERRAND'; state?: string } = {}): Promise<CursorPage<Schemas['AdminOrderRecord']>> {
+  return apiClient.page<Schemas['AdminOrderRecord']>(ADMIN_PATHS.orders, query as QueryParams)
+}
+
+export function listBoards(query: { cursor?: string; limit?: number } = {}): Promise<CursorPage<Schemas['Board']>> {
+  return apiClient.page<Schemas['Board']>(ADMIN_PATHS.boards, query)
+}
+
+export function listAnnouncements(query: { cursor?: string; limit?: number; state?: string } = {}): Promise<CursorPage<Schemas['Announcement']>> {
+  return apiClient.page<Schemas['Announcement']>(ADMIN_PATHS.announcements, query as QueryParams)
+}
+
+export function listPages(query: { cursor?: string; limit?: number; state?: string } = {}): Promise<CursorPage<Schemas['PageTemplate']>> {
+  return apiClient.page<Schemas['PageTemplate']>(ADMIN_PATHS.pages, query as QueryParams)
+}
+
+export function listActivities(query: { cursor?: string; limit?: number; state?: string } = {}): Promise<CursorPage<Schemas['Activity']>> {
+  return apiClient.page<Schemas['Activity']>(ADMIN_PATHS.activities, query as QueryParams)
+}
+
+export function listCourses(query: { cursor?: string; limit?: number; keyword?: string } = {}): Promise<CursorPage<Schemas['Course']>> {
+  return apiClient.page<Schemas['Course']>(ADMIN_PATHS.courses, query as QueryParams)
+}
+
+export function listRatings(query: { cursor?: string; limit?: number; state?: string } = {}): Promise<CursorPage<Schemas['Rating']>> {
+  return apiClient.page<Schemas['Rating']>(ADMIN_PATHS.ratings, query as QueryParams)
+}
+
+export function listFeedback(query: { cursor?: string; limit?: number; state?: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED' | 'REJECTED' } = {}): Promise<CursorPage<Schemas['Feedback']>> {
+  return apiClient.page<Schemas['Feedback']>(ADMIN_PATHS.feedback, query as QueryParams)
+}
+
+export function listAuditLogs(query: { cursor?: string; limit?: number; actorId?: string; action?: string; from?: string; to?: string } = {}): Promise<CursorPage<AuditLog>> {
+  return apiClient.page<AuditLog>(ADMIN_PATHS.auditLogs, query as QueryParams)
+}
+
+export function statsOverview(query: { rangeDays?: number; topN?: number } = {}, options?: RequestOptions): Promise<AdminStatsOverview> {
+  return apiClient.get<AdminStatsOverview>(ADMIN_PATHS.statsOverview, query as QueryParams, { skipCache: true, ...options })
+}
+
+// ---------- 治理动作 ----------
+
+export function moderateContent(body: Schemas['AdminContentModerationRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.contents, body, options)
+}
+
+export function actOnUser(body: Schemas['AdminUserActionRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.users, body, options)
+}
+
+/** 强制退款/放款：缺 approvalId 时服务端返回 409 ADMIN_ACTION_REQUIRES_APPROVAL，客户端不做静默重试。 */
+export function actOnOrder(body: Schemas['AdminOrderActionRequest'], options?: RequestOptions): Promise<Schemas['AdminActionReceipt']> {
+  return apiClient.post<Schemas['AdminActionReceipt']>(ADMIN_PATHS.orders, body, { skipRetry: true, ...options })
+}
+
+export function createBoard(body: Schemas['BoardCreateRequest'], options?: RequestOptions): Promise<Schemas['Board']> {
+  return apiClient.post<Schemas['Board']>(ADMIN_PATHS.boards, body, options)
+}
+
+export function createAnnouncement(body: Schemas['AnnouncementCreateRequest'], options?: RequestOptions): Promise<Schemas['Announcement']> {
+  return apiClient.post<Schemas['Announcement']>(ADMIN_PATHS.announcements, body, options)
+}
+
+export function releasePage(body: Schemas['PageReleaseRequest'], options?: RequestOptions): Promise<Schemas['PageTemplate']> {
+  return apiClient.post<Schemas['PageTemplate']>(ADMIN_PATHS.pages, body, options)
+}
+
+export function createActivity(body: Schemas['ActivityCreateRequest'], options?: RequestOptions): Promise<Schemas['Activity']> {
+  return apiClient.post<Schemas['Activity']>(ADMIN_PATHS.activities, body, options)
+}
+
+export function importCourses(body: Schemas['CourseImportRequest'], options?: RequestOptions): Promise<Schemas['CourseImportReceipt']> {
+  return apiClient.post<Schemas['CourseImportReceipt']>(ADMIN_PATHS.courses, body, options)
+}
+
+export function moderateRating(body: Schemas['RatingModerationRequest'], options?: RequestOptions): Promise<Schemas['Rating']> {
+  return apiClient.post<Schemas['Rating']>(ADMIN_PATHS.ratings, body, options)
+}
+
+export function replyFeedback(body: Schemas['FeedbackReplyRequest'], options?: RequestOptions): Promise<Schemas['Feedback']> {
+  return apiClient.post<Schemas['Feedback']>(ADMIN_PATHS.feedback, body, options)
+}
+
+export function createExport(body: Schemas['ExportCreateRequest'], options?: RequestOptions): Promise<Schemas['ExportJob']> {
+  return apiClient.post<Schemas['ExportJob']>(ADMIN_PATHS.exports, body, options)
+}
+
+// ---------- 学生认证与访问策略 ----------
+
+export function listAdminVerifications(query: { cursor?: string; limit?: number; status?: string } = {}): Promise<CursorPage<StudentVerification>> {
+  return apiClient.page<StudentVerification>(ADMIN_PATHS.verifications, query as QueryParams)
+}
+
+export function approveVerification(id: string, body: Schemas['AdminReviewRequest'], options?: RequestOptions): Promise<StudentVerification> {
+  return apiClient.post<StudentVerification>(ADMIN_PATHS.verificationApprove(id), body, options)
+}
+
+export function rejectVerification(id: string, body: Schemas['AdminRejectRequest'], options?: RequestOptions): Promise<StudentVerification> {
+  return apiClient.post<StudentVerification>(ADMIN_PATHS.verificationReject(id), body, options)
+}
+
+export function revokeVerification(id: string, body: Schemas['AdminRevokeRequest'], options?: RequestOptions): Promise<StudentVerification> {
+  return apiClient.post<StudentVerification>(ADMIN_PATHS.verificationRevoke(id), body, options)
+}
+
+export function getAccessPolicy(tenantId: string, options?: RequestOptions): Promise<SchoolAccessPolicy> {
+  return apiClient.get<SchoolAccessPolicy>(ADMIN_PATHS.accessPolicy(tenantId), undefined, options)
+}
+
+export function updateAccessPolicy(tenantId: string, body: Schemas['SchoolAccessPolicyUpdateRequest'], options?: RequestOptions): Promise<SchoolAccessPolicy> {
+  return apiClient.put<SchoolAccessPolicy>(ADMIN_PATHS.accessPolicy(tenantId), body, options)
+}
+
+// ---------- 媒体与 AI ----------
+
+export function createMedia(body: Schemas['MediaCreateRequest'], options?: RequestOptions): Promise<Schemas['Media']> {
+  return apiClient.post<Schemas['Media']>(ADMIN_PATHS.media, body, options)
+}
+
+export function getMediaDownloadUrl(mediaId: string, options?: RequestOptions): Promise<Schemas['MediaDownloadUrl']> {
+  return apiClient.get<Schemas['MediaDownloadUrl']>(ADMIN_PATHS.mediaDownloadUrl(mediaId), undefined, options)
+}
+
+export function createAiConversation(body: Schemas['AiConversationCreateRequest'], options?: RequestOptions): Promise<Schemas['AiConversation']> {
+  return apiClient.post<Schemas['AiConversation']>(ADMIN_PATHS.aiConversations, body, options)
+}
+
+/**
+ * SSE 端点不走 JSON 客户端：页面用 fetch/EventSource 直连，
+ * 但必须带同一套头（X-Client-Version + Bearer + Idempotency-Key），断线重连复用同一 key 避免重复计费。
+ */
+export function aiMessagesRequest(conversationId: string, body: Schemas['AiMessageRequest']): { path: string; body: Schemas['AiMessageRequest']; headers: Record<string, string> } {
+  return {
+    path: ADMIN_PATHS.aiMessages(conversationId),
+    body,
+    headers: { Accept: 'text/event-stream', 'Idempotency-Key': apiClient.currentIdempotencyKey() ?? '' },
+  }
+}
+
+export function listAiUsage(query: { cursor?: string; limit?: number; conversationId?: string } = {}): Promise<CursorPage<Schemas['AiUsageRecord']>> {
+  return apiClient.page<Schemas['AiUsageRecord']>(ADMIN_PATHS.aiUsage, query as QueryParams)
+}

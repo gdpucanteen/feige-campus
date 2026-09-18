@@ -1,0 +1,150 @@
+# k8s-v2 —— 肥哥校园 V2 Kubernetes 清单
+
+对应主执行文档附录 B **Task 13** 的发布平台部分。只承载 **V2 一套运行环境**：
+`Deployment/feige-v2-backend` 的镜像来自 `server-v2/feige-bootstrap` 构建产物
+（`docker-v2/backend/Dockerfile`），数据库是独立库 `feige_campus_v2`。
+
+## 0. 这套清单明确不做的事
+
+* 不做蓝绿、灰度、影子流量、按比例分流 —— 清单里没有任何分流权重/多版本 Service/双 upstream。
+* 不做"切回另一套运行环境" —— 失败处置只有一条路：关闭 V2 写入口 + 按**经账本校验的 V2 快照**恢复。
+* 不部署中间件（见第 5 节），也不部署 V1 遗留的任何对象。
+
+## 1. 目录
+
+```
+k8s-v2/
+├── base/
+│   ├── kustomization.yaml
+│   ├── namespace.yaml               # 对象名被 overlay 的 namespace: 自动改写
+│   ├── serviceaccount.yaml          # automountServiceAccountToken: false
+│   ├── backend-configmap.yaml       # 非敏感配置 + feige-v2-write-gate（停写闸门）
+│   ├── backend-secret.example.yaml  # 凭据 key 清单模板（不列入 resources，勿 apply）
+│   ├── backend-deployment.yaml      # 3 副本 + 三探针 + 跨 AZ 分布 + 只读根文件系统
+│   ├── backend-service.yaml         # feige-v2-backend / feige-v2-backend-metrics(headless)
+│   ├── backend-hpa.yaml
+│   ├── backend-pdb.yaml
+│   ├── ingress.yaml                 # 只暴露 /api/v2 与 /ws/v2
+│   ├── network-policy.yaml          # 默认拒绝入站 + 出站白名单
+│   └── service-monitor.yaml         # ServiceMonitor + PrometheusRule（切换门禁告警）
+└── overlays/
+    ├── staging/                     # 2 副本 / PDB=1 / rc 镜像 / staging 域名 / debug 日志
+    └── production/                  # 4 副本 / PDB=3 / 签发镜像 / 生产域名 / 跨 AZ 硬约束
+```
+
+| 差异项 | staging | production |
+|---|---|---|
+| namespace | `feige-v2-staging` | `feige-v2-prod` |
+| 副本 / HPA | 2 / 2~4 | 4 / 4~12 |
+| PDB minAvailable | 1 | 3 |
+| 资源 request/limit | 768Mi·300m / 1536Mi·1500m | 1536Mi·1 / 2Gi·2 |
+| 镜像 tag | `v2.0.0-rc` | `v2.0.0` |
+| 域名 | `v2-api.staging.feige-campus.internal` | `v2-api.feige-campus.com` |
+| 跨 AZ | ScheduleAnyway（单 AZ 可跑） | **DoNotSchedule**（不可满意则不调度） |
+| ES / 文档端点 / 日志 | ES on、Springdoc on、debug | ES on、Springdoc off、info |
+
+## 2. 渲染与部署
+
+```bash
+kubectl kustomize k8s-v2/overlays/staging      # 离线渲染，不需要集群
+kubectl kustomize k8s-v2/overlays/production
+kubectl apply -k k8s-v2/overlays/staging       # apply 前必须已存在 feige-v2-backend-secret
+```
+
+## 3. 凭据注入（不允许出现在清单里）
+
+`base/backend-secret.example.yaml` 只声明 key 清单，值全是 `REPLACE_ME_FROM_KMS:*` 占位符，
+并且**没有列进 `resources`** —— 列进去的话 `kubectl apply -k` 会用占位符覆盖线上凭据。
+生产用 ExternalSecret/SealedSecret 由 KMS 渲染出同名 Secret `feige-v2-backend-secret`，
+key 集合必须与该模板一致（`scripts/v2/verify-deploy.ps1` 会比对模板 key 与部署脚本清单）。
+
+轮换：`JWT_ACCESS_SECRET`、`JWT_REFRESH_SECRET`、`PHONE_HMAC_SECRET`、
+`SCHOOL_ENCRYPT_AES_KEY`、`RSA_PRIVATE_KEY` 需具备双版本并存窗口，轮换 SOP 见
+`docs/operations/RELEASE-AND-ROLLBACK.md`；`restore-drill.ps1` 会校验轮换后 HMAC 索引仍可定位。
+
+## 4. 探针端点约定（三个，语义互不替代）
+
+| 端点 | 谁在用 | 语义 | 失败后果 |
+|---|---|---|---|
+| `/actuator/health/liveness` | kubelet livenessProbe | **只看进程自身**（死锁、线程池卡死），不含外部依赖 | 重启容器 |
+| `/actuator/health/readiness` | kubelet readinessProbe | 该副本可服务：DB/Redis/MQ 连通 + 迁移已到 head | 摘出 Service Endpoints，不重启 |
+| `/api/v2/health/ready` | `scripts/v2/blue-green-deploy.ps1` 开写门禁 + ingress 独立 path | **集群级只读健康检查**：迁移版本一致、outbox worker 心跳、账本自检、写闸门状态；无任何写副作用 | 不开写；已开写则触发关写入口评估 |
+
+liveness 不含外部依赖是刻意的：MySQL 抖动时如果 liveness 也失败，滚动会把全部副本重启掉，
+把一次依赖抖动放大成全站不可用。
+
+## 5. 中间件接线（本目录不含中间件清单）
+
+k8s-v2 只部署无状态应用。`backend-configmap.yaml` 里写死了三组服务名，
+它们是 V2 侧的**契约**，中间件（托管实例或 Operator）安装时必须满足，或改这里：
+
+| 用途 | 期望 DNS 名 | 生产 HA 要求 |
+|---|---|---|
+| MySQL | `mysql-primary.feige-v2-middleware.svc.cluster.local:3306` | 托管主从 / Group Replication，跨 AZ，binlog ROW+GTID，跨区备份 |
+| Redis | `redis-master.feige-v2-middleware.svc...:6379` | Sentinel/Cluster；V2 语义下所有 key 可重建 |
+| RabbitMQ | `rabbitmq.feige-v2-middleware.svc...:5672` | **≥3 节点 quorum 集群（RF=3）**，队列定义同 `docker-v2/rabbitmq/definitions.json` |
+| Elasticsearch | `elasticsearch-master.feige-v2-middleware.svc...:9200` | 多节点 + 副本分片；索引可全量重建 |
+
+中间件命名空间必须带 `feige.v2/tier: middleware` 标签，否则 `network-policy.yaml` 的
+出站白名单会把它挡掉（3306/6379/5672/9200）。
+
+**当前清单没有证明任何数据层 HA**：`docker-v2/` 是单副本 staging 形态，k8s-v2 则完全不含数据层。
+生产切换前必须出具中间件拓扑证据，否则 `docs/architecture-v2/RPO-RTO.md` 的目标不成立。
+
+## 6. 停写 / 开写在 k8s 形态下怎么做
+
+```bash
+# 停写（读路径不受影响）
+kubectl -n feige-v2-prod patch configmap feige-v2-write-gate \
+  --type merge -p '{"data":{"enabled":"false"}}'
+# kubelet 会在 ~1 分钟内把 /etc/feige/v2/gate/enabled 同步为 false，
+# 应用侧随后对 POST/PUT/PATCH/DELETE 返回 503 + {"code":10007,"errorCode":"WRITE_FROZEN"}
+kubectl -n feige-v2-prod exec deploy/feige-v2-backend -- cat /etc/feige/v2/gate/enabled
+
+# 开写
+kubectl -n feige-v2-prod patch configmap feige-v2-write-gate \
+  --type merge -p '{"data":{"enabled":"true"}}'
+```
+
+必须如实记录的边界：
+
+1. **闸门文件的热生效有 ~1 分钟同步延迟**，切换脚本在停写后要等到探针能读到 `false` 才算生效
+   （`blue-green-deploy.ps1` 用 `/api/v2/health/ready` 返回的 `writeFrozen` 字段判定，不看文件时间）。
+2. ingress-nginx **不支持按 HTTP 方法路由**，所以 k8s 形态不能用"只挡写请求"的 ingress 规则实现闸门；
+   应用侧闸门是唯一正确实现。这也是第 7 节把 Java 端点列为阻塞项的原因。
+3. 在 Java 侧闸门落地前，如果确实需要紧急冻结，可用
+   `kubectl -n feige-v2-prod scale deploy/feige-v2-backend --replicas=0` 级别的粗颗粒手段，
+   但它**连读路径一起停**，只允许在"资金事实异常"时按主执行文档第 3.2 节使用。
+
+## 7. 校验记录（真实执行，2026-09-18）
+
+```
+$ kubectl kustomize k8s-v2/overlays/staging
+EXIT=0    # 渲染 14 个对象；Namespace=feige-v2-staging、replicas=2、PDB minAvailable=1、
+          # image=ghcr.io/feige/feige-campus-v2-backend:v2.0.0-rc、host=v2-api.staging.feige-campus.internal
+
+$ kubectl kustomize k8s-v2/overlays/production
+EXIT=0    # replicas=4、PDB minAvailable=3、HPA 4~12、image tag=v2.0.0、host=v2-api.feige-campus.com
+```
+
+本机 `kubectl` 只有客户端（无集群连接），因此**未做** `apply --dry-run=server`、
+未验证 ServiceMonitor/PrometheusRule CRD 是否存在、未验证 PSS 是否真的放行这些 Pod。
+`NetworkPolicy` 与 `ServiceMonitor` 的实际生效性必须在 staging 集群首次部署时补证（Task 15）。
+
+## 8. RabbitMQ quorum 队列参数变更（维护窗口）
+
+队列名来源 `EventKind.queueName()`：`feige.v2.{money,trade,notify,search,cache,stats,ai,job}.queue`。
+V2 全部为 quorum queue，`money/trade/job` 额外 `x-single-active-consumer=true`，**不设 TTL**。
+参数不可原地变更，窗口步骤（删队列 → 重建 → 重放未消费事件）统一记录在
+`docker-v2/README.md` 第 6 节；k8s 形态把其中的 `docker compose exec rabbitmq` 换成
+`kubectl exec sts/rabbitmq-N -- rabbitmqctl ...`，其余顺序与判据一致。
+
+## 9. 需要 Java 侧补齐的项（阻塞本清单真正可用）
+
+| 需要 | 用途 | 缺失时的表现 |
+|---|---|---|
+| `GET /api/v2/health/ready` | 开写门禁（第 4 节） | 切换脚本判定为 FAIL，不开写 |
+| `GET /api/v2/admin/migrations/status` | 迁移版本与 head 校验 | 同上 |
+| 读 `FEIGE_V2_WRITE_GATE_FILE` 并拒绝写方法（10007） | k8s 形态停写 | 停写只影响 edge（docker 形态）而 k8s 无闸门 |
+| actuator 暴露 `health/liveness`、`health/readiness`、`prometheus` | 三探针 + 指标 | readiness 404 → 副本永不 Ready |
+| `feige_v2_*` 指标（OBSERVABILITY.md 第 3 节） | 告警与观察窗口判据 | 规则无数据；`absent()` 规则报缺序列 |

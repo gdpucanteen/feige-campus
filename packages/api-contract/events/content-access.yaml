@@ -1,0 +1,196 @@
+title: V2 内容与访问策略事件（EventKind.Category.SEARCH / CACHE）
+description: |
+  内容可见性事实的下游通道：搜索索引、缓存失效与访问策略重算。
+  与资金事件的本质区别：**允许丢弃后由对账/重建任务补齐**，因此可以有 TTL 与降级；
+  但策略变更（accessPolicy.changed / studentVerification.changed）必须抬 `policyVersion`，
+  消费端任何缓存 key 都要包含 `policyVersion`，否则旧快照会绕过新策略读取到认证内容。
+categories: [SEARCH, CACHE]
+channels:
+  - category: SEARCH
+    name: feige.v2.search.queue
+    type: quorum
+    durability: durable
+    delivery: rebuildable
+    ack: manual
+    ttlMs: 3600000
+    deadLetter:
+      exchange: feige.v2.dlx.exchange
+      routingKey: feige.v2.search.dlq
+      then: 记录丢弃量，由全量重建任务补齐
+  - category: CACHE
+    name: feige.v2.cache.queue
+    type: quorum
+    durability: durable
+    delivery: rebuildable
+    ack: manual
+    ttlMs: 86400000
+    deadLetter:
+      exchange: feige.v2.dlx.exchange
+      routingKey: feige.v2.cache.dlq
+      then: 缓存穿透由 TTL 自然收敛
+envelope:
+  $ref: './envelope.yaml'
+events:
+  content.published:
+    eventType: content.published
+    eventVersion: 1
+    aggregateType: content
+    producer: content
+    category: SEARCH
+    priority: NORMAL
+    consumedBy: [search-index, feed-cache, notification, stats]
+    payload:
+      type: object
+      required: [contentId, authorId, kind, visibility, state, policyVersion, anonymous, publishedAt]
+      additionalProperties: false
+      description: 索引与缓存只允许消费本事件里的可见性事实快照，禁止回查作者状态来推断可见性。
+      properties:
+        contentId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        authorId:
+          type: string
+          description: 匿名内容下是稳定别名 ID（authorPseudonymId），绝不携带真实用户 ID
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        authorVerification: { type: string, enum: [UNVERIFIED, PENDING, VERIFIED, REJECTED, EXPIRED, REVOKED] }
+        anonymous: { type: boolean }
+        kind: { type: string, enum: [POST, PHOTO, QUESTION, ANSWER, POLL, REPOST, SECONDHAND, ERRAND] }
+        visibility: { type: string, enum: [PUBLIC, SCHOOL_ONLY, PRIVATE, FRIENDS_ONLY] }
+        state: { type: string, enum: [PENDING_REVIEW, PUBLISHED, FOLDED, REMOVED, DELETED] }
+        boardId:
+          type: ['string', 'null']
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        excerpt: { type: string, maxLength: 500, description: 供无权视图展示的占位摘要，不得是正文切片 }
+        policyVersion: { type: integer, format: int64, minimum: 1 }
+        publishedAt: { type: string, format: date-time }
+  content.stateChanged:
+    eventType: content.stateChanged
+    eventVersion: 1
+    aggregateType: content
+    producer: content
+    category: SEARCH
+    priority: NORMAL
+    consumedBy: [search-index, feed-cache, notification]
+    payload:
+      type: object
+      required: [contentId, previousState, state, reason, policyVersion, changedAt]
+      additionalProperties: false
+      properties:
+        contentId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        previousState: { type: string, enum: [PENDING_REVIEW, PUBLISHED, FOLDED, REMOVED, DELETED] }
+        state: { type: string, enum: [PENDING_REVIEW, PUBLISHED, FOLDED, REMOVED, DELETED] }
+        reason: { type: string, enum: [AUTHOR_EDIT, AUTHOR_DELETE, REVIEW_REJECT, REVIEW_APPROVE, MODERATOR_ACTION, REPORT_RESOLVED, ADMIN_RESTORE] }
+        operatorId:
+          type: ['string', 'null']
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        auditLogId:
+          type: ['string', 'null']
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        policyVersion: { type: integer, format: int64, minimum: 1 }
+        changedAt: { type: string, format: date-time }
+  accessPolicy.changed:
+    eventType: accessPolicy.changed
+    eventVersion: 1
+    aggregateType: school_access_policy
+    producer: identity
+    category: SEARCH
+    priority: HIGH
+    consumedBy: [search-index, cache-invalidator, feed-cache]
+    description: 策略变更后必须重建该租户的索引过滤与缓存代际（generation bump），旧 policyVersion 的缓存一律作废。
+    payload:
+      type: object
+      required: [tenantId, previousMode, mode, previousVersion, policyVersion, changedAt]
+      additionalProperties: false
+      properties:
+        tenantId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        previousMode: { type: string, enum: [OFF, VERIFIED_ONLY, VERIFIED_SAME_SCHOOL] }
+        mode: { type: string, enum: [OFF, VERIFIED_ONLY, VERIFIED_SAME_SCHOOL] }
+        previousVersion: { type: integer, format: int64, minimum: 0 }
+        policyVersion: { type: integer, format: int64, minimum: 1 }
+        cacheGeneration: { type: integer, format: int64, minimum: 1, description: 单调递增，缓存 key 的一部分 }
+        rebuildRequired: { type: boolean }
+        changedBy:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        changedAt: { type: string, format: date-time }
+  studentVerification.changed:
+    eventType: studentVerification.changed
+    eventVersion: 1
+    aggregateType: student_verification
+    producer: identity
+    category: CACHE
+    priority: HIGH
+    consumedBy: [cache-invalidator, search-index, notification]
+    description: Category.CACHE：撤销/过期必须立即失效该作者的可见性快照，否则旧缓存继续放行认证内容。
+    payload:
+      type: object
+      required: [verificationId, actorId, previousStatus, status, occurredAt]
+      additionalProperties: false
+      properties:
+        verificationId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        actorId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        tenantId:
+          type: ['string', 'null']
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        previousStatus: { type: string, enum: [UNVERIFIED, PENDING, VERIFIED, REJECTED, EXPIRED, REVOKED] }
+        status: { type: string, enum: [UNVERIFIED, PENDING, VERIFIED, REJECTED, EXPIRED, REVOKED] }
+        reason: { type: ['string', 'null'], maxLength: 500 }
+        operatorId:
+          type: ['string', 'null']
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        affectedContentCount: { type: integer, format: int64, minimum: 0 }
+        occurredAt: { type: string, format: date-time }
+  search.indexUpsert:
+    eventType: search.indexUpsert
+    eventVersion: 1
+    aggregateType: content
+    producer: platform
+    category: SEARCH
+    priority: LOW
+    consumedBy: [search-index]
+    payload:
+      type: object
+      required: [contentId, indexName, policyVersion, requestedAt]
+      additionalProperties: false
+      properties:
+        contentId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        indexName: { type: string, pattern: '^feige_v2_content[0-9a-z_\-]*$' }
+        tenantId:
+          type: ['string', 'null']
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        visibility: { type: string, enum: [PUBLIC, SCHOOL_ONLY, PRIVATE, FRIENDS_ONLY] }
+        policyVersion: { type: integer, format: int64, minimum: 1 }
+        batchId:
+          type: ['string', 'null']
+          description: 全量重建批次，用于 verify/catch-up 对账
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        requestedAt: { type: string, format: date-time }
+  search.indexDelete:
+    eventType: search.indexDelete
+    eventVersion: 1
+    aggregateType: content
+    producer: platform
+    category: SEARCH
+    priority: LOW
+    consumedBy: [search-index]
+    payload:
+      type: object
+      required: [contentId, indexName, reason, requestedAt]
+      additionalProperties: false
+      properties:
+        contentId:
+          type: string
+          pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+        indexName: { type: string, pattern: '^feige_v2_content[0-9a-z_\-]*$' }
+        reason: { type: string, enum: [DELETED, STATE_CHANGED, POLICY_CHANGED, REBUILD] }
+        requestedAt: { type: string, format: date-time }

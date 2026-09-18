@@ -1,0 +1,14 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: feige-v2-backend
+  labels:
+    app.kubernetes.io/name: feige-v2-backend
+spec:
+  # 与 overlay 的副本数配套：节点 drain / 升级时至少保留 2 个可服务副本，
+  # 否则 outbox publisher 与 WS 路由会在切换窗口内出现空档。
+  # production overlay 会把它抬到 3。
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: feige-v2-backend
