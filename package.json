@@ -24,6 +24,9 @@
     "security:eslint-report": "eslint --format json -o eslint-report.json apps/mini-program/src apps/admin/src",
     "check:bugs": "node scripts/check-frontend-bugs.mjs",
     "check:migrations": "node scripts/check-migration-consistency.mjs",
+    "api:generate": "pnpm -C packages/api-contract api:generate",
+    "test:contract": "pnpm -C packages/api-contract test",
+    "check:contract-sync": "node scripts/v2/check-contract-sync.mjs",
     "prepare": "husky"
   },
   "devDependencies": {

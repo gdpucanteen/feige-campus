@@ -1,0 +1,131 @@
+# 肥哥校园 V2 — 独立 CI（附录B Task 0"建立 V2 CI 空壳" / §3.1 统一门禁）
+#
+# 边界：本工作流只构建 server-v2 与 V2 前端契约面，绝不构建或部署旧应用。
+# 需要真实数据库/消息队列的 job 放在 docker runner 上，本地无 Docker 时它们仍是证据缺口，
+# 因此 unit + 静态门禁必须能在普通 runner 上独立完成。
+
+name: CI-V2
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'server-v2/**'
+      - 'apps/admin/src/v2/**'
+      - 'apps/mini-program/src/v2/**'
+      - 'packages/api-contract/**'
+      - 'scripts/v2/**'
+      - 'docker-v2/**'
+      - 'k8s-v2/**'
+      - '.github/workflows/ci-v2.yml'
+  pull_request:
+    paths:
+      - 'server-v2/**'
+      - 'apps/**/src/v2/**'
+      - 'packages/api-contract/**'
+      - 'scripts/v2/**'
+      - 'docker-v2/**'
+      - 'k8s-v2/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-v2-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  JAVA_VERSION: '21'
+  NODE_VERSION: '22'
+
+jobs:
+  v2-purity:
+    name: V2-only 静态门禁
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: V2 交付面不得出现 V1 实现痕迹
+        run: node scripts/v2/assert-v2-only.mjs
+      - name: Schema Catalog 与租户分类
+        run: node scripts/v2/check-schema-catalog.mjs
+      - name: 契约同步（OpenAPI ↔ 前端 ↔ 后端注解）
+        run: node scripts/v2/check-contract-sync.mjs
+
+  v2-backend-unit:
+    name: V2 后端单元与架构门禁
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server-v2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      - name: 编译 + 单元测试 + ArchUnit
+        run: mvn -B -ntp test
+      - name: SpotBugs（ci profile）
+        run: mvn -B -ntp -Pci verify -DskipTests
+
+  v2-backend-integration:
+    name: V2 集成门禁（真实 MySQL / RabbitMQ / Redis）
+    runs-on: [self-hosted, linux, docker]
+    needs: v2-backend-unit
+    defaults:
+      run:
+        working-directory: server-v2
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+      # Testcontainers 需要真实容器运行时：这是"不得用 mock 代替真实数据库"的落地位置
+      - name: 空库安装 + 重复执行 + 唯一键行为
+        run: mvn -B -ntp test -Dgroups=integration -Dsurefire.excludedGroups=
+      - name: 账本并发与回调重放（真实库）
+        run: mvn -B -ntp test -Dgroups=integration -Dsurefire.excludedGroups= -Dtest=*IT
+
+  v2-frontend:
+    name: V2 前端契约与类型
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm api:generate
+      - run: pnpm type-check
+      - run: pnpm test
+      - name: 变更不得落在旧 API 层
+        run: node scripts/v2/assert-v2-only.mjs
+
+  evidence:
+    name: 证据归档
+    runs-on: ubuntu-latest
+    needs: [v2-purity, v2-backend-unit, v2-frontend]
+    if: always()
+    steps:
+      - uses: actions/checkout@v4
+      - name: 收集门禁输出
+        run: |
+          mkdir -p audit-evidence/ci
+          node scripts/v2/assert-v2-only.mjs > audit-evidence/ci/assert-v2-only.log 2>&1 || true
+          node scripts/v2/check-schema-catalog.mjs > audit-evidence/ci/schema-catalog.log 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v2-gate-evidence
+          path: audit-evidence/ci
+          retention-days: 90
