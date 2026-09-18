@@ -103,14 +103,21 @@ feige:
     tenant:
       platform-scope-tenant-id: 0
     ratelimit:
-      enabled: true
-      backend: ${RATELIMIT_BACKEND:redis}                    # redis 不可用时自动落 rate_limit_bucket 表
+      enabled: true                                # 机制总开关；false 时过滤器直通（连桶表都不碰）
+      backend: ${RATELIMIT_BACKEND:redis}          # 预留：Redis 热路径尚未接线；当前唯一存储是 rate_limit_bucket 表（JooqRateLimitStore）
+      rules: []                                    # 命中才限流，默认空=不过滤任何路径（只留机制）。
+                                                   # 每条形如 {path-prefix: /api/v2/auth/login, scope: login}：
+                                                   # 前缀以 / 结尾按目录匹配，否则精确路径；scope 必须在
+                                                   # RateLimitPolicy 档位目录内，配错会在首个请求上显式报错
     events:
+      transport: ${EVENTS_TRANSPORT:memory}        # memory|rabbit。memory 仅供本地/单机（投递即成功、重启即丢），
+                                                   # 多副本/生产必须 rabbit（持久化 + mandatory，V2InfrastructureConfiguration 装配）
       outbox:
         batch-size: 100
         lease: 30s
         max-attempts: 8
-        poll-interval: 500ms
+        poll-interval: 500ms                       # OutboxDispatcher 的 fixedDelay；上一批完成才开始下一批
+        worker-id: ${V2_OUTBOX_WORKER_ID:}         # 多副本租约互斥的署名，必须逐副本互异；留空则启动期随机生成
       jobs:
         batch-size: 20
         lease: 60s

@@ -1,0 +1,48 @@
+package com.feige.v2.web.config;
+
+import java.util.List;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+/**
+ * 限流过滤器配置（{@code feige.v2.ratelimit.*}）。
+ *
+ * <p>{@code enabled} 是机制总开关，{@code rules} 是"哪条路径用哪个限流档位"的映射。
+ * 默认 {@code rules} 为空：机制装好但不过滤任何路径——限流是逐档位灰度启用的运维动作，
+ * 不允许"升级一次版本顺手把全站限流打开"。
+ *
+ * @param enabled 总开关；缺省 true。false 时过滤器直通（连仓储都不碰），用于存储故障时的人工逃生门
+ * @param rules   命中即限流的规则清单；每条是 路径前缀 + 档位名
+ */
+@ConfigurationProperties(prefix = "feige.v2.ratelimit")
+public record V2RateLimitProperties(Boolean enabled, List<Rule> rules) {
+
+    /**
+     * 一条限流规则。
+     *
+     * @param pathPrefix 匹配 {@code requestURI}：以 {@code /} 结尾按目录前缀，否则精确路径
+     *                   （与 {@code V2AuthenticationFilter#isPublicPath} 同一套语义，避免两套路径匹配心智）
+     * @param scope      限流档位名；必须是基础设施档位目录里登记过的名字，配错会在第一个请求上显式报错
+     */
+    public record Rule(String pathPrefix, String scope) {
+
+        public Rule {
+            if (pathPrefix == null || !pathPrefix.startsWith("/")) {
+                throw new IllegalArgumentException("feige.v2.ratelimit.rules[].path-prefix 必须以 / 开头");
+            }
+            if (scope == null || scope.isBlank()) {
+                throw new IllegalArgumentException("feige.v2.ratelimit.rules[].scope 必填（如 login/pay/admin-write）");
+            }
+        }
+    }
+
+    public V2RateLimitProperties {
+        enabled = enabled == null || enabled;
+        rules = rules == null ? List.of() : List.copyOf(rules);
+    }
+
+    /** 总开关的原始语义化读取；配置缺失视为开启（机制在，路径清单为空时本来就是直通）。 */
+    public boolean switchedOn() {
+        return enabled;
+    }
+}

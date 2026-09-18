@@ -70,6 +70,18 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 `feige.v2.{money,trade,notify,search,cache,stats,ai,job}.queue`。
 `scripts/v2/verify-deploy.ps1` 会把 EventKind 的 `Category` 枚举与 `definitions.json` 对账，防止两侧漂移。
 
+#### 3.3.1 事件传输与 Outbox 分发（2026-09-19 接线新增）
+
+| 变量 | prod 必填 | 默认值与 fail 行为 | 消费方 |
+|---|---|---|---|
+| `EVENTS_TRANSPORT` | **是（prod 必须显式 `rabbit`）** | `memory`（`feige.v2.events.transport`）。`memory` 表示"进程内投递即成功、重启即丢"，**只适用于本地/单机**；`rabbit` 走持久化 + mandatory 的 `RabbitEventPublisher`；未知取值让上下文刷新失败（fail-closed，绝不静默落回 memory） | `V2InfrastructureConfiguration#eventTransport` |
+| `V2_OUTBOX_WORKER_ID` | 否（多副本强烈建议） | 空 → 启动期生成 `outbox-<随机>`（`feige.v2.events.outbox.worker-id`）。这是 outbox 租约的署名，多副本必须逐副本互异（k8s 注入 Pod 名），否则两副本会互相顶掉对方租约 | `V2OutboxDispatcherConfiguration` |
+
+配套纯 yml 项（不进 env 清单，随 `application.yml` 默认值生效）：
+`feige.v2.events.outbox.{batch-size=100, lease=30s, max-attempts=8, poll-interval=500ms}` 由
+`OutboxDispatcher`（`@Scheduled` fixedDelay，需 `@EnableScheduling`，已在 `FeigeV2Application`）消费。
+死信落 `dead_letter_event` 表（`JooqDeadLetterRepository`），不得静默丢弃。
+
 ### 3.4 Elasticsearch —— 双条件启用
 
 | 变量 | 说明 |
@@ -112,6 +124,20 @@ V2 只有两套 Spring profile：`dev`（本地/测试，允许放宽 TLS、开 
 | `FEIGE_V2_CUTOVER_PROBE_PATH` | 是 | `/api/v2/health/ready`（只读健康检查，开写判据） |
 | `FEIGE_V2_MIGRATION_PROBE_PATH` | 是 | `/api/v2/admin/migrations/status`（只读迁移状态） |
 | `WORKER_ID` | **V2 不需要** | V2 主键走 UUIDv7（见 `server-v2` V5 迁移注释），无雪花 workerId 冲突问题。V1 把它列为"sharding 多实例必填"，V2 若改回雪花 ID 必须重新设计唯一性下发方式 |
+
+#### 3.7.1 限流兜底（2026-09-19 接线新增）
+
+分层限流的存储事实在 `rate_limit_bucket` 表（Redis 热路径尚未接线，`RATELIMIT_BACKEND` 暂为预留位）。
+过滤器 `V2RateLimitFilter` 注册在认证之后，按"路径 → 档位"规则清单取令牌：
+
+| 配置 | 默认值 | 行为 |
+|---|---|---|
+| `feige.v2.ratelimit.enabled` | `true` | 总开关；`false` 时过滤器直通（连桶表都不碰），是存储故障时的人工逃生门 |
+| `feige.v2.ratelimit.rules` | `[]`（空） | **默认不过滤任何路径**，只留机制。每条 `{path-prefix, scope}`：前缀以 `/` 结尾按目录匹配，否则精确路径（与认证公开集同一语义）；`scope` 必须在 `RateLimitPolicy` 档位目录内，配错会在首个请求上显式 500（不允许静默放行） |
+
+失败语义：仓储拒绝（含同键 CAS 竞争耗尽）→ `429 RATE_LIMITED` + `Retry-After`；仓储故障（连接类）→
+放行 + WARN（限流兜底不可用不拖垮全站）。桶 key 一律是主体 HMAC（`PHONE_HMAC_SECRET` + `rate-limit`
+域前缀），IP/账号明文不进桶表。
 
 ### 3.8 观测与告警
 

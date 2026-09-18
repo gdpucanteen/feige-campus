@@ -1,0 +1,136 @@
+package com.feige.v2.web.security;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.function.UnaryOperator;
+
+import com.feige.v2.contracts.api.ApiErrorEnvelope;
+import com.feige.v2.kernel.error.ErrorCode;
+import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.platform.port.RateLimitDecision;
+import com.feige.v2.platform.port.RateLimitStore;
+import com.feige.v2.web.config.V2RateLimitProperties.Rule;
+import com.feige.v2.web.error.TraceIdFilter;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.MediaType;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+/**
+ * 分层限流过滤器：命中的路径在进入业务前先向 {@link RateLimitStore} 取一个令牌，
+ * 取不到就 429 + {@code Retry-After} + 标准 envelope（{@code RATE_LIMITED}，retryable=true）。
+ *
+ * <p>位置在认证之后（注册序在 {@code springSecurityFilterChain} 之后）：
+ * 登录态请求按 actorId 计桶，匿名请求按客户端 IP 计桶——Tomcat 的 RemoteIpValve 已按
+ * {@code server.tomcat.remoteip-header} 把 {@code getRemoteAddr()} 还原成可信代理背后的客户端地址。
+ * 桶 key 一律经 HMAC 摘要（{@code principalHasher}），IP/账号明文不进桶表与日志。
+ *
+ * <p>失败语义是刻意分档的：
+ * <ul>
+ *   <li>仓储拒绝（含 CAS 竞争耗尽）→ 429，这是限流器在工作；</li>
+ *   <li>仓储故障（连接断、表锁死）→ 放行 + WARN：限流兜底不可用时不能把全站拖成 5xx，
+ *       档位目录外的 scope 是装配错误，另当别论；</li>
+ *   <li>scope 未登记（{@link IllegalArgumentException}）→ 500 envelope：配置打错必须响，
+ *       静默放行等于这条规则从未存在过，而运维以为它存在。</li>
+ * </ul>
+ */
+public final class V2RateLimitFilter extends OncePerRequestFilter {
+
+    private static final Logger log = LoggerFactory.getLogger(V2RateLimitFilter.class);
+
+    private final RateLimitStore store;
+    private final UnaryOperator<String> principalHasher;
+    private final ObjectMapper mapper;
+    private final List<Rule> rules;
+    private final boolean enabled;
+    private final TimeProvider time;
+
+    public V2RateLimitFilter(RateLimitStore store, UnaryOperator<String> principalHasher, ObjectMapper mapper,
+                             List<Rule> rules, boolean enabled, TimeProvider time) {
+        this.store = store;
+        this.principalHasher = principalHasher;
+        this.mapper = mapper;
+        this.rules = List.copyOf(rules);
+        this.enabled = enabled;
+        this.time = time;
+    }
+
+    @Override
+    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+            throws ServletException, IOException {
+        if (!enabled) {
+            chain.doFilter(request, response);
+            return;
+        }
+        Rule rule = match(rules, request.getRequestURI());
+        if (rule == null) {
+            chain.doFilter(request, response);
+            return;
+        }
+        RateLimitDecision decision;
+        try {
+            decision = store.tryAcquire(rule.scope(), principalHasher.apply(rawPrincipalOf(request)),
+                    tenantIdOf(request), time.now());
+        } catch (IllegalArgumentException ex) {
+            // 档位名打错这类装配错误：响给运维（500 + 可定位 detail），不能当"无限流"处理
+            response.setStatus(ErrorCode.INTERNAL_ERROR.httpStatus());
+            respond(request, response, ErrorCode.INTERNAL_ERROR, "限流档位未登记: " + rule.scope());
+            return;
+        } catch (RuntimeException ex) {
+            log.warn("限流存储不可用，本次放行 scope={} path={}", rule.scope(), request.getRequestURI(), ex);
+            chain.doFilter(request, response);
+            return;
+        }
+        if (!decision.allowed()) {
+            reject(request, response, decision);
+            return;
+        }
+        chain.doFilter(request, response);
+    }
+
+    /** 前缀以 {@code /} 结尾按目录匹配，否则精确路径；与认证公开集同一套语义。 */
+    static Rule match(List<Rule> rules, String path) {
+        for (Rule rule : rules) {
+            String prefix = rule.pathPrefix();
+            if (prefix.endsWith("/") ? path.startsWith(prefix) : path.equals(prefix)) {
+                return rule;
+            }
+        }
+        return null;
+    }
+
+    /** 登录态按 actorId 计桶（令牌里的服务端事实）；匿名按客户端地址，两者都会再过 HMAC。 */
+    static String rawPrincipalOf(HttpServletRequest request) {
+        return V2Principal.from(request)
+                .map(principal -> principal.tenant().actorId().value())
+                .orElseGet(request::getRemoteAddr);
+    }
+
+    private static Long tenantIdOf(HttpServletRequest request) {
+        return V2Principal.from(request)
+                .map(principal -> principal.tenant().tenantId())
+                .orElse(null);
+    }
+
+    private void reject(HttpServletRequest request, HttpServletResponse response, RateLimitDecision decision)
+            throws IOException {
+        response.setStatus(ErrorCode.RATE_LIMITED.httpStatus());
+        response.setHeader("Retry-After", Long.toString(decision.retryAfterSeconds()));
+        respond(request, response, ErrorCode.RATE_LIMITED, null);
+    }
+
+    private void respond(HttpServletRequest request, HttpServletResponse response, ErrorCode code, String detail)
+            throws IOException {
+        if (response.isCommitted()) {
+            return;
+        }
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.setCharacterEncoding("UTF-8");
+        mapper.writeValue(response.getOutputStream(), ApiErrorEnvelope.of(code, detail, TraceIdFilter.of(request)));
+    }
+}

@@ -54,6 +54,10 @@ public final class DeadLetterEntry {
         return id;
     }
 
+    public String sourceTable() {
+        return sourceTable;
+    }
+
     public String eventId() {
         return eventId;
     }
@@ -74,8 +78,16 @@ public final class DeadLetterEntry {
         return errorClass;
     }
 
+    public String errorMessage() {
+        return errorMessage;
+    }
+
     public int attempts() {
         return attempts;
+    }
+
+    public Instant firstFailedAt() {
+        return firstFailedAt;
     }
 
     public boolean durableEvent() {
