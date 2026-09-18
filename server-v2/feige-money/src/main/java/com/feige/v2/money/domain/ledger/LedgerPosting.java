@@ -89,7 +89,6 @@ public final class LedgerPosting {
         }
 
         Map<AccountSlot, Money> running = new HashMap<>(context.baselines());
-        Map<PublicId, LedgerAccount> usedAccounts = new LinkedHashMap<>();
         Map<AccountSlot, Money> deltas = new LinkedHashMap<>();
         List<LedgerEntry> built = new ArrayList<>(legs.size());
         for (int index = 0; index < legs.size(); index++) {
@@ -98,7 +97,6 @@ public final class LedgerPosting {
             if (account == null) {
                 throw ErrorCode.RESOURCE_NOT_FOUND.of("账本账户不存在: " + leg.accountId());
             }
-            usedAccounts.put(account.accountId(), account);
             account.requireTenant(tenantId);
             account.requireCurrency(currency);
             account.requireAccepts(leg.sourceType());

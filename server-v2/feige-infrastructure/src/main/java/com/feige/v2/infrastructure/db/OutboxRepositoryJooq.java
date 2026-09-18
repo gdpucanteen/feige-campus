@@ -72,27 +72,36 @@ public final class OutboxRepositoryJooq implements OutboxRepository {
     @Override
     public void append(OutboxEvent event) {
         var envelope = event.envelope();
-        dsl.insertInto(OUTBOX)
-                .set(ID, UuidBytes.toBytes(envelope.eventId()))
-                .set(EVENT_ID, envelope.eventId())
-                .set(EVENT_TYPE, envelope.eventType())
-                .set(EVENT_VERSION, envelope.eventVersion())
-                .set(AGGREGATE_TYPE, envelope.aggregateType())
-                .set(AGGREGATE_ID, envelope.aggregateId())
-                .set(TENANT_ID, envelope.tenantId())
-                .set(TRACE_ID, envelope.traceId())
-                .set(PRODUCER, envelope.producer())
-                .set(QUEUE_NAME, event.queueName())
-                .set(PRIORITY, envelope.kind().priority().name())
-                .set(PAYLOAD, codec.encryptPayload(envelope.payload(), envelope.eventId()))
-                .set(PAYLOAD_HASH, event.payloadHash())
-                .set(STATUS, OutboxState.PENDING.name())
-                .set(ATTEMPTS, 0)
-                .set(NEXT_RETRY_AT, utc(event.nextRetryAt()))
-                .set(CREATED_AT, utc(envelope.occurredAt()))
-                .set(VERSION, event.version())
-                .onConflictDoNothing()
-                .execute();
+        try {
+            dsl.insertInto(OUTBOX)
+                    .set(ID, UuidBytes.toBytes(envelope.eventId()))
+                    .set(EVENT_ID, envelope.eventId())
+                    .set(EVENT_TYPE, envelope.eventType())
+                    .set(EVENT_VERSION, envelope.eventVersion())
+                    .set(AGGREGATE_TYPE, envelope.aggregateType())
+                    .set(AGGREGATE_ID, envelope.aggregateId())
+                    .set(TENANT_ID, envelope.tenantId())
+                    .set(TRACE_ID, envelope.traceId())
+                    .set(PRODUCER, envelope.producer())
+                    .set(QUEUE_NAME, event.queueName())
+                    .set(PRIORITY, envelope.kind().priority().name())
+                    .set(PAYLOAD, codec.encryptPayload(envelope.payload(), envelope.eventId()))
+                    .set(PAYLOAD_HASH, event.payloadHash())
+                    .set(STATUS, OutboxState.PENDING.name())
+                    .set(ATTEMPTS, 0)
+                    .set(NEXT_RETRY_AT, utc(event.nextRetryAt()))
+                    .set(CREATED_AT, utc(envelope.occurredAt()))
+                    .set(VERSION, event.version())
+                    .execute();
+        } catch (RuntimeException ex) {
+            // 只有"同一 eventId 再发一次"可以什么都不做——至少一次投递必然出现重复发布。
+            // 原先这里用 onConflictDoNothing()（MySQL 渲染成 INSERT IGNORE）且不看返回行数：
+            // 列宽溢出、非空违规、截断都会被降级成 warning，事件根本没落表而调用方以为发布成功了，
+            // 业务事务照常提交。Outbox 的契约是"落不下就让业务失败"，所以其余错误一律照抛。
+            if (!DuplicateKeys.isDuplicateKey(ex)) {
+                throw ex;
+            }
+        }
     }
 
     @Override
@@ -154,7 +163,10 @@ public final class OutboxRepositoryJooq implements OutboxRepository {
 
     @Override
     public long countByState(OutboxState state, Instant now) {
-        return dsl.selectCount().from(OUTBOX).where(STATUS.eq(state.name())).fetchOne(0, Long.class);
+        // fetchOne(...) 的返回类型是 @Nullable：COUNT(*) 正常必有一行，但动态表没有列元数据兜底，
+        // 让 null 自动拆箱就等于在监控/积压判定里塞一个 NPE→500。取不到就当 0。
+        Long counted = dsl.selectCount().from(OUTBOX).where(STATUS.eq(state.name())).fetchOne(0, Long.class);
+        return counted == null ? 0L : counted;
     }
 
     private OutboxEvent map(Record row) {

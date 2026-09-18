@@ -297,7 +297,8 @@ public final class RatingApplicationService {
 
     /** 答案读取：必须逐题经 {@link QuestionAccessGateway} 授权。 */
     public Optional<QuestionBankItem> questionWithAnswer(ViewerAccess viewer, PublicId questionId) {
-        QuestionBankItem item = questions.findById(questionId)
+        // 先按 id 确认题目存在（不存在要 404 而不是空集），答案只在授权通过后单独取。
+        questions.findById(questionId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("题目不存在: " + questionId));
         AccessDecision decision = questionAccess.decideAnswer(viewer, questionId);
         if (!decision.allowed()) {

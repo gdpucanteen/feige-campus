@@ -61,20 +61,25 @@ public final class JooqMfaTicketStore implements MfaTicketStore {
 
     @Override
     public void insert(Ticket ticket) {
-        int inserted = dsl.insertInto(TICKET)
-                .set(SECRET_REF, refBytes(ticket.secretRef()))
-                .set(ACCOUNT_ID, UuidBytes.toBytes(ticket.accountId().uuid()))
-                .set(TENANT_ID, ticket.tenantId())
-                .set(SECRET_CT, ticket.secretCiphertext())
-                .set(URI_DIGEST, ticket.provisioningUriDigest())
-                .set(STATE, ticket.state().name())
-                .set(CREATED_AT, utc(ticket.createdAt()))
-                .set(EXPIRES_AT, utc(ticket.expiresAt()))
-                .set(CONFIRMED_AT, ticket.confirmedAt() == null ? null : utc(ticket.confirmedAt()))
-                .set(LAST_CODE, ticket.lastUsedCodeHash())
-                .onConflictDoNothing()
-                .execute();
-        if (inserted == 0) {
+        try {
+            dsl.insertInto(TICKET)
+                    .set(SECRET_REF, refBytes(ticket.secretRef()))
+                    .set(ACCOUNT_ID, UuidBytes.toBytes(ticket.accountId().uuid()))
+                    .set(TENANT_ID, ticket.tenantId())
+                    .set(SECRET_CT, ticket.secretCiphertext())
+                    .set(URI_DIGEST, ticket.provisioningUriDigest())
+                    .set(STATE, ticket.state().name())
+                    .set(CREATED_AT, utc(ticket.createdAt()))
+                    .set(EXPIRES_AT, utc(ticket.expiresAt()))
+                    .set(CONFIRMED_AT, ticket.confirmedAt() == null ? null : utc(ticket.confirmedAt()))
+                    .set(LAST_CODE, ticket.lastUsedCodeHash())
+                    .execute();
+        } catch (RuntimeException ex) {
+            // "0 行"当冲突是错的：INSERT IGNORE 下摘要超列宽也会 0 行，那时告诉调用者
+            // "票据引用重复"会把一个写入 bug 伪装成用户可重试的冲突。只认数据库判定的唯一键冲突。
+            if (!DuplicateKeys.isDuplicateKey(ex)) {
+                throw ex;
+            }
             throw ErrorCode.CONFLICT.of("绑定票据引用重复: " + ticket.secretRef());
         }
     }

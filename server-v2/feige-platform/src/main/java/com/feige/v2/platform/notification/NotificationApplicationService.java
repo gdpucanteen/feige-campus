@@ -426,6 +426,15 @@ public final class NotificationApplicationService {
             boolean masked,
             Instant at) {
 
+        public NotificationOutcome {
+            // 四个通道清单是"这条通知实际做了什么"的事实快照：交出去必须是不可变副本，
+            // 否则调用方排完序、清个空就把审计口径改了。null 按空集处理（没有该状态就是没有）。
+            delivered = delivered == null ? List.of() : List.copyOf(delivered);
+            retrying = retrying == null ? List.of() : List.copyOf(retrying);
+            dropped = dropped == null ? List.of() : List.copyOf(dropped);
+            deferred = deferred == null ? List.of() : List.copyOf(deferred);
+        }
+
         public static NotificationOutcome duplicate(PublicId notificationId, PublicId recipientId) {
             return new NotificationOutcome(notificationId, recipientId, OutcomeStatus.DUPLICATE,
                     List.of(), List.of(), List.of(), List.of(), false, null);

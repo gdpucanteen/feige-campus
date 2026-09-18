@@ -16,8 +16,11 @@ public record StudentNumber(String plaintext) {
     private static final Pattern ALLOWED = Pattern.compile("[0-9A-Za-z][0-9A-Za-z_-]{3,31}");
 
     public StudentNumber {
-        DomainGuard.requireState(plaintext != null && ALLOWED.matcher(plaintext).matches(),
-                ErrorCode.VALIDATION_FAILED, "学号格式非法（4~32 位字母/数字/_/-，且首字符为字母或数字）");
+        // 裸 if：null 与格式非法都走同一个 VALIDATION_FAILED。写成 requireState 时，
+        // 静态分析看不见抛出，会把下面的 toUpperCase/日志路径报成可能的 NPE。
+        if (plaintext == null || !ALLOWED.matcher(plaintext).matches()) {
+            throw ErrorCode.VALIDATION_FAILED.of("学号格式非法（4~32 位字母/数字/_/-，且首字符为字母或数字）");
+        }
         plaintext = plaintext.toUpperCase(Locale.ROOT);
     }
 

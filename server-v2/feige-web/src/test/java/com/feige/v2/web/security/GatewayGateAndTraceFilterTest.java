@@ -145,6 +145,26 @@ class GatewayGateAndTraceFilterTest {
         assertThat(chain.entered).isEqualTo(1);
     }
 
+    @Test
+    @DisplayName("公开集只按精确路径或目录前缀命中：/api/v2/auth 下需要登录的路由不得免验签")
+    void publicPathsMatchExactlyOrByDirectory() {
+        List<String> paths = new com.feige.v2.web.config.V2GatewayProperties(null, false, null, null).publicPaths();
+
+        assertThat(V2AuthenticationFilter.isPublicPath(paths, "/api/v2/auth/login")).isTrue();
+        assertThat(V2AuthenticationFilter.isPublicPath(paths, "/api/v2/auth/refresh")).isTrue();
+        assertThat(V2AuthenticationFilter.isPublicPath(paths, "/api/v2/callbacks/wechat/pay"))
+                .as("回调由验签保护，不由登录态保护").isTrue();
+
+        assertThat(V2AuthenticationFilter.isPublicPath(paths, "/api/v2/auth/me")).as("当前身份").isFalse();
+        assertThat(V2AuthenticationFilter.isPublicPath(paths, "/api/v2/auth/password")).as("改密").isFalse();
+        assertThat(V2AuthenticationFilter.isPublicPath(paths, "/api/v2/auth/logout")).as("登出").isFalse();
+        assertThat(V2AuthenticationFilter.isPublicPath(paths, "/api/v2/auth/sessions")).as("会话列表").isFalse();
+
+        // 目录语义只在结尾斜杠时成立：否则 /api/v2/auth/loginX 这类兄弟路径会被顺带放行
+        assertThat(V2AuthenticationFilter.isPublicPath(List.of("/api/v2/auth/login"), "/api/v2/auth/loginX")).isFalse();
+        assertThat(V2AuthenticationFilter.isPublicPath(List.of("/api/v2/callbacks/"), "/api/v2/callbacks/x/y")).isTrue();
+    }
+
     private V2GatewayGateFilter gate(String minimum, boolean frozen) {
         return new V2GatewayGateFilter(mapper, minimum, frozen, List.of("/api/v2/callbacks/", "/api/v2/health/"));
     }

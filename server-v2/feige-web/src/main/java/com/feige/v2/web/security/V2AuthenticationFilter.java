@@ -74,9 +74,20 @@ public final class V2AuthenticationFilter extends OncePerRequestFilter {
     }
 
     private boolean isPublic(HttpServletRequest request) {
-        String path = request.getRequestURI();
+        return isPublicPath(publicPaths, request.getRequestURI());
+    }
+
+    /**
+     * 前缀只在条目本身以 {@code /} 结尾时才生效。
+     *
+     * <p>{@code /api/v2/auth/} 这种"整段命名空间公开"是 fail-open：以后往 {@code /api/v2/auth} 下
+     * 加一条需要登录的路由（改密、会话列表都是这么进来的），忘了调 {@code V2Requests.tenant()}
+     * 就直接对外裸奔，而单测和契约都不会红。所以公开集只能逐条列明，语义写成"目录前缀"或"精确路径"，
+     * 不允许靠截断一个命名空间来省事。
+     */
+    static boolean isPublicPath(List<String> publicPaths, String path) {
         for (String prefix : publicPaths) {
-            if (path.startsWith(prefix)) {
+            if (prefix.endsWith("/") ? path.startsWith(prefix) : path.equals(prefix)) {
                 return true;
             }
         }

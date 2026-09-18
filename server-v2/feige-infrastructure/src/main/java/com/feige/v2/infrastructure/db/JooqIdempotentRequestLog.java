@@ -80,15 +80,24 @@ public final class JooqIdempotentRequestLog implements IdempotentRequestLog {
 
     /** @return true 表示这一行由本次调用首次写入，调用方才可以继续执行副作用 */
     public boolean tryReserve(String scopedKey, String requestFingerprint, Instant occurredAt) {
-        int inserted = dsl.insertInto(RECORD)
-                .set(SCOPED_KEY, requireKey(scopedKey))
-                .set(REQUEST_HASH, hashOf(requestFingerprint))
-                .set(SNAPSHOT, (byte[]) null)
-                .set(CREATED_AT, utc(occurredAt))
-                .set(EXPIRES_AT, utc(occurredAt.plus(retention)))
-                .onConflictDoNothing()
-                .execute();
-        return inserted > 0;
+        String key = requireKey(scopedKey);
+        try {
+            dsl.insertInto(RECORD)
+                    .set(SCOPED_KEY, key)
+                    .set(REQUEST_HASH, hashOf(requestFingerprint))
+                    .set(SNAPSHOT, (byte[]) null)
+                    .set(CREATED_AT, utc(occurredAt))
+                    .set(EXPIRES_AT, utc(occurredAt.plus(retention)))
+                    .execute();
+            return true;
+        } catch (RuntimeException ex) {
+            // 只有数据库确认的唯一键冲突才是"重放"。原先 INSERT IGNORE 下任何被降级成 warning
+            // 的写入失败都会返回 0 行，调用方据此把一次从未登记的请求当成重放放过（或反之跳过副作用）。
+            if (!DuplicateKeys.isDuplicateKey(ex)) {
+                throw ex;
+            }
+            return false;
+        }
     }
 
     /** 同键不同体必须拒绝：由调用方在拿到首次 hash 后比对，这里只提供写入与读取。 */

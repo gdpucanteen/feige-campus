@@ -41,12 +41,13 @@ public record TermWeek(int weekOfTerm, CourseSession.WeekParity parity) {
         if (week > maxWeeks) {
             return Optional.empty();
         }
-        return Optional.of(new TermWeek(week, week % 2 == 1 ? CourseSession.WeekParity.ODD
+        return Optional.of(new TermWeek(week,
+                Math.floorMod(week, 2) == 1 ? CourseSession.WeekParity.ODD
                 : CourseSession.WeekParity.EVEN));
     }
 
     public boolean oddWeek() {
-        return weekOfTerm % 2 == 1;
+        return Math.floorMod(weekOfTerm, 2) == 1;
     }
 
     public boolean evenWeek() {

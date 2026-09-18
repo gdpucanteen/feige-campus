@@ -283,6 +283,35 @@ class IdentityVerticalSliceIT {
         return count == null ? 0 : count;
     }
 
+    @Test
+    @DisplayName("Outbox 写入语义：同一事件重复发布只落一行，写不进去必须报错而不是截断后静默收下")
+    void outboxAppendIsIdempotentButNeverSilent() {
+        var envelope = com.feige.v2.contracts.event.DomainEventEnvelope.of(
+                com.feige.v2.contracts.event.EventKind.STUDENT_VERIFICATION_CHANGED,
+                PublicId.random().value(), PublicId.random().value(), SCHOOL,
+                Instant.now(), "trace-outbox-idempotency", java.util.Map.of("status", "VERIFIED"));
+        int before = countOutboxRows();
+
+        outbox.append(OutboxEvent.pending(envelope, "0".repeat(64), Instant.now()));
+        // 至少一次投递必然出现同一 eventId 重发；这种重复要什么都不做，不能反过来打断业务事务。
+        outbox.append(OutboxEvent.pending(envelope, "0".repeat(64), Instant.now()));
+        assertThat(countOutboxRows()).as("同一 eventId 重复发布只落一行").isEqualTo(before + 1);
+
+        // aggregate_id 是 VARCHAR(64)，这里给 200 字符。旧写法是 onConflictDoNothing()（MySQL 渲染成
+        // INSERT IGNORE）：列宽溢出被降级成 warning，值截断到 64 字符照样落库，调用方拿到"成功"，
+        // 于是业务事务与一条归属错乱的事件一起提交。单测里内存替身不做截断，永远测不到。
+        var oversized = com.feige.v2.contracts.event.DomainEventEnvelope.of(
+                com.feige.v2.contracts.event.EventKind.STUDENT_VERIFICATION_CHANGED,
+                PublicId.random().value(), "A".repeat(200), SCHOOL,
+                Instant.now(), "trace-outbox-oversize", java.util.Map.of("status", "VERIFIED"));
+        assertThatThrownBy(() -> outbox.append(OutboxEvent.pending(oversized, "0".repeat(64), Instant.now())))
+                .as("写不进去必须抛出让业务事务回滚")
+                .isInstanceOf(RuntimeException.class);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM outbox_event WHERE aggregate_id LIKE 'AAAA%'", Integer.class))
+                .as("被截断的事件行不许留在表里").isZero();
+    }
+
     // ---------------------------------------------------------------- 工具
 
     private IdentityApplicationService.RegistrationResult register(String identifier) {

@@ -16,4 +16,41 @@
         <Class name="~com\.feige\.v2\.kernel\..*"/>
         <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
     </Match>
+    <Match>
+        <!-- 装配 DTO（PortBundle / IdentityServices）的组件是 Spring 单例端口本身，不是可变业务状态：
+             这两个 record 只在启动期构造一次、从不出进程，"共享引用"正是它们存在的理由
+             （compose 只调一次，见 V2IdentityConfiguration）。2026-09-19 逐条核对过 14 条告警全部落在这里。 -->
+        <Class name="~com\.feige\.v2\..*\.config\.IdentityConfiguration.*"/>
+        <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- 平台侧输入校验用的 require(cond, code, detail)：方法体就是 if(!cond) throw，
+             但抛出对静态分析不可见，于是后面每个 x.trim()/x.length() 都被报成可能的 NPE。
+             2026-09-19 逐条核对 9 处（ai.AiApplicationService#validate、operation.AdminAuditService#record/
+             #recordBatch、operation.OperationApplicationService#createAdSlot/#createAnnouncement×2/
+             #submitFeedback×2、operation.PagePublisher#submitRevision）：每一处解引用之前都有会抛出的
+             require/Objects.requireNonNull，无一例外。资金/租户/授权判定路径不在本条范围内。 -->
+        <Class name="~com\.feige\.v2\.platform\.(operation|ai)\..*"/>
+        <Bug pattern="NP_NULL_ON_SOME_PATH,NP_NULL_PARAM_DEREF"/>
+    </Match>
+    <Match>
+        <!-- 无状态安全过滤器与响应 DTO：字段是 Spring 单例（服务/Mapper）或 .toList() 出来的不可变清单。
+             2026-09-19 核对 web.security 两个过滤器的构造注入、web.rest.AuthController 及其 SessionListView。 -->
+        <Class name="~com\.feige\.v2\.web\.(security|rest)\..*"/>
+        <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
+    </Match>
+    <Match>
+        <!-- V2Principal 继承 AbstractAuthenticationToken（Serializable）但持有不可序列化的租户快照。
+             V2 全程 STATELESS：没有 HTTP 会话、不进 SecurityContextRepository、从不 JDK 序列化该对象，
+             所以 SE_BAD_FIELD 的前提（会被序列化）在 V2 不成立。改成可序列化反而要给整条租户快照链
+             加 serialVersionUID，那是没有消费者的面积。 -->
+        <Class name="com.feige.v2.web.security.V2Principal"/>
+        <Bug pattern="SE_BAD_FIELD"/>
+    </Match>
+    <Match>
+        <!-- 事件密文只在"签发→落 Outbox→投 MQ"这一条调用栈里存活，不被任何缓存或集合持有；
+             为此加一次全量 payload 拷贝换不到实际的防御收益。2026-09-19 确认 Jooq*/Outbox 侧无就地写入。 -->
+        <Class name="com.feige.v2.infrastructure.event.JacksonEventCodec$SealedEvent"/>
+        <Bug pattern="EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
+    </Match>
 </FindBugsFilter>

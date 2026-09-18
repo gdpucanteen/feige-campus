@@ -44,7 +44,7 @@ public record CourseSession(
         public boolean appliesToWeek(int weekOfTerm) {
             return switch (this) {
                 case ALL -> true;
-                case ODD -> weekOfTerm % 2 == 1;
+                case ODD -> Math.floorMod(weekOfTerm, 2) == 1;
                 case EVEN -> weekOfTerm % 2 == 0;
             };
         }

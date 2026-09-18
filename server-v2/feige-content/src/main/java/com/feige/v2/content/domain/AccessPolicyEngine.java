@@ -26,7 +26,6 @@ public final class AccessPolicyEngine {
 
     public AccessDecision decide(AccessPolicyRequest request) {
         ContentVisibilitySnapshot snapshot = request.snapshot();
-        ViewerAccess viewer = request.viewer();
 
         if (request.isAuthor()) {
             return allow(snapshot);

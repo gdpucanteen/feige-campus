@@ -46,9 +46,17 @@ public final class EventReplayService {
     }
 
     public record Plan(int matched, List<String> eventIds, boolean durable, boolean executable, String reason) {
+
+        public Plan {
+            eventIds = eventIds == null ? List.of() : List.copyOf(eventIds);
+        }
     }
 
     public record Outcome(int republished, int skipped, List<String> eventIds) {
+
+        public Outcome {
+            eventIds = eventIds == null ? List.of() : List.copyOf(eventIds);
+        }
     }
 
     private final OutboxRepository outbox;

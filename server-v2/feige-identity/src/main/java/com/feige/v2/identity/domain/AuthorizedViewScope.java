@@ -38,12 +38,16 @@ public record AuthorizedViewScope(long activeTenantId, Set<Long> grantedSchoolId
         }
         LinkedHashSet<Long> resolved = new LinkedHashSet<>();
         for (Long schoolId : requestedSchoolIds) {
-            DomainGuard.requireState(schoolId != null && schoolId > 0, ErrorCode.VALIDATION_FAILED,
-                    "跨校查询学校 ID 非法");
-            if (!allows(schoolId)) {
-                throw ErrorCode.ACCESS_DENIED.of("学校 " + schoolId + " 不在已授权的跨校读取范围内");
+            // 裸 if 而非 DomainGuard：跨校读取范围是授权判定，"元素可能为 null"必须当场可证，
+            // 不能留给静态分析去猜（它看不见 requireState 会抛，会把下面的解引用报成 NPE）。
+            if (schoolId == null || schoolId <= 0) {
+                throw ErrorCode.VALIDATION_FAILED.of("跨校查询学校 ID 非法");
             }
-            resolved.add(schoolId);
+            long granted = schoolId;
+            if (!allows(granted)) {
+                throw ErrorCode.ACCESS_DENIED.of("学校 " + granted + " 不在已授权的跨校读取范围内");
+            }
+            resolved.add(granted);
         }
         resolved.add(activeTenantId);
         return Set.copyOf(resolved);

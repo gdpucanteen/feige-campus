@@ -12,7 +12,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  *
  * @param minimumClientVersion 允许的最低客户端语义版本；缺省 2.0.0（V2 首个版本）
  * @param writeFrozen          全局停写；只放行读请求与支付回调
- * @param publicPaths          无需登录态即可访问的路径前缀
+ * @param publicPaths          无需登录态即可访问的路径；以 {@code /} 结尾表示该目录下全部公开，
+ *                             否则是精确路径（见 {@code V2AuthenticationFilter#isPublicPath}）
  * @param gateExemptPaths      连版本闸门与停写一起豁免的路径（回调、健康检查）
  */
 @ConfigurationProperties(prefix = "feige.v2.release")
@@ -21,11 +22,19 @@ public record V2GatewayProperties(String minimumClientVersion,
                                   List<String> publicPaths,
                                   List<String> gateExemptPaths) {
 
+    /**
+     * 缺省公开集与契约里那份"封闭例外清单"一一对应（{@code contract.spec.ts} 的
+     * {@code PUBLIC_OPERATIONS}：register / login / refresh / 两个支付回调）。
+     * 刻意不写 {@code /api/v2/auth/}：那会把 me、改密、会话管理一起变成免验签。
+     */
+    private static final List<String> DEFAULT_PUBLIC_PATHS = List.of(
+            "/api/v2/auth/register", "/api/v2/auth/login", "/api/v2/auth/refresh",
+            "/api/v2/callbacks/", "/api/v2/health/");
+
     public V2GatewayProperties {
         minimumClientVersion = minimumClientVersion == null || minimumClientVersion.isBlank()
                 ? "2.0.0" : minimumClientVersion.trim();
-        publicPaths = publicPaths == null || publicPaths.isEmpty()
-                ? List.of("/api/v2/auth/", "/api/v2/callbacks/", "/api/v2/health/") : List.copyOf(publicPaths);
+        publicPaths = publicPaths == null || publicPaths.isEmpty() ? DEFAULT_PUBLIC_PATHS : List.copyOf(publicPaths);
         gateExemptPaths = gateExemptPaths == null || gateExemptPaths.isEmpty()
                 ? List.of("/api/v2/callbacks/", "/api/v2/health/") : List.copyOf(gateExemptPaths);
     }

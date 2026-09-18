@@ -52,6 +52,14 @@ public interface MfaTicketStore {
             Objects.requireNonNull(state, "state");
             Objects.requireNonNull(createdAt, "createdAt");
             Objects.requireNonNull(expiresAt, "expiresAt");
+            // 数组两头都要拷：这里放的是 TOTP 共享密钥的密文，调用方若复用一个 byte[] 做缓冲，
+            // 不克隆就会把上一张票据的密钥就地改掉（写时不报错，确认阶段才表现为"验证码不对"）。
+            secretCiphertext = secretCiphertext.clone();
+        }
+
+        /** 密文同样按引用交出去就等于把可变量留在外面，读一次拷一次。 */
+        public byte[] secretCiphertext() {
+            return secretCiphertext.clone();
         }
 
         public boolean expiredAt(Instant now) {

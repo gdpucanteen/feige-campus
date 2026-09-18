@@ -36,8 +36,10 @@ public enum MediaType {
               long maxBytes) {
         this.mime = mime;
         this.canonicalExtension = canonicalExtension;
-        this.magicHex = magicHex;
-        this.acceptedExtensions = acceptedExtensions;
+        // 文件类型白名单是全局共享的枚举常量：这两个清单一旦被人拿到引用改一笔，
+        // 全站的内容类型校验就跟着变了，所以在这里钉成不可变。
+        this.magicHex = List.copyOf(magicHex);
+        this.acceptedExtensions = List.copyOf(acceptedExtensions);
         this.maxBytes = maxBytes;
     }
 

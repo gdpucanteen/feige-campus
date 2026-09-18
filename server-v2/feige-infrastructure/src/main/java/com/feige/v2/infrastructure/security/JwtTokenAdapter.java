@@ -37,6 +37,13 @@ public final class JwtTokenAdapter implements TokenIssuer, TokenVerifier {
     private static final String CLAIM_ROLE = "role";
     private static final String CLAIM_DEVICE = "dev";
 
+    /**
+     * 复用同一个实例：每次签发都 new 一个 SecureRandom 会重新走播种路径，
+     * 高并发登录时这一下阻塞落在用户可感知的延迟里（SpotBugs 的 DMI_RANDOM_USED_ONLY_ONCE 就是它）。
+     * SecureRandom 本身线程安全，可以按类共享。
+     */
+    private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
+
     private final Algorithm algorithm;
     private final String issuer;
     private final TimeProvider time;
@@ -81,7 +88,7 @@ public final class JwtTokenAdapter implements TokenIssuer, TokenVerifier {
     @Override
     public IssuedRefreshToken issueRefreshToken(PublicId accountId, PublicId sessionId, Instant expiresAt) {
         byte[] secret = new byte[32];
-        new java.security.SecureRandom().nextBytes(secret);
+        RANDOM.nextBytes(secret);
         String plain = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(secret);
         return new IssuedRefreshToken(hashRefreshToken(plain), new TokenMaterial(plain, expiresAt));
     }
@@ -117,19 +124,27 @@ public final class JwtTokenAdapter implements TokenIssuer, TokenVerifier {
     }
 
     private static TokenClaims toClaims(DecodedJWT decoded) {
-        PublicId accountId = PublicId.parse(decoded.getSubject());
-        PublicId sessionId = PublicId.parse(decoded.getClaim(CLAIM_SESSION).asString());
+        // 缺声明 / 空串 / 非 UUID 一律走同一条非法令牌路径。原先靠 catch NullPointerException 兜，
+        // 既把 NPE 当控制流用，也让"缺 role"和"缺 tenant"长得一模一样；这里显式判空，
+        // 抛出的 V2Exception 仍由 verify 统一收敛成 empty（不给探测密钥留 oracle）。
+        String subject = decoded.getSubject();
+        String session = decoded.getClaim(CLAIM_SESSION).asString();
+        String roleClaim = decoded.getClaim(CLAIM_ROLE).asString();
+        Long tenant = decoded.getClaim(CLAIM_TENANT).asLong();
+        Long tenantVersion = decoded.getClaim(CLAIM_TENANT_VERSION).asLong();
+        Long passwordVersion = decoded.getClaim(CLAIM_PASSWORD_VERSION).asLong();
+        if (subject == null || session == null || roleClaim == null
+                || tenant == null || tenantVersion == null || passwordVersion == null) {
+            throw ErrorCode.TENANT_CONTEXT_MISSING.of("令牌声明不完整");
+        }
         ActorRole role;
         try {
-            role = ActorRole.valueOf(decoded.getClaim(CLAIM_ROLE).asString());
-        } catch (IllegalArgumentException | NullPointerException ex) {
+            role = ActorRole.valueOf(roleClaim);
+        } catch (IllegalArgumentException ex) {
             throw ErrorCode.TENANT_CONTEXT_MISSING.of("令牌角色声明非法");
         }
-        return new TokenClaims(decoded.getId(), accountId, sessionId,
-                decoded.getClaim(CLAIM_TENANT).asLong(),
-                decoded.getClaim(CLAIM_TENANT_VERSION).asLong(),
-                decoded.getClaim(CLAIM_PASSWORD_VERSION).asLong(),
-                role,
+        return new TokenClaims(decoded.getId(), PublicId.parse(subject), PublicId.parse(session),
+                tenant, tenantVersion, passwordVersion, role,
                 decoded.getIssuedAtAsInstant(),
                 decoded.getExpiresAtAsInstant());
     }
