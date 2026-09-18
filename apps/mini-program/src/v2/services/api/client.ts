@@ -597,14 +597,17 @@ export function createV2Client(options: V2ClientOptions = {}): V2Client {
           timeoutMs: resolved.timeoutMs,
         })
         const json = result.json
-        if (!isRecord(json) || typeof json.accessToken !== 'string' || typeof json.refreshToken !== 'string') {
+        // tokenType 在契约里必填且取值固定为 Bearer：出现别的方案说明服务端换了鉴权口径，
+        // 兜底成 'Bearer' 只会让后续每个请求都 401，不如当场判定刷新失败并清干净令牌。
+        if (!isRecord(json) || typeof json.accessToken !== 'string' || typeof json.refreshToken !== 'string'
+          || json.tokenType !== 'Bearer') {
           tokens.clear()
           return null
         }
         const rotated: AuthTokens = {
           accessToken: json.accessToken,
           refreshToken: json.refreshToken,
-          tokenType: readStringField(json, 'tokenType') ?? 'Bearer',
+          tokenType: 'Bearer',
           expiresInSeconds: readNumberField(json, 'expiresInSeconds') ?? 0,
           tenantId: readStringField(json, 'tenantId'),
           tenantVersion: readNumberField(json, 'tenantVersion'),

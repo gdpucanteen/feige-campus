@@ -36,7 +36,7 @@ function json(status: number, body: unknown): TransportResponse {
   return { status, body: JSON.stringify(body), headers: { 'content-type': 'application/json' } }
 }
 
-function envelope(overrides: Record<string, string | number | boolean> = {}): Record<string, unknown> {
+function envelope(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     code: 'INTERNAL_ERROR',
     number: 10_004,
@@ -407,7 +407,7 @@ describe('Taro 存储与传输适配', () => {
     expect(seen[0].headers['Idempotency-Key']).toBe('fixed-key-123456')
 
     expect(MONEY_PATHS.refund('p-1')).toBe('/api/v2/payments/p-1/refund')
-    await refundPayment('p-1', { refundAmountMinor: 10, currency: 'CNY' }, { idempotencyKey: 'another-fixed-key' })
+    await refundPayment('p-1', { refundAmountMinor: 10, currency: 'CNY', reason: '商品未送达' }, { idempotencyKey: 'another-fixed-key' })
     expect(seen[1].url).toContain('/api/v2/payments/p-1/refund')
     expect(seen[1].headers['Idempotency-Key']).toBe('another-fixed-key')
   })
