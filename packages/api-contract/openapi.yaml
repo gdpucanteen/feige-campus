@@ -3053,6 +3053,7 @@ components:
       enum:
         [VALIDATION_FAILED, RESOURCE_NOT_FOUND, CONFLICT, INTERNAL_ERROR, MAINTENANCE_MODE,
         CLIENT_UPGRADE_REQUIRED, WRITE_FROZEN, CAPABILITY_NOT_CONFIGURED,
+        METHOD_NOT_ALLOWED, UNSUPPORTED_MEDIA_TYPE,
         AUTH_INVALID_CREDENTIALS, AUTH_TOKEN_EXPIRED,
         AUTH_TOKEN_REVOKED, AUTH_REFRESH_REPLAY, AUTH_DEVICE_NOT_TRUSTED, AUTH_MFA_REQUIRED,
         AUTH_MFA_INVALID, ACCOUNT_DISABLED, ACCOUNT_NOT_ACTIVE, ACCESS_DENIED, TENANT_MISMATCH,
@@ -4715,6 +4716,8 @@ x-error-catalog:
   - { code: CLIENT_UPGRADE_REQUIRED, number: 10006, httpStatus: 426, retryable: false, message: 客户端版本过低，请升级后重试 }
   - { code: WRITE_FROZEN, number: 10007, httpStatus: 503, retryable: true, message: 系统冻结写入中，请稍后重试 }
   - { code: CAPABILITY_NOT_CONFIGURED, number: 10008, httpStatus: 503, retryable: false, message: 该能力未在当前环境配置，请联系管理员 }
+  - { code: METHOD_NOT_ALLOWED, number: 10009, httpStatus: 405, retryable: false, message: HTTP 方法不被允许 }
+  - { code: UNSUPPORTED_MEDIA_TYPE, number: 10010, httpStatus: 415, retryable: false, message: 不支持的请求媒体类型 }
   - { code: AUTH_INVALID_CREDENTIALS, number: 20001, httpStatus: 401, retryable: false, message: 账号或密码错误 }
   - { code: AUTH_TOKEN_EXPIRED, number: 20002, httpStatus: 401, retryable: true, message: 登录状态已过期 }
   - { code: AUTH_TOKEN_REVOKED, number: 20003, httpStatus: 401, retryable: false, message: 登录状态已失效，请重新登录 }

@@ -1,19 +1,29 @@
 package com.feige.v2.bootstrap.config;
 
 import java.time.Duration;
+import java.util.Base64;
+import java.util.Locale;
+import java.util.function.UnaryOperator;
 
 import com.feige.v2.identity.port.HmacIndexer;
 import com.feige.v2.identity.port.PasswordHasher;
 import com.feige.v2.identity.port.PasswordVerifier;
 import com.feige.v2.identity.port.TokenIssuer;
 import com.feige.v2.identity.port.TokenVerifier;
+import com.feige.v2.infrastructure.channel.WechatPayV3CallbackVerifier;
 import com.feige.v2.infrastructure.db.JooqAuditTrail;
+import com.feige.v2.infrastructure.db.JooqDeadLetterRepository;
 import com.feige.v2.infrastructure.db.JooqIdempotentRequestLog;
 import com.feige.v2.infrastructure.db.JooqMfaTicketStore;
+import com.feige.v2.infrastructure.db.JooqRateLimitStore;
 import com.feige.v2.infrastructure.db.JooqTokenRevocationStore;
+import com.feige.v2.infrastructure.db.JooqUnitOfWork;
 import com.feige.v2.infrastructure.db.OutboxRepositoryJooq;
+import com.feige.v2.infrastructure.event.InMemoryEventTransport;
 import com.feige.v2.infrastructure.event.JacksonEventCodec;
 import com.feige.v2.infrastructure.event.OutboxAppenders;
+import com.feige.v2.infrastructure.rabbit.RabbitEventPublisher;
+import com.feige.v2.infrastructure.ratelimit.HmacPrincipalHasher;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.infrastructure.security.BcryptPasswordAdapter;
 import com.feige.v2.infrastructure.security.JwtTokenAdapter;
@@ -24,10 +34,19 @@ import com.feige.v2.infrastructure.security.TotpOtpAdapter;
 import com.feige.v2.identity.port.AuditTrailPort;
 import com.feige.v2.identity.port.IdempotentRequestLog;
 import com.feige.v2.identity.port.OtpPort;
+import com.feige.v2.identity.port.UnitOfWork;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.money.port.CallbackSignatureVerifier;
+import com.feige.v2.platform.port.DeadLetterRepository;
+import com.feige.v2.platform.port.EventTransport;
 import com.feige.v2.platform.port.OutboxRepository;
+import com.feige.v2.platform.port.RateLimitStore;
 import org.jooq.DSLContext;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -79,13 +98,18 @@ public class V2InfrastructureConfiguration {
         return new BcryptPasswordAdapter(passwordCost);
     }
 
+    /**
+     * 端口别名 Bean 的参数必须按 Bean 名（{@code @Qualifier}）钉住具体适配器：
+     * 别名 Bean 本体的实例也是该具体类，按类型解析会同时命中"本体 + 其它别名"而歧义，
+     * 上下文起不来（NoUniqueBeanDefinitionException）。
+     */
     @Bean
-    PasswordHasher passwordHasher(BcryptPasswordAdapter adapter) {
+    PasswordHasher passwordHasher(@Qualifier("passwordAdapter") BcryptPasswordAdapter adapter) {
         return adapter;
     }
 
     @Bean
-    PasswordVerifier passwordVerifier(BcryptPasswordAdapter adapter) {
+    PasswordVerifier passwordVerifier(@Qualifier("passwordAdapter") BcryptPasswordAdapter adapter) {
         return adapter;
     }
 
@@ -113,12 +137,12 @@ public class V2InfrastructureConfiguration {
     }
 
     @Bean
-    TokenIssuer tokenIssuer(JwtTokenAdapter adapter) {
+    TokenIssuer tokenIssuer(@Qualifier("jwtTokenAdapter") JwtTokenAdapter adapter) {
         return adapter;
     }
 
     @Bean
-    TokenVerifier tokenVerifier(JwtTokenAdapter adapter) {
+    TokenVerifier tokenVerifier(@Qualifier("jwtTokenAdapter") JwtTokenAdapter adapter) {
         return adapter;
     }
 
@@ -179,5 +203,85 @@ public class V2InfrastructureConfiguration {
     IdempotentRequestLog idempotentRequestLog(DSLContext dsl, AesGcmCipher cipher,
                                               @Value("${feige.v2.idempotency.retention:7d}") Duration retention) {
         return new JooqIdempotentRequestLog(dsl, cipher, retention);
+    }
+
+    /**
+     * 应用层显式事务边界：register 的三步写（account → credential → membership）经它同事务提交，
+     * 中间崩溃不再留下被 identifierTaken 永久占住登录名的死号（HANDOFF §2.2）。
+     * 与各仓储共享同一 {@link DSLContext}，jOOQ 事务提供者把同线程语句绑进同一事务。
+     */
+    @Bean
+    UnitOfWork unitOfWork(DSLContext dsl) {
+        return new JooqUnitOfWork(dsl);
+    }
+
+    // ---------------------------------------------------------------- 限流兜底（rate_limit_bucket 表）
+
+    @Bean
+    RateLimitStore rateLimitStore(DSLContext dsl) {
+        return new JooqRateLimitStore(dsl);
+    }
+
+    /**
+     * 桶 key 的主体摘要算子：web 过滤器只认 {@code UnaryOperator<String>}（web 不依赖本模块），
+     * 这里把 HMAC 适配器接进去。与手机号索引共用 {@code PHONE_HMAC_SECRET}，
+     * 消息侧已做域分隔（见 {@code HmacPrincipalHasher}）。
+     */
+    @Bean
+    UnaryOperator<String> rateLimitPrincipalHasher(V2Secrets secrets) {
+        return new HmacPrincipalHasher(secrets.phoneHmacKey());
+    }
+
+    // ---------------------------------------------------------------- 事件传输与死信
+
+    @Bean
+    DeadLetterRepository deadLetterRepository(DSLContext dsl) {
+        return new JooqDeadLetterRepository(dsl);
+    }
+
+    /**
+     * 事件传输：{@code feige.v2.events.transport} 二选一。
+     * {@code memory} 仅供本地/单机（投递即视为成功，重启即丢，见 {@link InMemoryEventTransport}）；
+     * {@code rabbit} 走持久化 + mandatory 的 {@link RabbitEventPublisher}，多副本/生产必选。
+     * 未知取值直接让上下文刷新失败——静默落到 memory 会把生产事件悄悄吞掉。
+     */
+    @Bean
+    EventTransport eventTransport(@Value("${feige.v2.events.transport:memory}") String transport,
+                                  ObjectProvider<RabbitTemplate> rabbitTemplate,
+                                  JacksonEventCodec codec) {
+        String mode = transport == null ? "" : transport.trim().toLowerCase(Locale.ROOT);
+        return switch (mode) {
+            case "memory" -> new InMemoryEventTransport();
+            case "rabbit" -> new RabbitEventPublisher(rabbitTemplate.getObject(), codec);
+            default -> throw new IllegalArgumentException(
+                    "feige.v2.events.transport 只支持 memory|rabbit，实际: " + transport);
+        };
+    }
+
+    // ---------------------------------------------------------------- 支付回调验签（Task 5 剩余）
+
+    /**
+     * 微信支付回调的验签与报文翻译（契约 {@code POST /api/v2/callbacks/wechat/pay}）。
+     *
+     * <p>默认关闭：未配置微信支付的环境照常启动。打开
+     * {@code feige.v2.payment.wechat.enabled=true} 时五个参数全部必填、且没有默认值——
+     * 回调验签密钥绝不允许"缺了就跳过验签"的兜底，缺参让上下文刷新失败，把故障压回发布窗口。
+     *
+     * <p>{@code PaymentCallbackApplicationService} 与回调 Controller 依赖的
+     * {@code PaymentApplicationService} 尚无 jOOQ 仓储适配器（money 仓储 2/13），
+     * 待适配器落地后由下一轮把这两个 Bean 一并装配（见 HANDOFF §1 建议步长 7）。
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "feige.v2.payment.wechat", name = "enabled", havingValue = "true")
+    CallbackSignatureVerifier wechatCallbackSignatureVerifier(
+            @Value("${feige.v2.payment.wechat.platform-certificate}") String platformCertificatePem,
+            @Value("${feige.v2.payment.wechat.merchant-private-key}") String merchantPrivateKeyPem,
+            @Value("${feige.v2.payment.wechat.api-v3-key}") String apiV3KeyBase64,
+            @Value("${feige.v2.payment.wechat.merchant-id}") String merchantId,
+            @Value("${feige.v2.payment.wechat.certificate-serial}") String certificateSerial,
+            TimeProvider time) {
+        return WechatPayV3CallbackVerifier.fromPem(platformCertificatePem, merchantPrivateKeyPem,
+                Base64.getDecoder().decode(apiV3KeyBase64.trim()), merchantId.trim(),
+                certificateSerial.trim(), time);
     }
 }
