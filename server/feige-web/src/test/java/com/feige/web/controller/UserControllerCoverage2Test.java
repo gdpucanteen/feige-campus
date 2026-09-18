@@ -48,6 +48,7 @@ class UserControllerCoverage2Test {
     @Mock private MinorProtectionService minorProtectionService;
     @Mock private StringRedisTemplate redisTemplate;
     @Mock private CheckInService checkInService;
+    @Mock private org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
     @Mock private HttpServletRequest request;
 
     private UserController controller;
@@ -57,7 +58,8 @@ class UserControllerCoverage2Test {
     void setUp() {
         MockitoAnnotations.openMocks(this);
         controller = new UserController(userService, focusService, userSchoolService, vipService,
-                loginRecordService, bbsConfigService, contentService, minorProtectionService, redisTemplate, checkInService);
+                loginRecordService, bbsConfigService, contentService, minorProtectionService,
+                redisTemplate, passwordEncoder, checkInService);
         when(request.getAttribute("userId")).thenReturn("u1");
         when(request.getAttribute("schoolId")).thenReturn(1L);
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
