@@ -65,13 +65,13 @@
               class="captcha-row__img"
               :title="t('admin.login.clickRefresh')"
               alt="captcha"
-              @click="refreshCaptcha"
+              @click="refreshCaptcha(true)"
             >
             <div
               v-else
               class="captcha-row__img captcha-row__img--loading"
               :title="t('admin.login.clickRefresh')"
-              @click="refreshCaptcha"
+              @click="refreshCaptcha(true)"
             >
               <el-icon><Refresh /></el-icon>
             </div>
@@ -114,7 +114,6 @@
         class="forgot-steps"
       >
         <el-step :title="t('admin.login.stepAccount')" />
-        <el-step :title="t('admin.login.stepVerify')" />
         <el-step :title="t('admin.login.stepReset')" />
       </el-steps>
 
@@ -122,7 +121,7 @@
       <el-form
         v-if="forgotStep === 0"
         label-position="top"
-        @keyup.enter="handleSendCode"
+        @keyup.enter="handleVerifyIdentity"
       >
         <el-form-item :label="t('admin.login.account')">
           <el-input
@@ -161,37 +160,26 @@
         </el-form-item>
       </el-form>
 
-      <!-- 步骤2: 短信验证码 -->
-      <el-form
-        v-else-if="forgotStep === 1"
-        label-position="top"
-        @keyup.enter="handleVerifyCode"
-      >
-        <p class="forgot-hint">{{ t('admin.login.smsSent') }}</p>
-        <el-form-item :label="t('admin.login.smsCode')">
-          <div class="sms-row">
-            <el-input
-              v-model="forgotForm.smsCode"
-              :placeholder="t('admin.login.smsPlaceholder')"
-              maxlength="6"
-              autocomplete="one-time-code"
-            />
-            <el-button
-              :disabled="resendCountdown > 0"
-              @click="handleSendCode"
-            >
-              {{ resendCountdown > 0 ? t('admin.login.resendIn', { s: resendCountdown }) : t('admin.login.resend') }}
-            </el-button>
-          </div>
-        </el-form-item>
-      </el-form>
-
-      <!-- 步骤3: 新密码 -->
+      <!-- 步骤2: 密保答案 + 新密码 -->
       <el-form
         v-else
         label-position="top"
         @keyup.enter="handleResetPassword"
       >
+        <el-form-item :label="forgotQuestions.question1 || t('密保问题1')">
+          <el-input
+            v-model="forgotForm.answer1"
+            :placeholder="t('请输入密保答案')"
+            autocomplete="off"
+          />
+        </el-form-item>
+        <el-form-item :label="forgotQuestions.question2 || t('密保问题2')">
+          <el-input
+            v-model="forgotForm.answer2"
+            :placeholder="t('请输入密保答案')"
+            autocomplete="off"
+          />
+        </el-form-item>
         <el-form-item :label="t('admin.login.newPassword')">
           <el-input
             v-model="forgotForm.newPassword"
@@ -218,13 +206,7 @@
           v-if="forgotStep === 0"
           type="primary"
           :loading="forgotLoading"
-          @click="handleSendCode"
-        >{{ t('admin.login.next') }}</el-button>
-        <el-button
-          v-else-if="forgotStep === 1"
-          type="primary"
-          :loading="forgotLoading"
-          @click="handleVerifyCode"
+          @click="handleVerifyIdentity"
         >{{ t('admin.login.next') }}</el-button>
         <el-button
           v-else
@@ -270,24 +252,39 @@ const rules: FormRules = {
 const captchaImage = ref('')
 let captchaKey = ''
 
-const refreshCaptcha = async () => {
+// 竞态守卫: 只应用最新一次请求的响应，防止快速刷新时图与 key 错位
+let captchaSeq = 0
+const refreshCaptcha = async (clearInput = true) => {
+  const seq = ++captchaSeq
   try {
     const res = await authApi.getAdminCaptcha()
+    if (seq !== captchaSeq) return
     captchaKey = res.captchaKey
     captchaImage.value = res.image
-    form.captchaCode = ''
+    if (clearInput) form.captchaCode = ''
   } catch (e) {
+    ;(window as unknown as { __capErr?: string }).__capErr = String((e as Error)?.stack || e)
     console.error('获取图形验证码失败:', e)
   }
 }
 
 let captchaTimer: ReturnType<typeof setInterval> | null = null
+// bfcache 恢复（浏览器前进/后退）时旧验证码可能已被消费/过期，重新拉取
+const onPageShow = (e: PageTransitionEvent) => {
+  if (e.persisted) void refreshCaptcha()
+}
+
 onMounted(() => {
   void refreshCaptcha()
-  // 2分钟定时轮换（后端TTL 3分钟），避免用户停留后过期才报错
-  captchaTimer = setInterval(() => { void refreshCaptcha() }, 120_000)
+  window.addEventListener('pageshow', onPageShow)
+  // 2分钟定时轮换（后端TTL 3分钟）。用户已输入时不轮换 — 不抢输入；
+  // 停留超时后提交失败会走失败分支自动换新码
+  captchaTimer = setInterval(() => {
+    if (!form.captchaCode.trim()) void refreshCaptcha(false)
+  }, 120_000)
 })
 onUnmounted(() => {
+  window.removeEventListener('pageshow', onPageShow)
   if (captchaTimer) { clearInterval(captchaTimer); captchaTimer = null }
 })
 
@@ -330,22 +327,22 @@ const handleLogin = async () => {
   }
 }
 
-// ─── V58: 忘记密码（三步） ─────────────────────────────────
+// ─── V61: 忘记密码（两步: 账号+图形验证码 → 密保答案+新密码，免短信） ──
 const forgotVisible = ref(false)
 const forgotStep = ref(0)
 const forgotLoading = ref(false)
-const resendCountdown = ref(0)
-let resendTimer: ReturnType<typeof setInterval> | null = null
 
 const forgotForm = reactive({
   username: '',
   captchaCode: '',
-  smsCode: '',
+  answer1: '',
+  answer2: '',
   newPassword: '',
   confirmPassword: '',
 })
 let forgotCaptchaKey = ''
 const forgotCaptchaImage = ref('')
+const forgotQuestions = ref({ question1: '', question2: '' })
 
 const refreshForgotCaptcha = async () => {
   try {
@@ -367,36 +364,29 @@ const openForgot = () => {
 const resetForgot = () => {
   forgotStep.value = 0
   forgotLoading.value = false
-  resendCountdown.value = 0
-  if (resendTimer) { clearInterval(resendTimer); resendTimer = null }
   forgotForm.captchaCode = ''
-  forgotForm.smsCode = ''
+  forgotForm.answer1 = ''
+  forgotForm.answer2 = ''
   forgotForm.newPassword = ''
   forgotForm.confirmPassword = ''
+  forgotQuestions.value = { question1: '', question2: '' }
   forgotCaptchaImage.value = ''
 }
 
-const startResendCountdown = () => {
-  resendCountdown.value = 60
-  if (resendTimer) clearInterval(resendTimer)
-  resendTimer = setInterval(() => {
-    resendCountdown.value--
-    if (resendCountdown.value <= 0) {
-      if (resendTimer) { clearInterval(resendTimer); resendTimer = null }
-    }
-  }, 1000)
-}
-
-// 步骤1 → 2: 图形验证码 + 账号校验，发送短信重置码（后端防枚举：不存在也返回成功）
-const handleSendCode = async () => {
+// 步骤1 → 2: 图形验证码 + 账号校验 → 返回密保问题
+const handleVerifyIdentity = async () => {
   if (!forgotForm.username.trim()) { ElMessage.warning(t('admin.login.usernamePlaceholder')); return }
   if (!forgotForm.captchaCode.trim()) { ElMessage.warning(t('admin.login.enterCaptcha')); return }
   forgotLoading.value = true
   try {
-    await authApi.sendForgotPasswordCode(forgotForm.username, forgotCaptchaKey, forgotForm.captchaCode)
+    const res = await authApi.verifyForgotPassword(forgotForm.username, forgotCaptchaKey, forgotForm.captchaCode)
+    if (!res.question1 || !res.question2) {
+      ElMessage.warning(t('admin.login.noSecurityQuestions'))
+      void refreshForgotCaptcha()
+      return
+    }
+    forgotQuestions.value = { question1: res.question1, question2: res.question2 }
     forgotStep.value = 1
-    startResendCountdown()
-    ElMessage.success(t('admin.login.smsSent'))
   } catch (e) {
     ElMessage.error((e as Error).message || t('common.operationFailed'))
     void refreshForgotCaptcha()
@@ -405,14 +395,12 @@ const handleSendCode = async () => {
   }
 }
 
-// 步骤2 → 3: 短信验证码预校验（6位数字即放行，真实校验在重置接口）
-const handleVerifyCode = async () => {
-  if (!/^\d{6}$/.test(forgotForm.smsCode)) { ElMessage.warning(t('请输入6位数字验证码')); return }
-  forgotStep.value = 2
-}
-
-// 步骤3: 重置密码
+// 步骤2: 密保答案 + 新密码重置
 const handleResetPassword = async () => {
+  if (!forgotForm.answer1.trim() || !forgotForm.answer2.trim()) {
+    ElMessage.warning(t('请输入密保答案'))
+    return
+  }
   if (!forgotForm.newPassword || forgotForm.newPassword.length < 8 || forgotForm.newPassword.length > 64) {
     ElMessage.warning(t('admin.login.passwordLength'))
     return
@@ -428,7 +416,7 @@ const handleResetPassword = async () => {
     encrypt.setPublicKey(authStore.publicKey)
     const encryptedNewPassword = encrypt.encrypt(forgotForm.newPassword)
     if (!encryptedNewPassword) throw new Error('密码加密失败')
-    await authApi.resetForgotPassword(forgotForm.username, forgotForm.smsCode, encryptedNewPassword)
+    await authApi.resetForgotPassword(forgotForm.username, forgotForm.answer1, forgotForm.answer2, encryptedNewPassword)
     ElMessage.success(t('admin.login.resetSuccess'))
     form.username = forgotForm.username
     form.password = ''

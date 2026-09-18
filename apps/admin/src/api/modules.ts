@@ -19,15 +19,24 @@ export const authApi = {
     request<{ accessToken: string; refreshToken: string; userId: string; nickname: string; avatarUrl: string; schoolId: number }>({
       url: '/v1/auth/admin/login', method: 'POST', data: { username, encryptedPassword, captchaKey, captchaCode },
     }),
-  /** V58: 获取登录图形验证码（SVG data URI，3分钟有效，一次性消费） */
+  /** V58: 获取登录图形验证码（SVG data URI，3分钟有效，一次性消费）。
+   *  MUST skipCache: 验证码一次性消费，命中 GET 缓存会返回已消费的旧 key → 永远校验失败 */
   getAdminCaptcha: () =>
-    request<{ captchaKey: string; image: string }>({ url: '/v1/auth/admin/captcha' }),
-  /** V58: 忘记密码 — 发送重置验证码到绑定手机号（防枚举，恒返回成功） */
-  sendForgotPasswordCode: (username: string, captchaKey: string, captchaCode: string) =>
-    request<void>({ url: '/v1/auth/admin/forgot-password/send-code', method: 'POST', data: { username, captchaKey, captchaCode } }),
-  /** V58: 忘记密码 — 短信验证码校验 + RSA 加密的新密码重置 */
-  resetForgotPassword: (username: string, smsCode: string, encryptedNewPassword: string) =>
-    request<void>({ url: '/v1/auth/admin/forgot-password/reset', method: 'POST', data: { username, smsCode, encryptedNewPassword } }),
+    request<{ captchaKey: string; image: string }>({ url: '/v1/auth/admin/captcha', skipCache: true }),
+  /** V61: 忘记密码 — 图形验证码校验通过后返回密保问题（未设置密保时为空串，防枚举） */
+  verifyForgotPassword: (username: string, captchaKey: string, captchaCode: string) =>
+    request<{ question1: string; question2: string }>({
+      url: '/v1/auth/admin/forgot-password/verify', method: 'POST', data: { username, captchaKey, captchaCode },
+    }),
+  /** V61: 忘记密码 — 密保答案 + RSA 加密的新密码重置（答案错误 5 次锁定 30 分钟） */
+  resetForgotPassword: (username: string, answer1: string, answer2: string, encryptedNewPassword: string) =>
+    request<void>({ url: '/v1/auth/admin/forgot-password/reset', method: 'POST', data: { username, answer1, answer2, encryptedNewPassword } }),
+  /** V61: 获取我的密保问题（仅问题明文回显，答案哈希永不回传） */
+  getSecurityQuestions: () =>
+    request<{ question1: string; question2: string }>({ url: '/v1/user/security-questions' }),
+  /** V61: 设置我的密保问题（答案服务端 BCrypt 哈希存储） */
+  updateSecurityQuestions: (data: { question1: string; answer1: string; question2: string; answer2: string }) =>
+    request<void>({ url: '/v1/user/security-questions', method: 'PUT', data }),
   // E1修复: 登出 — 服务端吊销当前 access token + 删除 refresh token（需携带有效 Bearer Token）
   logout: () => request<void>({ url: '/v1/auth/logout', method: 'POST' }),
 }

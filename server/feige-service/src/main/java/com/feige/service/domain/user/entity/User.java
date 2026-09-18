@@ -132,6 +132,22 @@ public class User implements Serializable {
     @TableField("banFollow")
     private Integer banFollow;
 
+    /** 密保问题1（V61，忘记密码免短信校验用；问题明文可回显） */
+    @TableField("secQuestion1")
+    private String secQuestion1;
+
+    /** 密保答案1（V61，BCrypt 哈希存储，永不回传前端） */
+    @TableField("secAnswer1")
+    private String secAnswer1;
+
+    /** 密保问题2（V61） */
+    @TableField("secQuestion2")
+    private String secQuestion2;
+
+    /** 密保答案2（V61，BCrypt 哈希存储，永不回传前端） */
+    @TableField("secAnswer2")
+    private String secAnswer2;
+
     /** 用户界面语言偏好，允许值由用户控制器白名单校验。 */
     @TableField("locale")
     private String locale;

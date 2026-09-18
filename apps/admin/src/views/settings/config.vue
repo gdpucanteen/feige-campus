@@ -77,6 +77,49 @@
               :placeholder="t('每行一个IP')"
             />
           </el-form-item>
+          <!-- V61: 密保问题自助设置 — 忘记密码免短信校验凭据 -->
+          <el-divider content-position="left">{{ t('密保问题（用于忘记密码找回）') }}</el-divider>
+          <el-form-item :label="t('密保问题1')">
+            <el-input
+              v-model="secForm.question1"
+              :placeholder="t('例如：我的小学在哪里')"
+              maxlength="100"
+              show-word-limit
+            />
+          </el-form-item>
+          <el-form-item :label="t('密保答案1')">
+            <el-input
+              v-model="secForm.answer1"
+              type="password"
+              :placeholder="secForm.question1 ? t('输入新答案') : t('尚未设置，输入即生效')"
+              show-password
+              autocomplete="off"
+            />
+          </el-form-item>
+          <el-form-item :label="t('密保问题2')">
+            <el-input
+              v-model="secForm.question2"
+              :placeholder="t('例如：我最好的朋友叫什么')"
+              maxlength="100"
+              show-word-limit
+            />
+          </el-form-item>
+          <el-form-item :label="t('密保答案2')">
+            <el-input
+              v-model="secForm.answer2"
+              type="password"
+              :placeholder="secForm.question2 ? t('输入新答案') : t('尚未设置，输入即生效')"
+              show-password
+              autocomplete="off"
+            />
+          </el-form-item>
+          <el-form-item>
+            <el-button
+              type="primary"
+              :loading="secSaving"
+              @click="handleSaveSecurityQuestions"
+            >{{ t('保存密保问题') }}</el-button>
+          </el-form-item>
           <el-form-item>
             <el-button
               type="primary"
@@ -309,7 +352,7 @@
 import { ref, reactive, onMounted } from 'vue'
 import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { adminApi, configApi, bbsConfigApi } from '@/api'
+import { adminApi, authApi, configApi, bbsConfigApi } from '@/api'
 import type { TableRecord } from '@/api'
 import ImageUpload from '@/components/ImageUpload.vue'
 import { useI18n } from 'vue-i18n'
@@ -411,7 +454,49 @@ const handleSave = async () => {
   } catch { ElMessage.error(t('保存失败')) } finally { saving.value = false }
 }
 
-onMounted(() => { loadConfig(); loadMonitor() })
+onMounted(() => { loadConfig(); loadMonitor(); loadSecurityQuestions() })
+
+// ─── V61: 密保问题自助设置（忘记密码免短信校验凭据） ───
+const secSaving = ref(false)
+const secForm = reactive({ question1: '', answer1: '', question2: '', answer2: '' })
+
+const loadSecurityQuestions = async () => {
+  try {
+    const res = await authApi.getSecurityQuestions()
+    secForm.question1 = res.question1 || ''
+    secForm.question2 = res.question2 || ''
+    // 答案哈希不回填 — 输入新值即覆盖
+  } catch (e) {
+    console.error('加载密保问题失败:', e)
+  }
+}
+
+const handleSaveSecurityQuestions = async () => {
+  if (!secForm.question1.trim() || !secForm.question2.trim()) {
+    ElMessage.warning(t('两个密保问题都要填写'))
+    return
+  }
+  if (!secForm.answer1.trim() || !secForm.answer2.trim()) {
+    ElMessage.warning(t('两个密保答案都要填写'))
+    return
+  }
+  secSaving.value = true
+  try {
+    await authApi.updateSecurityQuestions({
+      question1: secForm.question1.trim(),
+      answer1: secForm.answer1.trim(),
+      question2: secForm.question2.trim(),
+      answer2: secForm.answer2.trim(),
+    })
+    ElMessage.success(t('密保问题已保存，忘记密码时可凭答案找回'))
+    secForm.answer1 = ''
+    secForm.answer2 = ''
+  } catch (e) {
+    ElMessage.error((e as Error).message || t('保存失败'))
+  } finally {
+    secSaving.value = false
+  }
+}
 
 // ============ 修复V5: BbsConfig 管理 ============
 const bbsConfigList = ref<TableRecord[]>([])

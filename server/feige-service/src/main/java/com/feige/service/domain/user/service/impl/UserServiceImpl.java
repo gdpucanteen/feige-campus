@@ -211,62 +211,6 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
         issueAndSendSmsCode(phone, clientIp);
     }
 
-    /**
-     * V58: 管理员忘记密码 — 发送密码重置验证码（手机号为调用方解密后的明文）
-     * 与登录 OTP 同一 Redis 键空间（VERIFY_CODE_KEY + phoneHash），
-     * 复用同一套限频（IP 10次/小时 + 手机号 60s 一次）与阿里云短信发送链路。
-     */
-    @Override
-    public void sendAdminPasswordResetCode(String phone) {
-        issueAndSendSmsCode(phone, "admin-forgot");
-    }
-
-    /**
-     * V58: 管理员忘记密码 — 校验短信验证码并写入新的 BCrypt 密码哈希
-     * 防爆破（5次上限）+ 常量时间比较 + 验证码一次性消费，模式与 loginByPhone 一致。
-     */
-    @Override
-    public void verifySmsCodeAndUpdatePassword(User user, String smsCode, String encodedNewPassword) {
-        String phoneHash = RsaUtils.hmacSha256(user.getPhone(), phoneHmacSecret);
-        String codeKey = CommonConstants.VERIFY_CODE_KEY + phoneHash;
-        String storedCode = redisTemplate.opsForValue().get(codeKey);
-
-        if (storedCode == null) {
-            throw new BusinessException(ErrorCode.CODE_INVALID, "验证码已过期，请重新获取");
-        }
-
-        // 防爆破: 错误次数上限 5 次
-        String attemptKey = CommonConstants.VERIFY_CODE_KEY + "attempt:" + phoneHash;
-        String attemptStr = redisTemplate.opsForValue().get(attemptKey);
-        int attempts = 0;
-        try { attempts = attemptStr == null ? 0 : Integer.parseInt(attemptStr); } catch (NumberFormatException ignored) { }
-        if (attempts >= 5) {
-            redisTemplate.delete(codeKey);
-            redisTemplate.delete(attemptKey);
-            throw new BusinessException(ErrorCode.CODE_INVALID, "验证码错误次数过多，请重新获取");
-        }
-
-        // SVC-036: 常量时间比较，防时序攻击
-        if (!MessageDigest.isEqual(
-                storedCode.getBytes(StandardCharsets.UTF_8),
-                smsCode == null ? new byte[0] : smsCode.trim().getBytes(StandardCharsets.UTF_8))) {
-            redisTemplate.opsForValue().increment(attemptKey);
-            redisTemplate.expire(attemptKey, Duration.ofMinutes(5));
-            throw new BusinessException(ErrorCode.CODE_INVALID, "验证码错误");
-        }
-
-        // 验证码正确: 一次性消费
-        redisTemplate.delete(codeKey);
-        redisTemplate.delete(attemptKey);
-
-        // 写入新密码哈希（BCrypt 哈希由调用方完成 — PasswordEncoder 为 Web 层 Bean）
-        update(new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<User>()
-                .eq(User::getUserId, user.getUserId())
-                .set(User::getPassword, encodedNewPassword)
-                .set(User::getUpdateTime, LocalDateTime.now()));
-        log.info("密码重置完成: userId={}", user.getUserId());
-    }
-
     /** 限频 → 生成6位码 → Redis(5min) → 阿里云短信发送（sendSmsCode/忘记密码共用） */
     private void issueAndSendSmsCode(String phone, String clientIp) {
         // 限频：同一手机号60秒内只能发一次，同一IP每小时最多10次

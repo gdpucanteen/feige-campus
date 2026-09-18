@@ -59,6 +59,8 @@ public class UserController {
     private final ContentService contentService;
     private final com.feige.service.domain.user.service.MinorProtectionService minorProtectionService;
     private final StringRedisTemplate redisTemplate;
+    // V61: 密保答案 BCrypt 哈希
+    private final org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
 
     // ==================== 用户资料 ====================
 
@@ -240,6 +242,48 @@ public class UserController {
         } catch (Exception e) {
             log.warn("清除用户缓存失败: userId={}, err={}", userId, e.getMessage());
         }
+    }
+
+    // ==================== 密保问题（V61: 忘记密码免短信校验） ====================
+
+    @Operation(summary = "获取我的密保问题")
+    @GetMapping("/security-questions")
+    public CommonResult<SecurityQuestionsResponse> getMySecurityQuestions() {
+        String userId = SecurityUtils.getCurrentUserId();
+        User user = userService.getById(userId);
+        if (user == null) {
+            return CommonResult.fail(ErrorCode.USER_NOT_FOUND, "用户不存在");
+        }
+        // 只回显问题明文，答案哈希永不回传
+        return CommonResult.ok(new SecurityQuestionsResponse(
+                StringUtils.hasText(user.getSecQuestion1()) ? user.getSecQuestion1() : "",
+                StringUtils.hasText(user.getSecQuestion2()) ? user.getSecQuestion2() : ""));
+    }
+
+    @Operation(summary = "设置我的密保问题", description = "两道问题与答案均必填；答案 BCrypt 哈希存储，用于忘记密码免短信校验")
+    @PutMapping("/security-questions")
+    @RateLimit(key = "user", limit = 10, window = 60, name = "user-sec-questions")
+    public CommonResult<Void> updateMySecurityQuestions(@Valid @RequestBody SecurityQuestionsRequest req) {
+        String userId = SecurityUtils.getCurrentUserId();
+        if (userId == null || userId.isBlank()) {
+            return CommonResult.fail(ErrorCode.UNAUTHORIZED, "请先登录");
+        }
+        if (req == null
+                || !StringUtils.hasText(req.getQuestion1()) || !StringUtils.hasText(req.getAnswer1())
+                || !StringUtils.hasText(req.getQuestion2()) || !StringUtils.hasText(req.getAnswer2())) {
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "问题与答案均不能为空");
+        }
+        User update = new User().setUserId(userId)
+                .setSecQuestion1(req.getQuestion1().trim())
+                .setSecAnswer1(passwordEncoder.encode(req.getAnswer1().trim()))
+                .setSecQuestion2(req.getQuestion2().trim())
+                .setSecAnswer2(passwordEncoder.encode(req.getAnswer2().trim()))
+                .setUpdateTime(LocalDateTime.now());
+        if (!userService.updateById(update)) {
+            return CommonResult.fail(ErrorCode.USER_NOT_FOUND, "用户不存在");
+        }
+        clearPublicUserCache(userId);
+        return CommonResult.ok();
     }
 
     // ==================== 关注/粉丝 ====================
@@ -683,6 +727,20 @@ public class UserController {
         /** 1=主页公开, 0=主页隐藏 */
         private Integer visible;
     }
+
+    @Data
+    public static class SecurityQuestionsRequest {
+        /** 密保问题1（明文，用于忘记密码时展示） */
+        private String question1;
+        /** 密保答案1（明文提交，服务端 BCrypt 哈希存储） */
+        private String answer1;
+        /** 密保问题2 */
+        private String question2;
+        /** 密保答案2 */
+        private String answer2;
+    }
+
+    public record SecurityQuestionsResponse(String question1, String question2) {}
 
     @Data
     public static class BanFollowRequest {

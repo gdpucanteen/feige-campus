@@ -29,6 +29,7 @@ import org.springframework.web.bind.annotation.*;
 import jakarta.servlet.http.HttpServletRequest;
 
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -211,36 +212,30 @@ public CommonResult<CaptchaService.CaptchaIssue> getAdminCaptcha() {
 }
 
     @PublicApi
-    @PostMapping("/admin/forgot-password/send-code")
-    @RateLimit(key = "ip", limit = 3, window = 300, name = "admin-forgot-send")
-    @Operation(summary = "忘记密码-发送重置验证码", description = "向账号绑定手机号发送重置验证码；无论账号是否存在均返回成功（防枚举）")
-    public CommonResult<Void> sendForgotPasswordCode(@Valid @RequestBody ForgotPasswordSendRequest req) {
+    @PostMapping("/admin/forgot-password/verify")
+    @RateLimit(key = "ip", limit = 5, window = 300, name = "admin-forgot-verify")
+    @Operation(summary = "忘记密码-校验账号并返回密保问题", description = "图形验证码校验通过后返回该账号的密保问题；未设置密保时返回空数组（前端引导联系管理员）")
+    public CommonResult<ForgotPasswordVerifyResponse> verifyForgotPassword(@Valid @RequestBody ForgotPasswordSendRequest req) {
         String maskedUsername = maskUsername(req.getUsername());
         // 1. 图形验证码一次性校验（错误不细分原因，防探测）
         if (!captchaService.verifyAndConsume(req.getCaptchaKey(), req.getCaptchaCode())) {
-            log.warn("忘记密码发码失败: 图形验证码错误 username={}", maskedUsername);
+            log.warn("忘记密码校验失败: 图形验证码错误 username={}", maskedUsername);
             return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "图形验证码错误或已过期，请刷新后重试");
         }
-        // 2. 定位账号 + 管理员资格校验（均不通过时静默返回成功，不泄露账号存在性）
+        // 2. 定位账号 + 管理员资格 + 密保已设置 三重校验；不满足时返回空问题列表（前端引导联系管理员）
         User user = findAdminLoginUser(req.getUsername());
-        if (user != null && isEligibleAdmin(user) && StringUtils.hasText(user.getPhone())) {
-            try {
-                userService.sendAdminPasswordResetCode(user.getPhone());
-                log.info("忘记密码重置验证码已发送: username={}", maskedUsername);
-            } catch (Exception e) {
-                // 发送失败不向前端泄露细节（静默降级，用户以是否收到短信为准）
-                log.warn("忘记密码发码异常: username={}, err={}", maskedUsername, e.getMessage());
-            }
-        } else {
-            log.warn("忘记密码发码: 账号不存在/非管理员/无绑定手机 username={}", maskedUsername);
+        if (user != null && isEligibleAdmin(user)
+                && StringUtils.hasText(user.getSecQuestion1()) && StringUtils.hasText(user.getSecQuestion2())) {
+            return CommonResult.ok(new ForgotPasswordVerifyResponse(user.getSecQuestion1(), user.getSecQuestion2()));
         }
-        return CommonResult.ok();
+        log.warn("忘记密码校验: 账号不存在/非管理员/未设置密保 username={}", maskedUsername);
+        return CommonResult.ok(new ForgotPasswordVerifyResponse("", ""));
     }
 
     @PublicApi
     @PostMapping("/admin/forgot-password/reset")
     @RateLimit(key = "ip", limit = 5, window = 300, name = "admin-forgot-reset")
-    @Operation(summary = "忘记密码-重置密码", description = "校验短信验证码后重置密码；新密码需 RSA 加密传输")
+    @Operation(summary = "忘记密码-重置密码", description = "密保答案校验通过后重置密码；新密码需 RSA 加密传输；答案错误累计 5 次锁定 30 分钟")
     public CommonResult<Void> resetForgotPassword(@Valid @RequestBody ForgotPasswordResetRequest req) {
         String maskedUsername = maskUsername(req.getUsername());
         // 1. 定位账号 + 管理员资格校验（重置步骤可给出明确失败原因，此时不存在枚举问题）
@@ -252,11 +247,29 @@ public CommonResult<CaptchaService.CaptchaIssue> getAdminCaptcha() {
             log.warn("忘记密码重置拒绝: 非管理员账号 username={}", maskedUsername);
             return CommonResult.fail(ErrorCode.FORBIDDEN, "该账号无管理员权限");
         }
-        if (!StringUtils.hasText(user.getPhone())) {
-            return CommonResult.fail(ErrorCode.FORBIDDEN, "该账号未绑定手机号，请联系超级管理员重置密码");
+        // 2. 密保答案防爆破: 按账号计数，30 分钟窗口内错 5 次即锁定
+        String attemptKey = "forgot-pwd:attempt:" + user.getUserId();
+        Long attempts = redisTemplate.opsForValue().increment(attemptKey);
+        if (attempts != null && attempts == 1) {
+            redisTemplate.expire(attemptKey, Duration.ofMinutes(30));
         }
-        // 2. 短信验证码校验（防爆破 + 常量时间比较 + 一次性消费，见服务端实现）
-        // 3. RSA解密新密码 + 强度校验（8~64位）+ BCrypt 编码落库
+        if (attempts != null && attempts > 5) {
+            log.warn("忘记密码重置拒绝: 答案错误次数过多 username={}", maskedUsername);
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "错误次数过多，请30分钟后重试");
+        }
+        // 3. 密保答案校验（BCrypt 常量时间比较；两题都必须正确）
+        String answer1 = req.getAnswer1() == null ? "" : req.getAnswer1().trim();
+        String answer2 = req.getAnswer2() == null ? "" : req.getAnswer2().trim();
+        boolean ok1 = StringUtils.hasText(user.getSecAnswer1())
+                && passwordEncoder.matches(answer1, user.getSecAnswer1());
+        boolean ok2 = StringUtils.hasText(user.getSecAnswer2())
+                && passwordEncoder.matches(answer2, user.getSecAnswer2());
+        if (!ok1 || !ok2) {
+            log.warn("忘记密码重置失败: 密保答案错误 username={}, attempts={}", maskedUsername, attempts);
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "密保答案不正确");
+        }
+        redisTemplate.delete(attemptKey);
+        // 4. RSA解密新密码 + 强度校验（8~64位）+ BCrypt 编码落库
         String newPassword;
         try {
             newPassword = rsaUtils.decrypt(req.getEncryptedNewPassword());
@@ -267,13 +280,13 @@ public CommonResult<CaptchaService.CaptchaIssue> getAdminCaptcha() {
         if (newPassword.length() < 8 || newPassword.length() > 64) {
             return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "新密码长度需在8~64位之间");
         }
-        String encoded = passwordEncoder.encode(newPassword);
-        try {
-            userService.verifySmsCodeAndUpdatePassword(user, req.getSmsCode(), encoded);
-        } catch (com.feige.common.exception.BusinessException e) {
-            return CommonResult.fail(e.getErrorCode(), e.getMessage());
+        User update = new User().setUserId(user.getUserId())
+                .setPassword(passwordEncoder.encode(newPassword))
+                .setUpdateTime(java.time.LocalDateTime.now());
+        if (!userService.updateById(update)) {
+            return CommonResult.fail(ErrorCode.SYSTEM_ERROR, "重置失败，请稍后重试");
         }
-        // 4. 清除该账号可能存在的登录中间态（TOTP 待验证）
+        // 5. 清除该账号可能存在的登录中间态（TOTP 待验证）
         redisTemplate.delete(ADMIN_LOGIN_PENDING_KEY + user.getUserId());
         log.info("忘记密码重置成功: username={}", maskedUsername);
         return CommonResult.ok();
@@ -681,11 +694,16 @@ public CommonResult<CaptchaService.CaptchaIssue> getAdminCaptcha() {
         private String captchaCode;
     }
 
+    /** V61: 忘记密码第一步响应 — 密保问题（未设置时为空串，前端引导联系管理员） */
+    public record ForgotPasswordVerifyResponse(String question1, String question2) {}
+
     @Data
     public static class ForgotPasswordResetRequest {
         @NotBlank private String username;
-        /** 短信重置验证码（6位） */
-        @NotBlank private String smsCode;
+        /** 密保答案1（明文传输前先由前端 trim；服务端 trim 后 BCrypt 比较） */
+        @NotBlank private String answer1;
+        /** 密保答案2 */
+        @NotBlank private String answer2;
         /** RSA 加密后的新密码 */
         @NotBlank private String encryptedNewPassword;
     }

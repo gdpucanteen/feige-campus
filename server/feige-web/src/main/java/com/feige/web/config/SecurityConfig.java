@@ -98,9 +98,9 @@ public class SecurityConfig {
                     "/v1/auth/phone-login",
                     "/v1/auth/refresh",
                     "/v1/auth/admin/2fa/verify",
-                    // V58: 管理员图形验证码 + 忘记密码（未登录可访问，@PublicApi + 独立限流兜底）
+                    // V58/V61: 管理员图形验证码 + 忘记密码密保流（未登录可访问，@PublicApi + 独立限流兜底）
                     "/v1/auth/admin/captcha",
-                    "/v1/auth/admin/forgot-password/send-code",
+                    "/v1/auth/admin/forgot-password/verify",
                     "/v1/auth/admin/forgot-password/reset"
                 ).permitAll()
                 .requestMatchers(HttpMethod.GET,
