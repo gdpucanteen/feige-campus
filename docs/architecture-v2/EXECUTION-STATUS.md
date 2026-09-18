@@ -119,3 +119,22 @@ $ node scripts/v2/check-schema-catalog.mjs
   前端 `apps/*/src/v2` 与 `packages/api-contract` 不完整，前端门禁未跑。
 - 待查 P0 候选：并发结算偶发"两个调用方都拿到成功结果"（资金事实仍唯一，未解释成因），
   已在台账中记录两次运行差异，留待复核。
+
+---
+
+## 7. 2026-09-19 ZCode 增量轮：§2 缺陷修复 + §5 接线 + §3 REST 两条线
+
+独立核查与增量明细见 `HANDOFF-2026-09-19.md` §10 与 `VERIFICATION-REPORT-2026-09-19.md`。要点：
+
+- 单测基线 403/483 → **611**；真库 IT → **19/19**（新增 LoginLockout 3 + RegisterAtomicity 3，
+  身份竖切片被并行轮增至 8）；contract-sync 后端缺口 102 → **101**；assert-v2-only 591 文件 hits=0。
+- §2.1/2.2/2.3 资金安全级缺陷全部修复：登录锁定持久化（`principal_login_state` 首个写入方、
+  假 OPTIMISTIC_LOCK_CONFLICT 根除）、注册真原子（**发现并修复 Boot 默认 jOOQ 事务提供者
+  不绑连接的假事务缺陷**，改 ThreadLocalTransactionProvider）、membership 多角色确定性策略。
+- §2.6/2.7/R10 测试缺口补齐（V2Secrets 绑定 6 例、StudentVerification 仓储 20 例、
+  架构覆盖 7 例）；§5 RateLimit 过滤链 + EventTransport/死信仓储/Outbox 调度已接线
+  （真 broker 仍 BLOCKED）；§3 GET auth session + 微信支付回调链路落地
+  （回调 Bean 装配待 money jOOQ 仓储轮）。
+- 勘误：本文件旧 §1 写"已加补偿性 V2ArchitectureCoverageTest"在当时不实（文件不存在），
+  R10 已于本轮补齐；端口实现比实为 24/102（旧记 26）。
+- 不变项：V2 仍不可启动（money 2/13 等适配器缺口）；Task 14–17 未动；真 broker/ES/OSS/微信/真机 BLOCKED。
