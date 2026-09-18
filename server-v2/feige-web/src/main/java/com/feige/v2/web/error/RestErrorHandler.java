@@ -13,6 +13,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -63,6 +65,19 @@ public class RestErrorHandler {
     @ExceptionHandler(NoHandlerFoundException.class)
     public ResponseEntity<ApiErrorEnvelope> onNoHandler(NoHandlerFoundException ex, HttpServletRequest request) {
         return envelope(ErrorCode.RESOURCE_NOT_FOUND, "接口不存在", request, Map.of());
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ApiErrorEnvelope> onMethodNotAllowed(HttpRequestMethodNotSupportedException ex,
+                                                               HttpServletRequest request) {
+        // 标准交付语义必须在兜底之前分档：405 被 Exception 兜底吞成 500，供应商/网关就无法分支。
+        return envelope(ErrorCode.METHOD_NOT_ALLOWED, null, request, Map.of());
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ApiErrorEnvelope> onUnsupportedMediaType(HttpMediaTypeNotSupportedException ex,
+                                                                   HttpServletRequest request) {
+        return envelope(ErrorCode.UNSUPPORTED_MEDIA_TYPE, null, request, Map.of());
     }
 
     @ExceptionHandler(Exception.class)

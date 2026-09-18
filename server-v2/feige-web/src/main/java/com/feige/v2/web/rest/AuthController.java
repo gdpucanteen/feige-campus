@@ -162,6 +162,24 @@ public class AuthController {
         identity.revokeDeviceSession(actor, V2Requests.context(request), PublicId.parse(sessionId));
     }
 
+    /**
+     * 查询单个设备会话（契约 {@code getAuthSession}）：只能看到本人会话。
+     *
+     * <p>畸形 ID、他人会话、不存在的会话一律 404：契约只声明了 401/404 两个错误分支，
+     * 且区分"存在但不属于你"会帮探测者确认会话 ID 的存在性。
+     */
+    @GetMapping("/sessions/{sessionId}")
+    public SessionView session(@PathVariable String sessionId, HttpServletRequest request) {
+        PublicId parsed;
+        try {
+            parsed = PublicId.parse(sessionId);
+        } catch (IllegalArgumentException malformed) {
+            throw com.feige.v2.kernel.error.ErrorCode.RESOURCE_NOT_FOUND.of("设备会话不存在");
+        }
+        ActiveTenant actor = V2Requests.tenant(request);
+        return toView(identity.getDeviceSession(actor, V2Requests.context(request), parsed));
+    }
+
     @PostMapping("/password")
     public PasswordChangeResult changePassword(@RequestBody @jakarta.validation.Valid ChangePasswordRequest body,
                                                HttpServletRequest request) {

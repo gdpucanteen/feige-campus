@@ -25,6 +25,10 @@ public enum ErrorCode {
      * retryable=false：重试不会让 OSS 凭据凭空出现，必须有人去配。
      */
     CAPABILITY_NOT_CONFIGURED(10_008, 503, "该能力未在当前环境配置，请联系管理员", false),
+    /** 交付面标准语义：供应商回调等端点只接受声明的方法（GET 打到 POST-only 端点）。 */
+    METHOD_NOT_ALLOWED(10_009, 405, "HTTP 方法不被允许", false),
+    /** 交付面标准语义：回调只承认供应商声明的报文媒体类型。 */
+    UNSUPPORTED_MEDIA_TYPE(10_010, 415, "不支持的请求媒体类型", false),
 
     // ---- 认证与会话 (20xxx) ----
     AUTH_INVALID_CREDENTIALS(20_001, 401, "账号或密码错误", false),

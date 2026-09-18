@@ -54,7 +54,9 @@ public final class FakePaymentGateway implements PaymentGatewayPort {
             throw new GatewayUnavailableException("渠道下单不可用", new IllegalStateException("down"),
                     channelMayHaveAccepted);
         }
-        return new CheckoutTicket(channelTransactionPrefix + createCalls, order.expiresAt(),
+        // V2 微信约定（见 CallbackSignatureVerifier.Translation）：渠道交易号锚固定取 out_trade_no
+        // （= 本地支付订单号字符串），下单与回调两侧一致；prepayId 等渠道自建标识留在附件里。
+        return new CheckoutTicket(order.orderId().value(), order.expiresAt(),
                 java.util.Map.of("prepayId", channelTransactionPrefix + createCalls));
     }
 
