@@ -113,6 +113,15 @@
               autocomplete="off"
             />
           </el-form-item>
+          <el-form-item :label="t('当前密码（确认身份）')">
+            <el-input
+              v-model="secCurrentPassword"
+              type="password"
+              :placeholder="t('修改密保需输入当前密码')"
+              show-password
+              autocomplete="current-password"
+            />
+          </el-form-item>
           <el-form-item>
             <el-button
               type="primary"
@@ -358,8 +367,10 @@ import ImageUpload from '@/components/ImageUpload.vue'
 import { useI18n } from 'vue-i18n'
 import { version as appVersion } from '../../../package.json'
 import { escapeHtml } from '@/utils/frontend-helpers'
+import { useAuthStore } from '@/stores/auth'
 
 const { t } = useI18n()
+const authStore = useAuthStore()
 const activeTab = ref('basic')
 const saving = ref(false)
 const config = reactive({
@@ -459,6 +470,7 @@ onMounted(() => { loadConfig(); loadMonitor(); loadSecurityQuestions() })
 // ─── V61: 密保问题自助设置（忘记密码免短信校验凭据） ───
 const secSaving = ref(false)
 const secForm = reactive({ question1: '', answer1: '', question2: '', answer2: '' })
+const secCurrentPassword = ref('')
 
 const loadSecurityQuestions = async () => {
   try {
@@ -480,17 +492,30 @@ const handleSaveSecurityQuestions = async () => {
     ElMessage.warning(t('两个密保答案都要填写'))
     return
   }
+  if (!secCurrentPassword.value) {
+    ElMessage.warning(t('请输入当前密码以确认是本人在设置密保'))
+    return
+  }
   secSaving.value = true
   try {
+    // 公钥可能还没拉过（本页不是登录页），先确保有；加密口径与登录/重置一致
+    if (!authStore.publicKey) await authStore.loadPublicKey()
+    const { JSEncrypt } = await import('jsencrypt')
+    const encrypt = new JSEncrypt()
+    encrypt.setPublicKey(authStore.publicKey)
+    const encryptedCurrentPassword = encrypt.encrypt(secCurrentPassword.value)
+    if (!encryptedCurrentPassword) throw new Error('密码加密失败')
     await authApi.updateSecurityQuestions({
       question1: secForm.question1.trim(),
       answer1: secForm.answer1.trim(),
       question2: secForm.question2.trim(),
       answer2: secForm.answer2.trim(),
+      encryptedCurrentPassword,
     })
     ElMessage.success(t('密保问题已保存，忘记密码时可凭答案找回'))
     secForm.answer1 = ''
     secForm.answer2 = ''
+    secCurrentPassword.value = ''
   } catch (e) {
     ElMessage.error((e as Error).message || t('保存失败'))
   } finally {

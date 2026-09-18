@@ -19,6 +19,7 @@ import com.feige.service.domain.user.service.UserService;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
@@ -49,6 +50,7 @@ class UserControllerCoverage2Test {
     @Mock private StringRedisTemplate redisTemplate;
     @Mock private CheckInService checkInService;
     @Mock private org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
+    @Mock private com.feige.common.security.RsaUtils rsaUtils;
     @Mock private HttpServletRequest request;
 
     private UserController controller;
@@ -59,7 +61,7 @@ class UserControllerCoverage2Test {
         MockitoAnnotations.openMocks(this);
         controller = new UserController(userService, focusService, userSchoolService, vipService,
                 loginRecordService, bbsConfigService, contentService, minorProtectionService,
-                redisTemplate, passwordEncoder, checkInService);
+                redisTemplate, passwordEncoder, rsaUtils, checkInService);
         when(request.getAttribute("userId")).thenReturn("u1");
         when(request.getAttribute("schoolId")).thenReturn(1L);
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
@@ -258,5 +260,50 @@ class UserControllerCoverage2Test {
         when(checkInService.hasCheckedInToday("u1")).thenReturn(true);
         when(checkInService.getMonthCheckInCount("u1")).thenReturn(8);
         assertEquals(true, controller.checkinStatus(request).getData().get("checkedToday"));
+    }
+
+    private UserController.SecurityQuestionsRequest secQuestions(String encryptedCurrentPassword) {
+        UserController.SecurityQuestionsRequest req = new UserController.SecurityQuestionsRequest();
+        req.setQuestion1("母校全称？");
+        req.setAnswer1("某大学");
+        req.setQuestion2("入学年份？");
+        req.setAnswer2("2021");
+        req.setEncryptedCurrentPassword(encryptedCurrentPassword);
+        return req;
+    }
+
+    @Test
+    @DisplayName("V61: 当前密码不对时不得写入密保——绑定密保等于发一条忘记密码的通行证")
+    void securityQuestionsBindingRequiresCorrectCurrentPassword() {
+        user.setPassword("storedHash");
+        when(userService.getById("u1")).thenReturn(user);
+        when(rsaUtils.decrypt("enc")).thenReturn("wrong-password");
+        when(passwordEncoder.matches("wrong-password", "storedHash")).thenReturn(false);
+
+        assertEquals(ErrorCode.VALIDATION_ERROR.getCode(),
+                controller.updateMySecurityQuestions(secQuestions("enc")).getCode());
+
+        verify(userService, never()).updateById(any(User.class));
+        verify(passwordEncoder, never()).encode(anyString());
+    }
+
+    @Test
+    @DisplayName("V61: 密码解密失败同样拒绝；密码正确才把答案哈希后落库")
+    void securityQuestionsBindingRejectsUndecryptablePasswordAndAcceptsValidOne() {
+        user.setPassword("storedHash");
+        when(userService.getById("u1")).thenReturn(user);
+        when(rsaUtils.decrypt("garbage")).thenThrow(new RuntimeException("rsa"));
+        assertEquals(ErrorCode.VALIDATION_ERROR.getCode(),
+                controller.updateMySecurityQuestions(secQuestions("garbage")).getCode());
+        verify(userService, never()).updateById(any(User.class));
+
+        when(rsaUtils.decrypt("enc")).thenReturn("right-password");
+        when(passwordEncoder.matches("right-password", "storedHash")).thenReturn(true);
+        when(passwordEncoder.encode("某大学")).thenReturn("h1");
+        when(passwordEncoder.encode("2021")).thenReturn("h2");
+        when(userService.updateById(any(User.class))).thenReturn(true);
+        assertEquals(200, controller.updateMySecurityQuestions(secQuestions("enc")).getCode());
+        verify(passwordEncoder).encode("某大学");
+        verify(passwordEncoder).encode("2021");
     }
 }

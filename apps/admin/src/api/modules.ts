@@ -34,8 +34,9 @@ export const authApi = {
   /** V61: 获取我的密保问题（仅问题明文回显，答案哈希永不回传） */
   getSecurityQuestions: () =>
     request<{ question1: string; question2: string }>({ url: '/v1/user/security-questions' }),
-  /** V61: 设置我的密保问题（答案服务端 BCrypt 哈希存储） */
-  updateSecurityQuestions: (data: { question1: string; answer1: string; question2: string; answer2: string }) =>
+  /** V61: 设置我的密保问题（答案服务端 BCrypt 哈希存储）。encryptedCurrentPassword 必填 —
+   *  绑定密保等于自助发一条"忘记密码"的通行证，必须用当前密码二次确认，防止仅凭登录态被劫持后接管账号 */
+  updateSecurityQuestions: (data: { question1: string; answer1: string; question2: string; answer2: string; encryptedCurrentPassword: string }) =>
     request<void>({ url: '/v1/user/security-questions', method: 'PUT', data }),
   // E1修复: 登出 — 服务端吊销当前 access token + 删除 refresh token（需携带有效 Bearer Token）
   logout: () => request<void>({ url: '/v1/auth/logout', method: 'POST' }),

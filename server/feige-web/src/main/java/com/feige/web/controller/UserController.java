@@ -61,6 +61,8 @@ public class UserController {
     private final StringRedisTemplate redisTemplate;
     // V61: 密保答案 BCrypt 哈希
     private final org.springframework.security.crypto.password.PasswordEncoder passwordEncoder;
+    // V61: 绑定密保前要用当前密码做二次确认，密码走 RSA 传输（与登录/重置同一套）
+    private final com.feige.common.security.RsaUtils rsaUtils;
 
     // ==================== 用户资料 ====================
 
@@ -260,7 +262,8 @@ public class UserController {
                 StringUtils.hasText(user.getSecQuestion2()) ? user.getSecQuestion2() : ""));
     }
 
-    @Operation(summary = "设置我的密保问题", description = "两道问题与答案均必填；答案 BCrypt 哈希存储，用于忘记密码免短信校验")
+    @Operation(summary = "设置我的密保问题",
+            description = "两道问题与答案均必填；答案 BCrypt 哈希存储。必须携带 RSA 加密的当前密码做二次确认。")
     @PutMapping("/security-questions")
     @RateLimit(key = "user", limit = 10, window = 60, name = "user-sec-questions")
     public CommonResult<Void> updateMySecurityQuestions(@Valid @RequestBody SecurityQuestionsRequest req) {
@@ -273,6 +276,24 @@ public class UserController {
                 || !StringUtils.hasText(req.getQuestion2()) || !StringUtils.hasText(req.getAnswer2())) {
             return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "问题与答案均不能为空");
         }
+        User current = userService.getById(userId);
+        if (current == null) {
+            return CommonResult.fail(ErrorCode.USER_NOT_FOUND, "用户不存在");
+        }
+        // 绑定密保等于自助发一条"忘记密码"的通行证：只认登录态的话，一个被盗的 access token
+        // 就能 设密保 → 走 /admin/forgot-password/reset 把密码改掉，且这次接管跨改密存活。
+        // 因此这里必须再证明一次"他知道当前密码"。
+        String currentPassword;
+        try {
+            currentPassword = rsaUtils.decrypt(req.getEncryptedCurrentPassword());
+        } catch (Exception ex) {
+            log.warn("密保问题绑定被拒: 当前密码解密失败 userId={}", userId);
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "密码解密失败，请重新操作");
+        }
+        if (!StringUtils.hasText(currentPassword) || !passwordEncoder.matches(currentPassword, current.getPassword())) {
+            log.warn("密保问题绑定被拒: 当前密码不正确 userId={}", userId);
+            return CommonResult.fail(ErrorCode.VALIDATION_ERROR, "当前密码不正确");
+        }
         User update = new User().setUserId(userId)
                 .setSecQuestion1(req.getQuestion1().trim())
                 .setSecAnswer1(passwordEncoder.encode(req.getAnswer1().trim()))
@@ -283,6 +304,9 @@ public class UserController {
             return CommonResult.fail(ErrorCode.USER_NOT_FOUND, "用户不存在");
         }
         clearPublicUserCache(userId);
+        // 换密保是权限变更事件：留一条可追溯记录，事后排查"谁把这位管理员的密保改了"
+        log.info("密保问题已更新: userId={}, 覆盖原密保={}", userId,
+                StringUtils.hasText(current.getSecQuestion1()) || StringUtils.hasText(current.getSecQuestion2()));
         return CommonResult.ok();
     }
 
@@ -738,6 +762,9 @@ public class UserController {
         private String question2;
         /** 密保答案2 */
         private String answer2;
+        /** 当前密码（RSA 加密，与登录/重置同口径）：绑定密保的二次确认，缺失即拒绝 */
+        @NotBlank(message = "请携带当前密码以确认是本人在设置密保")
+        private String encryptedCurrentPassword;
     }
 
     public record SecurityQuestionsResponse(String question1, String question2) {}
