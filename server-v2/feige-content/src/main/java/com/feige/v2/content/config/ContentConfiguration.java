@@ -19,6 +19,7 @@ import com.feige.v2.content.port.MediaAccessPort;
 import com.feige.v2.content.port.NotificationMirrorPort;
 import com.feige.v2.content.port.SearchIndexPort;
 import com.feige.v2.content.port.ShareGrantRepository;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.kernel.time.TimeProvider;
 
 /**
@@ -50,7 +51,8 @@ public final class ContentConfiguration {
      * @param settings 运行参数（由装配方持有，通常是 {@link ContentPolicyConfiguration#productionDefaults()}）
      * @param ports    端口清单（由基础设施层提供实现）
      */
-    public static ContentServices compose(ContentPolicyConfiguration settings, PortBundle ports) {
+    public static ContentServices compose(ContentPolicyConfiguration settings, PortBundle ports,
+                                          UnitOfWork unitOfWork) {
         Objects.requireNonNull(settings, "settings");
         Objects.requireNonNull(ports, "ports");
         ContentCacheKeyFactory keys = new ContentCacheKeyFactory();
@@ -61,7 +63,7 @@ public final class ContentConfiguration {
                 ports.authors(), settings, ports.time());
         ContentApplicationService contents = new ContentApplicationService(ports.contents(), ports.authors(),
                 ports.media(), ports.idempotency(), ports.events(), ports.notifications(), ports.shareGrants(),
-                ports.policies(), access, keys, ports.cache(), outlets, settings, ports.time());
+                ports.policies(), access, keys, ports.cache(), outlets, settings, ports.time(), unitOfWork);
         return new ContentServices(contents, outlets, access, keys);
     }
 

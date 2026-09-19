@@ -92,9 +92,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class V2ErrandOrderController {
 
     private final ErrandApplicationService errands;
+    private final com.feige.v2.content.port.AuthorQueryPort authors;
 
-    public V2ErrandOrderController(ErrandApplicationService errands) {
+    public V2ErrandOrderController(ErrandApplicationService errands,
+                                   com.feige.v2.content.port.AuthorQueryPort authors) {
         this.errands = Objects.requireNonNull(errands, "errands");
+        this.authors = Objects.requireNonNull(authors, "authors");
     }
 
     // ------------------------------------------------------------------ 下单
@@ -150,7 +153,7 @@ public class V2ErrandOrderController {
         requireNoStateFilter(state);
         CursorPage<ErrandOrder> page = errands.listMine(actor,
                 new ListErrands(partyRole(role), requireCursor(cursor), limit));
-        return new ErrandOrderPage(page.items().stream().map(V2ErrandOrderController::viewOf).toList(),
+        return new ErrandOrderPage(page.items().stream().map(this::viewOf).toList(),
                 page.nextCursor(), page.hasMore());
     }
 
@@ -295,15 +298,22 @@ public class V2ErrandOrderController {
     }
 
     /** 契约 {@code AuthorSnapshotPublic} 的可用子集：只有 {@code authorId}（理由见二手侧同一注释）。 */
-    public record PartyView(PublicId authorId) {
+    public record PartyView(PublicId authorId, String handle, String verification) {
+
+        /** 契约 {@code AuthorSnapshotPublic} 要求 handle/verification 必填：由身份侧作者快照供给真实事实。 */
+        public static PartyView of(com.feige.v2.content.port.AuthorQueryPort authors, PublicId accountId) {
+            return authors.findAuthor(accountId)
+                    .map(snapshot -> new PartyView(accountId, snapshot.handle(), snapshot.verification().name()))
+                    .orElseGet(() -> new PartyView(accountId, null, null));
+        }
     }
 
     // ------------------------------------------------------------------ 映射
 
-    static ErrandOrderView viewOf(ErrandOrder order) {
+    ErrandOrderView viewOf(ErrandOrder order) {
         Money fee = order.fee();
-        return new ErrandOrderView(order.orderId(), new PartyView(order.publisherId()),
-                order.riderId() == null ? null : new PartyView(order.riderId()), null, stateOf(order),
+        return new ErrandOrderView(order.orderId(), PartyView.of(authors, order.publisherId()),
+                order.riderId() == null ? null : PartyView.of(authors, order.riderId()), null, stateOf(order),
                 order.pickUpPoint(), order.deliverToPoint(), fee.minor(),
                 order.riderEarning() == null ? null : order.riderEarning().minor(), fee.currency(),
                 null, null, null, null, order.serviceWindowStart(), order.serviceWindowEnd(), order.version(),

@@ -40,6 +40,7 @@ import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 
 /**
  * 内容写侧用例。
@@ -63,6 +64,7 @@ public final class ContentApplicationService {
     private final ContentOutletService outlets;
     private final ContentPolicyConfiguration settings;
     private final TimeProvider time;
+    private final UnitOfWork unitOfWork;
 
     public ContentApplicationService(ContentRepository contents, AuthorQueryPort authors, MediaAccessPort media,
                                      IdempotentCommandRepository idempotency, DomainEventPublisher events,
@@ -70,7 +72,7 @@ public final class ContentApplicationService {
                                      AccessPolicyRepository policyRepository, ContentAccessPolicy access,
                                      ContentCacheKeyFactory keys, ContentCachePort cache,
                                      ContentOutletService outlets, ContentPolicyConfiguration settings,
-                                     TimeProvider time) {
+                                     TimeProvider time, UnitOfWork unitOfWork) {
         this.contents = Objects.requireNonNull(contents, "contents");
         this.authors = Objects.requireNonNull(authors, "authors");
         this.media = Objects.requireNonNull(media, "media");
@@ -85,6 +87,7 @@ public final class ContentApplicationService {
         this.outlets = Objects.requireNonNull(outlets, "outlets");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.time = Objects.requireNonNull(time, "time");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
     /** 管理动作词表：折叠只影响分发权重，下架会改变可读性，两者不能混成一个开关。 */
@@ -95,6 +98,10 @@ public final class ContentApplicationService {
     // ------------------------------------------------------------------ 发布
 
     public ContentOperationResult publish(CommandContext ctx, ContentCommands.Publish cmd) {
+        return unitOfWork.inTransaction(() -> publishInTx(ctx, cmd));
+    }
+
+    private ContentOperationResult publishInTx(CommandContext ctx, ContentCommands.Publish cmd) {
         String action = "content.publish";
         String scope = ctx.scopedIdempotencyKey(action);
         ContentOperationResult replay = replayOf(scope, ctx);
@@ -127,6 +134,10 @@ public final class ContentApplicationService {
 
     /** 转发：先过源内容的策略，再固化转发者自己的可见性快照。 */
     public ContentOperationResult repost(CommandContext ctx, ContentCommands.Repost cmd) {
+        return unitOfWork.inTransaction(() -> repostInTx(ctx, cmd));
+    }
+
+    private ContentOperationResult repostInTx(CommandContext ctx, ContentCommands.Repost cmd) {
         String action = "content.repost";
         String scope = ctx.scopedIdempotencyKey(action);
         ContentOperationResult replay = replayOf(scope, ctx);
@@ -167,6 +178,10 @@ public final class ContentApplicationService {
 
     /** 草稿提交审核：草稿没有正文出口，因此不产生任何索引动作。 */
     public ContentOperationResult submitForReview(CommandContext ctx, PublicId contentId) {
+        return unitOfWork.inTransaction(() -> submitForReviewInTx(ctx, contentId));
+    }
+
+    private ContentOperationResult submitForReviewInTx(CommandContext ctx, PublicId contentId) {
         Content content = load(contentId);
         ctx.tenant().requireSameTenant(content.tenantId());
         ViewerAccess viewer = ctx.viewerAccess(currentPolicy(content.tenantId()).policyVersion());
@@ -182,6 +197,10 @@ public final class ContentApplicationService {
     // ------------------------------------------------------------------ 编辑 / 删除
 
     public ContentOperationResult edit(CommandContext ctx, PublicId contentId, ContentCommands.Edit cmd) {
+        return unitOfWork.inTransaction(() -> editInTx(ctx, contentId, cmd));
+    }
+
+    private ContentOperationResult editInTx(CommandContext ctx, PublicId contentId, ContentCommands.Edit cmd) {
         // 幂等动作名带上内容 ID：同一幂等键改投别的内容必须被识别为键复用。
         String action = "content.edit:" + contentId.value();
         String scope = ctx.scopedIdempotencyKey(action);
@@ -212,6 +231,10 @@ public final class ContentApplicationService {
     }
 
     public ContentOperationResult delete(CommandContext ctx, PublicId contentId) {
+        return unitOfWork.inTransaction(() -> deleteInTx(ctx, contentId));
+    }
+
+    private ContentOperationResult deleteInTx(CommandContext ctx, PublicId contentId) {
         String action = "content.delete:" + contentId.value();
         String scope = ctx.scopedIdempotencyKey(action);
         ContentOperationResult replay = replayOf(scope, ctx);
@@ -249,6 +272,10 @@ public final class ContentApplicationService {
      * 因此同样要走状态写路径（CAS + 缓存失效 + 重索引）。
      */
     public ContentOperationResult markLostAndFoundResolved(CommandContext ctx, PublicId contentId) {
+        return unitOfWork.inTransaction(() -> markLostAndFoundResolvedInTx(ctx, contentId));
+    }
+
+    private ContentOperationResult markLostAndFoundResolvedInTx(CommandContext ctx, PublicId contentId) {
         Content content = load(contentId);
         ctx.tenant().requireSameTenant(content.tenantId());
         ViewerAccess viewer = ctx.viewerAccess(currentPolicy(content.tenantId()).policyVersion());
@@ -268,6 +295,11 @@ public final class ContentApplicationService {
     // ------------------------------------------------------------------ 管理与审核
 
     public ContentOperationResult moderate(CommandContext ctx, PublicId contentId, Moderation moderation,
+                                           String reason) {
+        return unitOfWork.inTransaction(() -> moderateInTx(ctx, contentId, moderation, reason));
+    }
+
+    private ContentOperationResult moderateInTx(CommandContext ctx, PublicId contentId, Moderation moderation,
                                            String reason) {
         if (reason == null || reason.isBlank()) {
             throw ErrorCode.VALIDATION_FAILED.of("管理动作必须记录理由，否则事件消费方无法解释状态来源");
@@ -295,6 +327,10 @@ public final class ContentApplicationService {
 
     /** 审核结论：通过则发布，驳回回到草稿；两种结果都会失效缓存并重算索引。 */
     public ContentOperationResult review(CommandContext ctx, PublicId contentId, ContentCommands.Review review) {
+        return unitOfWork.inTransaction(() -> reviewInTx(ctx, contentId, review));
+    }
+
+    private ContentOperationResult reviewInTx(CommandContext ctx, PublicId contentId, ContentCommands.Review review) {
         Content content = load(contentId);
         ViewerAccess viewer = ctx.viewerAccess(currentPolicy(content.tenantId()).policyVersion());
         requireAllowed(access.canInteract(viewer, content, ContentInteractionAction.MODERATE), "该操作需要审核权限");
@@ -357,6 +393,10 @@ public final class ContentApplicationService {
      * <p>令牌只承载"指向哪条内容"，不承载权限也不承载正文字节；兑换时必须重新过一次策略。
      */
     public ShareGrant issueShare(CommandContext ctx, ContentCommands.ShareIssue cmd) {
+        return unitOfWork.inTransaction(() -> issueShareInTx(ctx, cmd));
+    }
+
+    private ShareGrant issueShareInTx(CommandContext ctx, ContentCommands.ShareIssue cmd) {
         Content content = load(cmd.contentId());
         SchoolAccessPolicy policy = currentPolicy(content.tenantId());
         ViewerAccess viewer = ctx.viewerAccess(policy.policyVersion());
@@ -388,6 +428,11 @@ public final class ContentApplicationService {
      * 一条长有效期的链接不应跨越"学校突然开启认证"继续放行。
      */
     public PolicyChange handleAccessPolicyChange(long tenantId, long previousVersion, long newVersion,
+                                                 String cursor, int limit) {
+        return unitOfWork.inTransaction(() -> handleAccessPolicyChangeInTx(tenantId, previousVersion, newVersion, cursor, limit));
+    }
+
+    private PolicyChange handleAccessPolicyChangeInTx(long tenantId, long previousVersion, long newVersion,
                                                  String cursor, int limit) {
         if (newVersion <= previousVersion) {
             throw new V2Exception(ErrorCode.VALIDATION_FAILED, "策略版本必须递增");

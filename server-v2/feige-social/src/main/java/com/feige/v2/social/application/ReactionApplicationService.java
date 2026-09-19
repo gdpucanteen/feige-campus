@@ -8,6 +8,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.social.domain.Comment;
 import com.feige.v2.social.domain.ContentInteractionVerb;
 import com.feige.v2.social.domain.Notification;
@@ -33,15 +34,18 @@ public final class ReactionApplicationService {
     private final ContentAccessQueryPort contentAccess;
     private final NotificationApplicationService notifications;
     private final TimeProvider time;
+    private final UnitOfWork unitOfWork;
 
     public ReactionApplicationService(ReactionRepository reactions, CommentRepository comments,
                                       ContentAccessQueryPort contentAccess,
-                                      NotificationApplicationService notifications, TimeProvider time) {
+                                      NotificationApplicationService notifications,
+                                      TimeProvider time, UnitOfWork unitOfWork) {
         this.reactions = Objects.requireNonNull(reactions, "reactions");
         this.comments = Objects.requireNonNull(comments, "comments");
         this.contentAccess = Objects.requireNonNull(contentAccess, "contentAccess");
         this.notifications = Objects.requireNonNull(notifications, "notifications");
         this.time = Objects.requireNonNull(time, "time");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
     /** @param created false 表示幂等重放（已有生效事实），此时计数不变 */
@@ -66,6 +70,11 @@ public final class ReactionApplicationService {
      */
     public Result react(SocialCommandContext ctx, PublicId targetId, ReactionTargetType targetType,
                         ReactionKind kind, PublicId folderId) {
+        return unitOfWork.inTransaction(() -> reactInTx(ctx, targetId, targetType, kind, folderId));
+    }
+
+    private Result reactInTx(SocialCommandContext ctx, PublicId targetId, ReactionTargetType targetType,
+                             ReactionKind kind, PublicId folderId) {
         Facts facts = resolve(ctx, targetId, targetType, kind);
         facts.requireAllowed("当前身份不能对该目标作出反应");
         ctx.tenant().requireSameTenant(facts.tenantId());
@@ -83,6 +92,11 @@ public final class ReactionApplicationService {
     /** 取消反应：没有生效记录时返回 false，不产生负数计数。 */
     public boolean cancel(SocialCommandContext ctx, PublicId targetId, ReactionTargetType targetType,
                           ReactionKind kind) {
+        return unitOfWork.inTransaction(() -> cancelInTx(ctx, targetId, targetType, kind));
+    }
+
+    private boolean cancelInTx(SocialCommandContext ctx, PublicId targetId, ReactionTargetType targetType,
+                               ReactionKind kind) {
         Facts facts = resolve(ctx, targetId, targetType, kind);
         facts.requireAllowed("当前身份不能撤销该反应");
         ctx.tenant().requireSameTenant(facts.tenantId());

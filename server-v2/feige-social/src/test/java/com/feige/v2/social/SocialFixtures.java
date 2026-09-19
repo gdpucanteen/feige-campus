@@ -23,6 +23,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.social.application.CommentApplicationService;
 import com.feige.v2.social.application.DirectMessageApplicationService;
 import com.feige.v2.social.application.FavoriteApplicationService;
@@ -145,18 +146,19 @@ public final class SocialFixtures {
             this.notificationService = new NotificationApplicationService(notifications, contentAccess,
                     contentSummaries, realtime, events, settings, time);
             this.commentService = new CommentApplicationService(comments, contentAccess, actors, idempotency,
-                    notificationService, settings, time);
+                    notificationService, settings, time, UnitOfWork.passthrough());
             this.reactionService = new ReactionApplicationService(reactions, comments, contentAccess,
-                    notificationService, time);
+                    notificationService, time, UnitOfWork.passthrough());
             this.favoriteService = new FavoriteApplicationService(folders, reactions, contentAccess, contentSummaries,
-                    reactionService, settings, time);
+                    reactionService, settings, time, UnitOfWork.passthrough());
             this.reportService = new ReportApplicationService(reports, comments, commentService, contentAccess,
-                    moderation, settings, time);
-            this.followService = new FollowApplicationService(follows, privacy, actors, notificationService, time);
+                    moderation, settings, time, UnitOfWork.passthrough());
+            this.followService = new FollowApplicationService(follows, privacy, actors, notificationService, time,
+                    UnitOfWork.passthrough());
             this.privacySettingsService = new ProfilePrivacyApplicationService(profilePrivacy, follows);
             this.messageService = new DirectMessageApplicationService(conversations, messages, contentAccess,
                     contentSummaries, realtime, actors, notificationService, events, settings, time,
-                    privacySettingsService);
+                    privacySettingsService, UnitOfWork.passthrough());
         }
 
         /** 一条"认证用户发布、学校已开启闸门"的内容。 */

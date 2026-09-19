@@ -3,6 +3,7 @@ package com.feige.v2.social.config;
 import java.util.Objects;
 
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.social.application.CommentApplicationService;
 import com.feige.v2.social.application.DirectMessageApplicationService;
 import com.feige.v2.social.application.FavoriteApplicationService;
@@ -55,31 +56,36 @@ public record SocialConfiguration(SocialOperationSettings settings) {
         return new SocialConfiguration(SocialOperationSettings.productionDefaults());
     }
 
-    public SocialServices compose(PortBundle ports) {
+    /**
+     * @param unitOfWork 多步写（评论+父计数+通知镜像、消息+会话位点+实时+事件）的工作单元；
+     *                   生产装配必须给 JooqUnitOfWork，内存测试台给 passthrough。
+     */
+    public SocialServices compose(PortBundle ports, UnitOfWork unitOfWork) {
         Objects.requireNonNull(ports, "ports");
+        Objects.requireNonNull(unitOfWork, "unitOfWork");
         // 组装顺序即依赖顺序：通知先行（其余四类动作都要借它发通知），评论先于反应与举报
         // （反应按评论存在性校验，举报折叠后要收口评论展示），反应先于收藏（条目登记复用反应事实）。
         NotificationApplicationService notifications = new NotificationApplicationService(ports.notifications(),
                 ports.contentAccess(), ports.contentSummaries(), ports.realtime(), ports.events(), settings,
                 ports.time());
         CommentApplicationService comments = new CommentApplicationService(ports.comments(), ports.contentAccess(),
-                ports.actors(), ports.idempotency(), notifications, settings, ports.time());
+                ports.actors(), ports.idempotency(), notifications, settings, ports.time(), unitOfWork);
         ReactionApplicationService reactions = new ReactionApplicationService(ports.reactions(), ports.comments(),
-                ports.contentAccess(), notifications, ports.time());
+                ports.contentAccess(), notifications, ports.time(), unitOfWork);
         FavoriteApplicationService favorites = new FavoriteApplicationService(ports.favorites(),
                 ports.reactions(), ports.contentAccess(), ports.contentSummaries(), reactions, settings,
-                ports.time());
+                ports.time(), unitOfWork);
         ReportApplicationService reports = new ReportApplicationService(ports.reports(), ports.comments(), comments,
-                ports.contentAccess(), ports.moderation(), settings, ports.time());
+                ports.contentAccess(), ports.moderation(), settings, ports.time(), unitOfWork);
         FollowApplicationService follows = new FollowApplicationService(ports.follows(), ports.privacy(),
-                ports.actors(), notifications, ports.time());
+                ports.actors(), notifications, ports.time(), unitOfWork);
         // 隐私设置必须在私信之前组装：会话创建的唯一入口要用收件人的准入策略判放行，
         // 一个只有读写、没有执行点的设置等于把"不接受私信"写成客户端可改的展示文案。
         ProfilePrivacyApplicationService privacySettings = new ProfilePrivacyApplicationService(
                 ports.profilePrivacy(), ports.follows());
         DirectMessageApplicationService messages = new DirectMessageApplicationService(ports.conversations(),
                 ports.messages(), ports.contentAccess(), ports.contentSummaries(), ports.realtime(), ports.actors(),
-                notifications, ports.events(), settings, ports.time(), privacySettings);
+                notifications, ports.events(), settings, ports.time(), privacySettings, unitOfWork);
         return new SocialServices(notifications, comments, reactions, favorites, reports, follows, messages,
                 privacySettings);
     }

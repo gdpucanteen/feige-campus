@@ -15,6 +15,7 @@ import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.social.config.SocialOperationSettings;
 import com.feige.v2.social.domain.Conversation;
 import com.feige.v2.social.domain.ContentSummary;
@@ -55,6 +56,7 @@ public final class DirectMessageApplicationService {
     private final DomainEventPublisher events;
     private final SocialOperationSettings settings;
     private final TimeProvider time;
+    private final UnitOfWork unitOfWork;
     private final ProfilePrivacyApplicationService privacySettings;
 
     public DirectMessageApplicationService(ConversationRepository conversations, DirectMessageRepository messages,
@@ -62,7 +64,8 @@ public final class DirectMessageApplicationService {
                                           ContentSummaryQueryPort contentSummaries, RealtimeDeliveryPort realtime,
                                           SocialActorQueryPort actors, NotificationApplicationService notifications,
                                           DomainEventPublisher events, SocialOperationSettings settings,
-                                          TimeProvider time, ProfilePrivacyApplicationService privacySettings) {
+TimeProvider time, ProfilePrivacyApplicationService privacySettings,
+                                          UnitOfWork unitOfWork) {
         this.conversations = Objects.requireNonNull(conversations, "conversations");
         this.messages = Objects.requireNonNull(messages, "messages");
         this.contentAccess = Objects.requireNonNull(contentAccess, "contentAccess");
@@ -73,6 +76,7 @@ public final class DirectMessageApplicationService {
         this.events = Objects.requireNonNull(events, "events");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.time = Objects.requireNonNull(time, "time");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
         this.privacySettings = Objects.requireNonNull(privacySettings, "privacySettings");
     }
 
@@ -109,6 +113,10 @@ public final class DirectMessageApplicationService {
     // ------------------------------------------------------------------ 会话
 
     public Conversation open(SocialCommandContext ctx, PublicId recipientId) {
+        return unitOfWork.inTransaction(() -> openInTx(ctx, recipientId));
+    }
+
+    private Conversation openInTx(SocialCommandContext ctx, PublicId recipientId) {
         if (ctx.actorId().equals(recipientId)) {
             throw ErrorCode.VALIDATION_FAILED.of("不能给自己开私信会话");
         }
@@ -171,6 +179,12 @@ public final class DirectMessageApplicationService {
 
     public SendReceipt send(SocialCommandContext ctx, PublicId recipientId, String body,
                             PublicId quotedContentId) {
+        // 发送整链（消息 + 会话位点 + 实时投递 + 事件 + 通知）一个工作单元。
+        return unitOfWork.inTransaction(() -> sendInTx(ctx, recipientId, body, quotedContentId));
+    }
+
+    private SendReceipt sendInTx(SocialCommandContext ctx, PublicId recipientId, String body,
+                                 PublicId quotedContentId) {
         Conversation conversation = open(ctx, recipientId);
         if (quotedContentId != null) {
             AccessDecision senderDecision = contentAccess.decideInteract(ctx.viewerAccess(), quotedContentId,
@@ -237,6 +251,10 @@ public final class DirectMessageApplicationService {
      * 这是防"逐条点亮"闪烁的既定模型。重复调用幂等：位点只前进不回退，回执永远返回当前未读数。
      */
     public ReadReceiptView markMessageRead(SocialCommandContext ctx, PublicId messageId) {
+        return unitOfWork.inTransaction(() -> markMessageReadInTx(ctx, messageId));
+    }
+
+    private ReadReceiptView markMessageReadInTx(SocialCommandContext ctx, PublicId messageId) {
         DirectMessage message = load(messageId);
         Conversation conversation = loadConversation(message.conversationId());
         conversation.requireParticipant(ctx.actorId());
@@ -252,6 +270,13 @@ public final class DirectMessageApplicationService {
 
     /** 撤回保留事实：正文仍在表里，只是对所有参与者呈现占位。 */
     public void revoke(SocialCommandContext ctx, PublicId messageId) {
+        unitOfWork.inTransaction(() -> {
+            revokeInTx(ctx, messageId);
+            return null;
+        });
+    }
+
+    private void revokeInTx(SocialCommandContext ctx, PublicId messageId) {
         DirectMessage message = load(messageId);
         Conversation conversation = loadConversation(message.conversationId());
         conversation.requireParticipant(ctx.actorId());
@@ -263,6 +288,10 @@ public final class DirectMessageApplicationService {
     }
 
     public int markRead(SocialCommandContext ctx, PublicId conversationId) {
+        return unitOfWork.inTransaction(() -> markReadInTx(ctx, conversationId));
+    }
+
+    private int markReadInTx(SocialCommandContext ctx, PublicId conversationId) {
         Conversation conversation = loadConversation(conversationId);
         conversation.requireParticipant(ctx.actorId());
         long expected = conversation.lockVersion();

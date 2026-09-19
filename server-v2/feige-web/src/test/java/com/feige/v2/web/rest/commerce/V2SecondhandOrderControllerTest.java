@@ -64,7 +64,7 @@ class V2SecondhandOrderControllerTest {
     void setUp() {
         trades = mock(TradeApplicationService.class);
         listings = mock(SecondhandListingApplicationService.class);
-        mvc = V2CommerceEndpointHarness.mvc(new V2SecondhandOrderController(trades, listings),
+        mvc = V2CommerceEndpointHarness.mvc(new V2SecondhandOrderController(trades, listings, authors()),
                 V2CommerceEndpointHarness.tenants());
     }
 
@@ -733,5 +733,16 @@ class V2SecondhandOrderControllerTest {
     private static String createJson() {
         return "{\"listingId\":\"" + V2CommerceEndpointHarness.LISTING.value()
                 + "\",\"amountMinor\":12800,\"currency\":\"CNY\",\"remark\":\"明天能发吗\"}";
+    }
+
+    private static com.feige.v2.content.port.AuthorQueryPort authors() {
+        return new com.feige.v2.content.port.AuthorQueryPort() {
+            @Override public java.util.Optional<com.feige.v2.contracts.identity.AuthorSnapshot> findAuthor(
+                    com.feige.v2.kernel.id.PublicId authorId) { return java.util.Optional.empty(); }
+            @Override public com.feige.v2.kernel.id.PublicId pseudonymFor(com.feige.v2.kernel.id.PublicId authorId,
+                    long schoolId) { return com.feige.v2.kernel.id.PublicId.random(); }
+            @Override public boolean connected(com.feige.v2.kernel.id.PublicId left,
+                    com.feige.v2.kernel.id.PublicId right) { return false; }
+        };
     }
 }

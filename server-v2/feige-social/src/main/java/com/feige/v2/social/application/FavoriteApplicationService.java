@@ -10,6 +10,7 @@ import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.social.config.SocialOperationSettings;
 import com.feige.v2.social.domain.ContentSummary;
 import com.feige.v2.social.domain.FavoriteFolder;
@@ -37,12 +38,14 @@ public final class FavoriteApplicationService {
     private final ReactionApplicationService reactionService;
     private final SocialOperationSettings settings;
     private final TimeProvider time;
+    private final UnitOfWork unitOfWork;
 
     public FavoriteApplicationService(FavoriteRepository folders, ReactionRepository reactions,
                                       ContentAccessQueryPort contentAccess,
                                       ContentSummaryQueryPort contentSummaries,
                                       ReactionApplicationService reactionService,
-                                      SocialOperationSettings settings, TimeProvider time) {
+SocialOperationSettings settings, TimeProvider time,
+                                      UnitOfWork unitOfWork) {
         this.folders = Objects.requireNonNull(folders, "folders");
         this.reactions = Objects.requireNonNull(reactions, "reactions");
         this.contentAccess = Objects.requireNonNull(contentAccess, "contentAccess");
@@ -50,6 +53,7 @@ public final class FavoriteApplicationService {
         this.reactionService = Objects.requireNonNull(reactionService, "reactionService");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.time = Objects.requireNonNull(time, "time");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
     /** 条目视图：{@code summary} 一定是按读者脱敏后的文本。 */
@@ -92,6 +96,12 @@ public final class FavoriteApplicationService {
 
     public ReactionApplicationService.Result favorite(SocialCommandContext ctx, PublicId contentId,
                                                       PublicId folderId) {
+        // react 内部的边界按 REQUIRED 语义并入本边界：反应事实与文件夹计数同提交。
+        return unitOfWork.inTransaction(() -> favoriteInTx(ctx, contentId, folderId));
+    }
+
+    private ReactionApplicationService.Result favoriteInTx(SocialCommandContext ctx, PublicId contentId,
+                                                           PublicId folderId) {
         FavoriteFolder folder = load(folderId);
         folder.requireOwner(ctx.actorId());
         ReactionApplicationService.Result result = reactionService.react(ctx, contentId,
@@ -122,6 +132,11 @@ public final class FavoriteApplicationService {
         if (targetType != ReactionTargetType.CONTENT && targetType != ReactionTargetType.COMMENT) {
             throw ErrorCode.VALIDATION_FAILED.of("暂只支持收藏内容与评论，商品/课程收藏待相应上下文接入");
         }
+        return unitOfWork.inTransaction(() -> favoriteItemInTx(ctx, folderId, targetType, targetId));
+    }
+
+    private FavoriteItemView favoriteItemInTx(SocialCommandContext ctx, PublicId folderId,
+                                              ReactionTargetType targetType, PublicId targetId) {
         FavoriteFolder folder = load(folderId);
         folder.requireOwner(ctx.actorId());
         ReactionApplicationService.Result result = reactionService.react(ctx, targetId, targetType,

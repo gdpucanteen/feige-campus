@@ -14,6 +14,7 @@ import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.social.domain.FollowFact;
 import com.feige.v2.social.domain.Notification;
 import com.feige.v2.social.port.FollowRepository;
@@ -35,15 +36,17 @@ public final class FollowApplicationService {
     private final SocialActorQueryPort actors;
     private final NotificationApplicationService notifications;
     private final TimeProvider time;
+    private final UnitOfWork unitOfWork;
 
     public FollowApplicationService(FollowRepository follows, UserProfilePrivacyPort privacy,
                                     SocialActorQueryPort actors, NotificationApplicationService notifications,
-                                    TimeProvider time) {
+TimeProvider time, UnitOfWork unitOfWork) {
         this.follows = Objects.requireNonNull(follows, "follows");
         this.privacy = Objects.requireNonNull(privacy, "privacy");
         this.actors = Objects.requireNonNull(actors, "actors");
         this.notifications = Objects.requireNonNull(notifications, "notifications");
         this.time = Objects.requireNonNull(time, "time");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
     /** @param replay 已存在生效关系：不重复计数、不重复通知 */
@@ -60,6 +63,10 @@ public final class FollowApplicationService {
     }
 
     public FollowResult follow(SocialCommandContext ctx, PublicId followeeId, String source) {
+        return unitOfWork.inTransaction(() -> followInTx(ctx, followeeId, source));
+    }
+
+    private FollowResult followInTx(SocialCommandContext ctx, PublicId followeeId, String source) {
         if (ctx.actorId().equals(followeeId)) {
             throw ErrorCode.VALIDATION_FAILED.of("不能关注自己");
         }
@@ -82,6 +89,10 @@ public final class FollowApplicationService {
 
     /** 取关写历史事实而不是删除：FRIENDS_ONLY 的可见集合必须能回溯到某一刻是谁构成的。 */
     public boolean unfollow(SocialCommandContext ctx, PublicId followeeId) {
+        return unitOfWork.inTransaction(() -> unfollowInTx(ctx, followeeId));
+    }
+
+    private boolean unfollowInTx(SocialCommandContext ctx, PublicId followeeId) {
         FollowFact active = follows.findActive(ctx.actorId(), followeeId).orElse(null);
         if (active == null) {
             return false;

@@ -294,6 +294,11 @@ public class ErrandApplicationService {
 
     /** 骑手抢单：资质复核 + 条件更新，只有一名骑手能成功。 */
     public ErrandOrder accept(AcceptErrand command, ActiveTenant actor) {
+        return unitOfWork.inTransaction(() -> acceptInTx(command, actor));
+    }
+
+    /** 接单整链（资质复核 + 条件更新 + 审计 + 事件 + 通知）一个工作单元。 */
+    private ErrandOrder acceptInTx(AcceptErrand command, ActiveTenant actor) {
         Objects.requireNonNull(command, "command");
         ErrandOrder order = load(command.tenantId(), command.orderId());
         if (order.riderId() != null) {
@@ -357,11 +362,13 @@ public class ErrandApplicationService {
      * 由资金上下文唯一索引判重；因此进程在"状态已改、命令未投递"处崩溃也可安全恢复。
      */
     public CompletionResult complete(CompleteErrand command, ActiveTenant actor) {
-        Objects.requireNonNull(command, "command");
-        ErrandOrder order = load(command.tenantId(), command.orderId());
-        Supervision supervision = supervisionFor(actor, reason(command.reason(), "用户确认完成"),
-                command.approvalRef());
-        return completeInternal(order, supervision, command.traceId());
+        return unitOfWork.inTransaction(() -> {
+            Objects.requireNonNull(command, "command");
+            ErrandOrder order = load(command.tenantId(), command.orderId());
+            Supervision supervision = supervisionFor(actor, reason(command.reason(), "用户确认完成"),
+                    command.approvalRef());
+            return completeInternal(order, supervision, command.traceId());
+        });
     }
 
     /**
@@ -418,6 +425,11 @@ public class ErrandApplicationService {
     // ------------------------------------------------------------------ 取消 / 违约回退 / 退款
 
     public ErrandOrder cancel(CancelErrand command, ActiveTenant actor) {
+        return unitOfWork.inTransaction(() -> cancelInTx(command, actor));
+    }
+
+    /** 取消整链（状态 CAS + 退款命令投递）一个工作单元。 */
+    private ErrandOrder cancelInTx(CancelErrand command, ActiveTenant actor) {
         Objects.requireNonNull(command, "command");
         ErrandOrder order = load(command.tenantId(), command.orderId());
         Supervision supervision = supervisionFor(actor, reason(command.reason(), "取消跑腿订单"),
@@ -430,6 +442,11 @@ public class ErrandApplicationService {
 
     /** 骑手违约回退：订单过期、用户全额退款、对骑手投递 {@code RIDER_DEBIT}。 */
     public ErrandOrder declareRiderDefault(DeclareRiderDefault command, ActiveTenant actor) {
+        return unitOfWork.inTransaction(() -> declareRiderDefaultInTx(command, actor));
+    }
+
+    /** 违约回退整链（状态 CAS + 退款 + 骑手扣款命令 + 通知）一个工作单元。 */
+    private ErrandOrder declareRiderDefaultInTx(DeclareRiderDefault command, ActiveTenant actor) {
         Objects.requireNonNull(command, "command");
         ErrandOrder order = load(command.tenantId(), command.orderId());
         Money penalty = policy.riderBreachPenalty(order.fee());
@@ -447,6 +464,10 @@ public class ErrandApplicationService {
     }
 
     public SettlementSubmission approveRefund(ApproveRefund command, ActiveTenant actor) {
+        return unitOfWork.inTransaction(() -> approveRefundInTx(command, actor));
+    }
+
+    private SettlementSubmission approveRefundInTx(ApproveRefund command, ActiveTenant actor) {
         Objects.requireNonNull(command, "command");
         ErrandOrder order = load(command.tenantId(), command.orderId());
         Instant now = time.now();
@@ -460,6 +481,10 @@ public class ErrandApplicationService {
     }
 
     public ErrandOrder confirmRefund(RefundReceipt receipt) {
+        return unitOfWork.inTransaction(() -> confirmRefundInTx(receipt));
+    }
+
+    private ErrandOrder confirmRefundInTx(RefundReceipt receipt) {
         Objects.requireNonNull(receipt, "receipt");
         Invariant.requireText(receipt.messageId(), ErrorCode.VALIDATION_FAILED, "退款回执缺少 messageId");
         ErrandOrder order = load(receipt.tenantId(), receipt.orderId());

@@ -32,6 +32,7 @@ import com.feige.v2.infrastructure.search.UnconfiguredSearchIndexAdapter;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.infrastructure.security.HmacIndexer;
 import com.feige.v2.infrastructure.storage.UnconfiguredMediaAccessAdapter;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.kernel.time.TimeProvider;
 import org.jooq.DSLContext;
 import org.springframework.beans.factory.annotation.Value;
@@ -189,8 +190,9 @@ public class V2ContentConfiguration {
      */
     @Bean
     ContentConfiguration.ContentServices contentServices(ContentPolicyConfiguration settings,
-                                                         ContentConfiguration.PortBundle ports) {
-        return ContentConfiguration.compose(settings, ports);
+                                                         ContentConfiguration.PortBundle ports,
+                                                         UnitOfWork unitOfWork) {
+        return ContentConfiguration.compose(settings, ports, unitOfWork);
     }
 
     @Bean

@@ -13,6 +13,7 @@ import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.pagination.CursorPage;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.social.config.SocialOperationSettings;
 import com.feige.v2.social.domain.Comment;
 import com.feige.v2.social.domain.CommentStatus;
@@ -39,11 +40,13 @@ public final class CommentApplicationService {
     private final NotificationApplicationService notifications;
     private final SocialOperationSettings settings;
     private final TimeProvider time;
+    private final UnitOfWork unitOfWork;
 
     public CommentApplicationService(CommentRepository comments, ContentAccessQueryPort contentAccess,
                                      SocialActorQueryPort actors, IdempotentCommandRepository idempotency,
                                      NotificationApplicationService notifications,
-                                     SocialOperationSettings settings, TimeProvider time) {
+                                     SocialOperationSettings settings, TimeProvider time,
+                                     UnitOfWork unitOfWork) {
         this.comments = Objects.requireNonNull(comments, "comments");
         this.contentAccess = Objects.requireNonNull(contentAccess, "contentAccess");
         this.actors = Objects.requireNonNull(actors, "actors");
@@ -51,6 +54,7 @@ public final class CommentApplicationService {
         this.notifications = Objects.requireNonNull(notifications, "notifications");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.time = Objects.requireNonNull(time, "time");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
     /**
@@ -100,6 +104,16 @@ public final class CommentApplicationService {
 
     private CommentView write(SocialCommandContext ctx, PublicId contentId, PublicId parentCommentId, String body,
                               boolean anonymous, ContentInteractionVerb verb) {
+        return unitOfWork.inTransaction(
+                () -> writeInTx(ctx, contentId, parentCommentId, body, anonymous, verb));
+    }
+
+    /**
+     * 发表/回复整链（幂等占有 + 评论 + 父评论计数 + 通知镜像）一个工作单元：
+     * 异常时整体回滚，占有行随之消失——原先的 catch+abandon 手工补偿被回滚取代。
+     */
+    private CommentView writeInTx(SocialCommandContext ctx, PublicId contentId, PublicId parentCommentId,
+                                  String body, boolean anonymous, ContentInteractionVerb verb) {
         long contentTenant = contentAccess.tenantOf(contentId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("评论内容不存在或已删除"));
         // 评论只能落在当前安全租户的内容下：跨校评论会让"哪所学校的策略生效"变成二义问题。
@@ -125,7 +139,7 @@ public final class CommentApplicationService {
             return replayed;
         }
         idempotency.requireProceed(idempotency.start(scope, ctx.actorId(), action));
-        try {
+        {
             PublicId pseudonym = anonymous ? actors.pseudonymFor(ctx.actorId(), ctx.tenantId()) : null;
             VerificationStatus frozen = ctx.verification();
             Comment comment;
@@ -148,9 +162,6 @@ public final class CommentApplicationService {
             idempotency.complete(scope, comment.id().value());
             notifyAuthors(ctx, contentId, comment);
             return view(comment, decision, author);
-        } catch (RuntimeException ex) {
-            idempotency.abandon(scope);
-            throw ex;
         }
     }
 

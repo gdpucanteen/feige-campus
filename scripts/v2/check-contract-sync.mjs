@@ -70,7 +70,7 @@ const RESPONSE_EXEMPTIONS = new Map([
  * "101 条缺口判红 → 门禁被绕"的教训），所以做成只许降不许涨的棘轮：
  * 修掉一条就把这个数字改小，台账 §14.5 记着每一类是谁。
  */
-const RESPONSE_DRIFT_MAXIMUM = 135
+const RESPONSE_DRIFT_MAXIMUM = 79
 
 const CONTRACT_ONLY_WITH_REASON = new Map([
   ['POST /api/v2/auth/password', '本人改密：后端与幂等语义已实现并有测试，账号安全页尚未接入（Task 4 遗留的前端接线）'],
@@ -568,6 +568,7 @@ async function main() {
     }
     if (responses.problems.length > 20) console.error(`  … 其余 ${responses.problems.length - 20} 条同类`)
   } else if (responses.problems.length < RESPONSE_DRIFT_MAXIMUM) {
+      for (const problem of responses.problems) console.error(`  [DETAIL] ${problem.rule}: ${problem.detail}`)
     fail(problems, 'STALE_ALLOWLIST', `响应体漂移已降到 ${responses.problems.length}，请把 RESPONSE_DRIFT_MAXIMUM 同步改小（棘轮不许留着旧数字当装饰）`)
   }
 

@@ -23,6 +23,7 @@ import com.feige.v2.infrastructure.realtime.InMemoryRealtimeDelivery;
 import com.feige.v2.infrastructure.security.AesGcmCipher;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.social.application.CommentApplicationService;
 import com.feige.v2.social.application.DirectMessageApplicationService;
 import com.feige.v2.social.application.FavoriteApplicationService;
@@ -224,8 +225,9 @@ public class V2SocialConfiguration {
     /** 只 compose 一次：八个服务互持（评论/反应/关注/私信借通知服务发通知，举报收口评论展示，私信按隐私设置判准入）。 */
     @Bean
     SocialConfiguration.SocialServices socialServices(SocialConfiguration configuration,
-                                                       SocialConfiguration.PortBundle ports) {
-        return configuration.compose(ports);
+                                                       SocialConfiguration.PortBundle ports,
+                                                       UnitOfWork unitOfWork) {
+        return configuration.compose(ports, unitOfWork);
     }
 
     @Bean

@@ -98,10 +98,13 @@ public class V2SecondhandOrderController {
 
     private final TradeApplicationService trades;
     private final SecondhandListingApplicationService listings;
+    private final com.feige.v2.content.port.AuthorQueryPort authors;
 
-    public V2SecondhandOrderController(TradeApplicationService trades, SecondhandListingApplicationService listings) {
+    public V2SecondhandOrderController(TradeApplicationService trades, SecondhandListingApplicationService listings,
+                                       com.feige.v2.content.port.AuthorQueryPort authors) {
         this.trades = Objects.requireNonNull(trades, "trades");
         this.listings = Objects.requireNonNull(listings, "listings");
+        this.authors = Objects.requireNonNull(authors, "authors");
     }
 
     // ------------------------------------------------------------------ 下单
@@ -158,7 +161,7 @@ public class V2SecondhandOrderController {
         requireNoStateFilter(state);
         CursorPage<SecondhandOrder> page = trades.listMine(actor,
                 new ListOrders(partyRole(role), requireCursor(cursor), limit));
-        return new SecondhandOrderPage(page.items().stream().map(V2SecondhandOrderController::viewOf).toList(),
+        return new SecondhandOrderPage(page.items().stream().map(this::viewOf).toList(),
                 page.nextCursor(), page.hasMore());
     }
 
@@ -363,16 +366,23 @@ public class V2SecondhandOrderController {
      * <p>{@code handle}/{@code verification}/{@code avatarUrl} 在身份域没有"按账号 ID 读展示事实"的出口，
      * 一律省略——尤其不按"交易对手多半已认证"猜一个 {@code verification}。
      */
-    public record PartyView(PublicId authorId) {
+    public record PartyView(PublicId authorId, String handle, String verification) {
+
+        /** 契约 {@code AuthorSnapshotPublic} 要求 handle/verification 必填：由身份侧作者快照供给真实事实。 */
+        public static PartyView of(com.feige.v2.content.port.AuthorQueryPort authors, PublicId accountId) {
+            return authors.findAuthor(accountId)
+                    .map(snapshot -> new PartyView(accountId, snapshot.handle(), snapshot.verification().name()))
+                    .orElseGet(() -> new PartyView(accountId, null, null));
+        }
     }
 
     // ------------------------------------------------------------------ 映射
 
     /** 订单聚合 → 契约视图：只搬事实，派生值只有 {@code state} 与 {@code arbitrationState} 两处。 */
-    static SecondhandOrderView viewOf(SecondhandOrder order) {
+    SecondhandOrderView viewOf(SecondhandOrder order) {
         Money price = order.price();
-        return new SecondhandOrderView(order.orderId(), order.listingId(), new PartyView(order.buyerId()),
-                new PartyView(order.sellerId()), stateOf(order), price.minor(),
+        return new SecondhandOrderView(order.orderId(), order.listingId(), PartyView.of(authors, order.buyerId()),
+                PartyView.of(authors, order.sellerId()), stateOf(order), price.minor(),
                 order.refundedAmount().isPositive() ? order.refundedAmount().minor() : null, price.currency(),
                 null, null, order.escrowState() == TradeEscrowState.RELEASED, arbitrationStateOf(order),
                 null, null, order.version(), order.createdAt(), order.shippedAt(), order.receivedAt(),

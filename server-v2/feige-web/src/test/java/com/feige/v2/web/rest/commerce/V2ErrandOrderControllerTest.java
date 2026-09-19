@@ -56,7 +56,7 @@ class V2ErrandOrderControllerTest {
     @BeforeEach
     void setUp() {
         errands = mock(ErrandApplicationService.class);
-        mvc = V2CommerceEndpointHarness.mvc(new V2ErrandOrderController(errands),
+        mvc = V2CommerceEndpointHarness.mvc(new V2ErrandOrderController(errands, authors()),
                 V2CommerceEndpointHarness.tenants());
     }
 
@@ -435,5 +435,16 @@ class V2ErrandOrderControllerTest {
         return "{\"serviceType\":\"PICKUP_PACKAGE\",\"pickupLocation\":\"一号宿舍楼\",\"dropoffLocation\":\"图书馆\","
                 + "\"rewardAmountMinor\":2000,\"currency\":\"CNY\",\"itemDescription\":\"两本书\","
                 + "\"expectedWindowStart\":\"2026-03-01T08:00:00Z\",\"expectedWindowEnd\":\"2026-03-01T10:00:00Z\"}";
+    }
+
+    private static com.feige.v2.content.port.AuthorQueryPort authors() {
+        return new com.feige.v2.content.port.AuthorQueryPort() {
+            @Override public java.util.Optional<com.feige.v2.contracts.identity.AuthorSnapshot> findAuthor(
+                    com.feige.v2.kernel.id.PublicId authorId) { return java.util.Optional.empty(); }
+            @Override public com.feige.v2.kernel.id.PublicId pseudonymFor(com.feige.v2.kernel.id.PublicId authorId,
+                    long schoolId) { return com.feige.v2.kernel.id.PublicId.random(); }
+            @Override public boolean connected(com.feige.v2.kernel.id.PublicId left,
+                    com.feige.v2.kernel.id.PublicId right) { return false; }
+        };
     }
 }

@@ -8,6 +8,7 @@ import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
 import com.feige.v2.kernel.time.TimeProvider;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.social.config.SocialOperationSettings;
 import com.feige.v2.social.domain.Comment;
 import com.feige.v2.social.domain.ContentInteractionVerb;
@@ -34,12 +35,13 @@ public final class ReportApplicationService {
     private final ContentModerationPort contentModeration;
     private final SocialOperationSettings settings;
     private final TimeProvider time;
+    private final UnitOfWork unitOfWork;
 
     public ReportApplicationService(ReportRepository reports, CommentRepository comments,
                                     CommentApplicationService commentService,
                                     ContentAccessQueryPort contentAccess,
                                     ContentModerationPort contentModeration, SocialOperationSettings settings,
-                                    TimeProvider time) {
+TimeProvider time, UnitOfWork unitOfWork) {
         this.reports = Objects.requireNonNull(reports, "reports");
         this.comments = Objects.requireNonNull(comments, "comments");
         this.commentService = Objects.requireNonNull(commentService, "commentService");
@@ -47,6 +49,7 @@ public final class ReportApplicationService {
         this.contentModeration = Objects.requireNonNull(contentModeration, "contentModeration");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.time = Objects.requireNonNull(time, "time");
+        this.unitOfWork = Objects.requireNonNull(unitOfWork, "unitOfWork");
     }
 
     /** @param foldedByThreshold 本次举报是否刚好触发自动折叠 */
@@ -55,6 +58,12 @@ public final class ReportApplicationService {
 
     public Filing file(SocialCommandContext ctx, PublicId targetId, ReactionTargetType targetType,
                        Report.Reason reason, String detail) {
+        return unitOfWork.inTransaction(() -> fileInTx(ctx, targetId, targetType, reason, detail));
+    }
+
+    /** 举报整链（事实登记 + 阈值折叠 + 举报联动收口评论）一个工作单元。 */
+    private Filing fileInTx(SocialCommandContext ctx, PublicId targetId, ReactionTargetType targetType,
+                            Report.Reason reason, String detail) {
         requireCanSeeTarget(ctx, targetId, targetType);
         long tenantId = tenantOf(ctx, targetId, targetType);
         Report candidate = Report.pending(PublicId.random(), targetId, targetType, tenantId, ctx.actorId(), reason,
@@ -79,6 +88,10 @@ public final class ReportApplicationService {
         if (!ctx.administrative()) {
             throw new V2Exception(ErrorCode.ACCESS_DENIED, "只有管理员可裁决举报");
         }
+        return unitOfWork.inTransaction(() -> decideInTx(ctx, reportId, outcome, reason));
+    }
+
+    private Report decideInTx(SocialCommandContext ctx, PublicId reportId, Report.Status outcome, String reason) {
         Report report = reports.findById(reportId)
                 .orElseThrow(() -> ErrorCode.RESOURCE_NOT_FOUND.of("举报不存在"));
         Report decided = report.decide(ctx.actorId(), outcome, reason, time.now());

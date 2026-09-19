@@ -53,9 +53,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class V2ListingController {
 
     private final SecondhandListingApplicationService listings;
+    private final com.feige.v2.content.port.AuthorQueryPort authors;
 
-    public V2ListingController(SecondhandListingApplicationService listings) {
+    public V2ListingController(SecondhandListingApplicationService listings,
+                               com.feige.v2.content.port.AuthorQueryPort authors) {
         this.listings = Objects.requireNonNull(listings, "listings");
+        this.authors = Objects.requireNonNull(authors, "authors");
     }
 
     /**
@@ -122,14 +125,22 @@ public class V2ListingController {
      * 契约 {@code AuthorSnapshotPublic} 的可交付子集：交易域只持有卖家 ID，
      * 昵称与认证状态属于身份上下文，没有查询端口就没有事实可回（详见类注释）。
      */
-    public record SellerView(String authorId) {
+    public record SellerView(String authorId, String handle, String verification) {
+
+        /** 契约 {@code AuthorSnapshotPublic} 要求 handle/verification 必填：由身份侧作者快照供给真实事实。 */
+        public static SellerView of(com.feige.v2.content.port.AuthorQueryPort authors, PublicId sellerId) {
+            return authors.findAuthor(sellerId)
+                    .map(snapshot -> new SellerView(sellerId.value(), snapshot.handle(),
+                            snapshot.verification().name()))
+                    .orElseGet(() -> new SellerView(sellerId.value(), null, null));
+        }
     }
 
     // ------------------------------------------------------------------ 映射
 
     /** 领域聚合 → 契约 {@code SecondhandListing}：枚举原样透传（两侧取值集合一致）。 */
-    static ListingView viewOf(SecondhandListing listing) {
-        return new ListingView(listing.listingId().value(), new SellerView(listing.sellerId().value()),
+    ListingView viewOf(SecondhandListing listing) {
+        return new ListingView(listing.listingId().value(), SellerView.of(authors, listing.sellerId()),
                 listing.title(), listing.description(), listing.conditionLevel().name(), listing.price().minor(),
                 listing.price().currency(), listing.category(),
                 listing.mediaIds().isEmpty() ? null : listing.mediaIds().stream().map(PublicId::value).toList(),

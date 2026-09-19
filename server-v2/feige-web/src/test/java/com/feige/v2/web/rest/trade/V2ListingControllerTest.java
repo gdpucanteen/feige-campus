@@ -43,7 +43,7 @@ class V2ListingControllerTest {
 
     @BeforeEach
     void setUp() {
-        mvc = V2TradeEndpointHarness.mvc(new V2ListingController(listings));
+        mvc = V2TradeEndpointHarness.mvc(new V2ListingController(listings, authors()));
     }
 
     @Test
@@ -225,5 +225,16 @@ class V2ListingControllerTest {
                 V2TradeEndpointHarness.SELLER, "九成新高数教材", "无笔记", SecondhandListing.ConditionLevel.LIKE_NEW,
                 Money.ofCnyMinor(1500L), "教材", mediaIds, SecondhandListing.ContactPolicy.DM_ONLY, state, 0L, at, at,
                 1L);
+    }
+
+    private static com.feige.v2.content.port.AuthorQueryPort authors() {
+        return new com.feige.v2.content.port.AuthorQueryPort() {
+            @Override public java.util.Optional<com.feige.v2.contracts.identity.AuthorSnapshot> findAuthor(
+                    com.feige.v2.kernel.id.PublicId authorId) { return java.util.Optional.empty(); }
+            @Override public com.feige.v2.kernel.id.PublicId pseudonymFor(com.feige.v2.kernel.id.PublicId authorId,
+                    long schoolId) { return com.feige.v2.kernel.id.PublicId.random(); }
+            @Override public boolean connected(com.feige.v2.kernel.id.PublicId left,
+                    com.feige.v2.kernel.id.PublicId right) { return false; }
+        };
     }
 }

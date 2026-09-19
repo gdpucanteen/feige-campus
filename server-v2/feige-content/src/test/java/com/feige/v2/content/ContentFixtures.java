@@ -56,6 +56,7 @@ import com.feige.v2.content.port.MediaAccessPort;
 import com.feige.v2.content.port.NotificationMirrorPort;
 import com.feige.v2.content.port.SearchIndexPort;
 import com.feige.v2.content.port.ShareGrantRepository;
+import com.feige.v2.kernel.tx.UnitOfWork;
 import com.feige.v2.kernel.error.ErrorCode;
 import com.feige.v2.kernel.error.V2Exception;
 import com.feige.v2.kernel.id.PublicId;
@@ -106,7 +107,8 @@ public final class ContentFixtures {
             this.outlets = new ContentOutletService(contents, accessPolicy, keys, cache, comments, media, search,
                     shares, facts, authors, settings, time);
             this.service = new ContentApplicationService(contents, authors, media, idempotency, events,
-                    notifications, shares, policies, accessPolicy, keys, cache, outlets, settings, time);
+                    notifications, shares, policies, accessPolicy, keys, cache, outlets, settings, time,
+                    UnitOfWork.passthrough());
             this.events.upsertSink = search::upsert;
             this.events.deleteSink = search::delete;
         }
