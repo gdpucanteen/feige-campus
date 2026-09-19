@@ -61,6 +61,10 @@ spring:
     write-sql-date-timestamp-to-local-date-time: false
 
 server:
+  # 端口只在这里给"本地缺省值"：docker-v2 与 k8s-v2 都用 SERVER_PORT=8082 注入，
+  # 而 OS 环境变量优先级高于本文件（实测 SERVER_PORT=8082 时 Tomcat 就绑 8082，
+  # 2026-09-19 真进程验证），所以别把 V2_SERVER_PORT 当成"部署必须配的键"——
+  # 它是给本机同时跑 V1(8082)/V2(8092) 用的覆盖口。
   port: ${V2_SERVER_PORT:8092}
   shutdown: graceful
   forward-headers-strategy: framework
